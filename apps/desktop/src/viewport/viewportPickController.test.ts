@@ -225,3 +225,37 @@ it("does not publish a partial group when an expanded member is blocked",()=>{
   expect(f.blocked).toHaveBeenCalledOnce();
   f.display.dispose();
 });
+
+it("selects a curve lying directly on a coplanar exact body on idle and Shift clicks, leaving away clicks to the body",()=>{
+  const lease={documentId:"coplanar",revision:9};
+  const body={bodyId:"plane",placement,
+    positions:[[-1,-1,0],[1,-1,0],[1,1,0],[-1,1,0]] as [number,number,number][],
+    normals:[[0,0,1],[0,0,1],[0,0,1],[0,0,1]] as [number,number,number][],
+    indices:[0,1,2,0,2,3],edges:[[-1,-1,0],[1,-1,0]] as [number,number,number][],
+    triangleFaceIds:["face","face"],edgeSegmentIds:["edge"]};
+  const view:KernelReadProjectionV2={...lease,undoDepth:1,redoDepth:0,unavailable:[],caches:[body],
+    curveCaches:[{entityId:"line-on-plane",placement:{...placement,origin:{x:-1,y:0,z:0}},representation:"line",positions:[[0,0,0],[2,0,0]]}]};
+  const display=new KernelReadDisplay(),camera=new THREE.OrthographicCamera(-2,2,2,-2,.1,20);
+  camera.position.z=8;camera.updateProjectionMatrix();camera.updateMatrixWorld();display.sync(undefined,view);
+  const readLease=()=>lease,picked=vi.fn(),blocked=vi.fn(),pickedCurve=vi.fn(),wholeSelection=vi.fn();
+  const exact={...bindKernelViewportV2(view,readLease),picked,blocked,curve:{readLease,picked:pickedCurve}};
+  const host:KernelPickHost={exact,display,pane:{camera,target:new THREE.Vector3()},canvas:new EventTarget(),interactive:false,
+    wholeSelection,hasPreview:false,subDPostSelect:false,lockedCurves:[],lockedBodies:[],ordinary:()=>[],paneHeight:()=>1000,
+    paneAtClient:()=>"top",pickCameraKey:()=>"top-camera",allows:()=>true,
+    modelRayAt:(x,y)=>{const ray=new THREE.Raycaster();ray.setFromCamera(new THREE.Vector2(x,y),camera);return ray;}};
+  const down:KernelPickPress={pane:"top",interactionProfile:"rhino",sessionAtDown:null,ctrlKey:false,shiftKey:false,
+    exactViewAtDown:view,pickReuse:{cameraKey:"top-camera"}};
+  const onLine={target:host.canvas!,clientX:0,clientY:0,altKey:false,ctrlKey:false,metaKey:false,shiftKey:false};
+  expect(pickKernelAt(host,onLine,down,"body")).toBe(true);
+  expect(pickedCurve).toHaveBeenCalledTimes(1);
+  expect(pickedCurve.mock.calls[0]?.[0]).toMatchObject({entityId:"line-on-plane"});
+  expect(picked).not.toHaveBeenCalled();
+
+  expect(pickKernelAt(host,{...onLine,shiftKey:true},{...down,shiftKey:true},"body")).toBe(true);
+  expect(wholeSelection).toHaveBeenCalledWith({bodies:[],curves:[expect.objectContaining({entityId:"line-on-plane"})]},"add");
+
+  expect(pickKernelAt(host,{...onLine,clientY:.5},down,"body")).toBe(true);
+  expect(picked).toHaveBeenCalledTimes(1);
+  expect(picked.mock.calls[0]?.[0]).toMatchObject({bodyId:"plane"});
+  display.dispose();
+});

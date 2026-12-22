@@ -2,7 +2,7 @@ import * as THREE from "three";
 import {expect,it,vi} from "vitest";
 import type {KernelReadProjection,KernelRenderCache} from "../app/kernelReadProjection";
 import {kernelDisplayPick} from "../app/kernelReadProjection";
-import {projectKernelReadReplyV2} from "../app/kernelReadProjectionV2";
+import {projectKernelReadReplyV2,type KernelReadProjectionV2} from "../app/kernelReadProjectionV2";
 import {bindKernelViewportV2} from "../app/kernelViewportV2";
 import {bindExactSubobjectEditV2} from "../app/exactSubobjectEditV2";
 import {KernelReadDisplay,type KernelViewportBinding} from "./kernelReadDisplay";
@@ -328,6 +328,105 @@ it("picks a later rational-curve segment, including its shared endpoint, as one 
   // Connecting only disjoint vertex pairs would miss this middle segment.
   expect(h.pick(0,.2,[],true,view)?.pick?.entityId).toBe("rational");
   h.renderer.dispose();
+});
+
+it("picks a curve coplanar with an exact surface in Top and tilted Perspective views, while leaving away clicks to the body",()=>{
+  const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+  const plane={bodyId:"plane",placement,
+    positions:[[-2,-2,0],[2,-2,0],[2,2,0],[-2,2,0]] as [number,number,number][],
+    normals:[[0,0,1],[0,0,1],[0,0,1],[0,0,1]] as [number,number,number][],
+    indices:[0,1,2,0,2,3],edges:[[-2,-2,0],[2,-2,0]] as [number,number,number][],
+    triangleFaceIds:["face","face"],edgeSegmentIds:["edge"]};
+  const curve={entityId:"line-on-plane",representation:"line" as const,placement:{...placement,origin:{x:-2,y:0,z:0}},
+    positions:[[0,0,0],[4,0,0]] as const};
+  const view:KernelReadProjectionV2={...lineLease,undoDepth:1,redoDepth:0,unavailable:[],caches:[plane],curveCaches:[curve]};
+  const display=new KernelReadDisplay();display.sync(undefined,view);
+  const ortho=new THREE.OrthographicCamera(-3,3,3,-3,.1,50);
+  ortho.position.set(0,0,10);ortho.lookAt(0,0,0);ortho.updateProjectionMatrix();ortho.updateMatrixWorld();
+  const rayAt=(cam:THREE.Camera,x:number,y:number)=>{const r=new THREE.Raycaster();r.setFromCamera(new THREE.Vector2(x,y),cam);return r;};
+  expect(display.pickExactCurveV2(view,()=>view,rayAt(ortho,0,0),ortho,[],true,.2)?.pick?.entityId).toBe("line-on-plane");
+  expect(display.pickExactCurveV2(view,()=>view,rayAt(ortho,0,.04),ortho,[],true,.2)?.pick?.entityId).toBe("line-on-plane");
+  expect(display.pickExactCurveV2(view,()=>view,rayAt(ortho,0,.5),ortho,[],true,.2)).toBeUndefined();
+  const binding={...bindKernelViewportV2(view,()=>view),picked:vi.fn()};
+  expect(display.pickV2(binding,rayAt(ortho,0,.5),ortho,[],true,0)?.pick?.bodyId).toBe("plane");
+
+  const persp=new THREE.PerspectiveCamera(45,1.5,.1,200);
+  persp.position.set(0,-6,6);persp.lookAt(0,0,0);persp.updateProjectionMatrix();persp.updateMatrixWorld();
+  const aperture={px:8,paneHeight:800};
+  const mid=new THREE.Vector3(0,0,0).project(persp);
+  const pxToNdcY=2/aperture.paneHeight;
+  expect(display.pickExactCurveV2(view,()=>view,rayAt(persp,mid.x,mid.y),persp,[],true,.2,aperture)?.pick?.entityId).toBe("line-on-plane");
+  // Near-miss on both the near side (below) and far side (above) of the tilted plane must still pick the curve.
+  expect(display.pickExactCurveV2(view,()=>view,rayAt(persp,mid.x,mid.y-5*pxToNdcY),persp,[],true,.2,aperture)?.pick?.entityId).toBe("line-on-plane");
+  expect(display.pickExactCurveV2(view,()=>view,rayAt(persp,mid.x,mid.y+5*pxToNdcY),persp,[],true,.2,aperture)?.pick?.entityId).toBe("line-on-plane");
+  // A curve behind a foreground exact surface stays occluded.
+  const front={...plane,bodyId:"front",placement:{...placement,origin:{x:0,y:0,z:1}}};
+  const occludedView={...view,caches:[front]};display.sync(undefined,occludedView);
+  expect(display.pickExactCurveV2(occludedView,()=>occludedView,rayAt(ortho,0,0),ortho,[],true,.2)).toBeUndefined();
+  display.dispose();
+});
+
+it("resolves intersecting curves cleanly and separates double-line parallel curves beyond sub-pixel ties",()=>{
+  const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+  const crossView:KernelReadProjectionV2={...lineLease,undoDepth:1,redoDepth:0,unavailable:[],caches:[],curveCaches:[
+    {entityId:"horiz",representation:"line",placement:{...placement,origin:{x:-1,y:0,z:0}},positions:[[0,0,0],[2,0,0]]},
+    {entityId:"vert",representation:"line",placement:{...placement,origin:{x:0,y:-1,z:0}},positions:[[0,0,0],[0,2,0]]},
+  ]};
+  const display=new KernelReadDisplay();display.sync(undefined,crossView);
+  const ortho=new THREE.OrthographicCamera(-1,1,1,-1,.1,20);
+  ortho.position.z=10;ortho.updateProjectionMatrix();ortho.updateMatrixWorld();
+  const rayAt=(x:number,y:number)=>{const r=new THREE.Raycaster();r.setFromCamera(new THREE.Vector2(x,y),ortho);return r;};
+  // Directly on the intersection picks deterministically instead of dropping into a dead zone.
+  expect(display.pickExactCurveV2(crossView,()=>crossView,rayAt(0,0),ortho,[],true,.2)?.pick?.entityId).toBe("horiz");
+  // Slightly off the crossing toward one line selects the closer line.
+  expect(display.pickExactCurveV2(crossView,()=>crossView,rayAt(.1,.02),ortho,[],true,.2)?.pick?.entityId).toBe("horiz");
+  expect(display.pickExactCurveV2(crossView,()=>crossView,rayAt(.02,.1),ortho,[],true,.2)?.pick?.entityId).toBe("vert");
+
+  const wallView=curvePickView([{id:"one",y:0,z:0},{id:"two",y:.08,z:0}]);
+  display.sync(undefined,wallView);
+  expect(display.pickExactCurveV2(wallView,()=>wallView,rayAt(0,0),ortho,[],true,.2)?.pick?.entityId).toBe("one");
+  expect(display.pickExactCurveV2(wallView,()=>wallView,rayAt(0,.08),ortho,[],true,.2)?.pick?.entityId).toBe("two");
+  display.dispose();
+});
+
+it("keeps a constant screen-space pick aperture for distant Perspective curves and clips behind the near plane",()=>{
+  const placement={origin:{x:-5,y:0,z:-70},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+  const view:KernelReadProjectionV2={...lineLease,undoDepth:1,redoDepth:0,unavailable:[],caches:[],curveCaches:[
+    {entityId:"distant",representation:"line",placement,positions:[[0,0,0],[10,0,0]]},
+    {entityId:"spanning",representation:"line",placement:{...placement,origin:{x:-1,y:2,z:-12}},positions:[[0,0,0],[0,0,25]]},
+  ]};
+  const display=new KernelReadDisplay();display.sync(undefined,view);
+  const persp=new THREE.PerspectiveCamera(45,1.5,.5,200);
+  persp.position.set(0,0,10);persp.lookAt(0,0,0);persp.updateProjectionMatrix();persp.updateMatrixWorld();
+  const aperture={px:8,paneHeight:800},pxToNdcY=2/aperture.paneHeight;
+  const rayAt=(x:number,y:number)=>{const r=new THREE.Raycaster();r.setFromCamera(new THREE.Vector2(x,y),persp);return r;};
+  const targetHit=new THREE.Vector3(0,0,-70).project(persp);
+  expect(display.pickExactCurveV2(view,()=>view,rayAt(targetHit.x,targetHit.y+6*pxToNdcY),persp,[],true,.05,aperture)?.pick?.entityId).toBe("distant");
+  expect(display.pickExactCurveV2(view,()=>view,rayAt(targetHit.x,targetHit.y+12*pxToNdcY),persp,[],true,.05,aperture)).toBeUndefined();
+  // Line spanning past the camera near plane remains pickable on its visible segment.
+  const midSpan=new THREE.Vector3(-1,2,-2).project(persp);
+  expect(display.pickExactCurveV2(view,()=>view,rayAt(midSpan.x,midSpan.y),persp,[],true,.05,aperture)?.pick?.entityId).toBe("spanning");
+  display.dispose();
+});
+
+it("picks multi-segment nurbs_polyline and conic_polyline curves lying on an exact surface",()=>{
+  const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+  const plane={bodyId:"sheet",placement,
+    positions:[[-2,-2,0],[2,-2,0],[2,2,0],[-2,2,0]] as [number,number,number][],
+    normals:[[0,0,1],[0,0,1],[0,0,1],[0,0,1]] as [number,number,number][],
+    indices:[0,1,2,0,2,3],edges:[[-2,-2,0],[2,-2,0]] as [number,number,number][],
+    triangleFaceIds:["face","face"],edgeSegmentIds:["edge"]};
+  const view:KernelReadProjectionV2={...lineLease,undoDepth:1,redoDepth:0,unavailable:[],caches:[plane],curveCaches:[
+    {entityId:"nurbs-on-plane",representation:"nurbs_polyline",placement:{...placement,origin:{x:-.5,y:.5,z:0}},positions:[[0,0,0],[.5,0,0],[1,.4,0]]},
+    {entityId:"arc-on-plane",representation:"conic_polyline",placement:{...placement,origin:{x:-.5,y:-.5,z:0}},positions:[[0,0,0],[.5,-.2,0],[1,0,0]]},
+  ]};
+  const display=new KernelReadDisplay();display.sync(undefined,view);
+  const ortho=new THREE.OrthographicCamera(-2,2,2,-2,.1,20);
+  ortho.position.z=10;ortho.updateProjectionMatrix();ortho.updateMatrixWorld();
+  const rayAt=(x:number,y:number)=>{const r=new THREE.Raycaster();r.setFromCamera(new THREE.Vector2(x/2,y/2),ortho);return r;};
+  expect(display.pickExactCurveV2(view,()=>view,rayAt(.25,.7),ortho,[],true,.2)?.pick?.entityId).toBe("nurbs-on-plane");
+  expect(display.pickExactCurveV2(view,()=>view,rayAt(0,-.7),ortho,[],true,.2)?.pick?.entityId).toBe("arc-on-plane");
+  display.dispose();
 });
 
 const pane={left:0,top:0,width:400,height:400};

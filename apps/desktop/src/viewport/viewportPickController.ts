@@ -95,17 +95,21 @@ export function pickKernelAt(
   }
   if(intent==="body"&&exact?.view.curveCaches?.length&&curve&&samePane&&host.allows("curve")&&
       (publish||(!host.hasPreview&&!down.ctrlKey&&!down.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey))){
-    const hit=display.pickExactCurveV2(exact.view,curve.readLease,ray,camera,ordinary,down.exactViewAtDown===exact.view,5*pixelWorld);
-    const pick=hit?.pick;
-    if(pick&&!host.lockedCurves.includes(pick.entityId)&&
-        exact.mintCurveAuthority(pick,()=>display.ownsExactCurvePickV2(exact.view,curve.readLease,pick))){
-      const hits=expand({bodies:[],curves:[pick]});
-      if(publish)publish(hits,selectionMode(down,true,down.interactionProfile)!);
-      else if(count(hits)>1)curve.picked(pick,hit.point,hits);
-      else if(count(hits))curve.picked(pick,hit.point);
-      else exact.blocked?.();
+    const EXACT_CURVE_PICK_PX=8;
+    const hit=display.pickExactCurveV2(exact.view,curve.readLease,ray,camera,ordinary,down.exactViewAtDown===exact.view,
+      EXACT_CURVE_PICK_PX*pixelWorld,{px:EXACT_CURVE_PICK_PX,paneHeight:h});
+    if(hit&&!(batch&&hit.surfaceTie)){
+      const pick=hit.pick;
+      if(pick&&!host.lockedCurves.includes(pick.entityId)&&
+          exact.mintCurveAuthority(pick,()=>display.ownsExactCurvePickV2(exact.view,curve.readLease,pick))){
+        const hits=expand({bodies:[],curves:[pick]});
+        if(publish)publish(hits,selectionMode(down,true,down.interactionProfile)!);
+        else if(count(hits)>1)curve.picked(pick,hit.point,hits);
+        else if(count(hits))curve.picked(pick,hit.point);
+        else exact.blocked?.();
+      }
+      return true;
     }
-    if(hit&&!(publish&&hit.surfaceTie))return true;
   }
   const allowed=host.allows(intent==="body"?"solid":"subObject");
   const hit=exact&&display.pickV2(exact,ray,camera,ordinary,allowed&&down.exactViewAtDown===exact.view,radius);
