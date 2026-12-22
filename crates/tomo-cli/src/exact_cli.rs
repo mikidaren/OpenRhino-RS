@@ -805,3 +805,7 @@ pub(crate) fn run_3dm_occurrences(args: &[String]) -> CliResult<Value> {
     }
     Ok(out)
 }
+
+#[path = "wall_thickness_cli.rs"]
+mod wall_thickness_cli;
+pub(crate) use wall_thickness_cli::run_wall_thickness;
