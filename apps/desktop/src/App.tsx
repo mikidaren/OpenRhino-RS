@@ -5323,9 +5323,7 @@ export default function App() {
   });
 
   const modelingStatus = (
-    <ExactRhinoStatusBar
-        selectionSource={exactPicks}
-        readView={readV2}
+    <ExactRhinoStatusBar selectionSource={exactPicks} readView={readV2}
         language={lang}
         cursorPos={cursorPos}
         units={rhinoOptions.units}
@@ -5396,8 +5394,7 @@ export default function App() {
   const openPanel = (tab: DockTab) => () => { if (sunStudyOpen) applySunStudyCommand("SunOff"); setDockTab(tab); setRightDockOpen(true); };
   const rightPanels: RhinoRightPanelPorts = {Properties:openPanel("properties"), Layers:openPanel("layers"),
     Help:openPanel("shortcuts"), LayerStateManager:openPanel("layerStates"), Materials:openPanel("materials"),
-    Sun:() => { if (!sunStudyOpen) runCommand("Sun"); }, BlueprintParameters:() => chooseLayout("split"),
-    KineticTimeline:() => setKineticOpen(v => !v)};
+    Sun:() => { if (!sunStudyOpen) runCommand("Sun"); }, BlueprintParameters:() => chooseLayout("split"), KineticTimeline:() => setKineticOpen(v => !v)};
   const closeRailPanel = () => activeDockPanel === "Sun" ? applySunStudyCommand("SunOff") : setRightDockOpen(false);
   const dockTitle = RHINO_RIGHT_PANELS.find(([id]) => id === dockPanelId)?.[lang === "zh-CN" ? 1 : 2];
   return (
@@ -6126,10 +6123,8 @@ export default function App() {
           </nav>
         ))}
         {rhinoChrome && <RhinoRightPanelRail language={lang} enabledPanels={rightPanels} activePanel={activeDockPanel}
-          extraActivePanels={kineticOpen ? ["KineticTimeline"] : undefined}
-          onClosePanel={closeRailPanel}
-          onDisablePanel={id => { if (id === "KineticTimeline") setKineticOpen(false); }}
-          onPlannedPanel={message => log("info",message)} />}
+          extraActivePanels={kineticOpen ? ["KineticTimeline"] : undefined} onClosePanel={closeRailPanel}
+          onDisablePanel={id => { if (id === "KineticTimeline") setKineticOpen(false); }} onPlannedPanel={message => log("info",message)} />}
       </main>
 
       <Suspense fallback={null}>
@@ -6138,8 +6133,7 @@ export default function App() {
         onUpdateSlider={handleKineticSliderUpdate}
         open={kineticOpen}
         onToggleOpen={() => setKineticOpen((v) => !v)}
-        language={lang}
-        hideCollapsedBar={rhinoChrome}
+        language={lang} hideCollapsedBar={rhinoChrome}
       />
       </Suspense>
 
