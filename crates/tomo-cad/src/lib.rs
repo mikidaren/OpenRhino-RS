@@ -12,6 +12,7 @@ pub mod local_dwg;
 pub mod dxf_export;
 pub mod dxf_import;
 pub mod exact_curves;
+pub mod exact_dxf_candidate;
 pub use exact_curves::exact_dxf_profile;
 pub mod ifc4;
 pub mod model;
