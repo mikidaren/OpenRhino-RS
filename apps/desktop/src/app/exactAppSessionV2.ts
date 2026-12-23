@@ -456,12 +456,12 @@ export async function executeExactAppCommandV2(
   }
   if(angleMeasure||lengthMeasure){
     const pick=lengthMeasure?readCurveSelection?.():undefined;
-    const query=angleMeasure?exactAngleInputV2(raw):
+    const query=angleMeasure?exactAngleInputV2(raw,units):
       !raw.trim()&&pick?.kind==="curve"&&pick.documentId===lease.documentId&&pick.revision===lease.revision&&
         view?.view.curveCaches?.some(cache=>cache.entityId===pick.entityId)
         ?{kind:"length" as const,entityId:pick.entityId}:undefined;
     if(!query){
-      report("info",angleMeasure?"Exact Angle: enter From1=x,y,z To1=x,y,z From2=x,y,z To2=x,y,z (world metres).":
+      report("info",angleMeasure?"Exact Angle: enter From1=x,y,z To1=x,y,z From2=x,y,z To2=x,y,z (world points in document units; each leg must have different endpoints).":
         "Exact Length: select one current standalone exact curve.");
       return true;
     }

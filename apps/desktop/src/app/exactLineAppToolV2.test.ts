@@ -47,13 +47,43 @@ describe("exact Line viewport points",()=>{
     expect(f.session).toBeNull();
     expect(f.report).toHaveBeenLastCalledWith("result","Exact Line complete.");
   });
+  it("arms an any-pane frame and accepts genuine typed world/relative coordinates in project units",async()=>{
+    const f=fixture();
+    f.tool.start();
+    expect(f.session?.viewportPointFrame?.anyPane).toBe(true);
+    const firstText=f.session?.exactDocumentText;
+    expect(firstText?.("r1,2,3")).toBe(true);
+    expect(f.session?.stepIndex).toBe(0);
+    expect(firstText?.("w1000,2000,3000")).toBe(true);
+    expect(f.session?.pickedPoints).toEqual([[1,2,3]]);
+    expect(firstText?.("w9,9,9")).toBe(true); // old stage cannot authorize the endpoint
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(f.session?.exactDocumentText?.("500mm")).toBe(true); // an unproven hover direction cannot be used
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(f.session?.exactDocumentText?.("r500mm,0,2m")).toBe(true);
+    await Promise.resolve();
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    expect(f.execute).toHaveBeenCalledWith({documentId:"exact-doc",revision:5},
+      {type:"line",id:"line-id",start:{x:1,y:2,z:3},end:{x:1.5,y:2,z:5}});
+  });
+  it("can mix a physical start and typed end but never write after the authority is revoked",async()=>{
+    const f=fixture();f.tool.start();await f.tool.point([1,2,3],f.hit());
+    const text=f.session?.exactDocumentText;
+    expect(text?.("w1000,2000,3000")).toBe(true); // coincident
+    expect(text?.("w1,2,NaN")).toBe(true);
+    expect(f.execute).not.toHaveBeenCalled();
+    f.revoke.revision();
+    expect(text?.("w2000,2000,3000")).toBe(true);
+    expect(f.execute).not.toHaveBeenCalled();expect(f.session).toBeNull();
+  });
   it.each(["owner","document","revision","viewport","units","plane","inPlacePlane","escape","replace"] as const)
     ("does not write after %s changes between picks",async key=>{
       const f=fixture();
       f.tool.start();
       await f.tool.point([1,2,3],f.hit());
-      const before=f.hit();
+      const before=f.hit(),text=f.session?.exactDocumentText;
       f.revoke[key]();
+      expect(text?.("w4m,5m,6m")).toBe(true);
       await f.tool.point([4,5,6],before);
       f.tool.reconcile();
       expect(f.execute).not.toHaveBeenCalled();

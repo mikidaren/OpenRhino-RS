@@ -163,13 +163,23 @@ export function useExactPointToolsV2(ports: Ports) {
   const exactLine = useExactLineAppToolV2({
     ...point, id:() => uid("curve"), execute,
     read() {
-      const frame = readFrame();
+      // Keep the raw CPlane stable across panes; the existing any-pane resolver
+      // chooses the corresponding orthogonal work plane for each actual hit.
+      const modelView=ports.isModelView?.()??ports.isPerspective();
+      const unclipped=ports.isClippingActive?!ports.isClippingActive():ports.isPerspective();
+      const frame = modelView&&unclipped?frameForView(false):undefined;
       return frame?.owner.controller.canSave() && lineLayerReady() ? {frame, units:ports.readUnits()} : undefined;
     },
   });
   const exactAngle = useExactAngleAppToolV2({
     ...point,
-    read() {const frame = readFrame(); return frame ? {frame} : undefined;},
+    read() {
+      // Stable raw CPlane, with each actual hit resolved by its own pane.
+      const modelView=ports.isModelView?.()??ports.isPerspective();
+      const unclipped=ports.isClippingActive?!ports.isClippingActive():ports.isPerspective();
+      const frame=modelView&&unclipped?frameForView(false):undefined;
+      return frame?{frame}:undefined;
+    },
     async measure(lease, intent, signal) {
       const owner = ports.exactV2.active(), result = await owner?.controller.queryMeasurement(lease, intent, signal);
       return owner === ports.exactV2.active() && result?.kind === "measurement" && result.measurement.kind === "angle"

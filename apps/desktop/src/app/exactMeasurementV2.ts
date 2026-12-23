@@ -1,4 +1,4 @@
-import {parseModelLength} from "../core/measurement";
+import {parseModelLength,type MeasurementUnit} from "../core/measurement";
 
 /** Command preparation/receipt validation for v2 Rust read-only measurements.
  * The controller must serialize queries in its ready phase, supply the live
@@ -29,6 +29,12 @@ function point(v:unknown):Point|undefined {
 }
 const identifier=(s:unknown):s is string=>typeof s==="string"&&!!s.trim()&&!/[\x00-\x1f\x7f-\x9f]/.test(s);
 
+/** Validate only native leg admission; the angle itself is measured in Rust. */
+export function validAngleLegV2(from:Point,to:Point):boolean {
+  const delta=axes.map(axis=>to[axis]-from[axis]);
+  return delta.every(Number.isFinite)&&delta.some(value=>value!==0);
+}
+
 export function prepareExactMeasurementV2(lease:Lease,query:Query):Plan|undefined {
   if(!identifier(lease.documentId)||new TextEncoder().encode(lease.documentId).length>128||
       !Number.isSafeInteger(lease.revision)||lease.revision<0)return;
@@ -42,7 +48,7 @@ export function prepareExactMeasurementV2(lease:Lease,query:Query):Plan|undefine
     return Object.freeze({kind:"length",lease:pinned,entityId:query.entityId,op:"measure_curve_length",request:read("measure_curve_length",{entityId:query.entityId})});
   } else if(query.kind==="angle"){
     const from1=point(query.from1),to1=point(query.to1),from2=point(query.from2),to2=point(query.to2);
-    if(from1&&to1&&from2&&to2)return Object.freeze({kind:"angle",lease:pinned,op:"measure_angle",request:read("measure_angle",{from1,to1,from2,to2})});
+    if(from1&&to1&&from2&&to2&&validAngleLegV2(from1,to1)&&validAngleLegV2(from2,to2))return Object.freeze({kind:"angle",lease:pinned,op:"measure_angle",request:read("measure_angle",{from1,to1,from2,to2})});
   } else if(query.kind==="distance"){
     const start=point(query.start),end=point(query.end);
     if(start&&end)return Object.freeze({kind:"distance",lease:pinned,op:"execute",request:request({type:"distance",start,end})});
@@ -90,19 +96,19 @@ export function decodeExactMeasurementV2(plan:Plan,raw:unknown,current:Lease|und
 }
 
 
-/** Angle follows Distance's named absolute SI point convention. */
-export function exactAngleInputV2(raw:string):Extract<Query,{kind:"angle"}>|undefined {
+/** Named world points use document units unless an explicit suffix overrides them. */
+export function exactAngleInputV2(raw:string,units:MeasurementUnit="m"):Extract<Query,{kind:"angle"}>|undefined {
   if(raw.length>512)return;
   const tokens=raw.trim().replace(/\s*([=,])\s*/g,"$1").split(/\s+/), fields=new Map<string,Point>();
   if(tokens.length!==4)return;
   for(const token of tokens){
     const match=/^(from1|to1|from2|to2)=(.*)$/i.exec(token);
     if(!match)return;
-    const key=match[1].toLowerCase(), xyz=match[2].split(",").map(x=>parseModelLength(x));
+    const key=match[1].toLowerCase(), xyz=match[2].split(",").map(x=>parseModelLength(x,units));
     if(fields.has(key)||xyz.length!==3||!xyz.every(finite))return;
     const [x,y,z]=xyz;
     fields.set(key,{x,y,z});
   }
   const from1=fields.get("from1"),to1=fields.get("to1"),from2=fields.get("from2"),to2=fields.get("to2");
-  if(from1&&to1&&from2&&to2)return {kind:"angle",from1,to1,from2,to2};
+  if(from1&&to1&&from2&&to2&&validAngleLegV2(from1,to1)&&validAngleLegV2(from2,to2))return {kind:"angle",from1,to1,from2,to2};
 }

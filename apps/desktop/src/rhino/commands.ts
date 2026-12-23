@@ -2577,7 +2577,7 @@ const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, E
   ["ChamferEdge",{summary:"Bevel one selected exact edge",prompt:"ChamferEdge — select an exact edge and enter Distance=.",options:[exactOption("Distance","number")]}],
   ["Shell",{summary:"Shell a selected exact body or open selected exact faces",prompt:"Shell — select a body or face, enter Thickness= [Boundary=Closed|Open].",options:[exactOption("Thickness","number"),exactOption("Boundary","string")]}],
   ["Angle",{summary:"Measure two world directions in the exact Rust session",
-    prompt:"Angle — From1=x,y,z To1=x,y,z From2=x,y,z To2=x,y,z (world metres).",
+    prompt:"Angle — From1=x,y,z To1=x,y,z From2=x,y,z To2=x,y,z (world points in document units; explicit suffixes override).",
     options:["From1","To1","From2","To2"].map(key=>exactOption(key,"vec3"))}],
   ["Length",{summary:"Measure a selected supported exact curve in Rust",
     prompt:"Length — select one supported standalone exact curve. No sampled approximation.",options:[]}],
