@@ -721,6 +721,15 @@ export class KernelReadDisplay {
     return {resident:item,kind,index,hit};
   }
 
+  raycastSurfacePointV2(ray:THREE.Raycaster,camera:THREE.Camera):{point:[number,number,number];distance:number}|null {
+    const surfaces=[...this.#residents.map(r=>r.surface),...(this.#native?.occluders??[])].filter(objectVisible);
+    if(!surfaces.length)return null;
+    const clips=this.#surface.clippingPlanes??[];
+    const hit=ray.intersectObjects(surfaces,false).find(h=>
+      withinClip(camera,h.point)&&clips.every(pl=>pl.distanceToPoint(h.point)>=-1e-6));
+    return hit?{point:[hit.point.x,hit.point.y,hit.point.z],distance:hit.distance}:null;
+  }
+
   nativeBounds(view:KernelReadProjectionV2):THREE.Box3|null {
     if(this.#frameV2!==view||!this.#native)return null;
     const box=new THREE.Box3().setFromObject(this.#native.root);

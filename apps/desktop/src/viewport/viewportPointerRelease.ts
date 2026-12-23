@@ -23,7 +23,7 @@ export function createPointerRelease(
     "frontRectangleRegionAt" | "curveCoversRectangleRim" | "setHoverSnap" | "setHoverScreen" |
     "cacheHoverPick" | "pickSubObjectAt" | "singlePhysicalEdge" | "renderTokenRef" |
     "pickLightOrAnnotationAt" | "pickComponentEdges" | "computeMarqueeSelection" |
-    "computeMarqueeCurveSelection" | "containerSize" | "exactUi" | "paneRectForPreset" | "referenceInputs" | "osnapSuspended" | "activeRhinoDirection"
+    "computeMarqueeCurveSelection" | "containerSize" | "exactUi" | "paneRectForPreset" | "referenceInputs" | "osnapSuspended" | "activeRhinoDirection" | "activeRhinoElevator" | "beginRhinoElevator" | "clearRhinoElevator"
   >,
   wrap: HTMLDivElement, groupClicks: ReturnType<typeof createWorkspaceGroupClickSeries<NativeBlockClickV2>>, refreshAfterNavigation: (event: MouseEvent) => void,
 ) {
@@ -37,7 +37,7 @@ export function createPointerRelease(
     frontRectangleRegionAt, curveCoversRectangleRim, setHoverSnap, setHoverScreen, cacheHoverPick,
     pickSubObjectAt, singlePhysicalEdge, renderTokenRef, pickLightOrAnnotationAt,
     pickComponentEdges, computeMarqueeSelection, computeMarqueeCurveSelection, containerSize,
-    exactUi, paneRectForPreset, referenceInputs, osnapSuspended, activeRhinoDirection,
+    exactUi, paneRectForPreset, referenceInputs, osnapSuspended, activeRhinoDirection, activeRhinoElevator, beginRhinoElevator, clearRhinoElevator,
   } = host;
   const pickOwnedGeometry=(e:PointerEvent,down:DownInfo,intent:"body"|"subObject")=>{
     const current=exactBatchPostSelectV2(sessionRef.current),publish=exactUi.current.onExactMarquee;
@@ -232,6 +232,15 @@ export function createPointerRelease(
           if (axis !== undefined && points?.length &&
               !validAxisPreview(points[points.length - 1]!, computed.point, axis)) return;
           const rect = wrap.getBoundingClientRect();
+          const inElevator = !!activeRhinoElevator(down.pane);
+          if (!inElevator && (e.ctrlKey || e.metaKey || down.selectionCtrlKey) && !e.altKey && !e.shiftKey &&
+              beginRhinoElevator(down.pane, computed.point)) {
+            setHoverScreen({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+            setHoverSnap(computed.snap);
+            cacheHoverPick(computed, e.clientX, e.clientY, down.pane, false);
+            return;
+          }
+          if (inElevator) clearRhinoElevator();
           setHoverScreen({ x: e.clientX - rect.left, y: e.clientY - rect.top });
           setHoverSnap(computed.snap);
           cacheHoverPick(computed, e.clientX, e.clientY, down.pane,e.shiftKey);

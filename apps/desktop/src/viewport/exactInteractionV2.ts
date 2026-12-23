@@ -62,13 +62,39 @@ export function appendExactSnapsV2(candidates:SnapCandidate[],segments:SnapSegme
   }
   for(const curve of view.curveCaches??[]){
     if(hiddenCurves.has(curve.entityId)||!visible(curve.entityId)||curve.positions.length<2)continue;
-    const first=world(curve.positions[0],curve.placement);
-    let last=first;
-    for(let i=1;i<curve.positions.length;i++){
-      const next=world(curve.positions[i],curve.placement);seg(last,next);last=next;
+    const pts=curve.positions.map(p=>world(p,curve.placement));
+    for(let i=1;i<pts.length;i++)seg(pts[i-1]!,pts[i]!);
+    const first=pts[0]!, last=pts[pts.length-1]!;
+    const closed=key(first)===key(last);
+    if(!closed){end(first);end(last);}
+    if(curve.representation==="line"){mid(first,last);continue;}
+    if(curve.representation!=="nurbs_polyline")continue;
+    const verts:Point[]=[];
+    for(const p of pts){
+      const prev=verts[verts.length-1];
+      if(!prev||Math.hypot(p[0]-prev[0],p[1]-prev[1],p[2]-prev[2])>1e-9)verts.push(p);
     }
-    if(key(first)!==key(last)){end(first);end(last);}
-    if(curve.representation==="line")mid(first,last);
+    const isClosed=verts.length>=2&&key(verts[0]!)===key(verts[verts.length-1]!);
+    if(isClosed)verts.pop();
+    const n=verts.length;
+    if(n<2)continue;
+    const anchors=new Set<number>();
+    if(!isClosed){anchors.add(0);anchors.add(n-1);}
+    const unit=(a:Point,b:Point):Point|null=>{
+      const dx=b[0]-a[0],dy=b[1]-a[1],dz=b[2]-a[2],len=Math.hypot(dx,dy,dz);
+      return len>1e-12?[dx/len,dy/len,dz/len]:null;
+    };
+    const startIdx=isClosed?0:1, endIdx=isClosed?n:n-1;
+    for(let i=startIdx;i<endIdx;i++){
+      if(isClosed&&n<3)break;
+      const u=unit(verts[(i+n-1)%n]!,verts[i]!),v=unit(verts[i]!,verts[(i+1)%n]!);
+      if(u&&v&&u[0]*v[0]+u[1]*v[1]+u[2]*v[2]<0.97){end(verts[i]!);anchors.add(i);}
+    }
+    const segCount=isClosed?n:n-1;
+    for(let i=0;i<segCount;i++){
+      const next=(i+1)%n;
+      if(anchors.has(i)&&anchors.has(next))mid(verts[i]!,verts[next]!);
+    }
   }
 }
 
