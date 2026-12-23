@@ -26,7 +26,7 @@ pub enum ArchiveLocalMaterializedDomain {
     Surface { u: [f64; 2], v: [f64; 2] },
 }
 
-enum Prepared<'a> {
+pub(super) enum Prepared<'a> {
     Line(PreparedNative3dmReferenceLine<'a>),
     Polyline(PreparedNative3dmReferencePolyline<'a>),
     Surface(PreparedNative3dmReferenceSurface<'a>),
@@ -134,10 +134,19 @@ fn curve_entity(id: EntityIdV2, c: &NurbsCurve) -> KernelEntityV2 {
         curve: Curve3D::NurbsCurve { curve: c.clone() },
     }
 }
-fn freeze_new_reference<'a>(
-    prepared: Prepared<'a>,
-    checkpoint_sha: impl Fn(&[u8]) -> R<[u8; 32]>,
-) -> SR<MaterializedArchiveLocalReference<'a>> {
+pub(super) struct PlannedReferenceEntity<'a> {
+    pub(super) source: &'a Native3dmLocalReference,
+    pub(super) source_sha256: [u8; 32],
+    pub(super) source_unit: Native3dmReferenceLengthUnit,
+    pub(super) source_object_id: [u8; 16],
+    pub(super) source_layer: (i32, [u8; 16]),
+    pub(super) source_domain: ArchiveLocalMaterializedDomain,
+    pub(super) carrier: ArchiveLocalReferenceCarrier,
+    pub(super) coordinate_bound_m: f64,
+    pub(super) entity: KernelEntityV2,
+}
+
+pub(super) fn plan_reference_entity<'a>(prepared: Prepared<'a>) -> SR<PlannedReferenceEntity<'a>> {
     use ArchiveLocalMaterializedDomain as Domain;
     use ArchiveLocalReferenceCarrier as Carrier;
     let (
@@ -208,6 +217,34 @@ fn freeze_new_reference<'a>(
             )
         }
     };
+    Ok(PlannedReferenceEntity {
+        source,
+        source_sha256,
+        source_unit,
+        source_object_id,
+        source_layer,
+        source_domain,
+        carrier,
+        coordinate_bound_m,
+        entity,
+    })
+}
+
+fn freeze_new_reference<'a>(
+    prepared: Prepared<'a>,
+    checkpoint_sha: impl Fn(&[u8]) -> R<[u8; 32]>,
+) -> SR<MaterializedArchiveLocalReference<'a>> {
+    let PlannedReferenceEntity {
+        source,
+        source_sha256,
+        source_unit,
+        source_object_id,
+        source_layer,
+        source_domain,
+        carrier,
+        coordinate_bound_m,
+        entity,
+    } = plan_reference_entity(prepared)?;
     let entity_id = entity.id();
     let mut draft = KernelSessionV2::new("isolated-3dm-reference")?;
     let reply = draft.import_entities_atomic_at(0, vec![entity.clone()])?;

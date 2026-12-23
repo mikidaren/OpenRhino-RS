@@ -81,6 +81,9 @@ pub struct Native3dmRoleLayerEvidence<'a> {
 }
 
 impl<'a> Native3dmRoleLayerEvidence<'a> {
+    pub(super) fn source(&self) -> &'a Native3dmLocalReference {
+        self.source
+    }
     pub fn source_sha256(&self) -> [u8; 32] {
         self.source_sha256
     }
