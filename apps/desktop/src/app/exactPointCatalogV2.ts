@@ -8,6 +8,9 @@ import {rectanglePolygonExactPointCommandsV2} from "./rectanglePolygonExactPoint
 const definitions:Readonly<Record<string,ExactPointDefinitionV2>>={
   Point:standalonePointV2, Points:standalonePointV2,
   ...pathExactPointCommandsV2,
+  // The exact named curve remains available; a bare command uses the existing
+  // native control-point workflow instead of requiring a weighted JSON-like draft.
+  NurbsCurve:pathExactPointCommandsV2.Curve,
   ...conicExactPointCommandsV2,
   Plane:{start:startPlaneV2},
   Plane3Point:{start:startPlane3PointV2},
@@ -24,6 +27,7 @@ export function exactPointDefinitionV2(name:string){
 export function keepsExplicitExactCurveV2(name:string,raw:string){
   return ({
     Polyline:/^points\s*=/i,
+    NurbsCurve:/\S/,
     Rectangle:/^(?:width|height|origin)\s*=/i,
     Circle:/^(?:radius|center)\s*=/i,
     Arc:/^(?:radius|start|end|center)\s*=/i,

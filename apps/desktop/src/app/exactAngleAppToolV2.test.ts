@@ -33,6 +33,8 @@ describe("exact Angle viewport points",()=>{
     const f=fixture();
     f.tool.start();
     expect(f.session?.commandName).toBe("Angle");
+    expect(f.session?.viewportPointFrame?.anyPane).toBe(true);
+    expect(f.session?.viewportPointFrame?.basePlane).toBe(f.session?.viewportPointFrame?.plane);
     const first=f.hit(),a:CPlanePt=[...points[0]];
     await f.tool.point(a);
     await f.tool.point(a,{...first,generation:3});
@@ -55,6 +57,21 @@ describe("exact Angle viewport points",()=>{
     // Real point angle is 90°. Report the stubbed 135° verbatim, proving no local math.
     expect(f.report).toHaveBeenLastCalledWith("result","Exact Angle: 135°.");
     expect(f.session).toBeNull();
+  });
+  it("rejects a coincident leg endpoint in its own step but allows a repeated shared vertex",async()=>{
+    const f=fixture();f.tool.start();
+    await f.tool.point([0,0,0],f.hit());
+    await f.tool.point([0,0,0],f.hit());
+    expect(f.session?.stepIndex).toBe(1);
+    expect(f.report).toHaveBeenLastCalledWith("info","Angle: choose a different finite endpoint for this leg.");
+    await f.tool.point([1,0,0],f.hit());
+    await f.tool.point([0,0,0],f.hit());
+    await f.tool.point([0,0,0],f.hit());
+    expect(f.session?.stepIndex).toBe(3);expect(f.measure).not.toHaveBeenCalled();
+    await f.tool.point([0,0,1],f.hit());
+    expect(f.measure).toHaveBeenCalledTimes(1);
+    expect(f.measure).toHaveBeenCalledWith({documentId:"angle-doc",revision:5},
+      {kind:"angle",from1:{x:0,y:0,z:0},to1:{x:1,y:0,z:0},from2:{x:0,y:0,z:0},to2:{x:0,y:0,z:1}},expect.any(AbortSignal));
   });
   it.each(["owner","document","revision","viewport","plane","mutatePlane","escape","replace"] as const)
     ("never queries stale picks after %s changes",async key=>{

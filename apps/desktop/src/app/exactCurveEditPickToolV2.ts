@@ -66,5 +66,5 @@ export function createExactCurveEditPickToolV2(ports:Ports){
     if(pending.ids.length<2){ports.report("info","Exact JoinCurves: select at least two curves in order.");return true;}
     return commit(pending);
   }
-  return {start,cancel,pick,finish};
+  return {start,cancel,pick,finish,awaitingConfirmation:()=>pending?.name==="JoinCurves"};
 }

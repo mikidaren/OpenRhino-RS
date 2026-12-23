@@ -68,3 +68,12 @@ it("accepts four distinct world-angle fields and never calculates in the parser"
   expect(exactAngleInputV2("From1=0,0,0 To1=1,0,0 From2=0,0,0 From1=0,1,0")).toBeUndefined();
   expect(exactAngleInputV2("From1=0,0,0 To1=1,0,0 From2=0,0,0 To2=0,1,0 Extra=7")).toBeUndefined();
 });
+
+it("maps bare coordinates in document units, explicit suffixes override; rejects invalid or degenerate legs",()=>{
+  const form="From1=0,0,0 To1=1000,0,0 From2=0,0,0 To2=1000,1m,0";
+  expect(exactAngleInputV2(form,"mm")).toEqual({kind:"angle",from1:vec(0,0,0),to1:vec(1,0,0),from2:vec(0,0,0),to2:vec(1,1,0)});
+  expect(exactAngleInputV2(form,"m")?.to2).toEqual(vec(1000,1,0));
+  expect(exactAngleInputV2("From1=0,0,0 To1=0,0,0 From2=0,0,0 To2=0,1m,0","mm")).toBeUndefined();
+  expect(exactAngleInputV2("From1=0,0,0 To1=1,0,0 From2=0,0,0 To2=NaN,0,0","mm")).toBeUndefined();
+  expect(prepareExactMeasurementV2(lease,{kind:"angle",from1:vec(0,0,0),to1:vec(0,0,0),from2:vec(0,0,0),to2:vec(1,0,0)})).toBeUndefined();
+});

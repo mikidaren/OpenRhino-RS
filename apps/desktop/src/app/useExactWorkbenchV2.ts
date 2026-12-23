@@ -229,7 +229,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     cancel(announce?:boolean){const a=cornerTool.cancel(announce),b=ordered.cancel(announce);return exactCurveEdit.cancel(announce)||a||b;},
     finish:async()=>ordered.active()?ordered.finish():cornerTool.finish()||await exactCurveEdit.finish(),
     retireOrdered:()=>ordered.cancel(false),
-    text:(raw:string)=>ordered.text(raw)||cornerTool.text(raw),active:()=>ordered.active()||cornerTool.active(),
+    text:(raw:string)=>ordered.text(raw)||cornerTool.text(raw),active:()=>ordered.active()||cornerTool.active()||exactCurveEdit.awaitingConfirmation(),
   }),[cornerTool,exactCurveEdit,ordered]);
   const viewV2=useMemo(()=>{
     if (!bodyBindingV2 || !subBindingV2) return;

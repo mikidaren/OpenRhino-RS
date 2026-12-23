@@ -3,6 +3,7 @@ import type {InteractiveSessionState,InteractiveViewportPointSource} from "../ty
 import type {CPlanePt,CPlaneState} from "../viewport/cplane";
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
 import type {ExactMoveFrameV2} from "./exactTwoPointMoveV2";
+import {validAngleLegV2} from "./exactMeasurementV2";
 
 type Report=(level:"info"|"error"|"result",message:string)=>void;
 type Context=Readonly<{frame:ExactMoveFrameV2}>;
@@ -26,7 +27,8 @@ const basis=(plane:CPlaneState)=>[plane.origin,plane.xAxis,plane.yAxis].every(fi
 const xyz=([x,y,z]:CPlanePt):WorldPoint=>Object.freeze({x,y,z});
 
 /** Four distinct pick stages, not four required distinct coordinates. Rust
- * decides whether either directed leg is degenerate. No math or writes here. */
+ * measures the directed legs; identical endpoints on either leg are refused.
+ * No local angle computation or writes here. */
 export function createExactAngleAppToolV2(ports:()=>ExactAngleToolPortsV2){
   type Gesture={
     session:InteractiveSessionState;lease:ExactAuthoringLeaseV2;
@@ -48,7 +50,7 @@ export function createExactAngleAppToolV2(ports:()=>ExactAngleToolPortsV2){
     start(){
       const host=ports(), context=host.read();
       if(active||host.readSession()||!context){
-        host.report("info","Angle: pick four points in the single Perspective view.");
+        host.report("info","Angle: pick four points in an unclipped model viewport.");
         return;
       }
       const {owner,documentId,revision,viewportGeneration,cplane}=context.frame, initial=basis(cplane);
@@ -63,7 +65,7 @@ export function createExactAngleAppToolV2(ports:()=>ExactAngleToolPortsV2){
       };
       const session:InteractiveSessionState={commandName:"Angle",stepIndex:0,prompt:prompts[0],options:{},pickedPoints:[],
         pickConstraint:{kind:"cplane"},canFinishWithEnter:false,selectedTargetIds:[],sourceCurve:null,
-        viewportPointFrame:Object.freeze({plane:cplane,preset:"perspective"})};
+        viewportPointFrame:Object.freeze({plane:cplane,preset:"perspective",anyPane:true,basePlane:cplane})};
       active={session,lease,live,points:[]};
       host.setSession(session);
       host.report("info",session.prompt);
@@ -81,6 +83,9 @@ export function createExactAngleAppToolV2(ports:()=>ExactAngleToolPortsV2){
       if(host.readSession()!==g.session||!current||!g.live(current)){clear(g);return;}
       if(!finitePoint(point)||source?.session!==g.session||source.frame!==g.session.viewportPointFrame||
          source.generation!==current.frame.viewportGeneration)return;
+      if(g.points.length%2===1&&!validAngleLegV2(xyz(g.points[g.points.length-1]),xyz(point))){
+        host.report("info","Angle: choose a different finite endpoint for this leg.");return;
+      }
       g.points.push([...point]);
       if(g.points.length<4){
         g.session={...g.session,stepIndex:g.points.length,pickedPoints:g.points.map(p=>[...p]),prompt:prompts[g.points.length]};

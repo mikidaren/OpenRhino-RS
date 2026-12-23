@@ -3,6 +3,9 @@ import {WORLD_FRONT_CPLANE,WORLD_TOP_CPLANE} from "../viewport/cplane";
 import {findCommandSpec} from "../rhino/commands";
 import type {ExactPointDraftV2,ExactPointInputV2} from "./exactPointCommandV2";
 import {pathExactPointCommandsV2 as commands} from "./pathExactPointCommandsV2";
+import {exactPointDefinitionV2,keepsExplicitExactCurveV2} from "./exactPointCatalogV2";
+import {prepareExactCurveV2} from "./exactCurveV2";
+import {exactFrameFromCPlaneV2} from "./exactAppSessionV2";
 
 const context={id:"drawn",plane:WORLD_TOP_CPLANE,units:"mm"} as const;
 const advance=(draft:ExactPointDraftV2,input:ExactPointInputV2):ExactPointDraftV2=>{
@@ -51,4 +54,15 @@ describe("exact Rhino curve point commands",()=>{
     expect(commands.InterpCrv.start("Degree=2",context)).toBeUndefined();
     expect(commands.Curve.start("Degree=2",context)?.canFinish).toBe(false);
   });
+});
+
+it("NurbsCurve bare is an actual control point command, while a named weighted spline keeps the explicit native grammar",()=>{
+  const explicit="Degree=2 Knots=0,0,0,1,1,1 Controls=0,0,0,1|1000,1000,0,2|2000,0,0,1";
+  const start=exactPointDefinitionV2("NurbsCurve")?.start("",context);expect(start).toBeDefined();expect(start!.prompt).toContain("control point");
+  expect(keepsExplicitExactCurveV2("NurbsCurve",explicit)).toBe(true);
+  expect(keepsExplicitExactCurveV2("NurbsCurve"," ")).toBe(false);
+  let draft=start!;for(const point of [[0,0,0],[1,1,0],[2,1,0],[3,0,0]] as const)draft=advance(draft,{kind:"point",point:[...point]});
+  expect(draft.preview?.([4,1,0])?.guideLines).toHaveLength(4);
+  expect(draft.step({kind:"finish"})).toEqual({prepareRequest:{type:"curve_points",bodyId:"drawn",points:[{x:0,y:0,z:0},{x:1,y:1,z:0},{x:2,y:1,z:0},{x:3,y:0,z:0}],mode:"controls",closed:false}});
+  expect(prepareExactCurveV2("NurbsCurve",explicit,"mm","weighted",exactFrameFromCPlaneV2(WORLD_TOP_CPLANE))).toMatchObject({type:"nurbs_curve",degree:2,controls:[[0,0,0,1],[1,1,0,2],[2,0,0,1]]});
 });
