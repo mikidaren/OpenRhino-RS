@@ -182,6 +182,7 @@ export function collectExactCurveHits<T extends { wire: THREE.Line }>(
       const geometry = wire.geometry;
       const pos = geometry.getAttribute("position");
       if (!pos) continue;
+      wire.updateWorldMatrix(true, false);
       if (geometry.boundingSphere === null) geometry.computeBoundingSphere();
       sphere.copy(geometry.boundingSphere!).applyMatrix4(wire.matrixWorld);
       sphereCenterCam.copy(sphere.center).applyMatrix4(camera.matrixWorldInverse);
@@ -264,6 +265,7 @@ export function collectExactCurveHits<T extends { wire: THREE.Line }>(
     const geometry = wire.geometry;
     const pos = geometry.getAttribute("position");
     if (!pos) continue;
+    wire.updateWorldMatrix(true, false);
     if (geometry.boundingSphere === null) geometry.computeBoundingSphere();
     sphere.copy(geometry.boundingSphere!).applyMatrix4(wire.matrixWorld);
     sphere.radius += radius;

@@ -121,7 +121,6 @@ export function createOrderedBooleanV2(p: M2ToolPorts): M2Tool {
         return true;
       }
       s.step = "second";
-      p.clear();
       say(s);
       return true;
     }

@@ -90,8 +90,14 @@ function start(raw:string,ctx:Context,vertical:boolean):Draft|undefined {
         if(!axis)return {error:"Pick a valid base edge."};
         const offset=widthAt(a,axis,p),height=length(offset),width=length(sub(b,a)),y=unit(offset);
         if(!width||!height||!y)return {error:"Choose a nonzero height away from the base edge."};
-        const corners:[[number,number],[number,number],[number,number],[number,number]]=[[0,0],[width,0],[width,height],[0,height]];
-        const profile={bodyId:ctx.id,frame:{origin:unsignedZero(a),xAxis:unsignedZero(axis),yAxis:unsignedZero(y),normal:unsignedZero(cross(axis,y))},
+        let frameY=y,frameNormal=cross(axis,y);
+        let corners:[[number,number],[number,number],[number,number],[number,number]]=[[0,0],[width,0],[width,height],[0,height]];
+        if(!vertical&&up&&Math.abs(dot(frameNormal,up))>1-1e-6&&dot(frameNormal,up)<0){
+          frameNormal=mul(frameNormal,-1);
+          frameY=mul(frameY,-1);
+          corners=[[0,0],[0,-height],[width,-height],[width,0]];
+        }
+        const profile={bodyId:ctx.id,frame:{origin:unsignedZero(a),xAxis:unsignedZero(axis),yAxis:unsignedZero(frameY),normal:unsignedZero(frameNormal)},
           outer:corners.map((start,i)=>({type:"line",start,end:corners[(i+1)%4]})),holes:[]};
         return {command:{type:"planar_srf_profile",profile}};
       },
@@ -171,7 +177,12 @@ export function startSrfPtV2(raw:string,ctx:Context):Draft|undefined {
   }
   function triangleOrQuadPlanar(pts:Pt[]):{command:Readonly<Record<string,unknown>>}|{error:string} {
     const a=pts[0],b=pts[1],c=pts[2];
-    const xAxis=unit(sub(b,a)),normal=unit(cross(sub(b,a),sub(c,a)));
+    const xAxis=unit(sub(b,a));
+    let normal=unit(cross(sub(b,a),sub(c,a)));
+    const cplaneUp=unit(cross(ctx.plane.xAxis,ctx.plane.yAxis));
+    if(normal&&cplaneUp&&Math.abs(dot(normal,cplaneUp))>1-1e-6&&dot(normal,cplaneUp)<0){
+      normal=mul(normal,-1);
+    }
     const yAxis=xAxis&&normal?unit(cross(normal,xAxis)):undefined;
     if(!xAxis||!normal||!yAxis)return {error:"Pick three non-collinear points."};
     const uv=pts.map(p=>[dot(sub(p,a),xAxis),dot(sub(p,a),yAxis)] as [number,number]);

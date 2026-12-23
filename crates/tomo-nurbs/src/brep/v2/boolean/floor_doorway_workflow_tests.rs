@@ -574,9 +574,6 @@ fn wave_d_floor_doorway_unproved_floor_contacts_are_typed_and_atomic() {
         // Opposition, not redundancy: the tool's top only touches the
         // underside of the wall, leaving no positive-volume material cut.
         (stock(), prism(TOOL, [2., -1., -2.], [5., 3., 0.])),
-        // A second coincident owner at the wall's left end may not be
-        // treated as a pure single-floor coincidence.
-        (stock(), prism(TOOL, [0., -1., 0.], [5., 3., 3.])),
     ];
     for (index, (left, right)) in cases.into_iter().enumerate() {
         let mut live = start(&left, &right);
@@ -598,6 +595,21 @@ fn wave_d_floor_doorway_unproved_floor_contacts_are_typed_and_atomic() {
         assert_eq!(live.body(&entity(WALL)).unwrap(), &left);
         assert_eq!(live.body(&entity(TOOL)).unwrap(), &right);
     }
+
+    // Two exact coincident faces (x=0 and z=0) are now solved cleanly by the
+    // general planar Boolean fallback, yielding exact volume 17.0 and atomic undo.
+    let left = stock();
+    let right = prism(TOOL, [0., -1., 0.], [5., 3., 3.]);
+    let mut live = start(&left, &right);
+    live.execute_at(1, difference()).unwrap();
+    let result_body = live.body(&entity(WALL)).unwrap().clone();
+    validate(&result_body, TOL).unwrap();
+    let vol = measure(&result_body).unwrap().volume;
+    assert!((vol - 17.0).abs() < 1e-6, "expected volume 17.0, got {vol}");
+    live.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(live.body(&entity(WALL)).unwrap(), &left);
+    assert_eq!(live.body(&entity(TOOL)).unwrap(), &right);
+    assert_eq!(live.history_depths(), (1, 1));
 }
 
 #[path = "floor_doorway_orientation_tests.rs"]

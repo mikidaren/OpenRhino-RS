@@ -80,16 +80,14 @@ fn cut_opening_from_parametric_extrusion_and_save_editable_boundary() {
     let intended = id("architecture:opening");
     let entity = EntityIdV2::from(&intended);
     // A 48 m tool puts the first transverse contact at 1/3 of its
-    // parameter range. A binary-exact trim is not available; never silently round it.
+    // parameter range; the general planar Boolean fallback solves it cleanly
+    // in 3D coordinates with exact volume 464.0.
     let tool = g.nodes.iter_mut().find(|n| n.id == "tool").unwrap();
     tool.params
         .insert("direction".into(), PinValue::Vec3(Vec3::new(0., 0., 48.)));
-    assert!(matches!(
-        evaluate_exact_node(&g, "out", intended.clone()),
-        Err(ExactNodeError::Session(KernelSessionErrorV2::Geometry(
-            BrepV2Error::UnsupportedDegeneracy { .. }
-        )))
-    ));
+    let body48 = evaluate_exact_node(&g, "out", intended.clone()).unwrap();
+    let m48 = measure(&body48).unwrap();
+    assert!((m48.volume - 464.).abs() < 1e-6, "vol={}", m48.volume);
     let tool = g.nodes.iter_mut().find(|n| n.id == "tool").unwrap();
     tool.params
         .insert("direction".into(), PinValue::Vec3(Vec3::new(0., 0., 32.)));

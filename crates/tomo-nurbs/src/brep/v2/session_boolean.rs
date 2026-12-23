@@ -172,20 +172,33 @@ fn placed_boolean(
     ) {
         return result;
     }
-    if a.placement == b.placement {
-        return boolean_op(a, b, op, GEOMETRY_TOLERANCE);
-    }
-    let rebased = reframe(b, a.placement)?;
-    let mut out = boolean_op(a, &rebased, op, GEOMETRY_TOLERANCE)?;
-    for part in &mut out.bodies {
-        if part == &rebased {
-            *part = b.clone();
-        } else if part.id == b.id {
-            // A surviving operand keeps its authored pivot and frame even when trimmed.
-            *part = reframe(part, b.placement)?;
+    let strict = (|| {
+        if a.placement == b.placement {
+            return boolean_op(a, b, op, GEOMETRY_TOLERANCE);
+        }
+        let rebased = reframe(b, a.placement)?;
+        let mut out = boolean_op(a, &rebased, op, GEOMETRY_TOLERANCE)?;
+        for part in &mut out.bodies {
+            if part == &rebased {
+                *part = b.clone();
+            } else if part.id == b.id {
+                // A surviving operand keeps its authored pivot and frame even when trimmed.
+                *part = reframe(part, b.placement)?;
+            }
+        }
+        Ok(out)
+    })();
+    match strict {
+        Ok(out) => Ok(out),
+        Err(err) => {
+            if let Some(Ok(out)) =
+                crate::brep::v2::boolean::planar_general::try_boolean(a, b, op, GEOMETRY_TOLERANCE)
+            {
+                return Ok(out);
+            }
+            Err(err)
         }
     }
-    Ok(out)
 }
 
 fn reframe(
