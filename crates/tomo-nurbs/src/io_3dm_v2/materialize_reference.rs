@@ -10,6 +10,7 @@ pub enum ArchiveLocalReferenceCarrier {
     LineCurve,
     PolylineCurve,
     PolynomialNurbsSurface,
+    RectangularExtrusion,
 }
 
 /// An explicit local-coordinate copy intent. The owning host is responsible
@@ -23,13 +24,23 @@ pub enum ArchiveLocalReferenceCopyScope {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ArchiveLocalMaterializedDomain {
     Curve([f64; 2]),
-    Surface { u: [f64; 2], v: [f64; 2] },
+    Surface {
+        u: [f64; 2],
+        v: [f64; 2],
+    },
+    /// Literal source parameters, not a claim about newly built B-Rep charts.
+    ExtrusionSource {
+        profile_parameters: [f64; 5],
+        path_domain: [f64; 2],
+        path_fraction: [f64; 2],
+    },
 }
 
 pub(super) enum Prepared<'a> {
     Line(PreparedNative3dmReferenceLine<'a>),
     Polyline(PreparedNative3dmReferencePolyline<'a>),
     Surface(PreparedNative3dmReferenceSurface<'a>),
+    Extrusion(PreparedNative3dmReferenceExtrusion<'a>),
 }
 
 /// Local-only, non-serializable authority handle around a newly verified
@@ -99,15 +110,20 @@ impl<'a> Native3dmIndependentSelection<'a> {
         match scope {
             ArchiveLocalReferenceCopyScope::RawArchiveCoordinatesAsNewIsolatedReference => {}
         }
-        let prepared = match carrier {
-            ArchiveLocalReferenceCarrier::LineCurve => Prepared::Line(self.prepare_line()?),
-            ArchiveLocalReferenceCarrier::PolylineCurve => {
-                Prepared::Polyline(self.prepare_polyline()?)
-            }
-            ArchiveLocalReferenceCarrier::PolynomialNurbsSurface => {
-                Prepared::Surface(self.prepare_surface()?)
-            }
-        };
+        let prepared =
+            match carrier {
+                ArchiveLocalReferenceCarrier::LineCurve => Prepared::Line(self.prepare_line()?),
+                ArchiveLocalReferenceCarrier::PolylineCurve => {
+                    Prepared::Polyline(self.prepare_polyline()?)
+                }
+                ArchiveLocalReferenceCarrier::PolynomialNurbsSurface => {
+                    Prepared::Surface(self.prepare_surface()?)
+                }
+                ArchiveLocalReferenceCarrier::RectangularExtrusion => return Err(unsupported(
+                    "use a complete prepared rectangular Extrusion for isolated materialization",
+                )
+                .into()),
+            };
         // The prepared handle was derived only from this consumed private
         // selection and its immutable source. No public prepared DTO enters.
         let artifact = freeze_new_reference(prepared, checkpoint_sha)?;
@@ -119,6 +135,20 @@ impl<'a> Native3dmIndependentSelection<'a> {
             return Err(bad("isolated reference source binding changed").into());
         }
         Ok(artifact)
+    }
+}
+impl<'a> PreparedNative3dmReferenceExtrusion<'a> {
+    /// Use only after the trusted host's independent local new-draft review.
+    /// No destination path, live project handle or transferable authorization.
+    pub fn materialize_new_isolated_extrusion_reference(
+        self,
+        scope: ArchiveLocalReferenceCopyScope,
+        checkpoint_sha: impl Fn(&[u8]) -> R<[u8; 32]>,
+    ) -> SR<MaterializedArchiveLocalReference<'a>> {
+        match scope {
+            ArchiveLocalReferenceCopyScope::RawArchiveCoordinatesAsNewIsolatedReference => {}
+        }
+        freeze_new_reference(Prepared::Extrusion(self), checkpoint_sha)
     }
 }
 fn draft_entity_id(object: [u8; 16]) -> EntityIdV2 {
@@ -212,6 +242,46 @@ pub(super) fn plan_reference_entity<'a>(prepared: Prepared<'a>) -> SR<PlannedRef
                     v: [v0, v1],
                 },
                 Carrier::PolynomialNurbsSurface,
+                p.coordinate_absolute_error_bound_m(),
+                KernelEntityV2::Body { body },
+            )
+        }
+        Prepared::Extrusion(p) => {
+            let raw = p.source_view();
+            let proof = p.independence();
+            let unit = match raw.unit_system {
+                2 => Native3dmReferenceLengthUnit::Millimetres,
+                4 => Native3dmReferenceLengthUnit::Metres,
+                _ => return Err(unsupported("unverified prepared Extrusion units").into()),
+            };
+            if proof.object_id() != raw.object_id
+                || proof.source_sha256() == [0; 32]
+                || proof.layer_index() != raw.layer_index
+                || proof.layer_chain_leaf_to_root().first() != Some(&raw.layer_id)
+                || proof.unrepresented_settings() != raw.source_settings_unrepresented
+            {
+                return Err(bad("prepared Extrusion identity changed").into());
+            }
+            let profile_parameters: [f64; 5] = raw
+                .profile_parameters
+                .as_slice()
+                .try_into()
+                .map_err(|_| bad("prepared rectangular Extrusion profile parameter count"))?;
+            let mut body = p.archive_local_body().clone();
+            body.id = BodyId(draft_entity_id(raw.object_id).0);
+            crate::brep::v2::validate::validate(&body, 1e-9)?;
+            (
+                p.source(),
+                proof.source_sha256(),
+                unit,
+                raw.object_id,
+                (raw.layer_index, raw.layer_id),
+                Domain::ExtrusionSource {
+                    profile_parameters,
+                    path_domain: raw.path_domain,
+                    path_fraction: raw.path_fraction,
+                },
+                Carrier::RectangularExtrusion,
                 p.coordinate_absolute_error_bound_m(),
                 KernelEntityV2::Body { body },
             )

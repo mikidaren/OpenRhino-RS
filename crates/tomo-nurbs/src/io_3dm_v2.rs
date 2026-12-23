@@ -74,8 +74,9 @@ mod reference_source_index;
 #[path = "io_3dm_v2/role_group_reference.rs"]
 mod role_group_reference;
 pub use role_group_reference::{
-    prepare_archive_role_draft, ArchiveRoleDraftRequest, MaterializedArchiveRoleDraft,
-    PreparedArchiveRoleDraft, RoleDraftMember, RoleDraftRow, RoleGroupPick, RoleMembers,
+    prepare_archive_role_draft, prepare_archive_role_draft_with_approved_extrusions,
+    ArchiveRoleDraftRequest, MaterializedArchiveRoleDraft, PreparedArchiveRoleDraft,
+    RoleDraftMember, RoleDraftRow, RoleGroupPick, RoleMembers,
 };
 
 #[path = "io_3dm_v2/role_layer_binding.rs"]
@@ -1207,3 +1208,7 @@ mod stage2_native_tests;
 #[cfg(test)]
 #[path = "io_3dm_v2/write_roundtrip_tests.rs"]
 mod write_roundtrip_tests;
+
+#[cfg(test)]
+#[path = "io_3dm_v2/n17_cold_oracle_witness.rs"]
+mod n17_cold_oracle_witness;
