@@ -1,0 +1,52 @@
+import type {KernelReadLeaseV2,KernelReadProjectionV2} from "./kernelReadProjectionV2";
+import type {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
+import type {KernelViewportV2Binding,ExactRootSelectionFilterV2,ExactRootSelectionResultV2} from "../viewport/kernelReadDisplay";
+
+type Ports=Readonly<{
+  readCandidates:(filter:ExactRootSelectionFilterV2)=>Readonly<{binding:KernelViewportV2Binding;result:ExactRootSelectionResultV2}>|undefined;
+  currentView:()=>KernelReadProjectionV2|undefined;
+  currentLease:()=>KernelReadLeaseV2|undefined;
+  picks:ReturnType<typeof createExactInteractionSelectionV2>;
+  log:(level:"info"|"error"|"result",message:string)=>void;
+}>;
+
+/** Select only renderer-proven whole native objects. No model requests,
+ * legacy selected IDs, fake topology classification, or native hit claim.
+ * Failure leaves the prior selection intact. */
+export function dispatchExactSelectionCommandV2(name:string,ports:Ports):boolean {
+  const filter=name==="SelCrv"?"curve":name==="SelPt"?"point":name==="SelAll"||name==="Invert"?"all":undefined;
+  const reject=(reason:string)=>{ports.log("info",name+": "+reason+" No selection changed.");return true;};
+  if(name==="SelSrf"||name==="SelPolysrf")return reject("Native surface and polysurface classification is unavailable.");
+  if(!filter)return false;
+  const snapshot=ports.picks.get(),view=ports.currentView(),lease=ports.currentLease();
+  if(!view||!lease||view.documentId!==lease.documentId||view.revision!==lease.revision)
+    return reject("Current exact document is unavailable.");
+  if(snapshot.subObjects?.length||snapshot.body?.intent==="subObject")return reject("Exit sub-object selection first.");
+  const read=ports.readCandidates(filter);
+  if(!read||read.binding.view!==view)return reject("Current exact viewport is unavailable.");
+  const {binding,result}=read;
+  if(result.kind==="refused")return reject(result.reason);
+  const {bodies,curves,points}=result.hits;
+  if(!bodies.every(binding.ownsBody)||!curves.every(binding.ownsCurve)||!(points??[]).every(binding.ownsPoint))
+    return reject("Renderer selection authority expired.");
+  let selected=result.hits;
+  if(name==="Invert"){
+    if(snapshot.view&&snapshot.view!==view)return reject("The prior selection is stale.");
+    const priorBodies=snapshot.group?.bodies??(snapshot.body?[snapshot.body.pick]:[]);
+    const priorCurves=snapshot.group?.curves??(snapshot.curve?[snapshot.curve]:[]);
+    const priorPoints=snapshot.group?.points??[];
+    const bodyIds=new Set(bodies.map(p=>p.bodyId)),curveIds=new Set(curves.map(p=>p.entityId)),pointIds=new Set(points?.map(p=>p.entityId));
+    if(!priorBodies.every(p=>bodyIds.has(p.bodyId)&&binding.bodyEditSelection(p))||
+      !priorCurves.every(p=>curveIds.has(p.entityId)&&binding.ownsCurve(p))||
+      !priorPoints.every(p=>pointIds.has(p.entityId)&&binding.ownsPoint(p)))
+      return reject("The prior whole-object selection cannot be verified.");
+    const b=new Set(priorBodies.map(p=>p.bodyId)),c=new Set(priorCurves.map(p=>p.entityId)),s=new Set(priorPoints.map(p=>p.entityId));
+    selected={bodies:bodies.filter(p=>!b.has(p.bodyId)),curves:curves.filter(p=>!c.has(p.entityId)),points:points?.filter(p=>!s.has(p.entityId))};
+  }
+  if(ports.picks.get()!==snapshot||ports.currentView()!==view||
+    ports.currentLease()?.documentId!==lease.documentId||ports.currentLease()?.revision!==lease.revision)
+    return reject("Current document or selection changed.");
+  ports.picks.marquee(view,selected,"replace");
+  ports.log("result",name+": "+(selected.bodies.length+selected.curves.length+(selected.points?.length??0))+" exact whole object(s) selected.");
+  return true;
+}

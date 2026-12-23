@@ -1,3 +1,4 @@
+import {exactSceneCommandRefusalV2,needsExactSceneGuardV2} from "../../exactSceneCommandGuardV2";
 import {isOrderedBooleanNameV2} from "../../orderedBooleanV2";
 import {isM2EditV2} from "../../m2NamesV2";
 import {isOrderedExactEdit} from "../../orderedExactEditV2";
@@ -69,6 +70,7 @@ export interface RunParsedCommandV2Ports {
   exactMove: ReturnType<typeof useExactMoveAppToolV2>;
   exactAngle: ReturnType<typeof useExactAngleAppToolV2>;
   exactLine: ReturnType<typeof useExactLineAppToolV2>;
+  exactSelectionCommand?: (name:string)=>boolean;
   exactOrganization?: ReturnType<typeof import("../../exactOrganizationV2").useExactOrganizationV2>;
   startProtectedSelection?: (name: import("../../protectedObjectPick").ProtectedObjectCommand) => void;
   setArraySession?: (session: InteractiveSessionState|null) => void;
@@ -85,11 +87,14 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     executeParsedBody,
   } = ports;
   if (ownsAiSession?.() === false) return;
+  if(needsExactSceneGuardV2(parsed.spec.name)){const refusal=exactSceneCommandRefusalV2(parsed.spec.name,parsed.rawArgs,{rhino:viewportInteractionProfile()==="rhino",activeOwner:!!exactV2.active?.(),eligibleBlank:exactEligible(),view:documentStore.getKernelReadProjectionV2?.()});
+    if(refusal){log("info",refusal);return;}}
   primitiveGate.reset();
   const name=parsed.spec.name,raw=parsed.rawArgs,locked=exactV2.locked();
   featurePicker.cancel(false);
   const rhino=viewportInteractionProfile()==="rhino";
   exactCurveEdit.retireOrdered?.();
+  if(exactV2.active()&&!ownsAiSession&&ports.exactSelectionCommand?.(name))return;
   if(isM2EditV2(name,raw)&&!(isOrderedBooleanNameV2(name)&&exactPicks.get().body?.previous)&&(locked||rhino&&(exactEligible()||name==="Sphere"))){
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
     if(!rhino||parsed.inMacro||ownsAiSession||interactiveSessionRef.current){log("info",name+": use standalone exact Rhino input.");return;}

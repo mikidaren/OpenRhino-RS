@@ -1,0 +1,33 @@
+import {afterEach,describe,expect,it,vi} from "vitest";
+import {setViewportInteractionProfile} from "../../../rhino/interactionPreference";
+import {resolveRawCatalogCommand,type ResolveRawCatalogCommandPorts} from "./resolveRawCatalogCommand";
+import {runParsedCommandV2,type RunParsedCommandV2Ports} from "./runParsedCommandV2";
+import {resolveSketchCommandInput} from "../../../rhino/sketchSuperLine";
+const view={documentId:"d",revision:0,caches:[],pointCaches:[],curveCaches:[],unavailable:[],undoDepth:0,redoDepth:0};
+const setup=(eligibleBlank:boolean,owner:boolean)=>{
+  const log=vi.fn(),prompt=vi.fn(),issue=vi.fn(async()=>{}),reset=vi.fn(),body=vi.fn(async()=>{});
+  const exactV2={locked:()=>false,active:()=>owner?{}:undefined};
+  const opts={customAliases:{},appearance:{language:"en"}};
+  const raw={rhinoOptionsRef:{current:opts},setActivePrompt:prompt,setLastCommand:vi.fn(),lastExecutedRef:{current:null},log,exactV2,exactEligible:()=>eligibleBlank,currentExactProjection:()=>owner?view:undefined} as unknown as ResolveRawCatalogCommandPorts;
+  const parsed={log,exactV2,exactEligible:()=>eligibleBlank,documentStore:{getKernelReadProjectionV2:()=>owner?view:undefined},primitiveGate:{reset},executeParsedBody:body} as unknown as RunParsedCommandV2Ports;
+  return {log,prompt,issue,reset,body,raw,parsed};
+};
+afterEach(()=>setViewportInteractionProfile("rhino"));
+describe("no unsafe empty native command fallback",()=>{
+  it.each(["Tor","NurbsTor MajorRadius=10 MinorRadius=3","Pipe Radius=2","Move","ArrayLinear","JoinCurves"])("refuses %s before generic prompt or legacy dispatch",async command=>{
+    setViewportInteractionProfile("rhino");
+    const f=setup(true,false);await resolveRawCatalogCommand(f.raw,command,false,f.issue);
+    expect(f.prompt).not.toHaveBeenCalled();expect(f.issue).not.toHaveBeenCalled();expect(f.log).toHaveBeenLastCalledWith("info",expect.stringContaining("No geometry changed"));
+  });
+  it("direct parsed/menu route protects a ready native r0 before resetting other tools",async()=>{
+    setViewportInteractionProfile("rhino");const f=setup(false,true);
+    const p=resolveSketchCommandInput("Torus MajorRadius=10 MinorRadius=3",false,false,{});expect(p).toBeTruthy();
+    await runParsedCommandV2(f.parsed,p!);
+    expect(f.reset).not.toHaveBeenCalled();expect(f.body).not.toHaveBeenCalled();expect(f.log).toHaveBeenLastCalledWith("info",expect.stringContaining("native exact geometry"));
+  });
+  it("retains explicitly ordinary modeling and native creation routes",async()=>{
+    setViewportInteractionProfile("rhino");const ordinary=setup(false,false);
+    await resolveRawCatalogCommand(ordinary.raw,"Torus MajorRadius=10 MinorRadius=3",false,ordinary.issue);expect(ordinary.issue).toHaveBeenCalledOnce();
+    const exact=setup(true,false);await resolveRawCatalogCommand(exact.raw,"Line",false,exact.issue);expect(exact.issue).toHaveBeenCalledOnce();
+  });
+});

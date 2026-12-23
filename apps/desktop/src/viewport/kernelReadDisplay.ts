@@ -46,6 +46,8 @@ export type ExactMarqueeSelectionV2 = Readonly<{
   bodies:readonly KernelDisplayPickV2[];
   curves:readonly ExactCurvePickV2[];points?:readonly ExactPointPickV2[];
 }>;
+export type ExactRootSelectionFilterV2="all"|"curve"|"point";
+export type ExactRootSelectionResultV2={kind:"ready";hits:ExactMarqueeSelectionV2}|{kind:"refused";reason:string};
 type ReadCurveLease = ()=>KernelReadLeaseV2|undefined;
 type CurveResident = {cache:KernelCurveRenderCacheV2;wire:THREE.Line;resting:THREE.Material;locked:boolean};
 type CurvePickProof = {view:KernelReadProjectionV2;resident:CurveResident;clipEpoch:number};
@@ -107,6 +109,7 @@ export class KernelReadDisplay {
   #highlightedCurves=new Set<CurveResident>();
   #curvePickProofs=new WeakMap<ExactCurvePickV2,CurvePickProof>();
   #curveClipEpoch=0;
+  #commandSelectionEpoch=0;
   #exactSelectionResting=new Map<Resident,{surface:THREE.Material|THREE.Material[];wire:THREE.Material|THREE.Material[]}>();
   #localOverlays:THREE.Group[]=[];
   #localFace=new THREE.MeshBasicMaterial({color:0xffae28,transparent:true,opacity:.47,side:THREE.DoubleSide,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
@@ -145,6 +148,7 @@ export class KernelReadDisplay {
     // Resident identity is presentation only. Reused buffers never retain
     // a previous frame's gesture receipts, overlays, or transient masks.
     if(exactChanged){
+      this.#commandSelectionEpoch++;
       this.setNativeBatchGhost();
       this.setCornerPreview();
       this.setExactSelectionV2(undefined);
@@ -267,7 +271,10 @@ export class KernelReadDisplay {
   }
 
   clip(planes:THREE.Plane[]) {
-    if(Boolean(this.#wire.clippingPlanes?.length)!==Boolean(planes.length))this.#curveClipEpoch++;
+    if(Boolean(this.#wire.clippingPlanes?.length)!==Boolean(planes.length)){
+      this.#curveClipEpoch++;
+      this.#commandSelectionEpoch++;
+    }
     this.#nativeGhost?.clipping(planes);
     this.#surface.clippingPlanes=planes;
     this.pointDisplay.clipping(planes);
@@ -555,6 +562,69 @@ export class KernelReadDisplay {
     return this.#activeMasks.has(surface)&&!!surface.parent&&visible(surface.parent)&&materialVisible(surface);
   }
 
+  /** Command selection is a whole-object operation across the current
+   * renderer, not a simulated click or a native hit/occurrence authority.
+   * Reject organized or incomplete documents instead of selecting part of
+   * a Group/Block, or silently leaving out unavailable display geometry. */
+  selectLooseRootsV2(binding:KernelViewportV2Binding,filter:ExactRootSelectionFilterV2,
+      allowBody:(id:string)=>boolean,allowCurve:(id:string)=>boolean,allowPoint=allowCurve):ExactRootSelectionResultV2 {
+    const {view}=binding, graph=view.documentGraph, read=binding.curve?.readLease;
+    const epoch=this.#commandSelectionEpoch;
+    const refused=(reason:string):ExactRootSelectionResultV2=>({kind:"refused",reason});
+    const current=()=>!!read&&this.#currentCurveView(view,read)&&this.#commandSelectionEpoch===epoch&&
+      !!this.group.parent&&objectVisible(this.group)&&!this.#wire.clippingPlanes?.length&&!this.#activeMasks.size;
+    if(!current()||!read||binding.orderedPicking)return refused("Current unmasked exact renderer is unavailable.");
+    if(graph?.status==="unavailable")return refused("Native document organization is unavailable.");
+    if(graph?.status==="ready"&&(graph.groups.length||graph.instances.some(row=>row.owner.kind==="model"))||
+      binding.groupEdit?.current(view))return refused("Selection of Groups and Block occurrences is not supported by this command.");
+    const definitions=new Set(graph?.status==="ready"?graph.objects.filter(r=>r.owner.kind!=="model").map(r=>r.entityId):[]);
+    const eligible=(id:string,allow:(id:string)=>boolean)=>{
+      const style=this.#native?.modelStyle(id);
+      return !definitions.has(id)&&allow(id)&&!style?.hidden&&!style?.locked;
+    };
+    if(view.unavailable.some(r=>(r.kind==="body"?filter==="all":filter!=="point")&&
+        eligible(r.entityId,r.kind==="body"?allowBody:allowCurve)))
+      return refused("Exact display geometry is incomplete; no partial selection was applied.");
+    const bodies:KernelDisplayPickV2[]=[], curves:ExactCurvePickV2[]=[], points:ExactPointPickV2[]=[];
+    if(filter==="all"){
+      if(view.caches.some(cache=>eligible(cache.bodyId,allowBody)&&this.#bodyById.get(cache.bodyId)?.cache!==cache))
+        return refused("An eligible body has no current renderer resident.");
+      for(const [id,resident] of this.#bodyById){
+        const {cache}=resident;
+        if(!eligible(id,allowBody)||!objectVisible(resident.surface))continue;
+        const valid=()=>current()&&eligible(id,allowBody)&&this.#bodyById.get(id)===resident&&resident.cache===cache&&
+          objectVisible(resident.surface);
+        const pick=binding.resolveBody(cache,valid);
+        if(!pick)return refused("An eligible body could not be authenticated.");
+        bodies.push(pick);
+      }
+    }
+    if(filter!=="point"){
+      if(view.curveCaches?.some(cache=>eligible(cache.entityId,allowCurve)&&this.#curveById.get(cache.entityId)?.cache!==cache))
+        return refused("An eligible curve has no current renderer resident.");
+      for(const [id,resident] of this.#curveById){
+        if(!eligible(id,allowCurve)||resident.locked||!objectVisible(resident.wire))continue;
+        const pick=this.#curveReceipt(view,resident);
+        if(!binding.mintCurveAuthority(pick,()=>current()&&eligible(id,allowCurve)&&!resident.locked&&
+          this.ownsExactCurvePickV2(view,read,pick)))return refused("An eligible curve could not be authenticated.");
+        curves.push(pick);
+      }
+    }
+    if(filter!=="curve"){
+      for(const cache of view.pointCaches??[]){
+        const id=cache.entityId;
+        if(!eligible(id,allowPoint))continue;
+        if(this.pointDisplay.cache(id)!==cache)return refused("An eligible point has no current renderer resident.");
+        if(!this.pointDisplay.editable(id))continue;
+        const pick=this.pointDisplay.receipt(id,view,read);
+        if(!pick||!binding.mintPointAuthority(pick,()=>current()&&eligible(id,allowPoint)&&this.pointDisplay.owns(pick,view,read)))
+          return refused("An eligible point could not be authenticated.");
+        points.push(pick);
+      }
+    }
+    return {kind:"ready",hits:{bodies,curves,...(points.length?{points}:{})}};
+  }
+
   /** Expand authenticated hits, never a user-entered ID. Every member needs
    * a current renderer resident and whole-object proof; never move part of a
    * group when a hidden, locked or unsupported member cannot be picked. */
@@ -652,6 +722,7 @@ export class KernelReadDisplay {
     return {
       hide:()=>{
         if(this.#frameV2!==view||this.#activeMasks.has(surface)||!objectVisible(surface))return;
+        this.#commandSelectionEpoch++;
         this.#activeMasks.set(surface,restore);
         surface.visible=false;wire.visible=false;
       },

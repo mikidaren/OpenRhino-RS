@@ -1,3 +1,5 @@
+import {exactSceneCommandRefusalV2,needsExactSceneGuardV2} from "../../exactSceneCommandGuardV2";
+import type {KernelReadProjectionV2} from "../../kernelReadProjectionV2";
 import {isM2EditV2} from "../../m2NamesV2";
 import {isOrderedExactEdit} from "../../orderedExactEditV2";
 import {exactPointDefinitionV2} from "../../exactPointCatalogV2";
@@ -22,6 +24,7 @@ export interface ResolveRawCatalogCommandPorts {
   log: CommandLog;
   exactV2: ReturnType<typeof createExactAppSessionV2>;
   exactEligible: () => boolean;
+  currentExactProjection?:()=>KernelReadProjectionV2|undefined;
 }
 
 export async function resolveRawCatalogCommand(ports: ResolveRawCatalogCommandPorts, text: string, inMacro: boolean, issue: (parsed: ParsedCommand, current?: () => boolean) => Promise<void>, ownsAiSession?: () => boolean) {
@@ -30,6 +33,10 @@ export async function resolveRawCatalogCommand(ports: ResolveRawCatalogCommandPo
   } = ports;
   const sketchup = viewportInteractionProfile() === "sketchup";
   const catalog=(exactV2.locked()||!sketchup&&exactEligible()&&/^[_!]*(?:NurbsCurve|Circle|Arc|Polyline|Rectangle|Plane3Point|PlaneVertical|ExtrudeCrvSolid)\b/i.test(text))?{authority:"exactV2"} as const:undefined, parsed=resolveSketchCommandInput(catalog?text.replace(/^([_!]*)Scale3D(?=\s|$)/i,"$1ScaleNU"):text,sketchup,inMacro,rhinoOptionsRef.current.customAliases,catalog);
+  const guard=parsed??resolveSketchCommandInput(text,sketchup,inMacro,rhinoOptionsRef.current.customAliases)??
+    (!sketchup&&(exactV2.active?.()||exactEligible())?resolveSketchCommandInput(text,false,inMacro,rhinoOptionsRef.current.customAliases,{authority:"exactV2"}):undefined);
+  if(guard&&needsExactSceneGuardV2(guard.spec.name)){const refusal=exactSceneCommandRefusalV2(guard.spec.name,guard.rawArgs,{rhino:!sketchup,activeOwner:!!exactV2.active?.(),eligibleBlank:exactEligible(),view:ports.currentExactProjection?.()});
+    if(refusal){log("info",refusal);return;}}
   if (!parsed) {
     // On an empty Rhino document the ribbon can introduce these tools,
     // but there is no model to pick or export. Do not create an owner,

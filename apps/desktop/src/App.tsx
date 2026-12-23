@@ -1,3 +1,4 @@
+import {useClearLegacySelectionV2,useExactRootCommandV2} from "./app/useExactRootSelectionRegistrationV2";
 import { applyExactLayerPanelActionV2 } from "./app/exactDocumentEditV2"; import { createExactClipboardV2, type ExactClipboardPortsV2 } from "./app/exactClipboardV2"; import { commitExactGumballCurveExtrudeV2 } from "./app/exactGumballExtrudeV2";
 import {exactPointDefinitionV2} from "./app/exactPointCatalogV2";
 import { beginDirectOrdinaryCopy } from "./app/directOrdinaryCopy";
@@ -923,18 +924,13 @@ export default function App() {
     if(subObjectRef.current){subObjectRef.current=null;setSubObjectSelection(null);}
     if(nativeSubDSelectionRef.current.length||physicalEdgeRef.current.length)syncNativeSubDSelection([]);
   },[syncNativeSubDSelection]);
-  const clearLegacySelection = useCallback(() => {
-    clearLegacySubObjects();
-    if (selectedMeshIdsRef.current.length) selectedMeshIdsRef.current = [];
-    if (selectedCurveIdsRef.current.length) selectedCurveIdsRef.current = [];
-    setSelectedMeshIds(ids => ids.length ? [] : ids);
-    setSelectedCurveIds(ids => ids.length ? [] : ids);
-  }, [clearLegacySubObjects]);
+  const clearLegacySelection=useClearLegacySelectionV2(clearLegacySubObjects,selectedMeshIdsRef,selectedCurveIdsRef,setSelectedMeshIds,setSelectedCurveIds);
   const exactBlockFromView=useRef<ReturnType<typeof useExactPointToolsV2>["exactOrganization"]["startBlockEdit"]>();
   const {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks, clearExactSelectionV2,
     inspectExactMass, featurePicker, exactCurveEdit, viewV2, onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,onBeginExactSketchPullV2,
     solidTool, solidCancelRef,selectedExactGroup,exitExactGroup,arrayPreview} = useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRef,
     hiddenMeshIdsRef, lockedMeshIdsRef, deletedMeshIdsRef, clearLegacySelection, blueprintFocusRef,cplaneRef,exactBlockFromView,readPointSession:()=>interactiveSessionRef.current,setPointSession(next){interactiveSessionRef.current=next;setInteractiveSession(next);}});
+  const {readExactRootSelectionRef,exactSelectionCommand}=useExactRootCommandV2({currentView:documentStore.getKernelReadProjectionV2,currentLease:exactV2.current,picks:exactPicks,log,onApplied:()=>{clearLegacySelection();blueprintFocusRef.current=false;}});
   const defaultKernelCommand = useRef<DefaultKernelCommand|null>(null);
   const pendingColdKernel=useRef<ColdKernelOpen>();
   useEffect(()=>{
@@ -3835,7 +3831,7 @@ export default function App() {
     selectedCurveIdsRef, interactiveSessionRef, pendingExplicitEdits, cplaneRef, projectNameRef, log,
     exactV2, exactSurface, lineStartGate, primitiveGate, exactPicks, clearExactSelectionV2,
     featurePicker, exactCurveEdit, viewV2, solidTool, exactArrayDraft:arrayPreview.tool, lang, handleClearSubObject, exactEligible,
-    exactContour, runExactPrimitiveV2, lineLayerReady, exactMove, exactAngle, exactLine, exactOrganization,
+    exactContour, runExactPrimitiveV2, lineLayerReady, exactMove, exactAngle, exactLine, exactOrganization,exactSelectionCommand,
     executeParsedBody, setArraySession:session=>{interactiveSessionRef.current=session;setInteractiveSession(session);},
     startProtectedSelection:name=>{
       const session=documentStore.session, revision=documentStore.revision, generation=viewportInteractionGeneration();
@@ -3852,7 +3848,7 @@ export default function App() {
       });
     },
   }, parsed, ownsAiSession);
-  }, [arrayPreview.tool, commit, documentStore, featurePicker, exactContour.start, exactAngle, exactLine, exactMove, exactOrganization, exactEligible, exactV2, exactSurface, exactCurveEdit, solidTool.start, solidTool.cancel, exactPicks, clearExactSelectionV2, lang, executeParsedBody, handleClearSubObject, lineLayerReady, lineStartGate, primitiveGate, log, runExactPrimitiveV2, viewV2]);
+  }, [arrayPreview.tool, commit, documentStore, featurePicker, exactContour.start, exactAngle, exactLine, exactMove, exactOrganization, exactSelectionCommand, exactEligible, exactV2, exactSurface, exactCurveEdit, solidTool.start, solidTool.cancel, exactPicks, clearExactSelectionV2, lang, executeParsedBody, handleClearSubObject, lineLayerReady, lineStartGate, primitiveGate, log, runExactPrimitiveV2, viewV2]);
   /* Function declaration keeps aid toggles available to earlier command closures. */
   function toggleAid(key: AidKey): void {
     setAids((prev) => {
@@ -3956,7 +3952,7 @@ export default function App() {
         handleLayerStateCommand, handlePluginCommand, triggerImportGh,
       }, token, token.toLowerCase(), text),
       catalog: (text, macro, owns) => resolveRawCatalogCommand({
-        rhinoOptionsRef, setActivePrompt, setLastCommand, lastExecutedRef, log, exactV2, exactEligible,
+        rhinoOptionsRef, setActivePrompt, setLastCommand, lastExecutedRef, log, exactV2, exactEligible, currentExactProjection:documentStore.getKernelReadProjectionV2,
       }, text, macro, executeParsed, owns),
     }, raw, inMacro, ownsAiSession),
     [commit, dispatchExact, readWall, cancelEdgeFilter, applySunStudyCommand, exactEligible, exactV2,
@@ -5560,7 +5556,7 @@ export default function App() {
             {matchUI.panel}
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <ExactViewport3D selectionSource={exactPicks}
-              kernelViewportV2={viewV2}
+              kernelViewportV2={viewV2} readExactRootSelectionRef={readExactRootSelectionRef}
               onBeginExactGumballV2={onBeginExactGumballV2} onBeginExactSubGripV2={onBeginExactSubGripV2} onExactMarquee={onExactMarquee} exactSolidPreviewV2={solidTool.view} exactOutputPreviewV2={arrayPreview.view}
               kernelRead={kernelRead?.caches.length ? {view:kernelRead,resolve:documentStore.pickKernelDisplay.bind(documentStore),
                 picked:pick=>log("info",`${pick.kind==="face"?"Kernel face":"Kernel edge"}: ${pick.id}`)} : undefined}
