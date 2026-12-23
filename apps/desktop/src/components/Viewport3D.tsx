@@ -16,7 +16,7 @@ import { createViewportPointResolver } from "../viewport/viewportPointResolver";
 import { useViewportPointerFlow } from "../viewport/useViewportPointerFlow";
 import { createGumballGestureSession } from "../viewport/gumballGestureSession";
 import type { FaceDragState, GumballNumericEntry } from "../viewport/gumballGesturePorts";
-import {snapExactGumballRotationV2,type ExactGumballCommitV2,type ExactGumballSelectionV2} from "../app/exactGumballInteractionV2";
+import {type ExactGumballCommitV2,type ExactGumballSelectionV2} from "../app/exactGumballInteractionV2";
 import type {ExactCurvePickV2} from "../viewport/kernelReadDisplay";
 import type {KernelDisplayPickV2} from "../app/kernelReadProjectionV2";
 import {exactPointerScaleFactorV2} from "../viewport/exactInteractionV2";
@@ -1222,10 +1222,6 @@ export default function Viewport3D({
       onDragStart: startGumballDrag,
       centerDragging:()=>!!gumballCenterDragRef.current,
       onPreview:applyGumballPreview,
-      mapPointerRotation:(radians,snapped)=>{
-        const snap=gumballSnapshotRef.current;
-        return snap&&exactGumballSnapshots.current.has(snap)?snapExactGumballRotationV2(radians):snapped;
-      },
       mapPointerScale:(raw,axisIndex,uniform)=>{
         const snap=gumballSnapshotRef.current;
         if(!snap||!exactGumballSnapshots.current.has(snap))return raw;
