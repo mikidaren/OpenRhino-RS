@@ -209,6 +209,14 @@ const UUID_POLYLINE: [u8; 16] = [
 ];
 
 fn verify_user_string_polyline(data: Chunk<'_>, dimension: i32) -> R<()> {
+    read_user_string_polyline(data, dimension, None)
+}
+
+fn read_user_string_polyline(
+    data: Chunk<'_>,
+    dimension: i32,
+    mut collected: Option<&mut ExtrusionProfile>,
+) -> R<()> {
     data.check(&[data.data])?;
     let mut r = Read(data.data);
     if r.byte()? != 0x10 {
@@ -221,6 +229,9 @@ fn verify_user_string_polyline(data: Chunk<'_>, dimension: i32) -> R<()> {
     if !(min..=MAX_CVS).contains(&n) || n > r.0.len() / 24 {
         return Err(bad("standard user string PolylineCurve owner point count"));
     }
+    if collected.is_some() && n > 257 {
+        return Err(unsupported("raw Extrusion profile point budget"));
+    }
     let mut first = [0.0; 3];
     let mut last = [0.0; 3];
     for i in 0..n {
@@ -230,6 +241,9 @@ fn verify_user_string_polyline(data: Chunk<'_>, dimension: i32) -> R<()> {
         }
         if i == 0 {
             first = pt;
+        }
+        if let Some(profile) = collected.as_deref_mut() {
+            profile.points.push([pt[0], pt[1]]);
         }
         last = pt;
     }
@@ -249,6 +263,9 @@ fn verify_user_string_polyline(data: Chunk<'_>, dimension: i32) -> R<()> {
                 "standard user string PolylineCurve owner parameter order",
             ));
         }
+        if let Some(profile) = collected.as_deref_mut() {
+            profile.parameters.push(t);
+        }
         last = t;
     }
     if r.i32()? != dimension {
@@ -263,6 +280,27 @@ fn verify_user_string_polyline(data: Chunk<'_>, dimension: i32) -> R<()> {
 /// format and an empty mesh cache is inspected. This validates framing and the
 /// bounded carrier fields, not a closed solid, B-Rep or profile simplicity.
 fn verify_user_string_extrusion(data: Chunk<'_>) -> R<()> {
+    decode_archive_extrusion(data, None).map(|_| ())
+}
+
+#[derive(Default)]
+pub(super) struct ExtrusionProfile {
+    pub(super) points: Vec<[f64; 2]>,
+    pub(super) parameters: Vec<f64>,
+}
+
+pub(super) struct ExtrusionCarrier {
+    pub(super) path: [[f64; 3]; 2],
+    pub(super) path_fraction: [f64; 2],
+    pub(super) up: [f64; 3],
+    pub(super) path_domain: [f64; 2],
+    pub(super) transposed: bool,
+}
+
+pub(super) fn decode_archive_extrusion(
+    data: Chunk<'_>,
+    collected: Option<&mut ExtrusionProfile>,
+) -> R<ExtrusionCarrier> {
     // McNeel OpenNURBS opennurbs_beam.cpp: ON_Extrusion::{Write,Read}
     // and opennurbs_mesh.cpp: ON_MeshCache::Write.
     const ANONYMOUS: u32 = 0x40008000;
@@ -281,7 +319,7 @@ fn verify_user_string_extrusion(data: Chunk<'_>) -> R<()> {
     if id.data != &UUID_POLYLINE[..] {
         return Err(unsupported("unverified Extrusion profile class"));
     }
-    verify_user_string_polyline(pr.expect(CLASS_DATA)?, 2)?;
+    read_user_string_polyline(pr.expect(CLASS_DATA)?, 2, collected)?;
     pr.end(0x80027fff)?; // No nested profile extensions.
     let start = extrusion.data.len() - er.0.len();
     let point = |r: &mut Read<'_>| -> R<[f64; 3]> { Ok([r.f64()?, r.f64()?, r.f64()?]) };
@@ -323,7 +361,14 @@ fn verify_user_string_extrusion(data: Chunk<'_>) -> R<()> {
             "unverified or nonempty Extrusion owner mesh cache",
         ));
     }
-    cr.done()
+    cr.done()?;
+    Ok(ExtrusionCarrier {
+        path: [p0, p1],
+        path_fraction: [t0, t1],
+        up,
+        path_domain: [domain0, domain1],
+        transposed: transposed == 1,
+    })
 }
 
 fn omitted(table_type: u32, row: &Chunk<'_>, reason: &str) -> Native3dmMetadataOmission {
