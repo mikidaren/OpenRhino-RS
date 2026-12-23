@@ -110,11 +110,11 @@ export class KernelReadDisplay {
   #exactSelectionResting=new Map<Resident,{surface:THREE.Material|THREE.Material[];wire:THREE.Material|THREE.Material[]}>();
   #localOverlays:THREE.Group[]=[];
   #localFace=new THREE.MeshBasicMaterial({color:0xffae28,transparent:true,opacity:.47,side:THREE.DoubleSide,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
-  #surface=new THREE.MeshStandardMaterial({color:0xbbc7da,roughness:0.75});
+  #surface=new THREE.MeshStandardMaterial({color:0xbbc7da,roughness:0.75,side:THREE.DoubleSide});
   #wire=new THREE.LineBasicMaterial({color:0x3a4658});
   #curve=new THREE.LineBasicMaterial({color:0x3a4658});
   #mode:DisplayMode="shaded";
-  #selectedSurface=new THREE.MeshStandardMaterial({color:0xffd43b,roughness:.75,emissive:0x4d3b00,emissiveIntensity:.65});
+  #selectedSurface=new THREE.MeshStandardMaterial({color:0xffd43b,roughness:.75,emissive:0x4d3b00,emissiveIntensity:.65,side:THREE.DoubleSide});
   #selectedWire=new THREE.LineBasicMaterial({color:0xffd43b});
   #selectedCurveWire=new THREE.LineBasicMaterial({color:0x11bde8});
 

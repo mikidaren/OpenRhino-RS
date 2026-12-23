@@ -229,6 +229,21 @@ describe("native exact Rhino SrfPt surfaces",()=>{
     ]);
   });
 
+  it("keeps upward CPlane normal for clockwise SrfPt and right-hand Plane3Point",()=>{
+    const s0=draft(startSrfPtV2("",ctx));
+    const s1=draft(s0.step({kind:"point",point:[0,0,0]}));
+    const s2=draft(s1.step({kind:"point",point:[0,3,0]}));
+    const s3=draft(s2.step({kind:"point",point:[4,3,0]}));
+    const srfCmd=profile(s3.step({kind:"point",point:[4,0,0]}));
+    expect((srfCmd.profile as {frame:{normal:number[]}}).frame.normal).toEqual([0,0,1]);
+
+    const p0=draft(startPlane3PointV2("",ctx));
+    const p1=draft(p0.step({kind:"point",point:[0,0,0]}));
+    const p2=draft(p1.step({kind:"point",point:[4,0,0]}));
+    const pCmd=profile(p2.step({kind:"point",point:[4,-3,0]}));
+    expect((pCmd.profile as {frame:{normal:number[]}}).frame.normal).toEqual([0,0,1]);
+  });
+
   it("rejects collinear third corners, early finish, duplicates and raw options",()=>{
     expect(startSrfPtV2("Mode=SrfPt",ctx)).toBeUndefined();
     const first=draft(startSrfPtV2("",ctx));

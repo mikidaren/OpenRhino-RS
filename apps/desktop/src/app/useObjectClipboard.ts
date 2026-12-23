@@ -15,6 +15,11 @@ type Live<T> = {current: T};
 type ClipboardPorts = {
   documentStore: {readonly session: object};
   groupBlock: GroupBlockController;
+  exactClipboard?: {
+    copy(): boolean;
+    paste(delta?: Pt): boolean;
+    duplicate(delta?: Pt): boolean;
+  };
   sceneMeshesRef: Live<TriMeshData[]>; sceneCurvesRef: Live<CurveData[]>;
   archPropsMapRef: Live<DocSnapshot["archPropsMap"]>; activeLayerRef: Live<string>;
   hiddenMeshIdsRef: Live<string[]>; selectedMeshIdsRef: Live<string[]>; lastCreatedIdsRef: Live<string[]>;
@@ -31,7 +36,7 @@ type ClipboardPorts = {
 /** Capture the destination session at render, not when a deferred input callback resumes.
  * One successful scene transaction publishes both geometry and block ownership. */
 export function useObjectClipboard({
-  documentStore, groupBlock, sceneMeshesRef, sceneCurvesRef, archPropsMapRef, activeLayerRef,
+  documentStore, groupBlock, exactClipboard, sceneMeshesRef, sceneCurvesRef, archPropsMapRef, activeLayerRef,
   hiddenMeshIdsRef, selectedMeshIdsRef, lastCreatedIdsRef, subdCagesRef, resolveSelected,
   resolveSelectedCurves, refuseRectangleLegacyEdit, bakeTransformed, commit, uniqueCurveName, uniqueMeshName, log,
 }: ClipboardPorts) {
@@ -41,6 +46,7 @@ export function useObjectClipboard({
   const offsetCopySelection = useCallback(
     (delta: Pt, label: string) => {
       if (documentStore.session !== session) return;
+      if (exactClipboard?.duplicate(delta)) return;
       if(refuseRectangleLegacyEdit(label,selectedMeshIdsRef.current)) return;
       const meshes = resolveSelected().filter(m => !hiddenMeshIdsRef.current.includes(m.id));
       const curves = resolveSelectedCurves();
@@ -78,6 +84,7 @@ export function useObjectClipboard({
 
   const copySelectionToClipboard = useCallback(() => {
     if (documentStore.session !== session) return;
+    if (exactClipboard?.copy()) return;
     if(refuseRectangleLegacyEdit("Copy",selectedMeshIdsRef.current)) return;
     const meshes = resolveSelected();
     const curves = resolveSelectedCurves();
@@ -113,6 +120,7 @@ export function useObjectClipboard({
 
   const pasteClipboard = useCallback(() => {
     if (documentStore.session !== session) return;
+    if (exactClipboard?.paste()) return;
     const saved = clipboardRef.current;
     const liveLinks = clipboardOwnerRef.current === session ? clipboardBlockLinksRef.current.flatMap(link => {
       const live = blockInstancesRef.current.find(inst => inst.id === link.instanceId && inst.blockName === link.blockName);

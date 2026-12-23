@@ -429,6 +429,34 @@ it("picks multi-segment nurbs_polyline and conic_polyline curves lying on an exa
   display.dispose();
 });
 
+it("renders and picks open exact surfaces double-sidedly from both above and below",()=>{
+  const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+  // Downward-facing (-Z normal / clockwise) open sheet
+  const backSheet={bodyId:"cw-srfpt",placement,
+    positions:[[-2,-2,0],[2,-2,0],[2,2,0],[-2,2,0]] as [number,number,number][],
+    normals:[[0,0,-1],[0,0,-1],[0,0,-1],[0,0,-1]] as [number,number,number][],
+    indices:[0,2,1,0,3,2],edges:[[-2,-2,0],[2,-2,0]] as [number,number,number][],
+    triangleFaceIds:["face","face"],edgeSegmentIds:["edge"]};
+  const view:KernelReadProjectionV2={...lineLease,undoDepth:1,redoDepth:0,unavailable:[],caches:[backSheet]};
+  const display=new KernelReadDisplay();display.sync(undefined,view);
+  const binding={...bindKernelViewportV2(view,()=>view),picked:vi.fn()};
+
+  const above=new THREE.OrthographicCamera(-3,3,3,-3,.1,30);
+  above.position.set(0,0,10);above.lookAt(0,0,0);above.updateProjectionMatrix();above.updateMatrixWorld();
+  const rAbove=new THREE.Raycaster();rAbove.setFromCamera(new THREE.Vector2(0,0),above);
+  expect(display.pickV2(binding,rAbove,above,[],true,0)?.pick?.bodyId).toBe("cw-srfpt");
+
+  const below=new THREE.OrthographicCamera(-3,3,3,-3,.1,30);
+  below.position.set(0,0,-10);below.lookAt(0,0,0);below.updateProjectionMatrix();below.updateMatrixWorld();
+  const rBelow=new THREE.Raycaster();rBelow.setFromCamera(new THREE.Vector2(0,0),below);
+  expect(display.pickV2(binding,rBelow,below,[],true,0)?.pick?.bodyId).toBe("cw-srfpt");
+
+  const root=display.group.children.find(x=>x instanceof THREE.Group) as THREE.Group;
+  const mesh=root.children.find(x=>x instanceof THREE.Mesh) as THREE.Mesh<THREE.BufferGeometry,THREE.MeshStandardMaterial>;
+  expect(mesh.material.side).toBe(THREE.DoubleSide);
+  display.dispose();
+});
+
 const pane={left:0,top:0,width:400,height:400};
 const allow=()=>true;
 it("uses rotated/translated resident geometry and six camera planes for Window versus Crossing",()=>{

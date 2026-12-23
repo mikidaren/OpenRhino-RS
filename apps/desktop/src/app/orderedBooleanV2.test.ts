@@ -38,9 +38,11 @@ describe("ordered exact booleans", () => {
     expect(last(h.reports)).toContain("subtract FROM");
     expect(t.pick(hit("base"))).toBe(true);
     await t.finish();
+    expect(h.p.clear).not.toHaveBeenCalled();
     expect(last(h.reports)).toContain("cutting solid");
     expect(t.pick(hit("cutter"))).toBe(true);
     await t.finish();
+    expect(h.p.clear).toHaveBeenCalledTimes(1);
     expect(h.p.execute).toHaveBeenCalledTimes(1);
     expect(h.p.execute).toHaveBeenCalledWith(lease, {type: "boolean", operation: "difference", left: "base", right: "cutter"});
     expect(t.active()).toBe(false);
