@@ -1,8 +1,11 @@
 //! Archive-local standalone selection proof; no project/host edit permission.
 use super::*;
 
+#[cfg(test)]
 const BLOCK_TABLE: u32 = 0x1000_0021;
+#[cfg(test)]
 const LAYER_TABLE: u32 = 0x1000_0011;
+#[cfg(test)]
 const OBJECT_TABLE: u32 = 0x1000_0013;
 
 pub struct ArchiveLocalIndependentSelectionRequest {
@@ -102,7 +105,7 @@ impl Native3dmLocalReference {
                 "archive-local independent selection layer UUID mismatch",
             ));
         }
-        let (blocks, layers, objects) = selection_tables(&self.original)?;
+        let blocks = self.source_index.checked_block_table(&self.original)?;
         let mut blocks_body = Read(blocks.data);
         if blocks_body.chunk()?.tag != TABLE_END {
             return Err(unsupported(
@@ -110,7 +113,10 @@ impl Native3dmLocalReference {
             ));
         }
         Read(blocks.data).end(TABLE_END)?;
-        let attrs = selected_attributes(objects, bound.raw.object_id, bound.raw.layer_index)?;
+        let (_, _, attrs_row) = self
+            .source_index
+            .checked_object(&self.original, bound.raw.object_id)?;
+        let attrs = selected_attributes(attrs_row, bound.raw.object_id, bound.raw.layer_index)?;
         if attrs.mode != 0 {
             return Err(unsupported(
                 "archive-local independent selection object must be Normal",
@@ -126,7 +132,7 @@ impl Native3dmLocalReference {
                 "archive-local independent selection group membership would be omitted",
             ));
         }
-        let chain = selected_layer_chain(layers, bound.layer_id)?;
+        let chain = selected_layer_chain(self, bound.layer_id)?;
         Ok(Native3dmIndependentSelection {
             source: self,
             object_id: bound.raw.object_id,
@@ -139,6 +145,7 @@ impl Native3dmLocalReference {
     }
 }
 
+#[cfg(test)]
 fn selection_tables(bytes: &[u8]) -> R<(Chunk<'_>, Chunk<'_>, Chunk<'_>)> {
     let mut r = Read(bytes);
     r.take(32)?;
@@ -165,75 +172,23 @@ fn selection_tables(bytes: &[u8]) -> R<(Chunk<'_>, Chunk<'_>, Chunk<'_>)> {
     Ok((blocks, layers, objects))
 }
 
-fn selected_attributes(table: Chunk<'_>, object: [u8; 16], layer: i32) -> R<Native3dmAttributes> {
-    let mut r = Read(table.data);
-    loop {
-        let row = r.chunk()?;
-        if row.tag == TABLE_END {
-            return Err(bad("missing selected object in archive-local proof"));
-        }
-        if row.tag != 0x2000_8070 {
-            return Err(bad("archive-local proof object row"));
-        }
-        row.check(&[])?;
-        let mut rr = Read(row.data);
-        rr.expect(0x8200_0071)?;
-        rr.expect(CLASS)?;
-        let a = rr.expect(0x0200_8072)?;
-        a.check(&[a.data])?;
-        let mut ar = Read(a.data);
-        let v = ar.byte()?;
-        if ar.bytes::<16>()? != object {
-            continue;
-        }
-        if v != 0x2d || ar.i32()? != layer {
-            return Err(unsupported(
-                "archive-local independence attributes version or layer",
-            ));
-        }
-        let attrs = document_metadata::attributes(&mut ar)?;
-        ar.done()?;
-        return Ok(attrs);
+fn selected_attributes(row: Chunk<'_>, object: [u8; 16], layer: i32) -> R<Native3dmAttributes> {
+    let mut ar = Read(row.data);
+    if ar.byte()? != 0x2d || ar.bytes::<16>()? != object || ar.i32()? != layer {
+        return Err(unsupported(
+            "archive-local independence attributes version or layer",
+        ));
     }
+    let attrs = document_metadata::attributes(&mut ar)?;
+    ar.done()?;
+    Ok(attrs)
 }
 
-fn selected_layer_chain(table: Chunk<'_>, leaf: [u8; 16]) -> R<Vec<[u8; 16]>> {
-    let mut r = Read(table.data);
-    let mut by_id = BTreeMap::new();
-    loop {
-        let row = r.chunk()?;
-        if row.tag == TABLE_END {
-            if row.value != 0 {
-                return Err(bad("invalid independence layer terminator"));
-            }
-            r.done()?;
-            break;
-        }
-        if row.tag != 0x2000_8050 {
-            return Err(bad("archive-local proof layer row"));
-        }
-        row.check(&[])?;
-        let mut outer = Read(row.data);
-        let class = outer.expect(CLASS)?;
-        outer.done()?;
-        let mut cr = Read(class.data);
-        let id = cr.expect(0x2fffb)?;
-        id.check(&[id.data])?;
-        let id = id
-            .data
-            .try_into()
-            .map_err(|_| bad("archive-local proof layer class UUID"))?;
-        let d = cr.expect(CLASS_DATA)?;
-        standard_user_strings::class_tail(&mut cr)?;
-        if by_id.len() >= 16_384 {
-            return Err(unsupported("independence layer budget"));
-        }
-        let bytes = d.data;
-        let info = decode_layer_class(id, d)?;
-        if by_id.insert(info.id, (info, bytes)).is_some() {
-            return Err(bad("duplicate archive-local proof layer UUID"));
-        }
+fn selected_layer_chain(source: &Native3dmLocalReference, leaf: [u8; 16]) -> R<Vec<[u8; 16]>> {
+    if source.source_index.layer_count() > 16_384 {
+        return Err(unsupported("independence layer budget"));
     }
+
     let mut chain = Vec::new();
     let mut visited = BTreeSet::new();
     let mut current = leaf;
@@ -243,9 +198,9 @@ fn selected_layer_chain(table: Chunk<'_>, leaf: [u8; 16]) -> R<Vec<[u8; 16]>> {
                 "invalid or oversized archive-local parent-layer chain",
             ));
         }
-        let (layer, payload) = by_id
-            .get(&current)
-            .ok_or_else(|| bad("missing archive-local parent layer"))?;
+        let (layer, payload) = source
+            .source_index
+            .checked_layer(&source.original, current)?;
         if !layer.visible || layer.locked {
             return Err(unsupported(
                 "archive-local independent selection has hidden or locked layer",

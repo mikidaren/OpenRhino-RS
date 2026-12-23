@@ -37,9 +37,19 @@ pub struct ArchiveLocal3dmView {
 
 impl Native3dmLocalReference {
     pub fn peek_archive_local_geometry(&self, object_id: [u8; 16]) -> R<ArchiveLocal3dmView> {
-        if object_id == [0; 16] {
-            return Err(bad("missing local reference object UUID"));
-        }
+        let (unit_system, source_settings_unrepresented) =
+            self.archive_local_units_and_settings()?;
+        let (layer_index, kind, cid, data) = self.selected_archive_class(object_id)?;
+        Ok(ArchiveLocal3dmView {
+            object_id,
+            layer_index,
+            unit_system,
+            source_settings_unrepresented,
+            geometry: decoded_view(cid, kind, data)?,
+        })
+    }
+
+    pub(super) fn archive_local_units_and_settings(&self) -> R<(u32, usize)> {
         let report = self.table_coverage();
         let unit_system = report
             .unit_details
@@ -53,60 +63,20 @@ impl Native3dmLocalReference {
             .flat_map(|t| t.records.iter())
             .filter(|r| r.coverage == Native3dmRecordCoverage::Unrepresented)
             .count();
-        // Intake has already verified object-ID uniqueness, base layer links,
-        // type framing and supported standard userdata. The borrowed bytes have
-        // not changed since that intake, and the new geometry is only a view.
-        let mut top = Read(&self.original[32..]);
-        top.expect(1)?;
-        loop {
-            let t = top.chunk()?;
-            if t.tag == 0x7fff {
-                return Err(unsupported("local reference object UUID not found"));
-            }
-            if t.tag != 0x1000_0013 {
-                continue;
-            }
-            let mut table = Read(t.data);
-            loop {
-                let row = table.chunk()?;
-                if row.tag == TABLE_END {
-                    return Err(unsupported("local reference object UUID not found"));
-                }
-                if row.tag != 0x2000_8070 {
-                    return Err(bad("unverified local reference object carrier"));
-                }
-                row.check(&[])?;
-                let mut rr = Read(row.data);
-                let kind = rr.expect(0x8200_0071)?.value;
-                let class = rr.expect(CLASS)?;
-                let attrs = rr.expect(0x0200_8072)?;
-                attrs.check(&[attrs.data])?;
-                let mut ar = Read(attrs.data);
-                if ar.byte()? >> 4 != 2 {
-                    return Err(unsupported("local reference object attributes version"));
-                }
-                if ar.bytes::<16>()? != object_id {
-                    continue;
-                }
-                let layer_index = ar.i32()?;
-                let mut cr = Read(class.data);
-                let cid = cr.expect(0x2fffb)?;
-                cid.check(&[cid.data])?;
-                let cid = cid
-                    .data
-                    .try_into()
-                    .map_err(|_| bad("local reference class UUID"))?;
-                let data = cr.expect(CLASS_DATA)?;
-                standard_user_strings::class_tail(&mut cr)?;
-                return Ok(ArchiveLocal3dmView {
-                    object_id,
-                    layer_index,
-                    unit_system,
-                    source_settings_unrepresented,
-                    geometry: decoded_view(cid, kind, data)?,
-                });
-            }
-        }
+        Ok((unit_system, source_settings_unrepresented))
+    }
+
+    pub(super) fn selected_archive_class(
+        &self,
+        object_id: [u8; 16],
+    ) -> R<(i32, u64, [u8; 16], Chunk<'_>)> {
+        let (row, class, _) = self
+            .source_index
+            .checked_object(&self.original, object_id)?;
+        let mut r = Read(class.data);
+        r.expect(0x2fffb)?;
+        let data = r.expect(CLASS_DATA)?;
+        Ok((row.layer_index, row.kind, row.class_id, data))
     }
 }
 
