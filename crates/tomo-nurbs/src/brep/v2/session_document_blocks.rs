@@ -6,6 +6,10 @@ use crate::brep::v2::{projection::Dyadic, transform, BodyId, Curve3D, RigidPlace
 use serde::{Deserialize, Serialize};
 use tomo_geom::{Plane, Vec3};
 
+#[path = "session_document_block_respace.rs"]
+mod respace;
+pub use respace::DefinitionAxisV2;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BlockEditV2 {
@@ -26,6 +30,17 @@ pub enum BlockEditV2 {
         object: DocumentIdV2,
         #[serde(with = "super::super::history_checkpoint::document_entity_codec")]
         replacement: KernelEntityV2,
+    },
+    /// Change a fixed, ordered set of existing definition-body stations on
+    /// the certified 125 mm grid. All current direct instances share the edit.
+    /// No new objects, raw replacements, or construction-safety inference.
+    RespaceBodyStations {
+        definition: DocumentIdV2,
+        #[serde(deserialize_with = "named_ids")]
+        ordered_objects: Vec<DocumentIdV2>,
+        axis: DefinitionAxisV2,
+        expected_pitch_mm: i64,
+        new_pitch_mm: i64,
     },
     /// Explode one model occurrence, allocating explicit fresh identities
     /// for every resolved leaf without consuming the shared definition.
@@ -80,6 +95,23 @@ fn refuse(s: &str) -> KernelSessionErrorV2 {
         reason: s.into(),
     }
     .into()
+}
+fn check_leaf_replacement(entity: &KernelEntityV2, replacement: &KernelEntityV2) -> Result<()> {
+    if let (Some(a), Some(b)) = (entity.body(), replacement.body()) {
+        if super::super::topology_refs(a) != super::super::topology_refs(b) {
+            return Err(refuse(
+                "definition body edit requires stable topology identities",
+            ));
+        }
+    } else if std::mem::discriminant(entity) != std::mem::discriminant(replacement) {
+        return Err(refuse(
+            "definition geometry kind cannot be silently replaced",
+        ));
+    }
+    if entity.id() != replacement.id() {
+        return Err(refuse("definition geometry handle must be preserved"));
+    }
+    Ok(())
 }
 fn grouped(g: &DocumentGraphV2, id: &DocumentIdV2) -> bool {
     g.groups.iter().any(|x| x.members.contains(id))
@@ -306,23 +338,27 @@ pub(super) fn prepare_block_edit(
             let DocumentGeometryV2::DefinitionEntity { entity } = &o.geometry else {
                 return Err(refuse("not embedded definition geometry"));
             };
-            if let (Some(a), Some(b)) = (entity.body(), replacement.body()) {
-                if super::super::topology_refs(a) != super::super::topology_refs(b) {
-                    return Err(refuse(
-                        "definition body edit requires stable topology identities",
-                    ));
-                }
-            } else if std::mem::discriminant(entity) != std::mem::discriminant(&replacement) {
-                return Err(refuse(
-                    "definition geometry kind cannot be silently replaced",
-                ));
-            }
-            if entity.id() != replacement.id() {
-                return Err(refuse("definition geometry handle must be preserved"));
-            }
+            check_leaf_replacement(entity, &replacement)?;
             o.geometry = DocumentGeometryV2::DefinitionEntity {
                 entity: replacement,
             };
+        }
+        BlockEditV2::RespaceBodyStations {
+            definition,
+            ordered_objects,
+            axis,
+            expected_pitch_mm,
+            new_pitch_mm,
+        } => {
+            respace::stage(
+                session,
+                &mut candidate,
+                &definition,
+                &ordered_objects,
+                axis,
+                expected_pitch_mm,
+                new_pitch_mm,
+            )?;
         }
         BlockEditV2::Explode { root, outputs } => {
             if outputs.is_empty()
