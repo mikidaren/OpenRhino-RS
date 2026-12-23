@@ -2966,7 +2966,7 @@ export default function App() {
       readLayer:()=>activeLayerRef.current,layerExists:name=>layersRef.current.some(l=>l.name.toLowerCase()===name.toLowerCase()),
       setSession(next) {interactiveSessionRef.current=next; setInteractiveSession(next); if(next)setLastCommand(next.commandName);},
       isPerspective: () => layoutModeRef.current !== "blueprint" && viewportLayoutRef.current === "single" &&
-        cameraPresetRef.current === "perspective" && !clippingPlaneRef.current.enabled && !clippingSectionsRef.current.some(s=>s.enabled), isModelView: () => layoutModeRef.current !== "blueprint", readActivePreset: () => cameraPresetRef.current, isSingleLayout: () => viewportLayoutRef.current === "single",
+        cameraPresetRef.current === "perspective" && !clippingPlaneRef.current.enabled && !clippingSectionsRef.current.some(s=>s.enabled), isModelView: () => layoutModeRef.current !== "blueprint", isClippingActive: () => clippingPlaneRef.current.enabled || clippingSectionsRef.current.some(s=>s.enabled), readActivePreset: () => cameraPresetRef.current, isSingleLayout: () => viewportLayoutRef.current === "single",
       isDefaultLayerWritable: () => activeLayerRef.current === "Default" &&
         layersRef.current.some(row => row.name === "Default" && !row.layerHidden && !row.layerLocked),
       isGrouped: () => !!groupEditCtxRef.current, contourBusy: () => !!activePrompt || wallToolBusy.current,

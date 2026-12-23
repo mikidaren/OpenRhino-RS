@@ -138,8 +138,11 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       if (data.ok === false && typeof data.error?.code === "string") {
         const uncertain = data.revision !== undefined && data.revision !== revision;
         const type=op==="execute"&&payload&&"command" in payload?(payload.command as {type?:unknown})?.type:undefined;
-        const detail=typeof type==="string"&&["transform_batch","copy_batch","array_batch","remove_batch","document_edit"].includes(type)&&
-          typeof data.error.message==="string"?data.error.message.replace(/[\u0000-\u001f\u007f]/g," ").trim().slice(0,400):"";
+        const edit=type==="preview"?(payload as {command?:{edit?:{type?:unknown}}}).command?.edit?.type:undefined;
+        const solidPreview=typeof edit==="string"&&["fillet_edge","chamfer_edge","shell_solid","offset_solid"].includes(edit);
+        const detailAllowed=typeof type==="string"&&["transform_batch","copy_batch","array_batch","remove_batch","document_edit"].includes(type)||
+          (solidPreview||type==="commit_preview")&&data.documentId===documentId&&data.revision===revision;
+        const detail=detailAllowed&&typeof data.error.message==="string"?data.error.message.replace(/[\u0000-\u001f\u007f]/g," ").trim().slice(0,400):"";
         return {ok:false,code:data.error.code,uncertain,...(detail?{message:detail}:{})};
       }
       const rev = data.revision;
@@ -398,9 +401,9 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     settle("ready");
     return {kind:"unchanged",revision};
   }
-  async function rejectPreview(code:string):Promise<Outcome> {
+  async function rejectPreview(code:string,message?:string):Promise<Outcome> {
     const cleaned=await discardPreview();
-    return cleaned.kind==="quarantined"?cleaned:rejected(code);
+    return cleaned.kind!=="unchanged"?cleaned:message?{kind:"rejected",code,message}:rejected(code);
   }
   function previewTarget(expected:ExactAuthoringLeaseV2,owner:string,target:SinglePreviewTargetV2,command:unknown,
     signal?:AbortSignal):Promise<ExactPreviewOutcomeV2<T>>;
@@ -425,7 +428,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     begin();
     if(activePreview)activePreview.rendered=false;
     const r=await request("execute",undefined,{command:{type:"preview",owner,base_revision:revision,edit:command}});
-    if(!r.ok)return lost(r)?quarantine("none"):rejectPreview(r.code);
+    if(!r.ok)return lost(r)?quarantine("none"):rejectPreview(r.code,r.message);
     if(r.revision!==revision)return unexpectedAdvance(r.revision);
     const output=executeOutput(r),native=output?.lease,priorWire=activePreview?.wire;
     if(output?.kind!=="preview"||!native||typeof native.session!=="string"||!native.session||
@@ -540,7 +543,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     begin();
     if(signal?.aborted)return rejectPreview("cancelled");
     const r=await request("execute",signal,{command:{type:"commit_preview",lease:draft.wire}});
-    if(!r.ok)return lost(r)?quarantine("unknown"):rejectPreview(r.code);
+    if(!r.ok)return lost(r)?quarantine("unknown"):rejectPreview(r.code,r.message);
     if(r.revision===revision)return quarantine("none");
     revision=r.revision;
     const output=executeOutput(r);

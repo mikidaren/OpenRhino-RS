@@ -87,6 +87,9 @@ export function createExactMoveAppToolV2(ports:()=>ExactMoveToolPortsV2){
     start(name="Move",options:InteractiveSessionState["options"]={}){
       const host=ports();
       if(!isExactInteractiveTransformV2(name)|| waiting || transform.owns() || host.readSession())return;
+      if(name==="ScaleNU"||name==="Scale3D"){
+        host.report("info",name+": interactive three-axis reference picking is not available yet. Select whole exact objects and enter Factors=x,y,z Center=x,y,z (optional Copy=Yes). No geometry changed.");return;
+      }
       const current=host.read(), selection=current&&resolveExactBatchSelectionV2(current.selection,current.binding);
       if(current&&selection){
         transform.start(name,exactSelectionTransformGhostV2(selection),current,selection,options);

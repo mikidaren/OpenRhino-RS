@@ -2632,8 +2632,8 @@ const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, E
   }],
   ["ScaleNU", {
     extraAliases: ["Scale3D"],
-    summary: "Scale one selected exact body by explicit world XYZ factors",
-    prompt: "Scale3D / ScaleNU — specify positive Factors=x,y,z and the world Center=. The factors must be representable on the current body axes.",
+    summary: "Scale selected exact whole objects by explicit world XYZ factors",
+    prompt: "ScaleNU / Scale3D — select exact objects and specify positive Factors=x,y,z and the world Center=. Three-axis viewport reference picking is not available yet.",
     options: [exactOption("Factors", "vec3"), center],
   }],
   ["Mirror", {
