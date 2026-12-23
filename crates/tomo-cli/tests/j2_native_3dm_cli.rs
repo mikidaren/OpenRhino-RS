@@ -269,3 +269,56 @@ fn independently_authored_standard_userstrings_cli_has_no_text_or_write() {
         }
     }
 }
+
+#[test]
+fn table_coverage_cli_is_read_only_and_rejects_unknown_options() {
+    let s = Scratch::new();
+    s.write("not.3dm", b"not a native archive");
+    assert!(!s
+        .run(&["kernel", "3dm-table-coverage", "not.3dm"])
+        .status
+        .success());
+    assert!(!s
+        .run(&[
+            "kernel",
+            "3dm-table-coverage",
+            "not.3dm",
+            "--out",
+            "attempt.3dm"
+        ])
+        .status
+        .success());
+    assert!(!s.exists("attempt.3dm"));
+}
+
+#[test]
+#[ignore = "requires independent synthetic McNeel V7/V8 controls"]
+fn independently_authored_table_coverage_cli_reports_nonempty_unrepresented_settings() {
+    let dir = std::path::PathBuf::from(
+        std::env::var_os("TOMO3D_SYNTHETIC_USERSTRINGS_DIR").expect("fixture directory"),
+    );
+    for version in [7, 8] {
+        let source = std::fs::read(dir.join(format!("v{version}-control.3dm"))).unwrap();
+        let s = Scratch::new();
+        s.write("input.3dm", &source);
+        let result = s.run(&["kernel", "3dm-table-coverage", "input.3dm"]);
+        assert!(result.status.success());
+        let d: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(d["inspection_only"], true);
+        assert_eq!(d["native_import_verified"], false);
+        assert_eq!(d["write_authorized"], false);
+        let tables = d["report"]["focus_tables"].as_array().unwrap();
+        let settings = tables
+            .iter()
+            .find(|t| t["type_code"] == 0x10000015)
+            .unwrap();
+        assert_eq!(settings["empty"], false);
+        assert!(settings["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["coverage"] == "unrepresented"));
+        assert_eq!(s.bytes("input.3dm"), source);
+        assert!(!s.exists("checkpoint.json"));
+    }
+}

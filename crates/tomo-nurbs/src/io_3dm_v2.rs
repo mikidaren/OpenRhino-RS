@@ -32,9 +32,15 @@ type R<T> = Result<T, BrepV2Error>;
 
 #[path = "io_3dm_v2/metadata_inventory.rs"]
 mod metadata_inventory;
+#[path = "io_3dm_v2/table_coverage.rs"]
+mod table_coverage;
 pub use metadata_inventory::{
     read_native_3dm_metadata, Native3dmMetadataInventory, Native3dmMetadataOmission,
     Native3dmTextDot, Native3dmUnitSettings,
+};
+pub use table_coverage::{
+    inspect_native_3dm_table_coverage, Native3dmCoverageRecord, Native3dmCoverageTable,
+    Native3dmRecordCoverage, Native3dmTableCoverage,
 };
 #[path = "io_3dm_v2/standard_user_strings.rs"]
 mod standard_user_strings;

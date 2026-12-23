@@ -804,6 +804,23 @@ pub(crate) fn run_3dm_standard_userstrings(args: &[String]) -> CliResult<Value> 
     }
     Ok(out)
 }
+/// Read-only framing coverage for selected archive tables. Not import admission.
+pub(crate) fn run_3dm_table_coverage(args: &[String]) -> CliResult<Value> {
+    let a = ToolArgs::new(args, &[], &[], "kernel 3dm-table-coverage <input.3dm>")?;
+    if crate::scene::extension(a.path) != "3dm" {
+        return Err("native .3dm required".into());
+    }
+    let bytes = crate::exact_io::read_limited_bytes(a.path, crate::exact_io::MAX_EXACT_READ_BYTES)?;
+    let report = tomo_nurbs::io_3dm_v2::inspect_native_3dm_table_coverage(&bytes)
+        .map_err(|e| e.to_string())?;
+    let out = json!({"inspection_only":true,"native_import_verified":false,"write_authorized":false,"metadata_profile":"table_record_coverage","report":report});
+    if serde_json::to_vec(&out).map_err(|e| e.to_string())?.len()
+        > crate::exact_io::MAX_EXACT_READ_BYTES
+    {
+        return Err("native table coverage report exceeds budget".into());
+    }
+    Ok(out)
+}
 pub(crate) fn run_3dm_occurrences(args: &[String]) -> CliResult<Value> {
     use tomo_nurbs::brep::v2::{session::KernelSessionV2, session_document::DocumentIdV2};
     let a = ToolArgs::new(
