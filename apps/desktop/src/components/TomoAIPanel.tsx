@@ -1,3 +1,4 @@
+import { desktopReview, hasDesktopPlan } from "../ai/desktopPlan";
 import {planLocalAiExactBoxV2} from "../ai/exactBoxPlanV2";
 import type {AiExactActionV2,AiExactBoxMetresV2} from "../ai/exactAiActionV2";
 import { bindSelectedExtrude,readSelectedExtrudeIntent,stillCurrent,type ExtrudeSelection } from "../ai/selectedExactExtrudeIntent";
@@ -1158,6 +1159,32 @@ export function TomoAIPanel({
       : "Select one editable independent mesh or one complete mesh block. Example: Move the selected object by 450 mm along Z."]);
   };
 
+  const reviewLocalPlan = async () => {
+    if (loadingPlan || !prompt.trim() || isCurrentProject?.() === false ||
+        creationReceipt.current || pendingExactAction.current || move || drawing || sheetPreview) return;
+    clearPlan();
+    setScript([], "proposal");
+    // An abandoned project's result must be dropped, but the latest request
+    // still owns the spinner until it settles or the panel invalidates it.
+    const id = planRequestGate.begin();
+    const current = () => planRequestGate.isCurrent(id) && isCurrentProject?.() !== false;
+    setLoadingPlan(true);
+    setPlanSummary(zh ? "TOMOAI 本地只读" : "TOMOAI read-only");
+    try {
+      const note = await desktopReview(prompt, "panel-" + id, zh);
+      if (!current()) return;
+      setPlanNotes([note]);
+      setStatus(zh ? "仅规划，未读取选集，未生成预览或写入工程。" :
+        "Plan only. No selection read, preview or project change.");
+    } catch {
+      if (current())
+        setStatus(zh ? "本地规划未完成。请检查输入和规划器版本。未修改工程。" :
+          "Local planning failed. Check the input and planner version. No changes made.");
+    } finally {
+      if (planRequestGate.isCurrent(id)) setLoadingPlan(false);
+    }
+  };
+
   /** BYOK plan generation with local fallback + diagnostics. */
   const generatePlan = async () => {
     if (loadingPlan || !prompt.trim() || isCurrentProject?.() === false) return;
@@ -1636,7 +1663,10 @@ export function TomoAIPanel({
               </div>
 
               <div style={{ fontSize: 11.5, color: "#9fc4e8" }}>
-                {config.provider !== "local" ? (zh ? "在线规划不附带场景。图块标高请用上方本地预览。" : "Online planning excludes the scene. Use the local elevation preview above.") : zh ? "本地规划按关键词匹配模板。先核对命令，再应用到场景。"
+                {hasDesktopPlan
+                  ? (zh ? "TOMOAI 只读规划仅在本机分析文字。生成 Plan 使用上方选定的服务。"
+                    : "TOMOAI reviews text locally. Generate Plan uses the selected provider.")
+                  : config.provider !== "local" ? (zh ? "在线规划不附带场景。图块标高请用上方本地预览。" : "Online planning excludes the scene. Use the local elevation preview above.") : zh ? "本地规划按关键词匹配模板。先核对命令，再应用到场景。"
                   : "Local planning matches templates by keyword. Review commands before applying."}
               </div>
               <textarea
@@ -1679,6 +1709,13 @@ export function TomoAIPanel({
                   {loadingPlan ? <Loader2 size={13} className="tomo-spin" /> : <Wand2 size={13} />}
                   {loadingPlan ? (zh ? "规划中…" : "Planning…") : zh ? "规划生成 Plan" : "Generate Plan"}
                 </button>
+                {hasDesktopPlan && (
+                  <button type="button" style={secondaryBtnStyle}
+                    disabled={loadingPlan || !canGeneratePlan || !!reviewedCreation || !!move || !!drawing || !!sheetPreview}
+                    onClick={reviewLocalPlan}>
+                    {zh ? "TOMOAI 只读规划" : "TOMOAI read-only plan"}
+                  </button>
+                )}
                 {planSummary && (
                   <span
                     style={{

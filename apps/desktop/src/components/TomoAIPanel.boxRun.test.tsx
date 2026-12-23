@@ -11,6 +11,8 @@ import type {TriMeshData} from "../types/blueprint";
 import {beforeEach, expect, it, vi} from "vitest";
 import {generateTomoAiPlan, planTomoAiLocal, TOMO_AI_CONFIG_STORAGE_KEY} from "../ai/tomoAiEngine";
 import {TomoAIPanel} from "./TomoAIPanel";
+import {desktopReview} from "../ai/desktopPlan";
+vi.mock("../ai/desktopPlan",()=>({desktopReview:vi.fn(),hasDesktopPlan:true}));
 
 const hooks=vi.hoisted(()=>{
   let index=0;
@@ -68,6 +70,30 @@ function click(node:Node){return (node.props!.onClick as ()=>void|Promise<void>)
 function type(node:Node,value:string){(node.props!.onChange as (e:{target:{value:string}})=>void)({target:{value}});}
 
 beforeEach(()=>{hooks.restart();vi.clearAllMocks();});
+
+it.each(["success","failed","edited","closed","switched"])("keeps local review read-only when %s",async mode=>{
+  let resolve!:(value:string)=>void, reject!:()=>void;
+  vi.mocked(desktopReview).mockReturnValueOnce(new Promise<string>((ok,no)=>{resolve=ok;reject=no;}));
+  const onRunCommand=vi.fn(),prepareExactBoxV2=vi.fn();
+  let open=true, current=true;
+  function render(){hooks.render();return TomoAIPanel({open,onClose:()=>{},onRunCommand,
+    prepareExactBoxV2,exactProjectLocked:()=>true,isCurrentProject:()=>current});}
+  const text="Draw a box 3 × 4 × 5 m";
+  type(findByLabel(render(),"Natural-language plan prompt"),text);
+  const task=click(findButton(render(),"TOMOAI read-only plan"));
+  expect(desktopReview).toHaveBeenCalledWith(text,expect.stringMatching(/^panel-\d+$/),false);
+  if(mode==="edited")type(findByLabel(render(),"Natural-language plan prompt"),"different");
+  if(mode==="closed"){open=false;render();hooks.flushEffects();open=true;}
+  if(mode==="switched")current=false;
+  if(mode==="failed")reject();else resolve("Box 3 × 4 × 5 m");
+  await task;
+  const view=render();
+  expect(panelText(view).includes("Box 3 × 4 × 5 m")).toBe(mode==="success");
+  if(mode==="switched")expect(findButton(view,"TOMOAI read-only plan").props?.disabled).toBe(false);
+  expect(findButton(view,"Run").props?.disabled).toBe(true);
+  click(findButton(view,"Run"));
+  for(const fn of [prepareExactBoxV2,onRunCommand,generateTomoAiPlan,planTomoAiLocal])expect(fn).not.toHaveBeenCalled();
+});
 it("does not let an old V2 Run callback consume a newer preview",async()=>{
   const onRunCommand=vi.fn();
   const confirmOld=vi.fn(async()=>"published" as const),confirmNew=vi.fn(async()=>"published" as const);
