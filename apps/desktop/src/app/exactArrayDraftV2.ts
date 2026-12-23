@@ -112,5 +112,12 @@ export function createExactArrayDraftV2(present:(view?:ExactOutputsPreviewV2)=>v
     if(!draft.painted)report("info",request.name+": waiting for all exact copies to draw. Zoom out if needed, or Esc to cancel.");
     tryCommit(draft);
   }
-  return {stage,confirm,cancel,invalidate};
+  // Inline numeric arrays require a fresh user confirmation after every
+  // exact output has actually painted, rather than queuing an early Enter.
+  function previewStatus(request:ExactArrayRequestV2):"ready"|"waiting"|"unavailable" {
+    const draft=active;
+    if(!draft||draft.request!==request||draft.committing||!current(draft))return "unavailable";
+    return draft.lease&&draft.painted?"ready":"waiting";
+  }
+  return {stage,confirm,cancel,invalidate,previewStatus};
 }

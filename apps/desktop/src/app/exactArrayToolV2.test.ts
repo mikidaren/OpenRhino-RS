@@ -1,9 +1,10 @@
 import {expect,it,vi} from "vitest";
+import type {MeasurementUnit} from "../core/measurement";
 import {bindKernelViewportV2} from "./kernelViewportV2";
 import {createExactArrayDraftV2} from "./exactArrayDraftV2";
 import type {ExactOutputsPreviewV2} from "../viewport/exactOutputsPreviewSceneV2";
 import type {ExactAuthoringLeaseV2,ExactPreviewOutputV2} from "./exactAuthoringV2";
-import {applyExactArrayOutcomeV2,startExactArrayV2} from "./exactArrayToolV2";
+import {applyExactArrayOutcomeV2,parseExactLinearArrayInlineV2,startExactArrayV2} from "./exactArrayToolV2";
 import type {KernelCurveRenderCacheV2,KernelReadProjectionV2,KernelRenderCacheV2} from "./kernelReadProjectionV2";
 import type {createExactAppSessionV2} from "./exactAppSessionV2";
 import type {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
@@ -26,7 +27,7 @@ const view:KernelReadProjectionV2={...lease,caches:[cache,surface],curveCaches:[
 const click=(s:State,p:[number,number,number])=>applyInteractivePoint(s,p,"Default",[]).session!;
 const textOutcome=(s:State,value:string)=>applyInteractiveTextInput(s,value,[0,0,0],"Default",[]);
 const text=(s:State,value:string)=>textOutcome(s,value).session!;
-const setup=(name:"Array"|"ArrayLinear"|"ArrayPolar",selected=true,plane=WORLD_TOP_CPLANE,useNativePreview=false,withPoint=false)=>{
+const setup=(name:"Array"|"ArrayLinear"|"ArrayPolar",selected=true,plane=WORLD_TOP_CPLANE,useNativePreview=false,withPoint=false,inlineLinear?:{count:number;step?:[number,number,number]})=>{
   const point={entityId:"point",point:{x:4,y:6,z:1}};
   const sourceView=withPoint?{...view,pointCaches:[point]}:view;
   const binding=bindKernelViewportV2(sourceView,()=>lease);
@@ -39,7 +40,7 @@ const setup=(name:"Array"|"ArrayLinear"|"ArrayPolar",selected=true,plane=WORLD_T
   let selection=selected?original:{};
   type Receipt = {kind:"published";revision:number} | {kind:"rejected";code:string;message:string};
   const execute=vi.fn(async (_lease:unknown,_packet:unknown):Promise<Receipt>=>({kind:"published",revision:8}));
-  let overlay:ExactOutputsPreviewV2|undefined,selectionVersion=0,planeVersion=0;
+  let overlay:ExactOutputsPreviewV2|undefined,selectionVersion=0,planeVersion=0,units:MeasurementUnit="m";
   const previewOutputs=vi.fn(async (p:ExactAuthoringLeaseV2,owner:string,outputs:readonly ExactPreviewOutputV2[],_command:unknown)=>
     ({kind:"preview" as const,lease:{...p,owner,generation:1,outputs},revision:p.revision,projection:view}));
   const commitPreviewOutputs=vi.fn(async()=>({kind:"published" as const,revision:8}));
@@ -49,10 +50,10 @@ const setup=(name:"Array"|"ArrayLinear"|"ArrayPolar",selected=true,plane=WORLD_T
   const owner={active:()=>bridge,current:()=>lease} as unknown as ReturnType<typeof createExactAppSessionV2>;
   const report=vi.fn();
   const draft=useNativePreview?createExactArrayDraftV2(v=>overlay=v,report):undefined;
-  return {session:startExactArrayV2(name,binding,()=>selection,owner,()=>plane,report,{draft,
-    readAuthority:()=>({selectionVersion,planeVersion}),mintOwner:()=>"command-owner"}).session!,
+  return {session:startExactArrayV2(name,binding,()=>selection,owner,()=>plane,report,{draft,inlineLinear,
+    readAuthority:()=>({selectionVersion,planeVersion}),readUnits:()=>units,mintOwner:()=>"command-owner"}).session!,
     select:(value=original)=>{selection=value;selectionVersion++;draft?.invalidate();},
-    bumpPlane:()=>{planeVersion++;draft?.invalidate();},execute,report,previewOutputs,
+    bumpPlane:()=>{planeVersion++;draft?.invalidate();},changeUnits:()=>{units="mm";},execute,report,previewOutputs,
     commitPreviewOutputs,cancelPreviewOutputs,overlay:()=>overlay};
 };
 
@@ -234,4 +235,79 @@ it("stages the exact polar pattern after fill angle input and cancels on Escape"
   await flush();
   expect(p.cancelPreviewOutputs).toHaveBeenCalledTimes(1);
   expect(p.commitPreviewOutputs).not.toHaveBeenCalled();
+});
+
+
+it("stages an explicit world step once, never commits before confirmation plus complete native paint",async()=>{
+  const p=setup("ArrayLinear",true,WORLD_TOP_CPLANE,true,false,{count:3,step:[0,8,0]});
+  await flush();expect(p.previewOutputs).toHaveBeenCalledTimes(1);
+  expect(p.previewOutputs.mock.calls[0][3]).toMatchObject({type:"array_batch",pattern:{kind:"linear",world_step:xyz(0,8,0),copies:2}});
+  expect(p.session.canFinishWithEnter).toBe(true);
+  expect(p.execute).not.toHaveBeenCalled();expect(p.commitPreviewOutputs).not.toHaveBeenCalled();
+  const early=finishInteractiveSession(p.session,"Default");
+  expect(early.status).toBe("continue");expect(early.session).toBe(p.session);
+  applyExactArrayOutcomeV2(p.session.exactArray!,early);await flush();
+  expect(p.commitPreviewOutputs).not.toHaveBeenCalled();
+  const overlay=p.overlay()!;
+  overlay.rendered(overlay.lease.outputs.map(o=>o.id),overlay.projection);await flush();
+  expect(p.commitPreviewOutputs).not.toHaveBeenCalled();
+  applyExactArrayOutcomeV2(p.session.exactArray!,finishInteractiveSession(p.session,"Default"));await flush();
+  expect(p.commitPreviewOutputs).toHaveBeenCalledTimes(1);expect(p.previewOutputs).toHaveBeenCalledTimes(1);
+  expect(p.execute).not.toHaveBeenCalled();
+});
+it("preserves actual two picks for an explicit count without a vector",async()=>{
+  const p=setup("ArrayLinear",true,WORLD_TOP_CPLANE,true,false,{count:3});
+  await flush();expect(p.previewOutputs).not.toHaveBeenCalled();expect(p.session.pickedPoints).toEqual([]);
+  expect(p.session.prompt).toContain("First reference point");
+  const a=click(p.session,[1,2,3]);const next=applyInteractivePoint(a,[1,10,3],"Default",[]);
+  applyExactArrayOutcomeV2(a.exactArray!,next);await flush();
+  expect(p.previewOutputs.mock.calls[0][3]).toMatchObject({pattern:{kind:"linear",world_step:xyz(0,8,0),copies:2}});
+  expect(p.commitPreviewOutputs).not.toHaveBeenCalled();
+});
+it("does not allow an inline array without certified preview or beyond selection budget",async()=>{
+  for(const [count,native] of [[3,false],[1000,true]] as const){
+    const p=setup("ArrayLinear",true,WORLD_TOP_CPLANE,native,false,{count,step:[0,8,0]});
+    expect(p.session).toBeNull();await flush();expect(p.previewOutputs).not.toHaveBeenCalled();expect(p.execute).not.toHaveBeenCalled();
+  }
+});
+
+it("validates the existing ArrayLinear Count/Number and unit-bearing Step options",()=>{
+  expect(parseExactLinearArrayInlineV2("","m")).toBeUndefined();
+  expect(parseExactLinearArrayInlineV2("Number=3 Step=1000,2m,-250mm","mm")).toEqual({count:3,step:[1,2,-.25]});
+  expect(parseExactLinearArrayInlineV2("Count=2","m")).toEqual({count:2});
+  for(const v of ["Count=0","Count=1001","Count=2 Count=3","Count=2 Number=2","Step=1,0,0","Count=2 Step=0,0,0","Count=3 Step=1e308,0,0","Count=2 Step=1bad,0,0","Count=2 Step=1,0","Count=2 Unknown=5"])
+    expect(typeof parseExactLinearArrayInlineV2(v,"m")).toBe("string");
+});
+
+it("never queues early inline confirmation and closes a refused or stale inline preview",async()=>{
+  const refused=setup("ArrayLinear",true,WORLD_TOP_CPLANE,true,false,{count:3,step:[0,8,0]});
+  refused.previewOutputs.mockRejectedValueOnce(Error("test native refusal"));
+  await flush();
+  const end=finishInteractiveSession(refused.session,"Default");expect(end.status).toBe("cancel");
+  applyExactArrayOutcomeV2(refused.session.exactArray!,end);await flush();
+  expect(refused.commitPreviewOutputs).not.toHaveBeenCalled();expect(refused.execute).not.toHaveBeenCalled();
+  const stale=setup("ArrayLinear",true,WORLD_TOP_CPLANE,true,false,{count:3,step:[0,8,0]});
+  await flush();expect(stale.overlay()).toBeDefined();stale.bumpPlane();
+  const late=finishInteractiveSession(stale.session,"Default");expect(late.status).toBe("cancel");
+  applyExactArrayOutcomeV2(stale.session.exactArray!,late);await flush();
+  expect(stale.commitPreviewOutputs).not.toHaveBeenCalled();expect(stale.execute).not.toHaveBeenCalled();
+});
+
+it("rejects an inline vector after document units change before final confirmation",async()=>{
+  const p=setup("ArrayLinear",true,WORLD_TOP_CPLANE,true,false,{count:3,step:[1,0,0]});
+  await flush();const overlay=p.overlay()!;overlay.rendered(overlay.lease.outputs.map(o=>o.id),overlay.projection);await flush();
+  p.changeUnits();
+  const expired=finishInteractiveSession(p.session,"Default");expect(expired.status).toBe("cancel");
+  applyExactArrayOutcomeV2(p.session.exactArray!,expired);await flush();
+  expect(p.commitPreviewOutputs).not.toHaveBeenCalled();expect(p.cancelPreviewOutputs).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a pre-entered Count/Step through actual postselection, staging only after selection confirmation",async()=>{
+  const p=setup("ArrayLinear",false,WORLD_TOP_CPLANE,true,false,{count:3,step:[0,8,0]});
+  await flush();expect(p.previewOutputs).not.toHaveBeenCalled();expect(p.session.prompt).toContain("supplied world step");
+  p.select();
+  const ready=finishInteractiveSession(p.session,"Default");
+  expect(ready.status).toBe("continue");await flush();
+  expect(p.previewOutputs.mock.calls[0][3]).toMatchObject({type:"array_batch",pattern:{kind:"linear",world_step:xyz(0,8,0),copies:2}});
+  expect(p.commitPreviewOutputs).not.toHaveBeenCalled();expect(p.execute).not.toHaveBeenCalled();
 });

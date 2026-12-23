@@ -1,3 +1,5 @@
+import {parseModelLength,type MeasurementUnit} from "../core/measurement";
+import {explicitOptions,triple} from "./exactTypedEditV2";
 import {exactSelectionTransformGhostV2} from "./exactTransformGhostV2";
 import { cplaneZAxis, type CPlanePt as Point, type CPlaneState } from "../viewport/cplane";
 import { viewportInteractionGeneration } from "../rhino/interactionPreference";
@@ -21,6 +23,26 @@ type NativeArrayPattern =
   | {kind:"linear"; world_step:Vec3; copies:number}
   | {kind:"rectangular"; counts:[number,number,number]; world_steps:[Vec3,Vec3,Vec3]}
   | {kind:"polar"; world_pivot:Vec3; world_axis:Vec3; quarter_turn_step:number; copies:number};
+
+/** Count/Step are existing catalog options. Number is Rhino's documented count
+ * name. A supplied Step is a world vector, not a point or total array span. */
+export type ExactLinearArrayInlineV2=Readonly<{count:number;step?:Point}>;
+export function parseExactLinearArrayInlineV2(raw:string,units:MeasurementUnit):ExactLinearArrayInlineV2|string|undefined{
+  if(!raw.trim())return;
+  const args=explicitOptions(raw), invalid="ArrayLinear: supply a whole Count (or Number) and optional finite nonzero world Step=x,y,z. No geometry changed.";
+  if(!args||[...args.keys()].some(k=>!["count","number","step"].includes(k))||
+      args.has("count")===args.has("number"))return invalid;
+  const countRaw=args.get("count")??args.get("number")!;
+  const count=Number(countRaw);
+  if(!/^\d+$/.test(countRaw)||!Number.isSafeInteger(count)||count<2||count>1000)return invalid;
+  const stepRaw=args.get("step");
+  if(stepRaw===undefined)return {count};
+  const parsed=triple(stepRaw,v=>parseModelLength(v,units));
+  if(!parsed)return invalid;
+  const step:Point=[parsed.x,parsed.y,parsed.z];
+  if(!step.some(v=>v!==0)||!step.every(v=>Number.isFinite(v*(count-1))))return invalid;
+  return {count,step};
+}
 
 export type ExactArrayGestureV2 = {
   meshes:readonly TriMeshData[];
@@ -60,9 +82,12 @@ function previewCurve(cache:KernelCurveRenderCacheV2):CurveData {
 export function startExactArrayV2(name:Kind, binding:ReturnType<typeof bindKernelViewportV2>|undefined,
     readSelection:()=>Selection, owner:ReturnType<typeof createExactAppSessionV2>, readPlane:()=>CPlaneState,
     report:CommandLog, options:{Axis?:"CPlane"|"WorldZ";draft?:ReturnType<typeof createExactArrayDraftV2>;
-      readAuthority?:()=>ExactPreviewAuthorityV2;readView?:()=>KernelReadProjectionV2|undefined;mintOwner?:()=>string}={}):SessionStepOutcome {
+      readAuthority?:()=>ExactPreviewAuthorityV2;readView?:()=>KernelReadProjectionV2|undefined;mintOwner?:()=>string;
+      inlineLinear?:ExactLinearArrayInlineV2;readUnits?:()=>MeasurementUnit}={}):SessionStepOutcome {
   const reject=(message:string):SessionStepOutcome=>({status:"cancel",session:null,logMessage:name+": "+message});
   const current=owner.active(),lease=owner.current(),plane=readPlane(),generation=viewportInteractionGeneration();
+  const inline=options.inlineLinear,units=options.readUnits?.();
+  if(inline&&(name!=="ArrayLinear"||!options.draft))return reject("Inline options require a certified native array preview.");
   if(!current||!lease||!binding||!current.controller.canSave())
     return reject("An editable exact document is required.");
   const {view}=binding,planeVersion=options.readAuthority?.().planeVersion;
@@ -70,7 +95,7 @@ export function startExactArrayV2(name:Kind, binding:ReturnType<typeof bindKerne
     const activeLease=owner.current();
     return owner.active()===current&&activeLease?.documentId===lease.documentId&&activeLease.revision===lease.revision&&
       (!options.readView||options.readView()===view)&&readPlane()===plane&&
-      options.readAuthority?.().planeVersion===planeVersion&&viewportInteractionGeneration()===generation;
+      options.readAuthority?.().planeVersion===planeVersion&&(!inline||options.readUnits?.()===units)&&viewportInteractionGeneration()===generation;
   };
   const accept=():SessionStepOutcome=>{
     if(!documentLive())return reject("The exact revision or workplane changed.");
@@ -81,9 +106,12 @@ export function startExactArrayV2(name:Kind, binding:ReturnType<typeof bindKerne
     const vertices=meshes.reduce((n,m)=>n+m.positions.length+m.edges.length,0)+curves.reduce((n,c)=>n+c.points.length,0);
     const linked=new Set(view.documentGraph?.status==="ready"?view.documentGraph.objects.map(row=>row.entityId):[]);
     const native=options.draft&&!selection.targets.some(({id})=>linked.has(id))?options.draft:undefined;
+    if(inline&&!native)return reject("Inline options require a certified native preview; associated objects do not support this preview.");
     const outputLimit=native?EXACT_PREVIEW_OUTPUT_LIMIT_V2:512;
     const maxItems=1+Math.min(Math.floor(outputLimit/selection.targets.length),Math.floor(200000/Math.max(1,vertices)));
     if(maxItems<2)return reject("Selection exceeds the exact array preview limit.");
+    if(inline&&(!Number.isSafeInteger(inline.count)||inline.count<2||inline.count>Math.min(maxItems,1000)))
+      return reject("Inline count exceeds the certified native preview limit for this selection.");
     let submitted=false,prepared:{key:string;request:ExactArrayRequestV2}|undefined;
     const selectionVersion=options.readAuthority?.().selectionVersion;
     const authority=()=>documentLive()&&readSelection()===snapshot&&options.readAuthority?.().selectionVersion===selectionVersion;
@@ -137,15 +165,40 @@ export function startExactArrayV2(name:Kind, binding:ReturnType<typeof bindKerne
     const staged:SessionStepOutcome=name==="Array"?beginCell(plane,meshes,curves,maxItems):{
       status:"continue",session:startInteractiveSession(name,name==="ArrayPolar"?{
         Count:String(Math.min(maxItems,4)),Axis:options.Axis??"CPlane",
-      }:{},ids),
+      }:inline?{Items:String(inline.count)}:{},ids),
     };
     if(!staged.session)return staged;
+    if(inline?.step){
+      const v=inline.step;
+      if(!v.some(n=>n!==0)||!v.every(n=>Number.isFinite(n*(inline.count-1))))return reject("Invalid world step.");
+      // The two coordinates encode the explicitly supplied vector for the
+      // existing finish routine, not simulated viewport reference clicks.
+      // Native preview suppresses display-derived ghosts before returning.
+      const prompt="ArrayLinear: review the certified native step preview, Enter or click to apply, Esc to cancel.";
+      const pattern:NativeArrayPattern={kind:"linear",world_step:xyz(v),copies:inline.count-1};
+      const request=draft(pattern);
+      if(!native||!request)return reject("Could not stage a certified native preview.");
+      const session:InteractiveSessionState={...staged.session,exactArray:gesture,
+        exactDocumentCancel:gesture.cancelPreview,stepIndex:3,prompt,canFinishWithEnter:true,pickedPoints:[[0,0,0],[...v]]};
+      gesture.accept=()=>{
+        if(!live()){native.cancel(true);return reject("Selection, revision, units or workplane changed. No geometry changed.");}
+        const status=native.previewStatus(request);
+        if(status==="unavailable")return reject("Native preview is unavailable. No geometry changed.");
+        if(status==="waiting")return {status:"continue",session,
+          logMessage:"ArrayLinear: all exact copies must draw before confirmation. Zoom out if needed, then press Enter or click again."};
+        return {status:"commit",session:null,transformAction:{kind:"array_linear",targetIds:ids,
+          arrayCount:inline.count,arrayVector:[...v],pivot:[0,0,0]},logMessage:"ArrayLinear: confirmed native step."};
+      };
+      native.stage(request);
+      return {status:"continue",logMessage:prompt,session};
+    }
     return {...staged,session:{...staged.session,exactArray:gesture,
       ...(native?{exactDocumentCancel:gesture.cancelPreview}:{}),...(name==="ArrayPolar"?{
       polarNormal:options.Axis==="WorldZ"?[0,0,1]:cplaneZAxis(plane),
     }:{})}};
   };
-  const selecting:InteractiveSessionState={...startInteractiveSession(name,{},[]),
+  const selecting:InteractiveSessionState={...startInteractiveSession(name,inline?{Items:String(inline.count)}:{},[]),
+    ...(inline?.step?{prompt:"ArrayLinear: select whole exact objects, then press Enter to preview the supplied world step."}:{}),
     exactArray:{meshes:[],curves:[],maxItems:0,alive:documentLive,accept,submit(){}}};
   return resolveExactBatchSelectionV2(readSelection(),binding) ? accept() : {status:"continue",session:selecting,logMessage:selecting.prompt};
 }
