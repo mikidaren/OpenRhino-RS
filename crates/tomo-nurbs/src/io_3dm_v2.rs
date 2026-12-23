@@ -32,10 +32,22 @@ type R<T> = Result<T, BrepV2Error>;
 
 #[path = "io_3dm_v2/archive_local_view.rs"]
 mod archive_local_view;
+#[path = "io_3dm_v2/independent_selection.rs"]
+mod independent_selection;
+#[path = "io_3dm_v2/materialize_reference.rs"]
+mod materialize_reference;
 #[path = "io_3dm_v2/prepare_reference_line.rs"]
 mod prepare_reference_line;
 #[path = "io_3dm_v2/prepare_reference_surface.rs"]
 mod prepare_reference_surface;
+pub use independent_selection::{
+    ArchiveLocalIndependentSelectionRequest, Native3dmIndependentSelection,
+};
+pub use materialize_reference::{
+    ArchiveLocalMaterializedDomain, ArchiveLocalReferenceCarrier, ArchiveLocalReferenceCopyScope,
+    MaterializedArchiveLocalReference,
+};
+
 pub use prepare_reference_surface::{
     ArchiveLocalReferenceSurfaceRequest, PreparedNative3dmReferenceSurface,
 };
