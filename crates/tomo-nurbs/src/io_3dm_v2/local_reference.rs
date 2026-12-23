@@ -16,6 +16,7 @@ pub struct Native3dmLocalReference {
     pub(super) original: Vec<u8>,
     strings: Native3dmStandardUserStrings,
     coverage: Native3dmTableCoverage,
+    pub(super) layer_ids: BTreeMap<i32, [u8; 16]>,
 }
 
 impl Native3dmLocalReference {
@@ -67,7 +68,7 @@ impl Native3dmLocalReference {
 /// Unknown opaque tables are inventoried, quarantined in the unchanged source
 /// and confer no eligibility for strict document import or publication.
 pub fn open_native_3dm_local_reference(bytes: Vec<u8>) -> R<Native3dmLocalReference> {
-    let strings = read_native_3dm_standard_user_strings(&bytes)?;
+    let (strings, layers) = standard_user_strings::read_standard_strings_and_layers(&bytes)?;
     let coverage = inspect_native_3dm_table_coverage(&bytes)?;
     if strings.archive_version != coverage.archive_version {
         return Err(bad("native reference coverage version mismatch"));
@@ -76,6 +77,10 @@ pub fn open_native_3dm_local_reference(bytes: Vec<u8>) -> R<Native3dmLocalRefere
         original: bytes,
         strings,
         coverage,
+        layer_ids: layers
+            .into_iter()
+            .map(|layer| (layer.index, layer.id))
+            .collect(),
     })
 }
 

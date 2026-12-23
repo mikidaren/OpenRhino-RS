@@ -32,6 +32,20 @@ type R<T> = Result<T, BrepV2Error>;
 
 #[path = "io_3dm_v2/archive_local_view.rs"]
 mod archive_local_view;
+#[path = "io_3dm_v2/prepare_reference_line.rs"]
+mod prepare_reference_line;
+#[path = "io_3dm_v2/prepare_reference_surface.rs"]
+mod prepare_reference_surface;
+pub use prepare_reference_surface::{
+    ArchiveLocalReferenceSurfaceRequest, PreparedNative3dmReferenceSurface,
+};
+
+pub use prepare_reference_line::{
+    ArchiveLocalReferenceLineRequest, ArchiveLocalReferencePolylineRequest,
+    Native3dmReferenceLengthUnit, PreparedNative3dmReferenceLine,
+    PreparedNative3dmReferencePolyline,
+};
+
 #[path = "io_3dm_v2/local_reference.rs"]
 mod local_reference;
 #[path = "io_3dm_v2/metadata_inventory.rs"]

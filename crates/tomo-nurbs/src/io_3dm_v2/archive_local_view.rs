@@ -29,6 +29,7 @@ pub enum ArchiveLocal3dmGeometry {
 /// conversions are provided. Coordinates are numeric source archive values.
 pub struct ArchiveLocal3dmView {
     pub object_id: [u8; 16],
+    pub layer_index: i32,
     pub unit_system: u32,
     pub source_settings_unrepresented: usize,
     pub geometry: ArchiveLocal3dmGeometry,
@@ -87,6 +88,7 @@ impl Native3dmLocalReference {
                 if ar.bytes::<16>()? != object_id {
                     continue;
                 }
+                let layer_index = ar.i32()?;
                 let mut cr = Read(class.data);
                 let cid = cr.expect(0x2fffb)?;
                 cid.check(&[cid.data])?;
@@ -98,6 +100,7 @@ impl Native3dmLocalReference {
                 standard_user_strings::class_tail(&mut cr)?;
                 return Ok(ArchiveLocal3dmView {
                     object_id,
+                    layer_index,
                     unit_system,
                     source_settings_unrepresented,
                     geometry: decoded_view(cid, kind, data)?,

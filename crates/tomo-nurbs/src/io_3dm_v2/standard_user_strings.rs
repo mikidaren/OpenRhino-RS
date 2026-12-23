@@ -188,18 +188,27 @@ fn version_one(r: &mut Read<'_>) -> R<()> {
 /// Read standard strings locally without changing ordinary metadata output
 /// or certifying (or removing) unexamined native tables or extensions.
 pub fn read_native_3dm_standard_user_strings(bytes: &[u8]) -> R<Native3dmStandardUserStrings> {
+    read_standard_strings_and_layers(bytes).map(|(strings, _)| strings)
+}
+
+pub(super) fn read_standard_strings_and_layers(
+    bytes: &[u8],
+) -> R<(Native3dmStandardUserStrings, Vec<Native3dmLayer>)> {
     let mut collector = Collector::default();
     let metadata = metadata_inventory::read_profile(bytes, Some(&mut collector))?;
-    Ok(Native3dmStandardUserStrings {
-        archive_version: metadata.archive_version,
-        lists: collector.lists,
-        inspection_only: true,
-        opaque_user_table_records: metadata
-            .omitted_records
-            .iter()
-            .filter(|x| x.table_type == 0x1000_0017)
-            .count(),
-    })
+    Ok((
+        Native3dmStandardUserStrings {
+            archive_version: metadata.archive_version,
+            lists: collector.lists,
+            inspection_only: true,
+            opaque_user_table_records: metadata
+                .omitted_records
+                .iter()
+                .filter(|x| x.table_type == 0x1000_0017)
+                .count(),
+        },
+        metadata.layers,
+    ))
 }
 
 #[cfg(test)]
