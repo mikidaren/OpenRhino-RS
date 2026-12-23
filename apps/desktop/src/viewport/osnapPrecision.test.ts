@@ -47,8 +47,9 @@ it("keeps drawing order at the Near 64-segment cutoff but admits a later closer 
   const segment = (x: number, z: number): SnapSegment => ({
     a: [x, -1, z], b: [x, 1, z], closedCurve: false,
   });
-  // Equal world distances; the last would win on pixels if it displaced an earlier tie.
-  const snapSegments = [...Array.from({ length: 64 }, () => segment(1, 0)), segment(0, -1)];
+  // Equal ray distances (1 unit from cursor ray); a tie must not displace an earlier entry,
+  // while a later closer segment must replace it.
+  const snapSegments = [...Array.from({ length: 64 }, () => segment(1, 0)), segment(-1, -1)];
   const near = () => findOsnapHit(500, 500, "top", {
     aids: { ...DEFAULT_AIDS, osnap: true, osnapFilters: { ...DEFAULT_AIDS.osnapFilters, near: true } },
     panes: new Map([["top", { camera, target: new THREE.Vector3() }]]),
