@@ -132,17 +132,15 @@ describe("leased Rhino transforms",()=>{
       transform:{kind:"rotate",world_axis:{x:0,y:-1,z:0},quarter_turns:1}}});
   });
 
-  it("rejects a noncardinal native mirror rather than applying the render-only ghost",async()=>{
+  it("routes a noncardinal native mirror to mirror_plane",async()=>{
     const f=await fixture();
     f.tool.start("Mirror");
     await f.tool.point([0,0,0],f.source());
     expect(computeInteractivePreview(f.session!,[1,1,0],[]).meshes).toHaveLength(1);
     await f.tool.point([1,1,0],f.source());
-    expect(f.calls).toEqual([]);
+    expect(f.calls[0]).toMatchObject({command:{type:"transform_batch",
+      transform:{kind:"mirror_plane",world_origin:{x:0,y:0,z:0}}}});
     expect(f.store.getSnapshot().sceneMeshes).toEqual([]);
-    expect(f.report).toHaveBeenLastCalledWith("info",expect.stringContaining("not supported"));
-    f.tool.cancel();
-    expect(f.session).toBeNull();
   });
 });
 
@@ -244,11 +242,23 @@ it("uses native mixed translation/copy for explicit world vectors with document 
   expect(copy.calls[0]).toMatchObject({command:{type:"copy_batch",transform:{kind:"move",world_displacement:{x:1,y:2,z:-0.5}}}});
 });
 
-it("reports invalid or unsupported explicit input without sending any native mutation",async()=>{
+it("routes arbitrary-angle Rotate, diagonal Mirror, and diagonal Scale1D to general native transforms",async()=>{
+  const r=await fixture(WORLD_TOP_CPLANE,true);
+  await r.tool.explicit("Rotate","Angle=45 Center=0,0,0 Axis=0,0,1");
+  expect(r.calls[0]).toMatchObject({command:{type:"transform_batch",
+    transform:{kind:"rotate_angle",world_pivot:{x:0,y:0,z:0},world_axis:{x:0,y:0,z:1},radians:Math.PI/4}}});
+  const m=await fixture(WORLD_TOP_CPLANE,true);
+  await m.tool.explicit("Mirror","Point=0,0,0 Normal=1,1,0");
+  expect(m.calls[0]).toMatchObject({command:{type:"transform_batch",
+    transform:{kind:"mirror_plane",world_origin:{x:0,y:0,z:0}}}});
+  const s=await fixture(WORLD_TOP_CPLANE,true);
+  await s.tool.explicit("Scale1D","Factor=2 Center=0,0,0 Axis=1,1,0");
+  expect(s.calls[0]).toMatchObject({command:{type:"transform_batch",
+    transform:{kind:"scale_axis",world_pivot:{x:0,y:0,z:0},factor:2}}});
+});
+
+it("reports invalid explicit input without sending any native mutation",async()=>{
   const f=await fixture(WORLD_TOP_CPLANE,true);
-  await f.tool.explicit("Rotate","Angle=45 Center=0,0,0 Axis=0,0,1");
-  expect(f.calls).toEqual([]);
-  expect(f.report).toHaveBeenLastCalledWith("info",expect.stringContaining("multiple of 90"));
   await f.tool.explicit("Move","Delta=10,20,30 Unknown=yes");
   expect(f.calls).toEqual([]);
   expect(f.report).toHaveBeenLastCalledWith("info",expect.stringContaining("invalid"));

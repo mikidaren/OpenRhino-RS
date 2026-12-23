@@ -9,7 +9,7 @@ use crate::brep::v2::{
     BrepV2Error, Curve3D, Orientation, PCurve2D, ParameterRange, RigidPlacement, ShellKind,
     Surface3D,
 };
-use std::{collections::BTreeMap, f64::consts::FRAC_PI_2};
+use std::{collections::BTreeMap, f64::consts::{FRAC_PI_2, TAU}};
 use tomo_geom::{Plane, Vec3};
 
 const OP: &str = "batch world body transform";
@@ -103,6 +103,42 @@ fn install_frame(mut body: BrepBodyV2, frame: Plane) -> Result<BrepBodyV2> {
 /// exactly (D diagonal in the local chart), even with a noncardinal pose
 /// in an isotropic subspace. Scale local supports about zero and transform
 /// the placement origin separately, avoiding a rounded world→local pivot.
+fn mat3_mul(a: [[f64; 3]; 3], b: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    std::array::from_fn(|i| {
+        std::array::from_fn(|j| (0..3).map(|k| a[i][k] * b[k][j]).sum())
+    })
+}
+fn mat3_mul_v(m: [[f64; 3]; 3], v: Vec3) -> Vec3 {
+    Vec3::new(
+        m[0][0] * v.x + m[0][1] * v.y + m[0][2] * v.z,
+        m[1][0] * v.x + m[1][1] * v.y + m[1][2] * v.z,
+        m[2][0] * v.x + m[2][1] * v.y + m[2][2] * v.z,
+    )
+}
+fn frame_cols(f: Plane) -> [[f64; 3]; 3] {
+    [
+        [f.x_axis.x, f.y_axis.x, f.normal.x],
+        [f.x_axis.y, f.y_axis.y, f.normal.y],
+        [f.x_axis.z, f.y_axis.z, f.normal.z],
+    ]
+}
+fn frame_cols_t(f: Plane) -> [[f64; 3]; 3] {
+    [
+        [f.x_axis.x, f.x_axis.y, f.x_axis.z],
+        [f.y_axis.x, f.y_axis.y, f.y_axis.z],
+        [f.normal.x, f.normal.y, f.normal.z],
+    ]
+}
+fn general_world_scale(body: &BrepBodyV2, pivot: Vec3, world_m: [[f64; 3]; 3]) -> Result<BrepBodyV2> {
+    if !finite(pivot) || !world_m.iter().flatten().all(|x| x.is_finite()) {
+        return Err(invalid("expected finite pivot and scale matrix").into());
+    }
+    let frame = body.placement.frame();
+    let local_m = mat3_mul(frame_cols_t(frame), mat3_mul(world_m, frame_cols(frame)));
+    let origin = pivot + mat3_mul_v(world_m, frame.origin - pivot);
+    let after = transform::affine_scale_body(body, Vec3::zero(), local_m, GEOMETRY_TOLERANCE)?.body;
+    install_frame(after, Plane { origin, ..frame })
+}
 fn world_scale(body: &BrepBodyV2, pivot: Vec3, factors: Vec3) -> Result<BrepBodyV2> {
     if !finite(pivot) || !xyz(factors).into_iter().all(|f| f.is_finite() && f > 0.) {
         return Err(invalid("expected finite pivot and strictly positive factors").into());
@@ -110,6 +146,7 @@ fn world_scale(body: &BrepBodyV2, pivot: Vec3, factors: Vec3) -> Result<BrepBody
     let frame = body.placement.frame();
     let f = xyz(factors);
     let mut local = [0.; 3];
+    let mut exact_ok = true;
     for (i, column) in [frame.x_axis, frame.y_axis, frame.normal]
         .into_iter()
         .enumerate()
@@ -119,23 +156,41 @@ fn world_scale(body: &BrepBodyV2, pivot: Vec3, factors: Vec3) -> Result<BrepBody
             return Err(unsupported("zero placement axis").into());
         };
         if v.iter().enumerate().any(|(j, &x)| x != 0. && f[j] != f[k]) {
-            return Err(unsupported("world scaling would shear the authored placement").into());
+            exact_ok = false;
+            break;
         }
         local[i] = f[k];
     }
-    let o = xyz(frame.origin);
-    let p = xyz(pivot);
-    let mut origin = [0.; 3];
-    for i in 0..3 {
-        origin[i] = affine_component(o[i], p[i], f[i])?;
+    if exact_ok {
+        let o = xyz(frame.origin);
+        let p = xyz(pivot);
+        let mut origin = [0.; 3];
+        let mut origin_ok = true;
+        for i in 0..3 {
+            match affine_component(o[i], p[i], f[i]) {
+                Ok(v) => origin[i] = v,
+                Err(_) => {
+                    origin_ok = false;
+                    break;
+                }
+            }
+        }
+        if origin_ok {
+            if let Ok(scaled) = transform::scale_3d(body, Vec3::zero(), vec(local), GEOMETRY_TOLERANCE) {
+                return install_frame(
+                    scaled.body,
+                    Plane {
+                        origin: vec(origin),
+                        ..frame
+                    },
+                );
+            }
+        }
     }
-    let after = transform::scale_3d(body, Vec3::zero(), vec(local), GEOMETRY_TOLERANCE)?.body;
-    install_frame(
-        after,
-        Plane {
-            origin: vec(origin),
-            ..frame
-        },
+    general_world_scale(
+        body,
+        pivot,
+        [[f[0], 0., 0.], [0., f[1], 0.], [0., 0., f[2]]],
     )
 }
 
@@ -350,10 +405,67 @@ pub(super) fn transform_batch_body(body: &BrepBodyV2, op: &BatchTransformV2) -> 
             )?
             .body)
         }
+        BatchTransformV2::RotateAngle {
+            world_pivot,
+            world_axis,
+            radians,
+        } => {
+            if !finite(*world_pivot) || !finite(*world_axis) || !radians.is_finite() {
+                return Err(invalid("expected finite pivot, axis and angle").into());
+            }
+            if world_axis.length() <= 1e-12 {
+                return Err(invalid("zero rotation axis").into());
+            }
+            let mut r = *radians % TAU;
+            if r > std::f64::consts::PI {
+                r -= TAU;
+            } else if r < -std::f64::consts::PI {
+                r += TAU;
+            }
+            Ok(transform::rotate_body(body, *world_pivot, *world_axis, r, t)?.body)
+        }
         BatchTransformV2::Scale {
             world_pivot,
             factors,
         } => world_scale(body, *world_pivot, *factors),
+        BatchTransformV2::ScaleAxis {
+            world_pivot,
+            world_axis,
+            factor,
+        } => {
+            if !finite(*world_pivot) || !finite(*world_axis) || !factor.is_finite() || *factor <= 0. {
+                return Err(invalid("expected finite pivot, axis and positive factor").into());
+            }
+            let len = world_axis.length();
+            if !len.is_finite() || len <= 1e-12 {
+                return Err(invalid("zero scale axis").into());
+            }
+            let u = xyz(*world_axis * (1.0 / len));
+            let s = *factor - 1.0;
+            let m: [[f64; 3]; 3] = std::array::from_fn(|i| {
+                std::array::from_fn(|j| (if i == j { 1.0 } else { 0.0 }) + s * u[i] * u[j])
+            });
+            general_world_scale(body, *world_pivot, m)
+        }
+        BatchTransformV2::ScalePlane {
+            world_pivot,
+            world_normal,
+            factor,
+        } => {
+            if !finite(*world_pivot) || !finite(*world_normal) || !factor.is_finite() || *factor <= 0. {
+                return Err(invalid("expected finite pivot, normal and positive factor").into());
+            }
+            let len = world_normal.length();
+            if !len.is_finite() || len <= 1e-12 {
+                return Err(invalid("zero scale plane normal").into());
+            }
+            let n = xyz(*world_normal * (1.0 / len));
+            let s = 1.0 - *factor;
+            let m: [[f64; 3]; 3] = std::array::from_fn(|i| {
+                std::array::from_fn(|j| (if i == j { *factor } else { 0.0 }) + s * n[i] * n[j])
+            });
+            general_world_scale(body, *world_pivot, m)
+        }
         BatchTransformV2::ScaleReference {
             world_pivot,
             axes,
@@ -375,6 +487,37 @@ pub(super) fn transform_batch_body(body: &BrepBodyV2, op: &BatchTransformV2) -> 
             world_axis,
             world_coordinate,
         } => world_mirror(body, *world_axis, *world_coordinate),
+        BatchTransformV2::MirrorPlane {
+            world_origin,
+            world_normal,
+        } => {
+            if !finite(*world_origin) || !finite(*world_normal) {
+                return Err(invalid("expected finite mirror origin and normal").into());
+            }
+            let len = world_normal.length();
+            if !len.is_finite() || len <= 1e-12 {
+                return Err(invalid("zero mirror plane normal").into());
+            }
+            let n = *world_normal * (1.0 / len);
+            let reflect_v = |v: Vec3| v - n * (2.0 * v.dot(n));
+            let frame = body.placement.frame();
+            let origin = *world_origin + reflect_v(frame.origin - *world_origin);
+            let x_axis = (-reflect_v(frame.x_axis)).normalize();
+            let y_raw = reflect_v(frame.y_axis);
+            let y_axis = (y_raw - x_axis * y_raw.dot(x_axis)).normalize();
+            let normal = x_axis.cross(y_axis).normalize();
+            let after =
+                transform::mirror_body(body, transform::TransformAxis::X, 0., t)?.body;
+            install_frame(
+                after,
+                Plane {
+                    origin,
+                    x_axis,
+                    y_axis,
+                    normal,
+                },
+            )
+        }
         BatchTransformV2::Orient2Pt {
             source,
             target,

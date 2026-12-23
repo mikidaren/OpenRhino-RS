@@ -207,6 +207,87 @@ impl WorldMap {
                 source: finite(xyz(source[0]))?,
                 target: finite(xyz(target[0]))?,
             },
+            BatchTransformV2::RotateAngle {
+                world_pivot,
+                world_axis,
+                radians,
+            } => {
+                let p = finite(xyz(*world_pivot))?;
+                let a = finite(xyz(*world_axis))?;
+                let len = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+                if !radians.is_finite() || !len.is_finite() || len <= 1e-12 {
+                    return Err(refusal("invalid rotation angle or axis").into());
+                }
+                let [x, y, z] = [a[0] / len, a[1] / len, a[2] / len];
+                let (s, c) = radians.sin_cos();
+                let t = 1.0 - c;
+                Self::about(
+                    [
+                        [t * x * x + c, t * x * y - s * z, t * x * z + s * y],
+                        [t * x * y + s * z, t * y * y + c, t * y * z - s * x],
+                        [t * x * z - s * y, t * y * z + s * x, t * z * z + c],
+                    ],
+                    vec_from(p),
+                )?
+            }
+            BatchTransformV2::MirrorPlane {
+                world_origin,
+                world_normal,
+            } => {
+                let p = finite(xyz(*world_origin))?;
+                let n = finite(xyz(*world_normal))?;
+                let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                if !len.is_finite() || len <= 1e-12 {
+                    return Err(refusal("zero mirror normal").into());
+                }
+                let u = [n[0] / len, n[1] / len, n[2] / len];
+                Self::about(
+                    std::array::from_fn(|i| {
+                        std::array::from_fn(|j| (if i == j { 1.0 } else { 0.0 }) - 2.0 * u[i] * u[j])
+                    }),
+                    vec_from(p),
+                )?
+            }
+            BatchTransformV2::ScaleAxis {
+                world_pivot,
+                world_axis,
+                factor,
+            } => {
+                let p = finite(xyz(*world_pivot))?;
+                let a = finite(xyz(*world_axis))?;
+                let len = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+                if !factor.is_finite() || *factor <= 0. || !len.is_finite() || len <= 1e-12 {
+                    return Err(refusal("invalid scale axis or factor").into());
+                }
+                let u = [a[0] / len, a[1] / len, a[2] / len];
+                let s = *factor - 1.0;
+                Self::about(
+                    std::array::from_fn(|i| {
+                        std::array::from_fn(|j| (if i == j { 1.0 } else { 0.0 }) + s * u[i] * u[j])
+                    }),
+                    vec_from(p),
+                )?
+            }
+            BatchTransformV2::ScalePlane {
+                world_pivot,
+                world_normal,
+                factor,
+            } => {
+                let p = finite(xyz(*world_pivot))?;
+                let n = finite(xyz(*world_normal))?;
+                let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                if !factor.is_finite() || *factor <= 0. || !len.is_finite() || len <= 1e-12 {
+                    return Err(refusal("invalid scale plane normal or factor").into());
+                }
+                let u = [n[0] / len, n[1] / len, n[2] / len];
+                let s = 1.0 - *factor;
+                Self::about(
+                    std::array::from_fn(|i| {
+                        std::array::from_fn(|j| (if i == j { *factor } else { 0.0 }) + s * u[i] * u[j])
+                    }),
+                    vec_from(p),
+                )?
+            }
             BatchTransformV2::Align { .. } | BatchTransformV2::SetPt { .. } => {
                 return Err(refusal(
                     "linked instance bounds/point editing are outside this affine profile",
@@ -262,6 +343,24 @@ impl WorldMap {
         }
         Ok(out)
     }
+    fn apply_f64(&self, old: &Matrix, source: [f64; 3], target: [f64; 3]) -> Matrix {
+        let mut out = *old;
+        for i in 0..3 {
+            for j in 0..4 {
+                let mut value = if j == 3 { target[i] } else { 0.0 };
+                for k in 0..3 {
+                    let v = if j == 3 { old[k][j] - source[k] } else { old[k][j] };
+                    value += self.linear[i][k] * v;
+                }
+                out[i][j] = value;
+            }
+        }
+        out
+    }
+}
+
+fn vec_from(v: [f64; 3]) -> Vec3 {
+    Vec3::new(v[0], v[1], v[2])
 }
 
 pub(in crate::brep::v2::session) fn check_batch_instance_editable(
@@ -290,12 +389,31 @@ pub(in crate::brep::v2::session) fn transform_batch_instance(
     check_batch_instance_editable(graph, instance)?;
     let map = WorldMap::from_op(op)?;
     let mut after = instance.clone();
-    after.metre_transform = map.apply(&instance.metre_transform, map.source, map.target)?;
-    after.native_transform = map.apply(
-        &instance.native_transform,
-        WorldMap::native_origin(map.source, graph.metres_per_unit)?,
-        WorldMap::native_origin(map.target, graph.metres_per_unit)?,
-    )?;
+    if matches!(
+        op,
+        BatchTransformV2::RotateAngle { .. }
+            | BatchTransformV2::MirrorPlane { .. }
+            | BatchTransformV2::ScaleAxis { .. }
+            | BatchTransformV2::ScalePlane { .. }
+    ) {
+        let m = graph.metres_per_unit;
+        let src_native = [map.source[0] / m, map.source[1] / m, map.source[2] / m];
+        let dst_native = [map.target[0] / m, map.target[1] / m, map.target[2] / m];
+        let native = map.apply_f64(&instance.native_transform, src_native, dst_native);
+        let mut si = native;
+        for i in 0..3 {
+            si[i][3] = native[i][3] * m;
+        }
+        after.native_transform = native;
+        after.metre_transform = si;
+    } else {
+        after.metre_transform = map.apply(&instance.metre_transform, map.source, map.target)?;
+        after.native_transform = map.apply(
+            &instance.native_transform,
+            WorldMap::native_origin(map.source, graph.metres_per_unit)?,
+            WorldMap::native_origin(map.target, graph.metres_per_unit)?,
+        )?;
+    }
     check_transforms(&after, graph.metres_per_unit)?;
     Ok(after)
 }

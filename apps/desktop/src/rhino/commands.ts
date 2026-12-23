@@ -2606,8 +2606,8 @@ const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, E
     options: [point, normal],
   }],
   ["Rotate", {
-    summary: "Rotate one selected exact body about a world axis",
-    prompt: "Rotate — specify Angle= in degrees and the world Center= and Axis=.",
+    summary: "Rotate selected exact objects",
+    prompt: "Rotate: pick center of rotation, reference point, then angle or target point.",
     options: turn,
   }],
   ["Rotate3D", {
@@ -2616,18 +2616,18 @@ const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, E
     options: turn,
   }],
   ["Scale", {
-    summary: "Uniformly scale one selected exact body",
-    prompt: "Scale — specify a positive Factor= and the world Center=.",
+    summary: "Uniformly scale selected exact objects",
+    prompt: "Scale: pick base point, reference point, then target point or scale factor.",
     options: [factor, center],
   }],
   ["Scale1D", {
-    summary: "Scale one selected exact body along an aligned axis",
-    prompt: "Scale1D — specify a positive Factor= and world Center= and Axis=. The direction must align with a body axis.",
+    summary: "Scale selected exact objects along one direction",
+    prompt: "Scale1D: pick base point, reference point, then target point or scale factor.",
     options: [factor, center, axis],
   }],
   ["Scale2D", {
-    summary: "Scale one selected exact body in world XY",
-    prompt: "Scale2D — specify a positive Factor= and the world Center=. A body axis must align with world Z.",
+    summary: "Scale selected exact objects in the active construction plane",
+    prompt: "Scale2D: pick base point, reference point, then target point or scale factor.",
     options: [factor, center],
   }],
   ["ScaleNU", {
@@ -2637,8 +2637,8 @@ const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, E
     options: [exactOption("Factors", "vec3"), center],
   }],
   ["Mirror", {
-    summary: "Mirror one selected exact body across an aligned plane",
-    prompt: "Mirror — specify the world Point= and Normal=. The normal must align with a body axis.",
+    summary: "Mirror selected exact objects across a plane",
+    prompt: "Mirror: pick start and end of mirror plane.",
     options: [point, normal],
   }],
   ["PushPull", {

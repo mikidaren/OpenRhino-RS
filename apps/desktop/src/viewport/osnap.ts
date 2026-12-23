@@ -840,7 +840,7 @@ export function computeInteractivePoint(
     a.osnap &&
     session.pickConstraint.kind === "cplane" &&
     (preset === "perspective" || preset === "isometric") &&
-    !session.viewportPointFrame &&
+    (!session.viewportPointFrame || sameCPlane(session.viewportPointFrame.plane, WORLD_TOP_CPLANE)) &&
     !session.centerArcPlane &&
     !session.rectanglePlane
   ) {

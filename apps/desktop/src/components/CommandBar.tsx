@@ -54,16 +54,30 @@ export interface CommandBarProps {
   onInteractiveCancel?: () => void;
 }
 
-/** Exact commands take compound text input; keep the legacy Space-to-run
- * gesture when a prompt/viewport tool owns input or the draft is a macro. */
+const INTERACTIVE_BARE_EXACT_COMMANDS = new Set([
+  "Line", "Polyline", "Rectangle", "Circle", "Arc",
+  "Move", "Copy", "Rotate", "Scale", "Scale1D", "Scale2D", "Mirror",
+  "ExtrudeCrv", "Offset", "Split", "Angle", "Revolve",
+  "Make2D", "Export3DM", "ExportSTEP",
+]);
+
+/** Exact commands take compound text input only for CLI-only specs or once
+ * the user has already typed whitespace after an interactive command name.
+ * Bare interactive commands keep Rhino's Space-to-run gesture. */
 function resolveExactArgumentDraft(
   text: string, context?: RhinoCommandContext, aliases?: Record<string, string>, inputOwned = false,
 ): RhinoCommandSpec | undefined {
   if (inputOwned || context?.authority !== "exactV2" || text.includes(";")) return undefined;
   const name = text.trimStart().split(/\s/, 1)[0]?.replace(/^[!_]+/, "") ?? "";
   const spec = findCommandSpec(name, aliases, context);
-  return spec && (spec.name === "PushPull" || spec.name === "Copy" ||
-    spec.options?.some(option => option.explicitOnly) === true) ? spec : undefined;
+  if (!spec) return undefined;
+  const isCompound = spec.name === "PushPull" || spec.name === "Copy" ||
+    spec.options?.some(option => option.explicitOnly) === true;
+  if (!isCompound) return undefined;
+  if (INTERACTIVE_BARE_EXACT_COMMANDS.has(spec.name) && !/^\s*\S+\s/.test(text)) {
+    return undefined;
+  }
+  return spec;
 }
 
 export function shouldSeparateExactArgumentDraft(

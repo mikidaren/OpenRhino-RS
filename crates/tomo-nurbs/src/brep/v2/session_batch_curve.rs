@@ -404,7 +404,209 @@ fn batch_affine(op: &BatchTransformV2) -> Result<Affine> {
             normal,
         } => Affine::orient(frame2(*source, *normal)?, frame2(*target, *normal)?),
         Orient3Pt { source, target } => Affine::orient(frame3(*source)?, frame3(*target)?),
+        RotateAngle { .. } | MirrorPlane { .. } | ScaleAxis { .. } | ScalePlane { .. } => {
+            Err(refusal("handled by general float affine path"))
+        }
         Align { .. } | SetPt { .. } => Err(refusal("requires geometry-specific anchors")),
+    }
+}
+
+#[derive(Clone, Copy)]
+struct GeneralAffine {
+    pivot: Vec3,
+    linear: [[f64; 3]; 3],
+    rigid: bool,
+    det_sign: f64,
+}
+
+impl GeneralAffine {
+    fn from_op(op: &BatchTransformV2) -> Result<Option<Self>> {
+        use BatchTransformV2::*;
+        Ok(Some(match op {
+            RotateAngle {
+                world_pivot,
+                world_axis,
+                radians,
+            } => {
+                if !finite(*world_pivot) || !finite(*world_axis) || !radians.is_finite() {
+                    return Err(refusal("nonfinite rotation parameter"));
+                }
+                let len = world_axis.length();
+                if !len.is_finite() || len <= 1e-12 {
+                    return Err(refusal("zero rotation axis"));
+                }
+                let [x, y, z] = xyz(*world_axis * (1.0 / len));
+                let (s, c) = radians.sin_cos();
+                let t = 1.0 - c;
+                Self {
+                    pivot: *world_pivot,
+                    linear: [
+                        [t * x * x + c, t * x * y - s * z, t * x * z + s * y],
+                        [t * x * y + s * z, t * y * y + c, t * y * z - s * x],
+                        [t * x * z - s * y, t * y * z + s * x, t * z * z + c],
+                    ],
+                    rigid: true,
+                    det_sign: 1.0,
+                }
+            }
+            MirrorPlane {
+                world_origin,
+                world_normal,
+            } => {
+                if !finite(*world_origin) || !finite(*world_normal) {
+                    return Err(refusal("nonfinite mirror parameter"));
+                }
+                let len = world_normal.length();
+                if !len.is_finite() || len <= 1e-12 {
+                    return Err(refusal("zero mirror normal"));
+                }
+                let n = xyz(*world_normal * (1.0 / len));
+                Self {
+                    pivot: *world_origin,
+                    linear: std::array::from_fn(|i| {
+                        std::array::from_fn(|j| (if i == j { 1.0 } else { 0.0 }) - 2.0 * n[i] * n[j])
+                    }),
+                    rigid: true,
+                    det_sign: -1.0,
+                }
+            }
+            ScaleAxis {
+                world_pivot,
+                world_axis,
+                factor,
+            } => {
+                if !finite(*world_pivot) || !finite(*world_axis) || !factor.is_finite() || *factor <= 0. {
+                    return Err(refusal("invalid scale axis parameter"));
+                }
+                let len = world_axis.length();
+                if !len.is_finite() || len <= 1e-12 {
+                    return Err(refusal("zero scale axis"));
+                }
+                let u = xyz(*world_axis * (1.0 / len));
+                let s = *factor - 1.0;
+                Self {
+                    pivot: *world_pivot,
+                    linear: std::array::from_fn(|i| {
+                        std::array::from_fn(|j| (if i == j { 1.0 } else { 0.0 }) + s * u[i] * u[j])
+                    }),
+                    rigid: false,
+                    det_sign: 1.0,
+                }
+            }
+            ScalePlane {
+                world_pivot,
+                world_normal,
+                factor,
+            } => {
+                if !finite(*world_pivot) || !finite(*world_normal) || !factor.is_finite() || *factor <= 0. {
+                    return Err(refusal("invalid scale plane parameter"));
+                }
+                let len = world_normal.length();
+                if !len.is_finite() || len <= 1e-12 {
+                    return Err(refusal("zero scale plane normal"));
+                }
+                let n = xyz(*world_normal * (1.0 / len));
+                let s = 1.0 - *factor;
+                Self {
+                    pivot: *world_pivot,
+                    linear: std::array::from_fn(|i| {
+                        std::array::from_fn(|j| (if i == j { *factor } else { 0.0 }) + s * n[i] * n[j])
+                    }),
+                    rigid: false,
+                    det_sign: 1.0,
+                }
+            }
+            _ => return Ok(None),
+        }))
+    }
+    fn dir(self, v: Vec3) -> Vec3 {
+        let m = self.linear;
+        Vec3::new(
+            m[0][0] * v.x + m[0][1] * v.y + m[0][2] * v.z,
+            m[1][0] * v.x + m[1][1] * v.y + m[1][2] * v.z,
+            m[2][0] * v.x + m[2][1] * v.y + m[2][2] * v.z,
+        )
+    }
+    fn point(self, p: Vec3) -> Result<Vec3> {
+        let out = self.pivot + self.dir(p - self.pivot);
+        if !finite(out) {
+            return Err(refusal("nonfinite transformed coordinate"));
+        }
+        Ok(out)
+    }
+    fn curve(self, curve: &Curve3D) -> Result<Curve3D> {
+        Ok(match curve {
+            Curve3D::Line { start, end } => Curve3D::Line {
+                start: self.point(*start)?,
+                end: self.point(*end)?,
+            },
+            Curve3D::NurbsCurve { curve } => {
+                let mut c = curve.clone();
+                for p in &mut c.control_points {
+                    p.pos = self.point(p.pos)?;
+                }
+                Curve3D::NurbsCurve { curve: c }
+            }
+            Curve3D::Circle { frame, radius } if self.rigid => {
+                let x = self.dir(frame.x_axis).normalize();
+                let y_raw = self.dir(frame.y_axis);
+                let y = (y_raw - x * y_raw.dot(x)).normalize();
+                let n = x.cross(y).normalize() * self.det_sign;
+                Curve3D::Circle {
+                    frame: Plane {
+                        origin: self.point(frame.origin)?,
+                        x_axis: x,
+                        y_axis: y,
+                        normal: n,
+                    },
+                    radius: *radius,
+                }
+            }
+            Curve3D::Arc {
+                frame,
+                radius,
+                angles,
+            } if self.rigid => {
+                let x = self.dir(frame.x_axis).normalize();
+                let y_raw = self.dir(frame.y_axis);
+                let y = (y_raw - x * y_raw.dot(x)).normalize();
+                let n = x.cross(y).normalize() * self.det_sign;
+                Curve3D::Arc {
+                    frame: Plane {
+                        origin: self.point(frame.origin)?,
+                        x_axis: x,
+                        y_axis: y,
+                        normal: n,
+                    },
+                    radius: *radius,
+                    angles: *angles,
+                }
+            }
+            Curve3D::Circle { frame, radius } => {
+                let mut c = crate::NurbsCurve::circle(*frame, *radius);
+                for p in &mut c.control_points {
+                    p.pos = self.point(p.pos)?;
+                }
+                Curve3D::NurbsCurve { curve: c }
+            }
+            Curve3D::Arc {
+                frame,
+                radius,
+                angles,
+            } => {
+                let mut c = crate::NurbsCurve::arc(
+                    *frame,
+                    *radius,
+                    angles.min.to_degrees(),
+                    angles.max.to_degrees(),
+                );
+                for p in &mut c.control_points {
+                    p.pos = self.point(p.pos)?;
+                }
+                Curve3D::NurbsCurve { curve: c }
+            }
+            _ => return Err(refusal("unsupported standalone curve kind")),
+        })
     }
 }
 
@@ -430,7 +632,13 @@ pub(super) fn transform_batch_point(point: Vec3, op: &BatchTransformV2) -> Resul
                 |i| if axes[i] { dst[i] } else { src[i] },
             ))
         }
-        _ => batch_affine(op)?.point(point)?,
+        _ => {
+            if let Some(g) = GeneralAffine::from_op(op)? {
+                g.point(point)?
+            } else {
+                batch_affine(op)?.point(point)?
+            }
+        }
     };
     checked_point(out)?;
     Ok(out)
@@ -452,7 +660,13 @@ pub(super) fn transform_batch_curve(curve: &Curve3D, op: &BatchTransformV2) -> R
             let a = align_value(curve, i, *anchor)?;
             Affine::identity(unit(i, a), unit(i, *world_coordinate))?.curve(curve)?
         }
-        _ => batch_affine(op)?.curve(curve)?,
+        _ => {
+            if let Some(g) = GeneralAffine::from_op(op)? {
+                g.curve(curve)?
+            } else {
+                batch_affine(op)?.curve(curve)?
+            }
+        }
     };
     checked_import_curve(&out)?;
     Ok(out)
