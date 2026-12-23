@@ -219,7 +219,7 @@ export interface Viewport3DProps {
   referenceImages?: readonly ReferenceImage[];
   focusReference?: { seq: number; image: ReferenceImage };
   displayMode: DisplayMode;
-  cameraPreset: CameraPreset;
+  cameraPreset: CameraPreset; transformPaneRef?:MutableRefObject<CameraPreset>;
   cameraActionRef?: MutableRefObject<ViewportCameraActionPort|null>; onFocalLengthChange?: (mm:number|null)=>void;
   viewportLayout: ViewportLayout;
   showRhinoCameraGuide?:boolean;
@@ -341,7 +341,7 @@ export default function Viewport3D({
   extraMeshes = EMPTY,
   extraCurves = EMPTY,
   displayMode,
-  cameraPreset, cameraActionRef, onFocalLengthChange,
+  cameraPreset, transformPaneRef, cameraActionRef, onFocalLengthChange,
   viewportLayout, showRhinoCameraGuide=false,
   hiddenMeshIds = EMPTY,
   lockedMeshIds = EMPTY,
@@ -777,7 +777,7 @@ export default function Viewport3D({
     onMoveAnnotation,
   };
 
-  const activePaneRef = useRef<CameraPreset>(cameraPreset);
+  const localActivePaneRef = useRef<CameraPreset>(cameraPreset), activePaneRef=transformPaneRef??localActivePaneRef;
   const [pointerOwner]=useState(()=>new PointerOwner());
   const downInfoRef = useRef<DownInfo | null>(null);
 
@@ -1237,7 +1237,7 @@ export default function Viewport3D({
       onCancel: cancelHandleDrag,
       resetCenter:()=>{cancelFaceDrag();auxDragRef.current=null;resetCustomGumballPivot();},
       onClick:(...args)=>{if(exactUi.current.exactSubPickV2){gestureOwner.current?.cancelSubGrip();return;}openGumballNumericInput(...args);},
-      exactSubGripActive:()=>!!exactUi.current.exactSubPickV2,
+      exactSubGripActive:()=>!!exactUi.current.exactSubPickV2, exactRootSelectionActive:()=>interactionProfileRef.current==="rhino"&&!!exactUi.current.exactGumballSelectionV2,
       onExtrudePreview: (distance, axisWorld, active) =>
         previewGumballExtrude(distance, axisWorld, active),
     }),

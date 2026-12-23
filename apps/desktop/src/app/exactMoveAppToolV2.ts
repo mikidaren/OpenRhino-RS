@@ -37,7 +37,7 @@ export function createExactMoveAppToolV2(ports:()=>ExactMoveToolPortsV2){
   };
   const waitingCurrent=()=>{
     const now=ports().readFrame?.(), before=waiting?.frame;
-    return !!before&&sameExactTransformFrameV2(before,now)&&ports().readSession()===waiting?.session;
+    return !!before&&sameExactTransformFrameV2(before,now,true)&&ports().readSession()===waiting?.session;
   };
   const tool={
     accepts:isExactInteractiveTransformV2,

@@ -33,9 +33,10 @@ export const normalizeExactTransformPointText=(raw:string)=>raw.trim()
   .replace(/^w(?=\s*[+-]?(?:\d|\.))/i,"")
   .replace(/^r(?=\s*[+-]?(?:\d|\.))/i,"@");
 
-export function sameExactTransformFrameV2(before:ExactMoveFrameV2, now?:ExactMoveFrameV2) {
+export function sameExactTransformFrameV2(before:ExactMoveFrameV2, now?:ExactMoveFrameV2, selecting=false) {
   return now?.owner===before.owner&&now.documentId===before.documentId&&now.revision===before.revision&&
-    now.viewportGeneration===before.viewportGeneration&&now.cplane===before.cplane&&now.baseCPlane===before.baseCPlane;
+    now.viewportGeneration===before.viewportGeneration&&now.baseCPlane===before.baseCPlane&&
+    (now.cplane===before.cplane||(selecting&&before.baseCPlane!==undefined));
 }
 const xyz=([x,y,z]:CPlanePt):Vec3=>({x,y,z});
 const AXES=["x","y","z"] as const;

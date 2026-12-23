@@ -784,7 +784,7 @@ export default function App() {
   const layoutPanelActions = bindDocumentLayout(documentStore.session);
   const viewportLayoutRef = useRef(viewportLayout);
   viewportLayoutRef.current = viewportLayout;
-  const cameraPresetRef = useRef(cameraPreset);
+  const cameraPresetRef = useRef(cameraPreset), viewportTransformPaneRef = useRef(cameraPreset);
   cameraPresetRef.current = cameraPreset;
   const displayModeRef = useRef(displayMode);
   displayModeRef.current = displayMode;
@@ -2966,7 +2966,7 @@ export default function App() {
       readLayer:()=>activeLayerRef.current,layerExists:name=>layersRef.current.some(l=>l.name.toLowerCase()===name.toLowerCase()),
       setSession(next) {interactiveSessionRef.current=next; setInteractiveSession(next); if(next)setLastCommand(next.commandName);},
       isPerspective: () => layoutModeRef.current !== "blueprint" && viewportLayoutRef.current === "single" &&
-        cameraPresetRef.current === "perspective" && !clippingPlaneRef.current.enabled && !clippingSectionsRef.current.some(s=>s.enabled), isModelView: () => layoutModeRef.current !== "blueprint", readActivePreset: () => cameraPresetRef.current, isSingleLayout: () => viewportLayoutRef.current === "single",
+        cameraPresetRef.current === "perspective" && !clippingPlaneRef.current.enabled && !clippingSectionsRef.current.some(s=>s.enabled), isModelView: () => layoutModeRef.current !== "blueprint", readActivePreset: () => viewportLayoutRef.current==="single"?cameraPresetRef.current:viewportTransformPaneRef.current,
       isDefaultLayerWritable: () => activeLayerRef.current === "Default" &&
         layersRef.current.some(row => row.name === "Default" && !row.layerHidden && !row.layerLocked),
       isGrouped: () => !!groupEditCtxRef.current, contourBusy: () => !!activePrompt || wallToolBusy.current,
@@ -5598,7 +5598,7 @@ export default function App() {
               focusReference={focusReference}
               annotations={annotations}
               displayMode={displayMode}
-              cameraPreset={cameraPreset}
+              cameraPreset={cameraPreset} transformPaneRef={viewportTransformPaneRef}
               viewportLayout={viewportLayout} showRhinoCameraGuide={rhinoChrome&&showRhinoCameraGuide}
               hiddenMeshIds={viewportHiddenIds}
               hiddenCurveIds={hiddenCurveIds}

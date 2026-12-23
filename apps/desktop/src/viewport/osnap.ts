@@ -1,6 +1,6 @@
 import { surfaceDistancePoint } from "./surfaceDistancePoint";
 import {
-  cplaneZAxis, cplanePointToWorld, crossPt, normalizeCPlane, projectToCPlane, sameCPlane,
+  cplaneZAxis, cplanePointToWorld, crossPt, normalizeCPlane, projectToCPlane, sameCPlane,isDefaultWorldTopCPlane,
   WORLD_TOP_CPLANE, WORLD_FRONT_CPLANE, WORLD_RIGHT_CPLANE, type CPlanePt, type CPlaneState,
 } from "./cplane";
 import * as THREE from "three";
@@ -803,8 +803,11 @@ export function commandDrawingFrame(preset: CameraPreset, session: InteractiveSe
   const pf = session.viewportPointFrame;
   if (pf?.anyPane) {
     const base = pf.basePlane ?? pf.plane;
-    if ((preset === "front" || preset === "back" || preset === "right" || preset === "left") && sameCPlane(base, WORLD_TOP_CPLANE)) {
-      return undefined;
+    if (isDefaultWorldTopCPlane(base)) {
+      if (preset === "front" || preset === "back" || preset === "right" || preset === "left") return undefined;
+      // World-plane pick coordinates still follow the clicked pane. The
+      // transform's rotation/scaling plane stays in the retained frame.
+      return base;
     }
     return pf.plane;
   }

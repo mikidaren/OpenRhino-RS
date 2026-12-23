@@ -116,6 +116,14 @@ export function cplanePointToWorld(cp: CPlaneState, u: number, v: number): CPlan
   ];
 }
 
+/** Only the canonical default Top may borrow an orthographic pane's frame.
+ * A tiny intentional origin/axis change or a named override is not default. */
+export function isDefaultWorldTopCPlane(plane:CPlaneState):boolean {
+  const top=WORLD_TOP_CPLANE;
+  return plane.name===top.name&&(["origin","xAxis","yAxis"] as const)
+    .every(key=>plane[key].every((n,i)=>n===top[key][i]));
+}
+
 export function sameCPlane(a: CPlaneState, b: CPlaneState): boolean {
   const close = (p: CPlanePt, q: CPlanePt) =>
     Math.abs(p[0] - q[0]) < 1e-6 && Math.abs(p[1] - q[1]) < 1e-6 && Math.abs(p[2] - q[2]) < 1e-6;

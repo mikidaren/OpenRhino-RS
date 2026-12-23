@@ -2,7 +2,7 @@ import {useCallback, useRef} from "react";
 import type {MeasurementUnit} from "../core/measurement";
 import type {CameraPreset, InteractiveSessionState, InteractiveViewportPointSource} from "../types/blueprint";
 import {isCurrentViewportGesture, subscribeViewportInteractionTransition, viewportInteractionGeneration, viewportInteractionProfile} from "../rhino/interactionPreference";
-import {sameCPlane, WORLD_FRONT_CPLANE, WORLD_RIGHT_CPLANE, WORLD_TOP_CPLANE, type CPlaneState, type CPlanePt} from "../viewport/cplane";
+import {sameCPlane,isDefaultWorldTopCPlane, WORLD_FRONT_CPLANE, WORLD_RIGHT_CPLANE, WORLD_TOP_CPLANE, type CPlaneState, type CPlanePt} from "../viewport/cplane";
 import type {useExactWorkbenchV2} from "./useExactWorkbenchV2";
 import type {DocumentStore} from "./documentStore";
 import {runExactAppPrimitiveV2} from "./exactAppSessionV2";
@@ -14,6 +14,18 @@ import {useExactAngleAppToolV2} from "./exactAngleAppToolV2";
 import {uid} from "./sceneHelpers";
 import {resolveExactBatchSelectionV2} from "./exactBatchTargetsV2";
 import {useExactOrganizationV2} from "./exactOrganizationV2";
+
+/** A fresh transform uses the real active pane when the project CPlane is
+ * default Top. A live transform retains its original plane across all panes;
+ * the underlying CPlane identity is still separately revision-checked. */
+export function transformCPlaneForPaneV2(raw:CPlaneState,preset?:CameraPreset,held?:CPlaneState){
+  if(held)return held;
+  if(isDefaultWorldTopCPlane(raw)){
+    if(preset==="front"||preset==="back")return WORLD_FRONT_CPLANE;
+    if(preset==="right"||preset==="left")return WORLD_RIGHT_CPLANE;
+  }
+  return raw;
+}
 
 type Workbench = ReturnType<typeof useExactWorkbenchV2>;
 type ArmPrimitive = Parameters<typeof runExactAppPrimitiveV2>[0]["arm"];
@@ -32,7 +44,6 @@ type Ports = Pick<Workbench, "exactV2" | "viewV2" | "exactPicks" | "primitiveGat
   isPerspective(): boolean;
   isModelView?(): boolean;
   readActivePreset?(): CameraPreset;
-  isSingleLayout?(): boolean;
   isDefaultLayerWritable(): boolean;
   isGrouped(): boolean;
   contourBusy(): boolean;
@@ -119,13 +130,6 @@ export function useExactPointToolsV2(ports: Ports) {
       },
     });
   }, []);
-  const transformCPlane = (rawPlane:CPlaneState, preset?:CameraPreset, single=true) => {
-    if (single && sameCPlane(rawPlane, WORLD_TOP_CPLANE)) {
-      if (preset === "front" || preset === "back") return WORLD_FRONT_CPLANE;
-      if (preset === "right" || preset === "left") return WORLD_RIGHT_CPLANE;
-    }
-    return rawPlane;
-  };
   const frameForView = (requirePerspective:boolean) => {
     const owner = ports.exactV2.active(), lease = ports.exactV2.current();
     if (!owner || !lease || viewportInteractionProfile() !== "rhino" || (requirePerspective&&!ports.isPerspective()) || ports.isGrouped()) return;
@@ -136,7 +140,8 @@ export function useExactPointToolsV2(ports: Ports) {
     const modelView = ports.isModelView ? ports.isModelView() : ports.isPerspective();
     if (!owner || !lease || viewportInteractionProfile() !== "rhino" || !modelView || ports.isGrouped()) return;
     const rawPlane = ports.readPlane();
-    const cplane = transformCPlane(rawPlane, ports.readActivePreset?.(), ports.isSingleLayout?.() ?? true);
+    const held=ports.readSession()?.viewportPointFrame;
+    const cplane = transformCPlaneForPaneV2(rawPlane, ports.readActivePreset?.(), held?.anyPane?held.plane:undefined);
     return {...lease, owner, cplane, baseCPlane:rawPlane, viewportGeneration:viewportInteractionGeneration()};
   };
   const readFrame=()=>frameForView(true);

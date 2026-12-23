@@ -61,6 +61,8 @@ function modifiedSingleSidedHandle(e: PointerEvent) {
 
 export interface RhinoGumballOptions {
   exactSubGripActive?():boolean;
+  /** Native Rhino root selection reserves Ctrl/Cmd for subtracting objects. */
+  exactRootSelectionActive?():boolean;
   onCutChange?: (state:{distance:number;ready:boolean}|null)=>void;
   owner?:PointerOwner;
   scene: THREE.Scene;
@@ -1014,6 +1016,9 @@ export class RhinoGumball {
   private onPointerDown = (e: PointerEvent): void => {
     // Reserve Ctrl/Cmd+Shift for viewport component picking, even over a handle.
     if (e.button !== 0 || (e.shiftKey && (e.ctrlKey || e.metaKey))) return;
+    // The exact gesture rejects Ctrl-only at its owner. Yield before
+    // consuming the event, so an underlying selected object can be removed.
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && this.opts.exactRootSelectionActive?.()) return;
     const handle = this.pick(e.clientX, e.clientY);
     if (!handle) return;
     if (handle.kind === "cut" || handle.surfaceExtrude) {
