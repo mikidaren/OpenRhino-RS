@@ -1,7 +1,8 @@
 import { Ray,Vector3 } from "three";
 import type { CameraPreset, InteractiveSessionState, ViewportLayout } from "../types/blueprint";
-import type { CPlaneState } from "./cplane";
+import { cplaneZAxis, type CPlaneState } from "./cplane";
 import type { InteractionProfile } from "./interactionProfile";
+import { surfaceDistancePoint } from "./surfaceDistancePoint";
 
 type Pt=[number,number,number];
 export type DirectionScope={
@@ -64,6 +65,46 @@ export function createRhinoDirectionLock(){
       const length=delta.length();
       if(!Number.isFinite(length)||length<=1e-9)return false;
       stored={scope,ray:new Ray(new Vector3(...base),delta.divideScalar(length)),base:[...base]};
+      return true;
+    },
+  };
+}
+
+function canUseElevator(scope:DirectionScope):boolean {
+  const s=scope.session;
+  return (scope.pane==="perspective"||scope.pane==="isometric") &&
+    s.pickConstraint.kind==="cplane" &&
+    s.options.__selecting!=="Yes" &&
+    !s.sketchPencil && !s.facePlane && !s.exactTransformPostSelect;
+}
+
+export function createRhinoElevatorLock(){
+  let stored:{scope:DirectionScope;base:Pt;axis:Pt}|undefined;
+  const clear=()=>{const had=!!stored;stored=undefined;return had;};
+  const active=(scope:DirectionScope|undefined)=>{
+    if(!stored)return;
+    if(!scope||!sameDirectionScope(stored.scope,scope)||!canUseElevator(scope)||!stored.base.every(Number.isFinite)){
+      stored=undefined;return;
+    }
+    const base:[number,number,number]=[...stored.base];
+    const axis:[number,number,number]=[...stored.axis];
+    return {
+      base,
+      axis,
+      resolve(ray:Ray,gridStep:number,snapPoint?:Pt):Pt|undefined {
+        if(snapPoint&&snapPoint.every(Number.isFinite)){
+          const t=(snapPoint[0]-base[0])*axis[0]+(snapPoint[1]-base[1])*axis[1]+(snapPoint[2]-base[2])*axis[2];
+          return [base[0]+axis[0]*t,base[1]+axis[1]*t,base[2]+axis[2]*t];
+        }
+        return surfaceDistancePoint(base,axis,ray,gridStep)??undefined;
+      },
+    };
+  };
+  return {
+    clear,active,
+    begin(scope:DirectionScope|undefined,base:Pt) {
+      if(!scope||!canUseElevator(scope)||!base.every(Number.isFinite))return false;
+      stored={scope,base:[...base],axis:cplaneZAxis(scope.plane)};
       return true;
     },
   };

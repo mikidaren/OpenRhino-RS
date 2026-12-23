@@ -16,7 +16,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
     canPaintOnlyMarquee, smartTrack, gumballRef, altKeyHeldRef, gumballDraggingRef, latchFaceCopy,
     setGumballCopy, ctrlKeyHeldRef, subObjectDragRef, gumballCopyRef, cancelGumballNumericInput,
     ctrlDollyRef, orbitingRef, finishGripDrag, lastHoverPickRef, setHoverSnap, setHoverScreen,
-    clearPickMarker, setRhinoAlt, clearRhinoDirection, interactionProfileRef, sessionRef, rendererRef, paneAtClient,
+    clearPickMarker, setRhinoAlt, clearRhinoDirection, clearRhinoElevator, interactionProfileRef, sessionRef, rendererRef, paneAtClient,
   } = host;
   const groupClicks = createWorkspaceGroupClickSeries<import("./viewportPointerPorts").NativeBlockClickV2>();
   const hover = createPointerHover(host, wrap);
@@ -67,6 +67,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
       }
       if (downInfoRef.current) downInfoRef.current.orbitRecords = undefined;
       clearRhinoDirection();
+      if (clearRhinoElevator()) refreshRhinoPoint();
       smartTrack.clearPoints();
       return;
     }

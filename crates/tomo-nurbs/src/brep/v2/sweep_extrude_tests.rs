@@ -1137,3 +1137,37 @@ fn far_axis_seam_must_fail_closed() {
     .unwrap();
     verify(&local, false);
 }
+
+#[test]
+fn nonplanar_and_diagonally_tilted_srfpt_bilinear_patches_validate_and_tessellate() {
+    use crate::NurbsCurve;
+    let cases: [(&str, [Vec3; 4]); 2] = [
+        (
+            "twisted_3d",
+            [
+                Vec3::new(0., 0., 0.),
+                Vec3::new(10., 0., 3.),
+                Vec3::new(10., 10., 8.),
+                Vec3::new(0., 10., 1.),
+            ],
+        ),
+        (
+            "diagonally_tilted_45deg",
+            [
+                Vec3::new(0., 0., 0.),
+                Vec3::new(5., -5., 5.),
+                Vec3::new(10., 0., 10.),
+                Vec3::new(5., 5., 5.),
+            ],
+        ),
+    ];
+    for (name, [p, q, r, s]) in cases {
+        let body = create_loft(id(), &[NurbsCurve::line(p, q), NurbsCurve::line(s, r)], 1e-8)
+            .unwrap_or_else(|e| panic!("{name} create_loft failed: {e:?}"));
+        super::super::validate::validate(&body, 1e-8)
+            .unwrap_or_else(|e| panic!("{name} validate failed: {e:?}"));
+        let disp = super::super::tessellate::tessellate(&body, 1e-3)
+            .unwrap_or_else(|e| panic!("{name} tessellate failed: {e:?}"));
+        assert!(!disp.mesh.indices.is_empty(), "{name} empty tessellation");
+    }
+}

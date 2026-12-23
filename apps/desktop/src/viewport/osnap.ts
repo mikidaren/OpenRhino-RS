@@ -628,40 +628,43 @@ export function findOsnapHit(
   const solveNear = enabled("Near") && nearestDiscrete2 === Infinity;
   const wantSolve = solveNear || enabled("Int") || (enabled("Perp") && prev !== null);
   if (wantSolve && segments.length > 0) {
-    /* Cursor reference on the pane's construction plane. */
+    /* 3D ray-to-segment cone filter so elevated edges (Z != 0) are never
+       dropped by a flat construction-plane intersection at grazing angles. */
     const ndc = new THREE.Vector2(
       ((pointerX - paneRect.left) / paneRect.width) * 2 - 1,
       -(((pointerY - paneRect.top) / paneRect.height) * 2 - 1),
     );
     const ray = new THREE.Raycaster();
     ray.setFromCamera(ndc, pane.camera);
-    const planeNormal =
-      preset === "front"
-        ? new THREE.Vector3(0, 1, 0)
-        : preset === "right"
-          ? new THREE.Vector3(1, 0, 0)
-          : new THREE.Vector3(0, 0, 1);
-    const planeOffset = prev
-      ? planeNormal.dot(new THREE.Vector3(prev[0], prev[1], prev[2]))
+    const safeH = Math.max(1, paneRect.height * (pane.camera.zoom || 1));
+    const perspScale = isPerspective
+      ? (2 * Math.tan(THREE.MathUtils.degToRad((pane.camera as THREE.PerspectiveCamera).fov) * 0.5)) / safeH
       : 0;
-    const plane = new THREE.Plane(planeNormal, -planeOffset);
-    const ref = new THREE.Vector3();
-    const hasRef = ray.ray.intersectPlane(plane, ref) !== null;
-    const refPoint: [number, number, number] = hasRef
-      ? [ref.x, ref.y, ref.z]
-      : [pane.target.x, pane.target.y, pane.target.z];
-    const refVec = new THREE.Vector3(refPoint[0], refPoint[1], refPoint[2]);
-    /* Only segments within a generous world window of the cursor matter. */
-    const nearRadiusWorld = osnapRadiusPx * (isPerspective ? Math.max(1, refVec.distanceTo(pane.camera.position) * 0.01) : 1);
+    const orthoPxWorld = !isPerspective
+      ? Math.abs((pane.camera as THREE.OrthographicCamera).top - (pane.camera as THREE.OrthographicCamera).bottom) / safeH
+      : 0;
+    const segA = new THREE.Vector3();
+    const segB = new THREE.Vector3();
+    const ptOnRay = new THREE.Vector3();
+    const ptOnSeg = new THREE.Vector3();
 
     interface SegDist { seg: SnapSegment; dist: number }
     // Keep the same stable nearest 64 without sorting every visible CAD segment.
     const window: SegDist[] = [];
     const limit = 64;
     for (const seg of segments) {
-      const closest = closestOnSegment(refPoint, seg.a, seg.b);
-      const dist = Math.hypot(closest[0] - refPoint[0], closest[1] - refPoint[1], closest[2] - refPoint[2]);
-      if (!(dist <= nearRadiusWorld * 4)) continue;
+      const d2 = ray.ray.distanceSqToSegment(
+        segA.set(seg.a[0], seg.a[1], seg.a[2]),
+        segB.set(seg.b[0], seg.b[1], seg.b[2]),
+        ptOnRay,
+        ptOnSeg,
+      );
+      const depth = ptOnRay.sub(ray.ray.origin).dot(ray.ray.direction);
+      if (isPerspective && !(depth > pane.camera.near * 0.5)) continue;
+      const pxWorld = isPerspective ? Math.max(1e-6, depth * perspScale) : Math.max(1e-6, orthoPxWorld);
+      const maxWorld = osnapRadiusPx * pxWorld * 4;
+      if (!(d2 <= maxWorld * maxWorld)) continue;
+      const dist = Math.sqrt(d2) / pxWorld;
       if (window.length === limit && dist >= window[limit - 1].dist) continue;
       // Upper bound preserves drawing order on ties, including at the cutoff.
       let lo = 0, hi = window.length;
@@ -785,6 +788,7 @@ export interface ComputeInteractivePointContext {
   canvasWrapEl: HTMLDivElement | null;
   ndcForClient: (clientX: number, clientY: number, preset: CameraPreset) => THREE.Vector2 | null;
   findOsnapHit: (clientX: number, clientY: number, preset: CameraPreset) => SnapHit | null;
+  findSurfaceHit?: (clientX: number, clientY: number, preset: CameraPreset) => [number, number, number] | null;
 }
 
 /** Ordinary lines only. Named views, sheet traces and face drawings own their constraints. */
@@ -831,6 +835,30 @@ export function computeInteractivePoint(
      A snapped 3D point keeps its true height instead of being flattened
      onto the construction plane (the old cplane bug). */
   let snap = ctx.findOsnapHit(clientX, clientY, preset);
+  if (
+    !snap &&
+    a.osnap &&
+    session.pickConstraint.kind === "cplane" &&
+    (preset === "perspective" || preset === "isometric") &&
+    !session.viewportPointFrame &&
+    !session.centerArcPlane &&
+    !session.rectanglePlane
+  ) {
+    const surfacePoint = ctx.findSurfaceHit?.(clientX, clientY, preset) ?? null;
+    if (surfacePoint) {
+      const rect = ctx.canvasWrapEl?.getBoundingClientRect();
+      const screen = rect
+        ? projectToContainer(
+            new THREE.Vector3(surfacePoint[0], surfacePoint[1], surfacePoint[2]),
+            pane.camera,
+            paneRectForLayout(ctx.layout, preset, rect.width, rect.height),
+          )
+        : null;
+      snap = { kind: "Near", point: surfacePoint, screenX: screen?.x, screenY: screen?.y };
+    }
+  }
+  const isFrontBack = preset === "front" || preset === "back";
+  const isRightLeft = preset === "right" || preset === "left";
 
   /* Planar: lock the normal coordinate to the previous point.
      Box base corners must stay coplanar with corner 1 even when Planar is off,
@@ -865,13 +893,13 @@ export function computeInteractivePoint(
   }
 
   if (snap && a.osnap && a.osnapProject && snap.kind !== "Grid") {
-    const panePlane = preset === "front" ? WORLD_FRONT_CPLANE : preset === "right" ? WORLD_RIGHT_CPLANE : WORLD_TOP_CPLANE;
+    const panePlane = isFrontBack ? WORLD_FRONT_CPLANE : isRightLeft ? WORLD_RIGHT_CPLANE : WORLD_TOP_CPLANE;
     const useConfigured = ctx.cplane && (!sameCPlane(ctx.cplane, WORLD_TOP_CPLANE) || preset === "perspective");
     let targetFrame = frame ?? normalizeCPlane(useConfigured ? ctx.cplane! : panePlane);
     if (!frame && (planarPrev || ctx.referenceFixedCoordinate !== undefined)) {
       const normal = new THREE.Vector3(...cplaneZAxis(targetFrame));
       const origin = new THREE.Vector3(...targetFrame.origin);
-      const traceAxis = preset === "front" ? 1 : preset === "right" ? 0 : 2;
+      const traceAxis = isFrontBack ? 1 : isRightLeft ? 0 : 2;
       const reference = planarPrev ? new THREE.Vector3(...planarPrev) : origin.clone().setComponent(traceAxis,ctx.referenceFixedCoordinate!);
       targetFrame = {...targetFrame,origin:origin.addScaledVector(normal, reference.sub(origin).dot(normal)).toArray()};
     }
@@ -971,9 +999,9 @@ export function computeInteractivePoint(
     plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
       new THREE.Vector3(...cplaneZAxis(frame)), new THREE.Vector3(...frame.origin));
     if (Math.abs(ray.ray.direction.dot(plane.normal)) <= 1e-12) return null;
-  } else if (preset === "front") {
+  } else if (isFrontBack) {
     plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(fixedReference ?? last?.[1] ?? 0));
-  } else if (preset === "right") {
+  } else if (isRightLeft) {
     plane = new THREE.Plane(new THREE.Vector3(1, 0, 0), -(fixedReference ?? last?.[0] ?? 0));
   } else {
     plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -zPlane);
@@ -1014,11 +1042,11 @@ export function computeInteractivePoint(
       const {u, v} = projectToCPlane(frame, p);
       return [u, v];
     }
-    if (preset === "right") return [p[1], p[2]];
-    return [p[0], preset === "front" ? p[2] : p[1]];
+    if (isRightLeft) return [p[1], p[2]];
+    return [p[0], isFrontBack ? p[2] : p[1]];
   }
   let [u, v] = toUV(hit.toArray());
-  const fixed = preset === "front" ? hit.y : preset === "right" ? hit.x : hit.z;
+  const fixed = isFrontBack ? hit.y : isRightLeft ? hit.x : hit.z;
   const lastPair = last ? toUV(last) : null;
   let lockAxis: "u" | "v" | null = null;
   let orthoLockedPoint: [number, number] | null = null;
@@ -1070,7 +1098,7 @@ export function computeInteractivePoint(
 
   const point: [number, number, number] =
     frame ? cplanePointToWorld(frame, u, v) :
-    preset === "front" ? [u, fixed, v] : preset === "right" ? [fixed, u, v] : [u, v, fixed];
+    isFrontBack ? [u, fixed, v] : isRightLeft ? [fixed, u, v] : [u, v, fixed];
 
   if (frame) {
     const resolved = new THREE.Vector3(...point);

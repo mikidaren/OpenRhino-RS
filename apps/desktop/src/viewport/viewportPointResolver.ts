@@ -1,4 +1,6 @@
-import { createRhinoDirectionLock, resolveRhinoDirectionSample, rhinoOsnapSuspended, type RhinoDirectionSample } from "./rhinoPointModifiers";
+import { makeThreeClippingPlane } from "./controlPoints";
+import { clippingSectionPlane } from "./rhino8";
+import { createRhinoDirectionLock, createRhinoElevatorLock, resolveRhinoDirectionSample, rhinoOsnapSuspended, type RhinoDirectionSample } from "./rhinoPointModifiers";
 import type { Pt } from "../core/geometry/math";
 import { canLockAxis, worldAxisPoint, type WorldAxis } from "./sketchAxis";
 import { findPencilAuthoredOccurrence, inferPencilReference, pointOnPencilReference, PENCIL_REFERENCE_COLOR, type PencilReferenceEdge } from "./sketchPencilReference";
@@ -23,7 +25,7 @@ type QueryPorts = Pick<PointerPorts,
   "paneRectForPreset" | "curveRecordsRef" | "modelRayAt" | "interactionProfileRef" | "meshesDataRef" |
   "lockedRef" | "axisLock" | "setAxisEndOn" | "pencilReference" | "paneAtClient" | "smartTrack" |
   "tracePlaneRef" | "packedProofRead" | "packedProofScope" | "packedMixedSource" | "packedMixedHeld" |
-  "packedProofHeld" | "pointerLanguage" | "lastHoverPickRef" | "previewGroupRef" | "pickCameraKey"
+  "packedProofHeld" | "pointerLanguage" | "lastHoverPickRef" | "previewGroupRef" | "pickCameraKey" | "kernelDisplayRef"
 >;
 
 /** Resolve pencil, object, grid, packed-CAD and plane input against the live pane and document. */
@@ -34,8 +36,9 @@ export function createViewportPointResolver({
   displayModeRef, recordsRef, containerSize, paneRectForPreset, curveRecordsRef, modelRayAt,
   interactionProfileRef, meshesDataRef, lockedRef, axisLock, setAxisEndOn, pencilReference,
   paneAtClient, smartTrack, tracePlaneRef, packedProofRead, packedProofScope, packedMixedSource,
-  packedMixedHeld, packedProofHeld, pointerLanguage, lastHoverPickRef, previewGroupRef, pickCameraKey, rhinoModifiers,
+  packedMixedHeld, packedProofHeld, pointerLanguage, lastHoverPickRef, previewGroupRef, pickCameraKey, kernelDisplayRef, rhinoModifiers,
 }: QueryPorts & { rhinoModifiers: {alt:boolean; direction:ReturnType<typeof createRhinoDirectionLock>} }) {
+  const elevator = createRhinoElevatorLock();
   const osnapSuspended=()=>rhinoOsnapSuspended(interactionProfileRef.current,rhinoModifiers.alt);
   function directionScope(preset:CameraPreset){
     const session=sessionRef.current;
@@ -44,6 +47,47 @@ export function createViewportPointResolver({
     } : undefined;
   }
   const activeRhinoDirection=(preset:CameraPreset)=>rhinoModifiers.direction.active(directionScope(preset));
+  const activeRhinoElevator=(preset:CameraPreset)=>elevator.active(directionScope(preset));
+  function beginRhinoElevator(preset:CameraPreset,base:Pt){
+    const ok=elevator.begin(directionScope(preset),base);
+    if(ok)lastHoverPickRef.current=null;
+    return ok;
+  }
+  function clearRhinoElevator(){
+    const cleared=elevator.clear();
+    if(cleared)lastHoverPickRef.current=null;
+    return cleared;
+  }
+  function findSurfaceHit(clientX:number,clientY:number,preset:CameraPreset):[number,number,number]|null{
+    if(osnapSuspended())return null;
+    const pane=panesRef.current.get(preset),ray=modelRayAt(clientX,clientY,preset);
+    if(!pane||!ray)return null;
+    const exactHit=kernelDisplayRef.current?.raycastSurfacePointV2(ray,pane.camera)??null;
+    const ordinary=recordsRef.current.map(r=>r.object).filter(o=>o.visible);
+    let ordHit:{point:[number,number,number];distance:number}|null=null;
+    if(ordinary.length){
+      const clip=clippingPlaneRef.current;
+      const sections=(clippingSectionsRef.current??[]).filter(s=>s.enabled);
+      const clipPlanes: THREE.Plane[] = [];
+      if(clip?.enabled) clipPlanes.push(makeThreeClippingPlane(clip));
+      for(const s of sections){
+        const p=clippingSectionPlane(s);
+        clipPlanes.push(new THREE.Plane().setFromNormalAndCoplanarPoint(
+          new THREE.Vector3(p.normal.x,p.normal.y,p.normal.z).normalize(),
+          new THREE.Vector3(p.origin.x,p.origin.y,p.origin.z),
+        ));
+      }
+      const passesClip=(pt:THREE.Vector3)=>{
+        const z=pt.clone().project(pane.camera).z;
+        if(!Number.isFinite(z)||z<-1||z>1)return false;
+        return clipPlanes.every(pl=>pl.distanceToPoint(pt)>=-1e-6);
+      };
+      const hit=ray.intersectObjects(ordinary,false).find(h=>passesClip(h.point));
+      if(hit)ordHit={point:[hit.point.x,hit.point.y,hit.point.z],distance:hit.distance};
+    }
+    if(exactHit&&ordHit)return exactHit.distance<=ordHit.distance?exactHit.point:ordHit.point;
+    return exactHit?.point??ordHit?.point??null;
+  }
   function recordRhinoDirectionSample(preset:CameraPreset,clientX:number,clientY:number,shift:boolean):RhinoDirectionSample|undefined{
     const scope=directionScope(preset);
     return scope?{scope,clientX,clientY,shift}:undefined;
@@ -219,6 +263,14 @@ export function createViewportPointResolver({
       setAxisEndOn(!visible);
       return visible && point ? { point, snap: null } : null;
     }
+    const elev = activeRhinoElevator(preset);
+    if (elev) {
+      const ray = modelRayAt(clientX, clientY, preset);
+      if (!ray) return null;
+      const snap = findOsnapHit(clientX, clientY, preset);
+      const point = elev.resolve(ray.ray, aidsRef.current.gridSnap ? aidsRef.current.gridSnapStep : 0, snap?.point);
+      return point ? { point, snap: snap ? { ...snap, point } : null } : null;
+    }
     const pencil = isSketchPencilSession(session);
     const autoAxis = (fallback: InteractivePoint | null): InteractivePoint | null => {
       // Real object snaps and explicit Ortho still win. Grid Snap spaces the
@@ -268,6 +320,7 @@ export function createViewportPointResolver({
       ndcForClient,
       findOsnapHit: capturePencilEdge && interactionProfileRef.current === "sketchup" && session?.commandName === "Line"
         ? (x:number,y:number,pane:CameraPreset)=>findOsnapHit(x,y,pane,undefined,true) : findOsnapHit,
+      findSurfaceHit,
     };
     let core:ReturnType<typeof computeInteractivePointCore>;
     const packedLease=packedProofRead.current?.();
@@ -421,10 +474,33 @@ export function createViewportPointResolver({
         previewGroupRef.current.add(guide);
       }
     }
+    const elev=activeRhinoElevator(preset);
+    if(elev&&previewGroupRef.current){
+      const len=pointDistance(entry.point,elev.base);
+      const baseSphere=new THREE.Mesh(
+        new THREE.SphereGeometry(0.14,12,10),
+        new THREE.MeshBasicMaterial({color:0x38bdf8,transparent:true,opacity:0.9,depthTest:false}),
+      );
+      baseSphere.name="pick_point_rhino_elevator_base";
+      baseSphere.position.set(elev.base[0],elev.base[1],elev.base[2]);
+      baseSphere.renderOrder=21;
+      previewGroupRef.current.add(baseSphere);
+      if(len>1e-9){
+        const geo=new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(...elev.base),new THREE.Vector3(...entry.point),
+        ]);
+        const guide=new THREE.Line(geo,new THREE.LineDashedMaterial({
+          color:0x38bdf8,depthTest:false,dashSize:Math.max(0.15,len/14),gapSize:Math.max(0.08,len/28),
+        }));
+        guide.name="pick_point_rhino_elevator";guide.renderOrder=21;guide.computeLineDistances();
+        previewGroupRef.current.add(guide);
+      }
+    }
   }
   return {
     referenceScope, isSketchPencilSession, pencilReferenceClipped, referencePointer, livePencilEdge,
     clearPickMarker, computeInteractivePoint, cacheHoverPick, emitCursorMove,
     osnapSuspended,setRhinoAlt,recordRhinoDirectionSample,toggleRhinoDirection,activeRhinoDirection,clearRhinoDirection:rhinoModifiers.direction.clear,
+    activeRhinoElevator,beginRhinoElevator,clearRhinoElevator,
   };
 }

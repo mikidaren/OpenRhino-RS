@@ -1,6 +1,6 @@
 import type {MeasurementUnit} from "../core/measurement";
 import type {InteractivePreview,InteractiveSessionState} from "../types/blueprint";
-import type {CPlaneState} from "../viewport/cplane";
+import {sameCPlane,WORLD_TOP_CPLANE,type CPlaneState} from "../viewport/cplane";
 import type {Pt} from "./types";
 import type {ExactSurfaceFeatureV2} from "./exactSurfacePickToolV2";
 import type {createExactAppSessionV2} from "./exactAppSessionV2";
@@ -44,7 +44,7 @@ export function startExactPointCommandV2(definition:ExactPointDefinitionV2,p:Poi
     const mode:InteractiveSessionState={
       commandName:p.name,stepIndex:draft.points.length,prompt:draft.prompt,
       pickedPoints:draft.points,options:draft.options??{},selectedTargetIds:[],
-      centerArcPlane:draft.plane??p.context.plane,canFinishWithEnter:draft.canFinish??false,pickConstraint:draft.pickConstraint??{kind:"cplane"},
+      centerArcPlane:draft.plane??(sameCPlane(p.context.plane,WORLD_TOP_CPLANE)?undefined:p.context.plane),canFinishWithEnter:draft.canFinish??false,pickConstraint:draft.pickConstraint??{kind:"cplane"},
       exactCurveConstruction:{
         point(point){if(point.every(Number.isFinite))void step({kind:"point",point});},
         text(text,cursor){void step(text.trim()?{kind:"text",text,cursor}:{kind:"finish"});},

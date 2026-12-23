@@ -1111,7 +1111,7 @@ export default function Viewport3D({
     displayModeRef, recordsRef, containerSize, paneRectForPreset, curveRecordsRef, modelRayAt,
     interactionProfileRef, meshesDataRef, lockedRef, axisLock, setAxisEndOn, pencilReference,
     paneAtClient, smartTrack, tracePlaneRef, packedProofRead, packedProofScope, packedMixedSource,
-    packedMixedHeld, packedProofHeld, pointerLanguage, lastHoverPickRef, previewGroupRef, pickCameraKey,rhinoModifiers,
+    packedMixedHeld, packedProofHeld, pointerLanguage, lastHoverPickRef, previewGroupRef, pickCameraKey,rhinoModifiers,kernelDisplayRef,
   });
   const { isSketchPencilSession, clearPickMarker, pencilReferenceClipped, computeInteractivePoint, cacheHoverPick } = pointResolver;
 

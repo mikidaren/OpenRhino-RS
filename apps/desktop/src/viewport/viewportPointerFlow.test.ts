@@ -59,6 +59,7 @@ function fixture() {
     setRhinoAlt(next:boolean){const changed=altSuspended!==next;altSuspended=next;return changed;},
     osnapSuspended:()=>altSuspended,
     activeRhinoDirection:()=>undefined,recordRhinoDirectionSample:()=>undefined,clearRhinoDirection:vi.fn(),toggleRhinoDirection:()=>false,
+    activeRhinoElevator:()=>undefined,beginRhinoElevator:()=>false,clearRhinoElevator:()=>false,
     referenceInputs:ref({documentRevision:0}),
     canvasWrapRef:ref(wrap), activePaneRef:ref("top" as const), paneAtClient:()=>"top" as const,
     panesRef:ref(new Map([["top" as const,pane]])), rendererRef:ref({domElement:wrap}),

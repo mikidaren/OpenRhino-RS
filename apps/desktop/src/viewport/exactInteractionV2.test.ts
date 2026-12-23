@@ -86,4 +86,40 @@ describe("exact interaction: committed world-space geometry only",()=>{
     expect(mesh.material.customProgramCacheKey()).toBe("tomo-grid-strips-v1");expect(mesh.frustumCulled).toBe(false);
     mesh.material.dispose();mesh.geometry.dispose();
   });
+  it("emits End and Mid snaps on sharp corners of exact nurbs_polyline rectangles and L-polylines, not smooth splines",()=>{
+    const id={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+    const smoothPositions=Array.from({length:25},(_,i)=>{
+      const t=i/24, ang=t*Math.PI*0.6;
+      return [Math.cos(ang)*10,Math.sin(ang)*10,0] as [number,number,number];
+    });
+    const curveView:KernelReadProjectionV2={
+      documentId:"d",revision:3,undoDepth:1,redoDepth:0,unavailable:[],caches:[],
+      curveCaches:[
+        {representation:"nurbs_polyline",entityId:"rect1",placement:id,positions:[[0,0,5],[4,0,5],[4,2,5],[0,2,5],[0,0,5]]},
+        {representation:"nurbs_polyline",entityId:"lpoly",placement:id,positions:[[10,0,3],[14,0,3],[14,3,3]]},
+        {representation:"nurbs_polyline",entityId:"smooth",placement:id,positions:smoothPositions},
+      ],
+    };
+    const {points}=collect(curveView);
+    const ends=points.filter(p=>p.kind==="End").map(p=>p.point);
+    const mids=points.filter(p=>p.kind==="Mid").map(p=>p.point);
+    // Rectangle: 4 corners + 4 midpoints.
+    expect(ends).toContainEqual([0,0,5]);
+    expect(ends).toContainEqual([4,0,5]);
+    expect(ends).toContainEqual([4,2,5]);
+    expect(ends).toContainEqual([0,2,5]);
+    expect(mids).toContainEqual([2,0,5]);
+    expect(mids).toContainEqual([4,1,5]);
+    expect(mids).toContainEqual([2,2,5]);
+    expect(mids).toContainEqual([0,1,5]);
+    // Open L-polyline: 3 ends (including interior corner) + 2 midpoints.
+    expect(ends).toContainEqual([10,0,3]);
+    expect(ends).toContainEqual([14,0,3]);
+    expect(ends).toContainEqual([14,3,3]);
+    expect(mids).toContainEqual([12,0,3]);
+    expect(mids).toContainEqual([14,1.5,3]);
+    // Smooth curve: ONLY start and end (no fake interior End or Mid snaps).
+    expect(ends).toHaveLength(9);
+    expect(mids).toHaveLength(6);
+  });
 });

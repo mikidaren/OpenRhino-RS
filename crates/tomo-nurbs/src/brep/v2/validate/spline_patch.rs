@@ -45,12 +45,7 @@ fn bilinear_controls<'a>(f: &Face, s: &'a crate::NurbsSurface) -> Check<&'a [cra
 // this regular interior give degree one, hence no self-intersection.
 fn regular_bilinear(f: &Face, cp: &[crate::ControlPoint], t: f64) -> Check<()> {
     let p = [cp[0].pos, cp[2].pos, cp[3].pos, cp[1].pos];
-    for projection in 0..3 {
-        let uv = p.map(|v| match projection {
-            0 => [v.x, v.y],
-            1 => [v.y, v.z],
-            _ => [v.z, v.x],
-        });
+    let check_uv = |uv: [[f64; 2]; 4]| {
         let side: Vec<_> = (0..4)
             .map(|i| {
                 let (a, b, c) = (uv[i], uv[(i + 1) % 4], uv[(i + 2) % 4]);
@@ -66,8 +61,39 @@ fn regular_bilinear(f: &Face, cp: &[crate::ControlPoint], t: f64) -> Check<()> {
                 }
             })
             .collect();
-        if side.iter().all(|s| *s == 1) || side.iter().all(|s| *s == -1) {
+        side.iter().all(|s| *s == 1) || side.iter().all(|s| *s == -1)
+    };
+    for projection in 0..3 {
+        let uv = p.map(|v| match projection {
+            0 => [v.x, v.y],
+            1 => [v.y, v.z],
+            _ => [v.z, v.x],
+        });
+        if check_uv(uv) {
             return Ok(());
+        }
+    }
+    let avg_u = (p[1] - p[0]) + (p[2] - p[3]);
+    let avg_v = (p[3] - p[0]) + (p[2] - p[1]);
+    let n = avg_u.cross(avg_v);
+    let n_len = n.length();
+    if n_len.is_finite() && n_len > t * t {
+        let n_hat = n * (1.0 / n_len);
+        let seed = if n_hat.x.abs() < 0.9 {
+            Vec3::new(1., 0., 0.)
+        } else {
+            Vec3::new(0., 1., 0.)
+        };
+        let u_axis = seed.cross(n_hat).normalize();
+        let v_axis = n_hat.cross(u_axis);
+        if finite(u_axis) && finite(v_axis) {
+            let uv = p.map(|v| {
+                let d = v - p[0];
+                [d.dot(u_axis), d.dot(v_axis)]
+            });
+            if check_uv(uv) {
+                return Ok(());
+            }
         }
     }
     Err(BrepV2Error::UnsupportedDegeneracy {
