@@ -30,9 +30,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::Vec3;
 type R<T> = Result<T, BrepV2Error>;
 
-#[path="io_3dm_v2/metadata_inventory.rs"]
+#[path = "io_3dm_v2/metadata_inventory.rs"]
 mod metadata_inventory;
-pub use metadata_inventory::{read_native_3dm_metadata,Native3dmUnitSettings,Native3dmMetadataInventory,Native3dmMetadataOmission,Native3dmTextDot};
+pub use metadata_inventory::{
+    read_native_3dm_metadata, Native3dmMetadataInventory, Native3dmMetadataOmission,
+    Native3dmTextDot, Native3dmUnitSettings,
+};
 
 #[path = "io_3dm_v2/write_container.rs"]
 mod write_container;
@@ -301,7 +304,10 @@ impl Native3dmObject {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         match &self.geometry {
-            Native3dmGeometry::Point(point) => Ok(KernelEntityV2::Point { id: EntityIdV2(id), point: *point }),
+            Native3dmGeometry::Point(point) => Ok(KernelEntityV2::Point {
+                id: EntityIdV2(id),
+                point: *point,
+            }),
             Native3dmGeometry::Body(body) if body.id.0 == id => {
                 Ok(KernelEntityV2::Body { body: body.clone() })
             }
@@ -463,7 +469,7 @@ mod document_mapping;
 #[cfg(test)]
 use document_mapping::document_id;
 use document_mapping::map_native_document;
-pub use document_mapping::{prepare_native_3dm_document, import_native_3dm_document_at};
+pub use document_mapping::{import_native_3dm_document_at, prepare_native_3dm_document};
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Native3dmOmittedTable {
@@ -592,7 +598,16 @@ impl Chunk<'_> {
         Ok(())
     }
 }
+#[derive(Clone, Copy)]
+enum ClassSite {
+    LayerRecord,
+    ObjectGeometry,
+    OtherClass,
+}
 fn class<'a>(parent: Chunk<'a>) -> R<([u8; 16], Chunk<'a>)> {
+    class_in(parent, ClassSite::OtherClass)
+}
+fn class_in<'a>(parent: Chunk<'a>, site: ClassSite) -> R<([u8; 16], Chunk<'a>)> {
     let mut r = Read(parent.data);
     let id = r.expect(0x2fffb)?;
     id.check(&[id.data])?;
@@ -600,7 +615,11 @@ fn class<'a>(parent: Chunk<'a>) -> R<([u8; 16], Chunk<'a>)> {
     let data = r.expect(CLASS_DATA)?;
     // User-data is not geometry; refuse rather than silently dropping unknown extensions.
     if r.0.starts_with(&0x27ffdu32.to_le_bytes()) {
-        return Err(unsupported("class user data"));
+        return Err(unsupported(match site {
+            ClassSite::LayerRecord => "class user data (layer record)",
+            ClassSite::ObjectGeometry => "class user data (object geometry)",
+            ClassSite::OtherClass => "class user data (other native class)",
+        }));
     }
     r.end(0x80027fff)?;
     Ok((id, data))
@@ -608,7 +627,7 @@ fn class<'a>(parent: Chunk<'a>) -> R<([u8; 16], Chunk<'a>)> {
 fn layer(c: Chunk<'_>) -> R<Native3dmLayer> {
     c.check(&[])?;
     let mut rec = Read(c.data);
-    let (id, d) = class(rec.expect(CLASS)?)?;
+    let (id, d) = class_in(rec.expect(CLASS)?, ClassSite::LayerRecord)?;
     rec.done()?;
     if id != UUID_LAYER {
         return Err(unsupported("unknown layer class"));
@@ -800,7 +819,7 @@ fn object(c: Chunk<'_>, unit: Option<u32>) -> R<Native3dmObject> {
     c.check(&[])?;
     let mut p = Read(c.data);
     let kind = p.expect(0x82000071)?.value;
-    let (cl, data) = class(p.expect(CLASS)?)?;
+    let (cl, data) = class_in(p.expect(CLASS)?, ClassSite::ObjectGeometry)?;
 
     let attr = p.expect(0x02008072)?;
     attr.check(&[attr.data])?;
@@ -955,7 +974,7 @@ pub fn read_native_3dm(bytes: &[u8]) -> R<Native3dmGeometryFile> {
                             objects.push(o);
                         }
                         (0x10000015, 0x20008031) => {
-                            let u=metadata_inventory::decode_unit_settings(n)?.unit_system;
+                            let u = metadata_inventory::decode_unit_settings(n)?.unit_system;
                             if unit.replace(u).is_some() {
                                 return Err(bad("duplicate unit system"));
                             }

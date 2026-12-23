@@ -103,7 +103,11 @@ pub struct Native3dmTextDot {
 pub struct Native3dmMetadataOmission {
     pub table_type: u32,
     pub record_type: u32,
+    /// Body bytes after the wide header; long records include their source CRC.
+    /// Short records have no body: their inline value is not a byte count.
     pub byte_length: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub short_value: Option<u64>,
     pub object_id: Option<[u8; 16]>,
     pub class_id: Option<[u8; 16]>,
     pub object_kind: Option<u64>,
@@ -169,10 +173,12 @@ fn decode_text_dot(
     })
 }
 fn omitted(table_type: u32, row: &Chunk<'_>, reason: &str) -> Native3dmMetadataOmission {
+    let short_value = (row.tag & 0x8000_0000 != 0).then_some(row.value);
     Native3dmMetadataOmission {
         table_type,
         record_type: row.tag,
-        byte_length: row.value,
+        byte_length: if short_value.is_some() { 0 } else { row.value },
+        short_value,
         object_id: None,
         class_id: None,
         object_kind: None,
@@ -406,7 +412,7 @@ mod j2_tests {
             assert_eq!(r.units.metres_per_unit, scale);
             assert_eq!(r.text_dots.len(), 1);
             let d = &r.text_dots[0];
-            assert_eq!(d.primary,"主注记");
+            assert_eq!(d.primary, "主注记");
             assert_eq!(d.secondary, "Second");
             assert_eq!(d.height_points, 16);
             assert_eq!(d.font_face, "Arial");
@@ -414,6 +420,18 @@ mod j2_tests {
                 .omitted_records
                 .iter()
                 .any(|x| x.object_kind == Some(65536)));
+            // Fixed independent V7/V8 archives record a positive integer producer
+            // version inline in a short record, not a gigabyte-sized body.
+            let marker = r
+                .omitted_records
+                .iter()
+                .find(|x| x.table_type == 0x10000014 && x.record_type == 0xa0000026)
+                .unwrap();
+            assert_eq!(marker.byte_length, 0);
+            assert_eq!(marker.short_value, Some(2450037360));
+            assert!(r.omitted_records.iter().any(|x| x.table_type == 0x10000014
+                && x.byte_length == 81
+                && x.short_value.is_none()));
             assert!(read_native_3dm(bytes).is_err()); // annotations still not editable curves
         }
     }

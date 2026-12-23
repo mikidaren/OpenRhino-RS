@@ -1,4 +1,4 @@
-use super::super::{class, crc32, read_native_3dm, Read};
+use super::super::{class, class_in, crc32, read_native_3dm, BrepV2Error, ClassSite, Read};
 use super::*;
 
 const BUDGET: usize = 65_536;
@@ -83,6 +83,45 @@ fn nested_budget_applies_to_preframed_children_and_class_envelopes_are_strict() 
     assert_eq!(id, CLASS_ID);
     assert_eq!(data.data, b"authored");
     data.check(&[data.data]).unwrap();
+}
+
+#[test]
+fn class_userdata_rejection_reports_static_scope_without_admitting_data() {
+    // Only a framed trailer sentinel, not a claimed valid OpenNURBS UserString.
+    let framed = encode_chunk(CLASS, BUDGET, |c| {
+        c.long(0x2fffb, |u| u.raw(&CLASS_ID))?;
+        c.long(CLASS_DATA, |_| Ok(()))?;
+        c.long(0x27ffd, |_| Ok(()))?;
+        c.short(0x80027fff, 0)
+    })
+    .unwrap();
+    for (site, message) in [
+        (ClassSite::LayerRecord, "class user data (layer record)"),
+        (
+            ClassSite::ObjectGeometry,
+            "class user data (object geometry)",
+        ),
+        (
+            ClassSite::OtherClass,
+            "class user data (other native class)",
+        ),
+    ] {
+        let result = class_in(Read(framed.as_bytes()).expect(CLASS).unwrap(), site);
+        assert!(
+            matches!(result, Err(BrepV2Error::UnsupportedInterchange(ref why)) if why == &format!("native 3DM: {message}"))
+        );
+    }
+    let plain = encode_class(CLASS_ID, BUDGET, |c| c.raw(b"authored")).unwrap();
+    for site in [
+        ClassSite::LayerRecord,
+        ClassSite::ObjectGeometry,
+        ClassSite::OtherClass,
+    ] {
+        let (id, data) = class_in(Read(plain.as_bytes()).expect(CLASS).unwrap(), site).unwrap();
+        assert_eq!(id, CLASS_ID);
+        assert_eq!(data.data, b"authored");
+        data.check(&[data.data]).unwrap();
+    }
 }
 
 #[test]
