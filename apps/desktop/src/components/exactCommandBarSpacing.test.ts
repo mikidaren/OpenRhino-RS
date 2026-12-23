@@ -6,15 +6,23 @@ const ordinary = { authority: "ordinary" } as const;
 
 describe("Space in exact command argument drafts", () => {
   it.each([
-    "Line", "Rectangle", "Circle Radius=5", "NurbsCurve", "Offset2D Distance=5mm", "l From=0,0,0", "Split Point=1m,0,0", "Rotate Angle=90",
-    "_Rotate3D", "Scale Factor=2", "Scale1D Center=0,0,0", "Scale2D", "Scale3D Factors=1,2,3",
-    "ScaleNU", "Mirror Point=0,0,0", "PushPull", "OffsetFace", "MoveEdge", "Copy",
-    "CutOpening", "CutOpening Angle=.3,.8", "ExportSTEP",
+    "Circle Radius=5", "l From=0,0,0", "Split Point=1m,0,0", "Rotate Angle=90",
+    "Scale Factor=2", "Scale1D Center=0,0,0", "Mirror Point=0,0,0", "Offset2D Distance=5mm",
+    "CutOpening Angle=.3,.8",
+    "_Rotate3D", "Scale3D Factors=1,2,3", "ScaleNU", "NurbsCurve",
+    "PushPull", "OffsetFace", "MoveEdge", "CutOpening",
   ])("adds a separator for %s only while the exact owner handles input", draft => {
     expect(shouldSeparateExactArgumentDraft(draft, exact)).toBe(true);
     expect(shouldSeparateExactArgumentDraft(draft, ordinary)).toBe(false);
     expect(shouldSeparateExactArgumentDraft(draft)).toBe(false);
     expect(shouldSeparateExactArgumentDraft(draft, exact, undefined, true)).toBe(false);
+  });
+
+  it.each([
+    "sc1", "Scale1D", "Scale2D", "Scale", "Rotate", "Mirror", "Copy",
+    "Line", "Polyline", "Rectangle", "Circle", "Arc", "ExtrudeCrv", "Offset", "Split", "ExportSTEP",
+  ])("keeps Rhino Space-to-run on bare interactive command %s", draft => {
+    expect(shouldSeparateExactArgumentDraft(draft, exact)).toBe(false);
   });
 
   it("honors built-in and custom aliases, including a leading macro escape", () => {

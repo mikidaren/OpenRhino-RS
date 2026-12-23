@@ -142,14 +142,15 @@ fn world_scale_eigenspace_and_survey_exactness() {
     )
     .unwrap();
     check(&c, &z, 96.);
-    assert!(transform_batch_body(
+    let sheared = transform_batch_body(
         &c,
         &BatchTransformV2::Scale {
             world_pivot: Vec3::zero(),
-            factors: Vec3::new(2., 1., 1.)
-        }
+            factors: Vec3::new(2., 1., 1.),
+        },
     )
-    .is_err());
+    .unwrap();
+    check(&c, &sheared, 48.);
     let m = transform_batch_body(
         &c,
         &BatchTransformV2::Mirror {
@@ -267,4 +268,55 @@ fn setpt_exact_constant_open_sheet_only() {
         }
     )
     .is_err());
+}
+
+#[test]
+fn general_rotate_mirror_scale_axis_and_scale_plane_work_on_boxes_and_rotated_boxes() {
+    let b = box_at(Vec3::zero(), false);
+    // 1. Rotate 45 deg around Z
+    let rot45 = transform_batch_body(
+        &b,
+        &BatchTransformV2::RotateAngle {
+            world_pivot: Vec3::zero(),
+            world_axis: Vec3::unit_z(),
+            radians: std::f64::consts::FRAC_PI_4,
+        },
+    )
+    .unwrap();
+    validate::validate(&rot45, GEOMETRY_TOLERANCE).unwrap();
+
+    // 2. Scale1D along diagonal (1,1,0) on the 45-deg rotated box
+    let scaled_rot = transform_batch_body(
+        &rot45,
+        &BatchTransformV2::ScaleAxis {
+            world_pivot: Vec3::zero(),
+            world_axis: Vec3::new(1., 1., 0.),
+            factor: 2.0,
+        },
+    )
+    .unwrap();
+    validate::validate(&scaled_rot, GEOMETRY_TOLERANCE).unwrap();
+
+    // 3. Diagonal Mirror across x = y plane (normal (1,-1,0)) on rotated box
+    let mirrored = transform_batch_body(
+        &rot45,
+        &BatchTransformV2::MirrorPlane {
+            world_origin: Vec3::zero(),
+            world_normal: Vec3::new(1., -1., 0.),
+        },
+    )
+    .unwrap();
+    validate::validate(&mirrored, GEOMETRY_TOLERANCE).unwrap();
+
+    // 4. Scale2D perpendicular to tilted normal (1,1,1)
+    let scaled2d = transform_batch_body(
+        &b,
+        &BatchTransformV2::ScalePlane {
+            world_pivot: Vec3::zero(),
+            world_normal: Vec3::new(1., 1., 1.),
+            factor: 1.5,
+        },
+    )
+    .unwrap();
+    validate::validate(&scaled2d, GEOMETRY_TOLERANCE).unwrap();
 }

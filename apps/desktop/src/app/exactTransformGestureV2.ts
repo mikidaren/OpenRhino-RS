@@ -16,9 +16,13 @@ type Axes=[boolean,boolean,boolean];
 type BatchTransform =
   | {kind:"move";world_displacement:Vec3}
   | {kind:"rotate";world_pivot:Vec3;world_axis:Vec3;quarter_turns:number}
+  | {kind:"rotate_angle";world_pivot:Vec3;world_axis:Vec3;radians:number}
   | {kind:"scale";world_pivot:Vec3;factors:Vec3}
+  | {kind:"scale_axis";world_pivot:Vec3;world_axis:Vec3;factor:number}
+  | {kind:"scale_plane";world_pivot:Vec3;world_normal:Vec3;factor:number}
   | {kind:"scale_reference";world_pivot:Vec3;axes:Axes;reference_length:number;target_length:number}
-  | {kind:"mirror";world_axis:Axis;world_coordinate:number};
+  | {kind:"mirror";world_axis:Axis;world_coordinate:number}
+  | {kind:"mirror_plane";world_origin:Vec3;world_normal:Vec3};
 export type ExactTransformCommandV2=ExactMoveMm
   | {type:"transform_batch";targets:readonly ExactBatchTargetV2[];transform:BatchTransform}
   | {type:"copy_batch";copies:readonly {source:ExactBatchTargetV2;destination:ExactBatchDestinationV2}[];transform:BatchTransform};
@@ -40,6 +44,10 @@ const cardinal=(i:number,sign:number):CPlanePt=>[0,1,2].map(j=>i===j?sign:0) as 
 const displacement=(from:CPlanePt,to:CPlanePt):CPlanePt=>[to[0]-from[0],to[1]-from[1],to[2]-from[2]];
 type Action=NonNullable<SessionStepOutcome["transformAction"]>;
 
+const normalizeVec=(v:CPlanePt):CPlanePt|undefined=>{
+  const len=Math.hypot(v[0],v[1],v[2]);
+  return Number.isFinite(len)&&len>1e-12?[v[0]/len,v[1]/len,v[2]/len]:undefined;
+};
 function prepare(action:Action,frame:ExactMoveFrameV2,rotateAxis?:CPlanePt):BatchTransform|string {
   const {pivot,translate,rotateDegZ,scaleAxis,scaleFactor,mirrorNormal,mirrorOrigin,scaleReferenceLengths}=action;
   if(action.kind==="move"){
@@ -48,15 +56,20 @@ function prepare(action:Action,frame:ExactMoveFrameV2,rotateAxis?:CPlanePt):Batc
   }
   if(action.kind==="mirror"&&mirrorNormal&&mirrorOrigin){
     const axis=axisIndex(mirrorNormal);
-    return axis!==-1 ? {kind:"mirror",world_axis:AXES[axis]!,world_coordinate:mirrorOrigin[axis]!}
-      : "this mirror plane is not supported by the native transform; use a world-axis-aligned plane";
+    if(axis!==-1)return {kind:"mirror",world_axis:AXES[axis]!,world_coordinate:mirrorOrigin[axis]!};
+    const unit=normalizeVec(mirrorNormal);
+    return unit ? {kind:"mirror_plane",world_origin:xyz(mirrorOrigin),world_normal:xyz(unit)}
+      : "choose two distinct points to define the mirror plane";
   }
   if(action.kind==="rotate"&&pivot&&rotateDegZ!==undefined){
     const normal=rotateAxis??cplaneZAxis(frame.cplane), axis=axisIndex(normal);
     const turns=Math.round(rotateDegZ/90);
-    return axis!==-1&&Number.isSafeInteger(turns)&&Math.abs(rotateDegZ-turns*90)<=1e-9
-      ? {kind:"rotate",world_pivot:xyz(pivot),world_axis:xyz(cardinal(axis,Math.sign(normal[axis]!))),quarter_turns:turns%4}
-      : "this rotation is not supported; the native transform requires a world-aligned axis and a multiple of 90°";
+    if(axis!==-1&&Number.isSafeInteger(turns)&&Math.abs(rotateDegZ-turns*90)<=1e-9)
+      return {kind:"rotate",world_pivot:xyz(pivot),world_axis:xyz(cardinal(axis,Math.sign(normal[axis]!))),quarter_turns:turns%4};
+    const unit=normalizeVec(normal);
+    return Number.isFinite(rotateDegZ)&&unit
+      ? {kind:"rotate_angle",world_pivot:xyz(pivot),world_axis:xyz(unit),radians:(rotateDegZ*Math.PI)/180}
+      : "enter a finite rotation angle and nonzero axis";
   }
   if(pivot&&scaleFactor!==undefined&&["scale","scale1d","scale2d"].includes(action.kind)){
     if(!(scaleFactor>0)||!Number.isFinite(scaleFactor))return "enter a positive finite scale";
@@ -64,7 +77,13 @@ function prepare(action:Action,frame:ExactMoveFrameV2,rotateAxis?:CPlanePt):Batc
     if(action.kind==="scale1d"||action.kind==="scale2d"){
       const direction=action.kind==="scale1d"?scaleAxis:cplaneZAxis(frame.cplane);
       const axis=direction?axisIndex(direction):-1;
-      if(axis===-1)return "this direction is not supported; the native transform requires world-aligned scale axes";
+      if(axis===-1){
+        const unit=direction?normalizeVec(direction):undefined;
+        if(!unit)return "choose a nonzero direction for scaling";
+        return action.kind==="scale1d"
+          ? {kind:"scale_axis",world_pivot:xyz(pivot),world_axis:xyz(unit),factor:scaleFactor}
+          : {kind:"scale_plane",world_pivot:xyz(pivot),world_normal:xyz(unit),factor:scaleFactor};
+      }
       axes=axes.map((_,i)=>action.kind==="scale1d"?i===axis:i!==axis) as Axes;
     }
     return scaleReferenceLengths ? {kind:"scale_reference",world_pivot:xyz(pivot),axes,

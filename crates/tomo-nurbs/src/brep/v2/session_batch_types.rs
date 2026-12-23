@@ -69,9 +69,24 @@ pub enum BatchTransformV2 {
         world_axis: Vec3,
         quarter_turns: i32,
     },
+    RotateAngle {
+        world_pivot: Vec3,
+        world_axis: Vec3,
+        radians: f64,
+    },
     Scale {
         world_pivot: Vec3,
         factors: Vec3,
+    },
+    ScaleAxis {
+        world_pivot: Vec3,
+        world_axis: Vec3,
+        factor: f64,
+    },
+    ScalePlane {
+        world_pivot: Vec3,
+        world_normal: Vec3,
+        factor: f64,
     },
     ScaleReference {
         world_pivot: Vec3,
@@ -82,6 +97,10 @@ pub enum BatchTransformV2 {
     Mirror {
         world_axis: KernelTransformAxisV2,
         world_coordinate: f64,
+    },
+    MirrorPlane {
+        world_origin: Vec3,
+        world_normal: Vec3,
     },
     Orient2Pt {
         source: [Vec3; 2],

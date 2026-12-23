@@ -726,6 +726,237 @@ pub fn scale_3d(
     scale_planar(body, local_pivot, xyz(factors), tolerance, "scale3d")
 }
 
+fn mat3_mul_vec(m: [[f64; 3]; 3], v: Vec3) -> Vec3 {
+    Vec3::new(
+        m[0][0] * v.x + m[0][1] * v.y + m[0][2] * v.z,
+        m[1][0] * v.x + m[1][1] * v.y + m[1][2] * v.z,
+        m[2][0] * v.x + m[2][1] * v.y + m[2][2] * v.z,
+    )
+}
+
+fn mat3_det(m: [[f64; 3]; 3]) -> f64 {
+    m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+        - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+}
+
+fn mat3_inv_transpose(m: [[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
+    let det = mat3_det(m);
+    if !det.is_finite() || det.abs() <= 1e-12 {
+        return None;
+    }
+    let inv = 1.0 / det;
+    Some([
+        [
+            (m[1][1] * m[2][2] - m[1][2] * m[2][1]) * inv,
+            -(m[1][0] * m[2][2] - m[1][2] * m[2][0]) * inv,
+            (m[1][0] * m[2][1] - m[1][1] * m[2][0]) * inv,
+        ],
+        [
+            -(m[0][1] * m[2][2] - m[0][2] * m[2][1]) * inv,
+            (m[0][0] * m[2][2] - m[0][2] * m[2][0]) * inv,
+            -(m[0][0] * m[2][1] - m[0][1] * m[2][0]) * inv,
+        ],
+        [
+            (m[0][1] * m[1][2] - m[0][2] * m[1][1]) * inv,
+            -(m[0][0] * m[1][2] - m[0][2] * m[1][0]) * inv,
+            (m[0][0] * m[1][1] - m[0][1] * m[1][0]) * inv,
+        ],
+    ])
+}
+
+/// Apply an orientation-preserving general 3×3 affine scale/shear in body-local
+/// coordinates (`p -> local_pivot + linear * (p - local_pivot)`). Supports
+/// planar, NURBS, and linear-extrusion faces with line/NURBS edges.
+pub fn affine_scale_body(
+    body: &BrepBodyV2,
+    local_pivot: Vec3,
+    linear: [[f64; 3]; 3],
+    tolerance: f64,
+) -> EditResult<TransformResult> {
+    const OP: &str = "affine_scale";
+    if !finite(local_pivot) || !linear.iter().flatten().all(|x| x.is_finite()) {
+        return Err(invalid("affine_scale", "expected finite pivot and matrix"));
+    }
+    let det = mat3_det(linear);
+    if !det.is_finite() || det <= 1e-12 {
+        return Err(invalid(
+            "affine_scale",
+            "expected orientation-preserving positive linear map",
+        ));
+    }
+    let inv_t = mat3_inv_transpose(linear)
+        .ok_or_else(|| invalid("affine_scale", "singular linear transform"))?;
+    super::validate::validate(body, tolerance)?;
+    let map_pt = |p: Vec3| local_pivot + mat3_mul_vec(linear, p - local_pivot);
+    let mut after = body.clone();
+    for v in &mut after.vertices {
+        v.position = map_pt(v.position);
+    }
+    for e in &mut after.edges {
+        match &mut e.curve {
+            Curve3D::Line { start, end } => {
+                *start = map_pt(*start);
+                *end = map_pt(*end);
+            }
+            Curve3D::NurbsCurve { curve } => {
+                for cp in &mut curve.control_points {
+                    cp.pos = map_pt(cp.pos);
+                }
+            }
+            _ => {
+                return Err(unsupported(
+                    OP,
+                    "general affine scaling supports line and NURBS edges",
+                ))
+            }
+        }
+    }
+    let verts: BTreeMap<_, _> = after
+        .vertices
+        .iter()
+        .map(|v| (v.id.clone(), v.position))
+        .collect();
+    let edge_ends: BTreeMap<_, _> = after
+        .edges
+        .iter()
+        .map(|e| (e.id.clone(), (e.start.clone(), e.end.clone())))
+        .collect();
+    let loop_map: BTreeMap<_, _> = after
+        .loops
+        .iter()
+        .map(|l| (l.id.clone(), l.coedges.clone()))
+        .collect();
+    let mut coedge_plane: BTreeMap<CoedgeId, Plane> = BTreeMap::new();
+    for face in &mut after.faces {
+        match &mut face.surface {
+            Surface3D::Plane { frame } => {
+                let o = map_pt(frame.origin);
+                let n = mat3_mul_vec(inv_t, frame.normal).normalize();
+                let x_raw = mat3_mul_vec(linear, frame.x_axis);
+                let x_proj = x_raw - n * x_raw.dot(n);
+                let x = if x_proj.length() > 1e-12 {
+                    x_proj.normalize()
+                } else {
+                    let seed = if n.x.abs() < 0.9 {
+                        Vec3::unit_x()
+                    } else {
+                        Vec3::unit_y()
+                    };
+                    seed.cross(n).normalize()
+                };
+                let y = n.cross(x).normalize();
+                *frame = Plane {
+                    origin: o,
+                    x_axis: x,
+                    y_axis: y,
+                    normal: n,
+                };
+                for lid in face.outer_loop.iter().chain(&face.inner_loops) {
+                    if let Some(cids) = loop_map.get(lid) {
+                        for cid in cids {
+                            coedge_plane.insert(cid.clone(), *frame);
+                        }
+                    }
+                }
+            }
+            Surface3D::NurbsSurface { surface } => {
+                for cp in &mut surface.control_points {
+                    cp.pos = map_pt(cp.pos);
+                }
+            }
+            Surface3D::ExtrudedSurface {
+                profile,
+                displacement,
+            } => {
+                match profile {
+                    Curve3D::Line { start, end } => {
+                        *start = map_pt(*start);
+                        *end = map_pt(*end);
+                    }
+                    Curve3D::NurbsCurve { curve } => {
+                        for cp in &mut curve.control_points {
+                            cp.pos = map_pt(cp.pos);
+                        }
+                    }
+                    _ => {
+                        return Err(unsupported(
+                            OP,
+                            "general affine scaling supports line and NURBS extrusion profiles",
+                        ))
+                    }
+                }
+                *displacement = mat3_mul_vec(linear, *displacement);
+            }
+            _ => {
+                return Err(unsupported(
+                    OP,
+                    "general affine scaling supports planar, NURBS, and extruded faces",
+                ))
+            }
+        }
+    }
+    let mut face_uv_bounds: BTreeMap<CoedgeId, [f64; 4]> = BTreeMap::new();
+    for c in &mut after.coedges {
+        if let Some(frame) = coedge_plane.get(&c.id) {
+            if let PCurve2D::Line { start, end, .. } = &mut c.pcurve {
+                if let Some((es, ee)) = edge_ends.get(&c.edge) {
+                    let (a_id, b_id) = if c.orientation == Orientation::Forward {
+                        (es, ee)
+                    } else {
+                        (ee, es)
+                    };
+                    if let (Some(&pa), Some(&pb)) = (verts.get(a_id), verts.get(b_id)) {
+                        let uv = |p: Vec3| {
+                            let d = p - frame.origin;
+                            [d.dot(frame.x_axis), d.dot(frame.y_axis)]
+                        };
+                        *start = uv(pa);
+                        *end = uv(pb);
+                        face_uv_bounds.insert(
+                            c.id.clone(),
+                            [
+                                start[0].min(end[0]),
+                                start[0].max(end[0]),
+                                start[1].min(end[1]),
+                                start[1].max(end[1]),
+                            ],
+                        );
+                    }
+                }
+            }
+        }
+    }
+    for face in &mut after.faces {
+        if matches!(face.surface, Surface3D::Plane { .. }) {
+            let (mut u0, mut u1, mut v0, mut v1) = (
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+            );
+            for lid in face.outer_loop.iter().chain(&face.inner_loops) {
+                if let Some(cids) = loop_map.get(lid) {
+                    for cid in cids {
+                        if let Some(&[a, b, c, d]) = face_uv_bounds.get(cid) {
+                            u0 = u0.min(a);
+                            u1 = u1.max(b);
+                            v0 = v0.min(c);
+                            v1 = v1.max(d);
+                        }
+                    }
+                }
+            }
+            if u0.is_finite() && u1.is_finite() && v0.is_finite() && v1.is_finite() {
+                face.domain.u = ParameterRange { min: u0, max: u1 };
+                face.domain.v = ParameterRange { min: v0, max: v1 };
+            }
+        }
+    }
+    check_result(&after, tolerance, OP)?;
+    Ok(outcome(body, after))
+}
+
 /// Reflect a planar-line body in a cardinal body-local plane. Its boundary
 /// order is reversed, identity is preserved, and all trims are rewritten
 /// in right-handed support frames with the same exact lifted geometry.

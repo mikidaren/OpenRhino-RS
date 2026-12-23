@@ -62,6 +62,15 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
 
+      - name: Cache Rust build artifacts
+        if: steps.scope.outputs.need_rust == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-ci-rust
+          workspaces: |
+            . -> target
+            apps/desktop/src-tauri -> target
+
       - name: Cache locked wasm-bindgen CLI
         id: wasm_bindgen_cache
         if: steps.scope.outputs.run_wasm == 'true'
