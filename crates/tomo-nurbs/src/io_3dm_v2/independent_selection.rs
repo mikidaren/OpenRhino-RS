@@ -100,7 +100,27 @@ impl Native3dmLocalReference {
             request.expected_source_sha256,
             sha256,
         )?;
-        if bound.layer_id != request.expected_layer_id || request.expected_layer_id == [0; 16] {
+        self.verify_bound_reference_independence(
+            request,
+            bound.raw.layer_index,
+            bound.layer_id,
+            bound.raw.source_settings_unrepresented,
+        )
+    }
+
+    // Caller has already pinned and decoded the requested source carrier on
+    // this same immutable reference. Not published as an unverified entry point.
+    pub(super) fn verify_bound_reference_independence(
+        &self,
+        request: &ArchiveLocalIndependentSelectionRequest,
+        layer_index: i32,
+        layer_id: [u8; 16],
+        unrepresented_settings: usize,
+    ) -> R<Native3dmIndependentSelection<'_>> {
+        if layer_id != request.expected_layer_id
+            || request.expected_layer_id == [0; 16]
+            || self.layer_ids.get(&layer_index) != Some(&layer_id)
+        {
             return Err(bad(
                 "archive-local independent selection layer UUID mismatch",
             ));
@@ -115,8 +135,8 @@ impl Native3dmLocalReference {
         Read(blocks.data).end(TABLE_END)?;
         let (_, _, attrs_row) = self
             .source_index
-            .checked_object(&self.original, bound.raw.object_id)?;
-        let attrs = selected_attributes(attrs_row, bound.raw.object_id, bound.raw.layer_index)?;
+            .checked_object(&self.original, request.object_id)?;
+        let attrs = selected_attributes(attrs_row, request.object_id, layer_index)?;
         if attrs.mode != 0 {
             return Err(unsupported(
                 "archive-local independent selection object must be Normal",
@@ -132,15 +152,15 @@ impl Native3dmLocalReference {
                 "archive-local independent selection group membership would be omitted",
             ));
         }
-        let chain = selected_layer_chain(self, bound.layer_id)?;
+        let chain = selected_layer_chain(self, layer_id)?;
         Ok(Native3dmIndependentSelection {
             source: self,
-            object_id: bound.raw.object_id,
-            layer_index: bound.raw.layer_index,
+            object_id: request.object_id,
+            layer_index: layer_index,
             layer_chain_leaf_to_root: chain,
-            unit: bound.unit,
-            sha: bound.sha,
-            unrepresented_settings: bound.raw.source_settings_unrepresented,
+            unit: request.expected_unit,
+            sha: request.expected_source_sha256,
+            unrepresented_settings: unrepresented_settings,
         })
     }
 }

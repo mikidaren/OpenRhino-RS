@@ -30,8 +30,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::Vec3;
 type R<T> = Result<T, BrepV2Error>;
 
+#[path = "io_3dm_v2/archive_extrusion_view.rs"]
+mod archive_extrusion_view;
 #[path = "io_3dm_v2/archive_local_view.rs"]
 mod archive_local_view;
+#[path = "io_3dm_v2/prepare_reference_extrusion.rs"]
+mod prepare_reference_extrusion;
+pub use prepare_reference_extrusion::PreparedNative3dmReferenceExtrusion;
+
+pub use archive_extrusion_view::ArchiveLocal3dmExtrusionView;
+
 #[path = "io_3dm_v2/independent_selection.rs"]
 mod independent_selection;
 #[path = "io_3dm_v2/materialize_reference.rs"]
