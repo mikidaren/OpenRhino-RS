@@ -92,3 +92,12 @@ it("omits native layers whose parents block them from the quick current-layer ch
   expect(quickWorkspaceLayers(opts,view)).toEqual([{...opts[0],locked:true},opts[1]]);
   expect(opts[0]?.locked).toBe(false);
 });
+
+it('gives native layer color and deletion priority over legacy arrays, including native-only names',()=>{
+  const m=model(),run={...m.run,tryExactLayer:vi.fn(()=>true)};
+  const info=[...collectWorkspaceLayers(m.scene.layers,m.scene.sceneMeshes,m.scene.sceneCurves),{name:'NativeOnly',color:[1,2,3] as [number,number,number],meshIds:[],curveIds:[]}];
+  const a=createLayerPanelActions(m.scene,info,inspectWorkspaceLayers(info),'en',run);
+  a.changeLayerColor('NativeOnly','#a1b2c3');a.deleteLayer('NativeOnly');a.deleteLayer('Frame');
+  expect(run.tryExactLayer.mock.calls).toEqual([[{kind:'color',name:'NativeOnly',color:[161,178,195]}],[{kind:'delete',name:'NativeOnly',activeLayer:'Frame',legacyLayer:false}],[{kind:'delete',name:'Frame',activeLayer:'Frame',legacyLayer:true}]]);
+  expect(run.commit).not.toHaveBeenCalled();expect(run.refuseLayerDeletion).not.toHaveBeenCalled();
+});

@@ -1,6 +1,6 @@
 import {describe,expect,it,vi} from "vitest";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
-import {planExactDocumentEditV2,runExactDocumentEditV2} from "./exactDocumentEditV2";
+import {applyExactLayerPanelActionV2,planExactDocumentEditV2,runExactDocumentEditV2} from "./exactDocumentEditV2";
 
 const view={documentId:"d",revision:8,caches:[{bodyId:"body"}],curveCaches:[{entityId:"curve"}]} as unknown as KernelReadProjectionV2;
 const mint=()=>{let i=0;return ()=>"00000000-0000-0000-0000-"+String(++i).padStart(12,"0");};
@@ -49,4 +49,59 @@ describe("native exact document edit setup",()=>{
     expect(send).toHaveBeenCalledTimes(1);
     expect(owner.execute).not.toHaveBeenCalled();
   });
+});
+
+const layer=(id:string,name:string,parent:string|null=null)=>({id,name,parent,material:null,color:[10,20,30,44] as const,plot_color:[1,2,3,4] as const,plot_weight_mm:0.5,expanded:false,visible:true,locked:false});
+const nativeLayerFixture=()=>{
+  const base=planExactDocumentEditV2(view,[],[],mint())!.graph;
+  const layers=[layer('default','Default'),layer('native','Native'),layer('empty','Empty'),layer('child','Child','native')];
+  let current={...view,documentGraph:{...base,layers}} as unknown as KernelReadProjectionV2;
+  const send=vi.fn(async()=>({kind:'published' as const,revision:current.revision+1}));
+  const owner={execute:send}, log=vi.fn();
+  const host={view:()=>current,owner:()=>owner};
+  return {host,send,log,current,replace: (v:KernelReadProjectionV2)=>{current=v;}};
+};
+it('routes native color by the actual layer ID while retaining all other appearance fields',async()=>{
+  const {host,send,log}=nativeLayerFixture();
+  expect(applyExactLayerPanelActionV2(host,{kind:'color',name:'Native',color:[255,120,12]},log)).toBe(true);
+  await vi.waitFor(()=>expect(send).toHaveBeenCalledWith({documentId:'d',revision:8},{type:'document_edit',edit:{kind:'layer',edit:[{kind:'set_appearance',id:'native',color:[255,120,12,44],plot_color:[1,2,3,4],plot_weight_mm:0.5,expanded:false}]}}));
+  expect(send).toHaveBeenCalledTimes(1);
+});
+it('deletes only the empty noncurrent native layer with one command; protected names never send a command',async()=>{
+  const a=nativeLayerFixture();
+  expect(applyExactLayerPanelActionV2(a.host,{kind:'delete',name:'Empty',activeLayer:'Native',legacyLayer:false},a.log)).toBe(true);
+  await vi.waitFor(()=>expect(a.send).toHaveBeenCalledWith({documentId:'d',revision:8},{type:'document_edit',edit:{kind:'layer',edit:[{kind:'delete',id:'empty'}]}}));
+  expect(a.send).toHaveBeenCalledTimes(1);
+  for(const action of [
+    {kind:'delete',name:'Native',activeLayer:'Empty',legacyLayer:false},
+    {kind:'delete',name:'Default',activeLayer:'Native',legacyLayer:false},
+    {kind:'delete',name:'Empty',activeLayer:'Empty',legacyLayer:false},
+    {kind:'delete',name:'Empty',activeLayer:'Native',legacyLayer:true},
+    {kind:'delete',name:'NoSuch',activeLayer:'Native',legacyLayer:false},
+  ] as const){
+    const b=nativeLayerFixture();expect(applyExactLayerPanelActionV2(b.host,action,b.log)).toBe(true);
+    await vi.waitFor(()=>expect(b.log).toHaveBeenCalledWith('error',expect.stringMatching(/^Layer:/)));
+    expect(b.send).not.toHaveBeenCalled();
+  }
+});
+
+it('does not delete an object-occupied layer or a layer referenced by a Block occurrence',async()=>{
+  for(const field of ['objects','instances'] as const){
+    const f=nativeLayerFixture();
+    const graph=f.current.documentGraph!;
+    if(graph.status!=='ready')throw Error('fixture');
+    f.replace({...f.current,documentGraph:{...graph,[field]:[{id:'occupied',owner:{kind:'model'},entityId:'body',layer:'empty'}]}} as unknown as KernelReadProjectionV2);
+    expect(applyExactLayerPanelActionV2(f.host,{kind:'delete',name:'Empty',activeLayer:'Native',legacyLayer:false},f.log)).toBe(true);
+    await vi.waitFor(()=>expect(f.log).toHaveBeenCalledWith('error',expect.stringContaining('referenced objects/instances')));
+    expect(f.send).not.toHaveBeenCalled();
+  }
+});
+it('consumes native action without a legacy fallback when read graph or owner cannot prove the edit',async()=>{
+  const f=nativeLayerFixture(),color={kind:'color' as const,name:'Empty',color:[1,2,3] as const};
+  expect(applyExactLayerPanelActionV2({...f.host,owner:()=>undefined},color,f.log)).toBe(true);
+  expect(f.log).toHaveBeenLastCalledWith('error','Layer: exact document is not writable.');
+  f.replace({...f.current,documentGraph:undefined});
+  expect(applyExactLayerPanelActionV2(f.host,color,f.log)).toBe(true);
+  expect(f.log).toHaveBeenLastCalledWith('error','Layer: an authored native layer graph is required.');
+  expect(f.send).not.toHaveBeenCalled();
 });
