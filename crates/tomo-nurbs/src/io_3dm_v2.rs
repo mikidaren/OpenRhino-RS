@@ -60,6 +60,9 @@ pub use prepare_reference_line::{
 
 #[path = "io_3dm_v2/local_reference.rs"]
 mod local_reference;
+#[path = "io_3dm_v2/reference_source_index.rs"]
+mod reference_source_index;
+
 #[path = "io_3dm_v2/role_layer_binding.rs"]
 mod role_layer_binding;
 pub use role_layer_binding::{

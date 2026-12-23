@@ -14,6 +14,7 @@ pub struct Native3dmLocalReferenceOwner {
 /// Standard strings are only accessible through the explicit local accessor.
 pub struct Native3dmLocalReference {
     pub(super) original: Vec<u8>,
+    pub(super) source_index: reference_source_index::ReferenceSourceIndex,
     strings: Native3dmStandardUserStrings,
     coverage: Native3dmTableCoverage,
     pub(super) layer_ids: BTreeMap<i32, [u8; 16]>,
@@ -83,11 +84,14 @@ pub fn open_native_3dm_local_reference(bytes: Vec<u8>) -> R<Native3dmLocalRefere
     if strings.archive_version != coverage.archive_version {
         return Err(bad("native reference coverage version mismatch"));
     }
+    let layer_ids = layers.iter().map(|layer| (layer.index, layer.id)).collect();
+    let source_index = reference_source_index::ReferenceSourceIndex::build(&bytes, &layer_ids)?;
     Ok(Native3dmLocalReference {
         original: bytes,
+        source_index,
         strings,
         coverage,
-        layer_ids: layers.iter().map(|layer| (layer.index, layer.id)).collect(),
+        layer_ids,
         layer_names: layers
             .into_iter()
             .map(|layer| (layer.index, layer.name))

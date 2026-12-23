@@ -138,8 +138,7 @@ impl Native3dmLocalReference {
             }
         }
         let unbound_object_count = assign_objects(
-            &self.original,
-            &self.layer_ids,
+            self.source_index.objects(),
             &mut rows,
             &row_by_layer,
             &literal_roles,
@@ -210,85 +209,34 @@ fn match_claims(
 }
 
 fn assign_objects(
-    bytes: &[u8],
-    layers: &BTreeMap<i32, [u8; 16]>,
+    objects: &[reference_source_index::IndexedReferenceObject],
     rows: &mut [Native3dmRoleLayerMatch],
     row_by_layer: &BTreeMap<i32, usize>,
     roles: &BTreeMap<[u8; 16], ([u8; 16], &str)>,
 ) -> R<usize> {
-    let mut top = Read(bytes);
-    top.take(32)?;
-    top.expect(1)?;
-    let table = loop {
-        let t = top.chunk()?;
-        if t.tag == 0x1000_0013 {
-            break t;
-        }
-        if t.tag == 0x7fff {
-            return Err(bad("missing role-layer native object table"));
-        }
-    };
-    let mut source = Read(table.data);
-    let mut ordinal = 0usize;
     let mut unbound = 0usize;
-    let mut seen = BTreeSet::new();
-    loop {
-        let row = source.chunk()?;
-        if row.tag == TABLE_END {
-            if row.value != 0 {
-                return Err(bad("invalid role-layer object table terminator"));
-            }
-            source.done()?;
-            return Ok(unbound);
-        }
-        if row.tag != 0x2000_8070 || ordinal >= 200_000 {
-            return Err(unsupported(
-                "unverified or oversized role-layer object record",
-            ));
-        }
-        row.check(&[])?;
-        let mut r = Read(row.data);
-        let archive_object_kind = r.expect(0x8200_0071)?.value;
-        let class = r.expect(CLASS)?;
-        let attrs = r.expect(0x0200_8072)?;
-        attrs.check(&[attrs.data])?;
-        let mut a = Read(attrs.data);
-        if a.byte()? >> 4 != 2 {
-            return Err(unsupported("role-layer object attribute identity version"));
-        }
-        let object_id = a.bytes()?;
-        let layer = a.i32()?;
-        if object_id == [0; 16] || !seen.insert(object_id) || !layers.contains_key(&layer) {
-            return Err(bad("invalid role-layer archive object or layer identity"));
-        }
-        if let Some(&i) = row_by_layer.get(&layer) {
-            let mut c = Read(class.data);
-            let uuid = c.expect(0x2fffb)?;
-            uuid.check(&[uuid.data])?;
-            let geometry_class_id = uuid
-                .data
-                .try_into()
-                .map_err(|_| bad("invalid role-layer object class UUID"))?;
-            let (text_class, role) = roles.get(&object_id).ok_or_else(|| {
+    for (ordinal, obj) in objects.iter().enumerate() {
+        if let Some(&i) = row_by_layer.get(&obj.layer_index) {
+            let (text_class, role) = roles.get(&obj.id).ok_or_else(|| {
                 unsupported("selected archive-local object lacks literal attribute role")
             })?;
-            if *text_class != geometry_class_id || *role != rows[i].role.as_str() {
+            if *text_class != obj.class_id || *role != rows[i].role.as_str() {
                 return Err(unsupported(
                     "archive-local object attribute role does not match exact layer claim",
                 ));
             }
             rows[i].objects.push(Native3dmRoleObject {
-                object_id,
+                object_id: obj.id,
                 object_table_ordinal: ordinal,
-                geometry_class_id,
-                archive_object_kind,
-                kind: classify(geometry_class_id, archive_object_kind),
+                geometry_class_id: obj.class_id,
+                archive_object_kind: obj.kind,
+                kind: classify(obj.class_id, obj.kind),
             });
         } else {
             unbound += 1;
         }
-        ordinal += 1;
     }
+    Ok(unbound)
 }
 
 fn classify(id: [u8; 16], kind: u64) -> Native3dmRoleObjectKind {
