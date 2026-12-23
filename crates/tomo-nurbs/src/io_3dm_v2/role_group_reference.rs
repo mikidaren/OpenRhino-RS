@@ -103,7 +103,7 @@ fn plan_one<'a>(
     unit: Native3dmReferenceLengthUnit,
     leaf: Oid,
     o: &Native3dmRoleObject,
-    allow_extrusion: bool,
+    approved_profile: Option<ExactExtrusionProfile>,
 ) -> SR<PlannedReferenceEntity<'a>> {
     use Native3dmRoleObjectKind as K;
     let id = o.object_id();
@@ -114,10 +114,23 @@ fn plan_one<'a>(
         expected_source_sha256: verified_sha,
     };
     // The digest was verified on the same immutable source at the outer entry.
-    let p = if o.kind() == K::RawExtrusionCarrier && allow_extrusion {
-        Prepared::Extrusion(
-            source.prepare_archive_local_reference_extrusion(&req, |_| Ok(verified_sha))?,
-        )
+    let p = if o.kind() == K::RawExtrusionCarrier {
+        match approved_profile {
+            Some(ExactExtrusionProfile::Rectangular) => Prepared::Extrusion(
+                source.prepare_archive_local_reference_extrusion(&req, |_| Ok(verified_sha))?,
+            ),
+            Some(ExactExtrusionProfile::OrthogonalPolygon) => Prepared::PolygonExtrusion(
+                source.prepare_archive_local_reference_polygon_extrusion(&req, |_| {
+                    Ok(verified_sha)
+                })?,
+            ),
+            None => {
+                return Err(unsupported(
+                    "included role has native geometry outside isolated reference scope",
+                )
+                .into())
+            }
+        }
     } else {
         if !matches!(o.kind(), K::LineCurve | K::PolylineCurve | K::NurbsSurface) {
             return Err(unsupported(
@@ -173,12 +186,14 @@ pub struct PreparedArchiveRoleDraft<'a> {
     graph: DocumentGraphV2,
     entities: Vec<KernelEntityV2>,
     rows: Vec<RoleDraftRow>,
+    polygon_sources: BTreeMap<Oid, ArchiveLocalPolygonExtrusionSource>,
 }
 pub struct MaterializedArchiveRoleDraft<'a> {
     source: &'a Native3dmLocalReference,
     sha: [u8; 32],
     nonce: Oid,
     rows: Vec<RoleDraftRow>,
+    polygon_sources: BTreeMap<Oid, ArchiveLocalPolygonExtrusionSource>,
     checkpoint: String,
     checkpoint_sha256: [u8; 32],
 }
@@ -257,6 +272,60 @@ fn exact_extrusion_approval(selected: BTreeSet<Oid>, approved: Option<&[Oid]>) -
         }
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExactExtrusionProfile {
+    Rectangular,
+    OrthogonalPolygon,
+}
+pub struct ArchiveExactExtrusionApproval {
+    pub object_id: [u8; 16],
+    pub profile: ExactExtrusionProfile,
+}
+enum ExtrusionAllow<'a> {
+    Rectangles(&'a [Oid]),
+    Typed(&'a [ArchiveExactExtrusionApproval]),
+}
+fn exact_extrusion_profiles(
+    selected: BTreeSet<Oid>,
+    allow: Option<ExtrusionAllow<'_>>,
+) -> R<BTreeMap<Oid, ExactExtrusionProfile>> {
+    match allow {
+        None => Ok(exact_extrusion_approval(selected, None)?
+            .into_iter()
+            .map(|id| (id, ExactExtrusionProfile::Rectangular))
+            .collect()),
+        Some(ExtrusionAllow::Rectangles(ids)) => Ok(exact_extrusion_approval(selected, Some(ids))?
+            .into_iter()
+            .map(|id| (id, ExactExtrusionProfile::Rectangular))
+            .collect()),
+        Some(ExtrusionAllow::Typed(rows)) => {
+            if !(1..=128).contains(&rows.len()) {
+                return Err(bad("typed Extrusion approval count"));
+            }
+            let mut approved = BTreeMap::new();
+            for r in rows {
+                if r.object_id == [0; 16] || approved.insert(r.object_id, r.profile).is_some() {
+                    return Err(bad("duplicate or nil typed Extrusion approval"));
+                }
+            }
+            if !approved.keys().copied().eq(selected.iter().copied()) {
+                return Err(bad(
+                    "typed Extrusion approval differs from selected raw carrier set",
+                ));
+            }
+            Ok(approved)
+        }
+    }
+}
+/// Locally approved source UUID/profile pairs. This is not project-write authority.
+pub fn prepare_archive_role_draft_with_approved_extrusion_profiles<'a>(
+    ev: &Native3dmRoleLayerEvidence<'a>,
+    req: &ArchiveRoleDraftRequest<'_>,
+    approved: &[ArchiveExactExtrusionApproval],
+    h: impl Fn(&[u8]) -> R<[u8; 32]>,
+) -> SR<PreparedArchiveRoleDraft<'a>> {
+    prepare_archive_role_draft_impl(ev, req, Some(ExtrusionAllow::Typed(approved)), h)
+}
 pub fn prepare_archive_role_draft<'a>(
     ev: &Native3dmRoleLayerEvidence<'a>,
     req: &ArchiveRoleDraftRequest<'_>,
@@ -272,12 +341,12 @@ pub fn prepare_archive_role_draft_with_approved_extrusions<'a>(
     approved: &[Oid],
     h: impl Fn(&[u8]) -> R<[u8; 32]>,
 ) -> SR<PreparedArchiveRoleDraft<'a>> {
-    prepare_archive_role_draft_impl(ev, req, Some(approved), h)
+    prepare_archive_role_draft_impl(ev, req, Some(ExtrusionAllow::Rectangles(approved)), h)
 }
 fn prepare_archive_role_draft_impl<'a>(
     ev: &Native3dmRoleLayerEvidence<'a>,
     req: &ArchiveRoleDraftRequest<'_>,
-    approved: Option<&[Oid]>,
+    approved: Option<ExtrusionAllow<'_>>,
     h: impl Fn(&[u8]) -> R<[u8; 32]>,
 ) -> SR<PreparedArchiveRoleDraft<'a>> {
     let source = ev.source();
@@ -308,7 +377,7 @@ fn prepare_archive_role_draft_impl<'a>(
         })
         .map(Native3dmRoleObject::object_id)
         .collect();
-    let approved = exact_extrusion_approval(selected_raw, approved)?;
+    let approved = exact_extrusion_profiles(selected_raw, approved)?;
     let mut reserved: BTreeSet<Oid> = source
         .layer_ids
         .values()
@@ -329,6 +398,7 @@ fn prepare_archive_role_draft_impl<'a>(
     };
     let mut entities = vec![];
     let mut rows = vec![];
+    let mut polygon_sources = BTreeMap::new();
     let mut poles = 0usize;
     for pick in checked {
         let role = pick.matched.role();
@@ -371,7 +441,7 @@ fn prepare_archive_role_draft_impl<'a>(
                 req.expected_unit,
                 leaf,
                 o,
-                approved.contains(&original),
+                approved.get(&original).copied(),
             )?;
             let n = match &p.entity {
                 KernelEntityV2::Curve {
@@ -383,6 +453,23 @@ fn prepare_archive_role_draft_impl<'a>(
                 {
                     if body.vertices.len() != 8 {
                         return Err(bad("reference rectangular Extrusion incidence changed").into());
+                    }
+                    body.vertices.len()
+                }
+                KernelEntityV2::Body { body }
+                    if p.carrier == ArchiveLocalReferenceCarrier::OrthogonalPolygonExtrusion =>
+                {
+                    let ArchiveLocalMaterializedDomain::OrthogonalPolygonExtrusionSource {
+                        vertex_count: n,
+                        ..
+                    } = p.source_domain
+                    else {
+                        return Err(bad("polygon source count missing").into());
+                    };
+                    if (body.vertices.len(), body.edges.len(), body.faces.len())
+                        != (2 * n, 3 * n, n + 2)
+                    {
+                        return Err(bad("polygon draft native topology changed").into());
                     }
                     body.vertices.len()
                 }
@@ -427,6 +514,11 @@ fn prepare_archive_role_draft_impl<'a>(
                 domain: p.source_domain,
                 coordinate_error_m: p.coordinate_bound_m,
             });
+            if let Some(detail) = p.polygon_source {
+                if polygon_sources.insert(original, detail).is_some() {
+                    return Err(bad("duplicate polygon source evidence").into());
+                }
+            }
             entities.push(p.entity);
         }
         graph.groups.push(DocumentGroupV2 {
@@ -451,6 +543,7 @@ fn prepare_archive_role_draft_impl<'a>(
         graph,
         entities,
         rows,
+        polygon_sources,
     })
 }
 impl<'a> PreparedArchiveRoleDraft<'a> {
@@ -466,6 +559,13 @@ impl<'a> PreparedArchiveRoleDraft<'a> {
     pub fn rows(&self) -> &[RoleDraftRow] {
         &self.rows
     }
+    pub fn polygon_extrusion_source(
+        &self,
+        source_object: [u8; 16],
+    ) -> Option<&ArchiveLocalPolygonExtrusionSource> {
+        self.polygon_sources.get(&source_object)
+    }
+
     /// Trusted host obtains and consumes the local new-draft approval before
     /// calling this utility. It accepts no prior session or destination path;
     /// the draft always starts from an empty independent native session.
@@ -480,6 +580,7 @@ impl<'a> PreparedArchiveRoleDraft<'a> {
             graph,
             entities,
             rows,
+            polygon_sources,
         } = self;
         let mut draft = KernelSessionV2::new("isolated-native-role-draft")?;
         let reply = draft.import_document_atomic_at(0, graph.clone(), entities.clone())?;
@@ -508,6 +609,7 @@ impl<'a> PreparedArchiveRoleDraft<'a> {
             sha,
             nonce,
             rows,
+            polygon_sources,
             checkpoint,
             checkpoint_sha256,
         })
@@ -526,6 +628,13 @@ impl<'a> MaterializedArchiveRoleDraft<'a> {
     pub fn rows(&self) -> &[RoleDraftRow] {
         &self.rows
     }
+    pub fn polygon_extrusion_source(
+        &self,
+        source_object: [u8; 16],
+    ) -> Option<&ArchiveLocalPolygonExtrusionSource> {
+        self.polygon_sources.get(&source_object)
+    }
+
     pub fn checkpoint(&self) -> &str {
         &self.checkpoint
     }
@@ -561,6 +670,50 @@ mod tests {
     }
     fn ids(r: &Native3dmRoleLayerMatch) -> Vec<Oid> {
         r.objects().iter().map(|o| o.object_id()).collect()
+    }
+    #[test]
+    fn exact_typed_profile_set_requires_complete_unique_explicit_approval() {
+        let a = [1; 16];
+        let b = [2; 16];
+        let set = BTreeSet::from([a, b]);
+        let typed = [
+            ArchiveExactExtrusionApproval {
+                object_id: b,
+                profile: ExactExtrusionProfile::OrthogonalPolygon,
+            },
+            ArchiveExactExtrusionApproval {
+                object_id: a,
+                profile: ExactExtrusionProfile::Rectangular,
+            },
+        ];
+        let map =
+            exact_extrusion_profiles(set.clone(), Some(ExtrusionAllow::Typed(&typed))).unwrap();
+        assert_eq!(map[&a], ExactExtrusionProfile::Rectangular);
+        assert_eq!(map[&b], ExactExtrusionProfile::OrthogonalPolygon);
+        assert!(
+            exact_extrusion_profiles(set.clone(), Some(ExtrusionAllow::Typed(&typed[..1])))
+                .is_err()
+        );
+        let duplicate = [
+            ArchiveExactExtrusionApproval {
+                object_id: a,
+                profile: ExactExtrusionProfile::Rectangular,
+            },
+            ArchiveExactExtrusionApproval {
+                object_id: a,
+                profile: ExactExtrusionProfile::OrthogonalPolygon,
+            },
+        ];
+        assert!(
+            exact_extrusion_profiles(set.clone(), Some(ExtrusionAllow::Typed(&duplicate))).is_err()
+        );
+        assert!(exact_extrusion_profiles(set.clone(), None).is_err());
+        assert!(
+            exact_extrusion_profiles(set, Some(ExtrusionAllow::Rectangles(&[a, b])))
+                .unwrap()
+                .values()
+                .all(|p| *p == ExactExtrusionProfile::Rectangular)
+        );
     }
     #[test]
     fn exact_extrusion_allow_set_refuses_implicit_extra_missing_duplicate_and_nil() {
@@ -888,6 +1041,14 @@ mod tests {
     #[test]
     #[ignore = "requires operator-supplied private original model manifest; local only"]
     fn local_manifest_declared_role_group_drafts() {
+        local_manifest_group_drafts(false);
+    }
+    #[test]
+    #[ignore = "requires local operator-pinned original model manifest; test-only explicit profile approval"]
+    fn local_manifest_declared_role_group_drafts_with_typed_profiles() {
+        local_manifest_group_drafts(true);
+    }
+    fn local_manifest_group_drafts(typed: bool) {
         let root =
             std::path::PathBuf::from(std::env::var_os("TOMO3D_LOCAL_ROLE_BINDING_DIR").unwrap())
                 .canonicalize()
@@ -988,16 +1149,68 @@ mod tests {
                 .flat_map(|m| m.objects())
                 .filter(|o| !supported(o))
                 .count();
-            let result_line = if unsupported_count > 0 {
+            let result_line = if unsupported_count > 0 && !typed {
                 assert!(matches!(prepare_archive_role_draft(&ev,&req,sha),
                     Err(KernelSessionErrorV2::Geometry(BrepV2Error::UnsupportedInterchange(ref reason)))
                     if reason.ends_with("included role has native geometry outside isolated reference scope")));
                 format!("sample {} all_declared_role_draft=refused unsupported_members={} source_unchanged=true", i+1,unsupported_count)
             } else {
-                let a = prepare_archive_role_draft(&ev, &req, sha)
-                    .unwrap()
-                    .freeze_after_local_review(sha)
-                    .unwrap();
+                let mut approvals = Vec::new();
+                let mut expected_extrusions = BTreeMap::new();
+                if typed {
+                    // Explicit test-only profile assignments, after the local source audit;
+                    // never a production classifier or automatic fallback/authority.
+                    for row in ev.matches() {
+                        for o in row
+                            .objects()
+                            .iter()
+                            .filter(|o| o.kind() == Native3dmRoleObjectKind::RawExtrusionCarrier)
+                        {
+                            let raw_view = source
+                                .peek_archive_local_extrusion(o.object_id())
+                                .expect("local raw Extrusion missing");
+                            let entry = ArchiveLocalIndependentSelectionRequest {
+                                object_id: o.object_id(),
+                                expected_layer_id: row.layer().1,
+                                expected_unit: unit,
+                                expected_source_sha256: pin,
+                            };
+                            let (profile, body) = match raw_view.profile_points_xy.len() {
+                                5 => {
+                                    let p = source
+                                        .prepare_archive_local_reference_extrusion(&entry, sha)
+                                        .expect("local independently prepared rectangle refused");
+                                    (
+                                        ExactExtrusionProfile::Rectangular,
+                                        p.archive_local_body().clone(),
+                                    )
+                                }
+                                7..=65 => {
+                                    let p=source.prepare_archive_local_reference_polygon_extrusion(&entry,sha).expect("local independently prepared orthogonal polygon refused");
+                                    (
+                                        ExactExtrusionProfile::OrthogonalPolygon,
+                                        p.archive_local_body().clone(),
+                                    )
+                                }
+                                _ => panic!("outside tested local profile support"),
+                            };
+                            assert!(expected_extrusions.insert(o.object_id(), body).is_none());
+                            approvals.push(ArchiveExactExtrusionApproval {
+                                object_id: o.object_id(),
+                                profile,
+                            });
+                        }
+                    }
+                    assert_eq!(approvals.len(), unsupported_count);
+                }
+                let prepared = if approvals.is_empty() {
+                    prepare_archive_role_draft(&ev, &req, sha)
+                } else {
+                    prepare_archive_role_draft_with_approved_extrusion_profiles(
+                        &ev, &req, &approvals, sha,
+                    )
+                };
+                let a = prepared.unwrap().freeze_after_local_review(sha).unwrap();
                 let mut c = KernelSessionV2::import_checkpoint_json(
                     "local-role-group-cold",
                     a.checkpoint(),
@@ -1006,6 +1219,37 @@ mod tests {
                 let total = lists.iter().map(Vec::len).sum::<usize>();
                 assert_eq!(a.rows().len(), all.len());
                 assert_eq!(c.entities().count(), total);
+                for m in a.rows().iter().flat_map(|r| r.included.iter()) {
+                    if let Some(mut expected) = expected_extrusions.remove(&m.source_object) {
+                        expected.id = crate::brep::v2::BodyId(m.entity_id.0.clone());
+                        assert_eq!(
+                            c.entity(&m.entity_id).and_then(KernelEntityV2::body),
+                            Some(&expected)
+                        );
+                        if m.carrier == ArchiveLocalReferenceCarrier::OrthogonalPolygonExtrusion {
+                            let raw = source
+                                .peek_archive_local_extrusion(m.source_object)
+                                .unwrap();
+                            let provenance = a.polygon_extrusion_source(m.source_object).unwrap();
+                            assert!(
+                                provenance
+                                    .profile_parameters()
+                                    .iter()
+                                    .map(|p| p.to_bits())
+                                    .eq(raw.profile_parameters.iter().map(|p| p.to_bits())),
+                                "local polygon source parameters changed"
+                            );
+                            assert!(
+                                provenance.path_domain().map(f64::to_bits)
+                                    == raw.path_domain.map(f64::to_bits)
+                                    && provenance.path_fraction().map(f64::to_bits)
+                                        == raw.path_fraction.map(f64::to_bits),
+                                "local polygon source path evidence changed"
+                            );
+                        }
+                    }
+                }
+                assert!(expected_extrusions.is_empty());
                 let graph = c.document_graph().unwrap().clone();
                 assert_eq!(graph.groups.len(), all.len());
                 assert_eq!(
@@ -1027,7 +1271,7 @@ mod tests {
                 for e in &original_entities {
                     assert_eq!(c.entity(&e.id()), Some(e));
                 }
-                format!("sample {} all_declared_role_draft=accepted groups={} members={} unbound={} cold_atomic_undo_redo=true isolated_only=true",i+1,all.len(),total,ev.unbound_object_count())
+                format!("sample {} all_declared_role_draft=accepted groups={} members={} unbound={} approved_extrusions={} cold_atomic_undo_redo=true isolated_only=true",i+1,all.len(),total,ev.unbound_object_count(),approvals.len())
             };
             assert!(source.into_original_archive() == raw);
             assert_eq!(sha(&std::fs::read(path).unwrap()).unwrap(), pin);

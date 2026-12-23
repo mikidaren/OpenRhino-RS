@@ -11,6 +11,7 @@ pub enum ArchiveLocalReferenceCarrier {
     PolylineCurve,
     PolynomialNurbsSurface,
     RectangularExtrusion,
+    OrthogonalPolygonExtrusion,
 }
 
 /// An explicit local-coordinate copy intent. The owning host is responsible
@@ -34,6 +35,30 @@ pub enum ArchiveLocalMaterializedDomain {
         path_domain: [f64; 2],
         path_fraction: [f64; 2],
     },
+    /// Summary of source polygon parameters; complete raw parameter vector
+    /// is stored in ArchiveLocalPolygonExtrusionSource, not new B-Rep charts.
+    OrthogonalPolygonExtrusionSource {
+        vertex_count: usize,
+        path_domain: [f64; 2],
+        path_fraction: [f64; 2],
+    },
+}
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArchiveLocalPolygonExtrusionSource {
+    profile_parameters: Vec<f64>,
+    path_domain: [f64; 2],
+    path_fraction: [f64; 2],
+}
+impl ArchiveLocalPolygonExtrusionSource {
+    pub fn profile_parameters(&self) -> &[f64] {
+        &self.profile_parameters
+    }
+    pub fn path_domain(&self) -> [f64; 2] {
+        self.path_domain
+    }
+    pub fn path_fraction(&self) -> [f64; 2] {
+        self.path_fraction
+    }
 }
 
 pub(super) enum Prepared<'a> {
@@ -41,6 +66,7 @@ pub(super) enum Prepared<'a> {
     Polyline(PreparedNative3dmReferencePolyline<'a>),
     Surface(PreparedNative3dmReferenceSurface<'a>),
     Extrusion(PreparedNative3dmReferenceExtrusion<'a>),
+    PolygonExtrusion(PreparedNative3dmReferencePolygonExtrusion<'a>),
 }
 
 /// Local-only, non-serializable authority handle around a newly verified
@@ -52,6 +78,7 @@ pub struct MaterializedArchiveLocalReference<'a> {
     source_object_id: [u8; 16],
     source_layer: (i32, [u8; 16]),
     source_domain: ArchiveLocalMaterializedDomain,
+    polygon_source: Option<ArchiveLocalPolygonExtrusionSource>,
     carrier: ArchiveLocalReferenceCarrier,
     coordinate_bound_m: f64,
     entity_id: EntityIdV2,
@@ -77,6 +104,9 @@ impl<'a> MaterializedArchiveLocalReference<'a> {
     }
     pub fn source_domain(&self) -> ArchiveLocalMaterializedDomain {
         self.source_domain
+    }
+    pub fn polygon_extrusion_source(&self) -> Option<&ArchiveLocalPolygonExtrusionSource> {
+        self.polygon_source.as_ref()
     }
     pub fn carrier(&self) -> ArchiveLocalReferenceCarrier {
         self.carrier
@@ -110,20 +140,22 @@ impl<'a> Native3dmIndependentSelection<'a> {
         match scope {
             ArchiveLocalReferenceCopyScope::RawArchiveCoordinatesAsNewIsolatedReference => {}
         }
-        let prepared =
-            match carrier {
-                ArchiveLocalReferenceCarrier::LineCurve => Prepared::Line(self.prepare_line()?),
-                ArchiveLocalReferenceCarrier::PolylineCurve => {
-                    Prepared::Polyline(self.prepare_polyline()?)
-                }
-                ArchiveLocalReferenceCarrier::PolynomialNurbsSurface => {
-                    Prepared::Surface(self.prepare_surface()?)
-                }
-                ArchiveLocalReferenceCarrier::RectangularExtrusion => return Err(unsupported(
-                    "use a complete prepared rectangular Extrusion for isolated materialization",
+        let prepared = match carrier {
+            ArchiveLocalReferenceCarrier::LineCurve => Prepared::Line(self.prepare_line()?),
+            ArchiveLocalReferenceCarrier::PolylineCurve => {
+                Prepared::Polyline(self.prepare_polyline()?)
+            }
+            ArchiveLocalReferenceCarrier::PolynomialNurbsSurface => {
+                Prepared::Surface(self.prepare_surface()?)
+            }
+            ArchiveLocalReferenceCarrier::RectangularExtrusion
+            | ArchiveLocalReferenceCarrier::OrthogonalPolygonExtrusion => {
+                return Err(unsupported(
+                    "use a complete typed prepared Extrusion for isolated materialization",
                 )
-                .into()),
-            };
+                .into())
+            }
+        };
         // The prepared handle was derived only from this consumed private
         // selection and its immutable source. No public prepared DTO enters.
         let artifact = freeze_new_reference(prepared, checkpoint_sha)?;
@@ -151,6 +183,19 @@ impl<'a> PreparedNative3dmReferenceExtrusion<'a> {
         freeze_new_reference(Prepared::Extrusion(self), checkpoint_sha)
     }
 }
+impl<'a> PreparedNative3dmReferencePolygonExtrusion<'a> {
+    /// An isolated new draft only, after an independent trusted local review.
+    pub fn materialize_new_isolated_polygon_extrusion_reference(
+        self,
+        scope: ArchiveLocalReferenceCopyScope,
+        checkpoint_sha: impl Fn(&[u8]) -> R<[u8; 32]>,
+    ) -> SR<MaterializedArchiveLocalReference<'a>> {
+        match scope {
+            ArchiveLocalReferenceCopyScope::RawArchiveCoordinatesAsNewIsolatedReference => {}
+        }
+        freeze_new_reference(Prepared::PolygonExtrusion(self), checkpoint_sha)
+    }
+}
 fn draft_entity_id(object: [u8; 16]) -> EntityIdV2 {
     let mut s = String::from("reference-");
     for b in object {
@@ -171,6 +216,7 @@ pub(super) struct PlannedReferenceEntity<'a> {
     pub(super) source_object_id: [u8; 16],
     pub(super) source_layer: (i32, [u8; 16]),
     pub(super) source_domain: ArchiveLocalMaterializedDomain,
+    pub(super) polygon_source: Option<ArchiveLocalPolygonExtrusionSource>,
     pub(super) carrier: ArchiveLocalReferenceCarrier,
     pub(super) coordinate_bound_m: f64,
     pub(super) entity: KernelEntityV2,
@@ -179,6 +225,7 @@ pub(super) struct PlannedReferenceEntity<'a> {
 pub(super) fn plan_reference_entity<'a>(prepared: Prepared<'a>) -> SR<PlannedReferenceEntity<'a>> {
     use ArchiveLocalMaterializedDomain as Domain;
     use ArchiveLocalReferenceCarrier as Carrier;
+    let mut polygon_source = None;
     let (
         source,
         source_sha256,
@@ -286,6 +333,61 @@ pub(super) fn plan_reference_entity<'a>(prepared: Prepared<'a>) -> SR<PlannedRef
                 KernelEntityV2::Body { body },
             )
         }
+        Prepared::PolygonExtrusion(p) => {
+            let raw = p.source_view();
+            let proof = p.independence();
+            let unit = match raw.unit_system {
+                2 => Native3dmReferenceLengthUnit::Millimetres,
+                4 => Native3dmReferenceLengthUnit::Metres,
+                _ => return Err(unsupported("unverified prepared polygon Extrusion units").into()),
+            };
+            if proof.object_id() != raw.object_id
+                || proof.source_sha256() == [0; 32]
+                || proof.layer_index() != raw.layer_index
+                || proof.layer_chain_leaf_to_root().first() != Some(&raw.layer_id)
+                || proof.unrepresented_settings() != raw.source_settings_unrepresented
+            {
+                return Err(bad("prepared polygon Extrusion identity changed").into());
+            }
+            let n = raw
+                .profile_points_xy
+                .len()
+                .checked_sub(1)
+                .filter(|n| (6..=64).contains(n))
+                .ok_or_else(|| bad("prepared polygon Extrusion profile count"))?;
+            if raw.profile_parameters.len() != n + 1 {
+                return Err(bad("prepared polygon source parameter count").into());
+            }
+            let mut body = p.archive_local_body().clone();
+            body.id = BodyId(draft_entity_id(raw.object_id).0);
+            if !matches!(body.shells.as_slice(),[s] if s.kind==ShellKind::Outer)
+                || (body.vertices.len(), body.edges.len(), body.faces.len())
+                    != (2 * n, 3 * n, n + 2)
+            {
+                return Err(bad("prepared polygon Extrusion topology changed").into());
+            }
+            crate::brep::v2::validate::validate(&body, 1e-9)?;
+            polygon_source = Some(ArchiveLocalPolygonExtrusionSource {
+                profile_parameters: raw.profile_parameters.clone(),
+                path_domain: raw.path_domain,
+                path_fraction: raw.path_fraction,
+            });
+            (
+                p.source(),
+                proof.source_sha256(),
+                unit,
+                raw.object_id,
+                (raw.layer_index, raw.layer_id),
+                Domain::OrthogonalPolygonExtrusionSource {
+                    vertex_count: n,
+                    path_domain: raw.path_domain,
+                    path_fraction: raw.path_fraction,
+                },
+                Carrier::OrthogonalPolygonExtrusion,
+                p.coordinate_absolute_error_bound_m(),
+                KernelEntityV2::Body { body },
+            )
+        }
     };
     Ok(PlannedReferenceEntity {
         source,
@@ -294,6 +396,7 @@ pub(super) fn plan_reference_entity<'a>(prepared: Prepared<'a>) -> SR<PlannedRef
         source_object_id,
         source_layer,
         source_domain,
+        polygon_source,
         carrier,
         coordinate_bound_m,
         entity,
@@ -311,6 +414,7 @@ fn freeze_new_reference<'a>(
         source_object_id,
         source_layer,
         source_domain,
+        polygon_source,
         carrier,
         coordinate_bound_m,
         entity,
@@ -343,6 +447,7 @@ fn freeze_new_reference<'a>(
         source_object_id,
         source_layer,
         source_domain,
+        polygon_source,
         carrier,
         coordinate_bound_m,
         entity_id,
