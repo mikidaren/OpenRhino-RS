@@ -122,3 +122,37 @@ fn loft_step_ap214_ap242_roundtrip_through_public_registry_is_an_open_surface() 
         assert_eq!(reexported["result"]["reply"]["output"]["text"],text);
     }
 }
+
+#[test]
+fn adaptive_display_tolerance_keeps_twisted_srfpt_and_stadium_roof_lightweight() {
+    let make_quad = |id: &str, p0: [f64; 3], p1: [f64; 3], p2: [f64; 3], p3: [f64; 3]| {
+        json!({
+            "op":"loft_sections","protocolVersion":2,"documentId":id,"expectedRevision":0,
+            "loft":{
+                "bodyId":id,
+                "sections":[
+                    {"degree":1,"knots":[0.,0.,1.,1.],"controlPoints":[{"position":p0,"weight":1.},{"position":p1,"weight":1.}]},
+                    {"degree":1,"knots":[0.,0.,1.,1.],"controlPoints":[{"position":p3,"weight":1.},{"position":p2,"weight":1.}]},
+                ]
+            }
+        })
+    };
+    for (id, pts, max_tris, min_tris) in [
+        ("twisted-10m", [[0.,0.,0.],[10.,0.,3.],[10.,10.,8.],[0.,10.,1.]], 4_000, 100),
+        ("stadium-100m", [[0.,0.,0.],[100.,0.,10.],[100.,100.,25.],[0.,100.,5.]], 6_000, 100),
+    ] {
+        let mut registry = KernelDocumentRegistryV2::default();
+        assert_eq!(rpc(&mut registry, json!({"op":"open","protocolVersion":2,"documentId":id}))["ok"], true);
+        let created = rpc(&mut registry, make_quad(id, pts[0], pts[1], pts[2], pts[3]));
+        assert_eq!(created["ok"], true, "{created}");
+        let read = rpc(&mut registry, json!({"op":"read","protocolVersion":2,"documentId":id,"expectedRevision":1,"chordTolerance":0.001}));
+        let disp = &read["result"]["views"][0]["display"];
+        assert_eq!(disp["status"], "ready", "{disp}");
+        let tris = disp["indices"].as_array().unwrap().len() / 3;
+        println!("{id}: {tris} display triangles");
+        assert!(
+            tris >= min_tris && tris <= max_tris,
+            "{id}: expected {min_tris}..={max_tris} display triangles, got {tris}"
+        );
+    }
+}
