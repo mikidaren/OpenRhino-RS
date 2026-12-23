@@ -140,7 +140,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
         const type=op==="execute"&&payload&&"command" in payload?(payload.command as {type?:unknown})?.type:undefined;
         const edit=type==="preview"?(payload as {command?:{edit?:{type?:unknown}}}).command?.edit?.type:undefined;
         const solidPreview=typeof edit==="string"&&["fillet_edge","chamfer_edge","shell_solid","offset_solid"].includes(edit);
-        const detailAllowed=typeof type==="string"&&["transform_batch","copy_batch","array_batch","remove_batch","document_edit"].includes(type)||
+        const detailAllowed=typeof type==="string"&&["transform_batch","copy_batch","array_batch","remove_batch","document_edit","curve_edit"].includes(type)||
           (solidPreview||type==="commit_preview")&&data.documentId===documentId&&data.revision===revision;
         const detail=detailAllowed&&typeof data.error.message==="string"?data.error.message.replace(/[\u0000-\u001f\u007f]/g," ").trim().slice(0,400):"";
         return {ok:false,code:data.error.code,uncertain,...(detail?{message:detail}:{})};

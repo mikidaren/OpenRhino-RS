@@ -1,11 +1,11 @@
-import type {MeasurementUnit} from "../core/measurement";
+import {formatMeasurement,type MeasurementUnit} from "../core/measurement";
 import type {ExactCurvePickV2,ExactCurveHitV2} from "../viewport/kernelReadDisplay";
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
 import {isExactPickedCornerV2,planExactPickedCornerV2,updateExactCornerOptionsV2,
   type ExactCornerCommandV2,type ExactCornerCurveV2,type ExactCornerOptionsV2,type ExactPickedCornerNameV2} from "./exactCurveEditV2";
 import type {KernelCurveRenderCacheV2,KernelDisplayPlacementV2,KernelLineRenderCacheV2} from "./kernelReadProjectionV2";
 
-type Receipt={kind:string;code?:string};
+type Receipt={kind:string;code?:string;message?:string};
 export type ExactCornerPreviewV2=Readonly<{lease:ExactAuthoringLeaseV2;cache:KernelCurveRenderCacheV2}>;
 type Ports={
   current:()=>ExactAuthoringLeaseV2|undefined;
@@ -28,8 +28,9 @@ export function createExactCornerToolV2(ports:Ports){
   let latest:{draft:Draft;key:string;command:ExactCornerCommandV2}|undefined;
   let running:Promise<void>|undefined;
   const live=(d:Draft)=>draft===d&&same(ports.current(),d.lease);
+  const length=(d:Draft,value:number)=>formatMeasurement(value,1,d.units);
   const describe=(d:Draft)=>d.name+": pick the "+(d.first?"second":"first")+" straight line on the side to keep. "+
-    (d.name==="Fillet"?"Radius="+d.options.first+"m":"Distances="+d.options.first+"m,"+d.options.second+"m")+
+    (d.name==="Fillet"?"Radius="+length(d,d.options.first):"Distances="+length(d,d.options.first)+","+length(d,d.options.second))+
     ", Trim="+(d.options.trim?"Yes":"No")+", Join="+(d.options.join?"Yes":"No")+".";
   const prompt=(d:Draft)=>ports.report("info",describe(d));
   function clearHover(){
@@ -72,7 +73,8 @@ export function createExactCornerToolV2(ports:Ports){
   }
   function hover(h?:ExactCurveHitV2){
     const d=draft;candidate=h;
-    const command=d&&h&&!d.committing&&live(d)?plan(d,h):undefined;
+    const resolution=d&&h&&!d.committing&&live(d)?plan(d,h):undefined;
+    const command=resolution?.kind==="ready"?resolution.command:undefined;
     if(!d||!command){clearHover();return running;}
     const key=JSON.stringify(command);
     if(latest?.key===key)return running;
@@ -102,15 +104,13 @@ export function createExactCornerToolV2(ports:Ports){
     if(!live(d)){cancel(false);ports.report("error",d.name+": selection expired. No geometry changed.");return true;}
     if(!source(d,h)){ports.report("info",d.name+": pick an editable exact straight line.");return true;}
     if(!d.first){d.first=h;prompt(d);return true;}
-    const cmd=plan(d,h);
-    if(!cmd){
+    const resolution=plan(d,h);
+    if(resolution?.kind!=="ready"){
       clearHover();
-      const detail=d.options.join?"Join=Yes needs a native mixed-curve join":
-        !d.options.trim?"Trim=No needs a native connector-only edit":
-        "this pair of retained sides is not supported by the native directed perpendicular-line edit";
-      ports.report("info",d.name+": "+detail+". No geometry changed.");
+      ports.report("info",d.name+": "+(resolution?.reason??"the first line is no longer available")+". No geometry changed.");
       return true;
     }
+    const cmd=resolution.command;
     d.committing=true;clearHover();await running;
     if(!live(d)||!source(d,h)||!source(d,d.first)){
       if(draft===d)cancel(false);
@@ -123,7 +123,7 @@ export function createExactCornerToolV2(ports:Ports){
         cancel(false);ports.report("result",d.name+": exact corner created. Undo restores the original lines.");
       }else{
         d.committing=false;
-        ports.report("error",d.name+": "+(result.code??result.kind)+". Exact corner was not confirmed.");
+        ports.report("error",d.name+": "+(result.code??result.kind)+(result.message?": "+result.message:"")+". Exact corner was not confirmed.");
       }
     }catch{
       if(draft===d){d.committing=false;ports.report("error",d.name+": could not verify the exact corner.");}

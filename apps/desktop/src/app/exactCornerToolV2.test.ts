@@ -1,4 +1,5 @@
 import {describe,expect,it,vi} from "vitest";
+import {createExactAuthoringV2,type ExactAuthoringLeaseV2} from "./exactAuthoringV2";
 import {createExactCornerToolV2} from "./exactCornerToolV2";
 import type {KernelLineRenderCacheV2} from "./kernelReadProjectionV2";
 
@@ -90,5 +91,69 @@ describe("exact picked corner",()=>{
     const preview=f.hover(up);f.cancel(false);await preview;
     expect(f.paint).toHaveBeenLastCalledWith(undefined);
     expect(f.execute).not.toHaveBeenCalled();
+  });
+});
+
+describe("picked corner units and diagnostics",()=>{
+  it("displays project units without changing the metre default or parsed value",async()=>{
+    const f=fixture();
+    f.start("Fillet","","mm",frame);
+    expect(f.report).toHaveBeenLastCalledWith("info",expect.stringContaining("Radius=2000 mm"));
+    f.text("500");
+    expect(f.report).toHaveBeenLastCalledWith("info",expect.stringContaining("Radius=500 mm"));
+    await f.pick(left);await f.pick(up);
+    expect(f.execute.mock.calls[0]?.[1]).toMatchObject({edits:[{radius:.5}]});
+    f.start("Chamfer","Distances=250,0.5m","mm",frame);
+    expect(f.report).toHaveBeenLastCalledWith("info",expect.stringContaining("Distances=250 mm,500 mm"));
+    await f.pick(left);await f.pick(up);
+    expect(f.execute.mock.calls[1]?.[1]).toMatchObject({edits:[{first_setback:.25,second_setback:.5}]});
+  });
+  it.each([
+    ["two distinct lines",horizontal,left],
+    ["cardinal line supports",line("up",xyz(0,0),3,3),up],
+    ["perpendicular",line("up",xyz(0,2),8,0),up],
+    ["degenerate",line("up",xyz(0,0),0,0),up],
+    ["retained sides",vertical,hit(vertical,0,-1)],
+  ])("reports %s rather than a generic corner refusal",async(reason,b,second)=>{
+    const f=fixture(horizontal,b);
+    f.start("Fillet","500mm","mm",frame);
+    await f.pick(left);await f.hover(second);await f.pick(second);
+    expect(f.report).toHaveBeenLastCalledWith("info",expect.stringContaining(reason));
+    expect(f.execute).not.toHaveBeenCalled();expect(f.peek).not.toHaveBeenCalled();
+  });
+  it("reports the actual native rejection details without claiming a change",async()=>{
+    const f=fixture();
+    f.execute.mockResolvedValueOnce({kind:"rejected",code:"geometryRejected",message:"line endpoints do not lie in the chart"} as Awaited<ReturnType<typeof f.execute>>);
+    f.start("Fillet","500","mm",frame);await f.pick(left);await f.pick(up);
+    expect(f.report).toHaveBeenLastCalledWith("error",expect.stringContaining("line endpoints do not lie in the chart"));
+    expect(f.active()).toBe(true);
+  });
+});
+
+describe("native corner rejection transport",()=>{
+  it("preserves bounded same-revision detail but never reports an uncertain write as rejected",async()=>{
+    let current:ExactAuthoringLeaseV2|undefined,unknown=false;
+    const detail="unsupported degeneracy: setback consumes or reverses an incident line";
+    const controller=createExactAuthoringV2({
+      documentId:lease.documentId,chordTolerance:.001,
+      client:{send:async(input)=>{
+        const q=JSON.parse(input);
+        const base={protocolVersion:2,documentId:lease.documentId,revision:0};
+        const raw=q.op==="execute"?{...base,ok:false,revision:unknown?1:0,
+          error:{code:"geometryRejected",message:"\n"+detail+"\u007f "}}:
+          {...base,ok:true,result:{op:q.op,views:[]}};
+        return {kind:"reply",output:JSON.stringify(raw)};
+      }},
+      project:(_reply,binding)=>binding,
+      publish:(projection,binding)=>{current=binding;return projection===binding;},
+      leaseOwner:{current:()=>current,holdAuthoring:()=>true,releaseAuthoring:()=>{}},
+    });
+    expect(await controller.open()).toMatchObject({kind:"published",revision:0});
+    const command={type:"curve_edit",edits:[]};
+    expect(await controller.execute(current!,command)).toEqual({kind:"rejected",code:"geometryRejected",message:detail});
+    expect(controller.canSave()).toBe(true);expect(current?.revision).toBe(0);
+    unknown=true;
+    expect(await controller.execute(current!,command)).toMatchObject({kind:"quarantined",write:"unknown"});
+    expect(controller.canSave()).toBe(false);expect(current?.revision).toBe(0);
   });
 });
