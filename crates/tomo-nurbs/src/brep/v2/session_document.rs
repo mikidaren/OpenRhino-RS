@@ -754,7 +754,7 @@ pub mod properties;
 pub use properties::{apply_property_edits, DocumentPropertyEditV2, DocumentMaterialBindingV2, DocumentEffectivePropertiesV2, DocumentEffectiveMaterialKindV2};
 #[path = "session_document_blocks.rs"]
 mod blocks;
-pub use blocks::{BlockEditV2, BlockExplodeOutputV2};
+pub use blocks::{BlockEditV2, BlockExplodeOutputV2, DefinitionAxisV2};
 #[path = "session_document_mutation.rs"]
 mod mutation;
 pub use mutation::DocumentEditV2;

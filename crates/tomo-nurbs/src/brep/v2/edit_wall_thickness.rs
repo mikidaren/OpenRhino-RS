@@ -136,6 +136,86 @@ fn prove_box(b: &BrepBodyV2, g: &Graph) -> R<BoxProof> {
     })
 }
 
+/// Reuse the existing closed cardinal-box certificate for exact face
+/// contact checks; no new geometry or wall edit is executed.
+pub(in crate::brep::v2) fn certified_box_local_extents(
+    b: &BrepBodyV2,
+    tol: f64,
+) -> R<[[f64; 3]; 2]> {
+    use crate::brep::v2::projection::Dyadic;
+    let g = Graph::build(b, tol)?;
+    let proof = prove_box(b, &g)?;
+    let bad = || unsupported("station_spacing", "solid box master or chart is not exact");
+    for edge in &b.edges {
+        let Curve3D::Line { start, end } = edge.curve else {
+            return Err(bad());
+        };
+        if edge.domain != UNIT
+            || start != b.vertices[g.vertices[&edge.start]].position
+            || end != b.vertices[g.vertices[&edge.end]].position
+        {
+            return Err(bad());
+        }
+    }
+    let cardinal = |v: Vec3| {
+        let a = xyz(v);
+        a.iter().filter(|p| p.abs() == 1.).count() == 1
+            && a.into_iter().all(|p| p == 0. || p.abs() == 1.)
+    };
+    for face in &b.faces {
+        let f = frame(face, OP)?;
+        let (o, x, y) = (xyz(f.origin), xyz(f.x_axis), xyz(f.y_axis));
+        if !cardinal(f.x_axis)
+            || !cardinal(f.y_axis)
+            || !cardinal(f.normal)
+            || f.x_axis.cross(f.y_axis) != f.normal
+        {
+            return Err(bad());
+        }
+        let lift_matches = |uv: [f64; 2], p: Vec3| -> R<bool> {
+            if uv[0] < face.domain.u.min
+                || uv[0] > face.domain.u.max
+                || uv[1] < face.domain.v.min
+                || uv[1] > face.domain.v.max
+            {
+                return Ok(false);
+            }
+            let uv = [Dyadic::from_f64(uv[0])?, Dyadic::from_f64(uv[1])?];
+            for (i, c) in xyz(p).into_iter().enumerate() {
+                let value = Dyadic::from_f64(o[i])?
+                    .add(Dyadic::from_f64(x[i])?.mul(uv[0])?)?
+                    .add(Dyadic::from_f64(y[i])?.mul(uv[1])?)?;
+                if value.sub(Dyadic::from_f64(c)?)?.significand != 0 {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        };
+        let lid = face.outer_loop.as_ref().ok_or_else(bad)?;
+        for cid in &b.loops[g.loops[lid]].coedges {
+            let c = &b.coedges[g.coedges[cid]];
+            let edge = &b.edges[g.edges[&c.edge]];
+            let Curve3D::Line {
+                start: mut a,
+                end: mut z,
+            } = edge.curve
+            else {
+                return Err(bad());
+            };
+            if c.orientation == Orientation::Reversed {
+                std::mem::swap(&mut a, &mut z);
+            }
+            let PCurve2D::Line { start, end, domain } = c.pcurve else {
+                return Err(bad());
+            };
+            if domain != UNIT || !lift_matches(start, a)? || !lift_matches(end, z)? {
+                return Err(bad());
+            }
+        }
+    }
+    Ok(proof.extents)
+}
+
 pub(in crate::brep::v2) fn resize_wall(
     b: &BrepBodyV2,
     q: &WallThicknessEditV1,
