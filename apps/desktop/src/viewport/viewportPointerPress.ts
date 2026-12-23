@@ -1,3 +1,5 @@
+import {sameSelectionView} from "./navigationPick";
+import {sameBlockAddressV2} from "./nativeDocumentDisplayV2";
 import {exactBatchPostSelectV2} from "./viewportPickController";
 import { isCurrentViewportGesture, viewportInteractionGeneration, viewportInteractionProfile } from "../rhino/interactionPreference";
 import { createWorkspaceGroupClickSeries } from "../rhino/workspaceInteractionDraft";
@@ -50,8 +52,8 @@ export function createPointerPress(
     const [first,second]=groupClicks.receipts();
     if(first||second){
       if(first&&second&&exact?.blockEdit&&exact.view===first.view&&first.view===second.view&&
-        first.pick.instanceId===second.pick.instanceId&&first.pick.objectId===second.pick.objectId&&
-        first.pane===pane&&second.pane===pane&&first.cameraKey===second.cameraKey&&second.cameraKey===pickCameraKey(pane)&&
+        sameBlockAddressV2(first.pick,second.pick)&&
+        first.pane===pane&&second.pane===pane&&sameSelectionView(first.cameraKey,second.cameraKey)&&sameSelectionView(first.cameraKey,pickCameraKey(pane))&&
         Math.hypot(first.at[0]-e.clientX,first.at[1]-e.clientY)<5&&Math.hypot(second.at[0]-e.clientX,second.at[1]-e.clientY)<5&&
         viewportInteractionProfile()==="rhino"&&e.target===rendererRef.current?.domElement&&
         !e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey){

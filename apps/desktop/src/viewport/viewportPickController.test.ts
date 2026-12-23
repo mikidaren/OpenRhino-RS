@@ -57,7 +57,7 @@ it("hands off the actual minted face and edge and consumes a blocked exact hit",
   expect(pickKernelAt(h.host,h.pointer,{...h.down,exactViewAtDown:{...h.view}},"body")).toBe(true);
   expect(pickKernelAt({...h.host,lockedBodies:["body"]},h.pointer,h.down,"body")).toBe(true);
   expect(h.picked).toHaveBeenCalledTimes(2);
-  expect(h.blocked).toHaveBeenCalledTimes(2);
+  expect(h.blocked).toHaveBeenCalledOnce(); // locked hit; the retired gesture has no callbacks
   h.display.dispose();
 });
 
@@ -258,4 +258,21 @@ it("selects a curve lying directly on a coplanar exact body on idle and Shift cl
   expect(picked).toHaveBeenCalledTimes(1);
   expect(picked.mock.calls[0]?.[0]).toMatchObject({bodyId:"plane"});
   display.dispose();
+});
+
+it("consumes a stale body ray without publishing or clearing the current selection",()=>{
+  const h=fixture(), publish=vi.fn();
+  for(const host of [
+    {...h.host,pickCameraKey:()=>"camera-after-navigation"},
+    {...h.host,paneAtClient:()=>"right" as const},
+  ]){
+    expect(pickKernelAt({...host,wholeSelection:publish},h.pointer,h.down,"body")).toBe(true);
+  }
+  // A replacement can reuse the same document ID and revision. Neither a click
+  // over a body nor a blank release from the retired view may clear its selection.
+  const down={...h.down,exactViewAtDown:{...h.view}};
+  expect(pickKernelAt(h.host,h.pointer,down,"body")).toBe(true);
+  expect(pickKernelAt(h.host,{...h.pointer,clientX:-.9},down,"body")).toBe(true);
+  expect(h.picked).not.toHaveBeenCalled(); expect(h.blocked).not.toHaveBeenCalled();
+  expect(publish).not.toHaveBeenCalled(); h.display.dispose();
 });

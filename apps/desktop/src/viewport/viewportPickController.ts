@@ -1,3 +1,4 @@
+import {sameSelectionView} from "./navigationPick";
 import * as THREE from "three";
 import {exactGroupEntityIdsV2} from "../app/exactGroupEditV2";
 import type { CameraPreset, InteractiveSessionState } from "../types/blueprint";
@@ -54,9 +55,13 @@ export function pickKernelAt(
   intent: "body" | "subObject",
 ): boolean {
   const exact=host.exact;
+  // A press belongs to one published projection, not merely its id/revision.
+  // A stale release, including a blank one, must not clear the new selection.
+  const rhinoRoot=intent==="body"&&down.interactionProfile==="rhino";
+  if(rhinoRoot&&exact?.view!==down.exactViewAtDown)return true;
   const batch=host.batchSelection,pane=host.pane,display=host.display;
   const samePane=host.paneAtClient(e.clientX,e.clientY)===down.pane&&
-    down.pickReuse?.cameraKey===host.pickCameraKey(down.pane);
+    sameSelectionView(down.pickReuse?.cameraKey,host.pickCameraKey(down.pane));
   if(batch&&(intent!=="body"||!batch.current()||down.sessionAtDown!==host.interactive||down.interactionProfile!=="rhino"||
       !exact||exact.view!==down.exactViewAtDown||!pane||!display||host.subDPostSelect||!samePane||
       e.altKey||e.target!==host.canvas))return true;
@@ -89,7 +94,7 @@ export function pickKernelAt(
       if(p&&host.allows("point")&&!host.lockedCurves.includes(p.entityId)&&
          exact.mintPointAuthority(p,()=>display.pointDisplay?.owns(p,exact.view,curve.readLease)===true)){
         (publish??host.wholeSelection)?.(expand({bodies:[],curves:[],points:[p]}),publish?selectionMode(down,true,down.interactionProfile)!:"replace");
-      }else exact.blocked?.();
+      }else if(!publish)exact.blocked?.();
       return true;
     }
   }
@@ -112,7 +117,9 @@ export function pickKernelAt(
     }
   }
   const allowed=host.allows(intent==="body"?"solid":"subObject");
-  const hit=exact&&display.pickV2(exact,ray,camera,ordinary,allowed&&down.exactViewAtDown===exact.view,radius);
+  const currentCamera=!rhinoRoot||samePane;
+  const hit=exact&&display.pickV2(exact,ray,camera,ordinary,currentCamera&&allowed&&down.exactViewAtDown===exact.view,radius);
+  if(!currentCamera)return !!hit; // claim the retired exact ray only, never ordinary foreground
   if(publish){
     const id=hit?.pick?.bodyId,cache=exact?.view.caches.find(item=>item.bodyId===id);
     const body=cache&&id&&!host.lockedBodies.includes(id)?exact?.resolveBody(cache):undefined;

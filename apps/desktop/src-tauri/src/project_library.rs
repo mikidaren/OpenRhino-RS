@@ -6,7 +6,7 @@ use crate::kernel_session_v2_host::{
 use tauri::{AppHandle, Manager, WebviewWindow};
 use tomo_kernel_wasm::session_v2::native_project::NativeProjectError;
 
-fn trusted(window: &WebviewWindow) -> bool {
+pub(crate) fn trusted_main_page(window: &WebviewWindow) -> bool {
     if !crate::trusted_main(window) {
         return false;
     }
@@ -40,7 +40,7 @@ async fn with_host<T: Send + 'static>(
         + Send
         + 'static,
 ) -> Result<T, &'static str> {
-    if !trusted(&window) {
+    if !trusted_main_page(&window) {
         return Err("projectLibraryUntrusted");
     }
     tauri::async_runtime::spawn_blocking(move || {

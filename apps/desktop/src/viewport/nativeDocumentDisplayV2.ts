@@ -16,8 +16,15 @@ export type DisplayGraphV2=Readonly<{
   definitionViews:readonly Readonly<{objectId:string;cache:KernelRenderCacheV2|KernelCurveRenderCacheV2|KernelPointCacheV2}>[];
 }>;
 type Style=Readonly<{hidden:boolean;locked:boolean;color:RGBA;transparency:number}>;
-export type ExactNativeBlockHitV2=Readonly<{claimed:true;pick?:Readonly<{instanceId:string;objectId:string}>}>;
-type BlockLeaf=Readonly<{instanceId:string;objectId:string;locked:boolean}>;
+type BlockAddress=Readonly<{instanceId:string;objectId:string;instancePath?:readonly string[]}>;
+export type ExactNativeBlockHitV2=Readonly<{claimed:true;pick?:BlockAddress}>;
+type BlockLeaf=BlockAddress&Readonly<{locked:boolean}>;
+/** Root instance and definition member alone do not identify repeated nested occurrences. */
+export function sameBlockAddressV2(a:BlockAddress,b:BlockAddress){
+  if(a.instanceId!==b.instanceId||a.objectId!==b.objectId)return false;
+  const left=a.instancePath,right=b.instancePath;
+  return left===right||!!left&&!!right&&left.length===right.length&&left.every((id,i)=>id===right[i]);
+}
 const claim=Object.freeze({claimed:true as const});
 function visible(o:THREE.Object3D):boolean{
   const material=(o as THREE.Mesh).material;
@@ -41,25 +48,24 @@ function pickNativeBlockLeaf(leaves:ReadonlyMap<THREE.Object3D,BlockLeaf>,occlud
     const hit=hits[0];
     if(!hit)return;
     const leaf=leaves.get(hit.object)!;
-    const sameLeaf=(o:THREE.Object3D)=>{
-      const sibling=leaves.get(o);
-      return sibling?.instanceId===leaf.instanceId&&sibling.objectId===leaf.objectId;
-    };
+    const sameLeaf=(o:THREE.Object3D)=>leaves.get(o)===leaf;
     const epsilon=Math.max(1e-6,hit.distance*1e-7);
     const occluded=(r:THREE.Raycaster,distance:number)=>r.intersectObjects(blockers,false)
       .some(h=>h.distance<=distance+epsilon&&!sameLeaf(h.object)&&onCamera(camera,h.point));
     if(occluded(ray,hit.distance))return;
     if(leaf.locked||hits.slice(1).some(h=>h.distance<=hit.distance+epsilon&&!sameLeaf(h.object)))return claim;
-    if(hit.object instanceof THREE.Line){
-      // For near-line clicks also inspect visibility at the actual rendered point.
-      const p=hit.point.clone().project(camera);
+    if(hit.object instanceof THREE.Line||hit.object instanceof THREE.Points){
+      // Points.raycast returns a point *on the ray*, not the source glyph.
+      // Each native point leaf has exactly one origin vertex and a composed world placement.
+      const witness=hit.object instanceof THREE.Points?hit.object.getWorldPosition(new THREE.Vector3()):hit.point;
+      const p=witness.clone().project(camera);
       if(![p.x,p.y,p.z].every(v=>Number.isFinite(v)&&Math.abs(v)<=1))return claim;
       const actual=new THREE.Raycaster(undefined,undefined,ray.near,ray.far);
-      actual.layers.mask=ray.layers.mask;
+      actual.layers.mask=ray.layers.mask;actual.params.Line.threshold=radius;actual.params.Points.threshold=radius;
       actual.setFromCamera(new THREE.Vector2(p.x,p.y),camera);
-      if(occluded(actual,actual.ray.origin.distanceTo(hit.point)))return claim;
+      if(occluded(actual,actual.ray.origin.distanceTo(witness)))return claim;
     }
-    return {claimed:true,pick:Object.freeze({instanceId:leaf.instanceId,objectId:leaf.objectId})};
+    return {claimed:true,pick:Object.freeze({instanceId:leaf.instanceId,objectId:leaf.objectId,...(leaf.instancePath?{instancePath:leaf.instancePath}:{})})};
   }finally{ray.params.Line.threshold=prior;ray.params.Points.threshold=priorPoint;}
 }
 const defaultColor:RGBA=[187,199,218,0],budget=4096;
@@ -131,7 +137,7 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
     usedGeometry.add(lines);if(fill)usedGeometry.add(fill);
     const found={fill,lines,placement:placement(v.placement),chain,point:false};reusable.set(id,found);return found;
   }
-  function instance(holder:THREE.Group,item:DisplayGraphV2["instances"][number],parent?:Style,depth=0,rootId=item.id){
+  function instance(holder:THREE.Group,item:DisplayGraphV2["instances"][number],parent?:Style,depth=0,path:readonly string[]=[item.id]){
     if(++count>budget||depth>32){complete=false;return;}
     const inherited=style(item,parent);if(inherited.hidden)return;
     const def=defs.get(item.definition);if(!def){complete=false;return;}
@@ -141,13 +147,13 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
       t[2][0],t[2][1],t[2][2],t[2][3],0,0,0,1);
     holder.add(body);
     for(const id of def.members){
-      const child=instances.get(id);if(child){instance(body,child,inherited,depth+1,rootId);continue;}
+      const child=instances.get(id);if(child){instance(body,child,inherited,depth+1,Object.freeze([...path,child.id]));continue;}
       if(++count>budget){complete=false;return;}
       const member=objects.get(id);if(!member){complete=false;continue;}
       const appearance=style(member,inherited);if(appearance.hidden)continue;
       const geo=asset(id);if(!geo){complete=false;continue;}
       const local=new THREE.Group();local.matrixAutoUpdate=false;local.matrix.copy(geo.placement);body.add(local);
-      const leaf={instanceId:rootId,objectId:id,locked:appearance.locked};
+      const leaf:BlockLeaf={instanceId:path[0],objectId:id,locked:appearance.locked,...(depth?{instancePath:path}:{})};
       if(geo.point){
         const base=material(appearance,false,true);
         const mat=new THREE.PointsMaterial({color:base.color,opacity:base.opacity,transparent:base.transparent,size:6,sizeAttenuation:false});

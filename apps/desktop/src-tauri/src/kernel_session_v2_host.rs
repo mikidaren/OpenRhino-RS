@@ -19,6 +19,7 @@ pub(crate) use project_library::{LibrarySaved, LibraryStage};
 
 #[path = "kernel_session_v2_native_cad_review.rs"]
 mod native_cad_review;
+pub(crate) use native_cad_review::{SelectionContext, SelectionContextRequest};
 pub use native_cad_review::{
     NativeCadReviewCandidate, NativeCadReviewDxf, NativeCadReviewError, NativeCadReviewFormat,
     NativeCadReviewInput, NativeCadReviewStamp, NativeCadReviewSummary, NativePickedCadFile, MAX_NATIVE_DXF_REVIEW_BYTES,

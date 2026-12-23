@@ -8,6 +8,7 @@ import { projectKernelReadReplyV2 } from "../app/kernelReadProjectionV2";
 import { setViewportInteractionProfile, viewportInteractionProfile } from "../rhino/interactionPreference";
 import { KernelReadDisplay, type KernelViewportV2Binding } from "./kernelReadDisplay";
 import { frontContextHit, type FrontHit } from "./frontContextHit";
+import { pickViewKey } from "./navigationPick";
 import { PointerOwner } from "./pointerOwner";
 import { bindViewportPointerFlow } from "./useViewportPointerFlow";
 import type { DownInfo, PointerFlowHost } from "./viewportPointerPorts";
@@ -132,6 +133,63 @@ it("delivers a real minted curve receipt, not a body, only under the pressed cam
   expect(line.picked).toHaveBeenCalledTimes(1);
   f.event("pointerdown"); const newer=exactLine(f); f.event("pointerup");
   expect(newer.picked).not.toHaveBeenCalled();
+});
+
+it.each(["overlay click","marquee"])("ignores a stale %s on a replaced read, even with reused document ID and revision",kind=>{
+  const f=fixture();
+  exactLine(f);
+  f.event("pointerdown",{clientX:300,clientY:400});
+  if(kind==="marquee")f.event("pointermove",{clientX:650,clientY:550});
+  const replacement=exactLine(f);
+  f.host.pickLightOrAnnotationAt.mockReturnValue({lightId:null,annotationId:"new-note",dotOverlay:true});
+  f.event("pointerup",kind==="marquee"?{clientX:650,clientY:550}:{clientX:300,clientY:400});
+  expect(replacement.picked).not.toHaveBeenCalled();
+  expect(f.callbacks.onSelectAnnotation).not.toHaveBeenCalled();
+  expect(f.onExactMarquee).not.toHaveBeenCalled();
+  expect(f.callbacks.onSelectMeshes).not.toHaveBeenCalled();
+  expect(f.callbacks.onSelectCurves).not.toHaveBeenCalled();
+});
+
+it.each(["curve","blank","component","marquee"])("never replays an old camera's %s release against the current exact view",kind=>{
+  const f=fixture(),line=exactLine(f),onSelectSubObject=vi.fn();
+  Object.assign(f.callbacks,{onSelectSubObject});
+  const keys={clientX:kind==="blank"?100:600,clientY:500,ctrlKey:kind==="component",shiftKey:kind==="component"};
+  f.event("pointerdown",keys);
+  if(kind==="marquee")f.event("pointermove",{clientX:650,clientY:550});
+  f.host.pickCameraKey.mockReturnValue("camera after navigation");
+  f.event("pointerup",kind==="marquee"?{clientX:650,clientY:550}:keys);
+  expect(line.picked).not.toHaveBeenCalled();
+  expect(onSelectSubObject).not.toHaveBeenCalled();
+  expect(f.onExactMarquee).not.toHaveBeenCalled();
+  expect(f.callbacks.onSelectMeshes).not.toHaveBeenCalled();
+  expect(f.callbacks.onSelectCurves).not.toHaveBeenCalled();
+});
+
+it.each(["idle OrbitControls","actual pan","wheel zoom","pane resize"])("verifies a Shift window against its press frame: %s",kind=>{
+  const f=fixture(),line=exactLine(f),keyCamera=new THREE.PerspectiveCamera(45,1,.1,5000);
+  keyCamera.position.set(61.52251044995722,-61.522510449955824,48.14395647897243);
+  keyCamera.up.set(0,0,1);
+  const control=new OrbitControls(keyCamera),pane={left:0,top:0,width:1000,height:1000};
+  f.host.pickCameraKey.mockImplementation(()=>pickViewKey(keyCamera,pane));
+  const keys={shiftKey:true,clientX:450,clientY:450},up={...keys,clientX:800,clientY:550};
+  f.event("pointerdown",keys);
+  const initial=f.host.pickCameraKey();
+  for(let i=0;i<8;i++){control.update();f.event("pointermove",up);}
+  if(kind==="actual pan")keyCamera.position.y+=.000001;
+  if(kind==="wheel zoom"){keyCamera.zoom*=1.0001;keyCamera.updateProjectionMatrix();}
+  if(kind==="pane resize")pane.width+=.001;
+  expect(f.host.pickCameraKey()).not.toBe(initial);
+  f.event("pointerup",up);
+  if(kind==="idle OrbitControls"){
+    expect(f.onExactMarquee).toHaveBeenCalledTimes(1);
+    const [hits,mode]=f.onExactMarquee.mock.calls[0]!;
+    expect(mode).toBe("add");expect(hits.curves.map((r:{entityId:string})=>r.entityId)).toEqual(["authored"]);
+    expect(f.display.ownsExactCurvePickV2(line.view,line.readLease,hits.curves[0])).toBe(true);
+  }else{
+    expect(f.onExactMarquee).not.toHaveBeenCalled();
+    expect(f.callbacks.onSelectMeshes).not.toHaveBeenCalled();
+    expect(f.callbacks.onSelectCurves).not.toHaveBeenCalled();
+  }
 });
 
 it("passes an exact line hover point to a live corner picker without selecting or editing",()=>{
@@ -430,7 +488,7 @@ it("uses two real native clicks to enter group edit, selects a leaf, then exits 
   expect(f.callbacks.onDoubleClickMesh).not.toHaveBeenCalled();
 });
 
-it("opens native BlockEdit from two current physical occurrence hits, not stale camera clicks",()=>{
+function nativeBlockScene(){
   const f=fixture(), line=exactLine(f);
   const cache=line.view.curveCaches![0]!, matrix=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]] as const;
   const view={...line.view,curveCaches:[],documentGraph:{status:"ready" as const,unitSystem:4,metresPerUnit:1,
@@ -443,6 +501,27 @@ it("opens native BlockEdit from two current physical occurrence hits, not stale 
       material:null,material_source:"layer" as const,definition:"def",native_transform:matrix,metre_transform:matrix}],
     definitionViews:[{objectId:"member",cache}],
   }};
+  return {f,line,view};
+}
+
+it.each(["locked","ambiguous"])("a %s occurrence never clears another selection or opens BlockEdit",reason=>{
+  const {f,line,view}=nativeBlockScene(),item=view.documentGraph.instances[0],pin={...view,documentGraph:{...view.documentGraph,
+    instances:reason==="locked"?[{...item,mode:"locked" as const}]:[item,{...item,id:"coincident"}]}};
+  const blocked=vi.fn(),picked=vi.fn(()=>true);
+  f.exactBinding.current={...bindKernelViewportV2(pin,line.readLease),picked:vi.fn(),blocked,blockEdit:{readLease:line.readLease,picked}};
+  f.display.sync(undefined,pin);
+  for(const keys of [{},{},{shiftKey:true},{ctrlKey:true}]){
+    f.event("pointerdown",keys);f.event("pointerup",keys);
+  }
+  f.event("dblclick");
+  expect(blocked).not.toHaveBeenCalled();
+  expect(picked).not.toHaveBeenCalled();
+  expect(f.callbacks.onSelectMeshes).not.toHaveBeenCalled();
+  expect(f.callbacks.onSelectCurves).not.toHaveBeenCalled();
+});
+
+it("opens native BlockEdit from two current physical occurrence hits, not stale camera clicks",()=>{
+  const {f,line,view}=nativeBlockScene();
   const picked=vi.fn(()=>true);
   f.exactBinding.current={...bindKernelViewportV2(view,line.readLease),picked:vi.fn(),blockEdit:{readLease:line.readLease,picked}};
   f.display.sync(undefined,view);

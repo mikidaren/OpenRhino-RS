@@ -285,3 +285,61 @@ fn expiry_bounds_both_late_parser_publication_and_confirmation() {
     ));
     assert!(host.confirm_native_cad_review(&small_stamp(&host)).is_ok());
 }
+
+#[test]
+fn selection_context_reports_native_focus_only_for_requested_live_scope() {
+    let host = NativeKernelSessionV2::default();
+    open(&host, "review-active");
+    let request = || serde_json::from_value(json!({"documentId":"review-active","expectedRevision":0})).unwrap();
+    let snapshot = || serde_json::to_value(host.selection_context(request()).unwrap()).unwrap();
+    let initial = snapshot();
+    assert_eq!(initial, json!({"documentId":"review-active","revision":0,"nativeFocus":"unavailable",
+        "selectionGeneration":null,"planeGeneration":null,"selectionStatus":"unavailable"}));
+    let before = checkpoint(&host, 0);
+    host.set_native_cad_review_document("review-active", 0).unwrap();
+    assert_eq!(snapshot()["nativeFocus"], "verified");
+    host.note_native_cad_review_selection_change("review-active").unwrap();
+    host.note_native_cad_review_plane_change("review-active").unwrap();
+    let after = snapshot();
+    assert_eq!(after["selectionGeneration"], 1);
+    assert_eq!(after["planeGeneration"], 1);
+    assert_eq!(after["selectionStatus"], "unavailable"); // generation is not a selection proof
+    open(&host, "other");
+    host.set_native_cad_review_document("other", 0).unwrap();
+    assert_eq!(snapshot(), initial);
+    host.set_native_cad_review_document("review-active", 0).unwrap();
+    host.clear_native_cad_review_document().unwrap();
+    assert_eq!(snapshot(), initial);
+    assert_eq!(checkpoint(&host, 0), before);
+}
+
+#[test]
+fn stale_context_after_history_and_close_is_not_a_live_selection() {
+    let host = open_active();
+    let context = |rev| host.selection_context(serde_json::from_value(json!({
+        "documentId":"review-active","expectedRevision":rev})).unwrap());
+    call(&host, json!({"protocolVersion":2,"op":"execute","documentId":"review-active","expectedRevision":0,
+        "command":{"type":"line","id":"native-line","start":{"x":0,"y":0,"z":0},"end":{"x":1,"y":0,"z":0}}}));
+    assert_eq!(context(0).unwrap_err(), "staleDocumentOrRevision");
+    for (rev, op) in [(1, "undo"), (2, "redo")] {
+        call(&host, json!({"protocolVersion":2,"op":"execute","documentId":"review-active",
+            "expectedRevision":rev,"command":{"type":op}}));
+        assert_eq!(context(rev).unwrap_err(), "staleDocumentOrRevision");
+    }
+    let post_history = serde_json::to_value(context(3).unwrap()).unwrap();
+    assert_eq!(post_history["nativeFocus"], "unavailable");
+    assert_eq!(post_history["selectionGeneration"], Value::Null);
+    host.set_native_cad_review_document("review-active", 3).unwrap();
+    let refocused = serde_json::to_value(context(3).unwrap()).unwrap();
+    assert_eq!(refocused["nativeFocus"], "verified");
+    assert_eq!(refocused["selectionStatus"], "unavailable");
+    call(&host, json!({"protocolVersion":2,"op":"close","documentId":"review-active","expectedRevision":3}));
+    assert_eq!(context(3).unwrap_err(), "staleDocumentOrRevision");
+}
+
+#[test]
+fn native_context_query_has_no_external_selection_or_authority_input() {
+    assert!(serde_json::from_value::<super::SelectionContextRequest>(json!({
+        "documentId":"review-active","expectedRevision":0,"selectedIds":["body"]
+    })).is_err());
+}

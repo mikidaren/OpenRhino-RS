@@ -62,6 +62,26 @@ async fn kernel_session_command_v2(
     .map_err(|_| "kernelSessionUnavailable".to_string())?
 }
 
+/// Read-only observation, never a selection update or permission to edit.
+#[tauri::command]
+async fn native_selection_context_v1(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    request: kernel_session_v2_host::SelectionContextRequest,
+) -> Result<kernel_session_v2_host::SelectionContext, &'static str> {
+    if !project_library::trusted_main_page(&window) {
+        return Err("nativeContextUnavailable");
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        app.try_state::<NativeKernelSessionV2>()
+            .ok_or("nativeContextUnavailable")?
+            .selection_context(request)
+    })
+    .await
+    .map_err(|_| "nativeContextUnavailable")?
+}
+
 #[tauri::command]
 fn body_command(input: String) -> String {
     legacy_kernel_dispatch::canonical(
@@ -570,6 +590,18 @@ pub fn run() {
             }
             Ok(())
         })
+        .on_window_event(|window, event| {
+            use tauri::{Manager, WindowEvent};
+            // Losing the real main window invalidates any native review;
+            // merely gaining OS focus cannot select a document or object.
+            if window.label() == "main"
+                && matches!(event, WindowEvent::Focused(false) | WindowEvent::Destroyed)
+            {
+                if let Some(host) = window.try_state::<NativeKernelSessionV2>() {
+                    let _ = host.clear_native_cad_review_document();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             get_catalog,
             get_presets,
@@ -582,6 +614,7 @@ pub fn run() {
             body_archive_read,
             kernel_session_command,
             kernel_session_command_v2,
+            native_selection_context_v1,
             export_step,
             export_iges,
             export_obj,

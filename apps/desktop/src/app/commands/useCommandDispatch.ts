@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
+import {describeSelectionContextV2,type SelectionContextPortsV2} from "../exactSelectionContextV2";
 import { parseWorkbenchMacroV2 } from "../parseWorkbenchMacroV2";
 import { findCommandSpec, resolveCommandInput } from "../../rhino/commands";
 import { copyTranslationUsage, explicitCopyTranslation } from "../../rhino/namedTranslation";
@@ -17,6 +18,7 @@ export function beginCommandLineLease(slot: { current: { stopped: boolean } }, d
 
 /** UI adapters read the active document at submission; no scene data or geometry engine belongs here. */
 export interface CommandLinePorts {
+  selectionContext?:SelectionContextPortsV2;
   resetLine(): void;
   finishEmpty(): Promise<boolean>;
   consumeToolText?(raw:string):boolean;
@@ -32,8 +34,16 @@ export interface CommandLinePorts {
   log(kind: "info" | "error", message: string): void;
 }
 
-export async function dispatchCommandLine(ports: CommandLinePorts, raw: string, manual = false, owns?: CommandOwner): Promise<void> {
+export async function dispatchCommandLine(ports: CommandLinePorts, raw: string, manual = false, owns?: CommandOwner,
+  bindingCurrent?:(scope:SelectionContextPortsV2)=>boolean): Promise<void> {
   if (owns?.() === false) return;
+  if(/\bSelectionContext\b/i.test(raw)&&parseWorkbenchMacroV2(raw).some(s=>/^SelectionContext(?:\s|$)/i.test(s))){
+    const zh=ports.settings().zh;
+    if(!manual||owns||!/^SelectionContext$/i.test(raw.trim())){
+      ports.log("error",zh?"请单独手动输入 SelectionContext。":"SelectionContext must be entered directly and alone.");return;
+    }
+    ports.log("info",await describeSelectionContextV2(ports.selectionContext,zh,undefined,bindingCurrent));return;
+  }
   // Explicit desktop persistence is not macro text or a tool operand. Decide
   // before cancelling a preview, replacing a line lease or resetting a picker.
   if (/\b(?:SaveToLibrary|OpenFromLibrary)\b/i.test(raw)) {
@@ -105,5 +115,5 @@ export function useCommandDispatch(ports: CommandLinePorts) {
   const latest = useRef(ports);
   useLayoutEffect(() => { latest.current = ports; }, [ports]);
   return useCallback((raw: string, manual = false, owns?: CommandOwner) =>
-    dispatchCommandLine(latest.current, raw, manual, owns), []);
+    dispatchCommandLine(latest.current, raw, manual, owns, scope=>latest.current.selectionContext?.viewV2===scope.viewV2), []);
 }

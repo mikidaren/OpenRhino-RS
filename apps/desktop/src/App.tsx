@@ -3966,8 +3966,8 @@ export default function App() {
   );
 
   const executeRaw = useCommandDispatch({
-    resetLine: lineStartGate.reset,
-    consumeToolText:exactCurveEdit.text,
+    resetLine: lineStartGate.reset, consumeToolText:exactCurveEdit.text,
+    selectionContext:{exactV2,documentStore,exactPicks,viewV2,isTauri,blocked:(kind,id)=>kind==="body"?lockedMeshIdsRef.current.includes(id)||hiddenMeshIdsRef.current.includes(id)||deletedMeshIdsRef.current.includes(id):lockedCurveIdsRef.current.includes(id)||hiddenCurveIdsRef.current.includes(id)},
     finishEmpty: async () => {
       const session=interactiveSessionRef.current, finish=session?.exactDocumentFinish??session?.protectedObjectPick?.finish;
       if(finish){finish();return true;}

@@ -1,3 +1,4 @@
+import {sameSelectionView} from "./navigationPick";
 import { protectedObjectRay } from "./protectedObjectRay";
 import { exactBatchPostSelectV2, pickKernelAt, publishMarqueeSelection } from "./viewportPickController";
 import { validAxisPreview } from "./sketchAxis";
@@ -64,7 +65,7 @@ export function createPointerRelease(
     if(!binding?.blockEdit||!display||binding.view!==down.exactViewAtDown||e.target!==rendererRef.current?.domElement||
       down.interactionProfile!=="rhino"||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||down.sessionAtDown||
       previewGroupRef.current?.children.length||binding.groupEdit?.current(binding.view)||
-      !cameraKey||cameraKey!==pickCameraKey(down.pane)||paneAtClient(e.clientX,e.clientY)!==down.pane)return false;
+      !cameraKey||!sameSelectionView(cameraKey,pickCameraKey(down.pane))||paneAtClient(e.clientX,e.clientY)!==down.pane)return false;
     const pane=panesRef.current.get(down.pane), ray=modelRayAt(e.clientX,e.clientY,down.pane);
     if(!pane||!ray)return false;
     const {camera,target}=pane;
@@ -75,7 +76,8 @@ export function createPointerRelease(
     const hit=display.pickNativeBlockV2(binding.view,binding.blockEdit.readLease,ray,camera,
       [...recordsRef.current.map(r=>r.object),...pickCurvesRef.current],5*unitsPerFrame/paneHeight);
     if(!hit)return false;
-    binding.blocked?.();
+    // Locked or indistinguishable occurrences claim the ray, not the existing selection.
+    if(hit.pick)binding.blocked?.();
     groupClicks.record(down.interactionGeneration,hit.pick?{
       view:binding.view,pane:down.pane,cameraKey,at:[e.clientX,e.clientY],pick:hit.pick,
     }:undefined);
@@ -255,6 +257,10 @@ export function createPointerRelease(
       return;
     }
     if (down.startedOnGumball) return;
+    // Even empty native picks have provenance: never replay an old press on the replacement document.
+    if (down.interactionProfile==="rhino" && (down.exactViewAtDown!==exactBinding.current?.view ||
+      (down.exactViewAtDown && (!sameSelectionView(down.pickReuse?.cameraKey,pickCameraKey(down.pane)) ||
+        paneAtClient(e.clientX,e.clientY)!==down.pane)))) return;
 
     if (down.appearanceSample) {
       if (dist < 5 && cb.onSampleMeshAppearance === down.appearanceSample) {

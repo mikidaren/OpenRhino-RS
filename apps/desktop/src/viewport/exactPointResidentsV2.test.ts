@@ -51,6 +51,25 @@ describe("standalone exact points",()=>{
     expect(sent).toMatchObject([{type:"copy_batch",copies:[{source:{kind:"entity",id:"p"},destination:{entity_id:"new"}}]}]);
     display.dispose();
   });
+  it.each(["add","remove"])("preserves the actual selected point on a blocked Rhino %s click",mode=>{
+    const {view,binding,display,picks,ray,camera}=scene(),canvas=new EventTarget();
+    const down={pane:"top" as const,interactionProfile:"rhino" as const,sessionAtDown:null,
+      ctrlKey:false,shiftKey:false,exactViewAtDown:view,pickReuse:{cameraKey:"key"}};
+    const pointer={target:canvas,clientX:50,clientY:50,altKey:false,ctrlKey:false,metaKey:false,shiftKey:false};
+    const host={exact:{...binding,blocked:picks.clear},pane:{camera,target:new THREE.Vector3()},display,canvas,interactive:null,
+      wholeSelection:(hits:Parameters<typeof picks.marquee>[1],m:Parameters<typeof picks.marquee>[2])=>picks.marquee(view,hits,m),
+      subDPostSelect:null,hasPreview:false,lockedCurves:["p"],lockedBodies:[],
+      modelRayAt:()=>ray,ordinary:()=>[],paneHeight:()=>100,paneAtClient:()=>"top" as const,pickCameraKey:()=>"key",allows:()=>true};
+    ray.setFromCamera(new THREE.Vector2(.4,0),camera);
+    expect(pickKernelAt(host,pointer,down,"body")).toBe(true);
+    expect(resolveExactBatchSelectionV2(picks.get(),binding)?.targets).toEqual([{kind:"entity",id:"q"}]);
+    const generation=picks.version;
+    ray.setFromCamera(new THREE.Vector2(0,0),camera);
+    const keys={ctrlKey:mode==="remove",shiftKey:mode==="add"};
+    expect(pickKernelAt(host,{...pointer,...keys},{...down,...keys},"body")).toBe(true);
+    expect(resolveExactBatchSelectionV2(picks.get(),binding)?.targets).toEqual([{kind:"entity",id:"q"}]);
+    expect(picks.version).toBe(generation); display.dispose();
+  });
   it("marquees and highlights point residents by real proof, revoking after clip, replay or replacement",()=>{
     const {display,view,camera,picks,binding,retire}=scene();
     const hits=display.computeExactMarqueeSelection(binding,{startX:38,startY:35,curX:75,curY:63},camera,{left:0,top:0,width:100,height:100},()=>true,()=>true);

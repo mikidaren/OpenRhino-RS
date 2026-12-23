@@ -23,6 +23,10 @@ use tomo_kernel_wasm::session_v2::{
 mod picked_source;
 pub use picked_source::NativePickedCadFile;
 
+#[path = "kernel_session_v2_selection_context.rs"]
+mod selection_context;
+pub(crate) use selection_context::{SelectionContextRequest, SelectionContext};
+
 const NATIVE_REVIEW_LIFETIME: Duration = Duration::from_secs(120);
 
 type Result<T> = std::result::Result<T, NativeCadReviewError>;
@@ -207,11 +211,12 @@ impl NativeKernelSessionV2 {
             .1
             .lock()
             .map_err(|_| NativeCadReviewError::HostUnavailable)?;
-        if review
-            .active
-            .as_ref()
-            .is_some_and(|active| active.document.same_incarnation(&document))
+        if let Some(active) = review.active.as_mut()
+            .filter(|active| active.document.same_incarnation(&document))
         {
+            // A trusted focus refresh after an edit can identify the new
+            // revision; it does not revive any captured review or selected IDs.
+            active.document = document;
             return Ok(());
         }
         review.active = Some(ActiveScope {

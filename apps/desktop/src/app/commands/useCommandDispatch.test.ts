@@ -140,3 +140,13 @@ it("routes library commands from the physical command line only, without cancell
     expect(trace.splice(0)).toEqual(["error:Project library commands must be entered directly and alone."]);
   }
 });
+
+it("does not reset the picker or begin a model command when inspecting SelectionContext",async()=>{
+  const {ports,trace}=harness();
+  await dispatchCommandLine(ports,"SelectionContext",true);
+  expect(trace).toEqual(["info:SelectionContext: no current exact context."]);
+  for(const [raw,manual] of [["Box; SelectionContext",true],["SelectionContext",false],["SelectionContext bogus",true]] as const){
+    trace.length=0;await dispatchCommandLine(ports,raw,manual);
+    expect(trace.length).toBe(1);expect(trace[0]).toMatch(/^error:/);
+  }
+});
