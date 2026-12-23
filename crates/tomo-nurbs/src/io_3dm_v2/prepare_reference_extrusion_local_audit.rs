@@ -386,6 +386,14 @@ fn prove_brep(p: &PreparedNative3dmReferenceExtrusion<'_>, raw: &ArchiveLocal3dm
 #[test]
 #[ignore = "explicit trusted-host pinned local sidecar and asset root; aggregate output only, never uploads or writes"]
 fn local_manifest_pinned_n16_extrusion_audit() {
+    audit_manifest(false);
+}
+#[test]
+#[ignore = "explicit trusted host pins; aggregate only"]
+fn local_manifest_pinned_n18_nonrectangle_extrusion_audit() {
+    audit_manifest(true);
+}
+fn audit_manifest(polygon: bool) {
     let path = PathBuf::from(env("TOMO3D_N16_LOCAL_SIDECAR"));
     let digest = need(
         env("TOMO3D_N16_LOCAL_SIDECAR_SHA256").into_string().ok(),
@@ -484,6 +492,10 @@ fn local_manifest_pinned_n16_extrusion_audit() {
                 }
             };
             totals.hit("raw_view_verified");
+            if polygon {
+                audit_polygon_candidate(&file, expected, &view, &mut totals);
+                continue;
+            }
             classify_observation(&view, &mut totals);
             let fit = file.prepare_archive_local_reference_extrusion(
                 &ArchiveLocalIndependentSelectionRequest {
@@ -538,9 +550,264 @@ fn local_manifest_pinned_n16_extrusion_audit() {
         totals.count("exact_extrusion_carriers"),
         totals.count("raw_view_refused") + totals.count("raw_view_verified")
     );
-    assert_eq!(
-        totals.count("raw_view_verified"),
-        totals.count("prepare_refused") + totals.count("prepared_verified_native_solid")
+    if polygon {
+        assert!(
+            totals.count("raw_view_verified")
+                == totals.count("rectangle_outside_n18") + totals.count("nonrectangle_candidate"),
+            "N18 profile inventory mismatch"
+        );
+        assert!(
+            totals.count("nonrectangle_candidate")
+                == totals.count("polygon_prepare_refused")
+                    + totals.count("polygon_prepared_oracle_verified"),
+            "N18 outcome inventory mismatch"
+        );
+        println!("n18_local_polygon_aggregate {:?}", totals.0);
+    } else {
+        assert_eq!(
+            totals.count("raw_view_verified"),
+            totals.count("prepare_refused") + totals.count("prepared_verified_native_solid")
+        );
+        println!("n16_local_extrusion_aggregate {:?}", totals.0);
+    }
+}
+fn audit_polygon_candidate(
+    file: &Native3dmLocalReference,
+    expected: [u8; 32],
+    raw: &ArchiveLocal3dmExtrusionView,
+    totals: &mut Totals,
+) {
+    if rectangle(&raw.profile_points_xy).is_ok() {
+        totals.hit("rectangle_outside_n18");
+        return;
+    }
+    totals.hit("nonrectangle_candidate");
+    let request = ArchiveLocalIndependentSelectionRequest {
+        object_id: raw.object_id,
+        expected_layer_id: raw.layer_id,
+        expected_unit: Native3dmReferenceLengthUnit::Millimetres,
+        expected_source_sha256: expected,
+    };
+    let p = match file.prepare_archive_local_reference_polygon_extrusion(&request, |original| {
+        assert!(
+            std::ptr::eq(original.as_ptr(), file.original.as_ptr())
+                && original.len() == file.original.len(),
+            "N18 immutable pin source changed"
+        );
+        Ok(expected)
+    }) {
+        Ok(p) => p,
+        Err(e) => {
+            totals.hit("polygon_prepare_refused");
+            totals.hit(match &e {
+                BrepV2Error::UnsupportedInterchange(r) if r.contains("nonadjacent") => {
+                    "polygon_separation_refused"
+                }
+                BrepV2Error::UnsupportedInterchange(r)
+                    if r.contains("orthogonal") || r.contains("profile") =>
+                {
+                    "polygon_profile_refused"
+                }
+                _ => rejection(&e),
+            });
+            return;
+        }
+    };
+    assert!(
+        p.independence().source_sha256() == expected
+            && p.independence().object_id() == raw.object_id
+            && p.source_view().layer_id == raw.layer_id
+            && p.source_view().profile_points_xy == raw.profile_points_xy
+            && p.source_view().path_line_endpoints == raw.path_line_endpoints,
+        "N18 prepared source provenance changed"
     );
-    println!("n16_local_extrusion_aggregate {:?}", totals.0);
+    let body = p.archive_local_body();
+    let path = vector(raw.path_line_endpoints[1]) - vector(raw.path_line_endpoints[0]);
+    let d = [path.x, path.y, path.z];
+    let nz: Vec<_> = d.iter().enumerate().filter(|(_, v)| **v != 0.).collect();
+    assert!(
+        nz.len() == 1 && nz[0].1.is_finite(),
+        "N18 non-cardinal source path"
+    );
+    let (axis, &step) = nz[0];
+    let h = step.abs();
+    let mut axis_components = [0.; 3];
+    axis_components[axis] = step.signum();
+    let z = vector(axis_components);
+    let y = vector(raw.up);
+    let x = y.cross(z);
+    let src = &raw.profile_points_xy;
+    let a = src[0];
+    let mut sums = [[0., 0.]; 3];
+    let mut perimeter_m = 0.;
+    let mut radius_m: f64 = 0.;
+    for w in src.windows(2) {
+        let [u, v] = [(w[0][0] - a[0]) / 1000., (w[0][1] - a[1]) / 1000.];
+        let [s, t] = [(w[1][0] - a[0]) / 1000., (w[1][1] - a[1]) / 1000.];
+        let cross = u * t - s * v;
+        for ([sum, correction], term) in
+            sums.iter_mut()
+                .zip([cross, (u + s) * cross, (v + t) * cross])
+        {
+            let adjusted = term - *correction;
+            let next = *sum + adjusted;
+            *correction = (next - *sum) - adjusted;
+            *sum = next;
+        }
+        perimeter_m += (s - u).abs() + (t - v).abs();
+        radius_m = radius_m.max(u.abs()).max(v.abs()).max(s.abs()).max(t.abs());
+    }
+    let twice = sums[0][0];
+    let area = twice.abs() / 2.;
+    let hm = h / 1000.;
+    let wanted = area * hm;
+    assert!(
+        wanted.is_finite() && wanted > 0.,
+        "N18 independent shoelace degenerate"
+    );
+    let u = a[0] / 1000. + sums[1][0] / (3. * twice);
+    let v = a[1] / 1000. + sums[2][0] / (3. * twice);
+    let origin = vector(raw.path_line_endpoints[0]) * 0.001;
+    let centroid = origin + x * u + y * v + z * (hm * 0.5);
+    let e = p.coordinate_absolute_error_bound_m();
+    assert!(
+        e.is_finite() && (0. ..=1e-12).contains(&e),
+        "N18 unbounded coordinate representation"
+    );
+    let area_slack = 4. * perimeter_m * e + 8. * (src.len() as f64) * e * e;
+    let v_slack = 1e-8 * wanted + area_slack * hm + 4. * e * (area + area_slack);
+    let c_slack = 2e-12 + 8. * e + 8. * radius_m * area_slack / area;
+    assert!(
+        v_slack < 1e-4 * wanted && c_slack < 1e-6 * radius_m.max(hm),
+        "N18 metric oracle ill-conditioned"
+    );
+    let m = quiet(
+        crate::brep::v2::measure::measure(body),
+        "N18 native analytic mass properties refused",
+    );
+    assert!(
+        (m.volume - wanted).abs() <= v_slack && m.centroid.distance(centroid) <= c_slack,
+        "N18 independent volume or centroid mismatch"
+    );
+    let n = src.len() - 1;
+    assert!(
+        body.vertices.len() == 2 * n && body.edges.len() == 3 * n && body.faces.len() == n + 2,
+        "N18 native incidence changed"
+    );
+    let probe_count = audit_polygon_actual_cap(body, src, e);
+    for _ in 0..probe_count {
+        totals.hit("native_cap_material_probes_matched");
+    }
+    totals.hit("polygon_prepared_oracle_verified");
+}
+type AuditSeg = [[f64; 2]; 2];
+fn audit_polygon_actual_cap(body: &crate::brep::v2::BrepBodyV2, src: &[[f64; 2]], e: f64) -> usize {
+    let source: Vec<AuditSeg> = src
+        .windows(2)
+        .map(|w| [w[0].map(|v| v / 1000.), w[1].map(|v| v / 1000.)])
+        .collect();
+    let mut lower = None;
+    for f in &body.faces {
+        let l = need(
+            f.outer_loop
+                .as_ref()
+                .and_then(|id| body.loops.iter().find(|l| &l.id == id)),
+            "N18 missing actual cap/side loop",
+        );
+        let mut low = true;
+        let mut segs = Vec::with_capacity(l.coedges.len());
+        for id in &l.coedges {
+            let edge = need(
+                body.coedges
+                    .iter()
+                    .find(|c| &c.id == id)
+                    .and_then(|c| body.edges.iter().find(|edge| edge.id == c.edge)),
+                "N18 cap edge absent",
+            );
+            let p = need(
+                body.vertices.iter().find(|p| p.id == edge.start),
+                "N18 cap vertex absent",
+            )
+            .position;
+            let q = need(
+                body.vertices.iter().find(|q| q.id == edge.end),
+                "N18 cap vertex absent",
+            )
+            .position;
+            low &= p.z == 0. && q.z == 0.;
+            segs.push([[p.x, p.y], [q.x, q.y]]);
+        }
+        if low {
+            assert!(
+                lower.replace(segs).is_none() && f.inner_loops.is_empty(),
+                "N18 multiple lower caps or cap holes"
+            );
+        }
+    }
+    let cap = need(lower, "N18 actual lower cap absent");
+    assert!(
+        cap.len() == source.len(),
+        "N18 source/cap edge count mismatch"
+    );
+    let ordinate = |axis: usize| {
+        let mut levels: Vec<f64> = source.iter().map(|s| s[0][axis]).collect();
+        levels.sort_by(f64::total_cmp);
+        levels.dedup_by(|a, b| *a == *b);
+        levels
+    };
+    let mut xs = ordinate(0);
+    let ys = ordinate(1);
+    let left = xs[0];
+    let right = *xs.last().expect("N18 nonempty profile");
+    let outside = (right - left).max(1e-7);
+    xs.insert(0, left - outside);
+    xs.push(right + outside);
+    let margin = (8. * e).max(2e-9);
+    let dist = |q: [f64; 2], s: &AuditSeg| -> f64 {
+        (0usize..2)
+            .map(|k| {
+                let lo = s[0][k].min(s[1][k]);
+                let hi = s[0][k].max(s[1][k]);
+                (lo - q[k]).max(q[k] - hi).max(0.)
+            })
+            .fold(0., f64::max)
+    };
+    let parity = |q: [f64; 2], segs: &[AuditSeg]| {
+        segs.iter()
+            .filter(|s| {
+                s[0][0] == s[1][0] && s[0][0] > q[0] && (s[0][1] > q[1]) != (s[1][1] > q[1])
+            })
+            .count()
+            % 2
+            == 1
+    };
+    let mut yes = 0;
+    let mut no = 0;
+    for y in ys.windows(2) {
+        for x in xs.windows(2) {
+            let q = [x[0] + (x[1] - x[0]) * 0.5, y[0] + (y[1] - y[0]) * 0.5];
+            if source.iter().any(|s| dist(q, s) <= margin) {
+                continue;
+            }
+            assert!(
+                cap.iter().all(|s| dist(q, s) > margin / 2.),
+                "N18 source-safe probe intersects native cap boundary"
+            );
+            let material = parity(q, &source);
+            assert!(
+                material == parity(q, &cap),
+                "N18 actual lower cap material mismatch"
+            );
+            if material {
+                yes += 1;
+            } else {
+                no += 1;
+            }
+        }
+    }
+    assert!(
+        yes > 0 && no > 0,
+        "N18 independent probe search produced no safely separated material or void"
+    );
+    yes + no
 }
