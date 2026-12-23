@@ -186,68 +186,144 @@ fn validate_user_string_owner(
     const LINE: [u8; 16] = [
         0xdb, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0, 0x10, 0x83, 1, 0x22, 0xf0,
     ];
-    const POLYLINE: [u8; 16] = [
-        0xe6, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0, 0x10, 0x83, 1, 0x22, 0xf0,
-    ];
     const EXTRUSION: [u8; 16] = [
         0x75, 0x31, 0xf5, 0x36, 0xb8, 0x72, 0x47, 0x4d, 0xbf, 0x1f, 0xb4, 0xe6, 0xfc, 0x24, 0xf4,
         0xb9,
     ];
     match (class_id, kind) {
         (LINE, 4) => data.check(&[data.data]),
-        (POLYLINE, 4) => {
-            // Only flat PolylineCurve 1.0 with complete, finite XYZ and
-            // parameter arrays. No arbitrary nested payloads are admitted.
-            data.check(&[data.data])?;
-            let mut r = Read(data.data);
-            if r.byte()? != 0x10 {
-                return Err(unsupported(
-                    "standard user string PolylineCurve owner version",
-                ));
-            }
-            let n = r.u32()? as usize;
-            if !(2..=MAX_CVS).contains(&n) || n > r.0.len() / 24 {
-                return Err(bad("standard user string PolylineCurve owner point count"));
-            }
-            for _ in 0..3 * n {
-                r.f64()?;
-            }
-            if r.u32()? as usize != n {
-                return Err(bad(
-                    "standard user string PolylineCurve owner parameter count",
-                ));
-            }
-            let mut last = f64::NEG_INFINITY;
-            for _ in 0..n {
-                let t = r.f64()?;
-                if t <= last {
-                    return Err(bad(
-                        "standard user string PolylineCurve owner parameter order",
-                    ));
-                }
-                last = t;
-            }
-            if r.i32()? != 3 {
-                return Err(unsupported(
-                    "standard user string PolylineCurve owner dimension",
-                ));
-            }
-            r.done()
-        }
+        (UUID_POLYLINE, 4) => verify_user_string_polyline(data, 3),
         (UUID_SURFACE, 8) => geom(class_id, data, kind).map(|_| ()),
         (UUID_TEXT_DOT, 8192) => {
             decode_text_dot(data, 1.0, id, layer_index, attrs.clone()).map(|_| ())
         }
-        // CLASS_DATA wraps an anonymous chunk whose CRC excludes the
-        // nested profile class and subordinate chunks. The flat check
-        // would reject valid archives; skipping it would certify too much.
-        (EXTRUSION, 1073741824) => Err(unsupported(
-            "nested Extrusion owner payload is not certified for user strings",
-        )),
+        (EXTRUSION, 1073741824) => verify_user_string_extrusion(data),
         _ => Err(unsupported(
             "unverified standard user string geometry owner class",
         )),
     }
+}
+
+const UUID_POLYLINE: [u8; 16] = [
+    0xe6, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0, 0x10, 0x83, 1, 0x22, 0xf0,
+];
+
+fn verify_user_string_polyline(data: Chunk<'_>, dimension: i32) -> R<()> {
+    data.check(&[data.data])?;
+    let mut r = Read(data.data);
+    if r.byte()? != 0x10 {
+        return Err(unsupported(
+            "standard user string PolylineCurve owner version",
+        ));
+    }
+    let n = r.u32()? as usize;
+    let min = if dimension == 2 { 4 } else { 2 };
+    if !(min..=MAX_CVS).contains(&n) || n > r.0.len() / 24 {
+        return Err(bad("standard user string PolylineCurve owner point count"));
+    }
+    let mut first = [0.0; 3];
+    let mut last = [0.0; 3];
+    for i in 0..n {
+        let pt = [r.f64()?, r.f64()?, r.f64()?];
+        if dimension == 2 && (pt[2] != 0.0 || i > 0 && pt == last) {
+            return Err(unsupported("unsupported planar Extrusion profile point"));
+        }
+        if i == 0 {
+            first = pt;
+        }
+        last = pt;
+    }
+    if dimension == 2 && first != last {
+        return Err(unsupported("open Extrusion profile"));
+    }
+    if r.u32()? as usize != n {
+        return Err(bad(
+            "standard user string PolylineCurve owner parameter count",
+        ));
+    }
+    let mut last = f64::NEG_INFINITY;
+    for _ in 0..n {
+        let t = r.f64()?;
+        if t <= last {
+            return Err(bad(
+                "standard user string PolylineCurve owner parameter order",
+            ));
+        }
+        last = t;
+    }
+    if r.i32()? != dimension {
+        return Err(unsupported(
+            "standard user string PolylineCurve owner dimension",
+        ));
+    }
+    r.done()
+}
+
+/// Only the documented Extrusion 1.3 carrier with one certified profile wire
+/// format and an empty mesh cache is inspected. This validates framing and the
+/// bounded carrier fields, not a closed solid, B-Rep or profile simplicity.
+fn verify_user_string_extrusion(data: Chunk<'_>) -> R<()> {
+    // McNeel OpenNURBS opennurbs_beam.cpp: ON_Extrusion::{Write,Read}
+    // and opennurbs_mesh.cpp: ON_MeshCache::Write.
+    const ANONYMOUS: u32 = 0x40008000;
+    data.check(&[])?; // CLASS_DATA contains only the nested payload.
+    let mut r = Read(data.data);
+    let extrusion = r.expect(ANONYMOUS)?;
+    r.done()?;
+    let mut er = Read(extrusion.data);
+    if (er.i32()?, er.i32()?) != (1, 3) {
+        return Err(unsupported("standard user string Extrusion owner version"));
+    }
+    let profile = er.expect(CLASS)?;
+    let mut pr = Read(profile.data);
+    let id = pr.expect(0x2fffb)?;
+    id.check(&[id.data])?;
+    if id.data != &UUID_POLYLINE[..] {
+        return Err(unsupported("unverified Extrusion profile class"));
+    }
+    verify_user_string_polyline(pr.expect(CLASS_DATA)?, 2)?;
+    pr.end(0x80027fff)?; // No nested profile extensions.
+    let start = extrusion.data.len() - er.0.len();
+    let point = |r: &mut Read<'_>| -> R<[f64; 3]> { Ok([r.f64()?, r.f64()?, r.f64()?]) };
+    let p0 = point(&mut er)?;
+    let p1 = point(&mut er)?;
+    let t0 = er.f64()?;
+    let t1 = er.f64()?;
+    let up = point(&mut er)?;
+    let miter = (er.byte()?, er.byte()?);
+    let normal0 = point(&mut er)?;
+    let normal1 = point(&mut er)?;
+    let domain0 = er.f64()?;
+    let domain1 = er.f64()?;
+    let transposed = er.byte()?;
+    let profile_count = er.i32()?;
+    let caps = (er.byte()?, er.byte()?);
+    if p0 == p1 || up == [0.0; 3] || !(0.0 <= t0 && t0 < t1 && t1 <= 1.0) || domain0 >= domain1 {
+        return Err(bad("invalid Extrusion owner path fields"));
+    }
+    if miter != (0, 0)
+        || normal0 != [0.0; 3]
+        || normal1 != [0.0; 3]
+        || transposed > 1
+        || profile_count != 1
+        || caps != (1, 1)
+    {
+        return Err(unsupported(
+            "unverified Extrusion owner flags or profile count",
+        ));
+    }
+    let end = extrusion.data.len() - er.0.len();
+    let cache = er.expect(ANONYMOUS)?;
+    er.done()?;
+    extrusion.check(&[&extrusion.data[..8], &extrusion.data[start..end]])?;
+    cache.check(&[cache.data])?;
+    let mut cr = Read(cache.data);
+    if (cr.i32()?, cr.i32()?, cr.byte()?) != (1, 0, 0) {
+        return Err(unsupported(
+            "unverified or nonempty Extrusion owner mesh cache",
+        ));
+    }
+    cr.done()
 }
 
 fn omitted(table_type: u32, row: &Chunk<'_>, reason: &str) -> Native3dmMetadataOmission {

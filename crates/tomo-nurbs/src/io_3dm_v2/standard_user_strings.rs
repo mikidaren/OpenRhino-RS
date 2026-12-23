@@ -348,11 +348,6 @@ mod additional_owner_tests {
                             "strict publication would admit {class}-{version}-{site}"
                         );
                     }
-                    if class == "Extrusion" && owner.is_some() {
-                        assert!(matches!(result, Err(ref e)
-                            if e.to_string().contains("nested Extrusion owner payload")));
-                        continue;
-                    }
                     let result = result.unwrap();
                     assert!(result.inspection_only);
                     assert!(result.opaque_user_table_records > 0);
@@ -389,11 +384,55 @@ mod additional_owner_tests {
                         let mut damaged = source.clone();
                         damaged[offset + data.data.len()] ^= 1;
                         assert!(read_native_3dm_standard_user_strings(&damaged).is_err());
+                        if class == "Extrusion" {
+                            assert_nested_extrusion_refuses(&source, data);
+                        }
                     } else {
                         assert!(result.lists.is_empty());
                     }
                 }
             }
         }
+    }
+
+    fn assert_nested_extrusion_refuses(source: &[u8], data: Chunk<'_>) {
+        const ANON: u32 = 0x40008000;
+        let off = |c: &Chunk<'_>| c.data.as_ptr() as usize - source.as_ptr() as usize;
+        let extrusion = Read(data.data).expect(ANON).unwrap();
+        let mut er = Read(&extrusion.data[8..]);
+        let class = er.expect(CLASS).unwrap();
+        er.take(161).unwrap(); // Direct 1.3 fields after the profile child.
+        let cache = er.expect(ANON).unwrap();
+        er.done().unwrap();
+        let mut c = Read(class.data);
+        let cid = c.expect(0x2fffb).unwrap();
+        let curve = c.expect(CLASS_DATA).unwrap();
+        for chunk in [&extrusion, &cid, &curve, &cache] {
+            let end = chunk.data.as_ptr() as usize - source.as_ptr() as usize + chunk.data.len();
+            let mut changed = source.to_vec();
+            changed[end] ^= 1;
+            assert!(read_native_3dm_standard_user_strings(&changed).is_err());
+        }
+        // A correct child CRC is not enough: a nonempty mesh cache
+        // marker must fail closed without permitting unparsed meshes.
+        let start = off(&cache);
+        let mut changed = source.to_vec();
+        changed[start + 8] = 1;
+        let crc = crc32(&[&changed[start..start + 9]]);
+        changed[start + 9..start + 13].copy_from_slice(&crc.to_le_bytes());
+        assert!(matches!(
+            read_native_3dm_standard_user_strings(&changed), Err(ref e)
+                if e.to_string().contains("nonempty Extrusion owner mesh cache")
+        ));
+        // Likewise a correctly checksummed but unknown nested profile UUID.
+        let start = off(&cid);
+        let mut changed = source.to_vec();
+        changed[start] ^= 1;
+        let crc = crc32(&[&changed[start..start + 16]]);
+        changed[start + 16..start + 20].copy_from_slice(&crc.to_le_bytes());
+        assert!(matches!(
+            read_native_3dm_standard_user_strings(&changed), Err(ref e)
+                if e.to_string().contains("unverified Extrusion profile class")
+        ));
     }
 }
