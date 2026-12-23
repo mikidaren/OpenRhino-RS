@@ -779,10 +779,61 @@ struct MergedFace {
     holes: Vec<Vec<usize>>,
 }
 
-fn quantize_plane_key(normal: Vec3, point: Vec3) -> [i64; 4] {
-    let q = |x: f64| -> i64 { (x * 1e4).round() as i64 };
-    let d = normal.dot(point);
-    [q(normal.x), q(normal.y), q(normal.z), q(d)]
+fn collapse_redundant_collinear_vertices(faces: &mut [MergedFace], positions: &[Vec3]) {
+    loop {
+        let mut all_verts = BTreeSet::new();
+        for f in faces.iter() {
+            for ring in std::iter::once(&f.outer).chain(f.holes.iter()) {
+                all_verts.extend(ring.iter().copied());
+            }
+        }
+        let mut remove_set = BTreeSet::new();
+        for &v in &all_verts {
+            let mut eligible = true;
+            for f in faces.iter() {
+                for ring in std::iter::once(&f.outer).chain(f.holes.iter()) {
+                    let count = ring.iter().filter(|&&x| x == v).count();
+                    if count == 0 {
+                        continue;
+                    }
+                    if count > 1 || ring.len() <= 3 {
+                        eligible = false;
+                        break;
+                    }
+                    let idx = ring.iter().position(|&x| x == v).unwrap();
+                    let prev = ring[(idx + ring.len() - 1) % ring.len()];
+                    let next = ring[(idx + 1) % ring.len()];
+                    let d1 = positions[v] - positions[prev];
+                    let d2 = positions[next] - positions[v];
+                    let l1 = d1.length();
+                    let l2 = d2.length();
+                    if l1 <= 1e-12
+                        || l2 <= 1e-12
+                        || d1.dot(d2) <= 0.
+                        || d1.cross(d2).length() > 1e-10 * l1 * l2
+                    {
+                        eligible = false;
+                        break;
+                    }
+                }
+                if !eligible {
+                    break;
+                }
+            }
+            if eligible {
+                remove_set.insert(v);
+            }
+        }
+        if remove_set.is_empty() {
+            break;
+        }
+        for f in faces.iter_mut() {
+            f.outer.retain(|x| !remove_set.contains(x));
+            for h in &mut f.holes {
+                h.retain(|x| !remove_set.contains(x));
+            }
+        }
+    }
 }
 
 fn try_merge_coplanar_group(
@@ -1397,14 +1448,21 @@ pub(in crate::brep::v2) fn try_boolean(
         .filter(|(r, _)| r.len() >= 3)
         .collect();
 
-    // Group coplanar faces and merge cleanly when free of pinch vertices.
-    let mut groups: BTreeMap<[i64; 4], (Vec3, Vec<(&Vec<usize>, Vec3)>)> = BTreeMap::new();
+    // Group coplanar faces by exact normal/plane tolerance and merge cleanly when free of pinch vertices.
+    let mut groups: Vec<(Vec3, Vec3, Vec<(&Vec<usize>, Vec3)>)> = Vec::new();
     for (r, n) in &split_rings {
-        let key = quantize_plane_key(*n, pool.positions[r[0]]);
-        groups.entry(key).or_insert_with(|| (*n, Vec::new())).1.push((r, *n));
+        let p0 = pool.positions[r[0]];
+        if let Some((_, _, grp)) = groups
+            .iter_mut()
+            .find(|(gn, gp, _)| gn.dot(*n) > 1. - 1e-9 && (p0 - *gp).dot(*gn).abs() <= 1e-8)
+        {
+            grp.push((r, *n));
+        } else {
+            groups.push((*n, p0, vec![(r, *n)]));
+        }
     }
     let mut merged_faces = Vec::new();
-    for (_, (normal, grp)) in groups {
+    for (normal, _, grp) in groups {
         if let Some(m) = try_merge_coplanar_group(&grp, &pool.positions, normal) {
             merged_faces.extend(m);
         } else {
@@ -1417,8 +1475,61 @@ pub(in crate::brep::v2) fn try_boolean(
             }
         }
     }
+    collapse_redundant_collinear_vertices(&mut merged_faces, &pool.positions);
 
-    let body = assemble_body(left.id.clone(), common_placement, &merged_faces, &pool.positions, tol)?;
+    let max_local = pool
+        .positions
+        .iter()
+        .map(|p| p.x.abs().max(p.y.abs()).max(p.z.abs()))
+        .fold(0_f64, f64::max);
+    let display_tol = 1e-3_f64.max(max_local * 1e-5);
+    let try_certified = |faces: &[MergedFace], positions: &[Vec3]| -> Option<BrepBodyV2> {
+        let candidate = assemble_body(left.id.clone(), common_placement, faces, positions, tol)?;
+        crate::brep::v2::tessellate::tessellate(&candidate, display_tol).ok()?;
+        Some(candidate)
+    };
+
+    let body = try_certified(&merged_faces, &pool.positions)
+        .or_else(|| {
+            let unmerged: Vec<MergedFace> = split_rings
+                .iter()
+                .map(|(r, n)| MergedFace {
+                    normal: *n,
+                    outer: r.clone(),
+                    holes: Vec::new(),
+                })
+                .collect();
+            try_certified(&unmerged, &pool.positions)
+        })
+        .or_else(|| {
+            let mut tri_pos = pool.positions.clone();
+            let mut tri_faces = Vec::new();
+            for (r, n) in &split_rings {
+                if r.len() == 3 {
+                    tri_faces.push(MergedFace {
+                        normal: *n,
+                        outer: r.clone(),
+                        holes: Vec::new(),
+                    });
+                } else {
+                    let mut sum = Vec3::new(0., 0., 0.);
+                    for &vi in r {
+                        sum = sum + tri_pos[vi];
+                    }
+                    let ci = tri_pos.len();
+                    tri_pos.push(sum * (1. / r.len() as f64));
+                    let m = r.len();
+                    for i in 0..m {
+                        tri_faces.push(MergedFace {
+                            normal: *n,
+                            outer: vec![ci, r[i], r[(i + 1) % m]],
+                            holes: Vec::new(),
+                        });
+                    }
+                }
+            }
+            try_certified(&tri_faces, &tri_pos)
+        })?;
     let outputs = vec![body];
     let evolution = build_evolution(left, right, op, &outputs);
     Some(Ok(BooleanResultV2 {
@@ -1450,10 +1561,13 @@ mod tests {
         let b = make_box("b", Vec3::new(2., 2., 0.), 0., 4., 4., 4.);
         let u = try_boolean(&a, &b, BooleanOpV2::Union, 1e-9).unwrap().unwrap();
         assert!((measure(&u.bodies[0]).unwrap().volume - 112.).abs() < 1e-6);
+        assert!(crate::brep::v2::tessellate::tessellate(&u.bodies[0], 1e-3).is_ok());
         let d = try_boolean(&a, &b, BooleanOpV2::Difference, 1e-9).unwrap().unwrap();
         assert!((measure(&d.bodies[0]).unwrap().volume - 48.).abs() < 1e-6);
+        assert!(crate::brep::v2::tessellate::tessellate(&d.bodies[0], 1e-3).is_ok());
         let i = try_boolean(&a, &b, BooleanOpV2::Intersection, 1e-9).unwrap().unwrap();
         assert!((measure(&i.bodies[0]).unwrap().volume - 16.).abs() < 1e-6);
+        assert!(crate::brep::v2::tessellate::tessellate(&i.bodies[0], 1e-3).is_ok());
     }
 
     #[test]
@@ -1465,6 +1579,9 @@ mod tests {
         let u = try_boolean(&a, &b, BooleanOpV2::Union, 1e-9).unwrap().unwrap();
         let d = try_boolean(&a, &b, BooleanOpV2::Difference, 1e-9).unwrap().unwrap();
         let i = try_boolean(&a, &b, BooleanOpV2::Intersection, 1e-9).unwrap().unwrap();
+        assert!(crate::brep::v2::tessellate::tessellate(&u.bodies[0], 1e-3).is_ok());
+        assert!(crate::brep::v2::tessellate::tessellate(&d.bodies[0], 1e-3).is_ok());
+        assert!(crate::brep::v2::tessellate::tessellate(&i.bodies[0], 1e-3).is_ok());
         let vu = measure(&u.bodies[0]).unwrap().volume;
         let vd = measure(&d.bodies[0]).unwrap().volume;
         let vi = measure(&i.bodies[0]).unwrap().volume;
@@ -1474,9 +1591,61 @@ mod tests {
         // Chain a second cut (notch) into the non-convex union solid.
         let c = make_box("c", Vec3::new(2.0, -2.5, 1.0), 0., 1.0, 2.0, 2.0);
         let chained = try_boolean(&u.bodies[0], &c, BooleanOpV2::Difference, 1e-9).unwrap().unwrap();
+        assert!(crate::brep::v2::tessellate::tessellate(&chained.bodies[0], 1e-3).is_ok());
         let vc = measure(&chained.bodies[0]).unwrap().volume;
         let expected_cut = 1.0 * (0.358 - (-0.5));
         assert!(vc < vu - 0.5 && vc > vu - 4.0, "vc={vc} vu={vu} hint={expected_cut}");
+    }
+
+    #[test]
+    fn planar_general_different_height_boxes_tessellate_cleanly() {
+        let cases = [
+            // Corner overlap with different heights
+            (
+                make_box("a", Vec3::new(0.12, -0.34, 0.), 0., 5.1, 4.2, 3.3),
+                make_box("b", Vec3::new(2.45, 1.15, 0.), 0., 4.7, 3.8, 5.9),
+            ),
+            // Midpoint / shared-front-edge overlap (different heights)
+            (
+                make_box("a", Vec3::new(-4.5, -2.0, 0.), 0., 6.0, 4.0, 3.2),
+                make_box("b", Vec3::new(-1.5, -2.0, 0.), 0., 7.0, 4.0, 5.4),
+            ),
+            // T-protrusion / inverted-U notch
+            (
+                make_box("a", Vec3::new(-5.0, -3.0, 0.), 0., 10.0, 4.0, 3.5),
+                make_box("b", Vec3::new(-2.0, -3.0, 0.), 0., 4.0, 6.0, 6.1),
+            ),
+        ];
+        for (idx, (a, b)) in cases.into_iter().enumerate() {
+            let va = measure(&a).unwrap().volume;
+            let vb = measure(&b).unwrap().volume;
+            let u = try_boolean(&a, &b, BooleanOpV2::Union, 1e-9).unwrap().unwrap();
+            let d = try_boolean(&a, &b, BooleanOpV2::Difference, 1e-9).unwrap().unwrap();
+            let i = try_boolean(&a, &b, BooleanOpV2::Intersection, 1e-9).unwrap().unwrap();
+            for (op_name, res) in [("union", &u), ("diff", &d), ("inter", &i)] {
+                validate::validate(&res.bodies[0], 1e-9).unwrap();
+                let disp = crate::brep::v2::tessellate::tessellate(&res.bodies[0], 1e-3)
+                    .unwrap_or_else(|e| panic!("case {idx} {op_name} tessellate failed: {e:?}"));
+                assert!(!disp.mesh.indices.is_empty(), "case {idx} {op_name} empty mesh");
+            }
+            let vu = measure(&u.bodies[0]).unwrap().volume;
+            let vi = measure(&i.bodies[0]).unwrap().volume;
+            assert!(
+                (vu - (va + vb - vi)).abs() < 1e-4,
+                "case {idx} vu={vu} va={va} vb={vb} vi={vi}"
+            );
+            if d.bodies[0].shells.len() == 1 {
+                let vd = measure(&d.bodies[0]).unwrap().volume;
+                assert!(
+                    (vd - (va - vi)).abs() < 1e-4,
+                    "case {idx} vd={vd} va={va} vi={vi}"
+                );
+            } else {
+                // Disjoint cut (e.g. T-protrusion splits a bar into 2 closed outer shells).
+                assert_eq!(d.bodies[0].shells.len(), 2, "case {idx} shells");
+                assert!(d.bodies[0].shells.iter().all(|s| s.kind == ShellKind::Outer));
+            }
+        }
     }
 
     #[test]
