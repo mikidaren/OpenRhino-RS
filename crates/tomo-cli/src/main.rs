@@ -7,9 +7,9 @@
 mod animate;
 mod arch_paths;
 mod boq;
+mod component_session_cli;
 mod convert_arch;
 mod durable_request;
-mod component_session_cli;
 mod exact_cli;
 mod exact_io;
 mod ifc_import_cli;
@@ -183,6 +183,7 @@ fn help_text() -> &'static str {
        tomo3d kernel dxf-inspect-attributed-review <drawing.dxf> [--units declared|mm|cm|m|in|ft]\n\
        tomo3d kernel dxf-import-exact <drawing.dxf> (--checkpoint-out NEW.json | --reviewed-partial-out NEW.json [--with-source-evidence]) [--units declared|mm|cm|m|in|ft]\n\
        tomo3d kernel 3dm-metadata <input.3dm>\n\
+       tomo3d kernel 3dm-standard-userstrings <input.3dm>\n\
        tomo3d kernel 3dm-occurrences <checkpoint|archive.3dm> --root UUID --expect-revision N [--limit N]\n\
        tomo3d kernel 3dm-import <input.3dm> --checkpoint-out NEW.json\n\
        tomo3d kernel 3dm-export <checkpoint> --version 7|8 --expect-revision N --out NEW.3dm\n\
@@ -254,6 +255,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-prepare-attributed-review")) => exact_cli::run_dxf_attributed_review(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-inspect-attributed-review")) => exact_cli::run_dxf_attributed_inspect(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("3dm-metadata")) => exact_cli::run_3dm_metadata(&rest[1..]),
+        "kernel" if matches!(rest.first().map(String::as_str), Some("3dm-standard-userstrings")) => exact_cli::run_3dm_standard_userstrings(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("3dm-occurrences")) => exact_cli::run_3dm_occurrences(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("3dm-import")) => exact_cli::run_3dm_import(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("3dm-export")) => exact_cli::run_3dm_export(&rest[1..]),

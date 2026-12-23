@@ -1,5 +1,6 @@
 //! Bounded read-only native settings and TextDot inventory. This is not a
 //! writable document schema or a claim of complete annotation geometry.
+use super::standard_user_strings::{self as strings, Collector, Native3dmUserStringOwner as Owner};
 use super::*;
 use serde::Serialize;
 const LIMIT: usize = 200_000;
@@ -18,7 +19,7 @@ pub struct Native3dmUnitSettings {
     pub distance_display_mode: Option<u32>,
     pub distance_display_precision: Option<u32>,
 }
-fn utf16(r: &mut Read<'_>) -> R<String> {
+pub(super) fn utf16(r: &mut Read<'_>) -> R<String> {
     let n = r.u32()? as usize;
     if n == 0 {
         return Ok(String::new());
@@ -172,6 +173,83 @@ fn decode_text_dot(
         display_flags,
     })
 }
+// This checks only the admitted owner payload profiles. It does not
+// turn a metadata record into geometry or alter the strict import lane.
+fn validate_user_string_owner(
+    class_id: [u8; 16],
+    kind: u64,
+    data: Chunk<'_>,
+    id: [u8; 16],
+    layer_index: i32,
+    attrs: &Native3dmAttributes,
+) -> R<()> {
+    const LINE: [u8; 16] = [
+        0xdb, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0, 0x10, 0x83, 1, 0x22, 0xf0,
+    ];
+    const POLYLINE: [u8; 16] = [
+        0xe6, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0, 0x10, 0x83, 1, 0x22, 0xf0,
+    ];
+    const EXTRUSION: [u8; 16] = [
+        0x75, 0x31, 0xf5, 0x36, 0xb8, 0x72, 0x47, 0x4d, 0xbf, 0x1f, 0xb4, 0xe6, 0xfc, 0x24, 0xf4,
+        0xb9,
+    ];
+    match (class_id, kind) {
+        (LINE, 4) => data.check(&[data.data]),
+        (POLYLINE, 4) => {
+            // Only flat PolylineCurve 1.0 with complete, finite XYZ and
+            // parameter arrays. No arbitrary nested payloads are admitted.
+            data.check(&[data.data])?;
+            let mut r = Read(data.data);
+            if r.byte()? != 0x10 {
+                return Err(unsupported(
+                    "standard user string PolylineCurve owner version",
+                ));
+            }
+            let n = r.u32()? as usize;
+            if !(2..=MAX_CVS).contains(&n) || n > r.0.len() / 24 {
+                return Err(bad("standard user string PolylineCurve owner point count"));
+            }
+            for _ in 0..3 * n {
+                r.f64()?;
+            }
+            if r.u32()? as usize != n {
+                return Err(bad(
+                    "standard user string PolylineCurve owner parameter count",
+                ));
+            }
+            let mut last = f64::NEG_INFINITY;
+            for _ in 0..n {
+                let t = r.f64()?;
+                if t <= last {
+                    return Err(bad(
+                        "standard user string PolylineCurve owner parameter order",
+                    ));
+                }
+                last = t;
+            }
+            if r.i32()? != 3 {
+                return Err(unsupported(
+                    "standard user string PolylineCurve owner dimension",
+                ));
+            }
+            r.done()
+        }
+        (UUID_SURFACE, 8) => geom(class_id, data, kind).map(|_| ()),
+        (UUID_TEXT_DOT, 8192) => {
+            decode_text_dot(data, 1.0, id, layer_index, attrs.clone()).map(|_| ())
+        }
+        // CLASS_DATA wraps an anonymous chunk whose CRC excludes the
+        // nested profile class and subordinate chunks. The flat check
+        // would reject valid archives; skipping it would certify too much.
+        (EXTRUSION, 1073741824) => Err(unsupported(
+            "nested Extrusion owner payload is not certified for user strings",
+        )),
+        _ => Err(unsupported(
+            "unverified standard user string geometry owner class",
+        )),
+    }
+}
+
 fn omitted(table_type: u32, row: &Chunk<'_>, reason: &str) -> Native3dmMetadataOmission {
     let short_value = (row.tag & 0x8000_0000 != 0).then_some(row.value);
     Native3dmMetadataOmission {
@@ -191,6 +269,13 @@ fn omitted(table_type: u32, row: &Chunk<'_>, reason: &str) -> Native3dmMetadataO
 /// object/setting/table record is explicitly inventoried; no geometry is
 /// promoted or checkpoint created by this read-only route.
 pub fn read_native_3dm_metadata(bytes: &[u8]) -> R<Native3dmMetadataInventory> {
+    read_profile(bytes, None)
+}
+
+pub(super) fn read_profile(
+    bytes: &[u8],
+    mut strings: Option<&mut Collector>,
+) -> R<Native3dmMetadataInventory> {
     if bytes.len() > 64 * 1024 * 1024 {
         return Err(unsupported("metadata byte budget"));
     }
@@ -209,6 +294,9 @@ pub fn read_native_3dm_metadata(bytes: &[u8]) -> R<Native3dmMetadataInventory> {
         "80" => 80,
         _ => return Err(unsupported("native archive version")),
     };
+    if strings.is_some() && !matches!(version, 70 | 80) {
+        return Err(unsupported("standard user string archive version"));
+    }
     p.expect(1)?;
     let mut unit: Option<Native3dmUnitSettings> = None;
     let mut layers = Vec::new();
@@ -260,7 +348,28 @@ pub fn read_native_3dm_metadata(bytes: &[u8]) -> R<Native3dmMetadataInventory> {
                     }
                 }
                 (0x10000011, 0x20008050) => {
-                    let l = layer(row)?;
+                    let l = if let Some(dst) = strings.as_deref_mut() {
+                        row.check(&[])?;
+                        let mut outer = Read(row.data);
+                        let cl = outer.expect(CLASS)?;
+                        outer.done()?;
+                        let mut r = Read(cl.data);
+                        let cid = r.expect(0x2fffb)?;
+                        cid.check(&[cid.data])?;
+                        let class_id = cid
+                            .data
+                            .try_into()
+                            .map_err(|_| bad("invalid layer class UUID"))?;
+                        let data = r.expect(CLASS_DATA)?;
+                        let ud = strings::class_tail(&mut r)?;
+                        let l = decode_layer_class(class_id, data)?;
+                        if let Some(ud) = ud {
+                            dst.record(Owner::Layer, l.id, class_id, ud, version)?;
+                        }
+                        l
+                    } else {
+                        layer(row)?
+                    };
                     if l.id == [0; 16] || !ids.insert(l.id) || !indexes.insert(l.index) {
                         return Err(bad("duplicate/missing layer identity"));
                     }
@@ -280,17 +389,24 @@ pub fn read_native_3dm_metadata(bytes: &[u8]) -> R<Native3dmMetadataInventory> {
                         .map_err(|_| bad("invalid object class UUID"))?;
                     let data = cr.expect(CLASS_DATA)?;
                     let mut extension = false;
-                    loop {
-                        let x = cr.chunk()?;
-                        if x.tag == 0x80027fff {
-                            if x.value != 0 {
-                                return Err(bad("bad class terminator"));
+                    let geometry_ud = if strings.is_some() {
+                        let ud = strings::class_tail(&mut cr)?;
+                        extension = ud.is_some();
+                        ud
+                    } else {
+                        loop {
+                            let x = cr.chunk()?;
+                            if x.tag == 0x80027fff {
+                                if x.value != 0 {
+                                    return Err(bad("bad class terminator"));
+                                }
+                                cr.done()?;
+                                break;
                             }
-                            cr.done()?;
-                            break;
+                            extension = true;
                         }
-                        extension = true;
-                    }
+                        None
+                    };
                     let attr = r.expect(0x02008072)?;
                     attr.check(&[attr.data])?;
                     let mut a = Read(attr.data);
@@ -308,6 +424,7 @@ pub fn read_native_3dm_metadata(bytes: &[u8]) -> R<Native3dmMetadataInventory> {
                         Ok(v)
                     });
                     // Explicitly inventory unrecognised object extensions.
+                    let mut attrs_ud = None;
                     loop {
                         let x = r.chunk()?;
                         if x.tag == 0x8200007f {
@@ -317,7 +434,44 @@ pub fn read_native_3dm_metadata(bytes: &[u8]) -> R<Native3dmMetadataInventory> {
                             r.done()?;
                             break;
                         }
+                        if strings.is_some() {
+                            if x.tag != strings::ATTR_DATA || attrs_ud.is_some() {
+                                return Err(unsupported(
+                                    "unknown or repeated object attribute extension",
+                                ));
+                            }
+                            attrs_ud = Some(strings::attributes_chunk(x)?);
+                        }
                         extension = true;
+                    }
+                    if let Some(dst) = strings.as_deref_mut() {
+                        if geometry_ud.is_some() || attrs_ud.is_some() {
+                            let attrs = attrs.as_ref().map_err(|_| {
+                                unsupported("unverified standard user string object attributes")
+                            })?;
+                            // Borrow the same read-only framed bytes; the dedicated
+                            // owner check must not consume the ordinary metadata view.
+                            let owner_data = Chunk {
+                                tag: data.tag,
+                                value: data.value,
+                                data: data.data,
+                                crc: data.crc,
+                            };
+                            validate_user_string_owner(
+                                class_id,
+                                kind,
+                                owner_data,
+                                id,
+                                layer_index,
+                                attrs,
+                            )?;
+                        }
+                        if let Some(ud) = geometry_ud {
+                            dst.record(Owner::Geometry, id, class_id, ud, version)?;
+                        }
+                        if let Some(ud) = attrs_ud {
+                            dst.record(Owner::ObjectAttributes, id, class_id, ud, version)?;
+                        }
                     }
                     if class_id == UUID_TEXT_DOT && kind == 8192 && !extension {
                         let attributes = attrs?;

@@ -210,3 +210,62 @@ fn native_3dm_cli_cold_graph_roundtrip_and_atomic_refusals() {
         assert!(!tmp.exists("truncated.json"));
     }
 }
+
+#[test]
+fn standard_userstrings_cli_refuses_unknown_options_and_nonarchive_inputs() {
+    let s = Scratch::new();
+    s.write("not.3dm", b"not a native archive");
+    assert!(!s
+        .run(&["kernel", "3dm-standard-userstrings", "not.3dm"])
+        .status
+        .success());
+    assert!(!s
+        .run(&[
+            "kernel",
+            "3dm-standard-userstrings",
+            "not.3dm",
+            "--out",
+            "attempt.3dm"
+        ])
+        .status
+        .success());
+    assert!(!s.exists("attempt.3dm"));
+    assert_eq!(s.bytes("not.3dm"), b"not a native archive");
+}
+#[test]
+#[ignore = "operator-pinned independent public synthetic V7/V8 fixture directory"]
+fn independently_authored_standard_userstrings_cli_has_no_text_or_write() {
+    let dir = std::env::var_os("TOMO3D_SYNTHETIC_USERSTRINGS_DIR").expect("fixture directory");
+    let s = Scratch::new();
+    for version in [7, 8] {
+        for owner in ["layer", "attributes", "geometry"] {
+            let data =
+                fs::read(PathBuf::from(&dir).join(format!("v{version}-{owner}.3dm"))).unwrap();
+            s.write("input.3dm", &data);
+            let result = s.run(&["kernel", "3dm-standard-userstrings", "input.3dm"]);
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            let text = String::from_utf8(result.stdout).unwrap();
+            assert!(!text.contains("tomo.compat.") && !text.contains("café"));
+            let j: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(j["inspection_only"], true);
+            assert_eq!(j["native_import_verified"], false);
+            assert_eq!(j["write_authorized"], false);
+            assert_eq!(j["report"]["lists"].as_array().unwrap().len(), 1);
+            assert_eq!(j["report"]["lists"][0]["entry_count"], 1);
+            let attempt = s.run(&[
+                "kernel",
+                "3dm-import",
+                "input.3dm",
+                "--checkpoint-out",
+                "refused.json",
+            ]);
+            assert!(!attempt.status.success());
+            assert!(!s.exists("refused.json"));
+            assert_eq!(s.bytes("input.3dm"), data);
+        }
+    }
+}

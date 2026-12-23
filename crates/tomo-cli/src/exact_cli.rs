@@ -761,9 +761,9 @@ pub(crate) use native_3dm_cli::{run_export as run_3dm_export, run_import as run_
 #[path = "native_dxf_cli.rs"]
 mod native_dxf_cli;
 pub(crate) use native_dxf_cli::{
-    attributed_review as run_dxf_attributed_review,
-    inspect_attributed_review as run_dxf_attributed_inspect,
-    import as run_dxf_import, inspect as run_dxf_inspect, source_audit as run_dxf_source_audit,
+    attributed_review as run_dxf_attributed_review, import as run_dxf_import,
+    inspect as run_dxf_inspect, inspect_attributed_review as run_dxf_attributed_inspect,
+    source_audit as run_dxf_source_audit,
 };
 
 pub(crate) fn run_3dm_metadata(args: &[String]) -> CliResult<Value> {
@@ -775,6 +775,28 @@ pub(crate) fn run_3dm_metadata(args: &[String]) -> CliResult<Value> {
     let report =
         tomo_nurbs::io_3dm_v2::read_native_3dm_metadata(&bytes).map_err(|e| e.to_string())?;
     let out = json!({"inspection_only":true,"metadata_profile":"standard_units_text_dot","report":report});
+    if serde_json::to_vec(&out).map_err(|e| e.to_string())?.len()
+        > crate::exact_io::MAX_EXACT_READ_BYTES
+    {
+        return Err("native metadata report exceeds budget".into());
+    }
+    Ok(out)
+}
+/// Opt-in inspection only; serde intentionally omits keys and values.
+pub(crate) fn run_3dm_standard_userstrings(args: &[String]) -> CliResult<Value> {
+    let a = ToolArgs::new(
+        args,
+        &[],
+        &[],
+        "kernel 3dm-standard-userstrings <input.3dm>",
+    )?;
+    if crate::scene::extension(a.path) != "3dm" {
+        return Err("native .3dm required".into());
+    }
+    let bytes = crate::exact_io::read_limited_bytes(a.path, crate::exact_io::MAX_EXACT_READ_BYTES)?;
+    let report = tomo_nurbs::io_3dm_v2::read_native_3dm_standard_user_strings(&bytes)
+        .map_err(|e| e.to_string())?;
+    let out = json!({"inspection_only":true,"native_import_verified":false,"write_authorized":false,"metadata_profile":"standard_user_strings_owner_counts","report":report});
     if serde_json::to_vec(&out).map_err(|e| e.to_string())?.len()
         > crate::exact_io::MAX_EXACT_READ_BYTES
     {

@@ -36,6 +36,12 @@ pub use metadata_inventory::{
     read_native_3dm_metadata, Native3dmMetadataInventory, Native3dmMetadataOmission,
     Native3dmTextDot, Native3dmUnitSettings,
 };
+#[path = "io_3dm_v2/standard_user_strings.rs"]
+mod standard_user_strings;
+pub use standard_user_strings::{
+    read_native_3dm_standard_user_strings, Native3dmStandardUserStrings, Native3dmUserStringList,
+    Native3dmUserStringOwner,
+};
 
 #[path = "io_3dm_v2/write_container.rs"]
 mod write_container;
@@ -629,6 +635,10 @@ fn layer(c: Chunk<'_>) -> R<Native3dmLayer> {
     let mut rec = Read(c.data);
     let (id, d) = class_in(rec.expect(CLASS)?, ClassSite::LayerRecord)?;
     rec.done()?;
+    decode_layer_class(id, d)
+}
+
+fn decode_layer_class(id: [u8; 16], d: Chunk<'_>) -> R<Native3dmLayer> {
     if id != UUID_LAYER {
         return Err(unsupported("unknown layer class"));
     }
