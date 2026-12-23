@@ -2,6 +2,8 @@ import * as THREE from "three";
 import type { GumballMode, GumballTransformDelta, TriMeshData } from "../types/blueprint";
 import type { RhinoGumballHandleKind } from "./rhinoGumball";
 
+/** Internal interaction-only quaternion; never serialized to the native command. */
+export type GumballWorldDelta = GumballTransformDelta & {worldRotationQuaternion?: readonly [number,number,number,number]};
 export interface GumballSnapshot {
   mode: GumballMode;
   selectedIds: string[];
@@ -46,7 +48,7 @@ export function buildGumballTransformDelta(
   snap: GumballSnapshot,
   pivot: THREE.Object3D,
   copy: boolean,
-): GumballTransformDelta | null {
+): GumballWorldDelta | null {
   const deltaQuat = pivot.quaternion
     .clone()
     .multiply(snap.startQuat.clone().invert());
@@ -71,13 +73,14 @@ export function buildGumballTransformDelta(
     Math.abs(scale[1] - 1) > 1e-9 ||
     Math.abs(scale[2] - 1) > 1e-9;
   if (!nontrivial) return null;
-  const delta: GumballTransformDelta = {
+  const delta: GumballWorldDelta = {
     mode: snap.mode,
     translate: [translateVec.x, translateVec.y, translateVec.z],
     rotateDeg,
     scale,
     pivot: [snap.startPos.x, snap.startPos.y, snap.startPos.z],
     copy,
+    ...(snap.mode === "rotate"?{worldRotationQuaternion:deltaQuat.toArray()}:{}),
   };
   const nonuniform =
     Math.abs(scale[0] - scale[1]) > 1e-9 ||

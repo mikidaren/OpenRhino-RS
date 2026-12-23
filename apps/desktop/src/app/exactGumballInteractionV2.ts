@@ -1,40 +1,41 @@
 import {Euler, Quaternion, Vector3} from "three";
-import type {GumballTransformDelta} from "../types/blueprint";
+import type {GumballWorldDelta} from "../viewport/gumball";
 import {mintExactBatchDestinationsV2,type ExactBatchSelectionV2} from "./exactBatchTargetsV2";
 import type {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 
 export type ExactGumballSnapshotV2=ReturnType<ReturnType<typeof createExactInteractionSelectionV2>["get"]>;
 export type ExactGumballSelectionV2=Readonly<{snapshot:ExactGumballSnapshotV2;selection:ExactBatchSelectionV2}>;
-export type ExactGumballCommitV2=(snapshot:ExactGumballSnapshotV2)=>((delta:GumballTransformDelta)=>boolean)|undefined;
+export type ExactGumballCommitV2=(snapshot:ExactGumballSnapshotV2)=>((delta:GumballWorldDelta)=>boolean)|undefined;
 const xyz=([x,y,z]:readonly number[])=>({x,y,z});
-const QUARTER=Math.PI/2;
+const QUARTER=Math.PI/2, ROTATION_ROUNDOFF=16*Number.EPSILON;
 
-export function snapExactGumballRotationV2(radians:number) {
-  return Math.round(radians/QUARTER)*QUARTER;
-}
-
-/** Viewport rotation deltas use world Euler ZYX; native batches only certify
- * quarter turns about a cardinal world axis and diagonal world scales. */
-function batchTransform(delta:GumballTransformDelta) {
+/** Native rotation uses the actual world quaternion of the pointer preview.
+ * Retain cardinal quarter-turn commands only for floating-point roundoff of
+ * the exact cardinal orientation; all other orientations go to rotate_angle. */
+function batchTransform(delta:GumballWorldDelta) {
   if(![...delta.pivot,...delta.translate,...delta.rotateDeg,...delta.scale].every(Number.isFinite))return;
   if(delta.mode==="translate")return delta.translate.some(n=>Math.abs(n)>1e-12)
     ?{kind:"move",world_displacement:xyz(delta.translate)} as const:undefined;
   const world_pivot=xyz(delta.pivot);
   if(delta.mode==="rotate"){
     const [x,y,z]=delta.rotateDeg.map(n=>n*Math.PI/180);
-    const q=new Quaternion().setFromEuler(new Euler(x,y,z,"ZYX")).normalize();
+    const q=delta.worldRotationQuaternion?new Quaternion(...delta.worldRotationQuaternion):
+      new Quaternion().setFromEuler(new Euler(x,y,z,"ZYX"));
+    const lengthSq=q.lengthSq();
+    if(!Number.isFinite(lengthSq)||lengthSq<=1e-24)return;
+    q.normalize();
     if(q.w<0)q.set(-q.x,-q.y,-q.z,-q.w);
     const v=new Vector3(q.x,q.y,q.z);
     const length=v.length();
     const angle=2*Math.atan2(length,q.w);
-    const turns=Math.round(angle/QUARTER);
-    if(!turns||!Number.isFinite(length)||Math.abs(angle-turns*QUARTER)>1e-8)return;
+    if(!Number.isFinite(angle)||angle<=1e-12||!Number.isFinite(length)||length<=1e-12)return;
     v.divideScalar(length);
-    const axis=v.toArray().findIndex(n=>Math.abs(n)>1-1e-10);
-    if(axis<0||v.toArray().some((n,i)=>i!==axis&&Math.abs(n)>1e-10))return;
-    return {kind:"rotate",world_pivot,world_axis:xyz([0,1,2].map(i=>i===axis?1:0)),
-      quarter_turns:turns*Math.sign(v.getComponent(axis))} as const;
+    const axis=v.toArray().findIndex((n,i)=>Math.abs(Math.abs(n)-1)<=ROTATION_ROUNDOFF&&v.toArray().every((other,j)=>j===i||Math.abs(other)<=ROTATION_ROUNDOFF));
+    const turns=Math.round(angle/QUARTER);
+    if(axis!==-1&&turns!==0&&Math.abs(angle-turns*QUARTER)<=ROTATION_ROUNDOFF)
+      return {kind:"rotate",world_pivot,world_axis:xyz([0,1,2].map(i=>i===axis?1:0)),quarter_turns:turns*Math.sign(v.getComponent(axis))} as const;
+    return {kind:"rotate_angle",world_pivot,world_axis:xyz(v.toArray()),radians:angle} as const;
   }
   const m=delta.scaleMatrix;
   if(m&&(m.length!==9||!m.every(Number.isFinite)||
@@ -50,13 +51,13 @@ export function beginExactGumballV2(selection:ExactBatchSelectionV2,view:KernelR
     commit:(command:Readonly<Record<string,unknown>>)=>void,reject:(reason:string)=>void,mint?:Parameters<typeof mintExactBatchDestinationsV2>[3]) {
   if(!selection.targets.length||!current())return;
   let active=true;
-  return (delta:GumballTransformDelta)=>{
+  return (delta:GumballWorldDelta)=>{
     if(!active)return false;
     active=false;
     if(!current())return false;
     const transform=batchTransform(delta);
     if(!transform){
-      reject(delta.mode==="rotate"?"exact rotation requires a 90° increment about a world axis.":
+      reject(delta.mode==="rotate"?"rotation requires a finite, nonzero world orientation.":
         delta.mode==="scale"?"exact scaling requires positive factors along world axes.":
         "no finite, nonzero displacement.");
       return false;

@@ -1,5 +1,7 @@
 import {describe,it,expect,vi} from "vitest";
 import type {GumballTransformDelta} from "../types/blueprint";
+import {Euler,Object3D,Quaternion,Vector3} from "three";
+import {buildGumballSnapshot,buildGumballTransformDelta} from "../viewport/gumball";
 import {beginExactGumballV2} from "./exactGumballInteractionV2";
 import type {ExactBatchSelectionV2} from "./exactBatchTargetsV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
@@ -34,9 +36,40 @@ describe("exact Gumball native batches",()=>{
       destination:{kind:"entity",entity_id:destination(i+1),object_id:null}})),
       transform:{kind:"scale",world_pivot:{x:5,y:23,z:0},factors:{x:2,y:3,z:4}}});
   });
-  it("rejects an uncertified rotation or off-axis/singular scale without calling Rust",()=>{
+  it("routes explicit arbitrary angles and Alt-copy to native rotate_angle",()=>{
     const t=setup();
-    for(const d of [{...delta,mode:"rotate",rotateDeg:[0,0,30]},
+    expect(t.arm()({...delta,mode:"rotate",rotateDeg:[0,0,45]})).toBe(true);
+    expect(t.commit.mock.calls[0][0]).toMatchObject({type:"transform_batch",targets,transform:{kind:"rotate_angle",world_axis:{x:0,y:0,z:1}}});
+    expect(t.commit.mock.calls[0][0].transform.radians).toBeCloseTo(Math.PI/4,14);
+    expect(t.arm()({...delta,mode:"rotate",rotateDeg:[0,0,-35],copy:true})).toBe(true);
+    expect(t.commit.mock.calls[1][0]).toMatchObject({type:"copy_batch",transform:{kind:"rotate_angle",world_axis:{x:0,y:0,z:-1}}});
+    expect(t.commit.mock.calls[1][0].transform.radians).toBeCloseTo(35*Math.PI/180,14);
+  });
+  it("does not quantize a user angle just below a quarter turn or guess malformed orientation",()=>{
+    const t=setup();
+    expect(t.arm()({...delta,mode:"rotate",rotateDeg:[0,0,89.999999999]})).toBe(true);
+    expect(t.commit.mock.calls[0][0].transform.kind).toBe("rotate_angle");
+    const d={...delta,mode:"rotate" as const,worldRotationQuaternion:[0,0,0,0] as const};
+    expect(t.arm()(d)).toBe(false);expect(t.commit).toHaveBeenCalledTimes(1);
+  });
+  it("preserves the actual world quaternion at Euler near-singularity",()=>{
+    const t=setup(),pivot=new Object3D();
+    pivot.quaternion.setFromEuler(new Euler(.1,.2,.3));
+    const snap=buildGumballSnapshot({mode:"rotate",pivot,pickedMeshes:[],pickedCurves:[]});
+    const expected=new Quaternion().setFromEuler(new Euler(.37,Math.PI/2-1e-5,-.29,"ZYX"));
+    pivot.quaternion.copy(expected).multiply(snap.startQuat);
+    const d=buildGumballTransformDelta(snap,pivot,false)!;
+    expect(t.arm()(d)).toBe(true);
+    const tf=t.commit.mock.calls[0][0].transform;
+    expect(tf.kind).toBe("rotate_angle");
+    const a=tf.world_axis,actual=new Quaternion().setFromAxisAngle(new Vector3(a.x,a.y,a.z),tf.radians);
+    expect(Math.abs(actual.dot(expected))).toBeCloseTo(1,14);
+    expect(actual.x).toBeCloseTo(expected.x,13);expect(actual.y).toBeCloseTo(expected.y,13);
+    expect(actual.z).toBeCloseTo(expected.z,13);expect(actual.w).toBeCloseTo(expected.w,13);
+  });
+  it("rejects a neutral or invalid rotation or off-axis/singular scale without calling Rust",()=>{
+    const t=setup();
+    for(const d of [{...delta,mode:"rotate",rotateDeg:[0,0,0]},
       {...delta,mode:"scale",scaleMatrix:[1,1,0,0,1,0,0,0,1]},
       {...delta,mode:"scale",scale:[-1,1,1]},{...delta,translate:[0,0,0]}] as GumballTransformDelta[]){
       expect(t.arm()(d)).toBe(false);
