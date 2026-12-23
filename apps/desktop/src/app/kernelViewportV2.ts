@@ -46,7 +46,7 @@ export function bindKernelViewportV2(
   view: KernelReadProjectionV2, currentLease: () => KernelReadLeaseV2 | undefined,
 ) {
   const minted = new WeakSet<KernelDisplayPickV2>();
-  const bodyOnly = new WeakSet<KernelDisplayPickV2>();
+  const bodyOnly = new WeakMap<KernelDisplayPickV2,()=>boolean>();
   const committedCaches = new Set(view.caches);
   const pointProofs=new WeakMap<ExactPointPickV2,()=>boolean>();
   const curveProofs = new WeakMap<ExactCurvePickV2,()=>boolean>();
@@ -66,18 +66,18 @@ export function bindKernelViewportV2(
     },
     /** The body handle carries a real display ordinal for compatibility, but
      * is deliberately not minted into the face-edit capability set. */
-    resolveBody(cache: KernelRenderCacheV2): KernelDisplayPickV2 | undefined {
+    resolveBody(cache: KernelRenderCacheV2,validate:()=>boolean=()=>true): KernelDisplayPickV2 | undefined {
       const lease = active(), id = cache.triangleFaceIds[0];
-      if (!lease || !committedCaches.has(cache) || !cache.bodyId.trim() || !id) return;
+      if (!lease || !committedCaches.has(cache) || !cache.bodyId.trim() || !id || !validate()) return;
       const pick = Object.freeze({...lease,kind:"face" as const,bodyId:cache.bodyId,id});
-      bodyOnly.add(pick);
+      bodyOnly.set(pick,validate);
       return pick;
     },
     ownsBody(pick:KernelDisplayPickV2): boolean {
-      return !!active() && bodyOnly.has(pick);
+      return !!active() && bodyOnly.get(pick)?.()===true;
     },
     bodyEditSelection(pick:KernelDisplayPickV2): ExactEditSelectionV2 | undefined {
-      if (!active() || (!bodyOnly.has(pick) && !(pick.kind==="face" && minted.has(pick)))) return;
+      if (!active() || (bodyOnly.get(pick)?.()!==true && !(pick.kind==="face" && minted.has(pick)))) return;
       return {documentId:pick.documentId,revision:pick.revision,targets:[{kind:"body",bodyId:pick.bodyId}]};
     },
     mintPointAuthority(pick:ExactPointPickV2,validate:()=>boolean) {

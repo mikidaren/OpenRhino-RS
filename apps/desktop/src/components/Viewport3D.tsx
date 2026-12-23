@@ -1,3 +1,4 @@
+import {passesSelectionFilter,useExactRootSelectionRegistrationV2,type ExactRootSelectionReadRefV2} from "../app/useExactRootSelectionRegistrationV2";
 import {useKernelViewportPresentation} from "../viewport/useKernelViewportPresentation";
 import { createRhinoDirectionLock } from "../viewport/rhinoPointModifiers";
 import {useExactPreviewPresentationV2} from "../viewport/useExactPreviewPresentationV2";
@@ -146,39 +147,7 @@ import type { ClippingSectionState } from "../viewport/rhino8";
 import { createViewportSmartTrack } from "../viewport/viewportSmartTrack";
 import type { SelectionFilterState } from "./SelectionFilterBar";
 
-/*
- * Canonical `passesSelectionFilter` lives in `./SelectionFilterBar`
- * (which App lazy-loads); it is mirrored here function-for-function so
- * this always-loaded chunk does not statically import the dock module
- * (that would defeat the lazy chunk and trip a Vite warning).
- */
-export function passesSelectionFilter(
-  kind: string,
-  filter: SelectionFilterState | null | undefined,
-): boolean {
-  if (!filter || !filter.enabled) return true;
-  const k = kind.trim().toLowerCase().replace(/[\s_]+/g, "-");
-  if (k === "curve" || k === "curves") return filter.curves !== false;
-  if (k === "surface" || k === "surfaces" || k === "srf" || k === "solid" || k === "brep" || k === "nurbs") {
-    return filter.surfaces !== false;
-  }
-  if (k === "subd") return filter.subd !== false;
-  if (k === "mesh" || k === "meshes") return filter.meshes !== false;
-  if (
-    k === "annotation" || k === "annotations" || k === "dimension" ||
-    k === "dimensions" || k === "text" || k === "leader" || k === "hatch"
-  ) {
-    return filter.annotations !== false;
-  }
-  if (k === "light" || k === "lights") return filter.lights !== false;
-  if (
-    k === "subobject" || k === "subobjects" || k === "sub-object" ||
-    k === "sub-objects" || k === "point" || k === "grip" || k === "face"
-  ) {
-    return filter.subObjects !== false;
-  }
-  return true;
-}
+export {passesSelectionFilter} from "../app/useExactRootSelectionRegistrationV2";
 export { isSupportedCadFilename } from "../viewport/studioEnv";
 
 /* ------------------------------------------------------------------ */
@@ -195,6 +164,7 @@ export interface Viewport3DProps {
   onExactMarquee?:(hits:ExactMarqueeSelectionV2, mode:"replace"|"add"|"toggle"|"remove")=>void;
   kernelRead?:KernelViewportBinding;
   kernelViewportV2?:KernelViewportV2Binding;
+  readExactRootSelectionRef?:ExactRootSelectionReadRefV2;
   exactOutputPreviewV2?:import("../viewport/exactOutputsPreviewSceneV2").ExactOutputsPreviewV2;
   exactSolidPreviewV2?:Readonly<{cache:import("../app/kernelReadProjectionV2").KernelRenderCacheV2;rendered:()=>void}>;
   exactSelectionIntentV2?:"body"|"subObject";
@@ -333,7 +303,7 @@ export interface Viewport3DProps {
 const EMPTY: never[] = [];
 
 export default function Viewport3D({
-  kernelRead, kernelViewportV2, exactOutputPreviewV2, exactSolidPreviewV2:solidPreview, exactSubPickV2, onBeginExactSubGripV2, exactSelectionV2, exactSelectionIntentV2, exactSubObjectsV2, exactMarqueeSelectionV2, exactGumballSelectionV2, onBeginExactGumballV2, onExactMarquee,
+  kernelRead, kernelViewportV2, readExactRootSelectionRef, exactOutputPreviewV2, exactSolidPreviewV2:solidPreview, exactSubPickV2, onBeginExactSubGripV2, exactSelectionV2, exactSelectionIntentV2, exactSubObjectsV2, exactMarqueeSelectionV2, exactGumballSelectionV2, onBeginExactGumballV2, onExactMarquee,
   result,
   standaloneScene,
   exactOrigins,
@@ -668,6 +638,7 @@ export default function Viewport3D({
   annotationsRef.current = viewportAnnotations;
   const selectionFilterRef = useRef<SelectionFilterState | undefined>(selectionFilter);
   selectionFilterRef.current = selectionFilter;
+  useExactRootSelectionRegistrationV2({readExactRootSelectionRef,kernelDisplayRef,exactBinding,mountRef,exactUi,lockedRef,lockedCurveRef,selectionFilterRef,passesSelectionFilter});
   /* Scene meshes are tessellated surfaces/solids, so a mesh record
      passes when either the Surfaces or the Meshes toggle allows it;
      SubD-named meshes are governed by the SubD toggle alone. */

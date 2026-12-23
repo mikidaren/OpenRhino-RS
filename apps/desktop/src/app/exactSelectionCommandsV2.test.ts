@@ -1,0 +1,98 @@
+import * as THREE from "three";
+import {describe,it,expect,vi} from "vitest";
+import {KernelReadDisplay,type ExactRootSelectionFilterV2} from "../viewport/kernelReadDisplay";
+import {projectKernelReadReplyV2,type KernelReadProjectionV2,type KernelReadLeaseV2} from "./kernelReadProjectionV2";
+import {bindKernelViewportV2} from "./kernelViewportV2";
+import {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
+import {resolveExactBatchSelectionV2} from "./exactBatchTargetsV2";
+import {dispatchExactSelectionCommandV2} from "./exactSelectionCommandsV2";
+
+const lease={documentId:"selection",revision:4};
+const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+const body={kind:"body",status:"ready",placement,positions:[[0,0,0],[1,0,0],[0,1,0]],normals:[[0,0,1],[0,0,1],[0,0,1]],
+  indices:[0,1,2],edges:[[0,0,0],[1,0,0],[0,0,0],[0,1,0]],triangleFaceIds:["native-face"],edgeSegmentIds:["edge1","edge2"]};
+const views=[{entityId:"body",display:body},{entityId:"line",display:{kind:"curve",status:"ready",representation:"line",placement:{...placement,origin:{x:0,y:0,z:1}},positions:[[0,0,0],[1,0,0]]}},
+  {entityId:"point",display:{kind:"point",status:"ready",point:{x:1,y:2,z:3}}}];
+const makeView=(rows:unknown[]=views)=>projectKernelReadReplyV2({ok:true,protocolVersion:2,...lease,result:{op:"read",views:rows,undoDepth:2,redoDepth:0}},lease)!;
+const layer=(id:string,parent:string|null,visible:boolean,locked:boolean)=>({id,name:id,parent,visible,locked,expanded:true,material:null,
+  color:[180,180,180,0] as const,plot_color:[0,0,0,0] as const,plot_weight_mm:0});
+function scene(view=makeView()){
+  let currentView:KernelReadProjectionV2|undefined=view,currentLease:KernelReadLeaseV2|undefined=lease;
+  const active=()=>currentLease,picks=createExactInteractionSelectionV2(),log=vi.fn();
+  const binding={...bindKernelViewportV2(view,active),picked:vi.fn(),curve:{readLease:active,picked:vi.fn()}};
+  const display=new KernelReadDisplay(),scene=new THREE.Scene();scene.add(display.group);display.sync(undefined,view);
+  const blocked=new Set<string>(),allow=(id:string)=>!blocked.has(id);
+  const readCandidates=(filter:ExactRootSelectionFilterV2)=>({binding,result:display.selectLooseRootsV2(binding,filter,allow,allow,allow)});
+  const ports={readCandidates,currentView:()=>currentView,currentLease:active,picks,log};
+  return {display,scene,binding,blocked,picks,log,ports,command:(name:string)=>dispatchExactSelectionCommandV2(name,ports),
+    targets:()=>resolveExactBatchSelectionV2(picks.get(),binding)?.targets.map(t=>t.id)??[],
+    replaceView:(next:KernelReadProjectionV2|undefined)=>{currentView=next;display.sync(undefined,next);},
+    retire:()=>{currentLease=undefined;}};
+}
+describe("exact whole-root command selection",()=>{
+  it("authenticates actual body, curve and point residents; supports independent filters and Invert",()=>{
+    const s=scene();
+    expect(s.command("SelAll")).toBe(true);expect(s.targets()).toEqual(["body","line","point"]);
+    const pick=s.picks.get().group!.bodies[0];
+    expect(s.binding.ownsBody(pick)).toBe(true);
+    expect(s.binding.ownsBody({...pick})).toBe(false);
+    expect(s.binding.faceEditSelection([pick])).toBeUndefined();
+    s.command("SelCrv");expect(s.targets()).toEqual(["line"]);
+    s.command("Invert");expect(s.targets()).toEqual(["body","point"]);
+    s.command("Invert");expect(s.targets()).toEqual(["line"]);
+    s.command("SelPt");expect(s.targets()).toEqual(["point"]);
+    s.command("SelAll");s.command("Invert");expect(s.picks.get().view).toBeUndefined();
+    s.display.dispose();
+  });
+  it("honors UI exclusion and native parent layer lock/visibility; never selects an excluded entity",()=>{
+    const v=makeView();
+    const graph:NonNullable<KernelReadProjectionV2["documentGraph"]>={status:"ready",metresPerUnit:1,unitSystem:4,sourceOmissions:[],
+      layers:[layer("normal",null,true,false),layer("locked",null,true,true),layer("child","locked",true,false),layer("hidden",null,false,false)],
+      groups:[],instances:[],definitions:[],definitionViews:[],materials:[],
+      objects:["body","line","point"].map((entityId,i)=>({id:"object-"+i,entityId,name:entityId,owner:{kind:"model"},mode:"normal",
+        layer:["normal","child","hidden"][i],material:null,material_source:"layer"}))};
+    const s=scene({...v,documentGraph:graph});s.command("SelAll");expect(s.targets()).toEqual(["body"]);
+    s.blocked.add("body");expect(s.targets()).toEqual([]);s.command("SelAll");expect(s.picks.get().view).toBeUndefined();
+    s.display.dispose();
+  });
+  it("invalidates minted whole-object proofs permanently on clipping, masking, revision/replacement and disposal",()=>{
+    const v=makeView(),s=scene(v);s.command("SelAll");const a=s.picks.get().group!,body=a.bodies[0],curve=a.curves[0],point=a.points![0];
+    s.display.clip([new THREE.Plane(new THREE.Vector3(1,0,0),0)]);expect(s.binding.ownsBody(body)).toBe(false);
+    const before=s.picks.get();s.command("SelAll");expect(s.picks.get()).toBe(before);
+    s.display.clip([]);expect(s.binding.ownsBody(body)).toBe(false);expect(s.binding.ownsCurve(curve)).toBe(false);expect(s.binding.ownsPoint(point)).toBe(false);
+    s.command("SelAll");const second=s.picks.get().group!.bodies[0];
+    const restore=s.display.maskV2(v,"body")!;restore.hide();expect(s.binding.ownsBody(second)).toBe(false);restore.restore();expect(s.binding.ownsBody(second)).toBe(false);
+    s.command("SelAll");const third=s.picks.get().group!.bodies[0];
+    s.replaceView({...v});expect(s.binding.ownsBody(third)).toBe(false);
+    s.replaceView(v);expect(s.binding.ownsBody(third)).toBe(false);
+    s.command("SelAll");const fourth=s.picks.get().group!.bodies[0];
+    s.retire();expect(s.binding.ownsBody(fourth)).toBe(false);
+    s.display.dispose();
+  });
+  it("refuses incomplete and organized graphs, absent renderer, unsupported native classification and stale/forged selections without replacing selection",()=>{
+    const s=scene();s.command("SelCrv");
+    const prior=s.picks.get();
+    for(const name of ["SelSrf","SelPolysrf"]) {expect(s.command(name)).toBe(true);expect(s.picks.get()).toBe(prior);}
+    expect(s.command("constructor")).toBe(false);
+    s.scene.remove(s.display.group);s.command("SelAll");expect(s.picks.get()).toBe(prior);s.scene.add(s.display.group);
+    // Forged renderer output and forged prior selection are refused as a whole.
+    const real=s.ports.readCandidates("all");expect(real.result.kind).toBe("ready");
+    if(real.result.kind==="ready"){
+      const realBody=real.result.hits.bodies[0];
+      dispatchExactSelectionCommandV2("SelAll",{...s.ports,readCandidates:()=>({...real,result:{kind:"ready",hits:{bodies:[{...realBody}],curves:[]}}})});
+      expect(s.picks.get()).toBe(prior);
+      s.picks.marquee(s.binding.view,{bodies:[{...real.result.hits.bodies[0]}],curves:[]},"replace");
+      const forged=s.picks.get();s.command("Invert");expect(s.picks.get()).toBe(forged);
+    }
+    s.display.dispose();
+    const incomplete=scene(makeView([...views,{entityId:"bad",display:{kind:"body",status:"unavailable",code:"tessellationRejected"}}]));
+    incomplete.command("SelAll");expect(incomplete.picks.get().view).toBeUndefined();expect(incomplete.log.mock.lastCall?.[1]).toContain("incomplete");
+    incomplete.display.dispose();
+    const g=makeView(),organized=scene({...g,documentGraph:{status:"ready",metresPerUnit:1,unitSystem:4,sourceOmissions:[],
+      layers:[layer("l",null,true,false)],groups:[{id:"g",name:"Group",members:["o"]}],objects:[{id:"o",entityId:"body",name:"Body",
+      mode:"normal",owner:{kind:"model"},layer:"l",material:null,material_source:"layer"}],
+      instances:[],definitions:[],definitionViews:[],materials:[]}});
+    organized.command("SelAll");expect(organized.picks.get().view).toBeUndefined();expect(organized.log.mock.lastCall?.[1]).toContain("Groups");
+    organized.display.dispose();
+  });
+});
