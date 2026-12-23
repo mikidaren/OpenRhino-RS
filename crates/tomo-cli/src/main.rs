@@ -185,6 +185,7 @@ fn help_text() -> &'static str {
        tomo3d kernel 3dm-metadata <input.3dm>\n\
        tomo3d kernel 3dm-standard-userstrings <input.3dm>\n\
        tomo3d kernel 3dm-table-coverage <input.3dm>\n\
+       tomo3d kernel 3dm-reference-view-summary <input.3dm>\n\
        tomo3d kernel 3dm-occurrences <checkpoint|archive.3dm> --root UUID --expect-revision N [--limit N]\n\
        tomo3d kernel 3dm-import <input.3dm> --checkpoint-out NEW.json\n\
        tomo3d kernel 3dm-export <checkpoint> --version 7|8 --expect-revision N --out NEW.3dm\n\
@@ -258,6 +259,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "kernel" if matches!(rest.first().map(String::as_str), Some("3dm-metadata")) => exact_cli::run_3dm_metadata(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("3dm-standard-userstrings")) => exact_cli::run_3dm_standard_userstrings(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("3dm-table-coverage")) => exact_cli::run_3dm_table_coverage(&rest[1..]),
+        "kernel" if matches!(rest.first().map(String::as_str), Some("3dm-reference-view-summary")) => exact_cli::run_3dm_reference_view_summary(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("3dm-occurrences")) => exact_cli::run_3dm_occurrences(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("3dm-import")) => exact_cli::run_3dm_import(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("3dm-export")) => exact_cli::run_3dm_export(&rest[1..]),

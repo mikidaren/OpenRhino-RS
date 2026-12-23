@@ -821,6 +821,63 @@ pub(crate) fn run_3dm_table_coverage(args: &[String]) -> CliResult<Value> {
     }
     Ok(out)
 }
+/// Count raw archive-coordinate reference views only for observed standard
+/// object-attribute owners; never a complete import, object selector or write.
+pub(crate) fn run_3dm_reference_view_summary(args: &[String]) -> CliResult<Value> {
+    use tomo_nurbs::brep::v2::BrepV2Error;
+    use tomo_nurbs::io_3dm_v2::{
+        open_native_3dm_local_reference, ArchiveLocal3dmGeometry, Native3dmUserStringOwner,
+    };
+    let a = ToolArgs::new(
+        args,
+        &[],
+        &[],
+        "kernel 3dm-reference-view-summary <input.3dm>",
+    )?;
+    if crate::scene::extension(a.path) != "3dm" {
+        return Err("native .3dm required".into());
+    }
+    let bytes = crate::exact_io::read_limited_bytes(a.path, crate::exact_io::MAX_EXACT_READ_BYTES)?;
+    let source_size = bytes.len();
+    let local = open_native_3dm_local_reference(bytes).map_err(|e| e.to_string())?;
+    let owners: Vec<_> = local
+        .standard_text_owner_counts()
+        .filter(|(o, _)| o.kind == Native3dmUserStringOwner::ObjectAttributes)
+        .take(257)
+        .collect();
+    if owners.len() > 256
+        || source_size
+            .checked_mul(owners.len())
+            .is_none_or(|n| n > 256 * 1024 * 1024)
+    {
+        return Err("reference view summary owner/scan budget exceeded".into());
+    }
+    let mut counts = BTreeMap::<&str, usize>::new();
+    let mut refused = BTreeMap::<&str, usize>::new();
+    for (owner, _) in &owners {
+        match local.peek_archive_local_geometry(owner.id) {
+            Ok(view) => {
+                let category = match view.geometry {
+                    ArchiveLocal3dmGeometry::Line { .. } => "line",
+                    ArchiveLocal3dmGeometry::Polyline { closed: true, .. } => "closed_polyline",
+                    ArchiveLocal3dmGeometry::Polyline { closed: false, .. } => "open_polyline",
+                    ArchiveLocal3dmGeometry::NurbsSurface { .. } => "polynomial_nurbs_surface",
+                };
+                *counts.entry(category).or_default() += 1;
+            }
+            Err(BrepV2Error::UnsupportedInterchange(_)) => {
+                *refused.entry("unsupported_profile").or_default() += 1
+            }
+            Err(_) => *refused.entry("invalid_or_unverified").or_default() += 1,
+        }
+    }
+    Ok(
+        json!({"inspection_only":true,"native_import_verified":false,"write_authorized":false,
+        "source_coordinates_only":true,"coverage":"standard_object_attribute_owners_only",
+        "observed_owner_count":owners.len(),"view_counts":counts,"refused_counts":refused,
+        "archive_version":local.archive_version(),"project_coordinates_verified":false}),
+    )
+}
 pub(crate) fn run_3dm_occurrences(args: &[String]) -> CliResult<Value> {
     use tomo_nurbs::brep::v2::{session::KernelSessionV2, session_document::DocumentIdV2};
     let a = ToolArgs::new(

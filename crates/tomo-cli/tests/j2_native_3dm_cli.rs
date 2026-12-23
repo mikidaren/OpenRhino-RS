@@ -322,3 +322,65 @@ fn independently_authored_table_coverage_cli_reports_nonempty_unrepresented_sett
         assert!(!s.exists("checkpoint.json"));
     }
 }
+
+#[test]
+fn reference_view_summary_cli_rejects_malformed_or_output() {
+    let s = Scratch::new();
+    s.write("not.3dm", b"not archive");
+    assert!(!s
+        .run(&["kernel", "3dm-reference-view-summary", "not.3dm"])
+        .status
+        .success());
+    assert!(!s
+        .run(&[
+            "kernel",
+            "3dm-reference-view-summary",
+            "not.3dm",
+            "--out",
+            "attempt.3dm"
+        ])
+        .status
+        .success());
+    assert!(!s.exists("attempt.3dm"));
+}
+
+#[test]
+#[ignore = "requires independently authored public fixture archives"]
+fn independently_authored_reference_view_summary_counts_only_actual_attribute_owners() {
+    let line = std::path::PathBuf::from(
+        std::env::var_os("TOMO3D_SYNTHETIC_USERSTRINGS_DIR").expect("Line fixture directory"),
+    );
+    let other = std::path::PathBuf::from(
+        std::env::var_os("TOMO3D_SYNTHETIC_USERSTRINGS_FOUR_DIR")
+            .expect("Other geometry fixture directory"),
+    );
+    for v in [7, 8] {
+        for (source, expected) in [
+            (line.join(format!("v{v}-attributes.3dm")), "line"),
+            (
+                other.join(format!("PolylineCurve-v{v}-attributes.3dm")),
+                "open_polyline",
+            ),
+            (
+                other.join(format!("NurbsSurface-v{v}-attributes.3dm")),
+                "polynomial_nurbs_surface",
+            ),
+        ] {
+            let original = std::fs::read(source).unwrap();
+            let s = Scratch::new();
+            s.write("input.3dm", &original);
+            let r = s.run(&["kernel", "3dm-reference-view-summary", "input.3dm"]);
+            assert!(r.status.success());
+            let d: serde_json::Value = serde_json::from_slice(&r.stdout).unwrap();
+            assert_eq!(d["observed_owner_count"], 1);
+            assert_eq!(d["view_counts"][expected], 1);
+            assert_eq!(d["inspection_only"], true);
+            assert_eq!(d["native_import_verified"], false);
+            assert_eq!(d["project_coordinates_verified"], false);
+            assert_eq!(d["write_authorized"], false);
+            assert!(d["refused_counts"].as_object().unwrap().is_empty());
+            assert!(!String::from_utf8_lossy(&r.stdout).contains("tomo.sample"));
+            assert_eq!(s.bytes("input.3dm"), original);
+        }
+    }
+}
