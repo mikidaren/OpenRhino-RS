@@ -32,6 +32,9 @@ type R<T> = Result<T, BrepV2Error>;
 
 #[path = "io_3dm_v2/archive_extrusion_view.rs"]
 mod archive_extrusion_view;
+#[path = "io_3dm_v2/archive_local_text_dot.rs"]
+mod archive_local_text_dot;
+pub use archive_local_text_dot::{ArchiveLocalTextDotNote, Native3dmTextDotReview};
 #[path = "io_3dm_v2/archive_local_view.rs"]
 mod archive_local_view;
 #[path = "io_3dm_v2/prepare_reference_extrusion.rs"]
@@ -88,8 +91,8 @@ pub use role_group_reference::{
 #[path = "io_3dm_v2/role_layer_binding.rs"]
 mod role_layer_binding;
 pub use role_layer_binding::{
-    ArchiveRoleLayerClaim, Native3dmRoleLayerEvidence, Native3dmRoleLayerMatch,
-    Native3dmRoleObject, Native3dmRoleObjectKind,
+    ArchiveLocalUnboundMember, ArchiveRoleLayerClaim, Native3dmRoleLayerEvidence,
+    Native3dmRoleLayerMatch, Native3dmRoleObject, Native3dmRoleObjectKind,
 };
 
 #[path = "io_3dm_v2/metadata_inventory.rs"]

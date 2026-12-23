@@ -4,7 +4,7 @@ use super::standard_user_strings::{self as strings, Collector, Native3dmUserStri
 use super::*;
 use serde::Serialize;
 const LIMIT: usize = 200_000;
-const UUID_TEXT_DOT: [u8; 16] = [
+pub(super) const UUID_TEXT_DOT: [u8; 16] = [
     0x02, 0x83, 0x19, 0x74, 0xf4, 0xcd, 0x95, 0x4f, 0x96, 0x09, 0x6d, 0x68, 0x4f, 0x22, 0xab, 0x37,
 ];
 
@@ -123,7 +123,7 @@ pub struct Native3dmMetadataInventory {
     pub object_records: usize,
     pub omitted_records: Vec<Native3dmMetadataOmission>,
 }
-fn decode_text_dot(
+pub(super) fn decode_text_dot(
     data: Chunk<'_>,
     scale: f64,
     id: [u8; 16],

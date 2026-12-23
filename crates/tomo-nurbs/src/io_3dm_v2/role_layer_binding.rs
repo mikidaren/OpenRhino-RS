@@ -19,6 +19,13 @@ pub enum Native3dmRoleObjectKind {
     OtherArchiveClass,
 }
 
+/// Local inventory of a carrier in a layer that was not included in
+/// reviewed claims. No role inference, import eligibility or geometry proof.
+pub struct ArchiveLocalUnboundMember {
+    pub object_id: [u8; 16],
+    pub layer_id: [u8; 16],
+    pub kind: Native3dmRoleObjectKind,
+}
 pub struct Native3dmRoleObject {
     object_id: [u8; 16],
     object_table_ordinal: usize,
@@ -101,6 +108,31 @@ impl<'a> Native3dmRoleLayerEvidence<'a> {
     }
     pub fn unbound_object_count(&self) -> usize {
         self.unbound_object_count
+    }
+    /// Exact immutable source inventory, not inferred by subtraction. Local
+    /// reference browsing only; an inconsistent index refuses the entire result.
+    pub fn unbound_members(&self) -> R<Vec<ArchiveLocalUnboundMember>> {
+        let bound: BTreeSet<_> = self.rows.iter().map(|r| r.layer_index).collect();
+        let mut out = Vec::new();
+        for o in self.source.source_index.objects() {
+            if bound.contains(&o.layer_index) {
+                continue;
+            }
+            let layer_id = *self
+                .source
+                .layer_ids
+                .get(&o.layer_index)
+                .ok_or_else(|| bad("unbound member missing exact layer"))?;
+            out.push(ArchiveLocalUnboundMember {
+                object_id: o.id,
+                layer_id,
+                kind: classify(o.class_id, o.kind),
+            });
+        }
+        if out.len() != self.unbound_object_count {
+            return Err(bad("unbound member inventory changed"));
+        }
+        Ok(out)
     }
 }
 
@@ -348,6 +380,18 @@ mod tests {
             assert_eq!(result.matches().len(), 2);
             assert_eq!(result.unbound_object_count(), 1);
             assert_eq!(result.unbound_layer_count(), 2);
+            let unbound = result.unbound_members().unwrap();
+            assert_eq!(unbound.len(), 1);
+            let raw_unbound = &file.source_index.objects()[2];
+            assert_eq!(unbound[0].object_id, raw_unbound.id);
+            assert_eq!(
+                unbound[0].layer_id,
+                file.layer_ids[&raw_unbound.layer_index]
+            );
+            assert!(result
+                .matches()
+                .iter()
+                .all(|r| r.layer().1 != unbound[0].layer_id));
             for (role, layer_name, kind, ordinal) in [
                 (
                     "紧固 构件",
