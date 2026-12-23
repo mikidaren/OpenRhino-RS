@@ -5,7 +5,7 @@ import {projectKernelReadReplyV2,type KernelReadProjectionV2} from "./kernelRead
 import {bindKernelViewportV2} from "./kernelViewportV2";
 import {bindExactSubobjectEditV2} from "./exactSubobjectEditV2";
 
-const lease={documentId:"public-doc",revision:4},reply={...lease,nativeFocus:"unavailable",selectionStatus:"unavailable",selectionGeneration:null,planeGeneration:null};
+const lease={documentId:"public-doc",revision:4},reply={...lease,nativeWindowFocus:"verified",nativeFocus:"unavailable",selectionStatus:"unavailable",selectionGeneration:null,planeGeneration:null};
 const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
 const body={kind:"body",status:"ready",placement,positions:[[0,0,0],[1,0,0],[0,1,0]],normals:[[0,0,1],[0,0,1],[0,0,1]],
   indices:[0,1,2],edges:[[0,0,0],[1,0,0]],triangleFaceIds:["native-face"],edgeSegmentIds:["native-edge"]};
@@ -29,6 +29,8 @@ describe("read-only selection context",()=>{
     expect(read.mock.calls).toEqual([[{documentId:"public-doc",expectedRevision:4}]]);
     expect(text).toContain('"revision":4');expect(text).toContain('"undoDepth":2');expect(text).toContain('"viewportSelectionGeneration":1');
     expect(text).toContain('{"kind":"body","entityId":"native-body"}');expect(text).not.toContain("native-face");
+    expect(text).toContain('"windowFocus":"verified","documentFocus":"unavailable"');
+    expect(text).toContain("native focus is a host-read snapshot, not focus at display time");
     expect(text).toContain("native live selection unavailable");
   });
   it("requires both resident proof and the real projected entity for every member of a mixed selection",async()=>{
@@ -83,11 +85,12 @@ describe("read-only selection context",()=>{
   it("omits IDs on refused or malformed host replies and does not call native IPC in the web app",async()=>{
     const {ports}=setup();
     for(const read of [async()=>{throw Error("staleDocumentOrRevision");},async()=>({...reply,revision:3}),async()=>({...reply,nativeFocus:"verified"}),
-      async()=>({...reply,selectionStatus:"verified"}),async()=>({...reply,selectionGeneration:2})])
+      async()=>({...reply,nativeWindowFocus:"unavailable"}),async()=>({...reply,selectionStatus:"verified"}),async()=>({...reply,selectionGeneration:2})])
       expect(await describeSelectionContextV2(ports,false,read)).not.toContain("native-body");
     const read=vi.fn();ports.isTauri=false;
     const result=await describeSelectionContextV2(ports,false,read);expect(read).not.toHaveBeenCalled();
     expect(result).toContain('"runtime":"web"');expect(result).toContain("native live selection unavailable");
+    expect(result).not.toContain("host-read snapshot");
   });
 });
 
@@ -101,4 +104,25 @@ it("validates and reports both ordered retained picks; never silently drops the 
   expect(await report()).not.toContain("native-face");
   picks.body(start,{intent:"subObject",previous:edge,pick:binding.resolve(cache,"edge",0)!});
   expect(await report()).toMatch(/viewport picks 1: .*native-edge/);
+});
+
+it.each(["blur","resize","pagehide"])("does not publish an old native-window observation after %s",async(type)=>{
+  const {ports}=setup(),surface=new EventTarget();
+  vi.stubGlobal("window",surface);
+  try{
+    let release!:()=>void;
+    const result=describeSelectionContextV2(ports,false,async()=>{
+      await new Promise<void>(done=>{release=done;});return reply;
+    });
+    surface.dispatchEvent(new Event(type));
+    release();
+    expect(await result).toContain("result discarded");
+    expect(await result).not.toContain("native-body");
+  }finally{vi.unstubAllGlobals();}
+});
+
+it.each(["nativeWindowNotFocused","nativeWindowChanged"])("explains the %s refusal without IDs",async(reason)=>{
+  const {ports}=setup();
+  const result=await describeSelectionContextV2(ports,true,async()=>{throw reason;});
+  expect(result).toContain("重新聚焦再查询");expect(result).not.toContain("native-body");
 });

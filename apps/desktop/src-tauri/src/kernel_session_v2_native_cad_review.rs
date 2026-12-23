@@ -25,7 +25,7 @@ pub use picked_source::NativePickedCadFile;
 
 #[path = "kernel_session_v2_selection_context.rs"]
 mod selection_context;
-pub(crate) use selection_context::{SelectionContextRequest, SelectionContext};
+pub(crate) use selection_context::{MainWindowChange, SelectionContextRequest, SelectionContext};
 
 const NATIVE_REVIEW_LIFETIME: Duration = Duration::from_secs(120);
 
@@ -135,7 +135,7 @@ impl NativeCadReviewInput {
 }
 
 struct ActiveScope {
-    /// Pin taken on focus entry, used only for incarnation identity.
+    /// Pin at the last trusted activation. A newer revision must be re-observed.
     document: NativeDocumentRevisionV2,
     activation: Arc<()>,
     selection_version: u64,
@@ -165,6 +165,8 @@ struct PendingReview {
 
 #[derive(Default)]
 pub(super) struct NativeCadReviewState {
+    // Minted ONLY on a native window focus event; never identifies a document or pane.
+    focused_window: Option<Arc<()>>,
     active: Option<ActiveScope>,
     // A dropped/failed parse releases its reservation via Arc, even on panic.
     // A scope change does not permit a second simultaneous expensive parse.
@@ -193,7 +195,7 @@ impl NativeCadReviewState {
 
 impl NativeKernelSessionV2 {
     /// Focus tracking is supplied by the trusted native owner, not by review
-    /// inputs. Refreshing the same focused incarnation does not reset versions.
+    /// inputs. Refreshing the same revision preserves versions; revisions do not.
     pub fn set_native_cad_review_document(
         &self,
         document_id: &str,
@@ -211,12 +213,10 @@ impl NativeKernelSessionV2 {
             .1
             .lock()
             .map_err(|_| NativeCadReviewError::HostUnavailable)?;
-        if let Some(active) = review.active.as_mut()
-            .filter(|active| active.document.same_incarnation(&document))
-        {
-            // A trusted focus refresh after an edit can identify the new
-            // revision; it does not revive any captured review or selected IDs.
-            active.document = document;
+        if review.active.as_ref().is_some_and(|active| {
+            active.document.same_incarnation(&document)
+                && registry.is_native_document_revision_current(&active.document)
+        }) {
             return Ok(());
         }
         review.active = Some(ActiveScope {
@@ -250,6 +250,7 @@ impl NativeKernelSessionV2 {
     }
 
     fn advance_review_view_version(&self, document_id: &str, selection: bool) -> Result<()> {
+        let registry = self.0.lock().map_err(|_| NativeCadReviewError::HostUnavailable)?;
         let mut review = self
             .1
             .lock()
@@ -257,7 +258,8 @@ impl NativeKernelSessionV2 {
         let active = review
             .active
             .as_mut()
-            .filter(|active| active.document.document_id() == document_id)
+            .filter(|active| active.document.document_id() == document_id
+                && registry.is_native_document_revision_current(&active.document))
             .ok_or(NativeCadReviewError::ContextUnavailable)?;
         let version = if selection {
             &mut active.selection_version
@@ -309,7 +311,8 @@ impl NativeKernelSessionV2 {
         let active = review
             .active
             .as_ref()
-            .filter(|active| active.document.same_incarnation(&document))
+            .filter(|active| active.document.same_incarnation(&document)
+                && registry.is_native_document_revision_current(&active.document))
             .ok_or(NativeCadReviewError::ContextUnavailable)?;
         let scope = CapturedScope {
             document,

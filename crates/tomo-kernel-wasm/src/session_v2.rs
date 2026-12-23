@@ -779,10 +779,76 @@ pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
     }.to_string()
 }
 
+fn bbox_span<I: Iterator<Item = Vec3>>(points: I) -> f64 {
+    let mut min = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+    let mut max = Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let mut any = false;
+    for p in points {
+        if !p.x.is_finite() || !p.y.is_finite() || !p.z.is_finite() {
+            continue;
+        }
+        any = true;
+        min.x = min.x.min(p.x);
+        min.y = min.y.min(p.y);
+        min.z = min.z.min(p.z);
+        max.x = max.x.max(p.x);
+        max.y = max.y.max(p.y);
+        max.z = max.z.max(p.z);
+    }
+    if any {
+        min.distance(max)
+    } else {
+        0.0
+    }
+}
+
+/// Rhino-style scale-adaptive display chord tolerance (render mesh only).
+/// Never changes authoritative Rust NURBS math or strict export/analysis tolerances.
+fn adaptive_body_display_tolerance(body: &tomo_nurbs::brep::v2::BrepBodyV2, base_tol: f64) -> f64 {
+    use tomo_nurbs::brep::v2::Surface3D;
+    let mut span = bbox_span(
+        body.vertices.iter().map(|v| v.position).chain(
+            body.faces.iter().flat_map(|f| match &f.surface {
+                Surface3D::NurbsSurface { surface } => {
+                    surface.control_points.iter().map(|cp| cp.pos).collect::<Vec<_>>()
+                }
+                _ => Vec::new(),
+            }),
+        ),
+    );
+    for f in &body.faces {
+        let bound = match &f.surface {
+            Surface3D::Sphere { radius, .. } | Surface3D::Cylinder { radius, .. } => 2.0 * radius.abs(),
+            Surface3D::Torus {
+                major_radius,
+                minor_radius,
+                ..
+            } => 2.0 * (major_radius.abs() + minor_radius.abs()),
+            _ => 0.0,
+        };
+        if bound.is_finite() {
+            span = span.max(bound);
+        }
+    }
+    if span.is_finite() && span > 0.0 {
+        base_tol.max(span * 0.002)
+    } else {
+        base_tol
+    }
+}
+
+fn adaptive_curve_display_tolerance(span: f64, base_tol: f64) -> f64 {
+    if span.is_finite() && span > 0.0 {
+        base_tol.max(span * 0.0005)
+    } else {
+        base_tol
+    }
+}
+
 fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
     let data = match entity {
         KernelEntityV2::Point { point, .. } => json!({"kind":"point","status":"ready","point":point}),
-        KernelEntityV2::Body { body } => match tessellate::tessellate(body, tolerance) {
+        KernelEntityV2::Body { body } => match tessellate::tessellate(body, adaptive_body_display_tolerance(body, tolerance)) {
             Ok(d) => json!({
                 "kind":"body", "status":"ready", "placement":d.placement,
                 "positions":d.mesh.positions, "normals":d.mesh.normals,
@@ -815,16 +881,17 @@ fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
             }
         }
         KernelEntityV2::Curve { curve: Curve3D::NurbsCurve { curve }, .. } => {
-            display_rational_curve(curve,tolerance).unwrap_or_else(||
+            let span = bbox_span(curve.control_points.iter().map(|cp| cp.pos));
+            display_rational_curve(curve, adaptive_curve_display_tolerance(span, tolerance)).unwrap_or_else(||
                 json!({"kind":"curve","status":"unavailable","code":"nurbsDisplayUnrepresentable"}))
         }
         KernelEntityV2::Curve { curve: Curve3D::Circle { frame, radius }, .. } => {
             display_conic_curve(*frame,*radius,tomo_nurbs::brep::v2::ParameterRange{
-                min:0.,max:std::f64::consts::TAU},true,tolerance).unwrap_or_else(||
+                min:0.,max:std::f64::consts::TAU},true,adaptive_curve_display_tolerance(2.0 * radius.abs(), tolerance)).unwrap_or_else(||
                 json!({"kind":"curve","status":"unavailable","code":"conicDisplayUnrepresentable"}))
         }
         KernelEntityV2::Curve { curve: Curve3D::Arc { frame, radius, angles }, .. } => {
-            display_conic_curve(*frame,*radius,*angles,false,tolerance).unwrap_or_else(||
+            display_conic_curve(*frame,*radius,*angles,false,adaptive_curve_display_tolerance(2.0 * radius.abs(), tolerance)).unwrap_or_else(||
                 json!({"kind":"curve","status":"unavailable","code":"conicDisplayUnrepresentable"}))
         }
         KernelEntityV2::Curve { .. } => {

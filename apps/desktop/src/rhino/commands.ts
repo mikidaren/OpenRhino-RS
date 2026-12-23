@@ -2611,8 +2611,8 @@ const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, E
     options: turn,
   }],
   ["Rotate3D", {
-    summary: "Rotate one selected exact body about a world axis",
-    prompt: "Rotate3D — specify Angle= in degrees and the world Center= and Axis=.",
+    summary: "Rotate selected exact objects around a 3D axis",
+    prompt: "Rotate3D: pick start and end of rotation axis, then angle or reference points.",
     options: turn,
   }],
   ["Scale", {

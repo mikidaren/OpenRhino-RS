@@ -66,10 +66,10 @@ const generation=(n:unknown)=>typeof n==="number"&&Number.isSafeInteger(n)&&n>=0
 function nativeScope(value:unknown,lease:KernelReadLeaseV2){
   if(!value||typeof value!=="object")return;
   const r=value as Record<string,unknown>;
-  if(r.documentId!==lease.documentId||r.revision!==lease.revision||r.selectionStatus!=="unavailable")return;
-  if(r.nativeFocus==="unavailable"&&r.selectionGeneration===null&&r.planeGeneration===null)return {focus:"unavailable"};
+  if(r.documentId!==lease.documentId||r.revision!==lease.revision||r.nativeWindowFocus!=="verified"||r.selectionStatus!=="unavailable")return;
+  if(r.nativeFocus==="unavailable"&&r.selectionGeneration===null&&r.planeGeneration===null)return {windowFocus:"verified",documentFocus:"unavailable"};
   if(r.nativeFocus==="verified"&&generation(r.selectionGeneration)&&generation(r.planeGeneration))
-    return {focus:"verified",selectionGeneration:r.selectionGeneration,planeGeneration:r.planeGeneration};
+    return {windowFocus:"verified",documentFocus:"verified",selectionGeneration:r.selectionGeneration,planeGeneration:r.planeGeneration};
 }
 
 /** Read-only, for a human inspecting the workbench. IDs are never passed to the host as a selection
@@ -88,14 +88,31 @@ export async function describeSelectionContextV2(p:SelectionContextPortsV2|undef
     exactPicks.version===epoch&&exactPicks.get()===snapshot;};
   let host:ReturnType<typeof nativeScope>;
   if(p.isTauri){
-    try{host=nativeScope(await read({documentId:lease.documentId,expectedRevision:lease.revision}),lease);}catch{/* fail closed */}
+    // A delayed native reply cannot describe this view if its webview moved on
+    // while the response was in transit. Browser events only revoke, never grant.
+    const surface=typeof window==="undefined"?undefined:window;
+    let changed=false,unfocused=false;
+    const invalidate=()=>{changed=true;};
+    const events=["blur","resize","pagehide"] as const;
+    for(const e of events)surface?.addEventListener(e,invalidate);
+    try{host=nativeScope(await read({documentId:lease.documentId,expectedRevision:lease.revision}),lease);}catch(reason){
+      if(reason==="nativeWindowChanged")changed=true;
+      if(reason==="nativeWindowNotFocused")unfocused=true;
+    }
+    finally{for(const e of events)surface?.removeEventListener(e,invalidate);}
     if(!current())return stale;
+    if(changed||unfocused)return zh?"SelectionContext：主窗口未聚焦或视口已改变；请重新聚焦再查询，不报告对象 ID。":
+      "SelectionContext: main window not focused or view changed; result discarded. Refocus and query again.";
     if(!host)return zh?"SelectionContext：原生宿主无法核验当前上下文；不报告对象 ID。":"SelectionContext: native host could not verify this context; no IDs reported.";
   }
   const targets=viewportTargets(p,b,snapshot);
   if(!current())return stale;
   if(!targets)return zh?"SelectionContext：当前文档中无法核验完整视口选集；不报告对象 ID。":"SelectionContext: the complete viewport selection could not be verified; no IDs reported.";
-  const native=zh?"原生实时选集不可验证":"native live selection unavailable";
+  // A native move/DPI/close-request event can occur after the host sampled its
+  // window but before this text appears, without a corresponding DOM event.
+  const sampled=host?(zh?"原生焦点是宿主读取时的快照，不代表结果显示时的焦点；":
+    "native focus is a host-read snapshot, not focus at display time; "):"";
+  const native=sampled+(zh?"原生实时选集不可验证":"native live selection unavailable");
   const visible=targets.length?JSON.stringify(targets.slice(0,8)):(zh?"无已核验的根对象或子拓扑拾取":"no verified root or subtopology picks");
   return 'SelectionContext: '+JSON.stringify({documentId:lease.documentId,revision:lease.revision,viewportSelectionGeneration:epoch,
     undoDepth:view.undoDepth,redoDepth:view.redoDepth,...(host?{nativeScope:host}:{runtime:"web"})})+

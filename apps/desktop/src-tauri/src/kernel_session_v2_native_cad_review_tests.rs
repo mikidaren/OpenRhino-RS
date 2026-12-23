@@ -172,6 +172,11 @@ fn actual_model_revision_and_close_invalidate_an_otherwise_valid_review() {
         host.confirm_native_cad_review(&old),
         Err(NativeCadReviewError::Stale)
     ));
+    assert!(matches!(
+        host.prepare_native_cad_review("review-active", 1, NativeCadReviewInput::Dxf(drawing(1))),
+        Err(NativeCadReviewError::ContextUnavailable)
+    ));
+    host.set_native_cad_review_document("review-active", 1).unwrap();
     let (current, _) = host
         .prepare_native_cad_review("review-active", 1, NativeCadReviewInput::Dxf(drawing(1)))
         .unwrap();
@@ -291,9 +296,10 @@ fn selection_context_reports_native_focus_only_for_requested_live_scope() {
     let host = NativeKernelSessionV2::default();
     open(&host, "review-active");
     let request = || serde_json::from_value(json!({"documentId":"review-active","expectedRevision":0})).unwrap();
-    let snapshot = || serde_json::to_value(host.selection_context(request()).unwrap()).unwrap();
+    host.observe_main_window(MainWindowChange::Focused);
+    let snapshot = || serde_json::to_value(host.selection_context(request(), host.observe_focused_window().unwrap()).unwrap()).unwrap();
     let initial = snapshot();
-    assert_eq!(initial, json!({"documentId":"review-active","revision":0,"nativeFocus":"unavailable",
+    assert_eq!(initial, json!({"documentId":"review-active","revision":0,"nativeWindowFocus":"verified","nativeFocus":"unavailable",
         "selectionGeneration":null,"planeGeneration":null,"selectionStatus":"unavailable"}));
     let before = checkpoint(&host, 0);
     host.set_native_cad_review_document("review-active", 0).unwrap();
@@ -316,8 +322,12 @@ fn selection_context_reports_native_focus_only_for_requested_live_scope() {
 #[test]
 fn stale_context_after_history_and_close_is_not_a_live_selection() {
     let host = open_active();
+    host.observe_main_window(MainWindowChange::Focused);
+    host.set_native_cad_review_document("review-active", 0).unwrap();
+    host.note_native_cad_review_selection_change("review-active").unwrap();
+    host.note_native_cad_review_plane_change("review-active").unwrap();
     let context = |rev| host.selection_context(serde_json::from_value(json!({
-        "documentId":"review-active","expectedRevision":rev})).unwrap());
+        "documentId":"review-active","expectedRevision":rev})).unwrap(), host.observe_focused_window().unwrap());
     call(&host, json!({"protocolVersion":2,"op":"execute","documentId":"review-active","expectedRevision":0,
         "command":{"type":"line","id":"native-line","start":{"x":0,"y":0,"z":0},"end":{"x":1,"y":0,"z":0}}}));
     assert_eq!(context(0).unwrap_err(), "staleDocumentOrRevision");
@@ -325,6 +335,12 @@ fn stale_context_after_history_and_close_is_not_a_live_selection() {
         call(&host, json!({"protocolVersion":2,"op":"execute","documentId":"review-active",
             "expectedRevision":rev,"command":{"type":op}}));
         assert_eq!(context(rev).unwrap_err(), "staleDocumentOrRevision");
+        assert!(matches!(host.pick_native_cad_review("review-active", rev + 1,
+            || panic!("an old focus entered the native picker")), Err(NativeCadReviewError::ContextUnavailable)));
+        assert!(matches!(host.note_native_cad_review_selection_change("review-active"),
+            Err(NativeCadReviewError::ContextUnavailable)));
+        assert!(matches!(host.note_native_cad_review_plane_change("review-active"),
+            Err(NativeCadReviewError::ContextUnavailable)));
     }
     let post_history = serde_json::to_value(context(3).unwrap()).unwrap();
     assert_eq!(post_history["nativeFocus"], "unavailable");
@@ -332,6 +348,8 @@ fn stale_context_after_history_and_close_is_not_a_live_selection() {
     host.set_native_cad_review_document("review-active", 3).unwrap();
     let refocused = serde_json::to_value(context(3).unwrap()).unwrap();
     assert_eq!(refocused["nativeFocus"], "verified");
+    assert_eq!(refocused["selectionGeneration"], 0);
+    assert_eq!(refocused["planeGeneration"], 0);
     assert_eq!(refocused["selectionStatus"], "unavailable");
     call(&host, json!({"protocolVersion":2,"op":"close","documentId":"review-active","expectedRevision":3}));
     assert_eq!(context(3).unwrap_err(), "staleDocumentOrRevision");
@@ -342,4 +360,46 @@ fn native_context_query_has_no_external_selection_or_authority_input() {
     assert!(serde_json::from_value::<super::SelectionContextRequest>(json!({
         "documentId":"review-active","expectedRevision":0,"selectedIds":["body"]
     })).is_err());
+}
+
+#[test]
+fn actual_registry_focus_alone_does_not_promote_a_background_document() {
+    let host = NativeKernelSessionV2::default();
+    open(&host, "foreground");
+    let before = call(&host, json!({"protocolVersion":2,"op":"checkpoint",
+        "documentId":"foreground","expectedRevision":0}))["result"]["archive"].clone();
+    call(&host, json!({"protocolVersion":2,"op":"stage_open","documentId":"staged","archive":before}));
+    let ctx = |id, ticket| host.selection_context(
+        serde_json::from_value(json!({"documentId":id,"expectedRevision":0})).unwrap(), ticket);
+    assert!(host.observe_focused_window().is_err());
+    host.observe_main_window(MainWindowChange::Focused);
+    for id in ["foreground", "staged"] {
+        let report = serde_json::to_value(ctx(id, host.observe_focused_window().unwrap()).unwrap()).unwrap();
+        assert_eq!(report["nativeWindowFocus"], "verified");
+        assert_eq!(report["nativeFocus"], "unavailable");
+        assert_eq!(report["selectionStatus"], "unavailable");
+    }
+    let prior = host.observe_focused_window().unwrap();
+    host.observe_main_window(MainWindowChange::Unfocused);
+    assert!(host.observe_focused_window().is_err());
+    host.observe_main_window(MainWindowChange::Focused);
+    assert_eq!(ctx("foreground", prior).unwrap_err(), "nativeWindowChanged");
+}
+
+#[test]
+fn moving_resizing_or_rescaling_invalidates_the_old_review_without_changing_history() {
+    let host = NativeKernelSessionV2::default();
+    open(&host, "review-active");
+    let before = checkpoint(&host, 0);
+    host.observe_main_window(MainWindowChange::Focused);
+    host.set_native_cad_review_document("review-active", 0).unwrap();
+    let old = host.observe_focused_window().unwrap();
+    let pending = small_stamp(&host);
+    host.observe_main_window(MainWindowChange::ViewInvalidated);
+    assert!(matches!(host.confirm_native_cad_review(&pending), Err(NativeCadReviewError::UnknownStamp)));
+    let request = || serde_json::from_value(json!({"documentId":"review-active","expectedRevision":0})).unwrap();
+    assert_eq!(host.selection_context(request(), old).unwrap_err(), "nativeWindowChanged");
+    let new = host.selection_context(request(), host.observe_focused_window().unwrap()).unwrap();
+    assert_eq!(serde_json::to_value(new).unwrap()["nativeFocus"], "unavailable");
+    assert_eq!(checkpoint(&host, 0), before);
 }

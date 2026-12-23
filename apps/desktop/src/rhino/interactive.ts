@@ -23,7 +23,7 @@ type Pt = [number, number, number];
 
 export const INTERACTIVE_VIEWPORT_COMMANDS: ReadonlySet<string> = new Set([
   "Rectangle", "Box", "Circle", "Cylinder", "Sphere", "Cone", "Torus", "Plane", "Line", "Polyline",
-  "InterpCrv", "Arc", "ArcCenter", "Polygon", "Move", "Copy", "Rotate", "Scale", "Scale1D", "Scale2D", "Mirror", "ExtrudeCrv", "Distance", "Angle",
+  "InterpCrv", "Arc", "ArcCenter", "Polygon", "Move", "Copy", "Rotate", "Rotate3D", "Scale", "Scale1D", "Scale2D", "Mirror", "ExtrudeCrv", "Distance", "Angle",
   "ArrayLinear", "ArrayPolar", "Array", "Block", "Insert",
   "Dot", "Text", "Leader", "Dim", "DimAligned", "PointLight", "Spotlight",
 ]);
@@ -48,6 +48,8 @@ export interface SessionStepOutcome {
     targetIds: string[];
     translate?: [number, number, number];
     rotateDegZ?: number;
+    /** Unit axis vector for 3D arbitrary-axis rotation (Rotate3D). */
+    rotateAxis?: [number, number, number];
     polarNormal?: Pt;
     scaleFactor?: number;
     /** Unrounded arguments for the native exact scale-reference command. */
@@ -124,7 +126,7 @@ function extrusionOptionMetres(s: InteractiveSessionState): number | null {
 function isYes(v: string | undefined): boolean { return ["yes", "true", "1", "on"].includes((v ?? "").trim().toLowerCase()); }
 function centerYes(s: InteractiveSessionState): boolean { return isYes(optVal(s.options, ["Center"])); }
 const centerArcDirection=(s:InteractiveSessionState)=>readCenterArcDirection(optVal(s.options,["Direction"]))??"CCW";
-const COPY_TRANSFORM_COMMANDS: readonly string[] = ["Scale1D", "Scale2D", "Scale", "Rotate", "Mirror"];
+const COPY_TRANSFORM_COMMANDS: readonly string[] = ["Scale1D", "Scale2D", "Scale", "Rotate", "Rotate3D", "Mirror"];
 function copyYes(s: InteractiveSessionState): boolean { return isYes(optVal(s.options, ["Copy"])); }
 
 function uniformScaleOutcome(s: InteractiveSessionState, pivot: Pt, factor: number, reference?:[number,number]): SessionStepOutcome {
@@ -169,7 +171,7 @@ function exactPolarPreview(s:InteractiveSessionState,angle:number):SessionStepOu
     return continueOut(s,{logMessage:"ArrayPolar: exact polar arrays require unique 90° quarter turns about a world axis."});
   return continueOut({...s,stepIndex:3,options:{...s.options,Angle:String(angle)}});
 }
-const SELECTING_COMMANDS: readonly string[] = ["Move", "Copy", "Rotate", "Scale", "Scale1D", "Scale2D", "Mirror", "ArrayLinear", "ArrayPolar", "Array"];
+const SELECTING_COMMANDS: readonly string[] = ["Move", "Copy", "Rotate", "Rotate3D", "Scale", "Scale1D", "Scale2D", "Mirror", "ArrayLinear", "ArrayPolar", "Array"];
 function cloneSession(s: PrimitivePickerSession, picked?: Pt[]): PrimitivePickerSession {
   const next={ ...s, options: { ...s.options }, pickedPoints: (picked ?? s.pickedPoints).map(copyPt), selectedTargetIds: [...s.selectedTargetIds] };
   if(next.pickedPoints.length<2)delete next.exactBoxMillimetres;
@@ -228,6 +230,11 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
       if (n === 0) return P(0, "Center of rotation:");
       if (n === 1) return P(1, "Angle or first reference point:");
       return P(2, "Second reference point:");
+    case "Rotate3D":
+      if (n === 0) return P(0, "Start of rotation axis:");
+      if (n === 1) return P(1, "End of rotation axis:");
+      if (n === 2) return P(2, "Angle or first reference point:");
+      return P(3, "Second reference point:");
     case "Scale":
       if (n === 0) return P(0, "Base point (origin of scale):");
       if (n === 1) return P(1, "Scale factor or first reference point:");
@@ -398,6 +405,24 @@ function smoothCurve(pts: Pt[], closed: boolean, kind: CurveData["kind"]): Curve
   return { points: out, closed, kind };
 }
 function cross(a: Pt, b: Pt): Pt { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+function pointAxisPerp(origin: Pt, axisEnd: Pt, pt: Pt): Pt | null {
+  const axisDir = sub(axisEnd, origin);
+  const axisLen = Math.hypot(axisDir[0], axisDir[1], axisDir[2]);
+  if (!Number.isFinite(axisLen) || axisLen < 1e-12) return null;
+  const u: Pt = [axisDir[0] / axisLen, axisDir[1] / axisLen, axisDir[2] / axisLen];
+  const d = sub(pt, origin);
+  const along = dot(d, u);
+  const perp: Pt = [d[0] - along * u[0], d[1] - along * u[1], d[2] - along * u[2]];
+  return Math.hypot(perp[0], perp[1], perp[2]) > 1e-12 ? perp : null;
+}
+function axisSignedAngleDeg(origin: Pt, axisEnd: Pt, refPt: Pt, targetPt: Pt): number | null {
+  const u = normPt(sub(axisEnd, origin), [0, 0, 0]);
+  if (Math.hypot(u[0], u[1], u[2]) < 0.5) return null;
+  const v1 = pointAxisPerp(origin, axisEnd, refPt);
+  const v2 = pointAxisPerp(origin, axisEnd, targetPt);
+  if (!v1 || !v2) return null;
+  return (Math.atan2(dot(crossPt(v1, v2), u), dot(v1, v2)) * 180) / Math.PI;
+}
 function normPt(a: Pt, fb: Pt): Pt { const l = Math.hypot(a[0], a[1], a[2]); return l < 1e-12 || !Number.isFinite(l) ? fb : [a[0] / l, a[1] / l, a[2] / l]; }
 function arcFromCenter(c: Pt, start: Pt, end: Pt): CurveData {
   const radius = distXY(c, start) || dist(c, start);
@@ -666,6 +691,17 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string, 
       if (!p1) break;
       const deg = p2 ? turnDirection(s, sub(p2, p0)) - turnDirection(s, sub(p1, p0)) : turnDirection(s, sub(p1, p0));
       return commitOut({ transformAction: { kind: "rotate", targetIds: [...s.selectedTargetIds], rotateDegZ: deg, pivot: copyPt(p0), copy: copyYes(s) }, logMessage: `Rotate: ${fmt(deg)}° about (${fmt2(p0[0])}, ${fmt2(p0[1])}, ${fmt2(p0[2])})` });
+    }
+    case "Rotate3D": {
+      const p3 = pts[3];
+      if (!p1 || !p2 || !p3) break;
+      const u = normPt(sub(p1, p0), [0, 0, 1]);
+      const deg = axisSignedAngleDeg(p0, p1, p2, p3);
+      if (deg === null) return cancelOut("Rotate3D cancelled: invalid axis or reference point.");
+      return commitOut({
+        transformAction: { kind: "rotate", targetIds: [...s.selectedTargetIds], rotateDegZ: deg, rotateAxis: u, pivot: copyPt(p0), copy: copyYes(s) },
+        logMessage: `Rotate3D: ${fmt(deg)}° about axis (${fmt2(u[0])}, ${fmt2(u[1])}, ${fmt2(u[2])})`,
+      });
     }
     case "Scale": {
       if (!p1) break;
@@ -947,6 +983,14 @@ export function applyInteractivePoint(
       if(picked.length>1&&!distinctPlanarDirection(session,picked[0]!,pt))
         return continueOut(session,{logMessage:"Rotate: pick a different direction on the construction plane."});
       return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
+    case "Rotate3D":
+      if (picked.length === 2 && dist(picked[0]!, pt) < 1e-12)
+        return continueOut(cloneSession(session), { logMessage: "Rotate3D: pick an axis end point distinct from the start point." });
+      if (picked.length === 3 && !pointAxisPerp(picked[0]!, picked[1]!, pt))
+        return continueOut(cloneSession(session), { logMessage: "Rotate3D: pick a reference point off the rotation axis." });
+      if (picked.length === 4 && !pointAxisPerp(picked[0]!, picked[1]!, pt))
+        return continueOut(cloneSession(session), { logMessage: "Rotate3D: pick a target point off the rotation axis." });
+      return picked.length < 4 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
     case "Box": case "Cylinder": case "Cone": case "Arc":
       return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
     case "ArcCenter": {
@@ -1257,6 +1301,34 @@ export function computeInteractivePreview(
         }
       }
       if (p1) guide(p0,p1);
+      guide(p0, cursor);
+      labelAt(`∠ ${fmt(deg)}°`, cursor);
+      break;
+    }
+    case "Rotate3D": {
+      if (!p0) break;
+      if (!p1) {
+        guide(p0, cursor);
+        labelAt(`Axis L ${fmt(dist(p0, cursor))}`, cursor);
+        break;
+      }
+      guide(p0, p1);
+      const p2 = picked[2];
+      if (!p2) {
+        guide(p0, cursor);
+        break;
+      }
+      const u = normPt(sub(p1, p0), [0, 0, 1]);
+      const deg = axisSignedAngleDeg(p0, p1, p2, cursor) ?? 0;
+      const matrix = polarMatrix(u, deg);
+      const ids = new Set(session.selectedTargetIds);
+      for (const curve of allCurves) {
+        if (curve.id && ids.has(curve.id)) out.curves.push(polarCurve(curve, { pivot: p0, scaleMatrix: matrix }));
+      }
+      for (const m of targetMeshes(session, allMeshes)) {
+        out.meshes.push(previewGhostMesh(transformMeshLocal(m, { scaleMatrix: matrix, pivot: p0 })));
+      }
+      guide(p0, p2);
       guide(p0, cursor);
       labelAt(`∠ ${fmt(deg)}°`, cursor);
       break;
@@ -1810,6 +1882,14 @@ export function applyInteractiveTextInput(
     if (cmd === "Rotate" && session.pickedPoints.length >= 1) {
       const pivot = session.pickedPoints[0] as Pt;
       return commitOut({ transformAction: { kind: "rotate", targetIds: [...session.selectedTargetIds], rotateDegZ: value, pivot: copyPt(pivot), copy: copyYes(session) }, logMessage: `Rotate: ${fmt(value)}° about (${fmt2(pivot[0])}, ${fmt2(pivot[1])}, ${fmt2(pivot[2])})` });
+    }
+    if (cmd === "Rotate3D" && session.pickedPoints.length >= 2) {
+      const p0 = session.pickedPoints[0] as Pt, p1 = session.pickedPoints[1] as Pt;
+      const u = normPt(sub(p1, p0), [0, 0, 1]);
+      return commitOut({
+        transformAction: { kind: "rotate", targetIds: [...session.selectedTargetIds], rotateDegZ: value, rotateAxis: u, pivot: copyPt(p0), copy: copyYes(session) },
+        logMessage: `Rotate3D: ${fmt(value)}° about axis (${fmt2(u[0])}, ${fmt2(u[1])}, ${fmt2(u[2])})`,
+      });
     }
     if (cmd === "Scale" && session.pickedPoints.length >= 1) {
       if (value <= 0) return continueOut(cloneSession(session), { logMessage: "Scale factor must be positive." });

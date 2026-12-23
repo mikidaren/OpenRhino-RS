@@ -72,11 +72,17 @@ async fn native_selection_context_v1(
     if !project_library::trusted_main_page(&window) {
         return Err("nativeContextUnavailable");
     }
+    use tauri::Manager;
+    let observation = app.try_state::<NativeKernelSessionV2>()
+        .ok_or("nativeContextUnavailable")?
+        .observe_focused_window()?;
+    if !window.is_focused().unwrap_or(false) {
+        return Err("nativeWindowNotFocused");
+    }
     tauri::async_runtime::spawn_blocking(move || {
-        use tauri::Manager;
         app.try_state::<NativeKernelSessionV2>()
             .ok_or("nativeContextUnavailable")?
-            .selection_context(request)
+            .selection_context(request, observation)
     })
     .await
     .map_err(|_| "nativeContextUnavailable")?
@@ -581,6 +587,12 @@ pub fn run() {
         .manage(project_startup::PendingStartupFiles::capture(std::env::args_os().skip(1)))
         .setup(|app| {
             use tauri::Manager;
+            // The configured webview may already be focused when setup runs.
+            // Seed only the verified OS window, never a registry document.
+            if app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false)) {
+                app.state::<NativeKernelSessionV2>()
+                    .observe_main_window(kernel_session_v2_host::MainWindowChange::Focused);
+            }
             // Optional native authority. If unavailable, leave ordinary
             // editing/Save alone. Native consumers use try_state, never IPC.
             if let Ok(path) = app.path().app_data_dir() {
@@ -592,14 +604,23 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             use tauri::{Manager, WindowEvent};
-            // Losing the real main window invalidates any native review;
-            // merely gaining OS focus cannot select a document or object.
-            if window.label() == "main"
-                && matches!(event, WindowEvent::Focused(false) | WindowEvent::Destroyed)
-            {
-                if let Some(host) = window.try_state::<NativeKernelSessionV2>() {
-                    let _ = host.clear_native_cad_review_document();
+            use kernel_session_v2_host::MainWindowChange;
+            if window.label() != "main" {
+                return;
+            }
+            let change = match event {
+                WindowEvent::Focused(true) => MainWindowChange::Focused,
+                WindowEvent::Focused(false) | WindowEvent::Destroyed => MainWindowChange::Unfocused,
+                // A close request can be cancelled, leaving the same window
+                // focused. Retire old observations without asserting a blur.
+                WindowEvent::CloseRequested { .. } | WindowEvent::Resized(_)
+                | WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                    MainWindowChange::ViewInvalidated
                 }
+                _ => return,
+            };
+            if let Some(host) = window.try_state::<NativeKernelSessionV2>() {
+                host.observe_main_window(change);
             }
         })
         .invoke_handler(tauri::generate_handler![

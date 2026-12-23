@@ -800,7 +800,15 @@ export function usesLineCPlane(preset: CameraPreset, session: InteractiveSession
 }
 
 export function commandDrawingFrame(preset: CameraPreset, session: InteractiveSessionState, cp?: CPlaneState) {
-  return session.viewportPointFrame?.plane ?? session.centerArcPlane ?? session.rectanglePlane ?? (usesLineCPlane(preset,session,cp) ? cp : undefined);
+  const pf = session.viewportPointFrame;
+  if (pf?.anyPane) {
+    const base = pf.basePlane ?? pf.plane;
+    if ((preset === "front" || preset === "back" || preset === "right" || preset === "left") && sameCPlane(base, WORLD_TOP_CPLANE)) {
+      return undefined;
+    }
+    return pf.plane;
+  }
+  return pf?.plane ?? session.centerArcPlane ?? session.rectanglePlane ?? (usesLineCPlane(preset,session,cp) ? cp : undefined);
 }
 
 /** Shift temporarily inverts Ortho without changing the saved modeling aid. */
