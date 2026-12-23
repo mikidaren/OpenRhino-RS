@@ -1,4 +1,4 @@
-import { applyExactLayerPanelActionV2 } from "./app/exactDocumentEditV2"; import { createExactClipboardV2, type ExactClipboardPortsV2 } from "./app/exactClipboardV2";
+import { applyExactLayerPanelActionV2 } from "./app/exactDocumentEditV2"; import { createExactClipboardV2, type ExactClipboardPortsV2 } from "./app/exactClipboardV2"; import { commitExactGumballCurveExtrudeV2 } from "./app/exactGumballExtrudeV2";
 import {exactPointDefinitionV2} from "./app/exactPointCatalogV2";
 import { beginDirectOrdinaryCopy } from "./app/directOrdinaryCopy";
 import { stageBlockDefinitionEdit, stageBlockMemberMove } from "./app/blockDefinitionEdit";
@@ -4443,13 +4443,14 @@ export default function App() {
    * separate axis-directed lease below.
    */
   const handleGumballExtrude = useCallback(
-    (distance: number) => {
+    (distance: number, axis: [number, number, number] = [0, 0, 1]) => {
       if (!Number.isFinite(distance) || Math.abs(distance) < 1e-4) return;
       const sub = subObjectRef.current;
       if (sub && sub.kind === "face") {
         handleSubObjectPushPull(sub, distance, true);
         return;
       }
+      if (commitExactGumballCurveExtrudeV2({ selection: () => { const sel = exactPicks.get(), v = documentStore.getKernelReadProjectionV2(); if (!v) return undefined; const ids = sel.group ? (sel.group.bodies.length ? [] : sel.group.curves.map(c => c.entityId)) : sel.curve && !sel.body ? [sel.curve.entityId] : []; if (!ids.length) return undefined; const curves = (v.curveCaches ?? []).filter(c => ids.includes(c.entityId)); return curves.length ? { targets: curves.map(c => ({ kind: "entity" as const, id: c.entityId })), bodies: [], curves } : undefined; }, view: () => documentStore.getKernelReadProjectionV2(), lease: () => exactV2.current(), allowCurve: id => !lockedCurveIdsRef.current.includes(id) && !hiddenCurveIdsRef.current.includes(id), prepare: (l, r) => exactV2.active()?.controller.prepareSurfaceFeature(l, r) ?? Promise.resolve({ kind: "rejected" as const, code: "ownerUnavailable" }), execute: (l, c) => exactV2.active()?.controller.execute(l, c) ?? Promise.resolve({ kind: "rejected" as const, code: "ownerUnavailable" }), mintId: () => uid("feature"), clearIfUnchanged: l => { if (exactV2.current()?.revision === l.revision) clearExactSelectionV2(); }, log }, distance, axis)) return;
       const curve = singleExtrudeProfile(
         selectedCurveIdsRef.current, selectedMeshIdsRef.current, resolveSelectedCurves(),
       );

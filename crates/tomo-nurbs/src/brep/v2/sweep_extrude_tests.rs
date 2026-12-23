@@ -350,6 +350,73 @@ fn folded_rails_poles_and_unproven_profiles_fail_closed() {
         Err(BrepV2Error::UnsupportedGeometry { .. })
     ));
 }
+
+#[test]
+fn extrude_open_non_monotone_s_u_curves_and_open_polyline() {
+    use crate::NurbsCurve;
+    let rail = NurbsCurve::line(Vec3::zero(), Vec3::new(0., 0., 5.));
+    // 1. Smooth cubic S-curve whose control polygon reverses back relative to chord.
+    let s_curve = NurbsCurve::from_points(
+        &[
+            Vec3::new(0., 0., 0.),
+            Vec3::new(3., 4., 0.),
+            Vec3::new(-1., 2., 0.),
+            Vec3::new(2., 5., 0.),
+        ],
+        3,
+        false,
+    )
+    .unwrap();
+    // 2. Open U-curve / C-curve (endpoints very close, curves 180 deg around).
+    let u_curve = NurbsCurve::interpolate_cubic(
+        &[
+            Vec3::new(0., 0., 0.),
+            Vec3::new(3., 1., 0.),
+            Vec3::new(3., 4., 0.),
+            Vec3::new(0.2, 4.1, 0.),
+        ],
+        false,
+    )
+    .unwrap();
+    // 3. Open degree-1 zigzag/L-shaped polyline.
+    let poly_pts = [
+        Vec3::new(0., 0., 0.),
+        Vec3::new(4., 0., 0.),
+        Vec3::new(4., 3., 0.),
+        Vec3::new(1., 3., 0.),
+    ];
+    let polyline = NurbsCurve::from_points(&poly_pts, 1, false).unwrap();
+
+    for (name, profile) in [("s_curve", &s_curve), ("u_curve", &u_curve), ("polyline", &polyline)] {
+        let body = create_sweep1(id(), &rail, profile, 1e-9)
+            .unwrap_or_else(|e| panic!("{name} create_sweep1 failed: {e:?}"));
+        crate::brep::v2::validate::validate(&body, 1e-9)
+            .unwrap_or_else(|e| panic!("{name} validate failed: {e:?}"));
+        let disp = crate::brep::v2::tessellate::tessellate(&body, 1e-3)
+            .unwrap_or_else(|e| panic!("{name} tessellate failed: {e:?}"));
+        assert!(!disp.mesh.indices.is_empty(), "{name} empty tessellation");
+    }
+
+    // Negative: figure-8 self-intersecting open polyline must fail closed.
+    let fig8 = NurbsCurve::from_points(
+        &[
+            Vec3::new(0., 0., 0.),
+            Vec3::new(4., 4., 0.),
+            Vec3::new(4., 0., 0.),
+            Vec3::new(0., 4., 0.),
+        ],
+        1,
+        false,
+    )
+    .unwrap();
+    assert!(matches!(
+        create_sweep1(id(), &rail, &fig8, 1e-9),
+        Err(BrepV2Error::UnsupportedGeometry {
+            operation: "sweep1",
+            ..
+        })
+    ));
+}
 #[test]
 fn compatible_curved_loft_and_nonparallel_rail_sweep_are_exact_ruled_surfaces() {
     use crate::NurbsCurve;
