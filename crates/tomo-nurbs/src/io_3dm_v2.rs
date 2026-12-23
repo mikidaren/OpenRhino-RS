@@ -30,10 +30,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::Vec3;
 type R<T> = Result<T, BrepV2Error>;
 
+#[path = "io_3dm_v2/archive_local_view.rs"]
+mod archive_local_view;
+#[path = "io_3dm_v2/local_reference.rs"]
+mod local_reference;
 #[path = "io_3dm_v2/metadata_inventory.rs"]
 mod metadata_inventory;
 #[path = "io_3dm_v2/table_coverage.rs"]
 mod table_coverage;
+pub use archive_local_view::{ArchiveLocal3dmGeometry, ArchiveLocal3dmView};
+
+pub use local_reference::{
+    open_native_3dm_local_reference, Native3dmLocalReference, Native3dmLocalReferenceOwner,
+};
 pub use metadata_inventory::{
     read_native_3dm_metadata, Native3dmMetadataInventory, Native3dmMetadataOmission,
     Native3dmTextDot, Native3dmUnitSettings,
