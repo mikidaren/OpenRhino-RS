@@ -103,32 +103,36 @@ fn plan_one<'a>(
     unit: Native3dmReferenceLengthUnit,
     leaf: Oid,
     o: &Native3dmRoleObject,
+    allow_extrusion: bool,
 ) -> SR<PlannedReferenceEntity<'a>> {
     use Native3dmRoleObjectKind as K;
     let id = o.object_id();
-    if !matches!(o.kind(), K::LineCurve | K::PolylineCurve | K::NurbsSurface) {
-        return Err(unsupported(
-            "included role has native geometry outside isolated reference scope",
+    let req = ArchiveLocalIndependentSelectionRequest {
+        object_id: id,
+        expected_layer_id: leaf,
+        expected_unit: unit,
+        expected_source_sha256: verified_sha,
+    };
+    // The digest was verified on the same immutable source at the outer entry.
+    let p = if o.kind() == K::RawExtrusionCarrier && allow_extrusion {
+        Prepared::Extrusion(
+            source.prepare_archive_local_reference_extrusion(&req, |_| Ok(verified_sha))?,
         )
-        .into());
-    }
-    // This internal cache may only be used after actual trusted SHA over the
-    // same immutable source in prepare_archive_role_draft. N10 still checks
-    // independently selected row, exact leaf, Normal mode and ancestry.
-    let proof = source.verify_archive_local_selection_independence(
-        &ArchiveLocalIndependentSelectionRequest {
-            object_id: id,
-            expected_layer_id: leaf,
-            expected_unit: unit,
-            expected_source_sha256: verified_sha,
-        },
-        |_| Ok(verified_sha),
-    )?;
-    let p = match o.kind() {
-        K::LineCurve => Prepared::Line(proof.prepare_line()?),
-        K::PolylineCurve => Prepared::Polyline(proof.prepare_polyline()?),
-        K::NurbsSurface => Prepared::Surface(proof.prepare_surface()?),
-        _ => unreachable!("checked carrier scope"),
+    } else {
+        if !matches!(o.kind(), K::LineCurve | K::PolylineCurve | K::NurbsSurface) {
+            return Err(unsupported(
+                "included role has native geometry outside isolated reference scope",
+            )
+            .into());
+        }
+        let proof =
+            source.verify_archive_local_selection_independence(&req, |_| Ok(verified_sha))?;
+        match o.kind() {
+            K::LineCurve => Prepared::Line(proof.prepare_line()?),
+            K::PolylineCurve => Prepared::Polyline(proof.prepare_polyline()?),
+            K::NurbsSurface => Prepared::Surface(proof.prepare_surface()?),
+            _ => unreachable!("known exact carrier"),
+        }
     };
     let row = plan_reference_entity(p)?;
     if !std::ptr::eq(row.source, source)
@@ -236,9 +240,44 @@ fn source_table_omissions_for_draft(
     }
     Ok(out)
 }
+fn exact_extrusion_approval(selected: BTreeSet<Oid>, approved: Option<&[Oid]>) -> R<BTreeSet<Oid>> {
+    match approved {
+        None if selected.is_empty() => Ok(selected),
+        None => Err(unsupported(
+            "included role has native geometry outside isolated reference scope",
+        )),
+        Some(ids) => {
+            let pinned = unique_ids(ids, 128)?;
+            if pinned != selected {
+                return Err(bad(
+                    "approved Extrusion UUIDs differ from selected raw carrier set",
+                ));
+            }
+            Ok(pinned)
+        }
+    }
+}
 pub fn prepare_archive_role_draft<'a>(
     ev: &Native3dmRoleLayerEvidence<'a>,
     req: &ArchiveRoleDraftRequest<'_>,
+    h: impl Fn(&[u8]) -> R<[u8; 32]>,
+) -> SR<PreparedArchiveRoleDraft<'a>> {
+    prepare_archive_role_draft_impl(ev, req, None, h)
+}
+/// Call only with the exact source/draft-bound locally reviewed raw carrier UUID set.
+/// This argument is not a transferable authorization or project write permission.
+pub fn prepare_archive_role_draft_with_approved_extrusions<'a>(
+    ev: &Native3dmRoleLayerEvidence<'a>,
+    req: &ArchiveRoleDraftRequest<'_>,
+    approved: &[Oid],
+    h: impl Fn(&[u8]) -> R<[u8; 32]>,
+) -> SR<PreparedArchiveRoleDraft<'a>> {
+    prepare_archive_role_draft_impl(ev, req, Some(approved), h)
+}
+fn prepare_archive_role_draft_impl<'a>(
+    ev: &Native3dmRoleLayerEvidence<'a>,
+    req: &ArchiveRoleDraftRequest<'_>,
+    approved: Option<&[Oid]>,
     h: impl Fn(&[u8]) -> R<[u8; 32]>,
 ) -> SR<PreparedArchiveRoleDraft<'a>> {
     let source = ev.source();
@@ -259,6 +298,17 @@ pub fn prepare_archive_role_draft<'a>(
         return Err(bad("role draft unit mismatch").into());
     }
     let checked = check_picks(ev, req.roles)?;
+    let selected_raw = checked
+        .iter()
+        .flat_map(|r| {
+            r.matched.objects().iter().filter(move |o| {
+                r.include.contains(&o.object_id())
+                    && o.kind() == Native3dmRoleObjectKind::RawExtrusionCarrier
+            })
+        })
+        .map(Native3dmRoleObject::object_id)
+        .collect();
+    let approved = exact_extrusion_approval(selected_raw, approved)?;
     let mut reserved: BTreeSet<Oid> = source
         .layer_ids
         .values()
@@ -315,12 +365,27 @@ pub fn prepare_archive_role_draft<'a>(
             return Err(bad("role selection changed").into());
         }
         for (original, o) in selected {
-            let p = plan_one(source, sha, req.expected_unit, leaf, o)?;
+            let p = plan_one(
+                source,
+                sha,
+                req.expected_unit,
+                leaf,
+                o,
+                approved.contains(&original),
+            )?;
             let n = match &p.entity {
                 KernelEntityV2::Curve {
                     curve: Curve3D::NurbsCurve { curve },
                     ..
                 } => curve.control_points.len(),
+                KernelEntityV2::Body { body }
+                    if p.carrier == ArchiveLocalReferenceCarrier::RectangularExtrusion =>
+                {
+                    if body.vertices.len() != 8 {
+                        return Err(bad("reference rectangular Extrusion incidence changed").into());
+                    }
+                    body.vertices.len()
+                }
                 KernelEntityV2::Body { body } => match body.faces.as_slice() {
                     [f] => match &f.surface {
                         Surface3D::NurbsSurface { surface } => surface.control_points.len(),
@@ -496,6 +561,22 @@ mod tests {
     }
     fn ids(r: &Native3dmRoleLayerMatch) -> Vec<Oid> {
         r.objects().iter().map(|o| o.object_id()).collect()
+    }
+    #[test]
+    fn exact_extrusion_allow_set_refuses_implicit_extra_missing_duplicate_and_nil() {
+        let a = [1; 16];
+        let b = [2; 16];
+        let s = BTreeSet::from([a, b]);
+        assert!(exact_extrusion_approval(BTreeSet::new(), None).is_ok());
+        assert!(exact_extrusion_approval(s.clone(), None).is_err());
+        assert_eq!(
+            exact_extrusion_approval(s.clone(), Some(&[b, a])).unwrap(),
+            s
+        );
+        for bad in [&[a][..], &[a, a], &[a, b, [3; 16]], &[a, [0; 16]], &[]] {
+            assert!(exact_extrusion_approval(s.clone(), Some(bad)).is_err());
+        }
+        assert!(exact_extrusion_approval(BTreeSet::new(), Some(&[a])).is_err());
     }
     #[test]
     fn role_member_set_rejects_null_duplicate_empty_and_budget_excess() {
