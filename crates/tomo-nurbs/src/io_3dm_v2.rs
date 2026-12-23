@@ -63,6 +63,13 @@ mod local_reference;
 #[path = "io_3dm_v2/reference_source_index.rs"]
 mod reference_source_index;
 
+#[path = "io_3dm_v2/role_group_reference.rs"]
+mod role_group_reference;
+pub use role_group_reference::{
+    prepare_archive_role_draft, ArchiveRoleDraftRequest, MaterializedArchiveRoleDraft,
+    PreparedArchiveRoleDraft, RoleDraftMember, RoleDraftRow, RoleGroupPick, RoleMembers,
+};
+
 #[path = "io_3dm_v2/role_layer_binding.rs"]
 mod role_layer_binding;
 pub use role_layer_binding::{
