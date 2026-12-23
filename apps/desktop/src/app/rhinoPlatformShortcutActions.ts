@@ -34,10 +34,7 @@ export function runRhinoPlatformShortcut(id:RhinoPlatformShortcut,p:RhinoPlatfor
     case "CameraToggle":
       if (!p.cameraToggle?.()) p.notice(p.zh ? "显示摄像机：请在四视图中使用 F6。" : "Show camera: use F6 in the four-view layout.");
       break;
-    case "Trim":
-      p.notice(p.zh ? "修剪：先选切割物件的交互尚未支持。模型未改动。" :
-        "Trim: selecting cutting objects first is not supported yet. No geometry changed.");
-      break;
+    case "Trim": p.execute("Trim"); break;
     case "ZoomWindow": return p.camera("zoomWindow");
     case "NextViewport": return p.camera("nextPane");
     case "PreviousViewport": return p.camera("previousPane");

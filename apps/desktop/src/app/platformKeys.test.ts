@@ -35,15 +35,15 @@ describe("Rhino platform shortcuts", () => {
     expect(isPlatformFunctionKey({key:"F",code:"KeyF"})).toBe(false);
   });
 
-  it("routes F9 separately from grid visibility and refuses legacy plane Trim", () => {
+  it("routes F9 separately and delegates native Trim to the command dispatcher", () => {
     const p={history:vi.fn(),properties:vi.fn(),toggleAid:vi.fn(),execute:vi.fn(),camera:vi.fn(),pointsSelection:()=>"none" as const,hidePoints:vi.fn(),notice:vi.fn(),zh:false};
     runRhinoPlatformShortcut("ToggleGrid",p);
     runRhinoPlatformShortcut("Ortho",p);
     runRhinoPlatformShortcut("Snap",p);
     expect(p.toggleAid.mock.calls).toEqual([["showGrid"],["ortho"],["gridSnap"]]);
     runRhinoPlatformShortcut("Trim",p);
-    expect(p.execute).not.toHaveBeenCalled();
-    expect(p.notice).toHaveBeenCalledWith(expect.stringContaining("cutting objects"));
+    expect(p.execute.mock.calls).toEqual([["Trim"]]);
+    expect(p.notice).not.toHaveBeenCalled();
   });
 
   it("uses actual app ports for history/properties, native camera and established command ownership", () => {
