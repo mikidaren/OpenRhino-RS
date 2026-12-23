@@ -121,12 +121,22 @@ export async function runExactDocumentEditV2(
 export type ExactLayerPanelActionV2=
   | {kind:"add";name:string;color:readonly [number,number,number]}
   | {kind:"visibility"|"lock";name:string;value:boolean}
+  | {kind:"color";name:string;color:readonly [number,number,number]}
+  | {kind:"delete";name:string;activeLayer:string;legacyLayer:boolean}
   | {kind:"show_all"|"unlock_all"};
 export function applyExactLayerPanelActionV2(host:ExactDocumentEditHostV2,action:ExactLayerPanelActionV2,
     log:(kind:"info"|"result"|"error",message:string)=>void, selectCurrent?:(name:string)=>void):boolean {
   const view=host.view();
-  if(!view||!host.owner())return false;
-  const available="name" in action&&action.kind!=="add"?[action.name]:[];
+  if(!view)return false;
+  const direct=action.kind==="color"||action.kind==="delete";
+  if(!host.owner()){
+    if(direct){log("error","Layer: exact document is not writable.");return true;}
+    return false;
+  }
+  if(direct&&view.documentGraph?.status!=="ready"){
+    log("error","Layer: an authored native layer graph is required.");return true;
+  }
+  const available=!direct&&"name" in action&&action.kind!=="add"?[action.name]:[];
   void runExactDocumentEditV2(host,view,[],available,({graph})=>{
     if(action.kind==="add"){
       if(graph.layers.some(l=>fold(l.name)===fold(action.name)))return {error:"This layer already exists."};
@@ -137,6 +147,22 @@ export function applyExactLayerPanelActionV2(host:ExactDocumentEditHostV2,action
     }
     const match="name" in action?graph.layers.filter(l=>fold(l.name)===fold(action.name)):graph.layers;
     if("name" in action&&match.length!==1)return {error:"The layer name is ambiguous or missing."};
+    if(action.kind==="color"){
+      const layer=match[0]!;
+      if(action.color.length!==3||action.color.some(v=>!Number.isInteger(v)||v<0||v>255))return {error:"Invalid layer color."};
+      if(action.color.every((v,i)=>v===layer.color[i]))return {error:"Layer color is already set."};
+      return {edit:{kind:"layer",edit:[{kind:"set_appearance",id:layer.id,color:[...action.color,layer.color[3]],
+        plot_color:layer.plot_color,plot_weight_mm:layer.plot_weight_mm,expanded:layer.expanded}]}};
+    }
+    if(action.kind==="delete"){
+      const layer=match[0]!;
+      if(fold(layer.name)==="default"||fold(layer.name)===fold(action.activeLayer)||graph.layers.length<=1)
+        return {error:"Default, current and last layers cannot be deleted."};
+      if(graph.layers.some(l=>l.parent===layer.id)||graph.objects.some(o=>o.layer===layer.id)||graph.instances.some(i=>i.layer===layer.id))
+        return {error:"Layer still has child layers or referenced objects/instances. No objects were moved or deleted."};
+      if(action.legacyLayer)return {error:"This layer is also retained by project metadata. Deleting that layer is not supported yet."};
+      return {edit:{kind:"layer",edit:[{kind:"delete",id:layer.id}]}};
+    }
     const visible=action.kind==="visibility"||action.kind==="show_all";
     const value="value" in action?action.value:visible;
     const edits=match.filter(l=>visible?l.visible!==value:l.locked!==value).map(({id})=>

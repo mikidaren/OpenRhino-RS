@@ -106,6 +106,7 @@ export function createLayerPanelActions(
   const changeLayerColor = (name: string, hex: string) => {
     const color = parseHexColor(hex);
     if (!color) return;
+    if(ports.tryExactLayer?.({kind:"color",name,color}))return;
     commit({
       layers: layers.some((l) => l.name === name)
         ? layers.map((l) => (l.name === name ? { ...l, color } : l))
@@ -133,6 +134,7 @@ export function createLayerPanelActions(
   };
 
   const deleteLayer = (name: string) => {
+    if(ports.tryExactLayer?.({kind:"delete",name,activeLayer,legacyLayer:layers.some(l=>l.name.trim().toLowerCase()===name.trim().toLowerCase())}))return;
     if (name === "Default" || layers.length <= 1 || !layers.some((l) => l.name === name)) return;
     if(refuseLayerDeletion(name)) return;
     const hasDefault = layers.some((l) => l.name === "Default");
