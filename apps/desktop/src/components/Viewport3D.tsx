@@ -1777,6 +1777,7 @@ export default function Viewport3D({
         ?kernelViewportV2.view.caches.filter(c=>c.bodyId===exactSubPickV2.bodyId).map(c=>exactSubGripFrameV2(c,exactSubPickV2))[0]:undefined,customPivot:customGumballPivotRef,
       settings:gumballSettings,subObjectSelection,selectedMeshIds,lockedMeshIds,selectedCurveIds,lockedCurveIds,
       records:recordsRef.current,curves:curveRecordsRef.current,blockAxisDeg,surfaceExtrude,wallCut,
+      auxiliaryCanExtrude:!!(exactGumballSelectionV2&&kernelViewportV2&&onBeginExactGumballV2&&exactGumballSelectionV2.selection.bodies.length===0&&exactGumballSelectionV2.selection.curves.length===1&&!lockedCurveIds.includes(exactGumballSelectionV2.selection.curves[0].entityId)&&!hiddenCurveIds.includes(exactGumballSelectionV2.selection.curves[0].entityId)),
       auxiliary:()=>{
         if(exactGumballSelectionV2&&kernelViewportV2&&onBeginExactGumballV2){
           const box=kernelDisplayRef.current?.exactGumballTargetsV2(kernelViewportV2.view,exactGumballSelectionV2.selection,

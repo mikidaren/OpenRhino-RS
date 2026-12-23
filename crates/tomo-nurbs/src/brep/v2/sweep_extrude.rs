@@ -1350,12 +1350,9 @@ pub fn create_sweep1<'a>(
     let delta = b - a;
     let d = delta.normalize();
     let (p, q) = (profile.start_point(), profile.end_point());
-    let u = ((q - p) - d * (q - p).dot(d)).normalize();
-    if !strictly_monotone(profile, u, tol) {
-        return Err(unsupported(
-            OP,
-            "profile lacks certified monotonic transverse coordinate",
-        ));
+    let chord_perp = (q - p) - d * (q - p).dot(d);
+    if chord_perp.length() <= tol || !strictly_monotone(profile, chord_perp.normalize(), tol) {
+        validate_pure_extrusion(profile, &profile.translate(delta), tol, OP)?;
     }
     let s = crate::NurbsSurface::extrude(profile, delta);
     let base = nurbs(profile.clone());
@@ -1771,6 +1768,130 @@ fn compatible_sections(
     }
     Ok(())
 }
+fn seg_dist_2d(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> f64 {
+    let cross = |o: [f64; 2], p: [f64; 2], q: [f64; 2]| {
+        (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
+    };
+    let o1 = cross(a, b, c);
+    let o2 = cross(a, b, d);
+    let o3 = cross(c, d, a);
+    let o4 = cross(c, d, b);
+    if (o1 > 0. && o2 < 0. || o1 < 0. && o2 > 0.) && (o3 > 0. && o4 < 0. || o3 < 0. && o4 > 0.) {
+        return 0.;
+    }
+    let pt_seg = |p: [f64; 2], s0: [f64; 2], s1: [f64; 2]| {
+        let vx = s1[0] - s0[0];
+        let vy = s1[1] - s0[1];
+        let len_sq = vx * vx + vy * vy;
+        let t = if len_sq > 0. {
+            (((p[0] - s0[0]) * vx + (p[1] - s0[1]) * vy) / len_sq).clamp(0., 1.)
+        } else {
+            0.
+        };
+        let dx = p[0] - (s0[0] + t * vx);
+        let dy = p[1] - (s0[1] + t * vy);
+        (dx * dx + dy * dy).sqrt()
+    };
+    pt_seg(a, c, d)
+        .min(pt_seg(b, c, d))
+        .min(pt_seg(c, a, b))
+        .min(pt_seg(d, a, b))
+}
+
+/// Validates a pure-translation extrusion of a simple open curve (including
+/// non-monotone S/C/U/wavy NURBS curves and L/U/zigzag polylines) by checking
+/// constant displacement, non-degenerate transverse projection, no 180-degree
+/// fold-back, and no self-intersection in the plane perpendicular to `delta`.
+fn validate_pure_extrusion(
+    a: &crate::NurbsCurve,
+    b: &crate::NurbsCurve,
+    t: f64,
+    op: &'static str,
+) -> R<()> {
+    compatible_sections(a, b, t, op)?;
+    if a.control_points.len() < 2 {
+        return Err(unsupported(op, "profile needs at least two control points"));
+    }
+    let delta = b.control_points[0].pos - a.control_points[0].pos;
+    if !finite(delta) || delta.length() <= t {
+        return Err(unsupported(op, "extrusion displacement is degenerate"));
+    }
+    for (lo, hi) in a.control_points.iter().zip(&b.control_points) {
+        if ((hi.pos - lo.pos) - delta).length() > t {
+            return Err(unsupported(op, "sections are not a pure translation"));
+        }
+    }
+    let d = delta.normalize();
+    let seed = if d.z.abs() < 0.9 {
+        Vec3::unit_z()
+    } else {
+        Vec3::unit_x()
+    };
+    let e1 = seed.cross(d).normalize();
+    let e2 = d.cross(e1).normalize();
+    let proj = |p: Vec3| [p.dot(e1), p.dot(e2)];
+
+    let (u0, u1) = a.domain();
+    let mut knots: Vec<f64> = Vec::new();
+    for &k in &a.knots {
+        if k >= u0 && k <= u1 && knots.last().is_none_or(|&prev| k > prev + 1e-12) {
+            knots.push(k);
+        }
+    }
+    if knots.len() < 2 {
+        return Err(unsupported(op, "profile has no active knot span"));
+    }
+    let spans = knots.len() - 1;
+    let max_sub = if a.degree == 1 {
+        1_usize
+    } else {
+        (256 / spans).clamp(1, 8)
+    };
+    let mut pts: Vec<[f64; 2]> = Vec::with_capacity(spans * max_sub + 1);
+    for (si, w) in knots.windows(2).enumerate() {
+        let (k0, k1) = (w[0], w[1]);
+        let start = if si == 0 { 0 } else { 1 };
+        for step in start..=max_sub {
+            let u = k0 + (k1 - k0) * (step as f64 / max_sub as f64);
+            let p = a.evaluate(u);
+            if !finite(p) {
+                return Err(unsupported(op, "nonfinite profile point"));
+            }
+            pts.push(proj(p));
+        }
+    }
+    if pts.len() < 2 {
+        return Err(unsupported(op, "profile has insufficient transverse points"));
+    }
+    let segs: Vec<[f64; 2]> = pts
+        .windows(2)
+        .map(|w| [w[1][0] - w[0][0], w[1][1] - w[0][1]])
+        .collect();
+    let lens: Vec<f64> = segs.iter().map(|s| (s[0] * s[0] + s[1] * s[1]).sqrt()).collect();
+    if lens.iter().any(|&l| !l.is_finite() || l <= t) {
+        return Err(unsupported(
+            op,
+            "profile segment is parallel to or collapsed along extrusion axis",
+        ));
+    }
+    for i in 0..segs.len().saturating_sub(1) {
+        let (s1, s2) = (segs[i], segs[i + 1]);
+        let dot = s1[0] * s2[0] + s1[1] * s2[1];
+        let cross = s1[0] * s2[1] - s1[1] * s2[0];
+        if dot < 0. && cross.abs() <= t * lens[i] * lens[i + 1] {
+            return Err(unsupported(op, "profile folds back on itself"));
+        }
+    }
+    for i in 0..segs.len() {
+        for j in (i + 2)..segs.len() {
+            if seg_dist_2d(pts[i], pts[i + 1], pts[j], pts[j + 1]) <= t {
+                return Err(unsupported(op, "profile self-intersects in transverse plane"));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Sufficient certificate for a persisted (p,1) ruled surface; callers must
 /// separately prove that its actual surface coefficients and trims match.
 pub(super) fn validate_ruled_sections(
@@ -1780,46 +1901,60 @@ pub(super) fn validate_ruled_sections(
 ) -> Result<(), BrepV2Error> {
     let op = "ruled control net";
     compatible_sections(a, b, t, op)?;
-    let (p, q, s, r) = (
-        a.start_point(),
-        a.end_point(),
-        b.start_point(),
-        b.end_point(),
-    );
-    let x = ((q - p) + (r - s)).normalize();
-    let normal_advance = (s - p) + (r - q);
-    let y = (normal_advance - x * normal_advance.dot(x)).normalize();
-    // For any fixed v, u-derivatives are positive combinations of adjacent
-    // B-spline control differences interpolated between the two sections.
-    // Hence ΔX>0 and |ΔY|<=k ΔX for *every* section interval. For any fixed
-    // u, increasing v gives ΔY>m Δv and |ΔX|<=M Δv from the ruling control
-    // vectors. k M < m makes these displacement cones disjoint; no two UV
-    // points can coincide. This is a sufficient global injectivity proof,
-    // not a finite grid of sampled Jacobians.
-    let mut k: f64 = 0.;
-    for c in [a, b] {
-        for cp in c.control_points.windows(2) {
-            let d = cp[1].pos - cp[0].pos;
-            let dx = d.dot(x);
-            if !dx.is_finite() || dx <= t {
-                return Err(unsupported(op, "cannot prove section monotonicity"));
-            }
-            k = k.max(d.dot(y).abs() / dx);
+    let mono_check = (|| -> Result<(), BrepV2Error> {
+        let (p, q, s, r) = (
+            a.start_point(),
+            a.end_point(),
+            b.start_point(),
+            b.end_point(),
+        );
+        let x_raw = (q - p) + (r - s);
+        if x_raw.length() <= t {
+            return Err(unsupported(op, "cannot prove section monotonicity"));
         }
+        let x = x_raw.normalize();
+        let normal_advance = (s - p) + (r - q);
+        let y_raw = normal_advance - x * normal_advance.dot(x);
+        if y_raw.length() <= t {
+            return Err(unsupported(op, "cannot certify a nonfolding ruled control net"));
+        }
+        let y = y_raw.normalize();
+        // For any fixed v, u-derivatives are positive combinations of adjacent
+        // B-spline control differences interpolated between the two sections.
+        // Hence ΔX>0 and |ΔY|<=k ΔX for *every* section interval. For any fixed
+        // u, increasing v gives ΔY>m Δv and |ΔX|<=M Δv from the ruling control
+        // vectors. k M < m makes these displacement cones disjoint; no two UV
+        // points can coincide. This is a sufficient global injectivity proof,
+        // not a finite grid of sampled Jacobians.
+        let mut k: f64 = 0.;
+        for c in [a, b] {
+            for cp in c.control_points.windows(2) {
+                let d = cp[1].pos - cp[0].pos;
+                let dx = d.dot(x);
+                if !dx.is_finite() || dx <= t {
+                    return Err(unsupported(op, "cannot prove section monotonicity"));
+                }
+                k = k.max(d.dot(y).abs() / dx);
+            }
+        }
+        let (mut m, mut big_m) = (f64::INFINITY, 0f64);
+        for (lo, hi) in a.control_points.iter().zip(&b.control_points) {
+            let d = hi.pos - lo.pos;
+            m = m.min(d.dot(y));
+            big_m = big_m.max(d.dot(x).abs());
+        }
+        if !m.is_finite() || !k.is_finite() || !big_m.is_finite() || m <= k * big_m + t {
+            return Err(unsupported(
+                op,
+                "cannot certify a nonfolding ruled control net",
+            ));
+        }
+        Ok(())
+    })();
+    match mono_check {
+        Ok(()) => Ok(()),
+        Err(orig_err) => validate_pure_extrusion(a, b, t, op).map_err(|_| orig_err),
     }
-    let (mut m, mut big_m) = (f64::INFINITY, 0f64);
-    for (lo, hi) in a.control_points.iter().zip(&b.control_points) {
-        let d = hi.pos - lo.pos;
-        m = m.min(d.dot(y));
-        big_m = big_m.max(d.dot(x).abs());
-    }
-    if !m.is_finite() || !k.is_finite() || !big_m.is_finite() || m <= k * big_m + t {
-        return Err(unsupported(
-            op,
-            "cannot certify a nonfolding ruled control net",
-        ));
-    }
-    Ok(())
 }
 fn ruled(
     id: BodyId,

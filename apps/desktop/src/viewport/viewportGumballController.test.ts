@@ -71,3 +71,25 @@ it("lays out the display-only extrusion guide and clears only its own ghosts",()
   expect(dispose).toHaveBeenCalledTimes(1);
   expect(group.children).toEqual([other]);
 });
+
+it("enables the Gumball extrude dot and renders ghost geometry for a single exact curve",()=>{
+  const {gumball,pivot}=fixture();
+  const setCanExtrude=vi.spyOn(gumball,"setCanExtrude");
+  syncGumballGeometry({
+    g:gumball,pivot,aids:{gumball:true,gridSnap:false,ortho:false} as ModelingAids,
+    interactiveSession:false,dragging:false,settings:{space:"world",resetVersion:0},
+    resetVersion:{current:0},customPivot:{current:null},selectedMeshIds:[],lockedMeshIds:[],
+    selectedCurveIds:[],lockedCurveIds:[],curves:[],records:[],
+    auxiliaryCanExtrude:true,auxiliary:()=>[1,2,0],
+  });
+  expect(setCanExtrude).toHaveBeenCalledWith(true);
+  gumball.dispose();
+
+  const group=new THREE.Group();
+  buildGumballExtrudeGhost({
+    group,pivot:new THREE.Object3D(),curveIds:[],curves:[],profile:"rhino",
+    exactCurvePoints:[[0,0,0],[3,2,0],[5,0,0]],meshIds:[],meshes:new Map(),
+  },4,new THREE.Vector3(0,0,1));
+  expect(group.getObjectByName("gumball_extrude_ghost")).toBeDefined();
+  clearExtrudeGhost(group);
+});

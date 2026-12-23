@@ -265,3 +265,29 @@ fn offset_through_point_and_capped_circle_use_canonical_analytic_geometry() {
     assert!(body.faces.iter().any(|f|matches!(f.surface,Surface3D::ExtrudedSurface{profile:Curve3D::Arc{radius,..},..} if radius==2.)));
     assert_eq!(s.revision(),3);
 }
+
+#[test]
+fn extrude_open_smooth_interpolated_s_curve_publishes_and_tessellates() {
+    let mut s = KernelSessionV2::new("u2-s-curve-extrude").unwrap();
+    let create = json!({
+        "type": "curve_points",
+        "bodyId": "source",
+        "mode": "interpolate",
+        "closed": false,
+        "points": [
+            {"x": 0.0, "y": 0.0, "z": 0.0},
+            {"x": 3.0, "y": 4.0, "z": 0.0},
+            {"x": -1.0, "y": 6.0, "z": 0.0},
+            {"x": 2.0, "y": 9.0, "z": 0.0}
+        ]
+    });
+    let cmd = prepare_surface_feature(&s, &create.to_string()).unwrap();
+    s.execute(cmd).unwrap();
+    let ext = prepare_surface_feature(&s, &raw("extrude_curve", "wall", 4.0)).unwrap();
+    s.execute(ext).unwrap();
+    let Some(KernelEntityV2::Body { body }) = s.entity(&EntityIdV2("wall".into())) else {
+        panic!("expected extruded surface body");
+    };
+    let disp = tomo_nurbs::brep::v2::tessellate::tessellate(body, 1e-3).unwrap();
+    assert!(!disp.mesh.indices.is_empty());
+}

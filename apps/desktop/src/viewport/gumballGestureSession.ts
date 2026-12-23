@@ -125,6 +125,9 @@ export function createGumballGestureSession(host: GumballGestureHost) {
       grip={owner,start,axis};gumballDraggingRef.current=true;setGumballDraggingUi(true);updateControlsEnabled();return;
     }
     if(exact){
+      if(handle.kind==="extrude"){
+        gumballDraggingRef.current=true;setGumballDraggingUi(true);updateControlsEnabled();return;
+      }
       const allowBody=(id:string)=>!lockedRef.current.includes(id)&&!exactUi.current.hiddenMeshIds.includes(id);
       const allowCurve=(id:string)=>!lockedCurveRef.current.includes(id)&&!exactUi.current.hiddenCurveIds.includes(id);
       const display=kernelDisplayRef.current;
