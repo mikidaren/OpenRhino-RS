@@ -407,3 +407,109 @@ fn p2b_commands_ordered_native_batch_atomic_through_wire_preview_and_history() {
     s.execute(KernelCommandV2::Redo {}).unwrap();
     assert_eq!(state(&s), after);
 }
+
+#[test]
+fn boolean_undo_then_reboolean_and_chained_never_hit_retired_topology() {
+    let fbox = |name: &str, x: f64, y: f64, z: f64, w: f64, d: f64, h: f64| {
+        let p = RigidPlacement::try_from(Plane {
+            origin: Vec3::new(x, y, z),
+            ..Plane::xy()
+        })
+        .unwrap();
+        primitives::create_box(id(name), p, w, d, h).unwrap()
+    };
+    let import = |s: &mut KernelSessionV2, b: &BrepBodyV2| {
+        s.execute(KernelCommandV2::ImportBrep {
+            archive: serde_json::to_string(b).unwrap(),
+        })
+        .unwrap();
+    };
+    let roundtrip = |s: &KernelSessionV2| {
+        let json = s.export_checkpoint_json().unwrap();
+        let reopened = KernelSessionV2::import_checkpoint_json("reopened", &json).unwrap();
+        assert_eq!(reopened.revision(), s.revision());
+    };
+
+    // 1. Float mouse-drawn overlapping boxes with different heights on Z=0:
+    //    Difference -> Undo -> Union -> Undo -> Intersection -> Undo -> Difference
+    let mut s = KernelSessionV2::new("bool-undo-float").unwrap();
+    let a = fbox("a", 0.12, -0.34, 0., 5.1, 4.2, 3.3);
+    let b = fbox("b", 2.45, 1.15, 0., 4.7, 3.8, 5.9);
+    let c = fbox("c", 1.25, -1.0, 0.5, 2.0, 2.0, 4.0);
+    let va = measure::measure(&a).unwrap().volume;
+    let vb = measure::measure(&b).unwrap().volume;
+    import(&mut s, &a);
+    import(&mut s, &b);
+
+    s.execute(cmd("difference")).unwrap();
+    let vd = volume(&s, "a");
+    assert!(crate::brep::v2::tessellate::tessellate(s.body(&entity("a")).unwrap(), 1e-3).is_ok());
+    roundtrip(&s);
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+
+    s.execute(cmd("union")).unwrap();
+    let vu = volume(&s, "a");
+    assert!(crate::brep::v2::tessellate::tessellate(s.body(&entity("a")).unwrap(), 1e-3).is_ok());
+    roundtrip(&s);
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+
+    s.execute(cmd("intersection")).unwrap();
+    let vi = volume(&s, "a");
+    assert!(crate::brep::v2::tessellate::tessellate(s.body(&entity("a")).unwrap(), 1e-3).is_ok());
+    roundtrip(&s);
+    assert!((vu - (va + vb - vi)).abs() < 1e-4, "vu={vu} va={va} vb={vb} vi={vi}");
+    assert!((vd - (va - vi)).abs() < 1e-4, "vd={vd} va={va} vi={vi}");
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+
+    s.execute(cmd("difference")).unwrap();
+    assert!((volume(&s, "a") - vd).abs() < 1e-6);
+    assert!(crate::brep::v2::tessellate::tessellate(s.body(&entity("a")).unwrap(), 1e-3).is_ok());
+    roundtrip(&s);
+
+    // 2. Chained (A ∪ B) - C -> Undo -> (A ∪ B) ∩ C
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    s.execute(cmd("union")).unwrap();
+    import(&mut s, &c);
+    let ac = |op: &str| -> KernelCommandV2 {
+        serde_json::from_str(&format!(
+            r#"{{"type":"boolean","operation":"{op}","left":"a","right":"c"}}"#
+        ))
+        .unwrap()
+    };
+    s.execute(ac("difference")).unwrap();
+    assert!(crate::brep::v2::tessellate::tessellate(s.body(&entity("a")).unwrap(), 1e-3).is_ok());
+    roundtrip(&s);
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    s.execute(ac("intersection")).unwrap();
+    assert!(crate::brep::v2::tessellate::tessellate(s.body(&entity("a")).unwrap(), 1e-3).is_ok());
+    roundtrip(&s);
+
+    // 3. Strict integer lane: Difference -> Undo -> Difference + Union
+    let mut s = session(prism("b", [4., -1., -1.], [10., 8., 6.]));
+    s.execute(cmd("difference")).unwrap();
+    assert_eq!(volume(&s, "a"), 80.);
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    s.execute(cmd("difference")).unwrap();
+    assert_eq!(volume(&s, "a"), 80.);
+    roundtrip(&s);
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    s.execute(cmd("union")).unwrap();
+    roundtrip(&s);
+
+    // 4. SplitSolid -> Undo -> SplitSolid with a NEW inside_body succeeds
+    //    (while reusing the retired inside_body ID is still rejected).
+    let mut s = session(prism("b", [4., -1., -1.], [10., 8., 6.]));
+    let split_with = |inside: &str| -> KernelCommandV2 {
+        serde_json::from_str(&format!(
+            r#"{{"type":"split_solid","body":"a","cutter":"b","inside_body":"{inside}"}}"#
+        ))
+        .unwrap()
+    };
+    s.execute(split_with("part1")).unwrap();
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    assert!(s.execute(split_with("part1")).is_err());
+    s.execute(split_with("part2")).unwrap();
+    assert_eq!(volume(&s, "a"), 80.);
+    assert_eq!(volume(&s, "part2"), 40.);
+    roundtrip(&s);
+}

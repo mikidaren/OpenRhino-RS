@@ -2,6 +2,7 @@
 //! until every output, its stable identity and the complete delta are known.
 use super::*;
 use crate::brep::v2::boolean::ops::{boolean_op, BooleanOpV2, BooleanResultV2};
+use crate::brep::v2::{CoedgeId, EdgeId, FaceId, LoopId, ShellId, VertexId};
 
 fn invalid(field: &'static str, reason: &str) -> KernelSessionErrorV2 {
     BrepV2Error::InvalidParameter {
@@ -24,7 +25,8 @@ impl KernelSessionV2 {
             } => {
                 let a = EntityIdV2::from(&left);
                 let b = EntityIdV2::from(&right);
-                let result = placed_boolean(self.body(&a)?, self.body(&b)?, operation)?;
+                let mut result = placed_boolean(self.body(&a)?, self.body(&b)?, operation)?;
+                self.freshen_boolean_topology(&mut result);
                 self.replace_boolean_inputs(&[a, b], result)
             }
             KernelCommandV2::SplitSolid {
@@ -140,9 +142,184 @@ impl KernelSessionV2 {
         let b = self.body(&EntityIdV2::from(&cutter))?;
         let outside = placed_boolean(a, b, BooleanOpV2::Difference)?;
         let inside = placed_boolean(a, b, BooleanOpV2::Intersection)?;
-        let result = split_outputs(a, outside, inside, inside_body)?;
+        let mut result = split_outputs(a, outside, inside, inside_body)?;
+        self.freshen_boolean_topology(&mut result);
         self.replace_boolean_inputs(&[source], result)
     }
+
+    /// Ensure newly synthesized Boolean/split topology IDs (e.g. `bool-f:0`,
+    /// `cap:0`, `stitch-f:0`) never collide with retired identities retained
+    /// in `self.allocated_topology` after Undo or chained Booleans.
+    fn freshen_boolean_topology(&self, result: &mut BooleanResultV2) {
+        let created_keys: BTreeSet<(BodyId, TopologyId)> = result
+            .evolution
+            .created
+            .iter()
+            .map(|r| (r.body.clone(), r.entity.clone()))
+            .collect();
+        let mut rename_map: BTreeMap<(BodyId, TopologyId), TopologyId> = BTreeMap::new();
+
+        for body in &mut result.bodies {
+            let before_ids: BTreeSet<TopologyId> = self
+                .entities
+                .get(&EntityIdV2::from(&body.id))
+                .and_then(|e| e.body())
+                .map(|b| {
+                    topology_refs(b)
+                        .into_iter()
+                        .filter_map(|(_, tid)| {
+                            (!matches!(tid, TopologyId::Body(_))).then_some(tid)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            let all_ids: BTreeSet<TopologyId> = topology_refs(body)
+                .into_iter()
+                .filter_map(|(_, tid)| (!matches!(tid, TopologyId::Body(_))).then_some(tid))
+                .collect();
+
+            let colliding: Vec<TopologyId> = all_ids
+                .iter()
+                .filter(|tid| {
+                    let k = (body.id.clone(), (*tid).clone());
+                    self.allocated_topology.contains(&k)
+                        && (!before_ids.contains(*tid) || created_keys.contains(&k))
+                })
+                .cloned()
+                .collect();
+
+            if colliding.is_empty() {
+                continue;
+            }
+
+            let mut gen = 1_u64;
+            loop {
+                let ok = colliding.iter().all(|tid| {
+                    let new_tid = suffix_topology_id(tid, gen).expect("non-body topology id");
+                    !all_ids.contains(&new_tid)
+                        && !self
+                            .allocated_topology
+                            .contains(&(body.id.clone(), new_tid))
+                });
+                if ok {
+                    break;
+                }
+                gen += 1;
+            }
+
+            let mut local_map: BTreeMap<TopologyId, TopologyId> = BTreeMap::new();
+            for tid in colliding {
+                let new_tid = suffix_topology_id(&tid, gen).expect("non-body topology id");
+                rename_map.insert((body.id.clone(), tid.clone()), new_tid.clone());
+                local_map.insert(tid, new_tid);
+            }
+
+            let map_shell = |id: &ShellId| -> ShellId {
+                match local_map.get(&TopologyId::Shell(id.clone())) {
+                    Some(TopologyId::Shell(n)) => n.clone(),
+                    _ => id.clone(),
+                }
+            };
+            let map_face = |id: &FaceId| -> FaceId {
+                match local_map.get(&TopologyId::Face(id.clone())) {
+                    Some(TopologyId::Face(n)) => n.clone(),
+                    _ => id.clone(),
+                }
+            };
+            let map_loop = |id: &LoopId| -> LoopId {
+                match local_map.get(&TopologyId::Loop(id.clone())) {
+                    Some(TopologyId::Loop(n)) => n.clone(),
+                    _ => id.clone(),
+                }
+            };
+            let map_coedge = |id: &CoedgeId| -> CoedgeId {
+                match local_map.get(&TopologyId::Coedge(id.clone())) {
+                    Some(TopologyId::Coedge(n)) => n.clone(),
+                    _ => id.clone(),
+                }
+            };
+            let map_edge = |id: &EdgeId| -> EdgeId {
+                match local_map.get(&TopologyId::Edge(id.clone())) {
+                    Some(TopologyId::Edge(n)) => n.clone(),
+                    _ => id.clone(),
+                }
+            };
+            let map_vertex = |id: &VertexId| -> VertexId {
+                match local_map.get(&TopologyId::Vertex(id.clone())) {
+                    Some(TopologyId::Vertex(n)) => n.clone(),
+                    _ => id.clone(),
+                }
+            };
+
+            for s in &mut body.shells {
+                s.id = map_shell(&s.id);
+                for fid in &mut s.faces {
+                    *fid = map_face(fid);
+                }
+            }
+            for f in &mut body.faces {
+                f.id = map_face(&f.id);
+                f.outer_loop = f.outer_loop.as_ref().map(&map_loop);
+                for lid in &mut f.inner_loops {
+                    *lid = map_loop(lid);
+                }
+            }
+            for l in &mut body.loops {
+                l.id = map_loop(&l.id);
+                for cid in &mut l.coedges {
+                    *cid = map_coedge(cid);
+                }
+            }
+            for c in &mut body.coedges {
+                c.id = map_coedge(&c.id);
+                c.edge = map_edge(&c.edge);
+                c.twin = c.twin.as_ref().map(&map_coedge);
+            }
+            for e in &mut body.edges {
+                e.id = map_edge(&e.id);
+                e.start = map_vertex(&e.start);
+                e.end = map_vertex(&e.end);
+            }
+            for v in &mut body.vertices {
+                v.id = map_vertex(&v.id);
+            }
+        }
+
+        if !rename_map.is_empty() {
+            let remap = |r: &mut TopologyRef| {
+                if let Some(new_tid) = rename_map.get(&(r.body.clone(), r.entity.clone())) {
+                    r.entity = new_tid.clone();
+                }
+            };
+            for r in &mut result.evolution.created {
+                remap(r);
+            }
+            for p in &mut result.evolution.preserved {
+                remap(&mut p.to);
+            }
+            for s in &mut result.evolution.split {
+                for t in &mut s.into {
+                    remap(t);
+                }
+            }
+            for m in &mut result.evolution.merged {
+                remap(&mut m.into);
+            }
+        }
+    }
+}
+
+fn suffix_topology_id(id: &TopologyId, gen: u64) -> Option<TopologyId> {
+    Some(match id {
+        TopologyId::Body(_) => return None,
+        TopologyId::Shell(ShellId(s)) => TopologyId::Shell(ShellId(format!("{s}:g{gen}"))),
+        TopologyId::Face(FaceId(s)) => TopologyId::Face(FaceId(format!("{s}:g{gen}"))),
+        TopologyId::Loop(LoopId(s)) => TopologyId::Loop(LoopId(format!("{s}:g{gen}"))),
+        TopologyId::Coedge(CoedgeId(s)) => TopologyId::Coedge(CoedgeId(format!("{s}:g{gen}"))),
+        TopologyId::Edge(EdgeId(s)) => TopologyId::Edge(EdgeId(format!("{s}:g{gen}"))),
+        TopologyId::Vertex(VertexId(s)) => TopologyId::Vertex(VertexId(format!("{s}:g{gen}"))),
+    })
 }
 
 /// The certified Boolean library works in a common frame. Account for actual
