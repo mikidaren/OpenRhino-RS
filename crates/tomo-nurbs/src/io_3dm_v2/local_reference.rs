@@ -17,6 +17,7 @@ pub struct Native3dmLocalReference {
     strings: Native3dmStandardUserStrings,
     coverage: Native3dmTableCoverage,
     pub(super) layer_ids: BTreeMap<i32, [u8; 16]>,
+    pub(super) layer_names: BTreeMap<i32, String>,
 }
 
 impl Native3dmLocalReference {
@@ -56,6 +57,15 @@ impl Native3dmLocalReference {
             .map(Native3dmUserStringList::local_entries)
     }
 
+    pub(super) fn standard_attribute_text_lists(
+        &self,
+    ) -> impl Iterator<Item = &Native3dmUserStringList> {
+        self.strings
+            .lists
+            .iter()
+            .filter(|row| row.owner == Native3dmUserStringOwner::ObjectAttributes)
+    }
+
     /// Returns precisely the opened bytes, not a generated 3DM or an edited
     /// archive. For persistence, retain these bytes and re-open them anew.
     pub fn into_original_archive(self) -> Vec<u8> {
@@ -77,9 +87,10 @@ pub fn open_native_3dm_local_reference(bytes: Vec<u8>) -> R<Native3dmLocalRefere
         original: bytes,
         strings,
         coverage,
-        layer_ids: layers
+        layer_ids: layers.iter().map(|layer| (layer.index, layer.id)).collect(),
+        layer_names: layers
             .into_iter()
-            .map(|layer| (layer.index, layer.id))
+            .map(|layer| (layer.index, layer.name))
             .collect(),
     })
 }

@@ -60,6 +60,13 @@ pub use prepare_reference_line::{
 
 #[path = "io_3dm_v2/local_reference.rs"]
 mod local_reference;
+#[path = "io_3dm_v2/role_layer_binding.rs"]
+mod role_layer_binding;
+pub use role_layer_binding::{
+    ArchiveRoleLayerClaim, Native3dmRoleLayerEvidence, Native3dmRoleLayerMatch,
+    Native3dmRoleObject, Native3dmRoleObjectKind,
+};
+
 #[path = "io_3dm_v2/metadata_inventory.rs"]
 mod metadata_inventory;
 #[path = "io_3dm_v2/table_coverage.rs"]
