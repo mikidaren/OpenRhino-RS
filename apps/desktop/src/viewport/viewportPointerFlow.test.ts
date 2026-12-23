@@ -65,7 +65,7 @@ function fixture() {
     referenceInputs:ref({documentRevision:0}),
     canvasWrapRef:ref(wrap), activePaneRef:ref("top" as const), paneAtClient:vi.fn<()=>"top"|"front">(()=>"top"),
     panesRef:ref(new Map([["top" as const,pane]])), rendererRef:ref({domElement:wrap}),
-    paneRectForPreset:()=>({left:0,top:0,width:1000,height:1000}), containerSize:()=>({w:1000,h:1000}),
+    paneRectForPreset:vi.fn(()=>({left:0,top:0,width:1000,height:1000})), containerSize:()=>({w:1000,h:1000}),
     pointerOwner:new PointerOwner(),downInfoRef:ref<DownInfo | null>(null),ctrlDollyRef:ref(null),
     layoutRef:ref<"single"|"4view">("single"),cplaneRef:ref(WORLD_TOP_CPLANE),CAD_DISPLAY_PILOT:false,sessionRef,setActivePanePreset:vi.fn(),
     gumballRef:ref(null),gumballDraggingRef:ref(false),gumballCopyRef:ref(false),setGumballCopy:vi.fn(),
@@ -149,6 +149,37 @@ it.each(["overlay click","marquee"])("ignores a stale %s on a replaced read, eve
   expect(f.onExactMarquee).not.toHaveBeenCalled();
   expect(f.callbacks.onSelectMeshes).not.toHaveBeenCalled();
   expect(f.callbacks.onSelectCurves).not.toHaveBeenCalled();
+});
+
+it.each([
+  {shiftKey:false,ctrlKey:false,mode:"replace"},
+  {shiftKey:true,ctrlKey:false,mode:"add"},
+  {shiftKey:false,ctrlKey:true,mode:"remove"},
+])("clips a $mode marquee to its original pane when released across the seam",({mode,...mods})=>{
+  const f=fixture(),line=exactLine(f);
+  f.host.layoutRef.current="4view";
+  f.host.paneRectForPreset.mockReturnValue({left:0,top:0,width:500,height:1000});
+  f.event("pointerdown",{clientX:235,clientY:480,...mods});
+  f.event("pointermove",{clientX:530,clientY:520,...mods});
+  f.host.paneAtClient.mockReturnValue("front");
+  f.event("pointerup",{clientX:530,clientY:520,...mods});
+  expect(f.onExactMarquee).toHaveBeenCalledWith(expect.objectContaining({
+    curves:[expect.objectContaining({entityId:"authored"})],
+  }),mode);
+  const pick=f.onExactMarquee.mock.calls[0]![0].curves[0]!;
+  expect(f.display.ownsExactCurvePickV2(line.view,line.readLease,pick)).toBe(true);
+  expect(f.host.setMarquee).toHaveBeenCalledWith({startX:235,startY:480,curX:500,curY:520},expect.anything());
+});
+
+it("does not accept a non-marquee click released across a pane seam",()=>{
+  const f=fixture(),line=exactLine(f);
+  f.host.layoutRef.current="4view";
+  f.event("pointerdown",{clientX:600,clientY:500});
+  f.host.paneAtClient.mockReturnValue("front");
+  f.event("pointerup",{clientX:601,clientY:500});
+  expect(line.picked).not.toHaveBeenCalled();
+  expect(f.onExactMarquee).not.toHaveBeenCalled();
+  expect(f.callbacks.onSelectMeshes).not.toHaveBeenCalled();
 });
 
 it.each(["curve","blank","component","marquee"])("never replays an old camera's %s release against the current exact view",kind=>{

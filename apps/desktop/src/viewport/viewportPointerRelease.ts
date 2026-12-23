@@ -260,8 +260,8 @@ export function createPointerRelease(
     if (down.startedOnGumball) return;
     // Even empty native picks have provenance: never replay an old press on the replacement document.
     if (down.interactionProfile==="rhino" && (down.exactViewAtDown!==exactBinding.current?.view ||
-      (down.exactViewAtDown && (!sameSelectionView(down.pickReuse?.cameraKey,pickCameraKey(down.pane)) ||
-        paneAtClient(e.clientX,e.clientY)!==down.pane)))) return;
+      ((down.exactViewAtDown||down.marquee) && !sameSelectionView(down.pickReuse?.cameraKey,pickCameraKey(down.pane))) ||
+      (!down.marquee && paneAtClient(e.clientX,e.clientY)!==down.pane))) return;
 
     if (down.appearanceSample) {
       if (dist < 5 && cb.onSampleMeshAppearance === down.appearanceSample) {
@@ -393,7 +393,9 @@ export function createPointerRelease(
     }
 
     publishMarqueeSelection(down,e,{
-      rect:()=>wrap.getBoundingClientRect(),currentEdgeRecords:recordsRef.current,exactOnly:!!batchSelect,
+      rect:()=>wrap.getBoundingClientRect(),
+      paneRect:down.interactionProfile==="rhino"?preset=>{const {w,h}=containerSize();return paneRectForPreset(preset,w,h);}:undefined,
+      currentEdgeRecords:recordsRef.current,exactOnly:!!batchSelect,
       componentEligible:!sessionRef.current&&!nativeSubDRef.current.postSelect&&
         nativeSubDRef.current.mode!=="face"&&nativeSubDRef.current.mode!=="vertex",
       exactComponents:(area,preset)=>{

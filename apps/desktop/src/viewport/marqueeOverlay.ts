@@ -6,7 +6,7 @@ export function paintMarqueeOverlay(node: HTMLDivElement | null, marquee: Marque
   if (!node) return;
   if (!marquee) { node.hidden = true; return; }
   const { startX, startY, curX, curY } = marquee;
-  const windowSelect = curX >= startX;
+  const windowSelect = marquee.windowSelect ?? curX >= startX;
   node.style.left = `${Math.min(startX, curX)}px`;
   node.style.top = `${Math.min(startY, curY)}px`;
   node.style.width = `${Math.abs(curX - startX)}px`;

@@ -4,7 +4,8 @@ import {exactGroupEntityIdsV2} from "../app/exactGroupEditV2";
 import type { CameraPreset, InteractiveSessionState } from "../types/blueprint";
 import type { ExactMarqueeSelectionV2, KernelReadDisplay, KernelViewportBinding, KernelViewportV2Binding } from "./kernelReadDisplay";
 import type { InteractionProfile } from "./interactionProfile";
-import type { MarqueeState } from "./marqueeSelect";
+import {clampMarqueeToPane,type MarqueeState} from "./marqueeSelect";
+import type {PaneRect} from "./osnap";
 import { selectionMode } from "./selectionGesture";
 
 export interface KernelPickPress {
@@ -154,6 +155,7 @@ type MarqueeMode = NonNullable<ReturnType<typeof selectionMode>>;
 export type ExactMarqueeHits<Body = unknown, Curve = unknown> = { bodies: readonly Body[]; curves: readonly Curve[]; points?:ExactMarqueeSelectionV2["points"] };
 type MarqueeHost<Edge, SubD, Body, Curve> = {
   rect(): { left: number; top: number };
+  paneRect?(pane:CameraPreset):PaneRect;
   currentEdgeRecords: unknown;
   componentEligible: boolean;
   exactOnly?:boolean;
@@ -178,7 +180,8 @@ export function publishMarqueeSelection<Edge, SubD, Body = unknown, Curve = unkn
   if (!down.marquee) return;
   if (!down.ctrlShift && !down.startedOnEmpty) return;
   const rect = host.rect();
-  const area = { startX: down.relX, startY: down.relY, curX: e.clientX - rect.left, curY: e.clientY - rect.top };
+  const rawArea = { startX: down.relX, startY: down.relY, curX: e.clientX - rect.left, curY: e.clientY - rect.top };
+  const pane=host.paneRect?.(down.pane),area=pane?clampMarqueeToPane(rawArea,pane):rawArea;
   if (down.ctrlShift) {
     if(host.exactOnly)return;
     if(host.exactComponents?.(area, down.pane))return;

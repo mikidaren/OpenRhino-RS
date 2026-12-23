@@ -3,6 +3,7 @@ import { isPlatformFunctionKey } from "../app/platformKeys";
 import * as THREE from "three";
 import { dollyPaneByDragDelta } from "./cameraController";
 import type { PointerFlowHost } from "./viewportPointerPorts";
+import {clampMarqueeToPane} from "./marqueeSelect";
 import type { createPointerHover } from "./viewportPointerHover";
 
 export function createPointerMove(
@@ -14,7 +15,7 @@ export function createPointerMove(
     "pickLightOrAnnotationAt" | "setMarquee" | "isDomOnlyMarqueeMove" | "pointsOnRef" | "pickGripAt" |
     "hoverGripMeshRef" | "emitCursorMove" | "setHoverScreen" | "setHoverSnap" | "smartTrack" |
     "clearPickMarker" | "exactBinding" | "kernelDisplayRef" | "modelRayAt" | "pickCurvesRef" |
-    "lockedCurveRef" | "layoutRef" | "rendererRef" | "passesSelectionFilter" | "selectionFilterRef"
+    "lockedCurveRef" | "layoutRef" | "rendererRef" | "passesSelectionFilter" | "selectionFilterRef" | "paneRectForPreset" | "containerSize"
   >,
   wrap: HTMLDivElement, { refreshAfterNavigation, cancelRefresh, hoverAt }: Pick<ReturnType<typeof createPointerHover>, "refreshAfterNavigation" | "cancelRefresh" | "hoverAt">,
 ) {
@@ -25,7 +26,7 @@ export function createPointerMove(
     canPaintOnlyMarquee, isPlainMarqueePointer, pickCameraKey, pickLightOrAnnotationAt, setMarquee,
     isDomOnlyMarqueeMove, pointsOnRef, pickGripAt, hoverGripMeshRef, emitCursorMove, setHoverScreen,
     setHoverSnap, smartTrack, clearPickMarker, exactBinding, kernelDisplayRef, modelRayAt,
-    pickCurvesRef, lockedCurveRef, layoutRef, rendererRef, passesSelectionFilter, selectionFilterRef,
+    pickCurvesRef, lockedCurveRef, layoutRef, rendererRef, passesSelectionFilter, selectionFilterRef,paneRectForPreset,containerSize,
   } = host;
   // Do not resume a display optimization in a mixed gesture after releasing
   // a key. Existing navigation still owns input; this only retires receipts.
@@ -144,12 +145,9 @@ export function createPointerMove(
         }
         down.marquee = true;
         const rect = wrap.getBoundingClientRect();
-        setMarquee({
-          startX: down.relX,
-          startY: down.relY,
-          curX: e.clientX - rect.left,
-          curY: e.clientY - rect.top,
-        }, isDomOnlyMarqueeMove(e));
+        const area={startX:down.relX,startY:down.relY,curX:e.clientX-rect.left,curY:e.clientY-rect.top};
+        const {w,h}=containerSize();
+        setMarquee(down.interactionProfile==="rhino"?clampMarqueeToPane(area,paneRectForPreset(down.pane,w,h)):area,isDomOnlyMarqueeMove(e));
       }
       return;
     }

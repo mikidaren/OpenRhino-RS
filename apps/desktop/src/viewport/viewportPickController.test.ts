@@ -276,3 +276,27 @@ it("consumes a stale body ray without publishing or clearing the current selecti
   expect(h.picked).not.toHaveBeenCalled(); expect(h.blocked).not.toHaveBeenCalled();
   expect(publish).not.toHaveBeenCalled(); h.display.dispose();
 });
+
+it("shares one crossing caret clipped to the original pane among ordinary, curve, exact and component callbacks",()=>{
+  const records={},down={pane:"right" as const,interactionProfile:"rhino" as const,shiftKey:false,selectionCtrlKey:false,
+    ctrlShift:false,marquee:true,startedOnEmpty:true,relX:700,relY:750,edgeRecords:records};
+  const area={startX:700,startY:750,curX:500,curY:500};
+  const host={rect:()=>({left:10,top:20}),paneRect:()=>({left:500,top:500,width:500,height:500}),currentEdgeRecords:records,componentEligible:true,
+    exactComponents:vi.fn(()=>true),pickComponentEdges:vi.fn(()=>({physical:["edge"],subd:["subd"]})),
+    computeMarqueeSelection:vi.fn(()=>["mesh"]),computeMarqueeCurveSelection:vi.fn(()=>["curve"]),
+    computeExactMarqueeSelection:vi.fn(()=>({bodies:["body"],curves:["exact-curve"]})),onEdges:vi.fn(),onMeshes:vi.fn(),onCurves:vi.fn(),onExactMarquee:vi.fn()};
+  const pointer={clientX:480,clientY:470};
+  publishMarqueeSelection(down,pointer,host);
+  for(const compute of [host.computeMarqueeSelection,host.computeMarqueeCurveSelection,host.computeExactMarqueeSelection])
+    expect(compute).toHaveBeenCalledWith(area,"right");
+  host.computeExactMarqueeSelection.mockClear();host.computeMarqueeSelection.mockClear();
+  publishMarqueeSelection({...down,ctrlShift:true},pointer,host);
+  expect(host.exactComponents).toHaveBeenCalledWith(area,"right");
+  expect(host.onEdges).not.toHaveBeenCalled();
+  expect(host.computeExactMarqueeSelection).not.toHaveBeenCalled();
+  expect(host.computeMarqueeSelection).not.toHaveBeenCalled();
+  host.exactComponents.mockReturnValue(false);
+  publishMarqueeSelection({...down,ctrlShift:true},pointer,host);
+  expect(host.pickComponentEdges).toHaveBeenCalledWith(area,"right");
+  expect(host.onEdges).toHaveBeenCalledWith(["edge"],["subd"]);
+});

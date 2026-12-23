@@ -24,6 +24,8 @@ export interface MarqueeState {
   startY: number;
   curX: number;
   curY: number;
+  /** Keep the press/release direction if clamping collapses the horizontal span. */
+  windowSelect?:boolean;
 }
 
 export interface MarqueeRect {
@@ -48,13 +50,23 @@ export interface MarqueeCurveLike {
   closed?: boolean;
 }
 
+/** Only the original pane owns a marquee. Clamp before any ordinary,
+ * curve, component or exact callback and use the same bounds for preview. */
+export function clampMarqueeToPane(m:MarqueeState,pane:PaneRect):MarqueeState {
+  const bound=(n:number,min:number,max:number)=>Math.max(min,Math.min(max,n));
+  const startX=bound(m.startX,pane.left,pane.left+pane.width),curX=bound(m.curX,pane.left,pane.left+pane.width);
+  const startY=bound(m.startY,pane.top,pane.top+pane.height),curY=bound(m.curY,pane.top,pane.top+pane.height);
+  const windowSelect=m.windowSelect??m.curX>=m.startX;
+  return {startX,startY,curX,curY,...(windowSelect!==(curX>=startX)?{windowSelect}:{})};
+}
+
 export function marqueeRectFromState(m: MarqueeState): MarqueeRect {
   return {
     left: Math.min(m.startX, m.curX),
     right: Math.max(m.startX, m.curX),
     top: Math.min(m.startY, m.curY),
     bottom: Math.max(m.startY, m.curY),
-    windowSelect: m.curX >= m.startX, /* left -> right */
+    windowSelect: m.windowSelect ?? m.curX >= m.startX, /* left -> right */
   };
 }
 
