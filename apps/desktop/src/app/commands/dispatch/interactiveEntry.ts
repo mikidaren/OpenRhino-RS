@@ -106,7 +106,7 @@ export function routeInteractiveEntry(ports: InteractiveEntryPorts, input: Inter
       log("info",rhinoOptionsRef.current.appearance.language==="zh-CN"?"操作习惯已切换，请重新启动待拾取工具。":"Controls changed. Start the picking tool again.");
       return;
     }
-    const transformCommandNames = new Set(["Move", "Copy", "Rotate", "Scale", "Scale1D", "Scale2D", "Mirror", "ArrayLinear", "ArrayPolar", "Array"]);
+    const transformCommandNames = new Set(["Move", "Copy", "Rotate", "Rotate3D", "Scale", "Scale1D", "Scale2D", "Mirror", "ArrayLinear", "ArrayPolar", "Array"]);
     if (transformCommandNames.has(name)) {
       const targetIds = resolveSelected().map((m) => m.id);
       if (includesCurveTargets(name)) targetIds.push(...resolveSelectedCurves().flatMap(c => c.id ? [c.id] : []));

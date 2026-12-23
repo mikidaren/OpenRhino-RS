@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import * as THREE from "three";
 import { DEFAULT_AIDS } from "../app/constants";
 import type { CurveData } from "../types/blueprint";
-import { buildSnapCandidates, findOsnapHit, type SnapSegment } from "./osnap";
+import { buildSnapCandidates, commandDrawingFrame, findOsnapHit, type SnapSegment } from "./osnap";
+import { WORLD_TOP_CPLANE } from "./cplane";
+import type { InteractiveSessionState } from "../types/blueprint";
 
 function line(id: string, x: number, z = 0): CurveData {
   return { id, kind: "Line", closed: false, points: [{ x, y: 0, z }, { x, y: 1, z }] };
@@ -85,4 +87,16 @@ it("keeps small and surveyed exact angled crossings without snapping nearly para
   const b:SnapSegment={a:[center[0]-.01,center[1]+.007,3],b:[center[0]+.01,center[1]-.007,3],closedCurve:false};
   expect(pickIntersection([a,b],center,.03)).toMatchObject({kind:"Int",point:center});
   expect(pickIntersection([a,{...b,a:[a.a[0],a.a[1]+.002,3],b:[a.b[0],a.b[1]+.002,3]}],center,.03)).toBeNull();
+});
+
+it("lets anyPane transform sessions resolve elevation planes instead of flattening to Z=0",()=>{
+  const session:InteractiveSessionState={
+    commandName:"Rotate",stepIndex:0,prompt:"",options:{},pickedPoints:[],
+    pickConstraint:{kind:"cplane"},canFinishWithEnter:false,selectedTargetIds:[],sourceCurve:null,
+    viewportPointFrame:{plane:WORLD_TOP_CPLANE,preset:"perspective",anyPane:true,basePlane:WORLD_TOP_CPLANE},
+  };
+  expect(commandDrawingFrame("front",session,WORLD_TOP_CPLANE)).toBeUndefined();
+  expect(commandDrawingFrame("right",session,WORLD_TOP_CPLANE)).toBeUndefined();
+  expect(commandDrawingFrame("top",session,WORLD_TOP_CPLANE)).toBe(WORLD_TOP_CPLANE);
+  expect(commandDrawingFrame("perspective",session,WORLD_TOP_CPLANE)).toBe(WORLD_TOP_CPLANE);
 });

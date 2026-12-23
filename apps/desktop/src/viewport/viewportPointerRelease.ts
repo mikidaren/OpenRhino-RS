@@ -175,7 +175,8 @@ export function createPointerRelease(
         if (down.facePlane !== sessionRef.current?.facePlane) return;
         const cachedPick = lastHoverPickRef.current;
         const currentPointSession=sessionRef.current, pointFrame=currentPointSession?.viewportPointFrame;
-        if((pointFrame||down.sessionAtDown?.viewportPointFrame)&&(!pointFrame||down.sessionAtDown!==currentPointSession||down.pane!==pointFrame.preset||paneAtClient(e.clientX,e.clientY)!==down.pane||layoutRef.current!=="single"||cplaneRef.current!==pointFrame.plane))return;
+        const expectedPlane=pointFrame?.basePlane??pointFrame?.plane;
+        if((pointFrame||down.sessionAtDown?.viewportPointFrame)&&(!pointFrame||down.sessionAtDown!==currentPointSession||paneAtClient(e.clientX,e.clientY)!==down.pane||cplaneRef.current!==expectedPlane||(!pointFrame.anyPane&&(down.pane!==pointFrame.preset||layoutRef.current!=="single"))))return;
         if((currentPointSession?.exactCurveConstruction?.finish||down.sessionAtDown?.exactCurveConstruction?.finish)&&down.sessionAtDown!==currentPointSession)return;
         const drawingPlane = pointFrame?.plane ?? currentPointSession?.centerArcPlane ?? currentPointSession?.rectanglePlane;
         if ((drawingPlane || down.sessionAtDown?.centerArcPlane || down.sessionAtDown?.rectanglePlane) &&

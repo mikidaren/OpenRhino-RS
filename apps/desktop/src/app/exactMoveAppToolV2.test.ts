@@ -142,6 +142,79 @@ describe("leased Rhino transforms",()=>{
       transform:{kind:"mirror_plane",world_origin:{x:0,y:0,z:0}}}});
     expect(f.store.getSnapshot().sceneMeshes).toEqual([]);
   });
+
+  it("supports Rotate on curve-only and mixed selections across any pane without single Perspective lock",async()=>{
+    const f=await fixture(WORLD_FRONT_CPLANE,true);
+    f.tool.start("Rotate");
+    expect(f.session?.viewportPointFrame?.anyPane).toBe(true);
+    expect(f.session?.selectedTargetIds).toEqual(["body","line"]);
+    await f.tool.point([0,0,0],f.source());
+    f.tool.text("45",[1,0,0]);
+    await vi.waitFor(()=>expect(f.session).toBeNull());
+    expect(f.calls[0]).toMatchObject({command:{type:"transform_batch",
+      targets:[{kind:"entity",id:"body"},{kind:"entity",id:"line"}],
+      transform:{kind:"rotate_angle",world_axis:{x:0,y:-1,z:0},radians:Math.PI/4}}});
+
+    const curveOnly=await fixture();
+    curveOnly.selectCurve();
+    curveOnly.tool.start("Rotate");
+    expect(curveOnly.session?.selectedTargetIds).toEqual(["line"]);
+    await curveOnly.tool.point([0,0,0],curveOnly.source());
+    curveOnly.tool.text("30",[1,0,0]);
+    await vi.waitFor(()=>expect(curveOnly.session).toBeNull());
+    expect(curveOnly.calls[0]).toMatchObject({command:{type:"transform_batch",
+      targets:[{kind:"entity",id:"line"}],
+      transform:{kind:"rotate_angle",world_axis:{x:0,y:0,z:1},radians:Math.PI/6}}});
+  });
+
+  it("supports interactive Rotate3D with 4 picks, 2-point axis + typed angle, and Copy=Yes",async()=>{
+    const f=await fixture(WORLD_TOP_CPLANE,true);
+    f.tool.start("Rotate3D");
+    await f.tool.point([0,0,0],f.source());
+    await f.tool.point([1,1,0],f.source());
+    f.tool.text("45",[0,0,1]);
+    await vi.waitFor(()=>expect(f.session).toBeNull());
+    expect(f.calls[0]).toMatchObject({command:{type:"transform_batch",
+      targets:[{kind:"entity",id:"body"},{kind:"entity",id:"line"}],
+      transform:{kind:"rotate_angle",world_pivot:{x:0,y:0,z:0}}}});
+    const axis=(f.calls[0]!.command as {transform:{world_axis:{x:number;y:number;z:number}}}).transform.world_axis;
+    expect(axis.x).toBeCloseTo(Math.SQRT1_2,12);
+    expect(axis.y).toBeCloseTo(Math.SQRT1_2,12);
+    expect(axis.z).toBeCloseTo(0,12);
+
+    const copy=await fixture();
+    copy.tool.start("Rotate3D",{Copy:"Yes"});
+    await copy.tool.point([0,0,0],copy.source());
+    await copy.tool.point([0,0,1],copy.source());
+    await copy.tool.point([1,0,0],copy.source());
+    expect(computeInteractivePreview(copy.session!,[0,1,0],[]).meshes).toHaveLength(1);
+    await copy.tool.point([0,1,0],copy.source());
+    await vi.waitFor(()=>expect(copy.session).toBeNull());
+    expect(copy.calls[0]).toMatchObject({command:{type:"copy_batch",
+      transform:{kind:"rotate",world_axis:{x:0,y:0,z:1},quarter_turns:1}}});
+  });
+
+  it("supports Rotate3D explicit parameters and bare Rotate <degrees> shorthand around selection center",async()=>{
+    const r3=await fixture(WORLD_TOP_CPLANE,true);
+    await r3.tool.explicit("Rotate3D","Angle=35 Center=0,0,0 Axis=1,2,3");
+    expect(r3.calls[0]).toMatchObject({command:{type:"transform_batch",
+      targets:[{kind:"entity",id:"body"},{kind:"entity",id:"line"}],
+      transform:{kind:"rotate_angle",radians:(35*Math.PI)/180}}});
+
+    const bare=await fixture();
+    await bare.tool.explicit("Rotate","45");
+    expect(bare.calls[0]).toMatchObject({command:{type:"transform_batch",
+      targets:[{kind:"entity",id:"body"}],
+      transform:{kind:"rotate_angle",world_pivot:{x:0.5,y:0.5,z:0},world_axis:{x:0,y:0,z:1},radians:Math.PI/4}}});
+  });
+
+  it("uses clear multi-modal post-select prompt without single Perspective wording",async()=>{
+    const f=await fixture();
+    f.deselect();
+    f.tool.start("Rotate");
+    expect(f.session?.prompt).toContain("bodies, surfaces, curves, or points");
+    expect(f.session?.prompt).not.toContain("single Perspective");
+  });
 });
 
 

@@ -56,7 +56,7 @@ export interface CommandBarProps {
 
 const INTERACTIVE_BARE_EXACT_COMMANDS = new Set([
   "Line", "Polyline", "Rectangle", "Circle", "Arc",
-  "Move", "Copy", "Rotate", "Scale", "Scale1D", "Scale2D", "Mirror",
+  "Move", "Copy", "Rotate", "Rotate3D", "Scale", "Scale1D", "Scale2D", "Mirror",
   "ExtrudeCrv", "Offset", "Split", "Angle", "Revolve",
   "Make2D", "Export3DM", "ExportSTEP",
 ]);

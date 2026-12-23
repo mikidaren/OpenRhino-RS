@@ -1,6 +1,8 @@
 import type { CurveData } from "../types/blueprint";
 import type { MeshPlacementOptions } from "../core/geometry/meshPlacement";
 import type { SessionStepOutcome } from "./interactive";
+import { polarCurve } from "./polarCopies";
+import { polarMatrix } from "./polarAxis";
 import { mirrorCurve, rotateCurve, scaleCurve, translateCurve } from "./translateCurves";
 
 type Action = NonNullable<SessionStepOutcome["transformAction"]>;
@@ -24,6 +26,10 @@ export function interactiveAffine(action: Action): Plan | null {
     }
     case "rotate": {
       const degrees = action.rotateDegZ ?? 0;
+      if (action.rotateAxis) {
+        const scaleMatrix = polarMatrix(action.rotateAxis, degrees);
+        return { copy, affine: { pivot, scaleMatrix }, edit: c => polarCurve(c, { pivot, scaleMatrix }) };
+      }
       return { copy, affine: { pivot, rotateDeg: [0, 0, degrees] }, edit: c => rotateCurve(c, pivot, degrees) };
     }
     case "scale":

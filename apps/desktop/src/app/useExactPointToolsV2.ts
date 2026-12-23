@@ -1,8 +1,8 @@
 import {useCallback, useRef} from "react";
 import type {MeasurementUnit} from "../core/measurement";
-import type {InteractiveSessionState, InteractiveViewportPointSource} from "../types/blueprint";
+import type {CameraPreset, InteractiveSessionState, InteractiveViewportPointSource} from "../types/blueprint";
 import {isCurrentViewportGesture, subscribeViewportInteractionTransition, viewportInteractionGeneration, viewportInteractionProfile} from "../rhino/interactionPreference";
-import {sameCPlane, WORLD_TOP_CPLANE, type CPlaneState, type CPlanePt} from "../viewport/cplane";
+import {sameCPlane, WORLD_FRONT_CPLANE, WORLD_RIGHT_CPLANE, WORLD_TOP_CPLANE, type CPlaneState, type CPlanePt} from "../viewport/cplane";
 import type {useExactWorkbenchV2} from "./useExactWorkbenchV2";
 import type {DocumentStore} from "./documentStore";
 import {runExactAppPrimitiveV2} from "./exactAppSessionV2";
@@ -30,6 +30,9 @@ type Ports = Pick<Workbench, "exactV2" | "viewV2" | "exactPicks" | "primitiveGat
   readSession(): InteractiveSessionState | null;
   setSession(next: InteractiveSessionState | null): void;
   isPerspective(): boolean;
+  isModelView?(): boolean;
+  readActivePreset?(): CameraPreset;
+  isSingleLayout?(): boolean;
   isDefaultLayerWritable(): boolean;
   isGrouped(): boolean;
   contourBusy(): boolean;
@@ -116,23 +119,38 @@ export function useExactPointToolsV2(ports: Ports) {
       },
     });
   }, []);
+  const transformCPlane = (rawPlane:CPlaneState, preset?:CameraPreset, single=true) => {
+    if (single && sameCPlane(rawPlane, WORLD_TOP_CPLANE)) {
+      if (preset === "front" || preset === "back") return WORLD_FRONT_CPLANE;
+      if (preset === "right" || preset === "left") return WORLD_RIGHT_CPLANE;
+    }
+    return rawPlane;
+  };
   const frameForView = (requirePerspective:boolean) => {
     const owner = ports.exactV2.active(), lease = ports.exactV2.current();
     if (!owner || !lease || viewportInteractionProfile() !== "rhino" || (requirePerspective&&!ports.isPerspective()) || ports.isGrouped()) return;
     return {...lease, owner, cplane:ports.readPlane(), viewportGeneration:viewportInteractionGeneration()};
   };
+  const frameForTransform = () => {
+    const owner = ports.exactV2.active(), lease = ports.exactV2.current();
+    const modelView = ports.isModelView ? ports.isModelView() : ports.isPerspective();
+    if (!owner || !lease || viewportInteractionProfile() !== "rhino" || !modelView || ports.isGrouped()) return;
+    const rawPlane = ports.readPlane();
+    const cplane = transformCPlane(rawPlane, ports.readActivePreset?.(), ports.isSingleLayout?.() ?? true);
+    return {...lease, owner, cplane, baseCPlane:rawPlane, viewportGeneration:viewportInteractionGeneration()};
+  };
   const readFrame=()=>frameForView(true);
-  const readTransform=(requirePerspective:boolean)=>{
-    const frame=frameForView(requirePerspective),selection=ports.exactPicks.get();
+  const readTransform=(getFrame:()=>ReturnType<typeof frameForTransform>)=>{
+    const frame=getFrame(),selection=ports.exactPicks.get();
     return frame&&ports.viewV2?{frame,selection,binding:ports.viewV2,units:ports.readUnits()}:undefined;
   };
   const point = {readSession:ports.readSession, setSession:ports.setSession, observe, report:ports.log};
   const execute: ExactLineToolPortsV2["execute"] = (lease, command) =>
     ports.exactV2.active()?.controller.execute(lease, command) ?? Promise.resolve({kind:"rejected",code:"ownerUnavailable"});
   const exactMove = useExactMoveAppToolV2({
-    ...point, readFrame,
+    ...point, readFrame:frameForTransform,
     observe(fn) {const a=observe(fn), b=ports.exactPicks.subscribe(fn);return ()=>{a();b();};},
-    read:()=>readTransform(true),readExplicit:()=>readTransform(false),
+    read:()=>readTransform(frameForTransform),readExplicit:()=>readTransform(frameForTransform),
     executeCopies:(lease, sourceId, deltas) => ports.exactV2.active()?.controller.copyBodiesTranslated(lease,
       deltas.map(([x,y,z])=>({sourceId,newBodyId:uid("body"),displacement:{x,y,z}}))) ??
       Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),

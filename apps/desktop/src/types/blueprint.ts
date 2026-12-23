@@ -438,7 +438,14 @@ export type ComponentDelta =
   | { translate: ControlPoint }
   | { scalePoint: (point: ControlPoint) => ControlPoint; copy?: boolean };
 
-export type InteractiveViewportPointFrame = Readonly<{plane:import("../viewport/cplane").CPlaneState;preset:CameraPreset}>;
+export type InteractiveViewportPointFrame = Readonly<{
+  plane: import("../viewport/cplane").CPlaneState;
+  preset: CameraPreset;
+  /** Allow picking across any model viewport pane (Top/Front/Right/4View/Perspective). */
+  anyPane?: true;
+  /** Original document CPlane captured at start when `plane` was adapted to an elevation view. */
+  basePlane?: import("../viewport/cplane").CPlaneState;
+}>;
 export type InteractiveViewportPointSource = Readonly<{session:InteractiveSessionState;frame:InteractiveViewportPointFrame;generation:number}>;
 
 export interface InteractiveSessionState {
