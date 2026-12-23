@@ -27,7 +27,7 @@ type BatchTransform =
 export type ExactTransformCommandV2=ExactMoveMm
   | {type:"transform_batch";targets:readonly ExactBatchTargetV2[];transform:BatchTransform}
   | {type:"copy_batch";copies:readonly {source:ExactBatchTargetV2;destination:ExactBatchDestinationV2}[];transform:BatchTransform};
-const names = new Set(["Move","Copy","Rotate","Rotate3D","Scale","Scale1D","Scale2D","Mirror"]);
+const names = new Set(["Move","Copy","Rotate","Rotate3D","Scale","Scale1D","Scale2D","ScaleNU","Scale3D","Mirror"]);
 export const isExactInteractiveTransformV2=(name:string)=>names.has(name);
 export const normalizeExactTransformPointText=(raw:string)=>raw.trim()
   .replace(/^w(?=\s*[+-]?(?:\d|\.))/i,"")
@@ -98,11 +98,12 @@ export function prepareExactExplicitTransformV2(name:string,raw:string,units:Mea
     string|{transform:BatchTransform;copy:boolean} {
   const required:Readonly<Record<string,readonly string[]>>={
     Move:["delta"],Copy:["delta"],Rotate:["angle","center","axis"],Rotate3D:["angle","center","axis"],Scale:["factor","center"],
-    Scale1D:["factor","center","axis"],Scale2D:["factor","center"],Mirror:["point","normal"],
+    Scale1D:["factor","center","axis"],Scale2D:["factor","center"],ScaleNU:["factors","center"],Scale3D:["factors","center"],Mirror:["point","normal"],
   };
   const keys=required[name], args=explicitOptions(raw), mode=args?.get("copy")?.toLowerCase();
   const copyOption=name!=="Copy"&&name!=="Move";
-  const invalid="invalid explicit parameters; enter the bare command to pick in the viewport";
+  const invalid=name==="ScaleNU"||name==="Scale3D"?"invalid explicit parameters; supply Factors=x,y,z Center=x,y,z (optional Copy=Yes/No)":
+    "invalid explicit parameters; enter the bare command to pick in the viewport";
   if(name==="Rotate"&&!args){
     const trimmed=raw.trim(), bare=numeric(trimmed);
     const fallbackPivot=defaultCenter??frame.cplane.origin;
@@ -154,6 +155,10 @@ export function prepareExactExplicitTransformV2(name:string,raw:string,units:Mea
       const degrees=numeric(args.get("angle")!),axis=direction("axis");
       if(degrees===null||!axis)return invalid;
       transform=prepare({...part,kind:"rotate",pivot,rotateDegZ:degrees},frame,axis);
+    }else if(name==="ScaleNU"||name==="Scale3D"){
+      const factors=readPt("factors",numeric);
+      if(!factors||!factors.every(n=>n>0))return "ScaleNU requires three positive finite world XYZ factors";
+      transform={kind:"scale",world_pivot:xyz(pivot),factors:xyz(factors)};
     }else{
       const factor=numeric(args.get("factor")!),axis=name==="Scale1D"?direction("axis"):undefined;
       if(factor===null||(name==="Scale1D"&&!axis))return invalid;

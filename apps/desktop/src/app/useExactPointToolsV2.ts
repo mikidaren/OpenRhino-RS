@@ -31,6 +31,9 @@ type Ports = Pick<Workbench, "exactV2" | "viewV2" | "exactPicks" | "primitiveGat
   setSession(next: InteractiveSessionState | null): void;
   isPerspective(): boolean;
   isModelView?(): boolean;
+  /** Current clipping state, supplied by the viewport owner. An older host
+   * without this read cannot opt selection commands into multi-pane mode. */
+  isClippingActive?(): boolean;
   readActivePreset?(): CameraPreset;
   isSingleLayout?(): boolean;
   isDefaultLayerWritable(): boolean;
@@ -180,7 +183,11 @@ export function useExactPointToolsV2(ports: Ports) {
     hasSubSelection:()=>{const s=ports.exactPicks.get();return s.body?.intent==="subObject"||!!s.subObjects?.length;},
     sessionState:ports.readSession,present:ports.setSession,clear:ports.exactPicks.clear,
     report:ports.log,readLayer:ports.readLayer,layerExists:ports.layerExists,readPlane:ports.readPlane,
-    readUnits:ports.readUnits,pickAllowed:()=>ports.isPerspective()&&!ports.isGrouped()&&!ports.exactEditSubmitting(),
+    readUnits:ports.readUnits,
+    modelAllowed:()=>(ports.isModelView?.()??ports.isPerspective())&&!ports.isGrouped()&&!ports.exactEditSubmitting(),
+    selectionAllowed:()=>(ports.isModelView?.()??ports.isPerspective())&&
+      (ports.isClippingActive?!ports.isClippingActive():ports.isPerspective())&&!ports.isGrouped()&&!ports.exactEditSubmitting(),
+    pickAllowed:()=>ports.isPerspective()&&!ports.isGrouped()&&!ports.exactEditSubmitting(),
   });
   return {exactContour, runExactPrimitiveV2, exactMove, exactLine, exactAngle, lineLayerReady, exactOrganization};
 }

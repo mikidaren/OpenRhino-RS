@@ -237,6 +237,7 @@ function previewFixture(curveChange?:string[]){
   const sent:any[]=[];
   let revision=0,generation=0,edits=0,held=false,view:ExactAuthoringLeaseV2|undefined;
   let bodyAvailable=true,malformedLease=false,failCommit=false,abortCreate:AbortController|undefined;
+  let refusal:{message:string;revision?:number}|undefined;
   const previewChanges={upserted:curveChange??["wall"],removed:[]};
   const controller=createExactAuthoringV2({
     documentId:id,chordTolerance:.001,
@@ -248,6 +249,7 @@ function previewFixture(curveChange?:string[]){
       if(request.op==="read")return reply({op:"read",views:request.previewLease
         ?[{entityId:curveChange?"corner":"wall",display:{kind:curveChange?"curve":"body",status:bodyAvailable?"ready":"unavailable"}}]:[]});
       if(request.command.type==="preview"){
+        if(refusal)return {kind:"reply",output:JSON.stringify({ok:false,protocolVersion:2,documentId:id,revision:refusal.revision??revision,error:{code:"invalidParameter",message:refusal.message}})} as const;
         const lease={owner:request.command.owner,session:"opaque-native",base_revision:revision,generation:++generation};
         if(signal?.aborted)throw Error("preview must not abandon sent transient write");
         abortCreate?.abort();
@@ -266,7 +268,7 @@ function previewFixture(curveChange?:string[]){
   });
   return {controller,sent,expected:()=>view!,held:()=>held,edits:()=>edits,detach:()=>{view=undefined;},
     unavailable:()=>{bodyAvailable=false;},malform:()=>{malformedLease=true;},
-    breakCommit:()=>{failCommit=true;},abortDuringCreate:(a:AbortController)=>{abortCreate=a;}};
+    breakCommit:()=>{failCommit=true;},refusePreview:(message:string,revision?:number)=>{refusal={message,revision};},abortDuringCreate:(a:AbortController)=>{abortCreate=a;}};
 }
 const pull={type:"push_pull",target:{body:"wall",face:"f1"},signed_distance:.25};
 
@@ -436,4 +438,19 @@ it("holds exact authoring and only publishes a translated copy receipt for the d
   expect(await invalid.controller.copyBodiesTranslated(invalid.published()!,[transfer])).toMatchObject({kind:"quarantined",write:"unknown"});
   expect(invalid.published()?.revision).toBe(0);
   expect(invalid.sent[invalid.sent.length-1]?.op).toBe("copy_bodies_translated");
+});
+
+ it("preserves the definitive sanitized native solid-feature refusal after retiring the previous lease",async()=>{
+  const t=previewFixture(),c=t.controller;await c.open();
+  const expected=t.expected(),cmd={type:"shell_solid",body:"wall",inward_thickness:.2,boundary:{kind:"sealed",void_shell:"void"}};
+  expect((await c.previewEdit(expected,"gesture","wall",cmd)).kind).toBe("preview");
+  t.refusePreview("  Thickness\nexceeds the inward limit. ");
+  expect(await c.previewEdit(expected,"gesture","wall",{...cmd,inward_thickness:300})).toEqual({kind:"rejected",code:"invalidParameter",message:"Thickness exceeds the inward limit."});
+  expect(t.sent.slice(-1)[0]?.command.type).toBe("cancel_preview");
+  expect(c.canSave()).toBe(true);expect(t.edits()).toBe(0);expect(t.expected()).toBe(expected);
+});
+it("does not use an untrusted changed-revision refusal as a definitive message",async()=>{
+  const t=previewFixture(),c=t.controller;await c.open();t.refusePreview("unsafe stale reason",42);
+  const r=await c.previewEdit(t.expected(),"gesture","wall",{type:"offset_solid",body:"wall",signed_distance:-100});
+  expect(r).toMatchObject({kind:"quarantined"});expect(r).not.toHaveProperty("message");expect(c.canSave()).toBe(false);
 });

@@ -24,16 +24,20 @@ type Ports=ExactDocumentEditHostV2&{
   layerExists(name:string):boolean;
   readPlane():CPlaneState;
   readUnits():MeasurementUnit;
+  modelAllowed():boolean;
+  selectionAllowed():boolean;
   pickAllowed():boolean;
   selectedBlock?():ExactBlockOccurrencePickV2|undefined;
 };
 export function useExactOrganizationV2(p:Ports){
   const frame=()=>{
     const view=p.view(),owner=p.owner();
-    if(!view||!owner||viewportInteractionProfile()!=="rhino"||!p.pickAllowed())return;
+    if(!view||!owner||viewportInteractionProfile()!=="rhino"||!p.modelAllowed())return;
     return {view,owner,plane:p.readPlane(),units:p.readUnits(),layerName:p.readLayer(),viewportGeneration:viewportInteractionGeneration()};
   };
-  const block=useExactBlockToolV2({read:frame,selection:p.selection,readSession:p.sessionState,setSession:p.present,report:p.report,
+  // Placement / shared-definition line picking still uses the existing
+  // proven single-perspective frame, not an unimplemented multi-pane point tool.
+  const block=useExactBlockToolV2({read:()=>p.pickAllowed()?frame():undefined,selection:p.selection,readSession:p.sessionState,setSession:p.present,report:p.report,
     submit:(view,ids,prepare)=>{
       const layer=p.readLayer();
       return runExactDocumentEditV2(p,view,ids,p.layerExists(layer)?[layer]:[],prepare);
@@ -58,6 +62,9 @@ export function useExactOrganizationV2(p:Ports){
       return true;
     }
     if(n==="Block"||n==="Insert"||n==="BlockEdit"){
+      if(!p.pickAllowed()){
+        p.report("info",n+": exact point placement and definition editing currently require one unclipped Perspective viewport. No state changed.");return true;
+      }
       const name=parsed.options.Name;
       if(parsed.explicitOptions&&[...parsed.explicitOptions].some(key=>key.toLowerCase()!=="name")){
         p.report("info",n+": use viewport points and command-line prompts for the placement options.");return true;
@@ -66,7 +73,15 @@ export function useExactOrganizationV2(p:Ports){
       return true;
     }
 
-    const current=()=>{const next=frame();return next?.owner===start.owner&&next.view===start.view&&next.viewportGeneration===start.viewportGeneration;};
+    // Show/Unlock affect authored document modes even when no geometry is
+    // pickable (for example a clipped model view). All other organization
+    // commands still require provable current viewport selection.
+    const global=n==="Show"||n==="Unlock"||n==="UnlockAll";
+    if(!global&&!p.selectionAllowed()){
+      p.report("info",n+": select whole exact objects in an unclipped model viewport. No state changed.");return true;
+    }
+    const current=()=>{const next=frame();return (global||p.selectionAllowed())&&
+      next?.owner===start.owner&&next.view===start.view&&next.viewportGeneration===start.viewportGeneration;};
     const common={current,session:p.sessionState,present:p.present,report:p.report};
     const selected=p.selection();
     if(n==="Group"||n==="Ungroup"){
@@ -81,7 +96,7 @@ export function useExactOrganizationV2(p:Ports){
       };
       if(selected?.length||p.hasSubSelection())await apply();
       else {
-        const mode:InteractiveSessionState={commandName:n,stepIndex:0,options:{},selectedTargetIds:[],pickedPoints:[],
+        const mode:InteractiveSessionState={commandName:n,stepIndex:0,options:{__selecting:"Yes"},selectedTargetIds:[],pickedPoints:[],
           prompt:n+": select exact objects, then press Enter.",pickConstraint:{kind:"cplane"},canFinishWithEnter:true,
           exactTransformPostSelect:()=>current()&&p.sessionState()===mode,
           exactDocumentFinish(){
@@ -113,12 +128,18 @@ export function useExactOrganizationV2(p:Ports){
     };
     const acceptProperties=()=>{
       if(n==="ChangeLayer"&&!raw.trim()){
+        const targets=p.selection();
         const prompt:InteractiveSessionState={commandName:n,stepIndex:0,options:{},selectedTargetIds:[],pickedPoints:[],
           prompt:"ChangeLayer: type the target layer name.",pickConstraint:{kind:"cplane"},canFinishWithEnter:false,
           exactDocumentText(value){
             if(!current()||p.sessionState()!==prompt)return true;
             if(!value.trim())return true;
-            p.present(null);void applyProperties(undefined,value);return true;
+            const live=p.selection();
+            p.present(null);
+            if(!targets?.length||live?.length!==targets.length||!targets.every((id,i)=>live[i]===id)){
+              p.report("info","ChangeLayer: selection changed. No state changed.");return true;
+            }
+            void applyProperties(undefined,value);return true;
           }};
         p.present(prompt);
       }else void applyProperties();

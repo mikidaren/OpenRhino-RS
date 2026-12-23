@@ -75,6 +75,7 @@ export function createExactSolidPreviewToolV2(ports:ExactSolidPreviewPortsV2){
         ...(picked.kind==="face"?{ids:Object.freeze([...picked.ids])}:{})});
       activeCancel?.();
       let closed=false,committing=false,version=0,pending:AbortController|undefined;
+      let refusal:Readonly<{code:string;message?:string}>|undefined;
       let draft:{version:number;lease:ExactPreviewLeaseV2;receipt:ExactSolidPreviewReceiptV2;painted:boolean}|undefined;
       const valid=()=>{
         const context=ports.current(),source=ports.resolve(brandedPick);
@@ -87,16 +88,17 @@ export function createExactSolidPreviewToolV2(ports:ExactSolidPreviewPortsV2){
       }
       function close(){
         if(closed)return;
-        closed=true;version++;pending?.abort();
+        closed=true;version++;refusal=undefined;pending?.abort();
         if(activeCancel===close)activeCancel=undefined;
         void serial(retire).catch(()=>{});
       }
       activeCancel=close;
       return {
         get closed(){return closed;},
+        get refusal(){return refusal;},
         preview(raw:string){
           if(closed||committing)return Promise.resolve(undefined);
-          const requested=++version;
+          const requested=++version;refusal=undefined;
           pending?.abort();
           return serial(async()=>{
             if(requested!==version)return undefined;
@@ -107,7 +109,12 @@ export function createExactSolidPreviewToolV2(ports:ExactSolidPreviewPortsV2){
             const token=new AbortController();pending=token;
             try{
               const result=await controller.previewEdit(expected,previewOwner,bodyId,command,token.signal);
-              if(result.kind!=="preview"){await retire();return undefined;}
+              if(result.kind!=="preview"){
+                await retire();
+                if(result.kind==="rejected"&&!token.signal.aborted&&requested===version&&valid())
+                  refusal={code:result.code,...(result.message?{message:result.message}:{})};
+                return undefined;
+              }
               const {lease,projection}=result;
               const cache=projection.caches.find(c=>c.bodyId===bodyId);
               if(token.signal.aborted||requested!==version||!valid()||!cache||
@@ -144,7 +151,10 @@ export function createExactSolidPreviewToolV2(ports:ExactSolidPreviewPortsV2){
             if(!valid()||draft!==ready){close();await retire();return false;}
             try{
               const result=await controller.commitPreview(expected,ready.lease);
-              if(result.kind!=="published"){close();await retire();return false;}
+              if(result.kind!=="published"){
+                const detail=result.kind==="rejected"&&valid()?{code:result.code,...(result.message?{message:result.message}:{})}:undefined;
+                close();await retire();refusal=detail;return false;
+              }
               draft=undefined;close();
               return true;
             }catch{close();await retire();return false;}

@@ -38,7 +38,10 @@ export function useExactSolidPreviewV2(ports:ExactSolidPreviewPortsV2,report:(ki
     set({...old,committing:true});
     const accepted=await old.gesture.confirm(old.receipt);
     if(now.current?.gesture===old.gesture)set();
-    live.current.report(accepted?"result":"error",accepted?"Exact "+old.name+": committed one Rust edit.":old.name+": could not confirm the preview. No fallback.");
+    const refusal=old.gesture.refusal;
+    live.current.report(accepted?"result":"error",accepted?"Exact "+old.name+": committed one Rust edit."
+      :refusal?old.name+": "+refusal.code+(refusal.message?": "+refusal.message:"")+". No fallback."
+      :old.name+": could not confirm the preview. No fallback.");
     return accepted;
   },[set]);
   const start=useCallback(async(name:ExactSolidOperationV2,pick:object,owner:string,raw:string)=>{
@@ -52,7 +55,9 @@ export function useExactSolidPreviewV2(ports:ExactSolidPreviewPortsV2,report:(ki
     const receipt=await gesture.preview(raw);
     if(now.current?.gesture!==gesture)return;
     if(!receipt){
-      gesture.cancel();set();live.current.report("error",name+": Rust refused the selection or parameters. No geometry changed.");return;
+      const refusal=gesture.refusal;
+      gesture.cancel();set();live.current.report("error",refusal?name+": "+refusal.code+(refusal.message?": "+refusal.message:"")+". No geometry changed."
+        :name+": preview unavailable. No geometry was confirmed.");return;
     }
     set({name,gesture,receipt,painted:false,committing:false});
   },[cancel,set,tool]);

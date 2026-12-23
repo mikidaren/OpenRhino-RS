@@ -1,5 +1,5 @@
 import {describe,expect,it,vi} from "vitest";
-import type {ExactPreviewLeaseV2} from "./exactAuthoringV2";
+import type {ExactPreviewLeaseV2,ExactPreviewOutcomeV2} from "./exactAuthoringV2";
 import type {KernelReadProjectionV2,KernelRenderCacheV2} from "./kernelReadProjectionV2";
 import {
   createExactSolidPreviewToolV2,type ExactSolidTargetV2,
@@ -18,9 +18,9 @@ function fixture(){
       projection:{...base,caches:[cache],unavailable:[],undoDepth:0,redoDepth:0} as KernelReadProjectionV2};
   };
   const previewEdit=vi.fn(async(_l:ReturnType<typeof lease>,owner:string,bodyId:string,
-      _c:unknown,_signal?:AbortSignal)=>pending(owner,bodyId));
+      _c:unknown,_signal?:AbortSignal):Promise<ExactPreviewOutcomeV2<KernelReadProjectionV2>>=>pending(owner,bodyId));
   const markPreviewRendered=vi.fn((_l:ReturnType<typeof lease>,_token:ExactPreviewLeaseV2)=>true);
-  const commitPreview=vi.fn(async(_l:ReturnType<typeof lease>,_token:ExactPreviewLeaseV2)=>{
+  const commitPreview=vi.fn(async(_l:ReturnType<typeof lease>,_token:ExactPreviewLeaseV2):Promise<Exclude<ExactPreviewOutcomeV2<KernelReadProjectionV2>,{kind:"preview"}>>=>{
     history.push(body);body="edited";return {kind:"published" as const,revision:++revision};
   });
   const cancelPreview=vi.fn(async(_l:ReturnType<typeof lease>,_token:ExactPreviewLeaseV2)=>
@@ -128,4 +128,29 @@ describe("exact solid gesture",()=>{
     expect(f.controller.commitPreview).toHaveBeenCalledTimes(1);
     expect(f.history).toHaveLength(1);
   });
+});
+
+it("reports only the current definitive solid refusal and clears it on the next request without permitting a write",async()=>{
+  const f=fixture(),g=f.tool.arm("Shell",f.mint("body"),"gesture")!;
+  f.controller.previewEdit.mockResolvedValueOnce({kind:"rejected",code:"invalidParameter",message:"Thickness exceeds limit"});
+  expect(await g.preview("Thickness=100")).toBeUndefined();
+  expect(g.refusal).toEqual({code:"invalidParameter",message:"Thickness exceeds limit"});
+  expect(f.controller.commitPreview).not.toHaveBeenCalled();
+  const good=await g.preview("Thickness=.02");expect(good).toBeDefined();expect(g.refusal).toBeUndefined();
+});
+it("does not expose a definitive error for a cancelled or superseded native request",async()=>{
+  const f=fixture(),g=f.tool.arm("Shell",f.mint("body"),"gesture")!;let reject!:(v:ExactPreviewOutcomeV2<KernelReadProjectionV2>)=>void;
+  f.controller.previewEdit.mockImplementationOnce(()=>new Promise(r=>{reject=r;}));
+  const old=g.preview("Thickness=100");await vi.waitFor(()=>expect(f.controller.previewEdit).toHaveBeenCalledTimes(1));
+  const next=g.preview("Thickness=.02");reject({kind:"rejected",code:"invalidParameter",message:"obsolete detail"});
+  expect(await old).toBeUndefined();expect(await next).toBeDefined();expect(g.refusal).toBeUndefined();expect(f.controller.commitPreview).not.toHaveBeenCalled();
+});
+
+it("keeps a known commit refusal and retires painted lease without retrying",async()=>{
+  const f=fixture(),g=f.tool.arm("Shell",f.mint("body"),"gesture")!,receipt=(await g.preview("Thickness=.02"))!;
+  expect(g.markRendered(receipt)).toBe(true);
+  f.controller.commitPreview.mockResolvedValueOnce({kind:"rejected",code:"invalidParameter",message:"Changed geometry is not writable"});
+  expect(await g.confirm(receipt)).toBe(false);expect(g.refusal).toEqual({code:"invalidParameter",message:"Changed geometry is not writable"});
+  expect(await g.confirm(receipt)).toBe(false);expect(f.controller.commitPreview).toHaveBeenCalledTimes(1);
+  expect(f.controller.cancelPreview).toHaveBeenCalledTimes(1);expect(f.history).toEqual([]);
 });
