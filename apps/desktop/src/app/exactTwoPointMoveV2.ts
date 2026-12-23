@@ -15,6 +15,7 @@ export type ExactMoveFrameV2 = ExactAuthoringLeaseV2 & Readonly<{
   owner:object;
   viewportGeneration:number;
   cplane:CPlaneState;
+  baseCPlane?:CPlaneState;
 }>;
 type Current = Readonly<{frame:ExactMoveFrameV2;selection:ExactV2PickSelection}>;
 

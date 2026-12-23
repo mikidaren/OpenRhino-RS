@@ -1,4 +1,5 @@
 import {applyInteractivePoint,applyInteractiveTextInput,startInteractiveSession,type SessionStepOutcome} from "../rhino/interactive";
+import {explicitScaleRotate} from "../rhino/explicitScaleRotate";
 import type {InteractiveSessionState,InteractiveViewportPointSource,TriMeshData,Vec3} from "../types/blueprint";
 import {cplaneZAxis,type CPlanePt} from "../viewport/cplane";
 import {mintExactBatchDestinationsV2,type ExactBatchSelectionV2,type ExactBatchTargetV2,type ExactBatchDestinationV2} from "./exactBatchTargetsV2";
@@ -26,7 +27,7 @@ type BatchTransform =
 export type ExactTransformCommandV2=ExactMoveMm
   | {type:"transform_batch";targets:readonly ExactBatchTargetV2[];transform:BatchTransform}
   | {type:"copy_batch";copies:readonly {source:ExactBatchTargetV2;destination:ExactBatchDestinationV2}[];transform:BatchTransform};
-const names = new Set(["Move","Copy","Rotate","Scale","Scale1D","Scale2D","Mirror"]);
+const names = new Set(["Move","Copy","Rotate","Rotate3D","Scale","Scale1D","Scale2D","Mirror"]);
 export const isExactInteractiveTransformV2=(name:string)=>names.has(name);
 export const normalizeExactTransformPointText=(raw:string)=>raw.trim()
   .replace(/^w(?=\s*[+-]?(?:\d|\.))/i,"")
@@ -34,7 +35,7 @@ export const normalizeExactTransformPointText=(raw:string)=>raw.trim()
 
 export function sameExactTransformFrameV2(before:ExactMoveFrameV2, now?:ExactMoveFrameV2) {
   return now?.owner===before.owner&&now.documentId===before.documentId&&now.revision===before.revision&&
-    now.viewportGeneration===before.viewportGeneration&&now.cplane===before.cplane;
+    now.viewportGeneration===before.viewportGeneration&&now.cplane===before.cplane&&now.baseCPlane===before.baseCPlane;
 }
 const xyz=([x,y,z]:CPlanePt):Vec3=>({x,y,z});
 const AXES=["x","y","z"] as const;
@@ -62,7 +63,7 @@ function prepare(action:Action,frame:ExactMoveFrameV2,rotateAxis?:CPlanePt):Batc
       : "choose two distinct points to define the mirror plane";
   }
   if(action.kind==="rotate"&&pivot&&rotateDegZ!==undefined){
-    const normal=rotateAxis??cplaneZAxis(frame.cplane), axis=axisIndex(normal);
+    const normal=rotateAxis??action.rotateAxis??cplaneZAxis(frame.cplane), axis=axisIndex(normal);
     const turns=Math.round(rotateDegZ/90);
     if(axis!==-1&&Number.isSafeInteger(turns)&&Math.abs(rotateDegZ-turns*90)<=1e-9)
       return {kind:"rotate",world_pivot:xyz(pivot),world_axis:xyz(cardinal(axis,Math.sign(normal[axis]!))),quarter_turns:turns%4};
@@ -93,15 +94,34 @@ function prepare(action:Action,frame:ExactMoveFrameV2,rotateAxis?:CPlanePt):Batc
   return "invalid or unsupported exact transform";
 }
 
-export function prepareExactExplicitTransformV2(name:string,raw:string,units:MeasurementUnit,frame:ExactMoveFrameV2):
+export function prepareExactExplicitTransformV2(name:string,raw:string,units:MeasurementUnit,frame:ExactMoveFrameV2,defaultCenter?:CPlanePt):
     string|{transform:BatchTransform;copy:boolean} {
   const required:Readonly<Record<string,readonly string[]>>={
-    Move:["delta"],Copy:["delta"],Rotate:["angle","center","axis"],Scale:["factor","center"],
+    Move:["delta"],Copy:["delta"],Rotate:["angle","center","axis"],Rotate3D:["angle","center","axis"],Scale:["factor","center"],
     Scale1D:["factor","center","axis"],Scale2D:["factor","center"],Mirror:["point","normal"],
   };
   const keys=required[name], args=explicitOptions(raw), mode=args?.get("copy")?.toLowerCase();
   const copyOption=name!=="Copy"&&name!=="Move";
   const invalid="invalid explicit parameters; enter the bare command to pick in the viewport";
+  if(name==="Rotate"&&!args){
+    const trimmed=raw.trim(), bare=numeric(trimmed);
+    const fallbackPivot=defaultCenter??frame.cplane.origin;
+    if(bare!==null){
+      const transform=prepare({targetIds:[],kind:"rotate",pivot:fallbackPivot,rotateDegZ:bare},frame,cplaneZAxis(frame.cplane));
+      return typeof transform==="string"?transform:{transform,copy:false};
+    }
+    const shorthand=explicitScaleRotate("Rotate",raw);
+    if(shorthand?.rotateDeg){
+      const hasCenter=/(?:^|\s)(?:center|centre|point|base|origin)\s*=/i.test(trimmed);
+      const hasAxis=/(?:^|\s)(?:axis|direction)\s*=/i.test(trimmed);
+      const norm=Math.hypot(...shorthand.rotateDeg);
+      const axis:CPlanePt=hasAxis&&norm>0?shorthand.rotateDeg.map(v=>v/norm) as CPlanePt:cplaneZAxis(frame.cplane);
+      const pivot:CPlanePt=hasCenter?shorthand.pivot:fallbackPivot;
+      const transform=prepare({targetIds:[],kind:"rotate",pivot,rotateDegZ:shorthand.value},frame,axis);
+      return typeof transform==="string"?transform:{transform,copy:false};
+    }
+    return invalid;
+  }
   if(!keys||!args||keys.some(key=>!args.has(key))||
       [...args.keys()].some(key=>!keys.includes(key)&&!(copyOption&&key==="copy"))||
       mode!==undefined&&mode!=="yes"&&mode!=="no")return invalid;
@@ -130,7 +150,7 @@ export function prepareExactExplicitTransformV2(name:string,raw:string,units:Mea
   }else{
     const pivot=readPt("center",length);
     if(!pivot)return invalid;
-    if(name==="Rotate"){
+    if(name==="Rotate"||name==="Rotate3D"){
       const degrees=numeric(args.get("angle")!),axis=direction("axis");
       if(degrees===null||!axis)return invalid;
       transform=prepare({...part,kind:"rotate",pivot,rotateDegZ:degrees},frame,axis);
@@ -249,7 +269,12 @@ export function createExactTransformGestureV2(ports:()=>ExactMoveToolPortsV2){
       const session={
         ...startInteractiveSession(name,options,targets.targets.map(t=>t.id)),exactGhostMesh:ghost,
         canFinishWithEnter:/^(Move|Scale|Scale1D|Scale2D)$/.test(name),
-        viewportPointFrame:Object.freeze({plane:frame.cplane,preset:"perspective" as const}),
+        viewportPointFrame:Object.freeze({
+          plane:frame.cplane,
+          preset:"perspective" as const,
+          anyPane:true as const,
+          ...(frame.baseCPlane?{basePlane:frame.baseCPlane}:{}),
+        }),
       };
       active={current,targets,session,pending:false};
       ports().setSession(session);

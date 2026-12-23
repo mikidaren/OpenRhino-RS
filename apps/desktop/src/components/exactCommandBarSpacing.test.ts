@@ -6,10 +6,10 @@ const ordinary = { authority: "ordinary" } as const;
 
 describe("Space in exact command argument drafts", () => {
   it.each([
-    "Circle Radius=5", "l From=0,0,0", "Split Point=1m,0,0", "Rotate Angle=90",
+    "Circle Radius=5", "l From=0,0,0", "Split Point=1m,0,0", "Rotate Angle=90", "Rotate3D Angle=90",
     "Scale Factor=2", "Scale1D Center=0,0,0", "Mirror Point=0,0,0", "Offset2D Distance=5mm",
     "CutOpening Angle=.3,.8",
-    "_Rotate3D", "Scale3D Factors=1,2,3", "ScaleNU", "NurbsCurve",
+    "Scale3D Factors=1,2,3", "ScaleNU", "NurbsCurve",
     "PushPull", "OffsetFace", "MoveEdge", "CutOpening",
   ])("adds a separator for %s only while the exact owner handles input", draft => {
     expect(shouldSeparateExactArgumentDraft(draft, exact)).toBe(true);
@@ -19,7 +19,7 @@ describe("Space in exact command argument drafts", () => {
   });
 
   it.each([
-    "sc1", "Scale1D", "Scale2D", "Scale", "Rotate", "Mirror", "Copy",
+    "sc1", "Scale1D", "Scale2D", "Scale", "Rotate", "_Rotate3D", "Mirror", "Copy",
     "Line", "Polyline", "Rectangle", "Circle", "Arc", "ExtrudeCrv", "Offset", "Split", "ExportSTEP",
   ])("keeps Rhino Space-to-run on bare interactive command %s", draft => {
     expect(shouldSeparateExactArgumentDraft(draft, exact)).toBe(false);

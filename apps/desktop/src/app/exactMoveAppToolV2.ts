@@ -3,7 +3,7 @@ import {explicitMoveDelta} from "./exactMoveMillimetresV2";
 import {explicitOptions} from "./exactTypedEditV2";
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
 import {startInteractiveSession} from "../rhino/interactive";
-import {exactSelectionTransformGhostV2} from "./exactTransformGhostV2";
+import {exactSelectionTransformGhostV2,transformGhostCenter} from "./exactTransformGhostV2";
 import {resolveExactBatchSelectionV2} from "./exactBatchTargetsV2";
 import {useEffect,useMemo,useRef} from "react";
 import type {MeasurementUnit} from "../core/measurement";
@@ -45,7 +45,7 @@ export function createExactMoveAppToolV2(ports:()=>ExactMoveToolPortsV2){
       const host=ports(),current=host.readExplicit?.()??host.read();
       if(waiting||transform.owns()||host.readSession())return;
       const selection=current&&resolveExactBatchSelectionV2(current.selection,current.binding);
-      if(!current||!selection){host.report("info",name+": select current exact objects before entering explicit parameters.");return;}
+      if(!current||!selection){host.report("info",name+": select objects (bodies, surfaces, curves, or points) before entering explicit parameters.");return;}
       const args=name==="Move"?explicitOptions(raw):null;
       const delta=args?.size===1?args.get("delta"):undefined;
       let command:ExactTransformCommandV2|undefined;
@@ -54,7 +54,7 @@ export function createExactMoveAppToolV2(ports:()=>ExactMoveToolPortsV2){
         if(typeof move==="string"){host.report("info","Move: "+move+". No geometry changed.");return;}
         command=move;
       }else{
-        const prepared=prepareExactExplicitTransformV2(name,raw,current.units,current.frame);
+        const prepared=prepareExactExplicitTransformV2(name,raw,current.units,current.frame,transformGhostCenter(exactSelectionTransformGhostV2(selection)));
         if(typeof prepared==="string"){host.report("info",name+": "+prepared+". No geometry changed.");return;}
         command=exactBatchTransformCommandV2(selection,current.binding.view,prepared.transform,prepared.copy);
       }
@@ -93,9 +93,13 @@ export function createExactMoveAppToolV2(ports:()=>ExactMoveToolPortsV2){
         return;
       }
       const frame=host.readFrame?.();
-      if(!frame){host.report("info",name+": select exact objects in the single Perspective view.");return;}
+      if(!frame){host.report("info",name+": switch to a model viewport to transform objects.");return;}
+      const hasSub=!!(current?.selection.subObjects?.length||current?.selection.body?.intent==="subObject");
+      const prompt=hasSub
+        ? name+": select whole objects (bodies, surfaces, curves, or points; press Esc to clear sub-object selection), then press Enter."
+        : name+": select objects (bodies, surfaces, curves, or points), then press Enter.";
       const session={...startInteractiveSession(name,options,[]),canFinishWithEnter:true,
-        exactTransformPostSelect:waitingCurrent,prompt:name+": select exact objects, then press Enter."};
+        exactTransformPostSelect:waitingCurrent,prompt};
       waiting={frame,session};host.setSession(session);host.report("info",session.prompt);
     },
     cancel(){clearWaiting();transform.cancel();},

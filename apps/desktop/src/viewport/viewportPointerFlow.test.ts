@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { afterEach, expect, it, vi } from "vitest";
+import { WORLD_FRONT_CPLANE, WORLD_TOP_CPLANE } from "./cplane";
 import { createExactInteractionSelectionV2 } from "../app/exactInteractionSelectionV2";
 import { createExactGroupInteractionV2, exactWholeSelectionEntityIdsV2 } from "../app/exactGroupEditV2";
 import { bindKernelViewportV2 } from "../app/kernelViewportV2";
@@ -61,11 +62,11 @@ function fixture() {
     activeRhinoDirection:()=>undefined,recordRhinoDirectionSample:()=>undefined,clearRhinoDirection:vi.fn(),toggleRhinoDirection:()=>false,
     activeRhinoElevator:()=>undefined,beginRhinoElevator:()=>false,clearRhinoElevator:()=>false,
     referenceInputs:ref({documentRevision:0}),
-    canvasWrapRef:ref(wrap), activePaneRef:ref("top" as const), paneAtClient:()=>"top" as const,
+    canvasWrapRef:ref(wrap), activePaneRef:ref("top" as const), paneAtClient:vi.fn<()=>"top"|"front">(()=>"top"),
     panesRef:ref(new Map([["top" as const,pane]])), rendererRef:ref({domElement:wrap}),
     paneRectForPreset:()=>({left:0,top:0,width:1000,height:1000}), containerSize:()=>({w:1000,h:1000}),
     pointerOwner:new PointerOwner(),downInfoRef:ref<DownInfo | null>(null),ctrlDollyRef:ref(null),
-    layoutRef:ref("single" as const),CAD_DISPLAY_PILOT:false,sessionRef,setActivePanePreset:vi.fn(),
+    layoutRef:ref<"single"|"4view">("single"),cplaneRef:ref(WORLD_TOP_CPLANE),CAD_DISPLAY_PILOT:false,sessionRef,setActivePanePreset:vi.fn(),
     gumballRef:ref(null),gumballDraggingRef:ref(false),gumballCopyRef:ref(false),setGumballCopy:vi.fn(),
     ctrlKeyHeldRef:ref(false),altKeyHeldRef:ref(false),latchFaceCopy:()=>false,subObjectDragRef:ref({}),
     updateControlsEnabled:vi.fn(),pointsOnRef:ref(false),nativeSubDRef:ref({mode:"auto",postSelect:null}),
@@ -454,4 +455,24 @@ it("opens native BlockEdit from two current physical occurrence hits, not stale 
   expect(picked).toHaveBeenCalledOnce();
   expect(picked).toHaveBeenCalledWith({instanceId:"copy",objectId:"member"});
   expect(f.callbacks.onDoubleClickMesh).not.toHaveBeenCalled();
+});
+
+it("accepts anyPane transform point picks in Front/Right/4View while keeping single-pane tools strict",()=>{
+  const f=fixture();
+  const pick=vi.fn();
+  Object.assign(f.callbacks,{onViewportPickPoint:pick});
+  const basePlane=f.host.cplaneRef.current;
+  const anyPaneFrame={plane:WORLD_FRONT_CPLANE,preset:"perspective" as const,anyPane:true as const,basePlane};
+  f.host.layoutRef.current="4view";
+  f.host.paneAtClient.mockReturnValue("front");
+  f.host.sessionRef.current={commandName:"Rotate",stepIndex:0,prompt:"",options:{},pickedPoints:[],
+    pickConstraint:{kind:"cplane"},canFinishWithEnter:false,selectedTargetIds:["body"],sourceCurve:null,
+    viewportPointFrame:anyPaneFrame};
+  f.event("pointerdown");f.event("pointerup");
+  expect(pick).toHaveBeenCalledTimes(1);
+
+  f.host.sessionRef.current={...f.host.sessionRef.current,commandName:"Line",
+    viewportPointFrame:{plane:basePlane,preset:"perspective"}};
+  f.event("pointerdown");f.event("pointerup");
+  expect(pick).toHaveBeenCalledTimes(1);
 });
