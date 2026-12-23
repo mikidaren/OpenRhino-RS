@@ -36,6 +36,10 @@ mod archive_extrusion_view;
 mod archive_local_view;
 #[path = "io_3dm_v2/prepare_reference_extrusion.rs"]
 mod prepare_reference_extrusion;
+#[path = "io_3dm_v2/prepare_reference_polygon_extrusion.rs"]
+mod prepare_reference_polygon_extrusion;
+pub use prepare_reference_polygon_extrusion::PreparedNative3dmReferencePolygonExtrusion;
+
 pub use prepare_reference_extrusion::PreparedNative3dmReferenceExtrusion;
 
 pub use archive_extrusion_view::ArchiveLocal3dmExtrusionView;

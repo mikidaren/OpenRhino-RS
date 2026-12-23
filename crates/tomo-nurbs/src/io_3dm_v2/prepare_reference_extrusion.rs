@@ -50,6 +50,28 @@ impl Native3dmLocalReference {
         request: &ArchiveLocalIndependentSelectionRequest,
         sha256: impl FnOnce(&[u8]) -> R<[u8; 32]>,
     ) -> R<PreparedNative3dmReferenceExtrusion<'_>> {
+        let (raw, known_unit, selection) =
+            self.bind_verified_reference_extrusion(request, sha256)?;
+        let id = reference_id(request.expected_source_sha256, raw.object_id);
+        let (body, coordinate_error_m) = prepare(&raw, known_unit, id)?;
+        Ok(PreparedNative3dmReferenceExtrusion {
+            source: self,
+            selection,
+            source_view: raw,
+            body,
+            coordinate_error_m,
+        })
+    }
+
+    pub(super) fn bind_verified_reference_extrusion(
+        &self,
+        request: &ArchiveLocalIndependentSelectionRequest,
+        sha256: impl FnOnce(&[u8]) -> R<[u8; 32]>,
+    ) -> R<(
+        ArchiveLocal3dmExtrusionView,
+        Native3dmReferenceLengthUnit,
+        Native3dmIndependentSelection<'_>,
+    )> {
         if request.expected_source_sha256 == [0; 32]
             || sha256(&self.original)? != request.expected_source_sha256
         {
@@ -78,19 +100,11 @@ impl Native3dmLocalReference {
             raw.layer_id,
             raw.source_settings_unrepresented,
         )?;
-        let id = reference_id(request.expected_source_sha256, raw.object_id);
-        let (body, coordinate_error_m) = prepare(&raw, known_unit, id)?;
-        Ok(PreparedNative3dmReferenceExtrusion {
-            source: self,
-            selection,
-            source_view: raw,
-            body,
-            coordinate_error_m,
-        })
+        Ok((raw, known_unit, selection))
     }
 }
 
-fn reference_id(sha: [u8; 32], oid: [u8; 16]) -> BodyId {
+pub(super) fn reference_id(sha: [u8; 32], oid: [u8; 16]) -> BodyId {
     use std::fmt::Write;
     let mut id = String::from("native3dm-extrusion/");
     for x in sha.into_iter().chain(oid) {
@@ -115,7 +129,7 @@ fn exact_difference(a: f64, b: f64) -> R<f64> {
     Ok(sum)
 }
 
-fn cardinal_path(raw: &ArchiveLocal3dmExtrusionView) -> R<(Vec3, Vec3, Vec3, f64)> {
+pub(super) fn cardinal_path(raw: &ArchiveLocal3dmExtrusionView) -> R<(Vec3, Vec3, Vec3, f64)> {
     if raw.path_fraction != [0., 1.] || raw.transposed || !raw.capped_start || !raw.capped_end {
         return Err(unsupported(
             "archive-local Extrusion requires full path, both caps and no transpose",
@@ -159,7 +173,7 @@ fn cardinal_path(raw: &ArchiveLocal3dmExtrusionView) -> R<(Vec3, Vec3, Vec3, f64
     Ok((x, y, z, difference.abs()))
 }
 
-fn rectangle(points: &[[f64; 2]]) -> R<()> {
+pub(super) fn rectangle(points: &[[f64; 2]]) -> R<()> {
     if points.len() != 5 || points[0] != points[4] {
         return Err(unsupported(
             "archive-local Extrusion preparation requires one closed rectangle",
