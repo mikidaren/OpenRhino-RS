@@ -2,6 +2,139 @@
 //! Each operation is staged on a candidate graph and only then published.
 use super::super::{KernelSessionErrorV2, RecordDelta};
 use super::*;
+use crate::brep::v2::{command::KernelCommandV2, BodyId, RigidPlacement};
+use tomo_geom::Vec3;
+
+/// The bounded native primitives admitted by the authored-layer transaction.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(
+    remote = "Self",
+    tag = "type",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum AuthoredPrimitiveV2 {
+    Point {
+        id: EntityIdV2,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::point")]
+        point: Vec3,
+    },
+    Line {
+        id: EntityIdV2,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::point")]
+        start: Vec3,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::point")]
+        end: Vec3,
+    },
+    Box {
+        id: BodyId,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::placement")]
+        placement: RigidPlacement,
+        width: f64,
+        depth: f64,
+        height: f64,
+    },
+    BoxMm {
+        id: BodyId,
+        origin_mm: [i64; 3],
+        size_mm: [i64; 3],
+    },
+}
+
+impl AuthoredPrimitiveV2 {
+    fn into_command(self) -> KernelCommandV2 {
+        match self {
+            Self::Point { id, point } => KernelCommandV2::Point { id, point },
+            Self::Line { id, start, end } => KernelCommandV2::Line { id, start, end },
+            Self::Box {
+                id,
+                placement,
+                width,
+                depth,
+                height,
+            } => KernelCommandV2::Box {
+                id,
+                placement,
+                width,
+                depth,
+                height,
+            },
+            Self::BoxMm {
+                id,
+                origin_mm,
+                size_mm,
+            } => KernelCommandV2::BoxMm {
+                id,
+                origin_mm,
+                size_mm,
+            },
+        }
+    }
+}
+
+/// Geometry and authored identity are created on an existing, editable layer
+/// in one transaction, rather than publishing a loose root before attachment.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self", deny_unknown_fields)]
+pub struct AuthoredLayerCreateV2 {
+    pub layer: DocumentIdV2,
+    pub object_id: DocumentIdV2,
+    pub geometry: AuthoredPrimitiveV2,
+}
+
+impl Serialize for AuthoredPrimitiveV2 {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        AuthoredPrimitiveV2::serialize(self, serializer)
+    }
+}
+impl<'de> Deserialize<'de> for AuthoredPrimitiveV2 {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct Named;
+        impl<'de> Visitor<'de> for Named {
+            type Value = AuthoredPrimitiveV2;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a named authored primitive object")
+            }
+            fn visit_map<M: MapAccess<'de>>(
+                self,
+                map: M,
+            ) -> std::result::Result<Self::Value, M::Error> {
+                AuthoredPrimitiveV2::deserialize(MapAccessDeserializer::new(map))
+            }
+        }
+        deserializer.deserialize_map(Named)
+    }
+}
+
+impl Serialize for AuthoredLayerCreateV2 {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        AuthoredLayerCreateV2::serialize(self, serializer)
+    }
+}
+impl<'de> Deserialize<'de> for AuthoredLayerCreateV2 {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct Named;
+        impl<'de> Visitor<'de> for Named {
+            type Value = AuthoredLayerCreateV2;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a named authored layer creation object")
+            }
+            fn visit_map<M: MapAccess<'de>>(
+                self,
+                map: M,
+            ) -> std::result::Result<Self::Value, M::Error> {
+                AuthoredLayerCreateV2::deserialize(MapAccessDeserializer::new(map))
+            }
+        }
+        deserializer.deserialize_map(Named)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
@@ -13,6 +146,7 @@ use super::*;
 pub enum DocumentEditV2 {
     Initialize(DocumentLayerV2),
     CreateMaterial(DocumentMaterialV2),
+    CreateOnLayer(AuthoredLayerCreateV2),
     Attach(Vec<DocumentObjectV2>),
     Layer(Vec<LayerEditV2>),
     Properties(Vec<DocumentPropertyEditV2>),
@@ -80,6 +214,7 @@ impl KernelSessionV2 {
         edit: DocumentEditV2,
     ) -> Result<Option<EntityEdit>> {
         let old = self.document.clone();
+        let document_batch = matches!(&edit, DocumentEditV2::CreateOnLayer(_));
         let mut records = Vec::new();
         let mut graph = match (&old, &edit) {
             (None, DocumentEditV2::Initialize(layer)) => empty_graph(layer.clone()),
@@ -92,6 +227,51 @@ impl KernelSessionV2 {
         match edit {
             DocumentEditV2::Initialize(_) => {}
             DocumentEditV2::CreateMaterial(material) => graph.materials.push(material),
+            DocumentEditV2::CreateOnLayer(AuthoredLayerCreateV2 {
+                layer,
+                object_id,
+                geometry,
+            }) => {
+                let state = layers::effective_layer_state(&graph, &layer)?;
+                if !state.visible || state.locked {
+                    return Err(
+                        invalid("cannot create geometry on a hidden or locked layer").into(),
+                    );
+                }
+                let staged = self
+                    .prepare(geometry.into_command())?
+                    .ok_or_else(|| invalid("primitive did not prepare geometry"))?;
+                if staged.records.len() != 1
+                    || staged.document.is_some()
+                    || staged.document_mutation
+                    || staged.document_batch
+                    || staged.authored_evolution.is_some()
+                    || staged.mixed_witness.is_some()
+                {
+                    return Err(
+                        invalid("primitive must prepare exactly one new geometry record").into(),
+                    );
+                }
+                let record = &staged.records[0];
+                if record.before.is_some()
+                    || record.after.as_deref().map(KernelEntityV2::id) != Some(record.id.clone())
+                {
+                    return Err(invalid("primitive is not a new entity insertion").into());
+                }
+                graph.objects.push(DocumentObjectV2 {
+                    id: object_id,
+                    name: String::new(),
+                    owner: DocumentOwnerV2::Model,
+                    mode: DocumentObjectModeV2::Normal,
+                    layer,
+                    material: None,
+                    material_source: DocumentMaterialSourceV2::Layer,
+                    geometry: DocumentGeometryV2::SessionEntity {
+                        id: record.id.clone(),
+                    },
+                });
+                records.extend(staged.records);
+            }
             DocumentEditV2::Attach(rows) => {
                 if rows.is_empty() || rows.len() > MAX_ROWS {
                     return Err(invalid("invalid document attachment count").into());
@@ -196,13 +376,26 @@ impl KernelSessionV2 {
             }
         }
         verify_live_bindings(&candidate, &live)?;
+        if document_batch {
+            let prior = old
+                .as_ref()
+                .ok_or_else(|| invalid("primitive requires an existing document graph"))?;
+            let inserted = records.iter().map(|r| r.id.clone()).collect();
+            super::super::session_batch::validate_batch_document_transition(
+                prior,
+                &candidate,
+                &inserted,
+                &BTreeSet::new(),
+                &BTreeSet::new(),
+            )?;
+        }
         Ok(Some(EntityEdit {
             records,
             authored_evolution: None,
             document: Some(Arc::new(candidate)),
             document_before: old,
             document_mutation: true,
-            document_batch: false,
+            document_batch,
             mixed_witness: None,
         }))
     }
