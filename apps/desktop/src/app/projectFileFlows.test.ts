@@ -2,6 +2,7 @@ import {describe,expect,it,vi} from "vitest";
 import type {ChangeEvent} from "react";
 import {serializeTomo3DProjectStrict,type Tomo3DProjectFile} from "../core/projectIO";
 import {DocumentStore} from "./documentStore";
+import {projectKernelReadReplyV2} from "./kernelReadProjectionV2";
 import {createOpenGate} from "./projectOpen";
 import {createProjectIngress} from "./projectIngress";
 import {createProjectReplace,createProjectSave} from "./projectPersistence";
@@ -73,13 +74,15 @@ it("ordinary replacement keeps cancellation inert and publishes only in original
   confirm=true;
   expect(await replace(f.begin(),payload,"open.tomo3d.json")).toBe(true);
   expect(order).toEqual(["before","publish","after"]);
+  expect(f.log).toHaveBeenCalledWith("result",expect.stringContaining(
+    `${payload.project.meshes.length} meshes, ${payload.project.curves.length} curves, ${payload.project.blueprint.nodes.length} blueprint nodes.`));
 });
 
 it("a successful but superseded V2 checkpoint cannot publish a browser download or rename the next document",async()=>{
   const f=fixture(), receipt=deferred<string>(),entered=deferred<boolean>(),download=vi.fn(),didDownload=vi.fn();
   let session:object=f.store.session;
   const store={get session(){return session;},revision:f.store.revision,getSnapshot:()=>f.store.getSnapshot(),
-    getKernelReadProjection:()=>f.store.getKernelReadProjection()};
+    getKernelReadProjection:()=>f.store.getKernelReadProjection(),getKernelReadProjectionV2:()=>f.store.getKernelReadProjectionV2()};
   const save=createProjectSave({
     store,log:f.log,readCurrentSaveProject:f.storeRead,refuseSaveDuringExplicitEdit:()=>false,getName:()=>"before",
     didDownload,activeV2:()=>true,checkpointV2:()=>{entered.resolve(true);return receipt.promise;},rustProjectLocked:()=>true,
@@ -92,6 +95,36 @@ it("a successful but superseded V2 checkpoint cannot publish a browser download 
   expect(await running).toBe(false);
   expect(download).not.toHaveBeenCalled();
   expect(didDownload).not.toHaveBeenCalled();
+});
+
+it("a stale or missing native read cannot print counts from another document; ordinary saves retain their callback",async()=>{
+  for(const mode of ["pinned","stale","missing","ordinary"] as const){
+    const f=fixture(),didDownload=vi.fn(),download=vi.fn(),lease={documentId:"one",revision:9};
+    const read=projectKernelReadReplyV2({protocolVersion:2,ok:true,...lease,result:{
+      op:"read",undoDepth:0,redoDepth:0,views:[
+        ...["first","second"].map(entityId=>({entityId,display:{kind:"body",status:"unavailable",code:"noTessellation"}})),
+        {entityId:"guide",display:{kind:"curve",status:"unavailable",code:"noTessellation"}},
+        {entityId:"sentinel",display:{kind:"point",status:"ready",point:{x:0,y:0,z:0}}},
+      ]}},lease)!;
+    const view=vi.fn<()=>typeof read|undefined>();
+    if(mode==="pinned")view.mockReturnValue(read);
+    if(mode==="stale")view.mockReturnValueOnce(read).mockReturnValueOnce({...read,documentId:"another"});
+    const store={get session(){return f.store.session;},revision:f.store.revision,getSnapshot:()=>f.store.getSnapshot(),
+      getKernelReadProjection:()=>f.store.getKernelReadProjection(),getKernelReadProjectionV2:view};
+    const save=createProjectSave({store,didDownload,download,activeV2:()=>mode!=="ordinary",
+      checkpointV2:async()=>text,refuseSaveDuringExplicitEdit:()=>false,readCurrentSaveProject:f.storeRead,
+      getName:()=>"sample",rustProjectLocked:()=>false,legacyKernel:()=>null,interactive:()=>false,chinese:()=>false,log:f.log});
+    expect(await save()).toBe(true);
+    if(mode==="ordinary"){
+      expect(didDownload).toHaveBeenCalledWith("sample","sample.tomo3d.json");
+      expect(view).not.toHaveBeenCalled();
+    }else if(mode==="pinned"){
+      expect(didDownload).toHaveBeenCalledWith("sample","sample.tomo3d.json",expect.stringContaining("native revision 9: root geometry: 2 bodies, 1 curve, 1 point"));
+    }else{
+      expect(didDownload).toHaveBeenCalledWith("sample","sample.tomo3d.json","Native inventory unavailable.");
+    }
+    expect(download).toHaveBeenCalledOnce();
+  }
 });
 
 describe("desktop project extension routing",()=>{

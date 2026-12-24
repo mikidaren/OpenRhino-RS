@@ -1329,13 +1329,15 @@ export { isTomo3DProjectFileName } from "./projectFileNames";
 
 /** Safe download filename for a project, e.g. `Tower.tomo3d.json`. */
 export function tomo3DProjectFileName(name?: string | null): string {
-  const cleaned = (typeof name === "string" ? name : "")
-    .trim()
+  const requested = typeof name === "string" ? name.trim() : "";
+  const shortExtension = /\.tomo$/i.exec(requested)?.[0];
+  const stem = shortExtension ? requested.slice(0, -shortExtension.length) : requested
     .replace(/\.(tomo3d|openrhino|blueprint)\.json$/i, "")
-    .replace(/\.json$/i, "")
+    .replace(/\.json$/i, "");
+  const cleaned = stem
     .replace(/[\\/:*?"<>|]+/g, "-")
     .replace(/\s+/g, " ")
     .replace(/^[.\s]+|[.\s]+$/g, "")
     .trim();
-  return `${cleaned.length > 0 ? cleaned : "Untitled"}${TOMO3D_PROJECT_EXTENSION}`;
+  return `${cleaned.length > 0 ? cleaned : "Untitled"}${shortExtension ?? TOMO3D_PROJECT_EXTENSION}`;
 }

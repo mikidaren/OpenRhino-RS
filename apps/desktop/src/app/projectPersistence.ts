@@ -1,3 +1,4 @@
+import {exactProjectInventoryV2} from "./exactProjectInventoryV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import type { Tomo3DProjectState, Tomo3DProjectFile } from "../core/projectIO";
 import type { ReferenceImage } from "../core/referenceImage";
@@ -17,9 +18,9 @@ export type FileNotice = (kind:"info"|"result"|"error",text:string)=>void;
 type Snapshot = ReturnType<DocumentStore<unknown>["getSnapshot"]>;
 type ReadProject = (snapshot:Snapshot,name:string)=>Tomo3DProjectState;
 type SavePort = {
-  store:Pick<DocumentStore<unknown>,"session"|"revision"|"getSnapshot"|"getKernelReadProjection">;
+  store:Pick<DocumentStore<unknown>,"session"|"revision"|"getSnapshot"|"getKernelReadProjection"|"getKernelReadProjectionV2">;
   refuseSaveDuringExplicitEdit:()=>boolean; readCurrentSaveProject:ReadProject;
-  getName:(requested?:string)=>string; didDownload:(projectName:string,filename:string)=>void;
+  getName:(requested?:string)=>string; didDownload:(projectName:string,filename:string,inventory?:string)=>void;
   activeV2:()=>boolean; checkpointV2:(read:()=>Tomo3DProjectState)=>Promise<string>;
   rustProjectLocked:()=>boolean; legacyKernel:()=>DefaultKernelCommand|null;
   interactive:()=>boolean; chinese:()=>boolean; log:FileNotice;
@@ -61,9 +62,11 @@ export function createProjectSave({
         const project = readCurrentSaveProject(snapshot, projectName);
         if (snapshot.sketchRectangleOwners.length && !rectangleCodec)
           throw Error("Rectangle ownership changed during Save. Try Save again.");
-        let text:string;
+        let text:string,inventory:string|undefined;
         if(activeV2()){
+          const pinned=store.getKernelReadProjectionV2();
           text=await checkpointV2(()=>readCurrentSaveProject(store.getSnapshot(),projectName));
+          inventory=exactProjectInventoryV2(pinned===store.getKernelReadProjectionV2()?pinned:undefined,chinese());
         } else if(rustProjectLocked()){
           const kernel=legacyKernel(),view=store.getKernelReadProjection(),revision=store.revision;
           if(!kernel?.checkpoint||!view)throw Error("Rust checkpoint is unavailable.");
@@ -86,7 +89,8 @@ export function createProjectSave({
           log("error", `Save: browser download failed for ${filename}.`);
           return false;
         }
-        didDownload(projectName,filename);
+        if(inventory===undefined)didDownload(projectName,filename);
+        else didDownload(projectName,filename,inventory);
         return true;
       } catch (e) {
         log("error", `Save: ${e instanceof Error ? e.message : String(e)}`);
@@ -263,11 +267,16 @@ export function createProjectReplace({
         if(!coldCurrent()){retireColdKernel(opened);log("error","Rust Open expired. The current project was not changed.");return false;}
         setPendingCold(opened);
       }
+      let openedProjection:KernelReadProjectionV2|undefined;
       if(v2Archive){
         const {graph,modelUnits,cplane,layoutSheet,commentGroups,annotations,layers,activeLayer,selectedMeshIds,selectedCurveIds}=patch;
         const exactPatch={graph,modelUnits,cplane,layoutSheet,commentGroups,annotations,layers,activeLayer,selectedMeshIds,selectedCurveIds,
           exactRegistry:null,sceneMeshes:[],sceneCurves:[],referenceImages:p.referenceImages??[]};
-        if(!await adoptV2(v2Archive,coldCurrent,(candidate)=>publish(exactPatch,{opened:candidate,current:coldCurrent}))){
+        if(!await adoptV2(v2Archive,coldCurrent,(candidate)=>{
+          const installed=publish(exactPatch,{opened:candidate,current:coldCurrent});
+          if(installed)openedProjection=candidate.projection;
+          return installed;
+        })){
           log("error","Exact Open rejected. The current project was kept.");return false;
         }
       }
@@ -288,7 +297,8 @@ export function createProjectReplace({
       log(
         "result",
         `Opened project “${p.name}”${sourceName ? ` (${sourceName})` : ""}${migratedNote} — ` +
-          `${p.meshes.length} meshes, ${p.curves.length} curves, ${p.blueprint.nodes.length} blueprint nodes.` +
+          (v2Archive?exactProjectInventoryV2(openedProjection,lang==="zh-CN"):
+            `${p.meshes.length} meshes, ${p.curves.length} curves, ${p.blueprint.nodes.length} blueprint nodes.`) +
           (visibilityOnOpen ? ` ${visibilityOnOpen}` : ""),
       );
       if (ready) setStatus(visibilityOnOpen ?? `Opened project “${p.name}”.`);
