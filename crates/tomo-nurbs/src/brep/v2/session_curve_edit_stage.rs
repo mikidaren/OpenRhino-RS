@@ -211,6 +211,7 @@ impl Staged<'_> {
         outgoing: EntityIdV2,
         connector: EntityIdV2,
         chart: Chart,
+        chamfer: bool,
         edit: impl FnOnce(
             Curve2D,
             Curve2D,
@@ -234,9 +235,18 @@ impl Staged<'_> {
         {
             return Err(unsupported("oblique chamfer requires a graph-owned connector in an authored document"));
         }
+        let owner = if chamfer && self.session.document_graph().is_some() {
+            Some(self.chamfer_connector_owner(&incoming, &outgoing)?)
+        } else {
+            None
+        };
         self.replace(incoming, chart.spatial(out.incoming.into())?)?;
         self.replace(outgoing, chart.spatial(out.outgoing.into())?)?;
-        self.create(connector, chart.spatial(out.connector.into())?)
+        self.create(connector.clone(), chart.spatial(out.connector.into())?)?;
+        if let Some(owner) = owner {
+            self.add_linked_pick(&owner, connector, false)?;
+        }
+        Ok(())
     }
 
     fn prepare(&mut self, op: KernelCurveEditV2) -> Result<()> {
@@ -286,7 +296,7 @@ impl Staged<'_> {
                 connector,
                 chart,
                 radius,
-            } => self.corner(incoming, outgoing, connector, Chart::new(chart)?, |a, b| {
+            } => self.corner(incoming, outgoing, connector, Chart::new(chart)?, false, |a, b| {
                 fillet_curve_2d(a, b, radius)
             }),
             Chamfer2d {
@@ -296,7 +306,7 @@ impl Staged<'_> {
                 chart,
                 first_setback,
                 second_setback,
-            } => self.corner(incoming, outgoing, connector, Chart::new(chart)?, |a, b| {
+            } => self.corner(incoming, outgoing, connector, Chart::new(chart)?, true, |a, b| {
                 chamfer_curve_2d(a, b, first_setback, second_setback)
             }),
             JoinCurves {
@@ -320,7 +330,7 @@ impl Staged<'_> {
                 chart,
                 radius,
                 extend,
-            } => self.corner(incoming, outgoing, connector, Chart::new(chart)?, |a, b| {
+            } => self.corner(incoming, outgoing, connector, Chart::new(chart)?, false, |a, b| {
                 fillet_directed_lines_2d(a, b, radius, extend)
             }),
             Chamfer2dDirected {
@@ -331,7 +341,7 @@ impl Staged<'_> {
                 first_setback,
                 second_setback,
                 extend,
-            } => self.corner(incoming, outgoing, connector, Chart::new(chart)?, |a, b| {
+            } => self.corner(incoming, outgoing, connector, Chart::new(chart)?, true, |a, b| {
                 chamfer_directed_lines_2d(a, b, first_setback, second_setback, extend)
             }),
             JoinCurvesOriented {
@@ -621,6 +631,14 @@ impl KernelSessionV2 {
     ) -> Result<Option<EntityEdit>> {
         if !(1..=LIMIT).contains(&edits.len()) {
             return Err(invalid("expected 1 to 256 edits"));
+        }
+        // Graph-owned corner edits cannot mix with other edits, whose
+        // geometry-only records would bypass ordinary document guards.
+        if self.document.is_some() && edits.len() != 1
+            && edits.iter().any(|e| matches!(e,
+                KernelCurveEditV2::Chamfer2d { .. } | KernelCurveEditV2::Chamfer2dDirected { .. }))
+        {
+            return Err(unsupported("authored chamfer requires a single atomic corner edit"));
         }
         let mut stage = Staged {
             session: self,
