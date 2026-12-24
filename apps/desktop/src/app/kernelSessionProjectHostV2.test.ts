@@ -1,4 +1,5 @@
 import {describe, expect, it, vi} from "vitest";
+import {projectKernelReadReplyV2} from "./kernelReadProjectionV2";
 import {captureMetadata,nativeLayerMetadataV2,decodeKernelSessionProjectV2,prepareKernelSessionDownloadV2,stageColdKernelV2} from "./kernelSessionProjectHostV2";
 
 const active = {documentId:"active-life", revision:7};
@@ -64,7 +65,6 @@ describe("v2 project host", () => {
       text.replace('"name":"Level 03"','"name":"discarded","name":"Level 03"'),
       text.replace('"kernelRevision":7','"kernelRevision":9007199254740992'),
       text.replace('"meshes":[]','"meshes":[{}]'),
-      text.replace('"activeLayer":"Default"','"activeLayer":"Ghost"'),
     ]) expect(decodeKernelSessionProjectV2(bad)).toMatchObject({kind:"error"});
   });
 
@@ -163,4 +163,61 @@ it("saves active native Walls using real presentation data, without graph copies
     {name:"Default",color:[10,20,30]},{name:"Walls",color:[30,60,90]}]}}});
   expect(original.layers).toHaveLength(1);
   expect(()=>nativeLayerMetadataV2(original,view,{...active,revision:8})).toThrow(/changed/);
+});
+
+describe("a native-only current layer in an ordinary v2 file",()=>{
+  // Names, IDs, parent and appearance of the two admitted native fixture layers.
+  const shell=[{name:"Default",color:[150,160,175] as [number,number,number]}];
+  const env={id:"49c01664-9be8-5047-9c31-b643e7f04da6",name:"Envelope",parent:null as string|null,material:null,
+    color:[33,81,164,0],plot_color:[0,0,0,0],plot_weight_mm:0,visible:true,locked:false,expanded:true};
+  const glass={...env,id:"d8cfa369-0c1f-5f43-80a6-7132eb00468e",name:"Glazing",parent:env.id,color:[71,174,211,0]};
+  const added={...env,id:"e7634aa3-4b5f-4cda-b09c-230d13ec0636",name:"QA-Empty",color:[48,64,80,0]};
+  type Layer=typeof env;
+  const reply=(l:typeof active,layers:Layer[])=>ok(l,{op:"read",undoDepth:2,redoDepth:1,views:[],documentGraph:{
+    status:"ready",unitSystem:2,metresPerUnit:.001,sourceOmissions:[{type_code:268435494,byte_length:12}],
+    layers,materials:[],groups:[],definitions:[],objects:[],instances:[],definitionViews:[]}});
+  const view=(layers:Layer[])=>projectKernelReadReplyV2(JSON.parse(reply(active,layers)),active);
+  const save=(name:string,layers:Layer[],send=(raw:string)=>Promise.resolve(checkpoint()))=>{
+    const committed=view(layers);
+    return prepareKernelSessionDownloadV2(send,active,()=>({...metadata(),layers:shell,activeLayer:name}),current,()=>committed);
+  };
+  async function open(text:string,layers:Layer[],calls:string[]){
+    return stageColdKernelV2(text,async raw=>{const {op}=JSON.parse(raw);calls.push(op);
+      if(op==="stage_open")return stage();if(op==="read")return reply(staged,layers);if(op==="close")return close();throw Error(op);},options);
+  }
+  it.each([env,glass,added])("preserves the actual $name label, opaque history and native graph without inventing a shell layer",async chosen=>{
+    const rows=[env,glass,added],download=await save(chosen.name,rows),file=JSON.parse(download.text);
+    expect(file.projectMetadata.layers).toEqual(shell);expect(file.projectMetadata.activeLayer).toBe(chosen.name);
+    expect(file.kernelCheckpoint).toBe(archive);
+    expect(decodeKernelSessionProjectV2(download.text)).toMatchObject({kind:"session",pendingNativeLayer:chosen.name});
+    const calls:string[]=[],opened=await open(download.text,rows,calls);
+    expect(calls).toEqual(["stage_open","read"]);expect(opened.nativeActiveLayerId).toBe(chosen.id);
+    expect(opened.projectMetadata.layers).toEqual(shell);expect(opened.projectMetadata.activeLayer).toBe(chosen.name);
+    expect(opened.projection.documentGraph).toMatchObject({status:"ready",layers:rows,sourceOmissions:[{type_code:268435494,byte_length:12}]});
+    expect([opened.projection.undoDepth,opened.projection.redoDepth]).toEqual([2,1]);
+  });
+  it("keeps a shell Default on its prior route without a native layer reference",async()=>{
+    const doc=await save("Default",[env]);expect(decodeKernelSessionProjectV2(doc.text)).not.toHaveProperty("pendingNativeLayer");
+    const opened=await open(doc.text,[env],[]);expect(opened.projectMetadata.activeLayer).toBe("Default");expect(opened.nativeActiveLayerId).toBeUndefined();
+  });
+  it.each(["missing","ambiguous","case only","invalid UUID"] as const)("never writes a checkpoint or adopts a stage with %s layer proof",async fault=>{
+    const rows=fault==="ambiguous"?[env,{...glass,parent:null,name:"ENVElOPE"}]:fault==="case only"?[{...env,name:"ENVELOPE"}]:
+      fault==="invalid UUID"?[{...env,id:"Envelope"}]:[];
+    const send=vi.fn(async()=>checkpoint());await expect(save("Envelope",rows,send)).rejects.toThrow(/layer/i);
+    expect(send).not.toHaveBeenCalled();
+    // A bad external name cannot be verified by synchronous JSON framing. It
+    // must fail after the independent staged Rust read and retire that owner.
+    const {text}=await save("Envelope",[env]);const calls:string[]=[];
+    await expect(open(text,rows,calls)).rejects.toThrow(/layer/i);expect(calls).toEqual(["stage_open","read","close"]);
+  });
+  it("keeps Ghost rejected, even if the shell metadata looks otherwise valid",async()=>{
+    const text=await saved(),bad=text.replace('"activeLayer":"Default"','"activeLayer":"Ghost"'),calls:string[]=[];
+    expect(decodeKernelSessionProjectV2(bad)).toMatchObject({kind:"session",pendingNativeLayer:"Ghost"});
+    await expect(open(bad,[env],calls)).rejects.toThrow(/layer/i);expect(calls).toEqual(["stage_open","read","close"]);
+  });
+  it("rejects even a replacement view with the same numeric revision while the checkpoint is in flight",async()=>{
+    let published=view([env]);const d=deferred();
+    const task=prepareKernelSessionDownloadV2(()=>d.wait,active,()=>({...metadata(),layers:shell,activeLayer:env.name}),current,()=>published);
+    published=view([env]);d.send(checkpoint());await expect(task).rejects.toThrow(/changed/i);
+  });
 });

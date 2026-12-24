@@ -22,12 +22,15 @@ type CheckpointProjectV2 = Readonly<{
   kernelCheckpoint: string;
   projectMetadata: Tomo3DProjectFile;
 }>;
-type Decoded = {kind:"legacy"} | {kind:"error"; message:string} | {kind:"session"; archive:CheckpointProjectV2};
+type Decoded = {kind:"legacy"} | {kind:"error"; message:string} |
+  {kind:"session"; archive:CheckpointProjectV2;pendingNativeLayer?:string};
 type ColdOpenOptions = Readonly<{documentId:string; chordTolerance:number; current:()=>boolean}>;
 export type ColdKernelOpenV2 = KernelReadLeaseV2 & Readonly<{
   token: object;
   projectMetadata: Tomo3DProjectFile;
   projection: KernelReadProjectionV2;
+  /** Resolved only from the staged Rust layer table, never supplied by the archive label. */
+  nativeActiveLayerId?:string;
   current: ()=>boolean;
   retire: ()=>Promise<void>;
 }>;
@@ -60,20 +63,46 @@ function sameJson(a:unknown,b:unknown):boolean {
   return keys.length === Object.keys(b).length && keys.every(k=>own(b,k) && sameJson(a[k],b[k]));
 }
 
+function externalLayerName(raw:unknown):string|undefined {
+  if(!record(raw)||typeof raw.activeLayer!=="string"||!Array.isArray(raw.layers))return;
+  const name=raw.activeLayer;
+  if(raw.layers.some(row=>record(row)&&row.name===name))return;
+  // Do not silently normalize, conflate case variants or accept an unbounded label.
+  if(!name||name.trim()!==name||name.length>128||/[\u0000-\u001f\u007f-\u009f]/.test(name)||
+     raw.layers.some(row=>record(row)&&typeof row.name==="string"&&row.name.trim().toLowerCase()===name.toLowerCase()))
+    throw Error("Invalid or ambiguous current layer label.");
+  return name;
+}
+function resolveNativeLayer(name:string,view:KernelReadProjectionV2|undefined,lease:KernelReadLeaseV2):string {
+  const graph=view?.documentGraph;
+  if(view?.documentId!==lease.documentId||view?.revision!==lease.revision||graph?.status!=="ready")
+    throw Error("Cannot verify the current native layer in this exact document.");
+  // This is the complete ADOPTED graph, not a claim about omitted source archives.
+  const matches=graph.layers.filter(row=>row.name.trim().toLowerCase()===name.toLowerCase());
+  const row=matches[0];
+  if(matches.length!==1||row.name!==name||!/^([0-9a-f]{8}-)([0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(row.id)||
+    row.id==="00000000-0000-0000-0000-000000000000"||graph.layers.some(other=>other!==row&&other.id===row.id))
+    throw Error("Current native layer is missing or ambiguous.");
+  return row.id;
+}
+
 /** Mirror the existing conservative v1 metadata admission: never sanitize away authored content. */
-function metadataEnvelope(raw:unknown):Tomo3DProjectFile {
+function metadataEnvelope(raw:unknown,pendingLayer?:string):Tomo3DProjectFile {
   if (!record(raw) || raw.app !== "TOMO3D" || raw.schemaVersion !== 2 ||
       !empty(raw.meshes) || !empty(raw.curves) || Object.keys(raw).some(k=>!metadataKeys.has(k)))
     throw Error("Unrepresentable Rust project metadata.");
   const parsed=deserializeTomo3DProject(JSON.stringify(raw));
-  if (!parsed.ok || !sameJson(raw,parsed.project)) throw Error("Rust project metadata would change during validation.");
+  if (!parsed.ok)throw Error("Invalid Rust project metadata.");
+  const project=pendingLayer!==undefined&&externalLayerName(raw)===pendingLayer
+    ? {...parsed.project,activeLayer:pendingLayer} : parsed.project;
+  if(!sameJson(raw,project))throw Error("Rust project metadata would change during validation.");
   if (parsed.project.layers.some(layer=>[layer.layerHidden,layer.layerLocked].some(link=>
       link && (link.meshIds.length || link.curveIds.length))))
     throw Error("Rust project metadata cannot assign unsupported object relationships.");
-  return parsed.project;
+  return project;
 }
 
-export function captureMetadata(state:Tomo3DProjectState):Tomo3DProjectFile {
+export function captureMetadata(state:Tomo3DProjectState,native?:{view:KernelReadProjectionV2|undefined;lease:KernelReadLeaseV2}):Tomo3DProjectFile {
   if (state.meshes?.length || state.curves?.length) throw Error("Rust project metadata cannot own mixed scene objects.");
   const allowed:Record<string,unknown> = {};
   for (const [k,v] of Object.entries(state)) {
@@ -87,7 +116,14 @@ export function captureMetadata(state:Tomo3DProjectState):Tomo3DProjectFile {
   }
   try {
     const wire:unknown=JSON.parse(serializeTomo3DProjectStrict({...allowed,savedAt:SNAPSHOT_DATE}));
-    const validated=metadataEnvelope(wire);
+    const name=native&&externalLayerName(allowed);
+    if(name!==undefined&&native){
+      resolveNativeLayer(name,native.view,native.lease);
+      if(!record(wire))throw Error("Invalid Rust project metadata.");
+      // Preserve only the proven label. The shell layer list stays untouched.
+      wire.activeLayer=name;
+    }
+    const validated=metadataEnvelope(wire,name);
     for (const [k,v] of Object.entries(JSON.parse(JSON.stringify(allowed))))
       if (k !== "savedAt" && (!record(wire) || !sameJson(v,wire[k])))
         throw Error("cannot be preserved: "+k);
@@ -134,8 +170,10 @@ export function decodeKernelSessionProjectV2(text:string):Decoded {
         raw.app !== "TOMO3D" || raw.schemaVersion !== KERNEL_SESSION_PROJECT_VERSION_V2 ||
         !counter(raw.kernelRevision) || typeof raw.kernelCheckpoint !== "string" || !raw.kernelCheckpoint.length)
       throw Error("Invalid V2 Rust project archive header.");
-    return {kind:"session",archive:{app:"TOMO3D",schemaVersion:KERNEL_SESSION_PROJECT_VERSION_V2,
-      kernelRevision:raw.kernelRevision,kernelCheckpoint:raw.kernelCheckpoint,projectMetadata:metadataEnvelope(raw.projectMetadata)}};
+    const pendingNativeLayer=externalLayerName(raw.projectMetadata);
+    // Framing only: an external label cannot be installed unless finishStage sees it in Rust.
+    return {kind:"session",...(pendingNativeLayer===undefined?{}:{pendingNativeLayer}),archive:{app:"TOMO3D",schemaVersion:KERNEL_SESSION_PROJECT_VERSION_V2,
+      kernelRevision:raw.kernelRevision,kernelCheckpoint:raw.kernelCheckpoint,projectMetadata:metadataEnvelope(raw.projectMetadata,pendingNativeLayer)}};
   } catch(e) {
     return {kind:"error",message:e instanceof Error ? e.message : "Invalid V2 Rust project archive."};
   }
@@ -158,12 +196,14 @@ async function request(port:Port, command:Record<string,unknown>) {
 
 export async function prepareKernelSessionDownloadV2(
   port:Port, lease:KernelReadLeaseV2, readMetadata:()=>Tomo3DProjectState, current:()=>boolean,
+  readView?:()=>KernelReadProjectionV2|undefined,
 ) {
   const {documentId,revision}=lease;
   if (!current() || !incarnation(documentId) || !counter(revision)) throw Error("Rust project changed before Save.");
-  const projectMetadata=captureMetadata(readMetadata()), stable=JSON.stringify(projectMetadata);
+  const view=readView?.(),native=readView?{view,lease}:undefined;
+  const projectMetadata=captureMetadata(readMetadata(),native), stable=JSON.stringify(projectMetadata);
   const isCurrent=()=>{
-    try { return current() && JSON.stringify(captureMetadata(readMetadata())) === stable; }
+    try { return current() && view===readView?.() && JSON.stringify(captureMetadata(readMetadata(),native)) === stable; }
     catch { return false; }
   };
   const saved=await request(port,{op:"checkpoint",documentId,expectedRevision:revision});
@@ -194,7 +234,7 @@ export async function stageColdKernelV2(text:string,port:Port,options:ColdOpenOp
   return finishStage(port,options,revision,()=>{
     if (revision !== archive.kernelRevision) throw Error("Rust checkpoint does not match the saved revision.");
     return archive.projectMetadata;
-  });
+  },decoded.pendingNativeLayer);
 }
 
 /** The metadata and revision are the same native stage receipt. Do not
@@ -211,7 +251,7 @@ export async function stageManagedKernelV2(projectId:string,port:Port,options:Co
   });
 }
 async function finishStage(port:Port,{documentId,chordTolerance,current}:ColdOpenOptions,revision:number,
-    readMetadata:()=>Tomo3DProjectFile):Promise<ColdKernelOpenV2> {
+    readMetadata:()=>Tomo3DProjectFile,pendingNativeLayer?:string):Promise<ColdKernelOpenV2> {
   const lease={documentId,revision};
   let retirement:Promise<void>|undefined;
   const retire=()=>retirement ??= request(port,{op:"close",documentId,expectedRevision:revision}).then(closed=>{
@@ -225,11 +265,8 @@ async function finishStage(port:Port,{documentId,chordTolerance,current}:ColdOpe
     if (!stillCurrent()) throw Error("Rust project open was superseded.");
     const projection=projectKernelReadReplyV2(snapshot.raw,lease);
     if (!projection) throw Error("Invalid Rust read receipt for the staged project.");
-    if(projection.documentGraph?.status==="ready"){
-      const selected=findNativeLayerV2(projection.documentGraph,projectMetadata.activeLayer);
-      if(selected)projectMetadata=nativeLayerMetadataV2(projectMetadata,projection,lease);
-    }
-    return Object.freeze({...lease,token:Object.freeze({}),projection,projectMetadata,
+    const nativeActiveLayerId=pendingNativeLayer===undefined?undefined:resolveNativeLayer(pendingNativeLayer,projection,lease);
+    return Object.freeze({...lease,token:Object.freeze({}),projection,projectMetadata,...(nativeActiveLayerId?{nativeActiveLayerId}:{}),
       current:stillCurrent,retire});
   } catch(e) {
     await retire().catch(()=>{}); // Best effort only after a correlated successful stage.

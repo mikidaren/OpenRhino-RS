@@ -186,9 +186,11 @@ export function createExactAppSessionV2(
   async function checkpoint(readMetadata:()=>Tomo3DProjectState) {
     const owner=active(),lease=current();
     if(!owner||!lease)throw Error("Exact project is unavailable or pending.");
+    const view=store.getKernelReadProjectionV2();
     const result=await owner.controller.checkpoint(lease,async(pinned,stillCurrent,port)=>{
       const {prepareKernelSessionDownloadV2,nativeLayerMetadataV2}=await import("./kernelSessionProjectHostV2");
-      return prepareKernelSessionDownloadV2(port,pinned,()=>nativeLayerMetadataV2(readMetadata(),store.getKernelReadProjectionV2(),pinned),stillCurrent);
+      return prepareKernelSessionDownloadV2(port,pinned,()=>nativeLayerMetadataV2(readMetadata(),store.getKernelReadProjectionV2(),pinned),
+        ()=>stillCurrent()&&active()===owner&&store.getKernelReadProjectionV2()===view,()=>store.getKernelReadProjectionV2());
     });
     if(result.kind!=="checkpoint"||!result.prepared.current())throw Error(result.kind==="rejected"&&result.message?result.message:"The exact document changed. Try Save again.");
     return result.prepared.text;
@@ -213,7 +215,7 @@ export function createExactAppSessionV2(
       const reply=await read(input,signal);
       if(reply.kind!=="reply")throw Error(reply.code);
       return reply.output;
-    },lease,()=>nativeLayerMetadataV2(readMetadata(),store.getKernelReadProjectionV2(),lease),stillCurrent);
+    },lease,()=>nativeLayerMetadataV2(readMetadata(),store.getKernelReadProjectionV2(),lease),stillCurrent,()=>store.getKernelReadProjectionV2());
     if(!result.current())return;
     return saved.controller.canSave() ? result.text : defer();
   }
