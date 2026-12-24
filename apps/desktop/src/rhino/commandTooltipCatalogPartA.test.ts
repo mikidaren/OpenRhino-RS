@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { commandTooltipCatalogPartA } from "./commandTooltipCatalogPartA";
-import { RHINO_COMMAND_CATALOG } from "./commands";
+import { rhinoCommandCatalog } from "./commands";
 
 const entries = new Map(commandTooltipCatalogPartA.map(entry => [entry.command, entry]));
 const keyControls = [
@@ -20,9 +20,10 @@ it("covers the A–L priority set without duplicate command or cross-partition I
 });
 
 it("keeps runtime category and alias metadata compatible with canonical registrations", () => {
+  const catalog = rhinoCommandCatalog({ authority: "exactV2" });
   const missing = [];
   for (const entry of entries.values()) {
-    const spec = RHINO_COMMAND_CATALOG.find(item => item.name === entry.command);
+    const spec = catalog.find(item => item.name === entry.command);
     if (!spec) { missing.push(entry.command); continue; }
     expect(entry.category, entry.command).toBe(spec.category);
     for (const alias of entry.aliases) expect(spec.aliases, entry.command).toContain(alias);

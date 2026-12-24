@@ -15,4 +15,13 @@ describe("joined Rhino command help corpus", () => {
     expect(new Set(ids).size).toBe(ids.length);
     expect(findCommandTooltipEntry("Line _BothSides")).toBeUndefined();
   });
+
+  it("resolves newly added P1 tooltips with bilingual steps", () => {
+    for (const command of ["JoinCurves", "Plane3Point", "Wireframe", "XRay", "SelAll", "TomoAI", "OffsetSolid", "ShowSelected"]) {
+      const entry = findCommandTooltipEntry(command);
+      expect(entry, command).toBeDefined();
+      expect(entry!.zh.steps.length, command).toBeGreaterThanOrEqual(2);
+      expect(entry!.en.steps.length, command).toBe(entry!.zh.steps.length);
+    }
+  });
 });

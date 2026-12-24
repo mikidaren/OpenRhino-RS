@@ -59,3 +59,33 @@ it("shows native-only Trim chord on desktop but routes Trim on both platforms",(
   expect(run.mock.calls).toEqual([["Trim"]]);
   expect(notify).not.toHaveBeenCalled();
 });
+
+it("aligns Curve Control Point Curve and Analyze Global Edge Continuity with real availability", () => {
+  const run = vi.fn(), notify = vi.fn();
+  const controlPointCurve = item("Curve", "Control Point Curve");
+  expect(controlPointCurve.command).toBe("Curve");
+  expect(activateRhinoMenuItem(controlPointCurve, "en", {}, run, notify)).toBe(true);
+  expect(run).toHaveBeenCalledWith("Curve");
+
+  const analyzeHtml = render("Analyze", ["surfaceAnalysis"]);
+  expect(analyzeHtml).toMatch(/aria-disabled="true"[^>]*data-priority="P1"[^>]*>[^]*?整体边缘连续性（规划中）/);
+  expect(activateRhinoMenuItem(item("Analyze", "Global Edge Continuity"), "zh", {}, run, notify)).toBe(false);
+});
+
+it("disables exact-unsupported menu commands when exactDocument is true while keeping supported ones enabled", () => {
+  const renderExact = (id: string, openGroups: string[] = []) =>
+    renderToStaticMarkup(<RhinoMenuPanel locale="en" menuId={id} exactDocument={true} accessibleName={menu(id).en}
+      entries={menu(id).entries} openGroups={openGroups} onToggleGroup={() => {}} activate={() => {}} actions={{}} />);
+
+  expect(renderExact("Solid")).toMatch(/aria-disabled="true"[^>]*>[^]*?Torus \(Planned\)/);
+  expect(renderExact("Solid", ["box"])).not.toMatch(/<button[^>]*aria-disabled="true"[^>]*>(?:(?!<\/button>)[\s\S])*?Box/);
+  expect(renderExact("Curve")).toMatch(/aria-disabled="true"[^>]*>[^]*?Helix \(Planned\)/);
+  expect(renderExact("Curve", ["freeform"])).not.toMatch(/<button[^>]*aria-disabled="true"[^>]*>(?:(?!<\/button>)[\s\S])*?Control Point Curve/);
+  expect(renderExact("SubD", ["subdPrimitives"])).toMatch(/aria-disabled="true"[^>]*>[^]*?SubD Box \(Planned\)/);
+  expect(renderExact("Edit")).toMatch(/aria-disabled="true"[^>]*>[^]*?Rebuild \(Planned\)/);
+
+  const run = vi.fn(), notify = vi.fn();
+  expect(activateRhinoMenuItem(item("Solid", "Torus"), "en", {}, run, notify, true)).toBe(false);
+  expect(run).not.toHaveBeenCalled();
+  expect(notify).toHaveBeenCalledWith("Torus: this P1 feature is planned, not available yet.");
+});

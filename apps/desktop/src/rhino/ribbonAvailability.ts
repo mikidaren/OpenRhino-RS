@@ -38,3 +38,18 @@ export function isRibbonCommandPlanned(tab: RibbonTabId, canonical: string, exac
   if (exactAuthority && EXACT_RIBBON_ONLY_AVAILABLE.has(canonical)) return false;
   return true;
 }
+
+export function isMenuCommandPlanned(menuId: string, command: string, exactDocument: boolean): boolean {
+  if (PLANNED_RIBBON_COMMANDS.has(command)) return true;
+  if (!exactDocument) return false;
+  if (menuId === "Curve" || menuId === "Surface" || menuId === "Solid" || menuId === "SubD") {
+    return isRibbonCommandPlanned(menuId as RibbonTabId, command, true);
+  }
+  if (menuId === "Edit" && (command === "PointsOn" || command === "PointsOff" || command === "Rebuild")) {
+    return true;
+  }
+  if (menuId === "Mesh" && command === "ToMesh") {
+    return true;
+  }
+  return false;
+}

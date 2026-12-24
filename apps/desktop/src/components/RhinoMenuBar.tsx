@@ -7,6 +7,7 @@ import { setGumballSettings, useGumballSettings } from "../viewport/gumballSetti
 import { ProductUpdates } from "./ProductUpdates";
 import { RhinoCommandHint } from "./RhinoCommandHint";
 import { RHINO_MENUS, type MenuEntry, type MenuAction, type MenuItemSpec } from "./rhinoMenuCatalog";
+import { isMenuCommandPlanned } from "../rhino/ribbonAvailability";
 
 type WorkspaceAction = "clipboardCopy" | "clipboardPaste" | "repeat" | "layers" | "properties";
 export interface RhinoMenuBarProps {
@@ -36,22 +37,27 @@ const plannedMessage = (locale: "en"|"zh", item: MenuItemSpec) => locale === "zh
 export function activateRhinoMenuItem(
   item: MenuItemSpec, locale: "en"|"zh", actions:ActionMap,
   run:(command:string)=>void, notify:(message:string)=>void,
+  exactPlanned = false,
 ) {
-  const act=item.action && actions[item.action];
-  if(act){act();return true;}
-  if(item.command){run(item.command);return true;}
-  notify(plannedMessage(locale,item));return false;
+  if (exactPlanned) {
+    notify(plannedMessage(locale, item));
+    return false;
+  }
+  const act = item.action && actions[item.action];
+  if (act) { act(); return true; }
+  if (item.command) { run(item.command); return true; }
+  notify(plannedMessage(locale, item)); return false;
 }
 
 type MenuPanelProps = {
-  locale: "en"|"zh"; exactDocument?:boolean; nativeDesktop?:boolean; entries: readonly MenuEntry[];
+  locale: "en"|"zh"; exactDocument?:boolean; nativeDesktop?:boolean; menuId?: string; entries: readonly MenuEntry[];
   accessibleName:string; openGroups:readonly string[]; onToggleGroup:(path:string[])=>void;
   activate:(item:MenuItemSpec)=>void; actions:ActionMap; checked?:(item:MenuItemSpec)=>boolean;
   style?: React.CSSProperties; panelRef?:Ref<HTMLDivElement>;
 };
 /** Stateless surface; uses the same callbacks on mouse, Enter and Space. */
 export function RhinoMenuPanel({
-  locale,exactDocument,nativeDesktop=false,entries,accessibleName,openGroups,onToggleGroup,activate,actions,checked,style,panelRef,
+  locale,exactDocument,nativeDesktop=false,menuId,entries,accessibleName,openGroups,onToggleGroup,activate,actions,checked,style,panelRef,
 }:MenuPanelProps) {
   const lang = locale === "zh" ? "zh-CN" : "en";
   const renderEntries = (items:readonly MenuEntry[], parents:readonly string[] = []):ReactNode =>
@@ -74,7 +80,8 @@ export function RhinoMenuPanel({
           </div>}
         </div>;
       }
-      const unavailable=!item.command && !(item.action&&actions[item.action]);
+      const exactPlanned = Boolean(exactDocument && menuId && item.command && isMenuCommandPlanned(menuId, item.command, true));
+      const unavailable = exactPlanned || (!item.command && !(item.action && actions[item.action]));
       const role=item.action==="world"||item.action==="object"?"menuitemradio":
         item.action==="angleSnap"||item.action==="blueprint"?"menuitemcheckbox":"menuitem";
       const label=exactDocument && item.command==="Export3DM" ? t(lang,"feature.native3dmMenu") : item[locale];
@@ -184,14 +191,15 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
             onMouseEnter={event=>{if(anchor&&!open)openMenu(menu.id,event.currentTarget);}}>
             {label}
           </button>
-          {open && createPortal(<RhinoMenuPanel panelRef={panelRef} locale={locale} accessibleName={label} exactDocument={props.exactDocument} nativeDesktop={isTauriRuntime()}
+          {open && createPortal(<RhinoMenuPanel panelRef={panelRef} locale={locale} accessibleName={label} exactDocument={props.exactDocument} nativeDesktop={isTauriRuntime()} menuId={menu.id}
             entries={menu.entries} actions={actions} openGroups={openGroups} onToggleGroup={setOpenGroups}
             checked={item=>item.action==="world"||item.action==="object"?gumball.space===item.action:
               item.action==="angleSnap"?gumball.angleSnap:item.action==="blueprint"&&!!props.blueprintOpen}
             activate={item=>{
               // Planned items stay focusable to explain themselves, but cannot dispatch modeling.
               const didActivate=activateRhinoMenuItem(item,locale,actions,props.onRunCommand,
-                message=>{setNotice(message);props.onPlannedCommand?.(message);});
+                message=>{setNotice(message);props.onPlannedCommand?.(message)},
+                Boolean(props.exactDocument && item.command && isMenuCommandPlanned(menu.id, item.command, true)));
               if(didActivate)closeMenu();
             }}
             style={{position:"fixed",top:anchor.top,left:anchor.left,width:"min(330px,calc(100vw - 8px))",

@@ -95,6 +95,23 @@ saveNamedCPlanes,boundsOfPoints,loadNamedViews,
 makeCachedLoader,
 cplaneForReference
 } from "./app/appHelpers";
+import {
+  buildBakedTransformedMeshes,
+  buildLayerStateApplyPatch,
+  collectLayerStateEntries,
+  createNamedViewBookmark,
+  findCourtyardCurvePair,
+  nextDefaultLayerStateName,
+  nextUniqueObjectName,
+  parseLayerStateCommandArgs,
+  pickFallbackCurve,
+  resolveCurveTransformOptions,
+  saveNamedViewsToStorage,
+  type CapturedCamera,
+  type LegacySnapshot,
+  type PendingExplicitEdit,
+  type RestoreCameraSignal,
+} from "./app/appPureHelpers";
 import type { PhysicalEdgePick } from "./viewport/marqueeSelect";
 import { stageCurrentLayerMove } from "./app/rhino/currentLayerMove";
 import { MAX_ELEVATION_MESHES } from "./ai/selectedElevation";
@@ -397,19 +414,6 @@ const WorkspaceShortcutsDialog = lazy(() => import("./app/WorkspaceShortcutsDial
 /* NamedView camera bookmarks (Rhino 9 `NamedView`)                    */
 /* ------------------------------------------------------------------ */
 
-type CapturedCamera = {
-  position: [number, number, number];
-  target: [number, number, number];
-};
-
-type PendingExplicitEdit = { session: object; name: string; cancelled: boolean };
-
-type RestoreCameraSignal = {
-  seq: number;
-  position: [number, number, number];
-  target: [number, number, number];
-};
-
 /* ------------------------------------------------------------------ */
 /* Rhino 6 groups / block instances / history / named CPlanes          */
 /* ------------------------------------------------------------------ */
@@ -610,7 +614,6 @@ export default function App() {
     attachAndSyncNewBlockObjects } = groupBlock;
   const [namedCplanes, setNamedCplanes] = useState<Record<string, CPlaneState>>(() => loadNamedCPlanes());
 
-  type LegacySnapshot = Omit<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves"> & { lastCreatedIds: string[] };
   const [documentStore] = useState(() => new DocumentStore<LegacySnapshot>(deviceRhinoOptions.units));
   // Geometry uses a synchronous external-store snapshot. Never render a cut
   // stored in the preceding project even if local view state lags a frame.
@@ -1365,82 +1368,29 @@ export default function App() {
   }, []);
 
   /* ---------------- Q-21B: Rhino 9 Layer State Manager ---------------- */
-  const layerStateEntriesNow = useCallback((): LayerStateEntry[] => {
-    const meshIdsByLayer = new Map<string, string[]>();
-    const curveIdsByLayer = new Map<string, string[]>();
-    const bucket = (map: Map<string, string[]>, name: string): string[] => {
-      const existing = map.get(name);
-      if (existing) return existing;
-      const created: string[] = [];
-      map.set(name, created);
-      return created;
-    };
-    for (const m of allMeshesNow()) bucket(meshIdsByLayer, m.layer || "Default").push(m.id);
-    for (const c of sceneCurvesRef.current) {
-      if (c.id) bucket(curveIdsByLayer, c.layer || "Default").push(c.id);
-    }
-    const names: string[] = [];
-    const seen = new Set<string>();
-    const note = (name: string): void => {
-      if (!seen.has(name)) {
-        seen.add(name);
-        names.push(name);
-      }
-    };
-    layersRef.current.forEach((l) => note(l.name));
-    meshIdsByLayer.forEach((_, name) => note(name));
-    curveIdsByLayer.forEach((_, name) => note(name));
-    return names.map((name) => {
-      const known = layersRef.current.find((l) => l.name === name);
-      return {
-        name, visible: !known?.layerHidden, locked: !!known?.layerLocked,
-        color: rgbCss(known?.color ?? ([170, 182, 194] as [number, number, number])),
-      };
-    });
-  }, [allMeshesNow]);
+  const layerStateEntriesNow = useCallback(
+    (): LayerStateEntry[] => collectLayerStateEntries(layersRef.current, allMeshesNow(), sceneCurvesRef.current),
+    [allMeshesNow],
+  );
 
   const applyLayerStateEntries = useCallback(
     (entries: readonly LayerStateEntry[], only?: "visibility" | "lock") => {
       if (entries.length === 0) return;
-      const parseHex = (hex: string): [number, number, number] | null => {
-        const m = hex.trim().match(/^#([0-9a-f]{6})$/i);
-        if (!m) return null;
-        const n = Number.parseInt(m[1] as string, 16);
-        return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-      };
-      const meshes = allMeshesNow();
-      const curves = sceneCurvesRef.current;
-      const nextLayers = layersRef.current.map((l) => ({ ...l }));
-      const hiddenMeshes = new Set(hiddenMeshIdsRef.current);
-      const hiddenCurves = new Set(hiddenCurveIdsRef.current);
-      const lockedMeshes = new Set(lockedMeshIdsRef.current);
-      const lockedCurves = new Set(lockedCurveIdsRef.current);
-      for (const entry of entries) {
-        const color = parseHex(entry.color);
-        const idx = nextLayers.findIndex((l) => l.name === entry.name);
-        if (idx >= 0) {
-          if (color && !only) nextLayers[idx] = { ...nextLayers[idx]!, color };
-        } else {
-          nextLayers.push({ name: entry.name, color: color ?? ([170, 182, 194] as [number, number, number]) });
-        }
-        const meshIds = meshes.filter((m) => (m.layer || "Default") === entry.name).map((m) => m.id);
-        const curveIds = curves
-          .filter((c) => (c.layer || "Default") === entry.name && c.id)
-          .map((c) => c.id as string);
-        const layer = nextLayers[idx >= 0 ? idx : nextLayers.length - 1]!;
-        const members = { meshIds, curveIds };
-        if (only !== "lock") setLayerMask(layer, "layerHidden", members, {meshIds:hiddenMeshes,curveIds:hiddenCurves}, !entry.visible);
-        if (only !== "visibility") setLayerMask(layer, "layerLocked", members, {meshIds:lockedMeshes,curveIds:lockedCurves}, entry.locked);
-      }
-      commit({
-        layers: nextLayers,
-        hiddenMeshIds: [...hiddenMeshes],
-        hiddenCurveIds: [...hiddenCurves],
-        lockedMeshIds: [...lockedMeshes],
-        lockedCurveIds: [...lockedCurves],
-        selectedMeshIds: selectedMeshIdsRef.current.filter((id) => !hiddenMeshes.has(id) && !lockedMeshes.has(id)),
-        selectedCurveIds: selectedCurveIdsRef.current.filter((id) => !hiddenCurves.has(id) && !lockedCurves.has(id)),
-      });
+      commit(
+        buildLayerStateApplyPatch({
+          entries,
+          only,
+          meshes: allMeshesNow(),
+          curves: sceneCurvesRef.current,
+          layers: layersRef.current,
+          hiddenMeshIds: hiddenMeshIdsRef.current,
+          hiddenCurveIds: hiddenCurveIdsRef.current,
+          lockedMeshIds: lockedMeshIdsRef.current,
+          lockedCurveIds: lockedCurveIdsRef.current,
+          selectedMeshIds: selectedMeshIdsRef.current,
+          selectedCurveIds: selectedCurveIdsRef.current,
+        }),
+      );
     },
     [allMeshesNow, commit],
   );
@@ -1459,34 +1409,12 @@ export default function App() {
       rawArgs: string,
       options?: Record<string, string>,
     ): Promise<boolean> => {
-      const cmd = rawName.trim().toLowerCase().replace(/^_+/, "");
-      if (cmd !== "layerstatemanager" && cmd !== "savelayerstate" && cmd !== "restorelayerstate") {
-        return false;
-      }
+      const parsed = parseLayerStateCommandArgs(rawName, rawArgs, options);
+      if (!parsed) return false;
+      const { displayName, argName, action, newName } = parsed;
       const session = documentStore.session;
       const mod = await import("./rhino/layerStates");
       if (documentStore.session !== session) return true;
-      const opt = (aliases: string[]): string =>
-        (options ? findOptString(options, aliases) : "") ?? "";
-      let argName = opt(["Name", "State", "LayerState", "LayerStateName"]);
-      if (!argName) {
-        let rest = (rawArgs ?? "").trim();
-        rest = rest.replace(new RegExp(`^!?${cmd}\\s+`, "i"), "").trim();
-        const named = /\b(?:name|state)\s*=\s*("[^"]+"|'[^']+'|\S+)/i.exec(rest);
-        if (named?.[1]) {
-          argName = named[1].replace(/^["']|["']$/g, "");
-        } else {
-          const bare = rest.replace(/\s+\w+=\S+$/, "").trim();
-          argName = bare.replace(/^["']|["']$/g, "").trim();
-        }
-      }
-      const actionOpt = opt(["Action", "Mode"]).trim().toLowerCase();
-      const canonical: Record<string, string> = {
-        layerstatemanager: "LayerStateManager",
-        savelayerstate: "SaveLayerState",
-        restorelayerstate: "RestoreLayerState",
-      };
-      const displayName = canonical[cmd] as string;
       const setDocumentStates = (next: SavedLayerState[]): SavedLayerState[] => {
         savedLayerStatesRef.current = next;
         setSavedLayerStates(next);
@@ -1503,17 +1431,8 @@ export default function App() {
             "Use SaveLayerState <name> / RestoreLayerState <name> or the Layer States dock.",
         );
       };
-      const action =
-        actionOpt ||
-        (cmd === "savelayerstate" ? "save" : cmd === "restorelayerstate" ? "restore" : argName ? "restore" : "open");
       if (action === "save") {
-        let name = argName;
-        if (!name) {
-          let n = savedLayerStatesRef.current.length + 1;
-          const taken = new Set(savedLayerStatesRef.current.map((s) => s.name.toLowerCase()));
-          while (taken.has(`layer state ${n}`)) n += 1;
-          name = `Layer State ${n}`;
-        }
+        const name = argName || nextDefaultLayerStateName(savedLayerStatesRef.current);
         const created = mod.createLayerState(name, layerStateEntriesNow());
         setDocumentStates(mod.saveLayerState(savedLayerStatesRef.current, created));
         log("result", `${displayName}: saved layer state "${created.name}" (${created.layers.length} layer(s)).`);
@@ -1529,7 +1448,6 @@ export default function App() {
         return true;
       }
       if (action === "rename") {
-        const newName = opt(["NewName", "NewStateName", "To"]);
         if (!argName || !newName) {
           log("error", `${displayName}: rename needs the current name and NewName=<new name>.`);
           return true;
@@ -1566,85 +1484,46 @@ export default function App() {
     [applyLayerStateEntries, documentStore, layerStateEntriesNow, log],
   );
 
+  const resolveSelectedCurve = useCallback(
+    (): CurveData | null =>
+      pickFallbackCurve(
+        resolveSelectedCurves()[0],
+        sceneCurvesRef.current,
+        hiddenCurveIdsRef.current,
+        lastCurveRef.current,
+        resultRef.current?.curves ?? [],
+      ),
+    [resolveSelectedCurves],
+  );
 
+  const uniqueCurveName = useCallback(
+    (base: string): string =>
+      nextUniqueObjectName(base, sceneCurvesRef.current.map((c) => c.name), nameSeqRef.current, `curve:${base}`),
+    [],
+  );
 
-  const resolveSelectedCurve = useCallback((): CurveData | null => {
-    const picked = resolveSelectedCurves()[0];
-    if (picked) return picked;
-    const hidden = new Set(hiddenCurveIdsRef.current);
-    const curves = sceneCurvesRef.current.filter((c) => !hidden.has(c.id ?? ""));
-    return lastCurveRef.current ?? curves[curves.length - 1] ?? (resultRef.current?.curves ?? []).slice(-1)[0] ?? null;
-  }, [resolveSelectedCurves]);
+  const curveOptsFromCommand = useCallback(
+    (cmdName: string, vec: (aliases: string[], fallback: Pt) => Pt): CurveTransformOptions =>
+      resolveCurveTransformOptions(cmdName, vec),
+    [],
+  );
 
-  const uniqueCurveName = useCallback((base: string): string => {
-    const existing = new Set(sceneCurvesRef.current.map((c) => c.name));
-    let n = (nameSeqRef.current[`curve:${base}`] ?? 0) + 1;
-    let candidate = n <= 1 ? base : `${base} ${n}`;
-    while (existing.has(candidate)) {
-      n += 1;
-      candidate = `${base} ${n}`;
-    }
-    nameSeqRef.current[`curve:${base}`] = n;
-    return candidate;
-  }, []);
+  const uniqueMeshName = useCallback(
+    (base: string): string =>
+      nextUniqueObjectName(base, allMeshesNow().map((m) => m.name), nameSeqRef.current, base),
+    [allMeshesNow],
+  );
 
-  const curveOptsFromCommand = useCallback((
-    cmdName: string,
-    vec: (aliases: string[], fallback: Pt) => Pt,
-  ): CurveTransformOptions => {
-    switch (cmdName) {
-      case "Mirror": return { mirrorNormal: vec(["Normal", "PlaneNormal"], [0, 0, 1]), pivot: vec(["Point", "Center", "Origin", "Pivot"], [0, 0, 0]) };
-      default: return {};
-    }
-  }, []);
-
-  const uniqueMeshName = useCallback((base: string): string => {
-    const existing = new Set(allMeshesNow().map((m) => m.name));
-    let n = (nameSeqRef.current[base] ?? 0) + 1;
-    let candidate = n <= 1 ? base : `${base} ${n}`;
-    while (existing.has(candidate)) {
-      n += 1;
-      candidate = `${base} ${n}`;
-    }
-    nameSeqRef.current[base] = n;
-    return candidate;
-  }, [allMeshesNow]);
-
-  /* Bake transformed copies into sceneMeshes.
-     - copy mode: originals stay, transformed clones are appended.
-     - replace mode: scene meshes are transformed in place (same id);
-       Blueprint-result meshes are cloned (new id) and the original hidden. */
   const bakeTransformed = useCallback(
-    (
-      sources: TriMeshData[],
-      transform: (m: TriMeshData) => TriMeshData,
-      mode: "replace" | "copy",
-    ): { sceneMeshes: TriMeshData[]; hiddenMeshIds: string[]; newIds: string[] } => {
-      let nextScene = [...sceneMeshesRef.current];
-      const nextHidden = [...hiddenMeshIdsRef.current];
-      const newIds: string[] = [];
-      for (const source of sources) {
-        const transformed = transform(source);
-        transformed.layer = source.layer || activeLayerRef.current;
-        if (mode === "copy") {
-          transformed.id = uid("mesh");
-          transformed.name = `${source.name}_Copy`;
-          nextScene.push(transformed);
-          newIds.push(transformed.id);
-        } else if (nextScene.some((m) => m.id === source.id)) {
-          transformed.id = source.id;
-          nextScene = nextScene.map((m) => (m.id === source.id ? transformed : m));
-          newIds.push(source.id);
-        } else {
-          transformed.id = uid("mesh");
-          transformed.name = source.name;
-          nextScene.push(transformed);
-          if (!nextHidden.includes(source.id)) nextHidden.push(source.id);
-          newIds.push(transformed.id);
-        }
-      }
-      return { sceneMeshes: nextScene, hiddenMeshIds: nextHidden, newIds };
-    },
+    (sources: TriMeshData[], transform: (m: TriMeshData) => TriMeshData, mode: "replace" | "copy") =>
+      buildBakedTransformedMeshes({
+        sources,
+        sceneMeshes: sceneMeshesRef.current,
+        hiddenMeshIds: hiddenMeshIdsRef.current,
+        activeLayer: activeLayerRef.current,
+        transform,
+        mode,
+      }),
     [],
   );
 
@@ -4587,11 +4466,7 @@ export default function App() {
   /* ---------------- Rhino 9 `NamedView` camera bookmarks ---------------- */
   const persistNamedViews = useCallback((next: NamedViewBookmark[]) => {
     setNamedViews(next);
-    try {
-      window.localStorage.setItem(NAMED_VIEWS_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      /* localStorage may be unavailable (private mode) — bookmarks stay in memory. */
-    }
+    saveNamedViewsToStorage(NAMED_VIEWS_STORAGE_KEY, next);
   }, []);
 
   /* Keep the ref mirror in sync for the one-shot keyboard/command closures. */
@@ -4615,13 +4490,7 @@ export default function App() {
         log("error", "NamedView: the Perspective viewport is not ready to capture yet.");
         return;
       }
-      const bookmark: NamedViewBookmark = {
-        id: uid("nv"),
-        name: name.trim() || `View ${namedViewsRef.current.length + 1}`,
-        position: cam.position,
-        target: cam.target,
-        createdAt: Date.now(),
-      };
+      const bookmark = createNamedViewBookmark(name, cam, namedViewsRef.current.length);
       persistNamedViews([...namedViewsRef.current, bookmark]);
       log(
         "result",
@@ -5200,15 +5069,22 @@ export default function App() {
   );
 
   /* P-3D: Group/Block summaries for the ArchInspector cards. */
-  const courtyardPair = useMemo(() => {
-    if (!tomoAIOpen || selectedMeshIds.length || selectedCurveIds.length !== 2 ||
-        groupEditCtx || subObjectSelection || nativeSubDSelection.length ||
-        selectedCurveIds.some(id => hiddenCurveIds.includes(id) ||
-          blockInstancesRef.current.some(b => b.objectIds.includes(id)))) return;
-    const pair = sceneCurves.filter(c => c.id && selectedCurveIds.includes(c.id));
-    return pair.length === 2 && pair[0].id !== pair[1].id ? pair : undefined;
-  }, [tomoAIOpen, selectedMeshIds, selectedCurveIds, groupEditCtx, subObjectSelection,
-    nativeSubDSelection, hiddenCurveIds, sceneCurves]);
+  const courtyardPair = useMemo(
+    () =>
+      findCourtyardCurvePair({
+        tomoAIOpen,
+        selectedMeshIds,
+        selectedCurveIds,
+        groupEditCtx,
+        subObjectSelection,
+        nativeSubDSelection,
+        hiddenCurveIds,
+        blockInstances: blockInstancesRef.current,
+        sceneCurves,
+      }),
+    [tomoAIOpen, selectedMeshIds, selectedCurveIds, groupEditCtx, subObjectSelection,
+      nativeSubDSelection, hiddenCurveIds, sceneCurves],
+  );
 
   const { selectedGroupForInspector, selectedBlockForInspector } = useMemo(
     () => {const d=groupInspectorSummary(groupBlock,[...selectedMeshIds,...selectedCurveIds]);return {...d,selectedGroupForInspector:selectedExactGroup??d.selectedGroupForInspector};},
