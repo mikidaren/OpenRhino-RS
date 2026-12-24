@@ -33,7 +33,7 @@ export function polarCopyAngles(count: number, fill: number, limit = count - 1):
   });
 }
 
-/** ArrayBatch only certifies unique cardinal quarter-turn stations. */
+/** Preserve the original cardinal quarter-turn wire for its certified stations. */
 export function exactPolarQuarterTurn(count:number,fill:number,axis:readonly number[]):number|undefined {
   if(count<2 || count>4 || !validPolarCount(count) || !validPolarAngle(fill) || axis.length!==3 ||
     !axis.every(Number.isFinite) || axis.filter(v=>v!==0).length!==1)return;
@@ -42,4 +42,15 @@ export function exactPolarQuarterTurn(count:number,fill:number,axis:readonly num
   if(!Number.isInteger(quarter) || Math.abs(quarter)<1 || Math.abs(quarter)>3 ||
     (Math.abs(quarter)===2 && count>2))return;
   return quarter;
+}
+
+/** Candidate for native polar_angle; Rust remains authoritative for geometry. */
+export function exactPolarAngleStep(count:number,fill:number,axis:readonly number[]):number|undefined {
+  const len=Math.hypot(...axis);
+  if(count>4097||!validPolarCount(count)||!validPolarAngle(fill)||axis.length!==3||
+     !axis.every(Number.isFinite)||!Number.isFinite(len)||len<=1e-12)return;
+  const intervals=Math.abs(fill)===360?count:count-1;
+  const step=fill/intervals*Math.PI/180, turn=2*Math.PI, margin=8*Number.EPSILON*turn;
+  if(!Number.isFinite(step)||Math.abs(step)<=margin||Math.abs(step)*(count-1)>=turn-margin)return;
+  return step;
 }

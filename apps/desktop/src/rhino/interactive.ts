@@ -7,7 +7,7 @@ import { changeChamfer, finishChamfer, previewChamfer, type ChamferEdit } from "
 import { changeFillet, finishFillet, previewFillet, type FilletEdit } from "./filletCommand";
 import { polarCurve, polarTransforms } from "./polarCopies";
 import { linearArrayCount, linearArrayStep, linearPreviewFits } from "./linearArrayInteraction";
-import { exactPolarQuarterTurn, polarInput, validPolarAngle, validPolarCount } from "./arrayPolarInput";
+import { exactPolarAngleStep, exactPolarQuarterTurn, polarInput, validPolarAngle, validPolarCount } from "./arrayPolarInput";
 // Authentic Rhino 3D point-picking interactive command state machine.
 import type { CurveData, InteractivePreview, InteractiveSessionState, PickConstraint, RhinoUnitSystem, TriMeshData, Vec3 } from "../types/blueprint";
 import { createCurvePrimitive, createPrimitiveMesh, extrudeCurveLocal, transformMeshLocal } from "../api/bridge";
@@ -167,8 +167,11 @@ function arrayPolarAngle(s: InteractiveSessionState): number {
   return validPolarAngle(angle) ? angle : 360;
 }
 function exactPolarPreview(s:InteractiveSessionState,angle:number):SessionStepOutcome {
-  if(!exactPolarQuarterTurn(arrayPolarCount(s),angle,s.polarNormal??[]))
-    return continueOut(s,{logMessage:"ArrayPolar: exact polar arrays require unique 90° quarter turns about a world axis."});
+  const count=arrayPolarCount(s),axis=s.polarNormal??[];
+  if(!exactPolarQuarterTurn(count,angle,axis)){
+    if(!s.exactArray?.stage)return continueOut(s,{logMessage:"ArrayPolar: non-quarter turns require a certified native preview."});
+    if(!exactPolarAngleStep(count,angle,axis))return continueOut(s,{logMessage:"ArrayPolar: native angle stations must be finite and distinct within one open turn."});
+  }
   return continueOut({...s,stepIndex:3,options:{...s.options,Angle:String(angle)}});
 }
 const SELECTING_COMMANDS: readonly string[] = ["Move", "Copy", "Rotate", "Rotate3D", "Scale", "Scale1D", "Scale2D", "Mirror", "ArrayLinear", "ArrayPolar", "Array"];
@@ -867,7 +870,16 @@ export function commitDefaultPrimitive(
 
 export const createDefaultPrimitiveOutcome = commitDefaultPrimitive;
 
+// This candidate is consumed only by native array staging, never as confirmation.
+export function exactArrayStageOutcome(session:InteractiveSessionState):SessionStepOutcome {
+  return finishInteractiveCandidate(session,"");
+}
 export function finishInteractiveSession(session: InteractiveSessionState, activeLayer: string): SessionStepOutcome {
+  const outcome=finishInteractiveCandidate(session,activeLayer);
+  return outcome.status==="commit" && session.exactArray?.confirmOutcome
+    ? session.exactArray.confirmOutcome(session,outcome) : outcome;
+}
+function finishInteractiveCandidate(session: InteractiveSessionState, activeLayer: string): SessionStepOutcome {
   if (session.sketchPencil) return cancelOut("SuperLine finished.");
   if (session.exactArray?.accept) return session.exactArray.accept();
   if (session.unitCell) return finishCell(session);
@@ -1580,7 +1592,7 @@ export function applyInteractiveTextInput(
     next.options.Text = label;
     return continueOut(next);
   }
-  if (session.unitCell) return textCell(session,text,units);
+  if (session.unitCell) return !text ? finishInteractiveSession(session,activeLayer) : textCell(session,text,units);
   if (session.cellPostSelect && text) return {status:"continue",session,logMessage:session.prompt};
   const cursor = copyPt(cursorPoint);
   if (canonical(session.commandName) === "Angle" && !/^(u|undo)$/i.test(text)) {
@@ -1633,7 +1645,7 @@ export function applyInteractiveTextInput(
     if(input){
       if("error" in input)return continueOut(session,{logMessage:input.error});
       if(input.angle)return session.stepIndex>=2?exactPolarPreview(session,input.value):continueOut(session);
-      const limit=Math.min(4,session.exactArray.maxItems);
+      const limit=Math.min(4097,session.exactArray.maxItems);
       if(input.value>limit)return continueOut(session,{logMessage:`ArrayPolar: exact item count must be 2 to ${limit}.`});
       if(!session.pickedPoints.length)return continueOut(session);
       return continueOut({...session,stepIndex:2,options:{...session.options,Count:String(input.value)}});

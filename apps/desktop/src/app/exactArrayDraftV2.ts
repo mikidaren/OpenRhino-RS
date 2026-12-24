@@ -18,8 +18,7 @@ type Draft={
   committing:boolean;
 };
 
-/** Owns one native draft. The final click/Enter can arrive before Rust or
- * the viewport, but both the user's confirmation and full paint are required. */
+/** Owns one native draft. An early click/Enter never queues confirmation. */
 export function createExactArrayDraftV2(present:(view?:ExactOutputsPreviewV2)=>void,report:ExactArrayDraftReportV2){
   let active:Draft|undefined,queue:Promise<void>=Promise.resolve();
   const refused=new WeakSet<ExactArrayRequestV2>();
@@ -108,11 +107,13 @@ export function createExactArrayDraftV2(present:(view?:ExactOutputsPreviewV2)=>v
     stage(request);
     const draft=active;
     if(draft?.request!==request||draft.confirmed)return;
+    if(!draft.lease||!draft.painted){
+      report("info",request.name+": all exact copies must draw before confirmation. Zoom out if needed, then press Enter or click again.");return;
+    }
     draft.confirmed=true;
-    if(!draft.painted)report("info",request.name+": waiting for all exact copies to draw. Zoom out if needed, or Esc to cancel.");
     tryCommit(draft);
   }
-  // Inline numeric arrays require a fresh user confirmation after every
+  // All native arrays require a fresh user confirmation after every
   // exact output has actually painted, rather than queuing an early Enter.
   function previewStatus(request:ExactArrayRequestV2):"ready"|"waiting"|"unavailable" {
     const draft=active;

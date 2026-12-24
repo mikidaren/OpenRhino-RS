@@ -4,7 +4,7 @@ import {bindKernelViewportV2} from "./kernelViewportV2";
 import {createExactArrayDraftV2} from "./exactArrayDraftV2";
 import type {ExactOutputsPreviewV2} from "../viewport/exactOutputsPreviewSceneV2";
 import type {ExactAuthoringLeaseV2,ExactPreviewOutputV2} from "./exactAuthoringV2";
-import {applyExactArrayOutcomeV2,parseExactLinearArrayInlineV2,startExactArrayV2} from "./exactArrayToolV2";
+import {applyExactArrayOutcomeV2,parseExactLinearArrayInlineV2,parseExactPolarArrayOptionsV2,startExactArrayV2,type ExactPolarArrayOptionsV2} from "./exactArrayToolV2";
 import type {KernelCurveRenderCacheV2,KernelReadProjectionV2,KernelRenderCacheV2} from "./kernelReadProjectionV2";
 import type {createExactAppSessionV2} from "./exactAppSessionV2";
 import type {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
@@ -27,7 +27,7 @@ const view:KernelReadProjectionV2={...lease,caches:[cache,surface],curveCaches:[
 const click=(s:State,p:[number,number,number])=>applyInteractivePoint(s,p,"Default",[]).session!;
 const textOutcome=(s:State,value:string)=>applyInteractiveTextInput(s,value,[0,0,0],"Default",[]);
 const text=(s:State,value:string)=>textOutcome(s,value).session!;
-const setup=(name:"Array"|"ArrayLinear"|"ArrayPolar",selected=true,plane=WORLD_TOP_CPLANE,useNativePreview=false,withPoint=false,inlineLinear?:{count:number;step?:[number,number,number]})=>{
+const setup=(name:"Array"|"ArrayLinear"|"ArrayPolar",selected=true,plane=WORLD_TOP_CPLANE,useNativePreview=false,withPoint=false,inlineLinear?:{count:number;step?:[number,number,number]},inlinePolar?:ExactPolarArrayOptionsV2)=>{
   const point={entityId:"point",point:{x:4,y:6,z:1}};
   const sourceView=withPoint?{...view,pointCaches:[point]}:view;
   const binding=bindKernelViewportV2(sourceView,()=>lease);
@@ -50,7 +50,7 @@ const setup=(name:"Array"|"ArrayLinear"|"ArrayPolar",selected=true,plane=WORLD_T
   const owner={active:()=>bridge,current:()=>lease} as unknown as ReturnType<typeof createExactAppSessionV2>;
   const report=vi.fn();
   const draft=useNativePreview?createExactArrayDraftV2(v=>overlay=v,report):undefined;
-  return {session:startExactArrayV2(name,binding,()=>selection,owner,()=>plane,report,{draft,inlineLinear,
+  return {session:startExactArrayV2(name,binding,()=>selection,owner,()=>plane,report,{draft,inlineLinear,inlinePolar,Axis:inlinePolar?.Axis,
     readAuthority:()=>({selectionVersion,planeVersion}),readUnits:()=>units,mintOwner:()=>"command-owner"}).session!,
     select:(value=original)=>{selection=value;selectionVersion++;draft?.invalidate();},
     bumpPlane:()=>{planeVersion++;draft?.invalidate();},changeUnits:()=>{units="mm";},execute,report,previewOutputs,
@@ -179,6 +179,9 @@ it("routes final exact ArrayLinear mouse picks to a real draft before accepting 
   await flush();expect(p.commitPreviewOutputs).not.toHaveBeenCalled();
   const native=p.overlay()!;
   native.rendered(native.lease.outputs.map(o=>o.id),native.projection);
+  await flush();
+  expect(p.commitPreviewOutputs).not.toHaveBeenCalled();
+  applyExactArrayOutcomeV2(one.exactArray!,finishInteractiveSession(second.session!,"Default"));
   await flush();
   expect(p.commitPreviewOutputs).toHaveBeenCalledTimes(1);
   expect(p.previewOutputs).toHaveBeenCalledTimes(1);
@@ -310,4 +313,66 @@ it("keeps a pre-entered Count/Step through actual postselection, staging only af
   expect(ready.status).toBe("continue");await flush();
   expect(p.previewOutputs.mock.calls[0][3]).toMatchObject({type:"array_batch",pattern:{kind:"linear",world_step:xyz(0,8,0),copies:2}});
   expect(p.commitPreviewOutputs).not.toHaveBeenCalled();expect(p.execute).not.toHaveBeenCalled();
+});
+
+it("parses named Polar options without rounding or unsupported branches",()=>{
+  expect(parseExactPolarArrayOptionsV2("Items=24 Angle=360 Axis=WorldZ Rotate=Yes ZOffset=0mm","mm")).toEqual({Axis:"WorldZ",count:24,angle:360});
+  for(const raw of ["Angle=0x5a","Count=0","Count=4098","Count=2 Items=3","Rotate=No","ZOffset=2mm","Angle=361","Axis=Fake","Count=2 Count=3"])
+    expect(parseExactPolarArrayOptionsV2(raw,"mm")).toMatch(/No geometry changed/);
+});
+it("stages actual selected CPlane or WorldZ angle stations and requires fresh explicit confirmation even after full paint",async()=>{
+  for(const Axis of ["CPlane","WorldZ"] as const){
+    const p=setup("ArrayPolar",true,WORLD_FRONT_CPLANE,true,false,undefined,{count:12,angle:360,Axis});
+    expect(p.previewOutputs).not.toHaveBeenCalled();
+    const center=click(p.session,[1,2,3]);
+    const angle=finishInteractiveSession(center,"Default");
+    expect(angle.session?.stepIndex).toBe(2);
+    const ready=finishInteractiveSession(angle.session!,"Default");
+    const s=ready.session!,g=s.exactArray!;
+    applyExactArrayOutcomeV2(g,ready);
+    const early=finishInteractiveSession(s,"Default");expect(early.status).toBe("continue");
+    applyExactArrayOutcomeV2(g,early);await flush();
+    expect(p.previewOutputs.mock.calls[0][3]).toMatchObject({pattern:{kind:"polar_angle",world_pivot:xyz(1,2,3),
+      world_axis:Axis==="CPlane"?xyz(0,-1,0):xyz(0,0,1),radians_step:Math.PI/6,copies:11}});
+    const native=p.overlay()!;native.rendered(native.lease.outputs.map(o=>o.id),native.projection);await flush();
+    expect(p.commitPreviewOutputs).not.toHaveBeenCalled();
+    const confirm=applyInteractivePoint(s,[1,1,1],"Default",[]);
+    expect(confirm.status).toBe("commit");applyExactArrayOutcomeV2(g,confirm);await flush();
+    expect(p.commitPreviewOutputs).toHaveBeenCalledTimes(1);expect(p.execute).not.toHaveBeenCalled();
+  }
+});
+it("retains Polar session after early click and Escape cancels a late paint",async()=>{
+  const p=setup("ArrayPolar",true,WORLD_TOP_CPLANE,true);
+  const ready=textOutcome(text(click(p.session,[1,2,3]),"12"),"360");
+  const s=ready.session!,g=s.exactArray!;applyExactArrayOutcomeV2(g,ready);await flush();
+  const early=applyInteractivePoint(s,[1,1,1],"Default",[]);expect(early.status).toBe("continue");
+  applyExactArrayOutcomeV2(g,early);
+  const native=p.overlay()!;s.exactDocumentCancel?.();await flush();
+  native.rendered(native.lease.outputs.map(o=>o.id),native.projection);await flush();
+  expect(p.cancelPreviewOutputs).toHaveBeenCalledTimes(1);expect(p.commitPreviewOutputs).not.toHaveBeenCalled();expect(p.execute).not.toHaveBeenCalled();
+});
+it("retires old Polar preview when count changes",async()=>{
+  const p=setup("ArrayPolar",true,WORLD_TOP_CPLANE,true);
+  const ready=textOutcome(text(click(p.session,[1,2,3]),"12"),"360");
+  const s=ready.session!,g=s.exactArray!;applyExactArrayOutcomeV2(g,ready);await flush();const old=p.overlay()!;
+  const changed=textOutcome(s,"Items=24");expect(changed.session?.stepIndex).toBe(2);
+  applyExactArrayOutcomeV2(g,changed);await flush();expect(p.overlay()).toBeUndefined();
+  old.rendered(old.lease.outputs.map(o=>o.id),old.projection);await flush();
+  expect(p.cancelPreviewOutputs).toHaveBeenCalledTimes(1);expect(p.commitPreviewOutputs).not.toHaveBeenCalled();
+  applyExactArrayOutcomeV2(g,textOutcome(changed.session!,"360"));await flush();
+  expect(p.previewOutputs.mock.calls[1][3]).toMatchObject({pattern:{kind:"polar_angle",copies:23}});
+  expect(p.commitPreviewOutputs).not.toHaveBeenCalled();
+});
+it("requires explicit rectangular confirmation after actual native preview acknowledgement",async()=>{
+  const p=setup("Array",true,WORLD_TOP_CPLANE,true);
+  const s=click(click(["2","2","2"].reduce(text,p.session),[0,0,0]),[4,5,0]);
+  const ready=textOutcome(s,"ZSpacing=3m"),session=ready.session!,g=session.exactArray!;
+  applyExactArrayOutcomeV2(g,ready);
+  const early=textOutcome(session,"");expect(early.status).toBe("continue");
+  applyExactArrayOutcomeV2(g,early);await flush();
+  const native=p.overlay()!;native.rendered(native.lease.outputs.map(o=>o.id),native.projection);await flush();
+  expect(p.commitPreviewOutputs).not.toHaveBeenCalled();
+  const confirmed=textOutcome(session,"");expect(confirmed.status).toBe("commit");
+  applyExactArrayOutcomeV2(g,confirmed);await flush();
+  expect(p.commitPreviewOutputs).toHaveBeenCalledTimes(1);expect(p.execute).not.toHaveBeenCalled();
 });
