@@ -69,11 +69,25 @@ export function mountViewportSceneHost(resources: ViewportSceneResources,
   const mount = canvasWrapRef.current;
   if (!mount) return;
 
-  const renderer = new THREE.WebGLRenderer({
-    antialias: true,
-    powerPreference: "high-performance",
-    preserveDrawingBuffer: true,
-  });
+  let renderer: THREE.WebGLRenderer;
+  try {
+    renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: "high-performance",
+      preserveDrawingBuffer: true,
+    });
+  } catch (error) {
+    // Catch only initial context creation; later scene failures must stay visible.
+    console.error("TOMO3D: viewport renderer initialization failed", error);
+    const alert = mount.ownerDocument.createElement("div");
+    alert.setAttribute("role", "alert");
+    alert.style.cssText = "position:absolute;inset:0;display:grid;place-content:center;padding:2rem;text-align:center;z-index:1";
+    alert.textContent = optionsRef.current.appearance.language === "zh-CN"
+      ? "无法初始化 WebGL 2，三维预览和拾取不可用。请启用浏览器图形加速，或在支持 WebGL 2 的浏览器中重新打开。"
+      : "WebGL 2 could not start. 3D preview and picking are unavailable. Enable graphics acceleration or reopen in a browser that supports WebGL 2.";
+    mount.appendChild(alert);
+    return () => alert.remove();
+  }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   applyEffectivePixelRatio(renderer);
   renderer.setSize(mount.clientWidth || 1, mount.clientHeight || 1);
