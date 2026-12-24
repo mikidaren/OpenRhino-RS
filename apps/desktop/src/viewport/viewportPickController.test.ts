@@ -259,3 +259,15 @@ it("selects a curve lying directly on a coplanar exact body on idle and Shift cl
   expect(picked.mock.calls[0]?.[0]).toMatchObject({bodyId:"plane"});
   display.dispose();
 });
+
+it.each(["body","subObject"] as const)("does not mint a %s receipt or clear selection from a press on a previous camera/pane",intent=>{
+  const h=fixture(); const resolve=vi.spyOn(h.host.exact!,"resolve");
+  for(const host of [{...h.host,pickCameraKey:()=>"after orbit"},{...h.host,paneAtClient:()=>"front" as const}]){
+    const chord=intent==="subObject";
+    expect(pickKernelAt(host,{...h.pointer,ctrlKey:chord,shiftKey:chord},
+      {...h.down,ctrlKey:chord,shiftKey:chord},intent)).toBe(true);
+  }
+  expect(resolve).not.toHaveBeenCalled();
+  expect(h.picked).not.toHaveBeenCalled();expect(h.blocked).not.toHaveBeenCalled();
+  h.display.dispose();
+});
