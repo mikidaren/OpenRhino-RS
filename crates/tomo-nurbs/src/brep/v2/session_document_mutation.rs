@@ -26,6 +26,14 @@ pub enum AuthoredPrimitiveV2 {
         #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::point")]
         end: Vec3,
     },
+    // Exactly one native degree-one curve, using the same bounded named
+    // point reader and canonical creator as ordinary Polyline commands.
+    Polyline {
+        id: EntityIdV2,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::curve_points")]
+        points: Vec<Vec3>,
+        closed: bool,
+    },
     Box {
         id: BodyId,
         #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::placement")]
@@ -46,6 +54,7 @@ impl AuthoredPrimitiveV2 {
         match self {
             Self::Point { id, point } => KernelCommandV2::Point { id, point },
             Self::Line { id, start, end } => KernelCommandV2::Line { id, start, end },
+            Self::Polyline { id, points, closed } => KernelCommandV2::Polyline { id, points, closed },
             Self::Box {
                 id,
                 placement,

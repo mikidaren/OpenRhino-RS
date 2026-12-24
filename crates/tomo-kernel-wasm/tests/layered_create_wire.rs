@@ -286,3 +286,178 @@ fn layered_create_is_one_native_transaction_with_cold_history_and_preview() {
     );
     assert_eq!(checkpoint(&mut r, doc, 11), hidden);
 }
+
+#[test]
+fn authored_polyline_is_one_curve_on_one_layer_with_cold_atomic_history() {
+    let mut r = KernelDocumentRegistryV2::default();
+    let doc = "layered-polyline-live";
+    let loose = "layered-polyline-reference";
+    let cold = "layered-polyline-cold";
+    let points = json!([
+        {"x":0.,"y":0.,"z":0.},{"x":4.,"y":0.,"z":0.},
+        {"x":4.,"y":3.,"z":0.},{"x":0.,"y":3.,"z":0.}
+    ]);
+    let open = json!({"type":"polyline","id":"open-poly","points":points,"closed":false});
+    let closed = json!({"type":"polyline","id":"closed-poly","points":points,"closed":true});
+    let authored_open = create(21,11,open.clone());
+    let authored_closed = create(22,11,closed.clone());
+    assert_eq!(call(&mut r, doc, "open", json!({}))["revision"],0);
+    let empty = checkpoint(&mut r,doc,0);
+    assert_eq!(execute(&mut r,doc,0,authored_open.clone())["ok"],false);
+    assert_eq!(checkpoint(&mut r,doc,0),empty);
+    assert_eq!(edit(&mut r,doc,0,doc_edit("initialize",layer(10,None)))["revision"],1);
+    assert_eq!(edit(&mut r,doc,1,doc_edit("layer",json!([{"kind":"create","layer":layer(11,Some(10))}])))["revision"],2);
+    let sentinel = create(20,10,json!({"type":"point","id":"independent-point","point":{"x":9.,"y":8.,"z":7.}}));
+    assert_eq!(edit(&mut r,doc,2,sentinel)["revision"],3);
+    let base = read(&mut r,doc,3);
+
+    // Same existing native curve command in an independent unowned document.
+    assert_eq!(call(&mut r,loose,"open",json!({}))["revision"],0);
+    assert_eq!(edit(&mut r,loose,0,open)["revision"],1);
+    assert_eq!(edit(&mut r,loose,1,closed)["revision"],2);
+    let reference = read(&mut r,loose,2);
+
+    for (rev, object, entity, cmd) in [
+        (3,21,"open-poly",authored_open.clone()),
+        (4,22,"closed-poly",authored_closed.clone()),
+    ] {
+        let before = checkpoint(&mut r,doc,rev);
+        let draft = edit(&mut r,doc,rev,json!({
+            "type":"preview","owner":"polyline-pointer","base_revision":rev,"edit":cmd
+        }));
+        assert_eq!(draft["revision"],rev);
+        let output=&draft["result"]["reply"]["output"];
+        assert_eq!(output["change"]["upserted"],json!([entity]));
+        assert_eq!(output["change"]["document_upserted"],json!([uid(object)]));
+        let lease=output["lease"].clone();
+        let target=json!({"expectedRevision":rev,"chordTolerance":0.001,"entityIds":[entity],"previewLease":lease});
+        let preview=call(&mut r,doc,"read",target.clone());
+        assert_eq!(preview["ok"],true,"{preview}");
+        assert!(preview["result"].get("documentGraph").is_none());
+        assert_eq!(edit(&mut r,doc,rev,json!({"type":"cancel_preview","lease":lease}))["revision"],rev);
+        assert_eq!(call(&mut r,doc,"read",target)["error"]["code"],"stalePreview");
+        assert_eq!(checkpoint(&mut r,doc,rev),before);
+        let reply = edit(&mut r,doc,rev,cmd);
+        let change = &reply["result"]["reply"]["output"]["change"];
+        assert_eq!(reply["revision"],rev+1);
+        assert_eq!(change["document_changed"],true);
+        assert_eq!(change["upserted"],json!([entity]));
+        assert_eq!(change["removed"],json!([]));
+        assert_eq!(change["document_upserted"],json!([uid(object)]));
+        let scene = read(&mut r,doc,rev+1);
+        assert_eq!(scene["undoDepth"],rev+1);
+        let row = scene["documentGraph"]["objects"].as_array().unwrap().iter()
+            .find(|o| o["id"]==uid(object)).unwrap();
+        assert_eq!(row["layer"],uid(11));
+        assert_eq!(row["entityId"],entity);
+        assert_eq!(row["material_source"],"layer");
+        assert_eq!(row["owner"],json!({"kind":"model"}));
+        let view = |r: &Value| r["views"].as_array().unwrap().iter().find(|v|v["entityId"]==entity).unwrap().clone();
+        assert_eq!(view(&scene),view(&reference)); // same native display projection
+        assert_eq!(preview["result"]["views"],json!([view(&scene)]));
+        assert_eq!(view(&scene)["display"]["kind"],"curve");
+        assert_eq!(view(&scene)["display"]["status"],"ready");
+    }
+
+    let after = read(&mut r,doc,5);
+    let archive = checkpoint(&mut r,doc,5);
+    let authored_archive:Value=serde_json::from_str(&archive).unwrap();
+    let reference_archive:Value=serde_json::from_str(&checkpoint(&mut r,loose,2)).unwrap();
+    for (entity,n,closed) in [("open-poly",4,false),("closed-poly",5,true)] {
+        let curve = |a:&Value| a["snapshots"].as_array().unwrap().iter().find(|s|s["id"]==entity).unwrap().clone();
+        let snapshot=curve(&authored_archive);
+        assert_eq!(snapshot,curve(&reference_archive)); // exact persisted control net, not tessellation
+        assert_eq!(snapshot["kind"],"nurbs_curve");
+        assert_eq!(snapshot["degree"],1);
+        assert_eq!(snapshot["closed"],closed);
+        assert_eq!(snapshot["controls"].as_array().unwrap().len(),n);
+        assert_eq!(snapshot["knots"].as_array().unwrap().len(),n+2);
+    }
+    assert_eq!(after["views"].as_array().unwrap().len(),3);
+    assert_eq!(after["documentGraph"]["objects"].as_array().unwrap().len(),3);
+    assert_eq!(call(&mut r,cold,"stage_open",json!({"archive":archive}))["revision"],5);
+    assert_eq!(checkpoint(&mut r,cold,5),archive);
+    assert_eq!(read(&mut r,cold,5),after);
+    assert_eq!(edit(&mut r,cold,5,json!({"type":"undo"}))["revision"],6);
+    let only_open = read(&mut r,cold,6);
+    assert_eq!(only_open["views"].as_array().unwrap().len(),2);
+    assert_eq!(only_open["documentGraph"]["objects"].as_array().unwrap().len(),2);
+    assert!(!only_open["views"].as_array().unwrap().iter().any(|v|v["entityId"]=="closed-poly"));
+    assert!(!only_open["documentGraph"]["objects"].as_array().unwrap().iter().any(|o|o["id"]==uid(22)));
+    assert_eq!(edit(&mut r,cold,6,json!({"type":"undo"}))["revision"],7);
+    assert_same_scene(&read(&mut r,cold,7),&base);
+    // Retired entity and object UUID must not be silently reused after Undo.
+    let undone = checkpoint(&mut r,cold,7);
+    assert_eq!(execute(&mut r,cold,7,authored_closed)["ok"],false);
+    assert_eq!(checkpoint(&mut r,cold,7),undone);
+    assert_eq!(edit(&mut r,cold,7,json!({"type":"redo"}))["revision"],8);
+    assert_same_scene(&read(&mut r,cold,8),&only_open);
+    assert_eq!(edit(&mut r,cold,8,json!({"type":"redo"}))["revision"],9);
+    assert_same_scene(&read(&mut r,cold,9),&after);
+    assert_eq!(checkpoint(&mut r,doc,5),archive);
+}
+
+#[test]
+fn authored_polyline_rejects_invalid_geometry_and_layer_without_orphan() {
+    let mut r=KernelDocumentRegistryV2::default();
+    let doc="layered-polyline-refusal";
+    assert_eq!(call(&mut r,doc,"open",json!({}))["revision"],0);
+    assert_eq!(edit(&mut r,doc,0,doc_edit("initialize",layer(10,None)))["revision"],1);
+    let mut hidden=layer(12,Some(10));hidden["visible"]=json!(false);
+    let mut locked=layer(14,Some(10));locked["locked"]=json!(true);
+    assert_eq!(edit(&mut r,doc,1,doc_edit("layer",json!([
+        {"kind":"create","layer":layer(11,Some(10))},
+        {"kind":"create","layer":hidden},
+        {"kind":"create","layer":layer(13,Some(12))},
+        {"kind":"create","layer":locked},
+        {"kind":"create","layer":layer(15,Some(14))}
+    ])))["revision"],2);
+    let p0=json!({"x":0.,"y":0.,"z":0.});
+    let p1=json!({"x":2.,"y":0.,"z":0.});
+    let p2=json!({"x":2.,"y":2.,"z":0.});
+    let poly=json!({"type":"polyline","id":"probe","points":[p0,p1,p2],"closed":false});
+    let base=checkpoint(&mut r,doc,2);
+    for refused in [
+        create(20,99,poly.clone()),
+        create(20,13,poly.clone()),
+        create(20,15,poly.clone()),
+        create(20,11,json!({"type":"polyline","id":"probe","points":[p0,p0],"closed":false})),
+        create(20,11,json!({"type":"polyline","id":"probe","points":[p0,p1,p0],"closed":false})),
+        create(20,11,json!({"type":"polyline","id":"probe","points":[p0,p1],"closed":true})),
+        create(20,11,json!({"type":"polyline","id":"probe","points":[p0,p1,{"x":4.,"y":0.,"z":0.}],"closed":true})),
+        create(20,11,json!({"type":"polyline","id":"probe","points":[[0.,0.,0.],[1.,0.,0.]],"closed":false})),
+        create(20,11,json!({"type":"polyline","id":"probe","points":[p0,p1],"closed":false,"extra":1})),
+    ] {
+        assert_eq!(execute(&mut r,doc,2,refused)["ok"],false);
+        assert_eq!(checkpoint(&mut r,doc,2),base);
+    }
+    // Invalid previews also leave neither staged lease nor allocated identity.
+    let rejected_preview=json!({"type":"preview","owner":"invalid-pointer","base_revision":2,"edit":create(20,13,poly.clone())});
+    assert_eq!(execute(&mut r,doc,2,rejected_preview)["ok"],false);
+    assert_eq!(checkpoint(&mut r,doc,2),base);
+    let valid=create(20,11,poly);
+    let born=edit(&mut r,doc,2,valid.clone());
+    assert_eq!(born["revision"],3);
+    let after=checkpoint(&mut r,doc,3);
+    assert_eq!(execute(&mut r,doc,2,valid.clone())["ok"],false); // stale CAS
+    assert_eq!(execute(&mut r,doc,3,valid)["ok"],false); // live identity collision
+    assert_eq!(checkpoint(&mut r,doc,3),after);
+}
+
+#[test]
+fn authored_polyline_serde_keeps_named_fields_and_caps_point_sequence() {
+    use tomo_nurbs::brep::v2::session_document::AuthoredPrimitiveV2;
+    let valid=r#"{"type":"polyline","id":"curve","points":[{"x":0,"y":0,"z":0},{"x":1,"y":1,"z":0}],"closed":false}"#;
+    let parsed:AuthoredPrimitiveV2=serde_json::from_str(valid).unwrap();
+    assert_eq!(serde_json::from_str::<AuthoredPrimitiveV2>(&serde_json::to_string(&parsed).unwrap()).unwrap(),parsed);
+    for bad in [
+        r#"["polyline","curve",[[0,0,0],[1,1,0]],false]"#,
+        r#"{"type":"polyline","id":"curve","points":[{"x":0,"x":0,"y":0,"z":0},{"x":1,"y":1,"z":0}],"closed":false}"#,
+        r#"{"type":"polyline","id":"curve","points":[{"x":0,"y":0,"z":0},{"x":1,"y":1,"z":0}],"closed":false,"closed":true}"#,
+        r#"{"type":"polyline","id":"curve","points":[{"x":0,"y":0,"z":0},{"x":1,"y":1,"z":0}]}"#,
+    ] {assert!(serde_json::from_str::<AuthoredPrimitiveV2>(bad).is_err(),"{bad}");}
+    // The same bounded native point reader as KernelCommandV2::Polyline.
+    // This is parse-only and deliberately not written to RPC witness logs.
+    let too_many=json!({"type":"polyline","id":"curve","points":vec![json!({"x":0.,"y":0.,"z":0.});65_537],"closed":false});
+    assert!(serde_json::from_str::<AuthoredPrimitiveV2>(&too_many.to_string()).is_err());
+}
