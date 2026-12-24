@@ -98,6 +98,7 @@ impl KernelSessionV2 {
             TransformBatch { targets, transform } => self.prepare_transform_batch(targets, transform),
             CopyBatch { copies, transform } => self.prepare_copy_batch(copies, transform),
             ArrayBatch { targets, pattern, outputs } => self.prepare_array_batch(targets, pattern, outputs),
+            ExtrudeSourcesBatch { sources, world_displacement, layer } => self.prepare_extrude_sources(sources, world_displacement, layer),
             DocumentEdit { edit } => self.prepare_graph_mutation(edit),
             Import3dmDocument { bytes } => {
                 if bytes.len() > super::super::command::MAX_NATIVE_DOCUMENT_BYTES {
@@ -308,31 +309,31 @@ impl KernelSessionV2 {
             OffsetFace {
                 target,
                 signed_distance,
-            } => self.edit_body(target.body, |b| {
+            } => self.edit_protected_body(target.body, |b| {
                 edit::offset_face(b, &target.face, signed_distance, GEOMETRY_TOLERANCE)
             }),
             PartitionFaceRect{target,min_uv,max_uv,new_face}=>{
                 valid_id(&new_face.0,"partition face")?;
-                self.edit_body(target.body,|b| super::super::fillet::planar_wall_opening::partition_rectangle(b,&target.face,min_uv,max_uv,new_face,GEOMETRY_TOLERANCE))
+                self.edit_protected_body(target.body,|b| super::super::fillet::planar_wall_opening::partition_rectangle(b,&target.face,min_uv,max_uv,new_face,GEOMETRY_TOLERANCE))
             }
             InsetFace{target,distance,new_face}=>{
                 valid_id(&new_face.0,"inset face")?;
-                self.edit_body(target.body,|b| super::super::fillet::planar_wall_opening::inset_rectangle(b,&target.face,distance,new_face,GEOMETRY_TOLERANCE))
+                self.edit_protected_body(target.body,|b| super::super::fillet::planar_wall_opening::inset_rectangle(b,&target.face,distance,new_face,GEOMETRY_TOLERANCE))
             }
             PushPull {
                 target,
                 signed_distance,
-            } => self.edit_body(target.body, |b| {
+            } => self.edit_protected_body(target.body, |b| {
                 edit::push_pull_face(b, &target.face, signed_distance, GEOMETRY_TOLERANCE)
             }),
-            PushPullWithMode{target,signed_distance,mode}=>self.edit_body(target.body,|b|match mode{
+            PushPullWithMode{target,signed_distance,mode}=>self.edit_protected_body(target.body,|b|match mode{
                 super::super::command::KernelPushPullModeV2::Extrude=>edit::push_pull_partition_extrude(b,&target.face,signed_distance,GEOMETRY_TOLERANCE),
                 super::super::command::KernelPushPullModeV2::Extend=>edit::push_pull_extend(b,&target.face,signed_distance,GEOMETRY_TOLERANCE),
             }),
             MoveEdge {
                 target,
                 local_displacement,
-            } => self.edit_body(target.body, |b| {
+            } => self.edit_protected_body(target.body, |b| {
                 edit::move_edge(b, &target.edge, local_displacement, GEOMETRY_TOLERANCE)
             }),
             Cap { target, new_face } => self.edit_body(target.body, |b| {

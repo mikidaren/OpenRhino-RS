@@ -43,6 +43,12 @@ describe("v2 exact display projection", () => {
     expect(Object.isFrozen(view)).toBe(true);
   });
 
+  it("retains affirmative and negative native planar sheet classification without inferring it",()=>{
+    const view=projectKernelReadReplyV2(reply(entry("sheet",{...ready(),planarSheet:true}),entry("solid",{...ready(),planarSheet:false}),entry("old")),lease)!;
+    expect(view.caches.map(c=>c.planarSheet)).toEqual([true,false,undefined]);
+    expect(projectKernelReadReplyV2(reply(entry("unknown",{...ready(),planarSheet:"true"})),lease)?.caches[0].planarSheet).toBeUndefined();
+  });
+
   it("uses exact triangle/segment ordinals with body namespace; rejects copied, foreign, and stale caches", () => {
     const view = projectKernelReadReplyV2(reply(entry(first), entry(second)), lease)!;
     const [a, b] = view.caches;

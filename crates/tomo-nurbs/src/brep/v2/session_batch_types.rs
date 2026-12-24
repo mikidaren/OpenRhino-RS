@@ -234,3 +234,43 @@ pub(in crate::brep::v2) fn read_batch_outputs<'de, D: serde::Deserializer<'de>>(
 ) -> std::result::Result<Vec<BatchDestinationV2>, D::Error> {
     read_limited::<D, _, MAX_BATCH_OUTPUTS>(d)
 }
+
+/// Actual model-root source identities, with explicit face scope distinct
+/// from a whole planar sheet. No display indices are accepted.
+#[derive(Debug,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Deserialize)]
+#[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
+pub enum ExtrudeSourceV2 {
+    Curve { id:EntityIdV2 },
+    Sheet { body:BodyId },
+    Face { body:BodyId, face:super::super::FaceId },
+}
+impl ExtrudeSourceV2 {
+    pub(super) fn entity_id(&self)->EntityIdV2{
+        match self { Self::Curve{id}=>id.clone(), Self::Sheet{body}|Self::Face{body,..}=>EntityIdV2::from(body) }
+    }
+}
+#[derive(Debug,Clone,PartialEq,Eq,Serialize,Deserialize)]
+#[serde(remote="Self",deny_unknown_fields)]
+pub struct ExtrudeSourceOutputV2 {
+    pub source:ExtrudeSourceV2,
+    pub entity_id:EntityIdV2,
+    #[serde(deserialize_with="required_optional")]
+    pub object_id:Option<DocumentIdV2>,
+}
+pub(in crate::brep::v2) fn required_optional<'de,D:serde::Deserializer<'de>,T:Deserialize<'de>>(d:D)->std::result::Result<Option<T>,D::Error>{Option::deserialize(d)}
+impl Serialize for ExtrudeSourceOutputV2 {
+    fn serialize<S:serde::Serializer>(&self,s:S)->std::result::Result<S::Ok,S::Error>{ExtrudeSourceOutputV2::serialize(self,s)}
+}
+impl<'de> Deserialize<'de> for ExtrudeSourceOutputV2 {
+    fn deserialize<D:serde::Deserializer<'de>>(d:D)->std::result::Result<Self,D::Error>{
+        use serde::de::{value::MapAccessDeserializer,MapAccess,Visitor};
+        struct Row;
+        impl<'de> Visitor<'de> for Row {
+            type Value=ExtrudeSourceOutputV2;
+            fn expecting(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{f.write_str("a named extrusion source and output identity")}
+            fn visit_map<M:MapAccess<'de>>(self,m:M)->std::result::Result<Self::Value,M::Error>{ExtrudeSourceOutputV2::deserialize(MapAccessDeserializer::new(m))}
+        }
+        d.deserialize_map(Row)
+    }
+}
+pub(in crate::brep::v2) fn read_extrude_sources<'de,D:serde::Deserializer<'de>>(d:D)->std::result::Result<Vec<ExtrudeSourceOutputV2>,D::Error>{read_limited::<D,_,MAX_BATCH_TARGETS>(d)}

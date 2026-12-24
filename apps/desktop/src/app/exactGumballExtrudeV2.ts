@@ -1,132 +1,103 @@
-import type { Pt } from "../core/geometry/math";
-import type { ExactAuthoringLeaseV2 } from "./exactAuthoringV2";
-import type { ExactBatchSelectionV2 } from "./exactBatchTargetsV2";
-import type { ExactCurveConstructionRequestV2 } from "./exactCurveConstructionV2";
-import type { PreparedSurfaceV2 } from "./exactSurfacePickToolV2";
-import type {
-  KernelCurveRenderCacheV2,
-  KernelDisplayPlacementV2,
-  KernelReadProjectionV2,
-} from "./kernelReadProjectionV2";
+import {createOrientedBoxDraftV2} from "./orientedBoxDraftV2";
+import type {ExactAuthoringLeaseV2,ExactPreviewOutputV2} from "./exactAuthoringV2";
+import type {ExactBatchSelectionV2} from "./exactBatchTargetsV2";
+import type {M2Ghost,M2Command} from "./m2ToolPortsV2";
+import type {KernelReadProjectionV2,KernelRenderCacheV2} from "./kernelReadProjectionV2";
+
+type Pt=readonly [number,number,number];
+type Source={kind:"curve";id:string}|{kind:"sheet";body:string};
+export type ExactExtrudeSourceV2={source:Source;entity_id:string;object_id:string|null};
+export type ExactGumballExtrudeCommandV2=Readonly<{
+  type:"extrude_sources_batch";world_displacement:{x:number;y:number;z:number};
+  layer:string|null;sources:readonly ExactExtrudeSourceV2[];
+}>;
+/** Source eligibility comes from the native planar-sheet classification, not
+ * rendered triangle counts. Mixed points/solid faces must never be skipped. */
+export function canExactGumballExtrudeV2(selection:ExactBatchSelectionV2|undefined):boolean {
+  if(!selection||selection.points?.length||
+     selection.bodies.some(b=>(b as KernelRenderCacheV2&{planarSheet?:boolean}).planarSheet!==true))return false;
+  const ids=[...selection.bodies.map(b=>b.bodyId),...selection.curves.map(c=>c.entityId)];
+  return ids.length>0&&ids.length<=256&&new Set(ids).size===ids.length&&
+    selection.targets.length===ids.length&&new Set(selection.targets.map(t=>t.id)).size===ids.length&&selection.targets.every(t=>ids.includes(t.id));
+}
 
 export interface ExactGumballExtrudePortsV2 {
-  selection(): ExactBatchSelectionV2 | undefined;
-  view(): KernelReadProjectionV2 | undefined;
-  lease(): ExactAuthoringLeaseV2 | undefined;
-  allowCurve(id: string): boolean;
-  prepare(
-    lease: ExactAuthoringLeaseV2,
-    request: ExactCurveConstructionRequestV2,
-  ): Promise<PreparedSurfaceV2>;
-  execute(
-    lease: ExactAuthoringLeaseV2,
-    command: Readonly<Record<string, unknown>>,
-  ): Promise<{ kind: string; code?: string; message?: string }>;
-  mintId(): string;
-  clearIfUnchanged(lease: ExactAuthoringLeaseV2): void;
-  log(kind: "info" | "result" | "error", text: string): void;
+  selection:ExactBatchSelectionV2; view:KernelReadProjectionV2; lease:ExactAuthoringLeaseV2;
+  layer:string|null;
+  current():boolean;
+  peek(lease:ExactAuthoringLeaseV2,command:ExactGumballExtrudeCommandV2,outputs:readonly ExactPreviewOutputV2[]):Promise<M2Ghost|undefined>;
+  execute(lease:ExactAuthoringLeaseV2,command:ExactGumballExtrudeCommandV2):Promise<{kind:string;code?:string;message?:string}>;
+  mintId():string; mintObjectId():string;
+  paint(ghost:M2Ghost|undefined):void;
+  log(kind:"info"|"result"|"error",text:string):void;
 }
+export type ExactGumballExtrudeGestureV2=Readonly<{
+  hover(distance:number):void;commit(distance:number):boolean;cancel():void;current():boolean;
+}>;
 
-export function exactGumballSingleCurveIdV2(
-  selection: ExactBatchSelectionV2 | undefined,
-  allowCurve: (id: string) => boolean,
-): string | undefined {
-  if (!selection || selection.bodies.length !== 0 || selection.curves.length !== 1) {
-    return undefined;
+/** Pointer-down pins one real native selection, target layer, and signed axis.
+ * All previews use the same destination IDs, no display-derived geometry.
+ * A final release awaits retirement of the last native read-only draft and
+ * publishes one native batch; the caller rebinds selection to its sources. */
+export function beginExactGumballExtrudeV2(ports:ExactGumballExtrudePortsV2,axis:Pt):ExactGumballExtrudeGestureV2|undefined {
+  if(!canExactGumballExtrudeV2(ports.selection)){ports.log("info","Extrude: select only curves or planar open surfaces.");return;}
+  const norm=Math.hypot(...axis),graph=ports.view.documentGraph;
+  const authored=graph?.status==="ready";
+  if(!Number.isFinite(norm)||norm===0||!ports.current()||ports.view.documentId!==ports.lease.documentId||
+     ports.view.revision!==ports.lease.revision||graph?.status==="unavailable"||authored!==(ports.layer!==null)){
+    ports.log("info","Extrude: choose an editable selection and active layer.");return;
   }
-  const id = selection.curves[0].entityId;
-  return allowCurve(id) ? id : undefined;
-}
-
-export function exactCurveWorldPointsV2(cache: KernelCurveRenderCacheV2): Pt[] {
-  const { origin, x_axis, y_axis, normal } = cache.placement;
-  return cache.positions.map(([x, y, z]) => [
-    origin.x + x_axis.x * x + y_axis.x * y + normal.x * z,
-    origin.y + x_axis.y * x + y_axis.y * y + normal.y * z,
-    origin.z + x_axis.z * x + y_axis.z * y + normal.z * z,
+  const sourceMap=new Map<string,Source>([
+    ...ports.selection.bodies.map(b=>[b.bodyId,{kind:"sheet",body:b.bodyId}] as const),
+    ...ports.selection.curves.map(c=>[c.entityId,{kind:"curve",id:c.entityId}] as const),
   ]);
-}
-
-export function planeFromAxisV2(
-  origin: readonly [number, number, number],
-  axis: readonly [number, number, number],
-): KernelDisplayPlacementV2 | undefined {
-  const len = Math.hypot(axis[0], axis[1], axis[2]);
-  if (!Number.isFinite(len) || len <= 1e-9) return undefined;
-  const nx = axis[0] / len;
-  const ny = axis[1] / len;
-  const nz = axis[2] / len;
-  const sx = Math.abs(nz) < 0.9 ? 0 : 1;
-  const sy = 0;
-  const sz = Math.abs(nz) < 0.9 ? 1 : 0;
-  // x_axis = normalize(seed x normal)
-  let xx = sy * nz - sz * ny;
-  let xy = sz * nx - sx * nz;
-  let xz = sx * ny - sy * nx;
-  const xlen = Math.hypot(xx, xy, xz);
-  if (!Number.isFinite(xlen) || xlen <= 1e-9) return undefined;
-  xx /= xlen;
-  xy /= xlen;
-  xz /= xlen;
-  // y_axis = normal x x_axis
-  const yx = ny * xz - nz * xy;
-  const yy = nz * xx - nx * xz;
-  const yz = nx * xy - ny * xx;
-  return {
-    origin: { x: origin[0], y: origin[1], z: origin[2] },
-    x_axis: { x: xx, y: xy, z: xz },
-    y_axis: { x: yx, y: yy, z: yz },
-    normal: { x: nx, y: ny, z: nz },
-  };
-}
-
-export function commitExactGumballCurveExtrudeV2(
-  ports: ExactGumballExtrudePortsV2,
-  distance: number,
-  axis: readonly [number, number, number],
-): boolean {
-  const curveId = exactGumballSingleCurveIdV2(ports.selection(), ports.allowCurve);
-  if (!curveId) return false;
-  const view = ports.view();
-  const lease = ports.lease();
-  if (!view || !lease || view.documentId !== lease.documentId || view.revision !== lease.revision) {
-    return false;
+  const reserved=new Set([...ports.view.caches.map(b=>b.bodyId),...(ports.view.curveCaches??[]).map(c=>c.entityId),...(ports.view.pointCaches??[]).map(p=>p.entityId)]);
+  const reservedObjects=new Set(authored?[...graph.layers,...graph.objects,...graph.groups,...graph.definitions,...graph.instances,...graph.materials].map(o=>o.id):[]);
+  let sources:ExactExtrudeSourceV2[];
+  try {
+    sources=ports.selection.targets.map(({id})=>{
+      const source=sourceMap.get(id)!;
+      const entity_id=ports.mintId(),object_id=authored?ports.mintObjectId():null;
+      if(!entity_id||reserved.has(entity_id)||authored&&(!object_id||reservedObjects.has(object_id)))throw Error("duplicate destination");
+      reserved.add(entity_id);if(object_id)reservedObjects.add(object_id);
+      return {source,entity_id,object_id};
+    });
+  }catch{ports.log("error","Extrude: could not reserve new objects. Try again.");return;}
+  const outputs=sources.map(({entity_id})=>({id:entity_id,kind:"body" as const}));
+  const direction=axis.map(n=>n/norm);
+  function command(distance:number):ExactGumballExtrudeCommandV2|undefined {
+    const [x,y,z]=direction.map(n=>n*distance);
+    if(!Number.isFinite(distance)||![x,y,z].every(Number.isFinite)||Math.hypot(x,y,z)===0)return;
+    return {type:"extrude_sources_batch",world_displacement:{x,y,z},layer:ports.layer,sources};
   }
-  const cache = view.curveCaches?.find((c) => c.entityId === curveId);
-  if (!cache || cache.positions.length < 2) return false;
-  const worldPts = exactCurveWorldPointsV2(cache);
-  const frame = planeFromAxisV2(worldPts[0], axis);
-  if (!frame || !Number.isFinite(distance) || Math.abs(distance) <= 1e-4) return false;
-
-  const bodyId = ports.mintId();
-  const request: ExactCurveConstructionRequestV2 = {
-    type: "extrude_curve",
-    bodyId,
-    profile: curveId,
-    frame,
-    distance,
-    solid: undefined,
-  };
-  void (async () => {
-    try {
-      const prepared = await ports.prepare(lease, request);
-      if (prepared.kind !== "prepared") {
-        ports.log("error", `ExtrudeCrv: ${prepared.code}. No geometry changed.`);
-        return;
-      }
-      const result = await ports.execute(lease, prepared.command);
-      if (result.kind === "published") {
-        ports.clearIfUnchanged(lease);
-        ports.log("result", "ExtrudeCrv: exact result published.");
-      } else {
-        ports.log(
-          "error",
-          `ExtrudeCrv: ${result.message ?? result.code ?? result.kind}. No mesh fallback was used.`,
-        );
-      }
-    } catch {
-      ports.log("error", "ExtrudeCrv: could not verify the edit.");
-    }
-  })();
-  return true;
+  let open=true,cancelled=false;
+  const current=()=>open&&!cancelled&&ports.current();
+  const draft=createOrientedBoxDraftV2({current,paint:ports.paint,async peek(raw:M2Command){
+    const ghost=await ports.peek(ports.lease,raw as ExactGumballExtrudeCommandV2,outputs);
+    if(!ghost||ghost.lease.documentId!==ports.lease.documentId||ghost.lease.revision!==ports.lease.revision||
+      ghost.curves.length||ghost.points.length||ghost.bodies.length!==outputs.length||
+      outputs.some(o=>ghost.bodies.filter(b=>b.bodyId===o.id).length!==1))return;
+    return ghost;
+  }});
+  function cancel(){
+    if(cancelled)return;
+    open=false;cancelled=true;void draft.retire();
+  }
+  return {current,hover(distance){if(current())draft.hover(command(distance));else cancel();},
+    commit(distance){
+      if(!open||cancelled)return false;
+      const batch=command(distance);
+      open=false;
+      void (async()=>{
+        await draft.retire();
+        if(cancelled||!ports.current())return;
+        if(!batch){ports.log("info","Extrude: enter a nonzero finite distance.");return;}
+        try {
+          const result=await ports.execute(ports.lease,batch);
+          ports.log(result.kind==="published"?"result":"error",result.kind==="published"?
+            "Extrude: exact result published.":`Extrude: ${result.message??result.code??result.kind}. Check the profile and direction.`);
+        }catch{ports.log("error","Extrude: could not verify the edit.");}
+      })();
+      return true;
+    },cancel};
 }

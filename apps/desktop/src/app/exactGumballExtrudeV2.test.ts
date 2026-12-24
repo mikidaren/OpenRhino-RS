@@ -1,135 +1,61 @@
-import { describe, expect, it, vi } from "vitest";
-import {
-  commitExactGumballCurveExtrudeV2,
-  exactCurveWorldPointsV2,
-  exactGumballSingleCurveIdV2,
-  planeFromAxisV2,
-} from "./exactGumballExtrudeV2";
-import type { KernelCurveRenderCacheV2, KernelReadProjectionV2 } from "./kernelReadProjectionV2";
+import {describe,expect,it,vi} from "vitest";
+import {beginExactGumballExtrudeV2,canExactGumballExtrudeV2,type ExactGumballExtrudePortsV2} from "./exactGumballExtrudeV2";
+import type {ExactBatchSelectionV2} from "./exactBatchTargetsV2";
+import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
+import type {M2Ghost} from "./m2ToolPortsV2";
 
-const xy = {
-  origin: { x: 0, y: 0, z: 3.5 },
-  x_axis: { x: 1, y: 0, z: 0 },
-  y_axis: { x: 0, y: 1, z: 0 },
-  normal: { x: 0, y: 0, z: 1 },
-};
-
-const curveCache: KernelCurveRenderCacheV2 = {
-  entityId: "curve-1",
-  representation: "nurbs_polyline",
-  placement: xy,
-  positions: [
-    [0, 0, 0],
-    [4, 2, 0],
-  ],
-};
-
-const curveCache2: KernelCurveRenderCacheV2 = {
-  ...curveCache,
-  entityId: "curve-2",
-};
-
-const view = {
-  documentId: "doc-1",
-  revision: 2,
-  caches: [],
-  curveCaches: [curveCache],
-  pointCaches: [],
-  unavailable: [],
-} as unknown as KernelReadProjectionV2;
-
-describe("exactGumballExtrudeV2", () => {
-  it("selects only a single unlocked exact curve", () => {
-    expect(
-      exactGumballSingleCurveIdV2({ targets: [], bodies: [], curves: [curveCache] }, () => true),
-    ).toBe("curve-1");
-    expect(
-      exactGumballSingleCurveIdV2({ targets: [], bodies: [], curves: [curveCache] }, () => false),
-    ).toBe(undefined);
-    expect(
-      exactGumballSingleCurveIdV2(
-        { targets: [], bodies: [], curves: [curveCache, curveCache2] },
-        () => true,
-      ),
-    ).toBe(undefined);
-    expect(
-      exactGumballSingleCurveIdV2(
-        { targets: [], bodies: [{ bodyId: "b1" } as never], curves: [curveCache] },
-        () => true,
-      ),
-    ).toBe(undefined);
+const lease={documentId:"doc",revision:3};
+const selection={targets:[{kind:"entity",id:"s"},{kind:"entity",id:"c1"},{kind:"entity",id:"c2"}],
+  bodies:[{bodyId:"s",planarSheet:true}],curves:[{entityId:"c1"},{entityId:"c2"}]} as unknown as ExactBatchSelectionV2;
+const view={...lease,caches:selection.bodies,curveCaches:selection.curves,pointCaches:[],documentGraph:{
+  status:"ready",layers:[{id:"layer"}],objects:[],instances:[],groups:[],materials:[],definitions:[]}} as unknown as KernelReadProjectionV2;
+const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
+function fixture(){
+  let live=true,mint=0;
+  const jobs:{command:unknown;resolve(ghost:M2Ghost|undefined):void;outputs:readonly {id:string}[]}[]=[];
+  const ports:ExactGumballExtrudePortsV2={selection,view,lease,layer:"layer",current:()=>live,mintId:()=>`out-${++mint}`,mintObjectId:()=>`obj-${mint}`,
+    peek:vi.fn((l,command,outputs)=>new Promise<M2Ghost|undefined>(resolve=>jobs.push({command,outputs,resolve}))),
+    execute:vi.fn(async()=>({kind:"published"})),paint:vi.fn(),log:vi.fn()};
+  const ghost=(i:number)=>({lease,bodies:jobs[i].outputs.map(({id})=>({bodyId:id})),curves:[],points:[]}) as unknown as M2Ghost;
+  return {ports,jobs,ghost,retire:()=>{live=false;}};
+}
+describe("all-or-none native Gumball extrusion",()=>{
+  it("requires native sheet evidence and refuses a mixed unsupported point or solid",()=>{
+    expect(canExactGumballExtrudeV2(selection)).toBe(true);
+    expect(canExactGumballExtrudeV2({...selection,bodies:[{bodyId:"s",planarSheet:false} as never]})).toBe(false);
+    expect(canExactGumballExtrudeV2({...selection,points:[{entityId:"p"} as never]})).toBe(false);
+    expect(canExactGumballExtrudeV2({...selection,targets:selection.targets.slice(0,1)})).toBe(false);
   });
-
-  it("maps curve points to world space and builds orthonormal extrusion plane at elevated Z", () => {
-    expect(exactCurveWorldPointsV2(curveCache)).toEqual([
-      [0, 0, 3.5],
-      [4, 2, 3.5],
-    ]);
-    const plane = planeFromAxisV2([0, 0, 3.5], [0, 0, 2])!;
-    expect(plane.origin).toEqual({ x: 0, y: 0, z: 3.5 });
-    expect(plane.normal).toEqual({ x: 0, y: 0, z: 1 });
-    expect(planeFromAxisV2([0, 0, 0], [0, 0, 0])).toBeUndefined();
+  it("sends all outputs once, normalizes arbitrary signed axis, previews native ghosts and never changes selection",async()=>{
+    const f=fixture(),g=beginExactGumballExtrudeV2(f.ports,[2,2,1])!;
+    g.hover(-3);await tick();
+    expect(f.jobs[0].command).toEqual({type:"extrude_sources_batch",layer:"layer",world_displacement:{x:-2,y:-2,z:-1},
+      sources:[{source:{kind:"sheet",body:"s"},entity_id:"out-1",object_id:"obj-1"},
+       {source:{kind:"curve",id:"c1"},entity_id:"out-2",object_id:"obj-2"},
+       {source:{kind:"curve",id:"c2"},entity_id:"out-3",object_id:"obj-3"}]});
+    f.jobs[0].resolve(f.ghost(0));await tick();
+    expect(f.ports.paint).toHaveBeenLastCalledWith(f.ghost(0));
+    expect(g.commit(-3)).toBe(true);expect(g.commit(-3)).toBe(false);await tick();
+    expect(f.ports.execute).toHaveBeenCalledTimes(1);
+    expect(f.ports.execute).toHaveBeenCalledWith(lease,f.jobs[0].command);
+    expect(selection.targets.map(t=>t.id)).toEqual(["s","c1","c2"]);
   });
-
-  it("prepares and executes extrude_curve for a single exact curve and returns false otherwise", async () => {
-    const prepare = vi.fn(async () => ({
-      kind: "prepared" as const,
-      command: { type: "sweep1", id: "out-1" },
-    }));
-    const execute = vi.fn(async () => ({ kind: "published" }));
-    const clearIfUnchanged = vi.fn();
-    const log = vi.fn();
-    const ok = commitExactGumballCurveExtrudeV2(
-      {
-        selection: () => ({ targets: [], bodies: [], curves: [curveCache] }),
-        view: () => view,
-        lease: () => ({ documentId: "doc-1", revision: 2 }),
-        allowCurve: () => true,
-        prepare,
-        execute,
-        mintId: () => "out-1",
-        clearIfUnchanged,
-        log,
-      },
-      5,
-      [0, 0, 1],
-    );
-    expect(ok).toBe(true);
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(prepare).toHaveBeenCalledWith(
-      { documentId: "doc-1", revision: 2 },
-      {
-        type: "extrude_curve",
-        bodyId: "out-1",
-        profile: "curve-1",
-        frame: expect.objectContaining({ origin: { x: 0, y: 0, z: 3.5 }, normal: { x: 0, y: 0, z: 1 } }),
-        distance: 5,
-        solid: undefined,
-      },
-    );
-    expect(execute).toHaveBeenCalledWith(
-      { documentId: "doc-1", revision: 2 },
-      { type: "sweep1", id: "out-1" },
-    );
-    expect(clearIfUnchanged).toHaveBeenCalledWith({ documentId: "doc-1", revision: 2 });
-    expect(log).toHaveBeenCalledWith("result", "ExtrudeCrv: exact result published.");
-
-    const skipMulti = commitExactGumballCurveExtrudeV2(
-      {
-        selection: () => ({ targets: [], bodies: [], curves: [curveCache, curveCache2] }),
-        view: () => view,
-        lease: () => ({ documentId: "doc-1", revision: 2 }),
-        allowCurve: () => true,
-        prepare,
-        execute,
-        mintId: () => "out-2",
-        clearIfUnchanged,
-        log,
-      },
-      5,
-      [0, 0, 1],
-    );
-    expect(skipMulti).toBe(false);
+  it("coalesces pending ghosts, waits before commit, and clears old samples on cancel",async()=>{
+    const f=fixture(),g=beginExactGumballExtrudeV2(f.ports,[0,1,0])!;
+    g.hover(1);await tick();g.hover(-2);
+    f.jobs[0].resolve(f.ghost(0));await tick();
+    expect(f.ports.paint).not.toHaveBeenCalledWith(f.ghost(0));
+    expect(f.jobs).toHaveLength(2);
+    g.commit(-2);expect(f.ports.execute).not.toHaveBeenCalled();g.cancel();
+    f.jobs[1].resolve(f.ghost(1));await tick();
+    expect(f.ports.execute).not.toHaveBeenCalled();
+    expect(f.ports.paint).toHaveBeenLastCalledWith(undefined);
+  });
+  it("does not write for stale selection or partial output receipt",async()=>{
+    const f=fixture(),g=beginExactGumballExtrudeV2(f.ports,[0,0,1])!;
+    g.hover(1);await tick();
+    f.jobs[0].resolve({...f.ghost(0),bodies:f.ghost(0).bodies.slice(0,1)});await tick();
+    expect(f.ports.paint).toHaveBeenLastCalledWith(undefined);
+    f.retire();g.commit(1);await tick();expect(f.ports.execute).not.toHaveBeenCalled();
   });
 });

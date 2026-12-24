@@ -25,6 +25,7 @@ export type KernelViewportBinding=Readonly<{
 export type ExactNativeBlockPickV2=NonNullable<ExactNativeBlockHitV2["pick"]>;
 export type KernelViewportV2Binding=ReturnType<typeof bindKernelViewportV2> & Readonly<{
   orderedPicking?:boolean;nativePreview?:NativeBatchGhostV2;
+  retainSelection?:(display:KernelReadDisplay,binding:KernelViewportV2Binding)=>void;
   picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject",extend?:boolean,groupHits?:ExactMarqueeSelectionV2)=>void;
   blockEdit?:Readonly<{readLease:ReadCurveLease;picked:(pick:ExactNativeBlockPickV2)=>boolean}>;
   groupEdit?:Readonly<{current(view:KernelReadProjectionV2):string|undefined;doubleClick(view:KernelReadProjectionV2):boolean}>;
@@ -565,6 +566,65 @@ export class KernelReadDisplay {
    * picks, and never infer mask status from a hidden flag alone. */
   #canSubtractMasked(surface:THREE.Object3D){
     return this.#activeMasks.has(surface)&&!!surface.parent&&visible(surface.parent)&&materialVisible(surface);
+  }
+
+  /** Continue a successful local edit using its confirmed native IDs in the
+   * new resident frame. The host owns the transaction/selection generation;
+   * this is not a pointer hit, and never reuses an old selection proof. */
+  rebindEditedSelectionV2(binding:KernelViewportV2Binding,retention:{
+      target:KernelReadLeaseV2; roots:{bodies:readonly string[];curves:readonly string[];points:readonly string[]};
+      subObjects:readonly Pick<KernelDisplayPickV2,"bodyId"|"kind"|"id">[];
+    }, allowBody:(id:string)=>boolean,allowCurve:(id:string)=>boolean,allowPoint=allowCurve) {
+    const {view}=binding,read=binding.curve?.readLease,{target,roots,subObjects}=retention;
+    const current=()=>!!read&&this.#currentCurveView(view,read)&&
+      target.documentId===view.documentId&&target.revision===view.revision;
+    if(!read||!current()||binding.orderedPicking||view.documentGraph?.status==="unavailable")return;
+    const graph=view.documentGraph,definitions=new Set(graph?.status==="ready"?
+      graph.objects.filter(row=>row.owner.kind!=="model").map(row=>row.entityId):[]);
+    const allowed=(id:string,permit:(id:string)=>boolean)=>{
+      const style=this.#native?.modelStyle(id);
+      return current()&&permit(id)&&!definitions.has(id)&&!style?.hidden&&!style?.locked;
+    };
+    const bodyPicks:KernelDisplayPickV2[]=[],curvePicks:ExactCurvePickV2[]=[],pointPicks:ExactPointPickV2[]=[],componentPicks:KernelDisplayPickV2[]=[];
+    const seen=new Set<string>();
+    const unique=(id:string)=>{if(seen.has(id))return false;seen.add(id);return true;};
+    // Validate current residents before minting each selection. Any invalid
+    // member loses the result as a whole, rather than selecting a subset.
+    for(const id of roots.bodies){
+      const row=this.#bodyById.get(id),cache=view.caches.find(c=>c.bodyId===id);
+      const valid=()=>!!row&&row.cache===cache&&this.#bodyById.get(id)===row&&allowed(id,allowBody)&&objectVisible(row.surface);
+      if(!row||!valid()||!unique(id))return;
+      const pick=binding.resolveBody(row.cache,valid);
+      if(!pick)return;bodyPicks.push(pick);
+    }
+    for(const id of roots.curves){
+      const row=this.#curveById.get(id),cache=view.curveCaches?.find(c=>c.entityId===id);
+      if(!row||row.cache!==cache||!allowed(id,allowCurve)||row.locked||!objectVisible(row.wire)||!unique(id))return;
+      const pick=this.#curveReceipt(view,row);
+      if(!binding.mintCurveAuthority(pick,()=>allowed(id,allowCurve)&&!row.locked&&this.ownsExactCurvePickV2(view,read,pick)))return;
+      curvePicks.push(pick);
+    }
+    for(const id of roots.points){
+      const cache=view.pointCaches?.find(c=>c.entityId===id);
+      if(!cache||this.pointDisplay.cache(id)!==cache||!allowed(id,allowPoint)||!this.pointDisplay.editable(id)||!unique(id))return;
+      const pick=this.pointDisplay.receipt(id,view,read);
+      if(!pick||!binding.mintPointAuthority(pick,()=>allowed(id,allowPoint)&&this.pointDisplay.owns(pick,view,read)))return;
+      pointPicks.push(pick);
+    }
+    // A component continuation uses its exact current body-qualified ID as
+    // remapped by Rust, not the stale tessellation ordinal or nearest hit.
+    if(subObjects.length&&(bodyPicks.length||curvePicks.length||pointPicks.length))return;
+    for(const {bodyId,kind,id} of subObjects){
+      const row=this.#bodyById.get(bodyId),cache=view.caches.find(c=>c.bodyId===bodyId);
+      if(!row||row.cache!==cache||!allowed(bodyId,allowBody)||!objectVisible(row.surface)||
+         !unique(JSON.stringify([bodyId,kind,id])))return;
+      const index=(kind==="face"?row.cache.triangleFaceIds:row.cache.edgeSegmentIds).indexOf(id);
+      if(index<0)return;
+      const pick=binding.resolve(row.cache,kind,index);
+      if(!pick||pick.bodyId!==bodyId||pick.kind!==kind||pick.id!==id||binding.ownsBody(pick))return;
+      componentPicks.push(pick);
+    }
+    return {bodies:bodyPicks,curves:curvePicks,points:pointPicks,subObjects:componentPicks};
   }
 
   /** Command selection is a whole-object operation across the current

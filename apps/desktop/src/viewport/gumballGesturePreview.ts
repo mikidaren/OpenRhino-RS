@@ -7,7 +7,6 @@ import { projectToContainer } from "./osnap";
 import { buildGumballExtrudeGhost, clearExtrudeGhost } from "./viewportGumballController";
 import type { GumballPickRecordLike } from "./gumball";
 import type { GumballGestureHost } from "./gumballGesturePorts";
-import { exactCurveWorldPointsV2, exactGumballSingleCurveIdV2 } from "../app/exactGumballExtrudeV2";
 
 type PreviewPorts = Pick<GumballGestureHost,
   | "pivotRef" | "subObjectDragRef" | "subObjectRef" | "meshesDataRef"
@@ -147,15 +146,10 @@ export function createGumballGesturePreview(host: PreviewPorts, cancelHandleDrag
     }
     const pane=panesRef.current.get(activePaneRef.current), wrap=canvasWrapRef.current;
     const projection=pane&&wrap?{camera:pane.camera,rect:paneRectForPreset(activePaneRef.current,wrap.clientWidth||1,wrap.clientHeight||1)}:undefined;
-    let exactCurvePoints:readonly [number,number,number][]|undefined;
-    if(host.selectedCurveRef.current.length===0){
-      const cid=exactGumballSingleCurveIdV2(host.exactUi.current.exactGumballSelectionV2?.selection,id=>!host.lockedCurveRef.current.includes(id)&&!host.exactUi.current.hiddenCurveIds.includes(id));
-      const cache=cid?host.exactBinding.current?.view.curveCaches?.find(c=>c.entityId===cid):undefined;
-      if(cache&&cache.positions.length>1)exactCurvePoints=exactCurveWorldPointsV2(cache);
-    }
+    const exact=!!host.exactUi.current.exactGumballSelectionV2;
     const ui=buildGumballExtrudeGhost({
-      group:previewGroupRef.current,pivot:pivotRef.current,curveIds:selectedCurveRef.current,
-      curves:curvesDataRef.current,profile:interactionProfileRef.current,exactCurvePoints,meshIds:selectedRef.current,
+      group:previewGroupRef.current,pivot:pivotRef.current,curveIds:exact?[]:selectedCurveRef.current,
+      curves:curvesDataRef.current,profile:interactionProfileRef.current,meshIds:exact?[]:selectedRef.current,
       meshes:meshesDataRef.current,projection,
     },distance,axisWorld);
     if(ui)setPushPullUi(ui);

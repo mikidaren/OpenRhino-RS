@@ -1,6 +1,7 @@
 import {describe,expect,it,vi} from "vitest";
 import {captureExactLayerCreationV2,captureIndependentLayerCreationGuardV2} from "./exactLayerCreationV2";
-import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
+import {projectKernelReadReplyV2,type KernelReadProjectionV2} from "./kernelReadProjectionV2";
+import nativePushPullRead from "./m2PushPullPublicRead.fixture.json";
 import type {InteractiveSessionState} from "../types/blueprint";
 import {WORLD_TOP_CPLANE} from "../viewport/cplane";
 import {exactPointDraftPreviewCurrentV2,startExactPointCommandV2} from "./exactPointCommandV2";
@@ -276,4 +277,22 @@ it("uses exact name or native UUID rather than guessing casefold collisions",()=
 it.each(["rectangle","circle","arc","nurbs_curve","cylinder","sphere","cone","planar_srf","extrude_profile","loft_sections","box_mm"] as const)("wraps canonical native %s without modifying fields",kind=>{
   const capture=requireReady(fixture().capture()),geometry={type:kind,id:"native"};
   expect(capture.wrap(geometry,lease)).toEqual({kind:"ready",command:wrapped(geometry)});
+});
+
+it("bare Rhino PushPull claims a live native face-picker rather than reporting an absent legacy selection",async()=>{
+  setViewportInteractionProfile("rhino");
+  const f=dispatchFixture(),startExactPushPull=vi.fn(()=>true);
+  // A real public synthetic Box + Point native read (M2 official WASM SHA
+  // 44b00095e47ba83e03ce5d778a02825c1cd83c4cb14b826e5b4f2cbb61e24ca9).
+  // The existing empty document refusal is correct; use an actual editable face.
+  const view=projectKernelReadReplyV2(nativePushPullRead,lease);
+  expect(view?.caches[0]?.bodyId).toBe("pushpull-box");
+  f.change({view,layerName:"Default",defaultWritable:true});
+  // Wire the same host start port as physical P/toolbar. A native document
+  // without a preselection should enter face pick, not mutate or fall through.
+  Object.assign(f.ports,{startExactPushPull});
+  await f.run("PushPull");
+  expect(startExactPushPull).toHaveBeenCalledOnce();
+  expect(f.execute).not.toHaveBeenCalled();
+  expect(f.executeParsedBody).not.toHaveBeenCalled();
 });

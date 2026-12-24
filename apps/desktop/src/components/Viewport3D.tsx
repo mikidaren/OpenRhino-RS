@@ -4,6 +4,9 @@ import { createRhinoDirectionLock } from "../viewport/rhinoPointModifiers";
 import {useExactPreviewPresentationV2} from "../viewport/useExactPreviewPresentationV2";
 import {exactSubGripFrameV2} from "../app/exactSubGripFrameV2";
 import type {GripOverlayV2} from "../viewport/exactSubGripDragV2";
+import {exactGripPreviewColorsV2} from "../viewport/exactGripPreviewSceneV2";
+import {canExactGumballExtrudeV2,type ExactGumballExtrudeGestureV2} from "../app/exactGumballExtrudeV2";
+import type {ExactPushPullOptionsV2} from "../app/exactPushPullOptionsV2";
 import { createRhinoCameraGuide } from "../viewport/rhinoCameraGuide";
 import { setQuadPaneSurface } from "../viewport/quadPaneSurface";
 import { listenViewportFocusLoss } from "../viewport/viewportFocusLoss";
@@ -158,6 +161,7 @@ export interface Viewport3DProps {
   viewportDirectionLockRef?: MutableRefObject<(() => boolean) | null>;
   exactGumballSelectionV2?:ExactGumballSelectionV2;
   exactSubPickV2?:import("../app/kernelReadProjectionV2").KernelDisplayPickV2;
+  onBeginExactExtrudeV2?:(selection:ExactGumballSelectionV2,axis:[number,number,number])=>ExactGumballExtrudeGestureV2|undefined;
   onBeginExactSubGripV2?:(pick:NonNullable<Viewport3DProps["exactSubPickV2"]>,axis:[number,number,number])=>import("../viewport/sketchPullInput").SketchPullV2Lease|undefined;
   exactMarqueeSelectionV2?:ExactMarqueeSelectionV2;
   onBeginExactGumballV2?:ExactGumballCommitV2;
@@ -173,7 +177,7 @@ export interface Viewport3DProps {
   exactSelectionV2?: import("../app/kernelReadProjectionV2").KernelDisplayPickV2;
   interactionProfile?: InteractionProfile;
   sketchPull?: SketchPullHost;
-  bindSketchPullViewport?: (start: (() => void) | null) => void;
+  bindSketchPullViewport?: (start: ((options?:ExactPushPullOptionsV2) => boolean) | null) => void;
   documentRevision?: number;
   readPackedDxfProofLease?:()=>PackedViewportCadLease|null;
   packedMixedDxfSource?:{receipt:PackedMixedDxfReceipt;read:()=>MixedCadHostAuthority|null};
@@ -305,7 +309,7 @@ export interface Viewport3DProps {
 const EMPTY: never[] = [];
 
 export default function Viewport3D({
-  kernelRead, kernelViewportV2, readExactRootSelectionRef, exactUnionPreviewV2, exactOutputPreviewV2, exactSolidPreviewV2:solidPreview, exactSubPickV2, onBeginExactSubGripV2, exactSelectionV2, exactSelectionIntentV2, exactSubObjectsV2, exactMarqueeSelectionV2, exactGumballSelectionV2, onBeginExactGumballV2, onExactMarquee,
+  kernelRead, kernelViewportV2, readExactRootSelectionRef, exactUnionPreviewV2, exactOutputPreviewV2, exactSolidPreviewV2:solidPreview, exactSubPickV2, onBeginExactSubGripV2,onBeginExactExtrudeV2, exactSelectionV2, exactSelectionIntentV2, exactSubObjectsV2, exactMarqueeSelectionV2, exactGumballSelectionV2, onBeginExactGumballV2, onExactMarquee,
   result,
   standaloneScene,
   exactOrigins,
@@ -421,8 +425,8 @@ export default function Viewport3D({
   const kernelBinding=useRef(kernelRead),exactBinding=useRef(kernelViewportV2);
   const [gripOverlay,setGripOverlay]=useState<GripOverlayV2>();
   const exactSolidPreviewV2=gripOverlay??solidPreview;
-  const exactUi=useRef({exactSubPickV2,onBeginExactSubGripV2,exactGumballSelectionV2,onBeginExactGumballV2,onExactMarquee,hiddenMeshIds,hiddenCurveIds,exactMarqueeSelectionV2,exactSelectionV2,exactSelectionIntentV2,kernelViewportV2});
-  exactUi.current={exactSubPickV2,onBeginExactSubGripV2,exactGumballSelectionV2,onBeginExactGumballV2,onExactMarquee,hiddenMeshIds,hiddenCurveIds,exactMarqueeSelectionV2,exactSelectionV2,exactSelectionIntentV2,kernelViewportV2};
+  const exactUi=useRef({exactSubPickV2,onBeginExactSubGripV2,onBeginExactExtrudeV2,exactGumballSelectionV2,onBeginExactGumballV2,onExactMarquee,hiddenMeshIds,hiddenCurveIds,exactMarqueeSelectionV2,exactSelectionV2,exactSelectionIntentV2,kernelViewportV2});
+  exactUi.current={exactSubPickV2,onBeginExactSubGripV2,onBeginExactExtrudeV2,exactGumballSelectionV2,onBeginExactGumballV2,onExactMarquee,hiddenMeshIds,hiddenCurveIds,exactMarqueeSelectionV2,exactSelectionV2,exactSelectionIntentV2,kernelViewportV2};
   const [softwareRenderer, setSoftwareRenderer] = useState(false);
   const [quadFrames] = useState(createQuadFrameGate);
   useEffect(quadFrames.invalidate,[showRhinoCameraGuide,quadFrames]);
@@ -1206,7 +1210,7 @@ export default function Viewport3D({
       onCommit: (res) => commitRhinoGumballDrag(res),
       onCancel: cancelHandleDrag,
       resetCenter:()=>{cancelFaceDrag();auxDragRef.current=null;resetCustomGumballPivot();},
-      onClick:(...args)=>{if(exactUi.current.exactSubPickV2){gestureOwner.current?.cancelSubGrip();return;}openGumballNumericInput(...args);},
+      onClick:openGumballNumericInput,
       exactSubGripActive:()=>!!exactUi.current.exactSubPickV2,
       onExtrudePreview: (distance, axisWorld, active) =>
         previewGumballExtrude(distance, axisWorld, active),
@@ -1522,31 +1526,30 @@ export default function Viewport3D({
   /* ================================================================== */
   useEffect(() => {
     const canvas = rendererRef.current?.domElement;
-    if (!canvas || interactionProfile !== "sketchup") return;
+    if (!canvas) return;
+    const pullPane=(point?:{clientX:number;clientY:number})=>(point?paneAtClient(point.clientX,point.clientY):activePaneRef.current)??undefined;
     const pull = installSketchPull(canvas, {
       owner: pointerOwner,
       host: () => sketchPullRef.current,
-      key(starting) {
-        if (layoutRef.current !== "single" || cameraPresetRef.current !== "perspective" ||
+      profile:()=>interactionProfileRef.current,paneAt:pullPane,
+      key(starting,point) {
+        const preset=pullPane(point);
+        if (!preset || (interactionProfileRef.current==="sketchup"&&(layoutRef.current!=="single"||preset!=="perspective")) ||
             turntableRef.current || clippingPlaneRef.current?.enabled || clippingSectionsRef.current?.some(s=>s.enabled) ||
             gumballNumericRef.current || (sessionRef.current && !(starting && canSketchPullReplace(sessionRef.current)))) return "";
-        const camera = panesRef.current.get("perspective")?.camera;
-        const pose = pickCameraKey("perspective");
+        const camera = panesRef.current.get(preset)?.camera;
+        const pose = pickCameraKey(preset);
         return camera && pose ? camera.uuid + "," + pose : "";
       },
-      ray({clientX,clientY}) {
-        const ndc = ndcForClient(clientX,clientY,"perspective");
-        const pane = panesRef.current.get("perspective");
-        if (!ndc || !pane) return;
-        const caster = new THREE.Raycaster();
-        caster.setFromCamera(ndc,pane.camera);
-        return caster.ray;
+      ray(point) {
+        const preset=pullPane(point);
+        return preset?modelRayAt(point.clientX,point.clientY,preset)?.ray:undefined;
       },
       frameV2:()=>exactBinding.current?.view,
-      pickV2({clientX,clientY}) {
-        const binding=exactBinding.current,pane=panesRef.current.get("perspective");
-        if(!binding?.view.caches.length||!pane)return;
-        const ray=modelRayAt(clientX,clientY,"perspective");
+      pickV2(client) {
+        const binding=exactBinding.current,preset=pullPane(client),pane=preset&&panesRef.current.get(preset);
+        if(!binding?.view.caches.length||!pane||!preset)return;
+        const ray=modelRayAt(client.clientX,client.clientY,preset);
         if(!ray)return;
         const hit=kernelDisplayRef.current?.pickV2(binding,ray,pane.camera,
           [...recordsRef.current.map(r=>r.object),...pickCurvesRef.current],
@@ -1556,17 +1559,26 @@ export default function Viewport3D({
         if(!pick||!point||!normal||lockedRef.current.includes(pick.bodyId))return {kind:"claimed"};
         return {kind:"face",pick,point,normal};
       },
-      paintV2({cache},rendered) {
+      selectedV2(){
+        const binding=exactBinding.current,pick=exactUi.current.exactSubPickV2;
+        if(!binding||pick?.kind!=="face"||!binding.faceEditSelection([pick])||lockedRef.current.includes(pick.bodyId)||
+           !kernelDisplayRef.current?.isExactVisibleV2(binding.view,pick.bodyId))return;
+        const cache=binding.view.caches.find(c=>c.bodyId===pick.bodyId),frame=cache&&exactSubGripFrameV2(cache,pick);
+        if(frame)return {kind:"face",pick,point:new THREE.Vector3(...frame.center),normal:new THREE.Vector3(...frame.normal)};
+      },
+      paintV2({cache,distance},rendered,point) {
+        const preset=pullPane(point),paintCamera=preset&&panesRef.current.get(preset)?.camera;
         const group=pushPullPreviewRef.current, binding=exactBinding.current;
         const mask=binding&&kernelDisplayRef.current?.maskV2(binding.view,cache.bodyId);
-        if(!group||!mask)return;
-        const surface=new THREE.MeshStandardMaterial({color:0xffae00,roughness:0.75});
-        const wire=new THREE.LineBasicMaterial({color:0x663900});
+        if(!group||!mask||!paintCamera)return;
+        const colors=distance<0?exactGripPreviewColorsV2("pull",distance):{surface:0xffae00,wire:0x663900};
+        const surface=new THREE.MeshStandardMaterial({color:colors.surface,roughness:0.75});
+        const wire=new THREE.LineBasicMaterial({color:colors.wire});
         const resident=buildKernelViewportResidentV2(cache,surface,wire);
         if(!resident){surface.dispose();wire.dispose();return;}
         group.add(resident.root); faceMask.current=mask; mask.hide();
         resident.surface.onAfterRender=(renderer,_scene,camera)=>{
-          if(camera!==panesRef.current.get("perspective")?.camera||renderer.getRenderTarget())return;
+          if(camera!==paintCamera||renderer.getRenderTarget())return;
           resident.surface.onAfterRender=()=>{};
           rendered();
         };
@@ -1600,9 +1612,9 @@ export default function Viewport3D({
       },
     });
     const stopProfileTransition=subscribeViewportInteractionTransition(pull.cancel);
-    bindSketchPullViewport?.(() => {
+    bindSketchPullViewport?.(options => {
       canvas.focus({preventScroll:true});
-      pull.start();
+      return pull.start("centerPull",options);
     });
     return () => {
       stopProfileTransition();
@@ -1747,7 +1759,7 @@ export default function Viewport3D({
         ?kernelViewportV2.view.caches.filter(c=>c.bodyId===exactSubPickV2.bodyId).map(c=>exactSubGripFrameV2(c,exactSubPickV2))[0]:undefined,customPivot:customGumballPivotRef,
       settings:gumballSettings,subObjectSelection,selectedMeshIds,lockedMeshIds,selectedCurveIds,lockedCurveIds,
       records:recordsRef.current,curves:curveRecordsRef.current,blockAxisDeg,surfaceExtrude,wallCut,
-      auxiliaryCanExtrude:!!(exactGumballSelectionV2&&kernelViewportV2&&onBeginExactGumballV2&&exactGumballSelectionV2.selection.bodies.length===0&&exactGumballSelectionV2.selection.curves.length===1&&!lockedCurveIds.includes(exactGumballSelectionV2.selection.curves[0].entityId)&&!hiddenCurveIds.includes(exactGumballSelectionV2.selection.curves[0].entityId)),
+      auxiliaryCanExtrude:!!(kernelViewportV2&&onBeginExactExtrudeV2&&canExactGumballExtrudeV2(exactGumballSelectionV2?.selection)),
       auxiliary:()=>{
         if(exactGumballSelectionV2&&kernelViewportV2&&onBeginExactGumballV2){
           const box=kernelDisplayRef.current?.exactGumballTargetsV2(kernelViewportV2.view,exactGumballSelectionV2.selection,
@@ -1788,7 +1800,7 @@ export default function Viewport3D({
     surfaceExtrude,
     gumballSettings.space,
     gumballSettings.angleSnap,
-    gumballSettings.resetVersion,exactSubPickV2,exactGumballSelectionV2,kernelViewportV2?.view,onBeginExactGumballV2,
+    gumballSettings.resetVersion,exactSubPickV2,exactGumballSelectionV2,kernelViewportV2?.view,onBeginExactGumballV2,onBeginExactExtrudeV2,
   ]);
 
   useEffect(()=>()=>{gestureOwner.current?.cancelSubGrip();},[exactSubPickV2,kernelViewportV2?.view]);

@@ -35,7 +35,6 @@ export function mountViewportGumball(host:MountHost) {
 type ExtrudeGhostHost={
   group:THREE.Group|null;pivot:THREE.Object3D|null;
   curveIds:readonly string[];curves:readonly CurveData[];profile:InteractionProfile;
-  exactCurvePoints?:readonly [number,number,number][];
   meshIds:readonly string[];meshes:ReadonlyMap<string,TriMeshData>;
   projection?:{camera:THREE.Camera;rect:PaneRect};
 };
@@ -76,17 +75,7 @@ export function buildGumballExtrudeGhost(host:ExtrudeGhostHost,distance:number,a
   }
   // Match the curve commit: Rhino Gumball previews open sidewalls.
   const curveIds = new Set(host.curveIds);
-  const legacyCurve = curveIds.size ? host.curves.find((c, idx) => curveIds.has(c.id ?? `curve_${idx}`)) : undefined;
-  const exactPts = !legacyCurve && host.exactCurvePoints && host.exactCurvePoints.length > 1 ? host.exactCurvePoints : undefined;
-  const curve: CurveData | undefined = legacyCurve ?? (exactPts ? {
-    points: exactPts.map(([x, y, z]) => ({ x, y, z })),
-    closed: Math.hypot(
-      exactPts[0][0] - exactPts[exactPts.length - 1][0],
-      exactPts[0][1] - exactPts[exactPts.length - 1][1],
-      exactPts[0][2] - exactPts[exactPts.length - 1][2],
-    ) < 1e-6,
-    kind: "Polyline",
-  } : undefined);
+  const curve = curveIds.size ? host.curves.find((c, idx) => curveIds.has(c.id ?? `curve_${idx}`)) : undefined;
   if (curve && Math.abs(axisWorld.z) > 0.999 && curve.points.length > 1) {
     try {
       const cap = host.profile !== "rhino";
@@ -265,7 +254,7 @@ export function syncGumballGeometry(host:GeometryHost) {
         pivot.quaternion.identity();
         pivot.scale.set(1,1,1);
         pivot.updateMatrixWorld(true);
-        g.setCanExtrude(!!host.auxiliaryCanExtrude);
+        if(host.auxiliaryCanExtrude)g.setExactExtrudeAxes(7);else g.setCanExtrude(false);
         g.setEnabled(true);
         return;
       }

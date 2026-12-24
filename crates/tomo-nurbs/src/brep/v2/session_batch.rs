@@ -214,7 +214,15 @@ fn check_graph_scope(graph: &DocumentGraphV2) -> Result<()> {
     Ok(())
 }
 impl KernelSessionV2 {
-    fn finish_batch(
+    /// Apply the actual authored row and effective ancestor checks to direct
+    /// subobject commands as well as mixed root selection. Read-only lookups
+    /// remain unaffected.
+    pub(super) fn check_editable_roots<'a>(&self, ids: impl IntoIterator<Item=&'a EntityIdV2>) -> Result<()> {
+        let index = Selection::new(self);
+        for id in ids { index.select(&BatchTargetV2::Entity { id:id.clone() })?; }
+        Ok(())
+    }
+    pub(super) fn finish_batch(
         &self,
         records: Vec<RecordDelta>,
         candidate: Option<DocumentGraphV2>,

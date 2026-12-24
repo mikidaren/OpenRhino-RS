@@ -6,6 +6,7 @@ export type KernelReadLeaseV2 = Readonly<{documentId: string; revision: number}>
 export type KernelDisplayPlacementV2 = Readonly<{origin: Xyz; x_axis: Xyz; y_axis: Xyz; normal: Xyz}>;
 export type KernelRenderCacheV2 = Readonly<{
   bodyId: string;
+  planarSheet?:boolean;
   placement: KernelDisplayPlacementV2;
   positions: readonly Tuple[];
   normals: readonly Tuple[];
@@ -107,7 +108,7 @@ function readyBody(bodyId: string, display: Record<string, unknown>): KernelRend
   const edgeSegmentIds = cloneVector(display.edgeSegmentIds, identity);
   if (!indices?.length || !triangleFaceIds || indices.length !== triangleFaceIds.length * 3 ||
       !edgeSegmentIds || edges.length !== edgeSegmentIds.length * 2) return;
-  return Object.freeze({bodyId, placement, positions, normals, indices, edges, triangleFaceIds, edgeSegmentIds});
+  return Object.freeze({bodyId, placement, positions, normals, indices, edges, triangleFaceIds, edgeSegmentIds,...(typeof display.planarSheet==="boolean"?{planarSheet:display.planarSheet}:{})});
 }
 
 /** Validate a derived body display without inventing document authority. */

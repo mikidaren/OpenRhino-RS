@@ -1,3 +1,4 @@
+import {exactExtrudeBatchExpectedV2,isExactExtrudeBatchV2,matchesExactExtrudeBatchChangeV2,matchesExactExtrudeBatchProjectionV2,type ExactExtrudeBatchExpectedV2} from "./exactExtrudeBatchReceiptV2";
 import {isLayerCreationCommandV2,layerCreationIdentityV2,layerCreationIdentitiesV2,layerCreationDisplayKindV2,matchesLayerCreationChangeV2,matchesLayerCreationProjectionV2} from "./exactLayerCreationV2";
 import {m2PreviewPlan,m2PreviewIds,m2PreviewRows} from "./m2PreviewV2";
 import type {M2Command} from "./m2ToolPortsV2";
@@ -19,7 +20,7 @@ export type ExactPreviewOutputsLeaseV2 = PreviewOwnerV2 & Readonly<{outputs:read
 export type ExactUnionPreviewLeaseV2 = ExactPreviewOutputsLeaseV2 & Readonly<{unionOperands:readonly string[]}>;
 type PreviewTokenV2 = ExactPreviewLeaseV2 | ExactPreviewOutputsLeaseV2 | ExactUnionPreviewLeaseV2;
 type SinglePreviewTargetV2 = {bodyId:string;layerPeekKind?:ExactPreviewOutputV2["kind"];curveSources?:readonly string[];m2?:NonNullable<ReturnType<typeof m2PreviewPlan>>};
-type MultiPreviewTargetV2 = Pick<ExactPreviewOutputsLeaseV2,"outputs">&{stillCurrent:()=>boolean;unionOperands?:readonly string[]};
+type MultiPreviewTargetV2 = Pick<ExactPreviewOutputsLeaseV2,"outputs">&{stillCurrent:()=>boolean;unionOperands?:readonly string[];extrude?:ExactExtrudeBatchExpectedV2};
 type UnionPreviewTargetV2 = MultiPreviewTargetV2 & {unionOperands:readonly string[]};
 type PreviewReadV2 = {previewLease:WirePreviewLeaseV2}&({entityId:string}|{entityIds:readonly string[]});
 export const EXACT_PREVIEW_OUTPUT_LIMIT_V2=256; // Match the bounded native preview_entities contract.
@@ -27,7 +28,9 @@ function previewAuthorityMatches(check?:()=>boolean):boolean {
   try{return check===undefined||check()===true;}catch{return false;}
 }
 type PreviewChangeV2 = {upserted?:unknown;removed?:unknown;document_changed?:unknown;
-  document_upserted?:unknown;document_removed?:unknown};
+  document_upserted?:unknown;document_removed?:unknown;topology?:unknown};
+export type KernelEditChangeV2=Readonly<PreviewChangeV2>;
+export type CommittedExactEditV2<T>=Readonly<{lease:ExactAuthoringLeaseV2;projection:T;change:KernelEditChangeV2}>;
 
 function exactOutputIdsV2(outputs:readonly ExactPreviewOutputV2[],ids:unknown):boolean {
   if(!Array.isArray(ids)||ids.length!==outputs.length)return false;
@@ -89,6 +92,7 @@ export interface ExactAuthoringPortsV2<T> {
     project(reply:unknown,current:ExactAuthoringLeaseV2,base:T): T | undefined;
   };
   publish(projection: T, current: ExactAuthoringLeaseV2): boolean;
+  onCommitted?(edit:CommittedExactEditV2<T>):void;
   leaseOwner?: {
     current(): ExactAuthoringLeaseV2 | undefined | null;
     holdAuthoring(): boolean;
@@ -101,7 +105,7 @@ const mutates = (op: Operation): op is WriteOperation => Object.prototype.hasOwn
 const lost = (r: Extract<Reply,{ok:false}>) =>
   r.uncertain || ["documentQuarantined","documentNotOpen","staleRevision","documentAlreadyOpen"].includes(r.code);
 
-export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, project, publish, leaseOwner, deltaRead }: ExactAuthoringPortsV2<T>) {
+export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, project, publish, leaseOwner, deltaRead, onCommitted }: ExactAuthoringPortsV2<T>) {
   let phase: Phase = "new";
   let revision = 0;
   let held = false;
@@ -152,7 +156,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
         const type=op==="execute"&&payload&&"command" in payload?(payload.command as {type?:unknown})?.type:undefined;
         const edit=type==="preview"?(payload as {command?:{edit?:{type?:unknown}}}).command?.edit?.type:undefined;
         const solidPreview=typeof edit==="string"&&["fillet_edge","chamfer_edge","shell_solid","offset_solid"].includes(edit);
-        const detailAllowed=typeof type==="string"&&["transform_batch","copy_batch","array_batch","remove_batch","document_edit","curve_edit"].includes(type)||
+        const detailAllowed=typeof type==="string"&&["transform_batch","copy_batch","array_batch","remove_batch","document_edit","curve_edit","extrude_sources_batch"].includes(type)||
           (solidPreview||type==="commit_preview")&&data.documentId===documentId&&data.revision===revision;
         const detail=detailAllowed&&typeof data.error.message==="string"?data.error.message.replace(/[\u0000-\u001f\u007f]/g," ").trim().slice(0,400):"";
         return {ok:false,code:data.error.code,uncertain,...(detail?{message:detail}:{})};
@@ -176,7 +180,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       ? base&&deltaRead?.project(data,current,base.projection)
       : project(data,current);
   }
-  async function readAndPublish(write:Write,signal?:AbortSignal,validate?:(projection:T)=>boolean):Promise<Outcome> {
+  async function readAndPublish(write:Write,signal?:AbortSignal,validate?:(projection:T)=>boolean,change?:KernelEditChangeV2):Promise<Outcome> {
     const {r,base}=await readCommitted(signal);
     if(!r.ok)return quarantine(write);
     try {
@@ -185,6 +189,9 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       committed={revision,projection};
     }catch{return quarantine(write);}
     settle("ready");
+    // Presentation observers are never write authority, and cannot change the
+    // successful native outcome even if a view was retired during publication.
+    if(change&&committed)try{onCommitted?.({lease:lease(),projection:committed.projection,change});}catch{/* UI observer only */}
     return {kind:"published",revision};
   }
   const canSave = () => phase === "ready" && !activePreview && bindingMatches();
@@ -255,6 +262,8 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       return rejected("previewApiRequired");
     const authored=op==="execute"&&isLayerCreationCommandV2(value),identity=authored?layerCreationIdentitiesV2(value):undefined;
     if(authored&&!identity)return rejected("invalidRequest");
+    const extrude=op==="execute"&&isExactExtrudeBatchV2(value)?exactExtrudeBatchExpectedV2(value):undefined;
+    if(op==="execute"&&isExactExtrudeBatchV2(value)&&!extrude)return rejected("invalidRequest");
     if (signal?.aborted) return rejected("cancelled");
     if (!hold()) return rejected("busy");
     begin();
@@ -265,7 +274,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       return r.message?{kind:"rejected",code:r.code,message:r.message}:rejected(r.code);
     }
     if (r.revision === revision) {
-      if(identity)return quarantine("unknown");
+      if(identity||extrude)return quarantine("unknown");
       if (!bindingMatches()) return quarantine("none");
       settle("ready");
       return {kind:"unchanged",revision};
@@ -281,7 +290,10 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     revision = r.revision;
     if(identity&&!matchesLayerCreationChangeV2(identity,(r.data as {result:{reply:{output?:unknown}}}).result.reply.output))return quarantine("committed");
     // No projection means we cannot publish or pretend Rust rolled back.
-    return readAndPublish("committed",signal,identity?projection=>matchesLayerCreationProjectionV2(identity,projection):undefined);
+    const output=executeOutput(r);
+    if(extrude&&(output?.kind!=="edited"||!matchesExactExtrudeBatchChangeV2(extrude,output.change)))return quarantine("committed");
+    return readAndPublish("committed",signal,identity?projection=>matchesLayerCreationProjectionV2(identity,projection):
+      extrude?projection=>matchesExactExtrudeBatchProjectionV2(extrude,projection):undefined,output?.kind==="edited"?output.change:undefined);
   }
 
   const execute=(expected:ExactAuthoringLeaseV2,command:unknown,signal?:AbortSignal)=>
@@ -470,7 +482,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     if(m2){
       if(!requested)return rejectPreview("invalidPreviewTarget");
     }else if("outputs" in target){
-      if(!("unionOperands" in pending?unionReplacementChangeV2(pending,changed):onlyOutputUpsertsV2(target.outputs,changed)))
+      if(!(target.extrude?matchesExactExtrudeBatchChangeV2(target.extrude,changed):"unionOperands" in pending?unionReplacementChangeV2(pending,changed):onlyOutputUpsertsV2(target.outputs,changed)))
         return rejectPreview("invalidPreviewTarget");
     }else if(!Array.isArray(changed?.upserted)||!changed.upserted.includes(target.bodyId)||
        new Set(changed.upserted).size!==changed.upserted.length||
@@ -511,6 +523,17 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
        outputs.some(o=>!o||typeof o.id!=="string"||!o.id.trim()||(o.kind!=="curve"&&o.kind!=="body"&&o.kind!=="point"))||
        new Set(outputs.map(o=>o.id)).size!==outputs.length)return Promise.resolve(rejected("invalidPreviewTarget"));
     return previewTarget(expected,owner,{outputs:Object.freeze(outputs.map(({id,kind})=>Object.freeze({id,kind}))),stillCurrent},command,signal);
+  }
+  /** Disposable whole-batch extrusion read. Verify every native body and
+   * authored UUID under the same lease, then retire before showing the ghost. */
+  async function peekExtrudeOutputs(expected:ExactAuthoringLeaseV2,owner:string,outputs:readonly ExactPreviewOutputV2[],command:unknown,stillCurrent:()=>boolean,signal?:AbortSignal){
+    const extrude=exactExtrudeBatchExpectedV2(command);
+    if(!extrude||typeof stillCurrent!=="function"||outputs.length>EXACT_PREVIEW_OUTPUT_LIMIT_V2||
+       outputs.some(o=>o.kind!=="body")||new Set(outputs.map(o=>o.id)).size!==outputs.length||!exactOutputIdsV2(outputs,extrude.outputs.map(o=>o.id)))return rejected("invalidPreviewTarget");
+    const result=await previewTarget(expected,owner,{outputs:Object.freeze(outputs.map(o=>Object.freeze({...o}))),stillCurrent,extrude},command,signal);
+    if(result.kind!=="preview")return result;
+    const retired=await cancelPreviewOutputs(expected,result.lease);
+    return retired.kind==="unchanged"?{kind:"projection",projection:result.projection} as const:retired;
   }
   /** Only the bounded ordered native union can use a replacement lease.
    * No application caller until a live renderer can mask all originals. */
@@ -617,7 +640,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       unionReplacementChangeV2(token,output.change):onlyOutputUpsertsV2(token.outputs,output.change))))
       return quarantine("committed");
     activePreview=undefined;
-    return readAndPublish("committed",signal);
+    return readAndPublish("committed",signal,undefined,output.change);
   }
   const cancelPreview=(expected:ExactAuthoringLeaseV2,token:ExactPreviewLeaseV2)=>cancelPreviewTarget(expected,token);
   const cancelPreviewOutputs=(expected:ExactAuthoringLeaseV2,token:ExactPreviewOutputsLeaseV2)=>cancelPreviewTarget(expected,token);
@@ -693,5 +716,5 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     settle("closed");
     return {kind:"closed",revision};
   }
-  return {open,stageOpen,refresh,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,previewUnionReplacement,markPreviewUnionReplacementRendered,commitPreviewUnionReplacement,peekCornerConnector,peekOffsetCurve,peekLayerBox,peekLayerBody,peekLayerGeometry,peekM2,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
+  return {open,stageOpen,refresh,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,previewUnionReplacement,markPreviewUnionReplacementRendered,commitPreviewUnionReplacement,peekCornerConnector,peekOffsetCurve,peekLayerBox,peekLayerBody,peekLayerGeometry,peekM2,peekExtrudeOutputs,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
 }

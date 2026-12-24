@@ -29,10 +29,12 @@ export interface FaceDragState {
 }
 
 export interface GumballNumericEntry {
+  exactExtrusion?:boolean;
   handle: RhinoGumballHandleInfo;
   axisWorld: [number, number, number];
   x: number;
   y: number;
+  exactSubGrip?:true;
 }
 type DistanceHud = { distance: number; x: number; y: number; label?: string };
 
@@ -65,7 +67,7 @@ export interface GumballGestureHost {
   gumballSnapshotRef: Live<GumballSnapshot | null>;
   blockDrags: Live<WeakMap<GumballSnapshot, (delta: GumballTransformDelta) => boolean | undefined>>;
   exactGumballSnapshots: Live<WeakSet<GumballSnapshot>>;
-  exactUi: Live<Pick<Viewport3DProps, "exactGumballSelectionV2" | "onBeginExactGumballV2" | "exactSubPickV2" | "onBeginExactSubGripV2"> & { hiddenMeshIds: readonly string[];hiddenCurveIds:readonly string[] }>;
+  exactUi: Live<Pick<Viewport3DProps, "exactGumballSelectionV2" | "onBeginExactGumballV2" | "exactSubPickV2" | "onBeginExactSubGripV2"> & { onBeginExactExtrudeV2?:(selection:import("../app/exactGumballInteractionV2").ExactGumballSelectionV2,axis:[number,number,number])=>import("../app/exactGumballExtrudeV2").ExactGumballExtrudeGestureV2|undefined;hiddenMeshIds: readonly string[];hiddenCurveIds:readonly string[] }>;
   paintGrip?:(overlay?:import("./exactSubGripDragV2").GripOverlayV2)=>void;
   exactBinding: Live<Pick<KernelViewportV2Binding, "view"> | undefined>;
   kernelDisplayRef: Live<Pick<KernelReadDisplay, "exactGumballTargetsV2" | "isExactVisibleV2"> | null>;

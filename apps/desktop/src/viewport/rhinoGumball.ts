@@ -492,6 +492,7 @@ export class RhinoGumball {
   }
   private extrudeAxes = 0;
   private surfaceExtrude = false;
+  private exactExtrude = false;
   private sizeMultiplier = 1;
   private translateSnap: number | null = null;
   private rotateSnap: number | null = null;
@@ -538,12 +539,22 @@ export class RhinoGumball {
   setCanExtrude(value: boolean): void {
     this.extrudeAxes = value ? 4 : 0;
     this.surfaceExtrude = false;
+    this.exactExtrude = false;
+    this.syncExtrudeVisibility();
+  }
+
+  /** Exact root curves/sheets use native extrusion, independent of the legacy surface lease. */
+  setExactExtrudeAxes(mask: number): void {
+    this.extrudeAxes = mask;
+    this.surfaceExtrude = false;
+    this.exactExtrude = true;
     this.syncExtrudeVisibility();
   }
 
   setSurfaceExtrudeAxes(mask: number): void {
     this.extrudeAxes = mask;
     this.surfaceExtrude = true;
+    this.exactExtrude = false;
     this.syncExtrudeVisibility();
   }
 
@@ -552,7 +563,7 @@ export class RhinoGumball {
       const {billboard, proxy, axis} = this.extrudeHandles[i];
       // End-on dots would overlap the pivot and have no reliable screen travel.
       const visible = this.enabled && (this.extrudeAxes & (1 << i)) !== 0 &&
-        (!this.surfaceExtrude || !view || Math.abs(view.dot(axis)) < .9995);
+        (!(this.surfaceExtrude||this.exactExtrude) || !view || Math.abs(view.dot(axis)) < .9995);
       billboard.visible = visible;
       proxy.layers.mask = visible ? 1 : 0;
     }
@@ -1051,6 +1062,7 @@ export class RhinoGumball {
     }
     const ndc = this.opts.toNdc(e.clientX, e.clientY);
     if (!ndc) {
+      if(this.exactExtrude&&drag.handle.kind==="extrude"){drag.distance=0;this.opts.onExtrudePreview?.(0,drag.axisWorld,true);return;}
       if (drag.cut || drag.handle.surfaceExtrude || this.opts.exactSubGripActive?.()) this.cancelDrag();
       if (drag.handle.surfaceExtrude || this.opts.exactSubGripActive?.()) this.opts.onCancel?.();
       return;
@@ -1058,6 +1070,7 @@ export class RhinoGumball {
     this.raycaster.setFromCamera(ndc, drag.camera);
     const hit = this.raycaster.ray.intersectPlane(drag.plane, this._v3);
     if (!hit) {
+      if(this.exactExtrude&&drag.handle.kind==="extrude"){drag.distance=0;this.opts.onExtrudePreview?.(0,drag.axisWorld,true);return;}
       if (drag.cut || drag.handle.surfaceExtrude || this.opts.exactSubGripActive?.()) this.cancelDrag();
       if (drag.handle.surfaceExtrude || this.opts.exactSubGripActive?.()) this.opts.onCancel?.();
       return;
@@ -1138,7 +1151,7 @@ export class RhinoGumball {
     const drag = this.drag;
     if (!drag) return;
     // Re-solve at the actual release coordinate; a last-good move is not authority.
-    if ((drag.cut || drag.handle.surfaceExtrude || this.opts.exactSubGripActive?.()) && e.type === "pointerup") this.onDragPointerMove(e);
+    if ((drag.cut || drag.handle.surfaceExtrude || this.opts.exactSubGripActive?.() || this.exactExtrude&&drag.handle.kind==="extrude") && e.type === "pointerup") this.onDragPointerMove(e);
     if (!this.owner.end("gumball",e.pointerId)) return;
     if (e.type === "pointercancel") {
       this.cancelDrag();

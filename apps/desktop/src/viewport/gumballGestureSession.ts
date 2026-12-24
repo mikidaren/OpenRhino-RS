@@ -1,4 +1,5 @@
 import {createGumballCopyPreview} from "./gumballCopyPreview";
+import type {ExactGumballExtrudeGestureV2} from "../app/exactGumballExtrudeV2";
 import {exactSubGripDragV2} from "./exactSubGripDragV2";
 import * as THREE from "three";
 import type { Pt } from "../core/geometry/math";
@@ -26,12 +27,24 @@ export function createGumballGestureSession(host: GumballGestureHost) {
     setPushPullUi, setGumballCopy, setGumballDraggingUi, setExactScaleFeedback, revokeCurvePilot,
     updateControlsEnabled
   } = host;
+  let extrusion:ExactGumballExtrudeGestureV2|undefined;
+  function cancelExtrusion(){extrusion?.cancel();extrusion=undefined;}
+  function finishExtrusion(distance:number){const gesture=extrusion;extrusion=undefined;gesture?.commit(distance);}
   const preview = createGumballGesturePreview(host, cancelHandleDrag);
   const copyPreview = createGumballCopyPreview();
   const { applySubObjectPushPullPreview, clearPushPullPreview, clearGumballExtrudeGhost } = preview;
   const numeric = createGumballGestureNumeric(host, {
     settleSurfaceExtrude, resetCustomGumballPivot, cancelFaceDrag, clearPushPullPreview, clearCopyPreview:copyPreview.clear,
     clearGumballExtrudeGhost, applySubObjectPushPullPreview, finishGumballDrag, applyGumballPreview,
+    hasExactSubGrip:()=>!!grip,resetExactSubGrip:()=>{grip?.owner.sample(0);},
+    finishExactSubGrip(distance){
+      const active=grip,pivot=pivotRef.current;if(!active||!pivot)return;
+      pivot.position.copy(active.start).addScaledVector(active.axis,distance);pivot.updateMatrixWorld(true);
+      active.owner.sample(distance,true);
+    },
+    cancelExactSubGrip:()=>{grip?.owner.cancel();},
+    hasExactExtrusion:()=>!!extrusion,requiresExactExtrusion:()=>!!exactUi.current.exactGumballSelectionV2,
+    resetExactExtrusion:()=>extrusion?.hover(0),finishExactExtrusion:finishExtrusion,cancelExactExtrusion:cancelExtrusion,
   });
   const { cancelGumballNumericInput } = numeric;
 
@@ -56,7 +69,12 @@ export function createGumballGestureSession(host: GumballGestureHost) {
     resetGumballPivot();
   }
   let grip:{owner:ReturnType<typeof exactSubGripDragV2>;start:THREE.Vector3;axis:THREE.Vector3}|undefined;
-  function cancelSubGrip(){if(!grip)return false;grip.owner.cancel();return true;}
+  function cancelSubGrip(){
+    if(!grip)return false;
+    if(host.gumballNumericRef.current?.exactSubGrip)numeric.cancelGumballNumericInput();
+    else grip.owner.cancel();
+    return true;
+  }
   function sampleGrip(finish=false){if(grip&&pivotRef.current)grip.owner.sample(
     pivotRef.current.position.clone().sub(grip.start).dot(grip.axis),finish);}
   function applyGumballPreview() {
@@ -126,6 +144,10 @@ export function createGumballGestureSession(host: GumballGestureHost) {
     }
     if(exact){
       if(handle.kind==="extrude"){
+        cancelExtrusion();
+        const axis=handle.axisLocal.clone().applyQuaternion(pivot.quaternion).normalize().toArray();
+        extrusion=exactUi.current.onBeginExactExtrudeV2?.(exact,axis);
+        if(!extrusion){gumballRef.current?.cancelDrag();return;}
         gumballDraggingRef.current=true;setGumballDraggingUi(true);updateControlsEnabled();return;
       }
       const allowBody=(id:string)=>!lockedRef.current.includes(id)&&!exactUi.current.hiddenMeshIds.includes(id);
@@ -223,6 +245,7 @@ export function createGumballGestureSession(host: GumballGestureHost) {
     setGumballCopy(ctrlDown || altKeyHeldRef.current || ctrlKeyHeldRef.current);
   }
   function cancelHandleDrag(){
+    if(extrusion)cancelExtrusion();
     if(cancelSubGrip()){gumballRef.current?.cancelDrag();return true;}
     if(cancelFaceDrag()) return true;
     const g=gumballRef.current;
@@ -398,6 +421,8 @@ export function createGumballGestureSession(host: GumballGestureHost) {
       setPushPullUi(null);
       updateControlsEnabled();
       const d = result.distance;
+      if(extrusion){finishExtrusion(d);return;}
+      if(exactUi.current.exactGumballSelectionV2)return;
       if (result.handle.surfaceExtrude) settleSurfaceExtrude(d);
       else if (Math.abs(d) > 1e-4) {
         callbacksRef.current.onGumballExtrude?.(d, [
@@ -411,6 +436,7 @@ export function createGumballGestureSession(host: GumballGestureHost) {
     finishGumballDrag();
   }
   function cancelExactGumball() {
+    if(extrusion){if(host.gumballNumericRef.current)cancelGumballNumericInput();else cancelHandleDrag();return;}
     const snap=gumballSnapshotRef.current;
     if(!snap||!exactGumballSnapshots.current.has(snap))return;
     if(host.gumballNumericRef.current)cancelGumballNumericInput();
@@ -419,7 +445,10 @@ export function createGumballGestureSession(host: GumballGestureHost) {
   return {
     cancelSubGrip,cancelExactGumball,applyGumballPreview, startGumballDrag, commitRhinoGumballDrag, cancelHandleDrag, cancelFaceDrag,
     resetCustomGumballPivot, latchFaceCopy, settleSurfaceExtrude, clearPushPullPreview,
-    paintFaceShell: preview.paintFaceShell, previewGumballExtrude: preview.previewGumballExtrude,
+    paintFaceShell: preview.paintFaceShell, previewGumballExtrude(distance:number,axis:THREE.Vector3,active:boolean){
+      if(extrusion){if(!extrusion.current()){cancelHandleDrag();return;}extrusion.hover(active?distance:0);}
+      preview.previewGumballExtrude(distance,axis,active);
+    },
     ...numeric,
   };
 }

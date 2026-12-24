@@ -459,6 +459,16 @@ pub enum KernelCommandV2 {
         copies: Vec<super::session::session_batch_types::BatchCopyV2>,
         transform: Option<super::session::session_batch_types::BatchTransformV2>,
     },
+    /// Translate selected native profiles/trimmed faces into independent
+    /// analytic outputs, retaining sources in one atomic history event.
+    ExtrudeSourcesBatch {
+        #[serde(deserialize_with="super::session::session_batch_types::read_extrude_sources")]
+        sources:Vec<super::session::session_batch_types::ExtrudeSourceOutputV2>,
+        #[serde(deserialize_with="super::migrate::strict_stream_v2::point")]
+        world_displacement:Vec3,
+        #[serde(deserialize_with="super::session::session_batch_types::required_optional")]
+        layer:Option<super::session_document::DocumentIdV2>,
+    },
     ArrayBatch {
         #[serde(deserialize_with="super::session::session_batch_types::read_batch_targets")]
         targets: Vec<super::session::session_batch_types::BatchTargetV2>,
@@ -862,7 +872,7 @@ impl KernelCommandV2 {
             | Polyline { .. } | Rectangle { .. } | Circle { .. } | Arc { .. } | NurbsCurve { .. }
             | PlanarSrf { .. } | ExtrudeProfile { .. } | LoftSections { .. }
             | ImportBrep { .. } | ImportBrepBatch { .. } | ImportStep { .. } | Import3dmDocument { .. } | CurveEdit { .. } | DocumentEdit { .. }
-            | RemoveBatch { .. } | TransformBatch { .. } | CopyBatch { .. } | ArrayBatch { .. }
+            | RemoveBatch { .. } | TransformBatch { .. } | CopyBatch { .. } | ArrayBatch { .. } | ExtrudeSourcesBatch { .. }
             | Remove { .. } | SetPlacement { .. } | Move { .. } | MoveMm { .. } | Rotate { .. }
             | Scale1d { .. } | Scale2d { .. } | Scale3d { .. } | Mirror { .. } | Orient2Pt { .. } | Orient3Pt { .. } | Scale1dReference { .. } | Scale2dReference { .. } | Mirror3Pt { .. }
             | Copy { .. } | ArrayLinear { .. } | ArrayPolar { .. } | ArrayCrv { .. } | OffsetFace { .. } | PartitionFaceRect { .. } | InsetFace { .. } | PushPull { .. } | PushPullWithMode { .. } | MoveEdge { .. }

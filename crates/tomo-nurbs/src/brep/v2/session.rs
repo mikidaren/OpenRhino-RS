@@ -142,6 +142,9 @@ mod session_batch_curve;
 mod session_batch_array;
 #[path = "session_batch.rs"]
 mod session_batch;
+#[path = "session_extrude_sources.rs"]
+mod session_extrude_sources;
+pub use session_extrude_sources::supports_planar_sheet_extrusion;
 #[cfg(test)]
 #[path = "session_batch_cache_tests.rs"]
 mod session_batch_cache_tests;
@@ -858,6 +861,11 @@ impl KernelSessionV2 {
         let id = EntityIdV2::from(&id);
         let result = op(self.body(&id)?)?;
         self.update_body(&id, result.body, result.evolution)
+    }
+
+    fn edit_protected_body(&self,id:BodyId,op:impl FnOnce(&BrepBodyV2)->std::result::Result<edit::EditedBody,BrepV2Error>)->Result<Option<EntityEdit>> {
+        self.check_editable_roots([&EntityIdV2::from(&id)])?;
+        self.edit_body(id,op)
     }
 
     fn prepare_split(
