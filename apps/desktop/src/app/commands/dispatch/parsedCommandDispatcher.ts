@@ -5,6 +5,7 @@ import { NEXT_COMMAND } from "./routeResult";
 import { viewportInteractionGeneration } from "../../../rhino/interactionPreference";
 import { suggestCommands,type RhinoCommandSpec,type ParsedCommand } from "../../../rhino/commands";
 import { parsePolarAxis } from "../../../rhino/polarAxis";
+import { CAMERA_BY_COMMAND } from "../../constants";
 import type { Pt } from "../../types";
 import { parseNumOpt,parseVecOpt } from "../../sceneHelpers";
 import type { routeAngle,routeMeasurement } from "./measurement";
@@ -161,6 +162,13 @@ export function createParsedCommandDispatcher(domains: DomainRoutes, extensions:
     const startChainCommandResult = startChainCommandStep({ parsed, name });
     if (!startChainCommandResult) return;
     const { pendingKind } = startChainCommandResult;
+    // The next point tool captures the active pane. A fixed camera preset must
+    // reach the ordinary view setter before deferred geometry packs can yield.
+    if (Object.prototype.hasOwnProperty.call(CAMERA_BY_COMMAND, name)) {
+      if (!current()) return;
+      const response = viewToolsCommand({ parsed, spec, name });
+      if (response !== NEXT_COMMAND) return response;
+    }
     // Clearing a legacy selection has no geometry or extension owner. Finish it in this turn:
     // a late clear after a newer creating command would put the wrong operation on top of Undo.
     if (name === "SelNone") {
