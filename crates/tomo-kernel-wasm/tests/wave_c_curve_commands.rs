@@ -116,7 +116,10 @@ fn exact_offset_refuses_old_elbow_without_writing_but_keeps_signed_open_line_tip
         let unchanged=checkpoint(&mut s,"offset",2);
         let old_tip=execute(&mut s,"offset",2,command("old-oblique-tip"));
         assert_eq!(old_tip["error"]["code"],"geometryRejected","{old_tip}");
-        assert!(old_tip["error"]["message"].as_str().unwrap().contains("exact coordinate product is not representable"));
+        // #950 certifies the final displacement with exact dyadic arithmetic;
+        // both signed quarter-metre attempts must still refuse atomically.
+        assert_eq!(old_tip["error"]["message"],
+            "unsupported geometry for offset_curve_2d: line offset displacement is not exactly representable");
         assert_eq!(checkpoint(&mut s,"offset",2),unchanged);
         ok(execute(&mut s,"offset",2,json!({"type":"line","id":"tip","start":{"x":0,"y":0,"z":7},"end":{"x":0,"y":-4,"z":7}})),3);
         let before=read(&mut s,"offset",3);
@@ -179,5 +182,40 @@ fn real_blueprint_bridge_refuses_incompatible_legacy_curve_graphs_without_output
         }else{
             close_to(span(2),5.);
         }
+    }
+}
+
+#[test]
+fn exact_oblique_offset_accepts_certified_final_displacement() {
+    // The same 3-4-5 directed support refused at +/- 0.25 admits
+    // +/- 5 with an exactly representable perpendicular displacement.
+    for distance in [5., -5.] {
+        let mut s=KernelDocumentRegistryV2::default();
+        ok(call(&mut s,"offset","open",json!({})),0);
+        ok(execute(&mut s,"offset",0,json!({"type":"line","id":"oblique",
+            "start":{"x":0,"y":0,"z":7},"end":{"x":-3,"y":-4,"z":7}})),1);
+        let before=read(&mut s,"offset",1);
+        let chart=json!({"origin":{"x":0,"y":0,"z":7},
+            "x_axis":{"x":1,"y":0,"z":0},"y_axis":{"x":0,"y":1,"z":0},"normal":{"x":0,"y":0,"z":1}});
+        let changed=ok(execute(&mut s,"offset",1,json!({"type":"curve_edit","edits":[{
+            "operation":"offset_2d","curve":"oblique","chart":chart,"distance":distance}]})),2);
+        assert_eq!(changed["reply"]["output"]["change"]["upserted"],json!(["oblique"]));
+        let saved=checkpoint(&mut s,"offset",2);
+        let history:Value=serde_json::from_str(&saved).unwrap();
+        let tip=history["current"].as_array().unwrap().iter().map(|i|&history["snapshots"][i.as_u64().unwrap() as usize])
+            .find(|s|s["id"]=="oblique").unwrap();
+        let sign:f64=if distance>0. {1.} else {-1.};
+        for (p,want) in [(&tip["start"],[4.*sign,-3.*sign,7.]),
+            (&tip["end"],[-3.+4.*sign,-4.-3.*sign,7.])] {
+            for (i,v) in want.into_iter().enumerate() { assert_eq!(p[i].as_f64().unwrap(),v); }
+        }
+        let shown=read(&mut s,"offset",2);
+        let mut cold=KernelDocumentRegistryV2::default();
+        ok(call(&mut cold,"fresh","stage_open",json!({"archive":saved})),2);
+        assert_eq!(read(&mut cold,"fresh",2)["views"],shown["views"]);
+        ok(execute(&mut cold,"fresh",2,json!({"type":"undo"})),3);
+        assert_eq!(read(&mut cold,"fresh",3)["views"],before["views"]);
+        ok(execute(&mut cold,"fresh",3,json!({"type":"redo"})),4);
+        assert_eq!(read(&mut cold,"fresh",4)["views"],shown["views"]);
     }
 }

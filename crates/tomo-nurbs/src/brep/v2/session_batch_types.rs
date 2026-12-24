@@ -145,6 +145,12 @@ pub enum BatchArrayPatternV2 {
         world_step: Vec3,
         copies: u32,
     },
+    /// Each displacement is measured from the original source selection,
+    /// not from the previous copy. The source station itself is excluded.
+    Translations {
+        #[serde(deserialize_with = "read_translation_stations")]
+        world_displacements: Vec<Vec3>,
+    },
     Polar {
         world_pivot: Vec3,
         world_axis: Vec3,
@@ -197,6 +203,22 @@ fn read_limited<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>, const LIM
     }
     d.deserialize_seq(Limited::<T, LIMIT>(std::marker::PhantomData))
 }
+fn read_translation_stations<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Vec<Vec3>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(transparent)]
+    struct Station(
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::point")]
+        Vec3,
+    );
+    let rows = read_limited::<D, Station, MAX_BATCH_OUTPUTS>(d)?;
+    if rows.is_empty() {
+        return Err(serde::de::Error::custom("translation station list must be nonempty"));
+    }
+    Ok(rows.into_iter().map(|row| row.0).collect())
+}
+
 pub(in crate::brep::v2) fn read_batch_targets<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<Vec<BatchTargetV2>, D::Error> {

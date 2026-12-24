@@ -168,3 +168,29 @@ fn polar_angle_mixed_native_array_is_one_cold_undo_and_redo() {
         s.entities().collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn explicit_translation_station_validation_is_bounded_and_ordered() {
+    let session = KernelSessionV2::new("native-stations").unwrap();
+    let stations = |world_displacements| {
+        array_stations(&session, &BatchArrayPatternV2::Translations { world_displacements })
+    };
+    assert_eq!(
+        stations(vec![Vec3::new(3., -2., -0.), Vec3::new(-1., 0., 4.)]).unwrap(),
+        vec![move_by(3., -2., 0.), move_by(-1., 0., 4.)]
+    );
+    for bad in [
+        Vec3::new(f64::NAN, 0., 0.),
+        Vec3::new(0., f64::INFINITY, 0.),
+        Vec3::new(0., 0., f64::NEG_INFINITY),
+        Vec3::new(-0., 0., -0.),
+    ] {
+        assert!(stations(vec![bad]).is_err());
+    }
+    assert!(stations(vec![Vec3::new(0.,-2.,-0.), Vec3::new(-0.,-2.,0.)]).is_err());
+    let limit: Vec<_> = (1..=MAX_BATCH_OUTPUTS).map(|n| Vec3::new(n as f64, 0., 0.)).collect();
+    assert_eq!(stations(limit.clone()).unwrap().len(), MAX_BATCH_OUTPUTS);
+    let mut oversized = limit;
+    oversized.push(Vec3::unit_y());
+    assert!(stations(oversized).is_err());
+}

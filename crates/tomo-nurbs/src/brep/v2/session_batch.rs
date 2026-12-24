@@ -376,6 +376,17 @@ impl KernelSessionV2 {
         outputs: Vec<BatchDestinationV2>,
     ) -> Result<Option<EntityEdit>> {
         check_targets(&targets)?;
+        // Nonuniform stations must not create loose geometry inside an authored
+        // document. prepare_copy_plan then checks the source binding, target
+        // kind, layer visibility and freshness of each explicit authored ID.
+        if self.document_graph().is_some()
+            && matches!(&pattern, BatchArrayPatternV2::Translations { .. })
+            && outputs.iter().any(|out| matches!(out,
+                BatchDestinationV2::Entity { object_id: None, .. }
+            ))
+        {
+            return Err(invalid("translation stations require authored outputs in a document graph"));
+        }
         let stations = session_batch_array::array_stations(self, &pattern)?;
         if stations.len().checked_mul(targets.len()) != Some(outputs.len())
             || !(1..=MAX_BATCH_OUTPUTS).contains(&outputs.len())
