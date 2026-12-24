@@ -884,7 +884,9 @@ export function TomoAIPanel({
     const exact=planLocalAiExactBoxV2(text);
     if(exact.kind==="unhandled") return false;
     if(exact.kind!=="ready") {
-      setStatus(zh?"请提供三个带单位的尺寸。":"Enter all three dimensions with units.");
+      setStatus(exact.kind==="needsDimensions" && exact.reason==="non-positive"
+        ? (zh?"长方体的宽、进深和高都必须大于 0。":"Box width, depth and height must each be greater than zero.")
+        : (zh?"请提供三个带单位的尺寸。":"Enter all three dimensions with units."));
       return true;
     }
     const action=prepareExactBoxV2?.(exact.metres);

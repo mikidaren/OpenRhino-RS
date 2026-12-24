@@ -119,6 +119,24 @@ it("does not let an old V2 Run callback consume a newer preview",async()=>{
 
 const panelText=(tree:unknown)=>all(tree).flatMap(n=>[n.props?.children]).flat().filter(s=>typeof s==="string");
 
+it.each([
+  ["en","Draw a box -4 × 3 × 2 m","Box width, depth and height must each be greater than zero."],
+  ["zh-CN","创建一个长方体，宽4米，进深3米，高0米","长方体的宽、进深和高都必须大于 0。"],
+  ["en","Draw a box 4 × 3 × 2","Enter all three dimensions with units."],
+  ["zh-CN","创建一个长方体，宽4米，进深3米","请提供三个带单位的尺寸。"],
+] as const)("explains an invalid Box without offering Run: %s %s",async(language,prompt,expected)=>{
+  const zh=language==="zh-CN",prepareExactBoxV2=vi.fn(),onRunCommand=vi.fn();
+  function render(){hooks.render();return TomoAIPanel({open:true,onClose:()=>{},language,prepareExactBoxV2,onRunCommand});}
+  type(findByLabel(render(),zh?"自然语言规划描述":"Natural-language plan prompt"),prompt);
+  await click(findButton(render(),zh?"规划生成 Plan":"Generate Plan"));
+  const view=render(),run=findButton(view,zh?"应用到场景 Run":"Run");
+  expect(panelText(view)).toContain(expected);
+  expect(findByLabel(view,zh?"命令脚本（可编辑）":"Command script (editable)").props?.value).toBe("");
+  expect(run.props?.disabled).toBe(true);
+  click(run);
+  for(const fn of [prepareExactBoxV2,onRunCommand,generateTomoAiPlan,planTomoAiLocal])expect(fn).not.toHaveBeenCalled();
+});
+
 it.each([false,true])("fails closed with an unavailable V2 Box regardless of project lock (%s)",async locked=>{
   const onRunCommand=vi.fn();
   const prepareExactBoxV2=vi.fn(()=>undefined);

@@ -33,9 +33,9 @@ export function prepareAiBoxMetresV2(input:unknown):ReadyAiExactBoxV2|InvalidMet
 /** Local, explicit-dimensions grammar only. Never infer a missing unit,
  * reinterpret an editable macro, or create ordinary/mesh fallback geometry. */
 export function planLocalAiExactBoxV2(prompt:string):ReadyAiExactBoxV2|InvalidMetreEvidence|
-  {kind:"needsDimensions"}|{kind:"unhandled"} {
+  {kind:"needsDimensions";reason?:"non-positive"}|{kind:"unhandled"} {
   const box=simpleBoxIntent(prompt);
   if(!box)return {kind:"unhandled"};
-  if(box.kind==="needs-dimensions")return {kind:"needsDimensions"};
+  if(box.kind==="needs-dimensions")return box.reason ? {kind:"needsDimensions",reason:box.reason} : {kind:"needsDimensions"};
   return prepareAiBoxMetresV2({unit:"m",...box.dimensions});
 }
