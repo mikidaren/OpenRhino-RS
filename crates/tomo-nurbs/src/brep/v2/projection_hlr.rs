@@ -12,6 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2 as Q, PI, TAU};
 use tomo_geom::{Plane, Vec3};
 
+#[path = "projection_face_hit.rs"]
+pub mod face_hit;
+
 #[path = "projection_graph_hlr.rs"]
 mod graph;
 #[path = "projection_sphere_hlr.rs"]
@@ -437,6 +440,18 @@ fn plane_edge_on(body: &BrepBodyV2, frame: Plane, view: &ProjectionFrame) -> R<b
 }
 
 fn mask_table(bodies: &[BrepBodyV2], view: &ProjectionFrame, tolerance: f64) -> R<Vec<Mask>> {
+    mask_table_with_edge_on(bodies, view, tolerance, &mut |_, _, _| Ok(()))
+}
+
+// HLR wants only filled masks. Face identity queries also need to notice an
+// edge-on sheet on the actual ray; pass it only *after* native trims,
+// placement, closure and exact planarity have been certified.
+fn mask_table_with_edge_on(
+    bodies: &[BrepBodyV2],
+    view: &ProjectionFrame,
+    tolerance: f64,
+    edge_on: &mut dyn FnMut(P3, P3, &[Vec<P3>]) -> R<()>,
+) -> R<Vec<Mask>> {
     if !tolerance.is_finite() || tolerance <= 0. {
         return Err(BrepV2Error::InvalidParameter {
             field: "tolerance",
@@ -601,6 +616,7 @@ fn mask_table(bodies: &[BrepBodyV2], view: &ProjectionFrame, tolerance: f64) -> 
                 }
             }
             if normal[2] == D::ZERO {
+                edge_on(origin, normal, &rings)?;
                 continue;
             } // exact edge-on sheet, no filled shadow
             let mut bounds = [xy(origin); 2];

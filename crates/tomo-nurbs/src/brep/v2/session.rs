@@ -458,6 +458,11 @@ impl KernelSessionV2 {
         })
     }
 
+    /// Namespace of this open session incarnation, distinct from its revision.
+    pub fn session_id(&self) -> &str {
+        &self.session
+    }
+
     pub fn revision(&self) -> u64 {
         self.revision
     }
