@@ -29,6 +29,31 @@ impl Staged<'_> {
         }
         Ok(linked)
     }
+    pub(in super::super) fn chamfer_connector_owner(
+        &self,
+        a: &EntityIdV2,
+        b: &EntityIdV2,
+    ) -> Result<DocumentObjectV2> {
+        use crate::brep::v2::session_document::DocumentMaterialSourceV2;
+        let (Some(a), Some(b)) = (self.pick_row(a)?, self.pick_row(b)?) else {
+            return Err(unsupported("authored chamfer requires two bound model curves"));
+        };
+        let valid = |r: &DocumentObjectV2| {
+            r.material_source == DocumentMaterialSourceV2::Layer && r.material.is_none()
+        };
+        if a.layer != b.layer || !valid(a) || !valid(b) {
+            return Err(unsupported("authored chamfer requires one common layer and by-layer material"));
+        }
+        let graph = self.session.document_graph().ok_or_else(|| invalid("missing authored corner graph"))?;
+        if graph.groups.iter().any(|g| g.members.contains(&a.id) || g.members.contains(&b.id)) {
+            return Err(unsupported("authored chamfer cannot infer connector group membership"));
+        }
+        let mut owner = a.clone();
+        // The new connector inherits only the unambiguous layer binding,
+        // never either source object's authored name or UUID.
+        owner.name.clear();
+        Ok(owner)
+    }
     fn candidate(&mut self) -> Result<&mut DocumentGraphV2> {
         if self.graph.is_none() {
             let g = self
@@ -74,7 +99,7 @@ impl Staged<'_> {
         }
         Ok(src)
     }
-    pub(super) fn add_linked_pick(
+    pub(in super::super) fn add_linked_pick(
         &mut self,
         src: &DocumentObjectV2,
         out: EntityIdV2,

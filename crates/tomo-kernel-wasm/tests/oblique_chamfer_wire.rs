@@ -144,3 +144,158 @@ fn oblique_authored_corner_cannot_create_an_unowned_connector() {
         }
     }
 }
+
+fn uid(n:u64)->String {format!("00000000-0000-0000-0000-{n:012x}")}
+fn document(kind:&str,edit:Value)->Value {json!({"type":"document_edit","edit":{"kind":kind,"edit":edit}})}
+fn layer(n:u64,parent:Option<u64>)->Value{
+    json!({"id":uid(n),"name":format!("Layer {n}"),"parent":parent.map(uid),"material":null,
+      "color":[1,2,3,0],"plot_color":[0,0,0,0],"plot_weight_mm":0.25,"visible":true,"locked":false,"expanded":true})
+}
+fn owned_setup(r:&mut KernelDocumentRegistryV2,d:&str,mode:&str)->u64{
+    assert_eq!(rpc(r,d,"open",json!({}))["revision"],0);
+    assert_eq!(exec(r,d,0,document("initialize",layer(10,None)))["revision"],1);
+    assert_eq!(exec(r,d,1,document("layer",json!([{"kind":"create","layer":layer(11,Some(10))}])))["revision"],2);
+    for (n,id,start,end) in [(2,"a",[-20.,0.],[0.,0.]),(3,"b",[0.,0.],[0.,20.]),(4,"sentinel",[30.,0.],[31.,0.])] {
+        let geometry=json!({"type":"line","id":id,"start":pt(start),"end":pt(end)});
+        let v=if mode=="loose"&&id=="b"{geometry}else{
+            document("create_on_layer",json!({"object_id":uid(n),"layer":uid(if mode=="different"&&id=="b"{10}else{11}),"geometry":geometry}))
+        };
+        assert_eq!(exec(r,d,n,v)["revision"],n+1);
+    }
+    let extra=match mode {
+        "hidden"=>Some(document("layer",json!([{"kind":"set_visibility","id":uid(10),"visible":false}]))),
+        "locked"=>Some(document("layer",json!([{"kind":"set_locked","id":uid(10),"locked":true}]))),
+        "object-hidden"=>Some(document("properties",json!([{"type":"set_visibility","target":uid(2),"visible":false}]))),
+        "group"=>Some(document("group",json!({"op":"group","id":uid(20),"name":"linked","members":[uid(2),uid(4)]}))),
+        "block"=>Some(document("block",json!({"operation":"define","definition":{"id":uid(20),"name":"linked","description":"","url":"","url_tag":"","units":0,"metres_per_unit":1.,"custom_unit_name":"","members":[uid(2),uid(4)]},"model_objects":[uid(2),uid(4)]}))),
+        "object-material"=>{
+            let material=json!({"id":uid(21),"name":"brick","plugin_id":null,"ambient":[2,3,4,0],"diffuse":[173,77,47,0],"emission":[0,0,0,0],"specular":[0,0,0,0],"reflection":[0,0,0,0],"transparent":[0,0,0,0],"ior":1.5,"reflectivity":0.25,"shine":12.,"transparency":0.125,"shareable":true,"disable_lighting":false,"fresnel":true,"reflection_glossiness":0.25,"refraction_glossiness":0.5,"fresnel_ior":1.54,"render_material_id":null,"use_texture_alpha":false});
+            assert_eq!(exec(r,d,5,document("create_material",material))["revision"],6);
+            assert_eq!(exec(r,d,6,document("properties",json!([{"type":"set_material","target":uid(2),"binding":{"kind":"object","material":uid(21)}}])))["revision"],7);return 7;
+        }
+        _=>None,
+    };
+    if let Some(cmd)=extra{assert_eq!(exec(r,d,5,cmd)["revision"],6);6}else{5}
+}
+fn read(r:&mut KernelDocumentRegistryV2,d:&str,rev:u64)->Value{
+    let reply=rpc(r,d,"read",json!({"expectedRevision":rev,"chordTolerance":0.001}));
+    assert_eq!(reply["ok"],true);
+    reply["result"].clone()
+}
+fn owned_row<'a>(read:&'a Value,id:&str)->&'a Value{
+    read["documentGraph"]["objects"].as_array().unwrap().iter().find(|r|r["entityId"]==id).unwrap()
+}
+#[test]
+fn cardinal_chamfer_connector_authored_atomic_cold_ids() {
+    for (d,mode) in [("owned-shared",None),("owned-directed",Some(false))] {
+        let mut r=KernelDocumentRegistryV2::default();let rev=owned_setup(&mut r,d,"same");
+        let before=read(&mut r,d,rev);let frozen=checkpoint(&mut r,d,rev);
+        let draft=json!({"type":"preview","owner":"user","base_revision":rev,"edit":cmd(mode,5.,10.)});
+        // Inspect the actual native candidate graph, which the existing
+        // targeted-display wire does not send in full.
+        use tomo_nurbs::brep::v2::command::{KernelCommandV2, KernelOutputV2};
+        use tomo_nurbs::brep::v2::session_document::{DocumentGeometryV2,DocumentMaterialSourceV2};
+        let mut native=KernelSessionV2::import_checkpoint_json("native-candidate",&frozen).unwrap();
+        let result=native.execute(serde_json::from_value(draft.clone()).unwrap()).unwrap();
+        let KernelOutputV2::Preview{lease:native_lease,change}=result.output else {panic!("missing candidate")};
+        let graph=native.preview_document_graph(&native_lease).unwrap().unwrap();
+        let connector=graph.objects.iter().find(|r|matches!(&r.geometry,DocumentGeometryV2::SessionEntity{id} if id.0=="c")).unwrap();
+        assert_eq!(connector.layer.0,uid(11));assert_eq!(connector.material_source,DocumentMaterialSourceV2::Layer);
+        assert!(connector.material.is_none());
+        let new_id=connector.id.0.clone();assert_eq!(serde_json::to_value(&change.document_upserted).unwrap(),json!([new_id]));
+        let graph=graph.clone();assert_eq!(native.export_checkpoint_json().unwrap(),frozen);
+        native.execute(KernelCommandV2::CommitPreview{lease:native_lease}).unwrap();
+        assert_eq!(native.document_graph(),Some(&graph));
+        let p=exec(&mut r,d,rev,draft);
+        assert_eq!(p["ok"],true,"{p}");
+        assert_eq!(p["result"]["reply"]["output"]["change"]["document_upserted"],json!([new_id]));assert_eq!(checkpoint(&mut r,d,rev),frozen);
+        let first_lease=p["result"]["reply"]["output"]["lease"].clone();
+        let preview=rpc(&mut r,d,"read",json!({"expectedRevision":rev,"chordTolerance":0.001,"entityIds":["a","b","c"],"previewLease":first_lease}));
+        assert_eq!(preview["ok"],true);assert_eq!(preview["result"]["views"].as_array().unwrap().len(),3);
+        assert_eq!(read(&mut r,d,rev),before);
+        assert_eq!(exec(&mut r,d,rev,json!({"type":"cancel_preview","lease":first_lease}))["ok"],true);
+        assert_eq!(exec(&mut r,d,rev,json!({"type":"commit_preview","lease":first_lease}))["ok"],false);
+        assert_eq!(checkpoint(&mut r,d,rev),frozen);
+        let p=exec(&mut r,d,rev,json!({"type":"preview","owner":"user","base_revision":rev,"edit":cmd(mode,5.,10.)}));
+        let lease=p["result"]["reply"]["output"]["lease"].clone();
+        assert_ne!(first_lease,lease);
+        let committed=exec(&mut r,d,rev,json!({"type":"commit_preview","lease":lease}));
+        assert_eq!(committed["revision"],rev+1,"{committed}");
+        let after=read(&mut r,d,rev+1);
+        assert_eq!(after["views"].as_array().unwrap().len(),4);
+        assert_eq!(&after["views"].as_array().unwrap()[..3],preview["result"]["views"].as_array().unwrap());
+        assert_eq!(after["documentGraph"]["objects"].as_array().unwrap().len(),4,"connector lacks authored row: {after}");
+        for id in ["a","b","sentinel"]{assert_eq!(owned_row(&after,id),owned_row(&before,id));}
+        let row=owned_row(&after,"c");assert_eq!(row["layer"],uid(11));assert_eq!(row["material_source"],"layer");
+        let id=row["id"].as_str().unwrap();assert_eq!(id,new_id);
+        assert_eq!(committed["result"]["reply"]["output"]["change"]["document_upserted"],json!([id]));
+        assert_ne!(id,uid(2));assert_ne!(id,uid(3));assert_ne!(id,uid(4));
+        let archive=checkpoint(&mut r,d,rev+1);let s=KernelSessionV2::import_checkpoint_json("cold",&archive).unwrap();
+        assert_eq!(s.export_checkpoint_json().unwrap(),archive);
+        assert_eq!(s.history_depths(),((rev+1) as usize,0));
+        line(&s,"a",[-20.,0.],[-5.,0.]);line(&s,"b",[0.,10.],[0.,20.]);line(&s,"c",[-5.,0.],[0.,10.]);line(&s,"sentinel",[30.,0.],[31.,0.]);
+        let cold=format!("{d}-cold");
+        assert_eq!(rpc(&mut r,&cold,"stage_open",json!({"archive":archive}))["revision"],rev+1);
+        assert_eq!(read(&mut r,&cold,rev+1),after);
+        assert_eq!(exec(&mut r,&cold,rev+1,json!({"type":"undo"}))["revision"],rev+2);
+        let undone=read(&mut r,&cold,rev+2);
+        for field in ["views","documentGraph"]{assert_eq!(undone[field],before[field]);}
+        assert_eq!(exec(&mut r,&cold,rev+2,json!({"type":"redo"}))["revision"],rev+3);
+        let redone=read(&mut r,&cold,rev+3);
+        for field in ["views","documentGraph"]{assert_eq!(redone[field],after[field]);}
+        // Undo and branch: old geometry and document identity remain
+        // reserved even after dropping the redo arm. New connector gets
+        // its own deterministic native UUID and cold history survives.
+        assert_eq!(exec(&mut r,&cold,rev+3,json!({"type":"undo"}))["revision"],rev+4);
+        let undo_archive=checkpoint(&mut r,&cold,rev+4);
+        assert_eq!(exec(&mut r,&cold,rev+4,cmd(mode,5.,10.))["ok"],false);
+        assert_eq!(checkpoint(&mut r,&cold,rev+4),undo_archive);
+        let mut next=cmd(mode,5.,10.);next["edits"][0]["connector"]=json!("c2");
+        assert_eq!(exec(&mut r,&cold,rev+4,next)["revision"],rev+5);
+        let branch=read(&mut r,&cold,rev+5);assert_ne!(owned_row(&branch,"c2")["id"],id);
+        let branched=checkpoint(&mut r,&cold,rev+5);
+        let restored=KernelSessionV2::import_checkpoint_json("branch-cold",&branched).unwrap();
+        assert_eq!(restored.export_checkpoint_json().unwrap(),branched);
+        let mut tampered:Value=serde_json::from_str(&branched).unwrap();
+        let witnessed=tampered["edits"].as_array_mut().unwrap().iter_mut().find(|e|e.get("mixed_witness").is_some()).unwrap();
+        witnessed["mixed_witness"]["operation"]["edits"][0]["first_setback"]=json!(4.);
+        assert!(KernelSessionV2::import_checkpoint_json("bad-witness",&tampered.to_string()).is_err());
+    }
+}
+#[test]
+fn cardinal_chamfer_refuses_ambiguous_authored_context_atomically() {
+    for (d,mode) in [("mixed-layers","different"),("mixed-loose","loose"),("hidden-parent","hidden"),
+        ("locked-parent","locked"),("hidden-object","object-hidden"),("grouped","group"),("block-member","block"),("object-material","object-material"),("compound","compound")] {
+        let mut r=KernelDocumentRegistryV2::default();let rev=owned_setup(&mut r,d,mode);
+        let archive=checkpoint(&mut r,d,rev);let mut edit=cmd(Some(false),5.,10.);
+        if mode=="compound" {
+            edit["edits"].as_array_mut().unwrap().push(cmd(None,5.,10.)["edits"][0].clone());
+        }
+        let p=json!({"type":"preview","owner":"user","base_revision":rev,"edit":edit});
+        for c in [p,edit] {
+            let reply=exec(&mut r,d,rev,c);assert_eq!(reply["ok"],false,"{d}: {reply}");
+            assert_eq!(reply["revision"],rev);assert_eq!(checkpoint(&mut r,d,rev),archive);
+        }
+    }
+}
+
+#[test]
+fn cardinal_chamfer_lease_expires_when_owner_layer_changes() {
+    let mut r=KernelDocumentRegistryV2::default();let d="owner-revision";
+    let rev=owned_setup(&mut r,d,"same");
+    let before=checkpoint(&mut r,d,rev);
+    let p=exec(&mut r,d,rev,json!({"type":"preview","owner":"user","base_revision":rev,"edit":cmd(Some(false),5.,10.)}));
+    let lease=p["result"]["reply"]["output"]["lease"].clone();
+    assert_eq!(p["ok"],true);assert_eq!(checkpoint(&mut r,d,rev),before);
+    let lock=document("layer",json!([{"kind":"set_locked","id":uid(10),"locked":true}]));
+    assert_eq!(exec(&mut r,d,rev,lock)["revision"],rev+1);
+    let locked=checkpoint(&mut r,d,rev+1);
+    for request in [json!({"type":"commit_preview","lease":lease}),cmd(Some(false),5.,10.)] {
+        assert_eq!(exec(&mut r,d,rev+1,request)["ok"],false);
+        assert_eq!(checkpoint(&mut r,d,rev+1),locked);
+    }
+    assert_eq!(rpc(&mut r,d,"read",json!({"expectedRevision":rev+1,"entityIds":["a","b","c"],"previewLease":lease,"chordTolerance":0.001}))["ok"],false);
+    let after=read(&mut r,d,rev+1);
+    assert_eq!(after["documentGraph"]["objects"].as_array().unwrap().len(),3);
+    assert_eq!(after["undoDepth"],rev+1);
+}

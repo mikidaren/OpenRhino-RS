@@ -264,7 +264,9 @@ impl EntityEdit {
     fn change(&self, reverse: bool) -> KernelChangeV2 {
         let mut change = KernelChangeV2::default();
         change.document_changed = self.document_mutation;
-        if self.document_batch {
+        if self.document_batch
+            || self.mixed_witness.as_ref().is_some_and(mixed_witness::MixedWitness::is_authored_chamfer)
+        {
             let (before,after) = if reverse { (&self.document,&self.document_before) }
                 else { (&self.document_before,&self.document) };
             session_batch::document_receipt(before.as_deref(),after.as_deref(),&mut change);
@@ -736,7 +738,9 @@ impl KernelSessionV2 {
         }
         let generation = advance(self.preview_generation)?;
         let edit = prepare(self)?.ok_or(KernelSessionErrorV2::PreviewUnchanged)?;
-        if edit.document.is_some() && !edit.document_batch {
+        if edit.document.is_some() && !edit.document_batch
+            && !edit.mixed_witness.as_ref().is_some_and(mixed_witness::MixedWitness::is_authored_chamfer)
+        {
             return Err(KernelSessionErrorV2::NotPreviewable);
         }
         self.check_document_geometry_edit(&edit)?;
