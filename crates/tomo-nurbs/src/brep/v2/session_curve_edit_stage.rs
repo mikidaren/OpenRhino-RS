@@ -515,8 +515,16 @@ impl Staged<'_> {
                 chart,
                 pick,
                 distance,
+                both_sides,
                 output_prefix,
-            } => self.offset_picked(curve, Chart::new(chart)?, pick, distance, output_prefix),
+            } => self.offset_picked(
+                curve,
+                Chart::new(chart)?,
+                pick,
+                distance,
+                both_sides,
+                output_prefix,
+            ),
             RoomRegions2d {
                 rings,
                 results,

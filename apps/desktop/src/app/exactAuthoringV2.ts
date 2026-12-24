@@ -22,6 +22,7 @@ type PreviewTokenV2 = ExactPreviewLeaseV2 | ExactPreviewOutputsLeaseV2 | ExactUn
 type SinglePreviewTargetV2 = {bodyId:string;layerPeekKind?:ExactPreviewOutputV2["kind"];curveSources?:readonly string[];m2?:NonNullable<ReturnType<typeof m2PreviewPlan>>};
 type MultiPreviewTargetV2 = Pick<ExactPreviewOutputsLeaseV2,"outputs">&{stillCurrent:()=>boolean;unionOperands?:readonly string[];extrude?:ExactExtrudeBatchExpectedV2};
 type UnionPreviewTargetV2 = MultiPreviewTargetV2 & {unionOperands:readonly string[]};
+type OffsetSideReadV2 = {previewLease:WirePreviewLeaseV2;source:string;pick:readonly [number,number]};
 type PreviewReadV2 = {previewLease:WirePreviewLeaseV2}&({entityId:string}|{entityIds:readonly string[]});
 export const EXACT_PREVIEW_OUTPUT_LIMIT_V2=256; // Match the bounded native preview_entities contract.
 function previewAuthorityMatches(check?:()=>boolean):boolean {
@@ -60,7 +61,7 @@ export type ExactPreviewOutcomeV2<T,L extends PreviewTokenV2 = ExactPreviewLease
 type Phase = "new" | "ready" | "closed" | "pending" | "quarantined";
 const writePayload = {execute:"command",extrude_profile:"profile",loft_sections:"loft",planar_srf:"profile",bake_blueprint_exact:"blueprint",copy_bodies_translated:"transfers"} as const;
 type WriteOperation = keyof typeof writePayload;
-type Operation = "open" | "read" | "prepare_surface_feature" | "measure_angle" | "measure_curve_length" | WriteOperation | "close";
+type Operation = "query_offset_preview_side" | "open" | "read" | "prepare_surface_feature" | "measure_angle" | "measure_curve_length" | WriteOperation | "close";
 type WritePayload = Partial<Record<typeof writePayload[WriteOperation],unknown>>;
 type ReadBaseV2 = {baseRevision:number;baseChordTolerance:number};
 type Write = "none" | "unknown" | "committed";
@@ -133,7 +134,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     return {kind:"quarantined",write,revision};
   }
   async function request(
-    op: Operation, signal?: AbortSignal, payload?: WritePayload | PreviewReadV2 | {feature:ExactSurfaceFeatureV2} | ReadBaseV2,
+    op: Operation, signal?: AbortSignal, payload?: WritePayload | PreviewReadV2 | OffsetSideReadV2 | {feature:ExactSurfaceFeatureV2} | ReadBaseV2,
     preparedInput?:string,
   ): Promise<Reply> {
     let input: string;
@@ -557,7 +558,35 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     const retired=await cancelPreview(expected,result.lease);
     return retired.kind==="unchanged" ? {kind:"projection",projection:result.projection} as const : retired;
   }
+  /** Real two-output lease, retained through the actual paint/commit or cancellation. */
+  async function prepareOffsetPair(expected:ExactAuthoringLeaseV2,command:import("./orderedExactEditV2").OffsetEdit,stillCurrent:()=>boolean){
+    const e=command.edits[0];
+    if(e.both_sides!==true||e.distance===null||!Number.isFinite(e.distance)||e.distance<=0)return rejected("invalidPreviewTarget");
+    const outputs=[1,2].map(i=>({kind:"curve" as const,id:e.output_prefix+":"+i}));
+    const r=await previewOutputs(expected,e.output_prefix,outputs,command,stillCurrent);
+    if(r.kind!=="preview")return r;
+    const {lease:token,projection}=r;
+    const source=e.curve;
+    async function side(point:readonly [number,number]):Promise<import("./orderedExactEditV2").OffsetSideVerdictV2>{
+      const draft=activePreview;
+      const current=()=>!readyError(expected,true)&&!!draft&&activePreview===draft&&draft.lease===token&&
+        draft.projection===projection&&previewAuthorityMatches(draft.stillCurrent);
+      if(!draft||!current()||point.length!==2||!point.every(Number.isFinite))return "unknown";
+      const pick=[point[0],point[1]] as const,w=draft.wire;
+      const r=await request("query_offset_preview_side",undefined,{source,pick,previewLease:w});
+      if(!current()||!r.ok)return "unknown";
+      const q=(r.data as {result?:{source?:unknown;pick?:unknown;side?:unknown;previewLease?:Partial<WirePreviewLeaseV2>}}).result;
+      const l=q?.previewLease;
+      return q?.source===source&&Array.isArray(q.pick)&&q.pick.length===2&&q.pick[0]===pick[0]&&q.pick[1]===pick[1]&&
+        l?.session===w.session&&l.owner===w.owner&&l.generation===w.generation&&l.base_revision===w.base_revision&&
+        (q.side==="same"||q.side==="opposite"||q.side==="zero")?q.side:"unknown";
+    }
+    return {kind:"pair",lease:token,projection,side,
+      mark:(ids:readonly string[])=>markPreviewOutputsRendered(expected,token,ids,projection),
+      commit:()=>commitPreviewOutputs(expected,token),cancel:()=>cancelPreviewOutputs(expected,token)} as const;
+  }
   async function peekOffsetCurve(expected:ExactAuthoringLeaseV2,command:import("./orderedExactEditV2").OffsetEdit){
+    if(command.edits[0].both_sides)return rejected("pairPreviewRequired");
     const id=command.edits[0].output_prefix+":1";
     const result=await previewTarget(expected,id,{bodyId:id,curveSources:[]},command);
     if(result.kind!=="preview")return result;
@@ -716,5 +745,5 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     settle("closed");
     return {kind:"closed",revision};
   }
-  return {open,stageOpen,refresh,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,previewUnionReplacement,markPreviewUnionReplacementRendered,commitPreviewUnionReplacement,peekCornerConnector,peekOffsetCurve,peekLayerBox,peekLayerBody,peekLayerGeometry,peekM2,peekExtrudeOutputs,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
+  return {open,stageOpen,refresh,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,previewUnionReplacement,markPreviewUnionReplacementRendered,commitPreviewUnionReplacement,peekCornerConnector,peekOffsetCurve,prepareOffsetPair,peekLayerBox,peekLayerBody,peekLayerGeometry,peekM2,peekExtrudeOutputs,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
 }

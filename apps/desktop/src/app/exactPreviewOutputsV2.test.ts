@@ -1,5 +1,6 @@
 import {describe,expect,it} from "vitest";
 import {createExactAuthoringV2,type ExactAuthoringLeaseV2} from "./exactAuthoringV2";
+import type {OffsetEdit} from "./orderedExactEditV2";
 import {projectKernelReadReplyV2} from "./kernelReadProjectionV2";
 
 const documentId="model-incarnation";
@@ -11,8 +12,8 @@ const row=({id,kind}:ReturnType<typeof outputs>[number])=>({entityId:id,display:
     indices:[0,1,2],edges:[[0,0,0],[1,0,0]],triangleFaceIds:["face"],edgeSegmentIds:["edge"]}:
   {kind,status:"ready",representation:"line",placement,positions:[[0,0,0],[1,0,0]]}});
 const array={type:"array_batch"};
-function fixture(count:number, fault?:"missing"|"unavailable"|"graph"|"wrongKind"|"deleted"|"badCommit"){
-  const expected=outputs(count), sent:any[]=[];
+function fixture(count:number, fault?:"missing"|"unavailable"|"graph"|"wrongKind"|"deleted"|"badCommit",pair=false,sideReply?:(q:any)=>unknown){
+  const expected=pair?[1,2].map(i=>({id:"pair:"+i,kind:"curve" as const})):outputs(count), sent:any[]=[];
   let revision=0,generation=0,lease:ExactAuthoringLeaseV2|undefined,published=0,selectionVersion=0;
   const change={upserted:expected.map(o=>o.id),removed:fault==="deleted"?["other"]:[],
     ...(fault==="graph"?{document_changed:true,document_upserted:["instance"]}:{})};
@@ -23,6 +24,7 @@ function fixture(count:number, fault?:"missing"|"unavailable"|"graph"|"wrongKind
       const reply=(result:unknown)=>({kind:"reply",output:JSON.stringify({ok:true,protocolVersion:2,documentId,revision,result})} as const);
       const base_revision=revision;
       if(q.op==="open")return reply({op:"open"});
+      if(q.op==="query_offset_preview_side")return reply(sideReply?.(q)??{op:q.op,source:q.source,pick:q.pick,previewLease:q.previewLease,side:"same"});
       if(q.op==="read"){
         let views=q.previewLease?[...expected].reverse().map(row):[];
         if(q.previewLease&&fault==="missing")views.pop();
@@ -99,4 +101,31 @@ describe("native exact preview outputs",()=>{
     expect(await c.commitPreviewOutputs(before,p.lease)).toEqual({kind:"quarantined",write:"committed",revision:1});
     expect(t.published()).toBe(1);
   });
+});
+
+it.each([undefined,"graph","missing","wrongKind","deleted"] as const)("pair transport retains the real lease, with strict two-ID validation (%s)",async fault=>{
+  const cmd:OffsetEdit={type:"curve_edit",edits:[{operation:"offset_picked",curve:"rail",pick:[4,3],distance:2,both_sides:true,chart:placement,output_prefix:"pair"}]};
+  const t=fixture(2,fault,true);await t.controller.open();const l=t.current();
+  expect(await t.controller.peekOffsetCurve(l,cmd)).toMatchObject({kind:"rejected",code:"pairPreviewRequired"});
+  const r=await t.controller.prepareOffsetPair(l,cmd,t.stillCurrent);
+  if(fault){expect(r.kind).toBe("rejected");expect(t.sent[t.sent.length-1]?.command.type).toBe("cancel_preview");}
+  else{
+    if(r.kind!=="pair")throw Error("expected native pair");
+    expect(r.projection.curveCaches?.map(x=>x.entityId).sort()).toEqual(["pair:1","pair:2"]);
+    expect(t.sent.find(q=>q.previewLease)?.entityIds).toEqual(["pair:1","pair:2"]);
+    expect(t.controller.canSave()).toBe(false);expect(r.mark(["pair:1"])).toBe(false);
+    expect(await r.commit()).toMatchObject({kind:"rejected",code:"previewNotRendered"});
+    expect(r.mark(["pair:2","pair:1"])).toBe(true);expect(await r.cancel()).toMatchObject({kind:"unchanged"});
+  }
+  expect(t.controller.canSave()).toBe(true);expect(t.published()).toBe(1);
+});
+
+it.each(["intact","source","pick","lease","side"] as const)("binds side proof to the actual source, pick and generation: %s",async fault=>{
+  const cmd:OffsetEdit={type:"curve_edit",edits:[{operation:"offset_picked",curve:"rail",pick:[1,3],distance:2,both_sides:true,chart:placement,output_prefix:"pair"}]};
+  const t=fixture(2,undefined,true,q=>({op:q.op,source:fault==="source"?"other":q.source,
+    pick:fault==="pick"?[2,99]:q.pick,previewLease:fault==="lease"?{...q.previewLease,generation:88}:q.previewLease,side:fault==="side"?"almost":"same"}));
+  await t.controller.open();const r=await t.controller.prepareOffsetPair(t.current(),cmd,t.stillCurrent);if(r.kind!=="pair")throw Error("missing pair");
+  expect(await r.side([2,3])).toBe(fault==="intact"?"same":"unknown");expect(t.published()).toBe(1);
+  t.changeSelection();expect(await r.side([2,3])).toBe("unknown");expect(t.sent.filter(q=>q.op==="query_offset_preview_side")).toHaveLength(1);
+  await r.cancel();expect(t.controller.canSave()).toBe(true);
 });

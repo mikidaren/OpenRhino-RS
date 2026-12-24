@@ -160,6 +160,14 @@ enum Request {
         far_world: face_query::RayPoint,
         display: face_query::Display,
     },
+    QueryOffsetPreviewSide {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+        preview_lease: PreviewLeaseV2,
+        source: EntityIdV2,
+        pick: [f64; 2],
+    },
     InspectMassProperties {
         protocol_version: u16,
         document_id: String,
@@ -220,6 +228,7 @@ impl Request {
             | Self::BakeBlueprintExact { protocol_version, document_id, expected_revision, .. }
             | Self::ExportExact { protocol_version, document_id, expected_revision, .. }
             | Self::InspectMassProperties { protocol_version, document_id, expected_revision, .. }
+            | Self::QueryOffsetPreviewSide { protocol_version, document_id, expected_revision, .. }
             | Self::QueryCardinalFaceHit { protocol_version, document_id, expected_revision, .. }
             | Self::MeasureAngle { protocol_version, document_id, expected_revision, .. }
             | Self::MeasureCurveLength { protocol_version, document_id, expected_revision, .. }
@@ -415,7 +424,7 @@ impl KernelDocumentRegistryV2 {
         };
         let revision = session.session().revision();
         #[cfg(not(target_arch = "wasm32"))]
-        if session.managed && !matches!(request, Request::Read { .. } | Request::Checkpoint { .. } | Request::QueryCardinalFaceHit { .. }) {
+        if session.managed && !matches!(request, Request::Read { .. } | Request::Checkpoint { .. } | Request::QueryCardinalFaceHit { .. } | Request::QueryOffsetPreviewSide { .. }) {
             return failure(Some(id), Some(revision), "nativeProjectAuthorityRequired",
                 "Managed exact projects accept mutations only through the bound native authority");
         }
@@ -530,6 +539,13 @@ impl KernelDocumentRegistryV2 {
             Request::QueryCardinalFaceHit {
                 expected_revision, view, near_world, far_world, display, ..
             } => success(&id, revision, face_query::query(session.session(), &id, expected_revision, view, near_world, far_world, display)),
+            Request::QueryOffsetPreviewSide { preview_lease, source, pick, .. } => {
+                match session.session().query_offset_preview_side(&preview_lease, &source, pick) {
+                    Ok(side) => success(&id, revision, json!({"op":"query_offset_preview_side","side":side,
+                        "source":source,"pick":pick,"previewLease":preview_lease})),
+                    Err(e) => kernel_failure(&id, revision, &e),
+                }
+            }
             Request::InspectMassProperties { entity_id, .. } => {
                 match session.session().body(&entity_id) {
                     Ok(body) => success(&id, revision, mass::inspect(&entity_id.0, body)),

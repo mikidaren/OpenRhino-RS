@@ -349,7 +349,19 @@ fn invert_evolution(evolution: &TopologyEvolution) -> TopologyEvolution {
     }
 }
 
+/// Ephemeral authority. Never included in an entity, journal, checkpoint or receipt for another lease.
+struct OffsetPairSideWitness {
+    source: EntityIdV2,
+    chart: super::command::KernelLocalPlaneV2,
+    sign: i8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OffsetPreviewSideV2 { Same, Opposite, Zero, Unknown }
+
 struct ActivePreview {
+    offset_side: Option<OffsetPairSideWitness>,
     lease: PreviewLeaseV2,
     edit: EntityEdit,
 }
@@ -721,7 +733,11 @@ impl KernelSessionV2 {
             // faithfully preview a new static document assembly.
             return Err(KernelSessionErrorV2::NotPreviewable);
         }
-        self.stage_preview(owner, expected, |s| s.prepare(command))
+        // Compute only from the real original source/command and attach only to a successful draft.
+        let side = self.freeze_offset_side(&command);
+        let receipt = self.stage_preview(owner, expected, |s| s.prepare(command))?;
+        if let Some(draft) = self.preview.as_mut() { draft.offset_side = side; }
+        Ok(receipt)
     }
 
     fn stage_preview(
@@ -756,6 +772,7 @@ impl KernelSessionV2 {
         let change = edit.change(false);
         self.preview_generation = generation;
         self.preview = Some(ActivePreview {
+            offset_side: None,
             lease: lease.clone(),
             edit,
         });

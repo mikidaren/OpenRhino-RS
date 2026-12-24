@@ -47,21 +47,52 @@ fn pick_parameter(c: Curve2D, pick: P) -> Result<f64> {
         Curve2D::Arc { center, .. } | Curve2D::Circle { center, .. } => angle(center, pick),
     }
 }
+/// Exact side of a native directed line in the certified chart; no normalized direction or cutoff.
+fn directed_side(start: P, end: P, pick: P) -> Result<i8> {
+    use crate::brep::v2::projection::Dyadic as D;
+    finite(pick)?;
+    let d = D::from_f64;
+    let x = d(start[0])?;
+    let y = d(start[1])?;
+    let dx = d(end[0])?.sub(x)?;
+    let dy = d(end[1])?.sub(y)?;
+    let qx = d(pick[0])?.sub(x)?;
+    let qy = d(pick[1])?.sub(y)?;
+    Ok(dx.mul(qy)?.sub(dy.mul(qx)?)?.significand.signum() as i8)
+}
+impl KernelSessionV2 {
+    fn native_offset_side(&self, source: &EntityIdV2, frame: KernelLocalPlaneV2, pick: P) -> Result<i8> {
+        let Some(KernelEntityV2::Curve { curve: Curve3D::Line { start, end }, .. }) = self.entity(source) else {
+            return Err(unsupported("offset side certificate requires a native line"));
+        };
+        let chart = Chart::new(frame)?;
+        directed_side(chart.project(*start)?, chart.project(*end)?, pick)
+    }
+    pub(in crate::brep::v2::session) fn freeze_offset_side(&self, cmd: &KernelCommandV2) -> Option<OffsetPairSideWitness> {
+        let KernelCommandV2::CurveEdit { edits } = cmd else { return None };
+        let [KernelCurveEditV2::OffsetPicked { curve, chart, pick, distance: Some(d), both_sides: true, .. }] =
+            edits.as_slice() else { return None };
+        if !d.is_finite() || *d <= 0. { return None; }
+        let sign = self.native_offset_side(curve, *chart, *pick).ok()?;
+        (sign != 0).then(|| OffsetPairSideWitness { source: curve.clone(), chart: *chart, sign })
+    }
+
+    /// Read-only; CAS lease matching rejects cancelled/replaced, foreign or stale generations.
+    pub fn query_offset_preview_side(&self, lease: &PreviewLeaseV2, source: &EntityIdV2, pick: P) -> Result<OffsetPreviewSideV2> {
+        use OffsetPreviewSideV2::*;
+        let Some(cert) = &self.match_preview(lease)?.offset_side else { return Ok(Unknown); };
+        if &cert.source != source { return Ok(Unknown); }
+        Ok(match self.native_offset_side(source, cert.chart, pick) {
+            Ok(0) => Zero,
+            Ok(s) if s == cert.sign => Same,
+            Ok(_) => Opposite,
+            Err(_) => Unknown,
+        })
+    }
+}
 fn signed_side(curves: &[Curve2D], pick: P) -> Result<f64> {
     if let [Curve2D::Line { start, end }] = curves {
-        // One support needs orientation only, not a normalized distance. Form
-        // differences after lifting the represented inputs; a rounded zero
-        // (or nonzero) must not choose a side. Arithmetic limits fail closed.
-        use crate::brep::v2::projection::Dyadic as D;
-        let d = D::from_f64;
-        let x = d(start[0])?;
-        let y = d(start[1])?;
-        let dx = d(end[0])?.sub(x)?;
-        let dy = d(end[1])?.sub(y)?;
-        let qx = d(pick[0])?.sub(x)?;
-        let qy = d(pick[1])?.sub(y)?;
-        let side = dx.mul(qy)?.sub(dy.mul(qx)?)?.significand.signum();
-        return match side {
+        return match directed_side(*start, *end, pick)? {
             1 => Ok(1.),
             -1 => Ok(-1.),
             _ => Err(invalid("side pick lies on source")),
@@ -220,11 +251,44 @@ impl Staged<'_> {
         chart: Chart,
         pick: P,
         distance: Option<f64>,
+        both_sides: bool,
         prefix: EntityIdV2,
     ) -> Result<()> {
         finite(pick)?;
         valid_id(&prefix.0, "offset output prefix")?;
         let linked = self.pick_row(&id)?.cloned();
+        if both_sides {
+            let d = distance
+                .filter(|v| v.is_finite() && *v > 0.)
+                .ok_or_else(|| invalid("BothSides requires a positive fixed distance"))?;
+            if !matches!(self.source(&id)?, Curve3D::Line { .. }) {
+                return Err(unsupported(
+                    "picked BothSides requires one native straight line",
+                ));
+            }
+            let source = [self.primitive_pick_source(&id, &chart)?];
+            // Even a symmetric offset cannot confirm an ambiguous pick on the
+            // source. The actual sign must not exchange the two persistent IDs.
+            signed_side(&source, pick)?;
+            let [left, right] = offset_both_sides_2d(&source, false, d, OffsetCorner2D::Sharp)?;
+            let ([left], [right]) = (left.as_slice(), right.as_slice()) else {
+                return Err(unsupported("expected one exact line per offset side"));
+            };
+            let lines = [
+                chart.spatial((*left).into())?,
+                chart.spatial((*right).into())?,
+            ];
+            // Staged creations, graph rows and UUID candidates are published
+            // together or discarded together (including a late :2 collision).
+            for (i, line) in lines.into_iter().enumerate() {
+                let out = EntityIdV2(format!("{}:{}", prefix.0, i + 1));
+                self.create(out.clone(), line)?;
+                if let Some(src) = &linked {
+                    self.add_linked_pick(src, out, false)?;
+                }
+            }
+            return Ok(());
+        }
         let closed = match self.source(&id)? {
             Curve3D::Circle { .. } => true,
             Curve3D::NurbsCurve { curve } => curve.closed,

@@ -1,17 +1,18 @@
+import {captureExactPreviewAuthorityV2,createExactInteractionRefV2} from "./exactPreviewAuthorityV2";
 import {describe,it,expect,vi} from "vitest";
-import {createOrderedExactEditV2,type EditHit,type OffsetEdit} from "./orderedExactEditV2";
+import {createOrderedExactEditV2,type EditHit,type OffsetEdit,type OffsetPairGhostV2,type OffsetPairPortV2} from "./orderedExactEditV2";
 import type {InteractiveSessionState} from "../types/blueprint";
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
 const v=(x:number,y:number,z:number)=>({x,y,z});
 const frame={origin:v(3,4,5),x_axis:v(0,1,0),y_axis:v(0,0,1),normal:v(1,0,0)};
 const hit=(id:string,kind:EditHit["kind"]="curve",owns=()=>true):EditHit=>({kind,id,owns});
-function fixture(initial:EditHit[]=[]){
+function fixture(initial:EditHit[]=[],pairPreview?:OffsetPairPortV2){
   let mode:InteractiveSessionState|null=null,rev=4,i=0;
   const execute=vi.fn(async(_l:ExactAuthoringLeaseV2,_cmd:Readonly<Record<string,unknown>>)=>({kind:"published"}));
   const peek=vi.fn(async(_l:ExactAuthoringLeaseV2,_c:OffsetEdit)=>undefined);
   const paint=vi.fn(),clear=vi.fn(),report=vi.fn(),setPicking=vi.fn();
   return {execute,peek,paint,clear,report,setPicking,mode:()=>mode,bump:()=>++rev,tool:createOrderedExactEditV2({
-    setPicking,selected:()=>initial,current:()=>({documentId:"d",revision:rev}),
+    pairPreview,setPicking,selected:()=>initial,current:()=>({documentId:"d",revision:rev}),
     session:()=>mode,setSession:next=>{mode=next;},clear,report,paint,mint:()=>`fresh${++i}`,peek,execute,
   })};
 }
@@ -154,5 +155,115 @@ describe("Rhino ordered exact commands",()=>{
     expect(pThrough?.curves).toHaveLength(1);
     expect(pThrough?.guideLines.length).toBeGreaterThanOrEqual(2);
     expect(pThrough?.dimensionLabel).toContain("4");
+  });
+});
+
+describe("paired Offset with real-output acknowledgement",()=>{
+  const loose:EditHit={...hit("rail"),offsetSource:()=>"loose"};
+  function staged(c:OffsetEdit,generation=1){
+    const base={documentId:"d",revision:4},owner=c.edits[0].output_prefix;
+    const outputs=[1,2].map(i=>({id:owner+":"+i,kind:"curve" as const}));
+    return {lease:{...base,owner,outputs,generation},projection:{...base,caches:[],unavailable:[],undoDepth:4,redoDepth:0,
+      curveCaches:outputs.map(o=>({entityId:o.id,placement:frame,representation:"line" as const,positions:[[0,0,0],[1,0,0]] as const}))},
+      side:vi.fn<NonNullable<OffsetPairGhostV2["side"]>>(async()=>"same"),mark:vi.fn(()=>true),cancel:vi.fn(async()=>({kind:"unchanged"})),commit:vi.fn(async()=>({kind:"published"}))};
+  }
+  const adapter=()=>({capture:vi.fn<OffsetPairPortV2["capture"]>(()=>()=>true),peek:vi.fn<OffsetPairPortV2["peek"]>(async(_l,c)=>staged(c)),show:vi.fn<OffsetPairPortV2["show"]>(),clear:vi.fn()});
+  const pick=(f:ReturnType<typeof fixture>)=>f.mode()!.exactCurveConstruction!.point([3,5,8]);
+  it("doesn't expose a missing renderer and does not silently commit single on an explicit Yes",async()=>{
+    const f=fixture([loose]);f.tool.start("Offset","Distance = 2m","m",frame);
+    expect(f.mode()?.options).not.toHaveProperty("BothSides");
+    expect(f.tool.text("BothSides = Yes")).toBe(true);pick(f);await tick();
+    expect(f.execute).not.toHaveBeenCalled();expect(f.peek).not.toHaveBeenCalled();expect(f.report).toHaveBeenLastCalledWith("error",expect.stringContaining("unavailable"));
+  });
+  it.each(["bound","unknown","unsupported"] as const)("refuses %s rather than dropping the source metadata or falling back to single",async status=>{
+    const port=adapter(),f=fixture([{...loose,offsetSource:()=>status}],port);
+    f.tool.start("Offset","BothSides=Yes","m",frame);f.tool.text("Distance=2m");
+    f.mode()!.exactCurveConstruction!.hover!([3,5,8]);pick(f);await tick();
+    expect(port.peek).not.toHaveBeenCalled();expect(f.peek).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();
+    if(status==="bound")expect(f.report).toHaveBeenLastCalledWith("error",expect.stringContaining("linked to a document layer"));
+  });
+  it("a changed or early click only requests a preview; a fresh click confirms the same fully drawn lease",async()=>{
+    const port=adapter(),f=fixture([loose],port);f.tool.start("Offset","Distance=2m","m",frame);f.tool.text("BothSides=Yes");
+    f.mode()!.exactCurveConstruction!.hover!([3,5,7]);await tick();
+    const [old,oldPaint]=port.show.mock.calls[0],ids=["fresh1:1","fresh1:2"];
+    vi.mocked(old.side!).mockResolvedValueOnce("opposite");oldPaint(ids,old.projection);pick(f);await tick();const [actual,paint]=port.show.mock.calls[1];
+    expect(old.cancel).toHaveBeenCalledOnce();expect(old.commit).not.toHaveBeenCalled();
+    oldPaint(ids,old.projection);paint(ids,{...actual.projection});paint(ids.slice(0,1),actual.projection);paint([ids[0],ids[0]],actual.projection);
+    pick(f);await tick();expect(actual.mark).not.toHaveBeenCalled();expect(actual.commit).not.toHaveBeenCalled();
+    paint([...ids].reverse(),actual.projection);await tick();expect(actual.commit).not.toHaveBeenCalled();
+    f.mode()!.exactCurveConstruction!.hover!([3,5,8]);pick(f);pick(f);await tick();
+    expect(port.peek).toHaveBeenCalledTimes(2);expect(actual.mark).toHaveBeenCalledOnce();expect(actual.commit).toHaveBeenCalledOnce();
+    expect(f.execute).not.toHaveBeenCalled();
+  });
+  it("uses a real side verdict for different pointer UV, without re-preparing the already drawn lease",async()=>{
+    const port=adapter(),f=fixture([loose],port);f.tool.start("Offset","Distance=2m","m",frame);f.tool.text("BothSides=Yes");
+    f.mode()!.exactCurveConstruction!.hover!([3,5,8]);await tick();const [g,ack]=port.show.mock.calls[0];
+    ack(["fresh1:1","fresh1:2"],g.projection);
+    f.mode()!.exactCurveConstruction!.point([3,5.0000000000002,8.0000000000002]);await tick();
+    expect(g.side).toHaveBeenCalledOnce();expect(g.commit).toHaveBeenCalledOnce();expect(port.peek).toHaveBeenCalledOnce();
+  });
+  it.each(["zero","unknown"] as const)("does not write or keep a confirmed grant for a %s native side",async answer=>{
+    const port=adapter(),f=fixture([loose],port);f.tool.start("Offset","Distance=2m","m",frame);f.tool.text("BothSides=Yes");
+    pick(f);await tick();const [g,ack]=port.show.mock.calls[0];ack(["fresh1:1","fresh1:2"],g.projection);
+    vi.mocked(g.side!).mockResolvedValue(answer);pick(f);await tick();
+    expect(g.commit).not.toHaveBeenCalled();expect(g.cancel).toHaveBeenCalledOnce();expect(f.execute).not.toHaveBeenCalled();
+  });
+  it("rejects a late same-side verdict after Escape",async()=>{
+    const port=adapter(),f=fixture([loose],port);f.tool.start("Offset","Distance=2m","m",frame);f.tool.text("BothSides=Yes");
+    pick(f);await tick();const [g,ack]=port.show.mock.calls[0];ack(["fresh1:1","fresh1:2"],g.projection);
+    let release!:()=>void;vi.mocked(g.side!).mockImplementation(()=>new Promise(r=>{release=()=>r("same");}));
+    pick(f);await tick();f.tool.cancel();release();await tick();expect(g.commit).not.toHaveBeenCalled();expect(g.cancel).toHaveBeenCalledOnce();
+  });
+  it.each(["selection","plane"] as const)("rejects queued input after %s changes and restores the same value",async which=>{
+    const port=adapter(),selection=createExactInteractionRefV2("A"),plane=createExactInteractionRefV2("Top");
+    const changed=which==="selection"?selection:plane;
+    port.capture.mockImplementation(()=>captureExactPreviewAuthorityV2(()=>({selectionVersion:selection.version,planeVersion:plane.version})));
+    const f=fixture([loose],port);f.tool.start("Offset","Distance=2m","m",frame);f.tool.text("BothSides=Yes");
+    pick(f);const initial=changed.current;changed.current="Other";changed.current=initial;await tick();
+    expect(port.peek).not.toHaveBeenCalled();expect(port.show).not.toHaveBeenCalled();
+    pick(f);await tick();expect(f.tool.active()).toBe(false);expect(f.execute).not.toHaveBeenCalled();
+  });
+  it("does not commit when the prior rendered input is no longer current, including Escape",async()=>{
+    const port=adapter(),f=fixture([loose],port);f.tool.start("Offset","Distance=2m","m",frame);f.tool.text("BothSides=Yes");
+    pick(f);await tick();const [g,drawn]=port.show.mock.calls[0];
+    drawn(["fresh1:1","fresh1:2"],g.projection);pick(f);f.tool.cancel();await tick();
+    expect(g.commit).not.toHaveBeenCalled();expect(g.cancel).toHaveBeenCalledOnce();expect(f.execute).not.toHaveBeenCalled();
+  });
+  it("requires the same captured authority when a confirmed commit leaves the ordered queue",async()=>{
+    const port=adapter(),v=createExactInteractionRefV2("Top");
+    port.capture.mockImplementation(()=>captureExactPreviewAuthorityV2(()=>({selectionVersion:0,planeVersion:v.version})));
+    const f=fixture([loose],port);f.tool.start("Offset","Distance=2m","m",frame);f.tool.text("BothSides=Yes");
+    pick(f);await tick();const [g,drawn]=port.show.mock.calls[0];drawn(["fresh1:1","fresh1:2"],g.projection);
+    pick(f);v.current="Front";v.current="Top";await tick();expect(g.commit).not.toHaveBeenCalled();expect(g.cancel).toHaveBeenCalledOnce();
+  });
+  it("sends no preview or edit if the host cannot capture this input",async()=>{
+    const port=adapter();port.capture.mockReturnValue(()=>false);const f=fixture([loose],port);
+    f.tool.start("Offset","Distance=2m","m",frame);f.tool.text("BothSides=Yes");pick(f);await tick();
+    expect(port.peek).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();expect(f.tool.active()).toBe(false);
+  });
+  it("rejects ThroughPoint+Yes; explicit No restores the existing native single ThroughPoint command",async()=>{
+    const port=adapter(),f=fixture([loose],port);f.tool.start("Offset","BothSides = Yes","m",frame);f.tool.text("ThroughPoint");
+    pick(f);await tick();expect(port.peek).not.toHaveBeenCalled();expect(f.report).toHaveBeenLastCalledWith("error",expect.stringContaining("not supported"));
+    f.tool.text("BothSides=No");pick(f);await tick();
+    const ed=(f.execute.mock.calls[0][1] as OffsetEdit).edits[0];expect(ed.distance).toBe(null);expect(ed).not.toHaveProperty("both_sides");
+  });
+  it("cancels a late native read when Yes changes to No, and never paints the retired pair",async()=>{
+    const port=adapter();let resume!:()=>void,superseded!:OffsetPairGhostV2;
+    port.peek.mockImplementationOnce(async(_l,c)=>{superseded=staged(c);await new Promise<void>(r=>{resume=r;});return superseded;});
+    const f=fixture([loose],port);f.tool.start("Offset","Distance=2m","m",frame);f.tool.text("BothSides=Yes");
+    f.mode()!.exactCurveConstruction!.hover!([3,5,7]);await tick();f.tool.text("BothSides=No");
+    f.mode()!.exactCurveConstruction!.hover!([3,5,8]);resume();await tick();
+    expect(superseded.cancel).toHaveBeenCalledTimes(1);expect(port.show).not.toHaveBeenCalled();expect(f.peek).toHaveBeenCalledTimes(1);expect(f.execute).not.toHaveBeenCalled();
+  });
+  it("cancels an already presented lease when the live pick or workplane changes before paint",async()=>{
+    let live=true;const port=adapter(),f=fixture([loose],port);f.tool.start("Offset","Distance=2m","m",frame,()=>live);
+    f.tool.text("BothSides=Yes");pick(f);await tick();const [g,ack]=port.show.mock.calls[0];live=false;ack(["fresh1:1","fresh1:2"],g.projection);await tick();
+    expect(g.cancel).toHaveBeenCalledTimes(1);expect(g.commit).not.toHaveBeenCalled();expect(f.tool.active()).toBe(false);
+  });
+  it("cancels partial native results; clicking cannot execute a single offset",async()=>{
+    const port=adapter();let partial!:OffsetPairGhostV2;
+    port.peek.mockImplementation(async(_l,c)=>{const g=staged(c);return partial={...g,projection:{...g.projection,curveCaches:g.projection.curveCaches.slice(0,1)}};});
+    const f=fixture([loose],port);f.tool.start("Offset","Distance=2m","m",frame);f.tool.text("BothSides=Yes");pick(f);await tick();
+    expect(partial.cancel).toHaveBeenCalledTimes(1);expect(port.show).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();
   });
 });
