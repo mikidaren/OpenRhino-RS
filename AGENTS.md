@@ -6,6 +6,12 @@
 > - **Live status & honest-boundary board**: read [`docs/STATUS.md`](docs/STATUS.md) at wave start for current baselines, active 3-DOT file locks, and the `80% / 20%` backlog.
 > - **Rhino 9 UI & command interaction specs (mandatory for frontend/command agents)**: before modifying any toolbar, menu, panel, hover tooltip, shortcut/hotkey, or interactive command state machine, read [`docs/prd/TOMO3D-RHINO9-UI-PRD.md`](docs/prd/TOMO3D-RHINO9-UI-PRD.md), [`docs/prd/RHINO9-MENUS-AND-TOOLBARS-CATALOG.md`](docs/prd/RHINO9-MENUS-AND-TOOLBARS-CATALOG.md), [`docs/prd/RHINO9-COMMAND-INTERACTION-SPEC.md`](docs/prd/RHINO9-COMMAND-INTERACTION-SPEC.md), and [`docs/prd/RHINO9-SHORTCUTS-AND-HOTKEYS.md`](docs/prd/RHINO9-SHORTCUTS-AND-HOTKEYS.md). Never guess selection order, omit reference-point steps (e.g., `Scale1D` 3-point, `ArrayLinear` 2-point vector, `Trim` vs `Split` order), or invent modal dialogs.
 
+## Desktop AI integration
+
+Coordinate one user action and its refusal case across planner and host changes. Check current PR ownership before touching a shared panel or session. Keep host issue references and CI requirements in this repository. Record the host commit, planner contract, artifact digest and observed behavior without publishing private source, binaries or model data.
+
+The optional read-only planner uses a build-time module in `apps/desktop/src/ai/generated/`. Never accept a runtime module URL, treat a proposal as a command, or infer approval from a request ID. Keep ordinary CAD usable when the module is absent. Verify planning, live selection binding, rendered native previews and reversible writes separately.
+
 ## Core Architecture Rules (Pure Rust Through P4)
 
 1. **100% pure Rust in-house kernel**: evolve all exact modeling inside `crates/tomo-nurbs`, `crates/tomo-geom`, `crates/tomo-subd`, `crates/tomo-blueprint`, and `crates/tomo-kernel-wasm`. Keep Web WASM lightweight and AGPL-3.0 / Open-Core licensing sovereign — zero OpenCASCADE, C++, or external heavy geometry kernel dependencies.
