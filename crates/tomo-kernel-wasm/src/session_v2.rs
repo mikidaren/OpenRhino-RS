@@ -27,6 +27,8 @@ mod mass;
 mod angle;
 #[path = "session_v2_curve_length.rs"]
 mod curve_length;
+#[path = "session_v2_face_query.rs"]
+mod face_query;
 use angle::AnglePointV2;
 #[path = "session_v2_translated_copy.rs"]
 mod translated_copy;
@@ -149,6 +151,15 @@ enum Request {
         expected_revision: u64,
         export: exchange::ExportRequest,
     },
+    QueryCardinalFaceHit {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+        view: face_query::CardinalView,
+        near_world: face_query::RayPoint,
+        far_world: face_query::RayPoint,
+        display: face_query::Display,
+    },
     InspectMassProperties {
         protocol_version: u16,
         document_id: String,
@@ -209,6 +220,7 @@ impl Request {
             | Self::BakeBlueprintExact { protocol_version, document_id, expected_revision, .. }
             | Self::ExportExact { protocol_version, document_id, expected_revision, .. }
             | Self::InspectMassProperties { protocol_version, document_id, expected_revision, .. }
+            | Self::QueryCardinalFaceHit { protocol_version, document_id, expected_revision, .. }
             | Self::MeasureAngle { protocol_version, document_id, expected_revision, .. }
             | Self::MeasureCurveLength { protocol_version, document_id, expected_revision, .. }
             | Self::Read { protocol_version, document_id, expected_revision, .. }
@@ -403,7 +415,7 @@ impl KernelDocumentRegistryV2 {
         };
         let revision = session.session().revision();
         #[cfg(not(target_arch = "wasm32"))]
-        if session.managed && !matches!(request, Request::Read { .. } | Request::Checkpoint { .. }) {
+        if session.managed && !matches!(request, Request::Read { .. } | Request::Checkpoint { .. } | Request::QueryCardinalFaceHit { .. }) {
             return failure(Some(id), Some(revision), "nativeProjectAuthorityRequired",
                 "Managed exact projects accept mutations only through the bound native authority");
         }
@@ -515,6 +527,9 @@ impl KernelDocumentRegistryV2 {
                     Err(e) => failure(Some(&id), Some(revision), e.code, &e.message),
                 }
             }
+            Request::QueryCardinalFaceHit {
+                expected_revision, view, near_world, far_world, display, ..
+            } => success(&id, revision, face_query::query(session.session(), &id, expected_revision, view, near_world, far_world, display)),
             Request::InspectMassProperties { entity_id, .. } => {
                 match session.session().body(&entity_id) {
                     Ok(body) => success(&id, revision, mass::inspect(&entity_id.0, body)),
