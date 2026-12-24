@@ -4,7 +4,7 @@ import {numeric} from "./exactTypedEditV2";
 import type {CameraPreset,InteractiveSessionState,InteractiveViewportPointSource} from "../types/blueprint";
 import type {CPlanePt,CPlaneState} from "../viewport/cplane";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
-import {blockModelToDefinitionV2,exactBlockLayerV2,exactBlockLinesV2,exactBlockNameV2,findExactBlockDefinitionV2,
+import {blockModelToDefinitionV2,exactBlockLinesV2,exactBlockNameV2,findExactBlockDefinitionV2,
   planExactBlockDefinitionV2,planExactBlockInsertV2,type ExactBlockGraphV2,type ExactBlockLineV2,type ExactBlockPlanV2} from "./exactBlockDocumentV2";
 
 type Name="Block"|"Insert"|"BlockEdit";
@@ -125,35 +125,12 @@ export function createExactBlockToolV2(ports:()=>ExactBlockToolPortsV2){
     }catch{if(active===state)report("error",state.name+": the kernel outcome could not be confirmed.");}
     finally{clear(state);}
   }
-  async function define(state:State,name:string){
-    if(state.pending||!current(state)||!state.selection?.length)return;
-    state.pending=true;
-    const before=state.frame,definitionId=mint();
-    let defined=false;
-    try{
-      const result=await ports().submit(before.view,state.selection,({graph,objectIds})=>{
-        if(!exactBlockLayerV2(graph,before.layerName))return {error:"The current exact layer is not writable."};
-        return planExactBlockDefinitionV2(graph,objectIds,definitionId,name);
-      });
-      if(result.kind!=="published"){
-        report("error","Block: "+failure(result,"definition was not published")+".");return;
-      }
-      defined=true;
-      const latest=ports().read();
-      if(!latest||latest.owner!==before.owner||latest.view.documentId!==before.view.documentId||
-        latest.view.revision!==result.revision||active!==state||ports().readSession()!==state.session)
-        {report("error","Block: definition created; the original occurrence was not inserted. Use Insert to place it.");return;}
-      const inserted=await ports().submit(latest.view,[],({graph})=>{
-        const definition=graph.definitions.find(d=>d.id===definitionId);
-        return definition?planExactBlockInsertV2(graph,definition,before.layerName,mint(),[0,0,0],1,0,before.plane):
-          {error:"The new block definition is unavailable."};
-      });
-      if(inserted.kind==="published")report("result",`Block: created “${name}” and placed its original occurrence (two Undo steps).`);
-      else report("error",`Block: “${name}” was defined, but its original occurrence was not confirmed: ${failure(inserted,"Insert refused")}. Check the model before repeating Insert.`);
-    }catch{
-      report("error",defined?"Block: definition created; initial occurrence could not be confirmed. Check the model before repeating Insert."
-        :"Block: the kernel outcome could not be confirmed.");
-    }finally{clear(state);}
+  function define(state:State,name:string){
+    if(state.pending||!current(state)||!state.selection?.length||!state.placement)return;
+    const definitionId=mint(),instanceId=mint(),base=state.placement;
+    void run(state,state.selection,({graph,objectIds})=>
+      planExactBlockDefinitionV2(graph,objectIds,definitionId,instanceId,name,state.frame.layerName,base),
+      `Block: created “${name}” and placed its original occurrence (one Undo step).`);
   }
   function applyPoint(state:State,p:CPlanePt){
     if(!p.every(Number.isFinite))return;

@@ -13,16 +13,17 @@ function fixture(){
    layer:layer.id,material:null,material_source:"layer" as const});
  const graph={status:"ready" as const,unitSystem:4,metresPerUnit:1,sourceOmissions:[],layers:[layer],materials:[],
    definitions:[],definitionViews:[],groups:[],instances:[],objects:[object("normal","normal"),object("hidden","hidden"),object("locked","locked")]};
- const view:KernelReadProjectionV2={documentId:"doc",revision:10,caches:[],curveCaches:[],unavailable:[],undoDepth:10,redoDepth:0,documentGraph:graph};
+ let view:KernelReadProjectionV2={documentId:"doc",revision:10,caches:[],curveCaches:[],unavailable:[],undoDepth:10,redoDepth:0,documentGraph:graph};
  const report=vi.fn(),clear=vi.fn(),execute=vi.fn(async()=>({kind:"published" as const,revision:11}));
- const owner={execute};let model=true,selectionAllowed=true;
+ const owner={execute};let model=true,selectionAllowed=true,pickAllowed=false;
  let session:InteractiveSessionState|null=null,selected:readonly string[]=["normal"];
  const tool=useExactOrganizationV2({view:()=>view,owner:()=>owner,selection:()=>selected,hasSubSelection:()=>false,
    sessionState:()=>session,present:s=>{session=s},clear,report,
    readLayer:()=>"Default",layerExists:()=>true,readPlane:()=>WORLD_TOP_CPLANE,readUnits:()=>"m",
-   modelAllowed:()=>model,selectionAllowed:()=>selectionAllowed,pickAllowed:()=>false});
+   modelAllowed:()=>model,selectionAllowed:()=>selectionAllowed,pickAllowed:()=>pickAllowed});
  return {tool,execute,report,clear,run:(s:string)=>tool.run(resolveCommandInput(s)!),get session(){return session;},
-   set model(v:boolean){model=v;},set selectionAllowed(v:boolean){selectionAllowed=v;},
+   set model(v:boolean){model=v;},set selectionAllowed(v:boolean){selectionAllowed=v;},set pickAllowed(v:boolean){pickAllowed=v;},
+   set view(v:KernelReadProjectionV2){view=v;},
    set selected(v:readonly string[]){selected=v;}};
 }
 it("allows ready native global restore even when clipped/no picks and refuses blueprint",async()=>{
@@ -58,4 +59,26 @@ it("uses the existing viewport post-selection marker for Group and loses authori
  expect(session.exactTransformPostSelect?.()).toBe(false);
  a.selected=["normal"];session.exactDocumentFinish?.();
  expect(a.execute).not.toHaveBeenCalled();
+});
+
+it("routes the Block name confirmation to exactly one real native command and refuses implicit attachments",async()=>{
+ const a=fixture();a.pickAllowed=true;
+ await a.run("Block");
+ expect(a.session!.exactDocumentText?.("0,0,0")).toBe(true);
+ expect(a.session!.exactDocumentText?.("Door")).toBe(true);
+ await vi.waitFor(()=>expect(a.session).toBeNull());
+ expect(a.execute).toHaveBeenCalledTimes(1);
+ expect(a.execute).toHaveBeenCalledWith({documentId:"doc",revision:10},{type:"document_edit",edit:{
+   kind:"block",edit:{operation:"define_with_initial_instance",definition:expect.objectContaining({name:"Door",members:["obj-normal"]}),
+     model_objects:["obj-normal"],instance:expect.objectContaining({layer:"L",owner:{kind:"model"},mode:"normal"})}}});
+
+ const b=fixture();b.pickAllowed=true;
+ // This root is visible to the native read, but has no authored document row.
+ b.view={documentId:"loose",revision:10,caches:[{bodyId:"normal"}],curveCaches:[],unavailable:[],undoDepth:10,redoDepth:0} as unknown as KernelReadProjectionV2;
+ await b.run("Block");
+ expect(b.session!.exactDocumentText?.("0,0,0")).toBe(true);
+ expect(b.session!.exactDocumentText?.("Door")).toBe(true);
+ await vi.waitFor(()=>expect(b.session).toBeNull());
+ expect(b.execute).not.toHaveBeenCalled();
+ expect(b.report).toHaveBeenLastCalledWith("error",expect.stringContaining("No state changed"));
 });

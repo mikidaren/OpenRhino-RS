@@ -89,12 +89,15 @@ export function planExactDocumentEditV2(view:KernelReadProjectionV2,selected:rea
 export async function runExactDocumentEditV2(
   host:ExactDocumentEditHostV2,start:KernelReadProjectionV2,selected:readonly string[],requestedNames:readonly string[],
   prepare:(context:Context)=>{edit:ExactDocumentEditV2}|{error:string},
+  setupPolicy:"allow"|"forbid"="allow",
 ):Promise<ExactDocumentEditResultV2> {
   const owner=host.owner(),session=host.session?.();
   const live=()=>host.owner()===owner&&host.session?.()===session;
   if(!owner||host.view()!==start)return refuse("The exact document or selection is no longer current.");
   const plan=planExactDocumentEditV2(start,selected,requestedNames,host.mint);
   if(!plan)return refuse("The exact document graph or selected objects are not writable.");
+  if(setupPolicy==="forbid"&&plan.setup.length)
+    return refuse("An authored native document, layer and selected object rows are required. No state changed.");
   const prepared=prepare(plan);
   if("error" in prepared)return refuse(prepared.error);
   let view=start;

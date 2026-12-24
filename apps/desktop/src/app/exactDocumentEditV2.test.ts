@@ -23,6 +23,29 @@ describe("native exact document edit setup",()=>{
     expect(await runExactDocumentEditV2(host,{...view},["body"],[],prepare)).toMatchObject({kind:"rejected"});
     expect(send).not.toHaveBeenCalled();
   });
+  it("can forbid implicit setup for one-confirmation native Block edits",async()=>{
+    const allocate=mint();
+    const plan=planExactDocumentEditV2(view,["curve","body"],[],allocate)!;
+    const authored={...view,documentGraph:plan.graph};
+    const partial={...authored,documentGraph:{...plan.graph,objects:plan.graph.objects.slice(0,1)}};
+    const send=vi.fn(async()=>({kind:"published" as const,revision:9}));
+    const owner={execute:send};
+    const prepare=vi.fn(()=>({edit:{kind:"block" as const,edit:{operation:"define_with_initial_instance"}}}));
+    for(const start of [view,partial]){
+      const host={view:()=>start,owner:()=>owner,mint:allocate};
+      const result=await runExactDocumentEditV2(host,start,["curve","body"],[],prepare,"forbid");
+      expect(result).toMatchObject({kind:"rejected",message:expect.stringContaining("No state changed")});
+    }
+    expect(send).not.toHaveBeenCalled();
+    expect(prepare).not.toHaveBeenCalled();
+    // Creating a missing layer would also be an extra history operation.
+    const host={view:()=>authored,owner:()=>owner,mint:allocate};
+    expect(await runExactDocumentEditV2(host,authored,["curve","body"],["Missing layer"],prepare,"forbid")).toMatchObject({kind:"rejected"});
+    expect(send).not.toHaveBeenCalled();
+    expect(await runExactDocumentEditV2(host,authored,["curve","body"],[],prepare,"forbid")).toEqual({kind:"published",revision:9});
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith({documentId:"d",revision:8},{type:"document_edit",edit:{kind:"block",edit:{operation:"define_with_initial_instance"}}});
+  });
   it("uses the published revision for each setup and for one final command",async()=>{
     let current=view;
     const targetIds=["curve","body"], plan=planExactDocumentEditV2(view,targetIds,[],mint())!;

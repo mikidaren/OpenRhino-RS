@@ -40,7 +40,9 @@ export function useExactOrganizationV2(p:Ports){
   const block=useExactBlockToolV2({read:()=>p.pickAllowed()?frame():undefined,selection:p.selection,readSession:p.sessionState,setSession:p.present,report:p.report,
     submit:(view,ids,prepare)=>{
       const layer=p.readLayer();
-      return runExactDocumentEditV2(p,view,ids,p.layerExists(layer)?[layer]:[],prepare);
+      // Block commands must never publish Initialize/Layer/Attach as separate
+      // history entries before the user's one native edit.
+      return runExactDocumentEditV2(p,view,ids,p.layerExists(layer)?[layer]:[],prepare,"forbid");
     },
   });
   function report(name:string,result:ExactDocumentEditResultV2) {
