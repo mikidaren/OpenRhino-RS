@@ -271,21 +271,30 @@ pub fn offset_through_point_2d(curve: Curve2D, point: Point2) -> R<Curve2D> {
             let u = difference(end, start)?;
             let q = difference(point, start)?;
             let norm2 = dot(u, u)?;
-            let norm = norm2.to_f64()?.sqrt();
-            if D::from_f64(norm)?
-                .mul(D::from_f64(norm)?)?
-                .sub(norm2)?
-                .significand
-                != 0
-            {
-                return Err(no(OP, "unrepresentable exact line norm"));
-            }
             let num = dot(q, u)?;
             if num.significand < 0 || num.sub(norm2)?.significand > 0 {
                 return Err(no(OP, "through-point foot lies outside finite rail"));
             }
-            let d = ratio(det(u, q)?, D::from_f64(norm)?)?;
-            let out = offset_curve_2d(curve, d)?;
+            // The point defines a translation, not a scalar distance. In
+            // particular a 45-degree support can translate by (-1,1) even
+            // though neither its length nor that translation's length is dyadic.
+            let area = det(u, q)?;
+            let translate = || -> R<Curve2D> {
+                let coord = |v: f64| D::from_f64(v)?.mul(area)?.div_exact(norm2)?.to_f64();
+                let d = [coord(-u[1])?, coord(u[0])?];
+                let apply =
+                    |v: Point2| -> R<Point2> { Ok([sum(v[0], d[0], OP)?, sum(v[1], d[1], OP)?]) };
+                Ok(Curve2D::Line {
+                    start: apply(start)?,
+                    end: apply(end)?,
+                })
+            };
+            // Preserve the previously certified factorization when a bounded
+            // integer product in the direct certificate exceeds its budget.
+            let out = translate().or_else(|_| -> R<Curve2D> {
+                let norm = norm2.sqrt_exact()?;
+                offset_curve_2d(curve, ratio(area, norm)?)
+            })?;
             let [a, b] = endpoints(out)?;
             if !on_segment(a, b, point)? {
                 return Err(no(OP, "offset does not exactly contain through point"));

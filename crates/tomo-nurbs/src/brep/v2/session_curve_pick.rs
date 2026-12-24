@@ -48,6 +48,25 @@ fn pick_parameter(c: Curve2D, pick: P) -> Result<f64> {
     }
 }
 fn signed_side(curves: &[Curve2D], pick: P) -> Result<f64> {
+    if let [Curve2D::Line { start, end }] = curves {
+        // One support needs orientation only, not a normalized distance. Form
+        // differences after lifting the represented inputs; a rounded zero
+        // (or nonzero) must not choose a side. Arithmetic limits fail closed.
+        use crate::brep::v2::projection::Dyadic as D;
+        let d = D::from_f64;
+        let x = d(start[0])?;
+        let y = d(start[1])?;
+        let dx = d(end[0])?.sub(x)?;
+        let dy = d(end[1])?.sub(y)?;
+        let qx = d(pick[0])?.sub(x)?;
+        let qy = d(pick[1])?.sub(y)?;
+        let side = dx.mul(qy)?.sub(dy.mul(qx)?)?.significand.signum();
+        return match side {
+            1 => Ok(1.),
+            -1 => Ok(-1.),
+            _ => Err(invalid("side pick lies on source")),
+        };
+    }
     let mut best: Option<(f64, f64)> = None;
     let mut ambiguous = false;
     for &c in curves {

@@ -53,6 +53,66 @@ fn wave_m1_pick_offset_cursor_selects_signed_side_or_throughpoint_and_preserves_
     }
 }
 #[test]
+fn single_line_offset_side_rejects_exact_collinearity_and_budget_exhaustion() {
+    let mut s = create(vec![
+        line("rail", p(0., 0., 0.), p(15., 20., 0.)),
+        line("keep", p(2., 2., 0.), p(6., 9., 0.)),
+    ]);
+    let before = s.export_checkpoint_json().unwrap();
+    for (distance, pick, reason) in [
+        (Some(5.), [3., 4.], "side pick lies on source"),
+        (None, [3., 4.], "side pick lies on source"),
+        (Some(0.), [-4., 3.], "expected positive offset distance"),
+        // Exact subtraction of widely separated exponents exceeds the
+        // bounded determinant budget. Do not fall back to a rounded sign.
+        (
+            Some(5.),
+            [2.0_f64.powi(500), 1.],
+            "bounded exact dyadic arithmetic profile",
+        ),
+    ] {
+        let edit = json!({"operation":"offset_picked","chart":xy(),"curve":"rail",
+            "distance":distance,"pick":pick,"output_prefix":"off"});
+        let error = picked(&mut s, edit).unwrap_err().to_string();
+        assert!(error.contains(reason), "{error}");
+        assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    }
+}
+
+#[test]
+fn single_line_offset_side_reverses_with_traversal_not_with_world_pick() {
+    for reverse in [false, true] {
+        let (a, b) = if reverse {
+            (p(3., 4., 0.), p(0., 0., 0.))
+        } else {
+            (p(0., 0., 0.), p(3., 4., 0.))
+        };
+        let mut s = create(vec![
+            line("rail", a, b),
+            line("keep", p(7., 1., 0.), p(9., 6., 0.)),
+        ]);
+        let edit = json!({"operation":"offset_picked","chart":xy(),"curve":"rail",
+            "distance":5.,"pick":[-4.,3.],"output_prefix":"off"});
+        picked(&mut s, edit).unwrap();
+        let expected = if reverse {
+            segment(-1., 7., -4., 3.)
+        } else {
+            segment(-4., 3., -1., 7.)
+        };
+        assert_eq!(curve(&s, "off:1"), expected);
+        assert_eq!(curve(&s, "rail"), Curve3D::Line { start: a, end: b });
+        assert_eq!(curve(&s, "keep"), segment(7., 1., 9., 6.));
+        let snapshot = s.export_checkpoint_json().unwrap();
+        let mut cold = KernelSessionV2::import_checkpoint_json("cold", &snapshot).unwrap();
+        cold.execute(KernelCommandV2::Undo {}).unwrap();
+        assert!(cold.entity(&id("off:1")).is_none());
+        cold.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(curve(&cold, "off:1"), expected);
+        assert_eq!(curve(&cold, "keep"), segment(7., 1., 9., 6.));
+    }
+}
+
+#[test]
 fn wave_m1_pick_extend_nearest_end_to_first_finite_boundary_undo() {
     for (x, expected) in [
         (0.1, segment(-2., 0., 8., 0.)),
@@ -361,4 +421,34 @@ fn wave_m1_pick_witness_uuid_seed_survives_later_splits_and_discarded_redo_branc
     cold.execute(KernelCommandV2::Redo {}).unwrap();
     cold.execute(KernelCommandV2::Redo {}).unwrap();
     assert_eq!(cold.document_graph(), Some(&kept));
+}
+
+#[test]
+fn through_point_oblique_offset_without_representable_scalar_distance() {
+    let mut s = create(vec![
+        line("rail", p(0., 0., 0.), p(4., 4., 0.)),
+        line("other", p(0., 0., 0.), p(2., 1., 0.)),
+    ]);
+    let cmd = |curve: &str, pick: [f64; 2]| {
+        json!({
+            "operation":"offset_picked","chart":xy(),"curve":curve,
+            "distance":null,"pick":pick,"output_prefix":"out"
+        })
+    };
+    let before = s.export_checkpoint_json().unwrap();
+    // Outside finite line; perpendicular translation not exactly binary64.
+    for bad in [cmd("rail", [10., 12.]), cmd("other", [0., 1.])] {
+        assert!(picked(&mut s, bad).is_err());
+        assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    }
+    picked(&mut s, cmd("rail", [1., 3.])).unwrap();
+    assert_eq!(curve(&s, "out:1"), segment(-1., 1., 3., 5.));
+    assert_eq!(curve(&s, "rail"), segment(0., 0., 4., 4.));
+    assert_eq!(curve(&s, "other"), segment(0., 0., 2., 1.));
+    let cp = s.export_checkpoint_json().unwrap();
+    let mut reopened = KernelSessionV2::import_checkpoint_json("cold", &cp).unwrap();
+    reopened.execute(KernelCommandV2::Undo {}).unwrap();
+    assert!(reopened.entity(&id("out:1")).is_none());
+    reopened.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(curve(&reopened, "out:1"), segment(-1., 1., 3., 5.));
 }
