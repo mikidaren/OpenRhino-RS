@@ -21,6 +21,12 @@ pub enum BlockEditV2 {
         #[serde(deserialize_with = "named_ids")]
         model_objects: Vec<DocumentIdV2>,
     },
+    /// Define and place its first identity occurrence as one graph/geometry edit.
+    /// The original world datum is retained; arbitrary base-point relocation is
+    /// not part of this operation.
+    DefineWithInitialInstance(
+        #[serde(deserialize_with = "named_initial_definition")] BlockInitialDefinitionV2,
+    ),
     Insert {
         instance: DocumentInstanceV2,
     },
@@ -49,6 +55,35 @@ pub enum BlockEditV2 {
         #[serde(deserialize_with = "named_rows")]
         outputs: Vec<BlockExplodeOutputV2>,
     },
+}
+/// Named payload of the bounded atomic Block operation. The associated instance
+/// uses the existing authored occurrence schema, not an implicit copy of geometry.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlockInitialDefinitionV2 {
+    #[serde(deserialize_with = "named_record")]
+    pub definition: DocumentDefinitionV2,
+    #[serde(deserialize_with = "named_ids")]
+    pub model_objects: Vec<DocumentIdV2>,
+    #[serde(deserialize_with = "named_record")]
+    pub instance: DocumentInstanceV2,
+}
+fn named_record<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> std::result::Result<T, D::Error> {
+    Named::<T>::deserialize(d).map(|Named(row)| row)
+}
+fn named_initial_definition<'de, D: Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<BlockInitialDefinitionV2, D::Error> {
+    named_record(d)
+}
+fn is_initial_identity(matrix: &[[f64; 4]; 4]) -> bool {
+    matrix.iter().enumerate().all(|(i, row)| {
+        row.iter().enumerate().all(|(j, &value)| {
+            value.to_bits() == (if i == j { 1.0_f64 } else { 0.0_f64 }).to_bits()
+        })
+    })
 }
 fn named_ids<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<DocumentIdV2>, D::Error> {
     // IDs are transparent strings, not named DTO rows.
@@ -195,7 +230,10 @@ fn explode_entity(
         return Err(refuse("occurrence orientation proof disagrees"));
     }
     match entity {
-        KernelEntityV2::Point { point, .. } => Ok(KernelEntityV2::Point { id: id.clone(), point: exact_point(m, *point)? }),
+        KernelEntityV2::Point { point, .. } => Ok(KernelEntityV2::Point {
+            id: id.clone(),
+            point: exact_point(m, *point)?,
+        }),
         KernelEntityV2::Body { body } => {
             let source = if reflected {
                 transform::mirror_body(body, transform::TransformAxis::X, 0., GEOMETRY_TOLERANCE)?
@@ -307,6 +345,49 @@ pub(super) fn prepare_block_edit(
                 }
             }
             candidate.definitions.push(definition);
+        }
+        BlockEditV2::DefineWithInitialInstance(BlockInitialDefinitionV2 {
+            definition,
+            model_objects,
+            instance,
+        }) => {
+            let existing = graph_ids(&candidate);
+            if !good_uuid(&definition.id)
+                || !good_uuid(&instance.id)
+                || definition.id == instance.id
+                || existing.contains(&definition.id)
+                || existing.contains(&instance.id)
+                || instance.definition != definition.id
+                || instance.owner != DocumentOwnerV2::Model
+                || instance.mode != DocumentObjectModeV2::Normal
+                || instance.material.is_some()
+                || instance.material_source != DocumentMaterialSourceV2::Layer
+                || !is_initial_identity(&instance.native_transform)
+                || !is_initial_identity(&instance.metre_transform)
+            {
+                return Err(refuse("atomic block requires fresh definition/instance UUIDs and a normal identity occurrence with layer material"));
+            }
+            // Both operations prepare private graph candidates; neither
+            // publishes geometry, changes revision or reserves identities.
+            // If Insert rejects (e.g. a blocked layer), no Define is visible.
+            delta = prepare_block_edit(
+                session,
+                &mut candidate,
+                BlockEditV2::Define {
+                    definition,
+                    model_objects,
+                },
+            )?;
+            let insertion =
+                prepare_block_edit(session, &mut candidate, BlockEditV2::Insert { instance })?;
+            if !insertion.removed.is_empty() || !insertion.added.is_empty() {
+                return Err(refuse(
+                    "initial block occurrence must not create or consume geometry",
+                ));
+            }
+            // Includes IDs retired by Undo/discarded history; the enclosing
+            // document transaction also performs the final graph/geometry check.
+            session.check_document_id_reservation(&candidate)?;
         }
         BlockEditV2::Insert { instance } => {
             if instance.owner != DocumentOwnerV2::Model
