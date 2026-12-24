@@ -230,3 +230,75 @@ fn nested_translation_preview_matches_flat_without_mutating_source() {
     assert_eq!(s.read("nested.json"), original);
     assert_eq!(s.read("seed.json"), seed);
 }
+
+#[test]
+fn nested_assembly_preview_accepts_real_long_history() {
+    const TARGET: usize = 10_230_013;
+    const NATIVE: usize = 64 * 1024 * 1024;
+    let s = Scratch::new();
+    let mut session = KernelSessionV2::new("nested-long-history").unwrap();
+    session
+        .execute(KernelCommandV2::Box {
+            id: BodyId("unit-body".into()),
+            placement: RigidPlacement::try_from(Plane {
+                origin: Vec3::new(0.5, 0., 0.),
+                ..Plane::xy()
+            })
+            .unwrap(),
+            width: 4.,
+            depth: 2.,
+            height: 3.,
+        })
+        .unwrap();
+    s.write(
+        "seed.json",
+        session.export_checkpoint_json().unwrap().as_bytes(),
+    );
+    let short_rev = author(&s, "short", "nested");
+    let short = s.read("short.json");
+    good(render(&s, "short.json", "short.png"));
+    let mut session = KernelSessionV2::import_checkpoint_json(
+        "long-history-proof",
+        std::str::from_utf8(&short).unwrap(),
+    )
+    .unwrap();
+    let toggle = |session: &mut KernelSessionV2| {
+        for visible in [false, true] {
+            let command: KernelCommandV2 = serde_json::from_value(edit(
+                "properties",
+                json!([{"type":"set_visibility","target":R1,"visible":visible}]),
+            ))
+            .unwrap();
+            session.execute(command).unwrap();
+        }
+    };
+    let before = session.export_checkpoint_json().unwrap().len();
+    toggle(&mut session);
+    let after = session.export_checkpoint_json().unwrap().len();
+    let growth = after.checked_sub(before).filter(|n| *n > 0).unwrap();
+    let pairs = (TARGET + 64 * 1024).saturating_sub(after).div_ceil(growth) + 1;
+    assert!(pairs <= 2048, "unexpected serialized history growth");
+    for _ in 0..pairs {
+        toggle(&mut session);
+    }
+    assert_eq!(session.revision(), short_rev + 2 * (pairs as u64 + 1));
+    let long = session.export_checkpoint_json().unwrap().into_bytes();
+    assert!(
+        long.len() > TARGET && long.len() < NATIVE,
+        "actual history size {}",
+        long.len()
+    );
+    s.write("long.json", &long);
+    let r = good(render(&s, "long.json", "long.png"));
+    assert_eq!(r["body_count"], 2);
+    assert_eq!(r["assembly"]["occurrence_body_count"], 2);
+    assert_eq!(r["assembly"]["model_instance_count"], 2);
+    assert_eq!(r["assembly"]["authored_material_body_count"], 2);
+    assert_eq!(s.read("long.png"), s.read("short.png"));
+    assert_eq!(s.read("long.json"), long);
+    eprintln!(
+        "actual checkpoint {} bytes, preview {} bytes",
+        long.len(),
+        s.read("long.png").len()
+    );
+}
