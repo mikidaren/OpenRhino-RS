@@ -11,7 +11,8 @@ use super::session_document::{
 use super::*;
 use crate::brep::v2::{
     sweep_extrude::{
-        create_extrude_profile, create_planar_srf, create_sweep1, PlanarProfile, ProfileSegment,
+        create_extrude_profile, create_extrude_profile_open, create_planar_srf, create_sweep1,
+        PlanarProfile, ProfileSegment,
     },
     Face, LoopId, PCurve2D, ShellKind, Surface3D,
 };
@@ -149,7 +150,7 @@ fn circle_profile(id: BodyId, frame: Plane, radius: f64, delta: Vec3) -> Result<
         ],
         holes: vec![],
     };
-    let mut body = create_extrude_profile(
+    let mut body = create_extrude_profile_open(
         id,
         &profile,
         displacement_local(placement, delta),
@@ -234,7 +235,7 @@ fn closed_linear_profile(id: BodyId, curve: &NurbsCurve, delta: Vec3) -> Result<
             .collect(),
         holes: vec![],
     };
-    let mut body = create_extrude_profile(
+    let mut body = create_extrude_profile_open(
         id,
         &profile,
         displacement_local(placement, delta),
@@ -324,7 +325,10 @@ fn extrude_curve(id: BodyId, curve: &Curve3D, delta: Vec3) -> Result<BrepBodyV2>
     match curve {
         Curve3D::Line { start, end } => line_sheet(id, *start, *end, delta),
         Curve3D::Circle { frame, radius } => circle_profile(id, *frame, *radius, delta),
-        Curve3D::NurbsCurve { curve } if curve.closed => closed_linear_profile(id, curve, delta),
+        Curve3D::NurbsCurve { curve } if curve.closed => {
+            closed_linear_profile(id.clone(), curve, delta)
+                .or_else(|_| open_sweep(id, curve.clone(), delta))
+        }
         Curve3D::NurbsCurve { curve } if curve.degree == 1 && curve.control_points.len() == 2 => {
             line_sheet(id, curve.start_point(), curve.end_point(), delta)
         }

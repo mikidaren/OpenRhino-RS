@@ -483,17 +483,17 @@ fn mixed_source_native_extrusion_retains_originals_and_one_history() {
                 let key = EntityIdV2(id.into());
                 assert_eq!(before.entity(&key), after.entity(&key));
             }
-            assert_eq!(body(&after, "line-out").shells[0].kind, ShellKind::Open);
-            for id in ["circle-out", "rect-out", "sheet-out"] {
-                assert_eq!(body(&after, id).shells[0].kind, ShellKind::Outer);
+            for id in ["line-out", "circle-out", "rect-out"] {
+                assert_eq!(body(&after, id).shells[0].kind, ShellKind::Open);
             }
+            assert_eq!(body(&after, "sheet-out").shells[0].kind, ShellKind::Outer);
             assert!(
-                (tomo_nurbs::brep::v2::measure::measure(body(&after, "rect-out"))
+                (tomo_nurbs::brep::v2::measure::measure(body(&after, "sheet-out"))
                     .unwrap()
                     .volume
-                    - 24.)
+                    - 2. * (12. - std::f64::consts::FRAC_PI_4))
                     .abs()
-                    < 1e-8
+                    < 1e-6
             );
             if linked {
                 let graph = after.document_graph().unwrap();
@@ -600,7 +600,7 @@ fn oblique_source_extrusion_preserves_analytic_profiles_and_face_scope() {
     );
     assert_eq!(
         body(&after, "weighted-result").shells[0].kind,
-        ShellKind::Outer
+        ShellKind::Open
     );
     assert_eq!(body(&after, "face-result").shells[0].kind, ShellKind::Outer);
     assert!(
@@ -608,14 +608,6 @@ fn oblique_source_extrusion_preserves_analytic_profiles_and_face_scope() {
             .unwrap()
             .volume
             - 24.)
-            .abs()
-            < 1e-8
-    );
-    assert!(
-        (tomo_nurbs::brep::v2::measure::measure(body(&after, "weighted-result"))
-            .unwrap()
-            .volume
-            - 12.)
             .abs()
             < 1e-8
     );

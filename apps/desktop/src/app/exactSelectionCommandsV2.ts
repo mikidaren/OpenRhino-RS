@@ -7,6 +7,7 @@ type Ports=Readonly<{
   currentView:()=>KernelReadProjectionV2|undefined;
   currentLease:()=>KernelReadLeaseV2|undefined;
   picks:ReturnType<typeof createExactInteractionSelectionV2>;
+  lastCreatedIds?:()=>readonly string[];
   log:(level:"info"|"error"|"result",message:string)=>void;
 }>;
 
@@ -14,7 +15,7 @@ type Ports=Readonly<{
  * legacy selected IDs, fake topology classification, or native hit claim.
  * Failure leaves the prior selection intact. */
 export function dispatchExactSelectionCommandV2(name:string,ports:Ports):boolean {
-  const filter=name==="SelCrv"?"curve":name==="SelPt"?"point":name==="SelAll"||name==="Invert"?"all":undefined;
+  const filter=name==="SelCrv"?"curve":name==="SelPt"?"point":name==="SelAll"||name==="Invert"||name==="SelLast"?"all":undefined;
   const reject=(reason:string)=>{ports.log("info",name+": "+reason+" No selection changed.");return true;};
   if(name==="SelSrf"||name==="SelPolysrf")return reject("Native surface and polysurface classification is unavailable.");
   if(!filter)return false;
@@ -30,6 +31,16 @@ export function dispatchExactSelectionCommandV2(name:string,ports:Ports):boolean
   if(!bodies.every(binding.ownsBody)||!curves.every(binding.ownsCurve)||!(points??[]).every(binding.ownsPoint))
     return reject("Renderer selection authority expired.");
   let selected=result.hits;
+  if(name==="SelLast"){
+    const ids=new Set(ports.lastCreatedIds?.()??[]);
+    if(!ids.size)return reject("No recently created exact objects.");
+    const matchedBodies=bodies.filter(p=>ids.has(p.bodyId));
+    const matchedCurves=curves.filter(p=>ids.has(p.entityId));
+    const matchedPoints=points?.filter(p=>ids.has(p.entityId));
+    if(matchedBodies.length+matchedCurves.length+(matchedPoints?.length??0)===0)
+      return reject("No accessible recent exact objects. Check hidden or locked layers.");
+    selected={bodies:matchedBodies,curves:matchedCurves,points:matchedPoints};
+  }
   if(name==="Invert"){
     if(snapshot.view&&snapshot.view!==view)return reject("The prior selection is stale.");
     const priorBodies=snapshot.group?.bodies??(snapshot.body?[snapshot.body.pick]:[]);
