@@ -112,7 +112,10 @@ export function pickKernelAt(
     }
   }
   const allowed=host.allows(intent==="body"?"solid":"subObject");
-  const hit=exact&&display.pickV2(exact,ray,camera,ordinary,allowed&&down.exactViewAtDown===exact.view,radius);
+  const hit=exact&&display.pickV2(exact,ray,camera,ordinary,allowed&&samePane&&down.exactViewAtDown===exact.view,radius);
+  // A stale press on exact geometry consumes the gesture but must not
+  // publish (or clear) a selection, or fall through to a legacy edit.
+  if(hit&&!samePane)return true;
   if(publish){
     const id=hit?.pick?.bodyId,cache=exact?.view.caches.find(item=>item.bodyId===id);
     const body=cache&&id&&!host.lockedBodies.includes(id)?exact?.resolveBody(cache):undefined;
