@@ -5,7 +5,7 @@ import {isOrderedExactEdit} from "../../orderedExactEditV2";
 import {isExactOrganizationNameV2} from "../../exactOrganizationV2";
 import {exactPointDefinitionV2,keepsExplicitExactCurveV2} from "../../exactPointCatalogV2";
 import {startExactPointCommandV2} from "../../exactPointCommandV2";
-import {parseExactLinearArrayInlineV2,startExactArrayV2} from "../../exactArrayToolV2";
+import {parseExactLinearArrayInlineV2,parseExactPolarArrayOptionsV2,startExactArrayV2} from "../../exactArrayToolV2";
 import type { CommandLog } from "./commandContracts";
 import { isModelCommandV2,type createWorkbenchFeaturePickerV2 } from "../../workbenchFeaturePickerV2";
 import { isWorkbenchExportV2,parseWorkbenchExportV2 } from "../../workbenchExportOptionsV2";
@@ -156,14 +156,15 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   }
   if(locked && (name==="Array" || name==="ArrayLinear" || name==="ArrayPolar")){
     solidTool.cancel(); exactSurface.cancel(false); exactCurveEdit.cancel(false);
-    const axis=name==="ArrayPolar"?/^_?Axis\s*=\s*(CPlane|WorldZ)$/i.exec(raw.trim())?.[1].toLowerCase():undefined;
+    const polar=name==="ArrayPolar"?parseExactPolarArrayOptionsV2(raw,rhinoOptionsRef.current.units):undefined;
+    if(typeof polar==="string"){log("info",polar);return;}
     const inline=name==="ArrayLinear"?parseExactLinearArrayInlineV2(raw,rhinoOptionsRef.current.units):undefined;
     if(typeof inline==="string"){log("info",inline);return;}
-    if((raw.trim()&&!axis&&!inline)||parsed.inMacro||ownsAiSession||!ports.setArraySession||interactiveSessionRef.current){
-      log("info",name+": use standalone viewport picks; ArrayPolar may specify Axis=CPlane or Axis=WorldZ. No geometry changed.");return;
+    if((raw.trim()&&!polar&&!inline)||parsed.inMacro||ownsAiSession||!ports.setArraySession||interactiveSessionRef.current){
+      log("info",name+": use standalone viewport picks; ArrayPolar may specify Count, Angle, and Axis. No geometry changed.");return;
     }
     const ready=startExactArrayV2(name,viewV2,exactPicks.get,exactV2,()=>cplaneRef.current,log,
-      {Axis:axis?(axis==="cplane"?"CPlane":"WorldZ"):undefined,draft:ports.exactArrayDraft,inlineLinear:inline,readUnits:()=>rhinoOptionsRef.current.units,
+      {Axis:polar?.Axis,draft:ports.exactArrayDraft,inlineLinear:inline,inlinePolar:polar&&(polar.count!==undefined||polar.angle!==undefined)?polar:undefined,readUnits:()=>rhinoOptionsRef.current.units,
         readView:documentStore.getKernelReadProjectionV2,
         readAuthority:()=>({selectionVersion:exactPicks.version,planeVersion:cplaneRef.version??0})});
     if(ready.session) ports.setArraySession(ready.session);

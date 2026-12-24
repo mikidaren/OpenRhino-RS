@@ -31,6 +31,8 @@ it("stages before confirmation and consumes one actual full-output acknowledgeme
   expect(t.controller.commitPreviewOutputs).not.toHaveBeenCalled();
   t.view()?.rendered(["a","b"],projection);
   await step();
+  expect(t.controller.commitPreviewOutputs).not.toHaveBeenCalled();
+  t.broker.confirm(t.request);await step();
   expect(t.controller.commitPreviewOutputs).toHaveBeenCalledTimes(1);expect(t.view()).toBeUndefined();
   expect(t.report).toHaveBeenCalledWith("result",expect.stringContaining("One Undo"));
 });
