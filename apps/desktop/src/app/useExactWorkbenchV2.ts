@@ -1,3 +1,5 @@
+import {startSelectedUnionV2} from "./selectedUnionV2";
+import {useExactUnionDraftV2} from "./useExactUnionDraftV2";
 import type {M2Ghost} from "./m2ToolPortsV2";
 import {createM2WorkbenchV2} from "./m2WorkbenchV2";
 import {orderedWorkbenchV2} from "./orderedWorkbenchV2";
@@ -84,7 +86,9 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
   // alive through pointer-up, but invalidate it on cancellation or replacement.
   const primitiveGate=useMemo(createExactLineStartGateV2,[]);
   const exactPicks = useMemo(createExactInteractionSelectionV2, []);
-  const arrayPreview=useExactArrayDraftV2(log);
+  const arrayPreview=useExactArrayDraftV2(log),unionPreview=useExactUnionDraftV2(log);
+  useEffect(()=>exactPicks.subscribe(unionPreview.tool.invalidate),[exactPicks,unionPreview.tool]);
+  useEffect(()=>{unionPreview.tool.invalidate();},[unionPreview.tool,cplaneRef.version,readV2,kernelDocumentSession]);
   useEffect(()=>exactPicks.subscribe(arrayPreview.tool.invalidate),[exactPicks,arrayPreview.tool]);
   useEffect(()=>subscribeViewportInteractionTransition(arrayPreview.tool.invalidate),[arrayPreview.tool]);
   useEffect(()=>{arrayPreview.tool.invalidate();},[arrayPreview.tool,cplaneRef.version,readV2,kernelDocumentSession]);
@@ -175,13 +179,18 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
   const [nativePreview,setNativePreview]=useState<M2Ghost>();
   const [boxPreview,paintBoxPreview]=useState<M2Ghost>();
   const [orderedPicking,setOrderedPicking]=useState(false);
+  const startUnion=useCallback((name:string,raw:string,authorized?:()=>boolean)=>startSelectedUnionV2(name,raw,authorized,{
+    selection:exactPicks,owner:exactV2.active,current:exactV2.current,published:documentStore.getKernelReadProjectionV2,
+    binding:()=>surfaceLive.current.bodyBindingV2,planeVersion:()=>cplaneRef.version,stage:unionPreview.tool.stage,report:log,
+    blocked:id=>hiddenMeshIdsRef.current.includes(id)||lockedMeshIdsRef.current.includes(id)||deletedMeshIdsRef.current.includes(id),
+  }),[exactPicks,exactV2,documentStore,cplaneRef,unionPreview.tool,log,hiddenMeshIdsRef,lockedMeshIdsRef,deletedMeshIdsRef]);
   const ordered=useMemo(()=>orderedWorkbenchV2({
     splitPreview:{paint:setNativePreview,async peek(lease,cmd,kinds){
       const owner=exactV2.active(),r=await owner?.controller.peekM2(lease,cmd,kinds);if(owner!==exactV2.active()||r?.kind!=="projection")return;
       const v=r.projection;return {lease,bodies:v.caches,curves:v.curveCaches??[],points:v.pointCaches??[]};
     }},
     makeExtra:selected=>createM2WorkbenchV2({
-      selected,current:exactV2.current,clear:exactPicks.clear,mint:()=>uid("exact"),report:log,
+      selected,stageSelectedUnion:allow=>startUnion("BooleanUnion","",allow),current:exactV2.current,clear:exactPicks.clear,mint:()=>uid("exact"),report:log,
       session:()=>surfaceLive.current.readPointSession(),setSession:s=>surfaceLive.current.setPointSession(s),
       paint:setNativePreview,execute:(lease,cmd)=>exactV2.active()?.controller.execute(lease,cmd)??Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),
       async peek(lease,cmd){const owner=exactV2.active(),r=await owner?.controller.peekM2(lease,cmd);if(owner!==exactV2.active()||r?.kind!=="projection")return;
@@ -198,7 +207,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       return cache?{lease,cache}:undefined;
     },
     paint:setCornerPreview,mint:()=>uid("exact"),report:log,
-  }),[documentStore,exactV2,exactPicks,log,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef]);
+  }),[documentStore,exactV2,exactPicks,log,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef,startUnion]);
   const cornerTool=useMemo(()=>createExactCornerToolV2({
     current:exactV2.current,
     resolve(pick){
@@ -221,17 +230,19 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     },
     paint:setCornerPreview,report:log,
   }),[exactV2,documentStore,log,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef]);
-  useEffect(()=>subscribeViewportInteractionTransition(()=>{cornerTool.cancel(false);ordered.cancel(false);}),[cornerTool,ordered]);
+  useEffect(()=>subscribeViewportInteractionTransition(()=>{cornerTool.cancel(false);ordered.cancel(false);unionPreview.tool.cancel(true);}),[cornerTool,ordered,unionPreview.tool]);
   const curveTools=useMemo(()=>({
     start(name:string,raw:string,units:MeasurementUnit,frame:KernelDisplayPlacementV2,authorized?:()=>boolean){
       ordered.cancel(false);cornerTool.cancel(false);exactCurveEdit.cancel(false);
+      unionPreview.tool.cancel();
+      if(startUnion(name,raw,authorized))return true;
       return ordered.start(name,raw,units,frame,authorized)||cornerTool.start(name,raw,units,frame)||exactCurveEdit.start(name,raw,units,frame);
     },
-    cancel(announce?:boolean){const a=cornerTool.cancel(announce),b=ordered.cancel(announce);return exactCurveEdit.cancel(announce)||a||b;},
-    finish:async()=>ordered.active()?ordered.finish():cornerTool.finish()||await exactCurveEdit.finish(),
-    retireOrdered:()=>ordered.cancel(false),
-    text:(raw:string)=>ordered.text(raw)||cornerTool.text(raw),active:()=>ordered.active()||cornerTool.active()||exactCurveEdit.awaitingConfirmation(),
-  }),[cornerTool,exactCurveEdit,ordered]);
+    cancel(announce?:boolean){const a=cornerTool.cancel(announce),b=ordered.cancel(announce),c=unionPreview.tool.cancel(announce);return exactCurveEdit.cancel(announce)||a||b||c;},
+    finish:async()=>unionPreview.tool.active()?true:ordered.active()?ordered.finish():cornerTool.finish()||await exactCurveEdit.finish(),
+    retireOrdered:()=>unionPreview.tool.cancel()||ordered.cancel(false),
+    text:(raw:string)=>ordered.text(raw)||cornerTool.text(raw),active:()=>unionPreview.tool.active()||ordered.active()||cornerTool.active()||exactCurveEdit.awaitingConfirmation(),
+  }),[cornerTool,exactCurveEdit,ordered,unionPreview.tool,startUnion]);
   const viewV2=useMemo(()=>{
     if (!bodyBindingV2 || !subBindingV2) return;
     const clearLegacy = () => {
@@ -363,5 +374,5 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
   }, [exactV2, exactSurface, curveTools, kernelDocumentSession]);
   return {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks, paintBoxPreview,
     clearExactSelectionV2, inspectExactMass, featurePicker, exactCurveEdit:curveTools, viewV2,
-    onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,onBeginExactSketchPullV2, selectedExactGroup,exitExactGroup,solidTool, solidCancelRef,arrayPreview};
+    onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,onBeginExactSketchPullV2, selectedExactGroup,exitExactGroup,solidTool, solidCancelRef,arrayPreview,unionPreview};
 }

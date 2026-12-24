@@ -7,6 +7,7 @@ import type {MeasurementUnit} from "../core/measurement";
 export type M2Ghost=Readonly<{lease:ExactAuthoringLeaseV2;bodies:readonly KernelRenderCacheV2[];curves:readonly KernelCurveRenderCacheV2[];points:readonly KernelPointCacheV2[]}>;
 export type M2Command=Readonly<Record<string,unknown>>;
 export type M2ToolPorts={
+  stageSelectedUnion?(authorized:()=>boolean):boolean;
   current():ExactAuthoringLeaseV2|undefined;selected():EditHit[];clear():void;mint():string;
   session():InteractiveSessionState|null;setSession(s:InteractiveSessionState|null):void;
   peek(lease:ExactAuthoringLeaseV2,command:M2Command):Promise<M2Ghost|undefined>;

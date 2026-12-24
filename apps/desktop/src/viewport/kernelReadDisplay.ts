@@ -104,6 +104,7 @@ export class KernelReadDisplay {
   #nativeGhost?:ReturnType<typeof mountNativeBatchGhostV2>;
   #bodyById=new Map<string,BodyResident>();
   #activeMasks=new Map<THREE.Object3D,()=>void>();
+  #retireUnionMask?:()=>void;
   #bodyBounds=new Map<string,{basis:THREE.Matrix3;offsets:THREE.Box3}>();
   #curveById=new Map<string,CurveResident>();
   #highlightedCurves=new Set<CurveResident>();
@@ -129,6 +130,7 @@ export class KernelReadDisplay {
 
   setMode(mode:DisplayMode) {
     if(this.#mode===mode)return;
+    this.#retireUnionMask?.();
     this.#mode=mode;
     styleExactPresentation(this.#surface,mode,"surface");
     // Rendered uses the existing physically lit scene, with less diffuse
@@ -148,6 +150,7 @@ export class KernelReadDisplay {
     // Resident identity is presentation only. Reused buffers never retain
     // a previous frame's gesture receipts, overlays, or transient masks.
     if(exactChanged){
+      this.#retireUnionMask?.();
       this.#commandSelectionEpoch++;
       this.setNativeBatchGhost();
       this.setCornerPreview();
@@ -271,6 +274,7 @@ export class KernelReadDisplay {
   }
 
   clip(planes:THREE.Plane[]) {
+    if(planes.length)this.#retireUnionMask?.();
     if(Boolean(this.#wire.clippingPlanes?.length)!==Boolean(planes.length)){
       this.#curveClipEpoch++;
       this.#commandSelectionEpoch++;
@@ -441,6 +445,7 @@ export class KernelReadDisplay {
 
   setExactSelectionV2(view:KernelReadProjectionV2|undefined,pick?:KernelDisplayPickV2,group?:ExactMarqueeSelectionV2,
       intent:"body"|"subObject"="body",subObjects:readonly KernelDisplayPickV2[]=[]) {
+    this.#retireUnionMask?.();
     for(const overlay of this.#localOverlays){
       overlay.removeFromParent();
       for(const child of overlay.children)(child as THREE.Mesh).geometry.dispose();
@@ -710,7 +715,7 @@ export class KernelReadDisplay {
   }
 
   maskV2(view:KernelReadProjectionV2,bodyId:string) {
-    if(this.#frameV2!==view)return;
+    if(this.#frameV2!==view||this.#retireUnionMask)return;
     const row=this.#bodyById.get(bodyId);
     if(!row||!objectVisible(row.surface))return;
     const {surface,wire}=row, surfaceVisible=surface.visible, wireVisible=wire.visible;
@@ -721,13 +726,46 @@ export class KernelReadDisplay {
     };
     return {
       hide:()=>{
-        if(this.#frameV2!==view||this.#activeMasks.has(surface)||!objectVisible(surface))return;
+        if(this.#frameV2!==view||this.#retireUnionMask||this.#activeMasks.has(surface)||!objectVisible(surface))return;
         this.#commandSelectionEpoch++;
         this.#activeMasks.set(surface,restore);
         surface.visible=false;wire.visible=false;
       },
       restore,
+      current:()=>this.#frameV2===view&&this.#bodyById.get(bodyId)===row&&
+        this.#activeMasks.get(surface)===restore&&!surface.visible&&!wire.visible&&
+        !!surface.parent&&visible(surface.parent),
     };
+  }
+
+  /** All-or-nothing presentation mask for a native union replacement.
+   * A new projection, selection, mode or clip state retires the mask. */
+  maskUnionReplacementV2(view:KernelReadProjectionV2,operands:readonly string[],onRetired:()=>void){
+    if(this.#frameV2!==view||view.documentGraph||!this.#surface.colorWrite||!this.#surface.depthWrite||
+      !this.group.parent||!objectVisible(this.group)||
+      this.#wire.clippingPlanes?.length||this.#localOverlays.length||this.#activeMasks.size||
+      this.#retireUnionMask||operands.length<3||operands.length>16||
+      [...operands].some(id=>typeof id!=="string"||!id.trim())||new Set(operands).size!==operands.length)return;
+    const masks=operands.map(id=>this.maskV2(view,id));
+    if(masks.some(m=>!m))return;
+    const valid=masks.flatMap(m=>m?[m]:[]);
+    for(const m of valid)m.hide();
+    if(!valid.every(m=>m.current())){
+      for(const m of valid)m.restore();
+      return;
+    }
+    let live=true;
+    const restore=()=>{
+      if(!live)return;
+      live=false;
+      if(this.#retireUnionMask===retire)this.#retireUnionMask=undefined;
+      for(const m of valid)m.restore();
+    };
+    const retire=()=>{restore();onRetired();};
+    this.#retireUnionMask=retire;
+    return {maskedIds:Object.freeze([...operands]),current:()=>live&&this.#retireUnionMask===retire&&
+      this.#activeMasks.size===valid.length&&valid.every(m=>m.current())&&
+      !!this.group.parent&&!this.#wire.clippingPlanes?.length&&objectVisible(this.group),restore};
   }
 
   #hit(ray:THREE.Raycaster,camera:THREE.Camera,ordinary:THREE.Object3D[],
