@@ -1,3 +1,4 @@
+import {dotPt} from "./cplane";
 import { surfaceDistancePoint } from "./surfaceDistancePoint";
 import {
   cplaneZAxis, cplanePointToWorld, crossPt, normalizeCPlane, projectToCPlane, sameCPlane,
@@ -800,6 +801,7 @@ export function usesLineCPlane(preset: CameraPreset, session: InteractiveSession
 }
 
 export function commandDrawingFrame(preset: CameraPreset, session: InteractiveSessionState, cp?: CPlaneState) {
+  if(session.exactBoxPlane)return session.exactBoxPlane;
   const pf = session.viewportPointFrame;
   if (pf?.anyPane) {
     const base = pf.basePlane ?? pf.plane;
@@ -835,6 +837,14 @@ export function computeInteractivePoint(
 
   if (session.pickConstraint.kind === "surface-distance") {
     const {basePoint,axis} = session.pickConstraint;
+    if(session.exactBoxPlane&&a.osnap){
+      const snap=ctx.findOsnapHit(clientX,clientY,preset);
+      if(snap){
+        const h=dotPt([snap.point[0]-basePoint[0],snap.point[1]-basePoint[1],snap.point[2]-basePoint[2]],axis);
+        const point:[number,number,number]=[basePoint[0]+h*axis[0],basePoint[1]+h*axis[1],basePoint[2]+h*axis[2]];
+        return point.every(Number.isFinite)?{point,snap}:null;
+      }
+    }
     const point=surfaceDistancePoint(basePoint,axis,ray.ray,a.gridSnap?step:0);
     return point?{point,snap:null}:null;
   }
@@ -891,7 +901,7 @@ export function computeInteractivePoint(
       const normal = new THREE.Vector3(...cplaneZAxis(frame));
       const offset = new THREE.Vector3(...fixedPoint).sub(new THREE.Vector3(...origin)).dot(normal);
       frame.origin = new THREE.Vector3(...origin).addScaledVector(normal, offset).toArray();
-      if (snap && !a.osnapProject) {
+      if (snap && !a.osnapProject && !session.exactBoxPlane) {
         const {u,v} = projectToCPlane(frame, snap.point);
         snap = { ...snap, point: cplanePointToWorld(frame, u, v) };
       }
@@ -1063,7 +1073,10 @@ export function computeInteractivePoint(
   const orthoActive = pointerOrtho(a.ortho,shiftKey);
   const orthoAngleDegRaw = finiteOr(ctx.options?.modelingAids.orthoAngleDeg, 90);
   const orthoAngleDeg = orthoAngleDegRaw > 0 ? orthoAngleDegRaw : 90;
-  if (orthoActive && lastPair) {
+  if(session.exactBoxPlane&&boxBaseCorner&&shiftKey&&lastPair){
+    const du=u-lastPair[0],dv=v-lastPair[1],size=Math.max(Math.abs(du),Math.abs(dv));
+    u=lastPair[0]+Math.sign(du||1)*size;v=lastPair[1]+Math.sign(dv||1)*size;
+  } else if (orthoActive && lastPair) {
     const [lastU, lastV] = lastPair;
     if (orthoAngleDeg >= 89) {
       if (Math.abs(u - lastU) >= Math.abs(v - lastV)) {

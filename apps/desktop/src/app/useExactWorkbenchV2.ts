@@ -173,6 +173,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
   }), [documentStore, exactV2, log]);
   const [cornerPreview,setCornerPreview]=useState<ExactCornerPreviewV2>();
   const [nativePreview,setNativePreview]=useState<M2Ghost>();
+  const [boxPreview,paintBoxPreview]=useState<M2Ghost>();
   const [orderedPicking,setOrderedPicking]=useState(false);
   const ordered=useMemo(()=>orderedWorkbenchV2({
     splitPreview:{paint:setNativePreview,async peek(lease,cmd,kinds){
@@ -242,7 +243,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       if(!hits||hits.bodies.length+hits.curves.length+(hits.points?.length??0)<2)return false;
       return acceptWorkbenchMarqueeV2({...bodyBindingV2,...subBindingV2},exactV2.current(),documentStore.getKernelReadProjectionV2(),exactPicks,hits,"replace");
     };
-    return {...bodyBindingV2,...subBindingV2,orderedPicking,nativePreview,
+    return {...bodyBindingV2,...subBindingV2,orderedPicking,nativePreview:nativePreview??boxPreview,
       groupEdit:{current:exactGroup.current,doubleClick(view:typeof bodyBindingV2.view){
         if(view!==documentStore.getKernelReadProjectionV2())return false;
         const result=exactGroup.doubleClick(view,exactWholeSelectionEntityIdsV2(exactPicks.get(),view));
@@ -290,7 +291,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
         startTransition(()=>log("info",intent==="body"?"Exact body selected.":pick.kind==="face"?"Exact face selected.":"Exact edge selected."));
       },
     };
-  },[bodyBindingV2,subBindingV2,featurePicker,exactV2,exactSurface,exactCurveEdit,ordered,orderedPicking,nativePreview,curveTools,cornerTool,cornerPreview,exactPicks,exactGroup,exactBlockFromView,clearExactSelectionV2,clearLegacySelection,blueprintFocusRef,log]);
+  },[bodyBindingV2,subBindingV2,featurePicker,exactV2,exactSurface,exactCurveEdit,ordered,orderedPicking,nativePreview,boxPreview,curveTools,cornerTool,cornerPreview,exactPicks,exactGroup,exactBlockFromView,clearExactSelectionV2,clearLegacySelection,blueprintFocusRef,log]);
   const onExactMarquee = useCallback((hits:ExactPickGroupV2, mode:ExactPickModeV2) => {
     if (ordered.marquee(hits,mode)){
       acceptWorkbenchMarqueeV2(viewV2, exactV2.current(), documentStore.getKernelReadProjectionV2(), exactPicks, hits, "add");
@@ -360,7 +361,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     exactV2.dropStale();
     return () => { exactSurface.cancel(false); curveTools.cancel(false); };
   }, [exactV2, exactSurface, curveTools, kernelDocumentSession]);
-  return {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks,
+  return {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks, paintBoxPreview,
     clearExactSelectionV2, inspectExactMass, featurePicker, exactCurveEdit:curveTools, viewV2,
     onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,onBeginExactSketchPullV2, selectedExactGroup,exitExactGroup,solidTool, solidCancelRef,arrayPreview};
 }

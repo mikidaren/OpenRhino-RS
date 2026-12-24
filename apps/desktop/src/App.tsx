@@ -929,7 +929,7 @@ export default function App() {
   },[syncNativeSubDSelection]);
   const clearLegacySelection=useClearLegacySelectionV2(clearLegacySubObjects,selectedMeshIdsRef,selectedCurveIdsRef,setSelectedMeshIds,setSelectedCurveIds);
   const exactBlockFromView=useRef<ReturnType<typeof useExactPointToolsV2>["exactOrganization"]["startBlockEdit"]>();
-  const {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks, clearExactSelectionV2,
+  const {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks, paintBoxPreview, clearExactSelectionV2,
     inspectExactMass, featurePicker, exactCurveEdit, viewV2, onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,onBeginExactSketchPullV2,
     solidTool, solidCancelRef,selectedExactGroup,exitExactGroup,arrayPreview} = useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRef,
     hiddenMeshIdsRef, lockedMeshIdsRef, deletedMeshIdsRef, clearLegacySelection, blueprintFocusRef,cplaneRef,exactBlockFromView,readPointSession:()=>interactiveSessionRef.current,setPointSession(next){interactiveSessionRef.current=next;setInteractiveSession(next);}});
@@ -2835,7 +2835,7 @@ export default function App() {
   },[bakePublication,documentStore,exactEligible,exactV2,graphRef,log,result]);
 
   const {exactContour, runExactPrimitiveV2, exactMove, exactLine, exactAngle, lineLayerReady, exactOrganization} =
-    useExactPointToolsV2({exactV2, viewV2, exactPicks, documentStore, primitiveGate, exactEligible, log,
+    useExactPointToolsV2({exactV2, viewV2, exactPicks, documentStore, primitiveGate, exactEligible, log,paintBoxPreview,hoverPoint,readPlaneVersion:()=>cplaneRef.version,
       units: rhinoOptions.units, zh: lang === "zh-CN", readUnits: () => rhinoOptionsRef.current.units,
       readPlane: () => cplaneRef.current, readSession: () => interactiveSessionRef.current,
       readLayer:()=>activeLayerRef.current,layerExists:name=>layersRef.current.some(l=>l.name.toLowerCase()===name.toLowerCase()),
@@ -3673,7 +3673,7 @@ export default function App() {
     triggerOpenProject,
   }, input);
   const bindCommandConstructionPlaneStep = () => bindCommandConstructionPlane({
-    setCplane, cplaneRef, cplaneStackRef, log, pushHistory,
+    setCplane, cplaneRef, cplaneStackRef, log, pushHistory, pristineRhino: () => viewportInteractionProfile() === "rhino" && !exactV2.active() && exactEligible(),
   });
   const executeParsedBody = useParsedCommandDispatcher({
     angleCommand, measurementCommand, canonicalDeleteCommand, extrudeSurfaceCommand,

@@ -8,6 +8,7 @@ interface BindCommandConstructionPlanePorts {
   cplaneStackRef: React.MutableRefObject<{ stack: CPlaneState[]; index: number; }>;
   log: CommandLog;
   pushHistory: () => void;
+  pristineRhino(): boolean;
 }
 
 export function bindCommandConstructionPlane(ports: BindCommandConstructionPlanePorts) {
@@ -16,7 +17,9 @@ export function bindCommandConstructionPlane(ports: BindCommandConstructionPlane
   } = ports;
   /* ---- Construction plane (CPlane) ---- */
   const setCPlaneLive = (next: CPlaneState, label: string) => {
-    pushHistory();
+    // A view change has its own stack. A legacy checkpoint here would make
+    // this pristine document ineligible for its first native modeling command.
+    if (!ports.pristineRhino()) pushHistory();
     const normalized = normalizeCPlane(next);
     cplaneRef.current = normalized;
     setCplane(normalized);
