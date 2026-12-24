@@ -277,3 +277,43 @@ pub fn import_native_3dm_document_at(
     Ok((native, receipt))
 }
 
+/// Review-only geometry reference admission. The calling host must retain the
+/// entire original 3DM; the fresh native graph preserves a warning even when
+/// Settings is the only unrepresented table. No opaque content is installed
+/// into the native document or interpreted as execution instructions.
+pub fn import_native_3dm_reference_at(
+    bytes: &[u8],
+    session: &mut KernelSessionV2,
+    expected_revision: u64,
+) -> Result<(Native3dmGeometryFile, KernelReplyV2, Native3dmTableCoverage), KernelSessionErrorV2> {
+    let coverage = inspect_native_3dm_reference_metadata(bytes)?;
+    let mut native = read_native_3dm(bytes)?;
+    // Nonempty other ancillary data is not part of this reference profile.
+    // The native parser has already traversed every table's end marker.
+    if native
+        .omitted_tables
+        .iter()
+        .any(|o| !matches!(o.type_code, 0x10000014 | 0x10000017) && o.byte_length != 12)
+    {
+        return Err(unsupported(
+            "native geometry reference has nonempty unsupported ancillary data",
+        )
+        .into());
+    }
+    // Only the unit enum/scale is installed in DocumentGraphV2, not the
+    // full Settings record (tolerances, view settings, etc.). Keep its
+    // source warning in the cold native graph as well as the coverage index.
+    if let Some(settings) = coverage
+        .focus_tables
+        .iter()
+        .find(|t| t.type_code == 0x10000015)
+    {
+        native.omitted_tables.push(Native3dmOmittedTable {
+            type_code: settings.type_code,
+            byte_length: settings.byte_length,
+        });
+    }
+    let (graph, entities) = map_native_document(&native)?;
+    let receipt = session.import_document_atomic_at(expected_revision, graph, entities)?;
+    Ok((native, receipt, coverage))
+}

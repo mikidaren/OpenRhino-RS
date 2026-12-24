@@ -54,6 +54,18 @@ pub struct Native3dmTableCoverage {
 /// Unrepresented entries remain unrepresented, even with a zero inline value
 /// or zero payload bytes. No raw private records or property text is emitted.
 pub fn inspect_native_3dm_table_coverage(bytes: &[u8]) -> R<Native3dmTableCoverage> {
+    inspect_coverage(bytes, false)
+}
+
+/// Reviewed geometry-reference scope: only the standard RDK document plugin
+/// identity is eligible for retention as opaque original bytes. Its payload
+/// is NOT interpreted, merged into the native document, or asserted empty.
+/// The caller must preserve the complete source archive alongside the result.
+pub fn inspect_native_3dm_reference_metadata(bytes: &[u8]) -> R<Native3dmTableCoverage> {
+    inspect_coverage(bytes, true)
+}
+
+fn inspect_coverage(bytes: &[u8], reference: bool) -> R<Native3dmTableCoverage> {
     if bytes.len() > 64 * 1024 * 1024 {
         return Err(unsupported("native table coverage byte budget"));
     }
@@ -111,6 +123,26 @@ pub fn inspect_native_3dm_table_coverage(bytes: &[u8]) -> R<Native3dmTableCovera
             let identity = body.expect(USER_ID)?;
             if identity.data.len() < 16 || identity.data[..16] == [0; 16] {
                 return Err(bad("invalid native user table identity wrapper"));
+            }
+            // OpenNURBS RDK document data plugin UUID, in archive byte order:
+            // 16592d58-4a2f-401d-bf5e-3b87741c1b1b. Unknown plugins are not
+            // silently admitted by the reference profile.
+            const RDK: [u8; 16] = [
+                0x58, 0x2d, 0x59, 0x16, 0x2f, 0x4a, 0x1d, 0x40, 0xbf, 0x5e, 0x3b, 0x87, 0x74, 0x1c,
+                0x1b, 0x1b,
+            ];
+            if reference {
+                if identity.crc != Some(crc32(&[&identity.data[..16]])) {
+                    return Err(bad("invalid native plugin identity CRC"));
+                }
+                if identity.data[..16] != RDK {
+                    return Err(unsupported(
+                        "unknown user/plugin table in geometry reference",
+                    ));
+                }
+                if !seen.insert(USER) {
+                    return Err(bad("duplicate RDK document table"));
+                }
             }
             let payload = body.expect(USER_BODY)?;
             body.end(TABLE_END)?;

@@ -109,8 +109,9 @@ pub use metadata_inventory::{
     Native3dmTextDot, Native3dmUnitSettings,
 };
 pub use table_coverage::{
-    inspect_native_3dm_table_coverage, Native3dmCoverageRecord, Native3dmCoverageTable,
-    Native3dmRecordCoverage, Native3dmTableCoverage,
+    inspect_native_3dm_reference_metadata, inspect_native_3dm_table_coverage,
+    Native3dmCoverageRecord, Native3dmCoverageTable, Native3dmRecordCoverage,
+    Native3dmTableCoverage,
 };
 #[path = "io_3dm_v2/standard_user_strings.rs"]
 mod standard_user_strings;
@@ -551,7 +552,9 @@ mod document_mapping;
 #[cfg(test)]
 use document_mapping::document_id;
 use document_mapping::map_native_document;
-pub use document_mapping::{import_native_3dm_document_at, prepare_native_3dm_document};
+pub use document_mapping::{
+    import_native_3dm_document_at, import_native_3dm_reference_at, prepare_native_3dm_document,
+};
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Native3dmOmittedTable {
