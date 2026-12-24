@@ -95,7 +95,9 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   // Standalone creation (including typed analytic JSON with no picked source)
   // is distinct from edits of current native objects. Only Point/Line have
   // an authored-layer transaction in this slice.
-  if(name!=="Point"&&name!=="Line"&&(exactPointDefinitionV2(name)||isExactCurveV2(name)||isExactPrimitiveV2(name)||name==="ExtrudeContour"||
+  const authoredBoxPick=name==="Box"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession&&!interactiveSessionRef.current&&
+    viewportInteractionProfile()==="rhino"&&documentStore.getKernelReadProjectionV2?.()?.documentGraph?.status==="ready";
+  if(!authoredBoxPick&&name!=="Point"&&name!=="Line"&&(exactPointDefinitionV2(name)||isExactCurveV2(name)||isExactPrimitiveV2(name)||name==="ExtrudeContour"||
     (name==="ExtrudeCrv"||name==="Loft"||name==="PlanarSrf")&&/^\s*\{/.test(raw))){
     const refusal=independentLayerCreationRefusalV2(documentStore.getKernelReadProjectionV2?.(),!!exactV2.active?.(),exactV2.current?.());
     if(refusal){log("info",name+": "+refusal);return;}

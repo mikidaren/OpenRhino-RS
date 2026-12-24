@@ -233,12 +233,12 @@ describe("v2 Store mutation admission and read-only receipts",()=>{
 });
 
 
-function previewFixture(curveChange?:string[]){
+function previewFixture(curveChange?:string[],docChange?:Record<string,unknown>){
   const sent:any[]=[];
   let revision=0,generation=0,edits=0,held=false,view:ExactAuthoringLeaseV2|undefined;
   let bodyAvailable=true,malformedLease=false,failCommit=false,abortCreate:AbortController|undefined;
   let refusal:{message:string;revision?:number}|undefined;
-  const previewChanges={upserted:curveChange??["wall"],removed:[]};
+  const previewChanges={upserted:curveChange??["wall"],removed:[],...docChange};
   const controller=createExactAuthoringV2({
     documentId:id,chordTolerance:.001,
     client:{async send(input,signal){
@@ -453,4 +453,25 @@ it("does not use an untrusted changed-revision refusal as a definitive message",
   const t=previewFixture(),c=t.controller;await c.open();t.refusePreview("unsafe stale reason",42);
   const r=await c.previewEdit(t.expected(),"gesture","wall",{type:"offset_solid",body:"wall",signed_distance:-100});
   expect(r).toMatchObject({kind:"quarantined"});expect(r).not.toHaveProperty("message");expect(c.canSave()).toBe(false);
+});
+
+describe("layer-bound Box hover is an expendable targeted native read, not commit authority",()=>{
+  const objectId="00000000-0000-0000-0000-000000000020",layer="00000000-0000-0000-0000-000000000010";
+  const cmd={type:"document_edit",edit:{kind:"create_on_layer",edit:{object_id:objectId,layer,geometry:{type:"box",id:"wall"}}}};
+  it("uses strict leased entityIds and retires before releasing projected geometry",async()=>{
+    const t=previewFixture(undefined,{document_changed:true,document_upserted:[objectId]});await t.controller.open();
+    expect((await t.controller.peekLayerBox(t.expected(),cmd)).kind).toBe("projection");
+    const [draft,read,cancel]=t.sent.slice(2);
+    expect(draft.command.edit).toEqual(cmd);expect(read.entityIds).toEqual(["wall"]);expect(read.entityId).toBeUndefined();
+    expect(cancel.command).toEqual({type:"cancel_preview",lease:read.previewLease});expect(t.held()).toBe(false);expect(t.edits()).toBe(0);
+    expect(await t.controller.previewEdit(t.expected(),"wall","wall",cmd)).toMatchObject({kind:"rejected"});
+    expect(t.sent.length).toBe(5);
+  });
+  it.each([{document_changed:false,document_upserted:[objectId]},{document_changed:true,document_upserted:[]},
+    {document_changed:true,document_upserted:[objectId,"extra"]},{document_changed:true,document_upserted:[objectId],document_removed:["sentinel"]}])
+  ("discards mismatched authored metadata before rendering or writing (%j)",async change=>{
+    const t=previewFixture(undefined,change);await t.controller.open();
+    expect(await t.controller.peekLayerBox(t.expected(),cmd)).toMatchObject({kind:"rejected",code:"invalidPreviewTarget"});
+    expect(t.sent.slice(2).map(r=>r.command.type)).toEqual(["preview","cancel_preview"]);expect(t.edits()).toBe(0);expect(t.held()).toBe(false);
+  });
 });

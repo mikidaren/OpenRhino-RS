@@ -131,12 +131,22 @@ export function useExactPointToolsV2(ports: Ports) {
     readPlane:ports.readPlane,readPlaneVersion:()=>ports.readPlaneVersion?.(),readUnits:ports.readUnits,
     readPreset:()=>ports.readActivePreset?.()??"perspective",single:()=>ports.isSingleLayout?.()??true,
     modelAllowed:()=>(ports.isModelView?.()??ports.isPerspective())&&!(ports.isClippingActive?.()??!ports.isPerspective())&&
-      viewportInteractionProfile()==="rhino"&&live.current.isDefaultLayerWritable()&&!live.current.isGrouped(),
+      viewportInteractionProfile()==="rhino"&&!live.current.isGrouped(),
     canStart:()=>!ports.exactEditSubmitting(),hoverPoint:ports.hoverPoint,paint:ports.paintBoxPreview,
     id:()=>uid("body"),report:ports.log,committed:ports.markCommit,
   });
   const runExactPrimitiveV2 = useCallback((name:ExactPrimitiveNameV2, raw:string, argsOnly:boolean, authorized?:()=>boolean) => {
-    const p = live.current,refusal=legacyCreationRefusal();
+    const p = live.current;
+    if(name==="Box"&&!raw.trim()&&!argsOnly&&!authorized&&p.documentStore.getKernelReadProjectionV2()?.documentGraph?.status==="ready"){
+      const capture=captureLayerCreation(),plane=p.readPlane(),preset=p.readActivePreset?.(),single=p.isSingleLayout?.()??true;
+      if(capture.kind==="rejected"){p.log("info","Box: "+capture.reason);return Promise.resolve();}
+      if(!capture.authored||!single||!(preset==="top"||preset==="perspective")||!boxPlaneEquals(primitiveBoxPlane(plane,preset,single),WORLD_TOP_CPLANE)){
+        p.log("info","Box on a native layer requires a single Top or Perspective viewport and the World Top construction plane.");return Promise.resolve();
+      }
+      const {units,valid}=capturePrimitiveAuthorityV2({...p,isDefaultLayerWritable:capture.current});
+      orientedBox.start({plane,rawPlane:plane,units,valid,creation:capture});return Promise.resolve();
+    }
+    const refusal=legacyCreationRefusal();
     if(refusal){p.log("info",name+": "+refusal);return Promise.resolve();}
     const graphCurrent=captureIndependentLayerCreationGuardV2(()=>{
       const q=live.current,owner=q.exactV2.active(),state=owner?.controller.state();
@@ -158,7 +168,7 @@ export function useExactPointToolsV2(ports: Ports) {
         else p.log("error",name+": "+result+".");
       },
     });
-  }, [orientedBox,legacyCreationRefusal]);
+  }, [orientedBox,legacyCreationRefusal,captureLayerCreation]);
   const transformCPlane = (rawPlane:CPlaneState, preset?:CameraPreset, single=true) => {
     if (single && sameCPlane(rawPlane, WORLD_TOP_CPLANE)) {
       if (preset === "front" || preset === "back") return WORLD_FRONT_CPLANE;

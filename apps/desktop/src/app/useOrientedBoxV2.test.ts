@@ -5,11 +5,13 @@ import {WORLD_FRONT_CPLANE,type CPlanePt} from "../viewport/cplane";
 import type {InteractiveSessionState} from "../types/blueprint";
 import {viewportInteractionGeneration} from "../rhino/interactionPreference";
 const flush=async()=>{for(let i=0;i<16;i++)await Promise.resolve();};
-function fixture(){
+function fixture(authored=false){
+  let layerEpoch=0;
   let session:InteractiveSessionState|null=null,revision=1,version=1,valid=true,model=true,
     plane=copyBoxPlane(WORLD_FRONT_CPLANE),hoverPoint:CPlanePt=[0,0,0];
   const execute=vi.fn(async()=>({kind:"published"})),peekM2=vi.fn(async()=>({kind:"projection",projection:{caches:[]}}));
-  const owner={controller:{canSave:()=>true,execute,peekM2}};
+  const peekLayerBox=vi.fn(async()=>({kind:"projection",projection:{caches:[]}}));
+  const owner={controller:{canSave:()=>true,execute,peekM2,peekLayerBox}};
   const operation={active:()=>owner,current:()=>({documentId:"box-doc",revision}),ensure:vi.fn()};
   const report=vi.fn(),paint=vi.fn(),committed=vi.fn();
   const type=()=>session;
@@ -20,12 +22,14 @@ function fixture(){
     modelAllowed:()=>model,canStart:()=>true,hoverPoint,paint,id:()=>"stable-box",report,committed,
   });
   const tool=createOrientedBoxToolV2(ports);
-  return {tool,execute,peekM2,report,paint,committed,operation,owner,get session(){return session;},
-    start(){tool.start({plane,rawPlane:plane,units:"m",valid:()=>valid});},
+  const wrap=(command:Readonly<Record<string,unknown>>)=>({kind:"ready" as const,command:{type:"document_edit",edit:{kind:"create_on_layer",edit:{object_id:"object-id",layer:"layer-id",geometry:command}}}});
+  const creation=authored?{kind:"ready" as const,authored:true,current:()=>layerEpoch===0,wrap}:undefined;
+  return {tool,execute,peekM2,peekLayerBox,wrap,report,paint,committed,operation,owner,get session(){return session;},
+    start(){tool.start({plane,rawPlane:plane,units:"m",valid:()=>valid&&(creation?.current()??true),creation});},
     text(v:string){session!.exactDocumentText!(v);},
     point(p:CPlanePt){const s=session!;s.exactDocumentPoint!(p,{session:s,frame:s.viewportPointFrame!,generation:viewportInteractionGeneration()});},
     hover(p:CPlanePt){hoverPoint=p;tool.reconcile();},
-    revoke:{revision:()=>revision++,version:()=>version++,plane:()=>{plane.origin[0]++;},document:()=>valid=false,clipping:()=>model=false,escape:()=>tool.cancel()},
+    revoke:{layer:()=>{layerEpoch+=2;},revision:()=>revision++,version:()=>version++,plane:()=>{plane.origin[0]++;},document:()=>valid=false,clipping:()=>model=false,escape:()=>tool.cancel()},
   };
 }
 it("uses a pinned actual owner, mouse point brands, local dimensions and one native atomic Box submit",async()=>{
@@ -61,4 +65,14 @@ it("clears native ghost on zero-height invalid hover, but explicit numeric confi
   f.hover([3,2,6]);await flush();expect(f.paint).toHaveBeenLastCalledWith(undefined);
   expect(f.execute).not.toHaveBeenCalled();
   f.text("4m");await flush();expect(f.execute).toHaveBeenCalledTimes(1);
+});
+
+it("uses the same authored object and body for native hover and confirmed write; a retired layer intent cannot be reused",async()=>{
+  const f=fixture(true);f.start();await flush();f.point([1,2,3]);f.text("2m 3m");f.hover([3,-2,6]);await flush();
+  expect(f.peekLayerBox).toHaveBeenCalledOnce();expect(f.peekM2).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();
+  f.point([3,-2,6]);await flush();expect(f.execute).toHaveBeenCalledOnce();
+  expect(f.execute.mock.calls[0]).toEqual(f.peekLayerBox.mock.calls[0]);
+  expect(f.execute).toHaveBeenCalledWith({documentId:"box-doc",revision:1},expect.objectContaining({type:"document_edit"}));
+  const g=fixture(true);g.start();await flush();g.point([1,2,3]);g.text("2m 3m");g.revoke.layer();g.point([3,-2,6]);g.tool.reconcile();await flush();
+  expect(g.execute).not.toHaveBeenCalled();expect(g.session).toBe(null);
 });
