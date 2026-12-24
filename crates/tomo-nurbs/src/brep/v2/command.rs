@@ -642,6 +642,12 @@ pub enum KernelCommandV2 {
         left: BodyId,
         right: BodyId,
     },
+    /// Ordered, connected exact union of three through sixteen loose solids.
+    BooleanMany {
+        operation: super::boolean::ops::BooleanOpV2,
+        #[serde(deserialize_with = "read_boolean_operands")]
+        operands: Vec<BodyId>,
+    },
     /// Split two certified open sheets in their common frame. The result
     /// slots are [NURBS, plane] × [low, high] in each source chart.
     SplitMixedSurfaces {
@@ -781,6 +787,32 @@ impl<'de> Deserialize<'de> for KernelCommandV2 {
     }
 }
 
+fn read_boolean_operands<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<BodyId>, D::Error> {
+    struct Operands;
+    impl<'de> serde::de::Visitor<'de> for Operands {
+        type Value = Vec<BodyId>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("3 through 16 ordered body IDs")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut ids = Vec::new();
+            while ids.len() < 16 {
+                match seq.next_element()? {
+                    Some(id) => ids.push(id),
+                    None => return if ids.len() >= 3 { Ok(ids) } else {
+                        Err(serde::de::Error::custom("boolean_many needs at least 3 operands"))
+                    },
+                }
+            }
+            if seq.next_element::<serde::de::IgnoredAny>()?.is_some() {
+                return Err(serde::de::Error::custom("boolean_many operand limit"));
+            }
+            Ok(ids)
+        }
+    }
+    d.deserialize_seq(Operands)
+}
+
 fn read_array_ids<'de,D:serde::Deserializer<'de>>(d:D)->Result<Vec<BodyId>,D::Error>{
     struct Ids;
     impl<'de> serde::de::Visitor<'de> for Ids{
@@ -814,7 +846,7 @@ impl KernelCommandV2 {
             | Remove { .. } | SetPlacement { .. } | Move { .. } | MoveMm { .. } | Rotate { .. }
             | Scale1d { .. } | Scale2d { .. } | Scale3d { .. } | Mirror { .. } | Orient2Pt { .. } | Orient3Pt { .. } | Scale1dReference { .. } | Scale2dReference { .. } | Mirror3Pt { .. }
             | Copy { .. } | ArrayLinear { .. } | ArrayPolar { .. } | ArrayCrv { .. } | OffsetFace { .. } | PartitionFaceRect { .. } | InsetFace { .. } | PushPull { .. } | PushPullWithMode { .. } | MoveEdge { .. }
-            | Cap { .. } | Boolean { .. } | SplitSolid { .. } | CutOpening { .. } | CutPlanarWallOpening { .. } | MovePlanarWallOpening { .. } | CutPlanarWallOpeningMm { .. } | MovePlanarWallOpeningMm { .. }
+            | Cap { .. } | Boolean { .. } | BooleanMany { .. } | SplitSolid { .. } | CutOpening { .. } | CutPlanarWallOpening { .. } | MovePlanarWallOpening { .. } | CutPlanarWallOpeningMm { .. } | MovePlanarWallOpeningMm { .. }
             | SplitMixedSurfaces { .. } | SplitHeightfieldByPlane { .. }
             | FilletEdge { .. } | FilletEdgeChain { .. } | VariableFilletEdge { .. } | ChamferEdge { .. } | ChamferEdgeStar { .. }
             | ShellSolid { .. } | ShellWithOpenings { .. } | ShellBetween { .. }

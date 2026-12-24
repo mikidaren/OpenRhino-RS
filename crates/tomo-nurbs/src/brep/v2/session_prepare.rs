@@ -79,7 +79,7 @@ impl KernelSessionV2 {
             SplitMixedSurfaces { patch, plane, outputs } => {
                 self.prepare_mixed_cut(patch, plane, outputs)
             }
-            cmd @ (Boolean { .. } | SplitSolid { .. } | CutOpening { .. }) => {
+            cmd @ (Boolean { .. } | BooleanMany { .. } | SplitSolid { .. } | CutOpening { .. }) => {
                 self.prepare_boolean_command(cmd)
             }
             ImportBrepBatch { archives } => self.prepare_body_batch(super::super::command::decode_brep_batch(archives, MAX_IMPORT_BATCH_BODIES)?).map(Some),
