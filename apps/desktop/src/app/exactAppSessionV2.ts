@@ -3,6 +3,7 @@ import type {ExactCurvePickV2} from "../viewport/kernelReadDisplay";
 import {isExactCurveEditV2} from "./exactCurveEditV2";
 import {isExactCurveV2,exactCurveV2Prompt,prepareExactCurveV2,type ExactCurveNameV2} from "./exactCurveV2";
 import {exactStepSchemaV2} from "./exactStepSchemaV2";
+import {exactBodyDownloadGuardV2,exactCurveReadGuardV2} from "./exactSelectionReadGuardV2";
 import {prepareExactBooleanV2} from "./exactBooleanV2";
 import type { SketchPullV2Lease,SketchPullV2Receipt } from "../viewport/sketchPullInput";
 import { exactPrimitiveV2Command,parseExactPrimitiveV2,type ExactPrimitiveFrameV2,type ExactPrimitiveIntentV2,type ExactPrimitiveNameV2 } from "./exactPrimitiveV2";
@@ -18,7 +19,8 @@ import { exactDistanceInputV2 } from "../rhino/distanceExplicit";
 import { decodeExactJsonLiteral } from "../core/exactProjectKeys";
 import { decodeExactPlanarProfileV2,type ExactPlanarProfileV2 } from "./exactProfileV2";
 import { explicitScaleRotate } from "../rhino/explicitScaleRotate";
-import { formatCoordinateTriple,formatMeasurement,parseModelLength,type MeasurementUnit } from "../core/measurement";
+import { formatMeasurement,parseModelLength,type MeasurementUnit } from "../core/measurement";
+import {reportExactBodyMetricV2} from "./exactBodyMetricReportV2";
 import type { CPlaneState } from "../viewport/cplane";
 import { createKernelSessionV2Client } from "../api/kernelSessionV2";
 import { createExactAuthoringV2, type ExactAuthoringLeaseV2, type ExactPreviewLeaseV2 } from "./exactAuthoringV2";
@@ -220,7 +222,9 @@ export function createExactAppSessionV2(
 }
 
 export function exactSaveBlockedByOwnerV2(session: Pick<ReturnType<typeof createExactAppSessionV2>, "locked"|"active">, legacyLocked:boolean, legacyReady:boolean, interactive:boolean): boolean {
-  if (session.locked()) return interactive || session.active()?.controller.canSave() !== true;
+  // A ready revision-zero owner retains native save authority even without history.
+  const owner=session.active();
+  if (owner) return interactive || !owner.controller.canSave();
   return legacyLocked && (interactive || !legacyReady);
 }
 
@@ -456,10 +460,9 @@ export async function executeExactAppCommandV2(
   }
   if(angleMeasure||lengthMeasure){
     const pick=lengthMeasure?readCurveSelection?.():undefined;
+    const curveCurrent=exactCurveReadGuardV2({operation,owner,lease,view,authorized},pick,readCurveSelection);
     const query=angleMeasure?exactAngleInputV2(raw,units):
-      !raw.trim()&&pick?.kind==="curve"&&pick.documentId===lease.documentId&&pick.revision===lease.revision&&
-        view?.view.curveCaches?.some(cache=>cache.entityId===pick.entityId)
-        ?{kind:"length" as const,entityId:pick.entityId}:undefined;
+      !raw.trim()&&pick&&curveCurrent()?{kind:"length" as const,entityId:pick.entityId}:undefined;
     if(!query){
       report("info",angleMeasure?"Exact Angle: enter From1=x,y,z To1=x,y,z From2=x,y,z To2=x,y,z (world points in document units; each leg must have different endpoints).":
         "Exact Length: select one current standalone exact curve.");
@@ -467,7 +470,7 @@ export async function executeExactAppCommandV2(
     }
     const result=await owner.controller.queryMeasurement(lease,query),current=operation.current();
     if(authorized?.()===false||owner!==operation.active()||current?.documentId!==lease.documentId||current.revision!==lease.revision||
-        (lengthMeasure&&readCurveSelection?.()!==pick)){
+        (lengthMeasure&&!curveCurrent())){
       report("info",name+": selection or document changed; measure again.");return true;
     }
     if(result.kind==="measurement"&&result.measurement.kind==="angle"&&angleMeasure){
@@ -480,35 +483,22 @@ export async function executeExactAppCommandV2(
     return true;
   }
   if(bodyMeasure){
-    const target=resolveExactAppTargetV2(view,selection),metric=name==="Area"?"area":name==="Volume"?"volume":"mass_properties";
-    if(raw.trim()||target?.targetSelection.targets[0]?.kind!=="body"){
-      report("error",name+": select one whole exact body, not a face or edge.");return true;
-    }
-    const result=await owner.controller.queryMeasurement(lease,{kind:"body",metric,entityId:target.target.bodyId});
-    const current=operation.current();
-    if(authorized?.()===false||owner!==operation.active()||current?.documentId!==lease.documentId||
-       current.revision!==lease.revision||(readSelection&&readSelection()!==selection)){
-      report("info",name+": selection or document changed; measure again.");return true;
-    }
-    if(result.kind!=="measurement"||result.measurement.kind!=="body"||result.measurement.metric!==metric){
-      report("error",name+": Rust could not certify the selected body.");return true;
-    }
-    const p=result.measurement.value;
-    const area=formatMeasurement(p.areaM2,2,units),volume=formatMeasurement(p.volumeM3,3,units);
-    const point=(v:typeof p.centroidM)=>formatCoordinateTriple([v.x,v.y,v.z],units);
-    const summary=metric==="area"?area:metric==="volume"?volume:
-      `area ${area}; volume ${volume}; centroid ${point(p.centroidM)}; bounds ${point(p.boundsMinM)} to ${point(p.boundsMaxM)}`;
-    report("result","Exact "+name+": "+summary+".");
+    await reportExactBodyMetricV2({name,raw,units,operation,view,selection,report,authorized,readSelection});
     return true;
   }
   if(name==="ExportSTEP"){
     const schema=exactStepSchemaV2(raw);
     if(!schema){report("error","ExportSTEP: choose Schema=AP214 or Schema=AP242.");return true;}
-    const target=resolveExactAppTargetV2(view,selection);
-    const result=target?.targetSelection.targets[0]?.kind==="body"
-      ? await owner.controller.queryStep(lease,target.target.bodyId,schema) : undefined;
-    if(result?.kind==="step"&&owner===operation.active()&&operation.current()?.revision===lease.revision)downloadExactAppStepV2(result.text,projectName);
-    else report("error","ExportSTEP: select a supported exact body.");
+    const current=exactBodyDownloadGuardV2({operation,owner,lease,view,authorized},selection,readSelection);
+    if(!selection||!current()){
+      report("error","ExportSTEP: select one current supported exact body. No file was downloaded.");return true;
+    }
+    const result=await owner.controller.queryStep(lease,selection.pick.bodyId,schema);
+    if(!current()){
+      report("info","ExportSTEP: selection or document changed; no file was downloaded.");return true;
+    }
+    if(result.kind==="step"&&result.revision===lease.revision)downloadExactAppStepV2(result.text,projectName);
+    else report("error","ExportSTEP: Rust could not export the selected body. No file was downloaded.");
     return true;
   }
   if(analytic){

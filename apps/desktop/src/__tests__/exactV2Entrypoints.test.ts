@@ -22,11 +22,12 @@ function harness(beforePreview?:()=>Promise<void>,beforeMeasure?:()=>Promise<voi
     const start=revision;
     if(q.op==="loft_sections"||q.op==="execute"&&!["export_step","preview","cancel_preview","mass_properties"].includes(q.command?.type))revision++;
     if(q.command?.type==="preview")await beforePreview?.();
-    if(q.command?.type==="mass_properties")await beforeMeasure?.();
+    if(q.command?.type==="mass_properties"||q.op==="inspect_mass_properties")await beforeMeasure?.();
     const views=revision ? [{entityId:"body-a",display:{kind:"body",status:"ready",placement:frame,
       positions:[[0,0,0],[1,0,0],[0,1,0]],normals:[[0,0,1],[0,0,1],[0,0,1]],indices:[0,1,2],
       edges:[[0,0,0],[1,0,0]],triangleFaceIds:["face-a"],edgeSegmentIds:["edge-a"]}}] : [];
-    const result=q.op==="read"?{op:q.op,undoDepth:revision,redoDepth:0,views}:(q.op==="execute"||q.op==="loft_sections")
+    const result=q.op==="read"?{op:q.op,undoDepth:revision,redoDepth:0,views}:q.op==="inspect_mass_properties"?
+      {op:q.op,entityId:q.entityId,volumeM3:24,areaM2:{method:"analytic_numeric",value:52},boundsM:{method:"analytic_numeric",minLo:[0,0,0],minHi:[0,0,0],maxLo:[2,3,4],maxHi:[2,3,4]}}:(q.op==="execute"||q.op==="loft_sections")
       ?{op:q.op,reply:{base_revision:start,revision,output:q.command?.type==="export_step"
         ?{kind:"step",text:"ISO-10303-21;\nEND-ISO-10303-21;"}
         :q.command?.type==="preview"?{kind:"preview",lease:{session:"test-wire",owner:q.command.owner,base_revision:revision,generation:++generation},change:{upserted:["body-a"],removed:[]}}
@@ -146,6 +147,14 @@ describe("single-owner App v2 routing",()=>{
 
 
 describe("App Save ownership",()=>{
+  it("keeps a revision-zero native owner and rejects its active picker",async()=>{
+    const {session}=harness(),owner=await session.ensure(()=>true);
+    expect(owner).toBeTruthy();expect(session.current()?.revision).toBe(0);
+    expect(session.locked()).toBe(false);
+    expect(owner?.controller.canSave()).toBe(true);
+    expect(exactSaveBlockedByOwnerV2(session,true,false,false)).toBe(false);
+    expect(exactSaveBlockedByOwnerV2(session,false,false,true)).toBe(true);
+  });
   it("a live v2 document can save without a legacy v1 session",async()=>{
     const {session}=harness();
     const owner=await session.ensure(()=>true);
@@ -351,11 +360,12 @@ describe("read-only exact App body measurements",()=>{
     expect(rhinoCommandCatalog({authority:"exactV2"}).map(x=>x.name)).toContain("MassProperties");
     expect(rhinoCommandCatalog().map(x=>x.name)).not.toContain("MassProperties");
     expect(calls.slice(before)).toMatchObject([
-      {op:"execute",expectedRevision:1,command:{type:"mass_properties",entity:"body-a"}},
-      {op:"execute",expectedRevision:1,command:{type:"mass_properties",entity:"body-a"}},
+      {op:"inspect_mass_properties",expectedRevision:1,entityId:"body-a"},
+      {op:"inspect_mass_properties",expectedRevision:1,entityId:"body-a"},
+      {op:"inspect_mass_properties",expectedRevision:1,entityId:"body-a"},
       {op:"execute",expectedRevision:1,command:{type:"mass_properties",entity:"body-a"}},
     ]);
-    expect(calls).toHaveLength(before+3);
+    expect(calls).toHaveLength(before+4);
     expect(store.getKernelReadProjectionV2()).toBe(projection);
     expect(session.current()?.revision).toBe(1);
     expect(store.getSnapshot().sceneMeshes).toHaveLength(0);

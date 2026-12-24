@@ -3247,7 +3247,7 @@ export default function App() {
 
   const saveTomo3DProject=useMemo(()=>createProjectSave({
     store:documentStore,refuseSaveDuringExplicitEdit,readCurrentSaveProject,rustProjectLocked,log,
-    activeV2:exactV2.locked,checkpointV2:exactV2.checkpoint,legacyKernel:()=>defaultKernelCommand.current,
+    activeV2:()=>!!exactV2.active(),checkpointV2:exactV2.checkpoint,legacyKernel:()=>defaultKernelCommand.current,
     interactive:()=>!!interactiveSessionRef.current,chinese:()=>rhinoOptionsRef.current.appearance.language==="zh-CN",
     getName:asName=>asName?.trim() || graphRef.current.name?.trim() || projectNameRef.current || "Untitled",
     download:downloadProject,
