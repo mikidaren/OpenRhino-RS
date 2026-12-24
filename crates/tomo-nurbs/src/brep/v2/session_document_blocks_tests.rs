@@ -659,3 +659,418 @@ fn station_spacing_preserves_exact_box_contact_and_refuses_near_drift() {
         assert_eq!(s.history_depths(), h);
     }
 }
+
+fn atomic_block_scene() -> (DocumentGraphV2, Vec<KernelEntityV2>) {
+    let mut g = graph();
+    let mut child = g.layers[0].clone();
+    child.id = u(10);
+    child.name = "Active floor".into();
+    child.parent = Some(u(1));
+    g.layers.push(child);
+    g.materials.push(DocumentMaterialV2 {
+        id: u(11),
+        name: "Brick".into(),
+        plugin_id: None,
+        ambient: [2, 3, 4, 0],
+        diffuse: [173, 77, 47, 0],
+        emission: [0; 4],
+        specular: [0; 4],
+        reflection: [0; 4],
+        transparent: [0; 4],
+        ior: 1.5,
+        reflectivity: 0.25,
+        shine: 12.,
+        transparency: 0.125,
+        shareable: true,
+        disable_lighting: false,
+        fresnel: true,
+        reflection_glossiness: 0.25,
+        refraction_glossiness: 0.5,
+        fresnel_ior: 1.54,
+        render_material_id: None,
+        use_texture_alpha: false,
+    });
+    g.objects[0].material = Some(u(11));
+    g.objects[0].material_source = DocumentMaterialSourceV2::Object;
+    let line = KernelEntityV2::Curve {
+        id: e("line"),
+        curve: Curve3D::Line {
+            start: Vec3::new(6., 1., 0.),
+            end: Vec3::new(7., 1., 0.),
+        },
+    };
+    let sentinel = KernelEntityV2::Point {
+        id: e("sentinel"),
+        point: Vec3::new(12., 3., 4.),
+    };
+    for (id, name) in [(12, "line"), (13, "sentinel")] {
+        g.objects.push(DocumentObjectV2 {
+            id: u(id),
+            name: name.into(),
+            owner: DocumentOwnerV2::Model,
+            mode: DocumentObjectModeV2::Normal,
+            layer: u(10),
+            material: None,
+            material_source: DocumentMaterialSourceV2::Layer,
+            geometry: DocumentGeometryV2::SessionEntity { id: e(name) },
+        });
+    }
+    // A selected existing occurrence can be nested without copying/flattening
+    // its leaf; the other occurrence and the independent floor group stay put.
+    g.definitions.push(definition(14, vec![u(15)]));
+    g.objects.push(DocumentObjectV2 {
+        id: u(15),
+        name: "Existing definition leaf".into(),
+        owner: DocumentOwnerV2::Definition { id: u(14) },
+        mode: DocumentObjectModeV2::DefinitionMember,
+        layer: u(10),
+        material: None,
+        material_source: DocumentMaterialSourceV2::Layer,
+        geometry: DocumentGeometryV2::DefinitionEntity {
+            entity: KernelEntityV2::Point {
+                id: e("nested-point"),
+                point: Vec3::new(1., 2., 3.),
+            },
+        },
+    });
+    g.instances = vec![instance(16, 14, 1., 8.), instance(17, 14, 1., 16.)];
+    g.groups.push(DocumentGroupV2 {
+        id: u(18),
+        name: "Other floor".into(),
+        members: vec![u(13), u(17)],
+    });
+    (g, vec![stock(), line, sentinel])
+}
+
+fn atomic_block_input() -> BlockInitialDefinitionV2 {
+    let members = vec![u(2), u(12), u(16)];
+    let mut first = instance(21, 20, 1., 0.);
+    first.layer = u(10);
+    BlockInitialDefinitionV2 {
+        definition: definition(20, members.clone()),
+        model_objects: members,
+        instance: first,
+    }
+}
+fn atomic_block_command(
+    input: BlockInitialDefinitionV2,
+) -> crate::brep::v2::command::KernelCommandV2 {
+    crate::brep::v2::command::KernelCommandV2::DocumentEdit {
+        edit: DocumentEditV2::Block(BlockEditV2::DefineWithInitialInstance(input)),
+    }
+}
+
+#[test]
+fn define_with_initial_instance_is_one_history_tick_and_keeps_authored_members() {
+    use crate::brep::v2::command::{KernelCommandV2, KernelOutputV2};
+    let (original, geometry) = atomic_block_scene();
+    let mut s = open(original.clone(), geometry.clone());
+    let before = s.export_checkpoint_json().unwrap();
+    let base_revision = s.revision();
+    let depth = s.history_depths();
+    let nested_before = s.resolve_document_occurrence_leaves(&u(16), 8).unwrap()[0].clone();
+    let independent = s.resolve_document_occurrence_leaves(&u(17), 8).unwrap();
+    let input = atomic_block_input();
+    let command = atomic_block_command(input.clone());
+    let wire = serde_json::to_value(&command).unwrap();
+    assert_eq!(
+        wire["edit"]["edit"]["operation"],
+        "define_with_initial_instance"
+    );
+    assert_eq!(
+        wire["edit"]["edit"]["instance"]["id"],
+        serde_json::json!(u(21))
+    );
+    assert_eq!(
+        serde_json::from_value::<KernelCommandV2>(wire).unwrap(),
+        command
+    );
+    assert!(s.execute_at(base_revision - 1, command.clone()).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    // No renderer-only geometry preview for a graph-bearing Block operation.
+    assert!(s
+        .execute(KernelCommandV2::Preview {
+            owner: "block-preview".into(),
+            base_revision,
+            edit: Box::new(command.clone()),
+        })
+        .is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    let reply = s.execute_at(base_revision, command).unwrap();
+    assert_eq!(reply.revision, base_revision + 1);
+    assert_eq!(s.history_depths(), (depth.0 + 1, 0));
+    let KernelOutputV2::Edited { change } = reply.output else {
+        panic!("one native graph edit required")
+    };
+    assert!(change.document_changed);
+    assert_eq!(change.removed, vec![e("stock"), e("line")]);
+    assert!(change.upserted.is_empty());
+    assert!(s.entity(&e("stock")).is_none() && s.entity(&e("line")).is_none());
+    assert_eq!(s.entity(&e("sentinel")), Some(&geometry[2]));
+    let mut expected = original.clone();
+    for (row, entity) in expected
+        .objects
+        .iter_mut()
+        .filter(|r| r.id == u(2) || r.id == u(12))
+        .zip(&geometry[..2])
+    {
+        row.owner = DocumentOwnerV2::Definition { id: u(20) };
+        row.mode = DocumentObjectModeV2::DefinitionMember;
+        row.geometry = DocumentGeometryV2::DefinitionEntity {
+            entity: entity.clone(),
+        };
+    }
+    expected.instances[0].owner = DocumentOwnerV2::Definition { id: u(20) };
+    expected.instances[0].mode = DocumentObjectModeV2::DefinitionMember;
+    expected.definitions.push(input.definition.clone());
+    expected.instances.push(input.instance.clone());
+    assert_eq!(s.document_graph(), Some(&expected));
+    let leaves = s.resolve_document_occurrence_leaves(&u(21), 8).unwrap();
+    assert_eq!(leaves.len(), 3);
+    assert_eq!(
+        leaves
+            .iter()
+            .map(|x| x.object_id.clone())
+            .collect::<Vec<_>>(),
+        vec![u(2), u(12), u(15)]
+    );
+    let nested = &leaves[2];
+    assert_eq!(nested.instance_path, vec![u(21), u(16)]);
+    assert_eq!(nested.entity_id, nested_before.entity_id);
+    assert_eq!(nested.geometry_to_world, nested_before.geometry_to_world);
+    assert_eq!(leaves[0].material, Some(u(11)));
+    assert_eq!(leaves[0].material_source, DocumentMaterialSourceV2::Object);
+    assert_eq!(
+        s.resolve_document_occurrence_leaves(&u(17), 8).unwrap(),
+        independent
+    );
+    let checkpoint = s.export_checkpoint_json().unwrap();
+    let mut cold =
+        KernelSessionV2::import_checkpoint_json("cold-atomic-block", &checkpoint).unwrap();
+    assert_eq!(cold.export_checkpoint_json().unwrap(), checkpoint);
+    assert_eq!(cold.document_graph(), Some(&expected));
+    assert_eq!(
+        cold.resolve_document_occurrence_leaves(&u(21), 8).unwrap(),
+        leaves
+    );
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.history_depths(), (depth.0, 1));
+    assert_eq!(cold.document_graph(), Some(&original));
+    for entity in &geometry {
+        assert_eq!(cold.entity(&entity.id()), Some(entity));
+    }
+    assert!(cold.resolve_document_occurrence_leaves(&u(21), 8).is_err());
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&expected));
+    assert_eq!(
+        cold.resolve_document_occurrence_leaves(&u(21), 8).unwrap(),
+        leaves
+    );
+    // Foreign target ID in a checkpoint cannot be guessed or repaired.
+    let mut bad: serde_json::Value = serde_json::from_str(&checkpoint).unwrap();
+    let last = bad["edits"].as_array_mut().unwrap().last_mut().unwrap();
+    last["document"]["instances"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap()["definition"] = serde_json::json!(u(99));
+    assert!(KernelSessionV2::import_checkpoint_json("bad-atomic-block", &bad.to_string()).is_err());
+}
+
+#[test]
+fn define_with_initial_instance_failures_do_not_publish_or_consume_identities() {
+    use crate::brep::v2::command::KernelCommandV2;
+    let (original, geometry) = atomic_block_scene();
+    let good = atomic_block_input();
+    let mut s = open(original.clone(), geometry.clone());
+    let before = s.export_checkpoint_json().unwrap();
+    let mut invalid = Vec::new();
+    let mut bad = good.clone();
+    bad.instance.layer = u(99);
+    invalid.push(bad);
+    let mut bad = good.clone();
+    bad.instance.definition = u(14);
+    invalid.push(bad);
+    let mut bad = good.clone();
+    bad.instance.id = u(20);
+    invalid.push(bad);
+    let mut bad = good.clone();
+    bad.instance.id = u(17);
+    invalid.push(bad);
+    let mut bad = good.clone();
+    bad.definition.id = u(14);
+    bad.instance.definition = u(14);
+    invalid.push(bad);
+    let mut bad = good.clone();
+    bad.instance.id.0 = u(0xab).0.to_uppercase();
+    invalid.push(bad);
+    let mut bad = good.clone();
+    bad.instance.native_transform[0][3] = 0.125;
+    bad.instance.metre_transform[0][3] = 0.125;
+    invalid.push(bad);
+    let mut bad = good.clone();
+    bad.instance.native_transform[0][0] = -1.;
+    bad.instance.metre_transform[0][0] = -1.;
+    invalid.push(bad);
+    let mut bad = good.clone();
+    bad.instance.mode = DocumentObjectModeV2::Hidden;
+    invalid.push(bad);
+    let mut bad = good.clone();
+    bad.instance.owner = DocumentOwnerV2::Definition { id: u(14) };
+    invalid.push(bad);
+    let mut bad = good.clone();
+    bad.instance.material = Some(u(11));
+    bad.instance.material_source = DocumentMaterialSourceV2::Object;
+    invalid.push(bad);
+    let mut bad = good.clone();
+    bad.model_objects.push(u(13));
+    bad.definition.members = bad.model_objects.clone();
+    invalid.push(bad); // grouped root
+    let mut bad = good.clone();
+    bad.model_objects.push(u(2));
+    bad.definition.members = bad.model_objects.clone();
+    invalid.push(bad);
+    let mut bad = good.clone();
+    bad.model_objects.reverse();
+    invalid.push(bad);
+    for input in invalid {
+        assert!(s.execute(atomic_block_command(input)).is_err());
+        assert_eq!(s.export_checkpoint_json().unwrap(), before);
+        assert_eq!(s.document_graph(), Some(&original));
+    }
+    // Invalid Insert is rejected after a private Define; the input graph and
+    // committed source session are both byte-stable.
+    let mut candidate = original.clone();
+    let mut bad = good.clone();
+    bad.instance.layer = u(99);
+    assert!(prepare_block_edit(
+        &s,
+        &mut candidate,
+        BlockEditV2::DefineWithInitialInstance(bad)
+    )
+    .is_err());
+    assert_eq!(candidate, original);
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    // Source or destination hidden/locked, or unreviewed source omissions.
+    for policy in 0..5 {
+        let mut g = original.clone();
+        match policy {
+            0 => g.layers[0].locked = true, // ancestor
+            1 => g.layers[0].visible = false,
+            2 => g.objects[0].mode = DocumentObjectModeV2::Locked,
+            3 => g.objects[0].mode = DocumentObjectModeV2::Hidden,
+            _ => g.source_omissions.push(DocumentSourceOmissionV2 {
+                type_code: 42,
+                byte_length: 12,
+            }),
+        }
+        let mut protected = open(g, geometry.clone());
+        let checkpoint = protected.export_checkpoint_json().unwrap();
+        assert!(protected
+            .execute(atomic_block_command(good.clone()))
+            .is_err());
+        assert_eq!(protected.export_checkpoint_json().unwrap(), checkpoint);
+    }
+    // Destination-only protection must reject the private Insert without
+    // changing otherwise editable sources.
+    for locked in [false, true] {
+        let mut g = original.clone();
+        let mut target = g.layers[0].clone();
+        target.id = u(19);
+        target.name = "Protected destination".into();
+        target.visible = locked;
+        target.locked = locked;
+        g.layers.push(target);
+        let mut protected = open(g, geometry.clone());
+        let mut bad = good.clone();
+        bad.instance.layer = u(19);
+        let checkpoint = protected.export_checkpoint_json().unwrap();
+        assert!(protected.execute(atomic_block_command(bad)).is_err());
+        assert_eq!(protected.export_checkpoint_json().unwrap(), checkpoint);
+    }
+    let mut no_graph = KernelSessionV2::new("no-block-graph").unwrap();
+    let checkpoint = no_graph.export_checkpoint_json().unwrap();
+    assert!(no_graph
+        .execute(atomic_block_command(good.clone()))
+        .is_err());
+    assert_eq!(no_graph.export_checkpoint_json().unwrap(), checkpoint);
+    // Prove failed destination Insert does not reserve either proposed UUID.
+    s.execute(atomic_block_command(good.clone())).unwrap();
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    let undone = s.export_checkpoint_json().unwrap();
+    let mut cold =
+        KernelSessionV2::import_checkpoint_json("retired-atomic-block", &undone).unwrap();
+    let mut new_def = good.clone();
+    new_def.definition.id = u(30);
+    new_def.instance.definition = u(30);
+    let mut new_instance = good.clone();
+    new_instance.instance.id = u(31);
+    for input in [good, new_def, new_instance] {
+        assert!(s.execute(atomic_block_command(input.clone())).is_err());
+        assert_eq!(s.export_checkpoint_json().unwrap(), undone);
+        assert!(cold.execute(atomic_block_command(input)).is_err());
+        assert_eq!(cold.export_checkpoint_json().unwrap(), undone);
+    }
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(
+        cold.resolve_document_occurrence_leaves(&u(21), 8)
+            .unwrap()
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn define_with_initial_instance_wire_requires_named_records_and_bounded_selection() {
+    use crate::brep::v2::command::KernelCommandV2;
+    use serde_json::json;
+    let valid = serde_json::to_value(atomic_block_command(atomic_block_input())).unwrap();
+    let mut malformed = Vec::new();
+    let mut v = valid.clone();
+    v["edit"]["edit"]["extra"] = json!(true);
+    malformed.push(v);
+    let mut v = valid.clone();
+    v["edit"]["edit"]["definition"]["extra"] = json!(true);
+    malformed.push(v);
+    let mut v = valid.clone();
+    v["edit"]["edit"]["instance"]["extra"] = json!(true);
+    malformed.push(v);
+    let mut v = valid.clone();
+    v["edit"]["edit"]["definition"] = json!([
+        u(20),
+        "Definition",
+        "",
+        "",
+        "",
+        0,
+        1.,
+        "",
+        [u(2), u(12), u(16)]
+    ]);
+    malformed.push(v);
+    let mut v = valid.clone();
+    v["edit"]["edit"]["instance"] = json!([u(21),"Instance",{"kind":"model"},"normal",u(20),u(10),null,"layer",
+        atomic_block_input().instance.native_transform,atomic_block_input().instance.metre_transform]);
+    malformed.push(v);
+    let mut v = valid.clone();
+    v["edit"]["edit"]["model_objects"] = json!(vec![u(2); 4097]);
+    malformed.push(v);
+    let mut v = valid.clone();
+    v["edit"]["edit"]
+        .as_object_mut()
+        .unwrap()
+        .remove("instance");
+    malformed.push(v);
+    let mut v = valid.clone();
+    let mut payload = valid["edit"]["edit"].clone();
+    payload.as_object_mut().unwrap().remove("operation");
+    v["edit"]["edit"] = json!(["define_with_initial_instance", payload]);
+    malformed.push(v);
+    for v in malformed {
+        assert!(serde_json::from_value::<KernelCommandV2>(v).is_err());
+    }
+    let duplicate=valid.to_string().replace("\"operation\":\"define_with_initial_instance\"",
+        "\"operation\":\"define_with_initial_instance\",\"operation\":\"define_with_initial_instance\"");
+    assert_ne!(duplicate, valid.to_string());
+    assert!(serde_json::from_str::<KernelCommandV2>(&duplicate).is_err());
+}
