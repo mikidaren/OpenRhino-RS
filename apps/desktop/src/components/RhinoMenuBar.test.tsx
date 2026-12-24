@@ -47,3 +47,15 @@ it("dispatches only supported leaf actions, retaining distinct rectangular and l
   expect(notify).toHaveBeenLastCalledWith("Mesh Primitives ▸: this P1 feature is planned, not available yet.");
   expect(run).toHaveBeenCalledTimes(3);
 });
+
+
+it("shows native-only Trim chord on desktop but routes Trim on both platforms",()=>{
+  const renderTrim=(nativeDesktop:boolean)=>renderToStaticMarkup(<RhinoMenuPanel locale="en" accessibleName="Edit"
+    entries={[item("Edit","Trim")]} openGroups={[]} onToggleGroup={()=>{}} activate={()=>{}} actions={{}} nativeDesktop={nativeDesktop}/>);
+  expect(renderTrim(false)).not.toContain("Ctrl+T");
+  expect(renderTrim(true)).toContain("Ctrl+T");
+  const run=vi.fn(),notify=vi.fn();
+  expect(activateRhinoMenuItem(item("Edit","Trim"),"en",{},run,notify)).toBe(true);
+  expect(run.mock.calls).toEqual([["Trim"]]);
+  expect(notify).not.toHaveBeenCalled();
+});

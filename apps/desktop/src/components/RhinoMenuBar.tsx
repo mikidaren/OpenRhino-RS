@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode, Ref } from "react";
 import { createPortal } from "react-dom";
 import { t, type AppLanguage } from "../i18n/index";
+import { isTauriRuntime } from "../api/bridge";
 import { setGumballSettings, useGumballSettings } from "../viewport/gumballSettings";
 import { ProductUpdates } from "./ProductUpdates";
 import { RhinoCommandHint } from "./RhinoCommandHint";
@@ -43,14 +44,14 @@ export function activateRhinoMenuItem(
 }
 
 type MenuPanelProps = {
-  locale: "en"|"zh"; exactDocument?:boolean; entries: readonly MenuEntry[];
+  locale: "en"|"zh"; exactDocument?:boolean; nativeDesktop?:boolean; entries: readonly MenuEntry[];
   accessibleName:string; openGroups:readonly string[]; onToggleGroup:(path:string[])=>void;
   activate:(item:MenuItemSpec)=>void; actions:ActionMap; checked?:(item:MenuItemSpec)=>boolean;
   style?: React.CSSProperties; panelRef?:Ref<HTMLDivElement>;
 };
 /** Stateless surface; uses the same callbacks on mouse, Enter and Space. */
 export function RhinoMenuPanel({
-  locale,exactDocument,entries,accessibleName,openGroups,onToggleGroup,activate,actions,checked,style,panelRef,
+  locale,exactDocument,nativeDesktop=false,entries,accessibleName,openGroups,onToggleGroup,activate,actions,checked,style,panelRef,
 }:MenuPanelProps) {
   const lang = locale === "zh" ? "zh-CN" : "en";
   const renderEntries = (items:readonly MenuEntry[], parents:readonly string[] = []):ReactNode =>
@@ -78,6 +79,7 @@ export function RhinoMenuPanel({
         item.action==="angleSnap"||item.action==="blueprint"?"menuitemcheckbox":"menuitem";
       const label=exactDocument && item.command==="Export3DM" ? t(lang,"feature.native3dmMenu") : item[locale];
       const detail=unavailable ? plannedMessage(locale,item) : item.hint?.[locale];
+      const shortcut=item.command==="Trim"&&!nativeDesktop?"":item.shortcut;
       const helpCommand = item.action ? undefined : item.command ?? item.helpCommand;
       const button = <button key={index} type="button" role={role} aria-disabled={unavailable||undefined}
         aria-checked={role==="menuitem"?undefined:!!checked?.(item)} title={helpCommand ? undefined : detail} data-priority={item.tier}
@@ -87,11 +89,11 @@ export function RhinoMenuPanel({
           {label}{unavailable && (locale==="zh"?"（规划中）":" (Planned)")}
           {item.scopeNote && <small style={{display:"block",fontSize:"0.9em",fontWeight:400,opacity:.85}}>{item.scopeNote[locale]}</small>}
         </span>
-        {item.shortcut&&<span className="rhino-menu__item-shortcut">{item.shortcut}</span>}
+        {shortcut&&<span className="rhino-menu__item-shortcut">{shortcut}</span>}
       </button>;
       return helpCommand
         ? <RhinoCommandHint key={index} command={helpCommand} planned={unavailable} label={item.zh.replace(/\([a-z0-9]\)(?=…|$)/gi, "").replace(/…$/, "")}
-            language={lang} tier={item.tier} shortcut={item.shortcut}>{button}</RhinoCommandHint>
+            language={lang} tier={item.tier} shortcut={shortcut}>{button}</RhinoCommandHint>
         : button;
     });
   return <div ref={panelRef} className="rhino-menu__dropdown" role="menu" aria-label={accessibleName} style={style}>{renderEntries(entries)}</div>;
@@ -182,7 +184,7 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
             onMouseEnter={event=>{if(anchor&&!open)openMenu(menu.id,event.currentTarget);}}>
             {label}
           </button>
-          {open && createPortal(<RhinoMenuPanel panelRef={panelRef} locale={locale} accessibleName={label} exactDocument={props.exactDocument}
+          {open && createPortal(<RhinoMenuPanel panelRef={panelRef} locale={locale} accessibleName={label} exactDocument={props.exactDocument} nativeDesktop={isTauriRuntime()}
             entries={menu.entries} actions={actions} openGroups={openGroups} onToggleGroup={setOpenGroups}
             checked={item=>item.action==="world"||item.action==="object"?gumball.space===item.action:
               item.action==="angleSnap"?gumball.angleSnap:item.action==="blueprint"&&!!props.blueprintOpen}
