@@ -1,6 +1,7 @@
 import {useClearLegacySelectionV2,useExactRootCommandV2} from "./app/useExactRootSelectionRegistrationV2";
 import { applyExactLayerPanelActionV2 } from "./app/exactDocumentEditV2"; import { createExactClipboardV2, type ExactClipboardPortsV2 } from "./app/exactClipboardV2"; import { commitExactGumballCurveExtrudeV2 } from "./app/exactGumballExtrudeV2";
 import {exactPointDefinitionV2} from "./app/exactPointCatalogV2";
+import {exactPointDraftPreviewCurrentV2} from "./app/exactPointCommandV2";
 import { beginDirectOrdinaryCopy } from "./app/directOrdinaryCopy";
 import { stageBlockDefinitionEdit, stageBlockMemberMove } from "./app/blockDefinitionEdit";
 import { repeatCommand } from "./app/commands/dispatch/repeatCommand";
@@ -4957,7 +4958,8 @@ export default function App() {
     if(protectedPick&&!protectedPick.current())cancelInteractiveSession("Object selection expired. No state changed.",true);
   },[interactiveSession,documentStore.session,documentStore.revision,cancelInteractiveSession,groupEditCtx,clippingPlane]);
   const viewportSession=interactiveSession??surfaceDrawing?.session;
-  const interactivePreview=useMemo(()=>{
+  const layerDraftCurrent=useSyncExternalStore(exactPicks.subscribe,()=>exactPointDraftPreviewCurrentV2(viewportSession));
+  const cachedInteractivePreview=useMemo(()=>{
     if(!viewportSession)return null; if(viewportSession.protectedObjectPick)return viewportSession.protectedObjectPick.preview(); if(viewportSession.exactCurveConstruction)return viewportSession.exactCurveConstruction.preview(hoverPoint); if(viewportSession.commandName==="ExtrudeContour")return exactContour.preview;
     if(viewportSession.commandName==="ComponentInsert"){
       const pending=localComponentPlacement.current;
@@ -4978,6 +4980,8 @@ export default function App() {
     return {curves:[],meshes:[],markers:[],guideLines,
       dimensionLabel:formatMeasurement(distance,1,rhinoOptions.units),dimensionAnchor:hoverPoint};
   },[viewportSession,surfaceDrawing,hoverPoint,allMeshesRender,sceneCurves,rhinoOptions.units,readLocalComponentWorkspace,exactContour.preview]);
+
+  const interactivePreview=layerDraftCurrent?cachedInteractivePreview:null;
 
   /* ---------------- draggable split pane (Rhino viewport | UE-GH) ---------------- */
   const viewportPaneRef = useRef<HTMLElement | null>(null);

@@ -3,7 +3,7 @@ import {createExactAuthoringV2} from "./exactAuthoringV2";
 const documentId="public-doc",entityId="curve-native",objectId="00000000-0000-0000-0000-000000000014",layer="00000000-0000-0000-0000-00000000000b";
 const command={type:"document_edit",edit:{kind:"create_on_layer",edit:{layer,object_id:objectId,geometry:{type:"line",id:entityId,start:{x:0,y:0,z:0},end:{x:2,y:0,z:0}}}}};
 type Fault="wrongGeometry"|"wrongObject"|"wrongLayer"|"removed"|"sameRevision";
-function fixture(fault?:Fault){
+function fixture(fault?:Fault,wrongCache=false){
   let revision=0;
   const calls:string[]=[],published:number[]=[];
   const host=createExactAuthoringV2({documentId,chordTolerance:0.001,
@@ -14,7 +14,7 @@ function fixture(fault?:Fault){
       const result=q.op==="execute"?{op:q.op,reply:{base_revision,revision,output:{kind:"edited",change:{
         upserted:[fault==="wrongGeometry"?"unplanned":entityId],removed:[],document_changed:true,
         document_upserted:[fault==="wrongObject"?"unplanned":objectId],...(fault==="removed"?{document_removed:["other"]}:{})}}}}:
-        {op:q.op,projection:{documentId,revision,documentGraph:{status:"ready",layers:[{id:layer}],objects:revision?[object]:[]},curveCaches:revision?[{entityId}]:[],caches:[],pointCaches:[]}};
+        {op:q.op,projection:{documentId,revision,documentGraph:{status:"ready",layers:[{id:layer}],objects:revision?[object]:[]},curveCaches:revision&&!wrongCache?[{entityId}]:[],caches:wrongCache?[{bodyId:entityId}]:[],pointCaches:[]}};
       return {kind:"reply",output:JSON.stringify({protocolVersion:2,ok:true,documentId,revision,result})};
     }},
     project:reply=>(reply as {result:{projection:unknown}}).result.projection,
@@ -36,4 +36,15 @@ describe("atomic authored layer creation receipts",()=>{
     expect(f.published).toEqual([0]);
     expect(f.calls.filter(c=>c==="execute")).toHaveLength(1);
   });
+});
+
+const polyline={type:"document_edit",edit:{kind:"create_on_layer",edit:{layer,object_id:objectId,geometry:{type:"polyline",id:entityId,points:[{x:0,y:0,z:0},{x:2,y:0,z:0},{x:2,y:3,z:0}],closed:true}}}};
+it("publishes a single authored polyline only with a matching native curve and metadata row",async()=>{
+  const f=fixture();await f.host.open();expect(await f.host.execute({documentId,revision:0},polyline)).toEqual({kind:"published",revision:1});
+  expect(f.calls).toEqual(["open","read","execute","read"]);expect(f.published).toEqual([0,1]);
+});
+it.each(["wrongGeometry","wrongObject","wrongLayer","removed","sameRevision","wrongCache"] as const)("quarantines authored polyline mismatch %s",async fault=>{
+  const f=fixture(fault==="wrongCache"?undefined:fault,fault==="wrongCache");await f.host.open();
+  expect((await f.host.execute({documentId,revision:0},polyline)).kind).toBe("quarantined");
+  expect(f.published).toEqual([0]);expect(f.calls.filter(c=>c==="execute")).toHaveLength(1);
 });

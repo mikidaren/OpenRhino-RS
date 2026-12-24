@@ -21,6 +21,8 @@ export type ExactCurveConstructionCaptureV2={
   constrainPoint?(point:Pt,shift:boolean):Pt;
   finish?():void;
   hover?(point:Pt):void;
+  /** Authored input rubberband may not outlive its pinned layer/document. */
+  layerAuthorityCurrent?():boolean;
   preview(point:Pt):InteractivePreview|null;
 };
 type Ports={

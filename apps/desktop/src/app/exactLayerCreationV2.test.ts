@@ -3,7 +3,7 @@ import {captureExactLayerCreationV2,captureIndependentLayerCreationGuardV2} from
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import type {InteractiveSessionState} from "../types/blueprint";
 import {WORLD_TOP_CPLANE} from "../viewport/cplane";
-import {startExactPointCommandV2} from "./exactPointCommandV2";
+import {exactPointDraftPreviewCurrentV2,startExactPointCommandV2} from "./exactPointCommandV2";
 import {standalonePointV2} from "./standalonePointV2";
 import {executeExactAppCommandV2} from "./exactAppSessionV2";
 import {createExactLineAppToolV2} from "./exactLineAppToolV2";
@@ -121,11 +121,11 @@ it("parsed Rhino entry actually routes bare/typed Line and Point through the nat
   expect(point.interactiveSessionRef.current?.commandName).toBe("Point");
   point.interactiveSessionRef.current?.exactCurveConstruction?.finish?.();await Promise.resolve();
   expect(point.execute).toHaveBeenCalledTimes(1);expect(point.execute.mock.calls[0][1]).toMatchObject({type:"document_edit",edit:{kind:"create_on_layer",edit:{layer,object_id:objectId,geometry:{type:"point",point:{x:1,y:2,z:3}}}}});
-  const unsupported=dispatchFixture();await unsupported.run("Polyline");
+  const unsupported=dispatchFixture();await unsupported.run("Curve");
   expect(unsupported.execute).not.toHaveBeenCalled();expect(unsupported.executeParsedBody).not.toHaveBeenCalled();expect(unsupported.log).toHaveBeenCalledWith("info",expect.stringContaining("native layer creation is not supported"));
 });
 
-it.each(["Polyline","Points","Plane","Sphere Diameter","Sphere","Box Width=2m Depth=3m Height=4m","Circle Radius=2m","ExtrudeContour","PlanarSrf {}"])
+it.each(["Polyline Points=0,0,0|2,0,0","Rectangle Width=2m Height=3m","Curve","InterpCrv","Points","Plane","Sphere Diameter","Sphere","Box Width=2m Depth=3m Height=4m","Circle Radius=2m","ExtrudeContour","PlanarSrf {}"])
  ("refuses unsupported independent %s even on native Default before a draft or RPC",async command=>{
   const f=dispatchFixture();f.change({layerName:"Default",defaultWritable:true});f.ports.lineLayerReady=()=>true;
   await f.run(command);
@@ -172,4 +172,89 @@ it("allows only the captured fresh empty primitive bootstrap, not an unreadable 
  live={owner:f.owner,phase:"ready",revision:0,lease:r0,view:{...f.read().view!,...r0,documentGraph:undefined}};expect(current()).toBe(true);
  live={owner:f.owner,phase:"ready",revision:2,lease,view:f.read().view};expect(current()).toBe(false);
  live={owner:{},phase:"pending",revision:0};expect(current()).toBe(false);
+});
+
+it.each([
+  ["Polyline",[[0,0,0],[2,0,0],[2,3,0]],"finish",false,3],
+  ["Polyline _Mode=Line",[[0,0,0],[2,0,0],[2,3,0]],"close",true,3],
+  ["Rectangle",[[0,0,0],[2,3,0]],undefined,true,4],
+  ["Rectangle _Center",[[0,0,0],[2,3,0]],undefined,true,4],
+  ["Rectangle _3Point",[[0,0,0],[2,0,0],[2,3,0]],undefined,true,4],
+  ["Polygon NumSides=4",[[0,0,0],[2,0,0]],undefined,true,4],
+] as const)("authors interactive %s through one captured native object/curve transaction",async(command,points,finish,closed,count)=>{
+  const f=dispatchFixture();await f.run(command);
+  const mode=()=>f.interactiveSessionRef.current!;
+  expect(mode()?.exactCurveConstruction).toBeDefined();
+  expect(f.mint).toHaveBeenCalledTimes(1);
+  const retired=mode().exactCurveConstruction!;
+  for(let i=0;i<points.length;i++){
+    const tool=mode().exactCurveConstruction!;
+    if(i>0)expect(tool.preview([...points[i]])).not.toBeNull();
+    expect(f.execute).not.toHaveBeenCalled();
+    tool.point([...points[i]]);
+  }
+  if(finish==="finish")mode().exactCurveConstruction!.finish?.();
+  if(finish==="close")mode().exactCurveConstruction!.text("C");
+  retired.finish?.();await Promise.resolve();
+  expect(f.execute).toHaveBeenCalledTimes(1);
+  expect(f.execute.mock.calls[0][0]).toEqual(lease);
+  expect(f.execute.mock.calls[0][1]).toMatchObject(wrapped({type:"polyline",id:expect.stringMatching(/^curve_/),closed,points:expect.any(Array)}));
+  const native=f.execute.mock.calls[0][1] as {edit:{edit:{geometry:{points:unknown[]}}}};
+  expect(native.edit.edit.geometry.points).toHaveLength(count);
+  expect(f.interactiveSessionRef.current).toBeNull();
+  expect(f.executeParsedBody).not.toHaveBeenCalled();
+});
+it.each(["aba","selection","revision","document","locked","hidden","cancel"] as const)("layered Polyline %s retires pointer draft and cannot submit",async flag=>{
+  const f=dispatchFixture();await f.run("Polyline");const first=f.interactiveSessionRef.current!.exactCurveConstruction!;
+  first.point([0,0,0]);const second=f.interactiveSessionRef.current!.exactCurveConstruction!;
+  second.point([2,0,0]);const done=f.interactiveSessionRef.current!.exactCurveConstruction!;
+  const frozenSession=f.interactiveSessionRef.current!,cached=done.preview([2,3,0]);
+  expect(cached).not.toBeNull();expect(exactPointDraftPreviewCurrentV2(frozenSession)).toBe(true);
+  if(flag==="aba"){f.change({layerVersion:1,layerName:"Default"});f.change({layerVersion:2,layerName:"Walls"});}
+  if(flag==="selection")f.change({selectionVersion:2});
+  if(flag==="revision")f.change({lease:{...lease,revision:3}});
+  if(flag==="document")f.change({session:{}});
+  if(flag==="locked"||flag==="hidden"){const g=graph(),layers=g.layers.map((l,i)=>i===0?{...l,locked:flag==="locked",visible:flag!=="hidden"}:l);
+    f.change({view:{...f.read().view!,documentGraph:{...g,layers}}});}
+  if(flag==="cancel")f.interactiveSessionRef.current=null;
+  // App uses the boolean external-store snapshot outside its cached preview.
+  // The same mode + previously computed preview is invalidated, no cursor call.
+  expect(exactPointDraftPreviewCurrentV2(frozenSession)?cached:null).toBeNull();
+  expect(done.preview([2,3,0])).toBeNull();done.finish?.();await Promise.resolve();
+  expect(f.execute).not.toHaveBeenCalled();expect(f.executeParsedBody).not.toHaveBeenCalled();
+});
+it.each(["Polyline _Mode=Arc","Rectangle _Rounded","Polygon Star","Polyline Points=0,0,0|2,0,0","Rectangle Width=2m Height=3m"] as const)("does not promote %s to authored geometry",async cmd=>{
+  const f=dispatchFixture();await f.run(cmd);expect(f.interactiveSessionRef.current).toBeNull();expect(f.execute).not.toHaveBeenCalled();expect(f.executeParsedBody).not.toHaveBeenCalled();
+});
+it("refuses unbound authored path and retains the old no-graph ordinary path",async()=>{
+  const missing=dispatchFixture();missing.ports.captureLayerCreation=undefined;await missing.run("Polyline");
+  expect(missing.interactiveSessionRef.current).toBeNull();expect(missing.execute).not.toHaveBeenCalled();
+  const old=dispatchFixture();old.change({layerName:"Default",defaultWritable:true,view:{...old.read().view!,documentGraph:undefined}});old.ports.lineLayerReady=()=>true;
+  await old.run("Polyline");expect(exactPointDraftPreviewCurrentV2(old.interactiveSessionRef.current)).toBe(true);
+  expect(old.interactiveSessionRef.current!.exactCurveConstruction!.layerAuthorityCurrent).toBeUndefined();
+  old.interactiveSessionRef.current!.exactCurveConstruction!.point([0,0,0]);
+  old.interactiveSessionRef.current!.exactCurveConstruction!.point([2,0,0]);old.interactiveSessionRef.current!.exactCurveConstruction!.finish?.();await Promise.resolve();
+  expect(old.execute.mock.calls).toEqual([[lease,{type:"polyline",id:expect.stringMatching(/^curve_/),closed:false,points:[{x:0,y:0,z:0},{x:2,y:0,z:0}]}]]);expect(old.mint).not.toHaveBeenCalled();
+});
+
+it("honors numeric length, in-command Undo and Close before a single authored native write",async()=>{
+  const f=dispatchFixture();await f.run("Polyline");
+  const input=()=>f.interactiveSessionRef.current!.exactCurveConstruction!;
+  input().text("0,0,0");input().text("2m",[4,0,0]);input().point([5,9,0]);input().text("U");
+  input().text("2m",[2,4,0]);expect(f.execute).not.toHaveBeenCalled();
+  input().text("C");await Promise.resolve();
+  expect(f.execute.mock.calls).toEqual([[lease,wrapped({type:"polyline",id:expect.stringMatching(/^curve_/),closed:true,points:[
+    {x:0,y:0,z:0},{x:2,y:0,z:0},{x:2,y:2,z:0},
+  ]})]]);
+});
+it.each(["missing","ambiguous","hidden","locked","unreadable","unavailable","macro","owned"] as const)("rejects %s before starting an authored Rectangle",async flag=>{
+  const f=dispatchFixture(),g=graph();
+  if(flag==="missing")f.change({layerName:"not a native layer"});
+  if(flag==="ambiguous")f.change({view:{...f.read().view!,documentGraph:{...g,layers:[...g.layers,row(uuid(13),"WALLS")]}}});
+  if(flag==="hidden"||flag==="locked")f.change({view:{...f.read().view!,documentGraph:{...g,layers:g.layers.map((l,i)=>i===0?{...l,visible:flag!=="hidden",locked:flag==="locked"}:l)}}});
+  if(flag==="unreadable")f.change({view:undefined});
+  if(flag==="unavailable")f.change({view:{...f.read().view!,documentGraph:{status:"unavailable",code:"badRead"}}});
+  const parsed=resolveSketchCommandInput("Rectangle",false,false,{})!;
+  await runParsedCommandV2(f.ports,flag==="macro"?{...parsed,inMacro:true}:parsed,flag==="owned"?()=>true:undefined);
+  expect(f.interactiveSessionRef.current).toBeNull();expect(f.execute).not.toHaveBeenCalled();expect(f.executeParsedBody).not.toHaveBeenCalled();
 });
