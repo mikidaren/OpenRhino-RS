@@ -1,0 +1,232 @@
+//! Real native CLI: a translated nested Block renders the same world geometry
+//! as equivalent direct occurrences, without flattening the source archive.
+use serde_json::{json, Value};
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Command, Output},
+};
+use tomo_geom::{Plane, Vec3};
+use tomo_nurbs::brep::v2::{
+    command::KernelCommandV2, session::KernelSessionV2, BodyId, RigidPlacement,
+};
+
+struct Scratch(PathBuf);
+impl Scratch {
+    fn new() -> Self {
+        let p = std::env::temp_dir().join(format!("nested-preview-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&p).unwrap();
+        Self(p)
+    }
+    fn run(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_tomo3d"))
+            .args(args)
+            .current_dir(&self.0)
+            .output()
+            .unwrap()
+    }
+    fn read(&self, name: &str) -> Vec<u8> {
+        fs::read(self.0.join(name)).unwrap()
+    }
+    fn write(&self, name: &str, b: &[u8]) {
+        fs::write(self.0.join(name), b).unwrap();
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+fn good(o: Output) -> Value {
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    serde_json::from_slice(&o.stdout).unwrap()
+}
+fn m(x: f64) -> Value {
+    json!([
+        [1., 0., 0., x],
+        [0., 1., 0., 0.],
+        [0., 0., 1., 0.],
+        [0., 0., 0., 1.]
+    ])
+}
+fn edit(kind: &str, v: Value) -> Value {
+    json!({"type":"document_edit","edit":{"kind":kind,"edit":v}})
+}
+const L: &str = "11111111-1111-4111-8111-111111111111";
+const MAT: &str = "22222222-2222-4222-8222-222222222222";
+const O: &str = "33333333-3333-4333-8333-333333333333";
+const UNIT: &str = "44444444-4444-4444-8444-444444444444";
+const SLOT: &str = "55555555-5555-4555-8555-555555555555";
+const MODULE: &str = "66666666-6666-4666-8666-666666666666";
+const R0: &str = "77777777-7777-4777-8777-777777777777";
+const R1: &str = "88888888-8888-4888-8888-888888888888";
+fn define(id: &str, name: &str, members: Vec<&str>) -> Value {
+    edit(
+        "block",
+        json!({"operation":"define","definition":{"id":id,"name":name,"description":"","url":"","url_tag":"","units":4,"metres_per_unit":1.,"custom_unit_name":"","members":members},"model_objects":members}),
+    )
+}
+fn instance(id: &str, def: &str, name: &str, transform: Value) -> Value {
+    edit(
+        "block",
+        json!({"operation":"insert","instance":{"id":id,"name":name,"definition":def,"owner":{"kind":"model"},"mode":"normal","layer":L,"material":null,"material_source":"layer","native_transform":transform,"metre_transform":transform}}),
+    )
+}
+fn base() -> Vec<Value> {
+    vec![
+        edit(
+            "initialize",
+            json!({"id":L,"name":"concept","parent":null,"material":null,"color":[220,220,220,0],"plot_color":[0,0,0,0],"plot_weight_mm":0.,"visible":true,"locked":false,"expanded":true}),
+        ),
+        edit(
+            "create_material",
+            json!({"id":MAT,"name":"stone","plugin_id":null,"ambient":[0,0,0,0],"diffuse":[190,170,150,0],"emission":[0,0,0,0],"specular":[0,0,0,0],"reflection":[0,0,0,0],"transparent":[0,0,0,0],"ior":1.5,"reflectivity":0.,"shine":0.,"transparency":0.,"shareable":true,"disable_lighting":false,"fresnel":false,"reflection_glossiness":0.,"refraction_glossiness":0.,"fresnel_ior":1.5,"render_material_id":null,"use_texture_alpha":false}),
+        ),
+        edit(
+            "attach",
+            json!([{"id":O,"name":"unit solid","owner":{"kind":"model"},"mode":"normal","layer":L,"material":MAT,"material_source":"object","geometry":{"kind":"session_entity","id":"unit-body"}}]),
+        ),
+        define(UNIT, "unit", vec![O]),
+    ]
+}
+fn author(s: &Scratch, name: &str, kind: &str) -> u64 {
+    let mut c = base();
+    if kind == "flat" {
+        c.push(instance(R0, UNIT, "root-a", m(9.5)));
+        c.push(instance(R1, UNIT, "root-b", m(17.5)));
+    } else {
+        let child = match kind {
+            "inexact" => m(0.2),
+            "rotation" => json!([
+                [0., -1., 0., 1.5],
+                [1., 0., 0., 0.],
+                [0., 0., 1., 0.],
+                [0., 0., 0., 1.]
+            ]),
+            _ => m(1.5),
+        };
+        c.push(instance(SLOT, UNIT, "slot", child));
+        c.push(define(MODULE, "module", vec![SLOT]));
+        c.push(instance(
+            R0,
+            MODULE,
+            "root-a",
+            m(if kind == "inexact" { 0.1 } else { 8. }),
+        ));
+        c.push(instance(R1, MODULE, "root-b", m(16.)));
+        if kind == "hidden" {
+            c.push(edit(
+                "properties",
+                json!([{"type":"set_visibility","target":R1,"visible":false}]),
+            ));
+        }
+    }
+    let rev = 1 + c.len() as u64;
+    let batch = format!("{name}.batch.json");
+    let cp = format!("{name}.json");
+    s.write(
+        &batch,
+        &serde_json::to_vec(
+            &json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":1,"commands":c}),
+        )
+        .unwrap(),
+    );
+    let r = good(s.run(&[
+        "kernel",
+        "apply",
+        "--commands",
+        &batch,
+        "--checkpoint-in",
+        "seed.json",
+        "--checkpoint-out",
+        &cp,
+    ]));
+    assert_eq!(r["revision"], rev);
+    rev
+}
+fn render(s: &Scratch, cp: &str, out: &str) -> Output {
+    s.run(&[
+        "render-exact",
+        cp,
+        "--out",
+        out,
+        "--input-format",
+        "checkpoint",
+        "--assembly-view",
+        "--views",
+        "4view",
+        "--width",
+        "480",
+        "--height",
+        "360",
+    ])
+}
+#[test]
+fn nested_translation_preview_matches_flat_without_mutating_source() {
+    let s = Scratch::new();
+    let mut session = KernelSessionV2::new("nested-translation-preview").unwrap();
+    session
+        .execute(KernelCommandV2::Box {
+            id: BodyId("unit-body".into()),
+            placement: RigidPlacement::try_from(Plane {
+                origin: Vec3::new(0.5, 0., 0.),
+                ..Plane::xy()
+            })
+            .unwrap(),
+            width: 4.,
+            depth: 2.,
+            height: 3.,
+        })
+        .unwrap();
+    s.write(
+        "seed.json",
+        session.export_checkpoint_json().unwrap().as_bytes(),
+    );
+    let seed = s.read("seed.json");
+    author(&s, "flat", "flat");
+    let rev = author(&s, "nested", "nested");
+    let original = s.read("nested.json");
+    let r = good(render(&s, "flat.json", "flat.png"));
+    let n = good(render(&s, "nested.json", "nested.png"));
+    for item in [&r, &n] {
+        assert_eq!(item["body_count"], 2);
+        assert_eq!(item["assembly"]["occurrence_body_count"], 2);
+        assert_eq!(item["assembly"]["model_instance_count"], 2);
+        assert_eq!(item["assembly"]["authored_material_body_count"], 2);
+        assert_eq!(item["triangle_count_for_display"], 24);
+    }
+    assert_eq!(s.read("flat.png"), s.read("nested.png"));
+    let rep = good(render(&s, "nested.json", "again.png"));
+    assert_eq!(rep["body_count"], 2);
+    assert_eq!(s.read("again.png"), s.read("nested.png"));
+    let rev = rev.to_string();
+    let q = good(s.run(&[
+        "kernel",
+        "3dm-occurrences",
+        "nested.json",
+        "--root",
+        R0,
+        "--expect-revision",
+        &rev,
+        "--limit",
+        "2",
+    ]));
+    assert_eq!(q["leaves"][0]["instance_path"], json!([R0, SLOT]));
+    assert_eq!(q["leaves"][0]["definition_to_world"][0][3], 9.5);
+    assert_eq!(q["leaves"][0]["geometry_to_world"][0][3], 10.);
+    author(&s, "hidden", "hidden");
+    let h = good(render(&s, "hidden.json", "hidden.png"));
+    assert_eq!(h["body_count"], 1);
+    assert_eq!(h["assembly"]["hidden_body_count"], 1);
+    assert_eq!(h["assembly"]["occurrence_body_count"], 2);
+    for kind in ["inexact", "rotation"] {
+        author(&s, kind, kind);
+        let cp = format!("{kind}.json");
+        let out = format!("{kind}.png");
+        let r = render(&s, &cp, &out);
+        assert!(!r.status.success(), "unsupported nested transform accepted");
+        assert!(!s.0.join(out).exists());
+    }
+    assert_eq!(s.read("nested.json"), original);
+    assert_eq!(s.read("seed.json"), seed);
+}
