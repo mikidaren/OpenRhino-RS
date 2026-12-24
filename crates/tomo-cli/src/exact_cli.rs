@@ -602,7 +602,7 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
     }
     let bodies = if options.format()? == InputFormat::Checkpoint {
         let session = if assembly {
-            crate::exact_io::load_checkpoint(options.path)?
+            crate::exact_io::load_selected_checkpoint(options.path)?
         } else {
             crate::exact_io::flat_render_checkpoint(options.path).map_err(|e| e.to_string())?
         };
