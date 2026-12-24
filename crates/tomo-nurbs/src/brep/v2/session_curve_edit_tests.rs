@@ -977,3 +977,44 @@ fn j1_curve_batch_bad_late_operation_atomic() {
 
 #[path = "session_curve_pick_tests.rs"]
 mod picked;
+
+#[test]
+fn picked_oblique_offset_is_independent_of_support_length() {
+    for (dx, dy) in [(3., 4.), (15., 20.), (45., 60.)] {
+        for (side, pick) in [(1., [1., 8.]), (-1., [8., 1.])] {
+            let mut session = create(vec![
+                line("rail", p(0., 0., 0.), p(dx, dy, 0.)),
+                circle("keep", 22., 33., 8.),
+            ]);
+            let src = curve(&session, "rail");
+            let keep = curve(&session, "keep");
+            let cmd = |distance: f64| -> KernelCommandV2 {
+                serde_json::from_value(json!({"type":"curve_edit","edits":[{
+                    "operation":"offset_picked","chart":xy(),"curve":"rail",
+                    "distance":distance,"pick":pick,"output_prefix":"offset"
+                }]}))
+                .unwrap()
+            };
+            let before = session.export_checkpoint_json().unwrap();
+            // Unit distance would require (-4/5,3/5); no silent rounding.
+            assert!(session.execute(cmd(1.)).is_err());
+            assert_eq!(session.export_checkpoint_json().unwrap(), before);
+            session.execute(cmd(5.)).unwrap();
+            let expected = Curve3D::Line {
+                start: p(-4. * side, 3. * side, 0.),
+                end: p(dx - 4. * side, dy + 3. * side, 0.),
+            };
+            assert_eq!(curve(&session, "offset:1"), expected);
+            assert_eq!(curve(&session, "rail"), src);
+            assert_eq!(curve(&session, "keep"), keep);
+            let cp = session.export_checkpoint_json().unwrap();
+            let mut reopened = KernelSessionV2::import_checkpoint_json("cold", &cp).unwrap();
+            reopened.execute(KernelCommandV2::Undo {}).unwrap();
+            assert!(reopened.entity(&id("offset:1")).is_none());
+            assert_eq!(curve(&reopened, "rail"), src);
+            reopened.execute(KernelCommandV2::Redo {}).unwrap();
+            assert_eq!(curve(&reopened, "offset:1"), expected);
+            assert_eq!(curve(&reopened, "keep"), keep);
+        }
+    }
+}

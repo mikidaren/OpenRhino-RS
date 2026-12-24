@@ -198,11 +198,20 @@ fn offset_line(start: Point2, end: Point2, distance: f64, op: &'static str) -> R
     if norm == 0. || product(norm, norm, op)? != norm2 {
         return Err(no(op, "line normal has no exact representable length"));
     }
-    let t = distance / norm;
-    if product(t, norm, op)? != distance {
-        return Err(no(op, "line offset scale has no exact representable value"));
-    }
-    let delta = [product(-dy, t, op)?, product(dx, t, op)?];
+    // Certify the final displacement, not the intermediate distance/norm.
+    // On parallel (3,4) and (15,20) supports a distance of 5 must give
+    // the same (-4,3), even though 5/25 isn't a binary fraction.
+    use super::projection::Dyadic;
+    let d = Dyadic::from_f64(distance)?;
+    let n = Dyadic::from_f64(norm)?;
+    let component = |v: f64| -> R<f64> {
+        Dyadic::from_f64(v)?
+            .mul(d)?
+            .div_exact(n)
+            .and_then(Dyadic::to_f64)
+            .map_err(|_| no(op, "line offset displacement is not exactly representable"))
+    };
+    let delta = [component(-dy)?, component(dx)?];
     let apply =
         |p: Point2| -> R<Point2> { Ok([sum(p[0], delta[0], op)?, sum(p[1], delta[1], op)?]) };
     Ok(Curve2D::Line {
