@@ -114,3 +114,107 @@ fn mixed_exact_array_serves_all_targeted_preview_outputs_and_commits_once() {
         assert_eq!(undo["result"]["removedEntityIds"],json!(ids));
     }
 }
+
+#[test]
+fn polar_angle_preview_wire_commits_once_and_rejects_duplicate_source_station() {
+    let mut r = KernelDocumentRegistryV2::default();
+    assert_eq!(call(&mut r, "open", json!({}))["revision"], 0);
+    let p = |x: f64, y: f64, z: f64| json!({"x":x,"y":y,"z":z});
+    assert_eq!(
+        execute(
+            &mut r,
+            0,
+            json!({"type":"line","id":"source",
+        "start":p(3.,0.,1.),"end":p(4.,0.,1.)})
+        )["revision"],
+        1
+    );
+    assert_eq!(
+        execute(
+            &mut r,
+            1,
+            json!({"type":"box","id":"source-box",
+        "placement":RigidPlacement::try_from(Plane::xy()).unwrap(),
+        "width":1.,"depth":2.,"height":3.})
+        )["revision"],
+        2
+    );
+    let ids: Vec<_> = (1..12)
+        .flat_map(|i| ["a-line", "b-box"].map(move |k| format!("polar-{i:02}-{k}")))
+        .collect();
+    let outputs: Vec<_> = ids
+        .iter()
+        .map(|id| json!({"kind":"entity","entity_id":id}))
+        .collect();
+    let cmd = json!({"type":"array_batch","targets":[{"kind":"entity","id":"source"},{"kind":"entity","id":"source-box"}],
+        "pattern":{"kind":"polar_angle","world_pivot":p(2.,-1.,0.),"world_axis":p(1.,2.,3.),
+            "copies":11,"radians_step":std::f64::consts::TAU/12.},"outputs":outputs});
+    let before = call(&mut r, "checkpoint", json!({"expectedRevision":2}));
+    let mut bad = cmd.clone();
+    bad["pattern"]["radians_step"] = json!(std::f64::consts::TAU / 11.);
+    assert_eq!(execute(&mut r, 2, bad)["error"]["code"], "geometryRejected");
+    for option in ["rotate", "z_offset"] {
+        let mut unsupported = cmd.clone();
+        unsupported["pattern"][option] = json!(false);
+        assert_eq!(
+            execute(&mut r, 2, unsupported)["error"]["code"],
+            "invalidRequest"
+        );
+    }
+    assert_eq!(
+        call(&mut r, "checkpoint", json!({"expectedRevision":2})),
+        before
+    );
+    let preview = execute(
+        &mut r,
+        2,
+        json!({"type":"preview","base_revision":2,"owner":"polar-test","edit":cmd}),
+    );
+    assert_eq!(preview["ok"], true, "{preview}");
+    let out = &preview["result"]["reply"]["output"];
+    assert_eq!(out["change"]["upserted"], json!(ids));
+    let lease = out["lease"].clone();
+    let read = call(
+        &mut r,
+        "read",
+        json!({"expectedRevision":2,"chordTolerance":0.001,"entityIds":ids,"previewLease":lease}),
+    );
+    assert_eq!(read["result"]["views"].as_array().unwrap().len(), 22);
+    assert_eq!(
+        execute(&mut r, 2, json!({"type":"commit_preview","lease":lease}))["revision"],
+        3
+    );
+    let after = call(
+        &mut r,
+        "read",
+        json!({"expectedRevision":3,"chordTolerance":0.001}),
+    );
+    let committed = after["result"]["views"].as_array().unwrap();
+    assert_eq!(committed.len(), 24);
+    assert_eq!(&committed[..22], read["result"]["views"].as_array().unwrap());
+    let saved = call(&mut r, "checkpoint", json!({"expectedRevision":3}));
+    assert_eq!(saved["ok"], true);
+    let cold_id = "polar-cold";
+    let mut fresh_host = KernelDocumentRegistryV2::default();
+    let mut cold = |op: &str, mut extra: Value| {
+        extra["documentId"] = json!(cold_id);
+        call(&mut fresh_host, op, extra)
+    };
+    assert_eq!(cold("stage_open", json!({"archive":saved["result"]["archive"]}))["revision"],3);
+    let reopened = cold("read", json!({"expectedRevision":3,"chordTolerance":0.001}));
+    assert_eq!(reopened["result"]["views"], after["result"]["views"]);
+    assert_eq!(cold("execute",json!({"expectedRevision":3,"command":{"type":"undo"}}))["revision"],4);
+    assert_eq!(cold("read",json!({"expectedRevision":4,"chordTolerance":0.001}))["result"]["views"]
+        .as_array().unwrap().len(), 2);
+    assert_eq!(cold("execute",json!({"expectedRevision":4,"command":{"type":"redo"}}))["revision"],5);
+    assert_eq!(cold("read",json!({"expectedRevision":5,"chordTolerance":0.001}))["result"]["views"],
+        after["result"]["views"]);
+    assert_eq!(execute(&mut r, 3, json!({"type":"undo"}))["revision"], 4);
+    let restored = call(
+        &mut r,
+        "read",
+        json!({"expectedRevision":4,"chordTolerance":0.001}),
+    );
+    assert_eq!(restored["result"]["views"].as_array().unwrap().len(), 2);
+    assert_eq!(restored["result"]["views"][0]["entityId"], "source");
+}
