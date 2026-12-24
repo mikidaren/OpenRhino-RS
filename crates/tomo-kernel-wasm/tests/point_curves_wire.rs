@@ -87,3 +87,27 @@ fn point_curves_certify_periodic_closed_seams_and_polyline_history() {
     assert_eq!(views.len(),2);
     assert!(!views.iter().any(|v| v["entityId"]=="closed-polyline"));
 }
+
+#[test]
+fn stateless_curve_preview_matches_canonical_preparation() {
+    let mut reg=KernelDocumentRegistryV2::default();
+    let doc="curve-rubberband";
+    assert_eq!(call(&mut reg,json!({"op":"open","documentId":doc,"protocolVersion":2}))["ok"],true);
+    let points=[Vec3::new(1.,2.,4.),Vec3::new(2.,4.,7.),Vec3::new(3.,2.,6.),Vec3::new(5.,2.,0.)];
+    for mode in ["controls","interpolate"] {
+        let request=json!({"mode":mode,"points":points,"closed":false});
+        let raw=tomo_kernel_wasm::preview_point_curve_v2(&request.to_string());
+        let result:Value=serde_json::from_str(&raw).unwrap();
+        assert_eq!(result["ok"],true,"{result}");
+        let prepared=call(&mut reg,json!({"op":"prepare_surface_feature","documentId":doc,"protocolVersion":2,
+            "expectedRevision":0,"feature":{"type":"curve_points","bodyId":mode,"mode":mode,"points":points,"closed":false}}));
+        let expected=convert(&prepared["result"]["command"]).to_polyline_curve(65).points;
+        let actual:Vec<Vec3>=serde_json::from_value(result["points"].clone()).unwrap();
+        assert_eq!(actual.len(),expected.len());
+        assert!(actual.iter().zip(&expected).all(|(a,b)|a.distance(*b)<1e-12));
+    }
+    assert_eq!(call(&mut reg,json!({"op":"read","documentId":doc,"protocolVersion":2,"expectedRevision":0,"chordTolerance":0.001}))["result"]["views"],json!([]));
+    let invalid=json!({"mode":"controls","points":[points[0],points[0]],"closed":false});
+    let result:Value=serde_json::from_str(&tomo_kernel_wasm::preview_point_curve_v2(&invalid.to_string())).unwrap();
+    assert_eq!(result["ok"],false);
+}

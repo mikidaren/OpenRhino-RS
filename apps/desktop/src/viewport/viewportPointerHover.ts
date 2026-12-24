@@ -13,7 +13,7 @@ export function createPointerHover(
     "interactionProfileRef" | "computeInteractivePoint" | "setReferenceCue" | "aidsRef" |
     "setAxisEndOn" | "setInferredAxis" | "setAxisCue" | "setHoverScreen" | "cacheHoverPick" |
     "hoverGripMeshRef" | "refreshGripColors" | "toggleRhinoDirection" | "activeRhinoDirection" | "recordRhinoDirectionSample" |
-    "setRhinoAlt" | "clearRhinoDirection"
+    "setRhinoAlt" | "clearRhinoDirection" | "lastHoverPickRef"
   >, wrap: HTMLDivElement,
 ) {
   const {
@@ -23,7 +23,7 @@ export function createPointerHover(
     activePaneRef, setHoverSnap, callbacksRef, rendererRef, interactionProfileRef,
     computeInteractivePoint, setReferenceCue, aidsRef, setAxisEndOn, setInferredAxis, setAxisCue,
     setHoverScreen, cacheHoverPick, hoverGripMeshRef, refreshGripColors, toggleRhinoDirection,
-    activeRhinoDirection, setRhinoAlt, clearRhinoDirection,recordRhinoDirectionSample,
+    activeRhinoDirection, setRhinoAlt, clearRhinoDirection,recordRhinoDirectionSample,lastHoverPickRef,
   } = host;
   let refreshFrame = 0;
   function cancelRefresh() {
@@ -183,8 +183,10 @@ export function createPointerHover(
   // An oriented Box height is meaningful only where the frozen normal can
   // actually be resolved. Retire its ghost on an end-on/no-hit ray or leave.
   // A later explicit signed height may still complete the unchanged base.
-  function clearOrientedBoxHeightHover() {
+  function clearInvalidPointHover() {
     const s=sessionRef.current;
+    lastHoverPickRef.current=null;
+    s?.exactCurveConstruction?.hoverInvalid?.();
     if(s?.exactBoxPlane&&s.pickConstraint.kind==="surface-distance")
       callbacksRef.current.onViewportHoverPoint?.([...s.pickConstraint.basePoint],null);
   }
@@ -201,7 +203,7 @@ export function createPointerHover(
       setReferenceCue(current=>current?.kind===kind && !current?.locked ? current : kind ? {kind,locked:false} : null);
     }
     if (!computed) {
-      clearOrientedBoxHeightHover();
+      clearInvalidPointHover();
       const points = axisLock.current?.session.pickedPoints;
       if (points?.length) callbacksRef.current.onViewportHoverPoint?.(points[points.length - 1]!, null);
       setHoverScreen(null); setHoverSnap(null); clearPickMarker(); return;
@@ -213,7 +215,7 @@ export function createPointerHover(
     callbacksRef.current.onViewportHoverPoint?.(computed.point,computed.snap);
   }
   const onLeave = () => {
-    clearOrientedBoxHeightHover();
+    clearInvalidPointHover();
     axisCursor = null;
     rhinoSample = undefined;
     setRhinoAlt(false);clearRhinoDirection();

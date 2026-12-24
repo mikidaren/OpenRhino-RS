@@ -2,6 +2,14 @@
 use super::*;
 
 impl KernelSessionV2 {
+    fn prepare_unbound_profile(&self, geometry: session_document::AuthoredPrimitiveV2) -> Result<Option<EntityEdit>> {
+        // An existing authored document must supply the destination layer and
+        // fresh object identity rather than leave a new root unattached.
+        if self.document.is_some() {
+            return Err(BrepV2Error::InvalidParameter { field:"layer", reason:"Choose a writable layer for the new surface or extrusion.".into() }.into());
+        }
+        geometry.prepare(self)
+    }
     pub(super) fn prepare(&self, command: KernelCommandV2) -> Result<Option<EntityEdit>> {
         use KernelCommandV2::*;
         match command {
@@ -82,6 +90,9 @@ impl KernelSessionV2 {
             cmd @ (Boolean { .. } | BooleanMany { .. } | SplitSolid { .. } | CutOpening { .. }) => {
                 self.prepare_boolean_command(cmd)
             }
+            PlanarSrf {id,profile} => self.prepare_unbound_profile(session_document::AuthoredPrimitiveV2::PlanarSrf {id,profile}),
+            ExtrudeProfile {id,profile,displacement} => self.prepare_unbound_profile(session_document::AuthoredPrimitiveV2::ExtrudeProfile {id,profile,displacement}),
+            LoftSections {id,sections} => self.prepare_unbound_profile(session_document::AuthoredPrimitiveV2::LoftSections {id,sections}),
             ImportBrepBatch { archives } => self.prepare_body_batch(super::super::command::decode_brep_batch(archives, MAX_IMPORT_BATCH_BODIES)?).map(Some),
             RemoveBatch { targets } => self.prepare_remove_batch(targets),
             TransformBatch { targets, transform } => self.prepare_transform_batch(targets, transform),

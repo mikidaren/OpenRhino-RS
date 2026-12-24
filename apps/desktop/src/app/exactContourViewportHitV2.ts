@@ -3,7 +3,7 @@ import { cplaneZAxis, dotPt, projectToCPlane, type CPlaneState } from "../viewpo
 
 type World = readonly [number, number, number];
 export type ExactContourViewportFrameV2 = Readonly<{origin:World; xAxis:World; yAxis:World; normal:World}>;
-const PLANE_TOLERANCE_METRES = 1e-9;
+const PLANE_TOLERANCE_METRES = 1e-6;
 const BASIS_TOLERANCE = 1e-12;
 
 const finite = (v:World) => Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2]);

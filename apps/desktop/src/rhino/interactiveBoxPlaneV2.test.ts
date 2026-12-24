@@ -40,9 +40,9 @@ describe("native oriented Box request",()=>{
     expect(orientedBoxCommand(FRONT,a,b,[3,-2,6],true,"box")).toMatchObject({
       width:4,depth:6,height:4,placement:{origin:{x:-1,y:2,z:0}}});
   });
-  it("derives single Front/Right only from the exact world-top plane; preserves explicit custom planes",()=>{
+  it("derives actual Front/Right pane from the exact world-top plane; preserves explicit custom planes",()=>{
     expect(primitiveBoxPlane(TOP,"front",true)).toBe(FRONT);expect(primitiveBoxPlane(TOP,"right",true)).toBe(RIGHT);
-    expect(primitiveBoxPlane(TOP,"front",false)).toBe(TOP);
+    expect(primitiveBoxPlane(TOP,"front",false)).toBe(FRONT);
     const offset=copyBoxPlane(TOP);offset.origin[0]=1e-10;
     expect(primitiveBoxPlane(offset,"front",true)).toBe(offset);
     expect(boxPlaneEquals(offset,TOP)).toBe(false);

@@ -1,3 +1,4 @@
+import type {ExactLayerCreationV2} from "./exactLayerCreationV2";
 import {parseModelLength,type MeasurementUnit} from "../core/measurement";
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
 import type {ExactCurveConstructionRequestV2} from "./exactCurveConstructionV2";
@@ -15,8 +16,8 @@ export type ExactSurfaceFeatureV2 = ExactCurveConstructionRequestV2 | ExactPoint
   | Readonly<{type:"revolve";bodyId:string;profile:string;origin:XYZ;axis:XYZ;radians:number}>
   | Readonly<{type:"sweep1";bodyId:string;rail:string;profile:string}>
   | Readonly<{type:"sweep2";bodyId:string;railA:string;railB:string;profile:string}>
-  | Readonly<{type:"planar_srf_curves";bodyId:string;curves:readonly string[];frame:KernelDisplayPlacementV2}>
-  | Readonly<{type:"loft_curves";bodyId:string;sections:readonly string[]}>;
+  | Readonly<{type:"planar_srf_curves";bodyId:string;authored?:true;curves:readonly string[];frame:KernelDisplayPlacementV2}>
+  | Readonly<{type:"loft_curves";bodyId:string;authored?:true;sections:readonly string[]}>;
 export type PreparedSurfaceV2 = Readonly<{kind:"prepared";command:Readonly<Record<string,unknown>>}> |
   Readonly<{kind:"rejected";code:string}>;
 type Ports=Readonly<{
@@ -32,7 +33,7 @@ type Ports=Readonly<{
   };
 }>;
 type AxisArgs=Readonly<{origin:XYZ;axis:XYZ;radians:number}>;
-type Draft={name:Name;lease:ExactAuthoringLeaseV2;axis?:AxisArgs;frame?:KernelDisplayPlacementV2;picks:string[];busy:boolean;
+type Draft={name:Name;lease:ExactAuthoringLeaseV2;creation?:ExactLayerCreationV2;axis?:AxisArgs;frame?:KernelDisplayPlacementV2;picks:string[];busy:boolean;
   operands?:ExactCurvePickV2[];owner?:object;select?:InteractiveSessionState;mode?:InteractiveSessionState;
 };
 const WORLD_XY_FRAME:KernelDisplayPlacementV2={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
@@ -110,7 +111,7 @@ export function createExactSurfacePickToolV2(ports:Ports){
     const ui=ports.loftReview;
     if(!ui||!d.owner)return;
     if(ui.session()&&ui.session()!==d.select){cancel(false);return;}
-    const active=()=>pending===d&&!d.mode&&ui.session()===d.select&&d.owner===ui.owner()&&same(ports.current(),d.lease);
+    const active=()=>pending===d&&!d.mode&&ui.session()===d.select&&d.owner===ui.owner()&&same(ports.current(),d.lease)&&d.creation?.current()!==false;
     const accept=()=>{if(active())void finish();else if(pending===d)cancel(false);};
     const prompt="Select open sections in order ("+d.picks.length+"/8). Enter to review section directions; Esc cancels.";
     d.select={commandName:"Loft",stepIndex:0,prompt,options:{},pickedPoints:[],selectedTargetIds:[...d.picks],
@@ -125,7 +126,7 @@ export function createExactSurfacePickToolV2(ports:Ports){
       mode:"replace"|"add"|"remove"|"toggle"):"add"|"remove"|"refused"|undefined{
     const d=pending,ui=ports.loftReview;
     if(!d||d.name!=="Loft"||!d.select||d.mode||!ui)return;
-    if(d.busy||ui.session()!==d.select||d.owner!==ui.owner()||!same(ports.current(),d.lease))return "refused";
+    if(d.busy||ui.session()!==d.select||d.owner!==ui.owner()||!(same(ports.current(),d.lease)&&d.creation?.current()!==false))return "refused";
     if(hits.bodies.length||hits.points?.length||hits.curves.length!==1){
       ports.report("info","Loft: select one open section at a time to preserve the order.");return "refused";}
     const h=hits.curves[0];if(!same(h,d.lease)||!ui.resolve(h))return "refused";
@@ -141,13 +142,17 @@ export function createExactSurfacePickToolV2(ports:Ports){
     const ui=ports.loftReview,ops=d.operands??[];
     const rows=ui&&ops.map(p=>ui.resolve(p));
     const preview=rows&&rows.every((r):r is KernelCurveRenderCacheV2=>!!r)?loftDirections(rows):undefined;
-    const live=()=>pending===d&&!!ui&&!!d.owner&&d.owner===ui.owner()&&same(ports.current(),d.lease)
+    const live=()=>pending===d&&!!ui&&!!d.owner&&d.owner===ui.owner()&&same(ports.current(),d.lease)&&d.creation?.current()!==false
       &&ops.length===d.picks.length&&ops.every((p,i)=>p.entityId===d.picks[i]&&!!rows?.[i]&&ui.resolve(p)===rows[i]);
     const stop=()=>{cancel(false);ports.report("error","Loft: direction review is unavailable or expired. No geometry changed.");};
     if(!preview||!ui||!live()||!d.select||ui.session()!==d.select){stop();return;}
     try{
-      const body=command.type==="import_brep"&&typeof command.archive==="string"&&JSON.parse(command.archive);
-      if(body?.schema!=="tomo.brep/2"||body.id!==bodyId||body.shells?.length!==1||body.shells[0]?.kind!=="open"){stop();return;}
+      if(d.creation?.authored){
+        if(command.type!=="loft_sections"||command.id!==bodyId||!Array.isArray(command.sections)||command.sections.length!==d.picks.length){stop();return;}
+      }else{
+        const body=command.type==="import_brep"&&typeof command.archive==="string"&&JSON.parse(command.archive);
+        if(body?.schema!=="tomo.brep/2"||body.id!==bodyId||body.shells?.length!==1||body.shells[0]?.kind!=="open"){stop();return;}
+      }
     }catch{stop();return;}
     let style=false;
     const active=()=>live()&&ui.session()===d.mode;
@@ -157,8 +162,10 @@ export function createExactSurfacePickToolV2(ports:Ports){
       const token=raw.trim().replace(/^_/,"").toLowerCase();
       if(!style&&(token==="directions"||token==="directions=accept")){style=true;show();return;}
       if(style&&(token==="normal"||token==="style=normal")){
+        const wrapped=d.creation?.wrap(command,d.lease);
+        if(wrapped?.kind==="rejected"){ports.report("info",wrapped.reason);return;}
         d.busy=true;cancel(false);
-        const result=await ports.execute(d.lease,command).catch(()=>({kind:"unverified"}));
+        const result=await ports.execute(d.lease,wrapped?.command??command).catch(()=>({kind:"unverified"}));
         ports.report(result.kind==="published"?"result":"error",result.kind==="published"?"Exact Loft: published.":"Loft: could not verify the edit.");return;
       }
       ports.report("info",style?"Loft: select Normal to create; other styles and ClosedLoft are not supported.":"Loft: inspect the arrows, then accept Directions. Reversing sections is not supported.");
@@ -182,17 +189,19 @@ export function createExactSurfacePickToolV2(ports:Ports){
       const feature:ExactSurfaceFeatureV2=d.name==="Revolve"?{type:"revolve",bodyId,profile:a,...d.axis!}:
         d.name==="Sweep1"?{type:"sweep1",bodyId,rail:a,profile:b}:
           d.name==="Sweep2"?{type:"sweep2",bodyId,railA:a,railB:b,profile:c}:
-            d.name==="PlanarSrf"?{type:"planar_srf_curves",bodyId,curves:[...d.picks],frame:d.frame??WORLD_XY_FRAME}:
-              {type:"loft_curves",bodyId,sections:[...d.picks]};
+            d.name==="PlanarSrf"?{type:"planar_srf_curves",bodyId,curves:[...d.picks],frame:d.frame??WORLD_XY_FRAME,...(d.creation?.authored?{authored:true as const}:{})}:
+              {type:"loft_curves",bodyId,sections:[...d.picks],...(d.creation?.authored?{authored:true as const}:{})};
       const prepared=await ports.prepare(d.lease,feature);
       if(pending!==d)return true;
-      if(d.name==="Loft"&&prepared.kind==="prepared"&&same(ports.current(),d.lease)){
+      if(d.name==="Loft"&&prepared.kind==="prepared"&&same(ports.current(),d.lease)&&d.creation?.current()!==false){
         reviewLoft(d,bodyId,prepared.command);return true;
       }
       cancel(false);
-      if(!same(ports.current(),d.lease)){ports.report("error",`Exact ${d.name}: document changed. No geometry changed by this command.`);return true;}
+      if(!(same(ports.current(),d.lease)&&d.creation?.current()!==false)){ports.report("error",`Exact ${d.name}: document changed. No geometry changed by this command.`);return true;}
       if(prepared.kind!=="prepared"){ports.report("error",`Exact ${d.name}: ${prepared.code}. No geometry changed.`);return true;}
-      const result=await ports.execute(d.lease,prepared.command);
+      const wrapped=d.creation?.wrap(prepared.command,d.lease);
+      if(wrapped?.kind==="rejected"){ports.report("info",wrapped.reason);return true;}
+      const result=await ports.execute(d.lease,wrapped?.command??prepared.command);
       ports.report(result.kind==="published"?"result":"error",result.kind==="published"?
         `Exact ${d.name}: published.`:`Exact ${d.name}: ${result.code??result.kind}. No mesh fallback was used.`);
     }catch{
@@ -201,7 +210,7 @@ export function createExactSurfacePickToolV2(ports:Ports){
     }
     return true;
   }
-  function start(name:string,raw:string,units:MeasurementUnit,frame?:KernelDisplayPlacementV2){
+  function start(name:string,raw:string,units:MeasurementUnit,frame?:KernelDisplayPlacementV2,creation?:ExactLayerCreationV2){
     if(!isExactSurfaceFeatureV2(name))return false;
     cancel(false);
     const lease=ports.current();
@@ -210,7 +219,7 @@ export function createExactSurfacePickToolV2(ports:Ports){
       if(raw.trim()){ports.report("info",`Exact ${name}: run the command alone, then click the curves and press Enter.`);return true;}
       const operands=[...new Map((ports.selectedCurves?.()??[]).filter(hit=>same(hit,lease)&&hit.kind==="curve"&&hit.entityId.trim()).map(hit=>[hit.entityId,hit] as const)).values()];
       const preselected=operands.map(hit=>hit.entityId);
-      const d:Draft={name,lease,frame:frame??WORLD_XY_FRAME,picks:preselected,busy:false,operands,owner:ports.loftReview?.owner()};
+      const d:Draft={name,lease,creation,frame:frame??WORLD_XY_FRAME,picks:preselected,busy:false,operands,owner:ports.loftReview?.owner()};
       pending=d;
       if(name==="PlanarSrf"&&preselected.length>=1&&preselected.length<=33){void submit(d);return true;}
       if(name==="Loft"&&preselected.length>8){cancel(false);ports.report("error","Loft: select 2–8 ordered open sections. No geometry changed.");return true;}
@@ -233,7 +242,7 @@ export function createExactSurfacePickToolV2(ports:Ports){
   }
   async function pick(hit:ExactCurvePickV2){
     const d=pending;if(!d)return false;
-    if(!same(ports.current(),d.lease)||!same(hit,d.lease)){
+    if(!(same(ports.current(),d.lease)&&d.creation?.current()!==false)||!same(hit,d.lease)){
       cancel(false);ports.report("error",`Exact ${d.name}: selection expired. No geometry changed.`);return true;
     }
     if(d.busy||d.mode)return true;
@@ -251,7 +260,7 @@ export function createExactSurfacePickToolV2(ports:Ports){
   async function finish():Promise<boolean>{
     const d=pending;
     if(!d||(d.name!=="PlanarSrf"&&d.name!=="Loft"))return false;
-    if(!same(ports.current(),d.lease)){
+    if(!(same(ports.current(),d.lease)&&d.creation?.current()!==false)){
       cancel(false);ports.report("error",`Exact ${d.name}: selection expired. No geometry changed.`);return true;
     }
     if(d.busy||d.mode)return true;

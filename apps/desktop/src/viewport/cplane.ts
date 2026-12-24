@@ -39,6 +39,18 @@ export const WORLD_RIGHT_CPLANE: CPlaneState = {
   yAxis: [0, 0, 1],
 };
 
+/** Default orthogonal views use their visible plane; explicitly changed
+ * planes retain their chart, even when the change is sub-micrometre. */
+export function isDefaultWorldTopCPlane(raw:CPlaneState):boolean {
+  return (["origin","xAxis","yAxis"] as const).every(key=>raw[key].every((v,i)=>v===WORLD_TOP_CPLANE[key][i]));
+}
+export function effectiveCPlaneForPane(raw:CPlaneState,preset?:import("../types/blueprint").CameraPreset):CPlaneState {
+  if(!isDefaultWorldTopCPlane(raw))return raw;
+  if(preset==="front"||preset==="back")return WORLD_FRONT_CPLANE;
+  if(preset==="right"||preset==="left")return WORLD_RIGHT_CPLANE;
+  return raw;
+}
+
 export function dotPt(a: CPlanePt, b: CPlanePt): number {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }

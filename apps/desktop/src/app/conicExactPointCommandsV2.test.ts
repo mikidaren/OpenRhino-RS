@@ -43,7 +43,7 @@ describe("exact Rhino conic point state",()=>{
     expect(cmd<Circle>(pick(d,[9,0,2]))).toMatchObject({type:"circle",id:"real-id",radius:5,placement:{origin:{x:6,y:-4,z:2}}});
     expect(cmd<Circle>(d.step({kind:"text",text:"250"})).radius).toBe(.25);
     expect(cmd<Circle>(d.step({kind:"text",text:"Diameter=250mm"})).radius).toBe(.125);
-    expect(pick(d,[9,0,3])).toHaveProperty("error");
+    expect(cmd<Circle>(pick(d,[9,0,3])).radius).toBe(5);
   });
 
   it("uses two diameter endpoints in the captured plane, including explicit typed diameter",()=>{
@@ -125,4 +125,23 @@ describe("exact Rhino conic point state",()=>{
     expect(start("Arc","_StartPoint ; _Delete")).toBeUndefined();
     expect(start("Circle","_Tangent")).toBeUndefined();
   });
+});
+
+it("projects slightly off-plane pointer snaps in center-circle / center-arc modes instead of rejecting",()=>{
+  const d=p(start("Circle","",WORLD_FRONT_CPLANE),[6,3,2]);
+  const c=cmd<Circle>(pick(d,[9,3.002,6]));
+  expect(c.radius).toBeCloseTo(5);
+  expect(c.placement.origin).toEqual({x:6,y:3,z:2});
+  const arc=p(p(start("Arc","",WORLD_FRONT_CPLANE),[1,2,3]),[3,2.0001,3]);
+  const a=cmd<Arc>(pick(arc,[1,2.0001,7]));
+  near(worldAt(a,0),[3,2,3]);near(worldAt(a,angle(a)),[1,2,5]);
+});
+it("accepts 2Point and CPlane/relative/world numeric point coordinates",()=>{
+  const a=p(start("Circle","_2Point",WORLD_FRONT_CPLANE),[2,3,1]);
+  expect(cmd<Circle>(pick(a,[6,3,1])).radius).toBe(2);
+  const b=draft(start("Circle","",WORLD_FRONT_CPLANE).step({kind:"text",text:"1000,2000"}));
+  expect(b.points).toEqual([[1,0,2]]);
+  expect(cmd<Circle>(b.step({kind:"text",text:"r3000,4000"})).radius).toBe(5);
+  const c=draft(start("Circle","",WORLD_FRONT_CPLANE).step({kind:"text",text:"w1000,5000,2000"}));
+  expect(c.points).toEqual([[1,5,2]]);
 });

@@ -1,3 +1,4 @@
+import type {ExactLayerCreationV2} from "./exactLayerCreationV2";
 import {formatMeasurement,parseModelLength,type MeasurementUnit} from "../core/measurement";
 import type {InteractivePreview,InteractiveSessionState} from "../types/blueprint";
 import type {ExactCurvePickV2} from "../viewport/kernelReadDisplay";
@@ -12,15 +13,17 @@ export const isExactCurveConstructionV2=(name:string):name is ExactCurveConstruc
   name==="ExtrudeCrv"||name==="Offset";
 type Input=Readonly<{bodyId:string;profile:string;frame:KernelDisplayPlacementV2}>;
 export type ExactCurveConstructionRequestV2 =
-  | Readonly<Input & {type:"extrude_curve";distance:number;solid?:boolean;bothSides?:true}>
+  | Readonly<Input & {type:"extrude_curve";distance:number;authored?:true;solid?:boolean;bothSides?:true}>
   | Readonly<Input & {type:"offset_curve";distance?:number;sidePoint:XYZ}>;
 
 export type ExactCurveConstructionCaptureV2={
-  point(point:Pt):void;
+  point(point:Pt,source?:import("../types/blueprint").InteractiveViewportPointSource):void;
   text(raw:string,cursor?:Pt):void;
   constrainPoint?(point:Pt,shift:boolean):Pt;
   finish?():void;
   hover?(point:Pt):void;
+  /** Clear the transient drawn preview when no valid viewport ray exists. */
+  hoverInvalid?():void;
   /** Authored input rubberband may not outlive its pinned layer/document. */
   layerAuthorityCurrent?():boolean;
   preview(point:Pt):InteractivePreview|null;
@@ -38,7 +41,7 @@ type Ports={
 };
 
 type Draft={
-  name:ExactCurveConstructionNameV2; lease:ExactAuthoringLeaseV2;
+  name:ExactCurveConstructionNameV2; lease:ExactAuthoringLeaseV2;creation?:ExactLayerCreationV2;
   frame:KernelDisplayPlacementV2; units:MeasurementUnit; pick?:ExactCurvePickV2;
   stage:"select"|"height"|"distance"|"side"; distance?:number; through?:boolean; solid?:boolean; fixedSolid?:true; bothSides?:boolean;
   previewJob?:Promise<void>; profilePoint?:Pt;
@@ -122,7 +125,7 @@ function preparedLineGuides(reply:PreparedSurfaceV2,id:string,origin:Pt|undefine
 
 export function createExactCurveConstructionV2(ports:Ports){
   let draft:Draft|undefined;
-  const qualified=(d:Draft)=>same(ports.current(),d.lease);
+  const qualified=(d:Draft)=>same(ports.current(),d.lease)&&d.creation?.current()!==false;
   function cancel(announce=true){
     if(!draft)return false;
     const d=draft;draft=undefined;
@@ -226,7 +229,7 @@ export function createExactCurveConstructionV2(ports:Ports){
     }
     const input={bodyId:ports.mintId(),profile:d.pick.entityId,frame:d.frame};
     const request:ExactCurveConstructionRequestV2="sidePoint" in parameters?
-      {...input,...parameters,type:"offset_curve"}:{...input,...parameters,type:"extrude_curve",...(d.bothSides?{bothSides:true as const}:{})};
+      {...input,...parameters,type:"offset_curve"}:{...input,...parameters,type:"extrude_curve",...(d.creation?.authored?{authored:true as const}:{}),...(d.bothSides?{bothSides:true as const}:{})};
     d.submitting=true;
     try{
       if(d.previewJob)await d.previewJob;
@@ -237,11 +240,13 @@ export function createExactCurveConstructionV2(ports:Ports){
         ports.report("error",d.name+": "+response.code+". No geometry changed.");
         return;
       }
-      if(d.bothSides&&!("sidePoint" in parameters)&&!preparedLineGuides(response,input.bodyId,d.profilePoint,tuple(d.frame.normal),parameters.distance)){
+      if(d.bothSides&&!d.creation?.authored&&!("sidePoint" in parameters)&&!preparedLineGuides(response,input.bodyId,d.profilePoint,tuple(d.frame.normal),parameters.distance)){
         ports.report("error","ExtrudeCrv: no certified two-sided line-profile result. No geometry changed.");return;
       }
+      const wrapped=d.creation?.wrap(response.command,d.lease);
+      if(wrapped?.kind==="rejected"){ports.report("info",wrapped.reason);return;}
       cancel(false);
-      const result=await ports.execute(d.lease,response.command);
+      const result=await ports.execute(d.lease,wrapped?.command??response.command);
       ports.report(result.kind==="published"?"result":"error",result.kind==="published"?d.name+": exact result published."
         :d.name+": "+(result.code??result.kind)+". No mesh fallback was used.");
     }catch{
@@ -250,12 +255,12 @@ export function createExactCurveConstructionV2(ports:Ports){
     }finally{d.submitting=false;}
   }
   return {
-    start(name:ExactCurveConstructionNameV2,raw:string,units:MeasurementUnit,frame:KernelDisplayPlacementV2,fixedSolid?:true){
+    start(name:ExactCurveConstructionNameV2,raw:string,units:MeasurementUnit,frame:KernelDisplayPlacementV2,fixedSolid?:true,creation?:ExactLayerCreationV2){
       cancel(false);
       const lease=ports.current();
       if(!lease){ports.report("info",name+": open a live exact curve document first.");return;}
       if(fixedSolid&&(name!=="ExtrudeCrv"||raw.trim()))return;
-      const d:Draft={name,lease,frame,units,stage:"select",fixedSolid,solid:fixedSolid};
+      const d:Draft={name,lease,creation,frame,units,stage:"select",fixedSolid,solid:fixedSolid};
       if(raw.trim()){
         const value=name==="ExtrudeCrv"?/^_?(solid|bothsides)=(yes|no)$/i.exec(raw.trim())
           :/^_?(distance=(\S+)|throughpoint)$/i.exec(raw.trim());

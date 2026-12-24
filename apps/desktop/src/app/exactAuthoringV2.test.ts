@@ -475,3 +475,12 @@ describe("layer-bound Box hover is an expendable targeted native read, not commi
     expect(t.sent.slice(2).map(r=>r.command.type)).toEqual(["preview","cancel_preview"]);expect(t.edits()).toBe(0);expect(t.held()).toBe(false);
   });
 });
+
+it("peeks authored Sphere in the native body lane and retires the disposable lease before commit",async()=>{
+  const objectId="00000000-0000-0000-0000-000000000020",layer="00000000-0000-0000-0000-000000000010";
+  const cmd={type:"document_edit",edit:{kind:"create_on_layer",edit:{object_id:objectId,layer,geometry:{type:"sphere",id:"wall",radius:2}}}};
+  const t=previewFixture(undefined,{document_changed:true,document_upserted:[objectId]});await t.controller.open();
+  expect((await t.controller.peekLayerBody(t.expected(),cmd)).kind).toBe("projection");
+  expect(t.sent.slice(2).map(x=>x.op)).toEqual(["execute","read","execute"]);
+  expect(t.held()).toBe(false);expect(t.edits()).toBe(0);
+});

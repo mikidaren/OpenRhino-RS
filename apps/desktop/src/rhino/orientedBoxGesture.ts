@@ -13,8 +13,8 @@ export function boxPlaneEquals(a:CPlaneState,b:CPlaneState):boolean {
 export function copyBoxPlane(p:CPlaneState):CPlaneState {
   return {name:p.name,origin:[...p.origin],xAxis:[...p.xAxis],yAxis:[...p.yAxis]};
 }
-export function primitiveBoxPlane(raw:CPlaneState,preset:CameraPreset|undefined,single:boolean):CPlaneState {
-  if(single&&boxPlaneEquals(raw,WORLD_TOP_CPLANE)){
+export function primitiveBoxPlane(raw:CPlaneState,preset:CameraPreset|undefined,_single:boolean):CPlaneState {
+  if(boxPlaneEquals(raw,WORLD_TOP_CPLANE)){
     if(preset==="front"||preset==="back")return WORLD_FRONT_CPLANE;
     if(preset==="right"||preset==="left")return WORLD_RIGHT_CPLANE;
   }
@@ -31,15 +31,11 @@ export function boxChart(p:CPlaneState,a:Pt,b:Pt){
 export function boxOffset(p:CPlaneState,a:Pt,u:number,v:number):Pt {
   return plus(plus(a,p.xAxis,u),p.yAxis,v);
 }
-function coplanar(c:ReturnType<typeof boxChart>):boolean {
-  const cardinal=c.n.some((x,i)=>Math.abs(x)===1&&c.n.every((v,j)=>i===j||v===0));
-  return cardinal?c.h===0:Math.abs(c.h)<=32*Number.EPSILON*Math.max(1,Math.hypot(...c.d));
-}
 /** Local chart is only a placement request, never a TS B-Rep or mesh. */
 export function orientedBoxBase(p:CPlaneState,a:Pt,b:Pt,center:boolean) {
   if(!validBoxPlane(p)||!finite(a)||!finite(b))return;
   const c=boxChart(p,a,b);
-  if(!coplanar(c)||!(Math.abs(c.u)>1e-12&&Math.abs(c.v)>1e-12))return;
+  if(Math.abs(c.h)>Math.max(1e-6,32*Number.EPSILON*Math.max(1,Math.hypot(...c.d)))||!(Math.abs(c.u)>1e-12&&Math.abs(c.v)>1e-12))return;
   const width=Math.abs(c.u)*(center?2:1),depth=Math.abs(c.v)*(center?2:1);
   const base=center?[...a] as Pt:boxOffset(p,a,c.u/2,c.v/2);
   return {base,width,depth,n:c.n,u:c.u,v:c.v};
@@ -47,7 +43,7 @@ export function orientedBoxBase(p:CPlaneState,a:Pt,b:Pt,center:boolean) {
 export function orientedBoxPick(p:CPlaneState,a:Pt,b:Pt,heightPoint:Pt,center:boolean) {
   const base=orientedBoxBase(p,a,b,center);
   if(!base||!finite(heightPoint))return;
-  const signed=dotPt(delta(heightPoint,b),base.n);
+  const signed=dotPt(delta(heightPoint,a),base.n);
   if(!Number.isFinite(signed)||Math.abs(signed)<=1e-12)return;
   const origin=plus(base.base,base.n,Math.min(0,signed));
   const intent:ExactPrimitiveIntentV2={kind:"Box",anchor:"bottomCenter",width:base.width,depth:base.depth,height:Math.abs(signed)};

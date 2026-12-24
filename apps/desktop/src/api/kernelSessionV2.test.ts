@@ -224,3 +224,55 @@ it("keeps background checkpoint failures and late replies outside the exact auth
   respond(5,reply(doc,"read",1));
   expect((await reading).kind).toBe("reply");
 });
+
+const authoredFrame={
+  origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1},
+};
+const authoredProfile={frame:authoredFrame,outer:[
+  {kind:"line",start:[0,0],end:[4,0]},
+  {kind:"line",start:[4,0],end:[4,3]},
+  {kind:"line",start:[4,3],end:[0,3]},
+  {kind:"line",start:[0,3],end:[0,0]},
+],holes:[]};
+const selectedLine={kind:"line",start:{x:0,y:0,z:0},end:{x:4,y:0,z:0}};
+const loftSection={degree:1,knots:[0,0,1,1],controls:[[0,0,0,1],[4,0,0,1]]};
+const authoredSurfaceCases=[
+  [{type:"extrude_curve",profile:"source",frame:authoredFrame,distance:2,bothSides:true},
+    {type:"extrude_profile_options",profile:authoredProfile,direction:{x:0,y:0,z:1},distance:2,both_sides:true}],
+  [{type:"extrude_curve",profile:"source",frame:authoredFrame,distance:2},
+    {type:"extrude_profile",profile:authoredProfile,displacement:{x:0,y:0,z:2}}],
+  [{type:"extrude_curve",profile:"source-line",frame:authoredFrame,distance:2},
+    {type:"sweep1",placement:authoredFrame,rail:{...selectedLine,end:{x:0,y:0,z:2}},profile:selectedLine}],
+  [{type:"planar_srf_curves",curves:["source"],frame:authoredFrame},
+    {type:"planar_srf",profile:authoredProfile}],
+  [{type:"loft_curves",sections:["first","second"]},
+    {type:"loft_sections",sections:[loftSection,{...loftSection,controls:[[0,0,2,1],[4,0,2,1]]}]}],
+] as const;
+
+it.each(authoredSurfaceCases)("accepts native authored surface preparation %j without downgrading to a legacy archive",async(feature,geometry)=>{
+  const {client,respond}=web(),doc="authored-source",op="prepare_surface_feature";
+  const opened=client.send(raw(doc,"open"));respond(1,reply(doc,"open",0));await opened;
+  const request=JSON.stringify({protocolVersion:2,documentId:doc,op,expectedRevision:0,
+    feature:{...feature,bodyId:"native-output",authored:true}});
+  const response=JSON.stringify({protocolVersion:2,documentId:doc,ok:true,revision:0,
+    result:{op,command:{...geometry,id:"native-output"}}});
+  const pending=client.send(request);respond(2,response);
+  expect(await pending).toEqual({kind:"reply",output:response});
+  // Valid read-only preparation does not advance or quarantine the document.
+  const read=client.send(raw(doc,"read",0));respond(3,reply(doc,"read",0));
+  expect(await read).toMatchObject({kind:"reply"});
+});
+
+it.each(["wrong-id","legacy-in-authored","authored-in-legacy","authored-in-explicit-legacy"] as const)("retains actual authored preparation intent and target correlation: %s",async fault=>{
+  const {client,respond}=web(),doc="authored-source",op="prepare_surface_feature";
+  const opened=client.send(raw(doc,"open"));respond(1,reply(doc,"open",0));await opened;
+  const [feature,geometry]=authoredSurfaceCases[0];
+  const authored=fault==="authored-in-legacy"?undefined:fault!=="authored-in-explicit-legacy";
+  const request=JSON.stringify({protocolVersion:2,documentId:doc,op,expectedRevision:0,
+    feature:{...feature,bodyId:"native-output",authored}});
+  const command=fault==="legacy-in-authored"?{type:"import_brep",archive:JSON.stringify({schema:"tomo.brep/2",id:"native-output"})}:
+    {...geometry,id:fault==="wrong-id"?"other":"native-output"};
+  const response=JSON.stringify({protocolVersion:2,documentId:doc,ok:true,revision:0,result:{op,command}});
+  const pending=client.send(request);respond(2,response);
+  expect(await pending).toMatchObject({kind:"transportError",code:"invalidReply"});
+});

@@ -402,6 +402,25 @@ pub enum KernelCommandV2 {
         controls: Vec<[f64; 4]>,
         closed: bool,
     },
+    /// Explicit analytic profile and loft descriptors for independent native
+    /// preview/creation, also accepted by the authored-layer transaction.
+    PlanarSrf {
+        id: BodyId,
+        #[serde(deserialize_with = "super::session::session_document::named_profile")]
+        profile: super::session::session_document::AuthoredProfileV2,
+    },
+    ExtrudeProfile {
+        id: BodyId,
+        #[serde(deserialize_with = "super::session::session_document::named_profile")]
+        profile: super::session::session_document::AuthoredProfileV2,
+        #[serde(deserialize_with = "super::migrate::strict_stream_v2::point")]
+        displacement: Vec3,
+    },
+    LoftSections {
+        id: BodyId,
+        #[serde(deserialize_with = "super::session::session_document::loft_sections")]
+        sections: Vec<super::session::session_document::AuthoredLoftSectionV2>,
+    },
     /// Use the strict V2 decoder, never a legacy or permissive serde path.
     ImportBrep {
         archive: String,
@@ -841,6 +860,7 @@ impl KernelCommandV2 {
             ReplaceExact { .. } | EdgeSrf { .. } | MergeAllCoplanarFaces { .. } | DivideCurve { .. } | Point { .. } | PointBatch { .. } | Box { .. } | BoxMm { .. } | ExtrudeOrthogonalPrismMm { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Line { .. }
             | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. } | ExtrudeProfileOptions { .. } | ExtrudeProfileToBoundary { .. }
             | Polyline { .. } | Rectangle { .. } | Circle { .. } | Arc { .. } | NurbsCurve { .. }
+            | PlanarSrf { .. } | ExtrudeProfile { .. } | LoftSections { .. }
             | ImportBrep { .. } | ImportBrepBatch { .. } | ImportStep { .. } | Import3dmDocument { .. } | CurveEdit { .. } | DocumentEdit { .. }
             | RemoveBatch { .. } | TransformBatch { .. } | CopyBatch { .. } | ArrayBatch { .. }
             | Remove { .. } | SetPlacement { .. } | Move { .. } | MoveMm { .. } | Rotate { .. }

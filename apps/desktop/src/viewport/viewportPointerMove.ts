@@ -16,7 +16,7 @@ export function createPointerMove(
     "clearPickMarker" | "exactBinding" | "kernelDisplayRef" | "modelRayAt" | "pickCurvesRef" |
     "lockedCurveRef" | "layoutRef" | "rendererRef" | "passesSelectionFilter" | "selectionFilterRef"
   >,
-  wrap: HTMLDivElement, { refreshAfterNavigation, cancelRefresh, hoverAt }: Pick<ReturnType<typeof createPointerHover>, "refreshAfterNavigation" | "cancelRefresh" | "hoverAt">,
+  wrap: HTMLDivElement, { refreshAfterNavigation, cancelRefresh, hoverAt, onLeave }: Pick<ReturnType<typeof createPointerHover>, "refreshAfterNavigation" | "cancelRefresh" | "hoverAt" | "onLeave">,
 ) {
   const {
     downInfoRef, paneAtClient, activePaneRef, gumballDraggingRef, setActivePanePreset, pointerOwner,
@@ -177,7 +177,8 @@ export function createPointerMove(
           }
         }
         if (sessionRef.current) {
-          hoverAt(e.clientX,e.clientY,pane ?? activePaneRef.current,e.shiftKey,rect);
+          if(pane)hoverAt(e.clientX,e.clientY,pane,e.shiftKey,rect);
+          else onLeave();
         } else {
           emitCursorMove(e.clientX, e.clientY, pane ?? activePaneRef.current);
           const binding=exactBinding.current,curve=binding?.curve;

@@ -209,6 +209,7 @@ export interface Viewport3DProps {
   onDisplayModeChange?: (mode: DisplayMode) => void;
   onCameraPresetChange?: (preset: CameraPreset) => void;
   onViewportLayoutChange?: (layout: ViewportLayout) => void;
+  onActiveModelPaneChange?: (preset:CameraPreset)=>void;
   onPickMixedGroup?: (id: string, mode: "replace" | "add" | "toggle" | "remove") => boolean; blueprintPreviewPick?: {ids: ReadonlySet<string>; pick(id:string):void};
   onSampleMeshAppearance?: (id: string | null) => void;
   paintingWholeObject?: boolean;
@@ -329,7 +330,7 @@ export default function Viewport3D({
   fitSelectedSignal = 0,
   onDisplayModeChange,
   onCameraPresetChange,
-  onViewportLayoutChange,
+  onViewportLayoutChange, onActiveModelPaneChange,
   onPickMixedGroup, blueprintPreviewPick,
   onSampleMeshAppearance,
   paintingWholeObject=false,
@@ -541,6 +542,7 @@ export default function Viewport3D({
 
   /* Q-10B: frosted CAD drop-zone overlay visibility while dragging files. */
   const [activePane, setActivePane] = useState<CameraPreset>(cameraPreset);
+  useLayoutEffect(()=>onActiveModelPaneChange?.(activePane),[activePane,onActiveModelPaneChange]);
   const marqueeOverlayRef = useRef<HTMLDivElement | null>(null);
   const [cutStatus,setCutStatus] = useState<{distance:number;ready:boolean}|null>(null);
   const [cutHover,setCutHover] = useState(false);
@@ -865,7 +867,7 @@ export default function Viewport3D({
   function pickHost(): ViewportPickHost {
     const subD = nativeSubDRef.current;
     return {
-      containerRect: () => canvasWrapRef.current?.getBoundingClientRect() ?? null,
+      containerRect: () => canvasWrapRef.current?.getBoundingClientRect() ?? null, surface:cameraRig.surface,
       layout: () => layoutRef.current,
       activePreset: () => cameraPresetRef.current,
       panes: panesRef.current,

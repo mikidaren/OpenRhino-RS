@@ -2,7 +2,14 @@
 //! Each operation is staged on a candidate graph and only then published.
 use super::super::{KernelSessionErrorV2, RecordDelta};
 use super::*;
-use crate::brep::v2::{command::KernelCommandV2, BodyId, RigidPlacement};
+use crate::brep::v2::{command::KernelCommandV2, BodyId, ParameterRange, RigidPlacement};
+#[path = "session_document_creation.rs"]
+mod creation;
+use creation::*;
+pub(in crate::brep::v2) use creation::{loft_sections, named_profile};
+pub use creation::{
+    AuthoredLayerCreateBatchV2, AuthoredLayerObjectV2, AuthoredLoftSectionV2, AuthoredProfileV2,
+};
 use tomo_geom::Vec3;
 
 /// The bounded native primitives admitted by the authored-layer transaction.
@@ -34,6 +41,91 @@ pub enum AuthoredPrimitiveV2 {
         points: Vec<Vec3>,
         closed: bool,
     },
+    Rectangle {
+        id: EntityIdV2,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::placement")]
+        placement: RigidPlacement,
+        width: f64,
+        height: f64,
+    },
+    Circle {
+        id: EntityIdV2,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::placement")]
+        placement: RigidPlacement,
+        radius: f64,
+    },
+    Arc {
+        id: EntityIdV2,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::placement")]
+        placement: RigidPlacement,
+        radius: f64,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::parameter_range")]
+        angles: ParameterRange,
+    },
+    NurbsCurve {
+        id: EntityIdV2,
+        degree: usize,
+        #[serde(deserialize_with = "curve_knots")]
+        knots: Vec<f64>,
+        #[serde(deserialize_with = "curve_controls")]
+        controls: Vec<[f64; 4]>,
+        closed: bool,
+    },
+    Cylinder {
+        id: BodyId,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::placement")]
+        placement: RigidPlacement,
+        radius: f64,
+        height: f64,
+    },
+    Sphere {
+        id: BodyId,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::placement")]
+        placement: RigidPlacement,
+        radius: f64,
+    },
+    Cone {
+        id: BodyId,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::placement")]
+        placement: RigidPlacement,
+        radius: f64,
+        height: f64,
+    },
+    PlanarSrf {
+        id: BodyId,
+        #[serde(deserialize_with = "named_profile")]
+        profile: AuthoredProfileV2,
+    },
+    ExtrudeProfile {
+        id: BodyId,
+        #[serde(deserialize_with = "named_profile")]
+        profile: AuthoredProfileV2,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::point")]
+        displacement: Vec3,
+    },
+    ExtrudeProfileOptions {
+        id: BodyId,
+        #[serde(deserialize_with = "named_profile")]
+        profile: AuthoredProfileV2,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::point")]
+        direction: Vec3,
+        distance: f64,
+        both_sides: bool,
+    },
+    Sweep1 {
+        id: BodyId,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::placement")]
+        placement: RigidPlacement,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::curve3")]
+        rail: crate::brep::v2::Curve3D,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::curve3")]
+        profile: crate::brep::v2::Curve3D,
+    },
+    LoftSections {
+        id: BodyId,
+        #[serde(deserialize_with = "loft_sections")]
+        sections: Vec<AuthoredLoftSectionV2>,
+    },
     Box {
         id: BodyId,
         #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::placement")]
@@ -50,11 +142,121 @@ pub enum AuthoredPrimitiveV2 {
 }
 
 impl AuthoredPrimitiveV2 {
-    fn into_command(self) -> KernelCommandV2 {
-        match self {
+    pub(in crate::brep::v2::session) fn prepare(
+        self,
+        session: &KernelSessionV2,
+    ) -> Result<Option<EntityEdit>> {
+        let command = match self {
             Self::Point { id, point } => KernelCommandV2::Point { id, point },
             Self::Line { id, start, end } => KernelCommandV2::Line { id, start, end },
-            Self::Polyline { id, points, closed } => KernelCommandV2::Polyline { id, points, closed },
+            Self::Polyline { id, points, closed } => {
+                KernelCommandV2::Polyline { id, points, closed }
+            }
+            Self::Rectangle {
+                id,
+                placement,
+                width,
+                height,
+            } => KernelCommandV2::Rectangle {
+                id,
+                placement,
+                width,
+                height,
+            },
+            Self::Circle {
+                id,
+                placement,
+                radius,
+            } => KernelCommandV2::Circle {
+                id,
+                placement,
+                radius,
+            },
+            Self::Arc {
+                id,
+                placement,
+                radius,
+                angles,
+            } => KernelCommandV2::Arc {
+                id,
+                placement,
+                radius,
+                angles,
+            },
+            Self::NurbsCurve {
+                id,
+                degree,
+                knots,
+                controls,
+                closed,
+            } => KernelCommandV2::NurbsCurve {
+                id,
+                degree,
+                knots,
+                controls,
+                closed,
+            },
+            Self::Cylinder {
+                id,
+                placement,
+                radius,
+                height,
+            } => KernelCommandV2::Cylinder {
+                id,
+                placement,
+                radius,
+                height,
+            },
+            Self::Sphere {
+                id,
+                placement,
+                radius,
+            } => KernelCommandV2::Sphere {
+                id,
+                placement,
+                radius,
+            },
+            Self::Cone {
+                id,
+                placement,
+                radius,
+                height,
+            } => KernelCommandV2::Cone {
+                id,
+                placement,
+                radius,
+                height,
+            },
+            Self::PlanarSrf { id, profile } => return session.body_insert(profile.planar_srf(id)?),
+            Self::ExtrudeProfile {
+                id,
+                profile,
+                displacement,
+            } => return session.body_insert(profile.extrude(id, displacement)?),
+            Self::ExtrudeProfileOptions {
+                id,
+                profile,
+                direction,
+                distance,
+                both_sides,
+            } => {
+                return session
+                    .body_insert(profile.extrude_options(id, direction, distance, both_sides)?);
+            }
+            Self::Sweep1 {
+                id,
+                placement,
+                rail,
+                profile,
+            } => KernelCommandV2::Sweep1 {
+                id,
+                placement,
+                rail,
+                profile,
+            },
+            Self::LoftSections { id, sections } => {
+                return session.body_insert(create_authored_loft(id, sections)?)
+            }
             Self::Box {
                 id,
                 placement,
@@ -77,7 +279,8 @@ impl AuthoredPrimitiveV2 {
                 origin_mm,
                 size_mm,
             },
-        }
+        };
+        session.prepare(command)
     }
 }
 
@@ -156,6 +359,7 @@ pub enum DocumentEditV2 {
     Initialize(DocumentLayerV2),
     CreateMaterial(DocumentMaterialV2),
     CreateOnLayer(AuthoredLayerCreateV2),
+    CreateOnLayerBatch(AuthoredLayerCreateBatchV2),
     Attach(Vec<DocumentObjectV2>),
     Layer(Vec<LayerEditV2>),
     Properties(Vec<DocumentPropertyEditV2>),
@@ -223,7 +427,10 @@ impl KernelSessionV2 {
         edit: DocumentEditV2,
     ) -> Result<Option<EntityEdit>> {
         let old = self.document.clone();
-        let document_batch = matches!(&edit, DocumentEditV2::CreateOnLayer(_));
+        let document_batch = matches!(
+            &edit,
+            DocumentEditV2::CreateOnLayer(_) | DocumentEditV2::CreateOnLayerBatch(_)
+        );
         let mut records = Vec::new();
         let mut graph = match (&old, &edit) {
             (None, DocumentEditV2::Initialize(layer)) => empty_graph(layer.clone()),
@@ -241,45 +448,18 @@ impl KernelSessionV2 {
                 object_id,
                 geometry,
             }) => {
-                let state = layers::effective_layer_state(&graph, &layer)?;
-                if !state.visible || state.locked {
-                    return Err(
-                        invalid("cannot create geometry on a hidden or locked layer").into(),
-                    );
-                }
-                let staged = self
-                    .prepare(geometry.into_command())?
-                    .ok_or_else(|| invalid("primitive did not prepare geometry"))?;
-                if staged.records.len() != 1
-                    || staged.document.is_some()
-                    || staged.document_mutation
-                    || staged.document_batch
-                    || staged.authored_evolution.is_some()
-                    || staged.mixed_witness.is_some()
-                {
-                    return Err(
-                        invalid("primitive must prepare exactly one new geometry record").into(),
-                    );
-                }
-                let record = &staged.records[0];
-                if record.before.is_some()
-                    || record.after.as_deref().map(KernelEntityV2::id) != Some(record.id.clone())
-                {
-                    return Err(invalid("primitive is not a new entity insertion").into());
-                }
-                graph.objects.push(DocumentObjectV2 {
-                    id: object_id,
-                    name: String::new(),
-                    owner: DocumentOwnerV2::Model,
-                    mode: DocumentObjectModeV2::Normal,
+                records = prepare_layer_creations(
+                    self,
+                    &mut graph,
                     layer,
-                    material: None,
-                    material_source: DocumentMaterialSourceV2::Layer,
-                    geometry: DocumentGeometryV2::SessionEntity {
-                        id: record.id.clone(),
-                    },
-                });
-                records.extend(staged.records);
+                    vec![AuthoredLayerObjectV2 {
+                        object_id,
+                        geometry,
+                    }],
+                )?;
+            }
+            DocumentEditV2::CreateOnLayerBatch(AuthoredLayerCreateBatchV2 { layer, objects }) => {
+                records = prepare_layer_creations(self, &mut graph, layer, objects)?;
             }
             DocumentEditV2::Attach(rows) => {
                 if rows.is_empty() || rows.len() > MAX_ROWS {

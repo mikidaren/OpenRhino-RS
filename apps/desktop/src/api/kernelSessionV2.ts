@@ -32,7 +32,7 @@ function parseHeader(input: string): Header | undefined {
     if(op==="prepare_surface_feature"){
       if(typeof feature?.type!=="string" || typeof feature.bodyId!=="string" || !feature.bodyId.trim())return;
       const {type,bodyId}=feature;
-      let surface:SurfacePreparationTargetV2={type,bodyId};
+      let surface:SurfacePreparationTargetV2={type,bodyId,...(feature.authored===true?{authored:true}:{})};
       if(type==="curve_points"){
         const {mode,degree,closed,points}=feature;
         if((mode!=="controls"&&mode!=="interpolate")||typeof closed!=="boolean"||

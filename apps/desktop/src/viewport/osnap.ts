@@ -1,7 +1,7 @@
 import {dotPt} from "./cplane";
 import { surfaceDistancePoint } from "./surfaceDistancePoint";
 import {
-  cplaneZAxis, cplanePointToWorld, crossPt, normalizeCPlane, projectToCPlane, sameCPlane,
+  cplaneZAxis, cplanePointToWorld, crossPt, normalizeCPlane, projectToCPlane, isDefaultWorldTopCPlane,
   WORLD_TOP_CPLANE, WORLD_FRONT_CPLANE, WORLD_RIGHT_CPLANE, type CPlanePt, type CPlaneState,
 } from "./cplane";
 import * as THREE from "three";
@@ -360,6 +360,7 @@ export interface FindOsnapHitContext {
   layout: ViewportLayout;
   panes: Map<CameraPreset, OsnapPaneLike>;
   canvasWrapEl: HTMLDivElement | null;
+  paneRectForPreset?: (preset:CameraPreset,w:number,h:number)=>PaneRect;
   snapCandidates: SnapCandidate[];
   /** Private End/Mid packed prototype. Default callers still use snapCandidates. */
   experimentalPackedDiscrete?:(
@@ -566,7 +567,8 @@ export function findOsnapHit(
   pane.camera.updateProjectionMatrix();
   const rect = el.getBoundingClientRect();
   if (rect.width === 0 || rect.height === 0) return null;
-  const paneRect = paneRectForLayout(ctx.layout, preset, rect.width, rect.height);
+  const paneRect = (ctx.paneRectForPreset?.(preset,rect.width,rect.height)??paneRectForLayout(ctx.layout,preset,rect.width,rect.height));
+  if(paneRect.width<=0||paneRect.height<=0)return null;
   const pointerX = clientX - rect.left;
   const pointerY = clientY - rect.top;
   // Keep the pointer and its aperture in the same pane. The candidate
@@ -787,6 +789,7 @@ export interface ComputeInteractivePointContext {
   options: RhinoOptionsState | undefined;
   layout: ViewportLayout;
   canvasWrapEl: HTMLDivElement | null;
+  paneRectForPreset?: (preset:CameraPreset,w:number,h:number)=>PaneRect;
   ndcForClient: (clientX: number, clientY: number, preset: CameraPreset) => THREE.Vector2 | null;
   findOsnapHit: (clientX: number, clientY: number, preset: CameraPreset) => SnapHit | null;
   findSurfaceHit?: (clientX: number, clientY: number, preset: CameraPreset) => [number, number, number] | null;
@@ -797,7 +800,7 @@ export function usesLineCPlane(preset: CameraPreset, session: InteractiveSession
   return preset === "perspective" && !!cp && session.pickConstraint.kind === "cplane" &&
     (session.commandName === "Line" || session.commandName === "Polyline") &&
     !session.facePlane && !session.unitCell && !session.componentTransform &&
-    !sameCPlane(cp, WORLD_TOP_CPLANE);
+    !isDefaultWorldTopCPlane(cp);
 }
 
 export function commandDrawingFrame(preset: CameraPreset, session: InteractiveSessionState, cp?: CPlaneState) {
@@ -805,7 +808,7 @@ export function commandDrawingFrame(preset: CameraPreset, session: InteractiveSe
   const pf = session.viewportPointFrame;
   if (pf?.anyPane) {
     const base = pf.basePlane ?? pf.plane;
-    if ((preset === "front" || preset === "back" || preset === "right" || preset === "left") && sameCPlane(base, WORLD_TOP_CPLANE)) {
+    if ((preset === "front" || preset === "back" || preset === "right" || preset === "left") && isDefaultWorldTopCPlane(base)) {
       return undefined;
     }
     return pf.plane;
@@ -858,7 +861,7 @@ export function computeInteractivePoint(
     a.osnap &&
     session.pickConstraint.kind === "cplane" &&
     (preset === "perspective" || preset === "isometric") &&
-    (!session.viewportPointFrame || sameCPlane(session.viewportPointFrame.plane, WORLD_TOP_CPLANE)) &&
+    (!session.viewportPointFrame || isDefaultWorldTopCPlane(session.viewportPointFrame.plane)) &&
     !session.centerArcPlane &&
     !session.rectanglePlane
   ) {
@@ -869,7 +872,7 @@ export function computeInteractivePoint(
         ? projectToContainer(
             new THREE.Vector3(surfacePoint[0], surfacePoint[1], surfacePoint[2]),
             pane.camera,
-            paneRectForLayout(ctx.layout, preset, rect.width, rect.height),
+            (ctx.paneRectForPreset?.(preset,rect.width,rect.height)??paneRectForLayout(ctx.layout,preset,rect.width,rect.height)),
           )
         : null;
       snap = { kind: "Near", point: surfacePoint, screenX: screen?.x, screenY: screen?.y };
@@ -906,13 +909,17 @@ export function computeInteractivePoint(
         snap = { ...snap, point: cplanePointToWorld(frame, u, v) };
       }
     }
-  } else if (snap && !a.osnapProject && planarPrev && Math.abs(snap.point[2] - planarPrev[2]) > 1e-9) {
-    snap = { ...snap, point: [snap.point[0], snap.point[1], planarPrev[2]] };
+  } else if (snap && !a.osnapProject && planarPrev) {
+    const axis=isFrontBack?1:isRightLeft?0:2;
+    if(snap.point[axis]!==planarPrev[axis]) {
+      const point:[number,number,number]=[...snap.point];point[axis]=planarPrev[axis];
+      snap={...snap,point};
+    }
   }
 
   if (snap && a.osnap && a.osnapProject && snap.kind !== "Grid") {
     const panePlane = isFrontBack ? WORLD_FRONT_CPLANE : isRightLeft ? WORLD_RIGHT_CPLANE : WORLD_TOP_CPLANE;
-    const useConfigured = ctx.cplane && (!sameCPlane(ctx.cplane, WORLD_TOP_CPLANE) || preset === "perspective");
+    const useConfigured = ctx.cplane && (!isDefaultWorldTopCPlane(ctx.cplane) || preset === "perspective");
     let targetFrame = frame ?? normalizeCPlane(useConfigured ? ctx.cplane! : panePlane);
     if (!frame && (planarPrev || ctx.referenceFixedCoordinate !== undefined)) {
       const normal = new THREE.Vector3(...cplaneZAxis(targetFrame));
@@ -931,7 +938,7 @@ export function computeInteractivePoint(
     const {screenX,screenY}=snap;
     const rect=ctx.canvasWrapEl?.getBoundingClientRect();
     const screen=rect && projectToContainer(new THREE.Vector3(...point),pane.camera,
-      paneRectForLayout(ctx.layout,preset,rect.width,rect.height));
+      (ctx.paneRectForPreset?.(preset,rect.width,rect.height)??paneRectForLayout(ctx.layout,preset,rect.width,rect.height)));
     // A certificate at the source edge is not valid for this projected result.
     snap = {kind:snap.kind,point,sourcePoint,screenX:screen?.x,screenY:screen?.y,
       ...(screenX!==undefined&&screenY!==undefined?{sourceScreen:{x:screenX,y:screenY}}:{})};
@@ -1131,7 +1138,7 @@ export function computeInteractivePoint(
     const el = ctx.canvasWrapEl;
     if (el) {
       const elRect = el.getBoundingClientRect();
-      const paneRect = paneRectForLayout(ctx.layout, preset, elRect.width, elRect.height);
+      const paneRect = (ctx.paneRectForPreset?.(preset,elRect.width,elRect.height)??paneRectForLayout(ctx.layout,preset,elRect.width,elRect.height));
       const projected = projectToContainer(new THREE.Vector3(point[0], point[1], point[2]), pane.camera, paneRect);
       if (projected) {
         const dx = projected.x - (clientX - elRect.left);

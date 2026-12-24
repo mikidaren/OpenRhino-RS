@@ -121,3 +121,10 @@ pub fn prepare_reviewed_dxf_v2(bytes: &[u8]) -> String {
         Err(_) => reject("reviewed partial DXF candidate could not be serialized"),
     }
 }
+
+/// Stateless native point-curve rubberband. The result is a read-only
+/// polyline sample, not a modelling command or document authorization.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn preview_point_curve_v2(input: &str) -> String {
+    surface_feature_v2::point_curves::preview(input)
+}

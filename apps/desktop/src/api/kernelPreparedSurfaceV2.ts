@@ -1,5 +1,5 @@
 export type SurfacePreparationTargetV2=Readonly<{
-  type:string;bodyId:string;closed?:boolean;mode?:string;degree?:number;
+  type:string;bodyId:string;authored?:boolean;closed?:boolean;mode?:string;degree?:number;
   points?:readonly Readonly<{x:number;y:number;z:number}>[];
 }>;
 
@@ -30,6 +30,11 @@ export function matchesSurfacePreparationV2(feature:SurfacePreparationTargetV2,c
     return command.id===feature.bodyId && ["line","circle","arc"].includes(String(command.type));
   if(!["extrude_curve","planar_srf_curves","loft_curves"].includes(feature.type))
     return ["revolve","sweep1","sweep2"].includes(feature.type) && command.type===feature.type && command.id===feature.bodyId;
+  if(feature.authored){
+    const expected=feature.type==="planar_srf_curves"?["planar_srf"]:feature.type==="loft_curves"?["loft_sections"]:
+      ["extrude_profile","extrude_profile_options","sweep1"];
+    return command.id===feature.bodyId&&expected.includes(String(command.type));
+  }
   if(feature.type==="extrude_curve"&&command.type==="sweep1")return command.id===feature.bodyId;
   if(command.type!=="import_brep"||typeof command.archive!=="string")return false;
   try{

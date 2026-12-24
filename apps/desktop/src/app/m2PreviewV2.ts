@@ -8,7 +8,7 @@ type Plan={kind:Kind|((id:string)=>Kind|undefined);owner:string;outputs(up:strin
 /** Only outputs promised by these operation contracts may be rendered. No
  * result count, U/V location, B-Rep, or point is inferred from display geometry. */
 export function m2PreviewPlan(c:M2Command,splitKinds?:readonly ("body"|"curve")[]):Plan|undefined {
-  if((c.type==="edge_srf"||c.type==="sphere"||c.type==="box")&&id(c.id)){
+  if((c.type==="edge_srf"||c.type==="sphere"||c.type==="cylinder"||c.type==="cone"||c.type==="planar_srf"||c.type==="extrude_profile"||c.type==="loft_sections"||c.type==="box")&&id(c.id)){
     const entity=c.id;return {kind:"body",owner:entity,outputs:(up,rm)=>!rm.length&&matches(up,[entity])};
   }
   if(c.type==="merge_all_coplanar_faces"&&ids(c.targets)&&c.targets.length){

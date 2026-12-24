@@ -1,14 +1,15 @@
 import {expect,it,vi} from "vitest";
 import {createOrientedBoxToolV2} from "./useOrientedBoxV2";
 import {copyBoxPlane} from "../rhino/orientedBoxGesture";
-import {WORLD_FRONT_CPLANE,type CPlanePt} from "../viewport/cplane";
-import type {InteractiveSessionState} from "../types/blueprint";
+import {WORLD_FRONT_CPLANE,WORLD_TOP_CPLANE,type CPlanePt} from "../viewport/cplane";
+import type {InteractiveSessionState,CameraPreset} from "../types/blueprint";
 import {viewportInteractionGeneration} from "../rhino/interactionPreference";
 const flush=async()=>{for(let i=0;i<16;i++)await Promise.resolve();};
-function fixture(authored=false){
+function fixture(authored=false,raw= WORLD_FRONT_CPLANE){
+  let preset:CameraPreset="perspective";
   let layerEpoch=0;
   let session:InteractiveSessionState|null=null,revision=1,version=1,valid=true,model=true,
-    plane=copyBoxPlane(WORLD_FRONT_CPLANE),hoverPoint:CPlanePt=[0,0,0];
+    plane=copyBoxPlane(raw),hoverPoint:CPlanePt=[0,0,0];
   const execute=vi.fn(async()=>({kind:"published"})),peekM2=vi.fn(async()=>({kind:"projection",projection:{caches:[]}}));
   const peekLayerBox=vi.fn(async()=>({kind:"projection",projection:{caches:[]}}));
   const owner={controller:{canSave:()=>true,execute,peekM2,peekLayerBox}};
@@ -18,7 +19,7 @@ function fixture(authored=false){
   const ports=()=>({
     operation:operation as unknown as ReturnType<Parameters<typeof createOrientedBoxToolV2>[0]>["operation"],
     eligible:()=>false,readSession:type,setSession:(s:InteractiveSessionState|null)=>{session=s;},
-    readPlane:()=>plane,readPlaneVersion:()=>version,readUnits:()=>"m" as const,readPreset:()=>"perspective" as const,single:()=>true,
+    readPlane:()=>plane,readPlaneVersion:()=>version,readUnits:()=>"m" as const,readPreset:()=>preset,single:()=>true,
     modelAllowed:()=>model,canStart:()=>true,hoverPoint,paint,id:()=>"stable-box",report,committed,
   });
   const tool=createOrientedBoxToolV2(ports);
@@ -26,6 +27,7 @@ function fixture(authored=false){
   const creation=authored?{kind:"ready" as const,authored:true,current:()=>layerEpoch===0,wrap}:undefined;
   return {tool,execute,peekM2,peekLayerBox,wrap,report,paint,committed,operation,owner,get session(){return session;},
     start(){tool.start({plane,rawPlane:plane,units:"m",valid:()=>valid&&(creation?.current()??true),creation});},
+    pane(next:CameraPreset){preset=next;tool.reconcile();},
     text(v:string){session!.exactDocumentText!(v);},
     point(p:CPlanePt){const s=session!;s.exactDocumentPoint!(p,{session:s,frame:s.viewportPointFrame!,generation:viewportInteractionGeneration()});},
     hover(p:CPlanePt){hoverPoint=p;tool.reconcile();},
@@ -36,8 +38,7 @@ it("uses a pinned actual owner, mouse point brands, local dimensions and one nat
   const f=fixture();f.start();await flush();
   const s=f.session!;s.exactDocumentPoint!([1,2,3]);expect(f.session?.stepIndex).toBe(0);
   f.point([1,2,3]);expect(f.session?.stepIndex).toBe(1);
-  f.point([3,2.001,6]);expect(f.session?.stepIndex).toBe(1);
-  f.text("2m 3m");expect(f.session?.stepIndex).toBe(2);
+  f.point([3,2.0000002,6]);expect(f.session?.stepIndex).toBe(2);
   expect(f.session?.pickConstraint).toEqual({kind:"surface-distance",basePoint:[3,2,6],axis:[0,-1,0]});
   f.hover([3,-2,6]);await flush();expect(f.peekM2).toHaveBeenCalledTimes(1);
   f.text("-400cm");f.text("4m");await flush();
@@ -54,8 +55,8 @@ it.each(["revision","version","plane","document","clipping","escape"] as const)(
 });
 it("does not label a rotated ordinary Box as an integer-mm certificate",async()=>{
   const f=fixture();f.start();await flush();f.text("1,2,3");f.text("2000mm 3000mm");
-  expect(f.session?.stepIndex).toBe(1);expect(f.execute).not.toHaveBeenCalled();
-  f.text("2m 3m");f.text("4000mm");expect(f.session?.stepIndex).toBe(2);expect(f.execute).not.toHaveBeenCalled();
+  expect(f.session?.stepIndex).toBe(2);expect(f.execute).not.toHaveBeenCalled();
+  f.text("4000mm");await flush();expect(f.execute).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({type:"box",height:4}));
 });
 
 it("clears native ghost on zero-height invalid hover, but explicit numeric confirmation remains valid",async()=>{
@@ -75,4 +76,20 @@ it("uses the same authored object and body for native hover and confirmed write;
   expect(f.execute).toHaveBeenCalledWith({documentId:"box-doc",revision:1},expect.objectContaining({type:"document_edit"}));
   const g=fixture(true);g.start();await flush();g.point([1,2,3]);g.text("2m 3m");g.revoke.layer();g.point([3,-2,6]);g.tool.reconcile();await flush();
   expect(g.execute).not.toHaveBeenCalled();expect(g.session).toBe(null);
+});
+
+it("rebases a typed first corner to the current default pane, then holds it across subsequent view changes",async()=>{
+  const f=fixture(false,WORLD_TOP_CPLANE);
+  f.start();await flush();
+  f.pane("front");f.text("2m,3m");
+  expect(f.session?.pickedPoints).toEqual([[2,0,3]]);
+  f.pane("right");f.text("4m,5m");f.text("2m");await flush();
+  expect(f.execute).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({
+    width:4,depth:5,height:2,placement:{origin:{x:2,y:0,z:3},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:0,z:1},normal:{x:0,y:-1,z:0}},
+  }));
+});
+it("never changes an explicitly authored CPlane when typing from a different pane",async()=>{
+  const f=fixture(false,WORLD_FRONT_CPLANE);
+  f.start();await flush();f.pane("top");f.text("2m,3m");
+  expect(f.session?.pickedPoints).toEqual([[2,0,3]]);
 });

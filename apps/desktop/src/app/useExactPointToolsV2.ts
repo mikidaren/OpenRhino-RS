@@ -1,9 +1,9 @@
-import {captureExactLayerCreationV2,independentLayerCreationRefusalV2,captureIndependentLayerCreationGuardV2} from "./exactLayerCreationV2";
+import {captureExactLayerCreationV2} from "./exactLayerCreationV2";
 import {useCallback, useRef} from "react";
 import type {MeasurementUnit} from "../core/measurement";
 import type {CameraPreset, InteractiveSessionState, InteractiveViewportPointSource} from "../types/blueprint";
 import {isCurrentViewportGesture, subscribeViewportInteractionTransition, viewportInteractionGeneration, viewportInteractionProfile} from "../rhino/interactionPreference";
-import {sameCPlane, WORLD_FRONT_CPLANE, WORLD_RIGHT_CPLANE, WORLD_TOP_CPLANE, type CPlaneState, type CPlanePt} from "../viewport/cplane";
+import {effectiveCPlaneForPane,sameCPlane, WORLD_FRONT_CPLANE, WORLD_RIGHT_CPLANE, WORLD_TOP_CPLANE, type CPlaneState, type CPlanePt} from "../viewport/cplane";
 import type {useExactWorkbenchV2} from "./useExactWorkbenchV2";
 import type {DocumentStore} from "./documentStore";
 import {runExactAppPrimitiveV2} from "./exactAppSessionV2";
@@ -16,7 +16,7 @@ import {uid} from "./sceneHelpers";
 import {resolveExactBatchSelectionV2} from "./exactBatchTargetsV2";
 import {useExactOrganizationV2} from "./exactOrganizationV2";
 import {useOrientedBoxV2} from "./useOrientedBoxV2";
-import {primitiveBoxPlane,boxPlaneEquals} from "../rhino/orientedBoxGesture";
+import {boxPlaneEquals} from "../rhino/orientedBoxGesture";
 
 type Workbench = ReturnType<typeof useExactWorkbenchV2>;
 type ArmPrimitive = Parameters<typeof runExactAppPrimitiveV2>[0]["arm"];
@@ -88,7 +88,7 @@ export function dispatchWorkbenchPointV2(session: PointSession, tools: RouteTool
     return true;
   }
   if (session.commandName !== "ExtrudeContour") return false;
-  tools.contour.pick(point, snap as {point:CPlanePt} | null | undefined);
+  tools.contour.pick(point, snap as {point:CPlanePt} | null | undefined,source?.pane);
   return true;
 }
 
@@ -98,17 +98,14 @@ export function dispatchWorkbenchPointV2(session: PointSession, tools: RouteTool
 export function useExactPointToolsV2(ports: Ports) {
   const live = useRef(ports);
   live.current = ports;
-  const legacyCreationRefusal = useCallback(()=>{
-    const p=live.current;
-    return independentLayerCreationRefusalV2(p.documentStore.getKernelReadProjectionV2(),!!p.exactV2.active(),p.exactV2.current());
-  },[]);
-  const lineLayerReady = useCallback(() => live.current.isDefaultLayerWritable() && !live.current.isGrouped()&&!legacyCreationRefusal(), [legacyCreationRefusal]);
   const captureLayerCreation=useCallback(()=>captureExactLayerCreationV2(()=>{
     const p=live.current;
     return {session:p.documentStore.session,workspaceRevision:p.documentStore.revision,layerName:p.readLayer(),
       layerVersion:p.readLayerVersion(),selectionVersion:p.exactPicks.version,view:p.documentStore.getKernelReadProjectionV2(),
-      owner:p.exactV2.active(),lease:p.exactV2.current(),defaultWritable:p.isDefaultLayerWritable()&&!p.isGrouped(),grouped:p.isGrouped()};
+      owner:p.exactV2.active(),lease:p.exactV2.current(),phase:p.exactV2.active()?.controller.state().phase,revision:p.exactV2.active()?.controller.state().revision,defaultWritable:p.isDefaultLayerWritable()&&!p.isGrouped(),grouped:p.isGrouped()};
   }),[]);
+
+  const lineLayerReady=useCallback(()=>captureLayerCreation().kind==="ready",[captureLayerCreation]);
 
   const observe = (fn: () => void) => {
     const a = ports.documentStore.subscribe(fn), b = subscribeViewportInteractionTransition(fn);
@@ -117,7 +114,8 @@ export function useExactPointToolsV2(ports: Ports) {
   const exactContour = useExactContourV2({
     operation: ports.exactV2, eligible: ports.exactEligible, readPlane:ports.readPlane,
     readSession:() => ports.documentStore.session, readViewportEpoch:viewportInteractionGeneration,
-    viewReady: () => ports.isPerspective() && lineLayerReady(),
+    viewReady: () => ports.isModelView?.()??ports.isPerspective(),
+    captureLayerCreation,readPreset:ports.readActivePreset,hoverPoint:ports.hoverPoint,paintNativePreview:ports.paintBoxPreview,
     canStart: () => !ports.readSession() && !ports.contourBusy() && !ports.isGrouped() && !ports.exactEditSubmitting(),
     observeAuthority:observe,
     setSession(next) {
@@ -137,29 +135,15 @@ export function useExactPointToolsV2(ports: Ports) {
   });
   const runExactPrimitiveV2 = useCallback((name:ExactPrimitiveNameV2, raw:string, argsOnly:boolean, authorized?:()=>boolean) => {
     const p = live.current;
-    if(name==="Box"&&!raw.trim()&&!argsOnly&&!authorized&&p.documentStore.getKernelReadProjectionV2()?.documentGraph?.status==="ready"){
-      const capture=captureLayerCreation(),plane=p.readPlane(),preset=p.readActivePreset?.(),single=p.isSingleLayout?.()??true;
-      if(capture.kind==="rejected"){p.log("info","Box: "+capture.reason);return Promise.resolve();}
-      if(!capture.authored||!single||!(preset==="top"||preset==="perspective")||!boxPlaneEquals(primitiveBoxPlane(plane,preset,single),WORLD_TOP_CPLANE)){
-        p.log("info","Box on a native layer requires a single Top or Perspective viewport and the World Top construction plane.");return Promise.resolve();
-      }
-      const {units,valid}=capturePrimitiveAuthorityV2({...p,isDefaultLayerWritable:capture.current});
-      orientedBox.start({plane,rawPlane:plane,units,valid,creation:capture});return Promise.resolve();
-    }
-    const refusal=legacyCreationRefusal();
-    if(refusal){p.log("info",name+": "+refusal);return Promise.resolve();}
-    const graphCurrent=captureIndependentLayerCreationGuardV2(()=>{
-      const q=live.current,owner=q.exactV2.active(),state=owner?.controller.state();
-      return {owner,view:q.documentStore.getKernelReadProjectionV2(),lease:q.exactV2.current(),phase:state?.phase,revision:state?.revision};
-    });
-    const {units, plane, valid} = capturePrimitiveAuthorityV2({...p,isDefaultLayerWritable:()=>live.current.isDefaultLayerWritable()&&graphCurrent()}, authorized);
-    const boxPlane=primitiveBoxPlane(plane,p.readActivePreset?.(),p.isSingleLayout?.()??true);
-    if(name==="Box"&&!raw.trim()&&!argsOnly&&!boxPlaneEquals(boxPlane,WORLD_TOP_CPLANE)){
-      orientedBox.start({plane:boxPlane,rawPlane:plane,units,valid});
-      return Promise.resolve();
+    const capture=captureLayerCreation();
+    if(capture.kind==="rejected"){p.log("info",name+": "+capture.reason);return Promise.resolve();}
+    const {units,plane:rawPlane,valid}=capturePrimitiveAuthorityV2({...p,isDefaultLayerWritable:capture.current},authorized);
+    const plane=effectiveCPlaneForPane(rawPlane,p.readActivePreset?.()??"perspective");
+    if(name==="Box"&&!raw.trim()&&!argsOnly&&(capture.authored||!boxPlaneEquals(plane,WORLD_TOP_CPLANE)||p.isSingleLayout?.()===false)){
+      orientedBox.start({plane,rawPlane,units,valid,creation:capture});return Promise.resolve();
     }
     return runExactAppPrimitiveV2({
-      name, raw, units, plane, argsOnly, pickAllowed:true,
+      name, raw, units, plane, argsOnly, pickAllowed:true,creation:capture,
       operation:p.exactV2, eligible:p.exactEligible, id:() => uid("body"),
       canStart:() => !p.readSession() && !p.exactEditSubmitting(), valid,
       arm:(submit, valid) => p.armPrimitive(name, submit, valid),
@@ -168,7 +152,7 @@ export function useExactPointToolsV2(ports: Ports) {
         else p.log("error",name+": "+result+".");
       },
     });
-  }, [orientedBox,legacyCreationRefusal,captureLayerCreation]);
+  }, [orientedBox,captureLayerCreation]);
   const transformCPlane = (rawPlane:CPlaneState, preset?:CameraPreset, single=true) => {
     if (single && sameCPlane(rawPlane, WORLD_TOP_CPLANE)) {
       if (preset === "front" || preset === "back") return WORLD_FRONT_CPLANE;
