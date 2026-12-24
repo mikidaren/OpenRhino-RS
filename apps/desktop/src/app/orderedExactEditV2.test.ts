@@ -107,4 +107,52 @@ describe("Rhino ordered exact commands",()=>{
     f.mode()!.exactCurveConstruction!.point([3,1,5]);await tick();
     expect(f.execute.mock.calls[0][1]).toMatchObject({type:"curve_edit",edits:[{distance:null,pick:[-3,0]}]});
   });
+  it("supports two-click Extend without requiring Enter between boundary and target curve",async()=>{
+    const f=fixture();f.tool.start("Extend","","m",frame);
+    f.tool.pick(hit("boundary"));
+    f.tool.pick(hit("target"),v(3,6,8));
+    await tick();
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    expect(f.execute.mock.calls[0][1]).toEqual({
+      type:"curve_edit",
+      edits:[{operation:"extend_picked",curve:"target",cutters:["boundary"],pick:[2,3],chart:frame}],
+    });
+  });
+  it("highlights the source curve and shows live Offset preview in both fixed-distance and ThroughPoint modes",()=>{
+    let mode:InteractiveSessionState|null=null;
+    const topFrame={origin:v(0,0,0),x_axis:v(1,0,0),y_axis:v(0,1,0),normal:v(0,0,1)};
+    const curveCache={
+      entityId:"profile",
+      representation:"line" as const,
+      placement:topFrame,
+      positions:[[0,0,0],[10,0,0]] as readonly [[number,number,number],[number,number,number]],
+    };
+    const tool=createOrderedExactEditV2({
+      selected:()=>[hit("profile")],
+      current:()=>({documentId:"d",revision:4}),
+      session:()=>mode,
+      setSession:next=>{mode=next;},
+      clear:vi.fn(),report:vi.fn(),paint:vi.fn(),mint:()=>"fresh1",
+      peek:vi.fn(async()=>undefined),
+      execute:vi.fn(async()=>({kind:"published"})),
+      resolveCurve:id=>id==="profile"?curveCache:undefined,
+    });
+    tool.start("Offset","","m",topFrame);
+    // Immediate mouse-driven preview in distance stage & source highlight
+    const p0=mode!.exactCurveConstruction!.preview([5,3,0]);
+    expect(p0?.curves).toHaveLength(1);
+    expect(p0?.guideLines.length).toBeGreaterThanOrEqual(2);
+    expect(p0?.dimensionLabel).toContain("3");
+    // Fixed distance mode
+    mode!.exactCurveConstruction!.text("2");
+    const pFixed=mode!.exactCurveConstruction!.preview([5,5,0]);
+    expect(pFixed?.curves).toHaveLength(1);
+    expect(pFixed?.dimensionLabel).toContain("2");
+    // Mouse-driven ThroughPoint mode
+    mode!.exactCurveConstruction!.text("ThroughPoint");
+    const pThrough=mode!.exactCurveConstruction!.preview([5,-4,0]);
+    expect(pThrough?.curves).toHaveLength(1);
+    expect(pThrough?.guideLines.length).toBeGreaterThanOrEqual(2);
+    expect(pThrough?.dimensionLabel).toContain("4");
+  });
 });

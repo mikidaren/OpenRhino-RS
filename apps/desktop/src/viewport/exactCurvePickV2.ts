@@ -139,6 +139,12 @@ export function perspectiveLineThresholdAtDepth(
     const tanHalfFovOverZoom = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)) / Math.max(1e-6, camera.zoom);
     return depth * 2 * tanHalfFovOverZoom * (aperture.px / aperture.paneHeight);
   }
+  if (camera instanceof THREE.OrthographicCamera && isValidAperture(aperture)) {
+    const viewHeight = Math.abs(camera.top - camera.bottom) / Math.max(1e-6, camera.zoom);
+    if (Number.isFinite(viewHeight) && viewHeight > 0) {
+      return viewHeight * (aperture.px / aperture.paneHeight);
+    }
+  }
   return fallbackRadius;
 }
 
@@ -183,7 +189,9 @@ export function collectExactCurveHits<T extends { wire: THREE.Line }>(
       const pos = geometry.getAttribute("position");
       if (!pos) continue;
       wire.updateWorldMatrix(true, false);
-      if (geometry.boundingSphere === null) geometry.computeBoundingSphere();
+      if (geometry.boundingSphere === null || !Number.isFinite(geometry.boundingSphere.radius)) {
+        geometry.computeBoundingSphere();
+      }
       sphere.copy(geometry.boundingSphere!).applyMatrix4(wire.matrixWorld);
       sphereCenterCam.copy(sphere.center).applyMatrix4(camera.matrixWorldInverse);
       if (-sphereCenterCam.z + sphere.radius < camera.near || -sphereCenterCam.z - sphere.radius > camera.far) {
@@ -258,17 +266,22 @@ export function collectExactCurveHits<T extends { wire: THREE.Line }>(
     return results;
   }
 
-  if (!Number.isFinite(radius) || radius <= 0) return results;
-  const radiusSq = radius * radius;
+  const effectiveRadius = camera instanceof THREE.OrthographicCamera && isValidAperture(aperture)
+    ? perspectiveLineThresholdAtDepth(camera, 1, radius, aperture)
+    : radius;
+  if (!Number.isFinite(effectiveRadius) || effectiveRadius <= 0) return results;
+  const radiusSq = effectiveRadius * effectiveRadius;
   for (const resident of candidates) {
     const wire = resident.wire;
     const geometry = wire.geometry;
     const pos = geometry.getAttribute("position");
     if (!pos) continue;
     wire.updateWorldMatrix(true, false);
-    if (geometry.boundingSphere === null) geometry.computeBoundingSphere();
+    if (geometry.boundingSphere === null || !Number.isFinite(geometry.boundingSphere.radius)) {
+      geometry.computeBoundingSphere();
+    }
     sphere.copy(geometry.boundingSphere!).applyMatrix4(wire.matrixWorld);
-    sphere.radius += radius;
+    sphere.radius += effectiveRadius;
     if (!ray.ray.intersectsSphere(sphere)) continue;
 
     let best: ExactCurveHitCandidate<T> | undefined;
@@ -281,7 +294,7 @@ export function collectExactCurveHits<T extends { wire: THREE.Line }>(
       if (distance < ray.near || distance > ray.far) return;
       if (!withinClipZ(camera, onSeg)) return;
 
-      const offsetRatio = Math.sqrt(distSq) / radius;
+      const offsetRatio = Math.sqrt(distSq) / effectiveRadius;
       if (!best || offsetRatio < best.offsetRatio - 1e-9 ||
           (Math.abs(offsetRatio - best.offsetRatio) <= 1e-9 && distance < best.distance)) {
         tangentTmp.subVectors(wB, wA);

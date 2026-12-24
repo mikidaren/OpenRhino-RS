@@ -1,8 +1,8 @@
 import {createSplitResultPreviewV2,type SplitPreviewPortV2} from "./splitResultPreviewV2";
 import {formatMeasurement,parseModelLength,type MeasurementUnit} from "../core/measurement";
-import type {InteractiveSessionState} from "../types/blueprint";
+import type {InteractivePreview,InteractiveSessionState} from "../types/blueprint";
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
-import type {KernelDisplayPlacementV2} from "./kernelReadProjectionV2";
+import type {KernelCurveRenderCacheV2,KernelDisplayPlacementV2} from "./kernelReadProjectionV2";
 type Pt=[number,number,number];
 type XYZ=KernelDisplayPlacementV2["origin"];
 type Name="Join"|"Split"|"Trim"|"Offset"|"Extend";
@@ -12,6 +12,7 @@ export type OffsetEdit={type:"curve_edit";edits:[{operation:"offset_picked";curv
 type Ports={
   splitPreview?:SplitPreviewPortV2;
   setPicking?(active:boolean):void;
+  resolveCurve?(id:string):KernelCurveRenderCacheV2|undefined;
   current():ExactAuthoringLeaseV2|undefined;selected():EditHit[];clear():void;
   session():InteractiveSessionState|null;setSession(s:InteractiveSessionState|null):void;
   execute(l:ExactAuthoringLeaseV2,cmd:Readonly<Record<string,unknown>>):Promise<{kind:string;code?:string;message?:string}>;
@@ -29,9 +30,66 @@ const uv=(p:XYZ,frame:KernelDisplayPlacementV2):[number,number]=>{
   return [dot(frame.x_axis),dot(frame.y_axis)];
 };
 const prompt=(d:Draft)=>d.step==="first"?
-  ({Join:"Select curves or surfaces to join; Enter confirms.",Split:"Select objects to split; press Enter before picking cutters.",Trim:"Select cutters; press Enter.",Extend:"Select boundary objects; press Enter.",Offset:"Select the curve to offset."})[d.name]:
-  d.step==="second"?({Split:"Select cutting objects, or type Point; Enter splits and keeps all pieces.",Trim:"Click the pieces to remove; Enter applies all picks in one edit.",Extend:"Click near the end of the curve to extend.",Join:"",Offset:""})[d.name]:
-  d.step==="points"?"Click split points; Enter confirms.":d.step==="distance"?"Enter a positive offset distance or ThroughPoint.":"Click the offset side.";
+  ({Join:"Select curves or surfaces to join; Enter confirms.",Split:"Select objects to split; press Enter before picking cutters.",Trim:"Select cutters; press Enter.",Extend:"Select target boundary curve (or preselect multiple):",Offset:"Select the curve to offset."})[d.name]:
+  d.step==="second"?({Split:"Select cutting objects, or type Point; Enter splits and keeps all pieces.",Trim:"Click the pieces to remove; Enter applies all picks in one edit.",Extend:"Click near the end of the curve to extend to the boundary:",Join:"",Offset:""})[d.name]:
+  d.step==="points"?"Click split points; Enter confirms.":d.step==="distance"?"Enter a positive offset distance or choose ThroughPoint.":"Click the offset side.";
+const EPS=1e-9;
+const tuple=(p:XYZ):Pt=>[p.x,p.y,p.z];
+const add=(a:Pt,b:Pt):Pt=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]];
+const sub=(a:Pt,b:Pt):Pt=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
+const mul=(a:Pt,b:number):Pt=>[a[0]*b,a[1]*b,a[2]*b];
+const dot=(a:Pt,b:Pt)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const cross=(a:Pt,b:Pt):Pt=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const unit=(p:Pt)=>mul(p,1/Math.max(EPS,Math.hypot(...p)));
+function worldCurvePoints(cache:KernelCurveRenderCacheV2):Pt[]{
+  const {origin,x_axis,y_axis,normal}=cache.placement;
+  const o=tuple(origin),x=tuple(x_axis),y=tuple(y_axis),n=tuple(normal);
+  return cache.positions.map(([u,v,w])=>add(o,add(mul(x,u),add(mul(y,v),mul(n,w)))));
+}
+function buildOffsetPreview(s:Draft,cache:KernelCurveRenderCacheV2|undefined,pointer:Pt):InteractivePreview|null{
+  if(!cache||cache.positions.length<2)return null;
+  const points=worldCurvePoints(cache);
+  const closed=Math.hypot(...sub(points[0],points[points.length-1]))<=EPS;
+  const sourceCurve={kind:"Polyline" as const,points:points.map(xyz),closed};
+  if(!pointer.every(Number.isFinite)){
+    return {curves:[sourceCurve],meshes:[],markers:[],guideLines:[]};
+  }
+  const normal=tuple(s.frame.normal);
+  let closest:{signed:number;point:Pt;distSq:number}|undefined;
+  for(let i=1;i<points.length;i++){
+    const a=points[i-1],edge=sub(points[i],a),len=dot(edge,edge);
+    if(len<=EPS*EPS)continue;
+    const slope=dot(sub(pointer,a),edge)/len;
+    const foot=add(a,mul(edge,Math.min(1,Math.max(0,slope))));
+    const delta=sub(pointer,foot),distSq=dot(delta,delta);
+    const sideNormal=unit(cross(normal,edge));
+    const signed=dot(delta,sideNormal);
+    if(!closest||distSq<closest.distSq)closest={signed,point:foot,distSq};
+  }
+  if(!closest||Math.abs(closest.signed)<=EPS){
+    return {curves:[sourceCurve],meshes:[],markers:[],guideLines:[]};
+  }
+  const distance=s.distance!=null?Math.sign(closest.signed)*s.distance:closest.signed;
+  const ghost=points.map((pt,i)=>{
+    const before=points[i?i-1:closed?points.length-2:0];
+    const after=points[i+1]??(closed?points[1]:pt);
+    const tangent=sub(after,before);
+    const dir=Math.hypot(...tangent)>EPS?unit(cross(normal,tangent)):[0,0,0] as Pt;
+    return add(pt,mul(dir,distance));
+  });
+  const guideLines:InteractivePreview["guideLines"]=[
+    ...ghost.slice(1).map((to,i)=>({from:ghost[i],to})),
+    {from:closest.point,to:pointer,dashed:true},
+  ];
+  return {
+    curves:[sourceCurve],
+    meshes:[],
+    markers:[],
+    guideLines,
+    dimensionLabel:formatMeasurement(Math.abs(distance),1,s.units),
+    dimensionAnchor:pointer,
+  };
+}
 const same=(a:ExactAuthoringLeaseV2|undefined,b:ExactAuthoringLeaseV2)=>a?.documentId===b.documentId&&a.revision===b.revision;
 const fits=(d:Draft,h:EditHit)=>d.step==="first"?(d.name==="Split"?h.kind!=="point":d.name==="Join"?h.kind!=="point":h.kind==="curve"):
   d.name==="Split"||h.kind==="curve";
@@ -96,7 +154,7 @@ export function createOrderedExactEditV2(p:Ports){
     };
     s.mode={commandName:s.name,stepIndex:2,prompt:prompt(s),options:s.name==="Offset"?{Distance:s.distance==null?"":formatMeasurement(s.distance,1,s.units),ThroughPoint:s.distance===null?"Yes":"No"}:{},
       pickedPoints:[],selectedTargetIds:s.first.map(v=>v.id),pickConstraint:{kind:"cplane"},canFinishWithEnter:s.step==="points",
-      exactCurveConstruction:{point:fn,preview:()=>null,text:raw=>{if(raw.trim())text(raw);else void finish();},
+      exactCurveConstruction:{point:fn,preview:point=>s.name==="Offset"&&s.first[0]?buildOffsetPreview(s,p.resolveCurve?.(s.first[0].id),point):null,text:raw=>{if(raw.trim())text(raw);else void finish();},
         hover:point=>{if(s.mode===p.session())hover(s,point);},finish:()=>{void finish();}}};
     p.setSession(s.mode);say(s);
   }
@@ -105,7 +163,8 @@ export function createOrderedExactEditV2(p:Ports){
     const arg=raw.trim().replace(/^_/,"");
     if(s.name==="Split"&&s.step==="second"&&/^point$/i.test(arg)){s.step="points";capture(s);return true;}
     if(s.name!=="Offset"||!["distance","side"].includes(s.step))return false;
-    if(/^throughpoint(?:=yes)?$/i.test(arg))s.distance=null;
+    if(/^throughpoint\s*=\s*no$/i.test(arg)){s.distance=undefined;clearHover();s.step="distance";capture(s);return true;}
+    if(/^throughpoint(?:\s*=\s*yes)?$/i.test(arg))s.distance=null;
     else{
       if(!/^(?:distance\s*=|[\d+.-])/i.test(arg))return false;
       const n=parseModelLength(arg.replace(/^distance\s*=\s*/i,""),s.units);
@@ -160,6 +219,7 @@ export function createOrderedExactEditV2(p:Ports){
     else if(i<0){if(list.length>=stageCap(s)){p.report("error",s.name+": select at most "+stageCap(s)+" objects in this step.");return true;}list.push(h);}
     if(refresh)previewSplit(s);
     if(s.name==="Offset"&&s.first.length)advance(s);
+    if(s.name==="Extend"&&s.step==="first"&&mode==="add"&&s.first.length===1)advance(s);
     return true;
   }
   function start(name:string,raw:string,units:MeasurementUnit,frame:KernelDisplayPlacementV2,authorized?:()=>boolean){

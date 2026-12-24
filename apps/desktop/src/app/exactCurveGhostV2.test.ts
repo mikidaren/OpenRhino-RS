@@ -1,5 +1,5 @@
 import {describe,it,expect,vi} from "vitest";
-import {createPointCurveGhostV2} from "./exactCurveGhostV2";
+import {createPointCurveGhostV2,sampleControlPointCurveV2,sampleInterpCurveV2} from "./exactCurveGhostV2";
 import type {Pt} from "./types";
 
 const tick=()=>new Promise(r=>setTimeout(r,0));
@@ -54,4 +54,28 @@ it("retires an invalid ray without cancelling the draft or replaying a late samp
   requests[1](samples);await tick();
   expect(ghost.preview(point)).toEqual(samples);
   expect(repaint).toHaveBeenCalledTimes(1);
+});
+
+describe("synchronous curve preview fallback",()=>{
+  it("evaluates clamped uniform B-spline matching control endpoints immediately without WASM",()=>{
+    const sampled=sampleControlPointCurveV2([[0,0,0],[1,2,0],[3,2,0],[4,0,0]]);
+    expect(sampled).toHaveLength(65);
+    expect(sampled![0]).toEqual({x:0,y:0,z:0});
+    expect(sampled![64]).toEqual({x:4,y:0,z:0});
+    expect(sampled![32].y).toBeGreaterThan(0.5);
+  });
+  it("evaluates smooth centripetal Catmull-Rom curve through interpolation points",()=>{
+    const sampled=sampleInterpCurveV2([[0,0,0],[1,1,0],[2,0,0]]);
+    expect(sampled).toBeDefined();
+    expect(sampled!.length).toBeGreaterThanOrEqual(3);
+    expect(sampled![0]).toEqual({x:0,y:0,z:0});
+    expect(sampled![sampled!.length-1]).toEqual({x:2,y:0,z:0});
+  });
+  it("returns synchronous preview immediately on default sampler before WASM resolves",()=>{
+    const ghost=createPointCurveGhostV2(points,"controls");
+    const immediate=ghost.preview([4,2,1]);
+    expect(immediate).toHaveLength(65);
+    expect(immediate![0]).toEqual({x:0,y:0,z:0});
+    expect(immediate![64]).toEqual({x:4,y:2,z:1});
+  });
 });

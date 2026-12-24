@@ -19,7 +19,8 @@ describe("exact round solids use the captured construction plane",()=>{
       d=draft(d.step({kind:"point",point:p}));
       expect(d.preview?.(rim)?.guideLines.length).toBeGreaterThan(4);
       d=draft(d.step({kind:"point",point:rim}));
-      expect(d.pickConstraint).toMatchObject({kind:"surface-distance",axis:n});
+      if(name==="Cylinder")expect(d.pickConstraint).toMatchObject({kind:"surface-distance",axis:n});
+      else expect(d.pickConstraint).toMatchObject({kind:"cplane"});
       const lower=p.map((v,k)=>v-3*n[k]) as CPlanePt;
       const preview=d.preview?.(lower);
       expect(preview?.guideLines.length).toBeGreaterThan(6);
@@ -33,12 +34,43 @@ describe("exact round solids use the captured construction plane",()=>{
     d=draft(d.step({kind:"text",text:"350mm"}));
     expect(d.step({kind:"text",text:"-2m"})).toMatchObject({command:{radius:.35,height:2}});
   });
-  it("sphere takes actual 3-D radius, and accepts a typed radius",()=>{
+  it("sphere takes actual 3-D radius, accepts a typed radius, avoids heavy kernel previewCommand, and supports Diameter mode",()=>{
     let d=start("Sphere",WORLD_RIGHT_CPLANE);
     d=draft(d.step({kind:"point",point:[2,3,4]}));
-    expect(d.preview?.([5,7,4])?.guideLines.length).toBeGreaterThan(4);
+    expect(d.previewCommand).toBeUndefined();
+    expect(d.preview?.([5,7,4])?.guideLines.length).toBeGreaterThan(100);
     expect(d.step({kind:"point",point:[5,7,4]})).toMatchObject({command:{type:"sphere",radius:5}});
     expect(d.step({kind:"text",text:"60cm"})).toMatchObject({command:{type:"sphere",radius:.6}});
+    let dd=draft(start("Sphere",WORLD_TOP_CPLANE).step({kind:"text",text:"Diameter=Yes"}));
+    dd=draft(dd.step({kind:"point",point:[0,0,0]}));
+    const dPrev=dd.preview?.([6,0,0]);
+    expect(dPrev?.dimensionLabel).toContain("D ");
+    expect(dPrev?.guideLines.length).toBeGreaterThan(100);
+    expect(dd.step({kind:"point",point:[6,0,0]})).toMatchObject({command:{type:"sphere",radius:3,placement:{origin:{x:3,y:0,z:0}}}});
+  });
+  it("cone supports free 3-D spatial apex extrusion, custom 3-point base plane, and Vertical toggle",()=>{
+    let d=start("Cone",WORLD_TOP_CPLANE);
+    d=draft(d.step({kind:"point",point:[0,0,0]}));
+    d=draft(d.step({kind:"point",point:[2,0,0]}));
+    expect(d.planePolicy).toBe("free");
+    const apex:CPlanePt=[3,0,4];
+    expect(d.preview?.(apex)?.guideLines.length).toBeGreaterThan(32);
+    expect(d.step({kind:"point",point:apex})).toMatchObject({
+      command:{type:"cone",radius:expect.closeTo(2),height:expect.closeTo(5),placement:{origin:{x:0,y:0,z:0},normal:{x:expect.closeTo(0.6),y:expect.closeTo(0),z:expect.closeTo(0.8)}}},
+    });
+    const vert=draft(d.step({kind:"text",text:"Vertical=Yes"}));
+    expect(vert.pickConstraint).toMatchObject({kind:"surface-distance",axis:[0,0,1]});
+
+    // Custom 3-point base plane (XZ plane whose normal is -Y / +Y).
+    let cp=draft(start("Cone",WORLD_TOP_CPLANE).step({kind:"text",text:"BasePlane"}));
+    cp=draft(cp.step({kind:"point",point:[1,2,3]}));
+    cp=draft(cp.step({kind:"point",point:[2,2,3]}));
+    cp=draft(cp.step({kind:"point",point:[1,2,4]}));
+    expect(cp.points).toEqual([[1,2,3]]);
+    cp=draft(cp.step({kind:"point",point:[3,2,3]}));
+    expect(cp.step({kind:"text",text:"4"})).toMatchObject({
+      command:{type:"cone",radius:expect.closeTo(2),height:expect.closeTo(4),placement:{origin:{x:1,y:2,z:3},normal:{x:expect.closeTo(0),y:expect.closeTo(-1),z:expect.closeTo(0)}}},
+    });
   });
   it("retains a zero or invalid radius as a recoverable prompt",()=>{
     const d=draft(start("Cone",tilted).step({kind:"point",point:tilted.origin}));
