@@ -21,7 +21,7 @@ enum Feature {
     Revolve { body_id: BodyId, profile: EntityIdV2, origin: Vec3, axis: Vec3, radians: f64 },
     Sweep1 { body_id: BodyId, profile: EntityIdV2, rail: EntityIdV2 },
     Sweep2 { body_id: BodyId, profile: EntityIdV2, rail_a: EntityIdV2, rail_b: EntityIdV2 },
-    ExtrudeCurve { body_id: BodyId, profile: EntityIdV2, frame: Plane, distance: f64, solid: Option<bool> },
+    ExtrudeCurve { body_id: BodyId, profile: EntityIdV2, frame: Plane, distance: f64, solid: Option<bool>, #[serde(default)] both_sides: bool },
     OffsetCurve { body_id: BodyId, profile: EntityIdV2, frame: Plane, side_point: Vec3, distance: Option<f64> },
     PlanarSrfCurves { body_id: BodyId, curves: Vec<EntityIdV2>, frame: Plane },
     LoftCurves { body_id: BodyId, sections: Vec<EntityIdV2> },
@@ -50,8 +50,8 @@ pub(crate) fn prepare_surface_feature(session:&KernelSessionV2, raw:&str) -> Res
     Ok(match feature {
         Feature::CurvePoints { body_id, points, mode, degree, closed } =>
             point_curves::prepare(EntityIdV2(body_id.0), points, mode, degree, closed)? ,
-        Feature::ExtrudeCurve { body_id,profile,frame,distance,solid } =>
-            extrude(body_id,curve(session,&profile)?,frame,distance,solid)?,
+        Feature::ExtrudeCurve { body_id,profile,frame,distance,solid,both_sides } =>
+            extrude(body_id,curve(session,&profile)?,frame,distance,solid,both_sides)?,
         Feature::OffsetCurve { body_id,profile,frame,side_point,distance } =>
             offset(EntityIdV2(body_id.0),curve(session,&profile)?,frame,side_point,distance)?,
         Feature::PlanarSrfCurves { body_id, curves, frame } =>
@@ -135,8 +135,16 @@ fn offset(
         _ => Err("No exact offset is certified for this curve type.".into()),
     }
 }
-fn extrude(id:BodyId,source:&Curve3D,frame:Plane,distance:f64,solid:Option<bool>)->Result<KernelCommandV2,String>{
+fn extrude(id:BodyId,source:&Curve3D,frame:Plane,distance:f64,solid:Option<bool>,both_sides:bool)->Result<KernelCommandV2,String>{
     validate_request(frame,distance)?;
+    if both_sides {
+        if solid == Some(false) {
+            return Err("BothSides does not yet support an uncapped extrusion.".into());
+        }
+        if !matches!(source, Curve3D::NurbsCurve { curve } if curve.closed && curve.degree == 1) {
+            return Err("BothSides currently needs a closed exact linear profile.".into());
+        }
+    }
     let displacement=frame.normal*distance;
     let uv=|point:Vec3|{ let v=point-frame.origin; [v.dot(frame.x_axis),v.dot(frame.y_axis)] };
     let cap=match source {
@@ -150,7 +158,22 @@ fn extrude(id:BodyId,source:&Curve3D,frame:Plane,distance:f64,solid:Option<bool>
                 curve.control_points.iter().any(|p|p.weight!=1.||!in_plane(p.pos,frame)){
                 return Err("Only an exact closed planar line chain or circle can currently cap.".into());
             }
+            // A degree-one spline traces control segment i only when
+            // knot[i+1] < knot[i+2]. A legal full-multiplicity internal knot
+            // is a break, not a license to fill the missing segment.
+            if both_sides && !curve.knots.get(1..=curve.control_points.len())
+                .is_some_and(|active| active.windows(2).all(|span| span[0] < span[1]))
+            {
+                return Err("BothSides requires every linear control span to be continuous and nonempty.".into());
+            }
             let mut uv_points=curve.control_points.iter().map(|p|uv(p.pos)).collect::<Vec<_>>();
+            // The bounded symmetric kernel works in a source chart. Never
+            // project a slightly off-plane source into a different closed solid.
+            if both_sides && uv_points.iter().zip(&curve.control_points)
+                .any(|(uv,ctrl)| frame.point_at(uv[0],uv[1]) != ctrl.pos)
+            {
+                return Err("BothSides requires an exactly representable source on its work plane.".into());
+            }
             if uv_points.first()!=uv_points.last(){return Err("The exact profile has an open seam.".into());}
             if uv_points.len()<4 {return Err("An exact closed line chain needs three sides.".into());}
             // The planar authoring API requires a CCW outer loop.
@@ -162,7 +185,13 @@ fn extrude(id:BodyId,source:&Curve3D,frame:Plane,distance:f64,solid:Option<bool>
     };
     if let Some(profile)=cap {
         if solid==Some(false){return Err("An uncapped closed exact profile is not yet supported.".into());}
-        let body=create_extrude_profile(id,&profile,displacement,TOL).map_err(|e|e.to_string())?;
+        let body = if both_sides {
+            tomo_nurbs::brep::v2::extrude_options::extrude_direction(
+                id, &profile, frame.normal, distance, true, TOL,
+            )
+        } else {
+            create_extrude_profile(id, &profile, displacement, TOL)
+        }.map_err(|e|e.to_string())?;
         return Ok(KernelCommandV2::ImportBrep{archive:serde_json::to_string(&body).map_err(|e|e.to_string())?});
     }
     if solid==Some(true){return Err("A solid extrusion needs a closed exact profile.".into());}

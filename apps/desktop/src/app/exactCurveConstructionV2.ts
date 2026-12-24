@@ -12,7 +12,7 @@ export const isExactCurveConstructionV2=(name:string):name is ExactCurveConstruc
   name==="ExtrudeCrv"||name==="Offset";
 type Input=Readonly<{bodyId:string;profile:string;frame:KernelDisplayPlacementV2}>;
 export type ExactCurveConstructionRequestV2 =
-  | Readonly<Input & {type:"extrude_curve";distance:number;solid?:boolean}>
+  | Readonly<Input & {type:"extrude_curve";distance:number;solid?:boolean;bothSides?:true}>
   | Readonly<Input & {type:"offset_curve";distance?:number;sidePoint:XYZ}>;
 
 export type ExactCurveConstructionCaptureV2={
@@ -38,7 +38,8 @@ type Ports={
 type Draft={
   name:ExactCurveConstructionNameV2; lease:ExactAuthoringLeaseV2;
   frame:KernelDisplayPlacementV2; units:MeasurementUnit; pick?:ExactCurvePickV2;
-  stage:"select"|"height"|"distance"|"side"; distance?:number; through?:boolean; solid?:boolean; fixedSolid?:true;
+  stage:"select"|"height"|"distance"|"side"; distance?:number; through?:boolean; solid?:boolean; fixedSolid?:true; bothSides?:boolean;
+  previewJob?:Promise<void>; profilePoint?:Pt;
   mode?:InteractiveSessionState; submitting?:boolean;
 };
 const EPS=1e-9;
@@ -86,6 +87,37 @@ function offsetDisplay(d:Draft,points:Pt[],pointer:Pt):InteractivePreview|null{
   return measure(d,distance,pointer,[...lines(ghost),{from:closest.point,to:pointer,dashed:true}]);
 }
 
+/** Read-only straight edges from the exact Rust preparation, never from source display chords.
+ * An unsupported curve edge is not replaced with a fabricated straight segment. */
+function preparedLineGuides(reply:PreparedSurfaceV2,id:string,origin:Pt|undefined,axis:Pt,distance:number):InteractivePreview["guideLines"]|undefined {
+  const cmd=reply.kind==="prepared"&&reply.command;
+  if(!origin||!cmd||cmd.type!=="import_brep"||typeof cmd.archive!=="string")return;
+  const isXYZ=(v:unknown):v is XYZ=>!!v&&typeof v==="object"&&["x","y","z"].every(k=>Number.isFinite((v as Record<string,unknown>)[k]));
+  try {
+    const b=JSON.parse(cmd.archive);
+    if(b?.schema!=="tomo.brep/2"||b.id!==id||!Array.isArray(b.edges)||!b.edges.length||b.edges.length>4096)return;
+    const f=b.placement;
+    if(!f||![f.origin,f.x_axis,f.y_axis,f.normal].every(isXYZ))return;
+    const world=(v:XYZ):Pt=>add(tuple(f.origin),add(mul(tuple(f.x_axis),v.x),add(mul(tuple(f.y_axis),v.y),mul(tuple(f.normal),v.z))));
+    const guides:{from:Pt;to:Pt}[]=[];
+    let low=Infinity,high=-Infinity;
+    for(const e of b.edges){
+      if(e?.curve?.kind!=="line"||!isXYZ(e.curve.start)||!isXYZ(e.curve.end))return;
+      const from=world(e.curve.start),to=world(e.curve.end);
+      if(!from.every(Number.isFinite)||!to.every(Number.isFinite))return;
+      for(const p of [from,to]){
+        const projection=dot(sub(p,origin),axis);
+        low=Math.min(low,projection);high=Math.max(high,projection);
+      }
+      guides.push({from,to});
+    }
+    // A same-ID, well-formed single-sided body is still the wrong reply.
+    const h=Math.abs(distance),tolerance=Math.min(h*1e-6,Math.max(EPS,32*Number.EPSILON*Math.max(h,...origin.map(Math.abs))));
+    if(!Number.isFinite(low)||!Number.isFinite(high)||Math.abs(low+h)>tolerance||Math.abs(high-h)>tolerance)return;
+    return guides;
+  }catch{return;}
+}
+
 export function createExactCurveConstructionV2(ports:Ports){
   let draft:Draft|undefined;
   const qualified=(d:Draft)=>same(ports.current(),d.lease);
@@ -102,18 +134,48 @@ export function createExactCurveConstructionV2(ports:Ports){
       cancel(false);ports.report("info",d.name+": the selected exact curve is no longer available.");return;
     }
     const points=worldCurve(cache), basePoint=points[0],axis=tuple(d.frame.normal);
+    d.profilePoint=basePoint;
     const usable=()=>draft===d&&ports.session()===d.mode&&qualified(d)&&!!d.pick&&!!ports.resolve(d.pick);
+    let nextDistance:number|undefined,shown:{distance:number;guides:InteractivePreview["guideLines"]|undefined}|undefined,epoch=0;
+    const invalidatePreview=()=>{++epoch;nextDistance=undefined;shown=undefined;};
     const setMode=()=>{
       const options:Record<string,string>=d.name==="Offset"
         ?{Distance:d.distance===undefined?"":String(d.distance),ThroughPoint:d.through?"Yes":"No"}
-        :{Solid:d.solid===false?"No":"Yes"};
+        :{Solid:d.solid===false?"No":"Yes",BothSides:d.bothSides?"Yes":"No"};
       d.mode={commandName:d.name,stepIndex:1,prompt:prompt(d),options,pickedPoints:[],selectedTargetIds:[cache.entityId],
         pickConstraint:d.stage==="height"?{kind:"surface-distance",basePoint,axis}:{kind:"cplane"},
-        canFinishWithEnter:false,exactCurveConstruction:{point,text,preview}};
+        canFinishWithEnter:false,exactCurveConstruction:{point,text,preview,hover}};
       ports.setSession(d.mode);
       ports.report("info",d.mode.prompt);
     };
     d.stage=d.name==="ExtrudeCrv"?"height":d.distance===undefined&&!d.through?"distance":"side";
+    // Coalesce pointer moves while one read-only Rust request owns the document.
+    // The selected curve's display tessellation is never the extrusion profile.
+    const drain=()=>{
+      if(d.previewJob||!usable()||!d.bothSides||d.submitting||nextDistance===undefined)return;
+      const distance=nextDistance,version=epoch,bodyId=ports.mintId();
+      nextDistance=undefined;
+      const request={type:"extrude_curve",profile:cache!.entityId,bodyId,frame:d.frame,
+        distance,solid:d.solid,bothSides:true} as const;
+      d.previewJob=(async()=>{
+        try{
+          const reply=await ports.prepare(d.lease,request);
+          if(version!==epoch||!usable()||!d.bothSides||d.submitting||
+             (nextDistance!==undefined&&nextDistance!==distance))return;
+          const guides=preparedLineGuides(reply,bodyId,basePoint,axis,distance);
+          shown={distance,guides};
+          // Invalidate React's memo even if the mouse is no longer moving.
+          d.mode={...d.mode!};ports.setSession(d.mode);
+        }catch{/* A refused/unavailable read must not leave a made-up ghost. */}
+      })().finally(()=>{d.previewJob=undefined;if(nextDistance!==undefined&&nextDistance!==shown?.distance)drain();});
+    };
+    function hover(p:Pt){
+      if(!usable()||!d.bothSides||d.stage!=="height"||d.submitting)return;
+      const distance=dot(sub(p,basePoint),axis);
+      if(!Number.isFinite(distance)||Math.abs(distance)<=EPS){invalidatePreview();return;}
+      if(shown?.distance===distance&&!d.previewJob)return;
+      nextDistance=distance;drain();
+    }
     function point(p:Pt){
       if(!usable()||!p.every(Number.isFinite)||d.submitting)return;
       if(d.stage==="distance"){ports.report("info",prompt(d));return;}
@@ -124,9 +186,11 @@ export function createExactCurveConstructionV2(ports:Ports){
       if(!usable()||d.submitting)return;
       const trimmed=raw.trim().replace(/^_/,"");
       if(d.stage==="height"){
+        const both=/^bothsides(?:\s*=\s*(yes|no))?$/i.exec(trimmed);
+        if(both){invalidatePreview();d.bothSides=both[1]?both[1].toLowerCase()==="yes":!d.bothSides;setMode();return;}
         const solid=/^solid(?:\s*=\s*(yes|no))?$/i.exec(trimmed);
         if(solid&&d.fixedSolid){ports.report("info","ExtrudeCrvSolid: this tool keeps Solid=Yes.");return;}
-        if(solid){d.solid=solid[1]?solid[1].toLowerCase()==="yes":d.solid===false;setMode();return;}
+        if(solid){invalidatePreview();d.solid=solid[1]?solid[1].toLowerCase()==="yes":d.solid===false;setMode();return;}
         const value=parseModelLength(trimmed,d.units);
         if(value!==null){void submit(d,{distance:value,solid:d.solid});return;}
       }else{
@@ -144,6 +208,8 @@ export function createExactCurveConstructionV2(ports:Ports){
       if(d.stage!=="height")return null;
       const distance=dot(sub(p,basePoint),axis);
       if(Math.abs(distance)<=EPS)return null;
+      if(d.bothSides)return shown?.distance===distance&&shown.guides
+        ?measure(d,distance,p,shown.guides):null;
       const delta=mul(axis,distance),top=points.map(q=>add(q,delta));
       const stride=Math.max(1,Math.floor(points.length/12));
       const risers=points.flatMap((from,i)=>i%stride===0?[{from,to:top[i]}]:[]);
@@ -158,14 +224,19 @@ export function createExactCurveConstructionV2(ports:Ports){
     }
     const input={bodyId:ports.mintId(),profile:d.pick.entityId,frame:d.frame};
     const request:ExactCurveConstructionRequestV2="sidePoint" in parameters?
-      {...input,...parameters,type:"offset_curve"}:{...input,...parameters,type:"extrude_curve"};
+      {...input,...parameters,type:"offset_curve"}:{...input,...parameters,type:"extrude_curve",...(d.bothSides?{bothSides:true as const}:{})};
     d.submitting=true;
     try{
+      if(d.previewJob)await d.previewJob;
+      if(draft!==d||ports.session()!==d.mode||!qualified(d)||!ports.resolve(d.pick))return;
       const response=await ports.prepare(d.lease,request);
       if(draft!==d||ports.session()!==d.mode||!qualified(d)||!ports.resolve(d.pick))return;
       if(response.kind!=="prepared"){
         ports.report("error",d.name+": "+response.code+". No geometry changed.");
         return;
+      }
+      if(d.bothSides&&!("sidePoint" in parameters)&&!preparedLineGuides(response,input.bodyId,d.profilePoint,tuple(d.frame.normal),parameters.distance)){
+        ports.report("error","ExtrudeCrv: no certified two-sided line-profile result. No geometry changed.");return;
       }
       cancel(false);
       const result=await ports.execute(d.lease,response.command);
@@ -184,10 +255,10 @@ export function createExactCurveConstructionV2(ports:Ports){
       if(fixedSolid&&(name!=="ExtrudeCrv"||raw.trim()))return;
       const d:Draft={name,lease,frame,units,stage:"select",fixedSolid,solid:fixedSolid};
       if(raw.trim()){
-        const value=name==="ExtrudeCrv"?/^_?solid=(yes|no)$/i.exec(raw.trim())
+        const value=name==="ExtrudeCrv"?/^_?(solid|bothsides)=(yes|no)$/i.exec(raw.trim())
           :/^_?(distance=(\S+)|throughpoint)$/i.exec(raw.trim());
         if(!value){ports.report("info",name+": unsupported options. No geometry changed.");return;}
-        if(name==="ExtrudeCrv")d.solid=value[1].toLowerCase()==="yes";
+        if(name==="ExtrudeCrv"){if(value[1].toLowerCase()==="bothsides")d.bothSides=value[2].toLowerCase()==="yes";else d.solid=value[2].toLowerCase()==="yes";}
         else if(value[2]){
           const parsed=parseModelLength(value[2],units);
           if(parsed===null||parsed<=EPS){ports.report("info","Offset: enter a positive distance.");return;}
