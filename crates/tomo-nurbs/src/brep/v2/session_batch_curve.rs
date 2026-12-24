@@ -436,8 +436,7 @@ impl GeneralAffine {
                     return Err(refusal("zero rotation axis"));
                 }
                 let [x, y, z] = xyz(*world_axis * (1.0 / len));
-                let (s, c) = radians.sin_cos();
-                let t = 1.0 - c;
+                let (s, c, t) = crate::brep::v2::transform::rotation_coefficients(*radians)?;
                 Self {
                     pivot: *world_pivot,
                     linear: [

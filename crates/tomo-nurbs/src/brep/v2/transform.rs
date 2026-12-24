@@ -403,6 +403,26 @@ fn rotation_trig(angle: f64) -> EditResult<(Iv, Iv)> {
     })
 }
 
+/// Deterministic coefficients for represented rotation matrices. Use the
+/// same enclosed trig as body placements, not target-specific libm sine.
+pub(super) fn rotation_coefficients(radians: f64) -> EditResult<(f64, f64, f64)> {
+    if !radians.is_finite() {
+        return Err(invalid("angle", "expected a finite angle"));
+    }
+    // Match the general-angle body command's canonical turn.
+    let mut angle = radians % TAU;
+    if angle > PI {
+        angle -= TAU;
+    } else if angle < -PI {
+        angle += TAU;
+    }
+    let (sn, omc) = rotation_trig(angle)?;
+    // The coefficient uncertainty may not exceed the existing basis budget.
+    let coefficient = |iv| representative(iv, 1. / 4_398_046_511_104.)
+        .ok_or_else(|| rotation_precision("rotation coefficient exceeds its precision"));
+    Ok((coefficient(sn)?, coefficient(rsub(Iv::exact(1.), omc))?, coefficient(omc)?))
+}
+
 fn rotation_delta(axis: RotationBox, v: RotationBox, sn: Iv, omc: Iv) -> RotationBox {
     let w = rcross(axis, v);
     let w2 = rcross(axis, w);

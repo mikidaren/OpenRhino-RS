@@ -219,8 +219,7 @@ impl WorldMap {
                     return Err(refusal("invalid rotation angle or axis").into());
                 }
                 let [x, y, z] = [a[0] / len, a[1] / len, a[2] / len];
-                let (s, c) = radians.sin_cos();
-                let t = 1.0 - c;
+                let (s, c, t) = crate::brep::v2::transform::rotation_coefficients(*radians)?;
                 Self::about(
                     [
                         [t * x * x + c, t * x * y - s * z, t * x * z + s * y],

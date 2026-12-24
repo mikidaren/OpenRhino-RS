@@ -151,6 +151,14 @@ pub enum BatchArrayPatternV2 {
         quarter_turn_step: i32,
         copies: u32,
     },
+    /// Rigidly rotate all selected sources together. Copies exclude the
+    /// original station; every copy is measured directly from the source.
+    PolarAngle {
+        world_pivot: Vec3,
+        world_axis: Vec3,
+        radians_step: f64,
+        copies: u32,
+    },
     Rectangular {
         counts: [u32; 3],
         world_steps: [Vec3; 3],

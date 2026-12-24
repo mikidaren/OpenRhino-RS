@@ -44,6 +44,54 @@ fn linear(step: Vec3, copies: u32) -> Result<Vec<BatchTransformV2>> {
     })).collect()
 }
 
+/// Prepare bounded angle-axis rotations without accumulating transformed
+/// geometry. Each station is derived from the original, never its neighbor.
+fn polar_angles(pivot: Vec3, axis: Vec3, step: f64, copies: u32) -> Result<Vec<BatchTransformV2>> {
+    use std::f64::consts::{PI, TAU};
+    let len = axis.length();
+    if !finite(pivot) || !finite(axis) || !len.is_finite() || len <= 1e-12 {
+        return Err(refuse(
+            "polar angle requires a finite pivot and nonzero rotation axis",
+        ));
+    }
+    if copies == 0
+        || copies as usize > MAX_BATCH_OUTPUTS
+        || !step.is_finite()
+        || step == 0.
+        || step.abs() >= TAU
+    {
+        return Err(refuse(
+            "polar angle requires a bounded copy count and a nonzero step below one turn",
+        ));
+    }
+    // This family certifies one open sweep. Its total must be strictly
+    // below a full turn, including the uncertainty of the binary64 tokens
+    // and multiplication. Never drop a station or round to a quarter turn.
+    let span = step.abs() * f64::from(copies);
+    let margin = 8. * f64::EPSILON * TAU;
+    if span >= TAU - margin || step.abs() <= margin {
+        return Err(refuse(
+            "polar angle stations must be distinct within one open turn",
+        ));
+    }
+    Ok((1..=copies)
+        .map(|i| {
+            let mut angle = step * f64::from(i);
+            if angle > PI {
+                angle -= TAU;
+            }
+            if angle < -PI {
+                angle += TAU;
+            }
+            BatchTransformV2::RotateAngle {
+                world_pivot: pivot,
+                world_axis: axis,
+                radians: angle,
+            }
+        })
+        .collect())
+}
+
 /// Station-major ordering. Rectangular counts include source, with X index
 /// fastest, then Y, then Z. Linear, polar and curve copies exclude source.
 /// Straight-rail stations translate relative to the rail start, preserving
@@ -85,6 +133,8 @@ pub(super) fn array_stations(
                 quarter_turns:(quarter_turn_step * i as i32).rem_euclid(4)
             }).collect())
         }
+        BatchArrayPatternV2::PolarAngle { world_pivot, world_axis, radians_step, copies } =>
+            polar_angles(*world_pivot, *world_axis, *radians_step, *copies),
         BatchArrayPatternV2::Rectangular { counts, world_steps } => {
             let total=counts.iter().try_fold(1usize,|n,&k| n.checked_mul(k as usize))
                 .filter(|&n| n>1 && n<=MAX_BATCH_OUTPUTS+1)
