@@ -50,6 +50,13 @@ const MOUSE_SHORTCUTS: [string, string][] = [
   ["Wheel", "Zoom the pane under the cursor"],
 ];
 
+const MOUSE_SHORTCUTS_ZH: [string, string][] = [
+  ["LMB drag L→R", "蓝色窗口框选（完全包含在框内）"],
+  ["LMB drag R→L", "绿色交叉框选（与框相交）"],
+  ["LMB click", "选取物件（Shift 加选，Ctrl 减选）"],
+  ["Wheel", "缩放光标所在的窗格"],
+];
+
 const KEYBOARD_SHORTCUTS: [string, string][] = [
   ["Type anywhere", "Seeds the Command: line (Rhino type-to-command)"],
   ["Enter / Space (empty)", "Accept active prompt, otherwise repeat last command"],
@@ -67,10 +74,27 @@ const KEYBOARD_SHORTCUTS: [string, string][] = [
   ["Ctrl+,", "Options (Rhino Options dialog)"],
 ];
 
+const KEYBOARD_SHORTCUTS_ZH: [string, string][] = [
+  ["Type anywhere", "任意位置输入：直达 Command: 命令行（Rhino 键入即命令）"],
+  ["Enter / Space (empty)", "按 Enter 或 Space 确认当前提示，空闲时重复上一条命令"],
+  ["Esc", "取消命令／提示 → 关闭弹窗 → 清除选取"],
+  ["Delete / Backspace", "删除所选物件（或所选蓝图节点）"],
+  ["Ctrl+Z", "撤销"],
+  ["Ctrl+Y / Ctrl+Shift+Z", "重做"],
+  ["Ctrl+A", "全选"],
+  ["Ctrl+C", "复制所选物件到模型剪贴板"],
+  ["Ctrl+V", "以偏移方式粘贴副本"],
+  ["Ctrl+D", "带偏移复制所选物件"],
+  ["Ctrl+H / Ctrl+Alt+H", "隐藏／显示"],
+  ["Ctrl+Shift+E / Ctrl+Shift+S", "缩放至全部／缩放至所选"],
+  ["Ctrl+B", "编译（求值蓝图）"],
+  ["Ctrl+,", "选项（Rhino 选项对话框）"],
+];
+
 function rhinoShortcuts(zh:boolean):[string,string][] {
   const local=(en:string,cn:string)=>zh?cn:en;
   return [
-    ...KEYBOARD_SHORTCUTS.filter(([key])=>key!=="Ctrl+Shift+E / Ctrl+Shift+S"&&key!=="Ctrl+B"),
+    ...(zh ? KEYBOARD_SHORTCUTS_ZH : KEYBOARD_SHORTCUTS).filter(([key])=>key!=="Ctrl+Shift+E / Ctrl+Shift+S"&&key!=="Ctrl+B"),
     ["Ctrl+Shift+E / Ctrl+Alt+E",local("Zoom extents in the active viewport / all viewports.","缩放至当前视口／全部视口的模型范围。")],
     ["↑ / ↓ / ← / →",local("Focused viewport: rotate Perspective, pan parallel views.","视口聚焦时：旋转透视图，平移平行视图。")],
     ["Shift or Ctrl + arrows",local("Pan the focused model viewport.","Shift 或 Ctrl 加方向键：平移聚焦视口。")],
@@ -82,6 +106,7 @@ function rhinoShortcuts(zh:boolean):[string,string][] {
     ["Ctrl+Tab / Ctrl+Shift+Tab",local("Desktop: next / previous model viewport. The web keeps browser tab switching.","桌面版：激活下一个／上一个模型视口；网页版保留浏览器切标签。")],
     [local("Status bar layer", "状态栏图层块"),local("Left click: choose the current layer. Right click: open the Layers panel.","左键切换当前图层；右键打开图层面板。")],
     ["Ctrl+Shift+S",local("Split in the model viewport. Type ZS or ZSA for Zoom Selected.","视口内执行分割。缩放至所选物件请用 ZS 或 ZSA。")],
+    ["Ctrl+T",local("Desktop: Trim (web keeps browser new-tab).","桌面版：修剪（Trim）；网页版保留浏览器新建标签。")],
     ["Ctrl+B",local("Build in Blueprint; define a Block in the model viewport.","蓝图聚焦时编译；模型视口聚焦时定义图块。")],
     ["Ctrl+G / Ctrl+Shift+G",local("Group / Ungroup in the model viewport.","模型视口内编组／解除群组。")],
     ["Ctrl+J / Ctrl+X",local("Join / Cut in the model viewport; unsupported exact edits are refused.","模型视口内结合／剪切；不支持的精确编辑会提示。")],
@@ -107,9 +132,9 @@ export default function ShortcutsPanel({ lang = "en" }: { lang?: AppLanguage }) 
   const match = (s: string) => !q || s.toLowerCase().includes(q);
 
   const mouse = navigation.filter(([k, d]) => match(`${profileName} ${k} ${d}`))
-    .concat(MOUSE_SHORTCUTS.filter(([k, d]) => match(`${k} ${d}`)));
+    .concat((zh ? MOUSE_SHORTCUTS_ZH : MOUSE_SHORTCUTS).filter(([k, d]) => match(`${k} ${d}`)));
   const keys = (profile === "sketchup" ? [
-    ...KEYBOARD_SHORTCUTS.slice(2),
+    ...(zh ? KEYBOARD_SHORTCUTS_ZH : KEYBOARD_SHORTCUTS).slice(2),
     ["L / R / C", zh ? "视口聚焦并空闲时：直线 / 矩形 / 圆" : "Focused idle viewport: Line / Rectangle / Circle"],
     ["M / Q / S", zh ? "视口聚焦并空闲时：移动 / 旋转 / 缩放" : "Focused idle viewport: Move / Rotate / Scale"],
     ["P", zh ? "推拉：在未裁切的单透视图中选独立盒体面或直挤出封盖，移动鼠标预览，单击或按 Enter 确认" :
