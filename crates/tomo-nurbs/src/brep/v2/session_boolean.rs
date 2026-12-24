@@ -12,6 +12,9 @@ fn invalid(field: &'static str, reason: &str) -> KernelSessionErrorV2 {
     .into()
 }
 
+#[path = "session_boolean_many.rs"]
+mod many;
+
 impl KernelSessionV2 {
     pub(super) fn prepare_boolean_command(
         &self,
@@ -29,6 +32,7 @@ impl KernelSessionV2 {
                 self.freshen_boolean_topology(&mut result);
                 self.replace_boolean_inputs(&[a, b], result)
             }
+            KernelCommandV2::BooleanMany { operation, operands } => self.prepare_boolean_many(operation, operands),
             KernelCommandV2::SplitSolid {
                 body,
                 cutter,
@@ -518,12 +522,18 @@ fn split_outputs(
     }
     let before = topology_refs(source);
     let after: BTreeSet<_> = bodies.iter().flat_map(topology_refs).collect();
+    let evolution = project_lineage("split_solid", &before, &after, pairs)?;
+    Ok(BooleanResultV2 { bodies, evolution })
+}
+
+fn project_lineage(operation: &'static str, before: &BTreeSet<Key>, after: &BTreeSet<Key>,
+                   pairs: BTreeSet<(Key, Key)>) -> Result<TopologyEvolution> {
     let mut by_source = BTreeMap::<Key, BTreeSet<Key>>::new();
     let mut by_target = BTreeMap::<Key, BTreeSet<Key>>::new();
     for (f, t) in pairs {
         if !before.contains(&f) || !after.contains(&t) {
             return Err(invalid(
-                "split_solid",
+                operation,
                 "invalid exact source or result handle",
             ));
         }
@@ -531,7 +541,7 @@ fn split_outputs(
         by_target.entry(t).or_default().insert(f);
     }
     let mut evolution = TopologyEvolution::default();
-    for f in &before {
+    for f in before {
         let Some(ts) = by_source.get(f) else {
             evolution.deleted.push(topology_ref(f));
             continue;
@@ -539,7 +549,7 @@ fn split_outputs(
         if ts.len() > 1 {
             if ts.iter().any(|t| by_target[t].len() > 1) {
                 return Err(BrepV2Error::UnsupportedGeometry {
-                    operation: "split_solid",
+                    operation: operation,
                     reason: "many-to-many topology lineage is not representable".into(),
                 }
                 .into());
@@ -557,7 +567,7 @@ fn split_outputs(
             }
         }
     }
-    for t in &after {
+    for t in after {
         match by_target.get(t) {
             None => evolution.created.push(topology_ref(t)),
             Some(fs) if fs.len() > 1 => evolution.merged.push(MergedTopology {
@@ -567,7 +577,7 @@ fn split_outputs(
             _ => {}
         }
     }
-    Ok(BooleanResultV2 { bodies, evolution })
+    Ok(evolution)
 }
 
 #[cfg(test)]
