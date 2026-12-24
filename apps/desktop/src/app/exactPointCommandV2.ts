@@ -26,6 +26,12 @@ type PointPortsV2={
   log(kind:"info"|"error"|"result",message:string):void;
 };
 
+/** Called outside preview memoization, even when the cursor has not moved.
+ * Other interactive tools have no authored input lease and are unaffected. */
+export function exactPointDraftPreviewCurrentV2(session:InteractiveSessionState|null|undefined):boolean {
+  return session?.exactCurveConstruction?.layerAuthorityCurrent?.()!==false;
+}
+
 /** Keeps read-only drafts independent of the history owner until the sole
  * native transaction. Retired callbacks cannot emit a command or clear a new command. */
 export function startExactPointCommandV2(definition:ExactPointDefinitionV2,p:PointPortsV2) {
@@ -50,6 +56,7 @@ export function startExactPointCommandV2(definition:ExactPointDefinitionV2,p:Poi
         point(point){if(point.every(Number.isFinite))void step({kind:"point",point});},
         text(text,cursor){void step(text.trim()?{kind:"text",text,cursor}:{kind:"finish"});},
         constrainPoint:draft.constrainPoint,
+        ...(p.creation?.authored?{layerAuthorityCurrent:()=>usable()}:{}),
         finish(){void step({kind:"finish"});},
         preview(point){return usable()&&point.every(Number.isFinite)?draft.preview?.(point)??null:null;},
       },

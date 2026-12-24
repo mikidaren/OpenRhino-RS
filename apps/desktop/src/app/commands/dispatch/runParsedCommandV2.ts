@@ -93,11 +93,14 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     if(refusal){log("info",refusal);return;}}
   const name=parsed.spec.name,raw=parsed.rawArgs,locked=exactV2.locked();
   // Standalone creation (including typed analytic JSON with no picked source)
-  // is distinct from edits of current native objects. Only Point/Line have
-  // an authored-layer transaction in this slice.
+  // is distinct from edits of current native objects. Point/Line and the
+  // explicitly admitted interactive paths use authored-layer transactions.
   const authoredBoxPick=name==="Box"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession&&!interactiveSessionRef.current&&
     viewportInteractionProfile()==="rhino"&&documentStore.getKernelReadProjectionV2?.()?.documentGraph?.status==="ready";
-  if(!authoredBoxPick&&name!=="Point"&&name!=="Line"&&(exactPointDefinitionV2(name)||isExactCurveV2(name)||isExactPrimitiveV2(name)||name==="ExtrudeContour"||
+  const authoredPathPick=(name==="Polyline"||name==="Rectangle"||name==="Polygon")&&
+    !keepsExplicitExactCurveV2(name,raw)&&!parsed.inMacro&&!ownsAiSession&&!interactiveSessionRef.current&&
+    viewportInteractionProfile()==="rhino"&&documentStore.getKernelReadProjectionV2?.()?.documentGraph?.status==="ready";
+  if(!authoredBoxPick&&!authoredPathPick&&name!=="Point"&&name!=="Line"&&(exactPointDefinitionV2(name)||isExactCurveV2(name)||isExactPrimitiveV2(name)||name==="ExtrudeContour"||
     (name==="ExtrudeCrv"||name==="Loft"||name==="PlanarSrf")&&/^\s*\{/.test(raw))){
     const refusal=independentLayerCreationRefusalV2(documentStore.getKernelReadProjectionV2?.(),!!exactV2.active?.(),exactV2.current?.());
     if(refusal){log("info",name+": "+refusal);return;}
@@ -152,8 +155,9 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   const pointDefinition=exactPointDefinitionV2(name);
   if(pointDefinition&&viewportInteractionProfile()==="rhino"&&!keepsExplicitExactCurveV2(name,raw)){
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
-    const captured=name==="Point"?ports.captureLayerCreation?.():undefined;
+    const captured=name==="Point"||authoredPathPick?ports.captureLayerCreation?.():undefined;
     if(captured?.kind==="rejected"){log("info",name+": "+captured.reason);return;}
+    if(authoredPathPick&&!captured?.authored){log("info",name+": current native layer capture unavailable. No geometry changed.");return;}
     if(parsed.inMacro||ownsAiSession||!ports.setArraySession||!(locked||exactEligible())||!(captured?.current()??lineLayerReady())){
       log("info",name+": use standalone exact Rhino input on a supported writable layer. No geometry changed.");
       return;

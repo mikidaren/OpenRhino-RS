@@ -6,7 +6,7 @@ type Graph=Extract<KernelReadProjectionV2["documentGraph"],{status:"ready"}>;
 type Layer=Graph["layers"][number];
 type State=Readonly<{session:object;workspaceRevision:number;layerName:string;layerVersion:number;selectionVersion:number;
   view?:KernelReadProjectionV2;owner?:object;lease?:ExactAuthoringLeaseV2;defaultWritable:boolean;grouped?:boolean}>;
-type Identity=Readonly<{layer:string;objectId:string;entityId:string;kind:"point"|"line"|"box"|"box_mm"}>;
+type Identity=Readonly<{layer:string;objectId:string;entityId:string;kind:"point"|"line"|"polyline"|"box"|"box_mm"}>;
 type Refused=Readonly<{kind:"rejected";reason:string}>;
 const refuse=(reason:string):Refused=>({kind:"rejected",reason});
 const row=(value:unknown):Record<string,unknown>|undefined=>value&&typeof value==="object"&&!Array.isArray(value)?value as Record<string,unknown>:undefined;
@@ -35,7 +35,7 @@ function resolveLayer(graph:Graph,name:string):Layer|Refused {
 export function independentLayerCreationRefusalV2(view:KernelReadProjectionV2|undefined,activeOwner:boolean,lease?:ExactAuthoringLeaseV2):string|undefined {
   if(view?.documentGraph?.status==="unavailable"||(activeOwner&&(!view||!lease||view.documentId!==lease.documentId||view.revision!==lease.revision)))
     return "the current native layer graph is unavailable. No geometry changed.";
-  if(view?.documentGraph?.status==="ready")return "native layer creation is not supported for this command yet. Use Point, Line, or an interactive World Top Box. No geometry changed.";
+  if(view?.documentGraph?.status==="ready")return "native layer creation is not supported for this command yet. Use Point, Line, interactive Polyline, Rectangle, Polygon, or World Top Box. No geometry changed.";
 }
 type IndependentRead=Readonly<{view?:KernelReadProjectionV2;owner?:object;lease?:ExactAuthoringLeaseV2;phase?:string;revision?:number}>;
 /** Existing primitive gestures can begin while the known-empty session opens.
@@ -96,7 +96,7 @@ export function captureExactLayerCreationV2(read:()=>State,mint:()=>string=()=>c
   const capture:ExactLayerCreationV2={kind:"ready",authored:!!layer,current,wrap(command:Command,lease:ExactAuthoringLeaseV2){
     if(!current()||!sameLease(read().lease,lease))return refuse("The active layer or document changed. No geometry changed.");
     if(!layer)return {kind:"ready",command};
-    if(command.type!=="point"&&command.type!=="line"&&command.type!=="box")return refuse("This geometry has no supported native layer creation path.");
+    if(command.type!=="point"&&command.type!=="line"&&command.type!=="polyline"&&command.type!=="box")return refuse("This geometry has no supported native layer creation path.");
     return {kind:"ready",command:{type:"document_edit",edit:{kind:"create_on_layer",edit:{layer:layer.id,object_id:objectId,geometry:command}}}};
   }};
   return Object.freeze(capture);
@@ -112,7 +112,7 @@ export function layerCreationIdentityV2(value:unknown):Identity|undefined {
   const payload=row(row(row(value)?.edit)?.edit),geometry=row(payload?.geometry);
   const kind=geometry?.type,layer=payload?.layer,objectId=payload?.object_id,entityId=geometry?.id;
   if(!uuid(layer)||!uuid(objectId)||typeof entityId!=="string"||!entityId||
-    (kind!=="point"&&kind!=="line"&&kind!=="box"&&kind!=="box_mm"))return;
+    (kind!=="point"&&kind!=="line"&&kind!=="polyline"&&kind!=="box"&&kind!=="box_mm"))return;
   return {layer,objectId,entityId,kind};
 }
 export function matchesLayerCreationChangeV2(identity:Identity,output:unknown):boolean {
@@ -132,5 +132,5 @@ export function matchesLayerCreationProjectionV2(identity:Identity,projection:un
   return o.id===identity.objectId&&o.entityId===identity.entityId&&o.layer===identity.layer&&
     o.owner.kind==="model"&&o.mode==="normal"&&o.material===null&&o.material_source==="layer"&&
     (identity.kind==="point"?p.pointCaches?.some(c=>c.entityId===identity.entityId):
-     identity.kind==="line"?p.curveCaches?.some(c=>c.entityId===identity.entityId):p.caches?.some(c=>c.bodyId===identity.entityId))===true;
+     (identity.kind==="line"||identity.kind==="polyline")?p.curveCaches?.some(c=>c.entityId===identity.entityId):p.caches?.some(c=>c.bodyId===identity.entityId))===true;
 }
