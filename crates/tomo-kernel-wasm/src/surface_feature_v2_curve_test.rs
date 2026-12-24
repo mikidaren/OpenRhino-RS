@@ -291,3 +291,127 @@ fn extrude_open_smooth_interpolated_s_curve_publishes_and_tessellates() {
     let disp = tomo_nurbs::brep::v2::tessellate::tessellate(body, 1e-3).unwrap();
     assert!(!disp.mesh.indices.is_empty());
 }
+
+fn both_sides_rect(z:f64) -> KernelSessionV2 {
+    surface_session("both-sides",vec![closed_polyline("source",vec![
+        Vec3::new(1.,2.,z), Vec3::new(5.,2.,z), Vec3::new(5.,5.,z), Vec3::new(1.,5.,z),
+    ])])
+}
+
+#[test]
+fn extrude_both_sides_prepares_closed_centered_solid_keeps_source_and_cold_undo() {
+    for (d,explicit_solid) in [(2.,false),(-2.,true)] {
+        let z=1.;
+        let mut s=both_sides_rect(z);
+        let p=Plane {origin:Vec3::new(0.,0.,z),..Plane::xy()};
+        let mut f=json!({"type":"extrude_curve","bodyId":"result","profile":"source",
+                         "frame":p,"distance":d,"bothSides":true});
+        if explicit_solid { f["solid"]=json!(true); }
+        let original=s.export_checkpoint_json().unwrap();
+        let source=curve(&s,&EntityIdV2("source".into())).unwrap().clone();
+        let prepared=prepare_surface_feature(&s,&f.to_string()).unwrap();
+        assert!(matches!(&prepared,KernelCommandV2::ImportBrep{..}));
+        assert_eq!(s.export_checkpoint_json().unwrap(),original);
+        s.execute_at(1,prepared).unwrap();
+        assert_eq!(s.revision(),2);
+        let body=imported_body(&s,"result").clone();
+        assert_eq!(body.shells.len(),1);
+        assert_eq!(body.shells[0].kind,ShellKind::Outer);
+        assert_eq!((body.vertices.len(),body.edges.len(),body.faces.len()),(8,12,6));
+        assert!(body.coedges.iter().all(|c|c.twin.is_some()));
+        let m=tomo_nurbs::brep::v2::measure::volume_centroid(&body,1e-9).unwrap();
+        assert!((m.volume-48.).abs()<1e-9);
+        assert!(m.centroid.distance(Vec3::new(3.,3.5,z))<1e-9);
+        for h in [-1.,3.] { assert_eq!(body.vertices.iter().filter(|v|v.position.z==h).count(),4); }
+        let mut cold=KernelSessionV2::import_checkpoint_json("reopen",&s.export_checkpoint_json().unwrap()).unwrap();
+        cold.execute_at(2,KernelCommandV2::Undo{}).unwrap();
+        assert!(cold.entity(&EntityIdV2("result".into())).is_none());
+        assert_eq!(curve(&cold,&EntityIdV2("source".into())).unwrap(),&source);
+        cold.execute_at(3,KernelCommandV2::Redo{}).unwrap();
+        assert_eq!(imported_body(&cold,"result"),body);
+    }
+}
+#[test]
+fn extrude_both_sides_refuses_unsupported_inputs_without_preparing_single_sided_fallback() {
+    let f=json!({"type":"extrude_curve","bodyId":"result","profile":"source",
+                 "frame":Plane::xy(),"distance":2.,"bothSides":true});
+    for (s,extra) in [
+        (line_session(),json!({})),(both_sides_rect(0.),json!({"solid":false})),
+        (both_sides_rect(0.),json!({"direction":Vec3::unit_x()})),
+        (both_sides_rect(0.),json!({"bothSides":"Yes"})),
+        (both_sides_rect(0.),json!({"distance":0.})),
+        (both_sides_rect(1e-12),json!({})),
+        (surface_session("circle",vec![circle("source",Plane::xy(),1.)]),json!({})),
+    ] {
+        let mut q=f.clone(); q.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let before=s.export_checkpoint_json().unwrap();
+        assert!(prepare_surface_feature(&s,&q.to_string()).is_err());
+        assert_eq!(s.export_checkpoint_json().unwrap(),before);
+    }
+}
+#[test]
+fn extrude_both_sides_false_matches_legacy_omitted_option_byte_for_byte() {
+    let s=both_sides_rect(0.);
+    let mut f=json!({"type":"extrude_curve","bodyId":"result","profile":"source",
+                     "frame":Plane::xy(),"distance":2.});
+    let old=prepare_surface_feature(&s,&f.to_string()).unwrap();
+    f["bothSides"]=json!(false);
+    let explicit=prepare_surface_feature(&s,&f.to_string()).unwrap();
+    assert_eq!(serde_json::to_string(&old).unwrap(),serde_json::to_string(&explicit).unwrap());
+}
+
+#[test]
+fn extrude_both_sides_distinguishes_nonuniform_continuous_from_broken_degree_one() {
+    let controls=vec![
+        Vec3::new(0.,0.,0.),Vec3::new(4.,0.,0.),Vec3::new(4.,3.,0.),
+        Vec3::new(0.,3.,0.),Vec3::new(0.,0.,0.),
+    ];
+    let weighted=|| controls.iter().map(|p|ControlPoint::new(*p,1.)).collect::<Vec<_>>();
+    let frame=Plane::xy();
+    let nonuniform=NurbsCurve::new(1,vec![0.,0.,0.25,3.,7.,8.,8.],weighted(),true).unwrap();
+    let prepared=extrude(BodyId("good".into()),&Curve3D::NurbsCurve{curve:nonuniform},
+        frame,2.,Some(true),true).unwrap();
+    let mut doc=KernelSessionV2::new("nonuniform").unwrap();
+    doc.execute(prepared).unwrap();
+    let b=imported_body(&doc,"good");
+    assert!((tomo_nurbs::brep::v2::measure::volume_centroid(&b,1e-9).unwrap().volume-48.).abs()<1e-9);
+
+    // A valid generic NURBS object but *not* a continuous standalone curve.
+    // The native authoring command rejects this break. Independently require
+    // the host to reject it too: never treat control segment P1→P2 as drawn.
+    let knots=vec![0.,0.,1.,1.,2.,3.,3.];
+    let broken=NurbsCurve::new(1,knots.clone(),weighted(),true).unwrap();
+    assert!(broken.evaluate(1.-1e-6).distance(broken.evaluate(1.+1e-6))>2.9);
+    let before=doc.export_checkpoint_json().unwrap();
+    let authored=KernelCommandV2::NurbsCurve{
+        id:EntityIdV2("broken".into()),degree:1,knots,
+        controls:controls.iter().map(|p|[p.x,p.y,p.z,1.]).collect(),closed:true,
+    };
+    assert!(doc.execute(authored).is_err());
+    let err=extrude(BodyId("bad".into()), &Curve3D::NurbsCurve{curve:broken},
+        frame,2.,Some(true),true).unwrap_err();
+    assert!(err.contains("continuous and nonempty"),"{err}");
+    assert_eq!(doc.export_checkpoint_json().unwrap(),before);
+}
+#[test]
+fn extrude_both_sides_vertical_workplane_prepared_result_cannot_commit_on_stale_revision() {
+    let frame=Plane{origin:Vec3::new(1.,8.,2.),..Plane::xz()};
+    let points=[[0.,0.],[4.,0.],[4.,3.],[0.,3.]].map(|p|frame.point_at(p[0],p[1]));
+    let mut doc=surface_session("standing-profile",vec![closed_polyline("source",points.to_vec())]);
+    let req=json!({"type":"extrude_curve","bodyId":"solid","profile":"source",
+        "frame":frame,"distance":2.,"bothSides":true}).to_string();
+    let cmd=prepare_surface_feature(&doc,&req).unwrap();
+    doc.execute_at(1,open_line("other",Vec3::zero(),Vec3::unit_x())).unwrap();
+    let advanced=doc.export_checkpoint_json().unwrap();
+    assert!(doc.execute_at(1,cmd).is_err());
+    assert_eq!(doc.export_checkpoint_json().unwrap(),advanced);
+    let fresh=prepare_surface_feature(&doc,&req).unwrap();
+    doc.execute_at(2,fresh).unwrap();
+    let b=imported_body(&doc,"solid");
+    for height in [-2.,2.] {
+        assert_eq!(b.vertices.iter().filter(|v|(v.position-frame.origin).dot(frame.normal)==height).count(),4);
+    }
+    assert_eq!(b.vertices.len(),8);
+    assert!(doc.entity(&EntityIdV2("other".into())).is_some());
+    assert!(doc.entity(&EntityIdV2("source".into())).is_some());
+}

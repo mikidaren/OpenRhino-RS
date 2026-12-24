@@ -60,6 +60,70 @@ describe("live exact curve construction",()=>{
     expect(f.execute).toHaveBeenCalledTimes(1);
   });
 
+  const edgeArchive=(id:string,d:number,kind="line",bottom=-d)=>({kind:"prepared",command:{
+    type:"import_brep",archive:JSON.stringify({schema:"tomo.brep/2",id,placement:frame,
+      edges:[{curve:{kind,start:vec(1,2,bottom),end:vec(1,2,d)}}]})
+  }} as const);
+  it("sends BothSides only after the selected profile is confirmed and draws only returned edges",async()=>{
+    const f=fixture(), result=edgeArchive("output",3);
+    f.prepare.mockResolvedValue(result);
+    f.tool.start("ExtrudeCrv","","m",frame);
+    f.tool.pick(pick);expect(f.mode()).toBeNull();f.tool.finish();
+    f.mode()!.exactCurveConstruction!.text("BothSides=Yes");
+    expect(f.mode()!.options.BothSides).toBe("Yes");
+    expect(f.prepare).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();
+    let cap=f.mode()!.exactCurveConstruction!;
+    expect(cap.preview([3,5,3])).toBeNull();
+    cap.hover!([3,5,3]);await vi.waitFor(()=>expect(f.mode()!.exactCurveConstruction!.preview([3,5,3])?.guideLines)
+      .toEqual([{from:[1,2,-3],to:[1,2,3]}]));
+    expect(f.mode()!.exactCurveConstruction!.preview([3,5,4])).toBeNull();
+    expect(f.prepare).toHaveBeenCalledWith({documentId:"doc",revision:1},
+      {type:"extrude_curve",frame,profile:"source",bodyId:"output",distance:3,solid:undefined,bothSides:true});
+    expect(f.execute).not.toHaveBeenCalled();
+    cap=f.mode()!.exactCurveConstruction!;cap.text("3m");await flush();
+    expect(f.execute).toHaveBeenCalledOnce();expect(f.execute).toHaveBeenCalledWith({documentId:"doc",revision:1},result.command);
+  });
+  it("does not paint or commit an obsolete two-sided request after cancellation",async()=>{
+    let release!:(r:PreparedSurfaceV2)=>void;
+    const f=fixture(true,new Promise(r=>{release=r;}));
+    f.tool.start("ExtrudeCrv","BothSides=Yes","m",frame);
+    const cap=f.mode()!.exactCurveConstruction!;cap.hover!([3,5,4]);cap.point([3,5,4]);
+    f.tool.cancel();f.change();release(edgeArchive("output",4));await flush();await flush();
+    expect(f.mode()).toBeNull();expect(f.execute).not.toHaveBeenCalled();expect(f.prepare).toHaveBeenCalledOnce();
+  });
+  it("coalesces hover reads; a late reply never paints the wrong distance or writes",async()=>{
+    const f=fixture(true);
+    const q:Array<(r:PreparedSurfaceV2)=>void>=[];
+    f.prepare.mockImplementation(()=>new Promise(resolve=>q.push(resolve)));
+    f.tool.start("ExtrudeCrv","BothSides=Yes","m",frame);
+    const cap=f.mode()!.exactCurveConstruction!;
+    for(const d of [1,2,3,4])cap.hover!([3,5,d]);
+    expect(f.prepare).toHaveBeenCalledOnce();q.shift()!(edgeArchive("output",1));
+    await vi.waitFor(()=>expect(f.prepare).toHaveBeenCalledTimes(2));
+    expect(f.prepare.mock.lastCall?.[1]).toMatchObject({distance:4,bothSides:true});
+    expect(cap.preview([3,5,1])).toBeNull();expect(cap.preview([3,5,4])).toBeNull();
+    q.shift()!(edgeArchive("output",4));
+    await vi.waitFor(()=>expect(cap.preview([3,5,4])?.guideLines[0]).toEqual({from:[1,2,-4],to:[1,2,4]}));
+    expect(f.execute).not.toHaveBeenCalled();
+  });
+  it("discards a preparation if the document revision advances before the commit",async()=>{
+    let release!:(r:PreparedSurfaceV2)=>void;
+    const f=fixture(true,new Promise(r=>{release=r;}));
+    f.tool.start("ExtrudeCrv","BothSides=Yes","m",frame);
+    f.mode()!.exactCurveConstruction!.text("4m");f.change();
+    release(edgeArchive("output",4));await flush();await flush();expect(f.execute).not.toHaveBeenCalled();
+  });
+  it("never substitutes a one-sided sweep or an incompatible returned archive for BothSides",async()=>{
+    for(const reply of [{kind:"prepared",command:{type:"sweep1",id:"output"}} as const,
+      edgeArchive("other",2),edgeArchive("output",2,"arc"),edgeArchive("output",2,"line",0),edgeArchive("output",1),{kind:"rejected",code:"unsupported"} as const]){
+      const f=fixture(true);f.prepare.mockResolvedValue(reply);
+      f.tool.start("ExtrudeCrv","BothSides=Yes","m",frame);
+      f.mode()!.exactCurveConstruction!.text("2");await flush();expect(f.execute).not.toHaveBeenCalled();
+      expect(f.mode()?.options.BothSides).toBe("Yes");
+      f.mode()!.exactCurveConstruction!.text("BothSides=No");
+      expect(f.mode()?.options.BothSides).toBe("No");
+    }
+  });
   it("waits for distance and side, shows distinct ghosts, forwards the actual through-point to Rust",async()=>{
     const f=fixture(true);
     f.tool.start("Offset","","m",frame);
