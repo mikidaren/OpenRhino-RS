@@ -92,6 +92,29 @@ fn polar_angles(pivot: Vec3, axis: Vec3, step: f64, copies: u32) -> Result<Vec<B
         .collect())
 }
 
+/// Preserve user ordering and exclude the source and repeated positions.
+/// No geometric tolerance or overlap test is appropriate for a copy.
+fn translations(steps: &[Vec3]) -> Result<Vec<BatchTransformV2>> {
+    if !(1..=MAX_BATCH_OUTPUTS).contains(&steps.len()) {
+        return Err(refuse("translation station count outside budget"));
+    }
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::with_capacity(steps.len());
+    for &step in steps {
+        if !finite(step) || step == Vec3::zero() {
+            return Err(refuse("translation station must be finite and nonzero"));
+        }
+        let values = xyz(step).map(|v| if v == 0. { 0. } else { v });
+        if !seen.insert(values.map(f64::to_bits)) {
+            return Err(refuse("duplicate translation station"));
+        }
+        out.push(BatchTransformV2::Move {
+            world_displacement: Vec3::new(values[0], values[1], values[2]),
+        });
+    }
+    Ok(out)
+}
+
 /// Station-major ordering. Rectangular counts include source, with X index
 /// fastest, then Y, then Z. Linear, polar and curve copies exclude source.
 /// Straight-rail stations translate relative to the rail start, preserving
@@ -102,6 +125,7 @@ pub(super) fn array_stations(
 ) -> Result<Vec<BatchTransformV2>> {
     match pattern {
         BatchArrayPatternV2::Linear { world_step, copies } => linear(*world_step,*copies),
+        BatchArrayPatternV2::Translations { world_displacements } => translations(world_displacements),
         BatchArrayPatternV2::Curve { rail, copies } => {
             if *copies == 0 || *copies as usize > MAX_BATCH_OUTPUTS {
                 return Err(refuse("invalid straight rail station count"));
