@@ -180,6 +180,14 @@ export function createPointerHover(
     return true;
   }
   const onAxisBlur = () => { releasePencilShift(false); onLeave(); };
+  // An oriented Box height is meaningful only where the frozen normal can
+  // actually be resolved. Retire its ghost on an end-on/no-hit ray or leave.
+  // A later explicit signed height may still complete the unchanged base.
+  function clearOrientedBoxHeightHover() {
+    const s=sessionRef.current;
+    if(s?.exactBoxPlane&&s.pickConstraint.kind==="surface-distance")
+      callbacksRef.current.onViewportHoverPoint?.([...s.pickConstraint.basePoint],null);
+  }
   function hoverAt(x:number,y:number,preset:CameraPreset,shift:boolean,rect:DOMRect, acquire=true) {
     axisCursor = { x, y, shift };
     rhinoSample = undefined;
@@ -193,6 +201,7 @@ export function createPointerHover(
       setReferenceCue(current=>current?.kind===kind && !current?.locked ? current : kind ? {kind,locked:false} : null);
     }
     if (!computed) {
+      clearOrientedBoxHeightHover();
       const points = axisLock.current?.session.pickedPoints;
       if (points?.length) callbacksRef.current.onViewportHoverPoint?.(points[points.length - 1]!, null);
       setHoverScreen(null); setHoverSnap(null); clearPickMarker(); return;
@@ -204,6 +213,7 @@ export function createPointerHover(
     callbacksRef.current.onViewportHoverPoint?.(computed.point,computed.snap);
   }
   const onLeave = () => {
+    clearOrientedBoxHeightHover();
     axisCursor = null;
     rhinoSample = undefined;
     setRhinoAlt(false);clearRhinoDirection();

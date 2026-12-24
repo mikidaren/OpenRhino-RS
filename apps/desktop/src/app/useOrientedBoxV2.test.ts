@@ -1,0 +1,64 @@
+import {expect,it,vi} from "vitest";
+import {createOrientedBoxToolV2} from "./useOrientedBoxV2";
+import {copyBoxPlane} from "../rhino/orientedBoxGesture";
+import {WORLD_FRONT_CPLANE,type CPlanePt} from "../viewport/cplane";
+import type {InteractiveSessionState} from "../types/blueprint";
+import {viewportInteractionGeneration} from "../rhino/interactionPreference";
+const flush=async()=>{for(let i=0;i<16;i++)await Promise.resolve();};
+function fixture(){
+  let session:InteractiveSessionState|null=null,revision=1,version=1,valid=true,model=true,
+    plane=copyBoxPlane(WORLD_FRONT_CPLANE),hoverPoint:CPlanePt=[0,0,0];
+  const execute=vi.fn(async()=>({kind:"published"})),peekM2=vi.fn(async()=>({kind:"projection",projection:{caches:[]}}));
+  const owner={controller:{canSave:()=>true,execute,peekM2}};
+  const operation={active:()=>owner,current:()=>({documentId:"box-doc",revision}),ensure:vi.fn()};
+  const report=vi.fn(),paint=vi.fn(),committed=vi.fn();
+  const type=()=>session;
+  const ports=()=>({
+    operation:operation as unknown as ReturnType<Parameters<typeof createOrientedBoxToolV2>[0]>["operation"],
+    eligible:()=>false,readSession:type,setSession:(s:InteractiveSessionState|null)=>{session=s;},
+    readPlane:()=>plane,readPlaneVersion:()=>version,readUnits:()=>"m" as const,readPreset:()=>"perspective" as const,single:()=>true,
+    modelAllowed:()=>model,canStart:()=>true,hoverPoint,paint,id:()=>"stable-box",report,committed,
+  });
+  const tool=createOrientedBoxToolV2(ports);
+  return {tool,execute,peekM2,report,paint,committed,operation,owner,get session(){return session;},
+    start(){tool.start({plane,rawPlane:plane,units:"m",valid:()=>valid});},
+    text(v:string){session!.exactDocumentText!(v);},
+    point(p:CPlanePt){const s=session!;s.exactDocumentPoint!(p,{session:s,frame:s.viewportPointFrame!,generation:viewportInteractionGeneration()});},
+    hover(p:CPlanePt){hoverPoint=p;tool.reconcile();},
+    revoke:{revision:()=>revision++,version:()=>version++,plane:()=>{plane.origin[0]++;},document:()=>valid=false,clipping:()=>model=false,escape:()=>tool.cancel()},
+  };
+}
+it("uses a pinned actual owner, mouse point brands, local dimensions and one native atomic Box submit",async()=>{
+  const f=fixture();f.start();await flush();
+  const s=f.session!;s.exactDocumentPoint!([1,2,3]);expect(f.session?.stepIndex).toBe(0);
+  f.point([1,2,3]);expect(f.session?.stepIndex).toBe(1);
+  f.point([3,2.001,6]);expect(f.session?.stepIndex).toBe(1);
+  f.text("2m 3m");expect(f.session?.stepIndex).toBe(2);
+  expect(f.session?.pickConstraint).toEqual({kind:"surface-distance",basePoint:[3,2,6],axis:[0,-1,0]});
+  f.hover([3,-2,6]);await flush();expect(f.peekM2).toHaveBeenCalledTimes(1);
+  f.text("-400cm");f.text("4m");await flush();
+  expect(f.execute).toHaveBeenCalledTimes(1);
+  expect(f.execute).toHaveBeenCalledWith({documentId:"box-doc",revision:1},
+    {type:"box",id:"stable-box",width:2,depth:3,height:4,placement:{origin:{x:1,y:6,z:3},
+      x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:0,z:1},normal:{x:0,y:-1,z:0}}});
+  expect(f.committed).toHaveBeenCalledTimes(1);expect(f.session).toBeNull();
+});
+it.each(["revision","version","plane","document","clipping","escape"] as const)("never writes after %s authority changes",async key=>{
+  const f=fixture();f.start();f.text("1,2,3");f.text("2m 3m");await flush();
+  const old=f.session!;f.revoke[key]();old.exactDocumentText!("4m");f.tool.reconcile();await flush();
+  expect(f.execute).not.toHaveBeenCalled();expect(f.session).toBeNull();
+});
+it("does not label a rotated ordinary Box as an integer-mm certificate",async()=>{
+  const f=fixture();f.start();await flush();f.text("1,2,3");f.text("2000mm 3000mm");
+  expect(f.session?.stepIndex).toBe(1);expect(f.execute).not.toHaveBeenCalled();
+  f.text("2m 3m");f.text("4000mm");expect(f.session?.stepIndex).toBe(2);expect(f.execute).not.toHaveBeenCalled();
+});
+
+it("clears native ghost on zero-height invalid hover, but explicit numeric confirmation remains valid",async()=>{
+  const f=fixture();f.start();f.text("1,2,3");f.text("2m 3m");await flush();
+  f.hover([3,-2,6]);await flush();expect(f.peekM2).toHaveBeenCalledTimes(1);
+  expect(f.paint).toHaveBeenLastCalledWith(expect.objectContaining({lease:{documentId:"box-doc",revision:1}}));
+  f.hover([3,2,6]);await flush();expect(f.paint).toHaveBeenLastCalledWith(undefined);
+  expect(f.execute).not.toHaveBeenCalled();
+  f.text("4m");await flush();expect(f.execute).toHaveBeenCalledTimes(1);
+});

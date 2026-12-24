@@ -14,10 +14,12 @@ import {useExactAngleAppToolV2} from "./exactAngleAppToolV2";
 import {uid} from "./sceneHelpers";
 import {resolveExactBatchSelectionV2} from "./exactBatchTargetsV2";
 import {useExactOrganizationV2} from "./exactOrganizationV2";
+import {useOrientedBoxV2} from "./useOrientedBoxV2";
+import {primitiveBoxPlane,boxPlaneEquals} from "../rhino/orientedBoxGesture";
 
 type Workbench = ReturnType<typeof useExactWorkbenchV2>;
 type ArmPrimitive = Parameters<typeof runExactAppPrimitiveV2>[0]["arm"];
-type Ports = Pick<Workbench, "exactV2" | "viewV2" | "exactPicks" | "primitiveGate"> & {
+type Ports = Pick<Workbench, "exactV2" | "viewV2" | "exactPicks" | "primitiveGate" | "paintBoxPreview"> & {
   documentStore: Pick<DocumentStore<unknown>, "session" | "revision" | "subscribe" | "getKernelReadProjectionV2">;
   exactEligible(): boolean;
   log: ExactLineToolPortsV2["report"];
@@ -25,6 +27,8 @@ type Ports = Pick<Workbench, "exactV2" | "viewV2" | "exactPicks" | "primitiveGat
   zh: boolean;
   readUnits(): MeasurementUnit;
   readPlane(): CPlaneState;
+  readPlaneVersion?():number;
+  hoverPoint?:CPlanePt;
   readLayer(): string;
   layerExists(name:string):boolean;
   readSession(): InteractiveSessionState | null;
@@ -109,8 +113,22 @@ export function useExactPointToolsV2(ports: Ports) {
     },
     bodyId:() => uid("body"), focusCanvas:ports.focusCanvas, log:ports.log, units:ports.units, zh:ports.zh,
   });
+  const orientedBox=useOrientedBoxV2({
+    operation:ports.exactV2,eligible:ports.exactEligible,readSession:ports.readSession,setSession:ports.setSession,
+    readPlane:ports.readPlane,readPlaneVersion:()=>ports.readPlaneVersion?.(),readUnits:ports.readUnits,
+    readPreset:()=>ports.readActivePreset?.()??"perspective",single:()=>ports.isSingleLayout?.()??true,
+    modelAllowed:()=>(ports.isModelView?.()??ports.isPerspective())&&!(ports.isClippingActive?.()??!ports.isPerspective())&&
+      viewportInteractionProfile()==="rhino"&&lineLayerReady(),
+    canStart:()=>!ports.exactEditSubmitting(),hoverPoint:ports.hoverPoint,paint:ports.paintBoxPreview,
+    id:()=>uid("body"),report:ports.log,committed:ports.markCommit,
+  });
   const runExactPrimitiveV2 = useCallback((name:ExactPrimitiveNameV2, raw:string, argsOnly:boolean, authorized?:()=>boolean) => {
     const p = live.current, {units, plane, valid} = capturePrimitiveAuthorityV2(p, authorized);
+    const boxPlane=primitiveBoxPlane(plane,p.readActivePreset?.(),p.isSingleLayout?.()??true);
+    if(name==="Box"&&!raw.trim()&&!argsOnly&&!boxPlaneEquals(boxPlane,WORLD_TOP_CPLANE)){
+      orientedBox.start({plane:boxPlane,rawPlane:plane,units,valid});
+      return Promise.resolve();
+    }
     return runExactAppPrimitiveV2({
       name, raw, units, plane, argsOnly, pickAllowed:true,
       operation:p.exactV2, eligible:p.exactEligible, id:() => uid("body"),
@@ -121,7 +139,7 @@ export function useExactPointToolsV2(ports: Ports) {
         else p.log("error",name+": "+result+".");
       },
     });
-  }, []);
+  }, [orientedBox]);
   const transformCPlane = (rawPlane:CPlaneState, preset?:CameraPreset, single=true) => {
     if (single && sameCPlane(rawPlane, WORLD_TOP_CPLANE)) {
       if (preset === "front" || preset === "back") return WORLD_FRONT_CPLANE;

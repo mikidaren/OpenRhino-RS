@@ -461,6 +461,8 @@ export interface InteractiveSessionState {
   exactDocumentCancel?: () => void;
   editDotId?: string;
   viewportPointFrame?: InteractiveViewportPointFrame;
+  /** Frozen chart for native oriented Box; its ghost is a kernel preview, never a TS mesh. */
+  exactBoxPlane?: import("../viewport/cplane").CPlaneState;
   /** SketchUp keeps its existing dimensionless Scale input after a reference. */
   scaleLengthMode?: "factor";
   /** SketchUp Pencil: each confirmed edge seeds the next pick. */

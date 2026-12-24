@@ -1,3 +1,4 @@
+import {orientedBoxBase,boxOffset,orientedBoxPick} from "./orientedBoxGesture";
 import { polarMatrix } from "./polarAxis";
 import { cplaneZAxis, cplanePointToWorld, crossPt, normalizeCPlane, sameCPlane, WORLD_TOP_CPLANE, type CPlaneState } from "../viewport/cplane";
 import { scaledOrientation } from "./scale1dNormals";
@@ -1106,6 +1107,17 @@ export function computeInteractivePreview(
   const labelAt = (text: string, anchor: Pt) => { out.dimensionLabel = text; out.dimensionAnchor = copyPt(anchor); };
   const cen = centerYes(session);
 
+  if(session.exactBoxPlane&&cmd==="Box"){
+    if(!p0)return out;
+    const plane=session.exactBoxPlane,base=orientedBoxBase(plane,p0,p1??cursor,cen);
+    if(!base)return out;
+    const corners=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([u,v])=>boxOffset(plane,base.base,u!*base.width/2,v!*base.depth/2));
+    corners.forEach((a,i)=>guide(a,corners[(i+1)%4]!,false));
+    if(!p1){guide(p0,cursor);labelAt("W "+formatMeasurement(base.width,1,units)+" × D "+formatMeasurement(base.depth,1,units),cursor);return out;}
+    const pick=orientedBoxPick(plane,p0,p1,cursor,cen);
+    if(pick){guide(p1,cursor);labelAt("H "+formatMeasurement(pick.signed,1,units),cursor);}
+    return out;
+  }
   if (session.exactArray && (!session.exactArray.alive()||session.exactArray.nativePreviewActive?.())) return {...out,markers:[]};
   if (session.unitCell) {
     const cell = session.unitCell;
