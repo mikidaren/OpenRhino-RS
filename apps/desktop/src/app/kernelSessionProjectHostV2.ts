@@ -1,3 +1,4 @@
+import {findNativeLayerV2} from "./exactLayerCreationV2";
 import {libraryMetadataFits} from "../api/projectLibraryPort";
 import { MAX_KERNEL_PROJECT_BYTES as MAX_BYTES } from "./projectSizeProbe";
 import {checkKernelSessionProjectKeys} from "../core/exactProjectKeys";
@@ -94,6 +95,24 @@ export function captureMetadata(state:Tomo3DProjectState):Tomo3DProjectFile {
   } catch(e) {
     throw Error("Rust project metadata: "+(e instanceof Error ? e.message : "invalid snapshot"));
   }
+}
+
+/** Only the workspace chooser metadata is supplemented. The kernel checkpoint
+ * remains the only authority for native layer UUIDs, hierarchy and object links. */
+export function nativeLayerMetadataV2<T extends Tomo3DProjectState>(state:T,view:KernelReadProjectionV2|undefined,
+    lease:KernelReadLeaseV2):T {
+  if(!view||view.documentId!==lease.documentId||view.revision!==lease.revision)
+    throw Error("The native document changed. Try Save again.");
+  if(view.documentGraph?.status==="unavailable")throw Error("Native layers are not readable. Reopen the project before saving.");
+  const graph=view.documentGraph;
+  if(graph?.status!=="ready")return state;
+  const name=state.activeLayer??"Default";
+  const selected=findNativeLayerV2(graph,name);
+  if(!selected)throw Error("Select one existing native layer before saving.");
+  const layers=state.layers??[];
+  if(layers.some(l=>l.name===selected.name)&&name===selected.name)return state;
+  const row={name:selected.name,color:selected.color.slice(0,3) as [number,number,number]};
+  return {...state,activeLayer:selected.name,layers:layers.some(l=>l.name===row.name)?layers:[...layers,row]};
 }
 
 /** Only framing is parsed. The checkpoint is opaque until Rust accepts it under a new incarnation. */
@@ -201,11 +220,15 @@ async function finishStage(port:Port,{documentId,chordTolerance,current}:ColdOpe
   const stillCurrent=()=>!retirement && current();
   try {
     if (!stillCurrent()) throw Error("Rust project open was superseded.");
-    const projectMetadata=readMetadata();
+    let projectMetadata=readMetadata();
     const snapshot=await request(port,{op:"read",documentId,expectedRevision:revision,chordTolerance});
     if (!stillCurrent()) throw Error("Rust project open was superseded.");
     const projection=projectKernelReadReplyV2(snapshot.raw,lease);
     if (!projection) throw Error("Invalid Rust read receipt for the staged project.");
+    if(projection.documentGraph?.status==="ready"){
+      const selected=findNativeLayerV2(projection.documentGraph,projectMetadata.activeLayer);
+      if(selected)projectMetadata=nativeLayerMetadataV2(projectMetadata,projection,lease);
+    }
     return Object.freeze({...lease,token:Object.freeze({}),projection,projectMetadata,
       current:stillCurrent,retire});
   } catch(e) {

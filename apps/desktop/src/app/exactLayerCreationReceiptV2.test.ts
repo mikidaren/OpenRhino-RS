@@ -48,3 +48,29 @@ it.each(["wrongGeometry","wrongObject","wrongLayer","removed","sameRevision","wr
   expect((await f.host.execute({documentId,revision:0},polyline)).kind).toBe("quarantined");
   expect(f.published).toEqual([0]);expect(f.calls.filter(c=>c==="execute")).toHaveLength(1);
 });
+
+it.each(["good","missingObject","missingEntity","duplicateObject","wrongCache","wrongLayer"] as const)("verifies one atomic batch with a complete authored graph: %s",async flag=>{
+  const e2="point-native-2",o2="00000000-0000-0000-0000-000000000015";
+  const points=[{object_id:objectId,geometry:{type:"point",id:entityId,point:{x:1,y:2,z:3}}},
+    {object_id:o2,geometry:{type:"point",id:e2,point:{x:4,y:5,z:6}}}];
+  let revision=0;
+  const calls:string[]=[],published:number[]=[];
+  const host=createExactAuthoringV2({documentId,chordTolerance:0.001,
+    client:{async send(input){const q=JSON.parse(input);calls.push(q.op);
+      const base_revision=revision;if(q.op==="execute")revision++;
+      const obj=(id:string,entityId:string)=>({id,entityId,layer:flag==="wrongLayer"&&entityId===e2?"other":layer,owner:{kind:"model"},mode:"normal",material:null,material_source:"layer"});
+      const result=q.op==="execute"?{op:q.op,reply:{base_revision,revision,output:{kind:"edited",change:{
+        upserted:flag==="missingEntity"?[entityId]:[e2,entityId],removed:[],document_changed:true,
+        document_upserted:flag==="missingObject"?[objectId]:flag==="duplicateObject"?[objectId,objectId]:[o2,objectId]}}}}:
+        {op:q.op,projection:{documentId,revision,documentGraph:{status:"ready",layers:[{id:layer}],objects:revision?[obj(objectId,entityId),obj(o2,e2)]:[]},
+          curveCaches:[],caches:[],pointCaches:revision?(flag==="wrongCache"?[{entityId}]:[{entityId},{entityId:e2}]):[]}};
+      return {kind:"reply",output:JSON.stringify({protocolVersion:2,ok:true,documentId,revision,result})};
+    }},
+    project:reply=>(reply as {result:{projection:unknown}}).result.projection,publish:(_p,lease)=>{published.push(lease.revision);return true;}
+  });
+  await host.open();
+  const result=await host.execute({documentId,revision:0},{type:"document_edit",edit:{kind:"create_on_layer_batch",edit:{layer,objects:points}}});
+  expect(result.kind).toBe(flag==="good"?"published":"quarantined");
+  expect(calls.filter(c=>c==="execute")).toHaveLength(1);
+  expect(published).toEqual(flag==="good"?[0,1]:[0]);
+});

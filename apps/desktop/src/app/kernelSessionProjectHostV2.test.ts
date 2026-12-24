@@ -1,5 +1,5 @@
 import {describe, expect, it, vi} from "vitest";
-import {decodeKernelSessionProjectV2,prepareKernelSessionDownloadV2,stageColdKernelV2} from "./kernelSessionProjectHostV2";
+import {captureMetadata,nativeLayerMetadataV2,decodeKernelSessionProjectV2,prepareKernelSessionDownloadV2,stageColdKernelV2} from "./kernelSessionProjectHostV2";
 
 const active = {documentId:"active-life", revision:7};
 const staged = {documentId:"fresh-life", revision:7};
@@ -151,4 +151,16 @@ describe("v2 project host", () => {
     await expect(stageColdKernelV2(await saved(),dispatch,options)).rejects.toThrow(/saved revision/i);
     expect(JSON.parse(dispatch.mock.calls[1][0])).toEqual({protocolVersion:2,op:"close",documentId:staged.documentId,expectedRevision:8});
   });
+});
+
+it("saves active native Walls using real presentation data, without graph copies or geometry writes",async()=>{
+  const original={...metadata(),activeLayer:"Walls",layers:[{name:"Default",color:[10,20,30] as [number,number,number]}]};
+  const view:Parameters<typeof nativeLayerMetadataV2>[1]={...active,caches:[],curveCaches:[],pointCaches:[],unavailable:[],undoDepth:2,redoDepth:0,documentGraph:{status:"ready",unitSystem:4,metresPerUnit:1,sourceOmissions:[],objects:[],instances:[],groups:[],materials:[],definitions:[],definitionViews:[],layers:[{name:"Walls",id:"native-walls",parent:null,color:[30,60,90,0],plot_color:[0,0,0,0],plot_weight_mm:0,visible:true,locked:false,expanded:true,material:null}]}};
+  expect(()=>captureMetadata(original)).toThrow(/activeLayer/);
+  const metadataReader=()=>nativeLayerMetadataV2(original,view,active);
+  const prepare=await prepareKernelSessionDownloadV2(async()=>checkpoint(),active,metadataReader,current);
+  expect(decodeKernelSessionProjectV2(prepare.text)).toMatchObject({kind:"session",archive:{kernelCheckpoint:archive,projectMetadata:{activeLayer:"Walls",layers:[
+    {name:"Default",color:[10,20,30]},{name:"Walls",color:[30,60,90]}]}}});
+  expect(original.layers).toHaveLength(1);
+  expect(()=>nativeLayerMetadataV2(original,view,{...active,revision:8})).toThrow(/changed/);
 });

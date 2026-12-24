@@ -14,7 +14,7 @@ import type { GraphicsQualitySettings } from "./graphicsQuality";
 import { referenceBox } from "./referencePlanes";
 import type { ViewportSceneResources } from "./viewportSceneResources";
 import {
-  containerSize as fitContainerSize,
+  containerSize as fitContainerSize, viewportSurface, type ContainerRect,
   paneRectForPreset as fitPaneRectForPreset,
   paneAtClient as fitPaneAtClient,
   ndcForClient as fitNdcForClient,
@@ -43,7 +43,7 @@ export function useViewportCameraRig(resources: ViewportSceneResources, ports: C
 }
 
 export function createViewportCameraRig(
-  { canvasWrapRef, panesRef, orbitingRef, kernelDisplayRef, cadRenderOwnerRef, modelRef, recordsRef, curveRecordsRef }: ViewportSceneResources,
+  { canvasWrapRef, rendererRef, panesRef, orbitingRef, kernelDisplayRef, cadRenderOwnerRef, modelRef, recordsRef, curveRecordsRef }: ViewportSceneResources,
   { layoutRef, cameraPresetRef, activePaneRef, setActivePane, isControlsBusy, gfxQualityRef, exactBinding, selectedRef, selectedCurveRef, cadRenderInputs, exactUiRef }: CameraPorts
 ) {
   const history=createViewportCameraHistory();
@@ -65,23 +65,19 @@ export function createViewportCameraRig(
     return fitContainerSize(canvasWrapRef.current);
   }
 
+  const surface=(rect:ContainerRect|null)=>
+    layoutRef.current==="4view"?viewportSurface(rendererRef?.current?.domElement,rect):undefined;
   function paneRectForPreset(preset: CameraPreset, w: number, h: number): PaneRect {
-    return fitPaneRectForPreset(layoutRef.current, preset, w, h);
+    return fitPaneRectForPreset(layoutRef.current,preset,w,h,surface(canvasWrapRef.current?.getBoundingClientRect?.()??null));
   }
   function paneAtClient(clientX: number, clientY: number): CameraPreset | null {
-    return fitPaneAtClient(
-      clientX, clientY,
-      canvasWrapRef.current?.getBoundingClientRect() ?? null,
-      layoutRef.current, cameraPresetRef.current,
-    );
+    const rect=canvasWrapRef.current?.getBoundingClientRect()??null;
+    return fitPaneAtClient(clientX,clientY,rect,layoutRef.current,cameraPresetRef.current,surface(rect));
   }
 
   function ndcForClient(clientX: number, clientY: number, preset: CameraPreset): THREE.Vector2 | null {
-    return fitNdcForClient(
-      clientX, clientY,
-      canvasWrapRef.current?.getBoundingClientRect() ?? null,
-      layoutRef.current, preset,
-    );
+    const rect=canvasWrapRef.current?.getBoundingClientRect()??null;
+    return fitNdcForClient(clientX,clientY,rect,layoutRef.current,preset,surface(rect));
   }
 
   function syncCameraSizes() {
@@ -189,7 +185,7 @@ export function createViewportCameraRig(
 
   function fitPaneToBox(pane: PaneState, box: THREE.Box3, usePresetDir: boolean, fit: "default" | "import" = "default") {
     const { w, h } = containerSize();
-    fitSinglePaneToBox(pane, box, usePresetDir, paneRectForPreset(pane.preset, w, h), fit);
+    fitSinglePaneToBox(pane,box,usePresetDir,fitPaneRectForPreset(layoutRef.current,pane.preset,w,h),fit);
   }
 
   function fitPanes(box: THREE.Box3 | null, usePresetDir: boolean, fit: "default" | "import" = "default") {
@@ -218,7 +214,7 @@ export function createViewportCameraRig(
       const pane=panesRef.current.get(key);
       if(!pane)continue;
       const done=history.begin(pane);
-      fitSinglePaneToBox(pane,box,false,paneRectForPreset(key,w,h));
+      fitSinglePaneToBox(pane,box,false,fitPaneRectForPreset(layoutRef.current,key,w,h));
       done();
     }
     return true;
@@ -250,7 +246,7 @@ export function createViewportCameraRig(
     );
   }
 
-  return { history, recordViewChange, containerSize, paneRectForPreset, paneAtClient, ndcForClient, syncCameraSizes, updateControlsEnabled,
+  return { history, recordViewChange, containerSize, paneRectForPreset, paneAtClient, ndcForClient, surface, syncCameraSizes, updateControlsEnabled,
     applyEffectivePixelRatio, setActivePanePreset, computeModelBox, computeSelectedBox, fitPaneToBox, fitPanes, fitAllPanes,
     fitSelectedPanes,fitViewportExtents,fitViewportZoom, fitReadyCad, syncCadRenderOwner, pendingCadFit, framedImportBounds, cadFitsDone,
     resetCadFit() { lastCadAssets = undefined; pendingCadFit.current = undefined; lastDpr = 0; } };

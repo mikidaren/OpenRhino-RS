@@ -60,3 +60,15 @@ it("retires pending activation upon Escape or document replacement",async()=>{
     expect(f.execute).not.toHaveBeenCalled();
   }
 });
+
+it("invalid hover removes only the cursor-dependent preview, preserving accepted points and command identity",()=>{
+  const f=fixture();f.mode().exactCurveConstruction!.point([1,2,0]);
+  const mode=f.mode(),capture=mode.exactCurveConstruction!;
+  expect(capture.preview([4,5,0])?.guideLines).toHaveLength(1);
+  capture.hoverInvalid?.();
+  expect(f.mode()).toBe(mode);
+  expect(capture.preview([4,5,0])).toEqual({curves:[],meshes:[],markers:[[1,2,0]],guideLines:[]});
+  capture.hover?.([6,7,0]);
+  expect(capture.preview([6,7,0])?.guideLines).toHaveLength(1);
+  expect(f.execute).not.toHaveBeenCalled();
+});

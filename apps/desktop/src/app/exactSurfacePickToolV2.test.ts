@@ -82,11 +82,11 @@ describe("exact surface picking",()=>{
     expect(f.report).toHaveBeenCalledWith("info","Exact PlanarSrf: select at least 1 closed coplanar curve before pressing Enter.");
     expect(f.prepare).not.toHaveBeenCalled();
   });
-  function reviewFixture(hasReview=true){
+  function reviewFixture(hasReview=true,authored=false){
     let mode:InteractiveSessionState|null=null,owner:object={},current=lease;
     const rows=new Map<string,KernelCurveRenderCacheV2>();
     for(const [i,id] of ["s1","s2","s3"].entries())rows.set(id,{entityId:id,representation:"line",placement:worldXY,positions:[[0,i,0],[5,i,0]]});
-    const command={type:"import_brep",archive:JSON.stringify({schema:"tomo.brep/2",id:"out",shells:[{kind:"open"}]})};
+    const command=authored?{type:"loft_sections",id:"out",sections:[{},{}]}:{type:"import_brep",archive:JSON.stringify({schema:"tomo.brep/2",id:"out",shells:[{kind:"open"}]})};
     const execute=vi.fn(async()=>({kind:"published"})),prepare=vi.fn(async()=>({kind:"prepared" as const,command})),report=vi.fn();
     let selected:readonly ReturnType<typeof pick>[]=[];
     const tool=createExactSurfacePickToolV2({current:()=>current,mintId:()=>"out",selectedCurves:()=>selected,execute,prepare,report,
@@ -107,6 +107,19 @@ describe("exact surface picking",()=>{
     expect(style.options).toEqual({Normal:"Create"});style.exactCurveConstruction!.text("Loose");style.exactCurveConstruction!.text("");
     expect(f.execute).not.toHaveBeenCalled();style.exactCurveConstruction!.text("Normal");style.exactCurveConstruction!.text("Normal");await flush();
     expect(f.execute).toHaveBeenCalledOnce();expect(f.execute).toHaveBeenCalledWith(lease,f.cmd);expect(f.mode()).toBeNull();
+  });
+  it("reviews native authored Loft directions/style before one atomic layer commit",async()=>{
+    const f=reviewFixture(true,true),wrapped={type:"document_edit",edit:{kind:"create_on_layer",edit:{geometry:f.cmd}}};
+    let current=true;
+    const creation={kind:"ready" as const,authored:true,current:()=>current,wrap:vi.fn(()=>({kind:"ready" as const,command:wrapped}))};
+    f.pre("s2","s1");f.tool.start("Loft","","m",worldXY,creation);await f.tool.finish();
+    expect(f.prepare).toHaveBeenCalledWith(lease,{type:"loft_curves",bodyId:"out",sections:["s2","s1"],authored:true});
+    expect(f.execute).not.toHaveBeenCalled();
+    f.mode()!.exactCurveConstruction!.text("Directions");f.mode()!.exactCurveConstruction!.text("Normal");await flush();
+    expect(f.execute).toHaveBeenCalledOnce();expect(f.execute).toHaveBeenCalledWith(lease,wrapped);
+    const stale=reviewFixture(true,true);stale.pre("s1","s2");stale.tool.start("Loft","","m",worldXY,creation);await stale.tool.finish();
+    current=false;stale.mode()!.exactCurveConstruction!.text("Directions");await flush();
+    expect(stale.execute).not.toHaveBeenCalled();
   });
   it("uses distinct postselected sections in pick order; Esc removes review with no write",async()=>{
     const f=reviewFixture();f.tool.start("Loft","","m");for(const id of ["s3","s1","s2","s1"])await f.tool.pick(pick(id));

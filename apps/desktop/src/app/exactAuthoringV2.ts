@@ -1,4 +1,4 @@
-import {isLayerCreationCommandV2,layerCreationIdentityV2,matchesLayerCreationChangeV2,matchesLayerCreationProjectionV2} from "./exactLayerCreationV2";
+import {isLayerCreationCommandV2,layerCreationIdentityV2,layerCreationIdentitiesV2,layerCreationDisplayKindV2,matchesLayerCreationChangeV2,matchesLayerCreationProjectionV2} from "./exactLayerCreationV2";
 import {m2PreviewPlan,m2PreviewIds,m2PreviewRows} from "./m2PreviewV2";
 import type {M2Command} from "./m2ToolPortsV2";
 import type {ExactCornerCommandV2} from "./exactCurveEditV2";
@@ -18,7 +18,7 @@ export type ExactPreviewOutputsLeaseV2 = PreviewOwnerV2 & Readonly<{outputs:read
 /** A distinct replacement contract; additive previews cannot acknowledge or commit it. */
 export type ExactUnionPreviewLeaseV2 = ExactPreviewOutputsLeaseV2 & Readonly<{unionOperands:readonly string[]}>;
 type PreviewTokenV2 = ExactPreviewLeaseV2 | ExactPreviewOutputsLeaseV2 | ExactUnionPreviewLeaseV2;
-type SinglePreviewTargetV2 = {bodyId:string;layerBoxPeek?:true;curveSources?:readonly string[];m2?:NonNullable<ReturnType<typeof m2PreviewPlan>>};
+type SinglePreviewTargetV2 = {bodyId:string;layerPeekKind?:ExactPreviewOutputV2["kind"];curveSources?:readonly string[];m2?:NonNullable<ReturnType<typeof m2PreviewPlan>>};
 type MultiPreviewTargetV2 = Pick<ExactPreviewOutputsLeaseV2,"outputs">&{stillCurrent:()=>boolean;unionOperands?:readonly string[]};
 type UnionPreviewTargetV2 = MultiPreviewTargetV2 & {unionOperands:readonly string[]};
 type PreviewReadV2 = {previewLease:WirePreviewLeaseV2}&({entityId:string}|{entityIds:readonly string[]});
@@ -253,7 +253,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     }
     if(op==="execute"&&["preview","commit_preview","cancel_preview"].includes((value as {type?:string}).type??""))
       return rejected("previewApiRequired");
-    const authored=op==="execute"&&isLayerCreationCommandV2(value),identity=authored?layerCreationIdentityV2(value):undefined;
+    const authored=op==="execute"&&isLayerCreationCommandV2(value),identity=authored?layerCreationIdentitiesV2(value):undefined;
     if(authored&&!identity)return rejected("invalidRequest");
     if (signal?.aborted) return rejected("cancelled");
     if (!hold()) return rejected("busy");
@@ -389,10 +389,10 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       if (!acknowledged || !current()) { settle("ready"); return rejected("checkpointRejected"); }
       settle("ready");
       return {kind:"checkpoint",revision,prepared};
-    } catch {
+    } catch(error) {
       if (uncertain || !bindingMatches()) return quarantine("none");
       settle("ready");
-      return rejected("checkpointRejected");
+      return {kind:"rejected" as const,code:"checkpointRejected",message:error instanceof Error?error.message:"Try Save again from the current project."};
     }
   }
   function executeOutput(r:Extract<Reply,{ok:true}>) {
@@ -433,7 +433,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
   ):Promise<ExactPreviewOutcomeV2<T,PreviewTokenV2>> {
     const error=readyError(expected,true);
     if(error)return rejected(error);
-    if(isLayerCreationCommandV2(command)&&!("layerBoxPeek" in target&&target.layerBoxPeek))return rejected("invalidPreviewTarget");
+    if(isLayerCreationCommandV2(command)&&!("layerPeekKind" in target&&target.layerPeekKind))return rejected("invalidPreviewTarget");
     if(!owner.trim()||("bodyId" in target&&!target.bodyId.trim())||
        !command||typeof command!=="object"||Array.isArray(command))return rejected("invalidRequest");
     if(signal?.aborted)return rejected("cancelled");
@@ -464,7 +464,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     const requested=m2?m2PreviewIds(m2,changed):undefined;
     if(isLayerCreationCommandV2(command)){
       const identity=layerCreationIdentityV2(command);
-      if(!identity||identity.kind!=="box"||!("bodyId" in target)||target.bodyId!==identity.entityId||
+      if(!identity||!("bodyId" in target)||target.bodyId!==identity.entityId||target.layerPeekKind!==layerCreationDisplayKindV2(identity.kind)||
         !matchesLayerCreationChangeV2(identity,{kind:"edited",change:changed}))return rejectPreview("invalidPreviewTarget");
     }
     if(m2){
@@ -478,10 +478,10 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
        !Array.isArray(changed.removed)||changed.removed.length)return rejectPreview("invalidPreviewTarget");
     if(signal?.aborted||!bindingMatches())return rejectPreview(signal?.aborted?"cancelled":"staleRevision");
     if(!previewAuthorityMatches(stillCurrent))return rejectPreview("stalePreviewAuthority");
-    const ids="outputs" in target ? target.outputs : [{id:target.bodyId,kind:target.curveSources?"curve":"body"}];
+    const ids="outputs" in target ? target.outputs : [{id:target.bodyId,kind:target.layerPeekKind??(target.curveSources?"curve":"body")}];
     const view=await request("read",undefined,{previewLease:wire,
       ...(requested ? (requested.length>1 ? {entityIds:requested} : {entityId:requested[0]}) :
-        "outputs" in target||target.layerBoxPeek ? {entityIds:ids.map(o=>o.id)} : {entityId:target.bodyId})});
+        "outputs" in target||target.layerPeekKind ? {entityIds:ids.map(o=>o.id)} : {entityId:target.bodyId})});
     if(!view.ok)return lost(view)?quarantine("none"):rejectPreview(view.code);
     if(signal?.aborted||!bindingMatches())return rejectPreview(signal?.aborted?"cancelled":"staleRevision");
     if(!previewAuthorityMatches(stillCurrent))return rejectPreview("stalePreviewAuthority");
@@ -541,12 +541,19 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     const retired=await cancelPreview(expected,result.lease);
     return retired.kind==="unchanged"?{kind:"projection",projection:result.projection} as const:retired;
   }
-  async function peekLayerBox(expected:ExactAuthoringLeaseV2,command:unknown){
-    const id=layerCreationIdentityV2(command);if(id?.kind!=="box")return rejected("invalidPreviewTarget");
-    const result=await previewTarget(expected,id.entityId,{bodyId:id.entityId,layerBoxPeek:true},command);
+  async function peekLayerGeometry(expected:ExactAuthoringLeaseV2,command:unknown){
+    const id=layerCreationIdentityV2(command);if(!id)return rejected("invalidPreviewTarget");
+    const result=await previewTarget(expected,id.entityId,{bodyId:id.entityId,layerPeekKind:layerCreationDisplayKindV2(id.kind)},command);
     if(result.kind!=="preview")return result;
     const retired=await cancelPreview(expected,result.lease);
     return retired.kind==="unchanged"?{kind:"projection",projection:result.projection} as const:retired;
+  }
+  async function peekLayerBody(expected:ExactAuthoringLeaseV2,command:unknown){
+    const id=layerCreationIdentityV2(command);
+    return id&&layerCreationDisplayKindV2(id.kind)==="body"?peekLayerGeometry(expected,command):rejected("invalidPreviewTarget");
+  }
+  async function peekLayerBox(expected:ExactAuthoringLeaseV2,command:unknown){
+    return layerCreationIdentityV2(command)?.kind==="box"?peekLayerBody(expected,command):rejected("invalidPreviewTarget");
   }
   async function peekM2(expected:ExactAuthoringLeaseV2,command:M2Command,splitKinds?:readonly ("curve"|"body")[]){
     const plan=m2PreviewPlan(command,splitKinds);if(!plan)return rejected("invalidPreviewTarget");
@@ -686,5 +693,5 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     settle("closed");
     return {kind:"closed",revision};
   }
-  return {open,stageOpen,refresh,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,previewUnionReplacement,markPreviewUnionReplacementRendered,commitPreviewUnionReplacement,peekCornerConnector,peekOffsetCurve,peekLayerBox,peekM2,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
+  return {open,stageOpen,refresh,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,previewUnionReplacement,markPreviewUnionReplacementRendered,commitPreviewUnionReplacement,peekCornerConnector,peekOffsetCurve,peekLayerBox,peekLayerBody,peekLayerGeometry,peekM2,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
 }

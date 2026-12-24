@@ -10,6 +10,7 @@ import type { CameraPreset, ViewportLayout } from "../types/blueprint";
 import { FOUR_POS, FOUR_PRESETS } from "./constants";
 import type { PaneRect } from "./osnap";
 import { paneRectForLayout } from "./osnap";
+import {quadPanePixels} from "./quadPaneSurface";
 import {
   clientToPaneNdc,
   fitCameraToBounds,
@@ -23,6 +24,17 @@ export interface ContainerRect {
   top: number;
   width: number;
   height: number;
+}
+
+/** Actual canvas CSS content and drawing-buffer geometry, relative to the wrapper. */
+export type ViewportSurface=Readonly<{width:number;height:number;rect:ContainerRect}>;
+export function viewportSurface(canvas:{width:number;height:number;getBoundingClientRect():ContainerRect}|undefined,
+  wrapper:ContainerRect|null):ViewportSurface|null|undefined {
+  if(!canvas)return undefined; // CSS-only callers have no renderer.
+  if(!wrapper||!Number.isSafeInteger(canvas.width)||!Number.isSafeInteger(canvas.height)||canvas.width<2||canvas.height<2)return null;
+  const r=canvas.getBoundingClientRect();
+  if(![r.left,r.top,r.width,r.height,wrapper.left,wrapper.top].every(Number.isFinite)||r.width<=0||r.height<=0)return null;
+  return {width:canvas.width,height:canvas.height,rect:{left:r.left-wrapper.left,top:r.top-wrapper.top,width:r.width,height:r.height}};
 }
 
 /** Anything exposing the wrapper's client size (HTMLElement satisfies it). */
@@ -40,7 +52,14 @@ export function paneRectForPreset(
   preset: CameraPreset,
   w: number,
   h: number,
+  surface?:ViewportSurface|null,
 ): PaneRect {
+  if(layout==="4view"&&surface!==undefined){
+    if(!surface)return {left:0,top:0,width:0,height:0};
+    const {rect,width,height}=surface,area=quadPanePixels(width,height,preset);
+    return {left:rect.left+area.x/width*rect.width,top:rect.top+(height-area.y-area.height)/height*rect.height,
+      width:area.width/width*rect.width,height:area.height/height*rect.height};
+  }
   return paneRectForLayout(layout, preset, w, h);
 }
 
@@ -54,6 +73,7 @@ export function paneAtClient(
   rect: ContainerRect | null,
   layout: ViewportLayout,
   activePreset: CameraPreset,
+  surface?:ViewportSurface|null,
 ): CameraPreset | null {
   if (!rect) return null;
   if (rect.width === 0 || rect.height === 0) return null;
@@ -61,8 +81,16 @@ export function paneAtClient(
   const y = clientY - rect.top;
   if (x < 0 || y < 0 || x >= rect.width || y >= rect.height) return null;
   if (layout !== "4view") return activePreset;
-  const col = x < rect.width / 2 ? 0 : 1;
-  const row = y < rect.height / 2 ? 0 : 1;
+  if(surface===null)return null;
+  let splitX=rect.width/2,splitY=rect.height/2;
+  if(surface){
+    const r=surface.rect;
+    if(x<r.left||x>=r.left+r.width||y<r.top||y>=r.top+r.height)return null;
+    const a=paneRectForPreset(layout,"right",rect.width,rect.height,surface);
+    splitX=a.left;splitY=a.top;
+  }
+  const col = x < splitX ? 0 : 1;
+  const row = y < splitY ? 0 : 1;
   for (const p of FOUR_PRESETS) {
     if (FOUR_POS[p].col === col && FOUR_POS[p].row === row) return p;
   }
@@ -76,10 +104,11 @@ export function ndcForClient(
   rect: ContainerRect | null,
   layout: ViewportLayout,
   preset: CameraPreset,
+  surface?:ViewportSurface|null,
 ): THREE.Vector2 | null {
   if (!rect) return null;
   if (rect.width === 0 || rect.height === 0) return null;
-  const pane = paneRectForPreset(layout, preset, rect.width, rect.height);
+  const pane = paneRectForPreset(layout, preset, rect.width, rect.height,surface);
   return clientToPaneNdc(clientX, clientY, rect, pane);
 }
 

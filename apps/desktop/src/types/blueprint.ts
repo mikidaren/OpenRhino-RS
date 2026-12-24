@@ -446,7 +446,7 @@ export type InteractiveViewportPointFrame = Readonly<{
   /** Original document CPlane captured at start when `plane` was adapted to an elevation view. */
   basePlane?: import("../viewport/cplane").CPlaneState;
 }>;
-export type InteractiveViewportPointSource = Readonly<{session:InteractiveSessionState;frame:InteractiveViewportPointFrame;generation:number}>;
+export type InteractiveViewportPointSource = Readonly<{session:InteractiveSessionState;frame?:InteractiveViewportPointFrame;generation:number;pane?:CameraPreset}>;
 
 export interface InteractiveSessionState {
   protectedObjectPick?: import("../app/protectedObjectPick").ProtectedObjectPick;

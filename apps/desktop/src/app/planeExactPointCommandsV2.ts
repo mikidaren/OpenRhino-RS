@@ -8,11 +8,16 @@ type Pt=[number,number,number];
 type Context={id:string;plane:CPlaneState;units:MeasurementUnit};
 type Input={kind:"point";point:Pt}|{kind:"text";text:string;cursor?:Pt}|{kind:"finish"};
 type Draft={
-  prompt:string;points:Pt[];options?:Record<string,string>;pickConstraint?:PickConstraint;canFinish?:boolean;
+  prompt:string;points:Pt[];planePolicy?:"plane"|"free";options?:Record<string,string>;pickConstraint?:PickConstraint;canFinish?:boolean;
   step(input:Input):Draft|{command:Readonly<Record<string,unknown>>}|{error:string};
   preview(point:Pt):InteractivePreview|null;
+  previewCommand?(point:Pt):Readonly<Record<string,unknown>>|undefined;
 };
 const eps=1e-9;
+function withNativePreview(draft:Draft,ready:boolean):Draft{
+  if(!ready)return draft;
+  return {...draft,previewCommand(point){const next=draft.step({kind:"point",point});return "command" in next?next.command:undefined;}};
+}
 const add=(a:Pt,b:Pt):Pt=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]];
 const sub=(a:Pt,b:Pt):Pt=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
 const mul=(a:Pt,k:number):Pt=>[a[0]*k,a[1]*k,a[2]*k];
@@ -61,7 +66,7 @@ function start(raw:string,ctx:Context,vertical:boolean):Draft|undefined {
       return {curves:[],meshes:[],markers:[],guideLines:[{from:a,to:b},{from:b,to:c},{from:c,to:d},{from:d,to:a}],
         dimensionLabel:formatMeasurement(height,1,ctx.units),dimensionAnchor:d};
     }
-    return {prompt,points,options:{Mode:mode},
+    return withNativePreview({prompt,points,planePolicy:vertical?"plane":"free",options:{Mode:mode},
       pickConstraint:vertical&&a&&b?{kind:"surface-distance",basePoint:a,axis:up!}:{kind:"cplane"},
       preview,
       step(input){
@@ -101,7 +106,7 @@ function start(raw:string,ctx:Context,vertical:boolean):Draft|undefined {
           outer:corners.map((start,i)=>({type:"line",start,end:corners[(i+1)%4]})),holes:[]};
         return {command:{type:"planar_srf_profile",profile}};
       },
-    };
+    },points.length===2);
   };
   return drafts([]);
 }
@@ -142,7 +147,7 @@ export function startPlaneV2(raw:string,ctx:Context):Draft|undefined {
         guideLines:[{from:c0,to:c1},{from:c1,to:c2},{from:c2,to:c3},{from:c3,to:c0}],
         dimensionLabel:`${formatMeasurement(w,1,ctx.units)} x ${formatMeasurement(h,1,ctx.units)}`,dimensionAnchor:c2};
     }
-    return {prompt,points,options:{Mode:"Corner"},pickConstraint:{kind:"cplane"},preview,
+    return withNativePreview({prompt,points,planePolicy:"plane",options:{Mode:"Corner"},pickConstraint:{kind:"cplane"},preview,
       step(input){
         if(input.kind==="finish")return {error:prompt};
         const p=input.kind==="point"?input.point:a?planeCoordinate(input.text,a):coordinate(input.text.trim(),ctx,ctx.plane.origin);
@@ -156,7 +161,7 @@ export function startPlaneV2(raw:string,ctx:Context):Draft|undefined {
         return {command:{type:"planar_srf_profile",profile:{bodyId:ctx.id,
           frame:{origin:unsignedZero(origin),xAxis:unsignedZero(xHat!),yAxis:unsignedZero(yHat!),normal:unsignedZero(up!)},
           outer:corners.map((start,i)=>({type:"line",start,end:corners[(i+1)%4]})),holes:[]}}};
-      }};
+      }},points.length===1);
   };
   return drafts([]);
 }
@@ -213,7 +218,7 @@ export function startSrfPtV2(raw:string,ctx:Context):Draft|undefined {
         ?[{from:a,to:b},{from:b,to:c},{from:c,to:p},{from:p,to:a}]
         :[{from:a,to:b},{from:b,to:c},{from:c,to:a}]};
     }
-    return {prompt,points,options:{Mode:"SrfPt"},canFinish,pickConstraint:{kind:"cplane"},preview,
+    return withNativePreview({prompt,points,planePolicy:"free",options:{Mode:"SrfPt"},canFinish,pickConstraint:{kind:"cplane"},preview,
       step(input){
         if(input.kind==="finish"){
           if(!canFinish)return {error:prompt};
@@ -235,7 +240,7 @@ export function startSrfPtV2(raw:string,ctx:Context):Draft|undefined {
         if(samePoint(p,a)||samePoint(p,b)||samePoint(p,c))return {error:"Pick a distinct fourth corner."};
         const normal=unit(cross(sub(b,a),sub(c,a)));
         const scale=Math.max(1,norm(sub(b,a)),norm(sub(c,b)),norm(sub(c,a)));
-        if(normal&&Math.abs(dot(sub(p,a),normal))<=1e-6*scale)return triangleOrQuadPlanar([a,b,c,p]);
+        if(normal&&Math.abs(dot(sub(p,a),normal))<=Math.max(1e-9,32*Number.EPSILON*scale))return triangleOrQuadPlanar([a,b,c,p]);
         return {command:{type:"loft_sections_payload",loft:{
           bodyId:ctx.id,
           sections:[
@@ -249,7 +254,7 @@ export function startSrfPtV2(raw:string,ctx:Context):Draft|undefined {
             ]},
           ],
         }}};
-      }};
+      }},points.length===3);
   };
   return drafts([]);
 }

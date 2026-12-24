@@ -138,12 +138,12 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     });
     return {
       selectLoft:sweep.selectLoft,
-      start(name:string,raw:string,units:MeasurementUnit,frame?:KernelDisplayPlacementV2){
+      start(name:string,raw:string,units:MeasurementUnit,frame?:KernelDisplayPlacementV2,creation?:import("./exactLayerCreationV2").ExactLayerCreationV2){
         sweep.cancel(false);curve.cancel(false);revolve.cancel(false);
         if(name==="Revolve"&&!raw.trim()&&frame)return revolve.start(raw,units,frame);
-        if(name==="ExtrudeCrvSolid")return frame&&curve.start("ExtrudeCrv",raw,units,frame,true);
-        if(isExactCurveConstructionV2(name))return frame&&curve.start(name,raw,units,frame);
-        return sweep.start(name,raw,units,frame);
+        if(name==="ExtrudeCrvSolid")return frame&&curve.start("ExtrudeCrv",raw,units,frame,true,creation);
+        if(isExactCurveConstructionV2(name))return frame&&curve.start(name,raw,units,frame,undefined,creation);
+        return sweep.start(name,raw,units,frame,creation);
       },
       async pick(hit:ExactCurvePickV2){return revolve.pick(hit)||curve.pick(hit)||await sweep.pick(hit);},
       finish:async()=>(await sweep.finish())||revolve.finish()||curve.finish(),
@@ -199,7 +199,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       selected,stageSelectedUnion:allow=>startUnion("BooleanUnion","",allow),current:exactV2.current,clear:exactPicks.clear,mint:()=>uid("exact"),report:log,
       session:()=>surfaceLive.current.readPointSession(),setSession:s=>surfaceLive.current.setPointSession(s),
       paint:setNativePreview,execute:(lease,cmd)=>exactV2.active()?.controller.execute(lease,cmd)??Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),
-      async peek(lease,cmd){const owner=exactV2.active(),r=await owner?.controller.peekM2(lease,cmd);if(owner!==exactV2.active()||r?.kind!=="projection")return;
+      async peek(lease,cmd){const owner=exactV2.active(),r=await (cmd.type==="document_edit"?owner?.controller.peekLayerBody(lease,cmd):owner?.controller.peekM2(lease,cmd));if(owner!==exactV2.active()||r?.kind!=="projection")return;
         const v=r.projection;return {lease,bodies:v.caches,curves:v.curveCaches??[],points:v.pointCaches??[]};},
     },documentStore.getKernelReadProjectionV2,setOrderedPicking),
     setPicking:setOrderedPicking,current:exactV2.current,selection:exactPicks.get,clear:exactPicks.clear,
@@ -238,11 +238,11 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
   }),[exactV2,documentStore,log,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef]);
   useEffect(()=>subscribeViewportInteractionTransition(()=>{cornerTool.cancel(false);ordered.cancel(false);unionPreview.tool.cancel(true);}),[cornerTool,ordered,unionPreview.tool]);
   const curveTools=useMemo(()=>({
-    start(name:string,raw:string,units:MeasurementUnit,frame:KernelDisplayPlacementV2,authorized?:()=>boolean){
+    start(name:string,raw:string,units:MeasurementUnit,frame:KernelDisplayPlacementV2,authorized?:()=>boolean,creation?:import("./exactLayerCreationV2").ExactLayerCreationV2){
       ordered.cancel(false);cornerTool.cancel(false);exactCurveEdit.cancel(false);
       unionPreview.tool.cancel();
       if(startUnion(name,raw,authorized))return true;
-      return ordered.start(name,raw,units,frame,authorized)||cornerTool.start(name,raw,units,frame)||exactCurveEdit.start(name,raw,units,frame);
+      return ordered.start(name,raw,units,frame,authorized,creation)||cornerTool.start(name,raw,units,frame)||exactCurveEdit.start(name,raw,units,frame);
     },
     cancel(announce?:boolean){const a=cornerTool.cancel(announce),b=ordered.cancel(announce),c=unionPreview.tool.cancel(announce);return exactCurveEdit.cancel(announce)||a||b||c;},
     finish:async()=>unionPreview.tool.active()?true:ordered.active()?ordered.finish():cornerTool.finish()||await exactCurveEdit.finish(),

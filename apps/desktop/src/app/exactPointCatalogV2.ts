@@ -1,3 +1,4 @@
+import {startRoundSolidV2} from "./roundExactPointCommandsV2";
 import {standalonePointV2} from "./standalonePointV2";
 import {conicExactPointCommandsV2} from "./conicExactPointCommandsV2";
 import {startPlane3PointV2,startPlaneV2,startPlaneVerticalV2,startSrfPtV2} from "./planeExactPointCommandsV2";
@@ -12,6 +13,9 @@ const definitions:Readonly<Record<string,ExactPointDefinitionV2>>={
   // native control-point workflow instead of requiring a weighted JSON-like draft.
   NurbsCurve:pathExactPointCommandsV2.Curve,
   ...conicExactPointCommandsV2,
+  Cylinder:{start:(raw,ctx)=>startRoundSolidV2("Cylinder",raw,ctx)},
+  Cone:{start:(raw,ctx)=>startRoundSolidV2("Cone",raw,ctx)},
+  Sphere:{start:(raw,ctx)=>startRoundSolidV2("Sphere",raw,ctx)},
   Plane:{start:startPlaneV2},
   Plane3Point:{start:startPlane3PointV2},
   PlaneVertical:{start:startPlaneVerticalV2},
@@ -26,6 +30,9 @@ export function exactPointDefinitionV2(name:string){
 /** The prior certified named forms remain a separate non-interactive route. */
 export function keepsExplicitExactCurveV2(name:string,raw:string){
   return ({
+    Cylinder:/^(?:radius|height)\s*=/i,
+    Cone:/^(?:radius|height)\s*=/i,
+    Sphere:/^radius\s*=|^_?diameter$/i,
     Polyline:/^points\s*=/i,
     NurbsCurve:/\S/,
     Rectangle:/^(?:width|height|origin)\s*=/i,

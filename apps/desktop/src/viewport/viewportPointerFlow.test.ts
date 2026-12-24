@@ -476,3 +476,48 @@ it("accepts anyPane transform point picks in Front/Right/4View while keeping sin
   f.event("pointerdown");f.event("pointerup");
   expect(pick).toHaveBeenCalledTimes(1);
 });
+
+it("invalid point ray and leaving pane retire transient paint and cached hover without cancelling command",()=>{
+  const f=fixture(),invalid=vi.fn(),frames=new Map<number,FrameRequestCallback>();
+  let n=0;
+  vi.stubGlobal("requestAnimationFrame",(cb:FrameRequestCallback)=>{frames.set(++n,cb);return n;});
+  vi.stubGlobal("cancelAnimationFrame",(id:number)=>frames.delete(id));
+  const run=()=>{const scheduled=[...frames.values()];frames.clear();for(const cb of scheduled)cb(16);};
+  const s:NonNullable<PointerFlowHost["sessionRef"]["current"]>={commandName:"Rectangle",stepIndex:0,prompt:"First point",pickedPoints:[],selectedTargetIds:[],canFinishWithEnter:false,options:{},pickConstraint:{kind:"cplane"},exactCurveConstruction:{hoverInvalid:invalid,point:()=>{},text:()=>{},preview:()=>null}};
+  f.host.sessionRef.current=s;
+  f.event("wheel");run();
+  expect(f.callbacks.onViewportHoverPoint).toHaveBeenCalledTimes(1);
+  f.host.lastHoverPickRef.current={} as never;
+  f.host.computeInteractivePoint.mockReturnValueOnce(null as never);
+  f.event("wheel");run();
+  expect(invalid).toHaveBeenCalledTimes(1);
+  expect(f.host.lastHoverPickRef.current).toBeNull();
+  expect(f.callbacks.onViewportHoverPoint).toHaveBeenCalledTimes(1);
+  expect(f.host.sessionRef.current).toBe(s);
+  f.event("pointerleave");expect(invalid).toHaveBeenCalledTimes(2);
+  expect(f.host.sessionRef.current).toBe(s);
+});
+
+
+it("releases only the current exact point command, while a new physical click remains valid",()=>{
+  const f=fixture(),pick=vi.fn();Object.assign(f.callbacks,{onViewportPickPoint:pick});
+  const base={stepIndex:0,prompt:"first",options:{},pickedPoints:[],pickConstraint:{kind:"cplane" as const},canFinishWithEnter:false,selectedTargetIds:[]};
+  const old={...base,commandName:"Box",exactDocumentPoint:vi.fn()};
+  const fresh={...base,commandName:"Box",exactDocumentPoint:vi.fn()};
+  f.host.sessionRef.current=old;
+  f.event("pointerdown");
+  f.host.sessionRef.current=fresh;
+  f.event("pointerup");
+  expect(pick).not.toHaveBeenCalled();
+  f.event("pointerdown");f.event("pointerup");
+  expect(pick).toHaveBeenCalledTimes(1);
+  expect(pick.mock.calls[0]![3]).toMatchObject({session:fresh,pane:"top"});
+  // A press started in an ordinary interactive tool cannot land the first
+  // point of the new exact command either; ordinary releases still work.
+  const legacy={...base,commandName:"Rectangle"};
+  f.host.sessionRef.current=legacy;f.event("pointerdown");
+  f.host.sessionRef.current=fresh;f.event("pointerup");
+  expect(pick).toHaveBeenCalledTimes(1);
+  f.host.sessionRef.current=legacy;f.event("pointerdown");f.event("pointerup");
+  expect(pick).toHaveBeenCalledTimes(2);
+});

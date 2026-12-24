@@ -1,3 +1,4 @@
+import {authoredSurfaceGeometryV2} from "./authoredSurfaceGeometryV2";
 import type {ExactLayerCreationV2} from "./exactLayerCreationV2";
 import {exactAngleInputV2} from "./exactMeasurementV2";
 import type {ExactCurvePickV2} from "../viewport/kernelReadDisplay";
@@ -173,20 +174,20 @@ export function createExactAppSessionV2(
     const owner=active(),lease=current();
     if(!native||!owner||!lease||!owner.client.saveManaged||!owner.controller.canSave())
       throw Error("SaveToLibrary requires a ready desktop exact document.");
-    const {captureMetadata}=await import("./kernelSessionProjectHostV2");
+    const {captureMetadata,nativeLayerMetadataV2}=await import("./kernelSessionProjectHostV2");
     if(active()!==owner||current()?.revision!==lease.revision||!owner.controller.canSave())
       throw Error("The source document changed before SaveToLibrary.");
-    const metadataJson=JSON.stringify({...captureMetadata(readMetadata()),savedAt:new Date().toISOString()});
+    const metadataJson=JSON.stringify({...captureMetadata(nativeLayerMetadataV2(readMetadata(),store.getKernelReadProjectionV2(),lease)),savedAt:new Date().toISOString()});
     return owner.controller.librarySave(lease,()=>owner.client.saveManaged!(lease.documentId,lease.revision,metadataJson));
   }
   async function checkpoint(readMetadata:()=>Tomo3DProjectState) {
     const owner=active(),lease=current();
     if(!owner||!lease)throw Error("Exact project is unavailable or pending.");
     const result=await owner.controller.checkpoint(lease,async(pinned,stillCurrent,port)=>{
-      const {prepareKernelSessionDownloadV2}=await import("./kernelSessionProjectHostV2");
-      return prepareKernelSessionDownloadV2(port,pinned,readMetadata,stillCurrent);
+      const {prepareKernelSessionDownloadV2,nativeLayerMetadataV2}=await import("./kernelSessionProjectHostV2");
+      return prepareKernelSessionDownloadV2(port,pinned,()=>nativeLayerMetadataV2(readMetadata(),store.getKernelReadProjectionV2(),pinned),stillCurrent);
     });
-    if(result.kind!=="checkpoint"||!result.prepared.current())throw Error("Exact checkpoint was not prepared.");
+    if(result.kind!=="checkpoint"||!result.prepared.current())throw Error(result.kind==="rejected"&&result.message?result.message:"The exact document changed. Try Save again.");
     return result.prepared.text;
   }
   /** Background saves use the existing validated archive format, without
@@ -201,7 +202,7 @@ export function createExactAppSessionV2(
     };
     if(!stillCurrent())return;
     if(!saved.controller.canSave())return defer();
-    const {prepareKernelSessionDownloadV2}=await import("./kernelSessionProjectHostV2");
+    const {prepareKernelSessionDownloadV2,nativeLayerMetadataV2}=await import("./kernelSessionProjectHostV2");
     if(!stillCurrent())return;
     if(!saved.controller.canSave())return defer();
     const result=await prepareKernelSessionDownloadV2(async input=>{
@@ -209,7 +210,7 @@ export function createExactAppSessionV2(
       const reply=await read(input,signal);
       if(reply.kind!=="reply")throw Error(reply.code);
       return reply.output;
-    },lease,readMetadata,stillCurrent);
+    },lease,()=>nativeLayerMetadataV2(readMetadata(),store.getKernelReadProjectionV2(),lease),stillCurrent);
     if(!result.current())return;
     return saved.controller.canSave() ? result.text : defer();
   }
@@ -232,6 +233,7 @@ export function exactSaveBlockedByOwnerV2(session: Pick<ReturnType<typeof create
 type PrimitivePick = {intent:ExactPrimitiveIntentV2;frame:ExactPrimitiveFrameV2};
 export async function runExactAppPrimitiveV2(ports: {
   name:ExactPrimitiveNameV2; raw:string; units:MeasurementUnit; plane:CPlaneState; argsOnly:boolean;
+  creation?:import("./exactLayerCreationV2").ExactLayerCreationV2;
   pickAllowed:boolean; canStart():boolean; valid():boolean; eligible():boolean;
   operation:ReturnType<typeof createExactAppSessionV2>; id():string;
   arm(submit:(pick:PrimitivePick)=>Promise<void>,valid:()=>boolean):void; report(result:string):void;
@@ -249,7 +251,9 @@ export async function runExactAppPrimitiveV2(ports: {
     if(!ready||!current(ready))return refuse();
     const command=exactPrimitiveV2Command(intent,ports.id(),frame);
     if(!command)return refuse();
-    const result=await ready.owner.controller.execute(ready.lease,command);
+    const wrapped=ports.creation?.wrap(command,ready.lease);
+    if(wrapped?.kind==="rejected")return ports.report(wrapped.reason);
+    const result=await ready.owner.controller.execute(ready.lease,wrapped?.command??command);
     ports.report(result.kind);
     return result.kind;
   };
@@ -276,7 +280,7 @@ export function exactFrameFromCPlaneV2(plane:CPlaneState):ExactPrimitiveFrameV2 
     normal:{x:a[1]*b[2]-a[2]*b[1],y:a[2]*b[0]-a[0]*b[2],z:a[0]*b[1]-a[1]*b[0]}};
 }
 export async function executeExactAppCurveV2(operation:ReturnType<typeof createExactAppSessionV2>,name:ExactCurveNameV2,
-  raw:string,units:MeasurementUnit,plane:CPlaneState,id:string,eligible:()=>boolean,current:()=>boolean,report:Report){
+  raw:string,units:MeasurementUnit,plane:CPlaneState,id:string,eligible:()=>boolean,current:()=>boolean,report:Report,creation?:ExactLayerCreationV2){
   const command=prepareExactCurveV2(name,raw,units,id,exactFrameFromCPlaneV2(plane));
   if(!command){report("info","Exact "+name+": "+exactCurveV2Prompt(name)+". No geometry changed.");return;}
   if(!current()){report("info","Exact "+name+": a current supported writable layer is required. No geometry changed.");return;}
@@ -284,7 +288,9 @@ export async function executeExactAppCurveV2(operation:ReturnType<typeof createE
   if(!owner||!lease||owner!==operation.active()||!current()){
     report("error","Exact "+name+": the current document cannot accept a curve. No geometry changed.");return;
   }
-  reportExactEditResultV2(name,await owner.controller.execute(lease,command),report);
+  const wrapped=creation?.wrap(command,lease);
+  if(wrapped?.kind==="rejected"){report("info",name+": "+wrapped.reason);return;}
+  reportExactEditResultV2(name,await owner.controller.execute(lease,wrapped?.command??command),report);
 }
 
 export type ExactV2PickSelection = Readonly<{pick:KernelDisplayPickV2;intent:"body"|"subObject";previous?:KernelDisplayPickV2}>;
@@ -439,7 +445,9 @@ export async function executeExactAppCommandV2(
     return true;
   }
   if(sheet){
-    const result=await owner.controller.planarSrf(lease,sheet);
+    const wrapped=creation?.authored?creation.wrap(authoredSurfaceGeometryV2({type:"planar_srf_profile",profile:sheet}),lease):undefined;
+    if(wrapped?.kind==="rejected"){report("info",name+": "+wrapped.reason);return true;}
+    const result=wrapped?await owner.controller.execute(lease,wrapped.command):await owner.controller.planarSrf(lease,sheet);
     report(result.kind==="published"?"result":"error","Exact PlanarSrf: "+result.kind+(result.kind==="rejected"?" ("+result.code+")":"")+".");
     return true;
   }
@@ -506,7 +514,10 @@ export async function executeExactAppCommandV2(
   }
   if(analytic){
     try{
-      const request:unknown=JSON.parse(raw),result=name==="Loft"
+      const request:unknown=JSON.parse(raw);
+      const wrapped=creation?.authored?creation.wrap(authoredSurfaceGeometryV2(name==="Loft"?{type:"loft_sections_payload",loft:request}:{type:"extrude_profile",profile:request}),lease):undefined;
+      if(wrapped?.kind==="rejected"){report("info",name+": "+wrapped.reason);return true;}
+      const result=wrapped?await owner.controller.execute(lease,wrapped.command):name==="Loft"
         ? await owner.controller.loftSections(lease,request) : await owner.controller.extrudeProfile(lease,request);
       report(result.kind==="published"?"result":"error","Exact "+name+": "+result.kind+".");
     }catch{report("error",name+": invalid analytic JSON.");}

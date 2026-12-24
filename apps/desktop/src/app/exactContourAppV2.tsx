@@ -1,7 +1,13 @@
+import {createOrientedBoxDraftV2} from "./orientedBoxDraftV2";
+import type {M2Ghost} from "./m2ToolPortsV2";
+import type {ExactLayerCreationV2} from "./exactLayerCreationV2";
+import {authoredSurfaceGeometryV2} from "./authoredSurfaceGeometryV2";
+import {primitiveBoxPlane} from "../rhino/orientedBoxGesture";
+import type {CameraPreset} from "../types/blueprint";
 import {useEffect,useMemo,useRef,useState} from "react";
 import {parseModelLength,type MeasurementUnit} from "../core/measurement";
 import type {InteractivePreview,InteractiveSessionState} from "../types/blueprint";
-import {cplanePointToWorld,cplaneZAxis,type CPlaneState,type CPlanePt} from "../viewport/cplane";
+import {cplanePointToWorld,cplaneZAxis,isDefaultWorldTopCPlane,type CPlaneState,type CPlanePt} from "../viewport/cplane";
 import {startInteractiveSession} from "../rhino/interactive";
 import {createExactContourPickerV2,type ExactContourDraftPreviewV2,type ExactContourPickerPortsV2} from "./exactContourPickerV2";
 import {exactContourViewportHitV2} from "./exactContourViewportHitV2";
@@ -90,10 +96,21 @@ export function contourGuidesV2(preview:ExactContourDraftPreviewV2,plane:CPlaneS
   return {meshes:[],curves:[],markers:preview.pending.map(toWorld),guideLines};
 }
 
+export function contourInitialSessionV2(plane:CPlaneState):InteractiveSessionState{
+  // Freeze explicit work planes before the FIRST ray. Default World Top
+  // remains pane-dependent until that first point chooses Top/Front/Right.
+  return {...startInteractiveSession("ExtrudeContour",{},[]),prompt:"Pick the first contour point.",canFinishWithEnter:false,
+    centerArcPlane:isDefaultWorldTopCPlane(plane)?undefined:plane};
+}
+
 type Options={
   operation:ReturnType<typeof createExactAppSessionV2>;
   eligible:()=>boolean;
   readPlane:()=>CPlaneState;
+  readPreset?:()=>CameraPreset;
+  captureLayerCreation?:()=>ExactLayerCreationV2|{kind:"rejected";reason:string};
+  hoverPoint?:CPlanePt;
+  paintNativePreview?(ghost:M2Ghost|undefined):void;
   readSession:()=>object;
   readViewportEpoch:()=>unknown;
   viewReady:()=>boolean;
@@ -106,11 +123,12 @@ type Options={
   units:MeasurementUnit;
   zh:boolean;
 };
-type Active={mode:NonNullable<ReturnType<typeof armContourModeV2>>; plane:CPlaneState};
+type Active={native?:ReturnType<typeof createOrientedBoxDraftV2>;bodyId:string;mode:NonNullable<ReturnType<typeof armContourModeV2>>; plane:CPlaneState};
 type PanelState={draft:ExactContourDraftPreviewV2;plane:CPlaneState;tool:Tool;direction:Direction};
 
 export function useExactContourV2(options:Options) {
   const opts=useRef(options);opts.current=options;
+  const awaiting=useRef<((point:CPlanePt,snap?:Snap,pane?:CameraPreset)=>void)|null>(null);
   const active=useRef<Active|null>(null), generation=useRef(0),writingGuard=useRef(false);
   const [panel,setPanel]=useState<PanelState|null>(null),[height,setHeight]=useState("1m"),[writing,setWriting]=useState(false);
   const message=(level:Level,zh:string,en:string)=>opts.current.log(level,opts.current.zh?zh:en);
@@ -120,43 +138,75 @@ export function useExactContourV2(options:Options) {
 
   async function start(raw:string,argsOnly:boolean){
     const o=opts.current;
-    if(argsOnly||raw.trim()||active.current||!o.viewReady()||!o.canStart()){
-      message("error","ExtrudeContour：请在无裁切的单透视视图中单独执行，再拾取轮廓。",
-        "ExtrudeContour: run on its own in an unclipped single Perspective viewport.");return;
+    if(argsOnly||raw.trim()||active.current||awaiting.current||!o.viewReady()||!o.canStart()){
+      message("error","ExtrudeContour：请在模型视图单独执行，再拾取轮廓。",
+        "ExtrudeContour: run on its own in a model viewport, then pick the contour.");return;
     }
     const ticket=++generation.current,doc=o.readSession(),epoch=o.readViewportEpoch(),planeRef=o.readPlane();
-    const plane=structuredClone(planeRef),frame=contourFrameV2(plane);
+    const creation=o.captureLayerCreation?.();
+    if(creation?.kind==="rejected"){o.log("error",creation.reason);return;}
     const current=()=>generation.current===ticket&&opts.current.readSession()===doc&&
       opts.current.readViewportEpoch()===epoch&&opts.current.readPlane()===planeRef&&opts.current.viewReady();
     const owner=await o.operation.ensure(o.eligible),lease=o.operation.current();
-    if(!owner||!lease||!current()||!opts.current.canStart()){
+    if(!owner||!lease||!current()||creation?.current()===false||!opts.current.canStart()){
       message("error","ExtrudeContour：当前工程或视图不再可用。","ExtrudeContour: this project or viewport is no longer available.");return;
     }
-    const mode=armContourModeV2({plane,frame,lease,
-      currentFrame:()=>current()?frame:undefined,
-      currentLease:()=>current()&&o.operation.active()===owner?o.operation.current():undefined,
-      observeAuthority:o.observeAuthority,
-      extrudeProfile:(expected,profile)=>owner.controller.extrudeProfile(expected,profile),
-      showDraft:(draft,tool,direction)=>{if(current())setPanel({draft,plane,tool,direction});},
-      clearDraft:()=>{
-        if(generation.current!==ticket)return;
-        active.current=null;setPanel(null);opts.current.setSession(null);
-      },
-    },o.bodyId());
-    if(!mode)return;
-    active.current={mode,plane};setHeight("1m");
-    o.setSession({...startInteractiveSession("ExtrudeContour",{},[]),centerArcPlane:plane,
-      prompt:o.zh?"在施工平面拾取轮廓，使用面板闭合并拉伸。":"Pick on the construction plane. Use the panel to close and extrude.",
-      canFinishWithEnter:false});
+    const initial=contourInitialSessionV2(planeRef);
+    awaiting.current=(point,snap,pane)=>{
+      if(!current()||creation?.current()===false||o.operation.current()?.revision!==lease.revision){
+        awaiting.current=null;opts.current.setSession(null);o.log("info","ExtrudeContour: choose the current layer and restart.");return;
+      }
+      const plane=structuredClone(primitiveBoxPlane(planeRef,pane??opts.current.readPreset?.(),true)),frame=contourFrameV2(plane);
+      if(!exactContourViewportHitV2(lease,frame,plane,point,snap)){
+        o.log("info","ExtrudeContour: pick on the active construction plane.");return;
+      }
+      const bodyId=o.bodyId();
+      const mode=armContourModeV2({plane,frame,lease,
+        currentFrame:()=>current()&&(writingGuard.current||creation?.current()!==false)?frame:undefined,
+        currentLease:()=>current()&&o.operation.active()===owner?o.operation.current():undefined,
+        observeAuthority:o.observeAuthority,
+        extrudeProfile:(expected,profile)=>{
+          const cmd=authoredSurfaceGeometryV2({type:"extrude_profile",profile});
+          const wrapped=creation?.authored?creation.wrap(cmd,expected):undefined;
+          return wrapped?.kind==="rejected"?Promise.resolve({kind:"rejected",code:"layerUnavailable",message:wrapped.reason}):
+            owner.controller.execute(expected,wrapped?.command??cmd);
+        },
+        showDraft:(draft,tool,direction)=>{if(current())setPanel({draft,plane,tool,direction});},
+        clearDraft:()=>{
+          if(generation.current!==ticket)return;
+          void active.current?.native?.retire();active.current=null;awaiting.current=null;setPanel(null);opts.current.setSession(null);
+        },
+      },bodyId);
+      if(!mode)return;
+      awaiting.current=null;
+      const draft:Active={mode,plane,bodyId};
+      if(o.paintNativePreview)draft.native=createOrientedBoxDraftV2({
+        current:()=>active.current===draft&&current()&&creation?.current()!==false&&o.operation.current()?.revision===lease.revision,
+        paint:g=>{if(active.current===draft)opts.current.paintNativePreview?.(g);},
+        async peek(base){
+          const wrapped=creation?.authored?creation.wrap(base,lease):undefined;
+          if(wrapped?.kind==="rejected")return;
+          const result=await(wrapped?.kind==="ready"?owner.controller.peekLayerBody(lease,wrapped.command):owner.controller.peekM2(lease,base));
+          if(result.kind!=="projection")return;
+          const v=result.projection;return {lease,bodies:v.caches,curves:v.curveCaches??[],points:v.pointCaches??[]};
+        },
+      });
+      active.current=draft;setHeight("1m");
+      o.setSession({...initial,centerArcPlane:plane,prompt:o.zh?"在施工平面拾取轮廓，使用面板闭合并拉伸。":"Pick on the construction plane. Use the panel to close and extrude."});
+      mode.pick(point,snap);
+    };
+    o.setSession(initial);
     o.focusCanvas();
   }
-  const pick=(point:CPlanePt,snap?:Snap)=>{
+  const pick=(point:CPlanePt,snap?:Snap,pane?:CameraPreset)=>{
+    if(awaiting.current){awaiting.current(point,snap,pane);return;}
     if(active.current&&!active.current.mode.pick(point,snap))
       message("info","点不在活动施工平面，或不能构成有效线段。","Point is outside the active construction plane or does not form a valid segment.");
   };
   const cancel=()=>{
     const live=active.current;
-    if(!live){generation.current++;return;}
+    if(!live){awaiting.current=null;generation.current++;return;}
+    void live.native?.retire();
     const status=live.mode.cancel();
     if(status==="pending-write")message("info","草图已关闭。已提交内核的操作仍在处理。","Draft hidden. The kernel operation is still pending.");
   };
@@ -167,6 +217,8 @@ export function useExactContourV2(options:Options) {
     }
     writingGuard.current=true;setWriting(true);
     try{
+      await live.native?.retire();
+      if(active.current!==live)return;
       const result=await live.mode.finish(amount);
       if(result.kind==="published")message("result","精确轮廓拉伸完成。","Created exact contour extrusion.");
       else message("error","轮廓未提交。请检查闭合、方向或洞口。","Contour not committed. Check closure, direction and holes.");
@@ -191,6 +243,34 @@ export function useExactContourV2(options:Options) {
     <button type="button" onClick={cancel}>{L("取消","Cancel")}</button>
     <small>{panel.tool==="arc-center"?L("拾取圆心和终点。每环首段圆弧另需拾取起点。","Pick an arc center and end; pick the start too for the first arc of a ring."):L("逐点画线；每条线接续上一个端点。","Pick line points; each line continues from the last endpoint.")}</small>
   </section>;
-  const preview=useMemo(()=>panel?contourGuidesV2(panel.draft,panel.plane):null,[panel]);
+  useEffect(()=>{
+    const live=active.current;
+    if(!live?.native||writing)return;
+    const h=parseModelLength(height,options.units);
+    if(!panel||!h||!Number.isFinite(h)||!panel.draft.rings.every(r=>r.sealed)){live.native.hover(undefined);return;}
+    const [outer,...holes]=panel.draft.rings.map(r=>r.segments);
+    live.native.hover(authoredSurfaceGeometryV2({type:"extrude_profile",profile:{bodyId:live.bodyId,frame:panel.draft.frame,outer,holes,
+      displacement:panel.draft.frame.normal.map(v=>v*h)}}));
+  },[panel,height,options.units,writing]);
+  const preview=useMemo(()=>{
+    if(!panel)return null;
+    const out=contourGuidesV2(panel.draft,panel.plane),ring=panel.draft.rings[panel.draft.rings.length-1],hover=options.hoverPoint;
+    const prior=panel.draft.pending[panel.draft.pending.length-1]??(ring?.segments.length?endpoint(ring.segments[ring.segments.length-1]!,true):undefined);
+    const n=cplaneZAxis(panel.plane);
+    if(ring&&!ring.sealed&&prior&&hover){
+      const hit=exactContourViewportHitV2(panel.draft.lease,panel.draft.frame,panel.plane,hover);
+      if(hit)out.guideLines.push({from:cplanePointToWorld(panel.plane,...prior),to:cplanePointToWorld(panel.plane,...hit.uv),dashed:true});
+    }
+    if(ring?.sealed){
+      const h=parseModelLength(height,options.units);
+      if(h&&Number.isFinite(h)){
+        const offset=(p:CPlanePt):CPlanePt=>p.map((v,i)=>v+n[i]*h) as CPlanePt;
+        for(const line of [...out.guideLines]){
+          out.guideLines.push({from:offset(line.from),to:offset(line.to)},{from:line.from,to:offset(line.from)});
+        }
+      }
+    }
+    return out;
+  },[panel,height,options.units,options.hoverPoint]);
   return {start,pick,cancel,ui,preview};
 }

@@ -19,7 +19,7 @@ function fixture(g:Graph|undefined=graph(),name="Walls"){
   let state={session,workspaceRevision:10,layerName:name,layerVersion:0,selectionVersion:1,
     view:{...lease,documentGraph:g,caches:[],curveCaches:[],pointCaches:[],unavailable:[],undoDepth:2,redoDepth:0} as KernelReadProjectionV2|undefined,
     owner:owner as object|undefined,lease:lease as typeof lease|undefined,defaultWritable:name==="Default",grouped:false};
-  const mint=vi.fn(()=>objectId),capture=()=>captureExactLayerCreationV2(()=>state,mint);
+  let serial=20;const mint=vi.fn(()=>uuid(serial++)),capture=()=>captureExactLayerCreationV2(()=>state,mint);
   const operation={active:()=>state.owner,current:()=>state.lease,locked:()=>true,ensure:vi.fn()};
   return {owner,execute,mint,capture,operation,read:()=>state,change:(patch:Partial<typeof state>)=>{state={...state,...patch}}};
 }
@@ -39,27 +39,27 @@ describe("native authored layer capture",()=>{
   });
   it.each(["ambiguous","missing","hidden","locked","ancestorHidden","ancestorLocked","orphan","loop","duplicateId"] as const)("refuses %s",flag=>{
     const g=graph(),[parent,child]=g.layers;
-    const layers=flag==="ambiguous"?[parent,child,row(uuid(12)," walls ")]:flag==="missing"?[parent]:
+    const layers=flag==="ambiguous"?[parent,child,row(uuid(12),"Walls")]:flag==="missing"?[parent]:
       flag==="hidden"?[parent,{...child,visible:false}]:flag==="locked"?[parent,{...child,locked:true}]:
       flag==="ancestorHidden"?[{...parent,visible:false},child]:flag==="ancestorLocked"?[{...parent,locked:true},child]:
       flag==="orphan"?[{...child,parent:uuid(99)}]:flag==="loop"?[{...parent,parent:layer},child]:[parent,child,row(layer,"Other")];
     const f=fixture({...g,layers});expect(f.capture().kind).toBe("rejected");expect(f.mint).not.toHaveBeenCalled();
   });
-  it("does not revive A→B→A or a changed owner, document, revision, selection or group context",()=>{
+  it("does not revive A→B→A or a changed owner, document, revision or group context",()=>{
     const mutations=[(f:ReturnType<typeof fixture>)=>{f.change({layerName:"Default",layerVersion:1});f.change({layerName:"Walls",layerVersion:2});},
       (f:ReturnType<typeof fixture>)=>f.change({owner:{}}),(f:ReturnType<typeof fixture>)=>f.change({workspaceRevision:11}),
-      (f:ReturnType<typeof fixture>)=>f.change({lease:{...lease,revision:3}}),(f:ReturnType<typeof fixture>)=>f.change({selectionVersion:2}),
+      (f:ReturnType<typeof fixture>)=>f.change({lease:{...lease,revision:3}}),
       (f:ReturnType<typeof fixture>)=>f.change({session:{}}),(f:ReturnType<typeof fixture>)=>f.change({grouped:true})];
     for(const mutate of mutations){const f=fixture(),c=requireReady(f.capture());mutate(f);expect(c.current()).toBe(false);expect(c.wrap(line,lease).kind).toBe("rejected");}
   });
-  it("permits only legacy writable Default without a graph; refuses multi-point authored creation",()=>{
+  it("permits only legacy writable Default without a graph; refuses empty point batch",()=>{
     const absent=fixture(undefined,"Default"); absent.change({view:{...absent.read().view!,documentGraph:undefined}});
     expect(requireReady(absent.capture()).wrap(line,lease)).toEqual({kind:"ready",command:line});expect(absent.mint).not.toHaveBeenCalled();
     const noNative=fixture();noNative.change({view:{...noNative.read().view!,documentGraph:undefined}});expect(noNative.capture().kind).toBe("rejected");
     const f=fixture();expect(requireReady(f.capture()).wrap({type:"point_batch",points:[]},lease).kind).toBe("rejected");
     const unavailable=fixture(graph(),"Default");unavailable.change({view:{...unavailable.read().view!,documentGraph:{status:"unavailable",code:"failed"}}});expect(unavailable.capture().kind).toBe("rejected");
   });
-  it("runs actual Point state machine and one wrapped RPC; invalidated selection/multi-point never dispatch",async()=>{
+  it("runs actual Point state machine and one atomic wrapped RPC; unconnected selection changes do not cancel creation",async()=>{
     for(const flag of ["one","stale","two"]){
       const f=fixture(),creation=requireReady(f.capture());let session:InteractiveSessionState|null=null;
       startExactPointCommandV2(standalonePointV2,{name:"Point",raw:"",context:{id:"point-x",plane:WORLD_TOP_CPLANE,units:"m"},
@@ -69,8 +69,11 @@ describe("native authored layer capture",()=>{
       if(flag==="stale")f.change({selectionVersion:2});
       if(flag==="two")mode().exactCurveConstruction!.point([4,5,6]);
       mode().exactCurveConstruction!.finish?.();await Promise.resolve();
-      if(flag==="one")expect(f.execute.mock.calls).toEqual([[lease,wrapped({type:"point",id:"point-x",point:{x:1,y:2,z:3}})]]);
-      else expect(f.execute).not.toHaveBeenCalled();
+      if(flag!=="two")expect(f.execute.mock.calls).toEqual([[lease,wrapped({type:"point",id:"point-x",point:{x:1,y:2,z:3}})]]);
+      else expect(f.execute.mock.calls).toEqual([[lease,{type:"document_edit",edit:{kind:"create_on_layer_batch",edit:{layer,objects:[
+        {object_id:objectId,geometry:{type:"point",id:"point-x",point:{x:1,y:2,z:3}}},
+        {object_id:uuid(21),geometry:{type:"point",id:expect.any(String),point:{x:4,y:5,z:6}}}
+      ]}}}]]);
       expect(f.operation.ensure).not.toHaveBeenCalled();
     }
   });
@@ -122,17 +125,21 @@ it("parsed Rhino entry actually routes bare/typed Line and Point through the nat
   point.interactiveSessionRef.current?.exactCurveConstruction?.finish?.();await Promise.resolve();
   expect(point.execute).toHaveBeenCalledTimes(1);expect(point.execute.mock.calls[0][1]).toMatchObject({type:"document_edit",edit:{kind:"create_on_layer",edit:{layer,object_id:objectId,geometry:{type:"point",point:{x:1,y:2,z:3}}}}});
   const unsupported=dispatchFixture();await unsupported.run("Curve");
-  expect(unsupported.execute).not.toHaveBeenCalled();expect(unsupported.executeParsedBody).not.toHaveBeenCalled();expect(unsupported.log).toHaveBeenCalledWith("info",expect.stringContaining("native layer creation is not supported"));
+  expect(unsupported.execute).not.toHaveBeenCalled();expect(unsupported.executeParsedBody).not.toHaveBeenCalled();expect(unsupported.interactiveSessionRef.current?.commandName).toBe("Curve");
 });
 
-it.each(["Polyline Points=0,0,0|2,0,0","Rectangle Width=2m Height=3m","Curve","InterpCrv","Points","Plane","Sphere Diameter","Sphere","Box Width=2m Depth=3m Height=4m","Circle Radius=2m","ExtrudeContour","PlanarSrf {}"])
- ("refuses unsupported independent %s even on native Default before a draft or RPC",async command=>{
-  const f=dispatchFixture();f.change({layerName:"Default",defaultWritable:true});f.ports.lineLayerReady=()=>true;
+it.each(["Curve","InterpCrv","Points","Plane","Circle","Arc","Rectangle","Polygon"] as const)
+ ("arms %s on explicit native Default before any RPC",async command=>{
+  const f=dispatchFixture();f.change({layerName:"Default",defaultWritable:true});
   await f.run(command);
-  expect(f.log).toHaveBeenCalledWith("info",expect.stringContaining("native layer creation is not supported"));
-  expect(f.interactiveSessionRef.current).toBeNull();
+  expect(f.interactiveSessionRef.current?.exactCurveConstruction).toBeDefined();
   expect(f.execute).not.toHaveBeenCalled();expect(f.executeParsedBody).not.toHaveBeenCalled();
-  expect(f.primitive).not.toHaveBeenCalled();expect(f.contour).not.toHaveBeenCalled();expect(f.m2).not.toHaveBeenCalled();
+ });
+it.each(["Box Width=2m Depth=3m Height=4m","Cylinder Radius=1m Height=3m","Cone Radius=1m Height=3m","Sphere Radius=2m","ExtrudeContour"] as const)
+ ("routes %s on native Walls without the old Default gate",async command=>{
+  const f=dispatchFixture();await f.run(command);
+  expect(command==="ExtrudeContour"?f.contour:f.primitive).toHaveBeenCalledTimes(1);
+  expect(f.execute).not.toHaveBeenCalled();expect(f.executeParsedBody).not.toHaveBeenCalled();
  });
 it.each(["unavailable","unreadable"] as const)("refuses native independent creation on Default with %s graph",async condition=>{
  const f=dispatchFixture();f.change({layerName:"Default",defaultWritable:true});f.ports.lineLayerReady=()=>true;
@@ -204,14 +211,13 @@ it.each([
   expect(f.interactiveSessionRef.current).toBeNull();
   expect(f.executeParsedBody).not.toHaveBeenCalled();
 });
-it.each(["aba","selection","revision","document","locked","hidden","cancel"] as const)("layered Polyline %s retires pointer draft and cannot submit",async flag=>{
+it.each(["aba","revision","document","locked","hidden","cancel"] as const)("layered Polyline %s retires pointer draft and cannot submit",async flag=>{
   const f=dispatchFixture();await f.run("Polyline");const first=f.interactiveSessionRef.current!.exactCurveConstruction!;
   first.point([0,0,0]);const second=f.interactiveSessionRef.current!.exactCurveConstruction!;
   second.point([2,0,0]);const done=f.interactiveSessionRef.current!.exactCurveConstruction!;
   const frozenSession=f.interactiveSessionRef.current!,cached=done.preview([2,3,0]);
   expect(cached).not.toBeNull();expect(exactPointDraftPreviewCurrentV2(frozenSession)).toBe(true);
   if(flag==="aba"){f.change({layerVersion:1,layerName:"Default"});f.change({layerVersion:2,layerName:"Walls"});}
-  if(flag==="selection")f.change({selectionVersion:2});
   if(flag==="revision")f.change({lease:{...lease,revision:3}});
   if(flag==="document")f.change({session:{}});
   if(flag==="locked"||flag==="hidden"){const g=graph(),layers=g.layers.map((l,i)=>i===0?{...l,locked:flag==="locked",visible:flag!=="hidden"}:l);
@@ -223,7 +229,7 @@ it.each(["aba","selection","revision","document","locked","hidden","cancel"] as 
   expect(done.preview([2,3,0])).toBeNull();done.finish?.();await Promise.resolve();
   expect(f.execute).not.toHaveBeenCalled();expect(f.executeParsedBody).not.toHaveBeenCalled();
 });
-it.each(["Polyline _Mode=Arc","Rectangle _Rounded","Polygon Star","Polyline Points=0,0,0|2,0,0","Rectangle Width=2m Height=3m"] as const)("does not promote %s to authored geometry",async cmd=>{
+it.each(["Polyline _Mode=Arc","Rectangle _Rounded","Polygon Star"] as const)("does not promote %s to authored geometry",async cmd=>{
   const f=dispatchFixture();await f.run(cmd);expect(f.interactiveSessionRef.current).toBeNull();expect(f.execute).not.toHaveBeenCalled();expect(f.executeParsedBody).not.toHaveBeenCalled();
 });
 it("refuses unbound authored path and retains the old no-graph ordinary path",async()=>{
@@ -250,11 +256,24 @@ it("honors numeric length, in-command Undo and Close before a single authored na
 it.each(["missing","ambiguous","hidden","locked","unreadable","unavailable","macro","owned"] as const)("rejects %s before starting an authored Rectangle",async flag=>{
   const f=dispatchFixture(),g=graph();
   if(flag==="missing")f.change({layerName:"not a native layer"});
-  if(flag==="ambiguous")f.change({view:{...f.read().view!,documentGraph:{...g,layers:[...g.layers,row(uuid(13),"WALLS")]}}});
+  if(flag==="ambiguous")f.change({view:{...f.read().view!,documentGraph:{...g,layers:[...g.layers,row(uuid(13),"Walls")]}}});
   if(flag==="hidden"||flag==="locked")f.change({view:{...f.read().view!,documentGraph:{...g,layers:g.layers.map((l,i)=>i===0?{...l,visible:flag!=="hidden",locked:flag==="locked"}:l)}}});
   if(flag==="unreadable")f.change({view:undefined});
   if(flag==="unavailable")f.change({view:{...f.read().view!,documentGraph:{status:"unavailable",code:"badRead"}}});
   const parsed=resolveSketchCommandInput("Rectangle",false,false,{})!;
   await runParsedCommandV2(f.ports,flag==="macro"?{...parsed,inMacro:true}:parsed,flag==="owned"?()=>true:undefined);
   expect(f.interactiveSessionRef.current).toBeNull();expect(f.execute).not.toHaveBeenCalled();expect(f.executeParsedBody).not.toHaveBeenCalled();
+});
+
+it("uses exact name or native UUID rather than guessing casefold collisions",()=>{
+  const g=graph(),layers=[...g.layers,row(uuid(13),"WALLS")];
+  const exact=fixture({...g,layers},"Walls"),upper=fixture({...g,layers},"WALLS"),ambiguous=fixture({...g,layers},"wAlLs"),byId=fixture({...g,layers},uuid(13));
+  expect(requireReady(exact.capture()).wrap(line,lease)).toEqual({kind:"ready",command:wrapped(line,layer)});
+  expect(requireReady(upper.capture()).wrap(line,lease)).toEqual({kind:"ready",command:wrapped(line,uuid(13))});
+  expect(ambiguous.capture().kind).toBe("rejected");
+  expect(requireReady(byId.capture()).wrap(line,lease)).toEqual({kind:"ready",command:wrapped(line,uuid(13))});
+});
+it.each(["rectangle","circle","arc","nurbs_curve","cylinder","sphere","cone","planar_srf","extrude_profile","loft_sections","box_mm"] as const)("wraps canonical native %s without modifying fields",kind=>{
+  const capture=requireReady(fixture().capture()),geometry={type:kind,id:"native"};
+  expect(capture.wrap(geometry,lease)).toEqual({kind:"ready",command:wrapped(geometry)});
 });

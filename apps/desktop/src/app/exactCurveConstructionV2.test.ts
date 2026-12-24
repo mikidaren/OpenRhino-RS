@@ -165,3 +165,17 @@ describe("live exact curve construction",()=>{
     expect(matchesSurfacePreparationV2(offset,{type:"offset2d",id:"output"})).toBe(false);
   });
 });
+
+it("authorizes the Rust-derived extrusion descriptor on its captured native layer, not an arbitrary imported archive",async()=>{
+  const f=fixture(),wrapped={type:"document_edit",edit:{kind:"create_on_layer",edit:{geometry:{type:"sweep1",id:"output"}}}};
+  const creation={kind:"ready" as const,authored:true,current:()=>true,wrap:vi.fn(()=>({kind:"ready" as const,command:wrapped}))};
+  f.tool.start("ExtrudeCrv","","m",frame,undefined,creation);
+  f.tool.pick(pick);f.tool.finish();f.mode()!.exactCurveConstruction!.text("2m");await flush();
+  const request={type:"extrude_curve",frame,profile:"source",bodyId:"output",distance:2,solid:undefined,authored:true};
+  expect(f.prepare).toHaveBeenCalledWith({documentId:"doc",revision:1},request);
+  expect(creation.wrap).toHaveBeenCalledWith({type:"sweep1",id:"output"},{documentId:"doc",revision:1});
+  expect(f.execute).toHaveBeenCalledOnce();expect(f.execute).toHaveBeenCalledWith({documentId:"doc",revision:1},wrapped);
+  expect(matchesSurfacePreparationV2(request,{type:"sweep1",id:"output"})).toBe(true);
+  expect(matchesSurfacePreparationV2(request,{type:"extrude_profile_options",id:"output"})).toBe(true);
+  expect(matchesSurfacePreparationV2(request,{type:"import_brep",archive:JSON.stringify({schema:"tomo.brep/2",id:"output"})})).toBe(false);
+});

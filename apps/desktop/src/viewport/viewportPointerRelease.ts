@@ -54,7 +54,7 @@ export function createPointerRelease(
       lockedCurves:[...lockedCurveRef.current,...exactUi.current.hiddenCurveIds],
       lockedBodies:[...lockedRef.current,...exactUi.current.hiddenMeshIds],modelRayAt,
       ordinary:()=>[...recordsRef.current.map(r=>r.object),...pickCurvesRef.current],
-      paneHeight:()=>wrap.getBoundingClientRect().height/(layoutRef.current==="4view"?2:1),
+      paneHeight:()=>{const r=wrap.getBoundingClientRect();return paneRectForPreset(down.pane,r.width,r.height).height;},
       paneAtClient,pickCameraKey,allows:kind=>passesSelectionFilter(kind,selectionFilterRef.current),
     },e,down,intent);
   };
@@ -156,6 +156,10 @@ export function createPointerRelease(
     if((batchSelect||batchThen)&&sessionRef.current!==down.sessionAtDown)return;
 
     if (down.interactive) {
+      // A frame-free first exact point (Box/Contour) still belongs to the
+      // command that received pointerdown, not a replacement command.
+      if ((down.sessionAtDown?.exactDocumentPoint||sessionRef.current?.exactDocumentPoint) &&
+          down.sessionAtDown!==sessionRef.current) return;
       /* Interactive LMB click: snapped 3D point pick (no marquee / object select). */
       if (dist < 5) {
         if(down.packedProofAtDown){
@@ -175,6 +179,7 @@ export function createPointerRelease(
         if (down.facePlane !== sessionRef.current?.facePlane) return;
         const cachedPick = lastHoverPickRef.current;
         const currentPointSession=sessionRef.current, pointFrame=currentPointSession?.viewportPointFrame;
+        if(paneAtClient(e.clientX,e.clientY)!==down.pane)return;
         const expectedPlane=pointFrame?.basePlane??pointFrame?.plane;
         if((pointFrame||down.sessionAtDown?.viewportPointFrame)&&(!pointFrame||down.sessionAtDown!==currentPointSession||paneAtClient(e.clientX,e.clientY)!==down.pane||cplaneRef.current!==expectedPlane||(!pointFrame.anyPane&&(down.pane!==pointFrame.preset||layoutRef.current!=="single"))))return;
         if((currentPointSession?.exactCurveConstruction?.finish||down.sessionAtDown?.exactCurveConstruction?.finish)&&down.sessionAtDown!==currentPointSession)return;
@@ -250,7 +255,7 @@ export function createPointerRelease(
           // point elsewhere; that no longer authorizes a topological split.
           const receiptMatches=snap?.pencilEdge?.point.every((n,i)=>n===computed.point[i]);
           cb.onViewportPickPoint?.(computed.point,snap?.pencilEdge && !receiptMatches
-            ? {...snap,pencilEdge:undefined} : snap,undefined,pointFrame&&currentPointSession?{session:currentPointSession,frame:pointFrame,generation:down.interactionGeneration}:undefined);
+            ? {...snap,pencilEdge:undefined} : snap,undefined,currentPointSession?{session:currentPointSession,frame:pointFrame,generation:down.interactionGeneration,pane:down.pane}:undefined);
         }
       }
       return;

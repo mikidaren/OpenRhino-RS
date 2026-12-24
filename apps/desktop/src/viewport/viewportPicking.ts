@@ -35,7 +35,7 @@ import {
   ndcForClient,
   paneAtClient,
   paneRectForPreset,
-  type ContainerRect,
+  type ContainerRect, type ViewportSurface,
 } from "./cameraFitting";
 import type { Pt } from "../core/geometry/math";
 
@@ -56,6 +56,7 @@ export interface SubDPickState {
 export interface ViewportPickHost {
   /** Canvas wrapper client rect; null when unmounted. */
   containerRect: () => ContainerRect | null;
+  surface?: (rect:ContainerRect|null)=>ViewportSurface|null|undefined;
   layout: () => ViewportLayout;
   activePreset: () => CameraPreset;
   panes: ReadonlyMap<CameraPreset, PaneState>;
@@ -86,7 +87,16 @@ export interface ViewportPickHost {
 
 function paneRect(host: ViewportPickHost, preset: CameraPreset): PaneRect {
   const rect = host.containerRect();
-  return paneRectForPreset(host.layout(), preset, rect?.width ?? 1, rect?.height ?? 1);
+  return paneRectForPreset(host.layout(),preset,rect?.width??1,rect?.height??1,host.surface?.(rect));
+}
+
+function pickNdc(host:ViewportPickHost,x:number,y:number,preset:CameraPreset) {
+  const rect=host.containerRect();
+  return ndcForClient(x,y,rect,host.layout(),preset,host.surface?.(rect));
+}
+function pickPane(host:ViewportPickHost,x:number,y:number) {
+  const rect=host.containerRect();
+  return paneAtClient(x,y,rect,host.layout(),host.activePreset(),host.surface?.(rect));
 }
 
 /** Picking ray for `preset`, with the pane-appropriate line threshold. */
@@ -98,7 +108,7 @@ export function modelRayAt(
 ): THREE.Raycaster | null {
   const pane = host.panes.get(preset);
   if (!pane) return null;
-  const ndc = ndcForClient(clientX, clientY, host.containerRect(), host.layout(), preset);
+  const ndc = pickNdc(host,clientX,clientY,preset);
   if (!ndc) return null;
   pane.camera.updateMatrixWorld();
   pane.camera.updateProjectionMatrix();
@@ -124,7 +134,7 @@ export function contextHitAt(
   exactObject = false,
   readOnly?: ReadonlySet<string>,
 ): FrontHit {
-  if (paneAtClient(x, y, host.containerRect(), host.layout(), host.activePreset()) !== preset ||
+  if (pickPane(host,x,y) !== preset ||
       host.clippingEnabled() || host.gumballHit(x, y)) return { kind: "blocked" };
   const ray = modelRayAt(host, x, y, preset);
   if (!ray) return { kind: "blocked" };
@@ -213,7 +223,7 @@ export function pickCameraKey(host: ViewportPickHost, preset: CameraPreset): str
   const pane = host.panes.get(preset);
   const rect = host.containerRect();
   if (!pane || !rect) return "";
-  const area = paneRectForPreset(host.layout(), preset, rect.width, rect.height);
+  const area = paneRectForPreset(host.layout(),preset,rect.width,rect.height,host.surface?.(rect));
   return pickViewKey(pane.camera, { ...area, left: rect.left + area.left, top: rect.top + area.top });
 }
 
@@ -227,7 +237,7 @@ export function pickLightOrAnnotationAt(
   const none = { lightId: null, annotationId: null };
   const pane = host.panes.get(preset);
   if (!pane) return none;
-  const ndc = ndcForClient(clientX, clientY, host.containerRect(), host.layout(), preset);
+  const ndc = pickNdc(host,clientX,clientY,preset);
   if (!ndc) return none;
   pane.camera.updateMatrixWorld();
   const ray = new THREE.Raycaster();
@@ -265,7 +275,7 @@ export function pickGripAt(
   if (host.gripHandles.length === 0) return null;
   const pane = host.panes.get(preset);
   if (!pane) return null;
-  const ndc = ndcForClient(clientX, clientY, host.containerRect(), host.layout(), preset);
+  const ndc = pickNdc(host,clientX,clientY,preset);
   if (!ndc) return null;
   const ray = new THREE.Raycaster();
   ray.setFromCamera(ndc, pane.camera);
@@ -358,11 +368,11 @@ export function pickSubDControl(
  * depth of distinct residents are checked before choosing a triangle. */
 export function frontRectangleRegionAt(host: ViewportPickHost, clientX: number, clientY: number) {
   if (!host.sketchPullRectangleRegion() || host.layout() !== "single" || host.activePreset() !== "perspective" ||
-      paneAtClient(clientX, clientY, host.containerRect(), host.layout(), host.activePreset()) !== "perspective" ||
+      pickPane(host,clientX,clientY) !== "perspective" ||
       host.turntable() || host.pencilReferenceClipped() ||
       !host.passesSelectionFilter("subObject", host.selectionFilter)) return;
   const pane = host.panes.get("perspective");
-  const ndc = ndcForClient(clientX, clientY, host.containerRect(), host.layout(), "perspective");
+  const ndc = pickNdc(host,clientX,clientY,"perspective");
   if (!pane || !ndc || Math.abs(ndc.x) > 1 || Math.abs(ndc.y) > 1) return;
   const camera = pane.camera, ray = new THREE.Raycaster(), point = new THREE.Vector3();
   camera.updateMatrixWorld(); ray.setFromCamera(ndc, camera);
@@ -413,7 +423,7 @@ export function pickSubObjectAt(
   if (!host.subD.postSelect && !host.passesSelectionFilter("subObject", host.selectionFilter)) return null;
   const pane = host.panes.get(preset);
   if (!pane) return null;
-  const ndc = ndcForClient(clientX, clientY, host.containerRect(), host.layout(), preset);
+  const ndc = pickNdc(host,clientX,clientY,preset);
   if (!ndc) return null;
   const locked = new Set(host.lockedIds);
   // A tool must never reach through the locked foreground to edit a face behind it.
@@ -495,13 +505,13 @@ export function singlePhysicalEdge(
 ): PhysicalEdgePick | undefined {
   const pane = host.panes.get(preset);
   const bounds = host.containerRect();
-  if (!pane || !bounds || paneAtClient(x, y, bounds, host.layout(), host.activePreset()) !== preset) return;
+  if (!pane || !bounds || pickPane(host,x,y) !== preset) return;
   const px = x - bounds.left, py = y - bounds.top;
   const picks = pickComponentEdges(host, { startX: px + 5, curX: px - 5, startY: py - 5, curY: py + 5 }, preset);
   if (picks.physical.length !== 1 || picks.subd.length) return;
   const candidate = picks.physical[0]!;
   // A bounded hit is read-only; never select it through a closer surface.
-  const ndc = ndcForClient(x, y, host.containerRect(), host.layout(), preset);
+  const ndc = pickNdc(host,x,y,preset);
   if (!ndc) return;
   const camera = pane.camera;
   const a = new THREE.Vector3(...candidate.a).project(camera);

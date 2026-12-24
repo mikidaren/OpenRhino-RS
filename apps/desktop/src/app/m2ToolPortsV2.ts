@@ -17,7 +17,7 @@ export type M2ToolPorts={
 };
 export type M2PickMode="replace"|"add"|"remove"|"toggle";
 export type M2Tool={
-  start(name:string,raw:string,units:MeasurementUnit,chart:KernelDisplayPlacementV2,authorized?:()=>boolean):boolean;
+  start(name:string,raw:string,units:MeasurementUnit,chart:KernelDisplayPlacementV2,authorized?:()=>boolean,creation?:import("./exactLayerCreationV2").ExactLayerCreationV2):boolean;
   pick(hit:EditHit):boolean;pickGroup?(hits:EditHit[],mode:M2PickMode):boolean;
   finish():boolean|Promise<boolean>;text(raw:string):boolean;cancel(announce?:boolean):boolean;active():boolean;
 };

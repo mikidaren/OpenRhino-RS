@@ -2,7 +2,7 @@
 //! Canonical typed commands do the geometry and own preview/execute/history.
 use serde::Deserialize;
 #[path = "point_curves_v2.rs"]
-mod point_curves;
+pub(crate) mod point_curves;
 use std::collections::BTreeSet;
 use std::f64::consts::PI;
 use tomo_geom::{Plane,Vec3};
@@ -10,6 +10,7 @@ use tomo_nurbs::{ControlPoint, NurbsCurve};
 use tomo_nurbs::brep::v2::{
     command::{EntityIdV2, KernelCommandV2, KernelEntityV2},
     session::KernelSessionV2,
+    session_document::{AuthoredProfileV2, AuthoredLoftSectionV2},
     BodyId, Curve3D, RigidPlacement, ShellKind,
     sweep_extrude::{create_extrude_profile, create_loft, create_planar_srf, PlanarProfile, ProfileSegment},
 };
@@ -21,10 +22,10 @@ enum Feature {
     Revolve { body_id: BodyId, profile: EntityIdV2, origin: Vec3, axis: Vec3, radians: f64 },
     Sweep1 { body_id: BodyId, profile: EntityIdV2, rail: EntityIdV2 },
     Sweep2 { body_id: BodyId, profile: EntityIdV2, rail_a: EntityIdV2, rail_b: EntityIdV2 },
-    ExtrudeCurve { body_id: BodyId, profile: EntityIdV2, frame: Plane, distance: f64, solid: Option<bool>, #[serde(default)] both_sides: bool },
+    ExtrudeCurve { body_id: BodyId, profile: EntityIdV2, frame: Plane, distance: f64, solid: Option<bool>, #[serde(default)] both_sides: bool, #[serde(default)] authored: bool },
     OffsetCurve { body_id: BodyId, profile: EntityIdV2, frame: Plane, side_point: Vec3, distance: Option<f64> },
-    PlanarSrfCurves { body_id: BodyId, curves: Vec<EntityIdV2>, frame: Plane },
-    LoftCurves { body_id: BodyId, sections: Vec<EntityIdV2> },
+    PlanarSrfCurves { body_id: BodyId, curves: Vec<EntityIdV2>, frame: Plane, #[serde(default)] authored: bool },
+    LoftCurves { body_id: BodyId, sections: Vec<EntityIdV2>, #[serde(default)] authored: bool },
 }
 fn curve<'a>(session:&'a KernelSessionV2, id:&EntityIdV2) -> Result<&'a Curve3D,String> {
     match session.entity(id) {
@@ -50,14 +51,14 @@ pub(crate) fn prepare_surface_feature(session:&KernelSessionV2, raw:&str) -> Res
     Ok(match feature {
         Feature::CurvePoints { body_id, points, mode, degree, closed } =>
             point_curves::prepare(EntityIdV2(body_id.0), points, mode, degree, closed)? ,
-        Feature::ExtrudeCurve { body_id,profile,frame,distance,solid,both_sides } =>
-            extrude(body_id,curve(session,&profile)?,frame,distance,solid,both_sides)?,
+        Feature::ExtrudeCurve { body_id,profile,frame,distance,solid,both_sides,authored } =>
+            extrude(body_id,curve(session,&profile)?,frame,distance,solid,both_sides,authored)?,
         Feature::OffsetCurve { body_id,profile,frame,side_point,distance } =>
             offset(EntityIdV2(body_id.0),curve(session,&profile)?,frame,side_point,distance)?,
-        Feature::PlanarSrfCurves { body_id, curves, frame } =>
-            planar_srf_curves(session, body_id, &curves, frame)?,
-        Feature::LoftCurves { body_id, sections } =>
-            loft_curves(session, body_id, &sections)?,
+        Feature::PlanarSrfCurves { body_id, curves, frame, authored } =>
+            planar_srf_curves(session, body_id, &curves, frame, authored)?,
+        Feature::LoftCurves { body_id, sections, authored } =>
+            loft_curves(session, body_id, &sections, authored)?,
 
         Feature::Revolve { body_id,profile,origin,axis,radians } => KernelCommandV2::Revolve {
             id:body_id,placement,profile:curve(session,&profile)?.clone(),
@@ -135,7 +136,7 @@ fn offset(
         _ => Err("No exact offset is certified for this curve type.".into()),
     }
 }
-fn extrude(id:BodyId,source:&Curve3D,frame:Plane,distance:f64,solid:Option<bool>,both_sides:bool)->Result<KernelCommandV2,String>{
+fn extrude(id:BodyId,source:&Curve3D,frame:Plane,distance:f64,solid:Option<bool>,both_sides:bool,authored:bool)->Result<KernelCommandV2,String>{
     validate_request(frame,distance)?;
     if both_sides {
         if solid == Some(false) {
@@ -187,11 +188,18 @@ fn extrude(id:BodyId,source:&Curve3D,frame:Plane,distance:f64,solid:Option<bool>
         if solid==Some(false){return Err("An uncapped closed exact profile is not yet supported.".into());}
         let body = if both_sides {
             tomo_nurbs::brep::v2::extrude_options::extrude_direction(
-                id, &profile, frame.normal, distance, true, TOL,
+                id.clone(), &profile, frame.normal, distance, true, TOL,
             )
         } else {
-            create_extrude_profile(id, &profile, displacement, TOL)
+            create_extrude_profile(id.clone(), &profile, displacement, TOL)
         }.map_err(|e|e.to_string())?;
+        if authored {
+            return if both_sides {
+                Ok(KernelCommandV2::ExtrudeProfileOptions { id, profile, direction:frame.normal, distance, both_sides:true })
+            } else {
+                Ok(KernelCommandV2::ExtrudeProfile { id, profile:authored_profile(profile)?, displacement })
+            };
+        }
         return Ok(KernelCommandV2::ImportBrep{archive:serde_json::to_string(&body).map_err(|e|e.to_string())?});
     }
     if solid==Some(true){return Err("A solid extrusion needs a closed exact profile.".into());}
@@ -205,7 +213,7 @@ fn extrude(id:BodyId,source:&Curve3D,frame:Plane,distance:f64,solid:Option<bool>
 /// closed coplanar circle or degree-one line chain. The first curve selects
 /// the orthonormal basis; every other curve must lie on that same plane.
 fn planar_srf_curves(
-    session: &KernelSessionV2, id: BodyId, curve_ids: &[EntityIdV2], fallback_frame: Plane,
+    session: &KernelSessionV2, id: BodyId, curve_ids: &[EntityIdV2], fallback_frame: Plane, authored:bool,
 ) -> Result<KernelCommandV2, String> {
     if curve_ids.is_empty() || curve_ids.len() > 33 {
         return Err("Exact PlanarSrf requires between one and 33 curves.".into());
@@ -327,19 +335,25 @@ fn planar_srf_curves(
     if holes.len() > 32 || outer.len() + holes.iter().map(Vec::len).sum::<usize>() > 256 {
         return Err("The exact PlanarSrf profile is too complex.".into());
     }
-    let body = create_planar_srf(id, &PlanarProfile { frame: basis, outer, holes }, TOL)
+    let profile = PlanarProfile { frame: basis, outer, holes };
+    let body = create_planar_srf(id.clone(), &profile, TOL)
         .map_err(|e| e.to_string())?;
     if body.shells.len() != 1 || body.shells[0].kind != ShellKind::Open || body.faces.len() != 1 {
         return Err("The exact PlanarSrf did not produce a single open sheet.".into());
     }
+    if authored { return Ok(KernelCommandV2::PlanarSrf { id, profile: authored_profile(profile)? }); }
     Ok(KernelCommandV2::ImportBrep {
         archive: serde_json::to_string(&body).map_err(|e| e.to_string())?,
     })
 }
 
+fn authored_profile(profile:PlanarProfile)->Result<AuthoredProfileV2,String>{
+    Ok(AuthoredProfileV2{frame:RigidPlacement::try_from(profile.frame).map_err(|e|e.to_string())?,outer:profile.outer,holes:profile.holes})
+}
+
 /// Exact open loft through two to eight open sections (lines or NURBS).
 fn loft_curves(
-    session: &KernelSessionV2, id: BodyId, section_ids: &[EntityIdV2],
+    session: &KernelSessionV2, id: BodyId, section_ids: &[EntityIdV2], authored:bool,
 ) -> Result<KernelCommandV2, String> {
     if section_ids.len() < 2 || section_ids.len() > 8 {
         return Err("Exact Loft requires between two and eight sections.".into());
@@ -370,9 +384,12 @@ fn loft_curves(
         };
         sections.push(section);
     }
-    let body = create_loft(id, &sections, 1e-8).map_err(|e| e.to_string())?;
+    let body = create_loft(id.clone(), &sections, 1e-8).map_err(|e| e.to_string())?;
     if body.shells.len() != 1 || body.shells[0].kind != ShellKind::Open {
         return Err("The exact Loft did not produce a single open shell.".into());
+    }
+    if authored {
+        return Ok(KernelCommandV2::LoftSections { id, sections:sections.into_iter().map(|c|AuthoredLoftSectionV2{degree:c.degree,knots:c.knots,controls:c.control_points.into_iter().map(|p|[p.pos.x,p.pos.y,p.pos.z,p.weight]).collect()}).collect() });
     }
     Ok(KernelCommandV2::ImportBrep {
         archive: serde_json::to_string(&body).map_err(|e| e.to_string())?,

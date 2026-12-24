@@ -4,9 +4,11 @@ import type { InteractivePreview } from "../types/blueprint";
 import type { ExactPointDefinitionV2 } from "./exactPointCommandV2";
 import type { ExactPointCurvePreparationV2 } from "./exactSurfacePickToolV2";
 import type { Pt } from "./types";
+import {createPointCurveGhostV2} from "./exactCurveGhostV2";
 
 type Name = "Polyline" | "Curve" | "InterpCrv";
 type Context = Parameters<ExactPointDefinitionV2["start"]>[1];
+type Draft = NonNullable<ReturnType<ExactPointDefinitionV2["start"]>>&{hover?(point:Pt,repaint:()=>void):void;hoverInvalid?():void;acceptedPreview?():InteractivePreview|null};
 const EPS = 1e-9;
 const CURVE_LIMIT = 64;
 const POLYLINE_LIMIT = 4096;
@@ -41,8 +43,9 @@ const family=(name:Name):ExactPointDefinitionV2=>({
     const allowedDegree=(value:number)=>Number.isInteger(value) && value>=1 && value<=11 && (name!=="InterpCrv"||value===3);
     if (argument && !(name==="Polyline" && /^mode\s*=\s*line$/i.test(argument)) &&
         !(name!=="Polyline" && initialDegree!==undefined && allowedDegree(Number(initialDegree)))) return;
-    const make=(points:Pt[],degree?:number):ReturnType<ExactPointDefinitionV2["start"]>=>{
+    const make=(points:Pt[],degree?:number):Draft=>{
       const prior=points[points.length-1];
+      const ghost=name==="Polyline"?undefined:createPointCurveGhostV2(points,name==="Curve"?"controls":"interpolate",degree);
       const kind=name==="Curve"?"control point":name==="InterpCrv"?"point to interpolate":"polyline vertex";
       function add(point:Pt) {
         if (!finite(point) || (prior && (!Number.isFinite(between(prior,point)) || between(prior,point)<=EPS)))
@@ -87,11 +90,15 @@ const family=(name:Name):ExactPointDefinitionV2=>({
           }
           return {error:name+": enter coordinates"+(name==="Polyline"?" or aim and type a positive segment length":"")+"; unsupported options do not change geometry."};
         },
+        hover:ghost?.hover,
+        hoverInvalid:ghost?.invalidate,
+        acceptedPreview(){return points.length?{meshes:[],curves:[],markers:points.map(q=>[...q]),guideLines:points.slice(1).map((to,i)=>({from:points[i],to,dashed:name!=="Polyline"}))}:null;},
         preview(point):InteractivePreview|null {
           if (!prior || !finite(point)) return null;
           const trailing=between(prior,point);
+          const sampled=ghost?.preview(point);
           return {
-            meshes:[],curves:[],markers:points.map(q=>[...q]),
+            meshes:[],curves:sampled?[{kind:"Nurbs",points:sampled,closed:false}]:[],markers:points.map(q=>[...q]),
             guideLines:[...points.slice(1).map((to,i)=>({from:points[i],to,dashed:name!=="Polyline"})),
               ...(trailing>EPS&&Number.isFinite(trailing)?[{from:prior,to:point,dashed:true}]:[])],
             ...(name==="Polyline" && trailing>EPS && Number.isFinite(trailing)?

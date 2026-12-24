@@ -1,4 +1,4 @@
-import {independentLayerCreationRefusalV2,type captureExactLayerCreationV2,type ExactLayerCreationV2} from "../../exactLayerCreationV2";
+import {type captureExactLayerCreationV2,type ExactLayerCreationV2} from "../../exactLayerCreationV2";
 import {exactSceneCommandRefusalV2,needsExactSceneGuardV2} from "../../exactSceneCommandGuardV2";
 import {isOrderedBooleanNameV2} from "../../orderedBooleanV2";
 import {isM2EditV2} from "../../m2NamesV2";
@@ -29,8 +29,8 @@ import { PRIMITIVE_KINDS } from "../../constants";
 import { uid } from "../../sceneHelpers";
 import type { DocumentStore } from "../../documentStore";
 import type { LegacyCommandSnapshot,PendingExplicitEdit } from "./commandOwnership";
-import type { RhinoOptionsState,InteractiveSessionState } from "../../../types/blueprint";
-import type { CPlaneState } from "../../../viewport/cplane";
+import type { RhinoOptionsState,InteractiveSessionState,CameraPreset } from "../../../types/blueprint";
+import { effectiveCPlaneForPane,type CPlaneState } from "../../../viewport/cplane";
 import type { createExactLineStartGateV2,useExactLineAppToolV2 } from "../../exactLineAppToolV2";
 import type { useExactSolidPreviewV2 } from "../../useExactSolidPreviewV2";
 import type { AppLanguage } from "../../../i18n/index";
@@ -69,6 +69,7 @@ export interface RunParsedCommandV2Ports {
   runExactPrimitiveV2: (name: ExactPrimitiveNameV2, raw: string, argsOnly: boolean, authorized?: (() => boolean) | undefined) => Promise<void | "closed" | "quarantined" | "rejected" | "published" | "unchanged">;
   lineLayerReady: () => boolean;
   captureLayerCreation?:()=>ReturnType<typeof captureExactLayerCreationV2>;
+  readPane?:()=>CameraPreset; repaintPreview?:()=>void; paintNativePreview?:(ghost:import("../../m2ToolPortsV2").M2Ghost|undefined)=>void;
   exactMove: ReturnType<typeof useExactMoveAppToolV2>;
   exactAngle: ReturnType<typeof useExactAngleAppToolV2>;
   exactLine: ReturnType<typeof useExactLineAppToolV2>;
@@ -92,19 +93,16 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   if(needsExactSceneGuardV2(parsed.spec.name)){const refusal=exactSceneCommandRefusalV2(parsed.spec.name,parsed.rawArgs,{rhino:viewportInteractionProfile()==="rhino",activeOwner:!!exactV2.active?.(),eligibleBlank:exactEligible(),view:documentStore.getKernelReadProjectionV2?.()});
     if(refusal){log("info",refusal);return;}}
   const name=parsed.spec.name,raw=parsed.rawArgs,locked=exactV2.locked();
-  // Standalone creation (including typed analytic JSON with no picked source)
-  // is distinct from edits of current native objects. Point/Line and the
-  // explicitly admitted interactive paths use authored-layer transactions.
-  const authoredBoxPick=name==="Box"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession&&!interactiveSessionRef.current&&
-    viewportInteractionProfile()==="rhino"&&documentStore.getKernelReadProjectionV2?.()?.documentGraph?.status==="ready";
-  const authoredPathPick=(name==="Polyline"||name==="Rectangle"||name==="Polygon")&&
-    !keepsExplicitExactCurveV2(name,raw)&&!parsed.inMacro&&!ownsAiSession&&!interactiveSessionRef.current&&
-    viewportInteractionProfile()==="rhino"&&documentStore.getKernelReadProjectionV2?.()?.documentGraph?.status==="ready";
-  if(!authoredBoxPick&&!authoredPathPick&&name!=="Point"&&name!=="Line"&&(exactPointDefinitionV2(name)||isExactCurveV2(name)||isExactPrimitiveV2(name)||name==="ExtrudeContour"||
-    (name==="ExtrudeCrv"||name==="Loft"||name==="PlanarSrf")&&/^\s*\{/.test(raw))){
-    const refusal=independentLayerCreationRefusalV2(documentStore.getKernelReadProjectionV2?.(),!!exactV2.active?.(),exactV2.current?.());
-    if(refusal){log("info",name+": "+refusal);return;}
+  // Standalone creation always captures a real native layer when one exists.
+  const analyticCreation=(name==="ExtrudeCrv"||name==="Loft"||name==="PlanarSrf")&&/^\s*\{/.test(raw);
+  const independent=!!exactPointDefinitionV2(name)||isExactCurveV2(name)||isExactPrimitiveV2(name)||name==="Line"||name==="ExtrudeContour"||["ExtrudeCrv","ExtrudeCrvSolid","PlanarSrf","Loft"].includes(name);
+  const creation=independent?ports.captureLayerCreation?.():undefined;
+  if(creation?.kind==="rejected"){log("info",name+": "+creation.reason);return;}
+  if(independent&&documentStore.getKernelReadProjectionV2?.()?.documentGraph?.status==="ready"&&!creation){
+    log("info",name+": choose a current native layer and try again.");return;
   }
+  const layerCurrent=()=>creation?.current()??lineLayerReady();
+  const effectivePlane=()=>effectiveCPlaneForPane(cplaneRef.current,ports.readPane?.()??"perspective");
   primitiveGate.reset();
   featurePicker.cancel(false);
   const rhino=viewportInteractionProfile()==="rhino";
@@ -113,14 +111,14 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   if(isM2EditV2(name,raw)&&!(isOrderedBooleanNameV2(name)&&exactPicks.get().body?.previous)&&(locked||rhino&&(exactEligible()||name==="Sphere"))){
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
     if(!rhino||parsed.inMacro||ownsAiSession||interactiveSessionRef.current){log("info",name+": use standalone exact Rhino input.");return;}
-    if(name==="Sphere"&&!lineLayerReady()){log("info","Sphere: this creation mode requires the writable Default layer. No geometry changed.");return;}
+    if(name==="Sphere"&&!layerCurrent()){log("info","Sphere: choose a writable layer and try again.");return;}
     const plane=cplaneRef.current,units=rhinoOptionsRef.current.units,session=documentStore.session,epoch=viewportInteractionGeneration(),ticket=primitiveGate.request();
-    const allowed=()=>ticket()&&(name!=="Sphere"||lineLayerReady())&&session===documentStore.session&&plane===cplaneRef.current&&units===rhinoOptionsRef.current.units&&isCurrentViewportGesture(epoch);
+    const allowed=()=>ticket()&&(name!=="Sphere"||layerCurrent())&&session===documentStore.session&&plane===cplaneRef.current&&units===rhinoOptionsRef.current.units&&isCurrentViewportGesture(epoch);
     if(!locked){
       if(name!=="Sphere"||!exactEligible()){log("info",name+": select geometry in a writable exact document first.");return;}
       if(!await exactV2.ensure(()=>allowed()&&exactEligible())||!allowed())return;
     }
-    if(allowed())exactCurveEdit.start(name,raw,units,exactFrameFromCPlaneV2(plane),allowed);
+    if(allowed())exactCurveEdit.start(name,raw,units,exactFrameFromCPlaneV2(name==="Sphere"?effectivePlane():plane),allowed,name==="Sphere"?creation:undefined);
     return;
   }
   if (locked && isOrderedExactEdit(name) && !(name==="Split"&&raw.trim())) {
@@ -155,9 +153,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   const pointDefinition=exactPointDefinitionV2(name);
   if(pointDefinition&&viewportInteractionProfile()==="rhino"&&!keepsExplicitExactCurveV2(name,raw)){
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
-    const captured=name==="Point"||authoredPathPick?ports.captureLayerCreation?.():undefined;
-    if(captured?.kind==="rejected"){log("info",name+": "+captured.reason);return;}
-    if(authoredPathPick&&!captured?.authored){log("info",name+": current native layer capture unavailable. No geometry changed.");return;}
+    const captured=creation;
     if(parsed.inMacro||ownsAiSession||!ports.setArraySession||!(locked||exactEligible())||!(captured?.current()??lineLayerReady())){
       log("info",name+": use standalone exact Rhino input on a supported writable layer. No geometry changed.");
       return;
@@ -165,8 +161,8 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     const units=rhinoOptionsRef.current.units,plane=cplaneRef.current,epoch=viewportInteractionGeneration();
     const session=documentStore.session,revision=documentStore.revision;
     startExactPointCommandV2(pointDefinition,{
-      name,raw,context:{id:uid(name.startsWith("Plane")||name==="SrfPt"?"body":name==="Point"||name==="Points"?"point":"curve"),plane,units},
-      operation:exactV2,eligible:exactEligible,session:()=>interactiveSessionRef.current,creation:captured,
+      name,raw,context:{id:uid(name.startsWith("Plane")||name==="SrfPt"||isExactPrimitiveV2(name)?"body":name==="Point"||name==="Points"?"point":"curve"),plane,units},
+      operation:exactV2,eligible:exactEligible,session:()=>interactiveSessionRef.current,creation:captured,readPane:ports.readPane,repaintPreview:ports.repaintPreview,paintNativePreview:ports.paintNativePreview,
       current:()=>documentStore.session===session&&documentStore.revision===revision&&cplaneRef.current===plane&&
         rhinoOptionsRef.current.units===units&&isCurrentViewportGesture(epoch)&&(captured?.current()??lineLayerReady()),
       setSession:ports.setArraySession,log,
@@ -224,11 +220,11 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   if(locked&&(isExactCurveConstructionV2(name)||name==="ExtrudeCrvSolid")&&!isExactJsonCommandDraft(name+" "+raw)){
     solidTool.cancel();exactCurveEdit.cancel(false);
     if(parsed.inMacro||ownsAiSession||name==="ExtrudeCrvSolid"&&raw.trim())log("info",name+": use a standalone viewport curve pick.");
-    else exactSurface.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(cplaneRef.current));
+    else exactSurface.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(effectivePlane()),creation);
     return;
   }
   if(name==="ExtrudeCrvSolid"){log("info",name+": use a writable exact Rhino document with a closed planar curve.");return;}
-  if(!isExactSolidFeatureV2(name))solidTool.cancel(); if(locked&&isExactSurfaceFeatureV2(name)&&!isExactJsonCommandDraft(name+" "+raw)){exactCurveEdit.cancel(false);if(!parsed.inMacro&&!ownsAiSession)exactSurface.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(cplaneRef.current));else log("info","Exact "+name+" needs ordered viewport picks, not a macro.");return;} if(!locked&&(name==="PlanarSrf"||name==="Loft")&&!isExactJsonCommandDraft(name+" "+raw)&&viewportInteractionProfile()==="rhino"&&exactEligible()){log("info","Exact "+name+": draw or select exact curves first. No geometry changed.");return;} exactSurface.cancel(false); if(locked&&isExactCurveEditV2(name)){if(!parsed.inMacro&&!ownsAiSession)exactCurveEdit.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(cplaneRef.current));else log("info","Exact "+name+" needs ordered viewport picks, not a macro.");return;} exactCurveEdit.cancel(false); if(isExactCurveV2(name)&&(locked||viewportInteractionProfile()==="rhino"&&exactEligible())){const plane=cplaneRef.current,units=rhinoOptionsRef.current.units,session=documentStore.session,rev=documentStore.revision;return executeExactAppCurveV2(exactV2,name,raw,units,plane,uid("curve"),exactEligible,()=>documentStore.session===session&&documentStore.revision===rev&&cplaneRef.current===plane&&rhinoOptionsRef.current.units===units&&lineLayerReady()&&!interactiveSessionRef.current&&ownsAiSession?.()!==false,log);} if(locked&&name==="Delete"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession){
+  if(!isExactSolidFeatureV2(name))solidTool.cancel(); if(locked&&isExactSurfaceFeatureV2(name)&&!isExactJsonCommandDraft(name+" "+raw)){exactCurveEdit.cancel(false);if(!parsed.inMacro&&!ownsAiSession)exactSurface.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(effectivePlane()),creation);else log("info","Exact "+name+" needs ordered viewport picks, not a macro.");return;} if(!locked&&(name==="PlanarSrf"||name==="Loft")&&!isExactJsonCommandDraft(name+" "+raw)&&viewportInteractionProfile()==="rhino"&&exactEligible()){log("info","Exact "+name+": draw or select exact curves first. No geometry changed.");return;} exactSurface.cancel(false); if(locked&&isExactCurveEditV2(name)){if(!parsed.inMacro&&!ownsAiSession)exactCurveEdit.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(cplaneRef.current));else log("info","Exact "+name+" needs ordered viewport picks, not a macro.");return;} exactCurveEdit.cancel(false); if(isExactCurveV2(name)&&(locked||viewportInteractionProfile()==="rhino"&&exactEligible())){const plane=cplaneRef.current,units=rhinoOptionsRef.current.units,session=documentStore.session,rev=documentStore.revision;return executeExactAppCurveV2(exactV2,name,raw,units,effectivePlane(),uid("curve"),exactEligible,()=>documentStore.session===session&&documentStore.revision===rev&&cplaneRef.current===plane&&rhinoOptionsRef.current.units===units&&layerCurrent()&&!interactiveSessionRef.current&&ownsAiSession?.()!==false,log,creation);} if(locked&&name==="Delete"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession){
     const snapshot=exactPicks.get(),owner=exactV2.active(),lease=exactV2.current(),view=documentStore.getKernelReadProjectionV2();
     const targets=view&&view===viewV2?.view?resolveExactBatchSelectionV2(snapshot,viewV2)?.targets:undefined;
     if(!targets||!owner||!lease||snapshot.view?.documentId!==lease.documentId||snapshot.view?.revision!==lease.revision){
@@ -260,10 +256,9 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   if(locked&&name==="Angle"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession)return exactAngle.start();
   if(locked&&name==="SelNone"){handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];setSelectedMeshIds([]);setSelectedCurveIds([]);return;}
   const exactLineArgs=isExplicitExactLineV2(name,raw)&&exactEligible(),bareLine=name==="Line"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession&&viewportInteractionProfile()==="rhino"&&(locked||exactEligible());
-  let exactAuthorized=ownsAiSession,layerCreation:ExactLayerCreationV2|undefined;
+  let exactAuthorized=analyticCreation?()=>layerCurrent()&&ownsAiSession?.()!==false:ownsAiSession,layerCreation:ExactLayerCreationV2|undefined=creation;
   if(name==="Line"&&(locked||exactLineArgs||bareLine)){
-    const captured=ports.captureLayerCreation?.();
-    if(captured?.kind==="rejected"){log("info","Line: "+captured.reason+" No geometry changed.");return;}
+    const captured=creation;
     layerCreation=captured;
     if(!(layerCreation?.current()??lineLayerReady())){log("info","Exact Line requires a writable exact layer. No geometry changed.");return;}
     const ticket=lineStartGate.request(),doc=documentStore.session,epoch=viewportInteractionGeneration(),revision=documentStore.revision,units=rhinoOptionsRef.current.units;

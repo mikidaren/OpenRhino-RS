@@ -2,9 +2,10 @@ import { formatMeasurement, parseModelLength } from "../core/measurement";
 import type { InteractivePreview } from "../types/blueprint";
 import { dotPt, projectToCPlane, cplanePointToWorld, type CPlanePt as Pt } from "../viewport/cplane";
 import type { ExactPointDefinitionV2 } from "./exactPointCommandV2";
+import {typedExactInputPointV2} from "./pathExactPointCommandsV2";
 
 type Context = Parameters<ExactPointDefinitionV2["start"]>[1];
-type Draft = NonNullable<ReturnType<ExactPointDefinitionV2["start"]>>;
+type Draft = NonNullable<ReturnType<ExactPointDefinitionV2["start"]>>&{planePolicy:"plane"|"free"};
 type Step = ReturnType<Draft["step"]>;
 type Input = Parameters<Draft["step"]>[0];
 type RectangleMode = "corners" | "center" | "3point";
@@ -27,12 +28,6 @@ const snapToPlane=(ctx:Context,a:Pt,p:Pt)=>{
   const {u,v}=projectToCPlane(frame,p);
   return {frame,u,v};
 };
-function readWorldPoint(raw:string,ctx:Context):Pt|undefined{
-  const fields=raw.trim().replace(/^w/i,"").split(",");
-  if(fields.length!==3)return;
-  const values=fields.map(s=>parseModelLength(s,ctx.units));
-  return values.some(v=>v===null)?undefined:values as Pt;
-}
 const display=(ctx:Context, kind:"Rectangle"|"Polygon", points:Pt[], anchor:Pt,
   dimensions:number[], guideLines:InteractivePreview["guideLines"]=[]):InteractivePreview=>({
     curves:points.length ? [{kind,closed:true,points:points.map(xyz)}] : [],
@@ -102,7 +97,7 @@ export function rectangleExactPointStart(raw:string,ctx:Context):Draft|undefined
       return commit(p);
     };
     return {
-      prompt,points:chosen,
+      prompt,points:chosen,planePolicy:mode==="3point"?"free":"plane",
       ...(!a?{options:{Center:mode==="center"?"Yes":"No","3Point":mode==="3point"?"Yes":"No"}}:{}),
       ...(a&&mode!=="3point"&&fixedWidth===undefined&&fixedHeight===undefined?{
         constrainPoint(candidate:Pt,shift:boolean):Pt{
@@ -127,7 +122,7 @@ export function rectangleExactPointStart(raw:string,ctx:Context):Draft|undefined
           const asked=lower.startsWith("center")?"center":"3point";
           return rect(lower.endsWith("=no")?"corners":asked);
         }
-        const p=readWorldPoint(text,ctx);
+        const p=typedExactInputPointV2(text,ctx,chosen[chosen.length-1]);
         if(p)return pick(p);
         if(!a)return err(prompt);
         if(mode==="3point"){
@@ -187,7 +182,7 @@ export function polygonExactPointStart(raw:string,ctx:Context):Draft|undefined {
       return prepared?polyline(ctx,prepared.corners):err("Choose a nonzero inscribed radius.");
     };
     return {
-      prompt,points:center?[center]:[],canFinish:!sides,
+      prompt,points:center?[center]:[],canFinish:!sides,planePolicy:"plane",
       preview(p){
         const value=outline(p);
         return value&&center?display(ctx,"Polygon",value.corners,p,[value.r],[{from:center,to:p,dashed:true}]):null;
@@ -198,7 +193,7 @@ export function polygonExactPointStart(raw:string,ctx:Context):Draft|undefined {
         const input=step.text.trim();
         const n=count(input.replace(/^_?(?:numsides|sides)\s*=\s*/i,""));
         if(!sides || /^_?(?:numsides|sides)\s*=/i.test(input))return n?draft(n,center):err(prompt);
-        const p=readWorldPoint(input,ctx);
+        const p=typedExactInputPointV2(input,ctx,center);
         if(p)return pick(p);
         if(!center)return err(prompt);
         const r=parseModelLength(input.replace(/^radius\s*=\s*/i,""),ctx.units);

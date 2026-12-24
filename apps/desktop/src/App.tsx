@@ -789,7 +789,7 @@ export default function App() {
   const layoutPanelActions = bindDocumentLayout(documentStore.session);
   const viewportLayoutRef = useRef(viewportLayout);
   viewportLayoutRef.current = viewportLayout;
-  const cameraPresetRef = useRef(cameraPreset);
+  const cameraPresetRef = useRef(cameraPreset), activeModelPaneRef=useRef<CameraPreset>(cameraPreset);
   cameraPresetRef.current = cameraPreset;
   const displayModeRef = useRef(displayMode);
   displayModeRef.current = displayMode;
@@ -2842,7 +2842,7 @@ export default function App() {
       readLayer:()=>activeLayerRef.current,readLayerVersion:()=>activeLayerVersion.current,layerExists:name=>layersRef.current.some(l=>l.name.toLowerCase()===name.toLowerCase()),
       setSession(next) {interactiveSessionRef.current=next; setInteractiveSession(next); if(next)setLastCommand(next.commandName);},
       isPerspective: () => layoutModeRef.current !== "blueprint" && viewportLayoutRef.current === "single" &&
-        cameraPresetRef.current === "perspective" && !clippingPlaneRef.current.enabled && !clippingSectionsRef.current.some(s=>s.enabled), isModelView: () => layoutModeRef.current !== "blueprint", isClippingActive: () => clippingPlaneRef.current.enabled || clippingSectionsRef.current.some(s=>s.enabled), readActivePreset: () => cameraPresetRef.current, isSingleLayout: () => viewportLayoutRef.current === "single",
+        cameraPresetRef.current === "perspective" && !clippingPlaneRef.current.enabled && !clippingSectionsRef.current.some(s=>s.enabled), isModelView: () => layoutModeRef.current !== "blueprint", isClippingActive: () => clippingPlaneRef.current.enabled || clippingSectionsRef.current.some(s=>s.enabled), readActivePreset: () => viewportLayoutRef.current==="single"?cameraPresetRef.current:activeModelPaneRef.current, isSingleLayout: () => viewportLayoutRef.current === "single",
       isDefaultLayerWritable: () => activeLayerRef.current === "Default" &&
         layersRef.current.some(row => row.name === "Default" && !row.layerHidden && !row.layerLocked),
       isGrouped: () => !!groupEditCtxRef.current, contourBusy: () => !!activePrompt || wallToolBusy.current,
@@ -2893,7 +2893,7 @@ export default function App() {
   const handleInteractivePoint = useCallback(
     (point: Pt, snap?:unknown, curveId?:string,source?:import("./types/blueprint").InteractiveViewportPointSource) => {
       const session = interactiveSessionRef.current;
-      if (!session) return; if(session.exactDocumentPoint){session.exactDocumentPoint(point,source);return;} if(session.exactCurveConstruction){session.exactCurveConstruction.point(point);return;}
+      if (!session) return; if(session.exactDocumentPoint){session.exactDocumentPoint(point,source);return;} if(session.exactCurveConstruction){session.exactCurveConstruction.point(point,source);return;}
       if (dispatchWorkbenchPointV2(session, {line:exactLine, angle:exactAngle, move:exactMove, contour:exactContour}, point, snap, source)) return;
       if(session.commandName==="ComponentInsert"){finishLocalComponent(session,point);return;}
       if (session.chamferPick || session.filletPick) {
@@ -3713,7 +3713,7 @@ export default function App() {
     exactV2, exactSurface, lineStartGate, primitiveGate, exactPicks, clearExactSelectionV2,
     featurePicker, exactCurveEdit, viewV2, solidTool, exactArrayDraft:arrayPreview.tool, lang, handleClearSubObject, exactEligible,
     exactContour, runExactPrimitiveV2, lineLayerReady, captureLayerCreation, exactMove, exactAngle, exactLine, exactOrganization,exactSelectionCommand,
-    executeParsedBody, setArraySession:session=>{interactiveSessionRef.current=session;setInteractiveSession(session);},
+    readPane:()=>viewportLayoutRef.current==="single"?cameraPresetRef.current:activeModelPaneRef.current,repaintPreview:()=>setHoverPoint(p=>[...p] as Pt),paintNativePreview:paintBoxPreview, executeParsedBody, setArraySession:session=>{interactiveSessionRef.current=session;setInteractiveSession(session);},
     startProtectedSelection:name=>{
       const session=documentStore.session, revision=documentStore.revision, generation=viewportInteractionGeneration();
       startProtectedObjectPick(name,{
@@ -5442,7 +5442,7 @@ export default function App() {
             {knifeUI.panel}
             {matchUI.panel}
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
-            <ExactViewport3D selectionSource={exactPicks}
+            <ExactViewport3D selectionSource={exactPicks} onActiveModelPaneChange={preset=>{activeModelPaneRef.current=preset;}}
               kernelViewportV2={viewV2} readExactRootSelectionRef={readExactRootSelectionRef}
               onBeginExactGumballV2={onBeginExactGumballV2} onBeginExactSubGripV2={onBeginExactSubGripV2} onExactMarquee={onExactMarquee} exactSolidPreviewV2={solidTool.view} exactOutputPreviewV2={arrayPreview.view} exactUnionPreviewV2={unionPreview.view}
               kernelRead={kernelRead?.caches.length ? {view:kernelRead,resolve:documentStore.pickKernelDisplay.bind(documentStore),

@@ -33,7 +33,7 @@ export function orderedWorkbenchV2(ports:Omit<Parameters<typeof createOrderedExa
     return s.group?hits(s.group):s.body?(s.body.previous?[body(s.body.previous),body(s.body.pick)]:[body(s.body.pick)]):s.curve?[curve(s.curve)]:[];
   }
   const m1=createOrderedExactEditV2({...ports,selected}),m2=ports.makeExtra?.(selected);
-  const tool={start(...args:Parameters<typeof m1.start>){return m2?.start(...args)||m1.start(...args);},
+  const tool={start(...args:Parameters<M2Tool["start"]>){return m2?.start(...args)||m1.start(args[0],args[1],args[2],args[3],args[4]);},
     cancel(announce?:boolean){const a=m2?.cancel(announce);return m1.cancel(announce)||!!a;},
     active:()=>!!m2?.active()||m1.active(),finish:()=>m2?.active()?m2.finish():m1.finish(),
     text:(raw:string)=>m2?.active()?m2.text(raw):m1.text(raw),

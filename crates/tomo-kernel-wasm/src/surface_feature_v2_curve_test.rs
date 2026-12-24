@@ -370,7 +370,7 @@ fn extrude_both_sides_distinguishes_nonuniform_continuous_from_broken_degree_one
     let frame=Plane::xy();
     let nonuniform=NurbsCurve::new(1,vec![0.,0.,0.25,3.,7.,8.,8.],weighted(),true).unwrap();
     let prepared=extrude(BodyId("good".into()),&Curve3D::NurbsCurve{curve:nonuniform},
-        frame,2.,Some(true),true).unwrap();
+        frame,2.,Some(true),true,false).unwrap();
     let mut doc=KernelSessionV2::new("nonuniform").unwrap();
     doc.execute(prepared).unwrap();
     let b=imported_body(&doc,"good");
@@ -389,7 +389,7 @@ fn extrude_both_sides_distinguishes_nonuniform_continuous_from_broken_degree_one
     };
     assert!(doc.execute(authored).is_err());
     let err=extrude(BodyId("bad".into()), &Curve3D::NurbsCurve{curve:broken},
-        frame,2.,Some(true),true).unwrap_err();
+        frame,2.,Some(true),true,false).unwrap_err();
     assert!(err.contains("continuous and nonempty"),"{err}");
     assert_eq!(doc.export_checkpoint_json().unwrap(),before);
 }

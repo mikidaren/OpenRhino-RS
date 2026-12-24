@@ -4,10 +4,11 @@ import {crossPt,dotPt} from "../viewport/cplane";
 import type {ExactPointDefinitionV2} from "./exactPointCommandV2";
 import type {ExactCurveCommandV2} from "./exactCurveV2";
 import {exactPrimitiveV2Command} from "./exactPrimitiveV2";
+import {typedExactInputPointV2} from "./pathExactPointCommandsV2";
 
 type Pt=[number,number,number];
 type Context=Parameters<ExactPointDefinitionV2["start"]>[1];
-type Draft=NonNullable<ReturnType<ExactPointDefinitionV2["start"]>>;
+type Draft=NonNullable<ReturnType<ExactPointDefinitionV2["start"]>>&{planePolicy:"plane"|"free"};
 type Input=Parameters<Draft["step"]>[0];
 type Mode="centerCircle"|"diameter"|"circle3"|"centerArc"|"startArc"|"throughArc"|"directionArc"|"endDirectionArc"|"radiusArc";
 type State={mode:Mode; points:Pt[]; clockwise:boolean; radius?:number; centerDiameter?:boolean};
@@ -25,7 +26,6 @@ const positiveAngle=(angle:number)=>(angle+TAU)%TAU;
 const angularTolerance=(radius:number)=>Math.max(ANGLE_TOL,TOL/radius);
 function onPlane(v:Pt,n:Pt){return Math.abs(dotPt(v,n))<=Math.max(TOL,norm(v)*32*Number.EPSILON);}
 function radial(v:Pt,n:Pt){
-  if(!onPlane(v,n))return;
   return sub(v,scale(n,dotPt(v,n)));
 }
 function angleAt(v:Pt,s:Shape){return positiveAngle(Math.atan2(dotPt(v,s.y),dotPt(v,s.x)));}
@@ -170,6 +170,7 @@ function renderPreview(s:State,p:Pt,n:Pt,x:Pt,units:Context["units"]):Interactiv
 }
 
 function build(context:Context,s:State,n:Pt,x:Pt):Draft{
+  const planar = ["centerCircle","diameter","centerArc","radiusArc","directionArc","endDirectionArc"].includes(s.mode);
   const error=(message:string)=>({error:message});
   const update=(more:Partial<State>)=>build(context,{...s,...more},n,x);
   const apply=(g:Shape|undefined)=>{
@@ -181,9 +182,11 @@ function build(context:Context,s:State,n:Pt,x:Pt):Draft{
     if(input.kind==="finish")return error(prompt(s));
     if(input.kind==="text"){
       const text=input.text.trim().replace(/^_/,"");
-      if(!num&&s.mode==="centerCircle"&&/^diameter$/i.test(text))return update({mode:"diameter"});
+      if(!num&&s.mode==="centerCircle"&&/^(?:diameter|2point)$/i.test(text))return update({mode:"diameter"});
       if(!num&&s.mode==="centerCircle"&&/^3point$/i.test(text))return update({mode:"circle3"});
       if(!num&&s.mode==="centerArc"&&/^startpoint$/i.test(text))return update({mode:"startArc"});
+      const coordinate=typedExactInputPointV2(text,context,s.points[s.points.length-1]);
+      if(coordinate)return pick(coordinate);
       if(s.mode==="centerArc"){
         const d=/^(?:direction(?:\s*=\s*(cw|ccw))?|(cw|ccw))$/i.exec(text);
         if(d){const v=(d[1]??d[2])?.toLowerCase();return update({clockwise:v===undefined?!s.clockwise:v==="cw"});}
@@ -221,21 +224,20 @@ function build(context:Context,s:State,n:Pt,x:Pt):Draft{
       }
       return error(prompt(s));
     }
-    const p=input.point;
-    if(!finite(p))return error("Pick a finite point.");
+    return pick(input.point);
+  }
+  function pick(point:Pt){
+    const [a]=s.points,num=s.points.length;
+    if(!finite(point))return error("Pick a finite point.");
+    const p=planar&&a?add(a,radial(sub(point,a),n)):point;
     if(s.points.some(q=>norm(sub(p,q))<=TOL))return error("Pick a different point.");
     if(!num)return update({points:[p]});
     const needsThird=s.mode!=="centerCircle"&&s.mode!=="diameter";
-    if(num===1&&needsThird){
-      if((s.mode==="centerArc"||s.mode==="directionArc"||s.mode==="endDirectionArc"||s.mode==="radiusArc")&&!onPlane(sub(p,a),n))
-        return error("Pick a point on the arc plane.");
-      return update({points:[a,p]});
-    }
+    if(num===1&&needsThird)return update({points:[a,p]});
     return apply(geometry(s,p,n,x));
   }
-  const planar = ["centerCircle","diameter","centerArc","radiusArc","directionArc","endDirectionArc"].includes(s.mode);
   const plane={...context.plane,origin:planar&&s.points[0]?s.points[0]:context.plane.origin};
-  return {prompt:prompt(s),points:s.points,options:options(s),plane,step,preview:p=>renderPreview(s,p,n,x,context.units)};
+  return {prompt:prompt(s),points:s.points,options:options(s),plane,planePolicy:planar?"plane":"free",step,preview:p=>renderPreview(s,planar&&s.points[0]?add(s.points[0],radial(sub(p,s.points[0]),n)):p,n,x,context.units)};
 }
 const arcModes:Readonly<Record<string,Mode>>={
   center:"centerArc", startpoint:"startArc", "startpoint throughpoint":"throughArc", "startpoint direction":"directionArc",
@@ -246,8 +248,8 @@ function definition(mode:Mode,kind:"Circle"|"Arc"):ExactPointDefinitionV2{
     const tokens=raw.trim().toLowerCase().split(/\s+/).filter(Boolean).map(t=>t.replace(/^_/,"")).join(" ");
     let state:State={mode,points:[],clockwise:false};
     if(tokens){
-      if(kind==="Circle"&&mode==="centerCircle"&&["diameter","3point"].includes(tokens))
-        state={...state,mode:tokens==="diameter"?"diameter":"circle3"};
+      if(kind==="Circle"&&mode==="centerCircle"&&["diameter","2point","3point"].includes(tokens))
+        state={...state,mode:tokens==="3point"?"circle3":"diameter"};
       else if(kind==="Arc"&&Object.prototype.hasOwnProperty.call(arcModes,tokens))
         state={...state,mode:arcModes[tokens]};
       else if(kind==="Arc"&&/^direction\s*=\s*(cw|ccw)$/.test(tokens))

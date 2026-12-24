@@ -273,7 +273,7 @@ export function createProjectReplace({
         const exactPatch={graph,modelUnits,cplane,layoutSheet,commentGroups,annotations,layers,activeLayer,selectedMeshIds,selectedCurveIds,
           exactRegistry:null,sceneMeshes:[],sceneCurves:[],referenceImages:p.referenceImages??[]};
         if(!await adoptV2(v2Archive,coldCurrent,(candidate)=>{
-          const installed=publish(exactPatch,{opened:candidate,current:coldCurrent});
+          const installed=publish({...exactPatch,layers:candidate.projectMetadata.layers,activeLayer:candidate.projectMetadata.activeLayer},{opened:candidate,current:coldCurrent});
           if(installed)openedProjection=candidate.projection;
           return installed;
         })){

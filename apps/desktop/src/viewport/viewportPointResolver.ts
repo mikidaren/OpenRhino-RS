@@ -151,7 +151,7 @@ export function createViewportPointResolver({
     if(osnapSuspended())return null;
     return queryViewportOsnap(clientX, clientY, preset, {
       aids: aidsRef.current, options: optionsRef.current, layout: layoutRef.current,
-      panes: panesRef.current, canvasWrapEl: canvasWrapRef.current,
+      panes: panesRef.current, canvasWrapEl: canvasWrapRef.current,paneRectForPreset,
       candidates: snapCandidatesRef.current, segments: snapSegmentsRef.current,
       pickedPoints: sessionRef.current?.pickedPoints,
     }, facePoints, certify ? (segment, point, t) => certifyPencilEdge(segment, point, t, preset) : undefined);
@@ -316,7 +316,7 @@ export function createViewportPointResolver({
       aids: aidsRef.current,
       options: optionsRef.current,
       layout: layoutRef.current,
-      canvasWrapEl: canvasWrapRef.current,
+      canvasWrapEl: canvasWrapRef.current,paneRectForPreset,
       ndcForClient,
       findOsnapHit: capturePencilEdge && interactionProfileRef.current === "sketchup" && session?.commandName === "Line"
         ? (x:number,y:number,pane:CameraPreset)=>findOsnapHit(x,y,pane,undefined,true) : findOsnapHit,

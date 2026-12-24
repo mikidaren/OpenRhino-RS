@@ -67,3 +67,14 @@ it("does not make unsupported commands or concatenate macros", ()=>{
   expect(commands.Polygon.start("_NumSides=4 _Edge",ctx)).toBeUndefined();
   expect(commands.Rectangle.start("Width=3 Height=4",ctx)).toBeUndefined();
 });
+
+it("uses local CPlane and relative coordinates for corners rather than treating all triples as world coordinates",()=>{
+  const front={...ctx,plane:WORLD_FRONT_CPLANE};
+  const first=phase(text(phase(commands.Rectangle.start("",front)),"1,2"));
+  expect(first.points).toEqual([[1,0,2]]);
+  expect(file(text(first,"r3,4")).points).toEqual(points([1,0,2],[4,0,2],[4,0,6],[1,0,6]));
+  const poly=phase(commands.Polygon.start("_NumSides=4",front));
+  const center=phase(text(poly,"w1,3,5"));
+  expect(center.points).toEqual([[1,3,5]]);
+  expect(file(text(center,"r2,0")).points).toMatchObject([{x:3,y:3,z:5},expect.anything(),expect.anything(),expect.anything()]);
+});

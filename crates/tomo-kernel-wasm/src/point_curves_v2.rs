@@ -78,3 +78,40 @@ pub(crate) fn prepare(
 fn uniform_periodic_knots(degree: usize, control_count: usize) -> Vec<f64> {
     (0..control_count+degree+1).map(|i| i as f64 - degree as f64).collect()
 }
+
+// Stateless display-only sample of the very same canonical point-curve
+// preparation that the live session uses at commit. No session or entity
+// lookup/creation, no preview lease or history change.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreviewInput {
+    points: Vec<Vec3>,
+    mode: Mode,
+    degree: Option<usize>,
+    closed: bool,
+}
+
+pub(crate) fn preview(raw: &str) -> String {
+    use serde_json::json;
+    fn sample(raw: &str) -> Result<Vec<Vec3>, String> {
+        if raw.len() > 16 * 1024 {
+            return Err("Point curve preview is too large.".into());
+        }
+        let input: PreviewInput = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+        let KernelCommandV2::NurbsCurve { degree, knots, controls, closed, .. } =
+            prepare(EntityIdV2("point-curve-preview".into()), input.points, input.mode, input.degree, input.closed)?
+        else { return Err("Unexpected point-curve preparation.".into()); };
+        let curve = NurbsCurve::new(degree, knots, controls.into_iter().map(|[x,y,z,w]|
+            tomo_nurbs::ControlPoint::new(Vec3::new(x,y,z),w)).collect(), closed)
+            .map_err(|e| e.to_string())?;
+        let points = curve.to_polyline_curve(65).points;
+        if points.iter().any(|p| ![p.x,p.y,p.z].iter().all(|v|v.is_finite())) {
+            return Err("Nonfinite curve preview.".into());
+        }
+        Ok(points)
+    }
+    match sample(raw) {
+        Ok(points) => json!({"ok":true,"points":points}).to_string(),
+        Err(message) => json!({"ok":false,"message":message}).to_string(),
+    }
+}
