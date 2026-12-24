@@ -166,6 +166,9 @@ pub fn chamfer_directed_lines_2d(
     d1: f64,
     extend: bool,
 ) -> R<CornerEdit2D> {
+    if super::has_oblique_support(a, b) {
+        return super::oblique_chamfer::chamfer(a, b, d0, d1, extend, false);
+    }
     let (a, b) = directed_support_corner(a, b, extend, "chamfer_curve_2d")?;
     chamfer_curve_2d(a, b, d0, d1)
 }

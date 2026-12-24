@@ -226,6 +226,14 @@ impl Staged<'_> {
             ));
         };
         let out = edit(a, b)?;
+        // An oblique chamfer creates a third entity. The legacy geometry-only
+        // edit cannot assign that connector a document object and layer.
+        if self.session.document_graph().is_some()
+            && matches!(out.connector, Curve2D::Line { .. })
+            && crate::brep::v2::curve_2d::has_oblique_support(a, b)
+        {
+            return Err(unsupported("oblique chamfer requires a graph-owned connector in an authored document"));
+        }
         self.replace(incoming, chart.spatial(out.incoming.into())?)?;
         self.replace(outgoing, chart.spatial(out.outgoing.into())?)?;
         self.create(connector, chart.spatial(out.connector.into())?)

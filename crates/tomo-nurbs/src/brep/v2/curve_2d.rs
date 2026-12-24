@@ -7,6 +7,7 @@ use std::f64::consts::{FRAC_PI_2 as Q, PI, TAU};
 pub mod regions;
 pub mod offset_extensions;
 pub mod corner_join;
+mod oblique_chamfer;
 pub mod split_extend;
 pub type Point2 = [f64; 2];
 type R<T> = Result<T, BrepV2Error>;
@@ -466,9 +467,18 @@ impl Corner {
     }
 }
 
-/// Chamfer a perpendicular cardinal line-line corner with unequal setbacks.
+pub(super) fn has_oblique_support(a: Curve2D, b: Curve2D) -> bool {
+    [a, b].into_iter().any(|curve| {
+        matches!(curve, Curve2D::Line { start, end } if start[0] != end[0] && start[1] != end[1])
+    })
+}
+
+/// Chamfer a shared directed line-line corner with exactly representable setbacks.
 pub fn chamfer_curve_2d(a: Curve2D, b: Curve2D, d0: f64, d1: f64) -> R<CornerEdit2D> {
     const OP: &str = "chamfer_curve_2d";
+    if has_oblique_support(a, b) {
+        return oblique_chamfer::chamfer(a, b, d0, d1, false, true);
+    }
     let c = corner(a, b, OP)?;
     let (p, q) = c.setbacks(d0, d1, OP)?;
     Ok(c.output(p, q, Curve2D::Line { start: p, end: q }))
