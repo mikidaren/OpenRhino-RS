@@ -54,6 +54,13 @@ export interface CommandBarProps {
   onInteractiveCancel?: () => void;
 }
 
+export function dispatchCommandLineWithFocus(raw:string,focusInput:()=>void,execute:(raw:string)=>void|Promise<void>){
+  // The command may deliberately transfer focus to a viewport picker.
+  // Prepare ordinary command-line focus first instead of taking it back.
+  focusInput();
+  void execute(raw);
+}
+
 const INTERACTIVE_BARE_EXACT_COMMANDS = new Set([
   "Line", "Polyline", "Rectangle", "Circle", "Arc", "NurbsCurve",
   "Move", "Copy", "Rotate", "Rotate3D", "Scale", "Scale1D", "Scale2D", "Mirror",
@@ -320,8 +327,7 @@ export default function CommandBar({
     setHighlight(-1);
     setDismissed(false);
     setEditingKey(null);
-    void onExecuteRaw(cmd);
-    inputRef.current?.focus();
+    dispatchCommandLineWithFocus(cmd,()=>inputRef.current?.focus(),onExecuteRaw);
   };
 
   const submitInteractive = (raw: string) => {

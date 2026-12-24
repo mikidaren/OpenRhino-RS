@@ -72,24 +72,26 @@ it("lays out the display-only extrusion guide and clears only its own ghosts",()
   expect(group.children).toEqual([other]);
 });
 
-it("enables the Gumball extrude dot and renders ghost geometry for a single exact curve",()=>{
-  const {gumball,pivot}=fixture();
-  const setCanExtrude=vi.spyOn(gumball,"setCanExtrude");
+it("enables all visible exact extrusion axes, never flags them as legacy surface leases",()=>{
+  const {gumball,pivot,camera}=fixture();
   syncGumballGeometry({
     g:gumball,pivot,aids:{gumball:true,gridSnap:false,ortho:false} as ModelingAids,
     interactiveSession:false,dragging:false,settings:{space:"world",resetVersion:0},
     resetVersion:{current:0},customPivot:{current:null},selectedMeshIds:[],lockedMeshIds:[],
     selectedCurveIds:[],lockedCurveIds:[],curves:[],records:[],
-    auxiliaryCanExtrude:true,auxiliary:()=>[1,2,0],
+    auxiliaryCanExtrude:true,auxiliary:()=>[0,0,0],
   });
-  expect(setCanExtrude).toHaveBeenCalledWith(true);
+  gumball.update(camera);
+  const x=gumball.root.getObjectByName("GumballExtrudeX")!;
+  const y=gumball.root.getObjectByName("GumballExtrudeY")!;
+  const z=gumball.root.getObjectByName("GumballExtrudeZ")!;
+  expect([x.visible,y.visible,z.visible]).toEqual([true,true,false]);
+  const screen=x.getWorldPosition(new THREE.Vector3()).project(camera);
+  const hit=gumball.pick(screen.x*400,-screen.y*300);
+  expect(hit).toMatchObject({kind:"extrude",axisIndex:0});
+  expect(hit?.surfaceExtrude).toBeUndefined();
+  camera.position.set(10,0,0);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);
+  gumball.update(camera);
+  expect([x.visible,y.visible,z.visible]).toEqual([false,true,true]);
   gumball.dispose();
-
-  const group=new THREE.Group();
-  buildGumballExtrudeGhost({
-    group,pivot:new THREE.Object3D(),curveIds:[],curves:[],profile:"rhino",
-    exactCurvePoints:[[0,0,0],[3,2,0],[5,0,0]],meshIds:[],meshes:new Map(),
-  },4,new THREE.Vector3(0,0,1));
-  expect(group.getObjectByName("gumball_extrude_ghost")).toBeDefined();
-  clearExtrudeGhost(group);
 });

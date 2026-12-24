@@ -237,6 +237,42 @@ describe("SketchUp P exact app lease",()=>{
     expect(h.store.getKernelReadProjectionV2()).toBe(h.original);
     expect(h.session.active()?.controller.canSave()).toBe(true);
   });
+  it("reports the actual native preview refusal and allows the user to correct its distance",async()=>{
+    const h=await sketchPullHarness(),controller=h.session.active()!.controller;
+    const preview=vi.spyOn(controller,"previewEdit");
+    preview.mockResolvedValueOnce({kind:"rejected",code:"geometryRejected",message:"The requested offset collapses the body."});
+    const gesture=h.arm();
+    expect(await gesture.preview(-100)).toBeUndefined();expect(gesture.closed).toBe(false);
+    expect(gesture.failure).toBe("The requested offset collapses the body.");
+    expect(h.messages[0]).toContain("The requested offset collapses the body.");
+    expect(h.store.getKernelReadProjectionV2()).toBe(h.original);
+    const result=(await gesture.preview(.25))!;
+    expect(result).toBeDefined();expect(gesture.failure).toBeUndefined();
+    expect(gesture.markRendered(result)).toBe(true);expect(await gesture.confirm(result)).toBe(true);
+  });
+  it("keeps a valid native edit pending across arbitrarily delayed actual rendering",async()=>{
+    vi.useFakeTimers();
+    try{
+      const h=await sketchPullHarness(),gesture=h.arm(),receipt=(await gesture.preview(.6))!;
+      expect(await gesture.confirm(receipt)).toBe(false);
+      await vi.advanceTimersByTimeAsync(15000);
+      expect(gesture.closed).toBe(false);
+      expect(h.store.getKernelReadProjectionV2()).toBe(h.original);
+      expect(gesture.markRendered(receipt)).toBe(true);
+      expect(await gesture.confirm(receipt)).toBe(true);
+      expect(h.session.current()?.revision).toBe(2);
+      expect(h.calls.filter(r=>(r.command as {type?:string}|undefined)?.type==="commit_preview")).toHaveLength(1);
+    }finally{vi.useRealTimers();}
+  });
+  it("parses a signed Distance option and explicit Extend mode without assuming partition Extrude for all faces",async()=>{
+    const h=await sketchPullHarness(),selection={pick:h.pick,intent:"subObject" as const};
+    expect(prepareExactAppEditV2("PushPull","Distance=600mm","m",h.view,selection))
+      .toMatchObject({command:{type:"push_pull",target:{body:"body-a",face:"face-a"},signed_distance:.6}});
+    expect(prepareExactAppEditV2("PushPull","Mode=Extend Distance=-250mm","m",h.view,selection))
+      .toMatchObject({command:{type:"push_pull_with_mode",target:{body:"body-a",face:"face-a"},mode:"extend",signed_distance:-.25}});
+    expect(prepareExactAppEditV2("PushPull","Distance=600mm Mode=Extrude","m",h.view,selection))
+      .toMatchObject({command:{type:"push_pull_with_mode",target:{body:"body-a",face:"face-a"},mode:"extrude",signed_distance:.6}});
+  });
   it("quits and retires an unpainted preview; no forged or stale face can arm",async()=>{
     vi.useFakeTimers();
     try {

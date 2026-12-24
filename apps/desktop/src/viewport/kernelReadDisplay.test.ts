@@ -843,3 +843,49 @@ it("allows committed preview-masked bodies to be subtracted by a Rhino window wi
   expect(test().map(b=>b.bodyId)).toEqual(["real-v2-owner"]);
   render.dispose();
 });
+
+it("continues a confirmed native edit with fresh resident proofs for all mixed roots and the actual remapped topology ID",()=>{
+  const display=new KernelReadDisplay(),scene=new THREE.Scene();scene.add(display.group);
+  const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+  const body={bodyId:"existing-solid",placement,positions:cache.positions,normals:cache.normals,indices:cache.indices,
+    edges:cache.edges,triangleFaceIds:["native-f1","native-f2"],edgeSegmentIds:["native-e1","native-e2"]};
+  const before:KernelReadProjectionV2={documentId:"retained-edit",revision:1,undoDepth:1,redoDepth:0,unavailable:[],caches:[body],
+    curveCaches:[{entityId:"existing-line",representation:"line",placement,positions:[[0,0,0],[1,2,0]]}],
+    pointCaches:[{entityId:"existing-point",point:{x:2,y:3,z:4}}]};
+  let lease={documentId:before.documentId,revision:before.revision};
+  const bind=(view:KernelReadProjectionV2)=>{
+    const base=bindKernelViewportV2(view,()=>lease);
+    return {...base,...bindExactSubobjectEditV2(base,()=>lease),picked:vi.fn(),curve:{readLease:()=>lease,picked:vi.fn()}};
+  };
+  try{
+    display.sync(undefined,before);
+    const oldBinding=bind(before),oldFace=oldBinding.resolve(before.caches[0],"face",0)!;
+    expect(oldBinding.owns(oldFace)).toBe(true);
+    // Native preserved topology ID is the same but its tessellation ordinal is now different.
+    const after:KernelReadProjectionV2={...before,revision:2,undoDepth:2,caches:[{...body,indices:[...body.indices.slice(3),...body.indices.slice(0,3)],
+      triangleFaceIds:["native-f2","native-f1"]}]};
+    lease={...lease,revision:2};const binding=bind(after),allow=()=>true;
+    const mixed={target:lease,roots:{bodies:["existing-solid"],curves:["existing-line"],points:["existing-point"]},subObjects:[]};
+    expect(display.rebindEditedSelectionV2(binding,mixed,allow,allow)).toBeUndefined();
+    display.sync(undefined,after);
+    expect(oldBinding.owns(oldFace)).toBe(false);
+    const retained=display.rebindEditedSelectionV2(binding,mixed,allow,allow)!;
+    expect(retained.bodies.map(p=>p.bodyId)).toEqual(["existing-solid"]);
+    expect(retained.curves.map(p=>p.entityId)).toEqual(["existing-line"]);
+    expect(retained.points.map(p=>p.entityId)).toEqual(["existing-point"]);
+    expect(binding.ownsBody(retained.bodies[0])).toBe(true);
+    expect(binding.ownsCurve(retained.curves[0])).toBe(true);
+    expect(binding.ownsPoint(retained.points[0])).toBe(true);
+    expect(display.rebindEditedSelectionV2(binding,mixed,allow,id=>id!=="existing-line")).toBeUndefined();
+    const components={target:lease,roots:{bodies:[],curves:[],points:[]},
+      subObjects:[{bodyId:"existing-solid",kind:"face" as const,id:"native-f1"},{bodyId:"existing-solid",kind:"edge" as const,id:"native-e2"}]};
+    const next=display.rebindEditedSelectionV2(binding,components,allow,allow)!;
+    expect(next.subObjects).toEqual(components.subObjects.map(p=>({...lease,...p})));
+    expect(next.subObjects[0]).not.toBe(oldFace);
+    expect(next.subObjects.every(p=>binding.owns(p)&&!binding.ownsBody(p))).toBe(true);
+    expect(binding.owns({...next.subObjects[0]})).toBe(false);
+    expect(display.rebindEditedSelectionV2(binding,{...components,subObjects:[{...components.subObjects[0],id:"deleted"}]},allow,allow)).toBeUndefined();
+    expect(display.rebindEditedSelectionV2(binding,{...components,target:{...lease,revision:1}},allow,allow)).toBeUndefined();
+    expect(display.rebindEditedSelectionV2(binding,components,()=>false,allow)).toBeUndefined();
+  }finally{display.dispose();}
+});

@@ -1,5 +1,8 @@
+import {dispatchCommandLineWithFocus} from "../components/CommandBar";
 import { Ray, Vector3 } from "three";
 import { expect, it, vi } from "vitest";
+import type {ExactPushPullOptionsV2} from "../app/exactPushPullOptionsV2";
+import {parseModelLength} from "../core/measurement";
 import { makeBox } from "../core/geometry/meshBuilders";
 import { extractCoplanarFaceRegion } from "../rhino/arch";
 import { installSketchPull, pullProjection, sameSketchPullView } from "./sketchPullInput";
@@ -44,37 +47,44 @@ it("allows a verified end-on hit to take typed P distances without ever inferrin
   expect(pullProjection({...face,normal:[0,0,0]},down,true)).toBeUndefined();
 });
 
-function v2Gesture() {
+function v2Gesture(endOn=false,rhino=false,preselected=false) {
   class Surface extends EventTarget {
     setPointerCapture() {}
     hasPointerCapture(){return false;}
   }
   const canvas=new Surface(),windowTarget=new EventTarget(),frames=new Map<number,FrameRequestCallback>();
-  let counter=0,frame:object|undefined={},render:()=>void=()=>{},blocked=false;
+  let counter=0,frame:object|undefined={},render:()=>void=()=>{},blocked=false,activePane="top";
   const facePick={bodyId:"exact-A",kind:"face" as const,id:"f-4",documentId:"d1",revision:3};
   const cache={bodyId:facePick.bodyId,placement:{origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},
     y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}},positions:[],normals:[],indices:[],edges:[],triangleFaceIds:[],edgeSegmentIds:[]};
   const markRendered=vi.fn((_receipt:unknown)=>true),confirm=vi.fn(async (_receipt:unknown)=>true),cancel=vi.fn();
   const preview=vi.fn(async (distance:number|null)=>distance===null?undefined:{cache,distance});
   const lease={closed:false,preview,markRendered,confirm,cancel};
-  const claim=vi.fn((_pick:unknown,_current:()=>boolean)=>lease);
-  const ordinary=vi.fn(()=>({face,source:mesh}));
+  const claim=vi.fn((_pick:unknown,_current:()=>boolean,_options?:ExactPushPullOptionsV2)=>lease);
+  const ordinary=vi.fn(()=>({face,source:mesh})),beginOrdinary=vi.fn(()=>undefined),beginLegacyExact=vi.fn(()=>false);
   const ordinarySelect=vi.fn(()=>false);
   const setFront=vi.fn(()=>blocked?{kind:"claimed" as const}:
     {kind:"face" as const,pick:facePick,point:new Vector3(),normal:new Vector3(0,0,1)});
   vi.stubGlobal("window",windowTarget);
-  vi.stubGlobal("document",{activeElement:canvas,querySelector:()=>null});
+  const commandInput=new EventTarget(),doc={activeElement:canvas as EventTarget,querySelector:()=>null};
+  const focus=(next:EventTarget)=>{
+    const previous=doc.activeElement;
+    if(previous===next)return;
+    doc.activeElement=next;previous.dispatchEvent(new Event("blur"));next.dispatchEvent(new Event("focus"));
+  };
+  vi.stubGlobal("document",doc);
   vi.stubGlobal("requestAnimationFrame",(f:FrameRequestCallback)=>{frames.set(++counter,f);return counter;});
   vi.stubGlobal("cancelAnimationFrame",(id:number)=>frames.delete(id));
   const app=installSketchPull(canvas as never,{owner:new PointerOwner(),host:()=>({
-    begin:()=>undefined,select:ordinarySelect,clear:()=>{},beginV2:value=>value,exactV2Target:claim,
-  }),key:()=>"same-camera",ray:({clientX})=>{
-    const eye=new Vector3(5,-7,10),hit=new Vector3(0,0,(clientX-20)/20);
+    begin:beginOrdinary,select:ordinarySelect,clear:()=>{},beginExact:beginLegacyExact,beginV2:value=>value,exactV2Target:claim,
+    registryScope:()=>rhino?"exclusive":undefined,
+  }),profile:()=>rhino?"rhino":"sketchup",key:()=>activePane+"-camera",ray:({clientX})=>{
+    const eye=endOn?new Vector3(0,0,10):new Vector3(activePane==="right"?12:5,-7,10),hit=new Vector3(0,0,(clientX-20)/20);
     return new Ray(eye,hit.sub(eye).normalize());
-  },pick:ordinary,frameV2:()=>frame,pickV2:setFront,paint:()=>{},paintV2:(_,done)=>{render=done;},
-  clear:()=>{},hint:()=>{},parseDistance:Number});
+  },pick:ordinary,frameV2:()=>frame,pickV2:setFront,selectedV2:()=>preselected?{kind:"face",pick:facePick,point:new Vector3(),normal:new Vector3(0,0,1)}:undefined,paint:()=>{},paintV2:(_,done)=>{render=done;},
+  clear:()=>{},hint:()=>{},parseDistance:text=>parseModelLength(text,"m")});
   function event(type:string,attrs:Record<string,unknown>){
-    canvas.dispatchEvent(Object.assign(new Event(type,{cancelable:true}),attrs));
+    const e=Object.assign(new Event(type,{cancelable:true}),attrs);canvas.dispatchEvent(e);return e.defaultPrevented;
   }
   const key=(key:string)=>event("keydown",{key});
   const pointer=(type:string,x:number)=>event(type,{pointerId:1,pointerType:"mouse",button:0,clientX:x,clientY:20});
@@ -84,8 +94,8 @@ function v2Gesture() {
     for(const f of active)f(0);
     await Promise.resolve();
   }
-  return {lease,claim,ordinary,ordinarySelect,markRendered,confirm,cancel,preview,click,key,pointer,tick,
-    paintDone:()=>render(),newDoc:()=>{frame={};},block:()=>{blocked=true;},
+  return {focusInput:()=>focus(commandInput),focusCanvas:()=>focus(canvas),canvasFocused:()=>doc.activeElement===canvas,lease,claim,ordinary,beginOrdinary,beginLegacyExact,ordinarySelect,markRendered,confirm,cancel,preview,click,key,pointer,tick,start:app.start,
+    pane(next:string){activePane=next;},paintDone:()=>render(),newDoc:()=>{frame={};},block:()=>{blocked=true;},
     dispose(){app.dispose();vi.unstubAllGlobals();}};
 }
 
@@ -129,5 +139,88 @@ it("P consumes an exact foreground that does not authorize an edit instead of pr
     expect(t.ordinarySelect).not.toHaveBeenCalled();
     expect(t.preview).not.toHaveBeenCalled();
     expect(t.confirm).not.toHaveBeenCalled();
+  }finally{t.dispose();}
+});
+
+it("end-on exact face accepts one typed millimetre confirmation, waiting for its native preview to be painted",async()=>{
+  const t=v2Gesture(true);
+  try{
+    t.key("p");t.click(20);expect(t.claim).toHaveBeenCalledOnce();
+    for(const k of ["6","0","0","m","m","Enter"])t.key(k);
+    expect(t.confirm).not.toHaveBeenCalled();
+    await t.tick();
+    expect(t.preview.mock.calls[t.preview.mock.calls.length-1]?.[0]).toBe(.6);
+    expect(t.confirm).not.toHaveBeenCalled();
+    t.paintDone();
+    expect(t.confirm).toHaveBeenCalledOnce();
+    expect(t.confirm.mock.calls[0][0]).toBe(t.markRendered.mock.calls[0][0]);
+    t.key("Enter");expect(t.confirm).toHaveBeenCalledOnce();
+  }finally{t.dispose();}
+});
+it("a pending typed confirmation becomes invalid when the user corrects the distance before painter ack",async()=>{
+  const t=v2Gesture(true);
+  try{
+    t.key("p");t.click(20);
+    for(const k of ["2","m","Enter"])t.key(k);
+    await t.tick();
+    t.key("Backspace");t.key("5");t.paintDone();
+    expect(t.confirm).not.toHaveBeenCalled();
+    t.key("Enter");await t.tick();t.paintDone();
+    expect(t.confirm).toHaveBeenCalledWith(expect.objectContaining({distance:25}));
+  }finally{t.dispose();}
+});
+
+it("a live exact face in 4View survives a switch to another valid pane and uses its current physical ray",async()=>{
+  const t=v2Gesture();
+  try {
+    t.key("p");t.click(20);expect(t.claim).toHaveBeenCalledOnce();
+    t.pointer("pointermove",40);await t.tick();t.paintDone();
+    expect(t.preview.mock.calls[0][0]).toBeCloseTo(1,10);
+    t.pane("right");t.pointer("pointermove",60);await t.tick();t.paintDone();
+    expect(t.cancel).not.toHaveBeenCalled();
+    expect(t.preview.mock.calls[t.preview.mock.calls.length-1]?.[0]).toBeCloseTo(2,10);
+    t.key("Enter");expect(t.confirm).toHaveBeenCalledOnce();
+    expect(t.confirm.mock.calls[0][0]).toMatchObject({distance:expect.closeTo(2,10)});
+  }finally{t.dispose();}
+});
+
+it("Rhino physical P is consumed by the focused native picker, never legacy or ordinary editing",async()=>{
+  const t=v2Gesture(true,true);
+  try{
+    expect(t.key("p")).toBe(true);
+    expect(t.beginOrdinary).not.toHaveBeenCalled();expect(t.beginLegacyExact).not.toHaveBeenCalled();
+    t.click(20);expect(t.claim).toHaveBeenCalledOnce();expect(t.ordinary).not.toHaveBeenCalled();
+    for(const k of ["-","6","0","0","m","m","Enter"])t.key(k);
+    await t.tick();t.paintDone();
+    expect(t.confirm).toHaveBeenCalledWith(expect.objectContaining({distance:-.6}));
+  }finally{t.dispose();}
+});
+it("the same bare/explicit command start port uses a visible preselected native face and one painted commit",async()=>{
+  const t=v2Gesture(true,true,true);
+  try{
+    expect(t.start("centerPull",{distance:.6,mode:"extend"})).toBe(true);
+    expect(t.claim).toHaveBeenCalledOnce();
+    expect(t.claim.mock.calls[0][0]).toMatchObject({bodyId:"exact-A",id:"f-4"});
+    expect(t.claim.mock.calls[0][2]).toEqual({distance:.6,mode:"extend"});
+    expect(t.confirm).not.toHaveBeenCalled();
+    await t.tick();expect(t.preview.mock.calls[t.preview.mock.calls.length-1]?.[0]).toBe(.6);
+    expect(t.confirm).not.toHaveBeenCalled();
+    t.paintDone();expect(t.confirm).toHaveBeenCalledOnce();
+    expect(t.beginLegacyExact).not.toHaveBeenCalled();expect(t.ordinary).not.toHaveBeenCalled();
+  }finally{t.dispose();}
+});
+
+it("CommandBar gives the bare PushPull picker the final focus ownership, never immediately blurring it",async()=>{
+  const t=v2Gesture(true,true);
+  try {
+    t.focusInput();
+    dispatchCommandLineWithFocus("PushPull",t.focusInput,raw=>{
+      expect(raw).toBe("PushPull");t.focusCanvas();expect(t.start("centerPull")).toBe(true);
+    });
+    expect(t.canvasFocused()).toBe(true);
+    t.click(20);expect(t.claim).toHaveBeenCalledOnce();expect(t.beginLegacyExact).not.toHaveBeenCalled();
+    for(const k of ["-","6","0","0","m","m","Enter"])t.key(k);
+    await t.tick();t.paintDone();
+    expect(t.confirm).toHaveBeenCalledWith(expect.objectContaining({distance:-.6}));
   }finally{t.dispose();}
 });

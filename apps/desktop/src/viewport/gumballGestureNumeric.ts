@@ -20,6 +20,15 @@ interface NumericActions {
   applySubObjectPushPullPreview(): void;
   finishGumballDrag(): void;
   applyGumballPreview(): void;
+  hasExactSubGrip():boolean;
+  resetExactSubGrip():void;
+  finishExactSubGrip(distance:number):void;
+  cancelExactSubGrip():void;
+  hasExactExtrusion():boolean;
+  requiresExactExtrusion():boolean;
+  resetExactExtrusion():void;
+  finishExactExtrusion(distance:number):void;
+  cancelExactExtrusion():void;
 }
 
 /** A handle click preserves the pointer-down snapshot; Enter commits once, blur/Escape rolls back. */
@@ -32,7 +41,9 @@ export function createGumballGestureNumeric(host: NumericPorts, actions: Numeric
   } = host;
   const {
     settleSurfaceExtrude, resetCustomGumballPivot, cancelFaceDrag, clearPushPullPreview,
-    clearGumballExtrudeGhost,clearCopyPreview,applySubObjectPushPullPreview,finishGumballDrag,applyGumballPreview
+    clearGumballExtrudeGhost,clearCopyPreview,applySubObjectPushPullPreview,finishGumballDrag,applyGumballPreview,
+    hasExactSubGrip,resetExactSubGrip,finishExactSubGrip,cancelExactSubGrip,
+    hasExactExtrusion,requiresExactExtrusion,resetExactExtrusion,finishExactExtrusion,cancelExactExtrusion
   } = actions;
   function openGumballNumericInput(
     handle: RhinoGumballHandleInfo,
@@ -56,7 +67,7 @@ export function createGumballGestureNumeric(host: NumericPorts, actions: Numeric
     ) {
       return;
     }
-    const subActive = subObjectDragRef.current.active;
+    const subActive = subObjectDragRef.current.active,exactSubGrip=handle.kind==="move"&&hasExactSubGrip();
     if (subObjectDragRef.current.copy) {
       // This first copy mode is drag-only. Do not open ordinary move/PushPull.
       cancelFaceDrag();
@@ -64,7 +75,11 @@ export function createGumballGestureNumeric(host: NumericPorts, actions: Numeric
     }
     /* Whole-object transforms apply against the pointerdown snapshot;
        extrude-dot keeps no snapshot (distance-only commit). */
-    if (handle.kind !== "extrude" && !subActive && !gumballSnapshotRef.current) return;
+    if (handle.kind !== "extrude" && !subActive && !exactSubGrip && !gumballSnapshotRef.current) return;
+    const exactExtrusion=handle.kind==="extrude"&&hasExactExtrusion();
+    if(handle.kind==="extrude"&&requiresExactExtrusion()&&!exactExtrusion)return;
+    if(exactExtrusion)resetExactExtrusion();
+    if(exactSubGrip)resetExactSubGrip();
     setExactScaleFeedback(null);
     clearCopyPreview();
     /* Drop any tiny-move preview artifacts; RhinoGumball already restored
@@ -83,6 +98,8 @@ export function createGumballGestureNumeric(host: NumericPorts, actions: Numeric
       axisWorld: [axisWorldVec.x, axisWorldVec.y, axisWorldVec.z] as [number, number, number],
       x: rect ? Math.min(Math.max(rawX, 8), Math.max(8, rect.width - 184)) : rawX,
       y: rect ? Math.min(Math.max(rawY, 24), Math.max(24, rect.height - 24)) : rawY,
+      ...(exactSubGrip?{exactSubGrip:true as const}:{}),
+      ...(exactExtrusion?{exactExtrusion:true as const}:{}),
     };
     gumballNumericRef.current = entry;
     setGumballNumericText(handle.kind === "scale" ? "1" : "0");
@@ -90,10 +107,13 @@ export function createGumballGestureNumeric(host: NumericPorts, actions: Numeric
   }
 
   function cancelGumballNumericInput() {
-    if (!gumballNumericRef.current) return; /* blur after Enter-apply: no-op */
+    const entry=gumballNumericRef.current;
+    if (!entry) return; /* blur after Enter-apply: no-op */
     clearCopyPreview();
-    if (gumballNumericRef.current.handle.surfaceExtrude) settleSurfaceExtrude();
+    if(entry.exactExtrusion)cancelExactExtrusion();
+    if (entry.handle.surfaceExtrude) settleSurfaceExtrude();
     gumballNumericRef.current = null;
+    if(entry.exactSubGrip)cancelExactSubGrip();
     const pivot = pivotRef.current;
     const snap = gumballSnapshotRef.current;
     if (pivot && snap) {
@@ -119,7 +139,7 @@ export function createGumballGestureNumeric(host: NumericPorts, actions: Numeric
     const entry = gumballNumericRef.current;
     if (!entry) return;
     const input = parseGumballNumericExpression(gumballNumericText);
-    const value = subObjectDragRef.current.active || entry.handle.surfaceExtrude
+    const value = entry.exactExtrusion || entry.exactSubGrip || subObjectDragRef.current.active || entry.handle.surfaceExtrude
       ? parseModelLength(input === null ? gumballNumericText : String(input), optionsRef.current.units) : input;
     if (value === null) {
       gumballNumericInputRef.current?.select();
@@ -133,6 +153,7 @@ export function createGumballGestureNumeric(host: NumericPorts, actions: Numeric
     /* Close first so the input blur that follows is a no-op. */
     gumballNumericRef.current = null;
     setGumballNumeric(null);
+    if(entry.exactSubGrip){finishExactSubGrip(transform.distance);return;}
     const pivot = pivotRef.current;
     /* Sub-object PushPull: move arrows translate along their axis (the
        face distance is derived from the pivot displacement, exactly as
@@ -160,6 +181,8 @@ export function createGumballGestureNumeric(host: NumericPorts, actions: Numeric
       clearGumballExtrudeGhost();
       setPushPullUi(null);
       updateControlsEnabled();
+      if(entry.exactExtrusion){finishExactExtrusion(transform.distance);return;}
+      if(requiresExactExtrusion())return;
       if (entry.handle.surfaceExtrude) settleSurfaceExtrude(transform.distance);
       else if (Math.abs(transform.distance) > 1e-4) {
         callbacksRef.current.onGumballExtrude?.(transform.distance, entry.axisWorld);

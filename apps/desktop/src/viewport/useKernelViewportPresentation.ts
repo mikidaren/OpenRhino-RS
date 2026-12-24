@@ -20,7 +20,9 @@ export function useKernelViewportPresentation({
   useEffect(() => {
     kernelBinding.current=kernelRead;
     exactBinding.current=kernelViewportV2;
-    kernelDisplayRef.current?.sync(kernelRead?.view,kernelViewportV2?.view);
+    const display=kernelDisplayRef.current;
+    display?.sync(kernelRead?.view,kernelViewportV2?.view);
+    if(display&&kernelViewportV2)kernelViewportV2.retainSelection?.(display,kernelViewportV2);
     quadFrames.invalidate();
   }, [kernelRead,kernelViewportV2,quadFrames]);
   useEffect(()=>{kernelDisplayRef.current?.setMode(displayMode);quadFrames.invalidate();},[displayMode,quadFrames]);

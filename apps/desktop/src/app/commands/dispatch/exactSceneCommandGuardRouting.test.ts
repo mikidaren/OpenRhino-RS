@@ -30,4 +30,16 @@ describe("no unsafe empty native command fallback",()=>{
     await resolveRawCatalogCommand(ordinary.raw,"Torus MajorRadius=10 MinorRadius=3",false,ordinary.issue);expect(ordinary.issue).toHaveBeenCalledOnce();
     const exact=setup(true,false);await resolveRawCatalogCommand(exact.raw,"Line",false,exact.issue);expect(exact.issue).toHaveBeenCalledOnce();
   });
+  it.each(["PushPull","PushPull Distance=-250mm Mode=Extend","PushPull Mode=Extrude"])("routes %s to the native face picker, never legacy execution",async command=>{
+    setViewportInteractionProfile("rhino");const f=setup(false,true);
+    const dispatch=f.parsed, start=vi.fn(()=>true);
+    dispatch.documentStore.getKernelReadProjectionV2=()=>({...view,caches:[{} as never]});
+    Object.assign(dispatch,{featurePicker:{cancel:vi.fn()},exactCurveEdit:{retireOrdered:vi.fn(),cancel:vi.fn()},exactSurface:{cancel:vi.fn()},solidTool:{cancel:vi.fn()},startExactPushPull:start});
+    const p=resolveSketchCommandInput(command,false,false,{});
+    expect(p?.spec.name).toBe("PushPull");
+    await runParsedCommandV2(dispatch,p!);
+    expect(start).toHaveBeenCalledOnce();expect(start).toHaveBeenCalledWith(p?.rawArgs);
+    expect(f.body).not.toHaveBeenCalled();
+  });
+
 });

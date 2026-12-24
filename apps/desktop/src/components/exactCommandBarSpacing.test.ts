@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { exactArgumentDraftHint, shouldSeparateExactArgumentDraft } from "./CommandBar";
+import { dispatchCommandLineWithFocus,exactArgumentDraftHint, shouldSeparateExactArgumentDraft } from "./CommandBar";
 
 const exact = { authority: "exactV2" } as const;
 const ordinary = { authority: "ordinary" } as const;
@@ -49,4 +49,10 @@ describe("exact toolbar drafts show parameter instructions before submission", (
     expect(exactArgumentDraftHint(name+" ",exact,undefined,true)).toBeUndefined();
     expect(exactArgumentDraftHint(name,exact)).toBeUndefined();
   });
+});
+
+it("ordinary commands prepare input focus before dispatch and keep it if the command doesn't transfer focus",()=>{
+  const events:string[]=[];let focus="other";
+  dispatchCommandLineWithFocus("ZoomExtents",()=>{events.push("input");focus="input";},raw=>{events.push(raw);});
+  expect(events).toEqual(["input","ZoomExtents"]);expect(focus).toBe("input");
 });

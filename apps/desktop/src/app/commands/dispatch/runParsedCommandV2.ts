@@ -69,6 +69,7 @@ export interface RunParsedCommandV2Ports {
   runExactPrimitiveV2: (name: ExactPrimitiveNameV2, raw: string, argsOnly: boolean, authorized?: (() => boolean) | undefined) => Promise<void | "closed" | "quarantined" | "rejected" | "published" | "unchanged">;
   lineLayerReady: () => boolean;
   captureLayerCreation?:()=>ReturnType<typeof captureExactLayerCreationV2>;
+  startExactPushPull?:(raw:string)=>boolean;
   readPane?:()=>CameraPreset; repaintPreview?:()=>void; paintNativePreview?:(ghost:import("../../m2ToolPortsV2").M2Ghost|undefined)=>void;
   exactMove: ReturnType<typeof useExactMoveAppToolV2>;
   exactAngle: ReturnType<typeof useExactAngleAppToolV2>;
@@ -107,6 +108,11 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   featurePicker.cancel(false);
   const rhino=viewportInteractionProfile()==="rhino";
   exactCurveEdit.retireOrdered?.();
+  if(name==="PushPull"&&rhino&&exactV2.active()&&!parsed.inMacro&&!ownsAiSession&&ports.startExactPushPull){
+    solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
+    if(!ports.startExactPushPull(raw))log("info","PushPull: click an editable face in a model viewport.");
+    return;
+  }
   if(exactV2.active()&&!ownsAiSession&&ports.exactSelectionCommand?.(name))return;
   if(isM2EditV2(name,raw)&&!(isOrderedBooleanNameV2(name)&&exactPicks.get().body?.previous)&&(locked||rhino&&(exactEligible()||name==="Sphere"))){
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);

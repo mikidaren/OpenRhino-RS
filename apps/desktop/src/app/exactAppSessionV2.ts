@@ -1,3 +1,4 @@
+import {parseExactPushPullOptionsV2,type ExactPushPullOptionsV2} from "./exactPushPullOptionsV2";
 import {authoredSurfaceGeometryV2} from "./authoredSurfaceGeometryV2";
 import type {ExactLayerCreationV2} from "./exactLayerCreationV2";
 import {exactAngleInputV2} from "./exactMeasurementV2";
@@ -21,11 +22,11 @@ import { exactDistanceInputV2 } from "../rhino/distanceExplicit";
 import { decodeExactJsonLiteral } from "../core/exactProjectKeys";
 import { decodeExactPlanarProfileV2,type ExactPlanarProfileV2 } from "./exactProfileV2";
 import { explicitScaleRotate } from "../rhino/explicitScaleRotate";
-import { formatMeasurement,parseModelLength,type MeasurementUnit } from "../core/measurement";
+import { formatMeasurement,type MeasurementUnit } from "../core/measurement";
 import {reportExactBodyMetricV2} from "./exactBodyMetricReportV2";
 import type { CPlaneState } from "../viewport/cplane";
 import { createKernelSessionV2Client } from "../api/kernelSessionV2";
-import { createExactAuthoringV2, type ExactAuthoringLeaseV2, type ExactPreviewLeaseV2 } from "./exactAuthoringV2";
+import { createExactAuthoringV2, type ExactAuthoringLeaseV2, type ExactPreviewLeaseV2,type CommittedExactEditV2 } from "./exactAuthoringV2";
 import {
   kernelReadProjectionSupportsDeltaV2, projectKernelReadDeltaV2, projectKernelReadReplyV2, type KernelReadProjectionV2,
 } from "./kernelReadProjectionV2";
@@ -62,6 +63,7 @@ export function createExactAppSessionV2(
   makeId:()=>string = () => crypto.randomUUID(),
 ) {
   let owner: Owner | undefined;
+  const observers=new Set<(edit:CommittedExactEditV2<KernelReadProjectionV2>)=>void>();
   let warmClient: Client | undefined;
   let warmPromise: Promise<void> | undefined;
   const active = () => owner?.session === store.session ? owner : undefined;
@@ -92,6 +94,7 @@ export function createExactAppSessionV2(
   }
   function prepare(id:string, client:Client, getBinding:()=>Binding|undefined) {
     return createExactAuthoringV2({documentId:id,chordTolerance:CHORD_TOLERANCE,client,project:projectKernelReadReplyV2,
+      onCommitted:edit=>{for(const notify of observers)try{notify(edit);}catch{/* presentation only */}},
       deltaRead:{canUseBase:kernelReadProjectionSupportsDeltaV2,project:projectKernelReadDeltaV2},
       publish:(projection,lease)=>getBinding()?.accept(projection,lease) ?? false,
       leaseOwner:{
@@ -220,7 +223,7 @@ export function createExactAppSessionV2(
     if(owner&&lease)void owner.controller.execute(lease,{type});
     return true;
   }
-  return {active,current,locked,warmup,ensure,adopt,saveManaged,dropStale,checkpoint,autosaveCheckpoint,history};
+  return {subscribeCommitted:(notify:(edit:CommittedExactEditV2<KernelReadProjectionV2>)=>void)=>{observers.add(notify);return ()=>{observers.delete(notify);};},active,current,locked,warmup,ensure,adopt,saveManaged,dropStale,checkpoint,autosaveCheckpoint,history};
 }
 
 export function exactSaveBlockedByOwnerV2(session: Pick<ReturnType<typeof createExactAppSessionV2>, "locked"|"active">, legacyLocked:boolean, legacyReady:boolean, interactive:boolean): boolean {
@@ -335,8 +338,13 @@ export function prepareExactAppEditV2(
         worldAxis:args.value===0?{x:0,y:0,z:1}:{x:x/args.value,y:y/args.value,z:z/args.value},radians:args.value*Math.PI/180};
     }
   } else if(name==="PushPull"){
-    const value=parseModelLength(raw,units);
-    if(value!==null)intent={kind:"pushPull",signedDistance:value};
+    const options=parseExactPushPullOptionsV2(raw,units);
+    if(options?.distance!==undefined){
+      const ready=exactEditV2Command({kind:"pushPull",signedDistance:options.distance},picked.targetSelection,picked.authority);
+      if(options.mode&&ready.kind==="ready"&&ready.command.type==="push_pull")
+        return {...ready,command:{...ready.command,type:"push_pull_with_mode" as const,mode:options.mode}};
+      return ready;
+    }
   }
   if(intent)return exactEditV2Command(intent,picked.targetSelection,picked.authority);
 }
@@ -603,6 +611,7 @@ export function armExactSketchPullV2(
   operation:ExactAppSession,view:ViewBinding|undefined,pick:KernelDisplayPickV2,viewCurrent:()=>boolean,
   gesture:string,report:Report,
   grip?:{mode:"offset"|"pull"|"edge";axis:readonly [number,number,number]},
+  options?:ExactPushPullOptionsV2,onConfirm?:()=>void|(()=>void),
 ):SketchPullV2Lease|undefined {
   const owner=operation.active(),expected=operation.current();
   const edge=grip?.mode==="edge";
@@ -618,55 +627,67 @@ export function armExactSketchPullV2(
       const prepared=view?.prepare?.("MoveEdge","Delta="+values.join(","),"m",{intent:"subObject",picks:[pick]});
       return prepared?.kind==="ready"?prepared.command:undefined;
     }
-    return {type:grip?.mode==="offset"?"offset_face":"push_pull",target:{body:bodyId,face:faceId},signed_distance:distance};
+    const target={body:bodyId,face:faceId};
+    return grip?.mode==="offset"?{type:"offset_face",target,signed_distance:distance}:
+      options?.mode?{type:"push_pull_with_mode",target,signed_distance:distance,mode:options.mode}:
+        {type:"push_pull",target,signed_distance:distance};
   };
   let closed=false,committing=false,version=0,queue:Promise<void>=Promise.resolve(),pending:AbortController|undefined;
   let draft:{lease:ExactPreviewLeaseV2;receipt:SketchPullV2Receipt;version:number;painted:boolean}|undefined;
-  let repaint:ReturnType<typeof setTimeout>|undefined;
+  let failure:string|undefined;
   const valid=()=>!closed&&viewCurrent()&&operation.active()===owner&&operation.current()?.documentId===expected.documentId&&
     operation.current()?.revision===expected.revision;
-  const clearWatch=()=>{if(repaint!==undefined){clearTimeout(repaint);repaint=undefined;}};
+
   function serial<T>(task:()=>Promise<T>):Promise<T> {
     const next=queue.then(task);
     queue=next.then(()=>{},()=>{});
     return next;
   }
   async function retire(){
-    clearWatch();
     const previous=draft;draft=undefined;
     if(previous)await controller.cancelPreview(expected!,previous.lease);
   }
   function close(){
     if(closed)return;
-    closed=true;version++;clearWatch();pending?.abort();
+    closed=true;version++;pending?.abort();
     void serial(retire).catch(()=>{});
   }
   return {
     get closed(){return closed;},
+    get failure(){return failure;},
     preview(distance){
       if(closed||committing)return Promise.resolve(undefined);
       const requested=++version;
-      clearWatch();pending?.abort();
+      pending?.abort();
       return serial(async()=>{
         if(requested!==version)return undefined;
         if(!valid()){close();await retire();return undefined;}
         if(distance===null||!Number.isFinite(distance)||distance===0){
-          await retire();return undefined;
+          failure=undefined;await retire();return undefined;
         }
         const signal=new AbortController();pending=signal;
         const next=command(distance);
         if(!next){pending=undefined;await retire();return undefined;}
         const result=await controller.previewEdit(expected,gesture,bodyId,next,signal.signal);
         if(pending===signal)pending=undefined;
-        if(result.kind!=="preview"){await retire();return undefined;}
+        if(result.kind!=="preview"){
+          if(requested===version&&valid()){
+            const reason=result.kind==="rejected"?(result.message??result.code):
+              result.kind==="quarantined"?"Native result could not be verified. Reopen the project before retrying.":result.kind;
+            if(reason!==failure)report("info","PushPull: "+reason+" Choose another distance or face.");
+            failure=reason;
+          }
+          await retire();return undefined;
+        }
         const cache=result.projection.caches.find(c=>c.bodyId===bodyId);
         if(requested!==version||!valid()||!cache){
           // The new native generation superseded the previous local draft.
           draft=undefined;await controller.cancelPreview(expected,result.lease);return undefined;
         }
-        const receipt=Object.freeze({cache,distance});
+        failure=undefined;
+        const receipt=Object.freeze({cache,distance,mode:grip?.mode??"pull" as const});
         draft={lease:result.lease,receipt,version:requested,painted:false};
-        repaint=setTimeout(()=>{if(draft?.receipt===receipt&&!draft.painted&&requested===version)close();},3000);
+
         return receipt;
       });
     },
@@ -674,7 +695,7 @@ export function armExactSketchPullV2(
       if(!valid()){close();return false;}
       if(committing||!draft||draft.receipt!==receipt||draft.version!==version||
          !controller.markPreviewRendered(expected,draft.lease))return false;
-      clearWatch();draft.painted=true;return true;
+      draft.painted=true;return true;
     },
     confirm(receipt){
       if(!valid()){close();return Promise.resolve(false);}
@@ -682,9 +703,22 @@ export function armExactSketchPullV2(
       const ready=draft;committing=true;
       return serial(async()=>{
         if(!valid()||draft!==ready){close();await retire();return false;}
-        const result=await controller.commitPreview(expected,ready.lease);
-        if(result.kind!=="published"){await retire();return false;}
-        draft=undefined;closed=true;clearWatch();
+        let cancelRetention:void|(()=>void)=undefined;
+        try{cancelRetention=onConfirm?.();}catch{/* Selection retention is optional, not authorization. */}
+        let result:Awaited<ReturnType<typeof controller.commitPreview>>;
+        try{result=await controller.commitPreview(expected,ready.lease);}
+        catch{
+          if(typeof cancelRetention==="function")cancelRetention();
+          failure="Commit not verified. Check the document before retrying.";
+          report("error","PushPull: "+failure);close();return false;
+        }
+        if(result.kind!=="published"){
+          if(typeof cancelRetention==="function")cancelRetention();
+          failure=result.kind==="rejected"?(result.message??result.code):"Commit not verified. Check the document before retrying.";
+          report("error","PushPull: "+failure);
+          await retire();committing=false;return false;
+        }
+        draft=undefined;closed=true;
         report("result",grip?"Exact subobject edit committed.":"Exact Push/Pull complete.");
         return true;
       });

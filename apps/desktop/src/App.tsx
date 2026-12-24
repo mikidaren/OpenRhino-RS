@@ -1,5 +1,7 @@
 import {useClearLegacySelectionV2,useExactRootCommandV2} from "./app/useExactRootSelectionRegistrationV2";
-import { applyExactLayerPanelActionV2 } from "./app/exactDocumentEditV2"; import { createExactClipboardV2, type ExactClipboardPortsV2 } from "./app/exactClipboardV2"; import { commitExactGumballCurveExtrudeV2 } from "./app/exactGumballExtrudeV2";
+import { applyExactLayerPanelActionV2 } from "./app/exactDocumentEditV2"; import { createExactClipboardV2, type ExactClipboardPortsV2 } from "./app/exactClipboardV2"; import { beginExactGumballExtrudeV2 } from "./app/exactGumballExtrudeV2";
+import {findNativeLayerV2} from "./app/exactLayerCreationV2";
+import {parseExactPushPullOptionsV2,type ExactPushPullOptionsV2} from "./app/exactPushPullOptionsV2";
 import {exactPointDefinitionV2} from "./app/exactPointCatalogV2";
 import {exactPointDraftPreviewCurrentV2} from "./app/exactPointCommandV2";
 import { beginDirectOrdinaryCopy } from "./app/directOrdinaryCopy";
@@ -930,10 +932,10 @@ export default function App() {
   },[syncNativeSubDSelection]);
   const clearLegacySelection=useClearLegacySelectionV2(clearLegacySubObjects,selectedMeshIdsRef,selectedCurveIdsRef,setSelectedMeshIds,setSelectedCurveIds);
   const exactBlockFromView=useRef<ReturnType<typeof useExactPointToolsV2>["exactOrganization"]["startBlockEdit"]>();
-  const {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks, paintBoxPreview, clearExactSelectionV2,
+  const {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks, paintBoxPreview, clearExactSelectionV2,armExactSelectionRetention,
     inspectExactMass, featurePicker, exactCurveEdit, viewV2, onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,onBeginExactSketchPullV2,
     solidTool, solidCancelRef,selectedExactGroup,exitExactGroup,arrayPreview,unionPreview} = useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRef,
-    hiddenMeshIdsRef, lockedMeshIdsRef, deletedMeshIdsRef, clearLegacySelection, blueprintFocusRef,cplaneRef,exactBlockFromView,readPointSession:()=>interactiveSessionRef.current,setPointSession(next){interactiveSessionRef.current=next;setInteractiveSession(next);}});
+    hiddenMeshIdsRef, lockedMeshIdsRef, deletedMeshIdsRef,hiddenCurveIdsRef,lockedCurveIdsRef, clearLegacySelection, blueprintFocusRef,cplaneRef,exactBlockFromView,readPointSession:()=>interactiveSessionRef.current,setPointSession(next){interactiveSessionRef.current=next;setInteractiveSession(next);}});
   const {readExactRootSelectionRef,exactSelectionCommand}=useExactRootCommandV2({currentView:documentStore.getKernelReadProjectionV2,currentLease:exactV2.current,picks:exactPicks,log,onApplied:()=>{clearLegacySelection();blueprintFocusRef.current=false;}});
   const defaultKernelCommand = useRef<DefaultKernelCommand|null>(null);
   const pendingColdKernel=useRef<ColdKernelOpen>();
@@ -3713,6 +3715,7 @@ export default function App() {
     exactV2, exactSurface, lineStartGate, primitiveGate, exactPicks, clearExactSelectionV2,
     featurePicker, exactCurveEdit, viewV2, solidTool, exactArrayDraft:arrayPreview.tool, lang, handleClearSubObject, exactEligible,
     exactContour, runExactPrimitiveV2, lineLayerReady, captureLayerCreation, exactMove, exactAngle, exactLine, exactOrganization,exactSelectionCommand,
+    startExactPushPull:raw=>{const options=parseExactPushPullOptionsV2(raw,rhinoOptionsRef.current.units);if(!options){log("info","PushPull: pick a face, enter a distance, or choose Mode=Extrude/Extend.");return true;}viewportPaneRef.current?.querySelector<HTMLCanvasElement>("canvas[data-model-viewport=true]")?.focus({preventScroll:true});return sketchPullViewport.current?.(options)??false;},
     readPane:()=>viewportLayoutRef.current==="single"?cameraPresetRef.current:activeModelPaneRef.current,repaintPreview:()=>setHoverPoint(p=>[...p] as Pt),paintNativePreview:paintBoxPreview, executeParsedBody, setArraySession:session=>{interactiveSessionRef.current=session;setInteractiveSession(session);},
     startProtectedSelection:name=>{
       const session=documentStore.session, revision=documentStore.revision, generation=viewportInteractionGeneration();
@@ -4325,15 +4328,32 @@ export default function App() {
    * selected curves in Rhino create open sidewalls. Standalone surfaces use a
    * separate axis-directed lease below.
    */
+  const onBeginExactExtrudeV2=useCallback((source:import("./app/exactGumballInteractionV2").ExactGumballSelectionV2,axis:[number,number,number])=>{
+    const owner=exactV2.active(),lease=exactV2.current(),view=documentStore.getKernelReadProjectionV2(),snapshot=source.snapshot;
+    if(!owner||!lease||!view||snapshot.view!==view||exactPicks.get()!==snapshot)return;
+    const active= captureLayerCreation();
+    if(active.kind==="rejected"){log("info","Extrude: "+active.reason);return;}
+    const graph=view.documentGraph,layer=graph?.status==="ready"?findNativeLayerV2(graph,activeLayerRef.current)?.id:null;
+    if(layer===undefined){log("info","Extrude: choose an editable native layer.");return;}
+    const current=()=>active.current()&&exactPicks.get()===snapshot&&exactV2.active()===owner&&documentStore.getKernelReadProjectionV2()===view;
+    const previewOwner=uid("extrude-preview");
+    return beginExactGumballExtrudeV2({selection:source.selection,view,lease,layer,current,
+      async peek(l,command,outputs){const result=await owner.controller.peekExtrudeOutputs(l,previewOwner,outputs,command,current);
+        if(result.kind!=="projection"||!current())return;
+        return {lease:l,bodies:result.projection.caches,curves:result.projection.curveCaches??[],points:result.projection.pointCaches??[]};},
+      async execute(l,command){const retire=armExactSelectionRetention(snapshot);try{const result=await owner.controller.execute(l,command);if(result.kind!=="published")retire();return result;}catch(error){retire();throw error;}},
+      mintId:()=>uid("feature"),mintObjectId:()=>crypto.randomUUID(),paint:paintBoxPreview,log},axis);
+  },[exactV2,documentStore,exactPicks,captureLayerCreation,armExactSelectionRetention,paintBoxPreview,log]);
+
   const handleGumballExtrude = useCallback(
     (distance: number, axis: [number, number, number] = [0, 0, 1]) => {
       if (!Number.isFinite(distance) || Math.abs(distance) < 1e-4) return;
+      if(exactV2.locked()){log("info","Extrude: select an editable exact curve or open planar surface.");return;}
       const sub = subObjectRef.current;
       if (sub && sub.kind === "face") {
         handleSubObjectPushPull(sub, distance, true);
         return;
       }
-      if (commitExactGumballCurveExtrudeV2({ selection: () => { const sel = exactPicks.get(), v = documentStore.getKernelReadProjectionV2(); if (!v) return undefined; const ids = sel.group ? (sel.group.bodies.length ? [] : sel.group.curves.map(c => c.entityId)) : sel.curve && !sel.body ? [sel.curve.entityId] : []; if (!ids.length) return undefined; const curves = (v.curveCaches ?? []).filter(c => ids.includes(c.entityId)); return curves.length ? { targets: curves.map(c => ({ kind: "entity" as const, id: c.entityId })), bodies: [], curves } : undefined; }, view: () => documentStore.getKernelReadProjectionV2(), lease: () => exactV2.current(), allowCurve: id => !lockedCurveIdsRef.current.includes(id) && !hiddenCurveIdsRef.current.includes(id), prepare: (l, r) => exactV2.active()?.controller.prepareSurfaceFeature(l, r) ?? Promise.resolve({ kind: "rejected" as const, code: "ownerUnavailable" }), execute: (l, c) => exactV2.active()?.controller.execute(l, c) ?? Promise.resolve({ kind: "rejected" as const, code: "ownerUnavailable" }), mintId: () => uid("feature"), clearIfUnchanged: l => { if (exactV2.current()?.revision === l.revision) clearExactSelectionV2(); }, log }, distance, axis)) return;
       const curve = singleExtrudeProfile(
         selectedCurveIdsRef.current, selectedMeshIdsRef.current, resolveSelectedCurves(),
       );
@@ -4356,7 +4376,7 @@ export default function App() {
         "Gumball extrude: select a curve or Ctrl+Shift+Click a face first.",
       );
     },
-    [finishCreatedMesh, handleSubObjectPushPull, log, resolveSelectedCurves],
+    [finishCreatedMesh, handleSubObjectPushPull, log, resolveSelectedCurves,exactV2],
   );
 
   const mmbBusyOutsidePicker = !!(activePrompt || exactPreviewActive || edgeFilter.session ||
@@ -4661,8 +4681,8 @@ export default function App() {
     selectionFilterOpen || sunStudyOpen || transientMesh);
   sketchKeysBusy.current = contextBusy || sketchPanelsBusy;
 
-  const sketchPullViewport = useRef<(() => void) | null>(null);
-  const bindSketchPullViewport = useCallback((start: (() => void) | null) => {
+  const sketchPullViewport = useRef<((options?:ExactPushPullOptionsV2) => boolean) | null>(null);
+  const bindSketchPullViewport = useCallback((start: ((options?:ExactPushPullOptionsV2) => boolean) | null) => {
     sketchPullViewport.current = start;
   }, []);
   const startSketchPullFromToolbar = useCallback(() => sketchPullViewport.current?.(), []);
@@ -4692,7 +4712,7 @@ export default function App() {
   }):null;
   // P and its toolbar button share one viewport picker.
   const sketchPull: SketchPullHost = {
-    registryScope:()=>exactV2.locked()?"exclusive":exactRegistry.current?.scope, beginV2:ready=>ready&&!!readV2?.caches.length&&viewportInteractionProfile()==="sketchup"&&!sketchKeysBusy.current&&!interactiveSessionRef.current&&!groupEditCtxRef.current&&!!exactV2.active()?.controller.canSave(),
+    registryScope:()=>exactV2.locked()?"exclusive":exactRegistry.current?.scope, beginV2:ready=>ready&&!!readV2?.caches.length&&!sketchKeysBusy.current&&!interactiveSessionRef.current&&!groupEditCtxRef.current&&!!exactV2.active()?.controller.canSave(),
     hitOwner:source=>sketchPullOwner(exactRegistry.current,sceneMeshesRef.current,source), exactV2Target:onBeginExactSketchPullV2,
     beginExact() {
       log("info",lang==="zh-CN"?"旧版精确实体只读。请在 v2 精确文档使用推拉。":"Legacy exact solids are read-only. Use Push/Pull in a v2 exact document.");
@@ -5444,7 +5464,7 @@ export default function App() {
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <ExactViewport3D selectionSource={exactPicks} onActiveModelPaneChange={preset=>{activeModelPaneRef.current=preset;}}
               kernelViewportV2={viewV2} readExactRootSelectionRef={readExactRootSelectionRef}
-              onBeginExactGumballV2={onBeginExactGumballV2} onBeginExactSubGripV2={onBeginExactSubGripV2} onExactMarquee={onExactMarquee} exactSolidPreviewV2={solidTool.view} exactOutputPreviewV2={arrayPreview.view} exactUnionPreviewV2={unionPreview.view}
+              onBeginExactGumballV2={onBeginExactGumballV2} onBeginExactExtrudeV2={onBeginExactExtrudeV2} onBeginExactSubGripV2={onBeginExactSubGripV2} onExactMarquee={onExactMarquee} exactSolidPreviewV2={solidTool.view} exactOutputPreviewV2={arrayPreview.view} exactUnionPreviewV2={unionPreview.view}
               kernelRead={kernelRead?.caches.length ? {view:kernelRead,resolve:documentStore.pickKernelDisplay.bind(documentStore),
                 picked:pick=>log("info",`${pick.kind==="face"?"Kernel face":"Kernel edge"}: ${pick.id}`)} : undefined}
               cadLineReferences={cadLineReferences.length ? cadLineReferences : undefined}

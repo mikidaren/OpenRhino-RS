@@ -57,7 +57,10 @@ export function ExactViewport3D({selectionSource,kernelViewportV2,...props}: Omi
     if(kernelViewportV2?.orderedPicking)return;
     const selection=resolveExactBatchSelectionV2(snapshot,kernelViewportV2);
     return selection?{snapshot,selection}:undefined;
-  },[snapshot,kernelViewportV2]);
+  // A native ghost changes only the presentation wrapper; its own paint must
+  // not retire the captured Gumball gesture. The native proof functions, read
+  // projection and selection snapshot still define the live owner.
+  },[snapshot,kernelViewportV2?.view,kernelViewportV2?.orderedPicking,kernelViewportV2?.bodyEditSelection,kernelViewportV2?.ownsCurve,kernelViewportV2?.ownsPoint]);
   const displayBinding=useMemo(()=>kernelViewportV2?.curve && selectedCurve
     ? {...kernelViewportV2,curve:{...kernelViewportV2.curve,selected:selectedCurve}} : kernelViewportV2,
     [kernelViewportV2,selectedCurve]);

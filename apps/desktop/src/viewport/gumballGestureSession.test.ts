@@ -64,7 +64,7 @@ function mountHandle(t: ReturnType<typeof scene>) {
     toNdc: (x, y) => new THREE.Vector2(x/400, -y/300),
     getCamera: () => camera, exactSubGripActive:()=>!!t.host.exactUi.current.exactSubPickV2, isCopy: () => t.host.gumballCopyRef.current,
     centerDragging: () => !!t.host.gumballCenterDragRef.current, resetCenter: s.resetCustomGumballPivot,
-    onDragStart: s.startGumballDrag, onPreview: s.applyGumballPreview,
+    onDragStart: s.startGumballDrag, onPreview: s.applyGumballPreview,onExtrudePreview:s.previewGumballExtrude,
     onCommit: s.commitRhinoGumballDrag, onCancel: s.cancelHandleDrag, onClick: s.openGumballNumericInput,
   });
   t.host.pivotRef.current = pivot;
@@ -257,4 +257,118 @@ it("drags a minted edge with the real pointer hit handle; no body write before f
     t.session.cancelHandleDrag();pointer("pointerup",100);
     expect(confirm).toHaveBeenCalledTimes(1);expect(t.commit).not.toHaveBeenCalled();
   }finally{gumball.dispose();}
+});
+
+function exactNumericGripFixture(kind:"face"|"edge"){
+  const t=scene(),lease={documentId:"numeric-grip",revision:4};
+  const pick={...lease,kind,id:kind==="face"?"f1":"e1",bodyId:"box"};
+  const cache={bodyId:"box",placement:{origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}},
+    positions:[],normals:[],indices:[],edges:[],triangleFaceIds:[],edgeSegmentIds:[]};
+  const confirm=vi.fn(async()=>true),cancel=vi.fn(),preview=vi.fn(async(d:number|null)=>d?{distance:d,cache}:undefined);
+  const arm=vi.fn(()=>({closed:false,preview,markRendered:()=>true,confirm,cancel}));
+  let overlay:import("./exactSubGripDragV2").GripOverlayV2|undefined;
+  t.host.paintGrip=v=>{overlay=v;};
+  t.host.exactBinding.current={view:{...lease,unavailable:[],caches:[],undoDepth:4,redoDepth:0}};
+  t.host.exactUi.current={exactSubPickV2:pick,onBeginExactSubGripV2:arm,hiddenMeshIds:[],hiddenCurveIds:[]};
+  const handle=mountHandle(t);
+  const reset=()=>{
+    handle.pivot.position.set(0,0,0);
+    handle.pivot.quaternion.copy(kind==="face"?new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,0,1),new THREE.Vector3(1,0,0)):new THREE.Quaternion());
+    handle.gumball.setSubGripAxes(kind==="face"?4:1);
+    handle.gumball.update(handle.camera);
+  };
+  reset();
+  return {t,...handle,arm,confirm,cancel,preview,overlay:()=>overlay,reset};
+}
+
+it.each(["face","edge"] as const)("short-click exact %s grip accepts signed millimetres and commits once only after paint",async kind=>{
+  const f=exactNumericGripFixture(kind);
+  try{
+    expect(f.gumball.pick(60,0)).toMatchObject({kind:"move",axisIndex:kind==="face"?2:0});
+    f.pointer("pointerdown",60);f.pointer("pointerup",60);
+    expect(f.arm).toHaveBeenCalledOnce();
+    expect(f.t.host.gumballNumericRef.current?.handle.kind).toBe("move");
+    expect(f.confirm).not.toHaveBeenCalled();
+    const select=vi.fn();f.t.host.gumballNumericInputRef.current={select};
+    f.t.session.applyGumballNumericInput("not a number");
+    expect(select).toHaveBeenCalledOnce();
+    expect(f.t.host.gumballNumericRef.current).not.toBeNull();
+    f.t.session.applyGumballNumericInput("-250mm");
+    await vi.waitFor(()=>expect(f.overlay()).toBeDefined());
+    expect(f.preview).toHaveBeenLastCalledWith(-.25);
+    expect(f.confirm).not.toHaveBeenCalled();
+    f.overlay()!.rendered();await vi.waitFor(()=>expect(f.confirm).toHaveBeenCalledOnce());
+    f.t.session.cancelGumballNumericInput();f.t.session.applyGumballNumericInput("3m");
+    expect(f.confirm).toHaveBeenCalledOnce();expect(f.t.commit).not.toHaveBeenCalled();expect(f.owner.mode).toBe("idle");
+  }finally{f.t.session.cancelHandleDrag();f.gumball.dispose();}
+});
+it.each(["face","edge"] as const)("cancels numeric exact %s grip, then fresh drag acquires a separate lease",async kind=>{
+  const f=exactNumericGripFixture(kind);
+  try{
+    f.pointer("pointerdown",60);f.pointer("pointerup",60);
+    expect(f.t.host.gumballNumericRef.current?.handle.kind).toBe("move");
+    f.t.session.cancelGumballNumericInput();
+    expect(f.t.host.gumballNumericRef.current).toBeNull();
+    expect(f.cancel).toHaveBeenCalledOnce();expect(f.confirm).not.toHaveBeenCalled();
+    f.reset();f.pointer("pointerdown",60);f.pointer("pointermove",100);f.pointer("pointerup",100);
+    expect(f.arm).toHaveBeenCalledTimes(2);
+    await vi.waitFor(()=>expect(f.overlay()).toBeDefined());
+    f.overlay()!.rendered();await vi.waitFor(()=>expect(f.confirm).toHaveBeenCalledOnce());
+    expect(f.preview.mock.calls[f.preview.mock.calls.length-1]?.[0]).toBeCloseTo(1);
+    expect(f.t.commit).not.toHaveBeenCalled();
+  }finally{f.t.session.cancelHandleDrag();f.gumball.dispose();}
+});
+
+it("exact extrude dot uses the pointer-down native lease for hover, signed numeric and drag; no fallback",()=>{
+  const t=scene();
+  const begin=vi.fn(), hover=vi.fn(), commit=vi.fn(()=>true), cancel=vi.fn(), legacy=vi.fn();
+  const exact={snapshot:{},selection:{targets:[],bodies:[],curves:[]}} as unknown as NonNullable<typeof t.host.exactUi.current.exactGumballSelectionV2>;
+  t.host.exactUi.current={...t.host.exactUi.current,exactGumballSelectionV2:exact,onBeginExactExtrudeV2:begin};
+  begin.mockReturnValue({hover,commit,cancel,current:()=>true});
+  t.host.callbacksRef.current.onGumballExtrude=legacy;
+  const handle={kind:"extrude" as const,axisIndex:0,axisLocal:new THREE.Vector3(1,0,0)};
+  t.session.startGumballDrag(handle,false,false);
+  expect(begin).toHaveBeenCalledWith(exact,[1,0,0]);
+  t.session.previewGumballExtrude(-2,axis,true);
+  expect(hover).toHaveBeenLastCalledWith(-2);
+  t.session.previewGumballExtrude(0,axis,false);
+  t.session.openGumballNumericInput(handle,axis,50,40);
+  expect(t.host.gumballNumericRef.current?.exactExtrusion).toBe(true);
+  t.session.applyGumballNumericInput("-250mm");
+  expect(commit).toHaveBeenCalledWith(-.25);
+  t.session.cancelGumballNumericInput();
+  expect(legacy).not.toHaveBeenCalled();
+  t.session.startGumballDrag(handle,false,false);
+  t.session.commitRhinoGumballDrag({handle,axisWorld:axis,distance:.003,copy:false});
+  expect(commit).toHaveBeenLastCalledWith(.003);
+  t.session.startGumballDrag(handle,false,false);
+  t.session.openGumballNumericInput(handle,axis,50,40);
+  t.session.cancelExactGumball();
+  expect(cancel).toHaveBeenCalledOnce();
+  t.session.commitRhinoGumballDrag({handle,axisWorld:axis,distance:5,copy:false});
+  expect(commit).toHaveBeenCalledTimes(2);
+  expect(legacy).not.toHaveBeenCalled();
+});
+
+it("physical non-Z exact extrude dot clicks for signed numeric and computes the actual drag release distance",()=>{
+  const t=scene(),{gumball,owner,pointer,camera}=mountHandle(t);
+  const hover=vi.fn(),commit=vi.fn((distance:number)=>Number.isFinite(distance)),cancel=vi.fn(),legacy=vi.fn();
+  const begin=vi.fn(()=>({hover,commit,cancel,current:()=>true}));
+  t.host.exactUi.current={...t.host.exactUi.current,exactGumballSelectionV2:{snapshot:{},selection:{targets:[],bodies:[],curves:[]}} as never,onBeginExactExtrudeV2:begin};
+  t.host.callbacksRef.current.onGumballExtrude=legacy;
+  try {
+    gumball.setExactExtrudeAxes(7);gumball.update(camera);
+    const x=gumball.root.getObjectByName("GumballExtrudeX")!.getWorldPosition(new THREE.Vector3()).project(camera).x*400;
+    expect(gumball.pick(x,0)).toMatchObject({kind:"extrude",axisIndex:0});
+    pointer("pointerdown",x);pointer("pointerup",x);
+    expect(owner.mode).toBe("idle");expect(t.host.gumballNumericRef.current?.exactExtrusion).toBe(true);
+    t.session.applyGumballNumericInput("-250mm");expect(commit).toHaveBeenLastCalledWith(-.25);
+    pointer("pointerdown",x);pointer("pointermove",x+20);pointer("pointerup",x+40);
+    expect(begin).toHaveBeenCalledTimes(2);
+    expect(commit.mock.calls[1][0]).toBeCloseTo(1);
+    expect(hover).toHaveBeenCalledWith(expect.closeTo(.5));
+    expect(legacy).not.toHaveBeenCalled();
+    pointer("pointerdown",x);pointer("pointermove",x+20);pointer("pointercancel",x+40);
+    expect(cancel).toHaveBeenCalledOnce();expect(commit).toHaveBeenCalledTimes(2);
+  } finally {t.session.cancelHandleDrag();gumball.dispose();}
 });
