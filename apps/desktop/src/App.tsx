@@ -3131,12 +3131,12 @@ export default function App() {
     interactive:()=>!!interactiveSessionRef.current,chinese:()=>rhinoOptionsRef.current.appearance.language==="zh-CN",
     getName:asName=>asName?.trim() || graphRef.current.name?.trim() || projectNameRef.current || "Untitled",
     download:downloadProject,
-    didDownload(projectName,filename) {
+    didDownload(projectName,filename,inventory) {
         projectNameRef.current = projectName;
         log(
           "result",
-          `Download started for “${projectName}” (${filename}) — ${sceneMeshesRef.current.length} scene meshes, ` +
-            `${sceneCurvesRef.current.length} curves, ${graphRef.current.nodes.length} blueprint nodes.`,
+          `Download started for “${projectName}” (${filename}) — ` + (inventory ??
+            `${sceneMeshesRef.current.length} scene meshes, ${sceneCurvesRef.current.length} curves, ${graphRef.current.nodes.length} blueprint nodes.`),
         );
         setStatus(`Download started for “${projectName}” (${filename}).`);
     },

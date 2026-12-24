@@ -574,6 +574,13 @@ describe("projectIO filenames", () => {
     expect(tomo3DProjectFileName("plain.json")).toBe("plain.tomo3d.json");
   });
 
+  it("keeps an explicitly requested short project extension without appending another", () => {
+    expect(tomo3DProjectFileName(" Design.tomo ")).toBe("Design.tomo");
+    expect(tomo3DProjectFileName("Tower/West.TOMO")).toBe("Tower-West.TOMO");
+    expect(tomo3DProjectFileName(".tomo")).toBe("Untitled.tomo");
+    expect(tomo3DProjectFileName("archive.tomo.json")).toBe("archive.tomo.tomo3d.json");
+  });
+
   it("sanitizes illegal filename characters and falls back to Untitled", () => {
     expect(tomo3DProjectFileName("a/b:c*d")).toBe("a-b-c-d.tomo3d.json");
     expect(tomo3DProjectFileName("")).toBe("Untitled.tomo3d.json");
