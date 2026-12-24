@@ -8,6 +8,7 @@ import {cplaneZAxis,type CPlaneState,type CPlanePt as Pt} from "../viewport/cpla
 import type {createExactAppSessionV2} from "./exactAppSessionV2";
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
 import type {M2Ghost} from "./m2ToolPortsV2";
+import type {ExactLayerCreationV2} from "./exactLayerCreationV2";
 import {createOrientedBoxDraftV2} from "./orientedBoxDraftV2";
 
 type Operation=ReturnType<typeof createExactAppSessionV2>;
@@ -20,13 +21,13 @@ type Ports={
   hoverPoint?:Pt;paint(ghost:M2Ghost|undefined):void;id():string;
   report(level:"info"|"error"|"result",message:string):void;committed():void;
 };
-type Start={plane:CPlaneState;rawPlane:CPlaneState;units:MeasurementUnit;valid():boolean};
+type Start={plane:CPlaneState;rawPlane:CPlaneState;units:MeasurementUnit;valid():boolean;creation?:ExactLayerCreationV2};
 
 /** Native-backed Box picker for non-WorldTop construction planes only. */
 export function createOrientedBoxToolV2(ports:()=>Ports) {
   type Gesture={
     plane:CPlaneState;frame:InteractiveViewportPointFrame;session:InteractiveSessionState;units:MeasurementUnit;
-    hostValid():boolean;owner?:Owner;lease?:ExactAuthoringLeaseV2;opening:Promise<void>;
+    creation?:ExactLayerCreationV2;hostValid():boolean;owner?:Owner;lease?:ExactAuthoringLeaseV2;opening:Promise<void>;
     points:Pt[];center:boolean;id:string;pending:boolean;lastHover?:Pt;
     draft:ReturnType<typeof createOrientedBoxDraftV2>;
   };
@@ -70,7 +71,7 @@ export function createOrientedBoxToolV2(ports:()=>Ports) {
     // Explicit integer-mm architectural certificate is only WorldTop. Do not
     // silently promise box_mm for a placed ordinary metre-based native B-Rep.
     if(/\d\s*mm\b/i.test(s)){
-      refuse(g,"Box: the whole-millimetre certificate requires World Top; use an ordinary m/cm length on this CPlane.");return;
+      refuse(g,g.creation?"Layered Box: use m or cm; this picker does not certify typed millimetres.":"Box: the whole-millimetre certificate requires World Top; use an ordinary m/cm length on this CPlane.");return;
     }
     if(step===2){
       const a=g.points[0]!,b=g.points[1]!,base=orientedBoxBase(g.plane,a,b,g.center);
@@ -101,7 +102,9 @@ export function createOrientedBoxToolV2(ports:()=>Ports) {
       ports().report("info","Box: stale exact placement. No geometry was created.");await stop(g);return;
     }
     try {
-      const r=await g.owner.controller.execute(g.lease,cmd);
+      const prepared=g.creation?.wrap(cmd,g.lease);
+      if(prepared?.kind==="rejected"){ports().report("info","Box: "+prepared.reason);return;}
+      const r=await g.owner.controller.execute(g.lease,prepared?.command??cmd);
       if(r.kind==="published"){ports().committed();ports().report("result","Created exact Box.");}
       else ports().report("error","Box: "+r.kind+". No mesh fallback was used.");
     }catch{ports().report("error","Box: kernel result could not be confirmed.");}
@@ -115,7 +118,7 @@ export function createOrientedBoxToolV2(ports:()=>Ports) {
       const plane=copyBoxPlane(start.plane),rawCopy=copyBoxPlane(raw),frame:InteractiveViewportPointFrame={
         plane,basePlane:raw,preset,...(single?{}:{anyPane:true as const})};
       const gesture={} as Gesture;
-      Object.assign(gesture,{plane,frame,units:start.units,points:[],center:false,id:p.id(),pending:false,
+      Object.assign(gesture,{plane,frame,creation:start.creation,units:start.units,points:[],center:false,id:p.id(),pending:false,
         hostValid:()=>{
           const q=ports();
           return start.valid()&&q.modelAllowed()&&q.readPlane()===raw&&boxPlaneEquals(q.readPlane(),rawCopy)&&
@@ -128,7 +131,9 @@ export function createOrientedBoxToolV2(ports:()=>Ports) {
         paint:ghost=>{if(active===g)ports().paint(ghost);},
         async peek(command){
           if(!current(g)||!g.owner||!g.lease)return;
-          const r=await g.owner.controller.peekM2(g.lease,command);
+          const prepared=g.creation?.wrap(command,g.lease);
+          if(prepared?.kind==="rejected")return;
+          const r=prepared?await g.owner.controller.peekLayerBox(g.lease,prepared.command):await g.owner.controller.peekM2(g.lease,command);
           if(!current(g)||r.kind!=="projection")return;
           const v=r.projection;return {lease:g.lease,bodies:v.caches,curves:v.curveCaches??[],points:v.pointCaches??[]};
         },

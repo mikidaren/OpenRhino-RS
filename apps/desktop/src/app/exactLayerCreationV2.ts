@@ -35,7 +35,7 @@ function resolveLayer(graph:Graph,name:string):Layer|Refused {
 export function independentLayerCreationRefusalV2(view:KernelReadProjectionV2|undefined,activeOwner:boolean,lease?:ExactAuthoringLeaseV2):string|undefined {
   if(view?.documentGraph?.status==="unavailable"||(activeOwner&&(!view||!lease||view.documentId!==lease.documentId||view.revision!==lease.revision)))
     return "the current native layer graph is unavailable. No geometry changed.";
-  if(view?.documentGraph?.status==="ready")return "native layer creation is not supported for this command yet. Use a supported Point or Line. No geometry changed.";
+  if(view?.documentGraph?.status==="ready")return "native layer creation is not supported for this command yet. Use Point, Line, or an interactive World Top Box. No geometry changed.";
 }
 type IndependentRead=Readonly<{view?:KernelReadProjectionV2;owner?:object;lease?:ExactAuthoringLeaseV2;phase?:string;revision?:number}>;
 /** Existing primitive gestures can begin while the known-empty session opens.
@@ -96,7 +96,7 @@ export function captureExactLayerCreationV2(read:()=>State,mint:()=>string=()=>c
   const capture:ExactLayerCreationV2={kind:"ready",authored:!!layer,current,wrap(command:Command,lease:ExactAuthoringLeaseV2){
     if(!current()||!sameLease(read().lease,lease))return refuse("The active layer or document changed. No geometry changed.");
     if(!layer)return {kind:"ready",command};
-    if(command.type!=="point"&&command.type!=="line")return refuse("Only one exact Point or Line is supported on this native layer in this release.");
+    if(command.type!=="point"&&command.type!=="line"&&command.type!=="box")return refuse("This geometry has no supported native layer creation path.");
     return {kind:"ready",command:{type:"document_edit",edit:{kind:"create_on_layer",edit:{layer:layer.id,object_id:objectId,geometry:command}}}};
   }};
   return Object.freeze(capture);

@@ -16,7 +16,7 @@ export type ExactPreviewLeaseV2 = PreviewOwnerV2 & Readonly<{bodyId:string}>;
 export type ExactPreviewOutputV2 = Readonly<{id:string;kind:"body"|"curve"|"point"}>;
 export type ExactPreviewOutputsLeaseV2 = PreviewOwnerV2 & Readonly<{outputs:readonly ExactPreviewOutputV2[]}>;
 type PreviewTokenV2 = ExactPreviewLeaseV2 | ExactPreviewOutputsLeaseV2;
-type SinglePreviewTargetV2 = {bodyId:string;curveSources?:readonly string[];m2?:NonNullable<ReturnType<typeof m2PreviewPlan>>};
+type SinglePreviewTargetV2 = {bodyId:string;layerBoxPeek?:true;curveSources?:readonly string[];m2?:NonNullable<ReturnType<typeof m2PreviewPlan>>};
 type MultiPreviewTargetV2 = Pick<ExactPreviewOutputsLeaseV2,"outputs">&{stillCurrent:()=>boolean};
 type PreviewReadV2 = {previewLease:WirePreviewLeaseV2}&({entityId:string}|{entityIds:readonly string[]});
 export const EXACT_PREVIEW_OUTPUT_LIMIT_V2=256; // Match the bounded native preview_entities contract.
@@ -420,6 +420,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
   ):Promise<ExactPreviewOutcomeV2<T,PreviewTokenV2>> {
     const error=readyError(expected,true);
     if(error)return rejected(error);
+    if(isLayerCreationCommandV2(command)&&!("layerBoxPeek" in target&&target.layerBoxPeek))return rejected("invalidPreviewTarget");
     if(!owner.trim()||("bodyId" in target&&!target.bodyId.trim())||
        !command||typeof command!=="object"||Array.isArray(command))return rejected("invalidRequest");
     if(signal?.aborted)return rejected("cancelled");
@@ -446,6 +447,11 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     const changed=output.change;
     const m2="bodyId" in target?target.m2:undefined;
     const requested=m2?m2PreviewIds(m2,changed):undefined;
+    if(isLayerCreationCommandV2(command)){
+      const identity=layerCreationIdentityV2(command);
+      if(!identity||identity.kind!=="box"||!("bodyId" in target)||target.bodyId!==identity.entityId||
+        !matchesLayerCreationChangeV2(identity,{kind:"edited",change:changed}))return rejectPreview("invalidPreviewTarget");
+    }
     if(m2){
       if(!requested)return rejectPreview("invalidPreviewTarget");
     }else if("outputs" in target){
@@ -459,7 +465,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     const ids="outputs" in target ? target.outputs : [{id:target.bodyId,kind:target.curveSources?"curve":"body"}];
     const view=await request("read",undefined,{previewLease:wire,
       ...(requested ? (requested.length>1 ? {entityIds:requested} : {entityId:requested[0]}) :
-        "outputs" in target ? {entityIds:ids.map(o=>o.id)} : {entityId:target.bodyId})});
+        "outputs" in target||target.layerBoxPeek ? {entityIds:ids.map(o=>o.id)} : {entityId:target.bodyId})});
     if(!view.ok)return lost(view)?quarantine("none"):rejectPreview(view.code);
     if(signal?.aborted||!bindingMatches())return rejectPreview(signal?.aborted?"cancelled":"staleRevision");
     if(!previewAuthorityMatches(stillCurrent))return rejectPreview("stalePreviewAuthority");
@@ -504,6 +510,13 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
   async function peekOffsetCurve(expected:ExactAuthoringLeaseV2,command:import("./orderedExactEditV2").OffsetEdit){
     const id=command.edits[0].output_prefix+":1";
     const result=await previewTarget(expected,id,{bodyId:id,curveSources:[]},command);
+    if(result.kind!=="preview")return result;
+    const retired=await cancelPreview(expected,result.lease);
+    return retired.kind==="unchanged"?{kind:"projection",projection:result.projection} as const:retired;
+  }
+  async function peekLayerBox(expected:ExactAuthoringLeaseV2,command:unknown){
+    const id=layerCreationIdentityV2(command);if(id?.kind!=="box")return rejected("invalidPreviewTarget");
+    const result=await previewTarget(expected,id.entityId,{bodyId:id.entityId,layerBoxPeek:true},command);
     if(result.kind!=="preview")return result;
     const retired=await cancelPreview(expected,result.lease);
     return retired.kind==="unchanged"?{kind:"projection",projection:result.projection} as const:retired;
@@ -629,5 +642,5 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     settle("closed");
     return {kind:"closed",revision};
   }
-  return {open,stageOpen,refresh,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,peekCornerConnector,peekOffsetCurve,peekM2,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
+  return {open,stageOpen,refresh,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,peekCornerConnector,peekOffsetCurve,peekLayerBox,peekM2,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
 }
