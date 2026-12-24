@@ -757,7 +757,7 @@ mod blocks;
 pub use blocks::{BlockEditV2, BlockExplodeOutputV2, DefinitionAxisV2};
 #[path = "session_document_mutation.rs"]
 mod mutation;
-pub use mutation::DocumentEditV2;
+pub use mutation::{AuthoredLayerCreateV2, AuthoredPrimitiveV2, DocumentEditV2};
 
 pub(super) use mutation::verify_live_bindings;
 

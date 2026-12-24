@@ -322,3 +322,262 @@ fn checkpoint_does_not_allow_graph_detachment_or_edits_under_lock() {
     forged["edits"].as_array_mut().unwrap().last_mut().unwrap()["records"] = serde_json::json!([]);
     assert!(KernelSessionV2::import_checkpoint_json("detach-forge", &forged.to_string()).is_err());
 }
+
+fn create_on_layer_wire(
+    object: u32,
+    target_layer: u32,
+    geometry: serde_json::Value,
+) -> serde_json::Value {
+    serde_json::json!({"type":"document_edit","edit":{"kind":"create_on_layer","edit":{
+        "layer":uid(target_layer), "object_id":uid(object), "geometry":geometry
+    }}})
+}
+fn authored_line(id: &str) -> serde_json::Value {
+    serde_json::json!({"type":"line","id":id,
+        "start":{"x":0.,"y":1.,"z":0.},"end":{"x":2.,"y":1.,"z":0.}})
+}
+fn create_command(wire: &serde_json::Value) -> KernelCommandV2 {
+    let command: KernelCommandV2 = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&command).unwrap(), *wire);
+    assert!(command.is_mutating());
+    command
+}
+fn layer_creation_scene() -> KernelSessionV2 {
+    let mut s = KernelSessionV2::new("layered-create").unwrap();
+    run(&mut s, DocumentEditV2::Initialize(layer(10, None)));
+    run(
+        &mut s,
+        DocumentEditV2::Layer(vec![LayerEditV2::Create {
+            layer: layer(11, Some(uid(10))),
+        }]),
+    );
+    s.execute(serde_json::from_value(authored_line("sentinel")).unwrap())
+        .unwrap();
+    run(
+        &mut s,
+        DocumentEditV2::Attach(vec![attach(1, "sentinel", 10)]),
+    );
+    s
+}
+
+#[test]
+fn create_on_layer_each_supported_geometry_is_one_native_history_entry() {
+    use serde_json::json;
+    let mut s = layer_creation_scene();
+    let sentinel = s.entity(&EntityIdV2("sentinel".into())).unwrap().clone();
+    let geometry = [
+        authored_line("authored-line"),
+        json!({"type":"box","id":"authored-box","placement":RigidPlacement::try_from(tomo_geom::Plane::xy()).unwrap(),
+            "width":2.,"depth":3.,"height":4.}),
+        json!({"type":"box_mm","id":"authored-mm","origin_mm":[10000,0,0],"size_mm":[150,600,3001]}),
+        json!({"type":"point","id":"authored-point","point":{"x":6.,"y":7.,"z":8.}}),
+    ];
+    for (i, primitive) in geometry.into_iter().enumerate() {
+        let object = 20 + i as u32;
+        let id = EntityIdV2(primitive["id"].as_str().unwrap().into());
+        let mut expected_graph = s.document_graph().unwrap().clone();
+        let before_graph = expected_graph.clone();
+        expected_graph.objects.push(DocumentObjectV2 {
+            id: uid(object),
+            name: String::new(),
+            owner: DocumentOwnerV2::Model,
+            mode: DocumentObjectModeV2::Normal,
+            layer: uid(11),
+            material: None,
+            material_source: DocumentMaterialSourceV2::Layer,
+            geometry: DocumentGeometryV2::SessionEntity { id: id.clone() },
+        });
+        let wire = create_on_layer_wire(object, 11, primitive);
+        let cmd = create_command(&wire);
+        let before = s.revision();
+        let depths = s.history_depths();
+        assert!(s.execute_at(before - 1, cmd.clone()).is_err());
+        let r = s.execute_at(before, cmd).unwrap();
+        assert_eq!(r.revision, before + 1);
+        assert_eq!(s.history_depths(), (depths.0 + 1, 0));
+        let KernelOutputV2::Edited { change } = r.output else {
+            panic!("expected atomic creation")
+        };
+        assert!(change.document_changed);
+        assert_eq!(change.upserted, vec![id.clone()]);
+        assert_eq!(change.document_upserted, vec![uid(object)]);
+        assert_eq!(s.document_graph(), Some(&expected_graph));
+        let entity = s.entity(&id).unwrap().clone();
+        let checkpoint = s.export_checkpoint_json().unwrap();
+        let mut cold = KernelSessionV2::import_checkpoint_json("cold", &checkpoint).unwrap();
+        assert_eq!(cold.export_checkpoint_json().unwrap(), checkpoint);
+        assert_eq!(cold.document_graph(), Some(&expected_graph));
+        assert_eq!(cold.entity(&id), Some(&entity));
+        cold.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(cold.document_graph(), Some(&before_graph));
+        assert!(cold.entity(&id).is_none());
+        assert_eq!(cold.history_depths(), (depths.0, 1));
+        cold.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(cold.document_graph(), Some(&expected_graph));
+        assert_eq!(cold.entity(&id), Some(&entity));
+        assert_eq!(cold.entity(&EntityIdV2("sentinel".into())), Some(&sentinel));
+        // A new row cannot masquerade as a non-normal authored root in cold replay.
+        let mut bad: serde_json::Value = serde_json::from_str(&checkpoint).unwrap();
+        let last = bad["edits"].as_array_mut().unwrap().last_mut().unwrap();
+        last["document"]["objects"]
+            .as_array_mut()
+            .unwrap()
+            .last_mut()
+            .unwrap()["mode"] = json!("hidden");
+        assert!(KernelSessionV2::import_checkpoint_json("bad", &bad.to_string()).is_err());
+    }
+}
+
+#[test]
+fn create_on_layer_rejects_bad_targets_and_never_consumes_identity_or_history() {
+    use serde_json::json;
+    let mut empty = KernelSessionV2::new("no-graph").unwrap();
+    let good = create_on_layer_wire(20, 11, authored_line("fresh"));
+    let checkpoint = empty.export_checkpoint_json().unwrap();
+    assert!(empty.execute(create_command(&good)).is_err());
+    assert_eq!(empty.export_checkpoint_json().unwrap(), checkpoint);
+    let mut s = layer_creation_scene();
+    let mut collapsed = authored_line("fresh");
+    collapsed["end"] = collapsed["start"].clone();
+    let mut uppercase = good.clone();
+    uppercase["edit"]["edit"]["layer"] = json!(uid(10).0.to_uppercase());
+    for wire in [
+        create_on_layer_wire(20, 99, authored_line("fresh")),
+        create_on_layer_wire(1, 11, authored_line("fresh")),
+        create_on_layer_wire(20, 11, authored_line("sentinel")),
+        create_on_layer_wire(20, 11, collapsed),
+        uppercase,
+    ] {
+        let checkpoint = s.export_checkpoint_json().unwrap();
+        assert!(s.execute(create_command(&wire)).is_err(), "{wire}");
+        assert_eq!(s.export_checkpoint_json().unwrap(), checkpoint);
+    }
+    for edit in [
+        LayerEditV2::SetLocked {
+            id: uid(10),
+            locked: true,
+        },
+        LayerEditV2::SetVisibility {
+            id: uid(10),
+            visible: false,
+        },
+    ] {
+        run(&mut s, DocumentEditV2::Layer(vec![edit]));
+        let checkpoint = s.export_checkpoint_json().unwrap();
+        assert!(s.execute(create_command(&good)).is_err());
+        assert_eq!(s.export_checkpoint_json().unwrap(), checkpoint);
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+    }
+    s.execute(create_command(&good)).unwrap();
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    let checkpoint = s.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("cold-retired", &checkpoint).unwrap();
+    for wire in [
+        good.clone(),
+        create_on_layer_wire(20, 11, authored_line("new-entity")),
+        create_on_layer_wire(21, 11, authored_line("fresh")),
+    ] {
+        assert!(s.execute(create_command(&wire)).is_err());
+        assert_eq!(s.export_checkpoint_json().unwrap(), checkpoint);
+        assert!(cold.execute(create_command(&wire)).is_err());
+        assert_eq!(cold.export_checkpoint_json().unwrap(), checkpoint);
+    }
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert!(cold.entity(&EntityIdV2("fresh".into())).is_some());
+
+    let mut positional = good.clone();
+    positional["edit"]["edit"] = json!([uid(11), uid(20), authored_line("fresh")]);
+    let mut extra = good.clone();
+    extra["edit"]["edit"]["material"] = json!(null);
+    let mut extra_primitive = good.clone();
+    extra_primitive["edit"]["edit"]["geometry"]["extra"] = json!(true);
+    for wire in [
+        positional,
+        extra,
+        extra_primitive,
+        create_on_layer_wire(20, 11, json!({"type":"undo"})),
+        create_on_layer_wire(20, 11, json!({"type":"remove","id":"sentinel"})),
+        create_on_layer_wire(20, 11, good.clone()),
+        create_on_layer_wire(
+            20,
+            11,
+            json!(["line","fresh",{"x":0.,"y":0.,"z":0.},{"x":1.,"y":0.,"z":0.}]),
+        ),
+    ] {
+        assert!(serde_json::from_value::<KernelCommandV2>(wire).is_err());
+    }
+}
+
+#[test]
+fn create_on_layer_preview_is_atomic_and_cancellation_does_not_reserve_ids() {
+    let mut s = layer_creation_scene();
+    let before = s.export_checkpoint_json().unwrap();
+    let before_graph = s.document_graph().unwrap().clone();
+    let depth = s.history_depths();
+    let id = EntityIdV2("preview-line".into());
+    let cmd = create_command(&create_on_layer_wire(50, 11, authored_line("preview-line")));
+    let preview = |s: &mut KernelSessionV2, edit: KernelCommandV2| {
+        let rev = s.revision();
+        let reply = s
+            .execute(KernelCommandV2::Preview {
+                owner: "layer-preview".into(),
+                base_revision: rev,
+                edit: Box::new(edit),
+            })
+            .unwrap();
+        assert_eq!(reply.revision, rev);
+        let KernelOutputV2::Preview { lease, change } = reply.output else {
+            panic!("expected preview")
+        };
+        (lease, change)
+    };
+    let (lease, change) = preview(&mut s, cmd.clone());
+    assert_eq!(change.document_upserted, vec![uid(50)]);
+    assert_eq!(change.upserted, vec![id.clone()]);
+    assert_eq!(
+        s.preview_document_graph(&lease)
+            .unwrap()
+            .unwrap()
+            .objects
+            .last()
+            .unwrap()
+            .layer,
+        uid(11)
+    );
+    assert!(s.preview_entity(&lease, &id).unwrap().is_some());
+    assert!(s.entity(&id).is_none());
+    assert_eq!(s.history_depths(), depth);
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    s.execute(KernelCommandV2::CancelPreview {
+        lease: lease.clone(),
+    })
+    .unwrap();
+    assert!(s.execute(KernelCommandV2::CommitPreview { lease }).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    let (lease, change2) = preview(&mut s, cmd);
+    assert_eq!(change, change2);
+    let graph = s.preview_document_graph(&lease).unwrap().unwrap().clone();
+    let entity = s.preview_entity(&lease, &id).unwrap().unwrap().clone();
+    let reply = s.execute(KernelCommandV2::CommitPreview { lease }).unwrap();
+    assert_eq!(reply.output, KernelOutputV2::Edited { change });
+    assert_eq!(s.history_depths(), (depth.0 + 1, 0));
+    assert_eq!(s.document_graph(), Some(&graph));
+    assert_eq!(s.entity(&id), Some(&entity));
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(s.document_graph(), Some(&before_graph));
+    assert!(s.entity(&id).is_none());
+    let (lease, _) = preview(
+        &mut s,
+        create_command(&create_on_layer_wire(51, 11, authored_line("late"))),
+    );
+    run(
+        &mut s,
+        DocumentEditV2::Layer(vec![LayerEditV2::SetLocked {
+            id: uid(10),
+            locked: true,
+        }]),
+    );
+    let locked = s.export_checkpoint_json().unwrap();
+    assert!(s.execute(KernelCommandV2::CommitPreview { lease }).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), locked);
+}
