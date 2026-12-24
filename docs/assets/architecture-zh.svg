@@ -6,7 +6,7 @@
   <text x="46" y="42" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="16" font-weight="800" letter-spacing="1.2" fill="#111111">TOMO3D（图谋）· 系统架构图</text>
   <text x="46" y="59" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.5" font-weight="600" letter-spacing="0.9" fill="#555555">纯 RUST 精确 B-REP 内核 · 唯一几何真源 · NATIVE ↔ WASM 逐字节一致</text>
   <rect x="1258" y="28" width="134" height="26" fill="#FFFFFF" stroke="#111111" stroke-width="1.1"/>
-  <text x="1325" y="45" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="0.8" fill="#111111">RELEASE v0.3.0</text>
+  <text x="1325" y="45" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="0.8" fill="#111111">RELEASE v0.3.1</text>
   <rect x="336" y="254" width="692" height="404" fill="none" stroke="#111111" stroke-width="1.4" stroke-dasharray="6 4"/>
   <rect x="350" y="278" width="664" height="366" fill="none" stroke="#111111" stroke-width="1.0" stroke-dasharray="3 3"/>
   <text x="354" y="270" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#111111">纯 RUST 内核主权边界</text>

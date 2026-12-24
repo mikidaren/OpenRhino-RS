@@ -5,7 +5,7 @@
 A pure-Rust exact CAD and AI parametric modeling workbench for architects. The desktop app (Tauri v2) and Web app (WASM Worker) share the same **`tomo.brep/2`** geometry kernel so urban planning, architecture, landscape, and drafting operate on one single source of truth.
 
 [![Online Demo](https://img.shields.io/badge/Online_Demo-GitHub_Pages-0ea5e9?logo=github)](https://mikidaren.github.io/OpenRhino-RS/)
-[![Release v0.3.0](https://img.shields.io/badge/Release-v0.3.0-111111)](https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.3.0)
+[![Release v0.3.1](https://img.shields.io/badge/Release-v0.3.1-111111)](https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.3.1)
 [![Roadmap Progress](apps/desktop/public/progress.svg)](ROADMAP.md)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg)](LICENSE)
 
@@ -107,7 +107,7 @@ Common verification commands:
 
 > **Single Source of Truth**: Through **P4**, all AI agents (DOT2 / DOT3 / subagents) follow **[Issue #715](https://github.com/mikidaren/OpenRhino-RS/issues/715)**, [`AGENTS.md`](AGENTS.md), and [`docs/DOT-PLAYBOOK.md`](docs/DOT-PLAYBOOK.md).
 
-### `#715` Status (as of `v0.3.0` / `2026-12-22`)
+### `#715` Status (as of `v0.3.1` / `2026-12-24`)
 
 | Milestone | Status | Key Merged PRs | Active Focus |
 | --- | :---: | --- | --- |

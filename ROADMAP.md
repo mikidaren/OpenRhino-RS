@@ -2,7 +2,7 @@
 
 按下列 20 项里程碑等权计数。勾选表示这项能力已有可用路径，不代表全部细节成熟，也不估算剩余工时。发布前逐项核对，出现阻断性回归就取消勾选。
 
-当前处于 **图谋 V0.3（`v0.3.0`）** 里程碑。20 项中 **10 项** 已有可用路径（50%）。近期证据、未通过的验收和下一批任务以 [docs/STATUS.md](docs/STATUS.md) 及 [架构进度 #4](https://github.com/mikidaren/OpenRhino-RS/issues/4) 为准。
+当前处于 **图谋 V0.3（`v0.3.1`）** 里程碑。20 项中 **10 项** 已有可用路径（50%）。近期证据、未通过的验收和下一批任务以 [docs/STATUS.md](docs/STATUS.md) 及 [架构进度 #4](https://github.com/mikidaren/OpenRhino-RS/issues/4) 为准。
 
 ## 建模体验
 
