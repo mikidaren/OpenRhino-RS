@@ -21,6 +21,7 @@ function rig(mixed=false){
   let session:InteractiveSessionState|null=null,ids:readonly string[]=mixed?["line","body"]:["line"];
   const report=vi.fn();
   let n=0;
+  let rejected=false;
   const calls:unknown[]=[];
   const submit:ExactBlockToolPortsV2["submit"]=async(view,targets,prepare)=>{
     expect(view).toBe(frame.view);
@@ -31,18 +32,23 @@ function rig(mixed=false){
     const edit=plan.edit.edit;
     calls.push(edit);
     let updated=g;
-    if(edit.operation==="define")updated={...g,definitions:[...g.definitions,edit.definition],
+    if(rejected)return {kind:"rejected",message:"native transaction refused"};
+    if(edit.operation==="define_with_initial_instance")updated={...g,definitions:[...g.definitions,edit.definition],
+      instances:[...g.instances,edit.instance],
       objects:g.objects.map(row=>edit.definition.members.includes(row.id)
         ?{...row,owner:{kind:"definition",id:edit.definition.id},mode:"definition_member"}:row),
       definitionViews:[{objectId:model.id,cache}]};
     if(edit.operation==="insert")updated={...g,instances:[...g.instances,edit.instance]};
-    frame={...frame,view:{...view,revision:view.revision+1,documentGraph:updated}};
+    frame={...frame,view:{...view,revision:view.revision+1,undoDepth:view.undoDepth+1,documentGraph:updated}};
     return {kind:"published",revision:frame.view.revision};
   };
   const tool=createExactBlockToolV2(()=>({read:()=>frame,selection:()=>ids,readSession:()=>session,setSession:v=>{session=v;},
     report,mint:()=>"test-id-"+(++n),submit}));
   const source=()=>({session:session!,frame:session!.viewportPointFrame!,generation:1});
-  return {tool,source,calls,report,deselect(){ids=[];},select(){ids=["line"];},get session(){return session;}};
+  return {tool,source,calls,report,deselect(){ids=[];},select(){ids=["line"];},reject(){rejected=true;},
+    changeRevision(){frame={...frame,view:{...frame.view,revision:frame.view.revision+1}};},
+    get graph(){return frame.view.documentGraph as Ready;},get view(){return frame.view;},
+    get session(){return session;}};
 }
 describe("exact block session",()=>{
   it("uses selected model rows, then origin, then a name, and inserts the first linked occurrence",async()=>{
@@ -53,13 +59,17 @@ describe("exact block session",()=>{
     expect(a.calls).toEqual([]);
     expect(a.session?.prompt).toMatch(/name/);
     expect(a.tool.text("Door")).toBe(true);
-    await vi.waitFor(()=>expect(a.calls.length).toBe(2));
+    await vi.waitFor(()=>expect(a.session).toBeNull());
+    const identity=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]];
     expect(a.calls).toMatchObject([
-      {operation:"define",definition:{id:"test-id-1",name:"Door",members:["obj"]},model_objects:["obj"]},
-      {operation:"insert",instance:{id:"test-id-2",definition:"test-id-1",owner:{kind:"model"},mode:"normal",
-        layer:"layer",metre_transform:[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]}},
+      {operation:"define_with_initial_instance",definition:{id:"test-id-1",name:"Door",members:["obj"]},model_objects:["obj"],
+        instance:{id:"test-id-2",definition:"test-id-1",owner:{kind:"model"},mode:"normal",
+          layer:"layer",material:null,material_source:"layer",native_transform:identity,metre_transform:identity}},
     ]);
-    expect(a.report).toHaveBeenLastCalledWith("result",expect.stringContaining("two Undo steps"));
+    // The mock port counts submissions only; native history is independently
+    // verified by block_initial_instance_wire.rs, not by this UI mock.
+    expect(a.view.undoDepth).toBe(1);
+    expect(a.report).toHaveBeenLastCalledWith("result",expect.stringContaining("one Undo step"));
   });
   it("allows no-preselected objects, but refuses a non-origin base without creating a definition",async()=>{
     const a=rig();a.deselect();a.tool.start("Block");a.select();
@@ -68,6 +78,25 @@ describe("exact block session",()=>{
     await a.tool.point([2,3,4],a.source());
     expect(a.calls).toEqual([]);
     expect(a.report).toHaveBeenLastCalledWith("info",expect.stringContaining("world origin"));
+  });
+  it("never retries a refused native atomic edit as separate Define or Insert operations",async()=>{
+    const a=rig();const before=a.graph;a.reject();a.tool.start("Block");
+    await a.tool.point([0,0,0],a.source());a.tool.text("Door");a.tool.text("Door");
+    await vi.waitFor(()=>expect(a.session).toBeNull());
+    expect(a.calls).toHaveLength(1);
+    expect(a.calls[0]).toMatchObject({operation:"define_with_initial_instance"});
+    expect(a.graph).toBe(before);expect(a.view.undoDepth).toBe(0);
+    expect(a.report).toHaveBeenLastCalledWith("error",expect.stringContaining("native transaction refused"));
+  });
+  it("refuses canceled, changed-selection or changed-revision prompts without submitting",async()=>{
+    for(const invalidate of ["cancel","selection","revision"] as const){
+      const a=rig();a.tool.start("Block");await a.tool.point([0,0,0],a.source());
+      if(invalidate==="cancel")a.tool.cancel();
+      if(invalidate==="selection")a.deselect();
+      if(invalidate==="revision")a.changeRevision();
+      a.tool.text("Door");
+      expect(a.session).toBeNull();expect(a.calls).toEqual([]);expect(a.view.undoDepth).toBe(0);
+    }
   });
   it("inserts by native definition, then changes one shared exact line instead of copying replacement meshes",async()=>{
     const a=rig();

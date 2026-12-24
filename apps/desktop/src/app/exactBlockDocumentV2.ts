@@ -6,7 +6,7 @@ export type ExactBlockGraphV2=Extract<KernelReadProjectionV2["documentGraph"],{s
 type Definition=ExactBlockGraphV2["definitions"][number];
 type Occurrence=ExactBlockGraphV2["instances"][number];
 export type ExactBlockEditV2={kind:"block";edit:
-  | {operation:"define";definition:Definition;model_objects:readonly string[]}
+  | {operation:"define_with_initial_instance";definition:Definition;model_objects:readonly string[];instance:Occurrence}
   | {operation:"insert";instance:Occurrence}
   | {operation:"edit_geometry";definition:string;object:string;replacement:{kind:"line";id:string;start:CPlanePt;end:CPlanePt}}
 };
@@ -30,14 +30,22 @@ export function exactBlockLayerV2(graph:ExactBlockGraphV2,activeLayer:string){
     row=graph.layers.find(l=>l.id===parent);
   }
 }
-export function planExactBlockDefinitionV2(graph:ExactBlockGraphV2,objectIds:readonly string[],id:string,name:string):ExactBlockPlanV2 {
+export function planExactBlockDefinitionV2(graph:ExactBlockGraphV2,objectIds:readonly string[],id:string,
+  instanceId:string,name:string,layerName:string,base:CPlanePt):ExactBlockPlanV2 {
+  if(base.some(v=>v!==0))return {error:"The native Block operation currently requires the world-origin datum."};
+  const layer=exactBlockLayerV2(graph,layerName);
+  if(!layer)return {error:"The current layer is hidden, locked, or missing in the exact document."};
   if(!objectIds.length||new Set(objectIds).size!==objectIds.length)return {error:"Select eligible exact model objects first."};
   if(graph.definitions.some(d=>fold(d.name)===fold(name)))return {error:"That block name is already in use."};
   if(graph.groups.some(g=>g.members.some(member=>objectIds.includes(member))))return {error:"Ungroup these objects before defining a block."};
-  return {edit:{kind:"block",edit:{operation:"define",model_objects:objectIds,definition:{
+  // The native transaction requires both transforms to be identity:
+  // no display-derived geometry, inferred datum, or separate Insert.
+  const identity=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]] as const;
+  return {edit:{kind:"block",edit:{operation:"define_with_initial_instance",model_objects:objectIds,definition:{
     id,name,members:objectIds,units:graph.unitSystem,metres_per_unit:graph.metresPerUnit,custom_unit_name:"",
     description:"",url:"",url_tag:"",
-  }}}};
+  },instance:{id:instanceId,name,definition:id,owner:{kind:"model"},mode:"normal",layer:layer.id,
+    material:null,material_source:"layer",native_transform:identity,metre_transform:identity}}}};
 }
 function blockRotation(plane:CPlaneState,angle:number){
   const normal=cplaneZAxis(plane);
