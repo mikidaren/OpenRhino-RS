@@ -1,4 +1,6 @@
 import {describe,expect,it,vi} from "vitest";
+import type {InteractiveSessionState} from "../types/blueprint";
+import type {KernelCurveRenderCacheV2} from "./kernelReadProjectionV2";
 import {createExactSurfacePickToolV2} from "./exactSurfacePickToolV2";
 const lease={documentId:"live",revision:6};
 const pick=(entityId:string,revision=6)=>({kind:"curve" as const,entityId,documentId:lease.documentId,revision});
@@ -80,19 +82,57 @@ describe("exact surface picking",()=>{
     expect(f.report).toHaveBeenCalledWith("info","Exact PlanarSrf: select at least 1 closed coplanar curve before pressing Enter.");
     expect(f.prepare).not.toHaveBeenCalled();
   });
-  it("lofts ordered, distinct picks only when Enter is pressed",async()=>{
-    const f=fixture();
-    f.tool.start("Loft","","m");
-    for(const id of ["s1","s2","s3","s2"])await f.tool.pick(pick(id));
-    expect(f.prepare).not.toHaveBeenCalled();
-    expect(await f.tool.finish()).toBe(true);
-    expect(f.prepare).toHaveBeenCalledWith(lease,{type:"loft_curves",bodyId:"solid-1",sections:["s1","s2","s3"]});
+  function reviewFixture(hasReview=true){
+    let mode:InteractiveSessionState|null=null,owner:object={},current=lease;
+    const rows=new Map<string,KernelCurveRenderCacheV2>();
+    for(const [i,id] of ["s1","s2","s3"].entries())rows.set(id,{entityId:id,representation:"line",placement:worldXY,positions:[[0,i,0],[5,i,0]]});
+    const command={type:"import_brep",archive:JSON.stringify({schema:"tomo.brep/2",id:"out",shells:[{kind:"open"}]})};
+    const execute=vi.fn(async()=>({kind:"published"})),prepare=vi.fn(async()=>({kind:"prepared" as const,command})),report=vi.fn();
+    let selected:readonly ReturnType<typeof pick>[]=[];
+    const tool=createExactSurfacePickToolV2({current:()=>current,mintId:()=>"out",selectedCurves:()=>selected,execute,prepare,report,
+      loftReview:hasReview?{session:()=>mode,setSession:n=>mode=n,owner:()=>owner,resolve:h=>rows.get(h.entityId)}:undefined});
+    return {tool,execute,prepare,report,rows,cmd:command,mode:()=>mode,pre:(...ids:string[])=>selected=ids.map(i=>pick(i)),
+      replaceOwner:()=>{owner={};},changeRevision:()=>{current={...lease,revision:7};}};
+  }
+  it("preselection does not even prepare; ordered acceptance displays true direction guides before explicit style",async()=>{
+    const f=reviewFixture();f.pre("s2","s1");f.tool.start("Loft","","m");await flush();
+    expect(f.prepare).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();
+    const selection=f.mode()!;expect(selection.prompt).toContain("Enter to review");expect(selection.exactTransformPostSelect?.()).toBe(true);
+    selection.exactDocumentText!("");await flush();expect(f.prepare).toHaveBeenCalledWith(lease,{type:"loft_curves",bodyId:"out",sections:["s2","s1"]});
+    const direction=f.mode()!;expect(direction.options).toEqual({Directions:"Accept"});
+    expect(direction.exactCurveConstruction!.preview([0,0,0])?.markers).toEqual([[0,1,0],[0,0,0]]);
+    expect(direction.exactCurveConstruction!.preview([0,0,0])?.guideLines).toHaveLength(6);
+    direction.exactCurveConstruction!.text("Normal");await f.tool.finish();expect(f.execute).not.toHaveBeenCalled();
+    direction.exactCurveConstruction!.text("Directions");const style=f.mode()!;
+    expect(style.options).toEqual({Normal:"Create"});style.exactCurveConstruction!.text("Loose");style.exactCurveConstruction!.text("");
+    expect(f.execute).not.toHaveBeenCalled();style.exactCurveConstruction!.text("Normal");style.exactCurveConstruction!.text("Normal");await flush();
+    expect(f.execute).toHaveBeenCalledOnce();expect(f.execute).toHaveBeenCalledWith(lease,f.cmd);expect(f.mode()).toBeNull();
   });
-  it("pre-selects two Loft sections and commits them in order",async()=>{
-    const f=fixture([pick("s1"),pick("s2")]);
-    f.tool.start("Loft","","m");
-    await flush();
-    expect(f.prepare).toHaveBeenCalledWith(lease,{type:"loft_curves",bodyId:"solid-1",sections:["s1","s2"]});
+  it("uses distinct postselected sections in pick order; Esc removes review with no write",async()=>{
+    const f=reviewFixture();f.tool.start("Loft","","m");for(const id of ["s3","s1","s2","s1"])await f.tool.pick(pick(id));
+    expect(f.prepare).not.toHaveBeenCalled();await f.tool.finish();expect(f.mode()!.selectedTargetIds).toEqual(["s3","s1","s2"]);
+    const mode=f.mode()!;f.tool.cancel();mode.exactCurveConstruction!.text("Directions");expect(f.mode()).toBeNull();
+    expect(mode.exactCurveConstruction!.preview([1,2,3])).toBeNull();expect(f.execute).not.toHaveBeenCalled();
+  });
+  it("routes native postselection one certified hit at a time; removal retains order and Enter never repeats Loft",async()=>{
+    const f=reviewFixture();f.tool.start("Loft","","m");const mixed={bodies:[],curves:[pick("s1"),pick("s2")]};
+    expect(f.tool.selectLoft(mixed,"replace")).toBe("refused");
+    const select=(id:string,mode:"replace"|"remove")=>f.tool.selectLoft({bodies:[],curves:[pick(id)]},mode);
+    expect(select("s2","replace")).toBe("add");expect(select("s1","replace")).toBe("add");expect(select("s2","remove")).toBe("remove");
+    expect(select("s3","replace")).toBe("add");expect(f.mode()!.selectedTargetIds).toEqual(["s1","s3"]);
+    f.mode()!.exactDocumentFinish!();await flush();expect(f.mode()!.options).toEqual({Directions:"Accept"});
+    expect(f.prepare).toHaveBeenCalledOnce();expect(f.execute).not.toHaveBeenCalled();
+  });
+  it.each(["owner","revision","resident"] as const)("refuses expired %s at the final style step",async(reason)=>{
+    const f=reviewFixture();f.pre("s1","s2");f.tool.start("Loft","","m");await f.tool.finish();f.mode()!.exactCurveConstruction!.text("Directions");
+    if(reason==="owner")f.replaceOwner();else if(reason==="revision")f.changeRevision();else f.rows.delete("s1");
+    f.mode()!.exactCurveConstruction!.text("Normal");await flush();expect(f.execute).not.toHaveBeenCalled();expect(f.mode()).toBeNull();
+  });
+  it("does not write without a live direction-review port or open direction evidence",async()=>{
+    for(const f of [reviewFixture(false),reviewFixture()]){
+      f.pre("s1","s2");f.rows.delete("s1");f.tool.start("Loft","","m");await f.tool.finish();await flush();
+      expect(f.execute).not.toHaveBeenCalled();expect(f.mode()).toBeNull();
+    }
   });
   it("refuses a Loft with fewer than two sections",async()=>{
     const f=fixture();
