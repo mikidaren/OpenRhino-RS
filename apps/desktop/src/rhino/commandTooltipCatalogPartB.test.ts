@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {RHINO_COMMAND_CATALOG} from "./commands";
+import {RHINO_COMMAND_CATALOG, rhinoCommandCatalog} from "./commands";
 import {commandTooltipCatalogPartB} from "./commandTooltipCatalogPartB";
 
 const get = (command: string) => commandTooltipCatalogPartB.find(row => row.command === command)!;
@@ -9,7 +9,10 @@ describe("Rhino tooltip catalog M–Z", () => {
       "Polygon", "Polyline", "PushPull", "Rectangle", "Revolve", "Rotate", "Rotate3D",
       "Scale", "Scale1D", "Scale2D", "SetPt", "Shell", "Show", "Sphere", "Split", "SrfPt",
       "Sweep1", "Sweep2", "Trim", "Ungroup", "Unlock", "ZoomExtents", "ZoomSelected"];
-    const registry = new Map(RHINO_COMMAND_CATALOG.map(spec => [spec.name, spec]));
+    const registry = new Map([
+      ...rhinoCommandCatalog({ authority: "exactV2" }).map(spec => [spec.name, spec] as const),
+      ...RHINO_COMMAND_CATALOG.map(spec => [spec.name, spec] as const),
+    ]);
     const names = commandTooltipCatalogPartB.map(row => row.command.toLowerCase());
     expect(new Set(names).size).toBe(names.length);
     expect(commandTooltipCatalogPartB.filter(row => row.tier === "P0").map(row => row.command).sort()).toEqual(roadmap.sort());
