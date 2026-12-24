@@ -249,6 +249,67 @@ pub fn create_box(
     b.finish()
 }
 
+/// Cardinal box in one definition-local datum. Each coordinate comes from
+/// the shared endpoint table, not from adding a rounded origin and extent.
+/// Face frames have zero tangent origin; UV endpoints are the same stored
+/// coordinates as master vertices. This preserves the exact lift identity.
+pub(super) fn create_box_endpoints(id: BodyId, lo: [f64; 3], hi: [f64; 3]) -> Result<BrepBodyV2> {
+    for i in 0..3 {
+        check_length("box endpoint span", hi[i] - lo[i])?;
+    }
+    representable(
+        (hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]),
+        "create_box_endpoints",
+    )?;
+    let mut b = Builder::new(id, RigidPlacement::try_from(Plane::xy())?)?;
+    let points: [Vec3; 8] = std::array::from_fn(|n| {
+        let a: [f64; 3] = std::array::from_fn(|k| if n & (1 << k) == 0 { lo[k] } else { hi[k] });
+        Vec3::new(a[0], a[1], a[2])
+    });
+    for point in points {
+        b.vertex(point);
+    }
+    let axes = [Vec3::unit_x(), Vec3::unit_y(), Vec3::unit_z()];
+    let xyz = |p: Vec3| [p.x, p.y, p.z];
+    let mut edges = BTreeMap::new();
+    for (corners, u, v) in [
+        ([0, 2, 3, 1], 1, 0),
+        ([4, 5, 7, 6], 0, 1),
+        ([0, 1, 5, 4], 0, 2),
+        ([2, 6, 7, 3], 2, 0),
+        ([0, 4, 6, 2], 2, 1),
+        ([1, 3, 7, 5], 1, 2),
+    ] {
+        let normal_axis = 3 - u - v;
+        let mut origin = [0.; 3];
+        origin[normal_axis] = xyz(points[corners[0]])[normal_axis];
+        let s = frame(Vec3::new(origin[0], origin[1], origin[2]), axes[u], axes[v]);
+        let uv = corners.map(|i| {
+            let a = xyz(points[i]);
+            [a[u], a[v]]
+        });
+        let mut uses = vec![];
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            let (a, c) = (corners[i], corners[j]);
+            let key = (a.min(c), a.max(c));
+            let e = *edges.entry(key).or_insert_with(|| b.line(key.0, key.1));
+            uses.push((
+                e,
+                if a < c { Forward } else { Reversed },
+                trim(uv[i], uv[j]),
+            ));
+        }
+        b.face(
+            Surface3D::Plane { frame: s },
+            domain(lo[u], hi[u], lo[v], hi[v]),
+            Forward,
+            uses,
+        );
+    }
+    b.finish()
+}
+
 /// Circular cylinder, bottom at z=0, top at z=height. Its real straight
 /// seam has two distinct UV trims on the same cylindrical face.
 pub fn create_cylinder(

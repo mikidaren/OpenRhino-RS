@@ -192,6 +192,8 @@ impl KernelSessionV2 {
             )?),
             BoxMm { id, origin_mm, size_mm } =>
                 self.body_insert(super::super::architectural_mm::box_mm(id, origin_mm, size_mm)?),
+            BoxBoundsMm { id, min_mm, max_mm } =>
+                self.body_insert(super::super::architectural_mm::box_bounds_mm(id, min_mm, max_mm, GEOMETRY_TOLERANCE)?),
             ExtrudeOrthogonalPrismMm { id, origin_mm, outline_mm, height_mm } =>
                 self.body_insert(super::super::architectural_mm::extrude_orthogonal_prism_mm(
                     id, origin_mm, &outline_mm, height_mm, GEOMETRY_TOLERANCE,
