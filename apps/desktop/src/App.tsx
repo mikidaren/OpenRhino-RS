@@ -752,7 +752,7 @@ export default function App() {
   layersRef.current = layers;
   const savedLayerStatesRef = useRef<SavedLayerState[]>([]);
   savedLayerStatesRef.current = savedLayerStates;
-  const activeLayerRef = useRef(activeLayer);
+  const activeLayerRef = useRef(activeLayer), activeLayerVersion=useRef(0);
   activeLayerRef.current = activeLayer;
 
   const interactiveSessionRef = useRef<InteractiveSessionState | null>(null);
@@ -1127,7 +1127,7 @@ export default function App() {
     setLockedCurveIds(s.lockedCurveIds ?? []);
     layersRef.current = s.layers;
     setLayers(s.layers);
-    activeLayerRef.current = s.activeLayer;
+    if(activeLayerRef.current!==s.activeLayer)activeLayerVersion.current++; activeLayerRef.current = s.activeLayer;
     setActiveLayer(s.activeLayer);
     archPropsMapRef.current = s.archPropsMap ?? {};
     setArchPropsMap(s.archPropsMap ?? {});
@@ -1208,7 +1208,7 @@ export default function App() {
         }
       }
       if (patch.activeLayer !== undefined) {
-        activeLayerRef.current = patch.activeLayer;
+        if(activeLayerRef.current!==patch.activeLayer)activeLayerVersion.current++; activeLayerRef.current = patch.activeLayer;
         setActiveLayer(patch.activeLayer);
       }
       if (patch.archPropsMap !== undefined) {
@@ -2834,11 +2834,11 @@ export default function App() {
     else log("error","Bake: Rust returned "+baked.kind+". No mesh fallback was used.");
   },[bakePublication,documentStore,exactEligible,exactV2,graphRef,log,result]);
 
-  const {exactContour, runExactPrimitiveV2, exactMove, exactLine, exactAngle, lineLayerReady, exactOrganization} =
+  const {exactContour, runExactPrimitiveV2, exactMove, exactLine, exactAngle, lineLayerReady, captureLayerCreation, exactOrganization} =
     useExactPointToolsV2({exactV2, viewV2, exactPicks, documentStore, primitiveGate, exactEligible, log,paintBoxPreview,hoverPoint,readPlaneVersion:()=>cplaneRef.version,
       units: rhinoOptions.units, zh: lang === "zh-CN", readUnits: () => rhinoOptionsRef.current.units,
       readPlane: () => cplaneRef.current, readSession: () => interactiveSessionRef.current,
-      readLayer:()=>activeLayerRef.current,layerExists:name=>layersRef.current.some(l=>l.name.toLowerCase()===name.toLowerCase()),
+      readLayer:()=>activeLayerRef.current,readLayerVersion:()=>activeLayerVersion.current,layerExists:name=>layersRef.current.some(l=>l.name.toLowerCase()===name.toLowerCase()),
       setSession(next) {interactiveSessionRef.current=next; setInteractiveSession(next); if(next)setLastCommand(next.commandName);},
       isPerspective: () => layoutModeRef.current !== "blueprint" && viewportLayoutRef.current === "single" &&
         cameraPresetRef.current === "perspective" && !clippingPlaneRef.current.enabled && !clippingSectionsRef.current.some(s=>s.enabled), isModelView: () => layoutModeRef.current !== "blueprint", isClippingActive: () => clippingPlaneRef.current.enabled || clippingSectionsRef.current.some(s=>s.enabled), readActivePreset: () => cameraPresetRef.current, isSingleLayout: () => viewportLayoutRef.current === "single",
@@ -3710,7 +3710,7 @@ export default function App() {
     selectedCurveIdsRef, interactiveSessionRef, pendingExplicitEdits, cplaneRef, projectNameRef, log,
     exactV2, exactSurface, lineStartGate, primitiveGate, exactPicks, clearExactSelectionV2,
     featurePicker, exactCurveEdit, viewV2, solidTool, exactArrayDraft:arrayPreview.tool, lang, handleClearSubObject, exactEligible,
-    exactContour, runExactPrimitiveV2, lineLayerReady, exactMove, exactAngle, exactLine, exactOrganization,exactSelectionCommand,
+    exactContour, runExactPrimitiveV2, lineLayerReady, captureLayerCreation, exactMove, exactAngle, exactLine, exactOrganization,exactSelectionCommand,
     executeParsedBody, setArraySession:session=>{interactiveSessionRef.current=session;setInteractiveSession(session);},
     startProtectedSelection:name=>{
       const session=documentStore.session, revision=documentStore.revision, generation=viewportInteractionGeneration();
@@ -3727,7 +3727,7 @@ export default function App() {
       });
     },
   }, parsed, ownsAiSession);
-  }, [arrayPreview.tool, commit, documentStore, featurePicker, exactContour.start, exactAngle, exactLine, exactMove, exactOrganization, exactSelectionCommand, exactEligible, exactV2, exactSurface, exactCurveEdit, solidTool.start, solidTool.cancel, exactPicks, clearExactSelectionV2, lang, executeParsedBody, handleClearSubObject, lineLayerReady, lineStartGate, primitiveGate, log, runExactPrimitiveV2, viewV2]);
+  }, [arrayPreview.tool, commit, documentStore, featurePicker, exactContour.start, exactAngle, exactLine, exactMove, exactOrganization, exactSelectionCommand, exactEligible, exactV2, exactSurface, exactCurveEdit, solidTool.start, solidTool.cancel, exactPicks, clearExactSelectionV2, lang, executeParsedBody, handleClearSubObject, lineLayerReady, captureLayerCreation, lineStartGate, primitiveGate, log, runExactPrimitiveV2, viewV2]);
   /* Function declaration keeps aid toggles available to earlier command closures. */
   function toggleAid(key: AidKey): void {
     setAids((prev) => {
@@ -5129,7 +5129,7 @@ export default function App() {
     const previous = activeLayerRef.current;
     activeLayerRef.current = name;
     setActiveLayer(name);
-    if (name === previous) return;
+    if (name === previous) return; activeLayerVersion.current++;
     // This panel change is not a document transaction. Retire the stroke
     // now so a second layer click cannot restore its original layer lease.
     if (interactiveSessionRef.current?.sketchPencil) escapeInteractiveSession();

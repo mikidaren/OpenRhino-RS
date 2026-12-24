@@ -1,3 +1,4 @@
+import {isLayerCreationCommandV2,layerCreationIdentityV2,matchesLayerCreationChangeV2,matchesLayerCreationProjectionV2} from "./exactLayerCreationV2";
 import {m2PreviewPlan,m2PreviewIds,m2PreviewRows} from "./m2PreviewV2";
 import type {M2Command} from "./m2ToolPortsV2";
 import type {ExactCornerCommandV2} from "./exactCurveEditV2";
@@ -164,12 +165,12 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       ? base&&deltaRead?.project(data,current,base.projection)
       : project(data,current);
   }
-  async function readAndPublish(write:Write,signal?:AbortSignal):Promise<Outcome> {
+  async function readAndPublish(write:Write,signal?:AbortSignal,validate?:(projection:T)=>boolean):Promise<Outcome> {
     const {r,base}=await readCommitted(signal);
     if(!r.ok)return quarantine(write);
     try {
       const current=lease(), projection=projectCommitted(r.data,current,base);
-      if(projection===undefined||!publish(projection,current))return quarantine(write);
+      if(projection===undefined||validate&&!validate(projection)||!publish(projection,current))return quarantine(write);
       committed={revision,projection};
     }catch{return quarantine(write);}
     settle("ready");
@@ -241,6 +242,8 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     }
     if(op==="execute"&&["preview","commit_preview","cancel_preview"].includes((value as {type?:string}).type??""))
       return rejected("previewApiRequired");
+    const authored=op==="execute"&&isLayerCreationCommandV2(value),identity=authored?layerCreationIdentityV2(value):undefined;
+    if(authored&&!identity)return rejected("invalidRequest");
     if (signal?.aborted) return rejected("cancelled");
     if (!hold()) return rejected("busy");
     begin();
@@ -251,6 +254,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       return r.message?{kind:"rejected",code:r.code,message:r.message}:rejected(r.code);
     }
     if (r.revision === revision) {
+      if(identity)return quarantine("unknown");
       if (!bindingMatches()) return quarantine("none");
       settle("ready");
       return {kind:"unchanged",revision};
@@ -264,8 +268,9 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
          returned.some(id=>typeof id!=="string"||!expectedIds.delete(id))) return quarantine("unknown");
     }
     revision = r.revision;
+    if(identity&&!matchesLayerCreationChangeV2(identity,(r.data as {result:{reply:{output?:unknown}}}).result.reply.output))return quarantine("committed");
     // No projection means we cannot publish or pretend Rust rolled back.
-    return readAndPublish("committed",signal);
+    return readAndPublish("committed",signal,identity?projection=>matchesLayerCreationProjectionV2(identity,projection):undefined);
   }
 
   const execute=(expected:ExactAuthoringLeaseV2,command:unknown,signal?:AbortSignal)=>

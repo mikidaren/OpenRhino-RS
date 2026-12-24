@@ -1,3 +1,4 @@
+import type {ExactLayerCreationV2} from "./exactLayerCreationV2";
 import {useEffect,useMemo,useRef} from "react";
 import {parseModelLength,type MeasurementUnit} from "../core/measurement";
 import type {InteractiveSessionState,InteractiveViewportPointSource} from "../types/blueprint";
@@ -19,12 +20,12 @@ type Report=(level:"info"|"error"|"result",message:string)=>void;
 type KernelOutcome=Awaited<ReturnType<ReturnType<typeof createExactAuthoringV2>["execute"]>>;
 type Context=Readonly<{frame:ExactMoveFrameV2;units:MeasurementUnit}>;
 export type ExactLineToolPortsV2={
-  read():Context|undefined;
+  read(creation?:ExactLayerCreationV2):Context|undefined;
   readSession():InteractiveSessionState|null;
   setSession(next:InteractiveSessionState|null):void;
   observe(fn:()=>void):()=>void;
   id():string;
-  execute(lease:ExactAuthoringLeaseV2,command:ExactLineCommandV2):Promise<KernelOutcome>;
+  execute(lease:ExactAuthoringLeaseV2,command:ExactLineCommandV2,creation?:ExactLayerCreationV2):Promise<KernelOutcome>;
   report:Report;
 };
 
@@ -40,7 +41,7 @@ function basis(plane:CPlaneState){
 export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
   type Gesture={
     session:InteractiveSessionState;lease:ExactAuthoringLeaseV2;units:MeasurementUnit;
-    live(current:Context|undefined):boolean;first?:CPlanePt;pending:boolean;
+    live(current:Context|undefined):boolean;first?:CPlanePt;pending:boolean;creation?:ExactLayerCreationV2;
   };
   let active:Gesture|undefined;
   function clear(gesture:Gesture){
@@ -51,7 +52,8 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
   }
   function isLive(gesture:Gesture){
     const host=ports();
-    if(host.readSession()!==gesture.session||!gesture.live(host.read())){clear(gesture);return false;}
+    if(gesture.creation&&!gesture.creation.current()){host.report("info","Line: the active layer or document changed. No geometry changed.");clear(gesture);return false;}
+    if(host.readSession()!==gesture.session||!gesture.live(host.read(gesture.creation))){clear(gesture);return false;}
     return true;
   }
   function present(gesture:Gesture,session:InteractiveSessionState){
@@ -88,10 +90,10 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
     if(!cmd){host.report("info","Line: choose a different valid end point.");return;}
     gesture.pending=true;
     try{
-      const result=await host.execute(gesture.lease,cmd);
+      const result=await (gesture.creation?host.execute(gesture.lease,cmd,gesture.creation):host.execute(gesture.lease,cmd));
       if(result.kind==="published")host.report("result","Exact Line complete.");
       else if(result.kind==="quarantined")host.report("error","Line: kernel result could not be confirmed.");
-      else host.report("info","Line: exact gesture ended without a confirmed change.");
+      else host.report("info",result.kind==="rejected"&&result.message?"Line: "+result.message:"Line: exact gesture ended without a confirmed change.");
     }catch{
       host.report("error","Line: kernel result could not be confirmed.");
     }finally{
@@ -99,10 +101,10 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
     }
   }
   return {
-    start(){
-      const host=ports(),context=host.read();
+    start(creation?:ExactLayerCreationV2){
+      const host=ports(),context=host.read(creation);
       if(active||host.readSession()||!context){
-        host.report("info","Line: use an unclipped model viewport and the writable Default layer.");
+        host.report("info","Line: use an unclipped model viewport and a writable exact layer.");
         return;
       }
       const {owner,documentId,revision,viewportGeneration,cplane}=context.frame,initial=basis(cplane),units=context.units;
@@ -118,7 +120,7 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
       const session:InteractiveSessionState={commandName:"Line",stepIndex:0,prompt:"Start of line:",options:{},pickedPoints:[],
         pickConstraint:{kind:"cplane"},canFinishWithEnter:false,selectedTargetIds:[],sourceCurve:null,
         viewportPointFrame:Object.freeze({plane:cplane,preset:"perspective",anyPane:true,basePlane:cplane})};
-      active={session,lease,units,live,pending:false};
+      active={session,lease,units,live,pending:false,creation};
       present(active,session);
     },
     cancel(){
@@ -131,7 +133,7 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
     async point(point:CPlanePt,source?:InteractiveViewportPointSource){
       const gesture=active;
       if(!gesture||gesture.pending||!isLive(gesture))return;
-      const current=ports().read();
+      const current=ports().read(gesture.creation);
       if(!current||source?.session!==gesture.session||source.frame!==gesture.session.viewportPointFrame||
          source.generation!==current.frame.viewportGeneration)return;
       return acceptPoint(gesture,point);

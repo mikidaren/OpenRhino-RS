@@ -1,3 +1,4 @@
+import type {ExactLayerCreationV2} from "./exactLayerCreationV2";
 import {exactAngleInputV2} from "./exactMeasurementV2";
 import type {ExactCurvePickV2} from "../viewport/kernelReadDisplay";
 import {isExactCurveEditV2} from "./exactCurveEditV2";
@@ -278,7 +279,7 @@ export async function executeExactAppCurveV2(operation:ReturnType<typeof createE
   raw:string,units:MeasurementUnit,plane:CPlaneState,id:string,eligible:()=>boolean,current:()=>boolean,report:Report){
   const command=prepareExactCurveV2(name,raw,units,id,exactFrameFromCPlaneV2(plane));
   if(!command){report("info","Exact "+name+": "+exactCurveV2Prompt(name)+". No geometry changed.");return;}
-  if(!current())return;
+  if(!current()){report("info","Exact "+name+": a current supported writable layer is required. No geometry changed.");return;}
   const owner=operation.active()??await operation.ensure(eligible),lease=operation.current();
   if(!owner||!lease||owner!==operation.active()||!current()){
     report("error","Exact "+name+": the current document cannot accept a curve. No geometry changed.");return;
@@ -352,7 +353,7 @@ type ViewBinding = ReturnType<typeof bindKernelViewportV2> & Partial<ReturnType<
 export async function executeExactAppCommandV2(
   operation:ExactAppSession,eligible:()=>boolean,name:string,raw:string,units:MeasurementUnit,view:ViewBinding|undefined,
   selection:ExactV2PickSelection|undefined,projectName:string,report:Report,authorized?:()=>boolean,newBodyId?:()=>string,readSelection?:()=>ExactV2PickSelection|undefined,
-  readCurveSelection?:()=>ExactCurvePickV2|undefined,
+  readCurveSelection?:()=>ExactCurvePickV2|undefined,creation?:ExactLayerCreationV2,
 ) {
   const locked=operation.locked(),bodyMeasure=name==="Area"||name==="Volume"||name==="MassProperties",distanceMeasure=name==="Distance",angleMeasure=name==="Angle",lengthMeasure=name==="Length";
   const cap=name==="Cap",planar=name==="PlanarSrf",analytic=(name==="ExtrudeCrv"||name==="Loft"||planar)&&/^\s*\{/.test(raw);
@@ -383,7 +384,9 @@ export async function executeExactAppCommandV2(
     if(!owner||!lease||owner!==operation.active()||authorized?.()===false){
       report("error","Exact Line: the document cannot accept an exact curve. No geometry changed.");return true;
     }
-    const result=await owner.controller.execute(lease,command);
+    const wrapped=creation?.wrap(command,lease);
+    if(wrapped?.kind==="rejected"){report("info","Line: "+wrapped.reason);return true;}
+    const result=await owner.controller.execute(lease,wrapped?.command??command);
     reportExactEditResultV2("Line",result,report);
     return true;
   }
