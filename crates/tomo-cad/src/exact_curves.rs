@@ -673,7 +673,7 @@ fn resolve_document_units(
     use crate::model::CadUnits;
     let declared = match raw {
         None | Some(0) => None,
-        Some(1..=7) => raw.map(CadUnits::from_insunits),
+        Some(1..=7 | 21) => raw.map(CadUnits::from_insunits),
         Some(other) => return Err(ExactDxfDocumentError::UnsupportedInsunits(other)),
     };
     match (declared, policy) {

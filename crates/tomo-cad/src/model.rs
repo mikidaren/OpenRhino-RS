@@ -38,6 +38,7 @@ pub enum CadUnits {
     Centimeters = 5,
     Meters = 6,
     Kilometers = 7,
+    UsSurveyFeet = 21,
 }
 
 impl CadUnits {
@@ -50,6 +51,7 @@ impl CadUnits {
             5 => Self::Centimeters,
             6 => Self::Meters,
             7 => Self::Kilometers,
+            21 => Self::UsSurveyFeet,
             _ => Self::Unitless,
         }
     }
@@ -64,6 +66,8 @@ impl CadUnits {
             Self::Unitless => 1.0,
             Self::Inches => 0.0254,
             Self::Feet => 0.3048,
+            // Historical US survey foot, exactly 1200/3937 m before f64 rounding.
+            Self::UsSurveyFeet => 1200.0 / 3937.0,
             Self::Miles => 1609.344,
             Self::Millimeters => 0.001,
             Self::Centimeters => 0.01,
@@ -77,6 +81,7 @@ impl CadUnits {
             Self::Unitless => "Unitless",
             Self::Inches => "Inches",
             Self::Feet => "Feet",
+            Self::UsSurveyFeet => "US Survey Feet",
             Self::Miles => "Miles",
             Self::Millimeters => "Millimeters",
             Self::Centimeters => "Centimeters",
