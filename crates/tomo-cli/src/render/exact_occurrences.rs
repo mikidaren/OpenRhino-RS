@@ -1,4 +1,4 @@
-//! Read-only display of one-level native block occurrences. No BRep edits.
+//! Read-only display of bounded translation-only native block occurrences. No BRep edits.
 use super::{
     bad, display_rows, pixels, render_display, DisplayBody, ExactRaster, ExactRasterOptions,
 };
@@ -7,7 +7,10 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::Vec3;
 use tomo_nurbs::brep::v2::session::{
-    session_document::{DocumentGeometryV2, DocumentOwnerV2},
+    session_document::{
+        DocumentDefinitionV2, DocumentGeometryV2, DocumentIdV2, DocumentInstanceV2,
+        DocumentObjectV2, DocumentOwnerV2,
+    },
     KernelSessionV2,
 };
 #[derive(Debug, Default, Serialize)]
@@ -17,6 +20,55 @@ pub(crate) struct AssemblyInventory {
     pub occurrence_body_count: usize,
     pub hidden_body_count: usize,
     pub authored_material_body_count: usize,
+}
+const MAX_NESTED_OCCURRENCE_WORK: usize = 32768;
+fn translation_only(m: &[[f64; 4]; 4]) -> bool {
+    m[3] == [0., 0., 0., 1.]
+        && (0..3)
+            .all(|a| m[a][3].is_finite() && (0..3).all(|b| m[a][b] == if a == b { 1. } else { 0. }))
+}
+// Charge the full repeated expansion, including hidden/empty branches.
+fn count_definition(
+    id: &DocumentIdV2,
+    defs: &BTreeMap<&DocumentIdV2, &DocumentDefinitionV2>,
+    instances: &BTreeMap<&DocumentIdV2, &DocumentInstanceV2>,
+    objects: &BTreeMap<&DocumentIdV2, &DocumentObjectV2>,
+    memo: &mut BTreeMap<DocumentIdV2, (usize, usize)>,
+    depth: usize,
+) -> CliResult<(usize, usize)> {
+    if depth >= 64 {
+        return Err(bad("document assembly occurrence depth budget"));
+    }
+    if let Some(&counts) = memo.get(id) {
+        return Ok(counts);
+    }
+    let def = defs
+        .get(id)
+        .ok_or_else(|| bad("missing document block definition"))?;
+    let (mut leaves, mut work) = (0usize, 1usize);
+    for member in &def.members {
+        work = work.saturating_add(1);
+        if let Some(i) = instances.get(member) {
+            if !translation_only(&i.metre_transform) {
+                return Err(bad(
+                    "document assembly supports translation-only block occurrences",
+                ));
+            }
+            let (n, w) =
+                count_definition(&i.definition, defs, instances, objects, memo, depth + 1)?;
+            leaves = leaves.saturating_add(n);
+            work = work.saturating_add(w);
+        } else if objects.contains_key(member) {
+            leaves = leaves.saturating_add(1);
+        } else {
+            return Err(bad("unresolved block definition member"));
+        }
+        if leaves > MAX_ASSEMBLY_BODIES || work > MAX_NESTED_OCCURRENCE_WORK {
+            return Err(bad("document assembly occurrence budget"));
+        }
+    }
+    memo.insert(id.clone(), (leaves, work));
+    Ok((leaves, work))
 }
 pub(crate) fn render_document_assembly(
     session: &KernelSessionV2,
@@ -41,14 +93,10 @@ pub(crate) fn render_document_assembly(
     {
         return Err(bad("document assembly table budget exceeded"));
     }
-    if g.instances
+    let nested = g
+        .instances
         .iter()
-        .any(|i| i.owner != DocumentOwnerV2::Model)
-    {
-        return Err(bad(
-            "document assembly requires one-level block occurrences",
-        ));
-    }
+        .any(|i| i.owner != DocumentOwnerV2::Model);
     let objects: BTreeMap<_, _> = g.objects.iter().map(|o| (&o.id, o)).collect();
     let defs: BTreeMap<_, _> = g.definitions.iter().map(|d| (&d.id, d)).collect();
     let materials: BTreeMap<_, _> = g.materials.iter().map(|m| (&m.id, m)).collect();
@@ -92,6 +140,102 @@ pub(crate) fn render_document_assembly(
     }
     if session.entities().any(|(id, _)| !seen.contains(id)) {
         return Err(bad("document assembly has unbound native root geometry"));
+    }
+    if nested {
+        let im: BTreeMap<_, _> = g.instances.iter().map(|i| (&i.id, i)).collect();
+        let mut roots: Vec<_> = g
+            .instances
+            .iter()
+            .filter(|i| i.owner == DocumentOwnerV2::Model)
+            .collect();
+        roots.sort_by(|a, b| a.id.cmp(&b.id));
+        inventory.model_instance_count = roots.len();
+        if roots.len() > MAX_ASSEMBLY_BODIES {
+            return Err(bad("document assembly instance budget"));
+        }
+        let mut stats = BTreeMap::new();
+        let (mut total, mut work) = (inventory.model_body_count, 0usize);
+        for root in &roots {
+            if !translation_only(&root.metre_transform) {
+                return Err(bad(
+                    "document assembly supports translation-only block occurrences",
+                ));
+            }
+            let (n, w) = count_definition(&root.definition, &defs, &im, &objects, &mut stats, 0)?;
+            total = total.saturating_add(n);
+            work = work.saturating_add(w);
+            if total > MAX_ASSEMBLY_BODIES || work > MAX_NESTED_OCCURRENCE_WORK {
+                return Err(bad("document assembly occurrence budget"));
+            }
+        }
+        for root in roots {
+            let expected = stats
+                .get(&root.definition)
+                .ok_or_else(|| bad("missing occurrence budget"))?
+                .0;
+            if expected == 0 {
+                continue;
+            }
+            let remaining =
+                MAX_ASSEMBLY_BODIES - inventory.model_body_count - inventory.occurrence_body_count;
+            if remaining == 0 {
+                return Err(bad("document assembly body budget"));
+            }
+            let leaves = session
+                .resolve_document_occurrence_leaves(&root.id, remaining)
+                .map_err(|e| bad(&e.to_string()))?;
+            if leaves.len() != expected {
+                return Err(bad("document occurrence expansion mismatch"));
+            }
+            for leaf in leaves {
+                inventory.occurrence_body_count += 1;
+                if leaf.root_instance_id != root.id
+                    || leaf.instance_path.first() != Some(&root.id)
+                    || leaf.definition_path.len() != leaf.instance_path.len()
+                    || leaf.orientation_reversed
+                    || !translation_only(&leaf.definition_to_world)
+                {
+                    return Err(bad("invalid translation-only document occurrence"));
+                }
+                let o = *objects
+                    .get(&leaf.object_id)
+                    .ok_or_else(|| bad("unresolved block leaf"))?;
+                let did = leaf
+                    .definition_path
+                    .last()
+                    .ok_or_else(|| bad("missing definition path"))?;
+                if o.owner != (DocumentOwnerV2::Definition { id: did.clone() }) {
+                    return Err(bad("mismatched definition member owner"));
+                }
+                let DocumentGeometryV2::DefinitionEntity { entity } = &o.geometry else {
+                    return Err(bad("block member lacks native definition geometry"));
+                };
+                if entity.id() != leaf.entity_id {
+                    return Err(bad("mismatched leaf identity"));
+                }
+                let body = entity
+                    .body()
+                    .ok_or_else(|| bad("document assembly requires native bodies"))?;
+                let p = session
+                    .document_effective_properties(&o.id, &leaf.instance_path)
+                    .map_err(|e| bad(&e.to_string()))?;
+                if p.visible {
+                    let color = color(&p)?;
+                    inventory.authored_material_body_count += usize::from(color.is_some());
+                    // display_rows applies body.placement itself.
+                    let m = leaf.definition_to_world;
+                    rows.push(DisplayBody {
+                        body,
+                        translation: Vec3::new(m[0][3], m[1][3], m[2][3]),
+                        color,
+                    });
+                } else {
+                    inventory.hidden_body_count += 1;
+                }
+            }
+        }
+        let display = display_rows(&rows, options.chord_tolerance, MAX_ASSEMBLY_BODIES)?;
+        return Ok((render_display(display, options, n)?, inventory));
     }
     let mut instances: Vec<_> = g.instances.iter().collect();
     instances.sort_by(|a, b| a.id.cmp(&b.id));
