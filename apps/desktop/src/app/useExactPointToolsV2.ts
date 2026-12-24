@@ -1,3 +1,4 @@
+import {captureExactLayerCreationV2,independentLayerCreationRefusalV2,captureIndependentLayerCreationGuardV2} from "./exactLayerCreationV2";
 import {useCallback, useRef} from "react";
 import type {MeasurementUnit} from "../core/measurement";
 import type {CameraPreset, InteractiveSessionState, InteractiveViewportPointSource} from "../types/blueprint";
@@ -30,6 +31,7 @@ type Ports = Pick<Workbench, "exactV2" | "viewV2" | "exactPicks" | "primitiveGat
   readPlaneVersion?():number;
   hoverPoint?:CPlanePt;
   readLayer(): string;
+  readLayerVersion():number;
   layerExists(name:string):boolean;
   readSession(): InteractiveSessionState | null;
   setSession(next: InteractiveSessionState | null): void;
@@ -96,7 +98,18 @@ export function dispatchWorkbenchPointV2(session: PointSession, tools: RouteTool
 export function useExactPointToolsV2(ports: Ports) {
   const live = useRef(ports);
   live.current = ports;
-  const lineLayerReady = useCallback(() => live.current.isDefaultLayerWritable() && !live.current.isGrouped(), []);
+  const legacyCreationRefusal = useCallback(()=>{
+    const p=live.current;
+    return independentLayerCreationRefusalV2(p.documentStore.getKernelReadProjectionV2(),!!p.exactV2.active(),p.exactV2.current());
+  },[]);
+  const lineLayerReady = useCallback(() => live.current.isDefaultLayerWritable() && !live.current.isGrouped()&&!legacyCreationRefusal(), [legacyCreationRefusal]);
+  const captureLayerCreation=useCallback(()=>captureExactLayerCreationV2(()=>{
+    const p=live.current;
+    return {session:p.documentStore.session,workspaceRevision:p.documentStore.revision,layerName:p.readLayer(),
+      layerVersion:p.readLayerVersion(),selectionVersion:p.exactPicks.version,view:p.documentStore.getKernelReadProjectionV2(),
+      owner:p.exactV2.active(),lease:p.exactV2.current(),defaultWritable:p.isDefaultLayerWritable()&&!p.isGrouped(),grouped:p.isGrouped()};
+  }),[]);
+
   const observe = (fn: () => void) => {
     const a = ports.documentStore.subscribe(fn), b = subscribeViewportInteractionTransition(fn);
     return () => {a(); b();};
@@ -104,7 +117,7 @@ export function useExactPointToolsV2(ports: Ports) {
   const exactContour = useExactContourV2({
     operation: ports.exactV2, eligible: ports.exactEligible, readPlane:ports.readPlane,
     readSession:() => ports.documentStore.session, readViewportEpoch:viewportInteractionGeneration,
-    viewReady: () => ports.isPerspective() && ports.isDefaultLayerWritable(),
+    viewReady: () => ports.isPerspective() && lineLayerReady(),
     canStart: () => !ports.readSession() && !ports.contourBusy() && !ports.isGrouped() && !ports.exactEditSubmitting(),
     observeAuthority:observe,
     setSession(next) {
@@ -118,12 +131,18 @@ export function useExactPointToolsV2(ports: Ports) {
     readPlane:ports.readPlane,readPlaneVersion:()=>ports.readPlaneVersion?.(),readUnits:ports.readUnits,
     readPreset:()=>ports.readActivePreset?.()??"perspective",single:()=>ports.isSingleLayout?.()??true,
     modelAllowed:()=>(ports.isModelView?.()??ports.isPerspective())&&!(ports.isClippingActive?.()??!ports.isPerspective())&&
-      viewportInteractionProfile()==="rhino"&&lineLayerReady(),
+      viewportInteractionProfile()==="rhino"&&live.current.isDefaultLayerWritable()&&!live.current.isGrouped(),
     canStart:()=>!ports.exactEditSubmitting(),hoverPoint:ports.hoverPoint,paint:ports.paintBoxPreview,
     id:()=>uid("body"),report:ports.log,committed:ports.markCommit,
   });
   const runExactPrimitiveV2 = useCallback((name:ExactPrimitiveNameV2, raw:string, argsOnly:boolean, authorized?:()=>boolean) => {
-    const p = live.current, {units, plane, valid} = capturePrimitiveAuthorityV2(p, authorized);
+    const p = live.current,refusal=legacyCreationRefusal();
+    if(refusal){p.log("info",name+": "+refusal);return Promise.resolve();}
+    const graphCurrent=captureIndependentLayerCreationGuardV2(()=>{
+      const q=live.current,owner=q.exactV2.active(),state=owner?.controller.state();
+      return {owner,view:q.documentStore.getKernelReadProjectionV2(),lease:q.exactV2.current(),phase:state?.phase,revision:state?.revision};
+    });
+    const {units, plane, valid} = capturePrimitiveAuthorityV2({...p,isDefaultLayerWritable:()=>live.current.isDefaultLayerWritable()&&graphCurrent()}, authorized);
     const boxPlane=primitiveBoxPlane(plane,p.readActivePreset?.(),p.isSingleLayout?.()??true);
     if(name==="Box"&&!raw.trim()&&!argsOnly&&!boxPlaneEquals(boxPlane,WORLD_TOP_CPLANE)){
       orientedBox.start({plane:boxPlane,rawPlane:plane,units,valid});
@@ -139,7 +158,7 @@ export function useExactPointToolsV2(ports: Ports) {
         else p.log("error",name+": "+result+".");
       },
     });
-  }, [orientedBox]);
+  }, [orientedBox,legacyCreationRefusal]);
   const transformCPlane = (rawPlane:CPlaneState, preset?:CameraPreset, single=true) => {
     if (single && sameCPlane(rawPlane, WORLD_TOP_CPLANE)) {
       if (preset === "front" || preset === "back") return WORLD_FRONT_CPLANE;
@@ -166,8 +185,11 @@ export function useExactPointToolsV2(ports: Ports) {
     return frame&&ports.viewV2?{frame,selection,binding:ports.viewV2,units:ports.readUnits()}:undefined;
   };
   const point = {readSession:ports.readSession, setSession:ports.setSession, observe, report:ports.log};
-  const execute: ExactLineToolPortsV2["execute"] = (lease, command) =>
-    ports.exactV2.active()?.controller.execute(lease, command) ?? Promise.resolve({kind:"rejected",code:"ownerUnavailable"});
+  const execute: ExactLineToolPortsV2["execute"] = (lease, command,creation) => {
+    const prepared=creation?.wrap(command,lease);
+    if(prepared?.kind==="rejected")return Promise.resolve({kind:"rejected",code:"invalidLayer",message:prepared.reason});
+    return live.current.exactV2.active()?.controller.execute(lease,prepared?.command??command) ?? Promise.resolve({kind:"rejected",code:"ownerUnavailable"});
+  };
   const exactMove = useExactMoveAppToolV2({
     ...point, readFrame:frameForTransform,
     observe(fn) {const a=observe(fn), b=ports.exactPicks.subscribe(fn);return ()=>{a();b();};},
@@ -180,13 +202,13 @@ export function useExactPointToolsV2(ports: Ports) {
   });
   const exactLine = useExactLineAppToolV2({
     ...point, id:() => uid("curve"), execute,
-    read() {
+    read(creation) {
       // Keep the raw CPlane stable across panes; the existing any-pane resolver
       // chooses the corresponding orthogonal work plane for each actual hit.
       const modelView=ports.isModelView?.()??ports.isPerspective();
       const unclipped=ports.isClippingActive?!ports.isClippingActive():ports.isPerspective();
       const frame = modelView&&unclipped?frameForView(false):undefined;
-      return frame?.owner.controller.canSave() && lineLayerReady() ? {frame, units:ports.readUnits()} : undefined;
+      return frame?.owner.controller.canSave() && (creation?creation.current():lineLayerReady()) ? {frame, units:ports.readUnits()} : undefined;
     },
   });
   const exactAngle = useExactAngleAppToolV2({
@@ -217,5 +239,5 @@ export function useExactPointToolsV2(ports: Ports) {
       (ports.isClippingActive?!ports.isClippingActive():ports.isPerspective())&&!ports.isGrouped()&&!ports.exactEditSubmitting(),
     pickAllowed:()=>ports.isPerspective()&&!ports.isGrouped()&&!ports.exactEditSubmitting(),
   });
-  return {exactContour, runExactPrimitiveV2, exactMove, exactLine, exactAngle, lineLayerReady, exactOrganization};
+  return {exactContour, runExactPrimitiveV2, exactMove, exactLine, exactAngle, lineLayerReady, captureLayerCreation, exactOrganization};
 }

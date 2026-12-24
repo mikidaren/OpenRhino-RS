@@ -1,3 +1,4 @@
+import {independentLayerCreationRefusalV2,type captureExactLayerCreationV2,type ExactLayerCreationV2} from "../../exactLayerCreationV2";
 import {exactSceneCommandRefusalV2,needsExactSceneGuardV2} from "../../exactSceneCommandGuardV2";
 import {isOrderedBooleanNameV2} from "../../orderedBooleanV2";
 import {isM2EditV2} from "../../m2NamesV2";
@@ -67,6 +68,7 @@ export interface RunParsedCommandV2Ports {
   exactContour: ReturnType<typeof useExactContourV2>;
   runExactPrimitiveV2: (name: ExactPrimitiveNameV2, raw: string, argsOnly: boolean, authorized?: (() => boolean) | undefined) => Promise<void | "closed" | "quarantined" | "rejected" | "published" | "unchanged">;
   lineLayerReady: () => boolean;
+  captureLayerCreation?:()=>ReturnType<typeof captureExactLayerCreationV2>;
   exactMove: ReturnType<typeof useExactMoveAppToolV2>;
   exactAngle: ReturnType<typeof useExactAngleAppToolV2>;
   exactLine: ReturnType<typeof useExactLineAppToolV2>;
@@ -89,8 +91,16 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   if (ownsAiSession?.() === false) return;
   if(needsExactSceneGuardV2(parsed.spec.name)){const refusal=exactSceneCommandRefusalV2(parsed.spec.name,parsed.rawArgs,{rhino:viewportInteractionProfile()==="rhino",activeOwner:!!exactV2.active?.(),eligibleBlank:exactEligible(),view:documentStore.getKernelReadProjectionV2?.()});
     if(refusal){log("info",refusal);return;}}
-  primitiveGate.reset();
   const name=parsed.spec.name,raw=parsed.rawArgs,locked=exactV2.locked();
+  // Standalone creation (including typed analytic JSON with no picked source)
+  // is distinct from edits of current native objects. Only Point/Line have
+  // an authored-layer transaction in this slice.
+  if(name!=="Point"&&name!=="Line"&&(exactPointDefinitionV2(name)||isExactCurveV2(name)||isExactPrimitiveV2(name)||name==="ExtrudeContour"||
+    (name==="ExtrudeCrv"||name==="Loft"||name==="PlanarSrf")&&/^\s*\{/.test(raw))){
+    const refusal=independentLayerCreationRefusalV2(documentStore.getKernelReadProjectionV2?.(),!!exactV2.active?.(),exactV2.current?.());
+    if(refusal){log("info",name+": "+refusal);return;}
+  }
+  primitiveGate.reset();
   featurePicker.cancel(false);
   const rhino=viewportInteractionProfile()==="rhino";
   exactCurveEdit.retireOrdered?.();
@@ -98,6 +108,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   if(isM2EditV2(name,raw)&&!(isOrderedBooleanNameV2(name)&&exactPicks.get().body?.previous)&&(locked||rhino&&(exactEligible()||name==="Sphere"))){
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
     if(!rhino||parsed.inMacro||ownsAiSession||interactiveSessionRef.current){log("info",name+": use standalone exact Rhino input.");return;}
+    if(name==="Sphere"&&!lineLayerReady()){log("info","Sphere: this creation mode requires the writable Default layer. No geometry changed.");return;}
     const plane=cplaneRef.current,units=rhinoOptionsRef.current.units,session=documentStore.session,epoch=viewportInteractionGeneration(),ticket=primitiveGate.request();
     const allowed=()=>ticket()&&(name!=="Sphere"||lineLayerReady())&&session===documentStore.session&&plane===cplaneRef.current&&units===rhinoOptionsRef.current.units&&isCurrentViewportGesture(epoch);
     if(!locked){
@@ -139,17 +150,19 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   const pointDefinition=exactPointDefinitionV2(name);
   if(pointDefinition&&viewportInteractionProfile()==="rhino"&&!keepsExplicitExactCurveV2(name,raw)){
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
-    if(parsed.inMacro||ownsAiSession||!ports.setArraySession||!(locked||exactEligible())||!lineLayerReady()){
-      log("info",name+": start in a writable exact Rhino document with standalone viewport input. No geometry changed.");
+    const captured=name==="Point"?ports.captureLayerCreation?.():undefined;
+    if(captured?.kind==="rejected"){log("info",name+": "+captured.reason);return;}
+    if(parsed.inMacro||ownsAiSession||!ports.setArraySession||!(locked||exactEligible())||!(captured?.current()??lineLayerReady())){
+      log("info",name+": use standalone exact Rhino input on a supported writable layer. No geometry changed.");
       return;
     }
     const units=rhinoOptionsRef.current.units,plane=cplaneRef.current,epoch=viewportInteractionGeneration();
     const session=documentStore.session,revision=documentStore.revision;
     startExactPointCommandV2(pointDefinition,{
       name,raw,context:{id:uid(name.startsWith("Plane")||name==="SrfPt"?"body":name==="Point"||name==="Points"?"point":"curve"),plane,units},
-      operation:exactV2,eligible:exactEligible,session:()=>interactiveSessionRef.current,
+      operation:exactV2,eligible:exactEligible,session:()=>interactiveSessionRef.current,creation:captured,
       current:()=>documentStore.session===session&&documentStore.revision===revision&&cplaneRef.current===plane&&
-        rhinoOptionsRef.current.units===units&&isCurrentViewportGesture(epoch)&&lineLayerReady(),
+        rhinoOptionsRef.current.units===units&&isCurrentViewportGesture(epoch)&&(captured?.current()??lineLayerReady()),
       setSession:ports.setArraySession,log,
     });
     return;
@@ -241,10 +254,16 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   if(locked&&name==="Angle"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession)return exactAngle.start();
   if(locked&&name==="SelNone"){handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];setSelectedMeshIds([]);setSelectedCurveIds([]);return;}
   const exactLineArgs=isExplicitExactLineV2(name,raw)&&exactEligible(),bareLine=name==="Line"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession&&viewportInteractionProfile()==="rhino"&&(locked||exactEligible());
-  let exactAuthorized=ownsAiSession; if(name==="Line"&&(locked||exactLineArgs||bareLine)){if(!lineLayerReady()){log("info","Exact Line requires the writable Default layer. No geometry changed.");return;} const ticket=lineStartGate.request(),doc=documentStore.session,epoch=viewportInteractionGeneration(),revision=documentStore.revision,units=rhinoOptionsRef.current.units;
-    exactAuthorized=()=>ticket()&&ownsAiSession?.()!==false&&doc===documentStore.session&&isCurrentViewportGesture(epoch)&&revision===documentStore.revision&&units===rhinoOptionsRef.current.units&&lineLayerReady();
-    if(bareLine){const owner=exactV2.active()??await exactV2.ensure(()=>exactAuthorized?.()===true&&exactEligible());if(owner&&owner===exactV2.active()&&exactAuthorized())exactLine.start();return;}}
-  if((locked||isExactJsonCommandDraft(name+" "+raw)||exactLineArgs)&&await executeExactAppCommandV2(exactV2,exactEligible,name,raw,rhinoOptionsRef.current.units,viewV2,exactPicks.get().body,projectNameRef.current,log,exactAuthorized,()=>uid(name==="Line"?"curve":"body"),()=>exactPicks.get().body,()=>exactPicks.get().curve))return;
+  let exactAuthorized=ownsAiSession,layerCreation:ExactLayerCreationV2|undefined;
+  if(name==="Line"&&(locked||exactLineArgs||bareLine)){
+    const captured=ports.captureLayerCreation?.();
+    if(captured?.kind==="rejected"){log("info","Line: "+captured.reason+" No geometry changed.");return;}
+    layerCreation=captured;
+    if(!(layerCreation?.current()??lineLayerReady())){log("info","Exact Line requires a writable exact layer. No geometry changed.");return;}
+    const ticket=lineStartGate.request(),doc=documentStore.session,epoch=viewportInteractionGeneration(),revision=documentStore.revision,units=rhinoOptionsRef.current.units;
+    exactAuthorized=()=>ticket()&&ownsAiSession?.()!==false&&doc===documentStore.session&&isCurrentViewportGesture(epoch)&&revision===documentStore.revision&&units===rhinoOptionsRef.current.units&&(layerCreation?.current()??lineLayerReady());
+    if(bareLine){const owner=exactV2.active()??await exactV2.ensure(()=>exactAuthorized?.()===true&&exactEligible());if(owner&&owner===exactV2.active()&&exactAuthorized())exactLine.start(layerCreation);return;}}
+  if((locked||isExactJsonCommandDraft(name+" "+raw)||exactLineArgs)&&await executeExactAppCommandV2(exactV2,exactEligible,name,raw,rhinoOptionsRef.current.units,viewV2,exactPicks.get().body,projectNameRef.current,log,exactAuthorized,()=>uid(name==="Line"?"curve":"body"),()=>exactPicks.get().body,()=>exactPicks.get().curve,layerCreation))return;
   if (!parsed.hasExplicitArgs || !PRIMITIVE_KINDS[parsed.spec.name]) return executeParsedBody(parsed, undefined, ownsAiSession);
   const edit = { session: documentStore.session, name: parsed.spec.name, cancelled: false };
   pendingExplicitEdits.current.add(edit);
