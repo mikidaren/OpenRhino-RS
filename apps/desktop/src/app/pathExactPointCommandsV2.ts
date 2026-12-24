@@ -4,7 +4,7 @@ import type { InteractivePreview } from "../types/blueprint";
 import type { ExactPointDefinitionV2 } from "./exactPointCommandV2";
 import type { ExactPointCurvePreparationV2 } from "./exactSurfacePickToolV2";
 import type { Pt } from "./types";
-import {createPointCurveGhostV2} from "./exactCurveGhostV2";
+import {createPointCurveGhostV2,sampleControlPointCurveV2,sampleInterpCurveV2} from "./exactCurveGhostV2";
 
 type Name = "Polyline" | "Curve" | "InterpCrv";
 type Context = Parameters<ExactPointDefinitionV2["start"]>[1];
@@ -92,7 +92,12 @@ const family=(name:Name):ExactPointDefinitionV2=>({
         },
         hover:ghost?.hover,
         hoverInvalid:ghost?.invalidate,
-        acceptedPreview(){return points.length?{meshes:[],curves:[],markers:points.map(q=>[...q]),guideLines:points.slice(1).map((to,i)=>({from:points[i],to,dashed:name!=="Polyline"}))}:null;},
+        acceptedPreview(){
+          if(!points.length)return null;
+          const sampled=name==="Polyline"||points.length<2?undefined:
+            name==="Curve"?sampleControlPointCurveV2(points,degree):sampleInterpCurveV2(points);
+          return {meshes:[],curves:sampled?[{kind:"Nurbs",points:sampled,closed:false}]:[],markers:points.map(q=>[...q]),guideLines:points.slice(1).map((to,i)=>({from:points[i],to,dashed:name!=="Polyline"}))};
+        },
         preview(point):InteractivePreview|null {
           if (!prior || !finite(point)) return null;
           const trailing=between(prior,point);

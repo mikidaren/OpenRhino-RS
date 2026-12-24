@@ -13,26 +13,140 @@ async function sample(request:Request):Promise<XYZ[]|undefined>{
 }
 const xyz=([x,y,z]:Pt):XYZ=>({x,y,z});
 const same=(a:Pt|undefined,b:Pt)=>a?.every((v,i)=>v===b[i]);
+const finitePt=(p:Pt)=>p.every(Number.isFinite);
+
+/** Synchronous clamped uniform B-spline evaluator matching Rust's exact knot vector
+ * in `point_curves_v2.rs` so Control Point Curve preview renders at 60fps without
+ * flashing blank while the WASM sampler is in flight or unavailable. */
+export function sampleControlPointCurveV2(
+  points:readonly Pt[],
+  degree?:number,
+  samples=65,
+):XYZ[]|undefined{
+  const n=points.length;
+  if(n<2||samples<2||points.some(p=>!finitePt(p)))return;
+  const deg=degree!==undefined?Math.min(degree,n-1):Math.min(3,n-1);
+  if(!Number.isInteger(deg)||deg<1||deg>=n)return;
+  const end=n-deg;
+  const knots=new Array<number>(n+deg+1);
+  for(let i=0;i<knots.length;i++)knots[i]=Math.min(Math.max(i-deg,0),end);
+  const out:XYZ[]=new Array(samples);
+  const d:Pt[]=new Array(deg+1);
+  for(let s=0;s<samples;s++){
+    if(s===0){out[s]=xyz(points[0]);continue;}
+    if(s===samples-1){out[s]=xyz(points[n-1]);continue;}
+    const u=(s/(samples-1))*end;
+    let span=deg;
+    for(let i=deg;i<n;i++){
+      if(u>=knots[i]&&u<knots[i+1]){span=i;break;}
+    }
+    for(let j=0;j<=deg;j++){
+      const p=points[span-deg+j];
+      d[j]=[p[0],p[1],p[2]];
+    }
+    for(let r=1;r<=deg;r++){
+      for(let j=deg;j>=r;j--){
+        const left=knots[span-deg+j];
+        const right=knots[span+1+j-r];
+        const denom=right-left;
+        const alpha=denom>0?(u-left)/denom:0;
+        const prev=d[j-1],curr=d[j];
+        d[j]=[
+          prev[0]*(1-alpha)+curr[0]*alpha,
+          prev[1]*(1-alpha)+curr[1]*alpha,
+          prev[2]*(1-alpha)+curr[2]*alpha,
+        ];
+      }
+    }
+    const p=d[deg];
+    if(!finitePt(p))return;
+    out[s]=xyz(p);
+  }
+  return out;
+}
+
+/** Lightweight centripetal Catmull-Rom preview through authored interpolation points. */
+export function sampleInterpCurveV2(points:readonly Pt[],samples=65):XYZ[]|undefined{
+  const n=points.length;
+  if(n<2||samples<2||points.some(p=>!finitePt(p)))return;
+  if(n===2){
+    const [a,b]=points;
+    return Array.from({length:samples},(_,i)=>{
+      const t=i/(samples-1);
+      return {x:a[0]+(b[0]-a[0])*t,y:a[1]+(b[1]-a[1])*t,z:a[2]+(b[2]-a[2])*t};
+    });
+  }
+  const segCount=n-1;
+  const dist=(a:Pt,b:Pt)=>Math.hypot(b[0]-a[0],b[1]-a[1],b[2]-a[2]);
+  const out:XYZ[]=[];
+  const perSeg=Math.max(2,Math.ceil((samples-1)/segCount));
+  for(let i=0;i<segCount;i++){
+    const p1=points[i],p2=points[i+1];
+    const p0:Pt=i>0?points[i-1]:[2*p1[0]-p2[0],2*p1[1]-p2[1],2*p1[2]-p2[2]];
+    const p3:Pt=i+2<n?points[i+2]:[2*p2[0]-p1[0],2*p2[1]-p1[1],2*p2[2]-p1[2]];
+    const t0=0;
+    const t1=t0+Math.sqrt(Math.max(1e-9,dist(p0,p1)));
+    const t2=t1+Math.sqrt(Math.max(1e-9,dist(p1,p2)));
+    const t3=t2+Math.sqrt(Math.max(1e-9,dist(p2,p3)));
+    const lerpPt=(a:Pt,b:Pt,ta:number,tb:number,t:number):Pt=>{
+      const d=tb-ta;
+      if(d<=1e-12)return a;
+      const w=(t-ta)/d;
+      return [a[0]+(b[0]-a[0])*w,a[1]+(b[1]-a[1])*w,a[2]+(b[2]-a[2])*w];
+    };
+    const steps=i===segCount-1?perSeg:perSeg-1;
+    for(let s=0;s<=steps;s++){
+      if(i>0&&s===0)continue;
+      const u=t1+(s/perSeg)*(t2-t1);
+      const a1=lerpPt(p0,p1,t0,t1,u);
+      const a2=lerpPt(p1,p2,t1,t2,u);
+      const a3=lerpPt(p2,p3,t2,t3,u);
+      const b1=lerpPt(a1,a2,t0,t2,u);
+      const b2=lerpPt(a2,a3,t1,t3,u);
+      const c=lerpPt(b1,b2,t1,t2,u);
+      if(!finitePt(c))return;
+      out.push(xyz(c));
+    }
+  }
+  return out.length>=2?out:undefined;
+}
+
 /** One instance per immutable point draft. Only current-cursor samples are
  * shown. A delayed completion can repaint but never replace the session or
  * mutate any committed geometry. */
 export function createPointCurveGhostV2(points:readonly Pt[],mode:Request["mode"],degree?:number,sampler:Sampler=sample){
+  const useSyncFallback=sampler===sample;
   let cursor:Pt|undefined, sampled:XYZ[]|undefined, generation=0;
+  function proposedFor(point:Pt):readonly Pt[]|undefined{
+    const last=points[points.length-1];
+    if(!last||!finitePt(point))return;
+    const distance=Math.hypot(last[0]-point[0],last[1]-point[1],last[2]-point[2]);
+    const proposed=distance<=1e-9?points:[...points,point];
+    if(proposed.length<2||proposed.length>64)return;
+    return proposed;
+  }
+  function syncSample(point:Pt):XYZ[]|undefined{
+    const proposed=proposedFor(point);
+    if(!proposed)return;
+    return mode==="controls"?sampleControlPointCurveV2(proposed,degree):sampleInterpCurveV2(proposed);
+  }
   return {
     hover(point:Pt,repaint:()=>void){
       if(same(cursor,point))return;
       cursor=[...point];sampled=undefined;
-      const mine=++generation,last=points[points.length-1];
-      if(!last||!point.every(Number.isFinite))return;
-      const distance=Math.hypot(last[0]-point[0],last[1]-point[1],last[2]-point[2]);
-      const proposed=distance<=1e-9?points:[...points,point];
-      if(proposed.length<2||proposed.length>64)return;
+      const mine=++generation;
+      const proposed=proposedFor(point);
+      if(!proposed)return;
       void sampler({points:proposed.map(xyz),mode,degree,closed:false}).then(result=>{
         if(mine!==generation)return;
         sampled=result;repaint();
       }).catch(()=>{if(mine===generation){sampled=undefined;repaint();}});
     },
     invalidate(){++generation;cursor=undefined;sampled=undefined;},
-    preview(point:Pt){return same(cursor,point)?sampled:undefined;},
+    preview(point:Pt){
+      if(same(cursor,point)&&sampled)return sampled;
+      if(useSyncFallback)return syncSample(point);
+      return undefined;
+    },
   };
 }

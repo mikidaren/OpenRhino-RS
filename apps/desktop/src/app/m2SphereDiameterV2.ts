@@ -1,22 +1,44 @@
 import type {ExactLayerCreationV2} from "./exactLayerCreationV2";
 import {parseModelLength,type MeasurementUnit} from "../core/measurement";
-import {exactPrimitiveV2Command} from "./exactPrimitiveV2";
 import type {M2ToolPorts,M2Command} from "./m2ToolPortsV2";
 import type {KernelDisplayPlacementV2} from "./kernelReadProjectionV2";
 import type {InteractiveSessionState} from "../types/blueprint";
+import {buildSphereCommandV2,buildSpherePreviewV2} from "./roundExactPointCommandsV2";
+
 export const isSphereDiameterV2=(name:string,raw:string)=>name==="Sphere"&&/^_?diameter$/i.test(raw.trim());
 type Pt=[number,number,number];
+const toTuple=(v:{x:number;y:number;z:number}):Pt=>[v.x,v.y,v.z];
+
 export function createSphereDiameterV2(p:M2ToolPorts){
   let d:{first?:Pt;id:string;lease:NonNullable<ReturnType<M2ToolPorts["current"]>>;chart:KernelDisplayPlacementV2;units:MeasurementUnit;
     mode?:InteractiveSessionState;creation?:ExactLayerCreationV2;allowed:()=>boolean;serial:number;busy:boolean}|undefined;
   type Draft=NonNullable<typeof d>;
   const live=(s:Draft)=>d===s&&s.mode===p.session()&&s.allowed()&&s.lease.documentId===p.current()?.documentId&&s.lease.revision===p.current()?.revision;
-  function command(s:Draft,pt:Pt){
+  function geometry(s:Draft,pt:Pt){
     const a=s.first;if(!a||!pt.every(Number.isFinite))return;
     const radius=Math.hypot(pt[0]-a[0],pt[1]-a[1],pt[2]-a[2])/2;
     if(radius<=1e-10||!Number.isFinite(radius))return;
-    const origin={x:a[0]+(pt[0]-a[0])/2,y:a[1]+(pt[1]-a[1])/2,z:a[2]+(pt[2]-a[2])/2};
-    return exactPrimitiveV2Command({kind:"Sphere",radius},s.id,{...s.chart,origin});
+    const center:Pt=[a[0]+(pt[0]-a[0])/2,a[1]+(pt[1]-a[1])/2,a[2]+(pt[2]-a[2])/2];
+    return {center,radius};
+  }
+  function command(s:Draft,pt:Pt){
+    const g=geometry(s,pt);
+    if(!g)return;
+    return buildSphereCommandV2(s.id,g.center,g.radius,s.chart);
+  }
+  function preview(s:Draft,pt:Pt){
+    const g=geometry(s,pt);
+    if(!g||!s.first)return null;
+    return buildSpherePreviewV2(
+      g.center,
+      g.radius,
+      toTuple(s.chart.x_axis),
+      toTuple(s.chart.y_axis),
+      toTuple(s.chart.normal),
+      pt,
+      s.units,
+      {diameter:true,chordFrom:s.first,chordTo:pt},
+    );
   }
   function cancel(announce=true){if(!d)return false;const s=d;d=undefined;p.paint(undefined);
     if(p.session()===s.mode)p.setSession(null);if(announce)p.report("info","Sphere: cancelled.");return true;}
@@ -48,7 +70,7 @@ export function createSphereDiameterV2(p:M2ToolPorts){
   function capture(s:Draft){
     const prompt=s.first?"End of diameter:":"Start of diameter:";
     s.mode={commandName:"Sphere",prompt,options:{},stepIndex:s.first?1:0,selectedTargetIds:[],pickedPoints:s.first?[s.first]:[],
-      pickConstraint:{kind:"cplane"},canFinishWithEnter:false,exactCurveConstruction:{point:pt=>point(s,pt),hover:pt=>hover(s,pt),preview:()=>null,
+      pickConstraint:{kind:"cplane"},canFinishWithEnter:false,exactCurveConstruction:{point:pt=>point(s,pt),hover:pt=>hover(s,pt),preview:pt=>preview(s,pt),
         text(raw,cursor){const parts=raw.trim().replace(/^w/i,"").split(",").map(t=>parseModelLength(t,s.units));
           if(parts.length===3&&parts.every(x=>x!==null&&Number.isFinite(x))){point(s,parts as Pt);return;}
           const first=s.first,length=parts.length===1?parts[0]:null;

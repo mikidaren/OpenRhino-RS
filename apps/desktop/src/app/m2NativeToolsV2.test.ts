@@ -21,7 +21,11 @@ describe("certified architect tools",()=>{
   it("sends an authored midpoint and half 3D distance to native preview and native commit; center-radius is never claimed",async()=>{
     const h=setup(),t=createSphereDiameterV2(h.p);expect(t.start("Sphere","","mm",frame)).toBe(false);
     expect(t.start("Sphere","_Diameter","mm",frame)).toBe(true);
-    h.session()!.exactCurveConstruction!.point([-1,2,3]);h.session()!.exactCurveConstruction!.hover!([5,10,3]);
+    h.session()!.exactCurveConstruction!.point([-1,2,3]);
+    const diamPreview=h.session()!.exactCurveConstruction!.preview([5,10,3]);
+    expect(diamPreview?.guideLines.length).toBeGreaterThan(100);
+    expect(diamPreview?.dimensionLabel).toContain("D ");
+    h.session()!.exactCurveConstruction!.hover!([5,10,3]);
     await tick();
     const cmd={type:"sphere",id:"sphere",placement:{...frame,origin:xyz(2,6,3)},radius:5};
     expect(h.p.peek).toHaveBeenCalledWith(lease,cmd);expect(h.p.paint).toHaveBeenCalledWith(h.ghost);
