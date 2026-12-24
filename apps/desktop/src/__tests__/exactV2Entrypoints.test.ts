@@ -333,6 +333,7 @@ describe("minted exact subobject commands in App",()=>{
     expect(suggestCommands("MassProp",8,aliases).map(spec=>spec.name)).not.toContain("MassProperties");
     expect(isExactToolbarArgumentCommandV2("ScaleNU")).toBe(true);
     expect(isExactToolbarArgumentCommandV2("Scale3D")).toBe(true);
+    expect(isExactToolbarArgumentCommandV2("Split")).toBe(false);
     expect(isExactToolbarArgumentCommandV2("MassProperties")).toBe(false);
   });
 });

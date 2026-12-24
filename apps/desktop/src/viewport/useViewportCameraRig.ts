@@ -34,6 +34,7 @@ type CameraPorts = {
   setActivePane(preset: CameraPreset): void; isControlsBusy(): boolean;
   gfxQualityRef: Ref<GraphicsQualitySettings>; exactBinding: Ref<KernelViewportV2Binding | undefined>;
   selectedRef: Ref<string[]>; selectedCurveRef: Ref<string[]>; cadRenderInputs: Ref<FitInputs>;
+  exactUiRef?: Ref<Parameters<typeof selectedExactZoomBounds>[2]>;
 };
 export function useViewportCameraRig(resources: ViewportSceneResources, ports: CameraPorts) {
   // Only stable refs and the state dispatcher cross this boundary; native handlers
@@ -43,7 +44,7 @@ export function useViewportCameraRig(resources: ViewportSceneResources, ports: C
 
 export function createViewportCameraRig(
   { canvasWrapRef, panesRef, orbitingRef, kernelDisplayRef, cadRenderOwnerRef, modelRef, recordsRef, curveRecordsRef }: ViewportSceneResources,
-  { layoutRef, cameraPresetRef, activePaneRef, setActivePane, isControlsBusy, gfxQualityRef, exactBinding, selectedRef, selectedCurveRef, cadRenderInputs }: CameraPorts
+  { layoutRef, cameraPresetRef, activePaneRef, setActivePane, isControlsBusy, gfxQualityRef, exactBinding, selectedRef, selectedCurveRef, cadRenderInputs, exactUiRef }: CameraPorts
 ) {
   const history=createViewportCameraHistory();
   function recordViewChange(action:()=>void){
@@ -230,6 +231,13 @@ export function createViewportCameraRig(
   }
 
   function fitSelectedPanes() {
+    const exact = exactUiRef?.current
+      ? selectedExactZoomBounds(exactBinding.current?.view, kernelDisplayRef.current, exactUiRef.current)
+      : undefined;
+    if (exact) {
+      fitViewportExtents(false, { exact });
+      return;
+    }
     fitSelectionPanes(
       paneFitContext(),
       {

@@ -81,3 +81,31 @@ it("frames a marquee of 257 actual exact curve residents without acquiring any w
     expect(selectedExactZoomBounds({...view},display,state)).toBeUndefined();
   } finally {display.dispose();}
 });
+
+it("fitSelectedPanes frames selected exact bounds when exactUiRef holds an exact selection",()=>{
+  const canvas=Object.assign(new EventTarget(),{style:{},clientWidth:1024,clientHeight:768,getRootNode:()=>new EventTarget()});
+  const panes=createPaneCameras(canvas as unknown as HTMLElement,4/3);
+  const r=<T,>(current:T)=>({current});
+  const placement={origin:{x:10,y:20,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+  const lease={documentId:"doc-zs",revision:1};
+  const curveCaches=[{entityId:"c1",placement,representation:"line" as const,positions:[[0,0,0],[4,6,0]] as const}];
+  const view:KernelReadProjectionV2={...lease,caches:[],curveCaches,undoDepth:0,redoDepth:0,unavailable:[]};
+  const picks=createExactInteractionSelectionV2(),display=new KernelReadDisplay();
+  try {
+    display.sync(undefined,view);
+    picks.curve(view,{...lease,kind:"curve",entityId:"c1"});
+    const exactUi={kernelViewportV2:{view,curve:{selected:picks.get().curve}} as KernelViewportV2Binding};
+    const rig=createViewportCameraRig({
+      canvasWrapRef:r(canvas),panesRef:r(panes),modelRef:r(new Group()),recordsRef:r([]),curveRecordsRef:r([]),
+      cadRenderOwnerRef:r(undefined),kernelDisplayRef:r(display)
+    } as unknown as Parameters<typeof createViewportCameraRig>[0],{
+      exactBinding:r({view} as KernelViewportV2Binding),selectedRef:r([]),selectedCurveRef:r([]),layoutRef:r("4view"),
+      activePaneRef:r("top"),cameraPresetRef:r("top"),exactUiRef:r(exactUi)
+    } as unknown as Parameters<typeof createViewportCameraRig>[1]);
+    rig.fitSelectedPanes();
+    const target=panes.get("top")!.controls.target;
+    expect(target.x).toBeCloseTo(12,6);
+    expect(target.y).toBeCloseTo(23,6);
+    expect(target.z).toBeCloseTo(0,6);
+  } finally {display.dispose();}
+});

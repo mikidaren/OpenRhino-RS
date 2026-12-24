@@ -853,7 +853,7 @@ export default function Viewport3D({
 
   const cameraRig = useViewportCameraRig(sceneResources, { layoutRef, cameraPresetRef, activePaneRef, setActivePane,
     isControlsBusy: () => gumballDraggingRef.current || ctrlDollyRef.current !== null || gripDragRef.current !== null,
-    gfxQualityRef, exactBinding, selectedRef, selectedCurveRef, cadRenderInputs });
+    gfxQualityRef, exactBinding, selectedRef, selectedCurveRef, cadRenderInputs, exactUiRef: exactUi });
   const { containerSize, paneRectForPreset, paneAtClient, ndcForClient, updateControlsEnabled, applyEffectivePixelRatio,
     setActivePanePreset, computeModelBox, computeSelectedBox, fitPaneToBox, fitAllPanes, fitSelectedPanes } = cameraRig;
 

@@ -346,7 +346,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
       </div>
       {/* The legacy minimum must not override the scale-normalized row. */}
       <div className="rhino-top-toolbar__body rhino-ribbon__body" style={{ height: "var(--rhino9-tool-row, 30px)", minHeight: "var(--rhino9-tool-row, 30px)", boxSizing: "border-box", padding: "0 6px", gap: 4, overflowX: "auto" }}>
-        {activeTab === "Standard" ? <StandardRibbon lang={lang} run={onRunCommand} /> : RIBBON_GROUPS[activeTab].map((group) => (
+        {activeTab === "Standard" ? <StandardRibbon lang={lang} run={onRunCommand} exactAuthority={exactAuthority} onPlannedCommand={onPlannedCommand} /> : RIBBON_GROUPS[activeTab].map((group) => (
           <div
             key={group.label}
             className="rhino-ribbon__group"
