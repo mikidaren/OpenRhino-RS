@@ -35,6 +35,11 @@ describe("Rhino ordered exact commands",()=>{
     expect(f.execute).toHaveBeenCalledTimes(1);
     expect(f.setPicking.mock.calls).toEqual([[true],[false],[true],[false]]);
   });
+  it("parses Offset Distance with optional spaces around =",()=>{
+    const f=fixture([hit("line")]);
+    expect(f.tool.start("Offset","Distance = 2","m",frame)).toBe(true);
+    expect(f.report).not.toHaveBeenCalledWith("error","Offset: invalid distance.");
+  });
   it("honors valid Join preselection but never applies after a selected proof expires",async()=>{
     let valid=true;const f=fixture([hit("a","curve",()=>valid),hit("b")]);
     f.tool.start("Join","","m",frame);valid=false;await tick();expect(f.execute).not.toHaveBeenCalled();

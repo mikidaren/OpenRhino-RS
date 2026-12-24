@@ -112,7 +112,7 @@ export function useExactPointToolsV2(ports: Ports) {
   const runExactPrimitiveV2 = useCallback((name:ExactPrimitiveNameV2, raw:string, argsOnly:boolean, authorized?:()=>boolean) => {
     const p = live.current, {units, plane, valid} = capturePrimitiveAuthorityV2(p, authorized);
     return runExactAppPrimitiveV2({
-      name, raw, units, plane, argsOnly, pickAllowed:sameCPlane(plane, WORLD_TOP_CPLANE),
+      name, raw, units, plane, argsOnly, pickAllowed:true,
       operation:p.exactV2, eligible:p.exactEligible, id:() => uid("body"),
       canStart:() => !p.readSession() && !p.exactEditSubmitting(), valid,
       arm:(submit, valid) => p.armPrimitive(name, submit, valid),

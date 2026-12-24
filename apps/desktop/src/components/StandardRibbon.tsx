@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { Ellipsis, X, type LucideIcon } from "lucide-react";
 import { t, type AppLanguage } from "../i18n/index";
 import { iconForCommand, RIBBON_GROUPS, shortLabelForCommand } from "../rhino/toolbarConfig";
+import { isRibbonCommandPlanned } from "../rhino/ribbonAvailability";
 import { cadTool } from "./CadIcon";
 import { RhinoCommandHint } from "./RhinoCommandHint";
 import "./StandardRibbon.css";
@@ -27,26 +28,36 @@ const legacy = RIBBON_GROUPS.Standard.map(g => ({
   ...g, commands:g.commands.filter(cmd => !primary.has(cmd)),
 }));
 
-export function StandardRibbon({lang,run}:{lang:AppLanguage;run:(name:string)=>void}) {
+export function StandardRibbon({lang,run,exactAuthority,onPlannedCommand}:{lang:AppLanguage;run:(name:string)=>void;exactAuthority?:boolean;onPlannedCommand?:(name:string)=>void}) {
   const more = useRef<HTMLDialogElement>(null);
   const zh = lang === "zh-CN";
   const label = zh ? "更多工具" : "More tools";
-  const button = ([cmd,en,cn,Icon=iconForCommand(cmd)]:Action) => (
-    <RhinoCommandHint key={cmd} command={cmd} language={lang}>
-      <button type="button" data-command={cmd}
-        onClick={e=>{
-          if (cmd==="New" && !window.confirm(zh
-            ? "清空当前模型的网格和曲线？图层和蓝图将保留。请先保存需要的内容。"
-            : "Clear the current meshes and curves? Layers and Blueprint stay. Save any work you need first.")) return;
-          if (more.current?.open) more.current.close();
-          e.currentTarget.blur();
-          run(cmd);
-        }}>
-        <Icon size={16} strokeWidth={1.7} aria-hidden="true" />
-        {zh ? cn : en}
-      </button>
-    </RhinoCommandHint>
-  );
+  const isPlanned = (cmd: string) => !!exactAuthority && ["Box","Cylinder","Sphere","Cone","Torus","Plane"].includes(cmd) && isRibbonCommandPlanned("Solid", cmd, true);
+  const button = ([cmd,en,cn,Icon=iconForCommand(cmd)]:Action) => {
+    const planned = isPlanned(cmd);
+    return (
+      <RhinoCommandHint key={cmd} command={cmd} language={lang}>
+        <button type="button" data-command={cmd}
+          onClick={e=>{
+            if (cmd==="New" && !window.confirm(zh
+              ? "清空当前模型的网格和曲线？图层和蓝图将保留。请先保存需要的内容。"
+              : "Clear the current meshes and curves? Layers and Blueprint stay. Save any work you need first.")) return;
+            if (more.current?.open) more.current.close();
+            e.currentTarget.blur();
+            if (planned) {
+              onPlannedCommand?.(cmd);
+            } else {
+              run(cmd);
+            }
+          }}
+          aria-disabled={planned || undefined}
+          style={planned ? {opacity: 0.4} : undefined}>
+          <Icon size={16} strokeWidth={1.7} aria-hidden="true" />
+          {zh ? cn : en}
+        </button>
+      </RhinoCommandHint>
+    );
+  };
   return <div className="standard-tools" onKeyDown={e=>{
     // Enter and Space activate focused tools; never repeat a modeling command.
     if (e.key==="Enter" || e.key===" ") e.stopPropagation();

@@ -170,8 +170,9 @@ export function createOrderedExactEditV2(p:Ports){
     if(raw.trim()){
       const input=raw.trim().replace(/^_/,"");
       if(name==="Offset"&&/^ThroughPoint$/i.test(input))s.distance=null;
-      else if(name==="Offset"&&/^Distance=/i.test(input)){
-        const n=parseModelLength(input.slice(9),units);if(n!==null&&Number.isFinite(n)&&n>0)s.distance=n;
+      else if(name==="Offset"&&/^Distance\s*=/i.test(input)){
+        const value=input.replace(/^Distance\s*=\s*/i,"");
+        const n=parseModelLength(value,units);if(n!==null&&Number.isFinite(n)&&n>0)s.distance=n;
         else{p.report("error","Offset: invalid distance.");return true;}
       }else{p.report("error",name+": use standalone viewport picks.");return true;}
     }

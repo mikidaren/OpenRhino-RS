@@ -111,7 +111,7 @@ export const RHINO_MENUS:readonly MenuSpec[]=[
     group("background","背景图(B)","Background Bitmap",action("图片底图…","Reference Images…","referenceImages","P1")),
     planned("格线选项(G)…","Grid Options…","P1"),cmd("截取(C)","Capture View","ViewCaptureToFile","P1"),planned("关闭工作视窗(C)","Close Viewport","P1"),sep,
     group("display","显示模式","Display Modes",cmd("线框","Wireframe","Wireframe"),cmd("着色","Shaded","Shaded"),cmd("渲染","Rendered","Rendered"),
-      planned("半透明","Ghosted","P0"),planned("X 光","X-Ray","P0"),planned("工程图","Technical"),
+      cmd("半透明","Ghosted","Ghosted","P0"),cmd("X 光","X-Ray","X-Ray","P0"),cmd("工程图","Technical","Technical"),
       cmd("艺术风格","Artistic","Artistic","P1"),cmd("钢笔","Pen","Pen","P1"),cmd("单色","Monochrome","Monochrome"),
       cmd("概念","Concept","Concept"),cmd("极地","Arctic","Arctic"),planned("光线跟踪","Raytraced")),
     cmd("打印预览","Print Preview","PrintPreview","P1"),planned("平坦着色(F)","Flat Shade","P1"),
