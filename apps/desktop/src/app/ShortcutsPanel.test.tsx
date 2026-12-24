@@ -59,3 +59,19 @@ it("describes actual Rhino P1 gestures and leaves browser tab shortcuts with the
   expect(zh).toContain("毫米读数");
   expect(en).not.toContain("Ctrl+Shift+E / Ctrl+Shift+S");
 });
+
+it("localizes mouse and keyboard descriptions in zh-CN while keeping English copy",()=>{
+  state.profile="rhino";
+  const en=renderToStaticMarkup(<ShortcutsPanel lang="en" />);
+  const zh=renderToStaticMarkup(<ShortcutsPanel lang="zh-CN" />);
+  for (const text of ["撤销","重做","全选","窗口框选","交叉框选","桌面版：修剪（Trim）；网页版保留浏览器新建标签。"]) {
+    expect(zh).toContain(text);
+    expect(en).not.toContain(text);
+  }
+  expect(zh).toContain("Ctrl+T");
+  expect(en).toContain("Ctrl+T");
+  for (const text of ["Undo","Redo","SelAll","Blue Window box-select","Green Crossing box-select","Desktop: Trim (web keeps browser new-tab)."]) {
+    expect(en).toContain(text);
+    expect(zh).not.toContain(text);
+  }
+});

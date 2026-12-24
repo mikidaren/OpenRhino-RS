@@ -1,51 +1,33 @@
 # TOMO3D Engineering Status Board
 
-> Updated on `v0.3.1` / **图谋 V0.3.1** (`2026-12-24`). Single concise checkpoint for PM, DOT coordinators, and release gating. Roadmap authority: Issue **#715 (`26.12.18 当前任务要求`)**.
+> Updated on `2026-12-25` (`v0.3.1` + `#954`–`#974`). Single concise checkpoint for PM, DOT coordinators, and internal-beta gating (`v0.4.0-beta.1`). Roadmap authority: Issue **#715 (`26.12.18 当前任务要求`)**.
 
 ## 1. Current Baseline
 
-- **Release / Commit**: `v0.3.1` (`88b6468` + release bump)
-- **Automated Tests**: Rust workspace full gate (`cargo metadata --locked --no-deps` OK across all 9 manifests) · Frontend Vitest `5,708 passed | 1 skipped` (`738/739` files)
-- **Core Parity**: `11,576,668 B` four-way Native↔WASM parity (`#835 I5`); CLI cold start `1.83 ms`, peak RSS `16.96 MiB`
-- **Completed Waves (`v0.3.0` → `v0.3.1`)**:
-  - **All-View 3D Modeling & Rhino 9 Ergonomics (`#908 #912 #932 #933 #937 #938 #943 #950 #951 #952`)**: true 3D point picking, `SrfPt` surface snapping & elevator mode; bare-command `Space` replay; `Rotate`/`Rotate3D`/`Line`/`Angle` unlocked across `Top`/`Front`/`Right`/`4View`; Gumball arbitrary rotation & extrude dot restored; `Ctrl+T` ordered `Trim`, `ZS` exact bounds zoom, `Offset` side-pick & space-tolerant parsing, `ExtrudeCrv` native `BothSides`, `Split`/`Torus` toolbar alignment, `View → Display Modes` live wiring, and non-Top CPlane primitives.
-  - **Multi-Modal Transforms, Arrays & Atomic Layers (`#862 #864 #865 #931 #939 #941 #942 #944`–`#948`)**: universal 3D `RotateAngle`/`MirrorPlane`/`ScaleAxis`/`ScalePlane` across bodies/curves/points/multi-select, arbitrary-angle `ArrayPolar`, custom layer creation/recolor/delete, exact `Sel*` sets, and empty-scene legacy-mesh guard.
-  - **Adaptive Render Mesh, Booleans & Surfaces (`#911 #928 #929 #930 #935 #949`)**: scale-adaptive render mesh tolerance (~2 orders of magnitude fewer triangles on warped NURBS), double-sided surfaces, WebGL 2 diagnostic fallback, two-stage interactive booleans with second-solid highlight, post-undo topology ID refresh, interactive `SrfPt`/`PlanarSrf`/`Loft`/`Revolve`, and non-monotonic open-curve extrusion.
-  - **Native Format & Host Engineering (`#866`–`#927`)**: native `.3dm` role layers & referenced primitives, IFC2X3/IFC4 spatial ownership, review-grade DXF omission ledger, HST1–HST4 host context/persistent slots, and whole-millimetre box/column-grid/opening transactions.
-  - **AI Planning Integration (`#936`)**: AI planning engine split into standalone public repo [`mikidaren/TOMOAI`](https://github.com/mikidaren/TOMOAI) (actively developed by DOT2); TOMO3D integrates an optional build-time `desktop-plan/1` WASM read-only review channel (`#936`) with zero scene writes or external calls when present, leaving ordinary CAD unaffected when absent.
-  - **CI & Tooling (`#933`)**: Rust build cache and `vitest --pool=threads` (~3× faster full frontend test run).
+- **Release / Head**: `v0.3.1` published (`#953`), followed by `#954`–`#974` merged with green `Windows CI` and `Deploy to GitHub Pages`; obsolete conflicting PR `#934` closed.
+- **Architecture Budgets**: `App.tsx` `6,174 / 6,292` lines · `Viewport3D.tsx` `2,002 / 2,037` lines · `app/rhino/` `<= 40` files.
+- **Automated Tests**: Rust workspace full gate · Frontend Vitest `5,717+ passed | 1 skipped` (`vitest --pool=threads`).
+- **Recently Landed (`#954`–`#974`)**:
+  - **UX & Governance (`#954`)**: exact Menu ↔ Ribbon alignment (`isMenuCommandPlanned`), `+49` ASD-STE100 bilingual tooltips (`128` → `177`), `App.tsx` pure helper extraction (`-124` lines).
+  - **DOT1 (`#956`–`#970`, `#972` in flight)**: active-layer binding for Point/Line/Box/Polyline/Chamfer, CPlane Box preview, atomic Block definition + first instance, connected solid union preview, oblique line chamfers, native inventory & `.tomo` save names.
+  - **DOT3 (`#971`, `#973`, `#974`)**: `Loft` direction/style confirmation gate, DXF US survey feet handling, non-positive Box dimension diagnostics; live deployed QA surfaced 3DM Save/re-import and `Sweep1` early-write P0s.
+  - **TOMOAI Integration (`#936`, `#955`)**: optional build-time read-only `desktop-plan/1` panel channel and nested native Block occurrence renderer; AI planning engine lives in standalone public repo [`mikidaren/TOMOAI`](https://github.com/mikidaren/TOMOAI).
 
-## 2. 3-DOT Ownership & File Locks
+## 2. 3-DOT Ownership & Anti-Overlap Boundaries
 
-| Track | Model | Exclusive Paths | Policy |
+| Track | Repo & Model | Active Scope | Hard Rule |
 | --- | --- | --- | --- |
-| **DOT2 (TOMOAI)** | `6.3 Astra` | Standalone public repo `mikidaren/TOMOAI` | Active rolling loop; zero overlap with `OpenRhino-RS` release |
-| **DOT1 (Frontend)** | `6.2` (`gpt-6.2-sol`) | `apps/desktop/**`, `crates/tomo-kernel-wasm/**` | Shift-relay with DOT3 — **never concurrent** |
-| **DOT3 (Standby)** | `6.2` | `apps/desktop/**`, `crates/tomo-kernel-wasm/**` | Standby when quota resets |
-| **PM / Architect** | — | `.github/workflows/**`, `docs/**`, `AGENTS.md`, `README*.md` | Zero overlap with active kernel/UI waves |
+| **DOT1** | `OpenRhino-RS` (`6.2 Astra` / `gpt-6.2-sol`) | M1–M4 ergonomics: remaining active-layer/CPlane commands, `PushPull` all-view + `P`, `Ctrl+Shift` sub-object Gumball + selection retention, multi-modal `Move`/`ScaleNU`/N≥2 Booleans, `RhinoLayerPanel`, `Distance`/`ExportSTEP`/clipboard | Batch by milestone; stop artificial pre-execution refusals; never touch frozen `src/ai/` legacy planners |
+| **DOT3** | `OpenRhino-RS` (`6.2 Astra` × 6) | P0 I/O round-trip (`.3dm` Save checkpoint fix, `.3dm` export→cold re-import, native DXF default import), land ready `Offset BothSides`/`Circle`/`Align`/`Sweep1-2`, `Make2D` export, Windows Tauri installer workflow, continuous 15-min Playwright QA | Ignore closed `#934`; do not defer `OpenRhino-RS` gaps to DOT2; freeze legacy `src/ai/` additions |
+| **DOT2** | `mikidaren/TOMOAI` (`6.3 Astra`) | Real remote LLM usability (`opencode`/`deepseek`), `desktop-session/1` host integration contract, end-to-end parametric multi-storey buildings | Sole AI repo; max 1 open PR; do not add synthetic-loopback micro-PRs while real LLM calls = 0 |
+| **PM / Architect** | Both repos | `AGENTS.md`, `docs/**`, release gates, live QA & coordination | Keep `TOMO3D` ↔ `TOMOAI` single-source-of-truth clean |
 
-- Attribution: strictly `mikidaren <101031404+mikidaren@users.noreply.github.com>`, no `Co-authored-by:`, always `Refs #715`.
-- Never pile >3 stacked drafts; merge one clean Ready PR per milestone with green `Windows CI`.
+- Attribution: strictly `mikidaren <101031404+mikidaren@users.noreply.github.com>`, no `Co-authored-by:`, always `Refs #715` in `OpenRhino-RS` (never in `TOMOAI`).
 
-## 3. 诚实留白 Backlog (Honest Boundaries)
+## 3. `v0.4.0-beta.1` Internal Beta Exit Checklist (7-Day Target)
 
-### Top 80% — 建筑刚需 (Prioritize for next wave)
-- [x] **`kernelReadDisplay.ts` incremental `bodyId` diff**: delivered in Wave V2 (`#853`).
-- [ ] **Nested sub-layers & per-layer material assignment**: document model currently lacks sub-layer trees and per-layer materials (`#840` honest note).
-- [x] **Local persistence & browser autosave**: IndexedDB autosave + opt-in recovery delivered in Wave V3 (`#856`).
-- [ ] **Frontend slimming**: split `App.tsx` (`6,230` lines) down toward `≤ 3,000` lines without crossing `architectureBudget.test.ts` ceilings.
-- [ ] **Windows Tauri installer pipeline**: signed/reproducible desktop package build + smoke launch.
-- [ ] **SketchUp mode 1:1 spec**: deferred until after `v0.3.1`.
-
-### Bottom 20% — 极限边界 (Keep explicit `Err(...)` / strict refusal)
-- [ ] **Extraordinary-vertex SubD solid closure**: refinement position bounds certified (`#832`), exact closed solid not yet claimed.
-- [ ] **Spherical IFC4 external readback & arbitrary curved HLR**: strict refusal preserved where external engines or analytic representations fail certification (`#833 #834`).
-- [ ] **Legacy `AutoPlan`**: unrecognized in current version (`#836`); do not claim fixed.
-
-## 4. `v0.3.1` Exit Checklist
-
-- [x] All-view 3D interaction, multi-modal transforms, adaptive render mesh, booleans & `#936`/`#952` merged with green `Windows CI`.
-- [x] Full frontend Vitest (`5,708 passed | 1 skipped`) + `tsc --noEmit` + 9-manifest `cargo metadata --locked --no-deps` green.
-- [ ] Live `v0.3.1` web deployment (`GitHub Pages`) triggered on release merge.
-- [ ] 15-minute architect live QA pass + remaining P1/P2 UX polish (tracked for `v0.4.0`).
-- [ ] Signed Windows Tauri installer pipeline (tracked for `v0.4.0`).
+- [ ] **DOT1 M1–M4**: all-layer/CPlane creation, all-view `PushPull` (`P`), sub-object Gumball with preserved selection, multi-modal `Move`/`ScaleNU`/N≥2 Booleans, `RhinoLayerPanel`, `Distance`/`ExportSTEP`/clipboard.
+- [ ] **DOT3 P0 I/O & Ready Tools**: `.3dm` add-layer `Save` fix, `.3dm` export → cold re-import `1/1`, native DXF default import, `Offset BothSides` / `Circle` / `Align` / `Sweep1-2` confirmation gates.
+- [ ] **15-Minute Architect E2E QA**: 3 consecutive passes of [`docs/BETA-TEST-CHECKLIST.md`](BETA-TEST-CHECKLIST.md) on the live deployed build (0 P0 blockers).
+- [ ] **Windows Tauri Desktop Installer**: reproducible `.msi`/`.exe` artifact workflow + cold-launch smoke check.
+- [ ] **TOMOAI Integration Prep (Next Week)**: first real remote DeepSeek blind test on `TOMOAI` (`#101`) + `desktop-session/1` wiring into `OpenRhino-RS` to retire frozen `tomoAiEngine.ts`.
