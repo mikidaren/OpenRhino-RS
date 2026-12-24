@@ -240,7 +240,10 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       return {cache};
     },
     paint:setCornerPreview,report:log,
-  }),[exactV2,documentStore,log,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef]);
+    selected:()=>{const s=exactPicks.get();return s.group?.curves.length?s.group.curves:s.curve?[s.curve]:[];},
+    session:()=>surfaceLive.current.readPointSession(),
+    setSession:s=>surfaceLive.current.setPointSession(s),
+  }),[exactV2,exactPicks,documentStore,log,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef]);
   useEffect(()=>subscribeViewportInteractionTransition(()=>{cornerTool.cancel(false);ordered.cancel(false);unionPreview.tool.cancel(true);}),[cornerTool,ordered,unionPreview.tool]);
   const curveTools=useMemo(()=>({
     start(name:string,raw:string,units:MeasurementUnit,frame:KernelDisplayPlacementV2,authorized?:()=>boolean,creation?:import("./exactLayerCreationV2").ExactLayerCreationV2){
@@ -392,12 +395,32 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     const snapshot=exactPicks.get();
     if(snapshot.view && snapshot.view!==documentStore.getKernelReadProjectionV2()&&!selectionRetention.waiting(documentStore.getKernelReadProjectionV2()))clearExactSelectionV2();
   },[readV2,kernelDocumentSession,exactPicks,clearExactSelectionV2,documentStore,selectionRetention]);
+  const lastCreatedIdsRef=useRef<string[]>([]);
+  const prevExactEntitiesRef=useRef<{documentId:string;revision:number;ids:Set<string>}|undefined>();
+  useEffect(()=>{
+    if(!readV2){lastCreatedIdsRef.current=[];prevExactEntitiesRef.current=undefined;return;}
+    const allIds=[
+      ...readV2.caches.map(b=>b.bodyId),
+      ...(readV2.curveCaches??[]).map(c=>c.entityId),
+      ...(readV2.pointCaches??[]).map(p=>p.entityId),
+    ];
+    const currentSet=new Set(allIds);
+    const prev=prevExactEntitiesRef.current;
+    if(prev&&prev.documentId===readV2.documentId&&readV2.revision>prev.revision){
+      const added=allIds.filter(id=>!prev.ids.has(id));
+      if(added.length)lastCreatedIdsRef.current=added;
+    }else if(!prev||prev.documentId!==readV2.documentId){
+      lastCreatedIdsRef.current=allIds.length?allIds:[];
+    }
+    prevExactEntitiesRef.current={documentId:readV2.documentId,revision:readV2.revision,ids:currentSet};
+  },[readV2]);
+  const readLastCreatedIds=useCallback(()=>lastCreatedIdsRef.current,[]);
   useEffect(() => {
     void exactV2.warmup();
     exactV2.dropStale();
     return () => { exactSurface.cancel(false); curveTools.cancel(false); };
   }, [exactV2, exactSurface, curveTools, kernelDocumentSession]);
   return {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks, paintBoxPreview,armExactSelectionRetention:selectionRetention.arm,
-    clearExactSelectionV2, inspectExactMass, featurePicker, exactCurveEdit:curveTools, viewV2,
+    clearExactSelectionV2, readLastCreatedIds, inspectExactMass, featurePicker, exactCurveEdit:curveTools, viewV2,
     onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,onBeginExactSketchPullV2, selectedExactGroup,exitExactGroup,solidTool, solidCancelRef,arrayPreview,unionPreview};
 }

@@ -95,4 +95,28 @@ describe("exact whole-root command selection",()=>{
     organized.command("SelAll");expect(organized.picks.get().view).toBeUndefined();expect(organized.log.mock.lastCall?.[1]).toContain("Groups");
     organized.display.dispose();
   });
+  it("supports SelLast for recently created accessible exact objects and preserves selection on empty/hidden/sub-object states",()=>{
+    const s=scene();
+    let recent:string[]=[];
+    const run=(name:string)=>dispatchExactSelectionCommandV2(name,{...s.ports,lastCreatedIds:()=>recent});
+    expect(run("SelCrv")).toBe(true);
+    const prior=s.picks.get();
+    expect(run("SelLast")).toBe(true);
+    expect(s.picks.get()).toBe(prior);
+    recent=["body","point"];
+    expect(run("SelLast")).toBe(true);
+    expect(s.targets()).toEqual(["body","point"]);
+    s.blocked.add("body");
+    s.blocked.add("point");
+    const beforeBlocked=s.picks.get();
+    expect(run("SelLast")).toBe(true);
+    expect(s.picks.get()).toBe(beforeBlocked);
+    s.blocked.clear();
+    const realBody=s.picks.get().group!.bodies[0];
+    s.picks.body(s.binding.view,{pick:realBody,intent:"subObject"});
+    const subSnap=s.picks.get();
+    expect(run("SelLast")).toBe(true);
+    expect(s.picks.get()).toBe(subSnap);
+    s.display.dispose();
+  });
 });

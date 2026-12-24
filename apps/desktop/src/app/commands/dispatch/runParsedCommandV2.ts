@@ -21,7 +21,7 @@ import type {useExactWorkbenchV2} from "../../useExactWorkbenchV2";
 import { isExactCurveEditV2, isExactPickedCornerV2 } from "../../exactCurveEditV2";
 import { exactFrameFromCPlaneV2,executeExactAppCurveV2,executeExactAppCommandV2,type createExactAppSessionV2 } from "../../exactAppSessionV2";
 import { isExactCurveV2 } from "../../exactCurveV2";
-import { isExplicitExactLineV2 } from "../../exactLineV2";
+import { exactLineFromWorldPointsV2,isExplicitExactLineV2 } from "../../exactLineV2";
 import { viewportInteractionProfile,viewportInteractionGeneration,isCurrentViewportGesture } from "../../../rhino/interactionPreference";
 import { isExactJsonCommandDraft } from "../../../rhino/commandInputSanitize";
 import { t } from "../../../i18n";
@@ -269,7 +269,48 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     if(!(layerCreation?.current()??lineLayerReady())){log("info","Exact Line requires a writable exact layer. No geometry changed.");return;}
     const ticket=lineStartGate.request(),doc=documentStore.session,epoch=viewportInteractionGeneration(),revision=documentStore.revision,units=rhinoOptionsRef.current.units;
     exactAuthorized=()=>ticket()&&ownsAiSession?.()!==false&&doc===documentStore.session&&isCurrentViewportGesture(epoch)&&revision===documentStore.revision&&units===rhinoOptionsRef.current.units&&(layerCreation?.current()??lineLayerReady());
-    if(bareLine){const owner=exactV2.active()??await exactV2.ensure(()=>exactAuthorized?.()===true&&exactEligible());if(owner&&owner===exactV2.active()&&exactAuthorized())exactLine.start(layerCreation);return;}}
+    if(bareLine){
+      const activeOwner=exactV2.active();
+      if(activeOwner){exactLine.start(layerCreation);return;}
+      // Fresh canvas: arm a synchronous 2-point Line session immediately so a fast first click is never swallowed while exactV2 boots.
+      if(ports.setArraySession&&!interactiveSessionRef.current){
+        const plane=cplaneRef.current;
+        const quickLineDef:import("../../exactPointCommandV2").ExactPointDefinitionV2={
+          start:(_raw,ctx)=>{
+            const make=(points:import("../../types").Pt[]):import("../../exactPointCommandV2").ExactPointDraftV2=>({
+              prompt:points.length?"End of line:":"Start of line:",
+              points,
+              options:{},
+              canFinish:false,
+              planePolicy:"free",
+              pickConstraint:{kind:"cplane"},
+              preview:pt=>points.length===1&&pt.every(Number.isFinite)
+                ?{curves:[],meshes:[],markers:[points[0]],guideLines:[{from:points[0],to:pt,dashed:true}]}
+                :null,
+              step(input){
+                if(input.kind!=="point"||!input.point.every(Number.isFinite))return {error:points.length?"End of line:":"Start of line:"};
+                if(!points.length)return make([[...input.point]]);
+                const a=points[0],b=input.point;
+                const cmd=exactLineFromWorldPointsV2({x:a[0],y:a[1],z:a[2]},{x:b[0],y:b[1],z:b[2]},ctx.id);
+                return cmd?{command:cmd}:{error:"Line: choose a different valid end point."};
+              },
+            });
+            return make([]);
+          },
+        };
+        startExactPointCommandV2(quickLineDef,{
+          name:"Line",raw:"",context:{id:uid("curve"),plane,units},
+          operation:exactV2,eligible:exactEligible,session:()=>interactiveSessionRef.current,creation:captured,
+          readPane:ports.readPane,repaintPreview:ports.repaintPreview,paintNativePreview:ports.paintNativePreview,
+          current:()=>exactAuthorized?.()===true,
+          setSession:ports.setArraySession,log,
+        });
+        return;
+      }
+      const owner=await exactV2.ensure(()=>exactAuthorized?.()===true&&exactEligible());
+      if(owner&&owner===exactV2.active()&&exactAuthorized())exactLine.start(layerCreation);
+      return;
+    }}
   if((locked||isExactJsonCommandDraft(name+" "+raw)||exactLineArgs)&&await executeExactAppCommandV2(exactV2,exactEligible,name,raw,rhinoOptionsRef.current.units,viewV2,exactPicks.get().body,projectNameRef.current,log,exactAuthorized,()=>uid(name==="Line"?"curve":"body"),()=>exactPicks.get().body,()=>exactPicks.get().curve,layerCreation))return;
   if (!parsed.hasExplicitArgs || !PRIMITIVE_KINDS[parsed.spec.name]) return executeParsedBody(parsed, undefined, ownsAiSession);
   const edit = { session: documentStore.session, name: parsed.spec.name, cancelled: false };

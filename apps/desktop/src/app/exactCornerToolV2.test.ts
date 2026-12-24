@@ -1,8 +1,11 @@
 import {describe,expect,it,vi} from "vitest";
 import {createExactAuthoringV2,type ExactAuthoringLeaseV2} from "./exactAuthoringV2";
 import {createExactCornerToolV2} from "./exactCornerToolV2";
+import type {InteractiveSessionState} from "../types/blueprint";
+import {formatMeasurement} from "../core/measurement";
 import type {KernelLineRenderCacheV2} from "./kernelReadProjectionV2";
 
+type Pt=[number,number,number];
 const xyz=(x:number,y:number,z=0)=>({x,y,z});
 const frame={origin:xyz(0,0),x_axis:xyz(1,0),y_axis:xyz(0,1),normal:xyz(0,0,1)};
 const lease={documentId:"exact",revision:8};
@@ -91,6 +94,73 @@ describe("exact picked corner",()=>{
     const preview=f.hover(up);f.cancel(false);await preview;
     expect(f.paint).toHaveBeenLastCalledWith(undefined);
     expect(f.execute).not.toHaveBeenCalled();
+  });
+});
+
+describe("Fillet Rhino interactive radius",()=>{
+  type Ports=Parameters<typeof createExactCornerToolV2>[0];
+  const interactiveFixture=(pre:readonly ReturnType<typeof hit>[]=[])=>{
+    const caches=new Map([[horizontal.entityId,horizontal],[vertical.entityId,vertical]]);
+    let session:InteractiveSessionState|null=null;
+    const execute=vi.fn<Ports["execute"]>(async()=>({kind:"published"}));
+    const peek=vi.fn<Ports["peek"]>(async()=>({cache:horizontal}));
+    const paint=vi.fn(),report=vi.fn();
+    const setSession=vi.fn<(s:InteractiveSessionState|null)=>void>(s=>{session=s;});
+    const f=createExactCornerToolV2({
+      current:()=>lease,resolve:p=>caches.get(p.entityId),mintId:()=>"connector",
+      execute,peek,paint,report,
+      selected:()=>pre.map(h=>h.pick),session:()=>session,setSession,
+    });
+    return {...f,execute,peek,paint,report,setSession,session:()=>session};
+  };
+
+  it("enters interactive radius immediately for 2 pre-selected lines with closer ends",async()=>{
+    // Click far out on the retained sides; the closer ends (-8,0) and (0,-2) must form the corner.
+    const f=interactiveFixture([hit(horizontal,-4,0),hit(vertical,0,5)]);
+    expect(f.start("Fillet","","m",frame)).toBe(true);
+    expect(f.execute).not.toHaveBeenCalled();
+    const mode=f.session();
+    expect(mode).toMatchObject({commandName:"Fillet",stepIndex:2,canFinishWithEnter:true,
+      prompt:"Fillet: drag mouse to adjust radius, click or press Enter to apply.",
+      options:{Trim:"Yes",Join:"No"},selectedTargetIds:["left","up"],pickConstraint:{kind:"cplane"}});
+    expect(mode?.exactCurveConstruction).toBeDefined();
+    const construction=mode!.exactCurveConstruction!;
+    const pointer:Pt=[-1,-1,0];
+    const preview=construction.preview(pointer);
+    expect(preview).not.toBeNull();
+    expect(preview!.guideLines.length).toBeGreaterThan(2);
+    expect(preview!.guideLines.slice(0,2).every(g=>g.dashed)).toBe(true);
+    expect(preview!.dimensionLabel).toMatch(/^R /);
+    const radius=Math.max(1e-4,Math.min(8*0.9,Math.hypot(1,1)*Math.sin(Math.PI/4)));
+    expect(preview!.dimensionLabel).toBe("R "+formatMeasurement(radius,1,"m"));
+    construction.point(pointer);
+    await vi.waitFor(()=>expect(f.execute).toHaveBeenCalledTimes(1));
+    expect(f.execute).toHaveBeenCalledWith(lease,{type:"curve_edit",edits:[{
+      operation:"fillet_2d_directed",chart:frame,incoming:"left",outgoing:"up",
+      connector:"connector",radius,extend:true}]});
+    expect(f.setSession).toHaveBeenLastCalledWith(null);
+  });
+
+  it("enters interactive radius on the second line click (not preselected) and commits on point",async()=>{
+    const f=interactiveFixture();
+    f.start("Fillet","","m",frame);
+    expect(f.session()).toBeNull();
+    expect(await f.pick(hit(horizontal,-4,0))).toBe(true);
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(await f.pick(hit(vertical,0,5))).toBe(true);
+    expect(f.execute).not.toHaveBeenCalled();
+    const construction=f.session()?.exactCurveConstruction;
+    expect(construction).toBeDefined();
+    const pointer:Pt=[-2,-2,0];
+    const preview=construction!.preview(pointer);
+    expect(preview!.dimensionLabel).toMatch(/^R /);
+    expect(preview!.guideLines.length).toBeGreaterThan(2);
+    construction!.hover?.(pointer);
+    construction!.point(pointer);
+    await vi.waitFor(()=>expect(f.execute).toHaveBeenCalledTimes(1));
+    expect(f.execute.mock.calls[0]?.[1]).toMatchObject({edits:[{
+      operation:"fillet_2d_directed",incoming:"left",outgoing:"up",radius:expect.any(Number)}]});
+    expect(f.setSession).toHaveBeenLastCalledWith(null);
   });
 });
 

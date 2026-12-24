@@ -687,6 +687,17 @@ pub fn create_extrude_profile(
     build(id, profile, Some(displacement), tolerance, false)
 }
 
+/// Uncapped side-wall extrusion in body coordinates (always `ShellKind::Open`).
+/// Used when extruding curves (open or closed) via Gumball/curve extrude.
+pub fn create_extrude_profile_open(
+    id: BodyId,
+    profile: &PlanarProfile,
+    displacement: Vec3,
+    tolerance: f64,
+) -> R<BrepBodyV2> {
+    build_with_caps(id, profile, Some(displacement), tolerance, false, false)
+}
+
 /// Private integer-grid path; the admitted profile is already a strictly
 /// simple orthogonal XY ring and the positive Z distance is an exact integer.
 pub(super) fn create_extrude_cardinal_xy_profile(
@@ -749,6 +760,17 @@ fn build(
     tol: f64,
     exact_cardinal_sides: bool,
 ) -> R<BrepBodyV2> {
+    build_with_caps(id, profile, delta, tol, exact_cardinal_sides, true)
+}
+
+fn build_with_caps(
+    id: BodyId,
+    profile: &PlanarProfile,
+    delta: Option<Vec3>,
+    tol: f64,
+    exact_cardinal_sides: bool,
+    capped: bool,
+) -> R<BrepBodyV2> {
     let rings = prepare(profile, tol)?;
     let frame = profile.frame;
     let closed = delta.is_some();
@@ -763,7 +785,7 @@ fn build(
         ));
     }
     let domain = bounds(&rings[0]);
-    let mut b = Builder::new(id, closed)?;
+    let mut b = Builder::new(id, closed && capped)?;
     let levels = if closed { 2 } else { 1 };
     for level in 0..levels {
         let cap = Plane {
@@ -822,13 +844,15 @@ fn build(
             }
             cap_loops.push(uses);
         }
-        b.face(
-            face_id(if level == 0 { "base" } else { "top" }),
-            Surface3D::Plane { frame: cap },
-            domain,
-            forward,
-            cap_loops,
-        );
+        if !closed || capped {
+            b.face(
+                face_id(if level == 0 { "base" } else { "top" }),
+                Surface3D::Plane { frame: cap },
+                domain,
+                forward,
+                cap_loops,
+            );
+        }
     }
     if closed {
         for (k, ring) in rings.iter().enumerate() {
