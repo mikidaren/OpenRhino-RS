@@ -317,6 +317,9 @@ export function startRoundSolidV2(name:RoundSolidNameV2,raw:string,ctx:ExactPoin
         return command?{command}:{error:"Choose a valid size and construction plane."};
       },
     };
+    if(!isSphere&&b){
+      draft.previewCommand=(point)=>{const next=draft.step({kind:"point",point});return "command" in next?next.command:undefined;};
+    }
     return draft;
   }
 
