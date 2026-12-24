@@ -165,6 +165,7 @@ export interface Viewport3DProps {
   kernelRead?:KernelViewportBinding;
   kernelViewportV2?:KernelViewportV2Binding;
   readExactRootSelectionRef?:ExactRootSelectionReadRefV2;
+  exactUnionPreviewV2?:import("../viewport/exactUnionReplacementSceneV2").ExactUnionReplacementV2;
   exactOutputPreviewV2?:import("../viewport/exactOutputsPreviewSceneV2").ExactOutputsPreviewV2;
   exactSolidPreviewV2?:Readonly<{cache:import("../app/kernelReadProjectionV2").KernelRenderCacheV2;rendered:()=>void}>;
   exactSelectionIntentV2?:"body"|"subObject";
@@ -303,7 +304,7 @@ export interface Viewport3DProps {
 const EMPTY: never[] = [];
 
 export default function Viewport3D({
-  kernelRead, kernelViewportV2, readExactRootSelectionRef, exactOutputPreviewV2, exactSolidPreviewV2:solidPreview, exactSubPickV2, onBeginExactSubGripV2, exactSelectionV2, exactSelectionIntentV2, exactSubObjectsV2, exactMarqueeSelectionV2, exactGumballSelectionV2, onBeginExactGumballV2, onExactMarquee,
+  kernelRead, kernelViewportV2, readExactRootSelectionRef, exactUnionPreviewV2, exactOutputPreviewV2, exactSolidPreviewV2:solidPreview, exactSubPickV2, onBeginExactSubGripV2, exactSelectionV2, exactSelectionIntentV2, exactSubObjectsV2, exactMarqueeSelectionV2, exactGumballSelectionV2, onBeginExactGumballV2, onExactMarquee,
   result,
   standaloneScene,
   exactOrigins,
@@ -1616,7 +1617,7 @@ export default function Viewport3D({
   useEffect(() => { referencePlanesRef.current?.update(referenceImages ?? []); }, [referenceImages]);
   useKernelViewportPresentation({kernelRead,kernelViewportV2,displayMode,exactSelectionV2,exactMarqueeSelectionV2,
     exactSelectionIntentV2,exactSubObjectsV2,kernelBinding,exactBinding,kernelDisplayRef,quadFrames});
-  useExactPreviewPresentationV2(sceneRef,kernelDisplayRef,kernelViewportV2?.view,exactSolidPreviewV2,exactOutputPreviewV2,quadFrames);
+  useExactPreviewPresentationV2(sceneRef,kernelDisplayRef,kernelViewportV2?.view,exactSolidPreviewV2,exactOutputPreviewV2,quadFrames,exactUnionPreviewV2);
 
   useEffect(() => {
     syncModelGeometry({ CAD_DISPLAY_PILOT, cadPilotByRenderer, applyClippingToModel, exactMeshPass, denseOrbit, previewOrbit, curveDisplay, rectangleHitReceipts, selectionUpdater, standaloneScene, sunOrbitModel, cancelFaceDrag, faceMask, modelRef, rendererRef, recordsRef, curveRecordsRef, pickCurvesRef, selectedRef, selectedCurveRef, staticOrbitKey, subObjectDragRef, gumballDraggingRef, gumballSnapshotRef, archPropsMapRef, optionsRef, idleCurveSelectionStamp, idleMeshIds, appliedIdleCurveSelection, result, extraMeshes, extraCurves, hiddenMeshIds, lockedMeshIds, hiddenCurveIds, lockedCurveIds, dimmedMeshIds, displayMode, uvMappings, mappingWidgetVisible, exactOrigins, updateCurveSelection, updateMeshSelection });

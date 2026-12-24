@@ -931,7 +931,7 @@ export default function App() {
   const exactBlockFromView=useRef<ReturnType<typeof useExactPointToolsV2>["exactOrganization"]["startBlockEdit"]>();
   const {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks, paintBoxPreview, clearExactSelectionV2,
     inspectExactMass, featurePicker, exactCurveEdit, viewV2, onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,onBeginExactSketchPullV2,
-    solidTool, solidCancelRef,selectedExactGroup,exitExactGroup,arrayPreview} = useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRef,
+    solidTool, solidCancelRef,selectedExactGroup,exitExactGroup,arrayPreview,unionPreview} = useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRef,
     hiddenMeshIdsRef, lockedMeshIdsRef, deletedMeshIdsRef, clearLegacySelection, blueprintFocusRef,cplaneRef,exactBlockFromView,readPointSession:()=>interactiveSessionRef.current,setPointSession(next){interactiveSessionRef.current=next;setInteractiveSession(next);}});
   const {readExactRootSelectionRef,exactSelectionCommand}=useExactRootCommandV2({currentView:documentStore.getKernelReadProjectionV2,currentLease:exactV2.current,picks:exactPicks,log,onApplied:()=>{clearLegacySelection();blueprintFocusRef.current=false;}});
   const defaultKernelCommand = useRef<DefaultKernelCommand|null>(null);
@@ -3080,7 +3080,7 @@ export default function App() {
 
   const [beginOpen] = useState(() => {
     return () => {
-      primitiveGate.reset();
+      unionPreview.tool.cancel();primitiveGate.reset();
       if (interactiveSessionRef.current?.facePlane) cancelInteractiveSession();
       // An incoming file draft cannot outlive navigation or a fresh Open/New.
       drawingSheetFiles.invalidate();
@@ -3347,10 +3347,11 @@ export default function App() {
   }, [openIceHall]);
 
   const triggerOpenProject = useCallback(() => {
+    unionPreview.tool.cancel();
     if(rustProjectLocked()&&!defaultKernelCommand.current?.ready()&&refuseRustReplacement())return;
     projectFileInputRef.current?.click();
     log("info", "Open: choose a .tomo3d.json or .blueprint.json project file.");
-  }, [log,refuseRustReplacement,rustProjectLocked]);
+  }, [log,refuseRustReplacement,rustProjectLocked,unionPreview.tool]);
 
   const {onImportFile,onImportDroppedFiles,onOpenProjectFile}=useMemo(()=>createProjectIngress({
     beginOpen,beginDocumentIntent,applyTomo3DProject,importGrasshopperFile,importReferenceImage,openCadFile,openSkpFile,
@@ -3852,11 +3853,17 @@ export default function App() {
       zh: rhinoOptionsRef.current.appearance.language === "zh-CN",
       contourActive: interactiveSessionRef.current?.commandName === "ExtrudeContour" }),
     refuseSave: refuseSaveDuringExplicitEdit,
-    newDocument: segments => runNewDocumentCommand({
+    newDocument: async segments => {
+      if(unionPreview.tool.active()){
+        const session=documentStore.session,projection=documentStore.getKernelReadProjectionV2(),intent=coldIntent.current,stopped=intent.stopped,sv=exactPicks.version,pv=cplaneRef.version,epoch=viewportInteractionGeneration();
+        unionPreview.tool.cancel();await unionPreview.tool.settled();
+        if(session!==documentStore.session||projection!==documentStore.getKernelReadProjectionV2()||intent!==coldIntent.current||intent.stopped!==stopped||sv!==exactPicks.version||pv!==cplaneRef.version||!isCurrentViewportGesture(epoch))return;
+      }
+      return runNewDocumentCommand({
     skpAbortRef, documentStore, rhinoOptionsRef, blankLayoutSheet, interactiveSessionRef, coldIntent,
     log, exactV2, primitiveGate, solidTool, cancelLoft, cancelRevolve, cancelKnife, cancelMatch,
     refuseRustReplacement, beginOpen, hasProjectWork, applyTomo3DProject,
-  }, segments),
+  }, segments);},
     resetPrimitive: primitiveGate.reset,
     beginLine: raw => {
       const intent = beginCommandLineLease(coldIntent, () => documentStore.session);
@@ -5433,7 +5440,7 @@ export default function App() {
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <ExactViewport3D selectionSource={exactPicks}
               kernelViewportV2={viewV2} readExactRootSelectionRef={readExactRootSelectionRef}
-              onBeginExactGumballV2={onBeginExactGumballV2} onBeginExactSubGripV2={onBeginExactSubGripV2} onExactMarquee={onExactMarquee} exactSolidPreviewV2={solidTool.view} exactOutputPreviewV2={arrayPreview.view}
+              onBeginExactGumballV2={onBeginExactGumballV2} onBeginExactSubGripV2={onBeginExactSubGripV2} onExactMarquee={onExactMarquee} exactSolidPreviewV2={solidTool.view} exactOutputPreviewV2={arrayPreview.view} exactUnionPreviewV2={unionPreview.view}
               kernelRead={kernelRead?.caches.length ? {view:kernelRead,resolve:documentStore.pickKernelDisplay.bind(documentStore),
                 picked:pick=>log("info",`${pick.kind==="face"?"Kernel face":"Kernel edge"}: ${pick.id}`)} : undefined}
               cadLineReferences={cadLineReferences.length ? cadLineReferences : undefined}

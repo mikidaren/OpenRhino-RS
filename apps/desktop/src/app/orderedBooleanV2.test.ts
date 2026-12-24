@@ -31,6 +31,18 @@ function setup(selected: EditHit[] = []) {
 const last = (reports: [string, string][]) => reports[reports.length - 1]?.[1] ?? "";
 
 describe("ordered exact booleans", () => {
+  it("marquee after starting Union hands the whole set to replacement preview, never to binary execute",async()=>{
+    const h=setup(),stageSelectedUnion=vi.fn(()=>true),tool=createOrderedBooleanV2({...h.p,stageSelectedUnion});
+    tool.start("BooleanUnion","","mm",frame);const hits=["a","b","c"].map(id=>hit(id));
+    tool.pickGroup!(hits,"replace");h.select(hits);
+    await tool.finish();expect(stageSelectedUnion).toHaveBeenCalledOnce();expect(h.p.execute).not.toHaveBeenCalled();expect(tool.active()).toBe(false);
+  });
+  it("a mixed group after an earlier binary pair cannot fall through to that pair",async()=>{
+    const h=setup(),t=createOrderedBooleanV2(h.p);t.start("BooleanUnion","","mm",frame);
+    t.pickGroup!([hit("a"),hit("b")],"replace");
+    t.pickGroup!([hit("a"),hit("b"),hit("curve","curve")],"replace");
+    await t.finish();expect(h.p.execute).not.toHaveBeenCalled();expect(t.active()).toBe(false);
+  });
   it("runs BooleanDifference in two stages and keeps base first, cutter second", async () => {
     const h = setup();
     const t = createOrderedBooleanV2(h.p);

@@ -8,7 +8,7 @@ type Stage = "first" | "second";
 type Operation = "union" | "difference" | "intersection";
 type Draft = {
   name: OrderedBooleanNameV2; lease: ExactAuthoringLeaseV2; allow: () => boolean;
-  step: Stage; first?: EditHit; second?: EditHit; busy: boolean;
+  step: Stage; first?: EditHit; second?: EditHit; busy: boolean; many?: boolean;
 };
 
 const names = new Set<string>(["BooleanUnion", "BooleanDifference", "BooleanIntersection", "BooleanSplit"]);
@@ -95,6 +95,11 @@ export function createOrderedBooleanV2(p: M2ToolPorts): M2Tool {
     const s = d;
     if (!s) return false;
     if (s.busy || !live(s)) return true;
+    if(s.name==="BooleanUnion"&&hits.length>=3){
+      s.many=true;s.first=s.second=undefined;
+      p.report("info","BooleanUnion: confirm the whole selected set with Enter to review the native replacement.");
+      return true;
+    }
     if (hits.length === 1) return pick(hits[0]);
     if (s.step === "first" && hits.length === 2 && hits.every(h => h.kind === "body" && h.owns()) && hits[0].id !== hits[1].id) {
       s.first = hits[0];
@@ -113,6 +118,13 @@ export function createOrderedBooleanV2(p: M2ToolPorts): M2Tool {
     if (!live(s)) {
       cancel(false);
       p.report("error", `${s.name}: selection expired.`);
+      return true;
+    }
+    if(s.name==="BooleanUnion"&&(s.many||p.selected().length>=3)){
+      // The viewport has now published the entire, current mixed/polymorphic
+      // selection. Never silently reduce it to the remembered binary pair.
+      cancel(false);
+      if(!p.stageSelectedUnion?.(s.allow))p.report("error","BooleanUnion: select 3–16 editable loose solids before the native preview.");
       return true;
     }
     if (s.step === "first") {
