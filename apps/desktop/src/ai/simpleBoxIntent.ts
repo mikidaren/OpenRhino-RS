@@ -1,5 +1,5 @@
 type BoxDimensions = Readonly<{width:number;depth:number;height:number}>;
-type BoxRequest = {kind:"ready";dimensions:BoxDimensions}|{kind:"needs-dimensions"};
+type BoxRequest = {kind:"ready";dimensions:BoxDimensions}|{kind:"needs-dimensions";reason?:"non-positive"};
 type Quantity = {value:number;unit?:string};
 
 const english=/^(?:please\s+)?(?:(?:create|draw|make|model|build)\s+)?(?:(?:a|one|single)\s+)?(?:(?:single|simple)\s+)*(?:box|rectangular prism|cuboid)\b/i;
@@ -26,16 +26,20 @@ function quantity(text:string):[Quantity,string]|null {
 }
 
 function metres({value,unit}:Quantity) {
-  if(!unit||!Number.isFinite(value)||value<=0)return;
+  if(!unit||!Number.isFinite(value))return;
   if(unit==="m"||unit==="米"||/^met/.test(unit))return value;
   if(unit==="mm"||unit==="毫米"||/^millimet/.test(unit))return value/1000;
   if(unit==="cm"||unit==="厘米"||/^centimet/.test(unit))return value/100;
   if(["ft","feet","foot","英尺"].includes(unit))return value*0.3048;
 }
 
-function ready(width?:number,depth?:number,height?:number):BoxRequest {
+function ready(w?:Quantity,d?:Quantity,h?:Quantity):BoxRequest {
+  if(!w||!d||!h)return need;
+  const width=metres(w),depth=metres(d),height=metres(h);
   if(width===undefined||depth===undefined||height===undefined||
-     ![width,depth,height].every(v=>Number.isFinite(v)&&v>0))return need;
+     ![width,depth,height].every(Number.isFinite))return need;
+  if([w,d,h].some(q=>q.value<=0))return {kind:"needs-dimensions",reason:"non-positive"};
+  if(![width,depth,height].every(v=>v>0))return need; // conversion underflow
   return {kind:"ready",dimensions:{width,depth,height}};
 }
 
@@ -55,7 +59,7 @@ export function simpleBoxIntent(prompt:string):BoxRequest|null {
     .replace(/^(?:with dimensions\b|with\b|尺寸(?:为|是)?|的)/i,"").replace(delimiters,"");
   if(!tail)return need;
   if(labels.test(tail)) {
-    const dims:Partial<Record<keyof BoxDimensions,number|undefined>>={};
+    const dims:Partial<Record<keyof BoxDimensions,Quantity>>={};
     let input=tail,duplicate=false;
     while(input) {
       const found=labels.exec(input);
@@ -65,7 +69,7 @@ export function simpleBoxIntent(prompt:string):BoxRequest|null {
       if(!next)return need;
       duplicate ||= Object.prototype.hasOwnProperty.call(dims,key);
       const [q,remaining]=next;
-      dims[key]=metres(q);
+      dims[key]=q;
       input=strip(remaining);
     }
     return duplicate ? need : ready(dims.width,dims.depth,dims.height);
@@ -85,6 +89,6 @@ export function simpleBoxIntent(prompt:string):BoxRequest|null {
   if(!third)return need;
   if(third[1].trim())return null;
   const common=!first[0].unit&&!second[0].unit?third[0].unit:undefined;
-  return ready(metres({...first[0],unit:first[0].unit??common}),
-    metres({...second[0],unit:second[0].unit??common}),metres(third[0]));
+  return ready({...first[0],unit:first[0].unit??common},
+    {...second[0],unit:second[0].unit??common},third[0]);
 }

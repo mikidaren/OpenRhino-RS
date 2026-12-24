@@ -40,6 +40,15 @@ describe("unit-safe local TOMO AI Box plan",()=>{
     expect(planLocalAiExactBoxV2("make a curved wall and a box")).toEqual({kind:"unhandled"});
     expect(planLocalAiExactBoxV2("Box 1m x 2m x 3m Center=8,0,0")).toEqual({kind:"unhandled"});
   });
+  it("reports a non-positive side only for a complete, unit-resolved single box",()=>{
+    for(const prompt of ["Draw a box -4 × 3 × 2 m","长方体宽4米，进深300厘米，高0毫米"])
+      expect(planLocalAiExactBoxV2(prompt)).toEqual({kind:"needsDimensions",reason:"non-positive"});
+    for(const prompt of ["Draw a box -4 × 3 × 2","Box width -4 m depth 3 m",
+      "Box width -4 m depth 3 m height 2 yd","Box width -4 m width 1 m depth 3 m height 2 m"])
+      expect(planLocalAiExactBoxV2(prompt)).toEqual({kind:"needsDimensions"});
+    for(const prompt of ["Box -4 × 3 × 2 m then add a sphere","Box width -4 m depth 3 m height 2 m plus a roof"])
+      expect(planLocalAiExactBoxV2(prompt)).toEqual({kind:"unhandled"});
+  });
   it("accepts only a bounded, trusted typed metre source and no additional options",()=>{
     const evidence={unit:"m",width:1,depth:2,height:3} as const;
     expect(prepareAiBoxMetresV2(evidence)).toMatchObject({kind:"ready",commandLine:"Box Width=1m Depth=2m Height=3m"});
