@@ -167,7 +167,15 @@ export function createPointerRelease(
       if ((down.sessionAtDown?.exactDocumentPoint||sessionRef.current?.exactDocumentPoint) &&
           down.sessionAtDown!==sessionRef.current) return;
       /* Interactive LMB click: snapped 3D point pick (no marquee / object select). */
-      if (dist < 5 || (down.sessionAtDown===sessionRef.current && sessionRef.current?.exactCurveConstruction?.dragToPick)) {
+      const dragToPick =
+        down.sessionAtDown === sessionRef.current &&
+        !!sessionRef.current?.exactCurveConstruction?.dragToPick;
+      const chamferOrFillet = !!(sessionRef.current?.chamferPick || sessionRef.current?.filletPick);
+      const maxInteractiveSlip = chamferOrFillet ? 12 : 32;
+      if (dist < maxInteractiveSlip || dragToPick) {
+        const useStart = !dragToPick && dist >= 5;
+        const pickX = useStart ? down.startX : e.clientX;
+        const pickY = useStart ? down.startY : e.clientY;
         if(down.packedProofAtDown){
           const old=down.packedProofAtDown,live=packedProofRead.current?.();
           if(!live||old.session!==live.session||old.geometryRevision!==live.geometryRevision||
@@ -176,7 +184,7 @@ export function createPointerRelease(
         }
         if (sessionRef.current?.chamferPick || sessionRef.current?.filletPick) {
           // A construction-plane snap cannot identify the retained ray of a crossing line.
-          const hit = pickMeshAndCurveAt(e.clientX,e.clientY,down.pane);
+          const hit = pickMeshAndCurveAt(pickX,pickY,down.pane);
           if (hit.curveId && hit.curvePoint && hit.curveDistance<=hit.meshDistance) {
             cb.onViewportPickPoint?.(hit.curvePoint.toArray(),null,hit.curveId);
           }
@@ -185,9 +193,9 @@ export function createPointerRelease(
         if (down.facePlane !== sessionRef.current?.facePlane) return;
         const cachedPick = lastHoverPickRef.current;
         const currentPointSession=sessionRef.current, pointFrame=currentPointSession?.viewportPointFrame;
-        if(paneAtClient(e.clientX,e.clientY)!==down.pane)return;
+        if(paneAtClient(pickX,pickY)!==down.pane)return;
         const expectedPlane=pointFrame?.basePlane??pointFrame?.plane;
-        if((pointFrame||down.sessionAtDown?.viewportPointFrame)&&(!pointFrame||down.sessionAtDown!==currentPointSession||paneAtClient(e.clientX,e.clientY)!==down.pane||cplaneRef.current!==expectedPlane||(!pointFrame.anyPane&&(down.pane!==pointFrame.preset||layoutRef.current!=="single"))))return;
+        if((pointFrame||down.sessionAtDown?.viewportPointFrame)&&(!pointFrame||down.sessionAtDown!==currentPointSession||paneAtClient(pickX,pickY)!==down.pane||cplaneRef.current!==expectedPlane||(!pointFrame.anyPane&&(down.pane!==pointFrame.preset||layoutRef.current!=="single"))))return;
         if((currentPointSession?.exactCurveConstruction?.finish||down.sessionAtDown?.exactCurveConstruction?.finish)&&down.sessionAtDown!==currentPointSession)return;
         const drawingPlane = pointFrame?.plane ?? currentPointSession?.centerArcPlane ?? currentPointSession?.rectanglePlane;
         if ((drawingPlane || down.sessionAtDown?.centerArcPlane || down.sessionAtDown?.rectanglePlane) &&
@@ -213,12 +221,12 @@ export function createPointerRelease(
           cachedPick.cameraKey === pickCameraKey(down.pane) &&
           cachedPick.shiftKey === e.shiftKey &&
           cachedPick.stepIndex === (sessionRef.current?.stepIndex ?? -1) &&
-          Math.hypot(e.clientX - cachedPick.clientX, e.clientY - cachedPick.clientY) <= 5;
+          Math.hypot(pickX - cachedPick.clientX, pickY - cachedPick.clientY) <= 5;
         const constrain=direction?undefined:currentPointSession?.exactCurveConstruction?.constrainPoint;
         const computed =
           canReusePick && cachedPick
             ? { point: cachedPick.point, snap: cachedPick.snap }
-            : computeInteractivePoint(e.clientX, e.clientY, down.pane, constrain?false:e.shiftKey, pencilClick,true);
+            : computeInteractivePoint(pickX, pickY, down.pane, constrain?false:e.shiftKey, pencilClick,true);
         if(computed&&constrain&&!canReusePick)computed.point=constrain(computed.point,e.shiftKey);
         const rimLookup=sketchPullRef.current?.rectangleRim;
         if(pencilClick && rimLookup && !axisLock.current && !e.shiftKey && down.pane==="perspective" &&
@@ -227,12 +235,12 @@ export function createPointerRelease(
           const frame=wrap.getBoundingClientRect();
           const rim=camera instanceof THREE.PerspectiveCamera ? pickRectanglePencilRim({camera,frame,
             probe:frontRectangleRegionAt,rim:rimLookup,
-            competingCurve:p=>curveCoversRectangleRim(p,camera,frame.width,frame.height)},e.clientX,e.clientY,computed?.snap??null) : undefined;
+            competingCurve:p=>curveCoversRectangleRim(p,camera,frame.width,frame.height)},pickX,pickY,computed?.snap??null) : undefined;
           const axis=computed?.pencilAxis,points=sessionRef.current?.pickedPoints,first=points?.[points.length-1];
           if(rim&&(axis===undefined||!first||validAxisPreview(first,rim.point,axis))) {
             const snap:SnapHit={point:rim.point,kind:"Near",pencilRim:rim};
             setHoverSnap(snap);
-            setHoverScreen({x:e.clientX-frame.left,y:e.clientY-frame.top});
+            setHoverScreen({x:pickX-frame.left,y:pickY-frame.top});
             cb.onViewportPickPoint?.(rim.point,snap);
             return;
           }
@@ -247,15 +255,15 @@ export function createPointerRelease(
           const inElevator = !!activeRhinoElevator(down.pane);
           if (!inElevator && (e.ctrlKey || e.metaKey || down.selectionCtrlKey) && !e.altKey && !e.shiftKey &&
               beginRhinoElevator(down.pane, computed.point)) {
-            setHoverScreen({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+            setHoverScreen({ x: pickX - rect.left, y: pickY - rect.top });
             setHoverSnap(computed.snap);
-            cacheHoverPick(computed, e.clientX, e.clientY, down.pane, false);
+            cacheHoverPick(computed, pickX, pickY, down.pane, false);
             return;
           }
           if (inElevator) clearRhinoElevator();
-          setHoverScreen({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+          setHoverScreen({ x: pickX - rect.left, y: pickY - rect.top });
           setHoverSnap(computed.snap);
-          cacheHoverPick(computed, e.clientX, e.clientY, down.pane,e.shiftKey);
+          cacheHoverPick(computed, pickX, pickY, down.pane,e.shiftKey);
           const snap=computed.snap;
           // Planar/other constraints can deliberately project the selected
           // point elsewhere; that no longer authorizes a topological split.

@@ -734,9 +734,67 @@ impl GeneralAffine {
     }
 }
 
+fn checked_move_curve(curve: &Curve3D, delta: Vec3) -> Result<Curve3D> {
+    let shift = |p: Vec3| {
+        super::session_batch_body::checked_move_vec3(p, delta)
+            .ok_or_else(|| refusal("translation exceeds binary64 precision"))
+    };
+    Ok(match curve {
+        Curve3D::Line { start, end } => Curve3D::Line {
+            start: shift(*start)?,
+            end: shift(*end)?,
+        },
+        Curve3D::Circle { frame, radius } => Curve3D::Circle {
+            frame: Plane {
+                origin: shift(frame.origin)?,
+                ..*frame
+            },
+            radius: *radius,
+        },
+        Curve3D::Arc {
+            frame,
+            radius,
+            angles,
+        } => Curve3D::Arc {
+            frame: Plane {
+                origin: shift(frame.origin)?,
+                ..*frame
+            },
+            radius: *radius,
+            angles: *angles,
+        },
+        Curve3D::Ellipse {
+            frame,
+            radius_x,
+            radius_y,
+        } => Curve3D::Ellipse {
+            frame: Plane {
+                origin: shift(frame.origin)?,
+                ..*frame
+            },
+            radius_x: *radius_x,
+            radius_y: *radius_y,
+        },
+        Curve3D::NurbsCurve { curve } => {
+            let mut moved = curve.clone();
+            for cp in &mut moved.control_points {
+                cp.pos = shift(cp.pos)?;
+            }
+            Curve3D::NurbsCurve { curve: moved }
+        }
+    })
+}
+
 pub(super) fn transform_batch_point(point: Vec3, op: &BatchTransformV2) -> Result<Vec3> {
     checked_point(point)?;
     let out = match op {
+        BatchTransformV2::Move { world_displacement } => {
+            match batch_affine(op).and_then(|a| a.point(point)) {
+                Ok(p) => p,
+                Err(_) => super::session_batch_body::checked_move_vec3(point, *world_displacement)
+                    .ok_or_else(|| refusal("translation exceeds binary64 precision"))?,
+            }
+        }
         BatchTransformV2::AlignAlong {world_direction,world_reference,..}=>super::session_batch_body::align_direction::Direction::new(*world_direction,*world_reference)?.point(point)?,
         BatchTransformV2::Align {
             world_axis,
@@ -780,6 +838,10 @@ pub(super) fn transform_batch_curve(curve: &Curve3D, op: &BatchTransformV2) -> R
     checked_import_curve(curve)?;
     use BatchTransformV2::*;
     let out = match op {
+        Move { world_displacement } => match batch_affine(op).and_then(|a| a.curve(curve)) {
+            Ok(c) => c,
+            Err(_) => checked_move_curve(curve, *world_displacement)?,
+        },
         SetPt { axes, world_point } => set_pt(curve, *axes, *world_point)?,
         AlignAlong {world_direction,world_reference,anchor}=>super::session_batch_body::align_direction::Direction::new(*world_direction,*world_reference)?.curve(curve,*anchor)?,
         Align {
@@ -1232,6 +1294,62 @@ mod tests {
                 reference_length: 3.,
                 target_length: f64::NAN,
             }
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn batch_move_allows_fractional_rounding_for_curves_and_points() {
+        let delta = p(0.6, 0.3, -0.1);
+        let op = BatchTransformV2::Move {
+            world_displacement: delta,
+        };
+        let moved_line = transform_batch_curve(
+            &Curve3D::Line {
+                start: p(0.15, 0.2, 0.0),
+                end: p(1.15, 0.2, 0.0),
+            },
+            &op,
+        )
+        .unwrap();
+        let Curve3D::Line { start, end } = moved_line else {
+            panic!("line")
+        };
+        assert_eq!(start, p(0.15_f64 + 0.6_f64, 0.2_f64 + 0.3_f64, -0.1));
+        assert_eq!(end, p(1.15_f64 + 0.6_f64, 0.2_f64 + 0.3_f64, -0.1));
+
+        let moved_arc = transform_batch_curve(
+            &Curve3D::Arc {
+                frame: Plane {
+                    origin: p(0.15, 0.2, 0.0),
+                    ..Plane::xy()
+                },
+                radius: 2.,
+                angles: ParameterRange { min: 0., max: 1.5 },
+            },
+            &op,
+        )
+        .unwrap();
+        let Curve3D::Arc { frame, .. } = moved_arc else {
+            panic!("arc")
+        };
+        assert_eq!(frame.origin, p(0.15_f64 + 0.6_f64, 0.2_f64 + 0.3_f64, -0.1));
+
+        let moved_pt = transform_batch_point(p(0.15, 0.2, 0.0), &op).unwrap();
+        assert_eq!(moved_pt, p(0.15_f64 + 0.6_f64, 0.2_f64 + 0.3_f64, -0.1));
+
+        assert!(transform_batch_point(
+            p(1., 0., 0.),
+            &BatchTransformV2::Move {
+                world_displacement: p(2_f64.powi(55), 0., 0.),
+            },
+        )
+        .is_err());
+        assert!(transform_batch_point(
+            p(1., 0., 0.),
+            &BatchTransformV2::Move {
+                world_displacement: p(2_f64.powi(-54), 0., 0.),
+            },
         )
         .is_err());
     }

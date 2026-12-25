@@ -463,3 +463,43 @@ fn non_dyadic_scale_supports_analytic_cylinder_cone_sphere_hemisphere_and_torus(
     .unwrap();
     validate::validate(&torus_uniform, GEOMETRY_TOLERANCE).unwrap();
 }
+
+#[test]
+fn batch_move_allows_normal_binary64_rounding_but_rejects_absorption_and_vanishing_shifts() {
+    let mut b = box_at(Vec3::new(0.15, 3.421873, 0.0), false);
+    let delta = Vec3::new(0.6, 5.194281, -1.3);
+    let moved = transform_batch_body(
+        &b,
+        &BatchTransformV2::Move {
+            world_displacement: delta,
+        },
+    )
+    .unwrap();
+    let origin = moved.placement.frame().origin;
+    assert_eq!(origin.x, 0.15_f64 + 0.6_f64);
+    assert_eq!(origin.y, 3.421873_f64 + 5.194281_f64);
+    assert_eq!(origin.z, 0.0_f64 + -1.3_f64);
+
+    // Catastrophic absorption (residual 1.0 >> 1e-9) must stay rejected.
+    b.placement = RigidPlacement::try_from(Plane {
+        origin: Vec3::new(1.0, 0.0, 0.0),
+        ..Plane::xy()
+    })
+    .unwrap();
+    assert!(transform_batch_body(
+        &b,
+        &BatchTransformV2::Move {
+            world_displacement: Vec3::new(2_f64.powi(55), 0.0, 0.0),
+        },
+    )
+    .is_err());
+
+    // Vanishing shift (1.0 + 2^-54 == 1.0) must stay rejected.
+    assert!(transform_batch_body(
+        &b,
+        &BatchTransformV2::Move {
+            world_displacement: Vec3::new(2_f64.powi(-54), 0.0, 0.0),
+        },
+    )
+    .is_err());
+}
