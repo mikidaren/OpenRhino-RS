@@ -54,37 +54,45 @@ pub struct Graph {
     pub stroke: BTreeSet<Edge>,
     pub cells: Vec<Vec<usize>>,
 }
-impl Graph {
-    pub fn build(lines: &[[P; 2]], stroke: [P; 2], t: f64) -> Self {
-        let mut g = Self::default();
-        let [a, b] = stroke;
-        let mut bins: BTreeMap<[i64; 3], Vec<usize>> = BTreeMap::new();
-        let mut points = Vec::new();
-        let mut id = |p: P| {
-            let bin = p.map(|x| (x / t).floor() as i64);
-            for i in -1..=1 {
-                for j in -1..=1 {
-                    for k in -1..=1 {
-                        let q = [
-                            bin[0].saturating_add(i),
-                            bin[1].saturating_add(j),
-                            bin[2].saturating_add(k),
-                        ];
-                        if let Some(ids) = bins.get(&q) {
-                            for &idx in ids {
-                                if norm(sub(points[idx], p)) <= t {
-                                    return idx;
-                                }
+#[derive(Default)]
+pub(super) struct VertexIndex {
+    bins: BTreeMap<[i64; 3], Vec<usize>>,
+    points: Vec<P>,
+}
+impl VertexIndex {
+    pub(super) fn insert(&mut self, p: P, t: f64) -> usize {
+        let Self { bins, points } = self;
+        let bin = p.map(|x| (x / t).floor() as i64);
+        for i in -1..=1 {
+            for j in -1..=1 {
+                for k in -1..=1 {
+                    let q = [
+                        bin[0].saturating_add(i),
+                        bin[1].saturating_add(j),
+                        bin[2].saturating_add(k),
+                    ];
+                    if let Some(ids) = bins.get(&q) {
+                        for &idx in ids {
+                            if norm(sub(points[idx], p)) <= t {
+                                return idx;
                             }
                         }
                     }
                 }
             }
-            let idx = points.len();
-            points.push(p);
-            bins.entry(bin).or_default().push(idx);
-            idx
-        };
+        }
+        let idx = points.len();
+        points.push(p);
+        bins.entry(bin).or_default().push(idx);
+        idx
+    }
+}
+impl Graph {
+    pub fn build(lines: &[[P; 2]], stroke: [P; 2], t: f64) -> Self {
+        let mut g = Self::default();
+        let [a, b] = stroke;
+        let mut index = VertexIndex::default();
+        let mut id = |p| index.insert(p, t);
         let mut cuts = vec![id(a), id(b)];
         let mut parts = vec![];
         for (i, &[c, d]) in lines.iter().enumerate() {
@@ -107,7 +115,7 @@ impl Graph {
             parts.push((i, c, d, nodes));
         }
         parts.push((lines.len(), a, b, cuts));
-        g.pts = points;
+        g.pts = index.points;
         for (i, c, d, mut nodes) in parts {
             let param = |&idx: &usize| dot(sub(g.pts[idx], c), sub(d, c));
             nodes.sort_by(|x, y| param(x).total_cmp(&param(y)));

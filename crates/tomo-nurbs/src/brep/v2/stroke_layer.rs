@@ -7,6 +7,7 @@ use session_document::{
 pub(super) struct Binding {
     layer: Id,
     object: Id,
+    pub mergeable: BTreeSet<EntityIdV2>,
     pub editable: BTreeSet<EntityIdV2>,
 }
 impl Binding {
@@ -25,6 +26,7 @@ impl Binding {
         if !state.visible || state.locked {
             return Err(bad("Choose a visible, writable layer."));
         }
+        let mut mergeable = BTreeSet::new();
         let mut editable = BTreeSet::new();
         let grouped: BTreeSet<_> = graph.groups.iter().flat_map(|g| g.members.iter()).collect();
         for row in &graph.objects {
@@ -37,6 +39,13 @@ impl Binding {
             let layer_state = effective_layer_state(graph, &row.layer)?;
             if layer_state.visible && !layer_state.locked {
                 if let Geometry::SessionEntity { id } = &row.geometry {
+                    if row.layer == layer
+                        && row.name.is_empty()
+                        && row.material.is_none()
+                        && row.material_source == DocumentMaterialSourceV2::Layer
+                    {
+                        mergeable.insert(id.clone());
+                    }
                     editable.insert(id.clone());
                 }
             }
@@ -45,6 +54,7 @@ impl Binding {
             layer,
             object,
             editable,
+            mergeable,
         }))
     }
     pub fn apply(self, session: &KernelSessionV2, edit: &mut EntityEdit) -> Result<()> {

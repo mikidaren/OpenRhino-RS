@@ -9,6 +9,8 @@ use tomo_geom::Plane;
 mod graph;
 #[path = "stroke_layer.rs"]
 mod layer;
+#[path = "stroke_seal.rs"]
+mod seal;
 #[path = "stroke_partition.rs"]
 mod sew;
 use graph::{boundary, Graph, P};
@@ -399,6 +401,16 @@ impl KernelSessionV2 {
                 after: Some(Arc::new(KernelEntityV2::Body { body })),
             });
         }
+        if created.iter().any(|e| e.body().is_some()) {
+            seal::close(
+                self,
+                &sheets,
+                binding.as_ref(),
+                &mut created,
+                &mut records,
+                &mut removed,
+            )?;
+        }
         if !created.is_empty() {
             records.extend(self.prepare_entity_batch(created.into_iter())?.records)
         }
@@ -432,6 +444,34 @@ impl KernelSessionV2 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn last_stroke_seals_a_skew_prism_and_undo_restores_the_sheets() {
+        for delta in [Vec3::new(0., 0., 6.), Vec3::new(1., -2., -5.)] {
+            let mut s = KernelSessionV2::new("shell").unwrap();
+            let p = |x, y| Vec3::new(x, y, 0.);
+            let base = [p(0., 0.), p(6., 0.), p(6., 6.), p(0., 6.)];
+            for i in 0..4 {
+                stroke(&mut s, i, base[i], base[(i + 1) % 4]);
+            }
+            for (i, &q) in base.iter().enumerate() {
+                stroke(&mut s, 4 + i, q, q + delta);
+            }
+            for i in 0..3 {
+                stroke(&mut s, 8 + i, base[i] + delta, base[i + 1] + delta);
+            }
+            let before = s.entities.clone();
+            stroke(&mut s, 11, base[3] + delta, base[0] + delta);
+            assert_eq!(s.entities().count(), 1);
+            let b = s.entities().next().unwrap().1.body().unwrap();
+            assert_eq!(b.shells[0].kind, crate::brep::v2::ShellKind::Outer);
+            assert_eq!((b.vertices.len(), b.edges.len(), b.faces.len()), (8, 12, 6));
+            assert!(b.coedges.iter().all(|c| c.twin.is_some()));
+            s.execute(KernelCommandV2::Undo {}).unwrap();
+            assert_eq!(s.entities, before);
+            s.execute(KernelCommandV2::Redo {}).unwrap();
+            assert_eq!(counts(&s), (6, 0));
+        }
+    }
     #[test]
     fn solid_partition_preserves_the_shell() {
         let mut s = KernelSessionV2::new("box").unwrap();
