@@ -612,9 +612,14 @@ impl KernelDocumentRegistryV2 {
                         views.push(row);
                     }
                     let (undo_depth, redo_depth) = session.history_depths();
-                    return success(&id, revision, json!({
-                        "op": "read", "undoDepth": undo_depth, "redoDepth": redo_depth, "views": views,
-                    }));
+                    let mut result=json!({"op":"read","undoDepth":undo_depth,"redoDepth":redo_depth,"views":views});
+                    match session.bound_offset_preview_rows(lease,&ids) {
+                        Ok(Some([source,left,right])) => result["offsetPairBinding"]=json!({
+                            "previewLease":lease,"source":source,"outputs":[left,right]}),
+                        Ok(None)=>{},
+                        Err(e)=>return kernel_failure(&id,revision,&e),
+                    }
+                    return success(&id,revision,result);
                 }
                 match (entity_id, preview_lease) {
                     (Some(entity), Some(lease)) => match session.preview_entity(&lease, &entity) {

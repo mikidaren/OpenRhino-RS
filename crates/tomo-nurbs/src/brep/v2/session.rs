@@ -62,6 +62,9 @@ fn checked_import_curve(curve: &Curve3D) -> Result<()> {
     }
 }
 
+#[path = "session_bound_offset.rs"]
+mod bound_offset;
+
 #[path = "session_host_context.rs"]
 pub mod host_context;
 #[path = "session_component.rs"]
@@ -267,7 +270,7 @@ impl EntityEdit {
     fn change(&self, reverse: bool) -> KernelChangeV2 {
         let mut change = KernelChangeV2::default();
         change.document_changed = self.document_mutation;
-        if self.document_batch
+        if self.document_batch || self.bound_offset_rows().is_some()
             || self.mixed_witness.as_ref().is_some_and(mixed_witness::MixedWitness::is_authored_corner)
         {
             let (before,after) = if reverse { (&self.document,&self.document_before) }
@@ -757,7 +760,7 @@ impl KernelSessionV2 {
         }
         let generation = advance(self.preview_generation)?;
         let edit = prepare(self)?.ok_or(KernelSessionErrorV2::PreviewUnchanged)?;
-        if edit.document.is_some() && !edit.document_batch
+        if edit.document.is_some() && !edit.document_batch && edit.bound_offset_rows().is_none()
             && !edit.mixed_witness.as_ref().is_some_and(mixed_witness::MixedWitness::is_authored_corner)
         {
             return Err(KernelSessionErrorV2::NotPreviewable);

@@ -97,6 +97,14 @@ impl MixedOperation {
     }
 }
 impl MixedWitness {
+    pub(super) fn bound_offset_source(&self) -> Option<(&EntityIdV2,&EntityIdV2)> {
+        let MixedOperation::CurveEdits{edits}=&self.operation else {return None};
+        match edits.as_slice(){
+            [KernelCurveEditV2::OffsetPicked{curve,output_prefix,both_sides:true,distance:Some(d),..}] if d.is_finite() && *d>0. =>
+                Some((curve,output_prefix)),
+            _=>None,
+        }
+    }
     pub(super) fn is_authored_corner(&self) -> bool {
         matches!(&self.operation, MixedOperation::CurveEdits { edits }
             if matches!(edits.as_slice(), [KernelCurveEditV2::Fillet2dDirected { engineering:true, .. } | KernelCurveEditV2::Chamfer2d { .. }

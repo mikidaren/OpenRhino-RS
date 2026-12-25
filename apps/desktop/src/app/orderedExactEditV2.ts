@@ -132,9 +132,8 @@ export function createOrderedExactEditV2(p:Ports){
   function block(s:Draft):string|undefined{
     if(!s.both)return;
     const source=s.first[0]?.offsetSource?.()??"unknown";
-    if(source==="bound")return "The selected curve is linked to a document layer. Its two offset bindings cannot be previewed. No geometry changed.";
     if(source==="unknown")return "Cannot verify the selected curve's document binding. No geometry changed.";
-    if(source!=="loose")return "BothSides requires one native straight line. No geometry changed.";
+    if(source!=="loose"&&source!=="bound")return "BothSides requires one native straight line. No geometry changed.";
     if(!pairPort())return "BothSides preview is unavailable. No geometry changed.";
     if(s.distance===null)return "BothSides with ThroughPoint is not supported. No geometry changed.";
     if(s.distance===undefined)return "Enter a positive fixed distance for BothSides.";
@@ -213,6 +212,9 @@ export function createOrderedExactEditV2(p:Ports){
       const ids=[s.prefix+":1",s.prefix+":2"];
       const exact=(actual:readonly string[])=>actual.length===2&&ids.every(id=>actual.includes(id));
       const curves=g?.projection.curveCaches??[];
+      const expectsBound=s.first[0].offsetSource?.()==="bound";
+      if(expectsBound!==!!g?.lease.boundOffset){if(g)await g.cancel();if(review===stage)review=undefined;
+        p.report("error","Offset: native document binding for both output curves could not be verified. No geometry changed.");return;}
       if(!g||!same(g.lease,s.lease)||!same(g.projection,s.lease)||!exact(g.lease.outputs.map(v=>v.id))||
           !exact(curves.map(v=>v.entityId))||curves.some(v=>v.representation!=="line")){
         if(review===stage)review=undefined;if(g)await g.cancel();
@@ -224,6 +226,10 @@ export function createOrderedExactEditV2(p:Ports){
         if(held!==draft||s.busy)return;
         if(!valid()){cancel(false);p.report("error","Offset: source, workplane or document changed. No edit sent.");return;}
         if(review===stage&&projection===draft.projection&&exact(painted)){
+          if(!stage.drawn&&draft.lease.boundOffset){
+            const {base,objects}=draft.lease.boundOffset;
+            p.report("info",`Offset: two native curves on layer “${base.layer}”; material: ${base.material} (${base.source.material_source}). Objects: ${objects.join(", ")}. Click to confirm.`);
+          }
           stage.drawn={ghost:draft,ids:Object.freeze([...painted])};
         }
       });}catch{invalidate();p.report("error","Offset: could not draw the two native curves. No edit sent.");}
@@ -260,7 +266,7 @@ export function createOrderedExactEditV2(p:Ports){
     };
     s.mode={commandName:s.name,stepIndex:2,prompt:prompt(s),options:s.name==="Offset"?{Distance:s.distance==null?"":formatMeasurement(s.distance,1,s.units),ThroughPoint:s.distance===null?"Yes":"No",...(pairPort()?{BothSides:s.both?"Yes":"No"}:{})}:{},
       pickedPoints:[],selectedTargetIds:s.first.map(v=>v.id),pickConstraint:{kind:"cplane"},canFinishWithEnter:s.step==="points",
-      exactCurveConstruction:{point:fn,preview:point=>s.name==="Offset"&&s.first[0]?buildOffsetPreview(s,p.resolveCurve?.(s.first[0].id),point):null,text:raw=>{if(raw.trim())text(raw);else void finish();},
+      exactCurveConstruction:{point:fn,preview:point=>s.name==="Offset"&&!s.both&&s.first[0]?buildOffsetPreview(s,p.resolveCurve?.(s.first[0].id),point):null,text:raw=>{if(raw.trim())text(raw);else void finish();},
         hover:point=>{if(s.mode===p.session())hover(s,point);},finish:()=>{void finish();}}};
     p.setSession(s.mode);say(s);
   }
