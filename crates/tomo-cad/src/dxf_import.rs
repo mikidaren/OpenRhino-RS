@@ -520,6 +520,7 @@ fn build_simple_entity(kind: &str, fields: &[Pair]) -> Option<CadEntity> {
                 fval(fields, 43, 1.0),
             ],
             rotation_deg: fval(fields, 50, 0.0),
+            insert_array: None,
         },
         _ => return None,
     };
@@ -807,6 +808,7 @@ fn entity_points(entity: &CadEntity) -> Vec<[f64; 3]> {
         CadEntity::Point { position, .. } | CadEntity::Text { position, .. } => vec![*position],
         CadEntity::Face3D { vertices, .. } => vertices.to_vec(),
         CadEntity::Insert { insertion, .. } => vec![*insertion],
+        CadEntity::Hatch { loops, .. } => loops.iter().flat_map(|l| l.iter().copied()).collect(),
     }
 }
 
@@ -893,6 +895,8 @@ pub fn parse_dxf_str(input: &str) -> Result<CadDocument, CadError> {
         bounds: CadBounds::default(),
         warnings: Vec::new(),
         annotations: crate::model::drawing_annotations(&tokens)?,
+        groups: Vec::new(),
+        codepage: None,
     };
     // Layer "0" is always present in a DXF document.
     doc.layers.push(blank_layer());
@@ -1588,6 +1592,29 @@ fn build_prims(items: &[Item<'_>], scale: f64, segments: usize) -> Vec<Prim> {
             }
             CadEntity::Insert { .. } => {
                 // Leftover inserts (missing block or depth limit) have no geometry.
+            }
+            CadEntity::Hatch {
+                loops,
+                solid,
+                pattern_name,
+                ..
+            } => {
+                for loop_pts in loops {
+                    if loop_pts.len() >= 2 {
+                        prims.push(Prim::Curve {
+                            layer: layer.clone(),
+                            color,
+                            name: if *solid || pattern_name.is_empty() {
+                                "HATCH".to_string()
+                            } else {
+                                format!("HATCH ({pattern_name})")
+                            },
+                            points: loop_pts.iter().map(|p| transform_point(*p, chain, scale)).collect(),
+                            closed: true,
+                            kind: "hatch".to_string(),
+                        });
+                    }
+                }
             }
         }
     }

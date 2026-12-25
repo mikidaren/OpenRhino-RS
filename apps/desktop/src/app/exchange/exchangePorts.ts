@@ -19,12 +19,25 @@ type Ref<T> = { current: T };
 type ReadRef<T> = Readonly<Ref<T>>;
 type State<T> = Dispatch<SetStateAction<T>>;
 
+export interface DwgSessionState {
+  bytes: Uint8Array;
+  engine?: "native" | "converter";
+  converterName?: string;
+  detectedConverters: import("../../cad/readDwg").DetectedDwgConverter[];
+  nativeError?: string;
+  busyConverter?: boolean;
+  converterError?: string;
+  onRetryConverter?: (customPath?: string) => Promise<void>;
+}
+
 export interface CadImportState {
   exactDxfSource?:import("./exactDxfReview").DxfSource;
   fileName: string;
   parsedDoc: CadParsedDocument | null;
   convert: typeof import("../../cad/tomoCad").cadDocumentToScene;
   dwgInfo: DwgHeaderInfo | null;
+  dwgSession?: DwgSessionState;
+  dwgReading?: boolean;
   conversionProblem?: string;
   calibration?: PendingCadCalibrationImport;
   mixedCalibration?: MixedCadImportLane;
@@ -54,6 +67,7 @@ export interface ExchangePorts {
   exactRegistry: DocumentStore<unknown>["refs"]["exactRegistry"];
   annotationsRef: ReadRef<DraftingAnnotation[]>;
   groupsRef: ReadRef<NonNullable<DocSnapshot["groups"]>>;
+  blocksRef?: ReadRef<NonNullable<DocSnapshot["blocks"]>>;
   blockInstancesRef: ReadRef<NonNullable<DocSnapshot["blockInstances"]>>;
   layersRef: ReadRef<DocSnapshot["layers"]>;
   activeLayerRef: ReadRef<string>;

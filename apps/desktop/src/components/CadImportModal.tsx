@@ -51,6 +51,16 @@ export interface CadImportModalProps {
   onConfirmReadOnlyReferences?: (options: CadImportOptions) => void;
   readOnlyReferenceProblem?: string;
   readOnlyReferenceBusy?: boolean;
+  dwgSession?: {
+    bytes: Uint8Array;
+    engine?: "native" | "converter";
+    converterName?: string;
+    detectedConverters: Array<{ kind: "odaFileConverter" | "libreDwg"; name: string; path: string }>;
+    nativeError?: string;
+    busyConverter?: boolean;
+    converterError?: string;
+    onRetryConverter?: (customPath?: string) => Promise<void>;
+  };
   onClose: () => void;
 }
 
@@ -178,6 +188,7 @@ export function CadImportModal({
   onConfirmReadOnlyReferences,
   readOnlyReferenceProblem,
   readOnlyReferenceBusy = false,
+  dwgSession,
   onClose,
 }: CadImportModalProps) {
   // ---- ALL hooks strictly above the `if (!open) return null` early return ----
@@ -212,6 +223,9 @@ export function CadImportModal({
   const useReferences = offersReferences && requestReferences;
   const centerToOrigin = !useReferences && !calibrationOpen && !mixedOpen && shiftToOrigin;
   const [showSkipped, setShowSkipped] = useState(false);
+  const [converterPathInput, setConverterPathInput] = useState(
+    () => dwgSession?.detectedConverters[0]?.path ?? "",
+  );
   const defaults = useMemo(() => (parsedDoc?.layers ?? []).filter(autoLayer).map(l => l.name), [parsedDoc]);
   const [selectedLayerNames, writeLayerNames] = useState<string[]>(defaults);
   const setSelectedLayerNames=(value:React.SetStateAction<string[]>)=>{
@@ -805,9 +819,35 @@ export function CadImportModal({
               </button>
             </div>
           )}
-          {conversionProblem && (
+              {conversionProblem && (
             <p role="alert" style={{ margin: "12px 20px 0", color: "#f0c675", fontSize: 13, lineHeight: 1.5 }}>
               {conversionProblem}
+            </p>
+          )}
+          {dwgSession?.engine && (
+            <div role="status" style={{ margin: "10px 20px 0", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, fontSize: 12, color: "#7fb7ea" }}>
+              <span>
+                {dwgSession.engine === "converter"
+                  ? (isZh ? `已通过本地转换器解析：${dwgSession.converterName || "DWG Converter"}` : `Parsed via local converter: ${dwgSession.converterName || "DWG Converter"}`)
+                  : (isZh ? "已通过 TOMO3D 原生纯 Rust DWG 引擎解析（无需外部工具）。" : "Parsed via native pure-Rust DWG engine (zero external dependencies).")}
+              </span>
+              {dwgSession.onRetryConverter && (
+                <button
+                  type="button"
+                  disabled={!!dwgSession.busyConverter}
+                  onClick={() => void dwgSession.onRetryConverter?.(converterPathInput)}
+                  style={{ ...batchButtonStyle, padding: "4px 10px", fontSize: 11 }}
+                >
+                  {dwgSession.busyConverter
+                    ? (isZh ? "正在转换…" : "Converting…")
+                    : (isZh ? "使用本地转换器重解析 (ODA / dwg2dxf)" : "Re-parse via local converter (ODA / dwg2dxf)")}
+                </button>
+              )}
+            </div>
+          )}
+          {dwgSession?.converterError && (
+            <p role="alert" style={{ margin: "6px 20px 0", color: "#f0c675", fontSize: 12 }}>
+              {dwgSession.converterError}
             </p>
           )}
           {/* Footer */}
@@ -922,6 +962,40 @@ export function CadImportModal({
               {isZh ? "未解析或导入几何，文件也没有上传。"
                 : "No geometry was decoded or imported. The file was not uploaded."}</>}
             </p>
+            {dwgSession?.nativeError && (
+              <p role="alert" style={{ margin: 0, maxWidth: 520, fontSize: 12, lineHeight: 1.5, color: "#f0c675" }}>
+                {dwgSession.nativeError}
+              </p>
+            )}
+            {dwgSession?.onRetryConverter && (
+              <div style={{ width: "100%", maxWidth: 540, display: "flex", flexDirection: "column", gap: 8, textAlign: "left" }}>
+                <label style={{ fontSize: 12, color: "#c6d0dc" }}>
+                  {isZh ? "本地转换器路径（ODAFileConverter.exe 或 dwg2dxf.exe，可留空自动检测）：" : "Local converter path (ODAFileConverter or dwg2dxf; leave blank to auto-detect):"}
+                </label>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <input
+                    type="text"
+                    value={converterPathInput}
+                    onChange={(e) => setConverterPathInput(e.target.value)}
+                    placeholder={isZh ? "例如 C:\\Program Files\\ODA\\...\\ODAFileConverter.exe" : "e.g. C:\\Program Files\\ODA\\...\\ODAFileConverter.exe"}
+                    style={{ flex: 1, minWidth: 0, padding: "6px 10px", borderRadius: 6, border: "1px solid #39424f", background: "#0f1318", color: "#e6ebf2", fontSize: 12 }}
+                  />
+                  <button
+                    type="button"
+                    disabled={!!dwgSession.busyConverter}
+                    onClick={() => void dwgSession.onRetryConverter?.(converterPathInput)}
+                    style={{ ...batchButtonStyle, padding: "6px 12px", fontSize: 12, borderColor: "#3d6fd6", color: "#ffffff", background: dwgSession.busyConverter ? "#2a2f38" : "#2f56ac" }}
+                  >
+                    {dwgSession.busyConverter
+                      ? (isZh ? "转换中…" : "Converting…")
+                      : (isZh ? "使用本地转换器导入" : "Import via local converter")}
+                  </button>
+                </div>
+                {dwgSession.converterError && (
+                  <span role="alert" style={{ fontSize: 12, color: "#f0c675" }}>{dwgSession.converterError}</span>
+                )}
+              </div>
+            )}
 
             <div
               style={{

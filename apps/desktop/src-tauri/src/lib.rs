@@ -470,6 +470,53 @@ fn cad_inspect_dwg(bytes: Vec<u8>) -> tomo_cad::DwgHeaderInfo {
 }
 
 #[tauri::command]
+async fn cad_parse_dwg(bytes: Vec<u8>) -> Result<tomo_cad::CadDocument, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        tomo_cad::parse_dwg_bytes(&bytes).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|_| "Native DWG parser worker unavailable".to_string())?
+}
+
+#[tauri::command]
+fn cad_detect_dwg_converters() -> Vec<tomo_cad::local_dwg::DetectedDwgConverter> {
+    tomo_cad::local_dwg::detect_converters()
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DwgConvertReply {
+    dxf_bytes: Vec<u8>,
+    converter_name: String,
+    converter_kind: tomo_cad::local_dwg::DwgConverterKind,
+    warnings: Vec<String>,
+}
+
+#[tauri::command]
+async fn cad_convert_dwg_to_dxf(
+    bytes: Vec<u8>,
+    converter_path: Option<String>,
+) -> Result<DwgConvertReply, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let explicit = converter_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from);
+        let out = tomo_cad::local_dwg::convert_dwg_to_dxf(&bytes, explicit.as_deref())
+            .map_err(|e| e.to_string())?;
+        Ok(DwgConvertReply {
+            dxf_bytes: out.dxf_bytes,
+            converter_name: out.converter_name,
+            converter_kind: out.converter_kind,
+            warnings: out.warnings,
+        })
+    })
+    .await
+    .map_err(|_| "Local DWG converter worker unavailable".to_string())?
+}
+
+#[tauri::command]
 fn cad_inspect_skp(bytes: Vec<u8>) -> Result<tomo_skp::SkpInspectSummary, String> {
     tomo_skp::inspect_skp(&bytes).map_err(|e| e.to_string())
 }
@@ -604,6 +651,9 @@ pub fn run() {
             cad_import_dxf,
             cad_export_dxf,
             cad_inspect_dwg,
+            cad_parse_dwg,
+            cad_detect_dwg_converters,
+            cad_convert_dwg_to_dxf,
             cad_inspect_skp,
             cad_import_skp,
             cad_prepare_skp_v2,

@@ -37,7 +37,9 @@ export function CadImportControls({
       {cadImportModalState?.reading ? (
         <div className="cad-reading">
           <span role="status" title={cadImportModalState.fileName}>
-            {cadImportModalState.pilot
+            {cadImportModalState.dwgReading
+              ? (lang === "zh-CN" ? "正在解析 DWG…" : "Reading DWG…")
+              : cadImportModalState.pilot
               ? (lang === "zh-CN" ? "本地 DWG 线条试验 · 正在检查…" : "Local DWG line pilot · Checking…")
               : (lang === "zh-CN" ? "正在解析 DXF…" : "Reading DXF…")} <bdi>{cadImportModalState.fileName}</bdi>
           </span>
@@ -73,6 +75,7 @@ export function CadImportControls({
             onConfirmReadOnlyReferences={cadImportModalState.retainedSource ? options=>void handleConfirmCadImport(options,true) : undefined}
             readOnlyReferenceBusy={cadImportModalState.retainedBusy}
             readOnlyReferenceProblem={cadImportModalState.retainedProblem}
+            dwgSession={cadImportModalState.dwgSession}
             onClose={closeCadImport}
           />
         </Suspense>

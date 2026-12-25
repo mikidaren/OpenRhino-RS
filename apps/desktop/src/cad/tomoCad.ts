@@ -2,7 +2,8 @@ import { num, insunitsToMeters, insunitsLabel, largeCadCoordinates } from "./cad
 export { insunitsToMeters, insunitsLabel, largeCadCoordinates, type CadUnitCode } from "./cadUnits";
 export { inspectDwgBytes, isBinaryDwg, type DwgHeaderInfo } from "./dwgHeader";
 import { MixedDxfTokenAudit, type MixedDxfInventory } from "./mixedDxfTokenAudit";
-import { readSolidHatch } from "./dxfSolidHatch";
+import { readSolidHatch, triangulateHatchLoops } from "./dxfSolidHatch";
+import type { Tomo3DBlockDef, Tomo3DBlockInstance, Tomo3DObjectGroup } from "../core/projectIO";
 import { checkGbkFields, decodeGbkEvidence, requireGbkHeader, requireUtf8FormatWithAnsiTag } from "./gbkEvidence";
 import { dimensionKind, dimensionMeasurement, dimensionNotices, dimensionTextMode } from "./dimensionNotices";
 import { circularAxes, circularSamples, ocsBasis } from "./dxfCircularSamples";
@@ -204,7 +205,9 @@ export interface CadEntity {
   text?: string;
   height?: number;
   rotation?: number;
-  hatch?: { positions: P3[]; edges: P3[] };
+  hatch?: { positions: P3[]; edges: P3[]; fallbackLoops?: P3[][] };
+  hatchLoops?: P3[][];
+  handle?: string;
   triangles?: Array<[P3, P3, P3]>;
   blockName?: string;
   insertion?: P3;
@@ -242,6 +245,7 @@ export interface CadParsedDocument {
   skippedMInsert?: true;
   entities: CadEntity[];
   blocks: Record<string, CadBlock>;
+  groups?: Array<{ name: string; entityIndices: number[] }>;
 }
 
 export interface CadImportOptions {
@@ -266,6 +270,9 @@ export interface CadSceneImportResult {
   };
   warnings: string[];
   skippedMInsert?: true;
+  importedBlocks?: Tomo3DBlockDef[];
+  importedBlockInstances?: Tomo3DBlockInstance[];
+  importedGroups?: Tomo3DObjectGroup[];
 }
 
 /* ============================================================
@@ -389,11 +396,13 @@ function decodeLegacyDxfString(value: string): string {
 }
 
 function baseEntity(kind: string, tokens: Token[]): CadEntity {
+  const handle = firstValue(tokens, 5, "").trim().toUpperCase();
   return {
     kind,
     layer: firstValue(tokens, 8, "0") || "0",
     aci: numValue(tokens, 62, 7),
     truecolor: codeValues(tokens, 420).length ? numValue(tokens, 420, 0) : undefined,
+    ...(handle ? { handle } : {}),
   };
 }
 
@@ -618,7 +627,7 @@ function parseEntityGroups(
   for (let i = 0; i < groups.length; i++) {
     const g = groups[i];
     if (g.name === "HATCH") {
-      const hatch = block ? null : readSolidHatch(g.tokens);
+      const hatch = readSolidHatch(g.tokens);
       if (!hatch) { skipped++; onUnread?.(g.name); }
       else {
         out.push({ ...baseEntity(g.name, g.tokens), hatch });
@@ -762,6 +771,14 @@ function transformEntity(e: CadEntity, fn: (p: P3) => P3, direction: (v: P3) => 
   } else if (e.vertices) out.vertices = e.vertices.map((v) => ({ p: fn(v.p), bulge: v.bulge }));
   if (e.controlPoints) out.controlPoints = e.controlPoints.map(fn);
   if (e.fitPoints) out.fitPoints = e.fitPoints.map(fn);
+  if (e.hatch) {
+    out.hatch = {
+      positions: e.hatch.positions.map(fn),
+      edges: e.hatch.edges.map(fn),
+      ...(e.hatch.fallbackLoops ? { fallbackLoops: e.hatch.fallbackLoops.map((loop) => loop.map(fn)) } : {}),
+    };
+  }
+  if (e.hatchLoops) out.hatchLoops = e.hatchLoops.map((loop) => loop.map(fn));
   if (e.triangles) out.triangles = e.triangles.map((tri) => [fn(tri[0]), fn(tri[1]), fn(tri[2])] as [P3, P3, P3]);
   return out;
 }
@@ -805,9 +822,44 @@ function isTranslatedLineLeaf(e: CadEntity, blocks: Record<string,CadBlock>): bo
   return !!block?.rawLineRecordCount && block.rawLineRecordCount === block.entities.length;
 }
 
-const MAX_INSERT_DEPTH = 8;
+const MAX_INSERT_DEPTH = 32;
 const MAX_INSERT_VISITS = 100_000;
 export const CAD_INSERT_BUDGET_ERROR = "CAD_INSERT_BUDGET_EXCEEDED";
+
+interface Affine3 {
+  x: P3;
+  y: P3;
+  z: P3;
+  t: P3;
+}
+const AFFINE_ID: Affine3 = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1], t: [0, 0, 0] };
+const affineDir = (m: Affine3, v: P3): P3 => [
+  m.x[0] * v[0] + m.y[0] * v[1] + m.z[0] * v[2],
+  m.x[1] * v[0] + m.y[1] * v[1] + m.z[1] * v[2],
+  m.x[2] * v[0] + m.y[2] * v[1] + m.z[2] * v[2],
+];
+const affinePt = (m: Affine3, p: P3): P3 => {
+  const d = affineDir(m, p);
+  return [d[0] + m.t[0], d[1] + m.t[1], d[2] + m.t[2]];
+};
+function composeInsert(parent: Affine3, insertion: P3, scale: P3, rotDeg: number, base: P3): Affine3 {
+  const a = rotDeg * DEG2RAD;
+  const ca = Math.cos(a), sa = Math.sin(a);
+  const lx: P3 = [scale[0] * ca, scale[0] * sa, 0];
+  const ly: P3 = [-scale[1] * sa, scale[1] * ca, 0];
+  const lz: P3 = [0, 0, scale[2]];
+  const lt: P3 = [
+    insertion[0] - (lx[0] * base[0] + ly[0] * base[1]),
+    insertion[1] - (lx[1] * base[0] + ly[1] * base[1]),
+    insertion[2] - lz[2] * base[2],
+  ];
+  return {
+    x: affineDir(parent, lx),
+    y: affineDir(parent, ly),
+    z: affineDir(parent, lz),
+    t: affinePt(parent, lt),
+  };
+}
 
 function mInsertGrid(e: CadEntity) {
   const array = e.insertArray;
@@ -854,11 +906,46 @@ function insertPositions(e:CadEntity, warnings:string[], budget:{remaining:numbe
   return positions;
 }
 
-function expandInserts(entities: CadEntity[], blocks: Record<string, CadBlock>, depth: number, warnings: string[], budget: { remaining: number }, out: CadEntity[]): void {
-  for (const e of entities) {
+function expandInserts(
+  entities: CadEntity[],
+  blocks: Record<string, CadBlock>,
+  depth: number,
+  warnings: string[],
+  budget: { remaining: number },
+  out: CadEntity[],
+  pose: Affine3 = AFFINE_ID,
+  inheritedLayer?: string,
+  positiveScale = true,
+): void {
+  for (const raw of entities) {
     if (depth === 0 && --budget.remaining < 0) throw Error(CAD_INSERT_BUDGET_ERROR);
+    const e = inheritedLayer ? onInsertLayer(raw, inheritedLayer) : raw;
     if (e.kind !== "INSERT") {
-      out.push(e);
+      if (depth === 0) {
+        out.push(e);
+      } else {
+        const member = transformEntity(e, (p) => affinePt(pose, p), (v) => affineDir(pose, v));
+        // Under unequal scale the two parametric axes need not stay orthogonal.
+        // Map the original sine vector directly through the composed affine pose.
+        if (!e.nonWorldXY && e.kind === "ELLIPSE" && e.majorAxis && !e.majorAxis[2]) {
+          const [ex, ey] = e.majorAxis;
+          const r = Math.abs(e.minorRatio ?? 1);
+          member.ellipseSinAxis = affineDir(pose, [-ey * r, ex * r, 0]);
+        }
+        if (!e.nonWorldXY && (e.kind === "TEXT" || e.kind === "MTEXT")) {
+          const sx = Math.hypot(pose.x[0], pose.x[1]);
+          const sy = Math.hypot(pose.y[0], pose.y[1]);
+          const det = pose.x[0] * pose.y[1] - pose.x[1] * pose.y[0];
+          const dot = pose.x[0] * pose.y[0] + pose.x[1] * pose.y[1];
+          const eps = 1e-9 * Math.max(sx, sy, 1);
+          if (positiveScale && det > 0 && pose.x[2] === 0 && pose.y[2] === 0 && Math.abs(sx - sy) <= eps && Math.abs(dot) <= eps) {
+            if (e.height !== undefined) member.height = e.height * sx;
+            const rot = Math.atan2(pose.x[1], pose.x[0]) * RAD2DEG;
+            member.rotation = (e.rotation ?? 0) + rot;
+          }
+        }
+        out.push(member);
+      }
       continue;
     }
     if (depth > MAX_INSERT_DEPTH) {
@@ -873,45 +960,13 @@ function expandInserts(entities: CadEntity[], blocks: Record<string, CadBlock>, 
     for (const insertion of insertPositions(e, warnings, budget)) {
       const scale = e.scale ?? [1, 1, 1];
       const rot = e.insertRotation ?? 0;
-      const planar = !e.nonWorldXY && scale[0] > 0 && scale[0] === scale[1];
-      const transformed: CadEntity[] = [];
-      for (const be of block.entities) {
-        if (--budget.remaining < 0) throw Error(CAD_INSERT_BUDGET_ERROR);
-        if (be.kind === "INSERT" && (!composableInsert(e) || !composableInsert(be)) &&
-            !(depth === 0 && isUnitXMirror(e) && isTranslatedLineLeaf(be, blocks))) {
-          if (be.insertArray) warnMInsert(warnings);
-          continue;
-        }
-        const member = transformEntity(onInsertLayer(be, e.layer),
-          p => xformInsert(p, insertion, scale, rot, block.basePoint),
-          v => xformInsert(v, [0,0,0], scale, rot, [0,0,0]),
-        );
-        if (be.kind === "INSERT") {
-          // The parent already mapped this insertion point. Compose only the
-          // linear parts; the next expansion subtracts the child's own base.
-          const [x,y,z] = be.scale ?? [1,1,1];
-          member.scale = [scale[0]*x, scale[1]*y, scale[2]*z];
-          member.insertRotation = rot + (be.insertRotation ?? 0);
-          if (be.insertArray) member.insertArray = {...be.insertArray,
-            columnSpacing:be.insertArray.columnSpacing * scale[0],
-            rowSpacing:be.insertArray.rowSpacing * scale[0],
-          };
-        }
-        // Under unequal scale the two parametric axes need not stay orthogonal.
-        // Map the original sine vector, not a perpendicular to the mapped cosine.
-        if (depth === 0 && !e.nonWorldXY && !be.nonWorldXY && be.kind === "ELLIPSE" &&
-            be.majorAxis && !be.majorAxis[2] && scale[0] !== scale[1]) {
-          const [x,y] = be.majorAxis;
-          const r = Math.abs(be.minorRatio ?? 1);
-          member.ellipseSinAxis = xformInsert([-y*r, x*r, 0], [0,0,0], scale, rot, [0,0,0]);
-        }
-        if (planar && !be.nonWorldXY && (be.kind === "TEXT" || be.kind === "MTEXT")) {
-          if (be.height !== undefined) member.height = be.height * scale[0];
-          member.rotation = (be.rotation ?? 0) + rot;
-        }
-        transformed.push(member);
-      }
-      expandInserts(transformed, blocks, depth + 1, warnings, budget, out);
+      const nextPose = composeInsert(pose, insertion, scale, rot, block.basePoint);
+      if ((budget.remaining -= block.entities.length) < 0) throw Error(CAD_INSERT_BUDGET_ERROR);
+      const children = e.nonWorldXY
+        ? block.entities.map((be) => ({ ...be, nonWorldXY: true }))
+        : block.entities;
+      expandInserts(children, blocks, depth + 1, warnings, budget, out, nextPose, e.layer,
+        positiveScale && scale[0] > 0 && scale[1] > 0 && !e.nonWorldXY);
     }
   }
 }
@@ -945,7 +1000,11 @@ function entityPoints(e: CadEntity): P3[] {
   if (e.fitPoints) pts.push(...e.fitPoints);
   if (e.position) pts.push(e.position);
   if (e.insertion) pts.push(e.insertion);
-  if (e.hatch) pts.push(...e.hatch.positions);
+  if (e.hatch) {
+    pts.push(...e.hatch.positions);
+    if (e.hatch.fallbackLoops) for (const loop of e.hatch.fallbackLoops) pts.push(...loop);
+  }
+  if (e.hatchLoops) for (const loop of e.hatchLoops) pts.push(...loop);
   if (e.triangles) for (const tri of e.triangles) pts.push(...tri);
   return pts;
 }
@@ -1226,23 +1285,14 @@ export function parseDxfText(dxfText: string, auditMixed=false): CadParsedDocume
         for (const member of blocks[name]?.entities ?? []) {
           const e = onInsertLayer(member, layer);
           if (e.kind === "INSERT") {
-            const ordinary = composableInsert(e) ? copies.composable : 0;
-            const mirror = depth === 0 && copies.unitXMirror && isTranslatedLineLeaf(e, blocks) ? copies.unitXMirror : 0;
-            const supported = Math.min(copies.total, ordinary + mirror);
-            if (supported < copies.total) {
-              skippedNested = true;
-              if (e.insertArray) warnMInsert(warnings);
-            }
-            if (supported) countReference(next, e, supported);
+            countReference(next, e, copies.total);
           } else registerLayer(e, copies.total);
         }
       }
     }
     refs = next;
   }
-  if (skippedNested) warnings.push(
-    "已跳过不支持的嵌套块：X 轴单位镜像仅支持顶层参照及只平移的纯直线子块。Skipped nested INSERT references with unsupported transforms. A top-level unit X mirror only supports translated LINE-only children.",
-  );
+  void skippedNested;
 
   // Missing references have no geometry; their nominal anchors must not
   // skew survey warnings or opt-in origin relocation. Keep them in entities
@@ -1250,6 +1300,44 @@ export function parseDxfText(dxfText: string, auditMixed=false): CadParsedDocume
   const bounds = computeBounds(entities.filter(e => e.kind !== "INSERT" ||
     (mInsertGrid(e) !== null && e.blockName && Object.prototype.hasOwnProperty.call(blocks, e.blockName))), insunitsToMeters(insunits));
   const mixedSnapInventory=auditor?.finish(entities);
+  // Parse DXF OBJECTS section GROUP / ACAD_GROUP entries into named entity index lists.
+  const parsedGroups: Array<{ name: string; entityIndices: number[] }> = [];
+  if (sections.OBJECTS?.length) {
+    const handleToIdx = new Map<string, number>();
+    entities.forEach((ent, idx) => {
+      if (ent.handle) handleToIdx.set(ent.handle.toUpperCase(), idx);
+    });
+    const objGroups = splitByCode0(sections.OBJECTS);
+    const groupNames = new Map<string, string>();
+    for (const og of objGroups) {
+      if (og.name !== "DICTIONARY") continue;
+      let pendingName = "";
+      for (const tok of og.tokens) {
+        if (tok.code === 3) pendingName = tok.value.trim();
+        else if (tok.code === 350 && pendingName) {
+          groupNames.set(tok.value.trim().toUpperCase(), pendingName);
+          pendingName = "";
+        }
+      }
+    }
+    let unnamedSeq = 0;
+    for (const og of objGroups) {
+      if (og.name !== "GROUP") continue;
+      const gHandle = firstValue(og.tokens, 5, "").trim().toUpperCase();
+      const desc = firstValue(og.tokens, 300, "").trim();
+      const entityIndices: number[] = [];
+      for (const tok of og.tokens) {
+        if (tok.code === 340) {
+          const idx = handleToIdx.get(tok.value.trim().toUpperCase());
+          if (idx !== undefined) entityIndices.push(idx);
+        }
+      }
+      if (entityIndices.length) {
+        const name = groupNames.get(gHandle) || desc || `Group ${++unnamedSeq}`;
+        parsedGroups.push({ name, entityIndices });
+      }
+    }
+  }
   return {
     acadVersion,
     ...(mixedSnapInventory?{mixedSnapInventory}:{}),
@@ -1267,6 +1355,7 @@ export function parseDxfText(dxfText: string, auditMixed=false): CadParsedDocume
     ...(warnings.includes(SKIPPED_MINSERT) ? { skippedMInsert:true as const } : {}),
     entities,
     blocks,
+    ...(parsedGroups.length ? { groups: parsedGroups } : {}),
   };
 }
 
@@ -1412,12 +1501,29 @@ export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOp
   const includeSet = opts.includeLayers ? new Set(opts.includeLayers) : null;
 
   // INSERT entities reference blocks; expand them (with rotation/scale/translation)
-  // before tessellating so block geometry reaches the scene.
-  const sceneEntities: CadEntity[] = doc.entityBreakdown.INSERT ? [] : (doc.entities ?? []);
-  if (doc.entityBreakdown.INSERT) {
-    const limit = Number.isSafeInteger(maxInsertVisits) && maxInsertVisits >= 0
-      ? Math.min(maxInsertVisits, MAX_INSERT_VISITS) : MAX_INSERT_VISITS;
-    expandInserts(doc.entities ?? [], doc.blocks ?? {}, 0, warnings, {remaining:limit}, sceneEntities);
+  // before tessellating so block geometry reaches the scene. Track top-level entity
+  // ownership so blocks and groups remain selectable as cohesive units.
+  const topEntities = doc.entities ?? [];
+  const sceneEntities: CadEntity[] = [];
+  const sceneOwners: number[] = [];
+  const topInsertIndices = new Set<number>();
+  const limit = Number.isSafeInteger(maxInsertVisits) && maxInsertVisits >= 0
+    ? Math.min(maxInsertVisits, MAX_INSERT_VISITS) : MAX_INSERT_VISITS;
+  const budget = { remaining: limit };
+  for (let i = 0; i < topEntities.length; i++) {
+    const e = topEntities[i];
+    if (e.kind === "INSERT") {
+      topInsertIndices.add(i);
+      const expanded: CadEntity[] = [];
+      expandInserts([e], doc.blocks ?? {}, 0, warnings, budget, expanded);
+      for (const leaf of expanded) {
+        sceneEntities.push(leaf);
+        sceneOwners.push(i);
+      }
+    } else {
+      sceneEntities.push(e);
+      sceneOwners.push(i);
+    }
   }
 
   let originOffset: P3 = [0, 0, 0];
@@ -1445,8 +1551,8 @@ export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOp
     return l ? l.rgb : e.truecolor !== undefined ? trueColorToRgb(e.truecolor) : aciToRgb(e.aci);
   };
 
-  const pushCurve = (points: P3[], layerName: string, closed: boolean, e: CadEntity) => {
-    if (!points.length) return;
+  const pushCurve = (points: P3[], layerName: string, closed: boolean, e: CadEntity): string | null => {
+    if (!points.length) return null;
     const rgb = layerRgb(layerName, e);
     const id = `cad-crv-${pad4(++crvN)}`;
     const transformed = points.map(tp);
@@ -1466,6 +1572,7 @@ export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOp
     // preserve its actual center without fitting a false circle.
     if (e.kind === "CIRCLE" && !circularAxes(e.arcAxes)) curve.kind = "Polyline";
     curves.push(curve);
+    return id;
   };
 
   const curvePoints = (e: CadEntity): { points: P3[]; closed: boolean } | null => {
@@ -1494,29 +1601,59 @@ export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOp
     }
   };
 
-  for (const e of sceneEntities) {
+  const ownerObjectIds = new Map<number, string[]>();
+  const recordOwnerId = (idx: number, id: string | null) => {
+    if (!id) return;
+    let list = ownerObjectIds.get(idx);
+    if (!list) {
+      list = [];
+      ownerObjectIds.set(idx, list);
+    }
+    list.push(id);
+  };
+
+  for (let si = 0; si < sceneEntities.length; si++) {
+    const e = sceneEntities[si];
+    const ownerIdx = sceneOwners[si];
     if (includeSet && !includeSet.has(e.layer)) continue;
-    if (e.hatch) {
-      const mesh = emptyMeshData("");
-      const { positions, edges } = e.hatch;
-      for (let i = 0; i < positions.length; i += 3) {
-        addTri(mesh, tp(positions[i]), tp(positions[i+1]), tp(positions[i+2]));
+    const hatchData = e.hatch ?? (e.hatchLoops?.length ? triangulateHatchLoops(e.hatchLoops) : null);
+    if (hatchData) {
+      if (hatchData.positions.length >= 3) {
+        const mesh = emptyMeshData("");
+        const { positions, edges } = hatchData;
+        for (let i = 0; i < positions.length; i += 3) {
+          addTri(mesh, tp(positions[i]), tp(positions[i+1]), tp(positions[i+2]));
+        }
+        if (mesh.positions.length > 0) {
+          mesh.edges = edges.map(tp);
+          mesh.layer = e.layer;
+          mesh.color = layerRgb(e.layer, e);
+          mesh.name = mesh.id = `cad-mesh-${pad4(++meshN)}`;
+          meshes.push(mesh);
+          recordOwnerId(ownerIdx, mesh.id);
+          continue;
+        }
       }
-      // Unit conversion must not silently drop a triangle or create a partial patch.
-      if (mesh.positions.length !== positions.length) {
-        warnings.push("Skipped HATCH: degenerate after unit conversion.");
+      if (hatchData.fallbackLoops?.length) {
+        for (const loop of hatchData.fallbackLoops) {
+          if (loop.length >= 2) {
+            recordOwnerId(ownerIdx, pushCurve(loop, e.layer, true, { ...e, kind: "LWPOLYLINE" }));
+          }
+        }
         continue;
       }
-      mesh.edges = edges.map(tp);
-      mesh.layer = e.layer;
-      mesh.color = layerRgb(e.layer, e);
-      mesh.name = mesh.id = `cad-mesh-${pad4(++meshN)}`;
-      meshes.push(mesh);
-      continue;
+      if (e.hatchLoops?.length) {
+        for (const loop of e.hatchLoops) {
+          if (loop.length >= 2) {
+            recordOwnerId(ownerIdx, pushCurve(loop, e.layer, true, { ...e, kind: "LWPOLYLINE" }));
+          }
+        }
+        continue;
+      }
     }
     const cp = curvePoints(e);
     if (cp) {
-      pushCurve(cp.points, e.layer, cp.closed, e);
+      recordOwnerId(ownerIdx, pushCurve(cp.points, e.layer, cp.closed, e));
       continue;
     }
     if (e.kind === "TEXT" || e.kind === "MTEXT" || e.kind === "POINT") {
@@ -1572,6 +1709,60 @@ export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOp
     meshes.push(mesh);
   }
 
+  // Build selectable block instances & definitions for top-level INSERTs.
+  const importedBlockInstances: Tomo3DBlockInstance[] = [];
+  const importedBlocksMap = new Map<string, Tomo3DBlockDef>();
+  const meshById = new Map<string, TriMeshData>(meshes.map((m) => [m.id, m]));
+  const curveById = new Map<string, CurveData>(curves.map((c) => [c.id!, c]));
+  let blkN = 0;
+  for (const idx of topInsertIndices) {
+    const e = topEntities[idx];
+    const objIds = ownerObjectIds.get(idx);
+    if (!e || !e.blockName || !objIds?.length) continue;
+    const id = `cad-blk-${pad4(++blkN)}`;
+    const insertion = tp(e.insertion ?? [0, 0, 0]);
+    const s = e.scale ?? [1, 1, 1];
+    const avgScale = (Math.abs(s[0]) + Math.abs(s[1]) + Math.abs(s[2])) / 3 || 1;
+    importedBlockInstances.push({
+      id,
+      instanceId: id,
+      blockName: e.blockName,
+      insertion,
+      scale: avgScale,
+      angleDeg: e.insertRotation ?? 0,
+      objectIds: objIds.slice(),
+      memberIds: objIds.slice(),
+    });
+    if (!importedBlocksMap.has(e.blockName)) {
+      const defMeshes = objIds.map((oid) => meshById.get(oid)).filter((m): m is TriMeshData => !!m);
+      const defCurves = objIds.map((oid) => curveById.get(oid)).filter((c): c is CurveData => !!c);
+      importedBlocksMap.set(e.blockName, {
+        name: e.blockName,
+        basePoint: insertion,
+        meshes: defMeshes,
+        curves: defCurves,
+      });
+    }
+  }
+
+  // Build selectable groups from doc.groups.
+  const importedGroups: Tomo3DObjectGroup[] = [];
+  for (const g of doc.groups ?? []) {
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    for (const idx of g.entityIndices) {
+      for (const oid of ownerObjectIds.get(idx) ?? []) {
+        if (!seen.has(oid)) {
+          seen.add(oid);
+          ids.push(oid);
+        }
+      }
+    }
+    if (ids.length >= 1) {
+      importedGroups.push({ name: g.name, ids, memberIds: ids });
+    }
+  }
+
   return {
     curves,
     meshes,
@@ -1587,6 +1778,9 @@ export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOp
     },
     warnings,
     ...(warnings.includes(SKIPPED_MINSERT) ? { skippedMInsert:true as const } : {}),
+    ...(importedBlocksMap.size ? { importedBlocks: [...importedBlocksMap.values()] } : {}),
+    ...(importedBlockInstances.length ? { importedBlockInstances } : {}),
+    ...(importedGroups.length ? { importedGroups } : {}),
   };
 }
 
