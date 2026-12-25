@@ -18,6 +18,10 @@ const subscribe=(fn:()=>void)=>{subscribers.add(fn);return ()=>{subscribers.dele
 const snapshot=()=>state;
 const useSky=()=>useSyncExternalStore(subscribe,snapshot,snapshot);
 
+export function restoreEnvironment({sky,visible}:{sky:string;visible:boolean}){
+  update({sky,visible,failed:false});
+}
+
 export function SkyControls({zh}:{zh:boolean}){
   const {sky,visible,failed}=useSky();
   return <div style={{display:"grid",gap:6,padding:"8px 0",fontSize:12}}>
@@ -46,7 +50,7 @@ export function useHdri(rendered:boolean){
     },undefined,()=>{if(!disposed)update({failed:true});});
     return ()=>{disposed=true;texture?.dispose();set(undefined);};
   },[rendered,sky]);
-  return {map:rendered&&loaded?.sky===sky?loaded.map:undefined,visible};
+  return {sky,map:rendered&&loaded?.sky===sky?loaded.map:undefined,visible};
 }
 export function attachSky(scene:Scene,map:DataTexture,visible:boolean){
   const background=scene.background,environment=scene.environment;

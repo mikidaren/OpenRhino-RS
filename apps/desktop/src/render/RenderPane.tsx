@@ -1,0 +1,390 @@
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { SkyControls, useHdri, restoreEnvironment } from "../viewport/hdri";
+import { readFinish, type useNativeMaterials } from "../app/nativeMaterials";
+import { finishes } from "../app/materialCatalog";
+import { Studio, start, type CameraSource } from "./studio";
+import type { Source, Hit } from "./scene";
+import "./render.css";
+
+import type { Tomo3DNamedView } from "../core/projectIO";
+type Props = Source & {
+  views: Tomo3DNamedView[];
+  saveViews: (next: Tomo3DNamedView[]) => void;
+  zh: boolean;
+  split: boolean;
+  camera: MutableRefObject<CameraSource | null>;
+  api: ReturnType<typeof useNativeMaterials>;
+  layout: (mode: "split" | "viewport", render: boolean) => void;
+};
+const defaults = { mm: 35, ev: -0.5, altitude: 37, azimuth: -128, vertical: false, aperture: 0, focus: 10 };
+export default function RenderPane({
+  views,
+  saveViews,
+  zh,
+  split,
+  camera,
+  layout,
+  view,
+  meshes,
+  hidden,
+  api,
+}: Props) {
+  const t = (cn: string, en: string) => (zh ? cn : en);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [studio, ready] = useState<Studio>();
+  const [error, fail] = useState("");
+  const [sync, link] = useState(false);
+  const [walk, walking] = useState(false);
+  const [height, eye] = useState(1.65);
+  useEffect(() => {
+    if (!studio) return;
+    studio.walking = walk;
+    if (!walk) return;
+    studio.walk(height);
+    const key = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase();
+      if (k === "escape") walking(false);
+      if (!["w", "a", "s", "d"].includes(k) || e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.type === "keydown") studio.keys.add(k);
+      else studio.keys.delete(k);
+    };
+    const clear = () => studio.keys.clear();
+    window.addEventListener("keydown", key, true);
+    window.addEventListener("keyup", key, true);
+    window.addEventListener("blur", clear);
+    return () => {
+      clear();
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("keyup", key, true);
+      window.removeEventListener("blur", clear);
+    };
+  }, [walk, height, studio]);
+  const [panel, show] = useState<"light" | "camera" | "material" | null>(null);
+  const [hit, select] = useState<Hit>();
+  const [scope, applyTo] = useState("shared");
+  const [params, set] = useState(defaults);
+  const [width, size] = useState(1920);
+  const down = useRef([0, 0]);
+  const { sky, map, visible } = useHdri(true);
+  function saveView() {
+    const { eye: position, target, ...settings } = studio!.shot();
+    saveViews([
+      ...views,
+      {
+        id: crypto.randomUUID(),
+        createdAt: Date.now(),
+        name: t("机位 ", "View ") + (views.length + 1),
+        position,
+        target,
+        render: { ...settings, sky, visible },
+      },
+    ]);
+  }
+  function recall(view: Tomo3DNamedView) {
+    walking(false);
+    link(false);
+    const { sky: env, visible: showSky, ...settings } = view.render ?? { ...params, sky, visible };
+    studio?.recall({ eye: view.position, target: view.target, ...settings });
+    set(settings);
+    restoreEnvironment({ sky: env, visible: showSky });
+  }
+  useEffect(() => {
+    const el = canvas.current!;
+    let live = true,
+      instance: Studio | undefined;
+    // StrictMode replays effects; only the mounted host may acquire this canvas.
+    const id = requestAnimationFrame(() =>
+      start(el)
+        .then((gpu) => {
+          if (!live) {
+            gpu.free();
+            return;
+          }
+          instance = new Studio(el, gpu, () => camera.current?.(), fail);
+          ready(instance);
+        })
+        .catch((e) => fail(String(e))),
+    );
+    return () => {
+      live = false;
+      cancelAnimationFrame(id);
+      instance?.dispose();
+    };
+  }, [camera]);
+  useEffect(() => studio?.update({ view, meshes, hidden }), [studio, view, meshes, hidden]);
+  useEffect(() => {
+    select(undefined);
+    show((old) => (old === "material" ? null : old));
+  }, [view]);
+  useEffect(() => studio?.sky(map), [studio, map]);
+  useEffect(() => {
+    if (studio) Object.assign(studio, params, { sync: split && sync, visible, dirty: true });
+  }, [studio, params, visible, split, sync]);
+  async function download() {
+    try {
+      const blob = await studio!.png(width);
+      const a = document.createElement("a");
+      a.download = "TOMO-Render.png";
+      a.href = URL.createObjectURL(blob);
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    } catch (e) {
+      api.report(String(e));
+    }
+  }
+  const slider = (
+    label: string,
+    k: "mm" | "focus" | "aperture" | "ev" | "altitude" | "azimuth",
+    min: number,
+    max: number,
+    step = 1,
+  ) => (
+    <label>
+      {label} <output>{params[k]}</output>
+      <input
+        type="range"
+        aria-label={label}
+        min={min}
+        max={max}
+        step={step}
+        value={params[k]}
+        onChange={(e) => set({ ...params, [k]: +e.target.value })}
+      />
+    </label>
+  );
+  const finish = hit && api.graph ? readFinish(api.graph, hit, zh) : undefined;
+  function paint(value: Parameters<Props["api"]["paint"]>[0]) {
+    if (!hit) return;
+    const graph = api.graph;
+    if (scope === "shared" && graph) {
+      const obj = graph.objects.find((o) => o.entityId === hit.bodyId);
+      const material =
+        graph.materials.find((m) => m.face_bindings?.some(([id, f]) => id === obj?.id && f === hit.face)) ??
+        graph.materials.find(
+          (m) =>
+            m.id ===
+            (obj?.material_source === "object"
+              ? obj.material
+              : graph.layers.find((l) => l.id === obj?.layer)?.material),
+        );
+      if (material) {
+        const targets: { bodyId: string; face?: string }[] = [];
+        for (const o of graph.objects) {
+          if (!o.entityId || o.owner.kind !== "model") continue;
+          if (o.material_source === "object" && o.material === material.id) targets.push({ bodyId: o.entityId });
+          for (const [id, face] of material.face_bindings ?? [])
+            if (id === o.id) targets.push({ bodyId: o.entityId, face });
+        }
+        return api.paint(
+          value,
+          targets,
+          false,
+          undefined,
+          graph.layers.filter((l) => l.material === material.id).map((l) => l.id),
+        );
+      }
+    }
+    return api.paint(value, [scope === "object" ? { bodyId: hit.bodyId } : hit]);
+  }
+  return (
+    <div className="tr-host" onKeyDown={(e) => e.stopPropagation()}>
+      <div className="tr-tools">
+        <strong>TOMO Render</strong>
+        <button onClick={() => layout(split ? "viewport" : "split", true)}>
+          {split ? t("单窗", "Solo") : t("分屏", "Split")}
+        </button>
+        {split && (
+          <button
+            aria-pressed={sync}
+            onClick={() => {
+              walking(false);
+              link(!sync);
+            }}
+          >
+            {t("同步", "Sync")}
+          </button>
+        )}
+        <button
+          onClick={() => {
+            walking(false);
+            link(false);
+            studio?.fit();
+          }}
+        >
+          {t("全景缩放", "Fit")}
+        </button>
+        <button aria-pressed={panel === "camera"} onClick={() => show(panel === "camera" ? null : "camera")}>
+          {t("相机", "Camera")}
+        </button>
+        <button aria-pressed={panel === "light"} onClick={() => show(panel === "light" ? null : "light")}>
+          {t("光照", "Light")}
+        </button>
+        <select aria-label="PNG width" value={width} onChange={(e) => size(+e.target.value)}>
+          {[1280, 1920, 2560, 3840].map((w) => (
+            <option key={w}>{w}</option>
+          ))}
+        </select>
+        <button disabled={!studio || !!error} onClick={download}>
+          ↓ PNG
+        </button>
+        <button aria-label="Close TOMO Render" onClick={() => layout("viewport", false)}>
+          ×
+        </button>
+      </div>
+      <div className="tr-view">
+        <canvas
+          ref={canvas}
+          onPointerDown={(e) => {
+            down.current = [e.clientX, e.clientY];
+            if (walk) e.currentTarget.setPointerCapture(e.pointerId);
+          }}
+          onPointerMove={(e) => {
+            if (walk && e.buttons === 1) studio?.look(e.movementX, e.movementY);
+          }}
+          onClick={(e) => {
+            if (Math.hypot(e.clientX - down.current[0], e.clientY - down.current[1]) > 4) return;
+            const next = studio?.pick(e.clientX, e.clientY);
+            select(next);
+            applyTo("shared");
+            show(next ? "material" : null);
+          }}
+        />
+        {error ? <output role="alert">{error}</output> : !studio ? <output>TOMO Render…</output> : null}
+        {panel && (
+          <aside>
+            <button style={{ float: "right" }} onClick={() => show(null)}>
+              ×
+            </button>
+            {panel === "light" && (
+              <>
+                <b>{t("日照与环境", "Sun & environment")}</b>
+                {slider("EV", "ev", -3, 3, 0.1)}
+                {slider(t("高度角 °", "Altitude °"), "altitude", 3, 87)}
+                {slider(t("方位角 °", "Azimuth °"), "azimuth", -180, 180)}
+                <SkyControls zh={zh} />
+              </>
+            )}
+            {panel === "camera" && (
+              <>
+                <b>{t("相机与机位", "Camera & views")}</b>
+                {split && sync ? (
+                  <p>{t("同步中，关闭同步可调焦距", "Unlink to change lens")}</p>
+                ) : (
+                  slider(t("焦距 mm", "Lens mm"), "mm", 14, 150)
+                )}
+                <label>
+                  {t("水平视角 °", "Horizontal FOV °")} {Math.round((360 / Math.PI) * Math.atan(17.5 / params.mm))}
+                  <input
+                    type="range"
+                    min="14"
+                    max="102"
+                    value={(360 / Math.PI) * Math.atan(17.5 / params.mm)}
+                    onChange={(e) => {
+                      link(false);
+                      set({ ...params, mm: Math.round(17.5 / Math.tan((+e.target.value * Math.PI) / 360)) });
+                    }}
+                  />
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={params.vertical}
+                    onChange={(e) => set({ ...params, vertical: e.target.checked })}
+                  />
+                  {t("两点透视", "Two-point perspective")}
+                </label>
+                {slider(t("光圈直径 mm", "Aperture mm"), "aperture", 0, 80)}
+                {slider(t("对焦距离 m", "Focus m"), "focus", 0.5, 100, 0.5)}
+                <label>
+                  {t("人眼高度 m", "Eye height m")} {height}
+                  <input
+                    type="range"
+                    min=".5"
+                    max="3"
+                    step=".05"
+                    value={height}
+                    onChange={(e) => eye(+e.target.value)}
+                  />
+                </label>
+                <button
+                  aria-pressed={walk}
+                  onClick={() => {
+                    link(false);
+                    walking(!walk);
+                  }}
+                >
+                  {t("步行", "Walk")} WASD
+                </button>
+                <button disabled={!studio} onClick={saveView}>
+                  ＋ {t("保存机位", "Save view")}
+                </button>
+                {views.map((v, i) => (
+                  <div key={v.id} style={{ marginTop: 6 }}>
+                    <button onClick={() => recall(v)}>
+                      {v.name}
+                      {v.render && " · " + Math.round(v.render.mm) + " mm"}
+                    </button>
+                    <button onClick={() => saveViews(views.filter((x) => x !== v))}>×</button>
+                  </div>
+                ))}
+              </>
+            )}
+            {panel === "material" && hit && (
+              <>
+                <b>{finish?.name ?? t("表面材质", "Surface")}</b>
+                <label>
+                  <select value={scope} onChange={(e) => applyTo(e.target.value)}>
+                    <option value="shared">{t("编辑共用材质", "Edit shared finish")}</option>
+                    <option value="face">{t("仅此面", "This face")}</option>
+                    <option value="object">{t("整件，保留面覆盖", "Object, retain overrides")}</option>
+                  </select>
+                </label>
+                <form
+                  key={hit.bodyId + hit.face}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const data = new FormData(e.currentTarget);
+                    paint({
+                      name: finish?.name ?? "RGB",
+                      materialId: "default",
+                      color: String(data.get("color")),
+                      appearance: {
+                        metalness: Number(data.get("metalness")),
+                        opacity: Number(data.get("opacity")),
+                        roughness: Number(data.get("roughness")),
+                      },
+                    });
+                  }}
+                >
+                  <input type="color" name="color" aria-label="Color" defaultValue={finish?.color ?? "#bbbbbb"} />
+                  <button type="submit">{t("应用", "Apply")}</button>
+                  {(["metalness", "roughness", "opacity"] as const).map((k, i) => (
+                    <label key={k}>
+                      {t(["金属度", "粗糙度", "不透明度"][i], k)}
+                      <input
+                        name={k}
+                        type="range"
+                        min="0"
+                        max="1"
+                        step=".01"
+                        defaultValue={finish?.appearance[k] ?? [0, 0.6, 1][i]}
+                      />
+                    </label>
+                  ))}
+                </form>
+                {finishes.map(([en, cn, color, id]) => (
+                  <button key={en} onClick={() => paint({ name: t(cn, en), materialId: id ?? "default", color })}>
+                    <span style={{ color }}>■ </span>
+                    {t(cn, en)}
+                  </button>
+                ))}
+              </>
+            )}
+          </aside>
+        )}
+      </div>
+    </div>
+  );
+}

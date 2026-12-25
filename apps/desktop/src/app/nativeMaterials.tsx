@@ -85,10 +85,15 @@ export function useNativeMaterials(host:ExactDocumentEditHostV2,picks:Selection,
     window.addEventListener("keydown",key,true);
     return ()=>window.removeEventListener("keydown",key,true);
   },[brush,sampling]);
-  async function paint(value:TrayObjectBrush|null,targets=hits,clear=false,layer?:string){
-    if(!view||(!targets.length&&!layer))return;
+  async function paint(value:TrayObjectBrush|null,targets=hits,clear=false,layer?:string,sharedLayers:string[]=[]){
+    if(!view||(!targets.length&&!layer&&!sharedLayers.length))return;
     const byDefaultLayer=layer==="default"||graph?.layers.some(l=>l.id===layer&&l.name.toLowerCase()==="default");
+    const includePlain=graph?.layers.some(l=>sharedLayers.includes(l.id)&&l.name.toLowerCase()==="default");
     const ids=layer?(byDefaultLayer?view.caches.map(c=>c.bodyId):[]):[...new Set(targets.map(t=>t.bodyId))];
+    if(includePlain){
+      const known=new Set([...graph!.objects.map(o=>o.entityId),...ids]);
+      for(const c of view.caches)if(!known.has(c.bodyId))ids.push(c.bodyId);
+    }
     const owner=host.owner();
     const plan=planExactDocumentEditV2(view,ids);
     if(!plan||!owner)return report(zh?"请重新选择可编辑对象":"Reselect an editable object");
@@ -96,7 +101,7 @@ export function useNativeMaterials(host:ExactDocumentEditHostV2,picks:Selection,
     const rows=layer?[{kind:"layer",id:layer==="default"?plan.graph.layers[0].id:layer}]:targets.map(t=>({
       id:objects.get(t.bodyId),kind:clear?"clear_faces":t.face?"face":"object",
       ...(!clear&&t.face?{face:t.face}:{})}));
-    const edit={targets:rows,material:value?nativeFinish(value):null,
+    const edit={targets:[...rows,...sharedLayers.map(id=>({kind:"layer",id}))],material:value?nativeFinish(value):null,
       initialize:plan.setup.find(s=>s.kind==="initialize")?.edit,
       attach:plan.setup.find(s=>s.kind==="attach")?.edit};
     const result=await owner.execute({documentId:view.documentId,revision:view.revision},

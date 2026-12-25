@@ -198,6 +198,7 @@ export interface Viewport3DProps {
   focusReference?: { seq: number; image: ReferenceImage };
   displayMode: DisplayMode;
   cameraPreset: CameraPreset;
+  renderCamera?:MutableRefObject<import("../render/studio").CameraSource|null>;
   cameraActionRef?: MutableRefObject<ViewportCameraActionPort|null>; onFocalLengthChange?: (mm:number|null)=>void;
   viewportLayout: ViewportLayout;
   showRhinoCameraGuide?:boolean;
@@ -321,7 +322,7 @@ export default function Viewport3D({
   extraMeshes = EMPTY,
   extraCurves = EMPTY,
   displayMode,
-  cameraPreset, cameraActionRef, onFocalLengthChange,
+  cameraPreset, renderCamera, cameraActionRef, onFocalLengthChange,
   viewportLayout, showRhinoCameraGuide=false,
   hiddenMeshIds = EMPTY,
   lockedMeshIds = EMPTY,
@@ -761,6 +762,11 @@ export default function Viewport3D({
   };
 
   const activePaneRef = useRef<CameraPreset>(cameraPreset);
+  useEffect(()=>{
+    if(!renderCamera)return;
+    renderCamera.current=()=>panesRef.current.get(activePaneRef.current);
+    return ()=>{renderCamera.current=null;};
+  },[renderCamera,panesRef]);
   const [pointerOwner]=useState(()=>new PointerOwner());
   const downInfoRef = useRef<DownInfo | null>(null);
 

@@ -91,7 +91,23 @@ export interface Tomo3DCommentGroup {
 }
 
 /** Matches `NamedViewBookmark` in components/NamedViewsPopover. */
+export interface RenderViewSettings {
+  mm:number; vertical:boolean; ev:number; altitude:number; azimuth:number;
+  aperture:number; focus:number; sky:string; visible:boolean;
+}
+
+function readRenderView(v:unknown):RenderViewSettings|undefined {
+  if(!isRecord(v))return;
+  const {mm,vertical,ev,altitude,azimuth,aperture,focus,sky,visible}=v;
+  const within=(n:unknown,lo:number,hi:number):n is number=>typeof n==="number"&&n>=lo&&n<=hi;
+  if(within(mm,1,2000)&&within(ev,-3,3)&&within(altitude,3,87)&&within(azimuth,-180,180)&&
+    within(aperture,0,80)&&within(focus,.5,100)&&typeof sky==="string"&&/^[a-z0-9_]*$/.test(sky)&&
+    typeof vertical==="boolean"&&typeof visible==="boolean")
+    return {mm,vertical,ev,altitude,azimuth,aperture,focus,sky,visible};
+}
+
 export interface Tomo3DNamedView {
+  render?:RenderViewSettings;
   id: string;
   name: string;
   position: [number, number, number];
@@ -551,6 +567,7 @@ function sanitizeNamedViews(value: unknown): Tomo3DNamedView[] | undefined {
     if (!isRecord(entry)) return [];
     return [
       {
+        ...(entry.render!==undefined?{render:readRenderView(entry.render)}:{}),
         id: nonEmptyString(entry["id"]) ?? `view_${i + 1}`,
         name: nonEmptyString(entry["name"]) ?? `View ${i + 1}`,
         position: toVec3Tuple(entry["position"], [0, 0, 0]),

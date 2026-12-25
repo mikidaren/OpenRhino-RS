@@ -497,6 +497,7 @@ export class KernelReadDisplay {
       objectVisible);
   }
 
+  renderSurface(id:string){return this.#bodyById.get(id)?.surface;}
   isExactVisibleV2(view:KernelReadProjectionV2,id:string) {
     if(this.#frameV2!==view)return false;
     const object=this.#bodyById.get(id)?.surface??this.#curveById.get(id)?.wire??this.pointDisplay.object(id);

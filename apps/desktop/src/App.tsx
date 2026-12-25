@@ -218,6 +218,7 @@ import { RhinoDockResizeHandle, RhinoLeftDockFrame } from "./components/RhinoDoc
 import { RhinoRightPanelRail, rhinoRailPanelInitiallyEnabled } from "./components/RhinoRightPanelRail";
 import { RHINO_RIGHT_PANELS, type RhinoRightPanelPorts } from "./components/rhinoRightPanelRegistry";
 import { useRhinoDockWidths } from "./viewport/useRhinoDockWidths";
+const RenderPane=lazy(()=>import("./render/RenderPane"));
 import { WorkspaceMenu } from "./app/WorkspaceMenu";
 import { SkipToStandard } from "./components/SkipToStandard";
 import { planarMeshNormal } from "./viewport/gumball";
@@ -469,6 +470,9 @@ export default function App() {
   });
   const workspaceLayoutLink=workspaceLayoutBoot.link;
   const [layoutMode, setLayoutMode] = useState<LayoutMode>(workspaceLayoutBoot.live.mode);
+  const [rendering,setRendering]=useState(false);
+  const renderCamera=useRef<import("./render/studio").CameraSource|null>(null);
+  const inRender=rendering&&layoutMode!=="blueprint";
   const layoutModeRef=useRef(layoutMode);
   layoutModeRef.current=layoutMode;
   const [catalog, setCatalog] = useState<NodeSpec[]>([]);
@@ -808,7 +812,9 @@ export default function App() {
     if(next.mode!==layoutModeRef.current){layoutModeRef.current=next.mode;setLayoutMode(next.mode);}
     if(next.ratio!==splitRatioRef.current){splitRatioRef.current=next.ratio;setSplitRatio(next.ratio);}
   },[]);
-  const chooseWorkspaceLayoutButton=(mode:LayoutMode)=>{
+  const chooseWorkspaceLayoutButton=(mode:LayoutMode,render=false)=>{
+    setRendering(render);
+    if(render){setLayoutMode(mode);return;}
     if(!workspaceLayoutLink||mode==="blueprint"){chooseLayout(mode);return;}
     showWorkspaceLayout(workspaceLayoutLink.choose(readWorkspaceLayout(),mode));
   };
@@ -5334,7 +5340,7 @@ export default function App() {
         language={lang}
         layoutMode={layoutMode}
         runtime={{isTauri, status}}
-        chooseWorkspaceLayout={chooseWorkspaceLayoutButton}
+        chooseWorkspaceLayout={chooseWorkspaceLayoutButton} renderActive={inRender} onRender={()=>chooseWorkspaceLayoutButton("split",true)}
         stepExport={workbenchStepExportV2(exactV2.locked, () => {void runCommand("ExportSTEP");}, () => {void doExport("step");})}
         sunlight={displayMode === "rendered" || displayMode === "arctic" ? {
           elevation: rhinoOptions.render.sunElevationDeg,
@@ -5402,7 +5408,7 @@ export default function App() {
           Blueprint header + Ctrl+B. Main body follows directly. */}
       {/* ======================= Main body ======================= */}
       <main data-kernel-session-revision={kernelRead?.revision}
-        className="workspace"
+        className={inRender&&layoutMode==="viewport"?"workspace render-only":"workspace"}
         style={{
           position:"relative",
           flex: "1 1 auto",
@@ -5500,7 +5506,7 @@ export default function App() {
                     return {lease:packedDxfProofLease(live,curves,ids),curves,hiddenIds:mixedDxfVisibility.current.hidden};
                   },
               }:undefined}
-              axisLock={sketchAxisLock} viewportDirectionLockRef={viewportDirectionLockRef} cameraActionRef={cameraActionRef} onFocalLengthChange={setFocalLengthMm}
+              renderCamera={renderCamera} axisLock={sketchAxisLock} viewportDirectionLockRef={viewportDirectionLockRef} cameraActionRef={cameraActionRef} onFocalLengthChange={setFocalLengthMm}
               result={rhinoChrome && layoutMode === "split" ? viewportBlueprintResult : result} blueprintPreviewPick={blueprintPreviewPick}
               exactOrigins={renderRegistry?.origins}
               standaloneScene={!groupEditCtx && !groups.length && !blockInstancesRef.current.length &&
@@ -5661,7 +5667,7 @@ export default function App() {
             className="split-handle"
             role="separator"
             aria-orientation="vertical"
-            aria-label="Resize Rhino viewport and UE Blueprint panes"
+            aria-label={inRender?"Resize TOMO Render":"Resize Rhino viewport and UE Blueprint panes"}
             title="Drag to resize panes · Double-click to reset (68%)"
             onPointerDown={handleSplitPointerDown}
             onPointerMove={handleSplitPointerMove}
@@ -5674,7 +5680,12 @@ export default function App() {
           </div>
         )}
 
-        {layoutMode !== "viewport" && (
+        {inRender&&<section ref={blueprintPaneRef} style={{position:"relative",flex:"1 1 0",minWidth:0,minHeight:0}}>
+          <Suspense fallback="TOMO Render…"><RenderPane zh={lang==="zh-CN"} split={layoutMode==="split"}
+            views={namedViews} saveViews={persistNamedViews} camera={renderCamera} layout={chooseWorkspaceLayoutButton} view={readV2} api={nativeMaterials}
+            meshes={result?.exactBlueprint?sceneMeshes:allMeshesRender} hidden={viewportHiddenIds}/></Suspense>
+        </section>}
+        {!inRender&&layoutMode !== "viewport" && (
           <section
             ref={blueprintPaneRef}
             className="pane pane--blueprint"
