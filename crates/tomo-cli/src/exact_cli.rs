@@ -883,8 +883,8 @@ pub(crate) fn run_3dm_occurrences(args: &[String]) -> CliResult<Value> {
     let a = ToolArgs::new(
         args,
         &["--root", "--expect-revision", "--limit"],
-        &[],
-        "kernel 3dm-occurrences <checkpoint|archive.3dm> --root UUID --expect-revision N [--limit N]",
+        &["--factorized"],
+        "kernel 3dm-occurrences <checkpoint|archive.3dm> --root UUID --expect-revision N [--limit N] [--factorized]",
     )?;
     let revision = a
         .required("--expect-revision")?
@@ -902,15 +902,24 @@ pub(crate) fn run_3dm_occurrences(args: &[String]) -> CliResult<Value> {
             .map_err(|e| e.to_string())?;
         s
     } else {
-        crate::exact_io::load_checkpoint(a.path)?
+        // A selected native occurrence may live in a large valid history.
+        // Reuse the existing bounded native checkpoint intake; raw .3dm and
+        // returned inspection JSON retain the smaller exact tool budget.
+        crate::exact_io::load_selected_checkpoint(a.path)?
     };
     if session.revision() != revision {
         return Err("native occurrence revision mismatch".into());
     }
-    let leaves = session
-        .resolve_document_occurrence_leaves(&DocumentIdV2(a.required("--root")?.into()), limit)
-        .map_err(|e| e.to_string())?;
-    let out = json!({"inspection_only":true,"revision":revision,"leaves":leaves,"source_omissions":session.document_graph().map(|g|&g.source_omissions)});
+    let root = DocumentIdV2(a.required("--root")?.into());
+    let out = if a.get("--factorized", "false") == "true" {
+        let leaves = session.resolve_document_occurrence_factors(&root, limit)
+            .map_err(|e| e.to_string())?;
+        json!({"inspection_only":true,"revision":revision,"leaves":leaves,"representation":"factorized_metre_affine_chain","source_omissions":session.document_graph().map(|g|&g.source_omissions)})
+    } else {
+        let leaves = session.resolve_document_occurrence_leaves(&root, limit)
+            .map_err(|e| e.to_string())?;
+        json!({"inspection_only":true,"revision":revision,"leaves":leaves,"source_omissions":session.document_graph().map(|g|&g.source_omissions)})
+    };
     if serde_json::to_vec(&out).map_err(|e| e.to_string())?.len()
         > crate::exact_io::MAX_EXACT_READ_BYTES
     {

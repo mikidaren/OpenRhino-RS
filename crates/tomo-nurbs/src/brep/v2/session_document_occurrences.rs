@@ -40,6 +40,25 @@ pub struct DocumentOccurrenceLeafV2 {
     pub material_source: DocumentMaterialSourceV2,
 }
 
+/// A leaf whose canonical metre transform is retained as original ordered
+/// factors, not rounded into a binary64 product. For column vectors, the
+/// mapping is instance_metre_transforms[0] * ... * geometry_to_definition.
+/// The original object metadata and identities are the same as the flat query.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DocumentOccurrenceFactorsV2 {
+    pub root_instance_id: DocumentIdV2,
+    pub instance_path: Vec<DocumentIdV2>,
+    pub definition_path: Vec<DocumentIdV2>,
+    pub object_id: DocumentIdV2,
+    pub entity_id: EntityIdV2,
+    pub instance_metre_transforms: Vec<[[f64; 4]; 4]>,
+    pub geometry_to_definition: [[f64; 4]; 4],
+    pub orientation_reversed: bool,
+    pub layer: DocumentIdV2,
+    pub material: Option<DocumentIdV2>,
+    pub material_source: DocumentMaterialSourceV2,
+}
+
 type ExactMatrix = [[Dyadic; 4]; 4];
 fn refusal(reason: &str) -> BrepV2Error {
     BrepV2Error::UnsupportedGeometry {
@@ -119,6 +138,7 @@ struct Walk<'a> {
     steps: usize,
     limit: usize,
     leaves: Vec<DocumentOccurrenceLeafV2>,
+    factors: Vec<DocumentOccurrenceFactorsV2>,
 }
 
 impl Walk<'_> {
@@ -130,14 +150,24 @@ impl Walk<'_> {
         Ok(())
     }
 
-    fn visit(&mut self, instance: &DocumentInstanceV2, parent: &ExactMatrix) -> Result<()> {
+    fn visit(
+        &mut self,
+        instance: &DocumentInstanceV2,
+        parent: Option<&ExactMatrix>,
+        parent_reversed: bool,
+    ) -> Result<()> {
         self.step()?;
         if self.instance_path.len() >= MAX_TREE_DEPTH
             || self.definition_path.contains(&instance.definition)
         {
             return Err(refusal("occurrence path exceeds depth budget or is cyclic").into());
         }
-        let composed = compose(parent, &exact_matrix(&instance.metre_transform)?)?;
+        let transform = exact_matrix(&instance.metre_transform)?;
+        let (composed, reversed) = if let Some(parent) = parent {
+            (Some(compose(parent, &transform)?), false)
+        } else {
+            (None, parent_reversed ^ determinant_reversed(&transform)?)
+        };
         let index = *self
             .definitions
             .get(&instance.definition)
@@ -148,9 +178,9 @@ impl Walk<'_> {
         for member in &definition.members {
             self.step()?;
             if let Some(&nested) = self.instances.get(member) {
-                self.visit(nested, &composed)?;
+                self.visit(nested, composed.as_ref(), reversed)?;
             } else if let Some(&object) = self.objects.get(member) {
-                self.leaf(object, &composed)?;
+                self.leaf(object, composed.as_ref(), reversed)?;
             } else {
                 return Err(refusal("occurrence definition member is missing").into());
             }
@@ -160,12 +190,50 @@ impl Walk<'_> {
         Ok(())
     }
 
-    fn leaf(&mut self, object: &DocumentObjectV2, definition: &ExactMatrix) -> Result<()> {
-        if self.leaves.len() >= self.limit {
+    fn leaf(
+        &mut self,
+        object: &DocumentObjectV2,
+        definition: Option<&ExactMatrix>,
+        reversed: bool,
+    ) -> Result<()> {
+        if self.leaves.len() + self.factors.len() >= self.limit {
             return Err(refusal("occurrence expansion exceeds requested leaf budget").into());
         }
         let DocumentGeometryV2::DefinitionEntity { entity } = &object.geometry else {
             return Err(refusal("occurrence leaf is not definition-owned geometry").into());
+        };
+        let Some(definition) = definition else {
+            let geometry_to_definition = match entity {
+                KernelEntityV2::Body { body } => body_frame(body.placement.frame()),
+                KernelEntityV2::Curve { .. } | KernelEntityV2::Point { .. } => IDENTITY,
+            };
+            // These are exact original graph factors; no general composed
+            // matrix (even in the bounded exact carrier) is needed here.
+            let instance_metre_transforms = self
+                .instance_path
+                .iter()
+                .map(|id| {
+                    self.instances
+                        .get(id)
+                        .map(|i| i.metre_transform)
+                        .ok_or_else(|| refusal("occurrence path instance missing").into())
+                })
+                .collect::<Result<Vec<_>>>()?;
+            self.factors.push(DocumentOccurrenceFactorsV2 {
+                root_instance_id: self.root.clone(),
+                instance_path: self.instance_path.clone(),
+                definition_path: self.definition_path.clone(),
+                object_id: object.id.clone(),
+                entity_id: entity.id(),
+                instance_metre_transforms,
+                geometry_to_definition,
+                orientation_reversed: reversed
+                    ^ determinant_reversed(&exact_matrix(&geometry_to_definition)?)?,
+                layer: object.layer.clone(),
+                material: object.material.clone(),
+                material_source: object.material_source,
+            });
+            return Ok(());
         };
         let geometry = match entity {
             KernelEntityV2::Body { body } => compose(
@@ -205,6 +273,25 @@ impl KernelSessionV2 {
         root: &DocumentIdV2,
         limit: usize,
     ) -> Result<Vec<DocumentOccurrenceLeafV2>> {
+        Ok(self.occurrence_walk(root, limit, false)?.leaves)
+    }
+
+    /// Return exact original transform factors for a represented occurrence.
+    /// Unlike the flattened query, no composed binary64 matrix is claimed.
+    pub fn resolve_document_occurrence_factors(
+        &self,
+        root: &DocumentIdV2,
+        limit: usize,
+    ) -> Result<Vec<DocumentOccurrenceFactorsV2>> {
+        Ok(self.occurrence_walk(root, limit, true)?.factors)
+    }
+
+    fn occurrence_walk<'a>(
+        &'a self,
+        root: &'a DocumentIdV2,
+        limit: usize,
+        factorized: bool,
+    ) -> Result<Walk<'a>> {
         if !(1..=MAX_OCCURRENCE_LEAVES).contains(&limit) {
             return Err(refusal("invalid occurrence leaf budget (1..=4096)").into());
         }
@@ -232,8 +319,13 @@ impl KernelSessionV2 {
             steps: 0,
             limit,
             leaves: Vec::new(),
+            factors: Vec::new(),
         };
-        walk.visit(selected, &exact_matrix(&IDENTITY)?)?;
-        Ok(walk.leaves)
+        if factorized {
+            walk.visit(selected, None, false)?;
+        } else {
+            walk.visit(selected, Some(&exact_matrix(&IDENTITY)?), false)?;
+        }
+        Ok(walk)
     }
 }
