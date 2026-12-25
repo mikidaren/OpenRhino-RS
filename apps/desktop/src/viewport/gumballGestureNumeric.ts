@@ -20,6 +20,8 @@ interface NumericActions {
   applySubObjectPushPullPreview(): void;
   finishGumballDrag(): void;
   applyGumballPreview(): void;
+  subTransformSnapshot():GumballGestureHost["gumballSnapshotRef"]["current"]|undefined;
+  cancelSubTransform():void;
   hasExactSubGrip():boolean;
   resetExactSubGrip():void;
   finishExactSubGrip(distance:number):void;
@@ -75,7 +77,8 @@ export function createGumballGestureNumeric(host: NumericPorts, actions: Numeric
     }
     /* Whole-object transforms apply against the pointerdown snapshot;
        extrude-dot keeps no snapshot (distance-only commit). */
-    if (handle.kind !== "extrude" && !subActive && !exactSubGrip && !gumballSnapshotRef.current) return;
+    const component=actions.subTransformSnapshot();
+    if (handle.kind !== "extrude" && !subActive && !exactSubGrip && !component && !gumballSnapshotRef.current) return;
     const exactExtrusion=handle.kind==="extrude"&&hasExactExtrusion();
     if(handle.kind==="extrude"&&requiresExactExtrusion()&&!exactExtrusion)return;
     if(exactExtrusion)resetExactExtrusion();
@@ -98,6 +101,7 @@ export function createGumballGestureNumeric(host: NumericPorts, actions: Numeric
       axisWorld: [axisWorldVec.x, axisWorldVec.y, axisWorldVec.z] as [number, number, number],
       x: rect ? Math.min(Math.max(rawX, 8), Math.max(8, rect.width - 184)) : rawX,
       y: rect ? Math.min(Math.max(rawY, 24), Math.max(24, rect.height - 24)) : rawY,
+      ...(component?{exactComponent:true as const}:{}),
       ...(exactSubGrip?{exactSubGrip:true as const}:{}),
       ...(exactExtrusion?{exactExtrusion:true as const}:{}),
     };
@@ -114,6 +118,7 @@ export function createGumballGestureNumeric(host: NumericPorts, actions: Numeric
     if (entry.handle.surfaceExtrude) settleSurfaceExtrude();
     gumballNumericRef.current = null;
     if(entry.exactSubGrip)cancelExactSubGrip();
+    if(entry.exactComponent)actions.cancelSubTransform();
     const pivot = pivotRef.current;
     const snap = gumballSnapshotRef.current;
     if (pivot && snap) {
@@ -139,7 +144,7 @@ export function createGumballGestureNumeric(host: NumericPorts, actions: Numeric
     const entry = gumballNumericRef.current;
     if (!entry) return;
     const input = parseGumballNumericExpression(gumballNumericText);
-    const value = entry.exactExtrusion || entry.exactSubGrip || subObjectDragRef.current.active || entry.handle.surfaceExtrude
+    const value = entry.exactExtrusion || entry.exactSubGrip || (entry.exactComponent&&entry.handle.kind==="move") || subObjectDragRef.current.active || entry.handle.surfaceExtrude
       ? parseModelLength(input === null ? gumballNumericText : String(input), optionsRef.current.units) : input;
     if (value === null) {
       gumballNumericInputRef.current?.select();
@@ -189,7 +194,7 @@ export function createGumballGestureNumeric(host: NumericPorts, actions: Numeric
       }
       return;
     }
-    const snap = gumballSnapshotRef.current;
+    const snap = entry.exactComponent ? actions.subTransformSnapshot() : gumballSnapshotRef.current;
     if (!pivot || !snap) {
       gumballDraggingRef.current = false;
       setGumballDraggingUi(false);

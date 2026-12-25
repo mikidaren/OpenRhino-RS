@@ -2,6 +2,8 @@
 use super::*;
 #[path = "session_curve_pick.rs"]
 mod pick;
+#[path = "session_curve_fillet_drag.rs"]
+mod fillet_drag;
 
 struct Staged<'a> {
     session: &'a KernelSessionV2,
@@ -330,8 +332,18 @@ impl Staged<'_> {
                 chart,
                 radius,
                 extend,
-            } => self.corner(incoming, outgoing, connector, Chart::new(chart)?, false, |a, b| {
-                fillet_directed_lines_2d(a, b, radius, extend)
+                reverse_incoming,
+                reverse_outgoing,
+                engineering,
+            } if engineering => self.fillet_drag(incoming, outgoing, connector, radius, extend, reverse_incoming, reverse_outgoing, chart),
+            Fillet2dDirected { incoming, outgoing, connector, chart, radius, extend, reverse_incoming, reverse_outgoing, .. } => self.corner(incoming, outgoing, connector, Chart::new(chart)?, false, |a, b| {
+                let mut out = fillet_directed_lines_2d(
+                    if reverse_incoming { a.reversed() } else { a },
+                    if reverse_outgoing { b.reversed() } else { b }, radius, extend)?;
+                // The local solver traversal is temporary: keep source parameter directions.
+                if reverse_incoming { out.incoming = out.incoming.reversed(); }
+                if reverse_outgoing { out.outgoing = out.outgoing.reversed(); }
+                Ok(out)
             }),
             Chamfer2dDirected {
                 incoming,
@@ -644,9 +656,9 @@ impl KernelSessionV2 {
         // geometry-only records would bypass ordinary document guards.
         if self.document.is_some() && edits.len() != 1
             && edits.iter().any(|e| matches!(e,
-                KernelCurveEditV2::Chamfer2d { .. } | KernelCurveEditV2::Chamfer2dDirected { .. }))
+                KernelCurveEditV2::Fillet2dDirected { engineering: true, .. } | KernelCurveEditV2::Chamfer2d { .. } | KernelCurveEditV2::Chamfer2dDirected { .. }))
         {
-            return Err(unsupported("authored chamfer requires a single atomic corner edit"));
+            return Err(unsupported("authored corner requires a single atomic edit"));
         }
         let mut stage = Staged {
             session: self,

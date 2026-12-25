@@ -886,6 +886,7 @@ fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
                 "positions":d.mesh.positions, "normals":d.mesh.normals,
                 "indices":d.mesh.indices, "edges":d.mesh.edges,
                 "triangleFaceIds":d.triangle_face_ids, "edgeSegmentIds":d.edge_segment_ids,
+                "topologyVertices":body.vertices.iter().map(|v|json!({"id":v.id,"position":[v.position.x,v.position.y,v.position.z]})).collect::<Vec<_>>(),
             }),
             Err(e) => json!({"kind":"body","status":"unavailable","code":"tessellationRejected","message":e.to_string()}),
         },

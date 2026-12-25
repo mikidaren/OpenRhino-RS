@@ -188,6 +188,20 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
         let profile = super::fillet::edge_chamfer::axial_profile(body, geometry_tol)?;
         return profile_display(body, &profile, tol);
     }
+    if super::sweep_extrude::wall_candidate(body) {
+        let mut mesh=display_mesh(&body.id);
+        let mut ids=Vec::new();
+        for f in &body.faces{
+            let Surface3D::NurbsSurface{surface}=&f.surface else {unreachable!()};
+            let part=spline_grid_mesh(surface,&body.id,f.orientation,tol)?;
+            if ids.len()+part.triangle_count()>MAX_TRIANGLES{return Err(deg("wall display budget exceeded"));}
+            ids.extend(std::iter::repeat_n(f.id.clone(),part.triangle_count()));
+            let base=mesh.positions.len() as u32;
+            mesh.positions.extend(part.positions);mesh.normals.extend(part.normals);
+            mesh.indices.extend(part.indices.into_iter().map(|i|i+base));
+        }
+        return finish(body,mesh,ids,tol);
+    }
     if super::validate::ruled_strip_target(body) {
         return ruled_strip_display::display(body, tol);
     }

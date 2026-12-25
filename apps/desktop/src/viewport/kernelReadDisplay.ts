@@ -4,7 +4,7 @@ import {mountNativeBatchGhostV2,type NativeBatchGhostV2} from "./nativeBatchGhos
 import * as THREE from "three";
 import {exactGroupEntityIdsV2} from "../app/exactGroupEditV2";
 import {collectExactSubMarquee} from "./exactSubMarquee";
-import {frontEdgeIndex,localSelectionOverlay} from "./kernelLocalSelectionV2";
+import {frontEdgeIndex,frontNativeVertex,localSelectionOverlay} from "./kernelLocalSelectionV2";
 import {marqueeRectFromState,computeMarqueeCurveSelection,type MarqueeState} from "./marqueeSelect";
 import {meshMarqueeTest} from "./marqueeMesh";
 import type {PaneRect} from "./osnap";
@@ -120,6 +120,7 @@ export class KernelReadDisplay {
   #curve=new THREE.LineBasicMaterial({color:0x3a4658});
   #mode:DisplayMode="shaded";
   #selectedSurface=new THREE.MeshStandardMaterial({color:0xffd43b,roughness:.75,emissive:0x4d3b00,emissiveIntensity:.65,side:THREE.DoubleSide});
+  #selectedVertex=new THREE.PointsMaterial({color:0xffd43b,size:8,sizeAttenuation:false});
   #selectedWire=new THREE.LineBasicMaterial({color:0xffd43b});
   #selectedCurveWire=new THREE.LineBasicMaterial({color:0x11bde8});
 
@@ -288,7 +289,7 @@ export class KernelReadDisplay {
     this.#selectedCurveWire.clippingPlanes=planes;
     this.#localFace.clippingPlanes=planes;
     this.#selectedSurface.clippingPlanes=planes;
-    this.#selectedWire.clippingPlanes=planes;
+    this.#selectedWire.clippingPlanes=planes;this.#selectedVertex.clippingPlanes=planes;
     this.#native?.setClipping(planes);
     if(planes.length)this.setExactCurveHighlightV2();
   }
@@ -309,6 +310,14 @@ export class KernelReadDisplay {
     if(!hit||!("resident" in hit))return hit;
     const {resident,kind,index}=hit;
     if(resident.version!==2)return claim;
+    if(edgeRadius>0&&resident.cache.topologyVertices?.length){
+      const blockers=[...this.#residents.map(r=>r.surface),...ordinary,...(this.#native?.occluders??[])].filter(objectVisible);
+      const v=frontNativeVertex(resident.cache,resident.surface,hit.hit.point,ray,camera,edgeRadius,blockers);
+      if(v){
+        const pick=binding.resolve(resident.cache,"vertex",v.index);
+        return pick?{claimed:true,pick,point:v.point}:claim;
+      }
+    }
     const pick=binding.resolve(resident.cache,kind,index);
     if(!pick)return claim;
     const point=hit.hit.point;
@@ -464,7 +473,7 @@ export class KernelReadDisplay {
         const resident=this.#bodyById.get(selection.bodyId),key=JSON.stringify([selection.bodyId,selection.kind,selection.id]);
         if(!resident||!objectVisible(resident.surface)||this.#native?.modelStyle(selection.bodyId)?.locked||seen.has(key))continue;
         seen.add(key);
-        const overlay=localSelectionOverlay(resident.cache,selection,this.#localFace,this.#selectedWire);
+        const overlay=localSelectionOverlay(resident.cache,selection,this.#localFace,this.#selectedWire,this.#selectedVertex);
         if(overlay){resident.surface.parent!.add(overlay);this.#localOverlays.push(overlay);}
       }
     }
@@ -618,7 +627,7 @@ export class KernelReadDisplay {
       const row=this.#bodyById.get(bodyId),cache=view.caches.find(c=>c.bodyId===bodyId);
       if(!row||row.cache!==cache||!allowed(bodyId,allowBody)||!objectVisible(row.surface)||
          !unique(JSON.stringify([bodyId,kind,id])))return;
-      const index=(kind==="face"?row.cache.triangleFaceIds:row.cache.edgeSegmentIds).indexOf(id);
+      const index=kind==="vertex"?(row.cache.topologyVertices?.findIndex(v=>v.id===id)??-1):(kind==="face"?row.cache.triangleFaceIds:row.cache.edgeSegmentIds).indexOf(id);
       if(index<0)return;
       const pick=binding.resolve(row.cache,kind,index);
       if(!pick||pick.bodyId!==bodyId||pick.kind!==kind||pick.id!==id||binding.ownsBody(pick))return;
@@ -632,7 +641,7 @@ export class KernelReadDisplay {
    * Reject organized or incomplete documents instead of selecting part of
    * a Group/Block, or silently leaving out unavailable display geometry. */
   selectLooseRootsV2(binding:KernelViewportV2Binding,filter:ExactRootSelectionFilterV2,
-      allowBody:(id:string)=>boolean,allowCurve:(id:string)=>boolean,allowPoint=allowCurve):ExactRootSelectionResultV2 {
+      allowBody:(id:string)=>boolean,allowCurve:(id:string)=>boolean,allowPoint=allowCurve,onlyIds?:ReadonlySet<string>):ExactRootSelectionResultV2 {
     const {view}=binding, graph=view.documentGraph, read=binding.curve?.readLease;
     const epoch=this.#commandSelectionEpoch;
     const refused=(reason:string):ExactRootSelectionResultV2=>({kind:"refused",reason});
@@ -640,12 +649,12 @@ export class KernelReadDisplay {
       !!this.group.parent&&objectVisible(this.group)&&!this.#wire.clippingPlanes?.length&&!this.#activeMasks.size;
     if(!current()||!read||binding.orderedPicking)return refused("Current unmasked exact renderer is unavailable.");
     if(graph?.status==="unavailable")return refused("Native document organization is unavailable.");
-    if(graph?.status==="ready"&&(graph.groups.length||graph.instances.some(row=>row.owner.kind==="model"))||
+    if(!onlyIds&&graph?.status==="ready"&&(graph.groups.length||graph.instances.some(row=>row.owner.kind==="model"))||
       binding.groupEdit?.current(view))return refused("Selection of Groups and Block occurrences is not supported by this command.");
     const definitions=new Set(graph?.status==="ready"?graph.objects.filter(r=>r.owner.kind!=="model").map(r=>r.entityId):[]);
     const eligible=(id:string,allow:(id:string)=>boolean)=>{
       const style=this.#native?.modelStyle(id);
-      return !definitions.has(id)&&allow(id)&&!style?.hidden&&!style?.locked;
+      return (!onlyIds||onlyIds.has(id))&&!definitions.has(id)&&allow(id)&&!style?.hidden&&!style?.locked;
     };
     if(view.unavailable.some(r=>(r.kind==="body"?filter==="all":filter!=="point")&&
         eligible(r.entityId,r.kind==="body"?allowBody:allowCurve)))
@@ -933,6 +942,6 @@ export class KernelReadDisplay {
     this.group.removeFromParent();
     this.pointDisplay.dispose();
     this.#surface.dispose();this.#wire.dispose();this.#curve.dispose();this.#selectedCurveWire.dispose();
-    this.#selectedSurface.dispose();this.#selectedWire.dispose();this.#localFace.dispose();
+    this.#selectedSurface.dispose();this.#selectedWire.dispose();this.#selectedVertex.dispose();this.#localFace.dispose();
   }
 }

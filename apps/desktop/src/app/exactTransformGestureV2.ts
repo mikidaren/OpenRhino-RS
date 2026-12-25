@@ -25,7 +25,7 @@ type BatchTransform =
   | {kind:"scale_reference";world_pivot:Vec3;axes:Axes;reference_length:number;target_length:number}
   | {kind:"mirror";world_axis:Axis;world_coordinate:number}
   | {kind:"mirror_plane";world_origin:Vec3;world_normal:Vec3};
-export type SubobjectTargetV2={kind:"face";body:string;face:string}|{kind:"edge";body:string;edge:string};
+export type SubobjectTargetV2={kind:"face";body:string;face:string}|{kind:"edge";body:string;edge:string}|{kind:"vertex";body:string;vertex:string};
 export type ExactSubobjectSelectionV2={pick:import("./kernelReadProjectionV2").KernelDisplayPickV2;center:CPlanePt;target:SubobjectTargetV2;layer?:string;objectId?:string};
 export type ExactTransformCommandV2=ExactMoveMm
   | {type:"transform_batch";targets:readonly ExactBatchTargetV2[];transform:BatchTransform}
@@ -34,7 +34,7 @@ export type ExactTransformCommandV2=ExactMoveMm
   | {type:"transform_subobject";target:SubobjectTargetV2;transform:BatchTransform};
 export function resolveExactSubobjectSelectionV2(
   snapshot:ReturnType<ReturnType<typeof import("./exactInteractionSelectionV2").createExactInteractionSelectionV2>["get"]>,
-  binding:ReturnType<typeof import("./kernelViewportV2").bindKernelViewportV2>,
+  binding:ReturnType<typeof import("./kernelViewportV2").bindKernelViewportV2>&{owns?:(pick:ExactSubobjectSelectionV2["pick"])=>boolean},
 ):ExactSubobjectSelectionV2|undefined{
   const body=snapshot.body;
   if(snapshot.view!==binding.view||body?.intent!=="subObject")return;
@@ -44,11 +44,13 @@ export function resolveExactSubobjectSelectionV2(
   const validEdge=pick.kind==="edge"&&!binding.ownsBody(pick)&&
     pick.documentId===binding.view.documentId&&pick.revision===binding.view.revision&&
     cache.edgeSegmentIds.includes(pick.id);
-  if(!validFace&&!validEdge)return;
+  const validVertex=pick.kind==="vertex"&&binding.owns?.(pick)===true;
+  if(!validFace&&!validEdge&&!validVertex)return;
   const target:SubobjectTargetV2=pick.kind==="face"
     ?{kind:"face",body:pick.bodyId,face:pick.id}
-    :{kind:"edge",body:pick.bodyId,edge:pick.id};
+    :pick.kind==="vertex"?{kind:"vertex",body:pick.bodyId,vertex:pick.id}:{kind:"edge",body:pick.bodyId,edge:pick.id};
   const grip=exactSubGripFrameV2(cache,pick);
+  if(validVertex&&!grip)return; // A native vertex has its own precise displayed world position.
   const center:CPlanePt=grip?.center??[cache.placement.origin.x,cache.placement.origin.y,cache.placement.origin.z];
   const graph=binding.view.documentGraph;
   const layer=graph?.status==="ready"?(graph.objects.find(o=>o.entityId===pick.bodyId)?.layer??graph.layers.find(l=>l.visible&&!l.locked)?.id):undefined;
@@ -58,7 +60,7 @@ export function resolveExactSubobjectSelectionV2(
 export function exactSubobjectTransformCommandV2(sub:ExactSubobjectSelectionV2,transform:BatchTransform,copy:boolean):ExactTransformCommandV2{
   if(copy){
     const d=transform.kind==="move"?transform.world_displacement:{x:0,y:0,z:0};
-    return {type:"extract_subobject",source:sub.target,output_id:`${sub.pick.kind==="face"?"sheet":"crv"}_${crypto.randomUUID().slice(0,8)}`,
+    return {type:"extract_subobject",source:sub.target,output_id:`${sub.pick.kind==="face"?"sheet":sub.pick.kind==="vertex"?"pt":"crv"}_${crypto.randomUUID().slice(0,8)}`,
       world_displacement:d,...(sub.layer&&sub.objectId?{layer:sub.layer,object_id:sub.objectId}:{})};
   }
   return {type:"transform_subobject",target:sub.target,transform};

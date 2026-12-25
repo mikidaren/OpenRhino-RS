@@ -1,5 +1,6 @@
 import {createGumballCopyPreview} from "./gumballCopyPreview";
 import type {ExactGumballExtrudeGestureV2} from "../app/exactGumballExtrudeV2";
+import {exactSubGripFrameV2} from "../app/exactSubGripFrameV2";
 import {exactSubGripDragV2} from "./exactSubGripDragV2";
 import * as THREE from "three";
 import type { Pt } from "../core/geometry/math";
@@ -36,6 +37,7 @@ export function createGumballGestureSession(host: GumballGestureHost) {
   const numeric = createGumballGestureNumeric(host, {
     settleSurfaceExtrude, resetCustomGumballPivot, cancelFaceDrag, clearPushPullPreview, clearCopyPreview:copyPreview.clear,
     clearGumballExtrudeGhost, applySubObjectPushPullPreview, finishGumballDrag, applyGumballPreview,
+    subTransformSnapshot:()=>subTransform?.snap,cancelSubTransform:()=>{if(subTransform)cancelHandleDrag();},
     hasExactSubGrip:()=>!!grip,resetExactSubGrip:()=>{grip?.owner.sample(0);},
     finishExactSubGrip(distance){
       const active=grip,pivot=pivotRef.current;if(!active||!pivot)return;
@@ -72,6 +74,11 @@ export function createGumballGestureSession(host: GumballGestureHost) {
   let subExtract:{pick:NonNullable<typeof exactUi.current.exactSubPickV2>;start:THREE.Vector3}|undefined;
   let subTransform:{pick:NonNullable<typeof exactUi.current.exactSubPickV2>;snap:GumballSnapshot;translate:boolean}|undefined;
   function cancelSubGrip(){
+    if(subTransform||subExtract){
+      if(host.gumballNumericRef.current?.exactComponent)numeric.cancelGumballNumericInput();
+      else cancelHandleDrag();
+      return true;
+    }
     if(!grip)return false;
     if(host.gumballNumericRef.current?.exactSubGrip)numeric.cancelGumballNumericInput();
     else grip.owner.cancel();
@@ -161,7 +168,13 @@ export function createGumballGestureSession(host: GumballGestureHost) {
         gumballDraggingRef.current=true;setGumballCopy(true);setGumballDraggingUi(true);updateControlsEnabled();
         preview.paintExactSubExtractGhost(sub,new THREE.Vector3());return;
       }
-      const isDirectGrip=handle.kind==="move"&&(sub.kind==="edge"||(sub.kind==="face"&&handle.axisIndex===2));
+      // Moving along an edge translates its endpoints; MoveEdge offsets its
+      // two support planes and therefore only accepts transverse displacement.
+      const axis=handle.axisLocal.clone().applyQuaternion(pivot.quaternion).normalize();
+      const cache=sub.kind==="edge"&&handle.kind==="move"?view?.caches.find(c=>c.bodyId===sub.bodyId):undefined;
+      const tangent=cache&&exactSubGripFrameV2(cache,sub)?.tangent;
+      const alongEdge=tangent&&Math.abs(axis.dot(new THREE.Vector3(...tangent)))>=1-1e-8;
+      const isDirectGrip=handle.kind==="move"&&((sub.kind==="edge"&&!alongEdge)||(sub.kind==="face"&&handle.axisIndex===2));
       if(!isDirectGrip){
         if(handle.kind==="move"||handle.kind==="plane"||handle.kind==="rotate"||handle.kind==="scale"){
           subTransform={pick:sub,snap:buildGumballSnapshot({mode:gumballModeForHandleKind(handle.kind),pivot,pickedMeshes:[],pickedCurves:[]}),translate:translateSub};
@@ -169,7 +182,6 @@ export function createGumballGestureSession(host: GumballGestureHost) {
         }
         gumballRef.current?.cancelDrag();return;
       }
-      const axis=handle.axisLocal.clone().applyQuaternion(pivot.quaternion).normalize();
       const lease=exactUi.current.onBeginExactSubGripV2?.(sub,axis.toArray());
       if(!lease||!host.paintGrip){lease?.cancel();gumballRef.current?.cancelDrag();return;}
       let detached=false;

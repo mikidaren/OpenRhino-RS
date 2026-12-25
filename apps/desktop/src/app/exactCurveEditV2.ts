@@ -1,3 +1,4 @@
+import {filletLinePair,tuple,sub,dot as worldDot} from "./exactFilletLinePairV2";
 import {parseModelLength,type MeasurementUnit} from "../core/measurement";
 import type {ExactEditAuthorityV2} from "./exactEditV2";
 import type {KernelDisplayPlacementV2} from "./kernelReadProjectionV2";
@@ -115,7 +116,7 @@ export type ExactCornerCurveV2=Readonly<{
 }>;
 export type ExactCornerCommandV2=Readonly<{type:"curve_edit";edits:readonly [{
   incoming:string;outgoing:string;connector:string;chart:Chart;extend:true;
-}&({operation:"fillet_2d_directed";radius:number}|{operation:"chamfer_2d_directed";first_setback:number;second_setback:number})]}>;
+}&({operation:"fillet_2d_directed";radius:number;engineering?:true;reverse_incoming?:true;reverse_outgoing?:true}|{operation:"chamfer_2d_directed";first_setback:number;second_setback:number})]}>;
 
 export function updateExactCornerOptionsV2(name:ExactPickedCornerNameV2,previous:ExactCornerOptionsV2,
     raw:string,units:MeasurementUnit):ExactCornerOptionsV2|undefined{
@@ -165,9 +166,19 @@ export function planExactPickedCornerV2(name:ExactPickedCornerNameV2,opts:ExactC
   const chart=copyChart(chartInput);
   if(opts.join)return refused("Join=Yes needs a native mixed-curve join");
   if(!opts.trim)return refused("Trim=No needs a native connector-only edit");
-  if(!chart)return refused("the active CPlane is not a certified cardinal chart");
   if(a.cache.entityId===b.cache.entityId)return refused("pick two distinct lines");
   if(!id(connector)||connector===a.cache.entityId||connector===b.cache.entityId)return refused("invalid connector identity");
+  if(name==="Fillet"){
+    const pair=filletLinePair(a.cache,b.cache);
+    if("error" in pair)return refused(pair.error!);
+    const signA=worldDot(sub(tuple(a.point),pair.corner),pair.u),signB=worldDot(sub(tuple(b.point),pair.corner),pair.v);
+    if(!signA||!signB||!Number.isFinite(signA)||!Number.isFinite(signB))return refused("pick a retained side away from the support intersection");
+    const first=signA<0,second=signB<0;
+    return {kind:"ready",command:{type:"curve_edit",edits:[{operation:"fillet_2d_directed",
+      incoming:(first?a:b).cache.entityId,outgoing:(first?b:a).cache.entityId,connector,chart:chartInput,extend:true,
+      radius:opts.first,engineering:true,...(first===second?(first?{reverse_outgoing:true}:{reverse_incoming:true}):{})}]}};
+  }
+  if(!chart)return refused("the active CPlane is not a certified cardinal chart");
   const dot=(u:XYZ,v:XYZ)=>u.x*v.x+u.y*v.y+u.z*v.z;
   const diff=(u:XYZ,v:XYZ)=>({x:u.x-v.x,y:u.y-v.y,z:u.z-v.z});
   const read=(h:ExactCornerCurveV2)=>{
@@ -198,7 +209,7 @@ export function planExactPickedCornerV2(name:ExactPickedCornerNameV2,opts:ExactC
   if(first===second)return refused("the native directed edit cannot preserve both selected retained sides");
   const incoming=(first?a:b).cache.entityId,outgoing=(first?b:a).cache.entityId;
   const common={incoming,outgoing,connector,chart,extend:true as const};
-  return {kind:"ready",command:{type:"curve_edit",edits:[name==="Fillet"?{...common,operation:"fillet_2d_directed",radius:opts.first}:
+  return {kind:"ready",command:{type:"curve_edit",edits:[
     {...common,operation:"chamfer_2d_directed",first_setback:first?opts.first:opts.second,second_setback:first?opts.second:opts.first}]}};
 
 }

@@ -4,11 +4,17 @@ import {
   type KernelReadLeaseV2,type KernelReadProjectionV2,type KernelRenderCacheV2,
 } from "./kernelReadProjectionV2";
 
+export function nativeSubobjectTargetV2({kind,bodyId:body,id}:KernelDisplayPickV2){
+  if(kind==="vertex")return {kind,body,vertex:id};
+  if(kind==="edge")return {kind,body,edge:id};
+  return {kind,body,face:id};
+}
+
 type Vector = Readonly<{x:number;y:number;z:number}>;
 type Viewport = Readonly<{
   view:KernelReadProjectionV2;
   ownsBody?(pick:KernelDisplayPickV2):boolean;
-  resolve(cache:KernelRenderCacheV2,kind:"face"|"edge",index:number):KernelDisplayPickV2|undefined;
+  resolve(cache:KernelRenderCacheV2,kind:KernelDisplayPickV2["kind"],index:number):KernelDisplayPickV2|undefined;
 }>;
 type Selection = Readonly<{intent:"body"|"subObject";picks:readonly KernelDisplayPickV2[]}>;
 type Resolution =
@@ -46,7 +52,7 @@ export function bindExactSubobjectEditV2(
     const current=currentLease();
     return current?.documentId===view.documentId&&current.revision===view.revision?current:undefined;
   };
-  function resolve(cache:KernelRenderCacheV2,kind:"face"|"edge",index:number) {
+  function resolve(cache:KernelRenderCacheV2,kind:KernelDisplayPickV2["kind"],index:number) {
     const current=active();
     if(!current)return;
     const authored=kernelDisplayPickV2(view,cache,kind,index,current);

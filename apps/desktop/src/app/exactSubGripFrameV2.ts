@@ -12,6 +12,11 @@ export function exactSubGripFrameV2(cache:KernelRenderCacheV2,pick:KernelDisplay
   if(cache.bodyId!==pick.bodyId)return;
   const {placement:p}=cache, x=at(p.x_axis),y=at(p.y_axis),z=at(p.normal);
   const direction=(v:Vector3)=>x.clone().multiplyScalar(v.x).addScaledVector(y,v.y).addScaledVector(z,v.z);
+  if(pick.kind==="vertex"){
+    const row=cache.topologyVertices?.find(v=>v.id===pick.id);
+    if(!row)return;
+    return {center:direction(vector(row.position)).add(at(p.origin)).toArray(),normal:[0,0,1]};
+  }
   const center=new Vector3(), normal=new Vector3(); let weight=0;let edgeDirection:Vector3|undefined;
   if(pick.kind==="face"){
     const boundary=new Map<string,{a:Vector3;b:Vector3;count:number}>();

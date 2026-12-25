@@ -161,7 +161,7 @@ export function createPointerRelease(
       if ((down.sessionAtDown?.exactDocumentPoint||sessionRef.current?.exactDocumentPoint) &&
           down.sessionAtDown!==sessionRef.current) return;
       /* Interactive LMB click: snapped 3D point pick (no marquee / object select). */
-      if (dist < 5) {
+      if (dist < 5 || (down.sessionAtDown===sessionRef.current && sessionRef.current?.exactCurveConstruction?.dragToPick)) {
         if(down.packedProofAtDown){
           const old=down.packedProofAtDown,live=packedProofRead.current?.();
           if(!live||old.session!==live.session||old.geometryRevision!==live.geometryRevision||

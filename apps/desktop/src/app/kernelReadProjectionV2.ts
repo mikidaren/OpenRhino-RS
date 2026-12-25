@@ -7,6 +7,7 @@ export type KernelDisplayPlacementV2 = Readonly<{origin: Xyz; x_axis: Xyz; y_axi
 export type KernelRenderCacheV2 = Readonly<{
   bodyId: string;
   planarSheet?:boolean;
+  topologyVertices?: readonly Readonly<{id:string;position:Tuple}>[];
   placement: KernelDisplayPlacementV2;
   positions: readonly Tuple[];
   normals: readonly Tuple[];
@@ -50,7 +51,7 @@ export type KernelReadProjectionV2 = KernelReadLeaseV2 & Readonly<{
   undoDepth: number;
   redoDepth: number;
 }>;
-export type KernelDisplayPickV2 = KernelReadLeaseV2 & Readonly<{bodyId: string; kind: "face" | "edge"; id: string}>;
+export type KernelDisplayPickV2 = KernelReadLeaseV2 & Readonly<{bodyId: string; kind: "face" | "edge" | "vertex"; id: string}>;
 
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -97,6 +98,18 @@ function cloneVector<T>(value: unknown, accept: (item: unknown) => item is T): r
   return Object.freeze(result);
 }
 
+function nativeVertices(value:unknown):KernelRenderCacheV2["topologyVertices"] {
+  if(!Array.isArray(value))return;
+  const ids=new Set<string>(),rows=[];
+  for(const row of value){
+    if(!record(row)||!identity(row.id)||ids.has(row.id))return;
+    const position=cloneTuples([row.position])?.[0];
+    if(!position)return;
+    ids.add(row.id);rows.push(Object.freeze({id:row.id,position}));
+  }
+  return Object.freeze(rows);
+}
+
 function readyBody(bodyId: string, display: Record<string, unknown>): KernelRenderCacheV2 | undefined {
   const placement = clonePlacement(display.placement);
   const positions = cloneTuples(display.positions);
@@ -108,7 +121,8 @@ function readyBody(bodyId: string, display: Record<string, unknown>): KernelRend
   const edgeSegmentIds = cloneVector(display.edgeSegmentIds, identity);
   if (!indices?.length || !triangleFaceIds || indices.length !== triangleFaceIds.length * 3 ||
       !edgeSegmentIds || edges.length !== edgeSegmentIds.length * 2) return;
-  return Object.freeze({bodyId, placement, positions, normals, indices, edges, triangleFaceIds, edgeSegmentIds,...(typeof display.planarSheet==="boolean"?{planarSheet:display.planarSheet}:{})});
+  const topologyVertices=nativeVertices(display.topologyVertices);
+  return Object.freeze({bodyId,...(topologyVertices?{topologyVertices}:{}), placement, positions, normals, indices, edges, triangleFaceIds, edgeSegmentIds,...(typeof display.planarSheet==="boolean"?{planarSheet:display.planarSheet}:{})});
 }
 
 /** Validate a derived body display without inventing document authority. */
@@ -318,13 +332,13 @@ export function projectKernelReadDeltaV2(
 export function kernelDisplayPickV2(
   view: KernelReadProjectionV2 | undefined,
   cache: KernelRenderCacheV2,
-  kind: "face" | "edge",
+  kind: KernelDisplayPickV2["kind"],
   index: number,
   current: KernelReadLeaseV2,
 ): KernelDisplayPickV2 | undefined {
   if (!view || view.documentId !== current.documentId || view.revision !== current.revision ||
       !view.caches.includes(cache) || !counter(index)) return;
-  const id = (kind === "face" ? cache.triangleFaceIds : cache.edgeSegmentIds)[index];
+  const id = kind === "vertex" ? cache.topologyVertices?.[index]?.id : (kind === "face" ? cache.triangleFaceIds : cache.edgeSegmentIds)[index];
   if (!id) return;
   return Object.freeze({bodyId: cache.bodyId, kind, id, documentId: view.documentId, revision: view.revision});
 }

@@ -238,6 +238,7 @@ fn default_true() -> bool { true }
 pub enum SubobjectTargetV2 {
     Face { body: EntityIdV2, face: FaceId },
     Edge { body: EntityIdV2, edge: EdgeId },
+    Vertex { body: EntityIdV2, vertex: super::VertexId },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

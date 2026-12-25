@@ -12,7 +12,7 @@ use super::*;
 use crate::brep::v2::{
     sweep_extrude::{
         create_extrude_profile, create_extrude_profile_open, create_planar_srf, create_sweep1,
-        PlanarProfile, ProfileSegment,
+        sweep_curve_wall, PlanarProfile, ProfileSegment,
     },
     Face, LoopId, PCurve2D, ShellKind, Surface3D,
 };
@@ -171,7 +171,7 @@ fn closed_linear_profile(id: BodyId, curve: &NurbsCurve, delta: Vec3) -> Result<
             .is_some_and(|knots| knots.windows(2).all(|x| x[0] < x[1]))
     {
         return Err(unsupported(
-            "Choose a closed circle or continuous closed planar line chain for a solid extrusion.",
+            "Choose a closed circle or continuous closed planar line chain for an uncapped extrusion.",
         ));
     }
     let origin = control[0].pos;
@@ -313,7 +313,14 @@ fn open_sweep(id: BodyId, curve: NurbsCurve, delta: Vec3) -> Result<BrepBodyV2> 
         start: Vec3::zero(),
         end: delta,
     };
-    let mut body = create_sweep1(id, &rail, &profile, GEOMETRY_TOLERANCE)?;
+    let mut body = if profile.closed
+        || profile.start_point().distance(profile.end_point()) <= GEOMETRY_TOLERANCE
+    {
+        sweep_curve_wall(id, &profile, delta, GEOMETRY_TOLERANCE)?
+    } else {
+        create_sweep1(id.clone(), &rail, &profile, GEOMETRY_TOLERANCE)
+            .or_else(|_| sweep_curve_wall(id, &profile, delta, GEOMETRY_TOLERANCE))?
+    };
     body.placement = RigidPlacement::try_from(Plane {
         origin,
         ..Plane::xy()
@@ -324,7 +331,20 @@ fn open_sweep(id: BodyId, curve: NurbsCurve, delta: Vec3) -> Result<BrepBodyV2> 
 fn extrude_curve(id: BodyId, curve: &Curve3D, delta: Vec3) -> Result<BrepBodyV2> {
     match curve {
         Curve3D::Line { start, end } => line_sheet(id, *start, *end, delta),
-        Curve3D::Circle { frame, radius } => circle_profile(id, *frame, *radius, delta),
+        Curve3D::Circle { frame, radius } => {
+            // Some analytic wall families do not have a cold-read certificate;
+            // an exact rational conic uses the same open-wall path as ellipses.
+            if let Ok(body) = circle_profile(id.clone(), *frame, *radius, delta) {
+                if validate::validate(&body, GEOMETRY_TOLERANCE).is_ok() {
+                    return Ok(body);
+                }
+            }
+            open_sweep(
+                id,
+                crate::nurbs_ellipse(*frame, *radius, *radius).map_err(BrepV2Error::from)?,
+                delta,
+            )
+        }
         Curve3D::NurbsCurve { curve } if curve.closed => {
             closed_linear_profile(id.clone(), curve, delta)
                 .or_else(|_| open_sweep(id, curve.clone(), delta))
@@ -347,9 +367,15 @@ fn extrude_curve(id: BodyId, curve: &Curve3D, delta: Vec3) -> Result<BrepBodyV2>
             .map_err(BrepV2Error::from)?;
             open_sweep(id, curve, delta)
         }
-        _ => Err(unsupported(
-            "Choose an open line/arc/spline, closed circle or closed planar line chain.",
-        )),
+        Curve3D::Ellipse {
+            frame,
+            radius_x,
+            radius_y,
+        } => {
+            let curve =
+                crate::nurbs_ellipse(*frame, *radius_x, *radius_y).map_err(BrepV2Error::from)?;
+            open_sweep(id, curve, delta)
+        }
     }
 }
 fn check_destination(

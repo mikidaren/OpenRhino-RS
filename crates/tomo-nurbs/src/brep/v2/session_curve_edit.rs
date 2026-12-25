@@ -259,6 +259,13 @@ pub enum KernelCurveEditV2 {
         chart: KernelLocalPlaneV2,
         radius: f64,
         extend: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        reverse_incoming: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        reverse_outgoing: bool,
+        /// Resolve two world-space supports at native modelling precision.
+        #[serde(default, skip_serializing_if = "is_false")]
+        engineering: bool,
     },
     #[serde(rename = "chamfer_2d_directed")]
     Chamfer2dDirected {
@@ -383,7 +390,7 @@ pub enum KernelCurveEditV2 {
         pick: [f64; 2],
         distance: Option<f64>,
         /// Fixed-distance native line only; left then right of source traversal.
-        #[serde(default, skip_serializing_if = "offset_one_side")]
+        #[serde(default, skip_serializing_if = "is_false")]
         both_sides: bool,
         output_prefix: EntityIdV2,
     },
@@ -422,8 +429,8 @@ pub enum KernelCurveEditV2 {
 }
 
 // Old single-side command and checkpoint witnesses retain their serialized form.
-fn offset_one_side(both_sides: &bool) -> bool {
-    !*both_sides
+fn is_false(flag: &bool) -> bool {
+    !*flag
 }
 
 // Internally tagged derives can accept positional arrays containing an

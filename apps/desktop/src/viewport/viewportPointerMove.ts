@@ -121,6 +121,13 @@ export function createPointerMove(
       return;
     }
 
+    if (down?.button===0 && e.buttons===1 && down.interactive &&
+        down.sessionAtDown===sessionRef.current && sessionRef.current?.exactCurveConstruction?.dragToPick) {
+      if (paneAtClient(e.clientX,e.clientY)===down.pane)
+        hoverAt(e.clientX,e.clientY,down.pane,e.shiftKey,wrap.getBoundingClientRect(),false);
+      return;
+    }
+
     /* Left-drag on empty space: window / crossing marquee */
     if (
       down &&

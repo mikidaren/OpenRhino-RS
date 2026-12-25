@@ -8,14 +8,19 @@ const geometry=(coords:number[])=>new T.BufferGeometry().setAttribute("position"
 /** Pure presentation derived from a body-qualified authored ID. The overlay is
  * parented to the resident so all coordinates remain placement-local. */
 export function localSelectionOverlay(cache:KernelRenderCacheV2,pick:KernelDisplayPickV2,
-    fill:T.Material,stroke:T.Material):T.Group|undefined {
+    fill:T.Material,stroke:T.Material,vertex?:T.PointsMaterial):T.Group|undefined {
   const root=new T.Group();
   const line=(coords:number[],name:string)=>{
     if(!coords.length)return;
     const item=new T.LineSegments(geometry(coords),stroke);
     item.name=name;item.renderOrder=3;root.add(item);
   };
-  if(pick.kind==="edge"){
+  if(pick.kind==="vertex"){
+    const row=cache.topologyVertices?.find(v=>v.id===pick.id);
+    if(!vertex||!row)return;
+    const marker=new T.Points(geometry([...row.position]),vertex);
+    marker.name="exact-selected-vertex";marker.renderOrder=3;root.add(marker);
+  } else if(pick.kind==="edge"){
     const chords:number[]=[];
     cache.edgeSegmentIds.forEach((id,i)=>{if(id===pick.id)chords.push(...cache.edges[2*i],...cache.edges[2*i+1]);});
     line(chords,"exact-selected-edge");
@@ -64,6 +69,30 @@ export function localSelectionOverlay(cache:KernelRenderCacheV2,pick:KernelDispl
     }
   }
   return root.children.length?root:undefined;
+}
+
+/** Resolve a visible native corner within the same component-pick aperture.
+ * Tessellation points never enter this table. Check occlusion at the corner
+ * itself: an edge of the rear shell may project into a front-face aperture. */
+export function frontNativeVertex(cache:KernelRenderCacheV2,surface:T.Object3D,hit:T.Vector3,
+    ray:T.Raycaster,camera:T.Camera,radius:number,blockers:T.Object3D[]){
+  if(!(radius>0)||!cache.topologyVertices?.length||
+      !(camera instanceof T.PerspectiveCamera||camera instanceof T.OrthographicCamera))return;
+  const probe=new T.Raycaster(undefined,undefined,ray.near,ray.far);probe.layers.mask=ray.layers.mask;
+  let best:{index:number;point:T.Vector3;offset:number;depth:number;id:string}|undefined;
+  for(const [index,row] of cache.topologyVertices.entries()){
+    const point=vec(row.position).applyMatrix4(surface.matrixWorld),offset=ray.ray.distanceSqToPoint(point);
+    if(offset>radius*radius||hit.distanceToSquared(point)>(1.75*radius)**2)continue;
+    const uv=point.clone().project(camera);
+    if(uv.z< -1||uv.z>1)continue;
+    probe.setFromCamera(new T.Vector2(uv.x,uv.y),camera);
+    const depth=probe.ray.origin.distanceTo(point),eps=Math.max(1e-7,depth*1e-7);
+    if(probe.intersectObjects(blockers,false).some(h=>h.point.clone().project(camera).z>=-1&&
+        (h.distance<depth-eps||(h.object!==surface&&h.distance<=depth+eps))))continue;
+    if(!best||offset<best.offset||(offset===best.offset&&(depth<best.depth||(depth===best.depth&&row.id<best.id))))
+      best={index,point,offset,depth,id:row.id};
+  }
+  return best;
 }
 
 /** Distinct topological edges may validly meet at one vertex; only reject

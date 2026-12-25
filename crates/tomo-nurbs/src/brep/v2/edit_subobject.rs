@@ -1020,9 +1020,30 @@ pub fn transform_edge(
     rebuild_planar_vertices(body, &moved, tolerance, OP)
 }
 
+/// Extract the world-space point of a durable B-Rep vertex, independently
+/// of the display tessellation and with the original body untouched.
+pub fn extract_vertex(body: &BrepBodyV2, id: &VertexId, displacement: Vec3) -> R<Vec3> {
+    let vertex = body.vertices.iter().find(|v| &v.id == id)
+        .ok_or_else(|| invalid("extract_vertex", "vertex not found on body"))?;
+    let point = body.placement.world_point(vertex.position)? + displacement;
+    if !finite(point) { return Err(invalid("extract_vertex", "copied point is not finite")); }
+    Ok(point)
+}
+
+/// Deform only the incident topology with the same validated native rebuild
+/// used by face/edge manipulation (including warped planar quadrilaterals).
+pub fn transform_vertex(body: &BrepBodyV2, id: &VertexId, transform: &BatchTransformV2,
+                        tolerance: f64) -> R<EditedBody> {
+    const OP: &str = "transform_vertex";
+    let vertex = body.vertices.iter().find(|v| &v.id == id)
+        .ok_or_else(|| invalid(OP, "vertex not found on body"))?;
+    let pos = map_local(body.placement, vertex.position, transform, OP)?;
+    rebuild_planar_vertices(body, &BTreeMap::from([(id.clone(),pos)]), tolerance, OP)
+}
+
 pub fn target_body(target: &SubobjectTargetV2) -> &super::command::EntityIdV2 {
     match target {
-        SubobjectTargetV2::Face { body, .. } | SubobjectTargetV2::Edge { body, .. } => body,
+        SubobjectTargetV2::Face { body, .. } | SubobjectTargetV2::Edge { body, .. } | SubobjectTargetV2::Vertex { body, .. } => body,
     }
 }
 

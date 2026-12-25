@@ -37,7 +37,7 @@ describe("exact picked corner",()=>{
     expect(f.execute).not.toHaveBeenCalled();
     await f.hover(up);
     const cmd={type:"curve_edit",edits:[{operation:"fillet_2d_directed",chart:frame,incoming:"left",outgoing:"up",
-      connector:"connector",radius:.5,extend:true}]};
+      connector:"connector",radius:.5,extend:true,engineering:true}]};
     expect(f.peek).toHaveBeenCalledWith(lease,"connector",cmd);
     expect(f.paint).toHaveBeenLastCalledWith({lease,cache:a});
     expect(f.execute).not.toHaveBeenCalled();
@@ -57,6 +57,14 @@ describe("exact picked corner",()=>{
     expect(f.execute.mock.calls[0]?.[1]).toMatchObject({edits:[{operation:"chamfer_2d_directed",incoming:"up",outgoing:"left",
       first_setback:1,second_setback:.3}]});
   });
+  it("preserves both far ends when both lines begin at the same corner",async()=>{
+    const a=line("left",xyz(0,0),-4,0), b=line("up",xyz(0,0),0,5);
+    const f=fixture(a,b);f.start("Fillet","Radius=.5","m",frame);
+    await f.pick(hit(a,-2,0));await f.pick(hit(b,0,3));
+    expect(f.execute.mock.calls[0]?.[1].edits[0]).toMatchObject({
+      incoming:"up",outgoing:"left",reverse_incoming:true,radius:.5});
+  });
+
   it("refuses unsupported Join=Yes or Trim=No without substituting another result",async()=>{
     const f=fixture();
     f.start("Fillet","Radius=.5","m",frame);
@@ -87,7 +95,7 @@ describe("exact picked corner",()=>{
     const f=fixture();
     f.start("Fillet","Radius=.5","m",frame);
     await f.pick(left);
-    await f.pick(hit(vertical,0,-1));
+    await f.pick(hit(vertical,0,0));
     await f.pick({...up,pick:{...up.pick,revision:7}});
     expect(f.execute).not.toHaveBeenCalled();
     f.start("Fillet","Radius=.5","m",frame);await f.pick(left);
@@ -99,8 +107,8 @@ describe("exact picked corner",()=>{
 
 describe("Fillet Rhino interactive radius",()=>{
   type Ports=Parameters<typeof createExactCornerToolV2>[0];
-  const interactiveFixture=(pre:readonly ReturnType<typeof hit>[]=[])=>{
-    const caches=new Map([[horizontal.entityId,horizontal],[vertical.entityId,vertical]]);
+  const interactiveFixture=(pre:readonly ReturnType<typeof hit>[]=[],a=horizontal,b=vertical)=>{
+    const caches=new Map([[a.entityId,a],[b.entityId,b]]);
     let session:InteractiveSessionState|null=null;
     const execute=vi.fn<Ports["execute"]>(async()=>({kind:"published"}));
     const peek=vi.fn<Ports["peek"]>(async()=>({cache:horizontal}));
@@ -123,12 +131,13 @@ describe("Fillet Rhino interactive radius",()=>{
     expect(mode).toMatchObject({commandName:"Fillet",stepIndex:2,canFinishWithEnter:true,
       prompt:"Fillet: drag mouse to adjust radius, click or press Enter to apply.",
       options:{Trim:"Yes",Join:"No"},selectedTargetIds:["left","up"],pickConstraint:{kind:"cplane"}});
-    expect(mode?.exactCurveConstruction).toBeDefined();
+    await vi.waitFor(()=>expect(f.paint).toHaveBeenLastCalledWith({lease,cache:horizontal}));
+    expect(mode?.exactCurveConstruction?.dragToPick).toBe(true);
     const construction=mode!.exactCurveConstruction!;
     const pointer:Pt=[-1,-1,0];
     const preview=construction.preview(pointer);
     expect(preview).not.toBeNull();
-    expect(preview!.guideLines.length).toBeGreaterThan(2);
+    expect(preview!.guideLines).toHaveLength(2); // The actual arc comes from the native read.
     expect(preview!.guideLines.slice(0,2).every(g=>g.dashed)).toBe(true);
     expect(preview!.dimensionLabel).toMatch(/^R /);
     const radius=Math.max(1e-4,Math.min(8*0.9,Math.hypot(1,1)*Math.sin(Math.PI/4)));
@@ -137,8 +146,24 @@ describe("Fillet Rhino interactive radius",()=>{
     await vi.waitFor(()=>expect(f.execute).toHaveBeenCalledTimes(1));
     expect(f.execute).toHaveBeenCalledWith(lease,{type:"curve_edit",edits:[{
       operation:"fillet_2d_directed",chart:frame,incoming:"left",outgoing:"up",
-      connector:"connector",radius,extend:true}]});
+      connector:"connector",radius,extend:true,engineering:true}]});
     expect(f.setSession).toHaveBeenLastCalledWith(null);
+  });
+
+  it("requests an immediate oblique native preview and repaints an ordinary drag radius without committing early",async()=>{
+    const a=line("a",xyz(3.17,4.21,12),-6,0),b=line("b",xyz(3.17,4.21,12),3,4);
+    const f=interactiveFixture([hit(a,-1,4.21),hit(b,5,6)],a,b);
+    f.start("Fillet","","m",frame);
+    await vi.waitFor(()=>expect(f.peek).toHaveBeenCalledTimes(1));
+    expect(f.session()?.centerArcPlane?.origin).toEqual([3.17,4.21,12]);
+    const mode=f.session()!.exactCurveConstruction!;
+    mode.hover!([2.6079,4.9043,12]);
+    await vi.waitFor(()=>expect(f.peek).toHaveBeenCalledTimes(2));
+    const edit=f.peek.mock.calls[1]![2].edits[0];
+    expect(edit).toMatchObject({engineering:true,reverse_incoming:true});
+    expect(f.execute).not.toHaveBeenCalled();
+    mode.point([2.6079,4.9043,12]);
+    await vi.waitFor(()=>expect(f.execute.mock.calls[0]?.[1].edits[0]).toEqual(edit));
   });
 
   it("enters interactive radius on the second line click (not preselected) and commits on point",async()=>{
@@ -150,11 +175,12 @@ describe("Fillet Rhino interactive radius",()=>{
     expect(await f.pick(hit(vertical,0,5))).toBe(true);
     expect(f.execute).not.toHaveBeenCalled();
     const construction=f.session()?.exactCurveConstruction;
-    expect(construction).toBeDefined();
+    await vi.waitFor(()=>expect(f.paint).toHaveBeenLastCalledWith({lease,cache:horizontal}));
+    expect(construction?.dragToPick).toBe(true);
     const pointer:Pt=[-2,-2,0];
     const preview=construction!.preview(pointer);
     expect(preview!.dimensionLabel).toMatch(/^R /);
-    expect(preview!.guideLines.length).toBeGreaterThan(2);
+    expect(preview!.guideLines).toHaveLength(2); // The actual arc comes from the native read.
     construction!.hover?.(pointer);
     construction!.point(pointer);
     await vi.waitFor(()=>expect(f.execute).toHaveBeenCalledTimes(1));
@@ -180,10 +206,10 @@ describe("picked corner units and diagnostics",()=>{
   });
   it.each([
     ["two distinct lines",horizontal,left],
-    ["cardinal line supports",line("up",xyz(0,0),3,3),up],
-    ["perpendicular",line("up",xyz(0,2),8,0),up],
+    ["do not meet",line("up",xyz(0,0,1),3,3),up],
+    ["parallel",line("up",xyz(0,2),8,0),up],
     ["degenerate",line("up",xyz(0,0),0,0),up],
-    ["retained sides",vertical,hit(vertical,0,-1)],
+    ["retained side",vertical,hit(vertical,0,0)],
   ])("reports %s rather than a generic corner refusal",async(reason,b,second)=>{
     const f=fixture(horizontal,b);
     f.start("Fillet","500mm","mm",frame);

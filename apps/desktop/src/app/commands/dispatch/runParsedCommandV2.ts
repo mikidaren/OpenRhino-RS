@@ -21,7 +21,7 @@ import type {useExactWorkbenchV2} from "../../useExactWorkbenchV2";
 import { isExactCurveEditV2, isExactPickedCornerV2 } from "../../exactCurveEditV2";
 import { exactFrameFromCPlaneV2,executeExactAppCurveV2,executeExactAppCommandV2,type createExactAppSessionV2 } from "../../exactAppSessionV2";
 import { isExactCurveV2 } from "../../exactCurveV2";
-import { exactLineFromWorldPointsV2,isExplicitExactLineV2 } from "../../exactLineV2";
+import { exactLineCoordinateV2,exactLineFromWorldPointsV2,isExplicitExactLineV2 } from "../../exactLineV2";
 import { viewportInteractionProfile,viewportInteractionGeneration,isCurrentViewportGesture } from "../../../rhino/interactionPreference";
 import { isExactJsonCommandDraft } from "../../../rhino/commandInputSanitize";
 import { t } from "../../../i18n";
@@ -288,9 +288,12 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
                 ?{curves:[],meshes:[],markers:[points[0]],guideLines:[{from:points[0],to:pt,dashed:true}]}
                 :null,
               step(input){
-                if(input.kind!=="point"||!input.point.every(Number.isFinite))return {error:points.length?"End of line:":"Start of line:"};
-                if(!points.length)return make([[...input.point]]);
-                const a=points[0],b=input.point;
+                if(input.kind==="finish")return {error:points.length?"End of line:":"Start of line:"};
+                const parsed=input.kind==="text"?exactLineCoordinateV2(input.text,ctx.units,points[0]):{point:input.point};
+                if("error" in parsed)return parsed;
+                if(!parsed.point.every(Number.isFinite))return {error:points.length?"End of line:":"Start of line:"};
+                if(!points.length)return make([[...parsed.point]]);
+                const a=points[0],b=parsed.point;
                 const cmd=exactLineFromWorldPointsV2({x:a[0],y:a[1],z:a[2]},{x:b[0],y:b[1],z:b[2]},ctx.id);
                 return cmd?{command:cmd}:{error:"Line: choose a different valid end point."};
               },

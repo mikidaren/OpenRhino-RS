@@ -14,7 +14,7 @@ export function useExactRootCommandV2(ports:Omit<Commands,"readCandidates">&{onA
   const live=useRef(ports);live.current=ports;
   const exactSelectionCommand=useCallback((name:string)=>{
     const p=live.current;
-    return dispatchExactSelectionCommandV2(name,{...p,readCandidates:filter=>readExactRootSelectionRef.current?.(filter),
+    return dispatchExactSelectionCommandV2(name,{...p,readCandidates:(filter,ids)=>readExactRootSelectionRef.current?.(filter,ids),
       log:(level,message)=>{if(level==="result")p.onApplied();p.log(level,message);}});
   },[]);
   return {readExactRootSelectionRef,exactSelectionCommand};
@@ -88,7 +88,7 @@ export function useExactRootSelectionRegistrationV2(ports:Registration){
   useLayoutEffect(()=>{
     const ref=live.current.readExactRootSelectionRef;
     if(!ref)return;
-    const read:NonNullable<typeof ref.current>=filter=>{
+    const read:NonNullable<typeof ref.current>=(filter,ids)=>{
       const p=live.current,display=p.kernelDisplayRef.current,binding=p.exactBinding.current,mount=p.mountRef.current;
       const current=()=>!!display&&!!binding&&!!mount?.isConnected&&!!mount.clientWidth&&!!mount.clientHeight&&
         live.current.kernelDisplayRef.current===display&&live.current.exactBinding.current?.view===binding.view&&
@@ -100,7 +100,7 @@ export function useExactRootSelectionRegistrationV2(ports:Registration){
         !live.current.lockedCurveRef.current.includes(id)&&live.current.passesSelectionFilter("curve",live.current.selectionFilterRef.current);
       const allowPoint=(id:string)=>current()&&!live.current.exactUi.current.hiddenCurveIds.includes(id)&&
         !live.current.lockedCurveRef.current.includes(id)&&live.current.passesSelectionFilter("point",live.current.selectionFilterRef.current);
-      return {binding,result:display.selectLooseRootsV2(binding,filter,allowBody,allowCurve,allowPoint)};
+      return {binding,result:display.selectLooseRootsV2(binding,filter,allowBody,allowCurve,allowPoint,ids)};
     };
     ref.current=read;
     return ()=>{if(ref.current===read)ref.current=undefined;};

@@ -57,7 +57,7 @@ export function bindKernelViewportV2(
   let entities: Map<string, ExactEditEntityV2> | undefined;
   return {
     view,
-    resolve(cache: KernelRenderCacheV2, kind: "face" | "edge", index: number): KernelDisplayPickV2 | undefined {
+    resolve(cache: KernelRenderCacheV2, kind:KernelDisplayPickV2["kind"], index: number): KernelDisplayPickV2 | undefined {
       const current = active();
       if (!current) return;
       const pick = kernelDisplayPickV2(view, cache, kind, index, current);

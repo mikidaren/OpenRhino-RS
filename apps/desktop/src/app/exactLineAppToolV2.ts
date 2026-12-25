@@ -1,10 +1,10 @@
 import type {ExactLayerCreationV2} from "./exactLayerCreationV2";
 import {useEffect,useMemo,useRef} from "react";
-import {parseModelLength,type MeasurementUnit} from "../core/measurement";
+import {type MeasurementUnit} from "../core/measurement";
 import type {InteractiveSessionState,InteractiveViewportPointSource} from "../types/blueprint";
 import type {CPlanePt,CPlaneState} from "../viewport/cplane";
 import type {createExactAuthoringV2,ExactAuthoringLeaseV2} from "./exactAuthoringV2";
-import {exactLineFromWorldPointsV2,type ExactLineCommandV2} from "./exactLineV2";
+import {exactLineCoordinateV2,exactLineFromWorldPointsV2,type ExactLineCommandV2} from "./exactLineV2";
 import type {ExactMoveFrameV2} from "./exactTwoPointMoveV2";
 
 /** Exit or a later command revokes a pending asynchronous session bootstrap. */
@@ -60,17 +60,9 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
     // A stale callback from a prior command step cannot authorize the next step.
     const staged:InteractiveSessionState={...session,exactDocumentText(raw:string){
       if(active!==gesture||gesture.session!==staged||gesture.pending||!isLive(gesture))return true;
-      if(raw.length>2048||/[\r\n]/.test(raw)){ports().report("info","Line: enter a single coordinate triple.");return true;}
-      const text=raw.trim(),relative=/^[r@]/i.test(text);
-      const fields=text.replace(/^[wr@]\s*/i,"").split(",");
-      const values=fields.map(field=>parseModelLength(field,gesture.units));
-      if(fields.length!==3||values.some(value=>value===null)||(relative&&!gesture.first)){
-        ports().report("info",relative&&!gesture.first?"Line: choose a start point before entering relative coordinates.":
-          "Line: pick a point or enter world x,y,z (wX,Y,Z) or relative world offset rX,Y,Z. Length requires a verified direction.");
-        return true;
-      }
-      const [x,y,z]=values as CPlanePt,base=relative?gesture.first!:[0,0,0];
-      void acceptPoint(gesture,[base[0]!+x,base[1]!+y,base[2]!+z]);
+      const parsed=exactLineCoordinateV2(raw,gesture.units,gesture.first);
+      if("error" in parsed)ports().report("info",parsed.error);
+      else void acceptPoint(gesture,parsed.point);
       return true;
     }};
     gesture.session=staged;

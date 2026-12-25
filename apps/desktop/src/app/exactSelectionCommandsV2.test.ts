@@ -22,7 +22,7 @@ function scene(view=makeView()){
   const binding={...bindKernelViewportV2(view,active),picked:vi.fn(),curve:{readLease:active,picked:vi.fn()}};
   const display=new KernelReadDisplay(),scene=new THREE.Scene();scene.add(display.group);display.sync(undefined,view);
   const blocked=new Set<string>(),allow=(id:string)=>!blocked.has(id);
-  const readCandidates=(filter:ExactRootSelectionFilterV2)=>({binding,result:display.selectLooseRootsV2(binding,filter,allow,allow,allow)});
+  const readCandidates=(filter:ExactRootSelectionFilterV2,onlyIds?:ReadonlySet<string>)=>({binding,result:display.selectLooseRootsV2(binding,filter,allow,allow,allow,onlyIds)});
   const ports={readCandidates,currentView:()=>currentView,currentLease:active,picks,log};
   return {display,scene,binding,blocked,picks,log,ports,command:(name:string)=>dispatchExactSelectionCommandV2(name,ports),
     targets:()=>resolveExactBatchSelectionV2(picks.get(),binding)?.targets.map(t=>t.id)??[],
@@ -93,12 +93,14 @@ describe("exact whole-root command selection",()=>{
       mode:"normal",owner:{kind:"model"},layer:"l",material:null,material_source:"layer"}],
       instances:[],definitions:[],definitionViews:[],materials:[]}});
     organized.command("SelAll");expect(organized.picks.get().view).toBeUndefined();expect(organized.log.mock.lastCall?.[1]).toContain("Groups");
+    dispatchExactSelectionCommandV2("SelLast",{...organized.ports,lastPublishedIds:()=>["line","point"]});
+    expect(organized.targets()).toEqual(["line","point"]);
     organized.display.dispose();
   });
-  it("supports SelLast for recently created accessible exact objects and preserves selection on empty/hidden/sub-object states",()=>{
+  it("replaces a retained sub-object only with accessible published roots; empty or hidden-only receipts keep the prior selection",()=>{
     const s=scene();
     let recent:string[]=[];
-    const run=(name:string)=>dispatchExactSelectionCommandV2(name,{...s.ports,lastCreatedIds:()=>recent});
+    const run=(name:string)=>dispatchExactSelectionCommandV2(name,{...s.ports,lastPublishedIds:()=>recent});
     expect(run("SelCrv")).toBe(true);
     const prior=s.picks.get();
     expect(run("SelLast")).toBe(true);
@@ -112,11 +114,13 @@ describe("exact whole-root command selection",()=>{
     expect(run("SelLast")).toBe(true);
     expect(s.picks.get()).toBe(beforeBlocked);
     s.blocked.clear();
-    const realBody=s.picks.get().group!.bodies[0];
-    s.picks.body(s.binding.view,{pick:realBody,intent:"subObject"});
+    const face=s.binding.resolve(s.binding.view.caches[0],"face",0)!;
+    s.picks.body(s.binding.view,{pick:face,intent:"subObject"});
     const subSnap=s.picks.get();
-    expect(run("SelLast")).toBe(true);
-    expect(s.picks.get()).toBe(subSnap);
+    recent=[];run("SelLast");expect(s.picks.get()).toBe(subSnap);
+    recent=["body","point"];s.blocked.add("point");
+    expect(run("SelLast")).toBe(true);expect(s.targets()).toEqual(["body"]);
+    expect(s.picks.get().body?.intent).toBe("body");
     s.display.dispose();
   });
 });

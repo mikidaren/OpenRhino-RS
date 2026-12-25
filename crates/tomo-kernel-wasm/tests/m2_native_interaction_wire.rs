@@ -888,3 +888,45 @@ fn line_to_planar_sheet_to_solid_is_two_real_atomic_edits() {
     );
     cold_history(&mut r, d, rev + 2, &sheet, &after);
 }
+
+#[test]
+fn rational_four_span_curve_extrudes_uncapped_around_actual_shared_seams() {
+    let mut r = KernelDocumentRegistryV2::default();
+    let d = "p0-spline-shell";
+    let rev = setup(&mut r, d, placement());
+    let e = tomo_nurbs::nurbs_ellipse(Plane::xy(), 3., 2.).unwrap();
+    let controls: Vec<_> = e
+        .control_points
+        .iter()
+        .map(|p| [p.pos.x, p.pos.y, p.pos.z, p.weight])
+        .collect();
+    let cmd = json!({"type":"nurbs_curve","id":"loop","degree":2,"knots":e.knots,"controls":controls,"closed":true});
+    assert_eq!(
+        exec(&mut r, d, rev, create(301, 11, cmd))["revision"],
+        rev + 1
+    );
+    let before = native(&mut r, d, rev + 1);
+    let rows = vec![source_row(
+        json!({"kind":"curve","id":"loop"}),
+        "uncapped",
+        Some(402),
+    )];
+    preview_commit(
+        &mut r,
+        d,
+        rev + 1,
+        extrusion(Some(11), rows, pt(0.5, 0., 2.)),
+    );
+    let after = native(&mut r, d, rev + 2);
+    let shell = body(&after, "uncapped");
+    assert_eq!(shell.shells.len(), 1);
+    assert_eq!(shell.shells[0].kind, ShellKind::Open);
+    assert_eq!(shell.faces.len(), 4);
+    assert_eq!(shell.coedges.iter().filter(|e| e.twin.is_some()).count(), 8);
+    assert_eq!(shell.coedges.iter().filter(|e| e.twin.is_none()).count(), 8);
+    assert_eq!(
+        after.entity(&EntityIdV2("loop".into())),
+        before.entity(&EntityIdV2("loop".into()))
+    );
+    cold_history(&mut r, d, rev + 2, &before, &after);
+}

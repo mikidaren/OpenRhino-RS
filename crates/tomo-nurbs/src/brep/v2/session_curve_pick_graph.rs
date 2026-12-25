@@ -7,7 +7,7 @@ use crate::brep::v2::session_document::{
 };
 
 impl Staged<'_> {
-    pub(super) fn pick_row(&self, id: &EntityIdV2) -> Result<Option<&DocumentObjectV2>> {
+    pub(in super::super) fn pick_row(&self, id: &EntityIdV2) -> Result<Option<&DocumentObjectV2>> {
         let Some(g) = self.session.document_graph() else {
             return Ok(None);
         };

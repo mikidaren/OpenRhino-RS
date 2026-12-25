@@ -938,11 +938,15 @@ fn build_with_caps(
             }
         }
     }
-    b.finish(closed)
+    b.finish(closed && capped)
 }
 #[cfg(test)]
 #[path = "sweep_extrude_tests.rs"]
 mod tests;
+
+#[path = "sweep_curve_walls.rs"]
+mod curve_walls;
+pub(super) use curve_walls::{sweep_curve_wall,wall_candidate,certify_wall};
 
 type EdgeSupport = (Curve3D, ParameterRange);
 fn line(a: Vec3, b: Vec3) -> EdgeSupport {

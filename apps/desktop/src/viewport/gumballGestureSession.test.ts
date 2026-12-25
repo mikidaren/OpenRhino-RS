@@ -463,3 +463,46 @@ it("Alt short-click on an exact face move arrow commits in-place copy instead of
     expect(onExtract).toHaveBeenCalledWith(pick,[0,0,0]);
   }finally{t.session.cancelHandleDrag();gumball.dispose();}
 });
+
+it("short-clicks a native vertex arrow, cancels or accepts engineering units, then Alt-copies the same ID in place",()=>{
+  const t=scene(),lease={documentId:"vertex-actions",revision:6};
+  const pick={...lease,kind:"vertex" as const,id:"authored-vertex",bodyId:"box"};
+  const cache={...subExtractCache(),topologyVertices:[{id:pick.id,position:[0,0,0] as const}]};
+  const transform=vi.fn(),extract=vi.fn();
+  t.host.exactBinding.current={view:{...lease,unavailable:[],caches:[cache],undoDepth:1,redoDepth:0}};
+  t.host.exactUi.current={exactSubPickV2:pick,onTransformExactSubobjectV2:transform,onExtractExactSubobjectV2:extract,hiddenMeshIds:[],hiddenCurveIds:[]};
+  const {gumball,pointer}=mountHandle(t);
+  try{
+    const tap=()=>{pointer("pointerdown",60);pointer("pointerup",60);};
+    tap();expect(t.host.gumballNumericRef.current?.handle.kind).toBe("move");
+    t.session.cancelGumballNumericInput();expect(transform).not.toHaveBeenCalled();
+    tap();t.session.applyGumballNumericInput("-250mm");t.session.cancelGumballNumericInput();
+    expect(transform).toHaveBeenCalledTimes(1);
+    expect(transform).toHaveBeenCalledWith(pick,expect.objectContaining({translate:[-.25,0,0]}));
+    pointer("pointerdown",60,{altKey:true});
+    const ghost=t.host.previewGroupRef.current?.getObjectByName("sub_extract_ghost");
+    expect(ghost?.children[0]).toBeInstanceOf(THREE.Points);
+    pointer("pointerup",60,{altKey:true});expect(extract).toHaveBeenCalledWith(pick,[0,0,0]);
+    pointer("pointerdown",60);pointer("pointermove",100);pointer("pointerup",140);
+    expect(transform.mock.calls[1][1].translate[0]).toBeCloseTo(2);
+    expect(t.commit).not.toHaveBeenCalled();
+  }finally{t.session.cancelHandleDrag();gumball.dispose();}
+});
+
+it("moves a straight native edge along its tangent with the generic B-Rep transform instead of arming perpendicular MoveEdge",()=>{
+  const t=scene(),lease={documentId:"edge-tangent",revision:3};
+  const pick={...lease,kind:"edge" as const,id:"beam-end",bodyId:"box"};
+  const cache={...subExtractCache(),edgeSegmentIds:[pick.id],edges:[[0,0,0],[2,0,0]] as const};
+  const direct=vi.fn(),transform=vi.fn();
+  t.host.exactBinding.current={view:{...lease,unavailable:[],caches:[cache],undoDepth:1,redoDepth:0}};
+  t.host.exactUi.current={exactSubPickV2:pick,onBeginExactSubGripV2:direct,onTransformExactSubobjectV2:transform,hiddenMeshIds:[],hiddenCurveIds:[]};
+  const {gumball,pointer}=mountHandle(t);
+  try{
+    pointer("pointerdown",60);pointer("pointerup",60);
+    expect(t.host.gumballNumericRef.current?.handle.kind).toBe("move");
+    t.session.applyGumballNumericInput("125mm");
+    expect(direct).not.toHaveBeenCalled();expect(transform).toHaveBeenCalledTimes(1);
+    expect(transform).toHaveBeenCalledWith(pick,expect.objectContaining({translate:[.125,0,0]}));
+    expect(t.commit).not.toHaveBeenCalled();
+  }finally{t.session.cancelHandleDrag();gumball.dispose();}
+});

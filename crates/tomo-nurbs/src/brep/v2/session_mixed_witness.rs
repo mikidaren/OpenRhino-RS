@@ -36,7 +36,7 @@ impl MixedOperation {
                 // Reconstruct the same graph-owned corner and identity
                 // from the original command on cold open; no general
                 // relaxation of graph checkpoint geometry transitions.
-                matches!(edits.as_slice(), [KernelCurveEditV2::Chamfer2d { .. }
+                matches!(edits.as_slice(), [KernelCurveEditV2::Fillet2dDirected { engineering:true, .. } | KernelCurveEditV2::Chamfer2d { .. }
                     | KernelCurveEditV2::Chamfer2dDirected { .. }])
                     || !edits.is_empty()
                     && edits.len() <= 256
@@ -97,9 +97,9 @@ impl MixedOperation {
     }
 }
 impl MixedWitness {
-    pub(super) fn is_authored_chamfer(&self) -> bool {
+    pub(super) fn is_authored_corner(&self) -> bool {
         matches!(&self.operation, MixedOperation::CurveEdits { edits }
-            if matches!(edits.as_slice(), [KernelCurveEditV2::Chamfer2d { .. }
+            if matches!(edits.as_slice(), [KernelCurveEditV2::Fillet2dDirected { engineering:true, .. } | KernelCurveEditV2::Chamfer2d { .. }
                 | KernelCurveEditV2::Chamfer2dDirected { .. }]))
     }
     pub(super) fn charge(
