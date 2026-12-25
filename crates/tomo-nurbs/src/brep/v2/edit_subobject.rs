@@ -6,9 +6,9 @@ use super::edit::{self, same_ids, EditedBody};
 use super::error::BrepV2Error;
 use super::session::session_batch_types::BatchTransformV2;
 use super::{
-    BrepBodyV2, Coedge, Curve3D, Edge, EdgeId, Face, FaceId, Loop, Orientation, PCurve2D,
-    ParameterRange, RigidPlacement, Shell, ShellId, ShellKind, Surface3D, SurfaceDomain, Vertex,
-    VertexId,
+    BrepBodyV2, Coedge, CoedgeId, Curve3D, Edge, EdgeId, Face, FaceId, Loop, LoopId, Orientation,
+    PCurve2D, ParameterRange, RigidPlacement, Shell, ShellId, ShellKind, SplitTopology, Surface3D,
+    SurfaceDomain, TopologyId, TopologyRef, Vertex, VertexId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::{Plane, Vec3};
@@ -355,17 +355,22 @@ fn project_uv(frame: Plane, p: Vec3) -> [f64; 2] {
     [dot(d, frame.x_axis), dot(d, frame.y_axis)]
 }
 
+enum RefitFace {
+    Planar(Plane),
+    NonPlanar,
+}
+
 fn refit_face_plane(
     body: &BrepBodyV2,
     face: &Face,
-    loops_by_id: &BTreeMap<super::LoopId, usize>,
-    coedges_by_id: &BTreeMap<super::CoedgeId, usize>,
+    loops_by_id: &BTreeMap<LoopId, usize>,
+    coedges_by_id: &BTreeMap<CoedgeId, usize>,
     edges_by_id: &BTreeMap<EdgeId, usize>,
     verts_by_id: &BTreeMap<VertexId, usize>,
     old_plane: Plane,
     tolerance: f64,
     op: &'static str,
-) -> R<Plane> {
+) -> R<RefitFace> {
     let outer_id = face
         .outer_loop
         .as_ref()
@@ -385,7 +390,9 @@ fn refit_face_plane(
     if ring.len() < 3 {
         return Err(unstable(op, "face outer loop has fewer than 3 vertices"));
     }
-    // Newell polygon normal (stable for arbitrary planar n-gons).
+    // Newell polygon normal over the face's CCW outer loop is already the
+    // outward normal — never flip against old_plane.normal or >90 deg rotations
+    // invert winding and fail validation.
     let mut n = Vec3::zero();
     for i in 0..ring.len() {
         let a = ring[i];
@@ -394,12 +401,9 @@ fn refit_face_plane(
         n.y += (a.z - b.z) * (a.x + b.x);
         n.z += (a.x - b.x) * (a.y + b.y);
     }
-    let mut normal = norm(n).ok_or_else(|| unstable(op, "transformed face is degenerate"))?;
-    if dot(normal, old_plane.normal) < 0.0 {
-        normal = normal * -1.0;
-    }
+    let normal = norm(n).ok_or_else(|| unstable(op, "transformed face is degenerate"))?;
     let origin = ring[0];
-    // Verify every vertex of outer and inner loops stays coplanar within tolerance.
+    // If any vertex moves out of plane, signal triangulation instead of rejecting.
     let plane_tol = tolerance.max(1e-6) * 16.0;
     for lid in face.outer_loop.iter().chain(face.inner_loops.iter()) {
         for cid in &body.loops[loops_by_id[lid]].coedges {
@@ -408,10 +412,7 @@ fn refit_face_plane(
             for vid in [&e.start, &e.end] {
                 let p = body.vertices[verts_by_id[vid]].position;
                 if dot(p - origin, normal).abs() > plane_tol {
-                    return Err(unsupported(
-                        op,
-                        "transform would make an adjacent planar face non-planar",
-                    ));
+                    return Ok(RefitFace::NonPlanar);
                 }
             }
         }
@@ -434,12 +435,100 @@ fn refit_face_plane(
         .ok_or_else(|| unstable(op, "cannot construct face basis"))?;
     let y_axis = norm(cross(normal, x_axis))
         .ok_or_else(|| unstable(op, "cannot construct face Y axis"))?;
-    Ok(Plane {
+    Ok(RefitFace::Planar(Plane {
         origin,
         x_axis,
         y_axis,
         normal,
+    }))
+}
+
+fn next_unique_id(used: &mut BTreeSet<String>, base: &str) -> String {
+    if used.insert(base.to_string()) {
+        return base.to_string();
+    }
+    let mut k = 1usize;
+    loop {
+        let candidate = format!("{base}_{k}");
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+        k += 1;
+    }
+}
+
+fn triangle_plane(a: Vec3, b: Vec3, c: Vec3, tol: f64) -> Option<Plane> {
+    let ab = b - a;
+    let ac = c - a;
+    let n = cross(ab, ac);
+    let area2 = dot(n, n).sqrt();
+    if !area2.is_finite() || area2 <= tol * tol {
+        return None;
+    }
+    let normal = norm(n)?;
+    let x_axis = norm(ab)?;
+    let y_axis = norm(cross(normal, x_axis))?;
+    Some(Plane {
+        origin: a,
+        x_axis,
+        y_axis,
+        normal,
     })
+}
+
+fn update_face_pcurves_and_domain(
+    body: &mut BrepBodyV2,
+    fi: usize,
+    frame: Plane,
+    loops_by_id: &BTreeMap<LoopId, usize>,
+    coedges_by_id: &BTreeMap<CoedgeId, usize>,
+    edges_by_id: &BTreeMap<EdgeId, usize>,
+    verts_by_id: &BTreeMap<VertexId, usize>,
+    op: &'static str,
+) -> R<()> {
+    body.faces[fi].surface = Surface3D::Plane { frame };
+    let mut lo = [f64::INFINITY; 2];
+    let mut hi = [f64::NEG_INFINITY; 2];
+    let loop_ids: Vec<_> = body.faces[fi]
+        .outer_loop
+        .iter()
+        .chain(body.faces[fi].inner_loops.iter())
+        .cloned()
+        .collect();
+    for lid in loop_ids {
+        let cids = body.loops[loops_by_id[&lid]].coedges.clone();
+        for cid in cids {
+            let ci = coedges_by_id[&cid];
+            let ei = edges_by_id[&body.coedges[ci].edge];
+            let orient = body.coedges[ci].orientation;
+            let (a_id, b_id) = if orient == Orientation::Forward {
+                (&body.edges[ei].start, &body.edges[ei].end)
+            } else {
+                (&body.edges[ei].end, &body.edges[ei].start)
+            };
+            let start = project_uv(frame, body.vertices[verts_by_id[a_id]].position);
+            let end = project_uv(frame, body.vertices[verts_by_id[b_id]].position);
+            let PCurve2D::Line { domain, .. } = body.coedges[ci].pcurve else {
+                return Err(unsupported(op, "face coedge is not a line pcurve"));
+            };
+            body.coedges[ci].pcurve = PCurve2D::Line { start, end, domain };
+            for k in 0..2 {
+                lo[k] = lo[k].min(start[k]).min(end[k]);
+                hi[k] = hi[k].max(start[k]).max(end[k]);
+            }
+        }
+    }
+    body.faces[fi].domain = SurfaceDomain {
+        u: ParameterRange {
+            min: lo[0],
+            max: hi[0],
+        },
+        v: ParameterRange {
+            min: lo[1],
+            max: hi[1],
+        },
+    };
+    Ok(())
 }
 
 fn rebuild_planar_vertices(
@@ -521,9 +610,20 @@ fn rebuild_planar_vertices(
         }
     }
 
+    let mut used_ids: BTreeSet<String> = body
+        .faces
+        .iter()
+        .map(|x| x.id.0.clone())
+        .chain(body.loops.iter().map(|x| x.id.0.clone()))
+        .chain(body.edges.iter().map(|x| x.id.0.clone()))
+        .chain(body.coedges.iter().map(|x| x.id.0.clone()))
+        .collect();
+    let mut split_faces: Vec<(FaceId, Vec<FaceId>)> = Vec::new();
+    let mut created_ids: Vec<TopologyId> = Vec::new();
+
     for fi in dirty_faces {
         let old_plane = plane_of(&body.faces[fi], op)?;
-        let new_plane = refit_face_plane(
+        match refit_face_plane(
             &body,
             &body.faces[fi],
             &loops_by_id,
@@ -533,56 +633,292 @@ fn rebuild_planar_vertices(
             old_plane,
             tolerance,
             op,
-        )?;
-        body.faces[fi].surface = Surface3D::Plane { frame: new_plane };
-        let mut lo = [f64::INFINITY; 2];
-        let mut hi = [f64::NEG_INFINITY; 2];
-        let loop_ids: Vec<_> = body.faces[fi]
-            .outer_loop
-            .iter()
-            .chain(body.faces[fi].inner_loops.iter())
-            .cloned()
-            .collect();
-        for lid in loop_ids {
-            let cids = body.loops[loops_by_id[&lid]].coedges.clone();
-            for cid in cids {
-                let ci = coedges_by_id[&cid];
-                let ei = edges_by_id[&body.coedges[ci].edge];
-                let orient = body.coedges[ci].orientation;
-                let (a_id, b_id) = if orient == Orientation::Forward {
-                    (&body.edges[ei].start, &body.edges[ei].end)
-                } else {
-                    (&body.edges[ei].end, &body.edges[ei].start)
-                };
-                let start = project_uv(new_plane, body.vertices[verts_by_id[a_id]].position);
-                let end = project_uv(new_plane, body.vertices[verts_by_id[b_id]].position);
-                let PCurve2D::Line { domain, .. } = body.coedges[ci].pcurve else {
-                    return Err(unsupported(op, "face coedge is not a line pcurve"));
-                };
-                body.coedges[ci].pcurve = PCurve2D::Line { start, end, domain };
-                for k in 0..2 {
-                    lo[k] = lo[k].min(start[k]).min(end[k]);
-                    hi[k] = hi[k].max(start[k]).max(end[k]);
+        )? {
+            RefitFace::Planar(new_plane) => {
+                update_face_pcurves_and_domain(
+                    &mut body,
+                    fi,
+                    new_plane,
+                    &loops_by_id,
+                    &coedges_by_id,
+                    &edges_by_id,
+                    &verts_by_id,
+                    op,
+                )?;
+            }
+            RefitFace::NonPlanar => {
+                if !body.faces[fi].inner_loops.is_empty() {
+                    return Err(unsupported(
+                        op,
+                        "non-planar face with holes cannot be triangulated",
+                    ));
                 }
+                let outer_id = body.faces[fi]
+                    .outer_loop
+                    .clone()
+                    .ok_or_else(|| invalid(op, "face has no outer loop"))?;
+                let outer_cids = body.loops[loops_by_id[&outer_id]].coedges.clone();
+                let n = outer_cids.len();
+                if n < 4 {
+                    return Err(unstable(op, "triangular face cannot be non-planar"));
+                }
+                let mut ring_verts = Vec::with_capacity(n);
+                for cid in &outer_cids {
+                    let c = &body.coedges[coedges_by_id[cid]];
+                    let e = &body.edges[edges_by_id[&c.edge]];
+                    let vid = if c.orientation == Orientation::Forward {
+                        e.start.clone()
+                    } else {
+                        e.end.clone()
+                    };
+                    ring_verts.push(vid);
+                }
+                let ring_pos: Vec<Vec3> = ring_verts
+                    .iter()
+                    .map(|vid| body.vertices[verts_by_id[vid]].position)
+                    .collect();
+                let vpos = |idx: usize| ring_pos[idx];
+
+                // Choose diagonals and ordered triangle coedge triples.
+                // Each diagonal is (start_idx, end_idx).
+                let (rot, diags): (usize, Vec<(usize, usize)>) = if n == 4 {
+                    let p0 = vpos(0);
+                    let p1 = vpos(1);
+                    let p2 = vpos(2);
+                    let p3 = vpos(3);
+                    let d02_ok = p0.distance(p2) > tolerance
+                        && triangle_plane(p0, p1, p2, tolerance).is_some()
+                        && triangle_plane(p2, p3, p0, tolerance).is_some();
+                    let d13_ok = p1.distance(p3) > tolerance
+                        && triangle_plane(p1, p2, p3, tolerance).is_some()
+                        && triangle_plane(p3, p0, p1, tolerance).is_some();
+                    match (d02_ok, d13_ok) {
+                        (true, true) => {
+                            if p0.distance(p2) <= p1.distance(p3) {
+                                (0, vec![(0, 2)])
+                            } else {
+                                (1, vec![(1, 3)])
+                            }
+                        }
+                        (true, false) => (0, vec![(0, 2)]),
+                        (false, true) => (1, vec![(1, 3)]),
+                        (false, false) => {
+                            return Err(unstable(op, "warped quad has no valid diagonal"))
+                        }
+                    }
+                } else {
+                    for k in 1..(n - 1) {
+                        if triangle_plane(vpos(0), vpos(k), vpos(k + 1), tolerance).is_none() {
+                            return Err(unstable(op, "warped face triangle is degenerate"));
+                        }
+                    }
+                    let mut list = Vec::with_capacity(n - 3);
+                    for k in 2..(n - 1) {
+                        if vpos(0).distance(vpos(k)) <= tolerance {
+                            return Err(unstable(op, "warped face diagonal collapses"));
+                        }
+                        list.push((0, k));
+                    }
+                    (0, list)
+                };
+
+                let orig_face_id = body.faces[fi].id.clone();
+                let mut edges_by_id = edges_by_id.clone();
+                let mut coedges_by_id = coedges_by_id.clone();
+                let mut loops_by_id = loops_by_id.clone();
+
+                // Build diagonal edges and twin coedges.
+                // diag_pairs[d] = (coedge_fwd_start_to_end, coedge_rev_end_to_start).
+                let mut diag_pairs = Vec::with_capacity(diags.len());
+                for (di, (a_idx, b_idx)) in diags.iter().enumerate() {
+                    let va = ring_verts[*a_idx].clone();
+                    let vb = ring_verts[*b_idx].clone();
+                    let pa = vpos(*a_idx);
+                    let pb = vpos(*b_idx);
+                    let eid = EdgeId(next_unique_id(
+                        &mut used_ids,
+                        &format!("{}:diag_{di}", orig_face_id.0),
+                    ));
+                    let cf = CoedgeId(next_unique_id(
+                        &mut used_ids,
+                        &format!("{}:diag_{di}_f", orig_face_id.0),
+                    ));
+                    let cr = CoedgeId(next_unique_id(
+                        &mut used_ids,
+                        &format!("{}:diag_{di}_r", orig_face_id.0),
+                    ));
+                    let unit_dom = ParameterRange { min: 0.0, max: 1.0 };
+                    edges_by_id.insert(eid.clone(), body.edges.len());
+                    body.edges.push(Edge {
+                        id: eid.clone(),
+                        curve: Curve3D::Line { start: pa, end: pb },
+                        domain: unit_dom,
+                        start: va,
+                        end: vb,
+                    });
+                    coedges_by_id.insert(cf.clone(), body.coedges.len());
+                    body.coedges.push(Coedge {
+                        id: cf.clone(),
+                        edge: eid.clone(),
+                        orientation: Orientation::Forward,
+                        pcurve: PCurve2D::Line {
+                            start: [0.0, 0.0],
+                            end: [1.0, 0.0],
+                            domain: unit_dom,
+                        },
+                        twin: Some(cr.clone()),
+                    });
+                    coedges_by_id.insert(cr.clone(), body.coedges.len());
+                    body.coedges.push(Coedge {
+                        id: cr.clone(),
+                        edge: eid.clone(),
+                        orientation: Orientation::Reversed,
+                        pcurve: PCurve2D::Line {
+                            start: [1.0, 0.0],
+                            end: [0.0, 0.0],
+                            domain: unit_dom,
+                        },
+                        twin: Some(cf.clone()),
+                    });
+                    created_ids.push(TopologyId::Edge(eid));
+                    created_ids.push(TopologyId::Coedge(cf.clone()));
+                    created_ids.push(TopologyId::Coedge(cr.clone()));
+                    diag_pairs.push((cf, cr));
+                }
+
+                // Assemble ordered triangle vertex indices and coedge IDs.
+                let tris: Vec<([usize; 3], Vec<CoedgeId>)> = if n == 4 {
+                    let i0 = rot;
+                    let i1 = (rot + 1) % 4;
+                    let i2 = (rot + 2) % 4;
+                    let i3 = (rot + 3) % 4;
+                    let (df, dr) = diag_pairs[0].clone();
+                    vec![
+                        (
+                            [i0, i1, i2],
+                            vec![outer_cids[i0].clone(), outer_cids[i1].clone(), dr],
+                        ),
+                        (
+                            [i2, i3, i0],
+                            vec![outer_cids[i2].clone(), outer_cids[i3].clone(), df],
+                        ),
+                    ]
+                } else {
+                    let mut out = Vec::with_capacity(n - 2);
+                    for t in 0..(n - 2) {
+                        let c0 = if t == 0 {
+                            outer_cids[0].clone()
+                        } else {
+                            diag_pairs[t - 1].0.clone()
+                        };
+                        let c1 = outer_cids[t + 1].clone();
+                        let c2 = if t == n - 3 {
+                            outer_cids[n - 1].clone()
+                        } else {
+                            diag_pairs[t].1.clone()
+                        };
+                        out.push(([0, t + 1, t + 2], vec![c0, c1, c2]));
+                    }
+                    out
+                };
+
+                let mut result_face_ids = Vec::with_capacity(tris.len());
+                let shell_idx = body
+                    .shells
+                    .iter()
+                    .position(|s| s.faces.iter().any(|id| id == &orig_face_id));
+                let orig_orient = body.faces[fi].orientation;
+
+                for (ti, ([ia, ib, ic], cids)) in tris.into_iter().enumerate() {
+                    let frame = triangle_plane(vpos(ia), vpos(ib), vpos(ic), tolerance)
+                        .ok_or_else(|| unstable(op, "warped face triangle is degenerate"))?;
+                    let target_fi = if ti == 0 {
+                        let li = loops_by_id[&outer_id];
+                        body.loops[li].coedges = cids;
+                        result_face_ids.push(orig_face_id.clone());
+                        fi
+                    } else {
+                        let new_lid = LoopId(next_unique_id(
+                            &mut used_ids,
+                            &format!("{}:tri_loop_{ti}", orig_face_id.0),
+                        ));
+                        let new_fid = FaceId(next_unique_id(
+                            &mut used_ids,
+                            &format!("{}:tri_{ti}", orig_face_id.0),
+                        ));
+                        loops_by_id.insert(new_lid.clone(), body.loops.len());
+                        body.loops.push(Loop {
+                            id: new_lid.clone(),
+                            coedges: cids,
+                        });
+                        created_ids.push(TopologyId::Loop(new_lid.clone()));
+                        let new_idx = body.faces.len();
+                        body.faces.push(Face {
+                            id: new_fid.clone(),
+                            surface: Surface3D::Plane { frame },
+                            domain: SurfaceDomain {
+                                u: ParameterRange { min: 0.0, max: 1.0 },
+                                v: ParameterRange { min: 0.0, max: 1.0 },
+                            },
+                            outer_loop: Some(new_lid),
+                            inner_loops: Vec::new(),
+                            orientation: orig_orient,
+                        });
+                        if let Some(si) = shell_idx {
+                            body.shells[si].faces.push(new_fid.clone());
+                        }
+                        result_face_ids.push(new_fid);
+                        new_idx
+                    };
+                    update_face_pcurves_and_domain(
+                        &mut body,
+                        target_fi,
+                        frame,
+                        &loops_by_id,
+                        &coedges_by_id,
+                        &edges_by_id,
+                        &verts_by_id,
+                        op,
+                    )?;
+                }
+                split_faces.push((orig_face_id, result_face_ids));
             }
         }
-        body.faces[fi].domain = SurfaceDomain {
-            u: ParameterRange {
-                min: lo[0],
-                max: hi[0],
-            },
-            v: ParameterRange {
-                min: lo[1],
-                max: hi[1],
-            },
-        };
     }
 
     super::validate::validate(&body, tolerance)?;
-    Ok(EditedBody {
-        evolution: same_ids(original),
-        body,
-    })
+    let mut evolution = same_ids(original);
+    if !split_faces.is_empty() {
+        let body_id = body.id.clone();
+        let split_set: BTreeSet<_> =
+            split_faces.iter().map(|(orig, _)| orig.clone()).collect();
+        evolution.preserved.retain(|p| match &p.from.entity {
+            TopologyId::Face(fid) => !split_set.contains(fid),
+            _ => true,
+        });
+        for (orig, into) in split_faces {
+            evolution.split.push(SplitTopology {
+                from: TopologyRef {
+                    body: body_id.clone(),
+                    entity: TopologyId::Face(orig),
+                },
+                into: into
+                    .into_iter()
+                    .map(|fid| TopologyRef {
+                        body: body_id.clone(),
+                        entity: TopologyId::Face(fid),
+                    })
+                    .collect(),
+            });
+        }
+        for entity in created_ids {
+            evolution.created.push(TopologyRef {
+                body: body_id.clone(),
+                entity,
+            });
+        }
+    }
+    Ok(EditedBody { evolution, body })
 }
 
 fn face_vertices(body: &BrepBodyV2, face: &Face) -> R<BTreeSet<VertexId>> {
@@ -812,5 +1148,91 @@ mod tests {
         )
         .unwrap();
         assert_eq!(lifted.body.faces.len(), 6);
+    }
+
+    #[test]
+    fn transform_face_in_plane_twist_splits_warped_sides() {
+        let b = unit_box();
+        let fid = b
+            .faces
+            .iter()
+            .find(|f| matches!(f.surface, Surface3D::Plane { frame } if frame.normal.x > 0.9))
+            .unwrap()
+            .id
+            .clone();
+        let twisted = transform_face(
+            &b,
+            &fid,
+            &BatchTransformV2::RotateAngle {
+                world_pivot: Vec3::new(1.0, 0.0, 1.0),
+                world_axis: Vec3::unit_x(),
+                radians: 30.0_f64.to_radians(),
+            },
+            1e-6,
+        )
+        .unwrap();
+        assert_eq!(twisted.body.faces.len(), 10);
+        assert_eq!(twisted.evolution.split.len(), 4);
+        super::super::validate::validate(&twisted.body, 1e-6).unwrap();
+    }
+
+    #[test]
+    fn transform_face_tilt_on_rotated_box() {
+        let angle = 30.0_f64.to_radians();
+        let (s, c) = angle.sin_cos();
+        let placement = RigidPlacement::try_from(Plane {
+            origin: Vec3::new(2.0, 1.0, 0.0),
+            x_axis: Vec3::new(c, s, 0.0),
+            y_axis: Vec3::new(-s, c, 0.0),
+            normal: Vec3::unit_z(),
+        })
+        .unwrap();
+        let b = create_box(BodyId("rot_box".into()), placement, 2.0, 2.0, 2.0).unwrap();
+        let fid = b
+            .faces
+            .iter()
+            .find(|f| matches!(f.surface, Surface3D::Plane { frame } if frame.normal.x > 0.9))
+            .unwrap()
+            .id
+            .clone();
+        let pivot = placement.world_point(Vec3::new(1.0, 0.0, 1.0)).unwrap();
+        for local_axis in [Vec3::unit_x(), Vec3::unit_y(), Vec3::unit_z()] {
+            let world_axis = placement.world_vector(local_axis).unwrap();
+            let res = transform_face(
+                &b,
+                &fid,
+                &BatchTransformV2::RotateAngle {
+                    world_pivot: pivot,
+                    world_axis,
+                    radians: 20.0_f64.to_radians(),
+                },
+                1e-6,
+            )
+            .unwrap();
+            super::super::validate::validate(&res.body, 1e-6).unwrap();
+        }
+    }
+
+    #[test]
+    fn transform_edge_diagonal_move_splits_warped_faces() {
+        let b = unit_box();
+        let fid = top_face(&b);
+        let f = b.faces.iter().find(|x| x.id == fid).unwrap();
+        let lid = f.outer_loop.as_ref().unwrap();
+        let l = b.loops.iter().find(|x| &x.id == lid).unwrap();
+        let cid = &l.coedges[0];
+        let eid = b.coedges.iter().find(|c| &c.id == cid).unwrap().edge.clone();
+
+        let moved = transform_edge(
+            &b,
+            &eid,
+            &BatchTransformV2::Move {
+                world_displacement: Vec3::new(0.4, 0.3, 0.5),
+            },
+            1e-6,
+        )
+        .unwrap();
+        assert!(moved.body.faces.len() >= 6);
+        super::super::validate::validate(&moved.body, 1e-6).unwrap();
     }
 }
