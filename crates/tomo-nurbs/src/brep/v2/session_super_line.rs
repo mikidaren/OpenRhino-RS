@@ -9,6 +9,8 @@ use tomo_geom::Plane;
 mod graph;
 #[path = "stroke_layer.rs"]
 mod layer;
+#[path = "stroke_scope.rs"]
+mod scope;
 #[path = "stroke_seal.rs"]
 mod seal;
 #[path = "stroke_partition.rs"]
@@ -168,10 +170,8 @@ impl KernelSessionV2 {
         let mut lines = vec![];
         let mut loose = vec![];
         let mut sheets = vec![];
-        for (eid, entity) in self.entities() {
-            if binding.as_ref().is_some_and(|b| !b.editable.contains(eid)) {
-                continue;
-            }
+        for eid in scope::connected(self, binding.as_ref(), start, end)? {
+            let entity = self.entities[eid].as_ref();
             match entity {
                 KernelEntityV2::Curve {
                     curve: Curve3D::Line { start, end },
