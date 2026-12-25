@@ -933,7 +933,7 @@ export default function App() {
   const clearLegacySelection=useClearLegacySelectionV2(clearLegacySubObjects,selectedMeshIdsRef,selectedCurveIdsRef,setSelectedMeshIds,setSelectedCurveIds);
   const exactBlockFromView=useRef<ReturnType<typeof useExactPointToolsV2>["exactOrganization"]["startBlockEdit"]>();
   const {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks, paintBoxPreview, clearExactSelectionV2,readLastCreatedIds,armExactSelectionRetention,
-    inspectExactMass, featurePicker, exactCurveEdit, viewV2, onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,onBeginExactSketchPullV2,
+    inspectExactMass, featurePicker, exactCurveEdit, viewV2, onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,onExtractExactSubobjectV2,onTransformExactSubobjectV2,onBeginExactSketchPullV2,
     solidTool, solidCancelRef,selectedExactGroup,exitExactGroup,arrayPreview,unionPreview} = useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRef,
     hiddenMeshIdsRef, lockedMeshIdsRef, deletedMeshIdsRef,hiddenCurveIdsRef,lockedCurveIdsRef, clearLegacySelection, blueprintFocusRef,cplaneRef,exactBlockFromView,readPointSession:()=>interactiveSessionRef.current,setPointSession(next){interactiveSessionRef.current=next;setInteractiveSession(next);}});
   const {readExactRootSelectionRef,exactSelectionCommand}=useExactRootCommandV2({currentView:documentStore.getKernelReadProjectionV2,currentLease:exactV2.current,picks:exactPicks,lastCreatedIds:readLastCreatedIds,log,onApplied:()=>{clearLegacySelection();blueprintFocusRef.current=false;}});
@@ -5464,7 +5464,7 @@ export default function App() {
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <ExactViewport3D selectionSource={exactPicks} onActiveModelPaneChange={preset=>{activeModelPaneRef.current=preset;}}
               kernelViewportV2={viewV2} readExactRootSelectionRef={readExactRootSelectionRef}
-              onBeginExactGumballV2={onBeginExactGumballV2} onBeginExactExtrudeV2={onBeginExactExtrudeV2} onBeginExactSubGripV2={onBeginExactSubGripV2} onExactMarquee={onExactMarquee} exactSolidPreviewV2={solidTool.view} exactOutputPreviewV2={arrayPreview.view} exactUnionPreviewV2={unionPreview.view}
+              onBeginExactGumballV2={onBeginExactGumballV2} onBeginExactExtrudeV2={onBeginExactExtrudeV2} onBeginExactSubGripV2={onBeginExactSubGripV2} onExtractExactSubobjectV2={onExtractExactSubobjectV2} onTransformExactSubobjectV2={onTransformExactSubobjectV2} onExactMarquee={onExactMarquee} exactSolidPreviewV2={solidTool.view} exactOutputPreviewV2={arrayPreview.view} exactUnionPreviewV2={unionPreview.view}
               kernelRead={kernelRead?.caches.length ? {view:kernelRead,resolve:documentStore.pickKernelDisplay.bind(documentStore),
                 picked:pick=>log("info",`${pick.kind==="face"?"Kernel face":"Kernel edge"}: ${pick.id}`)} : undefined}
               cadLineReferences={cadLineReferences.length ? cadLineReferences : undefined}

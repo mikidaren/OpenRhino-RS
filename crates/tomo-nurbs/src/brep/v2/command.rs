@@ -233,6 +233,13 @@ pub enum KernelPushPullModeV2{Extrude,Extend}
 
 fn default_true() -> bool { true }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SubobjectTargetV2 {
+    Face { body: EntityIdV2, face: FaceId },
+    Edge { body: EntityIdV2, edge: EdgeId },
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self", tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum KernelCommandV2 {
@@ -468,6 +475,24 @@ pub enum KernelCommandV2 {
         world_displacement:Vec3,
         #[serde(deserialize_with="super::session::session_batch_types::required_optional")]
         layer:Option<super::session_document::DocumentIdV2>,
+    },
+    /// Extract a B-Rep face or edge into a standalone open sheet or curve
+    /// without modifying the source body (used by Alt-drag / sub-object Copy).
+    ExtractSubobject {
+        source: SubobjectTargetV2,
+        output_id: EntityIdV2,
+        #[serde(default)]
+        world_displacement: Vec3,
+        #[serde(default)]
+        layer: Option<super::session_document::DocumentIdV2>,
+        #[serde(default)]
+        object_id: Option<super::session_document::DocumentIdV2>,
+    },
+    /// Move, rotate, or scale a planar face or straight edge inside a closed
+    /// planar B-Rep, rebuilding adjacent geometry atomically.
+    TransformSubobject {
+        target: SubobjectTargetV2,
+        transform: super::session::session_batch_types::BatchTransformV2,
     },
     ArrayBatch {
         #[serde(deserialize_with="super::session::session_batch_types::read_batch_targets")]
@@ -873,6 +898,7 @@ impl KernelCommandV2 {
             | PlanarSrf { .. } | ExtrudeProfile { .. } | LoftSections { .. }
             | ImportBrep { .. } | ImportBrepBatch { .. } | ImportStep { .. } | Import3dmDocument { .. } | CurveEdit { .. } | DocumentEdit { .. }
             | RemoveBatch { .. } | TransformBatch { .. } | CopyBatch { .. } | ArrayBatch { .. } | ExtrudeSourcesBatch { .. }
+            | ExtractSubobject { .. } | TransformSubobject { .. }
             | Remove { .. } | SetPlacement { .. } | Move { .. } | MoveMm { .. } | Rotate { .. }
             | Scale1d { .. } | Scale2d { .. } | Scale3d { .. } | Mirror { .. } | Orient2Pt { .. } | Orient3Pt { .. } | Scale1dReference { .. } | Scale2dReference { .. } | Mirror3Pt { .. }
             | Copy { .. } | ArrayLinear { .. } | ArrayPolar { .. } | ArrayCrv { .. } | OffsetFace { .. } | PartitionFaceRect { .. } | InsetFace { .. } | PushPull { .. } | PushPullWithMode { .. } | MoveEdge { .. }

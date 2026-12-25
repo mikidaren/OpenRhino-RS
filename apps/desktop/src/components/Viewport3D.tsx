@@ -163,6 +163,8 @@ export interface Viewport3DProps {
   exactSubPickV2?:import("../app/kernelReadProjectionV2").KernelDisplayPickV2;
   onBeginExactExtrudeV2?:(selection:ExactGumballSelectionV2,axis:[number,number,number])=>ExactGumballExtrudeGestureV2|undefined;
   onBeginExactSubGripV2?:(pick:NonNullable<Viewport3DProps["exactSubPickV2"]>,axis:[number,number,number])=>import("../viewport/sketchPullInput").SketchPullV2Lease|undefined;
+  onExtractExactSubobjectV2?:(pick:NonNullable<Viewport3DProps["exactSubPickV2"]>,worldDisplacement:[number,number,number])=>void;
+  onTransformExactSubobjectV2?:(pick:NonNullable<Viewport3DProps["exactSubPickV2"]>,delta:GumballTransformDelta)=>void;
   exactMarqueeSelectionV2?:ExactMarqueeSelectionV2;
   onBeginExactGumballV2?:ExactGumballCommitV2;
   onExactMarquee?:(hits:ExactMarqueeSelectionV2, mode:"replace"|"add"|"toggle"|"remove")=>void;
@@ -309,7 +311,7 @@ export interface Viewport3DProps {
 const EMPTY: never[] = [];
 
 export default function Viewport3D({
-  kernelRead, kernelViewportV2, readExactRootSelectionRef, exactUnionPreviewV2, exactOutputPreviewV2, exactSolidPreviewV2:solidPreview, exactSubPickV2, onBeginExactSubGripV2,onBeginExactExtrudeV2, exactSelectionV2, exactSelectionIntentV2, exactSubObjectsV2, exactMarqueeSelectionV2, exactGumballSelectionV2, onBeginExactGumballV2, onExactMarquee,
+  kernelRead, kernelViewportV2, readExactRootSelectionRef, exactUnionPreviewV2, exactOutputPreviewV2, exactSolidPreviewV2:solidPreview, exactSubPickV2, onBeginExactSubGripV2,onExtractExactSubobjectV2,onTransformExactSubobjectV2,onBeginExactExtrudeV2, exactSelectionV2, exactSelectionIntentV2, exactSubObjectsV2, exactMarqueeSelectionV2, exactGumballSelectionV2, onBeginExactGumballV2, onExactMarquee,
   result,
   standaloneScene,
   exactOrigins,
@@ -425,8 +427,8 @@ export default function Viewport3D({
   const kernelBinding=useRef(kernelRead),exactBinding=useRef(kernelViewportV2);
   const [gripOverlay,setGripOverlay]=useState<GripOverlayV2>();
   const exactSolidPreviewV2=gripOverlay??solidPreview;
-  const exactUi=useRef({exactSubPickV2,onBeginExactSubGripV2,onBeginExactExtrudeV2,exactGumballSelectionV2,onBeginExactGumballV2,onExactMarquee,hiddenMeshIds,hiddenCurveIds,exactMarqueeSelectionV2,exactSelectionV2,exactSelectionIntentV2,kernelViewportV2});
-  exactUi.current={exactSubPickV2,onBeginExactSubGripV2,onBeginExactExtrudeV2,exactGumballSelectionV2,onBeginExactGumballV2,onExactMarquee,hiddenMeshIds,hiddenCurveIds,exactMarqueeSelectionV2,exactSelectionV2,exactSelectionIntentV2,kernelViewportV2};
+  const exactUi=useRef({exactSubPickV2,onBeginExactSubGripV2,onExtractExactSubobjectV2,onTransformExactSubobjectV2,onBeginExactExtrudeV2,exactGumballSelectionV2,onBeginExactGumballV2,onExactMarquee,hiddenMeshIds,hiddenCurveIds,exactMarqueeSelectionV2,exactSelectionV2,exactSelectionIntentV2,kernelViewportV2});
+  exactUi.current={exactSubPickV2,onBeginExactSubGripV2,onExtractExactSubobjectV2,onTransformExactSubobjectV2,onBeginExactExtrudeV2,exactGumballSelectionV2,onBeginExactGumballV2,onExactMarquee,hiddenMeshIds,hiddenCurveIds,exactMarqueeSelectionV2,exactSelectionV2,exactSelectionIntentV2,kernelViewportV2};
   const [softwareRenderer, setSoftwareRenderer] = useState(false);
   const [quadFrames] = useState(createQuadFrameGate);
   useEffect(quadFrames.invalidate,[showRhinoCameraGuide,quadFrames]);

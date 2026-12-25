@@ -216,7 +216,7 @@ export function syncGumballGeometry(host:GeometryHost) {
   const sub = subObjectSelection ?? null;
   let canExtrude = false;
   let surfaceAxes: number | undefined;
-  g.setSubGripAxes?.(host.exactSubGrip?(host.exactSubGrip.tangent?6:4):undefined);
+  g.setSubGripAxes?.(undefined);
   if(host.exactSubGrip){
     pivot.position.set(...host.exactSubGrip.center);
     const normal=new THREE.Vector3(...host.exactSubGrip.normal);

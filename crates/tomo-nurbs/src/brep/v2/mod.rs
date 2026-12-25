@@ -88,6 +88,7 @@ mod session_curve_create;
 pub use session::session_document;
 pub mod curve_2d;
 pub mod edit;
+pub mod edit_subobject;
 
 pub mod boolean;
 
