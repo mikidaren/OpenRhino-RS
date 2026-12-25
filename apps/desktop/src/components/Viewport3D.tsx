@@ -218,8 +218,9 @@ export interface Viewport3DProps {
   onViewportLayoutChange?: (layout: ViewportLayout) => void;
   onActiveModelPaneChange?: (preset:CameraPreset)=>void;
   onPickMixedGroup?: (id: string, mode: "replace" | "add" | "toggle" | "remove") => boolean; blueprintPreviewPick?: {ids: ReadonlySet<string>; pick(id:string):void};
-  onSampleMeshAppearance?: (id: string | null) => void;
+  onSampleMeshAppearance?: (id: string | null, face?:import("../app/kernelReadProjectionV2").KernelDisplayPickV2) => void;
   paintingWholeObject?: boolean;
+  paintingFace?:boolean;
   onSelectMeshes?: (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => void;
   onSelectCurves?: (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => void;
   onRepeatLastCommand?: () => void;
@@ -340,7 +341,7 @@ export default function Viewport3D({
   onViewportLayoutChange, onActiveModelPaneChange,
   onPickMixedGroup, blueprintPreviewPick,
   onSampleMeshAppearance,
-  paintingWholeObject=false,
+  paintingWholeObject=false,paintingFace=false,
   onSelectMeshes,
   onSelectCurves,
   onRepeatLastCommand,
@@ -1320,7 +1321,7 @@ export default function Viewport3D({
         const speed = cloudDriftSpeed(q.cloudSpeed);
         const mode = displayModeRef.current;
         const trayColor = sketchUpTrayBackground(optionsRef.current,interactionProfileRef.current,mode);
-        const showClouds = !trayColor && q.volumetricClouds &&
+        const showClouds = !sceneRef.current?.userData.hdri && !trayColor && q.volumetricClouds &&
           (mode === "rendered" || mode === "concept" || mode === "shaded");
         dome.mesh.visible = showClouds;
         const pauseSky = showClouds && speed > 0 && canPauseSky;
@@ -1898,7 +1899,7 @@ export default function Viewport3D({
       />
 
       <ViewportWholeObjectPaintCue
-        paintingWholeObject={paintingWholeObject}
+        paintingWholeObject={paintingWholeObject} paintingFace={paintingFace}
         isZh={isZh}
       />
       <ViewportHeatmapLegend

@@ -14,6 +14,8 @@ export type SketchupMaterialsProps = {
   canApply: boolean;
   picking?: boolean;
   objectPainting?: boolean;
+  facePaint?:boolean;
+  onClearFaces?:()=>void;
   onArmObjectPaint?: (brush:TrayObjectBrush) => void;
   onCancelObjectPaint?: () => void;
   onPickMaterial: () => void;
@@ -22,23 +24,7 @@ export type SketchupMaterialsProps = {
 };
 
 type EditDraft = { source: SketchupMaterialTarget; name: string; color: string };
-type Swatch = readonly [name: string, zh: string, color: string, materialId?: ArchMaterialId];
-const colors: readonly Swatch[] = [
-  ["White", "白色", "#f1efeb"], ["Blush", "浅粉", "#f6b6b7"], ["Rose", "藕粉", "#d98791"], ["Signal Red", "朱红", "#f04447"],
-  ["Vermilion", "鲜红", "#e6292a"], ["Crimson", "绯红", "#b81f27"], ["Brick Red", "砖红", "#912c2a"], ["Burgundy", "深酒红", "#632e32"],
-  ["Linen", "亚麻白", "#eee2d7"], ["Peach", "浅蜜桃", "#f0c6a5"], ["Coral", "珊瑚红", "#e08263"], ["Amber", "琥珀色", "#d69441"],
-  ["Burnt Orange", "烧橙色", "#df6440"], ["Terracotta", "陶土红", "#be6a50"], ["Sienna", "赭红", "#a65b3f"], ["Umber", "棕褐", "#865e44"],
-  ["Cream", "奶油色", "#e8d6ab"], ["Wheat", "浅麦色", "#f2eaa5"], ["Ochre", "赭黄", "#c4a24f"], ["Gold", "金黄", "#e5ad40"],
-  ["Celadon", "青瓷绿", "#a5b58a"], ["Forest", "松林绿", "#405d48"], ["Teal", "青绿", "#4e8b89"], ["Denim", "靛蓝", "#527996"],
-  ["Silver", "银灰", "#c8c9ca"], ["Slate", "石板灰", "#69737c"], ["Charcoal", "炭黑", "#32363c"], ["Lavender", "薰衣草紫", "#a99bbd"],
-];
-const finishes: readonly Swatch[] = [
-  ["White Plaster", "白色石膏", "#f2f0eb", "plaster"], ["Warm Plaster", "暖调石膏", "#dfcaba", "plaster"],
-  ["Architectural Concrete", "清水混凝土", "#9b9b94", "concrete"], ["Warm Timber", "温润木饰面", "#b07d4f", "timber"],
-  ["Low-E Glass", "Low-E 幕墙玻璃", "#9fc9da", "glass"], ["Brushed Aluminum", "拉丝铝板", "#c8ccd2", "aluminum"],
-  ["Corten Steel", "耐候钢", "#8a4a2b", "corten"], ["Travertine", "洞石", "#d9ccb3", "travertine"],
-  ["Red Brick", "清水红砖", "#a85b4a", "brick"], ["Water", "水体", "#3d7ea6", "water"],
-];
+import {colors,finishes,type Swatch} from "../../app/materialCatalog";
 const plasterCollection: readonly Swatch[] = [
   ["Ivory Plaster", "象牙色石膏", "#d4c5ad", "plaster"],
   ["Sand Plaster", "砂灰色石膏", "#ad9b81", "plaster"],
@@ -84,7 +70,7 @@ function MaterialCube({color,plaster,opacity=1}: {color:string;plaster?:boolean;
 
 export function SketchUpMaterials({
   language, selectedMaterial, pickedMaterial, canApply, picking = false, onPickMaterial, onApply, onEdit,
-  objectPainting = false,onArmObjectPaint,onCancelObjectPaint,
+  facePaint,onClearFaces,objectPainting = false,onArmObjectPaint,onCancelObjectPaint,
 }: SketchupMaterialsProps) {
   const tr = (en: string, cn: string) => language === "zh-CN" ? cn : en;
   const id = useId();
@@ -141,6 +127,7 @@ export function SketchUpMaterials({
   const choose=(value:SketchupMaterialValue)=>{
     if(objectPainting)onCancelObjectPaint?.();
     setChoice(value);
+    if(facePaint&&!canApply)onArmObjectPaint?.(value);
   };
   const jump = (value: typeof tab) => {
     if(value==="edit"&&objectPainting)onCancelObjectPaint?.();
@@ -211,8 +198,15 @@ export function SketchUpMaterials({
       <button type="button" className="su-materials__primary" disabled={!canApply} onClick={() => apply(preview)}>
         {tr("Apply to selection", "应用到选中对象")}
       </button>
-      {!canApply && <p className="su-materials__hint">{tr("Select an editable object to apply a material.", "选中可编辑对象后可应用材质。")}</p>}
-      {onArmObjectPaint && <>
+      {!canApply && !facePaint && <p className="su-materials__hint">{tr("Select an editable object to apply a material.", "选中可编辑对象后可应用材质。")}</p>}
+      {facePaint&&<>
+        <button type="button" className="su-materials__primary" aria-pressed={objectPainting}
+          onClick={()=>objectPainting?onCancelObjectPaint?.():onArmObjectPaint?.(preview)}>
+          {objectPainting?tr("Stop painting · Esc","停止刷面 · Esc"):tr("Paint faces","油漆桶 · 刷面")}
+        </button>
+        {canApply&&<button type="button" className="su-materials__primary" onClick={onClearFaces}>{tr("Clear face overrides","清除单面覆盖")}</button>}
+      </>}
+      {onArmObjectPaint && !facePaint && <>
         <button type="button" className="su-materials__primary" aria-pressed={objectPainting}
           disabled={!choice || picking} onClick={()=>objectPainting?onCancelObjectPaint?.():choice&&onArmObjectPaint(choice)}>
           {objectPainting ? tr("Cancel whole-object painting","取消整件涂材质") : tr("Paint one whole object","给一整件对象涂材质")}

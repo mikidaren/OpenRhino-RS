@@ -270,6 +270,17 @@ export function createPointerRelease(
 
     if (down.appearanceSample) {
       if (dist < 5 && cb.onSampleMeshAppearance === down.appearanceSample) {
+        const binding=exactBinding.current,pane=panesRef.current.get(down.pane);
+        const ray=modelRayAt(e.clientX,e.clientY,down.pane);
+        if(binding&&pane&&ray&&binding.view===down.exactViewAtDown){
+          const hit=kernelDisplayRef.current?.pickV2(binding,ray,pane.camera,
+            [...recordsRef.current.map(r=>r.object),...pickCurvesRef.current],true,0);
+          if(hit){
+            if(hit.pick?.kind==="face"&&!lockedRef.current.includes(hit.pick.bodyId))
+              down.appearanceSample(hit.pick.bodyId,hit.pick);
+            return;
+          }
+        }
         const pick=contextHitAt(e.clientX,e.clientY,down.pane,true);
         down.appearanceSample(pick.kind==="picked"&&pick.type==="mesh"?pick.id:null);
       }

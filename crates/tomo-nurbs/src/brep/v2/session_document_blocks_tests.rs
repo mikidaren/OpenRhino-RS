@@ -668,6 +668,7 @@ fn atomic_block_scene() -> (DocumentGraphV2, Vec<KernelEntityV2>) {
     child.parent = Some(u(1));
     g.layers.push(child);
     g.materials.push(DocumentMaterialV2 {
+        face_bindings: Vec::new(),
         id: u(11),
         name: "Brick".into(),
         plugin_id: None,

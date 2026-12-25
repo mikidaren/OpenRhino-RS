@@ -224,6 +224,8 @@ export type ArchCategory =
 export type ArchPhase = "Existing" | "New Construction" | "Demolished";
 
 export type ArchMaterialId =
+  | "steel"
+  | "white-concrete"
   | "default"
   | "concrete"
   | "timber"

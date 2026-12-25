@@ -1,3 +1,4 @@
+import {SkyControls} from "../../viewport/hdri";
 import {ArrowLeft,ArrowRight,House,ImageOff,Plus} from "lucide-react";
 import {useEffect,useId,useState} from "react";
 import {ENVIRONMENTS,FIRST_COLLECTION,chooseEnvironment,environmentRenderPatch,moveEnvironmentCollection,
@@ -50,6 +51,7 @@ export function SketchupEnvironmentPanel({settings,onChange,baseline,zh=false}:P
   }
   return <section className="tomo-su-environment" aria-label={tr("Environment tray","环境托盘")}
     data-environment-preset={settings.presetId}>
+    <SkyControls zh={zh}/>
     <div className="tomo-su-environment__stage">
       <label className="tomo-su-environment__exposure" title={tr("Exposure","曝光")}>
         <span aria-hidden="true">+</span>

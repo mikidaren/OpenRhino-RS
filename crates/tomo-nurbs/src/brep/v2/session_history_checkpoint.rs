@@ -676,8 +676,14 @@ use super::*;
                             let g = graph.graph();
                             check(edit.records.is_empty() && g.layers.len() == 1
                                 && g.unit_system == 4 && g.source_omissions.is_empty()
-                                && g.materials.is_empty() && g.groups.is_empty() && g.definitions.is_empty()
-                                && g.objects.is_empty() && g.instances.is_empty(),
+                                && g.groups.is_empty() && g.definitions.is_empty() && g.instances.is_empty()
+                                && ((g.materials.is_empty() && g.objects.is_empty())
+                                    || (g.materials.len() == 1
+                                        && g.objects.iter().all(|o| matches!(&o.geometry,
+                                            session_document::DocumentGeometryV2::SessionEntity { id } if live.contains_key(id)))
+                                        && (g.layers[0].material.as_ref() == Some(&g.materials[0].id)
+                                            || g.objects.iter().any(|o| o.material.as_ref() == Some(&g.materials[0].id))
+                                            || !g.materials[0].face_bindings.is_empty()))),
                                 "initial graph mutation must initialize one layer")?;
                         }
                     } else {

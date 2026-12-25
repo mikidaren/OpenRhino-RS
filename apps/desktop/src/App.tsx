@@ -174,6 +174,7 @@ Timer,
 } from "lucide-react";
 import { stopViewportToolKeys } from "./components/stopViewportToolKeys";
 import { useProfileTools,useProfileMaterials,useProfilePushPull,useProfileSubDPicking } from "./app/useProfileTools";
+import {useNativeMaterials,RhinoMaterials} from "./app/nativeMaterials";
 import { NO_SKETCHUP_MATERIAL_IDS,useSketchUpMaterialView } from "./app/useSketchUpMaterialView";
 import { armLocalComponent,armLocalComponentCreation,localComponentChoice,type LocalComponentCreationScope,type LocalComponentWorkspace } from "./app/localComponentPlacement";
 import type { LocalComponentMenu } from "./components/sketchUpTools/SketchupLocalComponents";
@@ -4894,6 +4895,10 @@ export default function App() {
   };
   const sketchUpMaterialPanelVisible=sketchUpTrayVisible && sketchUpTrayOpenSections.materials &&
     !sketchUpTrayClosedSections.includes("materials");
+  const nativeMaterials=useNativeMaterials({view:documentStore.getKernelReadProjectionV2,
+    owner:()=>exactV2.active()?.controller,session:()=>documentStore.session},exactPicks,
+    sketchUpMaterialPanelVisible||dockTab==="materials",interactionProfile==="sketchup",lang==="zh-CN",m=>log("error",m));
+  const nativePalette=!!readV2?.caches.length&&!selectedMeshIdsRef.current.length;
   const sketchUpMaterialView=useSketchUpMaterialView({
     visible:sketchUpMaterialPanelVisible,
     ids:sketchUpMaterialPanelVisible ? currentSketchUpMaterialIds() : NO_SKETCHUP_MATERIAL_IDS,
@@ -5407,7 +5412,7 @@ export default function App() {
             onProperties={() => openSketchUpLegacyDock("properties")}
             onMaterials={()=>showSketchUpTraySection("materials")}
             onPrepareComponents={prepareLocalComponentMenu}
-            paintingObjects={sketchUpObjectPainting}
+            paintingObjects={sketchUpObjectPainting||nativeMaterials.armed}
             onEnvironment={()=>showSketchUpTraySection("environment")}
             onShadows={()=>showSketchUpTraySection("shadows")}
             onSketchPushPull={startSketchPullFromToolbar}
@@ -5415,6 +5420,7 @@ export default function App() {
             activeCommand={interactiveSession?.commandName ?? activePrompt?.spec.name}
             onRunCommand={runCommand}
             onSelect={() => {
+              if(nativeMaterials.armed){nativeMaterials.stop();return;}
               if(sketchUpObjectPaintLease.current){stopSketchUpObjectPaint();return;}
               // Select leaves the Pencil tool; Esc only clears its pending stroke.
               if (interactiveSessionRef.current?.sketchPencil) cancelInteractiveSession();
@@ -5521,9 +5527,9 @@ export default function App() {
               onPickMixedGroup={mmbBusy || pointsOn || softCreasePreview || groupEditCtx ? undefined : handleMixedGroupPick}
               onSelectMeshes={edgeFilter.session ? edgeFilter.pick : revolveUI.active || loft.active ? () => {} : handleSelectMeshes}
               onSampleMeshAppearance={sketchUpTrayVisible
-                ? sketchUpObjectPainting?paintSketchUpObject:sketchUpMaterialPicking?sampleSketchUpMaterial:undefined
+                ? nativePalette&&nativeMaterials.armed?nativeMaterials.click:sketchUpObjectPainting?paintSketchUpObject:sketchUpMaterialPicking?sampleSketchUpMaterial:undefined
                 : undefined}
-              paintingWholeObject={sketchUpObjectPainting}
+              paintingWholeObject={sketchUpObjectPainting} paintingFace={nativeMaterials.tray.objectPainting}
               onSelectCurves={edgeFilter.session || revolveUI.active ? () => {} : loft.active ? (ids, mode) => loft.select(
                 ids.filter(id => !hiddenCurveIds.includes(id) && !lockedCurveIds.includes(id)), mode,
               ) : handleSelectCurves}
@@ -5836,7 +5842,7 @@ export default function App() {
               closedSections={sketchUpTrayClosedSections} onClosedSectionsChange={sections=>setSketchUpTrayClosedSections([...sections])}
               focusOnMount={sketchUpTrayFocus} onClose={closeSketchUpTray} onAutoClose={()=>setSketchUpTrayOpen(false)}
               onEnvironmentChange={changeSketchUpEnvironment}
-              material={{
+              material={nativePalette?nativeMaterials.tray:{
                 selectedMaterial:sketchUpMaterialView.selectedMaterial,pickedMaterial:sketchUpPickedMaterial,
                 canApply:sketchUpMaterialView.canApply,picking:sketchUpMaterialPicking,
                 onPickMaterial:beginSketchUpMaterialPick,onApply:applySketchUpMaterial,onEdit:editSketchUpMaterial,
@@ -5912,7 +5918,8 @@ export default function App() {
 
             {rhinoChrome && <RhinoDockResizeHandle side="right" controller={dockWidths.right} language={lang} />}
             <div key={visibleDockTab} className="tomo-dock-scroll" style={{ flex: "1 1 0%", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", padding: "10px 12px 32px" }}>
-              {(visibleDockTab === "properties" || visibleDockTab === "materials") && (
+              {visibleDockTab==="materials"&&nativePalette?<RhinoMaterials api={nativeMaterials} zh={lang==="zh-CN"} render={()=>setDisplayMode("rendered")}/>:
+              (visibleDockTab === "properties" || visibleDockTab === "materials") && (
                 <Suspense fallback={null}>
                 <ExactArchInspector section={visibleDockTab === "materials" ? "materials" : undefined} inspectExactMass={inspectExactMass} selectionSource={exactPicks} readView={readV2}
                   language={lang}

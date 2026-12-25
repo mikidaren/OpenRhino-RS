@@ -68,3 +68,28 @@ it("only picks current visible, unoccluded block leaves and claims a locked leaf
   expect(d.pickInstance(ray(2.5),camera,[cover],.05)).toBeUndefined();
   cover.geometry.dispose();cover.material.dispose();d.dispose();
 });
+
+it("uses layer PBR plus exact face overrides without changing ray ordinals across display modes",()=>{
+  const graph:DisplayGraphV2={
+    layers:[{id:"normal",visible:true,locked:false,parent:null,material:"steel",color:[0,0,0,0]}],
+    materials:[
+      {id:"steel",diffuse:[130,142,156,0],reflectivity:.96,reflection_glossiness:.77,transparency:0},
+      {id:"glass",diffuse:[159,201,218,0],reflectivity:.12,reflection_glossiness:.92,transparency:.62,
+        face_bindings:[["object","front"]]},
+    ],definitions:[],instances:[],definitionViews:[],
+    objects:[{...style,id:"object",owner:model,entityId:"box"}],
+  };
+  const d=nativeDocumentDisplayV2(graph,new THREE.MeshStandardMaterial(),new THREE.LineBasicMaterial());
+  const base=d.material(d.modelStyle("box")!,true) as THREE.MeshStandardMaterial;
+  const surface:THREE.Mesh=new THREE.Mesh(new THREE.BufferGeometry(),base);
+  d.bindFaces(surface,{...mesh,bodyId:"box",triangleFaceIds:["back","front","front","bottom"]},base);
+  const [,glass]=surface.material as THREE.MeshStandardMaterial[];
+  expect(surface.geometry.groups.map(g=>[g.start,g.count,g.materialIndex])).toEqual([[0,3,0],[3,6,1],[9,3,0]]);
+  d.setMode("rendered");
+  expect(base.metalness).toBe(.96);
+  expect(base.roughness).toBeCloseTo(.23);
+  expect(glass.opacity).toBeCloseTo(.38);
+  expect(glass.depthWrite).toBe(false);
+  expect(glass.roughness).toBeCloseTo(.08);
+  d.dispose();
+});

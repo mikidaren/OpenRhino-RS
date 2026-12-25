@@ -4,7 +4,7 @@ import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 export type ExactDocumentGraphV2=Extract<KernelReadProjectionV2["documentGraph"],{status:"ready"}>;
 export type ExactDocumentLayerV2=ExactDocumentGraphV2["layers"][number];
 export type ExactDocumentEditV2=Readonly<{
-  kind:"initialize"|"attach"|"layer"|"properties"|"group"|"block"|"remove"|"create_material";
+  kind:"initialize"|"attach"|"layer"|"properties"|"group"|"block"|"remove"|"create_material"|"paint";
   edit:unknown;
 }>;
 export type ExactDocumentEditCommandV2=Readonly<{type:"document_edit";edit:ExactDocumentEditV2}>;
