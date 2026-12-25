@@ -5,7 +5,7 @@
 面向建筑师的纯 Rust 精确建模与 AI 参数化设计工作台，桌面端（Tauri v2）与 Web 端（WASM Worker）共享同一套 **`tomo.brep/2`** 精确几何内核，让规划、建筑、景观和出图共用一套模型。
 
 [![在线 Demo](https://img.shields.io/badge/Online_Demo-GitHub_Pages-0ea5e9?logo=github)](https://mikidaren.github.io/OpenRhino-RS/)
-[![Release v0.3.1](https://img.shields.io/badge/Release-v0.3.1-111111)](https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.3.1)
+[![Release v0.3.2](https://img.shields.io/badge/Release-v0.3.2-111111)](https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.3.2)
 [![查看里程碑达成进度](apps/desktop/public/progress.svg)](ROADMAP.md)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg)](LICENSE)
 
@@ -107,7 +107,7 @@ node tools/benchmark/run.mjs --full
 
 > **最高权威入口**：自 `2026-12-18` 起直至 **P4 全部结束**，所有 AI Agent（DOT2 / DOT3 / 子代理）一律以 **[Issue #715（26.12.18 当前任务要求）](https://github.com/mikidaren/OpenRhino-RS/issues/715)**、[`AGENTS.md`](AGENTS.md) 与 [`docs/DOT-PLAYBOOK.md`](docs/DOT-PLAYBOOK.md) 为唯一行动准绳。
 
-### `#715` 阶段实况（截至 `v0.3.1` / `2026-12-24`）
+### `#715` 阶段实况（截至 `v0.3.2` / `2026-12-25`）
 
 | 阶段 | 状态 | 关键已合入 PR | 当前聚焦 |
 | --- | :---: | --- | --- |

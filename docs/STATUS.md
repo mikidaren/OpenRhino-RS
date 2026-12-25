@@ -1,11 +1,11 @@
 # TOMO3D Engineering Status Board
 
-> Updated on `2026-12-25` (`v0.3.1` + `#954`–`#974`). Single concise checkpoint for PM, DOT coordinators, and internal-beta gating (`v0.4.0-beta.1`). Roadmap authority: Issue **#715 (`26.12.18 当前任务要求`)**.
+> Updated on `2026-12-25` (`v0.3.2`). Single concise checkpoint for PM, DOT coordinators, and internal-beta gating (`v0.4.0-beta.1`). Roadmap authority: Issue **#715 (`26.12.18 当前任务要求`)**.
 
 ## 1. Current Baseline
 
-- **Release / Head**: `v0.3.1` published (`#953`), followed by `#954`–`#974` merged with green `Windows CI` and `Deploy to GitHub Pages`; obsolete conflicting PR `#934` closed.
-- **Architecture Budgets**: `App.tsx` `6,174 / 6,292` lines · `Viewport3D.tsx` `2,002 / 2,037` lines · `app/rhino/` `<= 40` files.
+- **Release / Head**: `v0.3.2` released (incorporating `#976`, `#977`, `#980`, `#981`, `#982`, `#983`, `#984`) with green `Windows CI` and automated Windows Tauri installer workflow.
+- **Architecture Budgets**: `App.tsx` `6,194 / 6,292` lines · `Viewport3D.tsx` `2,018 / 2,037` lines · `app/rhino/` `<= 40` files.
 - **Automated Tests**: Rust workspace full gate · Frontend Vitest `5,717+ passed | 1 skipped` (`vitest --pool=threads`).
 - **Recently Landed (`#954`–`#974`)**:
   - **UX & Governance (`#954`)**: exact Menu ↔ Ribbon alignment (`isMenuCommandPlanned`), `+49` ASD-STE100 bilingual tooltips (`128` → `177`), `App.tsx` pure helper extraction (`-124` lines).

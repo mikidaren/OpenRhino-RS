@@ -1,5 +1,14 @@
 # 更新日志
 
+## 0.3.2 · 2026-12-25
+
+- **子物体 Alt 拖动复制提取与多轴变换重建（`#984`）**：补齐 B-Rep 面/边子物体 `ExtractSubobject`（原地或位移复制为独立开放片/曲线）与 `TransformSubobject`（Gumball 及 `Move`/`Copy`/`Rotate`/`Rotate3D`/`Scale`/`Scale1D`/`Scale2D`/`ScaleNU` 驱动父级 B-Rep 原子重建）；放开子物体 Gumball 旋转与缩放手柄。
+- **开曲线挤出、`SelLast`、`Fillet` 与 `Line` 交互修复（`#983`）**：修复所有闭合/开放曲线沿操作轴挤出均生成开放片（仅平面面域挤出生成实体）；`Line` 在未激活会话下同步武装两点草稿，避免首击被吞；按 Rhino 交互重写 `Fillet`（支持预选两直线与点选两直线后进入鼠标控半径实时预览）；补齐精确 `SelLast` 与新建实体追踪。
+- **Wave 1 建模预览与基本体手感修复（`#982`）**：恢复控制点曲线同步夹紧 B 样条实时预览；修复正交视图曲线点选拾取容差与包围球重算；`Extend` 支持两次点击自动推进；`Offset` 增加源曲线高亮与固定距离/`ThroughPoint` 实时预览；移除 `Sphere` 每帧重建卡顿并统一 `Sphere` 与直径球体预览路径；`Cone` 支持任意三维空间顶点、`Vertical=Yes/No` 与自定义底平面。
+- **原生 `PushPull`、子物体夹点与连续 Gumball 恢复（`#981`）**：合入 M2 里程碑，恢复原生推拉、子物体夹点预览与连续 Gumball 交互。
+- **双侧精确偏移与原生图层存档/3DM 重导（`#976` `#977`）**：启用经确认的双侧精确直线 `Offset`（`BothSides`）；修复原生图层存档保留及 `.3dm` 安全冷重导，保留 `nativeActiveLayerId`。
+- **Windows 桌面端安装包自动构建流水线（`#980`）**：新增 `.github/workflows/release-windows-tauri.yml`，在推送 `v*` 标签或手动触发时构建 NSIS `.exe` 与 MSI `.msi` 安装包并自动上传至对应 GitHub Release，不拖慢常规 `Windows CI`。
+
 ## 0.3.1 · 2026-12-24
 
 - **全视图三维建模与 Rhino 9 交互手感全面对齐（`#908` `#912` `#932` `#933` `#937` `#938` `#943` `#950` `#951`）**：支持真三维拾点、`SrfPt` 曲面贴合与电梯模式；恢复裸命令 `Space` 空格即跑；`Rotate`/`Rotate3D`/`Line`/`Angle`/组织与显隐命令解锁至 `Top`/`Front`/`Right`/`4View` 全视图与四视图；恢复 Gumball 任意角旋转与挤出圆点；修复 `Ctrl+T` 走有序 `Trim`、`ZS` 聚焦精确选区、`Offset` 斜线选侧与空格容错，以及 `ExtrudeCrv` 原生 `BothSides` 双侧对称挤出。
