@@ -36,7 +36,7 @@ pub(super) fn document_graph_display(graph: &DocumentGraphV2, tolerance: f64) ->
                 };
                 let entity_id=entity.id();
                 let view=display(&entity_id,entity,tolerance);
-                for key in ["positions","normals","indices","edges","triangleFaceIds","edgeSegmentIds"] {
+                for key in ["positions","normals","indices","edges","triangleFaceIds","edgeSegmentIds","topologyVertices"] {
                     items=items.saturating_add(view["display"][key].as_array().map_or(0, Vec::len));
                 }
                 if items > MAX_DISPLAY_ITEMS { return budget(); }

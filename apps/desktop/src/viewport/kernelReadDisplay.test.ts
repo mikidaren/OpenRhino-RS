@@ -1,3 +1,5 @@
+import {projectKernelBodyDisplayV2} from "../app/kernelReadProjectionV2";
+import {exactSubGripFrameV2} from "../app/exactSubGripFrameV2";
 import * as THREE from "three";
 import {expect,it,vi} from "vitest";
 import type {KernelReadProjection,KernelRenderCache} from "../app/kernelReadProjection";
@@ -848,7 +850,7 @@ it("continues a confirmed native edit with fresh resident proofs for all mixed r
   const display=new KernelReadDisplay(),scene=new THREE.Scene();scene.add(display.group);
   const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
   const body={bodyId:"existing-solid",placement,positions:cache.positions,normals:cache.normals,indices:cache.indices,
-    edges:cache.edges,triangleFaceIds:["native-f1","native-f2"],edgeSegmentIds:["native-e1","native-e2"]};
+    edges:cache.edges,triangleFaceIds:["native-f1","native-f2"],edgeSegmentIds:["native-e1","native-e2"],topologyVertices:[{id:"native-v1",position:[0,0,0] as const},{id:"native-v2",position:[2,2,0] as const}]};
   const before:KernelReadProjectionV2={documentId:"retained-edit",revision:1,undoDepth:1,redoDepth:0,unavailable:[],caches:[body],
     curveCaches:[{entityId:"existing-line",representation:"line",placement,positions:[[0,0,0],[1,2,0]]}],
     pointCaches:[{entityId:"existing-point",point:{x:2,y:3,z:4}}]};
@@ -863,7 +865,7 @@ it("continues a confirmed native edit with fresh resident proofs for all mixed r
     expect(oldBinding.owns(oldFace)).toBe(true);
     // Native preserved topology ID is the same but its tessellation ordinal is now different.
     const after:KernelReadProjectionV2={...before,revision:2,undoDepth:2,caches:[{...body,indices:[...body.indices.slice(3),...body.indices.slice(0,3)],
-      triangleFaceIds:["native-f2","native-f1"]}]};
+      topologyVertices:[...body.topologyVertices].reverse(),triangleFaceIds:["native-f2","native-f1"]}]};
     lease={...lease,revision:2};const binding=bind(after),allow=()=>true;
     const mixed={target:lease,roots:{bodies:["existing-solid"],curves:["existing-line"],points:["existing-point"]},subObjects:[]};
     expect(display.rebindEditedSelectionV2(binding,mixed,allow,allow)).toBeUndefined();
@@ -878,7 +880,7 @@ it("continues a confirmed native edit with fresh resident proofs for all mixed r
     expect(binding.ownsPoint(retained.points[0])).toBe(true);
     expect(display.rebindEditedSelectionV2(binding,mixed,allow,id=>id!=="existing-line")).toBeUndefined();
     const components={target:lease,roots:{bodies:[],curves:[],points:[]},
-      subObjects:[{bodyId:"existing-solid",kind:"face" as const,id:"native-f1"},{bodyId:"existing-solid",kind:"edge" as const,id:"native-e2"}]};
+      subObjects:[{bodyId:"existing-solid",kind:"face" as const,id:"native-f1"},{bodyId:"existing-solid",kind:"edge" as const,id:"native-e2"},{bodyId:"existing-solid",kind:"vertex" as const,id:"native-v1"}]};
     const next=display.rebindEditedSelectionV2(binding,components,allow,allow)!;
     expect(next.subObjects).toEqual(components.subObjects.map(p=>({...lease,...p})));
     expect(next.subObjects[0]).not.toBe(oldFace);
@@ -888,4 +890,42 @@ it("continues a confirmed native edit with fresh resident proofs for all mixed r
     expect(display.rebindEditedSelectionV2(binding,{...components,target:{...lease,revision:1}},allow,allow)).toBeUndefined();
     expect(display.rebindEditedSelectionV2(binding,components,()=>false,allow)).toBeUndefined();
   }finally{display.dispose();}
+});
+
+it("uses only visible native topology vertex IDs at the Ctrl+Shift aperture, not render vertices",()=>{
+  const t=setup(),lease={documentId:"vertex-scene",revision:3};
+  const placement={origin:{x:0,y:2,z:0},x_axis:{x:0,y:-1,z:0},y_axis:{x:1,y:0,z:0},normal:{x:0,y:0,z:1}};
+  const body=projectKernelBodyDisplayV2("native-body",{...cache,kind:"body",status:"ready",placement,
+    topologyVertices:[{id:"not-a-mesh-index",position:[0,0,0]},{id:"back",position:[0,0,-1]}]})!;
+  const view={...lease,caches:[body],unavailable:[],undoDepth:1,redoDepth:0};
+  const v=bindKernelViewportV2(view,()=>lease),binding={...v,...bindExactSubobjectEditV2(v,()=>lease),picked:vi.fn()};
+  t.display.sync(undefined,view);
+  const pick=(x:number,y:number,r=.05)=>t.display.pickV2(binding,t.ray(x,y),t.camera,[],true,r)?.pick;
+  const vertex=pick(.012,1.984);
+  expect(vertex).toMatchObject({kind:"vertex",id:"not-a-mesh-index",bodyId:"native-body"});
+  expect(binding.owns(vertex!)).toBe(true);
+  expect(exactSubGripFrameV2(body,vertex!)?.center).toEqual([0,2,0]);
+  expect(pick(.012,1.984,0)?.kind).toBe("face");
+  expect(pick(.01,.01)?.kind).not.toBe("vertex");
+  // A near-silhouette foreign foreground covers the vertex itself, even
+  // though the pointer ray at the adjacent face misses that foreground.
+  const cover=new THREE.Mesh(new THREE.PlaneGeometry(.01,.01),new THREE.MeshBasicMaterial());
+  cover.position.set(0,2,.02);cover.updateMatrixWorld(true);
+  expect(t.display.pickV2(binding,t.ray(.012,1.984),t.camera,[cover],true,.05)?.pick?.kind).not.toBe("vertex");
+  cover.geometry.dispose();cover.material.dispose();
+  t.display.setExactSelectionV2(view,vertex,undefined,"subObject");
+  expect(t.display.group.getObjectByName("exact-selected-vertex")).toBeDefined();
+  t.display.dispose();
+});
+
+it("keeps a renderable body but never mints duplicate, malformed or missing vertex IDs",()=>{
+  const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+  const base={...cache,kind:"body",status:"ready",placement};
+  for(const bad of [undefined,[{id:"A",position:[1,2,NaN]}],[{id:"A",position:[1,2,3]},{id:"A",position:[2,3,4]}]]){
+    const body=projectKernelBodyDisplayV2("root",{...base,topologyVertices:bad})!;
+    expect(body.positions).toEqual(cache.positions);expect(body.topologyVertices).toBeUndefined();
+    const view={documentId:"valid-body",revision:0,caches:[body],undoDepth:0,redoDepth:0,unavailable:[]};
+    const binding=bindKernelViewportV2(view,()=>view);
+    expect(binding.resolve(body,"vertex",0)).toBeUndefined();expect(binding.resolve(body,"face",0)?.id).toBe("opaque-first");
+  }
 });

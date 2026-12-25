@@ -63,6 +63,7 @@ export function createExactAppSessionV2(
   makeId:()=>string = () => crypto.randomUUID(),
 ) {
   let owner: Owner | undefined;
+  let lastEdit:{binding:Binding;revision:number;ids:readonly string[]}|undefined;
   const observers=new Set<(edit:CommittedExactEditV2<KernelReadProjectionV2>)=>void>();
   let warmClient: Client | undefined;
   let warmPromise: Promise<void> | undefined;
@@ -94,7 +95,18 @@ export function createExactAppSessionV2(
   }
   function prepare(id:string, client:Client, getBinding:()=>Binding|undefined) {
     return createExactAuthoringV2({documentId:id,chordTolerance:CHORD_TOLERANCE,client,project:projectKernelReadReplyV2,
-      onCommitted:edit=>{for(const notify of observers)try{notify(edit);}catch{/* presentation only */}},
+      onCommitted:edit=>{
+        const binding=getBinding(), graph=edit.projection.documentGraph;
+        if(binding && binding===active()?.binding){
+          const {upserted,document_upserted}=edit.change;
+          const ids=new Set<string>(Array.isArray(upserted)?upserted.filter((id):id is string=>typeof id==="string"):[]);
+          if(graph?.status==="ready"&&Array.isArray(document_upserted)){
+            const rows=new Set(document_upserted);
+            for(const obj of graph.objects)if(obj.owner.kind==="model"&&rows.has(obj.id))ids.add(obj.entityId);
+          }
+          lastEdit={binding,revision:edit.lease.revision,ids:[...ids]};
+        }
+        for(const notify of observers)try{notify(edit);}catch{/* presentation only */}},
       deltaRead:{canUseBase:kernelReadProjectionSupportsDeltaV2,project:projectKernelReadDeltaV2},
       publish:(projection,lease)=>getBinding()?.accept(projection,lease) ?? false,
       leaseOwner:{
@@ -225,7 +237,11 @@ export function createExactAppSessionV2(
     if(owner&&lease)void owner.controller.execute(lease,{type});
     return true;
   }
-  return {subscribeCommitted:(notify:(edit:CommittedExactEditV2<KernelReadProjectionV2>)=>void)=>{observers.add(notify);return ()=>{observers.delete(notify);};},active,current,locked,warmup,ensure,adopt,saveManaged,dropStale,checkpoint,autosaveCheckpoint,history};
+  // A cold read alone is not a creation/edit receipt. Even the same public
+  // document ID can belong to a new controller following a cold reopen.
+  const lastPublishedIds=():readonly string[]=>lastEdit&&active()?.binding===lastEdit.binding&&
+    current()?.revision===lastEdit.revision?lastEdit.ids:[];
+  return {lastPublishedIds,subscribeCommitted:(notify:(edit:CommittedExactEditV2<KernelReadProjectionV2>)=>void)=>{observers.add(notify);return ()=>{observers.delete(notify);};},active,current,locked,warmup,ensure,adopt,saveManaged,dropStale,checkpoint,autosaveCheckpoint,history};
 }
 
 export function exactSaveBlockedByOwnerV2(session: Pick<ReturnType<typeof createExactAppSessionV2>, "locked"|"active">, legacyLocked:boolean, legacyReady:boolean, interactive:boolean): boolean {

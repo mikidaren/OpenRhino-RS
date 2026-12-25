@@ -528,3 +528,23 @@ it("releases only the current exact point command, while a new physical click re
   f.host.sessionRef.current=legacy;f.event("pointerdown");f.event("pointerup");
   expect(pick).toHaveBeenCalledTimes(2);
 });
+
+it("samples a held Fillet radius drag and commits once on distant release, not on cancel",()=>{
+  const f=fixture(), pick=vi.fn();
+  const cb=f.host.callbacksRef.current as PointerFlowHost["callbacksRef"]["current"];
+  cb.onViewportPickPoint=pick;
+  f.host.sessionRef.current={
+    commandName:"Fillet",stepIndex:2,prompt:"Radius",options:{},pickedPoints:[],selectedTargetIds:[],
+    canFinishWithEnter:true,pickConstraint:{kind:"cplane"},
+    exactCurveConstruction:{dragToPick:true,point:vi.fn(),text:vi.fn(),preview:()=>null},
+  };
+  f.event("pointerdown");
+  f.event("pointermove",{buttons:1,clientX:655});
+  expect(f.callbacks.onViewportHoverPoint).toHaveBeenCalledWith([.2,0,0],null);
+  expect(pick).not.toHaveBeenCalled();
+  f.event("pointerup",{clientX:670});
+  expect(pick).toHaveBeenCalledTimes(1);
+  expect(f.callbacks.onSelectCurves).not.toHaveBeenCalled();
+  f.event("pointerdown");f.event("pointercancel",{clientX:760});
+  expect(pick).toHaveBeenCalledTimes(1);
+});

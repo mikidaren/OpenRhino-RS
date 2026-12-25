@@ -105,8 +105,13 @@ impl KernelSessionV2 {
                     return Err(BrepV2Error::DuplicateId(TopologyId::Body(BodyId(output_id.0))).into());
                 }
                 let src_id = super::super::edit_subobject::target_body(&source).clone();
+                self.check_editable_roots([&src_id])?;
                 let src_body = self.body(&src_id)?.clone();
                 let entity = match source {
+                    super::super::command::SubobjectTargetV2::Vertex { vertex, .. } => {
+                        let point = super::super::edit_subobject::extract_vertex(&src_body,&vertex,world_displacement)?;
+                        KernelEntityV2::Point { id: output_id.clone(), point }
+                    }
                     super::super::command::SubobjectTargetV2::Face { face, .. } => {
                         let sheet = super::super::edit_subobject::extract_face(
                             &src_body,
@@ -156,14 +161,23 @@ impl KernelSessionV2 {
             }
             TransformSubobject { target, transform } => {
                 let body_id = super::super::edit_subobject::target_body(&target).clone();
-                self.edit_protected_body(BodyId(body_id.0), |b| match &target {
+                self.check_editable_roots([&body_id])?;
+                let b = self.body(&body_id)?;
+                let mut edited = match &target {
+                    super::super::command::SubobjectTargetV2::Vertex { vertex, .. } => {
+                        super::super::edit_subobject::transform_vertex(b, vertex, &transform, GEOMETRY_TOLERANCE)
+                    }
                     super::super::command::SubobjectTargetV2::Face { face, .. } => {
                         super::super::edit_subobject::transform_face(b, face, &transform, GEOMETRY_TOLERANCE)
                     }
                     super::super::command::SubobjectTargetV2::Edge { edge, .. } => {
                         super::super::edit_subobject::transform_edge(b, edge, &transform, GEOMETRY_TOLERANCE)
                     }
-                })
+                }?;
+                if !edited.evolution.split.is_empty() || !edited.evolution.created.is_empty() {
+                    self.freshen_generated_topology(std::slice::from_mut(&mut edited.body), &mut edited.evolution);
+                }
+                self.update_body(&body_id, edited.body, edited.evolution)
             }
             DocumentEdit { edit } => self.prepare_graph_mutation(edit),
             Import3dmDocument { bytes } => {

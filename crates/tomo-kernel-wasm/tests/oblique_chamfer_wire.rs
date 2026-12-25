@@ -299,3 +299,35 @@ fn cardinal_chamfer_lease_expires_when_owner_layer_changes() {
     assert_eq!(after["documentGraph"]["objects"].as_array().unwrap().len(),3);
     assert_eq!(after["undoDepth"],rev+1);
 }
+
+#[test]
+fn mouse_fillet_graph_preview_cold_undo_keeps_rows_and_one_connector(){
+    let mut r=KernelDocumentRegistryV2::default();
+    let d="paint-fillet";
+    let rev=owned_setup(&mut r,d,"different");
+    let before=read(&mut r,d,rev);
+    let command=json!({"type":"curve_edit","edits":[{"operation":"fillet_2d_directed","incoming":"a",
+        "outgoing":"b","connector":"c","chart":Plane::xy(),"radius":1.27387432873,"engineering":true,"extend":true}]});
+    let preview=exec(&mut r,d,rev,json!({"type":"preview","owner":"user","base_revision":rev,"edit":command}));
+    assert_eq!(preview["ok"],true,"{preview}");
+    let lease=&preview["result"]["reply"]["output"]["lease"];
+    let painted=rpc(&mut r,d,"read",json!({"expectedRevision":rev,"chordTolerance":0.001,"entityId":"c","previewLease":lease}));
+    assert_eq!(painted["ok"],true,"{painted}");
+    assert_eq!(read(&mut r,d,rev),before);
+    let applied=exec(&mut r,d,rev,json!({"type":"commit_preview","lease":lease}));
+    assert_eq!(applied["revision"],rev+1,"{applied}");
+    let after=read(&mut r,d,rev+1);
+    for id in ["a","b","sentinel"]{assert_eq!(owned_row(&after,id),owned_row(&before,id));}
+    assert_eq!(owned_row(&after,"c")["layer"],uid(11));
+    let archive=checkpoint(&mut r,d,rev+1);
+    let cold="paint-fillet-cold";
+    assert_eq!(rpc(&mut r,cold,"stage_open",json!({"archive":archive}))["revision"],rev+1);
+    assert_eq!(exec(&mut r,cold,rev+1,json!({"type":"undo"}))["revision"],rev+2);
+    let undone=read(&mut r,cold,rev+2);
+    assert_eq!(undone["documentGraph"],before["documentGraph"]);
+    assert_eq!(undone["views"],before["views"]);
+    assert_eq!(exec(&mut r,cold,rev+2,json!({"type":"redo"}))["revision"],rev+3);
+    let redone=read(&mut r,cold,rev+3);
+    assert_eq!(redone["documentGraph"],after["documentGraph"]);
+    assert_eq!(redone["views"],after["views"]);
+}

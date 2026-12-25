@@ -24,6 +24,17 @@ function parseWorldPoint(text:string,units:MeasurementUnit):Vec3|undefined {
   if(x!=null&&y!=null&&z!=null)return {x,y,z};
 }
 
+/** World-space coordinates shared by the ready-owner and immediate blank-canvas gestures. */
+export function exactLineCoordinateV2(raw:string,units:MeasurementUnit,first?:readonly number[]):
+    {point:[number,number,number]}|{error:string} {
+  if(raw.length>2048||/[\r\n]/.test(raw))return {error:"Line: enter a single coordinate triple."};
+  const text=raw.trim(),relative=/^[r@]/i.test(text);
+  if(relative&&!first)return {error:"Line: choose a start point before entering relative coordinates."};
+  const coord=parseWorldPoint(text.replace(/^[wr@]\s*/i,""),units);
+  if(!coord)return {error:"Line: pick a point or enter world x,y,z (wX,Y,Z) or relative world offset rX,Y,Z. Length requires a verified direction."};
+  return {point:[coord.x+(relative?first![0]:0),coord.y+(relative?first![1]:0),coord.z+(relative?first![2]:0)]};
+}
+
 /** Bare coordinates use document units; world picks are already in metres. */
 export function prepareExactLineV2(raw:string,units:MeasurementUnit,id:string):ExactLineCommandV2|undefined {
   if(raw.length>2048||/[\r\n]/.test(raw))return;

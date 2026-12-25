@@ -182,7 +182,13 @@ export function createGumballGesturePreview(host: PreviewPorts, cancelHandleDrag
     );
     const ghost = new THREE.Group();
     ghost.name = "sub_extract_ghost";
-    if (pick.kind === "face") {
+    if (pick.kind === "vertex") {
+      const row=cache.topologyVertices?.find(v=>v.id===pick.id);
+      if(!row)return;
+      const geo=new THREE.BufferGeometry().setFromPoints([toWorld(row.position)]);
+      const marker=new THREE.Points(geo,new THREE.PointsMaterial({color:0xffe9a1,size:8,sizeAttenuation:false,depthTest:false}));
+      marker.renderOrder=998;ghost.add(marker);
+    } else if (pick.kind === "face") {
       const coords: number[] = [];
       for (let i = 0; i < cache.triangleFaceIds.length; i++) {
         if (cache.triangleFaceIds[i] !== pick.id) continue;
@@ -222,7 +228,7 @@ export function createGumballGesturePreview(host: PreviewPorts, cancelHandleDrag
     }
     if (ghost.children.length) group.add(ghost);
     const zh = optionsRef.current.appearance.language === "zh-CN";
-    const label = pick.kind === "face" ? (zh ? "复制面" : "Copy face") : (zh ? "复制边" : "Copy edge");
+    const label = pick.kind === "face" ? (zh ? "复制面" : "Copy face") : pick.kind==="vertex"?(zh?"复制顶点":"Copy vertex"):(zh ? "复制边" : "Copy edge");
     const pane = panesRef.current.get(activePaneRef.current), wrap = canvasWrapRef.current, pivot = pivotRef.current;
     if (pane && wrap && pivot) {
       const rect = paneRectForPreset(activePaneRef.current, wrap.clientWidth || 1, wrap.clientHeight || 1);

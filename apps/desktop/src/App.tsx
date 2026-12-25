@@ -932,11 +932,11 @@ export default function App() {
   },[syncNativeSubDSelection]);
   const clearLegacySelection=useClearLegacySelectionV2(clearLegacySubObjects,selectedMeshIdsRef,selectedCurveIdsRef,setSelectedMeshIds,setSelectedCurveIds);
   const exactBlockFromView=useRef<ReturnType<typeof useExactPointToolsV2>["exactOrganization"]["startBlockEdit"]>();
-  const {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks, paintBoxPreview, clearExactSelectionV2,readLastCreatedIds,armExactSelectionRetention,
+  const {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks, paintBoxPreview, clearExactSelectionV2,readLastPublishedIds,armExactSelectionRetention,
     inspectExactMass, featurePicker, exactCurveEdit, viewV2, onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,onExtractExactSubobjectV2,onTransformExactSubobjectV2,onBeginExactSketchPullV2,
     solidTool, solidCancelRef,selectedExactGroup,exitExactGroup,arrayPreview,unionPreview} = useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRef,
     hiddenMeshIdsRef, lockedMeshIdsRef, deletedMeshIdsRef,hiddenCurveIdsRef,lockedCurveIdsRef, clearLegacySelection, blueprintFocusRef,cplaneRef,exactBlockFromView,readPointSession:()=>interactiveSessionRef.current,setPointSession(next){interactiveSessionRef.current=next;setInteractiveSession(next);}});
-  const {readExactRootSelectionRef,exactSelectionCommand}=useExactRootCommandV2({currentView:documentStore.getKernelReadProjectionV2,currentLease:exactV2.current,picks:exactPicks,lastCreatedIds:readLastCreatedIds,log,onApplied:()=>{clearLegacySelection();blueprintFocusRef.current=false;}});
+  const {readExactRootSelectionRef,exactSelectionCommand}=useExactRootCommandV2({currentView:documentStore.getKernelReadProjectionV2,currentLease:exactV2.current,picks:exactPicks,lastPublishedIds:readLastPublishedIds,log,onApplied:()=>{clearLegacySelection();blueprintFocusRef.current=false;}});
   const defaultKernelCommand = useRef<DefaultKernelCommand|null>(null);
   const pendingColdKernel=useRef<ColdKernelOpen>();
   useEffect(()=>{
@@ -2838,7 +2838,7 @@ export default function App() {
   },[bakePublication,documentStore,exactEligible,exactV2,graphRef,log,result]);
 
   const {exactContour, runExactPrimitiveV2, exactMove, exactLine, exactAngle, lineLayerReady, captureLayerCreation, exactOrganization} =
-    useExactPointToolsV2({exactV2, viewV2, exactPicks, documentStore, primitiveGate, exactEligible, log,paintBoxPreview,hoverPoint,readPlaneVersion:()=>cplaneRef.version,
+    useExactPointToolsV2({exactV2, viewV2, exactPicks, armExactSelectionRetention, documentStore, primitiveGate, exactEligible, log,paintBoxPreview,hoverPoint,readPlaneVersion:()=>cplaneRef.version,
       units: rhinoOptions.units, zh: lang === "zh-CN", readUnits: () => rhinoOptionsRef.current.units,
       readPlane: () => cplaneRef.current, readSession: () => interactiveSessionRef.current,
       readLayer:()=>activeLayerRef.current,readLayerVersion:()=>activeLayerVersion.current,layerExists:name=>layersRef.current.some(l=>l.name.toLowerCase()===name.toLowerCase()),

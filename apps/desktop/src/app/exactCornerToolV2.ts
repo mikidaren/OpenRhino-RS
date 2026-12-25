@@ -1,3 +1,5 @@
+import {normalizeCPlane} from "../viewport/cplane";
+import {filletLinePair} from "./exactFilletLinePairV2";
 import {formatMeasurement,type MeasurementUnit} from "../core/measurement";
 import type {InteractivePreview,InteractiveSessionState} from "../types/blueprint";
 import type {ExactCurvePickV2,ExactCurveHitV2} from "../viewport/kernelReadDisplay";
@@ -39,67 +41,17 @@ const unit3=(a:Pt):Pt=>{const n=Math.hypot(a[0],a[1],a[2]);return n>1e-12?mul3(a
 const clamp=(v:number,lo:number,hi:number)=>Math.min(hi,Math.max(lo,v));
 const xyz=(p:Pt):XYZ=>({x:p[0],y:p[1],z:p[2]});
 
-function worldPt(cache:KernelLineRenderCacheV2,p:readonly [number,number,number]):Pt{
-  const {origin,x_axis,y_axis,normal}=cache.placement,[x,y,z]=p;
-  return [
-    origin.x+x_axis.x*x+y_axis.x*y+normal.x*z,
-    origin.y+x_axis.y*x+y_axis.y*y+normal.y*z,
-    origin.z+x_axis.z*x+y_axis.z*y+normal.z*z,
-  ];
-}
-function worldLineEndpoints(cache:KernelLineRenderCacheV2):[Pt,Pt]{
-  const [start,end]=cache.positions;
-  return [worldPt(cache,start),worldPt(cache,end)];
-}
-
-/** Pick the retained side of each straight line so the fillet is formed at the
- * closer ends. All returned points are exact chart-plane projections. */
 function autoCloserHits(pickA:ExactCurvePickV2,cacheA:KernelLineRenderCacheV2,
-    pickB:ExactCurvePickV2,cacheB:KernelLineRenderCacheV2,chart:KernelDisplayPlacementV2):{
-  firstHit:ExactCurveHitV2;secondHit:ExactCurveHitV2;cornerPt:Pt;maxRadius:number;halfAngle:number}{
-  const origin=tuple(chart.origin),ex=tuple(chart.x_axis),ey=tuple(chart.y_axis);
-  const to2=(p:Pt):[number,number]=>[dot3(sub3(p,origin),ex),dot3(sub3(p,origin),ey)];
-  const to3=(p:[number,number]):Pt=>add3(origin,add3(mul3(ex,p[0]),mul3(ey,p[1])));
-  const len2=(p:[number,number])=>Math.hypot(p[0],p[1]);
-  const [a0,a1]=worldLineEndpoints(cacheA).map(to2) as [[number,number],[number,number]];
-  const [b0,b1]=worldLineEndpoints(cacheB).map(to2) as [[number,number],[number,number]];
-  const da:[number,number]=[a1[0]-a0[0],a1[1]-a0[1]],db:[number,number]=[b1[0]-b0[0],b1[1]-b0[1]];
-  const denom=da[0]*db[1]-da[1]*db[0];
-  let corner2:[number,number];
-  if(Math.abs(denom)>1e-12){
-    const s=((b0[0]-a0[0])*db[1]-(b0[1]-a0[1])*db[0])/denom;
-    corner2=[a0[0]+s*da[0],a0[1]+s*da[1]];
-  }else{
-    let best:[number,number]|undefined,bestDist=Infinity;
-    for(const p of [a0,a1])for(const q of [b0,b1]){
-      const d=len2([p[0]-q[0],p[1]-q[1]]);
-      if(d<bestDist){bestDist=d;best=[(p[0]+q[0])/2,(p[1]+q[1])/2];}
-    }
-    corner2=best??[(a0[0]+a1[0])/2,(a0[1]+a1[1])/2];
-  }
-  const retained=(ends:[[number,number],[number,number]]):[number,number]=>{
-    const d0=len2([ends[0][0]-corner2[0],ends[0][1]-corner2[1]]);
-    const d1=len2([ends[1][0]-corner2[0],ends[1][1]-corner2[1]]);
-    const far=d1>d0?ends[1]:ends[0];
-    const farDist=Math.max(d0,d1);
-    if(!Number.isFinite(farDist)||farDist<=1e-12)return [(ends[0][0]+ends[1][0])/2,(ends[0][1]+ends[1][1])/2];
-    return [corner2[0]+(far[0]-corner2[0])*0.75,corner2[1]+(far[1]-corner2[1])*0.75];
-  };
-  const retainedPtA=to3(retained([a0,a1])),retainedPtB=to3(retained([b0,b1])),cornerPt=to3(corner2);
-  const dirA=unit3(sub3(retainedPtA,cornerPt)),dirB=unit3(sub3(retainedPtB,cornerPt));
-  const cos=dot3(dirA,dirB);
-  const angle=dirA.every(Number.isFinite)&&dirB.every(Number.isFinite)&&Math.hypot(...dirA)>0&&Math.hypot(...dirB)>0
-    ?Math.acos(clamp(cos,-1,1)):NaN;
-  const halfAngle=Number.isFinite(angle)?clamp(angle/2,0.05,Math.PI/2-0.05):Math.PI/4;
-  const minLen=Math.min(len2(da),len2(db));
-  const maxRadius=Number.isFinite(minLen)?Math.max(1e-3,minLen*0.9):1e-3;
-  return {firstHit:{pick:pickA,point:xyz(retainedPtA)},secondHit:{pick:pickB,point:xyz(retainedPtB)},
-    cornerPt,maxRadius,halfAngle};
+    pickB:ExactCurvePickV2,cacheB:KernelLineRenderCacheV2){
+  const pair=filletLinePair(cacheA,cacheB);
+  if("error" in pair)return {error:pair.error!} as const;
+  return {firstHit:{pick:pickA,point:xyz(pair.farA)},secondHit:{pick:pickB,point:xyz(pair.farB)},
+    cornerPt:pair.corner,halfAngle:pair.halfAngle,maxRadius:pair.radiusLimit*(1-1e-8)};
 }
 
 function radiusFromPointer(pointer:Pt,cornerPt:Pt,halfAngle:number,maxRadius:number):number{
   const dist=Math.hypot(pointer[0]-cornerPt[0],pointer[1]-cornerPt[1],pointer[2]-cornerPt[2]);
-  return Math.max(1e-4,Math.min(maxRadius,Number.isFinite(dist)?dist*Math.sin(halfAngle):maxRadius));
+  return Math.min(maxRadius,Math.max(Number.EPSILON,Number.isFinite(dist)?dist*Math.sin(halfAngle):maxRadius));
 }
 
 function buildFilletPreview(cornerPt:Pt,firstVec:Pt,secondVec:Pt,radius:number,
@@ -109,26 +61,13 @@ function buildFilletPreview(cornerPt:Pt,firstVec:Pt,secondVec:Pt,radius:number,
   const fallbackV:Pt=Math.hypot(...v)>0?v:[0,1,0];
   const cos=clamp(dot3(fallbackU,fallbackV),-1,1);
   const theta=Math.acos(cos),half=clamp(theta/2,0.05,Math.PI/2-0.05);
-  const r=Math.max(1e-4,Number.isFinite(radius)?radius:1e-4);
+  const r=radius;
   const tangent=r/Math.tan(half),guideLen=Math.max(tangent+r,r*2,1e-3);
   const guideLines:InteractivePreview["guideLines"]=[
     {from:cornerPt,to:add3(cornerPt,mul3(fallbackU,guideLen)),dashed:true},
     {from:cornerPt,to:add3(cornerPt,mul3(fallbackV,guideLen)),dashed:true},
   ];
-  const bisector=unit3(add3(fallbackU,fallbackV));
-  const axis:Pt=Math.hypot(...bisector)>0?bisector:unit3([-fallbackV[1],fallbackV[0],fallbackV[2]]);
-  const center=add3(cornerPt,mul3(axis,r/Math.sin(half)));
-  const e1=unit3(sub3(add3(cornerPt,mul3(fallbackU,tangent)),center));
-  const e2=unit3(sub3(add3(cornerPt,mul3(fallbackV,tangent)),center));
-  const arcCos=clamp(dot3(e1,e2),-1,1),sweep=Math.acos(arcCos);
-  let perp=unit3(sub3(e2,mul3(e1,arcCos)));
-  if(Math.hypot(...perp)<=0)perp=unit3([-e1[1],e1[0],e1[2]]);
-  const steps=16,arc:Pt[]=[];
-  for(let i=0;i<=steps;i++){
-    const a=sweep*i/steps;
-    arc.push(add3(center,mul3(add3(mul3(e1,Math.cos(a)),mul3(perp,Math.sin(a))),r)));
-  }
-  for(let i=1;i<arc.length;i++)guideLines.push({from:arc[i-1],to:arc[i]});
+  // Only the Rust preview receipt paints the actual arc. The guides annotate radius.
   return {curves:[],meshes:[],markers:[],guideLines,
     dimensionLabel:"R "+formatMeasurement(r,1,units),dimensionAnchor:anchor};
 }
@@ -200,14 +139,18 @@ export function createExactCornerToolV2(ports:Ports){
       if(!usable())return;
       void commitCorner(d,d.second!);
     }
+    d.options={...d.options,first:d.options.first<cornerMeta.maxRadius?d.options.first:cornerMeta.maxRadius*0.5};
     d.mode={commandName:"Fillet",stepIndex:2,
       prompt:"Fillet: drag mouse to adjust radius, click or press Enter to apply.",
       options:{Radius:length(d,d.options.first),Trim:d.options.trim?"Yes":"No",Join:d.options.join?"Yes":"No"},
+      // Radius follows the actual arc plane (e.g. an upper floor), not Z=0.
+      centerArcPlane:normalizeCPlane({name:"Fillet",origin:meta.cornerPt,xAxis:meta.dirA,yAxis:meta.dirB}),
       pickedPoints:[],selectedTargetIds:[d.first.pick.entityId,d.second.pick.entityId],
       pickConstraint:{kind:"cplane"},canFinishWithEnter:true,
-      exactCurveConstruction:{point,hover,preview,text,finish}};
+      exactCurveConstruction:{point,hover,preview,text,finish,dragToPick:true}};
     ports.setSession?.(d.mode);
     ports.report("info",d.mode.prompt);
+    void hoverHit(d.second);
   }
   function start(name:string,raw:string,units:MeasurementUnit,chart:KernelDisplayPlacementV2){
     if(!isExactPickedCornerV2(name))return false;
@@ -216,12 +159,13 @@ export function createExactCornerToolV2(ports:Ports){
     if(!lease){ports.report("error",name+": no active exact document.");return true;}
     if(!options){ports.report("error",name+": invalid radius, distances or Yes/No option.");return true;}
     draft={name,lease,units,chart,connector:ports.mintId(),options};
-    if(interactive()&&name==="Fillet"&&!raw.trim()){
+    if(interactive()&&name==="Fillet"){
       const pre=ports.selected?.()??[];
       if(pre.length===2){
         const cacheA=ports.resolve(pre[0]!),cacheB=ports.resolve(pre[1]!);
         if(cacheA&&cacheB){
-          const auto=autoCloserHits(pre[0]!,cacheA,pre[1]!,cacheB,chart);
+          const auto=autoCloserHits(pre[0]!,cacheA,pre[1]!,cacheB);
+          if("error" in auto){ports.report("info",name+": "+auto.error+".");prompt(draft);return true;}
           draft.first=auto.firstHit;draft.second=auto.secondHit;
           draft.cornerMeta=cornerMeta(auto.firstHit,auto.secondHit,auto.cornerPt,auto.halfAngle,auto.maxRadius);
           captureRadius(draft);
@@ -263,7 +207,7 @@ export function createExactCornerToolV2(ports:Ports){
     // rather than queues behind, the previous pending candidate.
     if(!running){
       running=(async()=>{
-        for(let item=latest;item;){
+        try{for(let item=latest;item;){
           let result:Awaited<ReturnType<Ports["peek"]>>={};
           try{result=await ports.peek(item.draft.lease,item.draft.connector,item.command);}catch{/* preview stays empty */}
           if(latest===item){
@@ -272,12 +216,13 @@ export function createExactCornerToolV2(ports:Ports){
             break;
           }
           item=latest;
-        }
-      })().finally(()=>{running=undefined;});
+        }}finally{running=undefined;}
+      })();
     }
     return running;
   }
   async function commitCorner(d:Draft,h:ExactCurveHitV2){
+    if(d.committing)return true;
     const resolution=plan(d,h);
     if(resolution?.kind!=="ready"){
       clearHover();
@@ -313,7 +258,8 @@ export function createExactCornerToolV2(ports:Ports){
     if(interactive()&&d.name==="Fillet"&&!d.mode){
       const a=source(d,d.first),b=source(d,h);
       if(a&&b){
-        const auto=autoCloserHits(d.first.pick,a.cache,h.pick,b.cache,d.chart);
+        const auto=autoCloserHits(d.first.pick,a.cache,h.pick,b.cache);
+        if("error" in auto){ports.report("info",d.name+": "+auto.error+".");return true;}
         d.first=auto.firstHit;d.second=auto.secondHit;
         d.cornerMeta=cornerMeta(auto.firstHit,auto.secondHit,auto.cornerPt,auto.halfAngle,auto.maxRadius);
         captureRadius(d);

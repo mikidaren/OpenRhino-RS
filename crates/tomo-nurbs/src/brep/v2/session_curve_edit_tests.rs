@@ -1018,3 +1018,55 @@ fn picked_oblique_offset_is_independent_of_support_length() {
         }
     }
 }
+
+#[test]
+fn fillet_two_outgoing_lines_retains_far_endpoints_through_cold_undo() {
+    let a = Curve3D::Line { start: p(0.,0.,0.), end: p(4.,0.,0.) };
+    let b = Curve3D::Line { start: p(0.,0.,0.), end: p(0.,5.,0.) };
+    let mut s = create(vec![line("a", p(0.,0.,0.), p(4.,0.,0.)), line("b", p(0.,0.,0.), p(0.,5.,0.))]);
+    let cmd = serde_json::from_value(json!({"type":"curve_edit","edits":[{
+        "operation":"fillet_2d_directed","chart":xy(),"incoming":"a","reverse_incoming":true,
+        "outgoing":"b","connector":"arc","radius":0.5,"extend":true}]})).unwrap();
+    s.execute_at(1, cmd).unwrap();
+    let cp = s.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("outward-corner", &cp).unwrap();
+    assert_eq!(curve(&cold,"a"), Curve3D::Line {start:p(0.5,0.,0.),end:p(4.,0.,0.)});
+    assert_eq!(curve(&cold,"b"), Curve3D::Line {start:p(0.,0.5,0.),end:p(0.,5.,0.)});
+    assert!(matches!(curve(&cold,"arc"),Curve3D::Arc{radius:0.5,..}));
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(curve(&cold,"a"),a);assert_eq!(curve(&cold,"b"),b);
+    assert!(cold.entity(&id("arc")).is_none());
+}
+
+#[test]
+fn engineering_fillet_oblique_mouse_radius_native_cold_undo_and_redo() {
+    let center=p(3.17,4.21,1.);
+    let a=center+p(-6.,0.,0.);
+    let b=center+p(3.,4.,0.);
+    let mut s=create(vec![line("a",center,a),line("b",center,b)]);
+    let radius=0.3671234567890123;
+    let cmd=|r|serde_json::from_value(json!({"type":"curve_edit","edits":[{
+        "operation":"fillet_2d_directed","engineering":true,"chart":xy(),"incoming":"a",
+        "reverse_incoming":true,"outgoing":"b","connector":"arc","radius":r,"extend":true}]})).unwrap();
+    assert!(s.execute_at(1, cmd(50.)).is_err());
+    assert_eq!(s.revision(),1);
+    s.execute_at(1, cmd(radius)).unwrap();
+    let cp=s.export_checkpoint_json().unwrap();
+    let mut cold=KernelSessionV2::import_checkpoint_json("oblique-fillet",&cp).unwrap();
+    let Curve3D::Arc {frame,angles,radius:r}=curve(&cold,"arc") else {panic!("missing analytic arc")};
+    assert_eq!(r,radius);
+    let Curve3D::Line { start:at,end:ae }=curve(&cold,"a") else {panic!("missing first native line")};
+    let Curve3D::Line { start:bt,end:be }=curve(&cold,"b") else {panic!("missing second native line")};
+    assert_eq!(ae,a);assert_eq!(be,b);
+    let (sn,cs)=angles.max.sin_cos();
+    assert!((at-(frame.origin+frame.x_axis*r)).length()<1e-12);
+    assert!((bt-(frame.origin+(frame.x_axis*cs+frame.y_axis*sn)*r)).length()<1e-12);
+    assert!(((at-a).normalize()-frame.y_axis).length()<1e-12);
+    assert!(((b-bt).normalize()-(frame.y_axis*cs-frame.x_axis*sn)).length()<1e-12);
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(curve(&cold,"a"),Curve3D::Line{start:center,end:a});
+    assert_eq!(curve(&cold,"b"),Curve3D::Line{start:center,end:b});
+    assert!(cold.entity(&id("arc")).is_none());
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(curve(&cold,"arc"),Curve3D::Arc{frame,angles,radius:r});
+}

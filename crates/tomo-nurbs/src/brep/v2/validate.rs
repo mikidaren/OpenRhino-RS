@@ -707,6 +707,10 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
     {
         return revolution_patch(b, &a, t);
     }
+    if super::sweep_extrude::wall_candidate(b) {
+        for i in 0..b.faces.len(){rational_patch(b,&a,i,t)?;}
+        return super::sweep_extrude::certify_wall(b,t);
+    }
     if ruled_strip_target(b) {
         return ruled_strip_certificate(b, &a, t);
     }

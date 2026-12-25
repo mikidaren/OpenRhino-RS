@@ -1,0 +1,121 @@
+//! Interactive two-line fillet. Analytic line/arc masters stay native; only
+//! the final binary64 coincidence and tangency residuals use model precision.
+use super::*;
+
+impl Staged<'_> {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn fillet_drag(
+        &mut self,
+        incoming: EntityIdV2,
+        outgoing: EntityIdV2,
+        connector: EntityIdV2,
+        radius: f64,
+        extend: bool,
+        rev_a: bool,
+        rev_b: bool,
+        chart: KernelLocalPlaneV2,
+    ) -> Result<()> {
+        RigidPlacement::try_from(Plane {
+            origin: chart.origin,
+            x_axis: chart.x_axis,
+            y_axis: chart.y_axis,
+            normal: chart.normal,
+        }).map_err(BrepV2Error::from)?;
+        if incoming == outgoing || !radius.is_finite() || radius <= 0. {
+            return Err(invalid("choose two distinct lines and a positive radius"));
+        }
+        let ends = |id, reverse| match self.source(id)? {
+            Curve3D::Line { start, end } => Ok(if reverse {
+                (*end, *start)
+            } else {
+                (*start, *end)
+            }),
+            _ => Err(invalid("choose two straight lines for this fillet")),
+        };
+        let (a0, a1) = ends(&incoming, rev_a)?;
+        let (b0, b1) = ends(&outgoing, rev_b)?;
+        let u = (a1 - a0).normalize();
+        let v = (b1 - b0).normalize();
+        let cross = u.cross(v);
+        let sin = cross.length();
+        if !(sin > 0. && sin.is_finite()) {
+            return Err(invalid(
+                "parallel lines have no fillet corner; choose intersecting supports",
+            ));
+        }
+        let n = cross.normalize();
+        let d = b0 - a0;
+        let sa = d.cross(v).dot(n) / sin;
+        let sb = d.cross(u).dot(n) / sin;
+        let ca = a0 + u * sa;
+        let cb = b0 + v * sb;
+        let close = |a: Vec3, b: Vec3| a.distance(b) <= GEOMETRY_TOLERANCE;
+        if !close(ca, cb) {
+            return Err(invalid(
+                "line supports do not meet; choose two coplanar lines",
+            ));
+        }
+        if !extend && (sa > a0.distance(a1) || sb < 0.) {
+            return Err(invalid(
+                "the corner lies beyond an endpoint; enable line extension",
+            ));
+        }
+        let turn = sin.atan2(u.dot(v));
+        let setback = radius * (turn / 2.).tan();
+        if !(setback > 0. && setback < sa && setback < b0.distance(b1) - sb) {
+            return Err(invalid(
+                "radius does not fit the retained ends; drag closer or enter a smaller radius",
+            ));
+        }
+        let a = ca - u * setback;
+        let b = cb + v * setback;
+        let x = u.cross(n).normalize();
+        let center = a - x * radius;
+        let (sn, cs) = turn.sin_cos();
+        let frame = Plane {
+            origin: center,
+            x_axis: x,
+            y_axis: u,
+            normal: n,
+        };
+        // Verify both native trimmed tangencies against the evaluated analytic
+        // arc, not against independent rounded or sampled display coordinates.
+        let disk_end = center + (x * cs + u * sn) * radius;
+        let tangent_end = u * cs - x * sn;
+        if !close(center + x * radius, a)
+            || !close(disk_end, b)
+            || (u - (a - a0).normalize()).length() > 1e-9
+            || (tangent_end - (b1 - b).normalize()).length() > 1e-9
+        {
+            return Err(invalid("corner cannot be represented at model precision; move the geometry nearer the origin"));
+        }
+        let row_a = self.pick_row(&incoming)?;
+        let row_b = self.pick_row(&outgoing)?;
+        let owner = row_a.or(row_b).cloned();
+        let line = |start, end, reverse| {
+            if reverse {
+                Curve3D::Line {
+                    start: end,
+                    end: start,
+                }
+            } else {
+                Curve3D::Line { start, end }
+            }
+        };
+        self.replace(incoming, line(a0, a, rev_a))?;
+        self.replace(outgoing, line(b, b1, rev_b))?;
+        self.create(
+            connector.clone(),
+            Curve3D::Arc {
+                frame,
+                radius,
+                angles: ParameterRange { min: 0., max: turn },
+            },
+        )?;
+        if let Some(mut src) = owner {
+            src.name.clear();
+            self.add_linked_pick(&src, connector, false)?;
+        }
+        Ok(())
+    }
+}

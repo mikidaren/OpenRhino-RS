@@ -19,6 +19,8 @@ export type ExactCurveConstructionRequestV2 =
 export type ExactCurveConstructionCaptureV2={
   point(point:Pt,source?:import("../types/blueprint").InteractiveViewportPointSource):void;
   text(raw:string,cursor?:Pt):void;
+  /** A held primary button edits the value; its release confirms the last point. */
+  dragToPick?:true;
   constrainPoint?(point:Pt,shift:boolean):Pt;
   finish?():void;
   hover?(point:Pt):void;

@@ -35,6 +35,7 @@ export interface GumballNumericEntry {
   x: number;
   y: number;
   exactSubGrip?:true;
+  exactComponent?:true;
 }
 type DistanceHud = { distance: number; x: number; y: number; label?: string };
 

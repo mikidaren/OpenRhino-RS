@@ -22,6 +22,7 @@ type Workbench = ReturnType<typeof useExactWorkbenchV2>;
 type ArmPrimitive = Parameters<typeof runExactAppPrimitiveV2>[0]["arm"];
 type Ports = Pick<Workbench, "exactV2" | "viewV2" | "exactPicks" | "primitiveGate" | "paintBoxPreview"> & {
   documentStore: Pick<DocumentStore<unknown>, "session" | "revision" | "subscribe" | "getKernelReadProjectionV2">;
+  armExactSelectionRetention?:Workbench["armExactSelectionRetention"];
   exactEligible(): boolean;
   log: ExactLineToolPortsV2["report"];
   units: MeasurementUnit;
@@ -191,8 +192,17 @@ export function useExactPointToolsV2(ports: Ports) {
     executeCopies:(lease, sourceId, deltas) => ports.exactV2.active()?.controller.copyBodiesTranslated(lease,
       deltas.map(([x,y,z])=>({sourceId,newBodyId:uid("body"),displacement:{x,y,z}}))) ??
       Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),
-    execute:(lease, command) => ports.exactV2.active()?.controller.execute(lease, command) ??
-      Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),
+    async execute(lease,command){
+      const owner=ports.exactV2.active();
+      if(!owner)return {kind:"rejected",code:"ownerUnavailable"};
+      const retire=command.type==="transform_subobject"||command.type==="extract_subobject"
+        ?ports.armExactSelectionRetention?.(ports.exactPicks.get()):undefined;
+      try {
+        const result=await owner.controller.execute(lease,command);
+        if(result.kind!=="published")retire?.();
+        return result;
+      }catch(error){retire?.();throw error;}
+    },
   });
   const exactLine = useExactLineAppToolV2({
     ...point, id:() => uid("curve"), execute,

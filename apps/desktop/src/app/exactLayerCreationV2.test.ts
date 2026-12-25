@@ -296,3 +296,39 @@ it("bare Rhino PushPull claims a live native face-picker rather than reporting a
   expect(f.execute).not.toHaveBeenCalled();
   expect(f.executeParsedBody).not.toHaveBeenCalled();
 });
+
+describe("bare Line on a fresh Rhino document",()=>{
+  function blankLine(){
+    setViewportInteractionProfile("rhino");
+    const f=dispatchFixture();
+    f.change({layerName:"Default",defaultWritable:true,owner:undefined,view:undefined,lease:undefined});
+    f.ports.exactEligible=()=>true; f.operation.locked=()=>false;
+    const firstLease={...lease,revision:0};
+    let resolve!:()=>void;
+    f.operation.ensure.mockImplementation(()=>new Promise(r=>{resolve=()=>{
+      f.change({owner:f.owner,lease:firstLease,view:{...firstLease,caches:[],curveCaches:[],pointCaches:[],unavailable:[],undoDepth:0,redoDepth:0} as KernelReadProjectionV2});
+      r(f.owner);
+    };}));
+    return {f,release:()=>resolve(),mode:()=>f.interactiveSessionRef.current!};
+  }
+  it.each(["second click","typed offset","cancel","document switch"] as const)("keeps the immediate first pick through %s",async variant=>{
+    const {f,release,mode}=blankLine();
+    const dispatch=f.run("Line"); // intentionally no await or animation frame before picking
+    expect(mode().stepIndex).toBe(0);
+    mode().exactCurveConstruction!.point([1,2,3]);
+    expect(mode().pickedPoints).toEqual([[1,2,3]]);
+    expect(f.operation.ensure).not.toHaveBeenCalled();
+    expect(mode().exactCurveConstruction!.preview([1.6,2,3])?.guideLines).toMatchObject([{from:[1,2,3],to:[1.6,2,3]}]);
+    if(variant==="typed offset")mode().exactCurveConstruction!.text("r600mm,0,0");
+    else mode().exactCurveConstruction!.point([1.6,2,3]);
+    expect(f.operation.ensure).toHaveBeenCalledOnce();
+    expect(f.execute).not.toHaveBeenCalled();
+    if(variant==="cancel")f.ports.setArraySession!(null);
+    if(variant==="document switch")f.change({session:{}});
+    release();await dispatch;await Promise.resolve();
+    if(variant==="cancel"||variant==="document switch")expect(f.execute).not.toHaveBeenCalled();
+    else expect(f.execute.mock.calls).toEqual([[{...lease,revision:0},
+      {type:"line",id:expect.any(String),start:{x:1,y:2,z:3},end:{x:1.6,y:2,z:3}}]]);
+    expect(f.executeParsedBody).not.toHaveBeenCalled();
+  });
+});

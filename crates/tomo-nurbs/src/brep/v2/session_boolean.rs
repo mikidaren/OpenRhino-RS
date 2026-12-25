@@ -155,15 +155,25 @@ impl KernelSessionV2 {
     /// `cap:0`, `stitch-f:0`) never collide with retired identities retained
     /// in `self.allocated_topology` after Undo or chained Booleans.
     fn freshen_boolean_topology(&self, result: &mut BooleanResultV2) {
-        let created_keys: BTreeSet<(BodyId, TopologyId)> = result
-            .evolution
+        self.freshen_generated_topology(&mut result.bodies, &mut result.evolution);
+    }
+
+    /// Native edit results may derive the same local names on different undo
+    /// branches. Rename only newly introduced collisions, including every
+    /// incidence and every outbound lineage reference, before publishing.
+    pub(super) fn freshen_generated_topology(
+        &self,
+        bodies: &mut [BrepBodyV2],
+        evolution: &mut TopologyEvolution,
+    ) {
+        let created_keys: BTreeSet<(BodyId, TopologyId)> = evolution
             .created
             .iter()
             .map(|r| (r.body.clone(), r.entity.clone()))
             .collect();
         let mut rename_map: BTreeMap<(BodyId, TopologyId), TopologyId> = BTreeMap::new();
 
-        for body in &mut result.bodies {
+        for body in bodies {
             let before_ids: BTreeSet<TopologyId> = self
                 .entities
                 .get(&EntityIdV2::from(&body.id))
@@ -296,18 +306,18 @@ impl KernelSessionV2 {
                     r.entity = new_tid.clone();
                 }
             };
-            for r in &mut result.evolution.created {
+            for r in &mut evolution.created {
                 remap(r);
             }
-            for p in &mut result.evolution.preserved {
+            for p in &mut evolution.preserved {
                 remap(&mut p.to);
             }
-            for s in &mut result.evolution.split {
+            for s in &mut evolution.split {
                 for t in &mut s.into {
                     remap(t);
                 }
             }
-            for m in &mut result.evolution.merged {
+            for m in &mut evolution.merged {
                 remap(&mut m.into);
             }
         }
