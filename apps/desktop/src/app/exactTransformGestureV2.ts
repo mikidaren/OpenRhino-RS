@@ -10,6 +10,7 @@ import {explicitOptions,numeric,triple} from "./exactTypedEditV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import type {ExactMoveFrameV2} from "./exactTwoPointMoveV2";
 
+import {exactSubGripFrameV2} from "./exactSubGripFrameV2";
 import {exactMmMoveCommand,hasMmSuffix,moveMmGesture,type ExactMoveMm} from "./exactMoveMillimetresV2";
 
 type Axis="x"|"y"|"z";
@@ -24,9 +25,44 @@ type BatchTransform =
   | {kind:"scale_reference";world_pivot:Vec3;axes:Axes;reference_length:number;target_length:number}
   | {kind:"mirror";world_axis:Axis;world_coordinate:number}
   | {kind:"mirror_plane";world_origin:Vec3;world_normal:Vec3};
+export type SubobjectTargetV2={kind:"face";body:string;face:string}|{kind:"edge";body:string;edge:string};
+export type ExactSubobjectSelectionV2={pick:import("./kernelReadProjectionV2").KernelDisplayPickV2;center:CPlanePt;target:SubobjectTargetV2;layer?:string;objectId?:string};
 export type ExactTransformCommandV2=ExactMoveMm
   | {type:"transform_batch";targets:readonly ExactBatchTargetV2[];transform:BatchTransform}
-  | {type:"copy_batch";copies:readonly {source:ExactBatchTargetV2;destination:ExactBatchDestinationV2}[];transform:BatchTransform};
+  | {type:"copy_batch";copies:readonly {source:ExactBatchTargetV2;destination:ExactBatchDestinationV2}[];transform:BatchTransform}
+  | {type:"extract_subobject";source:SubobjectTargetV2;output_id:string;world_displacement:Vec3;layer?:string;object_id?:string}
+  | {type:"transform_subobject";target:SubobjectTargetV2;transform:BatchTransform};
+export function resolveExactSubobjectSelectionV2(
+  snapshot:ReturnType<ReturnType<typeof import("./exactInteractionSelectionV2").createExactInteractionSelectionV2>["get"]>,
+  binding:ReturnType<typeof import("./kernelViewportV2").bindKernelViewportV2>,
+):ExactSubobjectSelectionV2|undefined{
+  const body=snapshot.body;
+  if(snapshot.view!==binding.view||body?.intent!=="subObject")return;
+  const pick=body.pick,cache=binding.view.caches.find(c=>c.bodyId===pick.bodyId);
+  if(!cache)return;
+  const validFace=pick.kind==="face"&&!!binding.faceEditSelection([pick]);
+  const validEdge=pick.kind==="edge"&&!binding.ownsBody(pick)&&
+    pick.documentId===binding.view.documentId&&pick.revision===binding.view.revision&&
+    cache.edgeSegmentIds.includes(pick.id);
+  if(!validFace&&!validEdge)return;
+  const target:SubobjectTargetV2=pick.kind==="face"
+    ?{kind:"face",body:pick.bodyId,face:pick.id}
+    :{kind:"edge",body:pick.bodyId,edge:pick.id};
+  const grip=exactSubGripFrameV2(cache,pick);
+  const center:CPlanePt=grip?.center??[cache.placement.origin.x,cache.placement.origin.y,cache.placement.origin.z];
+  const graph=binding.view.documentGraph;
+  const layer=graph?.status==="ready"?(graph.objects.find(o=>o.entityId===pick.bodyId)?.layer??graph.layers.find(l=>l.visible&&!l.locked)?.id):undefined;
+  const objectId=layer?crypto.randomUUID():undefined;
+  return {pick,center,target,layer,objectId};
+}
+export function exactSubobjectTransformCommandV2(sub:ExactSubobjectSelectionV2,transform:BatchTransform,copy:boolean):ExactTransformCommandV2{
+  if(copy){
+    const d=transform.kind==="move"?transform.world_displacement:{x:0,y:0,z:0};
+    return {type:"extract_subobject",source:sub.target,output_id:`${sub.pick.kind==="face"?"sheet":"crv"}_${crypto.randomUUID().slice(0,8)}`,
+      world_displacement:d,...(sub.layer&&sub.objectId?{layer:sub.layer,object_id:sub.objectId}:{})};
+  }
+  return {type:"transform_subobject",target:sub.target,transform};
+}
 const names = new Set(["Move","Copy","Rotate","Rotate3D","Scale","Scale1D","Scale2D","ScaleNU","Scale3D","Mirror"]);
 export const isExactInteractiveTransformV2=(name:string)=>names.has(name);
 export const normalizeExactTransformPointText=(raw:string)=>raw.trim()
@@ -180,7 +216,7 @@ export function exactBatchTransformCommandV2(selection:ExactBatchSelectionV2,vie
 
 export function createExactTransformGestureV2(ports:()=>ExactMoveToolPortsV2){
   type Current=NonNullable<ReturnType<ExactMoveToolPortsV2["read"]>>;
-  let active:{current:Current;targets:ExactBatchSelectionV2;session:InteractiveSessionState;pending:boolean}|undefined;
+  let active:{current:Current;targets?:ExactBatchSelectionV2;subobject?:ExactSubobjectSelectionV2;session:InteractiveSessionState;pending:boolean}|undefined;
   const clear=()=>{
     const state=active;
     active=undefined;
@@ -215,7 +251,8 @@ export function createExactTransformGestureV2(ports:()=>ExactMoveToolPortsV2){
   function commit(state:NonNullable<typeof active>,transform:BatchTransform,copy:boolean){
     const {documentId,revision}=state.current.frame;
     return submit(state,()=>{
-      const command=exactBatchTransformCommandV2(state.targets,state.current.binding.view,transform,copy);
+      if(state.subobject)return ports().execute({documentId,revision},exactSubobjectTransformCommandV2(state.subobject,transform,copy));
+      const command=state.targets&&exactBatchTransformCommandV2(state.targets,state.current.binding.view,transform,copy);
       return command?ports().execute({documentId,revision},command):Promise.resolve({kind:"rejected",code:"copyDestinationBudget"});
     });
   }
@@ -223,7 +260,7 @@ export function createExactTransformGestureV2(ports:()=>ExactMoveToolPortsV2){
   function legacyMultiCopy(state:NonNullable<typeof active>){
     // The original atomic native loose-body endpoint supports independent
     // vectors. The new CopyBatch only accepts one transform for all outputs.
-    return state.targets.targets.length===1&&state.targets.bodies.length===1&&
+    return state.targets&&state.targets.targets.length===1&&state.targets.bodies.length===1&&
       !state.current.binding.view.documentGraph&&ports().executeCopies;
   }
   function publish(outcome:SessionStepOutcome){
@@ -269,10 +306,11 @@ export function createExactTransformGestureV2(ports:()=>ExactMoveToolPortsV2){
     return commit(state,op,!!action.copy);
   }
   return {
-    start(name:string,ghost:TriMeshData,current:Current,targets:ExactBatchSelectionV2,options:InteractiveSessionState["options"]){
+    start(name:string,ghost:TriMeshData,current:Current,targets:ExactBatchSelectionV2|undefined,options:InteractiveSessionState["options"],subobject?:ExactSubobjectSelectionV2){
       const frame=current.frame;
+      const ids=targets?targets.targets.map(t=>t.id):subobject?[subobject.pick.id]:[];
       const session={
-        ...startInteractiveSession(name,options,targets.targets.map(t=>t.id)),exactGhostMesh:ghost,
+        ...startInteractiveSession(name,options,ids),exactGhostMesh:ghost,
         canFinishWithEnter:/^(Move|Scale|Scale1D|Scale2D)$/.test(name),
         viewportPointFrame:Object.freeze({
           plane:frame.cplane,
@@ -281,7 +319,7 @@ export function createExactTransformGestureV2(ports:()=>ExactMoveToolPortsV2){
           ...(frame.baseCPlane?{basePlane:frame.baseCPlane}:{}),
         }),
       };
-      active={current,targets,session,pending:false};
+      active={current,targets,subobject,session,pending:false};
       ports().setSession(session);
       ports().report("info",session.prompt);
     },
@@ -298,7 +336,7 @@ export function createExactTransformGestureV2(ports:()=>ExactMoveToolPortsV2){
     text(raw:string,cursor:CPlanePt){
       const state=active;
       if(!state||state.pending||!valid(state)||!cursor.every(Number.isFinite))return;
-      if(state.session.commandName==="Move"&&hasMmSuffix(raw)){
+      if(state.session.commandName==="Move"&&hasMmSuffix(raw)&&state.targets){
         const parsed=moveMmGesture(raw,state.session.pickedPoints[0],cursor,state.current.units);
         if(typeof parsed==="string"){ports().report("info","Move: "+parsed+".");return;}
         if("base" in parsed)return publish(applyInteractivePoint(state.session,parsed.base,"Default",[],state.current.units));
@@ -314,7 +352,7 @@ export function createExactTransformGestureV2(ports:()=>ExactMoveToolPortsV2){
         if(deltas.length===1)return commit(state,{kind:"move",world_displacement:xyz(deltas[0]!)},true);
         const run=legacyMultiCopy(state);
         const {revision,documentId}=state.current.frame;
-        if(run)return submit(state,()=>run({revision,documentId},state.targets.bodies[0]!.bodyId,deltas));
+        if(run&&state.targets)return submit(state,()=>run({revision,documentId},state.targets!.bodies[0]!.bodyId,deltas));
         return;
       }
       if(!raw.trim()&&!state.session.pickedPoints.length&&state.session.canFinishWithEnter){

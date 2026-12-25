@@ -13,7 +13,7 @@ const QUARTER=Math.PI/2, ROTATION_ROUNDOFF=16*Number.EPSILON;
 /** Native rotation uses the actual world quaternion of the pointer preview.
  * Retain cardinal quarter-turn commands only for floating-point roundoff of
  * the exact cardinal orientation; all other orientations go to rotate_angle. */
-function batchTransform(delta:GumballWorldDelta) {
+export function batchTransform(delta:GumballWorldDelta) {
   if(![...delta.pivot,...delta.translate,...delta.rotateDeg,...delta.scale].every(Number.isFinite))return;
   if(delta.mode==="translate")return delta.translate.some(n=>Math.abs(n)>1e-12)
     ?{kind:"move",world_displacement:xyz(delta.translate)} as const:undefined;

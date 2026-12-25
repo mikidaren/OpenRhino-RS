@@ -1,4 +1,4 @@
-import {createExactTransformGestureV2,isExactInteractiveTransformV2,sameExactTransformFrameV2,prepareExactExplicitTransformV2,exactBatchTransformCommandV2,type ExactTransformCommandV2} from "./exactTransformGestureV2";
+import {createExactTransformGestureV2,isExactInteractiveTransformV2,sameExactTransformFrameV2,prepareExactExplicitTransformV2,exactBatchTransformCommandV2,resolveExactSubobjectSelectionV2,exactSubobjectTransformCommandV2,type ExactTransformCommandV2} from "./exactTransformGestureV2";
 import {explicitMoveDelta} from "./exactMoveMillimetresV2";
 import {explicitOptions} from "./exactTypedEditV2";
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
@@ -45,18 +45,22 @@ export function createExactMoveAppToolV2(ports:()=>ExactMoveToolPortsV2){
       const host=ports(),current=host.readExplicit?.()??host.read();
       if(waiting||transform.owns()||host.readSession())return;
       const selection=current&&resolveExactBatchSelectionV2(current.selection,current.binding);
-      if(!current||!selection){host.report("info",name+": select objects (bodies, surfaces, curves, or points) before entering explicit parameters.");return;}
+      const subobject=current&&!selection?resolveExactSubobjectSelectionV2(current.selection,current.binding):undefined;
+      if(!current||(!selection&&!subobject)){host.report("info",name+": select objects or sub-objects before entering explicit parameters.");return;}
       const args=name==="Move"?explicitOptions(raw):null;
       const delta=args?.size===1?args.get("delta"):undefined;
       let command:ExactTransformCommandV2|undefined;
-      if(delta){
+      if(selection&&delta){
         const move=explicitMoveDelta(delta,selection,current.binding.view,current.units);
         if(typeof move==="string"){host.report("info","Move: "+move+". No geometry changed.");return;}
         command=move;
       }else{
-        const prepared=prepareExactExplicitTransformV2(name,raw,current.units,current.frame,transformGhostCenter(exactSelectionTransformGhostV2(selection)));
+        const center=selection?transformGhostCenter(exactSelectionTransformGhostV2(selection)):subobject?.center;
+        const prepared=prepareExactExplicitTransformV2(name,raw,current.units,current.frame,center);
         if(typeof prepared==="string"){host.report("info",name+": "+prepared+". No geometry changed.");return;}
-        command=exactBatchTransformCommandV2(selection,current.binding.view,prepared.transform,prepared.copy);
+        command=selection
+          ?exactBatchTransformCommandV2(selection,current.binding.view,prepared.transform,prepared.copy)
+          :subobject&&exactSubobjectTransformCommandV2(subobject,prepared.transform,prepared.copy);
       }
       if(!command){host.report("info",name+": native destination budget exceeded.");return;}
       const {documentId,revision}=current.frame;
@@ -72,7 +76,7 @@ export function createExactMoveAppToolV2(ports:()=>ExactMoveToolPortsV2){
       if(waiting){
         if(!waitingCurrent()){clearWaiting();return true;}
         const current=ports().read();
-        if(raw.trim()||!current||!resolveExactBatchSelectionV2(current.selection,current.binding)){
+        if(raw.trim()||!current||(!resolveExactBatchSelectionV2(current.selection,current.binding)&&!resolveExactSubobjectSelectionV2(current.selection,current.binding))){
           ports().report("info",waiting.session.prompt);return true;
         }
         const {commandName:name,options:{__selecting:_,...options}}=waiting.session;
@@ -93,6 +97,11 @@ export function createExactMoveAppToolV2(ports:()=>ExactMoveToolPortsV2){
       const current=host.read(), selection=current&&resolveExactBatchSelectionV2(current.selection,current.binding);
       if(current&&selection){
         transform.start(name,exactSelectionTransformGhostV2(selection),current,selection,options);
+        return;
+      }
+      const subobject=current&&resolveExactSubobjectSelectionV2(current.selection,current.binding);
+      if(current&&subobject){
+        transform.start(name,{id:subobject.pick.id,name:subobject.pick.id,layer:"Default",color:[1,0.85,0.3],positions:[subobject.center],normals:[[0,0,1]],indices:[],edges:[]},current,undefined,options,subobject);
         return;
       }
       const frame=host.readFrame?.();

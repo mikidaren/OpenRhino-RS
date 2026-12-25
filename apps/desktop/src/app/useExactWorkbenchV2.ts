@@ -7,6 +7,8 @@ import type {OffsetPairGhostV2,OffsetPairPortV2} from "./orderedExactEditV2";
 import type {ExactOutputsPreviewV2} from "../viewport/exactOutputsPreviewSceneV2";
 import {orderedWorkbenchV2} from "./orderedWorkbenchV2";
 import {createExactGroupInteractionV2,exactGroupInspectorSummaryV2,exactWholeSelectionEntityIdsV2} from "./exactGroupEditV2";
+import {batchTransform} from "./exactGumballInteractionV2";
+import type {GumballTransformDelta} from "../types/blueprint";
 import {exactSubGripFrameV2} from "./exactSubGripFrameV2";
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { MeasurementUnit } from "../core/measurement";
@@ -423,6 +425,32 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     const mode=pick.kind==="edge"?"edge":rhinoOptionsRef.current.modelingAids?.pushPullMode==="extrude"?"pull":"offset";
     return armExactSketchPullV2(exactV2,viewV2,pick,live,uid("grip"),log,{mode,axis},undefined,()=>selectionRetention.arm(snapshot));
   },[exactPicks,viewV2,documentStore,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef,rhinoOptionsRef,exactV2,log,readPreviewAuthority,selectionRetention]);
+  const onExtractExactSubobjectV2=useCallback((pick:KernelDisplayPickV2,worldDisplacement:[number,number,number])=>{
+    const snapshot=exactPicks.get(),owner=exactV2.active(),lease=exactV2.current();
+    if(!owner||!lease||!viewV2||snapshot.body?.intent!=="subObject"||snapshot.body.pick!==pick||!viewV2.owns(pick)||viewV2.ownsBody(pick))return;
+    const graph=viewV2.view.documentGraph;
+    const source=pick.kind==="face"?{kind:"face" as const,body:pick.bodyId,face:pick.id}:{kind:"edge" as const,body:pick.bodyId,edge:pick.id};
+    const [x,y,z]=worldDisplacement;
+    const layer=graph?.status==="ready"?(graph.objects.find(o=>o.entityId===pick.bodyId)?.layer??graph.layers.find(l=>l.visible&&!l.locked)?.id):undefined;
+    const object_id=layer?crypto.randomUUID():undefined;
+    const cmd={type:"extract_subobject",source,output_id:uid(pick.kind==="face"?"sheet":"crv"),world_displacement:{x,y,z},...(layer?{layer,object_id}:{})};
+    void owner.controller.execute(lease,cmd).then(res=>{
+      if(res.kind==="published")log("result",`Extracted ${pick.kind} copy.`);
+      else if(res.kind==="rejected")log("error",`Extract ${pick.kind}: ${res.message??res.code}`);
+    });
+  },[exactPicks,exactV2,viewV2,log]);
+  const onTransformExactSubobjectV2=useCallback((pick:KernelDisplayPickV2,delta:GumballTransformDelta)=>{
+    const snapshot=exactPicks.get(),owner=exactV2.active(),lease=exactV2.current();
+    if(!owner||!lease||!viewV2||snapshot.body?.intent!=="subObject"||snapshot.body.pick!==pick||!viewV2.owns(pick)||viewV2.ownsBody(pick))return;
+    const transform=batchTransform(delta);
+    if(!transform)return;
+    const target=pick.kind==="face"?{kind:"face" as const,body:pick.bodyId,face:pick.id}:{kind:"edge" as const,body:pick.bodyId,edge:pick.id};
+    selectionRetention.arm(snapshot);
+    void owner.controller.execute(lease,{type:"transform_subobject",target,transform}).then(res=>{
+      if(res.kind==="published")log("result",`Transformed ${pick.kind}.`);
+      else if(res.kind==="rejected")log("error",`Transform ${pick.kind}: ${res.message??res.code}`);
+    });
+  },[exactPicks,exactV2,viewV2,log,selectionRetention]);
   const solidTool=useExactSolidPreviewV2({
     current(){const owner=exactV2.active(),lease=exactV2.current();return owner&&lease&&viewV2&&viewV2.view===documentStore.getKernelReadProjectionV2()
       ?{lease,controller:owner.controller,binding:viewV2,...readPreviewAuthority()}:undefined;},
@@ -480,6 +508,6 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
   useEffect(()=>exactPicks.subscribe(()=>{if(pair.stale())ordered.cancel(false);}),[exactPicks,pair,ordered]);
   return {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks, paintBoxPreview,armExactSelectionRetention:selectionRetention.arm,
     clearExactSelectionV2, readLastCreatedIds, inspectExactMass, featurePicker, exactCurveEdit:curveTools, viewV2,
-    onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,onBeginExactSketchPullV2, selectedExactGroup,exitExactGroup,solidTool, solidCancelRef,
+    onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,onExtractExactSubobjectV2,onTransformExactSubobjectV2,onBeginExactSketchPullV2, selectedExactGroup,exitExactGroup,solidTool, solidCancelRef,
     arrayPreview:{...arrayPreview,view:arrayPreview.view??(competing?undefined:pairView)},unionPreview};
 }

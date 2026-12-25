@@ -99,6 +99,72 @@ impl KernelSessionV2 {
             CopyBatch { copies, transform } => self.prepare_copy_batch(copies, transform),
             ArrayBatch { targets, pattern, outputs } => self.prepare_array_batch(targets, pattern, outputs),
             ExtrudeSourcesBatch { sources, world_displacement, layer } => self.prepare_extrude_sources(sources, world_displacement, layer),
+            ExtractSubobject { source, output_id, world_displacement, layer, object_id } => {
+                valid_id(&output_id.0, "extracted sub-object")?;
+                if self.entities.contains_key(&output_id) {
+                    return Err(BrepV2Error::DuplicateId(TopologyId::Body(BodyId(output_id.0))).into());
+                }
+                let src_id = super::super::edit_subobject::target_body(&source).clone();
+                let src_body = self.body(&src_id)?.clone();
+                let entity = match source {
+                    super::super::command::SubobjectTargetV2::Face { face, .. } => {
+                        let sheet = super::super::edit_subobject::extract_face(
+                            &src_body,
+                            &face,
+                            BodyId(output_id.0.clone()),
+                            world_displacement,
+                            GEOMETRY_TOLERANCE,
+                        )?;
+                        KernelEntityV2::Body { body: sheet }
+                    }
+                    super::super::command::SubobjectTargetV2::Edge { edge, .. } => {
+                        let curve = super::super::edit_subobject::extract_edge(
+                            &src_body,
+                            &edge,
+                            world_displacement,
+                        )?;
+                        KernelEntityV2::Curve {
+                            id: output_id.clone(),
+                            curve,
+                        }
+                    }
+                };
+                if let (Some(graph), Some(layer_id), Some(obj_id)) = (self.document_graph(), layer, object_id) {
+                    let mut next = graph.clone();
+                    next.objects.push(session_document::DocumentObjectV2 {
+                        id: obj_id,
+                        name: String::new(),
+                        owner: session_document::DocumentOwnerV2::Model,
+                        mode: session_document::DocumentObjectModeV2::Normal,
+                        layer: layer_id,
+                        material: None,
+                        material_source: session_document::DocumentMaterialSourceV2::Layer,
+                        geometry: session_document::DocumentGeometryV2::SessionEntity {
+                            id: output_id.clone(),
+                        },
+                    });
+                    return self.finish_batch(
+                        vec![RecordDelta {
+                            id: output_id,
+                            before: None,
+                            after: Some(std::sync::Arc::new(entity)),
+                        }],
+                        Some(next),
+                    );
+                }
+                self.insert(entity)
+            }
+            TransformSubobject { target, transform } => {
+                let body_id = super::super::edit_subobject::target_body(&target).clone();
+                self.edit_protected_body(BodyId(body_id.0), |b| match &target {
+                    super::super::command::SubobjectTargetV2::Face { face, .. } => {
+                        super::super::edit_subobject::transform_face(b, face, &transform, GEOMETRY_TOLERANCE)
+                    }
+                    super::super::command::SubobjectTargetV2::Edge { edge, .. } => {
+                        super::super::edit_subobject::transform_edge(b, edge, &transform, GEOMETRY_TOLERANCE)
+                    }
+                })
+            }
             DocumentEdit { edit } => self.prepare_graph_mutation(edit),
             Import3dmDocument { bytes } => {
                 if bytes.len() > super::super::command::MAX_NATIVE_DOCUMENT_BYTES {

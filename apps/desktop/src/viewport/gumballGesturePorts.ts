@@ -67,7 +67,7 @@ export interface GumballGestureHost {
   gumballSnapshotRef: Live<GumballSnapshot | null>;
   blockDrags: Live<WeakMap<GumballSnapshot, (delta: GumballTransformDelta) => boolean | undefined>>;
   exactGumballSnapshots: Live<WeakSet<GumballSnapshot>>;
-  exactUi: Live<Pick<Viewport3DProps, "exactGumballSelectionV2" | "onBeginExactGumballV2" | "exactSubPickV2" | "onBeginExactSubGripV2"> & { onBeginExactExtrudeV2?:(selection:import("../app/exactGumballInteractionV2").ExactGumballSelectionV2,axis:[number,number,number])=>import("../app/exactGumballExtrudeV2").ExactGumballExtrudeGestureV2|undefined;hiddenMeshIds: readonly string[];hiddenCurveIds:readonly string[] }>;
+  exactUi: Live<Pick<Viewport3DProps, "exactGumballSelectionV2" | "onBeginExactGumballV2" | "exactSubPickV2" | "onBeginExactSubGripV2"> & { onExtractExactSubobjectV2?:(pick:import("../app/kernelReadProjectionV2").KernelDisplayPickV2,worldDisplacement:[number,number,number])=>void; onTransformExactSubobjectV2?:(pick:import("../app/kernelReadProjectionV2").KernelDisplayPickV2,delta:GumballTransformDelta)=>void; onBeginExactExtrudeV2?:(selection:import("../app/exactGumballInteractionV2").ExactGumballSelectionV2,axis:[number,number,number])=>import("../app/exactGumballExtrudeV2").ExactGumballExtrudeGestureV2|undefined;hiddenMeshIds: readonly string[];hiddenCurveIds:readonly string[] }>;
   paintGrip?:(overlay?:import("./exactSubGripDragV2").GripOverlayV2)=>void;
   exactBinding: Live<Pick<KernelViewportV2Binding, "view"> | undefined>;
   kernelDisplayRef: Live<Pick<KernelReadDisplay, "exactGumballTargetsV2" | "isExactVisibleV2"> | null>;
