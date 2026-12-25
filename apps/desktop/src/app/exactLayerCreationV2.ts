@@ -7,7 +7,7 @@ type Layer=Graph["layers"][number];
 type State=Readonly<{session:object;workspaceRevision:number;layerName:string;layerVersion:number;selectionVersion:number;phase?:string;revision?:number;
   view?:KernelReadProjectionV2;owner?:object;lease?:ExactAuthoringLeaseV2;defaultWritable:boolean;grouped?:boolean}>;
 const geometryKinds={point:"point",line:"curve",polyline:"curve",rectangle:"curve",circle:"curve",arc:"curve",nurbs_curve:"curve",
-  box:"body",box_mm:"body",cylinder:"body",sphere:"body",cone:"body",planar_srf:"body",extrude_profile:"body",loft_sections:"body",extrude_profile_options:"body",sweep1:"body"} as const;
+  box:"body",box_mm:"body",cylinder:"body",sphere:"body",cone:"body",planar_srf:"body",extrude_profile:"body",loft_sections:"body",extrude_profile_options:"body",sweep1:"body",sweep2:"body"} as const;
 type GeometryKind=keyof typeof geometryKinds;
 type Identity=Readonly<{layer:string;objectId:string;entityId:string;kind:GeometryKind}>;
 const supported=(kind:unknown):kind is GeometryKind=>typeof kind==="string"&&Object.prototype.hasOwnProperty.call(geometryKinds,kind);

@@ -20,6 +20,24 @@ export type ExactSurfaceFeatureV2 = ExactCurveConstructionRequestV2 | ExactPoint
   | Readonly<{type:"loft_curves";bodyId:string;authored?:true;sections:readonly string[]}>;
 export type PreparedSurfaceV2 = Readonly<{kind:"prepared";command:Readonly<Record<string,unknown>>}> |
   Readonly<{kind:"rejected";code:string}>;
+/** A native controller lease alone cannot certify the viewport's other
+ * presentation owners. A transition to an occupied presentation revokes
+ * old sweep paint permanently, even if the competing view later disappears. */
+export function createSweepPresentationGuardV2(){
+  let external=true,pair:object|undefined,occupied=true,generation=0;
+  const sync=()=>{const next=external||!!pair;if(next!==occupied){occupied=next;generation++;}};
+  return {
+    update(owners:{array:boolean;union:boolean;box:boolean;ordered:boolean;solid:boolean}){
+      external=owners.array||owners.union||owners.box||owners.ordered||owners.solid;sync();
+    },
+    // React owns painting, not synchronous tool hand-off. An old callback
+    // can retire its own pair only; other tools remain independent owners.
+    presentPair(view:object){pair=view;sync();},
+    retirePair(view:object){if(pair===view){pair=undefined;sync();}},
+    pin(){const start=generation;return ()=>!occupied&&start===generation;},
+  };
+}
+type SweepGrant={painted():boolean;commit():Promise<boolean>;cancel():Promise<void>};
 type Ports=Readonly<{
   current:()=>ExactAuthoringLeaseV2|undefined|null;
   prepare:(lease:ExactAuthoringLeaseV2,feature:ExactSurfaceFeatureV2)=>Promise<PreparedSurfaceV2>;
@@ -30,10 +48,15 @@ type Ports=Readonly<{
   loftReview?:{
     owner():object|undefined;resolve(hit:ExactCurvePickV2):KernelCurveRenderCacheV2|undefined;
     session():InteractiveSessionState|null;setSession(mode:InteractiveSessionState|null):void;
+    pinSweep?(freezeSelection:boolean):()=>boolean;
+    releasedOrdered?():Promise<boolean>;
+    sweepDraft?(lease:ExactAuthoringLeaseV2,id:string,command:Readonly<Record<string,unknown>>,current:()=>boolean,signal:AbortSignal,creation?:ExactLayerCreationV2):
+      Promise<SweepGrant|{error:string}>;
   };
 }>;
 type AxisArgs=Readonly<{origin:XYZ;axis:XYZ;radians:number}>;
 type Draft={name:Name;lease:ExactAuthoringLeaseV2;creation?:ExactLayerCreationV2;axis?:AxisArgs;frame?:KernelDisplayPlacementV2;picks:string[];busy:boolean;
+  scope?:()=>boolean;guard?:()=>boolean;grant?:SweepGrant;abort?:AbortController;committing?:boolean;
   operands?:ExactCurvePickV2[];owner?:object;select?:InteractiveSessionState;mode?:InteractiveSessionState;
 };
 const WORLD_XY_FRAME:KernelDisplayPlacementV2={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
@@ -65,18 +88,20 @@ function axisArgs(raw:string,units:MeasurementUnit):AxisArgs|undefined{
 // never operands fed back to the kernel. Closed seams and flips are not implemented.
 type Pt=[number,number,number];
 const palette=["#00bfff","#ffb347","#bb88ff","#69db7c","#ff8fa3","#ffe066","#72efdd","#ffa8a8"];
-function loftDirections(rows:readonly KernelCurveRenderCacheV2[]):InteractivePreview|undefined{
+function loftDirections(rows:readonly KernelCurveRenderCacheV2[],sweep?:Name):InteractivePreview|undefined{
   const guideLines:InteractivePreview["guideLines"]=[], markers:Pt[]=[];
   for(const [i,row] of rows.entries()){
-    if(row.representation==="conic_polyline"||row.positions.length<2)return;
+    // Sweep1 can carry a true circular/arc rail. Only the native preparer
+    // determines which analytic rail/section combinations are supported.
+    if((!sweep&&row.representation==="conic_polyline")||row.positions.length<2)return;
     const f=row.placement,world=([x,y,z]:readonly number[]):Pt=>["x","y","z"].map(k=>{
       const a=k as keyof XYZ;return f.origin[a]+x*f.x_axis[a]+y*f.y_axis[a]+z*f.normal[a];}) as Pt;
     const pp=row.positions.map(world),length=(p:Pt,q:Pt)=>Math.hypot(p[0]-q[0],p[1]-q[1],p[2]-q[2]);
-    if(!pp.every(p=>p.every(Number.isFinite))||length(pp[0],pp[pp.length-1])<=1e-7)return;
+    if(!pp.every(p=>p.every(Number.isFinite))||(!sweep&&length(pp[0],pp[pp.length-1])<=1e-7))return;
     const spans=pp.slice(1).map((p,j)=>length(p,pp[j])),total=spans.reduce((a,b)=>a+b,0);
-    if(!Number.isFinite(total)||total<=1e-5)return;
+    if(!Number.isFinite(total)||total<=(sweep?0:1e-5))return;
     let j=0,at=total/2;while(j<spans.length-1&&at>spans[j])at-=spans[j++];
-    const size=spans[j];if(size<=1e-10)return;
+    while(j<spans.length-1&&!spans[j])j++;const size=spans[j];if(size<=(sweep?0:1e-10))return;
     const u=pp[j+1].map((n,k)=>(n-pp[j][k])/size) as Pt;
     const head=pp[j].map((n,k)=>n+u[k]*at) as Pt,scale=total*.08;
     const v:Pt=Math.abs(u[2])<.8?[u[1],-u[0],0]:[0,u[2],-u[1]],vl=Math.hypot(...v);
@@ -92,6 +117,8 @@ function loftDirections(rows:readonly KernelCurveRenderCacheV2[]):InteractivePre
  * final pick runs one revision-pinned command, never a chain of scene edits. */
 export function createExactSurfacePickToolV2(ports:Ports){
   let pending:Draft|undefined;
+  const sweeping=(d:Draft)=>d.name==="Sweep1"||d.name==="Sweep2";
+  const countFor=(d:Draft)=>d.name==="Sweep1"?2:3;
   const help=(d:Draft)=>{
     if(d.name==="PlanarSrf")return ports.report("info",`Exact PlanarSrf: ${d.picks.length} curve${d.picks.length===1?"":"s"} selected; press Enter to build. Esc cancels.`);
     if(d.name==="Loft")return ports.report("info",`Exact Loft: ${d.picks.length} section${d.picks.length===1?"":"s"} selected in order; press Enter to review section directions. Esc cancels.`);
@@ -99,7 +126,10 @@ export function createExactSurfacePickToolV2(ports:Ports){
   };
   function cancel(announce=true){
     if(!pending)return false;
+    if(pending.committing)return true;
     const retired=pending,name=retired.name;pending=undefined;
+    retired.abort?.abort();
+    if(retired.grant){const grant=retired.grant;retired.grant=undefined;void grant.cancel().catch(()=>ports.report("error",name+": native preview release could not be verified."));}
     const ui=ports.loftReview,ownedMode=retired.mode??retired.select;
     if(ownedMode&&ui?.session()===ownedMode)ui.setSession(null);
     if(announce)ports.report("info",`Exact ${name}: selection cancelled. No geometry changed.`);
@@ -113,11 +143,14 @@ export function createExactSurfacePickToolV2(ports:Ports){
     if(ui.session()&&ui.session()!==d.select){cancel(false);return;}
     const active=()=>pending===d&&!d.mode&&ui.session()===d.select&&d.owner===ui.owner()&&same(ports.current(),d.lease)&&d.creation?.current()!==false;
     const accept=()=>{if(active())void finish();else if(pending===d)cancel(false);};
-    const prompt="Select open sections in order ("+d.picks.length+"/8). Enter to review section directions; Esc cancels.";
-    d.select={commandName:"Loft",stepIndex:0,prompt,options:{},pickedPoints:[],selectedTargetIds:[...d.picks],
+    const role=d.name==="Sweep1"?["rail","one open section"]:["first rail","second rail","one open section"];
+    const prompt=sweeping(d)?d.picks.length<role.length?d.name+": select "+role[d.picks.length]+".":
+      d.name+": one section selected. Enter to review the native sweep; Esc cancels.":
+      "Select open sections in order ("+d.picks.length+"/8). Enter to review section directions; Esc cancels.";
+    d.select={commandName:d.name,stepIndex:0,prompt,options:{},pickedPoints:[],selectedTargetIds:[...d.picks],
       pickConstraint:{kind:"cplane"},canFinishWithEnter:true,
       exactTransformPostSelect:active,exactDocumentFinish:accept,exactDocumentCancel:()=>{if(pending===d)cancel();},
-      exactDocumentText:raw=>{if(!raw.trim())accept();else ports.report("info",prompt);return true;}};
+      exactDocumentText:raw=>{if(!raw.trim())accept();else if(sweeping(d))ports.report("error",d.name+": unsupported input. No option was applied; select each role or Esc.");else ports.report("info",prompt);return true;}};
     ui.setSession(d.select);
   }
   // A marquee with multiple hits has no defensible section order. Reject it
@@ -125,16 +158,20 @@ export function createExactSurfacePickToolV2(ports:Ports){
   function selectLoft(hits:{bodies:readonly unknown[];curves:readonly ExactCurvePickV2[];points?:readonly unknown[]},
       mode:"replace"|"add"|"remove"|"toggle"):"add"|"remove"|"refused"|undefined{
     const d=pending,ui=ports.loftReview;
-    if(!d||d.name!=="Loft"||!d.select||d.mode||!ui)return;
+    if(!d||(d.name!=="Loft"&&!sweeping(d))||!d.select||d.mode||!ui)return;
     if(d.busy||ui.session()!==d.select||d.owner!==ui.owner()||!(same(ports.current(),d.lease)&&d.creation?.current()!==false))return "refused";
     if(hits.bodies.length||hits.points?.length||hits.curves.length!==1){
-      ports.report("info","Loft: select one open section at a time to preserve the order.");return "refused";}
+      ports.report("info",d.name+": select one curve at a time to preserve role and order.");return "refused";}
     const h=hits.curves[0];if(!same(h,d.lease)||!ui.resolve(h))return "refused";
     const index=d.picks.indexOf(h.entityId),remove=mode==="remove"||(mode==="toggle"&&index>=0);
     if(remove){
-      if(index<0)return "refused";d.picks.splice(index,1);d.operands!.splice(index,1);
+      if(index<0)return "refused";
+      if(sweeping(d)&&index!==d.picks.length-1){ports.report("info",d.name+": remove the last pick first, or Esc to reselect the rails.");return "refused";}
+      d.picks.splice(index,1);d.operands!.splice(index,1);
     }else{
-      if(index>=0||d.picks.length>=8)return "refused";d.picks.push(h.entityId);d.operands!.push(h);
+      if(index>=0)return "refused";
+      if(sweeping(d)&&d.picks.length>=countFor(d)){cancel(false);ports.report("error",d.name+": multiple sections are not supported. No geometry changed.");return "refused";}
+      if(d.picks.length>=8)return "refused";d.picks.push(h.entityId);d.operands!.push(h);
     }
     collectLoft(d);return remove?"remove":"add";
   }
@@ -182,9 +219,57 @@ export function createExactSurfacePickToolV2(ports:Ports){
     };
     d.busy=false;show();
   }
+  async function reviewSweep(d:Draft,id:string,cmd:Readonly<Record<string,unknown>>){
+    const ui=ports.loftReview,ops=d.operands??[],rows=ui&&ops.map(p=>ui.resolve(p));
+    // Keep this first certified UI slice bounded: inspect native open curves
+    // and an actual detached result, not a TS approximation of the sweep.
+    const arrows=rows&&rows.every((r):r is KernelCurveRenderCacheV2=>!!r)?loftDirections(rows,d.name):undefined;
+    const live=()=>pending===d&&!!ui&&!!d.owner&&d.owner===ui.owner()&&same(ports.current(),d.lease)&&d.creation?.current()!==false
+      &&!!d.scope?.()&&!!d.guard?.()&&ops.length===countFor(d)&&ops.every((p,i)=>p.entityId===d.picks[i]&&!!rows?.[i]&&ui.resolve(p)===rows[i])
+      &&ui.session()===(d.mode??d.select);
+    const stop=(why:string)=>{if(pending===d){cancel(false);ports.report("error",d.name+": "+why+". No geometry changed.");}};
+    if(!ui?.sweepDraft||!arrows||!d.select||!live()||cmd.type!==d.name.toLowerCase()||cmd.id!==id){
+      stop("cannot review these rail and section directions or output");return;}
+    const abort=d.abort=new AbortController(),grant=await ui.sweepDraft(d.lease,id,cmd,live,abort.signal,d.creation);
+    if("error" in grant){stop(grant.error);return;}
+    if(!live()){await grant.cancel();stop("review expired");return;}
+    d.grant=grant;d.busy=false;
+    const text=async(raw:string)=>{
+      if(pending!==d||d.committing)return;
+      if(!live()){stop("review expired");return;}
+      const token=raw.trim().replace(/^_/,"").toLowerCase();
+      if(token!=="confirm"&&token!=="confirm=create"){
+        ports.report("info",d.name+": only the shown native default is supported. Select Confirm to create or Esc to cancel.");return;}
+      if(!grant.painted()){ports.report("info",d.name+": waiting for the complete native surface to draw. Confirm again after it is visible.");return;}
+      d.committing=true;
+      const ok=await grant.commit().catch(()=>false);d.committing=false;
+      if(ok)d.grant=undefined;
+      cancel(false);
+      ports.report(ok?"result":"error",ok?d.name+": published one exact sweep.":d.name+": native preview commit not verified. No fallback used.");
+    };
+    const roles=d.name==="Sweep1"?["rail","section"]:["rail 1","rail 2","section"];
+    d.mode={commandName:d.name,stepIndex:roles.length,prompt:"Review the native swept surface and arrows: "+ops.map((o,i)=>roles[i]+" "+o.entityId).join(" → ")+
+      ". Open section: no seam. Native default only; no rail/section flips or alternative fitting modes. Confirm or Esc.",
+      options:{Confirm:"Create"},pickedPoints:[],selectedTargetIds:[...d.picks],canFinishWithEnter:false,pickConstraint:{kind:"cplane"},
+      exactDocumentCancel:()=>{if(pending===d&&!d.committing)cancel(false);},
+      exactCurveConstruction:{point:()=>{},text:r=>void text(r),preview:()=>live()?arrows:null}};
+    ui.setSession(d.mode);
+  }
+  function invalidate(){const d=pending;if(d&&!d.committing&&sweeping(d)&&(d.creation?.current()===false||!same(ports.current(),d.lease)||d.owner!==ports.loftReview?.owner()||d.scope&&!d.scope()||d.guard&&!d.guard()||d.operands?.some(p=>!ports.loftReview?.resolve(p))))cancel(true);}
   async function submit(d:Draft){
     d.busy=true;
     try{
+      const ui=ports.loftReview;
+      if(sweeping(d)&&ui?.releasedOrdered){
+        // Rail/section selection needs no Rust lease. The first Rust call
+        // must wait for any retired Offset flight (including late prepares).
+        const released=await ui.releasedOrdered();
+        if(pending!==d)return true;
+        if(!released||!same(ports.current(),d.lease)||d.owner!==ui.owner()||d.creation?.current()===false||
+           ui.session()!==d.select||!d.scope?.()||!d.guard?.()||!d.operands?.every(p=>ui.resolve(p))){
+          cancel(false);ports.report("error",d.name+": native preview release or selection expired. No geometry changed.");return true;
+        }
+      }
       const [a,b,c]=d.picks,bodyId=ports.mintId();
       const feature:ExactSurfaceFeatureV2=d.name==="Revolve"?{type:"revolve",bodyId,profile:a,...d.axis!}:
         d.name==="Sweep1"?{type:"sweep1",bodyId,rail:a,profile:b}:
@@ -193,6 +278,9 @@ export function createExactSurfacePickToolV2(ports:Ports){
               {type:"loft_curves",bodyId,sections:[...d.picks],...(d.creation?.authored?{authored:true as const}:{})};
       const prepared=await ports.prepare(d.lease,feature);
       if(pending!==d)return true;
+      if(sweeping(d)&&prepared.kind==="prepared"&&same(ports.current(),d.lease)&&d.creation?.current()!==false){
+        await reviewSweep(d,bodyId,prepared.command);return true;
+      }
       if(d.name==="Loft"&&prepared.kind==="prepared"&&same(ports.current(),d.lease)&&d.creation?.current()!==false){
         reviewLoft(d,bodyId,prepared.command);return true;
       }
@@ -205,7 +293,7 @@ export function createExactSurfacePickToolV2(ports:Ports){
       ports.report(result.kind==="published"?"result":"error",result.kind==="published"?
         `Exact ${d.name}: published.`:`Exact ${d.name}: ${result.code??result.kind}. No mesh fallback was used.`);
     }catch{
-      if(pending===d)pending=undefined;
+      if(pending===d)cancel(false);
       ports.report("error",`Exact ${d.name}: could not verify the edit. No mesh fallback was used.`);
     }
     return true;
@@ -230,6 +318,13 @@ export function createExactSurfacePickToolV2(ports:Ports){
       else ports.report("info","Exact Loft: click 2–8 curves in order, then press Enter. Esc cancels.");
       return true;
     }
+    if(name==="Sweep1"||name==="Sweep2"){
+      if(raw.trim()){ports.report("error",name+": run alone and pick rails and one section in order. Additional options are not supported.");return true;}
+      if(!ports.loftReview?.sweepDraft||!ports.loftReview?.pinSweep){ports.report("error",name+": native sweep review unavailable. No geometry changed.");return true;}
+      const d:Draft={name,lease,creation,picks:[],operands:[],owner:ports.loftReview.owner(),scope:ports.loftReview.pinSweep(false),busy:false};
+      if(!d.scope?.()){ports.report("error",name+": another viewport presentation owns the review. No geometry changed.");return true;}
+      pending=d;collectLoft(d);return true;
+    }
     const axis=name==="Revolve"?axisArgs(raw,units):undefined;
     if(name==="Revolve"?!axis:!!raw.trim()){
       ports.report("info",name==="Revolve"?
@@ -247,6 +342,7 @@ export function createExactSurfacePickToolV2(ports:Ports){
     }
     if(d.busy||d.mode)return true;
     if(hit.kind!=="curve"||!hit.entityId.trim()||d.picks.includes(hit.entityId)){help(d);return true;}
+    if(sweeping(d)){selectLoft({bodies:[],curves:[hit]},"add");return true;}
     if(d.name==="PlanarSrf"||d.name==="Loft"){
       const cap=d.name==="PlanarSrf"?33:8;
       if(d.picks.length>=cap){ports.report("info",`Exact ${d.name}: ${cap} is the maximum; press Enter to build. Esc cancels.`);return true;}
@@ -259,7 +355,7 @@ export function createExactSurfacePickToolV2(ports:Ports){
   }
   async function finish():Promise<boolean>{
     const d=pending;
-    if(!d||(d.name!=="PlanarSrf"&&d.name!=="Loft"))return false;
+    if(!d||(d.name!=="PlanarSrf"&&d.name!=="Loft"&&!sweeping(d)))return false;
     if(!(same(ports.current(),d.lease)&&d.creation?.current()!==false)){
       cancel(false);ports.report("error",`Exact ${d.name}: selection expired. No geometry changed.`);return true;
     }
@@ -270,10 +366,15 @@ export function createExactSurfacePickToolV2(ports:Ports){
     if(d.name==="Loft"&&d.picks.length<2){
       ports.report("info","Exact Loft: select at least 2 curves in order before pressing Enter.");return true;
     }
-    if(d.name==="Loft"&&d.select&&(ports.loftReview?.session()!==d.select||ports.loftReview.owner()!==d.owner)){
+    if(sweeping(d)){
+      if(d.picks.length!==countFor(d)){ports.report("info",d.name+": ordered rails and exactly one section are required.");return true;}
+      if(!d.scope?.()){cancel(true);return true;}
+      d.guard=ports.loftReview?.pinSweep?.(true);
+    }
+    if((d.name==="Loft"||sweeping(d))&&d.select&&(ports.loftReview?.session()!==d.select||ports.loftReview.owner()!==d.owner)){
       cancel(false);return true;
     }
     await submit(d);return true;
   }
-  return {start,pick,finish,cancel,selectLoft};
+  return {start,pick,finish,cancel,selectLoft,invalidate};
 }

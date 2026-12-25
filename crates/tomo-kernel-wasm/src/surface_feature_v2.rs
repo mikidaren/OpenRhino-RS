@@ -142,13 +142,30 @@ fn extrude(id:BodyId,source:&Curve3D,frame:Plane,distance:f64,solid:Option<bool>
         if solid == Some(false) {
             return Err("BothSides does not yet support an uncapped extrusion.".into());
         }
-        if !matches!(source, Curve3D::NurbsCurve { curve } if curve.closed && curve.degree == 1) {
-            return Err("BothSides currently needs a closed exact linear profile.".into());
+        if !matches!(source, Curve3D::Circle { .. }) &&
+            !matches!(source, Curve3D::NurbsCurve { curve } if curve.closed && curve.degree == 1) {
+            return Err("BothSides needs an exact circle or a closed exact linear profile.".into());
         }
     }
     let displacement=frame.normal*distance;
     let uv=|point:Vec3|{ let v=point-frame.origin; [v.dot(frame.x_axis),v.dot(frame.y_axis)] };
     let cap=match source {
+        Curve3D::Circle{frame:basis,radius} if both_sides=>{
+            // Read only the live analytic circle. The base kernel certifies one
+            // full circular trim and splits it at its analytic antipode.
+            // A picked workplane may reverse the circle normal, but must not
+            // move/project the source onto a different plane.
+            if !radius.is_finite() || *radius <= TOL {
+                return Err("BothSides needs a finite circle radius above model tolerance.".into());
+            }
+            if (frame.normal != basis.normal && frame.normal != -basis.normal) ||
+                (basis.origin-frame.origin).dot(frame.normal) != 0. {
+                return Err("BothSides needs the native circle plane to coincide exactly with the work plane.".into());
+            }
+            Some(PlanarProfile{frame:*basis,outer:vec![ProfileSegment::Arc{
+                center:[0.,0.],radius:*radius,start_angle:0.,sweep_angle:std::f64::consts::TAU,
+            }],holes:vec![]})
+        }
         Curve3D::Circle{frame:basis,radius}=>{
             Some(PlanarProfile{frame:*basis,outer:[0.,PI].map(|start_angle| ProfileSegment::Arc{
                 center:[0.,0.],radius:*radius,start_angle,sweep_angle:PI,

@@ -1,10 +1,12 @@
+import {layerCreationIdentityV2} from "./exactLayerCreationV2";
 import {createExactSelectionRetentionV2} from "./exactSelectionRetentionV2";
+import {createCircleHeightPortV2} from "./exactCircleHeightPortV2";
 import {startSelectedUnionV2} from "./selectedUnionV2";
 import {useExactUnionDraftV2} from "./useExactUnionDraftV2";
 import type {M2Ghost} from "./m2ToolPortsV2";
 import {createM2WorkbenchV2} from "./m2WorkbenchV2";
 import type {OffsetPairGhostV2,OffsetPairPortV2} from "./orderedExactEditV2";
-import type {ExactOutputsPreviewV2} from "../viewport/exactOutputsPreviewSceneV2";
+import type {ExactOutputsPreviewV2,ExactOutputPresentationV2} from "../viewport/exactOutputsPreviewSceneV2";
 import {orderedWorkbenchV2} from "./orderedWorkbenchV2";
 import {createExactGroupInteractionV2,exactGroupInspectorSummaryV2,exactWholeSelectionEntityIdsV2} from "./exactGroupEditV2";
 import {batchTransform} from "./exactGumballInteractionV2";
@@ -22,7 +24,7 @@ import type { ExactAuthoringLeaseV2 } from "./exactAuthoringV2";
 import type { ExactEditEntityV2 } from "./exactEditV2";
 import {createExactCornerToolV2,type ExactCornerPreviewV2} from "./exactCornerToolV2";
 import { createExactCurveEditPickToolV2 } from "./exactCurveEditPickToolV2";
-import { createExactSurfacePickToolV2 } from "./exactSurfacePickToolV2";
+import { createExactSurfacePickToolV2, createSweepPresentationGuardV2 } from "./exactSurfacePickToolV2";
 import { createExactRevolveToolV2 } from "./exactRevolveToolV2";
 import {createExactCurveConstructionV2,isExactCurveConstructionV2} from "./exactCurveConstructionV2";
 import type {InteractiveSessionState} from "../types/blueprint";
@@ -37,7 +39,7 @@ import { useExactSolidPreviewV2 } from "./useExactSolidPreviewV2";
 import { useExactArrayDraftV2 } from "./useExactArrayDraftV2";
 import { prepareExactSolidFeatureV2 } from "./exactSolidFeatureV2";
 import { uid } from "./sceneHelpers";
-import { subscribeViewportInteractionTransition } from "../rhino/interactionPreference";
+import { subscribeViewportInteractionTransition, viewportInteractionGeneration } from "../rhino/interactionPreference";
 import {captureExactPreviewAuthorityV2} from "./exactPreviewAuthorityV2";
 
 type Store = Pick<DocumentStore<unknown>,
@@ -117,6 +119,14 @@ export function createWorkbenchOffsetPairPortV2(
   return {port,stale:()=>!!grant&&!grant.current()};
 }
 
+/** A body review and an offset pair cannot both certify a draw in one frame.
+ * Keep external Array presentation unchanged and revoke BOTH on overlap. */
+export function detachedOwnershipV2<T>(array:T|undefined,other:boolean,pair:T|undefined,surface:T|undefined){
+  const external=!!array||other;
+  return {blockPair:external||!!surface,blockSurface:external||!!pair,
+    visible:array??(external||pair&&surface?undefined:pair??surface)};
+}
+
 /** This hook owns the exact document, its displayed projection, current proven
  * picks and edit tool lifetimes. None of the UI's cached geometry is writable. */
 export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRef, hiddenMeshIdsRef,
@@ -135,6 +145,9 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
   const arrayPreview=useExactArrayDraftV2(log),unionPreview=useExactUnionDraftV2(log);
   useEffect(()=>exactPicks.subscribe(unionPreview.tool.invalidate),[exactPicks,unionPreview.tool]);
   useEffect(()=>{unionPreview.tool.invalidate();},[unionPreview.tool,cplaneRef.version,readV2,kernelDocumentSession]);
+  const [surfacePreview,setSurfacePreview]=useState<ExactOutputPresentationV2>();
+  const sweepPresentation=useMemo(createSweepPresentationGuardV2,[]);
+  const orderedFlight=useRef<()=>Promise<void>>();
   useEffect(()=>exactPicks.subscribe(arrayPreview.tool.invalidate),[exactPicks,arrayPreview.tool]);
   useEffect(()=>subscribeViewportInteractionTransition(arrayPreview.tool.invalidate),[arrayPreview.tool]);
   useEffect(()=>{arrayPreview.tool.invalidate();},[arrayPreview.tool,cplaneRef.version,readV2,kernelDocumentSession]);
@@ -172,18 +185,81 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     const selected=()=>exactPicks.get().curve;
     const session=()=>surfaceLive.current.readPointSession();
     const setSession=(next:InteractiveSessionState|null)=>surfaceLive.current.setPointSession(next);
+    const circleHeight=createCircleHeightPortV2(r=>{
+      const owner=exactV2.active(),view=documentStore.getKernelReadProjectionV2(),pin=sweepPresentation.pin();
+      const plane=cplaneRef.version,sel=exactPicks.version,generation=viewportInteractionGeneration();
+      if(!owner||!view)return;
+      return {controller:owner.controller,published:view,
+        resolve:(hit:ExactCurvePickV2)=>hiddenCurveIdsRef.current.includes(hit.entityId)||lockedCurveIdsRef.current.includes(hit.entityId)||lockedMeshIdsRef.current.includes(hit.entityId)||hiddenMeshIdsRef.current.includes(hit.entityId)||
+          deletedMeshIdsRef.current.includes(hit.entityId)?undefined:resolve(hit),
+        stillCurrent:()=>owner===exactV2.active()&&documentStore.getKernelReadProjectionV2()===view&&pin()&&
+          plane===cplaneRef.version&&sel===exactPicks.version&&generation===viewportInteractionGeneration()&&!unionPreview.tool.active()};
+    },()=>uid("circle-extrude"),setSurfacePreview,old=>setSurfacePreview(view=>view===old?undefined:view),log);
     const sweep=createExactSurfacePickToolV2({...ports,loftReview:{
       owner:()=>exactV2.active(),session,setSession,
-      resolve:hit=>lockedMeshIdsRef.current.includes(hit.entityId)||hiddenMeshIdsRef.current.includes(hit.entityId)||
+      async releasedOrdered(){
+        const owner=exactV2.active(),settled=orderedFlight.current;if(!owner||!settled)return false;
+        await settled();
+        return owner===exactV2.active()&&settled===orderedFlight.current&&owner.controller.canSave();
+      },
+      pinSweep:freezeSelection=>{
+        const plane=cplaneRef.version,generation=viewportInteractionGeneration(),sel=exactPicks.version,owner=exactV2.active();
+        const viewFree=sweepPresentation.pin();
+        return ()=>viewFree()&&!unionPreview.tool.active()&&!!owner&&owner===exactV2.active()&&plane===cplaneRef.version&&generation===viewportInteractionGeneration()&&(!freezeSelection||sel===exactPicks.version);
+      },
+      async sweepDraft(lease,id,command,current,signal,creation){
+        const controller=exactV2.active()?.controller;if(!controller||!current())return {error:"stale sweep owner"};
+        if(creation?.authored){
+          const wrapped=creation.wrap(command,lease);
+          if(wrapped.kind!=="ready")return {error:wrapped.reason};
+          const edit=wrapped.command,identity=layerCreationIdentityV2(edit);
+          if(!identity||identity.entityId!==id||identity.kind!==command.type)return {error:"invalid layer output identity"};
+          const peek=await controller.peekLayerBody(lease,edit);
+          if(peek.kind!=="projection")return {error:peek.kind==="rejected"?peek.message??peek.code:peek.kind};
+          const projected=peek.projection,cache=projected.caches[0];
+          if(signal.aborted||!current()||!creation.current()||projected.documentId!==lease.documentId||projected.revision!==lease.revision||
+             projected.documentGraph||projected.unavailable.length||projected.curveCaches?.length||projected.pointCaches?.length||
+             projected.caches.length!==1||cache.bodyId!==id)return {error:"expired native layer sweep"};
+          let painted=false,retired=false;
+          const view:ExactOutputPresentationV2={layerRead:{...lease,outputs:[{id,kind:"body"}]},projection:projected,rendered(ids,pr){
+            if(!retired&&current()&&creation.current()&&pr===projected&&ids.length===1&&ids[0]===id)painted=true;
+          }};
+          const clear=()=>{retired=true;setSurfacePreview(old=>old===view?undefined:old);};
+          setSurfacePreview(view);
+          return {painted:()=>painted&&!retired,cancel:async()=>{clear();},async commit(){
+            if(retired||!painted||!current()||!creation.current())return false;
+            clear();return (await controller.execute(lease,edit)).kind==="published";
+          }};
+        }
+        const p=await controller.previewOutputs(lease,uid("sweep-preview"),[{kind:"body",id}],command,current,signal);
+        if(p.kind!=="preview")return {error:p.kind==="rejected"?p.message??p.code:p.kind};
+        let painted=false,retired=false;
+        const view:ExactOutputsPreviewV2={lease:p.lease,projection:p.projection,rendered(ids,projection){
+          // Called by the existing output overlay only after real onscreen draws.
+          if(!retired&&current()&&controller.markPreviewOutputsRendered(lease,p.lease,ids,projection))painted=true;
+        }};
+        const clear=()=>setSurfacePreview(old=>old===view?undefined:old);
+        const cancel=async()=>{if(retired)return;retired=true;clear();
+          const result=await controller.cancelPreviewOutputs(lease,p.lease);if(result.kind!=="unchanged")log("error","Sweep: could not verify preview cancellation.");};
+        if(!current()||signal.aborted){await cancel();return {error:"expired sweep preview"};}
+        setSurfacePreview(view);
+        return {painted:()=>painted&&!retired, cancel, async commit(){
+          if(retired||!painted||!current())return false;
+          const r=await controller.commitPreviewOutputs(lease,p.lease);
+          if(r.kind!=="published"){await cancel();return false;}
+          retired=true;clear();return true;
+        }};
+      },
+      resolve:hit=>hiddenCurveIdsRef.current.includes(hit.entityId)||lockedCurveIdsRef.current.includes(hit.entityId)||lockedMeshIdsRef.current.includes(hit.entityId)||hiddenMeshIdsRef.current.includes(hit.entityId)||
         deletedMeshIdsRef.current.includes(hit.entityId)?undefined:resolve(hit),
     }});
     const revolve=createExactRevolveToolV2({...ports,resolve,selected,session,setSession});
     const curve=createExactCurveConstructionV2({
-      ...ports,
+      ...ports,circleHeight,
       resolve,selected,session,setSession,
     });
     return {
-      selectLoft:sweep.selectLoft,
+      selectLoft:sweep.selectLoft,invalidate(){sweep.invalidate();circleHeight.invalidate();},
       start(name:string,raw:string,units:MeasurementUnit,frame?:KernelDisplayPlacementV2,creation?:import("./exactLayerCreationV2").ExactLayerCreationV2){
         sweep.cancel(false);curve.cancel(false);revolve.cancel(false);
         if(name==="Revolve"&&!raw.trim()&&frame)return revolve.start(raw,units,frame);
@@ -195,7 +271,10 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       finish:async()=>(await sweep.finish())||revolve.finish()||curve.finish(),
       cancel(announce?:boolean){const a=curve.cancel(announce),b=revolve.cancel(announce);return sweep.cancel(announce)||a||b;},
     };
-  },[exactV2,log,documentStore,exactPicks,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef]);
+  },[exactV2,log,documentStore,exactPicks,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef,lockedCurveIdsRef,hiddenCurveIdsRef,cplaneRef,sweepPresentation,unionPreview.tool]);
+  useEffect(()=>exactPicks.subscribe(exactSurface.invalidate),[exactPicks,exactSurface]);
+  useEffect(()=>subscribeViewportInteractionTransition(exactSurface.invalidate),[exactSurface]);
+  useEffect(()=>{exactSurface.invalidate();},[exactSurface,cplaneRef.version,readV2,kernelDocumentSession]);
   const clearExactSelectionV2 = exactPicks.clear;
   const solidCancelRef = useRef<()=>boolean>();
   const subBindingV2 = useMemo(()=>bodyBindingV2 && bindExactSubobjectEditV2(bodyBindingV2,exactV2.current),[bodyBindingV2,exactV2]);
@@ -245,7 +324,9 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     return {current:()=>authority()&&owner===exactV2.active()&&published===documentStore.getKernelReadProjectionV2()&&
       !unionPreview.tool.active()&&!competingPairView.current,
       async prepare(l,cmd,current){const r=await owner.controller.prepareOffsetPair(l,cmd,current);return r.kind==="pair"?r:undefined;}};
-  },setPairView,old=>setPairView(view=>view===old?undefined:view),log),[exactV2,documentStore,exactPicks,cplaneRef,unionPreview.tool,log]);
+  },view=>{sweepPresentation.presentPair(view);setPairView(view);},
+  old=>{sweepPresentation.retirePair(old);setPairView(view=>view===old?undefined:view);},log),
+    [exactV2,documentStore,exactPicks,cplaneRef,unionPreview.tool,sweepPresentation,log]);
   const ordered=useMemo(()=>orderedWorkbenchV2({
     pairPreview:pair.port,
     splitPreview:{paint:setNativePreview,async peek(lease,cmd,kinds){
@@ -271,6 +352,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     },
     paint:setCornerPreview,mint:()=>uid("exact"),report:log,
   }),[documentStore,exactV2,exactPicks,log,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef,startUnion,pair]);
+  useLayoutEffect(()=>{orderedFlight.current=ordered.settled;return ()=>{orderedFlight.current=undefined;};},[ordered]);
   const cornerTool=useMemo(()=>createExactCornerToolV2({
     current:exactV2.current,
     resolve(pick){
@@ -480,16 +562,22 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     exactV2.dropStale();
     return () => { exactSurface.cancel(false); curveTools.cancel(false); };
   }, [exactV2, exactSurface, curveTools, kernelDocumentSession]);
-  // Keep all existing preview channels and Array priority. A committed
-  // competing view revokes a pending pair, even if the other view closes.
-  const competing=!!(arrayPreview.view||unionPreview.view||nativePreview||boxPreview||cornerPreview||solidTool.panel);
+  // Release only the competing tool's own native token. A transient conflict
+  // invalidates the old generation even if the competing view disappears later.
+  const arrayShown=!!arrayPreview.view,unionShown=!!unionPreview.view,boxShown=!!boxPreview,
+    orderedShown=!!nativePreview||!!cornerPreview,solidShown=!!solidTool.view||!!solidTool.panel;
+  const owners=detachedOwnershipV2<ExactOutputPresentationV2>(arrayPreview.view,unionShown||boxShown||orderedShown||solidShown,pairView,surfacePreview);
   useLayoutEffect(()=>{
-    competingPairView.current=competing;
+    competingPairView.current=owners.blockPair;
+    sweepPresentation.update({array:arrayShown,union:unionShown,box:boxShown,
+      ordered:orderedShown,solid:solidShown});
     if(pair.stale())ordered.cancel(false);
-  }); // also check live hidden/locked state on each committed host render
+    exactSurface.invalidate();
+  }); // includes hidden, locked, changed plane and revoked selections on committed host renders
   useEffect(()=>exactPicks.subscribe(()=>{if(pair.stale())ordered.cancel(false);}),[exactPicks,pair,ordered]);
+  const detachedView=owners.visible;
   return {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks, paintBoxPreview,armExactSelectionRetention:selectionRetention.arm,
     clearExactSelectionV2, readLastPublishedIds:exactV2.lastPublishedIds, inspectExactMass, featurePicker, exactCurveEdit:curveTools, viewV2,
     onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,onExtractExactSubobjectV2,onTransformExactSubobjectV2,onBeginExactSketchPullV2, selectedExactGroup,exitExactGroup,solidTool, solidCancelRef,
-    arrayPreview:{...arrayPreview,view:arrayPreview.view??(competing?undefined:pairView)},unionPreview};
+    arrayPreview:{...arrayPreview,view:detachedView},unionPreview};
 }

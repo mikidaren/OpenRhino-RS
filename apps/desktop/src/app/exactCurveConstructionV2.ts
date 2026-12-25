@@ -1,4 +1,5 @@
 import type {ExactLayerCreationV2} from "./exactLayerCreationV2";
+import type {CircleHeightPort} from "./exactCircleHeightPortV2";
 import {formatMeasurement,parseModelLength,type MeasurementUnit} from "../core/measurement";
 import type {InteractivePreview,InteractiveSessionState} from "../types/blueprint";
 import type {ExactCurvePickV2} from "../viewport/kernelReadDisplay";
@@ -31,6 +32,7 @@ export type ExactCurveConstructionCaptureV2={
   preview(point:Pt):InteractivePreview|null;
 };
 type Ports={
+  circleHeight?:CircleHeightPort;
   current():ExactAuthoringLeaseV2|undefined;
   resolve(pick:ExactCurvePickV2):KernelCurveRenderCacheV2|undefined;
   selected():ExactCurvePickV2|undefined;
@@ -130,6 +132,7 @@ export function createExactCurveConstructionV2(ports:Ports){
   const qualified=(d:Draft)=>same(ports.current(),d.lease)&&d.creation?.current()!==false;
   function cancel(announce=true){
     if(!draft)return false;
+    ports.circleHeight?.cancel();
     const d=draft;draft=undefined;
     if(d.mode&&ports.session()===d.mode)ports.setSession(null);
     if(announce)ports.report("info",d.name+": cancelled without writing geometry.");
@@ -144,14 +147,17 @@ export function createExactCurveConstructionV2(ports:Ports){
     d.profilePoint=basePoint;
     const usable=()=>draft===d&&ports.session()===d.mode&&qualified(d)&&!!d.pick&&!!ports.resolve(d.pick);
     let nextDistance:number|undefined,shown:{distance:number;guides:InteractivePreview["guideLines"]|undefined}|undefined,epoch=0;
-    const invalidatePreview=()=>{++epoch;nextDistance=undefined;shown=undefined;};
+    const circle=()=>!!ports.circleHeight&&d.bothSides&&d.solid!==false&&cache.representation==="conic_polyline";
+    const circleRequest=(distance:number)=>({lease:d.lease,pick:d.pick!,frame:d.frame,distance,creation:d.creation,current:()=>usable()&&!!circle()});
+    const invalidatePreview=()=>{ports.circleHeight?.cancel();++epoch;nextDistance=undefined;shown=undefined;};
     const setMode=()=>{
       const options:Record<string,string>=d.name==="Offset"
         ?{Distance:d.distance===undefined?"":String(d.distance),ThroughPoint:d.through?"Yes":"No"}
         :{Solid:d.solid===false?"No":"Yes",BothSides:d.bothSides?"Yes":"No"};
       d.mode={commandName:d.name,stepIndex:1,prompt:prompt(d),options,pickedPoints:[],selectedTargetIds:[cache.entityId],
         pickConstraint:d.stage==="height"?{kind:"surface-distance",basePoint,axis}:{kind:"cplane"},
-        canFinishWithEnter:false,exactCurveConstruction:{point,text,preview,hover}};
+        canFinishWithEnter:false,exactDocumentCancel:()=>{if(draft===d)cancel(false);},
+        exactCurveConstruction:{point,text,preview,hover}};
       ports.setSession(d.mode);
       ports.report("info",d.mode.prompt);
     };
@@ -180,13 +186,22 @@ export function createExactCurveConstructionV2(ports:Ports){
       if(!usable()||!d.bothSides||d.stage!=="height"||d.submitting)return;
       const distance=dot(sub(p,basePoint),axis);
       if(!Number.isFinite(distance)||Math.abs(distance)<=EPS){invalidatePreview();return;}
+      if(circle()){ports.circleHeight!.hover(circleRequest(distance));return;}
       if(shown?.distance===distance&&!d.previewJob)return;
       nextDistance=distance;drain();
+    }
+    function submitHeight(distance:number){
+      if(!circle()){void submit(d,{distance,solid:d.solid});return;}
+      if(!Number.isFinite(distance)||Math.abs(distance)<=EPS){ports.report("info","ExtrudeCrv: specify a finite nonzero height.");return;}
+      d.submitting=true;
+      void ports.circleHeight!.confirm(circleRequest(distance)).then(ok=>{if(ok&&draft===d)cancel(false);})
+        .catch(()=>ports.report("error","ExtrudeCrv: native circle preview unavailable; no fallback."))
+        .finally(()=>{d.submitting=false;});
     }
     function point(p:Pt){
       if(!usable()||!p.every(Number.isFinite)||d.submitting)return;
       if(d.stage==="distance"){ports.report("info",prompt(d));return;}
-      if(d.stage==="height"){void submit(d,{distance:dot(sub(p,basePoint),axis),solid:d.solid});return;}
+      if(d.stage==="height"){submitHeight(dot(sub(p,basePoint),axis));return;}
       void submit(d,{sidePoint:xyz(p),distance:d.through?undefined:d.distance});
     }
     function text(raw:string){
@@ -199,7 +214,7 @@ export function createExactCurveConstructionV2(ports:Ports){
         if(solid&&d.fixedSolid){ports.report("info","ExtrudeCrvSolid: this tool keeps Solid=Yes.");return;}
         if(solid){invalidatePreview();d.solid=solid[1]?solid[1].toLowerCase()==="yes":d.solid===false;setMode();return;}
         const value=parseModelLength(trimmed,d.units);
-        if(value!==null){void submit(d,{distance:value,solid:d.solid});return;}
+        if(value!==null){submitHeight(value);return;}
       }else{
         if(/^throughpoint(?:\s*=\s*(?:yes|no))?$/i.test(trimmed)){
           d.through=!/no$/i.test(trimmed);d.stage=d.through||d.distance!==undefined?"side":"distance";setMode();return;
