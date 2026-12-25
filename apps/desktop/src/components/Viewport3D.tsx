@@ -1300,7 +1300,7 @@ export default function Viewport3D({
           }
         }
       }
-      if (active && !gumballDraggingRef.current) active.controls.update();
+      if (active && !gumballDraggingRef.current && !(downInfoRef.current?.button === 0 && !downInfoRef.current.orbitRecords)) active.controls.update();
 
       const down = downInfoRef.current;
       const domOnlyMarquee = !!down?.domOnlyMarquee && canPaintOnlyMarquee(down);

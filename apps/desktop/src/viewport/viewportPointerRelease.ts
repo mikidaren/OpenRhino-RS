@@ -403,6 +403,7 @@ export function createPointerRelease(
         const {w,h}=containerSize(), blocked=new Set([...exactUi.current.hiddenMeshIds,...lockedRef.current]);
         const hits=display.computeExactSubMarquee(binding,area,pane.camera,paneRectForPreset(preset,w,h),id=>!blocked.has(id));
         if(hits.length){binding.pickedComponents(hits);return true;}
+        if(Math.hypot(e.clientX-down.startX,e.clientY-down.startY)<16&&pickOwnedGeometry(e,down,"subObject"))return true;
       },
       pickComponentEdges, computeMarqueeSelection, computeMarqueeCurveSelection,
       computeExactMarqueeSelection:(area,preset)=>{
