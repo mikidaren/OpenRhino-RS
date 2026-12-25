@@ -15,7 +15,7 @@ import { exactTypedEditV2 } from "./exactTypedEditV2";
 import {isExplicitExactLineV2,prepareExactLineV2} from "./exactLineV2";
 import {prepareExactSplitV2} from "./exactSplitV2";
 import type { bindKernelViewportV2 } from "./kernelViewportV2";
-import type { bindExactSubobjectEditV2 } from "./exactSubobjectEditV2";
+import {nativeSubobjectTargetV2,type bindExactSubobjectEditV2} from "./exactSubobjectEditV2";
 import type { KernelDisplayPickV2 } from "./kernelReadProjectionV2";
 import { explicitMoveTranslation } from "../rhino/namedTranslation";
 import { exactDistanceInputV2 } from "../rhino/distanceExplicit";
@@ -644,18 +644,34 @@ export async function importExactAppSkpV2(operation:ExactAppSession,file:File,id
 export function armExactSketchPullV2(
   operation:ExactAppSession,view:ViewBinding|undefined,pick:KernelDisplayPickV2,viewCurrent:()=>boolean,
   gesture:string,report:Report,
-  grip?:{mode:"offset"|"pull"|"edge";axis:readonly [number,number,number]},
+  grip?:{mode:"offset"|"pull"|"edge"|"sub_move";axis:readonly [number,number,number]},
   options?:ExactPushPullOptionsV2,onConfirm?:()=>void|(()=>void),
 ):SketchPullV2Lease|undefined {
   const owner=operation.active(),expected=operation.current();
   const edge=grip?.mode==="edge";
-  const validPick=()=>edge ? pick.kind==="edge"&&view?.owns?.(pick)===true :
-    resolveExactAppTargetV2(view,{pick,intent:"subObject"})?.target.kind==="face";
+  const validPick=()=>grip?.mode==="sub_move"
+    ? (pick.kind==="edge"||pick.kind==="face"||pick.kind==="vertex")&&view?.owns?.(pick)===true
+    : edge ? pick.kind==="edge"&&view?.owns?.(pick)===true
+    : resolveExactAppTargetV2(view,{pick,intent:"subObject"})?.target.kind==="face";
   if(!owner||!expected||!owner.controller.canSave()||!validPick()||!viewCurrent()||
      pick.documentId!==expected.documentId||pick.revision!==expected.revision)return;
   const {bodyId,id:faceId}=pick,controller=owner.controller;
   if(grip&&(!grip.axis.every(Number.isFinite)||Math.abs(Math.hypot(...grip.axis)-1)>1e-8))return;
   const command=(distance:number)=>{
+    if(grip?.mode==="sub_move"){
+      return {
+        type:"transform_subobject",
+        target:nativeSubobjectTargetV2(pick),
+        transform:{
+          kind:"move",
+          world_displacement:{
+            x:grip.axis[0]*distance,
+            y:grip.axis[1]*distance,
+            z:grip.axis[2]*distance,
+          },
+        },
+      };
+    }
     if(grip?.mode==="edge"){
       const values=grip.axis.map(n=>n*distance);
       const prepared=view?.prepare?.("MoveEdge","Delta="+values.join(","),"m",{intent:"subObject",picks:[pick]});
@@ -719,7 +735,7 @@ export function armExactSketchPullV2(
           draft=undefined;await controller.cancelPreview(expected,result.lease);return undefined;
         }
         failure=undefined;
-        const receipt=Object.freeze({cache,distance,mode:grip?.mode??"pull" as const});
+        const receipt=Object.freeze({cache,distance,mode:(grip?.mode==="sub_move"?"edge":grip?.mode??"pull")} as const);
         draft={lease:result.lease,receipt,version:requested,painted:false};
 
         return receipt;

@@ -1268,3 +1268,201 @@ fn direct_edits_after_triangulated_rotate_succeed_with_fresh_topology() {
     .unwrap();
     super::super::validate::validate(s.body(&id("host")).unwrap(), 1e-6).unwrap();
 }
+
+#[test]
+fn edge_collapse_horizontal_box_to_triangular_prism_preview_commit_undo_redo() {
+    use crate::brep::v2::command::SubobjectTargetV2;
+    use crate::brep::v2::session::session_batch_types::BatchTransformV2;
+
+    let mut s = KernelSessionV2::new("edge-collapse-horiz").unwrap();
+    let host = BodyId("host".into());
+    s.execute(KernelCommandV2::Box {
+        id: host.clone(),
+        placement: RigidPlacement::try_from(Plane::xy()).unwrap(),
+        width: 4.,
+        depth: 4.,
+        height: 4.,
+    })
+    .unwrap();
+    let top_right_edge = s
+        .body(&id("host"))
+        .unwrap()
+        .edges
+        .iter()
+        .find_map(|e| match e.curve {
+            Curve3D::Line { start, end }
+                if (start.x - 4.).abs() < 1e-6
+                    && (end.x - 4.).abs() < 1e-6
+                    && (start.z - 4.).abs() < 1e-6
+                    && (end.z - 4.).abs() < 1e-6 =>
+            {
+                Some(e.id.clone())
+            }
+            _ => None,
+        })
+        .unwrap();
+
+    let lease = preview(
+        &mut s,
+        "collapse top-right edge left",
+        KernelCommandV2::TransformSubobject {
+            target: SubobjectTargetV2::Edge {
+                body: id("host"),
+                edge: top_right_edge,
+            },
+            transform: BatchTransformV2::Move {
+                world_displacement: Vec3::new(-4., 0., 0.),
+            },
+        },
+    )
+    .unwrap();
+    let change = changed(s.execute(KernelCommandV2::CommitPreview { lease }).unwrap());
+    let prism = s.body(&id("host")).unwrap().clone();
+    assert_eq!(prism.faces.len(), 5);
+    super::super::validate::validate(&prism, 1e-6).unwrap();
+    let vol = measure::measure(&prism).unwrap().volume;
+    assert!((vol - 32.0).abs() < 1e-6, "expected volume 32.0, got {vol}");
+    assert!(
+        change.topology.deleted.iter().any(|r| matches!(r.entity, TopologyId::Face(_))),
+        "expected collapsed top face in evolution.deleted"
+    );
+    assert!(
+        !change.topology.merged.is_empty(),
+        "expected merged vertices/edges in evolution.merged"
+    );
+
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    let restored = s.body(&id("host")).unwrap();
+    assert_eq!(restored.faces.len(), 6);
+    assert!((measure::measure(restored).unwrap().volume - 64.0).abs() < 1e-6);
+
+    s.execute(KernelCommandV2::Redo {}).unwrap();
+    let redone = s.body(&id("host")).unwrap();
+    assert_eq!(redone.faces.len(), 5);
+    assert!((measure::measure(redone).unwrap().volume - 32.0).abs() < 1e-6);
+}
+
+#[test]
+fn edge_collapse_vertical_box_to_right_wedge() {
+    use crate::brep::v2::command::SubobjectTargetV2;
+    use crate::brep::v2::session::session_batch_types::BatchTransformV2;
+
+    let mut s = KernelSessionV2::new("edge-collapse-vert").unwrap();
+    let host = BodyId("host".into());
+    s.execute(KernelCommandV2::Box {
+        id: host.clone(),
+        placement: RigidPlacement::try_from(Plane::xy()).unwrap(),
+        width: 4.,
+        depth: 4.,
+        height: 4.,
+    })
+    .unwrap();
+    let top_right_edge = s
+        .body(&id("host"))
+        .unwrap()
+        .edges
+        .iter()
+        .find_map(|e| match e.curve {
+            Curve3D::Line { start, end }
+                if (start.x - 4.).abs() < 1e-6
+                    && (end.x - 4.).abs() < 1e-6
+                    && (start.z - 4.).abs() < 1e-6
+                    && (end.z - 4.).abs() < 1e-6 =>
+            {
+                Some(e.id.clone())
+            }
+            _ => None,
+        })
+        .unwrap();
+
+    s.execute(KernelCommandV2::TransformSubobject {
+        target: SubobjectTargetV2::Edge {
+            body: id("host"),
+            edge: top_right_edge,
+        },
+        transform: BatchTransformV2::Move {
+            world_displacement: Vec3::new(0., 0., -4.),
+        },
+    })
+    .unwrap();
+    let wedge = s.body(&id("host")).unwrap();
+    assert_eq!(wedge.faces.len(), 5);
+    super::super::validate::validate(wedge, 1e-6).unwrap();
+    let vol = measure::measure(wedge).unwrap().volume;
+    assert!((vol - 32.0).abs() < 1e-6, "expected wedge volume 32.0, got {vol}");
+}
+
+#[test]
+fn edge_collapse_rejects_zero_volume_solid() {
+    use crate::brep::v2::command::SubobjectTargetV2;
+    use crate::brep::v2::session::session_batch_types::BatchTransformV2;
+
+    let mut s = KernelSessionV2::new("edge-collapse-reject").unwrap();
+    let host = BodyId("host".into());
+    s.execute(KernelCommandV2::Box {
+        id: host.clone(),
+        placement: RigidPlacement::try_from(Plane::xy()).unwrap(),
+        width: 4.,
+        depth: 4.,
+        height: 4.,
+    })
+    .unwrap();
+    let top_right_edge = s
+        .body(&id("host"))
+        .unwrap()
+        .edges
+        .iter()
+        .find_map(|e| match e.curve {
+            Curve3D::Line { start, end }
+                if (start.x - 4.).abs() < 1e-6
+                    && (end.x - 4.).abs() < 1e-6
+                    && (start.z - 4.).abs() < 1e-6
+                    && (end.z - 4.).abs() < 1e-6 =>
+            {
+                Some(e.id.clone())
+            }
+            _ => None,
+        })
+        .unwrap();
+
+    s.execute(KernelCommandV2::TransformSubobject {
+        target: SubobjectTargetV2::Edge {
+            body: id("host"),
+            edge: top_right_edge,
+        },
+        transform: BatchTransformV2::Move {
+            world_displacement: Vec3::new(-4., 0., 0.),
+        },
+    })
+    .unwrap();
+    let before = snapshot(&s);
+    let ridge_edge = s
+        .body(&id("host"))
+        .unwrap()
+        .edges
+        .iter()
+        .find_map(|e| match e.curve {
+            Curve3D::Line { start, end }
+                if (start.x - 0.).abs() < 1e-6
+                    && (end.x - 0.).abs() < 1e-6
+                    && (start.z - 4.).abs() < 1e-6
+                    && (end.z - 4.).abs() < 1e-6 =>
+            {
+                Some(e.id.clone())
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!(s
+        .execute(KernelCommandV2::TransformSubobject {
+            target: SubobjectTargetV2::Edge {
+                body: id("host"),
+                edge: ridge_edge,
+            },
+            transform: BatchTransformV2::Move {
+                world_displacement: Vec3::new(0., 0., -4.),
+            },
+        })
+        .is_err());
+    assert_eq!(snapshot(&s), before);
+}

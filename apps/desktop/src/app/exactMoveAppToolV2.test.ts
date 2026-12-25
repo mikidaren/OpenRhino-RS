@@ -518,3 +518,61 @@ describe("Align ordinary transform controller",()=>{
     expect(f.calls[0]?.command).toMatchObject({transform:{kind:"align",world_axis:"z",anchor:"max",world_coordinate:5}});
   });
 });
+
+describe("multi-modal Scale1D and relaxed shorthands",()=>{
+  it("runs interactive 3-point non-dyadic Scale1D on mixed selection (body + curve) with Copy=Yes",async()=>{
+    const f=await fixture(WORLD_TOP_CPLANE,true);
+    f.tool.start("Scale1D",{Copy:"Yes"});
+    await f.tool.point([0,0,0],f.source());
+    await f.tool.point([32.5,0,0],f.source());
+    await f.tool.point([58.1,0,0],f.source());
+    await vi.waitFor(()=>expect(f.session).toBeNull());
+    expect(f.calls[0]).toMatchObject({command:{type:"copy_batch",transform:{kind:"scale_reference",axes:[true,false,false],reference_length:32.5,target_length:58.1}}});
+  });
+
+  it("supports Curve-only and Front elevation CPlane Scale1D",async()=>{
+    const c=await fixture(WORLD_FRONT_CPLANE);
+    c.selectCurve();
+    c.tool.start("Scale1D");
+    await c.tool.point([0,0,0],c.source());
+    await c.tool.point([0,0,10],c.source());
+    await c.tool.point([0,0,17.9],c.source());
+    await vi.waitFor(()=>expect(c.session).toBeNull());
+    expect(c.calls[0]).toMatchObject({command:{type:"transform_batch",targets:[{kind:"entity",id:"line"}],transform:{kind:"scale_reference",axes:[false,false,true],reference_length:10,target_length:17.9}}});
+  });
+
+  it("supports Scale1D bare factor, named axis, oblique axis, 3-point CLI, Scale and Scale2D shorthands",async()=>{
+    const bare=await fixture(WORLD_TOP_CPLANE,true);
+    await bare.tool.explicit("Scale1D","1.79");
+    expect(bare.calls[0]).toMatchObject({command:{type:"transform_batch",targets:[{kind:"entity",id:"body"},{kind:"entity",id:"line"}],transform:{kind:"scale",factors:{x:1.79,y:1,z:1}}}});
+
+    const named=await fixture(WORLD_TOP_CPLANE,true);
+    await named.tool.explicit("Scale1D","Factor=1.79 Axis=X");
+    expect(named.calls[0]).toMatchObject({command:{type:"transform_batch",transform:{kind:"scale",factors:{x:1.79,y:1,z:1}}}});
+
+    const oblique=await fixture(WORLD_TOP_CPLANE,true);
+    await oblique.tool.explicit("Scale1D","Factor=1.79 Axis=1,1,0 Copy=Yes");
+    expect(oblique.calls[0]).toMatchObject({command:{type:"copy_batch",transform:{kind:"scale_axis",factor:1.79}}});
+
+    const threePt=await fixture(WORLD_TOP_CPLANE,true);
+    await threePt.tool.explicit("Scale1D","0,0,0 1000,0,0 1790,0,0");
+    expect(threePt.calls[0]).toMatchObject({command:{type:"transform_batch",transform:{kind:"scale_reference",axes:[true,false,false],reference_length:1,target_length:1.79}}});
+
+    const s=await fixture(WORLD_TOP_CPLANE,true);
+    await s.tool.explicit("Scale","1.5");
+    expect(s.calls[0]).toMatchObject({command:{type:"transform_batch",transform:{kind:"scale",factors:{x:1.5,y:1.5,z:1.5}}}});
+
+    const s2=await fixture(WORLD_TOP_CPLANE,true);
+    await s2.tool.explicit("Scale2D","1.5");
+    expect(s2.calls[0]).toMatchObject({command:{type:"transform_batch",transform:{kind:"scale",factors:{x:1.5,y:1.5,z:1}}}});
+  });
+
+  it("rejects invalid, zero, and negative Scale1D inputs without mutating geometry",async()=>{
+    for(const raw of ["0","-2","Factor=0 Axis=X","Factor=2 Axis=0,0,0","0,0,0 0,0,0 1,0,0","Factor=2 Unknown=1"]){
+      const f=await fixture(WORLD_TOP_CPLANE,true);
+      await f.tool.explicit("Scale1D",raw);
+      expect(f.calls).toEqual([]);
+      expect(f.report).toHaveBeenCalled();
+    }
+  });
+});

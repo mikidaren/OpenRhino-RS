@@ -785,9 +785,343 @@ fn mat3_inv_transpose(m: [[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
     ])
 }
 
+fn analytic_frame_scale(linear: [[f64; 3]; 3], frame: Plane) -> Option<(f64, f64, Plane)> {
+    let lx = mat3_mul_vec(linear, frame.x_axis);
+    let ly = mat3_mul_vec(linear, frame.y_axis);
+    let ln = mat3_mul_vec(linear, frame.normal);
+    let sx = lx.length();
+    let sy = ly.length();
+    let sz = ln.length();
+    if !sx.is_finite()
+        || !sy.is_finite()
+        || !sz.is_finite()
+        || sx <= 1e-12
+        || sy <= 1e-12
+        || sz <= 1e-12
+    {
+        return None;
+    }
+    if lx.dot(ly).abs() > 1e-9 * sx * sy
+        || lx.dot(ln).abs() > 1e-9 * sx * sz
+        || ly.dot(ln).abs() > 1e-9 * sy * sz
+    {
+        return None;
+    }
+    if lx.cross(ly).dot(ln) <= 0. {
+        return None;
+    }
+    if (sx - sy).abs() > 1e-9 * sx.max(sy) {
+        return None;
+    }
+    let sr = 0.5 * (sx + sy);
+    let x_axis = lx * (1.0 / sx);
+    let y_raw = ly - x_axis * ly.dot(x_axis);
+    let y_len = y_raw.length();
+    if !y_len.is_finite() || y_len <= 1e-12 {
+        return None;
+    }
+    let y_axis = y_raw * (1.0 / y_len);
+    let normal = x_axis.cross(y_axis).normalize();
+    Some((
+        sr,
+        sz,
+        Plane {
+            origin: frame.origin,
+            x_axis,
+            y_axis,
+            normal,
+        },
+    ))
+}
+
+fn affine_scale_analytic_body(
+    body: &BrepBodyV2,
+    local_pivot: Vec3,
+    linear: [[f64; 3]; 3],
+    tolerance: f64,
+) -> EditResult<TransformResult> {
+    const OP: &str = "affine_scale";
+    let map_pt = |p: Vec3| local_pivot + mat3_mul_vec(linear, p - local_pivot);
+    let is_uniform = |sr: f64, sz: f64| (sr - sz).abs() <= 1e-9 * sr.max(sz);
+
+    let mut has_sphere_or_torus = false;
+    let mut primary_sr = None;
+    let mut primary_sz = None;
+    for face in &body.faces {
+        match face.surface {
+            Surface3D::Sphere { frame, .. } | Surface3D::Torus { frame, .. } => {
+                has_sphere_or_torus = true;
+                let (sr, sz, _) = analytic_frame_scale(linear, frame).ok_or_else(|| {
+                    unsupported(
+                        OP,
+                        "axial or uniform scaling is supported on analytic Cylinder/Cone/Sphere/Torus bodies",
+                    )
+                })?;
+                if !is_uniform(sr, sz) {
+                    return Err(unsupported(
+                        OP,
+                        "axial or uniform scaling is supported on analytic Cylinder/Cone/Sphere/Torus bodies",
+                    ));
+                }
+                primary_sr = Some(sr);
+                primary_sz = Some(sz);
+            }
+            Surface3D::Cylinder { frame, .. }
+            | Surface3D::Cone {
+                apex_frame: frame, ..
+            } => {
+                let (sr, sz, _) = analytic_frame_scale(linear, frame).ok_or_else(|| {
+                    unsupported(
+                        OP,
+                        "axial or uniform scaling is supported on analytic Cylinder/Cone/Sphere/Torus bodies",
+                    )
+                })?;
+                primary_sr = Some(sr);
+                primary_sz = Some(sz);
+            }
+            Surface3D::Plane { .. } => {}
+            _ => {
+                return Err(unsupported(
+                    OP,
+                    "axial or uniform scaling is supported on analytic Cylinder/Cone/Sphere/Torus bodies",
+                ));
+            }
+        }
+    }
+    if has_sphere_or_torus
+        && primary_sr.zip(primary_sz).is_some_and(|(sr, sz)| !is_uniform(sr, sz))
+    {
+        return Err(unsupported(
+            OP,
+            "axial or uniform scaling is supported on analytic Cylinder/Cone/Sphere/Torus bodies",
+        ));
+    }
+
+    let is_hemisphere = super::validate::hemisphere_support(body).is_some();
+    let mut after = body.clone();
+    let loop_map: BTreeMap<_, _> = after
+        .loops
+        .iter()
+        .map(|l| (l.id.clone(), l.coedges.clone()))
+        .collect();
+    let mut coedge_v_scale: BTreeMap<CoedgeId, f64> = BTreeMap::new();
+    let mut coedge_arc_scale: BTreeMap<CoedgeId, f64> = BTreeMap::new();
+    let mut hemi_equator: Option<(Plane, f64)> = None;
+
+    for face in &mut after.faces {
+        match &mut face.surface {
+            Surface3D::Cylinder { frame, radius } => {
+                let (sr, sz, axes) = analytic_frame_scale(linear, *frame).ok_or_else(|| {
+                    unsupported(
+                        OP,
+                        "axial or uniform scaling is supported on analytic Cylinder/Cone/Sphere/Torus bodies",
+                    )
+                })?;
+                *frame = Plane {
+                    origin: map_pt(frame.origin),
+                    ..axes
+                };
+                *radius *= sr;
+                face.domain.v = ParameterRange {
+                    min: face.domain.v.min * sz,
+                    max: face.domain.v.max * sz,
+                };
+                for lid in face.outer_loop.iter().chain(&face.inner_loops) {
+                    if let Some(cids) = loop_map.get(lid) {
+                        for cid in cids {
+                            coedge_v_scale.insert(cid.clone(), sz);
+                        }
+                    }
+                }
+            }
+            Surface3D::Cone {
+                apex_frame,
+                semi_angle,
+            } => {
+                let (sr, sz, axes) =
+                    analytic_frame_scale(linear, *apex_frame).ok_or_else(|| {
+                        unsupported(
+                            OP,
+                            "axial or uniform scaling is supported on analytic Cylinder/Cone/Sphere/Torus bodies",
+                        )
+                    })?;
+                let next_angle = ((sr / sz) * semi_angle.tan()).atan();
+                if !next_angle.is_finite() || !(next_angle > 0. && next_angle < FRAC_PI_2) {
+                    return Err(unsupported(OP, "scaled cone semi-angle is outside valid bounds"));
+                }
+                *apex_frame = Plane {
+                    origin: map_pt(apex_frame.origin),
+                    ..axes
+                };
+                *semi_angle = next_angle;
+                face.domain.v = ParameterRange {
+                    min: face.domain.v.min * sz,
+                    max: face.domain.v.max * sz,
+                };
+                for lid in face.outer_loop.iter().chain(&face.inner_loops) {
+                    if let Some(cids) = loop_map.get(lid) {
+                        for cid in cids {
+                            coedge_v_scale.insert(cid.clone(), sz);
+                        }
+                    }
+                }
+            }
+            Surface3D::Sphere { frame, radius } => {
+                let (sr, sz, axes) = analytic_frame_scale(linear, *frame).ok_or_else(|| {
+                    unsupported(
+                        OP,
+                        "axial or uniform scaling is supported on analytic Cylinder/Cone/Sphere/Torus bodies",
+                    )
+                })?;
+                if !is_uniform(sr, sz) {
+                    return Err(unsupported(
+                        OP,
+                        "axial or uniform scaling is supported on analytic Cylinder/Cone/Sphere/Torus bodies",
+                    ));
+                }
+                let s = 0.5 * (sr + sz);
+                *frame = Plane {
+                    origin: map_pt(frame.origin),
+                    ..axes
+                };
+                *radius *= s;
+                if is_hemisphere {
+                    hemi_equator = Some((*frame, *radius));
+                }
+            }
+            Surface3D::Torus {
+                frame,
+                major_radius,
+                minor_radius,
+            } => {
+                let (sr, sz, axes) = analytic_frame_scale(linear, *frame).ok_or_else(|| {
+                    unsupported(
+                        OP,
+                        "axial or uniform scaling is supported on analytic Cylinder/Cone/Sphere/Torus bodies",
+                    )
+                })?;
+                if !is_uniform(sr, sz) {
+                    return Err(unsupported(
+                        OP,
+                        "axial or uniform scaling is supported on analytic Cylinder/Cone/Sphere/Torus bodies",
+                    ));
+                }
+                let s = 0.5 * (sr + sz);
+                *frame = Plane {
+                    origin: map_pt(frame.origin),
+                    ..axes
+                };
+                *major_radius *= s;
+                *minor_radius *= s;
+            }
+            Surface3D::Plane { frame } => {
+                let (sr, _, axes) = analytic_frame_scale(linear, *frame).ok_or_else(|| {
+                    unsupported(
+                        OP,
+                        "axial or uniform scaling is supported on analytic Cylinder/Cone/Sphere/Torus bodies",
+                    )
+                })?;
+                *frame = Plane {
+                    origin: map_pt(frame.origin),
+                    ..axes
+                };
+                face.domain.u = ParameterRange {
+                    min: face.domain.u.min * sr,
+                    max: face.domain.u.max * sr,
+                };
+                face.domain.v = ParameterRange {
+                    min: face.domain.v.min * sr,
+                    max: face.domain.v.max * sr,
+                };
+                for lid in face.outer_loop.iter().chain(&face.inner_loops) {
+                    if let Some(cids) = loop_map.get(lid) {
+                        for cid in cids {
+                            coedge_arc_scale.insert(cid.clone(), sr);
+                        }
+                    }
+                }
+            }
+            _ => {
+                return Err(unsupported(
+                    OP,
+                    "axial or uniform scaling is supported on analytic Cylinder/Cone/Sphere/Torus bodies",
+                ));
+            }
+        }
+    }
+
+    for c in &mut after.coedges {
+        if let Some(&sz) = coedge_v_scale.get(&c.id) {
+            if let PCurve2D::Line { start, end, .. } = &mut c.pcurve {
+                start[1] *= sz;
+                end[1] *= sz;
+            }
+        }
+        if let Some(&sr) = coedge_arc_scale.get(&c.id) {
+            if let PCurve2D::Arc { center, radius, .. } = &mut c.pcurve {
+                center[0] *= sr;
+                center[1] *= sr;
+                *radius *= sr;
+            }
+        }
+    }
+
+    for e in &mut after.edges {
+        match &mut e.curve {
+            Curve3D::Line { start, end } => {
+                *start = map_pt(*start);
+                *end = map_pt(*end);
+            }
+            Curve3D::Circle { frame, radius } => {
+                let (sr, _, axes) = analytic_frame_scale(linear, *frame).ok_or_else(|| {
+                    unsupported(
+                        OP,
+                        "axial or uniform scaling is supported on analytic Cylinder/Cone/Sphere/Torus bodies",
+                    )
+                })?;
+                *frame = Plane {
+                    origin: map_pt(frame.origin),
+                    ..axes
+                };
+                *radius *= sr;
+            }
+            Curve3D::Arc { frame, radius, .. } => {
+                let (sr, _, axes) = analytic_frame_scale(linear, *frame).ok_or_else(|| {
+                    unsupported(
+                        OP,
+                        "axial or uniform scaling is supported on analytic Cylinder/Cone/Sphere/Torus bodies",
+                    )
+                })?;
+                *frame = Plane {
+                    origin: map_pt(frame.origin),
+                    ..axes
+                };
+                *radius *= sr;
+            }
+            _ => {
+                return Err(unsupported(
+                    OP,
+                    "axial or uniform scaling is supported on analytic Cylinder/Cone/Sphere/Torus bodies",
+                ));
+            }
+        }
+    }
+
+    for v in &mut after.vertices {
+        if let Some((frame, radius)) = hemi_equator {
+            v.position = frame.origin + frame.x_axis * radius;
+        } else {
+            v.position = map_pt(v.position);
+        }
+    }
+
+    check_result(&after, tolerance, OP)?;
+    Ok(outcome(body, after))
+}
+
 /// Apply an orientation-preserving general 3×3 affine scale/shear in body-local
 /// coordinates (`p -> local_pivot + linear * (p - local_pivot)`). Supports
-/// planar, NURBS, and linear-extrusion faces with line/NURBS edges.
+/// planar, NURBS, linear-extrusion, and analytic Cylinder/Cone/Sphere/Torus faces.
 pub fn affine_scale_body(
     body: &BrepBodyV2,
     local_pivot: Vec3,
@@ -808,6 +1142,17 @@ pub fn affine_scale_body(
     let inv_t = mat3_inv_transpose(linear)
         .ok_or_else(|| invalid("affine_scale", "singular linear transform"))?;
     super::validate::validate(body, tolerance)?;
+    if body.faces.iter().any(|f| {
+        matches!(
+            f.surface,
+            Surface3D::Cylinder { .. }
+                | Surface3D::Cone { .. }
+                | Surface3D::Sphere { .. }
+                | Surface3D::Torus { .. }
+        )
+    }) {
+        return affine_scale_analytic_body(body, local_pivot, linear, tolerance);
+    }
     let map_pt = |p: Vec3| local_pivot + mat3_mul_vec(linear, p - local_pivot);
     let mut after = body.clone();
     for v in &mut after.vertices {

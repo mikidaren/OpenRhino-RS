@@ -441,8 +441,17 @@ pub(super) fn transform_batch_body(body: &BrepBodyV2, op: &BatchTransformV2) -> 
             if !axes.iter().any(|x| *x) {
                 return Err(invalid("scale reference requires at least one axis").into());
             }
-            let f =
-                transform::orient_exact::reference_scale_factor(*reference_length, *target_length)?;
+            if !reference_length.is_finite()
+                || !target_length.is_finite()
+                || *reference_length <= 0.
+                || *target_length <= 0.
+            {
+                return Err(invalid("scale reference lengths must be positive finite").into());
+            }
+            let f = *target_length / *reference_length;
+            if !f.is_finite() || f <= 0. {
+                return Err(invalid("invalid scale reference ratio").into());
+            }
             world_scale(
                 body,
                 *world_pivot,

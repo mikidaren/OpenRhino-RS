@@ -489,20 +489,39 @@ it("short-clicks a native vertex arrow, cancels or accepts engineering units, th
   }finally{t.session.cancelHandleDrag();gumball.dispose();}
 });
 
-it("moves a straight native edge along its tangent with the generic B-Rep transform instead of arming perpendicular MoveEdge",()=>{
-  const t=scene(),lease={documentId:"edge-tangent",revision:3};
+it("drags a native edge move arrow along ANY axis (including its tangent): live Rust grip when armed, generic subTransform fallback otherwise",async()=>{
+  const t=scene(),lease={documentId:"edge-any-axis",revision:3};
   const pick={...lease,kind:"edge" as const,id:"beam-end",bodyId:"box"};
   const cache={...subExtractCache(),edgeSegmentIds:[pick.id],edges:[[0,0,0],[2,0,0]] as const};
-  const direct=vi.fn(),transform=vi.fn();
+  const transform=vi.fn();
   t.host.exactBinding.current={view:{...lease,unavailable:[],caches:[cache],undoDepth:1,redoDepth:0}};
-  t.host.exactUi.current={exactSubPickV2:pick,onBeginExactSubGripV2:direct,onTransformExactSubobjectV2:transform,hiddenMeshIds:[],hiddenCurveIds:[]};
-  const {gumball,pointer}=mountHandle(t);
+  t.host.exactUi.current={exactSubPickV2:pick,onTransformExactSubobjectV2:transform,hiddenMeshIds:[],hiddenCurveIds:[]};
+  const {gumball,pointer,camera}=mountHandle(t);
   try{
-    pointer("pointerdown",60);pointer("pointerup",60);
-    expect(t.host.gumballNumericRef.current?.handle.kind).toBe("move");
-    t.session.applyGumballNumericInput("125mm");
-    expect(direct).not.toHaveBeenCalled();expect(transform).toHaveBeenCalledTimes(1);
-    expect(transform).toHaveBeenCalledWith(pick,expect.objectContaining({translate:[.125,0,0]}));
+    // Without a host lease, dragging along the edge tangent still commits via subTransform.
+    pointer("pointerdown",60);pointer("pointermove",100);pointer("pointerup",140);
+    expect(transform).toHaveBeenCalledTimes(1);
+    expect(transform).toHaveBeenCalledWith(pick,expect.objectContaining({translate:[expect.closeTo(2,9),0,0]}));
     expect(t.commit).not.toHaveBeenCalled();
+
+    // With a host lease, the same arrow arms the live Rust preview instead.
+    const confirm=vi.fn(async()=>true),cancel=vi.fn(),preview=vi.fn(async(d:number|null)=>d?{distance:d,cache}:undefined);
+    const arm=vi.fn(()=>({closed:false,preview,markRendered:()=>true,confirm,cancel}));
+    let overlay:import("./exactSubGripDragV2").GripOverlayV2|undefined;
+    t.host.paintGrip=v=>{overlay=v;};
+    t.host.exactUi.current={...t.host.exactUi.current,onBeginExactSubGripV2:arm};
+    t.host.pivotRef.current!.position.set(0,0,0);gumball.update(camera);
+    pointer("pointerdown",60);pointer("pointermove",100);
+    expect(arm).toHaveBeenCalledWith(pick,[1,0,0]);
+    expect(transform).toHaveBeenCalledTimes(1);
+    return await vi.waitFor(()=>expect(overlay).toBeDefined()).then(async()=>{
+      const prior=overlay!;
+      pointer("pointerup",140);
+      await vi.waitFor(()=>expect(overlay).not.toBe(prior));
+      overlay!.rendered();
+      await vi.waitFor(()=>expect(confirm).toHaveBeenCalledOnce());
+      expect(transform).toHaveBeenCalledTimes(1);
+      expect(t.commit).not.toHaveBeenCalled();
+    });
   }finally{t.session.cancelHandleDrag();gumball.dispose();}
 });

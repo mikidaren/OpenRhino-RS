@@ -6,9 +6,10 @@ use super::edit::{self, same_ids, EditedBody};
 use super::error::BrepV2Error;
 use super::session::session_batch_types::BatchTransformV2;
 use super::{
-    BrepBodyV2, Coedge, CoedgeId, Curve3D, Edge, EdgeId, Face, FaceId, Loop, LoopId, Orientation,
-    PCurve2D, ParameterRange, RigidPlacement, Shell, ShellId, ShellKind, SplitTopology, Surface3D,
-    SurfaceDomain, TopologyId, TopologyRef, Vertex, VertexId,
+    BrepBodyV2, Coedge, CoedgeId, Curve3D, Edge, EdgeId, Face, FaceId, Loop, LoopId,
+    MergedTopology, Orientation, PCurve2D, ParameterRange, PreservedTopology, RigidPlacement,
+    Shell, ShellId, ShellKind, SplitTopology, Surface3D, SurfaceDomain, TopologyEvolution,
+    TopologyId, TopologyRef, Vertex, VertexId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::{Plane, Vec3};
@@ -534,6 +535,411 @@ fn update_face_pcurves_and_domain(
     Ok(())
 }
 
+fn uf_find(parent: &mut [usize], mut x: usize) -> usize {
+    while parent[x] != x {
+        parent[x] = parent[parent[x]];
+        x = parent[x];
+    }
+    x
+}
+
+fn body_topology_ids(body: &BrepBodyV2) -> BTreeSet<TopologyId> {
+    let mut ids = BTreeSet::new();
+    ids.insert(TopologyId::Body(body.id.clone()));
+    for s in &body.shells {
+        ids.insert(TopologyId::Shell(s.id.clone()));
+    }
+    for f in &body.faces {
+        ids.insert(TopologyId::Face(f.id.clone()));
+    }
+    for l in &body.loops {
+        ids.insert(TopologyId::Loop(l.id.clone()));
+    }
+    for c in &body.coedges {
+        ids.insert(TopologyId::Coedge(c.id.clone()));
+    }
+    for e in &body.edges {
+        ids.insert(TopologyId::Edge(e.id.clone()));
+    }
+    for v in &body.vertices {
+        ids.insert(TopologyId::Vertex(v.id.clone()));
+    }
+    ids
+}
+
+fn newell_normal_vec(points: &[Vec3]) -> Vec3 {
+    let mut n = Vec3::zero();
+    for i in 0..points.len() {
+        let a = points[i];
+        let b = points[(i + 1) % points.len()];
+        n.x += (a.y - b.y) * (a.z + b.z);
+        n.y += (a.z - b.z) * (a.x + b.x);
+        n.z += (a.x - b.x) * (a.y + b.y);
+    }
+    n
+}
+
+fn collapse_coincident_topology(
+    body: &mut BrepBodyV2,
+    moved_set: &BTreeSet<VertexId>,
+    tolerance: f64,
+    op: &'static str,
+) -> R<(
+    BTreeSet<VertexId>,
+    Vec<(Vec<VertexId>, VertexId)>,
+    Vec<(Vec<EdgeId>, EdgeId)>,
+)> {
+    let weld_tol = tolerance.max(1e-5);
+    let nv = body.vertices.len();
+    let mut parent: Vec<usize> = (0..nv).collect();
+    for i in 0..nv {
+        for j in (i + 1)..nv {
+            let vi = &body.vertices[i].id;
+            let vj = &body.vertices[j].id;
+            if !moved_set.contains(vi) && !moved_set.contains(vj) {
+                continue;
+            }
+            if body.vertices[i].position.distance(body.vertices[j].position) <= weld_tol {
+                let ri = uf_find(&mut parent, i);
+                let rj = uf_find(&mut parent, j);
+                if ri != rj {
+                    parent[rj] = ri;
+                }
+            }
+        }
+    }
+
+    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for i in 0..nv {
+        groups.entry(uf_find(&mut parent, i)).or_default().push(i);
+    }
+
+    let mut vertex_canon: BTreeMap<VertexId, VertexId> = BTreeMap::new();
+    let mut vertex_merges: Vec<(Vec<VertexId>, VertexId)> = Vec::new();
+    let mut affected_vertices = moved_set.clone();
+
+    for members in groups.values() {
+        if members.len() <= 1 {
+            let vid = body.vertices[members[0]].id.clone();
+            vertex_canon.insert(vid.clone(), vid);
+            continue;
+        }
+        // Prefer an unmoved vertex (smallest ID), otherwise smallest ID overall.
+        let mut sorted = members.clone();
+        sorted.sort_by(|&a, &b| {
+            let ma = moved_set.contains(&body.vertices[a].id);
+            let mb = moved_set.contains(&body.vertices[b].id);
+            ma.cmp(&mb)
+                .then_with(|| body.vertices[a].id.0.cmp(&body.vertices[b].id.0))
+        });
+        let canon_idx = sorted[0];
+        let canon_id = body.vertices[canon_idx].id.clone();
+        let canon_pos = body.vertices[canon_idx].position;
+        let mut from_ids = Vec::with_capacity(members.len());
+        for &m in members {
+            let vid = body.vertices[m].id.clone();
+            vertex_canon.insert(vid.clone(), canon_id.clone());
+            affected_vertices.insert(vid.clone());
+            from_ids.push(vid);
+            body.vertices[m].position = canon_pos;
+        }
+        from_ids.sort_by(|a, b| a.0.cmp(&b.0));
+        vertex_merges.push((from_ids, canon_id));
+    }
+
+    if vertex_merges.is_empty() {
+        return Ok((affected_vertices, Vec::new(), Vec::new()));
+    }
+
+    // Validate straight edges and no holes on faces touching moved/merged vertices.
+    for e in &body.edges {
+        if affected_vertices.contains(&e.start) || affected_vertices.contains(&e.end) {
+            if !matches!(e.curve, Curve3D::Line { .. }) {
+                return Err(unsupported(
+                    op,
+                    "only straight edges support vertex-rebuild collapse",
+                ));
+            }
+        }
+    }
+    let edges_idx: BTreeMap<EdgeId, usize> = body
+        .edges
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.id.clone(), i))
+        .collect();
+    let coedges_idx: BTreeMap<CoedgeId, usize> = body
+        .coedges
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.id.clone(), i))
+        .collect();
+    let loops_idx: BTreeMap<LoopId, usize> = body
+        .loops
+        .iter()
+        .enumerate()
+        .map(|(i, l)| (l.id.clone(), i))
+        .collect();
+    let verts_idx: BTreeMap<VertexId, usize> = body
+        .vertices
+        .iter()
+        .enumerate()
+        .map(|(i, v)| (v.id.clone(), i))
+        .collect();
+
+    for f in &body.faces {
+        if f.inner_loops.is_empty() {
+            continue;
+        }
+        let touches = f
+            .outer_loop
+            .iter()
+            .chain(f.inner_loops.iter())
+            .any(|lid| {
+                body.loops[loops_idx[lid]].coedges.iter().any(|cid| {
+                    let e = &body.edges[edges_idx[&body.coedges[coedges_idx[cid]].edge]];
+                    affected_vertices.contains(&e.start) || affected_vertices.contains(&e.end)
+                })
+            });
+        if touches {
+            return Err(unsupported(
+                op,
+                "collapsing vertices on a face with holes is not supported",
+            ));
+        }
+    }
+
+    // Track whether each original edge had both endpoints in moved_set (for keep tie-breaking).
+    let edge_both_moved: BTreeMap<EdgeId, bool> = body
+        .edges
+        .iter()
+        .map(|e| {
+            (
+                e.id.clone(),
+                moved_set.contains(&e.start) && moved_set.contains(&e.end),
+            )
+        })
+        .collect();
+
+    // Remap edge endpoints through canonical vertices and detect collapsed edges.
+    let mut collapsed_edges: BTreeSet<EdgeId> = BTreeSet::new();
+    for e in &mut body.edges {
+        e.start = vertex_canon[&e.start].clone();
+        e.end = vertex_canon[&e.end].clone();
+        if e.start == e.end {
+            collapsed_edges.insert(e.id.clone());
+        }
+    }
+
+    // Strip collapsed edges from loops and classify surviving vs degenerate faces.
+    let mut surviving_face_ids: BTreeSet<FaceId> = BTreeSet::new();
+    let mut surviving_loop_ids: BTreeSet<LoopId> = BTreeSet::new();
+    let mut surviving_coedge_ids: BTreeSet<CoedgeId> = BTreeSet::new();
+    let mut face_shell_kind: BTreeMap<FaceId, ShellKind> = BTreeMap::new();
+    for s in &body.shells {
+        for fid in &s.faces {
+            face_shell_kind.insert(fid.clone(), s.kind.clone());
+        }
+    }
+
+    let edges_by_id_now: BTreeMap<EdgeId, usize> = body
+        .edges
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.id.clone(), i))
+        .collect();
+
+    for f in &body.faces {
+        let Some(outer_id) = f.outer_loop.as_ref() else {
+            continue;
+        };
+        let li = loops_idx[outer_id];
+        let kept_cids: Vec<CoedgeId> = body.loops[li]
+            .coedges
+            .iter()
+            .filter(|cid| !collapsed_edges.contains(&body.coedges[coedges_idx[*cid]].edge))
+            .cloned()
+            .collect();
+        if kept_cids.len() < 3 {
+            continue;
+        }
+        let mut ring_ids = Vec::with_capacity(kept_cids.len());
+        let mut ring_pos = Vec::with_capacity(kept_cids.len());
+        let mut unique_ring = BTreeSet::new();
+        let mut has_repeat = false;
+        for cid in &kept_cids {
+            let c = &body.coedges[coedges_idx[cid]];
+            let e = &body.edges[edges_by_id_now[&c.edge]];
+            let vid = if c.orientation == Orientation::Forward {
+                e.start.clone()
+            } else {
+                e.end.clone()
+            };
+            if !unique_ring.insert(vid.clone()) {
+                has_repeat = true;
+                break;
+            }
+            ring_pos.push(body.vertices[verts_idx[&vid]].position);
+            ring_ids.push(vid);
+        }
+        if has_repeat {
+            continue;
+        }
+        let n = newell_normal_vec(&ring_pos);
+        if norm(n).is_none() || dot(n, n).sqrt() <= tolerance {
+            continue;
+        }
+        body.loops[li].coedges = kept_cids.clone();
+        surviving_face_ids.insert(f.id.clone());
+        surviving_loop_ids.insert(outer_id.clone());
+        for lid in &f.inner_loops {
+            surviving_loop_ids.insert(lid.clone());
+            for cid in &body.loops[loops_idx[lid]].coedges {
+                surviving_coedge_ids.insert(cid.clone());
+            }
+        }
+        for cid in kept_cids {
+            surviving_coedge_ids.insert(cid);
+        }
+    }
+
+    body.faces.retain(|f| surviving_face_ids.contains(&f.id));
+    body.loops.retain(|l| surviving_loop_ids.contains(&l.id));
+    body.coedges
+        .retain(|c| surviving_coedge_ids.contains(&c.id));
+    for s in &mut body.shells {
+        s.faces.retain(|fid| surviving_face_ids.contains(fid));
+        if s.kind != ShellKind::Open && s.faces.len() < 4 {
+            return Err(unstable(op, "transform collapses the solid"));
+        }
+    }
+    body.shells.retain(|s| !s.faces.is_empty());
+
+    // Weld coincident surviving edges (same undirected canonical vertex pair).
+    let used_edge_ids: BTreeSet<EdgeId> = body.coedges.iter().map(|c| c.edge.clone()).collect();
+    let mut edge_groups: BTreeMap<(String, String), Vec<EdgeId>> = BTreeMap::new();
+    for e in &body.edges {
+        if !used_edge_ids.contains(&e.id) {
+            continue;
+        }
+        let key = if e.start.0 <= e.end.0 {
+            (e.start.0.clone(), e.end.0.clone())
+        } else {
+            (e.end.0.clone(), e.start.0.clone())
+        };
+        edge_groups.entry(key).or_default().push(e.id.clone());
+    }
+
+    let edge_map_before: BTreeMap<EdgeId, (VertexId, VertexId)> = body
+        .edges
+        .iter()
+        .map(|e| (e.id.clone(), (e.start.clone(), e.end.clone())))
+        .collect();
+    let mut edge_canon: BTreeMap<EdgeId, EdgeId> = BTreeMap::new();
+    let mut edge_merges: Vec<(Vec<EdgeId>, EdgeId)> = Vec::new();
+    for mut group in edge_groups.into_values() {
+        if group.len() <= 1 {
+            let eid = group[0].clone();
+            edge_canon.insert(eid.clone(), eid);
+            continue;
+        }
+        group.sort_by(|a, b| {
+            let ba = *edge_both_moved.get(a).unwrap_or(&false);
+            let bb = *edge_both_moved.get(b).unwrap_or(&false);
+            ba.cmp(&bb).then_with(|| a.0.cmp(&b.0))
+        });
+        let keep = group[0].clone();
+        for eid in &group {
+            edge_canon.insert(eid.clone(), keep.clone());
+        }
+        let mut from_sorted = group.clone();
+        from_sorted.sort_by(|a, b| a.0.cmp(&b.0));
+        edge_merges.push((from_sorted, keep));
+    }
+
+    for c in &mut body.coedges {
+        let old_eid = c.edge.clone();
+        let new_eid = edge_canon[&old_eid].clone();
+        if old_eid != new_eid {
+            let (ou, ov) = &edge_map_before[&old_eid];
+            let (cu, cv) = if c.orientation == Orientation::Forward {
+                (ou, ov)
+            } else {
+                (ov, ou)
+            };
+            let (ku, kv) = &edge_map_before[&new_eid];
+            c.edge = new_eid;
+            c.orientation = if cu == ku && cv == kv {
+                Orientation::Forward
+            } else {
+                Orientation::Reversed
+            };
+        }
+    }
+
+    // Re-pair twins and check manifoldness across all surviving edges.
+    let mut coedge_shell_kind: BTreeMap<CoedgeId, ShellKind> = BTreeMap::new();
+    let loop_map: BTreeMap<LoopId, usize> = body
+        .loops
+        .iter()
+        .enumerate()
+        .map(|(i, l)| (l.id.clone(), i))
+        .collect();
+    for f in &body.faces {
+        let kind = face_shell_kind
+            .get(&f.id)
+            .cloned()
+            .unwrap_or(ShellKind::Outer);
+        for lid in f.outer_loop.iter().chain(f.inner_loops.iter()) {
+            for cid in &body.loops[loop_map[lid]].coedges {
+                coedge_shell_kind.insert(cid.clone(), kind.clone());
+            }
+        }
+    }
+
+    let mut edge_uses: BTreeMap<EdgeId, Vec<usize>> = BTreeMap::new();
+    for (ci, c) in body.coedges.iter().enumerate() {
+        edge_uses.entry(c.edge.clone()).or_default().push(ci);
+    }
+    for c in &mut body.coedges {
+        c.twin = None;
+    }
+    for (_eid, uses) in &edge_uses {
+        match uses.as_slice() {
+            &[a] => {
+                let kind = coedge_shell_kind
+                    .get(&body.coedges[a].id)
+                    .cloned()
+                    .unwrap_or(ShellKind::Outer);
+                if kind != ShellKind::Open {
+                    return Err(unstable(op, "transform creates a non-manifold edge"));
+                }
+            }
+            &[a, b] => {
+                if body.coedges[a].orientation == body.coedges[b].orientation {
+                    return Err(unstable(op, "transform creates a non-manifold edge"));
+                }
+                let ida = body.coedges[a].id.clone();
+                let idb = body.coedges[b].id.clone();
+                body.coedges[a].twin = Some(idb);
+                body.coedges[b].twin = Some(ida);
+            }
+            _ => return Err(unstable(op, "transform creates a non-manifold edge")),
+        }
+    }
+
+    // Garbage-collect unreferenced edges and vertices.
+    body.edges.retain(|e| edge_uses.contains_key(&e.id));
+    let used_verts: BTreeSet<VertexId> = body
+        .edges
+        .iter()
+        .flat_map(|e| [e.start.clone(), e.end.clone()])
+        .collect();
+    body.vertices.retain(|v| used_verts.contains(&v.id));
+
+    Ok((affected_vertices, vertex_merges, edge_merges))
+}
+
 fn rebuild_planar_vertices(
     original: &BrepBodyV2,
     moved_vertices: &BTreeMap<VertexId, Vec3>,
@@ -541,6 +947,24 @@ fn rebuild_planar_vertices(
     op: &'static str,
 ) -> R<EditedBody> {
     let mut body = original.clone();
+    let initial_verts: BTreeMap<_, _> = body
+        .vertices
+        .iter()
+        .enumerate()
+        .map(|(i, v)| (v.id.clone(), i))
+        .collect();
+    for (vid, pos) in moved_vertices {
+        let idx = *initial_verts
+            .get(vid)
+            .ok_or_else(|| invalid(op, "vertex not found"))?;
+        body.vertices[idx].position = *pos;
+    }
+
+    let moved_set: BTreeSet<_> = moved_vertices.keys().cloned().collect();
+    let (affected_vertices, vertex_merges, edge_merges) =
+        collapse_coincident_topology(&mut body, &moved_set, tolerance, op)?;
+    let did_collapse = !vertex_merges.is_empty();
+
     let verts_by_id: BTreeMap<_, _> = body
         .vertices
         .iter()
@@ -566,16 +990,8 @@ fn rebuild_planar_vertices(
         .map(|(i, l)| (l.id.clone(), i))
         .collect();
 
-    for (vid, pos) in moved_vertices {
-        let idx = *verts_by_id
-            .get(vid)
-            .ok_or_else(|| invalid(op, "vertex not found"))?;
-        body.vertices[idx].position = *pos;
-    }
-
-    let moved_set: BTreeSet<_> = moved_vertices.keys().cloned().collect();
     for e in &mut body.edges {
-        if !moved_set.contains(&e.start) && !moved_set.contains(&e.end) {
+        if !affected_vertices.contains(&e.start) && !affected_vertices.contains(&e.end) {
             continue;
         }
         let a = body.vertices[verts_by_id[&e.start]].position;
@@ -605,7 +1021,7 @@ fn rebuild_planar_vertices(
             .any(|lid| {
                 body.loops[loops_by_id[lid]].coedges.iter().any(|cid| {
                     let e = &body.edges[edges_by_id[&body.coedges[coedges_by_id[cid]].edge]];
-                    moved_set.contains(&e.start) || moved_set.contains(&e.end)
+                    affected_vertices.contains(&e.start) || affected_vertices.contains(&e.end)
                 })
             });
         if touches {
@@ -890,37 +1306,150 @@ fn rebuild_planar_vertices(
     }
 
     super::validate::validate(&body, tolerance)?;
-    let mut evolution = same_ids(original);
-    if !split_faces.is_empty() {
-        let body_id = body.id.clone();
-        let split_set: BTreeSet<_> =
-            split_faces.iter().map(|(orig, _)| orig.clone()).collect();
-        evolution.preserved.retain(|p| match &p.from.entity {
-            TopologyId::Face(fid) => !split_set.contains(fid),
-            _ => true,
-        });
-        for (orig, into) in split_faces {
-            evolution.split.push(SplitTopology {
-                from: TopologyRef {
-                    body: body_id.clone(),
-                    entity: TopologyId::Face(orig),
-                },
-                into: into
-                    .into_iter()
-                    .map(|fid| TopologyRef {
-                        body: body_id.clone(),
-                        entity: TopologyId::Face(fid),
-                    })
-                    .collect(),
+    if !did_collapse {
+        let mut evolution = same_ids(original);
+        if !split_faces.is_empty() {
+            let body_id = body.id.clone();
+            let split_set: BTreeSet<_> =
+                split_faces.iter().map(|(orig, _)| orig.clone()).collect();
+            evolution.preserved.retain(|p| match &p.from.entity {
+                TopologyId::Face(fid) => !split_set.contains(fid),
+                _ => true,
             });
+            for (orig, into) in split_faces {
+                evolution.split.push(SplitTopology {
+                    from: TopologyRef {
+                        body: body_id.clone(),
+                        entity: TopologyId::Face(orig),
+                    },
+                    into: into
+                        .into_iter()
+                        .map(|fid| TopologyRef {
+                            body: body_id.clone(),
+                            entity: TopologyId::Face(fid),
+                        })
+                        .collect(),
+                });
+            }
+            for entity in created_ids {
+                evolution.created.push(TopologyRef {
+                    body: body_id.clone(),
+                    entity,
+                });
+            }
         }
-        for entity in created_ids {
-            evolution.created.push(TopologyRef {
+        return Ok(EditedBody { evolution, body });
+    }
+
+    let body_id = body.id.clone();
+    let before_ids = body_topology_ids(original);
+    let after_ids = body_topology_ids(&body);
+    let mut merged = Vec::new();
+    let mut merged_from_set: BTreeSet<TopologyId> = BTreeSet::new();
+    let mut merged_into_set: BTreeSet<TopologyId> = BTreeSet::new();
+    for (from_vs, into_v) in vertex_merges {
+        let into = TopologyId::Vertex(into_v);
+        merged_into_set.insert(into.clone());
+        let from: Vec<TopologyRef> = from_vs
+            .into_iter()
+            .map(|vid| {
+                let ent = TopologyId::Vertex(vid);
+                merged_from_set.insert(ent.clone());
+                TopologyRef {
+                    body: body_id.clone(),
+                    entity: ent,
+                }
+            })
+            .collect();
+        merged.push(MergedTopology {
+            from,
+            into: TopologyRef {
+                body: body_id.clone(),
+                entity: into,
+            },
+        });
+    }
+    for (from_es, into_e) in edge_merges {
+        let into = TopologyId::Edge(into_e);
+        merged_into_set.insert(into.clone());
+        let from: Vec<TopologyRef> = from_es
+            .into_iter()
+            .map(|eid| {
+                let ent = TopologyId::Edge(eid);
+                merged_from_set.insert(ent.clone());
+                TopologyRef {
+                    body: body_id.clone(),
+                    entity: ent,
+                }
+            })
+            .collect();
+        merged.push(MergedTopology {
+            from,
+            into: TopologyRef {
+                body: body_id.clone(),
+                entity: into,
+            },
+        });
+    }
+
+    let split_set: BTreeSet<TopologyId> = split_faces
+        .iter()
+        .map(|(orig, _)| TopologyId::Face(orig.clone()))
+        .collect();
+    let split = split_faces
+        .into_iter()
+        .map(|(orig, into)| SplitTopology {
+            from: TopologyRef {
+                body: body_id.clone(),
+                entity: TopologyId::Face(orig),
+            },
+            into: into
+                .into_iter()
+                .map(|fid| TopologyRef {
+                    body: body_id.clone(),
+                    entity: TopologyId::Face(fid),
+                })
+                .collect(),
+        })
+        .collect();
+    let created = created_ids
+        .into_iter()
+        .map(|entity| TopologyRef {
+            body: body_id.clone(),
+            entity,
+        })
+        .collect();
+    let deleted = before_ids
+        .difference(&after_ids)
+        .filter(|ent| !merged_from_set.contains(*ent))
+        .cloned()
+        .map(|entity| TopologyRef {
+            body: body_id.clone(),
+            entity,
+        })
+        .collect();
+    let preserved = before_ids
+        .intersection(&after_ids)
+        .filter(|ent| !split_set.contains(*ent) && !merged_into_set.contains(*ent))
+        .cloned()
+        .map(|entity| {
+            let r = TopologyRef {
                 body: body_id.clone(),
                 entity,
-            });
-        }
-    }
+            };
+            PreservedTopology {
+                from: r.clone(),
+                to: r,
+            }
+        })
+        .collect();
+    let evolution = TopologyEvolution {
+        preserved,
+        merged,
+        split,
+        created,
+        deleted,
+    };
     Ok(EditedBody { evolution, body })
 }
 
@@ -1062,17 +1591,6 @@ pub fn transform_edge(
         .iter()
         .find(|e| &e.id == edge_id)
         .ok_or_else(|| invalid(OP, "edge not found on body"))?;
-    if let BatchTransformV2::Move { world_displacement } = transform {
-        let f = body.placement.frame();
-        let local_delta = Vec3::new(
-            dot(*world_displacement, f.x_axis),
-            dot(*world_displacement, f.y_axis),
-            dot(*world_displacement, f.normal),
-        );
-        if let Ok(done) = edit::move_edge(body, edge_id, local_delta, tolerance) {
-            return Ok(done);
-        }
-    }
     let mut moved = BTreeMap::new();
     for vid in [&edge.start, &edge.end] {
         let v = body
@@ -1442,5 +1960,98 @@ mod tests {
                 v.position.z
             );
         }
+    }
+
+    fn top_right_edge(body: &BrepBodyV2) -> EdgeId {
+        body.edges
+            .iter()
+            .find_map(|e| match e.curve {
+                Curve3D::Line { start, end }
+                    if (start.x - 2.0).abs() < 1e-6
+                        && (end.x - 2.0).abs() < 1e-6
+                        && (start.z - 2.0).abs() < 1e-6
+                        && (end.z - 2.0).abs() < 1e-6 =>
+                {
+                    Some(e.id.clone())
+                }
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn transform_edge_horizontal_move_only_moves_edge_vertices_and_tilts_side_face() {
+        let b = unit_box();
+        let eid = top_right_edge(&b);
+        let moved = transform_edge(
+            &b,
+            &eid,
+            &BatchTransformV2::Move {
+                world_displacement: Vec3::new(-0.5, 0.0, 0.0),
+            },
+            1e-6,
+        )
+        .unwrap();
+        assert_eq!(moved.body.faces.len(), 6);
+        super::super::validate::validate(&moved.body, 1e-6).unwrap();
+
+        let top_f = moved
+            .body
+            .faces
+            .iter()
+            .find(|f| f.id == top_face(&b))
+            .unwrap();
+        let top_vs = face_vertices(&moved.body, top_f).unwrap();
+        let xs: Vec<f64> = moved
+            .body
+            .vertices
+            .iter()
+            .filter(|v| top_vs.contains(&v.id))
+            .map(|v| v.position.x)
+            .collect();
+        let x_span = xs.iter().cloned().fold(f64::MIN, f64::max)
+            - xs.iter().cloned().fold(f64::MAX, f64::min);
+        assert!((x_span - 1.5).abs() < 1e-6, "expected top face X span 1.5, got {x_span}");
+
+        // Bottom-right vertices must stay at x = 2.0 (no whole-face shift).
+        let bottom_right_count = moved
+            .body
+            .vertices
+            .iter()
+            .filter(|v| (v.position.z - 0.0).abs() < 1e-6 && (v.position.x - 2.0).abs() < 1e-6)
+            .count();
+        assert_eq!(bottom_right_count, 2);
+    }
+
+    #[test]
+    fn transform_edge_vertical_move_raises_only_selected_edge() {
+        let b = unit_box();
+        let eid = top_right_edge(&b);
+        let moved = transform_edge(
+            &b,
+            &eid,
+            &BatchTransformV2::Move {
+                world_displacement: Vec3::new(0.0, 0.0, 1.0),
+            },
+            1e-6,
+        )
+        .unwrap();
+        assert_eq!(moved.body.faces.len(), 6);
+        super::super::validate::validate(&moved.body, 1e-6).unwrap();
+
+        let top_left_count = moved
+            .body
+            .vertices
+            .iter()
+            .filter(|v| (v.position.x - 0.0).abs() < 1e-6 && (v.position.z - 2.0).abs() < 1e-6)
+            .count();
+        let top_right_raised_count = moved
+            .body
+            .vertices
+            .iter()
+            .filter(|v| (v.position.x - 2.0).abs() < 1e-6 && (v.position.z - 3.0).abs() < 1e-6)
+            .count();
+        assert_eq!(top_left_count, 2);
+        assert_eq!(top_right_raised_count, 2);
     }
 }

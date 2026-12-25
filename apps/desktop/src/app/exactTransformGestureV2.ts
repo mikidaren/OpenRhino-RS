@@ -132,6 +132,21 @@ function prepare(action:Action,frame:ExactMoveFrameV2,rotateAxis?:CPlanePt):Batc
   return "invalid or unsupported exact transform";
 }
 
+function namedAxis(text:string,frame:ExactMoveFrameV2):CPlanePt|undefined {
+  switch(text.trim().toLowerCase()){
+    case "x": case "+x": case "worldx": return [1,0,0];
+    case "-x": return [-1,0,0];
+    case "y": case "+y": case "worldy": return [0,1,0];
+    case "-y": return [0,-1,0];
+    case "z": case "+z": case "worldz": return [0,0,1];
+    case "-z": return [0,0,-1];
+    case "cplanex": return normalizeVec(frame.cplane.xAxis);
+    case "cplaney": return normalizeVec(frame.cplane.yAxis);
+    case "cplanez": return normalizeVec(cplaneZAxis(frame.cplane));
+    default: return undefined;
+  }
+}
+
 export function prepareExactExplicitTransformV2(name:string,raw:string,units:MeasurementUnit,frame:ExactMoveFrameV2,defaultCenter?:CPlanePt):
     string|{transform:BatchTransform;copy:boolean} {
   const required:Readonly<Record<string,readonly string[]>>={
@@ -142,9 +157,23 @@ export function prepareExactExplicitTransformV2(name:string,raw:string,units:Mea
   const copyOption=name!=="Copy"&&name!=="Move";
   const invalid=name==="ScaleNU"||name==="Scale3D"?"invalid explicit parameters; supply Factors=x,y,z Center=x,y,z (optional Copy=Yes/No)":
     "invalid explicit parameters; enter the bare command to pick in the viewport";
+  const fallbackPivot=defaultCenter??frame.cplane.origin;
+  const parseLength=(text:string)=>parseModelLength(text,units);
+  const parsePt=(text:string):CPlanePt|undefined=>{
+    const value=triple(text,parseLength);
+    return value?[value.x,value.y,value.z] as CPlanePt:undefined;
+  };
+  const parseDir=(text:string):CPlanePt|undefined=>{
+    const named=namedAxis(text,frame);
+    if(named)return named;
+    const vector=triple(text,numeric);
+    if(!vector)return;
+    return normalizeVec([vector.x,vector.y,vector.z]);
+  };
+  const part={targetIds:[]};
+
   if(name==="Rotate"&&!args){
     const trimmed=raw.trim(), bare=numeric(trimmed);
-    const fallbackPivot=defaultCenter??frame.cplane.origin;
     if(bare!==null){
       const transform=prepare({targetIds:[],kind:"rotate",pivot:fallbackPivot,rotateDegZ:bare},frame,cplaneZAxis(frame.cplane));
       return typeof transform==="string"?transform:{transform,copy:false};
@@ -161,6 +190,76 @@ export function prepareExactExplicitTransformV2(name:string,raw:string,units:Mea
     }
     return invalid;
   }
+
+  if(name==="Scale1D"){
+    const tokens=raw.trim().replace(/\s*=\s*/g,"=").replace(/\s*,\s*/g,",").split(/\s+/).filter(Boolean);
+    if(!tokens.length)return invalid;
+    const aliases:Record<string,string>={
+      direction:"axis",scale:"factor",scalefactor:"factor",
+      base:"center",centre:"center",point:"center",origin:"center",
+    };
+    const opts=new Map<string,string>();
+    const positional:string[]=[];
+    for(const token of tokens){
+      if(!token.includes("=")){positional.push(token);continue;}
+      const [rawKey,value,extra]=token.split("=");
+      const k=aliases[rawKey!.toLowerCase()]??rawKey!.toLowerCase();
+      if(!["copy","axis","center","factor"].includes(k)||opts.has(k)||!value||extra!==undefined)return invalid;
+      opts.set(k,value);
+    }
+    const copyText=opts.get("copy")??"No";
+    if(!/^(yes|no)$/i.test(copyText))return invalid;
+    const copy=copyText.toLowerCase()==="yes";
+    opts.delete("copy");
+    if(!opts.size&&positional.length===3&&positional[0]!.includes(",")){
+      const p0=parsePt(positional[0]!),p1=parsePt(positional[1]!),p2=parsePt(positional[2]!);
+      if(!p0||!p1||!p2)return invalid;
+      const refLen=Math.hypot(p1[0]-p0[0],p1[1]-p0[1],p1[2]-p0[2]);
+      const targetLen=Math.hypot(p2[0]-p0[0],p2[1]-p0[1],p2[2]-p0[2]);
+      const axis=normalizeVec(displacement(p0,p1));
+      if(!axis||!(refLen>1e-12)||!(targetLen>1e-12))return "choose distinct finite base, reference, and target points";
+      const transform=prepare({...part,kind:"scale1d",pivot:p0,scaleFactor:targetLen/refLen,scaleAxis:axis,
+        scaleReferenceLengths:[refLen,targetLen]},frame);
+      return typeof transform==="string"?transform:{transform,copy};
+    }
+    for(const value of positional){
+      let k:string;
+      if(namedAxis(value,frame))k="axis";
+      else if(value.includes(","))k=opts.has("center")?"axis":"center";
+      else k="factor";
+      if(opts.has(k))return invalid;
+      opts.set(k,value);
+    }
+    const factorText=opts.get("factor");
+    const factor=factorText!==undefined?numeric(factorText):null;
+    if(factor===null||!(factor>0)||!Number.isFinite(factor))return "enter a positive finite scale factor";
+    const pivot=opts.has("center")?parsePt(opts.get("center")!):fallbackPivot;
+    if(!pivot)return invalid;
+    const axis=opts.has("axis")?parseDir(opts.get("axis")!):normalizeVec(frame.cplane.xAxis);
+    if(!axis)return "choose a nonzero direction for scaling";
+    const transform=prepare({...part,kind:"scale1d",pivot,scaleFactor:factor,scaleAxis:axis},frame);
+    return typeof transform==="string"?transform:{transform,copy};
+  }
+
+  if(name==="Scale"||name==="Scale2D"){
+    const trimmed=raw.trim();
+    const bare=numeric(trimmed);
+    if(bare!==null){
+      if(!(bare>0)||!Number.isFinite(bare))return "enter a positive finite scale";
+      const transform=prepare({...part,kind:name==="Scale2D"?"scale2d":"scale",pivot:fallbackPivot,scaleFactor:bare},frame);
+      return typeof transform==="string"?transform:{transform,copy:false};
+    }
+    if(args&&args.has("factor")&&[...args.keys()].every(k=>k==="factor"||k==="center"||k==="copy")&&
+        (mode===undefined||mode==="yes"||mode==="no")){
+      const factor=numeric(args.get("factor")!);
+      if(factor===null||!(factor>0)||!Number.isFinite(factor))return "enter a positive finite scale";
+      const pivot=args.has("center")?parsePt(args.get("center")!):fallbackPivot;
+      if(!pivot)return invalid;
+      const transform=prepare({...part,kind:name==="Scale2D"?"scale2d":"scale",pivot,scaleFactor:factor},frame);
+      return typeof transform==="string"?transform:{transform,copy:mode==="yes"};
+    }
+  }
+
   if(!keys||!args||keys.some(key=>!args.has(key))||
       [...args.keys()].some(key=>!keys.includes(key)&&!(copyOption&&key==="copy"))||
       mode!==undefined&&mode!=="yes"&&mode!=="no")return invalid;
@@ -176,7 +275,6 @@ export function prepareExactExplicitTransformV2(name:string,raw:string,units:Mea
     const norm=Math.hypot(...vector);
     if(norm>0&&Number.isFinite(norm))return vector.map(x=>x/norm) as CPlanePt;
   };
-  const part={targetIds:[]};
   let transform:BatchTransform|string;
   if(name==="Move"||name==="Copy"){
     const delta=readPt("delta",length);
@@ -198,10 +296,10 @@ export function prepareExactExplicitTransformV2(name:string,raw:string,units:Mea
       if(!factors||!factors.every(n=>n>0))return "ScaleNU requires three positive finite world XYZ factors";
       transform={kind:"scale",world_pivot:xyz(pivot),factors:xyz(factors)};
     }else{
-      const factor=numeric(args.get("factor")!),axis=name==="Scale1D"?direction("axis"):undefined;
-      if(factor===null||(name==="Scale1D"&&!axis))return invalid;
-      transform=prepare({...part,kind:name==="Scale1D"?"scale1d":name==="Scale2D"?"scale2d":"scale",
-        pivot,scaleFactor:factor,scaleAxis:axis},frame);
+      const factor=numeric(args.get("factor")!);
+      if(factor===null)return invalid;
+      transform=prepare({...part,kind:name==="Scale2D"?"scale2d":"scale",
+        pivot,scaleFactor:factor},frame);
     }
   }
   return typeof transform==="string"?transform:{transform,copy};

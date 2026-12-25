@@ -221,6 +221,12 @@ fn exact_pair_and_authorized_root_refusals() {
             world_pivot: Vec3::zero(),
             axes: [true, false, false],
             reference_length: 3.,
+            target_length: 0.,
+        },
+        BatchTransformV2::ScaleReference {
+            world_pivot: Vec3::zero(),
+            axes: [true, false, false],
+            reference_length: f64::NAN,
             target_length: 1.,
         },
         BatchTransformV2::SetPt {
@@ -258,4 +264,30 @@ fn exact_pair_and_authorized_root_refusals() {
     wrong.mode = DocumentObjectModeV2::DefinitionMember;
     assert!(transform_batch_instance(&g, &wrong, &op).is_err());
     assert_eq!(g.instances[0], src);
+
+    let third = transform_batch_instance(
+        &g,
+        &src,
+        &BatchTransformV2::ScaleReference {
+            world_pivot: Vec3::zero(),
+            axes: [true, false, false],
+            reference_length: 3.,
+            target_length: 1.,
+        },
+    )
+    .unwrap();
+    assert!((third.metre_transform[0][0] - (src.metre_transform[0][0] / 3.)).abs() < 1e-12);
+    check_transforms(&third, g.metres_per_unit).unwrap();
+
+    let non_dyadic = transform_batch_instance(
+        &g,
+        &src,
+        &BatchTransformV2::Scale {
+            world_pivot: Vec3::zero(),
+            factors: Vec3::new(1.79, 1., 1.),
+        },
+    )
+    .unwrap();
+    assert!((non_dyadic.metre_transform[0][0] - (src.metre_transform[0][0] * 1.79)).abs() < 1e-12);
+    check_transforms(&non_dyadic, g.metres_per_unit).unwrap();
 }

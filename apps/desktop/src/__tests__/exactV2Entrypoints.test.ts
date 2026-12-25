@@ -487,4 +487,28 @@ describe("exact sub-grip app authoring",()=>{
       {type:mode==="offset"?"offset_face":"push_pull",target:{body:"body-a",face:"face-a"},signed_distance:.625}});
     expect(h.session.current()?.revision).toBe(2);expect(h.store.getSnapshot().sceneMeshes).toEqual([]);
   });
+  it("previews sub_move on an edge as a generic world transform_subobject and commits after painted receipt",async()=>{
+    const h=harness(undefined,undefined,{origin:{x:10,y:20,z:30},x_axis:{x:0,y:1,z:0},y_axis:{x:-1,y:0,z:0},normal:{x:0,y:0,z:1}});
+    const owner=await h.session.ensure(()=>true);await owner!.controller.execute(h.session.current()!,{type:"box"});
+    const original=h.store.getKernelReadProjectionV2()!,base=bindKernelViewportV2(original,h.session.current);
+    const view={...base,...bindExactSubobjectEditV2(base,h.session.current)};
+    const pick=view.resolve(original.caches[0],"edge",0)!;
+    const axis=[1,0,0] as const;
+    const drag=armExactSketchPullV2(h.session,view,pick,()=>true,"grip",()=>{},{mode:"sub_move",axis})!;
+    expect(drag).toBeDefined();
+    const shown=(await drag.preview(.625))!;
+    expect(shown).toBeDefined();
+    expect(h.calls.find(c=>(c.command as {type?:string})?.type==="preview")?.command).toMatchObject({
+      type:"preview",
+      edit:{type:"transform_subobject",target:{kind:"edge",body:"body-a",edge:"edge-a"},
+        transform:{kind:"move",world_displacement:{x:.625,y:0,z:0}}},
+    });
+    expect(h.store.getKernelReadProjectionV2()).toBe(original);
+    expect(await drag.confirm(shown)).toBe(false);
+    expect(drag.markRendered(shown)).toBe(true);
+    expect(await drag.confirm(shown)).toBe(true);
+    expect(await drag.confirm(shown)).toBe(false);
+    expect(h.session.current()?.revision).toBe(2);
+    expect(h.store.getSnapshot().sceneMeshes).toEqual([]);
+  });
 });
