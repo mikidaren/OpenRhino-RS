@@ -283,6 +283,13 @@ pub enum KernelCommandV2 {
         origin_mm: [i64; 3],
         size_mm: [i64; 3],
     },
+    /// Axis-aligned native box from shared definition-local integer-mm bounds.
+    /// Does not recode existing geometry or round a supplied metre coordinate.
+    BoxBoundsMm {
+        id: BodyId,
+        min_mm: [i64; 3],
+        max_mm: [i64; 3],
+    },
     /// Closed prism from one simple cardinal local XY outline along local +Z.
     ExtrudeOrthogonalPrismMm {
         id: BodyId,
@@ -892,7 +899,7 @@ impl KernelCommandV2 {
     pub fn is_mutating(&self) -> bool {
         use KernelCommandV2::*;
         match self {
-            ReplaceExact { .. } | EdgeSrf { .. } | MergeAllCoplanarFaces { .. } | DivideCurve { .. } | Point { .. } | PointBatch { .. } | Box { .. } | BoxMm { .. } | ExtrudeOrthogonalPrismMm { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Line { .. }
+            ReplaceExact { .. } | EdgeSrf { .. } | MergeAllCoplanarFaces { .. } | DivideCurve { .. } | Point { .. } | PointBatch { .. } | Box { .. } | BoxMm { .. } | BoxBoundsMm { .. } | ExtrudeOrthogonalPrismMm { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Line { .. }
             | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. } | ExtrudeProfileOptions { .. } | ExtrudeProfileToBoundary { .. }
             | Polyline { .. } | Rectangle { .. } | Circle { .. } | Arc { .. } | NurbsCurve { .. }
             | PlanarSrf { .. } | ExtrudeProfile { .. } | LoftSections { .. }

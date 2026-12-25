@@ -136,6 +136,29 @@ pub(super) fn box_mm(id: BodyId, origin_mm: [i64; 3], size_mm: [i64; 3]) -> R<Br
     )
 }
 
+/// Author a box from canonical absolute endpoints in a shared local datum.
+pub(super) fn box_bounds_mm(
+    id: BodyId,
+    min_mm: [i64; 3],
+    max_mm: [i64; 3],
+    tolerance: f64,
+) -> R<BrepBodyV2> {
+    let (mut lo, mut hi) = ([0.; 3], [0.; 3]);
+    for i in 0..3 {
+        lo[i] = encode(min_mm[i])?;
+        hi[i] = encode(max_mm[i])?;
+        if min_mm[i] >= max_mm[i] {
+            return Err(invalid("box bounds must increase on each axis"));
+        }
+    }
+    let body = primitives::create_box_endpoints(id, lo, hi)?;
+    validate::validate(&body, tolerance)?;
+    if super::edit::certified_box_local_extents(&body, tolerance)? != [lo, hi] {
+        return Err(unsupported("endpoint box proof disagrees"));
+    }
+    Ok(body)
+}
+
 pub(super) fn read_outline<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Point2Mm>, D::Error> {
     struct Outline;
     impl<'de> Visitor<'de> for Outline {
@@ -266,4 +289,135 @@ pub(super) fn moved_placement(
         origin: metres(origin)?,
         ..frame
     })?)
+}
+
+#[cfg(test)]
+mod endpoint_tests {
+    use super::*;
+    use crate::brep::v2::{
+        command::{EntityIdV2, KernelCommandV2},
+        measure,
+        projection::Dyadic,
+        session::KernelSessionV2,
+    };
+    const T: f64 = 1e-9;
+
+    fn bounds(b: &BrepBodyV2) -> [[f64; 3]; 2] {
+        super::super::edit::certified_box_local_extents(b, T).unwrap()
+    }
+    fn exact_delta(a: f64, b: f64) -> Dyadic {
+        Dyadic::from_f64(a)
+            .unwrap()
+            .sub(Dyadic::from_f64(b).unwrap())
+            .unwrap()
+    }
+    fn contact(a: [[f64; 3]; 2], b: [[f64; 3]; 2]) -> [i128; 3] {
+        std::array::from_fn(|k| {
+            exact_delta(a[1][k].min(b[1][k]), a[0][k].max(b[0][k]))
+                .significand
+                .signum()
+        })
+    }
+    fn author(s: &mut KernelSessionV2, id: &str, lo: [i64; 3], hi: [i64; 3]) {
+        let cmd: KernelCommandV2 = serde_json::from_value(
+            serde_json::json!({"type":"box_bounds_mm","id":id,"min_mm":lo,"max_mm":hi}),
+        )
+        .unwrap();
+        assert!(cmd.is_mutating());
+        s.execute(cmd).unwrap();
+    }
+    fn body<'a>(s: &'a KernelSessionV2, id: &str) -> &'a BrepBodyV2 {
+        s.entity(&EntityIdV2(id.into())).unwrap().body().unwrap()
+    }
+
+    #[test]
+    fn endpoint_boxes_shared_planes_cold_archive_and_true_gaps() {
+        let mut s = KernelSessionV2::new("endpoint-box-proof").unwrap();
+        for (name, l, h, expected_v) in [
+            ("a", [200, -240, 0], [300, 0, 1500], 0.036),
+            ("b", [300, -240, 0], [500, 0, 1500], 0.072),
+            ("gap", [301, -240, 0], [501, 0, 1500], 0.072),
+            ("overlap", [299, -240, 0], [499, 0, 1500], 0.072),
+            ("edge-only", [300, 0, 0], [500, 240, 1500], 0.072),
+            ("cap", [200, -240, 1500], [500, 0, 1740], 0.01728),
+        ] {
+            author(&mut s, name, l, h);
+            let b = body(&s, name);
+            assert_eq!(b.placement.frame(), Plane::xy());
+            assert_eq!(
+                (
+                    b.vertices.len(),
+                    b.edges.len(),
+                    b.faces.len(),
+                    b.coedges.len()
+                ),
+                (8, 12, 6, 24)
+            );
+            assert_eq!(
+                bounds(b),
+                [l.map(|n| n as f64 / 1000.), h.map(|n| n as f64 / 1000.)]
+            );
+            let measured = measure::volume_centroid(b, T).unwrap();
+            assert!(
+                (measured.volume - expected_v).abs() < 1e-12,
+                "{name}: {}",
+                measured.volume
+            );
+        }
+        let a = bounds(body(&s, "a"));
+        let b = bounds(body(&s, "b"));
+        assert_eq!(contact(a, b), [0, 1, 1]);
+        assert_eq!(contact(a, bounds(body(&s, "gap"))), [-1, 1, 1]);
+        assert_eq!(contact(a, bounds(body(&s, "overlap"))), [1, 1, 1]);
+        assert_eq!(contact(a, bounds(body(&s, "edge-only"))), [0, 0, 1]);
+        assert_eq!(contact(a, bounds(body(&s, "cap"))), [1, 1, 0]);
+        assert_eq!(contact(b, bounds(body(&s, "cap"))), [1, 1, 0]);
+        assert_eq!(a[1][0].to_bits(), b[0][0].to_bits());
+        let raw = s.export_checkpoint_json().unwrap();
+        let cold = KernelSessionV2::import_checkpoint_json("cold", &raw).unwrap();
+        assert_eq!(cold.export_checkpoint_json().unwrap(), raw);
+        assert_eq!(
+            contact(bounds(body(&cold, "a")), bounds(body(&cold, "b"))),
+            [0, 1, 1]
+        );
+        // The two prior BoxMm origin+size failures are exact dyadic signs,
+        // not a rounded floating-point world bound or an epsilon test.
+        for (origin, size, endpoint, sign) in [(200, 100, 300, 1), (900, 200, 1100, -1)] {
+            let old = box_mm(BodyId("legacy".into()), [origin, 0, 0], [size, 240, 1500]).unwrap();
+            let local = bounds(&old)[1][0];
+            let world = Dyadic::from_f64(old.placement.frame().origin.x)
+                .unwrap()
+                .add(Dyadic::from_f64(local).unwrap())
+                .unwrap();
+            assert_eq!(
+                world
+                    .sub(Dyadic::from_f64(encode(endpoint).unwrap()).unwrap())
+                    .unwrap()
+                    .significand
+                    .signum(),
+                sign
+            );
+        }
+    }
+    #[test]
+    fn endpoint_box_invalid_bounds_atomic() {
+        let mut s = KernelSessionV2::new("endpoint-box-negative").unwrap();
+        author(&mut s, "valid", [-200, 0, 0], [0, 240, 1500]);
+        let before = s.export_checkpoint_json().unwrap();
+        for (lo, hi) in [
+            ([0, 0, 0], [0, 240, 1500]),
+            ([0, 0, 0], [-1, 240, 1500]),
+            ([0, 0, 0], [1 << 27, 240, 1500]),
+            ([i64::MIN, 0, 0], [0, 240, 1500]),
+        ] {
+            assert!(s
+                .execute(KernelCommandV2::BoxBoundsMm {
+                    id: BodyId("invalid".into()),
+                    min_mm: lo,
+                    max_mm: hi
+                })
+                .is_err());
+            assert_eq!(s.export_checkpoint_json().unwrap(), before);
+        }
+    }
 }
