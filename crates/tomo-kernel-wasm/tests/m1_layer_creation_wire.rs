@@ -531,3 +531,64 @@ fn selected_native_curves_prepare_authored_recipes_without_mutating_sources() {
         let redo=read(&mut r,d,rev+3);assert_eq!(redo["documentGraph"],after["documentGraph"]);assert_eq!(redo["views"],after["views"]);
     }
 }
+
+/// Exercise the exact commands the named-layer Circle/Sweep UI previews,
+/// cancels, then executes once on explicit confirmation. Curve operands on
+/// the other layer, target UUID, inherited material and history survive reopen.
+#[test]
+fn named_layer_circle_and_sweeps_preserve_preview_object_material_and_cold_history() {
+    let clear=[0u8;4];
+    let material=json!({"id":uuid(55),"name":"Fired clay","plugin_id":null,"ambient":clear,
+        "diffuse":[173,77,47,0],"emission":clear,"specular":clear,"reflection":clear,"transparent":clear,
+        "ior":1.5,"reflectivity":0.25,"shine":12.0,"transparency":0.0,"shareable":true,"disable_lighting":false,
+        "fresnel":true,"reflection_glossiness":0.25,"refraction_glossiness":0.5,"fresnel_ior":1.5,
+        "render_material_id":null,"use_texture_alpha":false});
+    let mut circle_pose=placement();circle_pose["origin"]=pt(0.1,0.2,0.);
+    let source=[
+        json!({"type":"line","id":"rail-a","start":pt(0.,0.,0.),"end":pt(0.,9.,0.)}),
+        json!({"type":"line","id":"rail-b","start":pt(4.,0.,0.),"end":pt(4.,9.,0.)}),
+        json!({"type":"line","id":"section","start":pt(0.,0.,0.),"end":pt(4.,0.,0.)}),
+        json!({"type":"circle","id":"circle","placement":circle_pose,"radius":4.}),
+    ];
+    let features=[
+        json!({"type":"sweep1","bodyId":"out","profile":"section","rail":"rail-a"}),
+        json!({"type":"sweep2","bodyId":"out","profile":"section","railA":"rail-a","railB":"rail-b"}),
+        json!({"type":"extrude_curve","bodyId":"out","profile":"circle","frame":placement(),"distance":-2.,"solid":true,"bothSides":true,"authored":true})
+    ];
+    for f in features {
+        let mut reg=KernelDocumentRegistryV2::default();let d="source";let mut rev=setup(&mut reg,d);
+        assert_eq!(exec(&mut reg,d,rev,doc("paint",json!({"initialize":null,"attach":[],"material":material,
+            "targets":[{"kind":"layer","id":uuid(11)}]})))["revision"],rev+1);rev+=1;
+        for (i,g) in source.iter().enumerate(){assert_eq!(exec(&mut reg,d,rev,create(140+i as u64,10,g.clone()))["revision"],rev+1);rev+=1;}
+        let before=archive(&mut reg,d,rev);let base=read(&mut reg,d,rev);
+        let prep=call(&mut reg,d,"prepare_surface_feature",json!({"expectedRevision":rev,"feature":f}));
+        assert_eq!(prep["ok"],true,"{prep}");let command=create(200,11,prep["result"]["command"].clone());
+        assert_eq!(archive(&mut reg,d,rev),before);
+        let preview=exec(&mut reg,d,rev,json!({"type":"preview","owner":"surface-on-clay","base_revision":rev,"edit":command}));
+        assert_eq!(preview["ok"],true,"{preview}");let out=&preview["result"]["reply"]["output"];
+        assert_eq!(out["change"]["document_upserted"],json!([uuid(200)]));assert_eq!(out["change"]["upserted"],json!(["out"]));
+        let seen=call(&mut reg,d,"read",json!({"expectedRevision":rev,"entityIds":["out"],"previewLease":out["lease"],"chordTolerance":0.01}));
+        assert_eq!(seen["ok"],true);assert_eq!(seen["result"]["views"][0]["display"]["kind"],"body");
+        assert_eq!(exec(&mut reg,d,rev,json!({"type":"cancel_preview","lease":out["lease"]}))["revision"],rev);
+        assert_eq!(archive(&mut reg,d,rev),before);
+        assert_eq!(exec(&mut reg,d,rev,command)["revision"],rev+1);
+        let saved=archive(&mut reg,d,rev+1);let after=read(&mut reg,d,rev+1);
+        let native=KernelSessionV2::import_checkpoint_json("inspect",&saved).unwrap();
+        let Some(KernelEntityV2::Body{body})=native.entity(&EntityIdV2("out".into())) else {panic!("missing native body")};
+        if f["type"]=="extrude_curve" {
+            assert_eq!(body.shells[0].kind,ShellKind::Outer);assert_eq!(body.edges.iter().filter(|e|matches!(e.curve,Curve3D::Arc{..})).count(),4);
+            assert!((tomo_nurbs::brep::v2::measure::volume_centroid(body,1e-9).unwrap().volume-64.*std::f64::consts::PI).abs()<1e-9);
+        }else{assert_eq!(body.shells[0].kind,ShellKind::Open);assert_eq!(body.faces.len(),1);}
+        let row=graph_row(&after,"out");assert_eq!(row["id"],uuid(200));assert_eq!(row["layer"],uuid(11));assert_eq!(row["material_source"],"layer");
+        assert!(after["documentGraph"]["layers"].as_array().unwrap().iter().any(|l|l["id"]==uuid(11)&&l["material"]==uuid(55)));
+        assert!(after["documentGraph"]["materials"].as_array().unwrap().iter().any(|m|m["id"]==uuid(55)));
+        for g in &source {let id=g["id"].as_str().unwrap();assert_eq!(graph_row(&after,id),graph_row(&base,id));}
+        assert_eq!(after["views"].as_array().unwrap().iter().find(|v|v["entityId"]=="out").unwrap(),&seen["result"]["views"][0]);
+        assert_eq!(call(&mut reg,"cold","stage_open",json!({"archive":saved}))["revision"],rev+1);
+        assert_eq!(read(&mut reg,"cold",rev+1),after);
+        assert_eq!(exec(&mut reg,"cold",rev+1,json!({"type":"undo"}))["revision"],rev+2);
+        let undone=read(&mut reg,"cold",rev+2);assert_eq!(undone["documentGraph"],base["documentGraph"]);assert_eq!(undone["views"],base["views"]);
+        assert_eq!(exec(&mut reg,"cold",rev+2,json!({"type":"redo"}))["revision"],rev+3);
+        let redone=read(&mut reg,"cold",rev+3);assert_eq!(redone["documentGraph"],after["documentGraph"]);assert_eq!(redone["views"],after["views"]);
+    }
+}

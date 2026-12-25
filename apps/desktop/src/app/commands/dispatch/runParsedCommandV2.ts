@@ -96,7 +96,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   const name=parsed.spec.name,raw=parsed.rawArgs,locked=exactV2.locked();
   // Standalone creation always captures a real native layer when one exists.
   const analyticCreation=(name==="ExtrudeCrv"||name==="Loft"||name==="PlanarSrf")&&/^\s*\{/.test(raw);
-  const independent=!!exactPointDefinitionV2(name)||isExactCurveV2(name)||isExactPrimitiveV2(name)||name==="Line"||name==="ExtrudeContour"||["ExtrudeCrv","ExtrudeCrvSolid","PlanarSrf","Loft"].includes(name);
+  const independent=!!exactPointDefinitionV2(name)||isExactCurveV2(name)||isExactPrimitiveV2(name)||name==="Line"||name==="ExtrudeContour"||["ExtrudeCrv","ExtrudeCrvSolid","PlanarSrf","Loft","Sweep1","Sweep2"].includes(name);
   const creation=independent?ports.captureLayerCreation?.():undefined;
   if(creation?.kind==="rejected"){log("info",name+": "+creation.reason);return;}
   if(independent&&documentStore.getKernelReadProjectionV2?.()?.documentGraph?.status==="ready"&&!creation){

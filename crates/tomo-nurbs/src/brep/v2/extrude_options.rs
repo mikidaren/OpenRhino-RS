@@ -82,47 +82,72 @@ fn source_points(p: &PlanarProfile) -> R<Vec<[f64; 2]>> {
     if !cardinal(p.frame) {
         return Err(e("noncardinal source frame"));
     }
+    use std::f64::consts::FRAC_PI_2;
+    // In cardinal profile charts, each quarter-turn of a circular arc is
+    // monotone in both coordinates. The quarter stations therefore certify
+    // the entire translated footprint against a rectangular target, including
+    // extrema between the authored endpoints. No chord sampling or angle snap.
+    let quarter = |a: f64| -> R<i32> {
+        (-4..=4)
+            .find(|&i| a == f64::from(i) * FRAC_PI_2)
+            .ok_or_else(|| e("arc phase outside exact cardinal-angle certificate"))
+    };
     let mut out = vec![];
+    let mut count = 0;
     for ring in std::iter::once(&p.outer).chain(p.holes.iter()) {
-        if out.len() + ring.len() > 256 {
-            return Err(e("profile budget"));
+        count += ring.len();
+        if count > 256 || ring.is_empty() {
+            return Err(e("empty ring or profile budget exceeded"));
         }
-        if let [ProfileSegment::Arc {
-            center,
-            radius,
-            start_angle,
-            sweep_angle,
-        }] = ring.as_slice()
-        {
-            if *start_angle != 0.
-                || sweep_angle.abs() != std::f64::consts::TAU
-                || !radius.is_finite()
-                || *radius <= 0.
-            {
-                return Err(e("unsupported circular ring"));
-            }
-            for x in [sum(center[0], -*radius)?, sum(center[0], *radius)?] {
-                for y in [sum(center[1], -*radius)?, sum(center[1], *radius)?] {
-                    out.push([x, y]);
+        let mut first = None;
+        let mut previous = None;
+        for &segment in ring {
+            let (a, b) = match segment {
+                ProfileSegment::Line { start, end } => {
+                    if start == end || start.iter().chain(end.iter()).any(|x| !x.is_finite()) {
+                        return Err(e("collapsed or nonfinite profile line"));
+                    }
+                    out.push(start);
+                    (start, end)
                 }
-            }
-            continue;
-        }
-        if ring.len() < 3 {
-            return Err(e("line ring too short"));
-        }
-        for i in 0..ring.len() {
-            let ProfileSegment::Line { start, end } = ring[i] else {
-                return Err(e("mixed unsupported profile"));
+                ProfileSegment::Arc {
+                    center,
+                    radius,
+                    start_angle,
+                    sweep_angle,
+                } => {
+                    let start = quarter(start_angle)?;
+                    let span = quarter(sweep_angle)?;
+                    if !radius.is_finite()
+                        || radius <= 0.
+                        || span == 0
+                        || (span.abs() == 4 && (ring.len() != 1 || start != 0))
+                    {
+                        return Err(e("invalid arc or unsupported whole-circle seam"));
+                    }
+                    let point = |k: i32| -> R<[f64; 2]> {
+                        let (x, y) = match k.rem_euclid(4) {
+                            0 => (radius, 0.),
+                            1 => (0., radius),
+                            2 => (-radius, 0.),
+                            _ => (0., -radius),
+                        };
+                        Ok([sum(center[0], x)?, sum(center[1], y)?])
+                    };
+                    for i in 0..=span.abs() {
+                        out.push(point(start + i * span.signum())?);
+                    }
+                    (point(start)?, point(start + span)?)
+                }
             };
-            let ProfileSegment::Line { start: next, .. } = ring[(i + 1) % ring.len()] else {
-                return Err(e("mixed unsupported profile"));
-            };
-            if start == end || end != next || start.iter().chain(end.iter()).any(|x| !x.is_finite())
-            {
-                return Err(e("line ring not exact closed"));
+            if previous.is_some_and(|q| q != a) {
+                return Err(e("profile ring not exactly joined"));
             }
-            out.push(start);
+            first.get_or_insert(a);
+            previous = Some(b);
+        }
+        if first != previous {
+            return Err(e("profile ring not exactly closed"));
         }
     }
     Ok(out)
@@ -171,13 +196,28 @@ pub fn extrude_direction(
     both_sides: bool,
     tol: f64,
 ) -> R<BrepBodyV2> {
-    build_options(
-        id,
-        profile,
-        distance_delta(direction, distance)?,
-        both_sides,
-        tol,
-    )
+    let direct = distance_delta(direction, distance)
+        .and_then(|delta|build_options(id.clone(), profile, delta, both_sides, tol));
+    if direct.is_ok() || !both_sides || !profile.holes.is_empty() { return direct; }
+    let [ProfileSegment::Arc { center, radius, start_angle, sweep_angle }] = profile.outer.as_slice() else {
+        return direct;
+    };
+    let f=profile.frame;
+    if *center != [0.,0.] || *start_angle != 0. || sweep_angle.abs()!=std::f64::consts::TAU
+        || (direction!=f.normal && direction != -f.normal) || !radius.is_finite() || *radius<=tol {
+        return direct;
+    }
+    let pose=RigidPlacement::try_from(f)?;
+    let scale=f.origin.x.abs().max(f.origin.y.abs()).max(f.origin.z.abs())+radius.abs()+distance.abs();
+    if !scale.is_finite() || scale*32.*f64::EPSILON>=tol { return direct; }
+    // The input is a real circle in its own rigid chart. Avoid losing the circle
+    // through non-exact world sums; no mesh, re-fitting or snapping is involved.
+    let local=PlanarProfile {frame:Plane::xy(),outer:profile.outer.clone(),holes:vec![]};
+    let signed=if direction==f.normal {distance} else {-distance};
+    let mut body=build_options(id,&local,Vec3::unit_z()*signed,true,tol)?;
+    body.placement=pose;
+    validate::validate(&body,tol)?;
+    Ok(body)
 }
 fn rectangle_face(body: &BrepBodyV2, id: &FaceId, tol: f64) -> R<(Plane, SurfaceDomain)> {
     validate::validate(body, tol)?;

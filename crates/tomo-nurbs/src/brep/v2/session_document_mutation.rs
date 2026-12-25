@@ -124,6 +124,17 @@ pub enum AuthoredPrimitiveV2 {
         #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::curve3")]
         profile: crate::brep::v2::Curve3D,
     },
+    Sweep2 {
+        id: BodyId,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::placement")]
+        placement: RigidPlacement,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::curve3")]
+        rail1: crate::brep::v2::Curve3D,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::curve3")]
+        rail2: crate::brep::v2::Curve3D,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::curve3")]
+        section: crate::brep::v2::Curve3D,
+    },
     LoftSections {
         id: BodyId,
         #[serde(deserialize_with = "loft_sections")]
@@ -257,6 +268,8 @@ impl AuthoredPrimitiveV2 {
                 rail,
                 profile,
             },
+            Self::Sweep2 {id,placement,rail1,rail2,section} =>
+                KernelCommandV2::Sweep2 {id,placement,rail1,rail2,section},
             Self::LoftSections { id, sections } => {
                 return session.body_insert(create_authored_loft(id, sections)?)
             }

@@ -1,3 +1,4 @@
+import {createSweepPresentationGuardV2} from "./exactSurfacePickToolV2";
 import {describe, it, expect, vi} from "vitest";
 import {setViewportInteractionProfile} from "../rhino/interactionPreference";
 import {WORLD_TOP_CPLANE, WORLD_FRONT_CPLANE} from "../viewport/cplane";
@@ -5,7 +6,7 @@ import type {MeasurementUnit} from "../core/measurement";
 import * as THREE from "three";
 import {mountExactOutputsPreviewV2,type ExactOutputsPreviewV2} from "../viewport/exactOutputsPreviewSceneV2";
 import type {OffsetPairGhostV2,OffsetEdit} from "./orderedExactEditV2";
-import {acceptWorkbenchMarqueeV2,createWorkbenchOffsetPairPortV2} from "./useExactWorkbenchV2";
+import {acceptWorkbenchMarqueeV2,createWorkbenchOffsetPairPortV2,detachedOwnershipV2} from "./useExactWorkbenchV2";
 import {capturePrimitiveAuthorityV2} from "./useExactPointToolsV2";
 import {createExactLineStartGateV2} from "./exactLineAppToolV2";
 import {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
@@ -120,5 +121,39 @@ describe("paired Offset host presentation",()=>{
     a.port.clear();expect(displayed?.projection).toBe(fresh.projection);
     const obsolete=displayed!;b.port.clear();obsolete.rendered(ids,fresh.projection);
     expect(drawn).not.toHaveBeenCalled();expect(displayed).toBeUndefined();expect(fresh.cancel).not.toHaveBeenCalled();
+  });
+});
+
+describe("Circle/Sweep ↔ Offset paired output arbitration",()=>{
+  it("revokes a pinned surface review on entering a pair, even if the pair leaves before Confirm",()=>{
+    const guard=createSweepPresentationGuardV2();
+    const view={};
+    const update=(pair?:string,body?:string)=>{
+      const o=detachedOwnershipV2(undefined,false,pair,body);
+      if(pair)guard.presentPair(view);else guard.retirePair(view);
+      guard.update({array:false,union:false,box:false,ordered:false,solid:false});
+      return o;
+    };
+    expect(update(undefined,"sweep").visible).toBe("sweep");
+    const canCommit=guard.pin();expect(canCommit()).toBe(true);
+    expect(update("offset","sweep")).toEqual({visible:undefined,blockPair:true,blockSurface:true});
+    expect(canCommit()).toBe(false);update(undefined,"sweep");expect(canCommit()).toBe(false);
+  });
+  it("hands off a retired pair synchronously while keeping unrelated or newer presentation owners",()=>{
+    const g=createSweepPresentationGuardV2(),empty={array:false,union:false,box:false,ordered:false,solid:false};
+    const a={},b={};g.update(empty);const original=g.pin();
+    g.presentPair(a);expect(original()).toBe(false);g.retirePair(a);
+    const next=g.pin();expect(next()).toBe(true);g.update(empty);expect(next()).toBe(true);
+    g.presentPair(b);g.retirePair(a);expect(g.pin()()).toBe(false);
+    g.update({...empty,union:true});g.retirePair(b);expect(g.pin()()).toBe(false);
+    g.update(empty);expect(g.pin()()).toBe(true);expect(original()).toBe(false);expect(next()).toBe(false);
+  });
+  it("never displays/acknowledges a pending pair while a body owns the overlay or Array takes it",()=>{
+    const pair="pair",circle="circle",array="array";
+    expect(detachedOwnershipV2(undefined,false,pair,undefined)).toEqual({visible:pair,blockPair:false,blockSurface:true});
+    expect(detachedOwnershipV2(undefined,false,undefined,circle)).toEqual({visible:circle,blockPair:true,blockSurface:false});
+    expect(detachedOwnershipV2(undefined,false,pair,circle)).toEqual({visible:undefined,blockPair:true,blockSurface:true});
+    expect(detachedOwnershipV2(array,false,pair,circle)).toEqual({visible:array,blockPair:true,blockSurface:true});
+    expect(detachedOwnershipV2(undefined,true,pair,undefined)).toEqual({visible:undefined,blockPair:true,blockSurface:true});
   });
 });

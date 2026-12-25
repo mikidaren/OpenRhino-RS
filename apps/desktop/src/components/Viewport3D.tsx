@@ -173,7 +173,7 @@ export interface Viewport3DProps {
   kernelViewportV2?:KernelViewportV2Binding;
   readExactRootSelectionRef?:ExactRootSelectionReadRefV2;
   exactUnionPreviewV2?:import("../viewport/exactUnionReplacementSceneV2").ExactUnionReplacementV2;
-  exactOutputPreviewV2?:import("../viewport/exactOutputsPreviewSceneV2").ExactOutputsPreviewV2;
+  exactOutputPreviewV2?:import("../viewport/exactOutputsPreviewSceneV2").ExactOutputPresentationV2;
   exactSolidPreviewV2?:Readonly<{cache:import("../app/kernelReadProjectionV2").KernelRenderCacheV2;rendered:()=>void}>;
   exactSelectionIntentV2?:"body"|"subObject";
   exactSubObjectsV2?:readonly import("../app/kernelReadProjectionV2").KernelDisplayPickV2[];

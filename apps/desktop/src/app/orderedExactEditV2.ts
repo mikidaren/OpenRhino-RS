@@ -388,5 +388,5 @@ export function createOrderedExactEditV2(p:Ports){
     previewSplit(s);
     return true;
   }
-  return {start,finish,pick,pickGroup,text,active:()=>!!d,cancel};
+  return {start,finish,pick,pickGroup,text,active:()=>!!d,cancel,settled:()=>flight};
 }

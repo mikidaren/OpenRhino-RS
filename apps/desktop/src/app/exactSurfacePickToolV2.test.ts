@@ -1,7 +1,7 @@
 import {describe,expect,it,vi} from "vitest";
 import type {InteractiveSessionState} from "../types/blueprint";
 import type {KernelCurveRenderCacheV2} from "./kernelReadProjectionV2";
-import {createExactSurfacePickToolV2} from "./exactSurfacePickToolV2";
+import {createExactSurfacePickToolV2,createSweepPresentationGuardV2} from "./exactSurfacePickToolV2";
 const lease={documentId:"live",revision:6};
 const pick=(entityId:string,revision=6)=>({kind:"curve" as const,entityId,documentId:lease.documentId,revision});
 function fixture(selected:readonly ReturnType<typeof pick>[]=[]){
@@ -14,18 +14,78 @@ function fixture(selected:readonly ReturnType<typeof pick>[]=[]){
 const flush=()=>new Promise(resolve=>setTimeout(resolve,0));
 const worldXY={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}} as const;
 describe("exact surface picking",()=>{
-  it("takes three ordered live picks, ignores duplicates, executes exactly once",async()=>{
-    const f=fixture();
-    expect(f.tool.start("Sweep2","","m")).toBe(true);
-    await f.tool.pick(pick("rail-a"));
-    await f.tool.pick(pick("rail-a"));
-    await f.tool.pick(pick("rail-b"));
-    expect(f.execute).not.toHaveBeenCalled();
-    await f.tool.pick(pick("profile"));
-    expect(f.prepare).toHaveBeenCalledTimes(1); expect(f.prepare).toHaveBeenCalledWith(lease,{type:"sweep2",bodyId:"solid-1",railA:"rail-a",railB:"rail-b",profile:"profile"});
-    expect(f.execute).toHaveBeenCalledTimes(1); expect(f.execute).toHaveBeenCalledWith(lease,f.prepared);
-    await f.tool.pick(pick("extra"));
-    expect(f.execute).toHaveBeenCalledTimes(1);
+  function sweepFixture(releasedOrdered?:()=>Promise<boolean>){
+    const gate=createSweepPresentationGuardV2(),empty={array:false,union:false,box:false,ordered:false,solid:false};gate.update(empty);
+    let mode:InteractiveSessionState|null=null,owner={},live=true,painted=false;
+    const rows=new Map<string,KernelCurveRenderCacheV2>();
+    for(const [id,a,b] of [["r1",[0,0,0],[5,0,0]],["r2",[0,2,0],[5,2,0]],["s",[0,0,0],[0,2,0]],["extra",[1,0,0],[1,2,0]]] as const)
+      rows.set(id,{entityId:id,representation:"line",placement:worldXY,positions:[a,b]});
+    const report=vi.fn(),execute=vi.fn(async()=>({kind:"published"})),commit=vi.fn(async()=>true),cancel=vi.fn(async()=>{});
+    const prepare=vi.fn(async(_lease:typeof lease,f:{type:string})=>({kind:"prepared" as const,command:{type:f.type,id:"out"}}));
+    const sweepDraft=vi.fn(async()=>({painted:()=>painted,cancel,commit}));
+    const tool=createExactSurfacePickToolV2({current:()=>lease,mintId:()=>"out",execute,prepare,report,
+      loftReview:{owner:()=>owner,resolve:h=>rows.get(h.entityId),session:()=>mode,setSession:m=>mode=m,
+        releasedOrdered,pinSweep:()=>{const clear=gate.pin();return ()=>live&&clear();},sweepDraft}});
+    const hit=(id:string)=>tool.selectLoft({bodies:[],curves:[pick(id)]},"add");
+    return {tool,hit,rows,mode:()=>mode,prepare,execute,sweepDraft,commit,cancel,report,paint:()=>{painted=true;},expire:()=>{live=false;},retire:()=>{owner={};},occupy:(key:keyof typeof empty|null)=>{gate.update(key?{...empty,[key]:true}:empty);tool.invalidate();}};
+  }
+  it.each([1,2])("Sweep%s orders roles, freezes only on Enter, requires explicit confirmation and a painted native result",async(n)=>{
+    const f=sweepFixture();f.tool.start(n===1?"Sweep1":"Sweep2","","m");
+    expect(f.mode()!.prompt).toContain("rail");f.hit("r1");if(n===2)f.hit("r2");f.hit("s");
+    expect(f.prepare).not.toHaveBeenCalled();expect(f.mode()!.prompt).toContain("Enter");
+    f.mode()!.exactDocumentText!("");await flush();
+    expect(f.prepare).toHaveBeenCalledWith(lease,n===1?{type:"sweep1",bodyId:"out",rail:"r1",profile:"s"}:
+      {type:"sweep2",bodyId:"out",railA:"r1",railB:"r2",profile:"s"});
+    expect(f.sweepDraft).toHaveBeenCalledOnce();const review=f.mode()!.exactCurveConstruction!;
+    expect(review.preview([0,0,0])?.markers.length).toBe(n+1);
+    review.text("Confirm");review.text("Roadlike");review.text("");expect(f.commit).not.toHaveBeenCalled();
+    f.paint();review.text("Confirm");review.text("Confirm");await flush();expect(f.commit).toHaveBeenCalledOnce();
+    expect(f.execute).not.toHaveBeenCalled();expect(f.cancel).not.toHaveBeenCalled();expect(f.mode()).toBeNull();
+  });
+  it.each(["released","unconfirmed","superseded"] as const)("waits before prepare and rechecks the command after ordered flight: %s",async outcome=>{
+    let release!:(ok:boolean)=>void;
+    const f=sweepFixture(()=>new Promise(r=>{release=r;}));f.tool.start("Sweep1","","m");f.hit("r1");f.hit("s");
+    const done=f.tool.finish();expect(f.prepare).not.toHaveBeenCalled();expect(f.mode()!.prompt).toContain("Enter");
+    if(outcome==="superseded"){f.tool.cancel(false);f.tool.start("Sweep2","","m");}
+    release(outcome!=="unconfirmed");await done;
+    expect(f.prepare).toHaveBeenCalledTimes(outcome==="released"?1:0);
+    expect(f.sweepDraft).toHaveBeenCalledTimes(outcome==="released"?1:0);
+    expect(f.commit).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();
+    if(outcome==="superseded")expect(f.mode()!.commandName).toBe("Sweep2");
+    if(outcome==="unconfirmed")expect(f.mode()).toBeNull();
+  });
+  it("returns the held lease when the command-bar Escape cancels the review session",async()=>{
+    const f=sweepFixture();f.tool.start("Sweep1","","m");f.hit("r1");f.hit("s");await f.tool.finish();
+    const old=f.mode()!;expect(old.exactDocumentCancel).toBeTypeOf("function");
+    old.exactDocumentCancel!();await flush();expect(f.cancel).toHaveBeenCalledOnce();expect(f.commit).not.toHaveBeenCalled();
+    expect(f.mode()).toBeNull();old.exactDocumentCancel!();expect(f.cancel).toHaveBeenCalledOnce();
+  });
+  it("preserves a native-supported curved rail during Sweep1 direction review",async()=>{
+    const f=sweepFixture();f.rows.set("r1",{entityId:"r1",representation:"conic_polyline",placement:worldXY,
+      positions:[[1,0,0],[0,1,0],[-1,0,0],[0,-1,0],[1,0,0]]});
+    f.tool.start("Sweep1","","m");f.hit("r1");f.hit("s");await f.tool.finish();
+    expect(f.sweepDraft).toHaveBeenCalledOnce();expect(f.mode()!.exactCurveConstruction!.preview([0,0,0])?.markers.length).toBe(2);
+    expect(f.execute).not.toHaveBeenCalled();f.tool.cancel();
+  });
+  it.each(["union","box","array","ordered","solid"] as const)("refuses an occupied %s presentation and never revives previously painted sweep authority",async(key)=>{
+    const f=sweepFixture();f.occupy(key);f.tool.start("Sweep1","","m");
+    expect(f.mode()).toBeNull();expect(f.prepare).not.toHaveBeenCalled();f.occupy(null);
+    f.tool.start("Sweep1","","m");f.hit("r1");f.hit("s");await f.tool.finish();
+    const old=f.mode()!.exactCurveConstruction!;f.paint();f.occupy(key);
+    expect(f.cancel).toHaveBeenCalledOnce();expect(f.mode()).toBeNull();f.occupy(null);
+    old.text("Confirm");expect(old.preview([0,0,0])).toBeNull();expect(f.commit).not.toHaveBeenCalled();
+  });
+  it("refuses unordered/multiple sections and never silently sweeps just the first",()=>{
+    const f=sweepFixture();f.tool.start("Sweep1","","m");
+    expect(f.tool.selectLoft({bodies:[],curves:[pick("r1"),pick("s")]},"replace")).toBe("refused");
+    f.hit("r1");f.hit("s");expect(f.hit("extra")).toBe("refused");expect(f.mode()).toBeNull();
+    expect(f.prepare).not.toHaveBeenCalled();expect(f.report).toHaveBeenCalledWith("error",expect.stringContaining("multiple sections"));
+  });
+  it.each(["esc","scope","owner"] as const)("releases an uncommitted real-preview lease on %s",async(reason)=>{
+    const f=sweepFixture();f.tool.start("Sweep1","","m");f.hit("r1");f.hit("s");await f.tool.finish();
+    const old=f.mode()!.exactCurveConstruction!;f.paint();
+    if(reason==="esc")f.tool.cancel();else if(reason==="scope"){f.expire();f.tool.invalidate();}else{f.retire();old.text("Confirm");}
+    old.text("Confirm");expect(f.commit).not.toHaveBeenCalled();expect(f.cancel).toHaveBeenCalledOnce();expect(f.mode()).toBeNull();
   });
   it("converts an explicit Revolve axis and document units before using the sole selected profile",async()=>{
     const f=fixture();
@@ -34,19 +94,12 @@ describe("exact surface picking",()=>{
     expect(f.prepare).toHaveBeenCalledWith(lease,{type:"revolve",bodyId:"solid-1",profile:"profile",
       origin:{x:1,y:0,z:0},axis:{x:0,y:0,z:1},radians:Math.PI/2});
   });
-  it("does not commit a pending preparation when Esc is pressed or the document advances",async()=>{
-    for(const mode of ["cancel","change"] as const){
-      const f=fixture();let finish!:()=>void;
-      f.prepare.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve({kind:"prepared",command:f.prepared});}));
-      f.tool.start("Sweep1","","m");
-      await f.tool.pick(pick("rail"));
-      const pending=f.tool.pick(pick("profile"));
-      if(mode==="cancel")expect(f.tool.cancel()).toBe(true);
-      else f.setLease({...lease,revision:7});
-      finish();
-      await pending;
-      expect(f.execute).not.toHaveBeenCalled();
-    }
+  it("drops a late sweep preparation after Esc",async()=>{
+    const f=sweepFixture();let release!:(r:{kind:"prepared";command:{type:string;id:string}})=>void;
+    f.prepare.mockImplementationOnce(()=>new Promise(resolve=>{release=resolve;}));
+    f.tool.start("Sweep1","","m");f.hit("r1");f.hit("s");const pending=f.tool.finish();f.tool.cancel();
+    release({kind:"prepared",command:{type:"sweep1",id:"out"}});await pending;
+    expect(f.sweepDraft).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();
   });
   it("never starts a guessed Revolve or mixes minted picks across revisions",async()=>{
     const f=fixture();
