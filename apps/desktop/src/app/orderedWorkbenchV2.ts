@@ -13,7 +13,7 @@ type PointPick=Readonly<{kind:"point";entityId:string;documentId:string;revision
 export function classifyOffsetSourceV2(view:KernelReadProjectionV2|undefined,id:string):OffsetSourceV2 {
   if(!view||view.documentGraph?.status==="unavailable")return "unknown";
   if(view.documentGraph?.status==="ready"){
-    if(view.documentGraph.objects.some(row=>row.entityId===id))return "bound";
+    if(view.documentGraph.objects.some(row=>row.entityId===id))return view.curveCaches?.find(v=>v.entityId===id)?.representation==="line"?"bound":"unsupported";
     if(view.documentGraph.sourceOmissions.length)return "unknown";
   }
   const row=view.curveCaches?.find(v=>v.entityId===id);

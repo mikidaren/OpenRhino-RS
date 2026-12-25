@@ -1,3 +1,4 @@
+import {boundOffsetBaseMatchesV2} from "../app/boundOffsetBindingV2";
 import * as THREE from "three";
 import type {ExactPreviewOutputsLeaseV2} from "../app/exactAuthoringV2";
 import type {KernelReadProjectionV2} from "../app/kernelReadProjectionV2";
@@ -37,6 +38,7 @@ export function mountExactOutputsPreviewV2(scene:THREE.Scene|null,committed:Kern
     overlay:ExactOutputsPreviewV2|undefined,invalidate:()=>void){
   if(!scene||!committed||!overlay)return;
   const {lease,projection}=overlay,{documentId,revision,outputs}=lease;
+  if(lease.boundOffset&&!boundOffsetBaseMatchesV2(committed,lease.boundOffset))return;
   if(committed.documentId!==documentId||committed.revision!==revision||
      projection.documentId!==documentId||projection.revision!==revision||projection.unavailable.length||
      projection.documentGraph||!outputs.length)return;
