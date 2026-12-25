@@ -72,10 +72,10 @@ function mountHandle(t: ReturnType<typeof scene>) {
   gumball.setEnabled(true);
   gumball.update(camera);
   // 60 CSS px corresponds to world X = 1.5, inside the visible red shaft.
-  const pointer = (event: string, x: number) => {
+  const pointer = (event: string, x: number, mods?: { altKey?: boolean; ctrlKey?: boolean }) => {
     const target = event === "pointerdown" ? canvas : win;
     target.dispatchEvent(Object.assign(new Event(event, {cancelable:true}),
-      {pointerId: 1, pointerType: "mouse", button: 0, clientX: x, clientY: 0, ctrlKey:false, altKey:false}));
+      {pointerId: 1, pointerType: "mouse", button: 0, clientX: x, clientY: 0, ctrlKey: mods?.ctrlKey ?? false, altKey: mods?.altKey ?? false}));
   };
   return { gumball, owner, pointer, pivot, camera };
 }
@@ -371,4 +371,95 @@ it("physical non-Z exact extrude dot clicks for signed numeric and computes the 
     pointer("pointerdown",x);pointer("pointermove",x+20);pointer("pointercancel",x+40);
     expect(cancel).toHaveBeenCalledOnce();expect(commit).toHaveBeenCalledTimes(2);
   } finally {t.session.cancelHandleDrag();gumball.dispose();}
+});
+
+function subExtractCache() {
+  return {
+    bodyId:"box",
+    placement:{origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}},
+    positions:[[0,0,0],[2,0,0],[2,2,0]] as readonly (readonly [number,number,number])[],
+    normals:[[0,0,1],[0,0,1],[0,0,1]] as readonly (readonly [number,number,number])[],
+    indices:[0,1,2] as readonly number[],
+    edges:[] as readonly (readonly [number,number,number])[],
+    triangleFaceIds:["top"] as readonly string[],
+    edgeSegmentIds:[] as readonly string[],
+  };
+}
+
+it("Alt-drag on an exact face move arrow extracts copy with ghost preview and never starts PushPull",()=>{
+  const t=scene(),lease={documentId:"doc-alt",revision:2};
+  const pick={...lease,kind:"face" as const,id:"top",bodyId:"box"};
+  const cache=subExtractCache();
+  const arm=vi.fn(),onExtract=vi.fn();
+  const previewGroup=new THREE.Group();
+  t.host.previewGroupRef.current=previewGroup;
+  t.host.exactBinding.current={view:{...lease,unavailable:[],caches:[cache],undoDepth:2,redoDepth:0}};
+  t.host.exactUi.current={exactSubPickV2:pick,onBeginExactSubGripV2:arm,onExtractExactSubobjectV2:onExtract,hiddenMeshIds:[],hiddenCurveIds:[]};
+  const {gumball,pointer,camera,pivot}=mountHandle(t);
+  try{
+    pivot.position.set(0,0,0);
+    pivot.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),new THREE.Vector3(1,0,0));
+    gumball.update(camera);
+    pointer("pointerdown",60,{altKey:true});
+    expect(arm).not.toHaveBeenCalled();
+    expect(previewGroup.getObjectByName("sub_extract_ghost")).toBeDefined();
+    pointer("pointermove",100,{altKey:true});
+    expect(previewGroup.getObjectByName("sub_extract_ghost")).toBeDefined();
+    pointer("pointerup",140,{altKey:true});
+    expect(onExtract).toHaveBeenCalledTimes(1);
+    expect(onExtract.mock.calls[0][0]).toBe(pick);
+    expect(onExtract.mock.calls[0][1][0]).toBeCloseTo(2,6);
+    expect(previewGroup.getObjectByName("sub_extract_ghost")).toBeUndefined();
+  }finally{t.session.cancelHandleDrag();gumball.dispose();}
+});
+
+it("tapping Alt mid-drag on an exact face cancels PushPull lease and commits sub-object extract copy",()=>{
+  const t=scene(),lease={documentId:"doc-tap-alt",revision:3};
+  const pick={...lease,kind:"face" as const,id:"top",bodyId:"box"};
+  const cache=subExtractCache();
+  const confirm=vi.fn(async()=>true),cancel=vi.fn(),preview=vi.fn(async(d:number|null)=>d?{distance:d,cache}:undefined);
+  const arm=vi.fn(()=>({closed:false,preview,markRendered:()=>true,confirm,cancel}));
+  const onExtract=vi.fn();
+  t.host.paintGrip=vi.fn();
+  t.host.previewGroupRef.current=new THREE.Group();
+  t.host.exactBinding.current={view:{...lease,unavailable:[],caches:[cache],undoDepth:3,redoDepth:0}};
+  t.host.exactUi.current={exactSubPickV2:pick,onBeginExactSubGripV2:arm,onExtractExactSubobjectV2:onExtract,hiddenMeshIds:[],hiddenCurveIds:[]};
+  const {gumball,pointer,camera,pivot}=mountHandle(t);
+  try{
+    pivot.position.set(0,0,0);
+    pivot.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),new THREE.Vector3(1,0,0));
+    gumball.update(camera);
+    pointer("pointerdown",60);
+    expect(arm).toHaveBeenCalledTimes(1);
+    pointer("pointermove",100);
+    expect(t.session.latchFaceCopy()).toBe(true);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(t.host.gumballCopyRef.current).toBe(true);
+    pointer("pointermove",140,{altKey:true});
+    pointer("pointerup",140,{altKey:true});
+    expect(confirm).not.toHaveBeenCalled();
+    expect(onExtract).toHaveBeenCalledTimes(1);
+    expect(onExtract.mock.calls[0][0]).toBe(pick);
+    expect(onExtract.mock.calls[0][1][0]).toBeCloseTo(2,6);
+  }finally{t.session.cancelHandleDrag();gumball.dispose();}
+});
+
+it("Alt short-click on an exact face move arrow commits in-place copy instead of numeric input",()=>{
+  const t=scene(),lease={documentId:"doc-alt-click",revision:5};
+  const pick={...lease,kind:"face" as const,id:"top",bodyId:"box"};
+  const cache=subExtractCache();
+  const onExtract=vi.fn();
+  t.host.previewGroupRef.current=new THREE.Group();
+  t.host.exactBinding.current={view:{...lease,unavailable:[],caches:[cache],undoDepth:5,redoDepth:0}};
+  t.host.exactUi.current={exactSubPickV2:pick,onExtractExactSubobjectV2:onExtract,hiddenMeshIds:[],hiddenCurveIds:[]};
+  const {gumball,pointer,camera,pivot}=mountHandle(t);
+  try{
+    pivot.position.set(0,0,0);
+    pivot.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),new THREE.Vector3(1,0,0));
+    gumball.update(camera);
+    pointer("pointerdown",60,{altKey:true});
+    pointer("pointerup",60,{altKey:true});
+    expect(t.host.gumballNumericRef.current).toBeNull();
+    expect(onExtract).toHaveBeenCalledWith(pick,[0,0,0]);
+  }finally{t.session.cancelHandleDrag();gumball.dispose();}
 });

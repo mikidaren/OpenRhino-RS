@@ -7,6 +7,7 @@ import { projectToContainer } from "./osnap";
 import { buildGumballExtrudeGhost, clearExtrudeGhost } from "./viewportGumballController";
 import type { GumballPickRecordLike } from "./gumball";
 import type { GumballGestureHost } from "./gumballGesturePorts";
+import type { KernelDisplayPickV2 } from "../app/kernelReadProjectionV2";
 
 type PreviewPorts = Pick<GumballGestureHost,
   | "pivotRef" | "subObjectDragRef" | "subObjectRef" | "meshesDataRef"
@@ -155,5 +156,80 @@ export function createGumballGesturePreview(host: PreviewPorts, cancelHandleDrag
     if(ui)setPushPullUi(ui);
   }
 
-  return { applySubObjectPushPullPreview, paintFaceShell, clearPushPullPreview, clearGumballExtrudeGhost, previewGumballExtrude };
+  function clearExactSubExtractGhost() {
+    const group = previewGroupRef.current;
+    if (group) {
+      for (const child of [...group.children]) {
+        if (child.name === "sub_extract_ghost") {
+          group.remove(child);
+          disposeObject(child);
+        }
+      }
+    }
+    setPushPullUi(null);
+  }
+
+  function paintExactSubExtractGhost(pick: KernelDisplayPickV2, offset: THREE.Vector3) {
+    clearExactSubExtractGhost();
+    const group = previewGroupRef.current;
+    const cache = host.exactBinding.current?.view.caches.find(c => c.bodyId === pick.bodyId);
+    if (!group || !cache) return;
+    const { origin, x_axis: x, y_axis: y, normal: z } = cache.placement;
+    const toWorld = (p: readonly [number, number, number]) => new THREE.Vector3(
+      origin.x + x.x * p[0] + y.x * p[1] + z.x * p[2] + offset.x,
+      origin.y + x.y * p[0] + y.y * p[1] + z.y * p[2] + offset.y,
+      origin.z + x.z * p[0] + y.z * p[1] + z.z * p[2] + offset.z,
+    );
+    const ghost = new THREE.Group();
+    ghost.name = "sub_extract_ghost";
+    if (pick.kind === "face") {
+      const coords: number[] = [];
+      for (let i = 0; i < cache.triangleFaceIds.length; i++) {
+        if (cache.triangleFaceIds[i] !== pick.id) continue;
+        const a = toWorld(cache.positions[cache.indices[3 * i]]);
+        const b = toWorld(cache.positions[cache.indices[3 * i + 1]]);
+        const c = toWorld(cache.positions[cache.indices[3 * i + 2]]);
+        coords.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+      }
+      if (coords.length) {
+        const geo = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(coords, 3));
+        const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+          color: 0xffd84d, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false,
+        }));
+        mesh.renderOrder = 997;
+        ghost.add(mesh);
+        const wire = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 15), new THREE.LineBasicMaterial({
+          color: 0xffe9a1, transparent: true, opacity: 0.95, depthTest: false,
+        }));
+        wire.renderOrder = 998;
+        ghost.add(wire);
+      }
+    } else {
+      const coords: number[] = [];
+      for (let i = 0; i < cache.edgeSegmentIds.length; i++) {
+        if (cache.edgeSegmentIds[i] !== pick.id) continue;
+        const a = toWorld(cache.edges[2 * i]), b = toWorld(cache.edges[2 * i + 1]);
+        coords.push(a.x, a.y, a.z, b.x, b.y, b.z);
+      }
+      if (coords.length) {
+        const geo = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(coords, 3));
+        const line = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({
+          color: 0xffe9a1, transparent: true, opacity: 0.95, depthTest: false,
+        }));
+        line.renderOrder = 998;
+        ghost.add(line);
+      }
+    }
+    if (ghost.children.length) group.add(ghost);
+    const zh = optionsRef.current.appearance.language === "zh-CN";
+    const label = pick.kind === "face" ? (zh ? "复制面" : "Copy face") : (zh ? "复制边" : "Copy edge");
+    const pane = panesRef.current.get(activePaneRef.current), wrap = canvasWrapRef.current, pivot = pivotRef.current;
+    if (pane && wrap && pivot) {
+      const rect = paneRectForPreset(activePaneRef.current, wrap.clientWidth || 1, wrap.clientHeight || 1);
+      const screen = projectToContainer(pivot.position.clone(), pane.camera, rect);
+      setPushPullUi({ distance: offset.length(), x: screen?.x ?? 24, y: screen?.y ?? 24, label });
+    }
+  }
+
+  return { applySubObjectPushPullPreview, paintFaceShell, clearPushPullPreview, clearGumballExtrudeGhost, previewGumballExtrude, paintExactSubExtractGhost, clearExactSubExtractGhost };
 }

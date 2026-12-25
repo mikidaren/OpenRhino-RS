@@ -356,7 +356,7 @@ it("uses Rhino Shift/Ctrl click and marquee to add/remove real exact curves and 
     indices:[0,1,2],triangleFaceIds:["face"],edges:[[-.8,-.6,0],[-.15,-.6,0]] as const,edgeSegmentIds:["edge"]};
   const view={...line.view,caches:[cache]},binding=bindKernelViewportV2(view,line.readLease);
   const picked=vi.fn();
-  f.exactBinding.current={...binding,picked,curve:{readLease:line.readLease,picked:pick=>picks.curve(view,pick)}};
+  f.exactBinding.current={...binding,picked,pickedComponents:vi.fn(),curve:{readLease:line.readLease,picked:pick=>picks.curve(view,pick)}};
   f.display.sync(undefined,view);
   f.onExactMarquee.mockImplementation((hits,mode)=>picks.marquee(view,hits,mode));
   const click=(clientX:number,mods:Partial<PointerEvent>={})=>{
@@ -388,6 +388,13 @@ it("uses Rhino Shift/Ctrl click and marquee to add/remove real exact curves and 
   expect(picked).toHaveBeenCalledWith(expect.objectContaining({bodyId:"sheet",kind:"face"}),"subObject",true);
   expect(picks.get()).toBe(before);
   expect(f.onExactMarquee).toHaveBeenCalledTimes(calls);
+
+  // Small hand jitter (8px) on Ctrl+Shift+Click turns into an empty marquee; fallback must still pick the face.
+  f.event("pointerdown",{clientX:250,clientY:500,ctrlKey:true,shiftKey:true});
+  f.event("pointermove",{clientX:258,clientY:500,ctrlKey:true,shiftKey:true});
+  f.event("pointerup",{clientX:258,clientY:500,ctrlKey:true,shiftKey:true});
+  expect(picked).toHaveBeenCalledTimes(2);
+  expect(picked.mock.calls[1]).toEqual([expect.objectContaining({bodyId:"sheet",kind:"face"}),"subObject",true]);
 });
 
 it("uses two real native clicks to enter group edit, selects a leaf, then exits on empty double click",()=>{

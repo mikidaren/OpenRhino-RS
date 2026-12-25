@@ -1055,7 +1055,7 @@ export class RhinoGumball {
   private onDragPointerMove = (e: PointerEvent): void => {
     const drag = this.drag;
     if (!drag || !this.owner.owns("gumball",e.pointerId)) return;
-    if ((drag.cut || drag.handle.surfaceExtrude || this.opts.exactSubGripActive?.()) && (modifiedSingleSidedHandle(e) || !this.enabled)) {
+    if (((drag.cut || drag.handle.surfaceExtrude) && modifiedSingleSidedHandle(e)) || ((drag.cut || drag.handle.surfaceExtrude || this.opts.exactSubGripActive?.()) && !this.enabled)) {
       this.cancelDrag();
       if (drag.handle.surfaceExtrude || this.opts.exactSubGripActive?.()) this.opts.onCancel?.();
       return;
