@@ -1435,3 +1435,250 @@ fn assemble_blocks_keeps_exact_sequential_graph_in_one_undo() {
     assert_eq!(cold.document_graph(), Some(&reference));
     assert!(cold.entities().eq(sequential.entities()));
 }
+
+#[test]
+fn edit_definition_geometries_is_atomic_with_decimal_native_members() {
+    use crate::brep::v2::{command::KernelCommandV2, measure::volume_centroid};
+    let seed = |id: &str, y: i64, width: i64| {
+        let mut native = KernelSessionV2::new("native-decimal-seed").unwrap();
+        native
+            .execute(KernelCommandV2::BoxBoundsMm {
+                id: BodyId(id.into()),
+                min_mm: [0, y, 0],
+                max_mm: [width, y + 6000, 3000],
+            })
+            .unwrap();
+        native.entity(&e(id)).unwrap().clone()
+    };
+    let (mut g, mut loose) = atomic_block_scene();
+    let original = loose.remove(0);
+    assert_eq!(original.id(), e("stock"));
+    let a = seed("stock", 0, 200);
+    let b = seed("second", 8000, 200);
+    let c = seed("unchanged", 16000, 200);
+    g.objects[0].owner = DocumentOwnerV2::Definition { id: u(70) };
+    g.objects[0].mode = DocumentObjectModeV2::DefinitionMember;
+    g.objects[0].geometry = DocumentGeometryV2::DefinitionEntity { entity: a.clone() };
+    for (id, native) in [(71, b.clone()), (72, c.clone())] {
+        let mut row = g.objects[0].clone();
+        row.id = u(id);
+        row.name = format!("Original member {id}");
+        row.geometry = DocumentGeometryV2::DefinitionEntity { entity: native };
+        g.objects.push(row);
+    }
+    g.definitions.push(definition(70, vec![u(2), u(71), u(72)]));
+    g.instances
+        .extend([instance(73, 70, 1., 20.), instance(74, 70, -1., 40.)]);
+    g.groups.push(DocumentGroupV2 {
+        id: u(75),
+        name: "Existing root group".into(),
+        members: vec![u(73), u(74)],
+    });
+    let mut s = open(g.clone(), loose.clone());
+    let before = s.export_checkpoint_json().unwrap();
+    let revision = s.revision();
+    let depth = s.history_depths();
+    let members = vec![
+        BlockGeometryReplacementV2 {
+            object: u(2),
+            expected_entity: e("stock"),
+            replacement: seed("stock", 0, 240),
+        },
+        BlockGeometryReplacementV2 {
+            object: u(71),
+            expected_entity: e("second"),
+            replacement: seed("second", 8000, 240),
+        },
+        BlockGeometryReplacementV2 {
+            object: u(72),
+            expected_entity: e("unchanged"),
+            replacement: c.clone(),
+        },
+    ];
+    let cmd = |roots, members| KernelCommandV2::DocumentEdit {
+        edit: DocumentEditV2::Block(BlockEditV2::EditDefinitionGeometries {
+            definition: u(70),
+            expected_instances: roots,
+            members,
+        }),
+    };
+    let roots = vec![u(73), u(74)];
+    // A partial blast-radius or late stale second member cannot publish the
+    // already valid first member. Full unchanged requests are not history.
+    assert!(s.execute(cmd(vec![u(73)], members.clone())).is_err());
+    let mut stale = members.clone();
+    stale[1].expected_entity = e("stale");
+    assert!(s.execute(cmd(roots.clone(), stale)).is_err());
+    let mut partial = members.clone();
+    partial.pop();
+    assert!(s.execute(cmd(roots.clone(), partial)).is_err());
+    let mut original_members = members.clone();
+    original_members[0].replacement = a.clone();
+    original_members[1].replacement = b.clone();
+    assert!(s.execute(cmd(roots.clone(), original_members)).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    let wire = serde_json::to_string(&cmd(roots.clone(), members.clone())).unwrap();
+    let decoded: KernelCommandV2 = serde_json::from_str(&wire).unwrap();
+    s.execute_at(revision, decoded).unwrap();
+    assert_eq!(s.revision(), revision + 1);
+    assert_eq!(s.history_depths(), (depth.0 + 1, 0));
+    let mut expected = g.clone();
+    for m in &members {
+        expected
+            .objects
+            .iter_mut()
+            .find(|o| o.id == m.object)
+            .unwrap()
+            .geometry = DocumentGeometryV2::DefinitionEntity {
+            entity: m.replacement.clone(),
+        };
+    }
+    assert_eq!(s.document_graph(), Some(&expected));
+    for native in &loose {
+        assert_eq!(s.entity(&native.id()), Some(native));
+    }
+    for m in &members[..2] {
+        let volume = volume_centroid(m.replacement.body().unwrap(), 1e-9)
+            .unwrap()
+            .volume;
+        assert!((volume - 4.32).abs() < 1e-9);
+    }
+    let original_volume = volume_centroid(a.body().unwrap(), 1e-9).unwrap().volume;
+    assert!((original_volume - 3.6).abs() < 1e-9);
+    let factors = s.resolve_document_occurrence_factors(&u(74), 8).unwrap();
+    assert_eq!(factors.len(), 3);
+    assert!(factors.iter().all(|f| f.orientation_reversed));
+    let after = s.export_checkpoint_json().unwrap();
+    let old_json: serde_json::Value = serde_json::from_str(&before).unwrap();
+    let new_json: serde_json::Value = serde_json::from_str(&after).unwrap();
+    for k in ["allocated", "allocated_topology"] {
+        assert_eq!(old_json[k], new_json[k]);
+    }
+    // A legacy import-only /4 checkpoint has no reservation table until the
+    // first explicit graph edit. That edit must reserve only its existing IDs.
+    let reserved_before = old_json
+        .get("allocated_document")
+        .cloned()
+        .unwrap_or_else(|| serde_json::to_value(graph_ids(&g)).unwrap());
+    assert_eq!(new_json["allocated_document"], reserved_before);
+    let mut cold = KernelSessionV2::import_checkpoint_json("decimal-cold", &after).unwrap();
+    assert_eq!(cold.document_graph(), Some(&expected));
+    assert_eq!(cold.export_checkpoint_json().unwrap(), after);
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&g));
+    assert_eq!(cold.history_depths(), (depth.0, 1));
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&expected));
+    assert_eq!(
+        cold.resolve_document_occurrence_factors(&u(74), 8).unwrap(),
+        factors
+    );
+}
+
+#[test]
+fn edit_definitions_geometries_changes_distinct_definitions_in_one_history() {
+    use crate::brep::v2::{command::KernelCommandV2, measure::volume_centroid};
+    let seed = |id: &str, y: i64, width: i64| {
+        let mut native = KernelSessionV2::new("native-multi-definition-seed").unwrap();
+        native
+            .execute(KernelCommandV2::BoxBoundsMm {
+                id: BodyId(id.into()),
+                min_mm: [0, y, 0],
+                max_mm: [width, y + 6000, 3000],
+            })
+            .unwrap();
+        native.entity(&e(id)).unwrap().clone()
+    };
+    let (mut g, mut loose) = atomic_block_scene();
+    loose.remove(0);
+    let template = g.objects.remove(0);
+    let mut changes = Vec::new();
+    for (def, root, ids, names) in [
+        (90, 91, [92, 93], ["family-a-wall-a", "family-a-wall-b"]),
+        (94, 95, [96, 97], ["family-b-wall-a", "family-b-wall-b"]),
+    ] {
+        let mut members = Vec::new();
+        for (j, (id, name)) in ids.into_iter().zip(names).enumerate() {
+            let mut row = template.clone();
+            row.id = u(id);
+            row.name = name.into();
+            row.owner = DocumentOwnerV2::Definition { id: u(def) };
+            row.mode = DocumentObjectModeV2::DefinitionMember;
+            row.geometry = DocumentGeometryV2::DefinitionEntity {
+                entity: seed(name, j as i64 * 8000, 200),
+            };
+            g.objects.push(row);
+            members.push(BlockGeometryReplacementV2 {
+                object: u(id),
+                expected_entity: e(name),
+                replacement: seed(name, j as i64 * 8000, 240),
+            });
+        }
+        g.definitions
+            .push(definition(def, ids.into_iter().map(u).collect()));
+        g.instances.push(instance(root, def, 1., def as f64));
+        changes.push(BlockDefinitionGeometryEditV2 {
+            definition: u(def),
+            expected_instances: vec![u(root)],
+            members,
+        });
+    }
+    g.groups.push(DocumentGroupV2 {
+        id: u(98),
+        name: "Both definitions".into(),
+        members: vec![u(91), u(95)],
+    });
+    let mut s = open(g.clone(), loose.clone());
+    let before = s.export_checkpoint_json().unwrap();
+    let rev = s.revision();
+    let depth = s.history_depths();
+    let cmd = |definitions| KernelCommandV2::DocumentEdit {
+        edit: DocumentEditV2::Block(BlockEditV2::EditDefinitionsGeometries { definitions }),
+    };
+    let mut late = changes.clone();
+    late[1].members[1].expected_entity = e("stale");
+    assert!(s.execute(cmd(late)).is_err());
+    assert!(s
+        .execute(cmd(vec![changes[0].clone(), changes[0].clone()]))
+        .is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    let wire = serde_json::to_string(&cmd(changes.clone())).unwrap();
+    s.execute_at(rev, serde_json::from_str(&wire).unwrap())
+        .unwrap();
+    assert_eq!(s.revision(), rev + 1);
+    assert_eq!(s.history_depths(), (depth.0 + 1, 0));
+    let mut expected = g.clone();
+    for d in &changes {
+        for m in &d.members {
+            expected
+                .objects
+                .iter_mut()
+                .find(|o| o.id == m.object)
+                .unwrap()
+                .geometry = DocumentGeometryV2::DefinitionEntity {
+                entity: m.replacement.clone(),
+            };
+            assert!(
+                (volume_centroid(m.replacement.body().unwrap(), 1e-9)
+                    .unwrap()
+                    .volume
+                    - 4.32)
+                    .abs()
+                    < 1e-9
+            );
+        }
+    }
+    assert_eq!(s.document_graph(), Some(&expected));
+    for native in loose {
+        assert_eq!(s.entity(&native.id()), Some(&native));
+    }
+    let after = s.export_checkpoint_json().unwrap();
+    let mut cold =
+        KernelSessionV2::import_checkpoint_json("multiple-definitions-cold", &after).unwrap();
+    assert_eq!(cold.export_checkpoint_json().unwrap(), after);
+    assert_eq!(cold.document_graph(), Some(&expected));
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&g));
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&expected));
+}

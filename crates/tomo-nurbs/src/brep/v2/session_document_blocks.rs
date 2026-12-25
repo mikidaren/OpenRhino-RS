@@ -45,6 +45,22 @@ pub enum BlockEditV2 {
         #[serde(with = "super::super::history_checkpoint::document_entity_codec")]
         replacement: KernelEntityV2,
     },
+    /// Edit all members of an explicitly witnessed direct definition together.
+    /// Every existing direct model occurrence shares the change; no IDs are
+    /// allocated or retired and no intermediate graph enters history.
+    EditDefinitionGeometries {
+        definition: DocumentIdV2,
+        #[serde(deserialize_with = "named_ids")]
+        expected_instances: Vec<DocumentIdV2>,
+        #[serde(deserialize_with = "named_rows")]
+        members: Vec<BlockGeometryReplacementV2>,
+    },
+    /// Edit multiple distinct direct definitions as a single document change.
+    /// Every member/affected root is witnessed before any replacement is staged.
+    EditDefinitionsGeometries {
+        #[serde(deserialize_with = "named_rows")]
+        definitions: Vec<BlockDefinitionGeometryEditV2>,
+    },
     /// Replace one existing closed body member with explicit fresh exact bodies.
     /// All occurrences keep their definition; no material or placement is inferred.
     ReplaceDefinitionMembers {
@@ -184,6 +200,27 @@ pub struct BlockReplacementMemberV2 {
     #[serde(with = "super::super::history_checkpoint::document_entity_codec")]
     pub replacement: KernelEntityV2,
 }
+/// One ordered direct definition member with its unchanged geometry handle.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlockGeometryReplacementV2 {
+    pub object: DocumentIdV2,
+    pub expected_entity: EntityIdV2,
+    #[serde(with = "super::super::history_checkpoint::document_entity_codec")]
+    pub replacement: KernelEntityV2,
+}
+/// Complete member/occurrence witness of one definition in an atomic batch.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlockDefinitionGeometryEditV2 {
+    pub definition: DocumentIdV2,
+    #[serde(deserialize_with = "named_ids")]
+    pub expected_instances: Vec<DocumentIdV2>,
+    #[serde(deserialize_with = "named_rows")]
+    pub members: Vec<BlockGeometryReplacementV2>,
+}
+#[path = "session_document_block_edit_geometries.rs"]
+mod edit_geometries;
 #[path = "session_document_block_replace.rs"]
 mod replace_members;
 #[derive(Default)]
@@ -494,6 +531,16 @@ pub(super) fn prepare_block_edit(
             o.geometry = DocumentGeometryV2::DefinitionEntity {
                 entity: replacement,
             };
+        }
+        BlockEditV2::EditDefinitionGeometries {
+            definition,
+            expected_instances,
+            members,
+        } => {
+            edit_geometries::stage(session, &mut candidate, &definition, expected_instances, members)?;
+        }
+        BlockEditV2::EditDefinitionsGeometries { definitions } => {
+            edit_geometries::stage_many(session, &mut candidate, definitions)?;
         }
         BlockEditV2::ReplaceDefinitionMembers {
             definition,
