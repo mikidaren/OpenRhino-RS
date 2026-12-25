@@ -37,6 +37,15 @@ pub enum BlockEditV2 {
         #[serde(with = "super::super::history_checkpoint::document_entity_codec")]
         replacement: KernelEntityV2,
     },
+    /// Replace one existing closed body member with explicit fresh exact bodies.
+    /// All occurrences keep their definition; no material or placement is inferred.
+    ReplaceDefinitionMembers {
+        definition: DocumentIdV2,
+        source_object: DocumentIdV2,
+        expected_entity: EntityIdV2,
+        #[serde(deserialize_with = "named_rows")]
+        replacements: Vec<BlockReplacementMemberV2>,
+    },
     /// Fork a bounded list of selected direct model instances in one native
     /// graph transaction. Complete ordered source membership is witnessed;
     /// no other root, material, group, or original definition is rewritten.
@@ -146,6 +155,16 @@ pub struct BlockForkMemberV2 {
 }
 #[path = "session_document_block_fork.rs"]
 mod fork_selected;
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlockReplacementMemberV2 {
+    pub new_object: DocumentIdV2,
+    pub name: String,
+    #[serde(with = "super::super::history_checkpoint::document_entity_codec")]
+    pub replacement: KernelEntityV2,
+}
+#[path = "session_document_block_replace.rs"]
+mod replace_members;
 #[derive(Default)]
 pub(super) struct BlockGeometryDelta {
     pub removed: Vec<EntityIdV2>,
@@ -451,6 +470,21 @@ pub(super) fn prepare_block_edit(
             o.geometry = DocumentGeometryV2::DefinitionEntity {
                 entity: replacement,
             };
+        }
+        BlockEditV2::ReplaceDefinitionMembers {
+            definition,
+            source_object,
+            expected_entity,
+            replacements,
+        } => {
+            replace_members::stage(
+                session,
+                &mut candidate,
+                &definition,
+                &source_object,
+                &expected_entity,
+                replacements,
+            )?;
         }
         BlockEditV2::ForkSelectedInstances { forks } => {
             fork_selected::stage(session, &mut candidate, forks)?;
