@@ -552,7 +552,7 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
     use crate::render::{
         exact::{
             render_exact_assembly, render_exact_bodies, render_exact_curves, ExactRasterOptions,
-            ExactView,
+            ExactStyle, ExactView,
         },
         Bg,
     };
@@ -566,9 +566,10 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
             "--height",
             "--chord-m",
             "--bg",
+            "--style",
         ],
         &["--assembly-view"],
-        "render-exact <input> --out <new.png> [--views 4view|front|top|right|iso] [--assembly-view]",
+        "render-exact <input> --out <new.png> [--views 4view|front|top|right|iso] [--style edges|shaded] [--assembly-view]",
     )?;
     let output = Path::new(options.required("--out")?);
     if crate::scene::extension(output) != "png" {
@@ -588,12 +589,14 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
     let chord_tolerance = options.positive("--chord-m", "0.001")?;
     let width = options.bounded_count("--width", "1200")?;
     let height = options.bounded_count("--height", "600")?;
+    let style = ExactStyle::parse(options.get("--style", "edges"))?;
     let ro = ExactRasterOptions {
         width,
         height,
         view,
         chord_tolerance,
         background,
+        style,
     };
     use tomo_nurbs::brep::v2::{command::KernelEntityV2, Curve3D};
     let assembly = options.values.contains_key("--assembly-view");
@@ -609,9 +612,11 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
         if assembly && session.document_graph().is_some() {
             let (raster, inventory) = crate::render::exact::render_document_assembly(&session, ro)?;
             publish_new(output, &raster.png)?;
-            return Ok(
-                json!({"ok":true,"command":"render-exact","out":output,"views":view.name(),"width":width,"height":height,"bytes":raster.png.len(),"body_count":inventory.model_body_count+inventory.occurrence_body_count-inventory.hidden_body_count,"profile":"bounded_native_document_translation_assembly","assembly":inventory,"chord_tolerance_m":chord_tolerance,"triangle_count_for_display":raster.triangle_count,"edge_segment_count_for_display":raster.edge_segment_count,"raster_visit_budget_used":raster.projection_visit_budget,"gpu":false}),
-            );
+            let mut receipt = json!({"ok":true,"command":"render-exact","out":output,"views":view.name(),"width":width,"height":height,"bytes":raster.png.len(),"body_count":inventory.model_body_count+inventory.occurrence_body_count-inventory.hidden_body_count,"profile":"bounded_native_document_translation_assembly","assembly":inventory,"chord_tolerance_m":chord_tolerance,"triangle_count_for_display":raster.triangle_count,"edge_segment_count_for_display":raster.edge_segment_count,"raster_visit_budget_used":raster.projection_visit_budget,"gpu":false});
+            if style == ExactStyle::Shaded {
+                receipt["display_style"] = json!("shaded");
+            }
+            return Ok(receipt);
         }
         if session
             .entities()
@@ -675,6 +680,9 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
     });
     if assembly {
         receipt["profile"] = json!("bounded_all_body_assembly");
+    }
+    if style == ExactStyle::Shaded {
+        receipt["display_style"] = json!("shaded");
     }
     Ok(receipt)
 }

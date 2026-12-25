@@ -66,6 +66,21 @@ impl ExactView {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExactStyle {
+    Edges,
+    Shaded,
+}
+impl ExactStyle {
+    pub fn parse(s: &str) -> CliResult<Self> {
+        match s {
+            "edges" => Ok(Self::Edges),
+            "shaded" => Ok(Self::Shaded),
+            _ => Err("exact render style must be edges or shaded".into()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct ExactRasterOptions {
     pub width: u32,
@@ -73,6 +88,7 @@ pub struct ExactRasterOptions {
     pub view: ExactView,
     pub chord_tolerance: f64,
     pub background: Bg,
+    pub style: ExactStyle,
 }
 #[derive(Debug)]
 pub struct ExactRaster {
@@ -793,7 +809,14 @@ fn paint(
                 Bg::Light => [38, 41, 47],
             }
         };
-        for &rail in &d.rails {
+        // Shaded presentation omits only the edge overlay; surface depth and
+        // conservative work admission remain identical.
+        let rails = if o.style == ExactStyle::Edges {
+            d.rails.as_slice()
+        } else {
+            &[]
+        };
+        for &rail in rails {
             let [a, b] = rail.map(|p| view.screen(p));
             let n = steps(a, b).max(u32::from(d.curve_only));
             if n == 0 {
@@ -959,6 +982,9 @@ pub fn render_exact_curves(
 }
 
 fn render_display(d: Display, options: ExactRasterOptions, n: usize) -> CliResult<ExactRaster> {
+    if d.curve_only && options.style == ExactStyle::Shaded {
+        return Err(bad("shaded style requires body surfaces"));
+    }
     let panels = views(options, &d)?;
     let visited = work(&panels, &d)?;
     let mut frame = reserve(n)?;
@@ -973,7 +999,11 @@ fn render_display(d: Display, options: ExactRasterOptions, n: usize) -> CliResul
     Ok(ExactRaster {
         png,
         triangle_count: d.triangles.len(),
-        edge_segment_count: d.rails.len(),
+        edge_segment_count: if options.style == ExactStyle::Edges {
+            d.rails.len()
+        } else {
+            0
+        },
         projection_visit_budget: visited,
     })
 }
@@ -995,6 +1025,7 @@ mod tests {
             view,
             chord_tolerance: 0.001,
             background: Bg::Light,
+            style: ExactStyle::Edges,
         }
     }
     fn box_at(id: &str, p: Vec3, [dx, dy, dz]: [f64; 3]) -> BrepBodyV2 {
@@ -1010,6 +1041,27 @@ mod tests {
             dz,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn shaded_style_refuses_curve_only_without_suppressing_default_rails() {
+        let id = EntityIdV2("line".into());
+        let line = Curve3D::Line {
+            start: Vec3::zero(),
+            end: Vec3::new(2., 1., 0.),
+        };
+        let opts = options(ExactView::Top);
+        let edges = render_exact_curves(&[(&id, &line)], opts).unwrap();
+        assert_eq!(edges.edge_segment_count, 1);
+        assert!(render_exact_curves(
+            &[(&id, &line)],
+            ExactRasterOptions {
+                style: ExactStyle::Shaded,
+                ..opts
+            },
+        )
+        .unwrap_err()
+        .contains("requires body surfaces"));
     }
 
     #[test]
