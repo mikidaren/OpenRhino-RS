@@ -30,6 +30,14 @@ pub enum BlockEditV2 {
     Insert {
         instance: DocumentInstanceV2,
     },
+    /// Assemble ordered, explicit definitions/instances and groups as a single
+    /// graph edit. The source model rows are still live until the final commit.
+    AssembleBlocks {
+        #[serde(deserialize_with = "named_rows")]
+        blocks: Vec<BlockAssemblyEntryV2>,
+        #[serde(deserialize_with = "named_rows")]
+        groups: Vec<DocumentGroupV2>,
+    },
     /// Replace a definition leaf's geometry, keeping its existing identity.
     EditGeometry {
         definition: DocumentIdV2,
@@ -84,6 +92,19 @@ pub struct BlockInitialDefinitionV2 {
     #[serde(deserialize_with = "named_record")]
     pub instance: DocumentInstanceV2,
 }
+/// One ordered authored definition and its explicit model occurrences.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlockAssemblyEntryV2 {
+    #[serde(deserialize_with = "named_record")]
+    pub definition: DocumentDefinitionV2,
+    #[serde(deserialize_with = "named_ids")]
+    pub model_objects: Vec<DocumentIdV2>,
+    #[serde(deserialize_with = "named_rows")]
+    pub instances: Vec<DocumentInstanceV2>,
+}
+#[path = "session_document_block_assembly.rs"]
+mod assemble_blocks;
 fn named_record<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
 ) -> std::result::Result<T, D::Error> {
@@ -435,6 +456,9 @@ pub(super) fn prepare_block_edit(
             // Includes IDs retired by Undo/discarded history; the enclosing
             // document transaction also performs the final graph/geometry check.
             session.check_document_id_reservation(&candidate)?;
+        }
+        BlockEditV2::AssembleBlocks { blocks, groups } => {
+            delta = assemble_blocks::stage(session, &mut candidate, blocks, groups)?;
         }
         BlockEditV2::Insert { instance } => {
             if instance.owner != DocumentOwnerV2::Model
