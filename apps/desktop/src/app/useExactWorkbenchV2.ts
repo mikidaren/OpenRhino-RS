@@ -495,18 +495,20 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       viewV2?.view===documentStore.getKernelReadProjectionV2(),uid("pull"),log,undefined,options,()=>selectionRetention.arm());
   },[exactV2,viewV2,readPreviewAuthority,documentStore,log,selectionRetention]);
   const onBeginExactSubGripV2=useCallback((pick:KernelDisplayPickV2,axis:[number,number,number])=>{
-    if(pick.kind==="vertex")return; // Generic native transform, never a face/edge grip.
     const snapshot=exactPicks.get();
     if(snapshot.body?.intent!=="subObject"||snapshot.body.pick!==pick||!viewV2?.owns(pick)||viewV2.ownsBody(pick))return;
-    const cache=viewV2.view.caches.find(c=>c.bodyId===pick.bodyId),frame=cache&&exactSubGripFrameV2(cache,pick);
-    if(!frame)return;
-    const dot=(v:readonly number[])=>v.reduce((sum,c,i)=>sum+c*axis[i],0);
-    if(pick.kind==="face"?dot(frame.normal)<1-1e-8:frame.tangent&&Math.abs(dot(frame.tangent))>1-1e-8)return;
     const current=captureExactPreviewAuthorityV2(readPreviewAuthority);
     const live=()=>current()&&snapshot.view===documentStore.getKernelReadProjectionV2()&&
       !lockedMeshIdsRef.current.includes(pick.bodyId)&&!hiddenMeshIdsRef.current.includes(pick.bodyId)&&!deletedMeshIdsRef.current.includes(pick.bodyId);
-    const mode=pick.kind==="edge"?"edge":rhinoOptionsRef.current.modelingAids?.pushPullMode==="extrude"?"pull":"offset";
-    return armExactSketchPullV2(exactV2,viewV2,pick,live,uid("grip"),log,{mode,axis},undefined,()=>selectionRetention.arm(snapshot));
+    if(pick.kind==="edge"||pick.kind==="vertex"){
+      return armExactSketchPullV2(exactV2,viewV2,pick,live,uid("grip"),log,{mode:"sub_move",axis},undefined,()=>selectionRetention.arm(snapshot));
+    }
+    const cache=viewV2.view.caches.find(c=>c.bodyId===pick.bodyId),frame=cache&&exactSubGripFrameV2(cache,pick);
+    const dot=(v:readonly number[])=>v.reduce((sum,c,i)=>sum+c*axis[i],0);
+    const faceMode=frame&&dot(frame.normal)>=1-1e-8
+      ?(rhinoOptionsRef.current.modelingAids?.pushPullMode==="extrude"?"pull":"offset")
+      :"sub_move" as const;
+    return armExactSketchPullV2(exactV2,viewV2,pick,live,uid("grip"),log,{mode:faceMode,axis},undefined,()=>selectionRetention.arm(snapshot));
   },[exactPicks,viewV2,documentStore,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef,rhinoOptionsRef,exactV2,log,readPreviewAuthority,selectionRetention]);
   const onExtractExactSubobjectV2=useCallback((pick:KernelDisplayPickV2,worldDisplacement:[number,number,number])=>{
     const snapshot=exactPicks.get(),owner=exactV2.active(),lease=exactV2.current();
