@@ -1,4 +1,7 @@
 import {describe,expect,it,vi} from "vitest";
+import {prepareHostExactBoxReviewV2} from "../ai/hostExactBoxReviewV2";
+import {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
+import {createExactInteractionRefV2} from "./exactPreviewAuthorityV2";
 import {DocumentStore} from "./documentStore";
 import {createKernelSessionV2Client} from "../api/kernelSessionV2";
 import {createExactLineStartGateV2} from "./exactLineAppToolV2";
@@ -31,9 +34,9 @@ function fixture(beforeOpen?:()=>Promise<void>, beforeWarmup?:()=>Promise<void>)
   },()=>`doc-${clients.length}`);
   type Ports=Parameters<typeof runExactAppPrimitiveV2>[0];
   const report=vi.fn(),arm=vi.fn<Ports["arm"]>();
-  function box(raw="",current=()=>true){
+  function box(raw="",current=()=>true,pinned?:Ports["pinned"]){
     const id=store.session;
-    return runExactAppPrimitiveV2({name:"Box",raw,units:"m",plane:WORLD_TOP_CPLANE,argsOnly:false,pickAllowed:true,
+    return runExactAppPrimitiveV2({name:"Box",raw,pinned,units:"m",plane:WORLD_TOP_CPLANE,argsOnly:false,pickAllowed:true,
       canStart:()=>true,valid:()=>store.session===id&&current(),eligible:()=>true,operation,id:()=>"box",arm,report});
   }
   const replace=()=>{
@@ -42,7 +45,15 @@ function fixture(beforeOpen?:()=>Promise<void>, beforeWarmup?:()=>Promise<void>)
       ()=>null,()=>{},expected,()=>operation.active()?.controller.canSave()===true)).toBe(true);
     operation.dropStale();
   };
-  return {operation,clients,box,arm,report,replace,switchWhileOpening(){store=new DocumentStore("m");operation.dropStale();}};
+  const picks=createExactInteractionSelectionV2(),plane=createExactInteractionRefV2("top");
+  function plan(){
+    const session=store.session,revision=store.revision;
+    return prepareHostExactBoxReviewV2({unit:"m",width:4,depth:3,height:2},{
+      operation,session:()=>store.session,scope:()=>store.revision===revision,documentCurrent:()=>store.session===session,
+      projection:()=>store.getKernelReadProjectionV2(),selectionVersion:()=>picks.version,planeVersion:()=>plane.version,
+      eligible:()=>true,submit:(raw,allowed,pinned)=>box(raw,allowed,pinned)})!;
+  }
+  return {operation,clients,box,plan,picks,plane,workspaceRevision:()=>store.revision,arm,report,replace,switchWhileOpening(){store=new DocumentStore("m");operation.dropStale();}};
 }
 const pick={intent:{kind:"Box",anchor:"bottomCenter",width:1,depth:2,height:3},
   frame:exactFrameFromCPlaneV2(WORLD_TOP_CPLANE)} as const;
@@ -177,5 +188,47 @@ describe("exact primitive worker ownership",()=>{
     await submit(pick);
     expect(f.report).toHaveBeenCalledWith("published");
     expect(f.operation.current()?.revision).toBe(1);
+  });
+});
+
+describe("local AI Box uses the real document binding (transport fixture)",()=>{
+  it("does not open on Generate; first Run opens a fresh owner and submits once, later Run uses its own revision",async()=>{
+    const f=fixture(),first=f.plan();expect(f.clients).toHaveLength(0);
+    expect(await first.confirm()).toBe("published");
+    expect(f.clients[0].calls).toEqual(["open","read","execute","read"]);
+    expect(await first.confirm()).toBe("expired");const next=f.plan();
+    expect(await next.confirm()).toBe("published");expect(f.operation.current()?.revision).toBe(2);
+    expect(f.clients[0].calls.filter(op=>op==="execute")).toHaveLength(2);
+  });
+  it("does not borrow another command's owner, including an existing ready r0",async()=>{
+    const f=fixture(),blank=f.plan();await f.operation.ensure(()=>true);
+    expect(f.operation.current()?.revision).toBe(0);expect(await blank.confirm()).toBe("expired");
+    expect(f.clients[0].calls).toEqual(["open","read"]);
+  });
+  it("does not borrow the winner of a cold warmup race",async()=>{
+    let release!:()=>void;const waiting=new Promise<void>(r=>{release=r;});
+    const f=fixture(undefined,()=>waiting),blank=f.plan();
+    const ordinary=f.operation.ensure(()=>true),confirmation=blank.confirm();
+    release();await ordinary;expect(await confirmation).toBe("expired");
+    expect(f.clients[0].calls).toEqual(["open","read"]);
+  });
+  it("rejects the old plan after a native edit even though workspace history has the same revision",async()=>{
+    const f=fixture();await f.operation.ensure(()=>true);const t=f.plan(),w=f.workspaceRevision(),r=f.operation.current()!.revision;
+    await f.box("Width=1 Depth=2 Height=3");expect(f.operation.current()?.revision).toBe(r+1);
+    expect(f.workspaceRevision()).toBe(w);
+    const ops=f.clients[0].calls.slice();expect(await t.confirm()).toBe("expired");expect(f.clients[0].calls).toEqual(ops);
+  });
+  it.each(["selection","plane","replaced project"] as const)("expires after a %s change with no stale dispatch",async fault=>{
+    const f=fixture();await f.box("Width=1 Depth=2 Height=3");const t=f.plan(),before=f.operation.current()!.revision;
+    if(fault==="selection"){
+      const view=f.operation.active()!.binding.current()!; // exercise the actual selection-version publication
+      const v=f.picks.version;
+      // Real picks minted by a viewport are covered in the separate ordinary GUI.
+      f.picks.curve({...view,caches:[],unavailable:[],undoDepth:0,redoDepth:0},{...view,kind:"curve",entityId:"fixture-pick"});
+      f.picks.clear();expect(f.picks.version).toBeGreaterThan(v);
+    }else if(fault==="plane"){f.plane.current="front";f.plane.current="top";}
+    else {f.replace();await f.box("Width=1 Depth=2 Height=3");}
+    const ops=f.clients.map(c=>c.calls.slice());expect(await t.confirm()).toBe("expired");expect(f.clients.map(c=>c.calls)).toEqual(ops);
+    expect(f.operation.current()?.revision).toBe(before);
   });
 });

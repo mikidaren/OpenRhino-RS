@@ -137,6 +137,16 @@ it.each([
   for(const fn of [prepareExactBoxV2,onRunCommand,generateTomoAiPlan,planTomoAiLocal])expect(fn).not.toHaveBeenCalled();
 });
 
+it("discards an expired host lease with a replanning instruction, never a manual fallback",async()=>{
+  const onRunCommand=vi.fn(),confirm=vi.fn(async()=>"expired" as const);
+  const prepareExactBoxV2=vi.fn(()=>({confirm,cancel:vi.fn()}));
+  function render(){hooks.render();return TomoAIPanel({open:true,onClose:()=>{},onRunCommand,prepareExactBoxV2});}
+  type(findByLabel(render(),"Natural-language plan prompt"),"Draw a box 4 × 3 × 2 m");
+  await click(findButton(render(),"Generate Plan"));click(findButton(render(),"Run"));await Promise.resolve();await Promise.resolve();
+  expect(panelText(render())).toContain("This exact plan expired. Generate a new plan for the current project.");
+  expect(findButton(render(),"Run").props?.disabled).toBe(true);expect(onRunCommand).not.toHaveBeenCalled();
+});
+
 it.each([false,true])("fails closed with an unavailable V2 Box regardless of project lock (%s)",async locked=>{
   const onRunCommand=vi.fn();
   const prepareExactBoxV2=vi.fn(()=>undefined);

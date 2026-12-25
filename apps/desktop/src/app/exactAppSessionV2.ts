@@ -65,6 +65,10 @@ export function createExactAppSessionV2(
   let owner: Owner | undefined;
   let lastEdit:{binding:Binding;revision:number;ids:readonly string[]}|undefined;
   const observers=new Set<(edit:CommittedExactEditV2<KernelReadProjectionV2>)=>void>();
+  // An empty slot has an incarnation too: another open (including a failed
+  // one) must permanently expire earlier blank-project plan receipts.
+  let vacancy:object={};
+  const blankEpoch=()=>!owner&&!store.getKernelReadProjectionV2()?vacancy:undefined;
   let warmClient: Client | undefined;
   let warmPromise: Promise<void> | undefined;
   const active = () => owner?.session === store.session ? owner : undefined;
@@ -127,10 +131,11 @@ export function createExactAppSessionV2(
     });
     return pending;
   }
-  async function ensure(eligible:()=>boolean) {
+  async function ensure(eligible:()=>boolean,fresh?:{epoch:object;claim(owner:Owner):boolean}) {
     dropStale();
     let previous=active();
-    if (previous) return eligible() && previous.controller.canSave() ? previous : undefined;
+    if (fresh&&blankEpoch()!==fresh.epoch)return;
+    if (previous) return !fresh&&eligible() && previous.controller.canSave() ? previous : undefined;
     if (!eligible()) return;
     const session=store.session;
     // WASM initialization can fail without touching a document. Finish it
@@ -140,7 +145,8 @@ export function createExactAppSessionV2(
       try {await warmup();} catch {return undefined;}
       if(store.session!==session||!eligible())return;
       previous=active();
-      if(previous)return previous.controller.canSave()?previous:undefined;
+      if(fresh&&blankEpoch()!==fresh.epoch)return;
+      if(previous)return !fresh&&previous.controller.canSave()?previous:undefined;
     }
     const documentId=makeId(),binding=bind(documentId);
     if(!binding)return;
@@ -148,7 +154,10 @@ export function createExactAppSessionV2(
     const client=warmClient ?? makeClient();
     forgetWarm(client);
     const controller=prepare(documentId,client,()=>binding), next={documentId,session,client,binding,controller};
-    owner=next;
+    // With the exclusive Store binding held, only the allocating intent may
+    // claim its as-yet unpublished owner. Never adopt someone else's r0.
+    if(fresh&&!fresh.claim(next)){binding.releaseAuthoring();binding.dispose();client.dispose();vacancy={};return;}
+    vacancy={};owner=next;
     const opened=await controller.open();
     if(opened.kind!=="quarantined")binding.releaseAuthoring();
     if (opened.kind==="published" && active()===next && eligible()) return next;
@@ -177,7 +186,7 @@ export function createExactAppSessionV2(
         if(!stillCurrent() || !install(candidate,lease))return false;
         binding=bind(id,candidate.token);
         if(!binding)throw Error("Could not adopt installed exact document");
-        owner={documentId:id,session:store.session,client,binding,controller};
+        vacancy={};owner={documentId:id,session:store.session,client,binding,controller};
         if(previous)retire(previous);
         return true;
       },
@@ -241,7 +250,7 @@ export function createExactAppSessionV2(
   // document ID can belong to a new controller following a cold reopen.
   const lastPublishedIds=():readonly string[]=>lastEdit&&active()?.binding===lastEdit.binding&&
     current()?.revision===lastEdit.revision?lastEdit.ids:[];
-  return {lastPublishedIds,subscribeCommitted:(notify:(edit:CommittedExactEditV2<KernelReadProjectionV2>)=>void)=>{observers.add(notify);return ()=>{observers.delete(notify);};},active,current,locked,warmup,ensure,adopt,saveManaged,dropStale,checkpoint,autosaveCheckpoint,history};
+  return {lastPublishedIds,subscribeCommitted:(notify:(edit:CommittedExactEditV2<KernelReadProjectionV2>)=>void)=>{observers.add(notify);return ()=>{observers.delete(notify);};},active,current,blankEpoch,locked,warmup,ensure,adopt,saveManaged,dropStale,checkpoint,autosaveCheckpoint,history};
 }
 
 export function exactSaveBlockedByOwnerV2(session: Pick<ReturnType<typeof createExactAppSessionV2>, "locked"|"active">, legacyLocked:boolean, legacyReady:boolean, interactive:boolean): boolean {
@@ -251,12 +260,13 @@ export function exactSaveBlockedByOwnerV2(session: Pick<ReturnType<typeof create
   return legacyLocked && (interactive || !legacyReady);
 }
 
+export type PinnedPrimitiveOwnerV2=Readonly<{owner:Owner;lease:ExactAuthoringLeaseV2}>;
 type PrimitivePick = {intent:ExactPrimitiveIntentV2;frame:ExactPrimitiveFrameV2};
 export async function runExactAppPrimitiveV2(ports: {
   name:ExactPrimitiveNameV2; raw:string; units:MeasurementUnit; plane:CPlaneState; argsOnly:boolean;
   creation?:import("./exactLayerCreationV2").ExactLayerCreationV2;
   pickAllowed:boolean; canStart():boolean; valid():boolean; eligible():boolean;
-  operation:ReturnType<typeof createExactAppSessionV2>; id():string;
+  operation:ReturnType<typeof createExactAppSessionV2>; pinned?:PinnedPrimitiveOwnerV2; id():string;
   arm(submit:(pick:PrimitivePick)=>Promise<void>,valid:()=>boolean):void; report(result:string):void;
 }) {
   const {name,raw,units,plane,operation}=ports, input=parseExactPrimitiveV2(name,raw,units);
@@ -265,6 +275,7 @@ export async function runExactAppPrimitiveV2(ports: {
   type Ready = {owner:Owner;lease:ExactAuthoringLeaseV2};
   const current=(r:Ready)=>r.owner===operation.active()&&operation.current()?.revision===r.lease.revision&&r.owner.controller.canSave()&&ports.valid();
   const prepare=async ():Promise<Ready|undefined>=>{
+    if(ports.pinned)return current(ports.pinned)?ports.pinned:undefined;
     const owner=await operation.ensure(()=>ports.eligible()&&ports.valid()),lease=operation.current();
     if(owner&&lease&&current({owner,lease})) return {owner,lease};
   };

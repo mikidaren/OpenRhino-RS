@@ -77,7 +77,8 @@ import { useLocalProjectAutosave } from "./app/localProjectAutosave";
 import { isExactSolidFeatureV2 } from "./app/exactSolidFeatureV2";
 
 import { Native3dmGraphPanelV2 } from "./components/Native3dmGraphPanelV2";
-import { prepareExactAiActionV2,type AiExactBoxMetresV2 } from "./ai/exactAiActionV2";
+import type {AiExactBoxMetresV2} from "./ai/exactAiActionV2";
+import {prepareHostExactBoxReviewV2} from "./ai/hostExactBoxReviewV2";
 import { exactSaveBlockedByOwnerV2,importExactAppStepV2,isExactToolbarArgumentCommandV2 } from "./app/exactAppSessionV2";
 import {useExactInteractionRefV2} from "./app/exactPreviewAuthorityV2";
 import { isExactCurveV2 } from "./app/exactCurveV2";
@@ -6081,7 +6082,12 @@ export default function App() {
           key={aiPanelGeneration.current.key}
           open={tomoAIOpen}
           onClose={() => setTomoAIOpen(false)}
-          onRunCommand={runAiCommand} exactProjectLocked={aiExactProjectLocked} prepareExactBoxV2={(metres:AiExactBoxMetresV2)=>{const revision=documentStore.revision,plane=cplaneRef.current;return (exactV2.active()||exactEligible())?prepareExactAiActionV2(metres,(raw,allowed)=>runExactPrimitiveV2("Box",raw,true,allowed),()=>documentStore.revision===revision&&cplaneRef.current===plane,aiDocumentIsCurrent):undefined;}}
+          onRunCommand={runAiCommand} exactProjectLocked={aiExactProjectLocked} prepareExactBoxV2={(metres:AiExactBoxMetresV2)=>{
+            const revision=documentStore.revision,layer=activeLayerVersion.current,viewport=viewportInteractionGeneration(),units=rhinoOptionsRef.current.units;
+            return prepareHostExactBoxReviewV2(metres,{operation:exactV2,session:()=>documentStore.session,documentCurrent:aiDocumentIsCurrent,
+              scope:()=>documentStore.revision===revision&&activeLayerVersion.current===layer&&isCurrentViewportGesture(viewport)&&rhinoOptionsRef.current.units===units,
+              projection:documentStore.getKernelReadProjectionV2,selectionVersion:()=>exactPicks.version,planeVersion:()=>cplaneRef.version,eligible:exactEligible,
+              submit:(raw,current,pinned)=>runExactPrimitiveV2("Box",raw,true,current,pinned)});}}
           isCurrentProject={aiDocumentIsCurrent}
           language={lang}
           promptSignal={tomoAISignal?.session === aiDocumentSession ? tomoAISignal : null}
