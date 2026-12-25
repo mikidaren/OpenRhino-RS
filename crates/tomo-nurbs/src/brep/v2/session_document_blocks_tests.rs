@@ -1682,3 +1682,221 @@ fn edit_definitions_geometries_changes_distinct_definitions_in_one_history() {
     cold.execute(KernelCommandV2::Redo {}).unwrap();
     assert_eq!(cold.document_graph(), Some(&expected));
 }
+
+#[test]
+fn replacement_batch_preserves_nested_shared_occurrences_and_one_history() {
+    use crate::brep::v2::{command::KernelCommandV2, measure::volume_centroid};
+    let body = |id: String, y: f64, x: f64, width: f64| KernelEntityV2::Body {
+        body: crate::brep::v2::primitives::create_box(
+            BodyId(id),
+            RigidPlacement::try_from(Plane {
+                origin: Vec3::new(x, y, 0.),
+                ..Plane::xy()
+            })
+            .unwrap(),
+            width,
+            3.,
+            4.,
+        )
+        .unwrap(),
+    };
+    let (mut g, mut loose) = atomic_block_scene();
+    loose.remove(0);
+    let template = g.objects.remove(0);
+    for (def, object, name, y) in [
+        (70, 2, "stock", 0.),
+        (70, 71, "source-b", 5.),
+        (70, 72, "untouched-a", 10.),
+        (75, 76, "source-c", 0.),
+        (75, 77, "untouched-b", 5.),
+    ] {
+        let mut row = template.clone();
+        row.id = u(object);
+        row.name = name.into();
+        row.owner = DocumentOwnerV2::Definition { id: u(def) };
+        row.mode = DocumentObjectModeV2::DefinitionMember;
+        row.geometry = DocumentGeometryV2::DefinitionEntity {
+            entity: body(name.into(), y, 0., 2.),
+        };
+        g.objects.push(row);
+    }
+    g.definitions.extend([
+        definition(70, vec![u(2), u(71), u(72)]),
+        definition(75, vec![u(76), u(77)]),
+        definition(79, vec![u(80)]),
+    ]);
+    g.instances.extend([
+        instance(73, 70, 1., 0.),
+        instance(74, 70, -1., 20.),
+        instance(78, 75, 1., 40.),
+        instance(81, 79, 1., 60.),
+    ]);
+    let mut nested = instance(80, 70, 1., 2.);
+    nested.owner = DocumentOwnerV2::Definition { id: u(79) };
+    nested.mode = DocumentObjectModeV2::DefinitionMember;
+    g.instances.push(nested);
+    g.groups.push(DocumentGroupV2 {
+        id: u(82),
+        name: "Ordered components".into(),
+        members: vec![u(2), u(76), u(71), u(72), u(74)],
+    });
+    g.groups.push(DocumentGroupV2 {
+        id: u(83),
+        name: "Unchanged model group".into(),
+        members: vec![u(81), u(78)],
+    });
+    let mut s = open(g.clone(), loose.clone());
+    let before = s.export_checkpoint_json().unwrap();
+    let rev = s.revision();
+    let depth = s.history_depths();
+    let part = |id: u32, y: f64, x: f64| BlockReplacementMemberV2 {
+        new_object: u(id),
+        name: format!("Part {id}"),
+        replacement: body(format!("replace-{}", u(id).0), y, x, 0.5),
+    };
+    let edit = |source: u32, name: &str, first: u32, y: f64| BlockSourceReplacementV2 {
+        source_object: u(source),
+        expected_entity: e(name),
+        replacements: vec![part(first, y, 0.), part(first + 1, y, 1.5)],
+    };
+    // Deliberately reverse source edits in the first definition: output member
+    // and group order is governed by the authored old order, not request order.
+    let plans = vec![
+        BlockDefinitionReplacementV2 {
+            definition: u(70),
+            expected_members: vec![u(2), u(71), u(72)],
+            expected_instances: vec![u(73), u(74), u(80), u(81)],
+            edits: vec![edit(71, "source-b", 92, 5.), edit(2, "stock", 90, 0.)],
+        },
+        BlockDefinitionReplacementV2 {
+            definition: u(75),
+            expected_members: vec![u(76), u(77)],
+            expected_instances: vec![u(78)],
+            edits: vec![edit(76, "source-c", 94, 0.)],
+        },
+    ];
+    let cmd = |definitions| KernelCommandV2::DocumentEdit {
+        edit: DocumentEditV2::Block(BlockEditV2::ReplaceDefinitionMembersBatch { definitions }),
+    };
+    let mut late = plans.clone();
+    late[1].edits[0].expected_entity = e("stale");
+    assert!(s.execute(cmd(late)).is_err());
+    let mut incomplete = plans.clone();
+    incomplete[0].expected_instances.pop();
+    assert!(s.execute(cmd(incomplete)).is_err());
+    let mut wrong_order = plans.clone();
+    wrong_order[0].expected_members.swap(0, 1);
+    assert!(s.execute(cmd(wrong_order)).is_err());
+    let mut duplicate = plans.clone();
+    duplicate[1].edits[0].replacements[0] = duplicate[0].edits[0].replacements[0].clone();
+    assert!(s.execute(cmd(duplicate)).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    let wire = serde_json::to_string(&cmd(plans.clone())).unwrap();
+    s.execute_at(rev, serde_json::from_str(&wire).unwrap())
+        .unwrap();
+    assert_eq!(s.revision(), rev + 1);
+    assert_eq!(s.history_depths(), (depth.0 + 1, 0));
+    let after = s.document_graph().unwrap().clone();
+    assert_eq!(after.instances, g.instances);
+    assert_eq!(after.layers, g.layers);
+    assert_eq!(after.materials, g.materials);
+    assert_eq!(
+        after
+            .definitions
+            .iter()
+            .find(|d| d.id == u(70))
+            .unwrap()
+            .members,
+        vec![u(90), u(91), u(92), u(93), u(72)]
+    );
+    assert_eq!(
+        after
+            .definitions
+            .iter()
+            .find(|d| d.id == u(75))
+            .unwrap()
+            .members,
+        vec![u(94), u(95), u(77)]
+    );
+    assert_eq!(
+        after.definitions.iter().find(|d| d.id == u(79)),
+        g.definitions.iter().find(|d| d.id == u(79))
+    );
+    assert_eq!(
+        after.groups.iter().find(|d| d.id == u(82)).unwrap().members,
+        vec![u(90), u(91), u(94), u(95), u(92), u(93), u(72), u(74)]
+    );
+    assert_eq!(
+        after.groups.iter().find(|d| d.id == u(83)),
+        g.groups.iter().find(|d| d.id == u(83))
+    );
+    for old in &g.objects {
+        if [u(2), u(71), u(76)].contains(&old.id) {
+            assert!(!after.objects.iter().any(|o| o.id == old.id));
+        } else {
+            assert_eq!(after.objects.iter().find(|o| o.id == old.id), Some(old));
+        }
+    }
+    for d in &plans {
+        for edit in &d.edits {
+            for m in &edit.replacements {
+                let row = after.objects.iter().find(|o| o.id == m.new_object).unwrap();
+                let orig = g
+                    .objects
+                    .iter()
+                    .find(|o| o.id == edit.source_object)
+                    .unwrap();
+                assert_eq!(
+                    (&row.owner, &row.layer, &row.material, &row.material_source),
+                    (
+                        &orig.owner,
+                        &orig.layer,
+                        &orig.material,
+                        &orig.material_source
+                    )
+                );
+                assert_eq!(
+                    row.geometry,
+                    DocumentGeometryV2::DefinitionEntity {
+                        entity: m.replacement.clone()
+                    }
+                );
+                assert_eq!(
+                    volume_centroid(m.replacement.body().unwrap(), 1e-9)
+                        .unwrap()
+                        .volume,
+                    6.
+                );
+            }
+        }
+    }
+    for native in loose {
+        assert_eq!(s.entity(&native.id()), Some(&native));
+    }
+    for (root, count) in [(73, 5), (74, 5), (78, 3), (81, 5)] {
+        assert_eq!(
+            s.resolve_document_occurrence_factors(&u(root), 8)
+                .unwrap()
+                .len(),
+            count
+        );
+    }
+    let nested_after = s.resolve_document_occurrence_factors(&u(81), 8).unwrap();
+    assert!(nested_after
+        .iter()
+        .all(|f| f.instance_path == vec![u(81), u(80)]));
+    let bytes = s.export_checkpoint_json().unwrap();
+    let mut cold =
+        KernelSessionV2::import_checkpoint_json("replacement-batch-cold", &bytes).unwrap();
+    assert_eq!(cold.export_checkpoint_json().unwrap(), bytes);
+    assert_eq!(cold.document_graph(), Some(&after));
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&g));
+    assert_eq!(cold.history_depths(), (depth.0, 1));
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&after));
+    assert_eq!(
+        cold.resolve_document_occurrence_factors(&u(81), 8).unwrap(),
+        nested_after
+    );
+}

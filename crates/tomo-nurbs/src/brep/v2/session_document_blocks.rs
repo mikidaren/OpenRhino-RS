@@ -70,6 +70,12 @@ pub enum BlockEditV2 {
         #[serde(deserialize_with = "named_rows")]
         replacements: Vec<BlockReplacementMemberV2>,
     },
+    /// Replace multiple explicitly named source leaves across definitions in
+    /// one transaction; all surviving occurrence and object identities remain.
+    ReplaceDefinitionMembersBatch {
+        #[serde(deserialize_with = "named_rows")]
+        definitions: Vec<BlockDefinitionReplacementV2>,
+    },
     /// Fork a bounded list of selected direct model instances in one native
     /// graph transaction. Complete ordered source membership is witnessed;
     /// no other root, material, group, or original definition is rewritten.
@@ -221,6 +227,30 @@ pub struct BlockDefinitionGeometryEditV2 {
 }
 #[path = "session_document_block_edit_geometries.rs"]
 mod edit_geometries;
+/// One witnessed definition and its selected source leaves.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlockDefinitionReplacementV2 {
+    pub definition: DocumentIdV2,
+    #[serde(deserialize_with = "named_ids")]
+    pub expected_members: Vec<DocumentIdV2>,
+    /// All instance rows affected through this definition, including enclosing
+    /// instance rows for nested definitions, not just one representative root.
+    #[serde(deserialize_with = "named_ids")]
+    pub expected_instances: Vec<DocumentIdV2>,
+    #[serde(deserialize_with = "named_rows")]
+    pub edits: Vec<BlockSourceReplacementV2>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlockSourceReplacementV2 {
+    pub source_object: DocumentIdV2,
+    pub expected_entity: EntityIdV2,
+    #[serde(deserialize_with = "named_rows")]
+    pub replacements: Vec<BlockReplacementMemberV2>,
+}
+#[path = "session_document_block_replace_batch.rs"]
+mod replace_members_batch;
 #[path = "session_document_block_replace.rs"]
 mod replace_members;
 #[derive(Default)]
@@ -556,6 +586,9 @@ pub(super) fn prepare_block_edit(
                 &expected_entity,
                 replacements,
             )?;
+        }
+        BlockEditV2::ReplaceDefinitionMembersBatch { definitions } => {
+            replace_members_batch::stage(session, &mut candidate, definitions)?;
         }
         BlockEditV2::ForkSelectedInstances { forks } => {
             fork_selected::stage(session, &mut candidate, forks)?;
