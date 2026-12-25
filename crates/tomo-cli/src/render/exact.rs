@@ -20,6 +20,8 @@ use tomo_nurbs::brep::v2::{
 };
 
 const MAX_SIDE: u32 = 4096;
+// Render-specific occurrence budget; other exact CLI tools retain their own limits.
+const MAX_RENDER_ASSEMBLY_BODIES: usize = 1024;
 const MAX_PIXELS: usize = 4_194_304;
 const MAX_BODIES: usize = 64;
 const MAX_TRIANGLES: usize = 100_000;
@@ -791,7 +793,7 @@ pub fn render_exact_assembly(
     let d = display_bounded(
         bodies,
         options.chord_tolerance,
-        crate::exact_io::MAX_ASSEMBLY_BODIES,
+        MAX_RENDER_ASSEMBLY_BODIES,
     )?;
     render_display(d, options, n)
 }
