@@ -1078,3 +1078,193 @@ fn wave2_session_planar_query_exact_wire_has_no_scene_history_or_lease_effect() 
     s.execute(KernelCommandV2::Redo {}).unwrap();
     assert!(s.body(&id("second")).is_ok());
 }
+
+#[test]
+fn push_pull_after_scale1d_slanted_walls_preview_commit_undo_redo() {
+    use crate::brep::v2::command::{FaceTargetV2, SubobjectTargetV2};
+    use crate::brep::v2::session::session_batch_types::BatchTransformV2;
+    use crate::brep::v2::{FaceId, Surface3D};
+
+    let mut s = KernelSessionV2::new("scale1d-pushpull").unwrap();
+    let host = BodyId("host".into());
+    s.execute(KernelCommandV2::Box {
+        id: host.clone(),
+        placement: RigidPlacement::try_from(Plane::xy()).unwrap(),
+        width: 4.,
+        depth: 4.,
+        height: 4.,
+    })
+    .unwrap();
+    let top = s
+        .body(&id("host"))
+        .unwrap()
+        .faces
+        .iter()
+        .find(|f| matches!(f.surface, Surface3D::Plane { frame } if frame.normal.z > 0.9))
+        .unwrap()
+        .id
+        .clone();
+
+    s.execute(KernelCommandV2::TransformSubobject {
+        target: SubobjectTargetV2::Face {
+            body: id("host"),
+            face: top.clone(),
+        },
+        transform: BatchTransformV2::ScaleAxis {
+            world_pivot: Vec3::new(2., 2., 4.),
+            world_axis: Vec3::unit_x(),
+            factor: 0.5,
+        },
+    })
+    .unwrap();
+    let after_scale = s.body(&id("host")).unwrap().clone();
+    assert_eq!(after_scale.faces.len(), 6);
+
+    let target = FaceTargetV2 {
+        body: host.clone(),
+        face: top.clone(),
+    };
+    let lease = preview(
+        &mut s,
+        "push_pull slanted +2",
+        KernelCommandV2::PushPull {
+            target: target.clone(),
+            signed_distance: 2.,
+        },
+    )
+    .unwrap();
+    s.execute(KernelCommandV2::CommitPreview { lease }).unwrap();
+    let after_up = s.body(&id("host")).unwrap().clone();
+    assert_eq!(after_up.faces.len(), 6);
+    super::super::validate::validate(&after_up, 1e-6).unwrap();
+
+    s.execute(KernelCommandV2::PushPull {
+        target,
+        signed_distance: -1.,
+    })
+    .unwrap();
+    let after_down = s.body(&id("host")).unwrap().clone();
+    assert_eq!(after_down.faces.len(), 6);
+    super::super::validate::validate(&after_down, 1e-6).unwrap();
+
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(s.body(&id("host")).unwrap(), &after_up);
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(s.body(&id("host")).unwrap(), &after_scale);
+    s.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(s.body(&id("host")).unwrap(), &after_up);
+
+    // Degenerate zero distance and missing face still fail.
+    assert!(s
+        .execute(KernelCommandV2::PushPull {
+            target: FaceTargetV2 {
+                body: host.clone(),
+                face: top,
+            },
+            signed_distance: 0.,
+        })
+        .is_err());
+    assert!(s
+        .execute(KernelCommandV2::PushPull {
+            target: FaceTargetV2 {
+                body: host,
+                face: FaceId("missing".into()),
+            },
+            signed_distance: 1.,
+        })
+        .is_err());
+}
+
+#[test]
+fn direct_edits_after_triangulated_rotate_succeed_with_fresh_topology() {
+    use crate::brep::v2::command::{EdgeTargetV2, FaceTargetV2, KernelPushPullModeV2, SubobjectTargetV2};
+    use crate::brep::v2::session::session_batch_types::BatchTransformV2;
+    use crate::brep::v2::Surface3D;
+
+    let mut s = KernelSessionV2::new("triangulated-edits").unwrap();
+    let host = BodyId("host".into());
+    s.execute(KernelCommandV2::Box {
+        id: host.clone(),
+        placement: RigidPlacement::try_from(Plane::xy()).unwrap(),
+        width: 4.,
+        depth: 4.,
+        height: 4.,
+    })
+    .unwrap();
+    let top = s
+        .body(&id("host"))
+        .unwrap()
+        .faces
+        .iter()
+        .find(|f| matches!(f.surface, Surface3D::Plane { frame } if frame.normal.z > 0.9))
+        .unwrap()
+        .id
+        .clone();
+
+    s.execute(KernelCommandV2::TransformSubobject {
+        target: SubobjectTargetV2::Face {
+            body: id("host"),
+            face: top.clone(),
+        },
+        transform: BatchTransformV2::RotateAngle {
+            world_pivot: Vec3::new(2., 2., 4.),
+            world_axis: Vec3::unit_z(),
+            radians: 25_f64.to_radians(),
+        },
+    })
+    .unwrap();
+    assert!(s.body(&id("host")).unwrap().faces.len() > 6);
+
+    let target = FaceTargetV2 {
+        body: host.clone(),
+        face: top.clone(),
+    };
+    s.execute(KernelCommandV2::PushPull {
+        target: target.clone(),
+        signed_distance: 1.0,
+    })
+    .unwrap();
+    super::super::validate::validate(s.body(&id("host")).unwrap(), 1e-6).unwrap();
+
+    s.execute(KernelCommandV2::OffsetFace {
+        target: target.clone(),
+        signed_distance: 0.5,
+    })
+    .unwrap();
+    super::super::validate::validate(s.body(&id("host")).unwrap(), 1e-6).unwrap();
+
+    s.execute(KernelCommandV2::PushPullWithMode {
+        target,
+        signed_distance: -0.25,
+        mode: KernelPushPullModeV2::Extend,
+    })
+    .unwrap();
+    super::super::validate::validate(s.body(&id("host")).unwrap(), 1e-6).unwrap();
+
+    let edge = s
+        .body(&id("host"))
+        .unwrap()
+        .faces
+        .iter()
+        .find(|f| f.id == top)
+        .and_then(|f| f.outer_loop.as_ref())
+        .and_then(|lid| s.body(&id("host")).unwrap().loops.iter().find(|l| &l.id == lid))
+        .map(|l| {
+            let cid = &l.coedges[0];
+            s.body(&id("host"))
+                .unwrap()
+                .coedges
+                .iter()
+                .find(|c| &c.id == cid)
+                .unwrap()
+                .edge
+                .clone()
+        })
+        .unwrap();
+    s.execute(KernelCommandV2::MoveEdge {
+        target: EdgeTargetV2 { body: host, edge },
+        local_displacement: Vec3::new(0.2, 0.1, 0.3),
+    })
+    .unwrap();
+    super::super::validate::validate(s.body(&id("host")).unwrap(), 1e-6).unwrap();
+}

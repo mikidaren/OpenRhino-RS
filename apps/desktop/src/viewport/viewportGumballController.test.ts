@@ -52,11 +52,31 @@ it("aligns a mounted pivot to the visible face, then invalidates the custom cent
   syncGumballGeometry({...host,settings:{...host.settings,resetVersion:1}});
   expect(customPivot.current).toBeNull();
   expect(pivot.position.toArray()).toEqual([6,1,1]);
-  syncGumballGeometry({...host,settings:{...host.settings,resetVersion:1},subObjectSelection:{
+  syncGumballGeometry({...host,settings:{...host.settings,space:"object",resetVersion:1},subObjectSelection:{
     meshId:"body",centroid:[3,4,5],normal:[0,1,0],kind:"face",triangleIndices:[0],vertexIndices:[0,1,2],area:1,
   }});
   expect(pivot.position.toArray()).toEqual([3,4,5]);
   expect(new THREE.Vector3(0,0,1).applyQuaternion(pivot.quaternion).y).toBeCloseTo(1);
+  syncGumballGeometry({...host,settings:{...host.settings,space:"world",resetVersion:1},subObjectSelection:{
+    meshId:"body",centroid:[3,4,5],normal:[0,1,0],kind:"face",triangleIndices:[0],vertexIndices:[0,1,2],area:1,
+  }});
+  expect(pivot.quaternion.angleTo(new THREE.Quaternion())).toBeCloseTo(0);
+  syncGumballGeometry({...host,settings:{...host.settings,space:"object",resetVersion:1},exactSubGrip:{
+    center:[1,2,3],normal:[0,1,0],tangent:[1,0,0],
+  }});
+  expect(pivot.position.toArray()).toEqual([1,2,3]);
+  expect(new THREE.Vector3(0,0,1).applyQuaternion(pivot.quaternion).y).toBeCloseTo(1);
+  syncGumballGeometry({...host,settings:{...host.settings,space:"world",resetVersion:1},exactSubGrip:{
+    center:[1,2,3],normal:[0,1,0],tangent:[1,0,0],
+  }});
+  expect(pivot.quaternion.angleTo(new THREE.Quaternion())).toBeCloseTo(0);
+  const rotated=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1),Math.PI/4);
+  syncGumballGeometry({...host,selectedMeshIds:[],settings:{...host.settings,space:"object"},
+    auxiliary:()=>[2,2,2],auxiliaryQuaternion:()=>rotated});
+  expect(pivot.quaternion.angleTo(rotated)).toBeCloseTo(0);
+  syncGumballGeometry({...host,selectedMeshIds:[],settings:{...host.settings,space:"world"},
+    auxiliary:()=>[2,2,2],auxiliaryQuaternion:()=>rotated});
+  expect(pivot.quaternion.angleTo(new THREE.Quaternion())).toBeCloseTo(0);
   gumball.dispose();
 });
 

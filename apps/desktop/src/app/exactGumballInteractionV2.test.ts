@@ -76,4 +76,25 @@ describe("exact Gumball native batches",()=>{
     }
     expect(t.commit).not.toHaveBeenCalled();
   });
+  it("routes rotated-pivot 1D and 2D Gumball scales to scale_axis and scale_plane",()=>{
+    const t=setup();
+    const angle=30*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
+    const u=[c,s,0];
+    const f1=2;
+    const m1=[0,1,2].flatMap(i=>[0,1,2].map(j=>(i===j?1:0)+(f1-1)*u[i]*u[j]));
+    expect(t.arm()({...delta,mode:"scale",scaleMatrix:m1})).toBe(true);
+    const tf1=t.commit.mock.calls[0][0].transform;
+    expect(tf1.kind).toBe("scale_axis");
+    expect(tf1.factor).toBeCloseTo(2,12);
+    expect(Math.abs(tf1.world_axis.x*u[0]+tf1.world_axis.y*u[1]+tf1.world_axis.z*u[2])).toBeCloseTo(1,12);
+
+    const n=[0,s,c];
+    const f2=1.5;
+    const m2=[0,1,2].flatMap(i=>[0,1,2].map(j=>(i===j?f2:0)+(1-f2)*n[i]*n[j]));
+    expect(t.arm()({...delta,mode:"scale",scaleMatrix:m2})).toBe(true);
+    const tf2=t.commit.mock.calls[1][0].transform;
+    expect(tf2.kind).toBe("scale_plane");
+    expect(tf2.factor).toBeCloseTo(1.5,12);
+    expect(Math.abs(tf2.world_normal.x*n[0]+tf2.world_normal.y*n[1]+tf2.world_normal.z*n[2])).toBeCloseTo(1,12);
+  });
 });

@@ -23,7 +23,7 @@ export function createPointerRelease(
     "frontRectangleRegionAt" | "curveCoversRectangleRim" | "setHoverSnap" | "setHoverScreen" |
     "cacheHoverPick" | "pickSubObjectAt" | "singlePhysicalEdge" | "renderTokenRef" |
     "pickLightOrAnnotationAt" | "pickComponentEdges" | "computeMarqueeSelection" |
-    "computeMarqueeCurveSelection" | "containerSize" | "exactUi" | "paneRectForPreset" | "referenceInputs" | "osnapSuspended" | "activeRhinoDirection" | "activeRhinoElevator" | "beginRhinoElevator" | "clearRhinoElevator"
+    "computeMarqueeCurveSelection" | "containerSize" | "exactUi" | "paneRectForPreset" | "referenceInputs" | "osnapSuspended" | "activeRhinoDirection" | "activeRhinoElevator" | "beginRhinoElevator" | "clearRhinoElevator" | "onOpenGumballMenu"
   >,
   wrap: HTMLDivElement, groupClicks: ReturnType<typeof createWorkspaceGroupClickSeries<NativeBlockClickV2>>, refreshAfterNavigation: (event: MouseEvent) => void,
 ) {
@@ -37,7 +37,7 @@ export function createPointerRelease(
     frontRectangleRegionAt, curveCoversRectangleRim, setHoverSnap, setHoverScreen, cacheHoverPick,
     pickSubObjectAt, singlePhysicalEdge, renderTokenRef, pickLightOrAnnotationAt,
     pickComponentEdges, computeMarqueeSelection, computeMarqueeCurveSelection, containerSize,
-    exactUi, paneRectForPreset, referenceInputs, osnapSuspended, activeRhinoDirection, activeRhinoElevator, beginRhinoElevator, clearRhinoElevator,
+    exactUi, paneRectForPreset, referenceInputs, osnapSuspended, activeRhinoDirection, activeRhinoElevator, beginRhinoElevator, clearRhinoElevator, onOpenGumballMenu,
   } = host;
   const pickOwnedGeometry=(e:PointerEvent,down:DownInfo,intent:"body"|"subObject")=>{
     const current=exactBatchPostSelectV2(sessionRef.current),publish=exactUi.current.onExactMarquee;
@@ -98,6 +98,12 @@ export function createPointerRelease(
 
     if (down.button === 2) {
       const activeSession = sessionRef.current;
+      if (down.startedOnGumballRight && !down.navigationDragged && dist < 4 &&
+          down.sessionAtDown === activeSession && !activeSession &&
+          !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        onOpenGumballMenu?.({ x: e.clientX, y: e.clientY });
+        return;
+      }
       const action = viewportRightAction(down, e, dist, down.sessionAtDown === activeSession);
       if (action === "menu" && !activeSession) {
         const sketchup = down.interactionProfile === "sketchup";

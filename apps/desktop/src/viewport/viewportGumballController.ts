@@ -182,6 +182,7 @@ type GeometryHost={
   blockAxisDeg?:number;surfaceExtrude?:SurfaceExtrudeHost|null;wallCut?:WallCut;
   exactSubGrip?:import("../app/exactSubGripFrameV2").ExactSubGripFrameV2;
   auxiliaryCanExtrude?:boolean;
+  auxiliaryQuaternion?:()=>THREE.Quaternion|undefined;
   auxiliary():readonly [number,number,number]|undefined;
 };
 /** Reflect live selection in the visual pivot; no authoring selection can be minted here. */
@@ -219,21 +220,25 @@ export function syncGumballGeometry(host:GeometryHost) {
   g.setSubGripAxes?.(undefined);
   if(host.exactSubGrip){
     pivot.position.set(...host.exactSubGrip.center);
-    const normal=new THREE.Vector3(...host.exactSubGrip.normal);
-    if(host.exactSubGrip.tangent){
-      const x=new THREE.Vector3(...host.exactSubGrip.tangent),y=normal.clone().cross(x).normalize();
-      pivot.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x,y,normal));
-    }else pivot.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),normal);
+    if(host.settings.space==="object"){
+      const normal=new THREE.Vector3(...host.exactSubGrip.normal);
+      if(host.exactSubGrip.tangent){
+        const x=new THREE.Vector3(...host.exactSubGrip.tangent),y=normal.clone().cross(x).normalize();
+        pivot.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x,y,normal));
+      }else pivot.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),normal);
+    }else pivot.quaternion.identity();
     pivot.scale.set(1,1,1);pivot.updateMatrixWorld(true);g.setCanExtrude(false);g.setEnabled(true);return;
   }
   if (sub) {
     canExtrude = true;
     pivot.position.set(sub.centroid[0], sub.centroid[1], sub.centroid[2]);
     pivot.quaternion.identity();
-    const nrm = new THREE.Vector3(...sub.normal);
-    if (nrm.lengthSq() > 1e-14) {
-      nrm.normalize();
-      pivot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), nrm);
+    if (host.settings.space === "object") {
+      const nrm = new THREE.Vector3(...sub.normal);
+      if (nrm.lengthSq() > 1e-14) {
+        nrm.normalize();
+        pivot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), nrm);
+      }
     }
     pivot.scale.set(1, 1, 1);
     pivot.updateMatrixWorld(true);
@@ -251,7 +256,10 @@ export function syncGumballGeometry(host:GeometryHost) {
       const auxiliary=host.auxiliary();
       if(auxiliary){
         pivot.position.set(...auxiliary);
-        pivot.quaternion.identity();
+        if(host.settings.space==="object"){
+          const q=host.auxiliaryQuaternion?.();
+          if(q)pivot.quaternion.copy(q);else pivot.quaternion.identity();
+        }else pivot.quaternion.identity();
         pivot.scale.set(1,1,1);
         pivot.updateMatrixWorld(true);
         if(host.auxiliaryCanExtrude)g.setExactExtrudeAxes(7);else g.setCanExtrude(false);
