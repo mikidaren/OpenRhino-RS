@@ -313,6 +313,8 @@ fn extrema(body: &BrepBodyV2, k: usize) -> Result<(f64, f64)> {
 #[path = "session_batch_align.rs"]
 mod align_kernel;
 use align_kernel::align;
+#[path = "session_align_direction.rs"]
+pub(super) mod align_direction;
 fn setpt(body: &BrepBodyV2, axes: [bool; 3], point: Vec3) -> Result<BrepBodyV2> {
     if !axes.into_iter().any(|x| x) || !finite(point) {
         return Err(invalid("SetPt requires selected axes and finite target").into());
@@ -497,6 +499,7 @@ pub(super) fn transform_batch_body(body: &BrepBodyV2, op: &BatchTransformV2) -> 
             anchor,
             world_coordinate,
         } => align(body, *world_axis, *anchor, *world_coordinate),
+        BatchTransformV2::AlignAlong {world_direction,world_reference,anchor} => align_direction::Direction::new(*world_direction,*world_reference)?.body(body,*anchor),
         BatchTransformV2::SetPt { axes, world_point } => setpt(body, *axes, *world_point),
     }
 }

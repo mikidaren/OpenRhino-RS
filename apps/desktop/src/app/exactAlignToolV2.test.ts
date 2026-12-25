@@ -42,8 +42,8 @@ describe("native World Top Align helper (no UI binding)",()=>{
     f.select(["a","b"]);f.curve();expect(f.tool.confirmSelection().kind).toBe("refused");
     expect(f.execute).not.toHaveBeenCalled();
   });
-  it("refuses a skewed plane even when its display name says World Top",()=>{
-    const f=fixture();f.change({cplane:{...WORLD_FRONT_CPLANE,yAxis:[0,.6,.8],name:"World Top"}});
+  it("refuses a collinear basis even when its display name says World Top",()=>{
+    const f=fixture();f.change({cplane:{...WORLD_FRONT_CPLANE,yAxis:[1,0,0],name:"World Top"}});
     expect(f.tool.start().kind).toBe("refused");expect(f.execute).not.toHaveBeenCalled();
   });
   it.each([[WORLD_FRONT_CPLANE,"Top","z",9],[{...WORLD_FRONT_CPLANE,xAxis:[0,1,0] as [number,number,number]},"Left","y",8]])("maps the active elevation CPlane for bodies/sheets/curves/points",async(cp,mode,axis,value)=>{
@@ -54,6 +54,14 @@ describe("native World Top Align helper (no UI binding)",()=>{
     }})});tool.start();tool.confirmSelection();tool.chooseMode(String(mode));await tool.reference([5,8,9],frame);
     expect(execute).toHaveBeenCalledWith({documentId:"doc",revision:1},{type:"transform_batch",targets:ids.map(id=>({kind:"entity",id})),
       transform:{kind:"align",anchor:mode==="Top"?"max":"min",world_axis:axis,world_coordinate:value}});
+  });
+  it("uses the active tilted 3-point plane rather than the nearest world axis",async()=>{
+    const f=fixture();f.change({cplane:{name:"Roof",origin:[4,1,2],xAxis:[.6,0,.8],yAxis:[0,1,0]}});
+    f.tool.start();f.tool.confirmSelection();f.tool.chooseMode("Left");
+    const guide=f.tool.guide([7,4,6],f.frame())!;expect(guide.direction).toEqual([0,1,0]);
+    expect(guide.origin).toEqual([7,1,6]);await f.tool.reference([7,4,6],f.frame());
+    expect(f.execute.mock.calls[0]![1].transform).toEqual({kind:"align_along",world_direction:{x:.6,y:0,z:.8},
+      world_reference:{x:7,y:4,z:6},anchor:"min"});
   });
   it.each(["escape","revision","owner","selection","view","stalePoint"])("does not publish on %s",async(reason)=>{
     const f=fixture();f.tool.start();f.tool.confirmSelection();f.tool.chooseMode("Left");const before=f.frame();

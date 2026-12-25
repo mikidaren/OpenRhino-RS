@@ -116,6 +116,11 @@ pub enum BatchTransformV2 {
         anchor: BatchAlignAnchorV2,
         world_coordinate: f64,
     },
+    /// Align a native anchor to the plane through world_reference normal to
+    /// world_direction. The axis need not be unit or cardinal.
+    AlignAlong {
+        world_direction: Vec3, world_reference: Vec3, anchor: BatchAlignAnchorV2,
+    },
     SetPt {
         axes: [bool; 3],
         world_point: Vec3,
