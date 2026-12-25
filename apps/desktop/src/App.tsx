@@ -69,7 +69,7 @@ import { workbenchStepExportV2 } from "./app/workbenchExportOptionsV2";
 
 import type { ConfirmedExactNewV2 } from "./app/projectIngress";
 import { createExchangeExport } from "./app/projectExchangeExport";
-import { collectWorkspaceLayers,createLayerPanelActions,inspectWorkspaceLayers,quickWorkspaceLayers } from "./app/workspaceLayers";
+import { collectWorkspaceLayers,createLayerPanelActions,inspectWorkspaceLayers,quickWorkspaceLayers,workspaceLayerObjectCounts } from "./app/workspaceLayers";
 import { createProjectIngress } from "./app/projectIngress";
 import { createProjectReplace,createProjectSave,downloadProject } from "./app/projectPersistence";
 import { useLocalProjectAutosave } from "./app/localProjectAutosave";
@@ -5152,8 +5152,8 @@ export default function App() {
   );
 
   const layerObjectCounts = useMemo<Record<string, number>>(
-    () => Object.fromEntries(layerInfos.map((info) => [info.name, info.meshIds.length + info.curveIds.length])),
-    [layerInfos],
+    () => workspaceLayerObjectCounts(layerInfos, viewV2?.view),
+    [layerInfos, viewV2?.view],
   );
 
   const selectActiveLayer = (name: string) => {

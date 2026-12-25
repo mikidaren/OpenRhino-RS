@@ -48,6 +48,15 @@ export function collectWorkspaceLayers(layers: readonly LayerState[], allMeshesR
     return Array.from(map.values());
 }
 
+export function workspaceLayerObjectCounts(layerInfos: readonly LayerInfo[], exact?: KernelReadProjectionV2): Record<string, number> {
+  const counts = Object.fromEntries(layerInfos.map((info) => [info.name, info.meshIds.length + info.curveIds.length]));
+  if (exact && exact.documentGraph?.status !== "ready") {
+    const n = exact.caches.length + (exact.curveCaches?.length ?? 0) + (exact.pointCaches?.length ?? 0);
+    if (n > 0) counts.Default = (counts.Default ?? 0) + n;
+  }
+  return counts;
+}
+
 
 function appendNativeLayerRows(map:Map<string,LayerInfo>, graph:ExactDocumentGraphV2, exact:KernelReadProjectionV2) {
   const native=new Map<string,LayerInfo>(), curveIds=new Set([...(exact.curveCaches??[]),...(exact.pointCaches??[])].map(c=>c.entityId));

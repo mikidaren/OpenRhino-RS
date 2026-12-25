@@ -844,12 +844,28 @@ export function computeInteractivePoint(
       const snap=ctx.findOsnapHit(clientX,clientY,preset);
       if(snap){
         const h=dotPt([snap.point[0]-basePoint[0],snap.point[1]-basePoint[1],snap.point[2]-basePoint[2]],axis);
-        const point:[number,number,number]=[basePoint[0]+h*axis[0],basePoint[1]+h*axis[1],basePoint[2]+h*axis[2]];
-        return point.every(Number.isFinite)?{point,snap}:null;
+        if(session.commandName!=="Box"||Math.abs(h)>1e-6){
+          const point:[number,number,number]=[basePoint[0]+h*axis[0],basePoint[1]+h*axis[1],basePoint[2]+h*axis[2]];
+          return point.every(Number.isFinite)?{point,snap}:null;
+        }
       }
     }
     const point=surfaceDistancePoint(basePoint,axis,ray.ray,a.gridSnap?step:0);
-    return point?{point,snap:null}:null;
+    if(point)return {point,snap:null};
+    if(session.exactBoxPlane&&session.commandName==="Box"){
+      const axisVec=new THREE.Vector3(...axis);
+      if(Math.abs(ray.ray.direction.dot(axisVec))>0.999){
+        const baseVec=new THREE.Vector3(...basePoint);
+        const hit=new THREE.Vector3();
+        if(ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(axisVec,baseVec),hit)!==null&&
+           hit.clone().sub(ray.ray.origin).dot(ray.ray.direction)>0){
+          let h=hit.distanceTo(baseVec);
+          if(a.gridSnap&&step>0)h=Math.round(h/step)*step;
+          if(h>1e-9)return {point:[basePoint[0]+axis[0]*h,basePoint[1]+axis[1]*h,basePoint[2]+axis[2]*h],snap:null};
+        }
+      }
+    }
+    return null;
   }
 
   /* Osnap FIRST — before any plane intersection, in every constraint.
@@ -946,7 +962,7 @@ export function computeInteractivePoint(
 
   if (session.pickConstraint.kind === "height") {
     const base = session.pickConstraint.basePoint;
-    if (snap) {
+    if (snap && (session.commandName !== "Box" || Math.abs(snap.point[2] - base[2]) > 1e-6)) {
       /* Roof-corner Z wins: keep base X/Y, snap height straight to it. */
       return { point: [base[0], base[1], snap.point[2]], snap };
     }
@@ -954,7 +970,16 @@ export function computeInteractivePoint(
     /* Vertical plane through basePoint, normal = horizontal camera forward. */
     const normal = new THREE.Vector3(camDir.x, camDir.y, 0);
     if (normal.lengthSq() < 1e-8) {
-      /* Top view looks along Z: height on a vertical plane is degenerate. */
+      /* Top/Bottom view looks along Z: map radial drag distance to positive height for Box. */
+      if (session.commandName === "Box") {
+        const xyHit = new THREE.Vector3();
+        if (ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -base[2]), xyHit) !== null &&
+            xyHit.clone().sub(ray.ray.origin).dot(ray.ray.direction) > 0) {
+          let h = Math.hypot(xyHit.x - base[0], xyHit.y - base[1]);
+          if (a.gridSnap && step > 0) h = Math.round(h / step) * step;
+          if (h > 1e-9) return { point: [base[0], base[1], base[2] + h], snap: null };
+        }
+      }
       return { point: [base[0], base[1], base[2]], snap: null };
     }
     normal.normalize();
@@ -1071,7 +1096,7 @@ export function computeInteractivePoint(
     return [p[0], isFrontBack ? p[2] : p[1]];
   }
   let [u, v] = toUV(hit.toArray());
-  const fixed = isFrontBack ? hit.y : isRightLeft ? hit.x : hit.z;
+  const fixed = isFrontBack ? hit.y : isRightLeft ? hit.x : !frame && (a.planar || boxBaseCorner) && last ? last[2] : hit.z;
   const lastPair = last ? toUV(last) : null;
   let lockAxis: "u" | "v" | null = null;
   let orthoLockedPoint: [number, number] | null = null;
@@ -1080,18 +1105,20 @@ export function computeInteractivePoint(
   const orthoActive = pointerOrtho(a.ortho,shiftKey);
   const orthoAngleDegRaw = finiteOr(ctx.options?.modelingAids.orthoAngleDeg, 90);
   const orthoAngleDeg = orthoAngleDegRaw > 0 ? orthoAngleDegRaw : 90;
-  if(session.exactBoxPlane&&boxBaseCorner&&shiftKey&&lastPair){
+  if(boxBaseCorner&&shiftKey&&lastPair){
     const du=u-lastPair[0],dv=v-lastPair[1],size=Math.max(Math.abs(du),Math.abs(dv));
     u=lastPair[0]+Math.sign(du||1)*size;v=lastPair[1]+Math.sign(dv||1)*size;
   } else if (orthoActive && lastPair) {
     const [lastU, lastV] = lastPair;
     if (orthoAngleDeg >= 89) {
-      if (Math.abs(u - lastU) >= Math.abs(v - lastV)) {
-        v = lastV;
-        lockAxis = "v";
-      } else {
-        u = lastU;
-        lockAxis = "u";
+      if (!boxBaseCorner) {
+        if (Math.abs(u - lastU) >= Math.abs(v - lastV)) {
+          v = lastV;
+          lockAxis = "v";
+        } else {
+          u = lastU;
+          lockAxis = "u";
+        }
       }
     } else {
       const dx0 = u - lastU;

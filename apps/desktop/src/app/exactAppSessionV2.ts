@@ -284,12 +284,17 @@ export async function runExactAppPrimitiveV2(ports: {
     if(original&&(!lease||!original.controller.canSave()))return refuse();
     const pinned=original&&lease?{owner:original,lease}:undefined;
     let settled=false,ready:Ready|undefined;
-    const valid=()=>ports.valid()&&(!pinned||current(pinned))&&(!settled||!!ready&&current(ready));
+    const valid=()=>ports.valid()&&(!pinned||current(pinned))&&(!settled||(ready?current(ready):!pinned&&!operation.active()));
     // Arm before constructing/opening a worker. Until the final point only
     // the viewport and document guards are needed, not a Rust lease.
     const opening=Promise.resolve().then(()=>valid()?prepare():undefined)
       .then(r=>{ready=r; settled=true;},()=>{settled=true;});
-    ports.arm(async pick=>{await opening; if(!valid())return refuse(); await submit(ready,pick);},valid);
+    ports.arm(async pick=>{
+      await opening;
+      if(!ready&&!pinned&&!operation.active()&&ports.valid()&&ports.eligible())ready=await prepare();
+      if(!ready||!current(ready))return refuse();
+      await submit(ready,pick);
+    },valid);
     return;
   }
   return submit(await prepare(),{intent:input.intent,frame:exactFrameFromCPlaneV2(plane)});

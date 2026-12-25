@@ -165,4 +165,17 @@ describe("exact primitive worker ownership",()=>{
     expect(f.clients.flatMap(c=>c.calls)).not.toContain("execute");
     expect(f.report).not.toHaveBeenCalledWith("published");
   });
+
+  it("retries cold-start open on final point when initial warmup transiently fails",async()=>{
+    let failWarmup=true;
+    const f=fixture(undefined,async()=>{if(failWarmup)throw Error("transient");});
+    await f.box();
+    const [submit,current]=f.arm.mock.calls[0];
+    await Promise.resolve();await Promise.resolve();
+    expect(current()).toBe(true);
+    failWarmup=false;
+    await submit(pick);
+    expect(f.report).toHaveBeenCalledWith("published");
+    expect(f.operation.current()?.revision).toBe(1);
+  });
 });

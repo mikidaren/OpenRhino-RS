@@ -104,6 +104,8 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   }
   const layerCurrent=()=>creation?.current()??lineLayerReady();
   const effectivePlane=()=>effectiveCPlaneForPane(cplaneRef.current,ports.readPane?.()??"perspective");
+  if(name==="Box"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession&&
+    interactiveSessionRef.current?.commandName==="Box"&&interactiveSessionRef.current.pickedPoints.length===0)return;
   primitiveGate.reset();
   featurePicker.cancel(false);
   const rhino=viewportInteractionProfile()==="rhino";
