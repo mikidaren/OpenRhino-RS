@@ -14,6 +14,20 @@ const setup=(eligibleBlank:boolean,owner:boolean)=>{
 };
 afterEach(()=>setViewportInteractionProfile("rhino"));
 describe("no unsafe empty native command fallback",()=>{
+  it("heals only the selected SketchUp edge without removing its owner",async()=>{
+    setViewportInteractionProfile("sketchup");
+    const f=setup(false,true),execute=vi.fn(async()=>({kind:"published"})),clear=vi.fn();
+    const pick={bodyId:"panel",kind:"edge",id:"divider",documentId:"d",revision:0};
+    const current={...view,caches:[{}]},snapshot={view:current,body:{pick,intent:"subObject"}};
+    Object.assign(f.parsed.exactV2,{locked:()=>true,active:()=>({controller:{execute}}),current:()=>({documentId:"d",revision:0})});
+    Object.assign(f.parsed,{featurePicker:{cancel:vi.fn()},exactCurveEdit:{cancel:vi.fn()},exactSurface:{cancel:vi.fn()},solidTool:{cancel:vi.fn()},
+      documentStore:{getKernelReadProjectionV2:()=>current},viewV2:{view:current,owns:(p:unknown)=>p===pick},
+      clearExactSelectionV2:clear,exactPicks:{get:()=>snapshot}});
+    await runParsedCommandV2(f.parsed,resolveSketchCommandInput("Delete",true,false,{})!);
+    expect(execute).toHaveBeenCalledWith({documentId:"d",revision:0},{type:"heal_edge",target:{body:"panel",edge:"divider"}});
+    expect(clear).toHaveBeenCalledOnce();
+    expect(f.body).not.toHaveBeenCalled();
+  });
   it.each(["SuperLine","Line","L"])("routes SketchUp %s only to the exact pencil",async command=>{
     setViewportInteractionProfile("sketchup");
     const f=setup(false,true),start=vi.fn(),owner={};

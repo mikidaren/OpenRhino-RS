@@ -275,6 +275,19 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   if(name==="ExtrudeCrvSolid"){log("info",name+": use a writable exact Rhino document with a closed planar curve.");return;}
   if(!isExactSolidFeatureV2(name))solidTool.cancel(); if(locked&&isExactSurfaceFeatureV2(name)&&!isExactJsonCommandDraft(name+" "+raw)){exactCurveEdit.cancel(false);if(!parsed.inMacro&&!ownsAiSession)exactSurface.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(effectivePlane()),creation);else log("info","Exact "+name+" needs ordered viewport picks, not a macro.");return;} if(!locked&&(name==="PlanarSrf"||name==="Loft")&&!isExactJsonCommandDraft(name+" "+raw)&&viewportInteractionProfile()==="rhino"&&exactEligible()){log("info","Exact "+name+": draw or select exact curves first. No geometry changed.");return;} exactSurface.cancel(false); if(locked&&isExactCurveEditV2(name)){if(!parsed.inMacro&&!ownsAiSession)exactCurveEdit.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(cplaneRef.current));else log("info","Exact "+name+" needs ordered viewport picks, not a macro.");return;} exactCurveEdit.cancel(false); if(isExactCurveV2(name)&&(locked||viewportInteractionProfile()==="rhino"&&exactEligible())){const plane=cplaneRef.current,units=rhinoOptionsRef.current.units,session=documentStore.session,rev=documentStore.revision;return executeExactAppCurveV2(exactV2,name,raw,units,effectivePlane(),uid("curve"),exactEligible,()=>documentStore.session===session&&documentStore.revision===rev&&cplaneRef.current===plane&&rhinoOptionsRef.current.units===units&&layerCurrent()&&!interactiveSessionRef.current&&ownsAiSession?.()!==false,log,creation);} if(locked&&name==="Delete"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession){
     const snapshot=exactPicks.get(),owner=exactV2.active(),lease=exactV2.current(),view=documentStore.getKernelReadProjectionV2();
+    const edge=snapshot.body?.intent==="subObject"?snapshot.body.pick:undefined;
+    if(!rhino&&edge?.kind==="edge"){
+      if(!owner||!lease||!viewV2||!view||view!==snapshot.view||view!==viewV2.view||!viewV2.owns(edge)||
+        view.documentId!==lease.documentId||view.revision!==lease.revision){
+        log("info","SuperLine: select the divider again.");return;
+      }
+      const result=await owner.controller.execute(lease,{type:"heal_edge",target:{body:edge.bodyId,edge:edge.id}});
+      if(result.kind==="published"){
+        if(exactPicks.get()===snapshot)clearExactSelectionV2();
+        log("result",lang==="zh-CN"?"已删除分界边并合面。":"Removed divider and healed coplanar faces.");
+      }else log("info",result.kind==="rejected"&&result.message||"Select a divider between coplanar faces.");
+      return;
+    }
     const targets=view&&view===viewV2?.view?resolveExactBatchSelectionV2(snapshot,viewV2)?.targets:undefined;
     if(!targets||!owner||!lease||snapshot.view?.documentId!==lease.documentId||snapshot.view?.revision!==lease.revision){
       log("info",lang==="zh-CN"?"删除：请选择可编辑的精确实体或曲线。":"Delete: select editable exact bodies or curves.");return;

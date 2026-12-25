@@ -5,6 +5,17 @@ use super::*;
 mod topology;
 
 impl KernelSessionV2 {
+    pub(super) fn prepare_heal_edge(
+        &self, target: super::super::command::EdgeTargetV2,
+    ) -> Result<Option<EntityEdit>> {
+        let key = EntityIdV2::from(&target.body);
+        self.check_exact_edit_access(std::slice::from_ref(&key))?;
+        let edited = topology::merge_at(self.body(&key)?, GEOMETRY_TOLERANCE, Some(&target.edge))?
+            .ok_or_else(|| edit::parameter("edge", "Choose an internal divider between two coplanar faces."))?;
+        self.update_body(&key, edited.body, edited.evolution)
+    }
+
+
     pub(super) fn prepare_merge_all_coplanar_faces(
         &self,
         targets: Vec<EntityIdV2>,

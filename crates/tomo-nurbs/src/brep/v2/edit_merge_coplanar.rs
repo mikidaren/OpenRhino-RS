@@ -318,10 +318,15 @@ fn group(
     Ok(())
 }
 pub(super) fn merge(b: &BrepBodyV2, t: f64) -> R<Option<edit::EditedBody>> {
+    merge_at(b,t,None)
+}
+
+pub(super) fn merge_at(b:&BrepBodyV2,t:f64,edge:Option<&EdgeId>)->R<Option<edit::EditedBody>>{
     validate::validate(b, t)?;
     let k = Links::new(b);
     let mut adj = vec![Set::new(); b.faces.len()];
     for (i, c) in b.coedges.iter().enumerate() {
+        if edge.is_some_and(|id| id != &c.edge) {continue;}
         let Some(j) = c.twin.as_ref().map(|u| k.uses[u]) else {
             continue;
         };

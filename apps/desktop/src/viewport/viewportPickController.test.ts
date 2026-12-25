@@ -46,6 +46,13 @@ function fixture(curves=false, grouped=false) {
   return {view,host,down,pointer,display,picked,blocked,pickedCurve,readLease};
 }
 
+it("selects a SketchUp divider as a kernel edge with a plain click",()=>{
+  const h=fixture();
+  expect(pickKernelAt(h.host,{...h.pointer,clientY:.001},{...h.down,interactionProfile:"sketchup"},"body")).toBe(true);
+  expect(h.picked).toHaveBeenCalledWith(expect.objectContaining({kind:"edge",bodyId:"body",id:"edge"}),"subObject");
+  h.display.dispose();
+});
+
 it("hands off the actual minted face and edge and consumes a blocked exact hit",()=>{
   const h=fixture();
   expect(pickKernelAt(h.host,h.pointer,h.down,"body")).toBe(true);

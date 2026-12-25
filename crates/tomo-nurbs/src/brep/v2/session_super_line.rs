@@ -432,6 +432,30 @@ mod tests {
         assert_eq!(counts(&s), (9, 0));
     }
     #[test]
+    fn erase_only_one_of_two_dividers() {
+        let mut s = KernelSessionV2::new("heal").unwrap();
+        square(&mut s, 0, 0., 6.);
+        for (i, x) in [2., 4.].into_iter().enumerate() {
+            stroke(&mut s, 4 + i, point(x, 0.), point(x, 6.))
+        }
+        let b = s.entities().next().unwrap().1.body().unwrap();
+        let edge = b
+            .coedges
+            .iter()
+            .find(|c| c.twin.is_some())
+            .unwrap()
+            .edge
+            .clone();
+        let target = crate::brep::v2::command::EdgeTargetV2 {
+            body: b.id.clone(),
+            edge,
+        };
+        s.execute(KernelCommandV2::HealEdge { target }).unwrap();
+        assert_eq!(counts(&s), (2, 0));
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(counts(&s), (3, 0));
+    }
+    #[test]
     fn star_produces_six_cells() {
         let mut s = KernelSessionV2::new("star").unwrap();
         let p = |i: usize| {
