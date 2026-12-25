@@ -120,6 +120,17 @@ fn curve(cp: &[ControlPoint]) -> R<NurbsCurve> {
 fn generate(id: BodyId, placement: RigidPlacement, p: Profile, t: f64) -> R<BrepBodyV2> {
     let p = p.checked(t)?;
     let sections = p.sections()?;
+    generate_sections(id, placement, sections, p.h)
+}
+/// Shared exact ruled-side and horizontal cap construction. The caller owns
+/// the simple oriented ring proof and its two homothetic sections.
+pub(super) fn generate_sections(
+    id: BodyId,
+    placement: RigidPlacement,
+    sections: [Vec<Vec<ControlPoint>>; 2],
+    height: f64,
+) -> R<BrepBodyV2> {
+    let n = sections[0].len();
     let mut b = Builder::new(id, placement)?;
     for ring in &sections {
         for cp in ring {
@@ -129,8 +140,8 @@ fn generate(id: BodyId, placement: RigidPlacement, p: Profile, t: f64) -> R<Brep
     let mut rims = Vec::new();
     for (z, ring) in sections.iter().enumerate() {
         for (i, cp) in ring.iter().enumerate() {
-            let a = z * 8 + i;
-            let q = z * 8 + (i + 1) % 8;
+            let a = z * n + i;
+            let q = z * n + (i + 1) % n;
             rims.push(if cp.len() == 2 {
                 b.line(a, q)
             } else {
@@ -138,9 +149,9 @@ fn generate(id: BodyId, placement: RigidPlacement, p: Profile, t: f64) -> R<Brep
             });
         }
     }
-    let rails = (0..8).map(|i| b.line(i, 8 + i)).collect::<Vec<_>>();
-    for i in 0..8 {
-        let j = (i + 1) % 8;
+    let rails = (0..n).map(|i| b.line(i, n + i)).collect::<Vec<_>>();
+    for i in 0..n {
+        let j = (i + 1) % n;
         let lo = &sections[0][i];
         let hi = &sections[1][i];
         let (degree, knots) = if lo.len() == 2 {
@@ -157,7 +168,7 @@ fn generate(id: BodyId, placement: RigidPlacement, p: Profile, t: f64) -> R<Brep
             [
                 (rims[i], Forward, uv([0., 0.], [1., 0.])),
                 (rails[j], Forward, uv([1., 0.], [1., 1.])),
-                (rims[8 + i], Reversed, uv([1., 1.], [0., 1.])),
+                (rims[n + i], Reversed, uv([1., 1.], [0., 1.])),
                 (rails[i], Reversed, uv([0., 1.], [0., 0.])),
             ],
         );
@@ -173,28 +184,32 @@ fn generate(id: BodyId, placement: RigidPlacement, p: Profile, t: f64) -> R<Brep
             }
         } else {
             Plane {
-                origin: Vec3::new(0., 0., p.h),
+                origin: Vec3::new(0., 0., height),
                 ..Plane::xy()
             }
         };
-        let a = if lower {
-            p.b
-        } else {
-            exact(exact_mul(p.a, p.s))?
-        };
-        let y = if lower {
-            p.a
-        } else {
-            exact(exact_mul(p.b, p.s))?
-        };
-        let domain = SurfaceDomain {
-            u: ParameterRange { min: -a, max: a },
-            v: ParameterRange { min: -y, max: y },
-        };
         let chart = |v: Vec3| if lower { [v.y, v.x] } else { [v.x, v.y] };
+        let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for point in sections[layer].iter().flatten() {
+            let q = chart(point.pos);
+            for j in 0..2 {
+                low[j] = low[j].min(q[j]);
+                high[j] = high[j].max(q[j]);
+            }
+        }
+        let domain = SurfaceDomain {
+            u: ParameterRange {
+                min: low[0],
+                max: high[0],
+            },
+            v: ParameterRange {
+                min: low[1],
+                max: high[1],
+            },
+        };
         let mut trims = Vec::new();
-        for j in 0..8 {
-            let i = if lower { 7 - j } else { j };
+        for j in 0..n {
+            let i = if lower { n - 1 - j } else { j };
             let cp = &sections[layer][i];
             let points = if lower {
                 cp.iter().rev().copied().collect::<Vec<_>>()
@@ -218,7 +233,7 @@ fn generate(id: BodyId, placement: RigidPlacement, p: Profile, t: f64) -> R<Brep
                 }
             };
             trims.push((
-                rims[layer * 8 + i],
+                rims[layer * n + i],
                 if lower { Reversed } else { Forward },
                 trim,
             ));

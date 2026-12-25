@@ -363,6 +363,18 @@ pub enum KernelCommandV2 {
         height: f64,
         top_scale: f64,
     },
+    /// Exact closed tapered quarter-annular band with a positive homothety.
+    RoundedCornerBandLoft {
+        id: BodyId,
+        #[serde(deserialize_with = "super::migrate::strict_stream_v2::placement")]
+        placement: RigidPlacement,
+        center: [f64;2],
+        outer_radius: f64,
+        inner_radius: f64,
+        height: f64,
+        top_scale: f64,
+        quadrant: u8,
+    },
     /// Exact closed rational section sweep of a strictly convex CCW polygon.
     SectionSweep {
         id: BodyId,
@@ -912,7 +924,7 @@ impl KernelCommandV2 {
         use KernelCommandV2::*;
         match self {
             ReplaceExact { .. } | EdgeSrf { .. } | MergeAllCoplanarFaces { .. } | DivideCurve { .. } | Point { .. } | PointBatch { .. } | Box { .. } | BoxMm { .. } | BoxBoundsMm { .. } | ExtrudeOrthogonalPrismMm { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Line { .. }
-            | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. } | RoundedRectangleLoft { .. } | ExtrudeProfileOptions { .. } | ExtrudeProfileToBoundary { .. }
+            | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. } | RoundedRectangleLoft { .. } | RoundedCornerBandLoft { .. } | ExtrudeProfileOptions { .. } | ExtrudeProfileToBoundary { .. }
             | Polyline { .. } | Rectangle { .. } | Circle { .. } | Arc { .. } | NurbsCurve { .. }
             | PlanarSrf { .. } | ExtrudeProfile { .. } | LoftSections { .. }
             | ImportBrep { .. } | ImportBrepBatch { .. } | ImportStep { .. } | Import3dmDocument { .. } | CurveEdit { .. } | DocumentEdit { .. }
