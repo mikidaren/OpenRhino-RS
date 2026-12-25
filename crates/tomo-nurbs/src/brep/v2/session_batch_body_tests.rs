@@ -115,16 +115,37 @@ fn world_scale_eigenspace_and_survey_exactness() {
     .unwrap();
     check(&b, &r, 48.);
     assert_eq!(extrema(&r, 0).unwrap(), (1e8 - 6., 1e8));
-    assert!(transform_batch_body(
-        &b,
-        &BatchTransformV2::ScaleReference {
-            world_pivot: p,
-            axes: [true, false, false],
-            reference_length: 3.,
-            target_length: 1.
-        }
-    )
-    .is_err());
+        let third = transform_batch_body(
+            &b,
+            &BatchTransformV2::ScaleReference {
+                world_pivot: p,
+                axes: [true, false, false],
+                reference_length: 3.,
+                target_length: 1.,
+            },
+        )
+        .unwrap();
+        assert!((volume_centroid(&third, GEOMETRY_TOLERANCE).unwrap().volume - 8.).abs() < 1e-6);
+        assert!(transform_batch_body(
+            &b,
+            &BatchTransformV2::ScaleReference {
+                world_pivot: p,
+                axes: [true, false, false],
+                reference_length: 3.,
+                target_length: 0.,
+            }
+        )
+        .is_err());
+        assert!(transform_batch_body(
+            &b,
+            &BatchTransformV2::ScaleReference {
+                world_pivot: p,
+                axes: [true, false, false],
+                reference_length: f64::NAN,
+                target_length: 1.,
+            }
+        )
+        .is_err());
     let mut c = box_at(Vec3::zero(), false);
     c.placement = RigidPlacement::try_from(Plane {
         origin: Vec3::zero(),
@@ -318,4 +339,127 @@ fn general_rotate_mirror_scale_axis_and_scale_plane_work_on_boxes_and_rotated_bo
     )
     .unwrap();
     validate::validate(&scaled2d, GEOMETRY_TOLERANCE).unwrap();
+}
+
+#[test]
+fn non_dyadic_scale_supports_analytic_cylinder_cone_sphere_hemisphere_and_torus() {
+    let origin_p = RigidPlacement::try_from(Plane::xy()).unwrap();
+    let cyl = primitives::create_cylinder(BodyId("cyl".into()), origin_p, 2., 5.).unwrap();
+    let cyl_axial = transform_batch_body(
+        &cyl,
+        &BatchTransformV2::Scale {
+            world_pivot: Vec3::zero(),
+            factors: Vec3::new(1., 1., 1.79),
+        },
+    )
+    .unwrap();
+    validate::validate(&cyl_axial, GEOMETRY_TOLERANCE).unwrap();
+    assert!(
+        (volume_centroid(&cyl_axial, GEOMETRY_TOLERANCE).unwrap().volume
+            - std::f64::consts::PI * 4. * 5. * 1.79)
+            .abs()
+            < 1e-5
+    );
+    let cyl_radial = transform_batch_body(
+        &cyl,
+        &BatchTransformV2::Scale {
+            world_pivot: Vec3::zero(),
+            factors: Vec3::new(1.35, 1.35, 1.),
+        },
+    )
+    .unwrap();
+    validate::validate(&cyl_radial, GEOMETRY_TOLERANCE).unwrap();
+    assert!(
+        (volume_centroid(&cyl_radial, GEOMETRY_TOLERANCE).unwrap().volume
+            - std::f64::consts::PI * (2.0_f64 * 1.35).powi(2) * 5.)
+            .abs()
+            < 1e-5
+    );
+    let cyl_uniform = transform_batch_body(
+        &cyl,
+        &BatchTransformV2::Scale {
+            world_pivot: Vec3::zero(),
+            factors: Vec3::new(0.73, 0.73, 0.73),
+        },
+    )
+    .unwrap();
+    validate::validate(&cyl_uniform, GEOMETRY_TOLERANCE).unwrap();
+    assert!(transform_batch_body(
+        &cyl,
+        &BatchTransformV2::Scale {
+            world_pivot: Vec3::zero(),
+            factors: Vec3::new(1.5, 1., 1.),
+        }
+    )
+    .is_err());
+
+    let cone = primitives::create_cone(BodyId("cone".into()), origin_p, 2., 4.).unwrap();
+    let cone_axial = transform_batch_body(
+        &cone,
+        &BatchTransformV2::Scale {
+            world_pivot: Vec3::zero(),
+            factors: Vec3::new(1., 1., 1.79),
+        },
+    )
+    .unwrap();
+    validate::validate(&cone_axial, GEOMETRY_TOLERANCE).unwrap();
+    let cone_radial = transform_batch_body(
+        &cone,
+        &BatchTransformV2::Scale {
+            world_pivot: Vec3::zero(),
+            factors: Vec3::new(1.35, 1.35, 1.),
+        },
+    )
+    .unwrap();
+    validate::validate(&cone_radial, GEOMETRY_TOLERANCE).unwrap();
+    let cone_uniform = transform_batch_body(
+        &cone,
+        &BatchTransformV2::Scale {
+            world_pivot: Vec3::zero(),
+            factors: Vec3::new(0.73, 0.73, 0.73),
+        },
+    )
+    .unwrap();
+    validate::validate(&cone_uniform, GEOMETRY_TOLERANCE).unwrap();
+
+    let sphere = primitives::create_sphere(BodyId("sph".into()), origin_p, 2.).unwrap();
+    let sphere_uniform = transform_batch_body(
+        &sphere,
+        &BatchTransformV2::Scale {
+            world_pivot: Vec3::zero(),
+            factors: Vec3::new(0.73, 0.73, 0.73),
+        },
+    )
+    .unwrap();
+    validate::validate(&sphere_uniform, GEOMETRY_TOLERANCE).unwrap();
+    assert!(transform_batch_body(
+        &sphere,
+        &BatchTransformV2::Scale {
+            world_pivot: Vec3::zero(),
+            factors: Vec3::new(1.5, 1., 1.),
+        }
+    )
+    .is_err());
+
+    let hemi = primitives::create_hemisphere(BodyId("hemi".into()), origin_p, 2.).unwrap();
+    let hemi_uniform = transform_batch_body(
+        &hemi,
+        &BatchTransformV2::Scale {
+            world_pivot: Vec3::zero(),
+            factors: Vec3::new(0.75, 0.75, 0.75),
+        },
+    )
+    .unwrap();
+    validate::validate(&hemi_uniform, GEOMETRY_TOLERANCE).unwrap();
+
+    let torus = primitives::create_torus(BodyId("torus".into()), origin_p, 5., 1.).unwrap();
+    let torus_uniform = transform_batch_body(
+        &torus,
+        &BatchTransformV2::Scale {
+            world_pivot: Vec3::zero(),
+            factors: Vec3::new(0.73, 0.73, 0.73),
+        },
+    )
+    .unwrap();
+    validate::validate(&torus_uniform, GEOMETRY_TOLERANCE).unwrap();
 }

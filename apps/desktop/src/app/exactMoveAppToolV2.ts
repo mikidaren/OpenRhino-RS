@@ -5,7 +5,7 @@ import {explicitMoveDelta} from "./exactMoveMillimetresV2";
 import {explicitOptions} from "./exactTypedEditV2";
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
 import {startInteractiveSession} from "../rhino/interactive";
-import {exactSelectionTransformGhostV2,transformGhostCenter} from "./exactTransformGhostV2";
+import {exactSelectionTransformGhostV2,exactSubobjectTransformGhostV2,transformGhostCenter} from "./exactTransformGhostV2";
 import {resolveExactBatchSelectionV2} from "./exactBatchTargetsV2";
 import {useEffect,useMemo,useRef} from "react";
 import type {MeasurementUnit} from "../core/measurement";
@@ -107,7 +107,8 @@ export function createExactMoveAppToolV2(ports:()=>ExactMoveToolPortsV2){
       }
       const subobject=current&&resolveExactSubobjectSelectionV2(current.selection,current.binding);
       if(current&&subobject){
-        transform.start(name,{id:subobject.pick.id,name:subobject.pick.id,layer:"Default",color:[1,0.85,0.3],positions:[subobject.center],normals:[[0,0,1]],indices:[],edges:[]},current,undefined,options,subobject);
+        const cache=current.binding.view.caches.find(c=>c.bodyId===subobject.pick.bodyId);
+        transform.start(name,exactSubobjectTransformGhostV2(cache,subobject.pick,subobject.center),current,undefined,options,subobject);
         return;
       }
       const frame=host.readFrame?.();
