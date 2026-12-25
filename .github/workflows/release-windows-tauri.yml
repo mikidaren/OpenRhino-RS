@@ -8,16 +8,27 @@ on:
         required: false
         type: string
         default: ""
+  # A workflow/probe change must prove a real install, not just parse as YAML.
+  # No ordinary application PR or main push pays for this independent gate.
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/release-windows-tauri.yml
+      - .github/scripts/windows-installer-gate.ps1
+      - .github/scripts/windows-tauri-smoke.mjs
+      - .github/scripts/windows-tauri-smoke-ui.ps1
   push:
     tags:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-windows-installer:
     runs-on: windows-latest
+    outputs:
+      artifact_id: ${{ steps.candidates.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
 
@@ -63,75 +74,157 @@ jobs:
         shell: pwsh
         working-directory: apps/desktop
         run: |
+          "TOMO_BUNDLE_STARTED=$([DateTimeOffset]::UtcNow.ToString('o'))" >> $env:GITHUB_ENV
           $cfgPath = Join-Path $env:RUNNER_TEMP "tauri.bundle.json"
           $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
           [System.IO.File]::WriteAllText($cfgPath, '{"bundle":{"active":true,"targets":["nsis","msi"]}}', $utf8NoBom)
           npx tauri build --bundles nsis,msi --config $cfgPath
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Collect and verify built installers
+      - name: Verify both fresh versioned candidates and record payload hash
+        shell: pwsh
+        run: ./.github/scripts/windows-installer-gate.ps1 -Mode Collect -PackageDir (Join-Path $env:RUNNER_TEMP 'tomo3d-candidates')
+
+      - name: Retain candidates for clean-machine verification
+        id: candidates
+        uses: actions/upload-artifact@v4
+        with:
+          name: tomo3d-windows-candidates-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tomo3d-candidates/*
+          if-no-files-found: error
+          retention-days: 7
+
+  smoke-installed:
+    needs: build-windows-installer
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        format: [nsis, msi]
+    env:
+      FORMAT: ${{ matrix.format }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.build-windows-installer.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/tomo3d-candidates
+
+      - name: Install this format on a fresh runner and verify its real executable
+        id: install
         shell: pwsh
         run: |
-          $outDir = Join-Path $env:RUNNER_TEMP "tomo3d-windows-installers"
-          if (Test-Path $outDir) { Remove-Item -Recurse -Force $outDir }
-          New-Item -ItemType Directory -Path $outDir | Out-Null
-
-          $searchRoots = @(
-            "target/release/bundle",
-            "apps/desktop/src-tauri/target/release/bundle"
-          )
-          $found = @()
-          foreach ($root in $searchRoots) {
-            if (Test-Path $root) {
-              $found += Get-ChildItem -Path $root -Recurse -File | Where-Object { $_.Extension -in @(".exe", ".msi") }
-            }
+          $evidence = Join-Path $env:RUNNER_TEMP 'tomo3d-smoke'
+          try {
+            ./.github/scripts/windows-installer-gate.ps1 -Mode Install -Format $env:FORMAT `
+              -PackageDir (Join-Path $env:RUNNER_TEMP 'tomo3d-candidates') -EvidenceDir $evidence
+          } catch {
+            New-Item -ItemType Directory -Force -Path $evidence | Out-Null
+            $_.Exception.Message | Set-Content -LiteralPath (Join-Path $evidence 'install-failure.txt')
+            throw
           }
 
-          if ($found.Count -eq 0) {
-            Write-Error "No .exe or .msi installers found under: $($searchRoots -join ', ')"
-            exit 1
-          }
+      - name: Launch installed TOMO3D, save a native document, close and reopen it
+        shell: pwsh
+        env:
+          INSTALLED_EXE: ${{ steps.install.outputs.exe }}
+          CHECKOUT_COMMIT: ${{ steps.install.outputs.commit }}
+          PRODUCT_VERSION: ${{ steps.install.outputs.version }}
+        run: |
+          node .github/scripts/windows-tauri-smoke.mjs --exe "$env:INSTALLED_EXE" `
+            --evidence (Join-Path $env:RUNNER_TEMP 'tomo3d-smoke/launch') `
+            --version "$env:PRODUCT_VERSION" --commit "$env:CHECKOUT_COMMIT"
+          exit $LASTEXITCODE
 
-          foreach ($file in $found) {
-            Copy-Item -Path $file.FullName -Destination (Join-Path $outDir $file.Name) -Force
-          }
+      - name: Uninstall this job's application and verify the executable is gone
+        if: always() && steps.install.outcome == 'success'
+        shell: pwsh
+        run: |
+          ./.github/scripts/windows-installer-gate.ps1 -Mode Uninstall -Format $env:FORMAT `
+            -PackageDir (Join-Path $env:RUNNER_TEMP 'tomo3d-candidates') `
+            -EvidenceDir (Join-Path $env:RUNNER_TEMP 'tomo3d-smoke')
 
-          $collected = Get-ChildItem -Path $outDir -File
-          $valid = @($collected | Where-Object { $_.Length -gt 1048576 })
-          Write-Host "Collected installer artifacts:"
-          foreach ($item in $collected) {
-            Write-Host ("  - {0} ({1:N0} bytes)" -f $item.Name, $item.Length)
-          }
-          if ($valid.Count -eq 0) {
-            Write-Error "No installer artifact exceeded 1 MB."
-            exit 1
-          }
+      - name: Retain installation, cold-reopen and failure evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tomo3d-windows-smoke-${{ matrix.format }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tomo3d-smoke/
+          if-no-files-found: warn
+          retention-days: 30
 
-      - name: Upload installer artifacts
+  verified-installers:
+    needs: [build-windows-installer, smoke-installed]
+    runs-on: windows-latest
+    outputs:
+      artifact_id: ${{ steps.verified.outputs.artifact-id }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.build-windows-installer.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/tomo3d-verified
+      - name: Retain only successfully smoke-tested installers
+        id: verified
         uses: actions/upload-artifact@v4
         with:
           name: tomo3d-windows-installers
-          path: ${{ runner.temp }}\tomo3d-windows-installers\*
+          path: ${{ runner.temp }}/tomo3d-verified/*
           if-no-files-found: error
+          overwrite: true
           retention-days: 30
 
-      - name: Upload installers to existing GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+  publish-existing-release:
+    needs: verified-installers
+    if: github.event_name != 'pull_request' && (startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != '')
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.verified-installers.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/tomo3d-verified
+      - name: Attach verified installers to the matching existing release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "${{ inputs.release_tag }}" }
-          if ([string]::IsNullOrWhiteSpace($tag)) {
-            Write-Host "No release tag specified; skipping GitHub Release upload."
-            exit 0
-          }
-          gh release view $tag *> $null
+          $dir = Join-Path $env:RUNNER_TEMP 'tomo3d-verified'
+          $m = Get-Content -Raw -LiteralPath (Join-Path $dir 'manifest.json') | ConvertFrom-Json
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { $env:RELEASE_TAG }
+          if ($tag -cne ('v' + $m.version)) { throw "Release tag does not match tested version." }
+          $source = git rev-parse --verify "refs/tags/${tag}^{commit}"
+          if ($LASTEXITCODE -ne 0 -or $source -cne $m.commit) { throw "Release tag points at a different commit." }
+          $existing = gh release view $tag --json assets,tagName 2>&1
           if ($LASTEXITCODE -ne 0) {
-            Write-Host "GitHub Release '$tag' does not exist yet; skipping release upload (artifacts remain available)."
-            exit 0
+            if (($existing -join ' ') -match 'release not found|HTTP 404') {
+              Write-Host "No existing release for $tag; tested installers retained as Actions artifacts."
+              exit 0
+            }
+            throw "Cannot verify existing release: $existing"
           }
-          $outDir = Join-Path $env:RUNNER_TEMP "tomo3d-windows-installers"
-          $files = @(Get-ChildItem -Path $outDir -File | ForEach-Object { $_.FullName })
-          gh release upload $tag $files --clobber
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $release = ($existing -join "`n") | ConvertFrom-Json
+          $files = @()
+          foreach ($p in @($m.packages.nsis,$m.packages.msi)) {
+            $sameName = @($release.assets | Where-Object name -eq $p.name)
+            if ($sameName.Count) {
+              if ($sameName.Count -ne 1 -or $sameName[0].digest -cne ('sha256:' + $p.sha256)) {
+                throw "Refusing to replace an existing release asset: $($p.name)"
+              }
+            } else { $files += Join-Path $dir $p.name }
+          }
+          if ($files.Count) {
+            gh release upload $tag @files
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
