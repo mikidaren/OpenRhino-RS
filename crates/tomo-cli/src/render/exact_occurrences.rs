@@ -2,7 +2,8 @@
 use super::{
     bad, display_rows, pixels, render_display, DisplayBody, ExactRaster, ExactRasterOptions,
 };
-use crate::{exact_io::MAX_ASSEMBLY_BODIES, scene::CliResult};
+use super::MAX_RENDER_ASSEMBLY_BODIES;
+use crate::scene::CliResult;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::Vec3;
@@ -63,7 +64,7 @@ fn count_definition(
         } else {
             return Err(bad("unresolved block definition member"));
         }
-        if leaves > MAX_ASSEMBLY_BODIES || work > MAX_NESTED_OCCURRENCE_WORK {
+        if leaves > MAX_RENDER_ASSEMBLY_BODIES || work > MAX_NESTED_OCCURRENCE_WORK {
             return Err(bad("document assembly occurrence budget"));
         }
     }
@@ -113,7 +114,7 @@ pub(crate) fn render_document_assembly(
         .filter(|o| o.owner == DocumentOwnerV2::Model)
     {
         inventory.model_body_count += 1;
-        if inventory.model_body_count > MAX_ASSEMBLY_BODIES {
+        if inventory.model_body_count > MAX_RENDER_ASSEMBLY_BODIES {
             return Err(bad("document assembly body budget"));
         }
         let DocumentGeometryV2::SessionEntity { id } = &o.geometry else {
@@ -150,7 +151,7 @@ pub(crate) fn render_document_assembly(
             .collect();
         roots.sort_by(|a, b| a.id.cmp(&b.id));
         inventory.model_instance_count = roots.len();
-        if roots.len() > MAX_ASSEMBLY_BODIES {
+        if roots.len() > MAX_RENDER_ASSEMBLY_BODIES {
             return Err(bad("document assembly instance budget"));
         }
         let mut stats = BTreeMap::new();
@@ -164,7 +165,7 @@ pub(crate) fn render_document_assembly(
             let (n, w) = count_definition(&root.definition, &defs, &im, &objects, &mut stats, 0)?;
             total = total.saturating_add(n);
             work = work.saturating_add(w);
-            if total > MAX_ASSEMBLY_BODIES || work > MAX_NESTED_OCCURRENCE_WORK {
+            if total > MAX_RENDER_ASSEMBLY_BODIES || work > MAX_NESTED_OCCURRENCE_WORK {
                 return Err(bad("document assembly occurrence budget"));
             }
         }
@@ -177,7 +178,7 @@ pub(crate) fn render_document_assembly(
                 continue;
             }
             let remaining =
-                MAX_ASSEMBLY_BODIES - inventory.model_body_count - inventory.occurrence_body_count;
+                MAX_RENDER_ASSEMBLY_BODIES - inventory.model_body_count - inventory.occurrence_body_count;
             if remaining == 0 {
                 return Err(bad("document assembly body budget"));
             }
@@ -234,14 +235,14 @@ pub(crate) fn render_document_assembly(
                 }
             }
         }
-        let display = display_rows(&rows, options.chord_tolerance, MAX_ASSEMBLY_BODIES)?;
+        let display = display_rows(&rows, options.chord_tolerance, MAX_RENDER_ASSEMBLY_BODIES)?;
         return Ok((render_display(display, options, n)?, inventory));
     }
     let mut instances: Vec<_> = g.instances.iter().collect();
     instances.sort_by(|a, b| a.id.cmp(&b.id));
     for i in instances {
         inventory.model_instance_count += 1;
-        if inventory.model_instance_count > MAX_ASSEMBLY_BODIES {
+        if inventory.model_instance_count > MAX_RENDER_ASSEMBLY_BODIES {
             return Err(bad("document assembly instance budget"));
         }
         let m = &i.metre_transform;
@@ -259,7 +260,7 @@ pub(crate) fn render_document_assembly(
             .ok_or_else(|| bad("missing document block definition"))?;
         for id in &def.members {
             inventory.occurrence_body_count += 1;
-            if inventory.model_body_count + inventory.occurrence_body_count > MAX_ASSEMBLY_BODIES {
+            if inventory.model_body_count + inventory.occurrence_body_count > MAX_RENDER_ASSEMBLY_BODIES {
                 return Err(bad("document assembly body budget"));
             }
             let o = objects
@@ -290,6 +291,6 @@ pub(crate) fn render_document_assembly(
             }
         }
     }
-    let display = display_rows(&rows, options.chord_tolerance, MAX_ASSEMBLY_BODIES)?;
+    let display = display_rows(&rows, options.chord_tolerance, MAX_RENDER_ASSEMBLY_BODIES)?;
     Ok((render_display(display, options, n)?, inventory))
 }
