@@ -568,3 +568,24 @@ it("short right-click on Gumball opens Gumball menu without repeating command; r
   expect(f.callbacks.onOpenViewportMenu).not.toHaveBeenCalled();
   expect(f.callbacks.onRepeatLastCommand).not.toHaveBeenCalled();
 });
+
+it("commits fast interactive Move click with moderate release slip at press point and ignores long drag",()=>{
+  const f=fixture(),pick=vi.fn();
+  (f.callbacks as Record<string,unknown>).onViewportPickPoint=pick;
+  f.host.sessionRef.current={
+    commandName:"Move",stepIndex:0,prompt:"Point to move from:",options:{},pickedPoints:[],selectedTargetIds:["body"],
+    canFinishWithEnter:true,pickConstraint:{kind:"cplane"},
+  };
+  f.event("pointerdown",{clientX:300,clientY:400});
+  f.event("pointermove",{buttons:1,clientX:314,clientY:408});
+  f.event("pointerup",{clientX:314,clientY:408});
+  expect(f.host.computeInteractivePoint).toHaveBeenCalledWith(300,400,"top",false,false,true);
+  expect(pick).toHaveBeenCalledTimes(1);
+
+  pick.mockClear();
+  (f.host.computeInteractivePoint as ReturnType<typeof vi.fn>).mockClear();
+  f.event("pointerdown",{clientX:300,clientY:400});
+  f.event("pointermove",{buttons:1,clientX:350,clientY:400});
+  f.event("pointerup",{clientX:350,clientY:400});
+  expect(pick).not.toHaveBeenCalled();
+});

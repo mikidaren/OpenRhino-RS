@@ -1757,7 +1757,7 @@ export default function Viewport3D({
   /* ================================================================== */
   /* Gumball sync: seat pivot at selection centroid, snaps + canExtrude */
   /* ================================================================== */
-  useEffect(() => {
+  useLayoutEffect(() => {
     syncGumballGeometry({
       g:gumballRef.current,pivot:pivotRef.current,options:optionsRef.current,aids,interactiveSession,
       dragging:gumballDraggingRef.current,resetVersion:gumballResetVersionRef,exactSubGrip:exactSubPickV2&&kernelViewportV2&&!lockedMeshIds.includes(exactSubPickV2.bodyId)&&!hiddenMeshIds.includes(exactSubPickV2.bodyId)
