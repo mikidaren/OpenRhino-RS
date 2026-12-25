@@ -386,6 +386,7 @@ pub struct KernelSessionV2 {
     preview: Option<ActivePreview>,
     document: Option<Arc<ValidatedDocumentV2>>,
     allocated_document: BTreeSet<session_document::DocumentIdV2>,
+    stroke_index: session_super_line::StrokeIndex,
     document_mutation_seen: bool,
 }
 
@@ -476,6 +477,7 @@ impl KernelSessionV2 {
             preview: None,
             document: None,
             allocated_document: BTreeSet::new(),
+            stroke_index: Default::default(),
             document_mutation_seen: false,
         })
     }
@@ -979,6 +981,7 @@ impl KernelSessionV2 {
     }
 
     fn replace(&mut self, edit: &EntityEdit, reverse: bool) {
+        self.stroke_index.changed(&edit.records);
         // The entire prepared delta was proven before publishing any slot,
         // and no fallible geometry or access to external state follows.
         if let Some(document) = &edit.document {

@@ -11,6 +11,7 @@ mod graph;
 mod layer;
 #[path = "stroke_scope.rs"]
 mod scope;
+pub(super) use scope::StrokeIndex;
 #[path = "stroke_seal.rs"]
 mod seal;
 #[path = "stroke_partition.rs"]
@@ -171,7 +172,7 @@ impl KernelSessionV2 {
         let mut loose = vec![];
         let mut sheets = vec![];
         for eid in scope::connected(self, binding.as_ref(), start, end)? {
-            let entity = self.entities[eid].as_ref();
+            let entity = self.entities[&eid].as_ref();
             match entity {
                 KernelEntityV2::Curve {
                     curve: Curve3D::Line { start, end },
@@ -195,7 +196,7 @@ impl KernelSessionV2 {
                 }
                 KernelEntityV2::Body { body } => {
                     if let Some(panels) = (0..body.faces.len())
-                        .map(|i| Sheet::read(eid, body, i))
+                        .map(|i| Sheet::read(&eid, body, i))
                         .collect::<Option<Vec<_>>>()
                     {
                         sheets.extend(panels)

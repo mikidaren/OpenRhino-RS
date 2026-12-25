@@ -36,6 +36,7 @@ impl KernelSessionV2 {
             preview: None,
             document: self.document.clone(),
             allocated_document: self.allocated_document.clone(),
+            stroke_index: Default::default(),
             document_mutation_seen: self.document_mutation_seen,
         };
         let reply = KernelReplyV2 {
@@ -48,6 +49,8 @@ impl KernelSessionV2 {
             return Ok(Err(error));
         }
         // No fallible geometry, file, or lease operation follows persistence.
+        candidate.stroke_index = std::mem::take(&mut self.stroke_index);
+        candidate.stroke_index.changed(&candidate.undo.last().unwrap().records);
         *self = candidate;
         Ok(Ok(reply))
     }
