@@ -64,6 +64,11 @@ impl Sheet {
         })
     }
     fn contains(&self, p: Vec3) -> bool {
+        self.rings
+            .iter()
+            .fold(false, |inside, ring| inside ^ self.inside_ring(ring, p))
+    }
+    fn inside_ring(&self, ring: &[Vec3], p: Vec3) -> bool {
         let origin = self.rings[0][0];
         if (p - origin).dot(self.normal).abs() > T {
             return false;
@@ -71,19 +76,17 @@ impl Sheet {
         let x = (self.rings[0][1] - origin).normalize();
         let y = self.normal.cross(x);
         let mut inside = false;
-        for ring in &self.rings {
-            for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-                let (u, w) = (a - p, b - p);
-                let (ay, by) = (u.dot(y), w.dot(y));
-                if (ay > 0.) != (by > 0.) && u.dot(x) + (w - u).dot(x) * ay / (ay - by) > 0. {
-                    inside = !inside
-                }
+        for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+            let (u, w) = (a - p, b - p);
+            let (ay, by) = (u.dot(y), w.dot(y));
+            if (ay > 0.) != (by > 0.) && u.dot(x) + (w - u).dot(x) * ay / (ay - by) > 0. {
+                inside = !inside
             }
         }
         inside
     }
 }
-fn planar(id: String, rings: &[Vec<Vec3>], normal: Vec3) -> Result<KernelEntityV2> {
+fn planar(id: String, rings: &[Vec<Vec3>], normal: Vec3) -> Result<(BrepBodyV2, Plane)> {
     let origin = rings[0][0];
     let x_axis = (rings[0][1] - origin).normalize();
     let y_axis = normal.cross(x_axis).normalize();
@@ -108,10 +111,41 @@ fn planar(id: String, rings: &[Vec<Vec3>], normal: Vec3) -> Result<KernelEntityV
         outer: segments(&rings[0]),
         holes: rings[1..].iter().map(segments).collect(),
     };
-    Ok(KernelEntityV2::Body {
-        body: create_planar_srf(BodyId(id), &profile, T)?,
-    })
+    Ok((create_planar_srf(BodyId(id), &profile, T)?, frame))
 }
+// New coplanar cells connected by a full edge belong to one open shell.
+// Vertex-only contacts and folds belong to different charts.
+struct Patch {
+    normal: Vec3,
+    edges: BTreeSet<(usize, usize)>,
+    cells: Vec<sew::Rings>,
+}
+impl Patch {
+    fn build(self, id: String) -> Result<KernelEntityV2> {
+        let (mut body, frame) = planar(id.clone(), &self.cells[0], self.normal)?;
+        if self.cells.len() == 1 {
+            return Ok(KernelEntityV2::Body { body });
+        }
+        let sheet = Sheet::read(&EntityIdV2(id.clone()), &body, 0)
+            .ok_or_else(|| bad("Missing planar stroke chart."))?;
+        let face = &mut body.faces[0];
+        for &p in self.cells.iter().flatten().flatten() {
+            for (axis, range) in [
+                (frame.x_axis, &mut face.domain.u),
+                (frame.y_axis, &mut face.domain.v),
+            ] {
+                let t = (p - frame.origin).dot(axis);
+                range.min = range.min.min(t);
+                range.max = range.max.max(t);
+            }
+        }
+        let parts = sew::Partition::from([(0, self.cells)]);
+        Ok(KernelEntityV2::Body {
+            body: sew::partition(&body, &[sheet], &parts, &id, vec![])?,
+        })
+    }
+}
+
 impl KernelSessionV2 {
     pub(super) fn prepare_super_line(
         &self,
@@ -143,6 +177,19 @@ impl KernelSessionV2 {
                 } => {
                     loose.push(eid.clone());
                     lines.push([xyz(*start), xyz(*end)])
+                }
+                // Each nonempty degree-one knot span is exactly the segment
+                // joining its controls, including for positive rational weights.
+                KernelEntityV2::Curve {
+                    curve: Curve3D::NurbsCurve { curve },
+                    ..
+                } if curve.degree == 1 => {
+                    for (i, pair) in curve.control_points.windows(2).enumerate() {
+                        if curve.knots[i + 1] < curve.knots[i + 2] {
+                            loose.push(eid.clone());
+                            lines.push([xyz(pair[0].pos), xyz(pair[1].pos)]);
+                        }
+                    }
                 }
                 KernelEntityV2::Body { body } => {
                     if let Some(panels) = (0..body.faces.len())
@@ -177,6 +224,7 @@ impl KernelSessionV2 {
         };
         let mut partition = sew::Partition::new();
         let mut inserts: BTreeMap<usize, Vec<Vec<Vec3>>> = BTreeMap::new();
+        let mut patches: Vec<Patch> = vec![];
         for ring in &g.cells {
             let keys = boundary(ring);
             let points: Vec<_> = ring.iter().map(|&i| v(g.pts[i])).collect();
@@ -193,6 +241,7 @@ impl KernelSessionV2 {
             // closed loop instead adds one inner trim and an independently editable face.
             let mut host = None;
             let mut duplicate = false;
+            let mut crosses_void = false;
             for (i, s) in sheets.iter().enumerate() {
                 if s.normal.cross(normal).length() > T
                     || ((s.rings[0][0] - origin).dot(normal)).abs() > T
@@ -209,6 +258,14 @@ impl KernelSessionV2 {
                     .filter(|e| !shared(e))
                     .any(|&(a, b)| s.contains((v(g.pts[a]) + v(g.pts[b])) * 0.5));
                 if !interior {
+                    // A stroke across a trim also bounds cycles on the empty
+                    // side of the rim. Only an actual insert can own those cells.
+                    if keys.iter().any(shared) && s.rings.len() > 1 {
+                        crosses_void |= keys.iter().filter(|e| !shared(e)).any(|&(a, b)| {
+                            let mid = (v(g.pts[a]) + v(g.pts[b])) * 0.5;
+                            s.rings[1..].iter().any(|r| s.inside_ring(r, mid))
+                        });
+                    }
                     continue;
                 }
                 host = Some(i);
@@ -232,15 +289,39 @@ impl KernelSessionV2 {
                     inserts.entry(i).or_default().push(parts[0].clone());
                 }
             }
-            if duplicate {
+            if duplicate || (host.is_none() && crosses_void) {
                 continue;
             }
-            used.extend(keys);
+            used.extend(keys.iter().copied());
             if let Some(i) = host {
                 partition.entry(i).or_default().push(parts)
             } else {
-                created.push(planar(name(created.len()), &parts, normal)?)
+                let mut patch = Patch {
+                    normal,
+                    edges: keys.into_iter().collect(),
+                    cells: vec![parts],
+                };
+                for i in (0..patches.len()).rev() {
+                    let other = &patches[i];
+                    if other.normal.cross(normal).length() <= T
+                        && !other.edges.is_disjoint(&patch.edges)
+                        && other
+                            .cells
+                            .iter()
+                            .flatten()
+                            .flatten()
+                            .all(|p| (*p - origin).dot(normal).abs() <= T)
+                    {
+                        let joined = patches.remove(i);
+                        patch.edges.extend(joined.edges);
+                        patch.cells.extend(joined.cells);
+                    }
+                }
+                patches.push(patch)
             }
+        }
+        for patch in patches {
+            created.push(patch.build(name(created.len()))?)
         }
         for (i, holes) in inserts {
             let s = &sheets[i];
@@ -273,13 +354,19 @@ impl KernelSessionV2 {
         }
         for (&e, sources) in &g.edges {
             let covered = used.contains(&e) || sources.iter().any(|&j| owner[j].is_some());
-            let mut emit = sources.is_empty();
             for &j in sources.iter().filter(|&&j| j < loose.len()) {
                 if covered || count[j] > 1 {
                     removed.insert(loose[j].clone());
-                    emit = true;
                 }
             }
+        }
+        // Retire a touched curve as a unit. Re-emit all its unconsumed spans,
+        // even those encountered before the intersection in graph order.
+        for (&e, sources) in &g.edges {
+            let covered = used.contains(&e) || sources.iter().any(|&j| owner[j].is_some());
+            let emit = sources
+                .iter()
+                .all(|&j| j < loose.len() && removed.contains(&loose[j]));
             if emit && !covered {
                 let (a, b) = e;
                 created.push(KernelEntityV2::Curve {
@@ -315,7 +402,7 @@ impl KernelSessionV2 {
         if !created.is_empty() {
             records.extend(self.prepare_entity_batch(created.into_iter())?.records)
         }
-        if records.is_empty() {
+        if records.is_empty() && removed.is_empty() {
             return Ok(None);
         }
         let mut edit = EntityEdit {
@@ -417,7 +504,24 @@ mod tests {
         }
     }
     #[test]
-    fn cut_through_window_and_grid() {
+    fn stroke_across_an_opening_preserves_the_void() {
+        let mut s = KernelSessionV2::new("opening").unwrap();
+        let p = |x, y| Vec3::new(x, y, 0.);
+        let rings = vec![
+            vec![p(0., 0.), p(6., 0.), p(6., 6.), p(0., 6.)],
+            vec![p(2., 2.), p(2., 4.), p(4., 4.), p(4., 2.)],
+        ];
+        let (body, _) = planar("rim".into(), &rings, Vec3::new(0., 0., 1.)).unwrap();
+        s.import_entities_atomic_at(0, vec![KernelEntityV2::Body { body: body.clone() }])
+            .unwrap();
+        stroke(&mut s, 0, p(0., 3.), p(6., 3.));
+        assert_eq!(counts(&s), (2, 1));
+        assert!(s.entities().any(|(_,e)| matches!(e,KernelEntityV2::Curve{curve:Curve3D::Line{start,end},..} if (*start==p(2.,3.) && *end==p(4.,3.))||(*start==p(4.,3.) && *end==p(2.,3.)))));
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(s.body(&EntityIdV2("rim".into())).unwrap(), &body);
+    }
+    #[test]
+    fn cut_through_filled_frame_and_grid() {
         let mut s = KernelSessionV2::new("window").unwrap();
         square(&mut s, 0, 0., 6.);
         square(&mut s, 4, 2., 4.);
@@ -498,6 +602,45 @@ mod tests {
             s.entities().count() - faces,
         )
     }
+    #[test]
+    fn polyline_cut_keeps_tail_and_undo_restores_curve() {
+        let mut s = KernelSessionV2::new("poly").unwrap();
+        let id = EntityIdV2("wire".into());
+        let points = vec![point(0., 0.), point(4., 0.), point(4., 4.)];
+        s.execute(KernelCommandV2::Polyline {
+            id: id.clone(),
+            points: points.clone(),
+            closed: false,
+        })
+        .unwrap();
+        let before = s.entities[&id].clone();
+        stroke(&mut s, 0, point(3., 2.), point(5., 2.));
+        assert_eq!(counts(&s), (0, 5));
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(counts(&s), (0, 1));
+        assert_eq!(s.entities[&id], before);
+        stroke(&mut s, 1, points[2], points[0]);
+        assert_eq!(counts(&s), (1, 0));
+    }
+
+    #[test]
+    fn rectangle_diagonal_forms_two_cells() {
+        let mut s = KernelSessionV2::new("rect").unwrap();
+        s.execute(KernelCommandV2::Rectangle {
+            id: EntityIdV2("rim".into()),
+            placement: RigidPlacement::try_from(Plane::xy()).unwrap(),
+            width: 4.,
+            height: 3.,
+        })
+        .unwrap();
+        stroke(&mut s, 0, Vec3::new(0., 0., 0.), Vec3::new(4., 3., 0.));
+        assert_eq!(counts(&s), (2, 0));
+        assert_eq!(s.entities().count(), 1);
+        let b = s.entities().next().unwrap().1.body().unwrap();
+        assert_eq!(b.edges.len(), 5);
+        assert_eq!(b.coedges.iter().filter(|c| c.twin.is_some()).count(), 2);
+    }
+
     #[test]
     fn close_split_restore() {
         let mut s = KernelSessionV2::new("pencil").unwrap();
