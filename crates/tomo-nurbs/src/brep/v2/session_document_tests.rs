@@ -609,6 +609,25 @@ fn j2_occurrence_nested_exact_affine_and_body_frame_cold_history() {
     assert_eq!(row.layer, uid(11));
     assert_eq!(row.material, None);
     assert_eq!(row.material_source, DocumentMaterialSourceV2::Layer);
+    let chain = s.resolve_document_occurrence_factors(&uid(62), 1).unwrap();
+    assert_eq!(chain.len(), 1);
+    assert_eq!(
+        chain[0].instance_metre_transforms,
+        vec![
+            g.instances[0].metre_transform,
+            g.instances[2].metre_transform
+        ]
+    );
+    assert_eq!(
+        chain[0].geometry_to_definition,
+        [
+            [0., -1., 0., 0.5],
+            [1., 0., 0., 0.25],
+            [0., 0., 1., 0.125],
+            [0., 0., 0., 1.],
+        ]
+    );
+    assert!(chain[0].orientation_reversed);
     let second = s.resolve_document_occurrence_leaves(&uid(63), 1).unwrap();
     assert_eq!(second[0].object_id, row.object_id);
     assert_ne!(second[0].instance_path, row.instance_path);
@@ -620,6 +639,11 @@ fn j2_occurrence_nested_exact_affine_and_body_frame_cold_history() {
         cold.resolve_document_occurrence_leaves(&uid(62), 1)
             .unwrap(),
         rows
+    );
+    assert_eq!(
+        cold.resolve_document_occurrence_factors(&uid(62), 1)
+            .unwrap(),
+        chain
     );
     cold.execute(KernelCommandV2::Undo {}).unwrap();
     assert!(cold
@@ -656,6 +680,36 @@ fn j2_occurrence_shared_dag_path_order_and_atomic_leaf_budget() {
     assert_eq!(rows[1].instance_path, vec![uid(62), uid(64)]);
     assert_eq!(rows[0].object_id, rows[1].object_id);
     assert_eq!(rows[0].geometry_to_world, rows[1].geometry_to_world);
+    let factors = s.resolve_document_occurrence_factors(&uid(62), 2).unwrap();
+    let graph = s.document_graph().unwrap();
+    for (flat, chain) in rows.iter().zip(&factors) {
+        assert_eq!(chain.instance_path, flat.instance_path);
+        assert_eq!(chain.definition_path, flat.definition_path);
+        assert_eq!(chain.object_id, flat.object_id);
+        assert_eq!(chain.entity_id, flat.entity_id);
+        assert_eq!(chain.orientation_reversed, flat.orientation_reversed);
+        assert_eq!(chain.layer, flat.layer);
+        assert_eq!(chain.material, flat.material);
+        assert_eq!(
+            chain.instance_metre_transforms,
+            chain
+                .instance_path
+                .iter()
+                .map(|id| graph
+                    .instances
+                    .iter()
+                    .find(|i| &i.id == id)
+                    .unwrap()
+                    .metre_transform)
+                .collect::<Vec<_>>()
+        );
+    }
+    for limit in [0, 1, 4097] {
+        assert!(s
+            .resolve_document_occurrence_factors(&uid(62), limit)
+            .is_err());
+    }
+    assert!(s.resolve_document_occurrence_factors(&uid(64), 2).is_err());
     assert_eq!(s.export_checkpoint_json().unwrap(), before);
 }
 
@@ -684,5 +738,9 @@ fn j2_occurrence_refuses_lost_nested_displacement_without_mutating_source() {
             }
         ))
     ));
+    let factors = s.resolve_document_occurrence_factors(&uid(62), 1).unwrap();
+    assert_eq!(factors.len(), 1);
+    assert_eq!(factors[0].instance_path, vec![uid(62), uid(64)]);
+    assert_eq!(factors[0].instance_metre_transforms, vec![a, b]);
     assert_eq!(s.export_checkpoint_json().unwrap(), before);
 }

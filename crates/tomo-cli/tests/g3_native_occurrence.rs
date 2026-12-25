@@ -205,3 +205,134 @@ fn native_occurrence_unit_conversion_and_ordinary_placed_root_fail_atomically() 
         }
     }
 }
+
+#[test]
+fn selected_native_occurrence_reads_large_valid_checkpoint_without_widening_other_inputs() {
+    use std::{fs, process::Command};
+    use tomo_nurbs::brep::v2::{
+        command::KernelCommandV2,
+        session_document::{DocumentEditV2, DocumentIdV2, LayerEditV2},
+    };
+    let dir = std::env::temp_dir().join(format!("tomo-occurrence-large-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&dir).unwrap();
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(dir.clone());
+    let mut g = authored_graph(&source_graph(), 4, 1.);
+    let selected = g.instances[0].id.clone();
+    let layer = g.layers[0].id.clone();
+    // Real linked instances and layer edit history, not arbitrary byte padding.
+    for i in 0..256 {
+        let mut row = g.instances[0].clone();
+        row.id = DocumentIdV2(format!("e2cc0000-0000-4000-8000-{i:012x}"));
+        row.name = format!("Generated occurrence {i}");
+        row.metre_transform[0][3] = 10. + i as f64 * 3.;
+        row.native_transform = row.metre_transform;
+        g.instances.push(row);
+    }
+    let mut s = KernelSessionV2::new("large-linked-native-history").unwrap();
+    s.import_document_atomic_at(0, g, vec![]).unwrap();
+    for i in 0..100 {
+        s.execute(KernelCommandV2::DocumentEdit {
+            edit: DocumentEditV2::Layer(vec![LayerEditV2::Rename {
+                id: layer.clone(),
+                name: format!("Edited layer {i}"),
+            }]),
+        })
+        .unwrap();
+    }
+    let bytes = s.export_checkpoint_json().unwrap();
+    assert!(
+        bytes.len() > 8 * 1024 * 1024 && bytes.len() < 64 * 1024 * 1024,
+        "{}",
+        bytes.len()
+    );
+    fs::write(dir.join("history.json"), &bytes).unwrap();
+    let run = |input: &str, rev: String| {
+        Command::new(env!("CARGO_BIN_EXE_tomo3d"))
+            .current_dir(&dir)
+            .args([
+                "kernel",
+                "3dm-occurrences",
+                input,
+                "--root",
+                &selected.0,
+                "--expect-revision",
+                &rev,
+                "--limit",
+                "16",
+            ])
+            .output()
+            .unwrap()
+    };
+    let result = run("history.json", s.revision().to_string());
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let actual: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(
+        actual["leaves"],
+        serde_json::to_value(s.resolve_document_occurrence_leaves(&selected, 16).unwrap()).unwrap()
+    );
+    let factorized = Command::new(env!("CARGO_BIN_EXE_tomo3d"))
+        .current_dir(&dir)
+        .args([
+            "kernel",
+            "3dm-occurrences",
+            "history.json",
+            "--root",
+            &selected.0,
+            "--expect-revision",
+            &s.revision().to_string(),
+            "--limit",
+            "16",
+            "--factorized",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        factorized.status.success(),
+        "{}",
+        String::from_utf8_lossy(&factorized.stderr)
+    );
+    let chain: serde_json::Value = serde_json::from_slice(&factorized.stdout).unwrap();
+    assert_eq!(chain["representation"], "factorized_metre_affine_chain");
+    assert_eq!(
+        chain["leaves"],
+        serde_json::to_value(
+            s.resolve_document_occurrence_factors(&selected, 16)
+                .unwrap()
+        )
+        .unwrap()
+    );
+    assert!(actual.get("representation").is_none());
+    assert_eq!(
+        fs::read(dir.join("history.json")).unwrap(),
+        bytes.as_bytes()
+    );
+    assert!(!run("history.json", (s.revision() - 1).to_string())
+        .status
+        .success());
+    // Explicit checkpoints must still refuse a byte beyond the established
+    // native checkpoint ceiling, and raw archives retain their old ceiling.
+    fs::File::create(dir.join("oversize.json"))
+        .unwrap()
+        .set_len(64 * 1024 * 1024 + 1)
+        .unwrap();
+    let refuse = run("oversize.json", s.revision().to_string());
+    assert!(!refuse.status.success());
+    assert!(String::from_utf8_lossy(&refuse.stderr).contains("67108864"));
+    fs::File::create(dir.join("oversize.3dm"))
+        .unwrap()
+        .set_len(8 * 1024 * 1024 + 1)
+        .unwrap();
+    let refuse = run("oversize.3dm", s.revision().to_string());
+    assert!(!refuse.status.success());
+    assert!(String::from_utf8_lossy(&refuse.stderr).contains("8388608"));
+}
