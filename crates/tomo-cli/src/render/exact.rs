@@ -181,7 +181,7 @@ fn admitted(b: &BrepBodyV2, tol: f64) -> CliResult<Admission> {
             points,
             wire_segments,
             ring_work: shell_work + triangles,
-            rounded_loft: true,
+            rounded_loft: b.faces.len() == 10,
             ..Admission::default()
         };
         let mut budget = Admission::default();

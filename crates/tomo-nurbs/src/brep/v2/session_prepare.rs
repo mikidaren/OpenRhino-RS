@@ -38,6 +38,9 @@ impl KernelSessionV2 {
             Scale2dReference{body,local_pivot,axes,reference_length,target_length}=>self.transform_body(body,|b|transform::orient_exact::scale_2d_reference(b,local_pivot,axes.map(Into::into),reference_length,target_length,GEOMETRY_TOLERANCE)),
             Mirror3Pt{body,local_plane}=>self.transform_body(body,|b|transform::orient_exact::mirror_3pt_cardinal(b,local_plane,GEOMETRY_TOLERANCE)),
             CurveEdit { edits } => self.prepare_mixed_candidate(mixed_witness::MixedOperation::CurveEdits { edits }),
+            RoundedCornerBandLoft { id,placement,center,outer_radius,inner_radius,height,top_scale,quadrant } =>
+                self.body_insert(super::super::rounded_corner_band::create_rounded_corner_band_loft(
+                    id,placement,center,outer_radius,inner_radius,height,top_scale,quadrant,GEOMETRY_TOLERANCE)?),
             RoundedRectangleLoft { id,placement,half_width,half_depth,radius,height,top_scale } =>
                 self.body_insert(super::super::rounded_rectangle_loft::create_rounded_rectangle_loft(
                     id,placement,half_width,half_depth,radius,height,top_scale,GEOMETRY_TOLERANCE)?),

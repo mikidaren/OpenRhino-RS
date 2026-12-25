@@ -149,6 +149,10 @@ pub fn volume_centroid(b: &BrepBodyV2, tolerance: f64) -> Result<SolidMoments, B
         super::super::validate::validate(b, tolerance)?;
         return super::super::boolean::height_partition::certificate(b,tolerance)?.moments(b);
     }
+    if super::super::rounded_corner_band::candidate(b) {
+        super::super::validate::validate(b,tolerance)?;
+        return super::super::rounded_corner_band::certificate(b,tolerance)?.moments(b);
+    }
     if super::super::rounded_rectangle_loft::candidate(b) {
         super::super::validate::validate(b,tolerance)?;
         return super::super::rounded_rectangle_loft::certificate(b,tolerance)?.moments(b);

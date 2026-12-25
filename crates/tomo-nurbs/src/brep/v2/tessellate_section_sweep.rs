@@ -27,15 +27,21 @@ fn uses<'a>(b: &'a BrepBodyV2, f: &Face) -> R<Vec<&'a Coedge>> {
 }
 
 pub(super) fn display(b: &BrepBodyV2, t: f64) -> R<BodyDisplay> {
-    display_impl(b, t, None)
+    display_impl(b, t, None, false)
 }
 pub(super) fn display_homothetic(b: &BrepBodyV2, t: f64, n: usize) -> R<BodyDisplay> {
     if 32 * n > MAX_TRIANGLES || 16 * n + 8 > MAX_SEGMENTS {
         return Err(deg("rounded loft display exceeds combined budget"));
     }
-    display_impl(b, t, Some(n))
+    display_impl(b, t, Some(n), false)
 }
-fn display_impl(b: &BrepBodyV2, t: f64, homothetic: Option<usize>) -> R<BodyDisplay> {
+pub(super) fn display_corner_band(b: &BrepBodyV2, t: f64, n: usize) -> R<BodyDisplay> {
+    if 32 * n > MAX_TRIANGLES || 16 * n + 8 > MAX_SEGMENTS {
+        return Err(deg("corner band display exceeds combined budget"));
+    }
+    display_impl(b, t, Some(n), true)
+}
+fn display_impl(b: &BrepBodyV2, t: f64, homothetic: Option<usize>, band: bool) -> R<BodyDisplay> {
     // The public tessellator validates the complete closed section law
     // before selecting this path; no geometric classification by samples.
     let plans = b
@@ -214,6 +220,11 @@ fn display_impl(b: &BrepBodyV2, t: f64, homothetic: Option<usize>) -> R<BodyDisp
         let Surface3D::Plane { frame } = f.surface else {
             unreachable!()
         };
+        if band {
+            let part = draw_band_cap(b, f, frame, &master, t)?;
+            append(&mut mesh, &mut ids, part, &f.id);
+            continue;
+        }
         let mut points = vec![];
         let mut tail = None;
         let mut center = Vec3::zero();
@@ -287,6 +298,81 @@ fn display_impl(b: &BrepBodyV2, t: f64, homothetic: Option<usize>) -> R<BodyDisp
         triangle_face_ids: ids,
         edge_segment_ids,
     })
+}
+
+// Each cap has two oppositely oriented concentric arcs, and two radial edges.
+// Pair corresponding exact master samples; each strip cell is convex. Retain
+// the full sampled radial master at the two ends so all face skins share edges.
+fn draw_band_cap(
+    b: &BrepBodyV2,
+    f: &Face,
+    frame: Plane,
+    master: &BTreeMap<&EdgeId, Vec<Packed>>,
+    t: f64,
+) -> R<TriMesh> {
+    let mut ring = uses(b, f)?;
+    let first = ring
+        .iter()
+        .position(|c| {
+            matches!(
+                b.edges.iter().find(|e| e.id == c.edge).map(|e| &e.curve),
+                Some(Curve3D::NurbsCurve { .. })
+            )
+        })
+        .ok_or_else(|| deg("missing corner band rim"))?;
+    if ring.len() != 4 {
+        return Err(deg("invalid band cap rim"));
+    }
+    ring.rotate_left(first);
+    let chains = ring
+        .iter()
+        .map(|c| {
+            let mut chain = master[&c.edge].clone();
+            if c.orientation == Orientation::Reversed {
+                chain.reverse();
+            }
+            chain
+        })
+        .collect::<Vec<_>>();
+    let (a, end, back, start) = (&chains[0], &chains[1], &chains[2], &chains[3]);
+    let n = a.len() - 1;
+    if n == 0
+        || chains.iter().any(|p| p.len() != n + 1)
+        || (0..4).any(|j| chains[j].last() != chains[(j + 1) % 4].first())
+    {
+        return Err(deg("band cap master mismatch"));
+    }
+    let mut part = display_mesh(&b.id);
+    for j in 0..n {
+        let p = [a[j], a[j + 1], back[n - 1 - j], back[n - j]];
+        let mut rim = vec![p[0], p[1]];
+        if j + 1 == n {
+            rim.extend_from_slice(&end[1..n]);
+        }
+        rim.extend([p[2], p[3]]);
+        if j == 0 {
+            rim.extend_from_slice(&start[1..n]);
+        }
+        let center = stable(
+            p.iter()
+                .map(|v| Vec3::from_f32(*v))
+                .fold(Vec3::zero(), |a, b| a + b)
+                * 0.25,
+            t,
+        )?;
+        let off = part.positions.len() as u32;
+        let m = rim.len();
+        part.positions.extend(rim);
+        part.positions.push(center);
+        part.normals
+            .extend(std::iter::repeat_n(frame.normal.to_f32(), m + 1));
+        for k in 0..m {
+            part.indices
+                .extend([off + m as u32, off + k as u32, off + ((k + 1) % m) as u32]);
+        }
+    }
+    check_draw_triangles(&part)?;
+    Ok(part)
 }
 
 #[cfg(test)]
