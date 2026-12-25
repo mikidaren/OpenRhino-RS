@@ -2,7 +2,10 @@ import {describe, it, expect, vi} from "vitest";
 import {setViewportInteractionProfile} from "../rhino/interactionPreference";
 import {WORLD_TOP_CPLANE, WORLD_FRONT_CPLANE} from "../viewport/cplane";
 import type {MeasurementUnit} from "../core/measurement";
-import {acceptWorkbenchMarqueeV2} from "./useExactWorkbenchV2";
+import * as THREE from "three";
+import {mountExactOutputsPreviewV2,type ExactOutputsPreviewV2} from "../viewport/exactOutputsPreviewSceneV2";
+import type {OffsetPairGhostV2,OffsetEdit} from "./orderedExactEditV2";
+import {acceptWorkbenchMarqueeV2,createWorkbenchOffsetPairPortV2} from "./useExactWorkbenchV2";
 import {capturePrimitiveAuthorityV2} from "./useExactPointToolsV2";
 import {createExactLineStartGateV2} from "./exactLineAppToolV2";
 import {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
@@ -75,4 +78,47 @@ describe("exact workbench ownership", () => {
       expect(host.documentStore.getKernelReadProjectionV2()).toBeUndefined();
       expect(report).not.toHaveBeenCalledWith("published");
     });
+});
+
+describe("paired Offset host presentation",()=>{
+  const base={documentId:"pair",revision:1},ids=["pair-output:1","pair-output:2"];
+  const committed:KernelReadProjectionV2={...base,caches:[],unavailable:[],undoDepth:1,redoDepth:0};
+  const cmd:OffsetEdit={type:"curve_edit",edits:[{operation:"offset_picked",curve:"source",chart:placement,
+    distance:2,both_sides:true,pick:[1,2],output_prefix:"pair-output"}]};
+  function ghost():OffsetPairGhostV2{
+    return {lease:{...base,owner:"pair-output",generation:1,outputs:ids.map(id=>({id,kind:"curve"}))},
+      projection:{...committed,curveCaches:ids.map((entityId,i)=>({entityId,placement,representation:"line",
+        positions:[[0,i,0],[2,i,0]]}))},mark:vi.fn(()=>true),commit:vi.fn(async()=>({kind:"published"})),
+      cancel:vi.fn(async()=>({kind:"unchanged"}))};
+  }
+  it("waits for both real line draw callbacks; a partial/offscreen pass is not an acknowledgement",async()=>{
+    const g=ghost(),show=vi.fn(),drawn=vi.fn(),report=vi.fn();
+    let live=true;
+    const {port}=createWorkbenchOffsetPairPortV2(()=>({current:()=>live,prepare:async()=>g}),show,vi.fn(),report);
+    expect(await port.peek(base,cmd,()=>true)).toBe(g);port.show(g,drawn);
+    const view:ExactOutputsPreviewV2=show.mock.calls[0][0],scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera();
+    view.rendered(ids,{...g.projection});expect(drawn).not.toHaveBeenCalled();
+    const dispose=mountExactOutputsPreviewV2(scene,committed,view,()=>{});
+    const lines:THREE.Line[]=[];scene.traverse(n=>{if(n instanceof THREE.Line)lines.push(n);});expect(lines).toHaveLength(2);
+    const paint=(n:THREE.Line,target:object|null=null)=>n.onAfterRender({getRenderTarget:()=>target,
+      getContext:()=>({isContextLost:()=>false})} as THREE.WebGLRenderer,scene,camera,n.geometry,n.material as THREE.Material,null!);
+    paint(lines[1]);paint(lines[0],{});await Promise.resolve();expect(drawn).not.toHaveBeenCalled();
+    paint(lines[0]);await Promise.resolve();expect(drawn).toHaveBeenCalledTimes(1);expect(drawn).toHaveBeenCalledWith(ids,g.projection);
+    live=false;view.rendered(ids,g.projection);expect(drawn).toHaveBeenCalledTimes(1);
+    dispose?.();port.clear();expect(report).not.toHaveBeenCalled();
+    expect(g.commit).not.toHaveBeenCalled();expect(g.mark).not.toHaveBeenCalled(); // owned by the ordered tool
+  });
+  it("cancels a late previous incarnation and keeps the newer port's overlay",async()=>{
+    const old=ghost(),fresh=ghost(),drawn=vi.fn(),report=vi.fn();let displayed:ExactOutputsPreviewV2|undefined;
+    const present=(view:ExactOutputsPreviewV2)=>{displayed=view;},retire=(view:ExactOutputsPreviewV2)=>{if(displayed===view)displayed=undefined;};
+    let resolve!:(g:OffsetPairGhostV2)=>void;
+    const a=createWorkbenchOffsetPairPortV2(()=>({current:()=>true,prepare:()=>new Promise(r=>{resolve=r;})}),present,retire,report);
+    const b=createWorkbenchOffsetPairPortV2(()=>({current:()=>true,prepare:async()=>fresh}),present,retire,report);
+    const pending=a.port.peek(base,cmd,()=>true);a.port.clear();
+    expect(await b.port.peek(base,cmd,()=>true)).toBe(fresh);b.port.show(fresh,drawn);
+    resolve(old);expect(await pending).toBeUndefined();expect(old.cancel).toHaveBeenCalledOnce();
+    a.port.clear();expect(displayed?.projection).toBe(fresh.projection);
+    const obsolete=displayed!;b.port.clear();obsolete.rendered(ids,fresh.projection);
+    expect(drawn).not.toHaveBeenCalled();expect(displayed).toBeUndefined();expect(fresh.cancel).not.toHaveBeenCalled();
+  });
 });

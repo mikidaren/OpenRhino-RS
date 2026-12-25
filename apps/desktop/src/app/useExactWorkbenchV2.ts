@@ -3,10 +3,12 @@ import {startSelectedUnionV2} from "./selectedUnionV2";
 import {useExactUnionDraftV2} from "./useExactUnionDraftV2";
 import type {M2Ghost} from "./m2ToolPortsV2";
 import {createM2WorkbenchV2} from "./m2WorkbenchV2";
+import type {OffsetPairGhostV2,OffsetPairPortV2} from "./orderedExactEditV2";
+import type {ExactOutputsPreviewV2} from "../viewport/exactOutputsPreviewSceneV2";
 import {orderedWorkbenchV2} from "./orderedWorkbenchV2";
 import {createExactGroupInteractionV2,exactGroupInspectorSummaryV2,exactWholeSelectionEntityIdsV2} from "./exactGroupEditV2";
 import {exactSubGripFrameV2} from "./exactSubGripFrameV2";
-import { startTransition, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { MeasurementUnit } from "../core/measurement";
 import type { ExactCurvePickV2 } from "../viewport/kernelReadDisplay";
 import { bindKernelViewportV2 } from "./kernelViewportV2";
@@ -74,6 +76,43 @@ export function acceptWorkbenchMarqueeV2(binding: MarqueeBinding | undefined,
   const points=hits.points?.filter(p=>binding.ownsPoint?.(p));
   selection.marquee(binding.view, {bodies, curves,...(points?.length?{points}:{})}, mode);
   return bodies.length + curves.length + (points?.length??0) > 0;
+}
+
+/** Bridges an ordered tool to the detached-output painter. clear() retires
+ * this incarnation's presentation, never a newer port's or an Array's. The
+ * native controller still owns mark/commit/cancel and checks current again. */
+export function createWorkbenchOffsetPairPortV2(
+  bind:(lease:ExactAuthoringLeaseV2)=>{current():boolean;prepare:OffsetPairPortV2["peek"]}|undefined,
+  present:(view:ExactOutputsPreviewV2)=>void, retire:(view:ExactOutputsPreviewV2)=>void,
+  report:Report,
+){
+  type Grant={current():boolean;ghost?:OffsetPairGhostV2;view?:ExactOutputsPreviewV2};
+  let grant:Grant|undefined;
+  const clear=()=>{const old=grant;grant=undefined;if(old?.view)retire(old.view);};
+  const port:OffsetPairPortV2={clear,capture:lease=>bind(lease)?.current??(()=>false),async peek(lease,cmd,current){
+    clear();
+    const binding=bind(lease);
+    if(!binding||!binding.current()||!current())return;
+    const g:Grant={current:()=>grant===g&&binding.current()&&current()};
+    grant=g;
+    try{
+      const result=await binding.prepare(lease,cmd,g.current);
+      if(!result)return;
+      if(!g.current()){
+        if((await result.cancel()).kind!=="unchanged")report("error","Offset: stale native preview cancellation not confirmed.");
+        return;
+      }
+      return g.ghost=result;
+    }finally{if(grant===g&&!g.ghost)clear();}
+  },show(ghost,drawn){
+    const g=grant;
+    if(!g||g.ghost!==ghost||!g.current())throw Error("Offset preview authority expired");
+    const overlay:ExactOutputsPreviewV2={lease:ghost.lease,projection:ghost.projection,rendered(ids,projection){
+      if(g.view===overlay&&g.current()&&projection===ghost.projection)drawn(ids,projection);
+    }};
+    g.view=overlay;present(overlay);
+  }};
+  return {port,stale:()=>!!grant&&!grant.current()};
 }
 
 /** This hook owns the exact document, its displayed projection, current proven
@@ -195,7 +234,18 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     binding:()=>surfaceLive.current.bodyBindingV2,planeVersion:()=>cplaneRef.version,stage:unionPreview.tool.stage,report:log,
     blocked:id=>hiddenMeshIdsRef.current.includes(id)||lockedMeshIdsRef.current.includes(id)||deletedMeshIdsRef.current.includes(id),
   }),[exactPicks,exactV2,documentStore,cplaneRef,unionPreview.tool,log,hiddenMeshIdsRef,lockedMeshIdsRef,deletedMeshIdsRef]);
+  const [pairView,setPairView]=useState<ExactOutputsPreviewV2>();
+  const competingPairView=useRef(false);
+  const pair=useMemo(()=>createWorkbenchOffsetPairPortV2(lease=>{
+    const owner=exactV2.active(),published=documentStore.getKernelReadProjectionV2();
+    if(!owner||!published||published.documentId!==lease.documentId||published.revision!==lease.revision)return;
+    const authority=captureExactPreviewAuthorityV2(()=>({selectionVersion:exactPicks.version,planeVersion:cplaneRef.version}));
+    return {current:()=>authority()&&owner===exactV2.active()&&published===documentStore.getKernelReadProjectionV2()&&
+      !unionPreview.tool.active()&&!competingPairView.current,
+      async prepare(l,cmd,current){const r=await owner.controller.prepareOffsetPair(l,cmd,current);return r.kind==="pair"?r:undefined;}};
+  },setPairView,old=>setPairView(view=>view===old?undefined:view),log),[exactV2,documentStore,exactPicks,cplaneRef,unionPreview.tool,log]);
   const ordered=useMemo(()=>orderedWorkbenchV2({
+    pairPreview:pair.port,
     splitPreview:{paint:setNativePreview,async peek(lease,cmd,kinds){
       const owner=exactV2.active(),r=await owner?.controller.peekM2(lease,cmd,kinds);if(owner!==exactV2.active()||r?.kind!=="projection")return;
       const v=r.projection;return {lease,bodies:v.caches,curves:v.curveCaches??[],points:v.pointCaches??[]};
@@ -218,7 +268,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       return cache?{lease,cache}:undefined;
     },
     paint:setCornerPreview,mint:()=>uid("exact"),report:log,
-  }),[documentStore,exactV2,exactPicks,log,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef,startUnion]);
+  }),[documentStore,exactV2,exactPicks,log,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef,startUnion,pair]);
   const cornerTool=useMemo(()=>createExactCornerToolV2({
     current:exactV2.current,
     resolve(pick){
@@ -420,7 +470,16 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     exactV2.dropStale();
     return () => { exactSurface.cancel(false); curveTools.cancel(false); };
   }, [exactV2, exactSurface, curveTools, kernelDocumentSession]);
+  // Keep all existing preview channels and Array priority. A committed
+  // competing view revokes a pending pair, even if the other view closes.
+  const competing=!!(arrayPreview.view||unionPreview.view||nativePreview||boxPreview||cornerPreview||solidTool.panel);
+  useLayoutEffect(()=>{
+    competingPairView.current=competing;
+    if(pair.stale())ordered.cancel(false);
+  }); // also check live hidden/locked state on each committed host render
+  useEffect(()=>exactPicks.subscribe(()=>{if(pair.stale())ordered.cancel(false);}),[exactPicks,pair,ordered]);
   return {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks, paintBoxPreview,armExactSelectionRetention:selectionRetention.arm,
     clearExactSelectionV2, readLastCreatedIds, inspectExactMass, featurePicker, exactCurveEdit:curveTools, viewV2,
-    onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,onBeginExactSketchPullV2, selectedExactGroup,exitExactGroup,solidTool, solidCancelRef,arrayPreview,unionPreview};
+    onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,onBeginExactSketchPullV2, selectedExactGroup,exitExactGroup,solidTool, solidCancelRef,
+    arrayPreview:{...arrayPreview,view:arrayPreview.view??(competing?undefined:pairView)},unionPreview};
 }

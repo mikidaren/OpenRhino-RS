@@ -382,6 +382,9 @@ pub enum KernelCurveEditV2 {
         chart: KernelLocalPlaneV2,
         pick: [f64; 2],
         distance: Option<f64>,
+        /// Fixed-distance native line only; left then right of source traversal.
+        #[serde(default, skip_serializing_if = "offset_one_side")]
+        both_sides: bool,
         output_prefix: EntityIdV2,
     },
     #[serde(rename = "extend_picked")]
@@ -416,6 +419,11 @@ pub enum KernelCurveEditV2 {
         chart: KernelLocalPlaneV2,
         mode: KernelCurveBooleanOpV2,
     },
+}
+
+// Old single-side command and checkpoint witnesses retain their serialized form.
+fn offset_one_side(both_sides: &bool) -> bool {
+    !*both_sides
 }
 
 // Internally tagged derives can accept positional arrays containing an

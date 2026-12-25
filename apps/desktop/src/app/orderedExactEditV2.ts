@@ -1,15 +1,29 @@
 import {createSplitResultPreviewV2,type SplitPreviewPortV2} from "./splitResultPreviewV2";
 import {formatMeasurement,parseModelLength,type MeasurementUnit} from "../core/measurement";
 import type {InteractivePreview,InteractiveSessionState} from "../types/blueprint";
-import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
-import type {KernelCurveRenderCacheV2,KernelDisplayPlacementV2} from "./kernelReadProjectionV2";
+import type {ExactAuthoringLeaseV2,ExactPreviewOutputsLeaseV2} from "./exactAuthoringV2";
+import type {KernelCurveRenderCacheV2,KernelDisplayPlacementV2,KernelReadProjectionV2} from "./kernelReadProjectionV2";
 type Pt=[number,number,number];
 type XYZ=KernelDisplayPlacementV2["origin"];
 type Name="Join"|"Split"|"Trim"|"Offset"|"Extend";
 export const isOrderedExactEdit=(name:string):name is Name=>["Join","Split","Trim","Offset","Extend"].includes(name);
-export type EditHit=Readonly<{id:string;kind:"body"|"curve"|"point";owns():boolean}>;
-export type OffsetEdit={type:"curve_edit";edits:[{operation:"offset_picked";curve:string;chart:KernelDisplayPlacementV2;distance:number|null;pick:[number,number];output_prefix:string}]};
+export type OffsetSourceV2="loose"|"bound"|"unsupported"|"unknown";
+export type EditHit=Readonly<{id:string;kind:"body"|"curve"|"point";owns():boolean;offsetSource?():OffsetSourceV2}>;
+export type OffsetEdit={type:"curve_edit";edits:[{operation:"offset_picked";curve:string;chart:KernelDisplayPlacementV2;distance:number|null;both_sides?:true;pick:[number,number];output_prefix:string}]};
+type PairOutcome={kind:string;code?:string;message?:string};
+export type OffsetSideVerdictV2="same"|"opposite"|"zero"|"unknown";
+export type OffsetPairGhostV2=Readonly<{lease:ExactPreviewOutputsLeaseV2;projection:KernelReadProjectionV2;
+  side?(pick:readonly [number,number]):Promise<OffsetSideVerdictV2>;
+  mark(ids:readonly string[]):boolean;commit():Promise<PairOutcome>;cancel():Promise<PairOutcome>}>;
+/** Installed together with an actual two-output renderer. Missing port never exposes BothSides. */
+export type OffsetPairPortV2={
+  capture(l:ExactAuthoringLeaseV2):()=>boolean;
+  peek(l:ExactAuthoringLeaseV2,cmd:OffsetEdit,current:()=>boolean):Promise<OffsetPairGhostV2|undefined>;
+  show(g:OffsetPairGhostV2,drawn:(ids:readonly string[],projection:KernelReadProjectionV2)=>void):void;
+  clear():void;
+};
 type Ports={
+  pairPreview?:OffsetPairPortV2;
   splitPreview?:SplitPreviewPortV2;
   setPicking?(active:boolean):void;
   resolveCurve?(id:string):KernelCurveRenderCacheV2|undefined;
@@ -22,7 +36,7 @@ type Ports={
 };
 type Draft={name:Name;frame:KernelDisplayPlacementV2;units:MeasurementUnit;lease:ExactAuthoringLeaseV2;
   first:EditHit[];second:EditHit[];points:XYZ[];clicks:{hit:EditHit;world:XYZ;extra:XYZ[]}[];step:"first"|"second"|"distance"|"side"|"points";
-  prefix:string;authorized?:()=>boolean;mode?:InteractiveSessionState;distance?:number|null;busy?:boolean};
+  prefix:string;authorized?:()=>boolean;mode?:InteractiveSessionState;distance?:number|null;both?:boolean;busy?:boolean};
 const xyz=([x,y,z]:Pt)=>({x,y,z});
 const uv=(p:XYZ,frame:KernelDisplayPlacementV2):[number,number]=>{
   const x=p.x-frame.origin.x,y=p.y-frame.origin.y,z=p.z-frame.origin.z;
@@ -98,10 +112,33 @@ const stageCap=(s:Draft)=>s.name==="Offset"?1:s.name==="Split"&&s.step==="second
 
 export function createOrderedExactEditV2(p:Ports){
   let d:Draft|undefined;const splitPreview=createSplitResultPreviewV2(p.splitPreview);
-  let wanted:{draft:Draft;cmd:OffsetEdit}|undefined,flight:Promise<void>|undefined;
+  let ticket=0,held:OffsetPairGhostV2|undefined,flight=Promise.resolve();
+  type Review={pick:[number,number];current():boolean;drawn?:{ghost:OffsetPairGhostV2;ids:readonly string[]}};
+  let review:Review|undefined, sideTicket=0;
+  const pairPort=()=>typeof p.pairPreview?.capture==="function"?p.pairPreview:undefined;
+  const queue=(run:()=>Promise<void>)=>{flight=flight.then(run).catch(()=>p.report("error","Offset: could not verify the native preview state."));};
   const live=(s:Draft)=>d===s&&s.authorized?.()!==false&&same(p.current(),s.lease)&&[...s.first,...s.second,...s.clicks.map(c=>c.hit)].every(h=>h.owns());
   const say=(s:Draft)=>p.report("info",s.name+": "+prompt(s));
-  function clearHover(){splitPreview.clear();wanted=undefined;p.paint(undefined);}
+  function invalidate(){
+    ticket++;
+    review=undefined;sideTicket++;
+    if(held){
+      const old=held;held=undefined;
+      queue(async()=>{const r=await old.cancel();if(r.kind!=="unchanged")p.report("error","Offset: preview cancellation not confirmed.");});
+    }
+    p.pairPreview?.clear();
+  }
+  function clearHover(){splitPreview.clear();invalidate();p.paint(undefined);}
+  function block(s:Draft):string|undefined{
+    if(!s.both)return;
+    const source=s.first[0]?.offsetSource?.()??"unknown";
+    if(source==="bound")return "The selected curve is linked to a document layer. Its two offset bindings cannot be previewed. No geometry changed.";
+    if(source==="unknown")return "Cannot verify the selected curve's document binding. No geometry changed.";
+    if(source!=="loose")return "BothSides requires one native straight line. No geometry changed.";
+    if(!pairPort())return "BothSides preview is unavailable. No geometry changed.";
+    if(s.distance===null)return "BothSides with ThroughPoint is not supported. No geometry changed.";
+    if(s.distance===undefined)return "Enter a positive fixed distance for BothSides.";
+  }
   function cancel(announce=true){
     if(!d)return false;
     const s=d;d=undefined;p.setPicking?.(false);clearHover();
@@ -110,18 +147,87 @@ export function createOrderedExactEditV2(p:Ports){
     return true;
   }
   function offset(s:Draft,world:XYZ):OffsetEdit{return {type:"curve_edit",edits:[{operation:"offset_picked",
-    curve:s.first[0].id,chart:s.frame,distance:s.distance??null,pick:uv(world,s.frame),output_prefix:s.prefix}]};}
-  function hover(s:Draft,point:Pt){
-    if(s.step!=="side"||s.busy||!live(s)||!point.every(Number.isFinite)){clearHover();return;}
-    wanted={draft:s,cmd:offset(s,xyz(point))};
-    if(flight)return;
-    flight=(async()=>{
-      while(wanted){
-        const job:{draft:Draft;cmd:OffsetEdit}=wanted;let result;
-        try{result=await p.peek(job.draft.lease,job.cmd);}catch{/* a failed preview never changes the model */}
-        if(wanted===job){wanted=undefined;if(live(job.draft)&&!job.draft.busy)p.paint(result);break;}
+    curve:s.first[0].id,chart:s.frame,distance:s.distance??null,...(s.both?{both_sides:true as const}:{}),pick:uv(world,s.frame),output_prefix:s.prefix}]};}
+  function hover(s:Draft,point:Pt,confirm=false,renew=false){
+    if(s.busy)return;
+    if(!live(s)||s.mode!==p.session()||s.step!=="side"||!point.every(Number.isFinite)){clearHover();return;}
+    const blocked=block(s);
+    if(blocked){invalidate();if(confirm)p.report("error","Offset: "+blocked);return;}
+    const cmd=offset(s,xyz(point)),pick=cmd.edits[0].pick,port=pairPort();
+    // Capture the input event's selection/plane/document incarnation before any queued work.
+    const input=s.both?port?.capture(s.lease):undefined;
+    if(s.both&&(!input||!input()||(review&&!review.current()))){
+      cancel(false);p.report("error","Offset: preview authority changed. No edit sent.");return;
+    }
+    const prior=review;
+    const samePick=prior?.pick[0]===pick[0]&&prior.pick[1]===pick[1];
+    if(s.both&&!renew&&prior&&(samePick||prior.drawn)){
+      if(!confirm&&samePick)return;
+      const ack=prior.drawn;
+      if(!ack||held!==ack.ghost){
+        if(confirm)p.report("info","Offset: wait for both native curves to draw, then click the displayed side again.");
+        return;
       }
-    })().finally(()=>{flight=undefined;});
+      // Only a user click that began AFTER these two real draws can authorize a write.
+      // The live Rust witness, not a floating tolerance or screen projection, checks the actual pick.
+      const serial=++sideTicket;
+      const current=()=>{
+        if(serial!==sideTicket||held!==ack.ghost||review!==prior)return false;
+        if(prior.current()&&input?.()===true)return true;
+        cancel(false);p.report("error","Offset: confirmation expired. No edit sent.");return false;
+      };
+      queue(async()=>{
+        if(!current())return;
+        const side=await ack.ghost.side?.(pick).catch(()=>"unknown");
+        if(!current())return;
+        if(side==="opposite"){hover(s,point,false,true);
+          if(confirm)p.report("info","Offset: side changed. Wait for the updated pair, then click again.");return;}
+        if(side!=="same"){invalidate();p.report("info",side==="zero"?"Offset: pick lies on the source. No geometry changed.":
+          "Offset: native side could not be certified. No geometry changed.");return;}
+        if(!confirm||!ack.ghost.mark(ack.ids))return;
+        s.busy=true;held=undefined;
+        try{
+          const r=await ack.ghost.commit();if(r.kind!=="published")await ack.ghost.cancel();
+          if(d===s){cancel(false);p.report(r.kind==="published"?"result":"error",r.kind==="published"
+            ?"Offset: two exact curves created. One Undo removes both.":"Offset: "+(r.message??r.code??r.kind)+". Edit not confirmed.");}
+        }catch{await ack.ghost.cancel();if(d===s){cancel(false);p.report("error","Offset: paired commit not confirmed.");}}
+      });return;
+    }
+    invalidate();
+    const serial=ticket,valid=()=>ticket===serial&&live(s)&&s.mode===p.session()&&!block(s)&&(!s.both||input?.()===true);
+    const stage:Review|undefined=s.both?{pick,current:valid}:undefined;
+    review=stage;
+    if(confirm&&stage)p.report("info","Offset: preview updated. After both curves draw, click the displayed side again.");
+    queue(async()=>{
+      if(!valid())return;
+      if(!cmd.edits[0].both_sides){
+        let single;
+        try{single=await p.peek(s.lease,cmd);}catch{/* no synthetic preview */}
+        if(valid())p.paint(single);
+        return;
+      }
+      if(!port||!stage)return;
+      let g:OffsetPairGhostV2|undefined;
+      try{g=await port.peek(s.lease,cmd,valid);}catch{/* reject, never submit a single offset */}
+      if(!valid()){if(g)await g.cancel();return;}
+      const ids=[s.prefix+":1",s.prefix+":2"];
+      const exact=(actual:readonly string[])=>actual.length===2&&ids.every(id=>actual.includes(id));
+      const curves=g?.projection.curveCaches??[];
+      if(!g||!same(g.lease,s.lease)||!same(g.projection,s.lease)||!exact(g.lease.outputs.map(v=>v.id))||
+          !exact(curves.map(v=>v.entityId))||curves.some(v=>v.representation!=="line")){
+        if(review===stage)review=undefined;if(g)await g.cancel();
+        if(confirm)p.report("error","Offset: both native preview curves are required. No geometry changed.");
+        return;
+      }
+      const draft=held=g;
+      try{port.show(draft,(painted,projection)=>{
+        if(held!==draft||s.busy)return;
+        if(!valid()){cancel(false);p.report("error","Offset: source, workplane or document changed. No edit sent.");return;}
+        if(review===stage&&projection===draft.projection&&exact(painted)){
+          stage.drawn={ghost:draft,ids:Object.freeze([...painted])};
+        }
+      });}catch{invalidate();p.report("error","Offset: could not draw the two native curves. No edit sent.");}
+    });
   }
   const splitCommand=(s:Draft)=>({type:"replace_exact",edit:{operation:"split_batch",targets:s.first.map(h=>h.id),cutters:s.second.map(h=>h.id),points:s.points.map(q=>({...q})),chart:s.frame,output_prefix:s.prefix}});
   function previewSplit(s:Draft){
@@ -149,10 +255,10 @@ export function createOrderedExactEditV2(p:Ports){
         if(s.points.length+s.second.length>=64){p.report("error","Split: at most 64 cutters and points combined.");return;}
         s.points.push(xyz(point));previewSplit(s);say(s);
       }
-      else if(s.step==="side")void commit(s,offset(s,xyz(point)));
+      else if(s.step==="side"){if(s.both)hover(s,point,true);else void commit(s,offset(s,xyz(point)));}
       else say(s);
     };
-    s.mode={commandName:s.name,stepIndex:2,prompt:prompt(s),options:s.name==="Offset"?{Distance:s.distance==null?"":formatMeasurement(s.distance,1,s.units),ThroughPoint:s.distance===null?"Yes":"No"}:{},
+    s.mode={commandName:s.name,stepIndex:2,prompt:prompt(s),options:s.name==="Offset"?{Distance:s.distance==null?"":formatMeasurement(s.distance,1,s.units),ThroughPoint:s.distance===null?"Yes":"No",...(pairPort()?{BothSides:s.both?"Yes":"No"}:{})}:{},
       pickedPoints:[],selectedTargetIds:s.first.map(v=>v.id),pickConstraint:{kind:"cplane"},canFinishWithEnter:s.step==="points",
       exactCurveConstruction:{point:fn,preview:point=>s.name==="Offset"&&s.first[0]?buildOffsetPreview(s,p.resolveCurve?.(s.first[0].id),point):null,text:raw=>{if(raw.trim())text(raw);else void finish();},
         hover:point=>{if(s.mode===p.session())hover(s,point);},finish:()=>{void finish();}}};
@@ -162,6 +268,15 @@ export function createOrderedExactEditV2(p:Ports){
     const s=d;if(!s||s.busy||!live(s))return false;
     const arg=raw.trim().replace(/^_/,"");
     if(s.name==="Split"&&s.step==="second"&&/^point$/i.test(arg)){s.step="points";capture(s);return true;}
+    if(s.name==="Offset"&&/^BothSides(?:\s*=|$)/i.test(arg)){
+      const m=/^BothSides(?:\s*=\s*(Yes|No))?$/i.exec(arg);
+      if(!m){cancel(false);p.report("error","Offset: use BothSides=Yes or No. No geometry changed.");return true;}
+      clearHover();s.both=m[1]?/^yes$/i.test(m[1]):!s.both;
+      if(s.step!=="first")capture(s);
+      const reason=s.first.length?block(s):s.both&&!pairPort()?"BothSides preview is unavailable. No geometry changed.":undefined;
+      if(reason)p.report("error","Offset: "+reason);
+      return true;
+    }
     if(s.name!=="Offset"||!["distance","side"].includes(s.step))return false;
     if(/^throughpoint\s*=\s*no$/i.test(arg)){s.distance=undefined;clearHover();s.step="distance";capture(s);return true;}
     if(/^throughpoint(?:\s*=\s*yes)?$/i.test(arg))s.distance=null;
@@ -171,13 +286,13 @@ export function createOrderedExactEditV2(p:Ports){
       if(n===null||!Number.isFinite(n)||n<=0){p.report("error","Offset: enter a positive length.");return true;}
       s.distance=n;
     }
-    clearHover();s.step="side";capture(s);return true;
+    clearHover();s.step="side";capture(s);const reason=block(s);if(reason)p.report("error","Offset: "+reason);return true;
   }
   function advance(s:Draft){
     if(!s.first.length){say(s);return;}
     if(s.name==="Offset"){
       if(s.first.length!==1){p.report("info","Offset: select one exact curve.");return;}
-      s.step=s.distance===undefined?"distance":"side";capture(s);
+      s.step=s.distance===undefined?"distance":"side";capture(s);const reason=block(s);if(reason)p.report("error","Offset: "+reason);
     }else if(s.name==="Join"){
       if(s.first.length<2){say(s);return;}
       void commit(s,{type:"replace_exact",edit:{operation:"join",sources:s.first.map(v=>v.id),chart:s.frame,result:s.prefix,closed:false}});
@@ -229,7 +344,8 @@ export function createOrderedExactEditV2(p:Ports){
     const s:Draft={name,lease,units,frame,first:[],second:[],points:[],clicks:[],step:"first",prefix:p.mint(),authorized};
     if(raw.trim()){
       const input=raw.trim().replace(/^_/,"");
-      if(name==="Offset"&&/^ThroughPoint$/i.test(input))s.distance=null;
+      if(name==="Offset"&&/^BothSides\s*=\s*(Yes|No)$/i.test(input))s.both=/yes$/i.test(input);
+      else if(name==="Offset"&&/^ThroughPoint$/i.test(input))s.distance=null;
       else if(name==="Offset"&&/^Distance\s*=/i.test(input)){
         const value=input.replace(/^Distance\s*=\s*/i,"");
         const n=parseModelLength(value,units);if(n!==null&&Number.isFinite(n)&&n>0)s.distance=n;

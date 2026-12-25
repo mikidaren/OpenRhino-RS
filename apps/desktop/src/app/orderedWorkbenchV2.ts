@@ -3,20 +3,35 @@ import type {ExactPickGroupV2,createExactInteractionSelectionV2} from "./exactIn
 import type {KernelDisplayPickV2,KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import type {ExactCurvePickV2} from "../viewport/kernelReadDisplay";
 import type {bindKernelViewportV2} from "./kernelViewportV2";
-import {createOrderedExactEditV2,type EditHit} from "./orderedExactEditV2";
+import {createOrderedExactEditV2,type EditHit,type OffsetSourceV2} from "./orderedExactEditV2";
 
 type Snapshot=ReturnType<ReturnType<typeof createExactInteractionSelectionV2>["get"]>;
 type Binding=ReturnType<typeof bindKernelViewportV2>;
 type PointPick=Readonly<{kind:"point";entityId:string;documentId:string;revision:number}>;
 
+/** Only a correlated committed projection, including exact-base merged deltas, is authoritative. */
+export function classifyOffsetSourceV2(view:KernelReadProjectionV2|undefined,id:string):OffsetSourceV2 {
+  if(!view||view.documentGraph?.status==="unavailable")return "unknown";
+  if(view.documentGraph?.status==="ready"){
+    if(view.documentGraph.objects.some(row=>row.entityId===id))return "bound";
+    if(view.documentGraph.sourceOmissions.length)return "unknown";
+  }
+  const row=view.curveCaches?.find(v=>v.entityId===id);
+  return !row?"unknown":row.representation==="line"?"loose":"unsupported";
+}
 export function orderedWorkbenchV2(ports:Omit<Parameters<typeof createOrderedExactEditV2>[0],"selected">&{
   makeExtra?(selected:()=>EditHit[]):M2Tool;
   selection():Snapshot; binding():Binding|undefined; published():KernelReadProjectionV2|undefined; blocked(id:string):boolean;
 }){
   const hit=(kind:EditHit["kind"],id:string,check:()=>boolean):EditHit=>{
     const view=ports.published(),binding=ports.binding();
-    return {kind,id,owns:()=>!!binding&&ports.binding()===binding&&view===binding.view&&ports.published()===view&&
-      view.documentGraph?.status!=="unavailable"&&!ports.blocked(id)&&check()};
+    const owns=()=>!!binding&&ports.binding()===binding&&view===binding.view&&ports.published()===view&&
+      view.documentGraph?.status!=="unavailable"&&!ports.blocked(id)&&check();
+    return {kind,id,owns,offsetSource:()=>{
+      const l=ports.current();
+      return kind==="curve"&&owns()&&view&&l?.documentId===view.documentId&&l.revision===view.revision
+        ?classifyOffsetSourceV2(view,id):"unknown";
+    }};
   };
   const body=(pick:KernelDisplayPickV2)=>hit("body",pick.bodyId,()=>!!ports.binding()?.bodyEditSelection(pick));
   const curve=(pick:ExactCurvePickV2)=>hit("curve",pick.entityId,()=>!!ports.binding()?.ownsCurve(pick));

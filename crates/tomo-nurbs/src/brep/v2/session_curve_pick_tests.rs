@@ -452,3 +452,272 @@ fn through_point_oblique_offset_without_representable_scalar_distance() {
     reopened.execute(KernelCommandV2::Redo {}).unwrap();
     assert_eq!(curve(&reopened, "out:1"), segment(-1., 1., 3., 5.));
 }
+
+fn picked_pair(distance: Option<f64>, pick: [f64; 2]) -> serde_json::Value {
+    json!({"operation":"offset_picked","curve":"source","chart":xy(),"distance":distance,
+        "pick":pick,"output_prefix":"pair","both_sides":true})
+}
+
+#[test]
+fn picked_both_sides_wire_keeps_old_single_side_witnesses_unmodified() {
+    let mut old = picked_pair(Some(2.), [4., 4.]);
+    old.as_object_mut().unwrap().remove("both_sides");
+    for flag in [None, Some(false), Some(true)] {
+        let mut wire = old.clone();
+        if let Some(v) = flag {
+            wire["both_sides"] = json!(v);
+        }
+        let decoded = serde_json::from_value::<KernelCurveEditV2>(wire.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(decoded).unwrap(),
+            if flag == Some(true) {
+                wire
+            } else {
+                old.clone()
+            }
+        );
+    }
+    let mut s = authored_scene(false);
+    picked(&mut s, old).unwrap();
+    assert!(s.entity(&id("pair:2")).is_none());
+    let cp = s.export_checkpoint_json().unwrap();
+    assert!(!cp.contains("both_sides"));
+    let cold = KernelSessionV2::import_checkpoint_json("old", &cp).unwrap();
+    assert_eq!(cold.export_checkpoint_json().unwrap(), cp);
+}
+
+#[test]
+fn picked_both_sides_fixed_ids_group_and_layer_replay_in_one_edit() {
+    use crate::brep::v2::session_document::*;
+    let uuid = |n| DocumentIdV2(format!("00000000-0000-0000-0000-{n:012x}"));
+    for y in [-3., 3.] {
+        let mut s = authored_scene(false);
+        let src = s.document_graph().unwrap().objects[0].clone();
+        let keep = DocumentObjectV2 {
+            id: uuid(3),
+            name: "sentinel".into(),
+            geometry: DocumentGeometryV2::SessionEntity { id: id("two") },
+            ..src.clone()
+        };
+        s.execute(KernelCommandV2::DocumentEdit {
+            edit: DocumentEditV2::Attach(vec![keep.clone()]),
+        })
+        .unwrap();
+        s.execute(KernelCommandV2::DocumentEdit {
+            edit: DocumentEditV2::Group(GroupEditV2::Group {
+                id: uuid(4),
+                name: "source group".into(),
+                members: vec![src.id.clone(), keep.id.clone()],
+            }),
+        })
+        .unwrap();
+        let graph = s.document_graph().unwrap().clone();
+        let (rail, other, rev) = (curve(&s, "source"), curve(&s, "two"), s.revision());
+        picked(&mut s, picked_pair(Some(2.), [4., y])).unwrap();
+        assert_eq!(s.revision(), rev + 1);
+        let after = s.document_graph().unwrap().clone();
+        assert_eq!(after.objects.len(), graph.objects.len() + 2);
+        assert_eq!(after.groups, graph.groups);
+        assert_eq!(&after.objects[..2], &graph.objects[..]);
+        for (idx, key) in ["pair:1", "pair:2"].into_iter().enumerate() {
+            let row = &after.objects[2 + idx];
+            assert_ne!(row.id, src.id);
+            assert_ne!(row.id, keep.id);
+            assert_eq!(
+                *row,
+                DocumentObjectV2 {
+                    id: row.id.clone(),
+                    geometry: DocumentGeometryV2::SessionEntity { id: id(key) },
+                    ..src.clone()
+                }
+            );
+        }
+        assert_ne!(after.objects[2].id, after.objects[3].id);
+        assert_eq!(curve(&s, "pair:1"), segment(0., 2., 8., 2.));
+        assert_eq!(curve(&s, "pair:2"), segment(0., -2., 8., -2.));
+        assert_eq!(curve(&s, "source"), rail);
+        assert_eq!(curve(&s, "two"), other);
+        let cp = s.export_checkpoint_json().unwrap();
+        let mut cold = KernelSessionV2::import_checkpoint_json("linked", &cp).unwrap();
+        assert_eq!(cold.export_checkpoint_json().unwrap(), cp);
+        cold.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(cold.document_graph(), Some(&graph));
+        for key in ["pair:1", "pair:2"] {
+            assert!(cold.entity(&id(key)).is_none());
+        }
+        cold.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(cold.document_graph(), Some(&after));
+        assert_eq!(curve(&cold, "pair:1"), segment(0., 2., 8., 2.));
+        assert_eq!(curve(&cold, "pair:2"), segment(0., -2., 8., -2.));
+        assert_eq!(curve(&cold, "source"), rail);
+        assert_eq!(curve(&cold, "two"), other);
+    }
+}
+
+#[test]
+fn picked_both_sides_late_collision_and_retired_id_are_atomic() {
+    for retire in [false, true] {
+        let mut s = authored_scene(false);
+        s.execute(KernelCommandV2::Line {
+            id: id("pair:2"),
+            start: p(1., 7., 0.),
+            end: p(2., 7., 0.),
+        })
+        .unwrap();
+        if retire {
+            s.execute(KernelCommandV2::Undo {}).unwrap();
+        }
+        let before = s.export_checkpoint_json().unwrap();
+        let err = picked(&mut s, picked_pair(Some(2.), [4., 3.])).unwrap_err();
+        assert!(matches!(err,KernelSessionErrorV2::DuplicateEntity(ref key) if *key==id("pair:2")));
+        assert_eq!(s.export_checkpoint_json().unwrap(), before);
+        assert!(s.entity(&id("pair:1")).is_none());
+    }
+}
+
+#[test]
+fn picked_both_sides_refuses_unsupported_inputs_without_one_sided_write() {
+    let mut s = authored_scene(false);
+    let before = s.export_checkpoint_json().unwrap();
+    for ed in [
+        picked_pair(None, [3., 2.]),
+        picked_pair(Some(0.), [3., 2.]),
+        picked_pair(Some(2.), [3., 0.]),
+    ] {
+        assert!(picked(&mut s, ed).is_err());
+        assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    }
+    let mut locked = authored_scene(true);
+    let pre = locked.export_checkpoint_json().unwrap();
+    assert!(picked(&mut locked, picked_pair(Some(2.), [3., 2.])).is_err());
+    assert_eq!(locked.export_checkpoint_json().unwrap(), pre);
+    let mut circles = create(vec![circle("source", 0., 0., 4.)]);
+    let pre = circles.export_checkpoint_json().unwrap();
+    assert!(picked(&mut circles, picked_pair(Some(1.), [2., 2.])).is_err());
+    assert_eq!(circles.export_checkpoint_json().unwrap(), pre);
+}
+
+#[test]
+fn picked_both_sides_refuses_whole_pair_if_only_first_side_is_representable() {
+    // Below this power of two the grid is twice as fine. For a westbound
+    // rail the left coordinates fit; crossing the boundary on the right
+    // would require halfway coordinates which binary64 cannot store.
+    let step = 2_f64.powi(-23);
+    let y = 2_f64.powi(30) - step;
+    let d = 2. * step;
+    let make = || create(vec![line("source", p(8., y, 0.), p(0., y, 0.))]);
+    let wire = picked_pair(Some(d), [4., y - d]);
+    let mut one = make();
+    let mut single = wire.clone();
+    single.as_object_mut().unwrap().remove("both_sides");
+    picked(&mut one, single).unwrap();
+    assert_eq!(curve(&one, "pair:1"), segment(8., y - d, 0., y - d));
+    let mut both = make();
+    let before = both.export_checkpoint_json().unwrap();
+    assert!(picked(&mut both, wire).is_err());
+    assert_eq!(both.export_checkpoint_json().unwrap(), before);
+}
+
+#[test]
+fn picked_both_sides_resolves_nonempty_child_layer_material_and_parent_lock() {
+    use crate::brep::v2::session_document::*;
+    let uuid = |n| DocumentIdV2(format!("00000000-0000-0000-0000-{n:012x}"));
+    let mut s = authored_scene(false);
+    let child = uuid(1);
+    let source = uuid(2);
+    let parent = uuid(3);
+    let mut parent_layer = s.document_graph().unwrap().layers[0].clone();
+    parent_layer.id = parent.clone();
+    parent_layer.name = "Parent".into();
+    let material = DocumentMaterialV2 {
+        id: uuid(10),
+        name: "brick".into(),
+        plugin_id: None,
+        ambient: [0; 4],
+        diffuse: [80, 40, 20, 0],
+        emission: [0; 4],
+        specular: [0; 4],
+        reflection: [0; 4],
+        transparent: [0; 4],
+        ior: 1.5,
+        reflectivity: 0.,
+        shine: 0.,
+        transparency: 0.,
+        shareable: true,
+        disable_lighting: false,
+        fresnel: false,
+        reflection_glossiness: 0.,
+        refraction_glossiness: 0.,
+        fresnel_ior: 1.5,
+        render_material_id: None,
+        use_texture_alpha: false,
+    };
+    let mat_id = material.id.clone();
+    s.execute(KernelCommandV2::DocumentEdit {
+        edit: DocumentEditV2::CreateMaterial(material),
+    })
+    .unwrap();
+    let layers = |edits| KernelCommandV2::DocumentEdit {
+        edit: DocumentEditV2::Layer(edits),
+    };
+    s.execute(layers(vec![
+        LayerEditV2::Create {
+            layer: parent_layer,
+        },
+        LayerEditV2::Reparent {
+            id: child.clone(),
+            parent: Some(parent.clone()),
+        },
+        LayerEditV2::SetMaterial {
+            id: child.clone(),
+            material: Some(mat_id.clone()),
+        },
+        LayerEditV2::SetLocked {
+            id: parent.clone(),
+            locked: true,
+        },
+    ]))
+    .unwrap();
+    assert!(
+        s.document_effective_properties(&source, &[])
+            .unwrap()
+            .locked
+    );
+    let mut before = s.export_checkpoint_json().unwrap();
+    let pair = picked_pair(Some(2.), [4., 3.]);
+    assert!(picked(&mut s, pair.clone()).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    s.execute(layers(vec![LayerEditV2::SetLocked {
+        id: parent,
+        locked: false,
+    }]))
+    .unwrap();
+    before = s.export_checkpoint_json().unwrap();
+    let original = s.document_graph().unwrap().clone();
+    picked(&mut s, pair).unwrap();
+    let archive = s.export_checkpoint_json().unwrap();
+    assert_ne!(archive, before);
+    let mut cold = KernelSessionV2::import_checkpoint_json("cold-material", &archive).unwrap();
+    let current = cold.document_graph().unwrap().clone();
+    assert_eq!(current.layers, original.layers);
+    assert_eq!(current.materials, original.materials);
+    assert_eq!(current.objects.len(), 3);
+    assert_eq!(current.objects[0], original.objects[0]);
+    for row in &current.objects {
+        let props = cold.document_effective_properties(&row.id, &[]).unwrap();
+        assert_eq!(row.material, None);
+        assert_eq!(
+            props.authored_material_source,
+            DocumentMaterialSourceV2::Layer
+        );
+        assert_eq!(props.authored_layer, child);
+        assert_eq!(props.material, Some(mat_id.clone()));
+        assert_eq!(props.material_owner, Some(child.clone()));
+        assert_eq!(props.material_kind, DocumentEffectiveMaterialKindV2::Layer);
+        assert!(props.visible && !props.locked);
+    }
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&original));
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&current));
+}
