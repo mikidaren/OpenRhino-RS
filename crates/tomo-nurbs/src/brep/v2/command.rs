@@ -398,6 +398,13 @@ pub enum KernelCommandV2 {
         direction:Vec3,
         target:FaceTargetV2,
     },
+    SuperLine {
+        id: EntityIdV2, start: Vec3, end: Vec3,
+        #[serde(default, skip_serializing_if="Option::is_none")]
+        layer: Option<super::session_document::DocumentIdV2>,
+        #[serde(default, skip_serializing_if="Option::is_none")]
+        object_id: Option<super::session_document::DocumentIdV2>,
+    },
     Line {
         id: EntityIdV2,
         start: Vec3,
@@ -923,7 +930,7 @@ impl KernelCommandV2 {
     pub fn is_mutating(&self) -> bool {
         use KernelCommandV2::*;
         match self {
-            ReplaceExact { .. } | EdgeSrf { .. } | MergeAllCoplanarFaces { .. } | DivideCurve { .. } | Point { .. } | PointBatch { .. } | Box { .. } | BoxMm { .. } | BoxBoundsMm { .. } | ExtrudeOrthogonalPrismMm { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Line { .. }
+            ReplaceExact { .. } | EdgeSrf { .. } | MergeAllCoplanarFaces { .. } | DivideCurve { .. } | Point { .. } | PointBatch { .. } | Box { .. } | BoxMm { .. } | BoxBoundsMm { .. } | ExtrudeOrthogonalPrismMm { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Line { .. } | SuperLine { .. }
             | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. } | RoundedRectangleLoft { .. } | RoundedCornerBandLoft { .. } | ExtrudeProfileOptions { .. } | ExtrudeProfileToBoundary { .. }
             | Polyline { .. } | Rectangle { .. } | Circle { .. } | Arc { .. } | NurbsCurve { .. }
             | PlanarSrf { .. } | ExtrudeProfile { .. } | LoftSections { .. }

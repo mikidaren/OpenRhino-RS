@@ -1,0 +1,467 @@
+//! Stroke edits use the same draft, preview lease and history as other V2 commands.
+use super::*;
+use crate::brep::v2::{
+    sweep_extrude::{create_planar_srf, PlanarProfile, ProfileSegment},
+    PCurve2D, Surface3D,
+};
+use tomo_geom::Plane;
+#[path = "stroke_graph.rs"]
+mod graph;
+#[path = "stroke_layer.rs"]
+mod layer;
+#[path = "stroke_partition.rs"]
+mod sew;
+use graph::{boundary, Graph, P};
+const T: f64 = GEOMETRY_TOLERANCE;
+fn xyz(v: Vec3) -> P {
+    [v.x, v.y, v.z]
+}
+fn v([x, y, z]: P) -> Vec3 {
+    Vec3::new(x, y, z)
+}
+fn bad(reason: &str) -> KernelSessionErrorV2 {
+    BrepV2Error::InvalidParameter {
+        field: "super_line",
+        reason: reason.into(),
+    }
+    .into()
+}
+
+struct Sheet {
+    face: usize,
+    id: EntityIdV2,
+    rings: Vec<Vec<Vec3>>,
+    normal: Vec3,
+}
+impl Sheet {
+    fn read(id: &EntityIdV2, b: &BrepBodyV2, index: usize) -> Option<Self> {
+        let face = &b.faces[index];
+        let Surface3D::Plane { frame } = face.surface else {
+            return None;
+        };
+        let mut rings = vec![];
+        for lid in std::iter::once(face.outer_loop.as_ref()?).chain(&face.inner_loops) {
+            let r = b.loops.iter().find(|r| &r.id == lid)?;
+            let mut pts = vec![];
+            for cid in &r.coedges {
+                let c = b.coedges.iter().find(|c| &c.id == cid)?;
+                let PCurve2D::Line { start: [u, w], .. } = c.pcurve else {
+                    return None;
+                };
+                pts.push(
+                    b.placement
+                        .world_point(frame.origin + frame.x_axis * u + frame.y_axis * w)
+                        .ok()?,
+                );
+            }
+            rings.push(pts);
+        }
+        Some(Self {
+            face: index,
+            id: id.clone(),
+            rings,
+            normal: b.placement.world_vector(frame.normal).ok()?,
+        })
+    }
+    fn contains(&self, p: Vec3) -> bool {
+        let origin = self.rings[0][0];
+        if (p - origin).dot(self.normal).abs() > T {
+            return false;
+        }
+        let x = (self.rings[0][1] - origin).normalize();
+        let y = self.normal.cross(x);
+        let mut inside = false;
+        for ring in &self.rings {
+            for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                let (u, w) = (a - p, b - p);
+                let (ay, by) = (u.dot(y), w.dot(y));
+                if (ay > 0.) != (by > 0.) && u.dot(x) + (w - u).dot(x) * ay / (ay - by) > 0. {
+                    inside = !inside
+                }
+            }
+        }
+        inside
+    }
+}
+fn planar(id: String, rings: &[Vec<Vec3>], normal: Vec3) -> Result<KernelEntityV2> {
+    let origin = rings[0][0];
+    let x_axis = (rings[0][1] - origin).normalize();
+    let y_axis = normal.cross(x_axis).normalize();
+    let frame = Plane {
+        origin,
+        x_axis,
+        y_axis,
+        normal,
+    };
+    let uv = |p: Vec3| [(p - origin).dot(x_axis), (p - origin).dot(y_axis)];
+    let segments = |r: &Vec<Vec3>| {
+        r.iter()
+            .zip(r.iter().cycle().skip(1))
+            .map(|(&a, &b)| ProfileSegment::Line {
+                start: uv(a),
+                end: uv(b),
+            })
+            .collect()
+    };
+    let profile = PlanarProfile {
+        frame,
+        outer: segments(&rings[0]),
+        holes: rings[1..].iter().map(segments).collect(),
+    };
+    Ok(KernelEntityV2::Body {
+        body: create_planar_srf(BodyId(id), &profile, T)?,
+    })
+}
+impl KernelSessionV2 {
+    pub(super) fn prepare_super_line(
+        &self,
+        id: EntityIdV2,
+        start: Vec3,
+        end: Vec3,
+        layer: Option<session_document::DocumentIdV2>,
+        object_id: Option<session_document::DocumentIdV2>,
+    ) -> Result<Option<EntityEdit>> {
+        if distance(start, end)? <= T {
+            return Err(bad("Choose distinct endpoints."));
+        }
+        valid_id(&id.0, "stroke")?;
+        if self.allocated.contains(&id) {
+            return Err(KernelSessionErrorV2::DuplicateEntity(id));
+        }
+        let binding = layer::Binding::read(self, layer, object_id)?;
+        let mut lines = vec![];
+        let mut loose = vec![];
+        let mut sheets = vec![];
+        for (eid, entity) in self.entities() {
+            if binding.as_ref().is_some_and(|b| !b.editable.contains(eid)) {
+                continue;
+            }
+            match entity {
+                KernelEntityV2::Curve {
+                    curve: Curve3D::Line { start, end },
+                    ..
+                } => {
+                    loose.push(eid.clone());
+                    lines.push([xyz(*start), xyz(*end)])
+                }
+                KernelEntityV2::Body { body } => {
+                    if let Some(panels) = (0..body.faces.len())
+                        .map(|i| Sheet::read(eid, body, i))
+                        .collect::<Option<Vec<_>>>()
+                    {
+                        sheets.extend(panels)
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut owner = vec![None; lines.len()];
+        for (idx, s) in sheets.iter().enumerate() {
+            for r in &s.rings {
+                for (&a, &b) in r.iter().zip(r.iter().cycle().skip(1)) {
+                    lines.push([xyz(a), xyz(b)]);
+                    owner.push(Some(idx));
+                }
+            }
+        }
+        let g = Graph::build(&lines, [xyz(start), xyz(end)], T);
+        let mut removed = BTreeSet::new();
+        let mut created = vec![];
+        let mut used = BTreeSet::new();
+        let name = |i: usize| {
+            if i == 0 {
+                id.0.clone()
+            } else {
+                format!("{}:{}", id.0, i)
+            }
+        };
+        let mut partition = sew::Partition::new();
+        let mut inserts: BTreeMap<usize, Vec<Vec<Vec3>>> = BTreeMap::new();
+        for ring in &g.cells {
+            let keys = boundary(ring);
+            let points: Vec<_> = ring.iter().map(|&i| v(g.pts[i])).collect();
+            let origin = points[0];
+            let normal = points
+                .iter()
+                .zip(points.iter().cycle().skip(1))
+                .fold(Vec3::new(0., 0., 0.), |sum, (&a, &b)| {
+                    sum + (a - origin).cross(b - origin)
+                })
+                .normalize();
+            let mut parts = vec![points];
+            // A boundary in the interior of a sheet partitions that sheet. A detached
+            // closed loop instead adds one inner trim and an independently editable face.
+            let mut host = None;
+            let mut duplicate = false;
+            for (i, s) in sheets.iter().enumerate() {
+                if s.normal.cross(normal).length() > T
+                    || ((s.rings[0][0] - origin).dot(normal)).abs() > T
+                {
+                    continue;
+                }
+                let shared = |e: &(usize, usize)| g.edges[e].iter().any(|&j| owner[j] == Some(i));
+                if keys.iter().all(shared) {
+                    duplicate = true;
+                    break;
+                }
+                let interior = keys
+                    .iter()
+                    .filter(|e| !shared(e))
+                    .any(|&(a, b)| s.contains((v(g.pts[a]) + v(g.pts[b])) * 0.5));
+                if !interior {
+                    continue;
+                }
+                host = Some(i);
+                if keys.iter().any(shared) {
+                    let cell = Sheet {
+                        face: 0,
+                        id: id.clone(),
+                        rings: parts.clone(),
+                        normal,
+                    };
+                    for hole in &s.rings[1..] {
+                        if cell.contains(hole[0]) {
+                            parts.push(hole.clone())
+                        }
+                    }
+                } else {
+                    inserts.entry(i).or_default().push(parts[0].clone());
+                }
+            }
+            if duplicate {
+                continue;
+            }
+            used.extend(keys);
+            if let Some(i) = host {
+                partition.entry(i).or_default().push(parts)
+            } else {
+                created.push(planar(name(created.len()), &parts, normal)?)
+            }
+        }
+        for (i, holes) in inserts {
+            let s = &sheets[i];
+            let mut rings = s.rings.clone();
+            rings.extend(holes);
+            partition.entry(i).or_default().insert(0, rings);
+        }
+        let mut count = vec![0; loose.len()];
+        for sources in g.edges.values() {
+            for &j in sources {
+                if j < loose.len() {
+                    count[j] += 1
+                }
+            }
+        }
+        for (&e, sources) in &g.edges {
+            let covered = used.contains(&e) || sources.iter().any(|&j| owner[j].is_some());
+            let mut emit = sources.is_empty();
+            for &j in sources.iter().filter(|&&j| j < loose.len()) {
+                if covered || count[j] > 1 {
+                    removed.insert(loose[j].clone());
+                    emit = true;
+                }
+            }
+            if emit && !covered {
+                let (a, b) = e;
+                created.push(KernelEntityV2::Curve {
+                    id: EntityIdV2(name(created.len())),
+                    curve: Curve3D::Line {
+                        start: v(g.pts[a]),
+                        end: v(g.pts[b]),
+                    },
+                });
+            }
+        }
+        let mut records = vec![];
+        for key in partition
+            .keys()
+            .map(|i| sheets[*i].id.clone())
+            .collect::<BTreeSet<_>>()
+        {
+            let source = self.body(&key)?;
+            let body = sew::partition(source, &sheets, &partition, &id.0)?;
+            self.check_new_topology(source, &body)?;
+            records.push(RecordDelta {
+                before: Some(self.entities[&key].clone()),
+                id: key,
+                after: Some(Arc::new(KernelEntityV2::Body { body })),
+            });
+        }
+        if !created.is_empty() {
+            records.extend(self.prepare_entity_batch(created.into_iter())?.records)
+        }
+        if records.is_empty() {
+            return Ok(None);
+        }
+        let mut edit = EntityEdit {
+            records,
+            authored_evolution: None,
+            document: None,
+            document_before: None,
+            document_mutation: false,
+            document_batch: false,
+            mixed_witness: None,
+        };
+        for key in removed {
+            edit.records.push(RecordDelta {
+                before: Some(self.entities[&key].clone()),
+                id: key,
+                after: None,
+            });
+        }
+        if let Some(binding) = binding {
+            binding.apply(self, &mut edit)?
+        }
+        Ok(Some(edit))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn solid_partition_preserves_the_shell() {
+        let mut s = KernelSessionV2::new("box").unwrap();
+        let body = primitives::create_box(
+            BodyId("box".into()),
+            RigidPlacement::try_from(Plane::xy()).unwrap(),
+            8.,
+            6.,
+            4.,
+        )
+        .unwrap();
+        s.import_entities_atomic_at(0, vec![KernelEntityV2::Body { body: body.clone() }])
+            .unwrap();
+        let key = EntityIdV2("box".into());
+        stroke(&mut s, 0, Vec3::new(2., 0., 4.), Vec3::new(5., 6., 4.));
+        let b = s.body(&key).unwrap();
+        assert_eq!(b.faces.len(), 7);
+        assert_eq!(b.edges.len(), 15);
+        assert!(b.coedges.iter().all(|c| c.twin.is_some()));
+        assert_eq!(b.shells[0].kind, crate::brep::v2::ShellKind::Outer);
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(s.body(&key).unwrap(), &body);
+    }
+    #[test]
+    fn layer_stroke_replay() {
+        use session_document::*;
+        let mut s = KernelSessionV2::new("layers").unwrap();
+        let uid = |i: u32| DocumentIdV2(format!("00000000-0000-0000-0000-{i:012x}"));
+        let layer = DocumentLayerV2 {
+            id: uid(20),
+            name: "Walls".into(),
+            parent: None,
+            material: None,
+            color: [0; 4],
+            plot_color: [0; 4],
+            plot_weight_mm: 0.25,
+            visible: true,
+            locked: false,
+            expanded: true,
+        };
+        s.execute(KernelCommandV2::DocumentEdit {
+            edit: DocumentEditV2::Initialize(layer),
+        })
+        .unwrap();
+        let p = [point(0., 0.), point(4., 0.), point(0., 4.)];
+        for i in 0..3 {
+            s.execute(KernelCommandV2::SuperLine {
+                id: EntityIdV2(format!("sl{i}")),
+                start: p[i],
+                end: p[(i + 1) % 3],
+                layer: Some(uid(20)),
+                object_id: Some(uid(100 + i as u32)),
+            })
+            .unwrap();
+        }
+        assert_eq!(counts(&s), (1, 0));
+        assert_eq!(s.document.as_ref().unwrap().graph().objects.len(), 1);
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(s.document.as_ref().unwrap().graph().objects.len(), 2);
+    }
+    fn point(x: f64, y: f64) -> Vec3 {
+        Vec3::new(x, y, x + 2. * y)
+    }
+    fn stroke(s: &mut KernelSessionV2, i: usize, a: Vec3, b: Vec3) {
+        let command = KernelCommandV2::SuperLine {
+            layer: None,
+            object_id: None,
+            id: EntityIdV2(format!("s{i}")),
+            start: a,
+            end: b,
+        };
+        let json = serde_json::to_string(&command).unwrap();
+        assert!(json.contains("super_line"));
+        s.execute(serde_json::from_str(&json).unwrap()).unwrap();
+    }
+    fn square(s: &mut KernelSessionV2, i: usize, a: f64, b: f64) {
+        let p = [point(a, a), point(b, a), point(b, b), point(a, b)];
+        for k in 0..4 {
+            stroke(s, i + k, p[k], p[(k + 1) % 4])
+        }
+    }
+    fn counts(s: &KernelSessionV2) -> (usize, usize) {
+        let faces = s.entities().filter(|(_, e)| e.body().is_some()).count();
+        (
+            s.entities()
+                .filter_map(|(_, e)| e.body())
+                .map(|b| b.faces.len())
+                .sum(),
+            s.entities().count() - faces,
+        )
+    }
+    #[test]
+    fn close_split_restore() {
+        let mut s = KernelSessionV2::new("pencil").unwrap();
+        square(&mut s, 0, 0., 4.);
+        assert_eq!(counts(&s), (1, 0));
+        stroke(&mut s, 4, point(-1., 2.), point(5., 2.));
+        assert_eq!(counts(&s), (2, 2));
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(counts(&s), (1, 0));
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(counts(&s), (0, 3));
+        s.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(counts(&s), (1, 0));
+        s.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(counts(&s), (2, 2));
+    }
+    #[test]
+    fn nested_trim() {
+        let mut s = KernelSessionV2::new("nested").unwrap();
+        square(&mut s, 0, 0., 6.);
+        square(&mut s, 4, 1., 5.);
+        square(&mut s, 8, 2., 4.);
+        assert_eq!(counts(&s), (3, 0));
+        assert_eq!(
+            s.entities()
+                .map(|(_, e)| e
+                    .body()
+                    .unwrap()
+                    .faces
+                    .iter()
+                    .map(|f| f.inner_loops.len())
+                    .sum::<usize>())
+                .sum::<usize>(),
+            2
+        );
+    }
+    #[test]
+    fn crossing_and_degenerate() {
+        let mut s = KernelSessionV2::new("cross").unwrap();
+        stroke(&mut s, 0, point(0., 0.), point(2., 2.));
+        stroke(&mut s, 1, point(2., 0.), point(0., 2.));
+        assert_eq!(counts(&s), (0, 4));
+        assert!(s
+            .execute(KernelCommandV2::SuperLine {
+                layer: None,
+                object_id: None,
+                id: EntityIdV2("bad".into()),
+                start: point(0., 0.),
+                end: point(0., 0.)
+            })
+            .is_err());
+        assert_eq!(counts(&s), (0, 4));
+    }
+}

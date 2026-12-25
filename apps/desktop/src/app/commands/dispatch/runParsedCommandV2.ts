@@ -110,7 +110,16 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   featurePicker.cancel(false);
   const rhino=viewportInteractionProfile()==="rhino";
   exactCurveEdit.retireOrdered?.();
-  if(name==="PushPull"&&rhino&&exactV2.active()&&!parsed.inMacro&&!ownsAiSession&&ports.startExactPushPull){
+  const pencil=!rhino&&name==="Line"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession;
+  if(pencil){
+    const ticket=lineStartGate.request(), epoch=viewportInteractionGeneration(), doc=documentStore.session;
+    const current=()=>ticket()&&doc===documentStore.session&&isCurrentViewportGesture(epoch)&&layerCurrent();
+    const owner=exactV2.active()??await exactV2.ensure(()=>current()&&(!!exactV2.active()||exactEligible()));
+    if(owner&&owner===exactV2.active()&&current())exactLine.start(creation,true);
+    else if(ticket())log("info","SuperLine: open an editable exact model to draw.");
+    return;
+  }
+  if(name==="PushPull"&&exactV2.active()&&!parsed.inMacro&&!ownsAiSession&&ports.startExactPushPull){
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
     if(!ports.startExactPushPull(raw))log("info","PushPull: click an editable face in a model viewport.");
     return;

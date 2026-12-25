@@ -22,6 +22,33 @@ function fixture(submit:ExactLineToolPortsV2["execute"]=async()=>({kind:"publish
   return {tool,hit,execute,report,revoke,get session(){return session;}};
 }
 
+describe("SketchUp exact pencil",()=>{
+  it("commits consecutive strokes against new revisions and restarts after closure",async()=>{
+    let session:InteractiveSessionState|null=null,revision=0;
+    const owner={},execute=vi.fn(async()=>({kind:"published" as const,revision:++revision}));
+    const tool=createExactLineAppToolV2(()=>({
+      read:()=>({frame:{owner,documentId:"doc",revision,viewportGeneration:1,cplane:WORLD_TOP_CPLANE},units:"mm"}),
+      readSession:()=>session,setSession:s=>{session=s;},id:()=>"s"+revision,execute,report:vi.fn(),observe:()=>()=>{},
+    }));
+    const click=(x:number,y:number)=>tool.point([x,y,0],{session:session!,frame:session!.viewportPointFrame!,generation:1});
+    tool.start(undefined,true);
+    await click(0,0);
+    const first=click(2,0);
+    await click(1,1);
+    await first;
+    await click(0,0);
+    expect(execute).toHaveBeenCalledTimes(3);
+    expect(execute).toHaveBeenNthCalledWith(2,{documentId:"doc",revision:1},{type:"super_line",id:"s1",start:{x:2,y:0,z:0},end:{x:1,y:1,z:0}},undefined);
+    expect(session!.pickedPoints).toEqual([]);
+    await click(8,9);
+    expect(session!.exactPencilReset?.()).toBe(true);
+    expect(session!.pickedPoints).toEqual([]);
+    expect(session!.exactPencilReset?.()).toBe(false);
+    tool.cancel();
+    expect(session).toBeNull();
+  });
+});
+
 describe("exact Line viewport points",()=>{
   it("rejects unbranded, stale and wrong-generation points, then makes exactly one SI write",async()=>{
     const f=fixture();

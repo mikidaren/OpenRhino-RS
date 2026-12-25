@@ -14,6 +14,18 @@ const setup=(eligibleBlank:boolean,owner:boolean)=>{
 };
 afterEach(()=>setViewportInteractionProfile("rhino"));
 describe("no unsafe empty native command fallback",()=>{
+  it.each(["SuperLine","Line","L"])("routes SketchUp %s only to the exact pencil",async command=>{
+    setViewportInteractionProfile("sketchup");
+    const f=setup(false,true),start=vi.fn(),owner={};
+    Object.assign(f.parsed.exactV2,{active:()=>owner});
+    Object.assign(f.parsed,{featurePicker:{cancel:vi.fn()},exactCurveEdit:{},lineLayerReady:()=>true,
+      lineStartGate:{request:()=>()=>true},exactLine:{start}});
+    const parsed=resolveSketchCommandInput(command,true,false,{},{authority:"exactV2"});
+    expect(parsed?.spec.name).toBe("Line");
+    await runParsedCommandV2(f.parsed,parsed!);
+    expect(start).toHaveBeenCalledWith(undefined,true);
+    expect(f.body).not.toHaveBeenCalled();
+  });
   it.each(["Tor","NurbsTor MajorRadius=10 MinorRadius=3","Pipe Radius=2","Move","ArrayLinear","JoinCurves"])("refuses %s before generic prompt or legacy dispatch",async command=>{
     setViewportInteractionProfile("rhino");
     const f=setup(true,false);await resolveRawCatalogCommand(f.raw,command,false,f.issue);

@@ -30,6 +30,11 @@ function requireReady(c:ReturnType<typeof captureExactLayerCreationV2>){
 const line={type:"line",id:"curve-x",start:{x:0,y:0,z:0},end:{x:2,y:0,z:0}};
 const wrapped=(geometry:unknown,layerId=layer)=>({type:"document_edit",edit:{kind:"create_on_layer",edit:{layer:layerId,object_id:objectId,geometry}}});
 describe("native authored layer capture",()=>{
+  it("binds each pencil stroke to its document layer without wrapping a multi-entity edit as a primitive",()=>{
+    const f=fixture(),stroke={...line,type:"super_line"};
+    expect(requireReady(f.capture()).wrap(stroke,lease)).toEqual({kind:"ready",command:{...stroke,layer,object_id:objectId}});
+    expect(requireReady(f.capture()).wrap(stroke,lease)).toEqual({kind:"ready",command:{...stroke,layer,object_id:uuid(21)}});
+  });
   it("binds the actual layer UUID, preserves geometry ID, one minted independent object ID",()=>{
     const f=fixture(graph()," walls "),capture=requireReady(f.capture());
     expect(capture.wrap(line,lease)).toEqual({kind:"ready",command:wrapped(line)});

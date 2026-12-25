@@ -156,6 +156,8 @@ mod session_batch_integration_tests;
 mod mixed_witness;
 #[path = "session_prepare.rs"]
 mod session_prepare;
+#[path = "session_super_line.rs"]
+mod session_super_line;
 
 #[path = "session_durable_preview.rs"]
 mod session_durable_preview;

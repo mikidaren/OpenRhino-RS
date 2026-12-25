@@ -161,9 +161,9 @@ export function useExactPointToolsV2(ports: Ports) {
     }
     return rawPlane;
   };
-  const frameForView = (requirePerspective:boolean) => {
+  const frameForView = (requirePerspective:boolean,allowSketch=false) => {
     const owner = ports.exactV2.active(), lease = ports.exactV2.current();
-    if (!owner || !lease || viewportInteractionProfile() !== "rhino" || (requirePerspective&&!ports.isPerspective()) || ports.isGrouped()) return;
+    if (!owner || !lease || (!allowSketch && viewportInteractionProfile() !== "rhino") || (requirePerspective&&!ports.isPerspective()) || ports.isGrouped()) return;
     return {...lease, owner, cplane:ports.readPlane(), viewportGeneration:viewportInteractionGeneration()};
   };
   const frameForTransform = () => {
@@ -205,13 +205,13 @@ export function useExactPointToolsV2(ports: Ports) {
     },
   });
   const exactLine = useExactLineAppToolV2({
-    ...point, id:() => uid("curve"), execute,
+    ...point, id:() => uid("curve"), execute, captureLayerCreation, hover:()=>live.current.hoverPoint,
     read(creation) {
       // Keep the raw CPlane stable across panes; the existing any-pane resolver
       // chooses the corresponding orthogonal work plane for each actual hit.
       const modelView=ports.isModelView?.()??ports.isPerspective();
       const unclipped=ports.isClippingActive?!ports.isClippingActive():ports.isPerspective();
-      const frame = modelView&&unclipped?frameForView(false):undefined;
+      const frame = modelView&&unclipped?frameForView(false,true):undefined;
       return frame?.owner.controller.canSave() && (creation?creation.current():lineLayerReady()) ? {frame, units:ports.readUnits()} : undefined;
     },
   });

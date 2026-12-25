@@ -116,6 +116,7 @@ export function captureExactLayerCreationV2(read:()=>State,mint:()=>string=()=>c
   const capture:ExactLayerCreationV2={kind:"ready",authored:!!layer,current,wrap(command:Command,lease:ExactAuthoringLeaseV2){
     if(!current()||!sameLease(read().lease,lease))return refuse("The active layer or document changed. No geometry changed.");
     if(!layer)return {kind:"ready",command};
+    if(command.type==="super_line")return {kind:"ready",command:{...command,layer:layer.id,object_id:objectId}};
     if(command.type==="point_batch"){
       const rows=command.points;
       if(!Array.isArray(rows)||!rows.length||rows.length>4096)return refuse("Pick at least one point before finishing.");

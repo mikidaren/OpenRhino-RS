@@ -230,3 +230,35 @@ fn native_point_batch_wire_returns_world_points_and_reopens_exact_undo() {
     assert_eq!(execute(&mut reg,"cold",1,json!({"type":"undo"}))["ok"],true);
     assert_eq!(read(&mut reg,"cold",2),json!([]));
 }
+
+#[test]
+fn super_line_closure_partition_and_checkpoint_replay() {
+    let mut registry = KernelDocumentRegistryV2::default();
+    let doc = "pencil-rpc";
+    open(&mut registry, doc);
+    let point = |x: i32, y: i32| json!({"x":x,"y":y,"z":0});
+    let corners = [point(0,0),point(4,0),point(4,3),point(0,3)];
+    for i in 0..4 {
+        let cmd = json!({"type":"super_line","id":format!("p{i}"),
+            "start":corners[i],"end":corners[(i+1)%4]});
+        let result=execute(&mut registry,doc,i as u64,cmd);
+        assert_eq!(result["ok"],true,"{result}");
+    }
+    let single=read(&mut registry,doc,4);
+    assert_eq!(single.as_array().unwrap().len(),1);
+    assert_eq!(single[0]["display"]["status"],"ready","{single}");
+    let split=json!({"type":"super_line","id":"divider","start":point(2,0),"end":point(2,3)});
+    let result=execute(&mut registry,doc,4,split);
+    assert_eq!(result["ok"],true,"{result}");
+    let divided=read(&mut registry,doc,5);
+    assert_eq!(divided.as_array().unwrap().len(),1);
+    assert_ne!(divided,single);
+    let saved=rpc(&mut registry,json!({"protocolVersion":2,"documentId":doc,"op":"checkpoint","expectedRevision":5}));
+    let archive=saved["result"]["archive"].as_str().unwrap();
+    let mut cold=KernelDocumentRegistryV2::default();
+    let opened=rpc(&mut cold,json!({"protocolVersion":2,"documentId":"cold","op":"stage_open","archive":archive}));
+    assert_eq!(opened["revision"],5,"{opened}");
+    assert_eq!(read(&mut cold,"cold",5),divided);
+    execute(&mut cold,"cold",5,json!({"type":"undo"}));
+    assert_eq!(read(&mut cold,"cold",6),single);
+}

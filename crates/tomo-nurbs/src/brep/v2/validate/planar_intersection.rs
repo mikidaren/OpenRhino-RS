@@ -149,6 +149,26 @@ fn pair_separated(b: &BrepBodyV2, a: &Links, left: &Patch, right: &Patch, t: f64
         return Err(intersect());
     }
     if sine * span <= 8. * t {
+        // Matching charts have a common UV metric, including inclined faces.
+        // A hole and its fill must share the entire topological ring. A deeper
+        // island must be strictly inside and separated from every hole segment.
+        if left.frame == right.frame {
+            for (host, fill) in [(left, right), (right, left)] {
+                let outer = &fill.rings[0];
+                for (i, hole) in host.rings.iter().enumerate().skip(1) {
+                    let same_ring = host.ring_edges[i] == fill.ring_edges[0]
+                        && hole.len() == outer.len()
+                        && hole.iter().all(|p| outer.contains(p));
+                    let nested = inside(outer[0], hole)
+                        && segments(outer).all(|(u, v)| {
+                            segments(hole).all(|(a, b)| apart(u, v, a, b, 2. * t))
+                        });
+                    if same_ring || nested {
+                        return Ok(());
+                    }
+                }
+            }
+        }
         // Exact coplanar ring-filling partition: all directed trim/master
         // incidences are exact and the outer ring is the *same owned* edge
         // set as a hole of its neighbour. Validated simple rings and hole
