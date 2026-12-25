@@ -4,7 +4,7 @@ import {parseModelLength,type MeasurementUnit} from "../core/measurement";
 import type {InteractiveSessionState,InteractiveViewportPointSource} from "../types/blueprint";
 import type {CPlanePt,CPlaneState} from "../viewport/cplane";
 import type {createExactAuthoringV2,ExactAuthoringLeaseV2} from "./exactAuthoringV2";
-import {exactLineCoordinateV2,exactLineFromWorldPointsV2,type ExactLineCommandV2} from "./exactLineV2";
+import {pencilCoordinateInput,exactLineCoordinateV2,exactLineFromWorldPointsV2,type ExactLineCommandV2} from "./exactLineV2";
 import type {ExactMoveFrameV2} from "./exactTwoPointMoveV2";
 
 /** Exit or a later command revokes a pending asynchronous session bootstrap. */
@@ -73,7 +73,7 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
           return true;
         }
       }
-      const input=gesture.pencil?raw.trim().replace(/^\[(.*)\]$/,"$1").replace(/^<(.*)>$/,"r$1"):raw;
+      const input=gesture.pencil?pencilCoordinateInput(raw):raw;
       const parsed=exactLineCoordinateV2(input,gesture.units,gesture.first);
       if("error" in parsed)ports().report("info",parsed.error);
       else void acceptPoint(gesture,parsed.point);
@@ -84,6 +84,11 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
       gesture.first=gesture.origin=undefined;
       present(gesture,{...staged,stepIndex:0,pickedPoints:[],prompt:"SuperLine: start point"});
       return true;
+    };
+    if(gesture.pencil)staged.exactPencilDrag=async(start,end)=>{
+      if(active!==gesture||gesture.session!==staged||gesture.pending||!isLive(gesture))return;
+      if(!gesture.first)await acceptPoint(gesture,start);
+      await acceptPoint(gesture,end);
     };
     gesture.session=staged;
     ports().setSession(staged);
@@ -135,7 +140,7 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
     }
   }
   return {
-    start(creation?:ExactLayerCreationV2,pencil=false){
+    start(creation?:ExactLayerCreationV2,pencil=false,buffered:CPlanePt[]=[]){
       const host=ports(),context=host.read(creation);
       if(active||host.readSession()||!context){
         host.report("info","Line: use an unclipped model viewport and a writable exact layer.");
@@ -156,6 +161,15 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
         viewportPointFrame:Object.freeze({plane:cplane,preset:"perspective",anyPane:true,basePlane:cplane})};
       active={session,lease,units,live,pending:false,creation,pencil,generation:viewportGeneration,queue:[]};
       present(active,session);
+      if(pencil&&buffered.length){
+        const gesture=active;
+        void (async()=>{
+          for(const point of buffered){
+            if(active!==gesture)return;
+            await acceptPoint(gesture,point);
+          }
+        })();
+      }
     },
     cancel(){
       if(active&&(!active.pending||active.pencil))clear(active);

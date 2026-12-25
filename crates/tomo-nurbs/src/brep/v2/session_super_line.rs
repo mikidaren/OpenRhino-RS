@@ -220,7 +220,11 @@ impl KernelSessionV2 {
                         normal,
                     };
                     for hole in &s.rings[1..] {
-                        if cell.contains(hole[0]) {
+                        if !hole
+                            .iter()
+                            .any(|p| cell.rings[0].iter().any(|q| (*p - *q).length() <= T))
+                            && cell.contains(hole[0])
+                        {
                             parts.push(hole.clone())
                         }
                     }
@@ -244,11 +248,26 @@ impl KernelSessionV2 {
             rings.extend(holes);
             partition.entry(i).or_default().insert(0, rings);
         }
-        let mut count = vec![0; loose.len()];
+        let mut count = vec![0; lines.len()];
         for sources in g.edges.values() {
             for &j in sources {
-                if j < loose.len() {
-                    count[j] += 1
+                count[j] += 1;
+            }
+        }
+        // A T-junction on a rim must survive beyond this single gesture.
+        // Store the new boundary vertex even before there is a second cell.
+        let mut cuts: BTreeMap<EntityIdV2, Vec<Vec3>> = BTreeMap::new();
+        for (&(a, b), sources) in &g.edges {
+            for &j in sources {
+                if count[j] < 2 {
+                    continue;
+                }
+                if let Some(i) = owner[j] {
+                    let s = &sheets[i];
+                    cuts.entry(s.id.clone())
+                        .or_default()
+                        .extend([v(g.pts[a]), v(g.pts[b])]);
+                    partition.entry(i).or_insert_with(|| vec![s.rings.clone()]);
                 }
             }
         }
@@ -279,7 +298,13 @@ impl KernelSessionV2 {
             .collect::<BTreeSet<_>>()
         {
             let source = self.body(&key)?;
-            let body = sew::partition(source, &sheets, &partition, &id.0)?;
+            let body = sew::partition(
+                source,
+                &sheets,
+                &partition,
+                &id.0,
+                cuts.remove(&key).unwrap_or_default(),
+            )?;
             self.check_new_topology(source, &body)?;
             records.push(RecordDelta {
                 before: Some(self.entities[&key].clone()),
@@ -379,6 +404,44 @@ mod tests {
         assert_eq!(s.document.as_ref().unwrap().graph().objects.len(), 1);
         s.execute(KernelCommandV2::Undo {}).unwrap();
         assert_eq!(s.document.as_ref().unwrap().graph().objects.len(), 2);
+    }
+    #[test]
+    fn chained_divider_reuses_boundary_contact() {
+        for endpoint in [point(3., 6.), point(6., 3.)] {
+            let mut s = KernelSessionV2::new("bent").unwrap();
+            square(&mut s, 0, 0., 6.);
+            stroke(&mut s, 4, point(0., 3.), point(3., 2.));
+            assert_eq!(counts(&s), (1, 1));
+            stroke(&mut s, 5, point(3., 2.), endpoint);
+            assert_eq!(counts(&s), (2, 0));
+        }
+    }
+    #[test]
+    fn cut_through_window_and_grid() {
+        let mut s = KernelSessionV2::new("window").unwrap();
+        square(&mut s, 0, 0., 6.);
+        square(&mut s, 4, 2., 4.);
+        stroke(&mut s, 8, point(0., 3.), point(6., 3.));
+        assert_eq!(counts(&s), (4, 0));
+        let mut s = KernelSessionV2::new("grid").unwrap();
+        square(&mut s, 0, 0., 6.);
+        for (i, u) in [2., 4.].into_iter().enumerate() {
+            stroke(&mut s, 4 + 2 * i, point(u, 0.), point(u, 6.));
+            stroke(&mut s, 5 + 2 * i, point(0., u), point(6., u));
+        }
+        assert_eq!(counts(&s), (9, 0));
+    }
+    #[test]
+    fn star_produces_six_cells() {
+        let mut s = KernelSessionV2::new("star").unwrap();
+        let p = |i: usize| {
+            let a = (i * 2 % 5) as f64 * std::f64::consts::TAU / 5.;
+            Vec3::new(a.cos(), a.sin(), 0.)
+        };
+        for i in 0..5 {
+            stroke(&mut s, i, p(i), p(i + 1))
+        }
+        assert_eq!(counts(&s), (6, 0));
     }
     fn point(x: f64, y: f64) -> Vec3 {
         Vec3::new(x, y, x + 2. * y)

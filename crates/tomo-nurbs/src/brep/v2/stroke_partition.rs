@@ -36,6 +36,7 @@ pub(super) fn partition(
     sheets: &[Sheet],
     parts: &Partition,
     stroke: &str,
+    mut cuts: Vec<Vec3>,
 ) -> Result<BrepBodyV2> {
     let mut out = source.clone();
     out.loops.clear();
@@ -48,11 +49,12 @@ pub(super) fn partition(
         format!("sl:{stroke}:{serial}")
     };
     let range = ParameterRange { min: 0., max: 1. };
-    let cuts: Vec<_> = parts
-        .iter()
-        .filter(|(i, _)| sheets[**i].id.0 == source.id.0)
-        .flat_map(|(_, p)| p.iter().flatten().flatten().copied())
-        .collect();
+    cuts.extend(
+        parts
+            .iter()
+            .filter(|(i, _)| sheets[**i].id.0 == source.id.0)
+            .flat_map(|(_, p)| p.iter().flatten().flatten().copied()),
+    );
     let mut twins: BTreeMap<EdgeId, usize> = BTreeMap::new();
     for (i, s) in sheets
         .iter()

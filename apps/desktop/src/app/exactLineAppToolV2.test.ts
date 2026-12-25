@@ -40,7 +40,8 @@ describe("SketchUp exact pencil",()=>{
     expect(execute).toHaveBeenCalledTimes(3);
     expect(execute).toHaveBeenNthCalledWith(2,{documentId:"doc",revision:1},{type:"super_line",id:"s1",start:{x:2,y:0,z:0},end:{x:1,y:1,z:0}},undefined);
     expect(session!.pickedPoints).toEqual([]);
-    await click(8,9);
+    await session!.exactPencilDrag?.([8,9,0],[10,10,0]);
+    expect(session!.pickedPoints).toEqual([[10,10,0]]);
     expect(session!.exactPencilReset?.()).toBe(true);
     expect(session!.pickedPoints).toEqual([]);
     expect(session!.exactPencilReset?.()).toBe(false);

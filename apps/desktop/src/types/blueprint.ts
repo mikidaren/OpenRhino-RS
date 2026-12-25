@@ -458,6 +458,7 @@ export interface InteractiveSessionState {
   exactDocumentFinish?: () => void;
   exactDocumentText?: (raw:string) => boolean;
   exactDocumentPoint?: (point:[number,number,number], source?:InteractiveViewportPointSource) => void;
+  exactPencilDrag?: (start:[number,number,number],end:[number,number,number])=>Promise<void>;
   exactPencilReset?: () => boolean;
   exactDocumentCancel?: () => void;
   editDotId?: string;

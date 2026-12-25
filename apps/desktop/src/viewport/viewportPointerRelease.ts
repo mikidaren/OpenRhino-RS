@@ -161,7 +161,9 @@ export function createPointerRelease(
       if ((down.sessionAtDown?.exactDocumentPoint||sessionRef.current?.exactDocumentPoint) &&
           down.sessionAtDown!==sessionRef.current) return;
       /* Interactive LMB click: snapped 3D point pick (no marquee / object select). */
-      if (dist < 5 || (down.sessionAtDown===sessionRef.current && sessionRef.current?.exactCurveConstruction?.dragToPick)) {
+      const pencilDrag=dist>=5&&down.interactionProfile==="sketchup"&&down.sessionAtDown===sessionRef.current
+        ? sessionRef.current?.exactPencilDrag : undefined;
+      if (dist < 5 || pencilDrag || (down.sessionAtDown===sessionRef.current && sessionRef.current?.exactCurveConstruction?.dragToPick)) {
         if(down.packedProofAtDown){
           const old=down.packedProofAtDown,live=packedProofRead.current?.();
           if(!live||old.session!==live.session||old.geometryRevision!==live.geometryRevision||
@@ -214,7 +216,12 @@ export function createPointerRelease(
             ? { point: cachedPick.point, snap: cachedPick.snap }
             : computeInteractivePoint(e.clientX, e.clientY, down.pane, constrain?false:e.shiftKey, pencilClick,true);
         if(computed&&constrain&&!canReusePick)computed.point=constrain(computed.point,e.shiftKey);
-        const rimLookup=sketchPullRef.current?.rectangleRim;
+        if(pencilDrag){
+          const origin=currentPointSession?.pickedPoints[0]??computeInteractivePoint(down.startX,down.startY,down.pane,false)?.point;
+          if(origin&&computed)void pencilDrag(origin,computed.point);
+          return;
+        }
+        const rimLookup=currentPointSession?.exactPencilReset?undefined:sketchPullRef.current?.rectangleRim;
         if(pencilClick && rimLookup && !axisLock.current && !e.shiftKey && down.pane==="perspective" &&
            layoutRef.current==="single" && !pencilReferenceClipped() && aidsRef.current.osnap) {
           const camera=panesRef.current.get("perspective")?.camera;

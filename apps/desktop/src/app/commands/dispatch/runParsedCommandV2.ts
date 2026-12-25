@@ -21,7 +21,7 @@ import type {useExactWorkbenchV2} from "../../useExactWorkbenchV2";
 import { isExactCurveEditV2, isExactPickedCornerV2 } from "../../exactCurveEditV2";
 import { exactFrameFromCPlaneV2,executeExactAppCurveV2,executeExactAppCommandV2,type createExactAppSessionV2 } from "../../exactAppSessionV2";
 import { isExactCurveV2 } from "../../exactCurveV2";
-import { exactLineCoordinateV2,exactLineFromWorldPointsV2,isExplicitExactLineV2 } from "../../exactLineV2";
+import { pencilCoordinateInput, exactLineCoordinateV2,exactLineFromWorldPointsV2,isExplicitExactLineV2 } from "../../exactLineV2";
 import { viewportInteractionProfile,viewportInteractionGeneration,isCurrentViewportGesture } from "../../../rhino/interactionPreference";
 import { isExactJsonCommandDraft } from "../../../rhino/commandInputSanitize";
 import { t } from "../../../i18n";
@@ -114,8 +114,40 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   if(pencil){
     const ticket=lineStartGate.request(), epoch=viewportInteractionGeneration(), doc=documentStore.session;
     const current=()=>ticket()&&doc===documentStore.session&&isCurrentViewportGesture(epoch)&&layerCurrent();
-    const owner=exactV2.active()??await exactV2.ensure(()=>current()&&(!!exactV2.active()||exactEligible()));
-    if(owner&&owner===exactV2.active()&&current())exactLine.start(creation,true);
+    const ready=exactV2.active();
+    if(ready){if(current())exactLine.start(creation,true);return;}
+    // The first browser pick can arrive while the WASM worker is starting.
+    // Buffer input only. Geometry is always submitted by the live session.
+    const queue:import("../../types").Pt[]=[];
+    const plane=cplaneRef.current;
+    let waiting:InteractiveSessionState|undefined;
+    if(ports.setArraySession&&!interactiveSessionRef.current&&exactEligible()){
+      const arm=()=>{
+        const first=queue[queue.length-1];
+        waiting={commandName:"Line",stepIndex:first?1:0,options:{},sketchPencil:true,
+          prompt:first?"SuperLine: next point":"SuperLine: start point",
+          pickedPoints:first?[[...first]]:[],canFinishWithEnter:false,selectedTargetIds:[],sourceCurve:null,
+          pickConstraint:{kind:"cplane"},viewportPointFrame:{plane,preset:"perspective",basePlane:plane,anyPane:true},
+          exactDocumentPoint(point,source){
+            if(!waiting||source?.session!==waiting||source.generation!==epoch||!current())return;
+            queue.push([...point]);arm();
+          },
+          exactDocumentText(text){
+            if(!text.trim()){lineStartGate.reset();ports.setArraySession?.(null);return true;}
+            const parsed=exactLineCoordinateV2(pencilCoordinateInput(text),rhinoOptionsRef.current.units,first);
+            if("error" in parsed)log("info",parsed.error);else{queue.push(parsed.point);arm();}
+            return true;
+          },
+          exactPencilReset(){if(!queue.length)return false;queue.length=0;arm();return true;},
+        };
+        ports.setArraySession?.(waiting);
+      };
+      arm();
+    }
+    const owner=await exactV2.ensure(()=>current()&&(!!exactV2.active()||exactEligible()));
+    if(waiting&&interactiveSessionRef.current!==waiting)return;
+    if(waiting)ports.setArraySession?.(null);
+    if(owner&&owner===exactV2.active()&&current()&&plane===cplaneRef.current)exactLine.start(creation,true,queue);
     else if(ticket())log("info","SuperLine: open an editable exact model to draw.");
     return;
   }

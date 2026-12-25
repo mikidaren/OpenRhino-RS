@@ -316,6 +316,20 @@ describe("bare Line on a fresh Rhino document",()=>{
     };}));
     return {f,release:()=>resolve(),mode:()=>f.interactiveSessionRef.current!};
   }
+  it("retains immediate SketchUp input until the exact owner opens",async()=>{
+    const {f,release,mode}=blankLine();
+    setViewportInteractionProfile("sketchup");
+    try{
+      f.operation.active=()=>f.read().owner;
+      const dispatch=f.run("Line");
+      mode().exactDocumentText!("1,2,3");
+      mode().exactDocumentText!("<2,0,0>");
+      expect(mode().pickedPoints).toEqual([[3,2,3]]);
+      release();await dispatch;
+      expect(f.start).toHaveBeenCalledWith(expect.objectContaining({kind:"ready"}),true,[[1,2,3],[3,2,3]]);
+      expect(f.executeParsedBody).not.toHaveBeenCalled();
+    }finally{setViewportInteractionProfile("rhino");}
+  });
   it.each(["second click","typed offset","cancel","document switch"] as const)("keeps the immediate first pick through %s",async variant=>{
     const {f,release,mode}=blankLine();
     const dispatch=f.run("Line"); // intentionally no await or animation frame before picking
