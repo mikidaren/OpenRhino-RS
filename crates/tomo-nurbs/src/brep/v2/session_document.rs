@@ -104,6 +104,9 @@ pub struct DocumentLayerV2 {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DocumentMaterialV2 {
+    /// Sparse overrides, keyed by document object UUID and exact local face ID.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub face_bindings: Vec<(DocumentIdV2, String)>,
     pub id: DocumentIdV2,
     pub name: String,
     #[serde(deserialize_with = "required_nullable")]
@@ -507,7 +510,13 @@ impl ValidatedDocumentV2 {
                 .iter()
                 .filter_map(|v| Some((&v.id, v.parent.as_ref()?))),
         )?;
+        let mut painted = BTreeSet::new();
         for material in &graph.materials {
+            for key in &material.face_bindings {
+                if !painted.insert(key) || painted.len() > MAX_LINKS || valid_id(&key.1, "face").is_err() {
+                    return Err(invalid("invalid or duplicate material face binding").into());
+                }
+            }
             if [
                 material.ior,
                 material.reflectivity,
@@ -757,7 +766,7 @@ mod blocks;
 pub use blocks::{BlockEditV2, BlockExplodeOutputV2, BlockInitialDefinitionV2, BlockSelectedForkV2, BlockForkMemberV2, BlockReplacementMemberV2, BlockDefinitionReplacementV2, BlockSourceReplacementV2, BlockGeometryReplacementV2, BlockDefinitionGeometryEditV2, BlockAssemblyEntryV2, DefinitionAxisV2};
 #[path = "session_document_mutation.rs"]
 mod mutation;
-pub use mutation::{AuthoredLayerCreateV2, AuthoredPrimitiveV2, DocumentEditV2, AuthoredLayerCreateBatchV2, AuthoredLayerObjectV2, AuthoredProfileV2, AuthoredLoftSectionV2};
+pub use mutation::{PaintV2, PaintTargetV2, AuthoredLayerCreateV2, AuthoredPrimitiveV2, DocumentEditV2, AuthoredLayerCreateBatchV2, AuthoredLayerObjectV2, AuthoredProfileV2, AuthoredLoftSectionV2};
 
 pub(super) use mutation::verify_live_bindings;
 pub(in crate::brep::v2) use mutation::{named_profile, loft_sections};

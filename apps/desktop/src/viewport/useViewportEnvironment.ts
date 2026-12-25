@@ -1,3 +1,4 @@
+import {attachSky,useHdri} from "./hdri";
 import { useEffect, useMemo, type MutableRefObject } from "react";
 import type { DisplayMode, EvaluationResult, ModelingAids, RhinoOptionsState, TriMeshData } from "../types/blueprint";
 import { LIGHT_BACKDROP_MODES, disposeObject } from "./constants";
@@ -137,6 +138,7 @@ export function useViewportEnvironment(
     gfxQuality,
   ]);
 
+  const {map,visible}=useHdri(displayMode==="rendered");
   /* Q-10B: attach/detach the baked Studio PMREM env map per display mode
      (Rendered / Concept / Shaded); texture is baked once and reused. */
   useEffect(() => {
@@ -154,7 +156,10 @@ export function useViewportEnvironment(
       if (studioTex) studioEnvTextureRef.current = studioTex;
     }
     if (studioEnvTextureRef.current) scene.environment = studioEnvTextureRef.current;
-  }, [displayMode]);
+    if(map)return attachSky(scene,map,visible);
+  }, [displayMode,map,visible,interactionProfile,trayBackgroundOpt,bgTopOpt,sceneBounds,gfxQuality,
+    sunElevationDeg,sunAzimuthDeg,sunIntensityOpt,ambientIntensityOpt,shadowsEnabledOpt,groundShadowOpt,
+    exposureOpt,envStyleOpt,trayLightOpt,traySunShadingOpt,techBgOpt,penPaperOpt]);
 }
 
 /** Native quality preferences update both the current viewport and other windows. */

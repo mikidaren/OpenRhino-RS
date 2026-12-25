@@ -38,7 +38,7 @@ export type NativeBlockClickV2=Readonly<{view:KernelViewportV2Binding["view"]; p
 export interface DownInfo {
   kernelViewAtDown?:KernelViewportBinding["view"];
   exactViewAtDown?:KernelViewportV2Binding["view"];
-  appearanceSample?: (id:string|null) => void;
+  appearanceSample?: (id:string|null, face?:import("../app/kernelReadProjectionV2").KernelDisplayPickV2) => void;
   interactionProfile: InteractionProfile;
   interactionGeneration:number;
   sessionAtDown: InteractiveSessionState | null;

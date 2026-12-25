@@ -7,7 +7,7 @@ type RGBA=readonly [number,number,number,number];
 type Owner=Readonly<{kind:"model"}|{kind:"definition";id:string}>;
 type Row=Readonly<{id:string;owner:Owner;mode:string;layer:string;material:string|null;material_source:string}>;
 type Layer=Readonly<{id:string;visible:boolean;locked:boolean;parent:string|null;material:string|null;color:RGBA}>;
-type Material=Readonly<{id:string;diffuse:RGBA;transparency:number}>;
+type Material=Readonly<{id:string;diffuse:RGBA;reflectivity?:number;reflection_glossiness?:number;face_bindings?:readonly (readonly [string,string])[];transparency:number}>;
 export type DisplayGraphV2=Readonly<{
   layers:readonly Layer[]; materials:readonly Material[];
   definitions:readonly Readonly<{id:string;members:readonly string[]}>[];
@@ -15,7 +15,7 @@ export type DisplayGraphV2=Readonly<{
   instances:readonly (Row&Readonly<{definition:string;metre_transform:readonly (readonly number[])[]}>) [];
   definitionViews:readonly Readonly<{objectId:string;cache:KernelRenderCacheV2|KernelCurveRenderCacheV2|KernelPointCacheV2}>[];
 }>;
-type Style=Readonly<{hidden:boolean;locked:boolean;color:RGBA;transparency:number}>;
+type Style=Readonly<{hidden:boolean;locked:boolean;color:RGBA;finish?:Material;transparency:number}>;
 export type ExactNativeBlockHitV2=Readonly<{claimed:true;pick?:Readonly<{instanceId:string;objectId:string}>}>;
 type BlockLeaf=Readonly<{instanceId:string;objectId:string;locked:boolean}>;
 const claim=Object.freeze({claimed:true as const});
@@ -81,6 +81,12 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
   const defs=new Map(graph.definitions.map(x=>[x.id,x])),objects=new Map(graph.objects.map(x=>[x.id,x]));
   const instances=new Map(graph.instances.map(x=>[x.id,x])),views=new Map(graph.definitionViews.map(x=>[x.objectId,x.cache]));
   const owners=new Map(graph.objects.filter(x=>x.owner.kind==="model").map(x=>[x.entityId,x]));
+  const painted=new Map<string,Map<string,Material>>();
+  for(const m of graph.materials)for(const [object,face] of m.face_bindings??[]){
+    const overrides=painted.get(object)??new Map<string,Material>();
+    overrides.set(face,m);
+    painted.set(object,overrides);
+  }
   const usedGeometry=new Set<THREE.BufferGeometry>(),usedMaterial=new Set<THREE.Material>();
   const roles=new Map<THREE.Material,{kind:ExactPresentationRole;opacity:number}>();
   let mode=initialMode;
@@ -94,17 +100,22 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
       hidden||=!x.visible;locked||=x.locked;
     }
     const source=row.material_source;
-    if(source==="parent"&&parent)return {hidden,locked,color:parent.color,transparency:parent.transparency};
+    if(source==="parent"&&parent)return {...parent,hidden,locked};
     const material=materials.get((source==="object"?row.material:layer?.material)??"");
     const color=material?.diffuse??layer?.color??defaultColor;
-    return {hidden,locked,color,transparency:Math.max(0,Math.min(1,material?.transparency??color[3]/255))};
+    return {hidden,locked,color,finish:material,transparency:Math.max(0,Math.min(1,material?.transparency??color[3]/255))};
   }
   function material(s:Style,fill:boolean,curve=false){
-    const {color:[r,g,b],transparency}=s,key=[r,g,b,transparency,curve].join(",");
+    const {color:[r,g,b],transparency}=s,key=[r,g,b,transparency,curve,s.finish?.id].join(",");
     const color=new THREE.Color().setRGB(r/255,g/255,b/255,THREE.SRGBColorSpace);
     if(fill){
       let mat=surfaces.get(key);if(mat)return mat;
       mat=surface.clone();mat.color=color;
+      if(s.finish){
+        mat.metalness=THREE.MathUtils.clamp(s.finish.reflectivity??0,0,1);
+        mat.roughness=THREE.MathUtils.clamp(1-(s.finish.reflection_glossiness??.25),.04,1);
+        mat.userData.authoredFinish=true;
+      }
       roles.set(mat,{kind:"surface",opacity:1-transparency});
       styleExactPresentation(mat,mode,"surface",1-transparency);
       surfaces.set(key,mat);usedMaterial.add(mat);return mat;
@@ -167,12 +178,30 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
   return {root,occluders,complete,
     pickInstance:(ray:THREE.Raycaster,camera:THREE.OrthographicCamera|THREE.PerspectiveCamera,
       ordinary:readonly THREE.Object3D[],radius:number)=>pickNativeBlockLeaf(leaves,occluders,ray,camera,ordinary,radius),
+    bindFaces:(mesh:THREE.Mesh,cache:KernelRenderCacheV2,base:THREE.Material)=>{
+      const overrides=painted.get(owners.get(cache.bodyId)?.id??"");
+      if(!overrides?.size)return;
+      const slots=[base],indices=new Map<string,number>();
+      for(const [face,finish] of overrides){
+        const m=material({hidden:false,locked:false,color:finish.diffuse,transparency:finish.transparency,finish},true);
+        m.clippingPlanes=base.clippingPlanes;
+        indices.set(face,slots.push(m)-1);
+      }
+      // Keep triangle ordinals stable for the Rust picker, coalesce contiguous runs.
+      const geo=mesh.geometry;
+      cache.triangleFaceIds.forEach((face,i)=>{
+        const slot=indices.get(face)??0,last=geo.groups[geo.groups.length-1];
+        if(last?.materialIndex===slot)last.count+=3;
+        else geo.addGroup(3*i,3,slot);
+      });
+      mesh.material=slots;
+    },
     modelStyle:(entityId:string)=>{const row=owners.get(entityId);return row?style(row):undefined;},
     material,
     setMode:(next:DisplayMode)=>{
       mode=next;
       for(const [mat,{kind,opacity}] of roles){
-        if(mat instanceof THREE.MeshStandardMaterial)mat.roughness=next==="rendered"?.42:.75;
+        if(mat instanceof THREE.MeshStandardMaterial&&!mat.userData.authoredFinish)mat.roughness=next==="rendered"?.42:.75;
         styleExactPresentation(mat,mode,kind,opacity);
       }
     },

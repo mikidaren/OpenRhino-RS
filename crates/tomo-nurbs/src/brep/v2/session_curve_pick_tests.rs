@@ -630,6 +630,7 @@ fn picked_both_sides_resolves_nonempty_child_layer_material_and_parent_lock() {
     parent_layer.id = parent.clone();
     parent_layer.name = "Parent".into();
     let material = DocumentMaterialV2 {
+        face_bindings: Vec::new(),
         id: uuid(10),
         name: "brick".into(),
         plugin_id: None,

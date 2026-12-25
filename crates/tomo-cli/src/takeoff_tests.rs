@@ -160,6 +160,7 @@ fn uid(id: u32) -> DocumentIdV2 {
 
 fn material(id: u32, name: &str) -> DocumentMaterialV2 {
     DocumentMaterialV2 {
+        face_bindings: Vec::new(),
         id: uid(id),
         name: name.into(),
         plugin_id: None,

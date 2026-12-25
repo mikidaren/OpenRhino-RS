@@ -30,6 +30,7 @@ fn curve() -> KernelEntityV2 {
 }
 fn material() -> DocumentMaterialV2 {
     DocumentMaterialV2 {
+        face_bindings: Vec::new(),
         id: uid(20),
         name: "brick".into(),
         plugin_id: None,

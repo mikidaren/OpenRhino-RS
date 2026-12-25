@@ -7,6 +7,7 @@ type Named=Readonly<{id:string;name:string}>;
 type Metadata=Named&Readonly<{owner:Owner;mode:Mode;layer:string;material:string|null;material_source:"layer"|"object"|"parent"}>;
 type Layer=Named&Readonly<{parent:string|null;material:string|null;color:RGBA;plot_color:RGBA;plot_weight_mm:number;visible:boolean;locked:boolean;expanded:boolean}>;
 type Material=Named&Readonly<{
+  face_bindings?:readonly (readonly [string,string])[];
   plugin_id:string|null;render_material_id:string|null;ambient:RGBA;diffuse:RGBA;emission:RGBA;specular:RGBA;reflection:RGBA;transparent:RGBA;
   ior:number;reflectivity:number;shine:number;transparency:number;reflection_glossiness:number;refraction_glossiness:number;fresnel_ior:number;
   shareable:boolean;disable_lighting:boolean;fresnel:boolean;use_texture_alpha:boolean;
@@ -87,7 +88,11 @@ export function readKernelDocumentGraphV2(input:unknown):KernelDocumentGraphDisp
     const sourceOmissions=list(g.sourceOmissions,v=>{const x=row(v);return frozen({type_code:uint(x.type_code,0xffffffff),byte_length:uint(x.byte_length)});});
     const layers=list(g.layers,v=>{const x=row(v);return frozen({...named(x),parent:nullable(x.parent),material:nullable(x.material),
       color:color(x.color),plot_color:color(x.plot_color),plot_weight_mm:num(x.plot_weight_mm),visible:bool(x.visible),locked:bool(x.locked),expanded:bool(x.expanded)});});
-    const materials=list(g.materials,v=>{const x=row(v);return frozen({...named(x),plugin_id:nullable(x.plugin_id),render_material_id:nullable(x.render_material_id),
+    const materials=list(g.materials,v=>{const x=row(v);return frozen({...named(x),
+      ...(x.face_bindings?{face_bindings:list(x.face_bindings,p=>{
+        if(!Array.isArray(p)||p.length!==2)throw Error(INVALID);
+        return frozen([id(p[0]),id(p[1])] as const);
+      },131072)}:{}),plugin_id:nullable(x.plugin_id),render_material_id:nullable(x.render_material_id),
       ambient:color(x.ambient),diffuse:color(x.diffuse),emission:color(x.emission),specular:color(x.specular),reflection:color(x.reflection),transparent:color(x.transparent),
       ior:num(x.ior),reflectivity:num(x.reflectivity),shine:num(x.shine),transparency:num(x.transparency),reflection_glossiness:num(x.reflection_glossiness),
       refraction_glossiness:num(x.refraction_glossiness),fresnel_ior:num(x.fresnel_ior),shareable:bool(x.shareable),disable_lighting:bool(x.disable_lighting),

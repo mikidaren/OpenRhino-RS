@@ -42,6 +42,8 @@ type Pt = [number, number, number];
 
 export const ARCH_MATERIALS: ArchMaterialDef[] = [
   { id: "default", name: "Default", nameZh: "默认材质", color: "#b9bec7", roughness: 0.85, metalness: 0.0, opacity: 1 },
+  { id: "steel", name: "Steel", nameZh: "钢", color: "#828e9c", roughness: 0.23, metalness: 0.96, opacity: 1 },
+  { id: "white-concrete", name: "White Concrete", nameZh: "白色混凝土", color: "#e6e4dc", roughness: 0.91, metalness: 0, opacity: 1 },
   { id: "concrete", name: "Architectural Concrete", nameZh: "清水混凝土", color: "#9b9b94", roughness: 0.92, metalness: 0.0, opacity: 1 },
   { id: "timber", name: "Warm Timber", nameZh: "温润木饰面", color: "#b07d4f", roughness: 0.62, metalness: 0.0, opacity: 1 },
   { id: "glass", name: "Low-E Glass", nameZh: "Low-E 幕墙玻璃", color: "#9fc9da", roughness: 0.08, metalness: 0.12, opacity: 0.38, transparent: true },

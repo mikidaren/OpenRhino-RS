@@ -431,6 +431,7 @@ mod tests {
         sub.visible = false;
         sub.locked = true;
         let material = DocumentMaterialV2 {
+            face_bindings: Vec::new(),
             id: uid(20),
             name: "brick".into(),
             plugin_id: None,

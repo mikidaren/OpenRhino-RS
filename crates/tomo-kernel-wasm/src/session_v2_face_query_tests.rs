@@ -409,3 +409,123 @@ fn face_query_wire_managed_native_project_remains_read_only() {
     assert_eq!(checkpoint(&mut r, "managed", 1), b);
     assert_eq!(files(), before);
 }
+
+#[test]
+fn native_material_face_layer_history() {
+    let mut r = KernelDocumentRegistryV2::default();
+    open(&mut r, "paint");
+    cube(&mut r, "paint", 0, "back", 0.);
+    cube(&mut r, "paint", 1, "front", 6.);
+    tagged(&mut r, "paint");
+    let paint = |targets: Value, material: Value| {
+        json!({
+            "type":"document_edit","edit":{"kind":"paint","edit":{"targets":targets,"material":material}}
+        })
+    };
+    let steel = json!({
+        "id":"00000000-0000-0000-0000-000000000003","name":"Steel",
+        "ambient":[0,0,0,0],"emission":[0,0,0,0],"diffuse":[130,142,156,0],
+        "specular":[255,255,255,0],"reflection":[255,255,255,0],"transparent":[255,255,255,0],
+        "plugin_id":null,"render_material_id":null,"ior":1.5,"reflectivity":0.96,"shine":196.35,
+        "transparency":0,"shareable":true,"disable_lighting":false,"fresnel":false,
+        "reflection_glossiness":0.77,"refraction_glossiness":0,"fresnel_ior":1.5,"use_texture_alpha":false
+    });
+    open(&mut r, "first");
+    cube(&mut r, "first", 0, "front", 0.);
+    let mut first = paint(
+        json!([{"kind":"face","id":FRONT,"face":"f1"}]),
+        steel.clone(),
+    );
+    first["edit"]["edit"]["initialize"] = json!({
+        "id":LAYER,"name":"Default","parent":null,"material":null,"color":[0,0,0,0],"plot_color":[0,0,0,0],
+        "plot_weight_mm":0.,"visible":true,"locked":false,"expanded":true
+    });
+    first["edit"]["edit"]["attach"] = json!([{
+        "id":FRONT,"name":"","owner":{"kind":"model"},"mode":"normal","layer":LAYER,
+        "material":null,"material_source":"layer","geometry":{"kind":"session_entity","id":"front"}
+    }]);
+    let result = execute(&mut r, "first", 1, first);
+    assert_eq!(result["revision"], 2, "{result}");
+    let archive = checkpoint(&mut r, "first", 2);
+    let cold = rpc(
+        &mut r,
+        json!({"op":"stage_open","protocolVersion":2,"documentId":"once","archive":archive}),
+    );
+    assert_eq!(cold["ok"], true, "{cold}");
+    execute(&mut r, "once", 2, json!({"type":"undo"}));
+    let read = rpc(
+        &mut r,
+        json!({"op":"read","protocolVersion":2,"documentId":"once","expectedRevision":3,"chordTolerance":0.001}),
+    );
+    assert_eq!(read["result"]["views"].as_array().unwrap().len(), 1);
+    assert!(read["result"].get("documentGraph").is_none());
+    let a = execute(
+        &mut r,
+        "paint",
+        4,
+        paint(
+            json!([{"kind":"face","id":FRONT,"face":"f1"}]),
+            steel.clone(),
+        ),
+    );
+    assert_eq!(a["revision"], 5, "{a}");
+    let before = checkpoint(&mut r, "paint", 5);
+    let bad = execute(
+        &mut r,
+        "paint",
+        5,
+        paint(
+            json!([{"kind":"object","id":FRONT},
+        {"kind":"face","id":FRONT,"face":"missing"}]),
+            steel.clone(),
+        ),
+    );
+    assert_eq!(bad["ok"], false);
+    assert_eq!(checkpoint(&mut r, "paint", 5), before);
+    let mut white = steel.clone();
+    white["id"] = json!("00000000-0000-0000-0000-000000000004");
+    white["name"] = json!("White");
+    white["diffuse"] = json!([230, 228, 220, 0]);
+    let b = execute(
+        &mut r,
+        "paint",
+        5,
+        paint(
+            json!([{"kind":"object","id":FRONT},{"kind":"layer","id":LAYER}]),
+            white.clone(),
+        ),
+    );
+    assert_eq!(b["revision"], 6, "{b}");
+    let c = execute(
+        &mut r,
+        "paint",
+        6,
+        paint(json!([{"kind":"clear_faces","id":FRONT}]), Value::Null),
+    );
+    assert_eq!(c["revision"], 7, "{c}");
+    let archive = checkpoint(&mut r, "paint", 7);
+    let cold = rpc(
+        &mut r,
+        json!({"op":"stage_open","protocolVersion":2,"documentId":"cold","archive":archive}),
+    );
+    assert_eq!(cold["ok"], true, "{cold}");
+    for (rev, op) in [(7, "undo"), (8, "redo")] {
+        let change = execute(&mut r, "cold", rev, json!({"type":op}));
+        assert_eq!(change["revision"], rev + 1, "{change}");
+        let read = rpc(
+            &mut r,
+            json!({"op":"read","protocolVersion":2,"documentId":"cold","expectedRevision":rev+1,"chordTolerance":0.001}),
+        );
+        let g = &read["result"]["documentGraph"];
+        assert_eq!(g["objects"][0]["material"], white["id"]);
+        assert_eq!(g["layers"][0]["material"], white["id"]);
+        assert_eq!(
+            g["materials"][0]["face_bindings"],
+            if rev == 7 {
+                json!([[FRONT, "f1"]])
+            } else {
+                Value::Null
+            }
+        );
+    }
+}

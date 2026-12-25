@@ -218,6 +218,8 @@ export class KernelReadDisplay {
           if(!item)continue;
           row={version:2,...item};this.group.add(item.root);
         }
+        row.surface.geometry.clearGroups();
+        this.#native?.bindFaces(row.surface,cache,surface);
         row.root.visible=!style?.hidden;
       }
       if(row!==old){
