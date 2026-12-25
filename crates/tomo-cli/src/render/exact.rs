@@ -109,6 +109,7 @@ struct Admission {
     ring_work: usize,
     annulus: bool,
     arc_profile: bool,
+    rounded_loft: bool,
 }
 impl Admission {
     fn add(&mut self, b: Self) -> CliResult<()> {
@@ -169,6 +170,22 @@ fn admitted(b: &BrepBodyV2, tol: f64) -> CliResult<Admission> {
     let shell_work = b.edges.len() * b.edges.len() + b.edges.len() * b.faces.len();
     if shell_work > MAX_PLANAR_RING_WORK {
         return Err(bad("source shell pairwise-work budget exceeded"));
+    }
+    if let Some([triangles, points, wire_segments]) =
+        tomo_nurbs::brep::v2::tessellate::rounded_loft_display_bounds(b, tol)
+            .map_err(|e| format!("exact render rounded loft: {e}"))?
+    {
+        let result = Admission {
+            triangles,
+            points,
+            wire_segments,
+            ring_work: shell_work + triangles,
+            rounded_loft: true,
+            ..Admission::default()
+        };
+        let mut budget = Admission::default();
+        budget.add(result)?;
+        return Ok(result);
     }
     let planar = b
         .faces
@@ -295,6 +312,7 @@ fn admitted(b: &BrepBodyV2, tol: f64) -> CliResult<Admission> {
         ring_work: shell_work,
         annulus: false,
         arc_profile: false,
+        rounded_loft: false,
     })
 }
 
@@ -345,12 +363,13 @@ fn face_normal(f: &Face) -> Option<Vec3> {
 }
 #[cfg(test)]
 fn semantic_rails(b: &BrepBodyV2) -> CliResult<BTreeSet<&EdgeId>> {
-    semantic_rails_for(b, false, false)
+    semantic_rails_for(b, false, false, false)
 }
 fn semantic_rails_for(
     b: &BrepBodyV2,
     annulus: bool,
     arc_profile: bool,
+    rounded_loft: bool,
 ) -> CliResult<BTreeSet<&EdgeId>> {
     let loops: BTreeMap<_, _> = b.loops.iter().map(|l| (&l.id, l)).collect();
     let coedges: BTreeMap<_, _> = b.coedges.iter().map(|c| (&c.id, c)).collect();
@@ -375,6 +394,13 @@ fn semantic_rails_for(
                 if annulus
                     && matches!(a.surface, Surface3D::ExtrudedSurface { .. })
                     && matches!(z.surface, Surface3D::ExtrudedSurface { .. }) =>
+            {
+                false
+            }
+            [(a, _), (z, _)]
+                if rounded_loft
+                    && matches!(a.surface, Surface3D::NurbsSurface { .. })
+                    && matches!(z.surface, Surface3D::NurbsSurface { .. }) =>
             {
                 false
             }
@@ -506,7 +532,7 @@ fn display_rows(rows: &[DisplayBody<'_>], tol: f64, cap: usize) -> CliResult<Dis
             }
             out.triangles.push(q);
         }
-        let creases = semantic_rails_for(body, plan.annulus, plan.arc_profile)?;
+        let creases = semantic_rails_for(body, plan.annulus, plan.arc_profile, plan.rounded_loft)?;
         let known_edges = body.edges.iter().map(|e| &e.id).collect::<BTreeSet<_>>();
         for (pair, id) in mesh.edges.chunks_exact(2).zip(&derived.edge_segment_ids) {
             if !known_edges.contains(id) {
@@ -1382,7 +1408,7 @@ mod tests {
         assert_eq!(at(0.1, 0.1), o.background.rgb()); // outside circular corner
         assert_ne!(at(0.75, 0.75), o.background.rgb());
         assert_ne!(at(2., 3.), o.background.rgb());
-        let rails = semantic_rails_for(&body, false, true).unwrap();
+        let rails = semantic_rails_for(&body, false, true, false).unwrap();
         let mut smooth = 0;
         for edge in &body.edges {
             if let Curve3D::Line { start, end } = edge.curve {
@@ -1439,5 +1465,47 @@ mod tests {
         o.chord_tolerance = 0.01;
         assert!(admitted(&capsule, o.chord_tolerance).unwrap().arc_profile);
         assert!(!render_exact_bodies(&[&capsule], o).unwrap().png.is_empty());
+    }
+
+    #[test]
+    fn native_homothetic_rounded_loft_render_shows_closed_curved_silhouette() {
+        let body = tomo_nurbs::brep::v2::rounded_rectangle_loft::create_rounded_rectangle_loft(
+            BodyId("rounded-taper-display".into()),
+            RigidPlacement::try_from(Plane::xy()).unwrap(),
+            4.,
+            3.,
+            1.,
+            6.,
+            0.5,
+            1e-9,
+        )
+        .unwrap();
+        let source = serde_json::to_vec(&body).unwrap();
+        let mut o = options(ExactView::Top);
+        o.chord_tolerance = 0.01;
+        assert!(admitted(&body, o.chord_tolerance).unwrap().rounded_loft);
+        let rails = semantic_rails_for(&body, false, false, true).unwrap();
+        assert_eq!(rails.len(), 16); // only upper/lower rims, eight tangent rails suppressed
+        let d = display(&[&body], o.chord_tolerance).unwrap();
+        let views = views(o, &d).unwrap();
+        let n = pixels(o).unwrap();
+        let rgb = paint(
+            &d,
+            &views,
+            o,
+            vec![o.background.rgb(); n],
+            vec![f64::NEG_INFINITY; n],
+        )
+        .unwrap();
+        let at = |x: f64, y: f64| {
+            let q = views[0].screen(Vec3::new(x, y, 0.));
+            rgb[views[0].at(o.width, q[0] as u32, q[1] as u32)]
+        };
+        assert_eq!(at(3.9, 2.9), o.background.rgb());
+        assert_ne!(at(3.2, 2.2), o.background.rgb());
+        assert_ne!(at(0., 0.), o.background.rgb()); // both caps closed, not an open sheet
+        let png = render_exact_bodies(&[&body], o).unwrap();
+        assert_eq!(png.png, render_exact_bodies(&[&body], o).unwrap().png);
+        assert_eq!(serde_json::to_vec(&body).unwrap(), source);
     }
 }

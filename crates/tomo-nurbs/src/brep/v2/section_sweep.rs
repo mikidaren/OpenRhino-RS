@@ -23,12 +23,12 @@ fn err(msg: &str) -> BrepV2Error {
         reason: msg.to_owned(),
     }
 }
-fn exact_sum(a: f64, b: f64) -> Option<f64> {
+pub(super) fn exact_sum(a: f64, b: f64) -> Option<f64> {
     let s = a + b;
     let (large, small) = if a.abs() >= b.abs() { (a, b) } else { (b, a) };
     (s.is_finite() && small - (s - large) == 0.).then_some(s)
 }
-fn exact_mul(a: f64, b: f64) -> Option<f64> {
+pub(super) fn exact_mul(a: f64, b: f64) -> Option<f64> {
     let p = a * b;
     if a == 0. || b == 0. || a.abs() == 1. || b.abs() == 1. {
         return p.is_finite().then_some(p);
@@ -38,7 +38,7 @@ fn exact_mul(a: f64, b: f64) -> Option<f64> {
         && a.mul_add(b, -p) == 0.)
         .then_some(p)
 }
-fn exact_div(a: f64, b: f64) -> Option<f64> {
+pub(super) fn exact_div(a: f64, b: f64) -> Option<f64> {
     let q = a / b;
     (q.is_finite() && exact_mul(q, b)? == a).then_some(q)
 }
@@ -349,7 +349,7 @@ pub(super) fn certificate(b: &BrepBodyV2, t: f64) -> R<Proof> {
         })
         .ok_or_else(|| err("missing exactly authored rotation parameter"))?;
     let expected = generate(b.id.clone(), b.placement, &profile, h, a, t)?;
-    equivalent(&expected, b)?;
+    equivalent_shell(&expected, b, OP)?;
     // Mathematical closure is stronger than coincidence: every horizontal
     // section is R(a t) applied to the same convex simple polygon. R has
     // determinant 1, D>0, and z'(t)=H(1+2a²t−a²t²)/D²>0 on [0,1].
@@ -361,9 +361,9 @@ pub(super) fn certificate(b: &BrepBodyV2, t: f64) -> R<Proof> {
         a,
     })
 }
-fn equivalent(e: &BrepBodyV2, b: &BrepBodyV2) -> R<()> {
+pub(super) fn equivalent_shell(e: &BrepBodyV2, b: &BrepBodyV2, operation: &'static str) -> R<()> {
     let bad = || {
-        err("persisted section sweep topology or exact coefficients differ from the certified section law")
+        BrepV2Error::UnsupportedGeometry { operation, reason: "persisted section sweep topology or exact coefficients differ from the certified section law".into() }
     };
     if [
         e.faces.len(),

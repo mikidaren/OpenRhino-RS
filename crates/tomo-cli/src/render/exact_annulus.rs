@@ -292,5 +292,6 @@ pub(super) fn admit_display_annulus(
         ring_work: ring_work as usize,
         annulus: true,
         arc_profile: false,
+        rounded_loft: false,
     })
 }
