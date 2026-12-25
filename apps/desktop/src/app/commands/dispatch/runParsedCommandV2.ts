@@ -277,7 +277,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     const snapshot=exactPicks.get(),owner=exactV2.active(),lease=exactV2.current(),view=documentStore.getKernelReadProjectionV2();
     const edge=snapshot.body?.intent==="subObject"?snapshot.body.pick:undefined;
     if(!rhino&&edge?.kind==="edge"){
-      if(!owner||!lease||!viewV2||!view||view!==snapshot.view||view!==viewV2.view||!viewV2.owns(edge)||
+      if(!owner||!lease||!viewV2||!view||view!==snapshot.view||view!==viewV2.view||!viewV2.owns?.(edge)||
         view.documentId!==lease.documentId||view.revision!==lease.revision){
         log("info","SuperLine: select the divider again.");return;
       }
