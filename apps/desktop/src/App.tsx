@@ -3000,6 +3000,8 @@ export default function App() {
   };
   const { openCadFile } = useCadFileRead({
     ...chooser, automaticSheetReadout, documentStore, graphRef, exactRegistry, isTauri, lang, log,
+    captureExactDxfIntent:()=>{const g=beginDocumentIntent.observe(),v=exactPicks.version,plane=cplaneRef.version;
+      return ()=>g.unchanged()&&v===exactPicks.version&&plane===cplaneRef.version&&!interactiveSessionRef.current&&!groupEditCtxRef.current;},
   });
   const { handleConfirmCadImport, handleConfirmMixedCadImport } = useCadImportPublication({
     ...exchangeScene, ...chooser, cadImportModalState, mixedDxfProof, packedDxfProofEnabled,
@@ -6184,6 +6186,10 @@ export default function App() {
       <CadImportControls
         cadFileInputRef={cadFileInputRef} openCadFile={openCadFile} cadImportModalState={cadImportModalState}
         cadRead={cadRead} lang={lang} closeCadImport={closeCadImport}
+        exactDxfFlow={{prepare:async(source,options)=>{
+          const [{prepareExactDxfReview},{bindReviewedDxfCurrentLayer}]=await Promise.all([import("./app/exchange/exactDxfReview"),import("./app/exchange/reviewedDxfLayer")]);
+          return prepareExactDxfReview(exactV2,exactEligible,source,options,(lease,names)=>bindReviewedDxfCurrentLayer(documentStore,lease,names,()=>activeLayerRef.current,selectActiveLayer));},
+          newProject:()=>{void runCommand("New");}}}
         handleConfirmCadImport={handleConfirmCadImport} handleConfirmMixedCadImport={handleConfirmMixedCadImport}
       />
 

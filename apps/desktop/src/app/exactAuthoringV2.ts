@@ -60,7 +60,7 @@ type ActivePreviewV2<T> = {lease:PreviewTokenV2;wire:WirePreviewLeaseV2;rendered
 export type ExactPreviewOutcomeV2<T,L extends PreviewTokenV2 = ExactPreviewLeaseV2> = Outcome |
   {kind:"preview";revision:number;lease:L;projection:T};
 type Phase = "new" | "ready" | "closed" | "pending" | "quarantined";
-const writePayload = {execute:"command",extrude_profile:"profile",loft_sections:"loft",planar_srf:"profile",bake_blueprint_exact:"blueprint",copy_bodies_translated:"transfers"} as const;
+const writePayload = {accept_dxf:"review",execute:"command",extrude_profile:"profile",loft_sections:"loft",planar_srf:"profile",bake_blueprint_exact:"blueprint",copy_bodies_translated:"transfers"} as const;
 type WriteOperation = keyof typeof writePayload;
 type Operation = "query_offset_preview_side" | "open" | "read" | "prepare_surface_feature" | "measure_angle" | "measure_curve_length" | WriteOperation | "close";
 type WritePayload = Partial<Record<typeof writePayload[WriteOperation],unknown>>;
@@ -166,7 +166,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       const rev = data.revision;
       if (data.ok !== true || data.result?.op !== op || data.documentId !== documentId ||
           !Number.isSafeInteger(rev) || !(rev === revision || (mutates(op) && rev === revision + 1)) ||
-          ((op === "planar_srf" || op === "bake_blueprint_exact" || op === "copy_bodies_translated") && rev !== revision + 1) ||
+          ((op==="accept_dxf" || op === "planar_srf" || op === "bake_blueprint_exact" || op === "copy_bodies_translated") && rev !== revision + 1) ||
           (mutates(op) && (data.result.reply?.revision !== rev || data.result.reply?.base_revision !== revision)))
         return invalid;
       return {ok:true,revision:rev,data};
@@ -298,6 +298,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       extrude?projection=>matchesExactExtrudeBatchProjectionV2(extrude,projection):undefined,output?.kind==="edited"?output.change:undefined);
   }
 
+  const acceptDxf=(expected:ExactAuthoringLeaseV2,review:{token:string})=>dispatchWrite(expected,"accept_dxf",review);
   const execute=(expected:ExactAuthoringLeaseV2,command:unknown,signal?:AbortSignal)=>
     dispatchWrite(expected,"execute",command,signal);
   const extrudeProfile = (expected: ExactAuthoringLeaseV2, profile: unknown, signal?: AbortSignal) =>
@@ -757,5 +758,5 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     settle("closed");
     return {kind:"closed",revision};
   }
-  return {open,stageOpen,refresh,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,previewUnionReplacement,markPreviewUnionReplacementRendered,commitPreviewUnionReplacement,peekCornerConnector,peekOffsetCurve,prepareOffsetPair,peekLayerBox,peekLayerBody,peekLayerGeometry,peekM2,peekExtrudeOutputs,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
+  return {open,stageOpen,refresh,acceptDxf,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,previewUnionReplacement,markPreviewUnionReplacementRendered,commitPreviewUnionReplacement,peekCornerConnector,peekOffsetCurve,prepareOffsetPair,peekLayerBox,peekLayerBody,peekLayerGeometry,peekM2,peekExtrudeOutputs,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
 }
