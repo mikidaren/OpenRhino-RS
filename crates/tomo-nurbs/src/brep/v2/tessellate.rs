@@ -154,6 +154,22 @@ fn display_mesh(id: &BodyId) -> TriMesh {
     }
 }
 
+/// Conservative pre-allocation display counts of a certified rounded loft:
+/// [triangles, f32 positions, authoritative wire segments]. None means a
+/// different native carrier; no preview mesh or geometry is produced here.
+pub fn rounded_loft_display_bounds(body:&BrepBodyV2,tol:f64)->Result<Option<[usize;3]>,BrepV2Error> {
+    if !super::rounded_rectangle_loft::candidate(body) {return Ok(None);}
+    check_tol(tol)?;
+    let geometry_tol=1e-9_f64.min(tol/64.);
+    super::validate::validate(body,geometry_tol)?;
+    let proof=super::rounded_rectangle_loft::certificate(body,geometry_tol)?;
+    let n=proof.display_segments(tol)?;
+    let (triangles,points,wires)=(32*n,32*n+18,16*n+8);
+    if triangles>MAX_TRIANGLES || wires>MAX_SEGMENTS {
+        return Err(deg("rounded loft display exceeds combined budget"));
+    }
+    Ok(Some([triangles,points,wires]))
+}
 pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Error> {
     check_tol(tol)?;
 
@@ -167,6 +183,10 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
         return closed_ridge_display::display(body, tol, proof);
     }
     super::validate::validate(body, geometry_tol)?;
+    if super::rounded_rectangle_loft::candidate(body) {
+        let proof=super::rounded_rectangle_loft::certificate(body,geometry_tol)?;
+        return section_sweep_display::display_homothetic(body,tol,proof.display_segments(tol)?);
+    }
     if super::section_sweep::candidate(body) {
         return section_sweep_display::display(body, tol);
     }

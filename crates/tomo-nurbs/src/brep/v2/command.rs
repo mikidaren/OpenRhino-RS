@@ -352,6 +352,17 @@ pub enum KernelCommandV2 {
         #[serde(deserialize_with = "super::migrate::strict_stream_v2::curve3")]
         section: Curve3D,
     },
+    /// Exact homothetic rounded rectangular solid (two positive-scale stations).
+    RoundedRectangleLoft {
+        id: BodyId,
+        #[serde(deserialize_with = "super::migrate::strict_stream_v2::placement")]
+        placement: RigidPlacement,
+        half_width: f64,
+        half_depth: f64,
+        radius: f64,
+        height: f64,
+        top_scale: f64,
+    },
     /// Exact closed rational section sweep of a strictly convex CCW polygon.
     SectionSweep {
         id: BodyId,
@@ -901,7 +912,7 @@ impl KernelCommandV2 {
         use KernelCommandV2::*;
         match self {
             ReplaceExact { .. } | EdgeSrf { .. } | MergeAllCoplanarFaces { .. } | DivideCurve { .. } | Point { .. } | PointBatch { .. } | Box { .. } | BoxMm { .. } | BoxBoundsMm { .. } | ExtrudeOrthogonalPrismMm { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Line { .. }
-            | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. } | ExtrudeProfileOptions { .. } | ExtrudeProfileToBoundary { .. }
+            | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. } | RoundedRectangleLoft { .. } | ExtrudeProfileOptions { .. } | ExtrudeProfileToBoundary { .. }
             | Polyline { .. } | Rectangle { .. } | Circle { .. } | Arc { .. } | NurbsCurve { .. }
             | PlanarSrf { .. } | ExtrudeProfile { .. } | LoftSections { .. }
             | ImportBrep { .. } | ImportBrepBatch { .. } | ImportStep { .. } | Import3dmDocument { .. } | CurveEdit { .. } | DocumentEdit { .. }

@@ -17,6 +17,7 @@ mod tests;
 
 pub mod primitives;
 pub mod section_sweep;
+pub mod rounded_rectangle_loft;
 pub mod sweep_extrude;
 pub mod extrude_options;
 mod architectural_mm;

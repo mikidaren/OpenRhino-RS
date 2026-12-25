@@ -27,6 +27,15 @@ fn uses<'a>(b: &'a BrepBodyV2, f: &Face) -> R<Vec<&'a Coedge>> {
 }
 
 pub(super) fn display(b: &BrepBodyV2, t: f64) -> R<BodyDisplay> {
+    display_impl(b, t, None)
+}
+pub(super) fn display_homothetic(b: &BrepBodyV2, t: f64, n: usize) -> R<BodyDisplay> {
+    if 32 * n > MAX_TRIANGLES || 16 * n + 8 > MAX_SEGMENTS {
+        return Err(deg("rounded loft display exceeds combined budget"));
+    }
+    display_impl(b, t, Some(n))
+}
+fn display_impl(b: &BrepBodyV2, t: f64, homothetic: Option<usize>) -> R<BodyDisplay> {
     // The public tessellator validates the complete closed section law
     // before selecting this path; no geometric classification by samples.
     let plans = b
@@ -36,7 +45,21 @@ pub(super) fn display(b: &BrepBodyV2, t: f64) -> R<BodyDisplay> {
             let Surface3D::NurbsSurface { surface } = &f.surface else {
                 return None;
             };
-            Some(spline_grid_plan(surface, t).map(|p| (f, p)))
+            Some(if let Some(n) = homothetic {
+                // The certified homothetic cone family needs one station strip;
+                // its chord-vs-arc bound is independent of height.
+                Ok((
+                    f,
+                    (
+                        surface.clone(),
+                        Vec3::zero(),
+                        (0..=n).map(|i| i as f64 / n as f64).collect(),
+                        vec![0., 1.],
+                    ),
+                ))
+            } else {
+                spline_grid_plan(surface, t).map(|p| (f, p))
+            })
         })
         .collect::<R<Vec<_>>>()?;
     // All side charts are single-span [0,1]^2, so the highest segment count
@@ -70,8 +93,29 @@ pub(super) fn display(b: &BrepBodyV2, t: f64) -> R<BodyDisplay> {
     }
     let mut master = BTreeMap::new();
     for e in &b.edges {
+        let param = if homothetic.is_some() {
+            let a = b
+                .vertices
+                .iter()
+                .find(|v| v.id == e.start)
+                .ok_or_else(|| deg("missing rounded loft edge start"))?;
+            let z = b
+                .vertices
+                .iter()
+                .find(|v| v.id == e.end)
+                .ok_or_else(|| deg("missing rounded loft edge end"))?;
+            if a.position.z == z.position.z {
+                us
+            } else {
+                vs
+            }
+        } else if matches!(e.curve, Curve3D::Line { .. }) {
+            us
+        } else {
+            vs
+        };
         let chain = match &e.curve {
-            Curve3D::Line { start, end } => us
+            Curve3D::Line { start, end } => param
                 .iter()
                 .map(|&u| {
                     stable(
@@ -86,7 +130,7 @@ pub(super) fn display(b: &BrepBodyV2, t: f64) -> R<BodyDisplay> {
                     )
                 })
                 .collect::<R<Vec<_>>>()?,
-            Curve3D::NurbsCurve { curve } => vs
+            Curve3D::NurbsCurve { curve } => param
                 .iter()
                 .map(|&v| {
                     stable(
@@ -193,8 +237,17 @@ pub(super) fn display(b: &BrepBodyV2, t: f64) -> R<BodyDisplay> {
                 .iter()
                 .find(|e| e.id == c.edge)
                 .ok_or_else(|| deg("missing cap edge"))?;
-            let Curve3D::Line { start, end } = e.curve else {
-                return Err(deg("section cap requires exact line rim"));
+            let (start, end) = match &e.curve {
+                Curve3D::Line { start, end } => (*start, *end),
+                Curve3D::NurbsCurve { curve } if homothetic.is_some() => (
+                    curve.control_points[0].pos,
+                    curve
+                        .control_points
+                        .last()
+                        .ok_or_else(|| deg("missing arc rim endpoint"))?
+                        .pos,
+                ),
+                _ => return Err(deg("section cap requires certified rim")),
             };
             center = center
                 + if c.orientation == Orientation::Forward {
