@@ -175,7 +175,7 @@ Timer,
 } from "lucide-react";
 import { stopViewportToolKeys } from "./components/stopViewportToolKeys";
 import { useProfileTools,useProfileMaterials,useProfilePushPull,useProfileSubDPicking } from "./app/useProfileTools";
-import {useNativeMaterials,RhinoMaterials} from "./app/nativeMaterials";
+import {curveLayerMaterialRoute,useNativeMaterials,RhinoMaterials} from "./app/nativeMaterials";
 import { NO_SKETCHUP_MATERIAL_IDS,useSketchUpMaterialView } from "./app/useSketchUpMaterialView";
 import { armLocalComponent,armLocalComponentCreation,localComponentChoice,type LocalComponentCreationScope,type LocalComponentWorkspace } from "./app/localComponentPlacement";
 import type { LocalComponentMenu } from "./components/sketchUpTools/SketchupLocalComponents";
@@ -4900,6 +4900,8 @@ export default function App() {
     owner:()=>exactV2.active()?.controller,session:()=>documentStore.session},exactPicks,
     sketchUpMaterialPanelVisible||dockTab==="materials",interactionProfile==="sketchup",lang==="zh-CN",m=>log("error",m));
   const nativePalette=!!readV2?.caches.length&&!selectedMeshIdsRef.current.length;
+  const curveLayerPalette=dockTab==="materials"&&rhinoChrome&&!nativePalette?curveLayerMaterialRoute(readV2,documentStore.getKernelReadProjectionV2,
+    exactV2.active,()=>!!(selectedMeshIdsRef.current.length||selectedCurveIdsRef.current.length)):undefined;
   const sketchUpMaterialView=useSketchUpMaterialView({
     visible:sketchUpMaterialPanelVisible,
     ids:sketchUpMaterialPanelVisible ? currentSketchUpMaterialIds() : NO_SKETCHUP_MATERIAL_IDS,
@@ -5919,7 +5921,7 @@ export default function App() {
 
             {rhinoChrome && <RhinoDockResizeHandle side="right" controller={dockWidths.right} language={lang} />}
             <div key={visibleDockTab} className="tomo-dock-scroll" style={{ flex: "1 1 0%", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", padding: "10px 12px 32px" }}>
-              {visibleDockTab==="materials"&&nativePalette?<RhinoMaterials api={nativeMaterials} zh={lang==="zh-CN"} render={()=>setDisplayMode("rendered")}/>:
+              {visibleDockTab==="materials"&&(nativePalette||curveLayerPalette)?<RhinoMaterials api={nativeMaterials} layerOnly={curveLayerPalette} zh={lang==="zh-CN"} render={()=>setDisplayMode("rendered")}/>:
               (visibleDockTab === "properties" || visibleDockTab === "materials") && (
                 <Suspense fallback={null}>
                 <ExactArchInspector section={visibleDockTab === "materials" ? "materials" : undefined} inspectExactMass={inspectExactMass} selectionSource={exactPicks} readView={readV2}
