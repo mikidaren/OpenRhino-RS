@@ -200,9 +200,11 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
     case "ComponentInsert": return P(0,"Pick the insertion point for this component:");
     case "Rectangle": return n === 0 ? P(0, cen ? "Center point of rectangle:" : "First corner of rectangle:", cplane(), true) : P(1, cen ? "Other corner of rectangle:" : "Other corner or length:");
     case "Box":
-      if (n === 0) return P(0, cen ? "Center point of base:" : "First corner of base:", cplane(), true);
-      if (n === 1) return P(1, cen ? "Other corner of base:" : "Other corner of base or length:");
-      return P(2, "Height:", { kind: "height", basePoint: copyPt(s.pickedPoints[1] as Pt) });
+      if (n === 0) return P(0, cen ? "Center point of base:" : "First corner of base:", cplane(), !exactPrimitiveOwner(s));
+      if (n === 1) return s.options.__boxLength
+        ? P(1, "Width of base (Enter for square):", cplane(), true)
+        : P(1, cen ? "Other corner of base:" : "Other corner of base or length:");
+      return P(2, "Height:", { kind: "height", basePoint: copyPt(s.pickedPoints[1] as Pt) }, true);
     case "Circle": return n === 0 ? P(0, "Center of circle:", cplane(), true) : P(1, "Radius point or radius:");
     case "Sphere": return n === 0 ? P(0, "Center of sphere:", cplane(), true) : P(1, "Radius point or radius:");
     case "Torus": return n === 0 ? P(0, "Center of torus:", cplane(), true) : P(1, "Major radius point or radius:");
@@ -932,6 +934,25 @@ function finishInteractiveCandidate(session: InteractiveSessionState, activeLaye
     }
     return cancelOut("Copy cancelled: no point to move to.");
   }
+  if (cmd === "Box" && session.pickedPoints.length === 1 && session.options.__boxLength) {
+    const length = Number.parseFloat(session.options.__boxLength);
+    if (Number.isFinite(length) && Math.abs(length) > 1e-12) {
+      const p0 = session.pickedPoints[0] as Pt;
+      const next = cloneSession(session);
+      delete next.options.__boxLength;
+      const p1: Pt = centerYes(next)
+        ? [p0[0] + length / 2, p0[1] + length / 2, p0[2]]
+        : [p0[0] + length, p0[1] + length, p0[2]];
+      return applyInteractivePoint(next, p1, activeLayer, []);
+    }
+  }
+  if (cmd === "Box" && session.pickedPoints.length === 2) {
+    const p0 = session.pickedPoints[0] as Pt, p1 = session.pickedPoints[1] as Pt;
+    const r = rectCorners(p0, p1, centerYes(session));
+    if (r.w > 1e-12 && r.d > 1e-12) {
+      return commitFromPoints(session, [copyPt(p0), copyPt(p1), [p1[0], p1[1], p0[2] + r.w]], activeLayer);
+    }
+  }
   if (shouldCommitDefaultOnEmptyEnter(session)) {
     return commitDefaultPrimitive(session, activeLayer);
   }
@@ -1004,7 +1025,19 @@ export function applyInteractivePoint(
       if (picked.length === 4 && !pointAxisPerp(picked[0]!, picked[1]!, pt))
         return continueOut(cloneSession(session), { logMessage: "Rotate3D: pick a target point off the rotation axis." });
       return picked.length < 4 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
-    case "Box": case "Cylinder": case "Cone": case "Arc":
+    case "Box": {
+      if (picked.length === 2) {
+        const r = rectCorners(picked[0]!, picked[1]!, centerYes(session));
+        if (!(r.w > 1e-12 && r.d > 1e-12)) {
+          return continueOut(cloneSession(session), { logMessage: "Box: pick a second corner with nonzero width and depth." });
+        }
+        const next = cloneSession(session, picked);
+        delete next.options.__boxLength;
+        return continueOut(next);
+      }
+      return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
+    }
+    case "Cylinder": case "Cone": case "Arc":
       return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
     case "ArcCenter": {
       const frame=session.centerArcPlane;
@@ -1175,7 +1208,15 @@ export function computeInteractivePreview(
     case "Box": {
       if (!p0) break;
       if (picked.length === 1 && p0) {
-        const cur: Pt = cen ? [2 * p0[0] - cursor[0], 2 * p0[1] - cursor[1], p0[2]] : cursor;
+        let cur: Pt;
+        if (session.options.__boxLength) {
+          const l = Number.parseFloat(session.options.__boxLength);
+          const wRaw = cursor[1] - p0[1];
+          const w = Math.abs(wRaw) > 1e-12 ? wRaw : l;
+          cur = cen ? [p0[0] + l / 2, p0[1] + w / 2, p0[2]] : [p0[0] + l, p0[1] + w, p0[2]];
+        } else {
+          cur = cen ? [2 * p0[0] - cursor[0], 2 * p0[1] - cursor[1], p0[2]] : cursor;
+        }
         const r = rectCorners(p0, cur, cen);
         out.curves.push(rectCurve(p0, cur, cen)); guide(p0, cur);
         labelAt(`W ${fmt(r.w)} × D ${fmt(r.d)}`, cursor);
@@ -1703,6 +1744,11 @@ export function applyInteractiveTextInput(
     return continueOut(cloneSession(session), { logMessage: "Close needs at least 3 points on Polyline/InterpCrv." });
   }
   if (lower === "u" || lower === "undo") {
+    if (cmd === "Box" && session.pickedPoints.length === 1 && session.options.__boxLength) {
+      const next = cloneSession(session);
+      delete next.options.__boxLength;
+      return continueOut(next, { logMessage: "Box: base length cleared." });
+    }
     if (session.pickedPoints.length === 0) return continueOut(cloneSession(session), { logMessage: "Nothing to undo." });
     // Copy commits every drop; removing a point here would not remove that object.
     if (cmd === "Copy" && session.pickedPoints.length >= 2) {
@@ -1841,9 +1887,11 @@ export function applyInteractiveTextInput(
     // contract's explicit "20 15" wording; space form is always W,D here.
     // For comma form, treat as W,D as the contract lists space/comma numbers.
     const frame = session.rectanglePlane;
+    const next = cmd === "Box" && session.options.__boxLength ? cloneSession(session) : session;
+    if (next !== session) delete next.options.__boxLength;
     const pt: Pt = frame ? cplanePointToWorld({...frame,origin:p0},nums[0],nums[1])
       : [p0[0] + (nums[0] as number), p0[1] + (nums[1] as number), p0[2]];
-    return applyInteractivePoint(session, pt, activeLayer, allMeshes);
+    return applyInteractivePoint(next, pt, activeLayer, allMeshes);
   }
   // Absolute coordinates x,y[,z] (comma or space separated, 2-3 numbers)
   if (nums && nums.length >= 2) {
@@ -1902,6 +1950,27 @@ export function applyInteractiveTextInput(
       const base = session.pickConstraint.basePoint;
       const pt: Pt = [cursor[0], cursor[1], base[2] + value];
       return applyInteractivePoint(session, pt, activeLayer, allMeshes);
+    }
+    if (cmd === "Box" && session.pickedPoints.length === 1) {
+      const p0 = session.pickedPoints[0] as Pt;
+      if (!session.options.__boxLength) {
+        if (Math.abs(value) <= 1e-12) {
+          return continueOut(cloneSession(session), { logMessage: "Box: enter a nonzero base length." });
+        }
+        const next = cloneSession(session);
+        next.options.__boxLength = String(value);
+        return continueOut(next, { logMessage: `Box length: ${fmt(Math.abs(value))}` });
+      }
+      if (Math.abs(value) <= 1e-12) {
+        return continueOut(cloneSession(session), { logMessage: "Box: enter a nonzero base width." });
+      }
+      const length = Number.parseFloat(session.options.__boxLength);
+      const next = cloneSession(session);
+      delete next.options.__boxLength;
+      const p1: Pt = centerYes(next)
+        ? [p0[0] + length / 2, p0[1] + value / 2, p0[2]]
+        : [p0[0] + length, p0[1] + value, p0[2]];
+      return applyInteractivePoint(next, p1, activeLayer, allMeshes, units);
     }
     if (cmd === "Rotate" && session.pickedPoints.length >= 1) {
       const pivot = session.pickedPoints[0] as Pt;

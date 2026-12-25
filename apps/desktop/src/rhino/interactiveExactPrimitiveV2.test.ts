@@ -139,4 +139,42 @@ describe("v2 exact primitive picker",()=>{
     const ordinary=pick(pick(startInteractiveSession("Sphere",{},[]),[0,0,0]).session!,[1,0,0]);
     expect(ordinary.newMeshes).toHaveLength(1);
   });
+  it("supports single-number L -> W -> H flow, Enter for square/cube, and rejects collinear corner 2 without vanishing",()=>{
+    const first=pick(begin("Box"),[30,0,0]).session!;
+    // Collinear corner 2 stays on step 1 instead of advancing to Height and aborting on click 3.
+    const collinear=pick(first,[35,0,0]);
+    expect(collinear.status).toBe("continue");
+    expect(collinear.session?.stepIndex).toBe(1);
+
+    // Single-number flow: L=5 -> W=5 -> H=5 commits a 5x5x5 exact Box.
+    const afterL=type(first,"5");
+    expect(afterL.status).toBe("continue");
+    expect(afterL.session?.stepIndex).toBe(1);
+    expect(afterL.session?.prompt).toContain("Width of base");
+
+    // Undo clears pending length without removing corner 1.
+    const undone=type(afterL.session!,"u");
+    expect(undone.status).toBe("continue");
+    expect(undone.session?.pickedPoints).toEqual([[30,0,0]]);
+    expect(undone.session?.options.__boxLength).toBeUndefined();
+
+    const afterL2=type(undone.session!,"5").session!;
+    const afterW=type(afterL2,"5").session!;
+    expect(afterW.prompt).toBe("Height:");
+    const box5=type(afterW,"5");
+    expect(box5.status).toBe("commit");
+    expect(box5.exactPrimitiveV2).toMatchObject({
+      intent:{kind:"Box",anchor:"bottomCenter",width:5,depth:5,height:5},
+      frame:{origin:{x:32.5,y:2.5,z:0}},
+    });
+
+    // Enter at Width uses square base; Enter at Height uses cube height (= width).
+    const sqBase=type(afterL2,"").session!;
+    expect(sqBase.pickedPoints[1]).toEqual([35,5,0]);
+    const cube=type(sqBase,"");
+    expect(cube.status).toBe("commit");
+    expect(cube.exactPrimitiveV2).toMatchObject({
+      intent:{kind:"Box",anchor:"bottomCenter",width:5,depth:5,height:5},
+    });
+  });
 });

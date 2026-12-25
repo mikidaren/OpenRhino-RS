@@ -28,7 +28,7 @@ export function createOrientedBoxToolV2(ports:()=>Ports) {
   type Gesture={
     plane:CPlaneState;raw:CPlaneState;frame:InteractiveViewportPointFrame;session:InteractiveSessionState;units:MeasurementUnit;
     creation?:ExactLayerCreationV2;hostValid():boolean;owner?:Owner;lease?:ExactAuthoringLeaseV2;opening:Promise<void>;
-    points:Pt[];center:boolean;id:string;pending:boolean;lastHover?:Pt;
+    points:Pt[];center:boolean;pendingLength?:number;id:string;pending:boolean;lastHover?:Pt;
     draft:ReturnType<typeof createOrientedBoxDraftV2>;
   };
   let active:Gesture|undefined;
@@ -48,10 +48,10 @@ export function createOrientedBoxToolV2(ports:()=>Ports) {
     const step=g.points.length,plane=g.plane,b=g.points[1];
     const freeFirst=step===0&&boxPlaneEquals(g.raw,WORLD_TOP_CPLANE);
     const prompt=step===0?(g.center?"Center point of base:":"First corner of base:"):
-      step===1?"Other corner of base or local width depth:":"Height along construction plane normal:";
+      step===1?(g.pendingLength!==undefined?"Width of base (Enter for square):":"Other corner of base or local width depth:"):"Height along construction plane normal:";
     const s:InteractiveSessionState={commandName:"Box",stepIndex:step,prompt,options:{Center:g.center?"Yes":"No"},
       pickedPoints:g.points.map(p=>[...p]),pickConstraint:b?{kind:"surface-distance",basePoint:boxOffset(plane,g.points[0]!,boxChart(plane,g.points[0]!,b).u,boxChart(plane,g.points[0]!,b).v),axis:cplaneZAxis(plane)}:{kind:"cplane"},
-      canFinishWithEnter:step===2,selectedTargetIds:[],sourceCurve:null,exactBoxPlane:freeFirst?undefined:plane,viewportPointFrame:freeFirst?undefined:g.frame,
+      canFinishWithEnter:step===2||(step===1&&g.pendingLength!==undefined),selectedTargetIds:[],sourceCurve:null,exactBoxPlane:freeFirst?undefined:plane,viewportPointFrame:freeFirst?undefined:g.frame,
       exactDocumentCancel:()=>{if(active===g&&!g.pending)void stop(g);},
       exactDocumentPoint(point,source){
         if(g.session!==s||source?.session!==s||(!freeFirst&&source.frame!==g.frame)||source.generation!==viewportInteractionGeneration())return;
@@ -66,6 +66,7 @@ export function createOrientedBoxToolV2(ports:()=>Ports) {
   function text(g:Gesture,raw:string){
     const s=raw.trim(),step=g.points.length;
     if(/^(u|undo)$/i.test(s)){
+      if(step===1&&g.pendingLength!==undefined){g.pendingLength=undefined;present(g);return;}
       if(step){g.points.pop();g.draft.hover(undefined);present(g);}return;
     }
     const center=/^center(?:\s*=\s*(yes|no))?$/i.exec(s);
@@ -78,9 +79,21 @@ export function createOrientedBoxToolV2(ports:()=>Ports) {
       }
       void accept(g,boxHeightPoint(g.plane,a,length));return;
     }
+    if(step===1&&g.pendingLength!==undefined){
+      const w=s?parseModelLength(s,g.units):g.pendingLength;
+      if(w===null||!Number.isFinite(w)||Math.abs(w)<=1e-12){
+        refuse(g,"Box: enter a nonzero width.");return;
+      }
+      const l=g.pendingLength;g.pendingLength=undefined;
+      void accept(g,boxOffset(g.plane,g.points[0]!,g.center?l/2:l,g.center?w/2:w));return;
+    }
     const plane=step===0&&boxPlaneEquals(g.raw,WORLD_TOP_CPLANE)?
       copyBoxPlane(primitiveBoxPlane(g.raw,ports().readPreset(),true)):g.plane;
     const p=boxTypedPoint(plane,step===1?g.points[0]:undefined,s,g.units);
+    if(!p&&step===1){
+      const l=parseModelLength(s,g.units);
+      if(l!==null&&Number.isFinite(l)&&Math.abs(l)>1e-12){g.pendingLength=l;present(g);return;}
+    }
     if(!p){refuse(g,"Box: pick a point, enter a world coordinate triple or a local U V pair.");return;}
     if(step===0&&plane!==g.plane){g.plane=plane;g.frame={...g.frame,plane};}
     void accept(g,p);
@@ -92,7 +105,7 @@ export function createOrientedBoxToolV2(ports:()=>Ports) {
     if(a&&!b&&!orientedBoxBase(g.plane,a,p,g.center)){
       refuse(g,"Box: choose a corner with two nonzero dimensions on the base plane.");return;
     }
-    if(!a||!b){g.points.push([...p]);present(g);return;}
+    if(!a||!b){g.pendingLength=undefined;g.points.push([...p]);present(g);return;}
     const cmd=orientedBoxCommand(g.plane,a,b,p,g.center,g.id);
     if(!cmd){refuse(g,"Box: choose a nonzero height along the construction plane normal.");return;}
     g.pending=true;

@@ -110,4 +110,33 @@ describe("viewport guidance ownership", () => {
     expect(queryViewportOsnap(500, 500, "top", inputs, [], certificate)).toBeNull();
     expect(certificate).toHaveBeenCalledTimes(1);
   });
+
+  it("suppresses SmartTrack during Box height step and rejects off-plane Box corner 2 guides", () => {
+    const s = setup();
+    let session = startInteractiveSession("Box", {}, []);
+    const boxPoints: [number, number, number][] = [[0, 0, 2]];
+    const group = new Group();
+    const showHud = vi.fn();
+    const controller = createViewportSmartTrack({
+      enabled: () => true,
+      session: () => session,
+      aids: () => ({ ...DEFAULT_AIDS, smartTrack: true }),
+      lastHover: () => ({ point: [1, 2, 0], snap: { kind: "End", point: [1, 2, 0] }, aids: { ...DEFAULT_AIDS, smartTrack: true }, session }),
+      activePane: () => "perspective",
+      pane: () => undefined,
+      overlay: () => group,
+      showHud,
+      now: () => 0,
+      schedule: () => 1,
+      cancelScheduled: () => {},
+    });
+
+    // Step 1 (Corner 2 on World Top Box): off-plane SmartTrack Z drift is blocked.
+    session = { ...session, stepIndex: 1, pickedPoints: boxPoints, pickConstraint: { kind: "cplane" } };
+    expect(controller.guide({ point: [1, 0, 2], snap: null }, "perspective", WORLD_TOP_CPLANE, WORLD_TOP_CPLANE, "en")).toBeNull();
+
+    // Step 2 (Height): SmartTrack is completely suppressed.
+    session = { ...session, stepIndex: 2, pickedPoints: [...boxPoints, [4, 3, 2]], pickConstraint: { kind: "height", basePoint: [4, 3, 2] } };
+    expect(controller.guide({ point: [4, 3, 7], snap: null }, "perspective", WORLD_TOP_CPLANE, WORLD_TOP_CPLANE, "en")).toBeNull();
+  });
 });

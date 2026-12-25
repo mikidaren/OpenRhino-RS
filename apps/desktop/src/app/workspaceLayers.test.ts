@@ -3,7 +3,7 @@ import { workspaceTemplateLayers } from "./constants";
 import { expect, it, vi } from "vitest";
 import { makeBox } from "../core/geometry/meshBuilders";
 import type { CurveData } from "../types/blueprint";
-import { collectWorkspaceLayers, createLayerPanelActions, inspectWorkspaceLayers, quickWorkspaceLayers } from "./workspaceLayers";
+import { collectWorkspaceLayers, createLayerPanelActions, inspectWorkspaceLayers, quickWorkspaceLayers, workspaceLayerObjectCounts } from "./workspaceLayers";
 
 const model = () => {
   const mesh = {...makeBox(2,3,4,{x:0,y:0,z:0}),id:"mesh",layer:"Frame"};
@@ -100,4 +100,14 @@ it('gives native layer color and deletion priority over legacy arrays, including
   a.changeLayerColor('NativeOnly','#a1b2c3');a.deleteLayer('NativeOnly');a.deleteLayer('Frame');
   expect(run.tryExactLayer.mock.calls).toEqual([[{kind:'color',name:'NativeOnly',color:[161,178,195]}],[{kind:'delete',name:'NativeOnly',activeLayer:'Frame',legacyLayer:false}],[{kind:'delete',name:'Frame',activeLayer:'Frame',legacyLayer:true}]]);
   expect(run.commit).not.toHaveBeenCalled();expect(run.refuseLayerDeletion).not.toHaveBeenCalled();
+});
+
+it("counts exact v2 bodies, curves, and points on Default when no native documentGraph is present without double-counting ready graphs",()=>{
+  const layers=collectWorkspaceLayers([{name:"Default",color:[12,34,56]}],[],[]);
+  const noGraph={caches:[{bodyId:"b1"}],curveCaches:[{entityId:"c1"}],pointCaches:[{entityId:"p1"}]} as unknown as Parameters<typeof workspaceLayerObjectCounts>[1];
+  expect(workspaceLayerObjectCounts(layers,noGraph)).toEqual({Default:3});
+
+  const readyGraph={documentGraph:{status:"ready",layers:[{id:"l1",name:"Default",color:[12,34,56],visible:true,locked:false}],objects:[{id:"o1",entityId:"b1",layer:"l1",owner:{kind:"model"}}],instances:[]},caches:[{bodyId:"b1"}],curveCaches:[],pointCaches:[]} as unknown as Parameters<typeof workspaceLayerObjectCounts>[1];
+  const withGraph=collectWorkspaceLayers([{name:"Default",color:[12,34,56]}],[],[],readyGraph);
+  expect(workspaceLayerObjectCounts(withGraph,readyGraph)).toEqual({Default:1});
 });

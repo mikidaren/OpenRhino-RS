@@ -93,3 +93,21 @@ it("never changes an explicitly authored CPlane when typing from a different pan
   f.start();await flush();f.pane("top");f.text("2m,3m");
   expect(f.session?.pickedPoints).toEqual([[2,0,3]]);
 });
+
+it("supports single-number length -> width (or Enter for square) -> height on oriented Box",async()=>{
+  const f=fixture(false,WORLD_FRONT_CPLANE);
+  f.start();await flush();f.text("1,2,3");f.text("2m");
+  expect(f.session?.stepIndex).toBe(1);
+  expect(f.session?.prompt).toContain("Width of base");
+  expect(f.session?.canFinishWithEnter).toBe(true);
+  f.text("u");
+  expect(f.session?.pickedPoints).toEqual([[1,2,3]]);
+  expect(f.session?.prompt).toBe("Other corner of base or local width depth:");
+  f.text("2m");
+  f.text(""); // Enter for square base (2m x 2m)
+  expect(f.session?.stepIndex).toBe(2);
+  f.text("4m");await flush();
+  expect(f.execute).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({
+    type:"box",width:2,depth:2,height:4,
+  }));
+});

@@ -254,9 +254,16 @@ export function createViewportSmartTrack(host: ViewportSmartTrackHost) {
       hideHud();
       return null;
     }
+    if (session.commandName === "Box" && (session.pickConstraint.kind === "height" || session.pickConstraint.kind === "surface-distance")) {
+      winner = null;
+      hideHud();
+      renderSmartTrackOverlay(null, preset);
+      return null;
+    }
     if (core.snap) noteSmartTrackCandidate(core.snap);
     else clearCandidate();
     const drawingFrame = commandDrawingFrame(preset, session, cp);
+    const lockPlane = !!drawingFrame || (session.commandName === "Box" && session.pickedPoints.length === 1 && session.pickConstraint.kind === "cplane");
     const normal = cplaneZAxis(drawingFrame ?? fallbackPlane);
     const resolved = resolveSmartTrackPoint({
       cursor: core.point,
@@ -268,7 +275,7 @@ export function createViewportSmartTrack(host: ViewportSmartTrackHost) {
       planeNormal: [normal[0], normal[1], normal[2]],
     });
     // An earlier, off-plane guide cannot move a free point out of the current drawing plane.
-    if (resolved.smartTrack && drawingFrame &&
+    if (resolved.smartTrack && lockPlane &&
         Math.abs(resolved.point.reduce((d, value, i) => d + normal[i]! * (value - core.point[i]!), 0)) > 1e-8) {
       winner = null;
       hideHud();
