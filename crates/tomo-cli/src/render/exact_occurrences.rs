@@ -1,8 +1,8 @@
 //! Read-only display of bounded translation-only native block occurrences. No BRep edits.
+use super::MAX_RENDER_ASSEMBLY_BODIES;
 use super::{
     bad, display_rows, pixels, render_display, DisplayBody, ExactRaster, ExactRasterOptions,
 };
-use super::MAX_RENDER_ASSEMBLY_BODIES;
 use crate::scene::CliResult;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,7 +10,7 @@ use tomo_geom::Vec3;
 use tomo_nurbs::brep::v2::session::{
     session_document::{
         DocumentDefinitionV2, DocumentGeometryV2, DocumentIdV2, DocumentInstanceV2,
-        DocumentObjectV2, DocumentOwnerV2,
+        DocumentObjectV2, DocumentOwnerV2, DocumentSourceOmissionV2,
     },
     KernelSessionV2,
 };
@@ -21,8 +21,20 @@ pub(crate) struct AssemblyInventory {
     pub occurrence_body_count: usize,
     pub hidden_body_count: usize,
     pub authored_material_body_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compatibility_empty_history_bytes: Option<u64>,
 }
 const MAX_NESTED_OCCURRENCE_WORK: usize = 32768;
+
+fn compatibility_history(omissions: &[DocumentSourceOmissionV2]) -> CliResult<Option<u64>> {
+    match omissions {
+        [] => Ok(None),
+        // The native reader has already checked table framing. A singleton
+        // empty 12-byte History terminator has no omitted model geometry.
+        [o] if (o.type_code, o.byte_length) == (0x10000026, 12) => Ok(Some(12)),
+        _ => Err(bad("document assembly contains source omissions")),
+    }
+}
 fn translation_only(m: &[[f64; 4]; 4]) -> bool {
     m[3] == [0., 0., 0., 1.]
         && (0..3)
@@ -79,9 +91,7 @@ pub(crate) fn render_document_assembly(
     let g = session
         .document_graph()
         .ok_or_else(|| bad("native document graph missing"))?;
-    if !g.source_omissions.is_empty() {
-        return Err(bad("document assembly contains source omissions"));
-    }
+    let compatibility_empty_history_bytes = compatibility_history(&g.source_omissions)?;
     if [
         g.objects.len(),
         g.instances.len(),
@@ -107,7 +117,10 @@ pub(crate) fn render_document_assembly(
         Ok(Some([m.diffuse[0],m.diffuse[1],m.diffuse[2]]))
     };
     let mut rows = Vec::new();
-    let mut inventory = AssemblyInventory::default();
+    let mut inventory = AssemblyInventory {
+        compatibility_empty_history_bytes,
+        ..AssemblyInventory::default()
+    };
     let mut seen = BTreeSet::new();
     for o in objects
         .values()
@@ -177,8 +190,9 @@ pub(crate) fn render_document_assembly(
             if expected == 0 {
                 continue;
             }
-            let remaining =
-                MAX_RENDER_ASSEMBLY_BODIES - inventory.model_body_count - inventory.occurrence_body_count;
+            let remaining = MAX_RENDER_ASSEMBLY_BODIES
+                - inventory.model_body_count
+                - inventory.occurrence_body_count;
             if remaining == 0 {
                 return Err(bad("document assembly body budget"));
             }
@@ -260,7 +274,9 @@ pub(crate) fn render_document_assembly(
             .ok_or_else(|| bad("missing document block definition"))?;
         for id in &def.members {
             inventory.occurrence_body_count += 1;
-            if inventory.model_body_count + inventory.occurrence_body_count > MAX_RENDER_ASSEMBLY_BODIES {
+            if inventory.model_body_count + inventory.occurrence_body_count
+                > MAX_RENDER_ASSEMBLY_BODIES
+            {
                 return Err(bad("document assembly body budget"));
             }
             let o = objects
@@ -293,4 +309,31 @@ pub(crate) fn render_document_assembly(
     }
     let display = display_rows(&rows, options.chord_tolerance, MAX_RENDER_ASSEMBLY_BODIES)?;
     Ok((render_display(display, options, n)?, inventory))
+}
+
+#[cfg(test)]
+mod history_compatibility_tests {
+    use super::*;
+    fn row(type_code: u32, byte_length: u64) -> DocumentSourceOmissionV2 {
+        DocumentSourceOmissionV2 {
+            type_code,
+            byte_length,
+        }
+    }
+    #[test]
+    fn only_single_empty_history_wrapper_is_read_only_display_compatible() {
+        assert_eq!(compatibility_history(&[]).unwrap(), None);
+        assert_eq!(
+            compatibility_history(&[row(0x10000026, 12)]).unwrap(),
+            Some(12)
+        );
+        for rows in [
+            vec![row(0x10000026, 13)],
+            vec![row(0x10000017, 12)],
+            vec![row(0x10000026, 12), row(0x10000026, 12)],
+            vec![row(0x10000026, 12), row(0x10000014, 12)],
+        ] {
+            assert!(compatibility_history(&rows).is_err());
+        }
+    }
 }

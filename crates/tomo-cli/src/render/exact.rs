@@ -127,6 +127,7 @@ struct Admission {
     annulus: bool,
     arc_profile: bool,
     rounded_loft: bool,
+    convex_quad: bool,
 }
 impl Admission {
     fn add(&mut self, b: Self) -> CliResult<()> {
@@ -203,6 +204,19 @@ fn admitted(b: &BrepBodyV2, tol: f64) -> CliResult<Admission> {
         let mut budget = Admission::default();
         budget.add(result)?;
         return Ok(result);
+    }
+    if let Some([triangles, points, wire_segments]) =
+        tomo_nurbs::brep::v2::tessellate::convex_quad_display_bounds(b, tol)
+            .map_err(|e| format!("exact render quad boundary: {e}"))?
+    {
+        return Ok(Admission {
+            triangles,
+            points,
+            wire_segments,
+            ring_work: shell_work + triangles,
+            convex_quad: true,
+            ..Admission::default()
+        });
     }
     let planar = b
         .faces
@@ -330,6 +344,7 @@ fn admitted(b: &BrepBodyV2, tol: f64) -> CliResult<Admission> {
         annulus: false,
         arc_profile: false,
         rounded_loft: false,
+        convex_quad: false,
     })
 }
 
@@ -494,8 +509,12 @@ fn display_rows(rows: &[DisplayBody<'_>], tol: f64, cap: usize) -> CliResult<Dis
     let origin = add3(first.body.placement.frame().origin, first.translation, tol)?;
     for (i, (row, plan)) in rows.iter().zip(plans).enumerate() {
         let body = row.body;
-        let derived =
-            tessellate(body, tol).map_err(|e| format!("exact render body {}: {e}", body.id.0))?;
+        let derived = if plan.convex_quad {
+            tomo_nurbs::brep::v2::tessellate::tessellate_convex_quad_boundary(body, tol)
+        } else {
+            tessellate(body, tol)
+        }
+        .map_err(|e| format!("exact render body {}: {e}", body.id.0))?;
         let mesh = derived.mesh;
         if derived.placement != body.placement
             || mesh.positions.len() != mesh.normals.len()

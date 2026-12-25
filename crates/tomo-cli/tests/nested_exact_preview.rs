@@ -121,13 +121,15 @@ fn author(s: &Scratch, name: &str, kind: &str) -> u64 {
             ));
         }
     }
-    let rev = 1 + c.len() as u64;
+    let seed = serde_json::from_slice::<Value>(&s.read("seed.json")).unwrap();
+    let base_revision = seed["revision"].as_u64().unwrap();
+    let rev = base_revision + c.len() as u64;
     let batch = format!("{name}.batch.json");
     let cp = format!("{name}.json");
     s.write(
         &batch,
         &serde_json::to_vec(
-            &json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":1,"commands":c}),
+            &json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":base_revision,"commands":c}),
         )
         .unwrap(),
     );
@@ -342,4 +344,59 @@ fn nested_assembly_preview_accepts_real_long_history() {
         long.len(),
         s.read("long.png").len()
     );
+}
+
+#[test]
+fn imported_exact_exchange_copy_has_real_quad_preview_and_retains_history_marker() {
+    let s = Scratch::new();
+    let mut session = KernelSessionV2::new("exchange-preview").unwrap();
+    for command in [
+        json!({"type":"box_bounds_mm","id":"unit-body","min_mm":[1250,250,0],"max_mm":[2250,1250,2000]}),
+        json!({"type":"transform_subobject","target":{"kind":"face","body":"unit-body","face":"f1"},"transform":{"kind":"scale","factors":{"x":0.5,"y":0.5,"z":1.},"world_pivot":{"x":0.,"y":0.,"z":2.}}}),
+        json!({"type":"move","body":"unit-body","world_displacement":{"x":0.125,"y":1.,"z":0.}}),
+    ] {
+        session
+            .execute(serde_json::from_value::<KernelCommandV2>(command).unwrap())
+            .unwrap();
+    }
+    s.write(
+        "seed.json",
+        session.export_checkpoint_json().unwrap().as_bytes(),
+    );
+    let revision = author(&s, "source", "flat").to_string();
+    let original = s.read("source.json");
+    let exported = good(s.run(&[
+        "kernel",
+        "3dm-export",
+        "source.json",
+        "--version",
+        "8",
+        "--expect-revision",
+        &revision,
+        "--exchange-copy-out",
+        "copy",
+    ]));
+    assert_eq!(exported["geometry_boundary_retained"], true);
+    let exchange = s.read("copy/exchange.3dm");
+    let imported = good(s.run(&[
+        "kernel",
+        "3dm-import",
+        "copy/exchange.3dm",
+        "--checkpoint-out",
+        "cold.json",
+    ]));
+    assert_eq!(
+        imported["document"]["source_omissions"],
+        json!([{"type_code":0x10000026,"byte_length":12}])
+    );
+    let cold = s.read("cold.json");
+    let receipt = good(render(&s, "cold.json", "cold.png"));
+    assert_eq!(receipt["assembly"]["compatibility_empty_history_bytes"], 12);
+    assert_eq!(receipt["assembly"]["occurrence_body_count"], 2);
+    assert_eq!(receipt["triangle_count_for_display"], 24);
+    assert_eq!(receipt["edge_segment_count_for_display"], 24);
+    assert_eq!(&s.read("cold.png")[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(s.read("cold.json"), cold);
+    assert_eq!(s.read("source.json"), original);
+    assert_eq!(s.read("copy/exchange.3dm"), exchange);
 }

@@ -293,5 +293,6 @@ pub(super) fn admit_display_annulus(
         annulus: true,
         arc_profile: false,
         rounded_loft: false,
+        convex_quad: false,
     })
 }
