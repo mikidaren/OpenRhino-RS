@@ -1061,6 +1061,7 @@ export function TomoAIPanel({
           pendingExactAction.current=null;
           if(liveScript.current!==emptyDraft||isCurrentProject?.()===false)return;
           setStatus(result==="published"?(zh?"已创建精确长方体，可撤销。":"Exact Box created. Undo is available.")
+            :result==="expired"?(zh?"此精确方案已失效。请根据当前工程重新生成方案。":"This exact plan expired. Generate a new plan for the current project.")
             :result==="unconfirmed"?(zh?"无法确认内核写入，请检查当前模型后再试。":"Kernel commit could not be confirmed. Check the model before retrying.")
             :(zh?"未确认创建长方体，请重新规划。":"No Box creation confirmed. Plan again."));
         });
