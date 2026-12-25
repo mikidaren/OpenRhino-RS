@@ -1074,3 +1074,117 @@ fn define_with_initial_instance_wire_requires_named_records_and_bounded_selectio
     assert_ne!(duplicate, valid.to_string());
     assert!(serde_json::from_str::<KernelCommandV2>(&duplicate).is_err());
 }
+
+#[test]
+fn selected_instance_fork_is_one_step_cold_and_protects_shared_sibling() {
+    use crate::brep::v2::command::KernelCommandV2;
+    let mut g = graph();
+    g.definitions.push(definition(3, vec![u(2), u(6)]));
+    g.objects[0].owner = DocumentOwnerV2::Definition { id: u(3) };
+    g.objects[0].mode = DocumentObjectModeV2::DefinitionMember;
+    g.objects[0].geometry = DocumentGeometryV2::DefinitionEntity { entity: stock() };
+    let mut second = g.objects[0].clone();
+    second.id = u(6);
+    let mut b = stock().body().unwrap().clone();
+    b.id = BodyId("stock-two".into());
+    b.placement = RigidPlacement::try_from(Plane {
+        origin: Vec3::new(0., 5., 0.),
+        ..Plane::xy()
+    })
+    .unwrap();
+    second.geometry = DocumentGeometryV2::DefinitionEntity {
+        entity: KernelEntityV2::Body { body: b.clone() },
+    };
+    g.objects.push(second);
+    g.instances = vec![instance(4, 3, 1., 0.), instance(5, 3, 1., 20.)];
+    let mut s = open(g.clone(), vec![]);
+    let before = s.export_checkpoint_json().unwrap();
+    let sibling = s.resolve_document_occurrence_leaves(&u(4), 8).unwrap();
+    let replacement = KernelEntityV2::Body {
+        body: crate::brep::v2::primitives::create_box(
+            BodyId(format!("fork-{}", u(11).0)),
+            RigidPlacement::try_from(Plane::xy()).unwrap(),
+            4.,
+            3.,
+            4.,
+        )
+        .unwrap(),
+    };
+    b.id = BodyId(format!("fork-{}", u(12).0));
+    let good = BlockSelectedForkV2 {
+        root: u(5),
+        expected_definition: u(3),
+        new_definition: u(10),
+        new_name: "Selected family variant".into(),
+        members: vec![
+            BlockForkMemberV2 {
+                source_object: u(2),
+                expected_entity: e("stock"),
+                new_object: u(11),
+                replacement,
+            },
+            BlockForkMemberV2 {
+                source_object: u(6),
+                expected_entity: e("stock-two"),
+                new_object: u(12),
+                replacement: KernelEntityV2::Body { body: b },
+            },
+        ],
+    };
+    let cmd = |forks| KernelCommandV2::DocumentEdit {
+        edit: DocumentEditV2::Block(BlockEditV2::ForkSelectedInstances { forks }),
+    };
+    let mut bad = good.clone();
+    bad.members.pop();
+    assert!(s.execute(cmd(vec![bad])).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    let mut bad = good.clone();
+    bad.expected_definition = u(90);
+    assert!(s.execute(cmd(vec![bad])).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    let mut bad = good.clone();
+    bad.members[1].new_object = u(11);
+    assert!(s.execute(cmd(vec![bad])).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    let mut late_bad = good.clone();
+    late_bad.root = u(99);
+    assert!(s.execute(cmd(vec![good.clone(), late_bad])).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    let depth = s.history_depths();
+    let rev = s.revision();
+    let wire = serde_json::to_string(&cmd(vec![good.clone()])).unwrap();
+    let decoded: KernelCommandV2 = serde_json::from_str(&wire).unwrap();
+    s.execute(decoded).unwrap();
+    assert_eq!(s.revision(), rev + 1);
+    assert_eq!(s.history_depths(), (depth.0 + 1, 0));
+    let after = s.document_graph().unwrap().clone();
+    assert_eq!(after.definitions[0], g.definitions[0]);
+    assert_eq!(&after.objects[..2], &g.objects[..]);
+    assert_eq!(after.instances[0], g.instances[0]);
+    let mut selected = g.instances[1].clone();
+    selected.definition = u(10);
+    assert_eq!(after.instances[1], selected);
+    assert_eq!(
+        s.resolve_document_occurrence_leaves(&u(4), 8).unwrap(),
+        sibling
+    );
+    let target = s.resolve_document_occurrence_leaves(&u(5), 8).unwrap();
+    assert_eq!(target.len(), 2);
+    assert_eq!(target[0].entity_id, e(&format!("fork-{}", u(11).0)));
+    let checkpoint = s.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("fork-cold", &checkpoint).unwrap();
+    assert_eq!(cold.export_checkpoint_json().unwrap(), checkpoint);
+    assert_eq!(cold.document_graph(), Some(&after));
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&g));
+    assert_eq!(cold.history_depths(), (depth.0, 1));
+    let undone = cold.export_checkpoint_json().unwrap();
+    assert!(cold.execute(cmd(vec![good])).is_err());
+    assert_eq!(cold.export_checkpoint_json().unwrap(), undone);
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&after));
+    assert_eq!(
+        cold.resolve_document_occurrence_leaves(&u(5), 8).unwrap(),
+        target
+    );
+}

@@ -37,6 +37,13 @@ pub enum BlockEditV2 {
         #[serde(with = "super::super::history_checkpoint::document_entity_codec")]
         replacement: KernelEntityV2,
     },
+    /// Fork a bounded list of selected direct model instances in one native
+    /// graph transaction. Complete ordered source membership is witnessed;
+    /// no other root, material, group, or original definition is rewritten.
+    ForkSelectedInstances {
+        #[serde(deserialize_with = "named_rows")]
+        forks: Vec<BlockSelectedForkV2>,
+    },
     /// Change a fixed, ordered set of existing definition-body stations on
     /// the certified 125 mm grid. All current direct instances share the edit.
     /// No new objects, raw replacements, or construction-safety inference.
@@ -118,6 +125,27 @@ pub struct BlockExplodeOutputV2 {
     pub object_id: DocumentIdV2,
     pub entity_id: EntityIdV2,
 }
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlockSelectedForkV2 {
+    pub root: DocumentIdV2,
+    pub expected_definition: DocumentIdV2,
+    pub new_definition: DocumentIdV2,
+    pub new_name: String,
+    #[serde(deserialize_with = "named_rows")]
+    pub members: Vec<BlockForkMemberV2>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlockForkMemberV2 {
+    pub source_object: DocumentIdV2,
+    pub expected_entity: EntityIdV2,
+    pub new_object: DocumentIdV2,
+    #[serde(with = "super::super::history_checkpoint::document_entity_codec")]
+    pub replacement: KernelEntityV2,
+}
+#[path = "session_document_block_fork.rs"]
+mod fork_selected;
 #[derive(Default)]
 pub(super) struct BlockGeometryDelta {
     pub removed: Vec<EntityIdV2>,
@@ -423,6 +451,9 @@ pub(super) fn prepare_block_edit(
             o.geometry = DocumentGeometryV2::DefinitionEntity {
                 entity: replacement,
             };
+        }
+        BlockEditV2::ForkSelectedInstances { forks } => {
+            fork_selected::stage(session, &mut candidate, forks)?;
         }
         BlockEditV2::RespaceBodyStations {
             definition,
