@@ -485,3 +485,36 @@ describe("explicit native ScaleNU / existing Scale3D alias",()=>{
     await f.tool.explicit("ScaleNU","Factors=2,3,4 Center=0,0,0");expect(f.calls).toEqual([]);
   });
 });
+
+describe("Align ordinary transform controller",()=>{
+  it("keeps clicks in selection until Enter, routes the reference to Rust once, and never commits its guide",async()=>{
+    const f=await fixture(WORLD_FRONT_CPLANE,true);
+    expect(f.tool.accepts("Align")).toBe(true);f.tool.start("Align");
+    expect(f.session?.exactTransformPostSelect?.()).toBe(true);
+    expect(f.session?.viewportPointFrame).toBeUndefined();expect(f.calls).toEqual([]);
+    const old=f.session!;old.exactDocumentFinish!();
+    expect(old.exactTransformPostSelect?.()).toBe(false);
+    expect(Object.keys(f.session!.options)).toEqual(["Left","Right","Bottom","Top","HorizCenter","VertCenter"]);
+    f.session!.exactDocumentText!("HorizCenter");
+    const s=f.session!,source=f.source();
+    const preview=computeInteractivePreview(s,[3,4,5],[]);
+    expect(preview.guideLines).toEqual([{from:[0,0,5],to:[1,0,5],dashed:false,infiniteDirection:[1,0,0]}]);
+    expect(preview.meshes).toEqual([]);expect(preview.curves).toEqual([]);
+    s.exactDocumentPoint!([3,4,5],{...source,session:old});expect(f.calls).toEqual([]);
+    s.exactDocumentPoint!([3,4,5],source);s.exactDocumentPoint!([3,4,5],source);
+    await vi.waitFor(()=>expect(f.session).toBeNull());
+    expect(f.calls.map(x=>x.op)).toEqual(["execute","read"]);
+    expect(f.calls[0]).toMatchObject({expectedRevision:1,command:{type:"transform_batch",targets:[{kind:"entity",id:"body"},{kind:"entity",id:"line"}],transform:{kind:"align",world_axis:"z",anchor:"center",world_coordinate:5}}});
+    expect(f.store.getSnapshot().sceneMeshes).toEqual([]);
+  });
+  it.each(["escape","units","foreign selection"])("does not publish through a retired %s lease",async(key)=>{
+    const f=await fixture();f.tool.start("Align");f.session!.exactDocumentFinish!();f.session!.exactDocumentText!("Right");
+    const old=f.source();if(key==="escape")f.session!.exactDocumentCancel!();if(key==="units")f.changeUnits();if(key==="foreign selection")f.selectCurve();
+    f.tool.reconcile();old.session.exactDocumentPoint!([1,2,3],old);expect(f.session).toBeNull();expect(f.calls).toEqual([]);
+  });
+  it("accepts ordinary reference coordinates in document units on the active elevation",async()=>{
+    const f=await fixture(WORLD_FRONT_CPLANE);f.tool.start("Align");f.session!.exactDocumentFinish!();f.tool.text("Top",[0,0,0]);
+    f.tool.text("2000,5000",[0,0,0]);await vi.waitFor(()=>expect(f.session).toBeNull());
+    expect(f.calls[0]?.command).toMatchObject({transform:{kind:"align",world_axis:"z",anchor:"max",world_coordinate:5}});
+  });
+});

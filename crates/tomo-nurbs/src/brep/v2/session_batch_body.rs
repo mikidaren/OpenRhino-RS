@@ -58,13 +58,6 @@ fn exact_diff(a: f64, b: f64) -> Result<f64> {
         .and_then(D::to_f64)
         .map_err(|_| precision())?)
 }
-fn exact_mid(a: f64, b: f64) -> Result<f64> {
-    Ok(d(a)?
-        .add(d(b)?)
-        .and_then(|s| s.mul(D::from_f64(0.5)?))
-        .and_then(D::to_f64)
-        .map_err(|_| precision())?)
-}
 fn component(frame: Plane, p: Vec3, k: usize) -> Result<f64> {
     let [x, y, z] = xyz(p);
     let f = |a: f64, b: f64| d(a)?.mul(d(b)?);
@@ -317,38 +310,9 @@ fn extrema(body: &BrepBodyV2, k: usize) -> Result<(f64, f64)> {
     }
     Ok((lo, hi))
 }
-fn align(
-    body: &BrepBodyV2,
-    a: KernelTransformAxisV2,
-    anchor: BatchAlignAnchorV2,
-    target: f64,
-) -> Result<BrepBodyV2> {
-    if !target.is_finite() {
-        return Err(invalid("nonfinite alignment target").into());
-    }
-    exact_planar_master(body)?;
-    let k = axis_index(a);
-    let (lo, hi) = extrema(body, k)?;
-    let reference = match anchor {
-        BatchAlignAnchorV2::Min => lo,
-        BatchAlignAnchorV2::Max => hi,
-        BatchAlignAnchorV2::Center => exact_mid(lo, hi)?,
-    };
-    let mut delta = [0.; 3];
-    delta[k] = exact_diff(target, reference)?;
-    let after = transform::move_body(body, vec(delta), GEOMETRY_TOLERANCE)?.body;
-    // Re-prove actual final extremum after placement arithmetic.
-    let (a, b) = extrema(&after, k)?;
-    let actual = match anchor {
-        BatchAlignAnchorV2::Min => a,
-        BatchAlignAnchorV2::Max => b,
-        BatchAlignAnchorV2::Center => exact_mid(a, b)?,
-    };
-    if actual != target {
-        return Err(precision().into());
-    }
-    Ok(after)
-}
+#[path = "session_batch_align.rs"]
+mod align_kernel;
+use align_kernel::align;
 fn setpt(body: &BrepBodyV2, axes: [bool; 3], point: Vec3) -> Result<BrepBodyV2> {
     if !axes.into_iter().any(|x| x) || !finite(point) {
         return Err(invalid("SetPt requires selected axes and finite target").into());
