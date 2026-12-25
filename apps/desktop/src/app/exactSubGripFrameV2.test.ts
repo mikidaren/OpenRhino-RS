@@ -8,7 +8,7 @@ const geometry:KernelRenderCacheV2={bodyId:"b",placement:{origin:{x:4,y:7,z:23},
   edges:[[0,0,0],[5,0,0]],edgeSegmentIds:["rim"]};
 const p=(kind:"edge"|"face",id:string):KernelDisplayPickV2=>({documentId:"doc",revision:1,bodyId:"b",kind,id});
 it("seats the selected face, not the asymmetric whole body's bounds, in rotated world coordinates",()=>{
-  expect(exactSubGripFrameV2(geometry,p("face","top"))).toEqual({center:[4,9.5,24],normal:[1,0,0]});
+  expect(exactSubGripFrameV2(geometry,p("face","top"))).toEqual({center:[4,9.5,24],normal:[1,0,0],tangent:[0,1,0]});
   expect(exactSubGripFrameV2(geometry,p("edge","rim"))).toEqual({center:[4,9.5,23],normal:[1,0,0],tangent:[0,1,0]});
 });
 it("does not manufacture a normal for missing, bent or degenerate faces",()=>{

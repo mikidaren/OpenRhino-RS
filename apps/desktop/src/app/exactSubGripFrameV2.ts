@@ -14,6 +14,13 @@ export function exactSubGripFrameV2(cache:KernelRenderCacheV2,pick:KernelDisplay
   const direction=(v:Vector3)=>x.clone().multiplyScalar(v.x).addScaledVector(y,v.y).addScaledVector(z,v.z);
   const center=new Vector3(), normal=new Vector3(); let weight=0;let edgeDirection:Vector3|undefined;
   if(pick.kind==="face"){
+    const boundary=new Map<string,{a:Vector3;b:Vector3;count:number}>();
+    const record=(u:Vector3,v:Vector3)=>{
+      const ku=`${u.x},${u.y},${u.z}`,kv=`${v.x},${v.y},${v.z}`;
+      const key=ku<kv?`${ku}|${kv}`:`${kv}|${ku}`;
+      const entry=boundary.get(key);
+      if(entry)entry.count++;else boundary.set(key,{a:u.clone(),b:v.clone(),count:1});
+    };
     for(let i=0;i<cache.triangleFaceIds.length;i++){
       if(cache.triangleFaceIds[i]!==pick.id)continue;
       const ids=cache.indices.slice(i*3,i*3+3);
@@ -25,7 +32,22 @@ export function exactSubGripFrameV2(cache:KernelRenderCacheV2,pick:KernelDisplay
       if(n.dot(vector(cache.normals[ids[0]]))<0)n.negate();
       if(weight&&n.dot(normal)<1-1e-9)return;
       if(!weight)normal.copy(n);
+      record(a,b);record(b,c);record(c,a);
       center.addScaledVector(a.add(b).add(c),area/3);weight+=area;
+    }
+    if(weight){
+      let bestHoriz:Vector3|undefined,bestHorizLen=-1,bestAny:Vector3|undefined,bestAnyLen=-1;
+      for(const {a,b,count} of boundary.values()){
+        if(count!==1)continue;
+        const proj=b.clone().sub(a);
+        proj.addScaledVector(normal,-proj.dot(normal));
+        const len=proj.length();
+        if(len<=1e-9)continue;
+        const worldDir=direction(proj.divideScalar(len)).normalize();
+        if(Math.abs(worldDir.z)<1e-4&&len>bestHorizLen){bestHoriz=worldDir;bestHorizLen=len;}
+        if(len>bestAnyLen){bestAny=worldDir;bestAnyLen=len;}
+      }
+      edgeDirection=bestHoriz??bestAny;
     }
   }else{
     // MoveEdge is certified only on a straight segment. Do not assume a

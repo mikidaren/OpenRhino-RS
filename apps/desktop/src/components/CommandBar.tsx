@@ -18,6 +18,12 @@ import {
   sanitizeCommandLine,
 } from "../rhino/commandInputSanitize";
 import { suggestSketchupCommands } from "../rhino/sketchSuperLine";
+import {
+  loadCommandUsage,
+  rankSuggestedCommands,
+  recordCommandUsage,
+  resolveFastAutocompleteCommand,
+} from "../rhino/commandAutocompleteRank";
 import { commandPhysicalText, isCommandImeKey, isEmptyCommandDraft } from "../rhino/commandPhysicalKeys";
 import { t } from "../i18n/index";
 import type { AppLanguage } from "../i18n/index";
@@ -186,6 +192,13 @@ export default function CommandBar({
   const tr = (key: string, fallback?: string): string => t(lang, key, fallback);
 
   const [value, setValue] = useState("");
+  const valueRef = useRef("");
+  const setDraft = (next: string) => {
+    valueRef.current = next;
+    setValue(next);
+  };
+  const [usage, setUsage] = useState(loadCommandUsage);
+  const lastRecordedRef = useRef<string | null>(null);
   const windowsCommandKeys = usesWindowsCommandKeys();
   const [localExpanded, setExpanded] = useState(false);
   const expanded = historyDisclosure?.expanded ?? localExpanded;
@@ -214,13 +227,14 @@ export default function CommandBar({
   }, [value]);
 
   const replaceCommandRange = (el: HTMLInputElement, start: number, end: number, text: string) => {
-    const next = value.slice(0, start) + text + value.slice(end);
+    const base = valueRef.current;
+    const next = base.slice(0, start) + text + base.slice(end);
     const caret = start + text.length;
-    if (next === value) {
+    if (next === base) {
       el.setSelectionRange(caret, caret);
     } else {
       nextCaretRef.current = caret;
-      setValue(next);
+      setDraft(next);
     }
     setHighlight(-1);
     setDismissed(false);
@@ -232,7 +246,7 @@ export default function CommandBar({
     if (!focusRequest || focusRequest.seq === lastFocusSeq.current) return;
     lastFocusSeq.current = focusRequest.seq;
     if (focusRequest.seedText !== undefined) {
-      setValue(sanitizeCommandInput(focusRequest.seedText));
+      setDraft(sanitizeCommandInput(focusRequest.seedText));
       setHighlight(-1);
       setDismissed(false);
       setHistoryIndex(null);
@@ -253,7 +267,7 @@ export default function CommandBar({
     const previous = prevPromptRef.current;
     const closedSurfacePrompt = previous?.spec.name === "ExtrudeSrf" && activePrompt?.spec.name !== "ExtrudeSrf";
     if ((activePrompt && !previous) || closedSurfacePrompt) {
-      setValue("");
+      setDraft("");
       setEditingKey(null);
       setHighlight(-1);
       setDismissed(false);
@@ -271,7 +285,7 @@ export default function CommandBar({
   useLayoutEffect(() => {
     const prev = prevInteractiveRef.current;
     if (prev?.commandName !== interactiveSession?.commandName) {
-      setValue("");
+      setDraft("");
       setHighlight(-1);
       setDismissed(false);
       setHistoryIndex(null);
@@ -279,6 +293,15 @@ export default function CommandBar({
     }
     prevInteractiveRef.current = interactiveSession ?? null;
   }, [interactiveSession]);
+
+  // Train MRU command weights from toolbar/menu commands as well.
+  useEffect(() => {
+    if (!lastCommand || lastCommand === lastRecordedRef.current) return;
+    lastRecordedRef.current = lastCommand;
+    const head = lastCommand.trim().split(/\s+/)[0] ?? "";
+    const canonical = findCommandSpec(head, customAliases, catalog)?.name;
+    if (canonical) setUsage((prev) => recordCommandUsage(canonical, prev));
+  }, [lastCommand, customAliases, catalog]);
 
   // Keep the Rhino command history pinned to its newest lines.
   useEffect(() => {
@@ -288,15 +311,19 @@ export default function CommandBar({
 
   const hasInteractive = Boolean(interactiveSession);
   const firstToken = value.trim().split(/\s+/)[0] ?? "";
-  const suggestions = useMemo< RhinoCommandSpec[]>(() => {
+  const computeSuggestions = (token: string): RhinoCommandSpec[] => {
+    const base = (measurementMode ? suggestSketchupCommands : suggestCommands)(token, 16, customAliases, catalog);
+    return rankSuggestedCommands(token, base, usage, customAliases, catalog).slice(0, 8);
+  };
+  const suggestions = useMemo<RhinoCommandSpec[]>(() => {
     if (activePrompt || hasInteractive) return [];
     const text = value.trim();
     if (!text || /\s/.test(text)) return [];
     // Macro input (`_Box; _SelAll`, `Box Width=10`) is submitted verbatim:
     // never let autocomplete hijack the first token.
     if (value.includes(";") || /\s/.test(value.trim())) return [];
-    return (measurementMode ? suggestSketchupCommands : suggestCommands)(firstToken, 8, customAliases, catalog);
-  }, [activePrompt, hasInteractive, value, firstToken, customAliases, measurementMode, catalog]);
+    return computeSuggestions(firstToken);
+  }, [activePrompt, hasInteractive, value, firstToken, customAliases, measurementMode, catalog, usage]);
 
   const showSuggestions =
     !dismissed && firstToken.length > 0 && suggestions.length > 0 && !/\s/.test(value.trim());
@@ -320,10 +347,13 @@ export default function CommandBar({
   const run = (rawLine: string) => {
     const cmd = rawLine.trim();
     if (!cmd || disabled) return;
+    const head = cmd.split(/\s+/)[0] ?? "";
+    const canonical = findCommandSpec(head, customAliases, catalog)?.name;
+    if (canonical) setUsage((prev) => recordCommandUsage(canonical, prev));
     setTypedHistory((h) => [cmd, ...h.filter((x) => x !== cmd)].slice(0, 50));
     setHistoryIndex(null);
     historyDraftRef.current = "";
-    setValue("");
+    setDraft("");
     setHighlight(-1);
     setDismissed(false);
     setEditingKey(null);
@@ -335,7 +365,7 @@ export default function CommandBar({
     setTypedHistory((h) => (raw.trim() ? [raw.trim(), ...h.filter((x) => x !== raw.trim())].slice(0, 50) : h));
     setHistoryIndex(null);
     historyDraftRef.current = "";
-    setValue("");
+    setDraft("");
     setHighlight(-1);
     setDismissed(false);
     onInteractiveText(raw);
@@ -382,18 +412,18 @@ export default function CommandBar({
       return;
     }
 
-    const text = value.trim();
+    const text = valueRef.current.trim();
     if (!text) {
       onRepeatLast();
       return;
     }
-    // A ghost completion is not a selection. Only arrow navigation
-    // overrides the typed command; exact aliases still run canonically.
-    const picked = showSuggestions && safeHighlight >= 0 ? suggestions[safeHighlight] : undefined;
-    const exact = showSuggestions ? findCommandSpec(text, customAliases, catalog) : null;
-    // A typed Zoom alias carries camera scope; autocomplete must not turn ZSA into ZS.
-    const zoom = exact?.name === "ZoomExtents" || exact?.name === "ZoomSelected";
-    run(picked?.name ?? (zoom ? text : exact?.name ?? text));
+    const liveSuggestions = text === firstToken && showSuggestions
+      ? suggestions
+      : !dismissed && !/\s/.test(text) && !text.includes(";")
+        ? computeSuggestions(text)
+        : [];
+    const picked = showSuggestions && safeHighlight >= 0 && text === firstToken ? suggestions[safeHighlight] : undefined;
+    run(picked?.name ?? resolveFastAutocompleteCommand(text, dismissed ? [] : liveSuggestions, customAliases, catalog));
   };
 
   const pencilEscapeHeld=useRef(false);
@@ -405,8 +435,8 @@ export default function CommandBar({
     // The draft belongs to the cancelled step, not to the next idle Enter.
     // Test the old value first: a draft-only Esc must not cancel a pending pick.
     if (interactiveSession) cancelInteractive();
-    else if (activePrompt || !value.trim()) onCancelPrompt();
-    setValue("");
+    else if (activePrompt || !valueRef.current.trim()) onCancelPrompt();
+    setDraft("");
     setHighlight(-1);
     setDismissed(false);
     setHistoryIndex(null);
@@ -455,10 +485,10 @@ export default function CommandBar({
       return;
     }
     e.preventDefault();
-    if (value.trim() && suggestions.length > 0) {
+    if (valueRef.current.trim() && suggestions.length > 0) {
       const picked = suggestions[safeHighlight >= 0 ? safeHighlight : 0];
       if (picked) {
-        setValue(picked.name);
+        setDraft(picked.name);
         setHighlight(-1);
         setDismissed(true);
         inputRef.current?.focus();
@@ -922,11 +952,11 @@ export default function CommandBar({
               // A controlled input must echo the live draft or React restores
               // the previous value and Chromium drops the composition range.
               if ((e.nativeEvent as InputEvent).isComposing) {
-                setValue(e.currentTarget.value);
+                setDraft(e.currentTarget.value);
                 setDismissed(true);
                 return;
               }
-              setValue(sanitizeCommandLine(e.target.value));
+              setDraft(sanitizeCommandLine(e.target.value));
               setHighlight(-1);
               setDismissed(false);
               setHistoryIndex(null);
@@ -934,7 +964,7 @@ export default function CommandBar({
             onCompositionEnd={(e) => {
               composing.current = false;
               if (windowsCommandKeys) return;
-              setValue(sanitizeCommandLine(e.currentTarget.value));
+              setDraft(sanitizeCommandLine(e.currentTarget.value));
               setHighlight(-1);
               setDismissed(false);
               setHistoryIndex(null);
