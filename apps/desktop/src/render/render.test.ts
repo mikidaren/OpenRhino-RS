@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import * as T from "three";
-import { lens, sampleCamera } from "./studio";
+import { lens, sampleCamera, travelLens } from "./studio";
 import { Surfaces } from "./scene";
 import { serializeTomo3DProjectStrict } from "../core/projectIO";
 
@@ -65,4 +65,12 @@ it("packs visible triangle buffers in opaque then transparent order", () => {
   expect(data[9]).toBe(1);
   expect(data[45]).toBeCloseTo(0.3);
   scene.dispose();
+});
+
+it("travels continuously across different saved lenses and exposures", () => {
+  const a = { mm: 20, ev: -1 },
+    b = { mm: 80, ev: 2 };
+  expect(travelLens(a, b, 0)).toEqual(a);
+  expect(travelLens(a, b, 0.5)).toEqual({ mm: 40, ev: 0.5 });
+  expect(travelLens(a, b, 1)).toEqual(b);
 });

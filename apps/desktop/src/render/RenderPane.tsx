@@ -5,6 +5,7 @@ import { finishes } from "../app/materialCatalog";
 import { Studio, start, type CameraSource } from "./studio";
 import type { Source, Hit } from "./scene";
 import "./render.css";
+import { tracePng } from "./trace";
 
 import type { Tomo3DNamedView } from "../core/projectIO";
 type Props = Source & {
@@ -122,16 +123,36 @@ export default function RenderPane({
   useEffect(() => {
     if (studio) Object.assign(studio, params, { sync: split && sync, visible, dirty: true });
   }, [studio, params, visible, split, sync]);
+  const [trace, setTrace] = useState(false);
+  const [percent, progress] = useState<number | null>(null);
+  const job = useRef<AbortController>();
+  useEffect(() => () => job.current?.abort(), []);
   async function download() {
+    if (job.current) {
+      job.current.abort();
+      return;
+    }
+    const current = new AbortController();
     try {
-      const blob = await studio!.png(width);
+      if (trace) {
+        job.current = current;
+        progress(0);
+      }
+      const blob = trace
+        ? await tracePng(studio!.snapshot(width), current.signal, progress)
+        : await studio!.png(width);
       const a = document.createElement("a");
-      a.download = "TOMO-Render.png";
+      a.download = trace ? "TOMO-Path.png" : "TOMO-Render.png";
       a.href = URL.createObjectURL(blob);
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 30000);
     } catch (e) {
-      api.report(String(e));
+      if (!current.signal.aborted) api.report(String(e));
+    } finally {
+      if (job.current === current) {
+        job.current = undefined;
+        progress(null);
+      }
     }
   }
   const slider = (
@@ -227,7 +248,11 @@ export default function RenderPane({
           ))}
         </select>
         <button disabled={!studio || !!error} onClick={download}>
-          ↓ PNG
+          {percent === null
+            ? trace
+              ? t("光追 PNG", "Trace PNG")
+              : "↓ PNG"
+            : t("取消 ", "Cancel ") + percent + "%"}
         </button>
         <button aria-label="Close TOMO Render" onClick={() => layout("viewport", false)}>
           ×
@@ -269,6 +294,10 @@ export default function RenderPane({
             {panel === "camera" && (
               <>
                 <b>{t("相机与机位", "Camera & views")}</b>
+                <label>
+                  <input type="checkbox" checked={trace} onChange={(e) => setTrace(e.target.checked)} />
+                  {t("静帧路径追踪 · CPU", "Path-traced still · CPU")}
+                </label>
                 {split && sync ? (
                   <p>{t("同步中，关闭同步可调焦距", "Unlink to change lens")}</p>
                 ) : (

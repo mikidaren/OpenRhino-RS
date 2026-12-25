@@ -1,12 +1,13 @@
 struct Scene {
     vp: mat4x4f, inverse: mat4x4f, light: mat4x4f,
-    eye: vec4f, sun: vec4f, options: vec4f, irradiance: vec4f,
+    eye: vec4f, sun: vec4f, options: vec4f, irradiance: vec4f, field: vec4f,
 }
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(1) @binding(0) var env: texture_2d<f32>;
 @group(1) @binding(1) var linearSampler: sampler;
 @group(1) @binding(2) var shadow: texture_depth_2d;
 @group(1) @binding(3) var pcf: sampler_comparison;
+@group(1) @binding(4) var surfaces: texture_3d<f32>;
 struct Vertex {
     @builtin(position) clip: vec4f,
     @location(0) pos: vec3f,
@@ -38,6 +39,37 @@ fn film(c:vec3f)->vec3f {
     let ray=normalize(q.xyz/q.w-scene.eye.xyz);
     return vec4f(film(select(vec3f(0.68,0.74,0.82),hdri(ray),scene.sun.w>0)),1.0);
 }
+// Filtered occupancy is premultiplied by the diffuse colour of the blocker.
+fn cell(p:vec3f)->vec4f {
+    let side=f32(textureDimensions(surfaces,0).x);
+    return textureSampleLevel(surfaces,linearSampler,clamp(p/side,vec3f(0.005),vec3f(0.995)),0.0);
+}
+fn surroundings(p:vec3f,n:vec3f)->vec4f {
+    let axis=select(vec3f(0,0,1),vec3f(1,0,0),abs(n.z)>0.9);
+    let t=normalize(cross(n,axis));
+    let b=cross(n,t);
+    // Rotate the gathering pattern across still samples. A single ring is
+    // enough during navigation. Keep the probe above its own surface.
+    let angle=0.393*(1.0/scene.options.w-1.0);
+    let x=t*cos(angle)+b*sin(angle);
+    let y=cross(n,x);
+    let center=p+1.42*n;
+    let near=cell(center+1.25*x)+cell(center-1.25*x)+cell(center+1.25*y)+cell(center-1.25*y);
+    if scene.irradiance.w>0.5 {return near*0.25;}
+    let outer=p+2.1*n;
+    let far=cell(outer+2.65*x)+cell(outer-2.65*x)+cell(outer+2.65*y)+cell(outer-2.65*y);
+    return near*0.16+far*0.09;
+}
+fn localReflection(p:vec3f,n:vec3f,r:vec3f,sky:vec3f)->vec3f {
+    var hit=vec4f(0);
+    let start=p+n*1.35;
+    for(var j=1;j<=20;j++){
+        let v=cell(start+r*f32(j)*0.96);
+        hit+=v*(1.0-hit.a);
+        if hit.a>0.97 {break;}
+    }
+    return sky*(1.0-hit.a)+hit.rgb*scene.irradiance.rgb;
+}
 @fragment fn shade(v:Vertex,@builtin(front_facing) front:bool)->@location(0) vec4f {
     let n=normalize(select(-v.normal,v.normal,front));
     let l=scene.sun.xyz;
@@ -50,7 +82,9 @@ fn film(c:vec3f)->vec3f {
     let biasDepth=uv.z-0.00015;
     let d=0.65/2048.0;
     let visibility=0.25*(textureSampleCompare(shadow,pcf,st+vec2f(d,d),biasDepth)+textureSampleCompare(shadow,pcf,st+vec2f(-d,d),biasDepth)+textureSampleCompare(shadow,pcf,st+vec2f(d,-d),biasDepth)+textureSampleCompare(shadow,pcf,st-vec2f(d,d),biasDepth));
-    let direct=vec3f(1.32,1.21,1.06)*nl*visibility;
+    let daylight=smoothstep(0.06,0.67,l.z);
+    let sunlight=mix(vec3f(1.48,0.73,0.34),vec3f(1.32,1.25,1.16),daylight);
+    let direct=sunlight*nl*visibility;
     let metal=v.finish.x;
     let rough=clamp(v.finish.y,0.09,1.0);
     let f0=mix(vec3f(0.04),v.base.rgb,metal);
@@ -64,9 +98,24 @@ fn film(c:vec3f)->vec3f {
     let r=reflect(-view,n);
     let blurred=(hdri(normalize(r+vec3f(rough,0.0,0.0)))+hdri(normalize(r-vec3f(rough,0.0,0.0)))+
         hdri(normalize(r+vec3f(0.0,0.0,rough)))+hdri(normalize(r-vec3f(0.0,0.0,rough))))*0.25;
-    let reflection=mix(mix(hdri(r),blurred,rough),ambient,rough*rough);
-    let diffuse=v.base.rgb*(1-metal)*(ambient+direct);
-    return vec4f(film(diffuse+fresnel*(reflection+spec*direct)),mix(v.base.a,1.0,pow(1-nv,5.0)));
+    var reflection=mix(mix(hdri(r),blurred,rough),ambient,rough*rough);
+    let p=(v.pos-scene.field.xyz)*scene.field.w;
+    if (metal>0.3 || v.base.a<0.99) && scene.irradiance.w<0.5 {
+        reflection=mix(reflection,localReflection(p,n,r,reflection),1.0-rough);
+    }
+    if v.base.a<0.99 {
+        // A thin pane transmits the scene. Keep reflected radiance visible
+        // at grazing angles without painting the glass like a diffuse wall.
+        let grazing=pow(1.0-nv,4.0);
+        let opacity=mix(1.0-sqrt(1.0-v.base.a),1.0,grazing);
+        let pane=mix(v.base.rgb*ambient,reflection,0.38+0.62*grazing);
+        return vec4f(film(pane+spec*fresnel*direct),opacity);
+    }
+    let nearby=surroundings(p,n);
+    let occlusion=clamp(nearby.a*1.45,0.0,0.68);
+    let bounce=nearby.rgb*(0.28*scene.irradiance.rgb+0.12*sunlight);
+    let diffuse=v.base.rgb*(1-metal)*(ambient*(1.0-occlusion)+bounce+direct);
+    return vec4f(film(diffuse+fresnel*(reflection*(1.0-occlusion)+spec*direct)),1.0);
 }
 
 // The sample and history passes use only group zero. Reuse the frame binding

@@ -1,3 +1,4 @@
+use super::field::{self, SIDE};
 use wasm_bindgen::prelude::*;
 use wgpu::{util::DeviceExt, *};
 
@@ -10,6 +11,8 @@ pub struct Renderer {
     frame: Buffer,
     view: Vec<BindGroup>,
     images: Vec<BindGroup>,
+    field: Texture,
+    light_matrix: Option<[f32; 16]>,
     shadow: TextureView,
     z: TextureView,
     sky: RenderPipeline,
@@ -19,6 +22,7 @@ pub struct Renderer {
     accumulate: RenderPipeline,
     present: RenderPipeline,
     history: History,
+    panes: Option<(super::glass::Panes, Buffer)>,
     mesh: Option<Buffer>,
     solid: u32,
     count: u32,
@@ -201,7 +205,7 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, webgpu: bool) -> Result<Re
     let sun = pipeline(&device, &shader, "depth", "", config.format, false);
     let frame = device.create_buffer(&BufferDescriptor {
         label: None,
-        size: 256,
+        size: 272,
         usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
@@ -230,7 +234,23 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, webgpu: bool) -> Result<Re
         1,
         1,
     );
+    let field = device.create_texture(&TextureDescriptor {
+        label: Some("Local surface field"),
+        size: Extent3d {
+            width: SIDE as u32,
+            height: SIDE as u32,
+            depth_or_array_layers: SIDE as u32,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D3,
+        format: TextureFormat::Rgba8Unorm,
+        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
     let mut r = Renderer {
+        field,
+        light_matrix: None,
         accumulate,
         present,
         history,
@@ -247,6 +267,7 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, webgpu: bool) -> Result<Re
         opaque,
         glass,
         sun,
+        panes: None,
         mesh: None,
         solid: 0,
         count: 0,
@@ -301,11 +322,13 @@ impl Renderer {
             min_filter: FilterMode::Linear,
             ..Default::default()
         });
+        let field_view = self.field.create_view(&Default::default());
         let entries = [
             BindingResource::TextureView(&image),
             BindingResource::Sampler(&linear),
             BindingResource::TextureView(&self.shadow),
             BindingResource::Sampler(&pcf),
+            BindingResource::TextureView(&field_view),
         ];
         self.images = [&self.sky, &self.opaque, &self.glass]
             .iter()
@@ -313,7 +336,7 @@ impl Renderer {
             .map(|(i, p)| {
                 let rows: Vec<_> = entries
                     .iter()
-                    .take(if i == 0 { 2 } else { 4 })
+                    .take(if i == 0 { 2 } else { 5 })
                     .enumerate()
                     .map(|(j, x)| BindGroupEntry {
                         binding: j as u32,
@@ -331,6 +354,31 @@ impl Renderer {
     pub fn upload(&mut self, vertices: &[f32], solid: u32) {
         self.count = (vertices.len() / 12) as u32;
         self.solid = solid;
+        self.light_matrix = None;
+        self.panes = (solid < self.count).then(|| {
+            (
+                super::glass::Panes::new(&vertices[solid as usize * 12..]),
+                self.device.create_buffer(&BufferDescriptor {
+                    label: Some("Glass draw order"),
+                    size: u64::from(self.count - solid) * 4,
+                    usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }),
+            )
+        });
+        let field = field::build(&vertices[..solid as usize * 12]);
+        self.queue
+            .write_buffer(&self.frame, 256, bytemuck::cast_slice(&field.origin_scale));
+        self.queue.write_texture(
+            self.field.as_image_copy(),
+            &field.texels,
+            TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * SIDE as u32),
+                rows_per_image: Some(SIDE as u32),
+            },
+            self.field.size(),
+        );
         self.mesh = (!vertices.is_empty()).then(|| {
             self.device.create_buffer_init(&util::BufferInitDescriptor {
                 label: None,
@@ -339,7 +387,13 @@ impl Renderer {
             })
         });
     }
-    pub fn draw(&mut self, w: u32, h: u32, params: &mut [f32]) -> Result<(), JsValue> {
+    pub fn draw(
+        &mut self,
+        w: u32,
+        h: u32,
+        params: &mut [f32],
+        moving: bool,
+    ) -> Result<(), JsValue> {
         if (self.config.width, self.config.height) != (w, h) {
             self.config.width = w;
             self.config.height = h;
@@ -354,11 +408,24 @@ impl Renderer {
                 h,
             );
         }
+        if let Some((panes, indices)) = &mut self.panes {
+            // The VP depth row points into the scene in either projection.
+            if let Some(order) = panes.back_to_front([params[2], params[6], params[10]], self.solid)
+            {
+                self.queue
+                    .write_buffer(indices, 0, bytemuck::cast_slice(order));
+            }
+        }
         params[58] = if self.config.format.is_srgb() {
             1.
         } else {
             1. / 2.2
         };
+        self.queue.write_buffer(
+            &self.frame,
+            252,
+            bytemuck::bytes_of(&(moving as u32 as f32)),
+        );
         self.queue
             .write_buffer(&self.frame, 0, bytemuck::cast_slice(params));
         let output = self
@@ -367,7 +434,10 @@ impl Renderer {
             .map_err(|e| e.to_string())?;
         let target = output.texture.create_view(&Default::default());
         let mut cmd = self.device.create_command_encoder(&Default::default());
-        if params[59] == 1. {
+        // Camera changes do not invalidate light-space depth.
+        let light: [f32; 16] = params[32..48].try_into().unwrap();
+        if self.light_matrix != Some(light) {
+            self.light_matrix = Some(light);
             let mut pass = cmd.begin_render_pass(&RenderPassDescriptor {
                 depth_stencil_attachment: clear(&self.shadow),
                 ..Default::default()
@@ -411,7 +481,13 @@ impl Renderer {
                         pass.set_vertex_buffer(0, mesh.slice(..));
                     }
                 }
-                pass.draw(range, 0..1);
+                if i == 2 {
+                    let (_, indices) = self.panes.as_ref().unwrap();
+                    pass.set_index_buffer(indices.slice(..), IndexFormat::Uint32);
+                    pass.draw_indexed(0..self.count - self.solid, 0, 0..1);
+                } else {
+                    pass.draw(range, 0..1);
+                }
             }
         }
         for (view, pipe, source, load) in [

@@ -1,0 +1,342 @@
+//! Still-only CPU path integrator. The browser runs a snapshot on a worker.
+//! Each strip is deterministic, including the reconstruction filter's halo.
+mod bvh;
+use bvh::Scene;
+use glam::{Mat4, Vec3};
+use std::f32::consts::{PI, TAU};
+use wasm_bindgen::prelude::*;
+
+struct Sampler(u32);
+impl Sampler {
+    fn next(&mut self) -> f32 {
+        self.0 = self.0.wrapping_mul(747796405).wrapping_add(2891336453);
+        let word = ((self.0 >> ((self.0 >> 28) + 4)) ^ self.0).wrapping_mul(277803737);
+        (((word >> 22) ^ word) >> 8) as f32 / 16777216.
+    }
+    fn disk(&mut self, n: Vec3) -> Vec3 {
+        let (t, b) = n.any_orthonormal_pair();
+        let (s, c) = (TAU * self.next()).sin_cos();
+        (s * t + c * b) * self.next().sqrt()
+    }
+    fn diffuse(&mut self, n: Vec3) -> Vec3 {
+        let xy = self.disk(n);
+        xy + n * (1. - xy.length_squared()).max(0.).sqrt()
+    }
+}
+fn fresnel(cos: f32) -> f32 {
+    0.04 + 0.96 * (1. - cos).powi(5)
+}
+fn refract(d: Vec3, n: Vec3, entering: bool) -> Option<Vec3> {
+    let eta = if entering { 1. / 1.5 } else { 1.5 };
+    let c = -n.dot(d);
+    let discriminant = 1. - eta * eta * (1. - c * c);
+    (discriminant >= 0.).then(|| eta * d + (eta * c - discriminant.sqrt()) * n)
+}
+fn encode(x: Vec3) -> Vec3 {
+    let film = x * (2.51 * x + Vec3::splat(0.03))
+        / (x * (2.43 * x + Vec3::splat(0.59)) + Vec3::splat(0.14));
+    film.clamp(Vec3::ZERO, Vec3::ONE).powf(1. / 2.2)
+}
+struct Pixel {
+    radiance: Vec3,
+    normal: Vec3,
+    albedo: Vec3,
+    depth: f32,
+    sun: f32,
+}
+const HALO: usize = 5;
+#[wasm_bindgen]
+pub struct Still {
+    scene: Scene,
+    sky: Vec<u8>,
+    stride: usize,
+    sky_height: usize,
+    width: usize,
+    height: usize,
+    inverse: Mat4,
+    forward: Vec3,
+    sun: Vec3,
+    sun_color: Vec3,
+    exposure: f32,
+    visible: bool,
+    aperture: f32,
+    focus: f32,
+}
+impl Still {
+    fn environment(&self, d: Vec3) -> Vec3 {
+        let u = (0.5 + d.y.atan2(d.x) / TAU) * self.stride as f32 - 0.5;
+        let v = ((0.5 - d.z.clamp(-1., 1.).asin() / PI) * self.sky_height as f32 - 0.5).max(0.);
+        let x = (u.floor() as isize).rem_euclid(self.stride as isize) as usize;
+        let y = v as usize;
+        let texel = |i: usize, j: usize| {
+            let idx = 4 * (j.min(self.sky_height - 1) * self.stride + i % self.stride);
+            let c = Vec3::new(
+                self.sky[idx] as f32,
+                self.sky[idx + 1] as f32,
+                self.sky[idx + 2] as f32,
+            ) / 255.;
+            8. * c * c
+        };
+        let line = |j| texel(x, j).lerp(texel(x + 1, j), u - u.floor());
+        line(y).lerp(line(y + 1), v.fract())
+    }
+    fn sun_visibility(&self, mut p: Vec3, d: Vec3) -> Vec3 {
+        let mut weight = Vec3::ONE;
+        for _ in 0..12 {
+            let Some(hit) = self.scene.cast(p, d) else {
+                return weight;
+            };
+            if hit.face.alpha >= 0.999 {
+                return Vec3::ZERO;
+            }
+            weight *= transmission(hit.face);
+            p += d * (hit.distance + self.scene.epsilon);
+        }
+        Vec3::ZERO
+    }
+    fn trace(&self, mut p: Vec3, mut d: Vec3, rng: &mut Sampler) -> Vec3 {
+        let mut throughput = Vec3::ONE;
+        let mut light = Vec3::ZERO;
+        let mut diffuse_bounces = 0;
+        for depth in 0..12 {
+            let Some(hit) = self.scene.cast(p, d) else {
+                let sky = if depth == 0 && !self.visible {
+                    Vec3::new(0.68, 0.74, 0.82)
+                } else {
+                    self.environment(d)
+                };
+                light += throughput * sky;
+                break;
+            };
+            let f = hit.face;
+            let n = hit.normal;
+            let pos = p + d * hit.distance;
+            let cos = (-n.dot(d)).clamp(0., 1.);
+            let reflect = d + 2. * cos * n;
+            if f.alpha < 0.999 {
+                if let Some(transmitted) =
+                    refract(d, n, hit.entering).filter(|_| rng.next() >= fresnel(cos))
+                {
+                    throughput *= transmission(f);
+                    d = transmitted;
+                } else {
+                    d = reflect;
+                }
+            } else {
+                let sun = (self.sun + rng.disk(self.sun) * 0.00465).normalize();
+                let nl = n.dot(sun);
+                let diffuse = (1. - f.metal) * f.base;
+                if nl > 0. {
+                    let incident =
+                        self.sun_color * self.sun_visibility(pos + self.scene.epsilon * n, sun);
+                    let h = (sun - d).normalize_or_zero();
+                    let nh = n.dot(h).clamp(0., 1.);
+                    let a2 = f.rough.max(0.08).powi(4);
+                    let k = (f.rough + 1.).powi(2) / 8.;
+                    let spec = a2
+                        / (4.
+                            * (nh * nh * (a2 - 1.) + 1.).powi(2)
+                            * (cos * (1. - k) + k)
+                            * (nl * (1. - k) + k));
+                    let tint = Vec3::splat(fresnel(cos)).lerp(f.base, f.metal);
+                    light += throughput * incident * nl * (diffuse * 0.96 + tint * spec.min(16.));
+                }
+                let probability = f.metal + (1. - f.metal) * fresnel(cos);
+                if rng.next() < probability {
+                    let rough = f.rough * f.rough;
+                    d = reflect.lerp(rng.diffuse(n), rough).normalize();
+                    throughput *= Vec3::ONE.lerp(f.base, f.metal);
+                } else {
+                    d = rng.diffuse(n);
+                    throughput *= f.base;
+                    diffuse_bounces += 1;
+                }
+                if diffuse_bounces >= 3 {
+                    let survive = throughput.max_element().clamp(0.1, 0.9);
+                    if rng.next() > survive {
+                        break;
+                    }
+                    throughput /= survive;
+                }
+            }
+            p = pos + n * self.scene.epsilon * n.dot(d).signum();
+        }
+        light
+    }
+    fn pixel(&self, x: usize, y: usize, spp: usize) -> Pixel {
+        let mut rng = Sampler((y * self.width + x) as u32);
+        let mut sum = Vec3::ZERO;
+        for i in 0..spp {
+            let sx = (i as f32 + rng.next()) / spp as f32;
+            let sy = ((i as f32 * 0.618034) + rng.next() / spp as f32).fract();
+            let clip = Vec3::new(
+                2. * (x as f32 + sx) / self.width as f32 - 1.,
+                1. - 2. * (y as f32 + sy) / self.height as f32,
+                0.,
+            );
+            let origin = self.inverse.project_point3(clip);
+            let d = (self.inverse.project_point3(clip + 0.5 * Vec3::Z) - origin).normalize();
+            let offset = rng.disk(self.forward) * self.aperture;
+            let ray = (d * self.focus / d.dot(self.forward) - offset).normalize();
+            sum += self.trace(origin + offset, ray, &mut rng);
+        }
+        // Geometry and visibility guide the spatial reconstruction. Gather
+        // radiance before tone mapping to keep dark glazing from losing light.
+        let clip = Vec3::new(
+            2. * (x as f32 + 0.5) / self.width as f32 - 1.,
+            1. - 2. * (y as f32 + 0.5) / self.height as f32,
+            0.,
+        );
+        let origin = self.inverse.project_point3(clip);
+        let d = (self.inverse.project_point3(clip + 0.5 * Vec3::Z) - origin).normalize();
+        let radiance = sum * (self.exposure / spp as f32);
+        if let Some(hit) = self.scene.cast(origin, d) {
+            let p = origin + hit.distance * d + self.scene.epsilon * hit.normal;
+            let sun = if hit.face.alpha < 0.999 || hit.normal.dot(self.sun) <= 0. {
+                0.
+            } else {
+                self.sun_visibility(p, self.sun).max_element()
+            };
+            Pixel {
+                radiance,
+                normal: hit.normal,
+                albedo: hit.face.base,
+                depth: hit.distance,
+                sun,
+            }
+        } else {
+            Pixel {
+                radiance,
+                normal: Vec3::ZERO,
+                albedo: Vec3::ZERO,
+                depth: 0.,
+                sun: 0.,
+            }
+        }
+    }
+}
+fn transmission(f: &bvh::Triangle) -> Vec3 {
+    Vec3::ONE.lerp(f.base, f.alpha * 0.55) * (1. - f.alpha).sqrt()
+}
+#[wasm_bindgen]
+impl Still {
+    #[wasm_bindgen(constructor)]
+    pub fn new(vertices: &[f32], sky: Vec<u8>, stride: usize, params: &[f32]) -> Self {
+        let inverse = Mat4::from_cols_slice(&params[..16]);
+        let sun = Vec3::from_slice(&params[16..]);
+        let day = ((sun.z - 0.06) / 0.61).clamp(0., 1.);
+        let sun_color = Vec3::new(1.48, 0.73, 0.34).lerp(Vec3::new(1.32, 1.25, 1.16), day);
+        Self {
+            scene: Scene::new(vertices),
+            sky_height: sky.len() / (stride * 4),
+            sky,
+            stride,
+            inverse,
+            sun,
+            sun_color,
+            exposure: params[19],
+            visible: params[20] > 0.,
+            width: params[21] as usize,
+            height: params[22] as usize,
+            aperture: params[23] * 0.0005,
+            focus: params[24],
+            forward: Vec3::from_slice(&params[25..]),
+        }
+    }
+    pub fn strip(&self, start: usize, rows: usize, spp: usize) -> Vec<u8> {
+        let first = start.saturating_sub(HALO);
+        let last = (start + rows + HALO).min(self.height);
+        let mut pixels = Vec::with_capacity((last - first) * self.width);
+        for y in first..last {
+            for x in 0..self.width {
+                pixels.push(self.pixel(x, y, spp));
+            }
+        }
+        let mut out = Vec::with_capacity(rows * self.width * 4);
+        for y in start..start + rows {
+            for x in 0..self.width {
+                let c = &pixels[(y - first) * self.width + x];
+                let mut sum = c.radiance;
+                let mut total = 1.;
+                if c.depth > 0. {
+                    for j in y.saturating_sub(HALO)..(y + HALO + 1).min(last) {
+                        for i in x.saturating_sub(HALO)..(x + HALO + 1).min(self.width) {
+                            let q = &pixels[(j - first) * self.width + i];
+                            if c.normal.dot(q.normal) < 0.94
+                                || c.albedo != q.albedo
+                                || q.depth == 0.
+                            {
+                                continue;
+                            }
+                            let distance = (x.abs_diff(i).pow(2) + y.abs_diff(j).pow(2)) as f32;
+                            let dz = (q.depth - c.depth) / c.depth;
+                            let ds = q.sun - c.sun;
+                            let w = 1.
+                                / (1. + 0.045 * distance + 800. * dz * dz + 48. * ds * ds).powi(2);
+                            sum += w * q.radiance;
+                            total += w;
+                        }
+                    }
+                }
+                out.extend(
+                    (encode(sum / total) * 255.)
+                        .to_array()
+                        .map(|v| v.round() as u8),
+                );
+                out.push(255);
+            }
+        }
+        out
+    }
+}
+
+#[test]
+fn glass_bends_and_has_total_internal_reflection() {
+    let d = Vec3::new(0.8, 0., -0.6);
+    let through = refract(d, Vec3::Z, true).unwrap();
+    assert!(through.x < d.x);
+    assert!(refract(through, Vec3::Z, false).unwrap().distance(d) < 1e-5);
+    assert!(refract(d, Vec3::Z, false).is_none());
+}
+#[test]
+fn strips_are_repeatable_and_do_not_seam() {
+    let mut params = Mat4::IDENTITY.to_cols_array().to_vec();
+    params.extend([0., 0., 1., 1., 1., 8., 8., 0., 10., 0., 0., 1.]);
+    let still = Still::new(&[], vec![32, 80, 64, 255, 50, 66, 80, 255], 1, &params);
+    let full = still.strip(0, 8, 4);
+    assert_eq!(full, [still.strip(0, 4, 4), still.strip(4, 4, 4)].concat());
+    assert_ne!(full[0], 0);
+}
+
+#[test]
+fn opaque_and_glazed_sun_paths_differ() {
+    let mut params = Mat4::IDENTITY.to_cols_array().to_vec();
+    params.extend([0., 0., 1., 1., 1., 8., 8., 0., 10., 0., 0., 1.]);
+    let render = |opacity| {
+        let mut v = vec![];
+        for (x, y) in [(-1., -1.), (1., -1.), (0., 1.)] {
+            v.extend([x, y, 1., 0., 0., -1., 0.4, 0.7, 1., opacity, 0., 0.4]);
+        }
+        Still::new(&v, vec![32, 80, 64, 255], 1, &params)
+    };
+    assert_eq!(render(1.).sun_visibility(Vec3::ZERO, Vec3::Z), Vec3::ZERO);
+    let glass = render(0.3).sun_visibility(Vec3::ZERO, Vec3::Z);
+    assert!(glass.x > 0. && glass.z > glass.x && glass.z < 1.);
+}
+
+#[test]
+fn mirror_sees_environment_even_when_background_hidden() {
+    let mut params = Mat4::IDENTITY.to_cols_array().to_vec();
+    params.extend([0., 0., 1., 1., 0., 8., 8., 0., 10., 0., 0., 1.]);
+    let mut v = vec![];
+    for (x, y) in [(-1., -1.), (1., -1.), (0., 1.)] {
+        v.extend([x, y, 1., 0., 0., -1., 1., 1., 1., 1., 1., 0.]);
+    }
+    let scene = Still::new(&v, vec![100, 40, 20, 255], 1, &params);
+    let reflected = scene.trace(Vec3::ZERO, Vec3::Z, &mut Sampler(3));
+    assert_eq!(reflected, scene.environment(-Vec3::Z));
+    assert_ne!(
+        reflected,
+        scene.trace(Vec3::ZERO, -Vec3::Z, &mut Sampler(3))
+    );
+}

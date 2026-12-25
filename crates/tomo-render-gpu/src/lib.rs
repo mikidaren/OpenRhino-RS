@@ -1,3 +1,8 @@
+#[cfg(any(test, target_arch = "wasm32"))]
+mod field;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod glass;
+#[cfg(any(test, target_arch = "wasm32"))]
 const SHADER: &str = include_str!("scene.wgsl");
 #[cfg(target_arch = "wasm32")]
 mod gpu;
@@ -14,6 +19,7 @@ fn validate_shader() {
 
 // Cosine-weighted sky irradiance. RGB is stored as sqrt(radiance / 8).
 // Integrate only the incident hemisphere, including equirectangular solid angle.
+#[cfg(any(test, target_arch = "wasm32"))]
 fn skylight(width: usize, height: usize, data: &[u8]) -> [f32; 4] {
     if height == 1 {
         return [0.52, 0.62, 0.74, 1.];
@@ -42,3 +48,4 @@ fn ground_does_not_light_the_roof() {
     pixels.fill(255);
     assert_eq!(skylight(8, 8, &pixels), [8., 8., 8., 1.]);
 }
+pub mod trace;
