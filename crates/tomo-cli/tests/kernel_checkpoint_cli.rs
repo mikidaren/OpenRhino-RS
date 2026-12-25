@@ -354,7 +354,7 @@ fn exact_cli_applies_reversible_input_budgets_before_modeling() {
     let checkpoint = w.file("too-large.checkpoint.json");
     fs::File::create(&checkpoint)
         .unwrap()
-        .set_len(64 * 1024 * 1024 + 1)
+        .set_len(128 * 1024 * 1024 + 1)
         .unwrap();
     let batch = w.batch("proper.json", 0, vec![stock()]);
     fail(apply(&batch, Some(&checkpoint), &output), "byte limit");

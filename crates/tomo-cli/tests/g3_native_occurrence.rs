@@ -323,11 +323,11 @@ fn selected_native_occurrence_reads_large_valid_checkpoint_without_widening_othe
     // native checkpoint ceiling, and raw archives retain their old ceiling.
     fs::File::create(dir.join("oversize.json"))
         .unwrap()
-        .set_len(64 * 1024 * 1024 + 1)
+        .set_len(128 * 1024 * 1024 + 1)
         .unwrap();
     let refuse = run("oversize.json", s.revision().to_string());
     assert!(!refuse.status.success());
-    assert!(String::from_utf8_lossy(&refuse.stderr).contains("67108864"));
+    assert!(String::from_utf8_lossy(&refuse.stderr).contains("134217728"));
     fs::File::create(dir.join("oversize.3dm"))
         .unwrap()
         .set_len(8 * 1024 * 1024 + 1)

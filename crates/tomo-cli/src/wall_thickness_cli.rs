@@ -107,7 +107,10 @@ pub(crate) fn run_wall_thickness(args: &[String]) -> CliResult<Value> {
         .export_checkpoint_json()
         .map_err(|e| e.to_string())?;
     if text.len() > MAX_NATIVE_CHECKPOINT_BYTES {
-        return Err("wall checkpoint exceeds 64 MiB".into());
+        return Err(format!(
+            "wall checkpoint exceeds {} MiB",
+            MAX_NATIVE_CHECKPOINT_BYTES / (1024 * 1024)
+        ));
     }
     let cold = KernelSessionV2::import_checkpoint_json("wall-thickness-cold", &text)
         .map_err(|e| e.to_string())?;
