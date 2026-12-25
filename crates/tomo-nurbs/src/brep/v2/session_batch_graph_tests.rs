@@ -188,3 +188,144 @@ fn graph_batch_lease_candidate_and_receipt_are_atomic() {
         KernelSessionV2::import_checkpoint_json("mixed-family-forge", &mixed.to_string()).is_err()
     );
 }
+
+#[test]
+fn non_dyadic_scale_reference_mixed_multimodal_batch_and_undo_redo() {
+    let mut s = scene();
+    let rotated = primitives::create_box(
+        BodyId("rot".into()),
+        RigidPlacement::try_from(tomo_geom::Plane {
+            origin: Vec3::new(1., 2., 0.),
+            x_axis: Vec3::new(0.6, 0.8, 0.),
+            y_axis: Vec3::new(-0.8, 0.6, 0.),
+            normal: Vec3::unit_z(),
+        })
+        .unwrap(),
+        2.,
+        3.,
+        4.,
+    )
+    .unwrap();
+    let rev = s.revision();
+    s.import_entities_atomic_at(
+        rev,
+        vec![
+            KernelEntityV2::Body { body: rotated },
+            KernelEntityV2::Curve {
+                id: id("ln"),
+                curve: Curve3D::Line {
+                    start: Vec3::new(0., 0., 0.),
+                    end: Vec3::new(3., 1., 0.),
+                },
+            },
+            KernelEntityV2::Curve {
+                id: id("nrb"),
+                curve: Curve3D::NurbsCurve {
+                    curve: crate::NurbsCurve::new(
+                        2,
+                        vec![0., 0., 0., 1., 1., 1.],
+                        vec![
+                            crate::ControlPoint::new(Vec3::new(0., 0., 0.), 1.),
+                            crate::ControlPoint::new(Vec3::new(1., 2., 0.), 0.5),
+                            crate::ControlPoint::new(Vec3::new(2., 0., 0.), 1.),
+                        ],
+                        false,
+                    )
+                    .unwrap(),
+                },
+            },
+            KernelEntityV2::Curve {
+                id: id("circ"),
+                curve: Curve3D::Circle {
+                    frame: tomo_geom::Plane::xy(),
+                    radius: 2.,
+                },
+            },
+            KernelEntityV2::Curve {
+                id: id("arc"),
+                curve: Curve3D::Arc {
+                    frame: tomo_geom::Plane::xy(),
+                    radius: 2.,
+                    angles: crate::brep::v2::ParameterRange { min: 0., max: 1.5 },
+                },
+            },
+            KernelEntityV2::Point {
+                id: id("pt"),
+                point: Vec3::new(32.5, 4., 5.),
+            },
+        ],
+    )
+    .unwrap();
+
+    let scale_op = BatchTransformV2::ScaleReference {
+        world_pivot: Vec3::zero(),
+        axes: [true, false, false],
+        reference_length: 32.5,
+        target_length: 58.1,
+    };
+    let targets = vec![
+        BatchTargetV2::Entity { id: id("rot") },
+        BatchTargetV2::Entity { id: id("ln") },
+        BatchTargetV2::Entity { id: id("nrb") },
+        BatchTargetV2::Entity { id: id("circ") },
+        BatchTargetV2::Entity { id: id("arc") },
+        BatchTargetV2::Entity { id: id("pt") },
+        BatchTargetV2::Instance { id: uid(31) },
+    ];
+    let before_graph = s.document_graph().cloned().unwrap();
+    let rev_before = s.revision();
+    s.execute(KernelCommandV2::TransformBatch {
+        targets,
+        transform: scale_op.clone(),
+    })
+    .unwrap();
+    assert_eq!(s.revision(), rev_before + 1);
+    let inst = s
+        .document_graph()
+        .unwrap()
+        .instances
+        .iter()
+        .find(|i| i.id == uid(31))
+        .unwrap();
+    assert!((inst.metre_transform[0][0] - (58.1 / 32.5)).abs() < 1e-9);
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(s.document_graph().unwrap(), &before_graph);
+    s.execute(KernelCommandV2::Redo {}).unwrap();
+    let inst = s
+        .document_graph()
+        .unwrap()
+        .instances
+        .iter()
+        .find(|i| i.id == uid(31))
+        .unwrap();
+    assert!((inst.metre_transform[0][0] - (58.1 / 32.5)).abs() < 1e-9);
+
+    let copy_res = s.execute(KernelCommandV2::CopyBatch {
+        copies: vec![
+            BatchCopyV2 {
+                source: BatchTargetV2::Entity { id: id("ln") },
+                destination: BatchDestinationV2::Entity {
+                    entity_id: id("ln_copy"),
+                    object_id: None,
+                },
+            },
+            BatchCopyV2 {
+                source: BatchTargetV2::Entity { id: id("pt") },
+                destination: BatchDestinationV2::Entity {
+                    entity_id: id("pt_copy"),
+                    object_id: None,
+                },
+            },
+            BatchCopyV2 {
+                source: BatchTargetV2::Instance { id: uid(31) },
+                destination: BatchDestinationV2::Instance {
+                    instance_id: uid(99),
+                },
+            },
+        ],
+        transform: Some(scale_op),
+    });
+    assert!(copy_res.is_ok(), "copy_batch failed: {copy_res:?}");
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    s.execute(KernelCommandV2::Redo {}).unwrap();
+}

@@ -1,6 +1,5 @@
 //! One prepared delta for mixed loose geometry, authored root geometry and
 //! linked occurrence edits. A failed stage never publishes any slot or ID.
-use super::super::projection::Dyadic;
 use super::session_batch_types::*;
 use super::session_document::{
     self as doc, DocumentGeometryV2, DocumentIdV2, DocumentInstanceV2, DocumentObjectModeV2,
@@ -139,10 +138,8 @@ fn normalized(op: BatchTransformV2) -> Result<BatchTransformV2> {
                     "scale reference lengths must be positive finite and axes nonempty",
                 ));
             }
-            let factor = Dyadic::from_f64(target_length)?
-                .div_exact(Dyadic::from_f64(reference_length)?)?
-                .to_f64()?;
-            if factor <= 0. || !factor.is_finite() {
+            let factor = target_length / reference_length;
+            if !factor.is_finite() || factor <= 0. {
                 return Err(invalid("invalid exact scale ratio"));
             }
             let v = axes.map(|yes| if yes { factor } else { 1. });

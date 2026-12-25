@@ -1775,15 +1775,29 @@ export function applyInteractiveTextInput(
     next.options[key] = isYes(next.options[key]) ? "No" : "Yes";
     return continueOut(next, { logMessage: `Center=${next.options[key]}` });
   }
-  if (cmd === "Scale1D" && session.pickedPoints.length > 0 && lower === "reference") {
-    const next = cloneSession(session, session.pickedPoints.slice(0,1).map(copyPt));
+  if (cmd === "Scale1D" && (lower === "reference" || /^reference\s*=\s*(point|factor)$/i.test(text))) {
+    const match = /^reference\s*=\s*(point|factor)$/i.exec(text);
+    const nextMode = match
+      ? (match[1]!.toLowerCase() === "factor" ? "Factor" : "Point")
+      : (optVal(session.options, ["Reference"])?.toLowerCase() === "factor" ? "Point" : "Factor");
+    const next = session.pickedPoints.length > 0
+      ? cloneSession(session, session.pickedPoints.slice(0, 1).map(copyPt))
+      : cloneSession(session);
+    next.options.Reference = nextMode;
     delete next.options.__scaleFactor;
-    return continueOut(next, {logMessage:"Pick a new reference point to define the scale axis."});
+    return continueOut(next, {
+      logMessage: session.pickedPoints.length > 0
+        ? (nextMode === "Factor" ? "Reference=Factor. Enter a scale factor or pick a new direction." : "Pick a new reference point to define the scale axis.")
+        : `Reference=${nextMode}`,
+    });
   }
   if (cmd === "Scale1D" && session.pickedPoints.length > 0) {
     const explicit = text.match(/^factor\s*=\s*(.*)$/i);
     const scalar = explicit?.[1] ?? text;
     if ((session.pickedPoints.length === 1 || explicit) && NUM_RE.test(scalar) && Number.isFinite(Number(scalar))) {
+      if (session.exactGhostMesh && Number(scalar) <= 0) {
+        return continueOut(cloneSession(session), { logMessage: "Scale1D: enter a positive scale factor." });
+      }
       const next = cloneSession(session);
       next.options.__scaleFactor = scalar;
       return next.pickedPoints.length === 2
@@ -1793,6 +1807,9 @@ export function applyInteractiveTextInput(
     if (session.pickedPoints.length === 2) {
       const length = parseModelLength(text, units);
       if (length !== null) {
+        if (session.exactGhostMesh && length <= 0) {
+          return continueOut(cloneSession(session), { logMessage: "Scale1D: enter a positive target length." });
+        }
         const next = cloneSession(session);
         const original=dist(next.pickedPoints[0]!,next.pickedPoints[1]!);
         next.options.__scaleFactor=String(length/original);

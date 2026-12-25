@@ -37,6 +37,48 @@ export function exactTransformGhostV2(cache:KernelRenderCacheV2):TriMeshData {
   return exactSelectionTransformGhostV2({bodies:[cache],curves:[]});
 }
 
+export function exactSubobjectTransformGhostV2(
+  cache:KernelRenderCacheV2|undefined,
+  pick:{kind:string;id:string},
+  center:P,
+):TriMeshData {
+  const ghost:TriMeshData={id:pick.id,name:pick.id,layer:"Default",color:[255,217,77],
+    positions:[],normals:[],indices:[],edges:[]};
+  if(cache&&pick.kind==="face"){
+    const remap=new Map<number,number>();
+    for(let i=0;i<cache.triangleFaceIds.length;i++){
+      if(cache.triangleFaceIds[i]!==pick.id)continue;
+      const tri=cache.indices.slice(i*3,i*3+3);
+      for(const idx of tri){
+        let out=remap.get(idx);
+        if(out===undefined){
+          out=ghost.positions.length;
+          remap.set(idx,out);
+          ghost.positions.push(worldPoint(cache.placement,cache.positions[idx]!,true));
+          ghost.normals.push(worldPoint(cache.placement,cache.normals[idx]!,false));
+        }
+        ghost.indices.push(out);
+      }
+      const [a,b,c]=tri.map(idx=>worldPoint(cache.placement,cache.positions[idx]!,true));
+      ghost.edges.push(a!,b!,b!,c!,c!,a!);
+    }
+  }else if(cache&&pick.kind==="edge"){
+    for(let i=0;i<cache.edgeSegmentIds.length;i++){
+      if(cache.edgeSegmentIds[i]!==pick.id)continue;
+      ghost.edges.push(
+        worldPoint(cache.placement,cache.edges[2*i]!,true),
+        worldPoint(cache.placement,cache.edges[2*i+1]!,true),
+      );
+    }
+  }
+  if(!ghost.positions.length&&!ghost.edges.length){
+    ghost.positions.push(center);
+    ghost.normals.push([0,0,1]);
+    ghost.previewPointCount=1;
+  }
+  return ghost;
+}
+
 export function transformGhostCenter(ghost:TriMeshData|undefined):P|undefined {
   if(!ghost)return;
   const center=[0,1,2].map(i=>{

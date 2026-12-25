@@ -162,10 +162,17 @@ impl WorldMap {
                 if !axes.iter().any(|x| *x) {
                     return Err(refusal("reference scale requires at least one active axis").into());
                 }
-                let f = crate::brep::v2::transform::orient_exact::reference_scale_factor(
-                    *reference_length,
-                    *target_length,
-                )?;
+                if !reference_length.is_finite()
+                    || !target_length.is_finite()
+                    || *reference_length <= 0.
+                    || *target_length <= 0.
+                {
+                    return Err(refusal("reference scale lengths must be positive finite").into());
+                }
+                let f = *target_length / *reference_length;
+                if !f.is_finite() || f <= 0. {
+                    return Err(refusal("invalid scale reference ratio").into());
+                }
                 let mut linear = IDENTITY;
                 for i in 0..3 {
                     if axes[i] {
@@ -405,6 +412,41 @@ pub(in crate::brep::v2::session) fn transform_batch_instance(
         }
         after.native_transform = native;
         after.metre_transform = si;
+    } else if matches!(
+        op,
+        BatchTransformV2::Scale { .. } | BatchTransformV2::ScaleReference { .. }
+    ) {
+        let exact = (|| -> Result<(Matrix, Matrix)> {
+            let metre = map.apply(&instance.metre_transform, map.source, map.target)?;
+            let native = map.apply(
+                &instance.native_transform,
+                WorldMap::native_origin(map.source, graph.metres_per_unit)?,
+                WorldMap::native_origin(map.target, graph.metres_per_unit)?,
+            )?;
+            let mut candidate = instance.clone();
+            candidate.metre_transform = metre;
+            candidate.native_transform = native;
+            check_transforms(&candidate, graph.metres_per_unit)?;
+            Ok((metre, native))
+        })();
+        match exact {
+            Ok((metre, native)) => {
+                after.metre_transform = metre;
+                after.native_transform = native;
+            }
+            Err(_) => {
+                let m = graph.metres_per_unit;
+                let src_native = [map.source[0] / m, map.source[1] / m, map.source[2] / m];
+                let dst_native = [map.target[0] / m, map.target[1] / m, map.target[2] / m];
+                let native = map.apply_f64(&instance.native_transform, src_native, dst_native);
+                let mut si = native;
+                for i in 0..3 {
+                    si[i][3] = native[i][3] * m;
+                }
+                after.native_transform = native;
+                after.metre_transform = si;
+            }
+        }
     } else {
         after.metre_transform = map.apply(&instance.metre_transform, map.source, map.target)?;
         after.native_transform = map.apply(

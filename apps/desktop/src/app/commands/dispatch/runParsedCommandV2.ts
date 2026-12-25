@@ -249,8 +249,17 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     if(!rhino||parsed.inMacro||ownsAiSession){
       log("info",name+": start a standalone exact Rhino command. No geometry changed.");
     }else if(raw.trim()){
-      const copy=/^(?:_)?copy\s*=\s*(yes|no)$/i.exec(raw.trim())?.[1];
-      if(copy&&name!=="Move"&&name!=="Copy")exactMove.start(name,{Copy:copy.toLowerCase()==="yes"?"Yes":"No"});
+      const tokens=raw.trim().split(/\s+/);
+      const startOptions:Record<string,string>={};
+      let onlyToggles=name!=="Move"&&name!=="Copy"&&tokens.length>0;
+      for(const token of tokens){
+        const copy=/^(?:_)?copy\s*=\s*(yes|no)$/i.exec(token)?.[1];
+        const ref=name==="Scale1D"?/^(?:_)?reference\s*=\s*(point|factor)$/i.exec(token)?.[1]:undefined;
+        if(copy&&!("Copy" in startOptions))startOptions.Copy=copy.toLowerCase()==="yes"?"Yes":"No";
+        else if(ref&&!("Reference" in startOptions))startOptions.Reference=ref.toLowerCase()==="factor"?"Factor":"Point";
+        else{onlyToggles=false;break;}
+      }
+      if(onlyToggles)exactMove.start(name,startOptions);
       else await exactMove.explicit(name,raw);
     }else exactMove.start(name);
     return;

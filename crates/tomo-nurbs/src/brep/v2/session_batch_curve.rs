@@ -420,6 +420,59 @@ struct GeneralAffine {
 }
 
 impl GeneralAffine {
+    fn from_scale_op(op: &BatchTransformV2) -> Result<Option<Self>> {
+        use BatchTransformV2::*;
+        match op {
+            Scale {
+                world_pivot,
+                factors,
+            } => {
+                if !finite(*world_pivot)
+                    || !xyz(*factors).into_iter().all(|v| v.is_finite() && v > 0.)
+                {
+                    return Err(refusal("scale requires positive finite factors"));
+                }
+                let f = xyz(*factors);
+                Ok(Some(Self {
+                    pivot: *world_pivot,
+                    linear: [[f[0], 0., 0.], [0., f[1], 0.], [0., 0., f[2]]],
+                    rigid: false,
+                    det_sign: 1.0,
+                }))
+            }
+            ScaleReference {
+                world_pivot,
+                axes,
+                reference_length,
+                target_length,
+            } => {
+                if !finite(*world_pivot) || !axes.iter().any(|v| *v) {
+                    return Err(refusal("reference scale needs finite pivot and selected axes"));
+                }
+                if !reference_length.is_finite()
+                    || !target_length.is_finite()
+                    || *reference_length <= 0.
+                    || *target_length <= 0.
+                {
+                    return Err(refusal(
+                        "reference scale lengths must be positive finite",
+                    ));
+                }
+                let f = *target_length / *reference_length;
+                if !f.is_finite() || f <= 0. {
+                    return Err(refusal("invalid scale reference ratio"));
+                }
+                let s = axes.map(|v| if v { f } else { 1. });
+                Ok(Some(Self {
+                    pivot: *world_pivot,
+                    linear: [[s[0], 0., 0.], [0., s[1], 0.], [0., 0., s[2]]],
+                    rigid: false,
+                    det_sign: 1.0,
+                }))
+            }
+            _ => Ok(None),
+        }
+    }
     fn from_op(op: &BatchTransformV2) -> Result<Option<Self>> {
         use BatchTransformV2::*;
         Ok(Some(match op {
@@ -582,6 +635,35 @@ impl GeneralAffine {
                 }
             }
             Curve3D::Circle { frame, radius } => {
+                let lx = self.dir(frame.x_axis);
+                let ly = self.dir(frame.y_axis);
+                let sx = lx.length();
+                let sy = ly.length();
+                if sx.is_finite()
+                    && sy.is_finite()
+                    && sx > 1e-12
+                    && sy > 1e-12
+                    && lx.dot(ly).abs() <= 1e-9 * sx * sy
+                    && (sx - sy).abs() <= 1e-9 * sx.max(sy)
+                {
+                    let sr = 0.5 * (sx + sy);
+                    let x = lx * (1.0 / sx);
+                    let y_raw = ly - x * ly.dot(x);
+                    let y = y_raw.normalize();
+                    let n = x.cross(y).normalize() * self.det_sign;
+                    let r = *radius * sr;
+                    if r.is_finite() && r > 0. {
+                        return Ok(Curve3D::Circle {
+                            frame: Plane {
+                                origin: self.point(frame.origin)?,
+                                x_axis: x,
+                                y_axis: y,
+                                normal: n,
+                            },
+                            radius: r,
+                        });
+                    }
+                }
                 let mut c = crate::NurbsCurve::circle(*frame, *radius);
                 for p in &mut c.control_points {
                     p.pos = self.point(p.pos)?;
@@ -593,6 +675,36 @@ impl GeneralAffine {
                 radius,
                 angles,
             } => {
+                let lx = self.dir(frame.x_axis);
+                let ly = self.dir(frame.y_axis);
+                let sx = lx.length();
+                let sy = ly.length();
+                if sx.is_finite()
+                    && sy.is_finite()
+                    && sx > 1e-12
+                    && sy > 1e-12
+                    && lx.dot(ly).abs() <= 1e-9 * sx * sy
+                    && (sx - sy).abs() <= 1e-9 * sx.max(sy)
+                {
+                    let sr = 0.5 * (sx + sy);
+                    let x = lx * (1.0 / sx);
+                    let y_raw = ly - x * ly.dot(x);
+                    let y = y_raw.normalize();
+                    let n = x.cross(y).normalize() * self.det_sign;
+                    let r = *radius * sr;
+                    if r.is_finite() && r > 0. {
+                        return Ok(Curve3D::Arc {
+                            frame: Plane {
+                                origin: self.point(frame.origin)?,
+                                x_axis: x,
+                                y_axis: y,
+                                normal: n,
+                            },
+                            radius: r,
+                            angles: *angles,
+                        });
+                    }
+                }
                 let mut c = crate::NurbsCurve::arc(
                     *frame,
                     *radius,
@@ -604,7 +716,20 @@ impl GeneralAffine {
                 }
                 Curve3D::NurbsCurve { curve: c }
             }
-            _ => return Err(refusal("unsupported standalone curve kind")),
+            Curve3D::Ellipse {
+                frame,
+                radius_x,
+                radius_y,
+            } => {
+                let mut c = crate::NurbsCurve::circle(Plane::xy(), 1.0);
+                for p in &mut c.control_points {
+                    let local = frame.origin
+                        + frame.x_axis * (p.pos.x * *radius_x)
+                        + frame.y_axis * (p.pos.y * *radius_y);
+                    p.pos = self.point(local)?;
+                }
+                Curve3D::NurbsCurve { curve: c }
+            }
         })
     }
 }
@@ -633,7 +758,12 @@ pub(super) fn transform_batch_point(point: Vec3, op: &BatchTransformV2) -> Resul
             ))
         }
         _ => {
-            if let Some(g) = GeneralAffine::from_op(op)? {
+            if let Some(g) = GeneralAffine::from_scale_op(op)? {
+                match batch_affine(op).and_then(|a| a.point(point)) {
+                    Ok(p) => p,
+                    Err(_) => g.point(point)?,
+                }
+            } else if let Some(g) = GeneralAffine::from_op(op)? {
                 g.point(point)?
             } else {
                 batch_affine(op)?.point(point)?
@@ -662,7 +792,12 @@ pub(super) fn transform_batch_curve(curve: &Curve3D, op: &BatchTransformV2) -> R
             Affine::identity(unit(i, a), unit(i, *world_coordinate))?.curve(curve)?
         }
         _ => {
-            if let Some(g) = GeneralAffine::from_op(op)? {
+            if let Some(g) = GeneralAffine::from_scale_op(op)? {
+                match batch_affine(op).and_then(|a| a.curve(curve)) {
+                    Ok(c) => c,
+                    Err(_) => g.curve(curve)?,
+                }
+            } else if let Some(g) = GeneralAffine::from_op(op)? {
                 g.curve(curve)?
             } else {
                 batch_affine(op)?.curve(curve)?
@@ -873,14 +1008,41 @@ mod tests {
                 max: 2.25
             }
         );
-        assert!(transform_batch_curve(
+        let ellipse = transform_batch_curve(
             &c,
             &BatchTransformV2::Scale {
                 world_pivot: Vec3::zero(),
-                factors: p(2., 3., 1.)
-            }
+                factors: p(2., 3., 1.),
+            },
         )
-        .is_err());
+        .unwrap();
+        assert!(matches!(ellipse, Curve3D::NurbsCurve { .. }));
+        let non_dyadic_circle = transform_batch_curve(
+            &Curve3D::Circle {
+                frame: Plane::xy(),
+                radius: 2.,
+            },
+            &BatchTransformV2::Scale {
+                world_pivot: Vec3::zero(),
+                factors: p(1.79, 1., 1.),
+            },
+        )
+        .unwrap();
+        assert!(matches!(non_dyadic_circle, Curve3D::NurbsCurve { .. }));
+        let ellipse_op = BatchTransformV2::Scale {
+            world_pivot: Vec3::zero(),
+            factors: p(1.79, 1., 1.),
+        };
+        let scaled_ellipse = GeneralAffine::from_scale_op(&ellipse_op)
+            .unwrap()
+            .unwrap()
+            .curve(&Curve3D::Ellipse {
+                frame: Plane::xy(),
+                radius_x: 3.,
+                radius_y: 2.,
+            })
+            .unwrap();
+        assert!(matches!(scaled_ellipse, Curve3D::NurbsCurve { .. }));
     }
 
     #[test]
@@ -1037,13 +1199,38 @@ mod tests {
                 end: p(10., 4., 3.)
             }
         );
+        let third = transform_batch_curve(
+            &line(),
+            &BatchTransformV2::ScaleReference {
+                world_pivot: Vec3::zero(),
+                axes: [true, false, false],
+                reference_length: 3.,
+                target_length: 1.,
+            },
+        )
+        .unwrap();
+        let Curve3D::Line { start, end } = third else {
+            panic!("line")
+        };
+        assert!((start.x - 1. / 3.).abs() < 1e-12);
+        assert!((end.x - 5. / 3.).abs() < 1e-12);
         assert!(transform_batch_curve(
             &line(),
             &BatchTransformV2::ScaleReference {
                 world_pivot: Vec3::zero(),
                 axes: [true, false, false],
                 reference_length: 3.,
-                target_length: 1.
+                target_length: 0.,
+            }
+        )
+        .is_err());
+        assert!(transform_batch_curve(
+            &line(),
+            &BatchTransformV2::ScaleReference {
+                world_pivot: Vec3::zero(),
+                axes: [true, false, false],
+                reference_length: 3.,
+                target_length: f64::NAN,
             }
         )
         .is_err());
