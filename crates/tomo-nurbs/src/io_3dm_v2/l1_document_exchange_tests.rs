@@ -39,6 +39,7 @@ fn layer(
 }
 fn material(n: u64, name: &str, color: [u8; 4]) -> DocumentMaterialV2 {
     DocumentMaterialV2 {
+        face_bindings: Vec::new(),
         id: id(n),
         name: name.into(),
         plugin_id: None,

@@ -20,6 +20,7 @@ type ReadRef<T> = Readonly<Ref<T>>;
 type State<T> = Dispatch<SetStateAction<T>>;
 
 export interface CadImportState {
+  exactDxfSource?:import("./exactDxfReview").DxfSource;
   fileName: string;
   parsedDoc: CadParsedDocument | null;
   convert: typeof import("../../cad/tomoCad").cadDocumentToScene;

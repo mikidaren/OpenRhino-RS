@@ -77,7 +77,8 @@ import { useLocalProjectAutosave } from "./app/localProjectAutosave";
 import { isExactSolidFeatureV2 } from "./app/exactSolidFeatureV2";
 
 import { Native3dmGraphPanelV2 } from "./components/Native3dmGraphPanelV2";
-import { prepareExactAiActionV2,type AiExactBoxMetresV2 } from "./ai/exactAiActionV2";
+import type {AiExactBoxMetresV2} from "./ai/exactAiActionV2";
+import {prepareHostExactBoxReviewV2} from "./ai/hostExactBoxReviewV2";
 import { exactSaveBlockedByOwnerV2,importExactAppStepV2,isExactToolbarArgumentCommandV2 } from "./app/exactAppSessionV2";
 import {useExactInteractionRefV2} from "./app/exactPreviewAuthorityV2";
 import { isExactCurveV2 } from "./app/exactCurveV2";
@@ -174,6 +175,7 @@ Timer,
 } from "lucide-react";
 import { stopViewportToolKeys } from "./components/stopViewportToolKeys";
 import { useProfileTools,useProfileMaterials,useProfilePushPull,useProfileSubDPicking } from "./app/useProfileTools";
+import {curveLayerMaterialRoute,useNativeMaterials,RhinoMaterials} from "./app/nativeMaterials";
 import { NO_SKETCHUP_MATERIAL_IDS,useSketchUpMaterialView } from "./app/useSketchUpMaterialView";
 import { armLocalComponent,armLocalComponentCreation,localComponentChoice,type LocalComponentCreationScope,type LocalComponentWorkspace } from "./app/localComponentPlacement";
 import type { LocalComponentMenu } from "./components/sketchUpTools/SketchupLocalComponents";
@@ -2947,6 +2949,8 @@ export default function App() {
   };
   const { openCadFile } = useCadFileRead({
     ...chooser, automaticSheetReadout, documentStore, graphRef, exactRegistry, isTauri, lang, log,
+    captureExactDxfIntent:()=>{const g=beginDocumentIntent.observe(),v=exactPicks.version,plane=cplaneRef.version;
+      return ()=>g.unchanged()&&v===exactPicks.version&&plane===cplaneRef.version&&!interactiveSessionRef.current&&!groupEditCtxRef.current;},
   });
   const { handleConfirmCadImport, handleConfirmMixedCadImport } = useCadImportPublication({
     ...exchangeScene, ...chooser, cadImportModalState, mixedDxfProof, packedDxfProofEnabled,
@@ -4843,6 +4847,12 @@ export default function App() {
   };
   const sketchUpMaterialPanelVisible=sketchUpTrayVisible && sketchUpTrayOpenSections.materials &&
     !sketchUpTrayClosedSections.includes("materials");
+  const nativeMaterials=useNativeMaterials({view:documentStore.getKernelReadProjectionV2,
+    owner:()=>exactV2.active()?.controller,session:()=>documentStore.session},exactPicks,
+    sketchUpMaterialPanelVisible||dockTab==="materials",interactionProfile==="sketchup",lang==="zh-CN",m=>log("error",m));
+  const nativePalette=!!readV2?.caches.length&&!selectedMeshIdsRef.current.length;
+  const curveLayerPalette=dockTab==="materials"&&rhinoChrome&&!nativePalette?curveLayerMaterialRoute(readV2,documentStore.getKernelReadProjectionV2,
+    exactV2.active,()=>!!(selectedMeshIdsRef.current.length||selectedCurveIdsRef.current.length)):undefined;
   const sketchUpMaterialView=useSketchUpMaterialView({
     visible:sketchUpMaterialPanelVisible,
     ids:sketchUpMaterialPanelVisible ? currentSketchUpMaterialIds() : NO_SKETCHUP_MATERIAL_IDS,
@@ -5356,7 +5366,7 @@ export default function App() {
             onProperties={() => openSketchUpLegacyDock("properties")}
             onMaterials={()=>showSketchUpTraySection("materials")}
             onPrepareComponents={prepareLocalComponentMenu}
-            paintingObjects={sketchUpObjectPainting}
+            paintingObjects={sketchUpObjectPainting||nativeMaterials.armed}
             onEnvironment={()=>showSketchUpTraySection("environment")}
             onShadows={()=>showSketchUpTraySection("shadows")}
             onSketchPushPull={startSketchPullFromToolbar}
@@ -5364,6 +5374,7 @@ export default function App() {
             activeCommand={interactiveSession?.commandName ?? activePrompt?.spec.name}
             onRunCommand={runCommand}
             onSelect={() => {
+              if(nativeMaterials.armed){nativeMaterials.stop();return;}
               if(sketchUpObjectPaintLease.current){stopSketchUpObjectPaint();return;}
               // Select leaves the Pencil tool; Esc only clears its pending stroke.
               if (interactiveSessionRef.current?.exactPencilReset) cancelInteractiveSession();
@@ -5470,9 +5481,9 @@ export default function App() {
               onPickMixedGroup={mmbBusy || pointsOn || softCreasePreview || groupEditCtx ? undefined : handleMixedGroupPick}
               onSelectMeshes={edgeFilter.session ? edgeFilter.pick : revolveUI.active || loft.active ? () => {} : handleSelectMeshes}
               onSampleMeshAppearance={sketchUpTrayVisible
-                ? sketchUpObjectPainting?paintSketchUpObject:sketchUpMaterialPicking?sampleSketchUpMaterial:undefined
+                ? nativePalette&&nativeMaterials.armed?nativeMaterials.click:sketchUpObjectPainting?paintSketchUpObject:sketchUpMaterialPicking?sampleSketchUpMaterial:undefined
                 : undefined}
-              paintingWholeObject={sketchUpObjectPainting}
+              paintingWholeObject={sketchUpObjectPainting} paintingFace={nativeMaterials.tray.objectPainting}
               onSelectCurves={edgeFilter.session || revolveUI.active ? () => {} : loft.active ? (ids, mode) => loft.select(
                 ids.filter(id => !hiddenCurveIds.includes(id) && !lockedCurveIds.includes(id)), mode,
               ) : handleSelectCurves}
@@ -5785,7 +5796,7 @@ export default function App() {
               closedSections={sketchUpTrayClosedSections} onClosedSectionsChange={sections=>setSketchUpTrayClosedSections([...sections])}
               focusOnMount={sketchUpTrayFocus} onClose={closeSketchUpTray} onAutoClose={()=>setSketchUpTrayOpen(false)}
               onEnvironmentChange={changeSketchUpEnvironment}
-              material={{
+              material={nativePalette?nativeMaterials.tray:{
                 selectedMaterial:sketchUpMaterialView.selectedMaterial,pickedMaterial:sketchUpPickedMaterial,
                 canApply:sketchUpMaterialView.canApply,picking:sketchUpMaterialPicking,
                 onPickMaterial:beginSketchUpMaterialPick,onApply:applySketchUpMaterial,onEdit:editSketchUpMaterial,
@@ -5861,7 +5872,8 @@ export default function App() {
 
             {rhinoChrome && <RhinoDockResizeHandle side="right" controller={dockWidths.right} language={lang} />}
             <div key={visibleDockTab} className="tomo-dock-scroll" style={{ flex: "1 1 0%", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", padding: "10px 12px 32px" }}>
-              {(visibleDockTab === "properties" || visibleDockTab === "materials") && (
+              {visibleDockTab==="materials"&&(nativePalette||curveLayerPalette)?<RhinoMaterials api={nativeMaterials} layerOnly={curveLayerPalette} zh={lang==="zh-CN"} render={()=>setDisplayMode("rendered")}/>:
+              (visibleDockTab === "properties" || visibleDockTab === "materials") && (
                 <Suspense fallback={null}>
                 <ExactArchInspector section={visibleDockTab === "materials" ? "materials" : undefined} inspectExactMass={inspectExactMass} selectionSource={exactPicks} readView={readV2}
                   language={lang}
@@ -6023,7 +6035,12 @@ export default function App() {
           key={aiPanelGeneration.current.key}
           open={tomoAIOpen}
           onClose={() => setTomoAIOpen(false)}
-          onRunCommand={runAiCommand} exactProjectLocked={aiExactProjectLocked} prepareExactBoxV2={(metres:AiExactBoxMetresV2)=>{const revision=documentStore.revision,plane=cplaneRef.current;return (exactV2.active()||exactEligible())?prepareExactAiActionV2(metres,(raw,allowed)=>runExactPrimitiveV2("Box",raw,true,allowed),()=>documentStore.revision===revision&&cplaneRef.current===plane,aiDocumentIsCurrent):undefined;}}
+          onRunCommand={runAiCommand} exactProjectLocked={aiExactProjectLocked} prepareExactBoxV2={(metres:AiExactBoxMetresV2)=>{
+            const revision=documentStore.revision,layer=activeLayerVersion.current,viewport=viewportInteractionGeneration(),units=rhinoOptionsRef.current.units;
+            return prepareHostExactBoxReviewV2(metres,{operation:exactV2,session:()=>documentStore.session,documentCurrent:aiDocumentIsCurrent,
+              scope:()=>documentStore.revision===revision&&activeLayerVersion.current===layer&&isCurrentViewportGesture(viewport)&&rhinoOptionsRef.current.units===units,
+              projection:documentStore.getKernelReadProjectionV2,selectionVersion:()=>exactPicks.version,planeVersion:()=>cplaneRef.version,eligible:exactEligible,
+              submit:(raw,current,pinned)=>runExactPrimitiveV2("Box",raw,true,current,pinned)});}}
           isCurrentProject={aiDocumentIsCurrent}
           language={lang}
           promptSignal={tomoAISignal?.session === aiDocumentSession ? tomoAISignal : null}
@@ -6118,6 +6135,10 @@ export default function App() {
       <CadImportControls
         cadFileInputRef={cadFileInputRef} openCadFile={openCadFile} cadImportModalState={cadImportModalState}
         cadRead={cadRead} lang={lang} closeCadImport={closeCadImport}
+        exactDxfFlow={{prepare:async(source,options)=>{
+          const [{prepareExactDxfReview},{bindReviewedDxfCurrentLayer}]=await Promise.all([import("./app/exchange/exactDxfReview"),import("./app/exchange/reviewedDxfLayer")]);
+          return prepareExactDxfReview(exactV2,exactEligible,source,options,(lease,names)=>bindReviewedDxfCurrentLayer(documentStore,lease,names,()=>activeLayerRef.current,selectActiveLayer));},
+          newProject:()=>{void runCommand("New");}}}
         handleConfirmCadImport={handleConfirmCadImport} handleConfirmMixedCadImport={handleConfirmMixedCadImport}
       />
 

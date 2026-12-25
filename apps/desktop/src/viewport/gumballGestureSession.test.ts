@@ -389,7 +389,7 @@ function subExtractCache() {
 it("Alt-drag on an exact face move arrow extracts copy with ghost preview and never starts PushPull",()=>{
   const t=scene(),lease={documentId:"doc-alt",revision:2};
   const pick={...lease,kind:"face" as const,id:"top",bodyId:"box"};
-  const cache=subExtractCache();
+  const cache={...subExtractCache(),positions:[[0,0,0],[0,2,0],[0,2,2]] as readonly (readonly [number,number,number])[],normals:[[1,0,0],[1,0,0],[1,0,0]] as readonly (readonly [number,number,number])[]};
   const arm=vi.fn(),onExtract=vi.fn();
   const previewGroup=new THREE.Group();
   t.host.previewGroupRef.current=previewGroup;
@@ -416,7 +416,7 @@ it("Alt-drag on an exact face move arrow extracts copy with ghost preview and ne
 it("tapping Alt mid-drag on an exact face cancels PushPull lease and commits sub-object extract copy",()=>{
   const t=scene(),lease={documentId:"doc-tap-alt",revision:3};
   const pick={...lease,kind:"face" as const,id:"top",bodyId:"box"};
-  const cache=subExtractCache();
+  const cache={...subExtractCache(),positions:[[0,0,0],[0,2,0],[0,2,2]] as readonly (readonly [number,number,number])[],normals:[[1,0,0],[1,0,0],[1,0,0]] as readonly (readonly [number,number,number])[]};
   const confirm=vi.fn(async()=>true),cancel=vi.fn(),preview=vi.fn(async(d:number|null)=>d?{distance:d,cache}:undefined);
   const arm=vi.fn(()=>({closed:false,preview,markRendered:()=>true,confirm,cancel}));
   const onExtract=vi.fn();
@@ -447,7 +447,7 @@ it("tapping Alt mid-drag on an exact face cancels PushPull lease and commits sub
 it("Alt short-click on an exact face move arrow commits in-place copy instead of numeric input",()=>{
   const t=scene(),lease={documentId:"doc-alt-click",revision:5};
   const pick={...lease,kind:"face" as const,id:"top",bodyId:"box"};
-  const cache=subExtractCache();
+  const cache={...subExtractCache(),positions:[[0,0,0],[0,2,0],[0,2,2]] as readonly (readonly [number,number,number])[],normals:[[1,0,0],[1,0,0],[1,0,0]] as readonly (readonly [number,number,number])[]};
   const onExtract=vi.fn();
   t.host.previewGroupRef.current=new THREE.Group();
   t.host.exactBinding.current={view:{...lease,unavailable:[],caches:[cache],undoDepth:5,redoDepth:0}};

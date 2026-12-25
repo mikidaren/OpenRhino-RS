@@ -3,11 +3,11 @@ import { invoke } from "@tauri-apps/api/core";
 import {matchesSurfacePreparationV2,type SurfacePreparationTargetV2} from "./kernelPreparedSurfaceV2";
 
 type NativeInvoke = (command: string, args: { request: string }) => Promise<unknown>;
-const operations = ["open", "stage_open", "read", "execute", "extrude_profile", "loft_sections", "planar_srf", "prepare_surface_feature", "query_offset_preview_side", "measure_angle", "measure_curve_length", "inspect_mass_properties", "export_exact", "bake_blueprint_exact", "copy_bodies_translated", "checkpoint", "close"] as const;
+const operations = ["review_dxf", "discard_dxf", "accept_dxf", "open", "stage_open", "read", "execute", "extrude_profile", "loft_sections", "planar_srf", "prepare_surface_feature", "query_offset_preview_side", "measure_angle", "measure_curve_length", "inspect_mass_properties", "export_exact", "bake_blueprint_exact", "copy_bodies_translated", "checkpoint", "close"] as const;
 type Operation = typeof operations[number];
 const opensDocument = (op: Operation) => op === "open" || op === "stage_open";
-const passiveRead = (op: Operation) => op === "inspect_mass_properties" || op === "export_exact" || op === "query_offset_preview_side";
-const executesCommand = (op: Operation) => op === "execute" || op === "extrude_profile" || op === "loft_sections" || op === "planar_srf" || op === "bake_blueprint_exact" || op === "copy_bodies_translated";
+const passiveRead = (op: Operation) => op==="discard_dxf" || op==="review_dxf" || op === "inspect_mass_properties" || op === "export_exact" || op === "query_offset_preview_side";
+const executesCommand = (op: Operation) => op==="accept_dxf" || op === "execute" || op === "extrude_profile" || op === "loft_sections" || op === "planar_srf" || op === "bake_blueprint_exact" || op === "copy_bodies_translated";
 type Header = { documentId: string; op: Operation; expectedRevision?: number; surface?:SurfacePreparationTargetV2 };
 type Fault = "invalidRequest" | "invalidReply" | "staleRevision" | "busy" | "cancelled" |
   "timedOut" | "kernelUnavailable" | "documentQuarantined" | "documentNotOpen" | "documentAlreadyOpen";
@@ -112,7 +112,7 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
       // The staged incarnation restores the revision from Rust, not from the caller.
       if (!opensDocument(h.op) && r.revision !== expected &&
           (!executesCommand(h.op) || r.revision !== expected + 1)) return false;
-      if ((h.op === "planar_srf" || h.op === "bake_blueprint_exact" || h.op === "copy_bodies_translated") && r.revision !== expected + 1) return false;
+      if ((h.op==="accept_dxf" || h.op === "planar_srf" || h.op === "bake_blueprint_exact" || h.op === "copy_bodies_translated") && r.revision !== expected + 1) return false;
       if (executesCommand(h.op) && (r.result.reply?.base_revision !== expected ||
           r.result.reply?.revision !== r.revision)) return false;
       if(h.surface&&!matchesSurfacePreparationV2(h.surface,r.result.command))return false;

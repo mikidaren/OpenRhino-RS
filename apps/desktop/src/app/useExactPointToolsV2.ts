@@ -134,7 +134,7 @@ export function useExactPointToolsV2(ports: Ports) {
     canStart:()=>!ports.exactEditSubmitting(),hoverPoint:ports.hoverPoint,paint:ports.paintBoxPreview,
     id:()=>uid("body"),report:ports.log,committed:ports.markCommit,
   });
-  const runExactPrimitiveV2 = useCallback((name:ExactPrimitiveNameV2, raw:string, argsOnly:boolean, authorized?:()=>boolean) => {
+  const runExactPrimitiveV2 = useCallback((name:ExactPrimitiveNameV2, raw:string, argsOnly:boolean, authorized?:()=>boolean, pinned?:import("./exactAppSessionV2").PinnedPrimitiveOwnerV2) => {
     const p = live.current;
     const capture=captureLayerCreation();
     if(capture.kind==="rejected"){p.log("info",name+": "+capture.reason);return Promise.resolve();}
@@ -145,7 +145,7 @@ export function useExactPointToolsV2(ports: Ports) {
     }
     return runExactAppPrimitiveV2({
       name, raw, units, plane, argsOnly, pickAllowed:true,creation:capture,
-      operation:p.exactV2, eligible:p.exactEligible, id:() => uid("body"),
+      operation:p.exactV2, pinned, eligible:p.exactEligible, id:() => uid("body"),
       canStart:() => !p.readSession() && !p.exactEditSubmitting(), valid,
       arm:(submit, valid) => p.armPrimitive(name, submit, valid),
       report(result) {

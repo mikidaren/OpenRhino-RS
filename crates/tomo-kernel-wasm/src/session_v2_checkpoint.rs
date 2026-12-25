@@ -137,6 +137,12 @@ impl JournaledSessionV2 {
         Ok(result)
     }
 
+    pub(crate) fn install_dxf_graph(&mut self, graph:tomo_nurbs::brep::v2::session_document::DocumentGraphV2,
+        entities:Vec<tomo_nurbs::brep::v2::command::KernelEntityV2>)->Result<KernelReplyV2,KernelSessionErrorV2>{
+        let reply=self.session.import_document_atomic_at(0,graph,entities)?;
+        self.read_deltas.record(&reply,true);Ok(reply)
+    }
+
     pub(crate) fn bake_blueprint_exact(&mut self, expected: u64, raw: &str) -> Result<KernelReplyV2, String> {
         let had_graph = self.session.document_graph().is_some();
         let reply = crate::blueprint_exact_v2::bake_exact_blueprint(&mut self.session, expected, raw)?;

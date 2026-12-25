@@ -13,7 +13,7 @@ type PointPick=Readonly<{kind:"point";entityId:string;documentId:string;revision
 export function classifyOffsetSourceV2(view:KernelReadProjectionV2|undefined,id:string):OffsetSourceV2 {
   if(!view||view.documentGraph?.status==="unavailable")return "unknown";
   if(view.documentGraph?.status==="ready"){
-    if(view.documentGraph.objects.some(row=>row.entityId===id))return "bound";
+    if(view.documentGraph.objects.some(row=>row.entityId===id))return view.curveCaches?.find(v=>v.entityId===id)?.representation==="line"?"bound":"unsupported";
     if(view.documentGraph.sourceOmissions.length)return "unknown";
   }
   const row=view.curveCaches?.find(v=>v.entityId===id);
@@ -56,7 +56,7 @@ export function orderedWorkbenchV2(ports:Omit<Parameters<typeof createOrderedExa
     pick:(...args:Parameters<typeof m1.pick>)=>m2?.active()?m2.pick(args[0]):m1.pick(...args),
     pickGroup:(...args:Parameters<typeof m1.pickGroup>)=>m2?.active()?!!m2.pickGroup?.(...args):m1.pickGroup(...args)};
   const pickPoint=(pick:PointPick,mode:"replace"|"add"|"remove"|"toggle")=>tool.pickGroup([point(pick)],mode);
-  return {...tool,pickPoint,
+  return {...tool,pickPoint,settled:m1.settled,
     pickBody:(pick:KernelDisplayPickV2)=>tool.pick(body(pick)),
     pickCurve:(pick:ExactCurvePickV2,world?:KernelReadProjectionV2["caches"][number]["placement"]["origin"])=>tool.pick(curve(pick),world),
     marquee(group:Group,mode:"replace"|"add"|"remove"|"toggle"){

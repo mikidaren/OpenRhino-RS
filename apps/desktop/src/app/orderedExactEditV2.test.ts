@@ -175,16 +175,22 @@ describe("paired Offset with real-output acknowledgement",()=>{
     expect(f.tool.text("BothSides = Yes")).toBe(true);pick(f);await tick();
     expect(f.execute).not.toHaveBeenCalled();expect(f.peek).not.toHaveBeenCalled();expect(f.report).toHaveBeenLastCalledWith("error",expect.stringContaining("unavailable"));
   });
-  it.each(["bound","unknown","unsupported"] as const)("refuses %s rather than dropping the source metadata or falling back to single",async status=>{
+  it.each(["unknown","unsupported"] as const)("refuses %s rather than dropping the source metadata or falling back to single",async status=>{
     const port=adapter(),f=fixture([{...loose,offsetSource:()=>status}],port);
     f.tool.start("Offset","BothSides=Yes","m",frame);f.tool.text("Distance=2m");
     f.mode()!.exactCurveConstruction!.hover!([3,5,8]);pick(f);await tick();
     expect(port.peek).not.toHaveBeenCalled();expect(f.peek).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();
-    if(status==="bound")expect(f.report).toHaveBeenLastCalledWith("error",expect.stringContaining("linked to a document layer"));
+  });
+  it("never renders a geometry-only lease for a bound source",async()=>{
+    const port=adapter(),f=fixture([{...loose,offsetSource:()=>"bound"}],port);
+    f.tool.start("Offset","BothSides=Yes","m",frame);f.tool.text("Distance=2m");pick(f);await tick();
+    expect(port.peek).toHaveBeenCalledOnce();expect(port.show).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();
+    expect(f.report).toHaveBeenLastCalledWith("error",expect.stringContaining("binding"));
   });
   it("a changed or early click only requests a preview; a fresh click confirms the same fully drawn lease",async()=>{
     const port=adapter(),f=fixture([loose],port);f.tool.start("Offset","Distance=2m","m",frame);f.tool.text("BothSides=Yes");
     f.mode()!.exactCurveConstruction!.hover!([3,5,7]);await tick();
+    expect(f.mode()!.exactCurveConstruction!.preview([3,5,7])).toBeNull(); // pair uses only its two native outputs
     const [old,oldPaint]=port.show.mock.calls[0],ids=["fresh1:1","fresh1:2"];
     vi.mocked(old.side!).mockResolvedValueOnce("opposite");oldPaint(ids,old.projection);pick(f);await tick();const [actual,paint]=port.show.mock.calls[1];
     expect(old.cancel).toHaveBeenCalledOnce();expect(old.commit).not.toHaveBeenCalled();

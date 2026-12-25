@@ -56,6 +56,7 @@ struct ObjectRecord<'a> {
 
 pub(super) struct DocumentPlan<'a> {
     graph: &'a DocumentGraphV2,
+    archive_version:u32,
     materials: BTreeMap<&'a DocumentIdV2, i32>,
     records: Vec<ObjectRecord<'a>>,
     order: Vec<usize>,
@@ -341,7 +342,7 @@ pub(super) fn prepare(session: &KernelSessionV2) -> R<DocumentPlan<'_>> {
             }
         };
         let archive = uuid(&r.id)?;
-        if entity.id().0 != entity_text(archive) {
+        if entity.id().0 != entity_text(archive) && !matches!((&r.owner,entity),(DocumentOwnerV2::Model,KernelEntityV2::Body{..})) {
             return Err(unsupported(
                 "native UUID would change the existing geometry handle",
             ));
@@ -393,6 +394,7 @@ pub(super) fn prepare(session: &KernelSessionV2) -> R<DocumentPlan<'_>> {
     }
     let order = order_records(graph, &mut records)?;
     Ok(DocumentPlan {
+        archive_version:80,
         graph,
         materials,
         records,
@@ -656,8 +658,10 @@ fn object(
     r: &ObjectRecord<'_>,
     units: u32,
     source: Option<&ArchivePoles>,
+    archive_version:u32,
 ) -> R<()> {
     w.long(0x20008070, |record| {
+        let mut identity=None;
         match r.payload {
             Payload::Occurrence(a) => {
                 record.short(0x82000071,4096)?;
@@ -685,15 +689,27 @@ fn object(
                         }
                     }
                 };
+                let hint_body=match e{
+                    KernelEntityV2::Body{body} if e.id().0!=entity_text(r.archive) && r.mode!=DocumentObjectModeV2::DefinitionMember=>Some(body),
+                    _=>None,
+                };
+                let geometry=match hint_body{
+                    Some(b)=>Native3dmGeometry::Body(super::authored_identity::to_world(b)?),
+                    None=>geometry,
+                };
                 let encoded=match source {
                     Some(poles) => encode_geometry_with_source_curve(&geometry, units, poles)?,
                     None => encode_geometry(&geometry, units)?,
                 };
+                if let Some(b)=hint_body{
+                    identity=Some(super::authored_identity::Identity::new(b,r.archive,units,encoded.class_record.as_bytes())?.json()?);
+                }
                 record.short(0x82000071,encoded.object_type)?;
                 record.child(&encoded.class_record)?;
             }
         }
         attribute(record,r)?;
+        if let Some(value)=identity{super::standard_user_strings::write_identity(record,&value,archive_version)?;}
         record.short(0x8200007f,0)
     })
 }
@@ -731,6 +747,7 @@ impl<'a> DocumentPlan<'a> {
             .collect();
         write_spline_hints::verify_written(bytes, expected)
     }
+    pub(super) fn set_archive_version(&mut self,version:u32){self.archive_version=version;}
     pub(super) fn unit_system(&self) -> u32 {
         self.graph.unit_system
     }
@@ -774,7 +791,7 @@ impl<'a> DocumentPlan<'a> {
             T_OBJECT => {
                 for &i in &self.order {
                     let row = &self.records[i];
-                    object(w, row, self.graph.unit_system, self.source_curve(row))?;
+                    object(w, row, self.graph.unit_system, self.source_curve(row),self.archive_version)?;
                 }
             }
             _ => return Err(unsupported("not a writable native document table")),

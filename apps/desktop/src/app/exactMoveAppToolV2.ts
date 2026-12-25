@@ -1,3 +1,5 @@
+import {createExactAlignAppToolV2} from "./exactAlignAppToolV2";
+import type {AlignCommandV2} from "./exactAlignToolV2";
 import {createExactTransformGestureV2,isExactInteractiveTransformV2,sameExactTransformFrameV2,prepareExactExplicitTransformV2,exactBatchTransformCommandV2,resolveExactSubobjectSelectionV2,exactSubobjectTransformCommandV2,type ExactTransformCommandV2} from "./exactTransformGestureV2";
 import {explicitMoveDelta} from "./exactMoveMillimetresV2";
 import {explicitOptions} from "./exactTypedEditV2";
@@ -22,12 +24,13 @@ export type ExactMoveToolPortsV2={
   readSession():InteractiveSessionState|null;
   setSession(next:InteractiveSessionState|null):void;
   observe(fn:()=>void):()=>void;
-  execute(lease:ExactAuthoringLeaseV2,command:ExactTransformCommandV2):ReturnType<ExactMoveSubmitV2>;
+  execute(lease:ExactAuthoringLeaseV2,command:ExactTransformCommandV2|AlignCommandV2):ReturnType<ExactMoveSubmitV2>;
   executeCopies?(lease:ExactAuthoringLeaseV2,bodyId:string,deltas:readonly CPlanePt[]):ReturnType<ExactMoveSubmitV2>;
   report:Report;
 };
 
 export function createExactMoveAppToolV2(ports:()=>ExactMoveToolPortsV2){
+  const align=createExactAlignAppToolV2(ports);
   const transform=createExactTransformGestureV2(ports);
   let waiting:{frame:ExactMoveFrameV2;session:InteractiveSessionState}|undefined;
   const clearWaiting=()=>{
@@ -40,8 +43,9 @@ export function createExactMoveAppToolV2(ports:()=>ExactMoveToolPortsV2){
     return !!before&&sameExactTransformFrameV2(before,now)&&ports().readSession()===waiting?.session;
   };
   const tool={
-    accepts:isExactInteractiveTransformV2,
+    accepts:(name:string)=>name==="Align"||isExactInteractiveTransformV2(name),
     async explicit(name:string,raw:string){
+      if(name==="Align"){ports().report("info","Align: start Align, select objects, confirm, choose a mode, then pick a reference.");return;}
       const host=ports(),current=host.readExplicit?.()??host.read();
       if(waiting||transform.owns()||host.readSession())return;
       const selection=current&&resolveExactBatchSelectionV2(current.selection,current.binding);
@@ -73,6 +77,7 @@ export function createExactMoveAppToolV2(ports:()=>ExactMoveToolPortsV2){
       }catch{host.report("error",name+": kernel result could not be confirmed.");}
     },
     text(raw:string,cursor:CPlanePt){
+      if(align.owns())return align.text(raw);
       if(waiting){
         if(!waitingCurrent()){clearWaiting();return true;}
         const current=ports().read();
@@ -90,6 +95,7 @@ export function createExactMoveAppToolV2(ports:()=>ExactMoveToolPortsV2){
     },
     start(name="Move",options:InteractiveSessionState["options"]={}){
       const host=ports();
+      if(name==="Align"){if(Object.keys(options).length){host.report("info","Align: choose the alignment mode after confirming the objects.");return;}if(!waiting&&!transform.owns())align.start();return;}
       if(!isExactInteractiveTransformV2(name)|| waiting || transform.owns() || host.readSession())return;
       if(name==="ScaleNU"||name==="Scale3D"){
         host.report("info",name+": interactive three-axis reference picking is not available yet. Select whole exact objects and enter Factors=x,y,z Center=x,y,z (optional Copy=Yes). No geometry changed.");return;
@@ -114,8 +120,8 @@ export function createExactMoveAppToolV2(ports:()=>ExactMoveToolPortsV2){
         exactTransformPostSelect:waitingCurrent,prompt};
       waiting={frame,session};host.setSession(session);host.report("info",session.prompt);
     },
-    cancel(){clearWaiting();transform.cancel();},
-    reconcile(){if(waiting&&!waitingCurrent())clearWaiting();transform.reconcile();},
+    cancel(){align.cancel();clearWaiting();transform.cancel();},
+    reconcile(){align.reconcile();if(waiting&&!waitingCurrent())clearWaiting();transform.reconcile();},
     point:transform.point,
   };
   return tool;

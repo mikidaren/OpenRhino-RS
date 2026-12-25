@@ -1,0 +1,11 @@
+.native-finishes > button {
+  background: #71849e24;
+  color: inherit;
+  min-height: 27px;
+  border: 1px solid #8799af66;
+  border-radius: 3px;
+}
+.native-finishes button:enabled:hover { outline: 1px solid #43a6ef; cursor: pointer; }
+.native-finishes > button:disabled {opacity:.52}
+.native-finishes select {border-radius:3px;padding:0 5px}
+.native-finishes div button {border-radius:3px;line-height:1.2}

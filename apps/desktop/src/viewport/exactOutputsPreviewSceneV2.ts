@@ -1,13 +1,22 @@
+import {boundOffsetBaseMatchesV2} from "../app/boundOffsetBindingV2";
 import * as THREE from "three";
 import type {ExactPreviewOutputsLeaseV2} from "../app/exactAuthoringV2";
 import type {KernelReadProjectionV2} from "../app/kernelReadProjectionV2";
 import {buildKernelViewportResidentV2} from "../app/kernelViewportV2";
 
-export type ExactOutputsPreviewV2=Readonly<{
-  lease:ExactPreviewOutputsLeaseV2;
+export type OutputDisplayScopeV2 =
+  | Readonly<{lease:ExactPreviewOutputsLeaseV2;layerRead?:never}>
+  | Readonly<{lease?:never;layerRead:Pick<ExactPreviewOutputsLeaseV2,"documentId"|"revision"|"outputs">}>;
+type OutputDrawingV2=Readonly<{
   projection:KernelReadProjectionV2;
+  /** Optional renderer for native bodies whose full curved wire as well as surface must paint. */
+  certifiedBody?:Readonly<{mount(scene:THREE.Scene,camera:THREE.Camera|undefined,surface:THREE.Material,wire:THREE.Material,invalidate:()=>void):boolean;unmount():void}>;
   rendered(ids:readonly string[],projection:KernelReadProjectionV2):void;
 }>;
+/** Existing Array/Offset consumers always own a genuine native commit token. */
+export type ExactOutputsPreviewV2=OutputDrawingV2 & Extract<OutputDisplayScopeV2,{lease:ExactPreviewOutputsLeaseV2}>;
+/** Only presentation can also receive an already-retired authored-layer peek. */
+export type ExactOutputPresentationV2=OutputDrawingV2 & OutputDisplayScopeV2;
 type Draw=Readonly<{id:string;root:THREE.Object3D;drawable:THREE.Object3D;dispose():void}>;
 
 /** Listen only to real onscreen draws, never picking/target passes. All
@@ -34,9 +43,10 @@ function watchDraws(draws:readonly Draw[],rendered:(ids:readonly string[])=>void
  * committed pick set. Geometry-only output preview supports new loose
  * entities, not deletions, replacement masks, or new block occurrences. */
 export function mountExactOutputsPreviewV2(scene:THREE.Scene|null,committed:KernelReadProjectionV2|undefined,
-    overlay:ExactOutputsPreviewV2|undefined,invalidate:()=>void){
+    overlay:ExactOutputPresentationV2|undefined,invalidate:()=>void){
   if(!scene||!committed||!overlay)return;
-  const {lease,projection}=overlay,{documentId,revision,outputs}=lease;
+  const {lease,projection}=overlay,{documentId,revision,outputs}=lease??overlay.layerRead;
+  if(lease?.boundOffset&&!boundOffsetBaseMatchesV2(committed,lease.boundOffset))return;
   if(committed.documentId!==documentId||committed.revision!==revision||
      projection.documentId!==documentId||projection.revision!==revision||projection.unavailable.length||
      projection.documentGraph||!outputs.length)return;
@@ -53,6 +63,12 @@ export function mountExactOutputsPreviewV2(scene:THREE.Scene|null,committed:Kern
   const surface=new THREE.MeshStandardMaterial({color:0x1e90ff,transparent:true,opacity:0.68,depthWrite:false,
     polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
   const wire=new THREE.LineBasicMaterial({color:0x8ff6ff});
+  if(overlay.certifiedBody){
+    if(outputs.length!==1||outputs[0].kind!=="body"||!overlay.certifiedBody.mount(scene,undefined,surface,wire,invalidate)){
+      surface.dispose();wire.dispose();return;
+    }
+    return ()=>{overlay.certifiedBody!.unmount();surface.dispose();wire.dispose();};
+  }
   const dots=pointById.size?{
     geometry:new THREE.BufferGeometry().setAttribute("position",new THREE.Float32BufferAttribute([0,0,0],3)),
     material:new THREE.PointsMaterial({color:wire.color,size:7,sizeAttenuation:false,depthWrite:false}),

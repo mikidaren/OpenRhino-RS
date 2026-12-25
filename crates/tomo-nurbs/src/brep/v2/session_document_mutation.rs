@@ -6,6 +6,9 @@ use crate::brep::v2::{command::KernelCommandV2, BodyId, ParameterRange, RigidPla
 #[path = "session_document_creation.rs"]
 mod creation;
 use creation::*;
+#[path = "session_paint.rs"]
+mod paint;
+pub use paint::{PaintV2, PaintTargetV2};
 pub(in crate::brep::v2) use creation::{loft_sections, named_profile};
 pub use creation::{
     AuthoredLayerCreateBatchV2, AuthoredLayerObjectV2, AuthoredLoftSectionV2, AuthoredProfileV2,
@@ -120,6 +123,17 @@ pub enum AuthoredPrimitiveV2 {
         rail: crate::brep::v2::Curve3D,
         #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::curve3")]
         profile: crate::brep::v2::Curve3D,
+    },
+    Sweep2 {
+        id: BodyId,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::placement")]
+        placement: RigidPlacement,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::curve3")]
+        rail1: crate::brep::v2::Curve3D,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::curve3")]
+        rail2: crate::brep::v2::Curve3D,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::curve3")]
+        section: crate::brep::v2::Curve3D,
     },
     LoftSections {
         id: BodyId,
@@ -254,6 +268,8 @@ impl AuthoredPrimitiveV2 {
                 rail,
                 profile,
             },
+            Self::Sweep2 {id,placement,rail1,rail2,section} =>
+                KernelCommandV2::Sweep2 {id,placement,rail1,rail2,section},
             Self::LoftSections { id, sections } => {
                 return session.body_insert(create_authored_loft(id, sections)?)
             }
@@ -358,6 +374,7 @@ impl<'de> Deserialize<'de> for AuthoredLayerCreateV2 {
 pub enum DocumentEditV2 {
     Initialize(DocumentLayerV2),
     CreateMaterial(DocumentMaterialV2),
+    Paint(PaintV2),
     CreateOnLayer(AuthoredLayerCreateV2),
     CreateOnLayerBatch(AuthoredLayerCreateBatchV2),
     Attach(Vec<DocumentObjectV2>),
@@ -433,6 +450,8 @@ impl KernelSessionV2 {
         );
         let mut records = Vec::new();
         let mut graph = match (&old, &edit) {
+            (None, DocumentEditV2::Paint(PaintV2 { material: None, .. })) => return Ok(None),
+            (None, DocumentEditV2::Paint(PaintV2 { initialize: Some(layer), .. })) |
             (None, DocumentEditV2::Initialize(layer)) => empty_graph(layer.clone()),
             (Some(_), DocumentEditV2::Initialize(_)) => {
                 return Err(invalid("document graph already initialized").into());
@@ -442,7 +461,13 @@ impl KernelSessionV2 {
         };
         match edit {
             DocumentEditV2::Initialize(_) => {}
-            DocumentEditV2::CreateMaterial(material) => graph.materials.push(material),
+            DocumentEditV2::CreateMaterial(material) => {
+                if !material.face_bindings.is_empty() {
+                    return Err(invalid("use paint to bind faces").into());
+                }
+                graph.materials.push(material);
+            }
+            DocumentEditV2::Paint(operation) => operation.apply(self, &mut graph)?,
             DocumentEditV2::CreateOnLayer(AuthoredLayerCreateV2 {
                 layer,
                 object_id,
@@ -541,6 +566,9 @@ impl KernelSessionV2 {
                     }
                 }
                 graph.objects.retain(|row| !targets.contains(&row.id));
+                for mat in &mut graph.materials {
+                    mat.face_bindings.retain(|(object,_)| !targets.contains(object));
+                }
                 graph.instances.retain(|row| !targets.contains(&row.id));
                 for group in &mut graph.groups {
                     group.members.retain(|id| !targets.contains(id));

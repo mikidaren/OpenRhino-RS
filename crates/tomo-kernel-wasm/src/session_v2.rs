@@ -17,6 +17,8 @@ use tomo_nurbs::brep::v2::{
     tessellate, BodyId, Curve3D, ShellKind,
 };
 
+#[path = "session_v2_reviewed_dxf.rs"]
+mod reviewed_dxf;
 #[path = "session_v2_document_graph.rs"]
 mod document_graph;
 #[path = "session_v2_exchange.rs"]
@@ -52,6 +54,7 @@ const MAX_PREVIEW_DISPLAY_POINTS: usize = 350_000;
 pub struct KernelDocumentRegistryV2 {
     open: BTreeMap<String, JournaledSessionV2>,
     retired: BTreeSet<String>,
+    pending_dxf: BTreeMap<String,reviewed_dxf::Pending>,
 }
 
 struct PreviewEntityIds(Vec<EntityIdV2>);
@@ -125,6 +128,9 @@ enum Request {
         #[serde(rename = "loft")]
         _loft: serde::de::IgnoredAny,
     },
+    ReviewDxf {protocol_version:u16, document_id:String, expected_revision:u64, source:String, options:reviewed_dxf::Options},
+    DiscardDxf {protocol_version:u16, document_id:String, expected_revision:u64, review:DxfAcceptance},
+    AcceptDxf {protocol_version:u16, document_id:String, expected_revision:u64, review:DxfAcceptance},
     PrepareSurfaceFeature {
         protocol_version: u16,
         document_id: String,
@@ -213,6 +219,10 @@ enum Request {
     },
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DxfAcceptance {token:String}
+
 impl Request {
     fn header(&self) -> (u16, &str, Option<u64>) {
         match self {
@@ -223,6 +233,9 @@ impl Request {
             | Self::ExtrudeProfile { protocol_version, document_id, expected_revision, .. }
             | Self::PlanarSrf { protocol_version, document_id, expected_revision, .. }
             | Self::LoftSections { protocol_version, document_id, expected_revision, .. }
+            | Self::ReviewDxf {protocol_version,document_id,expected_revision,..}
+            | Self::DiscardDxf {protocol_version,document_id,expected_revision,..}
+            | Self::AcceptDxf {protocol_version,document_id,expected_revision,..}
             | Self::PrepareSurfaceFeature { protocol_version, document_id, expected_revision, .. }
             | Self::CopyBodiesTranslated { protocol_version, document_id, expected_revision, .. }
             | Self::BakeBlueprintExact { protocol_version, document_id, expected_revision, .. }
@@ -495,6 +508,31 @@ impl KernelDocumentRegistryV2 {
                     Err(e) => kernel_failure(&id, revision, &e),
                 }
             }
+            Request::ReviewDxf { source,options,.. }=>{
+                self.pending_dxf.remove(&id);
+                match reviewed_dxf::prepare(&id,session.session(),&source,options){
+                    Ok((pending,summary))=>{
+                        if self.pending_dxf.values().map(|p|p.cost).sum::<usize>().saturating_add(pending.cost)>MAX_ARCHIVE_BYTES{
+                            return failure(Some(&id),Some(revision),"dxfReviewBusy","Finish or cancel another native DXF review.");
+                        }
+                        self.pending_dxf.insert(id.clone(),pending);success(&id,revision,json!({"op":"review_dxf","summary":summary}))}
+                    Err(e)=>failure(Some(&id),Some(revision),"dxfReviewRejected",&e),
+                }
+            }
+            Request::DiscardDxf {review,..}=>{
+                if self.pending_dxf.get(&id).is_some_and(|p|p.token==review.token){self.pending_dxf.remove(&id);}
+                success(&id,revision,json!({"op":"discard_dxf"}))
+            }
+            Request::AcceptDxf {review,..}=>{
+                if !self.pending_dxf.get(&id).is_some_and(|p|p.token==review.token){
+                    return failure(Some(&id),Some(revision),"staleDxfReview","Choose and review the DXF again.");
+                }
+                let p=self.pending_dxf.remove(&id).expect("matched pending DXF");
+                match reviewed_dxf::accept(session,p){
+                    Ok(reply)=>success(&id,reply.revision,json!({"op":"accept_dxf","reply":reply})),
+                    Err(e)=>failure(Some(&id),Some(revision),"dxfReviewRejected",&e),
+                }
+            }
             Request::PrepareSurfaceFeature { .. } => {
                 let raw = match serde_json::from_str::<SurfaceFeatureBytes>(input) {
                     Ok(raw) if raw.feature.get().len() <= 4096 => raw.feature,
@@ -612,9 +650,14 @@ impl KernelDocumentRegistryV2 {
                         views.push(row);
                     }
                     let (undo_depth, redo_depth) = session.history_depths();
-                    return success(&id, revision, json!({
-                        "op": "read", "undoDepth": undo_depth, "redoDepth": redo_depth, "views": views,
-                    }));
+                    let mut result=json!({"op":"read","undoDepth":undo_depth,"redoDepth":redo_depth,"views":views});
+                    match session.bound_offset_preview_rows(lease,&ids) {
+                        Ok(Some([source,left,right])) => result["offsetPairBinding"]=json!({
+                            "previewLease":lease,"source":source,"outputs":[left,right]}),
+                        Ok(None)=>{},
+                        Err(e)=>return kernel_failure(&id,revision,&e),
+                    }
+                    return success(&id,revision,result);
                 }
                 match (entity_id, preview_lease) {
                     (Some(entity), Some(lease)) => match session.preview_entity(&lease, &entity) {
@@ -642,6 +685,7 @@ impl KernelDocumentRegistryV2 {
                 success(&id, revision, result)
             }
             Request::Close { .. } => {
+                self.pending_dxf.remove(&id);
                 self.open.remove(&id);
                 self.retired.insert(id.clone());
                 success(&id, revision, json!({"op": "close"}))

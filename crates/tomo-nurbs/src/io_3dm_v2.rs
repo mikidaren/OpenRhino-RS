@@ -122,6 +122,8 @@ pub use standard_user_strings::{
 
 #[path = "io_3dm_v2/write_container.rs"]
 mod write_container;
+#[path = "io_3dm_v2/authored_identity.rs"]
+mod authored_identity;
 #[path = "io_3dm_v2/write_document.rs"]
 mod write_document;
 mod exchange_copy;
@@ -175,13 +177,14 @@ fn write_native_3dm_document_impl(
     source: Option<&Native3dmSourceCurveHints>,
 ) -> R<Vec<u8>> {
     use write_container::*;
-    let plan = write_document::prepare(session)?.with_source_curves(source);
+    let mut plan = write_document::prepare(session)?.with_source_curves(source);
     let units = plan.unit_system();
     let metres_per_unit = brep_import::unit_scale(units)?;
     let version = match version {
         Native3dmWriteVersion::V7 => ArchiveVersion::V7,
         Native3dmWriteVersion::V8 => ArchiveVersion::V8,
     };
+    plan.set_archive_version(version.number());
     // The writer checks its own output by decoding it back into a second
     // canonical document. Keep that verification bounded separately from
     // the low-level archive framing ceiling.
@@ -331,6 +334,8 @@ pub struct Native3dmObject {
     /// Authored support surfaces and trim curves, before internal plane-chart normalization.
     /// Present for native ON_Brep only; topology is editable in `geometry`.
     pub source_brep: Option<Native3dmBrepSource>,
+    #[serde(skip)]
+    restored_entity: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub enum Native3dmGeometry {
@@ -393,7 +398,7 @@ impl Native3dmObject {
                 id: EntityIdV2(id),
                 point: *point,
             }),
-            Native3dmGeometry::Body(body) if body.id.0 == id => {
+            Native3dmGeometry::Body(body) if body.id.0 == id || self.restored_entity.as_ref()==Some(&body.id.0) => {
                 Ok(KernelEntityV2::Body { body: body.clone() })
             }
             Native3dmGeometry::Surface(Surface3D::NurbsSurface { surface }) => {
@@ -906,11 +911,14 @@ fn geom(id: [u8; 16], d: Chunk<'_>, kind: u64) -> R<Native3dmGeometry> {
         }
     }
 }
-fn object(c: Chunk<'_>, unit: Option<u32>) -> R<Native3dmObject> {
+fn object(c: Chunk<'_>, unit: Option<u32>, version:u32, identity_budget:&mut u64) -> R<Native3dmObject> {
     c.check(&[])?;
     let mut p = Read(c.data);
     let kind = p.expect(0x82000071)?.value;
-    let (cl, data) = class_in(p.expect(CLASS)?, ClassSite::ObjectGeometry)?;
+    let class_start=p.0;
+    let class=p.expect(CLASS)?;
+    let class_bytes=&class_start[..class_start.len()-p.0.len()];
+    let (cl, data) = class_in(class, ClassSite::ObjectGeometry)?;
 
     let attr = p.expect(0x02008072)?;
     attr.check(&[attr.data])?;
@@ -922,12 +930,20 @@ fn object(c: Chunk<'_>, unit: Option<u32>) -> R<Native3dmObject> {
     let layer_index = a.i32()?;
     let attributes = document_metadata::attributes(&mut a)?;
     a.done()?;
+    let hint=if p.0.starts_with(&standard_user_strings::ATTR_DATA.to_le_bytes()) {
+        if cl!=brep_import::CLASS_BREP || kind!=16 || attributes.mode==3 {
+            return Err(unsupported("identity extension is unsupported for this native object kind"));
+        }
+        let envelope=p.expect(standard_user_strings::ATTR_DATA)?;
+        *identity_budget=identity_budget.checked_sub(envelope.value).ok_or_else(||unsupported("total native authored identity budget"))?;
+        Some(standard_user_strings::identity_value(envelope,version)?)
+    }else{None};
     p.end(0x8200007f)?;
     if id == [0; 16] {
         return Err(bad("object missing persistent UUID"));
     }
     let units = unit.ok_or_else(|| bad("missing archive units before geometry"))?;
-    let (geometry, source_brep) = if cl == document_metadata::INSTANCE && kind == 4096 {
+    let (mut geometry, source_brep) = if cl == document_metadata::INSTANCE && kind == 4096 {
         (
             Native3dmGeometry::Instance(document_metadata::instance(
                 data,
@@ -959,7 +975,13 @@ fn object(c: Chunk<'_>, unit: Option<u32>) -> R<Native3dmObject> {
         }
         (g, None)
     };
+    let restored_entity=match (hint,&mut geometry) {
+        (Some(value),Native3dmGeometry::Body(body))=>Some(authored_identity::Identity::restore(&value,id,units,class_bytes,body)?),
+        (Some(_),_)=>return Err(unsupported("authored identity requires a strict planar B-Rep")),
+        _=>None,
+    };
     Ok(Native3dmObject {
+        restored_entity,
         attributes,
         id,
         layer_index,
@@ -1011,6 +1033,7 @@ pub fn read_native_3dm(bytes: &[u8]) -> R<Native3dmGeometryFile> {
     p.expect(1)?;
     let mut unit = None;
     let mut metadata = Native3dmMetadata::default();
+    let mut identity_budget=8u64*1024*1024;
     let mut metadata_tables = BTreeSet::new();
     let mut omitted_tables = Vec::new();
     let (mut sl, mut so, mut ss) = (false, false, false);
@@ -1058,7 +1081,7 @@ pub fn read_native_3dm(bytes: &[u8]) -> R<Native3dmGeometryFile> {
                             layers.push(l);
                         }
                         (0x10000013, 0x20008070) => {
-                            let o = object(n, unit)?;
+                            let o = object(n, unit, version, &mut identity_budget)?;
                             if !ids.insert(o.id) {
                                 return Err(bad("duplicate object identity"));
                             }

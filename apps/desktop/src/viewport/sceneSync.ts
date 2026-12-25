@@ -570,7 +570,7 @@ export function syncInteractivePreview(ctx: ViewportSceneSyncContext): void {
   (interactivePreview.guideLines ?? []).forEach((guide: any, gi: number) => {
     const from = new THREE.Vector3(guide.from[0], guide.from[1], guide.from[2]);
     const to = new THREE.Vector3(guide.to[0], guide.to[1], guide.to[2]);
-    if (from.distanceToSquared(to) < 1e-12) return;
+    if (!guide.infiniteDirection && from.distanceToSquared(to) < 1e-12) return;
     const geo = new THREE.BufferGeometry().setFromPoints([from, to]);
     const guideColor = referenceCue ? new THREE.Color(PENCIL_REFERENCE_COLOR)
       : pencilColorAxis === null ? new THREE.Color(guide.color ?? 0xf5b93d)
@@ -597,6 +597,23 @@ export function syncInteractivePreview(ctx: ViewportSceneSyncContext): void {
       });
     }
     const line = new THREE.Line(geo, mat);
+    if(guide.infiniteDirection){
+      // Determine the visible interval of an unbounded line independently for
+      // each rendered pane. No document scale heuristic, no display bounds
+      // reused as geometric evidence. Local vertex coords retain precision.
+      const axis=new THREE.Vector3().fromArray(guide.infiniteDirection),cam=new THREE.Vector3();
+      geo.setFromPoints([axis.clone().negate(),axis]);line.frustumCulled=false;
+      line.onBeforeRender=(_renderer,_scene,camera)=>{
+        camera.getWorldPosition(cam);
+        const c=camera as THREE.PerspectiveCamera|THREE.OrthographicCamera;
+        const ortho=c as THREE.OrthographicCamera,persp=c as THREE.PerspectiveCamera;
+        const span=ortho.isOrthographicCamera
+          ? Math.hypot((ortho.right-ortho.left)/ortho.zoom,(ortho.top-ortho.bottom)/ortho.zoom,c.far)
+          : c.far*Math.hypot(1,1/persp.projectionMatrix.elements[0]!,1/persp.projectionMatrix.elements[5]!);
+        const t=cam.sub(from).dot(axis);line.position.copy(from).addScaledVector(axis,t);
+        line.scale.setScalar(span);line.updateMatrixWorld(true);
+      };
+    }
     line.name = `preview_guide_${gi}`;
     line.renderOrder = 10;
     if (isDashed) line.computeLineDistances();

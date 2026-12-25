@@ -407,7 +407,7 @@ fn batch_affine(op: &BatchTransformV2) -> Result<Affine> {
         RotateAngle { .. } | MirrorPlane { .. } | ScaleAxis { .. } | ScalePlane { .. } => {
             Err(refusal("handled by general float affine path"))
         }
-        Align { .. } | SetPt { .. } => Err(refusal("requires geometry-specific anchors")),
+        Align { .. } | AlignAlong { .. } | SetPt { .. } => Err(refusal("requires geometry-specific anchors")),
     }
 }
 
@@ -612,6 +612,7 @@ impl GeneralAffine {
 pub(super) fn transform_batch_point(point: Vec3, op: &BatchTransformV2) -> Result<Vec3> {
     checked_point(point)?;
     let out = match op {
+        BatchTransformV2::AlignAlong {world_direction,world_reference,..}=>super::session_batch_body::align_direction::Direction::new(*world_direction,*world_reference)?.point(point)?,
         BatchTransformV2::Align {
             world_axis,
             world_coordinate,
@@ -650,6 +651,7 @@ pub(super) fn transform_batch_curve(curve: &Curve3D, op: &BatchTransformV2) -> R
     use BatchTransformV2::*;
     let out = match op {
         SetPt { axes, world_point } => set_pt(curve, *axes, *world_point)?,
+        AlignAlong {world_direction,world_reference,anchor}=>super::session_batch_body::align_direction::Direction::new(*world_direction,*world_reference)?.curve(curve,*anchor)?,
         Align {
             world_axis,
             anchor,

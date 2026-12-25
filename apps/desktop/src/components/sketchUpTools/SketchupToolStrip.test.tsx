@@ -23,7 +23,7 @@ it("does not arm unidentified or order-sensitive tools; materials falls back tru
   expect(html).toMatch(/data-sketchup-tool="letters"[^>]*aria-disabled="true"/);
   expect(html).toContain("Open the existing Properties panel; does not paint faces.");
   const materials=renderToStaticMarkup(<SketchupToolStrip {...base} onMaterials={()=>{}} onProperties={()=>{}}/>);
-  expect(materials).toContain("Open Materials; does not paint on click.");
+  expect(materials).toContain("Choose a finish in Materials to paint a face.");
   expect(materials).not.toContain("Open the existing Properties panel");
   expect(base.onRunCommand).not.toHaveBeenCalled();
 });

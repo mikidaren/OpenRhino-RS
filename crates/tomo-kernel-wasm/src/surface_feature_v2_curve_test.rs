@@ -341,7 +341,7 @@ fn extrude_both_sides_refuses_unsupported_inputs_without_preparing_single_sided_
         (both_sides_rect(0.),json!({"bothSides":"Yes"})),
         (both_sides_rect(0.),json!({"distance":0.})),
         (both_sides_rect(1e-12),json!({})),
-        (surface_session("circle",vec![circle("source",Plane::xy(),1.)]),json!({})),
+        (surface_session("circle",vec![circle("source",Plane::xy(),1.)]),json!({"frame":Plane::yz()})),
     ] {
         let mut q=f.clone(); q.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
         let before=s.export_checkpoint_json().unwrap();
@@ -414,4 +414,110 @@ fn extrude_both_sides_vertical_workplane_prepared_result_cannot_commit_on_stale_
     assert_eq!(b.vertices.len(),8);
     assert!(doc.entity(&EntityIdV2("other".into())).is_some());
     assert!(doc.entity(&EntityIdV2("source".into())).is_some());
+}
+
+#[test]
+fn native_circle_both_sides_uses_source_frame_arc_supports_and_one_reversible_import() {
+    use tomo_nurbs::brep::v2::Surface3D;
+    let center=Vec3::new(-5.000005006424701,-2.9999971478851464,3.);
+    let source_frame=Plane { origin:center,..Plane::xy() };
+    for (d,reverse) in [(2.,false),(-2.,false),(2.,true)]{
+        let work=Plane { origin:Vec3::new(0.,0.,3.), y_axis:if reverse {-Vec3::unit_y()} else {Vec3::unit_y()},
+            normal:if reverse {-Vec3::unit_z()} else {Vec3::unit_z()}, ..Plane::xy() };
+        let mut doc=surface_session("live-circle",vec![circle("source",source_frame,4.)]);
+        let src=EntityIdV2("source".into());
+        let before=doc.export_checkpoint_json().unwrap();
+        let original=curve(&doc,&src).unwrap().clone();
+        let req=json!({"type":"extrude_curve","bodyId":"tube","profile":"source","frame":work,
+            "distance":d,"bothSides":true}).to_string();
+        let command=prepare_surface_feature(&doc,&req).unwrap();
+        assert!(matches!(&command,KernelCommandV2::ImportBrep{..}));
+        assert_eq!(doc.export_checkpoint_json().unwrap(),before);
+        doc.execute_at(1,command).unwrap();
+        let b=imported_body(&doc,"tube");
+        tomo_nurbs::brep::v2::validate::validate(&b,1e-9).unwrap();
+        assert_eq!(b.shells.len(),1);assert_eq!(b.shells[0].kind,ShellKind::Outer);
+        let m=tomo_nurbs::brep::v2::measure::volume_centroid(&b,1e-9).unwrap();
+        assert!((m.volume-64.*PI).abs()<1e-9);assert!(m.centroid.distance(center)<1e-9);
+        let mut caps=vec![];let mut sides=vec![];let mut edges=vec![];
+        for f in &b.faces{
+            match &f.surface {
+                Surface3D::Plane{frame:p}=>caps.push(p.origin.z),
+                Surface3D::ExtrudedSurface{profile:Curve3D::Arc{frame:p,radius,angles},displacement}=>{
+                    assert_eq!(p.origin,center-work.normal*d);assert_eq!((*radius,p.normal),(4.,source_frame.normal));
+                    assert_eq!(*displacement,work.normal*(2.*d));assert_eq!(f.domain.u,*angles);
+                    sides.push((angles.min,angles.max));
+                }
+                _=>panic!("expected arc extrusions and planar caps")
+            }
+        }
+        for e in &b.edges{
+            if let Curve3D::Arc{frame:p,radius,angles}=&e.curve{
+                assert_eq!(*radius,4.);assert_eq!(p.origin.x,center.x);assert_eq!(p.origin.y,center.y);
+                assert_eq!(p.normal,source_frame.normal);assert_eq!(e.domain,*angles);
+                edges.push((p.origin.z,angles.min,angles.max));
+            }
+        }
+        caps.sort_by(f64::total_cmp);sides.sort_by(|a,b|a.0.total_cmp(&b.0));
+        edges.sort_by(|a,b|a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        assert_eq!(caps,vec![1.,5.]);assert_eq!(sides,vec![(0.,PI),(PI,2.*PI)]);
+        assert_eq!(edges,vec![(1.,0.,PI),(1.,PI,2.*PI),(5.,0.,PI),(5.,PI,2.*PI)]);
+        for c in &b.coedges {
+            let twin=b.coedges.iter().find(|other|Some(&other.id)==c.twin.as_ref()).unwrap();
+            assert_eq!(twin.twin.as_ref(),Some(&c.id));assert_eq!(twin.edge,c.edge);assert_ne!(twin.orientation,c.orientation);
+        }
+        let mut cold=KernelSessionV2::import_checkpoint_json("cold",&doc.export_checkpoint_json().unwrap()).unwrap();
+        assert_eq!(curve(&cold,&src).unwrap(),&original);
+        cold.execute_at(2,KernelCommandV2::Undo{}).unwrap();assert!(cold.entity(&EntityIdV2("tube".into())).is_none());
+        assert_eq!(curve(&cold,&src).unwrap(),&original);
+        cold.execute_at(3,KernelCommandV2::Redo{}).unwrap();assert_eq!(imported_body(&cold,"tube"),b);
+    }
+}
+#[test]
+fn native_circle_both_sides_fails_closed_for_wrong_plane_open_or_invalid_radius() {
+    let dist=2.;
+    let s=surface_session("refuse",vec![circle("source",Plane::xy(),4.)]);
+    let before=s.export_checkpoint_json().unwrap();
+    for (work,solid) in [(Plane::yz(),true),(Plane{origin:Vec3::new(0.,0.,1e-12),..Plane::xy()},true),(Plane::xy(),false)]{
+        let req=json!({"type":"extrude_curve","bodyId":"bad","profile":"source","frame":work,"distance":dist,"bothSides":true,"solid":solid});
+        assert!(prepare_surface_feature(&s,&req.to_string()).is_err());
+    }
+    assert_eq!(s.export_checkpoint_json().unwrap(),before);
+    // Invalid radii are not presented as actual live circle entities. Check the
+    // underlying feature preparer separately, before any document mutation.
+    for radius in [0., -1., f64::NAN, f64::INFINITY, f64::MIN_POSITIVE] {
+        let source=Curve3D::Circle{frame:Plane::xy(),radius};
+        assert!(extrude(BodyId("bad".into()),&source,Plane::xy(),dist,Some(true),true,false).is_err());
+    }
+}
+
+#[test]
+fn circle_both_sides_decimal_center_and_rotated_chart_keep_source_pose_exactly_once() {
+    for basis in [
+        Plane {origin:Vec3::new(0.1,0.2,0.),..Plane::xy()},
+        Plane {x_axis:Vec3::new(0.6,0.8,0.),y_axis:Vec3::new(-0.8,0.6,0.),..Plane::xy()},
+    ] {
+        for distance in [2.,-2.]{
+            let mut doc=surface_session("intrinsic",vec![circle("src",basis,4.)]);
+            let source=curve(&doc,&EntityIdV2("src".into())).unwrap().clone();
+            let before=doc.export_checkpoint_json().unwrap();
+            let request=json!({"type":"extrude_curve","profile":"src","bodyId":"tube","frame":Plane::xy(),"distance":distance,"bothSides":true,"solid":true});
+            let edit=prepare_surface_feature(&doc,&request.to_string()).unwrap();
+            assert_eq!(doc.export_checkpoint_json().unwrap(),before);
+            doc.execute_at(1,edit).unwrap();let b=imported_body(&doc,"tube");
+            assert_eq!(b.placement,RigidPlacement::try_from(basis).unwrap());
+            assert_eq!(curve(&doc,&EntityIdV2("src".into())).unwrap(),&source);
+            let arcs=b.edges.iter().filter_map(|e|if let Curve3D::Arc{frame,radius,angles}=&e.curve{Some((frame,radius,angles))}else{None}).collect::<Vec<_>>();
+            assert_eq!(arcs.len(),4);
+            for (f,r,a) in arcs {
+                assert_eq!(*r,4.);assert_eq!(f.origin.x,0.);assert_eq!(f.origin.y,0.);assert_eq!(f.origin.z.abs(),2.);
+                assert_eq!(a.max-a.min,PI);
+            }
+            let m=tomo_nurbs::brep::v2::measure::volume_centroid(&b,TOL).unwrap();
+            assert!((m.volume-64.*PI).abs()<TOL);assert!(m.centroid.distance(basis.origin)<TOL);
+            let mut cold=KernelSessionV2::import_checkpoint_json("cold",&doc.export_checkpoint_json().unwrap()).unwrap();
+            cold.execute_at(2,KernelCommandV2::Undo{}).unwrap();assert!(cold.entity(&EntityIdV2("tube".into())).is_none());
+            cold.execute_at(3,KernelCommandV2::Redo{}).unwrap();assert_eq!(imported_body(&cold,"tube"),b);
+        }
+    }
 }

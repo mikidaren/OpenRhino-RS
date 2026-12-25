@@ -399,8 +399,21 @@ impl KernelSessionV2 {
             OffsetFace {
                 target,
                 signed_distance,
-            } => self.edit_protected_body(target.body, |b| {
-                edit::offset_face(b, &target.face, signed_distance, GEOMETRY_TOLERANCE)
+            } => self.edit_protected_body_with_fallback(target.body, |b| {
+                match edit::offset_face(b, &target.face, signed_distance, GEOMETRY_TOLERANCE) {
+                    Ok(done) => Ok((done, false)),
+                    Err(BrepV2Error::UnsupportedGeometry { .. }) => {
+                        super::super::edit_subobject::translate_face_rigid(
+                            b,
+                            &target.face,
+                            signed_distance,
+                            GEOMETRY_TOLERANCE,
+                            "offset_face",
+                        )
+                        .map(|done| (done, true))
+                    }
+                    Err(err) => Err(err),
+                }
             }),
             PartitionFaceRect{target,min_uv,max_uv,new_face}=>{
                 valid_id(&new_face.0,"partition face")?;
@@ -413,18 +426,60 @@ impl KernelSessionV2 {
             PushPull {
                 target,
                 signed_distance,
-            } => self.edit_protected_body(target.body, |b| {
-                edit::push_pull_face(b, &target.face, signed_distance, GEOMETRY_TOLERANCE)
+            } => self.edit_protected_body_with_fallback(target.body, |b| {
+                match edit::push_pull_face(b, &target.face, signed_distance, GEOMETRY_TOLERANCE) {
+                    Ok(done) => Ok((done, false)),
+                    Err(BrepV2Error::UnsupportedGeometry { .. }) => {
+                        super::super::edit_subobject::translate_face_rigid(
+                            b,
+                            &target.face,
+                            signed_distance,
+                            GEOMETRY_TOLERANCE,
+                            "push_pull_face",
+                        )
+                        .map(|done| (done, true))
+                    }
+                    Err(err) => Err(err),
+                }
             }),
-            PushPullWithMode{target,signed_distance,mode}=>self.edit_protected_body(target.body,|b|match mode{
-                super::super::command::KernelPushPullModeV2::Extrude=>edit::push_pull_partition_extrude(b,&target.face,signed_distance,GEOMETRY_TOLERANCE),
-                super::super::command::KernelPushPullModeV2::Extend=>edit::push_pull_extend(b,&target.face,signed_distance,GEOMETRY_TOLERANCE),
+            PushPullWithMode{target,signed_distance,mode}=>self.edit_protected_body_with_fallback(target.body,|b|match mode{
+                super::super::command::KernelPushPullModeV2::Extrude=>{
+                    match edit::push_pull_partition_extrude(b,&target.face,signed_distance,GEOMETRY_TOLERANCE){
+                        Ok(done)=>Ok((done,false)),
+                        Err(BrepV2Error::UnsupportedGeometry{..})=>match edit::push_pull_face(b,&target.face,signed_distance,GEOMETRY_TOLERANCE){
+                            Ok(done)=>Ok((done,false)),
+                            Err(BrepV2Error::UnsupportedGeometry{..})=>super::super::edit_subobject::translate_face_rigid(b,&target.face,signed_distance,GEOMETRY_TOLERANCE,"push_pull_face").map(|done|(done,true)),
+                            Err(err)=>Err(err),
+                        },
+                        Err(err)=>Err(err),
+                    }
+                }
+                super::super::command::KernelPushPullModeV2::Extend=>{
+                    match edit::push_pull_extend(b,&target.face,signed_distance,GEOMETRY_TOLERANCE){
+                        Ok(done)=>Ok((done,false)),
+                        Err(BrepV2Error::UnsupportedGeometry{..})=>super::super::edit_subobject::translate_face_rigid(b,&target.face,signed_distance,GEOMETRY_TOLERANCE,"push_pull_extend").map(|done|(done,true)),
+                        Err(err)=>Err(err),
+                    }
+                }
             }),
             MoveEdge {
                 target,
                 local_displacement,
-            } => self.edit_protected_body(target.body, |b| {
-                edit::move_edge(b, &target.edge, local_displacement, GEOMETRY_TOLERANCE)
+            } => self.edit_protected_body_with_fallback(target.body, |b| {
+                match edit::move_edge(b, &target.edge, local_displacement, GEOMETRY_TOLERANCE) {
+                    Ok(done) => Ok((done, false)),
+                    Err(BrepV2Error::UnsupportedGeometry { .. }) => {
+                        super::super::edit_subobject::translate_edge_rigid(
+                            b,
+                            &target.edge,
+                            local_displacement,
+                            GEOMETRY_TOLERANCE,
+                            "move_edge",
+                        )
+                        .map(|done| (done, true))
+                    }
+                    Err(err) => Err(err),
+                }
             }),
             Cap { target, new_face } => self.edit_body(target.body, |b| {
                 edit::cap(b, &target.edge, new_face, GEOMETRY_TOLERANCE)

@@ -1,3 +1,4 @@
+import {boundOffsetSourceV2,boundOffsetObjectIdsV2,decodeBoundOffsetV2,boundOffsetPublishedV2,type BoundOffsetBindingV2,type BoundOffsetSourceV2} from "./boundOffsetBindingV2";
 import {exactExtrudeBatchExpectedV2,isExactExtrudeBatchV2,matchesExactExtrudeBatchChangeV2,matchesExactExtrudeBatchProjectionV2,type ExactExtrudeBatchExpectedV2} from "./exactExtrudeBatchReceiptV2";
 import {isLayerCreationCommandV2,layerCreationIdentityV2,layerCreationIdentitiesV2,layerCreationDisplayKindV2,matchesLayerCreationChangeV2,matchesLayerCreationProjectionV2} from "./exactLayerCreationV2";
 import {m2PreviewPlan,m2PreviewIds,m2PreviewRows} from "./m2PreviewV2";
@@ -15,12 +16,12 @@ export type ExactAuthoringLeaseV2 = Readonly<{ documentId: string; revision: num
 type PreviewOwnerV2 = Readonly<ExactAuthoringLeaseV2 & {owner:string;generation:number}>;
 export type ExactPreviewLeaseV2 = PreviewOwnerV2 & Readonly<{bodyId:string}>;
 export type ExactPreviewOutputV2 = Readonly<{id:string;kind:"body"|"curve"|"point"}>;
-export type ExactPreviewOutputsLeaseV2 = PreviewOwnerV2 & Readonly<{outputs:readonly ExactPreviewOutputV2[]}>;
+export type ExactPreviewOutputsLeaseV2 = PreviewOwnerV2 & Readonly<{outputs:readonly ExactPreviewOutputV2[];boundOffset?:BoundOffsetBindingV2}>;
 /** A distinct replacement contract; additive previews cannot acknowledge or commit it. */
 export type ExactUnionPreviewLeaseV2 = ExactPreviewOutputsLeaseV2 & Readonly<{unionOperands:readonly string[]}>;
 type PreviewTokenV2 = ExactPreviewLeaseV2 | ExactPreviewOutputsLeaseV2 | ExactUnionPreviewLeaseV2;
 type SinglePreviewTargetV2 = {bodyId:string;layerPeekKind?:ExactPreviewOutputV2["kind"];curveSources?:readonly string[];m2?:NonNullable<ReturnType<typeof m2PreviewPlan>>};
-type MultiPreviewTargetV2 = Pick<ExactPreviewOutputsLeaseV2,"outputs">&{stillCurrent:()=>boolean;unionOperands?:readonly string[];extrude?:ExactExtrudeBatchExpectedV2};
+type MultiPreviewTargetV2 = Pick<ExactPreviewOutputsLeaseV2,"outputs">&{boundSource?:BoundOffsetSourceV2;stillCurrent:()=>boolean;unionOperands?:readonly string[];extrude?:ExactExtrudeBatchExpectedV2};
 type UnionPreviewTargetV2 = MultiPreviewTargetV2 & {unionOperands:readonly string[]};
 type OffsetSideReadV2 = {previewLease:WirePreviewLeaseV2;source:string;pick:readonly [number,number]};
 type PreviewReadV2 = {previewLease:WirePreviewLeaseV2}&({entityId:string}|{entityIds:readonly string[]});
@@ -59,7 +60,7 @@ type ActivePreviewV2<T> = {lease:PreviewTokenV2;wire:WirePreviewLeaseV2;rendered
 export type ExactPreviewOutcomeV2<T,L extends PreviewTokenV2 = ExactPreviewLeaseV2> = Outcome |
   {kind:"preview";revision:number;lease:L;projection:T};
 type Phase = "new" | "ready" | "closed" | "pending" | "quarantined";
-const writePayload = {execute:"command",extrude_profile:"profile",loft_sections:"loft",planar_srf:"profile",bake_blueprint_exact:"blueprint",copy_bodies_translated:"transfers"} as const;
+const writePayload = {accept_dxf:"review",execute:"command",extrude_profile:"profile",loft_sections:"loft",planar_srf:"profile",bake_blueprint_exact:"blueprint",copy_bodies_translated:"transfers"} as const;
 type WriteOperation = keyof typeof writePayload;
 type Operation = "query_offset_preview_side" | "open" | "read" | "prepare_surface_feature" | "measure_angle" | "measure_curve_length" | WriteOperation | "close";
 type WritePayload = Partial<Record<typeof writePayload[WriteOperation],unknown>>;
@@ -165,7 +166,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       const rev = data.revision;
       if (data.ok !== true || data.result?.op !== op || data.documentId !== documentId ||
           !Number.isSafeInteger(rev) || !(rev === revision || (mutates(op) && rev === revision + 1)) ||
-          ((op === "planar_srf" || op === "bake_blueprint_exact" || op === "copy_bodies_translated") && rev !== revision + 1) ||
+          ((op==="accept_dxf" || op === "planar_srf" || op === "bake_blueprint_exact" || op === "copy_bodies_translated") && rev !== revision + 1) ||
           (mutates(op) && (data.result.reply?.revision !== rev || data.result.reply?.base_revision !== revision)))
         return invalid;
       return {ok:true,revision:rev,data};
@@ -297,6 +298,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       extrude?projection=>matchesExactExtrudeBatchProjectionV2(extrude,projection):undefined,output?.kind==="edited"?output.change:undefined);
   }
 
+  const acceptDxf=(expected:ExactAuthoringLeaseV2,review:{token:string})=>dispatchWrite(expected,"accept_dxf",review);
   const execute=(expected:ExactAuthoringLeaseV2,command:unknown,signal?:AbortSignal)=>
     dispatchWrite(expected,"execute",command,signal);
   const extrudeProfile = (expected: ExactAuthoringLeaseV2, profile: unknown, signal?: AbortSignal) =>
@@ -468,11 +470,13 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       native.owner!==owner||native.base_revision!==revision||!Number.isSafeInteger(native.generation)||native.generation<1||
       (priorWire&&(priorWire.session!==native.session||priorWire.generation>=native.generation)))return quarantine("none");
     const wire=Object.freeze({session:native.session,owner,generation:native.generation,base_revision:revision});
-    const pending=Object.freeze({...lease(),owner,generation:wire.generation,
+    let pending=Object.freeze({...lease(),owner,generation:wire.generation,
       ...("outputs" in target?{outputs:target.outputs,
         ...(target.unionOperands?{unionOperands:target.unionOperands}:{})}:{bodyId:target.bodyId})}) as PreviewTokenV2;
     activePreview={lease:pending,wire,rendered:false,stillCurrent};
     const changed=output.change;
+    const bound="outputs" in target?target.boundSource:undefined;
+    const boundIds=bound&&"outputs" in target?boundOffsetObjectIdsV2(target.outputs,changed):undefined;
     const m2="bodyId" in target?target.m2:undefined;
     const requested=m2?m2PreviewIds(m2,changed):undefined;
     if(isLayerCreationCommandV2(command)){
@@ -483,7 +487,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     if(m2){
       if(!requested)return rejectPreview("invalidPreviewTarget");
     }else if("outputs" in target){
-      if(!(target.extrude?matchesExactExtrudeBatchChangeV2(target.extrude,changed):"unionOperands" in pending?unionReplacementChangeV2(pending,changed):onlyOutputUpsertsV2(target.outputs,changed)))
+      if(!(bound?!!boundIds:target.extrude?matchesExactExtrudeBatchChangeV2(target.extrude,changed):"unionOperands" in pending?unionReplacementChangeV2(pending,changed):onlyOutputUpsertsV2(target.outputs,changed)))
         return rejectPreview("invalidPreviewTarget");
     }else if(!Array.isArray(changed?.upserted)||!changed.upserted.includes(target.bodyId)||
        new Set(changed.upserted).size!==changed.upserted.length||
@@ -498,7 +502,13 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     if(!view.ok)return lost(view)?quarantine("none"):rejectPreview(view.code);
     if(signal?.aborted||!bindingMatches())return rejectPreview(signal?.aborted?"cancelled":"staleRevision");
     if(!previewAuthorityMatches(stillCurrent))return rejectPreview("stalePreviewAuthority");
-    const rows=(view.data as {result:{views?:unknown}}).result.views;
+    const result=(view.data as {result:{views?:unknown;offsetPairBinding?:unknown;documentGraph?:unknown}}).result;
+    if(bound&&boundIds&&"outputs" in pending){
+      const binding=decodeBoundOffsetV2(bound,wire,pending.outputs,boundIds,result.offsetPairBinding);
+      if(!binding||result.documentGraph!==undefined)return rejectPreview("invalidOffsetBinding");
+      pending=Object.freeze({...pending,boundOffset:binding});activePreview.lease=pending;
+    }else if(result.offsetPairBinding!==undefined)return rejectPreview("unexpectedOffsetBinding");
+    const rows=result.views;
     const expectedKinds=new Map(ids.map(o=>[o.id,o.kind]));
     if(m2?!m2PreviewRows(m2,requested!,rows):(!Array.isArray(rows)||rows.length!==ids.length||new Set(rows.map(row=>row?.entityId)).size!==ids.length||
        rows.some(row=>!expectedKinds.has(row?.entityId)||row?.display?.kind!==expectedKinds.get(row.entityId)||
@@ -563,7 +573,9 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     const e=command.edits[0];
     if(e.both_sides!==true||e.distance===null||!Number.isFinite(e.distance)||e.distance<=0)return rejected("invalidPreviewTarget");
     const outputs=[1,2].map(i=>({kind:"curve" as const,id:e.output_prefix+":"+i}));
-    const r=await previewOutputs(expected,e.output_prefix,outputs,command,stillCurrent);
+    const bound=boundOffsetSourceV2(committed?.projection,e.curve);
+    const r=bound?await previewTarget(expected,e.output_prefix,{outputs:Object.freeze(outputs.map(o=>Object.freeze(o))),stillCurrent,boundSource:bound},command):
+      await previewOutputs(expected,e.output_prefix,outputs,command,stillCurrent);
     if(r.kind!=="preview")return r;
     const {lease:token,projection}=r;
     const source=e.curve;
@@ -666,10 +678,11 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     revision=r.revision;
     const output=executeOutput(r);
     if(output?.kind!=="edited"||("outputs" in token&&!("unionOperands" in token?
-      unionReplacementChangeV2(token,output.change):onlyOutputUpsertsV2(token.outputs,output.change))))
+      unionReplacementChangeV2(token,output.change):token.boundOffset?!!boundOffsetObjectIdsV2(token.outputs,output.change,token.boundOffset.objects):onlyOutputUpsertsV2(token.outputs,output.change))))
       return quarantine("committed");
+    const bound="outputs" in token?token.boundOffset:undefined;
     activePreview=undefined;
-    return readAndPublish("committed",signal,undefined,output.change);
+    return readAndPublish("committed",signal,bound?view=>boundOffsetPublishedV2(view,bound):undefined,output.change);
   }
   const cancelPreview=(expected:ExactAuthoringLeaseV2,token:ExactPreviewLeaseV2)=>cancelPreviewTarget(expected,token);
   const cancelPreviewOutputs=(expected:ExactAuthoringLeaseV2,token:ExactPreviewOutputsLeaseV2)=>cancelPreviewTarget(expected,token);
@@ -745,5 +758,5 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     settle("closed");
     return {kind:"closed",revision};
   }
-  return {open,stageOpen,refresh,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,previewUnionReplacement,markPreviewUnionReplacementRendered,commitPreviewUnionReplacement,peekCornerConnector,peekOffsetCurve,prepareOffsetPair,peekLayerBox,peekLayerBody,peekLayerGeometry,peekM2,peekExtrudeOutputs,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
+  return {open,stageOpen,refresh,acceptDxf,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,previewUnionReplacement,markPreviewUnionReplacementRendered,commitPreviewUnionReplacement,peekCornerConnector,peekOffsetCurve,prepareOffsetPair,peekLayerBox,peekLayerBody,peekLayerGeometry,peekM2,peekExtrudeOutputs,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
 }

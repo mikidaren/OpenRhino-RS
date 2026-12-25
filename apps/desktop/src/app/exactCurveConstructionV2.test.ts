@@ -60,6 +60,30 @@ describe("live exact curve construction",()=>{
     expect(f.execute).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["typed","mouse"] as const)("routes a live circle %s through the signed-height native preview owner only",async(input)=>{
+    let mode:InteractiveSessionState|null=null;const getMode=():InteractiveSessionState|null=>mode;
+    const hover=vi.fn((_r:unknown)=>{}),confirm=vi.fn(async(_r:unknown)=>true),cancel=vi.fn(),execute=vi.fn(),prepare=vi.fn();
+    const cache={entityId:pick.entityId,representation:"conic_polyline" as const,placement:frame,positions:[[2,0,0],[0,2,0],[-2,0,0],[2,0,0]] as const};
+    const t=createExactCurveConstructionV2({current:()=>pick,resolve:p=>p===pick?cache:undefined,selected:()=>undefined,
+      session:getMode,setSession:v=>{mode=v;},prepare,execute,mintId:()=>"new",report:()=>{},circleHeight:{hover,confirm,cancel,invalidate:()=>{}}});
+    t.start("ExtrudeCrv","","m",frame);t.pick(pick);expect(getMode()).toBeNull();t.finish();
+    getMode()!.exactCurveConstruction!.text("BothSides=Yes");const cap=getMode()!.exactCurveConstruction!;
+    cap.hover!([2,0,3]);expect(hover.mock.lastCall?.[0]).toMatchObject({pick,frame,distance:3});
+    if(input==="mouse")cap.point([2,0,-2]);else cap.text("-2m");
+    await flush();expect(confirm).toHaveBeenCalledOnce();expect(confirm).toHaveBeenCalledWith(expect.objectContaining({pick,frame,distance:-2}));
+    expect(execute).not.toHaveBeenCalled();expect(prepare).not.toHaveBeenCalled();expect(getMode()).toBeNull();
+  });
+  it("routes command-bar Escape to exactly the owner of a circular height hover",()=>{
+    let mode:InteractiveSessionState|null=null;const get=():InteractiveSessionState|null=>mode;
+    const cancel=vi.fn(),hover=vi.fn(),confirm=vi.fn(),execute=vi.fn(),prepare=vi.fn();
+    const cache={entityId:pick.entityId,representation:"conic_polyline" as const,placement:frame,positions:[[2,0,0],[0,2,0],[-2,0,0]] as const};
+    const t=createExactCurveConstructionV2({current:()=>pick,resolve:p=>p===pick?cache:undefined,selected:()=>pick,
+      session:get,setSession:v=>{mode=v;},prepare,execute,mintId:()=>"new",report:()=>{},circleHeight:{hover,confirm,cancel,invalidate:()=>{}}});
+    t.start("ExtrudeCrv","BothSides=Yes","m",frame);const old=get()!;
+    old.exactCurveConstruction!.hover!([2,0,3]);expect(hover).toHaveBeenCalledOnce();
+    old.exactDocumentCancel!();expect(cancel).toHaveBeenCalledOnce();expect(get()).toBeNull();
+    old.exactDocumentCancel!();expect(cancel).toHaveBeenCalledOnce();expect(execute).not.toHaveBeenCalled();
+  });
   const edgeArchive=(id:string,d:number,kind="line",bottom=-d)=>({kind:"prepared",command:{
     type:"import_brep",archive:JSON.stringify({schema:"tomo.brep/2",id,placement:frame,
       edges:[{curve:{kind,start:vec(1,2,bottom),end:vec(1,2,d)}}]})

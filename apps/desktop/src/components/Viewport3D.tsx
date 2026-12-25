@@ -23,7 +23,7 @@ import type { FaceDragState, GumballNumericEntry } from "../viewport/gumballGest
 import {type ExactGumballCommitV2,type ExactGumballSelectionV2} from "../app/exactGumballInteractionV2";
 import type {ExactCurvePickV2} from "../viewport/kernelReadDisplay";
 import type {KernelDisplayPickV2} from "../app/kernelReadProjectionV2";
-import {exactPointerScaleFactorV2} from "../viewport/exactInteractionV2";
+import {exactObjectQuaternionV2,exactPointerScaleFactorV2} from "../viewport/exactInteractionV2";
 import { type KernelViewportBinding, type KernelViewportV2Binding } from "../viewport/kernelReadDisplay";
 import { mountViewportGumball, syncGumballGeometry } from "../viewport/viewportGumballController";
 import { ViewportHeatmapLegend } from "./ViewportHeatmapLegend";
@@ -36,6 +36,7 @@ import { ViewportGumballNumericHud } from "./ViewportGumballNumericHud";
 import { ViewportGumballFeedback } from "./ViewportGumballFeedback";
 import { ViewportClippingHud } from "./ViewportClippingHud";
 import { ViewportChrome } from "./ViewportChrome";
+import { GumballContextMenu } from "./GumballContextMenu";
 import { ViewportDropOverlay } from "./ViewportDropOverlay";
 import { useViewportFileDrop } from "./useViewportFileDrop";
 import { buildKernelViewportResidentV2 } from "../app/kernelViewportV2";
@@ -172,7 +173,7 @@ export interface Viewport3DProps {
   kernelViewportV2?:KernelViewportV2Binding;
   readExactRootSelectionRef?:ExactRootSelectionReadRefV2;
   exactUnionPreviewV2?:import("../viewport/exactUnionReplacementSceneV2").ExactUnionReplacementV2;
-  exactOutputPreviewV2?:import("../viewport/exactOutputsPreviewSceneV2").ExactOutputsPreviewV2;
+  exactOutputPreviewV2?:import("../viewport/exactOutputsPreviewSceneV2").ExactOutputPresentationV2;
   exactSolidPreviewV2?:Readonly<{cache:import("../app/kernelReadProjectionV2").KernelRenderCacheV2;rendered:()=>void}>;
   exactSelectionIntentV2?:"body"|"subObject";
   exactSubObjectsV2?:readonly import("../app/kernelReadProjectionV2").KernelDisplayPickV2[];
@@ -217,8 +218,9 @@ export interface Viewport3DProps {
   onViewportLayoutChange?: (layout: ViewportLayout) => void;
   onActiveModelPaneChange?: (preset:CameraPreset)=>void;
   onPickMixedGroup?: (id: string, mode: "replace" | "add" | "toggle" | "remove") => boolean; blueprintPreviewPick?: {ids: ReadonlySet<string>; pick(id:string):void};
-  onSampleMeshAppearance?: (id: string | null) => void;
+  onSampleMeshAppearance?: (id: string | null, face?:import("../app/kernelReadProjectionV2").KernelDisplayPickV2) => void;
   paintingWholeObject?: boolean;
+  paintingFace?:boolean;
   onSelectMeshes?: (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => void;
   onSelectCurves?: (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => void;
   onRepeatLastCommand?: () => void;
@@ -339,7 +341,7 @@ export default function Viewport3D({
   onViewportLayoutChange, onActiveModelPaneChange,
   onPickMixedGroup, blueprintPreviewPick,
   onSampleMeshAppearance,
-  paintingWholeObject=false,
+  paintingWholeObject=false,paintingFace=false,
   onSelectMeshes,
   onSelectCurves,
   onRepeatLastCommand,
@@ -414,6 +416,7 @@ export default function Viewport3D({
   /* Q-9B: explicit prop wins, otherwise fall back to the modeling aid. */
   const smartTrackOn = smartTrackEnabled ?? aids.smartTrack;
   const gumballSettings = useGumballSettings();
+  const [gumballMenu, setGumballMenu] = useState<{ x: number; y: number } | null>(null);
   const sceneResources = useViewportSceneResources();
   const {
     canvasWrapRef, rendererRef, kernelDisplayRef, sceneRef, cadRenderOwnerRef,
@@ -1318,7 +1321,7 @@ export default function Viewport3D({
         const speed = cloudDriftSpeed(q.cloudSpeed);
         const mode = displayModeRef.current;
         const trayColor = sketchUpTrayBackground(optionsRef.current,interactionProfileRef.current,mode);
-        const showClouds = !trayColor && q.volumetricClouds &&
+        const showClouds = !sceneRef.current?.userData.hdri && !trayColor && q.volumetricClouds &&
           (mode === "rendered" || mode === "concept" || mode === "shaded");
         dome.mesh.visible = showClouds;
         const pauseSky = showClouds && speed > 0 && canPauseSky;
@@ -1762,6 +1765,7 @@ export default function Viewport3D({
       settings:gumballSettings,subObjectSelection,selectedMeshIds,lockedMeshIds,selectedCurveIds,lockedCurveIds,
       records:recordsRef.current,curves:curveRecordsRef.current,blockAxisDeg,surfaceExtrude,wallCut,
       auxiliaryCanExtrude:!!(kernelViewportV2&&onBeginExactExtrudeV2&&canExactGumballExtrudeV2(exactGumballSelectionV2?.selection)),
+      auxiliaryQuaternion:()=>exactObjectQuaternionV2(exactGumballSelectionV2?.selection),
       auxiliary:()=>{
         if(exactGumballSelectionV2&&kernelViewportV2&&onBeginExactGumballV2){
           const box=kernelDisplayRef.current?.exactGumballTargetsV2(kernelViewportV2.view,exactGumballSelectionV2.selection,
@@ -1845,7 +1849,7 @@ export default function Viewport3D({
     frontRectangleRegionAt, curveCoversRectangleRim, pickSubObjectAt, singlePhysicalEdge,
     pickComponentEdges, computeMarqueeSelection, computeMarqueeCurveSelection, containerSize,
     exactUi, paneRectForPreset, cancelHandleDrag, cancelFaceDrag, altKeyHeldRef, latchFaceCopy,
-    ctrlKeyHeldRef, subObjectDragRef, gumballCopyRef, cancelGumballNumericInput, orbitingRef, invalidateDirectAltCopy:()=>quadFrames.invalidate(),
+    ctrlKeyHeldRef, subObjectDragRef, gumballCopyRef, cancelGumballNumericInput, orbitingRef, invalidateDirectAltCopy:()=>quadFrames.invalidate(), onOpenGumballMenu:setGumballMenu,
   },viewportDirectionLockRef);
 
   const {handleTabDoubleClick,handlePresetPillDoubleClick}=useViewportCameraActions({
@@ -1895,7 +1899,7 @@ export default function Viewport3D({
       />
 
       <ViewportWholeObjectPaintCue
-        paintingWholeObject={paintingWholeObject}
+        paintingWholeObject={paintingWholeObject} paintingFace={paintingFace}
         isZh={isZh}
       />
       <ViewportHeatmapLegend
@@ -1977,6 +1981,7 @@ export default function Viewport3D({
         viewportLayout={viewportLayout}
         physicalEdgeSelection={physicalEdgeSelection}
       />
+      {gumballMenu && !interactiveSession && aids.gumball && <GumballContextMenu position={gumballMenu} isZh={isZh} onClose={() => setGumballMenu(null)} onResetPivot={resetCustomGumballPivot} />}
       <ViewportChrome
         allMeshes={allMeshes}
         allCurves={allCurves}

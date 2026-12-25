@@ -9,6 +9,8 @@ tomo-geom = { path = "../tomo-geom" }
 serde.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 thiserror.workspace = true
+# Bind a native identity witness to its actual object class bytes.
+sha2 = { version = "=0.11.3", default-features = false }
 
 [features]
 planar-step-proof = []

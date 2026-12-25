@@ -1,0 +1,114 @@
+//! Off-cardinal Align over actual native supports, with outward bounds on the
+//! accepted anchor and stored displacement. No display sampling/rebuilding.
+use super::*;
+use crate::brep::v2::{boolean::classify::CertifiedSolid,measure::{interval_norm,natural,Iv,Natural}};
+use BatchAlignAnchorV2 as Anchor;
+const TOL:f64=1e-7; // metres; absolute postcondition for the world placement
+type I3=[Iv;3];
+fn check(v:Iv)->Result<Iv>{
+    if v.lo.is_finite()&&v.hi.is_finite()&&v.lo<=v.hi{Ok(v)}
+    else{Err(unsupported("nonfinite projected native support").into())}
+}
+fn choose(lo:Iv,hi:Iv,a:Anchor)->Iv{match a{Anchor::Min=>lo,Anchor::Max=>hi,Anchor::Center=>lo.scale(0.5).plus(hi.scale(0.5))}}
+fn minmax<I:IntoIterator<Item=Iv>>(values:I,a:Anchor)->Result<Iv>{
+    let mut it=values.into_iter();
+    let first=check(it.next().ok_or_else(||unsupported("empty projected support"))?)?;
+    let(mut lo,mut hi)=(first,first);for val in it{let b=check(val)?;
+        lo=Iv{lo:lo.lo.min(b.lo),hi:lo.hi.min(b.hi)};
+        hi=Iv{lo:hi.lo.max(b.lo),hi:hi.hi.max(b.hi)};
+    }check(choose(lo,hi,a))
+}
+fn pm(c:Iv,r:Iv,a:Anchor)->Iv{match a{Anchor::Min=>c.minus(r),Anchor::Max=>c.plus(r),Anchor::Center=>c}}
+fn dot(a:I3,b:I3)->Iv{a[0].times(b[0]).plus(a[1].times(b[1])).plus(a[2].times(b[2]))}
+fn iv(v:Vec3)->I3{xyz(v).map(Iv::exact)}
+fn bounded(v:Iv,t:f64)->bool{v.lo.is_finite()&&v.hi.is_finite()&&v.lo>=-t&&v.hi<=t}
+pub(in super::super) struct Direction{n:Vec3,w:I3,q:Vec3}
+impl Direction{
+ pub(in super::super) fn new(raw:Vec3,q:Vec3)->Result<Self>{
+    if !finite(raw)||!finite(q){return Err(invalid("expected finite alignment direction and reference point").into());}
+    let scale=xyz(raw).map(f64::abs).into_iter().fold(0.,f64::max);
+    if scale==0.{return Err(invalid("alignment direction must be nonzero").into());}
+    let a=xyz(raw);let s=Iv::exact(scale);
+    let w=[Iv::exact(a[0]).deweight(s)?,Iv::exact(a[1]).deweight(s)?,Iv::exact(a[2]).deweight(s)?];
+    Ok(Self{n:vec(a.map(|x|x/scale)),w,q})
+ }
+ fn relative(&self,p:Vec3)->Iv{
+    let a=iv(p);let q=iv(self.q);
+    dot(self.w,std::array::from_fn(|i|a[i].minus(q[i])))
+ }
+ fn shift(&self,anchor:Iv)->Result<f64>{
+    let v=check(anchor)?;let t=-(v.lo*0.5+v.hi*0.5)/self.n.dot(self.n);
+    if !t.is_finite(){return Err(unsupported("alignment exceeds model coordinate range").into());}Ok(t)
+ }
+ fn apply(&self,p:Vec3,t:f64)->Result<Vec3>{
+    let before=xyz(p);let n=xyz(self.n);
+    let new=std::array::from_fn(|i|n[i].mul_add(t,before[i]));
+    for i in 0..3{let residual=Iv::exact(new[i]).minus(Iv::exact(before[i])).minus(self.w[i].scale(t));
+        if !bounded(residual,TOL*0.5){return Err(unsupported("stored alignment displacement exceeds engineering tolerance").into());}
+    }Ok(vec(new))
+ }
+ fn finish(&self,v:Iv)->Result<()>{
+    if !bounded(v,TOL){return Err(unsupported("cannot certify final alignment anchor within 0.1 micrometre").into());}Ok(())
+ }
+ pub(in super::super) fn point(&self,p:Vec3)->Result<Vec3>{
+    let new=self.apply(p,self.shift(self.relative(p))?)?;self.finish(self.relative(new))?;Ok(new)
+ }
+ fn curve_value(&self,c:&Curve3D,a:Anchor)->Result<Iv>{
+    match c{
+      Curve3D::Line{start,end}=>minmax([self.relative(*start),self.relative(*end)],a),
+      Curve3D::Circle{frame,radius}=>{
+        let r=interval_norm([dot(self.w,iv(frame.x_axis)),dot(self.w,iv(frame.y_axis)),Iv::exact(0.)]).scale(*radius);
+        check(pm(self.relative(frame.origin),r,a))
+      }
+      Curve3D::NurbsCurve{curve} if curve.degree==1 && curve.knots.len()==curve.control_points.len()+2
+        && curve.control_points.len()>=2 && curve.knots[0]==curve.knots[1]
+        && curve.knots[curve.knots.len()-2]==curve.knots[curve.knots.len()-1]
+        && curve.knots[1..curve.knots.len()-1].windows(2).all(|s|s[0]<s[1])=>{
+        // Clamped linear positive-weight spans traverse each full segment;
+        // all poles are attained. This is not a higher-degree control hull.
+        minmax(curve.control_points.iter().map(|p|self.relative(p.pos)),a)
+      }
+      _=>Err(unsupported("no certified directional extrema for this native curve's domain").into())
+    }
+ }
+ pub(in super::super) fn curve(&self,c:&Curve3D,a:Anchor)->Result<Curve3D>{
+    let t=self.shift(self.curve_value(c,a)?)?;let mut new=c.clone();match &mut new{
+      Curve3D::Line{start,end}=>{*start=self.apply(*start,t)?;*end=self.apply(*end,t)?;}
+      Curve3D::Circle{frame,..}=>frame.origin=self.apply(frame.origin,t)?,
+      Curve3D::NurbsCurve{curve}=>for p in &mut curve.control_points{p.pos=self.apply(p.pos,t)?;},
+      _=>return Err(unsupported("unsupported directional curve translation").into())
+    }
+    self.finish(self.curve_value(&new,a)?)?;Ok(new)
+ }
+ fn offset(&self,b:&BrepBodyV2,a:Anchor)->Result<Iv>{
+    let f=b.placement.frame();let local=[dot(self.w,iv(f.x_axis)),dot(self.w,iv(f.y_axis)),dot(self.w,iv(f.normal))];
+    let scalar=|p:Vec3|dot(local,iv(p));
+    if let Some(wall)=b.faces.iter().find(|v|matches!(v.surface,Surface3D::Cylinder{..})){
+        CertifiedSolid::from_body(b,GEOMETRY_TOLERANCE)?;
+        let Surface3D::Cylinder{frame,radius}=wall.surface else{unreachable!()};
+        let z=scalar(frame.normal);let axial=minmax([z.scale(wall.domain.v.min),z.scale(wall.domain.v.max)],a)?;
+        let radial=interval_norm([scalar(frame.x_axis),scalar(frame.y_axis),Iv::exact(0.)]).scale(radius);
+        return check(pm(scalar(frame.origin).plus(axial),radial,a))
+    }
+    if let Ok((_,s,kind))=natural(b,OP){
+        validate::validate(b,GEOMETRY_TOLERANCE)?;
+        let (x,y,z)=(scalar(s.x_axis),scalar(s.y_axis),scalar(s.normal));
+        let len=interval_norm([x,y,z]);let r=match kind{Natural::Sphere(r)=>len.scale(r),
+          Natural::Torus(major,minor)=>interval_norm([x,y,Iv::exact(0.)]).scale(major).plus(len.scale(minor))};
+        return check(pm(scalar(s.origin),r,a))
+    }
+    exact_planar_master(b)?;minmax(b.vertices.iter().map(|v|scalar(v.position)),a)
+ }
+ pub(in super::super) fn body(&self,b:&BrepBodyV2,a:Anchor)->Result<BrepBodyV2>{
+    let f=b.placement.frame();let offset=self.offset(b,a)?;
+    let t=self.shift(self.relative(f.origin).plus(offset))?;
+    let new=install_frame(b.clone(),Plane{origin:self.apply(f.origin,t)?,..f})?;
+    let out=new.placement.frame();if f.x_axis!=out.x_axis||f.y_axis!=out.y_axis||f.normal!=out.normal{
+        return Err(unsupported("native placement basis changed during alignment").into());
+    }
+    self.finish(self.relative(out.origin).plus(offset))?;Ok(new)
+ }
+}
+#[cfg(test)]
+#[path="session_align_direction_tests.rs"]
+mod tests;

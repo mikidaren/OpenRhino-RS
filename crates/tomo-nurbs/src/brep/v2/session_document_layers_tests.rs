@@ -28,6 +28,7 @@ fn layer(i: u32, parent: Option<u32>) -> DocumentLayerV2 {
 }
 fn fixture() -> DocumentGraphV2 {
     let material = DocumentMaterialV2 {
+        face_bindings: Vec::new(),
         id: id(10),
         name: "brick".into(),
         plugin_id: None,

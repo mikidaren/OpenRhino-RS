@@ -23,6 +23,7 @@ fn optional_document_id(raw: [u8; 16]) -> Option<DocumentIdV2> {
 
 fn material_document_row(m: &Native3dmMaterial) -> DocumentMaterialV2 {
     DocumentMaterialV2 {
+        face_bindings: Vec::new(),
         id: document_id(m.id),
         name: m.name.clone(),
         plugin_id: optional_document_id(m.plugin_id),
