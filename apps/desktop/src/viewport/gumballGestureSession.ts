@@ -171,10 +171,15 @@ export function createGumballGestureSession(host: GumballGestureHost) {
       // Moving along an edge translates its endpoints; MoveEdge offsets its
       // two support planes and therefore only accepts transverse displacement.
       const axis=handle.axisLocal.clone().applyQuaternion(pivot.quaternion).normalize();
-      const cache=sub.kind==="edge"&&handle.kind==="move"?view?.caches.find(c=>c.bodyId===sub.bodyId):undefined;
-      const tangent=cache&&exactSubGripFrameV2(cache,sub)?.tangent;
-      const alongEdge=tangent&&Math.abs(axis.dot(new THREE.Vector3(...tangent)))>=1-1e-8;
-      const isDirectGrip=handle.kind==="move"&&((sub.kind==="edge"&&!alongEdge)||(sub.kind==="face"&&handle.axisIndex===2));
+      const subCache=handle.kind==="move"&&(sub.kind==="edge"||sub.kind==="face")
+        ?view?.caches.find(c=>c.bodyId===sub.bodyId):undefined;
+      const subFrame=subCache&&exactSubGripFrameV2(subCache,sub);
+      const alongEdge=sub.kind==="edge"&&subFrame?.tangent&&
+        Math.abs(axis.dot(new THREE.Vector3(...subFrame.tangent)))>=1-1e-8;
+      const faceAlongNormal=sub.kind==="face"
+        ?(subFrame?axis.dot(new THREE.Vector3(...subFrame.normal))>=1-1e-6:handle.axisIndex===2)
+        :false;
+      const isDirectGrip=handle.kind==="move"&&((sub.kind==="edge"&&!alongEdge)||faceAlongNormal);
       if(!isDirectGrip){
         if(handle.kind==="move"||handle.kind==="plane"||handle.kind==="rotate"||handle.kind==="scale"){
           subTransform={pick:sub,snap:buildGumballSnapshot({mode:gumballModeForHandleKind(handle.kind),pivot,pickedMeshes:[],pickedCurves:[]}),translate:translateSub};

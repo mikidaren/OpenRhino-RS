@@ -885,6 +885,25 @@ impl KernelSessionV2 {
         self.edit_body(id,op)
     }
 
+    fn edit_protected_body_with_fallback(
+        &self,
+        id: BodyId,
+        op: impl FnOnce(&BrepBodyV2) -> std::result::Result<(edit::EditedBody, bool), BrepV2Error>,
+    ) -> Result<Option<EntityEdit>> {
+        let entity_id = EntityIdV2::from(&id);
+        self.check_editable_roots([&entity_id])?;
+        let (mut result, used_fallback) = op(self.body(&entity_id)?)?;
+        if used_fallback
+            && (!result.evolution.split.is_empty() || !result.evolution.created.is_empty())
+        {
+            self.freshen_generated_topology(
+                std::slice::from_mut(&mut result.body),
+                &mut result.evolution,
+            );
+        }
+        self.update_body(&entity_id, result.body, result.evolution)
+    }
+
     fn prepare_split(
         &self,
         body: BodyId,

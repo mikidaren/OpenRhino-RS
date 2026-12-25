@@ -120,6 +120,9 @@ export function createPointerPress(
     let pickedCurveId: string | null = null;
     let startedOnGrip = false;
     const ctrlKey = e.ctrlKey || e.metaKey;
+    const gumballRightHit = e.button === 2 && !e.altKey && !ctrlKey && !e.shiftKey &&
+      !interactiveAtDown && !sessionRef.current && !grabbedGumball &&
+      !!gumballRef.current?.pick(e.clientX, e.clientY);
     const ctrlShiftSub = e.button === 0 && !interactiveAtDown && !grabbedGumball &&
       isSubObjectPick({ctrlKey,shiftKey:e.shiftKey},capturedProfile,!!nativeSubDRef.current.postSelect);
     const exactComponentDrag = ctrlShiftSub && capturedProfile==="rhino" && ctrlKey && e.shiftKey && !e.altKey &&
@@ -174,7 +177,7 @@ export function createPointerPress(
       sessionAtDown: sessionRef.current,
       button: e.button,
       navigationDragged: false,
-      contextStart: e.button === 2 && !e.altKey && !sessionRef.current && !grabbedGumball &&
+      contextStart: e.button === 2 && !e.altKey && !sessionRef.current && !grabbedGumball && !gumballRightHit &&
         callbacksRef.current.onOpenViewportMenu ? e.timeStamp : undefined,
       orbitRecords: isOrbitDrag(capturedProfile, e) ? recordsRef.current : undefined,
       startX: e.clientX,
@@ -191,6 +194,7 @@ export function createPointerPress(
         nativeSubDRef.current.mode !== "face" && nativeSubDRef.current.mode !== "vertex" &&
         callbacksRef.current.onSelectComponentEdges ? recordsRef.current : undefined,
       startedOnGumball: grabbedGumball,
+      startedOnGumballRight: gumballRightHit,
       startedOnMeshId: pickedId,
       startedOnCurveId: pickedCurveId,
       startedOnEmpty:

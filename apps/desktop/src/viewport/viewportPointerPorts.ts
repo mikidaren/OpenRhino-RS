@@ -61,6 +61,7 @@ export interface DownInfo {
   edgeRecords?: MeshRecord[];
   selectionCtrlKey: boolean;
   startedOnGumball: boolean;
+  startedOnGumballRight?: boolean;
   startedOnMeshId: string | null;
   startedOnCurveId: string | null;
   startedOnEmpty: boolean;
@@ -113,6 +114,7 @@ type PointerCallback =
 /** Stable renderer/model mirrors shared with the pointer domain. Direct writes are limited to gesture state. */
 export interface PointerPorts {
   CAD_DISPLAY_PILOT: boolean;
+  onOpenGumballMenu?: (position: { x: number; y: number }) => void;
   invalidateDirectAltCopy?: () => void;
   activeGripRef: MutableRefObject<{ targetKind: "curve" | "subd"; targetId: string; pointIndex: number; } | null>;
   activePaneRef: MutableRefObject<CameraPreset>;
@@ -232,5 +234,5 @@ export type PointerFlowHost = Pick<PointerPorts,
   "singlePhysicalEdge" | "pickComponentEdges" | "computeMarqueeSelection" |
   "computeMarqueeCurveSelection" | "containerSize" | "exactUi" | "paneRectForPreset" |
   "cancelHandleDrag" | "cancelFaceDrag" | "altKeyHeldRef" | "latchFaceCopy" | "ctrlKeyHeldRef" |
-  "subObjectDragRef" | "gumballCopyRef" | "cancelGumballNumericInput" | "orbitingRef" | "invalidateDirectAltCopy"
+  "subObjectDragRef" | "gumballCopyRef" | "cancelGumballNumericInput" | "orbitingRef" | "invalidateDirectAltCopy" | "onOpenGumballMenu"
 > & ReturnType<typeof createViewportPointResolver>;

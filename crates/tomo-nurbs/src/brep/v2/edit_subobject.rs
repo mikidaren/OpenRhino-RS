@@ -401,7 +401,10 @@ fn refit_face_plane(
         n.y += (a.z - b.z) * (a.x + b.x);
         n.z += (a.x - b.x) * (a.y + b.y);
     }
-    let normal = norm(n).ok_or_else(|| unstable(op, "transformed face is degenerate"))?;
+    let mut normal = norm(n).ok_or_else(|| unstable(op, "transformed face is degenerate"))?;
+    if face.orientation == Orientation::Reversed {
+        normal = -normal;
+    }
     let origin = ring[0];
     // If any vertex moves out of plane, signal triangulation instead of rejecting.
     let plane_tol = tolerance.max(1e-6) * 16.0;
@@ -944,6 +947,68 @@ fn face_vertices(body: &BrepBodyV2, face: &Face) -> R<BTreeSet<VertexId>> {
     Ok(out)
 }
 
+pub(crate) fn translate_face_rigid(
+    body: &BrepBodyV2,
+    face_id: &FaceId,
+    signed_distance: f64,
+    tolerance: f64,
+    op: &'static str,
+) -> R<EditedBody> {
+    edit::check_distance(signed_distance, tolerance)?;
+    let face = body
+        .faces
+        .iter()
+        .find(|f| &f.id == face_id)
+        .ok_or_else(|| invalid(op, "face not found on body"))?;
+    let local_n = edit::normal(face, op)?;
+    let local_delta = local_n * signed_distance;
+    let vids = face_vertices(body, face)?;
+    let mut moved = BTreeMap::new();
+    for v in &body.vertices {
+        if vids.contains(&v.id) {
+            moved.insert(v.id.clone(), v.position + local_delta);
+        }
+    }
+    rebuild_planar_vertices(body, &moved, tolerance, op)
+}
+
+pub(crate) fn translate_edge_rigid(
+    body: &BrepBodyV2,
+    edge_id: &EdgeId,
+    local_displacement: Vec3,
+    tolerance: f64,
+    op: &'static str,
+) -> R<EditedBody> {
+    if !finite(local_displacement)
+        || local_displacement
+            .x
+            .abs()
+            .max(local_displacement.y.abs())
+            .max(local_displacement.z.abs())
+            <= tolerance
+    {
+        return Err(invalid(
+            op,
+            "expected a finite local displacement exceeding the edit tolerance",
+        ));
+    }
+    let edge = body
+        .edges
+        .iter()
+        .find(|e| &e.id == edge_id)
+        .ok_or_else(|| invalid(op, "edge not found on body"))?;
+    let mut moved = BTreeMap::new();
+    for vid in [&edge.start, &edge.end] {
+        let v = body
+            .vertices
+            .iter()
+            .find(|v| &v.id == vid)
+            .ok_or_else(|| invalid(op, "edge vertex not found"))?;
+        moved.insert(v.id.clone(), v.position + local_displacement);
+    }
+    rebuild_planar_vertices(body, &moved, tolerance, op)
+}
+
 /// Transform one planar face inside a closed planar B-Rep using Move, Rotate,
 /// or Scale and rebuild incident edges/planes/pcurves atomically.
 pub fn transform_face(
@@ -958,13 +1023,16 @@ pub fn transform_face(
         .iter()
         .find(|f| &f.id == face_id)
         .ok_or_else(|| invalid(OP, "face not found on body"))?;
-    let plane = plane_of(face, OP)?;
+    let _plane = plane_of(face, OP)?;
     if let BatchTransformV2::Move { world_displacement } = transform {
-        let world_normal = body.placement.world_vector(plane.normal)?;
+        let local_n = edit::normal(face, OP)?;
+        let world_normal = body.placement.world_vector(local_n)?;
         let len = dot(*world_displacement, *world_displacement).sqrt();
         let proj = dot(*world_displacement, world_normal);
         if len > tolerance && (proj.abs() - len).abs() <= tolerance.max(len * 1e-6) {
-            return edit::offset_face(body, face_id, proj, tolerance);
+            if let Ok(done) = edit::push_pull_face(body, face_id, proj, tolerance) {
+                return Ok(done);
+            }
         }
     }
     let vids = face_vertices(body, face)?;
@@ -1255,5 +1323,124 @@ mod tests {
         .unwrap();
         assert!(moved.body.faces.len() >= 6);
         super::super::validate::validate(&moved.body, 1e-6).unwrap();
+    }
+
+    #[test]
+    fn transform_face_normal_move_after_scale1d_slanted_walls_keeps_six_planar_faces() {
+        let b = unit_box();
+        let fid = top_face(&b);
+        let scaled = transform_face(
+            &b,
+            &fid,
+            &BatchTransformV2::ScaleAxis {
+                world_pivot: Vec3::new(1.0, 1.0, 2.0),
+                world_axis: Vec3::unit_x(),
+                factor: 0.5,
+            },
+            1e-6,
+        )
+        .unwrap();
+        assert_eq!(scaled.body.faces.len(), 6);
+        super::super::validate::validate(&scaled.body, 1e-6).unwrap();
+
+        let pushed = transform_face(
+            &scaled.body,
+            &fid,
+            &BatchTransformV2::Move {
+                world_displacement: Vec3::new(0.0, 0.0, 1.5),
+            },
+            1e-6,
+        )
+        .unwrap();
+        assert_eq!(pushed.body.faces.len(), 6);
+        super::super::validate::validate(&pushed.body, 1e-6).unwrap();
+        let top_f = pushed.body.faces.iter().find(|f| f.id == fid).unwrap();
+        let vs = face_vertices(&pushed.body, top_f).unwrap();
+        let xs: Vec<f64> = pushed
+            .body
+            .vertices
+            .iter()
+            .filter(|v| vs.contains(&v.id))
+            .map(|v| v.position.x)
+            .collect();
+        let zs: Vec<f64> = pushed
+            .body
+            .vertices
+            .iter()
+            .filter(|v| vs.contains(&v.id))
+            .map(|v| v.position.z)
+            .collect();
+        let x_span = xs.iter().cloned().fold(f64::MIN, f64::max)
+            - xs.iter().cloned().fold(f64::MAX, f64::min);
+        assert!((x_span - 1.0).abs() < 1e-6, "expected scaled X width 1.0, got {x_span}");
+        for z in zs {
+            assert!((z - 3.5).abs() < 1e-6, "expected top z 3.5, got {z}");
+        }
+    }
+
+    #[test]
+    fn translate_face_rigid_respects_reversed_face_orientation() {
+        let mut b = unit_box();
+        let fid = top_face(&b);
+        let fi = b.faces.iter().position(|f| f.id == fid).unwrap();
+        let Surface3D::Plane { frame } = b.faces[fi].surface else {
+            panic!("expected plane");
+        };
+        let flipped = Plane {
+            origin: frame.origin,
+            x_axis: frame.x_axis,
+            y_axis: -frame.y_axis,
+            normal: -frame.normal,
+        };
+        b.faces[fi].surface = Surface3D::Plane { frame: flipped };
+        b.faces[fi].orientation = Orientation::Reversed;
+        let outer_id = b.faces[fi].outer_loop.clone().unwrap();
+        let cids = b
+            .loops
+            .iter()
+            .find(|l| l.id == outer_id)
+            .unwrap()
+            .coedges
+            .clone();
+        let mut lo = [f64::INFINITY; 2];
+        let mut hi = [f64::NEG_INFINITY; 2];
+        for cid in cids {
+            let ci = b.coedges.iter().position(|c| c.id == cid).unwrap();
+            let PCurve2D::Line { start, end, domain } = b.coedges[ci].pcurve else {
+                panic!("expected line pcurve");
+            };
+            let s = [start[0], -start[1]];
+            let e = [end[0], -end[1]];
+            b.coedges[ci].pcurve = PCurve2D::Line {
+                start: s,
+                end: e,
+                domain,
+            };
+            for k in 0..2 {
+                lo[k] = lo[k].min(s[k]).min(e[k]);
+                hi[k] = hi[k].max(s[k]).max(e[k]);
+            }
+        }
+        b.faces[fi].domain = SurfaceDomain {
+            u: ParameterRange {
+                min: lo[0],
+                max: hi[0],
+            },
+            v: ParameterRange {
+                min: lo[1],
+                max: hi[1],
+            },
+        };
+        super::super::validate::validate(&b, 1e-6).unwrap();
+        let out = translate_face_rigid(&b, &fid, 1.0, 1e-6, "push_pull_face").unwrap();
+        let top_f = out.body.faces.iter().find(|f| f.id == fid).unwrap();
+        let vs = face_vertices(&out.body, top_f).unwrap();
+        for v in out.body.vertices.iter().filter(|v| vs.contains(&v.id)) {
+            assert!(
+                (v.position.z - 3.0).abs() < 1e-6,
+                "outward normal of flipped+reversed top face is +Z, so +1.0 moves z from 2.0 to 3.0, got {}",
+                v.position.z
+            );
+        }
     }
 }

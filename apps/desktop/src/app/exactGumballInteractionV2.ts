@@ -38,11 +38,62 @@ export function batchTransform(delta:GumballWorldDelta) {
     return {kind:"rotate_angle",world_pivot,world_axis:xyz(v.toArray()),radians:angle} as const;
   }
   const m=delta.scaleMatrix;
-  if(m&&(m.length!==9||!m.every(Number.isFinite)||
-    m.some((n,i)=>i%4!==0&&Math.abs(n)>1e-10*Math.max(1,...m.map(Math.abs)))))return;
-  const factors=m?[m[0],m[4],m[8]]:delta.scale;
+  if(m){
+    if(m.length!==9||!m.every(Number.isFinite))return;
+    const maxAbs=Math.max(1,...m.map(Math.abs));
+    const symTol=1e-9*maxAbs;
+    if(Math.abs(m[1]-m[3])>symTol||Math.abs(m[2]-m[6])>symTol||Math.abs(m[5]-m[7])>symTol)return;
+    const offDiagTol=1e-10*maxAbs;
+    if(Math.abs(m[1])<=offDiagTol&&Math.abs(m[2])<=offDiagTol&&Math.abs(m[5])<=offDiagTol){
+      const factors=[m[0],m[4],m[8]];
+      if(!factors.every(n=>n>0)||!factors.some(n=>Math.abs(n-1)>1e-12))return;
+      return {kind:"scale",world_pivot,factors:xyz(factors)} as const;
+    }
+    const D=[m[0]-1,m[1],m[2],m[3],m[4]-1,m[5],m[6],m[7],m[8]-1];
+    const tr=D[0]+D[4]+D[8];
+    const factor1d=1+tr;
+    if(factor1d>0&&Math.abs(tr)>1e-12){
+      const u=unitFromMaxRow(D);
+      if(u){
+        const errTol=1e-8*Math.max(1,Math.abs(tr));
+        let ok=true;
+        for(let i=0;i<3;i++)for(let j=0;j<3;j++)if(Math.abs(D[i*3+j]-tr*u[i]*u[j])>errTol){ok=false;break;}
+        const proj=dot3(u,[D[0]*u[0]+D[1]*u[1]+D[2]*u[2],D[3]*u[0]+D[4]*u[1]+D[5]*u[2],D[6]*u[0]+D[7]*u[1]+D[8]*u[2]]);
+        if(ok&&proj/tr>0)return {kind:"scale_axis",world_pivot,world_axis:xyz(u),factor:factor1d} as const;
+      }
+    }
+    const s=tr/2;
+    const factor2d=1+s;
+    if(factor2d>0&&Math.abs(s)>1e-12){
+      const E=[s-D[0],-D[1],-D[2],-D[3],s-D[4],-D[5],-D[6],-D[7],s-D[8]];
+      const n=unitFromMaxRow(E);
+      if(n){
+        const errTol=1e-8*Math.max(1,Math.abs(s));
+        let ok=true;
+        for(let i=0;i<3;i++)for(let j=0;j<3;j++)if(Math.abs(E[i*3+j]-s*n[i]*n[j])>errTol){ok=false;break;}
+        if(ok)return {kind:"scale_plane",world_pivot,world_normal:xyz(n),factor:factor2d} as const;
+      }
+    }
+    return;
+  }
+  const factors=delta.scale;
   if(!factors.every(n=>n>0)||!factors.some(n=>Math.abs(n-1)>1e-12))return;
   return {kind:"scale",world_pivot,factors:xyz(factors)} as const;
+}
+
+function dot3(a:readonly [number,number,number],b:readonly [number,number,number]):number {
+  return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+}
+function unitFromMaxRow(M:readonly number[]):[number,number,number]|undefined {
+  let best:[number,number,number]|undefined,bestSq=0;
+  for(let r=0;r<3;r++){
+    const v:[number,number,number]=[M[r*3],M[r*3+1],M[r*3+2]];
+    const sq=dot3(v,v);
+    if(sq>bestSq){bestSq=sq;best=v;}
+  }
+  if(!best||bestSq<=1e-24)return;
+  const len=Math.sqrt(bestSq);
+  return [best[0]/len,best[1]/len,best[2]/len];
 }
 
 /** Pointer-down owns an exact revision and a whole selection. Only its first

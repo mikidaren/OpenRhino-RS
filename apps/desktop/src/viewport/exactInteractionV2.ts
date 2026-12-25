@@ -1,7 +1,8 @@
-import type * as THREE from "three";
+import * as THREE from "three";
 import {buildGumballSnapshot,gumballModeForHandleKind,type GumballPickRecordLike} from "./gumball";
 import type {RhinoGumballHandleKind} from "./rhinoGumball";
 import type {GumballTransformDelta} from "../types/blueprint";
+import type {ExactBatchSelectionV2} from "../app/exactBatchTargetsV2";
 
 import type {KernelDisplayPlacementV2, KernelReadProjectionV2} from "../app/kernelReadProjectionV2";
 import type {SnapCandidate, SnapSegment} from "./osnap";
@@ -124,4 +125,43 @@ export function beginExactGumballSnapshot<T>(selection:T,kind:RhinoGumballHandle
 // fallback. Explicit numeric entries do not go through this pointer snap.
 export function exactPointerScaleFactorV2(factor:number):number {
   return Math.max(11,Math.min(102400,Math.round(factor*1024)))/1024;
+}
+
+function basisFromPlacement(p:KernelDisplayPlacementV2):THREE.Quaternion|undefined {
+  const x=new THREE.Vector3(p.x_axis.x,p.x_axis.y,p.x_axis.z);
+  const y=new THREE.Vector3(p.y_axis.x,p.y_axis.y,p.y_axis.z);
+  const z=new THREE.Vector3(p.normal.x,p.normal.y,p.normal.z);
+  if(![x,y,z].every(v=>Number.isFinite(v.x)&&Number.isFinite(v.y)&&Number.isFinite(v.z)&&Math.abs(v.lengthSq()-1)<1e-3))return;
+  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x.normalize(),y.normalize(),z.normalize()));
+}
+
+export function exactObjectQuaternionV2(selection:ExactBatchSelectionV2|undefined):THREE.Quaternion|undefined {
+  if(selection?.bodies.length){
+    return basisFromPlacement(selection.bodies[0].placement);
+  }
+  if(selection?.curves.length){
+    const c=selection.curves[0];
+    const p=c.placement;
+    const isIdentity=Math.abs(p.x_axis.x-1)<1e-6&&Math.abs(p.x_axis.y)<1e-6&&Math.abs(p.x_axis.z)<1e-6&&
+      Math.abs(p.y_axis.x)<1e-6&&Math.abs(p.y_axis.y-1)<1e-6&&Math.abs(p.y_axis.z)<1e-6&&
+      Math.abs(p.normal.x)<1e-6&&Math.abs(p.normal.y)<1e-6&&Math.abs(p.normal.z-1)<1e-6;
+    if(!isIdentity)return basisFromPlacement(p);
+    if(c.positions.length>=2){
+      const a=world(c.positions[0],p);
+      for(let i=1;i<c.positions.length;i++){
+        const b=world(c.positions[i],p);
+        const x=new THREE.Vector3(b[0]-a[0],b[1]-a[1],b[2]-a[2]);
+        if(x.lengthSq()<=1e-9)continue;
+        x.normalize();
+        const worldUp=new THREE.Vector3(0,0,1);
+        const z=worldUp.addScaledVector(x,-x.dot(worldUp));
+        if(z.lengthSq()<=1e-9)z.set(0,1,0).addScaledVector(x,-x.y);
+        if(z.lengthSq()<=1e-9)return;
+        z.normalize();
+        const y=new THREE.Vector3().crossVectors(z,x).normalize();
+        return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x,y,z));
+      }
+    }
+  }
+  return;
 }

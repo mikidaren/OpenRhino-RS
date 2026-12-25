@@ -67,7 +67,7 @@ function fixture() {
     paneRectForPreset:()=>({left:0,top:0,width:1000,height:1000}), containerSize:()=>({w:1000,h:1000}),
     pointerOwner:new PointerOwner(),downInfoRef:ref<DownInfo | null>(null),ctrlDollyRef:ref(null),
     layoutRef:ref<"single"|"4view">("single"),cplaneRef:ref(WORLD_TOP_CPLANE),CAD_DISPLAY_PILOT:false,sessionRef,setActivePanePreset:vi.fn(),
-    gumballRef:ref(null),gumballDraggingRef:ref(false),gumballCopyRef:ref(false),setGumballCopy:vi.fn(),
+    gumballRef:ref(null),gumballDraggingRef:ref(false),gumballCopyRef:ref(false),setGumballCopy:vi.fn(),onOpenGumballMenu:vi.fn(),
     ctrlKeyHeldRef:ref(false),altKeyHeldRef:ref(false),latchFaceCopy:()=>false,subObjectDragRef:ref({}),
     updateControlsEnabled:vi.fn(),pointsOnRef:ref(false),nativeSubDRef:ref({mode:"auto",postSelect:null}),
     callbacksRef:ref(callbacks),recordsRef:ref([]),pickCurvesRef:ref([]),lockedRef:ref<string[]>([]),lockedCurveRef:ref<string[]>([]),
@@ -547,4 +547,24 @@ it("samples a held Fillet radius drag and commits once on distant release, not o
   expect(f.callbacks.onSelectCurves).not.toHaveBeenCalled();
   f.event("pointerdown");f.event("pointercancel",{clientX:760});
   expect(pick).toHaveBeenCalledTimes(1);
+});
+
+it("short right-click on Gumball opens Gumball menu without repeating command; right-drag orbits instead",()=>{
+  const f=fixture();
+  const handle={kind:"center" as const,axisLocal:new THREE.Vector3(0,0,1),axisIndex:-1};
+  (f.host.gumballRef as {current:unknown}).current={dragging:false,pick:()=>handle};
+  const press={button:2,buttons:2,timeStamp:100};
+  f.event("pointerdown",press);
+  f.event("pointerup",{...press,timeStamp:150});
+  expect(f.host.onOpenGumballMenu).toHaveBeenCalledWith({x:600,y:500});
+  expect(f.callbacks.onOpenViewportMenu).not.toHaveBeenCalled();
+  expect(f.callbacks.onRepeatLastCommand).not.toHaveBeenCalled();
+
+  f.host.onOpenGumballMenu.mockClear();
+  f.event("pointerdown",press);
+  f.event("pointermove",{...press,clientX:620});
+  f.event("pointerup",{...press,clientX:620,timeStamp:300});
+  expect(f.host.onOpenGumballMenu).not.toHaveBeenCalled();
+  expect(f.callbacks.onOpenViewportMenu).not.toHaveBeenCalled();
+  expect(f.callbacks.onRepeatLastCommand).not.toHaveBeenCalled();
 });
