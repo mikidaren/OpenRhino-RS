@@ -222,15 +222,14 @@ fn cardinal_reference_orientation_rotation_and_refusals() {
         5.,
     )
     .unwrap();
-    assert!(transform_batch_body(
-        &cylinder,
-        &BatchTransformV2::Align {
-            world_axis: KernelTransformAxisV2::X,
-            anchor: BatchAlignAnchorV2::Min,
-            world_coordinate: 0.
-        }
-    )
-    .is_err());
+    let op=BatchTransformV2::Align {world_axis:KernelTransformAxisV2::X,anchor:BatchAlignAnchorV2::Min,world_coordinate:0.};
+    let moved=transform_batch_body(&cylinder,&op).unwrap();
+    assert_eq!(moved.placement.frame().origin,Vec3::new(2.,0.,0.));
+    let mut same=moved;same.placement=cylinder.placement;assert_eq!(same,cylinder);
+    let mut trimmed=cylinder;
+    let wall=trimmed.faces.iter_mut().find(|f|matches!(f.surface,Surface3D::Cylinder{..})).unwrap();
+    wall.domain.u.max=std::f64::consts::PI;
+    assert!(transform_batch_body(&trimmed,&op).is_err());
 }
 #[test]
 fn setpt_exact_constant_open_sheet_only() {

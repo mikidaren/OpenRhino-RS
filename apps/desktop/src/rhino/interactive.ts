@@ -1,3 +1,4 @@
+import {exactAlignPreviewGuideV2} from "./exactAlignPreviewGuideV2";
 import {orientedBoxBase,boxOffset,orientedBoxPick} from "./orientedBoxGesture";
 import { polarMatrix } from "./polarAxis";
 import { cplaneZAxis, cplanePointToWorld, crossPt, normalizeCPlane, sameCPlane, WORLD_TOP_CPLANE, type CPlaneState } from "../viewport/cplane";
@@ -1140,6 +1141,9 @@ export function computeInteractivePreview(
   const labelAt = (text: string, anchor: Pt) => { out.dimensionLabel = text; out.dimensionAnchor = copyPt(anchor); };
   const cen = centerYes(session);
 
+  if(cmd==="Align"){
+    const line=exactAlignPreviewGuideV2(session,cursor);if(line)out.guideLines.push(line);return out;
+  }
   if(session.exactBoxPlane&&cmd==="Box"){
     if(!p0)return out;
     const plane=session.exactBoxPlane,base=orientedBoxBase(plane,p0,p1??cursor,cen);
