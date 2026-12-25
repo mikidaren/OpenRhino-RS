@@ -15,6 +15,10 @@ mod revolution;
 #[path = "tessellate_round_band.rs"]
 mod round_band;
 
+#[path = "tessellate_quad_boundary.rs"]
+mod quad_boundary;
+pub use quad_boundary::{convex_quad_display_bounds, tessellate_convex_quad_boundary};
+
 #[path = "fillet/variable_fillet_display.rs"]
 mod variable_fillet_display;
 
