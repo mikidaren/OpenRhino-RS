@@ -6,6 +6,8 @@ import type {ExactMoveFrameV2, ExactMoveSubmitV2} from "./exactTwoPointMoveV2";
 
 type Stage = "idle" | "selection" | "mode" | "reference" | "pending";
 type Point = readonly [number,number,number];
+type World = Readonly<{x:number;y:number;z:number}>;
+const world=([x,y,z]:Point):World=>({x,y,z});
 type Anchor = "min" | "max" | "center";
 type Mode = Readonly<{axis:"x"|"y";anchor:Anchor}>;
 const parseMode=(option:string):Mode|undefined=>{
@@ -23,7 +25,8 @@ const parseMode=(option:string):Mode|undefined=>{
 };
 export type AlignCommandV2 = Readonly<{
   type:"transform_batch"; targets:readonly ExactBatchTargetV2[];
-  transform:Readonly<{kind:"align";world_axis:"x"|"y"|"z";anchor:Anchor;world_coordinate:number}>;
+  transform:Readonly<{kind:"align";world_axis:"x"|"y"|"z";anchor:Anchor;world_coordinate:number}|
+    {kind:"align_along";world_direction:World;world_reference:World;anchor:Anchor}>;
 }>;
 type Current = Readonly<{
   frame:ExactMoveFrameV2;
@@ -42,7 +45,12 @@ const refused=(reason:string):Step=>({kind:"refused",reason});
 const prompt=(stage:Stage,text:string):Step=>({kind:"prompt",stage,text});
 const point=(p:Point)=>p.length===3&&p.every(Number.isFinite);
 const axis=(v:Point)=>v.findIndex((n,i)=>Math.abs(n)===1&&v.every((m,j)=>i===j||m===0));
-const planeOK=(f:ExactMoveFrameV2)=>point(f.cplane.origin)&&axis(f.cplane.xAxis)>=0&&axis(f.cplane.yAxis)>=0&&axis(f.cplane.xAxis)!==axis(f.cplane.yAxis);
+const dot=(a:Point,b:Point)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const planeOK=(f:ExactMoveFrameV2)=>{
+  const {origin,xAxis:x,yAxis:y}=f.cplane;
+  return point(origin)&&point(x)&&point(y)&&Math.abs(Math.hypot(...x)-1)<=1e-8&&
+    Math.abs(Math.hypot(...y)-1)<=1e-8&&Math.abs(dot(x,y))<=1e-8;
+};
 const same=(a:ExactMoveFrameV2,b:ExactMoveFrameV2)=>planeOK(b)&&a.owner===b.owner&&a.documentId===b.documentId&&
   a.revision===b.revision&&a.viewportGeneration===b.viewportGeneration&&a.cplane===b.cplane&&a.baseCPlane===b.baseCPlane;
 function selectedIds(s:Current["selection"]):string[]|undefined {
@@ -68,7 +76,7 @@ export function createExactAlignToolV2(ports:Ports){
     stage:():Stage=>stage,
     start():Step{
       if(stage!=="idle")return refused("Align is already active.");
-      const c=ports.read();if(!c||!planeOK(c.frame))return refused("Align requires an orthogonal model construction plane.");
+      const c=ports.read();if(!c||!planeOK(c.frame))return refused("Align requires a valid model construction plane.");
       // Snapshot lease values even if the host reuses a mutable frame object.
       frame={...c.frame};stage="selection";
       return prompt(stage,"Select objects (bodies, surfaces, curves or points), then press Enter.");
@@ -86,13 +94,15 @@ export function createExactAlignToolV2(ports:Ports){
       if(!chosen)return refused("Choose Left, Right, Bottom, Top, HorizCenter or VertCenter.");
       mode=chosen;stage="reference";return prompt(stage,"Pick the alignment reference position.");
     },
-    // Read-only infinite line in World Top. The viewport clips it to the view;
+    // Read-only infinite line in the captured construction plane. The viewport clips it to the view;
     // no preview batch, bbox, synthetic ghost mesh or document write.
     guide(p:Point,source:ExactMoveFrameV2){
       if(stage!=="reference"||!mode||!current(true)||!frame||!same(frame,source)||!point(p))return undefined;
       const cp=frame.cplane, direction=mode.axis==="x"?cp.yAxis:cp.xAxis;
-      const origin=[...cp.origin] as [number,number,number],k=axis(mode.axis==="x"?cp.xAxis:cp.yAxis);origin[k]=p[k]!;
-      return {origin,direction};
+      const n=mode.axis==="x"?cp.xAxis:cp.yAxis;
+      const h=dot([p[0]-cp.origin[0],p[1]-cp.origin[1],p[2]-cp.origin[2]],n)/dot(n,n);
+      const origin=cp.origin.map((v,i)=>v+h*n[i]!) as [number,number,number];
+      return point(origin)?{origin,direction}:undefined;
     },
     cancel():Step{
       if(stage==="pending")return refused("Align was submitted. Wait for the native result.");
@@ -109,7 +119,8 @@ export function createExactAlignToolV2(ports:Ports){
       const anchor=dir[k]===1||mode.anchor==="center"?mode.anchor:mode.anchor==="min"?"max":"min";
       const lease={documentId:frame.documentId,revision:frame.revision},cmd:AlignCommandV2={
         type:"transform_batch",targets:ids.map(id=>({kind:"entity",id})),
-        transform:{kind:"align",world_axis:(["x","y","z"] as const)[k]!,anchor,world_coordinate:p[k]!},
+        transform:k<0?{kind:"align_along",world_direction:world(dir),world_reference:world(p),anchor:mode.anchor}
+          :{kind:"align",world_axis:(["x","y","z"] as const)[k]!,anchor,world_coordinate:p[k]!},
       };
       stage="pending";
       try{return await ports.execute(lease,cmd);}
