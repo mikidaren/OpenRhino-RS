@@ -124,6 +124,8 @@ pub use standard_user_strings::{
 mod write_container;
 #[path = "io_3dm_v2/write_document.rs"]
 mod write_document;
+mod exchange_copy;
+pub use exchange_copy::{write_native_3dm_exchange_copy,ExchangeCopyIdentity,ExchangeCopyResult};
 #[path = "io_3dm_v2/write_geometry.rs"]
 mod write_geometry;
 #[path = "io_3dm_v2/write_spline_hints.rs"]

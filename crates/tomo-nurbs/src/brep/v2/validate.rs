@@ -512,6 +512,15 @@ use mixed_prism_proof::{cap_area, mixed_prism, translated_caps};
 #[path = "validate/planar_intersection.rs"]
 mod planar_intersection;
 use planar_intersection::{uv_on, planar_shell};
+#[path = "validate/convex_quad.rs"]
+mod convex_quad;
+/// Exact native convex face-boundary proof used by explicit exchange copies.
+pub(crate) fn certify_convex_quad_boundary(b:&BrepBodyV2)->Check<()> {
+    let a=Links::build(b)?;
+    topo_invariants(b,&a)?;
+    convex_quad::certify(b,&a)
+}
+
 #[path = "validate/spline_patch.rs"]
 mod spline_patch;
 use spline_patch::{check_homogeneous, rational_patch, ruled_strip_certificate, revolution_patch, affine_nurbs_certificate};
@@ -739,6 +748,7 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
         .iter()
         .any(|f| matches!(f.surface, Surface3D::NurbsSurface { .. }))
     {
+        if convex_quad::candidate(b) && convex_quad::certify(b,&a).is_ok() {return Ok(());}
         if b.faces.len() == 1 && b.shells[0].kind == ShellKind::Open {
             match rational_patch(b, &a, 0, t) {
                 Ok(()) => return Ok(()),

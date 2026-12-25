@@ -2,7 +2,7 @@
 use super::ToolArgs;
 use crate::{
     arch_paths::publish_new_directory,
-    exact_io::{publish_new, read_limited_bytes, read_limited_utf8, MAX_EXACT_READ_BYTES},
+    exact_io::{publish_new, read_limited_bytes, read_limited_utf8, MAX_NATIVE_CHECKPOINT_BYTES},
     scene::{extension, CliResult},
 };
 use serde_json::{json, Value};
@@ -11,13 +11,17 @@ use tomo_nurbs::{
     brep::v2::{session::KernelSessionV2, session_document::DocumentGraphV2},
     io_3dm_v2::{
         import_native_3dm_document_at, import_native_3dm_reference_at, write_native_3dm_document,
-        Native3dmWriteVersion,
+        write_native_3dm_exchange_copy, Native3dmWriteVersion,
     },
 };
 
+// Native 3DM writer self-verifies complete standard archives up to 64 MiB.
+// Use the same bounded exchange intake; generic exact tools remain at 8 MiB.
+const MAX_NATIVE_3DM_BYTES: usize = 64 * 1024 * 1024;
+
 const IMPORT_USAGE: &str = "kernel 3dm-import <archive.3dm> --checkpoint-out NEW.json | --reviewed-reference-out NEW_DIRECTORY";
 const EXPORT_USAGE: &str =
-    "kernel 3dm-export <checkpoint.json> --version 7|8 --expect-revision N --out NEW.3dm";
+    "kernel 3dm-export <checkpoint.json> --version 7|8 --expect-revision N --out NEW.3dm | --exchange-copy-out NEW_DIRECTORY";
 
 // The native writer's own required History end marker is exactly this
 // empty table. No other unrepresented native content is silently admitted
@@ -79,7 +83,7 @@ pub(crate) fn run_import(args: &[String]) -> CliResult<Value> {
     if extension(a.path) != "3dm" || (!reference && extension(out) != "json") {
         return Err("native input must be .3dm and strict checkpoint output .json".into());
     }
-    let bytes = read_limited_bytes(a.path, MAX_EXACT_READ_BYTES)?;
+    let bytes = read_limited_bytes(a.path, MAX_NATIVE_3DM_BYTES)?;
     let mut session = KernelSessionV2::new("cli-native-3dm-import").map_err(|e| e.to_string())?;
     let (source, receipt, coverage) = if reference {
         let (source, receipt, coverage) =
@@ -101,7 +105,7 @@ pub(crate) fn run_import(args: &[String]) -> CliResult<Value> {
     let checkpoint = session
         .export_checkpoint_json()
         .map_err(|e| e.to_string())?;
-    if checkpoint.len() > MAX_EXACT_READ_BYTES {
+    if checkpoint.len() > MAX_NATIVE_CHECKPOINT_BYTES {
         return Err("native 3DM checkpoint exceeds bounded CLI byte intake".into());
     }
     let cold = KernelSessionV2::import_checkpoint_json("cli-native-3dm-cold", &checkpoint)
@@ -156,12 +160,21 @@ pub(crate) fn run_import(args: &[String]) -> CliResult<Value> {
 pub(crate) fn run_export(args: &[String]) -> CliResult<Value> {
     let a = ToolArgs::new(
         args,
-        &["--version", "--expect-revision", "--out"],
+        &[
+            "--version",
+            "--expect-revision",
+            "--out",
+            "--exchange-copy-out",
+        ],
         &[],
         EXPORT_USAGE,
     )?;
-    let out = Path::new(a.required("--out")?);
-    if extension(a.path) != "json" || extension(out) != "3dm" {
+    let copy = a.flag("--exchange-copy-out");
+    if a.flag("--out") == copy {
+        return Err(EXPORT_USAGE.into());
+    }
+    let out = Path::new(a.required(if copy { "--exchange-copy-out" } else { "--out" })?);
+    if extension(a.path) != "json" || (!copy && extension(out) != "3dm") {
         return Err("native export requires checkpoint .json and output .3dm".into());
     }
     let (version, number) = match a.required("--version")? {
@@ -173,7 +186,34 @@ pub(crate) fn run_export(args: &[String]) -> CliResult<Value> {
         .required("--expect-revision")?
         .parse::<u64>()
         .map_err(|_| "expected unsigned revision")?;
-    let raw = read_limited_utf8(a.path, MAX_EXACT_READ_BYTES)?;
+    if copy {
+        let session = crate::exact_io::load_selected_checkpoint(a.path)?;
+        if session.revision() != expected {
+            return Err("native 3DM checkpoint revision mismatch".into());
+        }
+        let source = inventory(&session)?;
+        let copy = write_native_3dm_exchange_copy(&session, version).map_err(|e| e.to_string())?;
+        if copy.bytes.len() > MAX_NATIVE_3DM_BYTES {
+            return Err("native exchange-copy exceeds bounded 3DM byte intake".into());
+        }
+        let answer = json!({"ok":true,"schema":"tomo.native-3dm-exchange-copy/1","scope":"boundary_equivalent_standard_3dm_exchange_copy","version":number,"source_revision":expected,"source_document":source,"file":"exchange.3dm","bytes":copy.bytes.len(),"geometry_boundary_retained":true,"source_chart_coefficients_retained":false,"native_history_retained":false,"source_checkpoint_rewritten":false,"added_placement_definitions":copy.added_placement_definitions,"identity_map":"identity-map.json"});
+        let identity = json!({"schema":"tomo.native-3dm-exchange-identity-map/1","canonical_topology_ids":"geometry archive UUID in native byte order, followed by :v/:e/:t/:l/:f/:s and original vector ordinal","source_revision":expected,"objects":copy.identities});
+        let mapping = serde_json::to_vec(&identity).map_err(|e| e.to_string())?;
+        let receipt = serde_json::to_vec_pretty(&answer).map_err(|e| e.to_string())?;
+        publish_new_directory(
+            out,
+            &[
+                ("exchange.3dm".into(), copy.bytes),
+                ("identity-map.json".into(), mapping),
+                ("index.json".into(), receipt),
+            ],
+        )
+        .map_err(|e| {
+            crate::arch_paths::describe_output_io("cannot publish native exchange copy", &e)
+        })?;
+        return Ok(answer);
+    }
+    let raw = read_limited_utf8(a.path, MAX_NATIVE_CHECKPOINT_BYTES)?;
     let session = KernelSessionV2::import_checkpoint_json("cli-native-3dm-export", &raw)
         .map_err(|e| e.to_string())?;
     if session.revision() != expected {
@@ -181,7 +221,7 @@ pub(crate) fn run_export(args: &[String]) -> CliResult<Value> {
     }
     let graph = inventory(&session)?;
     let bytes = write_native_3dm_document(&session, version).map_err(|e| e.to_string())?;
-    if bytes.len() > MAX_EXACT_READ_BYTES {
+    if bytes.len() > MAX_NATIVE_3DM_BYTES {
         return Err("native 3DM output exceeds bounded CLI byte intake".into());
     }
     // The native writer itself reopens and compares the complete graph and

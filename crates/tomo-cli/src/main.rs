@@ -188,7 +188,7 @@ fn help_text() -> &'static str {
        tomo3d kernel 3dm-reference-view-summary <input.3dm>\n\
        tomo3d kernel 3dm-occurrences <checkpoint|archive.3dm> --root UUID --expect-revision N [--limit N] [--factorized]\n\
        tomo3d kernel 3dm-import <input.3dm> --checkpoint-out NEW.json | --reviewed-reference-out NEW_DIRECTORY\n\
-       tomo3d kernel 3dm-export <checkpoint> --version 7|8 --expect-revision N --out NEW.3dm\n\
+       tomo3d kernel 3dm-export <checkpoint> --version 7|8 --expect-revision N --out NEW.3dm | --exchange-copy-out NEW_DIRECTORY\n\
        tomo3d kernel skp-export <input> --out <new.skp> [--body-id ID] [--input-format checkpoint|brep-v2|step-v2]\n\
        tomo3d kernel skp-inspect-exact <native.skp> [--include-hidden]\n\
        tomo3d kernel skp-import <native.skp> --checkpoint-out <new.json> [--namespace ID] [--allow-cardinal-reflection]\n\
