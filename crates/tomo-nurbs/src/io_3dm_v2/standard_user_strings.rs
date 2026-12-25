@@ -1,5 +1,6 @@
 //! Diagnostic-only decoder for the V7/V8 canonical OpenNURBS UserStringList.
-//! No call from strict native import, geometry admission or any writer.
+//! General lists remain diagnostic-only. Strict IO admits solely the specifically
+//! validated TOMO authored identity metadata, never arbitrary user strings.
 use super::*;
 use serde::Serialize;
 
@@ -178,6 +179,43 @@ fn decode(ud: Chunk<'_>, version: u32) -> R<Vec<(String, String)>> {
     Ok(entries)
 }
 
+/// Decode precisely one bounded ObjectAttributes list. No unknown keys, owner
+/// classes or user data are silently dropped by the strict native path.
+pub(super) fn identity_value(c:Chunk<'_>,version:u32)->R<String>{
+    if c.tag!=ATTR_DATA || c.value > MAX_LIST_BYTES{return Err(unsupported("unexpected identity list envelope"))}
+    let ud=attributes_chunk(c)?;
+    let entries=decode(ud,version)?;
+    match entries.as_slice(){
+        [(k,v)] if k==authored_identity::KEY && v.len()<=authored_identity::MAX_JSON => Ok(v.clone()),
+        _=>Err(unsupported("unrepresented object attributes user data")),
+    }
+}
+
+pub(super) fn write_identity(w:&mut write_container::ChunkWriter<'_>,value:&str,archive:u32)->R<()> {
+    if value.len()>authored_identity::MAX_JSON || !matches!(archive,70|80){return Err(unsupported("native identity budget or version"))}
+    fn u32v(w:&mut write_container::ChunkWriter<'_>,v:u32)->R<()>{w.raw(&v.to_le_bytes())}
+    fn wide(w:&mut write_container::ChunkWriter<'_>,s:&str)->R<()>{
+        u32v(w,u32::try_from(s.encode_utf16().count()+1).map_err(|_|bad("native identity UTF16 length"))?)?;
+        for u in s.encode_utf16(){w.raw(&u.to_le_bytes())?;}w.raw(&[0,0])
+    }
+    w.long(ATTR_DATA,|p|{
+        p.long(USER_DATA,|u|{
+            u.raw(&[0x22])?;
+            u.long(USER_HEADER,|h|{
+                h.raw(&LIST_ID)?;h.raw(&LIST_ID)?;u32v(h,1)?;
+                for i in 0..16{h.raw(&(if i%5==0 {1f64} else {0f64}).to_le_bytes())?;}
+                h.raw(&APP_ID)?;h.raw(&[0])?;u32v(h,archive)?;u32v(h,write_container::NATIVE_COMPAT_VERSION as u32)
+            })?;
+            u.long(ANON,|wrapper|wrapper.long(ANON,|list|{
+                u32v(list,1)?;u32v(list,0)?;u32v(list,1)?;
+                list.long(ANON,|entry|{
+                    u32v(entry,1)?;u32v(entry,0)?;wide(entry,authored_identity::KEY)?;wide(entry,value)
+                })
+            }))
+        })?;
+        p.short(END_CLASS,0)
+    })
+}
 fn version_one(r: &mut Read<'_>) -> R<()> {
     if r.i32()? != 1 || r.i32()? != 0 {
         return Err(unsupported("standard user string list or entry version"));
