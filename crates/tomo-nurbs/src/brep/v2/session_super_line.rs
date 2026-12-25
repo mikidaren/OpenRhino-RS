@@ -5,6 +5,8 @@ use crate::brep::v2::{
     PCurve2D, Surface3D,
 };
 use tomo_geom::Plane;
+#[path = "stroke_arc.rs"]
+mod arc;
 #[path = "stroke_graph.rs"]
 mod graph;
 #[path = "stroke_layer.rs"]
@@ -171,6 +173,7 @@ impl KernelSessionV2 {
         let mut lines = vec![];
         let mut loose = vec![];
         let mut sheets = vec![];
+        let mut arcs = vec![];
         for eid in scope::connected(self, binding.as_ref(), start, end)? {
             let entity = self.entities[&eid].as_ref();
             match entity {
@@ -194,6 +197,11 @@ impl KernelSessionV2 {
                         }
                     }
                 }
+                KernelEntityV2::Curve { curve, .. } => {
+                    if let Some(cut) = arc::Cut::intersect(eid, curve, start, end) {
+                        arcs.push(cut)
+                    }
+                }
                 KernelEntityV2::Body { body } => {
                     if let Some(panels) = (0..body.faces.len())
                         .map(|i| Sheet::read(&eid, body, i))
@@ -214,7 +222,12 @@ impl KernelSessionV2 {
                 }
             }
         }
-        let g = Graph::build(&lines, [xyz(start), xyz(end)], T);
+        let g = Graph::build(
+            &lines,
+            [xyz(start), xyz(end)],
+            T,
+            arcs.iter().flat_map(arc::Cut::points),
+        );
         let mut removed = BTreeSet::new();
         let mut created = vec![];
         let mut used = BTreeSet::new();
@@ -331,6 +344,11 @@ impl KernelSessionV2 {
             let mut rings = s.rings.clone();
             rings.extend(holes);
             partition.entry(i).or_default().insert(0, rings);
+        }
+        for cut in arcs {
+            if cut.apply(&g, &mut used, &mut created, &name)? {
+                removed.insert(cut.id);
+            }
         }
         let mut count = vec![0; lines.len()];
         for sources in g.edges.values() {
@@ -662,6 +680,63 @@ mod tests {
         assert_eq!(s.entities[&id], before);
         stroke(&mut s, 1, points[2], points[0]);
         assert_eq!(counts(&s), (1, 0));
+    }
+
+    #[test]
+    fn circular_strokes_keep_analytic_arcs_and_true_contacts() {
+        use crate::brep::v2::ParameterRange;
+        let p = |x, y| Vec3::new(x, y, 0.);
+        let placement = RigidPlacement::try_from(Plane::xy()).unwrap();
+        let circle = || {
+            let mut s = KernelSessionV2::new("circle").unwrap();
+            s.execute(KernelCommandV2::Circle {
+                id: EntityIdV2("ring".into()),
+                placement,
+                radius: 2.,
+            })
+            .unwrap();
+            s
+        };
+        let mut s = circle();
+        stroke(&mut s, 0, p(-3., 2.), p(3., 2.));
+        assert_eq!(counts(&s), (0, 3));
+        assert!(matches!(
+            s.entity(&EntityIdV2("ring".into())),
+            Some(KernelEntityV2::Curve {
+                curve: Curve3D::Circle { .. },
+                ..
+            })
+        ));
+        let mut s = circle();
+        stroke(&mut s, 0, Vec3::new(-3., 0., 1.), Vec3::new(3., 0., 1.));
+        assert_eq!(counts(&s), (0, 2));
+        let mut s = circle();
+        stroke(&mut s, 0, p(-3., 0.5), p(3., 0.5));
+        assert_eq!(counts(&s), (2, 2));
+        for b in s.entities().filter_map(|(_, e)| e.body()) {
+            assert!(b
+                .edges
+                .iter()
+                .any(|e| matches!(e.curve,Curve3D::Arc{radius,..} if radius==2.)));
+        }
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(counts(&s), (0, 1));
+        let mut s = KernelSessionV2::new("arch").unwrap();
+        s.execute(KernelCommandV2::Arc {
+            id: EntityIdV2("arch".into()),
+            placement,
+            radius: 2.,
+            angles: ParameterRange {
+                min: 0.,
+                max: std::f64::consts::PI,
+            },
+        })
+        .unwrap();
+        stroke(&mut s, 0, p(-2., 0.), p(2., 0.));
+        assert_eq!(counts(&s), (1, 0));
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        stroke(&mut s, 1, p(0., 1.), p(0., 3.));
+        assert_eq!(counts(&s), (0, 4));
     }
 
     #[test]

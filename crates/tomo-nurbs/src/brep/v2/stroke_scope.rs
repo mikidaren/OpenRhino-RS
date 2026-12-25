@@ -32,6 +32,13 @@ fn bounds(e: &KernelEntityV2) -> Result<Option<SceneAabb>> {
             curve: Curve3D::NurbsCurve { curve },
             ..
         } if curve.degree == 1 => envelope(curve.control_points.iter().map(|p| p.pos))?,
+        KernelEntityV2::Curve {
+            curve: Curve3D::Circle { frame, radius } | Curve3D::Arc { frame, radius, .. },
+            ..
+        } => {
+            let d = Vec3::new(*radius, *radius, *radius);
+            envelope([frame.origin - d, frame.origin + d])?
+        }
         KernelEntityV2::Body { body }
             if body
                 .faces

@@ -106,6 +106,13 @@ pub(super) fn close(
 ) -> Result<()> {
     let mut panels = vec![];
     let mut add = |body: &BrepBodyV2, fresh: bool| -> Result<()> {
+        if !body
+            .edges
+            .iter()
+            .all(|e| matches!(e.curve, Curve3D::Line { .. }))
+        {
+            return Ok(());
+        }
         if !matches!(body.shells.as_slice(),[sh] if sh.kind==ShellKind::Open) {
             return Ok(());
         }

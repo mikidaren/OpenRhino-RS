@@ -1,3 +1,4 @@
+import {nextPencilReference} from "./exactPencilReferenceV2";
 import type { RhinoDirectionSample } from "./rhinoPointModifiers";
 import { axisForKey, wantsSketchInferenceShift, wantsSketchReferenceKey, canLockAxis, type WorldAxis } from "./sketchAxis";
 import { pointOnPencilReference } from "./sketchPencilReference";
@@ -6,7 +7,7 @@ import type { PointerFlowHost } from "./viewportPointerPorts";
 
 export function createPointerHover(
   host: Pick<PointerFlowHost,
-    "sessionRef" | "downInfoRef" | "paneAtClient" | "referenceScope" | "isSketchPencilSession" |
+    "pencilDonors" | "sessionRef" | "downInfoRef" | "paneAtClient" | "referenceScope" | "isSketchPencilSession" |
     "axisLock" | "referenceInputs" | "pencilReferenceClipped" | "pointerOwner" | "modelRayAt" |
     "referencePointer" | "curveRecordsRef" | "livePencilEdge" | "recordsRef" | "pencilReference" |
     "clearPickMarker" | "smartTrack" | "activePaneRef" | "setHoverSnap" | "callbacksRef" | "rendererRef" |
@@ -17,7 +18,7 @@ export function createPointerHover(
   >, wrap: HTMLDivElement,
 ) {
   const {
-    sessionRef, downInfoRef, paneAtClient, referenceScope, isSketchPencilSession, axisLock,
+    pencilDonors, sessionRef, downInfoRef, paneAtClient, referenceScope, isSketchPencilSession, axisLock,
     referenceInputs, pencilReferenceClipped, pointerOwner, modelRayAt, referencePointer,
     curveRecordsRef, livePencilEdge, recordsRef, pencilReference, clearPickMarker, smartTrack,
     activePaneRef, setHoverSnap, callbacksRef, rendererRef, interactionProfileRef,
@@ -53,11 +54,19 @@ export function createPointerHover(
     const session=sessionRef.current;
     const scope=session && referenceScope(session,preset);
     if (!scope || !session || !isSketchPencilSession(session) || axisLock.current ||
-        !referenceInputs.current.standaloneScene || pencilReferenceClipped()) return;
+        (!session.exactPencilReset && !referenceInputs.current.standaloneScene) || pencilReferenceClipped()) return;
     pencilDwell=window.setTimeout(() => {
       if (session!==sessionRef.current || scope.revision!==(referenceInputs.current.documentRevision??0) ||
           !axisCursor || axisCursor.x!==clientX || axisCursor.y!==clientY || paneAtClient(clientX,clientY)!==preset ||
           axisLock.current || downInfoRef.current || pointerOwner.mode!=="idle" || pencilReferenceClipped()) return;
+      if(session.exactPencilReset){
+        const rows=pencilDonors(clientX,clientY,preset);
+        const donor=rows[0];
+        if(!donor)return;
+        pencilReference.current={...donor,pane:preset,session};
+        hoverAt(clientX,clientY,preset,false,wrap.getBoundingClientRect(),false);
+        return;
+      }
       const ray=modelRayAt(clientX,clientY,preset);
       const pointer=referencePointer(clientX,clientY,preset);
       if (!ray || !pointer || pointer.camera!==scope.view) return;
@@ -95,11 +104,22 @@ export function createPointerHover(
     const axis = axisForKey(e), hold = wantsSketchInferenceShift(e), reference = wantsSketchReferenceKey(e);
     const canvas = rendererRef.current?.domElement;
     const session = sessionRef.current;
-    if ((axis === null && !hold && !reference) || !canvas || e.target !== canvas || document.activeElement !== canvas ||
+    const cycle=e.key==="Alt"&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.defaultPrevented&&!e.isComposing;
+    if ((axis === null && !hold && !reference && !cycle) || !canvas || e.target !== canvas || document.activeElement !== canvas ||
         interactionProfileRef.current !== "sketchup" || !session || !canLockAxis(session) ||
         downInfoRef.current || pointerOwner.mode !== "idle" ||
         document.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) return;
     const cursor=axisCursor, preset=cursor && paneAtClient(cursor.x,cursor.y);
+    if(cycle){
+      if(!session.exactPencilReset||!cursor||!preset||axisLock.current||pencilReferenceClipped())return;
+      const rows=pencilDonors(cursor.x,cursor.y,preset);
+      const donor=nextPencilReference(rows,pencilReference.current?.edge.source);
+      if(!donor)return;
+      e.preventDefault();e.stopPropagation();clearPencilDwell();
+      pencilReference.current={...donor,pane:preset,session};
+      hoverAt(cursor.x,cursor.y,preset,false,wrap.getBoundingClientRect(),false);
+      return;
+    }
     const current=(hold || reference) && isSketchPencilSession(session) && !axisLock.current && cursor && preset
       ? computeInteractivePoint(cursor.x,cursor.y,preset,false) : null;
     if (reference || (hold && current?.pencilReference)) {
@@ -115,7 +135,7 @@ export function createPointerHover(
         if (!scope) return;
         const isCurrent=() => sessionRef.current===session && pencilReference.current===donor &&
           !!livePencilEdge(donor.id,donor.edge.source) && referenceScope(session,preset)?.view===scope.view &&
-          referenceInputs.current.documentRevision===scope.revision;
+          (referenceInputs.current.documentRevision??0)===scope.revision;
         axisLock.current={session,source:"reference",direction:relation.direction,hold,isCurrent,
           resolve:(x,y,pane) => {
             const pointer=pane===preset && isCurrent() && referencePointer(x,y,preset);

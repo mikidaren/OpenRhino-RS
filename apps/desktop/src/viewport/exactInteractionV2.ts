@@ -1,3 +1,4 @@
+import {registerPencilReference} from "./exactPencilReferenceV2";
 import * as THREE from "three";
 import {buildGumballSnapshot,gumballModeForHandleKind,type GumballPickRecordLike} from "./gumball";
 import type {RhinoGumballHandleKind} from "./rhinoGumball";
@@ -59,7 +60,10 @@ export function appendExactSnapsV2(candidates:SnapCandidate[],segments:SnapSegme
       seg(a,b);
     }
     for(const p of boundary.values())end(p);
-    for(const {a,b,count} of groups.values())if(count===1)mid(a,b);
+    for(const [id,{a,b,count}] of groups)if(count===1){
+      mid(a,b);
+      registerPencilReference(segments,JSON.stringify([body.bodyId,id]),a,b);
+    }
   }
   for(const curve of view.curveCaches??[]){
     if(hiddenCurves.has(curve.entityId)||!visible(curve.entityId)||curve.positions.length<2)continue;
@@ -68,7 +72,7 @@ export function appendExactSnapsV2(candidates:SnapCandidate[],segments:SnapSegme
     const first=pts[0]!, last=pts[pts.length-1]!;
     const closed=key(first)===key(last);
     if(!closed){end(first);end(last);}
-    if(curve.representation==="line"){mid(first,last);continue;}
+    if(curve.representation==="line"){mid(first,last);registerPencilReference(segments,JSON.stringify([curve.entityId]),first,last);continue;}
     if(curve.representation!=="nurbs_polyline")continue;
     const verts:Point[]=[];
     for(const p of pts){
@@ -94,7 +98,10 @@ export function appendExactSnapsV2(candidates:SnapCandidate[],segments:SnapSegme
     const segCount=isClosed?n:n-1;
     for(let i=0;i<segCount;i++){
       const next=(i+1)%n;
-      if(anchors.has(i)&&anchors.has(next))mid(verts[i]!,verts[next]!);
+      if(anchors.has(i)&&anchors.has(next)){
+        mid(verts[i]!,verts[next]!);
+        registerPencilReference(segments,JSON.stringify([curve.entityId,i]),verts[i]!,verts[next]!);
+      }
     }
   }
 }

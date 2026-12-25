@@ -88,12 +88,18 @@ impl VertexIndex {
     }
 }
 impl Graph {
-    pub fn build(lines: &[[P; 2]], stroke: [P; 2], t: f64) -> Self {
+    pub fn build(
+        lines: &[[P; 2]],
+        stroke: [P; 2],
+        t: f64,
+        extra: impl IntoIterator<Item = P>,
+    ) -> Self {
         let mut g = Self::default();
         let [a, b] = stroke;
         let mut index = VertexIndex::default();
         let mut id = |p| index.insert(p, t);
         let mut cuts = vec![id(a), id(b)];
+        cuts.extend(extra.into_iter().map(&mut id));
         let mut parts = vec![];
         for (i, &[c, d]) in lines.iter().enumerate() {
             let mut nodes = vec![id(c), id(d)];
@@ -235,7 +241,7 @@ mod tests {
         let mut g = Graph::default();
         for &s in strokes {
             let lines: Vec<_> = g.edges.keys().map(|&(i, j)| [g.pts[i], g.pts[j]]).collect();
-            g = Graph::build(&lines, s, 1e-9);
+            g = Graph::build(&lines, s, 1e-9, []);
         }
         g
     }

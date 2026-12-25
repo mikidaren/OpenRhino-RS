@@ -876,8 +876,8 @@ export function computeInteractivePoint(
     !snap &&
     a.osnap &&
     session.pickConstraint.kind === "cplane" &&
-    (preset === "perspective" || preset === "isometric") &&
-    (!session.viewportPointFrame || isDefaultWorldTopCPlane(session.viewportPointFrame.plane)) &&
+    (session.exactPencilReset || ((preset === "perspective" || preset === "isometric") &&
+    (!session.viewportPointFrame || isDefaultWorldTopCPlane(session.viewportPointFrame.plane)))) &&
     !session.centerArcPlane &&
     !session.rectanglePlane
   ) {
