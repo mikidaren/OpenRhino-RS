@@ -754,7 +754,7 @@ pub mod properties;
 pub use properties::{apply_property_edits, DocumentPropertyEditV2, DocumentMaterialBindingV2, DocumentEffectivePropertiesV2, DocumentEffectiveMaterialKindV2};
 #[path = "session_document_blocks.rs"]
 mod blocks;
-pub use blocks::{BlockEditV2, BlockExplodeOutputV2, BlockInitialDefinitionV2, BlockSelectedForkV2, BlockForkMemberV2, DefinitionAxisV2};
+pub use blocks::{BlockEditV2, BlockExplodeOutputV2, BlockInitialDefinitionV2, BlockSelectedForkV2, BlockForkMemberV2, BlockReplacementMemberV2, DefinitionAxisV2};
 #[path = "session_document_mutation.rs"]
 mod mutation;
 pub use mutation::{AuthoredLayerCreateV2, AuthoredPrimitiveV2, DocumentEditV2, AuthoredLayerCreateBatchV2, AuthoredLayerObjectV2, AuthoredProfileV2, AuthoredLoftSectionV2};
