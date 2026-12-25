@@ -13,7 +13,9 @@ use tomo_nurbs::brep::v2::{
 };
 
 pub(crate) const MAX_EXACT_READ_BYTES: usize = 8 * 1024 * 1024;
-pub(crate) const MAX_NATIVE_CHECKPOINT_BYTES: usize = 64 * 1024 * 1024;
+// Native checkpoint histories can retain several complete document graphs.
+// Keep this bounded separately from standalone exact geometry and command input.
+pub(crate) const MAX_NATIVE_CHECKPOINT_BYTES: usize = 128 * 1024 * 1024;
 const MAX_TOOL_BODIES: usize = 64;
 pub(crate) const MAX_ASSEMBLY_BODIES: usize = 512;
 pub(crate) use crate::arch_paths::{

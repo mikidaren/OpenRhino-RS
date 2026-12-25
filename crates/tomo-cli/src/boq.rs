@@ -526,7 +526,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         return Err("--format csv requires --out; stdout is always JSON".into());
     }
     // Larger history carrier alone is not an increased measurement budget.
-    // Explicit limited ID selection is required for the 64 MiB read path.
+    // Explicit limited ID selection is required for the larger native checkpoint read path.
     let ids = validated_ids(&opt)?;
     let session = if ids.is_empty() {
         load_checkpoint(Path::new(file))?
