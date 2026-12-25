@@ -1,6 +1,7 @@
 //! Strict native 3DM document command carriers. No legacy scene/mesh route.
 use super::ToolArgs;
 use crate::{
+    arch_paths::publish_new_directory,
     exact_io::{publish_new, read_limited_bytes, read_limited_utf8, MAX_EXACT_READ_BYTES},
     scene::{extension, CliResult},
 };
@@ -8,10 +9,13 @@ use serde_json::{json, Value};
 use std::path::Path;
 use tomo_nurbs::{
     brep::v2::{session::KernelSessionV2, session_document::DocumentGraphV2},
-    io_3dm_v2::{import_native_3dm_document_at, write_native_3dm_document, Native3dmWriteVersion},
+    io_3dm_v2::{
+        import_native_3dm_document_at, import_native_3dm_reference_at, write_native_3dm_document,
+        Native3dmWriteVersion,
+    },
 };
 
-const IMPORT_USAGE: &str = "kernel 3dm-import <archive.3dm> --checkpoint-out NEW.json";
+const IMPORT_USAGE: &str = "kernel 3dm-import <archive.3dm> --checkpoint-out NEW.json | --reviewed-reference-out NEW_DIRECTORY";
 const EXPORT_USAGE: &str =
     "kernel 3dm-export <checkpoint.json> --version 7|8 --expect-revision N --out NEW.3dm";
 
@@ -38,7 +42,11 @@ fn strict_graph(session: &KernelSessionV2) -> CliResult<&DocumentGraphV2> {
 
 fn inventory(session: &KernelSessionV2) -> CliResult<Value> {
     let g = strict_graph(session)?;
-    Ok(json!({
+    Ok(graph_inventory(session, g))
+}
+
+fn graph_inventory(session: &KernelSessionV2, g: &DocumentGraphV2) -> Value {
+    json!({
         "unit_system":g.unit_system,
         "metres_per_unit":g.metres_per_unit,
         "layers":g.layers.len(),
@@ -49,20 +57,47 @@ fn inventory(session: &KernelSessionV2) -> CliResult<Value> {
         "instances":g.instances.len(),
         "entity_ids":session.entities().map(|(id,_)|id.clone()).collect::<Vec<_>>(),
         "source_omissions":g.source_omissions,
-    }))
+    })
 }
 
 pub(crate) fn run_import(args: &[String]) -> CliResult<Value> {
-    let a = ToolArgs::new(args, &["--checkpoint-out"], &[], IMPORT_USAGE)?;
-    let out = Path::new(a.required("--checkpoint-out")?);
-    if extension(a.path) != "3dm" || extension(out) != "json" {
-        return Err("native input must be .3dm and checkpoint output .json".into());
+    let a = ToolArgs::new(
+        args,
+        &["--checkpoint-out", "--reviewed-reference-out"],
+        &[],
+        IMPORT_USAGE,
+    )?;
+    let reference = a.values.contains_key("--reviewed-reference-out");
+    if a.values.len() != 1 {
+        return Err(IMPORT_USAGE.into());
+    }
+    let out = Path::new(a.required(if reference {
+        "--reviewed-reference-out"
+    } else {
+        "--checkpoint-out"
+    })?);
+    if extension(a.path) != "3dm" || (!reference && extension(out) != "json") {
+        return Err("native input must be .3dm and strict checkpoint output .json".into());
     }
     let bytes = read_limited_bytes(a.path, MAX_EXACT_READ_BYTES)?;
     let mut session = KernelSessionV2::new("cli-native-3dm-import").map_err(|e| e.to_string())?;
-    let (source, receipt) =
-        import_native_3dm_document_at(&bytes, &mut session, 0).map_err(|e| e.to_string())?;
-    let graph = inventory(&session)?;
+    let (source, receipt, coverage) = if reference {
+        let (source, receipt, coverage) =
+            import_native_3dm_reference_at(&bytes, &mut session, 0).map_err(|e| e.to_string())?;
+        (source, receipt, Some(coverage))
+    } else {
+        let (source, receipt) =
+            import_native_3dm_document_at(&bytes, &mut session, 0).map_err(|e| e.to_string())?;
+        (source, receipt, None)
+    };
+    let graph = if reference {
+        let g = session
+            .document_graph()
+            .ok_or("native reference requires an explicit document graph")?;
+        graph_inventory(&session, g)
+    } else {
+        inventory(&session)?
+    };
     let checkpoint = session
         .export_checkpoint_json()
         .map_err(|e| e.to_string())?;
@@ -77,6 +112,34 @@ pub(crate) fn run_import(args: &[String]) -> CliResult<Value> {
         || cold.export_checkpoint_json().map_err(|e| e.to_string())? != checkpoint
     {
         return Err("native 3DM cold checkpoint verification failed".into());
+    }
+    if let Some(coverage) = coverage {
+        // No metadata is claimed decoded beyond the coverage ledger. The
+        // complete original source travels with the cold-verified geometry;
+        // the index is the final no-clobber commit marker.
+        let answer = json!({
+            "ok":true,"schema":"tomo.native-3dm-geometry-reference/1",
+            "command":"kernel 3dm-import","scope":"reviewed_geometry_reference",
+            "source_archive_version":source.version,"revision":receipt.revision,
+            "input_bytes":bytes.len(),"checkpoint_bytes":checkpoint.len(),
+            "source":"original.3dm","checkpoint":"checkpoint.json",
+            "original_source_retained":true,"metadata_reconstructed":false,
+            "lossless_archive":false,"approximation":false,
+            "document":graph,"metadata_coverage":coverage,
+        });
+        let index = serde_json::to_vec_pretty(&answer).map_err(|e| e.to_string())?;
+        publish_new_directory(
+            out,
+            &[
+                ("original.3dm".into(), bytes),
+                ("checkpoint.json".into(), checkpoint.into_bytes()),
+                ("index.json".into(), index),
+            ],
+        )
+        .map_err(|e| {
+            crate::arch_paths::describe_output_io("cannot publish native reference", &e)
+        })?;
+        return Ok(answer);
     }
     let answer = json!({
         "ok":true, "schema":"tomo.native-3dm-cli/1","command":"kernel 3dm-import",
