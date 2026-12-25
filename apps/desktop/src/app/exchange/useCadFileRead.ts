@@ -18,7 +18,8 @@ export function useCadFileRead({
   automaticSheetReadout, drawingSheetFiles, aiCadBatch, cadRead, retainedCadClaim,
   setCadImportModalState, isTauri, documentStore, graphRef, closeCadImport, lang, log,
   exactRegistry, mixedPackedDxfEnabled, retainedDxfEnabled,
-}: CadFileReadPorts) {
+  captureExactDxfIntent,
+}: CadFileReadPorts & {captureExactDxfIntent?:()=>()=>boolean}) {
   /* ---------------- Wave C-1I: native AutoCAD DXF/DWG import/export ---------------- */
   const openCadFile = useCallback(
     async (file: File) => {
@@ -32,6 +33,7 @@ export function useCadFileRead({
       const pilot = import.meta.env.VITE_COMMUNITY_DWG_LINES === "1" && !isTauri;
       const {session, revision, marker} = documentStore;
       const graph = graphRef.current;
+      const exactDxfIntent=/\.dxf$/i.test(file.name)?captureExactDxfIntent?.():undefined;
       const current = () => !reader.signal.aborted && cadRead.current === reader &&
         documentStore.session === session && documentStore.revision === revision &&
         documentStore.marker === marker && graphRef.current === graph;
@@ -154,6 +156,7 @@ export function useCadFileRead({
         }
         const sheetFileClaim=automaticSheetReadout ? drawingSheetFiles.begin(file) : null;
         setCadImportModalState({ convert, fileName: file.name, parsedDoc, dwgInfo: null,
+          ...(exactDxfIntent?{exactDxfSource:{file,current:()=>current()&&exactDxfIntent()}}:{}),
           ...(auditMixed&&parsedDoc.mixedSnapInventory ? {mixedSnapCurrent:current}:{}),
           ...(sheetFileClaim ? {sheetFileClaim} : {}),
           ...(calibration ? {calibration} : {}),
@@ -182,7 +185,7 @@ export function useCadFileRead({
       }
       finally { window.removeEventListener("keydown", cancel, true); }
     },
-    [log, documentStore, closeCadImport, isTauri, lang, retainedDxfEnabled,mixedPackedDxfEnabled,automaticSheetReadout,drawingSheetFiles],
+    [captureExactDxfIntent,log, documentStore, closeCadImport, isTauri, lang, retainedDxfEnabled,mixedPackedDxfEnabled,automaticSheetReadout,drawingSheetFiles],
   );
   return { openCadFile };
 }

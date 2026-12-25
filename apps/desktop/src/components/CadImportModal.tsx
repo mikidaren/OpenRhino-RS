@@ -1,3 +1,5 @@
+import {ExactDxfChooserAction} from "./ExactDxfChooserAction";
+import type {DxfSource,DxfReviewFlow} from "../app/exchange/exactDxfReview";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Layers, Upload, CheckSquare, Square, AlertTriangle, Compass, X, FileCode2 } from "lucide-react";
 import { MixedCadCalibrationPanel,type MixedCadUiReview,type MixedCadUiSummary } from "./MixedCadCalibrationPanel";
@@ -30,6 +32,7 @@ export type MixedCadImportLane=Readonly<{session:MixedCadWorkerSession;summary:M
 export type MixedCadImportConfirmation=Readonly<{review:MixedCadUiReview;current:()=>boolean}>;
 
 export interface CadImportModalProps {
+  exactDxf?:{source:DxfSource;flow:DxfReviewFlow};
   open: boolean;
   fileName: string;
   parsedDoc: CadParsedDocument | null;
@@ -165,7 +168,7 @@ export function CadImportModal({
   conversionProblem,
   readProblem,
   zh = false,
-  onConfirm,
+  onConfirm,exactDxf,
   calibration,
   onConfirmCalibrated,
   mixedCalibration,
@@ -401,7 +404,7 @@ export function CadImportModal({
     const hasInserts = parsedDoc.entityBreakdown.INSERT > 0;
     // cadDocumentToScene subtracts the full drawing offset before filtering layers.
     const { min, max, valid } = parsedDoc.bounds;
-    const offset = centerToOrigin && valid && !needsUnit && !hasInserts
+    const offset = !exactDxf && centerToOrigin && valid && !needsUnit && !hasInserts
       ? [(min[0]+max[0])/2, (min[1]+max[1])/2, min[2]].map(v =>
           v * (unitScaleOverride ?? insunitsToMeters(parsedDoc.insunits)))
       : null;
@@ -465,7 +468,8 @@ export function CadImportModal({
                     {isZh
                       ? "将平移导入几何的 XY 和 Z 标高，不是移动镜头。工程不保存还原偏移量。"
                       : "Moves the imported XY coordinates and Z elevations, not the camera. The project does not store the offset for reversal."}
-                    {hasInserts && <div>{isZh
+                    {exactDxf && <div>{isZh?"审核摘要将显示所有已核准精确曲线范围的实际偏移，不计注释等省略项。":"The native review shows the applied offset from all admitted exact curve bounds; omitted annotations are excluded."}</div>}
+                    {!exactDxf && hasInserts && <div>{isZh
                       ? "块展开后按所有模型图层计算偏移；实际数值见导入日志。"
                       : "Offset uses all model layers after expanding blocks. See the import log for the applied offset."}</div>}
                     {offset?.every(Number.isFinite) && (
@@ -840,7 +844,8 @@ export function CadImportModal({
               >
                 {isZh ? "取消" : "Cancel"}
               </button>
-              <button
+              {exactDxf&&!useReferences?<ExactDxfChooserAction key={JSON.stringify([unitScale,centerToOrigin,selectedLayerNames,displayScale])} source={exactDxf.source} flow={exactDxf.flow}
+                options={{unitScaleOverride:displayScale,centerToOrigin,includeLayers:selectedLayerNames}} disabled={cannotImport} zh={isZh} done={onClose}/>:              <button
                 type="button"
                 onClick={handleConfirm}
                 disabled={cannotImport}
@@ -856,7 +861,7 @@ export function CadImportModal({
                 }}
               >
                 <Upload size={15} /> {isZh ? "导入 CAD" : "Import CAD"}
-              </button>
+              </button>}
             </div>
           </div>
         </div>

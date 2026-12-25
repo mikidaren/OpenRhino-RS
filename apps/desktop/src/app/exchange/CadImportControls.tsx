@@ -8,6 +8,7 @@ import type { useCadImportPublication } from "./useCadImportPublication";
 const CadImportModal = lazy(() => import("../../components/CadImportModal"));
 
 type CadControlProps = ReturnType<typeof useCadImportPublication> & {
+  exactDxfFlow?:import("./exactDxfReview").DxfReviewFlow;
   cadFileInputRef: Ref<HTMLInputElement>;
   openCadFile: (file: File) => Promise<void>;
   cadImportModalState: CadImportState | null;
@@ -17,7 +18,7 @@ type CadControlProps = ReturnType<typeof useCadImportPublication> & {
 };
 export function CadImportControls({
   cadFileInputRef, openCadFile, cadImportModalState, cadRead, lang, closeCadImport,
-  handleConfirmCadImport, handleConfirmMixedCadImport,
+  handleConfirmCadImport, handleConfirmMixedCadImport, exactDxfFlow,
 }: CadControlProps) {
   return (
     <>
@@ -54,6 +55,7 @@ export function CadImportControls({
         <Suspense fallback={null}>
           <CadImportModal
             open
+            exactDxf={cadImportModalState.exactDxfSource&&exactDxfFlow?{source:cadImportModalState.exactDxfSource,flow:exactDxfFlow}:undefined}
             fileName={cadImportModalState.fileName}
             parsedDoc={cadImportModalState.parsedDoc}
             conversionProblem={cadImportModalState.conversionProblem}
