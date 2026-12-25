@@ -168,6 +168,24 @@ impl V {
     }
 }
 
+/// Exact, strictly convex quadrilateral facets of a bounded closed polyhedron.
+/// Ring order is the material-side traversal already certified by topology.
+pub(in crate::brep::v2) fn strict_quad_hull(vertices:&[Vec3],rings:&[[usize;4]])->R<()> {
+    let err=||unsupported("quadrilateral hull must have exact planar strictly convex outward facets");
+    if vertices.len()!=8 || rings.len()!=6 {return Err(err());}
+    let p=vertices.iter().copied().map(V::f).collect::<R<Vec<_>>>()?;
+    for ring in rings {
+        if ring.iter().any(|&i|i>=p.len()) || ring.iter().collect::<std::collections::BTreeSet<_>>().len()!=4 {return Err(err());}
+        let a=&p[ring[0]];let u=p[ring[1]].sub(a)?;let v=p[ring[2]].sub(a)?;let n=u.cross(&v)?;
+        if n.zero(){return Err(err());}
+        for j in 0..4 {let edge=p[ring[(j+1)%4]].sub(&p[ring[j]])?;let next=p[ring[(j+2)%4]].sub(&p[ring[(j+1)%4]])?;if edge.cross(&next)?.dot(&n)?.sign()!=Greater{return Err(err());}}
+        for (j,q) in p.iter().enumerate(){let expected=if ring.contains(&j){Equal}else{Less};if q.sub(a)?.dot(&n)?.sign()!=expected{return Err(err());}}
+    }
+    Ok(())
+}
+pub(in crate::brep::v2) fn exact_quad_chart_winding(uv:[[f64;2];4],orientation:Orientation)->R<bool>{let expect=if orientation==Forward{Greater}else{Less};for j in 0..4{if uv_side(uv[j],uv[(j+1)%4],uv[(j+2)%4])?!=expect{return Ok(false);}}Ok(true)}
+pub(in crate::brep::v2) fn exact_plane_trim_point(frame:Plane,uv:[f64;2],v:Vec3)->R<bool>{Ok(lift(frame,uv)?.sub(&V::f(v)?)?.zero())}
+
 #[derive(Debug)]
 enum Support {
     Plane {

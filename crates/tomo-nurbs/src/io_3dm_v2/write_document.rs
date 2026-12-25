@@ -65,7 +65,7 @@ pub(super) struct DocumentPlan<'a> {
 /// Raw 3DM references use little endian for the first three GUID fields.
 /// Canonical UUID text must actually identify the pre-existing session body;
 /// this exporter never fixes an inconsistent handle by changing the UUID.
-fn uuid(id: &DocumentIdV2) -> R<[u8; 16]> {
+pub(super) fn uuid(id: &DocumentIdV2) -> R<[u8; 16]> {
     let hex = |b: u8| match b {
         b'0'..=b'9' => Ok(b - b'0'),
         b'a'..=b'f' => Ok(b - b'a' + 10),
@@ -92,7 +92,7 @@ fn uuid(id: &DocumentIdV2) -> R<[u8; 16]> {
     bytes[6..8].reverse();
     Ok(bytes)
 }
-fn entity_text(id: [u8; 16]) -> String {
+pub(super) fn entity_text(id: [u8; 16]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut value = String::with_capacity(32);
     for b in id {
