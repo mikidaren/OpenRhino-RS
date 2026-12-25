@@ -25,8 +25,21 @@ it("does not dispatch after a file-read race or advance a different revision",as
     await f.run(x);expect(f.dispatch).not.toHaveBeenCalled();
   }
 });
-it("prechecks the numeric wire ceiling before allocating bytes",async()=>{
-  const f=fixture(), arrayBuffer=vi.fn();
-  await f.run({size:32*1024*1024+1,arrayBuffer} as unknown as File);
-  expect(arrayBuffer).not.toHaveBeenCalled();expect(f.dispatch).not.toHaveBeenCalled();
+it.each([
+  [0,"Exact Rhino .3dm: the selected file is empty."],
+  [39,"Exact Rhino .3dm: the selected file is too short to import (minimum 40 bytes)."],
+  [32*1024*1024+1,"Exact Rhino .3dm: the selected file exceeds the 32 MiB import limit."],
+] as const)("explains a %i-byte refusal before reading bytes or accessing a session",async(size,message)=>{
+  const f=fixture(),arrayBuffer=vi.fn(),active=vi.spyOn(f.operation,"active");
+  await f.run({size,arrayBuffer} as unknown as File);
+  expect(f.report.mock.calls).toEqual([["error",message]]);
+  expect(arrayBuffer).not.toHaveBeenCalled();expect(active).not.toHaveBeenCalled();
+  expect(f.operation.ensure).not.toHaveBeenCalled();expect(f.dispatch).not.toHaveBeenCalled();
+});
+it("keeps the exact 32 MiB ceiling inside the size gate",async()=>{
+  const f=fixture(),arrayBuffer=vi.fn().mockRejectedValue(new Error("synthetic read refusal"));
+  await f.run({size:32*1024*1024,arrayBuffer} as unknown as File);
+  expect(arrayBuffer).toHaveBeenCalledTimes(1);
+  expect(f.report.mock.calls).toEqual([["error","Exact Rhino .3dm: could not read the file."]]);
+  expect(f.dispatch).not.toHaveBeenCalled();
 });

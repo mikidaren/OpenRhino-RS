@@ -5,12 +5,13 @@ import {DocumentStore} from "./documentStore";
 import {projectKernelReadReplyV2} from "./kernelReadProjectionV2";
 import {createOpenGate} from "./projectOpen";
 import {createProjectIngress} from "./projectIngress";
+import {importExactNative3dmV2} from "./exactNative3dmImportV2";
 import {createProjectReplace,createProjectSave} from "./projectPersistence";
 
 const model={name:"A",meshes:[],curves:[],blueprint:{version:"1",name:"A",description:"",nodes:[],wires:[]}};
 const text=serializeTomo3DProjectStrict(model);
 const payload={kind:"legacy" as const,project:JSON.parse(text) as Tomo3DProjectFile};
-const deferred=<T,>()=>{let resolve!:(value:T)=>void; const promise=new Promise<T>(r=>resolve=r);return {promise,resolve};};
+const deferred=<T,>()=>{let resolve!:(value:T)=>void,reject!:(error:Error)=>void; const promise=new Promise<T>((r,j)=>{resolve=r;reject=j;});return {promise,resolve,reject};};
 const picker=(file:File)=>({target:{files:[file],value:file.name}} as unknown as ChangeEvent<HTMLInputElement>);
 const file=(name:string,value:string)=>Object.assign(new Blob([value]),{name,lastModified:0}) as File;
 
@@ -56,6 +57,106 @@ it("recognized native Rhino import never retries the ordinary importer when exac
   expect(exact).toHaveBeenCalledOnce();
   expect(cad).not.toHaveBeenCalled();
   expect(f.log).not.toHaveBeenCalled();
+});
+
+it.each([
+  [0,"Import: the selected .3dm file is empty."],
+  [39,"Exact Rhino .3dm: the selected file is too short to import (minimum 40 bytes)."],
+  [32*1024*1024+1,"Exact Rhino .3dm: the selected file exceeds the 32 MiB import limit."],
+] as const)("routes a %i-byte Rhino picker refusal without reading the whole file",async(size,message)=>{
+  const f=fixture(),active=vi.fn(),owner={active} as unknown as Parameters<typeof importExactNative3dmV2>[0];
+  const exact=vi.fn((x:File,current:()=>boolean)=>importExactNative3dmV2(owner,x,()=>true,current,f.log));
+  const ingress=createProjectIngress({
+    beginOpen:f.begin,beginDocumentIntent:f.begin,applyTomo3DProject:vi.fn(),log:f.log,setStatus:f.status,tomo3dmLabel:"private",
+    captureNativeRhino:()=>()=>true,importNativeRhino:exact,importStep:vi.fn(),
+    importGrasshopperFile:vi.fn(),importReferenceImage:vi.fn(),openCadFile:vi.fn(),openSkpFile:vi.fn(),handleImportedGeometry:vi.fn(),
+  });
+  const prefix=file("case.3dm","3D Geometry File Format       80abcdefgh").slice(0,Math.min(40,size));
+  const slice=vi.fn(()=>prefix),arrayBuffer=vi.fn();
+  await ingress.onImportFile(picker({name:"case.3dm",size,slice,arrayBuffer} as unknown as File));
+  expect(f.log.mock.calls).toEqual([["error",message]]);
+  expect(slice).toHaveBeenCalledTimes(size===0?0:1);
+  if(size!==0)expect(slice).toHaveBeenCalledWith(0,40);
+  expect(exact).toHaveBeenCalledTimes(size===0?0:1);expect(arrayBuffer).not.toHaveBeenCalled();
+  expect(active).not.toHaveBeenCalled();
+});
+
+it.each(["other","TOMO"] as const)("keeps %s bytes on their ordinary non-exact .3dm route",async(kind)=>{
+  const f=fixture(),exact=vi.fn();
+  const ingress=createProjectIngress({
+    beginOpen:f.begin,beginDocumentIntent:f.begin,applyTomo3DProject:vi.fn(),log:f.log,setStatus:f.status,tomo3dmLabel:"private",
+    captureNativeRhino:()=>()=>true,importNativeRhino:exact,importStep:vi.fn(),
+    importGrasshopperFile:vi.fn(),importReferenceImage:vi.fn(),openCadFile:vi.fn(),openSkpFile:vi.fn(),handleImportedGeometry:vi.fn(),
+  });
+  const prefix=new Uint8Array(40);
+  if(kind==="TOMO"){
+    prefix.set(new TextEncoder().encode("3D Geometry File Format       60"));
+    new DataView(prefix.buffer).setUint32(32,6,true);
+  }
+  const arrayBuffer=vi.fn().mockRejectedValue(new Error("stop after checking legacy routing"));
+  await ingress.onImportFile(picker({name:"case.3dm",size:32*1024*1024+1,
+    slice:()=>new Blob([prefix]),arrayBuffer} as unknown as File));
+  expect(exact).not.toHaveBeenCalled();expect(arrayBuffer).toHaveBeenCalledOnce();
+});
+
+// Actual 312-byte ordinary GUI Export3DM from the 8de39f3 production release,
+// one 7200 m legacy line (SHA-256 1a288155ed40d04763d45e7afd9bd2afd6dfd4cefce9447810dbdf47eda66033).
+const guiTomoBytes=()=>Uint8Array.from(atob("M0QgR2VvbWV0cnkgRmlsZSBGb3JtYXQgICAgICAgNjA8AAAABgAAAE1FVEHJAAAAeyJmb3JtYXQiOiJPcGVuTlVSQlMgdjYiLCJnZW5lcmF0b3IiOiJUT01PM0QiLCJ2ZXJzaW9uIjo2MCwibWVzaENvdW50IjowLCJjdXJ2ZUNvdW50IjoxLCJib3VuZHMyZCI6eyJtaW5YIjowLCJtaW5ZIjowLCJtYXhYIjo3MjAwLCJtYXhZIjowfSwibGF5ZXJzIjpbeyJuYW1lIjoiMCIsImNvbG9yIjpbMjMwLDIzNCwyNDBdfV0sIm1lc2hQcm9wcyI6W119Q1VSVi8AAAANAGNhZC1jcnYtMDAwMDEBADACAAAAAAAAAAAAAAAAAAAAAAAA4UUAAAAAAAAAAEVORCAAAAAA"),c=>c.charCodeAt(0));
+it.each(["actual","truncated_meta","wrong_generator","bad_end","native_comment"] as const)(
+  "routes %s independently of the Rhino v6 banner alone",async(kind)=>{
+    const f=fixture(),exact=vi.fn(),cad=vi.fn();let b=guiTomoBytes();
+    if(kind==="truncated_meta")b=b.slice(0,57);
+    if(kind==="wrong_generator")b[86]^=1; // change the producer marker
+    if(kind==="bad_end")b[b.length-1]=1;
+    if(kind==="native_comment")new DataView(b.buffer).setUint32(32,1,true);
+    const ingress=createProjectIngress({
+      beginOpen:f.begin,beginDocumentIntent:f.begin,applyTomo3DProject:vi.fn(),log:f.log,setStatus:f.status,tomo3dmLabel:"private",
+      captureNativeRhino:()=>()=>true,importNativeRhino:exact,importStep:vi.fn(),
+      importGrasshopperFile:vi.fn(),importReferenceImage:vi.fn(),openCadFile:vi.fn(),openSkpFile:vi.fn(),handleImportedGeometry:cad,
+    });
+    await ingress.onImportFile(picker(new File([b],"case.3dm")));
+    if(kind==="actual"){
+      expect(exact).not.toHaveBeenCalled();expect(cad).toHaveBeenCalledOnce();
+      const result=cad.mock.calls[0][0];expect(result.meshes).toHaveLength(0);expect(result.curves).toHaveLength(1);
+      expect(result.curves[0].points).toEqual([{x:0,y:0,z:0},{x:7200,y:0,z:0}]);
+    }else{expect(exact).toHaveBeenCalledOnce();expect(cad).not.toHaveBeenCalled();}
+  }
+);
+
+it.each(["picker","drop"] as const)("abandons late TOMO bytes and errors after New/Open intent (%s)",async(route)=>{
+  // A newer Open/New can reserve the real gate without changing the visible
+  // document yet. A fake incremented revision would miss this window.
+  for(const completes of [true,false]){
+    const f=fixture(),arrival=vi.fn(),exact=vi.fn(),start=deferred<void>(),finish=deferred<ArrayBuffer>();
+    const capture=vi.fn(()=>()=>true);
+    const ingress=createProjectIngress({
+      beginOpen:f.begin,beginDocumentIntent:f.begin,applyTomo3DProject:vi.fn(),log:f.log,setStatus:f.status,tomo3dmLabel:"private",
+      captureNativeRhino:capture,importNativeRhino:exact,importStep:vi.fn(),
+      importGrasshopperFile:vi.fn(),importReferenceImage:vi.fn(),openCadFile:vi.fn(),openSkpFile:vi.fn(),handleImportedGeometry:arrival,
+    });
+    const bytes=guiTomoBytes(),picked=new File([bytes],"self.3dm");
+    vi.spyOn(picked,"arrayBuffer").mockImplementation(()=>{start.resolve();return finish.promise;});
+    const old=route==="picker"?ingress.onImportFile(picker(picked)):ingress.onImportDroppedFiles([picked],1);
+    await start.promise;f.begin(); // same reservation used by App's New/Open
+    if(completes)finish.resolve(bytes.buffer);else finish.reject(new Error("late file read"));
+    await old;
+    expect(capture).toHaveBeenCalledOnce();expect(arrival).not.toHaveBeenCalled();
+    expect(exact).not.toHaveBeenCalled();expect(f.log).not.toHaveBeenCalled();
+  }
+});
+
+it("does not import the private exchange into an already protected Rust document",async()=>{
+  const f=fixture(),arrival=vi.fn(),exact=vi.fn(),anchor={};
+  const gate=createOpenGate(()=>({session:anchor,revision:0,graph:anchor,rustLocked:true}));
+  const ingress=createProjectIngress({
+    beginOpen:gate,beginDocumentIntent:gate,applyTomo3DProject:vi.fn(),log:f.log,setStatus:f.status,tomo3dmLabel:"private",
+    captureNativeRhino:()=>()=>true,importNativeRhino:exact,importStep:vi.fn(),
+    importGrasshopperFile:vi.fn(),importReferenceImage:vi.fn(),openCadFile:vi.fn(),openSkpFile:vi.fn(),handleImportedGeometry:arrival,
+  });
+  const picked=new File([guiTomoBytes()],"self.3dm"),read=vi.spyOn(picked,"arrayBuffer");
+  await ingress.onImportFile(picker(picked));expect(read).not.toHaveBeenCalled();
+  expect(arrival).not.toHaveBeenCalled();expect(exact).not.toHaveBeenCalled();
+  expect(f.log.mock.calls).toEqual([["error","Import: TOMO exchange geometry requires a writable legacy scene."]]);
 });
 
 it("ordinary replacement keeps cancellation inert and publishes only in original order",async()=>{

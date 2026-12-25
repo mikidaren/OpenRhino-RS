@@ -13,11 +13,11 @@ export function rustProjectProtected(view:{revision:number}|undefined,commands:{
 /** Reserve intent before reading bytes. A failed newer request never revives
  * an older request. The live document can also change without another Open. */
 export function createOpenGate(read: () => DocumentStamp) {
-  let owner: object;
-  return () => {
-    const token = owner = {};
+  let owner: object|undefined;
+  const capture = (token:object|undefined) => {
     const before = read();
     return {
+      initiallyRustLocked: before.rustLocked===true,
       current: () => owner === token,
       unchanged: () => {
         const now = read();
@@ -27,6 +27,13 @@ export function createOpenGate(read: () => DocumentStamp) {
       },
     };
   };
+  // Observe an in-flight file sniff without superseding an Open/New or
+  // reserving an intent for unrelated files that use the ordinary importer.
+  const begin=()=>{
+    const {current,unchanged}=capture(owner={});
+    return {current,unchanged};
+  };
+  return Object.assign(begin,{observe:()=>capture(owner)});
 }
 
 export type OpenTicket = ReturnType<ReturnType<typeof createOpenGate>>;

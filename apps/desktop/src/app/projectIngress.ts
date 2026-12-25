@@ -2,7 +2,7 @@ import { isTomo3DProjectFileName, probesProjectFile } from "../core/projectFileN
 import { MAX_KERNEL_PROJECT_BYTES, oversizedSessionJson } from "./projectSizeProbe";
 import type { ChangeEvent } from "react";
 import type { CurveData, TriMeshData } from "../types/blueprint";
-import { readOpenFile, type OpenProjectPayload, type OpenTicket } from "./projectOpen";
+import { readOpenFile, type createOpenGate, type OpenProjectPayload, type OpenTicket } from "./projectOpen";
 import type { FileNotice } from "./projectPersistence";
 
 /** Capability created only by the standalone New command after discard confirmation. */
@@ -13,7 +13,7 @@ export type ConfirmedExactNewV2 = Readonly<{
 export type ApplyProject = (ticket:OpenTicket,payload:OpenProjectPayload,sourceName?:string,creating?:boolean,v2Archive?:string,confirmedNew?:ConfirmedExactNewV2)=>Promise<boolean>;
 type CadGeometry = {meshes:TriMeshData[];curves:CurveData[]};
 type ProjectIngress = {
-  beginOpen:()=>OpenTicket; beginDocumentIntent:()=>OpenTicket; applyTomo3DProject:ApplyProject;
+  beginOpen:()=>OpenTicket; beginDocumentIntent:ReturnType<typeof createOpenGate>; applyTomo3DProject:ApplyProject;
   importGrasshopperFile:(file:File,ticket?:OpenTicket)=>Promise<boolean>;
   importReferenceImage:(file:File)=>Promise<void>;
   importStep:(file:File)=>Promise<unknown>; importNativeRhino:(file:File,current:()=>boolean)=>Promise<unknown>;
@@ -22,18 +22,66 @@ type ProjectIngress = {
   handleImportedGeometry:(result:CadGeometry,name:string)=>void;
   tomo3dmLabel:string; log:FileNotice; setStatus:(status:string)=>void;
 };
+// Recognize only the browser writer's explicitly identified META envelope.
+// This is routing, not validation of every geometry chunk. Keep malformed,
+// unrecognized, or over-budget metadata on the original strict Rhino path.
+async function hasTomoWriterMeta(file:File):Promise<boolean>{
+  if(file.size<58)return false; // fixed prefix + META header, JSON and END
+  const h=await file.slice(40,48).arrayBuffer();
+  if(h.byteLength!==8||new DataView(h).getUint32(0,false)!==0x4d455441)return false; // META
+  const n=new DataView(h).getUint32(4,true);
+  if(n<2||n>1024*1024||48+n>file.size-8)return false;
+  const tail=await file.slice(file.size-8).arrayBuffer();
+  if(tail.byteLength!==8||new DataView(tail).getUint32(0,false)!==0x454e4420||
+     new DataView(tail).getUint32(4,true)!==0)return false; // END, empty
+  const bytes=await file.slice(48,48+n).arrayBuffer();
+  if(bytes.byteLength!==n)return false;
+  try{
+    const m=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+    return m?.format==="OpenNURBS v6"&&m.generator==="TOMO3D"&&m.version===60&&
+      Number.isSafeInteger(m.meshCount)&&m.meshCount>=0&&Number.isSafeInteger(m.curveCount)&&m.curveCount>=0&&
+      Array.isArray(m.layers)&&Array.isArray(m.meshProps)&&m.meshProps.length===m.meshCount;
+  }catch{return false;}
+}
 export function createProjectIngress({
   beginOpen,beginDocumentIntent,applyTomo3DProject,importGrasshopperFile,importReferenceImage,
   importStep,importNativeRhino,captureNativeRhino,openCadFile,openSkpFile,handleImportedGeometry,tomo3dmLabel,log,setStatus,
 }:ProjectIngress) {
-  // Only a recognized native header claims the file. TOMO stays on its original route.
+  // Empty input has no route. Otherwise only a recognized native header claims it.
   async function tryNative3dm(file:File):Promise<boolean>{
     if(!/\.3dm$/i.test(file.name))return false;
-    const current=captureNativeRhino();
+    if(file.size===0){log("error","Import: the selected .3dm file is empty.");return true;}
+    const current=captureNativeRhino(), origin=beginDocumentIntent.observe();
     try{
       const prefix=await file.slice(0,40).arrayBuffer();
       const header=new TextDecoder().decode(prefix.slice(0,32));
       if(!header.startsWith("3D Geometry File Format")||(header==="3D Geometry File Format       60"&&prefix.byteLength>=40&&new DataView(prefix).getUint32(32,true)===6))return false;
+      if(header==="3D Geometry File Format       60"&&prefix.byteLength===40){
+        const v=new DataView(prefix);
+        if(v.getUint32(32,true)===60&&v.getUint32(36,true)===6){
+          const fresh=()=>current()&&origin.unchanged();
+          let identified:boolean;
+          try{identified=await hasTomoWriterMeta(file);}
+          catch{if(fresh())log("error","Import: could not read the .3dm header.");return true;}
+          if(identified){
+            // This newly identified exchange format is legacy scene geometry.
+            // Never fall through to a second sniff or a newly captured authority.
+            if(!fresh())return true;
+            if(origin.initiallyRustLocked){log("error","Import: TOMO exchange geometry requires a writable legacy scene.");return true;}
+            try{
+              const bytes=new Uint8Array(await file.arrayBuffer());
+              if(!fresh())return true;
+              const {importCadFileBytes}=await import("../core/geometry/cadIoImport");
+              if(!fresh())return true;
+              const result=importCadFileBytes(file.name,bytes);
+              if(!fresh())return true;
+              if(result.meshes.length||result.curves.length)handleImportedGeometry(result,file.name);
+              else log("error","Import: no geometry found in the TOMO exchange file.");
+            }catch{if(fresh())log("error","Import: could not read the TOMO exchange file.");}
+            return true;
+          }
+        }
+      }
       if(current())await importNativeRhino(file,current);
     }catch{if(current())log("error",`Import: failed to read ${file.name}.`);}
     return true;

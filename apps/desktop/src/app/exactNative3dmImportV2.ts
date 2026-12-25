@@ -9,8 +9,14 @@ const MAX_FILE_BYTES=32*1024*1024;
 export async function importExactNative3dmV2(
   op:Owner,file:File,eligible:()=>boolean,current:()=>boolean,report:Report,
 ):Promise<void>{
-  if(file.size<40||file.size>MAX_FILE_BYTES){
-    report("error","Exact Rhino .3dm: file size is outside the supported import range (up to 32 MiB).");return;
+  if(file.size===0){
+    report("error","Exact Rhino .3dm: the selected file is empty.");return;
+  }
+  if(file.size<40){
+    report("error","Exact Rhino .3dm: the selected file is too short to import (minimum 40 bytes).");return;
+  }
+  if(file.size>MAX_FILE_BYTES){
+    report("error","Exact Rhino .3dm: the selected file exceeds the 32 MiB import limit.");return;
   }
   const original=op.active(),expected=op.current();
   if(original&&!expected||!original&&!eligible()){
