@@ -13,6 +13,8 @@ mod occurrences;
 pub(crate) use occurrences::render_document_assembly;
 #[path = "exact_annulus.rs"]
 mod annulus;
+#[path = "exact_arc_profile.rs"]
+mod arc_profile;
 use tomo_geom::Vec3;
 use tomo_nurbs::brep::v2::{
     command::EntityIdV2, tessellate::tessellate, BrepBodyV2, Curve3D, EdgeId, Face, Orientation,
@@ -106,6 +108,7 @@ struct Admission {
     wire_segments: usize,
     ring_work: usize,
     annulus: bool,
+    arc_profile: bool,
 }
 impl Admission {
     fn add(&mut self, b: Self) -> CliResult<()> {
@@ -212,9 +215,24 @@ fn admitted(b: &BrepBodyV2, tol: f64) -> CliResult<Admission> {
         && b.edges.len() == 12
         && b.faces
             .iter()
-            .any(|f| matches!(f.surface, Surface3D::ExtrudedSurface { .. }))
+            .filter(|f| matches!(f.surface, Surface3D::ExtrudedSurface { .. }))
+            .count()
+            == 4
     {
         return annulus::admit_display_annulus(b, tol, shell_work);
+    }
+    if shell.kind == ShellKind::Outer
+        && b.faces.iter().any(|f| {
+            matches!(
+                f.surface,
+                Surface3D::ExtrudedSurface {
+                    profile: Curve3D::Arc { .. },
+                    ..
+                }
+            )
+        })
+    {
+        return arc_profile::admit_display(b, tol, shell_work);
     }
     if shell.kind != ShellKind::Outer || b.faces.len() != 3 || b.edges.len() != 3 {
         return Err(bad(
@@ -276,6 +294,7 @@ fn admitted(b: &BrepBodyV2, tol: f64) -> CliResult<Admission> {
         wire_segments: 2 * n + 1,
         ring_work: shell_work,
         annulus: false,
+        arc_profile: false,
     })
 }
 
@@ -326,12 +345,16 @@ fn face_normal(f: &Face) -> Option<Vec3> {
 }
 #[cfg(test)]
 fn semantic_rails(b: &BrepBodyV2) -> CliResult<BTreeSet<&EdgeId>> {
-    semantic_rails_for(b, false)
+    semantic_rails_for(b, false, false)
 }
-fn semantic_rails_for(b: &BrepBodyV2, annulus: bool) -> CliResult<BTreeSet<&EdgeId>> {
+fn semantic_rails_for(
+    b: &BrepBodyV2,
+    annulus: bool,
+    arc_profile: bool,
+) -> CliResult<BTreeSet<&EdgeId>> {
     let loops: BTreeMap<_, _> = b.loops.iter().map(|l| (&l.id, l)).collect();
     let coedges: BTreeMap<_, _> = b.coedges.iter().map(|c| (&c.id, c)).collect();
-    let mut by_edge: BTreeMap<&EdgeId, Vec<&Face>> = BTreeMap::new();
+    let mut by_edge: BTreeMap<&EdgeId, Vec<(&Face, &PCurve2D)>> = BTreeMap::new();
     for face in &b.faces {
         for id in face.outer_loop.iter().chain(&face.inner_loops) {
             let l = loops.get(id).ok_or_else(|| bad("missing display loop"))?;
@@ -339,7 +362,7 @@ fn semantic_rails_for(b: &BrepBodyV2, annulus: bool) -> CliResult<BTreeSet<&Edge
                 let c = coedges
                     .get(id)
                     .ok_or_else(|| bad("missing display coedge"))?;
-                by_edge.entry(&c.edge).or_default().push(face);
+                by_edge.entry(&c.edge).or_default().push((face, &c.pcurve));
             }
         }
     }
@@ -347,15 +370,22 @@ fn semantic_rails_for(b: &BrepBodyV2, annulus: bool) -> CliResult<BTreeSet<&Edge
     for (edge, sides) in by_edge {
         let crease = match sides.as_slice() {
             [_] => true,
-            [a, z] if a.id == z.id => false, // periodic self-seam
-            [a, z]
+            [(a, _), (z, _)] if a.id == z.id => false, // periodic self-seam
+            [(a, _), (z, _)]
                 if annulus
                     && matches!(a.surface, Surface3D::ExtrudedSurface { .. })
                     && matches!(z.surface, Surface3D::ExtrudedSurface { .. }) =>
             {
                 false
             }
-            [a, z] => match (face_normal(a), face_normal(z)) {
+            [(a, ap), (z, zp)] if arc_profile => match (
+                arc_profile::rail_normal(a, ap),
+                arc_profile::rail_normal(z, zp),
+            ) {
+                (Some(a), Some(z)) => a.dot(z) < 1. - 1e-12,
+                _ => true,
+            },
+            [(a, _), (z, _)] => match (face_normal(a), face_normal(z)) {
                 (Some(a), Some(z)) => a.dot(z) < 1. - 1e-12, // genuine face-normal break, not triangulation
                 _ => true, // capped-cylinder rim (the only admitted mixed support)
             },
@@ -476,7 +506,7 @@ fn display_rows(rows: &[DisplayBody<'_>], tol: f64, cap: usize) -> CliResult<Dis
             }
             out.triangles.push(q);
         }
-        let creases = semantic_rails_for(body, plan.annulus)?;
+        let creases = semantic_rails_for(body, plan.annulus, plan.arc_profile)?;
         let known_edges = body.edges.iter().map(|e| &e.id).collect::<BTreeSet<_>>();
         for (pair, id) in mesh.edges.chunks_exact(2).zip(&derived.edge_segment_ids) {
             if !known_edges.contains(id) {
@@ -790,11 +820,7 @@ pub fn render_exact_assembly(
     options: ExactRasterOptions,
 ) -> CliResult<ExactRaster> {
     let n = pixels(options)?;
-    let d = display_bounded(
-        bodies,
-        options.chord_tolerance,
-        MAX_RENDER_ASSEMBLY_BODIES,
-    )?;
+    let d = display_bounded(bodies, options.chord_tolerance, MAX_RENDER_ASSEMBLY_BODIES)?;
     render_display(d, options, n)
 }
 
@@ -1292,5 +1318,126 @@ mod tests {
             .clear();
         o.chord_tolerance = 0.01;
         assert!(render_exact_bodies(&[&bad_body], o).is_err());
+    }
+
+    #[test]
+    fn rounded_profile_display_keeps_native_arc_corners_and_shaft() {
+        use std::f64::consts::{FRAC_PI_2, PI};
+        use tomo_nurbs::brep::v2::sweep_extrude::{
+            create_extrude_profile, PlanarProfile, ProfileSegment,
+        };
+        let line = |start, end| ProfileSegment::Line { start, end };
+        let arc = |center, start_angle, sweep_angle| ProfileSegment::Arc {
+            center,
+            radius: 1.,
+            start_angle,
+            sweep_angle,
+        };
+        let body = create_extrude_profile(
+            BodyId("rounded-slab-display".into()),
+            &PlanarProfile {
+                frame: Plane::xy(),
+                outer: vec![
+                    line([1., 0.], [7., 0.]),
+                    arc([7., 1.], -FRAC_PI_2, FRAC_PI_2),
+                    line([8., 1.], [8., 5.]),
+                    arc([7., 5.], 0., FRAC_PI_2),
+                    line([7., 6.], [1., 6.]),
+                    arc([1., 5.], FRAC_PI_2, FRAC_PI_2),
+                    line([0., 5.], [0., 1.]),
+                    arc([1., 1.], PI, FRAC_PI_2),
+                ],
+                holes: vec![vec![
+                    line([3., 2.], [5., 2.]),
+                    line([5., 2.], [5., 4.]),
+                    line([5., 4.], [3., 4.]),
+                    line([3., 4.], [3., 2.]),
+                ]],
+            },
+            Vec3::new(0., 0., 0.25),
+            1e-8,
+        )
+        .unwrap();
+        let raw = serde_json::to_vec(&body).unwrap();
+        let mut o = options(ExactView::Top);
+        o.chord_tolerance = 0.01;
+        let plan = admitted(&body, o.chord_tolerance).unwrap();
+        assert!(plan.arc_profile && !plan.annulus);
+        let d = display(&[&body], o.chord_tolerance).unwrap();
+        let v = views(o, &d).unwrap();
+        let n = pixels(o).unwrap();
+        let rgb = paint(
+            &d,
+            &v,
+            o,
+            vec![o.background.rgb(); n],
+            vec![f64::NEG_INFINITY; n],
+        )
+        .unwrap();
+        let at = |x: f64, y: f64| {
+            let q = v[0].screen(Vec3::new(x, y, 0.25));
+            rgb[v[0].at(o.width, q[0] as u32, q[1] as u32)]
+        };
+        assert_eq!(at(4., 3.), o.background.rgb()); // shaft genuinely open
+        assert_eq!(at(0.1, 0.1), o.background.rgb()); // outside circular corner
+        assert_ne!(at(0.75, 0.75), o.background.rgb());
+        assert_ne!(at(2., 3.), o.background.rgb());
+        let rails = semantic_rails_for(&body, false, true).unwrap();
+        let mut smooth = 0;
+        for edge in &body.edges {
+            if let Curve3D::Line { start, end } = edge.curve {
+                if (start.x - end.x).abs() < 1e-9
+                    && (start.y - end.y).abs() < 1e-9
+                    && (start.z - end.z).abs() > 0.1
+                {
+                    let outer = [start.x, (start.x - 8.), start.y, (start.y - 6.)]
+                        .iter()
+                        .any(|v| v.abs() < 1e-9);
+                    if outer {
+                        smooth += 1;
+                        assert!(
+                            !rails.contains(&edge.id),
+                            "tangent arc/line seam is not a crease"
+                        );
+                    } else {
+                        assert!(
+                            rails.contains(&edge.id),
+                            "shaft corner must remain a crease"
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(smooth, 8);
+        let png = render_exact_bodies(&[&body], o).unwrap();
+        assert_eq!(png.png, render_exact_bodies(&[&body], o).unwrap().png);
+        assert_eq!(serde_json::to_vec(&body).unwrap(), raw);
+        o.chord_tolerance = 1e-6;
+        assert!(render_exact_bodies(&[&body], o)
+            .unwrap_err()
+            .contains("budget"));
+
+        // A genuine capsule has the same six-face/twelve-edge count as a
+        // canonical annulus but has planar side faces, not four annular bands.
+        let capsule = create_extrude_profile(
+            BodyId("capsule-display".into()),
+            &PlanarProfile {
+                frame: Plane::xy(),
+                outer: vec![
+                    line([1., 0.], [5., 0.]),
+                    arc([5., 1.], -FRAC_PI_2, PI),
+                    line([5., 2.], [1., 2.]),
+                    arc([1., 1.], FRAC_PI_2, PI),
+                ],
+                holes: vec![],
+            },
+            Vec3::new(0., 0., 1.),
+            1e-8,
+        )
+        .unwrap();
+        assert_eq!((capsule.faces.len(), capsule.edges.len()), (6, 12));
+        o.chord_tolerance = 0.01;
+        assert!(admitted(&capsule, o.chord_tolerance).unwrap().arc_profile);
+        assert!(!render_exact_bodies(&[&capsule], o).unwrap().png.is_empty());
     }
 }
