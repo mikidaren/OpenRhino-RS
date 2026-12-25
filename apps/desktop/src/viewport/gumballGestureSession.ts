@@ -1,6 +1,5 @@
 import {createGumballCopyPreview} from "./gumballCopyPreview";
 import type {ExactGumballExtrudeGestureV2} from "../app/exactGumballExtrudeV2";
-import {exactSubGripFrameV2} from "../app/exactSubGripFrameV2";
 import {exactSubGripDragV2} from "./exactSubGripDragV2";
 import * as THREE from "three";
 import type { Pt } from "../core/geometry/math";
@@ -168,27 +167,21 @@ export function createGumballGestureSession(host: GumballGestureHost) {
         gumballDraggingRef.current=true;setGumballCopy(true);setGumballDraggingUi(true);updateControlsEnabled();
         preview.paintExactSubExtractGhost(sub,new THREE.Vector3());return;
       }
-      // Moving along an edge translates its endpoints; MoveEdge offsets its
-      // two support planes and therefore only accepts transverse displacement.
+      // Any move arrow on an exact sub-object first tries the live Rust grip
+      // (including along an edge tangent); when the host declines, fall back
+      // to the generic B-Rep sub-object transform snapshot instead of canceling.
       const axis=handle.axisLocal.clone().applyQuaternion(pivot.quaternion).normalize();
-      const subCache=handle.kind==="move"&&(sub.kind==="edge"||sub.kind==="face")
-        ?view?.caches.find(c=>c.bodyId===sub.bodyId):undefined;
-      const subFrame=subCache&&exactSubGripFrameV2(subCache,sub);
-      const alongEdge=sub.kind==="edge"&&subFrame?.tangent&&
-        Math.abs(axis.dot(new THREE.Vector3(...subFrame.tangent)))>=1-1e-8;
-      const faceAlongNormal=sub.kind==="face"
-        ?(subFrame?axis.dot(new THREE.Vector3(...subFrame.normal))>=1-1e-6:handle.axisIndex===2)
-        :false;
-      const isDirectGrip=handle.kind==="move"&&((sub.kind==="edge"&&!alongEdge)||faceAlongNormal);
-      if(!isDirectGrip){
+      const lease=handle.kind==="move"&&host.paintGrip
+        ? exactUi.current.onBeginExactSubGripV2?.(sub,axis.toArray())
+        : undefined;
+      if(!lease){
         if(handle.kind==="move"||handle.kind==="plane"||handle.kind==="rotate"||handle.kind==="scale"){
           subTransform={pick:sub,snap:buildGumballSnapshot({mode:gumballModeForHandleKind(handle.kind),pivot,pickedMeshes:[],pickedCurves:[]}),translate:translateSub};
           gumballDraggingRef.current=true;setGumballCopy(false);setGumballDraggingUi(true);updateControlsEnabled();return;
         }
         gumballRef.current?.cancelDrag();return;
       }
-      const lease=exactUi.current.onBeginExactSubGripV2?.(sub,axis.toArray());
-      if(!lease||!host.paintGrip){lease?.cancel();gumballRef.current?.cancelDrag();return;}
+      if(!host.paintGrip){lease.cancel();gumballRef.current?.cancelDrag();return;}
       let detached=false;
       const start=pivot.position.clone(),owner=exactSubGripDragV2(lease,host.paintGrip,live,ok=>{
         if(detached)return;
