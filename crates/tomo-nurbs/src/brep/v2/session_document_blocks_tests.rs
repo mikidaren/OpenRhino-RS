@@ -1324,3 +1324,114 @@ fn replace_definition_member_preserves_shared_occurrences_and_group_history() {
         assert_eq!(cold.entity(&entity.id()), Some(&entity));
     }
 }
+
+#[test]
+fn assemble_blocks_keeps_exact_sequential_graph_in_one_undo() {
+    use crate::brep::v2::command::KernelCommandV2;
+    let (mut g, mut entities) = atomic_block_scene();
+    let second = KernelEntityV2::Body {
+        body: crate::brep::v2::primitives::create_box(
+            BodyId("other-stock".into()),
+            RigidPlacement::try_from(Plane::xy()).unwrap(),
+            3.,
+            2.,
+            1.,
+        )
+        .unwrap(),
+    };
+    let mut row = g.objects[0].clone();
+    row.id = u(35);
+    row.name = "Second solid".into();
+    row.geometry = DocumentGeometryV2::SessionEntity { id: second.id() };
+    g.objects.push(row);
+    entities.push(second);
+    let blocks = vec![
+        BlockAssemblyEntryV2 {
+            definition: definition(31, vec![u(2)]),
+            model_objects: vec![u(2)],
+            instances: vec![instance(32, 31, 1., 20.), instance(33, 31, -1., 30.)],
+        },
+        BlockAssemblyEntryV2 {
+            definition: definition(36, vec![u(35)]),
+            model_objects: vec![u(35)],
+            instances: vec![instance(37, 36, 1., -8.)],
+        },
+    ];
+    let groups = vec![DocumentGroupV2 {
+        id: u(38),
+        name: "Assembly".into(),
+        members: vec![u(32), u(33), u(37)],
+    }];
+    let cmd = |edit| KernelCommandV2::DocumentEdit {
+        edit: DocumentEditV2::Block(edit),
+    };
+    let mut sequential = open(g.clone(), entities.clone());
+    for b in blocks.clone() {
+        sequential
+            .execute(cmd(BlockEditV2::Define {
+                definition: b.definition,
+                model_objects: b.model_objects,
+            }))
+            .unwrap();
+        for instance in b.instances {
+            sequential
+                .execute(cmd(BlockEditV2::Insert { instance }))
+                .unwrap();
+        }
+    }
+    for group in groups.clone() {
+        sequential
+            .execute(KernelCommandV2::DocumentEdit {
+                edit: DocumentEditV2::Group(GroupEditV2::Group {
+                    id: group.id,
+                    name: group.name,
+                    members: group.members,
+                }),
+            })
+            .unwrap();
+    }
+    let reference = sequential.document_graph().unwrap().clone();
+    let mut s = open(g.clone(), entities.clone());
+    let before = s.export_checkpoint_json().unwrap();
+    let base = s.revision();
+    let depth = s.history_depths();
+    let bad = vec![DocumentGroupV2 {
+        id: u(38),
+        name: "Late invalid group".into(),
+        members: vec![u(99)],
+    }];
+    assert!(s
+        .execute(cmd(BlockEditV2::AssembleBlocks {
+            blocks: blocks.clone(),
+            groups: bad
+        }))
+        .is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    let wire = serde_json::to_string(&cmd(BlockEditV2::AssembleBlocks { blocks, groups })).unwrap();
+    s.execute_at(base, serde_json::from_str(&wire).unwrap())
+        .unwrap();
+    assert_eq!(s.document_graph(), Some(&reference));
+    assert_eq!(s.history_depths(), (depth.0 + 1, 0));
+    assert_eq!(s.revision(), base + 1);
+    assert!(s.entities().eq(sequential.entities()));
+    for id in [u(32), u(33), u(37)] {
+        assert_eq!(
+            s.resolve_document_occurrence_leaves(&id, 8).unwrap(),
+            sequential
+                .resolve_document_occurrence_leaves(&id, 8)
+                .unwrap()
+        );
+    }
+    let bytes = s.export_checkpoint_json().unwrap();
+    assert!(bytes.len() < sequential.export_checkpoint_json().unwrap().len());
+    let mut cold = KernelSessionV2::import_checkpoint_json("cold-assembly", &bytes).unwrap();
+    assert_eq!(cold.export_checkpoint_json().unwrap(), bytes);
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&g));
+    for entity in entities {
+        assert_eq!(cold.entity(&entity.id()), Some(&entity));
+    }
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&reference));
+    assert!(cold.entities().eq(sequential.entities()));
+}
