@@ -145,7 +145,10 @@ fn author(s: &Scratch, name: &str, kind: &str) -> u64 {
     rev
 }
 fn render(s: &Scratch, cp: &str, out: &str) -> Output {
-    s.run(&[
+    render_style(s, cp, out, None)
+}
+fn render_style(s: &Scratch, cp: &str, out: &str, style: Option<&str>) -> Output {
+    let mut args = vec![
         "render-exact",
         cp,
         "--out",
@@ -159,7 +162,11 @@ fn render(s: &Scratch, cp: &str, out: &str) -> Output {
         "480",
         "--height",
         "360",
-    ])
+    ];
+    if let Some(style) = style {
+        args.extend(["--style", style]);
+    }
+    s.run(&args)
 }
 #[test]
 fn nested_translation_preview_matches_flat_without_mutating_source() {
@@ -199,6 +206,40 @@ fn nested_translation_preview_matches_flat_without_mutating_source() {
     let rep = good(render(&s, "nested.json", "again.png"));
     assert_eq!(rep["body_count"], 2);
     assert_eq!(s.read("again.png"), s.read("nested.png"));
+    let edges = good(render_style(&s, "nested.json", "edges.png", Some("edges")));
+    assert_eq!(s.read("edges.png"), s.read("nested.png"));
+    let shaded = good(render_style(
+        &s,
+        "nested.json",
+        "shaded.png",
+        Some("shaded"),
+    ));
+    let flat_shaded = good(render_style(
+        &s,
+        "flat.json",
+        "flat-shaded.png",
+        Some("shaded"),
+    ));
+    assert_eq!(shaded["display_style"], "shaded");
+    assert_eq!(shaded["edge_segment_count_for_display"], 0);
+    assert!(edges["edge_segment_count_for_display"].as_u64().unwrap() > 0);
+    for key in [
+        "body_count",
+        "triangle_count_for_display",
+        "raster_visit_budget_used",
+        "assembly",
+    ] {
+        assert_eq!(shaded[key], edges[key]);
+        assert_eq!(shaded[key], flat_shaded[key]);
+    }
+    assert_ne!(s.read("shaded.png"), s.read("edges.png"));
+    assert_eq!(s.read("shaded.png"), s.read("flat-shaded.png"));
+    assert!(
+        !render_style(&s, "nested.json", "invalid-style.png", Some("unknown"))
+            .status
+            .success()
+    );
+    assert!(!s.0.join("invalid-style.png").exists());
     let rev = rev.to_string();
     let q = good(s.run(&[
         "kernel",
