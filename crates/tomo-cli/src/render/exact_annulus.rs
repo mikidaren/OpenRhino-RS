@@ -291,5 +291,6 @@ pub(super) fn admit_display_annulus(
         wire_segments: 2 * s + 4,
         ring_work: ring_work as usize,
         annulus: true,
+        arc_profile: false,
     })
 }
