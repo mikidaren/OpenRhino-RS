@@ -11,13 +11,14 @@ const v=(x:number,y:number,z:number)=>({x,y,z});
 const frame={origin:v(3,4,5),x_axis:v(0,1,0),y_axis:v(0,0,1),normal:v(1,0,0)};
 const hit=(id:string,kind:EditHit["kind"]="curve",owns=()=>true):EditHit=>({kind,id,owns});
 function fixture(initial:EditHit[]=[],pairPreview?:OffsetPairPortV2,
-    trimPreview?:Parameters<typeof createOrderedExactEditV2>[0]["trimPreview"]){
+    trimPreview?:Parameters<typeof createOrderedExactEditV2>[0]["trimPreview"],
+    resolveCurve?:Parameters<typeof createOrderedExactEditV2>[0]["resolveCurve"]){
   let mode:InteractiveSessionState|null=null,rev=4,i=0;
   const execute=vi.fn(async(_l:ExactAuthoringLeaseV2,_cmd:Readonly<Record<string,unknown>>):Promise<{kind:string;code?:string;message?:string}>=>({kind:"published"}));
   const peek=vi.fn(async(_l:ExactAuthoringLeaseV2,_c:OffsetEdit)=>undefined);
   const paint=vi.fn(),clear=vi.fn(),report=vi.fn(),setPicking=vi.fn();
   return {execute,peek,paint,clear,report,setPicking,mode:()=>mode,bump:()=>++rev,tool:createOrderedExactEditV2({
-    pairPreview,trimPreview,setPicking,selected:()=>initial,current:()=>({documentId:"d",revision:rev}),
+    pairPreview,trimPreview,resolveCurve,setPicking,selected:()=>initial,current:()=>({documentId:"d",revision:rev}),
     session:()=>mode,setSession:next=>{mode=next;},clear,report,paint,mint:()=>`fresh${++i}`,peek,execute,
   })};
 }
@@ -113,6 +114,44 @@ describe("Rhino ordered exact commands",()=>{
     const f=fixture([hit("cut")]);f.tool.start("Trim","","m",frame);
     f.tool.pick(hit("a"),v(3,2,8));f.tool.pick(hit("a"),v(3,9,3));f.tool.pick(hit("a"),v(3,9,3));
     await f.tool.finish();expect(f.execute.mock.calls[0][1]).toMatchObject({edits:[{curve:"a",pick:[-2,3],additional_picks:[[5,-2]]}]});
+  });
+  it("sends the actual native conic hits even when two trim segments project to one chart point",async()=>{
+    const stage=vi.fn<NonNullable<Parameters<typeof createOrderedExactEditV2>[0]["trimPreview"]>["peek"]>(async()=>undefined);
+    const f=fixture([],undefined,{peek:stage,paint:vi.fn()},id=>id==="arc"?
+      {entityId:id,representation:"conic_polyline",placement:frame,positions:[[0,0,0],[0,2,4]]}:undefined);
+    const cut=hit("blade"),arc=hit("arc"),front=v(8,6,7),back=v(-2,6,7);
+    f.tool.start("Trim","","m",frame);
+    f.tool.pick(cut);
+    await f.tool.finish();
+    f.tool.hoverTrim(arc,front);
+    await f.tool.settled();
+    expect(stage.mock.calls[0]?.[1]).toMatchObject({edits:[{
+      operation:"trim_picked",curve:"arc",cutters:["blade"],pick:[2,2],world_picks:[front],
+    }]});
+    f.tool.pick(arc,front);
+    f.tool.pick(arc,back);
+    await f.tool.finish();
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    expect(f.execute.mock.calls[0][1]).toMatchObject({edits:[{
+      operation:"trim_picked",curve:"arc",cutters:["blade"],pick:[2,2],additional_picks:[[2,2]],world_picks:[front,back],
+    }]});
+  });
+  it("extends the actual picked end of an edge-on curve immediately after boundary selection",async()=>{
+    for(const representation of ["line","conic_polyline"] as const){
+      const positions=[[0,0,0],[0,2,4]] as const;
+      const world=v(-2,6,7);
+      const f=fixture([],undefined,undefined,id=>id==="target"?{entityId:id,representation,placement:frame,positions}:undefined);
+      f.tool.start("Extend","","m",frame);
+      f.tool.pick(hit("boundary"));
+      await f.tool.finish();
+      expect(f.execute).not.toHaveBeenCalled();
+      f.tool.pick(hit("target"),world);
+      await tick();
+      expect(f.execute).toHaveBeenCalledTimes(1);
+      expect(f.execute.mock.calls[0][1]).toMatchObject({edits:[{
+        operation:"extend_picked",curve:"target",cutters:["boundary"],pick:[2,2],world_pick:world,
+      }]});
+    }
   });
   it("replaces only the active stage and respects add/remove/toggle without silently filtering mixed groups",async()=>{
     const f=fixture();f.tool.start("Split","","m",frame);

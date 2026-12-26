@@ -125,13 +125,20 @@ export function createPointCurveGhostV2(points:readonly Pt[],mode:Request["mode"
     {sampler=sample,closed=false}:{sampler?:Sampler;closed?:boolean}={}){
   const useSyncFallback=sampler===sample;
   const accepted=closed?withoutCurveSeamV2(points):points;
+  const closedInterpolation=mode==="interpolate"&&closed;
   let cursor:Pt|undefined, sampled:XYZ[]|undefined, generation=0;
+  let acceptedSamples:XYZ[]|undefined, acceptedPending=false;
+  function request(proposed:readonly Pt[],current:()=>boolean){
+    const effectiveDegree=mode==="controls"&&degree!==undefined?Math.min(degree,proposed.length-1):degree;
+    const input={points:proposed.map(xyz),mode,degree:effectiveDegree,closed};
+    return sampler===sample?sample(input,current):sampler(input);
+  }
   function proposedFor(point:Pt):readonly Pt[]|undefined{
     const last=points[points.length-1];
     if(!last||!finitePt(point))return;
     const supplied=distance(last,point)<=1e-9?points:[...points,point];
     const proposed=closed?withoutCurveSeamV2(supplied):supplied;
-    if(proposed.length<2||proposed.length>64)return;
+    if(proposed.length<(closedInterpolation?4:2)||proposed.length>64)return;
     return proposed;
   }
   function syncSample(proposed:readonly Pt[]):XYZ[]|undefined{
@@ -144,21 +151,28 @@ export function createPointCurveGhostV2(points:readonly Pt[],mode:Request["mode"
       cursor=[...point];sampled=undefined;
       const mine=++generation;
       const proposed=proposedFor(point);
-      if(!proposed)return;
-      const effectiveDegree=mode==="controls"&&degree!==undefined?Math.min(degree,proposed.length-1):degree;
-      const request={points:proposed.map(xyz),mode,degree:effectiveDegree,closed};
-      const current=()=>mine===generation;
-      void (sampler===sample?sample(request,current):sampler(request)).then(result=>{
+      if(!proposed||((acceptedPending||acceptedSamples)&&proposed.length===accepted.length&&
+          proposed.every((p,i)=>same(p,accepted[i]))))return;
+      void request(proposed,()=>mine===generation).then(result=>{
         if(mine!==generation)return;
         sampled=result;repaint();
       }).catch(()=>{if(mine===generation){sampled=undefined;repaint();}});
     },
+    prepareAccepted(repaint:()=>void,current:()=>boolean){
+      if(!closedInterpolation||accepted.length<4||acceptedPending||acceptedSamples)return;
+      acceptedPending=true;
+      void request(accepted,current).then(result=>{
+        if(!result||!current())return;
+        acceptedSamples=result;repaint();
+      }).catch(()=>{/* No approximate closed fit replaces the native samples. */})
+        .finally(()=>{acceptedPending=false;});
+    },
     invalidate(){++generation;cursor=undefined;sampled=undefined;},
-    acceptedPreview(){return useSyncFallback?syncSample(accepted):undefined;},
+    acceptedPreview(){return acceptedSamples??(useSyncFallback?syncSample(accepted):undefined);},
     preview(point:Pt){
       if(same(cursor,point)&&sampled)return sampled;
       const proposed=useSyncFallback&&proposedFor(point);
-      return proposed?syncSample(proposed):undefined;
+      return (proposed?syncSample(proposed):undefined)??acceptedSamples;
     },
   };
 }

@@ -21,6 +21,7 @@ export type ExactPointDraftV2={
   rebaseEmpty?(context:ExactPointContextV2):ExactPointDraftV2;
   hover?(point:Pt,repaint:()=>void):void;
   hoverInvalid?():void; acceptedPreview?():InteractivePreview|null;
+  prepareAccepted?(repaint:()=>void,current:()=>boolean):void;
   constrainPoint?(point:Pt,shift:boolean):Pt;
   step(input:ExactPointInputV2):ExactPointStepV2;
   preview?(point:Pt):InteractivePreview|null;
@@ -183,6 +184,7 @@ export function startExactPointCommandV2(definition:ExactPointDefinitionV2,p:Poi
       }finally{submitting=false;if(p.session()===mode&&sourceStillCurrent())native=makeNative();}
     }
     p.setSession(mode);
+    draft.prepareAccepted?.(()=>p.repaintPreview?.(),usable);
     p.log("info",draft.prompt);
   }
   present(initial);

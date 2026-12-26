@@ -37,7 +37,8 @@ describe("native exact Rhino rectangle planes",()=>{
     const first=draft(startPlaneVerticalV2("",{...ctx,plane,units:"mm"}));
     const second=draft(first.step({kind:"text",text:"w1m,2m,3m"}));
     expect(second.step({kind:"point",point:[1,3,3]})).toHaveProperty("error");
-    const third=draft(second.step({kind:"point",point:[3,2,3]}));
+    const third=draft(second.step({kind:"text",text:"r2m,0"}));
+    expect(third.points).toEqual([[1,2,3],[3,2,3]]);
     expect(third.pickConstraint).toEqual({kind:"surface-distance",basePoint:[1,2,3],axis:[0,-1,0]});
     expect(profile(third.step({kind:"text",text:"-250mm"})).profile).toMatchObject({
       frame:{origin:[1,2,3],xAxis:[1,0,0],yAxis:[0,1,0],normal:[0,0,1]},
@@ -124,6 +125,24 @@ describe("native exact Rhino corner planes",()=>{
     });
   });
 
+  it("accepts a two-coordinate first corner and resolves a world pair or a relative pair at the second corner",()=>{
+    const plane={origin:[5,2,3],xAxis:[0,1,0],yAxis:[0,0,1]} as CPlaneState;
+    const first=draft(startPlaneV2("",{...ctx,plane}));
+    const second=draft(first.step({kind:"text",text:"1m,2m"}));
+    expect(second.points).toEqual([[5,3,5]]);
+    const lower:[number,number,number]=[5,7,0];
+    const preview=second.previewCommand!(lower);
+    expect(preview).toMatchObject({type:"planar_srf_profile",profile:{
+      bodyId:"sheet",frame:{origin:[5,3,0],normal:[1,0,0]},outer:[
+        {start:[0,0],end:[4,0]},{start:[4,0],end:[4,5]},
+        {start:[4,5],end:[0,5]},{start:[0,5],end:[0,0]},
+      ],
+    }});
+    expect(profile(second.step({kind:"text",text:"w5,7"}))).toEqual(preview);
+    expect(profile(second.step({kind:"text",text:"r4,-5"}))).toEqual(preview);
+    expect(profile(second.step({kind:"text",text:"4,-5"}))).toEqual(preview); // Existing length-pair entry.
+  });
+
   it("rejects empty finish, collinear corners and named raw input",()=>{
     expect(startPlaneV2("Width=2",ctx)).toBeUndefined();
     const first=draft(startPlaneV2("",ctx));
@@ -138,6 +157,19 @@ describe("native exact Rhino corner planes",()=>{
 });
 
 describe("native exact Rhino SrfPt surfaces",()=>{
+  it("authors a three-corner surface from world and relative coordinate pairs",()=>{
+    const plane={origin:[5,2,3],xAxis:[1,0,0],yAxis:[0,0,1]} as CPlaneState;
+    const first=draft(startSrfPtV2("",{...ctx,plane}));
+    const second=draft(first.step({kind:"text",text:"w1,2"}));
+    const third=draft(second.step({kind:"text",text:"r2,0"}));
+    const done=draft(third.step({kind:"text",text:"r0,3"}));
+    expect(done.points).toEqual([[1,2,0],[3,2,0],[3,2,3]]);
+    expect(profile(done.step({kind:"finish"}))).toMatchObject({type:"planar_srf_profile",profile:{
+      bodyId:"sheet",frame:{origin:[1,2,0],normal:[0,-1,0]},outer:[
+        {start:[0,0],end:[2,0]},{start:[2,0],end:[2,3]},{start:[2,3],end:[0,0]},
+      ],
+    }});
+  });
   it("builds a CCW triangle from three corners and Enter",()=>{
     const first=draft(startSrfPtV2("",ctx));
     expect(first.prompt).toBe("First corner of surface:");

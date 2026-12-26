@@ -3,7 +3,7 @@
 //! integrate the native parametric speed and invert physical, not parametric,
 //! distance. Numerical error estimates are not an algebraic length proof.
 use super::*;
-use crate::{basis::ders_basis_funs, curve::ControlPoint};
+use crate::{basis::ders_basis_funs, brep::v2::stable_angle, curve::ControlPoint};
 use std::f64::consts::{FRAC_PI_2, TAU};
 use tomo_geom::Plane;
 
@@ -66,15 +66,12 @@ fn support<'a>(c: &'a Curve3D, work: &mut Work) -> Result<(Support<'a>, f64, boo
                 Curve3D::Circle{frame,radius} =>(*frame,*radius,0.,TAU,true),
                 _=>return Err(bad("unreachable circular support"))
             };
-            if !(-TAU..=TAU).contains(&lo)||!(hi>lo && hi-lo<=TAU) {return Err(unsupported("Divide requires a finite principal-turn arc"));}
-            let len=(hi-lo)*radius;
-            if !len.is_finite()||len<=GEOMETRY_TOLERANCE{return Err(bad("invalid circular support length"));}
-            // A narrow arc may have a short length but enormous absolute radius.
-            // Include radius, placement and admitted rigid-basis roundoff; a
-            // length-only guard would grant subnanometre accuracy in that case.
-            let scale=4.*max_coord(frame.origin)+512.*radius+32.*len;
-            err_bound(scale,1)?;
-            Ok((Support::Circular{frame,radius,lo,hi},len,closed||hi-lo==TAU))
+            let sweep = hi - lo;
+            let len = sweep * radius;
+            if !(0. < sweep && sweep <= TAU && len.is_finite() && len > GEOMETRY_TOLERANCE) {
+                return Err(bad("invalid circular support length"));
+            }
+            Ok((Support::Circular{frame,radius,lo,hi},len,closed||sweep==TAU))
         }
         Curve3D::NurbsCurve { curve } => {
             let p = curve.degree;
@@ -101,7 +98,8 @@ fn support<'a>(c: &'a Curve3D, work: &mut Work) -> Result<(Support<'a>, f64, boo
 }
 /// Deterministic sin/cos on at most two principal turns. Range reduction puts
 /// |x| <= pi/4; after 12 Taylor terms the omitted term is < 2e-29. The
-/// floating point operation bound plus frame evaluation is checked at input.
+/// canonical circle quadrants retain exact axes; placed stations are checked
+/// after evaluation.
 fn unit_angle(a: f64) -> (f64, f64) {
     let i = (a / FRAC_PI_2).round() as i32;
     let x = a - i as f64 * FRAC_PI_2;
@@ -121,6 +119,50 @@ fn unit_angle(a: f64) -> (f64, f64) {
         _ => (sin, -cos),
     }
 }
+/// Reduce the authored phase with the low part of mathematical 2π. A
+/// plain remainder by its rounded binary64 value drifts at large phases.
+fn circular_phase(angle: f64) -> (f64, f64) {
+    const TAU_TAIL: f64 = 2.4492935982947064e-16;
+    let turns = (angle / TAU).round();
+    let reduced = (-turns).mul_add(TAU_TAIL, (-turns).mul_add(TAU, angle));
+    let (s, c) = stable_angle::sin_cos(reduced);
+    (c, s)
+}
+
+fn circular_point(frame: Plane, radius: f64, lo: f64, hi: f64, at: f64, total: f64) -> Result<Vec3> {
+    let advance = (hi - lo) * (at / total);
+    let (x, y) = if lo == 0. && hi == TAU {
+        unit_angle(advance)
+    } else if at == 0. {
+        circular_phase(lo)
+    } else if at == total {
+        circular_phase(hi)
+    } else {
+        // The station is a physical advance on the authored support. Adding
+        // it to a large absolute phase first can swallow several whole nodes.
+        let (c, s) = circular_phase(lo);
+        let (dy, dx) = stable_angle::sin_cos(advance);
+        (c.mul_add(dx, -s * dy), s.mul_add(dx, c * dy))
+    };
+    let x = frame.x_axis * (radius * x);
+    let y = frame.y_axis * (radius * y);
+    let shifted = frame.origin + x;
+    let world = shifted + y;
+    let lost = |a: Vec3, b: Vec3, sum: Vec3| {
+        let tail = sum - a;
+        (a - (sum - tail)) + (b - tail)
+    };
+    let residual = lost(frame.origin, x, shifted) + lost(shifted, y, world);
+    // Test the actual written point. Translation alone is not evidence
+    // of lost precision, and a swallowed offset fails even at a cardinal.
+    if !(extent(residual) <= GEOMETRY_TOLERANCE
+        && (extent(world - frame.origin) - radius).abs() <= GEOMETRY_TOLERANCE)
+    {
+        return Err(unsupported("Divide circular station cannot be represented at this location"));
+    }
+    Ok(world)
+}
+
 fn point(s: &Support<'_>, at: f64, total: f64, work: &mut Work) -> Result<Vec3> {
     let p = match s {
         Support::Chain(p, ends) => {
@@ -167,22 +209,8 @@ fn point(s: &Support<'_>, at: f64, total: f64, work: &mut Work) -> Result<Vec3> 
             };
             span.position(t)?
         }
-        Support::Circular {
-            frame,
-            radius,
-            lo,
-            hi,
-        } => {
-            let a = if at == 0. {
-                *lo
-            } else if at == total {
-                *hi
-            } else {
-                *lo + (*hi - *lo) * (at / total)
-            };
-            let (x, y) = unit_angle(a);
-            frame.origin + frame.x_axis * (radius * x) + frame.y_axis * (radius * y)
-        }
+        Support::Circular { frame, radius, lo, hi } =>
+            circular_point(*frame, *radius, *lo, *hi, at, total)?,
     };
     checked_point(p)?;
     Ok(p)
@@ -579,6 +607,59 @@ mod tests {
 
     fn p(x: f64) -> Vec3 {
         Vec3::new(x, 0., 0.)
+    }
+
+    #[test]
+    fn divide_analytic_arc_uses_local_sweep_at_unwrapped_phases() {
+        use crate::brep::v2::ParameterRange;
+        let frame = Plane {
+            origin: Vec3::new(13., -4., 7.),
+            x_axis: Vec3::new(1., 0., 0.),
+            y_axis: Vec3::new(0., 0.6, 0.8),
+            normal: Vec3::new(0., -0.8, 0.6),
+        };
+        for (lo, sweep, count) in [(TAU + 1., 1., 4), (1e15 + 0.125, 0.125, 4),
+                                   (-1e15 - 0.125, 0.125, 4)] {
+            let arc = Curve3D::Arc { frame, radius: 4., angles: ParameterRange { min:lo, max:lo+sweep } };
+            let (s, c) = lo.sin_cos();
+            let at = |delta: f64| {
+                let (sy, cx) = delta.sin_cos();
+                frame.point_at(4. * (c * cx - s * sy), 4. * (s * cx + c * sy))
+            };
+            let pts = nodes(&arc, &ArchitectDivisionV2::Count { segments:count }, true, 256).unwrap();
+            assert_eq!(pts.len(), count as usize + 1);
+            for (i, &actual) in pts.iter().enumerate() {
+                let expected = at(sweep * (i as f64 / count as f64));
+                assert!(actual.distance(expected) <= GEOMETRY_TOLERANCE, "{actual:?} != {expected:?}");
+            }
+            assert!(pts.windows(2).all(|pair| pair[0] != pair[1]));
+        }
+        let lo = TAU + 1.;
+        let arc = Curve3D::Arc { frame, radius: 4., angles: ParameterRange { min:lo, max:lo+1. } };
+        let pts = nodes(&arc, &ArchitectDivisionV2::Length { spacing:0.7 }, true, 256).unwrap();
+        assert_eq!(pts.len(),7);
+        for (i, actual) in pts.into_iter().enumerate() {
+            let angle = lo + (0.7 * i as f64 / 4.).min(1.);
+            let (s, c) = angle.sin_cos();
+            assert!(actual.distance(frame.point_at(4.*c,4.*s)) <= GEOMETRY_TOLERANCE);
+        }
+    }
+
+    #[test]
+    fn divide_analytic_circle_checks_written_stations_not_origin_size() {
+        let count = ArchitectDivisionV2::Count { segments:4 };
+        for x in [2_000_000., 2_f64.powi(53)] {
+            let frame = Plane { origin:p(x), ..Plane::xy() };
+            let circle = Curve3D::Circle { frame, radius:4. };
+            assert_eq!(nodes(&circle, &count, true, 256).unwrap(), [
+                p(x+4.), Vec3::new(x,4.,0.), p(x-4.), Vec3::new(x,-4.,0.),
+            ]);
+        }
+        let x = 2_f64.powi(53);
+        let circle = Curve3D::Circle { frame:Plane { origin:p(x), ..Plane::xy() }, radius:3. };
+        assert_eq!((x+3.)-x,4.);
+        assert!(matches!(nodes(&circle, &count, true, 256),
+            Err(KernelSessionErrorV2::Geometry(BrepV2Error::UnsupportedGeometry { .. }))));
     }
 
     #[test]

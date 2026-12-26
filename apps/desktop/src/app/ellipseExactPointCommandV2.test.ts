@@ -125,6 +125,34 @@ it("takes two diameter endpoints before the second semiaxis, with actual pane an
   expect(toDraft(text(toDraft(text(two,"U")),"U")).prompt).toMatch(/^Start.*diameter/);
 });
 
+it.each([
+  {end:[0,0,6],center:[0,0,4],minor:[0,3,4],radius:2,x:[0,0,1]},
+  {end:[6,0,10],center:[3,0,6],minor:[3,3,6],radius:5,x:[.6,0,.8]},
+] as const)("retains world diameter endpoint $end and uses the true perpendicular second axis",({end,center,minor,radius,x})=>{
+  const first:[number,number,number]=[0,0,2],world=(point:readonly number[])=>"w"+point.map(c=>c+"m").join(",");
+  const one=toDraft(text(modeStart("_Diameter"),world(first)));
+  const two=toDraft(text(one,world(end)));
+  expect(two.points).toEqual([first,end]);
+  expect(two.planePolicy).toBe("free");
+  const projectedFrom:[number,number,number]=[end[0],3,end[2]];
+  const ghost=two.preview!(projectedFrom)!.curves[0]!.points;
+  const result=ellipse(text(two,world(projectedFrom)));
+  expect(result.radiusX).toBeCloseTo(radius,10);
+  expect(result.radiusY).toBeCloseTo(3,10);
+  expect([result.frame.origin.x,result.frame.origin.y,result.frame.origin.z]).toEqual(center);
+  expect([result.frame.x_axis.x,result.frame.x_axis.y,result.frame.x_axis.z]).toEqual(x.map(c=>expect.closeTo(c,9)));
+  expect(result.frame.y_axis).toEqual({x:expect.closeTo(0,9),y:expect.closeTo(1,9),z:expect.closeTo(0,9)});
+  for(const [index,expected] of [[0,end],[16,minor],[32,first]] as const){
+    expect(ghost[index]).toMatchObject({x:expect.closeTo(expected[0],9),y:expect.closeTo(expected[1],9),z:expect.closeTo(expected[2],9)});
+  }
+  expect(ellipse(text(two,"3m",projectedFrom))).toEqual(result);
+  const undo=toDraft(text(two,"U"));
+  expect(undo.points).toEqual([first]);
+  const planar=toDraft(point(undo,[4,0,6]));
+  expect(planar.points).toEqual([first,[4,0,2]]);
+  expect(planar.planePolicy).toBe("plane");
+});
+
 it("builds a CPlane-aligned Corner ellipse from signed opposite bounding-box corners",()=>{
   const plane:CPlaneState={name:"Side",origin:[1,6,2],xAxis:[0,1,0],yAxis:[0,0,1]};
   const d=toDraft(text(modeStart("",plane),"_Corner"));

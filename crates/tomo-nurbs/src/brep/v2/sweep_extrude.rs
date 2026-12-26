@@ -8,7 +8,8 @@ use tomo_geom::{Plane, Vec3};
 mod project_pull_plane;
 pub use project_pull_plane::{
     project_conic_to_planar_face, project_line_spans_to_planar_face, project_line_to_planar_face,
-    project_nurbs_to_planar_face,
+    project_line_to_cylindrical_face, project_nurbs_to_planar_face,
+    CylinderProjectionBranch, CylinderProjectionPiece,
 };
 
 type Uv = [f64; 2];

@@ -408,6 +408,74 @@ describe("picked native circular fillet",()=>{
     expect(execute.mock.calls[1]).toEqual([lease,native]);
     expect(f.active()).toBe(false);
   });
+  const dragFixture=(first:KernelCurveRenderCacheV2)=>{
+    let session:InteractiveSessionState|null=null;
+    type Ports=Parameters<typeof createExactCornerToolV2>[0];
+    const keepA=hit(first,-4,0,7),keepB=hit(b,4,0,7),paint=vi.fn();
+    const peek=vi.fn<Ports["peek"]>(async()=>({cache:connector}));
+    const execute=vi.fn<Ports["execute"]>(async()=>({kind:"published"}));
+    const f=createExactCornerToolV2({current:()=>lease,resolve:p=>p.entityId===first.entityId?first:b,
+      mintId:()=>connector.entityId,execute,peek,paint,report:vi.fn(),session:()=>session,setSession:s=>{session=s;}});
+    return {f,keepA,keepB,execute,peek,paint,session:()=>session};
+  };
+  it.each([horizontal,a])("waits for the explicit native radius drag after both retained picks: $representation",async first=>{
+    const x=dragFixture(first);
+    x.f.start("Fillet","Radius=1m","m",frame);
+    await x.f.pick(x.keepA);
+    expect(x.f.text("_Drag")).toBe(true);
+    await x.f.pick(x.keepB);
+    expect(x.execute).not.toHaveBeenCalled();
+    const mode=x.session()!,drag=mode.exactCurveConstruction!;
+    expect(mode.centerArcPlane?.origin).toEqual([4,0,7]);
+    await vi.waitFor(()=>expect(x.peek.mock.lastCall?.[2].edits[0]).toMatchObject({radius:1}));
+    drag.hover?.([4.25,3,7]); // Perpendicular movement does not affect radius.
+    await vi.waitFor(()=>expect(x.peek.mock.lastCall?.[2].edits[0]).toMatchObject({
+      radius:1.25,retained_picks:[x.keepA.point,x.keepB.point],
+    }));
+    await vi.waitFor(()=>expect(x.paint).toHaveBeenLastCalledWith({lease,cache:connector}));
+    expect(drag.preview([4.25,3,7])).toMatchObject({curves:[],dimensionLabel:"R 1.25 m"});
+    expect(x.execute).not.toHaveBeenCalled();
+    const click=first.representation==="line";
+    if(click)drag.point([4.5,3,7]);
+    drag.finish?.(); // Enter takes the latest hover radius when not already clicking.
+    await vi.waitFor(()=>expect(x.execute).toHaveBeenCalledTimes(1));
+    expect(x.execute.mock.lastCall?.[1].edits[0]).toMatchObject({
+      radius:click?1.5:1.25,retained_picks:[x.keepA.point,x.keepB.point],
+    });
+    expect(x.session()).toBe(null);
+  });
+  it("undoes the second conic pick, switches to a typed radius, and cancels without writes",async()=>{
+    const x=dragFixture(a);
+    expect(x.f.start("Fillet","_Drag","m",frame)).toBe(true);
+    await x.f.pick(x.keepA);await x.f.pick(x.keepB);
+    const retired=x.session()?.exactCurveConstruction;
+    expect(retired).toBeDefined();
+    expect(x.f.text("_U")).toBe(true);
+    expect(x.session()).toBe(null);
+    await x.f.pick(x.keepB);
+    const mode=x.session()!,drag=mode.exactCurveConstruction!;
+    retired?.finish?.(); // A late callback from before U cannot confirm the new capture.
+    expect(x.execute).not.toHaveBeenCalled();
+    drag.text("_Radius=250mm");
+    drag.hover?.([6,0,7]);
+    await vi.waitFor(()=>expect(x.peek.mock.lastCall?.[2].edits[0]).toMatchObject({radius:.25}));
+    expect(drag.preview([6,0,7])).toMatchObject({dimensionLabel:"R 0.25 m"});
+    drag.text("_Drag",[6,0,7]);
+    drag.hover?.([6.25,0,7]);
+    await vi.waitFor(()=>expect(x.peek.mock.lastCall?.[2].edits[0]).toMatchObject({radius:.5}));
+    expect(x.execute).not.toHaveBeenCalled();
+    x.f.cancel();drag.finish?.();
+    expect(x.session()).toBe(null);
+    expect(x.paint).toHaveBeenLastCalledWith(undefined);
+    expect(x.execute).not.toHaveBeenCalled();
+  });
+  it("also accepts the default conic radius with no third pick",async()=>{
+    const x=dragFixture(a);
+    x.f.start("Fillet","","m",frame);
+    await x.f.pick(x.keepA);await x.f.pick(x.keepB);
+    expect(x.session()).toBe(null);
+    expect(x.execute).toHaveBeenCalledTimes(1);
+  });
   it.each([[horizontal,b],[a,vertical],[a,b]])(
     "uses original ordered world hits and a single click (%#)", async (first,second)=>{
       type Ports=Parameters<typeof createExactCornerToolV2>[0];

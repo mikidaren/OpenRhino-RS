@@ -112,6 +112,61 @@ it("keeps PersistentClose in preview and commit as points change, including Undo
   expect(seam.acceptedPreview?.()?.curves[0]).toEqual(ghost);
   expect(seam.step({kind:"finish"})).toMatchObject({prepareRequest:{closed:true,degree:2,points:[
     {x:1,y:2,z:3},{x:3,y:5,z:7},{x:4,y:1,z:9}]}});
-  expect(commands.Polyline.start("PersistentClose",context)).toBeUndefined();
-  expect(commands.InterpCrv.start("PersistentClose",context)).toBeUndefined();
+});
+
+
+it("Polyline PersistentClose keeps the real closing edge through mouse, typed length, Undo and repeated seam",()=>{
+  const a:[number,number,number]=[0,0,2],b:[number,number,number]=[4,0,2],c:[number,number,number]=[4,3,2];
+  const init=commands.Polyline.start("_Mode=Line _PersistentClose=Yes",{...context,units:"m"})!;
+  expect(init.options?.PersistentClose).toBe("Yes");
+  const two=advance(advance(init,{kind:"point",point:a}),{kind:"text",text:"r4,0"});
+  expect(two.canFinish).toBe(false);
+  expect(two.acceptedPreview?.()?.guideLines).toEqual([{from:a,to:b,dashed:false}]);
+  expect(two.preview?.(c)?.guideLines).toEqual([
+    {from:a,to:b,dashed:false},{from:b,to:c,dashed:true},{from:c,to:a,dashed:true},
+  ]);
+  const triangle=advance(two,{kind:"text",text:"Length=3m",cursor:c});
+  const simple=[{x:0,y:0,z:2},{x:4,y:0,z:2},{x:4,y:3,z:2}];
+  const command={type:"polyline",id:"drawn",points:simple,closed:true};
+  expect(triangle.canFinish).toBe(true);
+  expect(triangle.acceptedPreview?.()?.guideLines).toEqual([
+    {from:a,to:b,dashed:false},{from:b,to:c,dashed:false},{from:c,to:a,dashed:true},
+  ]);
+  expect(triangle.step({kind:"finish"})).toEqual({command});
+  const back=advance(triangle,{kind:"text",text:"_U"});
+  expect(back.points).toEqual(two.points);
+  expect(back.options?.PersistentClose).toBe("Yes");
+  expect(back.canFinish).toBe(false);
+  const seam=advance(triangle,{kind:"point",point:a});
+  expect(seam.acceptedPreview?.()?.guideLines).toEqual([
+    {from:a,to:b,dashed:false},{from:b,to:c,dashed:false},{from:c,to:a,dashed:false},
+  ]);
+  expect(seam.step({kind:"finish"})).toEqual({command});
+  const open=advance(triangle,{kind:"text",text:"_PersistentClose=No"});
+  expect(open.acceptedPreview?.()?.guideLines).toHaveLength(2);
+  expect(open.step({kind:"finish"})).toEqual({command:{...command,closed:false}});
+  expect(open.step({kind:"text",text:"_C"})).toEqual({command});
+  expect(advance(open,{kind:"text",text:"_P"}).options?.PersistentClose).toBe("Yes");
+});
+
+
+it("InterpCrv PersistentClose needs four through-points and shares exact Enter and C",()=>{
+  const points=[[0,0,0],[5,0,1],[4,4,2],[0,3,0]] as const;
+  let draft=commands.InterpCrv.start("_PersistentClose _Degree=3",context)!;
+  for(const [x,y,z] of points.slice(0,3))draft=advance(draft,{kind:"point",point:[x,y,z]});
+  expect(draft.canFinish).toBe(false);
+  expect(draft.step({kind:"finish"})).toHaveProperty("error");
+  const closed=advance(draft,{kind:"text",text:"w0,3000,0"});
+  expect(closed.canFinish).toBe(true);
+  const prepared={prepareRequest:{type:"curve_points",bodyId:"drawn",mode:"interpolate",degree:3,closed:true,
+    points:points.map(([x,y,z])=>({x,y,z}))}};
+  expect(closed.step({kind:"finish"})).toEqual(prepared);
+  expect(closed.step({kind:"text",text:"_C"})).toEqual(prepared);
+  const back=advance(closed,{kind:"text",text:"_U"});
+  expect(back.points).toEqual(draft.points);
+  expect(back.options?.PersistentClose).toBe("Yes");
+  const open=advance(closed,{kind:"text",text:"PersistentClose=No"});
+  expect(open.step({kind:"finish"})).toEqual({prepareRequest:{...prepared.prepareRequest,closed:false}});
+  const seam=advance(advance(open,{kind:"text",text:"_P"}),{kind:"point",point:[0,0,0]});
+  expect(seam.step({kind:"finish"})).toEqual(prepared);
 });

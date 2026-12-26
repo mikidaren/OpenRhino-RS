@@ -27,7 +27,7 @@ type Ports={
 type Draft={name:ExactPickedCornerNameV2;lease:ExactAuthoringLeaseV2;units:MeasurementUnit;chart:KernelDisplayPlacementV2;
   connector:string;options:ExactCornerOptionsV2;first?:ExactCurveHitV2;second?:ExactCurveHitV2;
   mode?:InteractiveSessionState;
-  fixedRadius:boolean;
+  fixedRadius:boolean;explicitDrag:boolean;
   committing?:boolean};
 const defaults={first:2,second:2,trim:true,join:false};
 const same=(a:ExactAuthoringLeaseV2|undefined,b:ExactAuthoringLeaseV2)=>
@@ -79,31 +79,50 @@ export function createExactCornerToolV2(ports:Ports){
     if(announce)ports.report("info",d.name+": cancelled. No geometry changed.");
     return true;
   }
-  function captureRadius(d:Draft,first:ExactCurveHitV2,second:ExactCurveHitV2,pair:LinePair){
-    const corner=pair.corner;
-    const signA=Math.sign(dot3(sub3(tuple(first.point),corner),pair.u)),
-      signB=Math.sign(dot3(sub3(tuple(second.point),corner),pair.v));
-    if(!signA||!signB){
-      if(!signA)d.first=undefined;
-      ports.report("info","Fillet: pick the "+(!signA?"first":"second")+" retained side away from the support intersection.");
-      return;
+  function captureRadius(d:Draft,first:ExactCurveHitV2,second:ExactCurveHitV2,pair?:LinePair){
+    const anchor=tuple(second.point);
+    let plane,dragRadius:(pt:Pt)=>number,lineGuides:((pt:Pt,radius:number)=>InteractivePreview)|undefined;
+    let cursor=anchor,origin=anchor,base=d.options.first;
+    if(pair){
+      const corner=pair.corner;
+      const signA=Math.sign(dot3(sub3(tuple(first.point),corner),pair.u)),
+        signB=Math.sign(dot3(sub3(anchor,corner),pair.v));
+      if(!signA||!signB){
+        if(!signA)d.first=undefined;
+        ports.report("info","Fillet: pick the "+(!signA?"first":"second")+" retained side away from the support intersection.");
+        return;
+      }
+      const dirA=mul3(pair.u,signA),dirB=mul3(pair.v,signB);
+      const halfAngle=Math.atan2(Math.hypot(...crossPt(dirA,dirB)),dot3(dirA,dirB))/2;
+      plane=normalizeCPlane({name:"Fillet",origin:corner,xAxis:dirA,yAxis:dirB});
+      dragRadius=pt=>Math.hypot(...sub3(pt,corner))*Math.sin(halfAngle);
+      lineGuides=(pt,radius)=>buildFilletPreview(corner,dirA,dirB,halfAngle,radius,d.units,pt);
+    }else{
+      // This is a gesture plane, not inferred curve geometry. Keep the two
+      // original hits fixed; only the signed radius delta goes to Rust.
+      plane=normalizeCPlane({name:"Fillet radius",origin:anchor,xAxis:tuple(d.chart.x_axis),yAxis:tuple(d.chart.y_axis)});
+      const chord=sub3(anchor,tuple(first.point)),x=dot3(chord,plane.xAxis),y=dot3(chord,plane.yAxis);
+      const span=Math.hypot(x,y),direction=span>8*Number.EPSILON*Math.hypot(...chord)?
+        add3(mul3(plane.xAxis,x/span),mul3(plane.yAxis,y/span)):plane.xAxis;
+      dragRadius=pt=>base+dot3(sub3(pt,origin),direction);
     }
     d.first=first;d.second=second;
-    const dirA=mul3(pair.u,signA),dirB=mul3(pair.v,signB);
-    const halfAngle=Math.atan2(Math.hypot(...crossPt(dirA,dirB)),dot3(dirA,dirB))/2;
-    const usable=()=>live(d)&&!d.committing&&(!ports.session||ports.session()===d.mode);
-    const radiusAt=(pt:Pt)=>d.fixedRadius?d.options.first:Math.hypot(...sub3(pt,corner))*Math.sin(halfAngle);
+    const usable=()=>live(d)&&d.mode===mode&&!d.committing&&(!ports.session||ports.session()===mode);
+    const radiusAt=(pt:Pt)=>d.fixedRadius?d.options.first:dragRadius(pt);
     const changeRadius=(radius:number)=>{d.options={...d.options,first:radius,second:radius};};
     const optionValues=()=>({Radius:length(d,d.options.first),Trim:d.options.trim?"Yes":"No",Join:d.options.join?"Yes":"No",Drag:""});
     function point(pt:Pt){
       if(!usable()||!pt.every(Number.isFinite))return;
+      cursor=pt;
       const radius=radiusAt(pt);
-      if(!(radius>0&&Number.isFinite(radius))){ports.report("info","Fillet: choose a positive radius.");return;}
+      if(!(radius>0&&Number.isFinite(radius))){clearHover();ports.report("info","Fillet: choose a positive radius.");return;}
       changeRadius(radius);
       void commitCorner(d,second);
     }
     function hover(pt:Pt){
-      if(!usable()||d.fixedRadius||!pt.every(Number.isFinite))return;
+      if(!usable()||!pt.every(Number.isFinite))return;
+      cursor=pt;
+      if(d.fixedRadius)return;
       const radius=radiusAt(pt);
       if(!(radius>0&&Number.isFinite(radius))){clearHover();return;}
       changeRadius(radius);
@@ -111,15 +130,23 @@ export function createExactCornerToolV2(ports:Ports){
     }
     function preview(pt:Pt):InteractivePreview|null{
       if(!usable()||!pt.every(Number.isFinite))return null;
-      return buildFilletPreview(corner,dirA,dirB,halfAngle,radiusAt(pt),d.units,pt);
+      const radius=radiusAt(pt);
+      return lineGuides?lineGuides(pt,radius):radius>0&&Number.isFinite(radius)?
+        {curves:[],meshes:[],markers:[],guideLines:[],dimensionLabel:"R "+length(d,radius),dimensionAnchor:pt}:null;
     }
-    function text(raw:string,cursor?:Pt){
+    function text(raw:string,at?:Pt){
       if(!usable())return;
       const s=raw.trim().replace(/^_/,"");
       if(!s){finish();return;}
+      if(d.explicitDrag&&/^(?:u|undo)$/i.test(s)){
+        d.mode=undefined;d.second=undefined;
+        candidate=undefined;clearHover();ports.setSession?.(null);prompt(d);
+        return;
+      }
       if(dynamicRadius(s)){
+        if(!pair&&d.fixedRadius){origin=at??cursor;base=d.options.first;}
         d.fixedRadius=false;
-        if(cursor)hover(cursor);else void hoverHit(second);
+        if(at)hover(at);else void hoverHit(second);
         ports.report("info",d.mode!.prompt);
         return;
       }
@@ -136,28 +163,29 @@ export function createExactCornerToolV2(ports:Ports){
     }
     function finish(){
       if(!usable())return;
-      void commitCorner(d,second);
+      if(pair)void commitCorner(d,second);else point(cursor);
     }
-    d.mode={commandName:"Fillet",stepIndex:2,
-      prompt:"Fillet: drag mouse to adjust radius, click or press Enter to apply.",
+    const mode:InteractiveSessionState={commandName:"Fillet",stepIndex:2,
+      prompt:pair?"Fillet: drag mouse to adjust radius, click or press Enter to apply.":
+        "Fillet: move away from the first pick to grow the radius. Click or press Enter to apply; U reselects the second curve.",
       options:optionValues(),
-      // Radius follows the actual arc plane (e.g. an upper floor), not Z=0.
-      centerArcPlane:normalizeCPlane({name:"Fillet",origin:corner,xAxis:dirA,yAxis:dirB}),
+      centerArcPlane:plane,
       pickedPoints:[],selectedTargetIds:[first.pick.entityId,second.pick.entityId],
       pickConstraint:{kind:"cplane"},canFinishWithEnter:true,
-      exactCurveConstruction:{point,hover,preview,text,finish,dragToPick:true}};
-    ports.setSession?.(d.mode);
-    ports.report("info",d.mode.prompt);
+      exactCurveConstruction:{point,hover,preview,text,finish,dragToPick:true,...(!pair?{hoverInvalid:()=>{if(usable())clearHover();}}:{})}};
+    d.mode=mode;ports.setSession?.(mode);
+    ports.report("info",mode.prompt);
     void hoverHit(second);
   }
   function start(name:string,raw:string,units:MeasurementUnit,chart:KernelDisplayPlacementV2){
     if(!isExactPickedCornerV2(name))return false;
     cancel(false);
     const input=raw.trim().replace(/^_/,"");
-    const lease=ports.current(),options=updateExactCornerOptionsV2(name,defaults,input,units);
+    const explicitDrag=name==="Fillet"&&dynamicRadius(input);
+    const lease=ports.current(),options=updateExactCornerOptionsV2(name,defaults,explicitDrag?"":input,units);
     if(!lease){ports.report("error",name+": no active exact document.");return true;}
     if(!options){ports.report("error",name+": invalid radius, distances or Yes/No option.");return true;}
-    draft={name,lease,units,chart,connector:ports.mintId(),options,fixedRadius:name==="Fillet"&&specifiesRadius(input)};
+    draft={name,lease,units,chart,connector:ports.mintId(),options,explicitDrag,fixedRadius:name==="Fillet"&&specifiesRadius(input)};
     if(interactive()&&name==="Fillet"){
       const pre=ports.selected?.()??[];
       if(pre.length===2){
@@ -177,15 +205,16 @@ export function createExactCornerToolV2(ports:Ports){
     const d=draft,s=raw.trim().replace(/^_/,"");
     if(!d)return false;
     const drag=d.name==="Fillet"&&dynamicRadius(s);
-    const undo=d.name==="Fillet"&&d.first&&!d.mode&&/^(?:u|undo)$/i.test(s);
+    const undo=d.name==="Fillet"&&d.first&&(!d.mode||d.explicitDrag)&&/^(?:u|undo)$/i.test(s);
     if(!drag&&!undo&&!/^(?:[+\-.\d]|(?:radius|distances|distancea|distanceb|trim|join)\b)/i.test(s))return false;
     if(d.committing){ports.report("info",d.name+": finishing the current corner.");return true;}
     if(d.mode?.exactCurveConstruction){d.mode.exactCurveConstruction.text(s);return true;}
     if(undo){d.first=undefined;candidate=undefined;clearHover();prompt(d);return true;}
-    if(drag){d.fixedRadius=false;prompt(d);return true;}
+    if(drag){d.explicitDrag=true;d.fixedRadius=false;prompt(d);return true;}
     const next=updateExactCornerOptionsV2(d.name,d.options,s,d.units);
     if(!next){ports.report("error",d.name+": enter a positive length (or two comma-separated distances), Trim=Yes/No, or Join=Yes/No.");return true;}
-    d.options=next;if(d.name==="Fillet"&&specifiesRadius(s))d.fixedRadius=true;
+    d.options=next;
+    if(d.name==="Fillet"&&specifiesRadius(s)){d.fixedRadius=true;d.explicitDrag=false;}
     prompt(d);
     void hoverHit(candidate);
     return true;
@@ -271,6 +300,10 @@ export function createExactCornerToolV2(ports:Ports){
         const pair=filletLinePair(a.cache,b.cache);
         if("error" in pair){ports.report("info",d.name+": "+pair.error+".");return true;}
         captureRadius(d,d.first,h,pair);
+        return true;
+      }
+      if(d.explicitDrag&&plan(d,h)?.kind==="ready"){
+        captureRadius(d,d.first,h);
         return true;
       }
     }

@@ -1,10 +1,14 @@
 //! Affine curve projection against the actual trimmed planar face.
 use super::*;
 use super::super::deterministic_curve_angles::sin_cos;
+use super::super::{measure::Iv, projection::Dyadic};
 use crate::{ControlPoint, NurbsCurve};
 use std::collections::BTreeMap;
 #[path = "project_pull_param_trim.rs"]
 mod param_trim;
+#[path = "project_cylinder_line.rs"]
+mod cylinder_line;
+pub use cylinder_line::{project_line_to_cylindrical_face, CylinderProjectionBranch, CylinderProjectionPiece};
 
 fn unavailable(reason: &str) -> BrepV2Error {
     BrepV2Error::UnsupportedGeometry {
@@ -135,9 +139,8 @@ fn planar_face<'a>(body: &'a BrepBodyV2, id: &FaceId) -> R<(&'a Face, Plane)> {
 }
 
 /// Direction is a bidirectional world-space projection axis. With no
-/// direction, use the face normal (Pull), requiring the closest normal feet
-/// to stay within the trimmed face. Returns one ordered nondegenerate span;
-/// disjoint spans require a multi-output transaction.
+/// direction, Pull uses normal feet inside the trim and true closest edges
+/// on convex line-bounded faces. Multiple spans require a batch.
 pub fn project_line_to_planar_face(
     body: &BrepBodyV2,
     id: &FaceId,
@@ -147,6 +150,9 @@ pub fn project_line_to_planar_face(
 ) -> R<[Vec3; 2]> {
     let (spans, full) = line_spans(body, id, ends, direction, tolerance)?;
     let [span] = spans.as_slice() else {
+        if direction.is_none() {
+            return Err(unavailable("the picked face gives multiple Pull spans; use a batch"));
+        }
         return Err(unavailable("the picked face gives multiple disconnected projected spans"));
     };
     if direction.is_none() && !full {
@@ -156,8 +162,8 @@ pub fn project_line_to_planar_face(
 }
 
 /// Ordered, independently authored pieces of a projected line on the
-/// selected face. Without an axis, these are its normal feet wherever they
-/// fall in the trim, not paths following the boundary outside the material.
+/// selected face. Convex line-bounded Pull also returns its closest edge
+/// spans, in source order. Other trims retain their normal-foot behavior.
 pub fn project_line_spans_to_planar_face(
     body: &BrepBodyV2,
     id: &FaceId,
@@ -208,14 +214,154 @@ fn line_spans(
         }
     }
     ranges.retain(|[start, end]| end - start > tolerance);
+    let full = matches!(ranges.as_slice(), [[start, end]] if *start <= tolerance && length - end <= tolerance);
+    if direction.is_none() && !full {
+        if let Some(spans) = closest_convex_spans(&rings, [a,b], length, &projection)? {
+            return Ok((spans, true));
+        }
+    }
     if ranges.is_empty() {
         return Err(unavailable("the line misses the picked face trim or lands only at a point"));
     }
-    let full = matches!(ranges.as_slice(), [[start, end]] if *start <= tolerance && length - end <= tolerance);
     let output = |s| projection.lift(at(s), p.lerp(q, s / length));
     let spans = ranges.into_iter().map(|[start, end]| Ok([output(start)?, output(end)?]))
         .collect::<R<Vec<_>>>()?;
     Ok((spans, full))
+}
+
+#[derive(Clone, Copy)]
+enum LinearForm { Across, Along }
+
+// The interval bounds the actual stored chart coordinates. Resolve only
+// ambiguous signs (including true collinearity) in exact dyadic arithmetic.
+fn pull_form([a,b]: [Uv; 2], origin: Uv, q: Uv, form: LinearForm) -> R<Iv> {
+    let iv = |x:f64,y:f64| if x == y { Iv::exact(0.) } else { Iv::exact(x).plus(Iv::exact(-y)) };
+    let [x,y] = std::array::from_fn(|k| iv(b[k],a[k]));
+    let [u,v] = std::array::from_fn(|k| iv(q[k],origin[k]));
+    let mut value = match form {
+        LinearForm::Across => x.times(v).plus(y.times(u).scale(-1.)),
+        LinearForm::Along => x.times(u).plus(y.times(v)),
+    };
+    if value.lo <= 0. && value.hi >= 0. {
+        let d = |x,y| Dyadic::from_f64(x)?.sub(Dyadic::from_f64(y)?);
+        let (x,y,u,v) = (d(b[0],a[0])?,d(b[1],a[1])?,d(q[0],origin[0])?,d(q[1],origin[1])?);
+        match match form {
+            LinearForm::Across => x.mul(v)?.sub(y.mul(u)?)?,
+            LinearForm::Along => x.mul(u)?.add(y.mul(v)?)?,
+        }.significand.signum() {
+            -1 => value.hi = 0.,
+            1 => value.lo = 0.,
+            _ => value = Iv::exact(0.),
+        }
+    }
+    Ok(value)
+}
+
+fn negate(v: Iv) -> Iv { Iv { lo:-v.hi, hi:-v.lo } }
+
+/// Intersect a source-parameter interval with one affine half-plane.
+fn clip_pull_span(span: &mut [f64; 2], [a,b]: [Iv; 2], length: f64, tol: f64) -> R<()> {
+    if span[0] >= span[1] || (a.lo >= 0. && b.lo >= 0.) { return Ok(()); }
+    if a.hi <= 0. && b.hi <= 0. {
+        *span = [0.,0.];
+        return Ok(());
+    }
+    // At this point the endpoints have opposite signs. At an exact zero
+    // the same rule yields the source endpoint without dividing by zero.
+    let increasing = a.hi <= 0.;
+    let (positive, negative) = if increasing { (b,negate(a)) } else { (a,negate(b)) };
+    let numerator = if increasing { negative } else { positive };
+    let crossing = numerator.deweight(positive.plus(negative))?;
+    let lo = crossing.lo.clamp(0.,1.);
+    let hi = crossing.hi.clamp(0.,1.);
+    if ((hi-lo)*length).next_up() > tol {
+        return Err(unavailable("the closest planar edge crossing exceeds model precision"));
+    }
+    let t = lo.midpoint(hi);
+    if increasing { span[0] = span[0].max(t); } else { span[1] = span[1].min(t); }
+    Ok(())
+}
+
+fn closest_convex_spans(
+    rings: &[Vec<ProfileSegment>], source: [Uv; 2], length: f64, projection: &Projection,
+) -> R<Option<Vec<[Vec3; 2]>>> {
+    let [outer] = rings else { return Ok(None); };
+    let Some(edges) = outer.iter().map(|s| match *s {
+        ProfileSegment::Line { start,end } => Some([start,end]),
+        _ => None,
+    }).collect::<Option<Vec<_>>>() else { return Ok(None); };
+    let n = edges.len();
+    if n < 3 || (0..n).any(|i| edges[i][1] != edges[(i+1)%n][0]) {
+        return Ok(None);
+    }
+    // The owned planar ring is already simple by native face validation.
+    // Its nonzero turns must all have the same winding for convexity.
+    let mut winding = 0;
+    let mut corners = Vec::new();
+    for (i,&[a,b]) in edges.iter().enumerate() {
+        let c = edges[(i+1)%n][1];
+        let turn = pull_form([a,b],a,c,LinearForm::Across)?;
+        let sign = if turn.hi > 0. { 1 } else if turn.lo < 0. { -1 } else { 0 };
+        if sign == 0 { continue; }
+        if winding != 0 && winding != sign { return Ok(None); }
+        winding = sign;
+        corners.push(b);
+    }
+    if corners.len() < 3 { return Ok(None); }
+    let tol = projection.tolerance;
+    let at = |t:f64| {
+        if t == 1. { source[1] } else { add(source[0],mul(sub(source[1],source[0]),t)) }
+    };
+    // A point of the convex face is either interior, in an edge's outward
+    // normal strip, or in a vertex's normal cone. The last case has a
+    // constant nearest point: it contributes no line segment.
+    let mut spans = Vec::new();
+    let mut interior = [0.,1.];
+    for i in 0..corners.len() {
+        let [a,b] = [corners[i],corners[(i+1)%corners.len()]];
+        let forms = |origin, form| -> R<[Iv;2]> {
+            Ok([pull_form([a,b],origin,source[0],form)?,pull_form([a,b],origin,source[1],form)?])
+        };
+        let mut inward = forms(a,LinearForm::Across)?;
+        if winding < 0 { inward = inward.map(negate); }
+        clip_pull_span(&mut interior,inward,length,tol)?;
+        if inward.iter().all(|s| s.lo == 0. && s.hi == 0.) { continue; }
+        let mut edge = [0.,1.];
+        clip_pull_span(&mut edge,inward.map(negate),length,tol)?;
+        if edge[0] >= edge[1] { continue; }
+        clip_pull_span(&mut edge,forms(a,LinearForm::Along)?,length,tol)?;
+        clip_pull_span(&mut edge,forms(b,LinearForm::Along)?.map(negate),length,tol)?;
+        if edge[0] >= edge[1] { continue; }
+        let delta = sub(b,a);
+        let scale = delta[0].abs().max(delta[1].abs());
+        let direction = delta.map(|v| v/scale);
+        let square = dot(direction,direction);
+        let foot = |t| {
+            let along = (dot(sub(at(t),a),direction)/square)/scale;
+            if along <= 0. { a } else if along >= 1. { b } else { add(a,mul(delta,along)) }
+        };
+        spans.push((edge[0],edge.map(foot),true));
+    }
+    if interior[0] < interior[1] { spans.push((interior[0],interior.map(at),false)); }
+    spans.retain(|(_, [a,b], _)| dist(*a,*b) > tol);
+    spans.sort_by(|a,b| a.0.total_cmp(&b.0));
+    if spans.is_empty() {
+        return Err(unavailable("the closest locus on the picked face collapses to a point"));
+    }
+    for i in 1..spans.len() {
+        let (end,start) = (spans[i-1].1[1],spans[i].1[0]);
+        if dist(end,start) > tol {
+            return Err(unavailable("closest planar spans cannot share their junction at model precision"));
+        }
+        // The closest map of a convex region is continuous, including
+        // vertex dwell. Keep the boundary foot at interior/edge junctions.
+        let joint = if spans[i].2 { start } else { end };
+        spans[i-1].1[1] = joint;
+        spans[i].1[0] = joint;
+    }
+    let lift = |uv: Uv| projection.lift(uv,Vec3::new(uv[0],uv[1],0.));
+    Ok(Some(spans.into_iter().map(|(_, [a,b], _)| Ok([lift(a)?,lift(b)?]))
+        .collect::<R<Vec<_>>>()?))
 }
 
 /// Affine projection of a positive-weight clamped rational spline, restricted

@@ -50,6 +50,40 @@ it("honors Vertical in a non-Top pane and keeps Turns fixed as pitch adjusts",()
   expect(wire(radius.step({kind:"point",point:[3,2,3]}))).toMatchObject({height:2.5,turns:-1.25,radiusStart:2,radiusEnd:2});
 });
 
+it.each(["Helix","Spiral"] as const)("toggles and reselects the bare %s diameter option without changing the axis",name=>{
+  const first:[number,number,number]=[1,2,3],end:[number,number,number]=[4,6,3],atRadius:[number,number,number]=[1,2,7];
+  const initial=start(name,name==="Spiral"?"_Flat=No":"");
+  const firstPick=draft(initial.step({kind:"text",text:"w1m,2m,3m"}));
+  const ring=draft(firstPick.step({kind:"text",text:"r3m,4m,0"}));
+  const diameter=draft(ring.step({kind:"text",text:"Diameter"}));
+  expect(diameter.options?.Diameter).toBe("Yes");
+  const radius=draft(diameter.step({kind:"text",text:"_Diameter"}));
+  expect(radius.options?.Diameter).toBe("No");
+  expect(radius.points).toEqual([first,end]);
+  const undo=draft(radius.step({kind:"text",text:"U"}));
+  const reselect=draft(undo.step({kind:"point",point:end}));
+  expect(reselect.options?.Diameter).toBe("No");
+  expect(draft(diameter.step({kind:"text",text:"Radius"})).options?.Diameter).toBe("No");
+  expect(draft(reselect.step({kind:"text",text:"Diameter=Yes"})).options?.Diameter).toBe("Yes");
+
+  const numeric=reselect.step({kind:"text",text:"4000",cursor:atRadius});
+  if(name==="Helix"){
+    const ghost=reselect.preview!(atRadius)!.curves[0].points;
+    expect(ghost[0]).toEqual({x:1,y:2,z:7});
+    expect(wire(numeric)).toMatchObject({radiusStart:4,radiusEnd:4,height:5});
+    expect(wire(numeric)).toEqual(wire(reselect.step({kind:"point",point:atRadius})));
+  }else{
+    const endDiameter=draft(draft(numeric).step({kind:"text",text:"_Diameter"}));
+    const atDiameter:[number,number,number]=[4,6,9];
+    const ghost=endDiameter.preview!(atDiameter)!.curves[0].points;
+    expect(ghost[0]).toEqual({x:1,y:2,z:7});
+    expect(ghost[ghost.length-1]).toEqual({x:4,y:6,z:6});
+    const native=wire(endDiameter.step({kind:"text",text:"6000",cursor:atDiameter}));
+    expect(native).toMatchObject({radiusStart:4,radiusEnd:3,height:5});
+    expect(native).toEqual(wire(endDiameter.step({kind:"point",point:atDiameter})));
+  }
+});
+
 it.each(["Helix","SpiralCrv"])("keeps %s live settings after Undo and recaptures the Front CPlane",async command=>{
   const {spec,rawArgs}=resolveSketchCommandInput(command,false,false,{}, {authority:"exactV2"})!;
   const lease={documentId:"doc",revision:7};

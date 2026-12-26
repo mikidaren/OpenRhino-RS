@@ -75,7 +75,7 @@ impl Staged<'_> {
             .as_mut()
             .ok_or_else(|| invalid("missing candidate document"))
     }
-    pub(super) fn retire_linked_pick(&mut self, id: &EntityIdV2) -> Result<DocumentObjectV2> {
+    pub(in super::super) fn retire_linked_pick(&mut self, id: &EntityIdV2) -> Result<DocumentObjectV2> {
         let src = self
             .pick_row(id)?
             .cloned()

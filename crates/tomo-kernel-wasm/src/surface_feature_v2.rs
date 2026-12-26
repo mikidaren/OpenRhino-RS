@@ -18,10 +18,10 @@ use tomo_nurbs::brep::v2::{
     session::{ArchitectDivisionV2, KernelSessionV2},
     session_document::{AuthoredLayerCreateBatchV2, AuthoredLayerObjectV2, AuthoredLoftSectionV2,
         AuthoredPrimitiveV2, AuthoredProfileV2, DocumentEditV2, DocumentIdV2},
-    BodyId, Curve3D, RigidPlacement, ShellKind,
+    BodyId, BrepBodyV2, Curve3D, FaceId, RigidPlacement, ShellKind, Surface3D,
     sweep_extrude::{create_extrude_profile, create_loft, create_planar_srf, project_conic_to_planar_face,
-        project_line_spans_to_planar_face, project_line_to_planar_face, project_nurbs_to_planar_face,
-        PlanarProfile, ProfileSegment},
+        project_line_spans_to_planar_face, project_line_to_cylindrical_face, project_line_to_planar_face,
+        project_nurbs_to_planar_face, CylinderProjectionPiece, PlanarProfile, ProfileSegment},
 };
 
 #[derive(Deserialize)]
@@ -155,6 +155,20 @@ fn project_pull(
     let source = curve(session, profile)?;
     let piece_id = |i| EntityIdV2(format!("{}:{}", id.0, i + 1));
     if let Curve3D::Line { start, end } = source {
+        if body.faces.iter().find(|f| f.id == target.face)
+            .is_some_and(|f| matches!(f.surface, Surface3D::Cylinder { .. }))
+        {
+            if let Some(axis) = direction {
+                return project_cylinder_line(id, body, &target.face, [*start, *end], axis, batch);
+            }
+            let [start,end] = body.pull_line_on_cylindrical_face(&target.face, [*start,*end], TOL)
+                .map_err(|e| e.to_string())?;
+            return if let Some(batch) = batch {
+                projection_batch(batch, vec![AuthoredPrimitiveV2::Line { id: piece_id(0), start, end }])
+            } else {
+                Ok(KernelCommandV2::Line { id, start, end })
+            };
+        }
         if let Some(batch) = batch {
             let spans = project_line_spans_to_planar_face(body, &target.face, [*start, *end], direction, TOL)
                 .map_err(|e| e.to_string())?;
@@ -174,11 +188,10 @@ fn project_pull(
                 .map_err(|e| e.to_string())?
         }
     };
-    let controls = |ps: Vec<ControlPoint>| ps.into_iter().map(|p| [p.pos.x, p.pos.y, p.pos.z, p.weight]).collect();
     if let Some(batch) = batch {
         let authored = pieces.into_iter().enumerate().map(|(i, projected)| AuthoredPrimitiveV2::NurbsCurve {
             id: piece_id(i), degree: projected.degree, knots: projected.knots,
-            controls: controls(projected.control_points), closed: projected.closed,
+            controls: projection_controls(projected.control_points), closed: projected.closed,
         }).collect();
         return projection_batch(batch, authored);
     }
@@ -191,7 +204,44 @@ fn project_pull(
     let projected = pieces.pop().unwrap();
     Ok(KernelCommandV2::NurbsCurve {
         id, degree: projected.degree, knots: projected.knots,
-        controls: controls(projected.control_points), closed: projected.closed,
+        controls: projection_controls(projected.control_points), closed: projected.closed,
+    })
+}
+
+fn projection_controls(points: Vec<ControlPoint>) -> Vec<[f64; 4]> {
+    points.into_iter().map(|p| [p.pos.x, p.pos.y, p.pos.z, p.weight]).collect()
+}
+
+fn project_cylinder_line(
+    id: EntityIdV2, body: &BrepBodyV2, face: &FaceId, ends: [Vec3; 2],
+    axis: Vec3, batch: Option<ProjectionBatch>,
+) -> Result<KernelCommandV2, String> {
+    use CylinderProjectionPiece::{Generator, Rational};
+    let mut pieces = project_line_to_cylindrical_face(body, face, ends, axis, TOL)
+        .map_err(|e| e.to_string())?.into_iter().flat_map(|branch| branch.pieces);
+    let first = pieces.next().ok_or("The line does not project onto the picked cylinder trim.")?;
+    if let Some(batch) = batch {
+        let authored = std::iter::once(first).chain(pieces).enumerate().map(|(i, piece)| {
+            let id = EntityIdV2(format!("{}:{}", id.0, i + 1));
+            match piece {
+                Generator { start, end } => AuthoredPrimitiveV2::Line { id, start, end },
+                Rational(curve) => AuthoredPrimitiveV2::NurbsCurve {
+                    id, degree: curve.degree, knots: curve.knots,
+                    controls: projection_controls(curve.control_points), closed: curve.closed,
+                },
+            }
+        }).collect();
+        return projection_batch(batch, authored);
+    }
+    if pieces.next().is_some() {
+        return Err("The picked cylinder gives multiple projected spans; use a batch.".into());
+    }
+    Ok(match first {
+        Generator { start, end } => KernelCommandV2::Line { id, start, end },
+        Rational(curve) => KernelCommandV2::NurbsCurve {
+            id, degree: curve.degree, knots: curve.knots,
+            controls: projection_controls(curve.control_points), closed: curve.closed,
+        },
     })
 }
 

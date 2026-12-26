@@ -278,10 +278,15 @@ export function createOrderedExactEditV2(p:Ports){
       if(!row)picks.push({...hover,extra:[]});
       else if(![row.world,...row.extra].some(p=>samePoint(p,hover.world)))row.extra.push(hover.world);
     }
-    return {type:"curve_edit",edits:picks.map(({hit,world,extra},i)=>({
-      operation:trim?"trim_picked":"extend_picked",curve:hit.id,cutters:s.first.map(h=>h.id),chart:s.frame,pick:uv(world,s.frame),
-      ...(trim?{output_prefix:s.prefix+":"+i,...(extra.length?{additional_picks:extra.map(p=>uv(p,s.frame))}:{})}:{}),
-    }))};
+    return {type:"curve_edit",edits:picks.map(({hit,world,extra},i)=>{
+      const kind=p.resolveCurve?.(hit.id)?.representation;
+      return {
+        operation:trim?"trim_picked":"extend_picked",curve:hit.id,cutters:s.first.map(h=>h.id),chart:s.frame,pick:uv(world,s.frame),
+        ...(trim?{output_prefix:s.prefix+":"+i,...(extra.length?{additional_picks:extra.map(p=>uv(p,s.frame))}:{}),
+          ...(kind==="conic_polyline"?{world_picks:[world,...extra]}:{})}:
+          kind==="line"||kind==="conic_polyline"?{world_pick:world}:{}),
+      };
+    })};
   }
   function previewTrim(s:Draft,hover?:{hit:EditHit;world:XYZ}){
     const command=pickedCommand(s,hover);

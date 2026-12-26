@@ -57,7 +57,7 @@ function rectangleSize(raw:string,ctx:Context):{width?:Dimension;height?:Dimensi
   }
   const one=dimension(raw,ctx);
   if(one)return {width:one};
-  const pair=raw.split(/[\s,]+/).map(s=>dimension(s,ctx));
+  const pair=raw.replace(/([\d.])\s+(?=(?:mm|cm|m|ft|in)\b)/gi,"$1").split(/[\s,]+/).map(s=>dimension(s,ctx));
   if(pair.length===2&&pair[0]&&pair[1])return {width:pair[0],height:pair[1]};
 }
 
@@ -191,7 +191,7 @@ const count=(s:string)=>{
 type PolygonMode="inscribed"|"circumscribed"|"edge";
 type PolygonOptions={sides?:number;mode:PolygonMode;flip:boolean};
 const namedSides=/^_?(?:numsides|sides)\s*=\s*(\d{1,4})$/i;
-const polygonMode=/^_?(circumscribed|edge)(?:\s*=\s*(yes|no))?$/i;
+const polygonMode=/^_?(?:(inscribed|circumscribed|edge)(?:\s*=\s*(yes|no))?|mode\s*=\s*_?(inscribed|circumscribed))$/i;
 
 function polygonOption(input:string,config:PolygonOptions):PolygonOptions|undefined {
   const sides=namedSides.exec(input);
@@ -201,7 +201,7 @@ function polygonOption(input:string,config:PolygonOptions):PolygonOptions|undefi
   }
   const choice=polygonMode.exec(input);
   if(choice){
-    const mode=choice[1]!.toLowerCase() as PolygonMode;
+    const mode=(choice[1]??choice[3]!).toLowerCase() as PolygonMode;
     return {...config,mode:choice[2]?.toLowerCase()==="no"?(config.mode===mode?"inscribed":config.mode):mode};
   }
   const flip=/^_?flip(?:\s*=\s*(yes|no))?$/i.exec(input);

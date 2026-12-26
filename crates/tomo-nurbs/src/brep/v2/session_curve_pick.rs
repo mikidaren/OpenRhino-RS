@@ -188,29 +188,94 @@ impl Staged<'_> {
         &mut self,
         id: EntityIdV2,
         cutters: Vec<EntityIdV2>,
-        chart: Chart,
-        pick: P,
-        additional_picks: Vec<P>,
+        frame: KernelLocalPlaneV2,
+        picks: Vec<P>,
+        world_picks: Vec<Vec3>,
         prefix: EntityIdV2,
     ) -> Result<()> {
-        finite(pick)?;
         if cutters.contains(&id) {
             return Err(invalid("target cannot be a cutter"));
+        }
+        if picks.len() > LIMIT {
+            return Err(invalid("expected at most 256 trim picks"));
+        }
+        if !world_picks.is_empty() && world_picks.len() != picks.len() {
+            return Err(invalid("expected one world point per trim pick"));
         }
         valid_id(&prefix.0, "trim output prefix")?;
         let linked = self.pick_row(&id)?.is_some();
         for cutter in &cutters {
             self.pick_row(cutter)?;
         }
-        let c = self.primitive_pick_source(&id, &chart)?;
-        let source: ExactCurve2D = c.into();
-        let knives = self.chain(&cutters, &chart)?;
-        if additional_picks.len() >= LIMIT {
-            return Err(invalid("expected at most 256 trim picks"));
+        let source = self.source(&id)?;
+        let outputs = match self.trim_charted(&id, &cutters, frame, &picks, &world_picks) {
+            Err(KernelSessionErrorV2::Geometry(BrepV2Error::UnsupportedGeometry { .. }))
+                if matches!(source, Curve3D::Arc { .. } | Curve3D::Circle { .. }) =>
+            {
+                if !(1..=LIMIT).contains(&cutters.len()) || cutters.iter().collect::<BTreeSet<_>>().len() != cutters.len() {
+                    return Err(invalid("expected a nonempty list of distinct cutters"));
+                }
+                let knives = cutters.iter().map(|c| self.source(c)).collect::<Result<Vec<_>>>()?;
+                super::super::replacement::trim_analytic(source, &knives, frame, &picks, &world_picks)?
+            }
+            other => other?,
+        };
+        let mut outputs = outputs.into_iter();
+        if linked {
+            let src = self.retire_linked_pick(&id)?;
+            for (i, part) in outputs.enumerate() {
+                let out = EntityIdV2(format!("{}:{}", prefix.0, i + 1));
+                self.create(out.clone(), part)?;
+                self.add_linked_pick(&src, out, true)?;
+            }
+            return Ok(());
         }
-        let split = split_by_cutters_2d(&source, &knives)?;
+        let Some(first) = outputs.next() else {
+            self.claim(&id)?;
+            let before = self
+                .session
+                .entities
+                .get(&id)
+                .cloned()
+                .ok_or_else(|| KernelSessionErrorV2::MissingEntity(id.clone()))?;
+            self.records.push(RecordDelta {
+                id,
+                before: Some(before),
+                after: None,
+            });
+            return Ok(());
+        };
+        self.replace(id.clone(), first)?;
+        for (i, part) in outputs.enumerate() {
+            self.create(EntityIdV2(format!("{}:{}", prefix.0, i + 1)), part)?;
+        }
+        Ok(())
+    }
+
+    fn trim_charted(
+        &self,
+        id: &EntityIdV2,
+        cutters: &[EntityIdV2],
+        frame: KernelLocalPlaneV2,
+        picks: &[P],
+        world_picks: &[Vec3],
+    ) -> Result<Vec<Curve3D>> {
+        let chart = Chart::new(frame)?;
+        let c = self.primitive_pick_source(id, &chart)?;
+        let split = split_by_cutters_2d(&c.into(), &self.chain(cutters, &chart)?)?;
+        let projected;
+        let picks = if world_picks.is_empty() {
+            picks
+        } else {
+            let placement = rigid_plane(frame)?;
+            projected = world_picks.iter().map(|p| {
+                let p = placement.local_point(*p).map_err(BrepV2Error::from)?;
+                Ok([p.x, p.y])
+            }).collect::<Result<Vec<_>>>()?;
+            &projected
+        };
         let mut discarded = BTreeSet::new();
-        for p in std::iter::once(pick).chain(additional_picks) {
+        for &p in picks {
             finite(p)?;
             let t = pick_parameter(c, p)?;
             // Reject cursor choices numerically indistinguishable from a
@@ -233,44 +298,14 @@ impl Staged<'_> {
             }
             discarded.insert(selected.ok_or_else(|| invalid("pick outside the trimmed source"))?);
         }
-        let mut outputs = split
-            .into_iter()
+        split.into_iter()
             .enumerate()
             .filter(|(i, _)| !discarded.contains(i))
-            .flat_map(|(_, part)| part.curves);
-        if linked {
-            let src = self.retire_linked_pick(&id)?;
-            for (i, part) in outputs.enumerate() {
-                let out = EntityIdV2(format!("{}:{}", prefix.0, i + 1));
-                self.create(out.clone(), chart.spatial(part.into())?)?;
-                self.add_linked_pick(&src, out, true)?;
-            }
-            return Ok(());
-        }
-        let Some(first) = outputs.next() else {
-            self.claim(&id)?;
-            let before = self
-                .session
-                .entities
-                .get(&id)
-                .cloned()
-                .ok_or_else(|| KernelSessionErrorV2::MissingEntity(id.clone()))?;
-            self.records.push(RecordDelta {
-                id,
-                before: Some(before),
-                after: None,
-            });
-            return Ok(());
-        };
-        self.replace(id.clone(), chart.spatial(first.into())?)?;
-        for (i, part) in outputs.enumerate() {
-            self.create(
-                EntityIdV2(format!("{}:{}", prefix.0, i + 1)),
-                chart.spatial(part.into())?,
-            )?;
-        }
-        Ok(())
+            .flat_map(|(_, part)| part.curves)
+            .map(|part| chart.spatial(part.into()))
+            .collect()
     }
+
     pub(super) fn offset_picked(
         &mut self,
         id: EntityIdV2,
@@ -378,8 +413,9 @@ impl Staged<'_> {
         &mut self,
         id: EntityIdV2,
         cutters: Vec<EntityIdV2>,
-        chart: Chart,
+        frame: KernelLocalPlaneV2,
         pick: P,
+        world_pick: Option<Vec3>,
     ) -> Result<()> {
         finite(pick)?;
         if cutters.contains(&id) {
@@ -389,7 +425,38 @@ impl Staged<'_> {
         for boundary in &cutters {
             self.pick_row(boundary)?;
         }
-        let c = self.primitive_pick_source(&id, &chart)?;
+        let source = self.source(&id)?;
+        let out = match self.extend_charted(&id, &cutters, frame, pick, world_pick) {
+            Err(KernelSessionErrorV2::Geometry(BrepV2Error::UnsupportedGeometry { .. } | BrepV2Error::UnsupportedDegeneracy { .. }))
+                if matches!(source, Curve3D::Line { .. } | Curve3D::Arc { .. }) =>
+            {
+                if !(1..=LIMIT).contains(&cutters.len()) || cutters.iter().collect::<BTreeSet<_>>().len() != cutters.len() {
+                    return Err(invalid("expected a nonempty list of distinct boundaries"));
+                }
+                let cutters = cutters.iter().map(|c| self.source(c)).collect::<Result<Vec<_>>>()?;
+                super::super::replacement::extend_analytic(source, &cutters, frame, pick, world_pick)?
+            }
+            other => other?,
+        };
+        self.replace(id, out)
+    }
+
+    fn extend_charted(
+        &self,
+        id: &EntityIdV2,
+        cutters: &[EntityIdV2],
+        frame: KernelLocalPlaneV2,
+        pick: P,
+        world_pick: Option<Vec3>,
+    ) -> Result<Curve3D> {
+        let chart = Chart::new(frame)?;
+        let c = self.primitive_pick_source(id, &chart)?;
+        let pick = if let Some(world) = world_pick {
+            let p = rigid_plane(frame)?.local_point(world).map_err(BrepV2Error::from)?;
+            [p.x, p.y]
+        } else {
+            pick
+        };
         let (start, end) = match c {
             Curve2D::Line { start, end } => (start, end),
             Curve2D::Arc {
@@ -422,8 +489,8 @@ impl Staged<'_> {
             &c.into(),
             end,
             ExtendMode2D::Smooth,
-            &self.chain(&cutters, &chart)?,
+            &self.chain(cutters, &chart)?,
         )?;
-        self.replace(id, chart.spatial(out.into())?)
+        chart.spatial(out.into())
     }
 }

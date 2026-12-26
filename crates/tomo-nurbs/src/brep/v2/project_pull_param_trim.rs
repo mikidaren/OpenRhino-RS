@@ -6,7 +6,7 @@ use crate::brep::v2::{
 };
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-type H = [Iv; 3];
+pub(super) type H = [Iv; 3];
 
 fn sub(a: Iv, b: Iv) -> Iv {
     a.plus(b.scale(-1.))
@@ -74,7 +74,7 @@ fn bezier_span(degree: usize, knots: &[f64], i: usize, controls: &[H]) -> R<Vec<
     Ok(result)
 }
 
-fn subdivide(row: &[H], a: f64, m: f64, b: f64) -> R<(Vec<H>, Vec<H>)> {
+pub(super) fn subdivide(row: &[H], a: f64, m: f64, b: f64) -> R<(Vec<H>, Vec<H>)> {
     // m is a representable parameter, not necessarily the exact midpoint
     // of [a,b]. Use its own normalized fraction for the Bernstein split.
     let width = knot_difference(b, a);
@@ -186,13 +186,7 @@ impl CircleProduct {
     fn relation(&self, radial: &[H], radius2: Iv, allowance: f64) -> (bool, bool) {
         let (mut positive, mut negative, mut coincident) = (true, true, true);
         for terms in &self.0 {
-            let value = terms.iter().fold(Iv::exact(0.), |sum, &(i, j, factor)| {
-                let (a, b) = (radial[i], radial[j]);
-                // (X-cx*W)^2 + (Y-cy*W)^2 - r*r*W*W. Its sign is
-                // also the sign after dehomogenizing, since W is positive.
-                let term = sub(mul(a[0], b[0]).plus(mul(a[1], b[1])), mul(radius2, mul(a[2], b[2])));
-                sum.plus(mul(factor, term))
-            });
+            let value = Self::coefficient(terms, radial, radius2);
             positive &= value.lo > 0.;
             negative &= value.hi < 0.;
             coincident &= value.lo <= 0. && value.hi >= 0. && abs_max(value) <= allowance;
@@ -200,9 +194,65 @@ impl CircleProduct {
         }
         (positive || negative, coincident)
     }
+
+    fn coefficient(terms: &[(usize,usize,Iv)], radial: &[H], radius2: Iv) -> Iv {
+        terms.iter().fold(Iv::exact(0.), |sum, &(i, j, factor)| {
+            let (a, b) = (radial[i], radial[j]);
+            // (X-cx*W)^2 + (Y-cy*W)^2 - r*r*W*W. Its sign is
+            // also the sign after dehomogenizing, since W is positive.
+            let term = sub(mul(a[0], b[0]).plus(mul(a[1], b[1])), mul(radius2, mul(a[2], b[2])));
+            sum.plus(mul(factor, term))
+        })
+    }
 }
 
-fn arc_ray(angle: Iv) -> [Iv; 2] {
+// Certify the actual saved affine conic, including Boehm and world lifting
+// roundoff. These are its pole enclosures back in the selected radial chart.
+pub(super) fn certify_cylindrical_radius(
+    curve: &NurbsCurve, radial: &[[Iv;2]], radius: f64, tolerance: f64,
+) -> R<()> {
+    let p=curve.degree;
+    let product=CircleProduct::new(p)?;
+    let low=sub(Iv::exact(radius),Iv::exact(tolerance));
+    let low=Iv {lo:low.lo.max(0.),hi:low.hi.max(0.)};
+    let high=Iv::exact(radius).plus(Iv::exact(tolerance));
+    let band=[mul(low,low),mul(high,high)];
+    let controls: Vec<H> = radial.iter().zip(&curve.control_points).map(|(r,p)|
+        [r[0].scale(p.weight),r[1].scale(p.weight),Iv::exact(p.weight)]).collect();
+    let mut work=0;
+    for i in p..controls.len() {
+        let (a,b)=(curve.knots[i],curve.knots[i+1]);
+        if a==b { continue; }
+        let mut pending=vec![(a,b,bezier_span(p,&curve.knots,i,&controls)?)];
+        while let Some((a,b,net))=pending.pop() {
+            if product.0.iter().all(|terms| {
+                CircleProduct::coefficient(terms,&net,band[0]).lo>=0.
+                    && CircleProduct::coefficient(terms,&net,band[1]).hi<=0.
+            }) {
+                continue;
+            }
+            // Refine only when the current hull can still attest the result.
+            let ends=[&product.0[0],product.0.last().unwrap()];
+            if ends.into_iter().any(|t| {
+                CircleProduct::coefficient(t,&net,band[0]).hi<0.
+                    || CircleProduct::coefficient(t,&net,band[1]).lo>0.
+            }) {
+                return Err(unavailable("the saved cylindrical piece exceeds radial model precision"));
+            }
+            let m=midpoint(a,b);
+            work+=1;
+            if work>MAX_BATCH_WORK || !(a<m && m<b) {
+                return Err(unavailable("the saved cylindrical radius could not be certified"));
+            }
+            let (left,right)=subdivide(&net,a,m,b)?;
+            pending.push((m,b,right));
+            pending.push((a,m,left));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn arc_ray(angle: Iv) -> [Iv; 2] {
     // Reduce against an enclosure of mathematical 2*pi. A wide residue
     // cannot make a separating claim. The existing interval trig routine
     // certifies its representative to 2^-42 on the reduced central angle.
@@ -332,7 +382,7 @@ impl Trim {
     }
 }
 
-fn hull(controls: &[H]) -> R<[Iv; 2]> {
+pub(super) fn hull(controls: &[H]) -> R<[Iv; 2]> {
     let mut h = [Iv { lo: f64::INFINITY, hi: f64::NEG_INFINITY }; 2];
     for p in controls {
         for k in 0..2 {
