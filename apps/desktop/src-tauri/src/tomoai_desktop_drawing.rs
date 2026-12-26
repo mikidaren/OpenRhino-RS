@@ -1,0 +1,160 @@
+//! Local drawing descriptors and typed, explicitly approved source options.
+//! Geometry recognition and model requests remain native CAD/TOMOAI operations.
+use super::{AttachmentKind, AttachmentRef, InstallConfig, StoredAttachment};
+use serde::Serialize;
+use std::path::Path;
+use tomoai_core::{
+    desktop_agent_embedded::{
+        DesktopAttachmentKind, DesktopDwgReferenceOptions, DesktopPdfPageOptions,
+    },
+    local_pdf_drawing::inspect_pdf_page_count,
+};
+
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DrawingRecognition {
+    pub(super) page_count: Option<u32>,
+    pub(super) source_units: Option<String>,
+    pub(super) recognized_rows: Option<usize>,
+    pub(super) unsupported_rows: Option<usize>,
+    pub(super) message: Option<String>,
+}
+pub(super) fn recognize(
+    kind: AttachmentKind,
+    path: &Path,
+    pin: &str,
+    raw: &[u8],
+    config: Option<&InstallConfig>,
+) -> (&'static str, DrawingRecognition) {
+    let mut r = DrawingRecognition::default();
+    match kind {
+        AttachmentKind::Image => ("local", r),
+        AttachmentKind::Pdf => {
+            let info = config.and_then(|c| c.pdf_info.as_ref().zip(c.pdf_info_sha256.as_ref()));
+            match info {
+                Some((tool, sha)) => match inspect_pdf_page_count(path, pin, tool, sha) {
+                    Ok(n) if n > 0 => {
+                        r.page_count = Some(n);
+                        ("recognized", r)
+                    }
+                    Ok(_) => {
+                        r.message = Some("PDF page count unavailable.".into());
+                        ("needs_local_recognition", r)
+                    }
+                    Err(e) => {
+                        r.message = Some(format!("Local PDF page count unavailable: {e:?}"));
+                        ("needs_local_recognition", r)
+                    }
+                },
+                None => {
+                    r.message=Some("Trusted local PDF page-count tool not configured; choose a page explicitly.".into());
+                    ("needs_local_recognition", r)
+                }
+            }
+        }
+        AttachmentKind::Dwg => match tomo_cad::dwg_import::inspect_dwg_references(raw, None) {
+            Ok(i) => {
+                r.source_units = serde_json::to_value(i.source_units)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned));
+                let count = i.rows.iter().filter(|r| r.curve.is_some()).count();
+                r.recognized_rows = Some(count);
+                r.unsupported_rows = Some(i.rows.len() - count);
+                r.message=Some("Native model-space reference inventory; source blocks and omitted rows are not full 3D geometry.".into());
+                ("recognized", r)
+            }
+            Err(e) => {
+                r.message = Some(format!("Native DWG reference recognition unavailable: {e}"));
+                ("needs_local_recognition", r)
+            }
+        },
+        AttachmentKind::Dxf => {
+            r.message=Some("DXF AI source projection is not yet connected; native CAD import remains available.".into());
+            ("needs_local_recognition", r)
+        }
+    }
+}
+pub(super) fn to_kind(
+    c: &InstallConfig,
+    stored: &StoredAttachment,
+    a: &AttachmentRef,
+    derived_text: bool,
+) -> Result<DesktopAttachmentKind, String> {
+    let r = &stored.description.drawing;
+    if a.kind == AttachmentKind::Image {
+        if a.page.is_some() || a.scale.is_some() || a.units.is_some() {
+            return Err("Drawing options cannot be applied to an image.".into());
+        }
+        return Ok(DesktopAttachmentKind::Image);
+    }
+    if !derived_text {
+        return Err("Approve local derived drawing observations for the selected model; the original file remains local.".into());
+    }
+    match a.kind {
+        AttachmentKind::Pdf => {
+            if a.units.is_some() {
+                return Err("PDF accepts page and optional nominal scale, not DWG units.".into());
+            }
+            let page = a
+                .page
+                .or_else(|| (r.page_count == Some(1)).then_some(1))
+                .filter(|p| *p > 0 && r.page_count.is_none_or(|n| *p <= n))
+                .ok_or_else(|| "Select a valid original PDF page.".to_owned())?;
+            let scale = a.scale;
+            if scale.is_some_and(|n| !(1..=100000).contains(&n)) {
+                return Err("PDF scale must be a positive 1:N nominal denominator.".into());
+            }
+            let (cairo, cairo_sha) = c
+                .pdf_cairo
+                .clone()
+                .zip(c.pdf_cairo_sha256.clone())
+                .ok_or_else(|| "Trusted PDF vector tool not configured.".to_owned())?;
+            let (text, text_sha) = c
+                .pdf_text
+                .clone()
+                .zip(c.pdf_text_sha256.clone())
+                .ok_or_else(|| "Trusted PDF text tool not configured.".to_owned())?;
+            Ok(DesktopAttachmentKind::PdfPage(DesktopPdfPageOptions {
+                page,
+                scale,
+                allow_derived_text: true,
+                cairo,
+                cairo_sha,
+                text,
+                text_sha,
+            }))
+        }
+        AttachmentKind::Dwg => {
+            if a.page.is_some() || a.scale.is_some() {
+                return Err("DWG uses original declared units, not PDF page/scale.".into());
+            }
+            let declared = r
+                .source_units
+                .as_deref()
+                .ok_or_else(|| "Native DWG source recognition unavailable.".to_owned())?;
+            let explicit_units = if declared == "Unitless" {
+                Some(
+                    a.units
+                        .as_ref()
+                        .filter(|u| matches!(u.as_str(), "mm" | "cm" | "m" | "in" | "ft"))
+                        .ok_or_else(|| "Unitless DWG: choose physical source units.".to_owned())?
+                        .clone(),
+                )
+            } else {
+                if a.units.is_some() {
+                    return Err("DWG has declared units; no implicit override.".into());
+                }
+                None
+            };
+            Ok(DesktopAttachmentKind::DwgReference(
+                DesktopDwgReferenceOptions {
+                    explicit_units,
+                    allow_derived_text: true,
+                },
+            ))
+        }
+        _ => {
+            Err("Selected drawing format does not have an embedded AI reference route yet.".into())
+        }
+    }
+}

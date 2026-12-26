@@ -82,6 +82,15 @@ impl NativeKernelSessionV2 {
             .map_err(|_| "native document unavailable".to_owned())?
             .read_native_agent_append(draft)
     }
+    pub(crate) fn tomoai_append_commit_view_ready(
+        &self,
+        draft: &NativeAgentAppendV2,
+    ) -> Result<(), String> {
+        self.0
+            .lock()
+            .map_err(|_| "native document unavailable".to_owned())?
+            .native_agent_append_commit_view_ready(draft)
+    }
     pub(crate) fn commit_tomoai_append(
         &self,
         draft: &NativeAgentAppendV2,

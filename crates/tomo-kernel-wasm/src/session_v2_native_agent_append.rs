@@ -12,6 +12,7 @@ pub struct NativeAgentAppendV2 {
     lease: PreviewLeaseV2,
     reply: KernelReplyV2,
     viewport: Result<serde_json::Value, String>,
+    commit_view: Result<(), String>,
 }
 impl NativeAgentAppendV2 {
     pub fn preview_reply(&self) -> &KernelReplyV2 {
@@ -63,6 +64,18 @@ impl KernelDocumentRegistryV2 {
             return Err("native staged append differs from isolated source".into());
         }
         let viewport = project_source_preview(session.session(), &source, &lease, pin);
+        // If the existing document has a graph, the full candidate must also
+        // support the actual committed graph projection, not just its new part.
+        let commit_view=viewport.as_ref().map(|_|()).map_err(Clone::clone).and_then(|_|{
+            if session.session().document_graph().is_none(){return Ok(())}
+            let graph=session.session().preview_document_graph(&lease).map_err(|e|e.to_string())?
+                .ok_or_else(||"native candidate graph absent".to_owned())?;
+            let g=crate::session_v2::document_graph::document_graph_display(graph,0.001);
+            if g["status"]!="ready"||g["definitionViews"].as_array().is_none_or(|rows|rows.iter().any(|v|v["view"]["display"]["status"]!="ready")){
+                return Err("Actual merged native document display unavailable; isolated result retained.".into())
+            }
+            Ok(())
+        });
         session.native_preview = Some(lease.clone());
         Ok(NativeAgentAppendV2 {
             pin: NativeDocumentRevisionV2 {
@@ -73,6 +86,7 @@ impl KernelDocumentRegistryV2 {
             lease,
             reply,
             viewport,
+            commit_view,
         })
     }
     /// Actual staged graph and root display from the same native lease.
@@ -94,6 +108,14 @@ impl KernelDocumentRegistryV2 {
         }
         draft.viewport.clone()
     }
+    pub fn native_agent_append_commit_view_ready(
+        &self,
+        draft: &NativeAgentAppendV2,
+    ) -> Result<(), String> {
+        self.read_native_agent_append(draft)?;
+        draft.commit_view.clone()
+    }
+
     pub fn cancel_native_agent_append(
         &mut self,
         draft: &NativeAgentAppendV2,

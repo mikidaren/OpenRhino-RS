@@ -1,0 +1,845 @@
+//! Local Tauri owner adapter to embedded TOMOAI, never a model or CLI caller.
+//! The only CAD write path is a confirmed native preview on the original
+//! registry incarnation. Isolated artifacts are not a scene replacement.
+use crate::kernel_session_v2_host::{AgentDocumentScope, AgentSource, NativeKernelSessionV2};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex,
+    },
+    time::{Instant, SystemTime, UNIX_EPOCH},
+};
+use tomo_kernel_wasm::session_v2::native_review_pin::NativeAgentAppendV2;
+use tomoai_core::{
+    agent_provider::compatible::CompatibleProvider,
+    desktop_agent_embedded::{
+        DesktopAgentMode, DesktopAgentOptions, DesktopAttachment, DesktopAttachmentKind,
+        DesktopEmbeddedConfig, DesktopProfessionalOptions, DesktopSourceContext,
+        EmbeddedDesktopAgentRun,
+    },
+    desktop_agent_run::DesktopAgentGrant,
+};
+
+#[path = "tomoai_desktop_drawing.rs"]
+mod drawing;
+#[cfg(test)]
+#[path = "tomoai_desktop_host_tests.rs"]
+mod host_tests;
+
+const MIB: usize = 1024 * 1024;
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+fn id(prefix: &str) -> String {
+    format!(
+        "{prefix}-{}-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos(),
+        NEXT_ID.fetch_add(1, Ordering::Relaxed)
+    )
+}
+fn digest(raw: &[u8]) -> String {
+    Sha256::digest(raw)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+fn pin_valid(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+fn bounded(path: &Path, cap: usize) -> Result<Vec<u8>, String> {
+    let f = File::open(path).map_err(|_| "local artifact unavailable".to_owned())?;
+    let m = f
+        .metadata()
+        .map_err(|_| "local artifact unavailable".to_owned())?;
+    if !m.is_file() || m.len() == 0 || m.len() > cap as u64 {
+        return Err("local artifact size refused".into());
+    }
+    let mut b = Vec::new();
+    f.take(cap as u64 + 1)
+        .read_to_end(&mut b)
+        .map_err(|_| "local artifact read failed".to_owned())?;
+    if b.len() as u64 != m.len() {
+        return Err("local artifact changed".into());
+    }
+    Ok(b)
+}
+fn checked(path: &Path, pin: &str, cap: usize) -> Result<Vec<u8>, String> {
+    let b = bounded(path, cap)?;
+    if !pin_valid(pin) || digest(&b) != pin {
+        return Err("local artifact pin changed".into());
+    }
+    Ok(b)
+}
+fn own_artifact(root: &Path, leaf: &str, pin: &str, cap: usize) -> Result<Vec<u8>, String> {
+    let p = Path::new(leaf);
+    if p.is_absolute()
+        || p.components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err("unsafe isolated artifact leaf".into());
+    }
+    let p =
+        fs::canonicalize(root.join(p)).map_err(|_| "isolated artifact unavailable".to_owned())?;
+    let r = fs::canonicalize(root).map_err(|_| "isolated run unavailable".to_owned())?;
+    if !p.starts_with(&r) {
+        return Err("isolated artifact escaped owning directory".into());
+    }
+    checked(&p, pin, cap)
+}
+fn private_file(path: &Path, raw: &[u8]) -> Result<(), String> {
+    let mut options = OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options
+        .open(path)
+        .and_then(|mut f| f.write_all(raw).and_then(|_| f.sync_all()))
+        .map_err(|_| "local attachment publication failed".into())
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct InstallConfig {
+    schema: String,
+    native: PathBuf,
+    native_sha256: String,
+    curl: PathBuf,
+    curl_sha256: String,
+    builder_provider: String,
+    builder_model: String,
+    supervisor_provider: Option<String>,
+    supervisor_model: Option<String>,
+    supervisor_vision_documentation: Option<String>,
+    pdf_info: Option<PathBuf>,
+    pdf_info_sha256: Option<String>,
+    pdf_cairo: Option<PathBuf>,
+    pdf_cairo_sha256: Option<String>,
+    pdf_text: Option<PathBuf>,
+    pdf_text_sha256: Option<String>,
+}
+impl InstallConfig {
+    fn metadata(root: &Path) -> Result<Self, String> {
+        let raw = bounded(&root.join("runtime.json"), 32 * 1024)?;
+        let c: Self = serde_json::from_slice(&raw)
+            .map_err(|_| "invalid trusted TOMOAI runtime configuration".to_owned())?;
+        if c.schema != "tomoai.desktop-install/1"
+            || !c.native.is_absolute()
+            || !c.curl.is_absolute()
+            || !pin_valid(&c.native_sha256)
+            || !pin_valid(&c.curl_sha256)
+            || c.builder_model.trim().is_empty()
+        {
+            return Err("trusted TOMOAI runtime not configured".into());
+        }
+        provider(&c.builder_provider)?;
+        Ok(c)
+    }
+    fn read(root: &Path) -> Result<Self, String> {
+        let c = Self::metadata(root)?;
+        checked(&c.native, &c.native_sha256, 256 * MIB)?;
+        checked(&c.curl, &c.curl_sha256, 64 * MIB)?;
+        Ok(c)
+    }
+    fn builder(&self) -> String {
+        format!("{}:{}", self.builder_provider, self.builder_model)
+    }
+    fn supervisor(&self) -> Option<String> {
+        Some(format!(
+            "{}:{}",
+            self.supervisor_provider.as_ref()?,
+            self.supervisor_model.as_ref()?
+        ))
+    }
+}
+fn provider(name: &str) -> Result<CompatibleProvider, String> {
+    Ok(match name {
+        "openai" => CompatibleProvider::OpenAi,
+        "deepseek" => CompatibleProvider::DeepSeek,
+        "gemini" => CompatibleProvider::Gemini,
+        "openrouter" => CompatibleProvider::OpenRouter,
+        "opencode" => CompatibleProvider::OpenCode,
+        "opencode-go" => CompatibleProvider::OpenCodeGo,
+        // Explicit numeric loopback only for trusted local test/development installation.
+        s if s.starts_with("local:") => CompatibleProvider::Local {
+            port: s[6..]
+                .parse()
+                .ok()
+                .filter(|p| *p != 0)
+                .ok_or_else(|| "invalid local provider".to_owned())?,
+        },
+        _ => return Err("unsupported configured provider".into()),
+    })
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum AttachmentKind {
+    Image,
+    Pdf,
+    Dwg,
+    Dxf,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AttachRequest {
+    name: String,
+    kind: AttachmentKind,
+    base64: String,
+}
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AttachmentDescription {
+    id: String,
+    name: String,
+    kind: AttachmentKind,
+    bytes: usize,
+    sha256: String,
+    state: &'static str,
+    #[serde(flatten)]
+    drawing: drawing::DrawingRecognition,
+}
+struct StoredAttachment {
+    description: AttachmentDescription,
+    path: PathBuf,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Settings {
+    mode: String,
+    scope: String,
+    builder: String,
+    supervisor: String,
+    total_tokens: u64,
+    time_seconds: u64,
+    iterations: u64,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Grants {
+    text: bool,
+    images: bool,
+    public_research: bool,
+    #[serde(default)]
+    supervisor_review: bool,
+    #[serde(default)]
+    derived_text: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AttachmentRef {
+    id: String,
+    name: String,
+    kind: AttachmentKind,
+    page: Option<u32>,
+    scale: Option<u32>,
+    units: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct StartRequest {
+    prompt: String,
+    settings: Settings,
+    attachments: Vec<AttachmentRef>,
+    source: AgentSource,
+    grants: Grants,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ConfirmRequest {
+    pub(crate) id: String,
+    pub(crate) source: AgentSource,
+}
+
+struct Run {
+    worker: EmbeddedDesktopAgentRun,
+    root: PathBuf,
+    scope: AgentDocumentScope,
+    started: Instant,
+    terminal_elapsed: Option<f64>,
+    review_available: bool,
+    status: Value,
+    cancel_requested: bool,
+
+    staged: Option<NativeAgentAppendV2>,
+    apply_message: Option<String>,
+    applied_revision: Option<u64>,
+}
+struct Inner {
+    root: PathBuf,
+    attachments: BTreeMap<String, StoredAttachment>,
+    runs: BTreeMap<String, Run>,
+}
+pub(crate) struct TomoAiDesktopHost(Mutex<Inner>);
+impl TomoAiDesktopHost {
+    pub(crate) fn new(app_data: &Path) -> Result<Self, String> {
+        let root = app_data.join("tomoai");
+        fs::create_dir_all(root.join("attachments"))
+            .and_then(|_| fs::create_dir_all(root.join("runs")))
+            .map_err(|_| "TOMOAI app-data unavailable".to_owned())?;
+        Ok(Self(Mutex::new(Inner {
+            root: fs::canonicalize(root).map_err(|_| "TOMOAI app-data unavailable".to_owned())?,
+            attachments: BTreeMap::new(),
+            runs: BTreeMap::new(),
+        })))
+    }
+    pub(crate) fn config(&self) -> Value {
+        let Ok(s) = self.0.lock() else {
+            return unavailable();
+        };
+        let Ok(c) = InstallConfig::read(&s.root) else {
+            return unavailable();
+        };
+        let supervisor = c.supervisor().filter(|_| {
+            c.supervisor_provider
+                .as_deref()
+                .is_some_and(|p| provider(p).is_ok())
+        });
+        let mut models = vec![c.builder()];
+        if let Some(m) = &supervisor {
+            if !models.contains(m) {
+                models.push(m.clone());
+            }
+        }
+        json!({"configured":true,"models":models,"builder":c.builder(),"supervisor":supervisor,
+            "professionalAvailable":supervisor.is_some(),"isolatedDraftOnly":false,"currentDocumentApplySupported":true,
+            "message":"Embedded TOMOAI: isolated native draft, explicit native append when compatible. Selected-geometry AI edit unavailable."})
+    }
+    pub(crate) fn attach(&self, request: AttachRequest) -> Result<Value, String> {
+        let cap = if request.kind == AttachmentKind::Image {
+            4 * MIB
+        } else {
+            32 * MIB
+        };
+        if request.name.is_empty()
+            || request.name.len() > 255
+            || request
+                .name
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '/' | '\\'))
+            || request.base64.len() > cap.div_ceil(3) * 4
+        {
+            return Err("invalid local attachment".into());
+        }
+        let raw = STANDARD
+            .decode(request.base64)
+            .map_err(|_| "invalid selected file encoding".to_owned())?;
+        if raw.is_empty() || raw.len() > cap {
+            return Err("selected file exceeds local limit".into());
+        }
+        let ext = match request.kind {
+            AttachmentKind::Image if raw.starts_with(b"\x89PNG\r\n\x1a\n") => "png",
+            AttachmentKind::Image if raw.starts_with(&[0xff, 0xd8]) => "jpg",
+            AttachmentKind::Pdf if raw.starts_with(b"%PDF-") => "pdf",
+            AttachmentKind::Dwg if raw.starts_with(b"AC10") => "dwg",
+            AttachmentKind::Dxf => "dxf",
+            _ => return Err("selected bytes differ from file kind".into()),
+        };
+        let mut state = self
+            .0
+            .lock()
+            .map_err(|_| "TOMOAI host unavailable".to_owned())?;
+        if state.attachments.len() >= 16 {
+            return Err("remove unused attachments before adding more".into());
+        }
+        let id = id("attachment");
+        let p = state.root.join("attachments").join(format!("{id}.{ext}"));
+        private_file(&p, &raw)?;
+        let pin = digest(&raw);
+        let config = InstallConfig::metadata(&state.root).ok();
+        let (recognition, drawing) =
+            drawing::recognize(request.kind, &p, &pin, &raw, config.as_ref());
+        let description = AttachmentDescription {
+            id: id.clone(),
+            name: request.name,
+            kind: request.kind,
+            bytes: raw.len(),
+            sha256: pin,
+            state: recognition,
+            drawing,
+        };
+        let reply = serde_json::to_value(&description)
+            .map_err(|_| "attachment descriptor unavailable".to_owned())?;
+        state.attachments.insert(
+            id,
+            StoredAttachment {
+                description,
+                path: p,
+            },
+        );
+        Ok(reply)
+    }
+    pub(crate) fn forget(&self, id: &str) -> Result<(), String> {
+        self.0
+            .lock()
+            .map_err(|_| "TOMOAI host unavailable".to_owned())?
+            .attachments
+            .remove(id);
+        Ok(())
+    }
+    pub(crate) fn start(
+        &self,
+        kernel: &NativeKernelSessionV2,
+        req: StartRequest,
+    ) -> Result<Value, String> {
+        if req.settings.scope != "project" {
+            return Err(
+                "Selected-geometry AI edit is not yet supported by the native owner.".into(),
+            );
+        }
+        if !matches!(req.settings.mode.as_str(), "quick" | "professional") {
+            return Err("Unknown embedded TOMOAI mode; no fallback.".into());
+        }
+        if !req.grants.text {
+            return Err("Explicit text disclosure approval required.".into());
+        }
+        let mut s = self
+            .0
+            .lock()
+            .map_err(|_| "TOMOAI host unavailable".to_owned())?;
+        if s.runs.values_mut().any(|r| {
+            r.refresh();
+            r.is_running()
+        }) {
+            return Err("An embedded TOMOAI run is already active.".into());
+        }
+        if s.runs.len() >= 32 {
+            return Err("Discard completed run entries before starting more.".into());
+        }
+        let c = InstallConfig::read(&s.root)?;
+        if req.settings.builder != c.builder() {
+            return Err("Selected builder is not the installed model.".into());
+        }
+        if req.settings.total_tokens == 0
+            || req.settings.total_tokens > 2_000_000
+            || req.settings.time_seconds == 0
+            || req.settings.time_seconds > 1800
+        {
+            return Err("Invalid task budget.".into());
+        }
+        let mode = if req.settings.mode == "professional" {
+            if !req.grants.supervisor_review
+                || req.grants.public_research
+                || c.supervisor().as_deref() != Some(req.settings.supervisor.as_str())
+            {
+                return Err("Professional requires the explicitly approved configured supervisor and separate local-reference scope.".into());
+            }
+            DesktopAgentMode::Professional(DesktopProfessionalOptions {
+                supervisor_provider: provider(
+                    c.supervisor_provider
+                        .as_deref()
+                        .ok_or("Supervisor not installed")?,
+                )?,
+                supervisor_model: c
+                    .supervisor_model
+                    .clone()
+                    .ok_or("Supervisor not installed")?,
+                supervisor_vision_documentation: c.supervisor_vision_documentation.clone(),
+                rounds: req.settings.iterations,
+                max_task_tokens: req.settings.total_tokens,
+                time_budget_seconds: req.settings.time_seconds,
+                allow_supervisor_review: true,
+            })
+        } else {
+            DesktopAgentMode::Quick
+        };
+        let images_requested = req
+            .attachments
+            .iter()
+            .any(|a| a.kind == AttachmentKind::Image);
+        let drawing_requested = req
+            .attachments
+            .iter()
+            .any(|a| a.kind != AttachmentKind::Image);
+        if req.attachments.len() > 6 || (images_requested && !req.grants.images) {
+            return Err("Explicit selected image disclosure required.".into());
+        }
+        if drawing_requested
+            && (images_requested
+                || req.attachments.len() != 1
+                || req.settings.mode != "quick"
+                || req.grants.public_research)
+        {
+            return Err(
+                "One local drawing in Quick mode; no mixed images or public research.".into(),
+            );
+        }
+        let mut attachments = Vec::new();
+        for a in req.attachments {
+            let stored = s
+                .attachments
+                .get(&a.id)
+                .ok_or_else(|| "Unknown selected attachment".to_owned())?;
+            if a.name != stored.description.name || a.kind != stored.description.kind {
+                return Err("Selected attachment descriptor changed.".into());
+            }
+            checked(
+                &stored.path,
+                &stored.description.sha256,
+                if a.kind == AttachmentKind::Image {
+                    4 * MIB
+                } else {
+                    32 * MIB
+                },
+            )?;
+            let kind = drawing::to_kind(&c, stored, &a, req.grants.derived_text)?;
+            attachments.push(DesktopAttachment {
+                path: stored.path.clone(),
+                sha256: stored.description.sha256.clone(),
+                kind,
+            });
+        }
+        let scope = kernel.capture_tomoai_scope(req.source)?;
+        let run_id = id("run");
+        let root = s.root.join("runs").join(&run_id);
+        let config = DesktopEmbeddedConfig {
+            native: c.native,
+            native_sha: c.native_sha256,
+            curl: c.curl,
+            curl_sha: c.curl_sha256,
+            provider: provider(&c.builder_provider)?,
+            model: c.builder_model,
+            pdf: None,
+            timeout_seconds: req.settings.time_seconds,
+            max_task_tokens: Some(req.settings.total_tokens),
+            max_output_tokens: None,
+        };
+        let grant = DesktopAgentGrant {
+            public_text: true,
+            public_research: req.grants.public_research,
+            researched_concept: req.grants.public_research,
+            isolated_draft: true,
+            preview: true,
+        };
+        let options = DesktopAgentOptions {
+            mode,
+            source_context: Some(DesktopSourceContext {
+                document_id: scope.source.document_id.clone(),
+                revision: scope.source.revision,
+                selection_ids: Vec::new(),
+            }),
+            allow_image_vision: images_requested,
+            attachments,
+        };
+        let worker = EmbeddedDesktopAgentRun::start(&config, &grant, &options, &root, &req.prompt)
+            .map_err(|e| format!("TOMOAI start refused: {e:?}"))?;
+        let run = Run {
+            worker,
+            root,
+            scope,
+            started: Instant::now(),
+            terminal_elapsed: None,
+            review_available: false,
+            status: json!({"state":"running"}),
+            cancel_requested: false,
+
+            staged: None,
+            apply_message: None,
+            applied_revision: None,
+        };
+        let reply = run.view(&run_id, kernel);
+        s.runs.insert(run_id, run);
+        Ok(reply)
+    }
+    pub(crate) fn status(&self, kernel: &NativeKernelSessionV2, id: &str) -> Result<Value, String> {
+        let mut s = self
+            .0
+            .lock()
+            .map_err(|_| "TOMOAI host unavailable".to_owned())?;
+        let run = s
+            .runs
+            .get_mut(id)
+            .ok_or_else(|| "Unknown TOMOAI run".to_owned())?;
+        run.refresh();
+        Ok(run.view(id, kernel))
+    }
+    pub(crate) fn cancel(&self, kernel: &NativeKernelSessionV2, id: &str) -> Result<Value, String> {
+        let mut s = self
+            .0
+            .lock()
+            .map_err(|_| "TOMOAI host unavailable".to_owned())?;
+        let run = s
+            .runs
+            .get_mut(id)
+            .ok_or_else(|| "Unknown TOMOAI run".to_owned())?;
+        run.refresh();
+        if run.is_running() {
+            run.worker
+                .cancel()
+                .map_err(|e| format!("Cancel refused: {e:?}"))?;
+            run.cancel_requested = true;
+        }
+        if run.applied_revision.is_none() {
+            run.cancel_requested = true;
+            run.review_available = false;
+        }
+        if let Some(stage) = run.staged.take() {
+            kernel.cancel_tomoai_append(&stage)?;
+        }
+        Ok(run.view(id, kernel))
+    }
+    pub(crate) fn discard(&self, kernel: &NativeKernelSessionV2, id: &str) -> Result<(), String> {
+        let mut s = self
+            .0
+            .lock()
+            .map_err(|_| "TOMOAI host unavailable".to_owned())?;
+        let run = s
+            .runs
+            .get_mut(id)
+            .ok_or_else(|| "Unknown TOMOAI run".to_owned())?;
+        run.refresh();
+        if run.is_running() {
+            return Err("Cancel and wait for the terminal run before discarding.".into());
+        }
+        if let Some(stage) = run.staged.take() {
+            kernel.cancel_tomoai_append(&stage)?;
+        }
+        s.runs.remove(id);
+        Ok(())
+    }
+    pub(crate) fn preview(
+        &self,
+        kernel: &NativeKernelSessionV2,
+        id: &str,
+    ) -> Result<Value, String> {
+        let mut s = self
+            .0
+            .lock()
+            .map_err(|_| "TOMOAI host unavailable".to_owned())?;
+        let run = s
+            .runs
+            .get_mut(id)
+            .ok_or_else(|| "Unknown TOMOAI run".to_owned())?;
+        run.refresh();
+        if run.status["state"] != "isolated_native_draft_verified" {
+            return Err("Verified isolated native draft unavailable.".into());
+        }
+        if run.status["geometry_kind"].is_string() && run.status["append_eligible"] != true {
+            return Err("Verified drawing reference retained locally; native authored append is unavailable.".into());
+        }
+        // A drawing-reference result can have a real native viewport projection
+        // and no PNG. Never generate or imply a fake raster preview.
+        let png = match (
+            run.status["preview_leaf"].as_str(),
+            run.status["preview_sha256"].as_str(),
+        ) {
+            (Some(leaf), Some(pin)) => {
+                let b = own_artifact(&run.root, leaf, pin, 16 * MIB)?;
+                if !b.starts_with(b"\x89PNG\r\n\x1a\n") {
+                    return Err("Native preview is not PNG".into());
+                }
+                Some((b, pin.to_owned()))
+            }
+            _ => None,
+        };
+        if run.staged.is_none()
+            && run.applied_revision.is_none()
+            && !run.cancel_requested
+            && kernel.tomoai_scope_is_current(&run.scope)
+        {
+            let prepared = (|| -> Result<NativeAgentAppendV2, String> {
+                let leaf = run.status["checkpoint_leaf"]
+                    .as_str()
+                    .ok_or_else(|| "Isolated checkpoint unavailable".to_owned())?;
+                let pin = run.status["checkpoint_sha256"]
+                    .as_str()
+                    .ok_or_else(|| "Isolated checkpoint pin unavailable".to_owned())?;
+                let cp = own_artifact(&run.root, leaf, pin, 128 * MIB)?;
+                let cp = std::str::from_utf8(&cp)
+                    .map_err(|_| "Isolated checkpoint is not native JSON".to_owned())?;
+                kernel.preview_tomoai_append(&run.scope, id.into(), cp)
+            })();
+            match prepared {
+                Ok(stage) => {
+                    run.staged = Some(stage);
+                    run.apply_message = None
+                }
+                Err(e) => run.apply_message = Some(e),
+            }
+        }
+        let (viewport, viewport_message) = match run.staged.as_ref() {
+            Some(stage) => match kernel.tomoai_append_viewport_preview(stage) {
+                Ok(v) => (v, None),
+                Err(e) => (Value::Null, Some(e)),
+            },
+            None => (
+                Value::Null,
+                Some("Native viewport preview unavailable; isolated result retained.".to_owned()),
+            ),
+        };
+        run.review_available = false;
+        if let Some(stage) = run.staged.as_ref() {
+            match kernel.tomoai_append_commit_view_ready(stage) {
+                Ok(()) => run.review_available = png.is_some() || !viewport.is_null(),
+                Err(e) => run.apply_message = Some(e),
+            }
+        }
+        let (png_base64, png_sha) = match png {
+            Some((b, pin)) => (json!(STANDARD.encode(b)), json!(pin)),
+            None => (Value::Null, Value::Null),
+        };
+        Ok(
+            json!({"pngBase64":png_base64,"sha256":png_sha,"mime":"image/png",
+            "applyAvailable":run.review_available&&run.staged.is_some()&&kernel.tomoai_scope_is_current(&run.scope)&&!run.cancel_requested,
+            "applyMessage":run.apply_message,"viewportPreview":viewport,"viewportMessage":viewport_message,"projectWriteAuthorized":false}),
+        )
+    }
+    pub(crate) fn apply(
+        &self,
+        kernel: &NativeKernelSessionV2,
+        req: ConfirmRequest,
+    ) -> Result<Value, String> {
+        let mut s = self
+            .0
+            .lock()
+            .map_err(|_| "TOMOAI host unavailable".to_owned())?;
+        let run = s
+            .runs
+            .get_mut(&req.id)
+            .ok_or_else(|| "Unknown TOMOAI run".to_owned())?;
+        run.refresh();
+        if run.cancel_requested
+            || !run.review_available
+            || run.applied_revision.is_some()
+            || req.source.document_id != run.scope.source.document_id
+            || req.source.revision != run.scope.source.revision
+            || req.source.selection_ids != run.scope.source.selection_ids
+            || !kernel.tomoai_scope_is_current(&run.scope)
+        {
+            return Err("Current native document changed or preview already consumed.".into());
+        }
+        let stage = run
+            .staged
+            .as_ref()
+            .ok_or_else(|| "Review the current native preview before Apply.".to_owned())?;
+        let reply = kernel.commit_tomoai_append(stage)?;
+        run.applied_revision = Some(reply.revision);
+        run.staged = None;
+        Ok(
+            json!({"id":req.id,"state":"completed","message":"Applied by native atomic append.","nativeRevision":reply.revision,"documentId":run.scope.source.document_id,"nativeReceipt":reply,"kernelReply":{"protocolVersion":2,"documentId":run.scope.source.document_id,"ok":true,"revision":reply.revision,"result":{"op":"execute","reply":reply}}}),
+        )
+    }
+}
+fn drawing_review(status: &Value) -> Value {
+    let source = &status["drawing_review"];
+    if !source.is_object() {
+        return Value::Null;
+    }
+    let mut out = serde_json::Map::new();
+    for (from, to) in [
+        ("page", "page"),
+        ("line_count", "lineCount"),
+        ("other_path_count", "otherPathCount"),
+        ("raster_or_image_count", "rasterOrImageCount"),
+        ("recognized_rows", "recognizedRows"),
+        ("unsupported_rows", "unsupportedRows"),
+        ("imported_line_count", "importedLineCount"),
+        ("imported_curve_count", "importedCurveCount"),
+        (
+            "unselected_or_unsupported_count",
+            "unselectedOrUnsupportedCount",
+        ),
+        ("scale_verified", "scaleVerified"),
+    ] {
+        if let Some(v) = source.get(from).filter(|v| v.is_number() || v.is_boolean()) {
+            out.insert(to.into(), v.clone());
+        }
+    }
+    Value::Object(out)
+}
+pub(super) fn unavailable() -> Value {
+    json!({"configured":false,"models":[],"builder":null,"supervisor":null,"professionalAvailable":false,
+    "isolatedDraftOnly":true,"currentDocumentApplySupported":false,"message":"Trusted embedded TOMOAI runtime has not been configured."})
+}
+impl Run {
+    fn refresh(&mut self) {
+        self.status = self.worker.poll();
+        if !self.is_running() && self.terminal_elapsed.is_none() {
+            self.terminal_elapsed = Some(self.started.elapsed().as_secs_f64())
+        }
+    }
+    fn is_running(&self) -> bool {
+        matches!(
+            self.status["state"].as_str(),
+            Some("running" | "cancellation_requested")
+        )
+    }
+    fn view(&self, id: &str, kernel: &NativeKernelSessionV2) -> Value {
+        let conflict =
+            !kernel.tomoai_scope_is_current(&self.scope) && self.applied_revision.is_none();
+        let verified = self.status["state"] == "isolated_native_draft_verified";
+        let drawing_result = verified && self.status["geometry_kind"].is_string();
+        let has_preview = verified
+            && ((drawing_result && self.status["append_eligible"] == true)
+                || self.status["preview_leaf"].is_string()
+                    && self.status["preview_sha256"].is_string());
+        let (state, message) = if self.applied_revision.is_some() {
+            ("completed", "Applied by native atomic append.")
+        } else if self.is_running() {
+            (
+                "running",
+                if self.cancel_requested {
+                    "Cancellation requested; waiting for terminal status."
+                } else {
+                    "Embedded TOMOAI is working."
+                },
+            )
+        } else if self.cancel_requested {
+            (
+                "cancelled",
+                if self.status["state"] == "unknown_no_replay" {
+                    "Cancellation requested; carrier outcome unknown, no replay or current edit."
+                } else {
+                    "Run stopped; no current document edit."
+                },
+            )
+        } else if conflict {
+            (
+                "conflict",
+                "Current document changed; isolated result retained, Apply refused.",
+            )
+        } else if has_preview {
+            (
+                "preview",
+                if drawing_result {
+                    "Verified isolated drawing reference ready; open native geometry preview."
+                } else {
+                    "Isolated native draft and verified preview ready."
+                },
+            )
+        } else if verified {
+            (
+                "completed",
+                if drawing_result {
+                    "Verified drawing reference retained; native authored preview/Apply unavailable."
+                } else {
+                    "Isolated native draft ready; preview unavailable, no Apply."
+                },
+            )
+        } else {
+            (
+                "failed",
+                "No verified native draft. Open the run details for the actual status.",
+            )
+        };
+        json!({"id":id,"state":state,"message":message,"elapsedSeconds":self.terminal_elapsed.unwrap_or_else(||self.started.elapsed().as_secs_f64()),
+            "reportedTokens":self.status["reported_tokens"],"previewAvailable":has_preview,
+            "sourceConflict":conflict,"applyAvailable":self.review_available&&self.staged.is_some()&&!conflict&&!self.cancel_requested,
+            "applyMessage":self.apply_message,"nativeRevision":self.applied_revision,"nativeStatus":self.status["state"],"geometryKind":self.status["geometry_kind"],"appendEligible":self.status["append_eligible"],"threeDimensionalModel":self.status["three_dimensional_model"],"providerMode":self.status["provider_mode"],"phase":self.status["phase"],"drawingReview":drawing_review(&self.status),"supervisorDecision":self.status["last_supervisor_review"]["decision"],"supervisorAccepted":self.status["supervisor_accepted"],
+            "projectWriteAuthorized":false})
+    }
+}
