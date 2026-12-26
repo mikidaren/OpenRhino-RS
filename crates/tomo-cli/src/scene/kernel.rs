@@ -19,7 +19,7 @@ const USAGE: &str =
 const BATCH_SCHEMA: &str = "tomo.cli.kernel-batch/1";
 const MAX_BATCH_BYTES: usize = 16 * 1024 * 1024;
 const MAX_CHECKPOINT_BYTES: usize = crate::exact_io::MAX_NATIVE_CHECKPOINT_BYTES;
-const MAX_COMMANDS: usize = 256;
+const MAX_COMMANDS: usize = 1024;
 
 struct Paths {
     commands: PathBuf,
