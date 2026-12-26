@@ -115,12 +115,22 @@ fn planar(id: String, rings: &[Vec<Vec3>], normal: Vec3) -> Result<(BrepBodyV2, 
             })
             .collect()
     };
+    // Keep profile tolerances local. The rigid placement carries the site translation.
     let profile = PlanarProfile {
-        frame,
+        frame: Plane {
+            origin: Vec3::new(0., 0., 0.),
+            ..frame
+        },
         outer: segments(&rings[0]),
         holes: rings[1..].iter().map(segments).collect(),
     };
-    Ok((create_planar_srf(BodyId(id), &profile, T)?, frame))
+    let mut body = create_planar_srf(BodyId(id), &profile, T)?;
+    body.placement = RigidPlacement::try_from(Plane {
+        origin,
+        ..Plane::xy()
+    })
+    .map_err(BrepV2Error::from)?;
+    Ok((body, frame))
 }
 // New coplanar cells connected by a full edge belong to one open shell.
 // Vertex-only contacts and folds belong to different charts.
@@ -852,6 +862,24 @@ mod tests {
         assert_eq!(b.coedges.iter().filter(|c| c.twin.is_some()).count(), 2);
     }
 
+    #[test]
+    fn survey_coordinates_keep_local_profiles_and_world_cuts() {
+        let mut s = KernelSessionV2::new("survey").unwrap();
+        let a = 1_000_000.;
+        square(&mut s, 0, a, a + 1.);
+        assert_eq!(counts(&s), (1, 0));
+        let body = s.entities().find_map(|(_, e)| e.body()).unwrap();
+        for vertex in &body.vertices {
+            assert!(vertex.position.length() <= (point(a + 1., a + 1.) - point(a, a)).length() + T);
+            let p = body.placement.world_point(vertex.position).unwrap();
+            assert!([a, a + 1.].contains(&p.x) && [a, a + 1.].contains(&p.y));
+            assert!((p - point(p.x, p.y)).length() <= T);
+        }
+        stroke(&mut s, 4, point(a, a + 0.5), point(a + 1., a + 0.5));
+        assert_eq!(counts(&s), (2, 0));
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(counts(&s), (1, 0));
+    }
     #[test]
     fn close_split_restore() {
         let mut s = KernelSessionV2::new("pencil").unwrap();
