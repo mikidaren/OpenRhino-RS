@@ -546,6 +546,157 @@ mod tests {
     use super::*;
 
     #[test]
+    fn wall_floor_move_and_canopy_junction() {
+        use super::super::session_batch_types::BatchTransformV2;
+        use crate::brep::v2::command::SubobjectTargetV2;
+        let mut s = KernelSessionV2::new("room").unwrap();
+        let p = [
+            (0., 0., 0.),
+            (0., 20., 0.),
+            (20., 20., 0.),
+            (20., 0., 0.),
+            (0., 0., 20.),
+            (20., 0., 20.),
+            (0., 0., 10.),
+            (0., -10., 10.),
+            (20., -10., 10.),
+            (20., 0., 10.),
+        ]
+        .map(|(x, y, z)| Vec3::new(x, y, z));
+        for (i, (a, b)) in [(0, 1), (1, 2), (2, 3), (3, 0), (0, 4), (4, 5), (5, 3)]
+            .into_iter()
+            .enumerate()
+        {
+            stroke(&mut s, i, p[a], p[b]);
+        }
+        assert_eq!(s.entities().count(), 1);
+        let id = s.entities().next().unwrap().0.clone();
+        assert_eq!(id.0, "s3");
+        let before = s.body(&id).unwrap().clone();
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        let floor = s.body(&id).unwrap();
+        assert!(before.faces.iter().any(|f| f.id == floor.faces[0].id));
+        assert!(floor.edges.iter().all(|e| before.edges.contains(e)));
+        assert!(floor.vertices.iter().all(|v| before.vertices.contains(v)));
+        s.execute(KernelCommandV2::Redo {}).unwrap();
+        let shared = before
+            .coedges
+            .iter()
+            .find(|c| c.twin.is_some())
+            .unwrap()
+            .edge
+            .clone();
+        let corner = before
+            .vertices
+            .iter()
+            .find(|v| before.placement.world_point(v.position).unwrap() == p[0])
+            .unwrap()
+            .id
+            .clone();
+        for (target, faces) in [
+            (
+                SubobjectTargetV2::Edge {
+                    body: id.clone(),
+                    edge: shared,
+                },
+                2,
+            ),
+            (
+                SubobjectTargetV2::Vertex {
+                    body: id.clone(),
+                    vertex: corner,
+                },
+                4,
+            ),
+        ] {
+            s.execute(KernelCommandV2::TransformSubobject {
+                target,
+                transform: BatchTransformV2::Move {
+                    world_displacement: Vec3::new(0., -2., 2.),
+                },
+            })
+            .unwrap();
+            let b = s.body(&id).unwrap();
+            assert_eq!(b.faces.len(), faces);
+            assert_eq!(b.vertices.len(), 6);
+            assert!(b
+                .vertices
+                .iter()
+                .any(|v| b.placement.world_point(v.position).unwrap() == Vec3::new(0., -2., 2.)));
+            s.execute(KernelCommandV2::Undo {}).unwrap();
+            assert_eq!(s.body(&id).unwrap(), &before);
+        }
+        for (i, (a, b)) in [(6, 7), (7, 8), (8, 9), (9, 6)].into_iter().enumerate() {
+            stroke(&mut s, i + 7, p[a], p[b]);
+        }
+        assert_eq!(counts(&s), (4, 0));
+        assert_eq!(s.entities().count(), 2);
+        stroke(
+            &mut s,
+            11,
+            Vec3::new(10., -10., 10.),
+            Vec3::new(10., 0., 10.),
+        );
+        assert_eq!(counts(&s), (5, 0));
+        for (_, e) in s.entities() {
+            let body = e.body().unwrap();
+            assert!(body.vertices.iter().any(
+                |v| body.placement.world_point(v.position).unwrap() == Vec3::new(10., 0., 10.)
+            ));
+        }
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(counts(&s), (4, 0));
+    }
+    #[test]
+    fn folded_sheets_share_a_ridge_and_split_both_sides() {
+        let mut s = KernelSessionV2::new("ridge").unwrap();
+        let points = [
+            (0., 0., 0.),
+            (16., 0., 10.),
+            (16., 32., 10.),
+            (0., 32., 0.),
+            (32., 0., 0.),
+            (32., 32., 0.),
+            (0., 16., 0.),
+            (16., 16., 10.),
+            (32., 16., 0.),
+        ]
+        .map(|(x, y, z)| Vec3::new(x, y, z));
+        for (i, (a, b)) in [
+            (0, 1),
+            (1, 2),
+            (2, 3),
+            (3, 0),
+            (1, 4),
+            (4, 5),
+            (5, 2),
+            (6, 7),
+            (7, 8),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            stroke(&mut s, i, points[a], points[b]);
+            if i >= 6 {
+                assert_eq!(s.entities().count(), 1);
+                let b = s.entities().next().unwrap().1.body().unwrap();
+                assert_eq!(b.shells[0].kind, crate::brep::v2::ShellKind::Open);
+                assert_eq!(
+                    (b.faces.len(), b.edges.len(), b.vertices.len()),
+                    [(2, 7, 6), (3, 10, 8), (4, 12, 9)][i - 6]
+                );
+                assert_eq!(
+                    b.coedges.iter().filter(|c| c.twin.is_some()).count(),
+                    [2, 6, 8][i - 6]
+                );
+            }
+        }
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(counts(&s), (3, 0));
+        s.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(counts(&s), (4, 0));
+    }
+    #[test]
     fn last_stroke_seals_a_skew_prism_and_undo_restores_the_sheets() {
         for delta in [Vec3::new(0., 0., 6.), Vec3::new(1., -2., -5.)] {
             let mut s = KernelSessionV2::new("shell").unwrap();

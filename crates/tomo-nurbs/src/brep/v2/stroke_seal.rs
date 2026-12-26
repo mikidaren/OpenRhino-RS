@@ -1,4 +1,4 @@
-//! Detect closed components incident to a newly drawn face. Pair whole
+//! Sew orientable components incident to a newly drawn face. Pair whole
 //! edges, propagate traversal parity, then use signed volume to choose outside.
 use super::*;
 use crate::brep::v2::{Face, FaceId, Orientation, ShellKind};
@@ -16,7 +16,7 @@ fn connected(
     edges: &[Vec<Edge>],
     uses: &Uses,
     seen: &mut BTreeSet<usize>,
-) -> Option<BTreeMap<usize, bool>> {
+) -> Option<(BTreeMap<usize, bool>, bool)> {
     let mut order = BTreeMap::from([(seed, false)]);
     let mut stack = vec![seed];
     let mut closed = true;
@@ -38,13 +38,15 @@ fn connected(
             }
         }
     }
-    closed.then_some(order)
+    Some((order, closed))
 }
 
 fn assemble(
     mut source: BrepBodyV2,
     panels: &[Panel],
     order: &BTreeMap<usize, bool>,
+    closed: bool,
+    stroke: &str,
 ) -> Result<BrepBodyV2> {
     let origin = panels[*order.keys().next().unwrap()].sheet.rings[0][0];
     let mut volume = 0.;
@@ -56,18 +58,40 @@ fn assemble(
             }
         }
     }
-    source.vertices.clear();
-    source.edges.clear();
     source.faces.clear();
     source.shells[0].faces.clear();
-    source.shells[0].kind = ShellKind::Outer;
-    source.placement = RigidPlacement::try_from(Plane::xy()).map_err(BrepV2Error::from)?;
+    source.shells[0].kind = if closed {
+        ShellKind::Outer
+    } else {
+        ShellKind::Open
+    };
+    // Preserve the existing sheet's orientation when extending an open fold.
+    let reverse = if closed {
+        volume < 0.
+    } else {
+        order
+            .iter()
+            .find(|(i, _)| !panels[**i].fresh)
+            .is_some_and(|(_, flip)| *flip)
+    };
+    let axes = source.placement.frame();
+    let local = |d: Vec3| Vec3::new(d.dot(axes.x_axis), d.dot(axes.y_axis), d.dot(axes.normal));
     let mut charts = vec![];
     for (&i, &flip) in order {
         let panel = &panels[i];
         let mut face = panel.face.clone();
+        let Surface3D::Plane { frame } = &mut face.surface else {
+            unreachable!()
+        };
+        frame.origin = source
+            .placement
+            .local_point(frame.origin)
+            .map_err(BrepV2Error::from)?;
+        frame.x_axis = local(frame.x_axis);
+        frame.y_axis = local(frame.y_axis);
+        frame.normal = local(frame.normal);
         let mut rings = panel.sheet.rings.clone();
-        if flip ^ (volume < 0.) {
+        if flip ^ reverse {
             for ring in &mut rings {
                 ring.reverse()
             }
@@ -77,7 +101,9 @@ fn assemble(
             };
         }
         let index = charts.len();
-        face.id = FaceId(format!("sealed:{index}"));
+        if panel.sheet.id.0 != source.id.0 {
+            face.id = FaceId(format!("joined:{stroke}:{index}"));
+        }
         source.shells[0].faces.push(face.id.clone());
         source.faces.push(face);
         charts.push(Sheet {
@@ -87,13 +113,7 @@ fn assemble(
             normal: panel.sheet.normal,
         });
     }
-    sew::partition(
-        &source,
-        &charts,
-        &sew::Partition::new(),
-        &source.id.0,
-        vec![],
-    )
+    sew::partition(&source, &charts, &sew::Partition::new(), stroke, vec![])
 }
 
 pub(super) fn close(
@@ -166,10 +186,13 @@ pub(super) fn close(
         if seen.contains(&i) {
             continue;
         }
-        let Some(order) = connected(i, &edges, &uses, &mut seen) else {
+        let Some((order, closed)) = connected(i, &edges, &uses, &mut seen) else {
             continue;
         };
         let ids: BTreeSet<_> = order.keys().map(|&j| panels[j].sheet.id.clone()).collect();
+        if !closed && ids.len() == 1 {
+            continue;
+        }
         if panels
             .iter()
             .enumerate()
@@ -177,17 +200,39 @@ pub(super) fn close(
         {
             continue;
         }
-        let target = created
-            .iter_mut()
-            .find(|e| e.body().is_some_and(|b| b.id.0 == panel.sheet.id.0))
-            .unwrap();
-        let solid = assemble(target.body().unwrap().clone(), &panels, &order)?;
-        *target = KernelEntityV2::Body { body: solid };
-        for id in ids {
-            if session.entities.contains_key(&id) {
-                removed.insert(id);
-            } else if id != panel.sheet.id {
-                consumed.insert(id);
+        // Extend an existing document object in place. Keep its topology IDs
+        // for vertices, whole edges and faces which survive the join.
+        let owner = ids.iter().find(|id| session.entities.contains_key(*id));
+        if let Some(id) = owner {
+            let source = session.body(id)?;
+            let joined = assemble(source.clone(), &panels, &order, closed, &panel.sheet.id.0)?;
+            session.check_new_topology(source, &joined)?;
+            records.retain(|r| &r.id != id);
+            records.push(RecordDelta {
+                id: id.clone(),
+                before: Some(session.entities[id].clone()),
+                after: Some(Arc::new(KernelEntityV2::Body { body: joined })),
+            });
+        } else {
+            let target = created
+                .iter_mut()
+                .find(|e| e.body().is_some_and(|b| b.id.0 == panel.sheet.id.0))
+                .unwrap();
+            let joined = assemble(
+                target.body().unwrap().clone(),
+                &panels,
+                &order,
+                closed,
+                &panel.sheet.id.0,
+            )?;
+            *target = KernelEntityV2::Body { body: joined };
+        }
+        let keep = owner.unwrap_or(&panel.sheet.id);
+        for id in ids.iter().filter(|id| *id != keep) {
+            if session.entities.contains_key(id) {
+                removed.insert(id.clone());
+            } else {
+                consumed.insert(id.clone());
             }
         }
     }
