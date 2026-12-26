@@ -248,11 +248,16 @@ fn super_line_closure_partition_and_checkpoint_replay() {
     assert_eq!(single.as_array().unwrap().len(),1);
     assert_eq!(single[0]["display"]["status"],"ready","{single}");
     let split=json!({"type":"super_line","id":"divider","start":point(2,0),"end":point(2,3)});
+    let peek=rpc(&mut registry,json!({"protocolVersion":2,"documentId":doc,"op":"read",
+        "expectedRevision":4,"chordTolerance":0.001,"pencil":split}));
+    assert_eq!(peek["result"]["undoDepth"],4,"{peek}");
+    assert_eq!(read(&mut registry,doc,4),single);
     let result=execute(&mut registry,doc,4,split);
     assert_eq!(result["ok"],true,"{result}");
     let divided=read(&mut registry,doc,5);
     assert_eq!(divided.as_array().unwrap().len(),1);
     assert_ne!(divided,single);
+    assert_eq!(peek["result"]["views"],divided);
     let saved=rpc(&mut registry,json!({"protocolVersion":2,"documentId":doc,"op":"checkpoint","expectedRevision":5}));
     let archive=saved["result"]["archive"].as_str().unwrap();
     let mut cold=KernelDocumentRegistryV2::default();

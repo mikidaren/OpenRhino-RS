@@ -185,6 +185,17 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
         })();
       }
     },
+    candidate(point:CPlanePt){
+      const g=active;
+      if(!g?.pencil||!g.first||g.pending||!isLive(g))return;
+      const xyz=([x,y,z]:CPlanePt)=>({x,y,z});
+      const line=exactLineFromWorldPointsV2(xyz(g.first),xyz(point),ports().id());
+      if(!line)return;
+      const command={...line,type:"super_line" as const};
+      const prepared=g.creation?.wrap(command,g.lease);
+      if(prepared?.kind==="rejected")return;
+      return {lease:g.lease,command:prepared?.command??command};
+    },
     cancel(){
       if(active&&(!active.pending||active.pencil))clear(active);
     },

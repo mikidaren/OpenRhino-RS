@@ -208,6 +208,7 @@ enum Request {
         chord_tolerance: f64,
         entity_id: Option<EntityIdV2>,
         entity_ids: Option<PreviewEntityIds>,
+        pencil: Option<KernelCommandV2>,
         preview_lease: Option<PreviewLeaseV2>,
         base_revision: Option<u64>,
         base_chord_tolerance: Option<f64>,
@@ -617,10 +618,33 @@ impl KernelDocumentRegistryV2 {
                 }
             }
             Request::Read {
-                chord_tolerance, entity_id, entity_ids, preview_lease, base_revision, base_chord_tolerance, ..
+                chord_tolerance, entity_id, entity_ids, pencil, preview_lease, base_revision, base_chord_tolerance, ..
             } => {
                 if !chord_tolerance.is_finite() || chord_tolerance <= 0. {
                     return failure(Some(&id), Some(revision), "invalidTolerance", "Chord tolerance must be finite and positive");
+                }
+                if let Some(stroke) = pencil {
+                    if entity_id.is_some() || entity_ids.is_some() || preview_lease.is_some() || base_revision.is_some() || base_chord_tolerance.is_some() {
+                        return failure(Some(&id), Some(revision), "previewScopeRejected", "A pencil read has its own scope");
+                    }
+                    let session = session.session();
+                    let candidates = match session.pencil_candidates(stroke) {
+                        Ok(rows) => rows,
+                        Err(e) => return kernel_failure(&id, revision, &e),
+                    };
+                    let mut views = Vec::new();
+                    let mut points = 0usize;
+                    for (entity, value) in candidates {
+                        let row = display(&entity, &value, chord_tolerance);
+                        points += ["positions", "edges"].into_iter()
+                            .map(|key| row["display"][key].as_array().map_or(0, Vec::len)).sum::<usize>();
+                        if points > MAX_PREVIEW_DISPLAY_POINTS {
+                            return failure(Some(&id), Some(revision), "previewDisplayBudget", "Preview outputs exceed the display point budget");
+                        }
+                        views.push(row);
+                    }
+                    let (undo_depth, redo_depth) = session.history_depths();
+                    return success(&id, revision, json!({"op":"read","undoDepth":undo_depth,"redoDepth":redo_depth,"views":views}));
                 }
                 let full = entity_id.is_none() && entity_ids.is_none() && preview_lease.is_none();
                 if full && base_chord_tolerance == Some(chord_tolerance) {

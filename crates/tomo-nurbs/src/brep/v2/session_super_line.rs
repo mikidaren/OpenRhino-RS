@@ -156,6 +156,31 @@ impl Patch {
 }
 
 impl KernelSessionV2 {
+    /// Compute the changed cells and cut segments for a hover. This read
+    /// neither allocates entity identities nor replaces a tool preview.
+    pub fn pencil_candidates(
+        &self,
+        command: KernelCommandV2,
+    ) -> Result<Vec<(EntityIdV2, Arc<KernelEntityV2>)>> {
+        if !matches!(command, KernelCommandV2::SuperLine { .. }) {
+            return Err(bad("Expected a pencil stroke."));
+        }
+        let Some(edit) = self.prepare(command)? else {
+            return Ok(vec![]);
+        };
+        self.check_document_geometry_edit(&edit)?;
+        // The transient rubber band already shows an isolated straight line.
+        if matches!(edit.records.as_slice(),[r] if r.before.is_none() && matches!(r.after.as_deref(),Some(KernelEntityV2::Curve{..})))
+        {
+            return Ok(vec![]);
+        }
+        Ok(edit
+            .records
+            .into_iter()
+            .filter_map(|r| r.after.map(|e| (r.id, e)))
+            .collect())
+    }
+
     pub(super) fn prepare_super_line(
         &self,
         id: EntityIdV2,
