@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { bindGlobalKeyboard, type GlobalKeyboardPorts } from "./globalKeyboard";
 import { exactPointDefinitionV2 } from "./exactPointCatalogV2";
+import { startExactPointCommandV2 } from "./exactPointCommandV2";
+import type { InteractiveSessionState } from "../types/blueprint";
 import { WORLD_TOP_CPLANE } from "../viewport/cplane";
 
 class NodeTarget extends EventTarget{
@@ -88,7 +90,7 @@ describe("App global keyboard listener integration",()=>{
     f.stop();
   });
   it.each([
-    ["Point",2],["Points",2],["Polyline",2],["Curve",2],["InterpCrv",2],["NurbsCurve",2],
+    ["Points",2],["Polyline",2],["Curve",2],["InterpCrv",2],["NurbsCurve",2],
     ["Rectangle",1],["Polygon",1],["Circle",1],["CircleDiameter",1],["Circle3Pt",2],["Arc",2],["ArcCenter",2],["Ellipse",2],
     ["Helix",2],["Spiral",2],
   ] as const)("undoes %s draft points without touching document history",(commandName,pointCount)=>{
@@ -121,6 +123,25 @@ describe("App global keyboard listener integration",()=>{
     expect(text.mock.calls).toEqual([["Undo"],["Undo"],["Undo"]]);
     expect(f.a.undo).not.toHaveBeenCalled();
     f.ports.interactiveSessionRef.current=null;
+    expect(f.key("z",f.input,{ctrlKey:true}).defaultPrevented).toBe(true);
+    expect(f.a.undo).toHaveBeenCalledOnce();
+    f.stop();
+  });
+  it("routes Ctrl+Z to document history after a single Point is placed",async()=>{
+    const f=fixture(),lease={documentId:"doc",revision:2};
+    const execute=vi.fn().mockResolvedValue({kind:"published"}),owner={controller:{execute}};
+    const session:{current:InteractiveSessionState|null}={current:null};
+    startExactPointCommandV2(exactPointDefinitionV2("Point")!,{
+      name:"Point",raw:"",context:{id:"p",plane:WORLD_TOP_CPLANE,units:"m"},
+      operation:{current:()=>lease,active:()=>owner} as never,current:()=>true,eligible:()=>true,
+      session:()=>session.current,setSession:value=>{
+        session.current=value;
+        f.ports.interactiveSessionRef.current=value;
+      },log:f.ports.log,
+    });
+    session.current!.exactCurveConstruction!.point([2,3,4]);
+    await vi.waitFor(()=>expect(session.current).toBeNull());
+    expect(execute.mock.calls).toEqual([[lease,{type:"point",id:"p",point:{x:2,y:3,z:4}}]]);
     expect(f.key("z",f.input,{ctrlKey:true}).defaultPrevented).toBe(true);
     expect(f.a.undo).toHaveBeenCalledOnce();
     f.stop();

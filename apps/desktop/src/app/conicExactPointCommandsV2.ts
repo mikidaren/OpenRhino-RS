@@ -274,7 +274,14 @@ function build(context:Context,s:State,n:Pt,x:Pt):Draft{
     return apply(geometry(s,p,n,x));
   }
   const plane={...context.plane,origin:planar&&s.points[0]?s.points[0]:context.plane.origin};
-  return {prompt:prompt(s),points:s.points,options:options(s),plane,planePolicy:planar?"plane":"free",step,preview:p=>renderPreview(s,planar&&s.points[0]?add(s.points[0],radial(sub(p,s.points[0]),n)):p,n,x,context.units)};
+  return {prompt:prompt(s),points:s.points,options:options(s),plane,planePolicy:planar?"plane":"free",step,
+    rebaseEmpty:next=>onPlaneDraft(next,s)!,
+    preview:p=>renderPreview(s,planar&&s.points[0]?add(s.points[0],radial(sub(p,s.points[0]),n)):p,n,x,context.units)};
+}
+function onPlaneDraft(context:Context,state:State):Draft|undefined{
+  const {xAxis,yAxis,origin}=context.plane;
+  const x=unit(xAxis),n=unit(crossPt(xAxis,yAxis));
+  if(x&&n&&finite(origin))return build(context,state,n,x);
 }
 const arcModes:Readonly<Record<string,Mode>>={
   center:"centerArc", startpoint:"startArc", "startpoint throughpoint":"throughArc", "startpoint direction":"directionArc",
@@ -295,10 +302,7 @@ function definition(mode:Mode,kind:"Circle"|"Arc"):ExactPointDefinitionV2{
         state={...state,clockwise:/=\s*cw$/.test(tokens)};
       else return;
     }
-    const {xAxis,yAxis,origin}=context.plane;
-    const x=unit(xAxis),n=unit(crossPt(xAxis,yAxis));
-    if(!x||!n||!finite(origin))return;
-    return build(context,state,n,x);
+    return onPlaneDraft(context,state);
   }};
 }
 export const conicExactPointCommandsV2:Readonly<Record<string,ExactPointDefinitionV2>>={

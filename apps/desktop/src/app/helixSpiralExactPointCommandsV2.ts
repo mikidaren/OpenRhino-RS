@@ -7,6 +7,7 @@ import {typedExactInputPointV2} from "./pathExactPointCommandsV2";
 import type {Pt} from "./types";
 
 type Mode="turns"|"pitch";
+type Context=Parameters<ExactPointDefinitionV2["start"]>[1];
 type Options={turns:number;pitch?:number;mode:Mode;diameter:boolean;reverse:boolean;flat:boolean;vertical:boolean;
   tolerance:number;pending?:Mode|"tolerance"};
 type Axis={normal:Pt;height:number};
@@ -36,13 +37,12 @@ function toggle(value:string|undefined,current:boolean){
 }
 
 function command(spiral:boolean):ExactPointDefinitionV2{
-  return {start(raw,context){
+  function initialize(raw:string,context:Context,settings:Options={turns:3,mode:"turns",diameter:false,reverse:false,flat:spiral,vertical:false,tolerance:1e-6}):ExactPointDraftV2|undefined{
     const cp=context.plane,normal=unit(crossPt(cp.xAxis,cp.yAxis));
     if(!normal)return;
     const up=normal,label=(r:number)=>formatMeasurement(r,1,context.units);
     const length=(s:string)=>parseModelLength(s,context.units);
     const basis=(n:Pt)=>unit(planar(cp.xAxis,n))??unit(planar(cp.yAxis,n))!;
-    let settings:Options={turns:3,mode:"turns",diameter:false,reverse:false,flat:spiral,vertical:false,tolerance:1e-6};
     function option(o:Options,text:string,derivedPitch?:number):Options|undefined{
       const token=/^_?(\w+)(?:\s*=\s*(.*))?$/i.exec(text);
       if(!token)return;
@@ -141,6 +141,7 @@ function command(spiral:boolean):ExactPointDefinitionV2{
       ];
       return {
         prompt,points,planePolicy:axisReady?"plane":"free",
+        rebaseEmpty:next=>initialize("",next,o)!,
         ...(axisReady&&endCircle?{plane:{...cp,origin:endCircle,xAxis:reference,yAxis:crossPt(n,reference)}}:{}),
         ...(center&&!axisReady&&o.vertical?{pickConstraint:{kind:"surface-distance" as const,basePoint:center,axis:up}}:{}),
         options:{Mode:o.mode==="turns"?"Turns":"Pitch",Turns:o.mode==="turns"?String(o.turns):axis?String(turnsFor(0,0)):"",
@@ -203,7 +204,8 @@ function command(spiral:boolean):ExactPointDefinitionV2{
       };
     }
     return draft(settings);
-  }};
+  }
+  return {start:initialize};
 }
 
 export const helixSpiralExactPointCommandsV2={Helix:command(false),Spiral:command(true)};

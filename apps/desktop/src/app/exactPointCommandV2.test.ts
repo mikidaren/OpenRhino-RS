@@ -3,6 +3,7 @@ import type {CameraPreset,InteractiveSessionState} from "../types/blueprint";
 import {WORLD_TOP_CPLANE} from "../viewport/cplane";
 import {startExactPointCommandV2,type ExactPointDefinitionV2} from "./exactPointCommandV2";
 import {rectanglePolygonExactPointCommandsV2 as shape} from "./rectanglePolygonExactPointCommandsV2";
+import {conicExactPointCommandsV2 as conic} from "./conicExactPointCommandsV2";
 import {standalonePointV2} from "./standalonePointV2";
 import {createExactAppSessionV2} from "./exactAppSessionV2";
 import {DocumentStore} from "./documentStore";
@@ -114,6 +115,40 @@ it("preserves Polygon live Flip and NumSides past point Undo and a different vie
   expect(committed.points).toHaveLength(5);
   expect(committed.points.slice(0,2)).toEqual([{x:2,y:4,z:1},{x:5,y:4,z:1}]);
   for(const p of committed.points.slice(2)){expect(p.y).toBe(4);expect(p.z).toBeLessThan(1);}
+});
+
+it("keeps Arc's live direction after undoing the center and repicking in Front",async()=>{
+  const lease={documentId:"doc",revision:2},execute=vi.fn().mockResolvedValue({kind:"published"});
+  const owner={controller:{execute}},command=capture(conic.Arc,"Arc","",{current:()=>lease,active:()=>owner} as never);
+  command.pick([0,0,0]);
+  command.interactive().text("Direction=CW");
+  command.interactive().text("U");
+  expect(command.session().pickedPoints).toEqual([]);
+  command.pick([2,4,1],"front");
+  expect(command.session().options.Direction).toBe("CW");
+  expect(command.session().centerArcPlane).toMatchObject({origin:[2,4,1],yAxis:[0,0,1]});
+  command.pick([5,4,1],"front");
+  expect(execute).not.toHaveBeenCalled();
+  command.interactive().text("90");
+  await vi.waitFor(()=>expect(command.session()).toBeNull());
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(execute.mock.calls[0]![1]).toMatchObject({type:"arc",radius:3,
+    placement:{origin:{x:2,y:4,z:1},normal:{y:1},y_axis:{x:0,y:0,z:-1}},angles:{min:0,max:Math.PI/2}});
+});
+
+it("keeps Circle's diameter entry mode after center Undo and a new workplane",async()=>{
+  const lease={documentId:"doc",revision:2},execute=vi.fn().mockResolvedValue({kind:"published"});
+  const owner={controller:{execute}},command=capture(conic.Circle,"Circle","",{current:()=>lease,active:()=>owner} as never);
+  command.pick([0,0,0]);
+  command.interactive().text("Diameter=Yes");
+  command.interactive().text("Undo");
+  command.pick([2,4,1],"front");
+  expect(command.session().options.Diameter).toBe("Yes");
+  command.interactive().text("4m");
+  await vi.waitFor(()=>expect(command.session()).toBeNull());
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(execute.mock.calls[0]![1]).toMatchObject({type:"circle",radius:2,
+    placement:{origin:{x:2,y:4,z:1},normal:{x:0,y:-1,z:0}}});
 });
 
 it("empty Enter exits point picking without opening the kernel, but accepts Polygon's default sides",()=>{
