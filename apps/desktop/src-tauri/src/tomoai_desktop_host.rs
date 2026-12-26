@@ -37,6 +37,7 @@ mod host_tests;
 mod selected;
 
 const MIB: usize = 1024 * 1024;
+const MAX_DESKTOP_TASK_SECONDS: u64 = 7200;
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 fn id(prefix: &str) -> String {
     format!(
@@ -319,8 +320,8 @@ impl TomoAiDesktopHost {
             }
         }
         json!({"configured":true,"models":models,"builder":c.builder(),"supervisor":supervisor,
-            "professionalAvailable":supervisor.is_some(),"isolatedDraftOnly":false,"currentDocumentApplySupported":true,
-            "message":"Embedded TOMOAI: isolated native draft, explicit native append when compatible. Selected-geometry AI edit unavailable."})
+            "professionalAvailable":supervisor.is_some(),"isolatedDraftOnly":false,"currentDocumentApplySupported":true,"selectedEditSupported":true,"maxTimeSeconds":MAX_DESKTOP_TASK_SECONDS,
+            "message":"Embedded TOMOAI: isolated native draft, explicit native append when compatible. Selected Quick edit: one loose native body, Move or linear Array."})
     }
     pub(crate) fn attach(&self, request: AttachRequest) -> Result<Value, String> {
         let cap = if request.kind == AttachmentKind::Image {
@@ -442,7 +443,7 @@ impl TomoAiDesktopHost {
         if req.settings.total_tokens == 0
             || req.settings.total_tokens > 2_000_000
             || req.settings.time_seconds == 0
-            || req.settings.time_seconds > 1800
+            || req.settings.time_seconds > MAX_DESKTOP_TASK_SECONDS
         {
             return Err("Invalid task budget.".into());
         }
@@ -493,6 +494,9 @@ impl TomoAiDesktopHost {
                 "One local drawing in Quick mode; no mixed images or public research.".into(),
             );
         }
+        let pdf_vision_requested = req.grants.images
+            && req.attachments.len() == 1
+            && req.attachments[0].kind == AttachmentKind::Pdf;
         let mut attachments = Vec::new();
         for a in req.attachments {
             let stored = s
@@ -550,7 +554,7 @@ impl TomoAiDesktopHost {
                 revision: scope.source.revision,
                 selection_ids: Vec::new(),
             }),
-            allow_image_vision: images_requested,
+            allow_image_vision: images_requested || pdf_vision_requested,
             attachments,
         };
         let selected_packet = if selected {
@@ -843,7 +847,7 @@ fn drawing_review(status: &Value) -> Value {
 }
 pub(super) fn unavailable() -> Value {
     json!({"configured":false,"models":[],"builder":null,"supervisor":null,"professionalAvailable":false,
-    "isolatedDraftOnly":true,"currentDocumentApplySupported":false,"message":"Trusted embedded TOMOAI runtime has not been configured."})
+    "isolatedDraftOnly":true,"currentDocumentApplySupported":false,"selectedEditSupported":false,"maxTimeSeconds":MAX_DESKTOP_TASK_SECONDS,"message":"Trusted embedded TOMOAI runtime has not been configured."})
 }
 impl Run {
     fn refresh(&mut self) {
@@ -863,6 +867,7 @@ impl Run {
             !kernel.tomoai_scope_is_current(&self.scope) && self.applied_revision.is_none();
         let verified = self.status["state"] == "isolated_native_draft_verified";
         let drawing_result = verified && self.status["geometry_kind"].is_string();
+        let scan_concept = self.status["geometry_kind"] == "pdf_scan_visual_concept";
         let selected_ready =
             self.selected_snapshot.is_some() && self.status["state"] == "selected_proposal_ready";
         let has_preview = selected_ready
@@ -907,6 +912,8 @@ impl Run {
                 "preview",
                 if selected_ready {
                     "Selected edit proposal ready; open actual native preview."
+                } else if scan_concept {
+                    "Verified adjustable scanned-PDF visual concept ready; not a measured drawing."
                 } else if drawing_result {
                     "Verified isolated drawing reference ready; open native geometry preview."
                 } else {
@@ -918,6 +925,8 @@ impl Run {
                 "completed",
                 if selected_ready {
                     "Selected edit proposal ready; open actual native preview."
+                } else if scan_concept {
+                    "Verified adjustable scanned-PDF visual concept ready; not a measured drawing."
                 } else if drawing_result {
                     "Verified drawing reference retained; native authored preview/Apply unavailable."
                 } else {
@@ -927,11 +936,17 @@ impl Run {
         } else {
             (
                 "failed",
-                "No verified native draft. Open the run details for the actual status.",
+                if self.status["cli_reported_state"] == "needs_scan_vision" {
+                    "This scanned PDF has no native vectors. Approve selected page image vision to create an adjustable visual concept; raw PDF stays local."
+                } else if self.status["deadline_reached"] == true {
+                    "Task wall-time budget reached; no automatic provider replay."
+                } else {
+                    "No verified native draft. Open the run details for the actual status."
+                },
             )
         };
         json!({"id":id,"state":state,"message":message,"elapsedSeconds":self.terminal_elapsed.unwrap_or_else(||self.started.elapsed().as_secs_f64()),
-            "reportedTokens":self.status["reported_tokens"],"previewAvailable":has_preview,
+            "reportedTokens":self.status["reported_tokens"],"tokenUsageComplete":self.status["token_usage_complete"],"providerBoundaryAttempts":self.status["provider_boundary_attempts"],"actualRemoteModelCalls":self.status["actual_remote_model_calls"],"roleStages":self.status["role_stages"],"deadlineReached":self.status["deadline_reached"],"previewAvailable":has_preview,
             "sourceConflict":conflict,"applyAvailable":self.review_available&&self.staged.is_some()&&!conflict&&!self.cancel_requested,
             "applyMessage":self.apply_message,"nativeRevision":self.applied_revision,"nativeStatus":self.status["state"],"geometryKind":self.status["geometry_kind"],"appendEligible":self.status["append_eligible"],"threeDimensionalModel":self.status["three_dimensional_model"],"providerMode":self.status["provider_mode"],"phase":self.status["phase"],"drawingReview":drawing_review(&self.status),"supervisorDecision":self.status["last_supervisor_review"]["decision"],"supervisorAccepted":self.status["supervisor_accepted"],
             "projectWriteAuthorized":false})
