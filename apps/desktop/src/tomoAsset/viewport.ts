@@ -3,6 +3,8 @@ import { useEffect, useRef } from "react";
 import type { CameraPreset } from "../types/blueprint";
 import { effectiveCPlaneForPane, type CPlaneState } from "../viewport/cplane";
 import { visible, type Context } from "./workspace";
+import { RhinoGumball } from "../viewport/rhinoGumball";
+import { batch } from "./batches";
 import { display } from "./model";
 import type { Instance } from "./archive";
 type Host = {
@@ -12,7 +14,7 @@ type Host = {
   plane: CPlaneState;
   pane: (x: number, y: number) => CameraPreset | null;
   ndc: (x: number, y: number, p: CameraPreset) => T.Vector2 | null;
-  camera: (p: CameraPreset) => T.Camera | undefined;
+  camera: (p: CameraPreset) => T.PerspectiveCamera | T.OrthographicCamera | undefined;
   invalidate: () => void;
 };
 export const dragType = "application/x-tomo-asset";
@@ -23,12 +25,88 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
     const { scene, canvas, invalidate } = latest.current();
     if (!ctx || !scene || !canvas) return;
     const { w } = ctx;
+    w.unit = ctx.unit;
     const group = new T.Group(),
       ray = new T.Raycaster();
     scene.add(group);
-    const objects = new Map<T.Group, Instance>();
+    const objects = new Map<T.Object3D, Instance[]>();
+    let gizmo: RhinoGumball | undefined,
+      pane: CameraPreset | null = null,
+      copy = false;
+    function handle(obj: T.Group, i: Instance) {
+      const initial = obj.scale.clone();
+      const start = obj.quaternion.clone();
+      let original: T.Group | undefined;
+      const finishPreview = () => {
+        original?.removeFromParent();
+        original = undefined;
+        highlight?.box.setFromObject(obj);
+        invalidate();
+        return true;
+      };
+      gizmo = new RhinoGumball({
+        scene: scene!,
+        domElement: canvas!,
+        pivot: obj,
+        toNdc: (x, y) => (pane ? latest.current().ndc(x, y, pane) : null),
+        getCamera: () => (pane ? (latest.current().camera(pane) ?? null) : null),
+        onDragStart: (_, duplicate) => {
+          copy = duplicate;
+          if (copy) original = obj.clone();
+        },
+        isCopy: () => copy,
+        onPreview: () => {
+          if (original && !original.parent) group.add(original);
+
+          highlight?.box.setFromObject(obj);
+          invalidate();
+        },
+        onCancel: finishPreview,
+        onClick: finishPreview,
+        onCommit: ({ copy }) => {
+          const q = obj.quaternion
+            .clone()
+            .multiply(start.invert())
+            .multiply(new T.Quaternion(...i.plane));
+          const stretch = obj.scale
+            .clone()
+            .divide(initial)
+            .multiply(new T.Vector3(...(i.stretch ?? [1, 1, 1])));
+          w.transform(
+            {
+              point: obj.position.toArray(),
+              plane: q.toArray(),
+              stretch: stretch.equals(new T.Vector3(1, 1, 1)) ? undefined : stretch.toArray(),
+            },
+            copy,
+          );
+        },
+      });
+      gizmo.setCanExtrude(false);
+      gizmo.setEnabled(true);
+      scene!.userData.assetGumball = gizmo;
+    }
     let highlight: T.Box3Helper | undefined, ghost: T.Group | undefined;
+    const overrides = new Set<T.Material>();
+    function add(object: T.Object3D, i: Instance) {
+      group.add(object);
+      if (i.finish || i.color)
+        object.traverse((child) => {
+          if (
+            child instanceof T.Mesh &&
+            child.material instanceof T.Material &&
+            child.material.userData.tomoAssetOverride
+          )
+            overrides.add(child.material);
+        });
+    }
     function clear() {
+      for (const override of overrides) override.dispose();
+      overrides.clear();
+      gizmo?.dispose();
+      gizmo = undefined;
+      delete scene!.userData.assetGumball;
+      for (const obj of objects.keys()) if (obj instanceof T.InstancedMesh) obj.dispose();
       highlight?.geometry.dispose();
       (highlight?.material as T.Material)?.dispose();
       highlight = ghost = undefined;
@@ -37,26 +115,39 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
     }
     function redraw() {
       clear();
+      const buckets = new Map<string, Instance[]>();
       for (const i of visible(ctx!)) {
         const model = w.models.get(i.id);
         if (!model) {
           void w.load(i.id);
           continue;
         }
-        if (w.moving && w.selected === i.key) continue;
-        const obj = display(model, i, ctx!.unit);
-        objects.set(obj, i);
-        group.add(obj);
-        if (i.key === w.selected) {
+        if (w.selected === i.key && !w.moving) {
+          const obj = display(model, i, ctx!.unit);
+          objects.set(obj, [i]);
+          add(obj, i);
           highlight = new T.Box3Helper(new T.Box3().setFromObject(obj), 0x009aff);
           group.add(highlight);
+          if (ctx!.gumball) handle(obj, i);
+        } else if (!w.moving || w.copying || w.selected !== i.key) {
+          const key = JSON.stringify([i.id, i.finish, i.color]);
+          const list = buckets.get(key) ?? [];
+          list.push(i);
+          buckets.set(key, list);
+        }
+      }
+      for (const list of buckets.values()) {
+        for (const { object, owners } of batch(w.models.get(list[0].id)!, list, ctx!.unit)) {
+          objects.set(object, owners);
+          add(object, owners[0]);
         }
       }
       invalidate();
     }
     scene.userData.assetBounds = (selected: boolean) => {
       const box = new T.Box3();
-      for (const [obj, i] of objects) if (!selected || i.key === w.selected) box.expandByObject(obj);
+      for (const [obj, i] of objects)
+        if (!selected || i.some((item) => item.key === w.selected)) box.expandByObject(obj);
       return box.isEmpty() ? null : box;
     };
     w.fit = () => {
@@ -65,6 +156,7 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
     };
     let previous = w.instances,
       selected = w.selected,
+      copyMode = w.copying,
       moveMode = w.moving,
       armed = w.armed,
       count = w.models.size;
@@ -72,6 +164,7 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
       if (
         previous === w.instances &&
         selected === w.selected &&
+        copyMode === w.copying &&
         moveMode === w.moving &&
         armed === w.armed &&
         count === w.models.size
@@ -79,6 +172,7 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
         return;
       previous = w.instances;
       selected = w.selected;
+      copyMode = w.copying;
       moveMode = w.moving;
       armed = w.armed;
       count = w.models.size;
@@ -127,8 +221,9 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
         w.fail("请切换到可以看到工作平面的视图");
         return;
       }
-      if (w.moving) w.edit({ point: i.point });
+      if (w.moving) w.transform({ point: i.point }, w.copying);
       else {
+        ctx!.release?.();
         i.key = crypto.randomUUID();
         w.selected = i.key;
         w.commit([...w.instances, i]);
@@ -148,6 +243,11 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
         place(e, w.armed);
         return;
       }
+      pane = latest.current().pane(e.clientX, e.clientY);
+      if (gizmo?.captureHandle(e)) {
+        consumed = true;
+        return;
+      }
       if (!objects.size || !aim(e)) return;
       const hit = ray.intersectObjects([...objects.keys()], true)[0];
       if (!hit) {
@@ -156,14 +256,16 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
       }
       let obj = hit.object;
       while (obj.parent && obj.parent !== group) obj = obj.parent;
-      const i = objects.get(obj as T.Group);
+      const i = objects.get(obj)?.[hit.instanceId ?? 0];
       if (i) {
         stop(e);
         consumed = true;
+        ctx!.release?.();
         w.select(i.key);
       }
     }
     function move(e: PointerEvent) {
+      if (e.target === canvas && !gizmo?.dragging) pane = latest.current().pane(e.clientX, e.clientY);
       if (e.target !== canvas || !(w.armed || w.moving)) return;
       const i = target(e, w.armed);
       if (!i) return;
@@ -171,7 +273,7 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
       if (!model) return;
       if (!ghost) {
         ghost = display(model, i, ctx!.unit);
-        group.add(ghost);
+        add(ghost, i);
       }
       ghost.position.fromArray(i.point);
       invalidate();
@@ -190,7 +292,7 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
         const id = e.dataTransfer.getData(dragType);
         if (w.items.has(id)) {
           w.focus = id;
-          w.moving = false;
+          w.copying = w.moving = false;
           place(e, id);
         }
       }
@@ -198,6 +300,12 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
     function keyboard(e: KeyboardEvent) {
       if (e.target instanceof HTMLElement && e.target.closest("input,textarea,select,[contenteditable=true]"))
         return;
+      if (e.key === "Escape" && gizmo?.dragging) {
+        gizmo.cancelDrag();
+        redraw();
+        stop(e);
+        return;
+      }
       if (e.key === "Escape" && (w.selected || w.armed || w.manager)) {
         w.manager = false;
         w.cancel();

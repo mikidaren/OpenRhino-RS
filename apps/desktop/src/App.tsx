@@ -1293,7 +1293,9 @@ export default function App() {
     return true;
   },[documentStore,log]);
 
+  const [assets]=useState(()=>new Workspace(()=>documentStore.revision));
   const doUndo = useCallback(() => {
+    if(assets.undoLatest(false))return;
     if(exactV2.history("undo"))return;
     const kernel=defaultKernelCommand.current;
     if(kernel?.ownsHistory()) {
@@ -1305,9 +1307,10 @@ export default function App() {
       return;
     }
     log("result", "Undo — reverted the last change (Ctrl+Z).");
-  }, [applySnapshot, documentStore, exactV2, log, takeSnapshot]);
+  }, [applySnapshot, assets, documentStore, exactV2, log, takeSnapshot]);
 
   const doRedo = useCallback(() => {
+    if(assets.undoLatest(true))return;
     if(exactV2.history("redo"))return;
     const kernel=defaultKernelCommand.current;
     if(kernel?.ownsHistory()) {
@@ -1319,7 +1322,7 @@ export default function App() {
       return;
     }
     log("result", "Redo — reapplied the undone change (Ctrl+Y).");
-  }, [applySnapshot, documentStore, exactV2, log, takeSnapshot]);
+  }, [applySnapshot, assets, documentStore, exactV2, log, takeSnapshot]);
 
   /* ---------------- kinetic timeline ---------------- */
   const handleKineticSliderUpdate = useCallback(
@@ -3142,7 +3145,6 @@ export default function App() {
     },{options:optionsWithModelUnits(rhinoOptionsRef.current,snapshot.modelUnits),
       subdCages:Array.from(subdCagesRef.current,([meshId,cage])=>({meshId,cage})),historyLinks:[...historyLinksRef.current]});
 
-  const [assets]=useState(()=>new Workspace());
   const assetProjectName=()=>assets.instances.length&&graphRef.current.name===EMPTY_GRAPH.name
     ?projectNameRef.current:graphRef.current.name?.trim()||projectNameRef.current||"Untitled";
   const saveTomo3DProject=useMemo(()=>createProjectSave({
@@ -5289,8 +5291,8 @@ export default function App() {
     onRestore={name => void handleLayerStateCommand("RestoreLayerState", "", {Name:name})}
     onDelete={name => void handleLayerStateCommand("LayerStateManager", "", {Action:"Delete",Name:name})} />;
   const runToolbarCommand=(name:string)=>name!=="Line"&&!exactPointDefinitionV2(name)&&!exactMove.accepts(name)&&(exactV2.locked()||exactEligible()&&isExactCurveV2(name))&&(needsFeatureArgsV2(name)||isExactToolbarArgumentCommandV2(name)||isExactSolidFeatureV2(name))?focusCommandBar(name+" "):runCommand(name);
-  const assetContext=useMemo(()=>({w:assets,layer:activeLayer,unit:({mm:.001,cm:.01,m:1,in:.0254,ft:.3048})[modelUnits],
-    hidden:new Set(layersForInspector.filter(l=>!l.visible).map(l=>l.name))}),[assets,activeLayer,modelUnits,layersForInspector]);
+  const assetContext=useMemo(()=>({w:assets,layer:activeLayer,gumball:aids.gumball,release:()=>{clearLegacySelection();clearExactSelectionV2()},unit:({mm:.001,cm:.01,m:1,in:.0254,ft:.3048})[modelUnits],
+    hidden:new Set(layersForInspector.filter(l=>!l.visible).map(l=>l.name))}),[assets,activeLayer,modelUnits,layersForInspector,aids.gumball,clearLegacySelection,clearExactSelectionV2]);
   const visibleDockTab = !rhinoChrome && (dockTab === "assets" || dockTab === "materials" || dockTab === "layerStates") ? "properties" : dockTab;
   const dockPanelIds = {assets:"TomoAsset",properties:"Properties", layers:"Layers", shortcuts:"Help", layerStates:"LayerStateManager", materials:"Materials"} as const;
   const dockPanelId = dockPanelIds[visibleDockTab];
@@ -5457,7 +5459,10 @@ export default function App() {
               blueprintFocusRef.current = false;
             }}
           >
-            <AssetDialog w={assets}/>
+            <AssetDialog w={assets} capture={async name=>{
+              const {captureSelection}=await import("./tomoAsset/capture");
+              return captureSelection(name,assetContext.unit,selectedRender,exactPicks.get(),documentStore.getKernelReadProjectionV2());
+            }}/>
             {interactionProfile==="sketchup"&&<AssetShelf w={assets} strip/>}
             {interactionProfile==="sketchup"&&namedViews.length>0&&<SceneTabs api={scenes}/>}
             {exactPanel}{exactContour.ui}

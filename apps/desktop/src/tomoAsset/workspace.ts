@@ -1,9 +1,16 @@
-import { stepFile } from "./step";
+import { convertAssetFile } from "./convert";
 import { useSyncExternalStore } from "react";
 import type { Instance, Item, ProjectAssets, Mount } from "./archive";
 import { replace } from "./archive";
 import { decode, digest, defaultMount, display, type Model } from "./model";
-import type { Mesh } from "three";
+import { Vector3, Quaternion, type Mesh } from "three";
+function arrayPoint(i: Instance, spacing: number) {
+  return new Vector3(spacing, 0, 0)
+    .applyAxisAngle(new Vector3(0, 0, 1), ((i.angle + i.mount.turn) * Math.PI) / 180)
+    .applyQuaternion(new Quaternion(...i.plane))
+    .add(new Vector3(...i.point))
+    .toArray();
+}
 
 async function library() {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -22,6 +29,10 @@ async function library() {
     });
 }
 export class Workspace {
+  constructor(private readonly documentRevision: () => number = () => 0) {}
+  private historyRevision = -1;
+  private recent = 0;
+  unit = 1;
   items = new Map<string, Item>();
   models = new Map<string, Model>();
   mounts = new Map<string, Mount>();
@@ -36,6 +47,7 @@ export class Workspace {
   fit?: () => void;
   strip = false;
   moving = false;
+  copying = false;
   message = "";
   importing = "";
   private revision = 0;
@@ -122,8 +134,8 @@ export class Workspace {
       this.importing = source.name;
       this.notify();
       try {
-        const step = /\.(step|stp)$/i.test(source.name);
-        await this.import(step ? await stepFile(source) : source);
+        const convert = /\.(step|stp|skp)$/i.test(source.name);
+        await this.import(convert ? await convertAssetFile(source) : source);
       } catch (e) {
         errors.push(source.name + " · " + (e instanceof Error ? e.message : String(e)));
       }
@@ -151,6 +163,8 @@ export class Workspace {
   }
   restore(p: ProjectAssets = { instances: [], items: [] }) {
     for (const item of p.items) if (!this.items.has(item.id)) this.items.set(item.id, item);
+    this.recent = 0;
+    this.historyRevision = -1;
     this.instances = p.instances;
     this.past = [];
     this.future = [];
@@ -158,26 +172,49 @@ export class Workspace {
   }
   cancel() {
     this.selected = this.armed = "";
-    this.moving = false;
+    this.moving = this.copying = false;
     this.notify();
   }
   commit(next: Instance[]) {
     this.editNumber++;
+    const revision = this.documentRevision();
+    this.recent = this.historyRevision === revision ? this.recent + 1 : 1;
+    this.historyRevision = revision;
     this.past.push(this.instances);
     this.future = [];
     this.instances = next;
-    this.moving = false;
+    this.moving = this.copying = false;
     this.armed = "";
     this.notify();
+  }
+  // Only route consecutive asset edits here. A CAD edit hands history back to the document.
+  undoLatest(redo: boolean) {
+    return this.historyRevision === this.documentRevision() && (redo || this.recent > 0) && this.history(redo);
   }
   history(redo: boolean) {
     const next = (redo ? this.future : this.past).pop();
     if (!next) return false;
+    if (this.historyRevision === this.documentRevision()) this.recent = Math.max(0, this.recent + (redo ? 1 : -1));
     (redo ? this.past : this.future).push(this.instances);
     this.editNumber++;
     this.instances = next;
     this.cancel();
     return true;
+  }
+  transform(patch: Partial<Instance>, copy: boolean) {
+    if (!copy) return this.edit(patch);
+    const next = { ...this.current!, ...patch, key: crypto.randomUUID() };
+    this.selected = next.key;
+    this.commit([...this.instances, next]);
+  }
+  line(count: number, spacing: number) {
+    const source = this.current!;
+    const copies = Array.from({ length: count - 1 }, (_, index) => ({
+      ...source,
+      key: crypto.randomUUID(),
+      point: arrayPoint(source, spacing * (index + 1)),
+    }));
+    this.commit([...this.instances, ...copies]);
   }
   edit(patch: Partial<Instance>) {
     this.commit(this.instances.map((i) => (i.key === this.selected ? { ...i, ...patch } : i)));
@@ -200,7 +237,9 @@ export class Workspace {
   command(cmd: string) {
     if (!this.current) return false;
     switch (cmd.toLowerCase()) {
+      case "copy":
       case "move":
+        this.copying = cmd.toLowerCase() === "copy";
         this.moving = true;
         this.notify();
         break;
@@ -221,7 +260,14 @@ export function useWorkspace(w: Workspace) {
   useSyncExternalStore(w.subscribe, w.snapshot);
   return w;
 }
-export type Context = { w: Workspace; unit: number; layer: string; hidden: Set<string> };
+export type Context = {
+  w: Workspace;
+  gumball?: boolean;
+  release?: () => void;
+  unit: number;
+  layer: string;
+  hidden: Set<string>;
+};
 export function visible({ w, hidden }: Context) {
   return w.instances.filter((i) => !hidden.has(i.layer));
 }

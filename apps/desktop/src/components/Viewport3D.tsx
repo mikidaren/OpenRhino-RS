@@ -1271,6 +1271,7 @@ export default function Viewport3D({
       const gumball = gumballRef.current;
       if (!gumball) return;
       gumball.update(camera);
+      sceneRef.current?.userData.assetGumball?.update(camera);
     };
     const loop = () => {
       raf = requestAnimationFrame(loop);

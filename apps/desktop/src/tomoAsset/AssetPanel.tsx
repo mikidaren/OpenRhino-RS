@@ -35,7 +35,7 @@ export function AssetTools({ w }: Props) {
   );
 }
 function arm(w: Workspace, id: string) {
-  w.moving = false;
+  w.copying = w.moving = false;
   w.selected = "";
   w.armed = w.focus = id;
   w.manager = false;
@@ -132,8 +132,11 @@ function Actions({ w }: Props) {
       </button>
       {i && (
         <>
-          <button aria-pressed={w.moving} onClick={() => w.command("move")}>
+          <button aria-pressed={w.moving && !w.copying} onClick={() => w.command("move")}>
             移动 M
+          </button>
+          <button aria-pressed={w.copying} onClick={() => w.command("copy")}>
+            复制
           </button>
           <button onClick={() => w.command("rotate")}>旋转 15°</button>
           <input
@@ -218,6 +221,43 @@ function Numeric({
         }}
       />
     </label>
+  );
+}
+function LinearArray({ w }: Props) {
+  return (
+    <form
+      className="ta-row"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const data = new FormData(e.currentTarget);
+        const spacing = Number(data.get("spacing"));
+        if (!spacing) return;
+        w.line(Number(data.get("count")), spacing / 1000 / w.unit);
+        w.manager = false;
+        w.cancel();
+        w.fit?.();
+      }}
+    >
+      <label>
+        总件数
+        <input style={{ width: 62 }} type="number" name="count" required min={2} defaultValue={5} />
+      </label>
+      <label>
+        X 间距 mm
+        <input
+          style={{ width: 80 }}
+          type="number"
+          name="spacing"
+          required
+          step="any"
+          defaultValue={1200}
+          onInput={(e) =>
+            e.currentTarget.setCustomValidity(e.currentTarget.valueAsNumber === 0 ? "间距不能为零" : "")
+          }
+        />
+      </label>
+      <button title="沿所选资产的局部 X 轴排列，包含原件">等距排列</button>
+    </form>
   );
 }
 function Details({ w, item }: Props & { item: Item }) {
@@ -309,6 +349,8 @@ function Details({ w, item }: Props & { item: Item }) {
                 <Numeric name="旋转 °" value={i.angle} apply={(angle) => w.edit({ angle })} />
                 <Numeric name="缩放" min={0.001} value={i.scale} apply={(scale) => w.edit({ scale })} />
               </div>
+              {i.stretch && <button onClick={() => w.edit({ stretch: undefined })}>重置轴向缩放</button>}
+              <LinearArray w={w} />
               <div className="ta-row">
                 <button disabled={i.family !== i.id} onClick={() => w.edit({ family: crypto.randomUUID() })}>
                   设为独立
@@ -325,7 +367,51 @@ function Details({ w, item }: Props & { item: Item }) {
     </aside>
   );
 }
-export function AssetDialog({ w }: Props) {
+function Capture({ w, capture }: Props & { capture: (name: string) => Promise<File> }) {
+  const [name, setName] = useState<string>();
+  if (name === undefined)
+    return (
+      <button disabled={!!w.importing} onClick={() => setName("")}>
+        从选中对象创建
+      </button>
+    );
+  return (
+    <form
+      className="ta-row"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!name.trim() || w.importing) return;
+        w.importing = name;
+        w.message = "";
+        w.notify();
+        try {
+          await w.import(await capture(name.trim()));
+          setName(undefined);
+        } catch (err) {
+          w.fail(err);
+        } finally {
+          w.importing = "";
+          w.notify();
+        }
+      }}
+    >
+      <input
+        aria-label="资产名称"
+        placeholder="资产名称"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        autoFocus
+      />
+      <button type="submit" disabled={!name.trim() || !!w.importing}>
+        保存为资产
+      </button>
+      <button type="button" onClick={() => setName(undefined)}>
+        取消
+      </button>
+    </form>
+  );
+}
+export function AssetDialog({ w, capture }: Props & { capture: (name: string) => Promise<File> }) {
   useWorkspace(w);
   const input = useRef<HTMLInputElement>(null);
   if (!w.manager) return null;
@@ -350,12 +436,13 @@ export function AssetDialog({ w }: Props) {
         <header>
           <Boxes /> <strong>TOMO Asset</strong>
           <span>本机与项目 · {w.items.size}</span>
+          <Capture w={w} capture={capture} />
           <input
             ref={input}
             type="file"
             hidden
             multiple
-            accept=".glb,.step,.stp"
+            accept=".glb,.step,.stp,.skp"
             onChange={async (e) => {
               const files = Array.from(e.target.files ?? []);
               e.target.value = "";
@@ -364,7 +451,7 @@ export function AssetDialog({ w }: Props) {
           />
           <button className="ta-primary" disabled={!!w.importing} onClick={() => input.current?.click()}>
             <Plus size={15} />
-            导入 GLB / STEP
+            导入 GLB / STEP / SKP
           </button>
           <button title="关闭" onClick={close}>
             <X size={16} />
@@ -375,7 +462,7 @@ export function AssetDialog({ w }: Props) {
             <small role="status">
               {w.importing
                 ? "正在导入 " + w.importing
-                : "拖入 GLB、STEP 或 STP 文件 · STEP 转为轻量模型，原文件保留在本机原位置"}
+                : "拖入 GLB、STEP、STP 或 SKP 文件 · 在本机转换，保留原文件"}
             </small>
             <Grid w={w} manage />
             {w.message && <p role="alert">{w.message}</p>}

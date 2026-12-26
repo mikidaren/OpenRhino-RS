@@ -10,6 +10,7 @@ export type Instance = {
   plane: [number, number, number, number];
   angle: number;
   scale: number;
+  stretch?: Point;
   color?: string;
   finish?: string;
   mount: Mount;
@@ -67,6 +68,7 @@ export async function unpack(blob: Blob) {
       !vector(i.mount.base, 3) ||
       ![i.angle, i.scale, i.mount.size, i.mount.turn].every(Number.isFinite) ||
       i.scale <= 0 ||
+      (i.stretch !== undefined && (!vector(i.stretch, 3) || i.stretch.some((n) => n <= 0))) ||
       i.mount.size <= 0 ||
       (i.finish !== undefined && typeof i.finish !== "string") ||
       (i.color !== undefined && !/^#[a-f0-9]{6}$/i.test(i.color))

@@ -94,10 +94,7 @@ export const defaultMount = (): Mount => ({ turn: 0, base: [0, 0, 0], size: 1 })
 export function display(model: Model, i: Instance, unit: number, full = false) {
   const obj = new T.Group(),
     shape = (full ? model.root : model.proxy).clone();
-  obj.position.fromArray(i.point);
-  obj.quaternion.fromArray(i.plane);
-  obj.rotateZ(((i.angle + i.mount.turn) * Math.PI) / 180);
-  obj.scale.setScalar((i.scale * i.mount.size) / unit);
+  pose(obj, i, unit);
   shape.position.fromArray(i.mount.base).negate();
   const finish = ARCH_MATERIALS.find((f) => f.id === i.finish);
   if (finish || i.color) {
@@ -108,11 +105,21 @@ export function display(model: Model, i: Instance, unit: number, full = false) {
       opacity: finish?.opacity ?? 1,
       transparent: !!finish?.transparent,
     });
+    override.userData.tomoAssetOverride = true;
     shape.traverse((child) => {
       if (child instanceof T.Mesh) child.material = override;
     });
   }
   obj.add(shape);
   obj.updateMatrixWorld(true);
+  return obj;
+}
+
+export function pose<TObj extends T.Object3D>(obj: TObj, i: Instance, unit: number) {
+  obj.position.fromArray(i.point);
+  obj.quaternion.fromArray(i.plane);
+  obj.rotateZ(((i.angle + i.mount.turn) * Math.PI) / 180);
+  obj.scale.setScalar((i.scale * i.mount.size) / unit);
+  if (i.stretch) obj.scale.multiply(new T.Vector3(...i.stretch));
   return obj;
 }
