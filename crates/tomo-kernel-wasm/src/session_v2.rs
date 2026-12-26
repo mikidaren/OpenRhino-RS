@@ -761,17 +761,37 @@ fn display_rational_curve(curve: &NurbsCurve, tolerance: f64) -> Option<Value> {
             return None;
         }
     }
-    let (min,max) = local.domain();
-    // This ephemeral edge adapts the kernel display API; its IDs are never
-    // allocated in the authoritative session or exposed in the read reply.
-    let edge = Edge {
-        id: EdgeId("curve-display".into()),
-        start: VertexId("start".into()),
-        end: VertexId("end".into()),
-        curve: Curve3D::NurbsCurve { curve: local },
-        domain: ParameterRange { min, max },
+    // A linear spline is exactly the chain of its nonempty knot spans.
+    // Sampling the whole domain at dyadic fractions can alias every bend.
+    let points = if local.degree == 1 {
+        let mut chain = Vec::with_capacity(local.control_points.len());
+        for (i, pair) in local.control_points.windows(2).enumerate() {
+            if local.knots[i + 1] == local.knots[i + 2] {
+                continue;
+            }
+            if chain.is_empty() {
+                chain.push(pair[0].pos);
+            } else if chain.last() != Some(&pair[0].pos) {
+                return None; // a single line strip cannot represent a discontinuity
+            }
+            if pair[0].pos != pair[1].pos {
+                chain.push(pair[1].pos);
+            }
+        }
+        chain
+    } else {
+        let (min,max) = local.domain();
+        // This ephemeral edge adapts the kernel display API; its IDs are never
+        // allocated in the authoritative session or exposed in the read reply.
+        let edge = Edge {
+            id: EdgeId("curve-display".into()),
+            start: VertexId("start".into()),
+            end: VertexId("end".into()),
+            curve: Curve3D::NurbsCurve { curve: local },
+            domain: ParameterRange { min, max },
+        };
+        tessellate::tessellate_edge(&edge, tolerance).ok()?
     };
-    let points = tessellate::tessellate_edge(&edge, tolerance).ok()?;
     if !(2..=MAX_RENDER_POINTS).contains(&points.len())
         || points.first().copied() != Some(Vec3::new(0.,0.,0.))
         || points.windows(2).any(|ab| ab[0].to_f32() == ab[1].to_f32())

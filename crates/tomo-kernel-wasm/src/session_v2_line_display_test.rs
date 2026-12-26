@@ -267,3 +267,21 @@ fn super_line_closure_partition_and_checkpoint_replay() {
     execute(&mut cold,"cold",5,json!({"type":"undo"}));
     assert_eq!(read(&mut cold,"cold",6),single);
 }
+
+#[test]
+fn pencil_sees_all_linear_spans_even_when_subdivision_samples_align() {
+    let mut registry = KernelDocumentRegistryV2::default();
+    let doc = "pencil-linear-spans";
+    open(&mut registry, doc);
+    let points: Vec<_> = (0..=1000).map(|i| json!({
+        "x":i as f64 / 20., "y":(i % 2) as f64 * 0.005, "z":0.
+    })).collect();
+    let stroke = json!({"type":"polyline","id":"zigzag","points":points,"closed":false});
+    assert_eq!(execute(&mut registry,doc,0,stroke)["ok"], true);
+    let view = read(&mut registry,doc,1);
+    let positions = view[0]["display"]["positions"].as_array().unwrap();
+    assert_eq!(positions.len(), 1001);
+    for (p, source) in positions.iter().zip(points) {
+        assert_eq!(p, &json!([source["x"],source["y"],source["z"]]));
+    }
+}
