@@ -1,0 +1,492 @@
+use super::{bounded, source, units, ToolArgs};
+use crate::{exact_io::publish_new, render::encode_png, scene::CliResult};
+use serde_json::{json, Value};
+use std::{collections::BTreeMap, f64::consts::TAU, path::Path};
+use tomo_cad::dwg_import::{inspect_dwg_references, DwgSourceCurve};
+
+type Bounds = [f64; 4];
+fn add(b: &mut Bounds, p: [f64; 3]) {
+    b[0] = b[0].min(p[0]);
+    b[1] = b[1].min(p[1]);
+    b[2] = b[2].max(p[0]);
+    b[3] = b[3].max(p[1]);
+}
+fn empty() -> Bounds {
+    [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ]
+}
+fn merge(b: &mut Bounds, x: Bounds) {
+    add(b, [x[0], x[1], 0.]);
+    add(b, [x[2], x[3], 0.]);
+}
+fn valid(b: Bounds) -> bool {
+    b.iter().all(|v| v.is_finite()) && b[0] <= b[2] && b[1] <= b[3]
+}
+fn overlaps(a: Bounds, b: Bounds) -> bool {
+    a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
+}
+fn sweep(start: f64, end: f64) -> f64 {
+    if end >= start {
+        end - start
+    } else {
+        (end - start).rem_euclid(TAU)
+    }
+}
+fn at(c: [f64; 3], r: f64, a: f64) -> [f64; 3] {
+    [c[0] + r * a.cos(), c[1] + r * a.sin(), c[2]]
+}
+fn bounds(c: &DwgSourceCurve) -> Option<Bounds> {
+    let mut b = empty();
+    match c {
+        DwgSourceCurve::Line { start, end } => {
+            add(&mut b, *start);
+            add(&mut b, *end);
+        }
+        DwgSourceCurve::Polyline { points, .. } => {
+            for &p in points {
+                add(&mut b, p);
+            }
+        }
+        DwgSourceCurve::Circle { center, radius } => {
+            add(&mut b, [center[0] - radius, center[1] - radius, center[2]]);
+            add(&mut b, [center[0] + radius, center[1] + radius, center[2]]);
+        }
+        DwgSourceCurve::Arc {
+            center,
+            radius,
+            start_rad,
+            end_rad,
+        } => {
+            let span = sweep(*start_rad, *end_rad);
+            add(&mut b, at(*center, *radius, *start_rad));
+            add(&mut b, at(*center, *radius, *end_rad));
+            for n in 0..4 {
+                let a = n as f64 * TAU / 4.;
+                if (a - start_rad).rem_euclid(TAU) <= span {
+                    add(&mut b, at(*center, *radius, a));
+                }
+            }
+        }
+    }
+    valid(b).then_some(b)
+}
+struct Raster {
+    w: u32,
+    h: u32,
+    scale: f64,
+    origin: [f64; 2],
+    offset: [f64; 2],
+    rgb: Vec<[u8; 3]>,
+    clip: Bounds,
+}
+impl Raster {
+    fn pixel(&self, p: [f64; 3]) -> [f64; 2] {
+        [
+            (p[0] - self.origin[0]) * self.scale + self.offset[0],
+            (self.origin[1] - p[1]) * self.scale + self.offset[1],
+        ]
+    }
+    fn segment(&mut self, a: [f64; 3], b: [f64; 3], color: [u8; 3]) {
+        let a = self.pixel(a);
+        let b = self.pixel(b);
+        let d = [b[0] - a[0], b[1] - a[1]];
+        if !a
+            .iter()
+            .chain(b.iter())
+            .chain(d.iter())
+            .all(|v| v.is_finite())
+        {
+            return;
+        }
+        // Clip before raster stepping, so a zoom cannot allocate or iterate
+        // according to an offscreen source segment's coordinate magnitude.
+        let (mut t0, mut t1) = (0f64, 1f64);
+        for (p, q) in [
+            (-d[0], a[0] - self.clip[0]),
+            (d[0], self.clip[2] - a[0]),
+            (-d[1], a[1] - self.clip[1]),
+            (d[1], self.clip[3] - a[1]),
+        ] {
+            if p == 0. {
+                if q < 0. {
+                    return;
+                }
+            } else {
+                let t = q / p;
+                if p < 0. {
+                    t0 = t0.max(t);
+                } else {
+                    t1 = t1.min(t);
+                }
+            }
+        }
+        if t0 > t1 {
+            return;
+        }
+        let x0 = a[0] + d[0] * t0;
+        let y0 = a[1] + d[1] * t0;
+        let x1 = a[0] + d[0] * t1;
+        let y1 = a[1] + d[1] * t1;
+        let n = (x1 - x0)
+            .abs()
+            .max((y1 - y0).abs())
+            .ceil()
+            .min(self.w.max(self.h) as f64) as usize;
+        for i in 0..=n {
+            let t = if n == 0 { 0. } else { i as f64 / n as f64 };
+            let x = (x0 + (x1 - x0) * t).round() as usize;
+            let y = (y0 + (y1 - y0) * t).round() as usize;
+            if x < self.w as usize && y < self.h as usize {
+                self.rgb[y * self.w as usize + x] = color;
+            }
+        }
+    }
+    fn draw(&mut self, c: &DwgSourceCurve, color: [u8; 3]) {
+        match c {
+            DwgSourceCurve::Line { start, end } => self.segment(*start, *end, color),
+            DwgSourceCurve::Polyline { points, closed } => {
+                for w in points.windows(2) {
+                    self.segment(w[0], w[1], color);
+                }
+                if *closed && points.len() > 1 {
+                    self.segment(*points.last().unwrap(), points[0], color);
+                }
+            }
+            DwgSourceCurve::Circle { center, radius } => self.arc(*center, *radius, 0., TAU, color),
+            DwgSourceCurve::Arc {
+                center,
+                radius,
+                start_rad,
+                end_rad,
+            } => self.arc(
+                *center,
+                *radius,
+                *start_rad,
+                sweep(*start_rad, *end_rad),
+                color,
+            ),
+        }
+    }
+    fn arc(&mut self, c: [f64; 3], r: f64, start: f64, span: f64, color: [u8; 3]) {
+        // Screen-space sampling only. Original analytic endpoints and radius
+        // remain in the query ledger, never replace source geometry.
+        let n = (span.abs() * (r.abs() * self.scale).sqrt() * 1.5)
+            .ceil()
+            .clamp(8., 4096.) as usize;
+        let mut p = at(c, r, start);
+        for i in 1..=n {
+            let q = at(c, r, start + span * (i as f64 / n as f64));
+            self.segment(p, q, color);
+            p = q;
+        }
+    }
+}
+pub(crate) fn project(args: &[String]) -> CliResult<Value> {
+    let a=ToolArgs::new(args,&["--units","--region","--layer","--png-out","--width","--height","--offset","--limit","--text-offset","--text-limit"],&["--presentation"],
+        "kernel dwg-project-references drawing.dwg [--region xmin,ymin,xmax,ymax] [--layer NAME] [--png-out NEW.png] [--offset N --limit N]")?;
+    let raw = source(a.path)?;
+    let report = inspect_dwg_references(&raw, units(a.get("--units", "declared"))?)
+        .map_err(|e| e.to_string())?;
+    let mut all = empty();
+    let mut layers: BTreeMap<&str, (usize, usize, usize, Bounds)> = BTreeMap::new();
+    for l in &report.layers {
+        layers.entry(&l.name).or_insert((0, 0, 0, empty()));
+    }
+    let mut omitted_by_kind: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut candidates = Vec::new();
+    let layer = a.get("--layer", "");
+    for row in &report.rows {
+        let l = layers
+            .entry(&row.source_layer)
+            .or_insert((0, 0, 0, empty()));
+        l.0 += 1;
+        if let Some(b) = row.curve.as_ref().and_then(bounds) {
+            l.1 += 1;
+            merge(&mut l.3, b);
+            merge(&mut all, b);
+            if layer.is_empty() || layer == row.source_layer {
+                candidates.push((row, b));
+            }
+        } else {
+            *omitted_by_kind.entry(&row.kind).or_default() += 1;
+        }
+    }
+    if !valid(all) {
+        return Err("no admitted source XY curves".into());
+    }
+    let mut selected_bounds = empty();
+    for (_, b) in &candidates {
+        merge(&mut selected_bounds, *b);
+    }
+    if !a.flag("--presentation") && !valid(selected_bounds) {
+        return Err("selected DWG layer has no admitted XY curves".into());
+    }
+    let presentation = if a.flag("--presentation") {
+        let doc = tomo_cad::parse_dwg_bytes(&raw).map_err(|e| e.to_string())?;
+        let visible = doc
+            .layers
+            .iter()
+            .filter(|l| l.visible && !l.frozen && (layer.is_empty() || layer == l.name))
+            .map(|l| l.name.clone())
+            .collect();
+        Some(
+            tomo_cad::try_cad_document_to_scene(
+                &doc,
+                &tomo_cad::CadImportOptions {
+                    unit_scale_override: Some(1.),
+                    center_to_origin: false,
+                    include_layers: Some(visible),
+                    curve_segments: 64,
+                },
+            )
+            .map_err(|e| e.to_string())?,
+        )
+    } else {
+        None
+    };
+    let mut presentation_bounds = empty();
+    if let Some(scene) = &presentation {
+        for c in &scene.curves {
+            for &p in &c.points {
+                add(&mut presentation_bounds, p);
+            }
+        }
+        for m in &scene.meshes {
+            for &p in &m.vertices {
+                add(&mut presentation_bounds, p);
+            }
+        }
+        for t in &scene.texts {
+            add(&mut presentation_bounds, t.position);
+        }
+        if !valid(presentation_bounds) {
+            return Err("no visible expanded CAD presentation".into());
+        }
+    }
+    let region = if a.flag("--region") {
+        let nums = a
+            .required("--region")?
+            .split(',')
+            .map(str::parse::<f64>)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| "invalid source XY region")?;
+        let b: Bounds = nums
+            .try_into()
+            .map_err(|_| "region needs xmin,ymin,xmax,ymax")?;
+        if !valid(b) || b[2] <= b[0] || b[3] <= b[1] {
+            return Err("region needs finite positive XY extents".into());
+        }
+        b
+    } else {
+        if presentation.is_some() {
+            presentation_bounds
+        } else {
+            selected_bounds
+        }
+    };
+    let candidates: Vec<_> = candidates
+        .into_iter()
+        .filter(|(_, b)| overlaps(*b, region))
+        .collect();
+    for (row, _) in &candidates {
+        layers.get_mut(row.source_layer.as_str()).unwrap().2 += 1;
+    }
+    let layer_report:Vec<_>=layers.iter().map(|(name,(total,admitted,region_n,b))|json!({"name":name,"total_rows":total,"admitted_rows":admitted,"region_candidate_rows":region_n,"bounds_xy":valid(*b).then_some(b)})).collect();
+    let admitted: usize = layers.values().map(|v| v.1).sum();
+    let mut out = json!({"schema":"tomo.dwg-reference-projection/1","inspection_only":true,"source_units":report.source_units,
+        "resolved_units":report.resolved_units,"source_version":report.source_version,"source_bounds_xy":all,"region_xy":region,
+        "coordinates":"raw_source_units_world_xy","layer_filter":if layer.is_empty(){None}else{Some(layer)},
+        "total_rows":report.rows.len(),"admitted_rows":admitted,"region_candidate_rows":candidates.len(),
+        "omitted_source_rows":report.rows.len()-admitted,"omitted_by_kind":omitted_by_kind,"block_definition_count":report.block_definition_count,
+        "block_content_entity_count":report.block_content_entity_count,"layers":layer_report,
+        "visibility_policy":"all model-space admitted curves including hidden layers; optional exact layer filter",
+        "region_relation":"conservative source-curve XY bounding box intersects region; original uncut curve rows",
+        "display_only":true,"whole_file_imported":false});
+    if let Some(scene) = &presentation {
+        out["presentation"] = json!({"schema":"tomo.dwg-cad-presentation/1","bounds_xy":presentation_bounds,
+            "visible_layers":scene.layers.len(),"expanded_display_curve_count":scene.curves.len(),
+            "display_mesh_count":scene.meshes.len(),"decoded_annotation_count":scene.texts.len(),
+            "curve_segments":64,"text_glyphs_rendered":false,"annotation_scope":"decoded text and raw source XY anchor only; glyph layout not rasterized",
+            "display_mesh_policy":"triangle edge outlines only, never editable source geometry"});
+        let texts: Vec<_> = scene
+            .texts
+            .iter()
+            .filter(|t| {
+                overlaps(
+                    [t.position[0], t.position[1], t.position[0], t.position[1]],
+                    region,
+                )
+            })
+            .collect();
+        out["presentation"]["region_annotation_count"] = json!(texts.len());
+        if a.flag("--text-offset") || a.flag("--text-limit") {
+            let offset = a
+                .get("--text-offset", "0")
+                .parse::<usize>()
+                .map_err(|_| "invalid text offset")?;
+            let limit = a
+                .get("--text-limit", "64")
+                .parse::<usize>()
+                .map_err(|_| "invalid text limit")?;
+            if !(1..=256).contains(&limit) || offset > texts.len() {
+                return Err("invalid annotation page".into());
+            }
+            let rows: Vec<_> = texts.iter().skip(offset).take(limit).collect();
+            out["presentation"]["annotation_page"] = json!({"offset":offset,"limit":limit,"returned":rows.len(),"next_offset":if offset+rows.len()<texts.len(){Some(offset+rows.len())}else{None},"rows":rows});
+        }
+    }
+    if a.flag("--limit") || a.flag("--offset") {
+        let offset = a
+            .get("--offset", "0")
+            .parse::<usize>()
+            .map_err(|_| "invalid offset")?;
+        let limit = a
+            .get("--limit", "128")
+            .parse::<usize>()
+            .map_err(|_| "invalid limit")?;
+        if !(1..=256).contains(&limit) || offset > candidates.len() {
+            return Err("invalid region row page".into());
+        }
+        let rows: Vec<_> = candidates
+            .iter()
+            .skip(offset)
+            .take(limit)
+            .map(|(r, b)| json!({"row":r,"bounds_xy":b}))
+            .collect();
+        out["page"] = json!({"offset":offset,"limit":limit,"returned":rows.len(),"next_offset":if offset+rows.len()<candidates.len(){Some(offset+rows.len())}else{None},"rows":rows});
+    }
+    if a.flag("--png-out") {
+        let path = Path::new(a.required("--png-out")?);
+        if crate::scene::extension(path) != "png" {
+            return Err("projection output must end in .png".into());
+        }
+        let w = a.bounded_count("--width", "1600")?;
+        let h = a.bounded_count("--height", "1200")?;
+        if w < 32 || h < 32 || u64::from(w) * u64::from(h) > 4_194_304 {
+            return Err("projection pixel budget exceeded".into());
+        }
+        let dx = region[2] - region[0];
+        let dy = region[3] - region[1];
+        let span = dx.max(dy);
+        if !(span > 0. && span.is_finite()) {
+            return Err("degenerate XY extent".into());
+        }
+        let scale = ((w as f64 - 16.) / dx).min((h as f64 - 16.) / dy);
+        if !scale.is_finite() || scale <= 0. {
+            return Err("unrepresentable projection scale".into());
+        }
+        let offset = [(w as f64 - dx * scale) / 2., (h as f64 - dy * scale) / 2.];
+        let mut raster = Raster {
+            w,
+            h,
+            scale,
+            origin: [region[0], region[3]],
+            offset,
+            rgb: vec![[255; 3]; w as usize * h as usize],
+            clip: [
+                offset[0],
+                offset[1],
+                offset[0] + dx * scale,
+                offset[1] + dy * scale,
+            ],
+        };
+        let colors: BTreeMap<_, _> = report
+            .layers
+            .iter()
+            .map(|l| (l.name.as_str(), l.rgb))
+            .collect();
+        for (row, _) in &candidates {
+            let mut rgb = colors
+                .get(row.source_layer.as_str())
+                .copied()
+                .unwrap_or([0; 3]);
+            // White and pale source-layer ACI colors need contrast on paper.
+            if rgb.iter().map(|&c| u32::from(c)).sum::<u32>() > 600 {
+                rgb = rgb.map(|c| c / 3);
+            }
+            raster.draw(row.curve.as_ref().unwrap(), rgb);
+        }
+        if let Some(scene) = &presentation {
+            // Render actual expanded native CAD display, separate from the
+            // analytic row ledger. These paths are never editable substitutes.
+            raster.rgb.fill([255; 3]);
+            let contrast = |rgb: [u8; 3]| {
+                if rgb.iter().map(|&c| u32::from(c)).sum::<u32>() > 600 {
+                    rgb.map(|c| c / 3)
+                } else {
+                    rgb
+                }
+            };
+            for c in &scene.curves {
+                let color = contrast(c.color);
+                for p in c.points.windows(2) {
+                    raster.segment(p[0], p[1], color);
+                }
+                if c.closed && c.points.len() > 1 {
+                    raster.segment(*c.points.last().unwrap(), c.points[0], color);
+                }
+            }
+            for m in &scene.meshes {
+                for face in &m.faces {
+                    for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+                        if let (Some(&p), Some(&q)) =
+                            (m.vertices.get(face[a]), m.vertices.get(face[b]))
+                        {
+                            raster.segment(p, q, contrast(m.color));
+                        }
+                    }
+                }
+            }
+        }
+        let png = encode_png(w, h, &raster.rgb);
+        out["png_out"] = json!(path);
+        out["width"] = json!(w);
+        out["height"] = json!(h);
+        out["pixel_mapping"] = json!({"source_origin_xy":raster.origin,"pixel_offset_xy":offset,"pixels_per_source_unit":scale,"y_direction":"negative","fit_padding_pixels":8,"display_color_policy":"source layer RGB on white; pale colors darkened"});
+        out["projected_rows"] = if presentation.is_some() {
+            Value::Null
+        } else {
+            json!(candidates.len())
+        };
+        let out = bounded(out)?;
+        publish_new(path, &png)?;
+        return Ok(out);
+    }
+    bounded(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn xy_source_region_preserves_arc_extent_and_clips_display() {
+        let c = DwgSourceCurve::Arc {
+            center: [10., 20., 30.],
+            radius: 4.,
+            start_rad: 0.,
+            end_rad: TAU / 4.,
+        };
+        assert_eq!(bounds(&c).unwrap(), [10., 20., 14., 24.]);
+        let mut r = Raster {
+            w: 32,
+            h: 32,
+            scale: 1.,
+            origin: [0., 20.],
+            offset: [6., 6.],
+            clip: [6., 6., 26., 26.],
+            rgb: vec![[255; 3]; 1024],
+        };
+        r.segment([-100., 10., 0.], [100., 10., 0.], [0; 3]);
+        let ink: Vec<_> = r
+            .rgb
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| (*p == [0; 3]).then_some((i % 32, i / 32)))
+            .collect();
+        assert_eq!(ink, (6..=26).map(|x| (x, 16)).collect::<Vec<_>>());
+    }
+}

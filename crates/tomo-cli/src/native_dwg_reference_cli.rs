@@ -87,3 +87,7 @@ pub(crate) fn import(args: &[String]) -> CliResult<Value> {
     publish_new(out, result.checkpoint.as_bytes())?;
     Ok(receipt)
 }
+
+#[path = "native_dwg_projection.rs"]
+mod projection;
+pub(crate) use projection::project;
