@@ -5,7 +5,8 @@ use serde::Serialize;
 use std::path::Path;
 use tomoai_core::{
     desktop_agent_embedded::{
-        DesktopAttachmentKind, DesktopDwgReferenceOptions, DesktopPdfPageOptions,
+        DesktopAttachmentKind, DesktopDwgReferenceOptions, DesktopDxfReferenceOptions,
+        DesktopPdfPageOptions,
     },
     local_pdf_drawing::inspect_pdf_page_count,
 };
@@ -17,6 +18,14 @@ pub(super) struct DrawingRecognition {
     pub(super) source_units: Option<String>,
     pub(super) recognized_rows: Option<usize>,
     pub(super) unsupported_rows: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) source_insunits: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) omitted_source_records: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) omitted_session_segments: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) excluded_block_records: Option<usize>,
     pub(super) message: Option<String>,
 }
 pub(super) fn recognize(
@@ -69,8 +78,50 @@ pub(super) fn recognize(
             }
         },
         AttachmentKind::Dxf => {
-            r.message=Some("DXF AI source projection is not yet connected; native CAD import remains available.".into());
-            ("needs_local_recognition", r)
+            use tomo_cad::{
+                exact_curves::{ExactDxfDocumentError, ExactDxfUnitPolicy},
+                exact_dxf_candidate::{prepare_reviewed_dxf, ReviewedDxfError},
+                exact_dxf_profile::ExactDxfProfileError,
+            };
+            match prepare_reviewed_dxf(raw, ExactDxfUnitPolicy::RequireInsunits) {
+                Ok(candidate) => {
+                    r.source_units = serde_json::to_value(candidate.resolved_units)
+                        .ok()
+                        .and_then(|v| v.as_str().map(str::to_owned));
+                    r.source_insunits = candidate.source_insunits;
+                    r.recognized_rows = Some(candidate.entity_ids.len());
+                    let omitted = candidate
+                        .source_records
+                        .iter()
+                        .filter(|row| row.reason.is_some())
+                        .count();
+                    r.omitted_source_records = Some(omitted);
+                    r.omitted_session_segments = Some(candidate.session_omissions.len());
+                    r.unsupported_rows = Some(omitted + candidate.session_omissions.len());
+                    r.excluded_block_records = Some(
+                        candidate
+                            .excluded_blocks
+                            .iter()
+                            .map(|b| b.records.len())
+                            .sum(),
+                    );
+                    r.message=Some("Native reviewed curve fragments only; source records and session omissions are distinct. The complete drawing is not imported.".into());
+                    ("recognized", r)
+                }
+                Err(ReviewedDxfError::Profile(ExactDxfProfileError::Document(
+                    ExactDxfDocumentError::UnitsRequired,
+                ))) => {
+                    // Only the actual native missing/unitless header is known.
+                    // No guessed physical coordinates or native count before approval.
+                    r.source_units = Some("Unitless".into());
+                    r.message=Some("Missing or unitless DXF $INSUNITS. Choose physical source units before native curve recognition.".into());
+                    ("recognized", r)
+                }
+                Err(e) => {
+                    r.message = Some(format!("Native DXF reference recognition unavailable: {e}"));
+                    ("needs_local_recognition", r)
+                }
+            }
         }
     }
 }
@@ -124,34 +175,45 @@ pub(super) fn to_kind(
                 text_sha,
             }))
         }
-        AttachmentKind::Dwg => {
+        AttachmentKind::Dwg | AttachmentKind::Dxf => {
             if a.page.is_some() || a.scale.is_some() {
-                return Err("DWG uses original declared units, not PDF page/scale.".into());
+                return Err("DWG/DXF uses original declared units, not PDF page/scale.".into());
             }
             let declared = r
                 .source_units
                 .as_deref()
-                .ok_or_else(|| "Native DWG source recognition unavailable.".to_owned())?;
+                .ok_or_else(|| "Native DWG/DXF source recognition unavailable.".to_owned())?;
             let explicit_units = if declared == "Unitless" {
                 Some(
                     a.units
                         .as_ref()
                         .filter(|u| matches!(u.as_str(), "mm" | "cm" | "m" | "in" | "ft"))
-                        .ok_or_else(|| "Unitless DWG: choose physical source units.".to_owned())?
+                        .ok_or_else(|| {
+                            "Unitless DWG/DXF: choose physical source units.".to_owned()
+                        })?
                         .clone(),
                 )
             } else {
                 if a.units.is_some() {
-                    return Err("DWG has declared units; no implicit override.".into());
+                    return Err("DWG/DXF has declared units; no implicit override.".into());
                 }
                 None
             };
-            Ok(DesktopAttachmentKind::DwgReference(
-                DesktopDwgReferenceOptions {
-                    explicit_units,
-                    allow_derived_text: true,
-                },
-            ))
+            if a.kind == AttachmentKind::Dxf {
+                Ok(DesktopAttachmentKind::DxfReference(
+                    DesktopDxfReferenceOptions {
+                        explicit_units,
+                        allow_derived_text: true,
+                    },
+                ))
+            } else {
+                Ok(DesktopAttachmentKind::DwgReference(
+                    DesktopDwgReferenceOptions {
+                        explicit_units,
+                        allow_derived_text: true,
+                    },
+                ))
+            }
         }
         _ => {
             Err("Selected drawing format does not have an embedded AI reference route yet.".into())

@@ -19,43 +19,43 @@ fn actual_pdf_dwg_desktop_recognize_apply_undo() {
     let parent = PathBuf::from(std::env::var_os("TOMOAI_HOST_DRAWING_ROOT").unwrap());
     assert!(parent.is_absolute() && !parent.exists());
     fs::create_dir(&parent).unwrap();
-    for pdf in [true, false] {
-        run_drawing(&parent, pdf)
+    for kind in [AttachmentKind::Pdf, AttachmentKind::Dwg] {
+        run_drawing(&parent, kind)
     }
 }
-fn run_drawing(parent: &Path, pdf: bool) {
+#[test]
+#[ignore = "pinned actual DXF source and native local tools; localhost fixture replies"]
+fn actual_dxf_desktop_recognize_apply_undo() {
+    let parent = PathBuf::from(std::env::var_os("TOMOAI_HOST_DXF_ROOT").unwrap());
+    assert!(parent.is_absolute() && !parent.exists());
+    fs::create_dir(&parent).unwrap();
+    run_drawing(&parent, AttachmentKind::Dxf)
+}
+fn run_drawing(parent: &Path, kind: AttachmentKind) {
+    let pdf = kind == AttachmentKind::Pdf;
+    let dxf = kind == AttachmentKind::Dxf;
+    let format = if pdf {
+        "pdf"
+    } else if dxf {
+        "dxf"
+    } else {
+        "dwg"
+    };
+    let key = format!("TOMOAI_HOST_{}", format.to_ascii_uppercase());
     let env_path = |key: &str| PathBuf::from(std::env::var_os(key).expect(key));
-    let root = parent.join(if pdf { "pdf" } else { "dwg" });
+    let root = parent.join(format);
     fs::create_dir(&root).unwrap();
     let host = TomoAiDesktopHost::new(&root).unwrap();
     let kernel = NativeKernelSessionV2::default();
-    let source = env_path(if pdf {
-        "TOMOAI_HOST_PDF_SOURCE"
-    } else {
-        "TOMOAI_HOST_DWG_SOURCE"
-    });
+    let source = env_path(&format!("{key}_SOURCE"));
     let original = bounded(&source, 32 * MIB).unwrap();
     let source_sha = digest(&original);
     assert_eq!(
         source_sha,
-        std::env::var(if pdf {
-            "TOMOAI_HOST_PDF_SOURCE_SHA"
-        } else {
-            "TOMOAI_HOST_DWG_SOURCE_SHA"
-        })
-        .unwrap()
+        std::env::var(format!("{key}_SOURCE_SHA")).unwrap()
     );
-    let native = env_path(if pdf {
-        "TOMOAI_HOST_PDF_NATIVE"
-    } else {
-        "TOMOAI_HOST_DWG_NATIVE"
-    });
-    let native_sha = std::env::var(if pdf {
-        "TOMOAI_HOST_PDF_NATIVE_SHA"
-    } else {
-        "TOMOAI_HOST_DWG_NATIVE_SHA"
-    })
-    .unwrap();
+    let native = env_path(&format!("{key}_NATIVE"));
+    let native_sha = std::env::var(format!("{key}_NATIVE_SHA")).unwrap();
     let curl = env_path("TOMOAI_HOST_TEST_CURL");
     let curl_sha = std::env::var("TOMOAI_HOST_TEST_CURL_SHA").unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -78,15 +78,10 @@ fn run_drawing(parent: &Path, pdf: bool) {
         &serde_json::to_vec(&cfg).unwrap(),
     )
     .unwrap();
-    let kind = if pdf {
-        AttachmentKind::Pdf
-    } else {
-        AttachmentKind::Dwg
-    };
-    let name = if pdf { "source.pdf" } else { "source.dwg" };
+    let name = format!("source.{format}");
     let descriptor = host
         .attach(AttachRequest {
-            name: name.into(),
+            name: name.clone(),
             kind,
             base64: STANDARD.encode(&original),
         })
@@ -95,6 +90,52 @@ fn run_drawing(parent: &Path, pdf: bool) {
     assert_eq!(descriptor["sha256"], source_sha);
     if pdf {
         assert_eq!(descriptor["pageCount"], 1)
+    } else if dxf {
+        assert_eq!(descriptor["sourceUnits"], "Millimeters");
+        assert_eq!(descriptor["sourceInsunits"], 4);
+        assert_eq!(descriptor["recognizedRows"], 6);
+        assert_eq!(descriptor["omittedSourceRecords"], 0);
+        assert_eq!(descriptor["omittedSessionSegments"], 0);
+        // Actual native parser on the same public synthetic fixture with only
+        // its header unit code changed in memory; no source file modification.
+        let text = std::str::from_utf8(&original).unwrap();
+        let unitless = text.replacen("$INSUNITS\r\n 70\r\n4", "$INSUNITS\r\n 70\r\n0", 1);
+        assert_ne!(unitless, text);
+        let unitless_descriptor = host
+            .attach(AttachRequest {
+                name: "unitless.dxf".into(),
+                kind: AttachmentKind::Dxf,
+                base64: STANDARD.encode(unitless.as_bytes()),
+            })
+            .unwrap();
+        assert_eq!(unitless_descriptor["state"], "recognized");
+        assert_eq!(unitless_descriptor["sourceUnits"], "Unitless");
+        assert!(unitless_descriptor["recognizedRows"].is_null());
+        let id = unitless_descriptor["id"].as_str().unwrap().to_owned();
+        let mut reference = AttachmentRef {
+            id: id.clone(),
+            name: "unitless.dxf".into(),
+            kind: AttachmentKind::Dxf,
+            page: None,
+            scale: None,
+            units: None,
+        };
+        let cfg = InstallConfig::metadata(&root.join("tomoai")).unwrap();
+        let state = host.0.lock().unwrap();
+        let stored = &state.attachments[&id];
+        assert!(drawing::to_kind(&cfg, stored, &reference, true).is_err());
+        reference.units = Some("mm".into());
+        assert!(drawing::to_kind(&cfg, stored, &reference, false).is_err());
+        assert!(
+            matches!(drawing::to_kind(&cfg,stored,&reference,true).unwrap(),tomoai_core::desktop_agent_embedded::DesktopAttachmentKind::DxfReference(opts) if opts.explicit_units.as_deref()==Some("mm"))
+        );
+        let reviewed = tomo_cad::exact_dxf_candidate::prepare_reviewed_dxf(
+            unitless.as_bytes(),
+            tomo_cad::exact_curves::ExactDxfUnitPolicy::Explicit(tomo_cad::CadUnits::Millimeters),
+        )
+        .unwrap();
+        assert_eq!(reviewed.source_insunits, Some(0));
+        assert_eq!(reviewed.entity_ids.len(), 6);
     } else {
         assert_eq!(descriptor["sourceUnits"], "Unitless");
         assert_eq!(descriptor["recognizedRows"], 2);
@@ -151,6 +192,7 @@ fn run_drawing(parent: &Path, pdf: bool) {
                     && !text.contains("protected-line")
                     && !text.contains("source.dwg")
                     && !text.contains("source.pdf")
+                    && !text.contains("source.dxf")
             );
             let frame: Value = serde_json::from_str(text).unwrap();
             let decision = if pdf {
@@ -168,6 +210,27 @@ fn run_drawing(parent: &Path, pdf: bool) {
                         .collect::<Vec<_>>();
                     json!({"type":"call","tool":"local_pdf_drawing","arguments":{"operation":"prepare_lines","line_ids":ids,"scale_denominator":frame["host_declared_scale_denominator"]}})
                 }
+            } else if dxf {
+                assert_eq!(frame["schema"], "tomoai.local-dxf-agent-turn/1");
+                let obs = &frame["cad_observation"];
+                assert_eq!(obs["source_insunits"], 4);
+                assert_eq!(obs["resolved_units"], "Millimeters");
+                assert_eq!(obs["coordinates_in_metres"], true);
+                assert_eq!(obs["admitted_native_curves"], 6);
+                let rows = obs["rows"].as_array().unwrap();
+                let line = rows
+                    .iter()
+                    .find(|x| x["source_reference"] == "3:0")
+                    .unwrap();
+                let circle = rows
+                    .iter()
+                    .find(|x| x["curve"]["kind"] == "circle")
+                    .unwrap();
+                assert_eq!(line["occurrence_path"], json!([1, 2]));
+                assert_eq!(circle["curve"]["radius"], 2.0);
+                let h1 = line["source_reference"].as_str().unwrap();
+                let h2 = circle["source_reference"].as_str().unwrap();
+                json!({"type":"tool_call","tool":"tomoai_prepare_dxf_reference_edit","arguments":{"handles":[h1,h2],"extrude":{"handle":h2,"height_mm":1000}}})
             } else {
                 assert_eq!(frame["schema"], "tomoai.local-dwg-agent-turn/1");
                 let obs = &frame["cad_observation"];
@@ -213,10 +276,10 @@ fn run_drawing(parent: &Path, pdf: bool) {
         selection_version: None,
         plane_version: None,
     };
-    let mut reference = json!({"id":descriptor["id"],"name":name,"kind":if pdf{"pdf"}else{"dwg"}});
+    let mut reference = json!({"id":descriptor["id"],"name":name,"kind":format});
     if pdf {
         reference["scale"] = json!(100)
-    } else {
+    } else if !dxf {
         reference["units"] = json!("mm")
     }
     let req:StartRequest=serde_json::from_value(json!({"prompt":if pdf{"Read my selected PDF drawing and import its four visible boundary reference lines using the supplied nominal scale."}else{"Import the reference line and circle; extrude the original circle by 1 m."},"settings":{"mode":"quick","scope":"project","builder":format!("local:{port}:{model}"),"supervisor":"","totalTokens":10000,"timeSeconds":3600,"iterations":1},"attachments":[reference],"source":scope,"grants":{"text":true,"images":false,"publicResearch":false,"supervisorReview":false,"derivedText":true}})).unwrap();
@@ -237,11 +300,21 @@ fn run_drawing(parent: &Path, pdf: bool) {
         status["geometryKind"],
         if pdf {
             "pdf_reference_lines"
+        } else if dxf {
+            "dxf_reference_and_native_solid"
         } else {
             "dwg_reference_and_native_solid"
         }
     );
     assert_eq!(status["appendEligible"], true);
+    if dxf {
+        assert_eq!(status["drawingReview"]["sourceInsunits"], 4);
+        assert_eq!(status["drawingReview"]["resolvedUnits"], "Millimeters");
+        assert_eq!(status["drawingReview"]["importedCurveCount"], 2);
+        assert_eq!(status["drawingReview"]["unselectedNativeCurveCount"], 4);
+        assert_eq!(status["drawingReview"]["omittedSourceRecords"], 0);
+        assert_eq!(status["drawingReview"]["omittedSessionSegments"], 0);
+    }
     assert_eq!(status["reportedTokens"], if pdf { 260 } else { 40 });
     assert_eq!(cp(1), before);
     let preview = host.preview(&kernel, id).unwrap();
