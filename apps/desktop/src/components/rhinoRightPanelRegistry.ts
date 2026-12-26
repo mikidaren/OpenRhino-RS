@@ -35,6 +35,7 @@ export const RHINO_RIGHT_PANELS = [
 ] as const;
 
 export const TOMO_RIGHT_EXTENSIONS = [
+  ["TomoAI", "TOMOAI", "TOMOAI"],
   ["BlueprintParameters", "蓝图参数 (GH)", "Blueprint Parameters (GH)"],
   ["QuantityTakeoff", "算量与面积统计", "Quantity and Area Takeoff"],
   ["PluginExtensions", "插件扩展槽", "Plugin Extensions"],
@@ -44,9 +45,9 @@ export const TOMO_RIGHT_EXTENSIONS = [
 export type RhinoRightPanelId = (typeof RHINO_RIGHT_PANELS | typeof TOMO_RIGHT_EXTENSIONS)[number][0];
 export type RhinoRightPanelPorts = Partial<Record<RhinoRightPanelId, () => void>>;
 export const DEFAULT_RHINO_RIGHT_PANELS = [
-  "Properties", "Layers", "Materials", "Sun", "LayerStateManager", "BlueprintParameters", "Help",
+  "Properties", "Layers", "Materials", "Sun", "LayerStateManager", "BlueprintParameters", "TomoAI", "Help",
 ] as const;
 export const RHINO_RAIL_PREFERENCES = "tomo3d.rhino9.panelRail.v2";
 export const PANEL_RAIL_ORDER = [
-  "Properties", "Layers", "Materials", "Sun", "BoxEdit", "LayerStateManager", "BlueprintParameters", "KineticTimeline", "Help",
+  "Properties", "Layers", "Materials", "Sun", "BoxEdit", "LayerStateManager", "BlueprintParameters", "KineticTimeline", "TomoAI", "Help",
 ] as const satisfies readonly RhinoRightPanelId[];

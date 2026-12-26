@@ -11,11 +11,12 @@ import "./RhinoRightPanelRail.css";
 const entries = [...RHINO_RIGHT_PANELS, ...TOMO_RIGHT_EXTENSIONS];
 const validIds = new Set<string>(entries.map(([id]) => id));
 const railOrder = [...new Set<RhinoRightPanelId>([...PANEL_RAIL_ORDER, ...entries.map(([id]) => id)])];
-type State = { compact: boolean; enabled: RhinoRightPanelId[] };
-const defaults = (): State => ({ compact: false, enabled: [...DEFAULT_RHINO_RIGHT_PANELS] });
+type State = { compact: boolean; enabled: RhinoRightPanelId[]; tomoaiAdded?:boolean };
+const defaults = (): State => ({ compact: false, enabled: [...DEFAULT_RHINO_RIGHT_PANELS], tomoaiAdded:true });
 const MICRO_ZH: Partial<Record<RhinoRightPanelId, string>> = {
   BoxEdit: "方块",
   LayerStateManager: "状态",
+  TomoAI: "AI",
   BlueprintParameters: "蓝图",
   QuantityTakeoff: "算量",
   PluginExtensions: "插件",
@@ -29,7 +30,7 @@ function readPreferences(): State {
       const value = JSON.parse(raw) as Partial<State> | null;
       if (value && Array.isArray(value.enabled)) return {
         compact: value.compact === true,
-        enabled: [...new Set(value.enabled.filter(id => typeof id === "string" && validIds.has(id)))],
+        enabled: [...new Set([...value.enabled.filter(id => typeof id === "string" && validIds.has(id)),...(value.tomoaiAdded?[]:["TomoAI" as const])])], tomoaiAdded:true,
       };
     }
   } catch { /* Storage may be unavailable. */ }

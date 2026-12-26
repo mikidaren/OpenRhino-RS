@@ -1,0 +1,78 @@
+import {invoke} from "@tauri-apps/api/core";
+import {useEffect,useMemo,useRef,useState,useSyncExternalStore} from "react";
+import {attachmentReference} from "./nativeTomoAiAttachments";
+import type {AgentAttachment,AgentRunStatus,NativeTomoAIHost} from "../components/NativeTomoAIPanel";
+import type {TomoAiApplySource} from "../api/kernelSessionV2";
+import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
+import {prepareNativeTomoAiGhostV2,type NativeTomoAiViewportPreview} from "./nativeTomoAiViewportPreviewV2";
+import type {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
+
+type Selection=ReturnType<typeof createExactInteractionSelectionV2>;
+type DesktopConfig={configured:boolean;models?:string[];professionalAvailable?:boolean;maxTimeSeconds?:number;selectedEditSupported?:boolean;builder?:string|null;supervisor?:string|null;currentDocumentApplySupported:boolean;message?:string};
+function selectionIds(view:KernelReadProjectionV2|undefined|null,picks:Selection):string[]{
+  const pick=picks.get();
+  if(!view||pick.view!==view)return [];
+  return [...new Set([...(pick.body?.intent==="body"?[pick.body.pick.bodyId]:[]),
+    ...(pick.curve?[pick.curve.entityId]:[]),...(pick.group?.bodies.map(p=>p.bodyId)??[]),
+    ...(pick.group?.curves.map(p=>p.entityId)??[]),...(pick.group?.points?.map(p=>p.entityId)??[])])];
+}
+function selectedLooseBody(view:KernelReadProjectionV2|undefined|null,picks:Selection):boolean{
+  const ids=selectionIds(view,picks),id=ids[0];
+  return !!view&&ids.length===1&&view.caches.some(c=>c.bodyId===id)&&view.documentGraph?.status!=="unavailable"&&
+    !(view.documentGraph?.status==="ready"&&view.documentGraph.objects.some(o=>o.entityId===id));
+}
+function kind(name:string):"image"|"pdf"|"dwg"|"dxf"|undefined{
+  const extension=name.toLowerCase().split(".").pop();
+  if(extension==="pdf"||extension==="dwg"||extension==="dxf")return extension;
+  if(extension&&["png","jpeg","jpg","webp","gif"].includes(extension))return "image";
+}
+async function encode(file:File):Promise<string>{
+  const bytes=new Uint8Array(await file.arrayBuffer());
+  const chunks:string[]=[];
+  for(let i=0;i<bytes.length;i+=32768)chunks.push(String.fromCharCode(...bytes.subarray(i,i+32768)));
+  return btoa(chunks.join(""));
+}
+export function useNativeTomoAIHost(isTauri:boolean,read:()=>KernelReadProjectionV2|undefined|null,picks:Selection,ensureBlank:()=>Promise<void>,applyNative:(id:string,source:TomoAiApplySource)=>Promise<void>,readPlaneVersion:()=>number){
+  const runSources=useRef(new Map<string,TomoAiApplySource>());
+  useSyncExternalStore(picks.subscribe,()=>picks.version);
+  const sourceMatches=(id:string)=>{const source=runSources.current.get(id),view=read();return !!source&&!!view&&source.documentId===view.documentId&&source.revision===view.revision&&JSON.stringify([...source.selectionIds].sort())===JSON.stringify(selectionIds(view,picks).sort())&&(source.selectionVersion===undefined||source.selectionVersion===picks.version&&source.planeVersion===readPlaneVersion());};
+  const checkSource=(id:string,status:AgentRunStatus)=>status.state==="completed"||status.state==="cancelled"?status:{...status,sourceConflict:!!status.sourceConflict||!sourceMatches(id),applyAvailable:!!status.applyAvailable&&sourceMatches(id)};
+  const [config,setConfig]=useState<DesktopConfig>();
+  useEffect(()=>{if(!isTauri)return;let active=true;void invoke<DesktopConfig>("tomoai_desktop_config").then(c=>{if(active)setConfig(c);},()=>{});return()=>{active=false;};},[isTauri]);
+  const host=useMemo<NativeTomoAIHost|undefined>(()=>!isTauri||!config?.configured?undefined:{
+    sourceMatches,models:config.models,defaultBuilder:config.builder??undefined,defaultSupervisor:config.supervisor??undefined,professionalAvailable:config.professionalAvailable,maxTimeSeconds:config.maxTimeSeconds,selectionAvailable:config.selectedEditSupported===true,selectedLooseBody:selectedLooseBody(read(),picks),
+    async start({prompt,settings:{grants,...settings},attachments}){
+      if(!read())await ensureBlank();
+      const view=read();
+      if(!view)throw new Error("No current native document");
+      if(settings.scope==="selection"&&(!config.selectedEditSupported||!selectedLooseBody(view,picks)))throw Error("Select one loose native body for a Quick edit");
+      const source:TomoAiApplySource={documentId:view.documentId,revision:view.revision,selectionIds:selectionIds(view,picks),...(settings.scope==="selection"?{selectionVersion:picks.version,planeVersion:readPlaneVersion()}:{})};
+      const status=await invoke<AgentRunStatus>("tomoai_desktop_start",{request:{prompt,settings:{...settings,builder:settings.builder||config.builder||"",supervisor:settings.supervisor||config.supervisor||""},attachments:attachments.map(attachmentReference),grants,source}});
+      runSources.current.set(status.id,source);return checkSource(status.id,status);
+    },
+    poll:async id=>checkSource(id,await invoke<AgentRunStatus>("tomoai_desktop_status",{id})),
+    cancel:id=>invoke("tomoai_desktop_cancel",{id}),
+    discard:async id=>{await invoke("tomoai_desktop_discard",{id});runSources.current.delete(id);return {id,state:"cancelled",message:"Draft discarded; no project changes."};},
+    ...(config.currentDocumentApplySupported?{apply:async(id:string)=>{const view=read();if(!view||checkSource(id,{id,state:"preview",message:""}).sourceConflict)throw Error("Current source changed");const source=runSources.current.get(id)!;await applyNative(id,source);return {id,state:"completed",message:source.selectionVersion===undefined?"Native append published to current project.":"Native selected edit published to current project."};}}:{}),
+    async dropAttachments(files){
+      const candidates=files.map(file=>{
+        const type=kind(file.name);
+        if(!type)throw new Error("File format not supported by the TOMOAI host");
+        if(file.size<=0||file.size>(type==="image"?4:32)*1024*1024)throw new Error("Attachment size not supported");
+        return {file,type};
+      });
+      const handles:AgentAttachment[]=[];
+      try{for(const {file,type} of candidates)handles.push(await invoke<AgentAttachment>("tomoai_desktop_attach",{request:{name:file.name,kind:type,base64:await encode(file)}}));}
+      catch(error){for(const handle of handles)await invoke("tomoai_desktop_forget_attachment",{id:handle.id}).catch(()=>{});throw error;}
+      return handles;
+    },
+    forgetAttachment:id=>invoke("tomoai_desktop_forget_attachment",{id}),
+    async preview(id){
+      const result=await invoke<{pngBase64:string|null;sha256:string|null;mime:"image/png"|null;applyAvailable:boolean;applyMessage:string;projectWriteAuthorized:false;viewportPreview?:NativeTomoAiViewportPreview|null;viewportMessage?:string|null}>("tomoai_desktop_preview",{id});
+      const status=await invoke<AgentRunStatus>("tomoai_desktop_status",{id});
+      const view=read();const viewportPreview=view&&sourceMatches(id)&&result.viewportPreview?prepareNativeTomoAiGhostV2(view,result.viewportPreview,runSources.current.get(id)?.selectionVersion!==undefined?runSources.current.get(id)?.selectionIds:undefined):undefined;
+      return checkSource(id,{...status,viewportPreview,viewportMessage:result.viewportMessage??(result.viewportPreview&&!viewportPreview?"Viewport projection unavailable for the current source.":undefined),applyAvailable:result.applyAvailable,applyMessage:result.applyMessage,previewImage:result.pngBase64?"data:image/png;base64,"+result.pngBase64:undefined});
+    }
+  },[isTauri,config,read,picks,ensureBlank,applyNative,readPlaneVersion,picks.version]);
+  return {host,message:config?.message,selectedCount:selectionIds(read(),picks).length};
+}

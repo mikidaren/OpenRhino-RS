@@ -4,7 +4,7 @@ import {isLayerCreationCommandV2,layerCreationIdentityV2,layerCreationIdentities
 import {m2PreviewPlan,m2PreviewIds,m2PreviewRows} from "./m2PreviewV2";
 import type {M2Command} from "./m2ToolPortsV2";
 import type {ExactCornerCommandV2} from "./exactCurveEditV2";
-import type { KernelSessionV2TransportReceipt } from "../api/kernelSessionV2";
+import type { KernelSessionV2TransportReceipt, TomoAiApplySource } from "../api/kernelSessionV2";
 import {matchesSurfacePreparationV2} from "../api/kernelPreparedSurfaceV2";
 import type {ExactSurfaceFeatureV2,PreparedSurfaceV2} from "./exactSurfacePickToolV2";
 import {decodeExactPlanarProfileV2} from "./exactProfileV2";
@@ -87,7 +87,7 @@ type PrepareCheckpointV2<W> = (
 export interface ExactAuthoringPortsV2<T> {
   documentId: string;
   chordTolerance: number;
-  client: { send(input: string, signal?: AbortSignal): Promise<KernelSessionV2TransportReceipt> };
+  client: { send(input: string, signal?: AbortSignal): Promise<KernelSessionV2TransportReceipt>; applyTomoAi?(id:string,source:TomoAiApplySource):Promise<KernelSessionV2TransportReceipt> };
   project(fullCommittedRead: unknown, current: ExactAuthoringLeaseV2): T | undefined;
   deltaRead?: {
     canUseBase(projection:T): boolean;
@@ -298,6 +298,19 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       extrude?projection=>matchesExactExtrudeBatchProjectionV2(extrude,projection):undefined,output?.kind==="edited"?output.change:undefined);
   }
 
+  async function applyTomoAi(expected:ExactAuthoringLeaseV2,id:string,selectionIds:string[]):Promise<Outcome>{
+    const error=readyError(expected);if(error)return rejected(error);
+    if(!client.applyTomoAi)return rejected("kernelUnavailable");
+    if(!hold())return rejected("busy");
+    begin();
+    let r:KernelSessionV2TransportReceipt;
+    try{r=await client.applyTomoAi(id,{...expected,selectionIds});}catch{return quarantine("unknown");}
+    if(r.kind==="transportError"){if(r.uncertain)return quarantine("unknown");settle("ready");return rejected(r.code);}
+    try{const data=JSON.parse(r.output),native=data.result?.reply;
+      if(data.protocolVersion!==2||data.ok!==true||data.documentId!==documentId||data.result?.op!=="execute"||data.revision!==revision+1||native?.revision!==revision+1||native?.base_revision!==revision||native.output?.kind!=="edited")return quarantine("unknown");
+      revision=data.revision;return readAndPublish("committed",undefined,undefined,native.output.change);
+    }catch{return quarantine("unknown");}
+  }
   const acceptDxf=(expected:ExactAuthoringLeaseV2,review:{token:string})=>dispatchWrite(expected,"accept_dxf",review);
   const execute=(expected:ExactAuthoringLeaseV2,command:unknown,signal?:AbortSignal)=>
     dispatchWrite(expected,"execute",command,signal);
@@ -758,5 +771,5 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     settle("closed");
     return {kind:"closed",revision};
   }
-  return {open,stageOpen,refresh,acceptDxf,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,previewUnionReplacement,markPreviewUnionReplacementRendered,commitPreviewUnionReplacement,peekCornerConnector,peekOffsetCurve,prepareOffsetPair,peekLayerBox,peekLayerBody,peekLayerGeometry,peekM2,peekExtrudeOutputs,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
+  return {open,stageOpen,refresh,applyTomoAi,acceptDxf,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,previewUnionReplacement,markPreviewUnionReplacementRendered,commitPreviewUnionReplacement,peekCornerConnector,peekOffsetCurve,prepareOffsetPair,peekLayerBox,peekLayerBody,peekLayerGeometry,peekM2,peekExtrudeOutputs,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
 }

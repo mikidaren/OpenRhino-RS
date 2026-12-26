@@ -230,6 +230,8 @@ WORLD_TOP_CPLANE
 } from "./viewport/cplane";
 import type { CPlaneState } from "./viewport/cplane";
 import { DeferredPanel } from "./components/DeferredPanel";
+import { useNativeTomoAIHost } from "./app/useNativeTomoAIHost";
+import { NativeTomoAIPanel, useNativeTomoAI } from "./components/NativeTomoAIPanel";
 import type { TomoAIPromptSignal } from "./components/TomoAIPanel";
 import { createImportedDrawingSheetSession } from "./ai/importedDrawingSheetSession";
 import type { NamedViewBookmark } from "./components/NamedViewsPopover";
@@ -4184,6 +4186,12 @@ export default function App() {
   const eligibleAiBlock = useMemo(() => tomoAIOpen ? selectedMoveLabel(readAiMove()) : null,
     [tomoAIOpen,readAiMove]);
   const aiDocumentSession = documentStore.session;
+  const ensureAiBlank=useCallback(async()=>{const session=documentStore.session;await exactV2.ensure(()=>documentStore.session===session&&exactEligible()&&!interactiveSessionRef.current);if(documentStore.session!==session)throw Error("Project changed");},[documentStore,exactV2,exactEligible]);
+  const applyNativeAi=useCallback(async(id:string,source:{documentId:string;revision:number;selectionIds:string[];selectionVersion?:number;planeVersion?:number})=>{const owner=exactV2.active();if(!owner)throw Error("Native owner unavailable");const result=await owner.controller.applyTomoAi(source,id,source.selectionIds);if(result.kind!=="published")throw Error("Native edit not published");},[exactV2]);
+  const readAiPlaneVersion=useCallback(()=>cplaneRef.version,[cplaneRef]);
+  const nativeAiHost=useNativeTomoAIHost(isTauri,documentStore.getKernelReadProjectionV2,exactPicks,ensureAiBlank,applyNativeAi,readAiPlaneVersion);
+  const nativeAiConversation=useNativeTomoAI(aiDocumentSession,nativeAiHost.host,nativeAiHost.selectedCount,nativeAiHost.message);
+  const tomoAiViewport=useMemo(()=>viewV2&&!viewV2.nativePreview&&nativeAiConversation.viewportGhost?{...viewV2,nativePreview:nativeAiConversation.viewportGhost}:viewV2,[viewV2,nativeAiConversation.viewportGhost]);
   const aiPanelGeneration = useRef({ session: aiDocumentSession, key: 0 });
   if (aiPanelGeneration.current.session !== aiDocumentSession) {
     aiPanelGeneration.current = { session: aiDocumentSession, key: aiPanelGeneration.current.key + 1 };
@@ -5279,16 +5287,16 @@ export default function App() {
     onRestore={name => void handleLayerStateCommand("RestoreLayerState", "", {Name:name})}
     onDelete={name => void handleLayerStateCommand("LayerStateManager", "", {Action:"Delete",Name:name})} />;
   const runToolbarCommand=(name:string)=>name!=="Line"&&!exactPointDefinitionV2(name)&&!exactMove.accepts(name)&&(exactV2.locked()||exactEligible()&&isExactCurveV2(name))&&(needsFeatureArgsV2(name)||isExactToolbarArgumentCommandV2(name)||isExactSolidFeatureV2(name))?focusCommandBar(name+" "):runCommand(name);
-  const visibleDockTab = !rhinoChrome && (dockTab === "materials" || dockTab === "layerStates") ? "properties" : dockTab;
-  const dockPanelIds = {properties:"Properties", layers:"Layers", shortcuts:"Help", layerStates:"LayerStateManager", materials:"Materials"} as const;
+  const visibleDockTab = !rhinoChrome && (dockTab === "materials" || dockTab === "layerStates" || dockTab === "tomoai") ? "properties" : dockTab;
+  const dockPanelIds = {properties:"Properties", layers:"Layers", shortcuts:"Help", layerStates:"LayerStateManager", materials:"Materials", tomoai:"TomoAI"} as const;
   const dockPanelId = dockPanelIds[visibleDockTab];
   const activeDockPanel = sunStudyOpen ? "Sun" : rightDockOpen ? dockPanelId : undefined;
   const openPanel = (tab: DockTab) => () => { if (sunStudyOpen) applySunStudyCommand("SunOff"); setDockTab(tab); setRightDockOpen(true); };
   const rightPanels: RhinoRightPanelPorts = {Properties:openPanel("properties"), Layers:openPanel("layers"),
-    Help:openPanel("shortcuts"), LayerStateManager:openPanel("layerStates"), Materials:openPanel("materials"),
+    TomoAI:openPanel("tomoai"), Help:openPanel("shortcuts"), LayerStateManager:openPanel("layerStates"), Materials:openPanel("materials"),
     Sun:() => { if (!sunStudyOpen) runCommand("Sun"); }, BlueprintParameters:() => chooseLayout("split"), KineticTimeline:() => setKineticOpen(v => !v)};
   const closeRailPanel = () => activeDockPanel === "Sun" ? applySunStudyCommand("SunOff") : setRightDockOpen(false);
-  const dockTitle = RHINO_RIGHT_PANELS.find(([id]) => id === dockPanelId)?.[lang === "zh-CN" ? 1 : 2];
+  const dockTitle = dockPanelId==="TomoAI"?"TOMOAI":RHINO_RIGHT_PANELS.find(([id]) => id === dockPanelId)?.[lang === "zh-CN" ? 1 : 2];
   return (
     <div className={rhinoChrome ? "app" : "app app--sketchup-chrome"} style={{ "--tomo-ui-scale": uiScale, ...dockWidths.style } as CSSProperties}>
       {/* ======================= Rhino 9 native top stack: Menu → Command → Ribbon ======================= */}
@@ -5454,7 +5462,7 @@ export default function App() {
             {matchUI.panel}
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <ExactViewport3D selectionSource={exactPicks} onActiveModelPaneChange={preset=>{activeModelPaneRef.current=preset;}}
-              kernelViewportV2={viewV2} readExactRootSelectionRef={readExactRootSelectionRef}
+              kernelViewportV2={tomoAiViewport} readExactRootSelectionRef={readExactRootSelectionRef}
               onBeginExactGumballV2={onBeginExactGumballV2} onBeginExactExtrudeV2={onBeginExactExtrudeV2} onBeginExactSubGripV2={onBeginExactSubGripV2} onExtractExactSubobjectV2={onExtractExactSubobjectV2} onTransformExactSubobjectV2={onTransformExactSubobjectV2} onExactMarquee={onExactMarquee} exactSolidPreviewV2={solidTool.view} exactOutputPreviewV2={arrayPreview.view} exactUnionPreviewV2={unionPreview.view}
               kernelRead={kernelRead?.caches.length ? {view:kernelRead,resolve:documentStore.pickKernelDisplay.bind(documentStore),
                 picked:pick=>log("info",`${pick.kind==="face"?"Kernel face":"Kernel edge"}: ${pick.id}`)} : undefined}
@@ -5822,7 +5830,7 @@ export default function App() {
         {/* ======================= Right Dock ======================= */}
         {sketchUpTrayVisible && (
           <Suspense fallback={sketchUpTrayFloating ? null : <div className="su-tray-loading-slot" aria-hidden="true" />}>
-            <SketchUpWorkbenchTray scenes={<ScenePanel api={scenes}/>} language={lang} options={rhinoOptions} tags={{
+            <SketchUpWorkbenchTray tomoai={<NativeTomoAIPanel conversation={nativeAiConversation} language={lang}/>} scenes={<ScenePanel api={scenes}/>} language={lang} options={rhinoOptions} tags={{
                 layers:layersForInspector,activeLayer,onSelectActiveLayer:selectActiveLayer,onToggleVisible:name=>{if(!scenes.clearLayer(name))toggleLayerVisible(name);},
                 onToggleLocked:toggleLayerLock,onChangeColor:changeLayerColor,onAddLayer:addLayer,onDeleteLayer:deleteLayer,
                 onSelectLayerObjects:selectLayerObjects,onIsolateLayer:handleIsolateLayer,
@@ -5908,6 +5916,7 @@ export default function App() {
 
             {rhinoChrome && <RhinoDockResizeHandle side="right" controller={dockWidths.right} language={lang} />}
             <div key={visibleDockTab} className="tomo-dock-scroll" style={{ flex: "1 1 0%", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", padding: "10px 12px 32px" }}>
+              {visibleDockTab==="tomoai"&&<NativeTomoAIPanel conversation={nativeAiConversation} language={lang}/>}
               {visibleDockTab==="materials"&&(nativePalette||curveLayerPalette)?<RhinoMaterials api={nativeMaterials} layerOnly={curveLayerPalette} zh={lang==="zh-CN"} render={()=>setDisplayMode("rendered")}/>:
               (visibleDockTab === "properties" || visibleDockTab === "materials") && (
                 <Suspense fallback={null}>

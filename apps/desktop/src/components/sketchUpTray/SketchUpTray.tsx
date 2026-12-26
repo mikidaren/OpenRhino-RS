@@ -21,6 +21,7 @@ export interface SketchUpTrayProps {
   materials: ReactNode;
   environment: ReactNode;
   scenes?: ReactNode;
+  tomoai?: ReactNode;
   shadows: ReactNode;
   language?: "en" | "zh-CN";
   labels?: Partial<SketchUpTrayLabels>;
@@ -60,7 +61,7 @@ function keepTrayKeysLocal(event: KeyboardEvent<HTMLElement>) {
 
 /** Workbench-owned slot bodies; the tray owns their window chrome. */
 export function SketchUpTray({
-  layers, materials, environment, shadows, scenes, language = "zh-CN", labels,
+  layers, materials, environment, shadows, scenes, tomoai, language = "zh-CN", labels,
   pinned, onPinnedChange, onClose, openSections, onOpenSectionsChange,
   closedSections, onClosedSectionsChange, onCloseSection,
 }: SketchUpTrayProps) {
@@ -124,6 +125,7 @@ export function SketchUpTray({
         </button>
       </div>
       <div className="tomo-su-tray__scroll">
+        {tomoai && <details className="tomo-su-tray__section"><summary className="tomo-su-tray__section-bar" style={{padding:"10px",cursor:"pointer"}}>TOMOAI</summary><div className="tomo-su-tray__section-body">{tomoai}</div></details>}
         {sectionIds.map(section => {
           const headingId = `${instance}-${section}-title`;
           const regionId = `${instance}-${section}-body`;
