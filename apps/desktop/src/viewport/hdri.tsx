@@ -16,6 +16,7 @@ function update(patch:Partial<typeof state>){
 }
 const subscribe=(fn:()=>void)=>{subscribers.add(fn);return ()=>{subscribers.delete(fn);};};
 const snapshot=()=>state;
+export const currentEnvironment=()=>({sky:state.sky,visible:state.visible});
 const useSky=()=>useSyncExternalStore(subscribe,snapshot,snapshot);
 
 export function restoreEnvironment({sky,visible}:{sky:string;visible:boolean}){

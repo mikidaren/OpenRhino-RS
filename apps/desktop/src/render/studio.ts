@@ -33,7 +33,7 @@ export async function start(canvas: HTMLCanvasElement) {
   const adapter = await web.gpu?.requestAdapter({ powerPreference: "high-performance" });
   return mod.open(canvas, !!adapter && !(adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter));
 }
-export type CameraSource = () => PaneState | undefined;
+export type CameraSource = (preset?:PaneState['preset']) => PaneState | undefined;
 export type Shot = {
   eye: [number, number, number];
   target: [number, number, number];
@@ -147,7 +147,7 @@ export class Studio {
     this.controls.target.add(delta);
     this.controls.update();
   }
-  transition?: { from: Shot; to: Shot; start: number; lens: Pick<Shot, "mm" | "ev"> };
+  transition?: { from: Shot; to: Shot; start: number; duration:number; lens: Pick<Shot, "mm" | "ev"> };
   current: T.Camera = this.output;
   previous = new T.Matrix4();
   constructor(
@@ -214,14 +214,14 @@ export class Studio {
       focus: this.focus,
     };
   }
-  recall(to: Shot) {
+  recall(to: Shot,duration=1500) {
     const from = this.shot();
-    this.transition = { from, to, start: performance.now(), lens: from };
+    this.transition = { from, to, duration, start: performance.now(), lens: from };
   }
   animate(now: number) {
     if (!this.transition) return;
     const { from, to, start } = this.transition;
-    const t = T.MathUtils.smoothstep(now, start, start + 900);
+    const t = this.transition.duration ? T.MathUtils.smoothstep(now, start, start + this.transition.duration) : 1;
     this.transition.lens = travelLens(from, to, t);
     this.dirty = true;
     const a = new T.Vector3().fromArray(from.eye).sub(new T.Vector3().fromArray(from.target));

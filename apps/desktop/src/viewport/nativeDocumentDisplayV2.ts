@@ -73,7 +73,7 @@ function position(rows:KernelRenderCacheV2["positions"]){
 
 /** Only Three caches. The already validated Rust graph remains the owner of
  * each reference; a definition is not inserted into the root pick registry. */
-export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshStandardMaterial,wire:THREE.LineBasicMaterial,initialMode:DisplayMode="shaded"){
+export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshStandardMaterial,wire:THREE.LineBasicMaterial,initialMode:DisplayMode="shaded",visibility?:import("../scenes/model").Visibility){
   const root=new THREE.Group(),occluders:THREE.Mesh[]=[];
   const leaves=new Map<THREE.Object3D,BlockLeaf>();
   root.name="Exact native block instances";
@@ -95,9 +95,9 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
   let count=0,complete=true;
   function style(row:Row,parent?:Style):Style{
     const layer=layers.get(row.layer);
-    let hidden=row.mode==="hidden"||!!parent?.hidden,locked=row.mode==="locked"||!!parent?.locked;
+    let hidden=!(visibility?.objects?.[row.id]??(row.mode!=="hidden"))||!!parent?.hidden,locked=row.mode==="locked"||!!parent?.locked;
     for(let x=layer,n=0;x&&n<64;x=x.parent===null?undefined:layers.get(x.parent),n++){
-      hidden||=!x.visible;locked||=x.locked;
+      hidden||=!(visibility?.layers?.[x.id]??x.visible);locked||=x.locked;
     }
     const source=row.material_source;
     if(source==="parent"&&parent)return {...parent,hidden,locked};

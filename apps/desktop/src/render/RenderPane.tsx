@@ -7,10 +7,10 @@ import type { Source, Hit } from "./scene";
 import "./render.css";
 import { tracePng } from "./trace";
 
-import type { Tomo3DNamedView } from "../core/projectIO";
+import type { Scenes } from "../scenes/useScenes";
+import { enabled } from "../scenes/model";
 type Props = Source & {
-  views: Tomo3DNamedView[];
-  saveViews: (next: Tomo3DNamedView[]) => void;
+  scenes: Scenes;
   zh: boolean;
   split: boolean;
   camera: MutableRefObject<CameraSource | null>;
@@ -19,8 +19,8 @@ type Props = Source & {
 };
 const defaults = { mm: 35, ev: -0.5, altitude: 37, azimuth: -128, vertical: false, aperture: 0, focus: 10 };
 export default function RenderPane({
-  views,
-  saveViews,
+  scenes,
+  sceneVisibility,
   zh,
   split,
   camera,
@@ -69,28 +69,7 @@ export default function RenderPane({
   const [width, size] = useState(1920);
   const down = useRef([0, 0]);
   const { sky, map, visible } = useHdri(true);
-  function saveView() {
-    const { eye: position, target, ...settings } = studio!.shot();
-    saveViews([
-      ...views,
-      {
-        id: crypto.randomUUID(),
-        createdAt: Date.now(),
-        name: t("机位 ", "View ") + (views.length + 1),
-        position,
-        target,
-        render: { ...settings, sky, visible },
-      },
-    ]);
-  }
-  function recall(view: Tomo3DNamedView) {
-    walking(false);
-    link(false);
-    const { sky: env, visible: showSky, ...settings } = view.render ?? { ...params, sky, visible };
-    studio?.recall({ eye: view.position, target: view.target, ...settings });
-    set(settings);
-    restoreEnvironment({ sky: env, visible: showSky });
-  }
+  const { views, render } = scenes;
   useEffect(() => {
     const el = canvas.current!;
     let live = true,
@@ -114,7 +93,10 @@ export default function RenderPane({
       instance?.dispose();
     };
   }, [camera]);
-  useEffect(() => studio?.update({ view, meshes, hidden }), [studio, view, meshes, hidden]);
+  useEffect(
+    () => studio?.update({ view, meshes, hidden, sceneVisibility }),
+    [studio, view, meshes, hidden, sceneVisibility],
+  );
   useEffect(() => {
     select(undefined);
     show((old) => (old === "material" ? null : old));
@@ -124,6 +106,50 @@ export default function RenderPane({
     if (studio) Object.assign(studio, params, { sync: split && sync, visible, dirty: true });
   }, [studio, params, visible, split, sync]);
   const [trace, setTrace] = useState(false);
+  useEffect(() => {
+    if (!studio) return;
+    render.current = {
+      linked: split && sync,
+      single: !split,
+      capture() {
+        const { eye: position, target, ...settings } = studio.shot();
+        studio.dirty = true;
+        studio.draw(performance.now());
+        return {
+          position,
+          target,
+          render: { ...settings, sky, visible },
+          quality: trace,
+          canvas: canvas.current!,
+        };
+      },
+      stop() {
+        if (studio.transition) {
+          const lens = studio.transition.lens;
+          Object.assign(studio, lens);
+          set((old) => ({ ...old, mm: lens.mm, ev: lens.ev }));
+          studio.transition = undefined;
+        }
+      },
+      apply(v, duration) {
+        const r = v.render;
+        const next = { ...params };
+        if (enabled(v, "quality") && v.scene?.quality !== undefined) setTrace(v.scene.quality);
+        if (r && enabled(v, "render")) Object.assign(next, { ev: r.ev, focus: r.focus, aperture: r.aperture });
+        if (r && enabled(v, "sun")) Object.assign(next, { altitude: r.altitude, azimuth: r.azimuth });
+        if (enabled(v, "camera")) {
+          walking(false);
+          if (r) Object.assign(next, { mm: r.mm, vertical: r.vertical });
+          if (v.scene?.fov) next.mm = 17.5 / (Math.tan((v.scene.fov * Math.PI) / 360) * studio.output.aspect);
+          if (!studio.sync) studio.recall({ eye: v.position, target: v.target, ...next }, duration);
+        }
+        set(next);
+      },
+    };
+    return () => {
+      render.current = null;
+    };
+  }, [studio, render, params, sync, split, sky, visible, trace]);
   const [percent, progress] = useState<number | null>(null);
   const job = useRef<AbortController>();
   useEffect(() => () => job.current?.abort(), []);
@@ -346,16 +372,16 @@ export default function RenderPane({
                 >
                   {t("步行", "Walk")} WASD
                 </button>
-                <button disabled={!studio} onClick={saveView}>
+                <button disabled={!studio} onClick={() => scenes.save(undefined, true)}>
                   ＋ {t("保存机位", "Save view")}
                 </button>
                 {views.map((v, i) => (
                   <div key={v.id} style={{ marginTop: 6 }}>
-                    <button onClick={() => recall(v)}>
+                    <button onClick={() => scenes.visit(v, false, true)}>
                       {v.name}
                       {v.render && " · " + Math.round(v.render.mm) + " mm"}
                     </button>
-                    <button onClick={() => saveViews(views.filter((x) => x !== v))}>×</button>
+                    <button onClick={() => scenes.remove(v.id)}>×</button>
                   </div>
                 ))}
               </>

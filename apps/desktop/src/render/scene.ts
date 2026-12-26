@@ -10,6 +10,7 @@ export interface AssetSource {
   visibleMeshes(): readonly TriMeshData[];
 }
 export interface Source {
+  sceneVisibility?:import('../scenes/model').Visibility;
   assets?: AssetSource;
   view?: KernelReadProjectionV2;
   meshes: TriMeshData[];
@@ -29,10 +30,10 @@ export class Surfaces {
     this.ids.clear();
     this.bounds.makeEmpty();
   }
-  build({ view, meshes, hidden, assets }: Source) {
+  build({ sceneVisibility, view, meshes, hidden, assets }: Source) {
     this.clear();
     this.display.setMode("rendered");
-    this.display.sync(undefined, view);
+    this.display.sync(undefined, view,sceneVisibility);
     this.display.group.updateMatrixWorld(true);
     const surfaces: T.Mesh[] = [];
     for (const cache of view?.caches ?? []) {

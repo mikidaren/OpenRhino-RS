@@ -2,13 +2,14 @@ import { ChevronDown, ChevronRight, Pin, X } from "lucide-react";
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import "./SketchUpTray.css";
 
-export type SketchUpTraySection = "layers" | "materials" | "environment" | "shadows";
+export type SketchUpTraySection = "layers" | "materials" | "environment" | "shadows" | "scenes";
 export type SketchUpTrayOpenSections = Record<SketchUpTraySection, boolean>;
 export interface SketchUpTrayLabels {
   title: string;
   layers: string;
   materials: string;
   environment: string;
+  scenes: string;
   shadows: string;
   pin: string;
   close: string;
@@ -19,6 +20,7 @@ export interface SketchUpTrayProps {
   layers: ReactNode;
   materials: ReactNode;
   environment: ReactNode;
+  scenes?: ReactNode;
   shadows: ReactNode;
   language?: "en" | "zh-CN";
   labels?: Partial<SketchUpTrayLabels>;
@@ -35,15 +37,15 @@ export interface SketchUpTrayProps {
   onCloseSection?: (section: SketchUpTraySection) => void;
 }
 
-const sectionIds = ["layers", "materials", "environment", "shadows"] as const;
-const initiallyOpen: SketchUpTrayOpenSections = { layers: true, materials: true, environment: true, shadows: true };
+const standard = ["layers", "materials", "environment", "shadows"] as const;
+const initiallyOpen: SketchUpTrayOpenSections = { layers: true, materials: true, environment: true, shadows: true, scenes:false };
 const copy: Record<NonNullable<SketchUpTrayProps["language"]>, SketchUpTrayLabels> = {
   "zh-CN": {
-    title: "默认面板", layers: "图层", materials: "材质", environment: "环境", shadows: "阴影",
+    title: "默认面板", layers: "图层", materials: "材质", environment: "环境", shadows: "阴影", scenes:"场景",
     pin: "固定面板", close: "关闭面板", closeSection: name => `关闭${name}`,
   },
   en: {
-    title: "Default Tray", layers: "Tags", materials: "Materials", environment: "Environment", shadows: "Shadows",
+    title: "Default Tray", layers: "Tags", materials: "Materials", environment: "Environment", shadows: "Shadows", scenes:"Scenes",
     pin: "Pin tray", close: "Close tray", closeSection: name => `Close ${name}`,
   },
 };
@@ -58,7 +60,7 @@ function keepTrayKeysLocal(event: KeyboardEvent<HTMLElement>) {
 
 /** Workbench-owned slot bodies; the tray owns their window chrome. */
 export function SketchUpTray({
-  layers, materials, environment, shadows, language = "zh-CN", labels,
+  layers, materials, environment, shadows, scenes, language = "zh-CN", labels,
   pinned, onPinnedChange, onClose, openSections, onOpenSectionsChange,
   closedSections, onClosedSectionsChange, onCloseSection,
 }: SketchUpTrayProps) {
@@ -76,11 +78,13 @@ export function SketchUpTray({
     layers: openSections?.layers ?? localOpen.layers,
     materials: openSections?.materials ?? localOpen.materials,
     environment: openSections?.environment ?? localOpen.environment,
+    scenes: openSections?.scenes ?? localOpen.scenes,
     shadows: openSections?.shadows ?? localOpen.shadows,
   };
   const closed = closedSections ?? localClosed;
   const isPinned = pinned ?? localPinned;
-  const content = { layers, materials, environment, shadows };
+  const sectionIds:SketchUpTraySection[]= scenes ? [...standard,"scenes"] : [...standard];
+  const content = { layers, materials, environment, shadows, scenes };
 
   function toggle(section: SketchUpTraySection) {
     const next = { ...open, [section]: !open[section] };

@@ -1,3 +1,4 @@
+import {readScene} from "../scenes/model";
 import {
   CANONICAL_PROJECT_SCHEMA_VERSION, MIXED_CANONICAL_PROJECT_SCHEMA_VERSION, REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION,
 } from "./canonicalProjectSchema";
@@ -107,6 +108,7 @@ function readRenderView(v:unknown):RenderViewSettings|undefined {
 }
 
 export interface Tomo3DNamedView {
+  scene?:import("../scenes/model").SceneData;
   render?:RenderViewSettings;
   id: string;
   name: string;
@@ -561,12 +563,23 @@ function sanitizeLayoutSheet(value: unknown): LayoutSheet | undefined {
   };
 }
 
+function sceneMetadata(raw:unknown){
+  const scene=readScene(raw);
+  if(!scene)return;
+  if(scene.lights)scene.lights=sanitizeLights(scene.lights);
+  if(scene.style)scene.style=sanitizeDisplayMode(scene.style);
+  if(scene.axes)scene.axes=sanitizeCPlane(scene.axes);
+  if(scene.sun&&(!isRecord(scene.sun.state)||!isRecord(scene.sun.lighting)))delete scene.sun;
+  return scene;
+}
+
 function sanitizeNamedViews(value: unknown): Tomo3DNamedView[] | undefined {
   if (!Array.isArray(value)) return undefined;
   return (value as unknown[]).flatMap((entry, i) => {
     if (!isRecord(entry)) return [];
     return [
       {
+        ...(entry.scene!==undefined?{scene:sceneMetadata(entry.scene)}:{}),
         ...(entry.render!==undefined?{render:readRenderView(entry.render)}:{}),
         id: nonEmptyString(entry["id"]) ?? `view_${i + 1}`,
         name: nonEmptyString(entry["name"]) ?? `View ${i + 1}`,

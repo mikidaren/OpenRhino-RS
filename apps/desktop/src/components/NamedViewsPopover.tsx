@@ -4,6 +4,7 @@ import { Bookmark, Camera, Trash2 } from "lucide-react";
 import type { AppLanguage } from "../i18n/index";
 
 export interface NamedViewBookmark {
+  scene?:import("../scenes/model").SceneData;
   render?:import("../core/projectIO").RenderViewSettings;
   id: string;
   name: string;
