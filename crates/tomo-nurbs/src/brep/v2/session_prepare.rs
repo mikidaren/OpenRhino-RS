@@ -93,7 +93,7 @@ impl KernelSessionV2 {
             SplitMixedSurfaces { patch, plane, outputs } => {
                 self.prepare_mixed_cut(patch, plane, outputs)
             }
-            cmd @ (Boolean { .. } | BooleanMany { .. } | SplitSolid { .. } | CutOpening { .. }) => {
+            cmd @ (Boolean { .. } | BooleanMany { .. } | BooleanSets { .. } | SplitSolid { .. } | CutOpening { .. }) => {
                 self.prepare_boolean_command(cmd)
             }
             PlanarSrf {id,profile} => self.prepare_unbound_profile(session_document::AuthoredPrimitiveV2::PlanarSrf {id,profile}),

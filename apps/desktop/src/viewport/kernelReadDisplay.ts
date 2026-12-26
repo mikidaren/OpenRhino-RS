@@ -285,7 +285,7 @@ export class KernelReadDisplay {
   }
 
   clip(planes:THREE.Plane[]) {
-    if(planes.length)this.#retireUnionMask?.();
+    if(planes!==this.#wire.clippingPlanes&&(planes.length||this.#wire.clippingPlanes?.length))this.#retireUnionMask?.();
     if(Boolean(this.#wire.clippingPlanes?.length)!==Boolean(planes.length)){
       this.#curveClipEpoch++;
       this.#commandSelectionEpoch++;
@@ -817,14 +817,55 @@ export class KernelReadDisplay {
     };
   }
 
-  /** All-or-nothing presentation mask for a native union replacement.
-   * A new projection, selection, mode or clip state retires the mask. */
-  maskUnionReplacementV2(view:KernelReadProjectionV2,operands:readonly string[],onRetired:()=>void){
-    if(this.#frameV2!==view||view.documentGraph||!this.#surface.colorWrite||!this.#surface.depthWrite||
-      !this.group.parent||!objectVisible(this.group)||
-      this.#wire.clippingPlanes?.length||this.#localOverlays.length||this.#activeMasks.size||
-      this.#retireUnionMask||operands.length<3||operands.length>16||
-      [...operands].some(id=>typeof id!=="string"||!id.trim())||new Set(operands).size!==operands.length)return;
+  /** The retained cutting roots remain visible and pick-identical, but a
+   * preview of the enclosed Split piece must not be occluded by their depth
+   * buffer. Clone material(s), never the resident geometry or shared style. */
+  #translucentBooleanContextV2(view:KernelReadProjectionV2,id:string,row:BodyResident){
+    const entry=(object:THREE.Mesh|THREE.LineSegments,opacity:number)=>{
+      const original=object.material,order=object.renderOrder;
+      const clones=(Array.isArray(original)?original:[original]).map(m=>{
+        const copy=m.clone();
+        copy.opacity=Math.min(opacity,m.opacity);
+        copy.transparent=true;copy.depthWrite=false;
+        copy.clippingPlanes=m.clippingPlanes;
+        return copy;
+      });
+      const replacement=Array.isArray(original)?clones:clones[0];
+      const contextOrder=Math.min(order,-1);
+      object.material=replacement;object.renderOrder=contextOrder;
+      return {
+        current:()=>object.material===replacement&&object.renderOrder===contextOrder&&
+          clones.every(m=>m.transparent&&!m.depthWrite),
+        restore(){
+          if(object.material===replacement)object.material=original;
+          if(object.renderOrder===contextOrder)object.renderOrder=order;
+          for(const clone of clones)clone.dispose();
+        },
+      };
+    };
+    const surface=entry(row.surface,.18),wire=entry(row.wire,.65);
+    return {
+      current:()=>this.#frameV2===view&&this.#bodyById.get(id)===row&&objectVisible(row.surface)&&surface.current()&&wire.current(),
+      restore(){surface.restore();wire.restore();},
+    };
+  }
+
+  /** All-or-nothing presentation mask. A new projection, selection,
+   * display mode or clip state retires the mask. For a native Boolean
+   * receipt the targets are the actual changed/consumed whole roots. */
+  maskUnionReplacementV2(view:KernelReadProjectionV2,operands:readonly string[],onRetired:()=>void,nativeReceipt=false,retained:readonly string[]=[]) {
+    const planes=this.#wire.clippingPlanes;
+    if(this.#frameV2!==view||view.documentGraph?.status==="unavailable"||
+      (!nativeReceipt&&(view.documentGraph||!this.#surface.colorWrite||!this.#surface.depthWrite||planes?.length))||
+      !this.group.parent||!objectVisible(this.group)||this.#localOverlays.length||this.#activeMasks.size||
+      this.#retireUnionMask||operands.length<(nativeReceipt?1:3)||operands.length>16||
+      [...operands].some(id=>typeof id!=="string"||!id.trim()||this.#native?.modelStyle(id)?.locked)||
+      new Set(operands).size!==operands.length||
+      (!nativeReceipt&&retained.length>0)||operands.length+retained.length>16||
+      new Set(retained).size!==retained.length||retained.some(id=>operands.includes(id)))return;
+    // Validate every contextual root before changing any resident or mask.
+    const contextRows=retained.map(id=>this.#bodyById.get(id));
+    if(contextRows.some((row,i)=>!row||!objectVisible(row.surface)||this.#native?.modelStyle(retained[i])?.locked))return;
     const masks=operands.map(id=>this.maskV2(view,id));
     if(masks.some(m=>!m))return;
     const valid=masks.flatMap(m=>m?[m]:[]);
@@ -833,18 +874,25 @@ export class KernelReadDisplay {
       for(const m of valid)m.restore();
       return;
     }
+    const contexts=contextRows.map((row,i)=>this.#translucentBooleanContextV2(view,retained[i],row!));
     let live=true;
     const restore=()=>{
       if(!live)return;
       live=false;
       if(this.#retireUnionMask===retire)this.#retireUnionMask=undefined;
+      for(const context of contexts)context.restore();
       for(const m of valid)m.restore();
     };
     const retire=()=>{restore();onRetired();};
     this.#retireUnionMask=retire;
-    return {maskedIds:Object.freeze([...operands]),current:()=>live&&this.#retireUnionMask===retire&&
-      this.#activeMasks.size===valid.length&&valid.every(m=>m.current())&&
-      !!this.group.parent&&!this.#wire.clippingPlanes?.length&&objectVisible(this.group),restore};
+    const clipping=(planes??[]).map(plane=>plane.clone());
+    const clippingCurrent=()=>{
+      const current=this.#wire.clippingPlanes??[];
+      return current.length===clipping.length&&clipping.every((plane,i)=>plane.equals(current[i]));
+    };
+    return {maskedIds:Object.freeze([...operands]),planes,current:()=>live&&this.#retireUnionMask===retire&&
+      this.#activeMasks.size===valid.length&&valid.every(m=>m.current())&&contexts.every(c=>c.current())&&
+      !!this.group.parent&&clippingCurrent()&&objectVisible(this.group),restore};
   }
 
   #hit(ray:THREE.Raycaster,camera:THREE.Camera,ordinary:THREE.Object3D[],

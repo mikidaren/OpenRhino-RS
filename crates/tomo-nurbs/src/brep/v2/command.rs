@@ -27,6 +27,16 @@ pub struct EdgeTargetV2 {
     pub edge: EdgeId,
 }
 
+/// Explicit two-stage selection for solid Booleans. Split preserves cutters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BooleanSetOpV2 {
+    Union,
+    Difference,
+    Intersection,
+    Split,
+}
+
 /// A sealed shell needs a fresh nested shell ID. Open-face shelling instead
 /// joins the exterior and interior at the rims; there is no nested void shell.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -727,11 +737,20 @@ pub enum KernelCommandV2 {
         left: BodyId,
         right: BodyId,
     },
-    /// Ordered, connected exact union of three through sixteen loose solids.
+    /// Ordered exact Boolean of two through sixteen solids (first stock for Difference).
     BooleanMany {
         operation: super::boolean::ops::BooleanOpV2,
         #[serde(deserialize_with = "read_boolean_operands")]
         operands: Vec<BodyId>,
+    },
+    /// Two explicit ordered sets, selected in consecutive command stages.
+    /// Difference/Intersection consume tools; Split preserves the cutters.
+    BooleanSets {
+        operation: BooleanSetOpV2,
+        #[serde(deserialize_with = "read_boolean_set")]
+        targets: Vec<BodyId>,
+        #[serde(deserialize_with = "read_boolean_set")]
+        tools: Vec<BodyId>,
     },
     /// Split two certified open sheets in their common frame. The result
     /// slots are [NURBS, plane] × [low, high] in each source chart.
@@ -872,20 +891,26 @@ impl<'de> Deserialize<'de> for KernelCommandV2 {
     }
 }
 
+fn read_boolean_set<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<BodyId>, D::Error> { read_bounded_boolean_operands(d, 1) }
+
 fn read_boolean_operands<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<BodyId>, D::Error> {
-    struct Operands;
+    read_bounded_boolean_operands(d, 2)
+}
+
+fn read_bounded_boolean_operands<'de, D: serde::Deserializer<'de>>(d: D, minimum: usize) -> Result<Vec<BodyId>, D::Error> {
+    struct Operands(usize);
     impl<'de> serde::de::Visitor<'de> for Operands {
         type Value = Vec<BodyId>;
         fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("3 through 16 ordered body IDs")
+            write!(f, "{} through 16 ordered body IDs", self.0)
         }
         fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
             let mut ids = Vec::new();
             while ids.len() < 16 {
                 match seq.next_element()? {
                     Some(id) => ids.push(id),
-                    None => return if ids.len() >= 3 { Ok(ids) } else {
-                        Err(serde::de::Error::custom("boolean_many needs at least 3 operands"))
+                    None => return if ids.len() >= self.0 { Ok(ids) } else {
+                        Err(serde::de::Error::custom("too few Boolean operands"))
                     },
                 }
             }
@@ -895,7 +920,7 @@ fn read_boolean_operands<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<B
             Ok(ids)
         }
     }
-    d.deserialize_seq(Operands)
+    d.deserialize_seq(Operands(minimum))
 }
 
 fn read_array_ids<'de,D:serde::Deserializer<'de>>(d:D)->Result<Vec<BodyId>,D::Error>{
@@ -933,7 +958,7 @@ impl KernelCommandV2 {
             | Remove { .. } | SetPlacement { .. } | Move { .. } | MoveMm { .. } | Rotate { .. }
             | Scale1d { .. } | Scale2d { .. } | Scale3d { .. } | Mirror { .. } | Orient2Pt { .. } | Orient3Pt { .. } | Scale1dReference { .. } | Scale2dReference { .. } | Mirror3Pt { .. }
             | Copy { .. } | ArrayLinear { .. } | ArrayPolar { .. } | ArrayCrv { .. } | OffsetFace { .. } | PartitionFaceRect { .. } | InsetFace { .. } | PushPull { .. } | PushPullWithMode { .. } | MoveEdge { .. }
-            | Cap { .. } | Boolean { .. } | BooleanMany { .. } | SplitSolid { .. } | CutOpening { .. } | CutPlanarWallOpening { .. } | MovePlanarWallOpening { .. } | CutPlanarWallOpeningMm { .. } | MovePlanarWallOpeningMm { .. }
+            | Cap { .. } | Boolean { .. } | BooleanMany { .. } | BooleanSets { .. } | SplitSolid { .. } | CutOpening { .. } | CutPlanarWallOpening { .. } | MovePlanarWallOpening { .. } | CutPlanarWallOpeningMm { .. } | MovePlanarWallOpeningMm { .. }
             | SplitMixedSurfaces { .. } | SplitHeightfieldByPlane { .. }
             | FilletEdge { .. } | FilletEdgeChain { .. } | VariableFilletEdge { .. } | ChamferEdge { .. } | ChamferEdgeStar { .. }
             | ShellSolid { .. } | ShellWithOpenings { .. } | ShellBetween { .. }

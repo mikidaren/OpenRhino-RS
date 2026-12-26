@@ -171,12 +171,11 @@ fn p2b_commands_split_persists_cutter_closed_pieces_and_exact_lineage() {
 }
 
 #[test]
-fn p2b_commands_refuses_unproved_contacts_stale_unknown_and_missing_without_changes() {
+fn p2b_commands_refuses_stale_unknown_and_duplicate_without_changes() {
     let mut s = session(prism("b", [6., 1., 1.], [8., 3., 3.]));
     let original = state(&s);
     let initial_depth = s.history_depths();
     assert!(s.execute_at(1, cmd("union")).is_err());
-    assert!(s.execute(cmd("difference")).is_err());
     for input in [
         r#"{"type":"boolean","operation":"union","left":"a","right":"a"}"#,
         r#"{"type":"boolean","operation":"intersection","left":"a","right":"no_such_body"}"#,
@@ -191,6 +190,26 @@ fn p2b_commands_refuses_unproved_contacts_stale_unknown_and_missing_without_chan
     assert_eq!(s.revision(), 2);
     assert_eq!(initial_depth, s.history_depths());
     assert_eq!(original, state(&s));
+}
+
+#[test]
+fn p2b_face_touch_is_legal_and_atomic() {
+    let mut s = session(prism("b", [6., 1., 1.], [8., 3., 3.]));
+    let original = state(&s);
+    s.execute(cmd("union")).unwrap();
+    assert_eq!(s.entities().count(), 1);
+    assert!((volume(&s,"a")-128.).abs()<1e-9);
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(state(&s), original);
+    let before=s.export_checkpoint_json().unwrap();
+    assert_eq!(s.execute(cmd("difference")).unwrap().output,KernelOutputV2::Unchanged);
+    assert_eq!(s.export_checkpoint_json().unwrap(),before);
+    assert_eq!(s.entities().count(), 2);
+    assert_eq!(volume(&s,"a"),120.);
+    s.execute(cmd("intersection")).unwrap();
+    assert_eq!(s.entities().count(), 0);
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(state(&s),original);
 }
 
 #[test]
