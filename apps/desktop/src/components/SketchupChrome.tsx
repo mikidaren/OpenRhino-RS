@@ -21,7 +21,12 @@ export function SketchupTopToolbar({language, onRunCommand, onToggleOsnap, osnap
     {groups.map(group=><div className="su-top-tools__group" key={group[0][0]}>
       {group.map(([command,zhLabel,enLabel,Icon])=>{
         const label=zh?zhLabel:enLabel;
-        return <button key={command} type="button" title={label} aria-label={label} onClick={()=>onRunCommand(command)}>
+        return <button key={command} type="button" title={label} aria-label={label} onClick={event=>{
+          onRunCommand(command);
+          if(event.detail && (command==="Top" || command==="Perspective" || command==="ZoomExtents")){
+            event.currentTarget.ownerDocument.querySelector<HTMLCanvasElement>("canvas[data-model-viewport=true]")?.focus({preventScroll:true});
+          }
+        }}>
           <Icon size={17} strokeWidth={1.8}/>
         </button>;
       })}
