@@ -66,3 +66,52 @@ it("NurbsCurve bare is an actual control point command, while a named weighted s
   expect(draft.step({kind:"finish"})).toEqual({prepareRequest:{type:"curve_points",bodyId:"drawn",points:[{x:0,y:0,z:0},{x:1,y:1,z:0},{x:2,y:1,z:0},{x:3,y:0,z:0}],mode:"controls",closed:false}});
   expect(prepareExactCurveV2("NurbsCurve",explicit,"mm","weighted",exactFrameFromCPlaneV2(WORLD_TOP_CPLANE))).toMatchObject({type:"nurbs_curve",degree:2,controls:[[0,0,0,1],[1,1,0,2],[2,0,0,1]]});
 });
+
+it("finishes a short control curve at its preview degree and grows to the requested degree",()=>{
+  const pts=[[0,0,0],[2,4,0],[4,0,0],[6,0,0],[8,0,0]] as const;
+  let draft=commands.Curve.start("Degree=4",context)!;
+  for(let i=0;i<pts.length;i++){
+    const point=[...pts[i]] as [number,number,number];
+    const preview=draft.preview?.(point)?.curves[0]?.points;
+    draft=advance(draft,{kind:"point",point});
+    if(i===0)continue;
+    expect(draft.canFinish).toBe(true);
+    expect(draft.acceptedPreview?.()?.curves[0]?.points).toEqual(preview);
+    expect(draft.step({kind:"finish"})).toMatchObject({prepareRequest:{degree:i,closed:false,mode:"controls"}});
+    if(i===1)expect(preview?.[32]).toEqual({x:1,y:2,z:0});
+    if(i===4)expect(preview?.[16]).toEqual({x:2,y:1.6875,z:0});
+  }
+  const back=advance(draft,{kind:"text",text:"U"});
+  expect(back.step({kind:"finish"})).toMatchObject({prepareRequest:{degree:3}});
+  expect(back.step({kind:"text",text:"Close"})).toMatchObject({prepareRequest:{degree:3,closed:true}});
+  const a=advance(commands.InterpCrv.start("Degree=3",context)!,{kind:"point",point:[0,0,0]});
+  expect(advance(a,{kind:"point",point:[2,4,0]}).step({kind:"finish"}))
+    .toMatchObject({prepareRequest:{mode:"interpolate",degree:3}});
+});
+
+it("keeps PersistentClose in preview and commit as points change, including Undo and a repeated seam",()=>{
+  const start=commands.Curve.start("_PersistentClose _Degree=4",context)!;
+  const a=advance(start,{kind:"point",point:[1,2,3]});
+  const b=advance(a,{kind:"point",point:[3,5,7]});
+  expect(b.canFinish).toBe(true);expect(b.options?.PersistentClose).toBe("Yes");
+  const line=b.acceptedPreview?.()?.curves[0];
+  expect(line?.closed).toBe(true);
+  expect(line?.points[0]).toEqual({x:1,y:2,z:3});
+  expect(line?.points[32]).toEqual({x:3,y:5,z:7});
+  expect(line?.points[64]).toEqual(line?.points[0]);
+  expect(b.step({kind:"finish"})).toMatchObject({prepareRequest:{closed:true,mode:"controls",degree:1}});
+  const ghost=b.preview?.([4,1,9])?.curves[0];
+  const c=advance(b,{kind:"point",point:[4,1,9]});
+  expect(c.acceptedPreview?.()?.curves[0]).toEqual(ghost);
+  expect(c.step({kind:"text",text:"Close"})).toMatchObject({prepareRequest:{closed:true,degree:2}});
+  const back=advance(advance(c,{kind:"text",text:"Degree=5"}),{kind:"text",text:"U"});
+  expect(back.acceptedPreview?.()?.curves[0]).toEqual(line);
+  const opened=advance(c,{kind:"text",text:"PersistentClose=No"});
+  expect(opened.step({kind:"finish"})).toMatchObject({prepareRequest:{closed:false,degree:2}});
+  const seam=advance(advance(opened,{kind:"text",text:"_P"}),{kind:"point",point:[1,2,3]});
+  expect(seam.acceptedPreview?.()?.curves[0]).toEqual(ghost);
+  expect(seam.step({kind:"finish"})).toMatchObject({prepareRequest:{closed:true,degree:2,points:[
+    {x:1,y:2,z:3},{x:3,y:5,z:7},{x:4,y:1,z:9}]}});
+  expect(commands.Polyline.start("PersistentClose",context)).toBeUndefined();
+  expect(commands.InterpCrv.start("PersistentClose",context)).toBeUndefined();
+});

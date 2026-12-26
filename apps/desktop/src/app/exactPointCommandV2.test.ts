@@ -1,7 +1,12 @@
 import {expect,it,vi} from "vitest";
-import type {InteractiveSessionState} from "../types/blueprint";
+import type {CameraPreset,InteractiveSessionState} from "../types/blueprint";
 import {WORLD_TOP_CPLANE} from "../viewport/cplane";
 import {startExactPointCommandV2,type ExactPointDefinitionV2} from "./exactPointCommandV2";
+import {rectanglePolygonExactPointCommandsV2 as shape} from "./rectanglePolygonExactPointCommandsV2";
+import {standalonePointV2} from "./standalonePointV2";
+import {createExactAppSessionV2} from "./exactAppSessionV2";
+import {DocumentStore} from "./documentStore";
+import {repeatCommand} from "./commands/dispatch/repeatCommand";
 
 const start:ExactPointDefinitionV2["start"]=()=>({
   prompt:"First point?",points:[],
@@ -71,4 +76,87 @@ it("invalid hover removes only the cursor-dependent preview, preserving accepted
   capture.hover?.([6,7,0]);
   expect(capture.preview([6,7,0])?.guideLines).toHaveLength(1);
   expect(f.execute).not.toHaveBeenCalled();
+});
+
+
+function capture(definition:ExactPointDefinitionV2,name:string,raw:string,operation:ReturnType<typeof createExactAppSessionV2>){
+  let mode:InteractiveSessionState|null=null, pane:CameraPreset="top";
+  const log=vi.fn();
+  startExactPointCommandV2(definition,{name,raw,context:{id:"fixture",plane:WORLD_TOP_CPLANE,units:"m"},
+    operation,eligible:()=>true,current:()=>true,session:()=>mode,setSession:next=>{mode=next;},readPane:()=>pane,log});
+  const session=()=>mode!;
+  const interactive=()=>session().exactCurveConstruction!;
+  const finish=()=>repeatCommand({interactive:session,finishInteractive:()=>interactive().finish!(),finishFeature:()=>false,
+    creasePending:()=>false,finishSubd:()=>false,promptOpen:()=>false,pendingCommand:()=>null,last:()=>null,
+    markRepeating:()=>{},issue:async()=>{},log});
+  return {session,interactive,log,finish,pick(p:[number,number,number],preset:CameraPreset=pane){
+    pane=preset;interactive().point(p,{session:session(),pane,generation:0});
+  }};
+}
+
+it("preserves Polygon live Flip and NumSides past point Undo and a different viewport",async()=>{
+  const lease={documentId:"doc",revision:2},execute=vi.fn().mockResolvedValue({kind:"published"});
+  const owner={controller:{execute}};
+  const command=capture(shape.Polygon,"Polygon","_Edge _NumSides=6",{current:()=>lease,active:()=>owner} as never);
+  command.pick([0,0,0]);
+  command.interactive().text("Flip=Yes");
+  command.interactive().text("NumSides=5");
+  command.interactive().text("Undo");
+  expect(command.session().pickedPoints).toEqual([]);
+  command.pick([2,4,1],"front");
+  expect(command.session().options).toMatchObject({NumSides:"5",Flip:"Yes"});
+  expect(command.session().centerArcPlane).toMatchObject({origin:[2,4,1],yAxis:[0,0,1]});
+  command.pick([5,4,1],"front");
+  await Promise.resolve();
+  expect(execute).toHaveBeenCalledTimes(1);
+  const committed=execute.mock.calls[0]![1];
+  expect(committed).toMatchObject({type:"polyline",closed:true});
+  expect(committed.points).toHaveLength(5);
+  expect(committed.points.slice(0,2)).toEqual([{x:2,y:4,z:1},{x:5,y:4,z:1}]);
+  for(const p of committed.points.slice(2)){expect(p.y).toBe(4);expect(p.z).toBeLessThan(1);}
+});
+
+it("empty Enter exits point picking without opening the kernel, but accepts Polygon's default sides",()=>{
+  const ensure=vi.fn(),operation={current:()=>undefined,active:()=>undefined,ensure} as never;
+  const point=capture(standalonePointV2,"Point","",operation);
+  expect(point.session().canFinishWithEnter).toBe(true);
+  point.finish();
+  expect(point.session()).toBeNull();
+  const polygon=capture(shape.Polygon,"Polygon","",operation);
+  polygon.finish();
+  expect(polygon.session().options.NumSides).toBe("6");
+  expect(polygon.session().prompt).toContain("Center point");
+  expect(ensure).not.toHaveBeenCalled();
+});
+
+it.each(["warmup","open"] as const)("cold final point: recovers only the pre-request warmup failure, not deployed %s requests",async fail=>{
+  const calls:string[][]=[],store=new DocumentStore("m");
+  const operation=createExactAppSessionV2(store,false,()=>{
+    const first=!calls.length, client:string[]=[];
+    calls.push(client);let revision=0;
+    return {
+      dispose(){client.push("dispose");},
+      async warmup(){client.push("warmup");if(first&&fail==="warmup")throw Error("transient startup");},
+      async send(input){
+        const {op,documentId}=JSON.parse(input);client.push(op);
+        if(op==="open"&&fail==="open")return {kind:"transportError",code:"kernelUnavailable",uncertain:true};
+        const base_revision=revision;
+        if(op==="execute")revision++;
+        const result=op==="read"?{op,undoDepth:revision,redoDepth:0,views:[]}:
+          op==="execute"?{op,reply:{revision,base_revision}}:{op};
+        return {kind:"reply",output:JSON.stringify({protocolVersion:2,ok:true,documentId,revision,result})};
+      },
+    };
+  },()=>"doc");
+  const command=capture(shape.Rectangle,"Rectangle","",operation);
+  command.pick([1,2,0]);command.pick([3,4,0]);
+  if(fail==="warmup"){
+    await vi.waitFor(()=>expect(command.session()).toBeNull());
+    expect(calls).toEqual([["warmup","dispose"],["warmup","open","read","execute","read"]]);
+    expect(operation.current()?.revision).toBe(1);
+  }else{
+    await vi.waitFor(()=>expect(command.log).toHaveBeenCalledWith("error",expect.stringContaining("cannot accept")));
+    expect(calls).toEqual([["warmup","open"]]);
+    expect(command.session().pickedPoints).toEqual([[1,2,0]]);
+  }
 });

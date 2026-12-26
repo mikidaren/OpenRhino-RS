@@ -145,7 +145,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     interactive: true,
   }),
   c({
-    name: "Arc", aliases: [], category: "Curve",
+    name: "Arc", aliases: ["A"], category: "Curve",
     options: [
       opt("Radius", "number", "5"),
       opt("Center", "vec3", "0,0,0"),
@@ -198,7 +198,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     name: "Curve", aliases: ["Crv"], category: "Curve", interactive: true,
   }),
   c({
-    name: "InterpCrv", aliases: ["InterpCurve"], category: "Curve",
+    name: "InterpCrv", aliases: ["InterpCurve", "IC"], category: "Curve",
     interactive: true,
   }),
   c({
@@ -233,7 +233,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     options: [opt("Distance", "string", "")],
   }),
   c({
-    name: "Extend", aliases: ["ExtendCrv", "et"], category: "Curve",
+    name: "Extend", aliases: ["ExtendCrv", "et", "EXD"], category: "Curve",
     options: [opt("Length", "number", "5"), opt("AtEnd", "bool", "true")],
   }),
   c({
@@ -780,7 +780,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     name: "Join", aliases: ["J"], category: "Solid",
   }),
   c({
-    name: "Explode", aliases: ["Expl", "ex"], category: "Transform",
+    name: "Explode", aliases: ["Expl", "ex", "X"], category: "Transform",
   }),
   c({
     name: "Delete", aliases: ["Del"], category: "Transform",
@@ -2080,11 +2080,11 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "SimplifyCrv", aliases: [], category: "Curve", options: [opt("Tolerance", "number", "0.1")] }),
   c({ name: "Slab", aliases: [], category: "Solid", options: [opt("Width", "number", "24"), opt("Depth", "number", "16"), opt("Thickness", "number", "0.8"), opt("Elevation", "number", "0")] }),
   c({ name: "Smooth", aliases: [], category: "Edit", options: [opt("Iterations", "number", "2"), opt("Strength", "number", "0.4")] }),
-  c({ name: "Split", aliases: [], category: "Edit", options: [opt("Axis", "string", "z"), opt("Point", "vec3", "0,0,0")] }),
+  c({ name: "Split", aliases: ["SP"], category: "Edit", options: [opt("Axis", "string", "z"), opt("Point", "vec3", "0,0,0")] }),
   c({ name: "SplitDisjointMesh", aliases: [], category: "Edit", options: [] }),
   c({ name: "Sweep1", aliases: [], category: "Solid", options: [] }),
   c({ name: "Sweep2", aliases: [], category: "Solid", options: [] }),
-  c({ name: "Trim", aliases: [], category: "Edit", options: [opt("Axis", "string", "z"), opt("Point", "vec3", "0,0,0"), opt("Keep", "string", "Positive")] }),
+  c({ name: "Trim", aliases: ["TR"], category: "Edit", options: [opt("Axis", "string", "z"), opt("Point", "vec3", "0,0,0"), opt("Keep", "string", "Positive")] }),
   c({ name: "TweenCurves", aliases: [], category: "Curve", options: [opt("Count", "number", "3")] }),
   c({ name: "UnifyMeshNormals", aliases: [], category: "Edit", options: [] }),
   c({ name: "UnrollSrf", aliases: [], category: "Solid", options: [] }),

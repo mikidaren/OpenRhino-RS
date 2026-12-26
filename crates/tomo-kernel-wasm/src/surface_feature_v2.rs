@@ -3,6 +3,8 @@
 use serde::Deserialize;
 #[path = "point_curves_v2.rs"]
 pub(crate) mod point_curves;
+#[path = "spiral_curve_v2.rs"]
+mod spiral_curve;
 use std::collections::BTreeSet;
 use std::f64::consts::PI;
 use tomo_geom::{Plane,Vec3};
@@ -19,6 +21,8 @@ use tomo_nurbs::brep::v2::{
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase", deny_unknown_fields)]
 enum Feature {
     CurvePoints { body_id: BodyId, points: Vec<Vec3>, mode: point_curves::Mode, degree: Option<usize>, closed: bool },
+    Ellipse { body_id: BodyId, frame: Plane, radius_x: f64, radius_y: f64 },
+    SpiralCurve { body_id: BodyId, frame: Plane, radius_start: f64, radius_end: f64, height: f64, turns: f64, tolerance: f64 },
     Revolve { body_id: BodyId, profile: EntityIdV2, origin: Vec3, axis: Vec3, radians: f64 },
     Sweep1 { body_id: BodyId, profile: EntityIdV2, rail: EntityIdV2 },
     Sweep2 { body_id: BodyId, profile: EntityIdV2, rail_a: EntityIdV2, rail_b: EntityIdV2 },
@@ -36,8 +40,8 @@ fn curve<'a>(session:&'a KernelSessionV2, id:&EntityIdV2) -> Result<&'a Curve3D,
 pub(crate) fn prepare_surface_feature(session:&KernelSessionV2, raw:&str) -> Result<KernelCommandV2,String> {
     let feature:Feature=serde_json::from_str(raw).map_err(|e|e.to_string())?;
     let body_id=match &feature {
-        Feature::CurvePoints{body_id,..}|Feature::Revolve{body_id,..}|Feature::Sweep1{body_id,..}|Feature::Sweep2{body_id,..}
-        |Feature::ExtrudeCurve{body_id,..}|Feature::OffsetCurve{body_id,..}
+        Feature::CurvePoints{body_id,..}|Feature::Ellipse{body_id,..}|Feature::Revolve{body_id,..}|Feature::Sweep1{body_id,..}|Feature::Sweep2{body_id,..}
+        |Feature::SpiralCurve{body_id,..}|Feature::ExtrudeCurve{body_id,..}|Feature::OffsetCurve{body_id,..}
         |Feature::PlanarSrfCurves{body_id,..}|Feature::LoftCurves{body_id,..}=>body_id
     };
     if body_id.0.is_empty() || body_id.0.len()>128 || body_id.0.trim()!=body_id.0 || body_id.0.chars().any(char::is_control)
@@ -51,6 +55,10 @@ pub(crate) fn prepare_surface_feature(session:&KernelSessionV2, raw:&str) -> Res
     Ok(match feature {
         Feature::CurvePoints { body_id, points, mode, degree, closed } =>
             point_curves::prepare(EntityIdV2(body_id.0), points, mode, degree, closed)? ,
+        Feature::Ellipse { body_id, frame, radius_x, radius_y } =>
+            ellipse(EntityIdV2(body_id.0), frame, radius_x, radius_y)?,
+        Feature::SpiralCurve { body_id, frame, radius_start, radius_end, height, turns, tolerance } =>
+            spiral_curve::prepare(EntityIdV2(body_id.0), frame, radius_start, radius_end, height, turns, tolerance)?,
         Feature::ExtrudeCurve { body_id,profile,frame,distance,solid,both_sides,authored } =>
             extrude(body_id,curve(session,&profile)?,frame,distance,solid,both_sides,authored)?,
         Feature::OffsetCurve { body_id,profile,frame,side_point,distance } =>
@@ -73,6 +81,30 @@ pub(crate) fn prepare_surface_feature(session:&KernelSessionV2, raw:&str) -> Res
                 rail1:curve(session,&rail_a)?.clone(),rail2:curve(session,&rail_b)?.clone(),
                 section:curve(session,&profile)?.clone() }
         }
+    })
+}
+
+fn ellipse(
+    id: EntityIdV2, frame: Plane, radius_x: f64, radius_y: f64,
+) -> Result<KernelCommandV2, String> {
+    let frame = RigidPlacement::try_from(frame).map_err(|e| e.to_string())?.frame();
+    if ![radius_x, radius_y].into_iter().all(|r| r.is_finite() && r > 0.) {
+        return Err("Ellipse semiaxes must be positive and finite.".into());
+    }
+    // Affine image of the exact rational unit circle, with unchanged weights
+    // and knots. The saved spline is the conic itself, not a sampled fit.
+    let circle = NurbsCurve::circle_on_plane(Plane::xy(), 1.).map_err(|e| e.to_string())?;
+    let controls: Vec<_> = circle.control_points.iter().map(|p| {
+        let q = frame.point_at(p.pos.x * radius_x, p.pos.y * radius_y);
+        [q.x, q.y, q.z, p.weight]
+    }).collect();
+    if !controls.iter().flatten().all(|v| v.is_finite())
+        || controls[0] == controls[4] || controls[2] == controls[6]
+    {
+        return Err("Ellipse semiaxes cannot be represented at this location.".into());
+    }
+    Ok(KernelCommandV2::NurbsCurve {
+        id, degree: circle.degree, knots: circle.knots, controls, closed: true,
     })
 }
 
