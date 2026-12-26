@@ -13,8 +13,8 @@ function railButtonMarkup(html: string, id: string): string {
 }
 
 describe("RhinoPanelIcon", () => {
-  it("renders every registered panel ID (35) as a distinct, accessible-hidden SVG", () => {
-    expect(allIds).toHaveLength(35);
+  it("renders every registered panel ID (36) as a distinct, accessible-hidden SVG", () => {
+    expect(allIds).toHaveLength(36);
     const markups = allIds.map(id => {
       const html = renderToStaticMarkup(<RhinoPanelIcon id={id} />);
       expect(html).toContain(`data-rhino-panel-icon="${id}"`);

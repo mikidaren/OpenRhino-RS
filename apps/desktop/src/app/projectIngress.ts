@@ -1,3 +1,4 @@
+import { unpack } from "../tomoAsset/archive";
 import { isTomo3DProjectFileName, probesProjectFile } from "../core/projectFileNames";
 import { MAX_KERNEL_PROJECT_BYTES, oversizedSessionJson } from "./projectSizeProbe";
 import type { ChangeEvent } from "react";
@@ -13,6 +14,7 @@ export type ConfirmedExactNewV2 = Readonly<{
 export type ApplyProject = (ticket:OpenTicket,payload:OpenProjectPayload,sourceName?:string,creating?:boolean,v2Archive?:string,confirmedNew?:ConfirmedExactNewV2)=>Promise<boolean>;
 type CadGeometry = {meshes:TriMeshData[];curves:CurveData[]};
 type ProjectIngress = {
+  restoreAssets?:(assets?:import("../tomoAsset/archive").ProjectAssets)=>void;
   beginOpen:()=>OpenTicket; beginDocumentIntent:ReturnType<typeof createOpenGate>; applyTomo3DProject:ApplyProject;
   importGrasshopperFile:(file:File,ticket?:OpenTicket)=>Promise<boolean>;
   importReferenceImage:(file:File)=>Promise<void>;
@@ -44,7 +46,7 @@ async function hasTomoWriterMeta(file:File):Promise<boolean>{
   }catch{return false;}
 }
 export function createProjectIngress({
-  beginOpen,beginDocumentIntent,applyTomo3DProject,importGrasshopperFile,importReferenceImage,
+  restoreAssets,beginOpen,beginDocumentIntent,applyTomo3DProject,importGrasshopperFile,importReferenceImage,
   importStep,importNativeRhino,captureNativeRhino,openCadFile,openSkpFile,handleImportedGeometry,tomo3dmLabel,log,setStatus,
 }:ProjectIngress) {
   // Empty input has no route. Otherwise only a recognized native header claims it.
@@ -89,6 +91,19 @@ export function createProjectIngress({
 
   // Return false only for plain non-project JSON in the shared importer.
   async function routeProjectFile(ticket: OpenTicket, file: File, allowCad = false) {
+    let packageAssets:import("../tomoAsset/archive").ProjectAssets|undefined;
+    if(/\.tomo3d$/i.test(file.name)){
+      try {
+        const {project,assets}=await unpack(file);
+        if(!ticket.current())return true;
+        if(project.size>MAX_KERNEL_PROJECT_BYTES||!restoreAssets)throw Error();
+        packageAssets=assets;
+        file=new File([project],file.name+".json");
+      } catch {
+        if(ticket.current())log("error","Open: invalid TOMO Asset package.");
+        return true;
+      }
+    }
     let legacyInput:Pick<File,"name"|"text">=file;
     if (file.size>MAX_KERNEL_PROJECT_BYTES && probesProjectFile(file.name)) {
       try {
@@ -119,7 +134,7 @@ export function createProjectIngress({
       const decoded=decode(body);
       if(decoded.kind==="error"){log("error","Open: "+decoded.message);return true;}
       if(decoded.kind==="session") {
-        await applyTomo3DProject(ticket,{kind:"legacy",project:decoded.archive.projectMetadata},file.name,false,body);
+        if(await applyTomo3DProject(ticket,{kind:"legacy",project:decoded.archive.projectMetadata},file.name,false,body)&&ticket.current())restoreAssets?.(packageAssets);
         return true;
       }
     }
@@ -131,7 +146,7 @@ export function createProjectIngress({
       return true;
     }
     if (read.kind === "cad") return false;
-    await applyTomo3DProject(ticket, read.payload, file.name);
+    if(await applyTomo3DProject(ticket, read.payload, file.name)&&ticket.current())restoreAssets?.(packageAssets);
     return true;
   }
 

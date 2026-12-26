@@ -1,0 +1,192 @@
+.ta {
+  font: 12px/1.4 system-ui;
+  color: var(--text-1, #26323d);
+  background: var(--bg-1, #fff);
+  --ta-line: var(--line, #d8dfe5);
+  --ta-accent: #126c73;
+}
+.ta button,
+.ta input:not([hidden]),
+.ta select {
+  font: inherit;
+  min-width: 0;
+  color: inherit;
+  border: 1px solid var(--ta-line);
+  border-radius: 5px;
+  background: var(--bg-2, #f7f8fa);
+  padding: 5px 7px;
+}
+.ta input[type="color"] {
+  width: 32px;
+  padding: 2px;
+}
+.ta button {
+  display: inline-flex;
+  justify-content: center;
+  gap: 5px;
+  align-items: center;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ta button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.ta button:is(:hover, [aria-pressed="true"]) {
+  border-color: #269aa3;
+  background: #28aab51c;
+}
+.ta button.ta-primary {
+  background: var(--ta-accent);
+  color: white;
+}
+.ta-row,
+.ta header,
+.ta-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ta-row {
+  flex-wrap: wrap;
+}
+.ta-row input:not([type="color"]) {
+  flex: 1;
+  width: 100px;
+}
+.ta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 8px;
+  overflow: auto;
+  align-content: start;
+  padding: 2px;
+}
+.ta button.ta-tile {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  gap: 2px;
+}
+.ta-tile img {
+  width: 100%;
+  height: 92px;
+  object-fit: contain;
+}
+.ta-tile span {
+  max-width: 100%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.ta-side,
+.ta aside,
+.ta article {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.ta-strip {
+  flex: none;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--ta-line);
+  overflow: auto;
+}
+.ta-strip .ta-grid {
+  display: flex;
+  flex: 1;
+  min-width: 100px;
+  gap: 4px;
+}
+.ta-strip .ta-tile {
+  flex: 0 0 88px;
+  font-size: 10px;
+  padding: 2px;
+}
+.ta-strip img {
+  height: 37px;
+}
+.ta-strip .ta-row {
+  max-width: 45%;
+}
+.ta-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100000;
+  background: #0b18294f;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+}
+.ta-overlay section {
+  width: min(950px, 94vw);
+  height: min(735px, 92vh);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-1, #fff);
+  border-radius: 12px;
+  box-shadow: 0 16px 64px #10223542;
+  overflow: hidden;
+}
+.ta header {
+  padding: 15px 20px;
+  border-bottom: 1px solid var(--ta-line);
+  gap: 12px;
+}
+.ta header strong {
+  font-size: 17px;
+}
+.ta header span {
+  margin-right: auto;
+  opacity: 0.7;
+}
+.ta main {
+  display: grid;
+  grid-template-columns: 1fr min(296px, 45%);
+  min-height: 0;
+  flex: 1;
+}
+.ta article,
+.ta aside {
+  padding: 18px;
+  overflow: auto;
+}
+.ta article .ta-grid {
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+}
+.ta article .ta-tile img {
+  height: 120px;
+}
+.ta aside {
+  border-left: 1px solid var(--ta-line);
+  gap: 10px;
+}
+.ta aside img {
+  height: 160px;
+  object-fit: contain;
+}
+.ta aside strong {
+  flex: 1;
+}
+.ta aside label {
+  display: grid;
+  gap: 3px;
+  flex: 1 0 auto;
+  min-width: 0;
+  font-size: 12px;
+}
+.ta aside .ta-row label {
+  flex: 1;
+}
+.ta aside > label {
+  flex: none;
+}
+.ta aside label input {
+  width: 100% !important;
+  box-sizing: border-box;
+}
+.ta hr {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--ta-line);
+}

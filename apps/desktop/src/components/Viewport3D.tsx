@@ -1,3 +1,4 @@
+import {useAssetViewport} from "../tomoAsset/viewport";
 import {passesSelectionFilter,useExactRootSelectionRegistrationV2,type ExactRootSelectionReadRefV2} from "../app/useExactRootSelectionRegistrationV2";
 import {useKernelViewportPresentation} from "../viewport/useKernelViewportPresentation";
 import { createRhinoDirectionLock } from "../viewport/rhinoPointModifiers";
@@ -199,6 +200,7 @@ export interface Viewport3DProps {
   displayMode: DisplayMode;
   cameraPreset: CameraPreset;
   sceneVisibility?:import('../scenes/model').Visibility;
+  assetContext?:import("../tomoAsset/workspace").Context;
   renderCamera?:MutableRefObject<import("../render/studio").CameraSource|null>;
   cameraActionRef?: MutableRefObject<ViewportCameraActionPort|null>; onFocalLengthChange?: (mm:number|null)=>void;
   viewportLayout: ViewportLayout;
@@ -323,7 +325,7 @@ export default function Viewport3D({
   extraMeshes = EMPTY,
   extraCurves = EMPTY,
   displayMode,
-  cameraPreset, sceneVisibility, renderCamera, cameraActionRef, onFocalLengthChange,
+  cameraPreset, sceneVisibility, assetContext, renderCamera, cameraActionRef, onFocalLengthChange,
   viewportLayout, showRhinoCameraGuide=false,
   hiddenMeshIds = EMPTY,
   lockedMeshIds = EMPTY,
@@ -1643,6 +1645,8 @@ export default function Viewport3D({
   useEffect(() => { referencePlanesRef.current?.update(referenceImages ?? []); }, [referenceImages]);
   useKernelViewportPresentation({sceneVisibility,kernelRead,kernelViewportV2,displayMode,exactSelectionV2,exactMarqueeSelectionV2,
     exactSelectionIntentV2,exactSubObjectsV2,kernelBinding,exactBinding,kernelDisplayRef,quadFrames});
+  useAssetViewport(assetContext,()=>({scene:sceneRef.current,canvas:rendererRef.current?.domElement,plane:cplaneRef.current,fit:()=>cameraRig.fitViewportExtents(false,assetContext?.w.selected?{}:undefined),
+    pane:paneAtClient,ndc:ndcForClient,camera:p=>renderCamera?.current?.(p)?.camera,invalidate:quadFrames.invalidate}));
   useExactPreviewPresentationV2(sceneRef,kernelDisplayRef,kernelViewportV2?.view,exactSolidPreviewV2,exactOutputPreviewV2,quadFrames,exactUnionPreviewV2);
 
   useEffect(() => {
@@ -1989,7 +1993,7 @@ export default function Viewport3D({
         physicalEdgeSelection={physicalEdgeSelection}
       />
       {gumballMenu && !interactiveSession && aids.gumball && <GumballContextMenu position={gumballMenu} isZh={isZh} onClose={() => setGumballMenu(null)} onResetPivot={resetCustomGumballPivot} />}
-      <ViewportChrome
+      <ViewportChrome assetContext={assetContext}
         allMeshes={allMeshes}
         allCurves={allCurves}
         legacyView={kernelRead?.view}

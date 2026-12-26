@@ -2,7 +2,7 @@ import type { SubDCage } from "../core/geometry/subd";
 import type { ArchObjectProps, BlueprintGraph, CurveData, ModelingAids, TriMeshData } from "../types/blueprint";
 
 export type LayoutMode = "split" | "viewport" | "blueprint";
-export type DockTab = "properties" | "layers" | "shortcuts" | "layerStates" | "materials";
+export type DockTab = "properties" | "layers" | "shortcuts" | "layerStates" | "materials" | "assets";
 export type AidKey =
   | "gridSnap"
   | "ortho"

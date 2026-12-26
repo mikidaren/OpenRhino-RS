@@ -337,6 +337,7 @@ const PANEL_ART: Record<RhinoRightPanelId, ReactNode> = {
       <circle cx="10.5" cy="13.2" r="1.2" fill="#ffd166" />
     </>
   ),
+  TomoAsset: <g stroke="#253342" strokeWidth="1.4"><path fill="#ffca75" d="M2 7 12 2 22 7 12 12Z"/><path fill="#48b6aa" d="M2 7 12 12V22L2 17Z"/><path fill="#3993d3" d="M22 7 12 12V22L22 17Z"/></g>,
   KineticTimeline: (
     <>
       <rect x="2.6" y="4.2" width="18.8" height="15.6" rx="3" fill="#252c38" stroke="#6c7f99" strokeWidth="1" />

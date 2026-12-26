@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useSyncExternalStore,useEffect, useMemo, useRef } from "react";
 import { useState, type Dispatch, type SetStateAction } from "react";
 import { ChevronDown, MousePointer2 } from "lucide-react";
 import type { CameraPreset, CurveData, DisplayMode, TriMeshData } from "../types/blueprint";
@@ -9,7 +9,9 @@ import type { WorldAxis } from "../viewport/sketchAxis";
 import { ViewportTools } from "./ViewportTools";
 import type { Viewport3DProps } from "./Viewport3D";
 
+const emptySubscribe=()=>()=>{};
 interface ViewportChromeProps {
+  assetContext?:Viewport3DProps["assetContext"];
   allMeshes: readonly TriMeshData[];
   allCurves: readonly CurveData[];
   legacyView: KernelViewportBinding["view"] | undefined;
@@ -47,7 +49,7 @@ interface ViewportChromeProps {
   inferredAxis: WorldAxis | null;
 }
 
-export function ViewportChrome({
+export function ViewportChrome({assetContext,
   allMeshes,
   allCurves,
   legacyView,
@@ -106,6 +108,8 @@ export function ViewportChrome({
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [titleMenuAnchor]);
+  const count=()=>assetContext?.w.instances.filter(i=>!assetContext.hidden.has(i.layer)).length??0;
+  const assets=useSyncExternalStore(assetContext?.w.subscribe??emptySubscribe,count,count);
   const { objectCount, triangleCount, vertexCount, showEmpty } = useMemo(
     () => viewportHudStats(allMeshes, allCurves, legacyView, exactView, referenceImages),
     [allMeshes, allCurves, legacyView, exactView, referenceImages],
@@ -349,7 +353,7 @@ export function ViewportChrome({
       <div className="vp-hud vp-hud--bottom-left">
         <div className="vp-stats">
           <span>
-            <strong>{objectCount}</strong> objects
+            <strong>{objectCount+assets}</strong> objects
           </span>
           <span>
             <strong>{triangleCount.toLocaleString()}</strong> triangles
@@ -428,7 +432,7 @@ export function ViewportChrome({
         </span>
       </div>
 
-      {showEmpty && (
+      {showEmpty && !assets && (
         <div className="vp-empty">
           <strong>{isZh ? "开始建模" : "Start modeling"}</strong>
           <span>{isZh
