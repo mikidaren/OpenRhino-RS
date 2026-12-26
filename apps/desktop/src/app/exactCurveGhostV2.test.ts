@@ -103,3 +103,41 @@ it("prepares the effective closed degree and discards stale native samples",asyn
   ghost.invalidate();
   expect(ghost.preview(c)).toBeUndefined();
 });
+
+
+it("keeps native closed interpolation of the accepted path separate from a prospective point",async()=>{
+  const end:Pt=[4,1,3], next:Pt=[1,5,4];
+  const accepted=[...points,end];
+  const base=[{x:0,y:0,z:0},{x:4,y:1,z:3},{x:0,y:0,z:0}];
+  const extended=[{x:0,y:0,z:0},{x:1,y:5,z:4},{x:0,y:0,z:0}];
+  const sampler=vi.fn().mockResolvedValueOnce(base).mockResolvedValueOnce(extended);
+  const repaint=vi.fn(), ghost=createPointCurveGhostV2(accepted,"interpolate",3,{closed:true,sampler});
+  const short=createPointCurveGhostV2(points,"interpolate",3,{closed:true,sampler});
+  short.prepareAccepted(repaint,()=>true);
+  expect(sampler).not.toHaveBeenCalled();
+  ghost.prepareAccepted(repaint,()=>true);
+  ghost.hover(end,repaint); // Stationary cursor needs no second native fit.
+  expect(sampler).toHaveBeenCalledTimes(1);
+  expect(sampler).toHaveBeenCalledWith({points:accepted.map(([x,y,z])=>({x,y,z})),mode:"interpolate",degree:3,closed:true});
+  await tick();
+  expect(ghost.acceptedPreview()).toEqual(base);
+  ghost.hover(next,repaint);
+  expect(ghost.preview(next)).toEqual(base); // Keep the accepted loop while fitting the next one.
+  await tick();
+  expect(ghost.preview(next)).toEqual(extended);
+  ghost.invalidate();
+  expect(ghost.preview(next)).toEqual(base);
+  expect(ghost.acceptedPreview()).toEqual(base);
+});
+
+it("does not cache or repaint an accepted interpolation of a retired draft",async()=>{
+  const accepted:Pt[]=[...points,[4,1,3]];
+  const sampler=vi.fn(async()=>[{x:0,y:0,z:0},{x:4,y:1,z:3},{x:0,y:0,z:0}]);
+  const repaint=vi.fn(), ghost=createPointCurveGhostV2(accepted,"interpolate",3,{closed:true,sampler});
+  let live=true;
+  ghost.prepareAccepted(repaint,()=>live);
+  live=false;
+  await tick();
+  expect(repaint).not.toHaveBeenCalled();
+  expect(ghost.acceptedPreview()).toBeUndefined();
+});

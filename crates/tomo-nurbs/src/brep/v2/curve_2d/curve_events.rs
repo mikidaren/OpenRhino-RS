@@ -1,7 +1,7 @@
 //! Pair events and exact-support spans for finite planar primitives.
 //! The common chart is in model metres. No curve or root is tessellated.
 use super::split_extend::line_cross;
-use crate::brep::v2::projection::Dyadic;
+use crate::brep::v2::{deterministic_curve_angles as angles, projection::Dyadic};
 use std::cmp::Ordering;
 use super::{cardinal, deg, finite, invalid, rounded_add, trim_line_point, Curve2D,
     CurveSense2D, Point2, R, LINE_EDIT_TOLERANCE as TOL, TAU};
@@ -33,7 +33,7 @@ pub struct CurveSpan {
     pub interval: [f64; 2],
 }
 
-fn domain(c: Curve2D) -> [f64; 2] {
+pub(super) fn domain(c: Curve2D) -> [f64; 2] {
     match c {
         Curve2D::Line { .. } => [0., 1.],
         Curve2D::Circle { .. } => [0., TAU],
@@ -61,9 +61,15 @@ fn check(c: Curve2D) -> R<()> {
 }
 
 fn delta(a: Point2, b: Point2) -> Point2 { [a[0] - b[0], a[1] - b[1]] }
+// Keep sqrt deterministic across native/Wasm without gratuitously rounding
+// ordinary finite squared lengths through a separate normalization.
+fn norm(x: f64, y: f64) -> f64 {
+    let square = x * x + y * y;
+    if square.is_normal() { square.sqrt() } else { angles::radial_distance(x, y) }
+}
 fn distance(a: Point2, b: Point2) -> f64 {
     let p = delta(a, b);
-    p[0].hypot(p[1])
+    norm(p[0], p[1])
 }
 fn dif(a: Point2, b: Point2) -> [Point2; 2] {
     std::array::from_fn(|i| {
@@ -101,23 +107,23 @@ fn compare_circle_contact(
         .map_err(|_| deg(OP, "cannot certify near-tangent circle topology"))
 }
 
-fn eval(c: Curve2D, t: f64) -> R<Point2> {
+pub(super) fn eval(c: Curve2D, t: f64) -> R<Point2> {
     if let Curve2D::Line { start, end } = c {
         return trim_line_point(start, end, t, OP);
     }
     let (center, radius) = circle(c).unwrap();
     let [x, y] = cardinal(t).unwrap_or_else(|| {
-        let (s, c) = t.sin_cos();
+        let (s, c) = angles::sin_cos(t);
         [c, s]
     });
     let out = [radius.mul_add(x, center[0]), radius.mul_add(y, center[1])];
     if finite(out) { Ok(out) } else { Err(deg(OP, "unrepresentable circular point")) }
 }
 
-fn angular(c: Curve2D, p: Point2) -> Option<f64> {
+pub(super) fn angular(c: Curve2D, p: Point2) -> Option<f64> {
     let (center, _) = circle(c)?;
     let [x, y] = delta(p, center);
-    let t = y.atan2(x).rem_euclid(TAU);
+    let t = angles::bearing(x, y).rem_euclid(TAU);
     if matches!(c, Curve2D::Circle { .. }) { return Some(if t == TAU { 0. } else { t }); }
     let [lo, hi] = domain(c);
     // Compare circular phase at the seam, retaining the authored endpoint token
@@ -155,7 +161,7 @@ fn line_circle(line: Curve2D, conic: Curve2D) -> R<Vec<Intersection>> {
     let Curve2D::Line { start, end } = line else { unreachable!() };
     let (center, radius) = circle(conic).unwrap();
     let d = delta(end, start);
-    let length = d[0].hypot(d[1]);
+    let length = norm(d[0], d[1]);
     let u = [d[0] / length, d[1] / length];
     let offset = delta(start, center);
     let side = line_cross(dif(end, start), dif(start, center)) / length;
@@ -220,7 +226,7 @@ pub fn intersect_curves(a: Curve2D, b: Curve2D) -> R<PairEvents> {
                 return Ok(if r == s { PairEvents::SharedSupport } else { PairEvents::Points(vec![]) });
             }
             let v = delta(q, p);
-            let d = v[0].hypot(v[1]);
+            let d = norm(v[0], v[1]);
             let (sum, dif) = (r + s, (r - s).abs());
             if !d.is_finite() || !sum.is_finite() {
                 return Err(deg(OP, "unrepresentable circle intersection"));

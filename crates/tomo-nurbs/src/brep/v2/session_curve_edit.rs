@@ -33,6 +33,16 @@ use tomo_geom::Plane;
 
 const LIMIT: usize = 256;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RegionDeleteInput {
+    #[default]
+    No,
+    Used,
+    All,
+}
+impl RegionDeleteInput { fn is_no(&self) -> bool { *self == Self::No } }
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KernelCurveBooleanOpV2 {
@@ -146,6 +156,20 @@ fn read_bounded<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     d.deserialize_seq(Items(PhantomData))
 }
 
+#[derive(Deserialize)]
+#[serde(transparent)]
+struct CurveWorldPick(
+    #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::point")] Vec3,
+);
+
+fn read_trim_world_picks<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<Vec3>, D::Error> {
+    Ok(read_bounded::<_, CurveWorldPick>(d)?.into_iter().map(|p| p.0).collect())
+}
+
+fn read_extend_world_pick<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<Vec3>, D::Error> {
+    Ok(Option::<CurveWorldPick>::deserialize(d)?.map(|p| p.0))
+}
+
 pub(in crate::brep::v2) fn read_curve_edits<'de, D: Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<Vec<KernelCurveEditV2>, D::Error> {
@@ -204,6 +228,14 @@ impl From<KernelExtendModeV2> for ExtendMode2D {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self", tag = "operation", deny_unknown_fields)]
 pub enum KernelCurveEditV2 {
+    /// Move an authored NURBS pole to an absolute world-space location.
+    #[serde(rename = "move_curve_control")]
+    MoveCurveControl {
+        curve: EntityIdV2,
+        index: usize,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::point")]
+        point: Vec3,
+    },
     #[serde(rename = "rebuild_curves")]
     RebuildCurves {
         #[serde(deserialize_with = "read_bounded")]
@@ -393,6 +425,9 @@ pub enum KernelCurveEditV2 {
         /// together; each cursor is compared to the immutable cutter split.
         #[serde(default, deserialize_with = "read_bounded", skip_serializing_if = "Vec::is_empty")]
         additional_picks: Vec<[f64; 2]>,
+        /// The same ordered hits before projection loses chart-normal depth.
+        #[serde(default, deserialize_with = "read_trim_world_picks", skip_serializing_if = "Vec::is_empty")]
+        world_picks: Vec<Vec3>,
         output_prefix: EntityIdV2,
     },
     /// Positive distance selects a side; null passes through the picked point.
@@ -416,6 +451,9 @@ pub enum KernelCurveEditV2 {
         #[serde(deserialize_with = "strict_chart")]
         chart: KernelLocalPlaneV2,
         pick: [f64; 2],
+        /// The actual 3D hit before projection into the cursor chart.
+        #[serde(default, deserialize_with = "read_extend_world_pick", skip_serializing_if = "Option::is_none")]
+        world_pick: Option<Vec3>,
     },
     /// Classify individually closed curve entities as rooms, holes and islands.
     /// Geometry and area certificates must be valid before any output commits.
@@ -427,6 +465,22 @@ pub enum KernelCurveEditV2 {
         results: Vec<KernelCurveRegionIdsV2>,
         #[serde(deserialize_with = "strict_chart")]
         chart: KernelLocalPlaneV2,
+    },
+    /// Keep picked bounded regions; original inputs are not deleted.
+    #[serde(rename = "curve_boolean_regions")]
+    CurveBooleanRegions {
+        #[serde(deserialize_with = "read_bounded")]
+        sources: Vec<EntityIdV2>,
+        #[serde(deserialize_with = "replacement::points_wire")]
+        picks: Vec<Vec3>,
+        #[serde(deserialize_with = "strict_chart")]
+        chart: KernelLocalPlaneV2,
+        combine: bool,
+        #[serde(default, skip_serializing_if = "RegionDeleteInput::is_no")]
+        delete_input: RegionDeleteInput,
+        output_prefix: EntityIdV2,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<crate::brep::v2::session_document::DocumentIdV2>,
     },
     #[serde(rename = "curve_boolean_2d")]
     CurveBoolean2d {

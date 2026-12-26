@@ -46,6 +46,16 @@ it("honors document units and two numeric dimensions after picking the anchor", 
   expect(file(text(draft,"Width=1000 Height=2m")).points).toEqual(points([2,4,0],[3,4,0],[3,6,0],[2,6,0]));
   expect(text(draft,"Width=0 Height=2m")).toHaveProperty("error");
 });
+it("takes two typed lengths with spaced units without turning comma coordinates into dimensions",()=>{
+  const front={...ctx,plane:WORLD_FRONT_CPLANE,units:"mm" as const};
+  const draft=phase(pick(phase(commands.Rectangle.start("",front)),[2,5,3]));
+  const cursor:CPlanePt=[1,5,5],expected=points([2,5,3],[1,5,3],[1,5,5],[2,5,5]);
+  expect(draft.preview!(cursor)?.curves[0]?.points).toEqual(expected);
+  expect(file(draft.step({kind:"text",text:"1 m 2000 mm",cursor}))).toEqual({
+    type:"polyline",id:ctx.id,closed:true,points:expected,
+  });
+  expect(file(text(draft,"1 m, 2 m")).points).toEqual(points([2,5,3],[1,5,3],[1,5,2],[2,5,2]));
+});
 it("prompts for Polygon sides before center, and authors the picked-phase radius", ()=>{
   const sides=phase(commands.Polygon.start("",ctx));
   expect(pick(sides,[0,0,0])).toHaveProperty("error");
@@ -119,6 +129,24 @@ it("Circumscribed treats the picked/typed radius as the midpoint of an actual ed
   const approximate=expected.map(({x,y,z})=>({x:expect.closeTo(x),y,z:expect.closeTo(z)}));
   expect(command.points).toEqual(approximate);
   expect(draft.preview!(midpoint)?.curves[0]?.points).toEqual(command.points);
+});
+it.each(["_Inscribed","_Mode = Inscribed"])("switches with %s without dropping the center or numbered sides",input=>{
+  const front={...ctx,plane:WORLD_FRONT_CPLANE},center:CPlanePt=[1,8,2],corner:CPlanePt=[1,8,5];
+  const draft=phase(pick(phase(commands.Polygon.start("_NumSides=4 _Circumscribed",front)),center));
+  const inscribed=phase(text(draft,input));
+  expect(inscribed.points).toEqual([center]);
+  expect(inscribed.options?.NumSides).toBe("4");
+  const result=file(inscribed.step({kind:"text",text:"Radius=3 m",cursor:corner}));
+  expect(result).toMatchObject({type:"polyline",id:ctx.id,closed:true});
+  expect(result.points).toEqual(inscribed.preview!(corner)?.curves[0]?.points);
+  expect(result.points).toMatchObject(points([1,8,5],[-2,8,2],[1,8,-1],[4,8,2]).map(
+    ({x,y,z})=>({x:expect.closeTo(x),y,z:expect.closeTo(z)})));
+});
+it("accepts the named Polygon mode inline with the side count",()=>{
+  const first=phase(commands.Polygon.start("_Mode = _Circumscribed _NumSides=5",ctx));
+  const draft=phase(pick(first,[0,0,0]));
+  expect(draft.prompt).toContain("apothem");
+  expect(file(text(draft,"Apothem=2")).points).toHaveLength(5);
 });
 
 it("Edge authors the exact first side, directs typed length along cursor, and flips the preview",()=>{

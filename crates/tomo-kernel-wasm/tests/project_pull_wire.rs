@@ -350,6 +350,427 @@ fn line_projection_batch_keeps_disjoint_trim_spans_in_source_order_and_one_undo(
 }
 
 #[test]
+fn cylinder_project_prepares_both_rational_branches_in_one_layer_transaction() {
+    let uuid = |n: u32| format!("00000000-0000-0000-0000-{n:012x}");
+    let layer = |n| json!({"id":uuid(n),"name":format!("Layer {n}"),"parent":null,"material":null,
+        "color":[1,2,3,0],"plot_color":[0,0,0,0],"plot_weight_mm":0.,
+        "visible":true,"locked":false,"expanded":true});
+    let frame = Plane::from_origin_normal(Vec3::new(8.,-5.,3.), Vec3::new(0.3,-0.4,0.8));
+    let placement = RigidPlacement::try_from(frame).unwrap();
+    let world = |p| placement.world_point(p).unwrap();
+    let local = |p| placement.local_point(p).unwrap();
+    let source = [Vec3::new(-0.6,3.,1.1), Vec3::new(0.7,3.,2.6)];
+    let direction = Vec3::new(0.,1.,0.25);
+    let axis = placement.world_vector(direction).unwrap();
+    let mut reg = KernelDocumentRegistryV2::default();
+    let doc = "cylinder-project-batch";
+    assert_eq!(call(&mut reg, doc, "open", json!({}))["ok"], true);
+    for (i, edit) in [
+        json!({"type":"document_edit","edit":{"kind":"initialize","edit":layer(110)}}),
+        json!({"type":"document_edit","edit":{"kind":"layer","edit":[{"kind":"create","layer":layer(120)}]}}),
+        json!({"type":"cylinder","id":"wall","placement":placement,"radius":2.,"height":4.}),
+        line("source", world(source[0]), world(source[1])),
+        line("single", world(Vec3::new(-0.6,3.,0.35)), world(Vec3::new(0.7,3.,0.6))),
+    ].into_iter().enumerate() {
+        let reply = exec(&mut reg, doc, i as u64, edit);
+        assert_eq!(reply["revision"], i + 1, "{reply}");
+    }
+    let rev = 5;
+    let before = checkpoint(&mut reg, doc, rev);
+    let original = KernelSessionV2::import_checkpoint_json("cylinder-original", &before).unwrap();
+    let body = original.body(&EntityIdV2("wall".into())).unwrap();
+    let wall = &body.faces.iter().find(|f| matches!(f.surface, Surface3D::Cylinder { .. })).unwrap().id.0;
+    let bottom = &body.faces.iter().find(|f|
+        matches!(f.surface, Surface3D::Plane { frame } if frame.origin.z == 0.)
+    ).unwrap().id.0;
+    let project = |profile, face: &str| json!({"type":"project_curve","bodyId":"projected",
+        "profile":profile,"target":{"body":"wall","face":face},"direction":axis});
+
+    let single = prepare(&mut reg, doc, rev, project("single", wall));
+    assert_eq!(single["ok"], true, "{single}");
+    let single = &single["result"]["command"];
+    assert_eq!(single["id"], "projected");
+    let single = rational(single);
+    for (point,x,z) in [(single.start_point(),-0.6_f64,0.35), (single.end_point(),0.7,0.6)] {
+        let y = (4. - x*x).sqrt();
+        assert!(local(point).distance(Vec3::new(x,y,z+0.25*(y-3.))) < 1e-9);
+    }
+
+    // Selecting a planar cap on the same solid is still the planar route.
+    let cap = prepare(&mut reg, doc, rev, project("source", bottom));
+    assert_eq!(cap["ok"], true, "{cap}");
+    assert!(positions(&cap["result"]["command"]).into_iter().all(|p| local(p).z.abs() < 1e-9));
+
+    let mut request = project("source", wall);
+    let multiple = prepare(&mut reg, doc, rev, request.clone());
+    assert_eq!(multiple["error"]["code"], "surfaceFeatureRejected", "{multiple}");
+    assert!(multiple["error"]["message"].as_str().unwrap().contains("use a batch"), "{multiple}");
+    request["batch"] = json!({"layer":uuid(120),"objectIds":[uuid(121)]});
+    let insufficient = prepare(&mut reg, doc, rev, request.clone());
+    assert_eq!(insufficient["error"]["code"], "surfaceFeatureRejected", "{insufficient}");
+    assert!(insufficient["error"]["message"].as_str().unwrap().contains("at least 2"), "{insufficient}");
+    request["batch"]["objectIds"] = json!([uuid(121),uuid(122),uuid(123)]);
+    let answer = prepare(&mut reg, doc, rev, request);
+    assert_eq!(answer["ok"], true, "{answer}");
+    let command = &answer["result"]["command"];
+    assert_eq!(command["edit"]["kind"], "create_on_layer_batch");
+    assert_eq!(command["edit"]["edit"]["layer"], uuid(120));
+    let objects = command["edit"]["edit"]["objects"].as_array().unwrap();
+    assert_eq!(objects.len(), 2);
+    let ids = ["projected:1", "projected:2"];
+    let ends = [
+        [Vec3::new(-0.482816414541538,-1.9408473175005945,0.),
+            Vec3::new(0.7,-1.8734993995195195,1.3816251501201202)],
+        [Vec3::new(-0.6,1.9078784028338913,0.8269696007084729),
+            Vec3::new(0.7,1.8734993995195195,2.3183748498798797)],
+    ];
+    for (i, row) in objects.iter().enumerate() {
+        assert_eq!(row["object_id"], uuid(121 + i as u32));
+        assert_eq!(row["geometry"]["id"], ids[i]);
+        let spline = rational(&row["geometry"]);
+        assert_eq!(spline.degree, 2);
+        assert!(spline.control_points.iter().any(|p| p.weight != 1.));
+        assert_positions([local(spline.start_point()),local(spline.end_point())], ends[i]);
+        let (a,b) = spline.domain();
+        let mut previous = -1.;
+        for step in 0..=64 {
+            let p = local(spline.evaluate(a + (b-a) * f64::from(step)/64.));
+            let t = (p.x + 0.6)/1.3;
+            let ray = p-source[0].lerp(source[1],t);
+            assert!(ray.cross(direction).length() < 1e-9 && ray.dot(direction) < 0.);
+            assert!((p.x.hypot(p.y)-2.).abs() < 1e-9 && p.y * ends[i][0].y > 0.);
+            assert!((-1e-9..=4.+1e-9).contains(&p.z) && (-1e-9..=1.+1e-9).contains(&t) && t >= previous);
+            previous = t;
+        }
+    }
+    assert_eq!(checkpoint(&mut reg, doc, rev), before);
+    let preview = exec(&mut reg, doc, rev, json!({"type":"preview","owner":doc,
+        "base_revision":rev,"edit":command}));
+    assert_eq!(preview["ok"], true, "{preview}");
+    let lease = &preview["result"]["reply"]["output"]["lease"];
+    let display = call(&mut reg, doc, "read", json!({"expectedRevision":rev,"previewLease":lease,
+        "entityIds":ids,"chordTolerance":0.001}));
+    let views = display["result"]["views"].as_array().unwrap();
+    assert_eq!(views.len(), 2, "{display}");
+    for (view, id) in views.iter().zip(ids) {
+        assert_eq!(view["entityId"], id);
+        assert_eq!(view["display"]["status"], "ready", "{view}");
+    }
+    assert_eq!(checkpoint(&mut reg, doc, rev), before);
+    let commit = exec(&mut reg, doc, rev, json!({"type":"commit_preview","lease":lease}));
+    assert_eq!(commit["revision"], rev + 1, "{commit}");
+    let published = checkpoint(&mut reg, doc, rev + 1);
+    let live = KernelSessionV2::import_checkpoint_json("cylinder-published", &published).unwrap();
+    for (i, name) in ids.into_iter().enumerate() {
+        let object = live.document_graph().unwrap().objects.iter()
+            .find(|row| row.id.0 == uuid(121 + i as u32)).unwrap();
+        assert_eq!(object.layer.0, uuid(120));
+        assert!(live.entity(&EntityIdV2(name.into())).is_some());
+    }
+    let cold = "cylinder-project-cold";
+    assert_eq!(call(&mut reg, cold, "stage_open", json!({"archive":published}))["revision"], rev + 1);
+    assert_eq!(exec(&mut reg, cold, rev + 1, json!({"type":"undo"}))["revision"], rev + 2);
+    let undone = KernelSessionV2::import_checkpoint_json("cylinder-undo", &checkpoint(&mut reg, cold, rev + 2)).unwrap();
+    assert_eq!(undone.document_graph(), original.document_graph());
+    for name in ids {
+        assert!(undone.entity(&EntityIdV2(name.into())).is_none());
+    }
+    assert_eq!(exec(&mut reg, cold, rev + 2, json!({"type":"redo"}))["revision"], rev + 3);
+    let redone = KernelSessionV2::import_checkpoint_json("cylinder-redo", &checkpoint(&mut reg, cold, rev + 3)).unwrap();
+    assert_eq!(redone.document_graph(), live.document_graph());
+    for name in ids {
+        let id = EntityIdV2(name.into());
+        assert_eq!(redone.entity(&id), live.entity(&id));
+    }
+}
+
+#[test]
+fn cylinder_project_tangent_and_pull_use_different_geometry() {
+    let mut reg = KernelDocumentRegistryV2::default();
+    let doc = "cylinder-project-tangent";
+    assert_eq!(call(&mut reg, doc, "open", json!({}))["ok"], true);
+    for (i, edit) in [
+        json!({"type":"cylinder","id":"wall","placement":Plane::xy(),"radius":2.,"height":4.}),
+        line("tangent", Vec3::new(2.,3.,1.), Vec3::new(2.,3.,2.)),
+        line("miss", Vec3::new(2.01,3.,1.), Vec3::new(2.01,3.,2.)),
+    ].into_iter().enumerate() {
+        let reply = exec(&mut reg, doc, i as u64, edit);
+        assert_eq!(reply["revision"], i + 1, "{reply}");
+    }
+    let rev = 3;
+    let before = checkpoint(&mut reg, doc, rev);
+    let state = KernelSessionV2::import_checkpoint_json("cylinder-tangent", &before).unwrap();
+    let wall = &state.body(&EntityIdV2("wall".into())).unwrap().faces.iter()
+        .find(|f| matches!(f.surface, Surface3D::Cylinder { .. })).unwrap().id.0;
+    let project = |profile, face: &str| json!({"type":"project_curve","bodyId":"projected",
+        "profile":profile,"target":{"body":"wall","face":face},"direction":Vec3::unit_y()});
+    let tangent = prepare(&mut reg, doc, rev, project("tangent", wall));
+    assert_eq!(tangent["ok"], true, "{tangent}");
+    assert_positions(positions(&tangent["result"]["command"]), [Vec3::new(2.,0.,1.), Vec3::new(2.,0.,2.)]);
+    let missing = prepare(&mut reg, doc, rev, project("miss", wall));
+    assert_eq!(missing["error"]["code"], "surfaceFeatureRejected", "{missing}");
+    assert!(missing["error"]["message"].as_str().unwrap().contains("does not project"), "{missing}");
+    let no = prepare(&mut reg, doc, rev, project("tangent", "not-the-selected-face"));
+    assert_eq!(no["error"]["code"], "surfaceFeatureRejected", "{no}");
+    let pulled = prepare(&mut reg, doc, rev, json!({"type":"pull_curve","bodyId":"pulled","profile":"tangent",
+        "target":{"body":"wall","face":wall}}));
+    let (x,y) = (4./13_f64.sqrt(),6./13_f64.sqrt());
+    assert_positions(positions(&pulled["result"]["command"]), [Vec3::new(x,y,1.),Vec3::new(x,y,2.)]);
+    assert_eq!(checkpoint(&mut reg, doc, rev), before);
+    let published = exec(&mut reg, doc, rev, tangent["result"]["command"].clone());
+    assert_eq!(published["revision"], rev + 1, "{published}");
+}
+
+#[test]
+fn cylinder_pull_tilted_generator_keeps_finite_rims_preview_and_cold_history() {
+    let layer = "00000000-0000-0000-0000-000000000125";
+    let object = "00000000-0000-0000-0000-000000000126";
+    let frame = Plane::from_origin_normal(Vec3::new(7.,-4.,3.), Vec3::new(-0.4,0.3,0.8));
+    let placement = RigidPlacement::try_from(frame).unwrap();
+    let p = |x,y,z| placement.world_point(Vec3::new(x,y,z)).unwrap();
+    let doc = "cylinder-pull-tilted";
+    let mut reg = KernelDocumentRegistryV2::default();
+    assert_eq!(call(&mut reg, doc, "open", json!({}))["ok"], true);
+    for (i, edit) in [
+        json!({"type":"document_edit","edit":{"kind":"initialize","edit":{"id":layer,"name":"Pull layer",
+            "parent":null,"material":null,"color":[1,2,3,0],"plot_color":[0,0,0,0],"plot_weight_mm":0.,
+            "visible":true,"locked":false,"expanded":true}}}),
+        json!({"type":"cylinder","id":"cylinder","placement":placement,"radius":2.,"height":4.}),
+        line("parallel",p(3.,4.,5.),p(3.,4.,-1.)),
+        line("radial-plane",p(3.,4.,0.4),p(6.,8.,3.5)),
+        line("axis",p(0.,0.,1.),p(0.,0.,3.)),
+        line("above",p(3.,4.,7.),p(3.,4.,8.)),
+        line("varying-angle",p(3.,4.,1.),p(4.,3.,2.)),
+    ].into_iter().enumerate() {
+        let reply = exec(&mut reg, doc, i as u64, edit);
+        assert_eq!(reply["revision"], i + 1, "{reply}");
+    }
+    let rev = 7;
+    let before = checkpoint(&mut reg, doc, rev);
+    let original = KernelSessionV2::import_checkpoint_json("original-pull", &before).unwrap();
+    let body = original.body(&EntityIdV2("cylinder".into())).unwrap();
+    let side = &body.faces.iter().find(|f| matches!(f.surface, Surface3D::Cylinder { .. })).unwrap().id.0;
+    let pull = |source| json!({"type":"pull_curve","bodyId":"pulled","profile":source,
+        "target":{"body":"cylinder","face":side}});
+    let expected = [p(1.2,1.6,4.),p(1.2,1.6,0.)];
+    let answer = prepare(&mut reg, doc, rev, pull("parallel"));
+    assert_positions(positions(&answer["result"]["command"]),expected);
+    let radial = prepare(&mut reg, doc, rev, pull("radial-plane"));
+    assert_positions(positions(&radial["result"]["command"]),[p(1.2,1.6,0.4),p(1.2,1.6,3.5)]);
+    for (source, reason) in [("axis","axis"),("above","collapses"),("varying-angle","exact nearest generator")] {
+        let rejected = prepare(&mut reg, doc, rev, pull(source));
+        assert_eq!(rejected["error"]["code"], "surfaceFeatureRejected", "{rejected}");
+        assert!(rejected["error"]["message"].as_str().unwrap().contains(reason),"{rejected}");
+    }
+    let mut request = pull("parallel");
+    request["batch"] = json!({"layer":layer,"objectIds":[object]});
+    let answer = prepare(&mut reg, doc, rev, request);
+    let command = &answer["result"]["command"];
+    assert_eq!(command["edit"]["edit"]["layer"],layer);
+    assert_positions(positions(&command["edit"]["edit"]["objects"][0]["geometry"]),expected);
+    let id = EntityIdV2("pulled:1".into());
+    let draft = exec(&mut reg, doc, rev, json!({"type":"preview","owner":doc,"base_revision":rev,"edit":command}));
+    assert_eq!(draft["ok"],true,"{draft}");
+    let lease = &draft["result"]["reply"]["output"]["lease"];
+    let shown = call(&mut reg, doc, "read", json!({"expectedRevision":rev,"previewLease":lease,
+        "entityIds":[id.0],"chordTolerance":0.001}));
+    let display = &shown["result"]["views"][0]["display"];
+    assert_eq!(display["status"],"ready","{shown}");
+    assert_eq!(display["representation"],"line");
+    assert_eq!(checkpoint(&mut reg, doc, rev),before);
+    let commit = exec(&mut reg, doc, rev, json!({"type":"commit_preview","lease":lease}));
+    assert_eq!(commit["revision"],rev+1,"{commit}");
+    let archive = checkpoint(&mut reg, doc, rev+1);
+    let live = KernelSessionV2::import_checkpoint_json("committed-closest", &archive).unwrap();
+    let binding = live.document_graph().unwrap().objects.iter().find(|row| row.id.0 == object).unwrap();
+    assert_eq!(binding.layer.0,layer);
+    let cold = "cylinder-pull-cold";
+    assert_eq!(call(&mut reg, cold, "stage_open", json!({"archive":archive}))["revision"],rev+1);
+    assert_eq!(exec(&mut reg, cold, rev+1, json!({"type":"undo"}))["revision"],rev+2);
+    let undone = KernelSessionV2::import_checkpoint_json("cylinder-pull-undo", &checkpoint(&mut reg, cold, rev+2)).unwrap();
+    assert!(undone.entity(&id).is_none());
+    assert_eq!(undone.document_graph(),original.document_graph());
+    assert_eq!(exec(&mut reg, cold, rev+2, json!({"type":"redo"}))["revision"],rev+3);
+    let redone = KernelSessionV2::import_checkpoint_json("cylinder-pull-redo", &checkpoint(&mut reg, cold, rev+3)).unwrap();
+    assert_eq!(redone.entity(&id),live.entity(&id));
+    assert_eq!(redone.document_graph(),live.document_graph());
+}
+
+#[test]
+fn cylinder_pull_uses_owned_u_limits_instead_of_the_untrimmed_radial_foot() {
+    use tomo_nurbs::brep::v2::{primitives::create_cylinder, BodyId, Coedge, CoedgeId, Curve3D,
+        Edge, EdgeId, Orientation, ParameterRange, PCurve2D, ShellKind, Vertex, VertexId};
+    // A real open semicylindrical face with two independent generator
+    // masters; the native wire import validates the topology and pcurves.
+    let mut body = create_cylinder(BodyId("panel".into()), RigidPlacement::try_from(Plane::xy()).unwrap(), 2.,4.).unwrap();
+    let face = body.faces.iter().find(|f| matches!(f.surface,Surface3D::Cylinder { .. })).unwrap().id.clone();
+    let half = ParameterRange { min:0.,max:std::f64::consts::PI };
+    let unit = ParameterRange { min:0.,max:1. };
+    body.faces.retain(|f| f.id == face);
+    body.faces[0].domain.u = half;
+    body.shells[0].kind = ShellKind::Open;
+    body.shells[0].faces = vec![face.clone()];
+    let ring = body.faces[0].outer_loop.clone().unwrap();
+    body.loops.retain(|r| r.id == ring);
+    let points = [Vec3::new(2.,0.,0.),Vec3::new(-2.,0.,0.),Vec3::new(-2.,0.,4.),Vec3::new(2.,0.,4.)];
+    let uv = [[0.,0.],[half.max,0.],[half.max,4.],[0.,4.]];
+    body.vertices = points.into_iter().enumerate().map(|(i,position)|
+        Vertex { id:VertexId(format!("p{i}")),position }).collect();
+    body.edges.clear();
+    body.coedges.clear();
+    for (i,(s,e)) in [(0,1),(1,2),(3,2),(0,3)].into_iter().enumerate() {
+        let id = EdgeId(format!("rail{i}"));
+        let (curve,domain) = if i%2 == 0 {
+            let frame = Plane { origin:Vec3::new(0.,0.,points[s].z),..Plane::xy() };
+            (Curve3D::Arc { frame,radius:2.,angles:half },half)
+        } else { (Curve3D::Line { start:points[s],end:points[e] },unit) };
+        body.edges.push(Edge { id:id.clone(),start:body.vertices[s].id.clone(),
+            end:body.vertices[e].id.clone(),curve,domain });
+        body.coedges.push(Coedge { id:CoedgeId(format!("use{i}")),edge:id,twin:None,
+            orientation:if i<2 { Orientation::Forward } else { Orientation::Reversed },
+            pcurve:PCurve2D::Line { start:uv[i],end:uv[(i+1)%4],domain:unit } });
+    }
+    body.loops[0].coedges = body.coedges.iter().map(|c| c.id.clone()).collect();
+
+    let doc = "cylinder-pull-panel";
+    let mut reg = KernelDocumentRegistryV2::default();
+    assert_eq!(call(&mut reg, doc, "open", json!({}))["ok"],true);
+    for (i, edit) in [
+        json!({"type":"import_brep","archive":serde_json::to_string(&body).unwrap()}),
+        line("boundary",Vec3::new(4.,-0.2,1.),Vec3::new(2.,-2.,3.)),
+        line("radial",Vec3::new(1.,3.,1.),Vec3::new(1.,3.,3.)),
+        line("tie",Vec3::new(0.,-3.,1.),Vec3::new(0.,-3.,3.)),
+        line("boundary-touch",Vec3::new(3.,0.,1.),Vec3::new(3.,-2.,3.)),
+        line("boundary-touch-reversed",Vec3::new(3.,-2.,3.),Vec3::new(3.,0.,1.)),
+        line("across-axis",Vec3::new(3.,0.,1.),Vec3::new(-3.,0.,3.)),
+    ].into_iter().enumerate() {
+        let reply = exec(&mut reg, doc, i as u64, edit);
+        assert_eq!(reply["revision"],i+1,"{reply}");
+    }
+    let rev = 7;
+    let before = checkpoint(&mut reg, doc, rev);
+    let pull = |source| json!({"type":"pull_curve","bodyId":"pulled","profile":source,
+        "target":{"body":"panel","face":face}});
+    let boundary = prepare(&mut reg, doc, rev, pull("boundary"));
+    assert_positions(positions(&boundary["result"]["command"]),[Vec3::new(2.,0.,1.),Vec3::new(2.,0.,3.)]);
+    let radial = prepare(&mut reg, doc, rev, pull("radial"));
+    let d = 10_f64.sqrt();
+    assert_positions(positions(&radial["result"]["command"]),[Vec3::new(2./d,6./d,1.),Vec3::new(2./d,6./d,3.)]);
+    let tied = prepare(&mut reg, doc, rev, pull("tie"));
+    assert_eq!(tied["error"]["code"],"surfaceFeatureRejected","{tied}");
+    assert!(tied["error"]["message"].as_str().unwrap().contains("unique"),"{tied}");
+    let nearest = [Vec3::new(2.,0.,1.),Vec3::new(2.,0.,3.)];
+    for (source,ends) in [("boundary-touch",nearest),("boundary-touch-reversed",[nearest[1],nearest[0]])] {
+        let touching = prepare(&mut reg, doc, rev, pull(source));
+        assert_eq!(touching["ok"],true,"{touching}");
+        assert_positions(positions(&touching["result"]["command"]),ends);
+    }
+    let axis = prepare(&mut reg, doc, rev, pull("across-axis"));
+    assert_eq!(axis["error"]["code"],"surfaceFeatureRejected","{axis}");
+    assert!(axis["error"]["message"].as_str().unwrap().contains("axis"),"{axis}");
+    assert_eq!(checkpoint(&mut reg, doc, rev),before);
+}
+
+#[test]
+fn planar_pull_follows_finite_closest_edges_instead_of_dropping_outside_feet() {
+    let layer = "00000000-0000-0000-0000-000000000151";
+    let ids = ["00000000-0000-0000-0000-000000000152","00000000-0000-0000-0000-000000000153",
+        "00000000-0000-0000-0000-000000000154"];
+    let frame = Plane::from_origin_normal(Vec3::new(8.,-5.,3.),Vec3::new(0.3,-0.4,0.8));
+    let placement = RigidPlacement::try_from(frame).unwrap();
+    let p = |x,y,z| placement.world_point(Vec3::new(x,y,z)).unwrap();
+    let mut reg = KernelDocumentRegistryV2::default();
+    let doc = "planar-pull-boundary";
+    assert_eq!(call(&mut reg, doc, "open", json!({}))["ok"],true);
+    for (i, edit) in [
+        json!({"type":"document_edit","edit":{"kind":"initialize","edit":{"id":layer,
+            "name":"Pulled boundary","parent":null,"material":null,"color":[1,2,3,0],
+            "plot_color":[0,0,0,0],"plot_weight_mm":0.,"visible":true,"locked":false,"expanded":true}}}),
+        json!({"type":"box","id":"box","placement":placement,"width":8.,"depth":6.,"height":4.}),
+        line("outside",p(1.,-2.,7.),p(5.,-2.,9.)),
+        line("crossing",p(1.,-2.,7.),p(9.,6.,9.)),
+        line("from-corner",p(-2.,-3.,7.),p(5.,-3.,8.)),
+        line("corner",p(-3.,-1.,7.),p(-1.,-3.,9.)),
+    ].into_iter().enumerate() {
+        let result = exec(&mut reg, doc, i as u64, edit);
+        assert_eq!(result["revision"],i+1,"{result}");
+    }
+    let rev = 6;
+    let before = checkpoint(&mut reg, doc, rev);
+    let original = KernelSessionV2::import_checkpoint_json("original-finite-pull", &before).unwrap();
+    let body = original.body(&EntityIdV2("box".into())).unwrap();
+    let top = &body.faces.iter().find(|face| matches!(face.surface, Surface3D::Plane { frame }
+        if frame.origin.z == 4. && frame.normal.z.abs() == 1.)).unwrap().id.0;
+    let pull = |profile| json!({"type":"pull_curve","bodyId":"pulled","profile":profile,
+        "target":{"body":"box","face":top}});
+    let outside = prepare(&mut reg, doc, rev, pull("outside"));
+    assert_eq!(outside["ok"],true,"{outside}");
+    assert_positions(positions(&outside["result"]["command"]),[p(1.,0.,4.),p(5.,0.,4.)]);
+    let direction = placement.world_vector(Vec3::unit_z()).unwrap();
+    let project = prepare(&mut reg, doc, rev, json!({"type":"project_curve","bodyId":"directed",
+        "profile":"outside","target":{"body":"box","face":top},"direction":direction}));
+    assert_eq!(project["error"]["code"],"surfaceFeatureRejected","{project}");
+    let dwell = prepare(&mut reg, doc, rev, pull("from-corner"));
+    assert_positions(positions(&dwell["result"]["command"]),[p(0.,0.,4.),p(5.,0.,4.)]);
+    let corner = prepare(&mut reg, doc, rev, pull("corner"));
+    assert_eq!(corner["error"]["code"],"surfaceFeatureRejected","{corner}");
+    assert!(corner["error"]["message"].as_str().unwrap().contains("point"),"{corner}");
+    let mut request = pull("crossing");
+    let no_batch = prepare(&mut reg, doc, rev, request.clone());
+    assert!(no_batch["error"]["message"].as_str().unwrap().contains("batch"),"{no_batch}");
+    request["batch"] = json!({"layer":layer,"objectIds":ids});
+    let prepared = prepare(&mut reg, doc, rev, request);
+    assert_eq!(prepared["ok"],true,"{prepared}");
+    let command = &prepared["result"]["command"];
+    assert_eq!(command["edit"]["edit"]["layer"],layer);
+    let objects = command["edit"]["edit"]["objects"].as_array().unwrap();
+    assert_eq!(objects.len(),3);
+    let points = [p(1.,0.,4.),p(3.,0.,4.),p(8.,5.,4.),p(8.,6.,4.)];
+    let names = ["pulled:1","pulled:2","pulled:3"];
+    let mut previous = None;
+    for (i, item) in objects.iter().enumerate() {
+        assert_eq!(item["object_id"],ids[i]);
+        assert_eq!(item["geometry"]["id"],names[i]);
+        let span = positions(&item["geometry"]);
+        assert_positions(span,[points[i],points[i+1]]);
+        if let Some(end) = previous { assert_eq!(span[0],end); }
+        previous = Some(span[1]);
+    }
+    let draft = exec(&mut reg, doc, rev, json!({"type":"preview","owner":doc,"base_revision":rev,"edit":command}));
+    assert_eq!(draft["ok"],true,"{draft}");
+    let lease = &draft["result"]["reply"]["output"]["lease"];
+    let shown = call(&mut reg, doc, "read", json!({"expectedRevision":rev,"previewLease":lease,
+        "entityIds":names,"chordTolerance":0.001}));
+    let rows = shown["result"]["views"].as_array().unwrap();
+    assert_eq!(rows.len(),3,"{shown}");
+    for (row, id) in rows.iter().zip(names) {
+        assert_eq!(row["entityId"],id);
+        assert_eq!(row["display"]["status"],"ready","{row}");
+    }
+    assert_eq!(checkpoint(&mut reg, doc, rev),before);
+    let commit = exec(&mut reg, doc, rev, json!({"type":"commit_preview","lease":lease}));
+    assert_eq!(commit["revision"],rev+1,"{commit}");
+    let archive = checkpoint(&mut reg, doc, rev+1);
+    let solved = KernelSessionV2::import_checkpoint_json("committed-finite-pull", &archive).unwrap();
+    for id in ids {
+        let obj = solved.document_graph().unwrap().objects.iter().find(|obj| obj.id.0 == id).unwrap();
+        assert_eq!(obj.layer.0,layer);
+    }
+    let cold = "planar-pull-boundary-cold";
+    assert_eq!(call(&mut reg, cold, "stage_open", json!({"archive":archive}))["revision"],rev+1);
+    assert_eq!(exec(&mut reg, cold, rev+1, json!({"type":"undo"}))["revision"],rev+2);
+    let undone = KernelSessionV2::import_checkpoint_json("undo-finite-pull", &checkpoint(&mut reg,cold,rev+2)).unwrap();
+    assert_eq!(undone.document_graph(),original.document_graph());
+    assert_eq!(exec(&mut reg, cold, rev+2, json!({"type":"redo"}))["revision"],rev+3);
+    let redone = KernelSessionV2::import_checkpoint_json("redo-finite-pull", &checkpoint(&mut reg,cold,rev+3)).unwrap();
+    for name in names {
+        let id = EntityIdV2(name.into());
+        assert!(undone.entity(&id).is_none());
+        assert_eq!(redone.entity(&id),solved.entity(&id));
+    }
+}
+
+#[test]
 fn oblique_projection_preserves_the_rational_conic_and_the_arc_phase() {
     let mut reg = KernelDocumentRegistryV2::default();
     let doc = "project-conic";

@@ -11,11 +11,11 @@ type Name="FilletCorners"|"CloseCrv"|"Divide"|"Rebuild";
 type Draft={name:Name;lease:ExactAuthoringLeaseV2;chart:KernelDisplayPlacementV2;units:MeasurementUnit;
   authorized?:()=>boolean;selected:EditHit[];prefix:string;stage:"select"|"options";radius:number;
   length:number;segments:number;count:number;degree:number;by:"count"|"length";ends:boolean;mode?:InteractiveSessionState;
-  sequence:number;preview?:{seq:number;cmd:M2Command;ghost?:M2Ghost};invalid:boolean;committing:boolean};
+  awaiting?:"count"|"degree"|"radius";sequence:number;preview?:{seq:number;cmd:M2Command;ghost?:M2Ghost};invalid:boolean;committing:boolean};
 const isName=(n:string):n is Name=>n==="FilletCorners"||n==="CloseCrv"||n==="Divide"||n==="Rebuild";
-function rebuildOptions(s:Pick<Draft,"count"|"degree">,raw:string) {
+function rebuildOptions(s:Pick<Draft,"count"|"degree">,raw:string,field:"count"|"degree"="count") {
   const text=raw.trim().replace(/^_/,"");
-  if(/^\d+$/.test(text))return {count:Number(text),degree:s.degree};
+  if(/^\d+$/.test(text))return {count:s.count,degree:s.degree,[field]:Number(text)};
   const tokens=text.match(/_?(?:count|degree)\s*=\s*\d+/gi);
   if(!tokens||tokens.join("").replace(/\s/g,"").toLowerCase()!==text.replace(/\s/g,"").toLowerCase())return;
   const next={count:s.count,degree:s.degree};
@@ -96,7 +96,8 @@ export function createArchitectCurveToolsV2(p:M2ToolPorts):M2Tool{
     return true;
   }
   function capture(s:Draft){
-    const prompt=s.name==="Rebuild"?"Set Count and Degree, then press Enter to rebuild. Closed Count includes the clamped seam.":s.name==="Divide"?(s.by==="length"?"Length per segment:":"Number of segments:")+" Press Enter to accept the preview.":"Enter fillet radius. Enter accepts the preview.";
+    const prompt=s.awaiting==="count"?"Enter control point count.":s.awaiting==="degree"?"Enter curve degree.":
+      s.awaiting==="radius"?"Enter a radius (e.g. 250 mm).":s.name==="Rebuild"?"Set Count and Degree, then press Enter to rebuild. Closed Count includes the clamped seam.":s.name==="Divide"?(s.by==="length"?"Length per segment:":"Number of segments:")+" Press Enter to accept the preview.":"Enter fillet radius. Enter accepts the preview.";
     const options:Record<string,string>=s.name==="Rebuild"?{Count:String(s.count),Degree:String(s.degree)}:s.name==="FilletCorners"?{Radius:formatMeasurement(s.radius,1,s.units)}:
       {Segments:String(s.segments),Length:formatMeasurement(s.length,1,s.units),MarkEnds:s.ends?"Yes":"No"};
     const current=():boolean=>d===s&&p.session()===mode;
@@ -120,10 +121,16 @@ export function createArchitectCurveToolsV2(p:M2ToolPorts):M2Tool{
       }
       capture(s);refresh(s);return true;
     }
+    const option=t.toLowerCase();
+    if(s.name==="Rebuild"&&(option==="count"||option==="degree")||s.name==="FilletCorners"&&option==="radius"){
+      s.awaiting=option;
+      capture(s);p.report("info",s.mode!.prompt);
+      return true;
+    }
     let valid=false,submit=false;
     const parseLength=(v:string)=>{const n=parseModelLength(v,s.units);return n!==null&&n>0?n:undefined;};
     if(s.name==="Rebuild"){
-      const next=rebuildOptions(s,t);
+      const next=rebuildOptions(s,t,s.awaiting==="degree"?"degree":"count");
       if(next&&Number.isSafeInteger(next.count)&&next.count>=2&&next.degree>=1&&next.degree<=7){
         Object.assign(s,next);valid=true;submit=next.count>next.degree&&!t.includes("=");
       }
@@ -133,13 +140,14 @@ export function createArchitectCurveToolsV2(p:M2ToolPorts):M2Tool{
     }
     if(s.name==="Rebuild"){
       if(!valid){p.report("error","Rebuild: enter Count and Degree (1–7). Previous settings kept.");return true;}
+      s.awaiting=undefined;
       if(s.count<=s.degree){
         s.invalid=true;capture(s);refresh(s);
         p.report("error","Rebuild: Count must exceed Degree.");return true;
       }
     }
-    s.invalid=!valid;
-    if(!valid){refresh(s);p.report("error",s.name+": invalid option or value. Correct it before confirming.");return true;}
+    if(!valid){p.report("error",s.name+": enter a positive radius. Previous preview kept.");return true;}
+    s.awaiting=undefined;s.invalid=false;
     capture(s);refresh(s);if(submit)void publish(s);return true;
   }
   function pickGroup(hits:EditHit[],mode:M2PickMode){

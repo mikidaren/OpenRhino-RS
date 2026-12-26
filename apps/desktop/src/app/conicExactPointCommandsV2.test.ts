@@ -56,6 +56,45 @@ describe("exact Rhino conic point state",()=>{
     expect(start("CircleDiameter").prompt).toMatch(/^Start of diameter/);
   });
 
+  it.each(["inline","V option"])("places a vertical circle in two points through the %s",entry=>{
+    const vertical=entry==="inline"?start("Circle","_Vertical"):draft(typed(start("Circle"),"V"));
+    expect(vertical.options?.Vertical).toBe("Yes");
+    const center:Point=[1,2,3],radiusPoint:Point=[3,5,7];
+    const d=draft(typed(vertical,"w1m,2m,3m"));
+    expect(d.points).toEqual([center]);
+    const preview=d.preview!(radiusPoint)!.curves[0];
+    const circle=cmd<Circle>(typed(d,"w3m,5m,7m"));
+    expect(circle).toEqual(cmd<Circle>(pick(d,radiusPoint)));
+    expect(circle.radius).toBeCloseTo(Math.sqrt(29),11);
+    expect(circle.placement.origin).toEqual({x:1,y:2,z:3});
+    const n=circle.placement.normal;
+    near([n.x,n.y,n.z],[3/Math.sqrt(13),-2/Math.sqrt(13),0]);
+    near(worldAt(circle,0),radiusPoint);
+    const first=preview.points[0];
+    near([first.x,first.y,first.z],radiusPoint);
+    expect(preview.closed).toBe(true);
+  });
+
+  it("uses actual aim for typed vertical diameter and keeps the mode through Undo and CPlane reselect",()=>{
+    const d=p(start("Circle","_Vertical"),[0,0,0]);
+    const empty=draft(typed(d,"_U"));
+    const plane={name:"Tilt",origin:[10,20,30] as Point,xAxis:[1,0,0] as Point,yAxis:[0,.6,.8] as Point};
+    const rebased=empty.rebaseEmpty!({id:"real-id",plane,units:"mm"});
+    expect(rebased.options?.Vertical).toBe("Yes");
+    const radius=p(rebased,[1,2,3]),diameter=draft(typed(radius,"Diameter=Yes"));
+    expect(typed(diameter,"4000")).toHaveProperty("error");
+    const aim:Point=[4,4.4,6.2],circle=cmd<Circle>(typed(diameter,"4000",aim));
+    expect(circle.radius).toBe(2);
+    near(worldAt(circle,0),[2.2,2.96,4.28]);
+    const n=circle.placement.normal;
+    near([n.x,n.y,n.z],[.8,-.36,-.48]);
+    const axial:Point=[1,-2,6];
+    expect(pick(radius,axial)).toHaveProperty("error");
+    const withAim=cmd<Circle>(typed(radius,"w1m,-2m,6m",aim));
+    near(worldAt(withAim,0),axial);
+    near([withAim.placement.normal.x,withAim.placement.normal.y,withAim.placement.normal.z],[.8,-.36,-.48]);
+  });
+
   it("fits an analytic 3Point Circle in the real three-point plane and refuses collinearity",()=>{
     const d=p(p(start("Circle","_3Point"),[5,1,3]),[3,1,5]);
     expect(d.prompt).toMatch(/^Third/);
@@ -108,6 +147,26 @@ describe("exact Rhino conic point state",()=>{
     expect(cmd<Arc>(pick(p(p(start("Arc","_StartPoint _EndDirection"),[1,0,0]),[0,1,0]),[1,2,0]))).toEqual(a);
   });
 
+  it.each(["direction first","endpoint first"])("keeps the exact tilted start tangent and endpoint with %s",order=>{
+    const first:Point=[1,0,0],end:Point=[0,1,1],direction:Point=[1,2,0];
+    let d=draft(typed(start("Arc","_StartPoint"),"w1m,0,0"));
+    const endFirst=order==="endpoint first";
+    if(endFirst)d=draft(typed(d,"w0,1m,1m"));
+    d=draft(typed(d,"_Direction"));
+    if(!endFirst)d=draft(typed(d,"r0,2m"));
+
+    const finalPoint=endFirst?direction:end;
+    const preview=d.preview!(finalPoint)!.curves[0]!;
+    const arc=cmd<Arc>(typed(d,endFirst?"w1m,2m,0":"w0,1m,1m"));
+    expect(arc).toMatchObject({type:"arc",placement:{origin:{x:expect.closeTo(.25),y:0,z:expect.closeTo(.75)}}});
+    near(worldAt(arc,0),first);
+    near(worldAt(arc,angle(arc)),end);
+    near([arc.placement.y_axis.x,arc.placement.y_axis.y,arc.placement.y_axis.z],[0,1,0]);
+    const tip=preview.points[preview.points.length-1]!;
+    near([tip.x,tip.y,tip.z],end);
+    expect(draft(typed(d,"U")).points).toEqual([first]);
+  });
+
   it("arms StartPoint Radius, rejects an impossible number, and selects an actual solution after the radius",()=>{
     const r=p(p(start("Arc","_StartPoint _Radius"),[-1,0,0]),[1,0,0]);
     expect(r.prompt).toMatch(/^Type/);
@@ -117,6 +176,41 @@ describe("exact Rhino conic point state",()=>{
     const a=cmd<Arc>(pick(choices,[0,1,0]));
     expect(a.radius).toBe(1);near(worldAt(a,angle(a)/2),[0,1,0]);
     expect(pick(choices,[0,0,0])).toHaveProperty("error");
+    const wider=draft(typed(r,"2m"));
+    expect(pick(wider,[0,2,0])).toHaveProperty("error");
+    expect(angle(cmd<Arc>(pick(wider,[0,3,0])))).toBeCloseTo(5*Math.PI/3,9);
+  });
+
+  it.each(["Radius after endpoints","inline Radius"])("keeps a true world chord with %s",order=>{
+    const a:Point=[0,0,0],b:Point=[2,0,2],middle:Point=[1,2,1];
+    const inline=order==="inline Radius";
+    let d=draft(typed(start("Arc",inline?"_StartPoint _Radius":"_StartPoint"),"w0,0,0"));
+    d=draft(typed(d,"w2m,0,2m"));
+    expect(d.points).toEqual([a,b]);
+    if(!inline)d=draft(typed(d,"_Radius"));
+    expect(typed(d,"1.4m")).toHaveProperty("error");
+    const limit=draft(typed(d,`${Math.SQRT2}m`));
+    const semicircle=cmd<Arc>(typed(limit,"w1m,2m,1m"));
+    expect(angle(semicircle)).toBeCloseTo(Math.PI,9);
+    near(worldAt(semicircle,angle(semicircle)),b);
+    const undo=draft(typed(limit,"_U"));
+    expect(undo.points).toEqual([a]);
+    expect(draft(typed(undo,"w2m,0,2m")).points).toEqual([a,b]);
+
+    const side=draft(typed(d,"2m")),arc=cmd<Arc>(typed(side,"w1m,2m,1m"));
+    expect(side.planePolicy).toBe("free");
+    expect(arc.radius).toBe(2);
+    expect(angle(arc)).toBeCloseTo(Math.PI/2,9);
+    near(worldAt(arc,0),a);
+    near(worldAt(arc,angle(arc)),b);
+    const ghost=side.preview!(middle)!.curves[0]!.points;
+    near([ghost[0].x,ghost[0].y,ghost[0].z],a);
+    near([ghost[32].x,ghost[32].y,ghost[32].z],[1,2-Math.SQRT2,1]);
+    near([ghost[64].x,ghost[64].y,ghost[64].z],b);
+    const major=cmd<Arc>(pick(side,[1,3,1]));
+    expect(angle(major)).toBeCloseTo(3*Math.PI/2,9);
+    near(worldAt(major,angle(major)),b);
+    expect(pick(side,[1,0,1])).toHaveProperty("error");
   });
 
   it("does not reinterpret unchecked or previously supported explicit production arguments",()=>{

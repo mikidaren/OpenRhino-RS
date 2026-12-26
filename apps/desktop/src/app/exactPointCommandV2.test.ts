@@ -195,3 +195,29 @@ it.each(["warmup","open"] as const)("cold final point: recovers only the pre-req
     expect(command.session().pickedPoints).toEqual([[1,2,0]]);
   }
 });
+
+
+it("starts accepted preview after mounting the draft, and revokes it on draft or lease change",()=>{
+  let mode:InteractiveSessionState|null=null, revision=0;
+  const seen:{installed:InteractiveSessionState|null;current:()=>boolean}[]=[];
+  const repaint=vi.fn();
+  const make=(points:[number,number,number][]):ReturnType<ExactPointDefinitionV2["start"]>=>({
+    prompt:"Through-point",points,
+    prepareAccepted(done,current){seen.push({installed:mode,current});if(current())done();},
+    step(input){return input.kind==="point"?make([...points,input.point])!:{error:"Pick a point."};}
+  });
+  startExactPointCommandV2({start:()=>make([])}, {
+    name:"InterpCrv",raw:"_PersistentClose",context:{id:"curve",plane:WORLD_TOP_CPLANE,units:"m"},
+    operation:{current:()=>({documentId:"doc",revision})} as never,
+    eligible:()=>true,current:()=>true,session:()=>mode,setSession:s=>{mode=s;},repaintPreview:repaint,log:vi.fn(),
+  });
+  const first=seen[0].installed!;
+  expect(seen[0].installed).toBe(first);
+  first.exactCurveConstruction!.point([1,2,3]);
+  expect(seen[0].current()).toBe(false);
+  expect(seen[1].installed).toBe(mode);
+  expect(seen[1].current()).toBe(true);
+  revision++;
+  expect(seen[1].current()).toBe(false);
+  expect(repaint).toHaveBeenCalledTimes(2);
+});

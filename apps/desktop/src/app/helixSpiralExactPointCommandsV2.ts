@@ -72,7 +72,8 @@ function command(spiral:boolean):ExactPointDefinitionV2{
         if(reverse!==undefined)return {...o,reverse,pending:undefined};
       }
       if(key==="diameter"||key==="radius"){
-        const diameter=value===undefined?true:toggle(value,o.diameter);
+        if(value===undefined)return {...o,diameter:key==="diameter"&&!o.diameter,pending:undefined};
+        const diameter=toggle(value,o.diameter);
         if(diameter!==undefined)return {...o,diameter:key==="diameter"?diameter:!diameter,pending:undefined};
       }
       if(key==="vertical"){

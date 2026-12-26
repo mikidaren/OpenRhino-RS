@@ -12,7 +12,7 @@ type Draft=NonNullable<ReturnType<ExactPointDefinitionV2["start"]>>&{planePolicy
 type Input=Parameters<Draft["step"]>[0];
 type Mode="centerCircle"|"diameter"|"circle3"|"centerArc"|"startArc"|"throughArc"|"directionArc"|"endDirectionArc"|"radiusArc";
 type CircleMeasure="Radius"|"Diameter"|"Circumference"|"Area";
-type State={mode:Mode; points:Pt[]; clockwise:boolean; radius?:number; circleMeasure?:CircleMeasure};
+type State={mode:Mode; points:Pt[]; clockwise:boolean; radius?:number; circleMeasure?:CircleMeasure;vertical?:boolean};
 type Shape={center:Pt; x:Pt; y:Pt; normal:Pt; radius:number; sweep?:number};
 
 const TOL=1e-9, TAU=Math.PI*2, ANGLE_TOL=1e-10;
@@ -38,6 +38,13 @@ function shape(center:Pt,axis:Pt,normal:Pt,radius=norm(axis)):Shape|undefined{
   if(!x||!n||!finite(center)||!(radius>TOL&&Number.isFinite(radius)))return;
   const y=unit(crossPt(n,x)); if(!y)return;
   return {center,x,y,normal:crossPt(x,y),radius};
+}
+function verticalCircle(center:Pt,point:Pt,up:Pt,radius?:number,aim?:Pt):Shape|undefined{
+  const delta=sub(point,center);
+  const heading=unit(radial(delta,up))??(aim&&unit(radial(sub(aim,center),up)));
+  // The bearing and the CPlane up-vector span the circle's plane. The
+  // second point remains on the circle even when picked above the CPlane.
+  return heading&&shape(center,delta,crossPt(heading,up),radius);
 }
 function reversed(s:Shape):Shape{
   return {...s,y:scale(s.y,-1),normal:scale(s.normal,-1)};
@@ -76,34 +83,44 @@ function throughArc(a:Pt,end:Pt,through:Pt){
   const t=angularTolerance(arc.radius),throughAngle=angleAt(sub(localThrough,arc.center),arc);
   return throughAngle>t&&throughAngle<arc.sweep!-t?{...arc,center:add(a,arc.center)}:undefined;
 }
-function tangentArc(a:Pt,end:Pt,tangentPoint:Pt,n:Pt){
-  const tangent=radial(sub(tangentPoint,a),n),chord=radial(sub(end,a),n);
-  const t=tangent&&unit(tangent);
-  if(!t||!chord||norm(chord)<=TOL)return;
-  const side=crossPt(n,t),denominator=2*dotPt(chord,side);
-  if(Math.abs(denominator)<=Math.max(TOL,norm(chord)*1e-10))return;
-  const offset=dotPt(chord,chord)/denominator,center=add(a,scale(side,offset));
-  const c=shape(center,sub(a,center),offset<0?scale(n,-1):n);
-  return c&&withEnd(c,end);
+function tangentArc(a:Pt,end:Pt,tangentPoint:Pt){
+  const t=unit(sub(tangentPoint,a)),chord=sub(end,a);
+  if(!t)return;
+  const cross=crossPt(t,chord),n=unit(cross);
+  if(!n)return;
+  // The accepted tangent and chord define the plane. Work from the start
+  // so a rounded world-space center cannot move either picked direction.
+  const length=norm(chord),radius=(length/2)*(length/norm(cross));
+  const center=scale(crossPt(n,t),radius),c=shape(center,scale(center,-1),n,radius);
+  const arc=c&&withEnd(c,chord);
+  return arc&&{...arc,center:add(a,arc.center)};
 }
 function radiusArc(a:Pt,b:Pt,pointer:Pt,r:number,n:Pt){
-  const chord=radial(sub(b,a),n),axis=chord&&unit(chord);
-  if(!chord||!axis||r<norm(chord)/2)return;
-  const half=norm(chord)/2,mid=add(a,scale(chord,.5));
-  const offset=Math.sqrt((r-half)*(r+half)),side=crossPt(n,axis);
+  const chord=sub(b,a),aim=sub(pointer,a),axis=unit(chord),half=norm(chord)/2;
+  if(!axis||r<half)return;
+  const spatial=!onPlane(chord,n);
+  const normal=unit(spatial?crossPt(axis,aim):radial(n,axis));
+  if(!normal)return;
+  const mid=scale(chord,.5),target=radial(aim,normal);
+  const offset=Math.sqrt((r-half)*(r+half)),side=crossPt(normal,axis);
   if(!Number.isFinite(offset))return;
   const choices=(offset===0?[0]:[offset,-offset]).flatMap(d=>{
-    const c=add(mid,scale(side,d)),s=shape(c,sub(a,c),n,r);
-    return s?[withEnd(s,b),withEnd(reversed(s),b)]:[];
+    const c=add(mid,scale(side,d)),s=shape(c,scale(c,-1),normal,r);
+    return s?[withEnd(s,chord),withEnd(reversed(s),chord)]:[];
   }).filter((s):s is Shape=>!!s);
   // Evaluate the actual candidate spans, not just the chord or a projected box.
   const distance=(s:Shape)=>{
-    const theta=angleAt(sub(pointer,s.center),s);
-    return theta<=s.sweep!?norm(sub(pointer,at(s,theta))):Math.min(norm(sub(pointer,a)),norm(sub(pointer,b)));
+    const theta=angleAt(sub(target,s.center),s);
+    return theta<=s.sweep!?norm(sub(target,at(s,theta))):Math.min(norm(target),norm(sub(target,chord)));
   };
   choices.sort((a0,b0)=>distance(a0)-distance(b0));
-  if(choices.length<2||Math.abs(distance(choices[0])-distance(choices[1]))<=TOL)return;
-  return choices[0];
+  const [first,second]=choices;
+  if(!first||!second)return;
+  const tied=Math.abs(distance(first)-distance(second))<=TOL;
+  if(tied&&!spatial)return;
+  // A spatial side already fixes the plane; prefer the smaller sweep at a tie.
+  const arc=tied&&second.sweep!<first.sweep!?second:first;
+  return {...arc,center:add(a,arc.center)};
 }
 function toCommand(s:Shape,id:string):ExactCurveCommandV2|undefined{
   const frame={origin:xyz(s.center),x_axis:xyz(s.x),y_axis:xyz(s.y),normal:xyz(s.normal)};
@@ -114,6 +131,7 @@ function toCommand(s:Shape,id:string):ExactCurveCommandV2|undefined{
 }
 
 const circleMeasures={radius:"Radius",diameter:"Diameter",circumference:"Circumference",area:"Area"} as const;
+const verticalCircleOption=/^(?:vertical|v)(?:\s*=\s*(yes|no))?$/i;
 function circleRadius(text:string,measure:CircleMeasure,units:Context["units"]){
   if(measure==="Area"){
     const area=/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(?:(mm|cm|m|ft|in)\s*(?:²|\^2|2))?$/i.exec(text.trim());
@@ -130,7 +148,7 @@ function prompt(s:State){
   const num=s.points.length;
   switch(s.mode){
     case "centerCircle":return num?`${s.circleMeasure??"Radius"} (pick point or type ${s.circleMeasure==="Area"?"area":"length"}):`:
-      "Center of circle (2Point/3Point/Circumference/Area):";
+      s.vertical?"Center of vertical circle:":"Center of circle (Vertical/2Point/3Point/Circumference/Area):";
     case "diameter":return num?"End of diameter (pick point or type a length along cursor):":"Start of diameter:";
     case "circle3":return ["First point on circle:","Second point on circle:","Third point on circle:"][num];
     case "centerArc":return ["Center of arc (StartPoint):","Start of arc (pick point or type radius):","End of arc or angle in degrees:"][num];
@@ -141,10 +159,11 @@ function prompt(s:State){
     case "radiusArc":return num<2?["Start of arc:","End of arc:"][num]:s.radius?"Pick the desired arc:":"Type the arc radius:";
   }
 }
-function geometry(s:State,p:Pt,n:Pt,frameX:Pt):Shape|undefined{
+function geometry(s:State,p:Pt,n:Pt,frameX:Pt,aim?:Pt):Shape|undefined{
   const [a,b]=s.points;
   switch(s.mode){
     case "centerCircle":{
+      if(s.vertical)return a&&verticalCircle(a,p,n,undefined,aim);
       const d=a&&radial(sub(p,a),n);return d&&shape(a,frameX,n,norm(d));
     }
     case "diameter":{
@@ -161,8 +180,8 @@ function geometry(s:State,p:Pt,n:Pt,frameX:Pt):Shape|undefined{
     }
     case "startArc":return a&&b?throughArc(a,b,p):undefined;
     case "throughArc":return a&&b?throughArc(a,p,b):undefined;
-    case "directionArc":return a&&b?tangentArc(a,p,b,n):undefined;
-    case "endDirectionArc":return a&&b?tangentArc(a,b,p,n):undefined;
+    case "directionArc":return a&&b?tangentArc(a,p,b):undefined;
+    case "endDirectionArc":return a&&b?tangentArc(a,b,p):undefined;
     case "radiusArc":return a&&b&&s.radius?radiusArc(a,b,p,s.radius,n):undefined;
   }
 }
@@ -170,7 +189,7 @@ function options(s:State):Record<string,string>{
   const undo:Record<string,string>=s.points.length?{Undo:""}:{};
   switch(s.mode){
     case "centerCircle":return s.points.length?{Diameter:s.circleMeasure==="Diameter"?"Yes":"No",Circumference:"",Area:"",...undo}:
-      {Diameter:"","2Point":"","3Point":"",Circumference:"",Area:""};
+      {Vertical:s.vertical?"Yes":"No",...(!s.vertical?{Diameter:"","2Point":"","3Point":""}:{}),Circumference:"",Area:""};
     case "centerArc":return s.points.length?{Direction:s.clockwise?"CW":"CCW",...undo}:{StartPoint:"", Direction:s.clockwise?"CW":"CCW"};
     case "startArc":return s.points.length===1?{Direction:"",...undo}:s.points.length===2?{Direction:"",Radius:"",...undo}:{};
     default:return undo;
@@ -196,7 +215,9 @@ function renderPreview(s:State,p:Pt,n:Pt,x:Pt,units:Context["units"]):Interactiv
 }
 
 function build(context:Context,s:State,n:Pt,x:Pt):Draft{
-  const planar = ["centerCircle","diameter","centerArc","radiusArc","directionArc","endDirectionArc"].includes(s.mode);
+  const [start,end]=s.points;
+  const planar=["centerCircle","diameter","centerArc","radiusArc"].includes(s.mode)&&
+    !s.vertical&&!(s.mode==="radiusArc"&&start&&end&&!onPlane(sub(end,start),n));
   const error=(message:string)=>({error:message});
   const update=(more:Partial<State>)=>build(context,{...s,...more},n,x);
   const apply=(g:Shape|undefined)=>{
@@ -209,11 +230,15 @@ function build(context:Context,s:State,n:Pt,x:Pt):Draft{
     if(input.kind==="text"){
       const text=input.text.trim().replace(/^_/,"");
       if(num&&/^(?:u|undo)$/i.test(text))return update({points:s.points.slice(0,-1),radius:undefined});
-      if(!num&&s.mode==="centerCircle"&&/^(?:diameter|2point)$/i.test(text))return update({mode:"diameter"});
-      if(!num&&s.mode==="centerCircle"&&/^3point$/i.test(text))return update({mode:"circle3"});
+      if(!num&&s.mode==="centerCircle"){
+        const vertical=verticalCircleOption.exec(text);
+        if(vertical)return update({vertical:vertical[1]?vertical[1].toLowerCase()==="yes":!s.vertical});
+        if(!s.vertical&&/^(?:diameter|2point)$/i.test(text))return update({mode:"diameter"});
+        if(!s.vertical&&/^3point$/i.test(text))return update({mode:"circle3"});
+      }
       if(!num&&s.mode==="centerArc"&&/^startpoint$/i.test(text))return update({mode:"startArc"});
       const coordinate=typedExactInputPointV2(text,context,s.points[s.points.length-1]);
-      if(coordinate)return pick(coordinate);
+      if(coordinate)return pick(coordinate,input.cursor);
       if(s.mode==="centerArc"){
         const d=/^(?:direction(?:\s*=\s*(cw|ccw))?|(cw|ccw))$/i.exec(text);
         if(d){const v=(d[1]??d[2])?.toLowerCase();return update({clockwise:v===undefined?!s.clockwise:v==="cw"});}
@@ -243,7 +268,10 @@ function build(context:Context,s:State,n:Pt,x:Pt):Draft{
         if(named&&!named[2])return update({circleMeasure:measure});
         if(a){
           const radius=circleRadius(named?named[2]:text,measure,context.units);
-          return radius!==undefined&&radius>TOL?apply(shape(a,x,n,radius)):error(`Enter a positive finite ${measure.toLowerCase()}.`);
+          if(radius===undefined||radius<=TOL||!Number.isFinite(radius))return error(`Enter a positive finite ${measure.toLowerCase()}.`);
+          if(!s.vertical)return apply(shape(a,x,n,radius));
+          const circle=input.cursor&&verticalCircle(a,input.cursor,n,radius);
+          return circle?apply(circle):error("Aim to the side of the CPlane normal to orient the circle.");
         }
       }
       if(s.mode==="diameter"&&a){
@@ -263,15 +291,16 @@ function build(context:Context,s:State,n:Pt,x:Pt):Draft{
     }
     return pick(input.point);
   }
-  function pick(point:Pt){
+  function pick(point:Pt,aim?:Pt){
     const [a]=s.points,num=s.points.length;
     if(!finite(point))return error("Pick a finite point.");
-    const p=planar&&a?add(a,radial(sub(point,a),n)):point;
+    const p=planar&&a&&!(s.mode==="radiusArc"&&num===1)?add(a,radial(sub(point,a),n)):point;
     if(s.points.some(q=>norm(sub(p,q))<=TOL))return error("Pick a different point.");
     if(!num)return update({points:[p]});
     const needsThird=s.mode!=="centerCircle"&&s.mode!=="diameter";
     if(num===1&&needsThird)return update({points:[a,p]});
-    return apply(geometry(s,p,n,x));
+    const candidate=geometry(s,p,n,x,aim);
+    return !candidate&&s.vertical?error("Aim to the side of the CPlane normal to orient the circle."):apply(candidate);
   }
   const plane={...context.plane,origin:planar&&s.points[0]?s.points[0]:context.plane.origin};
   return {prompt:prompt(s),points:s.points,options:options(s),plane,planePolicy:planar?"plane":"free",step,
@@ -290,10 +319,12 @@ const arcModes:Readonly<Record<string,Mode>>={
 function definition(mode:Mode,kind:"Circle"|"Arc"):ExactPointDefinitionV2{
   return {start(raw,context){
     const tokens=raw.trim().toLowerCase().split(/\s+/).filter(Boolean).map(t=>t.replace(/^_/,"")).join(" ");
+    const vertical=kind==="Circle"&&mode==="centerCircle"&&verticalCircleOption.exec(tokens);
     let state:State={mode,points:[],clockwise:false};
     if(tokens){
       if(kind==="Circle"&&mode==="centerCircle"&&["diameter","2point","3point"].includes(tokens))
         state={...state,mode:tokens==="3point"?"circle3":"diameter"};
+      else if(vertical)state={...state,vertical:vertical[1]!=="no"};
       else if(kind==="Circle"&&mode==="centerCircle"&&(tokens==="circumference"||tokens==="area"))
         state={...state,circleMeasure:circleMeasures[tokens]};
       else if(kind==="Arc"&&Object.prototype.hasOwnProperty.call(arcModes,tokens))

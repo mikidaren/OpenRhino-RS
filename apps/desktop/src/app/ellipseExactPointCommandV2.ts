@@ -38,18 +38,19 @@ function ghost(e:Ellipse,preview:InteractivePreview,anchor:Pt,units:Context["uni
     dimensionLabel:`${formatMeasurement(radiusX,1,units)} × ${formatMeasurement(radiusY,1,units)}`,dimensionAnchor:anchor};
 }
 
-function variantDraft(context:Context,mode:Variant,n:Pt,x:Pt,points:Pt[]=[]):ExactPointDraftV2{
+function variantDraft(context:Context,mode:Variant,n:Pt,x:Pt,points:Pt[]=[],spatialDiameter=false):ExactPointDraftV2{
   const [a,b]=points,planeY=crossPt(n,x);
   const planar=(d:Pt)=>sub(d,scale(n,dotPt(d,n)));
   const prompt=mode==="corner"?(a?"Opposite corner of ellipse:":"First corner of ellipse:"):
     mode==="diameter"?(b?"End of second axis, or enter its length:":a?"End of diameter, or enter its length:":"Start of diameter:"):
     b?"Point on ellipse:":a?"Second focus of ellipse:":"First focus of ellipse:";
-  const next=(p:Pt[])=>variantDraft(context,mode,n,x,p);
+  const next=(p:Pt[],spatial=false)=>variantDraft(context,mode,n,x,p,spatial);
   const chord=a&&b&&sub(b,a),length=chord?Math.hypot(...chord):0;
   const axis=chord&&unit(chord,length),center=a&&chord&&add(a,scale(chord,.5));
-  const second=axis&&crossPt(n,axis);
-  function fromDiameter(radiusY:number):Ellipse|undefined{
-    if(center&&axis&&second&&validRadius(radiusY))return {center,x:axis,y:second,radiusX:length/2,radiusY};
+  const acrossDiameter=(d:Pt)=>sub(d,scale(axis!,dotPt(d,axis!)));
+  const second=axis&&(unit(crossPt(n,axis))??unit(acrossDiameter(planeY)));
+  function fromDiameter(radiusY:number,y=second):Ellipse|undefined{
+    if(center&&axis&&y&&validRadius(radiusY))return {center,x:axis,y,radiusX:length/2,radiusY};
   }
   function fit(point:Pt):Ellipse|undefined{
     if(!a)return;
@@ -59,8 +60,14 @@ function variantDraft(context:Context,mode:Variant,n:Pt,x:Pt,points:Pt[]=[]):Exa
       if(!validRadius(Math.abs(dx))||!validRadius(Math.abs(dy)))return;
       return {center:add(a,add(scale(x,dx),scale(planeY,dy))),x,y:planeY,radiusX:Math.abs(dx),radiusY:Math.abs(dy)};
     }
-    if(!axis||!center||!second)return;
-    if(mode==="diameter")return fromDiameter(Math.abs(dotPt(sub(point,center),second)));
+    if(!axis||!center)return;
+    if(mode==="diameter"){
+      if(spatialDiameter){
+        const minor=acrossDiameter(relative),radius=Math.hypot(...minor);
+        return fromDiameter(radius,unit(minor,radius));
+      }
+      return second&&fromDiameter(Math.abs(dotPt(sub(point,center),second)));
+    }
     const longitudinal=dotPt(relative,axis),perpendicular=sub(relative,scale(axis,longitudinal));
     const height=Math.hypot(...perpendicular),y=unit(perpendicular,height);
     if(!y)return;
@@ -77,20 +84,21 @@ function variantDraft(context:Context,mode:Variant,n:Pt,x:Pt,points:Pt[]=[]):Exa
     return ellipse?{prepareRequest:request(ellipse,context.id)}:error(mode==="corner"?"Pick an opposite corner with nonzero width and height.":
       mode==="fromfoci"?"Pick a point off the line through the two foci.":"Choose a nonzero second axis.");
   }
-  function pick(point:Pt):ExactPointStepV2{
+  function pick(point:Pt,world=false):ExactPointStepV2{
     if(!point.every(Number.isFinite))return error(prompt);
     if(!a)return next([point]);
     if(!b&&mode!=="corner"){
-      const delta=mode==="diameter"?planar(sub(point,a)):sub(point,a);
+      const onCPlane=mode==="diameter"&&!world;
+      const delta=onCPlane?planar(sub(point,a)):sub(point,a);
       const distance=Math.hypot(...delta);
       if(!validRadius(mode==="diameter"?distance/2:distance))return error("Pick a different point.");
-      return next([a,mode==="diameter"?add(a,delta):point]);
+      return next([a,onCPlane?add(a,delta):point],mode==="diameter"&&world&&Math.abs(dotPt(delta,n))>TOL);
     }
     return finish(fit(point));
   }
   const acceptedPreview=():InteractivePreview|null=>a?{curves:[],meshes:[],markers:points,
     guideLines:b?[{from:a,to:b,dashed:true}]:[]}:null;
-  return {prompt,points,planePolicy:mode==="fromfoci"?"free":"plane",options:a?{Undo:""}:variantOptions,acceptedPreview,
+  return {prompt,points,planePolicy:mode==="fromfoci"||spatialDiameter?"free":"plane",options:a?{Undo:""}:variantOptions,acceptedPreview,
     step(input){
       if(input.kind==="finish")return error(prompt);
       if(input.kind==="point")return pick(input.point);
@@ -98,18 +106,19 @@ function variantDraft(context:Context,mode:Variant,n:Pt,x:Pt,points:Pt[]=[]):Exa
       if(/^(u|undo)$/i.test(text))return a?next(points.slice(0,-1)):error("No point to undo.");
       if(!a){const other=variant(text);if(other)return variantDraft(context,other,n,x);}
       const point=typedExactInputPointV2(text,context,b??a);
-      if(point)return pick(point);
+      if(point)return pick(point,/^w/i.test(text));
       if(!a||mode!=="diameter")return error(prompt);
       const value=parseModelLength(text,context.units);
       if(value===null||!(value>0))return error("Enter a positive axis length or pick its endpoint.");
-      if(b)return finish(fromDiameter(value));
+      if(b)return finish(fromDiameter(value,spatialDiameter&&input.cursor?unit(acrossDiameter(sub(input.cursor,a))):second));
       const direction=(input.cursor&&unit(planar(sub(input.cursor,a))))??x;
       return pick(add(a,scale(direction,value)));
     },
     preview(point){
       const accepted=acceptedPreview();
       if(!a||!accepted)return {curves:[],meshes:[],markers:[point],guideLines:[]};
-      const ellipse=fit(point),tip=mode==="diameter"&&!b?add(a,planar(sub(point,a))):point;
+      const ellipse=fit(point),tip=mode==="diameter"&&!b?add(a,planar(sub(point,a))):
+        spatialDiameter&&ellipse?add(ellipse.center,scale(ellipse.y,ellipse.radiusY)):point;
       accepted.guideLines.push({from:mode==="diameter"&&center?center:a,to:tip,dashed:true});
       if(ellipse)return ghost(ellipse,accepted,tip,context.units);
       return mode==="diameter"&&!b?{...accepted,dimensionLabel:formatMeasurement(Math.hypot(...sub(tip,a)),1,context.units),dimensionAnchor:tip}:accepted;

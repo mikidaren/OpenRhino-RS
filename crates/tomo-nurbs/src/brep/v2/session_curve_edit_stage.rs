@@ -4,6 +4,8 @@ use super::*;
 mod pick;
 #[path = "session_curve_fillet_drag.rs"]
 mod fillet_drag;
+#[path = "session_curve_regions.rs"]
+mod curve_regions;
 
 fn native_polyline_ring(curve: &NurbsCurve) -> bool {
     curve.closed
@@ -383,9 +385,46 @@ impl Staged<'_> {
         Ok(())
     }
 
+    fn move_curve_control(&mut self, id: EntityIdV2, index: usize, point: Vec3) -> Result<()> {
+        self.session.check_exact_edit_access(std::slice::from_ref(&id))?;
+        let Curve3D::NurbsCurve { curve } = self.source(&id)? else {
+            return Err(invalid("control edit requires a standalone NURBS curve"));
+        };
+        let mut curve = curve.clone();
+        let n = curve.control_points.len();
+        if index >= n {
+            return Err(invalid("curve control index is out of range"));
+        }
+        if curve.closed {
+            let p = curve.degree;
+            let (a,b) = curve.domain();
+            if curve.knots[..=p].iter().all(|&k| k == a) && curve.knots[n..].iter().all(|&k| k == b) {
+                if index == 0 || index == n-1 {
+                    curve.control_points[0].pos = point;
+                    curve.control_points[n-1].pos = point;
+                }
+            } else {
+                // Periodic controls are duplicated in the authored basis.
+                // Move the other occurrence of the same pole, not its weight.
+                let shift = n-p;
+                if shift <= p || curve.control_points[..p] != curve.control_points[shift..] {
+                    return Err(invalid("closed curve has no identifiable control seam"));
+                }
+                if index < p {
+                    curve.control_points[index+shift].pos = point;
+                } else if index >= shift {
+                    curve.control_points[index-shift].pos = point;
+                }
+            }
+        }
+        curve.control_points[index].pos = point;
+        self.replace(id, Curve3D::NurbsCurve { curve })
+    }
+
     fn prepare(&mut self, op: KernelCurveEditV2) -> Result<()> {
         use KernelCurveEditV2::*;
         match op {
+            MoveCurveControl { curve, index, point } => self.move_curve_control(curve, index, point),
             RebuildCurves { sources, count, degree } => self.rebuild_curves(sources, count, degree),
             Offset2d {
                 curve,
@@ -680,21 +719,19 @@ impl Staged<'_> {
                 chart,
                 pick,
                 additional_picks,
+                world_picks,
                 output_prefix,
-            } => self.trim_picked(
-                curve,
-                cutters,
-                Chart::new(chart)?,
-                pick,
-                additional_picks,
-                output_prefix,
-            ),
+            } => {
+                let picks = std::iter::once(pick).chain(additional_picks).collect();
+                self.trim_picked(curve, cutters, chart, picks, world_picks, output_prefix)
+            },
             ExtendPicked {
                 curve,
                 cutters,
                 chart,
                 pick,
-            } => self.extend_picked(curve, cutters, Chart::new(chart)?, pick),
+                world_pick,
+            } => self.extend_picked(curve, cutters, chart, pick, world_pick),
             OffsetPicked {
                 curve,
                 chart,
@@ -736,6 +773,8 @@ impl Staged<'_> {
                     .collect::<Result<Vec<_>>>()?;
                 self.regions(room_regions_2d(&input)?, results, &chart)
             }
+            CurveBooleanRegions { sources, picks, chart, combine, output_prefix, layer, delete_input } =>
+                self.curve_boolean_regions(sources, picks, chart, combine, output_prefix, layer, delete_input),
             CurveBoolean2d {
                 left,
                 right,
@@ -857,7 +896,7 @@ impl KernelSessionV2 {
         // geometry-only records would bypass ordinary document guards.
         if self.document.is_some() && edits.len() != 1
             && edits.iter().any(|e| matches!(e,
-                KernelCurveEditV2::Fillet2dDirected { engineering: true, .. } | KernelCurveEditV2::Fillet2dDirected { retained_picks: Some(_), .. } | KernelCurveEditV2::Chamfer2d { .. } | KernelCurveEditV2::Chamfer2dDirected { .. }))
+                KernelCurveEditV2::CurveBooleanRegions { .. } | KernelCurveEditV2::Fillet2dDirected { engineering: true, .. } | KernelCurveEditV2::Fillet2dDirected { retained_picks: Some(_), .. } | KernelCurveEditV2::Chamfer2d { .. } | KernelCurveEditV2::Chamfer2dDirected { .. }))
         {
             return Err(unsupported("authored corner requires a single atomic edit"));
         }

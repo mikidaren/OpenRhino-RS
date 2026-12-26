@@ -39,7 +39,7 @@ const family=(name:Name):ExactPointDefinitionV2=>({
   start(raw,context) {
     const limit=name==="Polyline"?POLYLINE_LIMIT:CURVE_LIMIT;
     const rawOptions=raw.trim().replace(/^_/,"");
-    const initialClose=name==="Curve"?/(?:^|\s)_?(?:p|persistentclose)(?:\s*=\s*(yes|no))?(?=$|\s)/i.exec(rawOptions):null;
+    const initialClose=/(?:^|\s)_?(?:p|persistentclose)(?:\s*=\s*(yes|no))?(?=$|\s)/i.exec(rawOptions);
     const argument=initialClose?(rawOptions.slice(0,initialClose.index)+rawOptions.slice(initialClose.index+initialClose[0].length)).trim().replace(/^_/,""):rawOptions;
     const initialDegree=/^degree\s*=\s*(\d+)$/i.exec(argument)?.[1];
     const allowedDegree=(value:number)=>Number.isInteger(value) && value>=1 && value<=11 && (name!=="InterpCrv"||value===3);
@@ -47,6 +47,11 @@ const family=(name:Name):ExactPointDefinitionV2=>({
         !(name!=="Polyline" && initialDegree!==undefined && allowedDegree(Number(initialDegree)))) return;
     const make=(points:Pt[],degree?:number,persistentClose=false):Draft=>{
       const prior=points[points.length-1];
+      const closedMinimum=name==="InterpCrv"?4:name==="Polyline"?3:2;
+      const canFinish=persistentClose?withoutCurveSeamV2(points).length>=closedMinimum:points.length>=2;
+      const closingGuide=(last:Pt,count:number):InteractivePreview["guideLines"]=>
+        name==="Polyline"&&persistentClose&&count>=3&&between(last,points[0])>EPS?
+          [{from:last,to:points[0],dashed:true}]:[];
       const ghost=name==="Polyline"?undefined:createPointCurveGhostV2(points,name==="Curve"?"controls":"interpolate",degree,{closed:persistentClose});
       const kind=name==="Curve"?"control point":name==="InterpCrv"?"point to interpolate":"polyline vertex";
       function add(point:Pt) {
@@ -56,7 +61,7 @@ const family=(name:Name):ExactPointDefinitionV2=>({
         return make([...points,[...point]],degree,persistentClose);
       }
       function finish(closed:boolean) {
-        const minimum=closed?(name==="InterpCrv"?4:name==="Polyline"?3:2):2;
+        const minimum=closed?closedMinimum:2;
         if (points.length<minimum) return {error:name+": pick at least "+minimum+" points."};
         if (!closed && between(points[0],prior)<=EPS)
           return {error:name+": use Close for coincident start and end points, or Undo the last point."};
@@ -70,17 +75,17 @@ const family=(name:Name):ExactPointDefinitionV2=>({
       }
       return {
         prompt: name+": "+(points.length?"Next ":"First ")+kind+
-          (points.length>=2?" · Enter finishes · Undo removes the last point":""),
+          (canFinish?" · Enter finishes · Undo removes the last point":""),
         points,
-        canFinish:points.length>=2,
-        options:{...(name==="Curve"?{PersistentClose:persistentClose?"Yes":"No"}:{}),
-          ...(points.length?{Undo:""}:{}),...(points.length>=(name==="InterpCrv"?4:name==="Polyline"?3:2)?{Close:""}:{})},
+        canFinish,
+        options:{PersistentClose:persistentClose?"Yes":"No",
+          ...(points.length?{Undo:""}:{}),...(points.length>=closedMinimum?{Close:""}:{})},
         step(input) {
           if (input.kind==="point") return add(input.point);
           if (input.kind==="finish") return finish(persistentClose);
           const text=input.text.trim().replace(/^_/,"");
           if (/^(u|undo)$/i.test(text)) return points.length ? make(points.slice(0,-1),degree,persistentClose) : {error:name+": no point to undo."};
-          const closeOption=name==="Curve"?/^(?:p|persistentclose)(?:\s*=\s*(yes|no))?$/i.exec(text):null;
+          const closeOption=/^(?:p|persistentclose)(?:\s*=\s*(yes|no))?$/i.exec(text);
           if (closeOption) return make(points,degree,closeOption[1]?/^yes$/i.test(closeOption[1]):!persistentClose);
           if (/^(c|close)$/i.test(text)) return finish(true);
           const nextDegree=/^degree\s*=\s*(\d+)$/i.exec(text)?.[1];
@@ -97,20 +102,24 @@ const family=(name:Name):ExactPointDefinitionV2=>({
         },
         hover:ghost?.hover,
         hoverInvalid:ghost?.invalidate,
+        prepareAccepted:ghost?.prepareAccepted,
         acceptedPreview(){
           if(!points.length)return null;
           const sampled=ghost?.acceptedPreview();
-          return {meshes:[],curves:sampled?[{kind:"Nurbs",points:sampled,closed:persistentClose}]:[],markers:points.map(q=>[...q]),guideLines:points.slice(1).map((to,i)=>({from:points[i],to,dashed:name!=="Polyline"}))};
+          return {meshes:[],curves:sampled?[{kind:"Nurbs",points:sampled,closed:persistentClose}]:[],markers:points.map(q=>[...q]),
+            guideLines:[...points.slice(1).map((to,i)=>({from:points[i],to,dashed:name!=="Polyline"})),...closingGuide(prior,points.length)]};
         },
         preview(point):InteractivePreview|null {
           if (!prior || !finite(point)) return null;
           const trailing=between(prior,point);
+          const moving=trailing>EPS&&Number.isFinite(trailing);
           const sampled=ghost?.preview(point);
           return {
             meshes:[],curves:sampled?[{kind:"Nurbs",points:sampled,closed:persistentClose}]:[],markers:points.map(q=>[...q]),
             guideLines:[...points.slice(1).map((to,i)=>({from:points[i],to,dashed:name!=="Polyline"})),
-              ...(trailing>EPS&&Number.isFinite(trailing)?[{from:prior,to:point,dashed:true}]:[])],
-            ...(name==="Polyline" && trailing>EPS && Number.isFinite(trailing)?
+              ...(moving?[{from:prior,to:point,dashed:true}]:[]),
+              ...closingGuide(moving?point:prior,points.length+Number(moving))],
+            ...(name==="Polyline" && moving?
               {dimensionLabel:formatMeasurement(trailing,1,context.units),dimensionAnchor:point}:{}),
           };
         },

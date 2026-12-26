@@ -161,3 +161,46 @@ it("admits only native ready curve displays of the same stable source IDs for Re
   expect(m2PreviewRows(plan!,["line-b"],[{entityId:"line-b",display:{kind:"curve",status:"ready"}}])).toBe(true);
   expect(m2PreviewRows(plan!,["line-b"],[{entityId:"line-b",display:{kind:"curve",status:"unavailable"}}])).toBe(false);
 });
+
+
+it.each([
+  ["Degree","2",10,2],
+  ["Count","12",12,3],
+  ["","8",8,3],
+] as const)("Rebuild %s directs a bare value to the right field and submits the verified edit once",async(option,value,count,degree)=>{
+  const f=create([curve("original")]);
+  f.ui.start("Rebuild","","m",chart);await tick();
+  f.paint.mockClear();
+  if(option){
+    f.mode()!.exactCurveConstruction!.text(option);
+    expect(f.mode()!.prompt).toContain(option==="Degree"?"degree":"control point count");
+    expect(f.report).not.toHaveBeenCalledWith("error",expect.anything());
+  }
+  expect(f.peek).toHaveBeenCalledTimes(1);
+  expect(f.paint).not.toHaveBeenCalled();
+  expect(f.execute).not.toHaveBeenCalled();
+  f.mode()!.exactCurveConstruction!.text(value);await tick();
+  const cmd={type:"curve_edit",edits:[{operation:"rebuild_curves",sources:["original"],count,degree}]};
+  expect(f.peek).toHaveBeenLastCalledWith(lease,cmd);
+  expect(f.execute.mock.calls).toEqual([[lease,cmd]]);
+  expect(f.execute.mock.calls[0][1]).toBe(f.peek.mock.calls[1][1]);
+});
+
+it("FilletCorners Radius keeps the rendered candidate until a valid radius is entered",async()=>{
+  const f=create([curve("profile")]);
+  f.ui.start("FilletCorners","","m",chart);await tick();
+  expect(f.paint).toHaveBeenLastCalledWith(ghost());
+  f.paint.mockClear();
+  f.mode()!.exactCurveConstruction!.text("Radius");
+  expect(f.report).toHaveBeenLastCalledWith("info",expect.stringContaining("radius"));
+  f.mode()!.exactCurveConstruction!.text("0");
+  expect(f.report).toHaveBeenLastCalledWith("error",expect.stringContaining("Previous preview kept"));
+  expect(f.peek).toHaveBeenCalledTimes(1);
+  expect(f.paint).not.toHaveBeenCalled();
+  expect(f.execute).not.toHaveBeenCalled();
+  f.mode()!.exactCurveConstruction!.text("250 mm");await tick();
+  const cmd={type:"replace_exact",edit:{operation:"fillet_corners",sources:["profile"],output_prefix:"new1",chart,radius:.25}};
+  expect(f.peek).toHaveBeenLastCalledWith(lease,cmd);
+  expect(f.execute.mock.calls).toEqual([[lease,cmd]]);
+  expect(f.execute.mock.calls[0][1]).toBe(f.peek.mock.calls[1][1]);
+});
