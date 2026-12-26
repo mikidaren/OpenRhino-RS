@@ -250,6 +250,7 @@ pub enum KernelCommandV2 {
         #[serde(deserialize_with = "super::session::read_edge_boundaries")]
         boundaries: Vec<EntityIdV2>,
     },
+    EraseInsert { target: FaceTargetV2 },
     HealEdge { target: EdgeTargetV2 },
     MergeAllCoplanarFaces {
         #[serde(deserialize_with = "super::session::read_merge_targets")]
@@ -938,7 +939,7 @@ impl KernelCommandV2 {
     pub fn is_mutating(&self) -> bool {
         use KernelCommandV2::*;
         match self {
-            ReplaceExact { .. } | EdgeSrf { .. } | HealEdge { .. } | MergeAllCoplanarFaces { .. } | DivideCurve { .. } | Point { .. } | PointBatch { .. } | Box { .. } | BoxMm { .. } | BoxBoundsMm { .. } | ExtrudeOrthogonalPrismMm { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Line { .. } | SuperLine { .. } | ResizeSuperLine { .. }
+            ReplaceExact { .. } | EdgeSrf { .. } | EraseInsert { .. } | HealEdge { .. } | MergeAllCoplanarFaces { .. } | DivideCurve { .. } | Point { .. } | PointBatch { .. } | Box { .. } | BoxMm { .. } | BoxBoundsMm { .. } | ExtrudeOrthogonalPrismMm { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Line { .. } | SuperLine { .. } | ResizeSuperLine { .. }
             | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. } | RoundedRectangleLoft { .. } | RoundedCornerBandLoft { .. } | ExtrudeProfileOptions { .. } | ExtrudeProfileToBoundary { .. }
             | Polyline { .. } | Rectangle { .. } | Circle { .. } | Arc { .. } | NurbsCurve { .. }
             | PlanarSrf { .. } | ExtrudeProfile { .. } | LoftSections { .. }

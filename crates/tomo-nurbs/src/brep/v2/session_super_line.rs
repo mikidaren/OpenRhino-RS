@@ -9,6 +9,8 @@ use tomo_geom::Plane;
 mod arc;
 #[path = "stroke_graph.rs"]
 mod graph;
+#[path = "stroke_insert.rs"]
+mod insert;
 #[path = "stroke_layer.rs"]
 mod layer;
 #[path = "stroke_pull.rs"]
@@ -293,6 +295,11 @@ impl KernelSessionV2 {
                     }
                 }
                 _ => {}
+            }
+        }
+        if previous.is_none() {
+            if let Some(edit) = self.retrace_insert(&sheets, &id.0, start, end)? {
+                return Ok(Some(edit));
             }
         }
         let mut owner = vec![None; lines.len()];
