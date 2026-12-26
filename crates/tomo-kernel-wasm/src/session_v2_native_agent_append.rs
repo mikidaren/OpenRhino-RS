@@ -11,6 +11,7 @@ pub struct NativeAgentAppendV2 {
     pin: NativeDocumentRevisionV2,
     lease: PreviewLeaseV2,
     reply: KernelReplyV2,
+    viewport: Result<serde_json::Value, String>,
 }
 impl NativeAgentAppendV2 {
     pub fn preview_reply(&self) -> &KernelReplyV2 {
@@ -50,6 +51,18 @@ impl KernelDocumentRegistryV2 {
             return Err("native append did not produce a preview".into());
         };
         let lease = lease.clone();
+        if !source_matches_staged(session.session(), &source, &lease) {
+            session
+                .execute_at(
+                    pin.revision,
+                    KernelCommandV2::CancelPreview {
+                        lease: lease.clone(),
+                    },
+                )
+                .map_err(|e| format!("native append mismatch and cancel failed: {e}"))?;
+            return Err("native staged append differs from isolated source".into());
+        }
+        let viewport = project_source_preview(session.session(), &source, &lease, pin);
         session.native_preview = Some(lease.clone());
         Ok(NativeAgentAppendV2 {
             pin: NativeDocumentRevisionV2 {
@@ -59,7 +72,27 @@ impl KernelDocumentRegistryV2 {
             },
             lease,
             reply,
+            viewport,
         })
+    }
+    /// Actual staged graph and root display from the same native lease.
+    /// The caller must publish only added roots as a detached, non-pickable
+    /// preview. This is not a committed read or current-document revision.
+    pub fn read_native_agent_append(
+        &self,
+        draft: &NativeAgentAppendV2,
+    ) -> Result<serde_json::Value, String> {
+        if !self.is_native_document_revision_current(&draft.pin) {
+            return Err("native document changed".into());
+        }
+        let doc = self
+            .open
+            .get(&draft.pin.document_id)
+            .ok_or_else(|| "native document unavailable".to_owned())?;
+        if doc.native_preview.as_ref() != Some(&draft.lease) || !doc.native_preview_is_live() {
+            return Err("native append preview expired".into());
+        }
+        draft.viewport.clone()
     }
     pub fn cancel_native_agent_append(
         &mut self,
@@ -123,6 +156,115 @@ impl KernelDocumentRegistryV2 {
     }
 }
 
+/// Verify the actual source graph is an intact typed subset of the staged
+/// native graph. Existing resources may be shared only by exact core rules.
+fn source_matches_staged(
+    target: &KernelSessionV2,
+    source: &KernelSessionV2,
+    lease: &PreviewLeaseV2,
+) -> bool {
+    use tomo_nurbs::brep::v2::session_document::DocumentIdV2;
+    fn subset<T: PartialEq>(a: &[T], b: &[T], key: impl Fn(&T) -> &DocumentIdV2) -> bool {
+        let by_id: std::collections::BTreeMap<_, _> = b.iter().map(|v| (key(v), v)).collect();
+        a.iter()
+            .all(|v| by_id.get(key(v)).is_some_and(|row| *row == v))
+    }
+    let Some(a) = source.document_graph() else {
+        return false;
+    };
+    let Ok(Some(b)) = target.preview_document_graph(lease) else {
+        return false;
+    };
+    a.unit_system == b.unit_system
+        && a.metres_per_unit == b.metres_per_unit
+        && subset(&a.layers, &b.layers, |r| &r.id)
+        && subset(&a.materials, &b.materials, |r| &r.id)
+        && subset(&a.groups, &b.groups, |r| &r.id)
+        && subset(&a.definitions, &b.definitions, |r| &r.id)
+        && subset(&a.objects, &b.objects, |r| &r.id)
+        && subset(&a.instances, &b.instances, |r| &r.id)
+        && source
+            .entities()
+            .all(|(id, e)| target.preview_entity(lease, id).ok().flatten() == Some(e))
+}
+fn project_source_preview(
+    target: &KernelSessionV2,
+    source: &KernelSessionV2,
+    lease: &PreviewLeaseV2,
+    pin: &NativeDocumentRevisionV2,
+) -> Result<serde_json::Value, String> {
+    use crate::session_v2::{
+        display, document_graph::document_graph_display, MAX_PREVIEW_DISPLAY_POINTS,
+        MAX_PREVIEW_OUTPUTS,
+    };
+    use serde_json::{json, Value};
+    use tomo_nurbs::brep::v2::session_document::DocumentOwnerV2;
+    let graph = source
+        .document_graph()
+        .ok_or_else(|| "native staged source graph absent".to_owned())?;
+    let g = document_graph_display(graph, 0.001);
+    if g["status"] != "ready"
+        || g["definitionViews"].as_array().is_none_or(|rows| {
+            rows.iter()
+                .any(|r| r["view"]["display"]["status"] != "ready")
+        })
+    {
+        return Err(
+            "Native staged definition display unavailable or existing budget exceeded.".into(),
+        );
+    }
+    let root_objects = graph
+        .objects
+        .iter()
+        .filter(|o| o.owner == DocumentOwnerV2::Model)
+        .map(|o| o.id.clone())
+        .collect::<Vec<_>>();
+    let root_instances = graph
+        .instances
+        .iter()
+        .filter(|o| o.owner == DocumentOwnerV2::Model)
+        .map(|o| o.id.clone())
+        .collect::<Vec<_>>();
+    if root_objects.is_empty() && root_instances.is_empty() {
+        return Err("native staged source has no added roots".into());
+    }
+    if source.entities().count() > MAX_PREVIEW_OUTPUTS {
+        return Err("native staged root display budget".into());
+    }
+    let mut views = Vec::<Value>::new();
+    let mut points = 0usize;
+    for (id, _) in source.entities() {
+        let e = target
+            .preview_entity(lease, id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "native staged root missing".to_owned())?;
+        let view = display(id, e, 0.001);
+        if view["display"]["status"] != "ready" {
+            return Err("native staged root display unavailable".into());
+        }
+        for key in [
+            "positions",
+            "normals",
+            "indices",
+            "edges",
+            "triangleFaceIds",
+            "edgeSegmentIds",
+            "topologyVertices",
+        ] {
+            points = points.saturating_add(view["display"][key].as_array().map_or(0, Vec::len));
+        }
+        if points > MAX_PREVIEW_DISPLAY_POINTS {
+            return Err("native staged root display budget".into());
+        }
+        views.push(view);
+    }
+    let (undo, redo) = target.history_depths();
+    Ok(
+        json!({"read":{"protocolVersion":2,"documentId":pin.document_id,"ok":true,"revision":pin.revision,
+        "result":{"op":"read","undoDepth":undo,"redoDepth":redo,"views":views,"documentGraph":g}},
+        "addedRootObjectIds":root_objects,"addedRootInstanceIds":root_instances}),
+    )
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,6 +332,24 @@ mod tests {
                 pending.preview_reply().output,
                 KernelOutputV2::Preview { .. }
             ));
+            let projected = reg.read_native_agent_append(&pending).unwrap();
+            assert_eq!(projected["read"]["revision"], rev);
+            assert_eq!(
+                projected["read"]["result"]["views"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                1
+            );
+            assert_eq!(
+                projected["read"]["result"]["views"][0]["entityId"],
+                "draft-box"
+            );
+            assert_eq!(projected["addedRootObjectIds"].as_array().unwrap().len(), 1);
+            assert!(projected["addedRootInstanceIds"]
+                .as_array()
+                .unwrap()
+                .is_empty());
             assert_eq!(checkpoint(&mut reg, rev), old);
             reg.cancel_native_agent_append(&pending).unwrap();
             assert_eq!(checkpoint(&mut reg, rev), old);

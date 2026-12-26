@@ -597,9 +597,21 @@ impl TomoAiDesktopHost {
                 Err(e) => run.apply_message = Some(e),
             }
         }
+        let (viewport, viewport_message) = match run.staged.as_ref() {
+            Some(stage) => match kernel.tomoai_append_viewport_preview(stage) {
+                Ok(v) => (v, None),
+                Err(e) => (Value::Null, Some(e)),
+            },
+            None => (
+                Value::Null,
+                Some(
+                    "Native viewport preview unavailable; isolated renderer image only.".to_owned(),
+                ),
+            ),
+        };
         Ok(
             json!({"pngBase64":STANDARD.encode(png),"sha256":sha,"mime":"image/png","applyAvailable":run.staged.is_some()&&kernel.tomoai_scope_is_current(&run.scope),
-            "applyMessage":run.apply_message,"projectWriteAuthorized":false}),
+            "applyMessage":run.apply_message,"viewportPreview":viewport,"viewportMessage":viewport_message,"projectWriteAuthorized":false}),
         )
     }
     fn apply(&self, kernel: &NativeKernelSessionV2, req: ConfirmRequest) -> Result<Value, String> {

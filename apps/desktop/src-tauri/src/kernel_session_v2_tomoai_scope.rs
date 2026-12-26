@@ -73,6 +73,15 @@ impl NativeKernelSessionV2 {
             .map_err(|_| "native document unavailable".to_owned())?
             .preview_native_agent_append(&scope.pin, owner, source_archive)
     }
+    pub(crate) fn tomoai_append_viewport_preview(
+        &self,
+        draft: &NativeAgentAppendV2,
+    ) -> Result<serde_json::Value, String> {
+        self.0
+            .lock()
+            .map_err(|_| "native document unavailable".to_owned())?
+            .read_native_agent_append(draft)
+    }
     pub(crate) fn commit_tomoai_append(
         &self,
         draft: &NativeAgentAppendV2,
