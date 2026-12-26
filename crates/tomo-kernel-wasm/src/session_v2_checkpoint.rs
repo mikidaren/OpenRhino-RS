@@ -12,7 +12,10 @@ use read_delta::{ReadDelta, ReadDeltaJournal};
 
 const SCHEMA: &str = "tomo.session-replay/1";
 const MAX_ENTRIES: usize = 4_096;
-pub(crate) const MAX_ARCHIVE_BYTES: usize = 64 * 1024 * 1024;
+// Native document checkpoints can carry a large editable Block graph + history.
+// Legacy replay retains its independent existing record/aggregate budget.
+pub(crate) const MAX_ARCHIVE_BYTES: usize = 128 * 1024 * 1024;
+const MAX_LEGACY_REPLAY_BYTES: usize = 64 * 1024 * 1024;
 const MAX_RECORD_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug)]
@@ -172,6 +175,7 @@ impl JournaledSessionV2 {
             SCHEMA => {},
             _ => return Err(ReplayErrorV2::UnsupportedArchive),
         }
+        if input.len() > MAX_LEGACY_REPLAY_BYTES { return Err(ReplayErrorV2::Unavailable); }
         let archive: Archive = serde_json::from_str(input).map_err(|_| ReplayErrorV2::InvalidArchive)?;
         if archive.schema != SCHEMA { return Err(ReplayErrorV2::UnsupportedArchive); }
         if archive.entries.len() > MAX_ENTRIES || archive.revision != archive.entries.len() as u64 {
