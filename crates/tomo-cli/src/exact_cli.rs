@@ -569,7 +569,7 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
             "--style",
         ],
         &["--assembly-view"],
-        "render-exact <input> --out <new.png> [--views 4view|front|top|right|iso] [--style edges|shaded] [--assembly-view]",
+        "render-exact <input> --out <new.png> [--views 4view|front|top|right|iso|low-iso|ground] [--style edges|shaded] [--assembly-view]",
     )?;
     let output = Path::new(options.required("--out")?);
     if crate::scene::extension(output) != "png" {
@@ -613,6 +613,9 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
             let (raster, inventory) = crate::render::exact::render_document_assembly(&session, ro)?;
             publish_new(output, &raster.png)?;
             let mut receipt = json!({"ok":true,"command":"render-exact","out":output,"views":view.name(),"width":width,"height":height,"bytes":raster.png.len(),"body_count":inventory.model_body_count+inventory.occurrence_body_count-inventory.hidden_body_count,"profile":"bounded_native_document_translation_assembly","assembly":inventory,"chord_tolerance_m":chord_tolerance,"triangle_count_for_display":raster.triangle_count,"edge_segment_count_for_display":raster.edge_segment_count,"raster_visit_budget_used":raster.projection_visit_budget,"gpu":false});
+            if let Some(camera) = raster.camera {
+                receipt["camera"] = camera;
+            }
             if style == ExactStyle::Shaded {
                 receipt["display_style"] = json!("shaded");
             }
@@ -647,12 +650,14 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
             }
             let raster = render_exact_curves(&rows, ro)?;
             publish_new(output, &raster.png)?;
-            return Ok(
-                json!({"ok":true,"command":"render-exact","out":output,"views":view.name(),"width":width,"height":height,"bytes":raster.png.len(),
+            let mut receipt = json!({"ok":true,"command":"render-exact","out":output,"views":view.name(),"width":width,"height":height,"bytes":raster.png.len(),
                 "body_count":0,"curve_count":rows.len(),"line_count":line_count,"circle_count":circle_count,"profile":"curve_only_line_circle",
                 "chord_tolerance_m":chord_tolerance,"triangle_count_for_display":0,"edge_segment_count_for_display":raster.edge_segment_count,
-                "raster_visit_budget_used":raster.projection_visit_budget,"gpu":false}),
-            );
+                "raster_visit_budget_used":raster.projection_visit_budget,"gpu":false});
+            if let Some(camera) = raster.camera {
+                receipt["camera"] = camera;
+            }
+            return Ok(receipt);
         }
         if assembly {
             crate::exact_io::assembly_bodies(&session)
@@ -678,6 +683,9 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
         "edge_segment_count_for_display":raster.edge_segment_count,
         "raster_visit_budget_used":raster.projection_visit_budget, "gpu":false,
     });
+    if let Some(camera) = raster.camera {
+        receipt["camera"] = camera;
+    }
     if assembly {
         receipt["profile"] = json!("bounded_all_body_assembly");
     }
