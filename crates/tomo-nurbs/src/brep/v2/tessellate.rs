@@ -199,6 +199,9 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
     if super::section_sweep::candidate(body) {
         return section_sweep_display::display(body, tol);
     }
+    if super::fillet::edge_fillet_rim::candidate(body) {
+        return rim_display(body,tol,super::fillet::edge_fillet_rim::certificate(body,geometry_tol)?);
+    }
     if super::validate::spherical_seam_candidate(body)
         || super::fillet::spherical_star::candidate(body)
     {
@@ -1926,3 +1929,42 @@ fn profile_display(
 
 #[path = "tessellate_curved_graph.rs"]
 mod curved_graph_display;
+
+// Common angular stations are evaluated on each exact mitre conic exactly
+// once and shared by its two owning rolling faces.
+fn rim_display(b:&BrepBodyV2,t:f64,p:super::fillet::edge_fillet_rim::Proof)->Result<BodyDisplay,BrepV2Error>{
+    let r=&p.rim;let n=r.bottom.len();
+    let max_radius=r.mitres.iter().map(|m|m.length()*r.radius).fold(r.radius,f64::max);
+    let steps=count(FRAC_PI_2,(4.*t/max_radius).sqrt().min(FRAC_PI_2),2)?;
+    if n.saturating_mul(2*steps+4)>MAX_TRIANGLES{return Err(deg("rim display budget exceeded"))}
+    let mut mesh=display_mesh(&b.id);let mut ids=Vec::new();
+    let mut face=|positions:&[Vec3],normals:&[Vec3],triangles:&[[usize;3]],id:&FaceId|->Result<(),BrepV2Error>{
+        let base=mesh.positions.len() as u32;
+        for (pos,normal) in positions.iter().zip(normals){
+            mesh.positions.push(packed(*pos,t)?);mesh.normals.push(normal.to_f32());
+        }
+        for tri in triangles{mesh.indices.extend(tri.map(|i|base+i as u32));ids.push(id.clone());}
+        Ok(())
+    };
+    let lower=(0..n).rev().map(|i|r.bottom[i]).collect::<Vec<_>>();
+    let upper=(0..n).map(|i|r.points(i)[2]).collect::<Vec<_>>();
+    let fan=(1..n-1).map(|i|[0,i,i+1]).collect::<Vec<_>>();
+    face(&lower,&vec![-r.normal;n],&fan,&p.faces[0])?;
+    face(&upper,&vec![r.normal;n],&fan,&p.faces[1])?;
+    let stations=(0..n).map(|i|(0..=steps).map(|k|if k==0{r.points(i)[0]}else if k==steps{r.points(i)[2]}else{r.seam(i,FRAC_PI_2*k as f64/steps as f64)}).collect::<Vec<_>>()).collect::<Vec<_>>();
+    for i in 0..n{
+        let j=(i+1)%n;
+        face(&[r.bottom[i],r.bottom[j],stations[j][0],stations[i][0]],&[r.sides[i];4],&[[0,1,2],[0,2,3]],&p.faces[i+2])?;
+    }
+    for i in 0..n{
+        let j=(i+1)%n;let mut positions=Vec::new();let mut normals=Vec::new();let mut triangles=Vec::new();
+        for k in 0..=steps {
+            let (s,c)=(FRAC_PI_2*k as f64/steps as f64).sin_cos();
+            let normal=r.sides[i]*c+r.normal*s;
+            positions.extend([stations[i][k],stations[j][k]]);normals.extend([normal,normal]);
+            if k<steps{let a=k*2;triangles.extend([[a,a+1,a+3],[a,a+3,a+2]])}
+        }
+        face(&positions,&normals,&triangles,&p.faces[n+2+i])?;
+    }
+    finish(b,mesh,ids,t)
+}

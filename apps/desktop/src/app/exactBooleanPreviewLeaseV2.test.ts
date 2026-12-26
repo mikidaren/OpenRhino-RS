@@ -1,6 +1,7 @@
 import {describe,it,expect} from "vitest";
 import {createExactAuthoringV2,type ExactAuthoringLeaseV2,type ExactBooleanReplacementCommandV2} from "./exactAuthoringV2";
 import {projectKernelReadReplyV2,type KernelReadProjectionV2} from "./kernelReadProjectionV2";
+import type {ExactEdgeFeatureBatchV2} from "./exactSolidFeatureV2";
 
 const documentId="booleans";
 const origin={x:0,y:0,z:0},x_axis={x:1,y:0,z:0},y_axis={x:0,y:1,z:0},normal={x:0,y:0,z:1};
@@ -13,7 +14,7 @@ const graph=(ids:string[],groups:{id:string;name:string;members:string[]}[]=[])=
     plot_weight_mm:0,visible:true,locked:false,expanded:false}],materials:[],groups,definitions:[],objects:ids.map(object),instances:[],definitionViews:[]});
 const topology={preserved:[],created:[],deleted:[],split:[],merged:[]};
 type Plan={change:{upserted:string[];removed:string[];document_changed?:boolean;document_upserted?:string[];document_removed?:string[]};
-  command:ExactBooleanReplacementCommandV2; oldGraph?:ReturnType<typeof graph>; newGraph?:ReturnType<typeof graph>; altered?:boolean; commitChange?:unknown};
+  command:ExactBooleanReplacementCommandV2|ExactEdgeFeatureBatchV2; oldGraph?:ReturnType<typeof graph>; newGraph?:ReturnType<typeof graph>; altered?:boolean; commitChange?:unknown};
 function fixture({change,command,oldGraph,newGraph,altered,commitChange}:Plan){
   const sent:any[]=[],sources=["a","b","c","sentinel"],preview=change.upserted.map(id=>row(id,1));
   let revision=0,lease:ExactAuthoringLeaseV2|undefined,view:KernelReadProjectionV2|undefined,live=true;
@@ -39,7 +40,7 @@ function fixture({change,command,oldGraph,newGraph,altered,commitChange}:Plan){
     }},
   });
   return {c,sent,lease:()=>lease!,view:()=>view!,expire(){live=false;},
-    stage:()=>c.previewBooleanReplacement(lease!,"boolean",command,view!,()=>live)};
+    stage:()=>command.type==="fillet_edges"||command.type==="chamfer_edges"?c.previewEdgeReplacement(lease!,"edge-feature",command,view!,()=>live):c.previewBooleanReplacement(lease!,"boolean",command,view!,()=>live)};
 }
 const intersection:ExactBooleanReplacementCommandV2={type:"boolean_many",operation:"intersection",operands:["a","b","c"]};
 const split:ExactBooleanReplacementCommandV2={type:"boolean_sets",operation:"split",targets:["a","b"],tools:["c"]};
@@ -108,5 +109,37 @@ describe("native multi-Boolean replacement leases",()=>{
     expect(f.c.markPreviewUnionReplacementRendered(l,p.lease,["a"],["a","b","c"],p.projection,()=>true)).toBe(true);
     expect(await f.c.commitPreviewUnionReplacement(l,p.lease)).toEqual({kind:"quarantined",write:"committed",revision:1});
     expect(f.view().revision).toBe(0);
+  });
+});
+
+
+describe("native edge feature replacement lease",()=>{
+  const command:ExactEdgeFeatureBatchV2={type:"fillet_edges",members:[
+    {target:{body:"a",edge:"edge"},radius:.2,new_face:"a-rounded"},
+    {target:{body:"b",edge:"edge"},radius:.2,new_face:"b-rounded"},
+  ]};
+  it("uses the exact staged outputs for both selected native roots on Custom layer, with one commit only after both masks and paints",async()=>{
+    const metadata=graph(["a","b","c","sentinel"]);
+    const f=fixture({command,change:{upserted:["b","a"],removed:[]},oldGraph:metadata,newGraph:metadata});await f.c.open();
+    const lease=f.lease(),p=await f.stage();if(p.kind!=="preview")throw Error(JSON.stringify(p));
+    expect(p.lease).toMatchObject({edgeFeature:true,maskedIds:["a","b"],outputs:[{kind:"body",id:"b"},{kind:"body",id:"a"}]});
+    expect(f.sent[2].command.edit).toEqual(command);expect(f.sent[3].entityIds).toEqual(["b","a"]);
+    expect(f.c.markPreviewUnionReplacementRendered(lease,p.lease,["a"],["a","b"],p.projection,()=>true)).toBe(false);
+    expect(await f.c.commitPreviewUnionReplacement(lease,p.lease)).toMatchObject({kind:"rejected",code:"previewNotRendered"});
+    expect(f.c.markPreviewUnionReplacementRendered(lease,p.lease,["a","b"],["a","b"],p.projection,()=>true)).toBe(true);
+    expect(await f.c.commitPreviewUnionReplacement(lease,p.lease)).toMatchObject({kind:"published",revision:1});
+    expect(f.sent.filter(q=>q.command?.type==="commit_preview")).toHaveLength(1);
+    expect(f.view().caches.map(c=>c.bodyId).sort()).toEqual(["a","b","c","sentinel"]);
+    expect(f.view().documentGraph?.status).toBe("ready");
+  });
+  it.each([
+    {upserted:["a"],removed:[]},
+    {upserted:["a","b","sentinel"],removed:[]},
+    {upserted:["a"],removed:["b"]},
+  ])("rejects an incorrect native update scope %#",async change=>{
+    const f=fixture({command,change});await f.c.open();
+    expect(await f.stage()).toMatchObject({kind:"rejected",code:"invalidPreviewTarget"});
+    expect(f.sent.some(q=>q.command?.type==="commit_preview")).toBe(false);
+    expect(f.sent.some(q=>q.command?.type==="cancel_preview")).toBe(true);
   });
 });

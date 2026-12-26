@@ -5,6 +5,7 @@ import { WORLD_FRONT_CPLANE, WORLD_TOP_CPLANE } from "./cplane";
 import { createExactInteractionSelectionV2 } from "../app/exactInteractionSelectionV2";
 import { createExactGroupInteractionV2, exactWholeSelectionEntityIdsV2 } from "../app/exactGroupEditV2";
 import { bindKernelViewportV2 } from "../app/kernelViewportV2";
+import { bindExactSubobjectEditV2 } from "../app/exactSubobjectEditV2";
 import { projectKernelReadReplyV2 } from "../app/kernelReadProjectionV2";
 import { setViewportInteractionProfile, viewportInteractionProfile } from "../rhino/interactionPreference";
 import { KernelReadDisplay, type KernelViewportV2Binding } from "./kernelReadDisplay";
@@ -588,4 +589,34 @@ it("commits fast interactive Move click with moderate release slip at press poin
   f.event("pointermove",{buttons:1,clientX:350,clientY:400});
   f.event("pointerup",{clientX:350,clientY:400});
   expect(pick).not.toHaveBeenCalled();
+});
+
+it("active exact edge command selects real edges without chords, adds across bodies, Ctrl subtracts and marquee excludes faces",()=>{
+  const f=fixture(),lease={documentId:"multi-edge-pointer",revision:1},picks=createExactInteractionSelectionV2(),picked=vi.fn();
+  const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+  const cache=(bodyId:string,left:number,right:number)=>({
+    bodyId,placement,positions:[[left,-.6,0],[right,-.6,0],[right,.6,0],[left,.6,0]] as [number,number,number][],
+    normals:[[0,0,1],[0,0,1],[0,0,1],[0,0,1]] as [number,number,number][],
+    indices:[0,1,2,0,2,3],triangleFaceIds:["face","face"],
+    edges:[[left,-.6,0],[right,-.6,0],[right,.6,0],[left,.6,0]] as [number,number,number][],edgeSegmentIds:["bottom","top"],
+  });
+  const view={...lease,undoDepth:0,redoDepth:0,unavailable:[],caches:[cache("left",-.8,-.2),cache("right",.2,.8)]};
+  const binding=bindKernelViewportV2(view,()=>lease);
+  const sub=bindExactSubobjectEditV2(binding,()=>lease);
+  f.exactBinding.current={...binding,...sub,orderedPicking:true,componentPicking:"edge",picked,pickedComponents:(hits,mode)=>{
+    expect(hits.every(p=>p.kind==="edge"&&sub.owns(p))).toBe(true);
+    picks.components(view,hits,mode);
+  }};
+  f.display.sync(undefined,view);
+  const click=(x:number,y:number,mods:Partial<PointerEvent>={})=>{
+    f.event("pointerdown",{clientX:x,clientY:y,...mods});f.event("pointerup",{clientX:x,clientY:y,...mods});
+  };
+  const selected=()=>picks.get().subObjects??(picks.get().body?[picks.get().body!.pick]:[]);
+  click(250,800);click(750,800);click(750,200,{shiftKey:true});click(250,200,{shiftKey:true});
+  expect(selected().map(p=>[p.bodyId,p.id])).toEqual([["left","bottom"],["right","bottom"],["right","top"],["left","top"]]);
+  click(750,800,{ctrlKey:true});expect(selected().map(p=>p.id)).toEqual(["bottom","top","top"]);
+  click(500,500);expect(selected()).toHaveLength(3);
+  f.event("pointerdown",{clientX:50,clientY:50,ctrlKey:true});f.event("pointermove",{clientX:950,clientY:950,ctrlKey:true});f.event("pointerup",{clientX:950,clientY:950,ctrlKey:true});
+  expect(selected()).toHaveLength(0);
+  expect(picked).not.toHaveBeenCalled();expect(f.onExactMarquee).not.toHaveBeenCalled();expect(f.callbacks.onSelectMeshes).not.toHaveBeenCalled();
 });

@@ -79,6 +79,23 @@ export function createPaneCameras(
   return panes;
 }
 
+/** A precision left-pick should use the currently displayed ray, not an
+ * unfinished orbit's drifting camera. Flush only residual OrbitControls
+ * motion and restore the pose/target exactly; future RMB navigation still
+ * uses normal damping. */
+export function settleCameraForExactPick(pane:Pick<PaneState,"camera"|"controls">):void{
+  const {camera,controls}=pane;
+  if(!controls.enableDamping)return;
+  const position=camera.position.clone(),rotation=camera.quaternion.clone(),target=controls.target.clone(),zoom=camera.zoom;
+  const damping=controls.enableDamping,autoRotate=controls.autoRotate;
+  controls.enableDamping=false;controls.autoRotate=false;
+  try{
+    controls.update();
+    camera.position.copy(position);camera.quaternion.copy(rotation);controls.target.copy(target);camera.zoom=zoom;
+    camera.updateProjectionMatrix();camera.updateMatrixWorld();
+  }finally{controls.enableDamping=damping;controls.autoRotate=autoRotate;}
+}
+
 export function applyOrthoFrustum(
   pane: PaneState,
   aspect: number,

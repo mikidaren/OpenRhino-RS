@@ -77,7 +77,7 @@ import { createProjectIngress } from "./app/projectIngress";
 import { createProjectReplace,createProjectSave,downloadProject } from "./app/projectPersistence";
 import { useLocalProjectAutosave } from "./app/localProjectAutosave";
 
-import { isExactSolidFeatureV2 } from "./app/exactSolidFeatureV2";
+import { needsExactSolidFeatureArgsV2 } from "./app/exactSolidFeatureV2";
 
 import { Native3dmGraphPanelV2 } from "./components/Native3dmGraphPanelV2";
 import type {AiExactBoxMetresV2} from "./ai/exactAiActionV2";
@@ -5291,7 +5291,7 @@ export default function App() {
     onSave={name => void handleLayerStateCommand("SaveLayerState", "", {Name:name})}
     onRestore={name => void handleLayerStateCommand("RestoreLayerState", "", {Name:name})}
     onDelete={name => void handleLayerStateCommand("LayerStateManager", "", {Action:"Delete",Name:name})} />;
-  const runToolbarCommand=(name:string)=>name!=="Line"&&!exactPointDefinitionV2(name)&&!exactMove.accepts(name)&&(exactV2.locked()||exactEligible()&&isExactCurveV2(name))&&(needsFeatureArgsV2(name)||isExactToolbarArgumentCommandV2(name)||isExactSolidFeatureV2(name))?focusCommandBar(name+" "):runCommand(name);
+  const runToolbarCommand=(name:string)=>name!=="Line"&&!exactPointDefinitionV2(name)&&!exactMove.accepts(name)&&(exactV2.locked()||exactEligible()&&isExactCurveV2(name))&&(needsFeatureArgsV2(name)||isExactToolbarArgumentCommandV2(name)||needsExactSolidFeatureArgsV2(name))?focusCommandBar(name+" "):runCommand(name);
   const visibleDockTab = !rhinoChrome && (dockTab === "materials" || dockTab === "layerStates" || dockTab === "tomoai") ? "properties" : dockTab;
   const dockPanelIds = {properties:"Properties", layers:"Layers", shortcuts:"Help", layerStates:"LayerStateManager", materials:"Materials", tomoai:"TomoAI"} as const;
   const dockPanelId = dockPanelIds[visibleDockTab];

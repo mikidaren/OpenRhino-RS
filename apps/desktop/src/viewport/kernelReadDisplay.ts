@@ -24,12 +24,12 @@ export type KernelViewportBinding=Readonly<{
 
 export type ExactNativeBlockPickV2=NonNullable<ExactNativeBlockHitV2["pick"]>;
 export type KernelViewportV2Binding=ReturnType<typeof bindKernelViewportV2> & Readonly<{
-  orderedPicking?:boolean;nativePreview?:NativeBatchGhostV2&{trimSources?:readonly string[]};
+  orderedPicking?:boolean;componentPicking?:"edge";nativePreview?:NativeBatchGhostV2&{trimSources?:readonly string[]};
   retainSelection?:(display:KernelReadDisplay,binding:KernelViewportV2Binding)=>void;
   picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject",extend?:boolean,groupHits?:ExactMarqueeSelectionV2)=>void;
   blockEdit?:Readonly<{readLease:ReadCurveLease;picked:(pick:ExactNativeBlockPickV2)=>boolean}>;
   groupEdit?:Readonly<{current(view:KernelReadProjectionV2):string|undefined;doubleClick(view:KernelReadProjectionV2):boolean}>;
-  pickedComponents?:(picks:readonly KernelDisplayPickV2[])=>void;
+  pickedComponents?:(picks:readonly KernelDisplayPickV2[],mode?:"add"|"remove"|"replace")=>void;
   blocked?:()=>void;
   curve?: Readonly<{readLease:ReadCurveLease;selected?:ExactCurvePickV2;
     picked:(pick:ExactCurvePickV2,point?:ExactCurveHitV2["point"],groupHits?:ExactMarqueeSelectionV2)=>void;
@@ -319,7 +319,7 @@ export class KernelReadDisplay {
     if(!hit||!("resident" in hit))return hit;
     const {resident,kind,index}=hit;
     if(resident.version!==2)return claim;
-    if(edgeRadius>0&&resident.cache.topologyVertices?.length){
+    if(edgeRadius>0&&!binding.componentPicking&&resident.cache.topologyVertices?.length){
       const blockers=[...this.#residents.map(r=>r.surface),...ordinary,...(this.#native?.occluders??[])].filter(objectVisible);
       const v=frontNativeVertex(resident.cache,resident.surface,hit.hit.point,ray,camera,edgeRadius,blockers);
       if(v){
@@ -327,6 +327,7 @@ export class KernelReadDisplay {
         return pick?{claimed:true,pick,point:v.point}:claim;
       }
     }
+    if(binding.componentPicking==="edge"&&kind!=="edge")return claim;
     const pick=binding.resolve(resident.cache,kind,index);
     if(!pick)return claim;
     const point=hit.hit.point;
@@ -853,19 +854,22 @@ export class KernelReadDisplay {
   /** All-or-nothing presentation mask. A new projection, selection,
    * display mode or clip state retires the mask. For a native Boolean
    * receipt the targets are the actual changed/consumed whole roots. */
-  maskUnionReplacementV2(view:KernelReadProjectionV2,operands:readonly string[],onRetired:()=>void,nativeReceipt=false,retained:readonly string[]=[]) {
+  maskUnionReplacementV2(view:KernelReadProjectionV2,operands:readonly string[],onRetired:()=>void,nativeReceipt=false,retained:readonly string[]=[],edgeFeature=false) {
     const planes=this.#wire.clippingPlanes;
     if(this.#frameV2!==view||view.documentGraph?.status==="unavailable"||
       (!nativeReceipt&&(view.documentGraph||!this.#surface.colorWrite||!this.#surface.depthWrite||planes?.length))||
-      !this.group.parent||!objectVisible(this.group)||this.#localOverlays.length||this.#activeMasks.size||
-      this.#retireUnionMask||operands.length<(nativeReceipt?1:3)||operands.length>16||
+      !this.group.parent||!objectVisible(this.group)||(!edgeFeature&&this.#localOverlays.length)||this.#activeMasks.size||
+      this.#retireUnionMask||operands.length<(nativeReceipt?1:3)||operands.length>(edgeFeature?256:16)||
       [...operands].some(id=>typeof id!=="string"||!id.trim()||this.#native?.modelStyle(id)?.locked)||
       new Set(operands).size!==operands.length||
-      (!nativeReceipt&&retained.length>0)||operands.length+retained.length>16||
+      (!nativeReceipt&&retained.length>0)||operands.length+retained.length>(edgeFeature?256:16)||
       new Set(retained).size!==retained.length||retained.some(id=>operands.includes(id)))return;
     // Validate every contextual root before changing any resident or mask.
     const contextRows=retained.map(id=>this.#bodyById.get(id));
     if(contextRows.some((row,i)=>!row||!objectVisible(row.surface)||this.#native?.modelStyle(retained[i])?.locked))return;
+    const roots=new Set(operands.map(id=>this.#bodyById.get(id)?.surface.parent));
+    const local=edgeFeature?this.#localOverlays.map(overlay=>({overlay,visible:overlay.visible,parent:overlay.parent})):[];
+    if(local.some(row=>!row.parent||!roots.has(row.parent)))return;
     const masks=operands.map(id=>this.maskV2(view,id));
     if(masks.some(m=>!m))return;
     const valid=masks.flatMap(m=>m?[m]:[]);
@@ -874,6 +878,7 @@ export class KernelReadDisplay {
       for(const m of valid)m.restore();
       return;
     }
+    for(const row of local)row.overlay.visible=false;
     const contexts=contextRows.map((row,i)=>this.#translucentBooleanContextV2(view,retained[i],row!));
     let live=true;
     const restore=()=>{
@@ -881,6 +886,7 @@ export class KernelReadDisplay {
       live=false;
       if(this.#retireUnionMask===retire)this.#retireUnionMask=undefined;
       for(const context of contexts)context.restore();
+      for(const row of local)if(row.overlay.parent===row.parent)row.overlay.visible=row.visible;
       for(const m of valid)m.restore();
     };
     const retire=()=>{restore();onRetired();};
@@ -892,6 +898,7 @@ export class KernelReadDisplay {
     };
     return {maskedIds:Object.freeze([...operands]),planes,current:()=>live&&this.#retireUnionMask===retire&&
       this.#activeMasks.size===valid.length&&valid.every(m=>m.current())&&contexts.every(c=>c.current())&&
+      local.every(row=>row.overlay.parent===row.parent&&!row.overlay.visible)&&
       !!this.group.parent&&clippingCurrent()&&objectVisible(this.group),restore};
   }
 

@@ -16,3 +16,5 @@ pub(super) mod round_band;
 pub(super) mod step_fillet_cert;
 
 pub(super) mod spherical_star;
+
+pub(super) mod edge_fillet_rim;

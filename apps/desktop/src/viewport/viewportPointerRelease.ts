@@ -311,6 +311,7 @@ export function createPointerRelease(
     /* Ctrl+Shift+Left-Click: Rhino sub-object face selection (exact shortcut). */
     if (((down as DownInfo).ctrlShift || nativeSubDRef.current.postSelect) && !down.marquee && dist < (down.ctrlShift ? 6 : 5)) {
       if(pickOwnedGeometry(e,down,"subObject"))return;
+      if(exactBinding.current?.componentPicking==="edge")return;
       const sub = pickSubObjectAt(e.clientX, e.clientY, down.pane);
       if (!sub && down.edgeRecords === recordsRef.current && cb.onSelectComponentEdges &&
           !sessionRef.current && !nativeSubDRef.current.postSelect && nativeSubDRef.current.mode === "edge") {
@@ -427,6 +428,12 @@ export function createPointerRelease(
             !passesSelectionFilter("subObject",selectionFilterRef.current))return;
         const {w,h}=containerSize(), blocked=new Set([...exactUi.current.hiddenMeshIds,...lockedRef.current]);
         const hits=display.computeExactSubMarquee(binding,area,pane.camera,paneRectForPreset(preset,w,h),id=>!blocked.has(id));
+        if(binding.componentPicking==="edge"){
+          const edges=hits.filter(hit=>hit.kind==="edge");
+          if(edges.length)binding.pickedComponents(edges,down.ctrlKey&&!down.shiftKey?"remove":"add");
+          else if(Math.hypot(e.clientX-down.startX,e.clientY-down.startY)<16)pickOwnedGeometry(e,down,"subObject");
+          return true;
+        }
         if(hits.length){binding.pickedComponents(hits);return true;}
         if(Math.hypot(e.clientX-down.startX,e.clientY-down.startY)<16&&pickOwnedGeometry(e,down,"subObject"))return true;
       },

@@ -21,9 +21,14 @@ pub(super) struct Identity {
 fn label(s:&str)->bool {
     (1..=96).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric()||b"_.:-".contains(&b))
 }
-fn fail()->BrepV2Error { unsupported("unverified native authored planar B-Rep identity") }
+fn fail()->BrepV2Error { unsupported("unverified native authored B-Rep identity") }
 fn check_label_set(ids:&[String])->bool {
-    !ids.is_empty() && ids.iter().all(|v|label(v)) && ids.iter().collect::<BTreeSet<_>>().len()==ids.len()
+    // Native feature edits derive opaque topology IDs with slash-delimited
+    // ownership names (e.g. body/rim/edge). These labels are never file paths.
+    // Keep the document entity ID contract unchanged and the total JSON bound.
+    !ids.is_empty()
+        && ids.iter().all(|s|(1..=256).contains(&s.len())&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"_.:-/".contains(&b)))
+        && ids.iter().collect::<BTreeSet<_>>().len()==ids.len()
 }
 fn bounded_body(b:&BrepBodyV2)->bool{
     [b.vertices.len(),b.edges.len(),b.coedges.len(),b.loops.len(),b.faces.len(),b.shells.len()].into_iter()
@@ -46,18 +51,153 @@ fn translate(b:&mut BrepBodyV2,d:Vec3)->R<()>{
     }
     Ok(())
 }
+// Untouched native objects reconstruct the standard row identities directly.
+// After a real topology edit the source UUID can remain the same while
+// its actual topology labels do not. Placement alone is not authorization
+// to change the established ordinary native-root/occurrence contract. Retain these actual identities in the
+// existing bounded digest-bound label metadata, never as hidden geometry.
+pub(super) fn requires_root_identity(b:&BrepBodyV2,archive:[u8;16])->bool{
+    let owner=super::write_document::entity_text(archive);
+    if b.id.0!=owner{return true}
+    macro_rules! changed {($rows:ident,$kind:literal)=>{b.$rows.iter().enumerate().any(|(i,r)|r.id.0!=format!("{}:{}:{}",owner,$kind,i))}}
+    changed!(vertices,"v")||changed!(edges,"e")||changed!(coedges,"t")||changed!(loops,"l")||changed!(shells,"s")
+        ||b.faces.iter().enumerate().any(|(i,f)|{
+            if f.id.0==format!("{owner}:f:{i}"){return false}
+            let prefix=format!("{owner}:face:");
+            !f.id.0.strip_prefix(&prefix).is_some_and(|s|s.len()==32&&s.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)))
+        })
+}
+fn world_bake_needed(b:&BrepBodyV2)->bool{
+    let f=b.placement.frame();let xy=Plane::xy();
+    let shifted=|p:Vec3| p+f.origin-f.origin!=p;
+    f.x_axis!=xy.x_axis||f.y_axis!=xy.y_axis||f.normal!=xy.normal
+        || b.vertices.iter().any(|v|shifted(v.position))
+        || b.edges.iter().any(|e|match &e.curve{
+            Curve3D::Line{start,end}=>shifted(*start)||shifted(*end),
+            _=>true,
+        })
+        || b.faces.iter().any(|f|match &f.surface{
+            Surface3D::Plane{frame}=>shifted(frame.origin),
+            _=>true,
+        })
+}
+fn bake_world(b:&mut BrepBodyV2)->R<()>{
+    let f=b.placement.frame();
+    let vec=|p:Vec3|f.x_axis*p.x+f.y_axis*p.y+f.normal*p.z;
+    let point=|p:Vec3|f.origin+vec(p);
+    let frame=|p:&mut Plane|{p.origin=point(p.origin);p.x_axis=vec(p.x_axis);p.y_axis=vec(p.y_axis);p.normal=vec(p.normal);};
+    let curve=|c:&mut Curve3D|->R<()>{match c{
+        Curve3D::Line{start,end}=>{*start=point(*start);*end=point(*end);},
+        Curve3D::Arc{frame:p,..}=>frame(p),
+        Curve3D::NurbsCurve{curve}=>for p in &mut curve.control_points{p.pos=point(p.pos);},
+        _=>return Err(fail()),
+    } Ok(())};
+    for v in &mut b.vertices {v.position=point(v.position);}
+    for e in &mut b.edges {curve(&mut e.curve)?;}
+    for face in &mut b.faces {match &mut face.surface {
+        Surface3D::Plane{frame:p}=>frame(p),
+        Surface3D::ExtrudedSurface{profile,displacement}=>{curve(profile)?;*displacement=vec(*displacement);},
+        Surface3D::NurbsSurface{surface}=>for p in &mut surface.control_points {p.pos=point(p.pos);},
+        _=>return Err(fail()),
+    }}
+    Ok(())
+}
 pub(super) fn to_world(b:&BrepBodyV2)->R<BrepBodyV2>{
     let f=b.placement.frame();let xy=Plane::xy();
-    if !bounded_body(b)||f.x_axis!=xy.x_axis||f.y_axis!=xy.y_axis||f.normal!=xy.normal{return Err(fail())}
+    if !bounded_body(b){return Err(fail())}
     validate::validate(b,1e-9)?;
-    let mut world=b.clone();translate(&mut world,f.origin)?;
+    let mut world=b.clone();
+    if world_bake_needed(b){bake_world(&mut world)?;}else{translate(&mut world,f.origin)?;}
     world.placement=RigidPlacement::try_from(xy)?;
     validate::validate(&world,1e-9)?;Ok(world)
+}
+// Standard 3DM may own a world-space B-Rep rather than TOMO's local shape
+// and rigid placement. This is intentionally narrower than generic tolerant
+// archive equality: all persistent topology, trim senses, curve/surface
+// families, knot vectors, weights and natural domains must survive. Only
+// actual world metric coefficients (including Euclidean plane UVs) admit the
+// same 1e-9 m engineering tolerance as the native modeled body certificate.
+const WORLD_TOL:f64=1e-9;
+fn near(a:Vec3,b:Vec3)->bool{a.distance(b)<=WORLD_TOL}
+fn scalar_near(a:f64,b:f64)->bool{(a-b).abs()<=WORLD_TOL}
+fn range_near(a:crate::brep::v2::ParameterRange,b:crate::brep::v2::ParameterRange)->bool{
+    scalar_near(a.min,b.min)&&scalar_near(a.max,b.max)
+}
+fn frame_near(a:Plane,b:Plane,extent:f64)->bool{
+    let axis_tol=1e-12_f64.min(WORLD_TOL/extent.max(1.));
+    near(a.origin,b.origin)&&a.x_axis.distance(b.x_axis)<=axis_tol
+        &&a.y_axis.distance(b.y_axis)<=axis_tol&&a.normal.distance(b.normal)<=axis_tol
+}
+fn poles_near(a:&[ControlPoint],b:&[ControlPoint])->bool{
+    a.len()==b.len()&&a.iter().zip(b).all(|(a,b)|a.weight==b.weight&&near(a.pos,b.pos))
+}
+fn curves_near(a:&Curve3D,b:&Curve3D)->bool{
+    match (a,b){
+        (Curve3D::Line{start:p,end:q},Curve3D::Line{start:r,end:s})=>near(*p,*r)&&near(*q,*s),
+        (Curve3D::Arc{frame:f,radius:r,angles:a},Curve3D::Arc{frame:g,radius:s,angles:b})=>
+            a==b&&scalar_near(*r,*s)&&frame_near(*f,*g,r.abs().max(s.abs())),
+        (Curve3D::NurbsCurve{curve:a},Curve3D::NurbsCurve{curve:b})=>
+            a.degree==b.degree&&a.knots==b.knots&&a.closed==b.closed&&poles_near(&a.control_points,&b.control_points),
+        _=>false,
+    }
+}
+fn surfaces_near(a:&crate::brep::v2::Face,b:&crate::brep::v2::Face)->bool{
+    use crate::brep::v2::SurfaceDomain;
+    let domain=|d:SurfaceDomain|[d.u.min.abs(),d.u.max.abs(),d.v.min.abs(),d.v.max.abs()].into_iter().fold(1.0_f64,f64::max);
+    match (&a.surface,&b.surface){
+        (Surface3D::Plane{frame:f},Surface3D::Plane{frame:g})=>
+            range_near(a.domain.u,b.domain.u)&&range_near(a.domain.v,b.domain.v)&&frame_near(*f,*g,domain(a.domain).max(domain(b.domain))),
+        (Surface3D::ExtrudedSurface{profile:p,displacement:x},Surface3D::ExtrudedSurface{profile:q,displacement:y})=>
+            a.domain==b.domain&&curves_near(p,q)&&near(*x,*y),
+        (Surface3D::NurbsSurface{surface:p},Surface3D::NurbsSurface{surface:q})=>
+            a.domain==b.domain&&p.degree_u==q.degree_u&&p.degree_v==q.degree_v&&p.num_u==q.num_u&&p.num_v==q.num_v
+                &&p.knots_u==q.knots_u&&p.knots_v==q.knots_v&&poles_near(&p.control_points,&q.control_points),
+        _=>false,
+    }
+}
+fn plane_trim_near(a:&crate::brep::v2::PCurve2D,b:&crate::brep::v2::PCurve2D)->bool{
+    use crate::brep::v2::PCurve2D;
+    let near_uv=|a:&[f64;2],b:&[f64;2]|scalar_near(a[0],b[0])&&scalar_near(a[1],b[1]);
+    match (a,b){
+        (PCurve2D::Line{start:p,end:q,domain:a},PCurve2D::Line{start:r,end:s,domain:b})=>
+            a==b&&near_uv(p,r)&&near_uv(q,s),
+        (PCurve2D::Arc{center:p,radius:r,angles:a,reversed:x},PCurve2D::Arc{center:q,radius:s,angles:b,reversed:y})=>
+            a==b&&x==y&&near_uv(p,q)&&scalar_near(*r,*s),
+        _=>false,
+    }
+}
+pub(super) fn verified_world_baked_equivalent(source:&BrepBodyV2,readback:&BrepBodyV2)->bool{
+    if !world_bake_needed(source)||readback.placement.frame()!=Plane::xy(){return false}
+    let Ok(a)=to_world(source) else{return false};
+    let b=readback;
+    if validate::validate(b,WORLD_TOL).is_err()||a.schema!=b.schema||a.id!=b.id||a.shells!=b.shells||a.loops!=b.loops
+        ||a.vertices.len()!=b.vertices.len()||a.edges.len()!=b.edges.len()||a.coedges.len()!=b.coedges.len()||a.faces.len()!=b.faces.len(){
+        return false;
+    }
+    if a.shells.iter().all(|s|s.kind==crate::brep::v2::ShellKind::Outer){
+        let (Ok(am),Ok(bm))=(crate::brep::v2::measure::measure(&a),crate::brep::v2::measure::measure(b))else{return false};
+        let area=am.area.max(bm.area).max(1.);
+        if !(am.volume>0.&&bm.volume>0.&&(am.volume-bm.volume).abs()<=WORLD_TOL*area
+            &&(am.area-bm.area).abs()<=WORLD_TOL*area.sqrt()&&near(am.centroid,bm.centroid)){
+            return false;
+        }
+    }
+    let planar_trims:BTreeSet<_>=a.faces.iter().filter(|f|matches!(f.surface,Surface3D::Plane{..}))
+        .flat_map(|f|f.outer_loop.iter().chain(&f.inner_loops))
+        .filter_map(|id|a.loops.iter().find(|l|&l.id==id))
+        .flat_map(|l|l.coedges.iter()).collect();
+    a.vertices.iter().zip(&b.vertices).all(|(a,b)|a.id==b.id&&near(a.position,b.position))
+        &&a.edges.iter().zip(&b.edges).all(|(a,b)|a.id==b.id&&a.start==b.start&&a.end==b.end&&a.domain==b.domain&&curves_near(&a.curve,&b.curve))
+        &&a.faces.iter().zip(&b.faces).all(|(a,b)|a.id==b.id&&a.orientation==b.orientation&&a.outer_loop==b.outer_loop&&a.inner_loops==b.inner_loops&&surfaces_near(a,b))
+        &&a.coedges.iter().zip(&b.coedges).all(|(a,b)|a.id==b.id&&a.edge==b.edge&&a.twin==b.twin&&a.orientation==b.orientation&&
+            if planar_trims.contains(&a.id){plane_trim_near(&a.pcurve,&b.pcurve)}else{a.pcurve==b.pcurve})
 }
 impl Identity{
     pub(super) fn new(b:&BrepBodyV2,owner:[u8;16],units:u32,class:&[u8])->R<Self>{
         if !bounded_body(b){return Err(fail())}
-        let t=b.placement.frame().origin;
+        // Curved or rotated records are actual world-space geometry. The
+        // identity metadata remaps labels, not a private geometric checkpoint.
+        let t=if world_bake_needed(b){Vec3::zero()}else{b.placement.frame().origin};
         macro_rules! ids {($k:ident)=>{b.$k.iter().map(|r|r.id.0.clone()).collect()}}
         let hint=Self{owner,units,class_sha256:Sha256::digest(class).into(),entity:b.id.0.clone(),translation:[t.x,t.y,t.z],
             vertices:ids!(vertices),edges:ids!(edges),coedges:ids!(coedges),loops:ids!(loops),faces:ids!(faces),shells:ids!(shells)};
@@ -93,7 +233,8 @@ impl Identity{
         for l in &mut b.loops{bind!(l.id,ls);for t in &mut l.coedges{bind!(*t,cs);}}
         for f in &mut b.faces{bind!(f.id,fs);if let Some(i)=&mut f.outer_loop{bind!(*i,ls);}for i in &mut f.inner_loops{bind!(*i,ls);}}
         for sh in &mut b.shells{bind!(sh.id,ss);for f in &mut sh.faces{bind!(*f,fs);}}
-        let [x,y,z]=h.translation;translate(b,Vec3::new(-x,-y,-z))?;
+        let [x,y,z]=h.translation;
+        if Vec3::new(x,y,z)!=Vec3::zero(){translate(b,Vec3::new(-x,-y,-z))?;}
         b.placement=RigidPlacement::try_from(Plane{origin:Vec3::new(x,y,z),..Plane::xy()})?;
         b.id=BodyId(h.entity.clone());validate::validate(b,1e-9)?;Ok(h.entity)
     }
@@ -112,15 +253,18 @@ mod tests{
         ).unwrap(),4.,3.,0.25).unwrap()
     }
     fn seeded(attach:bool)->KernelSessionV2{
+        seeded_body(box_body(),attach)
+    }
+    fn seeded_body(shape:BrepBodyV2,attach:bool)->KernelSessionV2{
         let mut s=KernelSessionV2::new("authored-mapping").unwrap();
-        let shape=box_body();
+        let entity_id=shape.id.0.clone();
         s.import_entities_atomic_at(0,vec![KernelEntityV2::Body{body:shape}]).unwrap();
         let mut edit=|v|{let cmd:KernelCommandV2=serde_json::from_value(json!({"type":"document_edit","edit":v})).unwrap();
             s.execute(cmd).unwrap();};
         edit(json!({"kind":"initialize","edit":{"id":LAYER,"name":"QA-Slab-L02","parent":null,"material":null,
             "color":[214,128,64,0],"plot_color":[0,0,0,0],"plot_weight_mm":0.0,"visible":true,"locked":false,"expanded":true}}));
         if attach{edit(json!({"kind":"attach","edit":[{"id":OBJ,"name":"","owner":{"kind":"model"},"mode":"normal",
-            "layer":LAYER,"material":null,"material_source":"layer","geometry":{"kind":"session_entity","id":"body_64283ce8"}}]}));}
+            "layer":LAYER,"material":null,"material_source":"layer","geometry":{"kind":"session_entity","id":entity_id}}]}));}
         s
     }
     #[test]
@@ -137,6 +281,169 @@ mod tests{
             assert_eq!(cold.document_graph().unwrap().layers,before.document_graph().unwrap().layers);
         }
         assert_eq!(before.export_checkpoint_json().unwrap(),frozen);
+    }
+    // Opt-in generic fixtures for a separate OpenNURBS reader. Ordinary tests
+    // never write output files or require this path.
+    fn write_fixture(name:&str,version:Native3dmWriteVersion,bytes:&[u8]){
+        if let Some(path)=std::env::var_os("TOMO_PACKAGE_A_3DM_FIXTURES"){
+            let dir=std::path::PathBuf::from(path);
+            assert!(dir.is_absolute() && dir.is_dir());
+            let v=match version{Native3dmWriteVersion::V7=>"v7",Native3dmWriteVersion::V8=>"v8"};
+            std::fs::write(dir.join(format!("{name}-{v}.3dm")),bytes).unwrap();
+        }
+    }
+    #[test]
+    fn native_rounded_box_actual_arc_surface_and_ids_cold_v7_v8(){
+        use crate::brep::v2::{fillet::edge_fillet::fillet_edge,measure::measure};
+        let xy=Plane::xy();
+        for (origin,angle,radius) in [(Vec3::zero(),0.0_f64,0.5),(Vec3::new(0.15,0.23,0.),std::f64::consts::PI/6.,0.2)] {
+            let mut stock=create_box(BodyId("body_64283ce8".into()),RigidPlacement::try_from(xy).unwrap(),4.,3.,2.).unwrap();
+            let edge=stock.edges.iter().find(|e|matches!(e.curve,Curve3D::Line{start,end} if start.x==0.&&start.y==0.&&end.x==0.&&end.y==0.)).unwrap().id.clone();
+            // Native fillet is computed on the exact local shape, then authored
+            // placement puts it on the architectural decimal/rotated location.
+            stock=fillet_edge(&stock,&edge,radius,FaceId("rounded_face".into()),1e-9).unwrap().body;
+            stock.placement=RigidPlacement::try_from(Plane{
+                origin,x_axis:Vec3::new(angle.cos(),angle.sin(),0.),
+                y_axis:Vec3::new(-angle.sin(),angle.cos(),0.),..xy
+            }).unwrap();
+            // A different but still valid closed solid cannot satisfy the
+            // authored world-space comparison merely because its IDs match.
+            let mut displaced=to_world(&stock).unwrap();
+            displaced.placement=RigidPlacement::try_from(Plane{origin:Vec3::new(1e-5,0.,0.),..xy}).unwrap();
+            assert!(!verified_world_baked_equivalent(&stock,&to_world(&displaced).unwrap()));
+            let expected=24.-2.*radius*radius*(1.-std::f64::consts::FRAC_PI_4);
+            assert!((measure(&stock).unwrap().volume-expected).abs()<1e-9);
+            let before=seeded_body(stock.clone(),true);
+            let frozen=before.export_checkpoint_json().unwrap();
+            for version in [Native3dmWriteVersion::V7,Native3dmWriteVersion::V8]{
+                let bytes=write_native_3dm_document(&before,version).unwrap();
+                write_fixture(if angle==0. {"rail"} else {"rail-rotated-decimal"},version,&bytes);
+                let mut cold=KernelSessionV2::new("cold-rounded").unwrap();
+                let (file,_)=import_native_3dm_document_at(&bytes,&mut cold,0).unwrap();
+                assert_eq!(file.objects.len(),1);
+                assert_eq!(document_mapping::document_id(file.objects[0].id).0,OBJ);
+                let Some(KernelEntityV2::Body{body})=cold.entity(&EntityIdV2("body_64283ce8".into())) else {panic!("native rounded body not restored");};
+                validate::validate(body,1e-9).unwrap();
+                assert!((measure(body).unwrap().volume-expected).abs()<1e-9);
+                assert_eq!(body.edges.iter().filter(|e|matches!(e.curve,Curve3D::Arc{..})).count(),2);
+                assert_eq!(body.faces.iter().filter(|f|matches!(f.surface,Surface3D::ExtrudedSurface{..})).count(),1);
+                assert_eq!(body.vertices.iter().map(|v|&v.id).collect::<Vec<_>>(),stock.vertices.iter().map(|v|&v.id).collect::<Vec<_>>());
+                assert_eq!(body.edges.iter().map(|e|&e.id).collect::<Vec<_>>(),stock.edges.iter().map(|e|&e.id).collect::<Vec<_>>());
+                assert_eq!(body.faces.iter().map(|f|&f.id).collect::<Vec<_>>(),stock.faces.iter().map(|f|&f.id).collect::<Vec<_>>());
+                assert_eq!(cold.document_graph().unwrap().objects,before.document_graph().unwrap().objects);
+                assert_eq!(cold.document_graph().unwrap().layers,before.document_graph().unwrap().layers);
+                let placed=to_world(&stock).unwrap();
+                for (a,b) in placed.vertices.iter().zip(&body.vertices){assert!(a.position.distance(b.position)<1e-9);}
+            }
+            assert_eq!(before.export_checkpoint_json().unwrap(),frozen);
+        }
+    }
+    #[test]
+    fn native_rational_top_rim_actual_curves_and_graph_cold_v7_v8(){
+        use crate::brep::v2::{fillet::edge_fillet::fillet_edges,measure::measure};
+        let stock=create_box(BodyId("body_64283ce8".into()),RigidPlacement::try_from(Plane::xy()).unwrap(),4.,3.,2.).unwrap();
+        let radius=0.2;
+        let members=stock.edges.iter().filter(|e|matches!(e.curve,Curve3D::Line{start,end} if start.z==2.&&end.z==2.))
+            .enumerate().map(|(i,e)|(e.id.clone(),radius,FaceId(format!("rim-{i}")))).collect::<Vec<_>>();
+        let rounded=fillet_edges(&stock,&members,1e-9).unwrap().body;
+        let p=std::f64::consts::PI;
+        let expected=24.-14.*radius*radius*(1.-p/4.)+4.*radius.powi(3)*(5./3.-p/2.);
+        assert!((measure(&rounded).unwrap().volume-expected).abs()<1e-9);
+        let before=seeded_body(rounded.clone(),true);
+        let frozen=before.export_checkpoint_json().unwrap();
+        for version in [Native3dmWriteVersion::V7,Native3dmWriteVersion::V8]{
+            let bytes=write_native_3dm_document(&before,version).unwrap();
+            write_fixture("rim",version,&bytes);
+            let mut cold=KernelSessionV2::new("cold-rational-rim").unwrap();
+            import_native_3dm_document_at(&bytes,&mut cold,0).unwrap();
+            let Some(KernelEntityV2::Body{body})=cold.entity(&EntityIdV2("body_64283ce8".into())) else {panic!("native rational body not restored");};
+            validate::validate(body,1e-9).unwrap();
+            assert!((measure(body).unwrap().volume-expected).abs()<1e-9);
+            assert_eq!(body.edges.iter().filter(|e|matches!(e.curve,Curve3D::NurbsCurve{..})).count(),4);
+            assert_eq!(body.faces.iter().filter(|f|matches!(&f.surface,Surface3D::NurbsSurface{surface} if (surface.degree_u,surface.degree_v)==(2,1))).count(),4);
+            assert_eq!(body.vertices.iter().map(|v|&v.id).collect::<Vec<_>>(),rounded.vertices.iter().map(|v|&v.id).collect::<Vec<_>>());
+            assert_eq!(body.edges.iter().map(|e|&e.id).collect::<Vec<_>>(),rounded.edges.iter().map(|e|&e.id).collect::<Vec<_>>());
+            assert_eq!(body.faces.iter().map(|f|&f.id).collect::<Vec<_>>(),rounded.faces.iter().map(|f|&f.id).collect::<Vec<_>>());
+            assert_eq!(cold.document_graph().unwrap().objects,before.document_graph().unwrap().objects);
+            assert_eq!(cold.document_graph().unwrap().layers,before.document_graph().unwrap().layers);
+        }
+        assert_eq!(before.export_checkpoint_json().unwrap(),frozen);
+    }
+    #[test]
+    fn native_chamfered_decimal_box_cold_v7_v8(){
+        use crate::brep::v2::{fillet::edge_chamfer::chamfer_edge,measure::measure};
+        let mut stock=create_box(BodyId("body_64283ce8".into()),RigidPlacement::try_from(Plane::xy()).unwrap(),4.,3.,2.).unwrap();
+        let edge=stock.edges.iter().find(|e|matches!(e.curve,Curve3D::Line{start,end} if start.x==0.&&start.y==0.&&end.x==0.&&end.y==0.)).unwrap().id.clone();
+        stock=chamfer_edge(&stock,&edge,0.2,FaceId("bevel".into()),1e-9).unwrap().body;
+        stock.placement=RigidPlacement::try_from(Plane{origin:Vec3::new(0.15,0.23,0.),..Plane::xy()}).unwrap();
+        let expected=24.-0.2*0.2;
+        assert!((measure(&stock).unwrap().volume-expected).abs()<1e-9);
+        let before=seeded_body(stock.clone(),true);
+        for version in [Native3dmWriteVersion::V7,Native3dmWriteVersion::V8] {
+            let bytes=write_native_3dm_document(&before,version).unwrap();
+            write_fixture("chamfer-decimal",version,&bytes);
+            let mut cold=KernelSessionV2::new("cold-bevel").unwrap();
+            import_native_3dm_document_at(&bytes,&mut cold,0).unwrap();
+            let Some(KernelEntityV2::Body{body})=cold.entity(&EntityIdV2("body_64283ce8".into())) else {panic!("native chamfer not restored");};
+            validate::validate(body,1e-9).unwrap();
+            assert!((measure(body).unwrap().volume-expected).abs()<1e-9);
+            assert_eq!(body.faces.iter().map(|f|&f.id).collect::<Vec<_>>(),stock.faces.iter().map(|f|&f.id).collect::<Vec<_>>());
+            assert_eq!(cold.document_graph().unwrap().objects,before.document_graph().unwrap().objects);
+        }
+    }
+    #[test]
+    fn imported_standard_native_body_can_be_edited_and_exported_again_with_real_topology_ids(){
+        use crate::brep::v2::measure::measure;
+        // Build one actual canonical ON_Brep first, so its entity handle comes
+        // from the archive UUID, not TOMO authored-identity metadata.
+        let box0=create_box(BodyId("initial-template".into()),RigidPlacement::try_from(Plane::xy()).unwrap(),4.,3.,2.).unwrap();
+        let encoded=super::super::write_geometry::encode_geometry(&Native3dmGeometry::Body(box0),4).unwrap();
+        let raw=encoded.class_record.into_bytes();
+        let mut reader=Read(&raw);let (_,data)=class(reader.expect(CLASS).unwrap()).unwrap();reader.done().unwrap();
+        let archive=super::super::write_document::uuid(&crate::brep::v2::session::session_document::DocumentIdV2(OBJ.into())).unwrap();
+        let (canonical,_)=super::super::brep_import::body(data,archive,4).unwrap();
+        assert!(!requires_root_identity(&canonical,archive));
+        let mut ordinary_placed=canonical.clone();
+        ordinary_placed.placement=RigidPlacement::try_from(Plane{origin:Vec3::new(1e7,2.,3.),..Plane::xy()}).unwrap();
+        assert!(!requires_root_identity(&ordinary_placed,archive));
+        let id=EntityIdV2(canonical.id.0.clone());
+        let authored=seeded_body(canonical,true);
+        let original=write_native_3dm_document(&authored,Native3dmWriteVersion::V8).unwrap();
+        assert!(read_native_3dm(&original).unwrap().objects[0].restored_entity.is_none());
+        for (kind,dimension,expected) in [
+            ("fillet_edges","radius",24.-2.*0.2*0.2*(1.-std::f64::consts::FRAC_PI_4)),
+            ("chamfer_edges","distance",24.-0.2*0.2),
+        ] {
+            let mut opened=KernelSessionV2::new("imported-stock").unwrap();
+            import_native_3dm_document_at(&original,&mut opened,0).unwrap();
+            let before=opened.body(&id).unwrap();
+            let edge=before.edges.iter().find(|e|matches!(e.curve,Curve3D::Line{start,end} if start.x==0.&&start.y==0.&&end.x==0.&&end.y==0.)).unwrap().id.clone();
+            let mut member=json!({"target":{"body":id.0.clone(),"edge":edge.0.clone()},"new_face":"m3-imported-feature"});
+            member[dimension]=json!(0.2);
+            let edit:KernelCommandV2=serde_json::from_value(json!({"type":kind,"members":[member]})).unwrap();
+            opened.execute(edit).unwrap();
+            let edited=opened.body(&id).unwrap();
+            assert!(requires_root_identity(edited,archive));
+            assert!(edited.edges.iter().all(|e|e.id!=edge));
+            assert!((measure(edited).unwrap().volume-expected).abs()<1e-9);
+            let frozen=opened.export_checkpoint_json().unwrap();
+            for version in [Native3dmWriteVersion::V7,Native3dmWriteVersion::V8] {
+                let bytes=write_native_3dm_document(&opened,version).unwrap();
+                write_fixture(if kind=="fillet_edges"{"imported-fillet"}else{"imported-chamfer"},version,&bytes);
+                let mut cold=KernelSessionV2::new("edited-import-cold").unwrap();
+                let (file,_)=import_native_3dm_document_at(&bytes,&mut cold,0).unwrap();
+                assert_eq!(file.objects[0].restored_entity.as_deref(),Some(id.0.as_str()));
+                let actual=cold.body(&id).unwrap();
+                validate::validate(actual,1e-9).unwrap();
+                assert!((measure(actual).unwrap().volume-expected).abs()<1e-9);
+                assert_eq!(actual.faces.iter().map(|f|&f.id).collect::<Vec<_>>(),edited.faces.iter().map(|f|&f.id).collect::<Vec<_>>());
+                assert_eq!(actual.edges.iter().map(|e|&e.id).collect::<Vec<_>>(),edited.edges.iter().map(|e|&e.id).collect::<Vec<_>>());
+                assert_eq!(actual.vertices.iter().map(|v|&v.id).collect::<Vec<_>>(),edited.vertices.iter().map(|v|&v.id).collect::<Vec<_>>());
+                assert_eq!(cold.document_graph().unwrap().objects,opened.document_graph().unwrap().objects);
+                assert_eq!(cold.document_graph().unwrap().layers,opened.document_graph().unwrap().layers);
+            }
+            assert_eq!(opened.export_checkpoint_json().unwrap(),frozen);
+        }
     }
     #[test]
     fn native_authored_id_unattached_no_fabricated_row(){

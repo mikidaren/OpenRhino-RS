@@ -8,9 +8,10 @@
         0xdb, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0, 0x10, 0x83, 1, 0x22, 0xf0,
     ];
     const ANON: u32 = 0x40008000;
-    #[derive(Copy, Clone)]
+    #[derive(Clone)]
     struct Line {
         nurbs: bool,
+        geometry: Option<Curve3D>,
         a: Vec3,
         b: Vec3,
         domain: [f64; 2],
@@ -75,7 +76,40 @@
         Ok(out)
     }
     fn line(id: [u8; 16], d: Chunk<'_>, dim: i32) -> R<Line> {
+        if id == write_geometry::ARC_UUID {
+            d.check(&[d.data])?;
+            let mut r=Read(d.data);
+            if r.byte()?!=0x10 {return Err(unsupported("native arc record version"));}
+            let (origin,x_axis,y_axis,normal)=(xyz(&mut r)?,xyz(&mut r)?,xyz(&mut r)?,xyz(&mut r)?);
+            let eq=xyz(&mut r)?; let offset=r.f64()?;
+            if eq!=normal || (eq.dot(origin)+offset).abs()>128.*f64::EPSILON*(eq.dot(origin).abs()+offset.abs()).max(1.) {
+                return Err(bad("native arc plane equation disagree"));
+            }
+            let frame=Plane{origin,x_axis,y_axis,normal};
+            RigidPlacement::try_from(frame)?;
+            let radius=r.f64()?;
+            r.take(72)?;
+            let domain=dom(&mut r)?;
+            if dom(&mut r)?!=domain || r.i32()?!=dim || radius<=0. || domain[1]-domain[0]>=std::f64::consts::TAU-1e-12 {
+                return Err(unsupported("native arc is partial, periodic or degenerate"));
+            }
+            r.done()?;
+            if dim==2 && (origin.z!=0. || x_axis!=Vec3::unit_x() || !(y_axis==Vec3::unit_y() || y_axis == -Vec3::unit_y())){
+                return Err(unsupported("native 2D arc requires a canonical oriented XY basis"));
+            }
+            let angles=ParameterRange{min:domain[0],max:domain[1]};
+            return Ok(Line{nurbs:false,geometry:Some(Curve3D::Arc{frame,radius,angles}),
+                a:write_geometry::arc_point(frame,radius,domain[0]),b:write_geometry::arc_point(frame,radius,domain[1]),domain});
+        }
         if id == UUID_CURVE {
+            // Quadratic three-pole native ellipses used by natural rim blends.
+            // Other spline trimming contracts remain unchanged.
+            if dim==3 && d.data.get(9..13)==Some(3u32.to_le_bytes().as_slice()) {
+                let Native3dmGeometry::Curve(Curve3D::NurbsCurve{curve})=geom(id,d,4)? else {return Err(unsupported("native quadratic edge"));};
+                if curve.degree!=2 || curve.control_points.len()!=3 || curve.closed {return Err(unsupported("native curved edge needs a complete quadratic master"));}
+                let (a,b)=curve.domain();
+                return Ok(Line{nurbs:false,a:curve.evaluate(a),b:curve.evaluate(b),domain:[a,b],geometry:Some(Curve3D::NurbsCurve{curve})});
+            }
             d.check(&[d.data])?;
             let mut r = Read(d.data);
             let ver = r.byte()?;
@@ -113,7 +147,7 @@
             return Ok(Line {
                 a,
                 b,
-                nurbs: true,
+                nurbs: true, geometry:None,
                 domain: [k[1], k[2]],
             });
         }
@@ -136,8 +170,23 @@
             a,
             b,
             domain,
-            nurbs: false,
+            nurbs: false, geometry:None,
         })
+    }
+    fn scaled_curve(curve:&Curve3D,scale:f64)->Curve3D{
+        let mut c=curve.clone();
+        match &mut c {
+            Curve3D::Arc{frame,radius,..}=>{frame.origin=frame.origin*scale;*radius*=scale;},
+            Curve3D::NurbsCurve{curve}=>{for p in &mut curve.control_points {p.pos=p.pos*scale;}},
+            _=>unreachable!("only actual curved master is passed here"),
+        }
+        c
+    }
+    fn planar_arc(g:&Line,scale:f64,flip:bool)->R<PCurve2D>{
+        let Some(Curve3D::Arc{frame,radius,angles})=&g.geometry else{return Err(bad("missing native trim arc"));};
+        let reversed=frame.y_axis == -Vec3::unit_y();
+        let angles=if reversed {ParameterRange{min:-angles.max,max:-angles.min}} else {*angles};
+        Ok(PCurve2D::Arc{center:[frame.origin.x*scale,frame.origin.y*scale],radius:radius*scale,angles,reversed:reversed^flip})
     }
     fn rows<T>(
         raw: Chunk<'_>,
@@ -185,6 +234,21 @@
                 0xdf, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0, 0x10, 0x83, 1, 0x22,
                 0xf0,
             ];
+            if id == write_geometry::SUM_UUID {
+                let mut r=Read(d.data);
+                if r.byte()?!=0x10 || xyz(&mut r)?!=Vec3::zero() {return Err(unsupported("B-Rep sum surface needs canonical extrusion base"));}
+                let lo=xyz(&mut r)?;let hi=xyz(&mut r)?;
+                if lo.x>hi.x||lo.y>hi.y||lo.z>hi.z{return Err(bad("invalid native sum bbox"));}
+                let (a,ar)=class(r.expect(CLASS)?)?;
+                let (b,br)=class(r.expect(CLASS)?)?;
+                r.done()?;d.check(&[&d.data[..73]])?;
+                let profile=line(a,ar,3)?;let rail=line(b,br,3)?;
+                if !matches!(profile.geometry,Some(Curve3D::Arc{..}))||rail.geometry.is_some()||rail.nurbs||rail.a!=Vec3::zero()||rail.domain!=[0.,1.] {
+                    return Err(unsupported("native sum support needs an arc and full displacement line"));
+                }
+                let p=scaled_curve(profile.geometry.as_ref().unwrap(),scale);
+                return Ok(Chart{native:Native3dmFaceSupport::SweptArc{profile:p,displacement:rail.b*scale},affine:None,u:profile.domain,v:rail.domain});
+            }
             if id == PLANE {
                 d.check(&[d.data])?;
                 let mut r = Read(d.data);
@@ -242,6 +306,12 @@
             else {
                 return Err(unsupported("non-NURBS face support"));
             };
+            if write_geometry::natural_rim(&s) {
+                let (ua,ub)=s.domain_u(); let (va,vb)=s.domain_v();
+                let mut native=s;
+                for p in &mut native.control_points {p.pos=p.pos*scale;}
+                return Ok(Chart{native:Native3dmFaceSupport::Nurbs(native),affine:None,u:[ua,ub],v:[va,vb]});
+            }
             if (s.degree_u, s.degree_v, s.num_u, s.num_v) != (1, 1, 2, 2) {
                 return Err(unsupported("surface lacks affine planar certificate"));
             }
@@ -364,6 +434,8 @@
             let Some(ch) = &self.affine else {
                 return match &self.native {
                     Native3dmFaceSupport::Nurbs(s) => Ok(([q.x, q.y], s.evaluate(q.x, q.y))),
+                    Native3dmFaceSupport::SweptArc{profile:Curve3D::Arc{frame,radius,..},displacement} =>
+                        Ok(([q.x,q.y],write_geometry::arc_point(*frame,*radius,q.x)+*displacement*q.y)),
                     _ => Err(bad("missing native surface chart")),
                 };
             };
@@ -594,6 +666,11 @@
                 position: node.pt,
             });
         }
+        let engineering=c3.iter().any(|g|g.geometry.is_some())||charts.iter().any(|c|match &c.native{
+            Native3dmFaceSupport::Plane{plane_m,..}=>[plane_m.x_axis,plane_m.y_axis,plane_m.normal].iter().any(|v|[v.x,v.y,v.z].iter().any(|a|*a!=0.&&a.abs()!=1.)),
+            Native3dmFaceSupport::Nurbs(s)=>write_geometry::natural_rim(s),
+            Native3dmFaceSupport::SweptArc{..}=>true,
+        });
         let normalized = ParameterRange { min: 0., max: 1. };
         for (i, edge) in e.iter().enumerate() {
             let [a, b] = edge.verts;
@@ -604,7 +681,8 @@
             if g.domain != edge.range {
                 return Err(unsupported("partially used edge curve"));
             }
-            if g.a * scale != v[a].pt || g.b * scale != v[b].pt {
+            if if g.geometry.is_some() {(g.a*scale).distance(v[a].pt)>1e-9||(g.b*scale).distance(v[b].pt)>1e-9}
+                else {g.a * scale != v[a].pt || g.b * scale != v[b].pt} {
                 return Err(bad("edge curve does not meet its declared vertices"));
             }
             let expected = match edge.trims.as_slice() {
@@ -622,11 +700,8 @@
                 id: EdgeId(key("e", i)),
                 start: VertexId(key("v", a)),
                 end: VertexId(key("v", b)),
-                curve: Curve3D::Line {
-                    start: v[a].pt,
-                    end: v[b].pt,
-                },
-                domain: normalized,
+                curve: if let Some(c)=&g.geometry {scaled_curve(c,scale)} else {Curve3D::Line{start:v[a].pt,end:v[b].pt}},
+                domain: if g.geometry.is_some(){ParameterRange{min:g.domain[0],max:g.domain[1]}}else{normalized},
             });
         }
         let mut neighbor = vec![vec![]; f.len()];
@@ -666,18 +741,25 @@
                     return Err(bad("inconsistent material-side twin traversal"));
                 }
             }
-            if chart.affine.is_none() && g.a.x != g.b.x && g.a.y != g.b.y {
+            if chart.affine.is_none() && (g.geometry.is_some() || g.a.x != g.b.x && g.a.y != g.b.y) {
                 return Err(unsupported("non-isoparametric trim of a curved surface"));
             }
-            let (_, wa) = chart.lift(g.a)?;
-            let (_, wb) = chart.lift(g.b)?;
+            let direct_plane=matches!(&chart.native,Native3dmFaceSupport::Plane{u_domain,v_domain,u_extents,v_extents,..} if u_domain==u_extents && v_domain==v_extents);
+            let lift=|q:Vec3|->R<Vec3>{
+                if engineering && direct_plane {
+                    let Native3dmFaceSupport::Plane{plane_m,..}=&chart.native else {unreachable!()};
+                    if q.x<chart.u[0]-1e-9/scale||q.x>chart.u[1]+1e-9/scale||q.y<chart.v[0]-1e-9/scale||q.y>chart.v[1]+1e-9/scale{return Err(bad("trim outside native support"));}
+                    Ok(plane_m.origin+plane_m.x_axis*(q.x*scale)+plane_m.y_axis*(q.y*scale))
+                } else {Ok(chart.lift(q)?.1)}
+            };
+            let wa=lift(g.a)?;let wb=lift(g.b)?;
             // Both maps are affine on this closed interval, hence matching
             // endpoints certify the entire lift. Never use display samples.
-            let tol = (v[a].pt.distance(v[b].pt) * 1e-12).min(1e-10);
+            let tol = if engineering {1e-9} else {(v[a].pt.distance(v[b].pt) * 1e-12).min(1e-10)};
             if !(wa.distance(v[a].pt) <= tol && wb.distance(v[b].pt) <= tol) {
                 return Err(bad("trim lift disagrees with its topological edge"));
             }
-            let (aa, bb) = if let Some(ch) = &chart.affine {
+            let (aa, bb) = if engineering && direct_plane {([g.a.x*scale,g.a.y*scale],[g.b.x*scale,g.b.y*scale])} else if let Some(ch) = &chart.affine {
                 let project = |point: Vec3| {
                     let d = point - ch.frame.origin;
                     [d.dot(ch.frame.x_axis), d.dot(ch.frame.y_axis)]
@@ -696,11 +778,10 @@
                 } else {
                     Orientation::Forward
                 },
-                pcurve: PCurve2D::Line {
-                    start: aa,
-                    end: bb,
-                    domain: normalized,
-                },
+                pcurve: if g.geometry.is_some(){
+                    if !direct_plane{return Err(unsupported("curved native trim must use a Euclidean plane"));}
+                    planar_arc(g,scale,face.reversed)?
+                }else{PCurve2D::Line {start:aa,end:bb,domain:normalized}},
             });
         }
         let mut seen = BTreeSet::new();
@@ -764,14 +845,17 @@
             let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
             for &j in &face.loops {
                 for &k in &l[j].trims {
-                    let PCurve2D::Line { start, end, .. } = &body.coedges[k].pcurve else {
-                        return Err(unsupported("nonlinear planar trim bounds"));
+                    let bounds=match &body.coedges[k].pcurve {
+                        PCurve2D::Line{start,end,..} => [[start[0].min(end[0]),start[1].min(end[1])],[start[0].max(end[0]),start[1].max(end[1])]],
+                        PCurve2D::Arc{center,radius,angles,..}=>write_geometry::native_arc_bounds(*center,*radius,*angles),
+                        _=>return Err(unsupported("unsupported trim bounds")),
                     };
-                    for n in 0..2 {
-                        lo[n] = lo[n].min(start[n]).min(end[n]);
-                        hi[n] = hi[n].max(start[n]).max(end[n]);
-                    }
+                    for n in 0..2 {lo[n]=lo[n].min(bounds[0][n]);hi[n]=hi[n].max(bounds[1][n]);}
                 }
+            }
+            if engineering && matches!(&ch.native,Native3dmFaceSupport::Plane{u_domain,v_domain,u_extents,v_extents,..} if u_domain==u_extents&&v_domain==v_extents) {
+                if lo[0]<ch.u[0]*scale-1e-9||hi[0]>ch.u[1]*scale+1e-9||lo[1]<ch.v[0]*scale-1e-9||hi[1]>ch.v[1]*scale+1e-9{return Err(bad("native trim exceeds authored plane"));}
+                lo=[ch.u[0]*scale,ch.v[0]*scale];hi=[ch.u[1]*scale,ch.v[1]*scale];
             }
             let domain = SurfaceDomain {
                 u: ParameterRange {
@@ -800,6 +884,7 @@
                     (None, Native3dmFaceSupport::Nurbs(s)) => {
                         Surface3D::NurbsSurface { surface: s.clone() }
                     }
+                    (None,Native3dmFaceSupport::SweptArc{profile,displacement})=>Surface3D::ExtrudedSurface{profile:profile.clone(),displacement:*displacement},
                     _ => return Err(bad("missing support transform")),
                 },
                 orientation: if face.reversed {
@@ -831,7 +916,7 @@
         // editable v2 equivalent uses a canonical plane in metre coordinates.
         let trims = t
             .iter()
-            .map(|tr| {
+            .map(|tr| -> R<_> {
                 let g = &c2[tr.crv];
                 let domain = ParameterRange {
                     min: g.domain[0],
@@ -839,7 +924,7 @@
                 };
                 let start = [g.a.x, g.a.y];
                 let end = [g.b.x, g.b.y];
-                let curve = if g.nurbs {
+                let curve = if g.geometry.is_some(){planar_arc(g,1.,false)?}else if g.nurbs {
                     PCurve2D::NurbsCurve {
                         degree: 1,
                         knots: vec![domain.min, domain.min, domain.max, domain.max],
@@ -858,16 +943,16 @@
                 } else {
                     PCurve2D::Line { start, end, domain }
                 };
-                Native3dmTrimSource {
+                Ok(Native3dmTrimSource {
                     face_index: l[tr.lp].face,
                     loop_index: tr.lp,
                     edge_index: tr.edge,
                     curve_2d_index: tr.crv,
                     reversed_edge: tr.rev,
                     curve,
-                }
+                })
             })
-            .collect();
+            .collect::<R<Vec<_>>>()?;
         let edges = e
             .iter()
             .map(|e| -> R<_> {
@@ -877,7 +962,7 @@
                     max: e.range[1],
                 };
                 let (a, b) = (g.a * scale, g.b * scale);
-                let curve = if g.nurbs {
+                let curve = if let Some(c)=&g.geometry {scaled_curve(c,scale)} else if g.nurbs {
                     Curve3D::NurbsCurve {
                         curve: NurbsCurve::new(
                             1,

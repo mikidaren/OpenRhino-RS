@@ -16,8 +16,13 @@ const POINT_UUID: [u8; 16] = [
 const LINE_UUID: [u8; 16] = [
     0xdb, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0, 0x10, 0x83, 1, 0x22, 0xf0,
 ];
-const ARC_UUID: [u8; 16] = [
+pub(super) const ARC_UUID: [u8; 16] = [
     0x2a, 0xbe, 0x33, 0xcf, 0xb4, 0x09, 0xd4, 0x11, 0xbf, 0xfb, 0, 0x10, 0x83, 1, 0x22, 0xf0,
+];
+// ON_SumSurface owns its two component curves; extrusion is a sum of
+// the analytic section and a unit-domain displacement rail.
+pub(super) const SUM_UUID: [u8; 16] = [
+    0x59,0x53,0xcd,0xc4,0x6d,0x44,0x90,0x46,0x9f,0xf5,0x29,0x05,0x97,0x32,0x47,0x2b,
 ];
 const PLANE_UUID: [u8; 16] = [
     0xdf, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0, 0x10, 0x83, 1, 0x22, 0xf0,
@@ -36,6 +41,7 @@ struct Units {
     scale: f64,
     num: u64,
     den: u64,
+    engineering: bool,
 }
 impl Units {
     fn new(unit: u32) -> R<Self> {
@@ -57,6 +63,7 @@ impl Units {
             scale: brep_import::unit_scale(unit)?,
             num,
             den,
+            engineering:false,
         })
     }
     fn archive(self, value: f64, weight: f64) -> R<f64> {
@@ -102,6 +109,13 @@ impl Units {
         let candidate = f64::from_bits(lo).copysign(value);
         if read_back(candidate).to_bits() == wanted {
             return Ok(candidate);
+        }
+        // Native weighted coordinates can round by half an ulp at the
+        // homogeneous division. Only validated engineering B-Reps admit a
+        // bounded real source-coordinate roundoff (not standalone splines).
+        if self.engineering {
+            let h=(value/self.scale)*weight;
+            if h.is_finite() && (read_back(h)-value).abs()<=1e-12{return Ok(h);}
         }
         Err(unsupported(
             "coordinate or weighted pole cannot round-trip exactly in the selected native units",
@@ -323,6 +337,12 @@ fn arc_data(
     angles: ParameterRange,
     scale: Units,
 ) -> R<()> {
+    arc_data_dim(w, frame, radius, angles, scale, 3)
+}
+fn arc_data_dim(
+    w: &mut ChunkWriter<'_>, frame: Plane, radius: f64,
+    angles: ParameterRange, scale: Units, dim: u32,
+) -> R<()> {
     if !radius.is_finite() || radius <= 0. {
         return Err(unsupported("degenerate native arc radius"));
     }
@@ -341,7 +361,7 @@ fn arc_data(
     }
     interval(w, angles)?; // native arc angular domain
     interval(w, angles)?; // original curve parameter equals that domain
-    word(w, 3)
+    word(w, dim)
 }
 fn curve_class(curve: &Curve3D, scale: Units) -> R<EncodedChunk> {
     match curve {
@@ -542,6 +562,8 @@ struct TrimRow {
     rev: bool,
     loop_i: usize,
     uv: [Vec3; 2],
+    arc: Option<(Plane, f64, ParameterRange)>,
+    range: ParameterRange,
     iso: u32,
 }
 #[derive(Clone)]
@@ -640,26 +662,36 @@ fn exact_plane(frame: Plane, uv: [f64; 2], v: Vec3) -> R<()> {
     Ok(())
 }
 
+/// OpenNURBS line-trim ISO metadata is a parameter-domain classification,
+/// not an exact-coordinate predicate. Its reference ON_Surface classifier
+/// uses normalized bounding extents and ON_GetParameterTolerance, so valid
+/// skew-plane endpoint projection roundoff must receive the same archive tag.
+/// ArcCurve::IsLinear is false, and actual arc trims remain not_iso.
 fn iso_tag(a: Vec3, b: Vec3, domain: crate::brep::v2::SurfaceDomain) -> u32 {
-    if a.x == b.x {
-        if a.x == domain.u.min {
-            3
-        } else if a.x == domain.u.max {
-            5
-        } else {
-            1
-        }
-    } else if a.y == b.y {
-        if a.y == domain.v.min {
-            4
-        } else if a.y == domain.v.max {
-            6
-        } else {
-            2
-        }
-    } else {
-        0
+    let u=domain.u;let v=domain.v;
+    let (xmin,xmax)=(a.x.min(b.x),a.x.max(b.x));
+    let (ymin,ymax)=(a.y.min(b.y),a.y.max(b.y));
+    let du=u.max-u.min;let dv=v.max-v.min;
+    let dx=xmax-xmin;let dy=ymax-ymin;
+    let (uw,vw)=(du/32.,dv/32.);
+    if !(du>0.&&dv>0.&&(dx<=uw||dy<=vw)){return 0}
+    let in_band=|r:ParameterRange,t:f64,lo:f64,hi:f64,strict_lower:bool|{
+        let span=r.max-r.min;
+        let dt=span*8.*f64::EPSILON.sqrt()+(r.min.abs()+r.max.abs())*f64::EPSILON;
+        let dt=if dt>=span {0.5*span}else{dt};
+        let center=t.clamp(r.min,r.max);
+        (if strict_lower{center-dt<lo}else{center-dt<=lo})&&hi<=center+dt
+    };
+    if dx*dv<=dy*du{
+        if xmax<=u.min+uw && in_band(u,u.min,xmin,xmax,false){return 3}
+        if xmin>=u.max-uw && in_band(u,u.max,xmin,xmax,false){return 5}
+        if (u.min<xmax||xmin<u.max)&&in_band(u,0.5*(xmin+xmax),xmin,xmax,false){return 1}
+    }else{
+        if ymax<=v.min+vw && in_band(v,v.min,ymin,ymax,true){return 4}
+        if ymin>=v.max-vw && in_band(v,v.max,ymin,ymax,true){return 6}
+        if (v.min<xmax||xmin<v.max)&&in_band(v,0.5*(ymin+ymax),ymin,ymax,true){return 2}
     }
+    0
 }
 fn pair_range(r: ParameterRange) -> [f64; 2] {
     [r.min, r.max]
@@ -695,11 +727,71 @@ fn plane_surface_data(
     }
     Ok(())
 }
+pub(super) fn natural_rim(s: &NurbsSurface) -> bool {
+    matches!((s.degree_u,s.degree_v,s.num_u,s.num_v), (2,1,3,2)|(1,2,2,3))
+        && s.control_points.len() == 6
+}
+pub(super) fn arc_point(frame: Plane, radius: f64, t: f64) -> Vec3 {
+    let (sin,cos)=crate::brep::v2::stable_angle::sin_cos(t);
+    frame.origin + frame.x_axis * (radius * cos) + frame.y_axis * (radius * sin)
+}
+pub(super) fn native_arc_bounds(center: [f64;2], radius: f64, angles: ParameterRange) -> [[f64;2];2] {
+    let mut lo=[f64::INFINITY;2]; let mut hi=[f64::NEG_INFINITY;2];
+    let mut include=|t:f64| {
+        let (sin,cos)=crate::brep::v2::stable_angle::sin_cos(t);
+        let values=[center[0]+radius*cos,center[1]+radius*sin];
+        for i in 0..2 {lo[i]=lo[i].min(values[i]);hi[i]=hi[i].max(values[i]);}
+    };
+    include(angles.min); include(angles.max);
+    let q=std::f64::consts::FRAC_PI_2;
+    let start=(angles.min/q).ceil();
+    for k in 0..=4 {
+        let t=(start+f64::from(k))*q;
+        if t <= angles.max {include(t);}
+    }
+    [lo,hi]
+}
+fn arc_bbox(frame:Plane,radius:f64,angles:ParameterRange)->(Vec3,Vec3){
+    let a=arc_point(frame,radius,angles.min);let b=arc_point(frame,radius,angles.max);
+    let mut lo=Vec3::new(a.x.min(b.x),a.y.min(b.y),a.z.min(b.z));
+    let mut hi=Vec3::new(a.x.max(b.x),a.y.max(b.y),a.z.max(b.z));
+    let mut extend=|p:Vec3|{lo=Vec3::new(lo.x.min(p.x),lo.y.min(p.y),lo.z.min(p.z));hi=Vec3::new(hi.x.max(p.x),hi.y.max(p.y),hi.z.max(p.z));};
+    for (x,y) in [(frame.x_axis.x,frame.y_axis.x),(frame.x_axis.y,frame.y_axis.y),(frame.x_axis.z,frame.y_axis.z)]{
+        let base=crate::brep::v2::stable_angle::atan2(y,x);
+        let step=std::f64::consts::PI;
+        let start=((angles.min-base)/step).ceil();
+        for i in 0..=2{
+            let t=base+(start+f64::from(i))*step;
+            if t>=angles.min && t<=angles.max {extend(arc_point(frame,radius,t));}
+        }
+    }
+    (lo,hi)
+}
+fn native_swept_data(w:&mut ChunkWriter<'_>, frame:Plane,radius:f64,angles:ParameterRange,
+    displacement:Vec3, scale:Units)->R<()>{
+    w.raw(&[0x10])?;
+    point(w,Vec3::zero())?;
+    // This cache bounds the full actual analytic section and displacement;
+    // it is not a triangulation or a geometric source.
+    let (lo,hi)=arc_bbox(frame,radius,angles);
+    let lo=lo+Vec3::new(displacement.x.min(0.),displacement.y.min(0.),displacement.z.min(0.));
+    let hi=hi+Vec3::new(displacement.x.max(0.),displacement.y.max(0.),displacement.z.max(0.));
+    // The cache need not roundtrip bitwise.
+    point(w,lo * (1. / scale.scale))?; point(w,hi * (1. / scale.scale))?;
+    w.class(ARC_UUID,|a|arc_data(a,frame,radius,angles,scale))?;
+    w.class(LINE_UUID,|a|line_data(a,Vec3::zero(),scale.point(displacement)?,UNIT,3))
+}
 fn same_native_natural_chart(
     s: &NurbsSurface,
     d: crate::brep::v2::SurfaceDomain,
     scale: Units,
 ) -> R<()> {
+    if natural_rim(s) {
+        axis_knots(s.degree_u,s.num_u,&s.knots_u)?;
+        axis_knots(s.degree_v,s.num_v,&s.knots_v)?;
+        if d != surface_domain(s) {return Err(unsupported("curved tensor uses a partial natural chart"));}
+        return Ok(());
+    }
     if (
         s.degree_u,
         s.degree_v,
@@ -740,24 +832,49 @@ fn exact_face_use(
     uv: [[f64; 2]; 2],
     ends: [Vec3; 2],
     scale: Units,
+    engineering: bool,
 ) -> R<[Vec3; 2]> {
     let d = face.domain;
     let domain = [pair_range(d.u), pair_range(d.v)];
     for p in uv {
         if p.iter()
             .zip(domain)
-            .any(|(q, b)| !q.is_finite() || *q < b[0] || *q > b[1])
+            .any(|(q, b)| !q.is_finite() || *q < b[0] - if engineering {1e-9} else {0.} || *q > b[1] + if engineering {1e-9} else {0.})
         {
             return Err(bad("native trim exceeds canonical face domain"));
         }
     }
     match &face.surface {
         Surface3D::Plane { frame } => {
-            exact_plane(*frame, uv[0], ends[0])?;
-            exact_plane(*frame, uv[1], ends[1])?;
+            if engineering {
+                for (p,x) in uv.into_iter().zip(ends) {
+                    if (frame.origin+frame.x_axis*p[0]+frame.y_axis*p[1]).distance(x)>1e-9 {
+                        return Err(bad("native planar trim misses its edge"));
+                    }
+                }
+            } else {
+                exact_plane(*frame, uv[0], ends[0])?;
+                exact_plane(*frame, uv[1], ends[1])?;
+            }
             let a = scale.point(Vec3::new(uv[0][0], uv[0][1], 0.))?;
             let b = scale.point(Vec3::new(uv[1][0], uv[1][1], 0.))?;
             Ok([a, b])
+        }
+        Surface3D::NurbsSurface { surface: s } if natural_rim(s) => {
+            if !((uv[0][0] == uv[1][0]) != (uv[0][1] == uv[1][1]))
+                || uv.iter().any(|p| (0..2).any(|i|p[i]!=domain[i][0] && p[i]!=domain[i][1]))
+                || uv.iter().zip(ends).any(|(p,x)|s.evaluate(p[0],p[1]).distance(x)>1e-9) {
+                return Err(unsupported("curved tensor needs its actual full natural boundary"));
+            }
+            Ok(uv.map(|p|Vec3::new(p[0],p[1],0.)))
+        }
+        Surface3D::ExtrudedSurface{ profile:Curve3D::Arc{frame,radius,..},displacement } => {
+            if !((uv[0][0] == uv[1][0]) != (uv[0][1] == uv[1][1]))
+                || uv.iter().any(|p| (0..2).any(|i|p[i]!=domain[i][0] && p[i]!=domain[i][1]))
+                || uv.iter().zip(ends).any(|(p,x)|(arc_point(*frame,*radius,p[0])+*displacement*p[1]).distance(x)>1e-9) {
+                return Err(unsupported("swept arc needs its actual full natural boundary"));
+            }
+            Ok(uv.map(|p|Vec3::new(p[0],p[1],0.)))
         }
         Surface3D::NurbsSurface { surface: s } => {
             let index = |p: [f64; 2]| -> R<usize> {
@@ -867,6 +984,13 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
         return Err(unsupported("native B-Rep empty topology or row budget"));
     }
     validate::validate(b, 1e-9)?;
+    let engineering = b.edges.iter().any(|e| !matches!(e.curve,Curve3D::Line{..}))
+        || b.faces.iter().any(|f| match &f.surface {
+            Surface3D::Plane {frame} => [frame.x_axis,frame.y_axis,frame.normal].iter().any(|v| [v.x,v.y,v.z].iter().any(|x| *x!=0. && x.abs()!=1.)),
+            Surface3D::NurbsSurface{surface} => natural_rim(surface),
+            _ => true,
+        });
+    let scale=Units{engineering,..scale};
     let vi = indexes(&b.vertices, |x| &x.id)?;
     let ei = indexes(&b.edges, |x| &x.id)?;
     let ti = indexes(&b.coedges, |x| &x.id)?;
@@ -892,16 +1016,18 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
     let mut edge_rows = Vec::new();
     for (i, e) in b.edges.iter().enumerate() {
         let ends = [ix(&vi, &e.start)?, ix(&vi, &e.end)?];
-        if e.domain != UNIT
-            || e.curve
-                != (Curve3D::Line {
-                    start: b.vertices[ends[0]].position,
-                    end: b.vertices[ends[1]].position,
-                })
-            || ends[0] == ends[1]
-        {
-            return Err(unsupported("native B-Rep round-trip profile does not coerce curved, reparameterized or nonincident edge masters"));
-        }
+        let endpoints=ends.map(|i|b.vertices[i].position);
+        let valid=match &e.curve {
+            Curve3D::Line{start,end} => e.domain==UNIT && *start==endpoints[0] && *end==endpoints[1],
+            Curve3D::Arc{frame,radius,angles} => *angles==e.domain &&
+                (1e-12..TAU-1e-12).contains(&(angles.max-angles.min)) &&
+                [angles.min,angles.max].into_iter().zip(endpoints).all(|(t,x)|arc_point(*frame,*radius,t).distance(x)<=1e-9),
+            Curve3D::NurbsCurve{curve} => curve.degree==2 && curve.control_points.len()==3 &&
+                curve.domain()==(e.domain.min,e.domain.max) &&
+                [e.domain.min,e.domain.max].into_iter().zip(endpoints).all(|(t,x)|curve.evaluate(t).distance(x)<=1e-9),
+            _ => false,
+        };
+        if !valid || ends[0]==ends[1] {return Err(unsupported("native B-Rep requires a complete incident line, arc or quadratic master"));}
         vertex_edges[ends[0]].push(i);
         vertex_edges[ends[1]].push(i);
         edge_rows.push(EdgeRow { ends, uses: vec![] });
@@ -920,8 +1046,9 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
                 }
                 same_native_natural_chart(surface, f.domain, scale)?;
             }
+            Surface3D::ExtrudedSurface{profile:Curve3D::Arc{angles,..},displacement} if *angles==f.domain.u && f.domain.v==UNIT && displacement.length()>0. && f.inner_loops.is_empty()=>{},
             _ => return Err(unsupported(
-                "native B-Rep requires planar or independently certified natural bilinear supports",
+                "native B-Rep requires planar or independently certified natural supports",
             )),
         }
         let outer = f
@@ -938,7 +1065,7 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
             }
             let ring = &b.loops[l].coedges;
             if ring.len() < 3
-                || (matches!(f.surface, Surface3D::NurbsSurface { .. }) && ring.len() != 4)
+                || (!matches!(f.surface, Surface3D::Plane { .. }) && ring.len() != 4)
             {
                 return Err(unsupported(
                     "native B-Rep trim ring arity is outside the existing reader profile",
@@ -951,27 +1078,30 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
             for &i in &uses {
                 let tr = &b.coedges[i];
                 let edge = ix(&ei, &tr.edge)?;
-                let PCurve2D::Line { start, end, domain } = tr.pcurve else {
-                    return Err(unsupported("nonlinear, sampled or reparameterized B-Rep trim cannot be silently reduced to a line"));
-                };
-                if domain != UNIT {
-                    return Err(unsupported(
-                        "B-Rep trim parameterization is outside the native round-trip profile",
-                    ));
-                }
-                for j in 0..2 {
-                    lo[j] = lo[j].min(start[j]).min(end[j]);
-                    hi[j] = hi[j].max(start[j]).max(end[j]);
-                }
                 let rev = (tr.orientation == Orientation::Reversed) ^ direction;
-                let xy = if direction {
-                    [end, start]
-                } else {
-                    [start, end]
+                let [a,z]=edge_rows[edge].ends;
+                let ends=if rev {[z,a]} else {[a,z]};
+                let (uv,arc,range,bounds)=match &tr.pcurve {
+                    PCurve2D::Line{start,end,domain} if *domain==UNIT => {
+                        let xy=if direction {[*end,*start]} else {[*start,*end]};
+                        let uv=exact_face_use(f,xy,ends.map(|i|b.vertices[i].position),scale,engineering)?;
+                        let bounds=[[start[0].min(end[0]),start[1].min(end[1])],[start[0].max(end[0]),start[1].max(end[1])]];
+                        (uv,None,*domain,bounds)
+                    }
+                    PCurve2D::Arc{center,radius,angles,reversed} if matches!(f.surface,Surface3D::Plane{..})=>{
+                        let mut frame=Plane{origin:Vec3::new(center[0],center[1],0.),..Plane::xy()};
+                        let mut range=*angles;
+                        if *reversed ^ direction {
+                            frame.y_axis=-frame.y_axis;frame.normal=-frame.normal;
+                            range=ParameterRange{min:-angles.max,max:-angles.min};
+                        }
+                        let xy=[range.min,range.max].map(|t| {let p=arc_point(frame,*radius,t);[p.x,p.y]});
+                        let uv=exact_face_use(f,xy,ends.map(|i|b.vertices[i].position),scale,true)?;
+                        (uv,Some((frame,*radius,range)),range,native_arc_bounds(*center,*radius,*angles))
+                    }
+                    _=>return Err(unsupported("B-Rep trim requires its complete native line or planar arc")),
                 };
-                let [a, z] = edge_rows[edge].ends;
-                let ends = if rev { [z, a] } else { [a, z] };
-                let uv = exact_face_use(f, xy, ends.map(|i| b.vertices[i].position), scale)?;
+                for j in 0..2 {lo[j]=lo[j].min(bounds[0][j]);hi[j]=hi[j].max(bounds[1][j]);}
                 let ed = match f.surface {
                     Surface3D::Plane { .. } => crate::brep::v2::SurfaceDomain {
                         u: archive_domain(f.domain.u, scale)?,
@@ -985,8 +1115,8 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
                         ends,
                         rev,
                         loop_i: l,
-                        uv,
-                        iso: iso_tag(uv[0], uv[1], ed),
+                        uv, arc, range,
+                        iso: if arc.is_some() {0} else {iso_tag(uv[0], uv[1], ed)},
                     })
                     .is_some()
                 {
@@ -996,7 +1126,9 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
             }
             loop_rows[l] = Some(LoopRow { owner, outer, uses });
         }
-        if [lo[0], hi[0]] != pair_range(f.domain.u) || [lo[1], hi[1]] != pair_range(f.domain.v) {
+        if if engineering {
+            [f.domain.u,f.domain.v].into_iter().enumerate().any(|(i,r)|lo[i]<r.min-1e-9||hi[i]>r.max+1e-9)
+        } else {[lo[0],hi[0]]!=pair_range(f.domain.u)||[lo[1],hi[1]]!=pair_range(f.domain.v)} {
             return Err(unsupported(
                 "canonical face domain differs from its native trim extent and would be lost",
             ));
@@ -1046,15 +1178,20 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
         // Class slot arrays encode one genuine native object per ID.
         row_array(w, 0x10, trim_rows.len(), |a| {
             for t in &trim_rows {
-                slot(a, LINE_UUID, |r| line_data(r, t.uv[0], t.uv[1], UNIT, 2))?;
+                if let Some((frame,radius,angles))=t.arc {
+                    slot(a,ARC_UUID,|r|arc_data_dim(r,frame,radius,angles,scale,2))?;
+                } else {slot(a, LINE_UUID, |r| line_data(r, t.uv[0], t.uv[1], t.range, 2))?;}
             }
             Ok(())
         })?;
         row_array(w, 0x10, edge_rows.len(), |a| {
-            for e in &edge_rows {
-                slot(a, LINE_UUID, |r| {
-                    line_data(r, points[e.ends[0]], points[e.ends[1]], UNIT, 3)
-                })?;
+            for (i,e) in edge_rows.iter().enumerate() {
+                match &b.edges[i].curve {
+                    Curve3D::Line{..} => slot(a,LINE_UUID,|r|line_data(r,points[e.ends[0]],points[e.ends[1]],UNIT,3))?,
+                    Curve3D::Arc{frame,radius,angles} => slot(a,ARC_UUID,|r|arc_data(r,*frame,*radius,*angles,scale))?,
+                    Curve3D::NurbsCurve{curve} => slot(a,UUID_CURVE,|r|nurbs_curve_data(r,curve,3,scale,None))?,
+                    _=>return Err(unsupported("native edge master")),
+                }
             }
             Ok(())
         })?;
@@ -1067,6 +1204,8 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
                     Surface3D::NurbsSurface { surface } => {
                         slot(a, UUID_SURFACE, |r| nurbs_surface_data(r, surface, scale))?
                     }
+                    Surface3D::ExtrudedSurface{profile:Curve3D::Arc{frame,radius,angles},displacement} =>
+                        slot(a,SUM_UUID,|r|native_swept_data(r,*frame,*radius,*angles,*displacement,scale))?,
                     _ => return Err(unsupported("uncertified native surface slot")),
                 }
             }
@@ -1086,12 +1225,12 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
                 count(a, i)?;
                 count(a, i)?;
                 word(a, 0)?;
-                interval(a, UNIT)?;
+                interval(a, b.edges[i].domain)?;
                 count(a, e.ends[0])?;
                 count(a, e.ends[1])?;
                 refs(a, &e.uses)?;
                 real(a, 0.)?;
-                interval(a, UNIT)?;
+                interval(a, b.edges[i].domain)?;
             }
             Ok(())
         })?;
@@ -1099,7 +1238,7 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
             for (i, c) in trim_rows.iter().enumerate() {
                 count(a, i)?;
                 count(a, i)?;
-                interval(a, UNIT)?;
+                interval(a, c.range)?;
                 count(a, c.edge)?;
                 count(a, c.ends[0])?;
                 count(a, c.ends[1])?;
@@ -1108,7 +1247,7 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
                 word(a, c.iso)?;
                 count(a, c.loop_i)?;
                 reals(a, &[0., 0.])?;
-                interval(a, UNIT)?;
+                interval(a, c.range)?;
                 a.raw(&[0; 32])?;
                 reals(a, &[0., 0.])?;
             }
@@ -1141,6 +1280,26 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
         for p in &points {
             lo = Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
             hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+        }
+        // A rotated fillet can have an extremum between its two edge
+        // vertices. Include exact analytic extrema and positive-weight hulls.
+        if engineering {
+            let mut extend=|p:Vec3|{let p=p*(1./scale.scale);
+                lo=Vec3::new(lo.x.min(p.x),lo.y.min(p.y),lo.z.min(p.z));
+                hi=Vec3::new(hi.x.max(p.x),hi.y.max(p.y),hi.z.max(p.z));
+            };
+            for e in &b.edges {
+                match &e.curve {
+                    Curve3D::Arc{frame,radius,angles}=>{let (l,h)=arc_bbox(*frame,*radius,*angles);extend(l);extend(h);},
+                    Curve3D::NurbsCurve{curve}=>for p in &curve.control_points{extend(p.pos);},
+                    _=>{},
+                }
+            }
+            for f in &b.faces {
+                if let Surface3D::NurbsSurface{surface}=&f.surface{
+                    for p in &surface.control_points{extend(p.pos);}
+                }
+            }
         }
         point(w, lo)?;
         point(w, hi)?;

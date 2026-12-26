@@ -44,12 +44,13 @@ export function createExactInteractionSelectionV2() {
     clear: () => publish(empty),
     body: (view: KernelReadProjectionV2, selection: ExactV2PickSelection) => publish({view,body:selection}),
     curve: (view: KernelReadProjectionV2, pick: ExactCurvePickV2) => publish({view,curve:pick}),
-    components(view:KernelReadProjectionV2,hits:readonly KernelDisplayPickV2[]) {
-      if(!hits.length)return;
+    components(view:KernelReadProjectionV2,hits:readonly KernelDisplayPickV2[],mode:ExactPickModeV2="add") {
+      if(!hits.length&&mode!=="replace")return;
       const last=state.current.view===view?state.current:empty;
-      const picks=groupEdit(last.subObjects??(last.body?.intent==="subObject"?[last.body.pick]:[]),
-        hits,p=>JSON.stringify([p.bodyId,p.kind,p.id]),"add");
-      publish(picks.length===1?{view,body:{intent:"subObject",pick:picks[0]}}:{view,subObjects:picks});
+      const prior=last.subObjects??(last.body?.intent==="subObject"?
+        [...(last.body.previous?[last.body.previous]:[]),last.body.pick]:[]);
+      const picks=groupEdit(prior,hits,p=>JSON.stringify([p.bodyId,p.kind,p.id]),mode);
+      publish(picks.length===0?empty:picks.length===1?{view,body:{intent:"subObject",pick:picks[0]}}:{view,subObjects:picks});
     },
     marquee(view: KernelReadProjectionV2, hits: ExactPickGroupV2, mode: ExactPickModeV2) {
       if (mode !== "replace" && !hits.bodies.length && !hits.curves.length && !hits.points?.length) return;

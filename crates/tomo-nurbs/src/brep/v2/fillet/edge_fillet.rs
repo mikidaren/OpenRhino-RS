@@ -17,6 +17,48 @@ fn ill(op: &'static str, reason: &'static str) -> BrepV2Error {
         reason: reason.into(),
     }
 }
+#[path = "edge_fillet_batch.rs"]
+mod batch;
+
+/// Round an original straight, circular, or selected multi-edge solid rail.
+/// Keep the existing exact single-edge path for the already certified
+/// quarter-cylinder/torus profiles; engineering rail fillets are attempted
+/// only on the actual original analytic supports.
+pub fn fillet_edge(
+    body: &BrepBodyV2,
+    edge: &EdgeId,
+    radius: f64,
+    new_face: FaceId,
+    tolerance: f64,
+) -> ResultV2<EditedBody> {
+    let strict = fillet_edge_strict(body, edge, radius, new_face.clone(), tolerance);
+    if strict.is_ok() || !body.edges.iter().any(|e| &e.id==edge && matches!(e.curve,Curve3D::Line{..})) {
+        return strict;
+    }
+    batch::round_staged(body,&[(edge.clone(),radius,new_face)],tolerance)
+}
+
+/// One native same-body edit over source-qualified rails. Independent
+/// parallel rolls are constructed from one planar staged bevel transaction;
+/// a turning perimeter owns its own analytic corner-trim certificate.
+pub fn fillet_edges(
+    body:&BrepBodyV2,
+    members:&[(EdgeId,f64,FaceId)],
+    tolerance:f64,
+)->ResultV2<EditedBody>{
+    batch::check_members(body,members,tolerance)?;
+    if let [(edge,radius,face)] = members {
+        return fillet_edge(body,edge,*radius,face.clone(),tolerance);
+    }
+    if members.iter().all(|(id,_,_)|body.edges.iter().any(|e|&e.id==id && matches!(e.curve,Curve3D::Circle{..}))) {
+        return batch::round_independent_rims(body,members,tolerance);
+    }
+    if super::edge_fillet_rim::owns_full_rim(body,members) {
+        return super::edge_fillet_rim::fillet_rim(body,members,tolerance);
+    }
+    batch::round_staged(body,members,tolerance)
+}
+
 /// Round one owned edge with a constant-radius rolling ball.
 ///
 /// Two perpendicular planar supports with normal three-face end stars produce a
@@ -24,7 +66,7 @@ fn ill(op: &'static str, reason: &'static str) -> BrepV2Error {
 /// its normal disk produces a genuine torus patch, tangent to both owners.
 /// Oblique end cuts, partial circular rails, self-contact and unsupported
 /// chart representations return an error; no source geometry is mutated.
-pub fn fillet_edge(
+fn fillet_edge_strict(
     body: &BrepBodyV2,
     edge: &EdgeId,
     radius: f64,

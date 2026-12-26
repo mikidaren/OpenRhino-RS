@@ -12,7 +12,7 @@ import { isModelCommandV2,type createWorkbenchFeaturePickerV2 } from "../../work
 import { isWorkbenchExportV2,parseWorkbenchExportV2 } from "../../workbenchExportOptionsV2";
 import type { createExactInteractionSelectionV2 } from "../../exactInteractionSelectionV2";
 import { resolveExactBatchSelectionV2 } from "../../exactBatchTargetsV2";
-import { isExactSolidFeatureV2 } from "../../exactSolidFeatureV2";
+import {isExactSolidFeatureV2,isExactEdgeFeatureV2} from "../../exactSolidFeatureV2";
 import type { ExactSolidOperationV2 } from "../../exactSolidPreviewToolV2";
 import { isExactPrimitiveV2,type ExactPrimitiveNameV2 } from "../../exactPrimitiveV2";
 import { isExactSurfaceFeatureV2 } from "../../exactSurfacePickToolV2";
@@ -265,6 +265,16 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     return;
   }
   if(name==="ExtrudeContour")return exactContour.start(raw,!!parsed.inMacro||!!ownsAiSession); if(isExactPrimitiveV2(name))return runExactPrimitiveV2(name,raw,!!parsed.inMacro||!!ownsAiSession,ownsAiSession).then(()=>{});
+  if(locked&&isExactEdgeFeatureV2(name)){
+    solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
+    if(!rhino||parsed.inMacro||ownsAiSession||interactiveSessionRef.current){
+      log("info",name+": use the native Rhino edge selection and preview.");return;
+    }
+    const plane=cplaneRef.current,units=rhinoOptionsRef.current.units,session=documentStore.session,epoch=viewportInteractionGeneration(),ticket=primitiveGate.request();
+    const allowed=()=>ticket()&&session===documentStore.session&&plane===cplaneRef.current&&units===rhinoOptionsRef.current.units&&isCurrentViewportGesture(epoch);
+    if(allowed())exactCurveEdit.start(name,raw,units,exactFrameFromCPlaneV2(effectivePlane()),allowed);
+    return;
+  }
   if(locked&&isExactSolidFeatureV2(name)){
     const pick=exactPicks.get().body;
     if(!pick||!raw.trim()||parsed.inMacro||ownsAiSession){log("info",name+": select exact geometry and supply the named parameter to preview.");return;}

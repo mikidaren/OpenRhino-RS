@@ -127,7 +127,11 @@ export function pickKernelAt(
   if(hit?.pick&&exact) {
     const pick=hit.pick, scope=exact.groupEdit?.current(exact.view);
     if(host.lockedBodies.includes(pick.bodyId)||(scope&&!exactGroupEntityIdsV2(exact.view,[pick.bodyId],scope).length))exact.blocked?.();
-    else if(intent==="subObject")exact.picked(pick,intent,true);
+    else if(intent==="subObject"){
+      if(exact.componentPicking==="edge"&&exact.pickedComponents){
+        if(pick.kind==="edge")exact.pickedComponents([pick],down.ctrlKey&&!down.shiftKey?"remove":"add");
+      }else exact.picked(pick,intent,true);
+    }
     else {
       const hits=expand({bodies:[pick],curves:[]});
       if(count(hits)>1)exact.picked(pick,intent,down.shiftKey,hits);
