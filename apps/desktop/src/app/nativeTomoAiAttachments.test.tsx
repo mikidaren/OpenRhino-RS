@@ -47,4 +47,18 @@ describe("native drawing attachment control (descriptor fixtures)",()=>{
     expect(card(dwg({sourceUnits:"Unitless"}))).toContain("Choose units");
     expect(card(dwg({sourceUnits:"Meters"}))).not.toContain("Choose units");
   });
+  it("uses the actual DXF units, distinguishes source omissions and only forwards explicit unitless choice",()=>{
+    const dxf:AgentAttachment={id:"dxf",name:"review.dxf",kind:"dxf",state:"recognized",sourceUnits:"Millimeters",sourceInsunits:4,recognizedRows:6,omittedSourceRecords:2,omittedSessionSegments:1,excludedBlockRecords:3};
+    expect(drawingProblem([dxf],grants,"quick")).toBeUndefined();
+    expect(attachmentReference({...dxf,units:"cm"})).toEqual({id:"dxf",name:"review.dxf",kind:"dxf"});
+    const unitless:AgentAttachment={...dxf,sourceUnits:"Unitless",sourceInsunits:undefined,recognizedRows:null,omittedSourceRecords:undefined,omittedSessionSegments:undefined,excludedBlockRecords:undefined};
+    expect(drawingProblem([unitless],grants,"quick")).toBe("unitsRequired");
+    expect(drawingProblem([{...unitless,units:"mm"}],{derivedText:false,publicResearch:false},"quick")).toBe("derivedGrantRequired");
+    expect(attachmentReference({...unitless,units:"mm"})).toEqual({id:"dxf",name:"review.dxf",kind:"dxf",units:"mm"});
+    expect(drawingProblem([{...unitless,units:"mm"}],grants,"quick")).toBeUndefined();
+    const card=(attachment:AgentAttachment)=>renderToStaticMarkup(<NativeTomoAIAttachmentCard attachment={attachment} language="en" disabled={false} edit={()=>{}} remove={()=>{}}/>);
+    expect(card(dxf)).toContain("Reviewed native curve fragments: 6");expect(card(dxf)).toContain("Omitted source records: 2");expect(card(dxf)).toContain("Omitted native segments: 1");expect(card(dxf)).toContain("Excluded block records: 3");expect(card(dxf)).not.toContain("Choose units");
+    expect(card(unitless)).toContain("Choose units");expect(card(unitless)).not.toContain("Reviewed native curve fragments");
+    expect(drawingProblem([{...dxf,state:"needs_local_recognition"}],grants,"quick")).toBe("recognitionPending");
+  });
 });
