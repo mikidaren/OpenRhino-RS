@@ -9,6 +9,8 @@ use tomo_geom::Plane;
 mod arc;
 #[path = "stroke_graph.rs"]
 mod graph;
+#[path = "stroke_pull.rs"]
+mod pull;
 #[path = "stroke_layer.rs"]
 mod layer;
 #[path = "stroke_scope.rs"]

@@ -157,6 +157,10 @@ export function ViewportChrome({
     onCameraPresetChange?.(preset);
     setActivePanePreset(preset);
     if (viewportLayout === "4view") onViewportLayoutChange?.("single");
+    if (interactionProfile === "sketchup") {
+      const anchor = titleMenuAnchor === "badge" ? badgeMenuRef : titleMenuRef;
+      anchor.current?.closest(".viewport3d")?.querySelector<HTMLCanvasElement>("canvas[data-model-viewport=true]")?.focus({preventScroll:true});
+    }
     setTitleMenuAnchor(null);
   };
   const renderTitleMenu = () => (
