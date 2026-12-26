@@ -185,6 +185,89 @@ impl Raster {
         }
     }
 }
+/// Navigation hints from connected occupied 4px cells. They are intentionally
+/// display-derived regions, not recognized sheets, geometry or source units.
+fn navigation_regions(r: &Raster) -> Value {
+    const CELL: usize = 4;
+    let w = r.w as usize;
+    let h = r.h as usize;
+    let gw = w.div_ceil(CELL);
+    let gh = h.div_ceil(CELL);
+    let mut cells = vec![0u8; gw * gh];
+    for (i, p) in r.rgb.iter().enumerate() {
+        if *p != [255; 3] {
+            cells[(i / w / CELL) * gw + (i % w / CELL)] += 1;
+        }
+    }
+    let mut components = Vec::new();
+    for i in 0..cells.len() {
+        if cells[i] == 0 {
+            continue;
+        }
+        let mut queue = vec![i];
+        let mut ink = usize::from(cells[i]);
+        cells[i] = 0;
+        let (mut x0, mut y0, mut x1, mut y1) = (i % gw, i / gw, i % gw, i / gw);
+        let mut pos = 0;
+        while pos < queue.len() {
+            let k = queue[pos];
+            pos += 1;
+            let x = k % gw;
+            let y = k / gw;
+            x0 = x0.min(x);
+            x1 = x1.max(x);
+            y0 = y0.min(y);
+            y1 = y1.max(y);
+            for yy in y.saturating_sub(1)..=(y + 1).min(gh - 1) {
+                for xx in x.saturating_sub(1)..=(x + 1).min(gw - 1) {
+                    let q = yy * gw + xx;
+                    if cells[q] > 0 {
+                        ink += usize::from(cells[q]);
+                        cells[q] = 0;
+                        queue.push(q);
+                    }
+                }
+            }
+        }
+        if ink < 24 || x1 - x0 < 2 || y1 - y0 < 2 {
+            continue;
+        }
+        // Expand one cell for labels near visible linework, but never beyond
+        // the actual view extent. Pixel-to-source transform is explicit.
+        let bx0 = (x0.saturating_sub(1) * CELL) as f64;
+        let by0 = (y0.saturating_sub(1) * CELL) as f64;
+        let bx1 = ((x1 + 2) * CELL).min(w) as f64;
+        let by1 = ((y1 + 2) * CELL).min(h) as f64;
+        let pixels = [
+            bx0.max(r.clip[0]),
+            by0.max(r.clip[1]),
+            bx1.min(r.clip[2]),
+            by1.min(r.clip[3]),
+        ];
+        let xy = [
+            (pixels[0] - r.offset[0]) / r.scale + r.origin[0],
+            r.origin[1] - (pixels[3] - r.offset[1]) / r.scale,
+            (pixels[2] - r.offset[0]) / r.scale + r.origin[0],
+            r.origin[1] - (pixels[1] - r.offset[1]) / r.scale,
+        ];
+        if valid(xy) && xy[0] < xy[2] && xy[1] < xy[3] {
+            components.push((ink, pixels, xy));
+        }
+    }
+    components.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then(a.1[1].total_cmp(&b.1[1]))
+            .then(a.1[0].total_cmp(&b.1[0]))
+    });
+    let total = components.len();
+    let rows: Vec<_> = components
+        .iter()
+        .take(128)
+        .map(|(ink, pixels, xy)| json!({"ink_pixels":ink,"pixel_bounds":pixels,"region_xy":xy}))
+        .collect();
+    json!({"method":"connected_occupied_display_pixels","cell_pixels":CELL,"geometry_or_semantic_claim":false,
+        "candidate_component_count":total,"returned":rows.len(),"regions":rows})
+}
 pub(crate) fn project(args: &[String]) -> CliResult<Value> {
     let a=ToolArgs::new(args,&["--units","--region","--layer","--png-out","--width","--height","--offset","--limit","--text-offset","--text-limit"],&["--presentation"],
         "kernel dwg-project-references drawing.dwg [--region xmin,ymin,xmax,ymax] [--layer NAME] [--png-out NEW.png] [--offset N --limit N]")?;
@@ -442,6 +525,7 @@ pub(crate) fn project(args: &[String]) -> CliResult<Value> {
                 }
             }
         }
+        out["navigation_regions"] = navigation_regions(&raster);
         let png = encode_png(w, h, &raster.rgb);
         out["png_out"] = json!(path);
         out["width"] = json!(w);
