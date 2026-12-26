@@ -913,8 +913,10 @@ fn parses_r2018_dynamic_classes_and_c3_layer_color() {
     sec.extend_from_slice(&body);
 
     let map = parse_classes(DwgRelease::R2018, 0, &sec);
-    assert_eq!(map.get(&500).map(String::as_str), Some("LWPOLYLINE"));
-    assert_eq!(map.get(&501).map(String::as_str), Some("HATCH"));
+    assert_eq!(map.get(&500).map(|c| c.dxf_name.as_str()), Some("LWPOLYLINE"));
+    assert_eq!(map.get(&501).map(|c| c.dxf_name.as_str()), Some("HATCH"));
+    assert!(map[&500].is_entity);
+    assert!(map[&501].is_entity);
 
     // Verify 0xc3000007 ACI decoding and flags=0x3f0 staying visible (lineweight bits are NOT off!).
     let mut ld = BitWriter::default();
@@ -980,7 +982,8 @@ fn decodes_r2010_extra_rl_classes_and_special_text_codes() {
     sec.extend_from_slice(&body);
 
     let map = parse_classes(DwgRelease::R2010, 6, &sec);
-    assert_eq!(map.get(&500).map(String::as_str), Some("HATCH"));
+    assert_eq!(map.get(&500).map(|c| c.dxf_name.as_str()), Some("HATCH"));
+    assert!(map[&500].is_entity);
 
     assert_eq!(decode_dxf_unicode_escapes("(%%P0.000)"), "(±0.000)");
     assert_eq!(decode_dxf_unicode_escapes("%%C120 %%D90"), "Ø120 °90");
@@ -1196,4 +1199,189 @@ fn large_radius_arc_uses_actual_endpoints_and_nested_attrib_stays_in_block() {
     assert!(span_x < 2_000.0, "expected tight arc X span, got {span_x}");
     assert!(span_y < 100.0, "expected tight arc Y span, got {span_y}");
     assert!(doc.bounds.min[0] > 51_998_000.0 && doc.bounds.max[0] < 52_002_000.0);
+}
+
+#[test]
+fn decodes_tianzheng_text_mtext_elevation_coord_and_ignores_non_entity_classes() {
+    use std::collections::HashMap;
+
+    use super::objects::decode_all_objects;
+    use super::sections::DwgClassInfo;
+
+    let release = DwgRelease::R2010;
+    let mut objects = Vec::new();
+    let mut map = Vec::new();
+    let mut push_obj = |handle: u64, rec: Vec<u8>| {
+        map.push((handle, objects.len()));
+        objects.extend_from_slice(&rec);
+    };
+
+    let write_tdb_base = |d: &mut BitWriter,
+                          s: &mut BitWriter,
+                          scale: f64,
+                          angle_rad: f64,
+                          prop_count: u16,
+                          sub_ver: u8| {
+        d.rc(5); // td_ver
+        d.bd(scale);
+        d.bd(angle_rad);
+        d.rc(0); // flags
+        d.bs(prop_count);
+        for i in 0..prop_count {
+            s.tu(&format!("P{i}"));
+            d.bs(0); // bool prop
+            d.b(false);
+        }
+        d.rc(sub_ver);
+    };
+
+    let mut classes = HashMap::new();
+    for (num, name, is_entity) in [
+        (500u16, "TCH_TEXT", true),
+        (501, "TCH_MTEXT", true),
+        (502, "TCH_ELEVATION", true),
+        (503, "TCH_COORD", true),
+        (504, "SCALE", false),
+        (505, "TCH_DIMENSION2", true),
+    ] {
+        classes.insert(
+            num,
+            DwgClassInfo {
+                dxf_name: name.to_string(),
+                is_entity,
+            },
+        );
+    }
+
+    // Layer "ANNO" (handle 10)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        write_common_object(&mut d, release, 10);
+        d.bs(0);
+        s.tu("ANNO");
+        d.bs(0x3f0);
+        d.bs(0);
+        d.bl(0xc300_0007);
+        d.rc(0);
+        push_obj(10, pack_record(release, 51, &d, Some(&s), &BitWriter::default()));
+    }
+
+    // TCH_TEXT (type 500, handle 100)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 100, 2, None, 10, 256);
+        write_tdb_base(&mut d, &mut s, 500.0, 0.0, 0, 2);
+        d.bd3([100.0, 200.0, 0.0]);
+        d.bd(3.5);
+        d.bd(0.0);
+        s.tu("A0   1:500");
+        push_obj(100, pack_record(release, 500, &d, Some(&s), &h));
+    }
+
+    // TCH_MTEXT (type 501, handle 101)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 101, 2, None, 10, 256);
+        write_tdb_base(&mut d, &mut s, 500.0, 0.0, 0, 2);
+        d.bd3([300.0, 400.0, 0.0]);
+        d.bd(3.0);
+        s.tu("(%%P0.000)");
+        push_obj(101, pack_record(release, 501, &d, Some(&s), &h));
+    }
+
+    // TCH_ELEVATION (type 502, handle 102)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 102, 2, None, 10, 256);
+        write_tdb_base(&mut d, &mut s, 500.0, 0.0, 1, 3);
+        d.bd(3.5); // paper_h
+        d.bs(0);
+        d.bs(0);
+        d.rc(0);
+        d.bs(0);
+        for _ in 0..6 {
+            d.b(false);
+        }
+        d.rd(500.0);
+        d.rd(600.0);
+        s.tu("22.21");
+        s.tu("");
+        push_obj(102, pack_record(release, 502, &d, Some(&s), &h));
+    }
+
+    // TCH_COORD (type 503, handle 103)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 103, 2, None, 10, 256);
+        write_tdb_base(&mut d, &mut s, 500.0, 0.0, 0, 3);
+        d.bd(3.5); // paper_h
+        d.bs(0);
+        d.bs(0);
+        d.rc(0);
+        d.bits(0, 16);
+        d.rd(1000.0);
+        d.rd(2000.0);
+        d.rd(52_201.78);
+        d.rd(15_893.84);
+        d.rd(1500.0);
+        d.rd(2500.0);
+        push_obj(103, pack_record(release, 503, &d, Some(&s), &h));
+    }
+
+    // SCALE (type 504, is_entity=false) — must be silently ignored.
+    {
+        let mut d = BitWriter::default();
+        write_common_object(&mut d, release, 104);
+        push_obj(104, pack_record(release, 504, &d, None, &BitWriter::default()));
+    }
+
+    // TCH_DIMENSION2 (type 505, is_entity=true) — must be counted in skipped warning.
+    {
+        let mut d = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 105, 2, None, 10, 256);
+        push_obj(105, pack_record(release, 505, &d, None, &h));
+    }
+
+    // Built-in non-graphical APPID (type 67) — must be silently ignored.
+    {
+        let mut d = BitWriter::default();
+        write_common_object(&mut d, release, 106);
+        push_obj(106, pack_record(release, 67, &d, None, &BitWriter::default()));
+    }
+
+    let decoded = decode_all_objects(release, &classes, &map, &objects);
+    let texts: Vec<&str> = decoded
+        .entities
+        .iter()
+        .filter_map(|e| match e {
+            CadEntity::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts.len(), 4, "expected 4 recovered TianZheng texts: {texts:?}");
+    assert!(texts.contains(&"A0   1:500"), "texts={texts:?}");
+    assert!(texts.contains(&"(±0.000)"), "texts={texts:?}");
+    assert!(texts.contains(&"22.21"), "texts={texts:?}");
+    assert!(texts.contains(&"X=52201.78 Y=15893.84"), "texts={texts:?}");
+    assert!(decoded.entities.iter().any(|e| matches!(
+        e,
+        CadEntity::Line { start, end, .. }
+            if (start[0] - 1000.0).abs() < 1e-6 && (end[0] - 1500.0).abs() < 1e-6
+    )));
+    assert_eq!(decoded.warnings.len(), 1, "warnings={:?}", decoded.warnings);
+    assert!(
+        decoded.warnings[0].contains("Skipped 1 unsupported/proxy DWG object(s) (TCH_DIMENSION2×1)."),
+        "unexpected warning: {}",
+        decoded.warnings[0]
+    );
 }

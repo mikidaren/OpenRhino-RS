@@ -57,12 +57,18 @@ fn sentinel_body<'a>(
     (body_start < body_end).then_some(&data[body_start..body_end])
 }
 
-/// Parse `AcDb:Classes` -> map of dynamic class number (>= 500) to uppercase DXF name.
+#[derive(Debug, Clone)]
+pub(crate) struct DwgClassInfo {
+    pub(crate) dxf_name: String,
+    pub(crate) is_entity: bool,
+}
+
+/// Parse `AcDb:Classes` -> map of dynamic class number (>= 500) to DXF class metadata.
 pub(crate) fn parse_classes(
     release: DwgRelease,
     maint_version: u8,
     data: &[u8],
-) -> HashMap<u16, String> {
+) -> HashMap<u16, DwgClassInfo> {
     let mut map = HashMap::new();
     let Some(body) = sentinel_body(release, maint_version, data, &CLASSES_SENTINEL) else {
         return map;
@@ -116,7 +122,7 @@ pub(crate) fn parse_classes(
         let _cpp = r.read_text(release, strings.as_mut()).unwrap_or_default();
         let dxf_name = r.read_text(release, strings.as_mut()).unwrap_or_default();
         let _was_zombie = r.b();
-        let _item_class_id = r.bs();
+        let item_class_id = r.bs().unwrap_or(0);
         if release.is_r2004_plus() {
             let _num_objects = r.bl();
             let _dwg_version = r.bs();
@@ -125,7 +131,14 @@ pub(crate) fn parse_classes(
             let _unknown2 = r.bl();
         }
         if !dxf_name.is_empty() {
-            map.insert(class_num, dxf_name.to_ascii_uppercase());
+            map.insert(
+                class_num,
+                DwgClassInfo {
+                    dxf_name: dxf_name.to_ascii_uppercase(),
+                    // Per ODA §14: 0x1f2 (498) = AcDbEntity (graphical), 0x1f3 (499) = AcDbObject.
+                    is_entity: item_class_id == 0x1f2,
+                },
+            );
         }
     }
     map

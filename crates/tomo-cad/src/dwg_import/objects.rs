@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 
 use super::bits::{ocs_to_wcs, split_object_record, BitReader, DwgRelease};
+use super::sections::DwgClassInfo;
 use crate::aci::aci_to_rgb;
 use crate::dxf_import::{strip_mtext_formatting, tessellate_bulge_segment};
 use crate::model::{CadBlock, CadEntity, CadGroup, CadInsertArray, CadLayer};
@@ -44,6 +45,78 @@ const OT_LAYER: u16 = 51;
 const OT_GROUP: u16 = 72;
 const OT_LWPOLYLINE: u16 = 77;
 const OT_HATCH: u16 = 78;
+// Synthetic internal codes for supported TianZheng (`TCH_*`) custom entities.
+const OT_TCH_TEXT: u16 = 0xf001;
+const OT_TCH_MTEXT: u16 = 0xf002;
+const OT_TCH_ELEVATION: u16 = 0xf003;
+const OT_TCH_COORD: u16 = 0xf004;
+
+/// Built-in DWG object types that are graphical entities we do not currently decode.
+/// Non-graphical table/metadata/control records (XRECORD, APPID, STYLE, SEQEND, etc.)
+/// are silently ignored instead of inflating the unsupported-entity warning.
+#[inline]
+fn is_graphical_builtin(ot: u16) -> bool {
+    // 37=REGION, 38=3DSOLID, 39=BODY, 40=RAY, 41=XLINE, 45=LEADER,
+    // 46=TOLERANCE, 47=MLINE, 74=IMAGE, 76=WIPEOUT
+    matches!(ot, 37 | 38 | 39 | 40 | 41 | 45 | 46 | 47 | 74 | 76)
+}
+
+struct TdbBase {
+    scale: f64,
+    angle_rad: f64,
+}
+
+/// Read the shared TianZheng `TDbEntity` header that follows `read_common_entity`.
+fn read_tdb_base(
+    release: DwgRelease,
+    r: &mut BitReader<'_>,
+    strings: Option<&mut BitReader<'_>>,
+) -> Result<TdbBase, &'static str> {
+    let mut strings = strings;
+    let td_ver = r.rc()?;
+    if td_ver == 0 || td_ver > 20 {
+        return Err("invalid TDbEntity version");
+    }
+    let scale = r.bd()?;
+    if !scale.is_finite() || scale <= 0.0 || scale > 1_000_000.0 {
+        return Err("invalid TDbEntity scale");
+    }
+    let angle_rad = r.bd()?;
+    if !angle_rad.is_finite() {
+        return Err("invalid TDbEntity angle");
+    }
+    let _flags = r.rc()?;
+    let prop_count = r.bs()? as usize;
+    if prop_count > 64 {
+        return Err("invalid TDbEntity property count");
+    }
+    for _ in 0..prop_count {
+        let _pname = r.read_text(release, strings.as_deref_mut())?;
+        let ptype = r.bs()?;
+        if ptype == 0 {
+            let _ = r.b()?;
+        } else {
+            let _ = r.bs()?;
+        }
+    }
+    let _sub_ver = r.rc()?;
+    Ok(TdbBase { scale, angle_rad })
+}
+
+#[inline]
+fn valid_tch_coord(p: [f64; 2]) -> bool {
+    p[0].is_finite() && p[1].is_finite() && p[0].abs() < 1e12 && p[1].abs() < 1e12
+}
+
+#[inline]
+fn valid_tch_coord3(p: [f64; 3]) -> bool {
+    p.iter().all(|v| v.is_finite() && v.abs() < 1e12)
+}
+
+#[inline]
+fn valid_tch_height(paper_h: f64) -> bool {
+    paper_h.is_finite() && paper_h > 0.0 && paper_h <= 10_000.0
+}
 
 const BULGE_SEGMENTS: usize = 16;
 
@@ -647,16 +720,20 @@ fn decode_hatch(
     Ok((pattern_name, solid, loops))
 }
 
-fn resolve_entity_kind(object_type: u16, classes: &HashMap<u16, String>) -> Option<u16> {
+fn resolve_entity_kind(object_type: u16, classes: &HashMap<u16, DwgClassInfo>) -> Option<u16> {
     if object_type < 500 {
         return Some(object_type);
     }
-    let name = classes.get(&object_type)?;
-    match name.as_str() {
+    let info = classes.get(&object_type)?;
+    match info.dxf_name.as_str() {
         "LWPOLYLINE" => Some(OT_LWPOLYLINE),
         "HATCH" => Some(OT_HATCH),
         "GROUP" => Some(OT_GROUP),
         "DICTIONARY" => Some(OT_DICTIONARY),
+        "TCH_TEXT" => Some(OT_TCH_TEXT),
+        "TCH_MTEXT" => Some(OT_TCH_MTEXT),
+        "TCH_ELEVATION" => Some(OT_TCH_ELEVATION),
+        "TCH_COORD" => Some(OT_TCH_COORD),
         "MULTILEADER" | "MLEADER" => None,
         _ => None,
     }
@@ -682,7 +759,7 @@ struct PendingEntity {
 /// Decode all indexed object records from unpacked DWG sections.
 pub(crate) fn decode_all_objects(
     release: DwgRelease,
-    classes: &HashMap<u16, String>,
+    classes: &HashMap<u16, DwgClassInfo>,
     handle_rows: &[(u64, usize)],
     objects: &[u8],
 ) -> DecodedObjects {
@@ -703,9 +780,21 @@ pub(crate) fn decode_all_objects(
             continue;
         };
         let Some(kind) = resolve_entity_kind(streams.object_type, classes) else {
-            skipped_unknown += 1;
-            if let Some(cname) = classes.get(&streams.object_type) {
-                *skipped_classes.entry(cname.clone()).or_insert(0) += 1;
+            if streams.object_type >= 500 {
+                match classes.get(&streams.object_type) {
+                    Some(info) if info.is_entity => {
+                        skipped_unknown += 1;
+                        *skipped_classes.entry(info.dxf_name.clone()).or_insert(0) += 1;
+                    }
+                    Some(_) => {
+                        // Dynamic non-graphical object (SCALE, VISUALSTYLE, MATERIAL, etc.).
+                    }
+                    None => {
+                        skipped_unknown += 1;
+                    }
+                }
+            } else if is_graphical_builtin(streams.object_type) {
+                skipped_unknown += 1;
             }
             continue;
         };
@@ -1463,11 +1552,232 @@ pub(crate) fn decode_all_objects(
                     }
                 }
             }
+            OT_TCH_TEXT => {
+                let decoded = (|| -> Result<(EntityCommon, [f64; 3], String, f64, f64), &'static str> {
+                    let common = read_common_entity(
+                        release,
+                        &mut streams.data,
+                        &mut streams.handles,
+                        streams.strings.as_mut(),
+                    )?;
+                    let base = read_tdb_base(release, &mut streams.data, streams.strings.as_mut())?;
+                    let pos = streams.data.bd3()?;
+                    let paper_h = streams.data.bd()?;
+                    let rot_rad = streams.data.bd()?;
+                    let raw_text = streams.data.read_text(release, streams.strings.as_mut())?;
+                    if !valid_tch_coord3(pos) || !valid_tch_height(paper_h) || !rot_rad.is_finite() {
+                        return Err("invalid TCH_TEXT payload");
+                    }
+                    let text = strip_mtext_formatting(&raw_text);
+                    if text.trim().is_empty() {
+                        return Err("empty TCH_TEXT");
+                    }
+                    Ok((common, pos, text, paper_h * base.scale, rot_rad.to_degrees()))
+                })();
+                match decoded {
+                    Ok((common, position, text, height, rotation_deg)) => {
+                        pending_entities.push(PendingEntity {
+                            handle: common.self_handle,
+                            entmode: common.entmode,
+                            owner_handle: common.owner_handle,
+                            layer_handle: common.layer_handle,
+                            entity: CadEntity::Text {
+                                layer: String::new(),
+                                aci: common.aci,
+                                position,
+                                text,
+                                height,
+                                rotation_deg,
+                            },
+                            block_header_handle: None,
+                        });
+                    }
+                    Err(_) => {
+                        skipped_unknown += 1;
+                        *skipped_classes.entry("TCH_TEXT".to_string()).or_insert(0) += 1;
+                    }
+                }
+            }
+            OT_TCH_MTEXT => {
+                let decoded = (|| -> Result<(EntityCommon, [f64; 3], String, f64, f64), &'static str> {
+                    let common = read_common_entity(
+                        release,
+                        &mut streams.data,
+                        &mut streams.handles,
+                        streams.strings.as_mut(),
+                    )?;
+                    let base = read_tdb_base(release, &mut streams.data, streams.strings.as_mut())?;
+                    let pos = streams.data.bd3()?;
+                    let paper_h = streams.data.bd()?;
+                    let raw_text = streams.data.read_text(release, streams.strings.as_mut())?;
+                    if !valid_tch_coord3(pos) || !valid_tch_height(paper_h) {
+                        return Err("invalid TCH_MTEXT payload");
+                    }
+                    let text = strip_mtext_formatting(&raw_text);
+                    if text.trim().is_empty() {
+                        return Err("empty TCH_MTEXT");
+                    }
+                    Ok((common, pos, text, paper_h * base.scale, base.angle_rad.to_degrees()))
+                })();
+                match decoded {
+                    Ok((common, position, text, height, rotation_deg)) => {
+                        pending_entities.push(PendingEntity {
+                            handle: common.self_handle,
+                            entmode: common.entmode,
+                            owner_handle: common.owner_handle,
+                            layer_handle: common.layer_handle,
+                            entity: CadEntity::Text {
+                                layer: String::new(),
+                                aci: common.aci,
+                                position,
+                                text,
+                                height,
+                                rotation_deg,
+                            },
+                            block_header_handle: None,
+                        });
+                    }
+                    Err(_) => {
+                        skipped_unknown += 1;
+                        *skipped_classes.entry("TCH_MTEXT".to_string()).or_insert(0) += 1;
+                    }
+                }
+            }
+            OT_TCH_ELEVATION => {
+                let decoded = (|| -> Result<(EntityCommon, [f64; 3], String, f64, f64), &'static str> {
+                    let common = read_common_entity(
+                        release,
+                        &mut streams.data,
+                        &mut streams.handles,
+                        streams.strings.as_mut(),
+                    )?;
+                    let base = read_tdb_base(release, &mut streams.data, streams.strings.as_mut())?;
+                    let r = &mut streams.data;
+                    let paper_h = r.bd()?;
+                    // TCH_ELEVATION style flags: bs, bs, rc, bs, 6x bool.
+                    let _ = r.bs()?;
+                    let _ = r.bs()?;
+                    let _ = r.rc()?;
+                    let _ = r.bs()?;
+                    for _ in 0..6 {
+                        let _ = r.b()?;
+                    }
+                    let xy = r.rd2()?;
+                    let elev_text = r.read_text(release, streams.strings.as_mut())?;
+                    let _suffix = r.read_text(release, streams.strings.as_mut()).unwrap_or_default();
+                    if !valid_tch_coord(xy) || !valid_tch_height(paper_h) {
+                        return Err("invalid TCH_ELEVATION payload");
+                    }
+                    let text = strip_mtext_formatting(&elev_text);
+                    if text.trim().is_empty() {
+                        return Err("empty TCH_ELEVATION");
+                    }
+                    Ok((
+                        common,
+                        [xy[0], xy[1], 0.0],
+                        text,
+                        paper_h * base.scale,
+                        base.angle_rad.to_degrees(),
+                    ))
+                })();
+                match decoded {
+                    Ok((common, position, text, height, rotation_deg)) => {
+                        pending_entities.push(PendingEntity {
+                            handle: common.self_handle,
+                            entmode: common.entmode,
+                            owner_handle: common.owner_handle,
+                            layer_handle: common.layer_handle,
+                            entity: CadEntity::Text {
+                                layer: String::new(),
+                                aci: common.aci,
+                                position,
+                                text,
+                                height,
+                                rotation_deg,
+                            },
+                            block_header_handle: None,
+                        });
+                    }
+                    Err(_) => {
+                        skipped_unknown += 1;
+                        *skipped_classes
+                            .entry("TCH_ELEVATION".to_string())
+                            .or_insert(0) += 1;
+                    }
+                }
+            }
+            OT_TCH_COORD => {
+                let decoded = (|| -> Result<(EntityCommon, [f64; 2], [f64; 2], [f64; 2], f64, f64), &'static str> {
+                    let common = read_common_entity(
+                        release,
+                        &mut streams.data,
+                        &mut streams.handles,
+                        streams.strings.as_mut(),
+                    )?;
+                    let base = read_tdb_base(release, &mut streams.data, streams.strings.as_mut())?;
+                    let r = &mut streams.data;
+                    let paper_h = r.bd()?;
+                    // TCH_COORD style flags: bs, bs, rc, 16-bit flag word.
+                    let _ = r.bs()?;
+                    let _ = r.bs()?;
+                    let _ = r.rc()?;
+                    let _ = r.bits(16)?;
+                    let p0 = r.rd2()?;
+                    let disp = r.rd2()?;
+                    let p1 = r.rd2()?;
+                    if !valid_tch_coord(p0)
+                        || !valid_tch_coord(disp)
+                        || !valid_tch_coord(p1)
+                        || !valid_tch_height(paper_h)
+                    {
+                        return Err("invalid TCH_COORD payload");
+                    }
+                    Ok((common, p0, disp, p1, paper_h * base.scale, base.angle_rad.to_degrees()))
+                })();
+                match decoded {
+                    Ok((common, p0, disp, p1, height, rotation_deg)) => {
+                        pending_entities.push(PendingEntity {
+                            handle: common.self_handle,
+                            entmode: common.entmode,
+                            owner_handle: common.owner_handle,
+                            layer_handle: common.layer_handle,
+                            entity: CadEntity::Line {
+                                layer: String::new(),
+                                aci: common.aci,
+                                start: [p0[0], p0[1], 0.0],
+                                end: [p1[0], p1[1], 0.0],
+                            },
+                            block_header_handle: None,
+                        });
+                        pending_entities.push(PendingEntity {
+                            handle: common.self_handle,
+                            entmode: common.entmode,
+                            owner_handle: common.owner_handle,
+                            layer_handle: common.layer_handle,
+                            entity: CadEntity::Text {
+                                layer: String::new(),
+                                aci: common.aci,
+                                position: [p1[0], p1[1], 0.0],
+                                text: format!("X={:.2} Y={:.2}", disp[0], disp[1]),
+                                height,
+                                rotation_deg,
+                            },
+                            block_header_handle: None,
+                        });
+                    }
+                    Err(_) => {
+                        skipped_unknown += 1;
+                        *skipped_classes.entry("TCH_COORD".to_string()).or_insert(0) += 1;
+                    }
+                }
+            }
             OT_BLOCK => {
                 let _ = map_handle;
             }
             _ => {
-                skipped_unknown += 1;
+                if is_graphical_builtin(streams.object_type) {
+                    skipped_unknown += 1;
+                }
             }
         }
     }
