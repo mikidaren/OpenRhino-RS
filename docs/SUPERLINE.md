@@ -58,6 +58,17 @@ have 13 faces and 32 edges. Retain the 16 original vertices and add four
 cap vertices. Undo, redo, save the project, open it in a fresh session and
 undo the pull. A diagonal across one cell should give 10 faces and 25 edges.
 
+After clicking Top, Perspective or Zoom Extents, press L without first
+clicking the canvas. A new pencil gesture should own the next point.
+Click 21 alternating high and low points inside the canvas without waiting
+for each Worker reply. Check 20 contiguous super_line transactions and
+20 undo entries. A new command or Esc must retire the previous gesture.
+
+Close a unit square from (1000000,1000000,0) to (1000001,1000001,0).
+Bisect it at y = 1000000.5 and undo. Expect one face, two faces and one
+face. Compare world coordinates after applying the rigid placement. The
+surface profile and its topology use local coordinates.
+
 With a loose line, type a new length without moving the pointer. Repeat,
 then move the pointer in a different direction and type the next length.
 The revision for each correction should be reversible. The new line starts
