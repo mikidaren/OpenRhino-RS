@@ -30,6 +30,18 @@ describe("exact interaction: committed world-space geometry only",()=>{
     expect(points.filter(p=>p.kind==="End").map(p=>p.point)).toEqual([start,end]);
     expect(points.find(p=>p.kind==="Mid")?.point).toEqual(start.map((x,i)=>(x+end[i]!)/2));
   });
+  it("reuses immutable strip segments across a delta but retires invisible and changed rows",()=>{
+    const positions=Array.from({length:4100},(_,i)=>[i,0,0] as const);
+    const strip={entityId:"trace",representation:"nurbs_polyline" as const,positions,placement};
+    const first=collect({...view,curveCaches:[strip]});
+    const next=collect({...view,revision:3,curveCaches:[...view.curveCaches!,strip]});
+    expect(first.segs.length).toBe(4100);
+    expect(next.segs.length).toBe(4101);
+    expect(next.segs[4000]).toBe(first.segs[3999]);
+    expect(collect({...view,curveCaches:[strip]},id=>id!=="trace").segs.length).toBe(3);
+    const changed=collect({...view,curveCaches:[{...strip,positions:positions.slice(1)}]});
+    expect(changed.segs[3999]).not.toBe(first.segs[3999]);
+  });
   it("deduplicates placed body and curve end points, not tessellation junctions",()=>{
     const {points,segs}=collect(view);
     expect(segs).toHaveLength(4);

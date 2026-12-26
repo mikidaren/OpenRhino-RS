@@ -1,11 +1,12 @@
-import {registerPencilReference} from "./exactPencilReferenceV2";
+import {shareSegmentRun} from "./snapSegmentIndex";
+import {copyPencilReferences,registerPencilReference} from "./exactPencilReferenceV2";
 import * as THREE from "three";
 import {buildGumballSnapshot,gumballModeForHandleKind,type GumballPickRecordLike} from "./gumball";
 import type {RhinoGumballHandleKind} from "./rhinoGumball";
 import type {GumballTransformDelta} from "../types/blueprint";
 import type {ExactBatchSelectionV2} from "../app/exactBatchTargetsV2";
 
-import type {KernelDisplayPlacementV2, KernelReadProjectionV2} from "../app/kernelReadProjectionV2";
+import type {KernelCurveRenderCacheV2, KernelDisplayPlacementV2, KernelReadProjectionV2} from "../app/kernelReadProjectionV2";
 import type {SnapCandidate, SnapSegment} from "./osnap";
 
 type Point = [number,number,number];
@@ -18,11 +19,33 @@ function world(p:readonly number[], t:KernelDisplayPlacementV2):Point {
 const coord=(v:number)=>Math.abs(v)<9e6?Math.round(v*1e9):"w"+v;
 const key=(p:Point)=>coord(p[0])+","+coord(p[1])+","+coord(p[2]);
 
+// Delta reads retain unchanged, frozen curve rows by identity. Keep the
+// largest consecutive sampled run as a unit, preserving source order and
+// duplicate suppression when a small command changes the rest of the model.
+type CurveRun={
+  rows:readonly KernelCurveRenderCacheV2[];
+  segments:SnapSegment[];
+  points:SnapCandidate[];
+  byEdge:Map<string,number>;
+};
+const runs=new WeakMap<KernelCurveRenderCacheV2,CurveRun>();
+function sampledRun(rows:readonly KernelCurveRenderCacheV2[]){
+  let start=0,end=0,size=0;
+  for(let i=0;i<rows.length;){
+    if(rows[i].representation==="line"){i++;continue;}
+    let j=i,n=0;
+    while(j<rows.length&&rows[j].representation!=="line")n+=rows[j++].positions.length;
+    if(n>size){start=i;end=j;size=n;}
+    i=j;
+  }
+  if(size>=4096)return {start,end};
+}
+
 /** Extend ordinary snap buffers with the committed, visible exact read. Curve
  * chords are eligible for Near, but internal tessellation samples are not
  * topological End points. No triangle diagonals or stale document previews. */
 export function appendExactSnapsV2(candidates:SnapCandidate[],segments:SnapSegment[],view:KernelReadProjectionV2,
-  visible:(id:string)=>boolean, hiddenBodies:ReadonlySet<string>, hiddenCurves:ReadonlySet<string>) {
+  visible:(id:string)=>boolean, hiddenBodies:ReadonlySet<string>, hiddenCurves:ReadonlySet<string>,building?:CurveRun) {
   if(view.documentGraph?.status==="unavailable")return;
   const seen=new Set(candidates.map(c=>c.kind+":"+key(c.point)));
   function add(kind:SnapCandidate["kind"],p:Point) {
@@ -35,9 +58,17 @@ export function appendExactSnapsV2(candidates:SnapCandidate[],segments:SnapSegme
     const x=key(a),y=key(b);return x<y?x+"|"+y:y+"|"+x;
   };
   const seenSegments=new Set(segments.map(s=>lineKey(s.a,s.b)));
+  let priorRun:CurveRun|undefined;
   function seg(a:Point,b:Point){
     const k=lineKey(a,b);
-    if(!seenSegments.has(k)){seenSegments.add(k);segments.push({a,b,closedCurve:false});}
+    if(building){
+      if(building.byEdge.has(k))return;
+      building.byEdge.set(k,segments.length);
+    }else{
+      if(seenSegments.has(k)||priorRun?.byEdge.has(k))return;
+      seenSegments.add(k);
+    }
+    segments.push({a,b,closedCurve:false});
   }
   for(const {entityId,point:{x,y,z}} of view.pointCaches??[]){
     if(!hiddenCurves.has(entityId)&&visible(entityId))add("Point",[x,y,z]);
@@ -74,8 +105,36 @@ export function appendExactSnapsV2(candidates:SnapCandidate[],segments:SnapSegme
       registerPencilReference(segments,JSON.stringify([body.bodyId,id]),a,b);
     }
   }
-  for(const curve of view.curveCaches??[]){
-    if(hiddenCurves.has(curve.entityId)||!visible(curve.entityId)||curve.positions.length<2)continue;
+  const rows=(view.curveCaches??[]).filter(c=>!hiddenCurves.has(c.entityId)&&visible(c.entityId)&&c.positions.length>=2);
+  const run=building?undefined:sampledRun(rows);
+  for(let i=0;i<rows.length;i++){
+    const curve=rows[i];
+    if(run&&i===run.start){
+      let batch=runs.get(curve);
+      if(!batch||batch.rows.length!==run.end-i||batch.rows.some((row,j)=>rows[i+j]!==row)){
+        batch={rows:rows.slice(i,run.end),segments:[],points:[],byEdge:new Map()};
+        appendExactSnapsV2(batch.points,batch.segments,{...view,caches:[],pointCaches:[],curveCaches:batch.rows},()=>true,hiddenBodies,hiddenCurves,batch);
+        runs.set(curve,batch);
+      }
+      for(const c of batch.points)add(c.kind,c.point);
+      const skip=new Set<number>();
+      for(const k of seenSegments){
+        const j=batch.byEdge.get(k);
+        if(j!==undefined)skip.add(j);
+      }
+      if(!skip.size){
+        shareSegmentRun(segments,batch.segments);
+        const offset=segments.length;
+        segments.length+=batch.segments.length;
+        for(let j=0;j<batch.segments.length;j++)segments[offset+j]=batch.segments[j];
+      }else{
+        for(let j=0;j<batch.segments.length;j++)if(!skip.has(j))segments.push(batch.segments[j]);
+      }
+      copyPencilReferences(batch.segments,segments);
+      priorRun=batch;
+      i=run.end-1;
+      continue;
+    }
     const pts=curve.positions.map(p=>world(p,curve.placement));
     for(let i=1;i<pts.length;i++)seg(pts[i-1]!,pts[i]!);
     const first=pts[0]!, last=pts[pts.length-1]!;

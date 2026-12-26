@@ -34,10 +34,56 @@ and topology handles, renders derived buffers and owns no fallback geometry.
 - S9. Verify native and WASM, then real Chromium gestures. Log hardware, model, versions
   and p95. Targets 60 FPS, snap 16 ms, line 50 ms, closure 100 ms; test 100k and 1M edges.
 
-## Acceptance scenarios (pending until evidenced)
+## Acceptance scenarios
 
 T01 separate strokes close; T02 pentagram; T03 floor-plan partitions; T04 through-window;
 T05 nested frames; T06 pitched roof; T07 folded roof; T08 floor/wall junction;
 T09 canopy; T10 arch; T11 cylindrical curtain wall; T12 linked components;
 T13 erase/heal; T14 undo/redo compound partition; T15 reopen and edit;
 T16 Rhino round-trip; T17 large model; T18 six-sided shell recognition.
+
+## Reproducing the second-stage checks
+
+Use a blank document in the SketchUp profile. Select Top in the view menu,
+press L without clicking the canvas first, then draw a rectangle. Pause at
+the first point before closing it. The blue candidate must leave three
+committed curves and three undo steps. Click to publish one four-edge face.
+A diagonal between opposite endpoints gives two faces sharing one edge.
+Delete the divider, then undo and redo. Expect one, two, then one face.
+
+Draw a second rectangle. Use two vertical and two horizontal dividers,
+pressing Escape once between cuts. Expect 2, 3, 6, then 9 faces and 24 edges.
+Switch to Perspective and pull only the middle cell. The open shell should
+have 13 faces and 32 edges. Retain the 16 original vertices and add four
+cap vertices. Undo, redo, save the project, open it in a fresh session and
+undo the pull. A diagonal across one cell should give 10 faces and 25 edges.
+
+With a loose line, type a new length without moving the pointer. Repeat,
+then move the pointer in a different direction and type the next length.
+The revision for each correction should be reversible. The new line starts
+at the corrected endpoint. A stroke already split or consumed into a face
+does not yet support length correction.
+
+For a solid test, close a cube of side 6 and split a face along its diagonal.
+Pull the half-face by 2, undo and recess by 2. The expected volumes are
+252 and 180. Separately draw a centered square of side 2 in an uncut face
+and push it to the opposite face. Expect volume 192, two trimmed faces,
+four tunnel walls and a twin on every coedge.
+
+### Performance measurement
+
+Measure sparse edits separately from global intersections. The background
+fixture uses 1,000 segments per degree-one curve. Point j on curve i is
+(j / 20, i / 50 + 0.005 × (j mod 2), 0) in model metres for j from 0 to
+1,000. Confirm 100,100 or 1,001,000 displayed vertices before timing.
+Use a separate area of the viewport for 20 four-stroke rectangles. Record
+pointer release to receipt of the matching committed delta, keeping the
+60 open and 20 closing strokes separate. This does not measure final
+presentation or prove the frame-rate target.
+
+### Remaining coverage
+
+Curved trims on cylinders, cross-shell attachments, linked components,
+deleted-region intent, material conflicts, automatic folding and sustained
+large-model frame rate remain open. A successful geometric partition alone
+does not establish connected edit semantics across separate bodies.

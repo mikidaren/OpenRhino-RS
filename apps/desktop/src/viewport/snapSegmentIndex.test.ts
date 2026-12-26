@@ -1,7 +1,7 @@
 import { Ray,Vector3 } from "three";
 import { it,expect } from "vitest";
 import type { SnapSegment } from "./osnap";
-import {closedSegments,prepareSegmentIndex,segmentAperture} from "./snapSegmentIndex";
+import {closedSegments,prepareSegmentIndex,segmentAperture,shareSegmentRun} from "./snapSegmentIndex";
 
 it("retains every narrow-phase hit in source order across perspective and parallel views",()=>{
   const segments:SnapSegment[]=Array.from({length:10000},(_,i)=>{
@@ -25,4 +25,18 @@ it("retains every narrow-phase hit in source order across perspective and parall
       expect(subset.filter(hit)).toEqual(segments.filter(hit));
     }
   }
+});
+
+it("keeps the prefix and suffix around a reused immutable run",()=>{
+  const make=(x:number):SnapSegment=>({a:[x,0,0],b:[x,1,0],closedCurve:true});
+  const run=Array.from({length:500},(_,i)=>make(i-250));
+  const prefix=make(.01),suffix=make(-.01);
+  const all=[prefix];
+  shareSegmentRun(all,run);
+  all.push(...run,suffix);
+  prepareSegmentIndex(all);
+  const ray=new Ray(new Vector3(0,0,10),new Vector3(0,0,-1));
+  const hits=segmentAperture(all,ray,1,0,.05);
+  expect(hits.filter(s=>Math.abs(s.a[0])<.05)).toEqual([prefix,run[250],suffix]);
+  expect(closedSegments(all)).toEqual(all);
 });

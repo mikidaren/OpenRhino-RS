@@ -17,6 +17,9 @@ export function registerPencilReference(pool:SnapSegment[],id:string,a:SnapSegme
   if(!rows){rows=new Map();pools.set(pool,rows);}
   rows.set(id,{source:{},a,b});
 }
+export function copyPencilReferences(from:SnapSegment[],to:SnapSegment[]){
+  pools.get(from)?.forEach(({a,b},id)=>registerPencilReference(to,id,a,b));
+}
 export function resolvePencilReference(pool:SnapSegment[],id:string,source:object){
   const edge=pools.get(pool)?.get(id);
   return edge?.source===source?edge:null;
