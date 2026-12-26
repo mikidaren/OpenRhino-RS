@@ -1,4 +1,4 @@
-import {MaterialLibrary} from "../materials/Library";
+import {MaterialLibrary} from "../materials/MaterialLibrary";
 import "./nativeMaterials.css";
 import {useCallback,useEffect,useState,useSyncExternalStore} from "react";
 import {getArchMaterial} from "../rhino/arch";

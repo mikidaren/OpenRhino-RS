@@ -2,7 +2,7 @@ import { finishAtlas } from "../materials/mapping";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { SkyControls, useHdri, restoreEnvironment } from "../viewport/hdri";
 import { readFinish, type useNativeMaterials } from "../app/nativeMaterials";
-import { MaterialLibrary } from "../materials/Library";
+import { MaterialLibrary } from "../materials/MaterialLibrary";
 import { Studio, start, type CameraSource } from "./studio";
 import type { Source, Hit } from "./scene";
 import "./render.css";

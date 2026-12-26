@@ -1,4 +1,4 @@
-import {MaterialLibrary} from "../../materials/Library";
+import {MaterialLibrary} from "../../materials/MaterialLibrary";
 import {textureById} from "../../materials/textures";
 import { useEffect, useId, useRef, useState } from "react";
 import { Pipette, Star } from "lucide-react";
