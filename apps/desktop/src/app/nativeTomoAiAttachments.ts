@@ -6,11 +6,13 @@ export interface AgentAttachment {
   bytes?:number;sha256?:string;message?:string;
   pageCount?:number|null;sourceUnits?:string|null;
   recognizedRows?:number|null;unsupportedRows?:number|null;
+  sourceInsunits?:number;omittedSourceRecords?:number;omittedSessionSegments?:number;excludedBlockRecords?:number;
   page?:number;scale?:number;units?:DrawingUnits;
 }
 export type AttachmentOptions=Pick<AgentAttachment,"page"|"scale"|"units">;
 export type DrawingProblem="singleDrawingOnly"|"recognitionPending"|"pageRequired"|"unitsRequired"|"scaleInvalid"|"derivedGrantRequired"|"localOnly"|"quickOnly";
-export function isDrawing(a:AgentAttachment){return a.kind==="pdf"||a.kind==="dwg"||a.kind==="dxf";}
+export function isCadDrawing(a:AgentAttachment){return a.kind==="dwg"||a.kind==="dxf";}
+export function isDrawing(a:AgentAttachment){return a.kind==="pdf"||isCadDrawing(a);}
 const integer=(x:unknown):x is number=>typeof x==="number"&&Number.isSafeInteger(x)&&x>0;
 export function validPdfPage(a:AgentAttachment):boolean{
   return integer(a.pageCount)&&integer(a.page)&&a.page<=a.pageCount;
@@ -29,7 +31,7 @@ export function attachmentReference(a:AgentAttachment){
   return {id,name,kind,
     ...(kind==="pdf"&&validPdfPage(a)?{page:a.page}:{}),
     ...(kind==="pdf"&&a.scale!==undefined&&validPdfScale(a.scale)?{scale:a.scale}:{}),
-    ...(kind==="dwg"&&a.sourceUnits==="Unitless"&&a.units&&DRAWING_UNITS.includes(a.units)?{units:a.units}:{})};
+    ...(isCadDrawing(a)&&a.sourceUnits==="Unitless"&&a.units&&DRAWING_UNITS.includes(a.units)?{units:a.units}:{})};
 }
 export function drawingProblem(attachments:readonly AgentAttachment[],grants:{derivedText:boolean;publicResearch:boolean},mode:"quick"|"professional"):DrawingProblem|undefined{
   const drawings=attachments.filter(isDrawing);
@@ -39,8 +41,8 @@ export function drawingProblem(attachments:readonly AgentAttachment[],grants:{de
   if(a.state!=="recognized")return "recognitionPending";
   if(a.kind==="pdf"&&!validPdfPage(a))return "pageRequired";
   if(a.kind==="pdf"&&!validPdfScale(a.scale))return "scaleInvalid";
-  if(a.kind==="dwg"&&!a.sourceUnits)return "recognitionPending";
-  if(a.kind==="dwg"&&a.sourceUnits==="Unitless"&&(!a.units||!DRAWING_UNITS.includes(a.units)))return "unitsRequired";
+  if(isCadDrawing(a)&&!a.sourceUnits)return "recognitionPending";
+  if(isCadDrawing(a)&&a.sourceUnits==="Unitless"&&(!a.units||!DRAWING_UNITS.includes(a.units)))return "unitsRequired";
   if(mode!=="quick")return "quickOnly";
   if(grants.publicResearch)return "localOnly";
   if(!grants.derivedText)return "derivedGrantRequired";

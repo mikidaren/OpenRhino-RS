@@ -840,11 +840,21 @@ fn drawing_review(status: &Value) -> Value {
             "unselected_or_unsupported_count",
             "unselectedOrUnsupportedCount",
         ),
+        (
+            "unselected_native_curve_count",
+            "unselectedNativeCurveCount",
+        ),
+        ("omitted_source_records", "omittedSourceRecords"),
+        ("omitted_session_segments", "omittedSessionSegments"),
+        ("source_insunits", "sourceInsunits"),
         ("scale_verified", "scaleVerified"),
     ] {
         if let Some(v) = source.get(from).filter(|v| v.is_number() || v.is_boolean()) {
             out.insert(to.into(), v.clone());
         }
+    }
+    if let Some(unit) = source.get("resolved_units").filter(|v| v.is_string()) {
+        out.insert("resolvedUnits".into(), unit.clone());
     }
     Value::Object(out)
 }
