@@ -1,11 +1,12 @@
 import {expect,it,vi} from "vitest";
 import {matchesSurfacePreparationV2} from "../api/kernelPreparedSurfaceV2";
 import {WORLD_FRONT_CPLANE,WORLD_TOP_CPLANE} from "../viewport/cplane";
-import type {InteractiveSessionState} from "../types/blueprint";
+import type {CameraPreset,InteractiveSessionState} from "../types/blueprint";
+import {resolveSketchCommandInput} from "../rhino/sketchSuperLine";
 import {resolveRawCatalogCommand,type ResolveRawCatalogCommandPorts} from "./commands/dispatch/resolveRawCatalogCommand";
 import {runParsedCommandV2,type RunParsedCommandV2Ports} from "./commands/dispatch/runParsedCommandV2";
 import {exactPointDefinitionV2} from "./exactPointCatalogV2";
-import type {ExactPointStepV2} from "./exactPointCommandV2";
+import {startExactPointCommandV2,type ExactPointStepV2} from "./exactPointCommandV2";
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
 import type {ExactSurfaceFeatureV2} from "./exactSurfacePickToolV2";
 
@@ -47,6 +48,44 @@ it("honors Vertical in a non-Top pane and keeps Turns fixed as pitch adjusts",()
   expect(radius.points).toEqual([[1,2,3],[1,-.5,3]]);
   expect(radius.options?.Pitch).toBe("2000 mm");
   expect(wire(radius.step({kind:"point",point:[3,2,3]}))).toMatchObject({height:2.5,turns:-1.25,radiusStart:2,radiusEnd:2});
+});
+
+it.each(["Helix","SpiralCrv"])("keeps %s live settings after Undo and recaptures the Front CPlane",async command=>{
+  const {spec,rawArgs}=resolveSketchCommandInput(command,false,false,{}, {authority:"exactV2"})!;
+  const lease={documentId:"doc",revision:7};
+  const prepareSurfaceFeature=vi.fn(async (_lease:ExactAuthoringLeaseV2,feature:ExactSurfaceFeatureV2)=>({
+    kind:"prepared",command:prepared(feature.bodyId),
+  }));
+  const execute=vi.fn(async()=>({kind:"published"})),owner={controller:{prepareSurfaceFeature,execute}};
+  const session:{current:InteractiveSessionState|null}={current:null};
+  let pane:CameraPreset="top";
+  startExactPointCommandV2(exactPointDefinitionV2(spec.name)!,{
+    name:spec.name,raw:rawArgs,context:{id:"rebase",plane:WORLD_TOP_CPLANE,units:"mm"},
+    operation:{active:()=>owner,current:()=>lease} as never,eligible:()=>true,current:()=>true,
+    session:()=>session.current,setSession:next=>{session.current=next;},readPane:()=>pane,log:vi.fn(),
+  });
+  const input=()=>session.current!.exactCurveConstruction!;
+  const pick=(p:[number,number,number])=>input().point(p,{session:session.current!,pane,generation:0});
+  pick([0,0,0]);
+  for(const option of ["Vertical=Yes","Pitch=2m","ReverseTwist=Yes","Diameter=Yes","Tolerance=0.01mm","Undo"])input().text(option);
+  expect(session.current!.pickedPoints).toEqual([]);
+  pane="front";
+  pick([4,8,1]);
+  expect(session.current!.options).toMatchObject({Vertical:"Yes",Mode:"Pitch",Pitch:"2000 mm",ReverseTwist:"Yes",Diameter:"Yes",Tolerance:"0.01 mm",
+    ...(spec.name==="Spiral"?{Flat:"No"}:{})});
+  expect(session.current!.pickConstraint).toMatchObject({kind:"surface-distance",basePoint:[4,8,1],axis:[0,-1,0]});
+  input().text("4m",[4,7,1]);
+  expect(session.current!.pickedPoints).toEqual([[4,8,1],[4,4,1]]);
+  input().text("4m",[6,8,1]);
+  if(spec.name==="Spiral"){
+    expect(prepareSurfaceFeature).not.toHaveBeenCalled();
+    input().text("0");
+  }
+  await vi.waitFor(()=>expect(session.current).toBeNull());
+  expect(prepareSurfaceFeature).toHaveBeenCalledTimes(1);
+  expect(prepareSurfaceFeature.mock.calls[0][1]).toMatchObject({type:"spiral_curve",bodyId:"rebase",height:4,turns:2,
+    radiusStart:2,radiusEnd:spec.name==="Spiral"?0:2,tolerance:1e-5,frame:{origin:{x:4,y:8,z:1},normal:{y:-1}}});
+  expect(execute.mock.calls).toEqual([[lease,prepared("rebase")]]);
 });
 
 it("retains 1024 genuine revolutions in the hover ghost",()=>{
