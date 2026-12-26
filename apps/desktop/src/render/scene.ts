@@ -1,4 +1,4 @@
-import {appearance} from "../tomoAsset/appearance";
+import { appearance } from "../tomoAsset/appearance";
 import * as T from "three";
 import { KernelReadDisplay } from "../viewport/kernelReadDisplay";
 import type { KernelReadProjectionV2 } from "../app/kernelReadProjectionV2";
@@ -23,7 +23,9 @@ export class Surfaces {
   readonly bounds = new T.Box3();
   readonly ids = new Map<T.Object3D, { bodyId: string; triangleFaceIds: readonly string[] }>();
   readonly ordinary: T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>[] = [];
+  private furniture: T.Mesh[] = [];
   clear() {
+    this.furniture = [];
     for (const mesh of this.ordinary) {
       mesh.geometry.dispose();
       mesh.material.dispose();
@@ -69,13 +71,15 @@ export class Surfaces {
       this.ordinary.push(mesh);
       surfaces.push(mesh);
     }
-    if(furniture)surfaces.push(...furniture);
+    this.furniture = furniture ?? [];
+    for (const mesh of this.furniture) surfaces.push(mesh);
     const parts = surfaces.flatMap((mesh) => {
       const g = mesh.geometry;
       const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      const groups = g.groups.length
-        ? g.groups
-        : [{ start: 0, count: g.index?.count ?? g.attributes.position.count, materialIndex: 0 }];
+      const groups =
+        Array.isArray(mesh.material) && g.groups.length
+          ? g.groups
+          : [{ start: 0, count: g.index?.count ?? g.attributes.position.count, materialIndex: 0 }];
       return groups.map((group) => ({
         mesh,
         group,
@@ -93,7 +97,7 @@ export class Surfaces {
         if (m.opacity < 0.999 !== transparent) continue;
         const tile = m.userData.tile as import("../materials/textures").FinishTexture | undefined;
         const tint = m.color.clone();
-        const sample = mesh.userData.tomoAsset ? appearance(mesh,m) : undefined;
+        const sample = mesh.userData.tomoAsset ? appearance(mesh, m) : undefined;
         if (tile) {
           const mean = new T.Color(tile.color);
           tint.r /= mean.r;
@@ -109,7 +113,7 @@ export class Surfaces {
           this.bounds.expandByPoint(point);
           point.toArray(data, offset);
           normal.toArray(data, offset + 3);
-          (sample?.(j,tint)??tint).toArray(data, offset + 6);
+          (sample?.(j, tint) ?? tint).toArray(data, offset + 6);
           if (tile && offset % 36 === 0) tiles.set([tile.slot, tile.metres], offset / 18);
           data[offset + 9] = m.opacity;
           data[offset + 10] = m.metalness ?? 0;
@@ -121,8 +125,10 @@ export class Surfaces {
     }
     return { data, solid, tiles };
   }
-  pick(ray: T.Raycaster) {
-    const hit = ray.intersectObjects([...this.ids.keys(), ...this.ordinary], false)[0];
+  pick(ray: T.Raycaster): Hit | { asset: string; zone: number } | undefined {
+    const hit = ray.intersectObjects([...this.ids.keys(), ...this.ordinary, ...this.furniture], false)[0];
+    if (hit?.object.userData.tomoAsset)
+      return { asset: hit.object.userData.tomoAsset as string, zone: hit.object.userData.zone as number };
     const row = this.ids.get(hit?.object);
     if (row && hit.faceIndex != null) return { bodyId: row.bodyId, face: row.triangleFaceIds[hit.faceIndex] };
   }

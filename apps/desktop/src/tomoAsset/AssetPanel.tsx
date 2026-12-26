@@ -1,4 +1,4 @@
-import { ARCH_MATERIALS } from "../rhino/arch";
+import { FinishEditor } from "./FinishEditor";
 import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { Boxes, FolderOpen, Star, X, Undo2, Redo2, Plus } from "lucide-react";
@@ -333,18 +333,7 @@ function Details({ w, item }: Props & { item: Item }) {
             <>
               <hr />
               <strong>已选 · {w.items.get(i.id)?.name}</strong>
-              <select
-                aria-label="单件材质"
-                value={i.finish ?? ""}
-                onChange={(e) => w.edit({ color: undefined, finish: e.target.value || undefined })}
-              >
-                <option value="">原材质</option>
-                {ARCH_MATERIALS.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.nameZh}
-                  </option>
-                ))}
-              </select>
+              <FinishEditor key={i.key} w={w} instance={i.key} />
               <div className="ta-row">
                 <Numeric name="旋转 °" value={i.angle} apply={(angle) => w.edit({ angle })} />
                 <Numeric name="缩放" min={0.001} value={i.scale} apply={(scale) => w.edit({ scale })} />

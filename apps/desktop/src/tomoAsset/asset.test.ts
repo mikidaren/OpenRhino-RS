@@ -139,3 +139,79 @@ it("copies a stretched item and undoes its local row as one operation up to the 
   expect(w.undoLatest(false)).toBe(false);
   expect(w.instances).toHaveLength(6);
 });
+
+import { CellBatches } from "./batches";
+import { indexZones } from "./finishes";
+import { textures } from "../materials/textures";
+import { Surfaces } from "../render/scene";
+
+function furniture() {
+  const root = new T.Group();
+  const top = new T.Mesh(new T.BoxGeometry(), new T.MeshStandardMaterial());
+  const leg = new T.Mesh(new T.BoxGeometry(), new T.MeshStandardMaterial());
+  leg.position.x = 3;
+  const other = leg.clone();
+  other.position.x = 6;
+  root.add(top, leg, other);
+  const zones = indexZones([top, leg, other]);
+  return { root, proxy: root, zones, dimensions: [7, 1, 1] as [number, number, number], thumb: "" };
+}
+it("retains unaffected cells and releases the edited instance buffer in a 10,000 chair plan", () => {
+  const models = new Map([[id, furniture()]]);
+  const items = Array.from({ length: 10000 }, (_, k): Instance => ({
+    ...sample,
+    key: String(k),
+    point: [k % 100, Math.floor(k / 100), 0],
+  }));
+  const cells = new CellBatches();
+  const draws = cells.update(items, models, 1);
+  expect(draws).toHaveLength(98);
+  const disposed = new Set();
+  for (const { object } of draws)
+    (object as T.InstancedMesh).addEventListener("dispose", () => disposed.add(object));
+  items[0] = { ...items[0], angle: 20 };
+  const next = cells.update(items, models, 1);
+  expect(disposed.size).toBe(2);
+  expect(next.filter((d, j) => draws[j] === d)).toHaveLength(96);
+  cells.dispose();
+  expect(disposed.size).toBe(98);
+});
+it("resolves shared parts, picks render zones, and projects a finish at physical scale", async () => {
+  const w = new Workspace(),
+    model = furniture();
+  w.models.set(id, model);
+  expect(model.zones).toHaveLength(2);
+  const base: Instance = { ...sample, scale: 1, angle: 0, point: [0, 0, 0] };
+  w.commit([
+    base,
+    { ...base, key: "b", point: [10000, 0, 0] },
+    { ...base, key: "c", family: "solo", point: [20000, 0, 0] },
+  ]);
+  const ctx = { w, unit: 0.001, hidden: new Set<string>(), layer: "家具" };
+  const before = fullMeshes(ctx);
+  w.paint("a", 0, textures[0].id, false);
+  const meshes = fullMeshes(ctx);
+  expect(meshes[3]).toBe(before[3]);
+  expect(meshes[1].material).toBe(before[1].material);
+  const scene = new Surfaces();
+  const { tiles } = scene.build({ meshes: [], hidden: [], furniture: meshes });
+  expect(tiles[1]).toBeCloseTo(textures[0].metres * 1000);
+  expect(scene.pick(new T.Raycaster(new T.Vector3(3000, 0, 1000), new T.Vector3(0, 0, -1)))).toEqual({
+    asset: "a",
+    zone: 1,
+  });
+  w.paint("a", 1, "steel", true);
+  const next = fullMeshes(ctx);
+  for (const j of [1, 2, 4, 5]) expect((next[j].material as T.MeshStandardMaterial).metalness).toBe(0.96);
+  expect(next[7].material).toBe(before[7].material);
+  w.paint("a", -1, "glass", false);
+  expect(fullMeshes(ctx)[1].material).toMatchObject({ metalness: 0.96 });
+  const packed = await unpack(pack("{}", w.instances, library));
+  expect(packed.assets.instances).toEqual(w.instances);
+  expect(replace(w.instances, w.instances[0], "new", defaultMount(), false)[0].zones).toBeUndefined();
+  w.paint("a", 1, "", false);
+  expect(fullMeshes(ctx)[1].material).toMatchObject({ transparent: true });
+  w.history(false);
+  expect(fullMeshes(ctx)[1].material).toMatchObject({ metalness: 0.96 });
+  scene.dispose();
+});

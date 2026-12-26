@@ -13,6 +13,7 @@ export type Instance = {
   stretch?: Point;
   color?: string;
   finish?: string;
+  zones?: Record<number, string>;
   mount: Mount;
 };
 export type ProjectAssets = { items: Item[]; instances: Instance[] };
@@ -70,6 +71,11 @@ export async function unpack(blob: Blob) {
       i.scale <= 0 ||
       (i.stretch !== undefined && (!vector(i.stretch, 3) || i.stretch.some((n) => n <= 0))) ||
       i.mount.size <= 0 ||
+      (i.zones !== undefined &&
+        (!i.zones ||
+          typeof i.zones !== "object" ||
+          Array.isArray(i.zones) ||
+          Object.entries(i.zones).some(([k, v]) => !/^\d+$/.test(k) || typeof v !== "string"))) ||
       (i.finish !== undefined && typeof i.finish !== "string") ||
       (i.color !== undefined && !/^#[a-f0-9]{6}$/i.test(i.color))
     )
@@ -81,6 +87,8 @@ export async function unpack(blob: Blob) {
 export function replace(items: Instance[], selected: Instance, id: string, mount: Mount, all: boolean) {
   const family = selected.family === selected.id ? id : selected.family;
   return items.map((i) =>
-    (all ? i.family === selected.family : i.key === selected.key) ? { ...i, id, family, mount } : i,
+    (all ? i.family === selected.family : i.key === selected.key)
+      ? { ...i, id, family, mount, zones: i.id === id ? i.zones : undefined }
+      : i,
   );
 }

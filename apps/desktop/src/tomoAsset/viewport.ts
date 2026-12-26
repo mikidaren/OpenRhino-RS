@@ -4,7 +4,7 @@ import type { CameraPreset } from "../types/blueprint";
 import { effectiveCPlaneForPane, type CPlaneState } from "../viewport/cplane";
 import { visible, type Context } from "./workspace";
 import { RhinoGumball } from "../viewport/rhinoGumball";
-import { batch } from "./batches";
+import { CellBatches } from "./batches";
 import { display } from "./model";
 import type { Instance } from "./archive";
 type Host = {
@@ -87,10 +87,11 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
       scene!.userData.assetGumball = gizmo;
     }
     let highlight: T.Box3Helper | undefined, ghost: T.Group | undefined;
+    const cells = new CellBatches();
     const overrides = new Set<T.Material>();
     function add(object: T.Object3D, i: Instance) {
       group.add(object);
-      if (i.finish || i.color)
+      if (i.finish || i.color || i.zones)
         object.traverse((child) => {
           if (
             child instanceof T.Mesh &&
@@ -106,7 +107,7 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
       gizmo?.dispose();
       gizmo = undefined;
       delete scene!.userData.assetGumball;
-      for (const obj of objects.keys()) if (obj instanceof T.InstancedMesh) obj.dispose();
+
       highlight?.geometry.dispose();
       (highlight?.material as T.Material)?.dispose();
       highlight = ghost = undefined;
@@ -115,7 +116,7 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
     }
     function redraw() {
       clear();
-      const buckets = new Map<string, Instance[]>();
+      const unselected: Instance[] = [];
       for (const i of visible(ctx!)) {
         const model = w.models.get(i.id);
         if (!model) {
@@ -130,17 +131,12 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
           group.add(highlight);
           if (ctx!.gumball) handle(obj, i);
         } else if (!w.moving || w.copying || w.selected !== i.key) {
-          const key = JSON.stringify([i.id, i.finish, i.color]);
-          const list = buckets.get(key) ?? [];
-          list.push(i);
-          buckets.set(key, list);
+          unselected.push(i);
         }
       }
-      for (const list of buckets.values()) {
-        for (const { object, owners } of batch(w.models.get(list[0].id)!, list, ctx!.unit)) {
-          objects.set(object, owners);
-          add(object, owners[0]);
-        }
+      for (const { object, owners } of cells.update(unselected, w.models, ctx!.unit)) {
+        objects.set(object, owners);
+        group.add(object);
       }
       invalidate();
     }
@@ -330,6 +326,7 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
       delete scene.userData.assetBounds;
       w.fit = undefined;
       clear();
+      cells.dispose();
       scene.remove(group);
       window.removeEventListener("pointerdown", down, true);
       window.removeEventListener("pointermove", move, true);

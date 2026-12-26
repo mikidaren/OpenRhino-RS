@@ -1,3 +1,4 @@
+import {FinishEditor} from "../tomoAsset/FinishEditor";
 import {fullMeshes,type Context} from "../tomoAsset/workspace";
 import { finishAtlas } from "../materials/mapping";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
@@ -66,6 +67,7 @@ export default function RenderPane({
     };
   }, [walk, height, studio]);
   const [panel, show] = useState<"light" | "camera" | "material" | null>(null);
+  const [asset,selectAsset]=useState<{asset:string;zone:number;id:string}>();
   const [hit, select] = useState<Hit>();
   const [scope, applyTo] = useState("shared");
   const [params, set] = useState(defaults);
@@ -106,6 +108,7 @@ export default function RenderPane({
         if(w&&w.instances.some(i=>!assetContext!.hidden.has(i.layer)&&!w.models.has(i.id))){
           for(const i of w.instances)if(!assetContext!.hidden.has(i.layer))void w.load(i.id);
         }
+        if(w)selectAsset(old=>old&&w.instances.some(i=>i.key===old.asset&&i.id===old.id)?old:undefined);
         loaded=w?.models.size??0;
         last=w?.instances;
         studio.update({ view, meshes, hidden, sceneVisibility, furniture:assetContext&&fullMeshes(assetContext) });
@@ -117,6 +120,7 @@ export default function RenderPane({
   );
   useEffect(() => {
     select(undefined);
+    selectAsset(undefined);
     show((old) => (old === "material" ? null : old));
   }, [view]);
   useEffect(() => studio?.sky(map), [studio, map]);
@@ -315,7 +319,10 @@ export default function RenderPane({
           onClick={(e) => {
             if (Math.hypot(e.clientX - down.current[0], e.clientY - down.current[1]) > 4) return;
             const next = studio?.pick(e.clientX, e.clientY);
-            select(next);
+            const picked = next && "asset" in next ? next : undefined;
+            const item = picked && assetContext?.w.instances.find(i=>i.key===picked.asset);
+            selectAsset(picked && item ? {...picked,id:item.id}:undefined);
+            select(next&&"bodyId" in next?next:undefined);
             applyTo("shared");
             show(next ? "material" : null);
           }}
@@ -404,6 +411,10 @@ export default function RenderPane({
                 ))}
               </>
             )}
+            {panel==="material" && asset && assetContext && <>
+              <b>{assetContext.w.items.get(asset.id)?.name}</b>
+              <FinishEditor key={asset.asset+":"+asset.zone} w={assetContext.w} instance={asset.asset} initial={asset.zone} zh={zh}/>
+            </>}
             {panel === "material" && hit && (
               <>
                 <b>{finish?.name ?? t("表面材质", "Surface")}</b>

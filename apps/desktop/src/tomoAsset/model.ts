@@ -1,7 +1,14 @@
-import { ARCH_MATERIALS } from "../rhino/arch";
+import { indexZones, applyFinishes, type Zone } from "./finishes";
 import * as T from "three";
 import type { Instance, Mount, Point } from "./archive";
-export type Model = { root: T.Group; proxy: T.Group; dimensions: Point; thumb: string; stepParts?: number };
+export type Model = {
+  root: T.Group;
+  proxy: T.Group;
+  dimensions: Point;
+  thumb: string;
+  zones?: Zone[];
+  stepParts?: number;
+};
 export async function digest(bytes: ArrayBuffer) {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (n) =>
     n.toString(16).padStart(2, "0"),
@@ -66,6 +73,7 @@ export async function decode(bytes: ArrayBuffer): Promise<Model> {
     }
   });
   if (!vertices) throw Error("No triangle mesh");
+  const zones = indexZones(meshes);
   const proxy = new T.Group();
   if (vertices > 90000) {
     const unit = new T.BoxGeometry();
@@ -79,6 +87,7 @@ export async function decode(bytes: ArrayBuffer): Promise<Model> {
       );
       b.getSize(m.scale);
       b.getCenter(m.position);
+      m.userData.zone = mesh.userData.zone;
       proxy.add(m);
     }
   }
@@ -86,6 +95,7 @@ export async function decode(bytes: ArrayBuffer): Promise<Model> {
     root,
     proxy: proxy.children.length ? proxy : root,
     dimensions: box.getSize(new T.Vector3()).toArray(),
+    zones,
     thumb: preview(root, box),
     stepParts: scene.children[0]?.userData.sourceFormat === "STEP" ? meshes.length : undefined,
   };
@@ -96,20 +106,7 @@ export function display(model: Model, i: Instance, unit: number, full = false) {
     shape = (full ? model.root : model.proxy).clone();
   pose(obj, i, unit);
   shape.position.fromArray(i.mount.base).negate();
-  const finish = ARCH_MATERIALS.find((f) => f.id === i.finish);
-  if (finish || i.color) {
-    const override = new T.MeshStandardMaterial({
-      color: finish?.color ?? i.color,
-      roughness: finish?.roughness ?? 0.55,
-      metalness: finish?.metalness ?? 0,
-      opacity: finish?.opacity ?? 1,
-      transparent: !!finish?.transparent,
-    });
-    override.userData.tomoAssetOverride = true;
-    shape.traverse((child) => {
-      if (child instanceof T.Mesh) child.material = override;
-    });
-  }
+  applyFinishes(shape, i, unit);
   obj.add(shape);
   obj.updateMatrixWorld(true);
   return obj;

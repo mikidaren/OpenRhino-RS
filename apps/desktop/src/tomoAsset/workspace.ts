@@ -219,11 +219,28 @@ export class Workspace {
   edit(patch: Partial<Instance>) {
     this.commit(this.instances.map((i) => (i.key === this.selected ? { ...i, ...patch } : i)));
   }
+  paint(key: string, zone: number, value: string, all: boolean) {
+    const source = this.instances.find((i) => i.key === key)!;
+    const next = this.instances.map((i) => {
+      if (i !== source && (!all || i.family !== source.family || i.id !== source.id)) return i;
+      if (zone === -1)
+        return {
+          ...i,
+          finish: value && !value.startsWith("#") ? value : undefined,
+          color: value.startsWith("#") ? value : undefined,
+        };
+      const zones = { ...i.zones };
+      if (value) zones[zone] = value;
+      else delete zones[zone];
+      return { ...i, zones: Object.keys(zones).length ? zones : undefined };
+    });
+    this.commit(next);
+  }
   swap(all: boolean) {
     const i = this.current!;
     if (
-      this.instances.some((j) => (all ? j.family === i.family : j === i) && (j.color || j.finish)) &&
-      !confirm("新款的材质分区可能不同。保留整件颜色覆盖并替换？")
+      this.instances.some((j) => (all ? j.family === i.family : j === i) && j.id !== this.focus && j.zones) &&
+      !confirm("更换款式将清除原有分区覆盖，保留整件材质。继续替换？")
     )
       return;
     this.manager = false;
@@ -271,17 +288,31 @@ export type Context = {
 export function visible({ w, hidden }: Context) {
   return w.instances.filter((i) => !hidden.has(i.layer));
 }
+// Instance records are immutable across edits. Unchanged placements keep
+// their full-detail surfaces when a neighbouring chair changes finish.
+type Projection = { unit: number; model: Model; meshes: Mesh[] };
+const projected = new WeakMap<Workspace, Map<Instance, Projection>>();
 export function fullMeshes(ctx: Context) {
+  const previous = projected.get(ctx.w);
+  const active = new Map<Instance, Projection>();
   const out: Mesh[] = [];
   for (const i of visible(ctx)) {
     const model = ctx.w.models.get(i.id);
     if (!model) continue;
-    display(model, i, ctx.unit, true).traverseVisible((o) => {
-      if ("isMesh" in o) {
-        o.userData.tomoAsset = true;
-        out.push(o as Mesh);
-      }
-    });
+    let entry = previous?.get(i);
+    if (!entry || entry.model !== model || entry.unit !== ctx.unit) {
+      const meshes: Mesh[] = [];
+      display(model, i, ctx.unit, true).traverseVisible((o) => {
+        if ("isMesh" in o) {
+          o.userData.tomoAsset = i.key;
+          meshes.push(o as Mesh);
+        }
+      });
+      entry = { unit: ctx.unit, model, meshes };
+    }
+    active.set(i, entry);
+    for (const mesh of entry.meshes) out.push(mesh);
   }
+  projected.set(ctx.w, active);
   return out;
 }

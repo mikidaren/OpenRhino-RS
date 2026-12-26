@@ -4,7 +4,11 @@ import type { Instance } from "./archive";
 
 // Each draw keeps an occurrence-to-project lookup. Only unselected, opaque
 // instances can share a draw without changing drag previews or alpha sorting.
-export function batch(model: Model, items: Instance[], unit: number) {
+export function batch(
+  model: Model,
+  items: Instance[],
+  unit: number,
+): { object: T.Object3D; owners: Instance[] }[] {
   const sample = display(model, items[0], unit);
   const members: T.Mesh[] = [];
   sample.traverseVisible((o) => {
@@ -46,4 +50,58 @@ export function batch(model: Model, items: Instance[], unit: number) {
     object.computeBoundingBox();
     return { object, owners };
   });
+}
+
+// Keep culling and picking local in large plans. One edit only invalidates
+// the two affected cells, even if the family spans several buildings.
+export class CellBatches {
+  private current = new Map<
+    string,
+    { members: Instance[]; draws: ReturnType<typeof batch>; model: Model; unit: number }
+  >();
+  update(items: Instance[], models: Map<string, Model>, unit: number) {
+    const buckets = new Map<string, Instance[]>();
+    for (const i of items) {
+      const cell = i.point.map((v) => Math.floor((v * unit) / 16));
+      const key = JSON.stringify([cell, i.id, i.finish, i.color, i.zones]);
+      const list = buckets.get(key) ?? [];
+      list.push(i);
+      buckets.set(key, list);
+    }
+    const next: typeof this.current = new Map();
+    for (const [key, members] of buckets) {
+      const old = this.current.get(key);
+      const model = models.get(members[0].id)!;
+      if (
+        old &&
+        old.model === model &&
+        old.unit === unit &&
+        old.members.length === members.length &&
+        members.every((m, j) => m === old.members[j])
+      ) {
+        next.set(key, old);
+        this.current.delete(key);
+      } else next.set(key, { members, model, unit, draws: batch(model, members, unit) });
+    }
+    this.dispose();
+    this.current = next;
+    return Array.from(next.values()).flatMap((b) => b.draws);
+  }
+  dispose() {
+    const materials = new Set<T.Material>();
+    for (const cell of this.current.values())
+      for (const { object } of cell.draws) {
+        if (object instanceof T.InstancedMesh) object.dispose();
+        object.traverse((child) => {
+          if (
+            child instanceof T.Mesh &&
+            child.material instanceof T.Material &&
+            child.material.userData.tomoAssetOverride
+          )
+            materials.add(child.material);
+        });
+      }
+    for (const m of materials) m.dispose();
+    this.current.clear();
+  }
 }
