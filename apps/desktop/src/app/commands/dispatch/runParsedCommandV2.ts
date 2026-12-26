@@ -73,7 +73,7 @@ export interface RunParsedCommandV2Ports {
   readPane?:()=>CameraPreset; repaintPreview?:()=>void; paintNativePreview?:(ghost:import("../../m2ToolPortsV2").M2Ghost|undefined)=>void;
   exactMove: ReturnType<typeof useExactMoveAppToolV2>;
   exactAngle: ReturnType<typeof useExactAngleAppToolV2>;
-  exactLine: ReturnType<typeof useExactLineAppToolV2>;
+  exactLine: Pick<ReturnType<typeof useExactLineAppToolV2>,"start">;
   exactSelectionCommand?: (name:string)=>boolean;
   exactOrganization?: ReturnType<typeof import("../../exactOrganizationV2").useExactOrganizationV2>;
   startProtectedSelection?: (name: import("../../protectedObjectPick").ProtectedObjectCommand) => void;

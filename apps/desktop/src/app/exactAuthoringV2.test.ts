@@ -70,7 +70,7 @@ describe("v2 authoritative document host",()=>{
     const lease=t.published()!,stroke={type:"super_line",id:"s",start:{x:0,y:0,z:0},end:{x:1,y:0,z:0}};
     const hover=c.peekPencil(lease,stroke);
     expect(t.held()).toBe(false);
-    expect(t.sent.at(-1)).toMatchObject({op:"read",pencil:stroke,expectedRevision:0});
+    expect(t.sent[t.sent.length-1]).toMatchObject({op:"read",pencil:stroke,expectedRevision:0});
     const write=c.execute(lease,stroke);
     expect(await hover).toBeUndefined();
     expect(await write).toMatchObject({kind:"published",revision:1});
