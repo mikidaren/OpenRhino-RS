@@ -2,6 +2,8 @@ import { finishAtlas } from "../materials/mapping";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { SkyControls, useHdri, restoreEnvironment } from "../viewport/hdri";
 import { readFinish, type useNativeMaterials } from "../app/nativeMaterials";
+import {SafeFrame,Output} from "./Output";
+import {aspectOf} from "./frame";
 import { MaterialLibrary } from "../materials/MaterialLibrary";
 import { Studio, start, type CameraSource } from "./studio";
 import type { Source, Hit } from "./scene";
@@ -106,6 +108,10 @@ export default function RenderPane({
   useEffect(() => {
     if (studio) Object.assign(studio, params, { sync: split && sync, visible, dirty: true });
   }, [studio, params, visible, split, sync]);
+  const [format,frame]=useState("");
+  const [spp,samples]=useState(64);
+  const [denoise,filter]=useState(true);
+  const preview=useRef<HTMLCanvasElement>(null);
   const [trace, setTrace] = useState(false);
   useEffect(() => {
     if (!studio) return;
@@ -165,9 +171,11 @@ export default function RenderPane({
         job.current = current;
         progress(0);
       }
+      const ratio=aspectOf(format);
       const blob = trace
-        ? await tracePng(studio!.snapshot(width), current.signal, progress)
-        : await studio!.png(width);
+        ? await tracePng(studio!.snapshot(width,ratio), current.signal, progress,{spp,denoise,preview:preview.current!})
+        : await studio!.png(width,ratio);
+      if(current.signal.aborted)return;
       const a = document.createElement("a");
       a.download = trace ? "TOMO-Path.png" : "TOMO-Render.png";
       a.href = URL.createObjectURL(blob);
@@ -303,6 +311,13 @@ export default function RenderPane({
             show(next ? "material" : null);
           }}
         />
+        {format&&<SafeFrame format={format}/>}
+        <div className="tr-progress" hidden={percent===null}>
+          <header><span>{t("路径追踪","Path tracing")} · {percent}%</span>
+          <button onClick={()=>job.current?.abort()}>{t("取消出图","Cancel render")}</button></header>
+          <canvas ref={preview} aria-label={t("渐进预览","Progressive preview")}/>
+          <progress value={percent??0} max={100}/>
+        </div>
         {error ? <output role="alert">{error}</output> : !studio ? <output>TOMO Render…</output> : null}
         {panel && (
           <aside>
@@ -325,6 +340,7 @@ export default function RenderPane({
                   <input type="checkbox" checked={trace} onChange={(e) => setTrace(e.target.checked)} />
                   {t("静帧路径追踪 · CPU", "Path-traced still · CPU")}
                 </label>
+                <Output zh={zh} format={format} change={frame} trace={trace} spp={spp} samples={samples} denoise={denoise} filter={filter}/>
                 {split && sync ? (
                   <p>{t("同步中，关闭同步可调焦距", "Unlink to change lens")}</p>
                 ) : (

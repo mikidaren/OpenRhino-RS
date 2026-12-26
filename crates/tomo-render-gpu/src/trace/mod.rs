@@ -281,9 +281,10 @@ impl Still {
         self.tiles = tiles;
         self.atlas = atlas;
     }
-    pub fn strip(&self, start: usize, rows: usize, spp: usize) -> Vec<u8> {
-        let first = start.saturating_sub(HALO);
-        let last = (start + rows + HALO).min(self.height);
+    pub fn strip(&self, start: usize, rows: usize, spp: usize, denoise: bool) -> Vec<u8> {
+        let radius = if denoise { HALO } else { 0 };
+        let first = start.saturating_sub(radius);
+        let last = (start + rows + radius).min(self.height);
         let mut pixels = Vec::with_capacity((last - first) * self.width);
         for y in first..last {
             for x in 0..self.width {
@@ -296,9 +297,9 @@ impl Still {
                 let c = &pixels[(y - first) * self.width + x];
                 let mut sum = c.radiance;
                 let mut total = 1.;
-                if c.depth > 0. {
-                    for j in y.saturating_sub(HALO)..(y + HALO + 1).min(last) {
-                        for i in x.saturating_sub(HALO)..(x + HALO + 1).min(self.width) {
+                if denoise && c.depth > 0. {
+                    for j in y.saturating_sub(radius)..(y + radius + 1).min(last) {
+                        for i in x.saturating_sub(radius)..(x + radius + 1).min(self.width) {
                             let q = &pixels[(j - first) * self.width + i];
                             if c.normal.dot(q.normal) < 0.94
                                 || c.albedo != q.albedo
@@ -341,9 +342,11 @@ fn strips_are_repeatable_and_do_not_seam() {
     let mut params = Mat4::IDENTITY.to_cols_array().to_vec();
     params.extend([0., 0., 1., 1., 1., 8., 8., 0., 10., 0., 0., 1.]);
     let still = Still::new(&[], vec![32, 80, 64, 255, 50, 66, 80, 255], 1, &params);
-    let full = still.strip(0, 8, 4);
-    assert_eq!(full, [still.strip(0, 4, 4), still.strip(4, 4, 4)].concat());
-    assert_ne!(full[0], 0);
+    for denoise in [false, true] {
+        let full = still.strip(0, 8, 4, denoise);
+        assert_eq!(full, [still.strip(0, 4, 4, denoise), still.strip(4, 4, 4, denoise)].concat());
+        assert_ne!(full[0], 0);
+    }
 }
 
 #[test]
@@ -398,4 +401,22 @@ fn finishes_use_model_metres_on_walls_and_floors() {
         still.albedo(face, Vec3::new(1., 0., 1.), Vec3::Z),
         Vec3::ZERO
     );
+}
+
+#[test]
+fn reconstruction_is_optional_and_preserves_strip_boundaries() {
+    let mut params = Mat4::IDENTITY.to_cols_array().to_vec();
+    params.extend([0., 0., -1., 1., 1., 16., 16., 0., 10., 0., 0., 1.]);
+    let mut v = vec![];
+    for (x, y) in [(-4., -4.), (4., -4.), (0., 4.)] {
+        v.extend([x, y, 1., 0., 0., -1., 0.4, 0.7, 1., 1., 0., 0.4]);
+    }
+    let still = Still::new(&v, vec![255, 40, 20, 255, 5, 30, 120, 255], 2, &params);
+    let raw = still.strip(0, 16, 4, false);
+    let clean = still.strip(0, 16, 4, true);
+    assert_ne!(raw, clean);
+    for (filter, expected) in [(false, raw), (true, clean)] {
+        let bands = [still.strip(0, 6, 4, filter), still.strip(6, 10, 4, filter)];
+        assert_eq!(expected, bands.concat());
+    }
 }
