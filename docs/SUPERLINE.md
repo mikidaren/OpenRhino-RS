@@ -85,8 +85,8 @@ twelve edges and nine vertices. A canopy meeting the middle of a wall
 forms a three-way junction. Keep separate manifold shells and check a
 new cut reaching the junction inserts a vertex on both shells.
 
-For a planar insert, draw a square within a larger planar sheet. Select
-the inner face as a subobject in SketchUp and press Delete. Check one
+For a planar insert, draw a square within a larger planar sheet. In SketchUp,
+click the inner face once and press Delete. Check one
 face with a free inner loop. Save, reopen and draw away from the hole.
 The hole should remain open. Retrace a complete free rim edge in either
 direction to refill. Undo restores the hole. Deleting a through-hole
