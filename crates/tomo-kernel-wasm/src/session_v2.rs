@@ -970,6 +970,7 @@ fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
         KernelEntityV2::Body { body } => match tessellate::tessellate(body, adaptive_body_display_tolerance(body, tolerance)) {
             Ok(d) => json!({
                 "kind":"body", "status":"ready", "placement":d.placement,
+                "insertFaceIds":body.planar_insert_faces(),
                 "planarSheet":tomo_nurbs::brep::v2::session::supports_planar_sheet_extrusion(body),
                 "positions":d.mesh.positions, "normals":d.mesh.normals,
                 "indices":d.mesh.indices, "edges":d.mesh.edges,

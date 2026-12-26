@@ -13,6 +13,42 @@ fn boundary_uses<'a>(
         .map(move |cid| body.coedges.iter().find(|c| &c.id == cid).unwrap())
 }
 
+impl BrepBodyV2 {
+    /// A removable insert owns precisely the opposite uses of a single
+    /// inner boundary. A through-opening has several distinct wall faces.
+    pub fn planar_insert_faces(&self) -> Vec<&crate::brep::v2::FaceId> {
+        if self.shells.len() != 1
+            || self.shells[0].kind != ShellKind::Open
+            || self.faces.iter().all(|f| f.inner_loops.is_empty())
+        {
+            return Vec::new();
+        }
+        let loops: BTreeMap<_, _> = self.loops.iter().map(|l| (&l.id, &l.coedges)).collect();
+        let uses: BTreeMap<_, _> = self.coedges.iter().map(|c| (&c.id, c)).collect();
+        let mut rims = BTreeSet::new();
+        for lid in self.faces.iter().flat_map(|f| &f.inner_loops) {
+            let mates: Option<BTreeSet<_>> =
+                loops[lid].iter().map(|id| uses[id].twin.as_ref()).collect();
+            if let Some(rim) = mates {
+                rims.insert(rim);
+            }
+        }
+        self.faces
+            .iter()
+            .filter_map(|f| {
+                let boundary = loops[f.outer_loop.as_ref()?];
+                (f.inner_loops.is_empty()
+                    && matches!(f.surface, Surface3D::Plane { .. })
+                    && boundary
+                        .iter()
+                        .all(|id| matches!(uses[id].pcurve, PCurve2D::Line { .. }))
+                    && rims.contains(&boundary.iter().collect::<BTreeSet<_>>()))
+                .then_some(&f.id)
+            })
+            .collect()
+    }
+}
+
 impl KernelSessionV2 {
     pub(in crate::brep::v2::session) fn prepare_erase_insert(
         &self,
@@ -26,27 +62,11 @@ impl KernelSessionV2 {
             .iter()
             .position(|f| f.id == target.face)
             .ok_or_else(|| bad("Select an existing planar insert."))?;
-        let face = &source.faces[index];
-        let Some(outer) = face.outer_loop.as_ref() else {
-            return Err(bad("Select a bounded insert."));
-        };
-        if !face.inner_loops.is_empty()
-            || Sheet::read(&key, source, index).is_none()
-            || source.shells.len() != 1
-            || source.shells[0].kind != ShellKind::Open
-        {
-            return Err(bad("Select a planar insert in an open sheet."));
-        }
-        let removed: BTreeSet<_> = boundary_uses(source, outer).map(|c| c.id.clone()).collect();
-        let inset = source.faces.iter().flat_map(|f| &f.inner_loops).any(|id| {
-            let mut uses = boundary_uses(source, id);
-            uses.by_ref()
-                .all(|c| c.twin.as_ref().is_some_and(|t| removed.contains(t)))
-                && boundary_uses(source, id).count() == removed.len()
-        });
-        if !inset {
+        if !source.planar_insert_faces().contains(&&target.face) {
             return Err(bad("Select the face enclosed by an inner rim."));
         }
+        let outer = source.faces[index].outer_loop.as_ref().unwrap();
+        let removed: BTreeSet<_> = boundary_uses(source, outer).map(|c| c.id.clone()).collect();
         let mut body = source.clone();
         body.faces.remove(index);
         body.shells[0].faces.retain(|id| id != &target.face);

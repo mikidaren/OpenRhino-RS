@@ -7,6 +7,7 @@ export type KernelDisplayPlacementV2 = Readonly<{origin: Xyz; x_axis: Xyz; y_axi
 export type KernelRenderCacheV2 = Readonly<{
   bodyId: string;
   planarSheet?:boolean;
+  insertFaceIds?:readonly string[];
   topologyVertices?: readonly Readonly<{id:string;position:Tuple}>[];
   placement: KernelDisplayPlacementV2;
   positions: readonly Tuple[];
@@ -122,7 +123,8 @@ function readyBody(bodyId: string, display: Record<string, unknown>): KernelRend
   if (!indices?.length || !triangleFaceIds || indices.length !== triangleFaceIds.length * 3 ||
       !edgeSegmentIds || edges.length !== edgeSegmentIds.length * 2) return;
   const topologyVertices=nativeVertices(display.topologyVertices);
-  return Object.freeze({bodyId,...(topologyVertices?{topologyVertices}:{}), placement, positions, normals, indices, edges, triangleFaceIds, edgeSegmentIds,...(typeof display.planarSheet==="boolean"?{planarSheet:display.planarSheet}:{})});
+  const insertFaceIds=cloneVector(display.insertFaceIds,identity);
+  return Object.freeze({bodyId,...(insertFaceIds?.length?{insertFaceIds}:{}),...(topologyVertices?{topologyVertices}:{}), placement, positions, normals, indices, edges, triangleFaceIds, edgeSegmentIds,...(typeof display.planarSheet==="boolean"?{planarSheet:display.planarSheet}:{})});
 }
 
 /** Validate a derived body display without inventing document authority. */

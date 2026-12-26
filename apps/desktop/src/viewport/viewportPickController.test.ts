@@ -8,13 +8,13 @@ import { KernelReadDisplay } from "./kernelReadDisplay";
 import { pickKernelAt, publishMarqueeSelection, type KernelPickHost, type KernelPickPress } from "./viewportPickController";
 
 const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
-function fixture(curves=false, grouped=false) {
+function fixture(curves=false, grouped=false,insert=false) {
   const lease={documentId:"test-owner",revision:7};
   const body={...lease,undoDepth:1,redoDepth:0,unavailable:[],caches:[{
     bodyId:"body",placement,positions:[[0,0,0],[1,0,0],[0,1,0]] as [number,number,number][],
     normals:[[0,0,1],[0,0,1],[0,0,1]] as [number,number,number][],
     indices:[0,1,2],edges:[[0,0,0],[1,0,0]] as [number,number,number][],
-    triangleFaceIds:["face"],edgeSegmentIds:["edge"],
+    triangleFaceIds:["face"],edgeSegmentIds:["edge"],insertFaceIds:insert?["face"]:[],
   }]};
   const initial=curves?projectKernelReadReplyV2({protocolVersion:2,ok:true,...lease,result:{
     op:"read",undoDepth:1,redoDepth:0,views:[{entityId:"line",display:{
@@ -45,6 +45,13 @@ function fixture(curves=false, grouped=false) {
   if(grouped)host.expandGroups=(hits,allowBody,allowCurve)=>display.expandExactGroupSelectionV2(exact,hits,allowBody,allowCurve);
   return {view,host,down,pointer,display,picked,blocked,pickedCurve,readLease};
 }
+
+it.each([true,false])("selects a kernel-designated insert independently of its owner (%s)",insert=>{
+  const h=fixture(false,false,insert);
+  expect(pickKernelAt(h.host,h.pointer,{...h.down,interactionProfile:"sketchup"},"body")).toBe(true);
+  expect(h.picked.mock.calls[0]!.slice(0,2)).toEqual([expect.objectContaining({kind:"face",id:"face"}),insert?"subObject":"body"]);
+  h.display.dispose();
+});
 
 it("selects a SketchUp divider as a kernel edge with a plain click",()=>{
   const h=fixture();
