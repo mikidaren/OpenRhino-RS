@@ -301,8 +301,10 @@ fn wave_a_curve_edit_bad_late_member_preserves_preview_redo_and_identifiers() {
     let out_of_plane = KernelCurveEditV2::Offset2d {
         curve: id("x"),
         chart: KernelLocalPlaneV2 {
-            origin: p(0., 0., 1.),
-            ..xy()
+            origin: Vec3::zero(),
+            x_axis: Vec3::unit_y(),
+            y_axis: Vec3::unit_z(),
+            normal: Vec3::unit_x(),
         },
         distance: 1.,
     };
@@ -378,8 +380,10 @@ fn wave_a_curve_edit_native_circles_fillet_and_atomic_nested_boolean() {
     assert!(matches!(curve(&cold, "round"), Curve3D::Arc { .. }));
     let cp = cold.export_checkpoint_json().unwrap();
     let off_plane = KernelLocalPlaneV2 {
-        origin: p(0., 0., 1.),
-        ..xy()
+        origin: Vec3::zero(),
+        x_axis: Vec3::unit_y(),
+        y_axis: Vec3::unit_z(),
+        normal: Vec3::unit_x(),
     };
     for the_curve in ["outside", "round"] {
         assert!(matches!(
@@ -628,13 +632,11 @@ fn wave_a_curve_edit_clockwise_trim_keeps_the_authored_interval_and_world_quadra
         from,
         to,
     };
-    assert!(matches!(
-        execute(&mut s, vec![trim("cw-circle", 0., 0.25)]),
-        Err(KernelSessionErrorV2::Geometry(
-            BrepV2Error::UnsupportedGeometry { .. }
-        ))
-    ));
-    assert_eq!(s.export_checkpoint_json().unwrap(), old);
+    let mut probe = KernelSessionV2::import_checkpoint_json("fractional-clockwise", &old).unwrap();
+    execute(&mut probe, vec![trim("cw-circle", 0., 0.25)]).unwrap();
+    assert_eq!(curve(&probe, "cw-circle"), Curve3D::Arc {
+        frame, radius: 2., angles: ParameterRange { min: 0., max: 0.25 },
+    });
     // In its own plane the clockwise circle goes from +X toward −Y.
     // Applying [0,π/2] directly to the positive chart takes the wrong quadrant.
     execute(
@@ -988,18 +990,27 @@ fn picked_oblique_offset_is_independent_of_support_length() {
             ]);
             let src = curve(&session, "rail");
             let keep = curve(&session, "keep");
-            let cmd = |distance: f64| -> KernelCommandV2 {
+            let cmd = |distance: f64, prefix: &str| -> KernelCommandV2 {
                 serde_json::from_value(json!({"type":"curve_edit","edits":[{
                     "operation":"offset_picked","chart":xy(),"curve":"rail",
-                    "distance":distance,"pick":pick,"output_prefix":"offset"
+                    "distance":distance,"pick":pick,"output_prefix":prefix
                 }]}))
                 .unwrap()
             };
-            let before = session.export_checkpoint_json().unwrap();
-            // Unit distance would require (-4/5,3/5); no silent rounding.
-            assert!(session.execute(cmd(1.)).is_err());
-            assert_eq!(session.export_checkpoint_json().unwrap(), before);
-            session.execute(cmd(5.)).unwrap();
+            session.execute(cmd(1., "unit")).unwrap();
+            let Curve3D::Line { start, end } = curve(&session, "unit:1") else {
+                panic!("expected an analytic unit offset line");
+            };
+            let delta = p(-0.8 * side, 0.6 * side, 0.);
+            assert!(start.distance(delta) <= 1e-9);
+            assert!(end.distance(p(dx, dy, 0.) + delta) <= 1e-9);
+            assert_eq!(curve(&session, "rail"), src);
+            assert_eq!(curve(&session, "keep"), keep);
+            session.execute(KernelCommandV2::Undo {}).unwrap();
+            assert!(session.entity(&id("unit:1")).is_none());
+            assert_eq!(curve(&session, "rail"), src);
+            assert_eq!(curve(&session, "keep"), keep);
+            session.execute(cmd(5., "offset")).unwrap();
             let expected = Curve3D::Line {
                 start: p(-4. * side, 3. * side, 0.),
                 end: p(dx - 4. * side, dy + 3. * side, 0.),
@@ -1069,4 +1080,102 @@ fn engineering_fillet_oblique_mouse_radius_native_cold_undo_and_redo() {
     assert!(cold.entity(&id("arc")).is_none());
     cold.execute(KernelCommandV2::Redo {}).unwrap();
     assert_eq!(curve(&cold,"arc"),Curve3D::Arc{frame,angles,radius:r});
+}
+
+#[test]
+fn unary_offsets_and_trim_keep_the_source_elevation_and_oblique_basis() {
+    let chart = KernelLocalPlaneV2 {
+        origin: p(120., -40., 17.),
+        x_axis: p(0.6, 0.8, 0.),
+        y_axis: Vec3::unit_z(),
+        normal: p(0.8, -0.6, 0.),
+    };
+    let a = chart.origin + chart.normal * 5. + chart.x_axis * 3.;
+    let b = a + chart.x_axis * 8.;
+    let mut s = create(vec![line("named", a, b), line("picked", a, b)]);
+    execute(&mut s, vec![KernelCurveEditV2::Trim2d {
+        curve: id("named"), chart, from: 0., to: 0.3,
+    }]).unwrap();
+    assert!(matches!(curve(&s, "named"), Curve3D::Line { start, end }
+        if start == a && end.distance(a + chart.x_axis * 2.4) < 1e-9));
+    execute(&mut s, vec![KernelCurveEditV2::Offset2d {
+        curve: id("named"), chart, distance: -1.3,
+    }]).unwrap();
+    assert!(matches!(curve(&s, "named"), Curve3D::Line { start, end }
+        if start.distance(a - chart.y_axis * 1.3) < 1e-9
+        && end.distance(a + chart.x_axis * 2.4 - chart.y_axis * 1.3) < 1e-9));
+
+    let picked = json!({"type":"curve_edit","edits":[{"operation":"offset_picked",
+        "curve":"picked","chart":chart,"pick":[6.,2.],"distance":1.25,"both_sides":true,"output_prefix":"pair"}]});
+    let command: KernelCommandV2 = serde_json::from_value(picked).unwrap();
+    let KernelOutputV2::Preview { lease, .. } = s.execute(KernelCommandV2::Preview {
+        owner: "tilted".into(), base_revision: s.revision(), edit: Box::new(command.clone()),
+    }).unwrap().output else { panic!("expected native pair preview"); };
+    assert!(matches!(s.query_offset_preview_side(&lease, &id("picked"), [7.,2.]).unwrap(),
+        OffsetPreviewSideV2::Same));
+    assert!(matches!(s.query_offset_preview_side(&lease, &id("picked"), [7.,-2.]).unwrap(),
+        OffsetPreviewSideV2::Opposite));
+    s.execute(command).unwrap();
+    for (name, d) in [("pair:1", 1.25), ("pair:2", -1.25)] {
+        assert!(matches!(curve(&s, name), Curve3D::Line { start, end }
+            if start.distance(a + chart.y_axis * d) < 1e-9 && end.distance(b + chart.y_axis * d) < 1e-9));
+    }
+
+    let through: KernelCommandV2 = serde_json::from_value(json!({"type":"curve_edit","edits":[{
+        "operation":"offset_picked","curve":"picked","chart":chart,"pick":[6.1,2.3],
+        "distance":null,"output_prefix":"through"
+    }]})).unwrap();
+    s.execute(through).unwrap();
+    assert!(matches!(curve(&s, "through:1"), Curve3D::Line { start, end }
+        if start.distance(a + chart.y_axis * 2.3) < 1e-9 && end.distance(b + chart.y_axis * 2.3) < 1e-9));
+    let cp = s.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("anchored-line", &cp).unwrap();
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert!(cold.entity(&id("through:1")).is_none());
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(curve(&cold, "through:1"), curve(&s, "through:1"));
+    assert_eq!(curve(&cold, "picked"), Curve3D::Line { start: a, end: b });
+}
+
+#[test]
+fn unary_conic_edits_preserve_the_original_phase_and_shifted_plane() {
+    let chart = KernelLocalPlaneV2 {
+        origin: p(21., 37., 14.),
+        x_axis: p(0.6, 0.8, 0.),
+        y_axis: Vec3::unit_z(),
+        normal: p(0.8, -0.6, 0.),
+    };
+    let frame = Plane {
+        origin: chart.origin + chart.normal * 5. + chart.x_axis * 2. + chart.y_axis * 3.,
+        x_axis: chart.y_axis,
+        y_axis: chart.x_axis,
+        normal: -chart.normal,
+    };
+    let angles = ParameterRange { min: 5.9, max: 7.1 };
+    let source = Curve3D::Arc { frame, angles, radius: 2. };
+    let mut s = create(vec![
+        KernelEntityV2::Curve { id: id("arc"), curve: source.clone() },
+        KernelEntityV2::Curve { id: id("circle"), curve: Curve3D::Circle { frame, radius: 3. } },
+    ]);
+    execute(&mut s, vec![KernelCurveEditV2::Offset2d {
+        curve: id("circle"), chart, distance: 0.73,
+    }, KernelCurveEditV2::Trim2d {
+        curve: id("arc"), chart, from: 6.02, to: 6.77,
+    }]).unwrap();
+    assert_eq!(curve(&s, "circle"), Curve3D::Circle { frame, radius: 3.73 });
+    let kept = ParameterRange { min: 6.02, max: 6.77 };
+    assert_eq!(curve(&s, "arc"), Curve3D::Arc { frame, angles: kept, radius: 2. });
+
+    let theta = 6.54_f64;
+    let pick = [2. + 4. * theta.sin(), 3. + 4. * theta.cos()];
+    let cmd = |pick| -> KernelCommandV2 {
+        serde_json::from_value(json!({"type":"curve_edit","edits":[{"operation":"offset_picked",
+            "curve":"arc","chart":chart,"pick":pick,"distance":null,"output_prefix":"through"}]})).unwrap()
+    };
+    let before = s.export_checkpoint_json().unwrap();
+    assert!(s.execute(cmd([2., -1.])).is_err()); // opposite ray is outside the retained arc
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    s.execute(cmd(pick)).unwrap();
+    assert!(matches!(curve(&s, "through:1"), Curve3D::Arc { frame: f, angles, radius }
+        if f == frame && angles == kept && (radius - 4.).abs() < 1e-9));
 }

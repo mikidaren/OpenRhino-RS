@@ -307,7 +307,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     report: log,
   }), [documentStore, exactV2, log]);
   const [cornerPreview,setCornerPreview]=useState<ExactCornerPreviewV2>();
-  const [nativePreview,setNativePreview]=useState<M2Ghost>();
+  const [nativePreview,setNativePreview]=useState<M2Ghost&{trimSources?:readonly string[]}>();
   const [boxPreview,paintBoxPreview]=useState<M2Ghost>();
   const [orderedPicking,setOrderedPicking]=useState(false);
   const startUnion=useCallback((name:string,raw:string,authorized?:()=>boolean)=>startSelectedUnionV2(name,raw,authorized,{
@@ -332,6 +332,12 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     splitPreview:{paint:setNativePreview,async peek(lease,cmd,kinds){
       const owner=exactV2.active(),r=await owner?.controller.peekM2(lease,cmd,kinds);if(owner!==exactV2.active()||r?.kind!=="projection")return;
       const v=r.projection;return {lease,bodies:v.caches,curves:v.curveCaches??[],points:v.pointCaches??[]};
+    }},
+    trimPreview:{paint:setNativePreview,async peek(lease,cmd){
+      const owner=exactV2.active(),r=await owner?.controller.peekM2(lease,cmd);
+      if(owner!==exactV2.active()||r?.kind!=="projection")return;
+      const v=r.projection,trimSources=(cmd.edits as readonly {curve:string}[]).map(e=>e.curve);
+      return {lease,bodies:[],curves:v.curveCaches??[],points:[],trimSources};
     }},
     makeExtra:selected=>createM2WorkbenchV2({
       selected,stageSelectedUnion:allow=>startUnion("BooleanUnion","",allow),current:exactV2.current,clear:exactPicks.clear,mint:()=>uid("exact"),report:log,
@@ -429,9 +435,11 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
         return true;
       }},
       blockEdit:{readLease:exactV2.current,picked:(hit:import("./exactBlockToolV2").ExactBlockOccurrencePickV2)=>exactBlockFromView?.current?.(hit)??false},
-      curve:{readLease:exactV2.current,hovering:cornerTool.hovering,hover:cornerTool.hover,preview:cornerPreview,
+      curve:{readLease:exactV2.current,hovering:()=>ordered.trimPicking()||cornerTool.hovering(),
+        hover:(hit?:import("../viewport/kernelReadDisplay").ExactCurveHitV2)=>{if(ordered.trimPicking())ordered.hoverTrim(hit);else cornerTool.hover(hit);},preview:cornerPreview,
         picked:(pick:ExactCurvePickV2,point?:import("../viewport/kernelReadDisplay").ExactCurveHitV2["point"],groupHits?:ExactPickGroupV2)=>{
           if(featurePicker.miss())return;clearLegacy();
+          if(ordered.trimPicking()){ordered.pickCurve(pick,point);return;}
           if(ordered.active())exactPicks.marquee(bodyBindingV2.view,groupHits??{bodies:[],curves:[pick]},"add");
           else exactPicks.curve(bodyBindingV2.view,pick);
           if(groupHits&&ordered.marquee(groupHits,"add")||ordered.pickCurve(pick,point))return;
@@ -574,6 +582,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     sweepPresentation.update({array:arrayShown,union:unionShown,box:boxShown,
       ordered:orderedShown,solid:solidShown});
     if(pair.stale())ordered.cancel(false);
+    ordered.invalidateTrim();
     exactSurface.invalidate();
   }); // includes hidden, locked, changed plane and revoked selections on committed host renders
   useEffect(()=>exactPicks.subscribe(()=>{if(pair.stale())ordered.cancel(false);}),[exactPicks,pair,ordered]);

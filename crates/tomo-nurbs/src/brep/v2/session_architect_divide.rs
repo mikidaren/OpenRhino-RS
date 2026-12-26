@@ -1,13 +1,15 @@
 //! Equal *length*, never equal NURBS parameter or equal render-chord length.
-//! Only native linear and circular supports admit our closed-form station
-//! calculation. Coordinates are binary64 evaluations of those supports;
-//! reject scales where our roundoff allowance exceeds model tolerance.
+//! Keep the historical linear/circular formulas. Other rational supports
+//! integrate the native parametric speed and invert physical, not parametric,
+//! distance. Numerical error estimates are not an algebraic length proof.
 use super::*;
+use crate::{basis::ders_basis_funs, curve::ControlPoint};
 use std::f64::consts::{FRAC_PI_2, TAU};
 use tomo_geom::Plane;
 
-enum Support {
+enum Support<'a> {
     Chain(Vec<Vec3>, Vec<f64>),
+    Integrated(Vec<ParamSpan<'a>>, Vec<DistancePanel>),
     Circular {
         frame: Plane,
         radius: f64,
@@ -34,7 +36,7 @@ fn extent(v: Vec3) -> f64 {
     let (x, y, z) = (v.x / s, v.y / s, v.z / s);
     s * (x * x + y * y + z * z).sqrt()
 }
-fn linear_chain(p: Vec<Vec3>, closed: bool) -> Result<(Support, f64, bool)> {
+fn linear_chain(p: Vec<Vec3>, closed: bool) -> Result<(Support<'static>, f64, bool)> {
     let mut sum = 0.;
     let mut correction = 0.;
     let mut ends = Vec::with_capacity(p.len());
@@ -52,10 +54,9 @@ fn linear_chain(p: Vec<Vec3>, closed: bool) -> Result<(Support, f64, bool)> {
         sum = next;
         ends.push(sum);
     }
-    err_bound(p.iter().copied().map(max_coord).fold(sum, f64::max), 32)?;
     Ok((Support::Chain(p, ends), sum, closed))
 }
-fn support(c: &Curve3D) -> Result<(Support, f64, bool)> {
+fn support<'a>(c: &'a Curve3D, work: &mut Work) -> Result<(Support<'a>, f64, bool)> {
     match c{
         Curve3D::Line{start,end}=>linear_chain(vec![*start,*end],false),
         Curve3D::NurbsCurve{curve:n} if check_poly(n)=>linear_chain(n.control_points.iter().map(|p|p.pos).collect(),n.closed),
@@ -75,7 +76,24 @@ fn support(c: &Curve3D) -> Result<(Support, f64, bool)> {
             err_bound(scale,1)?;
             Ok((Support::Circular{frame,radius,lo,hi},len,closed||hi-lo==TAU))
         }
-        _=>Err(unsupported("Divide has exact length stations only on lines, linear polylines and circular supports; no sampled length fallback"))
+        Curve3D::NurbsCurve { curve } => {
+            let p = curve.degree;
+            let spans = (p..curve.control_points.len())
+                .filter(|&i| curve.knots[i] < curve.knots[i + 1])
+                .map(|i| ParamSpan::rational(
+                    &curve.knots[i - p..=i + p + 1],
+                    &curve.control_points[i - p..=i],
+                ))
+                .collect::<Result<Vec<_>>>()?;
+            integrated(spans, curve.closed, work)
+        }
+        Curve3D::Ellipse { frame, radius_x, radius_y } => integrated(
+            (0..4).map(|quarter| ParamSpan::Ellipse {
+                frame: *frame, rx: *radius_x, ry: *radius_y, quarter,
+            }).collect(),
+            true,
+            work,
+        ),
     }
 }
 /// Deterministic sin/cos on at most two principal turns. Range reduction puts
@@ -100,7 +118,7 @@ fn unit_angle(a: f64) -> (f64, f64) {
         _ => (sin, -cos),
     }
 }
-fn point(s: &Support, at: f64, total: f64) -> Result<Vec3> {
+fn point(s: &Support<'_>, at: f64, total: f64, work: &mut Work) -> Result<Vec3> {
     let p = match s {
         Support::Chain(p, ends) => {
             if at == 0. {
@@ -115,8 +133,30 @@ fn point(s: &Support, at: f64, total: f64) -> Result<Vec3> {
                 return Ok(p[i + 1]);
             }
             let prev = if i == 0 { 0. } else { ends[i - 1] };
-            let u = (at - prev) / (*next - prev);
-            p[i] + (p[i + 1] - p[i]) * u
+            let station = at - prev;
+            let u = station / (*next - prev);
+            let anchor = p[i];
+            let offset = (p[i + 1] - anchor) * u;
+            let world = anchor + offset;
+            let placed = world - anchor;
+            // Translation is harmless when the actual station round-trips.
+            // Check displacement and physical length, not world magnitude.
+            if !(extent(placed - offset) <= GEOMETRY_TOLERANCE
+                && (extent(placed) - station).abs() <= GEOMETRY_TOLERANCE)
+            {
+                return Err(unsupported("Divide station cannot be represented at this location"));
+            }
+            world
+        }
+        Support::Integrated(spans, panels) => {
+            let i = panels.partition_point(|p| p.end < at);
+            let panel = &panels[i];
+            let prev = if i == 0 { 0. } else { panels[i - 1].end };
+            let span = &spans[panel.span];
+            let t = if at == prev { panel.lo } else if at == panel.end { panel.hi } else {
+                parameter_at(span, panel, at - prev, panel.end - prev, work)?
+            };
+            span.position(t)?
         }
         Support::Circular {
             frame,
@@ -144,7 +184,8 @@ pub(super) fn nodes(
     mark: bool,
     remaining: usize,
 ) -> Result<Vec<Vec3>> {
-    let (s, total, closed) = support(curve)?;
+    let mut work = Work(2_000_000);
+    let (s, total, closed) = support(curve, &mut work)?;
     let mut stations = Vec::with_capacity(remaining.min(32));
     let mut add = |x: f64| -> Result<()> {
         if stations.len() >= remaining {
@@ -177,9 +218,6 @@ pub(super) fn nodes(
             if !spacing.is_finite() || spacing <= GEOMETRY_TOLERANCE {
                 return Err(bad("expected positive spacing above model tolerance"));
             }
-            if total / spacing > 257. {
-                return Err(bad("Divide spacing exceeds point limit"));
-            }
             // Compare in station space, and never emit a second periodic seam.
             // A near-coincident last station is the endpoint, not an extra node.
             for j in 1..=257 {
@@ -194,8 +232,504 @@ pub(super) fn nodes(
     if mark && !closed {
         add(total)?;
     }
-    if stations.is_empty() {
-        return Err(bad("no interior division stations with MarkEnds disabled"));
+    stations.into_iter().map(|t| point(&s, t, total, &mut work)).collect()
+}
+
+// Reserve the remainder of the 1 nm model budget for accumulated length,
+// inversion, and rounding the resulting station back to world coordinates.
+const LENGTH_TOL: f64 = GEOMETRY_TOLERANCE / 16.;
+
+struct Work(usize);
+impl Work {
+    fn sample(&mut self, span: &ParamSpan<'_>, t: f64) -> Result<Sample> {
+        self.0 = self.0.checked_sub(1).ok_or_else(|| unsupported(
+            "Divide arc-length integration did not converge within the evaluation budget",
+        ))?;
+        span.sample(t)
     }
-    stations.into_iter().map(|t| point(&s, t, total)).collect()
+}
+
+enum ParamSpan<'a> {
+    Rational {
+        knots: Vec<f64>,
+        controls: &'a [ControlPoint],
+        origin: Vec3,
+        weight_scale: f64,
+    },
+    Ellipse { frame: Plane, rx: f64, ry: f64, quarter: usize },
+}
+
+struct Sample {
+    point: Vec3, // relative to the span anchor
+    speed: f64,
+    w: f64,
+}
+
+impl<'a> ParamSpan<'a> {
+    fn rational(knots: &[f64], controls: &'a [ControlPoint]) -> Result<Self> {
+        let p = controls.len() - 1;
+        let start = knots[p];
+        let width = knots[p + 1] - start;
+        // The exact knot span has span index p in this local knot window.
+        // Rebase to [0, 1] so large absolute knot values do not round away
+        // inverse stations or dominate the derivative.
+        let knots = knots.iter().map(|&k| (k - start) / width).collect::<Vec<_>>();
+        if !knots.iter().all(|k| k.is_finite()) {
+            return Err(unsupported("Divide knot spacing is not representable at model precision"));
+        }
+        let weight_scale = controls.iter().map(|p| p.weight).fold(0., f64::max);
+        Ok(Self::Rational { knots, controls, origin: controls[0].pos, weight_scale })
+    }
+
+    fn sample(&self, t: f64) -> Result<Sample> {
+        let sample = match self {
+            Self::Rational { knots, controls, origin, weight_scale } => {
+                let p = controls.len() - 1;
+                let basis = ders_basis_funs(p, t, p, 1, knots);
+                let mut w = 0.;
+                let mut numerator = Vec3::zero();
+                for (cp, &n) in controls.iter().zip(&basis[0]) {
+                    let q = n * (cp.weight / weight_scale);
+                    w += q;
+                    numerator = numerator + (cp.pos - *origin) * q;
+                }
+                if !(w > 0. && w.is_finite()) {
+                    return Err(unsupported("Divide rational denominator is not representable"));
+                }
+                let point = numerator * (1. / w);
+                let mut derivative = Vec3::zero();
+                for (cp, &n) in controls.iter().zip(&basis[1]) {
+                    // Quotient rule, centered on the evaluated point: this
+                    // avoids subtracting two large homogeneous derivatives.
+                    derivative = derivative + ((cp.pos - *origin) - point) * (n * (cp.weight / weight_scale));
+                }
+                Sample { point, speed: extent(derivative * (1. / w)), w }
+            }
+            Self::Ellipse { frame, rx, ry, quarter } => {
+                let (x,y) = unit_angle((*quarter as f64 + t) * FRAC_PI_2);
+                Sample {
+                    point: frame.x_axis * (rx * x) + frame.y_axis * (ry * y),
+                    speed: FRAC_PI_2 * (rx * y).hypot(ry * x),
+                    w: 1.,
+                }
+            }
+        };
+        checked_point(sample.point)?;
+        if !sample.speed.is_finite() {
+            return Err(unsupported("Divide parametric speed is not representable"));
+        }
+        Ok(sample)
+    }
+
+    fn origin(&self) -> Vec3 {
+        match self {
+            Self::Rational { origin, .. } => *origin,
+            Self::Ellipse { frame, .. } => frame.origin,
+        }
+    }
+
+    fn position(&self, t: f64) -> Result<Vec3> {
+        let origin = self.origin();
+        let local = self.sample(t)?.point;
+        let world = origin + local;
+        if !(extent((world - origin) - local) <= GEOMETRY_TOLERANCE / 4.) {
+            return Err(unsupported("Divide station cannot be represented at this location"));
+        }
+        Ok(world)
+    }
+
+    fn initial_panels(&self) -> usize {
+        // Higher polynomial degrees get independent interior estimates even
+        // if one quadrature pair happens to agree on the entire knot span.
+        match self {
+            Self::Rational { controls, .. } => controls.len().div_ceil(8),
+            Self::Ellipse { .. } => 1,
+        }
+    }
+}
+
+// Embedded Gauss (7) and Kronrod (15) rules, abscissae/weights from
+// QUADPACK DQK15. Integration is over analytic speed, not display chords.
+const ABSCISSAE: [f64; 8] = [
+    0.9914553711208126, 0.9491079123427585, 0.8648644233597691, 0.7415311855993945,
+    0.5860872354676911, 0.4058451513773972, 0.20778495500789847, 0.,
+];
+const KRONROD: [f64; 8] = [
+    0.022935322010529224, 0.06309209262997855, 0.10479001032225018, 0.14065325971552592,
+    0.1690047266392679, 0.1903505780647854, 0.20443294007529889, 0.20948214108472782,
+];
+const GAUSS: [f64; 4] = [0.1294849661688697, 0.27970539148927667, 0.3818300505051189, 0.4179591836734694];
+
+#[derive(Clone, Copy)]
+struct Estimate {
+    length: f64,
+    error: f64,
+    resolved_weight: bool,
+}
+
+fn estimate(span: &ParamSpan<'_>, a: f64, b: f64, work: &mut Work) -> Result<Estimate> {
+    let half = (b - a) * 0.5;
+    let mid = a + half;
+    let begin = work.sample(span, a)?;
+    let end = work.sample(span, b)?;
+    let middle = work.sample(span, mid)?;
+    let mut min_w = begin.w.min(end.w).min(middle.w);
+    let mut max_w = begin.w.max(end.w).max(middle.w);
+    let mut k = middle.speed * KRONROD[7];
+    let mut g = middle.speed * GAUSS[3];
+    let mut speeds = [[0.; 2]; 7];
+    for i in 0..7 {
+        let dt = ABSCISSAE[i] * half;
+        let left = work.sample(span, mid - dt)?;
+        let right = work.sample(span, mid + dt)?;
+        min_w = min_w.min(left.w).min(right.w);
+        max_w = max_w.max(left.w).max(right.w);
+        speeds[i] = [left.speed, right.speed];
+        let pair = left.speed + right.speed;
+        k += KRONROD[i] * pair;
+        if i % 2 == 1 {
+            g += GAUSS[i / 2] * pair;
+        }
+    }
+    let mean = k * 0.5;
+    let mut variation = KRONROD[7] * (middle.speed - mean).abs();
+    for (i, [left, right]) in speeds.into_iter().enumerate() {
+        variation += KRONROD[i] * ((left - mean).abs() + (right - mean).abs());
+    }
+    let length = k * half;
+    let difference = (k - g).abs() * half;
+    let variation = variation * half;
+    let adjusted = if variation > 0. && difference > 0. {
+        let ratio = 200. * (difference / variation);
+        variation * (ratio * ratio.sqrt()).min(1.)
+    } else { 0. };
+    let chord = extent(end.point - begin.point);
+    let error = difference.max(adjusted).max(chord - length);
+    if !length.is_finite() || !error.is_finite() {
+        return Err(unsupported("Divide arc length is not representable"));
+    }
+    // A high endpoint weight contrast can hide a narrow rational boundary
+    // layer from both interior rules. Refine it rather than declaring
+    // convergence from their agreement.
+    Ok(Estimate { length, error, resolved_weight: max_w <= 8. * min_w })
+}
+
+fn integrate(
+    span: &ParamSpan<'_>,
+    lo: f64,
+    hi: f64,
+    tolerance: f64,
+    work: &mut Work,
+    mut accept: impl FnMut(f64, f64, f64),
+) -> Result<()> {
+    let n = span.initial_panels();
+    let mut stack = Vec::with_capacity(n);
+    for j in (0..n).rev() {
+        let a = lo + (hi - lo) * (j as f64 / n as f64);
+        let b = if j + 1 == n { hi } else { lo + (hi - lo) * ((j + 1) as f64 / n as f64) };
+        stack.push((a, b, tolerance / n as f64, estimate(span, a, b, work)?));
+    }
+    while let Some((a, b, tol, current)) = stack.pop() {
+        if current.resolved_weight && current.error <= tol {
+            accept(a, b, current.length);
+            continue;
+        }
+        let mid = a + (b - a) * 0.5;
+        if !(a < mid && mid < b) {
+            return Err(unsupported("Divide arc length is unresolved at parameter precision"));
+        }
+        let left = estimate(span, a, mid, work)?;
+        let right = estimate(span, mid, b, work)?;
+        let sum = left.length + right.length;
+        // Allocate most of the remaining error to the child that carries
+        // most arc length, rather than penalize a short parameter interval.
+        let fraction = if sum > 0. { (left.length / sum).clamp(0.01, 0.99) } else { 0.5 };
+        let left_tol = tol * fraction;
+        stack.push((mid, b, tol - left_tol, right));
+        stack.push((a, mid, left_tol, left));
+    }
+    Ok(())
+}
+
+struct DistancePanel {
+    span: usize,
+    lo: f64,
+    hi: f64,
+    end: f64,
+}
+
+#[derive(Default)]
+struct CompensatedSum {
+    value: f64,
+    correction: f64,
+}
+impl CompensatedSum {
+    fn add(&mut self, value: f64) {
+        let term = value - self.correction;
+        let next = self.value + term;
+        self.correction = (next - self.value) - term;
+        self.value = next;
+    }
+}
+
+fn integrated<'a>(spans: Vec<ParamSpan<'a>>, closed: bool, work: &mut Work) -> Result<(Support<'a>, f64, bool)> {
+    let joins = spans.iter().zip(spans.iter().skip(1));
+    for (a, b) in joins.chain(spans.last().zip(spans.first()).filter(|_| closed)) {
+        let end = work.sample(a, 1.)?.point;
+        let start = work.sample(b, 0.)?.point;
+        if !(extent((a.origin() - b.origin()) + (end - start)) <= GEOMETRY_TOLERANCE) {
+            return Err(unsupported("Divide requires a continuous curve"));
+        }
+    }
+    let tolerance = LENGTH_TOL / spans.len().max(1) as f64;
+    let mut panels: Vec<DistancePanel> = Vec::with_capacity(spans.len());
+    let mut total = CompensatedSum::default();
+    for (i, span) in spans.iter().enumerate() {
+        integrate(span, 0., 1., tolerance, work, |lo, hi, length| {
+            total.add(length);
+            if total.value > panels.last().map_or(0., |p| p.end) {
+                panels.push(DistancePanel { span: i, lo, hi, end: total.value });
+            }
+        })?;
+    }
+    // Binary64 accumulation must leave room for the integration and
+    // inversion budgets, even on very long curves.
+    err_bound(total.value, 8)?;
+    if total.value <= GEOMETRY_TOLERANCE {
+        return Err(bad("Divide requires a noncollapsed curve"));
+    }
+    Ok((Support::Integrated(spans, panels), total.value, closed))
+}
+
+fn parameter_at(span: &ParamSpan<'_>, panel: &DistancePanel, target: f64, span_length: f64, work: &mut Work) -> Result<f64> {
+    let (mut lo, mut hi) = (panel.lo, panel.hi);
+    let (mut below, mut above) = (0., span_length);
+    loop {
+        let mid = lo + (hi - lo) * 0.5;
+        if above - below <= 4. * LENGTH_TOL {
+            return Ok(mid);
+        }
+        if !(lo < mid && mid < hi) {
+            return Err(unsupported("Divide station cannot be resolved at parameter precision"));
+        }
+        // Reuse accepted panels and integrate only the remaining local
+        // length from this panel's left endpoint. No reintegration of old
+        // spans or boundary layers for every station.
+        let mut length = CompensatedSum::default();
+        integrate(span, panel.lo, mid, LENGTH_TOL, work, |_, _, value| length.add(value))?;
+        let at = length.value;
+        if (at - target).abs() <= LENGTH_TOL {
+            return Ok(mid);
+        }
+        if at < target { lo = mid; below = at; } else { hi = mid; above = at; }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn p(x: f64) -> Vec3 {
+        Vec3::new(x, 0., 0.)
+    }
+
+    #[test]
+    fn divide_weighted_arc_matches_known_arc_length_not_parameter_or_chord() {
+        let radius = 3.;
+        let authored = NurbsCurve::arc_on_plane(Plane::xy(), radius, 17., 107.).unwrap();
+        let curve = Curve3D::NurbsCurve { curve: authored };
+        let pts = nodes(&curve, &ArchitectDivisionV2::Count { segments: 7 }, true, 256).unwrap();
+        assert_eq!(pts.len(), 8);
+        for (i, point) in pts.iter().enumerate() {
+            let angle = (17. + 90. * i as f64 / 7.).to_radians();
+            let expected = Vec3::new(radius * angle.cos(), radius * angle.sin(), 0.);
+            assert!(point.distance(expected) < GEOMETRY_TOLERANCE, "{point:?} != {expected:?}");
+        }
+        let length = ArchitectDivisionV2::Length { spacing: 0.75 };
+        let pts = nodes(&curve, &length, false, 256).unwrap();
+        assert_eq!(pts.len(), 6);
+        for (i, point) in pts.iter().enumerate() {
+            let angle = 17_f64.to_radians() + (i + 1) as f64 * 0.75 / radius;
+            assert!(point.distance(Vec3::new(radius * angle.cos(), radius * angle.sin(), 0.)) < GEOMETRY_TOLERANCE);
+        }
+    }
+
+    #[test]
+    fn divide_rational_speed_resolves_a_concentrated_endpoint() {
+        let curve = Curve3D::NurbsCurve { curve: NurbsCurve::new(
+            2, vec![0., 0., 0., 1., 1., 1.],
+            vec![ControlPoint::new(p(0.), 1e-8), ControlPoint::unweighted(p(1.)), ControlPoint::unweighted(p(2.))],
+            false,
+        ).unwrap() };
+        // Monotone collinear rational Bezier: physical distances are trivial,
+        // but half a metre lies near parameter 5e-9, not at 1/4.
+        let pts = nodes(&curve, &ArchitectDivisionV2::Count { segments: 4 }, true, 256).unwrap();
+        assert_eq!(pts.len(), 5);
+        for (i, point) in pts.iter().enumerate() {
+            assert!(point.distance(p(i as f64 * 0.5)) < GEOMETRY_TOLERANCE, "{point:?}");
+        }
+    }
+
+    #[test]
+    fn divide_ellipse_count_has_one_periodic_seam() {
+        let curve = Curve3D::Ellipse { frame: Plane::xy(), radius_x: 2., radius_y: 1. };
+        let pts = nodes(&curve, &ArchitectDivisionV2::Count { segments: 4 }, true, 256).unwrap();
+        let expect = [p(2.), Vec3::new(0., 1., 0.), p(-2.), Vec3::new(0., -1., 0.)];
+        assert_eq!(pts.len(), expect.len());
+        for (point, expect) in pts.into_iter().zip(expect) {
+            assert!(point.distance(expect) < GEOMETRY_TOLERANCE);
+        }
+    }
+
+    #[test]
+    fn divide_nonuniform_knot_spans_matches_parabola_arc_length() {
+        let authored = NurbsCurve::new(
+            2, vec![0., 0., 0., 1., 1., 1.],
+            vec![ControlPoint::unweighted(p(0.)), ControlPoint::unweighted(p(0.5)),
+                ControlPoint::unweighted(Vec3::new(1., 1., 0.))],
+            false,
+        ).unwrap().insert_knot(0.125).unwrap();
+        let curve = Curve3D::NurbsCurve { curve: NurbsCurve {
+            knots: authored.knots.iter().map(|k| k + 1e8).collect(),
+            ..authored
+        } };
+        let pts = nodes(&curve, &ArchitectDivisionV2::Count { segments: 5 }, true, 256).unwrap();
+        let length = |t: f64| t * (1. + 4. * t * t).sqrt() / 2. + (2. * t).asinh() / 4.;
+        assert_eq!(pts.len(), 6);
+        for (i, point) in pts.iter().enumerate() {
+            assert!((point.y - point.x * point.x).abs() < 1e-12);
+            assert!((length(point.x) - length(1.) * i as f64 / 5.).abs() < GEOMETRY_TOLERANCE);
+        }
+    }
+
+    #[test]
+    fn divide_authored_nonuniform_spline_publishes_and_undoes_real_stations() {
+        let o = Vec3::new(120., -20., 5.);
+        let across = Vec3::new(0., 0.6, 0.8);
+        let authored = NurbsCurve::new(
+            2, vec![0., 0., 0., 1., 1., 1.],
+            [o, o + p(0.5), o + p(1.) + across].into_iter().map(ControlPoint::unweighted).collect(),
+            false,
+        ).unwrap().insert_knot(0.125).unwrap();
+        let points = authored.control_points.iter().map(|p| [p.pos.x, p.pos.y, p.pos.z, p.weight]).collect::<Vec<_>>();
+        let knots = authored.knots.iter().map(|k| k + 1e8).collect::<Vec<_>>();
+        let mut s = KernelSessionV2::new("rational-divide").unwrap();
+        s.execute(serde_json::from_value(json!({"type":"nurbs_curve","id":"source",
+            "degree":2,"knots":knots,"controls":points,"closed":false})).unwrap()).unwrap();
+        let source = EntityIdV2("source".into());
+        let saved_source = s.entity(&source).unwrap().clone();
+        let rev = s.revision();
+        s.execute(serde_json::from_value(json!({"type":"divide_curve","sources":["source"],
+            "output_prefix":"point","division":{"mode":"length","spacing":0.26},"mark_ends":false})).unwrap()).unwrap();
+        assert_eq!(s.revision(), rev + 1);
+        let checkpoint = s.export_checkpoint_json().unwrap();
+        let mut cold = KernelSessionV2::import_checkpoint_json("rational-divide-cold", &checkpoint).unwrap();
+        let length = |t: f64| t * (1. + 4. * t * t).sqrt() / 2. + (2. * t).asinh() / 4.;
+        for i in 1..=5 {
+            let id = EntityIdV2(format!("point:{i}"));
+            let Some(KernelEntityV2::Point { point, .. }) = cold.entity(&id) else { panic!("missing station {i}"); };
+            let t = point.x - o.x;
+            assert!(point.distance(o + p(t) + across * (t * t)) < 1e-11);
+            assert!((length(t) - i as f64 * 0.26).abs() < GEOMETRY_TOLERANCE);
+        }
+        assert!(cold.entity(&EntityIdV2("point:6".into())).is_none());
+        cold.execute(KernelCommandV2::Undo {}).unwrap();
+        assert!(cold.entity(&EntityIdV2("point:1".into())).is_none());
+        assert_eq!(cold.entity(&source), Some(&saved_source));
+        cold.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(cold.entity(&EntityIdV2("point:5".into())), s.entity(&EntityIdV2("point:5".into())));
+    }
+
+    #[test]
+    fn divide_line_checks_the_actual_translated_station_not_the_world_coordinate() {
+        let origin = 1_000_000.;
+        let line = Curve3D::Line { start: p(origin), end: p(origin + 6.) };
+        assert_eq!(nodes(&line, &ArchitectDivisionV2::Count { segments: 2 }, false, 256).unwrap(),
+            [p(origin + 3.)]);
+        assert_eq!(nodes(&line, &ArchitectDivisionV2::Length { spacing: 2. }, false, 256).unwrap(),
+            [p(origin + 2.), p(origin + 4.)]);
+
+        let far = 1_000_000_000.;
+        let line = Curve3D::Line { start: p(far), end: p(far + 1.) };
+        // This midpoint is exactly representable even farther from the origin.
+        assert_eq!(nodes(&line, &ArchitectDivisionV2::Count { segments: 2 }, false, 256).unwrap(),
+            [p(far + 0.5)]);
+        // The nearest binary64 world coordinate is >1 nm from the 1/3 node.
+        let rounded = (far + 1. / 3.) - far;
+        assert!((rounded - 1. / 3.).abs() > GEOMETRY_TOLERANCE);
+        assert!(matches!(nodes(&line, &ArchitectDivisionV2::Count { segments: 3 }, false, 256),
+            Err(KernelSessionErrorV2::Geometry(BrepV2Error::UnsupportedGeometry { .. }))));
+    }
+
+    #[test]
+    fn divide_line_far_unrepresentable_station_leaves_no_partial_batch() {
+        let mut s = KernelSessionV2::new("translated-divide").unwrap();
+        for (id, x, length) in [("local", 1e6, 6.), ("far", 1e9, 1.)] {
+            s.execute(serde_json::from_value(json!({"type":"line", "id":id, "start":p(x), "end":p(x + length)})).unwrap()).unwrap();
+        }
+        let command = |sources: &[&str]| serde_json::from_value(json!({
+            "type":"divide_curve","sources":sources,"output_prefix":"p",
+            "division":{"mode":"count","segments":3},"mark_ends":false,
+        })).unwrap();
+        let before = s.export_checkpoint_json().unwrap();
+        assert!(s.execute(command(&["local","far"])).is_err());
+        assert_eq!(s.export_checkpoint_json().unwrap(), before);
+        let revision = s.revision();
+        s.execute(command(&["local"])).unwrap();
+        assert_eq!(s.revision(), revision + 1);
+        let first = EntityIdV2("p:1".into());
+        assert!(matches!(s.entity(&first), Some(KernelEntityV2::Point { point, .. }) if *point == p(1e6 + 2.)));
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert!(s.entity(&first).is_none());
+        assert!(s.entity(&EntityIdV2("local".into())).is_some());
+    }
+
+    #[test]
+    fn divide_length_counts_only_emitted_interior_nodes_against_the_limit() {
+        let curve = Curve3D::Line { start: p(0.), end: p(257. + 2e-10) };
+        let spacing = ArchitectDivisionV2::Length { spacing: 1. };
+        let pts = nodes(&curve, &spacing, false, 256).unwrap();
+        assert_eq!(pts.len(), 256);
+        assert!(pts[255].distance(p(256.)) < 1e-12);
+        let longer = Curve3D::Line { start: p(0.), end: p(257.125) };
+        assert!(nodes(&longer, &spacing, false, 256).is_err());
+    }
+
+    #[test]
+    fn divide_length_skips_short_sources_without_reserving_ids_or_changing_sources() {
+        let mut s = KernelSessionV2::new("divide-case").unwrap();
+        for (id, from, to) in [("short", 0., 1.), ("reverse", 10., 2.)] {
+            s.execute(serde_json::from_value(json!({"type":"line","id":id,"start":p(from),"end":p(to)})).unwrap()).unwrap();
+        }
+        let short = EntityIdV2("short".into());
+        let reverse = EntityIdV2("reverse".into());
+        let old_short = s.entity(&short).cloned();
+        let old_reverse = s.entity(&reverse).cloned();
+        let cmd = |sources: &[&str]| serde_json::from_value(json!({"type":"divide_curve","sources":sources,
+            "output_prefix":"stations","division":{"mode":"length","spacing":3.},"mark_ends":false})).unwrap();
+        let before = s.export_checkpoint_json().unwrap();
+        assert!(s.execute(cmd(&["short"])).is_err());
+        assert_eq!(s.export_checkpoint_json().unwrap(), before);
+        let revision = s.revision();
+        s.execute(cmd(&["short","reverse"])).unwrap();
+        assert_eq!(s.revision(), revision + 1);
+        let first = EntityIdV2("stations:1".into());
+        let second = EntityIdV2("stations:2".into());
+        let checkpoint = s.export_checkpoint_json().unwrap();
+        let mut reopened = KernelSessionV2::import_checkpoint_json("divide-cold", &checkpoint).unwrap();
+        for (id, at) in [(&first, 7.), (&second, 4.)] {
+            assert!(matches!(reopened.entity(id), Some(KernelEntityV2::Point { point, .. }) if point.distance(p(at)) < 1e-12));
+        }
+        assert!(reopened.entity(&EntityIdV2("stations:3".into())).is_none());
+        assert_eq!(reopened.entity(&short), old_short.as_ref());
+        assert_eq!(reopened.entity(&reverse), old_reverse.as_ref());
+        reopened.execute(KernelCommandV2::Undo {}).unwrap();
+        assert!(reopened.entity(&first).is_none() && reopened.entity(&second).is_none());
+        assert_eq!(reopened.entity(&short), old_short.as_ref());
+        assert_eq!(reopened.entity(&reverse), old_reverse.as_ref());
+        reopened.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(reopened.entity(&first), s.entity(&first));
+        assert_eq!(reopened.entity(&second), s.entity(&second));
+    }
 }

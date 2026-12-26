@@ -24,7 +24,7 @@ export type KernelViewportBinding=Readonly<{
 
 export type ExactNativeBlockPickV2=NonNullable<ExactNativeBlockHitV2["pick"]>;
 export type KernelViewportV2Binding=ReturnType<typeof bindKernelViewportV2> & Readonly<{
-  orderedPicking?:boolean;nativePreview?:NativeBatchGhostV2;
+  orderedPicking?:boolean;nativePreview?:NativeBatchGhostV2&{trimSources?:readonly string[]};
   retainSelection?:(display:KernelReadDisplay,binding:KernelViewportV2Binding)=>void;
   picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject",extend?:boolean,groupHits?:ExactMarqueeSelectionV2)=>void;
   blockEdit?:Readonly<{readLease:ReadCurveLease;picked:(pick:ExactNativeBlockPickV2)=>boolean}>;
@@ -109,6 +109,10 @@ export class KernelReadDisplay {
   #bodyBounds=new Map<string,{basis:THREE.Matrix3;offsets:THREE.Box3}>();
   #curveById=new Map<string,CurveResident>();
   #highlightedCurves=new Set<CurveResident>();
+  #trimMaskedCurves=new Set<CurveResident>();
+  // Keep original geometry ray-pickable while the detached Rust survivors
+  // are painted instead. This material writes neither color nor depth.
+  #trimMaskMaterial=new THREE.LineBasicMaterial({colorWrite:false,depthWrite:false});
   #curvePickProofs=new WeakMap<ExactCurvePickV2,CurvePickProof>();
   #curveClipEpoch=0;
   #commandSelectionEpoch=0;
@@ -448,8 +452,8 @@ export class KernelReadDisplay {
     if(view&&readLease) for(const candidate of [pick,...extraCurves]) {
       if(this.ownsExactCurvePickV2(view,readLease,candidate)) selected.add(this.#curvePickProofs.get(candidate)!.resident);
     }
-    for(const resident of this.#highlightedCurves)if(!selected.has(resident))resident.wire.material=resident.resting;
-    for(const resident of selected)if(!this.#highlightedCurves.has(resident))resident.wire.material=this.#selectedCurveWire;
+    for(const resident of this.#highlightedCurves)if(!selected.has(resident)&&!this.#trimMaskedCurves.has(resident))resident.wire.material=resident.resting;
+    for(const resident of selected)if(!this.#highlightedCurves.has(resident)&&!this.#trimMaskedCurves.has(resident))resident.wire.material=this.#selectedCurveWire;
     this.#highlightedCurves=selected;
   }
 
@@ -920,10 +924,17 @@ export class KernelReadDisplay {
     return box.isEmpty()?null:box;
   }
 
-  setNativeBatchGhost(view?:KernelReadProjectionV2,ghost?:NativeBatchGhostV2){
+  setNativeBatchGhost(view?:KernelReadProjectionV2,ghost?:NativeBatchGhostV2&{trimSources?:readonly string[]}){
     this.#nativeGhost?.dispose();this.#nativeGhost=undefined;
+    for(const row of this.#trimMaskedCurves)row.wire.material=this.#highlightedCurves.has(row)?this.#selectedCurveWire:row.resting;
+    this.#trimMaskedCurves.clear();
     if(!view||this.#frameV2!==view||ghost?.lease.documentId!==view.documentId||ghost.lease.revision!==view.revision)return;
     this.#nativeGhost=mountNativeBatchGhostV2(this.group,ghost,this.#wire.clippingPlanes);
+    if(ghost.curves.length&&!this.#nativeGhost)return;
+    for(const id of ghost.trimSources??[]){
+      const row=this.#curveById.get(id);if(!row)continue;
+      row.wire.material=this.#trimMaskMaterial;this.#trimMaskedCurves.add(row);
+    }
   }
 
   setCornerPreview(view?:KernelReadProjectionV2,preview?:import("../app/exactCornerToolV2").ExactCornerPreviewV2) {
@@ -948,6 +959,6 @@ export class KernelReadDisplay {
     this.group.removeFromParent();
     this.pointDisplay.dispose();
     this.#surface.dispose();this.#wire.dispose();this.#curve.dispose();this.#selectedCurveWire.dispose();
-    this.#selectedSurface.dispose();this.#selectedWire.dispose();this.#selectedVertex.dispose();this.#localFace.dispose();
+    this.#selectedSurface.dispose();this.#selectedWire.dispose();this.#selectedVertex.dispose();this.#localFace.dispose();this.#trimMaskMaterial.dispose();
   }
 }

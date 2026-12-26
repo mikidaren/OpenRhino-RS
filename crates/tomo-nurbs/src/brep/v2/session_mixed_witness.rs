@@ -88,7 +88,7 @@ impl MixedOperation {
                 edit: ExactReplacementV2::FilletCorners { sources, .. },
             } => sources.len().saturating_mul(256),
             Self::Replacement {
-                edit: ExactReplacementV2::CloseCurve { sources, .. },
+                edit: ExactReplacementV2::CloseCurve { sources, .. } | ExactReplacementV2::ExplodeCurves { sources, .. },
             } => sources.len().saturating_mul(4096),
             Self::Replacement {
                 edit: ExactReplacementV2::WireCut { targets, .. },
@@ -105,10 +105,14 @@ impl MixedWitness {
             _=>None,
         }
     }
+    // Authored drawable geometry previews and their document change receipts.
+    // A single Offset authenticates one inherited output row; Trim can instead
+    // leave only removals. BothSides keeps its separate paired lease witness.
     pub(super) fn is_authored_corner(&self) -> bool {
         matches!(&self.operation, MixedOperation::CurveEdits { edits }
             if matches!(edits.as_slice(), [KernelCurveEditV2::Fillet2dDirected { engineering:true, .. } | KernelCurveEditV2::Chamfer2d { .. }
-                | KernelCurveEditV2::Chamfer2dDirected { .. }]))
+                | KernelCurveEditV2::Chamfer2dDirected { .. } | KernelCurveEditV2::OffsetPicked { both_sides: false, .. }])
+            || !edits.is_empty() && edits.iter().all(|edit| matches!(edit, KernelCurveEditV2::TrimPicked { .. })))
     }
     pub(super) fn charge(
         &self,

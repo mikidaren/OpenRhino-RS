@@ -5,9 +5,16 @@ export type SplitPreviewPortV2={peek(lease:ExactAuthoringLeaseV2,c:M2Command,kin
 export function createSplitResultPreviewV2(p:SplitPreviewPortV2|undefined){
   let serial=0,flight:Promise<void>|undefined,next:(()=>Promise<void>)|undefined;
   function clear(){serial++;next=undefined;p?.paint(undefined);}
-  function show(lease:ExactAuthoringLeaseV2,cmd:M2Command,kinds:readonly ("curve"|"body")[],live:()=>boolean){
-    if(!p)return;clear();const ticket=serial;
-    next=async()=>{if(!live())return;try{const ghost=await p.peek(lease,cmd,kinds);if(ticket===serial&&live())p.paint(ghost);}catch{/* failed certificate is not a preview */}};
+  function show(lease:ExactAuthoringLeaseV2,cmd:M2Command,kinds:readonly ("curve"|"body")[],live:()=>boolean,retain=false){
+    if(!p)return;
+    if(!retain)p.paint(undefined);
+    const ticket=++serial;
+    next=async()=>{
+      if(!live())return;
+      let ghost:M2Ghost|undefined;
+      try{ghost=await p.peek(lease,cmd,kinds);}catch{/* failed certificate is not a preview */}
+      if(ticket===serial&&live())p.paint(ghost);
+    };
     if(!flight)flight=(async()=>{while(next){const job=next;next=undefined;await job();}})().finally(()=>{flight=undefined;});
   }
   return {clear,show,settled:()=>flight};

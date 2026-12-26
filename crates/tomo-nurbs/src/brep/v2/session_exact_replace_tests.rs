@@ -27,12 +27,15 @@ fn line(s: &mut KernelSessionV2, name: &str, a: Vec3, b: Vec3) {
     .unwrap();
 }
 fn join(src: &[&str], out: &str) -> Cmd {
+    join_with_closure(src, out, false)
+}
+fn join_with_closure(src: &[&str], out: &str, closed: bool) -> Cmd {
     Cmd::ReplaceExact {
         edit: ExactReplacementV2::Join {
             sources: src.iter().map(|s| id(s)).collect(),
             result: id(out),
             chart: chart(),
-            closed: false,
+            closed,
             object_ids: vec![],
         },
     }
@@ -272,6 +275,141 @@ fn exact_replace_join_unsorted_three_dimensional_lines_and_refuse_an_ambiguous_b
         vec![Vec3::zero(), v(1., 2., 3.), v(2., 5., 3.), v(3., 7., 6.)]
     );
 }
+
+fn linear_join_result(s: &KernelSessionV2) -> &crate::NurbsCurve {
+    let KernelEntityV2::Curve {
+        curve: Curve3D::NurbsCurve { curve },
+        ..
+    } = s.entity(&id("out")).unwrap()
+    else {
+        panic!("expected a joined polyline")
+    };
+    curve
+}
+
+#[test]
+fn exact_replace_join_welds_a_unique_3d_gap_without_a_bridge_or_moving_exact_vertices() {
+    let mut s = KernelSessionV2::new("gapped 3d chain").unwrap();
+    let (a, b, c, d) = (
+        v(-1., -2., 3.),
+        v(1., 2., 3.),
+        v(2., 5., 3.),
+        v(3., 7., 6.),
+    );
+    let near_b = b + v(3e-10, -4e-10, 5e-10);
+    line(&mut s, "a", a, b);
+    line(&mut s, "b", c, near_b);
+    line(&mut s, "c", d, c);
+
+    let revision = s.revision();
+    s.execute(join(&["a", "c", "b"], "out")).unwrap();
+    assert_eq!(s.revision(), revision + 1);
+    assert_eq!(s.entities().count(), 1);
+    let curve = linear_join_result(&s);
+    assert!(!curve.closed);
+    assert_eq!(curve.degree, 1);
+    assert_eq!(curve.knots, [0., 0., 1., 2., 3., 3.]);
+    let poles: Vec<_> = curve.control_points.iter().map(|p| p.pos).collect();
+    assert_eq!(poles.len(), 4);
+    assert_eq!((poles[0], poles[2], poles[3]), (a, c, d));
+    let half_gap = b.distance(near_b) * 0.5;
+    assert!((poles[1].distance(b) - half_gap).abs() < 1e-14);
+    assert!((poles[1].distance(near_b) - half_gap).abs() < 1e-14);
+    for (i, (start, end)) in [(a, b), (near_b, c), (c, d)].into_iter().enumerate() {
+        for t in [0., 0.25, 0.5, 0.75, 1.] {
+            assert!(
+                curve.evaluate(i as f64 + t).distance(start.lerp(end, t)) <= GEOMETRY_TOLERANCE
+            );
+        }
+    }
+}
+
+#[test]
+fn exact_replace_join_keeps_loop_direction_and_reopens_welded_closure_with_history() {
+    let (a, b, c) = (v(2., 3., 4.), v(3., 6., 5.), v(4., 2., 6.));
+    let names = ["c", "b", "a"];
+    for gap in [Vec3::zero(), v(3e-10, -4e-10, 5e-10)] {
+        let mut s = KernelSessionV2::new("directed join loop").unwrap();
+        line(&mut s, "a", a, b);
+        line(&mut s, "b", c, b);
+        line(&mut s, "c", a + gap, c);
+        let sources = names.map(|name| s.entity(&id(name)).unwrap().clone());
+
+        if gap != Vec3::zero() {
+            // An already exact open chain remains open unless closure is
+            // requested, even when its two free endpoints are nearly coincident.
+            s.execute(join(&names, "open-result")).unwrap();
+            let KernelEntityV2::Curve { curve: Curve3D::NurbsCurve { curve: open }, .. } = s.entity(&id("open-result")).unwrap() else { panic!("expected open joined polyline") };
+            assert!(!open.closed);
+            assert_eq!(open.evaluate(0.), a + gap);
+            assert_eq!(open.evaluate(3.), a);
+            s.execute(Cmd::Undo {}).unwrap();
+            assert!(s.entity(&id("open-result")).is_none());
+        }
+
+        s.execute(join_with_closure(&names, "out", gap != Vec3::zero()))
+            .unwrap();
+        let curve = linear_join_result(&s);
+        let seam = a + (((a + gap) - a) * 0.5);
+        assert!(curve.closed);
+        assert_eq!(curve.degree, 1);
+        assert_eq!(curve.knots, [0., 0., 1., 2., 3., 3.]);
+        let poles: Vec<_> = curve.control_points.iter().map(|p| p.pos).collect();
+        assert_eq!(poles, [seam, c, b, seam]);
+        assert_eq!(curve.evaluate(0.), curve.evaluate(3.));
+
+        let output = s.entity(&id("out")).unwrap().clone();
+        let mut cold =
+            KernelSessionV2::import_checkpoint_json("cold", &s.export_checkpoint_json().unwrap())
+                .unwrap();
+        assert_eq!(cold.entity(&id("out")), Some(&output));
+        cold.execute(Cmd::Undo {}).unwrap();
+        assert!(cold.entity(&id("out")).is_none());
+        for (name, source) in names.into_iter().zip(&sources) {
+            assert_eq!(cold.entity(&id(name)), Some(source));
+        }
+        cold.execute(Cmd::Redo {}).unwrap();
+        assert_eq!(cold.entities().count(), 1);
+        assert_eq!(cold.entity(&id("out")), Some(&output));
+    }
+}
+
+#[test]
+fn exact_replace_join_refuses_out_of_range_ambiguous_or_disjoint_gaps_atomically() {
+    let z = Vec3::zero();
+    let t = GEOMETRY_TOLERANCE;
+    for segments in [
+        // Each coordinate is within tolerance, but the 3D distance is not.
+        vec![
+            (v(-1., 1., 0.), z),
+            (v(0.7 * t, 0.7 * t, 0.7 * t), v(1., 2., 3.)),
+        ],
+        // Two candidates around one endpoint; neither selection order nor
+        // chained proximity can resolve this three-way junction.
+        vec![
+            (v(-1., 1., 0.), z),
+            (v(0.75 * t, 0., 0.), v(1., 2., 3.)),
+            (v(-0.75 * t, 0., 0.), v(-2., 2., 3.)),
+        ],
+        // Two separate components, though each has a valid local repair.
+        vec![
+            (v(-1., 1., 0.), z),
+            (v(0.5 * t, 0., 0.), v(1., 2., 3.)),
+            (v(8., 9., 10.), v(8., 10., 11.)),
+            (v(8., 10., 11. + 0.5 * t), v(9., 11., 12.)),
+        ],
+    ] {
+        let mut s = KernelSessionV2::new("invalid join gap").unwrap();
+        let names = &["a", "b", "c", "d"][..segments.len()];
+        for (name, (start, end)) in names.iter().zip(segments) {
+            line(&mut s, name, start, end);
+        }
+        let before = s.export_checkpoint_json().unwrap();
+        assert!(s.execute(join(names, "out")).is_err());
+        assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    }
+}
+
 #[test]
 fn exact_replace_hidden_or_locked_cutter_refuses_without_writing_targets() {
     for mode in [DocumentObjectModeV2::Hidden, DocumentObjectModeV2::Locked] {

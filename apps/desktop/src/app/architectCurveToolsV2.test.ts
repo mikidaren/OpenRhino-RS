@@ -1,5 +1,7 @@
 import {expect,it,vi} from "vitest";
 import {createArchitectCurveToolsV2} from "./architectCurveToolsV2";
+import { m2PreviewIds, m2PreviewPlan, m2PreviewRows } from "./m2PreviewV2";
+import { isM2EditV2 } from "./m2NamesV2";
 import type {M2Command,M2Ghost} from "./m2ToolPortsV2";
 import type {EditHit} from "./orderedExactEditV2";
 import type {InteractiveSessionState} from "../types/blueprint";
@@ -45,17 +47,70 @@ it("Divide count, real units, multiple sources and MarkEnds are transported with
   expect(f.execute).not.toHaveBeenCalled();await f.ui.finish();
   expect(f.execute.mock.calls[0][1]).toEqual({type:"divide_curve",output_prefix:"new1",sources:["p","q"],division:{mode:"length",spacing:.3},mark_ends:false});
 });
-it("accepts a bare number as confirmation only after Rust verifies the updated request",async()=>{
-  const f=create([curve("a")]);f.ui.start("Divide","","m",chart);
-  f.ui.text("Length");f.mode()!.exactCurveConstruction!.text("2");await tick();
-  expect(f.execute.mock.calls[0][1]).toMatchObject({division:{mode:"length",spacing:2}});
+it("shows count and spacing point previews, then publishes exactly the last previewed native request",async()=>{
+  const f=create([curve("a")]);
+  const at=(...xs:number[]):M2Ghost=>({...ghost(),points:xs.map((x,i)=>({entityId:"new1:"+(i+1),point:v(x,0,0)}))});
+  const count=at(0,2,4,6,8), spacing=at(3,6);
+  f.peek.mockResolvedValueOnce(count);
+  f.ui.start("Divide","","m",chart);
+  await tick();
+  expect(f.paint).toHaveBeenLastCalledWith(count);
+  f.peek.mockResolvedValueOnce(at(0,8/3,16/3,8));
+  f.mode()!.exactCurveConstruction!.text("3");
+  await tick();
+  expect(f.peek).toHaveBeenLastCalledWith(lease,expect.objectContaining({division:{mode:"count",segments:3}}));
+  expect(f.execute).not.toHaveBeenCalled();
+  f.ui.text("Length");f.ui.text("MarkEnds=No");
+  f.peek.mockResolvedValueOnce(spacing);
+  f.mode()!.exactCurveConstruction!.text("3");
+  await tick();
+  const cmd=f.peek.mock.calls[f.peek.mock.calls.length-1]![1];
+  expect(cmd).toEqual({type:"divide_curve",sources:["a"],output_prefix:"new1",division:{mode:"length",spacing:3},mark_ends:false});
+  expect(f.paint).toHaveBeenLastCalledWith(spacing);
+  expect(f.execute).not.toHaveBeenCalled();
+  const plan=m2PreviewPlan(cmd)!;
+  const upserted=spacing.points.map(p=>p.entityId);
+  expect(m2PreviewIds(plan,{upserted,removed:[]})).toEqual(upserted);
+  expect(m2PreviewIds(plan,{upserted,removed:["a"]})).toBeUndefined();
+  expect(m2PreviewIds(plan,{upserted:["new1:1","new1:3"],removed:[]})).toBeUndefined();
+  expect(m2PreviewRows(plan,upserted,upserted.map(entityId=>({entityId,display:{kind:"point",status:"ready"}})))).toBe(true);
+  f.mode()!.exactCurveConstruction!.finish?.();
+  await tick();
+  expect(f.execute.mock.calls).toEqual([[lease,cmd]]);
+  expect(f.execute.mock.calls[0]![1]).toBe(cmd);
+  expect(f.mode()).toBeNull();
 });
-it("bad dimensions, lengths or counts never commit a previous valid preview",async()=>{
-  const f=create([curve("a")]);f.ui.start("Divide","","m",chart);await tick();
+
+it("keeps the same Divide draft and point preview when rejecting an invalid entry",async()=>{
+  const f=create([curve("a")]);
+  f.ui.start("Divide","","m",chart);await tick();
+  const shown=f.mode(), command=f.peek.mock.calls[0]![1];
+  f.paint.mockClear();
   for(const s of ["Segments=3.5","Length=0","MarkEnds=maybe","Segments=999999"]){
-    f.ui.text(s);await f.ui.finish();expect(f.execute).not.toHaveBeenCalled();
+    f.ui.text(s);
+    expect(f.mode()).toBe(shown);
+    expect(f.report).toHaveBeenLastCalledWith("error",expect.stringContaining("Previous preview kept."));
   }
-  f.ui.text("Segments=3");await tick();await f.ui.finish();expect(f.execute).toHaveBeenCalledTimes(1);
+  expect(f.peek).toHaveBeenCalledTimes(1);
+  expect(f.paint).not.toHaveBeenCalled();
+  expect(f.execute).not.toHaveBeenCalled();
+  await f.ui.finish();
+  expect(f.execute.mock.calls).toEqual([[lease,command]]);
+});
+
+it("keeps an inline SegmentLength through postselection without committing on selection Enter",async()=>{
+  const f=create();
+  expect(f.ui.start("Divide","_SegmentLength=25 cm","ft",chart)).toBe(true);
+  expect(f.ui.active()).toBe(true);
+  f.ui.pick(curve("p"));f.ui.pick(curve("q"));
+  expect(f.peek).not.toHaveBeenCalled();
+  await f.ui.finish();await tick();
+  expect(f.mode()?.prompt).toContain("Length per segment");
+  const cmd={type:"divide_curve",sources:["p","q"],output_prefix:"new1",division:{mode:"length",spacing:.25},mark_ends:true};
+  expect(f.peek.mock.calls).toEqual([[lease,cmd]]);
+  expect(f.execute).not.toHaveBeenCalled();
+  await f.ui.finish();
+  expect(f.execute.mock.calls).toEqual([[lease,cmd]]);
 });
 it("refuses mixed and oversized selection as a unit without silently selecting a subset",async()=>{
   const f=create();f.ui.start("CloseCrv","","m",chart);
@@ -77,4 +132,32 @@ it("rejects unavailable or foreign preview projections; an unrelated model edit 
     await f.ui.finish();expect(f.execute).not.toHaveBeenCalled();
     f.advance();await f.ui.finish();expect(f.ui.active()).toBe(false);
   }
+});
+
+it("Rebuild routes to one native in-place edit with caller Count and Degree",async()=>{
+  expect(isM2EditV2("Rebuild","Count=12 Degree=4")).toBe(true);
+  const f=create();
+  f.ui.start("Rebuild","Count=12 Degree=4","m",chart);
+  f.ui.pick(curve("original"));
+  await f.ui.finish();await tick();
+  expect(f.mode()?.options).toEqual({Count:"12",Degree:"4"});
+  expect(f.execute).not.toHaveBeenCalled();
+  expect(f.ui.text("Count=bad")).toBe(true);
+  expect(f.mode()?.options).toEqual({Count:"12",Degree:"4"});
+  f.ui.text("Degree=5");await tick();
+  const edit={type:"curve_edit",edits:[{operation:"rebuild_curves",sources:["original"],count:12,degree:5}]};
+  expect(f.peek).toHaveBeenLastCalledWith(lease,edit);
+  expect(f.execute).not.toHaveBeenCalled();
+  await f.ui.finish();
+  expect(f.execute.mock.calls).toEqual([[lease,edit]]);
+});
+
+it("admits only native ready curve displays of the same stable source IDs for Rebuild",()=>{
+  const plan=m2PreviewPlan({type:"curve_edit",edits:[{operation:"rebuild_curves",sources:["line-a","line-b"],count:4,degree:3}]});
+  expect(plan).toBeDefined();
+  expect(m2PreviewIds(plan!,{upserted:["line-b"],removed:[]})).toEqual(["line-b"]);
+  expect(m2PreviewIds(plan!,{upserted:["copy"],removed:[]})).toBeUndefined();
+  expect(m2PreviewIds(plan!,{upserted:["line-b"],removed:["line-b"]})).toBeUndefined();
+  expect(m2PreviewRows(plan!,["line-b"],[{entityId:"line-b",display:{kind:"curve",status:"ready"}}])).toBe(true);
+  expect(m2PreviewRows(plan!,["line-b"],[{entityId:"line-b",display:{kind:"curve",status:"unavailable"}}])).toBe(false);
 });

@@ -181,7 +181,25 @@ fn validate(curve: Curve2D, op: &'static str) -> R<()> {
     Ok(())
 }
 
-fn offset_line(start: Point2, end: Point2, distance: f64, op: &'static str) -> R<Curve2D> {
+// Match the session's 1 nm model tolerance for authored line coordinates,
+// without changing the exact arithmetic used for topology predicates.
+const LINE_EDIT_TOLERANCE: f64 = 1e-9;
+
+fn rounded_add(a: f64, b: f64) -> (f64, f64) {
+    let value = a + b;
+    let v = value - a;
+    (value, (a - (value - v)) + (b - v))
+}
+
+fn line_result(point: Point2, residual: Point2, op: &'static str) -> R<Point2> {
+    let error2 = residual[0] * residual[0] + residual[1] * residual[1];
+    if !finite(point) || !(error2 <= LINE_EDIT_TOLERANCE * LINE_EDIT_TOLERANCE) {
+        return Err(no(op, "line coordinates exceed model precision"));
+    }
+    Ok(point.map(|v| if v == 0. { 0. } else { v }))
+}
+
+fn offset_line_exact(start: Point2, end: Point2, distance: f64, op: &'static str) -> R<Curve2D> {
     if let Some(d) = direction(start, end) {
         let left = [-d[1], d[0]];
         return Ok(Curve2D::Line {
@@ -189,9 +207,7 @@ fn offset_line(start: Point2, end: Point2, distance: f64, op: &'static str) -> R
             end: shift(end, left, distance, op)?,
         });
     }
-    // An oblique line is admitted only if its norm and its signed offset
-    // displacement have an exact finite proof, e.g. a 3-4-5 support with
-    // distance 5. sqrt alone is not a certificate.
+    // Preserve the original exact displacement and addition where possible.
     let dx = sum(end[0], -start[0], op)?;
     let dy = sum(end[1], -start[1], op)?;
     let norm2 = sum(product(dx, dx, op)?, product(dy, dy, op)?, op)?;
@@ -219,6 +235,74 @@ fn offset_line(start: Point2, end: Point2, distance: f64, op: &'static str) -> R
         start: apply(start)?,
         end: apply(end)?,
     })
+}
+
+fn offset_line(start: Point2, end: Point2, distance: f64, op: &'static str) -> R<Curve2D> {
+    // Authored Offset witnesses replay and compare the original geometry
+    // byte-for-byte. Keep the former exact result whenever one exists.
+    if let Ok(legacy_exact) = offset_line_exact(start, end, distance, op) {
+        return Ok(legacy_exact);
+    }
+    let dx = end[0] - start[0];
+    let dy = end[1] - start[1];
+    let scale = dx.abs().max(dy.abs());
+    if !scale.is_finite() || scale == 0. {
+        return Err(no(op, "line direction is not representable"));
+    }
+    let (x, y) = (dx / scale, dy / scale);
+    let norm = (x * x + y * y).sqrt();
+    let delta = [(-y / norm) * distance, (x / norm) * distance];
+    let along = |v: Point2| x.mul_add(v[0], y * v[1]) / norm;
+    let across = |v: Point2| x.mul_add(v[1], -y * v[0]) / norm;
+    let parallel_error = along(delta);
+    let distance_error = across(delta) - distance;
+    let apply = |p: Point2| -> R<Point2> {
+        let (qx, rx) = rounded_add(p[0], delta[0]);
+        let (qy, ry) = rounded_add(p[1], delta[1]);
+        // Account for both the computed normal and the actual rounded
+        // endpoint translation in the source's tangent/normal basis.
+        let rounding = [rx, ry];
+        let q = line_result(
+            [qx, qy],
+            [parallel_error - along(rounding), distance_error - across(rounding)],
+            op,
+        )?;
+        if q == p {
+            return Err(no(op, "offset vanishes at a line endpoint"));
+        }
+        Ok(q)
+    };
+    let (a, b) = (apply(start)?, apply(end)?);
+    if a == b {
+        return Err(deg(op, "offset collapses the line"));
+    }
+    Ok(Curve2D::Line { start: a, end: b })
+}
+
+fn trim_line_point(start: Point2, end: Point2, t: f64, op: &'static str) -> R<Point2> {
+    if t == 0. {
+        return Ok(start);
+    }
+    if t == 1. {
+        return Ok(end);
+    }
+    // Anchor at the nearer endpoint. Account for the actual roundoff of
+    // the subtraction, scaled displacement, and world-coordinate addition.
+    let (a, b, u) = if t <= 0.5 {
+        (start, end, t)
+    } else {
+        (end, start, 1. - t)
+    };
+    let coordinate = |i: usize| {
+        let (delta, delta_err) = rounded_add(b[i], -a[i]);
+        let scaled = delta * u;
+        let mul_err = delta.mul_add(u, -scaled);
+        let (p, add_err) = rounded_add(a[i], scaled);
+        rounded_add(p, (add_err + mul_err) + delta_err * u)
+    };
+    let (x, rx) = coordinate(0);
+    let (y, ry) = coordinate(1);
+    line_result([x, y], [rx, ry], op)
 }
 
 /// Positive distance is left-of-travel, inward for forward circles/arcs.
@@ -288,21 +372,15 @@ pub fn trim_curve_2d(curve: Curve2D, from: f64, to: f64) -> R<Curve2D> {
     }
     match curve {
         Curve2D::Line { start, end } => {
-            let at = |t| -> R<Point2> {
-                if t == 0. {
-                    return Ok(start);
-                }
-                if t == 1. {
-                    return Ok(end);
-                }
-                let coordinate =
-                    |i: usize| sum(start[i], product(sum(end[i], -start[i], OP)?, t, OP)?, OP);
-                Ok([coordinate(0)?, coordinate(1)?])
-            };
-            Ok(Curve2D::Line {
-                start: at(from)?,
-                end: at(to)?,
-            })
+            let a = trim_line_point(start, end, from, OP)?;
+            let b = trim_line_point(start, end, to, OP)?;
+            if a == b {
+                return Err(deg(OP, "trim interval collapses at model precision"));
+            }
+            if a == start && b == end {
+                return Err(no(OP, "trim has no representable endpoint change"));
+            }
+            Ok(Curve2D::Line { start: a, end: b })
         }
         Curve2D::Circle {
             center,

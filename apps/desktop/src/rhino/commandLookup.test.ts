@@ -52,7 +52,8 @@ it("preserves raw unit suffixes and resolves aliases to the owner-specific metad
   expect(resolveCommandInput("Split")?.options).toEqual({ Axis: "z", Point: "0,0,0" });
 });
 
-it.each([["A","Arc"],["IC","InterpCrv"],["EXD","Extend"],["X","Explode"],["SP","Split"],["TR","Trim"]])(
+it.each([["A","Arc"],["IC","InterpCrv"],["EXD","Extend"],["X","Explode"],["ex","Explode"],
+  ["Extrude","ExtrudeCrv"],["Ext","ExtrudeCrv"],["SP","Split"],["TR","Trim"]])(
   "resolves %s to %s in legacy and exact command catalogs",
   (alias, name) => {
     expect(findCommandSpec(alias)?.name).toBe(name);
