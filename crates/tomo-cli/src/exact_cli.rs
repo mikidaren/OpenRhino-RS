@@ -776,7 +776,7 @@ pub(crate) use native_3dm_cli::{run_export as run_3dm_export, run_import as run_
 
 #[path = "native_dwg_reference_cli.rs"]
 mod native_dwg_reference_cli;
-pub(crate) use native_dwg_reference_cli::{inspect as run_dwg_reference_inspect,import as run_dwg_reference_import};
+pub(crate) use native_dwg_reference_cli::{inspect as run_dwg_reference_inspect,import as run_dwg_reference_import,project as run_dwg_reference_project};
 #[path = "native_dxf_cli.rs"]
 mod native_dxf_cli;
 pub(crate) use native_dxf_cli::{
