@@ -2,7 +2,7 @@ import {exactBatchPostSelectV2} from "./viewportPickController";
 import { isCurrentViewportGesture, viewportInteractionGeneration, viewportInteractionProfile } from "../rhino/interactionPreference";
 import { createWorkspaceGroupClickSeries } from "../rhino/workspaceInteractionDraft";
 import * as THREE from "three";
-import { applyPaneMouseProfile } from "./cameraController";
+import { applyPaneMouseProfile,settleCameraForExactPick } from "./cameraController";
 import { isSubObjectPick, sketchUpSelectModifier } from "./selectionGesture";
 import { isOrbitDrag, shouldCtrlDolly, type InteractionProfile } from "./interactionProfile";
 import type { NativeBlockClickV2, PointerFlowHost } from "./viewportPointerPorts";
@@ -97,6 +97,8 @@ export function createPointerPress(
       canvas.focus({ preventScroll: true });
     const active = panesRef.current.get(pane ?? activePaneRef.current);
     if (active) applyPaneMouseProfile(active.controls, active.preset, capturedProfile);
+    if(active&&capturedProfile==="rhino"&&e.button===0&&e.target===canvas&&!e.altKey&&exactBinding.current&&
+        (exactBinding.current.orderedPicking||(e.ctrlKey||e.metaKey)&&e.shiftKey))settleCameraForExactPick(active);
     if (shouldCtrlDolly(capturedProfile, e)) {
       ctrlDollyRef.current = { pane: pane ?? activePaneRef.current, lastY: e.clientY };
       updateControlsEnabled();
@@ -123,9 +125,10 @@ export function createPointerPress(
     const gumballRightHit = e.button === 2 && !e.altKey && !ctrlKey && !e.shiftKey &&
       !interactiveAtDown && !sessionRef.current && !grabbedGumball &&
       !!gumballRef.current?.pick(e.clientX, e.clientY);
+    const edgeFeaturePick=capturedProfile==="rhino"&&exactBinding.current?.componentPicking==="edge";
     const ctrlShiftSub = e.button === 0 && !interactiveAtDown && !grabbedGumball &&
-      isSubObjectPick({ctrlKey,shiftKey:e.shiftKey},capturedProfile,!!nativeSubDRef.current.postSelect);
-    const exactComponentDrag = ctrlShiftSub && capturedProfile==="rhino" && ctrlKey && e.shiftKey && !e.altKey &&
+      (edgeFeaturePick||isSubObjectPick({ctrlKey,shiftKey:e.shiftKey},capturedProfile,!!nativeSubDRef.current.postSelect));
+    const exactComponentDrag = ctrlShiftSub && capturedProfile==="rhino" && (edgeFeaturePick||ctrlKey && e.shiftKey) && !e.altKey &&
       !sessionRef.current && !nativeSubDRef.current.postSelect && !!exactBinding.current?.pickedComponents && !!exactBinding.current.view.caches.length;
     // PointsOn grips never claim an idle edge marquee chord.
     if (e.button === 0 && !grabbedGumball && !interactiveAtDown && pointsOnRef.current && !exactComponentDrag &&

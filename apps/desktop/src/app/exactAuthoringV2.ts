@@ -10,7 +10,8 @@ import type {ExactSurfaceFeatureV2,PreparedSurfaceV2} from "./exactSurfacePickTo
 import {decodeExactPlanarProfileV2} from "./exactProfileV2";
 import {decodeExactMeasurementV2,prepareExactMeasurementV2} from "./exactMeasurementV2";
 import {hasKernelReadDeltaFieldsV2,type KernelReadProjectionV2} from "./kernelReadProjectionV2";
-import {exactBooleanPreviewScopeV2,readExactBooleanPreviewReceiptV2,type ExactBooleanPreviewReceiptV2,
+import type {ExactEdgeFeatureBatchV2} from "./exactSolidFeatureV2";
+import {exactBooleanPreviewScopeV2,exactEdgePreviewScopeV2,readExactBooleanPreviewReceiptV2,type ExactBooleanPreviewReceiptV2,
   type ExactBooleanReplacementCommandV2} from "./exactBooleanPreviewReceiptV2";
 export type {ExactBooleanReplacementCommandV2} from "./exactBooleanPreviewReceiptV2";
 
@@ -21,10 +22,10 @@ export type ExactPreviewLeaseV2 = PreviewOwnerV2 & Readonly<{bodyId:string}>;
 export type ExactPreviewOutputV2 = Readonly<{id:string;kind:"body"|"curve"|"point"}>;
 export type ExactPreviewOutputsLeaseV2 = PreviewOwnerV2 & Readonly<{outputs:readonly ExactPreviewOutputV2[];boundOffset?:BoundOffsetBindingV2}>;
 /** A distinct replacement contract; additive previews cannot acknowledge or commit it. */
-export type ExactUnionPreviewLeaseV2 = ExactPreviewOutputsLeaseV2 & Readonly<{unionOperands:readonly string[];maskedIds?:readonly string[]}>;
+export type ExactUnionPreviewLeaseV2 = ExactPreviewOutputsLeaseV2 & Readonly<{unionOperands:readonly string[];maskedIds?:readonly string[];edgeFeature?:true}>;
 type PreviewTokenV2 = ExactPreviewLeaseV2 | ExactPreviewOutputsLeaseV2 | ExactUnionPreviewLeaseV2;
 type SinglePreviewTargetV2 = {bodyId:string;layerPeekKind?:ExactPreviewOutputV2["kind"];curveSources?:readonly string[];m2?:NonNullable<ReturnType<typeof m2PreviewPlan>>};
-type MultiPreviewTargetV2 = Pick<ExactPreviewOutputsLeaseV2,"outputs">&{boundSource?:BoundOffsetSourceV2;stillCurrent:()=>boolean;unionOperands?:readonly string[];booleanScope?:NonNullable<ReturnType<typeof exactBooleanPreviewScopeV2>>;extrude?:ExactExtrudeBatchExpectedV2};
+type MultiPreviewTargetV2 = Pick<ExactPreviewOutputsLeaseV2,"outputs">&{boundSource?:BoundOffsetSourceV2;stillCurrent:()=>boolean;unionOperands?:readonly string[];booleanScope?:NonNullable<ReturnType<typeof exactBooleanPreviewScopeV2>|ReturnType<typeof exactEdgePreviewScopeV2>>;extrude?:ExactExtrudeBatchExpectedV2};
 type UnionPreviewTargetV2 = MultiPreviewTargetV2 & {unionOperands:readonly string[]};
 type OffsetSideReadV2 = {previewLease:WirePreviewLeaseV2;source:string;pick:readonly [number,number]};
 type PreviewReadV2 = {previewLease:WirePreviewLeaseV2}&({entityId:string}|{entityIds:readonly string[]});
@@ -495,7 +496,8 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     const replacement=scope?readExactBooleanPreviewReceiptV2(scope,changed,EXACT_PREVIEW_OUTPUT_LIMIT_V2):undefined;
     if(scope){
       if(!replacement||!("outputs" in pending))return rejectPreview("invalidPreviewTarget");
-      pending=Object.freeze({...pending,outputs:replacement.outputs,maskedIds:replacement.maskedIds});
+      pending=Object.freeze({...pending,outputs:replacement.outputs,maskedIds:replacement.maskedIds,
+        ...((scope.command.type==="fillet_edges"||scope.command.type==="chamfer_edges")?{edgeFeature:true as const}:{})});
       activePreview.lease=pending;activePreview.booleanReceipt=replacement;
     }
     const bound="outputs" in target?target.boundSource:undefined;
@@ -588,6 +590,12 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       source:KernelReadProjectionV2,stillCurrent:()=>boolean,signal?:AbortSignal):Promise<ExactPreviewOutcomeV2<T,ExactUnionPreviewLeaseV2>> {
     const scope=source===(committed?.projection as unknown)?exactBooleanPreviewScopeV2(command,source):undefined;
     if(typeof stillCurrent!=="function"||!scope)return Promise.resolve(rejected("invalidPreviewTarget"));
+    return previewTarget(expected,owner,{outputs:[],unionOperands:scope.operands,booleanScope:scope,stillCurrent},scope.command,signal);
+  }
+  function previewEdgeReplacement(expected:ExactAuthoringLeaseV2,owner:string,command:ExactEdgeFeatureBatchV2,
+      source:KernelReadProjectionV2,stillCurrent:()=>boolean,signal?:AbortSignal):Promise<ExactPreviewOutcomeV2<T,ExactUnionPreviewLeaseV2>> {
+    const scope=source===(committed?.projection as unknown)?exactEdgePreviewScopeV2(command,source):undefined;
+    if(typeof stillCurrent!=="function"||!scope||scope.operands.length>EXACT_PREVIEW_OUTPUT_LIMIT_V2)return Promise.resolve(rejected("invalidPreviewTarget"));
     return previewTarget(expected,owner,{outputs:[],unionOperands:scope.operands,booleanScope:scope,stillCurrent},scope.command,signal);
   }
   /** A hover is only a targeted connector read; close the native lease before
@@ -796,5 +804,5 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     settle("closed");
     return {kind:"closed",revision};
   }
-  return {open,stageOpen,refresh,applyTomoAi,acceptDxf,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,previewUnionReplacement,previewBooleanReplacement,markPreviewUnionReplacementRendered,commitPreviewUnionReplacement,peekCornerConnector,peekOffsetCurve,prepareOffsetPair,peekLayerBox,peekLayerBody,peekLayerGeometry,peekM2,peekExtrudeOutputs,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
+  return {open,stageOpen,refresh,applyTomoAi,acceptDxf,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,previewUnionReplacement,previewBooleanReplacement,previewEdgeReplacement,markPreviewUnionReplacementRendered,commitPreviewUnionReplacement,peekCornerConnector,peekOffsetCurve,prepareOffsetPair,peekLayerBox,peekLayerBody,peekLayerGeometry,peekM2,peekExtrudeOutputs,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
 }

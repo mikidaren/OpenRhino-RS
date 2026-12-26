@@ -482,6 +482,10 @@ impl KernelSessionV2 {
             Cap { target, new_face } => self.edit_body(target.body, |b| {
                 edit::cap(b, &target.edge, new_face, GEOMETRY_TOLERANCE)
             }),
+            FilletEdges { members } => self.prepare_edge_features(members.into_iter().map(|m|
+                (m.target,m.radius,m.new_face)), super::super::fillet::edge_fillet::fillet_edges),
+            ChamferEdges { members } => self.prepare_edge_features(members.into_iter().map(|m|
+                (m.target,m.distance,m.new_face)), super::super::fillet::edge_chamfer::chamfer_edges),
             FilletEdge { target, radius, new_face } => {
                 valid_id(&new_face.0, "fillet face")?;
                 self.edit_body(target.body, |b| {

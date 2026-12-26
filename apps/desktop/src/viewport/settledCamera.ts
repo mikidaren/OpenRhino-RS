@@ -19,3 +19,23 @@ export function createCameraSettledCheck() {
     return false;
   };
 }
+
+/** Snapshot the actual rendered pose against a fixed baseline. OrbitControls
+ * can recompute an identical visible pose by a few binary64 ULPs each frame
+ * (observed 7e-15m / 2e-16 quaternion). Do not invalidate a genuine GPU
+ * result for that numerical noise. These are the existing physical settled
+ * camera bounds, not a rolling comparison: translation beyond 1nm or any
+ * rotation/matrix term beyond 1e-10 revokes the capture. Projection is exact. */
+export function captureRenderedCameraPoseV2(camera:Camera):()=>boolean{
+  const position=camera.position.clone(),rotation=camera.quaternion.clone();
+  const world=camera.matrixWorld.clone(),projection=camera.projectionMatrix.clone();
+  const within=(a:number,b:number,limit:number)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<limit;
+  return ()=>{
+    const q=camera.quaternion;
+    return position.distanceToSquared(camera.position)<1e-18&&
+      within(rotation.x,q.x,1e-10)&&within(rotation.y,q.y,1e-10)&&
+      within(rotation.z,q.z,1e-10)&&within(rotation.w,q.w,1e-10)&&
+      world.elements.every((value,i)=>within(value,camera.matrixWorld.elements[i]!,i>=12&&i<=14?1e-9:1e-10))&&
+      projection.equals(camera.projectionMatrix);
+  };
+}

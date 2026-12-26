@@ -779,6 +779,16 @@ pub fn cap(
     new_face: FaceId,
     tolerance: f64,
 ) -> R<EditedBody> {
+    cap_with_section_plane(body, free_edge, new_face, tolerance, None)
+}
+
+fn cap_with_section_plane(
+    body: &BrepBodyV2,
+    free_edge: &EdgeId,
+    new_face: FaceId,
+    tolerance: f64,
+    section_plane: Option<Plane>,
+) -> R<EditedBody> {
     let g = Graph::build(body, tolerance)?;
     g.edge(free_edge)?;
     if !matches!(body.shells.as_slice(), [s] if s.kind == ShellKind::Open)
@@ -823,7 +833,22 @@ pub fn cap(
             body.vertices[g.vertices[a]].position
         })
         .collect::<Vec<_>>();
-    let (frame, uv, domain) = cap_chart(&points, tolerance)?;
+    let (frame, uv, domain) = if let Some(frame) = section_plane {
+        // The bevel already owns a mathematical support plane. Its shared
+        // line/plane intersections have been certified against that plane.
+        // Preserve the actual vertices and project only the cap chart.
+        let uv = points.iter().map(|&p| projected(frame,p,tolerance,CAP)).collect::<R<Vec<_>>>()?;
+        let area: f64 = uv.iter().zip(uv.iter().cycle().skip(1))
+            .map(|(a,b)| a[0]*b[1]-b[0]*a[1]).sum();
+        if !area.is_finite() || area <= 0. {
+            return Err(unstable(CAP,"bevel section does not wind positively"));
+        }
+        let ranges = [0,1].map(|k| ParameterRange {
+            min:uv.iter().map(|u|u[k]).fold(f64::INFINITY,f64::min),
+            max:uv.iter().map(|u|u[k]).fold(f64::NEG_INFINITY,f64::max),
+        });
+        (frame,uv,SurfaceDomain{u:ranges[0],v:ranges[1]})
+    } else { cap_chart(&points, tolerance)? };
     let caps = (0..cycle.len())
         .map(|i| CoedgeId(format!("{}/cap-use/{i}", new_face.0)))
         .collect::<Vec<_>>();
@@ -1269,6 +1294,7 @@ fn clip_half(
     section: &FaceId,
     t: f64,
     on: Option<&BTreeSet<VertexId>>,
+    section_plane: Option<Plane>,
 ) -> R<BrepBodyV2> {
     let vs: BTreeMap<_, _> = source
         .vertices
@@ -1431,7 +1457,7 @@ fn clip_half(
         .ok_or_else(|| unsupported(SPLIT, "no closed section cycle"))?;
     // The proven cap adds only new section use records and checks positive
     // volume, closure, connectedness and the output analytic geometry.
-    Ok(cap(&out, seed, section.clone(), t)?.body)
+    Ok(cap_with_section_plane(&out, seed, section.clone(), t, section_plane)?.body)
 }
 
 fn split_lineage(
@@ -1592,6 +1618,7 @@ pub fn split_plane(
         &section_face,
         tolerance,
         None,
+        None,
     )?;
     let positive = clip_half(
         body,
@@ -1601,6 +1628,7 @@ pub fn split_plane(
         &crossings,
         &section_face,
         tolerance,
+        None,
         None,
     )?;
     let evolution = split_lineage(body, &negative, &positive);
@@ -1752,7 +1780,70 @@ pub(super) fn clip_convex_owned_plane_allow_exact_contact(
         &section,
         t,
         Some(&on),
+        None,
     )
+}
+
+/// Engineering feature only: clip an owned convex bevel against its
+/// original support plane, with 1e-9-scale metric incidence. The strict
+/// split and CAP protocols above retain their exact determinant contracts.
+pub(super) fn clip_convex_owned_bevel(body: &BrepBodyV2, cut: Plane, section: FaceId, t: f64) -> R<BrepBodyV2> {
+    let g = Graph::build(body,t)?;
+    RigidPlacement::try_from(cut)?;
+    convex_shell(body,&g,t)?;
+    if section.0.trim().is_empty() || g.faces.contains_key(&section)
+        || g.loops.contains_key(&LoopId(format!("{}/cap-loop",section.0))) {
+        return Err(parameter("section_face","fresh nonempty bevel face required"));
+    }
+    let mut on=BTreeSet::new();
+    let mut kept=BTreeSet::new();
+    let mut distances=BTreeMap::new();
+    let mut positive=false;
+    let mut negative=false;
+    for v in &body.vertices {
+        let delta=v.position-cut.origin;
+        let d=dot(delta,cut.normal);
+        if !d.is_finite() {return Err(unstable(SPLIT,"non-finite bevel incidence"));}
+        if dot_matches(delta,cut.normal,0.,t) {
+            on.insert(v.id.clone());
+            kept.insert(v.id.clone());
+            distances.insert(v.id.clone(),0.);
+        }else {
+            let d=split_signed(v.position,cut,t)?;
+            if d<0. {kept.insert(v.id.clone());negative=true;} else {positive=true;}
+            distances.insert(v.id.clone(),d);
+        }
+    }
+    if !positive || !negative {return Err(unsupported(SPLIT,"bevel does not separate positive material"));}
+    let mut crossings=BTreeMap::new();
+    for e in &body.edges {
+        let da=distances[&e.start];
+        let dz=distances[&e.end];
+        if da==0. || dz==0. || da.signum()==dz.signum() {continue;}
+        let a=body.vertices[g.vertices[&e.start]].position;
+        let z=body.vertices[g.vertices[&e.end]].position;
+        let dv=z-a;
+        let w=da/(da-dz);
+        if !w.is_finite() || !(0.<w && w<1.) {return Err(unstable(SPLIT,"invalid bevel crossing parameter"));}
+        let q=Vec3::new(dv.x.mul_add(w,a.x),dv.y.mul_add(w,a.y),dv.z.mul_add(w,a.z));
+        let axis=unit(dv).ok_or_else(||unstable(SPLIT,"collapsed bevel source line"))?;
+        let offset=q-a;
+        let line_residual=cross(offset,axis).length();
+        let roundoff=64.*f64::EPSILON * max_abs(a).max(max_abs(z)).max(max_abs(q));
+        if !finite(q) || !line_residual.is_finite() || line_residual+roundoff>t
+            || q.distance(a)<=t || q.distance(z)<=t || !dot_matches(q-cut.origin,cut.normal,0.,t) {
+            return Err(unstable(SPLIT,"bevel crossing cannot certify both owned supports"));
+        }
+        let id=VertexId(format!("{}/section-vertex/{}",section.0,e.id.0));
+        if g.vertices.contains_key(&id) {return Err(BrepV2Error::DuplicateId(TopologyId::Vertex(id)));}
+        on.insert(id.clone());
+        crossings.insert(e.id.clone(),Vertex{id,position:q});
+    }
+    for i in 0..body.edges.len()+crossings.len() {
+        let id=CoedgeId(format!("{}/cap-use/{i}",section.0));
+        if g.coedges.contains_key(&id) {return Err(BrepV2Error::DuplicateId(TopologyId::Coedge(id)));}
+    }
+    clip_half(body,&g,body.id.clone(),&kept,&crossings,&section,t,Some(&on),Some(cut))
 }
 
 #[cfg(test)]

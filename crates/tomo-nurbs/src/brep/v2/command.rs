@@ -27,6 +27,24 @@ pub struct EdgeTargetV2 {
     pub edge: EdgeId,
 }
 
+/// Each edge addresses the original native body-local topology. The batch
+/// applies per-edge engineering radii in metres as one native transaction.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FilletEdgeMemberV2 {
+    pub target: EdgeTargetV2,
+    pub radius: f64,
+    pub new_face: FaceId,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChamferEdgeMemberV2 {
+    pub target: EdgeTargetV2,
+    pub distance: f64,
+    pub new_face: FaceId,
+}
+
 /// Explicit two-stage selection for solid Booleans. Split preserves cutters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -670,6 +688,9 @@ pub enum KernelCommandV2 {
         radius: f64,
         new_face: FaceId,
     },
+    /// All supplied original edges, across one or more bodies, form one
+    /// native edit. No intermediate body replacement is published.
+    FilletEdges { members: Vec<FilletEdgeMemberV2> },
     /// Ordered durable edge IDs of one connected rolling-radius chain.
     FilletEdgeChain {
         body: BodyId,
@@ -691,6 +712,8 @@ pub enum KernelCommandV2 {
         distance: f64,
         new_face: FaceId,
     },
+    /// Equal-setback bevels of multiple original native edges.
+    ChamferEdges { members: Vec<ChamferEdgeMemberV2> },
     /// Atomic three-rail chamfer based on original selected supports.
     ChamferEdgeStar {body:BodyId,members:Vec<super::fillet::edge_chamfer::ChamferStarMemberV2>,#[serde(default)] corner_face:Option<FaceId>},
     /// Inward shell thickness in metres. The face list, when supplied, names
@@ -960,7 +983,7 @@ impl KernelCommandV2 {
             | Copy { .. } | ArrayLinear { .. } | ArrayPolar { .. } | ArrayCrv { .. } | OffsetFace { .. } | PartitionFaceRect { .. } | InsetFace { .. } | PushPull { .. } | PushPullWithMode { .. } | MoveEdge { .. }
             | Cap { .. } | Boolean { .. } | BooleanMany { .. } | BooleanSets { .. } | SplitSolid { .. } | CutOpening { .. } | CutPlanarWallOpening { .. } | MovePlanarWallOpening { .. } | CutPlanarWallOpeningMm { .. } | MovePlanarWallOpeningMm { .. }
             | SplitMixedSurfaces { .. } | SplitHeightfieldByPlane { .. }
-            | FilletEdge { .. } | FilletEdgeChain { .. } | VariableFilletEdge { .. } | ChamferEdge { .. } | ChamferEdgeStar { .. }
+            | FilletEdge { .. } | FilletEdges { .. } | FilletEdgeChain { .. } | VariableFilletEdge { .. } | ChamferEdge { .. } | ChamferEdges { .. } | ChamferEdgeStar { .. }
             | ShellSolid { .. } | ShellWithOpenings { .. } | ShellBetween { .. }
             | ShellSupportOffsets { .. } | ShellSupportOffsetsWithOpenings { .. } | OffsetSolid { .. }
             | SplitPlane { .. } | Undo {} | Redo {} => true,

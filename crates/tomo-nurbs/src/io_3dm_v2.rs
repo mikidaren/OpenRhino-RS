@@ -246,7 +246,14 @@ fn verify_encoded_native_document(session: &KernelSessionV2, bytes: &[u8]) -> R<
     graph.source_omissions = expected.source_omissions.clone();
     if graph != *expected
         || entities.len() != session.entities().count()
-        || entities.iter().any(|e| session.entity(&e.id()) != Some(e))
+        || entities.iter().any(|e| match session.entity(&e.id()) {
+            Some(source) if source==e=>false,
+            Some(KernelEntityV2::Body{body:source})=>match e {
+                KernelEntityV2::Body{body:readback}=>!authored_identity::verified_world_baked_equivalent(source,readback),
+                _=>true,
+            },
+            _=>true,
+        })
     {
         return Err(unsupported(
             "native round-trip would change document information or persistent geometry",
@@ -287,6 +294,7 @@ pub struct Native3dmLayer {
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub enum Native3dmFaceSupport {
     Nurbs(NurbsSurface),
+    SweptArc { profile: Curve3D, displacement: Vec3 },
     Plane {
         plane_m: tomo_geom::Plane,
         u_domain: [f64; 2],
@@ -977,7 +985,7 @@ fn object(c: Chunk<'_>, unit: Option<u32>, version:u32, identity_budget:&mut u64
     };
     let restored_entity=match (hint,&mut geometry) {
         (Some(value),Native3dmGeometry::Body(body))=>Some(authored_identity::Identity::restore(&value,id,units,class_bytes,body)?),
-        (Some(_),_)=>return Err(unsupported("authored identity requires a strict planar B-Rep")),
+        (Some(_),_)=>return Err(unsupported("authored identity requires a native B-Rep")),
         _=>None,
     };
     Ok(Native3dmObject {

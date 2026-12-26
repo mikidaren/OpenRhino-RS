@@ -1,4 +1,5 @@
 import {watchUnionVisibleSamplesV2} from "./unionVisibleSamplesV2";
+import {captureRenderedCameraPoseV2} from "./settledCamera";
 import * as THREE from "three";
 import type {ExactUnionPreviewLeaseV2} from "../app/exactAuthoringV2";
 import type {KernelReadProjectionV2} from "../app/kernelReadProjectionV2";
@@ -18,13 +19,11 @@ function emptyFrameProof(renderer:THREE.WebGLRenderer,camera:THREE.Camera,owned:
   const canvas=renderer.domElement,gl=renderer.getContext();
   if(!canvas?.isConnected||!canvas.width||!canvas.height||gl.isContextLost())return;
   const {x,y,width,height}=canvas.getBoundingClientRect(),w=canvas.width,h=canvas.height;
-  const world=camera.matrixWorld.clone(),projection=camera.projectionMatrix.clone();
-  const position=camera.position.clone(),rotation=camera.quaternion.clone();
+  const poseCurrent=captureRenderedCameraPoseV2(camera);
   if(width<=0||height<=0)return;
   const current=()=>{
     if(!owned()||!canvas.isConnected||gl.isContextLost()||canvas.ownerDocument.visibilityState==="hidden"||
-      canvas.width!==w||canvas.height!==h||!position.equals(camera.position)||!rotation.equals(camera.quaternion)||
-      !world.equals(camera.matrixWorld)||!projection.equals(camera.projectionMatrix))return false;
+      canvas.width!==w||canvas.height!==h||!poseCurrent())return false;
     const r=canvas.getBoundingClientRect();return r.x===x&&r.y===y&&r.width===width&&r.height===height;
   };
   return current()?current:undefined;
@@ -79,7 +78,7 @@ export function mountExactUnionReplacementV2(scene:THREE.Scene|null,display:Kern
   // its true position as visible context while allowing each enclosed output
   // to establish independent depth-sample proof.
   const retained=native?unionOperands.filter(id=>!masked.includes(id)):[];
-  const mask=display.maskUnionReplacementV2(view,masked,retired,native,retained);
+  const mask=display.maskUnionReplacementV2(view,masked,retired,native,retained,lease.edgeFeature===true);
   if(!mask){
     disposeResidents();
     queueMicrotask(()=>overlay.retired(native?"Could not display the source solids. Check their visibility and try again.":

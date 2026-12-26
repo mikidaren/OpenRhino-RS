@@ -442,7 +442,19 @@ mod tests {
             .import_document_atomic_at(0, g, vec![src.clone()])
             .unwrap();
         let before = source.export_checkpoint_json().unwrap();
-        assert!(write_native_3dm_document(&source, Native3dmWriteVersion::V8).is_err());
+        // Editable 3DM can now preserve the genuine rigidly placed face edit
+        // as a world-space B-Rep, without fabricating a Block or tessellation.
+        let bytes=write_native_3dm_document(&source,Native3dmWriteVersion::V8).unwrap();
+        let mut direct=KernelSessionV2::new("direct-cold").unwrap();
+        import_native_3dm_document_at(&bytes,&mut direct,0).unwrap();
+        let direct_body=direct.body(&src.id()).unwrap();
+        let world=super::super::authored_identity::to_world(b).unwrap();
+        crate::brep::v2::validate::validate(direct_body,1e-9).unwrap();
+        assert_eq!(direct.document_graph().unwrap().objects,source.document_graph().unwrap().objects);
+        assert_eq!(direct_body.vertices.iter().map(|v|&v.id).collect::<Vec<_>>(),world.vertices.iter().map(|v|&v.id).collect::<Vec<_>>());
+        let actual_world=super::super::authored_identity::to_world(direct_body).unwrap();
+        for (a,z) in actual_world.vertices.iter().zip(&world.vertices){assert!(a.position.distance(z.position)<1e-9);}
+        assert!((crate::brep::v2::measure::measure(direct_body).unwrap().volume-crate::brep::v2::measure::measure(b).unwrap().volume).abs()<1e-9);
         let out = write_native_3dm_exchange_copy(&source, Native3dmWriteVersion::V8).unwrap();
         assert_eq!(out.added_placement_definitions, 1);
         assert_eq!(out.identities.len(), 1);

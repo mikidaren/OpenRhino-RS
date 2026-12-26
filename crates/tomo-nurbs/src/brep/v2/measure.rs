@@ -146,6 +146,9 @@ fn relative_properties(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2E
     if super::subd_limit::periodic::candidate(b) {
         return Err(unsupported("measure","closed periodic polynomial surface area requires certified area interval"));
     }
+    if super::fillet::edge_fillet_rim::candidate(b) {
+        return super::fillet::edge_fillet_rim::certificate(b,t)?.properties(b);
+    }
     if super::fillet::spherical_star::candidate(b) {
         return super::fillet::spherical_star::properties(b,t);
     }

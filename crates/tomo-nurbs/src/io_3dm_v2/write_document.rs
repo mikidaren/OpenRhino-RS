@@ -690,7 +690,9 @@ fn object(
                     }
                 };
                 let hint_body=match e{
-                    KernelEntityV2::Body{body} if e.id().0!=entity_text(r.archive) && r.mode!=DocumentObjectModeV2::DefinitionMember=>Some(body),
+                    KernelEntityV2::Body{body} if r.mode!=DocumentObjectModeV2::DefinitionMember &&
+                        (e.id().0!=entity_text(r.archive) ||
+                        (matches!(&geometry,Native3dmGeometry::Body(_))&&super::authored_identity::requires_root_identity(body,r.archive)))=>Some(body),
                     _=>None,
                 };
                 let geometry=match hint_body{

@@ -6,7 +6,7 @@ use crate::brep::v2::{
     edit::{self, EditedBody},
     *,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::{Plane, Vec3};
 
 type ResultV2<T> = Result<T, BrepV2Error>;
@@ -70,6 +70,10 @@ pub(super) fn lineage(before: &BrepBodyV2, after: &BrepBodyV2) -> TopologyEvolut
 // reconstructed. Author the *new* planar face in that same stable frame.
 // Existing face charts and existing edge parameters are left untouched.
 fn stable_bevel_chart(b: &mut BrepBodyV2, id: &FaceId, cut: Plane, t: f64) -> ResultV2<()> {
+    bevel_chart(b,id,cut,t,true)
+}
+
+fn bevel_chart(b: &mut BrepBodyV2, id: &FaceId, cut: Plane, t: f64, exact: bool) -> ResultV2<()> {
     const OP: &str = "chamfer_edge";
     let fi = b
         .faces
@@ -107,12 +111,13 @@ fn stable_bevel_chart(b: &mut BrepBodyV2, id: &FaceId, cut: Plane, t: f64) -> Re
         }
         chart = next;
     }
-    if canon(chart) != chart {
+    if exact && canon(chart) != chart {
         return Err(ill(
             OP,
             "new bevel plane has no stable orthonormal output chart",
         ));
     }
+    RigidPlacement::try_from(chart)?;
     let lid = b.faces[fi]
         .outer_loop
         .as_ref()
@@ -257,7 +262,6 @@ pub fn chamfer_edge(
     new_face: FaceId,
     tolerance: f64,
 ) -> ResultV2<EditedBody> {
-    const OP: &str = "chamfer_edge";
     validate::validate(body, tolerance)?;
     if !(setback.is_finite() && setback > tolerance) {
         return Err(BrepV2Error::InvalidParameter {
@@ -273,6 +277,16 @@ pub fn chamfer_edge(
     if matches!(rail.curve, Curve3D::Circle { .. }) {
         return chamfer_circular(body, edge, setback, new_face, tolerance);
     }
+    chamfer_edges(body,&[(edge.clone(),setback,new_face)],tolerance)
+}
+
+/// The requested plane is derived from the selected ORIGINAL owned edge.
+fn bevel_plane(body:&BrepBodyV2, edge:&EdgeId, setback:f64, tolerance:f64)->ResultV2<Plane> {
+    const OP:&str="chamfer_edge";
+    if !setback.is_finite() || setback<=tolerance {
+        return Err(BrepV2Error::InvalidParameter{field:"setback",reason:"expected a positive resolvable face distance".into()});
+    }
+    let rail=body.edges.iter().find(|e|&e.id==edge).ok_or_else(||BrepV2Error::MissingReference(TopologyId::Edge(edge.clone())))?;
     let Curve3D::Line { start, end } = rail.curve else {
         return Err(unsupported(OP, "selected edge is not straight"));
     };
@@ -354,36 +368,76 @@ pub fn chamfer_edge(
             }
         }
     }
-    let discard = BodyId(format!("{}:chamfer-discard", body.id.0));
-    let cut_result = edit::split_plane(
-        body,
-        cut,
-        body.id.clone(),
-        discard,
-        new_face.clone(),
-        tolerance,
-    )?;
-    let mut kept = cut_result.negative;
-    stable_bevel_chart(&mut kept, &new_face, cut, tolerance)?;
-    retrim_new_endpoints(body, &mut kept, &new_face, tolerance)?;
-    let retained: BTreeSet<_> = kept.vertices.iter().map(|v| &v.id).collect();
-    if body
-        .vertices
-        .iter()
-        .any(|v| retained.contains(&v.id) == (v.id == rail.start || v.id == rail.end))
-        || kept.edges.iter().any(|e| &e.id == edge)
-        || !kept.faces.iter().any(|f| f.id == new_face)
-    {
-        return Err(unsupported(
-            OP,
-            "setback intersects geometry beyond the selected edge endpoints",
-        ));
+    Ok(cut)
+}
+
+/// Atomically bevel a set of real owned straight edges. All supports are
+/// derived from the untouched source; a shortened or newly created rail
+/// cannot become another requested target during clipping.
+pub fn chamfer_edges(body:&BrepBodyV2,members:&[(EdgeId,f64,FaceId)],tolerance:f64)->ResultV2<EditedBody>{
+    const OP:&str="chamfer_edges";
+    validate::validate(body,tolerance)?;
+    if members.is_empty() {return Err(ill(OP,"select at least one edge"));}
+    let mut selected=BTreeSet::new();
+    let mut new_faces=BTreeSet::new();
+    let mut ends=BTreeSet::new();
+    let mut planes=Vec::new();
+    for (id,setback,face) in members {
+        if face.0.trim().is_empty() || !selected.insert(id.clone()) {
+            return Err(ill(OP,"distinct original edges and fresh bevel faces are required"));
+        }
+        if !new_faces.insert(face.clone()) || body.faces.iter().any(|f|&f.id==face) {
+            return Err(BrepV2Error::DuplicateId(TopologyId::Face(face.clone())));
+        }
+        let rail=body.edges.iter().find(|e|&e.id==id).ok_or_else(||BrepV2Error::MissingReference(TopologyId::Edge(id.clone())))?;
+        ends.extend([rail.start.clone(),rail.end.clone()]);
+        planes.push((face.clone(),bevel_plane(body,id,*setback,tolerance)?));
     }
-    let evolution = lineage(body, &kept);
-    Ok(EditedBody {
-        body: kept,
-        evolution,
-    })
+    // Deterministic original support order, independently of click order.
+    planes.sort_by(|a,b|a.0.cmp(&b.0));
+    let mut kept=body.clone();
+    let mut retired=BTreeSet::new();
+    for (face,cut) in planes {
+        let before=&kept;
+        // Preserve the previously certified degree/STEP charts when the
+        // exact path works. Use only the explicit engineering bevel
+        // certificate when a valid irrational crossing needs rounding.
+        let strict=|| -> ResultV2<BrepBodyV2> {
+            let mut r=if members.len()==1 {
+                let discard=BodyId(format!("{}:chamfer-discard",body.id.0));
+                edit::split_plane(before,cut,body.id.clone(),discard,face.clone(),tolerance)?.negative
+            } else {
+                edit::clip_convex_owned_plane_allow_exact_contact(before,cut,face.clone(),tolerance)?
+            };
+            stable_bevel_chart(&mut r,&face,cut,tolerance)?;
+            retrim_new_endpoints(before,&mut r,&face,tolerance)?;
+            Ok(r)
+        };
+        let next=match strict() {
+            Ok(r)=>r,
+            Err(_)=>{
+                let mut r=edit::clip_convex_owned_bevel(before,cut,face.clone(),tolerance)?;
+                bevel_chart(&mut r,&face,cut,tolerance,false)?;
+                retrim_new_endpoints(before,&mut r,&face,tolerance)?;
+                r
+            }
+        };
+        let past=topology_ids(before);
+        let present=topology_ids(&next);
+        if !present.is_disjoint(&retired){return Err(ill(OP,"retired staged topology cannot reappear"));}
+        retired.extend(past.difference(&present).cloned());
+        kept=next;
+    }
+    let retained:BTreeMap<_,_>=kept.vertices.iter().map(|v|(&v.id,v.position)).collect();
+    if body.vertices.iter().any(|v|if ends.contains(&v.id){retained.contains_key(&v.id)}else{retained.get(&v.id)!=Some(&v.position)})
+        || kept.edges.iter().any(|e|selected.contains(&e.id))
+        || new_faces.iter().any(|id|!kept.faces.iter().any(|f|&f.id==id))
+        || body.faces.iter().any(|f|!kept.faces.iter().any(|g|g.id==f.id)) {
+        return Err(unsupported(OP,"setbacks overlap or remove unrelated support/vertices"));
+    }
+    validate::validate(&kept,tolerance)?;
+    let evolution=lineage(body,&kept);
+    Ok(EditedBody{body:kept,evolution})
 }
 
 #[cfg(test)]

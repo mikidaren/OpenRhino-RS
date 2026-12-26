@@ -22,6 +22,7 @@ pub mod rounded_corner_band;
 pub mod sweep_extrude;
 pub mod extrude_options;
 mod architectural_mm;
+pub(crate) mod stable_angle;
 pub mod validate;
 
 pub mod measure;

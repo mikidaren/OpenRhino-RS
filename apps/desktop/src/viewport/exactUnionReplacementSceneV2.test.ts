@@ -3,6 +3,7 @@ import {describe,it,expect,vi} from "vitest";
 import type {ExactUnionPreviewLeaseV2} from "../app/exactAuthoringV2";
 import type {KernelReadProjectionV2,KernelRenderCacheV2} from "../app/kernelReadProjectionV2";
 import {KernelReadDisplay} from "./kernelReadDisplay";
+import {bindKernelViewportV2} from "../app/kernelViewportV2";
 import {mountExactUnionReplacementV2} from "./exactUnionReplacementSceneV2";
 const origin={x:0,y:0,z:0},x_axis={x:1,y:0,z:0},y_axis={x:0,y:1,z:0},normal={x:0,y:0,z:1};
 const body=(bodyId:string):KernelRenderCacheV2=>({bodyId,placement:{origin,x_axis,y_axis,normal},
@@ -184,4 +185,50 @@ describe("native multi-Boolean replacement painter",()=>{
     f.display.clip([]);expect(f.retired).toHaveBeenCalledOnce();expect(f.visible()).toEqual([true,true,true,true]);
     dispose?.();
   });
+});
+
+
+it("masks actual selected edge highlights alongside both native roots, verifies both replacement draws and restores the same overlays",async()=>{
+  const f=fixture(),binding=bindKernelViewportV2(committed,()=>lease);
+  const pickA=binding.resolve(committed.caches[0],"edge",0)!,pickB=binding.resolve(committed.caches[1],"edge",0)!;
+  const rootA=f.display.renderSurface("a")!.parent!,rootB=f.display.renderSurface("b")!.parent!;
+  const oldA=new Set(rootA.children),oldB=new Set(rootB.children);
+  f.display.setExactSelectionV2(committed,undefined,undefined,"subObject",[pickA,pickB]);
+  const a=rootA.children.find(x=>!oldA.has(x))!,b=rootB.children.find(x=>!oldB.has(x))!;
+  expect(a.visible).toBe(true);expect(b.visible).toBe(true);
+  const preview={...committed,caches:[body("a"),body("b")]};
+  const token:ExactUnionPreviewLeaseV2={...lease,edgeFeature:true,unionOperands:["a","b"],maskedIds:["a","b"],outputs:[{id:"a",kind:"body"},{id:"b",kind:"body"}]};
+  const dispose=f.mount(preview,token)!;expect(dispose).toBeTypeOf("function");
+  expect(f.visible()).toEqual([false,false,true,true]);expect(a.visible).toBe(false);expect(b.visible).toBe(false);
+  f.draw(false,false,0);await Promise.resolve();expect(f.rendered).not.toHaveBeenCalled();
+  f.draw(false,false,1);await Promise.resolve();
+  expect(f.rendered).toHaveBeenCalledTimes(1);expect(f.rendered.mock.calls[0][3]()).toBe(true);
+  dispose();expect(a.visible).toBe(true);expect(b.visible).toBe(true);expect(f.visible()).toEqual([true,true,true,true]);f.display.dispose();
+});
+
+it("re-samples a fresh camera pose when an unavailable pending GPU query becomes stale during damping, without authorizing the old draw",async()=>{
+  const f=fixture(),dispose=f.mount();
+  let available=false;
+  f.gl.getQueryParameter=(_q,param)=>param===f.gl.QUERY_RESULT_AVAILABLE?available:true;
+  f.draw();f.camera.position.x+=.1;f.camera.updateMatrixWorld();await Promise.resolve();
+  expect(f.rendered).not.toHaveBeenCalled();expect(f.retired).not.toHaveBeenCalled();expect(f.visible()).toEqual([false,false,false,true]);
+  expect(f.gl.deleteQuery).toHaveBeenCalledOnce();
+  available=true;f.draw();await Promise.resolve();
+  expect(f.rendered).toHaveBeenCalledOnce();const proof=f.rendered.mock.calls[0][3];expect(proof()).toBe(true);
+  f.camera.position.x+=.1;expect(proof()).toBe(false);dispose?.();
+  expect(f.visible()).toEqual([true,true,true,true]);
+});
+
+it("both native output queries must pass at the same physical pose; binary64 orbit recomputation cannot starve the GPU results",async()=>{
+  const f=fixture(),view={...projection,caches:[body("a"),body("b")]};
+  const token={...lease,maskedIds:["a","b"],unionOperands:["a","b"],outputs:[{id:"a",kind:"body" as const},{id:"b",kind:"body" as const}]};
+  const dispose=f.mount(view,token);
+  f.camera.position.set(20,14,31);f.camera.updateMatrixWorld();
+  f.draw(false,false,0);
+  f.camera.position.x+=7.105427357601002e-15;f.camera.quaternion.x+=Number.EPSILON;f.camera.updateMatrixWorld();
+  await Promise.resolve();expect(f.rendered).not.toHaveBeenCalled();
+  f.draw(false,false,1);await Promise.resolve();expect(f.rendered).toHaveBeenCalledOnce();
+  const proof=f.rendered.mock.calls[0][3];expect(proof()).toBe(true);
+  f.camera.position.x+=2e-9;f.camera.updateMatrixWorld();expect(proof()).toBe(false);
+  dispose?.();expect(f.visible()).toEqual([true,true,true,true]);
 });

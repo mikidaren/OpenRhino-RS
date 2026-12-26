@@ -1,4 +1,5 @@
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
+import type {ExactEdgeFeatureBatchV2} from "./exactSolidFeatureV2";
 
 type Operation="union"|"difference"|"intersection";
 export type ExactBooleanReplacementCommandV2 =
@@ -7,7 +8,7 @@ export type ExactBooleanReplacementCommandV2 =
 type Change=Readonly<{upserted?:unknown;removed?:unknown;document_changed?:unknown;
   document_upserted?:unknown;document_removed?:unknown;topology?:unknown}>;
 type Output=Readonly<{id:string;kind:"body"}>;
-type Scope=Readonly<{command:ExactBooleanReplacementCommandV2;operands:readonly string[];
+type Scope<C=ExactBooleanReplacementCommandV2|ExactEdgeFeatureBatchV2>=Readonly<{command:C;operands:readonly string[];
   affected:readonly string[];source:KernelReadProjectionV2}>;
 export type ExactBooleanPreviewReceiptV2=Readonly<{
   outputs:readonly Output[];maskedIds:readonly string[];
@@ -28,7 +29,7 @@ const entityIds=(view:KernelReadProjectionV2)=>new Set([
 
 /** No geometry decisions in the host. Seal only the native operand scope and
  * authoritative baseline whose graph rows will be reconciled after a commit. */
-export function exactBooleanPreviewScopeV2(command:ExactBooleanReplacementCommandV2,source:KernelReadProjectionV2):Scope|undefined {
+export function exactBooleanPreviewScopeV2(command:ExactBooleanReplacementCommandV2,source:KernelReadProjectionV2):Scope<ExactBooleanReplacementCommandV2>|undefined {
   if(!command||!source||source.documentGraph?.status==="unavailable")return;
   const multi=command.type==="boolean_many";
   if(!multi&&command.type!=="boolean_sets")return;
@@ -45,6 +46,26 @@ export function exactBooleanPreviewScopeV2(command:ExactBooleanReplacementComman
   return Object.freeze({command:frozen,operands,affected,source});
 }
 
+/** Edge features modify their selected native roots in place, not the graph.
+ * Seal all real member identities before asking Rust for the replacement. */
+export function exactEdgePreviewScopeV2(command:ExactEdgeFeatureBatchV2,source:KernelReadProjectionV2):Scope<ExactEdgeFeatureBatchV2>|undefined{
+  if(!command||!source||source.documentGraph?.status==="unavailable"||
+    (command.type!=="fillet_edges"&&command.type!=="chamfer_edges")||!Array.isArray(command.members)||!command.members.length)return;
+  const seen=new Set<string>(),faces=new Set<string>(),bodies=new Map(source.caches.map(c=>[c.bodyId,c]));
+  const operands=new Set<string>();
+  for(const member of command.members){
+    if(!member||!member.target||!id(member.target.body)||!id(member.target.edge)||!id(member.new_face)||faces.has(member.new_face))return;
+    const {body,edge}=member.target,key=JSON.stringify([body,edge]),cache=bodies.get(body);
+    const size="radius" in member?member.radius:"distance" in member?member.distance:NaN;
+    if(!cache?.edgeSegmentIds.includes(edge)||cache.triangleFaceIds.includes(member.new_face)||seen.has(key)||!Number.isFinite(size)||size<=0)return;
+    if(command.type==="fillet_edges"&&!("radius" in member)||command.type==="chamfer_edges"&&!("distance" in member))return;
+    seen.add(key);faces.add(member.new_face);operands.add(body);
+  }
+  const frozen=Object.freeze({...command,members:Object.freeze(command.members.map(m=>Object.freeze({...m,target:Object.freeze({...m.target})})))}) as ExactEdgeFeatureBatchV2;
+  const ids=Object.freeze([...operands]);
+  return Object.freeze({command:frozen,operands:ids,affected:ids,source});
+}
+
 function isProjection(x:unknown):x is KernelReadProjectionV2 {
   return !!x&&typeof x==="object"&&Array.isArray((x as KernelReadProjectionV2).caches)&&Array.isArray((x as KernelReadProjectionV2).unavailable);
 }
@@ -57,6 +78,8 @@ export function readExactBooleanPreviewReceiptV2(scope:Scope,change:Change|undef
   if(rm.some(x=>!affected.has(x)||up.includes(x))||up.some(x=>beforeIds.has(x)&&!affected.has(x)))return;
   const maskedIds=Object.freeze(scope.affected.filter(x=>rm.includes(x)||up.includes(x)));
   if(!maskedIds.length)return; // a replacement must affect at least one of its sources
+  const edge=scope.command.type==="fillet_edges"||scope.command.type==="chamfer_edges";
+  if(edge&&(rm.length||!sameSet(up,scope.affected)||change.document_changed===true))return;
   const graph=readGraph(scope.source),objects=new Map(graph?.objects.map(x=>[x.id,x]));
   const docUp=change.document_upserted??[],docRm=change.document_removed??[];
   const graphChanged=change.document_changed===true;
@@ -85,7 +108,7 @@ export function readExactBooleanPreviewReceiptV2(scope:Scope,change:Change|undef
       if(preview.caches.length!==up.length||!up.every(x=>final.has(x)&&same(preview.caches.find(y=>y.bodyId===x),final.get(x))))return false;
       // Split tools are retained exactly; the old native graph is immutable
       // except for the source-linked transitions reported in this receipt.
-      if(scope.command.operation==="split"&&scope.command.type==="boolean_sets"&&
+      if(scope.command.type==="boolean_sets"&&scope.command.operation==="split"&&
         !scope.command.tools.every(x=>same(scope.source.caches.find(y=>y.bodyId===x),final.get(x))))return false;
       const next=readGraph(after);
       if(!graphChanged)return same(graph,next);
