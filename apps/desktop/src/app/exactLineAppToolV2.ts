@@ -93,7 +93,7 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
       if(active!==gesture||gesture.pending||!gesture.first)return false;
       gesture.last=undefined;
       gesture.first=gesture.origin=undefined;
-      present(gesture,{...staged,stepIndex:0,pickedPoints:[],prompt:"SuperLine: start point"});
+      present(gesture,{...staged,viewportPointFrame:Object.freeze({...staged.viewportPointFrame!}),stepIndex:0,pickedPoints:[],prompt:"SuperLine: start point"});
       return true;
     };
     if(gesture.pencil)staged.exactPencilDrag=async(start,end)=>{
@@ -205,7 +205,12 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
     },
     async point(point:CPlanePt,source?:InteractiveViewportPointSource){
       const gesture=active;
-      if(gesture?.pencil&&gesture.pending&&source?.session===gesture.session&&source.frame===gesture.session.viewportPointFrame&&source.generation===gesture.generation&&ports().readSession()===gesture.session&&finitePoint(point)){
+      // React may still display the preceding step after the kernel publishes.
+      // A pencil run shares one frame until reset, even across queued strokes.
+      if(gesture?.pencil && source && source.frame===gesture.session.viewportPointFrame &&
+         source.session.viewportPointFrame===source.frame && source.generation===gesture.generation &&
+         ports().readSession()===gesture.session && finitePoint(point)){
+        if(!gesture.pending)return acceptPoint(gesture,point);
         gesture.queue.push([...point]);return;
       }
       if(!gesture||gesture.pending||!isLive(gesture))return;

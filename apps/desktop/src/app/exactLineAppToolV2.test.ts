@@ -41,6 +41,26 @@ describe("SketchUp exact pencil",()=>{
     await Promise.resolve();
     expect(execute).toHaveBeenLastCalledWith({documentId:"doc",revision:2},{type:"super_line",id:"s2",start:{x:3,y:0,z:0},end:{x:3,y:2,z:0}},undefined);
   });
+  it("accepts a delayed viewport step only in its original continuous pencil run",async()=>{
+    let session:InteractiveSessionState|null=null,revision=0;
+    const owner={},execute=vi.fn(async()=>({kind:"published" as const,revision:++revision}));
+    const tool=createExactLineAppToolV2(()=>({
+      read:()=>({frame:{owner,documentId:"doc",revision,viewportGeneration:1,cplane:WORLD_TOP_CPLANE},units:"mm"}),
+      readSession:()=>session,setSession:s=>{session=s;},id:()=>"s"+revision,execute,report:vi.fn(),observe:()=>()=>{},
+    }));
+    tool.start(undefined,true);
+    const source=()=>({session:session!,frame:session!.viewportPointFrame!,generation:1});
+    await tool.point([0,0,0],source());
+    const lagging=source();
+    await tool.point([1,0,0],lagging);
+    const pending=tool.point([2,0,0],lagging);
+    await tool.point([3,0,0],lagging);
+    await pending;
+    expect(revision).toBe(3);
+    session!.exactPencilReset!();
+    await tool.point([4,0,0],lagging);
+    expect(session!.pickedPoints).toEqual([]);
+  });
   it("commits consecutive strokes against new revisions and restarts after closure",async()=>{
     let session:InteractiveSessionState|null=null,revision=0;
     const owner={},execute=vi.fn(async()=>({kind:"published" as const,revision:++revision}));
