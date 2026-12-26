@@ -22,7 +22,7 @@ export async function start(canvas: HTMLCanvasElement) {
   }));
   // Use the GL path for software-only adapters so modeling and rendering
   // share the browser compositor instead of starting a software Vulkan device.
-  const web = navigator as Navigator & {
+  const web = navigator as {
     gpu?: {
       requestAdapter(options: { powerPreference: string }): Promise<{
         info?: { isFallbackAdapter?: boolean };

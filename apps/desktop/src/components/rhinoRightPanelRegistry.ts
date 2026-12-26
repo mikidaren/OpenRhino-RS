@@ -38,6 +38,7 @@ export const TOMO_RIGHT_EXTENSIONS = [
   ["BlueprintParameters", "蓝图参数 (GH)", "Blueprint Parameters (GH)"],
   ["QuantityTakeoff", "算量与面积统计", "Quantity and Area Takeoff"],
   ["PluginExtensions", "插件扩展槽", "Plugin Extensions"],
+  ["TomoAsset","TOMO Asset","TOMO Asset"],
   ["KineticTimeline", "动态建筑", "Kinetic"],
 ] as const;
 

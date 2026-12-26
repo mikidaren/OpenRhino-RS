@@ -11,8 +11,8 @@ const groups = [
   [["Distance", "量距", "Measure Distance", Ruler], ["NamedView", "命名视图", "Named Views", Workflow]],
 ] as const;
 
-export function SketchupTopToolbar({language, onRunCommand, onToggleOsnap, osnap, onToggleKinetic, kineticOpen}: {
-  language: AppLanguage; onRunCommand: (command: string) => void; onToggleOsnap: () => void; osnap: boolean;
+export function SketchupTopToolbar({assetTools,language, onRunCommand, onToggleOsnap, osnap, onToggleKinetic, kineticOpen}: {
+  assetTools?:ReactNode; language: AppLanguage; onRunCommand: (command: string) => void; onToggleOsnap: () => void; osnap: boolean;
   onToggleKinetic: () => void; kineticOpen: boolean;
 }) {
   const zh=language==="zh-CN";
@@ -32,7 +32,7 @@ export function SketchupTopToolbar({language, onRunCommand, onToggleOsnap, osnap
       <button type="button" title={zh?"动态时间线":"Kinetic Timeline"} aria-label={zh?"动态时间线":"Kinetic Timeline"}
         aria-pressed={kineticOpen} onClick={onToggleKinetic}><Play size={17} strokeWidth={1.8}/></button>
     </div>
-    </div>
+    {assetTools}</div>
   </div>;
 }
 

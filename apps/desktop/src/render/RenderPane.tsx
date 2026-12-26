@@ -1,3 +1,4 @@
+import {fullMeshes,type Context} from "../tomoAsset/workspace";
 import { finishAtlas } from "../materials/mapping";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { SkyControls, useHdri, restoreEnvironment } from "../viewport/hdri";
@@ -11,6 +12,7 @@ import { tracePng } from "./trace";
 import type { Scenes } from "../scenes/useScenes";
 import { enabled } from "../scenes/model";
 type Props = Source & {
+  assetContext?:Context;
   scenes: Scenes;
   zh: boolean;
   split: boolean;
@@ -20,7 +22,7 @@ type Props = Source & {
 };
 const defaults = { mm: 35, ev: -0.5, altitude: 37, azimuth: -128, vertical: false, aperture: 0, focus: 10 };
 export default function RenderPane({
-  scenes,
+  assetContext,scenes,
   sceneVisibility,
   zh,
   split,
@@ -95,8 +97,23 @@ export default function RenderPane({
     };
   }, [camera]);
   useEffect(
-    () => studio?.update({ view, meshes, hidden, sceneVisibility }),
-    [studio, view, meshes, hidden, sceneVisibility],
+    () => {
+      if(!studio)return;
+      let last:unknown, loaded=0;
+      const update=()=>{
+        const w=assetContext?.w;
+        if(w&&last===w.instances&&loaded===w.models.size)return;
+        if(w&&w.instances.some(i=>!assetContext!.hidden.has(i.layer)&&!w.models.has(i.id))){
+          for(const i of w.instances)if(!assetContext!.hidden.has(i.layer))void w.load(i.id);
+        }
+        loaded=w?.models.size??0;
+        last=w?.instances;
+        studio.update({ view, meshes, hidden, sceneVisibility, furniture:assetContext&&fullMeshes(assetContext) });
+      };
+      update();
+      return assetContext?.w.subscribe(update);
+    },
+    [studio, view, meshes, hidden, sceneVisibility,assetContext],
   );
   useEffect(() => {
     select(undefined);

@@ -1,3 +1,4 @@
+import {appearance} from "../tomoAsset/appearance";
 import * as T from "three";
 import { KernelReadDisplay } from "../viewport/kernelReadDisplay";
 import type { KernelReadProjectionV2 } from "../app/kernelReadProjectionV2";
@@ -12,6 +13,7 @@ export interface AssetSource {
 export interface Source {
   sceneVisibility?: import("../scenes/model").Visibility;
   assets?: AssetSource;
+  furniture?: T.Mesh[];
   view?: KernelReadProjectionV2;
   meshes: TriMeshData[];
   hidden: string[];
@@ -30,7 +32,7 @@ export class Surfaces {
     this.ids.clear();
     this.bounds.makeEmpty();
   }
-  build({ sceneVisibility, view, meshes, hidden, assets }: Source) {
+  build({ sceneVisibility, view, meshes, hidden, assets, furniture }: Source) {
     this.clear();
     this.display.setMode("rendered");
     this.display.sync(undefined, view, sceneVisibility);
@@ -67,6 +69,7 @@ export class Surfaces {
       this.ordinary.push(mesh);
       surfaces.push(mesh);
     }
+    if(furniture)surfaces.push(...furniture);
     const parts = surfaces.flatMap((mesh) => {
       const g = mesh.geometry;
       const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -90,6 +93,7 @@ export class Surfaces {
         if (m.opacity < 0.999 !== transparent) continue;
         const tile = m.userData.tile as import("../materials/textures").FinishTexture | undefined;
         const tint = m.color.clone();
+        const sample = mesh.userData.tomoAsset ? appearance(mesh,m) : undefined;
         if (tile) {
           const mean = new T.Color(tile.color);
           tint.r /= mean.r;
@@ -105,7 +109,7 @@ export class Surfaces {
           this.bounds.expandByPoint(point);
           point.toArray(data, offset);
           normal.toArray(data, offset + 3);
-          tint.toArray(data, offset + 6);
+          (sample?.(j,tint)??tint).toArray(data, offset + 6);
           if (tile && offset % 36 === 0) tiles.set([tile.slot, tile.metres], offset / 18);
           data[offset + 9] = m.opacity;
           data[offset + 10] = m.metalness ?? 0;
