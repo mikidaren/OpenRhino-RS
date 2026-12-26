@@ -18,6 +18,18 @@ function collect(v:KernelReadProjectionV2, visible=(id:string)=>!!id,hiddenBodie
   return {points,segs};
 }
 describe("exact interaction: committed world-space geometry only",()=>{
+  it("uses native double vertices for endpoints, midpoints and the entire snap segment",()=>{
+    const a=[-20.552922837780336,-14.698664184968727,0] as const;
+    const b=[16.182758093624667,22.668364041038213,0] as const;
+    const packed=(p:readonly number[])=>p.map(Math.fround) as [number,number,number];
+    const {points,segs}=collect({...view,curveCaches:[],caches:[{...body,
+      edges:[packed(a),packed(b)],edgeSegmentIds:["rim"],
+      topologyVertices:[{id:"v1",position:a},{id:"v2",position:b}]}]});
+    const start=[8-a[1],-5+a[0],12],end=[8-b[1],-5+b[0],12];
+    expect(segs[0]).toMatchObject({a:start,b:end});
+    expect(points.filter(p=>p.kind==="End").map(p=>p.point)).toEqual([start,end]);
+    expect(points.find(p=>p.kind==="Mid")?.point).toEqual(start.map((x,i)=>(x+end[i]!)/2));
+  });
   it("deduplicates placed body and curve end points, not tessellation junctions",()=>{
     const {points,segs}=collect(view);
     expect(segs).toHaveLength(4);

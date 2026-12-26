@@ -44,10 +44,19 @@ export function appendExactSnapsV2(candidates:SnapCandidate[],segments:SnapSegme
   }
   for(const body of view.caches){
     if(hiddenBodies.has(body.bodyId)||!visible(body.bodyId))continue;
+    // Wire buffers are packed to f32. Use the original Rust vertex whenever
+    // its packed coordinate identifies a unique point in this body.
+    const vertices=new Map<string,readonly number[]|null>();
+    for(const {position} of body.topologyVertices??[]){
+      const packed=position.map(Math.fround).join(",");
+      const before=vertices.get(packed);
+      vertices.set(packed,before===undefined||before?.every((x,i)=>x===position[i])?position:null);
+    }
+    const endpoint=(p:readonly number[])=>world(vertices.get(p.join(","))??p,body.placement);
     const boundary=new Map<string,Point>(), seenEdges=new Set<string>();
     const groups=new Map<string,{a:Point;b:Point;count:number}>();
     for(let i=0;i<body.edgeSegmentIds.length;i++){
-      const id=body.edgeSegmentIds[i],a=world(body.edges[i*2],body.placement),b=world(body.edges[i*2+1],body.placement);
+      const id=body.edgeSegmentIds[i],a=endpoint(body.edges[i*2]),b=endpoint(body.edges[i*2+1]);
       const segmentId=id.length+":"+id+":"+lineKey(a,b);
       if(seenEdges.has(segmentId))continue;
       seenEdges.add(segmentId);
