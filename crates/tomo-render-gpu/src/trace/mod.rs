@@ -48,6 +48,8 @@ const HALO: usize = 5;
 #[wasm_bindgen]
 pub struct Still {
     scene: Scene,
+    atlas: Vec<u8>,
+    tiles: Vec<f32>,
     sky: Vec<u8>,
     stride: usize,
     sky_height: usize,
@@ -94,6 +96,35 @@ impl Still {
         }
         Vec3::ZERO
     }
+    fn albedo(&self, f: &bvh::Triangle, p: Vec3, n: Vec3) -> Vec3 {
+        if self.tiles.is_empty() {
+            return f.base;
+        }
+        let slot = self.tiles[2 * f.index] as usize;
+        let metres = self.tiles[2 * f.index + 1];
+        if metres == 0. {
+            return f.base;
+        }
+        let a = n.abs();
+        let (u, v) = if a.z >= a.x.max(a.y) {
+            (p.x, p.y)
+        } else if a.y > a.x {
+            (p.x, p.z)
+        } else {
+            (p.y, p.z)
+        };
+        let pixel = |x: f32| ((x / metres).rem_euclid(1.) * 511.).round() as usize;
+        let offset = 4 * ((slot / 4 * 512 + pixel(-v)) * 2048 + slot % 4 * 512 + pixel(u));
+        let linear = |i: usize| {
+            let x = self.atlas[offset + i] as f32 / 255.;
+            if x <= 0.04045 {
+                x / 12.92
+            } else {
+                ((x + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        f.base * Vec3::new(linear(0), linear(1), linear(2))
+    }
     fn trace(&self, mut p: Vec3, mut d: Vec3, rng: &mut Sampler) -> Vec3 {
         let mut throughput = Vec3::ONE;
         let mut light = Vec3::ZERO;
@@ -111,6 +142,7 @@ impl Still {
             let f = hit.face;
             let n = hit.normal;
             let pos = p + d * hit.distance;
+            let base = self.albedo(f, pos, n);
             let cos = (-n.dot(d)).clamp(0., 1.);
             let reflect = d + 2. * cos * n;
             if f.alpha < 0.999 {
@@ -125,7 +157,7 @@ impl Still {
             } else {
                 let sun = (self.sun + rng.disk(self.sun) * 0.00465).normalize();
                 let nl = n.dot(sun);
-                let diffuse = (1. - f.metal) * f.base;
+                let diffuse = (1. - f.metal) * base;
                 if nl > 0. {
                     let incident =
                         self.sun_color * self.sun_visibility(pos + self.scene.epsilon * n, sun);
@@ -138,17 +170,17 @@ impl Still {
                             * (nh * nh * (a2 - 1.) + 1.).powi(2)
                             * (cos * (1. - k) + k)
                             * (nl * (1. - k) + k));
-                    let tint = Vec3::splat(fresnel(cos)).lerp(f.base, f.metal);
+                    let tint = Vec3::splat(fresnel(cos)).lerp(base, f.metal);
                     light += throughput * incident * nl * (diffuse * 0.96 + tint * spec.min(16.));
                 }
                 let probability = f.metal + (1. - f.metal) * fresnel(cos);
                 if rng.next() < probability {
                     let rough = f.rough * f.rough;
                     d = reflect.lerp(rng.diffuse(n), rough).normalize();
-                    throughput *= Vec3::ONE.lerp(f.base, f.metal);
+                    throughput *= Vec3::ONE.lerp(base, f.metal);
                 } else {
                     d = rng.diffuse(n);
-                    throughput *= f.base;
+                    throughput *= base;
                     diffuse_bounces += 1;
                 }
                 if diffuse_bounces >= 3 {
@@ -200,7 +232,7 @@ impl Still {
             Pixel {
                 radiance,
                 normal: hit.normal,
-                albedo: hit.face.base,
+                albedo: self.albedo(hit.face, p, hit.normal),
                 depth: hit.distance,
                 sun,
             }
@@ -228,6 +260,8 @@ impl Still {
         let sun_color = Vec3::new(1.48, 0.73, 0.34).lerp(Vec3::new(1.32, 1.25, 1.16), day);
         Self {
             scene: Scene::new(vertices),
+            atlas: vec![],
+            tiles: vec![],
             sky_height: sky.len() / (stride * 4),
             sky,
             stride,
@@ -242,6 +276,10 @@ impl Still {
             focus: params[24],
             forward: Vec3::from_slice(&params[25..]),
         }
+    }
+    pub fn textures(&mut self, tiles: Vec<f32>, atlas: Vec<u8>) {
+        self.tiles = tiles;
+        self.atlas = atlas;
     }
     pub fn strip(&self, start: usize, rows: usize, spp: usize) -> Vec<u8> {
         let first = start.saturating_sub(HALO);
@@ -338,5 +376,26 @@ fn mirror_sees_environment_even_when_background_hidden() {
     assert_ne!(
         reflected,
         scene.trace(Vec3::ZERO, -Vec3::Z, &mut Sampler(3))
+    );
+}
+
+#[test]
+fn finishes_use_model_metres_on_walls_and_floors() {
+    let mut params = Mat4::IDENTITY.to_cols_array().to_vec();
+    params.extend([0., 0., 1., 1., 0., 8., 8., 0., 10., 0., 0., 1.]);
+    let mut vertices = vec![];
+    for (x, y) in [(-1., -1.), (1., -1.), (0., 1.)] {
+        vertices.extend([x, y, 1., 0., 0., -1., 1., 1., 1., 1., 0., 0.5]);
+    }
+    let mut still = Still::new(&vertices, vec![100, 40, 20, 255], 1, &params);
+    let mut atlas = vec![0; 2048 * 1536 * 4];
+    atlas[(512 * 2048 + 512) * 4] = 255;
+    still.textures(vec![5., 2.], atlas);
+    let face = still.scene.cast(Vec3::ZERO, Vec3::Z).unwrap().face;
+    assert_eq!(still.albedo(face, Vec3::new(-2., 2., 1.), Vec3::Z), Vec3::X);
+    assert_eq!(still.albedo(face, Vec3::new(2., 1., -2.), Vec3::Y), Vec3::X);
+    assert_eq!(
+        still.albedo(face, Vec3::new(1., 0., 1.), Vec3::Z),
+        Vec3::ZERO
     );
 }

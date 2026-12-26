@@ -4,8 +4,8 @@ import type { PaneState } from "../viewport/cameraController";
 import { Surfaces, type Source } from "./scene";
 
 interface GPU {
-  upload(vertices: Float32Array, solid: number): void;
-  environment(w: number, h: number, data: Uint8Array): void;
+  upload(vertices: Float32Array, solid: number, tiles: Float32Array): void;
+  environment(w: number, h: number, data: Uint8Array, atlas: Uint8Array): void;
   draw(w: number, h: number, params: Float32Array, moving: boolean): void;
   free(): void;
 }
@@ -33,7 +33,7 @@ export async function start(canvas: HTMLCanvasElement) {
   const adapter = await web.gpu?.requestAdapter({ powerPreference: "high-performance" });
   return mod.open(canvas, !!adapter && !(adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter));
 }
-export type CameraSource = (preset?:PaneState['preset']) => PaneState | undefined;
+export type CameraSource = (preset?: PaneState["preset"]) => PaneState | undefined;
 export type Shot = {
   eye: [number, number, number];
   target: [number, number, number];
@@ -147,7 +147,7 @@ export class Studio {
     this.controls.target.add(delta);
     this.controls.update();
   }
-  transition?: { from: Shot; to: Shot; start: number; duration:number; lens: Pick<Shot, "mm" | "ev"> };
+  transition?: { from: Shot; to: Shot; start: number; duration: number; lens: Pick<Shot, "mm" | "ev"> };
   current: T.Camera = this.output;
   previous = new T.Matrix4();
   constructor(
@@ -155,6 +155,7 @@ export class Studio {
     readonly gpu: GPU,
     readonly source: CameraSource,
     readonly error: (s: string) => void,
+    readonly atlas: Uint8Array,
   ) {
     this.camera.up.copy(z);
     this.controls = new OrbitControls(this.camera, canvas);
@@ -162,13 +163,15 @@ export class Studio {
     this.fit();
     this.raf = requestAnimationFrame(this.frame);
   }
+  private tiles: Float32Array = new Float32Array();
   private vertices: Float32Array = new Float32Array();
   private environment = { stride: 1, sky: new Uint8Array([78, 87, 98, 255]) };
   update(source: Source) {
     const empty = this.scene.bounds.isEmpty();
-    const { data, solid } = this.scene.build(source);
+    const { data, solid, tiles } = this.scene.build(source);
     this.vertices = data;
-    this.gpu.upload(data, solid);
+    this.tiles = tiles;
+    this.gpu.upload(data, solid, tiles);
     if (data.length) {
       this.radius = this.scene.bounds.getBoundingSphere(new T.Sphere()).radius || 1;
       this.scene.bounds.getCenter(this.center);
@@ -183,10 +186,10 @@ export class Studio {
       for (let i = 0; i < data.length; i++)
         bytes[i] = Math.min(255, Math.sqrt(T.DataUtils.fromHalfFloat(data[i]) / 8) * 255);
       this.environment = { stride: width, sky: bytes };
-      this.gpu.environment(width, height, bytes);
+      this.gpu.environment(width, height, bytes, this.atlas);
     } else {
       this.environment = { stride: 1, sky: new Uint8Array([78, 87, 98, 255]) };
-      this.gpu.environment(1, 1, this.environment.sky);
+      this.gpu.environment(1, 1, this.environment.sky, this.atlas);
     }
     this.dirty = true;
   }
@@ -214,7 +217,7 @@ export class Studio {
       focus: this.focus,
     };
   }
-  recall(to: Shot,duration=1500) {
+  recall(to: Shot, duration = 1500) {
     const from = this.shot();
     this.transition = { from, to, duration, start: performance.now(), lens: from };
   }
@@ -381,7 +384,16 @@ export class Studio {
       this.focus,
       ...cam.getWorldDirection(new T.Vector3()).toArray(),
     ]);
-    return { width, height, vertices: this.vertices, ...this.environment, url, params };
+    return {
+      width,
+      height,
+      vertices: this.vertices,
+      tiles: this.tiles,
+      atlas: this.atlas,
+      ...this.environment,
+      url,
+      params,
+    };
   }
   png(width: number) {
     this.outputHeight(width);

@@ -8,18 +8,20 @@ struct Scene {
 @group(1) @binding(2) var shadow: texture_depth_2d;
 @group(1) @binding(3) var pcf: sampler_comparison;
 @group(1) @binding(4) var surfaces: texture_3d<f32>;
+@group(1) @binding(5) var finishes: texture_2d<f32>;
 struct Vertex {
     @builtin(position) clip: vec4f,
     @location(0) pos: vec3f,
     @location(1) normal: vec3f,
     @location(2) base: vec4f,
     @location(3) finish: vec2f,
+    @location(4) tile: vec2f,
 }
 @vertex fn depth(@location(0) p: vec3f) -> @builtin(position) vec4f {
     return scene.light*vec4f(p,1.0);
 }
-@vertex fn model(@location(0) p: vec3f,@location(1) n: vec3f,@location(2) c: vec4f,@location(3) f: vec2f)-> Vertex {
-    return Vertex(scene.vp*vec4f(p,1.0),p,n,c,f);
+@vertex fn model(@location(0) p: vec3f,@location(1) n: vec3f,@location(2) c: vec4f,@location(3) f: vec2f,@location(4) tile:vec2f)-> Vertex {
+    return Vertex(scene.vp*vec4f(p,1.0),p,n,c,f,tile);
 }
 @vertex fn sky(@builtin(vertex_index) i:u32)-> @builtin(position) vec4f {
     return vec4f(f32(i&1u)*4-1.0,f32(i>>1u)*4-1.0,1.0,1.0);
@@ -85,9 +87,17 @@ fn localReflection(p:vec3f,n:vec3f,r:vec3f,sky:vec3f)->vec3f {
     let daylight=smoothstep(0.06,0.67,l.z);
     let sunlight=mix(vec3f(1.48,0.73,0.34),vec3f(1.32,1.25,1.16),daylight);
     let direct=sunlight*nl*visibility;
+    var base=v.base.rgb;
+    if v.tile.y>0.0 {
+        let axis=abs(n);
+        let coord=select(select(v.pos.yz,v.pos.xz,axis.y>axis.x),v.pos.xy,axis.z>=max(axis.x,axis.y));
+        let cellIndex=vec2f(v.tile.x%4.0,floor(v.tile.x/4.0));
+        let pixel=cellIndex*512.0+0.5+fract(coord*vec2f(1,-1)/v.tile.y)*511.0;
+        base*=textureSampleLevel(finishes,linearSampler,pixel/vec2f(2048,1536),0.0).rgb;
+    }
     let metal=v.finish.x;
     let rough=clamp(v.finish.y,0.09,1.0);
-    let f0=mix(vec3f(0.04),v.base.rgb,metal);
+    let f0=mix(vec3f(0.04),base,metal);
     let fresnel=f0+(1-f0)*pow(1-nv,5.0);
     let a2=pow(rough,4.0);
     let nh=max(dot(n,h),0.0);
@@ -108,13 +118,13 @@ fn localReflection(p:vec3f,n:vec3f,r:vec3f,sky:vec3f)->vec3f {
         // at grazing angles without painting the glass like a diffuse wall.
         let grazing=pow(1.0-nv,4.0);
         let opacity=mix(1.0-sqrt(1.0-v.base.a),1.0,grazing);
-        let pane=mix(v.base.rgb*ambient,reflection,0.38+0.62*grazing);
+        let pane=mix(base*ambient,reflection,0.38+0.62*grazing);
         return vec4f(film(pane+spec*fresnel*direct),opacity);
     }
     let nearby=surroundings(p,n);
     let occlusion=clamp(nearby.a*1.45,0.0,0.68);
     let bounce=nearby.rgb*(0.28*scene.irradiance.rgb+0.12*sunlight);
-    let diffuse=v.base.rgb*(1-metal)*(ambient*(1.0-occlusion)+bounce+direct);
+    let diffuse=base*(1-metal)*(ambient*(1.0-occlusion)+bounce+direct);
     return vec4f(film(diffuse+fresnel*(reflection*(1.0-occlusion)+spec*direct)),1.0);
 }
 

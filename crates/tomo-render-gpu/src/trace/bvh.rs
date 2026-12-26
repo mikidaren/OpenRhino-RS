@@ -7,6 +7,7 @@ pub struct Triangle {
     u: Vec3,
     v: Vec3,
     n: [Vec3; 3],
+    pub index: usize,
     pub base: Vec3,
     pub metal: f32,
     pub rough: f32,
@@ -34,10 +35,12 @@ impl Scene {
     pub fn new(data: &[f32]) -> Self {
         let faces: Vec<_> = data
             .chunks_exact(36)
-            .map(|row| {
+            .enumerate()
+            .map(|(index, row)| {
                 let at = |i| Vec3::from_slice(&row[i..]);
                 let a = at(0);
                 Triangle {
+                    index,
                     a,
                     u: at(12) - a,
                     v: at(24) - a,

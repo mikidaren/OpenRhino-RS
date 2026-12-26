@@ -10,7 +10,7 @@ export interface AssetSource {
   visibleMeshes(): readonly TriMeshData[];
 }
 export interface Source {
-  sceneVisibility?:import('../scenes/model').Visibility;
+  sceneVisibility?: import("../scenes/model").Visibility;
   assets?: AssetSource;
   view?: KernelReadProjectionV2;
   meshes: TriMeshData[];
@@ -33,7 +33,7 @@ export class Surfaces {
   build({ sceneVisibility, view, meshes, hidden, assets }: Source) {
     this.clear();
     this.display.setMode("rendered");
-    this.display.sync(undefined, view,sceneVisibility);
+    this.display.sync(undefined, view, sceneVisibility);
     this.display.group.updateMatrixWorld(true);
     const surfaces: T.Mesh[] = [];
     for (const cache of view?.caches ?? []) {
@@ -80,6 +80,7 @@ export class Surfaces {
       }));
     });
     const data = new Float32Array(parts.reduce((n, p) => n + p.group.count * 12, 0));
+    const tiles = new Float32Array(data.length / 18);
     let offset = 0,
       solid = 0;
     const point = new T.Vector3(),
@@ -87,6 +88,14 @@ export class Surfaces {
     for (const transparent of [false, true]) {
       for (const { mesh, group, m } of parts) {
         if (m.opacity < 0.999 !== transparent) continue;
+        const tile = m.userData.tile as import("../materials/textures").FinishTexture | undefined;
+        const tint = m.color.clone();
+        if (tile) {
+          const mean = new T.Color(tile.color);
+          tint.r /= mean.r;
+          tint.g /= mean.g;
+          tint.b /= mean.b;
+        }
         const { index, attributes } = mesh.geometry;
         const matrix = new T.Matrix3().getNormalMatrix(mesh.matrixWorld);
         for (let i = group.start; i < group.start + group.count; i++) {
@@ -96,7 +105,8 @@ export class Surfaces {
           this.bounds.expandByPoint(point);
           point.toArray(data, offset);
           normal.toArray(data, offset + 3);
-          m.color.toArray(data, offset + 6);
+          tint.toArray(data, offset + 6);
+          if (tile && offset % 36 === 0) tiles.set([tile.slot, tile.metres], offset / 18);
           data[offset + 9] = m.opacity;
           data[offset + 10] = m.metalness ?? 0;
           data[offset + 11] = m.roughness ?? 0.6;
@@ -105,7 +115,7 @@ export class Surfaces {
       }
       if (!transparent) solid = offset / 12;
     }
-    return { data, solid };
+    return { data, solid, tiles };
   }
   pick(ray: T.Raycaster) {
     const hit = ray.intersectObjects([...this.ids.keys(), ...this.ordinary], false)[0];

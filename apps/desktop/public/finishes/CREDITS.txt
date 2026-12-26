@@ -1,0 +1,15 @@
+Poly Haven  |  CC0 1.0  |  https://polyhaven.com/license
+Diffuse maps resized to 512 px WebP. Roughness averaged from 1K maps.
+
+Plywood — Rob Tuytel — https://polyhaven.com/a/plywood
+Laminate Floor 02 — Dario Barresi, Charlotte Baglioni — https://polyhaven.com/a/laminate_floor_02
+Concrete Floor Worn 001 — Dimitrios Savva, Rico Cilliers — https://polyhaven.com/a/concrete_floor_worn_001
+Beige Wall 001 — Dimitrios Savva, Rico Cilliers — https://polyhaven.com/a/beige_wall_001
+Oak Veneer 01 — Jenelle van Heerden — https://polyhaven.com/a/oak_veneer_01
+Asphalt 02 — Rob Tuytel — https://polyhaven.com/a/asphalt_02
+Fabric Pattern 07 — Rob Tuytel — https://polyhaven.com/a/fabric_pattern_07
+Marble 01 — Rob Tuytel — https://polyhaven.com/a/marble_01
+Metal Plate — Rob Tuytel — https://polyhaven.com/a/metal_plate
+White Plaster 02 — Rob Tuytel — https://polyhaven.com/a/white_plaster_02
+Red Brick — Rob Tuytel — https://polyhaven.com/a/red_brick
+Granite Tile — Charlotte Baglioni — https://polyhaven.com/a/granite_tile

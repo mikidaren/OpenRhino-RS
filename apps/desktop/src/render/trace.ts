@@ -1,6 +1,8 @@
 export type TraceInput = {
   url: string;
   vertices: Float32Array;
+  tiles: Float32Array;
+  atlas: Uint8Array;
   sky: Uint8Array;
   stride: number;
   params: Float32Array;

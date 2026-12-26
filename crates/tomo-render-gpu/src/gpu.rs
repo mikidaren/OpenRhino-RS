@@ -111,9 +111,9 @@ fn pipeline(
     blend: bool,
 ) -> RenderPipeline {
     let buffers = [VertexBufferLayout {
-        array_stride: 48,
+        array_stride: 56,
         step_mode: VertexStepMode::Vertex,
-        attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4,3=>Float32x2],
+        attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4,3=>Float32x2,4=>Float32x2],
     }];
     let targets = [Some(ColorTargetState {
         format,
@@ -272,7 +272,7 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, webgpu: bool) -> Result<Re
         solid: 0,
         count: 0,
     };
-    r.environment(1, 1, &[78, 87, 98, 255]);
+    r.environment(1, 1, &[78, 87, 98, 255], &[]);
     Ok(r)
 }
 fn clear(view: &TextureView) -> Option<RenderPassDepthStencilAttachment<'_>> {
@@ -287,7 +287,7 @@ fn clear(view: &TextureView) -> Option<RenderPassDepthStencilAttachment<'_>> {
 }
 #[wasm_bindgen]
 impl Renderer {
-    pub fn environment(&mut self, width: u32, height: u32, pixels: &[u8]) {
+    pub fn environment(&mut self, width: u32, height: u32, pixels: &[u8], atlas: &[u8]) {
         let sky = super::skylight(width as usize, height as usize, pixels);
         self.queue
             .write_buffer(&self.frame, 240, bytemuck::cast_slice(&sky));
@@ -309,6 +309,29 @@ impl Renderer {
             },
             env.size(),
         );
+        let (w, h, bytes) = if atlas.is_empty() {
+            (1, 1, &[255u8; 4][..])
+        } else {
+            (2048, 1536, atlas)
+        };
+        let finishes = texture(
+            d,
+            w,
+            h,
+            TextureFormat::Rgba8UnormSrgb,
+            TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        );
+        self.queue.write_texture(
+            finishes.as_image_copy(),
+            bytes,
+            TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: None,
+            },
+            finishes.size(),
+        );
+        let swatches = finishes.create_view(&Default::default());
         let image = env.create_view(&Default::default());
         let linear = d.create_sampler(&SamplerDescriptor {
             address_mode_u: AddressMode::Repeat,
@@ -329,6 +352,7 @@ impl Renderer {
             BindingResource::TextureView(&self.shadow),
             BindingResource::Sampler(&pcf),
             BindingResource::TextureView(&field_view),
+            BindingResource::TextureView(&swatches),
         ];
         self.images = [&self.sky, &self.opaque, &self.glass]
             .iter()
@@ -336,7 +360,7 @@ impl Renderer {
             .map(|(i, p)| {
                 let rows: Vec<_> = entries
                     .iter()
-                    .take(if i == 0 { 2 } else { 5 })
+                    .take(if i == 0 { 2 } else { 6 })
                     .enumerate()
                     .map(|(j, x)| BindGroupEntry {
                         binding: j as u32,
@@ -351,7 +375,7 @@ impl Renderer {
             })
             .collect();
     }
-    pub fn upload(&mut self, vertices: &[f32], solid: u32) {
+    pub fn upload(&mut self, vertices: &[f32], solid: u32, tiles: &[f32]) {
         self.count = (vertices.len() / 12) as u32;
         self.solid = solid;
         self.light_matrix = None;
@@ -380,9 +404,16 @@ impl Renderer {
             self.field.size(),
         );
         self.mesh = (!vertices.is_empty()).then(|| {
+            // Keep the acceleration structures on the original 12-float ABI.
+            let mut stream = Vec::with_capacity(self.count as usize * 14);
+            for (i, row) in vertices.chunks_exact(12).enumerate() {
+                stream.extend_from_slice(row);
+                let offset = i / 3 * 2;
+                stream.extend_from_slice(&tiles[offset..offset + 2]);
+            }
             self.device.create_buffer_init(&util::BufferInitDescriptor {
                 label: None,
-                contents: bytemuck::cast_slice(vertices),
+                contents: bytemuck::cast_slice(&stream),
                 usage: BufferUsages::VERTEX,
             })
         });

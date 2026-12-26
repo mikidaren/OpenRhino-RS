@@ -1,7 +1,7 @@
 import { ARCH_MATERIALS, defaultArchProps, getArchMaterial } from "../rhino/arch";
 import type { ArchMaterialId, ArchObjectProps, TriMeshData } from "../types/blueprint";
 
-export type TrayMaterial = { materialId: ArchMaterialId; name: string; color: string };
+export type TrayMaterial = { textureId?:string; materialId: ArchMaterialId; name: string; color: string };
 export type TrayMaterialEdit = Pick<TrayMaterial, "name" | "color">;
 export type TrayMaterialTarget = TrayMaterial & { meshId: string };
 type LayerMask = { name: string; layerLocked?: boolean; layerHidden?: boolean };

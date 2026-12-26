@@ -1,7 +1,8 @@
+import { finishAtlas } from "../materials/mapping";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { SkyControls, useHdri, restoreEnvironment } from "../viewport/hdri";
 import { readFinish, type useNativeMaterials } from "../app/nativeMaterials";
-import { finishes } from "../app/materialCatalog";
+import { MaterialLibrary } from "../materials/Library";
 import { Studio, start, type CameraSource } from "./studio";
 import type { Source, Hit } from "./scene";
 import "./render.css";
@@ -76,13 +77,13 @@ export default function RenderPane({
       instance: Studio | undefined;
     // StrictMode replays effects; only the mounted host may acquire this canvas.
     const id = requestAnimationFrame(() =>
-      start(el)
-        .then((gpu) => {
+      Promise.all([start(el), finishAtlas()])
+        .then(([gpu, atlas]) => {
           if (!live) {
             gpu.free();
             return;
           }
-          instance = new Studio(el, gpu, () => camera.current?.(), fail);
+          instance = new Studio(el, gpu, () => camera.current?.(), fail, atlas);
           ready(instance);
         })
         .catch((e) => fail(String(e))),
@@ -403,6 +404,7 @@ export default function RenderPane({
                     const data = new FormData(e.currentTarget);
                     paint({
                       name: finish?.name ?? "RGB",
+                      textureId: finish?.textureId,
                       materialId: "default",
                       color: String(data.get("color")),
                       appearance: {
@@ -424,17 +426,12 @@ export default function RenderPane({
                         min="0"
                         max="1"
                         step=".01"
-                        defaultValue={finish?.appearance[k] ?? [0, 0.6, 1][i]}
+                        defaultValue={finish?.appearance?.[k] ?? [0, 0.6, 1][i]}
                       />
                     </label>
                   ))}
                 </form>
-                {finishes.map(([en, cn, color, id]) => (
-                  <button key={en} onClick={() => paint({ name: t(cn, en), materialId: id ?? "default", color })}>
-                    <span style={{ color }}>■ </span>
-                    {t(cn, en)}
-                  </button>
-                ))}
+                <MaterialLibrary zh={zh} project={api.tray.project} active={finish} choose={paint} />
               </>
             )}
           </aside>
