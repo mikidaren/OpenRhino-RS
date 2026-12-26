@@ -22,18 +22,69 @@ def part(key,origin,size):
 def decision():
     plan={"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"frame","evidence":{"kind":"explicit_concept"},"materials":[{"key":"wood","rgb":[150,110,80]}],"prototypes":[{"key":"frame","extent_mm":[3000,500,1000],"parts":[part("panel",[0,0,0],[1000,500,1000]),part("post",[2000,0,0],[500,500,1000])],"protected_voids":[]}],"instances":[{"key":"assembly","prototype":"frame","group":"frame","origin_mm":[0,0,0]}]}
     return {"type":"call","tool":"component_layout","arguments":plan,"finish_if_prepared":True}
+professional=os.getenv("TOMOAI_PROFESSIONAL")=="1"
+GOAL="Model an editable generic concept assembly with two separate rectangular panel and post components from the supplied image; keep the post while refining the panel. This is an adjustable concept, not an as-built survey."
+FEEDBACK="Narrow the panel from 1000 mm to 750 mm; retain the post and other geometry."
+if professional:
+    previous_ref=Path(os.environ["TOMOAI_PROFESSIONAL_REFERENCE"]).resolve(strict=True)
+    image.write_bytes(previous_ref.read_bytes())
+    assert sha(image)==sha(previous_ref)
 drawing_kind=os.getenv("TOMOAI_DRAWING_KIND","")
-assert drawing_kind in ("","pdf","dwg")
+assert drawing_kind in ("","pdf","dwg") and not (drawing_kind and professional)
 attachment=Path(os.environ["TOMOAI_DRAWING_SOURCE"]).resolve(strict=True) if drawing_kind else image
 source_pin=sha(attachment)
 requests=[]
+professional_original=None
+professional_review_images=None
+def professional_decision(body,content,port):
+    global professional_original,professional_review_images
+    stage=len(requests);assert stage<4
+    model=body["model"]
+    assert model==("fixture" if stage in (0,2) else "supervisor-fixture")
+    assert port==(server.server_port if stage in (0,2) else review_server.server_port)
+    assert isinstance(content,list)
+    frame=json.loads(next(c["text"] for c in content if c.get("text","").startswith("{")))
+    imgs=[c["image_url"]["url"] for c in content if c.get("type")=="image_url"]
+    assert base64.b64decode(imgs[0].split(",",1)[1])==image.read_bytes()
+    assert 0<body["max_tokens"]<=32768
+    if stage==0:
+        assert len(imgs)==1 and frame["original"]==GOAL and any(v["tool"]=="component_layout" for v in frame["offers"])
+        result=decision();result["arguments"]["building_key"]="generic-frame"
+        for part_row in result["arguments"]["prototypes"][0]["parts"]:part_row["photo_region_note"]="Synthetic local reference; adjustable dimensions."
+    else:
+        run_dir=next((runtime/"runs").iterdir())/"professional"
+        old=run_dir/"round-01/native/document/master.checkpoint.json"
+        if stage==1:
+            assert len(imgs)==2 and frame["original_task"]==GOAL and "tools" not in body and "offers" not in frame
+            professional_original=old.read_bytes();professional_review_images=imgs
+            before=json.loads(professional_original);assert before["revision"]==8 and frame["current_revision"]==8
+            preview=run_dir/"round-01/preview/preview.png";assert base64.b64decode(imgs[1].split(",",1)[1])==preview.read_bytes()
+            result={"decision":"revise","deviations":["Panel is wider than the desired concept."],"local_corrections":[FEEDBACK],"user_question":None}
+        elif stage==2:
+            assert imgs==professional_review_images and FEEDBACK in json.dumps(frame) and GOAL in json.dumps(frame)
+            panel=next(g for g in frame["grouped_members"] if g["prototype"]=="frame" and g["part"]=="panel");assert len(panel["members"])==1
+            result={"type":"revise_grouped_members","targets":[{"prototype":"frame","part":"panel","repeat_indices":[0],"replacements":[{"key":"narrow","origin_mm":[0,0,0],"size_mm":[750,500,1000]}]}]}
+        else:
+            assert len(imgs)==2 and imgs[0]==professional_review_images[0] and imgs[1]!=professional_review_images[1] and frame["current_revision"]==9 and frame["original_task"]==GOAL and "tools" not in body
+            assert old.read_bytes()==professional_original
+            before=json.loads(professional_original);after=json.loads((run_dir/"round-02/native/successor.checkpoint.json").read_bytes());assert after["revision"]==9 and after["edits"][:-1]==before["edits"]
+            prev=before["edits"][-1]["document"];next_doc=after["edits"][-1]["document"]
+            assert len(prev["objects"])==len(next_doc["objects"])==2 and sum(x in next_doc["objects"] for x in prev["objects"])==1
+            for field in ("instances","groups","materials","layers"):assert prev[field]==next_doc[field]
+            assert json.loads((run_dir/"round-02/native/result.json").read_bytes())["single_undo"] is True
+            result={"decision":"accept","deviations":[],"local_corrections":[],"user_question":None}
+    requests.append({"model":model,"stage":stage+1,"images":len(imgs),"stream":body.get("stream"),"requested_output":body["max_tokens"]})
+    return result
 class Fixture(BaseHTTPRequestHandler):
     def log_message(self,*_): pass
     def do_POST(self):
         body=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        assert body["model"]=="fixture"
+        model=body["model"]
+        assert model in (("fixture","supervisor-fixture") if professional else ("fixture",))
         content=body["messages"][1]["content"]
-        if drawing_kind:
+        if professional:
+            chosen=professional_decision(body,content,self.server.server_port)
+        elif drawing_kind:
             assert isinstance(content,str)
             assert str(attachment) not in content and "data:application/" not in content and base64.b64encode(attachment.read_bytes()).decode() not in content
             frame=json.loads(content)
@@ -65,21 +116,24 @@ class Fixture(BaseHTTPRequestHandler):
         content=json.dumps(chosen,separators=(",",":"))
         usage={"prompt_tokens":100,"completion_tokens":30,"total_tokens":130}
         if body.get("stream"):
-            a={"object":"chat.completion.chunk","id":"desktop-fixture","model":"fixture","choices":[{"index":0,"delta":{"content":content},"finish_reason":"stop"}]}
-            b={"object":"chat.completion.chunk","id":"desktop-fixture","model":"fixture","choices":[],"usage":usage}
+            a={"object":"chat.completion.chunk","id":"desktop-fixture","model":model,"choices":[{"index":0,"delta":{"content":content},"finish_reason":"stop"}]}
+            b={"object":"chat.completion.chunk","id":"desktop-fixture","model":model,"choices":[],"usage":usage}
             raw=("data: "+json.dumps(a)+"\n\ndata: "+json.dumps(b)+"\n\ndata: [DONE]\n\n").encode()
             mime="text/event-stream"
         else:
-            raw=json.dumps({"object":"chat.completion","id":"desktop-fixture","model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":content},"finish_reason":"stop"}],"usage":usage}).encode()
+            raw=json.dumps({"object":"chat.completion","id":"desktop-fixture","model":model,"choices":[{"index":0,"message":{"role":"assistant","content":content},"finish_reason":"stop"}],"usage":usage}).encode()
             mime="application/json"
         self.send_response(200);self.send_header("Content-Type",mime);self.send_header("Content-Length",str(len(raw)));self.end_headers();self.wfile.write(raw)
 server=ThreadingHTTPServer(("127.0.0.1",0),Fixture)
 threading.Thread(target=server.serve_forever,daemon=True).start()
+review_server=ThreadingHTTPServer(("127.0.0.1",0),Fixture) if professional else None
+if review_server:threading.Thread(target=review_server.serve_forever,daemon=True).start()
 appdata=Path(tempfile.mkdtemp(prefix="tomoai-ui-smoke-")).resolve()
 (proof/"isolated-appdata-path.txt").write_text(str(appdata),encoding="utf-8")
 runtime=appdata/"tomoai"
 runtime.mkdir(parents=True)
 install={"schema":"tomoai.desktop-install/1","native":str(native),"nativeSha256":sha(native),"curl":str(curl),"curlSha256":sha(curl),"builderProvider":f"local:{server.server_port}","builderModel":"fixture"}
+if review_server:install.update(supervisorProvider=f"local:{review_server.server_port}",supervisorModel="supervisor-fixture",supervisorVisionDocumentation=None)
 if drawing_kind=="pdf":
     for field,var in [("pdfInfo","TOMOAI_PDFINFO"),("pdfCairo","TOMOAI_PDFCAIRO"),("pdfText","TOMOAI_PDFTEXT")]:
         tool=Path(os.environ[var]).resolve(strict=True);install[field]=str(tool);install[field+"Sha256"]=sha(tool)
@@ -134,6 +188,11 @@ try:
         rail.click()
         panel=page.locator("section.native-tomoai:visible")
         prompt="Read the selected DWG, import the reference line and circle, then extrude the circle by 1 m." if drawing_kind=="dwg" else "Read the selected PDF drawing and import editable reference lines at the nominal scale." if drawing_kind else "Create an editable generic concept assembly with two separate panel and post components from the supplied image."
+        if professional:
+            prompt=GOAL
+            pro=panel.get_by_role("button",name=re.compile("^(Professional|专业)$"));expect(pro).to_be_enabled(timeout=30000);pro.click()
+            panel.locator("summary").filter(has_text=re.compile("Advanced settings|高级设置")).click()
+            panel.get_by_role("spinbutton",name="totalTokens").fill("80000");panel.get_by_role("spinbutton",name="timeSeconds").fill("600");panel.get_by_role("spinbutton",name="iterations").fill("2")
         panel.locator("textarea").fill(prompt)
         expect(panel.get_by_role("button",name=re.compile("Attach file|添加附件"))).to_be_enabled(timeout=30000)
         panel.locator("input[type=file]").evaluate("el=>el.addEventListener('change',()=>{const files=[...el.files];window.__tomoProof.push({event:'file-change',files:files.map(f=>({name:f.name,size:f.size}))});for(const f of files)f.arrayBuffer().then(b=>window.__tomoProof.push({event:'file-read',bytes:b.byteLength}),e=>window.__tomoProof.push({event:'file-read-error',name:e.name}))},{capture:true})")
@@ -157,6 +216,7 @@ try:
         panel.locator("summary").filter(has_text=re.compile("Model and source permissions|模型与资料权限")).click()
         boxes=panel.locator("fieldset input[type=checkbox]")
         boxes.nth(0).check();boxes.nth(2 if drawing_kind else 1).check()
+        if professional:boxes.nth(4).check()
         send=panel.get_by_role("button",name=re.compile("^(Send|发送)$"))
         expect(send).to_be_enabled(timeout=30000)
         send.click()
@@ -171,6 +231,9 @@ try:
         if drawing_kind or os.getenv("TOMOAI_EXPECT_VIEWPORT")=="1":
             expect(panel.get_by_text(re.compile("Native viewport preview drawn|原生视口预览已绘制"))).to_be_visible(timeout=60000)
             assert not any(r.get("command")=="tomoai_desktop_apply" for r in page.evaluate("window.__tomoProof"))
+            if professional:
+                expect(page.locator(".vp-empty")).to_have_count(0)
+                expect(page.locator(".vp-stats span").first).to_contain_text("0 objects")
             page.screenshot(path=str(proof/"native-viewport-before-apply.png"))
         # Independent native read-only proof from actual random document ID returned by app owner.
         # No ID, model result, revision or geometry is fabricated or written by this observer.
@@ -184,6 +247,11 @@ try:
         apply=panel.get_by_role("button",name=re.compile("^(Apply|应用)$"))
         expect(apply).to_be_enabled(timeout=60000);apply.click()
         expect(panel.get_by_text(re.compile("Native append published")).first).to_be_visible(timeout=60000)
+        if professional:
+            expect(page.locator(".vp-empty")).to_have_count(0)
+            expect(page.locator(".vp-stats span").first).to_contain_text("1 objects")
+            focus=page.get_by_role("button",name=re.compile("Zoom.*Extents|显示全部")).first
+            if focus.count() and focus.is_enabled():focus.click();time.sleep(1)
         page.screenshot(path=str(proof/"after-apply.png"))
         run_id=next((runtime/"runs").iterdir()).name
         status=page.evaluate("async id=>window.__TAURI_INTERNALS__.invoke('tomoai_desktop_status',{id})",run_id)
@@ -206,9 +274,17 @@ try:
         command_action("Undo")
         undo=wait_native(2);records.append(undo)
         assert undo.get("undoDepth")==0 and undo.get("redoDepth")==1,undo
+        if professional:
+            expect(page.locator(".vp-empty")).to_be_visible()
+            expect(page.locator(".vp-stats span").first).to_contain_text("0 objects")
         page.screenshot(path=str(proof/"after-undo.png"))
         (proof/"actual-native-read-summary.json").write_text(json.dumps(records,indent=2),encoding="utf-8")
-        if drawing_kind:
+        if professional:
+            assert len(requests)==4,requests
+            complete=json.loads((runtime/"runs"/run_id/"professional"/"complete.json").read_bytes())
+            assert complete["supervisor_accepted"] is True and complete["latest_verified_native"]["revision"]==9 and complete["reported_tokens"]==520
+            print("Actual Professional two localhost roles, isolated same-history revision8→9, final native Apply/Undo verified; zero remote.",flush=True)
+        elif drawing_kind:
             assert len(requests)==(2 if drawing_kind=="pdf" else 1),requests
             assert sha(attachment)==source_pin
             print("Actual local drawing UI, model-selected native references, viewport preview, Apply and Undo verified; no remote model.",flush=True)
@@ -230,6 +306,7 @@ try:
 finally:
     (proof/"localhost-requests.json").write_text(json.dumps(requests),encoding="utf-8")
     server.shutdown()
+    if review_server:review_server.shutdown()
     if app.poll() is None:
         app.terminate()
         app.wait(timeout=30)
