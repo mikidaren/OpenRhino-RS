@@ -31,6 +31,9 @@ use tomoai_core::{
 #[path = "tomoai_desktop_drawing.rs"]
 mod drawing;
 #[cfg(test)]
+#[path = "tomoai_desktop_drawing_tests.rs"]
+mod drawing_tests;
+#[cfg(test)]
 #[path = "tomoai_desktop_host_tests.rs"]
 mod host_tests;
 #[path = "tomoai_desktop_selected.rs"]
