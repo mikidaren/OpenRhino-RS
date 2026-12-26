@@ -30,7 +30,7 @@ if professional:
     image.write_bytes(previous_ref.read_bytes())
     assert sha(image)==sha(previous_ref)
 drawing_kind=os.getenv("TOMOAI_DRAWING_KIND","")
-assert drawing_kind in ("","pdf","dwg") and not (drawing_kind and professional)
+assert drawing_kind in ("","pdf","dwg","dxf") and not (drawing_kind and professional)
 attachment=Path(os.environ["TOMOAI_DRAWING_SOURCE"]).resolve(strict=True) if drawing_kind else image
 source_pin=sha(attachment)
 requests=[]
@@ -96,6 +96,14 @@ class Fixture(BaseHTTPRequestHandler):
                     observed=frame["observations"][0]
                     assert observed["line_count"]==4
                     chosen={"type":"call","tool":"local_pdf_drawing","arguments":{"operation":"prepare_lines","line_ids":[row["id"] for row in observed["lines"]],"scale_denominator":frame["host_declared_scale_denominator"]}}
+            elif drawing_kind=="dxf":
+                assert frame["schema"]=="tomoai.local-dxf-agent-turn/1"
+                observed=frame["cad_observation"]
+                assert observed["source_insunits"]==0 and observed["resolved_units"]=="Millimeters" and observed["coordinates_in_metres"] is True and observed["admitted_native_curves"]==6
+                line=next(row for row in observed["rows"] if row["source_reference"]=="3:0")
+                circle=next(row for row in observed["rows"] if row["curve"]["kind"]=="circle")
+                assert line["occurrence_path"]==[1,2] and circle["curve"]["radius"]==2.0
+                chosen={"type":"tool_call","tool":"tomoai_prepare_dxf_reference_edit","arguments":{"handles":[line["source_reference"],circle["source_reference"]],"extrude":{"handle":circle["source_reference"],"height_mm":1000}}}
             else:
                 assert frame["schema"]=="tomoai.local-dwg-agent-turn/1"
                 observed=frame["cad_observation"]
@@ -187,7 +195,7 @@ try:
         rail=page.locator("[data-panel=TomoAI]")
         rail.click()
         panel=page.locator("section.native-tomoai:visible")
-        prompt="Read the selected DWG, import the reference line and circle, then extrude the circle by 1 m." if drawing_kind=="dwg" else "Read the selected PDF drawing and import editable reference lines at the nominal scale." if drawing_kind else "Create an editable generic concept assembly with two separate panel and post components from the supplied image."
+        prompt="Read the selected DXF, import the reference line and circle, then extrude the circle by 1 m." if drawing_kind=="dxf" else "Read the selected DWG, import the reference line and circle, then extrude the circle by 1 m." if drawing_kind=="dwg" else "Read the selected PDF drawing and import editable reference lines at the nominal scale." if drawing_kind else "Create an editable generic concept assembly with two separate panel and post components from the supplied image."
         if professional:
             prompt=GOAL
             pro=panel.get_by_role("button",name=re.compile("^(Professional|专业)$"));expect(pro).to_be_enabled(timeout=30000);pro.click()
@@ -210,8 +218,9 @@ try:
         if drawing_kind=="pdf":
             expect(panel.get_by_role("spinbutton",name=re.compile("PDF page|PDF 页码"))).to_have_value("1",timeout=30000)
             panel.get_by_role("spinbutton",name=re.compile("Nominal scale denominator|名义比例尺分母")).fill("100")
-        if drawing_kind=="dwg":
+        if drawing_kind in ("dwg","dxf"):
             expect(panel.get_by_text("Unitless",exact=False)).to_be_visible(timeout=30000)
+            if drawing_kind=="dxf":expect(panel.get_by_text(re.compile("Reviewed native curve fragments|已审查原生曲线片段"))).to_have_count(0)
             panel.get_by_role("combobox",name=re.compile("Intended drawing units|图纸实际单位")).select_option("mm")
         panel.locator("summary").filter(has_text=re.compile("Model and source permissions|模型与资料权限")).click()
         boxes=panel.locator("fieldset input[type=checkbox]")
@@ -227,6 +236,9 @@ try:
         expect(panel.locator(".native-tomoai__messages").get_by_text(prompt,exact=False)).to_be_visible()
         preview=panel.get_by_role("button",name=re.compile("^(Preview|预览|Draft render|草案渲染)$"))
         expect(preview).to_be_enabled(timeout=240000);preview.click()
+        if drawing_kind=="dxf":
+            expect(panel.get_by_text(re.compile("DXF selected references and native solid|DXF 所选参考及原生实体"))).to_be_visible(timeout=30000)
+            expect(panel.get_by_text(re.compile("Unselected native curves|未选择的原生曲线"))).to_be_visible(timeout=30000)
         if not drawing_kind: expect(panel.locator("img")).to_be_visible(timeout=60000)
         if drawing_kind or os.getenv("TOMOAI_EXPECT_VIEWPORT")=="1":
             expect(panel.get_by_text(re.compile("Native viewport preview drawn|原生视口预览已绘制"))).to_be_visible(timeout=60000)
@@ -259,7 +271,7 @@ try:
         after=native_read(doc_id,1);records.append(after)
         (proof/"actual-native-read-summary.json").write_text(json.dumps(records,indent=2),encoding="utf-8")
         assert after.get("ok") and after.get("revision")==1 and after.get("undoDepth")==1,after
-        expected=4 if drawing_kind=="pdf" else 3 if drawing_kind=="dwg" else 2
+        expected=4 if drawing_kind=="pdf" else 3 if drawing_kind in ("dwg","dxf") else 2
         assert (after.get("graphObjects") or 0)>=expected or (after.get("views") or 0)>=expected,after
         page.locator(".viewport-profile-switch select").select_option("rhino")
         command=page.locator(".command-bar__input")
