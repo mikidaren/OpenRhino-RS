@@ -41,6 +41,25 @@ type Draft={name:Name;frame:KernelDisplayPlacementV2;units:MeasurementUnit;lease
   first:EditHit[];second:EditHit[];points:XYZ[];clicks:{hit:EditHit;world:XYZ;extra:XYZ[]}[];step:"first"|"second"|"distance"|"side"|"points";
   trimHistory:string[];
   prefix:string;authorized?:()=>boolean;mode?:InteractiveSessionState;distance?:number|null;both?:boolean;busy?:boolean};
+
+function inlineOffsetOptions(input:string,units:MeasurementUnit):Pick<Draft,"both"|"distance">|string{
+  const clause=/\s*_?(?:(bothsides|throughpoint)(?:\s*=\s*(yes|no))?|(?:distance\s*=\s*)?([^\s=]+)(?:\s+(mm|cm|m|ft|in))?)(?=\s|$)/igy;
+  let both:boolean|undefined,through:boolean|undefined,distance:number|undefined;
+  while(clause.lastIndex<input.length){
+    const part=clause.exec(input);
+    if(!part)return "use Distance, ThroughPoint, or BothSides=Yes/No.";
+    if(part[1]){
+      const enabled=part[2]?.toLowerCase()!=="no";
+      if(part[1].toLowerCase()==="bothsides")both=enabled;else through=enabled;
+    }else{
+      const length=parseModelLength(part[3]+(part[4]??""),units);
+      if(length===null||length<=0)return "invalid distance.";
+      distance=length;
+    }
+  }
+  if(through&&distance!==undefined)return "choose Distance or ThroughPoint, not both.";
+  return {both,distance:through?null:distance};
+}
 const xyz=([x,y,z]:Pt)=>({x,y,z});
 const uv=(p:XYZ,frame:KernelDisplayPlacementV2):[number,number]=>{
   const x=p.x-frame.origin.x,y=p.y-frame.origin.y,z=p.z-frame.origin.z;
@@ -404,15 +423,12 @@ export function createOrderedExactEditV2(p:Ports){
     cancel(false);
     const lease=p.current();if(!lease||p.session()){p.report("info",name+": finish the current tool first.");return true;}
     const s:Draft={name,lease,units,frame,first:[],second:[],points:[],clicks:[],trimHistory:[],step:"first",prefix:p.mint(),authorized};
-    if(raw.trim()){
-      const input=raw.trim().replace(/^_/,"");
-      if(name==="Offset"&&/^BothSides\s*=\s*(Yes|No)$/i.test(input))s.both=/yes$/i.test(input);
-      else if(name==="Offset"&&/^ThroughPoint$/i.test(input))s.distance=null;
-      else if(name==="Offset"&&/^Distance\s*=/i.test(input)){
-        const value=input.replace(/^Distance\s*=\s*/i,"");
-        const n=parseModelLength(value,units);if(n!==null&&Number.isFinite(n)&&n>0)s.distance=n;
-        else{p.report("error","Offset: invalid distance.");return true;}
-      }else{p.report("error",name+": use standalone viewport picks.");return true;}
+    const input=raw.trim();
+    if(input){
+      if(name!=="Offset"){p.report("error",name+": use standalone viewport picks.");return true;}
+      const options=inlineOffsetOptions(input,units);
+      if(typeof options==="string"){p.report("error","Offset: "+options);return true;}
+      Object.assign(s,options);
     }
     d=s;p.setPicking?.(true);const selection=p.selected(),pre=name==="Explode"?selection.filter(h=>h.kind==="curve"):selection;
     if(pre.length>stageCap(s)){p.report("error",name+": preselection exceeds this step’s "+stageCap(s)+"-object limit. Select again.");return true;}

@@ -584,6 +584,127 @@ fn conic_with_radius(source: &Curve3D, radius: f64) -> Result<Curve3D> {
     Ok(output)
 }
 
+/// Rectangle Boolean accepts a source-aligned rigid chart. Unlike the exact
+/// signed-cardinal chart, this path verifies binary64 world conversions at
+/// the model tolerance rather than requiring each rotation to be lossless.
+struct RectangleBooleanChart(RigidPlacement);
+
+impl RectangleBooleanChart {
+    fn new(input: KernelLocalPlaneV2, first: [Vec3; 4]) -> Result<Self> {
+        let requested = rigid_plane(input)?;
+        let frame = requested.frame();
+        let anchor = requested
+            .local_point(first[0])
+            .map_err(|_| invalid("unrepresentable rectangle origin"))?;
+        if anchor.z.abs() > GEOMETRY_TOLERANCE {
+            return Err(unsupported("rectangle is outside the Boolean plane"));
+        }
+        let edge = first[1] - first[0];
+        let x = edge - frame.normal * edge.dot(frame.normal);
+        if x.length() <= GEOMETRY_TOLERANCE {
+            return Err(unsupported(
+                "rectangle side is shorter than the model tolerance",
+            ));
+        }
+        let x = x.normalize();
+        let aligned = Plane {
+            origin: first[0],
+            x_axis: x,
+            y_axis: frame.normal.cross(x).normalize(),
+            normal: frame.normal,
+        };
+        RigidPlacement::try_from(aligned)
+            .map(Self)
+            .map_err(|_| invalid("unrepresentable rectangle frame"))
+    }
+
+    fn local(&self, p: Vec3) -> Result<Vec3> {
+        self.0
+            .local_point(p)
+            .map_err(|_| invalid("unrepresentable local rectangle point"))
+    }
+
+    fn lift(&self, [x, y]: [f64; 2]) -> Result<Vec3> {
+        let p = Vec3::new(x, y, 0.);
+        let world = self
+            .0
+            .world_point(p)
+            .map_err(|_| invalid("unrepresentable world rectangle point"))?;
+        if self.local(world)?.distance(p) > GEOMETRY_TOLERANCE {
+            return Err(unsupported(
+                "rectangle edit exceeds model precision at this location",
+            ));
+        }
+        Ok(world)
+    }
+
+    fn rectangle(
+        &self,
+        points: [Vec3; 4],
+        match_bounds: Option<[[f64; 2]; 2]>,
+    ) -> Result<(Vec<ExactCurve2D>, [[f64; 2]; 2])> {
+        let local = [
+            self.local(points[0])?,
+            self.local(points[1])?,
+            self.local(points[2])?,
+            self.local(points[3])?,
+        ];
+        let bounds = |axis: fn(Vec3) -> f64| {
+            let values = local.map(axis);
+            let lo = values.into_iter().fold(f64::INFINITY, f64::min);
+            let hi = values.into_iter().fold(f64::NEG_INFINITY, f64::max);
+            [lo, hi]
+        };
+        let mut xy = [bounds(|p| p.x), bounds(|p| p.y)];
+        if let Some(other) = match_bounds {
+            for (axis, to_match) in xy.iter_mut().zip(other) {
+                let scale = axis
+                    .iter()
+                    .chain(to_match.iter())
+                    .map(|v| v.abs())
+                    .fold(1., f64::max);
+                // Absorb projection roundoff for a shared support, not
+                // sub-tolerance but representable separation between sides.
+                let roundoff = (16. * f64::EPSILON * scale).min(GEOMETRY_TOLERANCE * 0.25);
+                let snapped = axis.map(|v| {
+                    to_match
+                        .into_iter()
+                        .find(|other| (v - other).abs() <= roundoff)
+                        .unwrap_or(v)
+                });
+                if snapped[0] < snapped[1] {
+                    *axis = snapped;
+                }
+            }
+        }
+        let nearest = |v: f64, [lo, hi]: [f64; 2]| {
+            if (v - lo).abs() <= (v - hi).abs() {
+                lo
+            } else {
+                hi
+            }
+        };
+        let corners = local.map(|p| [nearest(p.x, xy[0]), nearest(p.y, xy[1])]);
+        for (point, corner) in points.into_iter().zip(corners) {
+            if self.lift(corner)?.distance(point) > GEOMETRY_TOLERANCE {
+                return Err(unsupported(
+                    "expected coplanar rectangles with parallel corresponding sides",
+                ));
+            }
+        }
+        let curves = (0..4)
+            .map(|i| {
+                Curve2D::Line {
+                    start: corners[i],
+                    end: corners[(i + 1) % 4],
+                }
+                .into()
+            })
+            .collect();
+        Ok((curves, xy))
+    }
+}
+
 /// Certify a rigid planar chart using signed coordinate permutations so all
 /// local/world conversions can be checked with exact binary64 TwoSum.
 pub(super) struct Chart {
@@ -883,27 +1004,35 @@ impl Chart {
         if let [only] = pieces.as_slice() {
             return self.spatial(only.clone());
         }
-        let mut p = Vec::with_capacity(pieces.len() + 1);
-        for (i, c) in pieces.into_iter().enumerate() {
-            let ExactCurve2D::Primitive(Curve2D::Line { start, end }) = c else {
-                return Err(unsupported(
-                    "a mixed-component join needs a durable exact polycurve representation",
-                ));
-            };
-            if i == 0 {
-                p.push(ControlPoint::new(self.lift(start)?, 1.));
-            }
-            p.push(ControlPoint::new(self.lift(end)?, 1.));
-        }
-        let n = p.len() - 1;
-        let knots = std::iter::once(0.)
-            .chain((0..=n).map(|i| i as f64))
-            .chain(std::iter::once(n as f64))
-            .collect();
-        Ok(Curve3D::NurbsCurve {
-            curve: NurbsCurve::unchecked(1, knots, p, closed),
-        })
+        lifted_line_chain(pieces, closed, |p| self.lift(p))
     }
+}
+
+fn lifted_line_chain(
+    pieces: Vec<ExactCurve2D>,
+    closed: bool,
+    lift: impl Fn([f64; 2]) -> Result<Vec3>,
+) -> Result<Curve3D> {
+    let mut p = Vec::with_capacity(pieces.len() + 1);
+    for (i, c) in pieces.into_iter().enumerate() {
+        let ExactCurve2D::Primitive(Curve2D::Line { start, end }) = c else {
+            return Err(unsupported(
+                "a mixed-component join needs a durable exact polycurve representation",
+            ));
+        };
+        if i == 0 {
+            p.push(ControlPoint::new(lift(start)?, 1.));
+        }
+        p.push(ControlPoint::new(lift(end)?, 1.));
+    }
+    let n = p.len() - 1;
+    let knots = std::iter::once(0.)
+        .chain((0..=n).map(|i| i as f64))
+        .chain(std::iter::once(n as f64))
+        .collect();
+    Ok(Curve3D::NurbsCurve {
+        curve: NurbsCurve::unchecked(1, knots, p, closed),
+    })
 }
 
 #[path = "session_curve_edit_stage.rs"]

@@ -6,7 +6,7 @@ import {createExactAuthoringV2,type ExactAuthoringLeaseV2} from "./exactAuthorin
 import {resolveRawCatalogCommand,type ResolveRawCatalogCommandPorts} from "./commands/dispatch/resolveRawCatalogCommand";
 import {runParsedCommandV2,type RunParsedCommandV2Ports} from "./commands/dispatch/runParsedCommandV2";
 import {WORLD_TOP_CPLANE} from "../viewport/cplane";
-import {projectKernelReadReplyV2} from "./kernelReadProjectionV2";
+import {projectKernelReadReplyV2,type KernelReadProjectionV2} from "./kernelReadProjectionV2";
 const v=(x:number,y:number,z:number)=>({x,y,z});
 const frame={origin:v(3,4,5),x_axis:v(0,1,0),y_axis:v(0,0,1),normal:v(1,0,0)};
 const hit=(id:string,kind:EditHit["kind"]="curve",owns=()=>true):EditHit=>({kind,id,owns});
@@ -225,6 +225,60 @@ describe("paired Offset with real-output acknowledgement",()=>{
   }
   const adapter=()=>({capture:vi.fn<OffsetPairPortV2["capture"]>(()=>()=>true),peek:vi.fn<OffsetPairPortV2["peek"]>(async(_l,c)=>staged(c)),show:vi.fn<OffsetPairPortV2["show"]>(),clear:vi.fn()});
   const pick=(f:ReturnType<typeof fixture>)=>f.mode()!.exactCurveConstruction!.point([3,5,8]);
+  async function startInline(f:ReturnType<typeof fixture>,command:string){
+    const cancel=vi.fn(),exactV2={locked:()=>true,active:()=>({})},executeParsedBody=vi.fn(),setActivePrompt=vi.fn(),start=vi.fn(f.tool.start);
+    const view:KernelReadProjectionV2={documentId:"d",revision:4,undoDepth:4,redoDepth:0,caches:[],unavailable:[],
+      curveCaches:[{entityId:"rail",representation:"line",placement:frame,positions:[[0,0,0],[8,0,0]]}]};
+    const raw={exactV2,exactEligible:()=>false,currentExactProjection:()=>view,
+      rhinoOptionsRef:{current:{units:"mm",customAliases:{},appearance:{language:"en"}}},
+      setActivePrompt,setLastCommand:vi.fn(),lastExecutedRef:{current:null},log:vi.fn()} as unknown as ResolveRawCatalogCommandPorts;
+    const dispatch={...raw,cplaneRef:{current:WORLD_TOP_CPLANE},documentStore:{session:{},getKernelReadProjectionV2:()=>view},
+      interactiveSessionRef:{current:null},primitiveGate:{reset:vi.fn()},featurePicker:{cancel},solidTool:{cancel},
+      exactSurface:{cancel},exactCurveEdit:{cancel,start},executeParsedBody} as unknown as RunParsedCommandV2Ports;
+    await resolveRawCatalogCommand(raw,command,false,parsed=>runParsedCommandV2(dispatch,parsed));
+    expect(start).toHaveBeenCalledOnce();
+    expect(executeParsedBody).not.toHaveBeenCalled();
+    expect(setActivePrompt).not.toHaveBeenCalled();
+  }
+  it.each(["Offset BothSides=Yes Distance=1m","_Offset _Distance = 100 cm _BothSides = Yes"])(
+    "starts %s through the Rhino parser and commits the native pair after one click",async command=>{
+      const port=adapter(),f=fixture([loose],port);
+      await startInline(f,command);
+      expect(f.mode()?.options).toMatchObject({BothSides:"Yes",Distance:"1000 mm",ThroughPoint:"No"});
+      expect(f.mode()?.prompt).toBe("Click the offset side.");
+      pick(f);await tick();
+      expect(port.peek).toHaveBeenCalledOnce();
+      expect(port.peek.mock.calls[0][1].edits[0]).toMatchObject({curve:"rail",distance:1,both_sides:true});
+      const [g,drawn]=port.show.mock.calls[0];
+      expect(g.commit).not.toHaveBeenCalled();
+      drawn(["fresh1:1","fresh1:2"],g.projection);await tick();
+      expect(g.commit).toHaveBeenCalledOnce();
+      expect(f.execute).not.toHaveBeenCalled();
+    });
+  it.each([
+    ["Offset 250",.25],
+    ["Offset BothSides=No 250 mm",.25],
+    ["Offset ThroughPoint",null],
+    ["Offset BothSides=No _ThroughPoint=Yes",null],
+    ["Offset ThroughPoint=No Distance=1m",1],
+  ] as const)("preserves %s when the user picks the source after starting",async(command,distance)=>{
+    const f=fixture();await startInline(f,command);
+    expect(f.mode()).toBeNull();
+    f.tool.pick(loose);
+    expect(f.mode()?.options.ThroughPoint).toBe(distance===null?"Yes":"No");
+    pick(f);await tick();
+    expect(f.execute).toHaveBeenCalledOnce();
+    const edit=(f.execute.mock.calls[0][1] as OffsetEdit).edits[0];
+    expect(edit.distance).toBe(distance);expect(edit).not.toHaveProperty("both_sides");
+  });
+  it("does not silently drop an explicit BothSides request in inline ThroughPoint mode",async()=>{
+    const port=adapter(),f=fixture([loose],port);
+    await startInline(f,"Offset ThroughPoint BothSides=Yes");
+    expect(f.mode()?.options).toMatchObject({BothSides:"Yes",ThroughPoint:"Yes"});
+    pick(f);await tick();
+    expect(f.report).toHaveBeenLastCalledWith("error",expect.stringContaining("BothSides with ThroughPoint"));
+    expect(port.peek).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();
+  });
   it("doesn't expose a missing renderer and does not silently commit single on an explicit Yes",async()=>{
     const f=fixture([loose]);f.tool.start("Offset","Distance = 2m","m",frame);
     expect(f.mode()?.options).not.toHaveProperty("BothSides");

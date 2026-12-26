@@ -191,7 +191,7 @@ fn line_circle_metric(a: Point2, b: Point2, center: Point2, radius: f64) -> R<Ve
 // Keep the small parts of both coordinate differences and products until
 // after cancellation. A rounded direction may shift a near-parallel seam
 // far along both supports without violating a perpendicular-distance check.
-fn line_cross(a: [Point2; 2], b: [Point2; 2]) -> f64 {
+pub(super) fn line_cross(a: [Point2; 2], b: [Point2; 2]) -> f64 {
     let mut terms = Vec::with_capacity(16);
     let mut grow = |mut x| {
         if x == 0. {

@@ -5,6 +5,7 @@ use super::{BrepV2Error, PCurve2D, ParameterRange, WeightedUv};
 use std::f64::consts::{FRAC_PI_2 as Q, PI, TAU};
 
 pub mod regions;
+pub mod line_arrangement;
 pub mod offset_extensions;
 pub mod corner_join;
 mod oblique_chamfer;
@@ -738,10 +739,93 @@ fn nested(a: Shape, b: Shape, op: &'static str) -> R<bool> {
     }
 }
 
+fn crossing_rectangle_regions(
+    (a_min, a_max): (Point2, Point2),
+    (b_min, b_max): (Point2, Point2),
+    operation: CurveBoolean2D,
+) -> R<Vec<CurveRegion2D>> {
+    // The input bounds partition the plane into cells. Classify whole cells
+    // with bound comparisons, then emit only exposed, counterclockwise edges.
+    let coordinates = |axis| {
+        let mut values = vec![a_min[axis], a_max[axis], b_min[axis], b_max[axis]];
+        values.sort_unstable_by(f64::total_cmp);
+        values.dedup();
+        values
+    };
+    let (xs, ys) = (coordinates(0), coordinates(1));
+    // At most three cells per axis, with a one-cell empty border.
+    let mut inside = [[false; 5]; 5];
+    for (i, x) in xs.windows(2).enumerate() {
+        for (j, y) in ys.windows(2).enumerate() {
+            let in_bounds = |lo: Point2, hi: Point2| {
+                lo[0] <= x[0] && x[1] <= hi[0] && lo[1] <= y[0] && y[1] <= hi[1]
+            };
+            let (a, b) = (in_bounds(a_min, a_max), in_bounds(b_min, b_max));
+            let keep = match operation {
+                CurveBoolean2D::Union => a || b,
+                CurveBoolean2D::Difference => a && !b,
+                CurveBoolean2D::Intersection => a && b,
+            };
+            inside[i + 1][j + 1] = keep;
+        }
+    }
+    let mut edges = std::collections::BTreeMap::new();
+    for i in 1..xs.len() {
+        for j in 1..ys.len() {
+            if !inside[i][j] {
+                continue;
+            }
+            let (a, b, c, d) = ((i - 1, j - 1), (i, j - 1), (i, j), (i - 1, j));
+            for (neighbor, start, end) in [
+                (inside[i][j - 1], a, b),
+                (inside[i + 1][j], b, c),
+                (inside[i][j + 1], c, d),
+                (inside[i - 1][j], d, a),
+            ] {
+                if !neighbor {
+                    edges.insert(start, end);
+                }
+            }
+        }
+    }
+
+    // Positive-area overlap, outside strict nesting, gives simple disjoint
+    // outer rings (no holes or vertex-only contacts between kept cells).
+    let mut regions = Vec::new();
+    while let Some((start, mut next)) = edges.pop_first() {
+        let mut vertices = vec![start];
+        while next != start {
+            vertices.push(next);
+            next = edges.remove(&next).ok_or_else(|| {
+                deg("curve_boolean_2d", "rectangle boundary is not a closed ring")
+            })?;
+        }
+        let n = vertices.len();
+        let corners = (0..n)
+            .filter_map(|i| {
+                let before = vertices[(i + n - 1) % n];
+                let here = vertices[i];
+                let after = vertices[(i + 1) % n];
+                (before.0 != after.0 && before.1 != after.1)
+                    .then(|| [xs[here.0], ys[here.1]])
+            })
+            .collect::<Vec<_>>();
+        regions.push(CurveRegion2D {
+            outer: corners
+                .iter()
+                .zip(corners.iter().cycle().skip(1))
+                .map(|(&start, &end)| Curve2D::Line { start, end })
+                .collect(),
+            holes: Vec::new(),
+        });
+    }
+    Ok(regions)
+}
+
 /// Boolean of two simple single-loop operands, not approximate clipping.
 /// Supported: exact equal, strictly separated or strictly nested disks and
-/// rectangles; exact crossing rectangle intersection; same-strip crossing
-/// rectangle union/difference. Tangency and general crossings fail closed.
+/// rectangles; axis-aligned rectangles with positive-area overlap. Tangency
+/// and general crossings of curved boundaries are not supported.
 pub fn curve_boolean_2d(
     a: &[Curve2D],
     b: &[Curve2D],
@@ -804,27 +888,7 @@ pub fn curve_boolean_2d(
         let lo = [p[0].max(r[0]), p[1].max(r[1])];
         let hi = [q[0].min(s[0]), q[1].min(s[1])];
         if lo[0] < hi[0] && lo[1] < hi[1] {
-            if operation == Intersection {
-                return Ok(vec![Shape::Rect { lo, hi }.section()]);
-            }
-            if let Some(axis) = (0..2).find(|&i| p[1 - i] == r[1 - i] && q[1 - i] == s[1 - i]) {
-                let (mut l, mut h) = (p, q);
-                if operation == Union {
-                    l[axis] = p[axis].min(r[axis]);
-                    h[axis] = q[axis].max(s[axis]);
-                    return Ok(vec![Shape::Rect { lo: l, hi: h }.section()]);
-                }
-                let mut parts = Vec::new();
-                if p[axis] < r[axis] {
-                    h[axis] = r[axis];
-                    parts.push(Shape::Rect { lo: p, hi: h }.section());
-                }
-                if s[axis] < q[axis] {
-                    l[axis] = s[axis];
-                    parts.push(Shape::Rect { lo: l, hi: q }.section());
-                }
-                return Ok(parts);
-            }
+            return crossing_rectangle_regions((p, q), (r, s), operation);
         }
     }
     Err(no(
