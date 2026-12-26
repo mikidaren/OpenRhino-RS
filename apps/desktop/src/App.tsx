@@ -3143,11 +3143,13 @@ export default function App() {
       subdCages:Array.from(subdCagesRef.current,([meshId,cage])=>({meshId,cage})),historyLinks:[...historyLinksRef.current]});
 
   const [assets]=useState(()=>new Workspace());
+  const assetProjectName=()=>assets.instances.length&&graphRef.current.name===EMPTY_GRAPH.name
+    ?projectNameRef.current:graphRef.current.name?.trim()||projectNameRef.current||"Untitled";
   const saveTomo3DProject=useMemo(()=>createProjectSave({
     store:documentStore,refuseSaveDuringExplicitEdit,readCurrentSaveProject,rustProjectLocked,log,
     activeV2:()=>!!exactV2.active(),checkpointV2:exactV2.checkpoint,legacyKernel:()=>defaultKernelCommand.current,
     interactive:()=>!!interactiveSessionRef.current,chinese:()=>rhinoOptionsRef.current.appearance.language==="zh-CN",
-    getName:asName=>asName?.trim() || graphRef.current.name?.trim() || projectNameRef.current || "Untitled",
+    getName:asName=>asName?.trim() || assetProjectName(),
     packaged:()=>assets.instances.length>0,
     download:(text,name)=>downloadProject(assets.instances.length?pack(text,assets.instances,assets.items):text,name),
     didDownload(projectName,filename,inventory) {
@@ -3319,7 +3321,7 @@ export default function App() {
 
   const restoreAutosave = useLocalProjectAutosave({assets,
     enabled:!isTauri,chinese:lang==="zh-CN",store:documentStore,exactV2,rustProjectLocked,hasProjectWork,beginOpen,applyTomo3DProject,log,
-    readProject:snapshot=>readCurrentSaveProject(snapshot,graphRef.current.name?.trim()||projectNameRef.current||"Untitled"),
+    readProject:snapshot=>readCurrentSaveProject(snapshot,assetProjectName()),
   });
 
   // Keep open work intact. A web example opens in a new tab when needed.
@@ -3808,6 +3810,7 @@ export default function App() {
             desktop:isTauri,manual:!inMacro&&!ownsAiSession,log,
             save:async()=>{
               if(refuseSaveDuringExplicitEdit())throw Error("Finish the current edit before saving.");
+              if(assets.instances.length)throw Error(lang==="zh-CN"?"请使用「保存」将家具与工程一起存为 .tomo3d。":"Use Save to include furniture in a .tomo3d project.");
               return exactV2.saveManaged(()=>readCurrentSaveProject(documentStore.getSnapshot(),graphRef.current.name?.trim()||projectNameRef.current||"Untitled"));
             },
             open:async id=>{
