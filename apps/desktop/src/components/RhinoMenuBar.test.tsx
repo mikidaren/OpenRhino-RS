@@ -1,5 +1,6 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {expect,it,vi} from "vitest";
+import {isMenuCommandPlanned} from "../rhino/ribbonAvailability";
 import {RhinoMenuBar,RhinoMenuPanel,activateRhinoMenuItem} from "./RhinoMenuBar";
 import {RHINO_MENUS,type MenuEntry,type MenuItemSpec} from "./rhinoMenuCatalog";
 
@@ -79,7 +80,17 @@ it("disables exact-unsupported menu commands when exactDocument is true while ke
 
   expect(renderExact("Solid")).toMatch(/aria-disabled="true"[^>]*>[^]*?Torus \(Planned\)/);
   expect(renderExact("Solid", ["box"])).not.toMatch(/<button[^>]*aria-disabled="true"[^>]*>(?:(?!<\/button>)[\s\S])*?Box/);
-  expect(renderExact("Curve")).toMatch(/aria-disabled="true"[^>]*>[^]*?Helix \(Planned\)/);
+  const curveHtml=renderExact("Curve"),buttons=curveHtml.match(/<button\b[^>]*>.*?<\/button>/g)??[];
+  const runCurve=vi.fn(),notifyCurve=vi.fn();
+  for(const name of ["Helix","Spiral"]){
+    const button=buttons.find(markup=>markup.includes(`>${name}<`));
+    expect(button).toBeDefined();
+    expect(button).not.toContain('aria-disabled="true"');
+    const entry=item("Curve",name);
+    expect(activateRhinoMenuItem(entry,"en",{},runCurve,notifyCurve,isMenuCommandPlanned("Curve",entry.command??"",true))).toBe(true);
+  }
+  expect(runCurve.mock.calls).toEqual([["Helix"],["Spiral"]]);
+  expect(notifyCurve).not.toHaveBeenCalled();
   expect(renderExact("Curve", ["freeform"])).not.toMatch(/<button[^>]*aria-disabled="true"[^>]*>(?:(?!<\/button>)[\s\S])*?Control Point Curve/);
   expect(renderExact("SubD", ["subdPrimitives"])).toMatch(/aria-disabled="true"[^>]*>[^]*?SubD Box \(Planned\)/);
   expect(renderExact("Edit")).toMatch(/aria-disabled="true"[^>]*>[^]*?Rebuild \(Planned\)/);

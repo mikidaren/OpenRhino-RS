@@ -1,11 +1,12 @@
 import type { Pt } from "./types";
 
 type XYZ={x:number;y:number;z:number};
-type Request={points:XYZ[];mode:"controls"|"interpolate";degree?:number;closed:false};
+type Request={points:XYZ[];mode:"controls"|"interpolate";degree?:number;closed:boolean};
 type Sampler=(request:Request)=>Promise<XYZ[]|undefined>;
 let loaded:Promise<typeof import("tomo-body-wasm")>|undefined;
-async function sample(request:Request):Promise<XYZ[]|undefined>{
+async function sample(request:Request,current?:()=>boolean):Promise<XYZ[]|undefined>{
   const wasm=await (loaded??=import("tomo-body-wasm").then(async m=>{await m.default();return m;}));
+  if(current?.()===false)return;
   const response=JSON.parse(wasm.preview_point_curve_v2(JSON.stringify(request)));
   if(response?.ok!==true||!Array.isArray(response.points)||response.points.length!==65||
      !response.points.every((p:XYZ)=>p&&[p.x,p.y,p.z].every(Number.isFinite)))return;
@@ -14,34 +15,40 @@ async function sample(request:Request):Promise<XYZ[]|undefined>{
 const xyz=([x,y,z]:Pt):XYZ=>({x,y,z});
 const same=(a:Pt|undefined,b:Pt)=>a?.every((v,i)=>v===b[i]);
 const finitePt=(p:Pt)=>p.every(Number.isFinite);
+const distance=(a:Pt,b:Pt)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
+export function withoutCurveSeamV2(points:readonly Pt[]):readonly Pt[]{
+  return points.length>1&&distance(points[0],points[points.length-1])<=1e-9?points.slice(0,-1):points;
+}
 
-/** Synchronous clamped uniform B-spline evaluator matching Rust's exact knot vector
+/** Synchronous clamped or periodic uniform B-spline evaluator matching Rust's exact knot vector
  * in `point_curves_v2.rs` so Control Point Curve preview renders at 60fps without
  * flashing blank while the WASM sampler is in flight or unavailable. */
 export function sampleControlPointCurveV2(
   points:readonly Pt[],
   degree?:number,
   samples=65,
+  closed=false,
 ):XYZ[]|undefined{
-  const n=points.length;
-  if(n<2||samples<2||points.some(p=>!finitePt(p)))return;
-  const deg=degree!==undefined?Math.min(degree,n-1):Math.min(3,n-1);
-  if(!Number.isInteger(deg)||deg<1||deg>=n)return;
-  const end=n-deg;
+  const count=points.length;
+  if(count<2||samples<2||points.some(p=>!finitePt(p)))return;
+  const deg=Math.min(degree??3,count-1);
+  if(!Number.isInteger(deg)||deg<1)return;
+  const controls=closed?[...points,...points.slice(0,deg)]:points;
+  const n=controls.length,end=n-deg;
   const knots=new Array<number>(n+deg+1);
-  for(let i=0;i<knots.length;i++)knots[i]=Math.min(Math.max(i-deg,0),end);
+  for(let i=0;i<knots.length;i++)knots[i]=closed?i-deg:Math.min(Math.max(i-deg,0),end);
   const out:XYZ[]=new Array(samples);
   const d:Pt[]=new Array(deg+1);
   for(let s=0;s<samples;s++){
-    if(s===0){out[s]=xyz(points[0]);continue;}
-    if(s===samples-1){out[s]=xyz(points[n-1]);continue;}
+    if(!closed&&s===0){out[s]=xyz(controls[0]);continue;}
+    if(!closed&&s===samples-1){out[s]=xyz(controls[n-1]);continue;}
     const u=(s/(samples-1))*end;
-    let span=deg;
+    let span=n-1;
     for(let i=deg;i<n;i++){
       if(u>=knots[i]&&u<knots[i+1]){span=i;break;}
     }
     for(let j=0;j<=deg;j++){
-      const p=points[span-deg+j];
+      const p=controls[span-deg+j];
       d[j]=[p[0],p[1],p[2]];
     }
     for(let r=1;r<=deg;r++){
@@ -114,21 +121,22 @@ export function sampleInterpCurveV2(points:readonly Pt[],samples=65):XYZ[]|undef
 /** One instance per immutable point draft. Only current-cursor samples are
  * shown. A delayed completion can repaint but never replace the session or
  * mutate any committed geometry. */
-export function createPointCurveGhostV2(points:readonly Pt[],mode:Request["mode"],degree?:number,sampler:Sampler=sample){
+export function createPointCurveGhostV2(points:readonly Pt[],mode:Request["mode"],degree?:number,
+    {sampler=sample,closed=false}:{sampler?:Sampler;closed?:boolean}={}){
   const useSyncFallback=sampler===sample;
+  const accepted=closed?withoutCurveSeamV2(points):points;
   let cursor:Pt|undefined, sampled:XYZ[]|undefined, generation=0;
   function proposedFor(point:Pt):readonly Pt[]|undefined{
     const last=points[points.length-1];
     if(!last||!finitePt(point))return;
-    const distance=Math.hypot(last[0]-point[0],last[1]-point[1],last[2]-point[2]);
-    const proposed=distance<=1e-9?points:[...points,point];
+    const supplied=distance(last,point)<=1e-9?points:[...points,point];
+    const proposed=closed?withoutCurveSeamV2(supplied):supplied;
     if(proposed.length<2||proposed.length>64)return;
     return proposed;
   }
-  function syncSample(point:Pt):XYZ[]|undefined{
-    const proposed=proposedFor(point);
-    if(!proposed)return;
-    return mode==="controls"?sampleControlPointCurveV2(proposed,degree):sampleInterpCurveV2(proposed);
+  function syncSample(proposed:readonly Pt[]):XYZ[]|undefined{
+    return mode==="controls"?sampleControlPointCurveV2(proposed,degree,65,closed):
+      closed?undefined:sampleInterpCurveV2(proposed);
   }
   return {
     hover(point:Pt,repaint:()=>void){
@@ -137,16 +145,20 @@ export function createPointCurveGhostV2(points:readonly Pt[],mode:Request["mode"
       const mine=++generation;
       const proposed=proposedFor(point);
       if(!proposed)return;
-      void sampler({points:proposed.map(xyz),mode,degree,closed:false}).then(result=>{
+      const effectiveDegree=mode==="controls"&&degree!==undefined?Math.min(degree,proposed.length-1):degree;
+      const request={points:proposed.map(xyz),mode,degree:effectiveDegree,closed};
+      const current=()=>mine===generation;
+      void (sampler===sample?sample(request,current):sampler(request)).then(result=>{
         if(mine!==generation)return;
         sampled=result;repaint();
       }).catch(()=>{if(mine===generation){sampled=undefined;repaint();}});
     },
     invalidate(){++generation;cursor=undefined;sampled=undefined;},
+    acceptedPreview(){return useSyncFallback?syncSample(accepted):undefined;},
     preview(point:Pt){
       if(same(cursor,point)&&sampled)return sampled;
-      if(useSyncFallback)return syncSample(point);
-      return undefined;
+      const proposed=useSyncFallback&&proposedFor(point);
+      return proposed?syncSample(proposed):undefined;
     },
   };
 }

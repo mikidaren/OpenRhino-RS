@@ -111,3 +111,116 @@ fn stateless_curve_preview_matches_canonical_preparation() {
     let result:Value=serde_json::from_str(&tomo_kernel_wasm::preview_point_curve_v2(&invalid.to_string())).unwrap();
     assert_eq!(result["ok"],false);
 }
+
+#[test]
+fn ellipse_prepare_rational_conic_commits_on_layer_and_reopens() {
+    use tomo_geom::Plane;
+    use tomo_nurbs::brep::v2::{command::{EntityIdV2, KernelEntityV2}, session::KernelSessionV2, Curve3D};
+    let mut reg = KernelDocumentRegistryV2::default();
+    let doc = "ellipse-point-curve";
+    let layer = "00000000-0000-0000-0000-000000000010";
+    let object = "00000000-0000-0000-0000-000000000011";
+    let id = "tilted-ellipse";
+    let mut rpc = |document_id: &str, op: &str, fields: Value| {
+        let mut request = json!({"protocolVersion":2,"documentId":document_id,"op":op});
+        request.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        let reply = call(&mut reg, request);
+        assert_eq!(reply["ok"], true, "{op}: {reply}");
+        reply
+    };
+    assert_eq!(rpc(doc, "open", json!({}))["revision"], 0);
+    let setup = rpc(doc, "execute", json!({"expectedRevision":0,"command":{
+        "type":"document_edit","edit":{"kind":"initialize","edit":{
+            "id":layer,"name":"Drawings","parent":null,"material":null,"color":[1,2,3,0],
+            "plot_color":[0,0,0,0],"plot_weight_mm":0.25,"visible":true,"locked":false,"expanded":true
+        }}
+    }}));
+    assert_eq!(setup["revision"], 1);
+    let before = rpc(doc, "read", json!({"expectedRevision":1,"chordTolerance":0.001}));
+    let normal = Vec3::new(2., -1., 3.).normalize();
+    let frame = Plane::from_origin_normal(Vec3::new(120., -35., 8.), normal);
+    let (radius_x, radius_y) = (5., 2.);
+    let prepared = rpc(doc, "prepare_surface_feature", json!({"expectedRevision":1,"feature":{
+        "type":"ellipse","bodyId":id,"frame":frame,"radiusX":radius_x,"radiusY":radius_y
+    }}));
+    assert_eq!(prepared["revision"], 1);
+    assert_eq!(rpc(doc, "read", json!({"expectedRevision":1,"chordTolerance":0.001})), before);
+    let command = &prepared["result"]["command"];
+    assert_eq!(command["type"], "nurbs_curve");
+    assert_eq!(command["id"], id);
+    let conic = convert(command);
+    assert_eq!(conic.degree, 2);
+    assert!(conic.closed);
+    assert_eq!(conic.control_points.len(), 9);
+    assert_eq!(conic.control_points[1].weight, std::f64::consts::FRAC_1_SQRT_2);
+    let eval = |u| conic.evaluate(u);
+    assert_eq!(eval(0.), eval(1.));
+    assert!(eval(0.).distance(frame.point_at(radius_x, 0.)) < 1e-10);
+    assert!(eval(0.25).distance(frame.point_at(0., radius_y)) < 1e-10);
+    for i in 1..97 {
+        let p = eval(f64::from(i) / 97.) - frame.origin;
+        assert!(p.dot(frame.normal).abs() < 1e-10);
+        let u = p.dot(frame.x_axis) / radius_x;
+        let v = p.dot(frame.y_axis) / radius_y;
+        assert!((u * u + v * v - 1.).abs() < 1e-10);
+    }
+    let commit = rpc(doc, "execute", json!({"expectedRevision":1,"command":{
+        "type":"document_edit","edit":{"kind":"create_on_layer","edit":{"layer":layer,"object_id":object,"geometry":command}}
+    }}));
+    assert_eq!(commit["revision"], 2);
+    let after = rpc(doc, "read", json!({"expectedRevision":2,"chordTolerance":0.001}));
+    let result = &after["result"];
+    assert_eq!(result["documentGraph"]["objects"][0]["entityId"], id);
+    assert_eq!(result["documentGraph"]["objects"][0]["layer"], layer);
+    assert_eq!(result["views"].as_array().unwrap().len(), 1);
+    assert_eq!(result["views"][0]["display"]["status"], "ready");
+    let checkpoint = rpc(doc, "checkpoint", json!({"expectedRevision":2}));
+    let archive = checkpoint["result"]["archive"].as_str().unwrap();
+    let native = KernelSessionV2::import_checkpoint_json("ellipse-native-cold", archive).unwrap();
+    let Some(KernelEntityV2::Curve { curve: Curve3D::NurbsCurve { curve }, .. }) =
+        native.entity(&EntityIdV2(id.into()))
+    else { panic!("cold native checkpoint lost the authored rational ellipse") };
+    assert_eq!(curve, &conic);
+    let cold = "ellipse-point-curve-cold";
+    assert_eq!(rpc(cold, "stage_open", json!({"archive":archive}))["revision"], 2);
+    let reopened = rpc(cold, "read", json!({"expectedRevision":2,"chordTolerance":0.001}));
+    assert_eq!(reopened["result"]["views"], result["views"]);
+    assert_eq!(reopened["result"]["documentGraph"], result["documentGraph"]);
+    assert_eq!(rpc(cold, "execute", json!({"expectedRevision":2,"command":{"type":"undo"}}))["revision"], 3);
+    let undone = rpc(cold, "read", json!({"expectedRevision":3,"chordTolerance":0.001}));
+    assert_eq!(undone["result"]["views"], before["result"]["views"]);
+    assert_eq!(undone["result"]["documentGraph"], before["result"]["documentGraph"]);
+    assert_eq!(rpc(cold, "execute", json!({"expectedRevision":3,"command":{"type":"redo"}}))["revision"], 4);
+    let redone = rpc(cold, "read", json!({"expectedRevision":4,"chordTolerance":0.001}));
+    assert_eq!(redone["result"]["views"], result["views"]);
+    assert_eq!(redone["result"]["documentGraph"], result["documentGraph"]);
+}
+
+#[test]
+fn ellipse_prepare_rejects_invalid_axes_without_mutating_and_accepts_equal_radii() {
+    use tomo_geom::Plane;
+    let mut reg = KernelDocumentRegistryV2::default();
+    let doc = "ellipse-axes";
+    assert_eq!(call(&mut reg, json!({"protocolVersion":2,"documentId":doc,"op":"open"}))["ok"], true);
+    let frame = Plane::xy();
+    let prepare = |reg: &mut KernelDocumentRegistryV2, frame: Plane, rx: Value, ry: Value| {
+        call(reg, json!({"protocolVersion":2,"documentId":doc,"op":"prepare_surface_feature",
+            "expectedRevision":0,"feature":{"type":"ellipse","bodyId":"ellipse","frame":frame,"radiusX":rx,"radiusY":ry}}))
+    };
+    let skewed = Plane { y_axis: Vec3::new(1., 1., 0.), ..frame };
+    for (frame, x, y) in [(frame, json!(0.), json!(2.)), (frame, json!(2.), json!(-1.)),
+                          (frame, Value::Null, json!(2.)), (skewed, json!(2.), json!(2.))] {
+        let reply = prepare(&mut reg, frame, x, y);
+        assert_eq!(reply["error"]["code"], "surfaceFeatureRejected", "{reply}");
+        assert_eq!(reply["revision"], 0);
+    }
+    let equal = prepare(&mut reg, frame, json!(2.), json!(2.));
+    assert_eq!(equal["ok"], true, "{equal}");
+    assert_eq!(equal["revision"], 0);
+    let curve = convert(&equal["result"]["command"]);
+    assert!((curve.evaluate(0.125).length() - 2.).abs() < 1e-10);
+    let final_read = call(&mut reg, json!({"protocolVersion":2,"documentId":doc,"op":"read",
+        "expectedRevision":0,"chordTolerance":0.001}));
+    assert_eq!(final_read["result"]["views"], json!([]));
+    assert_eq!(final_read["result"]["undoDepth"], 0);
+}

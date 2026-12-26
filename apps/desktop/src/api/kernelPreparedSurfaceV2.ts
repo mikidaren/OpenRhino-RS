@@ -12,12 +12,35 @@ function matchesPointCurve(feature:SurfacePreparationTargetV2, command:Record<st
       !knots.every((k,i)=>Number.isFinite(k) && (i===0||k>=knots[i-1])) ||
       !controls.every(p=>Array.isArray(p)&&p.length===4&&p.every(Number.isFinite)&&p[3]===1) ||
       !feature.points || controls.length!==feature.points.length+(closed?degree:0)) return false;
-  if(feature.mode==="interpolate") return degree===Math.min(3,feature.points.length-1);
-  return feature.mode==="controls" && degree===(feature.degree??Math.min(3,feature.points.length-1)) &&
-    controls.every((control,i)=>{
-      const point=feature.points?.[i%feature.points.length];
-      return point && control[0]===point.x && control[1]===point.y && control[2]===point.z;
-    });
+  const points=feature.points,n=points.length;
+  if(closed && (!knots.every((k,i)=>k===Math.min(Math.max(i-degree,0),n)) ||
+      !controls[0].every((v:number,i:number)=>v===controls[controls.length-1][i]))) return false;
+  if(feature.mode==="interpolate") return degree===Math.min(3,n-1);
+  if(feature.mode!=="controls"||degree!==(feature.degree??Math.min(3,n-1))) return false;
+  // Clamping blends the boundary poles; the untouched authored poles remain.
+  const first=closed?degree-1:0,last=closed?n+1:n;
+  return controls.slice(first,last).every((control,i)=>{
+    const point=points[(first+i)%n];
+    return control[0]===point.x && control[1]===point.y && control[2]===point.z;
+  });
+}
+
+const ellipseKnots=[0,0,0,.25,.25,.5,.5,.75,.75,1,1,1];
+function matchesEllipse(feature:SurfacePreparationTargetV2, command:Record<string,unknown>):boolean {
+  const {degree,knots,controls,closed}=command;
+  return command.type==="nurbs_curve"&&command.id===feature.bodyId&&degree===2&&closed===true&&
+    Array.isArray(knots)&&knots.length===ellipseKnots.length&&knots.every((k,i)=>k===ellipseKnots[i])&&
+    Array.isArray(controls)&&controls.length===9&&controls.every((p,i)=>Array.isArray(p)&&p.length===4&&
+      p.every(Number.isFinite)&&(i%2?Math.abs(p[3]-Math.SQRT1_2)<=Number.EPSILON:p[3]===1));
+}
+
+function matchesSpiral(feature:SurfacePreparationTargetV2, command:Record<string,unknown>):boolean {
+  const {degree,knots,controls,closed}=command;
+  if(command.type!=="nurbs_curve"||command.id!==feature.bodyId||degree!==5||closed!==false||
+      !Array.isArray(controls)||controls.length<6||controls.length>65536||(controls.length-1)%5!==0||
+      !Array.isArray(knots)||knots.length!==controls.length+6)return false;
+  return knots.every((k,i)=>Number.isFinite(k)&&(i===0||k>=knots[i-1]))&&
+    controls.every(p=>Array.isArray(p)&&p.length===4&&p.every(Number.isFinite)&&p[3]===1);
 }
 
 /** A prepared response cannot redirect a creation to a different entity.
@@ -26,6 +49,8 @@ export function matchesSurfacePreparationV2(feature:SurfacePreparationTargetV2,c
   command is Record<string,unknown> {
   if(!command)return false;
   if(feature.type==="curve_points")return matchesPointCurve(feature,command);
+  if(feature.type==="ellipse")return matchesEllipse(feature,command);
+  if(feature.type==="spiral_curve")return matchesSpiral(feature,command);
   if(feature.type==="offset_curve")
     return command.id===feature.bodyId && ["line","circle","arc"].includes(String(command.type));
   if(!["extrude_curve","planar_srf_curves","loft_curves"].includes(feature.type))

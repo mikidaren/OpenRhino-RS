@@ -13,6 +13,17 @@ const DEDICATED_VARIANTS:Readonly<Record<string,readonly [source:string,command:
   "surface-creation-2-3":["Plane _Vertical","PlaneVertical"],
   "solid-creation-3-5":["ExtrudeCrv _Solid=Yes","ExtrudeCrvSolid"],
   "rectangle-1-3":["Rectangle _3Point","Rectangle"," _3Point"],
+  "arc-1-3":["Arc _StartPoint (Direction)","Arc"," _StartPoint _EndDirection"],
+  "arc-1-4":["Arc _StartPoint (Radius)","Arc"," _StartPoint _Radius"],
+  "rectangle-2-1":["Rectangle _Vertical","Rectangle"," _Vertical"],
+  "polygon-1-2":["Polygon _Circumscribed","Polygon"," _Circumscribed"],
+  "polygon-1-3":["Polygon _Edge","Polygon"," _Edge"],
+  "polygon-1-4":["Polygon _NumSides=4","Polygon"," _NumSides=4"],
+  "polygon-2-1":["Polygon _NumSides=4 _Circumscribed","Polygon"," _NumSides=4 _Circumscribed"],
+  "polygon-2-2":["Polygon _NumSides=4 _Edge","Polygon"," _NumSides=4 _Edge"],
+  "ellipse-1-2":["Ellipse _Diameter","Ellipse"," _Diameter"],
+  "ellipse-1-3":["Ellipse _FromFoci","Ellipse"," _FromFoci"],
+  "ellipse-2-1":["Ellipse _Corner","Ellipse"," _Corner"],
 };
 
 export function leftToolbarCommand(item: LeftToolbarItem): string | null {

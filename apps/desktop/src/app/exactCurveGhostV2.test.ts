@@ -11,7 +11,7 @@ describe("stateless native curve preview",()=>{
     const calls: ((s:typeof samples)=>void)[]=[];
     const sampler=vi.fn(()=>new Promise<typeof samples>(r=>calls.push(r)));
     const repaint=vi.fn();
-    const ghost=createPointCurveGhostV2(points,"interpolate",3,sampler);
+    const ghost=createPointCurveGhostV2(points,"interpolate",3,{sampler});
     ghost.hover(a,repaint);
     ghost.hover(b,repaint);
     expect(ghost.preview(b)).toBeUndefined();
@@ -30,7 +30,7 @@ describe("stateless native curve preview",()=>{
   });
   it("clears the old curve when the latest native preview is degenerate",async()=>{
     const sampler=vi.fn().mockResolvedValueOnce([{x:0,y:0,z:0},{x:5,y:6,z:1}]).mockResolvedValueOnce(undefined);
-    const ghost=createPointCurveGhostV2(points,"controls",undefined,sampler);
+    const ghost=createPointCurveGhostV2(points,"controls",undefined,{sampler});
     ghost.hover([4,4,4],()=>{});await tick();
     expect(ghost.preview([4,4,4])).toBeDefined();
     ghost.hover([5,5,5],()=>{});await tick();
@@ -44,7 +44,7 @@ it("retires an invalid ray without cancelling the draft or replaying a late samp
   const requests:((value:typeof samples)=>void)[]=[];
   const sampler=vi.fn(()=>new Promise<typeof samples>(resolve=>requests.push(resolve)));
   const repaint=vi.fn();
-  const ghost=createPointCurveGhostV2(points,"controls",undefined,sampler);
+  const ghost=createPointCurveGhostV2(points,"controls",undefined,{sampler});
   ghost.hover(point,repaint);
   ghost.invalidate();
   requests[0](samples);await tick();
@@ -78,4 +78,28 @@ describe("synchronous curve preview fallback",()=>{
     expect(immediate![0]).toEqual({x:0,y:0,z:0});
     expect(immediate![64]).toEqual({x:4,y:2,z:1});
   });
+});
+
+it("prepares the effective closed degree and discards stale native samples",async()=>{
+  const a:Pt=[1,2,3],b:Pt=[3,5,7],c:Pt=[4,1,9];
+  type Samples={x:number;y:number;z:number}[];
+  const pending:((samples:Samples)=>void)[]=[];
+  const sampler=vi.fn(()=>new Promise<Samples>(resolve=>pending.push(resolve)));
+  const ghost=createPointCurveGhostV2([a,b],"controls",4,{sampler,closed:true});
+  const repaint=vi.fn();
+  ghost.hover(a,repaint);
+  expect(sampler).toHaveBeenLastCalledWith({mode:"controls",closed:true,degree:1,
+    points:[{x:1,y:2,z:3},{x:3,y:5,z:7}]});
+  ghost.hover(c,repaint);
+  expect(sampler).toHaveBeenLastCalledWith({mode:"controls",closed:true,degree:2,
+    points:[{x:1,y:2,z:3},{x:3,y:5,z:7},{x:4,y:1,z:9}]});
+  pending[0](sampleControlPointCurveV2([a,b],1,65,true)!);await tick();
+  expect(repaint).not.toHaveBeenCalled();
+  const now=sampleControlPointCurveV2([a,b,c],2,65,true)!;
+  expect(now[0]).toEqual({x:2,y:3.5,z:5});expect(now[64]).toEqual(now[0]);
+  pending[1](now);await tick();
+  expect(ghost.preview(c)).toEqual(now);
+  expect(repaint).toHaveBeenCalledTimes(1);
+  ghost.invalidate();
+  expect(ghost.preview(c)).toBeUndefined();
 });

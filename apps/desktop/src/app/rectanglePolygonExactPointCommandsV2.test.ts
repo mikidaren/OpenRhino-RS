@@ -1,7 +1,11 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { PerspectiveCamera, Vector2, Vector3 } from "three";
+import type { InteractiveSessionState } from "../types/blueprint";
+import { computeInteractivePoint } from "../viewport/osnap";
+import { DEFAULT_AIDS } from "./constants";
 import { rectanglePolygonExactPointCommandsV2 as commands } from "./rectanglePolygonExactPointCommandsV2";
-import { WORLD_FRONT_CPLANE, WORLD_TOP_CPLANE } from "../viewport/cplane";
-import type { ExactPointDefinitionV2 } from "./exactPointCommandV2";
+import { cplaneFromPoints, cplanePointToWorld, cplaneZAxis, WORLD_FRONT_CPLANE, WORLD_TOP_CPLANE, type CPlanePt } from "../viewport/cplane";
+import { startExactPointCommandV2, type ExactPointDefinitionV2 } from "./exactPointCommandV2";
 
 const ctx={id:"curve-proof",plane:WORLD_TOP_CPLANE,units:"m" as const};
 const phase=(result: ReturnType<ExactPointDefinitionV2["start"]> | ReturnType<NonNullable<ReturnType<ExactPointDefinitionV2["start"]>>["step"]>)=>{
@@ -64,7 +68,7 @@ it("does not make unsupported commands or concatenate macros", ()=>{
   expect(commands.Rectangle.start("_Rounded",ctx)).toBeUndefined();
   expect(commands.Rectangle.start("_Center; Delete",ctx)).toBeUndefined();
   expect(commands.Polygon.start("_Star",ctx)).toBeUndefined();
-  expect(commands.Polygon.start("_NumSides=4 _Edge",ctx)).toBeUndefined();
+  expect(commands.Polygon.start("_NumSides=4 _Edge; Delete",ctx)).toBeUndefined();
   expect(commands.Rectangle.start("Width=3 Height=4",ctx)).toBeUndefined();
 });
 
@@ -77,4 +81,99 @@ it("uses local CPlane and relative coordinates for corners rather than treating 
   const center=phase(text(poly,"w1,3,5"));
   expect(center.points).toEqual([[1,3,5]]);
   expect(file(text(center,"r2,0")).points).toMatchObject([{x:3,y:3,z:5},expect.anything(),expect.anything(),expect.anything()]);
+});
+
+
+it("keeps the aimed quadrant for numeric corners while signed dimensions explicitly choose axes",()=>{
+  const anchor=phase(pick(phase(commands.Rectangle.start("",ctx)),[4,5,6]));
+  const cursor:[number,number,number]=[1,2,6], expected=points([4,5,6],[1,5,6],[1,2,6],[4,2,6]);
+  expect(anchor.preview!(cursor)?.curves[0]?.points).toEqual(expected);
+  expect(file(anchor.step({kind:"text",text:"3 3",cursor})).points).toEqual(expected);
+  expect(file(anchor.step({kind:"text",text:"Width=+3 Height=-2",cursor})).points)
+    .toEqual(points([4,5,6],[7,5,6],[7,3,6],[4,3,6]));
+  const width=phase(text(anchor,"4")), undone=phase(text(width,"_Undo"));
+  expect(undone.points).toEqual([[4,5,6]]);
+  expect(undone.preview!(cursor)?.curves[0]?.points).toEqual(expected);
+  expect(phase(text(undone,"U")).points).toEqual([]);
+});
+
+it("uses the actual 3D perpendicular from the preview for an unsigned height",()=>{
+  const anchor=phase(pick(phase(commands.Rectangle.start("_3Point",ctx)),[2,3,5]));
+  const draft=phase(pick(anchor,[2,3,7])),cursor:[number,number,number]=[2,0,11];
+  const expected=points([2,3,5],[2,3,7],[2,0,7],[2,0,5]);
+  expect(draft.preview!(cursor)?.curves[0]?.points).toEqual(expected);
+  expect(file(draft.step({kind:"text",text:"3",cursor})).points).toEqual(expected);
+  expect(file(draft.step({kind:"text",text:"Height=+3",cursor})).points)
+    .toEqual(points([2,3,5],[2,3,7],[2,6,7],[2,6,5]));
+  expect(phase(text(draft,"U")).points).toEqual([[2,3,5]]);
+});
+
+it("Circumscribed treats the picked/typed radius as the midpoint of an actual edge in the CPlane",()=>{
+  const front={...ctx,plane:WORLD_FRONT_CPLANE},midpoint:CPlanePt=[1,8,5];
+  const first=phase(commands.Polygon.start("_NumSides=4 _Circumscribed",front));
+  const draft=phase(pick(first,[1,8,2]));
+  expect(draft.prompt).toContain("midpoint");
+  const expected=points([4,8,5],[-2,8,5],[-2,8,-1],[4,8,-1]);
+  const command=file(draft.step({kind:"text",text:"Apothem=3m",cursor:midpoint}));
+  expect(command).toMatchObject({type:"polyline",closed:true});
+  const approximate=expected.map(({x,y,z})=>({x:expect.closeTo(x),y,z:expect.closeTo(z)}));
+  expect(command.points).toEqual(approximate);
+  expect(draft.preview!(midpoint)?.curves[0]?.points).toEqual(command.points);
+});
+
+it("Edge authors the exact first side, directs typed length along cursor, and flips the preview",()=>{
+  const first=phase(commands.Polygon.start("_Edge _NumSides=4",ctx));
+  const draft=phase(pick(first,[2,3,5]));
+  const flipped=phase(text(draft,"_Flip"));
+  expect(pick(flipped,[2,3,5])).toHaveProperty("error");
+  const cursor:CPlanePt=[4,3,5];
+  const command=file(flipped.step({kind:"text",text:"Length=2",cursor}));
+  expect(command).toMatchObject({type:"polyline",closed:true});
+  expect(command.points).toEqual(points([2,3,5],[4,3,5],[4,1,5],[2,1,5]).map(
+    ({x,y,z})=>({x:expect.closeTo(x),y:expect.closeTo(y),z})));
+  expect(flipped.preview!(cursor)?.curves[0]?.points).toEqual(command.points);
+  expect(draft.preview!(cursor)?.curves[0]?.points[2]?.y).toBeCloseTo(5);
+});
+
+it("picks Vertical rectangle height via the viewport along a tilted normal and publishes the same native outline",async()=>{
+  const plane=cplaneFromPoints([2,3,5],[5,4,5],[2,5,7])!;
+  const a=cplanePointToWorld(plane,1,2), b=cplanePointToWorld(plane,4,6);
+  const up=cplaneZAxis(plane);
+  const camera=new PerspectiveCamera(45,1,.1,100);
+  camera.position.set(14,-10,18);camera.lookAt(...a);camera.updateProjectionMatrix();camera.updateMatrixWorld();
+  let session:InteractiveSessionState|null=null;
+  const execute=vi.fn().mockResolvedValue({kind:"published"});
+  const owner={controller:{execute}},lease={documentId:"native",revision:1};
+  startExactPointCommandV2(commands.Rectangle,{name:"Rectangle",raw:"_Vertical",context:{...ctx,plane},operation:{
+    current:()=>lease,active:()=>owner,
+  } as never,eligible:()=>true,current:()=>true,session:()=>session,setSession:s=>{session=s;},log:vi.fn()});
+  const current=()=>session!;const capture=()=>current().exactCurveConstruction!;
+  capture().point(a);capture().point(b);
+  expect(current().pickConstraint).toMatchObject({kind:"surface-distance",axis:up});
+  const target=new Vector3(...b).addScaledVector(new Vector3(...up),-4);
+  const screen=target.clone().project(camera);
+  const hit=computeInteractivePoint(0,0,"perspective",false,{
+    session:current(),panes:new Map([["perspective",{camera,target:new Vector3(...a)}]]),layout:"single",cplane:plane,
+    aids:{...DEFAULT_AIDS,gridSnap:false,osnap:false},options:undefined,canvasWrapEl:null,
+    ndcForClient:()=>new Vector2(screen.x,screen.y),findOsnapHit:()=>null,
+  })!;
+  expect(new Vector3(...hit.point).distanceTo(target)).toBeLessThan(1e-9);
+  const display=capture().preview(hit.point)?.curves[0];
+  capture().point(hit.point);
+  await Promise.resolve();
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(execute).toHaveBeenCalledWith(lease,{type:"polyline",id:ctx.id,closed:true,points:display?.points});
+  expect(current()).toBeNull();
+});
+
+it("lets an end-on view type a Vertical height and retains Vertical when undoing its picks",()=>{
+  const first=phase(commands.Rectangle.start("_Vertical",{...ctx,plane:WORLD_FRONT_CPLANE}));
+  const second=phase(pick(first,[1,5,1])),third=phase(pick(second,[4,5,5]));
+  const cursor:CPlanePt=[4,8,5];
+  expect(file(third.step({kind:"text",text:"2",cursor})).points).toEqual(points([1,5,1],[4,5,5],[4,7,5],[1,7,1]));
+  expect(file(third.step({kind:"text",text:"+2",cursor})).points).toEqual(points([1,5,1],[4,5,5],[4,3,5],[1,3,1]));
+  expect(file(text(third,"Height=-2")).points).toEqual(points([1,5,1],[4,5,5],[4,7,5],[1,7,1]));
+  const undone=phase(text(third,"Undo"));
+  expect(undone.points).toEqual([[1,5,1]]);
+  expect(phase(text(undone,"U")).options?.Vertical).toBe("Yes");
 });

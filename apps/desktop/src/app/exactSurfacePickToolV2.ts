@@ -12,7 +12,14 @@ export type ExactPointCurvePreparationV2 = Readonly<{
   type:"curve_points"; bodyId:string; points:readonly XYZ[]; mode:"controls"|"interpolate";
   degree?:number; closed:boolean;
 }>;
-export type ExactSurfaceFeatureV2 = ExactCurveConstructionRequestV2 | ExactPointCurvePreparationV2
+export type ExactEllipsePreparationV2 = Readonly<{
+  type:"ellipse";bodyId:string;frame:KernelDisplayPlacementV2;radiusX:number;radiusY:number;
+}>;
+export type ExactSpiralPreparationV2 = Readonly<{
+  type:"spiral_curve";bodyId:string;frame:KernelDisplayPlacementV2;radiusStart:number;radiusEnd:number;
+  height:number;turns:number;tolerance:number;
+}>;
+export type ExactSurfaceFeatureV2 = ExactCurveConstructionRequestV2 | ExactPointCurvePreparationV2 | ExactEllipsePreparationV2 | ExactSpiralPreparationV2
   | Readonly<{type:"revolve";bodyId:string;profile:string;origin:XYZ;axis:XYZ;radians:number}>
   | Readonly<{type:"sweep1";bodyId:string;rail:string;profile:string}>
   | Readonly<{type:"sweep2";bodyId:string;railA:string;railB:string;profile:string}>

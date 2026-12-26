@@ -34,9 +34,26 @@ describe("integrated Rhino left catalog", () => {
       "surface-creation-2-2":"Plane3Point","surface-creation-2-3":"PlaneVertical",
       "solid-creation-1-4":"Sphere _Diameter","solid-creation-3-5":"ExtrudeCrvSolid",
       "rectangle-1-2":"Rectangle _Center","rectangle-1-3":"Rectangle _3Point",
+      "arc-1-3":"Arc _StartPoint _EndDirection",
+      "arc-1-4":"Arc _StartPoint _Radius",
+      "rectangle-2-1":"Rectangle _Vertical",
+      "polygon-1-2":"Polygon _Circumscribed",
+      "polygon-1-3":"Polygon _Edge",
+      "polygon-1-4":"Polygon _NumSides=4",
+      "polygon-2-1":"Polygon _NumSides=4 _Circumscribed",
+      "polygon-2-2":"Polygon _NumSides=4 _Edge",
+      "ellipse-1-2":"Ellipse _Diameter",
+      "ellipse-1-3":"Ellipse _FromFoci",
+      "ellipse-2-1":"Ellipse _Corner",
+      "curves-3-5":"Helix","curves-4-1":"Spiral","ellipse-1-1":"Ellipse",
     };
     expect(Object.entries(activeVariants).map(([id])=>leftToolbarCommand(entries.find(item=>item.id===id)!)))
       .toEqual(Object.values(activeVariants));
+    for (const source of ["Polygon _Star", "Rectangle _Rounded"]) {
+      const item=entries.find(entry=>entry.macro===source);
+      expect(item).toBeDefined();
+      expect(leftToolbarCommand(item!)).toBeNull();
+    }
     const diameter=entries.find(item=>item.id==="solid-creation-1-4")!;
     expect(leftToolbarCommand({...diameter,id:"solid-creation-1-3"})).toBeNull();
     expect(leftToolbarCommand({...diameter,macro:"Sphere _Radius"})).toBeNull();
