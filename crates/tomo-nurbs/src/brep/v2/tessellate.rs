@@ -15,6 +15,9 @@ mod revolution;
 #[path = "tessellate_round_band.rs"]
 mod round_band;
 
+#[path = "tessellate_bezier_prism.rs"]
+mod bezier_prism;
+
 #[path = "tessellate_quad_boundary.rs"]
 mod quad_boundary;
 pub use quad_boundary::{convex_quad_display_bounds, tessellate_convex_quad_boundary};
@@ -179,6 +182,9 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
     check_tol(tol)?;
 
     let geometry_tol = 1e-9_f64.min(tol / 64.);
+    if super::edit::bezier_prism_candidate(body) {
+        return bezier_prism::display(body,tol,super::edit::certified_bezier_prism(body,geometry_tol)?);
+    }
     if let Some(proof) = super::validate::weighted_closed_ridge_certificate(body, geometry_tol) {
         return closed_ridge_display::display_weighted(body, tol, proof?);
     }

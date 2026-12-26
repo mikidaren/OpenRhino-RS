@@ -1,9 +1,10 @@
-//! Topology-preserving miter offsets of closed, strictly convex plane/line
-//! shells. The distance is measured normally from each support plane, not
-//! radially from a centroid. This is not a rolling-ball/Minkowski offset.
+//! Topology-preserving miter offsets of closed planar/line material boundaries.
+//! Distance is measured normally from each support plane, not radially from
+//! a centroid. This is not a rolling-ball/Minkowski offset.
+//! The shell-construction helpers retain their stricter convex proof.
 use crate::brep::v2::edit::{
-    check_distance, displaced_supports, frame, normal, parameter, same_ids, unstable, unsupported,
-    EditedBody, Graph,
+    check_distance, displaced_material_supports, displaced_supports, frame, normal, parameter,
+    same_ids, unstable, unsupported, EditedBody, Graph,
 };
 use crate::brep::v2::{boolean::ops::void_difference, *};
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,6 +13,9 @@ use tomo_geom::Vec3;
 type R<T> = Result<T, BrepV2Error>;
 const OFFSET: &str = "offset_solid";
 const SHELL: &str = "shell_solid";
+
+#[path = "shell_offset_convex.rs"]
+mod convex;
 
 /// Outward-rounded upper bound for the signed distance to a unit support.
 /// Subtract in the body's local chart. Reserve one ULP per arithmetic step,
@@ -65,12 +69,96 @@ fn certify(body: &BrepBodyV2, graph: &Graph, tol: f64) -> R<()> {
     Ok(())
 }
 
-/// Shift *all* supporting planes simultaneously. Within a fixed trihedral
-/// incidence graph every vertex follows an affine path in signed distance;
-/// the off-face halfspace residuals are affine too. Strict endpoint bounds
-/// plus retained edge direction rule out an intermediate hull crossing.
+/// Shift every material support simultaneously, by a normal distance rather
+/// than a centroid scale. On a void boundary the material normal points into
+/// the cavity, so a positive offset expands stock while contracting its void.
+/// Concave faces, interior loops and sealed voids retain their actual owned
+/// incidence wherever the translated supports still bound a valid solid.
+/// The native solver reconstructs actual line masters and chart trims, while
+/// full B-Rep validation checks closed components, intersections and volume.
 pub fn offset_solid(body: &BrepBodyV2, signed_distance: f64, tolerance: f64) -> R<EditedBody> {
-    offset_selected_supports(body, &BTreeSet::new(), signed_distance, tolerance)
+    offset_material_supports(body, &BTreeSet::new(), signed_distance, tolerance)
+}
+
+pub(super) fn offset_material_supports(
+    body: &BrepBodyV2,
+    stationary: &BTreeSet<FaceId>,
+    signed_distance: f64,
+    tolerance: f64,
+) -> R<EditedBody> {
+    if !tolerance.is_finite() || tolerance <= 0. {
+        return Err(parameter("tolerance", "expected a finite positive length"));
+    }
+    check_distance(signed_distance, tolerance)?;
+    let graph = Graph::build(body, tolerance)?;
+    if body.shells.iter().any(|s| s.kind == ShellKind::Open)
+        || body
+            .faces
+            .iter()
+            .any(|f| !matches!(f.surface, Surface3D::Plane { .. }))
+        || body.edges.iter().any(|e| {
+            e.domain != (ParameterRange { min: 0., max: 1. })
+                || !matches!(e.curve, Curve3D::Line { .. })
+        })
+        || body
+            .coedges
+            .iter()
+            .any(|c| !matches!(c.pcurve, PCurve2D::Line { .. }))
+    {
+        return Err(unsupported(
+            OFFSET,
+            "requires closed planar material boundaries with line trims",
+        ));
+    }
+    for id in stationary {
+        if !body.faces.iter().any(|f| f.id == *id) {
+            return Err(BrepV2Error::MissingReference(TopologyId::Face(id.clone())));
+        }
+    }
+    // A positive material offset erodes enclosed voids. If translated
+    // cavity supports provably cannot enclose any point, retire that void
+    // rather than failing an otherwise valid expansion of exterior stock.
+    if stationary.is_empty() && signed_distance > 0. {
+        if let Some(base) =
+            convex::retire_collapsed_voids(body, &graph, signed_distance, tolerance)?
+        {
+            let mut result =
+                offset_material_supports(&base, stationary, signed_distance, tolerance)?;
+            let kept = same_ids(&base)
+                .preserved
+                .into_iter()
+                .map(|r| r.to.entity)
+                .collect::<BTreeSet<_>>();
+            result.evolution.deleted.extend(
+                same_ids(body)
+                    .preserved
+                    .into_iter()
+                    .map(|r| r.to)
+                    .filter(|r| !kept.contains(&r.entity)),
+            );
+            return Ok(result);
+        }
+    }
+    let shifts = body
+        .faces
+        .iter()
+        .filter(|f| !stationary.contains(&f.id))
+        .map(|f| {
+            let h = if f.orientation == Orientation::Forward {
+                signed_distance
+            } else {
+                -signed_distance
+            };
+            (f.id.clone(), h)
+        })
+        .collect();
+    match displaced_material_supports(body, &graph, &shifts, tolerance, OFFSET) {
+        Ok(edit) => Ok(edit),
+        Err(_) if stationary.is_empty() && certify(body, &graph, tolerance).is_ok() => {
+            convex::rebuild(body, &graph, signed_distance, tolerance)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// Keep the opening planes fixed while offsetting the shell's other supports.
@@ -140,19 +228,29 @@ pub fn shell_solid(
     {
         return Err(parameter("void_shell", "reserve a fresh nonempty shell ID"));
     }
-    let mut inner = offset_solid(body, -inward_thickness, tolerance)?.body;
-    // Do not infer wall clearance merely from the success of a solver. Before
-    // subtracting, certify each returned vertex is strictly behind *every*
-    // original support by more than tolerance, accounting for roundoff.
-    for face in &body.faces {
-        let origin = frame(face, SHELL)?.origin;
-        let n = normal(face, SHELL)?;
-        for vertex in &inner.vertices {
-            let distance = upper(origin, n, vertex.position);
-            if !distance.is_finite() || distance >= -tolerance {
-                return Err(unstable(SHELL, "cannot certify minimum wall clearance"));
-            }
-        }
+    let mut inner =
+        offset_material_supports(body, &BTreeSet::new(), -inward_thickness, tolerance)?.body;
+    // Existing convex certificate remains the fast path. A concave translated
+    // prism instead requires finite contour containment, not the false claim
+    // that its material lies behind every infinite support plane.
+    let clear = body.faces.iter().all(|f| {
+        frame(f, SHELL)
+            .ok()
+            .zip(normal(f, SHELL).ok())
+            .is_some_and(|(plane, n)| {
+                inner
+                    .vertices
+                    .iter()
+                    .all(|v| upper(plane.origin, n, v.position) < -tolerance)
+            })
+    });
+    if !clear {
+        crate::brep::v2::validate::nested_prism_clearance(
+            body,
+            &inner,
+            &BTreeSet::new(),
+            tolerance,
+        )?;
     }
     // Local helper ID, never enters saved geometry or the operation history.
     inner.id = BodyId(void_shell.0.clone());

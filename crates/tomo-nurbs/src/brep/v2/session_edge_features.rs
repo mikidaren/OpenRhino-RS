@@ -6,7 +6,7 @@ use crate::brep::v2::{EdgeId, FaceId};
 
 type EdgeFeatureInput = (EdgeId, f64, FaceId);
 fn invalid(reason: &str) -> KernelSessionErrorV2 {
-    BrepV2Error::InvalidParameter { field: "edge features", reason: reason.into() }.into()
+    BrepV2Error::InvalidParameter { field: "body features", reason: reason.into() }.into()
 }
 
 fn compose_disjoint(target: &mut TopologyEvolution, part: TopologyEvolution) {
@@ -48,13 +48,7 @@ impl KernelSessionV2 {
         if groups.is_empty() {
             return Err(invalid("Select one or more native solid edges."));
         }
-        // Lock/visibility/definition checks apply to all roots before invoking
-        // any geometric operation. Candidate records remain private throughout.
-        self.check_editable_roots(groups.keys())?;
-        let mut bodies=Vec::new();
-        let mut evolution=TopologyEvolution::default();
-        for (id, members) in groups {
-            let original=self.body(&id)?;
+        self.prepare_preserving_body_features(groups, |original,members| {
             for (edge,_,face) in &members {
                 if !original.edges.iter().any(|row| &row.id==edge) {
                     return Err(invalid("An edge no longer exists on its selected body; select it again."));
@@ -63,12 +57,32 @@ impl KernelSessionV2 {
                     return Err(invalid("A feature face ID is already in use on its selected body."));
                 }
             }
-            let edited=edit(original,&members,GEOMETRY_TOLERANCE)?;
+            Ok(edit(original,&members,GEOMETRY_TOLERANCE)?)
+        })
+    }
+
+    /// Shared staged edit for original-body features (edge treatments, shell,
+    /// whole-solid offsets and caps). Nothing is published until every source
+    /// and complete native output/lineage has passed all authoring checks.
+    pub(super) fn prepare_preserving_body_features<T>(
+        &self,
+        groups:BTreeMap<EntityIdV2,T>,
+        edit:impl Fn(&BrepBodyV2,T)->Result<edit::EditedBody>,
+    )->Result<Option<EntityEdit>>{
+        if groups.is_empty(){return Err(invalid("Select one or more native bodies."));}
+        // Lock/visibility/definition checks apply to all roots before invoking
+        // any geometric operation. Candidate records remain private throughout.
+        self.check_editable_roots(groups.keys())?;
+        let mut bodies=Vec::new();
+        let mut evolution=TopologyEvolution::default();
+        for (id,members) in groups{
+            let original=self.body(&id)?;
+            let edited=edit(original,members)?;
             if edited.body.id!=original.id {
                 return Err(invalid("The feature changed its source body identity."));
             }
             if &edited.body==original {
-                return Err(invalid("The selected edge feature did not change geometry."));
+                return Err(invalid("The selected body feature did not change geometry."));
             }
             compose_disjoint(&mut evolution,edited.evolution);
             bodies.push(edited.body);
@@ -88,12 +102,12 @@ impl KernelSessionV2 {
                 id,
             });
         }
-        Ok(Some(EntityEdit {
+        self.finish_preserving_feature_graph(EntityEdit {
             records,
             authored_evolution:Some(evolution),
             document:None,document_before:None,document_mutation:false,
             document_batch:false,mixed_witness:None,
-        }))
+        })
     }
 }
 

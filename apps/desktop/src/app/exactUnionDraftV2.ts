@@ -1,6 +1,7 @@
 import type {createExactAuthoringV2,ExactAuthoringLeaseV2,ExactUnionPreviewLeaseV2,ExactBooleanReplacementCommandV2} from "./exactAuthoringV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import type {ExactEdgeFeatureBatchV2} from "./exactSolidFeatureV2";
+import {isSolidBatchCommandV2,type ExactSolidBatchFeatureCommandV2} from "./exactSolidBatchFeatureV2";
 import type {ExactUnionReplacementV2} from "../viewport/exactUnionReplacementSceneV2";
 
 type Authoring=ReturnType<typeof createExactAuthoringV2<KernelReadProjectionV2>>;
@@ -16,8 +17,13 @@ export type ExactEdgeFeatureRequestV2=ExactUnionRequestV2 & Readonly<{
   command:ExactEdgeFeatureBatchV2;source:KernelReadProjectionV2;name:string;
   controller:ExactUnionRequestV2["controller"]&Pick<Authoring,"previewEdgeReplacement">;
 }>;
-type Request=ExactUnionRequestV2|ExactBooleanRequestV2|ExactEdgeFeatureRequestV2;
-const edgeRequest=(r:ExactBooleanRequestV2|ExactEdgeFeatureRequestV2):r is ExactEdgeFeatureRequestV2=>
+export type ExactSolidBatchFeatureRequestV2=ExactUnionRequestV2 & Readonly<{
+  command:ExactSolidBatchFeatureCommandV2;source:KernelReadProjectionV2;name:string;
+  controller:ExactUnionRequestV2["controller"]&Pick<Authoring,"previewSolidBatchReplacement">;
+}>;
+type Request=ExactUnionRequestV2|ExactBooleanRequestV2|ExactEdgeFeatureRequestV2|ExactSolidBatchFeatureRequestV2;
+const solidRequest=(r:ExactBooleanRequestV2|ExactEdgeFeatureRequestV2|ExactSolidBatchFeatureRequestV2):r is ExactSolidBatchFeatureRequestV2=>isSolidBatchCommandV2(r.command);
+const edgeRequest=(r:ExactBooleanRequestV2|ExactEdgeFeatureRequestV2|ExactSolidBatchFeatureRequestV2):r is ExactEdgeFeatureRequestV2=>
   r.command.type==="fillet_edges"||r.command.type==="chamfer_edges";
 type Draft={request:Request;abort:AbortController;token?:ExactUnionPreviewLeaseV2;painted:boolean;confirming:boolean;submitting:boolean};
 type Report=(level:"info"|"result"|"error",message:string)=>void;
@@ -52,6 +58,7 @@ export function createExactUnionDraftV2(present:(overlay?:ExactUnionReplacementV
       if(!current(d)){close(d);return;}
       try{
       const result=await ("command" in req?
+        solidRequest(req)?req.controller.previewSolidBatchReplacement(req.lease,"viewport-solid-feature",req.command,req.source,()=>current(d),d.abort.signal):
         edgeRequest(req)?req.controller.previewEdgeReplacement(req.lease,"viewport-edge-feature",req.command,req.source,()=>current(d),d.abort.signal):
         req.controller.previewBooleanReplacement(req.lease,"viewport-boolean",req.command,req.source,()=>current(d),d.abort.signal):
         req.controller.previewUnionReplacement(req.lease,"viewport-union",req.operands,()=>current(d),d.abort.signal));

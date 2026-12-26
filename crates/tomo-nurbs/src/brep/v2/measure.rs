@@ -2,6 +2,10 @@
 //! No display buffers participate in integration or bounds.
 use super::*;
 
+mod bezier_prism_mass;
+#[cfg(test)]
+#[path = "measure/bezier_prism_mass_tests.rs"]
+mod bezier_prism_mass_tests;
 mod planar_sweep;
 pub(super) use self::planar_sweep::{uv_rings, trims, planar_tensor};
 use self::planar_sweep::{axial, certify_tight_linear_uv, planar, planar_shell_properties, swept, tensor_shell, planar_integrals};
@@ -143,6 +147,10 @@ fn relative_properties(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2E
         });
     }
     super::validate::validate(b, t)?;
+    if super::edit::bezier_prism_candidate(b) {
+        let proof = super::edit::certified_bezier_prism(b, t)?;
+        return bezier_prism_mass::properties(b, &proof, t);
+    }
     if super::subd_limit::periodic::candidate(b) {
         return Err(unsupported("measure","closed periodic polynomial surface area requires certified area interval"));
     }
@@ -193,7 +201,10 @@ fn relative_properties(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2E
         for f in &b.faces {
             certify_tight_linear_uv(b, f)?;
         }
-        return planar_shell_properties(b, false);
+        // Finite concave prisms may carry very large tangential chart
+        // origins. Rebase on the certified lifted boundary before adding
+        // its small Green-integral centroid offsets.
+        return planar_shell_properties(b, super::validate::verified_nested_line_prism(b, t));
     }
     if let Some((_, _, frame, r)) = super::validate::hemisphere_support(b) {
         let o = b.placement.world_vector(frame.origin)?;

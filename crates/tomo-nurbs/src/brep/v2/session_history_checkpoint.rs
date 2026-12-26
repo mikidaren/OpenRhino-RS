@@ -624,7 +624,7 @@ use super::*;
                 check(!edit.document_batch || edit.document_mutation && live_document.is_some(), "invalid graph batch marker")?;
                 if let Some(Named(w)) = &edit.mixed_witness {
                     check(edit.document_mutation && !edit.document_batch
-                        && edit.evolution.is_some() == w.is_solid_boolean()
+                        && edit.evolution.is_some() == w.authors_topology_graph()
                         && w.base_revision >= idx as u64 && w.base_revision < archive.revision,
                         "invalid mixed exact-edit witness context")?;
                     let prev=before_document.as_ref().ok_or_else(||invalid("mixed witness has no prior graph"))?;
@@ -648,7 +648,7 @@ use super::*;
                         }
                     }
                     check(edit.evolution.is_none()
-                        || edit.mixed_witness.as_ref().is_some_and(|Named(w)| w.is_solid_boolean()),
+                        || edit.mixed_witness.as_ref().is_some_and(|Named(w)| w.authors_topology_graph()),
                         "document graph cannot author unrelated topology evolution")?;
                     if edit.document_mutation {
                         if let Some(previous) = &live_document {

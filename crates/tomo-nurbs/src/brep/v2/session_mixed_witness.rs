@@ -14,6 +14,10 @@ pub(super) enum MixedOperation {
     Replacement {
         edit: ExactReplacementV2,
     },
+    SolidFeatureRows {
+        #[serde(deserialize_with="session_solid_features::read_feature_sources")]
+        sources: Vec<EntityIdV2>,
+    },
     SolidBoolean {
         #[serde(deserialize_with = "boolean_document::read_operands")]
         writable: Vec<EntityIdV2>,
@@ -55,19 +59,21 @@ impl MixedOperation {
                         )
                     })
             }
-            Self::Replacement { .. } | Self::SolidBoolean { .. } => true,
+            Self::Replacement { .. } | Self::SolidBoolean { .. } | Self::SolidFeatureRows { .. } => true,
         }
     }
     fn apply(self, s: &KernelSessionV2) -> Result<Option<EntityEdit>> {
         match self {
             Self::CurveEdits { edits } => s.prepare_curve_edits(edits),
             Self::Replacement { edit } => s.prepare_exact_replacement(edit),
-            Self::SolidBoolean { .. } => Err(invalid("solid Boolean witness only derives document rows")),
+            Self::SolidBoolean { .. } | Self::SolidFeatureRows { .. } =>
+                Err(invalid("solid topology witness only derives document rows")),
         }
     }
     fn work(&self) -> usize {
         match self {
             Self::SolidBoolean { writable, read_only } => writable.len() + read_only.len(),
+            Self::SolidFeatureRows {sources}=>sources.len(),
             Self::CurveEdits { edits } => edits
                 .iter()
                 .map(|e| match e {
@@ -111,8 +117,14 @@ impl MixedWitness {
     pub(super) fn is_solid_boolean(&self) -> bool {
         matches!(self.operation, MixedOperation::SolidBoolean { .. })
     }
+    pub(super) fn solid_features(base_revision:u64,sources:Vec<EntityIdV2>)->Self{
+        Self{base_revision,operation:MixedOperation::SolidFeatureRows{sources}}
+    }
+    pub(super) fn authors_topology_graph(&self)->bool{
+        self.is_solid_boolean()||matches!(self.operation,MixedOperation::SolidFeatureRows{..})
+    }
     pub(super) fn can_receipt_graph_changes(&self) -> bool {
-        self.is_authored_corner() || self.is_solid_boolean()
+        self.is_authored_corner() || self.authors_topology_graph()
     }
     pub(super) fn bound_offset_source(&self) -> Option<(&EntityIdV2,&EntityIdV2)> {
         let MixedOperation::CurveEdits{edits}=&self.operation else {return None};
@@ -197,6 +209,14 @@ pub(super) fn verify(
         records.len(),
         work,
     )?;
+    if let MixedOperation::SolidFeatureRows{sources}=&w.operation{
+        let evolution=evolution.ok_or_else(||invalid("solid feature witness has no native topology evolution"))?;
+        let computed=session_solid_features::derive_feature_graph(old,sources,records,evolution)?;
+        if &computed!=new.graph()||&computed==old.graph(){
+            return Err(invalid("solid feature history does not reproduce its face material bindings"));
+        }
+        return Ok(());
+    }
     if let MixedOperation::SolidBoolean { writable, read_only } = &w.operation {
         let evolution = evolution.ok_or_else(|| invalid("solid Boolean witness has no topology evolution"))?;
         boolean_document::check_operands(writable, read_only, |id| {

@@ -7,6 +7,7 @@ import type { CommandLog } from "./commandContracts";
 import { isModelCommandV2 } from "../../workbenchFeaturePickerV2";
 import { isWorkbenchExportV2 } from "../../workbenchExportOptionsV2";
 import {isExactEdgeFeatureV2} from "../../exactSolidFeatureV2";
+import {isExactSolidBatchFeatureV2} from "../../exactSolidBatchFeatureV2";
 import { isExactToolbarArgumentCommandV2,type createExactAppSessionV2 } from "../../exactAppSessionV2";
 import { resolveSketchCommandInput,SUPER_LINE } from "../../../rhino/sketchSuperLine";
 import { viewportInteractionProfile } from "../../../rhino/interactionPreference";
@@ -59,7 +60,7 @@ export async function resolveRawCatalogCommand(ports: ResolveRawCatalogCommandPo
   }
   log("command", sketchup && !inMacro && !parsed.hasExplicitArgs && parsed.spec.name==="Line" ? SUPER_LINE : text);
   if (
-    !inMacro && !((exactV2.locked()||viewportInteractionProfile()==="rhino")&&isM2EditV2(parsed.spec.name,parsed.rawArgs)) && !(exactV2.locked()&&(isOrderedExactEdit(parsed.spec.name)||isExactEdgeFeatureV2(parsed.spec.name)||isExactToolbarArgumentCommandV2(parsed.spec.name)||parsed.spec.name==="Loft"||parsed.spec.name==="PlanarSrf")) &&
+    !inMacro && !((exactV2.locked()||viewportInteractionProfile()==="rhino")&&isM2EditV2(parsed.spec.name,parsed.rawArgs)) && !(exactV2.locked()&&(isOrderedExactEdit(parsed.spec.name)||isExactEdgeFeatureV2(parsed.spec.name)||isExactSolidBatchFeatureV2(parsed.spec.name)||isExactToolbarArgumentCommandV2(parsed.spec.name)||parsed.spec.name==="Loft"||parsed.spec.name==="PlanarSrf")) &&
     parsed.spec.interactive &&
     !(!sketchup&&exactPointDefinitionV2(parsed.spec.name)) &&
     parsed.spec.name !== "PushPull" &&

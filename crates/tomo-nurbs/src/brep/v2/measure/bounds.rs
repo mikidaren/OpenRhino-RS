@@ -163,6 +163,10 @@ pub fn spline_bounds(
         });
     }
     super::super::validate::validate(b, geometry_tol)?;
+    if super::super::edit::bezier_prism_candidate(b) {
+        let proof = super::super::edit::certified_bezier_prism(b, geometry_tol)?;
+        return super::bezier_prism_mass::bounds(b, &proof, b.placement.frame(), extremum_error);
+    }
     if let [f] = b.faces.as_slice() {
         if let Some(chart) = super::super::affine_trim::open_with_hole(b, f) {
             return affine_outer_bounds(b, f, &chart, extremum_error);

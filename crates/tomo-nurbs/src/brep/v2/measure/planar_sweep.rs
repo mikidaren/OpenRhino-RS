@@ -503,9 +503,10 @@ fn planar_integrals_relative(
         }
     }
     let (anchor, ctr) = if lift_anchor {
-        // The orthogonal shell certificate proves p lifts exactly to
-        // its persistent vertex. Never add a small centroid offset to
-        // a very large, arbitrary in-plane UV origin before cancellation.
+        // The nested prism certificate checks p against its persistent
+        // boundary vertex (exactly on legacy orthogonal profiles, within
+        // native tolerance on engineering line prisms). Never add a small
+        // centroid offset to a very large arbitrary UV origin before cancellation.
         let q = frame.point_at(p[0], p[1]) - reference;
         (
             q,
