@@ -23,6 +23,24 @@ function fixture(submit:ExactLineToolPortsV2["execute"]=async()=>({kind:"publish
 }
 
 describe("SketchUp exact pencil",()=>{
+  it("resizes the latest loose stroke until the cursor indicates a new direction",async()=>{
+    let session:InteractiveSessionState|null=null,revision=0;
+    let cursor:[number,number,number]=[2,0,0];
+    const owner={},execute=vi.fn(async()=>({kind:"published" as const,revision:++revision}));
+    const tool=createExactLineAppToolV2(()=>({
+      read:()=>({frame:{owner,documentId:"doc",revision,viewportGeneration:1,cplane:WORLD_TOP_CPLANE},units:"mm"}),
+      readSession:()=>session,setSession:s=>{session=s;},id:()=>"s"+revision,execute,report:vi.fn(),observe:()=>()=>{},hover:()=>cursor,
+    }));
+    tool.start(undefined,true);
+    await session!.exactPencilDrag?.([0,0,0],cursor);
+    session!.exactDocumentText?.("3000");
+    await Promise.resolve();
+    expect(execute).toHaveBeenLastCalledWith({documentId:"doc",revision:1},{type:"resize_super_line",previous:"s0",id:"s1",start:{x:0,y:0,z:0},end:{x:3,y:0,z:0}},undefined);
+    cursor=[3,5,0];
+    session!.exactDocumentText?.("2m");
+    await Promise.resolve();
+    expect(execute).toHaveBeenLastCalledWith({documentId:"doc",revision:2},{type:"super_line",id:"s2",start:{x:3,y:0,z:0},end:{x:3,y:2,z:0}},undefined);
+  });
   it("commits consecutive strokes against new revisions and restarts after closure",async()=>{
     let session:InteractiveSessionState|null=null,revision=0;
     const owner={},execute=vi.fn(async()=>({kind:"published" as const,revision:++revision}));

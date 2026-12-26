@@ -255,7 +255,8 @@ impl KernelSessionV2 {
                 radius,
                 height,
             )?),
-            SuperLine { id, start, end, layer, object_id } => self.prepare_super_line(id, start, end, layer, object_id),
+            SuperLine { id, start, end, layer, object_id } => self.prepare_super_line(id, start, end, layer, object_id, None),
+            ResizeSuperLine { previous, id, start, end, layer, object_id } => self.prepare_super_line(id, start, end, layer, object_id, Some(previous)),
             Line { id, start, end } => {
                 if distance(start, end)? <= GEOMETRY_TOLERANCE {
                     return Err(BrepV2Error::InvalidParameter {

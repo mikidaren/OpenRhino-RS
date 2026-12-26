@@ -9,10 +9,10 @@ use tomo_geom::Plane;
 mod arc;
 #[path = "stroke_graph.rs"]
 mod graph;
-#[path = "stroke_pull.rs"]
-mod pull;
 #[path = "stroke_layer.rs"]
 mod layer;
+#[path = "stroke_pull.rs"]
+mod pull;
 #[path = "stroke_scope.rs"]
 mod scope;
 pub(super) use scope::StrokeIndex;
@@ -163,6 +163,7 @@ impl KernelSessionV2 {
         end: Vec3,
         layer: Option<session_document::DocumentIdV2>,
         object_id: Option<session_document::DocumentIdV2>,
+        previous: Option<EntityIdV2>,
     ) -> Result<Option<EntityEdit>> {
         if distance(start, end)? <= T {
             return Err(bad("Choose distinct endpoints."));
@@ -172,11 +173,55 @@ impl KernelSessionV2 {
             return Err(KernelSessionErrorV2::DuplicateEntity(id));
         }
         let binding = layer::Binding::read(self, layer, object_id)?;
+        // A measurement correction can replace a loose last segment. Once a
+        // stroke has changed other topology, its fragments are not a handle.
+        if let Some(old) = &previous {
+            let last = self
+                .undo
+                .last()
+                .ok_or_else(|| bad("No stroke to resize."))?;
+            let mut outputs = last.records.iter().filter(|r| r.after.is_some());
+            let Some(row) = outputs
+                .next()
+                .filter(|r| r.id == *old && r.before.is_none())
+            else {
+                return Err(bad("Select the most recent loose stroke."));
+            };
+            if outputs.next().is_some()
+                || binding.as_ref().is_some_and(|b| !b.mergeable.contains(old))
+            {
+                return Err(bad("Cannot resize a divided stroke."));
+            }
+            let Some(KernelEntityV2::Curve {
+                curve: Curve3D::Line { start: a, end: b },
+                ..
+            }) = row.after.as_deref()
+            else {
+                return Err(bad("The stroke has already formed a face."));
+            };
+            let other = if (*a - start).length() <= T {
+                *b
+            } else if (*b - start).length() <= T {
+                *a
+            } else {
+                return Err(bad("The stroke anchor changed."));
+            };
+            let axis = (other - start).normalize();
+            if (end - start).dot(axis) <= T || (end - start).cross(axis).length() > T {
+                return Err(bad("A length edit must preserve the stroke direction."));
+            }
+            if (end - other).length() <= T {
+                return Ok(None);
+            }
+        }
         let mut lines = vec![];
         let mut loose = vec![];
         let mut sheets = vec![];
         let mut arcs = vec![];
         for eid in scope::connected(self, binding.as_ref(), start, end)? {
+            if previous.as_ref() == Some(&eid) {
+                continue;
+            }
             let entity = self.entities[&eid].as_ref();
             match entity {
                 KernelEntityV2::Curve {
@@ -230,7 +275,7 @@ impl KernelSessionV2 {
             T,
             arcs.iter().flat_map(arc::Cut::points),
         );
-        let mut removed = BTreeSet::new();
+        let mut removed: BTreeSet<_> = previous.into_iter().collect();
         let mut created = vec![];
         let mut used = BTreeSet::new();
         let name = |i: usize| {
@@ -662,6 +707,29 @@ mod tests {
                 .sum(),
             s.entities().count() - faces,
         )
+    }
+    #[test]
+    fn resize_last_line_reintersects_and_undo_restores_the_original() {
+        let mut s = KernelSessionV2::new("measure").unwrap();
+        stroke(&mut s, 0, point(2., -1.), point(2., 1.));
+        stroke(&mut s, 1, point(0., 0.), point(1., 0.));
+        let resize = |end| KernelCommandV2::ResizeSuperLine {
+            previous: EntityIdV2("s1".into()),
+            id: EntityIdV2("new".into()),
+            start: point(0., 0.),
+            end,
+            layer: None,
+            object_id: None,
+        };
+        assert!(s.execute(resize(point(1., 1.))).is_err());
+        assert_eq!(s.revision(), 2);
+        s.execute(resize(point(3., 0.))).unwrap();
+        assert_eq!(counts(&s), (0, 4));
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(counts(&s), (0, 2));
+        assert!(s.entities.contains_key(&EntityIdV2("s1".into())));
+        s.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(counts(&s), (0, 4));
     }
     #[test]
     fn polyline_cut_keeps_tail_and_undo_restores_curve() {

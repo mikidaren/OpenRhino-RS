@@ -27,7 +27,7 @@ export type ExactLineToolPortsV2={
   id():string;
   captureLayerCreation?():ExactLayerCreationV2|{kind:"rejected";reason:string};
   hover?():CPlanePt|undefined;
-  execute(lease:ExactAuthoringLeaseV2,command:ExactLineCommandV2 | (Omit<ExactLineCommandV2,"type">&{type:"super_line"}),creation?:ExactLayerCreationV2):Promise<KernelOutcome>;
+  execute(lease:ExactAuthoringLeaseV2,command:ExactLineCommandV2 | (Omit<ExactLineCommandV2,"type">&({type:"super_line"}|{type:"resize_super_line";previous:string})),creation?:ExactLayerCreationV2):Promise<KernelOutcome>;
   report:Report;
 };
 
@@ -42,6 +42,7 @@ function basis(plane:CPlaneState){
 /** The frozen CPlane brands the source; a valid object snap can be off-plane. */
 export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
   type Gesture={
+    last?:{id:string;start:CPlanePt;cursor?:CPlanePt};
     pencil:boolean; generation:number; origin?:CPlanePt; queue:CPlanePt[];
     session:InteractiveSessionState;lease:ExactAuthoringLeaseV2;units:MeasurementUnit;
     live(current:Context|undefined):boolean;first?:CPlanePt;pending:boolean;creation?:ExactLayerCreationV2;
@@ -66,6 +67,15 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
       if(gesture.pencil&&!raw.trim()){clear(gesture);return true;}
       if(gesture.pencil&&gesture.first){
         const cursor=ports().hover?.(),length=parseModelLength(raw,gesture.units);
+        const last=gesture.last;
+        // Typing again with the pointer still at the drop location edits
+        // that segment. A new hover direction dimensions the next one.
+        if(last&&length!=null&&length>0&&(!cursor||cursor.every((x,i)=>x===gesture.first![i])||
+            cursor.every((x,i)=>x===last.cursor?.[i]))){
+          const delta=gesture.first.map((x,i)=>x-last.start[i]),span=Math.hypot(...delta);
+          void acceptPoint(gesture,last.start.map((x,i)=>x+length*delta[i]/span) as CPlanePt,last);
+          return true;
+        }
         if(cursor&&length!=null&&length>0){
           const start=gesture.first,delta=cursor.map((x,i)=>x-start[i]),span=Math.hypot(...delta);
           if(span>0)void acceptPoint(gesture,start.map((x,i)=>x+length*delta[i]/span) as CPlanePt);
@@ -81,6 +91,7 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
     }};
     if(gesture.pencil)staged.exactPencilReset=()=>{
       if(active!==gesture||gesture.pending||!gesture.first)return false;
+      gesture.last=undefined;
       gesture.first=gesture.origin=undefined;
       present(gesture,{...staged,stepIndex:0,pickedPoints:[],prompt:"SuperLine: start point"});
       return true;
@@ -94,7 +105,7 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
     ports().setSession(staged);
     ports().report("info",staged.prompt);
   }
-  async function acceptPoint(gesture:Gesture,point:CPlanePt){
+  async function acceptPoint(gesture:Gesture,point:CPlanePt,resize?:Gesture["last"]){
     if(active!==gesture||gesture.pending||!isLive(gesture)||!finitePoint(point))return;
     const host=ports();
     if(!gesture.first){
@@ -103,16 +114,19 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
       return;
     }
     const xyz=([x,y,z]:CPlanePt)=>({x,y,z});
-    const cmd=exactLineFromWorldPointsV2(xyz(gesture.first),xyz(point),host.id());
+    const start=resize?.start??gesture.first;
+    const cursor=host.hover?.();
+    const cmd=exactLineFromWorldPointsV2(xyz(start),xyz(point),host.id());
     if(!cmd){host.report("info","Line: choose a different valid end point.");return;}
     gesture.pending=true;
     try{
-      const result=await (gesture.pencil?host.execute(gesture.lease,{...cmd,type:"super_line"},gesture.creation):gesture.creation?host.execute(gesture.lease,cmd,gesture.creation):host.execute(gesture.lease,cmd));
+      const result=await (gesture.pencil?host.execute(gesture.lease,resize?{...cmd,type:"resize_super_line",previous:resize.id}:{...cmd,type:"super_line"},gesture.creation):gesture.creation?host.execute(gesture.lease,cmd,gesture.creation):host.execute(gesture.lease,cmd));
       if(gesture.pencil&&active===gesture&&host.readSession()===gesture.session){
         if(result.kind==="published"||result.kind==="unchanged"){
           const next=ports().read();
           if(!next||next.frame.documentId!==gesture.lease.documentId||next.frame.revision!==result.revision)return;
           const closed=!!gesture.origin&&Math.hypot(...point.map((x,i)=>x-gesture.origin![i]))<=1e-9;
+          gesture.last=closed?undefined:result.kind==="published"?{id:cmd.id,start,cursor}:resize;
           gesture.first=closed?undefined:[...point];
           if(closed)gesture.origin=undefined;
           const binding=ports().captureLayerCreation?.();
