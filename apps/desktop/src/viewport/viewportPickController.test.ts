@@ -11,7 +11,7 @@ const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},
 function fixture(curves=false, grouped=false,insert=false) {
   const lease={documentId:"test-owner",revision:7};
   const body={...lease,undoDepth:1,redoDepth:0,unavailable:[],caches:[{
-    bodyId:"body",placement,positions:[[0,0,0],[1,0,0],[0,1,0]] as [number,number,number][],
+    bodyId:"body",placement,topologyVertices:[{id:"corner",position:[0,0,0] as [number,number,number]}],positions:[[0,0,0],[1,0,0],[0,1,0]] as [number,number,number][],
     normals:[[0,0,1],[0,0,1],[0,0,1]] as [number,number,number][],
     indices:[0,1,2],edges:[[0,0,0],[1,0,0]] as [number,number,number][],
     triangleFaceIds:["face"],edgeSegmentIds:["edge"],insertFaceIds:insert?["face"]:[],
@@ -50,6 +50,13 @@ it.each([true,false])("selects a kernel-designated insert independently of its o
   const h=fixture(false,false,insert);
   expect(pickKernelAt(h.host,h.pointer,{...h.down,interactionProfile:"sketchup"},"body")).toBe(true);
   expect(h.picked.mock.calls[0]!.slice(0,2)).toEqual([expect.objectContaining({kind:"face",id:"face"}),insert?"subObject":"body"]);
+  h.display.dispose();
+});
+
+it("targets a visible SketchUp endpoint for connected native editing",()=>{
+  const h=fixture();
+  expect(pickKernelAt(h.host,{...h.pointer,clientX:.001,clientY:.001},{...h.down,interactionProfile:"sketchup"},"body")).toBe(true);
+  expect(h.picked).toHaveBeenCalledWith(expect.objectContaining({kind:"vertex",bodyId:"body",id:"corner"}),"subObject");
   h.display.dispose();
 });
 
