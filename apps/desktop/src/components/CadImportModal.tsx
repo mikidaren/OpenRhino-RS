@@ -10,7 +10,7 @@ import type { CalibrationImportConfirmation, PendingCadCalibrationImport } from 
 import type { PreviewCalibrationRequest } from "../cad/calibrationRawPreview";
 import { hatchNotice } from "../cad/hatchNotices";
 import type { CadImportOptions, CadParsedDocument, DwgHeaderInfo } from "../cad/tomoCad";
-import { insunitsToMeters, largeCadCoordinates } from "../cad/cadUnits";
+import { largeCadCoordinates, resolveCadAutoUnit } from "../cad/cadUnits";
 
 /*
  * Wave C-1D — Bilingual CAD Import & Layer Picker Modal.
@@ -216,7 +216,12 @@ export function CadImportModal({
     setMixedOpen(false);
     mixedCalibration?.session.invalidateDraft();
   };
-  const [shiftToOrigin, setCenterToOrigin] = useState(false);
+  const autoUnit = useMemo(() => (parsedDoc ? resolveCadAutoUnit(parsedDoc) : null), [parsedDoc]);
+  const autoLargeCoordinates = useMemo(
+    () => !!parsedDoc && !!autoUnit && largeCadCoordinates(parsedDoc.bounds, autoUnit.scale),
+    [parsedDoc, autoUnit],
+  );
+  const [shiftToOrigin, setCenterToOrigin] = useState(autoLargeCoordinates);
   const [requestReferences, setRequestReferences] = useState(false);
   const offersReferences = !!onConfirmReadOnlyReferences && /\.dxf$/i.test(fileName)
     && (parsedDoc?.entityBreakdown.INSERT ?? 0) > 0;
@@ -244,7 +249,7 @@ export function CadImportModal({
   // Reset when the picker opens or the document changes.
   useEffect(() => {
     if (!open) return;
-    setCenterToOrigin(false);
+    setCenterToOrigin(autoLargeCoordinates);
     setRequestReferences(false);
     setSelectedLayerNames(defaults);
     setShowSkipped(false);
@@ -253,7 +258,7 @@ export function CadImportModal({
     closeMixed();
     updateAdoption(null);
     setQuery("");
-  }, [open, defaults, calibration, mixedCalibration]);
+  }, [open, defaults, calibration, mixedCalibration, autoLargeCoordinates]);
 
   const busyCancel = useRef<HTMLButtonElement>(null);
   const refusalAction = useRef<HTMLButtonElement>(null);
@@ -280,8 +285,14 @@ export function CadImportModal({
     () => [
       {
         value: "auto",
-        label: parsedDoc
-          ? `Auto (${parsedDoc.unitLabel} → m, ×${insunitsToMeters(parsedDoc.insunits)})`
+        label: parsedDoc && autoUnit
+          ? autoUnit.inferred
+            ? (zh
+                ? `自动换算（${autoUnit.labelZh} → m, ×${autoUnit.scale}）`
+                : `Auto (${autoUnit.labelEn} → m, ×${autoUnit.scale})`)
+            : (zh
+                ? `自动（${autoUnit.labelZh} → m, ×${autoUnit.scale}）`
+                : `Auto (${autoUnit.labelEn} → m, ×${autoUnit.scale})`)
           : "Auto",
       },
       { value: "0.001", label: "mm → m (×0.001)" },
@@ -290,7 +301,7 @@ export function CadImportModal({
       { value: "0.0254", label: "inch → m (×0.0254)" },
       { value: "0.3048", label: "feet → m (×0.3048)" },
     ],
-    [parsedDoc],
+    [parsedDoc, autoUnit, zh],
   );
 
   const unitScaleOverride = useMemo(
@@ -389,18 +400,22 @@ export function CadImportModal({
       return Array.from(next);
     });
 
-  // The parser uses Unitless for both missing/zero and unrecognized codes.
+  // Zero-friction auto unit conversion: never disable Import for unitless drawings.
   const requiresUnit = parsedDoc?.unitLabel === "Unitless";
-  const needsUnit = requiresUnit && unitScale === "auto" && !adopted && !adoptedMixed;
-  const displayScale=adoptedMixed?.review.metresPerRawUnit??adopted?.scale??unitScaleOverride;
-  // Changing units may trigger a warning, never an implicit move.
-  const largeCoordinates = !!parsedDoc && (displayScale === undefined
-    ? parsedDoc.bounds.isGeoreferenced : largeCadCoordinates(parsedDoc.bounds, displayScale));
+  const resolvedUnitScale = unitScaleOverride ?? (autoUnit?.inferred ? autoUnit.scale : undefined);
+  const displayScale = adoptedMixed?.review.metresPerRawUnit ?? adopted?.scale ?? resolvedUnitScale;
+  const effectiveScale = displayScale ?? autoUnit?.scale ?? 1;
+  const largeCoordinates = !!parsedDoc && largeCadCoordinates(parsedDoc.bounds, effectiveScale);
   const noModel = parsedDoc?.skippedPaperSpace && !parsedDoc.layers.some(layer => layer.entityCount > 0);
-  const cannotImport = readOnlyReferenceBusy || mixedCalibrationBusy || needsUnit || selectionStats.selected === 0 || !!noModel;
+  const cannotImport = readOnlyReferenceBusy || mixedCalibrationBusy || selectionStats.selected === 0 || !!noModel;
   const handleConfirm = () => {
     if (cannotImport) return;
-    const options={unitScaleOverride,centerToOrigin,includeLayers:selectedLayerNames,curveSegments:32};
+    const options = {
+      unitScaleOverride: resolvedUnitScale,
+      centerToOrigin,
+      includeLayers: selectedLayerNames,
+      curveSegments: 32,
+    };
     if(adoptedMixed){
       onConfirmMixedCalibrated?.(options,{review:adoptedMixed.review,current:()=>activeMixed.current===adoptedMixed.claim});
       return;
@@ -418,13 +433,16 @@ export function CadImportModal({
     const hasInserts = parsedDoc.entityBreakdown.INSERT > 0;
     // cadDocumentToScene subtracts the full drawing offset before filtering layers.
     const { min, max, valid } = parsedDoc.bounds;
-    const offset = !exactDxf && centerToOrigin && valid && !needsUnit && !hasInserts
-      ? [(min[0]+max[0])/2, (min[1]+max[1])/2, min[2]].map(v =>
-          v * (unitScaleOverride ?? insunitsToMeters(parsedDoc.insunits)))
+    const offset = !exactDxf && centerToOrigin && valid && !hasInserts
+      ? [(min[0]+max[0])/2, (min[1]+max[1])/2, min[2]].map(v => v * effectiveScale)
       : null;
-    const span = needsUnit || hasInserts ? null : sourceSpan(parsedDoc.bounds, displayScale ?? insunitsToMeters(parsedDoc.insunits));
+    const span = hasInserts ? null : sourceSpan(parsedDoc.bounds, effectiveScale);
     const fileUnit = requiresUnit
-      ? (parsedDoc.insunits ? (isZh ? "未知" : "Unknown") + " (" + parsedDoc.insunits + ")" : (isZh ? "未声明" : "Unitless"))
+      ? (parsedDoc.insunits
+          ? (isZh ? "未知" : "Unknown") + " (" + parsedDoc.insunits + ")"
+          : autoUnit?.inferred
+            ? (isZh ? `未声明 → ${autoUnit.labelZh}` : `Unitless → ${autoUnit.labelEn}`)
+            : (isZh ? "未声明" : "Unitless"))
       : parsedDoc.unitLabel;
     return (
       <div style={overlayStyle} role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -459,7 +477,7 @@ export function CadImportModal({
           </div>
 
           {/* Show current settings, not just the initial suggestions. */}
-          {(centerToOrigin || largeCoordinates || needsUnit || hasInserts || parsedDoc.skippedPaperSpace) && (
+          {(centerToOrigin || largeCoordinates || (autoUnit?.inferred && unitScale === "auto") || hasInserts || parsedDoc.skippedPaperSpace) && (
             <div
               style={{
                 display: "flex",
@@ -498,11 +516,10 @@ export function CadImportModal({
                   {noModel && (isZh ? "没有可导入的模型图元。" : " No importable model entities found.")}
                 </div>}
                 {hasInserts && <div>{blockNotice}</div>}
-                {needsUnit && (
+                {autoUnit?.inferred && unitScale === "auto" && !adopted && !adoptedMixed && (
                   <div>{isZh
-                    ? (calibration || mixedCalibration ? "文件没有可识别的单位。可以用已知长度校准，或手动选择导入比例。" : "文件没有可识别的单位。请先选择原图单位：毫米选 mm → m，米选 m → m。")
-                    : (calibration || mixedCalibration ? "The drawing has no recognized unit. Calibrate with a known length or choose an import scale manually."
-                      : "Choose the drawing unit before importing. For millimeters select mm → m; for meters select m → m.")}</div>
+                    ? `${autoUnit.reasonZh ?? "已自动识别单位比例"}（×${autoUnit.scale}），如需调整可在下方下拉框切换。`
+                    : `${autoUnit.reasonEn ?? "Auto-selected unit scale"} (×${autoUnit.scale}). You can change it in the dropdown below.`}</div>
                 )}
               </div>
             </div>
@@ -546,9 +563,6 @@ export function CadImportModal({
               <span style={{ whiteSpace: "nowrap" }}>{isZh ? "单位比例" : "Unit Scale"}</span>
               <select
                 value={unitScale}
-                autoFocus={requiresUnit}
-                aria-required={requiresUnit}
-                aria-invalid={needsUnit}
                 onChange={(e) => {
                   setUnitScale(e.target.value);
                   setCalibrationOpen(false);
@@ -567,10 +581,8 @@ export function CadImportModal({
                 }}
               >
                 {unitScaleOptions.map((option) => (
-                  <option key={option.value} value={option.value} disabled={requiresUnit && option.value === "auto"}>
-                    {requiresUnit && option.value === "auto"
-                      ? (isZh ? "请选择原图单位" : "Choose the drawing unit")
-                      : option.label}
+                  <option key={option.value} value={option.value}>
+                    {option.label}
                   </option>
                 ))}
               </select>
@@ -887,6 +899,7 @@ export function CadImportModal({
               {exactDxf&&!useReferences?<ExactDxfChooserAction key={JSON.stringify([unitScale,centerToOrigin,selectedLayerNames,displayScale])} source={exactDxf.source} flow={exactDxf.flow}
                 options={{unitScaleOverride:displayScale,centerToOrigin,includeLayers:selectedLayerNames}} disabled={cannotImport} zh={isZh} done={onClose}/>:              <button
                 type="button"
+                autoFocus={!cannotImport}
                 onClick={handleConfirm}
                 disabled={cannotImport}
                 style={{

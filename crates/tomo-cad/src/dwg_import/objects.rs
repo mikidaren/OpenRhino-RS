@@ -24,9 +24,17 @@ const OT_POLYLINE_3D: u16 = 16;
 const OT_ARC: u16 = 17;
 const OT_CIRCLE: u16 = 18;
 const OT_LINE: u16 = 19;
+const OT_DIM_ORDINATE: u16 = 20;
+const OT_DIM_LINEAR: u16 = 21;
+const OT_DIM_ALIGNED: u16 = 22;
+const OT_DIM_ANG3PT: u16 = 23;
+const OT_DIM_ANG2LN: u16 = 24;
+const OT_DIM_RADIUS: u16 = 25;
+const OT_DIM_DIAMETER: u16 = 26;
 const OT_POINT: u16 = 27;
 const OT_3DFACE: u16 = 28;
 const OT_SOLID: u16 = 31;
+const OT_TRACE: u16 = 32;
 const OT_ELLIPSE: u16 = 35;
 const OT_SPLINE: u16 = 36;
 const OT_DICTIONARY: u16 = 42;
@@ -281,10 +289,11 @@ fn decode_layer(
             r.bs()? as i16 as i32
         };
     }
-    let visible = (flags & 0x02) == 0 && (flags & 0x0200) == 0 && aci_raw >= 0;
-    let frozen = (flags & 1) != 0;
-    let locked = (flags & 8) != 0 || (flags & 4) != 0;
-    let aci = if aci_raw == 0 { 7 } else { aci_raw };
+    let frozen = (flags & 0x01) != 0;
+    // Bit 9 (0x0200) is part of the 5-bit lineweight field (default = 31 -> 0x3f0), NOT off!
+    let visible = (flags & 0x02) == 0 && aci_raw >= 0;
+    let locked = (flags & 0x08) != 0;
+    let aci = if aci_raw == 0 { 7 } else { aci_raw.abs() };
     let rgb = aci_to_rgb(aci);
     let color_hex = format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
     Ok((
@@ -497,22 +506,20 @@ fn decode_hatch(
 ) -> Result<(String, bool, Vec<Vec<[f64; 3]>>), &'static str> {
     let mut strings = strings;
     if release.is_r2004_plus() {
-        let is_gradient = r.bl().unwrap_or(0);
-        if is_gradient != 0 {
-            let _ = r.bl();
-            let _ = r.bd();
-            let _ = r.bd();
-            let _ = r.bl();
-            let _ = r.bd();
-            let _ = r.bl();
-            let _ = r.bl();
-            let _ = r.read_text(release, strings.as_deref_mut());
-            let num_colors = r.bl().unwrap_or(0) as usize;
-            for _ in 0..num_colors.min(64) {
-                let _ = r.bd();
-                let _ = r.cmc(release, strings.as_deref_mut());
-            }
+        // Per ODA §20.4.84: the gradient header fields are ALWAYS present in R2004+
+        // even when is_gradient == 0.
+        let _is_gradient = r.bl()?;
+        let _reserved = r.bl()?;
+        let _gradient_angle = r.bd()?;
+        let _gradient_shift = r.bd()?;
+        let _single_color = r.bl()?;
+        let _gradient_tint = r.bd()?;
+        let num_colors = r.bl()? as usize;
+        for _ in 0..num_colors.min(64) {
+            let _unknown_double = r.bd()?;
+            let _color = r.cmc(release, strings.as_deref_mut())?;
         }
+        let _gradient_name = r.read_text(release, strings.as_deref_mut()).unwrap_or_default();
     }
 
     let z = r.bd()?;
@@ -688,6 +695,7 @@ pub(crate) fn decode_all_objects(
         HashMap::new();
     let mut pending_vertices: HashMap<u64, Vec<([f64; 3], f64)>> = HashMap::new();
     let mut skipped_unknown = 0usize;
+    let mut skipped_classes: HashMap<String, usize> = HashMap::new();
     let mut skipped_errors = 0usize;
 
     for &(map_handle, offset) in handle_rows {
@@ -696,6 +704,9 @@ pub(crate) fn decode_all_objects(
         };
         let Some(kind) = resolve_entity_kind(streams.object_type, classes) else {
             skipped_unknown += 1;
+            if let Some(cname) = classes.get(&streams.object_type) {
+                *skipped_classes.entry(cname.clone()).or_insert(0) += 1;
+            }
             continue;
         };
 
@@ -752,7 +763,7 @@ pub(crate) fn decode_all_objects(
                     streams.strings.as_mut(),
                 ) {
                     let r = &mut streams.data;
-                    let res = (|| -> Result<[([f64; 3]); 2], &'static str> {
+                    let res = (|| -> Result<[[f64; 3]; 2], &'static str> {
                         if matches!(release, DwgRelease::R2000 | DwgRelease::R2004 | DwgRelease::R2007 | DwgRelease::R2010 | DwgRelease::R2013 | DwgRelease::R2018) {
                             let z_zero = r.b()?;
                             let sx = r.rd()?;
@@ -986,7 +997,7 @@ pub(crate) fn decode_all_objects(
                             return Err("invalid lwpolyline vertex count");
                         }
                         let num_bulges = if flags & 16 != 0 { r.bl()? as usize } else { 0 };
-                        let _num_ids = if release.is_r2010_plus() && flags & 1024 != 0 {
+                        let num_ids = if release.is_r2010_plus() && flags & 1024 != 0 {
                             r.bl()? as usize
                         } else {
                             0
@@ -1002,6 +1013,9 @@ pub(crate) fn decode_all_objects(
                         let mut bulges = Vec::with_capacity(num_bulges.min(count));
                         for _ in 0..num_bulges.min(count) {
                             bulges.push(r.bd().unwrap_or(0.0));
+                        }
+                        for _ in 0..num_ids.min(count) {
+                            let _ = r.bl();
                         }
                         for _ in 0..num_widths.min(count) {
                             let _ = r.bd();
@@ -1154,7 +1168,7 @@ pub(crate) fn decode_all_objects(
                     }
                 }
             }
-            OT_SOLID => {
+            OT_SOLID | OT_TRACE => {
                 if let Ok(common) = read_common_entity(
                     release,
                     &mut streams.data,
@@ -1409,6 +1423,46 @@ pub(crate) fn decode_all_objects(
                     }
                 }
             }
+            OT_DIM_ORDINATE
+            | OT_DIM_LINEAR
+            | OT_DIM_ALIGNED
+            | OT_DIM_ANG3PT
+            | OT_DIM_ANG2LN
+            | OT_DIM_RADIUS
+            | OT_DIM_DIAMETER => {
+                if let Ok(common) = read_common_entity(
+                    release,
+                    &mut streams.data,
+                    &mut streams.handles,
+                    streams.strings.as_mut(),
+                ) {
+                    // Dimension entities store handle 0 = dimstyle, handle 1 = anonymous *D block header.
+                    if streams.handles.handle().is_ok() {
+                        if let Ok((_, anon_bh)) =
+                            streams.handles.resolve_handle(common.self_handle)
+                        {
+                            if anon_bh != 0 {
+                                pending_entities.push(PendingEntity {
+                                    handle: common.self_handle,
+                                    entmode: common.entmode,
+                                    owner_handle: common.owner_handle,
+                                    layer_handle: common.layer_handle,
+                                    entity: CadEntity::Insert {
+                                        layer: String::new(),
+                                        aci: common.aci,
+                                        block_name: String::new(),
+                                        insertion: [0.0, 0.0, 0.0],
+                                        scale: [1.0, 1.0, 1.0],
+                                        rotation_deg: 0.0,
+                                        insert_array: None,
+                                    },
+                                    block_header_handle: Some(anon_bh),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
             OT_BLOCK => {
                 let _ = map_handle;
             }
@@ -1454,11 +1508,31 @@ pub(crate) fn decode_all_objects(
         }
     }
 
-    // Build block header lookups & reverse owner map.
+    // Build block header lookups, disambiguate duplicate names (e.g. multiple `*D` blocks),
+    // and build reverse owner map.
     let mut bh_by_handle: HashMap<u64, &BlockHeaderInfo> = HashMap::new();
+    let mut bh_handle_to_name: HashMap<u64, String> = HashMap::new();
+    let mut used_block_names: HashMap<String, usize> = HashMap::new();
     let mut owned_to_bh: HashMap<u64, u64> = HashMap::new();
     for bh in &block_headers {
         bh_by_handle.insert(bh.handle, bh);
+        let upper = bh.name.to_ascii_uppercase();
+        let unique_name = if bh.name.is_empty()
+            || upper == "*MODEL_SPACE"
+            || upper.starts_with("*PAPER_SPACE")
+        {
+            bh.name.clone()
+        } else {
+            let entry = used_block_names.entry(upper).or_insert(0);
+            let out = if *entry == 0 {
+                bh.name.clone()
+            } else {
+                format!("{}#{:x}", bh.name, bh.handle)
+            };
+            *entry += 1;
+            out
+        };
+        bh_handle_to_name.insert(bh.handle, unique_name);
         for &eh in &bh.owned_handles {
             owned_to_bh.insert(eh, bh.handle);
         }
@@ -1483,9 +1557,14 @@ pub(crate) fn decode_all_objects(
         );
     }
 
-    let mut top_entities: Vec<CadEntity> = Vec::new();
-    let mut handle_to_top_index: HashMap<u64, usize> = HashMap::new();
+    let mut raw_top_entities: Vec<(u64, CadEntity)> = Vec::new();
     let mut block_entities: HashMap<u64, Vec<CadEntity>> = HashMap::new();
+    let mut entity_owner_map: HashMap<u64, u64> = HashMap::new();
+    for pe in &pending_entities {
+        if let Some(owner) = pe.owner_handle {
+            entity_owner_map.insert(pe.handle, owner);
+        }
+    }
 
     for mut pe in pending_entities {
         // Resolve layer name.
@@ -1495,26 +1574,41 @@ pub(crate) fn decode_all_objects(
             .unwrap_or_else(|| "0".to_string());
         set_entity_layer(&mut pe.entity, layer_name);
 
-        // Resolve INSERT block name.
+        // Resolve INSERT block name using disambiguated handle->name map.
         if let CadEntity::Insert { block_name, .. } = &mut pe.entity {
             if let Some(bh_h) = pe.block_header_handle {
-                if let Some(bh) = bh_by_handle.get(&bh_h) {
-                    *block_name = bh.name.clone();
+                if let Some(uname) = bh_handle_to_name.get(&bh_h) {
+                    *block_name = uname.clone();
                 }
             }
         }
 
-        // Determine owning block (model space vs paper space vs user block).
-        let owner_bh_handle = pe
+        // Determine owning block (model space vs paper space vs user block),
+        // walking up parent entity owners (e.g. ATTRIB -> INSERT -> BLOCK_HEADER).
+        let mut owner_bh_handle = None;
+        let mut cur = pe
             .owner_handle
             .or_else(|| owned_to_bh.get(&pe.handle).copied());
+        for _ in 0..8 {
+            let Some(h) = cur else { break };
+            if bh_by_handle.contains_key(&h) {
+                owner_bh_handle = Some(h);
+                break;
+            }
+            let next = owned_to_bh
+                .get(&h)
+                .copied()
+                .or_else(|| entity_owner_map.get(&h).copied());
+            if next == Some(h) {
+                break;
+            }
+            cur = next;
+        }
         if let Some(bh_h) = owner_bh_handle {
             if let Some(bh) = bh_by_handle.get(&bh_h) {
                 let upper = bh.name.to_ascii_uppercase();
                 if upper == "*MODEL_SPACE" {
-                    let idx = top_entities.len();
-                    handle_to_top_index.insert(pe.handle, idx);
-                    top_entities.push(pe.entity);
+                    raw_top_entities.push((pe.handle, pe.entity));
                 } else if upper.starts_with("*PAPER_SPACE") {
                     continue;
                 } else {
@@ -1527,12 +1621,10 @@ pub(crate) fn decode_all_objects(
         if pe.entmode == 1 {
             continue; // paper space
         }
-        let idx = top_entities.len();
-        handle_to_top_index.insert(pe.handle, idx);
-        top_entities.push(pe.entity);
+        raw_top_entities.push((pe.handle, pe.entity));
     }
 
-    // Materialize CadBlocks.
+    // Materialize non-empty CadBlocks.
     let mut blocks = HashMap::new();
     for bh in &block_headers {
         let upper = bh.name.to_ascii_uppercase();
@@ -1541,10 +1633,14 @@ pub(crate) fn decode_all_objects(
         }
         let ents = block_entities.remove(&bh.handle).unwrap_or_default();
         if !ents.is_empty() {
+            let uname = bh_handle_to_name
+                .get(&bh.handle)
+                .cloned()
+                .unwrap_or_else(|| bh.name.clone());
             blocks.insert(
-                bh.name.clone(),
+                uname.clone(),
                 CadBlock {
-                    name: bh.name.clone(),
+                    name: uname,
                     flags: bh.flags,
                     xref_path: None,
                     base_point: bh.base_point,
@@ -1552,6 +1648,21 @@ pub(crate) fn decode_all_objects(
                 },
             );
         }
+    }
+
+    // Drop top-level INSERTs referencing missing/empty metadata blocks (e.g. AVE_RENDER / AR3_INFO)
+    // so nominal [0,0,0] anchors do not pollute drawing bounds or shift origin centering.
+    let mut top_entities: Vec<CadEntity> = Vec::with_capacity(raw_top_entities.len());
+    let mut handle_to_top_index: HashMap<u64, usize> = HashMap::new();
+    for (handle, entity) in raw_top_entities {
+        if let CadEntity::Insert { block_name, .. } = &entity {
+            if !blocks.contains_key(block_name) {
+                continue;
+            }
+        }
+        let idx = top_entities.len();
+        handle_to_top_index.insert(handle, idx);
+        top_entities.push(entity);
     }
 
     // Materialize CadGroups.
@@ -1576,22 +1687,95 @@ pub(crate) fn decode_all_objects(
         }
     }
 
-    // Update per-layer entity counts.
+    // Recursive block-aware per-layer entity counts (matches DXF parseDxfText semantics).
+    fn count_layer_entities(
+        entity: &CadEntity,
+        parent_layer: Option<&str>,
+        blocks: &HashMap<String, CadBlock>,
+        depth: usize,
+        counts: &mut HashMap<String, usize>,
+    ) {
+        let raw_layer = entity.layer();
+        let effective = if raw_layer == "0" {
+            parent_layer.unwrap_or("0")
+        } else {
+            raw_layer
+        };
+        if let CadEntity::Insert {
+            block_name,
+            insert_array,
+            ..
+        } = entity
+        {
+            if depth >= 16 {
+                return;
+            }
+            if let Some(blk) = blocks.get(block_name) {
+                let copies = insert_array
+                    .as_ref()
+                    .map(|a| (a.columns.max(1) as usize).saturating_mul(a.rows.max(1) as usize))
+                    .unwrap_or(1)
+                    .min(100_000);
+                for _ in 0..copies.min(1) {
+                    let mut local = HashMap::new();
+                    for child in &blk.entities {
+                        count_layer_entities(child, Some(effective), blocks, depth + 1, &mut local);
+                    }
+                    for (k, v) in local {
+                        *counts.entry(k).or_insert(0) += v.saturating_mul(copies);
+                    }
+                }
+            }
+            return;
+        }
+        *counts.entry(effective.to_string()).or_insert(0) += 1;
+    }
+
+    let mut layer_counts: HashMap<String, usize> = HashMap::new();
     for e in &top_entities {
-        let lname = e.layer();
+        count_layer_entities(e, None, &blocks, 0, &mut layer_counts);
+    }
+    for (lname, cnt) in layer_counts {
         if let Some(l) = layers
             .iter_mut()
-            .find(|l| l.name.eq_ignore_ascii_case(lname))
+            .find(|l| l.name.eq_ignore_ascii_case(&lname))
         {
-            l.entity_count += 1;
+            l.entity_count += cnt;
+        } else {
+            let rgb = aci_to_rgb(7);
+            layers.push(CadLayer {
+                name: lname,
+                aci_color: 7,
+                rgb,
+                color_hex: format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]),
+                visible: true,
+                frozen: false,
+                locked: false,
+                linetype: "CONTINUOUS".to_string(),
+                entity_count: cnt,
+            });
         }
     }
 
     let mut warnings = Vec::new();
     if skipped_unknown > 0 {
-        warnings.push(format!(
-            "Skipped {skipped_unknown} unsupported/proxy DWG object(s)."
-        ));
+        if !skipped_classes.is_empty() {
+            let mut items: Vec<(String, usize)> = skipped_classes.into_iter().collect();
+            items.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            let summary: String = items
+                .iter()
+                .take(6)
+                .map(|(k, v)| format!("{k}×{v}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            warnings.push(format!(
+                "Skipped {skipped_unknown} unsupported/proxy DWG object(s) ({summary})."
+            ));
+        } else {
+            warnings.push(format!(
+                "Skipped {skipped_unknown} unsupported/proxy DWG object(s)."
+            ));
+        }
     }
     if skipped_errors > 0 {
         warnings.push(format!(

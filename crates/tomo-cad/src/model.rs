@@ -318,6 +318,15 @@ pub struct CadDocument {
     /// Source DWG codepage ID (e.g. 28/31 for GBK/CP936) when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codepage: Option<u16>,
+    /// `$DIMLFAC` linear dimension scale factor when declared in header.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dim_scale_factor: Option<f64>,
+    /// `$DIMPOST` dimension suffix/prefix when declared in header (e.g. `"m"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dim_post: Option<String>,
+    /// `$MEASUREMENT` system flag (`0` = imperial, `1` = metric) when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measurement: Option<u16>,
 }
 
 /// Options controlling DXF import.

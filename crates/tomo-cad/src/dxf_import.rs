@@ -638,6 +638,26 @@ fn parse_header(header: &[Pair], doc: &mut CadDocument) {
                 "$INSUNITS" => {
                     doc.units = CadUnits::from_insunits(ival(sub, 70, 0));
                 }
+                "$DIMLFAC" => {
+                    if let Some(v) = val(sub, 40).and_then(|s| s.parse::<f64>().ok()) {
+                        if v.is_finite() && v > 0.0 {
+                            doc.dim_scale_factor = Some(v);
+                        }
+                    }
+                }
+                "$DIMPOST" => {
+                    if let Some(v) = val(sub, 1) {
+                        if !v.is_empty() {
+                            doc.dim_post = Some(v.to_string());
+                        }
+                    }
+                }
+                "$MEASUREMENT" => {
+                    let m = ival(sub, 70, -1);
+                    if m == 0 || m == 1 {
+                        doc.measurement = Some(m as u16);
+                    }
+                }
                 _ => {}
             }
             i = j;
@@ -897,6 +917,9 @@ pub fn parse_dxf_str(input: &str) -> Result<CadDocument, CadError> {
         annotations: crate::model::drawing_annotations(&tokens)?,
         groups: Vec::new(),
         codepage: None,
+        dim_scale_factor: None,
+        dim_post: None,
+        measurement: None,
     };
     // Layer "0" is always present in a DXF document.
     doc.layers.push(blank_layer());

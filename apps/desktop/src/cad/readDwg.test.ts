@@ -1,4 +1,8 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { resolveCadAutoUnit } from "./cadUnits";
+import { CadImportModal } from "../components/CadImportModal";
 import { rustCadDocumentToParsedDoc, readDwgWithBestEngine } from "./readDwg";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -98,5 +102,67 @@ describe("readDwg", () => {
       expect(res.doc.entityCount).toBe(1);
       expect(res.doc.warnings).toContain("proxy skipped");
     }
+  });
+
+  it("infers units automatically for unitless drawings and enables one-click georeferenced import", () => {
+    const mmByDim = resolveCadAutoUnit({
+      insunits: 0,
+      unitLabel: "Unitless",
+      dimScaleFactor: 0.001,
+      dimPost: "m",
+      bounds: { min: [0, 0, 0], max: [100, 100, 0], valid: true },
+    });
+    expect(mmByDim).toMatchObject({ unitCode: 4, scale: 0.001, inferred: true });
+
+    const mSmall = resolveCadAutoUnit({
+      insunits: 0,
+      unitLabel: "Unitless",
+      bounds: { min: [0, 0, 0], max: [20, 15, 0], valid: true },
+    });
+    expect(mSmall).toMatchObject({ unitCode: 6, scale: 1, inferred: true });
+
+    const impIn = resolveCadAutoUnit({
+      insunits: 0,
+      unitLabel: "Unitless",
+      measurement: 0,
+      bounds: { min: [0, 0, 0], max: [3000, 2000, 0], valid: true },
+    });
+    expect(impIn).toMatchObject({ unitCode: 1, scale: 0.0254, inferred: true });
+
+    const doc = rustCadDocumentToParsedDoc({
+      acad_version: "AC1024",
+      units: "Unitless",
+      dim_scale_factor: 0.001,
+      dim_post: "m",
+      layers: [
+        {
+          name: "总用地红线",
+          aci_color: 1,
+          rgb: [255, 0, 0],
+          color_hex: "#FF0000",
+          visible: true,
+          frozen: false,
+          locked: false,
+          linetype: "CONTINUOUS",
+          entity_count: 1,
+        },
+      ],
+      entities: [
+        {
+          kind: "line",
+          layer: "总用地红线",
+          start: [52_200_000, 15_600_000, 0],
+          end: [52_500_000, 15_900_000, 0],
+        },
+      ],
+      bounds: { min: [52_200_000, 15_600_000, 0], max: [52_500_000, 15_900_000, 0], valid: true },
+    });
+    expect(doc.bounds.isGeoreferenced).toBe(true);
+    const html = renderToStaticMarkup(
+      createElement(CadImportModal, { open: true, fileName: "site.dwg", parsedDoc: doc, zh: true, onClose: () => {}, onConfirm: () => {} }),
+    );
+    expect(html).toContain("自动换算（毫米 (mm) → m, ×0.001）");
+    expect(html.slice(html.lastIndexOf("<button"))).not.toContain('disabled=""');
+    expect(html).toMatch(/<input[^>]+type="checkbox"[^>]*checked[^>]*\/>\s*<span>移动几何至原点/);
   });
 });

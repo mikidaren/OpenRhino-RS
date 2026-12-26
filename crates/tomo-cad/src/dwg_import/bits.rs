@@ -238,6 +238,7 @@ impl<'a> BitReader<'a> {
         }
     }
 
+    #[allow(dead_code)]
     #[inline]
     pub(crate) fn bd2(&mut self) -> Result<[f64; 2], &'static str> {
         Ok([self.bd()?, self.bd()?])
@@ -348,6 +349,9 @@ impl<'a> BitReader<'a> {
             let byte = self.rc()?;
             if index == 0 && (rgb >> 24) == 0xc3 {
                 index = (rgb & 0xff) as i32;
+            } else if index == 0 && (rgb >> 24) == 0xc2 {
+                // True-color encoded without an explicit ACI index; preserve visible fallback.
+                index = 7;
             }
             if byte & 1 != 0 {
                 let _name = self.read_text(release, strings.as_deref_mut())?;
@@ -589,15 +593,28 @@ pub(crate) fn ocs_to_wcs(pt: [f64; 3], normal: [f64; 3]) -> [f64; 3] {
     ]
 }
 
-/// Decode `\U+XXXX` AutoCAD Unicode escapes inside a string.
+/// Decode `\U+XXXX` AutoCAD Unicode escapes and `%%P`/`%%C`/`%%D` special codes.
 pub(crate) fn decode_dxf_unicode_escapes(s: &str) -> String {
-    if !s.contains("\\U+") && !s.contains("\\u+") {
+    if !s.contains("\\U+") && !s.contains("\\u+") && !s.contains("%%") {
         return s.to_string();
     }
     let bytes = s.as_bytes();
     let mut out = String::with_capacity(s.len());
     let mut i = 0;
     while i < bytes.len() {
+        if i + 3 <= bytes.len() && bytes[i] == b'%' && bytes[i + 1] == b'%' {
+            let sym = match bytes[i + 2] {
+                b'P' | b'p' => Some('±'),
+                b'C' | b'c' => Some('Ø'),
+                b'D' | b'd' => Some('°'),
+                _ => None,
+            };
+            if let Some(ch) = sym {
+                out.push(ch);
+                i += 3;
+                continue;
+            }
+        }
         if i + 7 <= bytes.len()
             && bytes[i] == b'\\'
             && (bytes[i + 1] == b'U' || bytes[i + 1] == b'u')

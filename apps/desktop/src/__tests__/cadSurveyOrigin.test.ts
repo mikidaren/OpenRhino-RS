@@ -5,7 +5,7 @@ import {CadImportModal} from "../components/CadImportModal";
 import {cadDocumentToScene, parseDxfText} from "../cad/tomoCad";
 import {deserializeTomo3DProject, serializeTomo3DProjectStrict} from "../core/projectIO";
 
-it.each([[6,1],[4,1000]])("keeps a surveyed site in place unless explicitly moved ($INSUNITS=%i)", (units,f) => {
+it.each([[6,1],[4,1000]])("auto-checks origin centering for surveyed sites while keeping explicit false option ($INSUNITS=%i)", (units,f) => {
   const parsedDoc = parseDxfText([
     0,"SECTION",2,"HEADER",9,"$INSUNITS",70,units,0,"ENDSEC",
     0,"SECTION",2,"ENTITIES",0,"LINE",8,"Site",
@@ -17,8 +17,8 @@ it.each([[6,1],[4,1000]])("keeps a surveyed site in place unless explicitly move
   }));
   const toggle = html.match(/<input[^>]+type="checkbox"[^>]*\/>\s*<span>Move geometry to origin/);
   expect(toggle).not.toBeNull();
-  expect(toggle![0]).not.toContain("checked");
-  expect(html).toContain("Original coordinates retained");
+  expect(toggle![0]).toContain("checked");
+  expect(html).toContain("Moves the imported XY coordinates");
   for (const centerToOrigin of [false,true]) {
     const scene = cadDocumentToScene(parsedDoc,{centerToOrigin});
     expect(scene.originOffset).toEqual(centerToOrigin ? [40000*f,-40000*f,123.25*f] : [0,0,0]);

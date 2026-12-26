@@ -14,56 +14,88 @@ const HEADER_SENTINEL: [u8; 16] = [
     0xcf, 0x7b, 0x1f, 0x23, 0xfd, 0xde, 0x38, 0xa9, 0x5f, 0x7c, 0x68, 0xb8, 0x4e, 0x6d, 0x33, 0x5f,
 ];
 
-/// Parse `AcDb:Classes` -> map of dynamic class number (>= 500) to uppercase DXF name.
-pub(crate) fn parse_classes(release: DwgRelease, data: &[u8]) -> HashMap<u16, String> {
-    let mut map = HashMap::new();
+#[inline]
+fn u32_le(b: &[u8], off: usize) -> Option<u32> {
+    Some(u32::from_le_bytes([
+        *b.get(off)?,
+        *b.get(off + 1)?,
+        *b.get(off + 2)?,
+        *b.get(off + 3)?,
+    ]))
+}
+
+/// Locate the body slice of a sentinel-framed section (`AcDb:Classes` / `AcDb:Header`),
+/// handling the extra 4-byte `RL` field inserted by R2010+ (`maint_version > 3`).
+fn sentinel_body<'a>(
+    release: DwgRelease,
+    maint_version: u8,
+    data: &'a [u8],
+    sentinel: &[u8; 16],
+) -> Option<&'a [u8]> {
     if data.len() < 24 {
-        return map;
+        return None;
     }
-    let start = if data.starts_with(&CLASSES_SENTINEL) {
+    let start = if data.starts_with(sentinel) {
         16
     } else {
-        match data.windows(16).position(|w| w == CLASSES_SENTINEL) {
-            Some(idx) => idx + 16,
-            None => return map,
-        }
+        data.windows(16).position(|w| w == sentinel)? + 16
     };
-    let Some(size_bytes) = data.get(start..start + 4) else {
+    let size = u32_le(data, start)? as usize;
+    let total_bits = size.saturating_mul(8);
+    let has_r2010_extra = release.has_string_stream()
+        && start + 8 + size <= data.len()
+        && ((release.is_r2010_plus() && maint_version > 3)
+            || (u32_le(data, start + 4) == Some(0)
+                && u32_le(data, start + 8)
+                    .map(|bs| {
+                        let b = bs as usize;
+                        b >= total_bits.saturating_sub(64) && b <= total_bits
+                    })
+                    .unwrap_or(false)));
+    let body_start = if has_r2010_extra { start + 8 } else { start + 4 };
+    let body_end = body_start.saturating_add(size).min(data.len());
+    (body_start < body_end).then_some(&data[body_start..body_end])
+}
+
+/// Parse `AcDb:Classes` -> map of dynamic class number (>= 500) to uppercase DXF name.
+pub(crate) fn parse_classes(
+    release: DwgRelease,
+    maint_version: u8,
+    data: &[u8],
+) -> HashMap<u16, String> {
+    let mut map = HashMap::new();
+    let Some(body) = sentinel_body(release, maint_version, data, &CLASSES_SENTINEL) else {
         return map;
     };
-    let size = u32::from_le_bytes([size_bytes[0], size_bytes[1], size_bytes[2], size_bytes[3]])
-        as usize;
-    let body_start = start + 4;
-    let body_end = body_start.saturating_add(size).min(data.len());
-    let body = &data[body_start..body_end];
-    let mut strings = if release.has_string_stream() {
-        let mut hdr_r = BitReader::new(body, 0, body.len() * 8);
-        let bitsize = if release.is_r2010_plus() {
-            // Find the actual bit end in a byte-padded R2010+ classes buffer.
-            let total = body.len() * 8;
-            let mut found = None;
-            for pad in 0..8usize {
-                if let Some(s) = split_string_stream(body, total.saturating_sub(pad)) {
-                    found = Some(s);
-                    break;
+
+    let (start_bit, mut strings) = if release.has_string_stream() {
+        let bitsize = u32_le(body, 0).unwrap_or(0) as usize;
+        if bitsize > 32 && bitsize <= body.len() * 8 {
+            if let Some(s) = split_string_stream(body, bitsize) {
+                (32usize, Some(s))
+            } else {
+                // Real R2010+ sections always start with RL bitsize even without a string stream.
+                let total = body.len() * 8;
+                let fallback =
+                    (0..8usize).find_map(|pad| split_string_stream(body, total.saturating_sub(pad)));
+                if fallback.is_some() {
+                    (0usize, fallback)
+                } else {
+                    (32usize, None)
                 }
             }
-            let _ = found.as_ref();
-            0usize
         } else {
-            hdr_r.rl().map_or(body.len() * 8, |b| (b as usize).min(body.len() * 8))
-        };
-        if release.is_r2010_plus() {
             let total = body.len() * 8;
-            (0..8usize).find_map(|pad| split_string_stream(body, total.saturating_sub(pad)))
-        } else {
-            split_string_stream(body, bitsize)
+            let fallback =
+                (0..8usize).find_map(|pad| split_string_stream(body, total.saturating_sub(pad)));
+            (0usize, fallback)
         }
     } else {
-        None
+        (0usize, None)
     };
+
     let data_end = strings.as_ref().map_or(body.len() * 8, |s| s.bit);
-    let mut r = BitReader::new(body, 0, data_end);
+    let mut r = BitReader::new(body, start_bit, data_end);
 
     // R2004+ has a max_class_num (BS), two RC bytes, and a bit before class entries.
     if release.is_r2004_plus() {
@@ -103,36 +135,234 @@ pub(crate) fn parse_classes(release: DwgRelease, data: &[u8]) -> HashMap<u16, St
 pub(crate) struct HeaderInfo {
     pub(crate) units: CadUnits,
     pub(crate) measurement: Option<u16>,
+    pub(crate) dim_scale_factor: Option<f64>,
+    pub(crate) dim_post: Option<String>,
+    pub(crate) extmin: Option<[f64; 3]>,
+    pub(crate) extmax: Option<[f64; 3]>,
 }
 
-/// Extract `$INSUNITS` (and `$MEASUREMENT`) from `AcDb:Header` when present.
-/// Falls back cleanly to `CadUnits::Unitless` on any version quirk.
-pub(crate) fn parse_header(data: &[u8]) -> HeaderInfo {
+/// Extract `$INSUNITS`, `$DIMLFAC`, `$DIMPOST`, `$EXTMIN`, `$EXTMAX` from `AcDb:Header`
+/// (ODA §15). Falls back cleanly to `CadUnits::Unitless` on any version quirk.
+pub(crate) fn parse_header(
+    release: DwgRelease,
+    maint_version: u8,
+    data: &[u8],
+    _template: &[u8],
+) -> HeaderInfo {
     let mut info = HeaderInfo::default();
-    if data.len() < 24 {
+    let Some(body) = sentinel_body(release, maint_version, data, &HEADER_SENTINEL) else {
         return info;
-    }
-    let start = if data.starts_with(&HEADER_SENTINEL) {
-        16
-    } else {
-        match data.windows(16).position(|w| w == HEADER_SENTINEL) {
-            Some(idx) => idx + 16,
-            None => return info,
+    };
+
+    let (start_bit, strings) = if release.has_string_stream() {
+        let bitsize = u32_le(body, 0).unwrap_or(0) as usize;
+        if bitsize <= 32 || bitsize > body.len() * 8 {
+            return info;
         }
+        let s = split_string_stream(body, bitsize);
+        (32usize, s)
+    } else {
+        (32usize, None)
     };
-    let Some(size_bytes) = data.get(start..start + 4) else {
-        return info;
-    };
-    let size = u32::from_le_bytes([size_bytes[0], size_bytes[1], size_bytes[2], size_bytes[3]])
-        as usize;
-    let body_start = start + 4;
-    let body_end = body_start.saturating_add(size).min(data.len());
-    // Note: full header variable parsing across 250+ fields varies subtly across
-    // R2000–R2026 releases. For `$INSUNITS`, we perform a conservative read of
-    // known header layouts and otherwise leave units as `Unitless` so the user
-    // unit picker remains authoritative and non-blocking.
-    let _ = &data[body_start..body_end];
-    info.measurement = Some(1);
+
+    let data_end = strings.as_ref().map_or(body.len() * 8, |s| s.bit);
+    let mut r = BitReader::new(body, start_bit, data_end);
+    let mut s = strings;
+
+    let parsed = (|| -> Result<HeaderInfo, &'static str> {
+        // R2013+ may include a BLL required_versions field before the 4 header BDs.
+        if release.is_r2013_plus() {
+            let save = r.bit;
+            let first = r.bd()?;
+            if (first - 412_148_564_080.0).abs() > 1.0 {
+                r.bit = save;
+                let _req_versions = r.bll()?;
+                let _ = r.bd()?;
+            }
+        } else {
+            let _ = r.bd()?; // 412148564080.0
+        }
+        let _ = r.bd()?; // 1.0
+        let _ = r.bd()?; // 1.0
+        let _ = r.bd()?; // 1.0
+        for _ in 0..4 {
+            let _ = r.read_text(release, s.as_mut())?;
+        }
+        let _ = r.bl()?;
+        let _ = r.bl()?;
+
+        if !release.is_r2004_plus() {
+            return Ok(HeaderInfo::default());
+        }
+
+        // DIMASO..PELLIPSE + R2004+ unknown bit
+        for _ in 0..21 {
+            let _ = r.b()?;
+        }
+        let _proxy_graphics = r.bs()?;
+        // TREEDEPTH..PDMODE
+        for _ in 0..7 {
+            let _ = r.bs()?;
+        }
+        // R2004+ 3x unknown BL
+        for _ in 0..3 {
+            let _ = r.bl()?;
+        }
+        // USERI1..5, SPLINESEGS..TEXTQLTY
+        for _ in 0..19 {
+            let _ = r.bs()?;
+        }
+        // LTSCALE..CELTSCALE
+        for _ in 0..21 {
+            let _ = r.bd()?;
+        }
+        let _menuname = r.read_text(release, s.as_mut())?;
+        // TDCREATE(2), TDUPDATE(2), 3x unknown, TDINDWG(2), TDUSRTIMER(2)
+        for _ in 0..11 {
+            let _ = r.bl()?;
+        }
+        let _cecolor = r.cmc(release, s.as_mut())?;
+        let _handseed = r.handle()?;
+        let _psvpscale = r.bd()?;
+
+        // Paper-space extents & UCS
+        let _pinsbase = r.bd3()?;
+        let _pextmin = r.bd3()?;
+        let _pextmax = r.bd3()?;
+        let _plimmin = r.rd2()?;
+        let _plimmax = r.rd2()?;
+        let _pelev = r.bd()?;
+        let _pucsorg = r.bd3()?;
+        let _pucsx = r.bd3()?;
+        let _pucsy = r.bd3()?;
+        let _pucsov = r.bs()?;
+        for _ in 0..6 {
+            let _ = r.bd3()?;
+        }
+
+        // Model-space extents & UCS
+        let _insbase = r.bd3()?;
+        let extmin = r.bd3()?;
+        let extmax = r.bd3()?;
+        let _limmin = r.rd2()?;
+        let _limmax = r.rd2()?;
+        let _elev = r.bd()?;
+        let _ucsorg = r.bd3()?;
+        let _ucsx = r.bd3()?;
+        let _ucsy = r.bd3()?;
+        let _ucsov = r.bs()?;
+        for _ in 0..6 {
+            let _ = r.bd3()?;
+        }
+
+        // Dimension variables block
+        let dimpost = r.read_text(release, s.as_mut())?;
+        let _dimapost = r.read_text(release, s.as_mut())?;
+        // DIMSCALE..DIMTM
+        for _ in 0..9 {
+            let _ = r.bd()?;
+        }
+        if release.has_string_stream() {
+            let _dimfxl = r.bd()?;
+            let _dimjogang = r.bd()?;
+            let _dimtfill = r.bs()?;
+            let _dimtfillclr = r.cmc(release, s.as_mut())?;
+        }
+        // DIMTOL..DIMSE2
+        for _ in 0..6 {
+            let _ = r.b()?;
+        }
+        // DIMTAD, DIMZIN, DIMAZIN
+        for _ in 0..3 {
+            let _ = r.bs()?;
+        }
+        if release.has_string_stream() {
+            let _dimarcsym = r.bs()?;
+        }
+        // DIMTXT, DIMCEN, DIMTSZ, DIMALTF
+        for _ in 0..4 {
+            let _ = r.bd()?;
+        }
+        let dimlfac = r.bd()?;
+        // DIMTVP, DIMTFAC, DIMGAP, DIMALTRND
+        for _ in 0..4 {
+            let _ = r.bd()?;
+        }
+        let _dimalt = r.b()?;
+        let _dimaltd = r.bs()?;
+        // DIMTOFL, DIMSAH, DIMTIX, DIMSOXD
+        for _ in 0..4 {
+            let _ = r.b()?;
+        }
+        // DIMCLRD, DIMCLRE, DIMCLRT
+        for _ in 0..3 {
+            let _ = r.cmc(release, s.as_mut())?;
+        }
+        // DIMADEC..DIMJUST
+        for _ in 0..11 {
+            let _ = r.bs()?;
+        }
+        // DIMSD1, DIMSD2
+        let _ = r.b()?;
+        let _ = r.b()?;
+        // DIMTOLJ, DIMTZIN, DIMALTZ, DIMALTTZ
+        for _ in 0..4 {
+            let _ = r.bs()?;
+        }
+        let _dimupt = r.b()?;
+        let _dimatfit = r.bs()?;
+        if release.has_string_stream() {
+            let _dimfxlon = r.b()?;
+        }
+        if release.is_r2010_plus() {
+            let _dimtxtdirection = r.b()?;
+            let _dimaltmzf = r.bd()?;
+            let _dimaltmzs = r.read_text(release, s.as_mut())?;
+            let _dimmzf = r.bd()?;
+            let _dimmzs = r.read_text(release, s.as_mut())?;
+        }
+        let _dimlwd = r.bs()?;
+        let _dimlwe = r.bs()?;
+
+        // Post-DIM block
+        let tstackalign = r.bs()?;
+        let tstacksize = r.bs()?;
+        let _flags = r.bl()?;
+        let insunits = r.bs()?;
+        let _cepsntype = r.bs()?;
+
+        if tstackalign > 2 || !(25..=125).contains(&tstacksize) || insunits > 24 {
+            return Err("header sanity check failed");
+        }
+
+        let mut out = HeaderInfo::default();
+        out.units = CadUnits::from_insunits(i32::from(insunits));
+        if dimlfac.is_finite() && dimlfac > 0.0 {
+            out.dim_scale_factor = Some(dimlfac);
+        }
+        let dimpost_trim = dimpost.trim();
+        if !dimpost_trim.is_empty() {
+            out.dim_post = Some(dimpost_trim.to_string());
+        }
+        if extmin.iter().all(|v| v.is_finite() && v.abs() < 1e18)
+            && extmax.iter().all(|v| v.is_finite() && v.abs() < 1e18)
+        {
+            out.extmin = Some(extmin);
+            out.extmax = Some(extmax);
+        }
+        if out.dim_post.as_deref() == Some("m")
+            || out
+                .dim_scale_factor
+                .is_some_and(|f| (f - 0.001).abs() < 1e-4)
+        {
+            out.measurement = Some(1);
+        }
+        Ok(out)
+    })();
+
+    if let Ok(ok) = parsed {
+        info = ok;
+    }
     info
 }
 

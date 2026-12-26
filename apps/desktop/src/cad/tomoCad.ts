@@ -228,6 +228,12 @@ export interface CadBlock {
 export interface CadParsedDocument {
   /** Present only when explicitly audited by the normal DXF reader. */
   mixedSnapInventory?:MixedDxfInventory;
+  /** Optional `$DIMLFAC` linear dimension scale factor from header. */
+  dimScaleFactor?: number;
+  /** Optional `$DIMPOST` dimension suffix/prefix from header. */
+  dimPost?: string;
+  /** Optional `$MEASUREMENT` flag (0 = imperial, 1 = metric) from header. */
+  measurement?: number;
   acadVersion: string;
   insunits: number;
   unitLabel: string;
@@ -986,8 +992,38 @@ function entityPoints(e: CadEntity): P3[] {
   if (e.vertices) for (const v of e.vertices) pts.push(e.lwPlane ? lwWorld(e.lwPlane, v.p) : v.p);
   if (e.center) {
     if (e.radius !== undefined) {
-      pts.push([e.center[0] - e.radius, e.center[1] - e.radius, e.center[2]]);
-      pts.push([e.center[0] + e.radius, e.center[1] + e.radius, e.center[2]]);
+      const c = e.center;
+      const r = e.radius;
+      const arcPt = (a: number): P3 => {
+        const u = r * Math.cos(a), v = r * Math.sin(a);
+        if (e.arcAxes) {
+          const [x, y] = e.arcAxes;
+          return [c[0] + u * x[0] + v * y[0], c[1] + u * x[1] + v * y[1], c[2] + u * x[2] + v * y[2]];
+        }
+        return [c[0] + u, c[1] + v, c[2]];
+      };
+      if (e.kind === "ARC") {
+        const a0 = e.startAngle ?? 0;
+        const a1 = e.endAngle ?? TAU;
+        let sweep = a1 - a0;
+        if (sweep <= 0) sweep += TAU;
+        if (sweep >= TAU - 1e-9) {
+          for (let q = 0; q < 4; q++) pts.push(arcPt(q * Math.PI * 0.5));
+        } else {
+          pts.push(arcPt(a0));
+          pts.push(arcPt(a0 + sweep));
+          for (let q = 0; q < 4; q++) {
+            const cardinal = q * Math.PI * 0.5;
+            const delta = ((cardinal - a0) % TAU + TAU) % TAU;
+            if (delta > 0 && delta < sweep) pts.push(arcPt(cardinal));
+          }
+        }
+      } else if (e.arcAxes) {
+        for (let q = 0; q < 4; q++) pts.push(arcPt(q * Math.PI * 0.5));
+      } else {
+        pts.push([c[0] - r, c[1] - r, c[2]]);
+        pts.push([c[0] + r, c[1] + r, c[2]]);
+      }
     } else {
       pts.push(e.center);
     }
@@ -1142,6 +1178,12 @@ export function parseDxfText(dxfText: string, auditMixed=false): CadParsedDocume
   const entitiesSection = sections.ENTITIES ?? [];
 
   const acadVersion = headerValue(header, "$ACADVER") || firstValue(header, 1, "");
+  const dimLfacRaw = Number(headerValue(header, "$DIMLFAC"));
+  const dimScaleFactor = Number.isFinite(dimLfacRaw) && dimLfacRaw > 0 ? dimLfacRaw : undefined;
+  const dimPostRaw = headerValue(header, "$DIMPOST").trim();
+  const dimPost = dimPostRaw.length > 0 ? dimPostRaw : undefined;
+  const measRaw = headerValue(header, "$MEASUREMENT").trim();
+  const measurement = measRaw === "0" ? 0 : measRaw === "1" ? 1 : undefined;
   const declared = repeatedHeader ? null : drawingUnits(header);
   const insunits = declared ?? 0;
   const invalidUnitDeclaration = declared === null || (insunits !== 0 && insunitsLabel(insunits) === "Unitless");
@@ -1343,6 +1385,9 @@ export function parseDxfText(dxfText: string, auditMixed=false): CadParsedDocume
     ...(mixedSnapInventory?{mixedSnapInventory}:{}),
     insunits,
     unitLabel: insunitsLabel(insunits),
+    ...(dimScaleFactor !== undefined ? { dimScaleFactor } : {}),
+    ...(dimPost !== undefined ? { dimPost } : {}),
+    ...(measurement !== undefined ? { measurement } : {}),
     layers: Array.from(layerMap.values()),
     blocksCount: Object.keys(blocks).length,
     ...(invalidUnitDeclaration ? { invalidUnitDeclaration } : {}),
@@ -1676,22 +1721,17 @@ export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOp
   }
 
   // Keep each layer as flat-shaded surface triangles, never infer a solid.
+  // Surface entities owned by top-level INSERTs or GROUPs are emitted separately
+  // so blocks/groups containing SOLID/TRACE/3DFACE remain selectable as cohesive units.
   const surfaces = new Map<string,TriMeshData>();
-  for (const e of sceneEntities) {
-    if (!e.triangles?.length || (includeSet && !includeSet.has(e.layer))) continue;
-    let mesh = surfaces.get(e.layer);
-    if (!mesh) {
-      mesh = emptyMeshData("");
-      mesh.layer = e.layer;
-      mesh.color = layerRgb(e.layer,e);
-      surfaces.set(e.layer,mesh);
-    }
-    const start = mesh.positions.length;
-    for (const [a,b,c] of e.triangles) addTri(mesh,tp(a),tp(b),tp(c));
-    // A DXF quad was split as ABC, ACD. Show its boundary, not the
-    // tessellation diagonal. A repeated fourth point yields just ABC.
+  const ownedSurfaceBuckets = new Map<string, { ownerIdx: number; mesh: TriMeshData }>();
+  const groupedTopIndices = new Set<number>();
+  for (const g of doc.groups ?? []) {
+    for (const idx of g.entityIndices) groupedTopIndices.add(idx);
+  }
+  const addQuadEdges = (mesh: TriMeshData, start: number) => {
     const count = mesh.positions.length - start;
-    if (!count) continue;
+    if (!count) return;
     const [a,b,c] = mesh.positions.slice(start,start+3);
     addEdge(mesh,a,b);
     addEdge(mesh,b,c);
@@ -1702,11 +1742,48 @@ export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOp
     } else {
       addEdge(mesh,c,a);
     }
+  };
+  for (let si = 0; si < sceneEntities.length; si++) {
+    const e = sceneEntities[si];
+    const ownerIdx = sceneOwners[si];
+    if (!e.triangles?.length || (includeSet && !includeSet.has(e.layer))) continue;
+    const isOwned = topInsertIndices.has(ownerIdx) || groupedTopIndices.has(ownerIdx);
+    let mesh: TriMeshData | undefined;
+    if (isOwned) {
+      const key = `${ownerIdx}\0${e.layer}`;
+      let bucket = ownedSurfaceBuckets.get(key);
+      if (!bucket) {
+        mesh = emptyMeshData("");
+        mesh.layer = e.layer;
+        mesh.color = layerRgb(e.layer, e);
+        bucket = { ownerIdx, mesh };
+        ownedSurfaceBuckets.set(key, bucket);
+      } else {
+        mesh = bucket.mesh;
+      }
+    } else {
+      mesh = surfaces.get(e.layer);
+      if (!mesh) {
+        mesh = emptyMeshData("");
+        mesh.layer = e.layer;
+        mesh.color = layerRgb(e.layer,e);
+        surfaces.set(e.layer,mesh);
+      }
+    }
+    const start = mesh.positions.length;
+    for (const [a,b,c] of e.triangles) addTri(mesh,tp(a),tp(b),tp(c));
+    addQuadEdges(mesh, start);
   }
   for (const mesh of surfaces.values()) {
     if (!mesh.indices.length) continue;
     mesh.name = mesh.id = `cad-mesh-${pad4(++meshN)}`;
     meshes.push(mesh);
+  }
+  for (const { ownerIdx, mesh } of ownedSurfaceBuckets.values()) {
+    if (!mesh.indices.length) continue;
+    mesh.name = mesh.id = `cad-mesh-${pad4(++meshN)}`;
+    meshes.push(mesh);
+    recordOwnerId(ownerIdx, mesh.id);
   }
 
   // Build selectable block instances & definitions for top-level INSERTs.

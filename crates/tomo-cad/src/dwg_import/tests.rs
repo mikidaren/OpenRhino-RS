@@ -323,6 +323,9 @@ fn write_common_entity(
     if entmode == 0 {
         h.handle(4, owner.unwrap_or(0));
     }
+    if !release.is_r2004_plus() {
+        h.handle(3, 0); // R2000 always writes XDICOBJHANDLE (null when absent)
+    }
     h.handle(5, layer_handle);
 }
 
@@ -465,8 +468,8 @@ fn pack_dwg_file(
 
     let mut plain_hdr = [0u8; 108];
     let pm_addr = (pm_off - 0x100) as u64;
-    plain_hdr[0x58..0x60].copy_from_slice(&pm_addr.to_le_bytes());
-    plain_hdr[0x60..0x64].copy_from_slice(&3u32.to_le_bytes());
+    plain_hdr[0x54..0x5c].copy_from_slice(&pm_addr.to_le_bytes());
+    plain_hdr[0x5c..0x60].copy_from_slice(&3u32.to_le_bytes());
     file[0x80..0xec].copy_from_slice(&mask_ac18_header(&plain_hdr));
     file
 }
@@ -659,7 +662,18 @@ fn build_rich_drawing(release: DwgRelease, sig: &[u8; 6], compressed: bool) -> V
         let mut h = BitWriter::default();
         write_common_entity(&mut d, &mut h, release, 104, 2, None, 10, 256);
         if release.is_r2004_plus() {
-            d.bl(0); // not gradient
+            d.bl(0); // is_gradient
+            d.bl(0); // reserved
+            d.bd(0.0); // gradient_angle
+            d.bd(0.0); // gradient_shift
+            d.bl(0); // single_color
+            d.bd(0.0); // gradient_tint
+            d.bl(0); // num_colors
+            if release.has_string_stream() {
+                s.tu(""); // gradient_name
+            } else {
+                d.tv("");
+            }
         }
         d.bd(0.0); // elevation
         d.bd3([0.0, 0.0, 1.0]); // extrusion
@@ -898,17 +912,17 @@ fn parses_r2018_dynamic_classes_and_c3_layer_color() {
     sec.extend_from_slice(&(body.len() as u32).to_le_bytes());
     sec.extend_from_slice(&body);
 
-    let map = parse_classes(DwgRelease::R2018, &sec);
+    let map = parse_classes(DwgRelease::R2018, 0, &sec);
     assert_eq!(map.get(&500).map(String::as_str), Some("LWPOLYLINE"));
     assert_eq!(map.get(&501).map(String::as_str), Some("HATCH"));
 
-    // Verify 0xc3000007 ACI decoding when index == 0 (matches dwg_native_tests.rs).
+    // Verify 0xc3000007 ACI decoding and flags=0x3f0 staying visible (lineweight bits are NOT off!).
     let mut ld = BitWriter::default();
     let mut ls = BitWriter::default();
     write_common_object(&mut ld, DwgRelease::R2018, 10);
     ld.bs(0); // xref_index
     ls.tu("A-WALL");
-    ld.bs(1008); // flags
+    ld.bs(0x3f0); // default lineweight 31 (includes bit 0x0200)
     ld.bs(0); // color_index = 0
     ld.bl(0xc300_0007); // ACI 7 encoded in rgb
     ld.rc(0);
@@ -920,4 +934,266 @@ fn parses_r2018_dynamic_classes_and_c3_layer_color() {
     let doc = parse_dwg_bytes(&file).expect("R2018 C3 layer should parse");
     let wall = doc.layers.iter().find(|l| l.name == "A-WALL").expect("layer A-WALL");
     assert_eq!(wall.aci_color, 7);
+    assert!(wall.visible, "layer with flags=0x3f0 must remain visible");
+}
+
+#[test]
+fn decodes_r2010_extra_rl_classes_and_special_text_codes() {
+    use super::bits::decode_dxf_unicode_escapes;
+    use super::sections::parse_classes;
+
+    const CLASSES_SENTINEL: [u8; 16] = [
+        0x8d, 0xa1, 0xc4, 0xb8, 0xc4, 0xa9, 0xf8, 0xc5, 0xc0, 0xdc, 0xf4, 0x5f, 0xe7, 0xcf, 0xb6, 0x8a,
+    ];
+    let mut d = BitWriter::default();
+    let mut s = BitWriter::default();
+    d.rl(0); // placeholder bitsize
+    d.bs(500);
+    d.rc(0);
+    d.rc(0);
+    d.b(true);
+    d.bs(500);
+    d.bs(0);
+    s.tu("AcDb");
+    s.tu("AcDbHatch");
+    s.tu("HATCH");
+    d.b(false);
+    d.bs(0x1f2);
+    d.bl(1);
+    d.bs(23);
+    d.bs(6);
+    d.bl(0);
+    d.bl(0);
+    let bitsize = d.bit_pos + s.bit_pos + 17;
+    let s_len = (s.bit_pos as u16).to_le_bytes();
+    d.append_bits(&s);
+    d.rc(s_len[0]);
+    d.rc(s_len[1]);
+    d.b(true);
+    let mut body = d.finish_bytes();
+    body[0..4].copy_from_slice(&(bitsize as u32).to_le_bytes());
+
+    let mut sec = Vec::new();
+    sec.extend_from_slice(&CLASSES_SENTINEL);
+    sec.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    sec.extend_from_slice(&0u32.to_le_bytes()); // R2010 maint_ver > 3 extra RL
+    sec.extend_from_slice(&body);
+
+    let map = parse_classes(DwgRelease::R2010, 6, &sec);
+    assert_eq!(map.get(&500).map(String::as_str), Some("HATCH"));
+
+    assert_eq!(decode_dxf_unicode_escapes("(%%P0.000)"), "(±0.000)");
+    assert_eq!(decode_dxf_unicode_escapes("%%C120 %%D90"), "Ø120 °90");
+}
+
+#[test]
+fn disambiguates_duplicate_dimension_blocks_and_counts_block_leaf_layers() {
+    let mut objects = Vec::new();
+    let mut map = Vec::new();
+    let mut push_obj = |handle: u64, rec: Vec<u8>| {
+        map.push((handle, objects.len()));
+        objects.extend_from_slice(&rec);
+    };
+
+    let release = DwgRelease::R2010;
+    // Layer "DIMS" (handle 10)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        write_common_object(&mut d, release, 10);
+        d.bs(0);
+        s.tu("DIMS");
+        d.bs(0x3f0);
+        d.bs(0);
+        d.bl(0xc300_0003);
+        d.rc(0);
+        push_obj(10, pack_record(release, 51, &d, Some(&s), &BitWriter::default()));
+    }
+    // Two distinct "*D" BLOCK_HEADERs (handles 20, 21)
+    for bh_h in [20u64, 21u64] {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_object(&mut d, release, bh_h);
+        d.bs(0);
+        s.tu("*D");
+        s.tu("");
+        for _ in 0..5 {
+            d.b(false);
+        }
+        d.bl(0);
+        d.bd3([0.0, 0.0, 0.0]);
+        h.handle(4, 1);
+        h.handle(5, 0);
+        push_obj(bh_h, pack_record(release, 49, &d, Some(&s), &h));
+    }
+    // Empty metadata BLOCK_HEADER "AVE_RENDER" (handle 22)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_object(&mut d, release, 22);
+        d.bs(0);
+        s.tu("AVE_RENDER");
+        s.tu("");
+        for _ in 0..5 {
+            d.b(false);
+        }
+        d.bl(0);
+        d.bd3([0.0, 0.0, 0.0]);
+        h.handle(4, 1);
+        h.handle(5, 0);
+        push_obj(22, pack_record(release, 49, &d, Some(&s), &h));
+    }
+    // LINE in each "*D" block (handles 100, 101)
+    for (lh, owner, x0) in [(100u64, 20u64, 1000.0), (101u64, 21u64, 2000.0)] {
+        let mut d = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, lh, 0, Some(owner), 10, 256);
+        d.b(true);
+        d.rd(x0);
+        d.dd(x0 + 500.0, x0);
+        d.rd(0.0);
+        d.dd(0.0, 0.0);
+        push_obj(lh, pack_record(release, 19, &d, None, &h));
+    }
+    // Two DIMENSION_ALIGNED entities (handles 200, 201) referencing *D blocks 20 and 21
+    for (dh, bh) in [(200u64, 20u64), (201u64, 21u64)] {
+        let mut d = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, dh, 2, None, 10, 256);
+        h.handle(5, 999); // dimstyle handle 0
+        h.handle(5, bh); // anon *D block handle 1
+        push_obj(dh, pack_record(release, 22, &d, None, &h));
+    }
+    // Empty INSERT referencing AVE_RENDER at [0, 0, 0] — must be dropped so bounds stay [1000..2500]
+    {
+        let mut d = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 202, 2, None, 10, 256);
+        d.bd3([0.0, 0.0, 0.0]);
+        d.bb(3);
+        d.bd(0.0);
+        d.bd3([0.0, 0.0, 1.0]);
+        d.b(false);
+        h.handle(5, 22);
+        push_obj(202, pack_record(release, 7, &d, None, &h));
+    }
+
+    let handles = build_handles_section(&map);
+    let file = pack_dwg_file(release, b"AC1024", objects, handles, true);
+    let doc = parse_dwg_bytes(&file).expect("dimension & empty insert test should parse");
+    assert_eq!(doc.blocks.len(), 2, "two distinct *D blocks expected");
+    assert_eq!(doc.entities.len(), 2, "empty AVE_RENDER insert should be dropped");
+    assert!((doc.bounds.min[0] - 1000.0).abs() < 1e-6, "min.x={}", doc.bounds.min[0]);
+    assert!((doc.bounds.max[0] - 2500.0).abs() < 1e-6, "max.x={}", doc.bounds.max[0]);
+    let dims = doc.layers.iter().find(|l| l.name == "DIMS").expect("layer DIMS");
+    assert_eq!(dims.entity_count, 2, "leaf entities inside *D blocks should be counted");
+}
+
+#[test]
+fn large_radius_arc_uses_actual_endpoints_and_nested_attrib_stays_in_block() {
+    let mut objects = Vec::new();
+    let mut map = Vec::new();
+    let mut push_obj = |handle: u64, rec: Vec<u8>| {
+        map.push((handle, objects.len()));
+        objects.extend_from_slice(&rec);
+    };
+
+    let release = DwgRelease::R2010;
+    // Layer "0" (handle 10)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        write_common_object(&mut d, release, 10);
+        d.bs(0);
+        s.tu("0");
+        d.bs(0x3f0);
+        d.bs(0);
+        d.bl(0xc300_0007);
+        d.rc(0);
+        push_obj(10, pack_record(release, 51, &d, Some(&s), &BitWriter::default()));
+    }
+    // Parent BLOCK_HEADER "PANEL" (handle 20)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_object(&mut d, release, 20);
+        d.bs(0);
+        s.tu("PANEL");
+        s.tu("");
+        for _ in 0..5 {
+            d.b(false);
+        }
+        d.bl(0);
+        d.bd3([0.0, 0.0, 0.0]);
+        h.handle(4, 1);
+        h.handle(5, 0);
+        push_obj(20, pack_record(release, 49, &d, Some(&s), &h));
+    }
+    // Nested INSERT inside PANEL (handle 100, entmode=0, owner=20)
+    {
+        let mut d = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 100, 0, Some(20), 10, 256);
+        d.bd3([10.0, 20.0, 0.0]);
+        d.bb(3);
+        d.bd(0.0);
+        d.bd3([0.0, 0.0, 1.0]);
+        d.b(true); // has attribs
+        d.bl(1); // owned_obj_count
+        h.handle(5, 999);
+        push_obj(100, pack_record(release, 7, &d, None, &h));
+    }
+    // ATTRIB owned by the nested INSERT (handle 101, entmode=0, owner=100)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 101, 0, Some(100), 10, 256);
+        d.rc(0xfe); // flags: elevation/align/oblique/rot/width/gen/halign/valign omitted
+        d.rd(16.0);
+        d.rd(9.0);
+        d.b(true); // extrusion +Z
+        d.b(true); // thickness 0
+        d.rd(2.5); // height
+        s.tu("30000");
+        push_obj(101, pack_record(release, 2, &d, Some(&s), &h));
+    }
+    // Nearly-straight ARC with 100 km radius near [52_000_000, 15_600_000] (handle 200)
+    {
+        let r = 100_000_000.0;
+        let cx = 52_000_000.0;
+        let cy = 15_600_000.0 - r;
+        let a0 = std::f64::consts::FRAC_PI_2 - 0.000005;
+        let a1 = std::f64::consts::FRAC_PI_2 + 0.000005;
+        let mut d = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 200, 2, None, 10, 256);
+        d.bd3([cx, cy, 0.0]);
+        d.bd(r);
+        d.b(true); // thickness 0
+        d.b(true); // extrusion +Z
+        d.bd(a0);
+        d.bd(a1);
+        push_obj(200, pack_record(release, 17, &d, None, &h));
+    }
+
+    let handles = build_handles_section(&map);
+    let file = pack_dwg_file(release, b"AC1024", objects, handles, true);
+    let doc = parse_dwg_bytes(&file).expect("arc & nested attrib test should parse");
+
+    // ATTRIB must stay inside PANEL, NOT leak to top-level entities.
+    assert_eq!(doc.entities.len(), 1, "only the top-level ARC should exist: {:?}", doc.entities);
+    assert!(doc.blocks.contains_key("PANEL"));
+    assert_eq!(doc.blocks["PANEL"].entities.len(), 2, "PANEL holds nested INSERT + ATTRIB");
+    assert!(doc.blocks["PANEL"].entities.iter().any(|e| matches!(e, CadEntity::Text { text, .. } if text == "30000")));
+
+    // Bounds must be tight around the arc endpoints (~1000 wide, NOT 200,000,000 wide).
+    let span_x = doc.bounds.max[0] - doc.bounds.min[0];
+    let span_y = doc.bounds.max[1] - doc.bounds.min[1];
+    assert!(span_x < 2_000.0, "expected tight arc X span, got {span_x}");
+    assert!(span_y < 100.0, "expected tight arc Y span, got {span_y}");
+    assert!(doc.bounds.min[0] > 51_998_000.0 && doc.bounds.max[0] < 52_002_000.0);
 }

@@ -13,12 +13,14 @@ const SYS_SECTION_MAP_TYPE: u32 = 0x4163_003b;
 
 pub(crate) struct UnpackedDwg {
     pub(crate) release: DwgRelease,
+    pub(crate) maint_version: u8,
     pub(crate) version_code: &'static str,
     pub(crate) codepage: Option<u16>,
     pub(crate) header: Vec<u8>,
     pub(crate) classes: Vec<u8>,
     pub(crate) handles: Vec<u8>,
     pub(crate) objects: Vec<u8>,
+    pub(crate) template: Vec<u8>,
     pub(crate) warnings: Vec<String>,
 }
 
@@ -82,12 +84,13 @@ pub(crate) fn unpack_dwg(bytes: &[u8]) -> Result<UnpackedDwg, String> {
     let (release, version_code) = DwgRelease::from_signature(bytes)
         .ok_or_else(|| "Unrecognized DWG version signature.".to_string())?;
     let codepage = u16_le(bytes, 0x13);
+    let maint_version = bytes.get(0x0b).copied().unwrap_or(0);
 
     match release {
-        DwgRelease::R2000 => unpack_r2000(bytes, release, version_code, codepage),
-        DwgRelease::R2007 => unpack_r2007(bytes, release, version_code, codepage),
+        DwgRelease::R2000 => unpack_r2000(bytes, release, maint_version, version_code, codepage),
+        DwgRelease::R2007 => unpack_r2007(bytes, release, maint_version, version_code, codepage),
         DwgRelease::R2004 | DwgRelease::R2010 | DwgRelease::R2013 | DwgRelease::R2018 => {
-            unpack_r2004_family(bytes, release, version_code, codepage)
+            unpack_r2004_family(bytes, release, maint_version, version_code, codepage)
         }
     }
 }
@@ -96,6 +99,7 @@ pub(crate) fn unpack_dwg(bytes: &[u8]) -> Result<UnpackedDwg, String> {
 fn unpack_r2000(
     bytes: &[u8],
     release: DwgRelease,
+    maint_version: u8,
     version_code: &'static str,
     codepage: Option<u16>,
 ) -> Result<UnpackedDwg, String> {
@@ -128,12 +132,14 @@ fn unpack_r2000(
 
     Ok(UnpackedDwg {
         release,
+        maint_version,
         version_code,
         codepage,
         header,
         classes,
         handles,
         objects: bytes.to_vec(),
+        template: Vec::new(),
         warnings,
     })
 }
@@ -180,6 +186,7 @@ struct Ac18SectionDesc {
 fn unpack_r2004_family(
     bytes: &[u8],
     release: DwgRelease,
+    maint_version: u8,
     version_code: &'static str,
     codepage: Option<u16>,
 ) -> Result<UnpackedDwg, String> {
@@ -195,8 +202,9 @@ fn unpack_r2004_family(
     }
 
     let hdr = unmask_ac18_header(&bytes[0x80..0xec]);
-    let page_map_addr = u64_le(&hdr, 0x58).ok_or("missing section page map address")?;
-    let section_map_id = u32_le(&hdr, 0x60).ok_or("missing section map ID")?;
+    // Per ODA §4.1: section page map offset is at 0x54 (u64 LE), section map ID at 0x5c (u32 LE).
+    let page_map_addr = u64_le(&hdr, 0x54).ok_or("missing section page map address")?;
+    let section_map_id = u32_le(&hdr, 0x5c).ok_or("missing section map ID")?;
     let page_map_offset = usize::try_from(page_map_addr.saturating_add(0x100))
         .map_err(|_| "section page map offset overflow")?;
 
@@ -326,6 +334,7 @@ fn unpack_r2004_family(
     let classes = read_named("AcDb:Classes", &mut warnings);
     let handles = read_named("AcDb:Handles", &mut warnings);
     let objects = read_named("AcDb:AcDbObjects", &mut warnings);
+    let template = read_named("AcDb:Template", &mut warnings);
 
     if objects.is_empty() {
         return Err("DWG container decoded no AcDb:AcDbObjects section.".into());
@@ -333,12 +342,14 @@ fn unpack_r2004_family(
 
     Ok(UnpackedDwg {
         release,
+        maint_version,
         version_code,
         codepage,
         header,
         classes,
         handles,
         objects,
+        template,
         warnings,
     })
 }
@@ -347,6 +358,7 @@ fn unpack_r2004_family(
 fn unpack_r2007(
     bytes: &[u8],
     release: DwgRelease,
+    maint_version: u8,
     version_code: &'static str,
     codepage: Option<u16>,
 ) -> Result<UnpackedDwg, String> {
@@ -408,6 +420,7 @@ fn unpack_r2007(
     let mut classes = Vec::new();
     let mut handles = Vec::new();
     let mut objects = Vec::new();
+    let mut template = Vec::new();
 
     if let Some(&(sm_off, _)) = page_map.get(&sec_map_id) {
         if let Some(sm_hdr) = bytes.get(sm_off..sm_off + 20) {
@@ -463,6 +476,7 @@ fn unpack_r2007(
                         "AcDb:Classes" => classes = sec_buf,
                         "AcDb:Handles" => handles = sec_buf,
                         "AcDb:AcDbObjects" => objects = sec_buf,
+                        "AcDb:Template" => template = sec_buf,
                         _ => {}
                     }
                 }
@@ -479,12 +493,14 @@ fn unpack_r2007(
 
     Ok(UnpackedDwg {
         release,
+        maint_version,
         version_code,
         codepage,
         header,
         classes,
         handles,
         objects,
+        template,
         warnings,
     })
 }

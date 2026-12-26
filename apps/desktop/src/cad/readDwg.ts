@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { decodeDxfImport } from "./decodeDxfImport";
-import { insunitsLabel, insunitsToMeters, largeCadCoordinates } from "./cadUnits";
+import { insunitsLabel, largeCadCoordinates, resolveCadAutoUnit } from "./cadUnits";
 import { aciToRgb } from "./tomoCad";
 import type { CadBlock, CadEntity, CadLayerSummary, CadParsedDocument } from "./tomoCad";
 import { parseDxfText } from "./tomoCad";
@@ -58,6 +58,9 @@ export interface RustCadDocument {
   warnings?: string[];
   groups?: Array<{ name: string; entity_indices: number[] }>;
   codepage?: number | null;
+  dim_scale_factor?: number | null;
+  dim_post?: string | null;
+  measurement?: number | null;
 }
 
 type RustCadEntity =
@@ -273,10 +276,30 @@ export function rustCadDocumentToParsedDoc(raw: RustCadDocument): CadParsedDocum
     entityIndices: g.entity_indices,
   }));
 
+  const dimScaleFactor =
+    typeof raw.dim_scale_factor === "number" && Number.isFinite(raw.dim_scale_factor)
+      ? raw.dim_scale_factor
+      : undefined;
+  const dimPost = typeof raw.dim_post === "string" && raw.dim_post.length > 0 ? raw.dim_post : undefined;
+  const measurement = typeof raw.measurement === "number" ? raw.measurement : undefined;
+  const unitLabel = insunitsLabel(insunits);
+  const autoUnit = resolveCadAutoUnit({
+    insunits,
+    unitLabel,
+    dimScaleFactor,
+    dimPost,
+    measurement,
+    bounds: b,
+    entities,
+  });
+
   return {
     acadVersion: raw.acad_version ?? "",
     insunits,
-    unitLabel: insunitsLabel(insunits),
+    unitLabel,
+    ...(dimScaleFactor !== undefined ? { dimScaleFactor } : {}),
+    ...(dimPost !== undefined ? { dimPost } : {}),
+    ...(measurement !== undefined ? { measurement } : {}),
     layers,
     blocksCount: Object.keys(blocks).length,
     entityCount: entities.length,
@@ -285,7 +308,7 @@ export function rustCadDocumentToParsedDoc(raw: RustCadDocument): CadParsedDocum
       min: b.min,
       max: b.max,
       valid: b.valid,
-      isGeoreferenced: b.valid && largeCadCoordinates(b, insunitsToMeters(insunits)),
+      isGeoreferenced: b.valid && largeCadCoordinates(b, autoUnit.scale),
     },
     warnings: (raw.warnings ?? []).slice(),
     entities,

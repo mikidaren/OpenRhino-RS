@@ -11,12 +11,9 @@ fn long_length(src: &[u8], pos: &mut usize, base: usize, remaining: usize) -> Re
         let b = *src.get(*pos).ok_or_else(|| "truncated LZ length".to_string())?;
         *pos += 1;
         let add = if b == 0 { 255usize } else { b as usize };
-        len = len
-            .checked_add(add)
-            .filter(|&v| v <= remaining)
-            .ok_or_else(|| "LZ run exceeds declared output".to_string())?;
+        len = len.saturating_add(add);
         if b != 0 {
-            return Ok(len);
+            return Ok(len.min(remaining));
         }
     }
 }
