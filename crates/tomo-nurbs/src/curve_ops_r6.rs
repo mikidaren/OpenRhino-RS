@@ -24,6 +24,10 @@ use crate::curve::{ControlPoint, NurbsCurve};
 use crate::{NurbsError, NurbsResult};
 use tomo_geom::{Plane, Vec3};
 
+#[path = "curve_explode.rs"]
+mod explode;
+pub use explode::nurbs_explode_c0;
+
 fn invalid(message: impl Into<String>) -> NurbsError {
     NurbsError::Invalid(message.into())
 }
@@ -1021,6 +1025,64 @@ fn elevate_bezier(
         p += 1;
     }
     current.iter().map(|&h| from_homogeneous(h)).collect()
+}
+
+/// Concatenate an ordered chain of continuous, clamped splines at common
+/// endpoints. Elevation preserves each locus; a common weight scale on each
+/// piece permits a shared C0 pole without moving the seam or adding a span.
+pub fn nurbs_join_clamped_c0(pieces: Vec<NurbsCurve>, closed: bool) -> NurbsResult<NurbsCurve> {
+    let degree = pieces.iter().map(|c| c.degree).max().ok_or_else(|| invalid("empty spline chain"))?;
+    let mut controls: Vec<ControlPoint> = Vec::new();
+    let mut knots = vec![0.; degree + 1];
+    let end = pieces.len() as f64;
+    for (i, source) in pieces.into_iter().enumerate() {
+        source.validate()?;
+        let (a, b) = source.domain();
+        let p = source.degree;
+        let n = source.control_points.len();
+        if p == 0 || !source.knots[..=p].iter().all(|&k| k == a)
+            || !source.knots[n..].iter().all(|&k| k == b)
+            || source.knots[p+1..n].windows(p+1).any(|w| w[0] == w[p])
+        {
+            return Err(invalid("exact concatenation requires continuous, clamped spline pieces"));
+        }
+        let c = if p == degree {
+            source
+        } else {
+            // Never enter the interpolation path of change_degree. Keep the
+            // inherited endpoint poles exact through the homogeneous conversion.
+            let mut raised = nurbs_change_degree(&source, degree)?;
+            raised.control_points[0] = source.control_points[0];
+            *raised.control_points.last_mut().unwrap() = *source.control_points.last().unwrap();
+            raised
+        };
+        if let Some(last) = controls.last() {
+            let first = c.control_points[0];
+            if last.pos != first.pos {
+                return Err(invalid("exact Join cannot move endpoints or fill a gap"));
+            }
+            let gauge = last.weight / first.weight;
+            controls.extend(c.control_points.iter().skip(1).map(|p| ControlPoint::new(p.pos, p.weight * gauge)));
+        } else {
+            controls.extend_from_slice(&c.control_points);
+        }
+        let t = i as f64;
+        let (mut old, mut new) = (a, t);
+        for &u in &c.knots[degree+1..c.control_points.len()] {
+            let v = t + (u-a)/(b-a);
+            if (u > old && v <= new) || v >= t + 1. {
+                return Err(invalid("joined knot interval cannot preserve distinct spans"));
+            }
+            knots.push(v);
+            (old, new) = (u, v);
+        }
+        knots.extend(std::iter::repeat_n(t + 1., degree));
+    }
+    if closed && controls[0].pos != controls.last().unwrap().pos {
+        return Err(invalid("closed Join requires a common final endpoint"));
+    }
+    knots.push(end);
+    NurbsCurve::new(degree, knots, controls, closed)
 }
 
 /// Change the degree of `curve` to `target_degree`.

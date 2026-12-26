@@ -1,7 +1,10 @@
 //! Affine curve projection against the actual trimmed planar face.
 use super::*;
+use super::super::deterministic_curve_angles::sin_cos;
 use crate::{ControlPoint, NurbsCurve};
 use std::collections::BTreeMap;
+#[path = "project_pull_param_trim.rs"]
+mod param_trim;
 
 fn unavailable(reason: &str) -> BrepV2Error {
     BrepV2Error::UnsupportedGeometry {
@@ -215,6 +218,58 @@ fn line_spans(
     Ok((spans, full))
 }
 
+/// Affine projection of a positive-weight clamped rational spline, restricted
+/// to the actual finite line and circular-arc trims. The bool denotes the entire source domain.
+pub fn project_nurbs_to_planar_face(
+    body: &BrepBodyV2,
+    id: &FaceId,
+    source: &NurbsCurve,
+    direction: Option<Vec3>,
+    tolerance: f64,
+) -> R<(Vec<NurbsCurve>, bool)> {
+    source.validate()?;
+    if source.degree == 0 {
+        return Err(unavailable("a degree-zero source has no continuous linework to project"));
+    }
+    let (face, frame) = planar_face(body, id)?;
+    let projection = Projection::new(body.placement, frame, direction, tolerance)?;
+    let mut projected = source.clone();
+    let mut chart = Vec::with_capacity(projected.control_points.len());
+    let mut plane_error = 0_f64;
+    for pole in &mut projected.control_points {
+        let origin = projection.local(pole.pos)?;
+        pole.pos = projection.lift(projection.hit(origin)?, origin)?;
+        let p = projection.local(pole.pos)?;
+        chart.push([p.x, p.y]);
+        plane_error = plane_error.max(p.z.abs());
+    }
+    let trim_tol = tolerance - plane_error;
+    if trim_tol <= 0. {
+        return Err(unavailable("the projected spline exceeds the face-plane precision"));
+    }
+    // Same geometric resolution as a standalone native curve. Coincident
+    // endpoints are fine; only a whole pole hull inside this ball is trivial.
+    let distinct = |curve: &NurbsCurve| {
+        let first = curve.control_points[0].pos;
+        curve.control_points[1..].iter().any(|p| first.distance(p.pos) > tolerance)
+    };
+    if !distinct(&projected) {
+        return Err(unavailable("the projected spline collapses at model tolerance"));
+    }
+    let ranges = param_trim::ranges(&projected, &chart, &rings(body, face)?, trim_tol)?;
+    let (start, end) = projected.domain();
+    if ranges.as_slice() == [[start, end]] {
+        return Ok((vec![projected], true));
+    }
+    let mut pieces = ranges.into_iter().map(|[a,b]| projected.subcurve(a,b).map_err(Into::into))
+        .collect::<R<Vec<_>>>()?;
+    pieces.retain(distinct);
+    if pieces.is_empty() {
+        return Err(unavailable("the clipped spline spans collapse at model tolerance"));
+    }
+    Ok((pieces, false))
+}
+
 struct AffineConic {
     center: Uv,
     a: Uv,
@@ -224,7 +279,7 @@ struct AffineConic {
 
 impl AffineConic {
     fn at(&self, t: f64) -> Uv {
-        let (s, c) = t.sin_cos();
+        let (s, c) = sin_cos(t);
         add(self.center, add(mul(self.a, c), mul(self.b, s)))
     }
 
@@ -359,6 +414,32 @@ fn project_rational_conic(
     Ok(result)
 }
 
+fn unit_projected_arc(sweep: f64) -> R<NurbsCurve> {
+    // Keep the standard at-most-quarter-turn segmentation but evaluate the
+    // original radians without the host arc constructor's degree round-trip.
+    let spans = ((sweep.to_degrees() / 90.).ceil() as usize).max(1);
+    let mut controls = vec![ControlPoint::unweighted(Vec3::unit_x())];
+    let mut knots = vec![0., 0., 0.];
+    let mut start = 0.;
+    for i in 1..=spans {
+        let t = i as f64 / spans as f64;
+        let end = sweep * t;
+        let half = (end-start)*0.5;
+        let (_, weight) = sin_cos(half);
+        let (s, c) = sin_cos(start+half);
+        let (ey, ex) = sin_cos(end);
+        // The middle pole is the tangent intersection. Even when the
+        // sweep is tiny it retains the authored span, not a point fit.
+        controls.push(ControlPoint::new(Vec3::new(c/weight, s/weight, 0.), weight));
+        controls.push(ControlPoint::unweighted(Vec3::new(ex, ey, 0.)));
+        knots.extend([t,t]);
+        start = end;
+    }
+    knots.push(1.);
+    NurbsCurve::new(2, knots, controls, false)
+        .map_err(|_| unavailable("the conic has no representable rational span"))
+}
+
 /// The complete affine image of an analytic circle/arc/ellipse that stays
 /// inside the selected face. The unit rational conic's knots and weights are
 /// unchanged by projection; no sampling or curve fitting creates its poles.
@@ -373,13 +454,18 @@ pub fn project_conic_to_planar_face(
     let projection = Projection::new(body.placement, frame, direction, tolerance)?;
     let (basis, radii, start, sweep, closed) = match source {
         Curve3D::Circle { frame, radius } => (*frame, [*radius; 2], 0., TAU, true),
-        Curve3D::Arc { frame, radius, angles } =>
-            (*frame, [*radius; 2], angles.min, angles.max - angles.min, false),
+        Curve3D::Arc { frame, radius, angles } => {
+            let sweep = angles.max - angles.min;
+            if !(sweep > 0. && sweep < TAU) {
+                return Err(unavailable("arc expects an increasing interval shorter than one turn"));
+            }
+            (*frame, [*radius; 2], angles.min, sweep, false)
+        }
         Curve3D::Ellipse { frame, radius_x, radius_y } => (*frame, [*radius_x, *radius_y], 0., TAU, true),
         Curve3D::NurbsCurve { curve } => return project_rational_conic(body, face, &projection, curve),
         _ => return Err(unavailable("pick an exact line or analytic conic")),
     };
-    let (s, c) = start.sin_cos();
+    let (s, c) = if start == 0. { (start, 1.) } else { sin_cos(start) };
     let x = projection.vector(basis.x_axis * radii[0]);
     let y = projection.vector(basis.y_axis * radii[1]);
     let (u, v) = (x * c + y * s, y * c - x * s);
@@ -394,20 +480,10 @@ pub fn project_conic_to_planar_face(
 
     let mut result = if closed {
         NurbsCurve::circle_on_plane(Plane::xy(), 1.)
-    } else if sweep.to_degrees() < 1e-12 {
-        // The standard unit-arc helper flattens this angle even if an
-        // engineering-scale radius makes the span distinguishable.
-        let (s, c) = sweep.sin_cos();
-        let half = sweep * 0.5;
-        NurbsCurve::new(2, vec![0., 0., 0., 1., 1., 1.], vec![
-            ControlPoint::unweighted(Vec3::unit_x()),
-            ControlPoint::new(Vec3::new(1., half.tan(), 0.), half.cos()),
-            ControlPoint::unweighted(Vec3::new(c, s, 0.)),
-        ], false)
+            .map_err(|_| unavailable("the conic has no representable rational span"))?
     } else {
-        NurbsCurve::arc_on_plane(Plane::xy(), 1., 0., sweep.to_degrees())
-    }.map_err(|_| unavailable("the conic has no representable rational span"))?;
-    result.closed = closed;
+        unit_projected_arc(sweep)?
+    };
     for pole in &mut result.control_points {
         let (a, b) = (pole.pos.x, pole.pos.y);
         let uv = add(conic.center, add(mul(conic.a, a), mul(conic.b, b)));

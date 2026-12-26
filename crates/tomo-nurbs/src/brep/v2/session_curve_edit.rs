@@ -273,6 +273,10 @@ pub enum KernelCurveEditV2 {
         /// Resolve two world-space supports at native modelling precision.
         #[serde(default, skip_serializing_if = "is_false")]
         engineering: bool,
+        /// Finite conic trim: world-space retained-side picks in operand order.
+        /// These are authoritative instead of the legacy line reversal flags.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        retained_picks: Option<[Vec3; 2]>,
     },
     #[serde(rename = "chamfer_2d_directed")]
     Chamfer2dDirected {

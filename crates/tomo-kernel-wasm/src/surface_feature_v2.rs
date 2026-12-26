@@ -15,12 +15,13 @@ use tomo_geom::{Plane,Vec3};
 use tomo_nurbs::{ControlPoint, NurbsCurve};
 use tomo_nurbs::brep::v2::{
     command::{EntityIdV2, FaceTargetV2, KernelCommandV2, KernelEntityV2},
-    session::KernelSessionV2,
+    session::{ArchitectDivisionV2, KernelSessionV2},
     session_document::{AuthoredLayerCreateBatchV2, AuthoredLayerObjectV2, AuthoredLoftSectionV2,
         AuthoredPrimitiveV2, AuthoredProfileV2, DocumentEditV2, DocumentIdV2},
     BodyId, Curve3D, RigidPlacement, ShellKind,
     sweep_extrude::{create_extrude_profile, create_loft, create_planar_srf, project_conic_to_planar_face,
-        project_line_spans_to_planar_face, project_line_to_planar_face, PlanarProfile, ProfileSegment},
+        project_line_spans_to_planar_face, project_line_to_planar_face, project_nurbs_to_planar_face,
+        PlanarProfile, ProfileSegment},
 };
 
 #[derive(Deserialize)]
@@ -33,6 +34,9 @@ struct ProjectionBatch {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase", deny_unknown_fields)]
 enum Feature {
+    DivideStations {
+        sources: Vec<EntityIdV2>, output_prefix: String, division: ArchitectDivisionV2, mark_ends: bool,
+    },
     CurvePoints { body_id: BodyId, points: Vec<Vec3>, mode: point_curves::Mode, degree: Option<usize>, closed: bool },
     Ellipse { body_id: BodyId, frame: Plane, radius_x: f64, radius_y: f64 },
     SpiralCurve { body_id: BodyId, frame: Plane, radius_start: f64, radius_end: f64, height: f64, turns: f64, tolerance: f64 },
@@ -60,13 +64,14 @@ fn curve<'a>(session:&'a KernelSessionV2, id:&EntityIdV2) -> Result<&'a Curve3D,
 pub(crate) fn prepare_surface_feature(session:&KernelSessionV2, raw:&str) -> Result<KernelCommandV2,String> {
     let feature:Feature=serde_json::from_str(raw).map_err(|e|e.to_string())?;
     let body_id=match &feature {
+        Feature::DivideStations{..}=>None,
         Feature::CurvePoints{body_id,..}|Feature::Ellipse{body_id,..}|Feature::Revolve{body_id,..}|Feature::Sweep1{body_id,..}|Feature::Sweep2{body_id,..}
         |Feature::DupEdge{body_id,..}|Feature::DupBorder{body_id,..}|Feature::SpiralCurve{body_id,..}|Feature::ExtrudeCurve{body_id,..}|Feature::OffsetCurve{body_id,..}
         |Feature::PlanarSrfCurves{body_id,..}|Feature::LoftCurves{body_id,..}
-        |Feature::ProjectCurve{body_id,..}|Feature::PullCurve{body_id,..}=>body_id
+        |Feature::ProjectCurve{body_id,..}|Feature::PullCurve{body_id,..}=>Some(body_id)
     };
-    if body_id.0.is_empty() || body_id.0.len()>128 || body_id.0.trim()!=body_id.0 || body_id.0.chars().any(char::is_control)
-        || session.entity(&EntityIdV2::from(body_id)).is_some()
+    if body_id.is_some_and(|id| id.0.is_empty() || id.0.len()>128 || id.0.trim()!=id.0 || id.0.chars().any(char::is_control)
+        || session.entity(&EntityIdV2::from(id)).is_some())
     {
         return Err("A fresh exact body ID is required.".into());
     }
@@ -74,6 +79,9 @@ pub(crate) fn prepare_surface_feature(session:&KernelSessionV2, raw:&str) -> Res
     // coordinates. Identity placement leaves the authored basis unchanged.
     let placement=RigidPlacement::try_from(Plane::xy()).map_err(|e|e.to_string())?;
     Ok(match feature {
+        Feature::DivideStations { sources, output_prefix, division, mark_ends } =>
+            session.prepare_divide_stations_at(session.revision(), &sources, &output_prefix, &division, mark_ends)
+                .map_err(|e| e.to_string())?,
         Feature::CurvePoints { body_id, points, mode, degree, closed } =>
             point_curves::prepare(EntityIdV2(body_id.0), points, mode, degree, closed)? ,
         Feature::Ellipse { body_id, frame, radius_x, radius_y } =>
@@ -158,18 +166,32 @@ fn project_pull(
             .map_err(|e| e.to_string())?;
         return Ok(KernelCommandV2::Line { id, start, end });
     }
-    let projected = project_conic_to_planar_face(body, &target.face, source, direction, TOL)
-        .map_err(|e| e.to_string())?;
-    let controls = projected.control_points.into_iter()
-        .map(|p| [p.pos.x, p.pos.y, p.pos.z, p.weight]).collect();
+    let (mut pieces, full) = match project_conic_to_planar_face(body, &target.face, source, direction, TOL) {
+        Ok(curve) => (vec![curve], true),
+        Err(error) => {
+            let Curve3D::NurbsCurve { curve } = source else { return Err(error.to_string()); };
+            project_nurbs_to_planar_face(body, &target.face, curve, direction, TOL)
+                .map_err(|e| e.to_string())?
+        }
+    };
+    let controls = |ps: Vec<ControlPoint>| ps.into_iter().map(|p| [p.pos.x, p.pos.y, p.pos.z, p.weight]).collect();
     if let Some(batch) = batch {
-        return projection_batch(batch, vec![AuthoredPrimitiveV2::NurbsCurve {
-            id: piece_id(0), degree: projected.degree, knots: projected.knots, controls,
-            closed: projected.closed,
-        }]);
+        let authored = pieces.into_iter().enumerate().map(|(i, projected)| AuthoredPrimitiveV2::NurbsCurve {
+            id: piece_id(i), degree: projected.degree, knots: projected.knots,
+            controls: controls(projected.control_points), closed: projected.closed,
+        }).collect();
+        return projection_batch(batch, authored);
     }
+    if pieces.len() != 1 {
+        return Err("The picked face gives multiple disconnected projected spans; use a batch.".into());
+    }
+    if direction.is_none() && !full {
+        return Err("The normal projection does not stay inside the picked face trim.".into());
+    }
+    let projected = pieces.pop().unwrap();
     Ok(KernelCommandV2::NurbsCurve {
-        id, degree: projected.degree, knots: projected.knots, controls, closed: projected.closed,
+        id, degree: projected.degree, knots: projected.knots,
+        controls: controls(projected.control_points), closed: projected.closed,
     })
 }
 

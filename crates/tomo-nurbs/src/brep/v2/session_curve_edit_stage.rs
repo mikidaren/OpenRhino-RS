@@ -491,6 +491,9 @@ impl Staged<'_> {
                 self.create(result, curve)
             }
             Fillet2dDirected {
+                incoming, outgoing, connector, radius, retained_picks: Some(picks), ..
+            } => self.fillet_arcs_picked(incoming, outgoing, connector, radius, picks),
+            Fillet2dDirected {
                 incoming,
                 outgoing,
                 connector,
@@ -500,6 +503,7 @@ impl Staged<'_> {
                 reverse_incoming,
                 reverse_outgoing,
                 engineering,
+                retained_picks: None,
             } if engineering => self.fillet_drag(incoming, outgoing, connector, radius, extend, reverse_incoming, reverse_outgoing, chart),
             Fillet2dDirected { incoming, outgoing, connector, chart, radius, extend, reverse_incoming, reverse_outgoing, .. } => self.corner(incoming, outgoing, connector, Chart::new(chart)?, false, |a, b| {
                 let mut out = fillet_directed_lines_2d(
@@ -853,7 +857,7 @@ impl KernelSessionV2 {
         // geometry-only records would bypass ordinary document guards.
         if self.document.is_some() && edits.len() != 1
             && edits.iter().any(|e| matches!(e,
-                KernelCurveEditV2::Fillet2dDirected { engineering: true, .. } | KernelCurveEditV2::Chamfer2d { .. } | KernelCurveEditV2::Chamfer2dDirected { .. }))
+                KernelCurveEditV2::Fillet2dDirected { engineering: true, .. } | KernelCurveEditV2::Fillet2dDirected { retained_picks: Some(_), .. } | KernelCurveEditV2::Chamfer2d { .. } | KernelCurveEditV2::Chamfer2dDirected { .. }))
         {
             return Err(unsupported("authored corner requires a single atomic edit"));
         }

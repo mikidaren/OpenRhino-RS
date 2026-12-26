@@ -485,7 +485,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
          lockedMeshIdsRef.current.includes(pick.entityId)||hiddenMeshIdsRef.current.includes(pick.entityId)||
          deletedMeshIdsRef.current.includes(pick.entityId))return;
       const cache=binding.view.curveCaches?.find(c=>c.entityId===pick.entityId);
-      return cache?.representation==="line"?cache:undefined;
+      return cache;
     },
     mintId:()=>uid("curve"),
     execute:(lease,command)=>exactV2.active()?.controller.execute(lease,command)

@@ -6,8 +6,10 @@ use std::f64::consts::{FRAC_PI_2 as Q, PI, TAU};
 
 pub mod regions;
 pub mod line_arrangement;
+pub mod curve_events;
 pub mod offset_extensions;
 pub mod corner_join;
+pub mod picked_fillet;
 mod oblique_chamfer;
 pub mod split_extend;
 pub type Point2 = [f64; 2];

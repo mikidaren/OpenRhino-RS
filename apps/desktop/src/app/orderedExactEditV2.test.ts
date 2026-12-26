@@ -43,12 +43,13 @@ describe("Rhino ordered exact commands",()=>{
   it("collects postselected Explode curves, then Enter submits once without a preview gate",async()=>{
     const f=fixture();
     expect(f.tool.start("Explode","","mm",frame)).toBe(true);
+    expect(f.report).toHaveBeenLastCalledWith("info","Explode: Select curves to explode into segments; press Enter.");
     f.tool.pick(hit("elbow"));
-    f.tool.pickGroup([hit("loop"),hit("solid","body")],"add");
+    f.tool.pickGroup([hit("rational-polycurve"),hit("solid","body")],"add");
     expect(f.execute).not.toHaveBeenCalled();
     await f.tool.finish();await tick();
     expect(f.execute.mock.calls).toEqual([[{documentId:"d",revision:4},{type:"replace_exact",edit:{
-      operation:"explode_curves",sources:["elbow","loop"],output_prefix:"fresh1"}}]]);
+      operation:"explode_curves",sources:["elbow","rational-polycurve"],output_prefix:"fresh1"}}]]);
     expect(f.mode()).toBeNull();
     expect(f.tool.active()).toBe(false);
     expect(f.peek).not.toHaveBeenCalled();
@@ -60,7 +61,7 @@ describe("Rhino ordered exact commands",()=>{
     expect(f.execute).not.toHaveBeenCalled();
     f.execute.mockResolvedValueOnce({kind:"unchanged"});
     f.tool.start("Explode","","m",frame);f.tool.pick(hit("line"));await f.tool.finish();await tick();
-    expect(f.report).toHaveBeenLastCalledWith("info",expect.stringContaining("no multiple-segment polylines"));
+    expect(f.report).toHaveBeenLastCalledWith("info","Explode: no selected curve has separate segments.");
   });
   it("collects Join operands without mutating before Enter, including shared surfaces",async()=>{
     for(const kind of ["curve","body"] as const){
