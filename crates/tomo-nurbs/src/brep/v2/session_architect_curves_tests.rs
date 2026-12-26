@@ -120,6 +120,91 @@ fn architect_curve_fillet_is_one_exact_tangent_contour_and_cold_atomic_replaceme
     assert_eq!(contour(&cold, "f:1"), c);
 }
 #[test]
+fn architect_curve_fillet_oblique_corners_keep_radius_tangencies_layer_and_history() {
+    let plane = tomo_geom::Plane::from_origin_normal(p(14., -8., 3.), p(1., 2., 3.));
+    let corner = plane.origin;
+    let u = plane.x_axis;
+    for angle in [37_f64, -63., 137.] {
+        let mut s = initial();
+        let turn = angle.to_radians();
+        let v = u * turn.cos() + plane.y_axis * turn.sin();
+        let first = corner - u * 10.;
+        let last = corner + v * 10.;
+        run(&mut s, json!({"type":"polyline", "id":"one", "points":[first, corner, last], "closed":false})).unwrap();
+        attached(&mut s, false);
+        let source = contour(&s, "one");
+        let before = s.revision();
+        let layer = s.document_graph().unwrap().objects[0].layer.clone();
+        let radius = 1.25;
+        let mut request = fillet(&["one"], radius);
+        // A rotated work plane is accepted without reprojection of the source.
+        request["edit"]["chart"] = json!({"origin":plane.origin + plane.normal * 8.,
+            "x_axis":plane.x_axis, "y_axis":plane.y_axis, "normal":plane.normal});
+        run(&mut s, request).unwrap();
+        let c = contour(&s, "f:1");
+        let span_count = if angle.abs() > 90. {2} else {1};
+        let arc_end = (1 + span_count) as f64;
+        let setback = radius * (turn.abs() * 0.5).tan();
+        let a = corner - u * setback;
+        let b = corner + v * setback;
+        let center = a + plane.normal.cross(u) * (radius * turn.signum());
+        assert_eq!(s.revision(), before + 1);
+        assert_eq!(s.document_graph().unwrap().objects[0].layer, layer);
+        assert_eq!(c.evaluate(0.), first);
+        assert_eq!(c.evaluate(arc_end + 1.), last);
+        assert!(c.evaluate(1.).distance(a) < 1e-12);
+        assert!(c.evaluate(arc_end).distance(b) < 1e-12);
+        let cps = &c.control_points;
+        let start_tangent = (cps[3].pos - cps[2].pos).normalize();
+        let end_index = 2 + 2 * span_count;
+        let end_tangent = (cps[end_index].pos - cps[end_index - 1].pos).normalize();
+        assert!(start_tangent.distance(u) < 1e-12);
+        assert!(end_tangent.distance(v) < 1e-12);
+        for k in 0..=48 {
+            let sample = c.evaluate(1. + (arc_end - 1.) * k as f64 / 48.);
+            assert!((sample.distance(center) - radius).abs() < 1e-12);
+            assert!((sample - plane.origin).dot(plane.normal).abs() < 1e-12);
+        }
+        let checkpoint = s.export_checkpoint_json().unwrap();
+        let mut cold = KernelSessionV2::import_checkpoint_json("cold-fillet", &checkpoint).unwrap();
+        assert_eq!(cold.export_checkpoint_json().unwrap(), checkpoint);
+        cold.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(contour(&cold, "one"), source);
+        assert!(cold.entity(&id("f:1")).is_none());
+        assert_eq!(cold.document_graph().unwrap().objects[0].layer, layer);
+        cold.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(contour(&cold, "f:1"), c);
+    }
+}
+#[test]
+fn architect_curve_fillet_closed_spatial_path_and_maximal_fit_are_durable() {
+    let mut s = initial();
+    run(&mut s, json!({"type":"polyline","id":"one","points":[p(0.,0.,1.),p(5.,0.,2.),p(6.,5.,3.),p(0.,4.,5.)],"closed":true})).unwrap();
+    poly(&mut s, "two", &[(0.,0.), (2.,0.), (2.,2.), (0.,2.)], true);
+    let rev = s.revision();
+    let before = s.export_checkpoint_json().unwrap();
+    assert!(run(&mut s, fillet(&["one","two"], 1.001)).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    run(&mut s, fillet(&["one","two"], 1.)).unwrap();
+    assert_eq!(s.revision(), rev + 1);
+    let spatial = contour(&s, "f:1");
+    let (lo, hi) = spatial.domain();
+    assert!(spatial.closed);
+    assert_eq!(spatial.evaluate(lo), spatial.evaluate(hi));
+    let round = contour(&s, "f:2");
+    assert!(round.closed);
+    assert_eq!(round.control_points.len(), 9); // four arcs with no zero-length lines
+    for n in 0..=32 {
+        assert!((round.evaluate(n as f64 / 8.).distance(p(1.,1.,0.)) - 1.).abs() < 1e-12);
+    }
+    let mut cold = KernelSessionV2::import_checkpoint_json("cold-spatial-fillet", &s.export_checkpoint_json().unwrap()).unwrap();
+    assert_eq!(contour(&cold, "f:1"), spatial);
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert!(cold.entity(&id("one")).is_some() && cold.entity(&id("two")).is_some());
+    assert!(cold.entity(&id("f:1")).is_none() && cold.entity(&id("f:2")).is_none());
+}
+
+#[test]
 fn architect_curve_close_preserves_old_rational_parameterization_and_adds_exact_chord() {
     let mut s = initial();
     run(&mut s,json!({"type":"nurbs_curve","id":"one","degree":2,"knots":[0.,0.,0.,1.,1.,1.],"controls":[[0.,0.,0.,1.],[2.,4.,0.,2.],[4.,0.,0.,1.]],"closed":false})).unwrap();
@@ -151,6 +236,12 @@ fn architect_curve_close_quarter_arc_keeps_curved_edge_and_adds_chord() {
         panic!()
     };
     assert!(n.closed);
+    assert_eq!(n.knots, [0., 0., 0., 1., 1., 2., 2., 2.]);
+    assert_eq!(
+        n.control_points.iter().map(|q| ctrl(q.pos, q.weight)).collect::<Vec<_>>(),
+        [[4., 0., 0., 1.], [4., 4., 0., 1.], [0., 4., 0., 2.],
+         [2., 2., 0., 2.], [4., 0., 0., 2.]]
+    );
     let a = n.evaluate(0.5);
     assert!((a.x * a.x + a.y * a.y - 16.).abs() < 1e-12);
     let b = n.evaluate(1.5);
@@ -161,6 +252,87 @@ fn architect_curve_close_quarter_arc_keeps_curved_edge_and_adds_chord() {
     assert!(run(&mut s, close_cmd(&["bad"])).is_err());
     assert_eq!(checkpoint, s.export_checkpoint_json().unwrap());
 }
+#[test]
+fn architect_curve_close_noncardinal_arcs_keeps_support_chord_and_authored_history() {
+    use tomo_geom::Plane;
+    for (frame, start_deg, sweep_deg) in [
+        (Plane::xy(), 0_f64, 45_f64),
+        (Plane::from_origin_normal(p(14., -8., 3.), p(2., -1., -3.)), 17., 60.),
+        (Plane::from_origin_normal(p(-4., 9., 2.), p(1., 2., 3.)), 310., 125.),
+    ] {
+        let mut s = initial();
+        let radius = 4.;
+        let a = start_deg.to_radians();
+        let b = (start_deg + sweep_deg).to_radians();
+        run(&mut s, json!({"type":"arc","id":"one","placement":frame,"radius":radius,
+            "angles":{"min":a,"max":b}})).unwrap();
+        attached(&mut s, false);
+        let original = s.entity(&id("one")).unwrap().clone();
+        let original_graph = s.document_graph().unwrap().clone();
+        let original_row = &original_graph.objects[0];
+        let before = s.revision();
+        run(&mut s, close_cmd(&["one"])).unwrap();
+        assert_eq!(s.revision(), before + 1);
+        assert!(s.entity(&id("one")).is_none());
+        let c = contour(&s, "c:1");
+        assert!(c.closed);
+        assert_eq!((c.degree, c.domain()), (2, (0., 2.)));
+        let start = frame.point_at(radius * a.cos(), radius * a.sin());
+        let end = frame.point_at(radius * b.cos(), radius * b.sin());
+        assert!(c.evaluate(0.).distance(start) < 1e-12);
+        assert!(c.evaluate(1.).distance(end) < 1e-12);
+        assert_eq!(c.evaluate(0.), c.evaluate(2.));
+        let forward = frame.y_axis * a.cos() - frame.x_axis * a.sin();
+        assert!(c.tangent(0.).distance(forward) < 1e-12);
+        for k in 1..64 {
+            let t = f64::from(k) / 64.;
+            let radial = c.evaluate(t) - frame.origin;
+            assert!(radial.dot(frame.normal).abs() < 1e-12);
+            assert!((radial.length() - radius).abs() < 1e-12);
+            let phase = radial.dot(frame.y_axis).atan2(radial.dot(frame.x_axis));
+            assert!((phase - a).rem_euclid(std::f64::consts::TAU) < b - a);
+            let q = c.evaluate(1. + t) - end;
+            let chord = start - end;
+            assert!(q.cross(chord).length() < 1e-11);
+            assert!(q.dot(chord) > 0. && q.dot(chord) < chord.dot(chord));
+        }
+        let graph = s.document_graph().unwrap().clone();
+        let row = &graph.objects[0];
+        assert_eq!(row.layer, original_row.layer);
+        assert_eq!(row.name, original_row.name);
+        assert!(matches!(&row.geometry, DocumentGeometryV2::SessionEntity { id: k } if k == &id("c:1")));
+        let checkpoint = s.export_checkpoint_json().unwrap();
+        let mut cold = KernelSessionV2::import_checkpoint_json("cold-close-arc", &checkpoint).unwrap();
+        assert_eq!(cold.export_checkpoint_json().unwrap(), checkpoint);
+        cold.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(cold.entity(&id("one")), Some(&original));
+        assert!(cold.entity(&id("c:1")).is_none());
+        assert_eq!(cold.document_graph(), Some(&original_graph));
+        cold.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(contour(&cold, "c:1"), c);
+        assert_eq!(cold.document_graph(), Some(&graph));
+    }
+}
+
+#[test]
+fn architect_curve_close_rejects_degenerate_arc_and_never_partially_replaces() {
+    let bad = Curve3D::Arc {
+        frame: tomo_geom::Plane::xy(),
+        radius: 4.,
+        angles: crate::brep::v2::ParameterRange { min: 1., max: 1. + 1e-12 },
+    };
+    assert!(close(&bad).is_err());
+    let mut s = initial();
+    run(&mut s, json!({"type":"arc","id":"one","placement":xy(),"radius":4.,
+        "angles":{"min":0.1,"max":1.0}})).unwrap();
+    run(&mut s, json!({"type":"circle","id":"closed","placement":xy(),"radius":2.})).unwrap();
+    let before = s.export_checkpoint_json().unwrap();
+    assert!(run(&mut s, close_cmd(&["one", "closed"])).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    run(&mut s, close_cmd(&["one"])).unwrap();
+    assert!(contour(&s, "c:1").closed);
+}
+
 #[test]
 fn architect_curve_divide_length_and_count_are_real_stations_not_equal_parameters() {
     let mut s = initial();
@@ -232,7 +404,7 @@ fn architect_curve_rejections_do_not_partially_publish_or_reserve_ids() {
     .unwrap();
     let before = s.export_checkpoint_json().unwrap();
     for req in [
-        fillet(&["one", "short"], 1.),
+        fillet(&["one", "short"], 1.125),
         fillet(&["one"], 0.),
         close_cmd(&["one", "pt"]),
         div(&["one", "pt"], json!({"mode":"count","segments":4}), true),
@@ -249,10 +421,21 @@ fn architect_curve_rejections_do_not_partially_publish_or_reserve_ids() {
     }
     // The formerly staged output name is still free after the failed second target.
     run(&mut s, fillet(&["one"], 0.5)).unwrap();
-    let before = s.export_checkpoint_json().unwrap();
-    let req = div(&["f:1"], json!({"mode":"length","spacing":1.}), true);
-    assert!(run(&mut s, req).is_err());
-    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    let rounded = contour(&s, "f:1");
+    let revision = s.revision();
+    run(&mut s, div(&["f:1"], json!({"mode":"length","spacing":1.}), true)).unwrap();
+    assert_eq!(s.revision(), revision + 1);
+    assert_eq!(pos(&s, 1), p(0., 0., 0.));
+    assert_eq!(pos(&s, 8), p(4., 3., 0.));
+    assert!(s.entity(&id("p:9")).is_none());
+    // The 4 m station lies on the radius-0.5 fillet, 1 radian after
+    // the first tangent point at 3.5 m, not on a chord across the arc.
+    let arc_station = p(3.5 + 0.5 * 1_f64.sin(), 0.5 - 0.5 * 1_f64.cos(), 0.);
+    assert!(pos(&s, 5).distance(arc_station) < GEOMETRY_TOLERANCE);
+    assert_eq!(contour(&s, "f:1"), rounded);
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    assert!((1..=8).all(|i| s.entity(&id(&format!("p:{i}"))).is_none()));
+    assert_eq!(contour(&s, "f:1"), rounded);
     let mut s = initial();
     poly(&mut s, "one", &[(0., 0.), (4., 0.), (4., 3.)], false);
     attached(&mut s, true);

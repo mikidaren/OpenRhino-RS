@@ -251,46 +251,177 @@ impl Staged<'_> {
         Ok(())
     }
 
+    fn chamfer_picked(&mut self, incoming: EntityIdV2, outgoing: EntityIdV2, connector: EntityIdV2,
+                      picks: [Vec3; 2], setbacks: [f64; 2], extend: bool) -> Result<()> {
+        if incoming == outgoing || setbacks.iter().any(|d| !d.is_finite() || *d <= 0.) {
+            return Err(invalid("choose two distinct lines and positive chamfer distances"));
+        }
+        let ends = |id| match self.source(id)? {
+            Curve3D::Line { start, end } => Ok((*start, *end)),
+            _ => Err(invalid("choose two straight lines for this chamfer")),
+        };
+        let (a0, a1) = ends(&incoming)?;
+        let (b0, b1) = ends(&outgoing)?;
+        let u = (a1 - a0) * (1. / distance(a0, a1)?);
+        let v = (b1 - b0) * (1. / distance(b0, b1)?);
+        let cross = u.cross(v);
+        let sin = distance(Vec3::zero(), cross)?;
+        if sin == 0. { return Err(invalid("parallel lines have no chamfer corner")); }
+        let n = cross * (1. / sin);
+        let delta = b0 - a0;
+        let sa = delta.cross(v).dot(n) / sin;
+        let sb = delta.cross(u).dot(n) / sin;
+        let ca = a0 + u * sa;
+        let cb = b0 + v * sb;
+        if distance(ca, cb)? > GEOMETRY_TOLERANCE {
+            return Err(invalid("line supports do not meet; choose two coplanar lines"));
+        }
+        let trim = |start: Vec3, end: Vec3, dir: Vec3, offset: f64, corner: Vec3, pick: Vec3, setback: f64| {
+            let side = (pick - corner).dot(dir);
+            if !side.is_finite() || side.abs() <= GEOMETRY_TOLERANCE {
+                return Err(invalid("pick a retained side away from the support intersection"));
+            }
+            if !extend && (offset < -GEOMETRY_TOLERANCE || offset > distance(start, end)? + GEOMETRY_TOLERANCE) {
+                return Err(invalid("the corner lies beyond an endpoint; enable line extension"));
+            }
+            let at = corner + dir * setback.copysign(side);
+            let (start, end) = if side < 0. { (start, at) } else { (at, end) };
+            if !((end - start).dot(dir) > 0.) {
+                return Err(invalid("chamfer distance consumes the retained end; enter a smaller distance"));
+            }
+            if (distance(corner, at)? - setback).abs() > GEOMETRY_TOLERANCE ||
+               distance(Vec3::zero(), (at - corner).cross(dir))? > GEOMETRY_TOLERANCE {
+                return Err(invalid("chamfer distance cannot be represented at model precision"));
+            }
+            Ok((Curve3D::Line { start, end }, at))
+        };
+        let (a, start) = trim(a0, a1, u, sa, ca, picks[0], setbacks[0])?;
+        let (b, end) = trim(b0, b1, v, sb, cb, picks[1], setbacks[1])?;
+        let owner = if self.session.document_graph().is_some() {
+            Some(self.chamfer_connector_owner(&incoming, &outgoing)?)
+        } else { None };
+        self.replace(incoming, a)?;
+        self.replace(outgoing, b)?;
+        self.create(connector.clone(), Curve3D::Line { start, end })?;
+        if let Some(owner) = owner { self.add_linked_pick(&owner, connector, false)?; }
+        Ok(())
+    }
+
+    fn rebuild_curves(&mut self, sources: Vec<EntityIdV2>, count: usize, degree: usize) -> Result<()> {
+        if sources.is_empty() || !(1..=7).contains(&degree) || count <= degree ||
+            count.saturating_mul(count).saturating_mul(sources.len()) > session_batch_types::MAX_BATCH_WORK {
+            return Err(invalid("Rebuild needs Count greater than Degree (1–7) and a bounded solve"));
+        }
+        self.session.check_exact_edit_access(&sources)?;
+        for id in sources {
+            let original = match self.source(&id)? {
+                Curve3D::Line { start, end } => NurbsCurve::line(*start, *end),
+                Curve3D::Arc { frame, radius, angles } => NurbsCurve::arc_on_plane(*frame, *radius,
+                    angles.min.to_degrees(), angles.max.to_degrees()).map_err(BrepV2Error::from)?,
+                Curve3D::Circle { frame, radius } => NurbsCurve::circle_on_plane(*frame, *radius).map_err(BrepV2Error::from)?,
+                Curve3D::Ellipse { frame, radius_x, radius_y } => {
+                    let mut unit = NurbsCurve::circle_on_plane(Plane::xy(), 1.).map_err(BrepV2Error::from)?;
+                    for cp in &mut unit.control_points {
+                        cp.pos = frame.point_at(cp.pos.x * *radius_x, cp.pos.y * *radius_y);
+                    }
+                    unit
+                }
+                Curve3D::NurbsCurve { curve } => curve.clone(),
+            };
+            let closed = original.closed;
+            // An endpoint-clamped rebuild honors the requested stored pole count.
+            // On a closed source the duplicate seam is included in Count; no extra
+            // periodic controls are silently added, and this fit does not promise G1 at the seam.
+            let mut source = original;
+            source.closed = false;
+            let mut rebuilt = crate::nurbs_rebuild_curve(&source, degree, count).map_err(BrepV2Error::from)?;
+            if closed {
+                let seam = rebuilt.control_points[0];
+                let end = rebuilt.control_points.last_mut().ok_or_else(|| invalid("empty rebuilt curve"))?;
+                if distance(seam.pos, end.pos)? > GEOMETRY_TOLERANCE {
+                    return Err(invalid("rebuilt curve cannot close at the source seam"));
+                }
+                *end = seam;
+                rebuilt.closed = true;
+            }
+            self.replace(id, Curve3D::NurbsCurve { curve: rebuilt })?;
+        }
+        Ok(())
+    }
+
     fn prepare(&mut self, op: KernelCurveEditV2) -> Result<()> {
         use KernelCurveEditV2::*;
         match op {
+            RebuildCurves { sources, count, degree } => self.rebuild_curves(sources, count, degree),
             Offset2d {
                 curve,
                 chart,
                 distance,
             } => {
-                let chart = Chart::new(chart)?;
-                let c = chart.planar(self.source(&curve)?)?;
-                self.replace(curve, chart.spatial(c.offset(distance)?)?)
+                let source = self.source(&curve)?;
+                let edited = match *source {
+                    Curve3D::Line { start, end } => {
+                        let chart = UnaryChart::for_line(chart, start, end)?;
+                        if distance == 0. {
+                            source.clone()
+                        } else {
+                            let line = chart.line(start, end)?;
+                            chart.spatial_line(crate::brep::v2::curve_2d::offset_curve_2d(line, distance)?)?
+                        }
+                    }
+                    Curve3D::Circle { frame, radius } | Curve3D::Arc { frame, radius, .. } => {
+                        let sense = conic_sense(chart, &frame)?;
+                        let next = radius - sense * distance;
+                        if distance != 0. && next == radius {
+                            return Err(unsupported("offset radius change is not representable"));
+                        }
+                        conic_with_radius(source, next)?
+                    }
+                    _ => {
+                        let chart = Chart::new(chart)?;
+                        chart.spatial(chart.planar(source)?.offset(distance)?)?
+                    }
+                };
+                self.replace(curve, edited)
             }
-            Trim2d {
-                curve,
-                chart,
-                from,
-                to,
-            } => {
-                let chart = Chart::new(chart)?;
-                let c = chart.planar(self.source(&curve)?)?;
+            Trim2d { curve, chart, from, to } => {
                 if !from.is_finite() || !to.is_finite() || from >= to {
                     return Err(invalid("trim expects an increasing finite source interval"));
                 }
-                // Curve2D keeps its range in positively-oriented chart
-                // angles, even for a reversed traversal. The command speaks
-                // the source frame's authored parameter, not those chart angles.
-                let (from, to) = match &c {
-                    ExactCurve2D::Primitive(
-                        Curve2D::Circle {
-                            sense: CurveSense2D::Reversed,
-                            ..
+                let source = self.source(&curve)?;
+                let edited = match *source {
+                    Curve3D::Line { start, end } => {
+                        let chart = UnaryChart::for_line(chart, start, end)?;
+                        let line = chart.line(start, end)?;
+                        let Curve3D::Line { start: a, end: b } = chart.spatial_line(
+                            crate::brep::v2::curve_2d::trim_curve_2d(line, from, to)?
+                        )? else { unreachable!("unary line solver") };
+                        Curve3D::Line {
+                            start: if from == 0. { start } else { a },
+                            end: if to == 1. { end } else { b },
                         }
-                        | Curve2D::Arc {
-                            sense: CurveSense2D::Reversed,
-                            ..
-                        },
-                    ) => Chart::reverse_interval(from, to)?,
-                    _ => (from, to),
+                    }
+                    Curve3D::Circle { frame, radius } | Curve3D::Arc { frame, radius, .. } => {
+                        conic_sense(chart, &frame)?;
+                        let (lo, hi) = match *source {
+                            Curve3D::Arc { angles, .. } => (angles.min, angles.max),
+                            _ => (0., TAU),
+                        };
+                        if from < lo || to > hi {
+                            return Err(invalid("trim interval is outside the source support"));
+                        }
+                        if matches!(source, Curve3D::Circle { .. }) && from == lo && to == hi {
+                            source.clone()
+                        } else {
+                            Curve3D::Arc { frame, radius, angles: ParameterRange { min: from, max: to } }
+                        }
+                    }
+                    _ => {
+                        let chart = Chart::new(chart)?;
+                        chart.spatial(chart.planar(source)?.trim(from, to)?)?
+                    }
                 };
-                self.replace(curve, chart.spatial(c.trim(from, to)?)?)
+                self.replace(curve, edited)
             }
             Fillet2d {
                 incoming,
@@ -345,6 +476,9 @@ impl Staged<'_> {
                 if reverse_outgoing { out.outgoing = out.outgoing.reversed(); }
                 Ok(out)
             }),
+            Chamfer2dDirected { incoming, outgoing, connector, first_setback, second_setback,
+                extend, retained_picks: Some(picks), .. } =>
+                self.chamfer_picked(incoming, outgoing, connector, picks, [first_setback, second_setback], extend),
             Chamfer2dDirected {
                 incoming,
                 outgoing,
@@ -353,6 +487,7 @@ impl Staged<'_> {
                 first_setback,
                 second_setback,
                 extend,
+                retained_picks: None,
             } => self.corner(incoming, outgoing, connector, Chart::new(chart)?, true, |a, b| {
                 chamfer_directed_lines_2d(a, b, first_setback, second_setback, extend)
             }),
@@ -531,7 +666,7 @@ impl Staged<'_> {
                 output_prefix,
             } => self.offset_picked(
                 curve,
-                Chart::new(chart)?,
+                chart,
                 pick,
                 distance,
                 both_sides,

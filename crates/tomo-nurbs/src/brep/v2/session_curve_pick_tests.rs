@@ -146,9 +146,12 @@ fn wave_m1_pick_rejects_split_node_tied_ends_zero_side_and_rolls_back_late_failu
 }
 
 fn authored_scene(locked: bool) -> KernelSessionV2 {
+    attach_source(base(), locked)
+}
+
+fn attach_source(mut s: KernelSessionV2, locked: bool) -> KernelSessionV2 {
     use crate::brep::v2::session_document::*;
     let uuid = |n| DocumentIdV2(format!("00000000-0000-0000-0000-{n:012x}"));
-    let mut s = base();
     let layer = DocumentLayerV2 {
         id: uuid(1),
         name: "Curves".into(),
@@ -223,6 +226,57 @@ fn wave_m1_pick_offset_inherits_layer_without_editing_locked_source() {
 }
 
 #[test]
+fn authored_single_offset_native_preview_matches_one_commit_and_cold_history() {
+    for (distance, pick, y) in [(Some(2.), [4., -1.], -2.), (None, [4., 3.], 3.)] {
+        let mut s = authored_scene(false);
+        let base_revision = s.revision();
+        let before = s.export_checkpoint_json().unwrap();
+        let old_graph = s.document_graph().unwrap().clone();
+        let edit = json!({"operation":"offset_picked","chart":xy(),"curve":"source","distance":distance,
+            "pick":pick,"output_prefix":"off"});
+        let command: KernelCommandV2 = serde_json::from_value(json!({"type":"curve_edit","edits":[edit]})).unwrap();
+        let preview = || KernelCommandV2::Preview {
+            owner: "single-offset".into(), base_revision, edit: Box::new(command.clone()),
+        };
+        let result = s.execute(preview()).unwrap();
+        let KernelOutputV2::Preview { lease, change } = result.output else { panic!("expected Offset preview"); };
+        assert_eq!(change.upserted, [id("off:1")]);
+        assert!(change.removed.is_empty());
+        assert_eq!(change.document_upserted.len(), 1);
+        assert_eq!(s.revision(), base_revision);
+        assert_eq!(s.export_checkpoint_json().unwrap(), before);
+        let expected = segment(0., y, 8., y);
+        let staged = s.preview_entity(&lease, &id("off:1")).unwrap().unwrap().clone();
+        assert_eq!(staged, KernelEntityV2::Curve { id: id("off:1"), curve: expected.clone() });
+        let graph = s.preview_document_graph(&lease).unwrap().unwrap().clone();
+        assert_eq!(&graph.objects[0], &old_graph.objects[0]);
+        assert_eq!(graph.objects[1].layer, old_graph.objects[0].layer);
+        assert_eq!(graph.objects[1].material_source, old_graph.objects[0].material_source);
+        s.execute(KernelCommandV2::CancelPreview { lease }).unwrap();
+        assert_eq!(s.export_checkpoint_json().unwrap(), before);
+
+        let result = s.execute(preview()).unwrap();
+        let KernelOutputV2::Preview { lease, .. } = result.output else { panic!("expected Offset preview"); };
+        s.execute(KernelCommandV2::CommitPreview { lease }).unwrap();
+        assert_eq!(s.revision(), base_revision + 1);
+        assert_eq!(s.document_graph(), Some(&graph));
+        assert_eq!(s.entity(&id("off:1")), Some(&staged));
+        let mut direct = KernelSessionV2::import_checkpoint_json("direct", &before).unwrap();
+        direct.execute(command).unwrap();
+        assert_eq!(direct.entity(&id("off:1")), Some(&staged));
+        assert_eq!(direct.document_graph(), Some(&graph));
+
+        let mut cold = KernelSessionV2::import_checkpoint_json("cold", &s.export_checkpoint_json().unwrap()).unwrap();
+        cold.execute(KernelCommandV2::Undo {}).unwrap();
+        assert!(cold.entity(&id("off:1")).is_none());
+        assert_eq!(cold.document_graph(), Some(&old_graph));
+        cold.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(curve(&cold, "off:1"), expected);
+        assert_eq!(cold.document_graph(), Some(&graph));
+    }
+}
+
+#[test]
 fn wave_m1_pick_trim_multiple_intervals_of_same_curve_one_transaction() {
     let mut s = base();
     let ed = json!({"operation":"trim_picked","chart":xy(),"curve":"source","cutters":["two","six"],
@@ -239,7 +293,37 @@ fn wave_m1_pick_trim_all_intervals_deletes_only_target_one_undo() {
         let old_graph = s.document_graph().cloned();
         let ed = json!({"operation":"trim_picked","chart":xy(),"curve":"source","cutters":["two","six"],
             "pick":[1.,0.],"additional_picks":[[4.,0.],[7.,0.]],"output_prefix":"r"});
-        picked(&mut s, ed).unwrap();
+        let command = serde_json::from_value(json!({"type":"curve_edit","edits":[ed.clone()]})).unwrap();
+        let before = s.export_checkpoint_json().unwrap();
+        let base_revision = s.revision();
+        let preview = s.execute(KernelCommandV2::Preview {
+            owner: "trim-preview".into(),
+            base_revision,
+            edit: Box::new(command),
+        }).unwrap();
+        let KernelOutputV2::Preview { lease, change } = preview.output else { panic!("expected Trim preview"); };
+        assert!(change.upserted.is_empty());
+        assert_eq!(change.removed, [id("source")]);
+        assert!(s.preview_entity(&lease, &id("source")).unwrap().is_none());
+        assert!(s.preview_entity(&lease, &id("two")).unwrap().is_some());
+        if let Some(graph) = &old_graph {
+            assert!(s.preview_document_graph(&lease).unwrap().unwrap().objects.is_empty());
+            assert!(change.document_changed);
+            assert_eq!(change.document_removed, [graph.objects[0].id.clone()]);
+        }
+        assert_eq!(s.revision(), base_revision);
+        assert_eq!(s.export_checkpoint_json().unwrap(), before);
+        s.execute(KernelCommandV2::CancelPreview { lease }).unwrap();
+        assert_eq!(s.document_graph(), old_graph.as_ref());
+        assert!(s.entity(&id("source")).is_some());
+        let committed = picked(&mut s, ed).unwrap();
+        let KernelOutputV2::Edited { change } = committed.output else { panic!("expected one Trim edit"); };
+        assert!(change.upserted.is_empty());
+        assert_eq!(change.removed, [id("source")]);
+        if let Some(graph) = &old_graph {
+            assert_eq!(change.document_removed, [graph.objects[0].id.clone()]);
+        }
+        assert_eq!(s.revision(), base_revision + 1);
         assert!(s.entity(&id("source")).is_none());
         assert!(s.entity(&id("two")).is_some());
         let cp = s.export_checkpoint_json().unwrap();
@@ -247,6 +331,10 @@ fn wave_m1_pick_trim_all_intervals_deletes_only_target_one_undo() {
         cold.execute(KernelCommandV2::Undo {}).unwrap();
         assert_eq!(curve(&cold, "source"), segment(0., 0., 8., 0.));
         assert_eq!(cold.document_graph(), old_graph.as_ref());
+        cold.execute(KernelCommandV2::Redo {}).unwrap();
+        assert!(cold.entity(&id("source")).is_none());
+        assert!(cold.entity(&id("two")).is_some());
+        assert_eq!(cold.document_graph(), s.document_graph());
     }
 }
 
@@ -313,6 +401,47 @@ fn wave_m1_pick_mixed_witness_tampered_pick_graph_or_missing_proof_rejected() {
         );
     }
 }
+#[test]
+fn native_split_keeps_fractional_oblique_seam_and_undo_without_flattening_skew_cutters() {
+    for shift in [0., 1_000_000.] {
+        let at = |x, y, z| p(shift + x, -shift + y, z);
+        let cmd = || serde_json::from_value(json!({"type":"replace_exact","edit":{
+            "operation":"split_batch","targets":["rail"],"cutters":["knife"],"points":[],
+            "chart":xy(),"output_prefix":"section"
+        }})).unwrap();
+        let rail = Curve3D::Line { start: at(0., 0., 0.), end: at(4., 0., 0.) };
+        for z in [0., 1.] {
+            let mut session = create(vec![
+                line("rail", at(0., 0., 0.), at(4., 0., 0.)),
+                line("knife", at(0., -1., z), at(1., 2., z)),
+            ]);
+            let before = session.revision();
+            if z != 0. {
+                assert!(session.execute(cmd()).is_err());
+                assert_eq!(session.revision(), before);
+                assert_eq!(curve(&session, "rail"), rail);
+                continue;
+            }
+            session.execute(cmd()).unwrap();
+            assert_eq!(session.revision(), before + 1);
+            let first = curve(&session, "section:0:0");
+            let Curve3D::Line { start, end: seam } = first
+                else { panic!("expected a native line") };
+            assert_eq!(start, at(0., 0., 0.));
+            assert!(seam.distance(at(1. / 3., 0., 0.)) <= GEOMETRY_TOLERANCE);
+            assert_eq!(curve(&session, "section:0:1"), Curve3D::Line {
+                start: seam, end: at(4., 0., 0.)
+            });
+            let cp = session.export_checkpoint_json().unwrap();
+            let mut cold = KernelSessionV2::import_checkpoint_json("cold", &cp).unwrap();
+            assert_eq!(curve(&cold, "section:0:0"), first);
+            cold.execute(KernelCommandV2::Undo {}).unwrap();
+            assert_eq!(curve(&cold, "rail"), rail);
+            assert!(cold.entity(&id("section:0:0")).is_none());
+        }
+    }
+}
+
 #[test]
 fn wave_m1_pick_mixed_split_linked_and_loose_sources_same_knife_one_cold_undo() {
     let mut s = mixed_scene();
@@ -429,19 +558,26 @@ fn through_point_oblique_offset_without_representable_scalar_distance() {
         line("rail", p(0., 0., 0.), p(4., 4., 0.)),
         line("other", p(0., 0., 0.), p(2., 1., 0.)),
     ]);
-    let cmd = |curve: &str, pick: [f64; 2]| {
+    let cmd = |curve: &str, pick: [f64; 2], prefix: &str| {
         json!({
             "operation":"offset_picked","chart":xy(),"curve":curve,
-            "distance":null,"pick":pick,"output_prefix":"out"
+            "distance":null,"pick":pick,"output_prefix":prefix
         })
     };
     let before = s.export_checkpoint_json().unwrap();
-    // Outside finite line; perpendicular translation not exactly binary64.
-    for bad in [cmd("rail", [10., 12.]), cmd("other", [0., 1.])] {
-        assert!(picked(&mut s, bad).is_err());
-        assert_eq!(s.export_checkpoint_json().unwrap(), before);
-    }
-    picked(&mut s, cmd("rail", [1., 3.])).unwrap();
+    // A point beyond the finite rail is still not on the finite offset.
+    assert!(picked(&mut s, cmd("rail", [10., 12.], "rejected")).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    // The non-dyadic perpendicular translation produces a finite rail
+    // containing the requested point instead of rejecting its representation.
+    picked(&mut s, cmd("other", [0., 1.], "first")).unwrap();
+    assert!(matches!(curve(&s, "first:1"), Curve3D::Line { start, end }
+        if start.distance(p(-0.4, 0.8, 0.)) < 1e-9
+        && end.distance(p(1.6, 1.8, 0.)) < 1e-9
+        && (end - start).cross(p(0., 1., 0.) - start).length() < 1e-9));
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    assert!(s.entity(&id("first:1")).is_none());
+    picked(&mut s, cmd("rail", [1., 3.], "out")).unwrap();
     assert_eq!(curve(&s, "out:1"), segment(-1., 1., 3., 5.));
     assert_eq!(curve(&s, "rail"), segment(0., 0., 4., 4.));
     assert_eq!(curve(&s, "other"), segment(0., 0., 2., 1.));
@@ -576,7 +712,7 @@ fn picked_both_sides_late_collision_and_retired_id_are_atomic() {
 }
 
 #[test]
-fn picked_both_sides_refuses_unsupported_inputs_without_one_sided_write() {
+fn picked_both_sides_rejects_invalid_pairs_without_one_sided_write() {
     let mut s = authored_scene(false);
     let before = s.export_checkpoint_json().unwrap();
     for ed in [
@@ -593,7 +729,9 @@ fn picked_both_sides_refuses_unsupported_inputs_without_one_sided_write() {
     assert_eq!(locked.export_checkpoint_json().unwrap(), pre);
     let mut circles = create(vec![circle("source", 0., 0., 4.)]);
     let pre = circles.export_checkpoint_json().unwrap();
-    assert!(picked(&mut circles, picked_pair(Some(1.), [2., 2.])).is_err());
+    // A valid circular pair is covered by the analytic preview tests;
+    // an inner radius of zero still rejects the entire pair.
+    assert!(picked(&mut circles, picked_pair(Some(4.), [2., 2.])).is_err());
     assert_eq!(circles.export_checkpoint_json().unwrap(), pre);
 }
 
@@ -721,4 +859,75 @@ fn picked_both_sides_resolves_nonempty_child_layer_material_and_parent_lock() {
     assert_eq!(cold.document_graph(), Some(&original));
     cold.execute(KernelCommandV2::Redo {}).unwrap();
     assert_eq!(cold.document_graph(), Some(&current));
+}
+
+#[test]
+fn conic_both_sides_preview_commits_two_analytic_curves_on_source_layer() {
+    let center = p(1., 2., 7.);
+    let plane = Plane { origin: center, ..Plane::xy() };
+    let reverse = Plane { y_axis: -plane.y_axis, normal: -plane.normal, ..plane };
+    let swept = ParameterRange { min: 5.9, max: 7.1 };
+    for (source, radii) in [
+        (Curve3D::Circle { frame: plane, radius: 4. }, [2.5, 5.5]),
+        (Curve3D::Arc { frame: reverse, radius: 4., angles: swept }, [5.5, 2.5]),
+    ] {
+        for (pick, opposite) in [([2., 2.], [8., 2.]), ([8., 2.], [2., 2.])] {
+            let mut s = attach_source(create(vec![
+                KernelEntityV2::Curve { id: id("source"), curve: source.clone() },
+            ]), false);
+            let before = s.export_checkpoint_json().unwrap();
+            let graph = s.document_graph().unwrap().clone();
+
+            // A collapsed inner radius and an on-curve pick never publish
+            // the outer half or create a history revision.
+            for (distance, cursor) in [(Some(4.), pick), (Some(1.5), [5., 2.]), (None, pick)] {
+                assert!(picked(&mut s, picked_pair(distance, cursor)).is_err());
+                assert_eq!(s.export_checkpoint_json().unwrap(), before);
+            }
+            let edit = serde_json::from_value(json!({
+                "type":"curve_edit","edits":[picked_pair(Some(1.5), pick)]
+            })).unwrap();
+            let KernelOutputV2::Preview { lease, .. } = s.execute(KernelCommandV2::Preview {
+                owner: "pair".into(), base_revision: s.revision(), edit: Box::new(edit),
+            }).unwrap().output else { panic!("expected an actual graph-bound preview"); };
+            assert_eq!(s.document_graph(), Some(&graph));
+            assert!(s.entity(&id("pair:1")).is_none() && s.entity(&id("pair:2")).is_none());
+            let ids = [id("pair:1"), id("pair:2")];
+            let rows = s.bound_offset_preview_rows(&lease, &ids).unwrap().unwrap();
+            assert_eq!(rows[0], &graph.objects[0]);
+            assert!(rows[1..].iter().all(|row| row.layer == rows[0].layer));
+            assert!(s.bound_offset_preview_rows(&lease, &[ids[1].clone(), ids[0].clone()]).unwrap().is_none());
+            for (p, expected) in [
+                (pick, OffsetPreviewSideV2::Same),
+                (opposite, OffsetPreviewSideV2::Opposite),
+                ([5., 2.], OffsetPreviewSideV2::Zero),
+            ] {
+                assert_eq!(s.query_offset_preview_side(&lease, &id("source"), p).unwrap(), expected);
+            }
+            let revision = s.revision();
+            s.execute(KernelCommandV2::CommitPreview { lease }).unwrap();
+            assert_eq!(s.revision(), revision + 1);
+            let after = s.document_graph().unwrap().clone();
+            assert_eq!(after.objects.len(), 3);
+            assert_eq!(after.objects[0], graph.objects[0]);
+            assert_eq!(curve(&s, "source"), source);
+            for (key, radius) in ["pair:1", "pair:2"].into_iter().zip(radii) {
+                let expected = match source {
+                    Curve3D::Circle { frame, .. } => Curve3D::Circle { frame, radius },
+                    Curve3D::Arc { frame, angles, .. } => Curve3D::Arc { frame, angles, radius },
+                    _ => unreachable!(),
+                };
+                assert_eq!(curve(&s, key), expected);
+            }
+            let cp = s.export_checkpoint_json().unwrap();
+            let mut cold = KernelSessionV2::import_checkpoint_json("conic-pair", &cp).unwrap();
+            cold.execute(KernelCommandV2::Undo {}).unwrap();
+            assert_eq!(cold.document_graph(), Some(&graph));
+            assert!(ids.iter().all(|id| cold.entity(id).is_none()));
+            cold.execute(KernelCommandV2::Redo {}).unwrap();
+            assert_eq!(cold.document_graph(), Some(&after));
+            assert_eq!(curve(&cold, "pair:1"), curve(&s, "pair:1"));
+            assert_eq!(curve(&cold, "pair:2"), curve(&s, "pair:2"));
+        }
+    }
 }

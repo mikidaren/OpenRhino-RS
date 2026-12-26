@@ -60,13 +60,39 @@ fn directed_side(start: P, end: P, pick: P) -> Result<i8> {
     let qy = d(pick[1])?.sub(y)?;
     Ok(dx.mul(qy)?.sub(dy.mul(qx)?)?.significand.signum() as i8)
 }
+fn conic_pick(frame: KernelLocalPlaneV2, source: &Plane, pick: P) -> Result<(f64, RigidPlacement, P, f64)> {
+    let sense = conic_sense(frame, source)?;
+    let plane = rigid_plane(frame)?;
+    let center = plane.local_point(source.origin).map_err(|_| invalid("unrepresentable circular pick"))?;
+    let q = delta(pick, [center.x, center.y]);
+    let radial = length(q);
+    if !radial.is_finite() {
+        return Err(invalid("nonfinite circular pick"));
+    }
+    Ok((sense, plane, q, radial))
+}
+
+fn conic_side(sense: f64, radius: f64, radial: f64) -> i8 {
+    let difference = (radius - radial) * sense;
+    if difference.abs() <= GEOMETRY_TOLERANCE { 0 } else { difference.signum() as i8 }
+}
+
 impl KernelSessionV2 {
     fn native_offset_side(&self, source: &EntityIdV2, frame: KernelLocalPlaneV2, pick: P) -> Result<i8> {
-        let Some(KernelEntityV2::Curve { curve: Curve3D::Line { start, end }, .. }) = self.entity(source) else {
-            return Err(unsupported("offset side certificate requires a native line"));
-        };
-        let chart = Chart::new(frame)?;
-        directed_side(chart.project(*start)?, chart.project(*end)?, pick)
+        match self.entity(source) {
+            Some(KernelEntityV2::Curve { curve: Curve3D::Line { start, end }, .. }) => {
+                let chart = UnaryChart::for_line(frame, *start, *end)?;
+                directed_side(chart.project(*start)?, chart.project(*end)?, chart.pick(pick))
+            }
+            Some(KernelEntityV2::Curve {
+                curve: Curve3D::Circle { frame: source_frame, radius }
+                    | Curve3D::Arc { frame: source_frame, radius, .. }, ..
+            }) => {
+                let (sense, _, _, radial) = conic_pick(frame, source_frame, pick)?;
+                Ok(conic_side(sense, *radius, radial))
+            }
+            _ => Err(unsupported("offset side certificate requires a native line, circle or arc")),
+        }
     }
     pub(in crate::brep::v2::session) fn freeze_offset_side(&self, cmd: &KernelCommandV2) -> Option<OffsetPairSideWitness> {
         let KernelCommandV2::CurveEdit { edits } = cmd else { return None };
@@ -248,69 +274,103 @@ impl Staged<'_> {
     pub(super) fn offset_picked(
         &mut self,
         id: EntityIdV2,
-        chart: Chart,
+        frame: KernelLocalPlaneV2,
         pick: P,
         distance: Option<f64>,
         both_sides: bool,
         prefix: EntityIdV2,
     ) -> Result<()> {
+        use crate::brep::v2::curve_2d::{offset_curve_2d, offset_extensions::offset_through_point_2d};
         finite(pick)?;
         valid_id(&prefix.0, "offset output prefix")?;
         let linked = self.pick_row(&id)?.cloned();
-        if both_sides {
-            let d = distance
-                .filter(|v| v.is_finite() && *v > 0.)
-                .ok_or_else(|| invalid("BothSides requires a positive fixed distance"))?;
-            if !matches!(self.source(&id)?, Curve3D::Line { .. }) {
-                return Err(unsupported(
-                    "picked BothSides requires one native straight line",
-                ));
-            }
-            let source = [self.primitive_pick_source(&id, &chart)?];
-            // Even a symmetric offset cannot confirm an ambiguous pick on the
-            // source. The actual sign must not exchange the two persistent IDs.
-            signed_side(&source, pick)?;
-            let [left, right] = offset_both_sides_2d(&source, false, d, OffsetCorner2D::Sharp)?;
-            let ([left], [right]) = (left.as_slice(), right.as_slice()) else {
-                return Err(unsupported("expected one exact line per offset side"));
-            };
-            let lines = [
-                chart.spatial((*left).into())?,
-                chart.spatial((*right).into())?,
-            ];
-            // Staged creations, graph rows and UUID candidates are published
-            // together or discarded together (including a late :2 collision).
-            for (i, line) in lines.into_iter().enumerate() {
-                let out = EntityIdV2(format!("{}:{}", prefix.0, i + 1));
-                self.create(out.clone(), line)?;
-                if let Some(src) = &linked {
-                    self.add_linked_pick(src, out, false)?;
+        let source = self.source(&id)?;
+        if distance.is_some_and(|d| !d.is_finite() || d <= 0.) {
+            return Err(invalid("expected positive offset distance or ThroughPoint"));
+        }
+        let output = if let Curve3D::Line { start, end } = *source {
+            let chart = UnaryChart::for_line(frame, start, end)?;
+            let line = chart.line(start, end)?;
+            let Curve2D::Line { start, end } = line else { unreachable!("unary line solver") };
+            let pick = chart.pick(pick);
+            let sign = directed_side(start, end, pick)?;
+            if sign == 0 { return Err(invalid("side pick lies on source")); }
+            let apply = |d| chart.spatial_line(offset_curve_2d(line, d)?);
+            match (both_sides, distance) {
+                (true, Some(d)) => vec![apply(d)?, apply(-d)?],
+                (true, None) => return Err(invalid("BothSides requires a positive fixed distance")),
+                (false, Some(d)) => vec![apply(d * f64::from(sign))?],
+                (false, None) => {
+                    let out = if let Ok(exact) = offset_through_point_2d(line, pick) {
+                        chart.spatial_line(exact)?
+                    } else {
+                        let (t, side, _) = projected(start, end, pick)?;
+                        if !(0. ..=1.).contains(&t) {
+                            return Err(invalid("through-point foot lies outside finite rail"));
+                        }
+                        if side.abs() <= GEOMETRY_TOLERANCE {
+                            return Err(invalid("through-point offset is below model tolerance"));
+                        }
+                        apply(side)?
+                    };
+                    vec![out]
                 }
             }
-            return Ok(());
-        }
-        let closed = match self.source(&id)? {
-            Curve3D::Circle { .. } => true,
-            Curve3D::NurbsCurve { curve } => curve.closed,
-            _ => false,
-        };
-        let cs = self.offset_primitives(std::slice::from_ref(&id), &chart, closed)?;
-        let side = signed_side(&cs, pick)?;
-        let out = match distance {
-            Some(d) if d.is_finite() && d > 0. => {
-                offset_chain_2d(&cs, closed, side * d, OffsetCorner2D::Sharp)?
+        } else if let Curve3D::Circle { frame: source_frame, radius }
+                    | Curve3D::Arc { frame: source_frame, radius, .. } = *source {
+            let (sense, plane, q, radial) = conic_pick(frame, &source_frame, pick)?;
+            if conic_side(sense, radius, radial) == 0 {
+                return Err(invalid("side pick lies on source"));
             }
-            None => offset_chain_through_point_2d(&cs, closed, pick, OffsetCorner2D::Sharp)?,
-            _ => return Err(invalid("expected positive offset distance or ThroughPoint")),
+            let at_radius = |next| {
+                if next == radius { return Err(unsupported("offset radius change is not representable")); }
+                conic_with_radius(source, next)
+            };
+            if both_sides {
+                let d = distance.ok_or_else(|| invalid("BothSides requires a positive fixed distance"))?;
+                // Persistent IDs are in the source's left/right order,
+                // independent of which side the pointer selects.
+                vec![at_radius(radius - sense * d)?, at_radius(radius + sense * d)?]
+            } else {
+                if distance.is_none() {
+                    if let Curve3D::Arc { angles, .. } = *source {
+                        let chart = plane.frame();
+                        let v = chart.x_axis * q[0] + chart.y_axis * q[1];
+                        let x = v.dot(source_frame.x_axis);
+                        let y = v.dot(source_frame.y_axis);
+                        let (sin, cos) = angles.min.sin_cos();
+                        let phase = (y * cos - x * sin).atan2(x * cos + y * sin);
+                        let angular_tol = GEOMETRY_TOLERANCE / radius;
+                        if phase.abs() > angular_tol && phase.rem_euclid(TAU) > angles.max - angles.min + angular_tol {
+                            return Err(invalid("through-point outside authored arc interval"));
+                        }
+                    }
+                }
+                let next = distance.map_or(radial, |d| radius + d * (radial - radius).signum());
+                vec![at_radius(next)?]
+            }
+        } else if both_sides {
+            return Err(unsupported("picked BothSides requires a native line, circle or arc"));
+        } else {
+            let chart = Chart::new(frame)?;
+            let closed = matches!(source, Curve3D::NurbsCurve { curve } if curve.closed);
+            let cs = self.offset_primitives(std::slice::from_ref(&id), &chart, closed)?;
+            let side = signed_side(&cs, pick)?;
+            let out = match distance {
+                Some(d) => offset_chain_2d(&cs, closed, side * d, OffsetCorner2D::Sharp)?,
+                None => offset_chain_through_point_2d(&cs, closed, pick, OffsetCorner2D::Sharp)?,
+            };
+            vec![match out.as_slice() {
+                [only] => chart.spatial((*only).into())?,
+                _ => chart.line_chain(out.into_iter().map(Into::into).collect(), closed)?,
+            }]
         };
-        let spatial = match out.as_slice() {
-            [only] => chart.spatial((*only).into())?,
-            _ => chart.line_chain(out.into_iter().map(Into::into).collect(), closed)?,
-        };
-        let out = EntityIdV2(format!("{}:1", prefix.0));
-        self.create(out.clone(), spatial)?;
-        if let Some(src) = linked {
-            self.add_linked_pick(&src, out, false)?;
+        for (i, curve) in output.into_iter().enumerate() {
+            let out = EntityIdV2(format!("{}:{}", prefix.0, i + 1));
+            self.create(out.clone(), curve)?;
+            if let Some(src) = &linked {
+                self.add_linked_pick(src, out, false)?;
+            }
         }
         Ok(())
     }

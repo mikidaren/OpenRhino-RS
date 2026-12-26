@@ -1,4 +1,4 @@
-//! Narrow projection permission for one material-/layer-owned two-sided native line.
+//! Narrow projection permission for one material-/layer-owned two-sided native analytic curve.
 //! Never authorize unrelated graph edits or publish a shadow graph during preview.
 use super::*;
 use session_document::{DocumentGeometryV2, DocumentObjectModeV2, DocumentObjectV2, DocumentOwnerV2};
@@ -23,7 +23,9 @@ impl EntityEdit {
         if left.id==right.id || [left,right].iter().any(|new| a.objects.iter().any(|r|r.id==new.id)){return None;}
         for (i,(r,d)) in [left,right].into_iter().zip(&self.records).enumerate(){
             if entity(r)!=Some(&d.id) || d.id.0!=format!("{}:{}",prefix.0,i+1) || d.before.is_some()
-                || !matches!(d.after.as_deref(),Some(KernelEntityV2::Curve{curve:Curve3D::Line{..},..}))
+                || !matches!(d.after.as_deref(),Some(KernelEntityV2::Curve {
+                    curve: Curve3D::Line { .. } | Curve3D::Circle { .. } | Curve3D::Arc { .. }, ..
+                }))
                 || r.owner!=src.owner || r.mode!=src.mode || r.name!=src.name || r.layer!=src.layer
                 || r.material!=src.material || r.material_source!=src.material_source {return None;}
         }

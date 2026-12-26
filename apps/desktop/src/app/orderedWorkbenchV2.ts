@@ -1,9 +1,9 @@
 import type {M2Tool} from "./m2ToolPortsV2";
 import type {ExactPickGroupV2,createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
 import type {KernelDisplayPickV2,KernelReadProjectionV2} from "./kernelReadProjectionV2";
-import type {ExactCurvePickV2} from "../viewport/kernelReadDisplay";
+import type {ExactCurvePickV2,ExactCurveHitV2} from "../viewport/kernelReadDisplay";
 import type {bindKernelViewportV2} from "./kernelViewportV2";
-import {createOrderedExactEditV2,type EditHit,type OffsetSourceV2} from "./orderedExactEditV2";
+import {createOrderedExactEditV2,isOffsetPairCurveV2,type EditHit,type OffsetSourceV2} from "./orderedExactEditV2";
 
 type Snapshot=ReturnType<ReturnType<typeof createExactInteractionSelectionV2>["get"]>;
 type Binding=ReturnType<typeof bindKernelViewportV2>;
@@ -12,12 +12,12 @@ type PointPick=Readonly<{kind:"point";entityId:string;documentId:string;revision
 /** Only a correlated committed projection, including exact-base merged deltas, is authoritative. */
 export function classifyOffsetSourceV2(view:KernelReadProjectionV2|undefined,id:string):OffsetSourceV2 {
   if(!view||view.documentGraph?.status==="unavailable")return "unknown";
+  const row=view.curveCaches?.find(v=>v.entityId===id);
   if(view.documentGraph?.status==="ready"){
-    if(view.documentGraph.objects.some(row=>row.entityId===id))return view.curveCaches?.find(v=>v.entityId===id)?.representation==="line"?"bound":"unsupported";
+    if(view.documentGraph.objects.some(object=>object.entityId===id))return isOffsetPairCurveV2(row)?"bound":"unsupported";
     if(view.documentGraph.sourceOmissions.length)return "unknown";
   }
-  const row=view.curveCaches?.find(v=>v.entityId===id);
-  return !row?"unknown":row.representation==="line"?"loose":"unsupported";
+  return !row?"unknown":isOffsetPairCurveV2(row)?"loose":"unsupported";
 }
 export function orderedWorkbenchV2(ports:Omit<Parameters<typeof createOrderedExactEditV2>[0],"selected">&{
   makeExtra?(selected:()=>EditHit[]):M2Tool;
@@ -56,7 +56,8 @@ export function orderedWorkbenchV2(ports:Omit<Parameters<typeof createOrderedExa
     pick:(...args:Parameters<typeof m1.pick>)=>m2?.active()?m2.pick(args[0]):m1.pick(...args),
     pickGroup:(...args:Parameters<typeof m1.pickGroup>)=>m2?.active()?!!m2.pickGroup?.(...args):m1.pickGroup(...args)};
   const pickPoint=(pick:PointPick,mode:"replace"|"add"|"remove"|"toggle")=>tool.pickGroup([point(pick)],mode);
-  return {...tool,pickPoint,settled:m1.settled,
+  return {...tool,pickPoint,settled:m1.settled,trimPicking:m1.trimPicking,invalidateTrim:m1.invalidateTrim,
+    hoverTrim:(hit?:ExactCurveHitV2)=>m1.hoverTrim(hit?curve(hit.pick):undefined,hit?.point),
     pickBody:(pick:KernelDisplayPickV2)=>tool.pick(body(pick)),
     pickCurve:(pick:ExactCurvePickV2,world?:KernelReadProjectionV2["caches"][number]["placement"]["origin"])=>tool.pick(curve(pick),world),
     marquee(group:Group,mode:"replace"|"add"|"remove"|"toggle"){

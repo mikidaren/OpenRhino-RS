@@ -204,6 +204,13 @@ impl From<KernelExtendModeV2> for ExtendMode2D {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self", tag = "operation", deny_unknown_fields)]
 pub enum KernelCurveEditV2 {
+    #[serde(rename = "rebuild_curves")]
+    RebuildCurves {
+        #[serde(deserialize_with = "read_bounded")]
+        sources: Vec<EntityIdV2>,
+        count: usize,
+        degree: usize,
+    },
     #[serde(rename = "offset_2d")]
     Offset2d {
         curve: EntityIdV2,
@@ -277,6 +284,9 @@ pub enum KernelCurveEditV2 {
         first_setback: f64,
         second_setback: f64,
         extend: bool,
+        /// World-space retained-side hints in operand order.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        retained_picks: Option<[Vec3; 2]>,
     },
     /// Preserve originals; optional reversal is exact. Genuine gaps are not snapped.
     #[serde(rename = "join_curves_oriented")]
@@ -492,6 +502,86 @@ fn cardinal(v: Vec3) -> Option<(usize, f64)> {
     (0..3).find_map(|i| {
         (a[i].abs() == 1. && (0..3).all(|j| i == j || a[j] == 0.)).then_some((i, a[i]))
     })
+}
+
+/// A rigid local chart for one source, without changing the coordinate or
+/// topology predicates used by multi-operand edits.
+struct UnaryChart {
+    placement: RigidPlacement,
+    pick_shift: [f64; 2],
+}
+
+fn rigid_plane(input: KernelLocalPlaneV2) -> Result<RigidPlacement> {
+    RigidPlacement::try_from(Plane::from(input)).map_err(|_| invalid("expected a finite right-handed orthonormal chart"))
+}
+
+impl UnaryChart {
+    fn for_line(input: KernelLocalPlaneV2, start: Vec3, end: Vec3) -> Result<Self> {
+        let chart = rigid_plane(input)?;
+        let mut frame = chart.frame();
+        let local = chart.local_point(start).map_err(|_| invalid("unrepresentable line anchor"))?;
+        let anchored = Chart::new(input).and_then(|c| {
+            c.project(start)?;
+            c.project(end)?;
+            Ok(())
+        }).is_err();
+        let pick_shift = if anchored {
+            frame.origin = start;
+            [local.x, local.y]
+        } else { [0., 0.] };
+        let placement = RigidPlacement::try_from(frame).map_err(|_| invalid("invalid line frame"))?;
+        let delta = end - start;
+        if delta.dot(frame.normal).abs() > GEOMETRY_TOLERANCE {
+            return Err(unsupported("line direction is outside the work plane"));
+        }
+        Ok(Self { placement, pick_shift })
+    }
+
+    fn project(&self, point: Vec3) -> Result<[f64; 2]> {
+        let p = self.placement.local_point(point).map_err(|_| invalid("unrepresentable local line point"))?;
+        Ok([p.x, p.y])
+    }
+
+    fn pick(&self, point: [f64; 2]) -> [f64; 2] {
+        [point[0] - self.pick_shift[0], point[1] - self.pick_shift[1]]
+    }
+
+    fn line(&self, start: Vec3, end: Vec3) -> Result<Curve2D> {
+        Ok(Curve2D::Line { start: self.project(start)?, end: self.project(end)? })
+    }
+
+    fn lift(&self, point: [f64; 2]) -> Result<Vec3> {
+        let local = Vec3::new(point[0], point[1], 0.);
+        let world = self.placement.world_point(local).map_err(|_| invalid("unrepresentable world line point"))?;
+        let roundtrip = self.placement.local_point(world).map_err(|_| invalid("unrepresentable local line point"))?;
+        if roundtrip.distance(local) > GEOMETRY_TOLERANCE {
+            return Err(unsupported("line edit exceeds model precision at this location"));
+        }
+        Ok(world)
+    }
+
+    fn spatial_line(&self, line: Curve2D) -> Result<Curve3D> {
+        let Curve2D::Line { start, end } = line else { unreachable!("unary line solver") };
+        Ok(Curve3D::Line { start: self.lift(start)?, end: self.lift(end)? })
+    }
+}
+
+fn conic_sense(input: KernelLocalPlaneV2, frame: &Plane) -> Result<f64> {
+    let normal = rigid_plane(input)?.frame().normal;
+    if normal.cross(frame.normal).length() > GEOMETRY_TOLERANCE {
+        return Err(unsupported("curve plane is not parallel to the work plane"));
+    }
+    Ok(normal.dot(frame.normal).signum())
+}
+
+fn conic_with_radius(source: &Curve3D, radius: f64) -> Result<Curve3D> {
+    let output = match *source {
+        Curve3D::Circle { frame, .. } => Curve3D::Circle { frame, radius },
+        Curve3D::Arc { frame, angles, .. } => Curve3D::Arc { frame, radius, angles },
+        _ => unreachable!("analytic circular source"),
+    };
+    checked_import_curve(&output)?;
+    Ok(output)
 }
 
 /// Certify a rigid planar chart using signed coordinate permutations so all

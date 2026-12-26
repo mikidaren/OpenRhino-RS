@@ -36,6 +36,11 @@ pub enum ExactReplacementV2 {
         sources: Vec<EntityIdV2>,
         output_prefix: String,
     },
+    ExplodeCurves {
+        #[serde(deserialize_with = "session_curve_edit::replacement::bounded")]
+        sources: Vec<EntityIdV2>,
+        output_prefix: String,
+    },
     WireCut {
         wire: EntityIdV2,
         #[serde(deserialize_with = "session_curve_edit::replacement::bounded")]
@@ -118,6 +123,8 @@ impl KernelSessionV2 {
                 self.prepare_architect_curve_replacement(sources, output_prefix, Some((chart, radius))),
             ExactReplacementV2::CloseCurve { sources, output_prefix } =>
                 self.prepare_architect_curve_replacement(sources, output_prefix, None),
+            ExactReplacementV2::ExplodeCurves { sources, output_prefix } =>
+                self.prepare_explode_polylines(sources, output_prefix),
             ExactReplacementV2::WireCut { wire, targets, direction, depth, both_sides, keep_all, output_prefix } =>
                 self.prepare_wire_cut(wire, targets, direction, depth, both_sides, keep_all, output_prefix),
             ExactReplacementV2::Join {
@@ -329,6 +336,42 @@ impl KernelSessionV2 {
         }
     }
 
+    fn prepare_explode_polylines(&self, sources: Vec<EntityIdV2>, prefix: String) -> Result<Option<EntityEdit>> {
+        if sources.is_empty() || !distinct(&sources) {
+            return Err(invalid("Explode requires distinct sources"));
+        }
+        valid_id(&prefix, "explode output prefix")?;
+        let mut parts = Vec::new();
+        let mut changed = Vec::new();
+        // Cold replay charges both inserted segments and each retired source.
+        let mut records_left = MAX_IMPORT_BATCH_BODIES;
+        for (i, source) in sources.into_iter().enumerate() {
+            let Some(KernelEntityV2::Curve { curve: Curve3D::NurbsCurve { curve }, .. }) = self.entity(&source) else {
+                if self.entity(&source).is_none() { return Err(KernelSessionErrorV2::MissingEntity(source)); }
+                continue; // A line, conic, point or body is not a polyline.
+            };
+            if curve.degree != 1 { continue; }
+            // Each nonempty degree-one rational span is exactly the line between
+            // its two poles, also for non-unit weights and periodic seams.
+            let segments = curve.control_points.windows(2).enumerate()
+                .filter(|(j, poles)| curve.knots[j + 1] < curve.knots[j + 2] && poles[0].pos != poles[1].pos)
+                .take(MAX_IMPORT_BATCH_BODIES)
+                .enumerate().map(|(j, (_, poles))| KernelEntityV2::Curve {
+                    id: EntityIdV2(format!("{prefix}:{i}:{j}")),
+                    curve: Curve3D::Line { start: poles[0].pos, end: poles[1].pos },
+                }).collect::<Vec<_>>();
+            if segments.len() > 1 {
+                records_left = records_left.checked_sub(1 + segments.len())
+                    .ok_or_else(|| invalid("Explode exceeds the native history batch capacity"))?;
+                changed.push(source.clone());
+                parts.push((vec![source], segments, vec![]));
+            }
+        }
+        if parts.is_empty() { return Ok(None); }
+        self.check_exact_edit_access(&changed)?;
+        self.finish_replacement_parts_with_limit(parts, MAX_IMPORT_BATCH_BODIES)
+    }
+
     pub(super) fn check_exact_edit_access(&self, ids: &[EntityIdV2]) -> Result<()> {
         let Some(g) = self.document_graph() else {
             return Ok(());
@@ -362,6 +405,9 @@ impl KernelSessionV2 {
         self.finish_replacement_parts(vec![(sources.to_vec(), outputs, object_ids)])
     }
     pub(super) fn finish_replacement_parts(&self, parts: Vec<Part>) -> Result<Option<EntityEdit>> {
+        self.finish_replacement_parts_with_limit(parts, 256)
+    }
+    fn finish_replacement_parts_with_limit(&self, parts: Vec<Part>, output_limit: usize) -> Result<Option<EntityEdit>> {
         let mut graph = self.document_graph().cloned();
         let mut records = Vec::new();
         let mut ids = BTreeSet::new();
@@ -373,7 +419,7 @@ impl KernelSessionV2 {
                 || src.len() > 256
                 || !distinct(&src)
                 || outputs.is_empty()
-                || outputs.len() > 256
+                || outputs.len() > output_limit
             {
                 return Err(invalid("invalid replacement arity"));
             }

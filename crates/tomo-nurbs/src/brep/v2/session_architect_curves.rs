@@ -4,8 +4,11 @@ use super::session_curve_edit::Chart;
 use super::*;
 use crate::brep::v2::{
     command::KernelLocalPlaneV2,
-    curve_2d::{corner_join::fillet_corners_2d, Curve2D},
-    session_curve_create::create_nurbs,
+    curve_2d::{
+        corner_join::{fillet_corners_2d, fillet_polyline, PolylineFillet},
+        Curve2D,
+    },
+    session_curve_create::{create_nurbs, validate_analytic},
 };
 use crate::curve::NurbsCurve;
 use serde::{Deserialize, Serialize};
@@ -124,6 +127,41 @@ impl Quad {
         self.p.push(ctrl(end, self.w));
         self.end = end;
     }
+    fn fillet(&mut self, corner: PolylineFillet, end: Vec3, radius: f64) -> Result<()> {
+        // The original vertex is the tangent intersection for a single span.
+        // Use it directly at small turns, avoiding subtraction of huge radial
+        // coordinates for a shallow turn with a large radius.
+        if corner.turn <= std::f64::consts::FRAC_PI_2 {
+            self.p.push(ctrl(corner.vertex, (corner.turn * 0.5).cos()));
+            self.p.push(ctrl(end, 1.));
+        } else {
+            let x = corner.incoming.cross(corner.normal).normalize();
+            let frame = tomo_geom::Plane {
+                origin: x * -radius,
+                x_axis: x,
+                y_axis: corner.incoming,
+                normal: corner.normal,
+            };
+            let basis = NurbsCurve::arc_on_plane(frame, radius, 0., corner.turn.to_degrees())
+                .map_err(BrepV2Error::from)?;
+            let last = basis.control_points.len() - 1;
+            for (i, q) in basis.control_points.into_iter().enumerate() {
+                let p = match i {
+                    0 => self.end,
+                    i if i == last => end,
+                    _ => self.end + q.pos,
+                };
+                if !((p - self.end).distance(q.pos) <= GEOMETRY_TOLERANCE) {
+                    return Err(bad("fillet arc cannot be represented at model precision"));
+                }
+                if i != 0 {
+                    self.p.push(ctrl(p, q.weight));
+                }
+            }
+        }
+        self.end = end;
+        Ok(())
+    }
     fn finish(self, closed: bool) -> Result<Curve3D> {
         let n = (self.p.len() - 1) / 2;
         let mut knots = vec![0.; 3];
@@ -134,15 +172,7 @@ impl Quad {
         Ok(create_nurbs(2, knots, self.p, closed)?)
     }
 }
-fn round(curve: &Curve3D, chart: &Chart, radius: f64) -> Result<Curve3D> {
-    let Curve3D::NurbsCurve { curve: c } = curve else {
-        return Err(unsupported("FilletCorners requires an authored polyline"));
-    };
-    if !check_poly(c) || c.control_points.len() > 256 {
-        return Err(unsupported(
-            "expected a bounded clamped unit-weight linear polyline",
-        ));
-    }
+fn round_quarters(c: &NurbsCurve, chart: &Chart, radius: f64) -> Result<Curve3D> {
     let uv = c
         .control_points
         .iter()
@@ -197,6 +227,32 @@ fn round(curve: &Curve3D, chart: &Chart, radius: f64) -> Result<Curve3D> {
     }
     path.finish(c.closed)
 }
+fn round(curve: &Curve3D, chart: KernelLocalPlaneV2, radius: f64) -> Result<Curve3D> {
+    let Curve3D::NurbsCurve { curve: c } = curve else {
+        return Err(unsupported("FilletCorners requires an authored polyline"));
+    };
+    if !check_poly(c) {
+        return Err(unsupported("expected a clamped unit-weight linear polyline"));
+    }
+    // Journals replay the command: retain the original exact controls, knots
+    // and weights whenever the previous implementation succeeded.
+    if let Ok(result) = Chart::new(chart).and_then(|chart| round_quarters(c, &chart, radius)) {
+        return Ok(result);
+    }
+    let vertices = c.control_points.iter().map(|c| c.pos).collect::<Vec<_>>();
+    let rounded = fillet_polyline(&vertices, radius, c.closed, GEOMETRY_TOLERANCE)?;
+    let mut path = Quad::new(rounded.lines[0][0]);
+    for (i, &[start, end]) in rounded.lines.iter().enumerate() {
+        if start != end {
+            path.line(end)?;
+        }
+        if let Some(corner) = rounded.after[i] {
+            let next = rounded.lines[(i + 1) % rounded.lines.len()][0];
+            path.fillet(corner, next, radius)?;
+        }
+    }
+    path.finish(c.closed)
+}
 fn transverse(c: &NurbsCurve) -> Result<bool> {
     let o = c.control_points[0].pos;
     let axis = c
@@ -217,44 +273,65 @@ fn transverse(c: &NurbsCurve) -> Result<bool> {
         .map(|p| (p.pos - o).cross(axis).length())
         .any(|n| n.is_finite() && n > GEOMETRY_TOLERANCE))
 }
+fn close_quarter_arc(
+    frame: tomo_geom::Plane,
+    radius: f64,
+    angles: crate::brep::v2::ParameterRange,
+) -> Result<Curve3D> {
+    // Preserve the original exact quarter-arc basis on historical inputs.
+    let q = std::f64::consts::FRAC_PI_2;
+    let k = |a: f64| {
+        (-8i32..=8)
+            .find(|&i| i as f64 * q == a)
+            .ok_or_else(|| unsupported("CloseCrv arc requires quarter-turn endpoints"))
+    };
+    let a = k(angles.min)?;
+    let b = k(angles.max)?;
+    if !(1..=3).contains(&(b - a)) {
+        return Err(bad("expected an open arc, not a full turn"));
+    }
+    let ch = Chart::new(KernelLocalPlaneV2 {
+        origin: frame.origin,
+        x_axis: frame.x_axis,
+        y_axis: frame.y_axis,
+        normal: frame.normal,
+    })?;
+    let radial = |i: i32| {
+        [[radius, 0.], [0., radius], [-radius, 0.], [0., -radius]][i.rem_euclid(4) as usize]
+    };
+    let start = ch.lift(radial(a))?;
+    let mut out = Quad::new(start);
+    for i in a..b {
+        let u = radial(i);
+        let v = radial(i + 1);
+        out.quarter(ch.lift([u[0] + v[0], u[1] + v[1]])?, ch.lift(v)?);
+    }
+    out.line(start)?;
+    out.finish(true)
+}
+
 fn close(curve: &Curve3D) -> Result<Curve3D> {
-    if let Curve3D::Arc {
-        frame,
-        radius,
-        angles,
-    } = curve
-    {
-        // Convert only symbolically cardinal phases, preserving every original
-        // quarter support (including reversed frames); append one true chord.
-        let q = std::f64::consts::FRAC_PI_2;
-        let k = |a: f64| {
-            (-8i32..=8)
-                .find(|&i| i as f64 * q == a)
-                .ok_or_else(|| unsupported("CloseCrv arc requires quarter-turn endpoints"))
-        };
-        let a = k(angles.min)?;
-        let b = k(angles.max)?;
-        if !(1..=3).contains(&(b - a)) {
-            return Err(bad("expected an open arc, not a full turn"));
+    if let Curve3D::Arc { frame, radius, angles } = curve {
+        validate_analytic(curve)?;
+        // Old authored journals verify the original pole and knot bits.
+        if let Ok(previous) = close_quarter_arc(*frame, *radius, *angles) {
+            return Ok(previous);
         }
-        let ch = Chart::new(KernelLocalPlaneV2 {
-            origin: frame.origin,
-            x_axis: frame.x_axis,
-            y_axis: frame.y_axis,
-            normal: frame.normal,
-        })?;
-        let radial = |i: i32| {
-            [[*radius, 0.], [0., *radius], [-*radius, 0.], [0., -*radius]][i.rem_euclid(4) as usize]
+        // Start with the authored radial phase and pass only the sweep to
+        // the existing analytic arc-to-rational-basis constructor.
+        let (sin, cos) = angles.min.sin_cos();
+        let basis = tomo_geom::Plane {
+            x_axis: frame.x_axis * cos + frame.y_axis * sin,
+            y_axis: frame.y_axis * cos - frame.x_axis * sin,
+            ..*frame
         };
-        let start = ch.lift(radial(a))?;
-        let mut out = Quad::new(start);
-        for i in a..b {
-            let u = radial(i);
-            let v = radial(i + 1);
-            out.quarter(ch.lift([u[0] + v[0], u[1] + v[1]])?, ch.lift(v)?);
+        let sweep = (angles.max - angles.min).to_degrees();
+        let arc = NurbsCurve::arc_on_plane(basis, *radius, 0., sweep)
+            .map_err(BrepV2Error::from)?;
+        if arc.control_points[0].pos == arc.control_points[arc.control_points.len() - 1].pos {
+            return Err(bad("sub-tolerance closing chord"));
         }
-        out.line(start)?;
-        return out.finish(true);
+        return append_closing_chord(&arc);
     }
     let Curve3D::NurbsCurve { curve: c } = curve else {
         return Err(unsupported("CloseCrv requires an open noncollinear curve; lines and closed conics cannot be closed"));
@@ -272,6 +349,12 @@ fn close(curve: &Curve3D) -> Result<Curve3D> {
             "CloseCrv requires an exactly clamped authoring basis",
         ));
     }
+    append_closing_chord(c)
+}
+
+fn append_closing_chord(c: &NurbsCurve) -> Result<Curve3D> {
+    let (p, n) = (c.degree, c.control_points.len());
+    let (a, b) = c.domain();
     let first = c.control_points[0].pos;
     let last = c.control_points[n - 1].pos;
     let mut poles = c
@@ -308,14 +391,16 @@ impl KernelSessionV2 {
         fillet: Option<(KernelLocalPlaneV2, f64)>,
     ) -> Result<Option<EntityEdit>> {
         input(self, &sources, &prefix)?;
-        let operation = fillet
-            .map(|(chart, radius)| Chart::new(chart).map(|c| (c, radius)))
-            .transpose()?;
+        if let Some((chart, _)) = fillet {
+            // Keep the existing wire contract, but a spatial polyline's own
+            // incident edges, not the UI work plane, determine each fillet.
+            RigidPlacement::try_from(tomo_geom::Plane::from(chart)).map_err(BrepV2Error::from)?;
+        }
         let mut parts = Vec::with_capacity(sources.len());
         for (i, id) in sources.into_iter().enumerate() {
             let curve = source(self, &id)?;
-            let out = match &operation {
-                Some((chart, radius)) => round(curve, chart, *radius)?,
+            let out = match fillet {
+                Some((chart, radius)) => round(curve, chart, radius)?,
                 None => close(curve)?,
             };
             parts.push((

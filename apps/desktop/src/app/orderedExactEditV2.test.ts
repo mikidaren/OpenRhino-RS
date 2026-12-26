@@ -2,22 +2,66 @@ import {captureExactPreviewAuthorityV2,createExactInteractionRefV2} from "./exac
 import {describe,it,expect,vi} from "vitest";
 import {createOrderedExactEditV2,type EditHit,type OffsetEdit,type OffsetPairGhostV2,type OffsetPairPortV2} from "./orderedExactEditV2";
 import type {InteractiveSessionState} from "../types/blueprint";
-import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
+import {createExactAuthoringV2,type ExactAuthoringLeaseV2} from "./exactAuthoringV2";
+import {resolveRawCatalogCommand,type ResolveRawCatalogCommandPorts} from "./commands/dispatch/resolveRawCatalogCommand";
+import {runParsedCommandV2,type RunParsedCommandV2Ports} from "./commands/dispatch/runParsedCommandV2";
+import {WORLD_TOP_CPLANE} from "../viewport/cplane";
+import {projectKernelReadReplyV2} from "./kernelReadProjectionV2";
 const v=(x:number,y:number,z:number)=>({x,y,z});
 const frame={origin:v(3,4,5),x_axis:v(0,1,0),y_axis:v(0,0,1),normal:v(1,0,0)};
 const hit=(id:string,kind:EditHit["kind"]="curve",owns=()=>true):EditHit=>({kind,id,owns});
-function fixture(initial:EditHit[]=[],pairPreview?:OffsetPairPortV2){
+function fixture(initial:EditHit[]=[],pairPreview?:OffsetPairPortV2,
+    trimPreview?:Parameters<typeof createOrderedExactEditV2>[0]["trimPreview"]){
   let mode:InteractiveSessionState|null=null,rev=4,i=0;
-  const execute=vi.fn(async(_l:ExactAuthoringLeaseV2,_cmd:Readonly<Record<string,unknown>>)=>({kind:"published"}));
+  const execute=vi.fn(async(_l:ExactAuthoringLeaseV2,_cmd:Readonly<Record<string,unknown>>):Promise<{kind:string;code?:string;message?:string}>=>({kind:"published"}));
   const peek=vi.fn(async(_l:ExactAuthoringLeaseV2,_c:OffsetEdit)=>undefined);
   const paint=vi.fn(),clear=vi.fn(),report=vi.fn(),setPicking=vi.fn();
   return {execute,peek,paint,clear,report,setPicking,mode:()=>mode,bump:()=>++rev,tool:createOrderedExactEditV2({
-    pairPreview,setPicking,selected:()=>initial,current:()=>({documentId:"d",revision:rev}),
+    pairPreview,trimPreview,setPicking,selected:()=>initial,current:()=>({documentId:"d",revision:rev}),
     session:()=>mode,setSession:next=>{mode=next;},clear,report,paint,mint:()=>`fresh${++i}`,peek,execute,
   })};
 }
 const tick=()=>new Promise(r=>setTimeout(r,0));
 describe("Rhino ordered exact commands",()=>{
+  it.each(["Explode","X","ex"])("runs Rhino %s as one native Explode when curves are preselected",async(command)=>{
+    const f=fixture([hit("tilted-loop"),hit("polyline")]),cancel=vi.fn();
+    const exactV2={locked:()=>true,active:()=>({})},executeParsedBody=vi.fn(),setActivePrompt=vi.fn(),setLastCommand=vi.fn(),start=vi.fn(f.tool.start),log=vi.fn();
+    const raw={exactV2,exactEligible:()=>false,rhinoOptionsRef:{current:{units:"m",customAliases:{},appearance:{language:"en"}}},
+      setActivePrompt,setLastCommand,lastExecutedRef:{current:null},log} as unknown as ResolveRawCatalogCommandPorts;
+    const dispatch={...raw,cplaneRef:{current:WORLD_TOP_CPLANE},documentStore:{session:{}},interactiveSessionRef:{current:null},
+      primitiveGate:{reset:vi.fn()},featurePicker:{cancel},solidTool:{cancel},exactSurface:{cancel},
+      exactCurveEdit:{cancel,start},executeParsedBody} as unknown as RunParsedCommandV2Ports;
+    await resolveRawCatalogCommand(raw,command,false,parsed=>runParsedCommandV2(dispatch,parsed));
+    await tick();
+    expect(setActivePrompt).not.toHaveBeenCalled();
+    expect(executeParsedBody).not.toHaveBeenCalled();
+    expect(setLastCommand,JSON.stringify(log.mock.calls)).toHaveBeenCalledWith("Explode");
+    expect(start).toHaveBeenCalledOnce();
+    expect(f.execute.mock.calls).toEqual([[{documentId:"d",revision:4},{type:"replace_exact",edit:{
+      operation:"explode_curves",sources:["tilted-loop","polyline"],output_prefix:"fresh1"}}]]);
+  });
+  it("collects postselected Explode curves, then Enter submits once without a preview gate",async()=>{
+    const f=fixture();
+    expect(f.tool.start("Explode","","mm",frame)).toBe(true);
+    f.tool.pick(hit("elbow"));
+    f.tool.pickGroup([hit("loop"),hit("solid","body")],"add");
+    expect(f.execute).not.toHaveBeenCalled();
+    await f.tool.finish();await tick();
+    expect(f.execute.mock.calls).toEqual([[{documentId:"d",revision:4},{type:"replace_exact",edit:{
+      operation:"explode_curves",sources:["elbow","loop"],output_prefix:"fresh1"}}]]);
+    expect(f.mode()).toBeNull();
+    expect(f.tool.active()).toBe(false);
+    expect(f.peek).not.toHaveBeenCalled();
+  });
+  it("keeps Escape non-mutating and reports a native no-op without a success receipt",async()=>{
+    const f=fixture();
+    f.tool.start("Explode","","m",frame);f.tool.pick(hit("elbow"));f.tool.cancel();
+    expect(await f.tool.finish()).toBe(false);
+    expect(f.execute).not.toHaveBeenCalled();
+    f.execute.mockResolvedValueOnce({kind:"unchanged"});
+    f.tool.start("Explode","","m",frame);f.tool.pick(hit("line"));await f.tool.finish();await tick();
+    expect(f.report).toHaveBeenLastCalledWith("info",expect.stringContaining("no multiple-segment polylines"));
+  });
   it("collects Join operands without mutating before Enter, including shared surfaces",async()=>{
     for(const kind of ["curve","body"] as const){
       const f=fixture();f.tool.start("Join","","m",frame);
@@ -108,6 +152,18 @@ describe("Rhino ordered exact commands",()=>{
     f.mode()!.exactCurveConstruction!.point([3,1,5]);await tick();
     expect(f.execute.mock.calls[0][1]).toMatchObject({type:"curve_edit",edits:[{distance:null,pick:[-3,0]}]});
   });
+  it("collects multiple Extend boundaries until Enter without consuming the first item of a marquee",async()=>{
+    const f=fixture();f.tool.start("Extend","","m",frame);
+    f.tool.pickGroup([hit("one"),hit("two")],"replace");
+    f.tool.pickGroup([hit("three")],"add");
+    await f.tool.finish();
+    expect(f.execute).not.toHaveBeenCalled();
+    f.tool.pick(hit("target"),v(3,6,8));await tick();
+    expect(f.execute).toHaveBeenCalledOnce();
+    expect(f.execute.mock.calls[0][1]).toMatchObject({edits:[{
+      operation:"extend_picked",curve:"target",cutters:["one","two","three"],pick:[2,3],
+    }]});
+  });
   it("supports two-click Extend without requiring Enter between boundary and target curve",async()=>{
     const f=fixture();f.tool.start("Extend","","m",frame);
     f.tool.pick(hit("boundary"));
@@ -187,30 +243,59 @@ describe("paired Offset with real-output acknowledgement",()=>{
     expect(port.peek).toHaveBeenCalledOnce();expect(port.show).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();
     expect(f.report).toHaveBeenLastCalledWith("error",expect.stringContaining("binding"));
   });
-  it("a changed or early click only requests a preview; a fresh click confirms the same fully drawn lease",async()=>{
+  it("queues one early click and commits only after both outputs of that exact lease are drawn",async()=>{
     const port=adapter(),f=fixture([loose],port);f.tool.start("Offset","Distance=2m","m",frame);f.tool.text("BothSides=Yes");
     f.mode()!.exactCurveConstruction!.hover!([3,5,7]);await tick();
     expect(f.mode()!.exactCurveConstruction!.preview([3,5,7])).toBeNull(); // pair uses only its two native outputs
     const [old,oldPaint]=port.show.mock.calls[0],ids=["fresh1:1","fresh1:2"];
-    vi.mocked(old.side!).mockResolvedValueOnce("opposite");oldPaint(ids,old.projection);pick(f);await tick();const [actual,paint]=port.show.mock.calls[1];
+    pick(f);await tick();const [actual,paint]=port.show.mock.calls[1];
     expect(old.cancel).toHaveBeenCalledOnce();expect(old.commit).not.toHaveBeenCalled();
     oldPaint(ids,old.projection);paint(ids,{...actual.projection});paint(ids.slice(0,1),actual.projection);paint([ids[0],ids[0]],actual.projection);
-    pick(f);await tick();expect(actual.mark).not.toHaveBeenCalled();expect(actual.commit).not.toHaveBeenCalled();
-    paint([...ids].reverse(),actual.projection);await tick();expect(actual.commit).not.toHaveBeenCalled();
-    f.mode()!.exactCurveConstruction!.hover!([3,5,8]);pick(f);pick(f);await tick();
+    await tick();expect(actual.mark).not.toHaveBeenCalled();expect(actual.commit).not.toHaveBeenCalled();
+    f.mode()!.exactCurveConstruction!.hover!([3,2,1]); // hovering cannot replace the user's pending click
+    paint([...ids].reverse(),actual.projection);await tick();
     expect(port.peek).toHaveBeenCalledTimes(2);expect(actual.mark).toHaveBeenCalledOnce();expect(actual.commit).toHaveBeenCalledOnce();
     expect(f.execute).not.toHaveBeenCalled();
   });
-  it("uses a real side verdict for different pointer UV, without re-preparing the already drawn lease",async()=>{
+  it("keeps the selected source and drawn native lease after a mistyped BothSides option",async()=>{
+    const port=adapter(),f=fixture([loose],port);f.tool.start("Offset","Distance=2m","m",frame);f.tool.text("BothSides=Yes");
+    const mode=f.mode()!,input=mode.exactCurveConstruction!;
+    input.hover!([3,5,8]);await tick();const [g,drawn]=port.show.mock.calls[0];
+    drawn(["fresh1:1","fresh1:2"],g.projection);
+    input.text("BothSides=Yse");
+    expect(f.report).toHaveBeenLastCalledWith("error",expect.stringContaining("BothSides=Yes or No"));
+    expect(f.mode()).toBe(mode);
+    expect(mode.selectedTargetIds).toEqual(["rail"]);
+    expect(mode.options).toMatchObject({Distance:"2 m",BothSides:"Yes"});
+    await tick();
+    expect(g.cancel).not.toHaveBeenCalled();expect(g.commit).not.toHaveBeenCalled();
+    pick(f);await tick();
+    expect(g.commit).toHaveBeenCalledOnce();expect(port.peek).toHaveBeenCalledOnce();
+    expect(f.execute).not.toHaveBeenCalled();
+  });
+  it("accepts a corrected BothSides setting without reselecting the curve",async()=>{
+    const port=adapter(),f=fixture([loose],port);f.tool.start("Offset","Distance=2m","m",frame);
+    expect(f.tool.text("BothSides=Np")).toBe(true);
+    expect(f.tool.text("BothSides=Yes")).toBe(true);
+    expect(f.mode()?.selectedTargetIds).toEqual(["rail"]);
+    expect(f.mode()?.options).toMatchObject({Distance:"2 m",BothSides:"Yes"});
+    f.mode()!.exactCurveConstruction!.hover!([3,5,8]);await tick();
+    expect(port.peek).toHaveBeenCalledOnce();
+    expect(port.peek.mock.calls[0][1].edits[0]).toMatchObject({curve:"rail",distance:2,both_sides:true});
+    expect(f.execute).not.toHaveBeenCalled();
+  });
+  it.each(["same","opposite"] as const)("confirms an already drawn symmetric pair on the first nonzero click (%s)",async(side)=>{
     const port=adapter(),f=fixture([loose],port);f.tool.start("Offset","Distance=2m","m",frame);f.tool.text("BothSides=Yes");
     f.mode()!.exactCurveConstruction!.hover!([3,5,8]);await tick();const [g,ack]=port.show.mock.calls[0];
     ack(["fresh1:1","fresh1:2"],g.projection);
+    await tick();expect(g.commit).not.toHaveBeenCalled(); // preview draws by themselves do not commit
+    vi.mocked(g.side!).mockResolvedValue(side);
     f.mode()!.exactCurveConstruction!.point([3,5.0000000000002,8.0000000000002]);await tick();
     expect(g.side).toHaveBeenCalledOnce();expect(g.commit).toHaveBeenCalledOnce();expect(port.peek).toHaveBeenCalledOnce();
   });
   it.each(["zero","unknown"] as const)("does not write or keep a confirmed grant for a %s native side",async answer=>{
     const port=adapter(),f=fixture([loose],port);f.tool.start("Offset","Distance=2m","m",frame);f.tool.text("BothSides=Yes");
-    pick(f);await tick();const [g,ack]=port.show.mock.calls[0];ack(["fresh1:1","fresh1:2"],g.projection);
+    f.mode()!.exactCurveConstruction!.hover!([3,5,8]);await tick();const [g,ack]=port.show.mock.calls[0];ack(["fresh1:1","fresh1:2"],g.projection);
     vi.mocked(g.side!).mockResolvedValue(answer);pick(f);await tick();
     expect(g.commit).not.toHaveBeenCalled();expect(g.cancel).toHaveBeenCalledOnce();expect(f.execute).not.toHaveBeenCalled();
   });
@@ -272,4 +357,130 @@ describe("paired Offset with real-output acknowledgement",()=>{
     const f=fixture([loose],port);f.tool.start("Offset","Distance=2m","m",frame);f.tool.text("BothSides=Yes");pick(f);await tick();
     expect(partial.cancel).toHaveBeenCalledTimes(1);expect(port.show).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();
   });
+});
+
+it("Trim previews native survivors of the hovered physical solid-free curve, then applies only clicked intervals",async()=>{
+  const lease={documentId:"d",revision:4};
+  const survivor={entityId:"fresh1:0:1",representation:"line" as const,placement:frame,positions:[[0,0,0],[2,0,0]] as const};
+  const ghost={lease,bodies:[],curves:[survivor],points:[]};
+  const peek=vi.fn(async()=>ghost), paint=vi.fn();
+  const f=fixture([],undefined,{peek,paint});
+  f.tool.start("Trim","","m",frame);
+  const knife=hit("knife"),target=hit("cut-me");
+  f.tool.pick(knife);
+  f.tool.hoverTrim(target,v(3,6,7));expect(peek).not.toHaveBeenCalled();
+  await f.tool.finish();
+  f.tool.hoverTrim(knife,v(3,6,7));expect(peek).not.toHaveBeenCalled();
+  f.tool.hoverTrim(target,v(3,6,7));await f.tool.settled();
+  const edit={operation:"trim_picked",curve:"cut-me",cutters:["knife"],chart:frame,pick:[2,2],output_prefix:"fresh1:0"};
+  expect(peek).toHaveBeenLastCalledWith(lease,{type:"curve_edit",edits:[edit]},[]);
+  expect(paint).toHaveBeenLastCalledWith(ghost);expect(f.execute).not.toHaveBeenCalled();
+  f.tool.pick(target,v(3,6,7));await f.tool.settled();
+  f.tool.hoverTrim(target,v(3,2,1));await f.tool.settled();
+  expect(peek).toHaveBeenLastCalledWith(lease,{type:"curve_edit",edits:[{...edit,additional_picks:[[-2,-4]]}]},[]);
+  f.tool.hoverTrim();await f.tool.settled();
+  expect(peek).toHaveBeenLastCalledWith(lease,{type:"curve_edit",edits:[edit]},[]);
+  await f.tool.finish();
+  expect(f.execute.mock.calls).toEqual([[lease,{type:"curve_edit",edits:[edit]}]]);
+  expect(paint).toHaveBeenLastCalledWith(undefined);
+});
+
+it("keeps Trim's cutters and queue after a native refusal and undoes the most recent physical pick",async()=>{
+  const lease={documentId:"d",revision:4};
+  const ghost={lease,bodies:[],curves:[],points:[]};
+  const peek=vi.fn(async()=>ghost),paint=vi.fn();
+  const f=fixture([hit("knife")],undefined,{peek,paint});
+  f.execute.mockResolvedValueOnce({kind:"rejected",code:"geometryRejected",message:"ambiguous pick at split node"});
+  expect(f.tool.start("Trim","","m",frame)).toBe(true);
+  f.tool.pick(hit("a"),v(3,6,7));
+  f.tool.pick(hit("b"),v(3,3,2));
+  f.tool.pick(hit("a"),v(3,1,5));
+  await f.tool.finish();
+  expect(f.execute).toHaveBeenCalledTimes(1);
+  expect(f.report).toHaveBeenLastCalledWith("error",expect.stringContaining("ambiguous pick at split node"));
+  expect(f.tool.trimPicking()).toBe(true);
+  expect(f.tool.text("_Undo")).toBe(true);
+  await f.tool.settled();
+  expect(f.execute).toHaveBeenCalledTimes(1);
+  const edit=(curve:string,i:number,pick:[number,number])=>({operation:"trim_picked",curve,
+    cutters:["knife"],chart:frame,pick,output_prefix:"fresh1:"+i});
+  const a=edit("a",0,[2,2]),b=edit("b",1,[-1,-3]);
+  const corrected={type:"curve_edit",edits:[a,b]};
+  expect(peek).toHaveBeenLastCalledWith(lease,corrected,[]);
+  await f.tool.finish();
+  expect(f.execute).toHaveBeenCalledTimes(2);
+  expect(f.execute).toHaveBeenLastCalledWith(lease,corrected);
+  expect(f.tool.active()).toBe(false);
+});
+
+it("consumes U as Trim draft undo even when it leaves no applied picks",async()=>{
+  const f=fixture([hit("knife")]);
+  f.tool.start("Trim","","m",frame);
+  f.tool.pick(hit("a"),v(3,6,7));
+  f.tool.pick(hit("b"),v(3,3,2));
+  expect(f.tool.text("U")).toBe(true);
+  expect(f.tool.text("undo")).toBe(true);
+  expect(f.tool.text("U")).toBe(true);
+  await f.tool.finish();
+  expect(f.tool.trimPicking()).toBe(true);
+  expect(f.execute).not.toHaveBeenCalled();
+});
+
+it("Trim accepts a zero-upsert preview and escape retires the pending native query",async()=>{
+  const lease={documentId:"d",revision:4};
+  const gone={lease,bodies:[],curves:[],points:[],trimSources:["a"]};
+  const paint=vi.fn();
+  let release!:()=>void;
+  const peek=vi.fn(async()=>gone);
+  const f=fixture([hit("knife")],undefined,{peek,paint});
+  f.tool.start("Trim","","m",frame);
+  f.tool.pick(hit("a"),v(3,1,2));await f.tool.settled();
+  expect(paint).toHaveBeenLastCalledWith(gone);
+  await f.tool.finish();expect(f.execute).toHaveBeenCalledTimes(1);
+  peek.mockImplementationOnce(()=>new Promise(resolve=>{release=()=>resolve(gone);}));
+  f.tool.start("Trim","","m",frame);f.tool.hoverTrim(hit("a"),v(3,1,2));await tick();
+  f.tool.cancel();release();await f.tool.settled();
+  expect(paint).toHaveBeenLastCalledWith(undefined);
+  expect(f.execute).toHaveBeenCalledTimes(1);
+});
+
+it("zero-upsert Trim asks the real authoring controller to read a removed target and retires the staged receipt",async()=>{
+  const requests=vi.fn();
+  let published:ExactAuthoringLeaseV2|undefined;
+  let removed=["a"];
+  const controller=createExactAuthoringV2({
+    documentId:"trim-native",chordTolerance:.001,
+    client:{async send(input){
+      const r=JSON.parse(input);requests(r);
+      const output=(result:unknown)=>({kind:"reply" as const,output:JSON.stringify({ok:true,protocolVersion:2,documentId:"trim-native",revision:0,result})});
+      if(r.op==="open")return output({op:"open"});
+      if(r.op==="read")return output({op:"read",undoDepth:1,redoDepth:0,views:[]});
+      if(r.command.type==="preview")return output({op:"execute",reply:{base_revision:0,revision:0,output:{
+        kind:"preview",change:{upserted:[],removed},lease:{owner:r.command.owner,session:"preview",generation:1,base_revision:0},
+      }}});
+      if(r.command.type==="cancel_preview")return output({op:"execute",reply:{base_revision:0,revision:0,output:{kind:"preview_cancelled"}}});
+      throw Error("unexpected wire write");
+    }},
+    project:projectKernelReadReplyV2,publish:(_p,lease)=>{published=lease;return true;},
+    leaseOwner:{current:()=>published,holdAuthoring:()=>true,releaseAuthoring:()=>{}},
+  });
+  await controller.open();
+  const cmd={type:"curve_edit",edits:[{operation:"trim_picked",curve:"a",cutters:["knife"],chart:frame,
+    pick:[1,0],additional_picks:[[4,0],[7,0]],output_prefix:"preview:a"}]};
+  const result=await controller.peekM2(published!,cmd);
+  expect(result).toMatchObject({kind:"projection",projection:{revision:0}});
+  if(result.kind!=="projection")throw Error("expected native deletion projection");
+  expect(result.projection.curveCaches??[]).toEqual([]);
+  expect(requests.mock.calls.slice(2).map(c=>c[0])).toMatchObject([
+    {op:"execute",command:{type:"preview",edit:cmd}},
+    {op:"read",entityId:"a",previewLease:{generation:1}},
+    {op:"execute",command:{type:"cancel_preview"}},
+  ]);
+  expect(requests.mock.calls[3][0]).not.toHaveProperty("entityIds");
+  expect(controller.canSave()).toBe(true);
+  removed=["knife"];
+  expect(await controller.peekM2(published!,cmd)).toMatchObject({kind:"rejected",code:"invalidPreviewTarget"});
+  expect(requests.mock.calls.slice(5).map(c=>c[0])).toMatchObject([
+    {op:"execute",command:{type:"preview"}},{op:"execute",command:{type:"cancel_preview"}},
+  ]);
 });

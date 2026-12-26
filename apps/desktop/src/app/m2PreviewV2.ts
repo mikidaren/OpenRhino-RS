@@ -4,7 +4,7 @@ const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&
 const id=(x:unknown):x is string=>typeof x==="string"&&!!x.trim();
 const ids=(x:unknown):x is string[]=>Array.isArray(x)&&x.length<=256&&x.every(id)&&new Set(x).size===x.length;
 const matches=(a:string[],b:string[])=>a.length===b.length&&a.every(v=>b.includes(v));
-type Plan={kind:Kind|((id:string)=>Kind|undefined);owner:string;outputs(up:string[],removed:string[]):boolean};
+type Plan={kind:Kind|((id:string)=>Kind|undefined);owner:string;outputs(up:string[],removed:string[]):boolean;removalRead?:true;removedProbe?:string};
 /** Only outputs promised by these operation contracts may be rendered. No
  * result count, U/V location, B-Rep, or point is inferred from display geometry. */
 export function m2PreviewPlan(c:M2Command,splitKinds?:readonly ("body"|"curve")[]):Plan|undefined {
@@ -13,6 +13,27 @@ export function m2PreviewPlan(c:M2Command,splitKinds?:readonly ("body"|"curve")[
   }
   if(c.type==="merge_all_coplanar_faces"&&ids(c.targets)&&c.targets.length){
     const sources=c.targets;return {kind:"body",owner:sources[0],outputs:(up,rm)=>!rm.length&&up.every(s=>sources.includes(s))};
+  }
+  const rebuild=c.type==="curve_edit"&&Array.isArray(c.edits)&&c.edits.length===1?c.edits[0]:undefined;
+  if(record(rebuild)&&rebuild.operation==="rebuild_curves"&&ids(rebuild.sources)&&rebuild.sources.length){
+    const sources=rebuild.sources;
+    return {kind:"curve",owner:sources[0],outputs:(up,rm)=>!rm.length&&up.every(id=>sources.includes(id))};
+  }
+  if(c.type==="curve_edit"&&Array.isArray(c.edits)&&c.edits.length&&c.edits.every(e=>record(e)&&e.operation==="trim_picked"&&id(e.curve)&&id(e.output_prefix))){
+    const edits=c.edits as {curve:string;output_prefix:string}[];
+    const targets=edits.map(e=>e.curve), prefixes=edits.map(e=>e.output_prefix);
+    if(!ids(targets)||!ids(prefixes))return;
+    return {kind:"curve",owner:prefixes[0],removalRead:true,outputs:(up,rm)=>{
+      if(!rm.every(id=>targets.includes(id))||!targets.every(id=>up.includes(id)!==rm.includes(id)))return false;
+      const extras=up.filter(id=>!targets.includes(id));
+      let found=0;
+      for(const prefix of prefixes){
+        const group=extras.filter(id=>id.startsWith(prefix+":")&&/^[1-9]\d*$/.test(id.slice(prefix.length+1)));
+        if(!group.every((_,i)=>group.includes(prefix+":"+(i+1))))return false;
+        found+=group.length;
+      }
+      return found===extras.length;
+    }};
   }
   const edit=c.type==="divide_curve"?c:c.type==="replace_exact"&&record(c.edit)?c.edit:undefined;
   if(!edit||!id(edit.output_prefix))return;
@@ -39,9 +60,16 @@ export function m2PreviewPlan(c:M2Command,splitKinds?:readonly ("body"|"curve")[
 }
 export function m2PreviewIds(plan:Plan,change:{upserted?:unknown;removed?:unknown}|undefined){
   const up=change?.upserted,rm=change?.removed;
-  return ids(up)&&up.length&&ids(rm)&&plan.outputs(up,rm)?up:undefined;
+  if(!ids(up)||!ids(rm)||!plan.outputs(up,rm))return;
+  plan.removedProbe=undefined;
+  if(up.length)return up;
+  // A singular native preview read of a staged deletion returns no rows.
+  // Unlike a batch read, it certifies a real removed entity, not an upsert.
+  if(plan.removalRead&&rm.length){plan.removedProbe=rm[0];return [rm[0]];}
 }
 export function m2PreviewRows(plan:Plan,expected:string[],rows:unknown):boolean {
+  if(plan.removedProbe!==undefined)
+    return expected.length===1&&expected[0]===plan.removedProbe&&Array.isArray(rows)&&!rows.length;
   if(!Array.isArray(rows)||rows.length!==expected.length)return false;
   const seen=new Set();
   return rows.every(r=>record(r)&&id(r.entityId)&&expected.includes(r.entityId)&&!seen.has(r.entityId)&&

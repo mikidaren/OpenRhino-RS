@@ -2569,7 +2569,7 @@ const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, E
   ["FilletCorners",{summary:"Round the corners of exact polylines",prompt:"FilletCorners: select polylines and press Enter, specify Radius, then confirm.",options:[]}],
   ["CloseCrv",{summary:"Close compatible open exact curves",prompt:"CloseCrv: select open curves, inspect the closing geometry, then press Enter.",options:[]}],
   ["Divide",{summary:"Place exact points on selected curves by count or spacing",prompt:"Divide: select curves and press Enter, choose Segments or Length and MarkEnds, then confirm.",options:[]}],
-  ["ExtrudeCrv",{extraAliases:["EX"],summary:"Extrude a selected exact curve",prompt:"ExtrudeCrv — select the curve, then pick a height or enter a distance.",options:[exactOption("Solid","bool")]}],
+  ["ExtrudeCrv",{summary:"Extrude a selected exact curve",prompt:"ExtrudeCrv — select the curve, then pick a height or enter a distance.",options:[exactOption("Solid","bool")]}],
   ["Offset",{extraAliases:["O"],summary:"Create an exact offset copy of the selected curve",prompt:"Offset — select the curve, set Distance or ThroughPoint, then pick the side.",options:[exactOption("Distance","number"),exactOption("ThroughPoint","bool")]}],
   ["Make2D",{summary:"Export a certified orthographic drawing with visible and hidden lines",prompt:"Make2D [Format=SVG|DXF] [View=Top|Bottom|Front|Back|Left|Right]",options:[exactOption("Format","string"),exactOption("View","string")]}],
   ["Export3DM",{summary:"Export native Rhino objects with their layer, material and block information",prompt:"Export3DM [Version=7|8] — preserves certified native document metadata.",options:[exactOption("Version","number")]}],
