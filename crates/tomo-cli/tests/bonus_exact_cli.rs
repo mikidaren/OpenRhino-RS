@@ -122,6 +122,64 @@ fn bonus_exact_native_cli_compose_lint_make2d_and_cpu_without_rewrite() {
     assert_eq!(u32::from_be_bytes(png[16..20].try_into().unwrap()), 320);
     assert_eq!(u32::from_be_bytes(png[20..24].try_into().unwrap()), 240);
 
+    // Low oblique projection reads the same exact B-Rep, but shows its underside.
+    let low = scratch.command(&[
+        "render-exact",
+        "exact.checkpoint.json",
+        "--out",
+        "low.png",
+        "--views",
+        "low-iso",
+        "--width",
+        "320",
+        "--height",
+        "240",
+    ]);
+    assert!(low.status.success(), "{:?}", low);
+    let meta = json_result(&low);
+    assert_eq!(meta["views"], "low-iso");
+    assert_eq!(meta["body_count"], 1);
+    let iso = scratch.command(&[
+        "render-exact",
+        "exact.checkpoint.json",
+        "--out",
+        "iso.png",
+        "--views",
+        "iso",
+        "--width",
+        "320",
+        "--height",
+        "240",
+    ]);
+    assert!(iso.status.success(), "{:?}", iso);
+    assert_ne!(
+        fs::read(scratch.path("low.png")).unwrap(),
+        fs::read(scratch.path("iso.png")).unwrap()
+    );
+    let ground = scratch.command(&[
+        "render-exact",
+        "exact.checkpoint.json",
+        "--out",
+        "ground.png",
+        "--views",
+        "ground",
+        "--width",
+        "320",
+        "--height",
+        "240",
+    ]);
+    assert!(ground.status.success(), "{:?}", ground);
+    let ground_receipt = json_result(&ground);
+    assert_eq!(ground_receipt["views"], "ground");
+    assert_eq!(ground_receipt["camera"]["projection"], "perspective");
+    assert_eq!(
+        ground_receipt["camera"]["depth_representation"],
+        "reciprocal_camera_depth"
+    );
+    assert_ne!(
+        fs::read(scratch.path("ground.png")).unwrap(),
+        fs::read(scratch.path("iso.png")).unwrap()
+    );
     let again = scratch.command(&[
         "render-exact",
         "exact.checkpoint.json",
