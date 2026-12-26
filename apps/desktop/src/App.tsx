@@ -1,3 +1,4 @@
+import {createBlankNativeLayerV2} from "./app/blankNativeLayerV2";
 import {useScenes} from "./scenes/useScenes";
 import {ScenePanel,SceneTabs} from "./scenes/Scenes";
 import {useClearLegacySelectionV2,useExactRootCommandV2} from "./app/useExactRootSelectionRegistrationV2";
@@ -5129,11 +5130,15 @@ export default function App() {
   }, [archPropsMap, allMeshesRender]);
 
   const layersForInspector = useMemo(() => inspectWorkspaceLayers(layerInfos).map(l=>({...l,visible:scenes.layerVisible(l.name,l.visible)})), [layerInfos,scenes.visibility]);
+  const blankNativeLayer=useMemo(()=>createBlankNativeLayerV2<NonNullable<ReturnType<typeof exactV2.active>>>(),[exactV2]);
   const { toggleLayerVisible, toggleLayerLock, changeLayerColor, addLayer, deleteLayer,
     showAllLayers, unlockAllLayers, selectLayerObjects, moveLayer } = createLayerPanelActions(
     { layers, activeLayer, sceneMeshes, sceneCurves, hiddenMeshIds, lockedMeshIds, hiddenCurveIds, lockedCurveIds },
     layerInfos, layersForInspector, lang,
-    { commit, applyMasks: applyLayerStateEntries, log, tryExactLayer:action=>applyExactLayerPanelActionV2({view:()=>documentStore.getKernelReadProjectionV2(),owner:()=>exactV2.active()?.controller,session:()=>documentStore.session},action,log,name=>selectActiveLayer(name)),
+    { commit, applyMasks: applyLayerStateEntries, log, tryExactLayer:action=>blankNativeLayer.tryAdd({session:()=>documentStore.session,workspaceRevision:()=>documentStore.revision,
+        eligibleBlank:()=>viewportInteractionProfile()==="rhino"&&exactEligible()&&!hasProjectWork(),active:exactV2.active,epoch:exactV2.blankEpoch,
+        ensure:exactV2.ensure,view:documentStore.getKernelReadProjectionV2,log,select:name=>selectActiveLayer(name)},action)||
+        applyExactLayerPanelActionV2({view:()=>documentStore.getKernelReadProjectionV2(),owner:()=>exactV2.active()?.controller,session:()=>documentStore.session},action,log,name=>selectActiveLayer(name)),
       refuseLayerDeletion: name => refuseRectangleLegacyEdit("Delete layer",
         sceneMeshesRef.current.filter(mesh => mesh.layer === name).map(mesh => mesh.id)),
       onLayerAdded: () => setNewLayerName("") },
