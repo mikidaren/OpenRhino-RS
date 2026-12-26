@@ -479,6 +479,9 @@ impl KernelSessionV2 {
                     Err(err) => Err(err),
                 }
             }),
+            CapSolids { members } => self.prepare_cap_solids(members),
+            ShellSolids { members } => self.prepare_shell_solids(members),
+            OffsetSolids { members } => self.prepare_offset_solids(members),
             Cap { target, new_face } => self.edit_body(target.body, |b| {
                 edit::cap(b, &target.edge, new_face, GEOMETRY_TOLERANCE)
             }),
@@ -608,9 +611,9 @@ impl KernelSessionV2 {
                     )
                 })
             }
-            OffsetSolid { body, signed_distance } => self.edit_body(body, |b| {
-                super::super::fillet::shell_offset::offset_solid(b, signed_distance, GEOMETRY_TOLERANCE)
-            }),
+            OffsetSolid { body, signed_distance } => self.prepare_offset_solids(vec![
+                super::super::command::OffsetSolidMemberV2 {body,signed_distance}
+            ]),
             SplitPlane {
                 body,
                 local_plane,

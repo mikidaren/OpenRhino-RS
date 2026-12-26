@@ -1,16 +1,15 @@
 //! Shell a certified convex plane/line cell through selected face regions.
 //! For adjacent openings, cancel the shared middle rail, not the material
 //! endpoints. No tessellation, proximity sewing, or supporting-plane repair.
-use super::shell_offset::{offset_selected_supports, upper};
+//! A finite local chart-lift bound certifies engineering-sized oblique rails;
+//! the strict analytic SSI API itself remains unchanged.
+use super::shell_offset::offset_material_supports;
 use crate::brep::v2::{
-    boolean::ssi_analytic::{
-        intersect_supports, SsiCurve, SsiParameterMap, SsiPlaneMap, SupportIntersection,
-    },
-    edit::{frame, normal, parameter, same_ids, unstable, unsupported, EditedBody, Graph},
+    edit::{frame, parameter, same_ids, unstable, unsupported, EditedBody, Graph},
     *,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use tomo_geom::Vec3;
+use tomo_geom::{Plane, Vec3};
 
 const OP: &str = "shell_openings";
 const LIMIT: usize = 4096;
@@ -75,42 +74,52 @@ impl<'a> Index<'a> {
     }
 }
 
-fn plane_contact(b: &BrepBodyV2, a: &FaceId, z: &FaceId) -> R<([SsiPlaneMap; 2], usize)> {
-    let SupportIntersection::Transverse(s) =
-        intersect_supports(b, a, b, z).map_err(|_| ambiguous())?
-    else {
-        return Err(ambiguous());
-    };
-    let [branch] = s.as_slice() else {
-        return Err(ambiguous());
-    };
-    let SsiCurve::Line { direction, .. } = branch.curve else {
-        return Err(ambiguous());
-    };
-    let [SsiParameterMap::Plane(a), SsiParameterMap::Plane(z)] =
-        branch.charts.each_ref().map(|c| c.map)
-    else {
-        return Err(ambiguous());
-    };
-    let d = xyz(direction);
-    let axis = (0..3)
-        .max_by(|&i, &j| d[i].abs().total_cmp(&d[j].abs()))
-        .ok_or_else(ambiguous)?;
-    if !d[axis].is_finite() || d[axis] == 0. {
+// The two planes are actual retained supports, already certified by the
+// convex support solver and native graph validator. A common owned edge and
+// transverse local frames determine their line; an independently rounded
+// exact-rational SSI of those same supports is not required for shelling.
+fn plane_contact(b: &Index<'_>, a: &FaceId, z: &FaceId) -> R<([Plane; 2], Vec3)> {
+    let charts = [frame(b.faces[a], OP)?, frame(b.faces[z], OP)?];
+    let d = charts[0].normal.cross(charts[1].normal);
+    let length = d.length();
+    if !length.is_finite() || length <= 64. * f64::EPSILON {
         return Err(ambiguous());
     }
-    Ok(([a, z], axis))
+    Ok((charts, d * (1. / length)))
 }
 
-fn check_chart(b: &Index<'_>, f: &Face, map: SsiPlaneMap) -> R<()> {
+// Relative length residual plus a bound on the arithmetic in the body
+// chart. No world-coordinate scaling and no point or chart modification.
+fn local_residual(a: Vec3, b: Vec3, scale: f64, tolerance: f64) -> bool {
+    let d = a - b;
+    let bound = d.length().next_up() + (32. * f64::EPSILON * scale).next_up();
+    bound.is_finite() && bound <= tolerance
+}
+
+fn lies_on_chart(chart: Plane, point: Vec3, tolerance: f64) -> bool {
+    let d = point - chart.origin;
+    let u = d.dot(chart.x_axis);
+    let v = d.dot(chart.y_axis);
+    let lifted = chart.x_axis * u + chart.y_axis * v;
+    local_residual(d, lifted, d.length() + u.abs() + v.abs(), tolerance)
+}
+
+fn check_chart(b: &Index<'_>, f: &Face, chart: Plane, tolerance: f64) -> R<()> {
     for id in &b.face_loop(f)?.coedges {
         let c = b.uses[id];
         let (a, z) = b.endpoint(c);
         let (u, v, _) = trim(c)?;
-        if map.exact_uv(b.vertices[a]).ok() != Some(u)
-            || map.exact_uv(b.vertices[z]).ok() != Some(v)
-        {
-            return Err(ambiguous());
+        for (point, uv) in [(b.vertices[a], u), (b.vertices[z], v)] {
+            let local = point - chart.origin;
+            let lifted = chart.x_axis * uv[0] + chart.y_axis * uv[1];
+            if !local_residual(
+                local,
+                lifted,
+                local.length() + uv[0].abs() + uv[1].abs(),
+                tolerance,
+            ) {
+                return Err(ambiguous());
+            }
         }
     }
     Ok(())
@@ -419,7 +428,7 @@ pub fn shell_openings(
     if selected.len() != opening_faces.len() {
         return Err(parameter("opening_faces", "duplicate opening face"));
     }
-    let inner = offset_selected_supports(body, &selected, -inward_thickness, tolerance)?.body;
+    let inner = offset_material_supports(body, &selected, -inward_thickness, tolerance)?.body;
     sew_prepared_openings(body, inner, &selected, tolerance)
 }
 
@@ -482,31 +491,20 @@ pub(super) fn sew_prepared_openings(
     {
         return Err(ambiguous());
     }
+    super::shell_open_faces::certify_open_clearance(body, &inner_body, selected, tolerance)?;
     for f in &body.faces {
-        if !selected.contains(&f.id) {
-            let o = frame(f, OP)?.origin;
-            let n = normal(f, OP)?;
-            if inner_body.vertices.iter().any(|v| {
-                let d = upper(o, n, v.position);
-                !d.is_finite() || d >= -tolerance
-            }) {
-                return Err(unstable(
-                    OP,
-                    "inner wall lacks certified clearance from exterior",
-                ));
-            }
-        } else if f.surface != inner.faces[&f.id].surface {
+        if selected.contains(&f.id) && f.surface != inner.faces[&f.id].surface {
             return Err(ambiguous());
         }
     }
 
     let mut checked = BTreeSet::new();
     for (eid, fs) in &joined {
-        let (charts, axis) = plane_contact(body, &fs[0], &fs[1])?;
+        let (charts, axis) = plane_contact(&outer, &fs[0], &fs[1])?;
         for (id, chart) in fs.iter().zip(charts) {
             if checked.insert(id) {
-                check_chart(&outer, outer.faces[id], chart)?;
-                check_chart(&inner, inner.faces[id], chart)?;
+                check_chart(&outer, outer.faces[id], chart, tolerance)?;
+                check_chart(&inner, inner.faces[id], chart, tolerance)?;
             }
         }
         let e = outer.edges[eid];
@@ -533,13 +531,27 @@ pub(super) fn sew_prepared_openings(
         {
             return Err(ambiguous());
         }
-        if !p
-            .into_iter()
-            .all(|p| charts.into_iter().all(|map| map.exact_uv(p).is_ok()))
+        if !p.into_iter().all(|p| {
+            charts
+                .into_iter()
+                .all(|chart| lies_on_chart(chart, p, tolerance))
+        }) {
+            return Err(ambiguous());
+        }
+        // Relative rail coordinates avoid catastrophic cancellation for
+        // surveyed models. Each of the four points must actually lie on
+        // one line within the tolerance, not just share two face labels.
+        let along = p.map(|point| {
+            let d = point - p[0];
+            (d, d.dot(axis))
+        });
+        if !along
+            .iter()
+            .all(|&(d, x)| local_residual(d, axis * x, d.length() + x.abs(), tolerance))
         {
             return Err(ambiguous());
         }
-        let x = p.map(|p| xyz(p)[axis]);
+        let x = along.map(|(_, x)| x);
         let direction = if x[3] > x[0] { 1. } else { -1. };
         let allowed = [
             discarded.contains(&e.start),
@@ -777,6 +789,8 @@ pub(super) fn sew_prepared_openings(
     })
 }
 
+#[cfg(test)]
+use crate::brep::v2::edit::normal;
 #[cfg(test)]
 #[path = "shell_openings_tests.rs"]
 mod tests;

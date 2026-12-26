@@ -24,7 +24,7 @@ export type KernelViewportBinding=Readonly<{
 
 export type ExactNativeBlockPickV2=NonNullable<ExactNativeBlockHitV2["pick"]>;
 export type KernelViewportV2Binding=ReturnType<typeof bindKernelViewportV2> & Readonly<{
-  orderedPicking?:boolean;componentPicking?:"edge";nativePreview?:NativeBatchGhostV2&{trimSources?:readonly string[]};
+  orderedPicking?:boolean;componentPicking?:"edge"|"face";nativePreview?:NativeBatchGhostV2&{trimSources?:readonly string[]};
   retainSelection?:(display:KernelReadDisplay,binding:KernelViewportV2Binding)=>void;
   picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject",extend?:boolean,groupHits?:ExactMarqueeSelectionV2)=>void;
   blockEdit?:Readonly<{readLease:ReadCurveLease;picked:(pick:ExactNativeBlockPickV2)=>boolean}>;
@@ -328,6 +328,7 @@ export class KernelReadDisplay {
       }
     }
     if(binding.componentPicking==="edge"&&kind!=="edge")return claim;
+    if(binding.componentPicking==="face"&&kind!=="face")return claim;
     const pick=binding.resolve(resident.cache,kind,index);
     if(!pick)return claim;
     const point=hit.hit.point;
@@ -476,20 +477,21 @@ export class KernelReadDisplay {
     }
     this.#exactSelectionResting.clear();
     if (!view || this.#frameV2!==view) return;
+    const componentBodies=new Set<string>();
     if(intent==="subObject"){
       const seen=new Set<string>();
       for(const selection of [pick,...subObjects]){
         if(!selection||selection.documentId!==view.documentId||selection.revision!==view.revision)continue;
         const resident=this.#bodyById.get(selection.bodyId),key=JSON.stringify([selection.bodyId,selection.kind,selection.id]);
         if(!resident||!objectVisible(resident.surface)||this.#native?.modelStyle(selection.bodyId)?.locked||seen.has(key))continue;
-        seen.add(key);
+        seen.add(key);componentBodies.add(selection.bodyId);
         const overlay=localSelectionOverlay(resident.cache,selection,this.#localFace,this.#selectedWire,this.#selectedVertex);
         if(overlay){resident.surface.parent!.add(overlay);this.#localOverlays.push(overlay);}
       }
     }
-    if(intent!=="body")return;
-    for(const selection of [pick,...(group?.bodies??[])]) {
-      if (!selection || selection.documentId!==view.documentId || selection.revision!==view.revision) continue;
+    if(intent!=="body"&&!group?.bodies.length)return;
+    for(const selection of [intent==="body"?pick:undefined,...(group?.bodies??[])]) {
+      if (!selection || selection.documentId!==view.documentId || selection.revision!==view.revision||componentBodies.has(selection.bodyId)) continue;
       const resident=this.#bodyById.get(selection.bodyId);
       if (!resident || !objectVisible(resident.surface) || this.#exactSelectionResting.has(resident)) continue;
       this.#exactSelectionResting.set(resident,{surface:resident.surface.material,wire:resident.wire.material});

@@ -229,7 +229,7 @@ pub(super) fn derive_boolean_graph(
     Ok(candidate)
 }
 
-fn derive_face_bindings(
+pub(super) fn derive_face_bindings(
     candidate: &mut DocumentGraphV2,
     prior_rows: &BTreeMap<&EntityIdV2, &DocumentObjectV2>,
     live_faces: &BTreeMap<BodyId, BTreeSet<crate::brep::v2::FaceId>>,

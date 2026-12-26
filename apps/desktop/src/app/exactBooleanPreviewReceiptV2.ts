@@ -1,5 +1,6 @@
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import type {ExactEdgeFeatureBatchV2} from "./exactSolidFeatureV2";
+import {isSolidBatchCommandV2,type ExactSolidBatchFeatureCommandV2} from "./exactSolidBatchFeatureV2";
 
 type Operation="union"|"difference"|"intersection";
 export type ExactBooleanReplacementCommandV2 =
@@ -8,7 +9,7 @@ export type ExactBooleanReplacementCommandV2 =
 type Change=Readonly<{upserted?:unknown;removed?:unknown;document_changed?:unknown;
   document_upserted?:unknown;document_removed?:unknown;topology?:unknown}>;
 type Output=Readonly<{id:string;kind:"body"}>;
-type Scope<C=ExactBooleanReplacementCommandV2|ExactEdgeFeatureBatchV2>=Readonly<{command:C;operands:readonly string[];
+type Scope<C=ExactBooleanReplacementCommandV2|ExactEdgeFeatureBatchV2|ExactSolidBatchFeatureCommandV2>=Readonly<{command:C;operands:readonly string[];
   affected:readonly string[];source:KernelReadProjectionV2}>;
 export type ExactBooleanPreviewReceiptV2=Readonly<{
   outputs:readonly Output[];maskedIds:readonly string[];
@@ -66,6 +67,34 @@ export function exactEdgePreviewScopeV2(command:ExactEdgeFeatureBatchV2,source:K
   return Object.freeze({command:frozen,operands:ids,affected:ids,source});
 }
 
+/** Native shell, offset and cap keep every selected root. They may change
+ * material face lineage while preserving the document's object identities. */
+export function exactSolidBatchPreviewScopeV2(command:ExactSolidBatchFeatureCommandV2,source:KernelReadProjectionV2):Scope<ExactSolidBatchFeatureCommandV2>|undefined{
+  if(!command||!source||source.documentGraph?.status==="unavailable"||!isSolidBatchCommandV2(command)||
+    !Array.isArray(command.members)||!command.members.length)return;
+  const bodies=new Map(source.caches.map(c=>[c.bodyId,c])),operands=new Set<string>(),names=new Set<string>();
+  const fresh=(name:string)=>id(name)&&!names.has(name)&&!bodies.has(name);
+  for(const member of command.members){
+    if(!member||!id(member.body)||operands.has(member.body))return;
+    const cache=bodies.get(member.body);if(!cache)return;
+    operands.add(member.body);
+    if(command.type==="shell_solids"){
+      if(!("inward_thickness" in member)||!Number.isFinite(member.inward_thickness)||member.inward_thickness<=0||!member.boundary)return;
+      if(member.boundary.kind==="sealed"){
+        if(!fresh(member.boundary.void_shell))return;names.add(member.boundary.void_shell);
+      }else if(member.boundary.kind!=="open"||!ids(member.boundary.opening_faces,cache.triangleFaceIds.length)||
+        !member.boundary.opening_faces.length||!member.boundary.opening_faces.every((f:string)=>cache.triangleFaceIds.includes(f)))return;
+    }else if(command.type==="offset_solids"){
+      if(!("signed_distance" in member)||!Number.isFinite(member.signed_distance)||member.signed_distance===0)return;
+    }else{
+      if(!("face_prefix" in member)||!fresh(member.face_prefix))return;names.add(member.face_prefix);
+    }
+  }
+  const frozen=Object.freeze({...command,members:Object.freeze(command.members.map(m=>Object.freeze("boundary" in m?{...m,boundary:
+    Object.freeze(m.boundary.kind==="open"?{...m.boundary,opening_faces:Object.freeze([...m.boundary.opening_faces])}:{...m.boundary})}: {...m})))}) as ExactSolidBatchFeatureCommandV2;
+  const roots=Object.freeze([...operands]);return Object.freeze({command:frozen,operands:roots,affected:roots,source});
+}
+
 function isProjection(x:unknown):x is KernelReadProjectionV2 {
   return !!x&&typeof x==="object"&&Array.isArray((x as KernelReadProjectionV2).caches)&&Array.isArray((x as KernelReadProjectionV2).unavailable);
 }
@@ -79,7 +108,8 @@ export function readExactBooleanPreviewReceiptV2(scope:Scope,change:Change|undef
   const maskedIds=Object.freeze(scope.affected.filter(x=>rm.includes(x)||up.includes(x)));
   if(!maskedIds.length)return; // a replacement must affect at least one of its sources
   const edge=scope.command.type==="fillet_edges"||scope.command.type==="chamfer_edges";
-  if(edge&&(rm.length||!sameSet(up,scope.affected)||change.document_changed===true))return;
+  const solid=isSolidBatchCommandV2(scope.command);
+  if((edge||solid)&&(rm.length||!sameSet(up,scope.affected))||edge&&change.document_changed===true)return;
   const graph=readGraph(scope.source),objects=new Map(graph?.objects.map(x=>[x.id,x]));
   const docUp=change.document_upserted??[],docRm=change.document_removed??[];
   const graphChanged=change.document_changed===true;
@@ -112,6 +142,21 @@ export function readExactBooleanPreviewReceiptV2(scope:Scope,change:Change|undef
         !scope.command.tools.every(x=>same(scope.source.caches.find(y=>y.bodyId===x),final.get(x))))return false;
       const next=readGraph(after);
       if(!graphChanged)return same(graph,next);
+      if(solid){
+        if(!graph||!next||updated.length||deleted.length)return false;
+        const {materials:beforeMaterials,...beforeOther}=graph,{materials:afterMaterials,...afterOther}=next;
+        if(!same(beforeOther,afterOther)||beforeMaterials.length!==afterMaterials.length)return false;
+        const selectedObjects=new Map(graph.objects.filter(x=>affected.has(x.entityId)).map(x=>[x.id,x.entityId]));
+        return beforeMaterials.every((before,i)=>{
+          const {face_bindings:previous,...base}=before,{face_bindings:current,...changed}=afterMaterials[i]!;
+          if(!same(base,changed))return false;
+          const unrelated=(entries:typeof previous)=>(entries??[]).filter(([o])=>!selectedObjects.has(o));
+          if(!same(unrelated(previous),unrelated(current)))return false;
+          return (current??[]).every(([object,face])=>{
+            const body=selectedObjects.get(object);return !body||final.get(body)?.triangleFaceIds.includes(face);
+          });
+        });
+      }
       if(!graph||!next||!same(graph.instances,next.instances)||!same(graph.layers,next.layers)||!same(graph.definitions,next.definitions)||
          next.objects.some(x=>!objects.has(x.id)&&!up.includes(x.entityId)))return false;
       const nextObjects=new Map(next.objects.map(x=>[x.id,x]));

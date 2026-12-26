@@ -277,6 +277,10 @@ pub fn spline_area_bounds(
         return closed_ridge_rational_area::closed_ridge_rational_area_bounds(proof?, area_error);
     }
     super::super::validate::validate(b, geometry_tol)?;
+    if super::super::edit::bezier_prism_candidate(b) {
+        let proof = super::super::edit::certified_bezier_prism(b, geometry_tol)?;
+        return super::bezier_prism_mass::area_bounds(&proof, area_error);
+    }
     let mut total = Iv::exact(0.);
     let mut budget = 0usize;
     let share = 0.75 * area_error / b.faces.len() as f64;

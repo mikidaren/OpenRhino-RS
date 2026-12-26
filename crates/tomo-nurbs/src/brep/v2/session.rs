@@ -163,6 +163,8 @@ mod mixed_witness;
 mod session_prepare;
 #[path = "session_edge_features.rs"]
 mod session_edge_features;
+#[path = "session_solid_features.rs"]
+mod session_solid_features;
 
 #[path = "session_durable_preview.rs"]
 mod session_durable_preview;

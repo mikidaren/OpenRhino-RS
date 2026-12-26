@@ -247,6 +247,55 @@ fn intersection_delta(equations: [(Vec3, f64); 3], op: &'static str) -> R<Vec3> 
     Ok(delta)
 }
 
+/// Uniform material offsets may encounter authored partitions with
+/// redundant coplanar owners (rank one), subdivided edges (rank two), or
+/// more than three supports at a polyhedral corner. Solve an independent
+/// basis, retaining tangential coordinates where unconstrained, then check
+/// every original owned equation in the caller. This is not a least-squares
+/// approximation of inconsistent constraints.
+fn offset_incidence_delta(eq: &[(Vec3, f64)], op: &'static str) -> R<Vec3> {
+    let Some(&(first, h)) = eq.first() else {
+        return Err(unstable(op, "vertex has no material support"));
+    };
+    let mut pair = None;
+    let mut area = 0.;
+    for (i, (a, _)) in eq.iter().enumerate() {
+        for (j, (b, _)) in eq.iter().enumerate().skip(i + 1) {
+            let size = cross(*a, *b).length();
+            if size > area {
+                area = size;
+                pair = Some((i, j));
+            }
+        }
+    }
+    if area <= 64. * f64::EPSILON {
+        return Ok(first * (h / dot(first, first)));
+    }
+    let (i, j) = pair.unwrap();
+    let (a, u) = eq[i];
+    let (b, v) = eq[j];
+    let ab = cross(a, b);
+    let mut third = None;
+    let mut det = 0.;
+    for (k, (c, _)) in eq.iter().enumerate() {
+        let q = dot(ab, *c).abs();
+        if q > det {
+            det = q;
+            third = Some(k);
+        }
+    }
+    if det > 64. * f64::EPSILON {
+        return intersection_delta([eq[i], eq[j], eq[third.unwrap()]], op);
+    }
+    // Minimum displacement satisfying two independent normal equations.
+    // Cross-product form avoids subtracting nearly equal Gram entries.
+    let d = (cross(b, ab) * u + cross(ab, a) * v) * (1. / dot(ab, ab));
+    if !finite(d) {
+        return Err(unstable(op, "incident support displacement is not finite"));
+    }
+    Ok(d)
+}
+
 fn projected(frame: Plane, p: Vec3, tolerance: f64, op: &'static str) -> R<[f64; 2]> {
     let d = p - frame.origin;
     let uv = [dot(d, frame.x_axis), dot(d, frame.y_axis)];
@@ -272,23 +321,66 @@ pub(super) fn displaced_supports(
     t: f64,
     op: &'static str,
 ) -> R<EditedBody> {
+    displaced_supports_impl(
+        original,
+        graph,
+        shifts,
+        rigid_targets,
+        displacement,
+        t,
+        op,
+        false,
+    )
+}
+
+/// General rank-aware support solve for whole-material offset only. Other
+/// direct edits continue to require their existing strict trihedral stars.
+pub(super) fn displaced_material_supports(
+    original: &BrepBodyV2,
+    graph: &Graph,
+    shifts: &BTreeMap<FaceId, f64>,
+    t: f64,
+    op: &'static str,
+) -> R<EditedBody> {
+    displaced_supports_impl(
+        original,
+        graph,
+        shifts,
+        &BTreeSet::new(),
+        Vec3::zero(),
+        t,
+        op,
+        true,
+    )
+}
+
+fn displaced_supports_impl(
+    original: &BrepBodyV2,
+    graph: &Graph,
+    shifts: &BTreeMap<FaceId, f64>,
+    rigid_targets: &BTreeSet<VertexId>,
+    displacement: Vec3,
+    t: f64,
+    op: &'static str,
+    material_offset: bool,
+) -> R<EditedBody> {
     let mut body = original.clone();
     let mut moved = BTreeSet::new();
     for (id, star) in &graph.vertex_faces {
         if !star.iter().any(|f| shifts.contains_key(f)) {
             continue;
         }
-        if star.len() != 3 {
+        if !material_offset && star.len() != 3 {
             return Err(unsupported(
                 op,
                 "affected vertices require exactly three distinct incident plane owners",
             ));
         }
-        let mut eq = [(Vec3::zero(), 0.); 3];
+        let mut eq = Vec::with_capacity(star.len());
         let vi = graph.vertices[id];
         let p = original.vertices[vi].position;
         // FaceId order determines the arithmetic, not source row order.
-        for (k, fid) in star.iter().enumerate() {
+        for fid in star {
             let f = frame(&original.faces[graph.faces[fid]], op)?;
             if !dot_matches(p - f.origin, f.normal, 0., t) {
                 return Err(unstable(
@@ -296,12 +388,24 @@ pub(super) fn displaced_supports(
                     "cannot certify vertex incidence on an authored plane",
                 ));
             }
-            eq[k] = (f.normal, shifts.get(fid).copied().unwrap_or(0.));
+            eq.push((f.normal, shifts.get(fid).copied().unwrap_or(0.)));
         }
 
         // Solve for displacement relative to the authored vertex; no
         // world-origin rebase, projection of old geometry, or snapping.
-        let q = p + intersection_delta(eq, op)?;
+        let delta = if material_offset {
+            // Preserve the original arithmetic for the usual well-conditioned
+            // trihedral case, but support genuine lower-rank coplanar owners
+            // and overdetermined compatible corner stars.
+            match eq.as_slice() {
+                [a, b, c] => intersection_delta([*a, *b, *c], op)
+                    .or_else(|_| offset_incidence_delta(&eq, op))?,
+                _ => offset_incidence_delta(&eq, op)?,
+            }
+        } else {
+            intersection_delta([eq[0], eq[1], eq[2]], op)?
+        };
+        let q = p + delta;
         let actual = q - p;
         if !finite(q) || !eq.iter().all(|&(n, h)| dot_matches(actual, n, h, t)) {
             return Err(unstable(
@@ -537,6 +641,11 @@ pub fn move_edge(
         MOVE_EDGE,
     )
 }
+
+#[path="edit_cap_all.rs"]
+mod cap_all;
+pub use cap_all::cap_all_planar_openings;
+pub(super) use cap_all::{close_analytic_open,bezier_prism_candidate,certified_bezier_prism,BezierPrismProof,BezierPrismSpan};
 
 const CAP: &str = "cap";
 

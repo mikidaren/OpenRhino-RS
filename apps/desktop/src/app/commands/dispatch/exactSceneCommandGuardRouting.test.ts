@@ -61,7 +61,7 @@ it.each(["BooleanUnion","BooleanDifference","BooleanIntersection","BooleanSplit"
   expect(f.body).not.toHaveBeenCalled();
 });
 
-it.each(["FilletEdge","ChamferEdge","FilletEdge 200mm","ChamferEdge Distance=0.2"])("starts the exact edge command rather than generic argument prompt/direct execution for %s",async command=>{
+it.each(["FilletEdge","ChamferEdge","FilletEdge 200mm","ChamferEdge Distance=0.2","Shell","Shell 200mm","Shell Thickness=0.2","OffsetSolid","OffsetSolid -200mm","Cap","CapHoles"])("starts the exact solid replacement command rather than generic argument prompt/direct execution for %s",async command=>{
   setViewportInteractionProfile("rhino");const f=setup(false,true),dispatch=f.parsed,start=vi.fn((_name:string,_raw:string)=>true);
   dispatch.documentStore.getKernelReadProjectionV2=()=>({...view,caches:[{} as never]});
   const exactV2={locked:()=>true,active:()=>({})};
@@ -72,7 +72,7 @@ it.each(["FilletEdge","ChamferEdge","FilletEdge 200mm","ChamferEdge Distance=0.2
     rhinoOptionsRef:{current:{units:"m"}},cplaneRef:{current:WORLD_TOP_CPLANE},
     interactiveSessionRef:{current:null},primitiveGate:createExactLineStartGateV2(),
     featurePicker:{cancel:vi.fn()},exactCurveEdit:{retireOrdered:vi.fn(),cancel:vi.fn(),start},exactSurface:{cancel:vi.fn()},solidTool:{cancel:vi.fn(),start:vi.fn()}});
-  const parsed=resolveSketchCommandInput(command,false,false,{});
+  const parsed=resolveSketchCommandInput(command,false,false,{},{authority:"exactV2"});
   expect(parsed).toBeTruthy();await runParsedCommandV2(dispatch,parsed!);
   expect(start.mock.calls[0]).toEqual([parsed!.spec.name,parsed!.rawArgs,expect.anything(),expect.anything(),expect.any(Function)]);
   expect(dispatch.solidTool.start).not.toHaveBeenCalled();expect(f.body).not.toHaveBeenCalled();

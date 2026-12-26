@@ -620,3 +620,37 @@ it("active exact edge command selects real edges without chords, adds across bod
   expect(selected()).toHaveLength(0);
   expect(picked).not.toHaveBeenCalled();expect(f.onExactMarquee).not.toHaveBeenCalled();expect(f.callbacks.onSelectMeshes).not.toHaveBeenCalled();
 });
+
+it("Shell face mode keeps whole-body picks and actual Ctrl+Shift native faces separate; Ctrl subtracts just the face",()=>{
+  const f=fixture(),lease={documentId:"shell-pick",revision:2},picks=createExactInteractionSelectionV2();
+  const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+  const cache=(bodyId:string,left:number,right:number)=>({
+    bodyId,placement,positions:[[left,-.6,0],[right,-.6,0],[right,.6,0],[left,.6,0]] as [number,number,number][],
+    normals:[[0,0,1],[0,0,1],[0,0,1],[0,0,1]] as [number,number,number][],
+    indices:[0,1,2,0,2,3],triangleFaceIds:["lower","upper"],
+    edges:[[left,-.6,0],[right,-.6,0],[right,.6,0],[left,.6,0]] as [number,number,number][],edgeSegmentIds:["bottom","top"],
+  });
+  const view={...lease,undoDepth:0,redoDepth:0,unavailable:[],caches:[cache("left",-.8,-.2),cache("right",.2,.8)]};
+  const binding=bindKernelViewportV2(view,()=>lease),sub=bindExactSubobjectEditV2(binding,()=>lease);
+  const bodies=new Map<string,Parameters<typeof picks.solidFeature>[1][number]>(),faces=new Map<string,Parameters<typeof picks.solidFeature>[2][number]>();
+  const sync=()=>picks.solidFeature(view,[...bodies.values()],[...faces.values()]);
+  f.exactBinding.current={...binding,...sub,orderedPicking:true,componentPicking:"face",picked(pick,intent){
+    expect(intent).toBe("body");expect(binding.bodyEditSelection(pick)).toBeTruthy();bodies.set(pick.bodyId,pick);sync();
+  },pickedComponents(hits,mode){
+    expect(hits.every(p=>p.kind==="face"&&sub.owns(p))).toBe(true);
+    for(const p of hits){const key=p.bodyId+"/"+p.id;if(mode==="remove")faces.delete(key);else faces.set(key,p);}
+    sync();
+  }};
+  f.display.sync(undefined,view);
+  const click=(x:number,y:number,mods:Partial<PointerEvent>={})=>{
+    f.event("pointerdown",{clientX:x,clientY:y,...mods});f.event("pointerup",{clientX:x,clientY:y,...mods});
+  };
+  click(750,500);expect(picks.get().body?.intent).toBe("body");
+  click(330,700,{ctrlKey:true,shiftKey:true});click(170,300,{ctrlKey:true,shiftKey:true});
+  expect(picks.get().group?.bodies.map(p=>p.bodyId)).toEqual(["right"]);
+  expect(picks.get().subObjects?.map(p=>[p.bodyId,p.id])).toEqual([["left","lower"],["left","upper"]]);
+  click(330,700,{ctrlKey:true});
+  expect(picks.get().subObjects?.map(p=>p.id)).toEqual(["upper"]);
+  expect(picks.get().group?.bodies.map(p=>p.bodyId)).toEqual(["right"]);
+  expect(f.callbacks.onSelectMeshes).not.toHaveBeenCalled();
+});

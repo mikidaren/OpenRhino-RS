@@ -2575,7 +2575,8 @@ const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, E
   ["Export3DM",{summary:"Export native Rhino objects with their layer, material and block information",prompt:"Export3DM [Version=7|8] — preserves certified native document metadata.",options:[exactOption("Version","number")]}],
   ["FilletEdge",{summary:"Round selected exact edges",prompt:"FilletEdge: choose edges, enter Radius (e.g. 200mm), and confirm the native preview.",options:[exactOption("Radius","number")]}],
   ["ChamferEdge",{summary:"Bevel selected exact edges",prompt:"ChamferEdge: choose edges, enter Distance (e.g. 200mm), and confirm the native preview.",options:[exactOption("Distance","number")]}],
-  ["Shell",{summary:"Shell a selected exact body or open selected exact faces",prompt:"Shell — select a body or face, enter Thickness= [Boundary=Closed|Open].",options:[exactOption("Thickness","number"),exactOption("Boundary","string")]}],
+  ["Cap",{summary:"Close all native planar boundary loops",prompt:"Cap — select open sheets or naked edges, then review the native preview.",options:[]}],
+  ["Shell",{summary:"Shell a selected exact body or open selected exact faces",prompt:"Shell — select bodies or Ctrl+Shift opening faces, enter thickness, then review preview.",options:[exactOption("Thickness","number"),exactOption("Boundary","string")]}],
   ["Angle",{summary:"Measure two world directions in the exact Rust session",
     prompt:"Angle: pick four points in the viewport, or specify From1=x,y,z To1=x,y,z From2=x,y,z To2=x,y,z.",
     options:["From1","To1","From2","To2"].map(key=>exactOption(key,"vec3"))}],
@@ -2664,7 +2665,7 @@ const exactCutOpening = c({
   options:[exactOption("Angle","string"),exactOption("Sweep","string")],
 });
 const exactOffsetSolid=c({name:"OffsetSolid",aliases:[],category:"Solid",
-  summary:"Offset one selected exact solid",prompt:"OffsetSolid — select a body and enter signed Distance=.",
+  summary:"Offset selected exact solids",prompt:"OffsetSolid — select bodies, enter a signed distance, then review preview.",
   options:[exactOption("Distance","number")]});
 const exactMassProperties = c({
   name:"MassProperties", aliases:[], category:"Analysis",

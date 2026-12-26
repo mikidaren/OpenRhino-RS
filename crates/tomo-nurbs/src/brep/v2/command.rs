@@ -64,6 +64,32 @@ pub enum ShellBoundaryV2 {
     Open { opening_faces: Vec<FaceId> },
 }
 
+/// One original body and its requested open or sealed shell boundary.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShellSolidMemberV2 {
+    pub body: BodyId,
+    pub inward_thickness: f64,
+    pub boundary: ShellBoundaryV2,
+}
+
+/// Signed engineering distance in metres, preserving the original body ID.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OffsetSolidMemberV2 {
+    pub body: BodyId,
+    pub signed_distance: f64,
+}
+
+/// The kernel discovers every eligible planar free boundary and assigns new
+/// faces within this caller-minted namespace, not guessed display-edge IDs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CapSolidMemberV2 {
+    pub body: BodyId,
+    pub face_prefix: String,
+}
+
 impl From<&BodyId> for EntityIdV2 {
     fn from(id: &BodyId) -> Self {
         Self(id.0.clone())
@@ -723,6 +749,9 @@ pub enum KernelCommandV2 {
         inward_thickness: f64,
         boundary: ShellBoundaryV2,
     },
+    /// Multiple original closed bodies, each with its independently selected
+    /// opening set or sealed cavity, committed as one native edit.
+    ShellSolids { members: Vec<ShellSolidMemberV2> },
     /// All selected faces contribute to one staged shelling operation.
     ShellWithOpenings {
         body: BodyId,
@@ -753,6 +782,10 @@ pub enum KernelCommandV2 {
         body: BodyId,
         signed_distance: f64,
     },
+    /// Whole-solid signed offsets across several selected original bodies.
+    OffsetSolids { members: Vec<OffsetSolidMemberV2> },
+    /// Cap all native planar holes on each selected open shell in one edit.
+    CapSolids { members: Vec<CapSolidMemberV2> },
     /// Consume the two operands and replace them with the certified result set.
     /// Strictly disjoint union is a no-op; an empty intersection removes both.
     Boolean {
@@ -981,11 +1014,11 @@ impl KernelCommandV2 {
             | Remove { .. } | SetPlacement { .. } | Move { .. } | MoveMm { .. } | Rotate { .. }
             | Scale1d { .. } | Scale2d { .. } | Scale3d { .. } | Mirror { .. } | Orient2Pt { .. } | Orient3Pt { .. } | Scale1dReference { .. } | Scale2dReference { .. } | Mirror3Pt { .. }
             | Copy { .. } | ArrayLinear { .. } | ArrayPolar { .. } | ArrayCrv { .. } | OffsetFace { .. } | PartitionFaceRect { .. } | InsetFace { .. } | PushPull { .. } | PushPullWithMode { .. } | MoveEdge { .. }
-            | Cap { .. } | Boolean { .. } | BooleanMany { .. } | BooleanSets { .. } | SplitSolid { .. } | CutOpening { .. } | CutPlanarWallOpening { .. } | MovePlanarWallOpening { .. } | CutPlanarWallOpeningMm { .. } | MovePlanarWallOpeningMm { .. }
+            | Cap { .. } | CapSolids { .. } | Boolean { .. } | BooleanMany { .. } | BooleanSets { .. } | SplitSolid { .. } | CutOpening { .. } | CutPlanarWallOpening { .. } | MovePlanarWallOpening { .. } | CutPlanarWallOpeningMm { .. } | MovePlanarWallOpeningMm { .. }
             | SplitMixedSurfaces { .. } | SplitHeightfieldByPlane { .. }
             | FilletEdge { .. } | FilletEdges { .. } | FilletEdgeChain { .. } | VariableFilletEdge { .. } | ChamferEdge { .. } | ChamferEdges { .. } | ChamferEdgeStar { .. }
-            | ShellSolid { .. } | ShellWithOpenings { .. } | ShellBetween { .. }
-            | ShellSupportOffsets { .. } | ShellSupportOffsetsWithOpenings { .. } | OffsetSolid { .. }
+            | ShellSolid { .. } | ShellSolids { .. } | ShellWithOpenings { .. } | ShellBetween { .. }
+            | ShellSupportOffsets { .. } | ShellSupportOffsetsWithOpenings { .. } | OffsetSolid { .. } | OffsetSolids { .. }
             | SplitPlane { .. } | Undo {} | Redo {} => true,
             Preview { .. } | CommitPreview { .. } | CancelPreview { .. }
             | ExportStep { .. } | MassProperties { .. } | PlanarQuery { .. }

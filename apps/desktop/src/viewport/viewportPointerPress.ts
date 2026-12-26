@@ -126,9 +126,10 @@ export function createPointerPress(
       !interactiveAtDown && !sessionRef.current && !grabbedGumball &&
       !!gumballRef.current?.pick(e.clientX, e.clientY);
     const edgeFeaturePick=capturedProfile==="rhino"&&exactBinding.current?.componentPicking==="edge";
+    const faceFeaturePick=capturedProfile==="rhino"&&exactBinding.current?.componentPicking==="face"&&ctrlKey;
     const ctrlShiftSub = e.button === 0 && !interactiveAtDown && !grabbedGumball &&
-      (edgeFeaturePick||isSubObjectPick({ctrlKey,shiftKey:e.shiftKey},capturedProfile,!!nativeSubDRef.current.postSelect));
-    const exactComponentDrag = ctrlShiftSub && capturedProfile==="rhino" && (edgeFeaturePick||ctrlKey && e.shiftKey) && !e.altKey &&
+      (edgeFeaturePick||faceFeaturePick||isSubObjectPick({ctrlKey,shiftKey:e.shiftKey},capturedProfile,!!nativeSubDRef.current.postSelect));
+    const exactComponentDrag = ctrlShiftSub && capturedProfile==="rhino" && (edgeFeaturePick||faceFeaturePick||ctrlKey && e.shiftKey) && !e.altKey &&
       !sessionRef.current && !nativeSubDRef.current.postSelect && !!exactBinding.current?.pickedComponents && !!exactBinding.current.view.caches.length;
     // PointsOn grips never claim an idle edge marquee chord.
     if (e.button === 0 && !grabbedGumball && !interactiveAtDown && pointsOnRef.current && !exactComponentDrag &&

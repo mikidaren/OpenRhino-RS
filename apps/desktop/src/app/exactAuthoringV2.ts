@@ -11,7 +11,8 @@ import {decodeExactPlanarProfileV2} from "./exactProfileV2";
 import {decodeExactMeasurementV2,prepareExactMeasurementV2} from "./exactMeasurementV2";
 import {hasKernelReadDeltaFieldsV2,type KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import type {ExactEdgeFeatureBatchV2} from "./exactSolidFeatureV2";
-import {exactBooleanPreviewScopeV2,exactEdgePreviewScopeV2,readExactBooleanPreviewReceiptV2,type ExactBooleanPreviewReceiptV2,
+import {isSolidBatchCommandV2,type ExactSolidBatchFeatureCommandV2} from "./exactSolidBatchFeatureV2";
+import {exactBooleanPreviewScopeV2,exactEdgePreviewScopeV2,exactSolidBatchPreviewScopeV2,readExactBooleanPreviewReceiptV2,type ExactBooleanPreviewReceiptV2,
   type ExactBooleanReplacementCommandV2} from "./exactBooleanPreviewReceiptV2";
 export type {ExactBooleanReplacementCommandV2} from "./exactBooleanPreviewReceiptV2";
 
@@ -25,7 +26,7 @@ export type ExactPreviewOutputsLeaseV2 = PreviewOwnerV2 & Readonly<{outputs:read
 export type ExactUnionPreviewLeaseV2 = ExactPreviewOutputsLeaseV2 & Readonly<{unionOperands:readonly string[];maskedIds?:readonly string[];edgeFeature?:true}>;
 type PreviewTokenV2 = ExactPreviewLeaseV2 | ExactPreviewOutputsLeaseV2 | ExactUnionPreviewLeaseV2;
 type SinglePreviewTargetV2 = {bodyId:string;layerPeekKind?:ExactPreviewOutputV2["kind"];curveSources?:readonly string[];m2?:NonNullable<ReturnType<typeof m2PreviewPlan>>};
-type MultiPreviewTargetV2 = Pick<ExactPreviewOutputsLeaseV2,"outputs">&{boundSource?:BoundOffsetSourceV2;stillCurrent:()=>boolean;unionOperands?:readonly string[];booleanScope?:NonNullable<ReturnType<typeof exactBooleanPreviewScopeV2>|ReturnType<typeof exactEdgePreviewScopeV2>>;extrude?:ExactExtrudeBatchExpectedV2};
+type MultiPreviewTargetV2 = Pick<ExactPreviewOutputsLeaseV2,"outputs">&{boundSource?:BoundOffsetSourceV2;stillCurrent:()=>boolean;unionOperands?:readonly string[];booleanScope?:NonNullable<ReturnType<typeof exactBooleanPreviewScopeV2>|ReturnType<typeof exactEdgePreviewScopeV2>|ReturnType<typeof exactSolidBatchPreviewScopeV2>>;extrude?:ExactExtrudeBatchExpectedV2};
 type UnionPreviewTargetV2 = MultiPreviewTargetV2 & {unionOperands:readonly string[]};
 type OffsetSideReadV2 = {previewLease:WirePreviewLeaseV2;source:string;pick:readonly [number,number]};
 type PreviewReadV2 = {previewLease:WirePreviewLeaseV2}&({entityId:string}|{entityIds:readonly string[]});
@@ -161,7 +162,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
         const uncertain = data.revision !== undefined && data.revision !== revision;
         const type=op==="execute"&&payload&&"command" in payload?(payload.command as {type?:unknown})?.type:undefined;
         const edit=type==="preview"?(payload as {command?:{edit?:{type?:unknown}}}).command?.edit?.type:undefined;
-        const solidPreview=typeof edit==="string"&&["fillet_edge","chamfer_edge","shell_solid","offset_solid","boolean_many","boolean_sets"].includes(edit);
+        const solidPreview=typeof edit==="string"&&["fillet_edge","chamfer_edge","fillet_edges","chamfer_edges","shell_solid","offset_solid","shell_solids","offset_solids","cap_solids","boolean_many","boolean_sets"].includes(edit);
         const detailAllowed=typeof type==="string"&&["transform_batch","copy_batch","array_batch","remove_batch","document_edit","curve_edit","extrude_sources_batch"].includes(type)||
           (solidPreview||type==="commit_preview")&&data.documentId===documentId&&data.revision===revision;
         const detail=detailAllowed&&typeof data.error.message==="string"?data.error.message.replace(/[\u0000-\u001f\u007f]/g," ").trim().slice(0,400):"";
@@ -497,7 +498,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     if(scope){
       if(!replacement||!("outputs" in pending))return rejectPreview("invalidPreviewTarget");
       pending=Object.freeze({...pending,outputs:replacement.outputs,maskedIds:replacement.maskedIds,
-        ...((scope.command.type==="fillet_edges"||scope.command.type==="chamfer_edges")?{edgeFeature:true as const}:{})});
+        ...((scope.command.type==="fillet_edges"||scope.command.type==="chamfer_edges"||isSolidBatchCommandV2(scope.command))?{edgeFeature:true as const}:{})});
       activePreview.lease=pending;activePreview.booleanReceipt=replacement;
     }
     const bound="outputs" in target?target.boundSource:undefined;
@@ -596,6 +597,12 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       source:KernelReadProjectionV2,stillCurrent:()=>boolean,signal?:AbortSignal):Promise<ExactPreviewOutcomeV2<T,ExactUnionPreviewLeaseV2>> {
     const scope=source===(committed?.projection as unknown)?exactEdgePreviewScopeV2(command,source):undefined;
     if(typeof stillCurrent!=="function"||!scope||scope.operands.length>EXACT_PREVIEW_OUTPUT_LIMIT_V2)return Promise.resolve(rejected("invalidPreviewTarget"));
+    return previewTarget(expected,owner,{outputs:[],unionOperands:scope.operands,booleanScope:scope,stillCurrent},scope.command,signal);
+  }
+  function previewSolidBatchReplacement(expected:ExactAuthoringLeaseV2,owner:string,command:ExactSolidBatchFeatureCommandV2,
+      source:KernelReadProjectionV2,stillCurrent:()=>boolean,signal?:AbortSignal):Promise<ExactPreviewOutcomeV2<T,ExactUnionPreviewLeaseV2>> {
+    const scope=source===(committed?.projection as unknown)?exactSolidBatchPreviewScopeV2(command,source):undefined;
+    if(typeof stillCurrent!=="function"||!scope)return Promise.resolve(rejected("invalidPreviewTarget"));
     return previewTarget(expected,owner,{outputs:[],unionOperands:scope.operands,booleanScope:scope,stillCurrent},scope.command,signal);
   }
   /** A hover is only a targeted connector read; close the native lease before
@@ -804,5 +811,5 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     settle("closed");
     return {kind:"closed",revision};
   }
-  return {open,stageOpen,refresh,applyTomoAi,acceptDxf,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,previewUnionReplacement,previewBooleanReplacement,previewEdgeReplacement,markPreviewUnionReplacementRendered,commitPreviewUnionReplacement,peekCornerConnector,peekOffsetCurve,prepareOffsetPair,peekLayerBox,peekLayerBody,peekLayerGeometry,peekM2,peekExtrudeOutputs,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
+  return {open,stageOpen,refresh,applyTomoAi,acceptDxf,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,previewUnionReplacement,previewBooleanReplacement,previewEdgeReplacement,previewSolidBatchReplacement,markPreviewUnionReplacementRendered,commitPreviewUnionReplacement,peekCornerConnector,peekOffsetCurve,prepareOffsetPair,peekLayerBox,peekLayerBody,peekLayerGeometry,peekM2,peekExtrudeOutputs,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
 }

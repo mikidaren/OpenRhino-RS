@@ -951,7 +951,7 @@ mod tests;
 
 #[path = "sweep_curve_walls.rs"]
 mod curve_walls;
-pub(super) use curve_walls::{sweep_curve_wall,wall_candidate,certify_wall};
+pub(super) use curve_walls::{certified_wall_delta, certify_wall, sweep_curve_wall, wall_candidate};
 
 type EdgeSupport = (Curve3D, ParameterRange);
 fn line(a: Vec3, b: Vec3) -> EdgeSupport {
