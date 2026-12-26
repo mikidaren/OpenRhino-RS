@@ -75,6 +75,23 @@ The revision for each correction should be reversible. The new line starts
 at the corrected endpoint. A stroke already split or consumed into a face
 does not yet support length correction.
 
+For an open fold, close the floor first and use one floor edge to
+complete the wall. Check one open shell, two faces, seven edges, six
+vertices and two mutually paired coedges. Keep the original floor body,
+face and whole boundary IDs. Move the shared edge and undo. Move one
+corner out of both planes and check the two new fold edges. For a gable,
+cut from eave to ridge and then to the opposite eave. Expect four faces,
+twelve edges and nine vertices. A canopy meeting the middle of a wall
+forms a three-way junction. Keep separate manifold shells and check a
+new cut reaching the junction inserts a vertex on both shells.
+
+For a planar insert, draw a square within a larger planar sheet. Select
+the inner face as a subobject in SketchUp and press Delete. Check one
+face with a free inner loop. Save, reopen and draw away from the hole.
+The hole should remain open. Retrace a complete free rim edge in either
+direction to refill. Undo restores the hole. Deleting a through-hole
+wall or an arbitrary outer face is outside this operation.
+
 For a solid test, close a cube of side 6 and split a face along its diagonal.
 Pull the half-face by 2, undo and recess by 2. The expected volumes are
 252 and 180. Separately draw a centered square of side 2 in an uncut face
