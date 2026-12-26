@@ -79,3 +79,151 @@ export function largeCadCoordinates({min, max, valid}: { min: readonly [number, 
   const cy = (min[1] + max[1]) / 2;
   return Math.max(Math.abs(cx), Math.abs(cy)) * metresPerUnit > 10_000;
 }
+
+export interface AutoUnitResolution {
+  scale: number;
+  unitCode: number;
+  labelEn: string;
+  labelZh: string;
+  inferred: boolean;
+  reasonZh?: string;
+  reasonEn?: string;
+}
+
+const UNIT_LABEL_ZH: Record<number, string> = {
+  0: "无单位",
+  1: "英寸 (in)",
+  2: "英尺 (ft)",
+  3: "英里 (mi)",
+  4: "毫米 (mm)",
+  5: "厘米 (cm)",
+  6: "米 (m)",
+  7: "千米 (km)",
+  21: "美制测量英尺",
+};
+
+function unitLabelZh(code: number): string {
+  return UNIT_LABEL_ZH[Math.round(num(code))] ?? insunitsLabel(code);
+}
+
+/**
+ * Resolve the best unit-to-meters scale for a CAD document without blocking import.
+ * Uses declared `$INSUNITS` when present and valid; otherwise infers the most likely
+ * unit from `$DIMLFAC`/`$DIMPOST`, `$MEASUREMENT`, coordinate span, and text height.
+ */
+export function resolveCadAutoUnit(doc: {
+  insunits: number;
+  unitLabel: string;
+  invalidUnitDeclaration?: boolean;
+  dimScaleFactor?: number;
+  dimPost?: string;
+  measurement?: number;
+  bounds: { min: readonly [number, number, number]; max: readonly [number, number, number]; valid: boolean };
+  entities?: readonly { kind: string; height?: number }[];
+}): AutoUnitResolution {
+  const code = Math.round(num(doc.insunits));
+  const declaredLabel = insunitsLabel(code);
+  if (code > 0 && !doc.invalidUnitDeclaration && declaredLabel !== "Unitless") {
+    return {
+      scale: insunitsToMeters(code),
+      unitCode: code,
+      labelEn: declaredLabel,
+      labelZh: unitLabelZh(code),
+      inferred: false,
+    };
+  }
+
+  // Signal 1 & 2: dimension scale factor paired with metric suffix or measurement.
+  const dimLfac = doc.dimScaleFactor;
+  const dimPost = doc.dimPost ?? "";
+  if (dimLfac !== undefined && Number.isFinite(dimLfac)) {
+    if (dimLfac >= 0.0009 && dimLfac <= 0.0011 && (/m/i.test(dimPost) || doc.measurement !== 0)) {
+      return {
+        scale: 0.001,
+        unitCode: 4,
+        labelEn: "Millimeters",
+        labelZh: "毫米 (mm)",
+        inferred: true,
+        reasonZh: "按标注比例 ($DIMLFAC=0.001) 自动识别为毫米",
+        reasonEn: "Inferred millimeters from dimension scale ($DIMLFAC=0.001)",
+      };
+    }
+    if (dimLfac >= 0.009 && dimLfac <= 0.011 && /m/i.test(dimPost)) {
+      return {
+        scale: 0.01,
+        unitCode: 5,
+        labelEn: "Centimeters",
+        labelZh: "厘米 (cm)",
+        inferred: true,
+        reasonZh: "按标注比例 ($DIMLFAC=0.01) 自动识别为厘米",
+        reasonEn: "Inferred centimeters from dimension scale ($DIMLFAC=0.01)",
+      };
+    }
+  }
+
+  // Signal 3: coordinate span, coordinate magnitude, and median text height.
+  const { min, max, valid } = doc.bounds;
+  const maxSpan = valid ? Math.max(Math.abs(max[0] - min[0]), Math.abs(max[1] - min[1])) : 0;
+  const maxCoord = valid
+    ? Math.max(Math.abs(min[0]), Math.abs(max[0]), Math.abs(min[1]), Math.abs(max[1]))
+    : 0;
+  const textHeights: number[] = [];
+  if (doc.entities) {
+    for (const e of doc.entities) {
+      if ((e.kind === "TEXT" || e.kind === "MTEXT") && typeof e.height === "number" && e.height > 0 && Number.isFinite(e.height)) {
+        textHeights.push(e.height);
+        if (textHeights.length >= 256) break;
+      }
+    }
+  }
+  let medianTextH = 0;
+  if (textHeights.length > 0) {
+    textHeights.sort((a, b) => a - b);
+    medianTextH = textHeights[Math.floor(textHeights.length / 2)] ?? 0;
+  }
+
+  if (doc.measurement === 0) {
+    if (maxSpan >= 2000 || medianTextH >= 4) {
+      return {
+        scale: 0.0254,
+        unitCode: 1,
+        labelEn: "Inches",
+        labelZh: "英寸 (in)",
+        inferred: true,
+        reasonZh: "原图未声明单位，按英制尺寸自动识别为英寸",
+        reasonEn: "Unitless imperial drawing; inferred inches",
+      };
+    }
+    return {
+      scale: 0.3048,
+      unitCode: 2,
+      labelEn: "Feet",
+      labelZh: "英尺 (ft)",
+      inferred: true,
+      reasonZh: "原图未声明单位，按英制尺寸自动识别为英尺",
+      reasonEn: "Unitless imperial drawing; inferred feet",
+    };
+  }
+
+  if (maxSpan >= 500 || maxCoord >= 5000 || medianTextH >= 20) {
+    return {
+      scale: 0.001,
+      unitCode: 4,
+      labelEn: "Millimeters",
+      labelZh: "毫米 (mm)",
+      inferred: true,
+      reasonZh: "原图未声明单位，按坐标与字高自动换算为毫米 → 米",
+      reasonEn: "Unitless drawing; inferred millimeters from extent/text size",
+    };
+  }
+
+  return {
+    scale: 1,
+    unitCode: 6,
+    labelEn: "Meters",
+    labelZh: "米 (m)",
+    inferred: true,
+    reasonZh: "原图未声明单位，默认按米导入",
+    reasonEn: "Unitless drawing; defaulting to meters",
+  };
+}

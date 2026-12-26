@@ -122,9 +122,38 @@ pub fn prepare_reviewed_dxf_v2(bytes: &[u8]) -> String {
     }
 }
 
+/// Pure-Rust native whole-file DWG parser (R2000–R2026) shared by Web/WASM and Desktop.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn parse_dwg_v1(bytes: &[u8]) -> String {
+    match tomo_cad::parse_dwg_bytes(bytes) {
+        Ok(document) => serde_json::json!({
+            "ok": true,
+            "document": document,
+        })
+        .to_string(),
+        Err(error) => serde_json::json!({
+            "ok": false,
+            "error": error.to_string(),
+        })
+        .to_string(),
+    }
+}
+
 /// Stateless native point-curve rubberband. The result is a read-only
 /// polyline sample, not a modelling command or document authorization.
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn preview_point_curve_v2(input: &str) -> String {
     surface_feature_v2::point_curves::preview(input)
+}
+
+#[cfg(test)]
+mod dwg_wasm_tests {
+    use super::parse_dwg_v1;
+
+    #[test]
+    fn parse_dwg_v1_rejects_truncated_input_cleanly() {
+        let reply: serde_json::Value = serde_json::from_str(&parse_dwg_v1(b"AC1032")).unwrap();
+        assert_eq!(reply["ok"], false);
+        assert!(reply["error"].as_str().unwrap_or("").len() > 0);
+    }
 }

@@ -1,0 +1,1387 @@
+//! End-to-end binary DWG container & entity decoder tests.
+//! Builds real binary R2000/R2004/R2010/R2013/R2018 DWG files from scratch
+//! using the public Open Design Specification layout.
+
+use super::bits::DwgRelease;
+use super::lz::{compress_ac18_literals, decompress_ac18};
+use super::parse_dwg_bytes;
+use crate::model::CadEntity;
+
+/// Minimal bit-stream writer mirroring `BitReader` for test fixture construction.
+#[derive(Default)]
+struct BitWriter {
+    bytes: Vec<u8>,
+    bit_pos: usize,
+}
+
+impl BitWriter {
+    fn b(&mut self, v: bool) {
+        if self.bit_pos & 7 == 0 {
+            self.bytes.push(0);
+        }
+        if v {
+            let idx = self.bit_pos >> 3;
+            self.bytes[idx] |= 1 << (7 - (self.bit_pos & 7));
+        }
+        self.bit_pos += 1;
+    }
+
+    fn bits(&mut self, v: u64, n: usize) {
+        for i in (0..n).rev() {
+            self.b(((v >> i) & 1) != 0);
+        }
+    }
+
+    fn bb(&mut self, v: u8) {
+        self.bits(u64::from(v & 3), 2);
+    }
+
+    fn rc(&mut self, v: u8) {
+        self.bits(u64::from(v), 8);
+    }
+
+    fn rs(&mut self, v: u16) {
+        for b in v.to_le_bytes() {
+            self.rc(b);
+        }
+    }
+
+    fn rl(&mut self, v: u32) {
+        for b in v.to_le_bytes() {
+            self.rc(b);
+        }
+    }
+
+    fn rd(&mut self, v: f64) {
+        for b in v.to_le_bytes() {
+            self.rc(b);
+        }
+    }
+
+    fn bs(&mut self, v: u16) {
+        if v == 0 {
+            self.bb(2);
+        } else if v == 256 {
+            self.bb(3);
+        } else if v <= 255 {
+            self.bb(1);
+            self.rc(v as u8);
+        } else {
+            self.bb(0);
+            self.rs(v);
+        }
+    }
+
+    fn bl(&mut self, v: u32) {
+        if v == 0 {
+            self.bb(2);
+        } else if v <= 255 {
+            self.bb(1);
+            self.rc(v as u8);
+        } else {
+            self.bb(0);
+            self.rl(v);
+        }
+    }
+
+    fn bd(&mut self, v: f64) {
+        if v == 0.0 {
+            self.bb(2);
+        } else if v == 1.0 {
+            self.bb(1);
+        } else {
+            self.bb(0);
+            self.rd(v);
+        }
+    }
+
+    fn bd3(&mut self, p: [f64; 3]) {
+        self.bd(p[0]);
+        self.bd(p[1]);
+        self.bd(p[2]);
+    }
+
+    fn dd(&mut self, v: f64, default: f64) {
+        if v == default {
+            self.bb(0);
+        } else {
+            self.bb(3);
+            self.rd(v);
+        }
+    }
+
+    fn ot(&mut self, release: DwgRelease, v: u16) {
+        if release.is_r2010_plus() {
+            if v <= 255 {
+                self.bb(0);
+                self.rc(v as u8);
+            } else {
+                self.bb(2);
+                self.rs(v);
+            }
+        } else {
+            self.bs(v);
+        }
+    }
+
+    fn handle(&mut self, code: u8, val: u64) {
+        let mut len = 0usize;
+        let mut tmp = val;
+        while tmp > 0 {
+            tmp >>= 8;
+            len += 1;
+        }
+        self.rc((code << 4) | (len as u8));
+        if len > 0 {
+            self.bits(val, len * 8);
+        }
+    }
+
+    fn tv(&mut self, s: &str) {
+        let b = s.as_bytes();
+        self.bs(b.len() as u16);
+        for &ch in b {
+            self.rc(ch);
+        }
+    }
+
+    fn tu(&mut self, s: &str) {
+        let units: Vec<u16> = s.encode_utf16().collect();
+        self.bs(units.len() as u16);
+        for u in units {
+            self.rs(u);
+        }
+    }
+
+    fn append_bits(&mut self, other: &BitWriter) {
+        for i in 0..other.bit_pos {
+            let v = (other.bytes[i >> 3] >> (7 - (i & 7))) & 1;
+            self.b(v != 0);
+        }
+    }
+
+    fn finish_bytes(mut self) -> Vec<u8> {
+        let padded = (self.bit_pos + 7) >> 3;
+        self.bytes.resize(padded, 0);
+        self.bytes
+    }
+}
+
+fn write_umc(out: &mut Vec<u8>, mut v: u64) {
+    loop {
+        let mut b = (v & 0x7f) as u8;
+        v >>= 7;
+        if v != 0 {
+            b |= 0x80;
+        }
+        out.push(b);
+        if v == 0 {
+            break;
+        }
+    }
+}
+
+fn write_smc(out: &mut Vec<u8>, v: i64) {
+    let neg = v < 0;
+    let mut mag = v.unsigned_abs();
+    loop {
+        if mag <= 0x3f {
+            let mut b = mag as u8;
+            if neg {
+                b |= 0x40;
+            }
+            out.push(b);
+            break;
+        }
+        out.push((mag & 0x7f) as u8 | 0x80);
+        mag >>= 7;
+    }
+}
+
+/// Pack a complete object record matching `split_object_record`.
+fn pack_record(
+    release: DwgRelease,
+    object_type: u16,
+    data: &BitWriter,
+    strings: Option<&BitWriter>,
+    handles: &BitWriter,
+) -> Vec<u8> {
+    let mut body = BitWriter::default();
+    if release.is_r2010_plus() {
+        body.ot(release, object_type);
+        body.append_bits(data);
+    if let Some(s) = strings {
+            let s_len = (s.bit_pos as u16).to_le_bytes();
+            body.append_bits(s);
+            body.rc(s_len[0]);
+            body.rc(s_len[1]);
+            body.b(true);
+        } else if release.has_string_stream() {
+            body.b(false);
+        }
+        let handle_bits = handles.bit_pos;
+        body.append_bits(handles);
+        let raw = body.finish_bytes();
+        // Ensure exact handle_bits accounting from end of padded bytes.
+        let mut out = Vec::new();
+        let size = raw.len() as u16;
+        out.extend_from_slice(&size.to_le_bytes());
+        let actual_handle_bits = (raw.len() * 8) - (data_end_bits(release, object_type, data, strings));
+        let _ = handle_bits;
+        write_umc(&mut out, actual_handle_bits as u64);
+        out.extend_from_slice(&raw);
+        out.extend_from_slice(&[0x00, 0x00]); // placeholder CRC
+        out
+    } else {
+        // R2000 / R2004: type (BS), bitsize (RL), data, handles.
+        let mut tmp = BitWriter::default();
+        tmp.bs(object_type);
+        tmp.rl(0); // placeholder bitsize
+        let header_bits = tmp.bit_pos;
+        let bitsize = (header_bits + data.bit_pos) as u32;
+
+        body.bs(object_type);
+        body.rl(bitsize);
+        body.append_bits(data);
+        body.append_bits(handles);
+        let raw = body.finish_bytes();
+        let mut out = Vec::new();
+        out.extend_from_slice(&(raw.len() as u16).to_le_bytes());
+        out.extend_from_slice(&raw);
+        out.extend_from_slice(&[0x00, 0x00]);
+        out
+    }
+}
+
+fn data_end_bits(
+    release: DwgRelease,
+    object_type: u16,
+    data: &BitWriter,
+    strings: Option<&BitWriter>,
+) -> usize {
+    let mut tmp = BitWriter::default();
+    tmp.ot(release, object_type);
+    tmp.bit_pos + data.bit_pos + strings.map_or(if release.has_string_stream() { 1 } else { 0 }, |s| s.bit_pos + 17)
+}
+
+fn write_common_object(w: &mut BitWriter, release: DwgRelease, handle: u64) {
+    w.handle(0, handle);
+    w.bs(0); // no EED
+    w.bl(0); // no reactors
+    if release.is_r2004_plus() {
+        w.b(true); // xdic missing
+    }
+    if release.is_r2013_plus() {
+        w.b(false); // no ds
+    }
+}
+
+fn write_common_entity(
+    w: &mut BitWriter,
+    h: &mut BitWriter,
+    release: DwgRelease,
+    handle: u64,
+    entmode: u8,
+    owner: Option<u64>,
+    layer_handle: u64,
+    aci: u16,
+) {
+    w.handle(0, handle);
+    w.bs(0); // no EED
+    w.b(false); // no graphics preview
+    w.bb(entmode);
+    w.bl(0); // no reactors
+    if release.is_r2004_plus() {
+        w.b(true); // xdic missing
+    }
+    if release.is_r2013_plus() {
+        w.b(false); // no ds
+    }
+    if !release.is_r2004_plus() {
+        w.b(true); // no_links
+    }
+    if release.is_r2004_plus() {
+        w.bs(aci); // ENC simple ACI
+    } else {
+        w.bs(aci); // CMC simple ACI
+    }
+    w.bd(1.0); // ltscale
+    w.bb(0); // lt flags
+    w.bb(0); // ps flags
+    if !matches!(release, DwgRelease::R2000 | DwgRelease::R2004) {
+        w.bb(0); // mat flags
+        w.rc(0); // shadow
+    }
+    if release.is_r2010_plus() {
+        w.b(false); // has_full_vs
+        w.b(false); // has_face_vs
+        w.b(false); // has_edge_vs
+    }
+    w.bs(0); // invisible
+    w.rc(0); // lineweight
+
+    if entmode == 0 {
+        h.handle(4, owner.unwrap_or(0));
+    }
+    if !release.is_r2004_plus() {
+        h.handle(3, 0); // R2000 always writes XDICOBJHANDLE (null when absent)
+    }
+    h.handle(5, layer_handle);
+}
+
+fn build_handles_section(entries: &[(u64, usize)]) -> Vec<u8> {
+    let mut sorted = entries.to_vec();
+    sorted.sort_by_key(|&(h, _)| h);
+    let mut body = Vec::new();
+    let mut prev_h = 0u64;
+    let mut prev_o = 0i64;
+    for (h, off) in sorted {
+        write_umc(&mut body, h - prev_h);
+        write_smc(&mut body, off as i64 - prev_o);
+        prev_h = h;
+        prev_o = off as i64;
+    }
+    let mut out = Vec::new();
+    let page_len = (body.len() + 2) as u16;
+    out.extend_from_slice(&page_len.to_be_bytes());
+    out.extend_from_slice(&body);
+    out.extend_from_slice(&[0x00, 0x00]); // CRC placeholder
+    // Terminator page (length == 2).
+    out.extend_from_slice(&2u16.to_be_bytes());
+    out.extend_from_slice(&[0x00, 0x00]);
+    out
+}
+
+fn mask_ac18_header(plain: &[u8; 108]) -> [u8; 108] {
+    let mut out = [0u8; 108];
+    let mut seed: u32 = 1;
+    for (i, dst) in out.iter_mut().enumerate() {
+        seed = seed.wrapping_mul(0x343f_d).wrapping_add(0x26_9ec3);
+        *dst = plain[i] ^ ((seed >> 16) as u8);
+    }
+    out
+}
+
+fn mask_data_page_header(plain: &[u8; 32], file_offset: usize) -> [u8; 32] {
+    let mask = (0x4164_536b_u32 ^ (file_offset as u32)).to_le_bytes();
+    let mut out = [0u8; 32];
+    for i in 0..32 {
+        out[i] = plain[i] ^ mask[i & 3];
+    }
+    out
+}
+
+fn pack_dwg_file(
+    release: DwgRelease,
+    sig: &[u8; 6],
+    objects: Vec<u8>,
+    handles: Vec<u8>,
+    compressed: bool,
+) -> Vec<u8> {
+    if release == DwgRelease::R2000 {
+        let mut file = vec![0u8; 0x100];
+        file[..6].copy_from_slice(sig);
+        file[0x15..0x19].copy_from_slice(&3u32.to_le_bytes());
+        let obj_off = file.len();
+        file.extend_from_slice(&objects);
+        let h_off = file.len();
+        file.extend_from_slice(&handles);
+        let _ = obj_off;
+        // Record 2 = handles
+        let b = 0x19 + 2 * 9;
+        file[b] = 2;
+        file[b + 1..b + 5].copy_from_slice(&(h_off as u32).to_le_bytes());
+        file[b + 5..b + 9].copy_from_slice(&(handles.len() as u32).to_le_bytes());
+        return file;
+    }
+
+    // R2004 / R2010 / R2013 / R2018 container.
+    let mut file = vec![0u8; 0x100];
+    file[..6].copy_from_slice(sig);
+
+    let mut page_map_entries: Vec<(i32, u32)> = Vec::new();
+    let append_data_section =
+        |file: &mut Vec<u8>, data: &[u8], page_id: i32, page_map_entries: &mut Vec<(i32, u32)>| {
+            let file_off = file.len();
+            let payload = if compressed {
+                compress_ac18_literals(data)
+            } else {
+                data.to_vec()
+            };
+            let mut plain_hdr = [0u8; 32];
+            // Per ODA §4.5: hdr[8..12] is actual stored/compressed payload size.
+            plain_hdr[8..12].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+            plain_hdr[12..16].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+            file.extend_from_slice(&mask_data_page_header(&plain_hdr, file_off));
+            file.extend_from_slice(&payload);
+            let total = 32 + payload.len();
+            page_map_entries.push((page_id, total as u32));
+        };
+
+    append_data_section(&mut file, &handles, 1, &mut page_map_entries);
+    append_data_section(&mut file, &objects, 2, &mut page_map_entries);
+
+    // Section Map (system page 3).
+    let mut sec_map = vec![0u8; 20];
+    sec_map[0..4].copy_from_slice(&2u32.to_le_bytes());
+    let push_sec = |buf: &mut Vec<u8>, name: &str, size: usize, page_id: u32| {
+        let mut desc = vec![0u8; 96 + 16];
+        desc[0..8].copy_from_slice(&(size as u64).to_le_bytes());
+        desc[8..12].copy_from_slice(&1u32.to_le_bytes()); // page_count
+        desc[12..16].copy_from_slice(&(size.max(0x100) as u32).to_le_bytes());
+        desc[20..24].copy_from_slice(&(if compressed { 2u32 } else { 1u32 }).to_le_bytes());
+        let nb = name.as_bytes();
+        desc[32..32 + nb.len()].copy_from_slice(nb);
+        desc[96..100].copy_from_slice(&page_id.to_le_bytes());
+        desc[100..104].copy_from_slice(&(size as u32).to_le_bytes());
+        desc[104..112].copy_from_slice(&0u64.to_le_bytes());
+        buf.extend_from_slice(&desc);
+    };
+    push_sec(&mut sec_map, "AcDb:Handles", handles.len(), 1);
+    push_sec(&mut sec_map, "AcDb:AcDbObjects", objects.len(), 2);
+
+    let sec_map_off = file.len();
+    let sec_map_payload = compress_ac18_literals(&sec_map);
+    file.extend_from_slice(&0x4163_003b_u32.to_le_bytes());
+    file.extend_from_slice(&(sec_map.len() as u32).to_le_bytes());
+    file.extend_from_slice(&(sec_map_payload.len() as u32).to_le_bytes());
+    file.extend_from_slice(&2u32.to_le_bytes());
+    file.extend_from_slice(&0u32.to_le_bytes());
+    file.extend_from_slice(&sec_map_payload);
+    page_map_entries.push((3, (20 + sec_map_payload.len()) as u32));
+    let _ = sec_map_off;
+
+    // Page Map (system page 4).
+    let mut pm_data = Vec::new();
+    for (id, sz) in &page_map_entries {
+        pm_data.extend_from_slice(&id.to_le_bytes());
+        pm_data.extend_from_slice(&sz.to_le_bytes());
+    }
+    let pm_off = file.len();
+    let pm_payload = compress_ac18_literals(&pm_data);
+    file.extend_from_slice(&0x4163_0e3b_u32.to_le_bytes());
+    file.extend_from_slice(&(pm_data.len() as u32).to_le_bytes());
+    file.extend_from_slice(&(pm_payload.len() as u32).to_le_bytes());
+    file.extend_from_slice(&2u32.to_le_bytes());
+    file.extend_from_slice(&0u32.to_le_bytes());
+    file.extend_from_slice(&pm_payload);
+
+    let mut plain_hdr = [0u8; 108];
+    let pm_addr = (pm_off - 0x100) as u64;
+    plain_hdr[0x54..0x5c].copy_from_slice(&pm_addr.to_le_bytes());
+    plain_hdr[0x5c..0x60].copy_from_slice(&3u32.to_le_bytes());
+    file[0x80..0xec].copy_from_slice(&mask_ac18_header(&plain_hdr));
+    file
+}
+
+fn build_rich_drawing(release: DwgRelease, sig: &[u8; 6], compressed: bool) -> Vec<u8> {
+    let mut objects = Vec::new();
+    let mut map = Vec::new();
+
+    let mut push_obj = |handle: u64, rec: Vec<u8>| {
+        map.push((handle, objects.len()));
+        objects.extend_from_slice(&rec);
+    };
+
+    // 1. Layer "建筑-墙体" (handle 10)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        let h = BitWriter::default();
+        write_common_object(&mut d, release, 10);
+        if release.has_string_stream() {
+            d.bs(0); // xref_index
+            s.tu("建筑-墙体");
+        } else {
+            d.tv("Wall");
+            d.b(false); // flag64
+            d.bs(0); // xref_index
+            d.b(false); // xref_dep
+        }
+        d.bs(0); // flags: visible, unlocked, thawed
+        if release.is_r2004_plus() {
+            d.bs(1); // red ACI
+            d.bl(0); // CMC rgb (BL)
+            d.rc(0); // CMC color byte
+        } else {
+            d.bs(1);
+        }
+        push_obj(
+            10,
+            pack_record(release, 51, &d, release.has_string_stream().then_some(&s), &h),
+        );
+    }
+
+    // 2. Model Space BLOCK_HEADER (handle 20)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_object(&mut d, release, 20);
+        if release.has_string_stream() {
+            d.bs(0); // xref_index
+            s.tu("*Model_Space");
+            s.tu("");
+        } else {
+            d.tv("*Model_Space");
+            d.b(false); // flag64
+            d.bs(0); // xref_index
+            d.b(false); // xref_dep
+        }
+        d.b(false); // anon
+        d.b(false); // has_attrs
+        d.b(false); // is_xref
+        d.b(false); // xref_over
+        d.b(false); // loaded
+        if release.is_r2004_plus() {
+            d.bl(0); // owned count (reverse owner handles used)
+        }
+        d.bd3([0.0, 0.0, 0.0]);
+        if !release.has_string_stream() {
+            d.tv("");
+        }
+        h.handle(4, 1); // owner
+        h.handle(5, 0); // block entity
+        push_obj(
+            20,
+            pack_record(release, 49, &d, release.has_string_stream().then_some(&s), &h),
+        );
+    }
+
+    // 3. User block "CHAIR" (handle 30)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_object(&mut d, release, 30);
+        if release.has_string_stream() {
+            d.bs(0); // xref_index
+            s.tu("CHAIR");
+            s.tu("");
+        } else {
+            d.tv("CHAIR");
+            d.b(false); // flag64
+            d.bs(0); // xref_index
+            d.b(false); // xref_dep
+        }
+        d.b(false);
+        d.b(false);
+        d.b(false);
+        d.b(false);
+        d.b(false);
+        if release.is_r2004_plus() {
+            d.bl(0);
+        }
+        d.bd3([0.0, 0.0, 0.0]);
+        if !release.has_string_stream() {
+            d.tv("");
+        }
+        h.handle(4, 1);
+        h.handle(5, 0);
+        push_obj(
+            30,
+            pack_record(release, 49, &d, release.has_string_stream().then_some(&s), &h),
+        );
+    }
+
+    // 4. LINE inside Model Space (handle 100)
+    {
+        let mut d = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 100, 2, None, 10, 256);
+        d.b(true); // z_is_zero
+        d.rd(0.0);
+        d.dd(6000.0, 0.0);
+        d.rd(0.0);
+        d.dd(0.0, 0.0);
+        push_obj(100, pack_record(release, 19, &d, None, &h));
+    }
+
+    // 5. CIRCLE inside Model Space (handle 101)
+    {
+        let mut d = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 101, 2, None, 10, 256);
+        d.bd3([1000.0, 2000.0, 0.0]);
+        d.bd(500.0);
+        d.b(true); // thickness 0
+        d.b(true); // extrusion +Z
+        push_obj(101, pack_record(release, 18, &d, None, &h));
+    }
+
+    // 6. Bulged LWPOLYLINE (handle 102)
+    {
+        let mut d = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 102, 2, None, 10, 256);
+        d.bs(512 | 16); // closed + has_bulges
+        d.bl(2); // 2 vertices
+        d.bl(2); // 2 bulges
+        d.rd(0.0);
+        d.rd(0.0);
+        d.dd(100.0, 0.0);
+        d.dd(0.0, 0.0);
+        d.bd(1.0); // semicircle bulge
+        d.bd(0.0);
+        push_obj(102, pack_record(release, 77, &d, None, &h));
+    }
+
+    // 7. MTEXT (handle 103)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 103, 2, None, 10, 256);
+        d.bd3([500.0, 500.0, 0.0]);
+        d.bd3([0.0, 0.0, 1.0]);
+        d.bd3([1.0, 0.0, 0.0]);
+        d.bd(1000.0);
+        if release != DwgRelease::R2000 && release != DwgRelease::R2004 {
+            d.bd(200.0);
+        }
+        d.bd(300.0);
+        d.bs(1);
+        d.bs(1);
+        d.bd(0.0);
+        d.bd(0.0);
+        if release.has_string_stream() {
+            s.tu("{\\fSimSun;客厅}\\P30㎡");
+        } else {
+            d.tv("Living\\PRoom");
+        }
+        push_obj(
+            103,
+            pack_record(release, 44, &d, release.has_string_stream().then_some(&s), &h),
+        );
+    }
+
+    // 8. HATCH solid with outer rectangle + hole (handle 104)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 104, 2, None, 10, 256);
+        if release.is_r2004_plus() {
+            d.bl(0); // is_gradient
+            d.bl(0); // reserved
+            d.bd(0.0); // gradient_angle
+            d.bd(0.0); // gradient_shift
+            d.bl(0); // single_color
+            d.bd(0.0); // gradient_tint
+            d.bl(0); // num_colors
+            if release.has_string_stream() {
+                s.tu(""); // gradient_name
+            } else {
+                d.tv("");
+            }
+        }
+        d.bd(0.0); // elevation
+        d.bd3([0.0, 0.0, 1.0]); // extrusion
+        if release.has_string_stream() {
+            s.tu("SOLID");
+        } else {
+            d.tv("SOLID");
+        }
+        d.b(true); // solid fill
+        d.b(false); // associative
+        d.bl(2); // 2 loops: outer + hole
+        // Loop 1: outer
+        d.bl(2); // polyline
+        d.b(false); // no bulge
+        d.b(true); // closed
+        d.bl(4);
+        for [x, y] in [[0.0, 0.0], [1000.0, 0.0], [1000.0, 1000.0], [0.0, 1000.0]] {
+            d.rd(x);
+            d.rd(y);
+        }
+        d.bl(0);
+        // Loop 2: hole
+        d.bl(2);
+        d.b(false);
+        d.b(true);
+        d.bl(4);
+        for [x, y] in [[200.0, 200.0], [400.0, 200.0], [400.0, 400.0], [200.0, 400.0]] {
+            d.rd(x);
+            d.rd(y);
+        }
+        d.bl(0);
+        push_obj(
+            104,
+            pack_record(release, 78, &d, release.has_string_stream().then_some(&s), &h),
+        );
+    }
+
+    // 9. LINE owned by block CHAIR (handle 105, entmode=0, owner=30)
+    {
+        let mut d = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 105, 0, Some(30), 10, 256);
+        d.b(true);
+        d.rd(0.0);
+        d.dd(400.0, 0.0);
+        d.rd(0.0);
+        d.dd(400.0, 0.0);
+        push_obj(105, pack_record(release, 19, &d, None, &h));
+    }
+
+    // 10. INSERT referencing CHAIR (handle 106)
+    {
+        let mut d = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 106, 2, None, 10, 256);
+        d.bd3([2000.0, 3000.0, 0.0]);
+        d.bb(3); // scale (1,1,1)
+        d.bd(std::f64::consts::FRAC_PI_2); // 90 deg
+        d.bd3([0.0, 0.0, 1.0]);
+        d.b(false); // no attribs
+        h.handle(5, 30); // CHAIR block header
+        push_obj(106, pack_record(release, 7, &d, None, &h));
+    }
+
+    // 11. GROUP grouping LINE (100) and CIRCLE (101) (handle 200)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_object(&mut d, release, 200);
+        if release.has_string_stream() {
+            s.tu("核心墙组");
+        } else {
+            d.tv("CoreGroup");
+        }
+        d.bs(0); // unnamed
+        d.bs(1); // selectable
+        d.bl(2); // 2 members
+        h.handle(4, 1); // owner
+        h.handle(5, 100);
+        h.handle(5, 101);
+        push_obj(
+            200,
+            pack_record(release, 72, &d, release.has_string_stream().then_some(&s), &h),
+        );
+    }
+
+    // 12. Paper-space LINE (handle 107, entmode=1) — should be skipped cleanly.
+    {
+        let mut d = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 107, 1, None, 10, 256);
+        d.b(true);
+        d.rd(0.0);
+        d.dd(10.0, 0.0);
+        d.rd(0.0);
+        d.dd(0.0, 0.0);
+        push_obj(107, pack_record(release, 19, &d, None, &h));
+    }
+
+    // 13. Unknown TianZheng-style proxy object (type 505) — should be skipped with warning.
+    {
+        let mut d = BitWriter::default();
+        let h = BitWriter::default();
+        write_common_object(&mut d, release, 300);
+        d.rl(0xdead_beef);
+        push_obj(300, pack_record(release, 505, &d, None, &h));
+    }
+
+    let handles = if release == DwgRelease::R2000 {
+        // R2000 object map stores file-relative offsets (objects start at 0x100).
+        let shifted: Vec<(u64, usize)> = map.iter().map(|&(h, off)| (h, off + 0x100)).collect();
+        build_handles_section(&shifted)
+    } else {
+        build_handles_section(&map)
+    };
+    pack_dwg_file(release, sig, objects, handles, compressed)
+}
+
+#[test]
+fn lz18_literal_roundtrip() {
+    let payload: Vec<u8> = (0..512).map(|i| (i * 37) as u8).collect();
+    let enc = compress_ac18_literals(&payload);
+    let dec = decompress_ac18(&enc, payload.len()).unwrap();
+    assert_eq!(dec, payload);
+}
+
+#[test]
+fn parses_r2018_compressed_dwg_with_blocks_text_hatch_groups_and_proxy() {
+    let bytes = build_rich_drawing(DwgRelease::R2018, b"AC1032", true);
+    let doc = parse_dwg_bytes(&bytes).expect("R2018 DWG should parse");
+
+    assert_eq!(doc.acad_version, "AC1032");
+    assert!(doc.layers.iter().any(|l| l.name == "建筑-墙体"));
+    assert!(doc.blocks.contains_key("CHAIR"));
+    assert_eq!(doc.blocks["CHAIR"].entities.len(), 1);
+    assert_eq!(doc.groups.len(), 1);
+    assert_eq!(doc.groups[0].name, "核心墙组");
+    assert_eq!(doc.groups[0].entity_indices.len(), 2);
+
+    // 6 model-space entities: LINE, CIRCLE, LWPOLYLINE, MTEXT, HATCH, INSERT
+    // (paper-space LINE skipped, proxy object skipped with warning).
+    assert_eq!(doc.entities.len(), 6, "entities: {:?}", doc.entities);
+    assert!(doc.entities.iter().any(|e| matches!(e, CadEntity::Line { .. })));
+    assert!(doc.entities.iter().any(|e| matches!(e, CadEntity::Circle { .. })));
+    assert!(doc.entities.iter().any(|e| matches!(e, CadEntity::Polyline { closed: true, points, .. } if points.len() > 4)));
+    assert!(doc.entities.iter().any(|e| matches!(e, CadEntity::Text { text, .. } if text.contains("客厅"))));
+    assert!(doc.entities.iter().any(|e| matches!(e, CadEntity::Hatch { solid: true, loops, .. } if loops.len() == 2)));
+    assert!(doc.entities.iter().any(|e| matches!(e, CadEntity::Insert { block_name, .. } if block_name == "CHAIR")));
+    assert!(doc.warnings.iter().any(|w| w.contains("unsupported/proxy")));
+}
+
+#[test]
+fn parses_r2000_r2004_r2010_r2013_dwg_files() {
+    for (release, sig, comp) in [
+        (DwgRelease::R2000, *b"AC1015", false),
+        (DwgRelease::R2004, *b"AC1018", false),
+        (DwgRelease::R2010, *b"AC1024", true),
+        (DwgRelease::R2013, *b"AC1027", true),
+    ] {
+        let bytes = build_rich_drawing(release, &sig, comp);
+        let doc = parse_dwg_bytes(&bytes).unwrap_or_else(|e| {
+            panic!("failed for {}: {e}", std::str::from_utf8(&sig).unwrap())
+        });
+        assert_eq!(doc.acad_version, std::str::from_utf8(&sig).unwrap());
+        assert_eq!(doc.entities.len(), 6, "entities for {release:?}");
+        assert!(doc.blocks.contains_key("CHAIR"));
+        assert_eq!(doc.groups.len(), 1);
+    }
+}
+
+#[test]
+fn encrypted_dwg_returns_clear_error() {
+    let mut bytes = vec![0u8; 0x100];
+    bytes[..6].copy_from_slice(b"AC1032");
+    bytes[0x18..0x1c].copy_from_slice(&1u32.to_le_bytes());
+    let err = parse_dwg_bytes(&bytes).unwrap_err().to_string();
+    assert!(err.contains("encrypted"), "unexpected error: {err}");
+}
+
+#[test]
+fn truncated_dwg_returns_err() {
+    assert!(parse_dwg_bytes(b"AC1027").is_err());
+    assert!(parse_dwg_bytes(b"").is_err());
+}
+
+#[test]
+fn parses_r2018_dynamic_classes_and_c3_layer_color() {
+    use super::sections::parse_classes;
+
+    const CLASSES_SENTINEL: [u8; 16] = [
+        0x8d, 0xa1, 0xc4, 0xb8, 0xc4, 0xa9, 0xf8, 0xc5, 0xc0, 0xdc, 0xf4, 0x5f, 0xe7, 0xcf, 0xb6, 0x8a,
+    ];
+    let mut d = BitWriter::default();
+    let mut s = BitWriter::default();
+    d.bs(501); // max_class_num
+    d.rc(0);
+    d.rc(0);
+    d.b(false);
+    // Class 500 -> LWPOLYLINE
+    d.bs(500);
+    d.bs(0);
+    s.tu("AcDb");
+    s.tu("AcDbPolyline");
+    s.tu("LWPOLYLINE");
+    d.b(false);
+    d.bs(0x1f2);
+    d.bl(1);
+    d.bs(23);
+    d.bs(0);
+    d.bl(0);
+    d.bl(0);
+    // Class 501 -> HATCH
+    d.bs(501);
+    d.bs(0);
+    s.tu("AcDb");
+    s.tu("AcDbHatch");
+    s.tu("HATCH");
+    d.b(false);
+    d.bs(0x1f2);
+    d.bl(1);
+    d.bs(23);
+    d.bs(0);
+    d.bl(0);
+    d.bl(0);
+
+    let s_len = (s.bit_pos as u16).to_le_bytes();
+    d.append_bits(&s);
+    d.rc(s_len[0]);
+    d.rc(s_len[1]);
+    d.b(true);
+    let body = d.finish_bytes();
+
+    let mut sec = Vec::new();
+    sec.extend_from_slice(&CLASSES_SENTINEL);
+    sec.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    sec.extend_from_slice(&body);
+
+    let map = parse_classes(DwgRelease::R2018, 0, &sec);
+    assert_eq!(map.get(&500).map(|c| c.dxf_name.as_str()), Some("LWPOLYLINE"));
+    assert_eq!(map.get(&501).map(|c| c.dxf_name.as_str()), Some("HATCH"));
+    assert!(map[&500].is_entity);
+    assert!(map[&501].is_entity);
+
+    // Verify 0xc3000007 ACI decoding and flags=0x3f0 staying visible (lineweight bits are NOT off!).
+    let mut ld = BitWriter::default();
+    let mut ls = BitWriter::default();
+    write_common_object(&mut ld, DwgRelease::R2018, 10);
+    ld.bs(0); // xref_index
+    ls.tu("A-WALL");
+    ld.bs(0x3f0); // default lineweight 31 (includes bit 0x0200)
+    ld.bs(0); // color_index = 0
+    ld.bl(0xc300_0007); // ACI 7 encoded in rgb
+    ld.rc(0);
+    let mut obj = Vec::new();
+    let rec = pack_record(DwgRelease::R2018, 51, &ld, Some(&ls), &BitWriter::default());
+    obj.extend_from_slice(&rec);
+    let handles = build_handles_section(&[(10, 0)]);
+    let file = pack_dwg_file(DwgRelease::R2018, b"AC1032", obj, handles, true);
+    let doc = parse_dwg_bytes(&file).expect("R2018 C3 layer should parse");
+    let wall = doc.layers.iter().find(|l| l.name == "A-WALL").expect("layer A-WALL");
+    assert_eq!(wall.aci_color, 7);
+    assert!(wall.visible, "layer with flags=0x3f0 must remain visible");
+}
+
+#[test]
+fn decodes_r2010_extra_rl_classes_and_special_text_codes() {
+    use super::bits::decode_dxf_unicode_escapes;
+    use super::sections::parse_classes;
+
+    const CLASSES_SENTINEL: [u8; 16] = [
+        0x8d, 0xa1, 0xc4, 0xb8, 0xc4, 0xa9, 0xf8, 0xc5, 0xc0, 0xdc, 0xf4, 0x5f, 0xe7, 0xcf, 0xb6, 0x8a,
+    ];
+    let mut d = BitWriter::default();
+    let mut s = BitWriter::default();
+    d.rl(0); // placeholder bitsize
+    d.bs(500);
+    d.rc(0);
+    d.rc(0);
+    d.b(true);
+    d.bs(500);
+    d.bs(0);
+    s.tu("AcDb");
+    s.tu("AcDbHatch");
+    s.tu("HATCH");
+    d.b(false);
+    d.bs(0x1f2);
+    d.bl(1);
+    d.bs(23);
+    d.bs(6);
+    d.bl(0);
+    d.bl(0);
+    let bitsize = d.bit_pos + s.bit_pos + 17;
+    let s_len = (s.bit_pos as u16).to_le_bytes();
+    d.append_bits(&s);
+    d.rc(s_len[0]);
+    d.rc(s_len[1]);
+    d.b(true);
+    let mut body = d.finish_bytes();
+    body[0..4].copy_from_slice(&(bitsize as u32).to_le_bytes());
+
+    let mut sec = Vec::new();
+    sec.extend_from_slice(&CLASSES_SENTINEL);
+    sec.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    sec.extend_from_slice(&0u32.to_le_bytes()); // R2010 maint_ver > 3 extra RL
+    sec.extend_from_slice(&body);
+
+    let map = parse_classes(DwgRelease::R2010, 6, &sec);
+    assert_eq!(map.get(&500).map(|c| c.dxf_name.as_str()), Some("HATCH"));
+    assert!(map[&500].is_entity);
+
+    assert_eq!(decode_dxf_unicode_escapes("(%%P0.000)"), "(±0.000)");
+    assert_eq!(decode_dxf_unicode_escapes("%%C120 %%D90"), "Ø120 °90");
+}
+
+#[test]
+fn disambiguates_duplicate_dimension_blocks_and_counts_block_leaf_layers() {
+    let mut objects = Vec::new();
+    let mut map = Vec::new();
+    let mut push_obj = |handle: u64, rec: Vec<u8>| {
+        map.push((handle, objects.len()));
+        objects.extend_from_slice(&rec);
+    };
+
+    let release = DwgRelease::R2010;
+    // Layer "DIMS" (handle 10)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        write_common_object(&mut d, release, 10);
+        d.bs(0);
+        s.tu("DIMS");
+        d.bs(0x3f0);
+        d.bs(0);
+        d.bl(0xc300_0003);
+        d.rc(0);
+        push_obj(10, pack_record(release, 51, &d, Some(&s), &BitWriter::default()));
+    }
+    // Two distinct "*D" BLOCK_HEADERs (handles 20, 21)
+    for bh_h in [20u64, 21u64] {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_object(&mut d, release, bh_h);
+        d.bs(0);
+        s.tu("*D");
+        s.tu("");
+        for _ in 0..5 {
+            d.b(false);
+        }
+        d.bl(0);
+        d.bd3([0.0, 0.0, 0.0]);
+        h.handle(4, 1);
+        h.handle(5, 0);
+        push_obj(bh_h, pack_record(release, 49, &d, Some(&s), &h));
+    }
+    // Empty metadata BLOCK_HEADER "AVE_RENDER" (handle 22)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_object(&mut d, release, 22);
+        d.bs(0);
+        s.tu("AVE_RENDER");
+        s.tu("");
+        for _ in 0..5 {
+            d.b(false);
+        }
+        d.bl(0);
+        d.bd3([0.0, 0.0, 0.0]);
+        h.handle(4, 1);
+        h.handle(5, 0);
+        push_obj(22, pack_record(release, 49, &d, Some(&s), &h));
+    }
+    // LINE in each "*D" block (handles 100, 101)
+    for (lh, owner, x0) in [(100u64, 20u64, 1000.0), (101u64, 21u64, 2000.0)] {
+        let mut d = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, lh, 0, Some(owner), 10, 256);
+        d.b(true);
+        d.rd(x0);
+        d.dd(x0 + 500.0, x0);
+        d.rd(0.0);
+        d.dd(0.0, 0.0);
+        push_obj(lh, pack_record(release, 19, &d, None, &h));
+    }
+    // Two DIMENSION_ALIGNED entities (handles 200, 201) referencing *D blocks 20 and 21
+    for (dh, bh) in [(200u64, 20u64), (201u64, 21u64)] {
+        let mut d = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, dh, 2, None, 10, 256);
+        h.handle(5, 999); // dimstyle handle 0
+        h.handle(5, bh); // anon *D block handle 1
+        push_obj(dh, pack_record(release, 22, &d, None, &h));
+    }
+    // Empty INSERT referencing AVE_RENDER at [0, 0, 0] — must be dropped so bounds stay [1000..2500]
+    {
+        let mut d = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 202, 2, None, 10, 256);
+        d.bd3([0.0, 0.0, 0.0]);
+        d.bb(3);
+        d.bd(0.0);
+        d.bd3([0.0, 0.0, 1.0]);
+        d.b(false);
+        h.handle(5, 22);
+        push_obj(202, pack_record(release, 7, &d, None, &h));
+    }
+
+    let handles = build_handles_section(&map);
+    let file = pack_dwg_file(release, b"AC1024", objects, handles, true);
+    let doc = parse_dwg_bytes(&file).expect("dimension & empty insert test should parse");
+    assert_eq!(doc.blocks.len(), 2, "two distinct *D blocks expected");
+    assert_eq!(doc.entities.len(), 2, "empty AVE_RENDER insert should be dropped");
+    assert!((doc.bounds.min[0] - 1000.0).abs() < 1e-6, "min.x={}", doc.bounds.min[0]);
+    assert!((doc.bounds.max[0] - 2500.0).abs() < 1e-6, "max.x={}", doc.bounds.max[0]);
+    let dims = doc.layers.iter().find(|l| l.name == "DIMS").expect("layer DIMS");
+    assert_eq!(dims.entity_count, 2, "leaf entities inside *D blocks should be counted");
+}
+
+#[test]
+fn large_radius_arc_uses_actual_endpoints_and_nested_attrib_stays_in_block() {
+    let mut objects = Vec::new();
+    let mut map = Vec::new();
+    let mut push_obj = |handle: u64, rec: Vec<u8>| {
+        map.push((handle, objects.len()));
+        objects.extend_from_slice(&rec);
+    };
+
+    let release = DwgRelease::R2010;
+    // Layer "0" (handle 10)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        write_common_object(&mut d, release, 10);
+        d.bs(0);
+        s.tu("0");
+        d.bs(0x3f0);
+        d.bs(0);
+        d.bl(0xc300_0007);
+        d.rc(0);
+        push_obj(10, pack_record(release, 51, &d, Some(&s), &BitWriter::default()));
+    }
+    // Parent BLOCK_HEADER "PANEL" (handle 20)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_object(&mut d, release, 20);
+        d.bs(0);
+        s.tu("PANEL");
+        s.tu("");
+        for _ in 0..5 {
+            d.b(false);
+        }
+        d.bl(0);
+        d.bd3([0.0, 0.0, 0.0]);
+        h.handle(4, 1);
+        h.handle(5, 0);
+        push_obj(20, pack_record(release, 49, &d, Some(&s), &h));
+    }
+    // Nested INSERT inside PANEL (handle 100, entmode=0, owner=20)
+    {
+        let mut d = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 100, 0, Some(20), 10, 256);
+        d.bd3([10.0, 20.0, 0.0]);
+        d.bb(3);
+        d.bd(0.0);
+        d.bd3([0.0, 0.0, 1.0]);
+        d.b(true); // has attribs
+        d.bl(1); // owned_obj_count
+        h.handle(5, 999);
+        push_obj(100, pack_record(release, 7, &d, None, &h));
+    }
+    // ATTRIB owned by the nested INSERT (handle 101, entmode=0, owner=100)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 101, 0, Some(100), 10, 256);
+        d.rc(0xfe); // flags: elevation/align/oblique/rot/width/gen/halign/valign omitted
+        d.rd(16.0);
+        d.rd(9.0);
+        d.b(true); // extrusion +Z
+        d.b(true); // thickness 0
+        d.rd(2.5); // height
+        s.tu("30000");
+        push_obj(101, pack_record(release, 2, &d, Some(&s), &h));
+    }
+    // Nearly-straight ARC with 100 km radius near [52_000_000, 15_600_000] (handle 200)
+    {
+        let r = 100_000_000.0;
+        let cx = 52_000_000.0;
+        let cy = 15_600_000.0 - r;
+        let a0 = std::f64::consts::FRAC_PI_2 - 0.000005;
+        let a1 = std::f64::consts::FRAC_PI_2 + 0.000005;
+        let mut d = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 200, 2, None, 10, 256);
+        d.bd3([cx, cy, 0.0]);
+        d.bd(r);
+        d.b(true); // thickness 0
+        d.b(true); // extrusion +Z
+        d.bd(a0);
+        d.bd(a1);
+        push_obj(200, pack_record(release, 17, &d, None, &h));
+    }
+
+    let handles = build_handles_section(&map);
+    let file = pack_dwg_file(release, b"AC1024", objects, handles, true);
+    let doc = parse_dwg_bytes(&file).expect("arc & nested attrib test should parse");
+
+    // ATTRIB must stay inside PANEL, NOT leak to top-level entities.
+    assert_eq!(doc.entities.len(), 1, "only the top-level ARC should exist: {:?}", doc.entities);
+    assert!(doc.blocks.contains_key("PANEL"));
+    assert_eq!(doc.blocks["PANEL"].entities.len(), 2, "PANEL holds nested INSERT + ATTRIB");
+    assert!(doc.blocks["PANEL"].entities.iter().any(|e| matches!(e, CadEntity::Text { text, .. } if text == "30000")));
+
+    // Bounds must be tight around the arc endpoints (~1000 wide, NOT 200,000,000 wide).
+    let span_x = doc.bounds.max[0] - doc.bounds.min[0];
+    let span_y = doc.bounds.max[1] - doc.bounds.min[1];
+    assert!(span_x < 2_000.0, "expected tight arc X span, got {span_x}");
+    assert!(span_y < 100.0, "expected tight arc Y span, got {span_y}");
+    assert!(doc.bounds.min[0] > 51_998_000.0 && doc.bounds.max[0] < 52_002_000.0);
+}
+
+#[test]
+fn decodes_tianzheng_text_mtext_elevation_coord_and_ignores_non_entity_classes() {
+    use std::collections::HashMap;
+
+    use super::objects::decode_all_objects;
+    use super::sections::DwgClassInfo;
+
+    let release = DwgRelease::R2010;
+    let mut objects = Vec::new();
+    let mut map = Vec::new();
+    let mut push_obj = |handle: u64, rec: Vec<u8>| {
+        map.push((handle, objects.len()));
+        objects.extend_from_slice(&rec);
+    };
+
+    let write_tdb_base = |d: &mut BitWriter,
+                          s: &mut BitWriter,
+                          scale: f64,
+                          angle_rad: f64,
+                          prop_count: u16,
+                          sub_ver: u8| {
+        d.rc(5); // td_ver
+        d.bd(scale);
+        d.bd(angle_rad);
+        d.rc(0); // flags
+        d.bs(prop_count);
+        for i in 0..prop_count {
+            s.tu(&format!("P{i}"));
+            d.bs(0); // bool prop
+            d.b(false);
+        }
+        d.rc(sub_ver);
+    };
+
+    let mut classes = HashMap::new();
+    for (num, name, is_entity) in [
+        (500u16, "TCH_TEXT", true),
+        (501, "TCH_MTEXT", true),
+        (502, "TCH_ELEVATION", true),
+        (503, "TCH_COORD", true),
+        (504, "SCALE", false),
+        (505, "TCH_DIMENSION2", true),
+    ] {
+        classes.insert(
+            num,
+            DwgClassInfo {
+                dxf_name: name.to_string(),
+                is_entity,
+            },
+        );
+    }
+
+    // Layer "ANNO" (handle 10)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        write_common_object(&mut d, release, 10);
+        d.bs(0);
+        s.tu("ANNO");
+        d.bs(0x3f0);
+        d.bs(0);
+        d.bl(0xc300_0007);
+        d.rc(0);
+        push_obj(10, pack_record(release, 51, &d, Some(&s), &BitWriter::default()));
+    }
+
+    // TCH_TEXT (type 500, handle 100)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 100, 2, None, 10, 256);
+        write_tdb_base(&mut d, &mut s, 500.0, 0.0, 0, 2);
+        d.bd3([100.0, 200.0, 0.0]);
+        d.bd(3.5);
+        d.bd(0.0);
+        s.tu("A0   1:500");
+        push_obj(100, pack_record(release, 500, &d, Some(&s), &h));
+    }
+
+    // TCH_MTEXT (type 501, handle 101)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 101, 2, None, 10, 256);
+        write_tdb_base(&mut d, &mut s, 500.0, 0.0, 0, 2);
+        d.bd3([300.0, 400.0, 0.0]);
+        d.bd(3.0);
+        s.tu("(%%P0.000)");
+        push_obj(101, pack_record(release, 501, &d, Some(&s), &h));
+    }
+
+    // TCH_ELEVATION (type 502, handle 102)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 102, 2, None, 10, 256);
+        write_tdb_base(&mut d, &mut s, 500.0, 0.0, 1, 3);
+        d.bd(3.5); // paper_h
+        d.bs(0);
+        d.bs(0);
+        d.rc(0);
+        d.bs(0);
+        for _ in 0..6 {
+            d.b(false);
+        }
+        d.rd(500.0);
+        d.rd(600.0);
+        s.tu("22.21");
+        s.tu("");
+        push_obj(102, pack_record(release, 502, &d, Some(&s), &h));
+    }
+
+    // TCH_COORD (type 503, handle 103)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 103, 2, None, 10, 256);
+        write_tdb_base(&mut d, &mut s, 500.0, 0.0, 0, 3);
+        d.bd(3.5); // paper_h
+        d.bs(0);
+        d.bs(0);
+        d.rc(0);
+        d.bits(0, 16);
+        d.rd(1000.0);
+        d.rd(2000.0);
+        d.rd(52_201.78);
+        d.rd(15_893.84);
+        d.rd(1500.0);
+        d.rd(2500.0);
+        push_obj(103, pack_record(release, 503, &d, Some(&s), &h));
+    }
+
+    // SCALE (type 504, is_entity=false) — must be silently ignored.
+    {
+        let mut d = BitWriter::default();
+        write_common_object(&mut d, release, 104);
+        push_obj(104, pack_record(release, 504, &d, None, &BitWriter::default()));
+    }
+
+    // TCH_DIMENSION2 (type 505, is_entity=true) — must be counted in skipped warning.
+    {
+        let mut d = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 105, 2, None, 10, 256);
+        push_obj(105, pack_record(release, 505, &d, None, &h));
+    }
+
+    // Built-in non-graphical APPID (type 67) — must be silently ignored.
+    {
+        let mut d = BitWriter::default();
+        write_common_object(&mut d, release, 106);
+        push_obj(106, pack_record(release, 67, &d, None, &BitWriter::default()));
+    }
+
+    let decoded = decode_all_objects(release, &classes, &map, &objects);
+    let texts: Vec<&str> = decoded
+        .entities
+        .iter()
+        .filter_map(|e| match e {
+            CadEntity::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts.len(), 4, "expected 4 recovered TianZheng texts: {texts:?}");
+    assert!(texts.contains(&"A0   1:500"), "texts={texts:?}");
+    assert!(texts.contains(&"(±0.000)"), "texts={texts:?}");
+    assert!(texts.contains(&"22.21"), "texts={texts:?}");
+    assert!(texts.contains(&"X=52201.78 Y=15893.84"), "texts={texts:?}");
+    assert!(decoded.entities.iter().any(|e| matches!(
+        e,
+        CadEntity::Line { start, end, .. }
+            if (start[0] - 1000.0).abs() < 1e-6 && (end[0] - 1500.0).abs() < 1e-6
+    )));
+    assert_eq!(decoded.warnings.len(), 1, "warnings={:?}", decoded.warnings);
+    assert!(
+        decoded.warnings[0].contains("Skipped 1 unsupported/proxy DWG object(s) (TCH_DIMENSION2×1)."),
+        "unexpected warning: {}",
+        decoded.warnings[0]
+    );
+}

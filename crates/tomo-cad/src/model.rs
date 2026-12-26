@@ -113,6 +113,22 @@ pub struct CadVertex2D {
     pub bulge: f64,
 }
 
+/// Optional array repetition metadata for `MINSERT` entities.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CadInsertArray {
+    pub columns: u32,
+    pub rows: u32,
+    pub column_spacing: f64,
+    pub row_spacing: f64,
+}
+
+/// A named CAD entity group (`ACAD_GROUP` dictionary / `GROUP` objects).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CadGroup {
+    pub name: String,
+    pub entity_indices: Vec<usize>,
+}
+
 /// A single CAD drawing entity.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -186,6 +202,15 @@ pub enum CadEntity {
         insertion: [f64; 3],
         scale: [f64; 3],
         rotation_deg: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        insert_array: Option<CadInsertArray>,
+    },
+    Hatch {
+        layer: String,
+        aci: Option<i32>,
+        pattern_name: String,
+        solid: bool,
+        loops: Vec<Vec<[f64; 3]>>,
     },
 }
 
@@ -201,7 +226,8 @@ impl CadEntity {
             | Self::Point { layer, .. }
             | Self::Text { layer, .. }
             | Self::Face3D { layer, .. }
-            | Self::Insert { layer, .. } => layer,
+            | Self::Insert { layer, .. }
+            | Self::Hatch { layer, .. } => layer,
         }
     }
 
@@ -216,7 +242,8 @@ impl CadEntity {
             | Self::Point { aci, .. }
             | Self::Text { aci, .. }
             | Self::Face3D { aci, .. }
-            | Self::Insert { aci, .. } => *aci,
+            | Self::Insert { aci, .. }
+            | Self::Hatch { aci, .. } => *aci,
         }
     }
 }
@@ -285,6 +312,21 @@ pub struct CadDocument {
     /// A dimension or leader is metadata, not certified dimension geometry.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub annotations: Vec<CadAnnotation>,
+    /// Named groups of top-level model-space entities (by index into `entities`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<CadGroup>,
+    /// Source DWG codepage ID (e.g. 28/31 for GBK/CP936) when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codepage: Option<u16>,
+    /// `$DIMLFAC` linear dimension scale factor when declared in header.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dim_scale_factor: Option<f64>,
+    /// `$DIMPOST` dimension suffix/prefix when declared in header (e.g. `"m"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dim_post: Option<String>,
+    /// `$MEASUREMENT` system flag (`0` = imperial, `1` = metric) when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measurement: Option<u16>,
 }
 
 /// Options controlling DXF import.

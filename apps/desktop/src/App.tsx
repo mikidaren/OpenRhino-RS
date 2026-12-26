@@ -2962,7 +2962,7 @@ export default function App() {
   const exchangeScene = {
     documentStore, commit, log, allMeshesNow, sceneMeshesRef, sceneCurvesRef, layersRef,
     selectedMeshIdsRef, selectedCurveIdsRef, deletedMeshIdsRef, annotationsRef,
-    groupsRef, blockInstancesRef, exactRegistry, rhinoOptionsRef,
+    groupsRef, blocksRef, blockInstancesRef, exactRegistry, rhinoOptionsRef,
   };
   const exchangeVisibility = { hiddenMeshIdsRef, lockedMeshIdsRef, hiddenCurveIdsRef, lockedCurveIdsRef };
   const { finishImport, handleImportedGeometry } = useGeometryArrival({
