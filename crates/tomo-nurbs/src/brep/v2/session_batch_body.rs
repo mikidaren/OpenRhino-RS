@@ -343,11 +343,54 @@ fn setpt(body: &BrepBodyV2, axes: [bool; 3], point: Vec3) -> Result<BrepBodyV2> 
     Ok(after)
 }
 
+pub(super) fn checked_move_coord(a: f64, b: f64) -> Option<f64> {
+    if !a.is_finite() || !b.is_finite() {
+        return None;
+    }
+    if b == 0. {
+        return Some(a);
+    }
+    if a == 0. {
+        return Some(b);
+    }
+    let sum = a + b;
+    if !sum.is_finite() {
+        return None;
+    }
+    let (large, small) = if a.abs() >= b.abs() { (a, b) } else { (b, a) };
+    let err = (small - (sum - large)).abs();
+    // Reject vanishing shifts (e.g. 1.0 + 2^-54 == 1.0) and catastrophic absorption
+    // (e.g. 1.0 + 2^55 where rounding residual > GEOMETRY_TOLERANCE = 1e-9).
+    // Allow normal IEEE-754 0.5-ULP rounding (~1e-16) on real world coordinates.
+    if sum == a || err > GEOMETRY_TOLERANCE {
+        return None;
+    }
+    Some(sum)
+}
+
+pub(super) fn checked_move_vec3(origin: Vec3, delta: Vec3) -> Option<Vec3> {
+    Some(Vec3::new(
+        checked_move_coord(origin.x, delta.x)?,
+        checked_move_coord(origin.y, delta.y)?,
+        checked_move_coord(origin.z, delta.z)?,
+    ))
+}
+
 pub(super) fn transform_batch_body(body: &BrepBodyV2, op: &BatchTransformV2) -> Result<BrepBodyV2> {
     let t = GEOMETRY_TOLERANCE;
     match op {
         BatchTransformV2::Move { world_displacement } => {
-            Ok(transform::move_body(body, *world_displacement, t)?.body)
+            match transform::move_body(body, *world_displacement, t) {
+                Ok(out) => Ok(out.body),
+                Err(err @ BrepV2Error::UnsupportedDegeneracy { operation: "move", .. }) => {
+                    validate::validate(body, t)?;
+                    let frame = body.placement.frame();
+                    let origin =
+                        checked_move_vec3(frame.origin, *world_displacement).ok_or(err)?;
+                    install_frame(body.clone(), Plane { origin, ..frame })
+                }
+                Err(err) => Err(err.into()),
+            }
         }
         BatchTransformV2::Rotate {
             world_pivot,
