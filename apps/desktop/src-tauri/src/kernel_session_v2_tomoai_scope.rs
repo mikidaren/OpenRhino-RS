@@ -15,6 +15,10 @@ pub(crate) struct AgentSource {
     pub(crate) document_id: String,
     pub(crate) revision: u64,
     pub(crate) selection_ids: Vec<String>,
+    #[serde(default)]
+    pub(crate) selection_version: Option<u64>,
+    #[serde(default)]
+    pub(crate) plane_version: Option<u64>,
 }
 
 /// The selection IDs are the trusted UI snapshot, not a native selection
@@ -62,6 +66,26 @@ impl NativeKernelSessionV2 {
             .is_ok_and(|registry| registry.is_native_document_revision_current(&scope.pin))
     }
 
+    pub(crate) fn tomoai_loose_selection(&self, scope: &AgentDocumentScope) -> bool {
+        scope.source.selection_ids.len() == 1
+            && self.0.lock().is_ok_and(|registry| {
+                registry.native_selection_is_loose_body(&scope.pin, &scope.source.selection_ids[0])
+            })
+    }
+    pub(crate) fn preview_tomoai_selected(
+        &self,
+        scope: &AgentDocumentScope,
+        owner: String,
+        edit: tomo_kernel_wasm::session_v2::native_review_pin::NativeSelectedEditV2,
+    ) -> Result<NativeAgentAppendV2, String> {
+        if scope.source.selection_ids.len() != 1 {
+            return Err("Select one native body".into());
+        }
+        self.0
+            .lock()
+            .map_err(|_| "native document unavailable".to_owned())?
+            .preview_native_selected_edit(&scope.pin, owner, &scope.source.selection_ids[0], edit)
+    }
     pub(crate) fn preview_tomoai_append(
         &self,
         scope: &AgentDocumentScope,
@@ -138,6 +162,8 @@ mod tests {
             document_id: "source-a".into(),
             revision: 1,
             selection_ids: vec!["source-line".into()],
+            selection_version: None,
+            plane_version: None,
         };
         let scope = host.capture_tomoai_scope(source.clone()).unwrap();
         assert!(host.tomoai_scope_is_current(&scope));

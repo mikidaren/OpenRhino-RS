@@ -8,11 +8,11 @@ use tomo_nurbs::brep::v2::{
 };
 
 pub struct NativeAgentAppendV2 {
-    pin: NativeDocumentRevisionV2,
-    lease: PreviewLeaseV2,
-    reply: KernelReplyV2,
-    viewport: Result<serde_json::Value, String>,
-    commit_view: Result<(), String>,
+    pub(super) pin: NativeDocumentRevisionV2,
+    pub(super) lease: PreviewLeaseV2,
+    pub(super) reply: KernelReplyV2,
+    pub(super) viewport: Result<serde_json::Value, String>,
+    pub(super) commit_view: Result<(), String>,
 }
 impl NativeAgentAppendV2 {
     pub fn preview_reply(&self) -> &KernelReplyV2 {

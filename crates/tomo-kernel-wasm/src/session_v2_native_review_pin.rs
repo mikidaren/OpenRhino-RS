@@ -79,3 +79,7 @@ impl KernelDocumentRegistryV2 {
 #[path = "session_v2_native_agent_append.rs"]
 mod agent_append;
 pub use agent_append::NativeAgentAppendV2;
+
+#[path = "session_v2_native_agent_selected.rs"]
+mod agent_selected;
+pub use agent_selected::NativeSelectedEditV2;

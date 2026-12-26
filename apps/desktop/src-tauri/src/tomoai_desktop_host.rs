@@ -33,6 +33,8 @@ mod drawing;
 #[cfg(test)]
 #[path = "tomoai_desktop_host_tests.rs"]
 mod host_tests;
+#[path = "tomoai_desktop_selected.rs"]
+mod selected;
 
 const MIB: usize = 1024 * 1024;
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -269,6 +271,7 @@ struct Run {
     worker: EmbeddedDesktopAgentRun,
     root: PathBuf,
     scope: AgentDocumentScope,
+    selected_snapshot: Option<Value>,
     started: Instant,
     terminal_elapsed: Option<f64>,
     review_available: bool,
@@ -396,9 +399,21 @@ impl TomoAiDesktopHost {
         kernel: &NativeKernelSessionV2,
         req: StartRequest,
     ) -> Result<Value, String> {
-        if req.settings.scope != "project" {
+        let selected = req.settings.scope == "selection";
+        if !selected && req.settings.scope != "project" {
+            return Err("Unknown native scope".into());
+        }
+        if selected
+            && (req.settings.mode != "quick"
+                || !req.attachments.is_empty()
+                || req.grants.public_research
+                || req.grants.images
+                || req.grants.derived_text
+                || req.grants.supervisor_review)
+        {
             return Err(
-                "Selected-geometry AI edit is not yet supported by the native owner.".into(),
+                "Selected native edit uses Quick mode, one loose body and approved task text only."
+                    .into(),
             );
         }
         if !matches!(req.settings.mode.as_str(), "quick" | "professional") {
@@ -504,6 +519,9 @@ impl TomoAiDesktopHost {
             });
         }
         let scope = kernel.capture_tomoai_scope(req.source)?;
+        if selected && !kernel.tomoai_loose_selection(&scope) {
+            return Err("Select one current loose native body.".into());
+        }
         let run_id = id("run");
         let root = s.root.join("runs").join(&run_id);
         let config = DesktopEmbeddedConfig {
@@ -535,12 +553,28 @@ impl TomoAiDesktopHost {
             allow_image_vision: images_requested,
             attachments,
         };
-        let worker = EmbeddedDesktopAgentRun::start(&config, &grant, &options, &root, &req.prompt)
-            .map_err(|e| format!("TOMOAI start refused: {e:?}"))?;
+        let selected_packet = if selected {
+            Some(selected::packet(&scope, &run_id, &req.prompt)?)
+        } else {
+            None
+        };
+        let worker = if let Some(packet) = &selected_packet {
+            let source = DesktopSourceContext {
+                document_id: scope.source.document_id.clone(),
+                revision: scope.source.revision,
+                selection_ids: scope.source.selection_ids.clone(),
+            };
+            let raw = serde_json::to_vec(packet).map_err(|e| e.to_string())?;
+            EmbeddedDesktopAgentRun::start_selected(&config, &source, &raw, true, &root)
+        } else {
+            EmbeddedDesktopAgentRun::start(&config, &grant, &options, &root, &req.prompt)
+        }
+        .map_err(|e| format!("TOMOAI start refused: {e:?}"))?;
         let run = Run {
             worker,
             root,
             scope,
+            selected_snapshot: selected_packet.map(|p| p["snapshot"].clone()),
             started: Instant::now(),
             terminal_elapsed: None,
             review_available: false,
@@ -625,6 +659,9 @@ impl TomoAiDesktopHost {
             .get_mut(id)
             .ok_or_else(|| "Unknown TOMOAI run".to_owned())?;
         run.refresh();
+        if run.selected_snapshot.is_some() {
+            return selected_preview(run, kernel, id);
+        }
         if run.status["state"] != "isolated_native_draft_verified" {
             return Err("Verified isolated native draft unavailable.".into());
         }
@@ -718,6 +755,9 @@ impl TomoAiDesktopHost {
             || req.source.document_id != run.scope.source.document_id
             || req.source.revision != run.scope.source.revision
             || req.source.selection_ids != run.scope.source.selection_ids
+            || (run.selected_snapshot.is_some()
+                && (req.source.selection_version != run.scope.source.selection_version
+                    || req.source.plane_version != run.scope.source.plane_version))
             || !kernel.tomoai_scope_is_current(&run.scope)
         {
             return Err("Current native document changed or preview already consumed.".into());
@@ -730,9 +770,49 @@ impl TomoAiDesktopHost {
         run.applied_revision = Some(reply.revision);
         run.staged = None;
         Ok(
-            json!({"id":req.id,"state":"completed","message":"Applied by native atomic append.","nativeRevision":reply.revision,"documentId":run.scope.source.document_id,"nativeReceipt":reply,"kernelReply":{"protocolVersion":2,"documentId":run.scope.source.document_id,"ok":true,"revision":reply.revision,"result":{"op":"execute","reply":reply}}}),
+            json!({"id":req.id,"state":"completed","message":if run.selected_snapshot.is_some(){"Applied by native atomic selected edit."}else{"Applied by native atomic append."},"nativeRevision":reply.revision,"documentId":run.scope.source.document_id,"nativeReceipt":reply,"kernelReply":{"protocolVersion":2,"documentId":run.scope.source.document_id,"ok":true,"revision":reply.revision,"result":{"op":"execute","reply":reply}}}),
         )
     }
+}
+fn selected_preview(
+    run: &mut Run,
+    kernel: &NativeKernelSessionV2,
+    id: &str,
+) -> Result<Value, String> {
+    let snapshot = run
+        .selected_snapshot
+        .as_ref()
+        .ok_or("Selected snapshot absent")?;
+    if run.cancel_requested
+        || run.applied_revision.is_some()
+        || !kernel.tomoai_scope_is_current(&run.scope)
+    {
+        return Err("Selected scope changed or preview consumed".into());
+    }
+    if run.staged.is_none() {
+        let edit = selected::bind(&run.status, snapshot)?;
+        match kernel.preview_tomoai_selected(&run.scope, id.to_owned(), edit) {
+            Ok(v) => {
+                run.staged = Some(v);
+                run.apply_message = None
+            }
+            Err(e) => {
+                run.apply_message = Some(e.clone());
+                return Err(e);
+            }
+        }
+    }
+    let stage = run
+        .staged
+        .as_ref()
+        .ok_or("Native selected preview unavailable")?;
+    let viewport = kernel.tomoai_append_viewport_preview(stage)?;
+    kernel.tomoai_append_commit_view_ready(stage)?;
+    run.review_available = true;
+    Ok(
+        json!({"pngBase64":null,"sha256":null,"mime":"image/png","viewportPreview":viewport,"viewportMessage":null,
+      "applyAvailable":true,"applyMessage":null,"projectWriteAuthorized":false}),
+    )
 }
 fn drawing_review(status: &Value) -> Value {
     let source = &status["drawing_review"];
@@ -783,12 +863,22 @@ impl Run {
             !kernel.tomoai_scope_is_current(&self.scope) && self.applied_revision.is_none();
         let verified = self.status["state"] == "isolated_native_draft_verified";
         let drawing_result = verified && self.status["geometry_kind"].is_string();
-        let has_preview = verified
-            && ((drawing_result && self.status["append_eligible"] == true)
-                || self.status["preview_leaf"].is_string()
-                    && self.status["preview_sha256"].is_string());
+        let selected_ready =
+            self.selected_snapshot.is_some() && self.status["state"] == "selected_proposal_ready";
+        let has_preview = selected_ready
+            || verified
+                && ((drawing_result && self.status["append_eligible"] == true)
+                    || self.status["preview_leaf"].is_string()
+                        && self.status["preview_sha256"].is_string());
         let (state, message) = if self.applied_revision.is_some() {
-            ("completed", "Applied by native atomic append.")
+            (
+                "completed",
+                if self.selected_snapshot.is_some() {
+                    "Applied by native atomic selected edit."
+                } else {
+                    "Applied by native atomic append."
+                },
+            )
         } else if self.is_running() {
             (
                 "running",
@@ -815,7 +905,9 @@ impl Run {
         } else if has_preview {
             (
                 "preview",
-                if drawing_result {
+                if selected_ready {
+                    "Selected edit proposal ready; open actual native preview."
+                } else if drawing_result {
                     "Verified isolated drawing reference ready; open native geometry preview."
                 } else {
                     "Isolated native draft and verified preview ready."
@@ -824,7 +916,9 @@ impl Run {
         } else if verified {
             (
                 "completed",
-                if drawing_result {
+                if selected_ready {
+                    "Selected edit proposal ready; open actual native preview."
+                } else if drawing_result {
                     "Verified drawing reference retained; native authored preview/Apply unavailable."
                 } else {
                     "Isolated native draft ready; preview unavailable, no Apply."
