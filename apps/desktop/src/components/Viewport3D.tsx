@@ -198,6 +198,8 @@ export interface Viewport3DProps {
   focusReference?: { seq: number; image: ReferenceImage };
   displayMode: DisplayMode;
   cameraPreset: CameraPreset;
+  sceneVisibility?:import('../scenes/model').Visibility;
+  renderCamera?:MutableRefObject<import("../render/studio").CameraSource|null>;
   cameraActionRef?: MutableRefObject<ViewportCameraActionPort|null>; onFocalLengthChange?: (mm:number|null)=>void;
   viewportLayout: ViewportLayout;
   showRhinoCameraGuide?:boolean;
@@ -321,7 +323,7 @@ export default function Viewport3D({
   extraMeshes = EMPTY,
   extraCurves = EMPTY,
   displayMode,
-  cameraPreset, cameraActionRef, onFocalLengthChange,
+  cameraPreset, sceneVisibility, renderCamera, cameraActionRef, onFocalLengthChange,
   viewportLayout, showRhinoCameraGuide=false,
   hiddenMeshIds = EMPTY,
   lockedMeshIds = EMPTY,
@@ -761,6 +763,11 @@ export default function Viewport3D({
   };
 
   const activePaneRef = useRef<CameraPreset>(cameraPreset);
+  useEffect(()=>{
+    if(!renderCamera)return;
+    renderCamera.current=preset=>panesRef.current.get(preset??activePaneRef.current);
+    return ()=>{renderCamera.current=null;};
+  },[renderCamera,panesRef]);
   const [pointerOwner]=useState(()=>new PointerOwner());
   const downInfoRef = useRef<DownInfo | null>(null);
 
@@ -1634,7 +1641,7 @@ export default function Viewport3D({
   /* Rebuild model geometry on data / display changes                   */
   /* ================================================================== */
   useEffect(() => { referencePlanesRef.current?.update(referenceImages ?? []); }, [referenceImages]);
-  useKernelViewportPresentation({kernelRead,kernelViewportV2,displayMode,exactSelectionV2,exactMarqueeSelectionV2,
+  useKernelViewportPresentation({sceneVisibility,kernelRead,kernelViewportV2,displayMode,exactSelectionV2,exactMarqueeSelectionV2,
     exactSelectionIntentV2,exactSubObjectsV2,kernelBinding,exactBinding,kernelDisplayRef,quadFrames});
   useExactPreviewPresentationV2(sceneRef,kernelDisplayRef,kernelViewportV2?.view,exactSolidPreviewV2,exactOutputPreviewV2,quadFrames,exactUnionPreviewV2);
 

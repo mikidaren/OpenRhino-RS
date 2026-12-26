@@ -145,10 +145,13 @@ export class KernelReadDisplay {
     this.#native?.setMode(mode);
   }
 
-  sync(view:KernelReadProjection|undefined,viewV2?:KernelReadProjectionV2) {
-    if(this.#frame===view&&this.#frameV2===viewV2)return;
+  #visibility?:import('../scenes/model').Visibility;
+  sync(view:KernelReadProjection|undefined,viewV2?:KernelReadProjectionV2,visibility?:import('../scenes/model').Visibility) {
+    const changed=this.#visibility!==visibility;
+    this.#visibility=visibility;
+    if(!changed&&this.#frame===view&&this.#frameV2===viewV2)return;
     const prior=this.#frameV2;
-    const exactChanged=prior!==viewV2;
+    const exactChanged=changed||prior!==viewV2;
     // Resident identity is presentation only. Reused buffers never retain
     // a previous frame's gesture receipts, overlays, or transient masks.
     if(exactChanged){
@@ -161,11 +164,11 @@ export class KernelReadDisplay {
       for(const restore of this.#activeMasks.values())restore();
     }
     const reuse=!!prior&&!!viewV2&&prior.documentId===viewV2.documentId&&prior.revision<=viewV2.revision;
-    const graphChanged=exactChanged&&(!reuse||prior?.documentGraph!==viewV2?.documentGraph);
+    const graphChanged=exactChanged&&(changed||!reuse||prior?.documentGraph!==viewV2?.documentGraph);
     if(graphChanged){
       this.#native?.dispose();
       const graph=viewV2?.documentGraph;
-      this.#native=graph?.status==="ready"?nativeDocumentDisplayV2(graph,this.#surface,this.#wire,this.#mode):undefined;
+      this.#native=graph?.status==="ready"?nativeDocumentDisplayV2(graph,this.#surface,this.#wire,this.#mode,visibility):undefined;
       if(this.#native){
         this.group.add(this.#native.root);
         this.#native.root.updateWorldMatrix(true,true);
@@ -497,6 +500,7 @@ export class KernelReadDisplay {
       objectVisible);
   }
 
+  renderSurface(id:string){return this.#bodyById.get(id)?.surface;}
   isExactVisibleV2(view:KernelReadProjectionV2,id:string) {
     if(this.#frameV2!==view)return false;
     const object=this.#bodyById.get(id)?.surface??this.#curveById.get(id)?.wire??this.pointDisplay.object(id);

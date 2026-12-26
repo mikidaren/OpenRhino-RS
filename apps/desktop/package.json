@@ -5,9 +5,9 @@
   "version": "0.3.2",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "node scripts/build-render.mjs && vite",
     "prebuild": "node scripts/release.mjs check",
-    "build": "node scripts/build-kernel.mjs && tsc && vite build && node scripts/build-kernel.mjs --verify-dist",
+    "build": "node scripts/build-kernel.mjs && node scripts/build-render.mjs && tsc && vite build && node scripts/build-kernel.mjs --verify-dist",
     "progress": "node scripts/release.mjs progress",
     "test": "vitest run --pool=threads",
     "preview": "vite preview",

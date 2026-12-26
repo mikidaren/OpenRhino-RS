@@ -1,3 +1,5 @@
+import {MaterialLibrary} from "../../materials/MaterialLibrary";
+import {textureById} from "../../materials/textures";
 import { useEffect, useId, useRef, useState } from "react";
 import { Pipette, Star } from "lucide-react";
 import type { AppLanguage } from "../../i18n";
@@ -5,10 +7,11 @@ import { sketchUpSwatchOpacity, type TrayObjectBrush } from "../../app/sketchUpM
 import type { ArchMaterialId } from "../../types/blueprint";
 import "./SketchUpMaterials.css";
 
-export type SketchupMaterialValue = { materialId: ArchMaterialId; name: string; color: string };
+export type SketchupMaterialValue = TrayObjectBrush;
 export type SketchupMaterialTarget = TrayObjectBrush & { meshId: string };
 export type SketchupMaterialsProps = {
   language: AppLanguage;
+  project?: TrayObjectBrush[];
   selectedMaterial: SketchupMaterialTarget | null;
   pickedMaterial?: TrayObjectBrush | null;
   canApply: boolean;
@@ -69,13 +72,13 @@ function MaterialCube({color,plaster,opacity=1}: {color:string;plaster?:boolean;
 }
 
 export function SketchUpMaterials({
-  language, selectedMaterial, pickedMaterial, canApply, picking = false, onPickMaterial, onApply, onEdit,
+  language, project, selectedMaterial, pickedMaterial, canApply, picking = false, onPickMaterial, onApply, onEdit,
   facePaint,onClearFaces,objectPainting = false,onArmObjectPaint,onCancelObjectPaint,
 }: SketchupMaterialsProps) {
   const tr = (en: string, cn: string) => language === "zh-CN" ? cn : en;
   const id = useId();
   const [tab, setTab] = useState<"select" | "edit">("select");
-  const [category, setCategory] = useState<"colors" | "surfaces" | "favorites">("colors");
+
   const [choice, setChoice] = useState<TrayObjectBrush | null>(null);
   const priorSample=useRef<TrayObjectBrush|null>(null);
   const [favorites, setFavorites] = useState(readFavorites);
@@ -95,7 +98,7 @@ export function SketchUpMaterials({
   const changed = !!selectedMaterial && (name.trim() !== selectedMaterial.name || color !== hex(selectedMaterial.color));
   const toValue = ([en, zh, value, materialId = "default"]: Swatch): SketchupMaterialValue =>
     ({ materialId, name: tr(en, zh), color: value });
-  const palette = category === "favorites" ? favorites : (category === "colors" ? colors : finishes).map(toValue);
+  const palette = colors.map(toValue);
 
   useEffect(() => {
     if(pickedMaterial){
@@ -111,7 +114,7 @@ export function SketchUpMaterials({
   useEffect(() => setDraft(null), [meshId, nameSeed, colorSeed, materialIdSeed]);
 
   const toggleFavorite = () => {
-    const saved = { materialId: preview.materialId, name: preview.name.trim(), color: hex(preview.color) };
+    const saved = { textureId:preview.textureId,appearance:preview.appearance,materialId: preview.materialId, name: preview.name.trim(), color: hex(preview.color) };
     if (!saved.name) return;
     const next = favorite ? favorites.filter((item) => !same(item, saved)) : [saved, ...favorites].slice(0, 48);
     setFavorites(next);
@@ -144,7 +147,7 @@ export function SketchUpMaterials({
     <div className="su-materials__preview">
       <div className="su-materials__hero" data-color={hex(preview.color)} data-opacity={heroAlpha}>
         <div className="su-materials__hero-sample" style={{ backgroundColor: hex(preview.color),opacity:heroAlpha }} aria-hidden="true" />
-        <MaterialCube color={preview.color} plaster={preview.materialId === "plaster"} opacity={heroAlpha} />
+        {textureById(preview.textureId)?<img src={textureById(preview.textureId)!.url} alt={preview.name}/>:<MaterialCube color={preview.color} plaster={preview.materialId === "plaster"} opacity={heroAlpha} />}
       </div>
       <div className="su-materials__preview-meta">
         <span className="su-materials__preview-label">{tr("Name", "名称")}</span>
@@ -168,15 +171,7 @@ export function SketchUpMaterials({
         }}>{value === "select" ? tr("Select", "选择") : tr("Edit", "编辑")}</button>)}
     </div>
     <div role="tabpanel" id={`${id}-select-panel`} aria-labelledby={`${id}-select`} hidden={tab !== "select"}>
-      <div className="su-materials__collection">
-        <label htmlFor={`${id}-collection`}>{tr("Collection", "材质分类")}</label>
-        <select id={`${id}-collection`} value={category}
-          onChange={(event) => setCategory(event.currentTarget.value as typeof category)}>
-          <option value="colors">{tr("Colors", "纯色")}</option>
-          <option value="surfaces">{tr("Architectural finishes", "建筑饰面")}</option>
-          <option value="favorites">{tr("Favorites", "收藏")}</option>
-        </select>
-      </div>
+      <MaterialLibrary zh={language==="zh-CN"} project={project} favorites={favorites} active={preview} choose={choose} apply={apply} colors={<>
       <div className="su-materials__palette" role="group" aria-label={tr("Material swatches", "材质色板")}>
         {palette.map((item) => <button type="button" className="su-materials__swatch" aria-label={item.name}
           title={item.name} aria-pressed={same(item, preview)} key={`${item.materialId}/${item.name}/${item.color}`}
@@ -195,6 +190,7 @@ export function SketchUpMaterials({
           </button>)}
         </div>
       </section>
+      </>}/>
       <button type="button" className="su-materials__primary" disabled={!canApply} onClick={() => apply(preview)}>
         {tr("Apply to selection", "应用到选中对象")}
       </button>

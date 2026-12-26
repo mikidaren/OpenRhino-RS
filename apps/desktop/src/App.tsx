@@ -1,3 +1,5 @@
+import {useScenes} from "./scenes/useScenes";
+import {ScenePanel,SceneTabs} from "./scenes/Scenes";
 import {useClearLegacySelectionV2,useExactRootCommandV2} from "./app/useExactRootSelectionRegistrationV2";
 import { applyExactLayerPanelActionV2 } from "./app/exactDocumentEditV2"; import { createExactClipboardV2, type ExactClipboardPortsV2 } from "./app/exactClipboardV2"; import { beginExactGumballExtrudeV2 } from "./app/exactGumballExtrudeV2";
 import {findNativeLayerV2} from "./app/exactLayerCreationV2";
@@ -103,7 +105,7 @@ import {
   buildBakedTransformedMeshes,
   buildLayerStateApplyPatch,
   collectLayerStateEntries,
-  createNamedViewBookmark,
+
   findCourtyardCurvePair,
   nextDefaultLayerStateName,
   nextUniqueObjectName,
@@ -218,6 +220,7 @@ import { RhinoDockResizeHandle, RhinoLeftDockFrame } from "./components/RhinoDoc
 import { RhinoRightPanelRail, rhinoRailPanelInitiallyEnabled } from "./components/RhinoRightPanelRail";
 import { RHINO_RIGHT_PANELS, type RhinoRightPanelPorts } from "./components/rhinoRightPanelRegistry";
 import { useRhinoDockWidths } from "./viewport/useRhinoDockWidths";
+const RenderPane=lazy(()=>import("./render/RenderPane"));
 import { WorkspaceMenu } from "./app/WorkspaceMenu";
 import { SkipToStandard } from "./components/SkipToStandard";
 import { planarMeshNormal } from "./viewport/gumball";
@@ -469,6 +472,9 @@ export default function App() {
   });
   const workspaceLayoutLink=workspaceLayoutBoot.link;
   const [layoutMode, setLayoutMode] = useState<LayoutMode>(workspaceLayoutBoot.live.mode);
+  const [rendering,setRendering]=useState(false);
+  const renderCamera=useRef<import("./render/studio").CameraSource|null>(null);
+  const inRender=rendering&&layoutMode!=="blueprint";
   const layoutModeRef=useRef(layoutMode);
   layoutModeRef.current=layoutMode;
   const [catalog, setCatalog] = useState<NodeSpec[]>([]);
@@ -808,7 +814,9 @@ export default function App() {
     if(next.mode!==layoutModeRef.current){layoutModeRef.current=next.mode;setLayoutMode(next.mode);}
     if(next.ratio!==splitRatioRef.current){splitRatioRef.current=next.ratio;setSplitRatio(next.ratio);}
   },[]);
-  const chooseWorkspaceLayoutButton=(mode:LayoutMode)=>{
+  const chooseWorkspaceLayoutButton=(mode:LayoutMode,render=false)=>{
+    setRendering(render);
+    if(render){setLayoutMode(mode);return;}
     if(!workspaceLayoutLink||mode==="blueprint"){chooseLayout(mode);return;}
     showWorkspaceLayout(workspaceLayoutLink.choose(readWorkspaceLayout(),mode));
   };
@@ -4497,7 +4505,7 @@ export default function App() {
 
   /* ---------------- Rhino 9 `NamedView` camera bookmarks ---------------- */
   const persistNamedViews = useCallback((next: NamedViewBookmark[]) => {
-    setNamedViews(next);
+    namedViewsRef.current=next; setNamedViews(next);
     saveNamedViewsToStorage(NAMED_VIEWS_STORAGE_KEY, next);
   }, []);
 
@@ -4513,47 +4521,6 @@ export default function App() {
     namedViewsOpenRef.current = false;
     setNamedViewsOpen(false);
   }, []);
-
-  const handleNamedViewSave = useCallback(
-    (name: string) => {
-      const capture = captureCameraRef.current;
-      const cam = typeof capture === "function" ? capture() : null;
-      if (!cam) {
-        log("error", "NamedView: the Perspective viewport is not ready to capture yet.");
-        return;
-      }
-      const bookmark = createNamedViewBookmark(name, cam, namedViewsRef.current.length);
-      persistNamedViews([...namedViewsRef.current, bookmark]);
-      log(
-        "result",
-        `NamedView: saved “${bookmark.name}” at pos ${fmtVec(bookmark.position)}. ` +
-          "Restore it from the Named Views panel.",
-      );
-    },
-    [log, persistNamedViews],
-  );
-
-  const handleNamedViewRestore = useCallback(
-    (view: NamedViewBookmark) => {
-      namedViewSeqRef.current += 1;
-      setRestoreCameraSignal({
-        seq: namedViewSeqRef.current,
-        position: view.position,
-        target: view.target,
-      });
-      log("result", `NamedView: restored “${view.name}”.`);
-    },
-    [log],
-  );
-
-  const handleNamedViewDelete = useCallback(
-    (id: string) => {
-      const target = namedViewsRef.current.find((v) => v.id === id);
-      persistNamedViews(namedViewsRef.current.filter((v) => v.id !== id));
-      if (target) log("result", `NamedView: deleted “${target.name}”.`);
-    },
-    [log, persistNamedViews],
-  );
 
   const exactClipPortsRef = useRef<ExactClipboardPortsV2>(null!); exactClipPortsRef.current = { exactPicks: exactPicks.get, viewV2: () => viewV2, readView: () => documentStore.getKernelReadProjectionV2(), lease: () => exactV2.current(), execute: (l, c) => exactV2.active()?.controller.execute(l, c) ?? Promise.resolve({ kind: "rejected", code: "ownerUnavailable" }), log }; const exactClipboardRef = useRef<ReturnType<typeof createExactClipboardV2> | null>(null); const exactClipboard = (exactClipboardRef.current ??= createExactClipboardV2(() => exactClipPortsRef.current)); const { offsetCopySelection, copySelectionToClipboard, stageCutClipboard, pasteClipboard } = useObjectClipboard({
     documentStore, groupBlock, exactClipboard, sceneMeshesRef, sceneCurvesRef, archPropsMapRef, activeLayerRef, hiddenMeshIdsRef,
@@ -5133,13 +5100,25 @@ export default function App() {
   const handleEnterGroupEditFromInspector = () =>
     selectedExactGroup&&viewV2?.groupEdit?.doubleClick(viewV2.view) || enterInspector(selectedGroupForInspector?.name, selectedBlockForInspector?.instanceId);
 
-  const viewportHiddenIds = useMemo(
-    () => Array.from(new Set([...hiddenMeshIds, ...deletedMeshIds])),
-    [hiddenMeshIds, deletedMeshIds],
-  );
-
   const layerInfos = useMemo(() => collectWorkspaceLayers(layers, allMeshesRender, sceneCurves, viewV2?.view),
     [layers, allMeshesRender, sceneCurves, viewV2?.view]);
+
+  const scenes=useScenes({views:namedViews,persist:persistNamedViews,zh:lang==="zh-CN",session:documentStore.session,
+    camera:renderCamera,host:viewportPaneRef,preset:setCameraPreset,open:()=>showSketchUpTraySection("scenes"),
+    graph:readV2?.documentGraph,layers:layerInfos,meshes:hiddenMeshIds,curves:hiddenCurveIds,
+    capture:()=>({axes:cplane,style:displayMode,sun:{state:sunStudyState,lighting:rhinoOptions.render},lights:sceneLights,
+      sections:{plane:clippingPlane,enabled:Object.fromEntries(clippingSections.map(s=>[s.id,s.enabled]))}}),
+    apply:({mask,axes,style,sun,lights,sections})=>{
+      if(mask.includes("axes")&&axes)setCplane(axes);
+      if(mask.includes("style")&&style)setDisplayMode(style);
+      if(mask.includes("sun")&&sun){setSunStudyState(sun.state);setRhinoOptions(prev=>({...prev,render:sun.lighting}));}
+      if(mask.includes("lights")&&lights)setSceneLights(lights);
+      if(mask.includes("sections")&&sections){
+        setClippingPlane(sections.plane);
+        setClippingSections(list=>list.map(s=>({...s,enabled:sections.enabled[s.id]??s.enabled})));
+      }
+    }});
+  const viewportHiddenIds = useMemo(()=>Array.from(new Set([...scenes.hidden.meshes,...deletedMeshIds])),[scenes.hidden.meshes,deletedMeshIds]);
 
   const archPropsMapComplete = useMemo(() => {
     const next: Record<string, ArchObjectProps> = { ...archPropsMap };
@@ -5149,7 +5128,7 @@ export default function App() {
     return next;
   }, [archPropsMap, allMeshesRender]);
 
-  const layersForInspector = useMemo(() => inspectWorkspaceLayers(layerInfos), [layerInfos]);
+  const layersForInspector = useMemo(() => inspectWorkspaceLayers(layerInfos).map(l=>({...l,visible:scenes.layerVisible(l.name,l.visible)})), [layerInfos,scenes.visibility]);
   const { toggleLayerVisible, toggleLayerLock, changeLayerColor, addLayer, deleteLayer,
     showAllLayers, unlockAllLayers, selectLayerObjects, moveLayer } = createLayerPanelActions(
     { layers, activeLayer, sceneMeshes, sceneCurves, hiddenMeshIds, lockedMeshIds, hiddenCurveIds, lockedCurveIds },
@@ -5279,7 +5258,7 @@ export default function App() {
       objectCounts={layerObjectCounts}
       language={lang}
       onSelectActiveLayer={selectActiveLayer}
-      onToggleVisible={toggleLayerVisible}
+      onToggleVisible={name=>{if(!scenes.clearLayer(name))toggleLayerVisible(name);}}
       onToggleLocked={toggleLayerLock}
       onChangeColor={changeLayerColor}
       onAddLayer={addLayer}
@@ -5334,7 +5313,7 @@ export default function App() {
         language={lang}
         layoutMode={layoutMode}
         runtime={{isTauri, status}}
-        chooseWorkspaceLayout={chooseWorkspaceLayoutButton}
+        chooseWorkspaceLayout={chooseWorkspaceLayoutButton} renderActive={inRender} onRender={()=>chooseWorkspaceLayoutButton("split",true)}
         stepExport={workbenchStepExportV2(exactV2.locked, () => {void runCommand("ExportSTEP");}, () => {void doExport("step");})}
         sunlight={displayMode === "rendered" || displayMode === "arctic" ? {
           elevation: rhinoOptions.render.sunElevationDeg,
@@ -5376,7 +5355,7 @@ export default function App() {
       {/* ======================= Ribbon ======================= */}
       {interactionProfile === "sketchup" ? <Suspense fallback={null}><SketchupTopToolbar
         language={lang}
-        onRunCommand={runCommand}
+        onRunCommand={cmd=>cmd==="NamedView"?showSketchUpTraySection("scenes"):runCommand(cmd)}
         osnap={aids.osnap}
         onToggleOsnap={() => toggleAid("osnap")}
         onToggleKinetic={() => setKineticOpen(open => !open)}
@@ -5402,7 +5381,7 @@ export default function App() {
           Blueprint header + Ctrl+B. Main body follows directly. */}
       {/* ======================= Main body ======================= */}
       <main data-kernel-session-revision={kernelRead?.revision}
-        className="workspace"
+        className={inRender&&layoutMode==="viewport"?"workspace render-only":"workspace"}
         style={{
           position:"relative",
           flex: "1 1 auto",
@@ -5449,7 +5428,7 @@ export default function App() {
         <div className="split-panes">
         {layoutMode !== "blueprint" && (
           <section
-            ref={viewportPaneRef}
+            ref={viewportPaneRef} onPointerDownCapture={()=>{scenes.lastRender.current=false;}}
             className="pane pane--viewport"
             style={{
               position: "relative",
@@ -5466,6 +5445,7 @@ export default function App() {
               blueprintFocusRef.current = false;
             }}
           >
+            {interactionProfile==="sketchup"&&namedViews.length>0&&<SceneTabs api={scenes}/>}
             {exactPanel}{exactContour.ui}
             {loft.panel}
             {edgeFilter.panel}
@@ -5500,7 +5480,7 @@ export default function App() {
                     return {lease:packedDxfProofLease(live,curves,ids),curves,hiddenIds:mixedDxfVisibility.current.hidden};
                   },
               }:undefined}
-              axisLock={sketchAxisLock} viewportDirectionLockRef={viewportDirectionLockRef} cameraActionRef={cameraActionRef} onFocalLengthChange={setFocalLengthMm}
+              renderCamera={renderCamera} axisLock={sketchAxisLock} viewportDirectionLockRef={viewportDirectionLockRef} cameraActionRef={cameraActionRef} onFocalLengthChange={setFocalLengthMm}
               result={rhinoChrome && layoutMode === "split" ? viewportBlueprintResult : result} blueprintPreviewPick={blueprintPreviewPick}
               exactOrigins={renderRegistry?.origins}
               standaloneScene={!groupEditCtx && !groups.length && !blockInstancesRef.current.length &&
@@ -5515,7 +5495,7 @@ export default function App() {
               cameraPreset={cameraPreset}
               viewportLayout={viewportLayout} showRhinoCameraGuide={rhinoChrome&&showRhinoCameraGuide}
               hiddenMeshIds={viewportHiddenIds}
-              hiddenCurveIds={hiddenCurveIds}
+              sceneVisibility={scenes.visibility} hiddenCurveIds={scenes.hidden.curves}
               lockedMeshIds={transientMesh||result?.exactBlueprint ? [...lockedMeshIds,...(transientMesh?[transientMesh.id]:[]),...(result?.exactBlueprint?result.meshes.map(m=>m.id):[])] : lockedMeshIds}
               lockedCurveIds={lockedCurveIds}
               selectedMeshIds={edgeFilter.session ? (edgeFilter.session.snapshot ? [] : [...edgeFilter.session.cages.keys()]) : selectedMeshIds}
@@ -5661,7 +5641,7 @@ export default function App() {
             className="split-handle"
             role="separator"
             aria-orientation="vertical"
-            aria-label="Resize Rhino viewport and UE Blueprint panes"
+            aria-label={inRender?"Resize TOMO Render":"Resize Rhino viewport and UE Blueprint panes"}
             title="Drag to resize panes · Double-click to reset (68%)"
             onPointerDown={handleSplitPointerDown}
             onPointerMove={handleSplitPointerMove}
@@ -5674,7 +5654,12 @@ export default function App() {
           </div>
         )}
 
-        {layoutMode !== "viewport" && (
+        {inRender&&<section onPointerDownCapture={()=>{scenes.lastRender.current=true;}} ref={blueprintPaneRef} style={{position:"relative",flex:"1 1 0",minWidth:0,minHeight:0}}>
+          <Suspense fallback="TOMO Render…"><RenderPane zh={lang==="zh-CN"} split={layoutMode==="split"}
+            scenes={scenes} sceneVisibility={scenes.visibility} camera={renderCamera} layout={chooseWorkspaceLayoutButton} view={readV2} api={nativeMaterials}
+            meshes={result?.exactBlueprint?sceneMeshes:allMeshesRender} hidden={viewportHiddenIds}/></Suspense>
+        </section>}
+        {!inRender&&layoutMode !== "viewport" && (
           <section
             ref={blueprintPaneRef}
             className="pane pane--blueprint"
@@ -5837,8 +5822,8 @@ export default function App() {
         {/* ======================= Right Dock ======================= */}
         {sketchUpTrayVisible && (
           <Suspense fallback={sketchUpTrayFloating ? null : <div className="su-tray-loading-slot" aria-hidden="true" />}>
-            <SketchUpWorkbenchTray language={lang} options={rhinoOptions} tags={{
-                layers:layersForInspector,activeLayer,onSelectActiveLayer:selectActiveLayer,onToggleVisible:toggleLayerVisible,
+            <SketchUpWorkbenchTray scenes={<ScenePanel api={scenes}/>} language={lang} options={rhinoOptions} tags={{
+                layers:layersForInspector,activeLayer,onSelectActiveLayer:selectActiveLayer,onToggleVisible:name=>{if(!scenes.clearLayer(name))toggleLayerVisible(name);},
                 onToggleLocked:toggleLayerLock,onChangeColor:changeLayerColor,onAddLayer:addLayer,onDeleteLayer:deleteLayer,
                 onSelectLayerObjects:selectLayerObjects,onIsolateLayer:handleIsolateLayer,
               }}
@@ -6072,9 +6057,9 @@ export default function App() {
               open={namedViewsOpen}
               views={namedViews}
               language={lang}
-              onSaveCurrent={handleNamedViewSave}
-              onRestore={handleNamedViewRestore}
-              onDelete={handleNamedViewDelete}
+              onSaveCurrent={name=>scenes.save(name,false)}
+              onRestore={v=>scenes.visit(v)}
+              onDelete={scenes.remove}
               onClose={closeNamedViews}
             />
           </Suspense>

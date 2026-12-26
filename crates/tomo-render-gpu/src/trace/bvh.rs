@@ -1,0 +1,158 @@
+//! Stackless binary hierarchy over an immutable snapshot of render triangles.
+//! The jump after each subtree is also the next node on a bounds miss.
+use glam::Vec3;
+
+pub struct Triangle {
+    a: Vec3,
+    u: Vec3,
+    v: Vec3,
+    n: [Vec3; 3],
+    pub index: usize,
+    pub base: Vec3,
+    pub metal: f32,
+    pub rough: f32,
+    pub alpha: f32,
+}
+struct Node {
+    lo: Vec3,
+    hi: Vec3,
+    skip: usize,
+    first: usize,
+    count: usize,
+}
+pub struct Scene {
+    faces: Vec<Triangle>,
+    nodes: Vec<Node>,
+    pub epsilon: f32,
+}
+pub struct Hit<'a> {
+    pub face: &'a Triangle,
+    pub distance: f32,
+    pub normal: Vec3,
+    pub entering: bool,
+}
+impl Scene {
+    pub fn new(data: &[f32]) -> Self {
+        let faces: Vec<_> = data
+            .chunks_exact(36)
+            .enumerate()
+            .map(|(index, row)| {
+                let at = |i| Vec3::from_slice(&row[i..]);
+                let a = at(0);
+                Triangle {
+                    index,
+                    a,
+                    u: at(12) - a,
+                    v: at(24) - a,
+                    n: [at(3), at(15), at(27)],
+                    base: at(6),
+                    alpha: row[9],
+                    metal: row[10],
+                    rough: row[11],
+                }
+            })
+            .collect();
+        let count = faces.len();
+        let mut scene = Self {
+            faces,
+            nodes: vec![],
+            epsilon: 0.,
+        };
+        if count != 0 {
+            scene.split(0, count);
+            let root = &scene.nodes[0];
+            scene.epsilon = (root.hi - root.lo).max_element() * 1.0e-6;
+        }
+        scene
+    }
+    fn split(&mut self, first: usize, count: usize) {
+        let mut lo = Vec3::splat(f32::INFINITY);
+        let mut hi = -lo;
+        let rows = &mut self.faces[first..first + count];
+        for f in rows.iter() {
+            lo = lo.min(f.a).min(f.a + f.u).min(f.a + f.v);
+            hi = hi.max(f.a).max(f.a + f.u).max(f.a + f.v);
+        }
+        let index = self.nodes.len();
+        let leaf = count <= 4;
+        self.nodes.push(Node {
+            lo,
+            hi,
+            first,
+            count: if leaf { count } else { 0 },
+            skip: index + 1,
+        });
+        if !leaf {
+            let axis = (hi - lo).max_position();
+            let center = |f: &Triangle| f.a[axis] + (f.u[axis] + f.v[axis]) / 3.;
+            rows.select_nth_unstable_by(count / 2, |a, b| center(a).total_cmp(&center(b)));
+            self.split(first, count / 2);
+            self.split(first + count / 2, count - count / 2);
+            self.nodes[index].skip = self.nodes.len();
+        }
+    }
+    pub fn cast(&self, origin: Vec3, dir: Vec3) -> Option<Hit<'_>> {
+        let inv = dir.recip();
+        let mut best = f32::INFINITY;
+        let mut result = None;
+        let mut i = 0;
+        while i < self.nodes.len() {
+            let node = &self.nodes[i];
+            let a = (node.lo - origin) * inv;
+            let b = (node.hi - origin) * inv;
+            let near = a.min(b).max_element().max(0.);
+            let far = a.max(b).min_element();
+            if near > far || near >= best {
+                i = node.skip;
+                continue;
+            }
+            i += 1;
+            for face in &self.faces[node.first..node.first + node.count] {
+                let p = dir.cross(face.v);
+                let det = face.u.dot(p);
+                if det == 0. {
+                    continue;
+                }
+                let delta = origin - face.a;
+                let u = delta.dot(p) / det;
+                if !(0.0..=1.).contains(&u) {
+                    continue;
+                }
+                let q = delta.cross(face.u);
+                let v = dir.dot(q) / det;
+                if v < 0. || u + v > 1. {
+                    continue;
+                }
+                let distance = face.v.dot(q) / det;
+                if distance <= self.epsilon * 0.25 || distance >= best {
+                    continue;
+                }
+                best = distance;
+                let n =
+                    (face.n[0] * (1. - u - v) + face.n[1] * u + face.n[2] * v).normalize_or_zero();
+                let entering = dir.dot(n) < 0.;
+                result = Some(Hit {
+                    face,
+                    distance,
+                    normal: if entering { n } else { -n },
+                    entering,
+                });
+            }
+        }
+        result
+    }
+}
+
+#[test]
+fn closest_of_unsorted_layers_from_either_side() {
+    let mut data = vec![];
+    for z in [5., 3., 9., 2., 1., 8., 4.] {
+        for (x, y) in [(-1., -1.), (1., -1.), (0., 1.)] {
+            data.extend([x, y, z, 0., 0., 1., 1., 1., 1., 1., 0., 1.]);
+        }
+    }
+    let scene = Scene::new(&data);
+    assert_eq!(scene.cast(Vec3::ZERO, Vec3::Z).unwrap().distance, 1.);
+    assert_eq!(scene.cast(12. * Vec3::Z, -Vec3::Z).unwrap().distance, 3.);
+    assert!(scene.cast(3. * Vec3::X, Vec3::Z).is_none());
+}

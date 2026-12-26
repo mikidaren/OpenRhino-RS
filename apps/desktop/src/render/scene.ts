@@ -1,0 +1,129 @@
+import * as T from "three";
+import { KernelReadDisplay } from "../viewport/kernelReadDisplay";
+import type { KernelReadProjectionV2 } from "../app/kernelReadProjectionV2";
+import type { TriMeshData } from "../types/blueprint";
+
+export type Hit = { bodyId: string; face: string };
+// Future entourage providers supply projected display meshes only. Their ids
+// never enter the kernel face map or authorize document edits.
+export interface AssetSource {
+  visibleMeshes(): readonly TriMeshData[];
+}
+export interface Source {
+  sceneVisibility?: import("../scenes/model").Visibility;
+  assets?: AssetSource;
+  view?: KernelReadProjectionV2;
+  meshes: TriMeshData[];
+  hidden: string[];
+}
+export class Surfaces {
+  readonly display = new KernelReadDisplay();
+  readonly bounds = new T.Box3();
+  readonly ids = new Map<T.Object3D, { bodyId: string; triangleFaceIds: readonly string[] }>();
+  readonly ordinary: T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>[] = [];
+  clear() {
+    for (const mesh of this.ordinary) {
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+    }
+    this.ordinary.length = 0;
+    this.ids.clear();
+    this.bounds.makeEmpty();
+  }
+  build({ sceneVisibility, view, meshes, hidden, assets }: Source) {
+    this.clear();
+    this.display.setMode("rendered");
+    this.display.sync(undefined, view, sceneVisibility);
+    this.display.group.updateMatrixWorld(true);
+    const surfaces: T.Mesh[] = [];
+    for (const cache of view?.caches ?? []) {
+      const surface = this.display.renderSurface(cache.bodyId);
+      if (surface && view && this.display.isExactVisibleV2(view, cache.bodyId)) {
+        this.ids.set(surface, cache);
+        surfaces.push(surface);
+      }
+    }
+    for (const m of assets ? [...meshes, ...assets.visibleMeshes()] : meshes) {
+      if (hidden.includes(m.id) || !m.indices.length) continue;
+      const geometry = new T.BufferGeometry();
+      geometry.setAttribute("position", new T.Float32BufferAttribute(m.positions.flat(), 3));
+      geometry.setIndex(m.indices);
+      if (m.normals.length === m.positions.length)
+        geometry.setAttribute("normal", new T.Float32BufferAttribute(m.normals.flat(), 3));
+      else geometry.computeVertexNormals();
+      const mesh = new T.Mesh(
+        geometry,
+        new T.MeshStandardMaterial({
+          color: new T.Color()
+            .fromArray(m.color)
+            .multiplyScalar(1 / 255)
+            .convertSRGBToLinear(),
+          metalness: m.metalness ?? 0,
+          roughness: m.roughness ?? 0.55,
+          opacity: m.opacity ?? 1,
+          side: T.DoubleSide,
+        }),
+      );
+      this.ordinary.push(mesh);
+      surfaces.push(mesh);
+    }
+    const parts = surfaces.flatMap((mesh) => {
+      const g = mesh.geometry;
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const groups = g.groups.length
+        ? g.groups
+        : [{ start: 0, count: g.index?.count ?? g.attributes.position.count, materialIndex: 0 }];
+      return groups.map((group) => ({
+        mesh,
+        group,
+        m: materials[group.materialIndex ?? 0] as T.MeshStandardMaterial,
+      }));
+    });
+    const data = new Float32Array(parts.reduce((n, p) => n + p.group.count * 12, 0));
+    const tiles = new Float32Array(data.length / 18);
+    let offset = 0,
+      solid = 0;
+    const point = new T.Vector3(),
+      normal = new T.Vector3();
+    for (const transparent of [false, true]) {
+      for (const { mesh, group, m } of parts) {
+        if (m.opacity < 0.999 !== transparent) continue;
+        const tile = m.userData.tile as import("../materials/textures").FinishTexture | undefined;
+        const tint = m.color.clone();
+        if (tile) {
+          const mean = new T.Color(tile.color);
+          tint.r /= mean.r;
+          tint.g /= mean.g;
+          tint.b /= mean.b;
+        }
+        const { index, attributes } = mesh.geometry;
+        const matrix = new T.Matrix3().getNormalMatrix(mesh.matrixWorld);
+        for (let i = group.start; i < group.start + group.count; i++) {
+          const j = index ? index.getX(i) : i;
+          point.fromBufferAttribute(attributes.position, j).applyMatrix4(mesh.matrixWorld);
+          normal.fromBufferAttribute(attributes.normal, j).applyNormalMatrix(matrix);
+          this.bounds.expandByPoint(point);
+          point.toArray(data, offset);
+          normal.toArray(data, offset + 3);
+          tint.toArray(data, offset + 6);
+          if (tile && offset % 36 === 0) tiles.set([tile.slot, tile.metres], offset / 18);
+          data[offset + 9] = m.opacity;
+          data[offset + 10] = m.metalness ?? 0;
+          data[offset + 11] = m.roughness ?? 0.6;
+          offset += 12;
+        }
+      }
+      if (!transparent) solid = offset / 12;
+    }
+    return { data, solid, tiles };
+  }
+  pick(ray: T.Raycaster) {
+    const hit = ray.intersectObjects([...this.ids.keys(), ...this.ordinary], false)[0];
+    const row = this.ids.get(hit?.object);
+    if (row && hit.faceIndex != null) return { bodyId: row.bodyId, face: row.triangleFaceIds[hit.faceIndex] };
+  }
+  dispose() {
+    this.clear();
+    this.display.dispose();
+  }
+}

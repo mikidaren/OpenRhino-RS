@@ -5,6 +5,7 @@ import { t, type AppLanguage } from "../i18n";
 import type { LayoutMode } from "./types";
 
 type Props = Omit<RhinoMenuBarProps, "blueprintOpen" | "profileControl" | "rightSlot" | "language"> & {
+  renderActive?:boolean; onRender?:()=>void;
   language: AppLanguage;
   layoutMode: LayoutMode;
   runtime: { isTauri: boolean; status: string };
@@ -14,7 +15,7 @@ type Props = Omit<RhinoMenuBarProps, "blueprintOpen" | "profileControl" | "right
 };
 
 export function WorkspaceMenu({ language, layoutMode, runtime, chooseWorkspaceLayout,
-  stepExport, sunlight, ...actions }: Props) {
+  stepExport, sunlight, renderActive,onRender, ...actions }: Props) {
   const layouts: { id: LayoutMode; label: string }[] = [
     { id: "split", label: t(language, "layout.split", "Split") },
     { id: "viewport", label: "3D" },
@@ -25,7 +26,9 @@ export function WorkspaceMenu({ language, layoutMode, runtime, chooseWorkspaceLa
       {...actions}
       blueprintOpen={layoutMode !== "viewport"}
       language={language}
-      profileControl={<ViewportProfileSwitch language={language} />}
+      profileControl={<>
+          <button type="button" onClick={onRender} aria-pressed={renderActive} style={{background:"#164d51",color:"white",border:0,borderRadius:4,padding:"4px 9px",cursor:"pointer",whiteSpace:"nowrap"}}>TOMO Render</button>
+          <ViewportProfileSwitch language={language} /></>}
       rightSlot={
         <>
           <span
@@ -37,9 +40,17 @@ export function WorkspaceMenu({ language, layoutMode, runtime, chooseWorkspaceLa
           </span>
           <div className="layout-seg layout-seg--mini" role="group" aria-label="Layout mode">
             {layouts.map(({id, label}) => (
-              <button key={id} type="button" className={layoutMode === id ? "is-active" : ""}
+              <button key={id} onContextMenu={id==="split"?event=>{event.preventDefault();
+                const menu=event.currentTarget.parentElement!.querySelector("dialog")!;
+                menu.style.left=Math.min(event.clientX,window.innerWidth-240)+"px";
+                menu.style.top=event.clientY+"px";
+                menu.showPopover();}:undefined} type="button" className={layoutMode === id && !(renderActive&&id==="viewport") ? "is-active" : ""}
                 onClick={() => chooseWorkspaceLayout(id)}>{label}</button>
             ))}
+            <dialog ref={d=>d?.setAttribute("popover","auto")} style={{margin:0,position:"fixed",padding:10,borderRadius:8,border:"1px solid #8794a3"}} onClick={e=>e.currentTarget.hidePopover()}>
+              <strong>Split</strong> · <button onClick={onRender}>TOMO Render</button>
+              <button onClick={()=>chooseWorkspaceLayout("split")}>Blueprint</button>
+            </dialog>
           </div>
           <button type="button" className="menu-right-btn" onClick={stepExport.run}
             title={stepExport.exact ? "Export selected exact body as STEP AP242" : "Export current geometry as STEP AP214"}>

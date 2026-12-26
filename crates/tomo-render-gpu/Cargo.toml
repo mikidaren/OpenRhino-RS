@@ -1,0 +1,23 @@
+[workspace]
+
+[package]
+name = "tomo-render-gpu"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+
+[lib]
+crate-type = ["cdylib","rlib"]
+
+[dependencies]
+wasm-bindgen = "=0.2.130"
+glam = "0.30"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = {version="24", default-features=false, features=["webgpu","webgl","wgsl"]}
+wasm-bindgen-futures = "0.4"
+web-sys = {version="0.3",features=["HtmlCanvasElement","console"]}
+bytemuck = "1"
+
+[dev-dependencies]
+naga = {version="24",features=["wgsl-in"]}

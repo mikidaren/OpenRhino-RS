@@ -1,3 +1,5 @@
+import {mapSurface} from "../materials/mapping";
+import {textureById} from "../materials/textures";
 import * as THREE from "three";
 import type {DisplayMode} from "../types/blueprint";
 import {styleExactPresentation,type ExactPresentationRole} from "./exactDisplayModes";
@@ -7,7 +9,7 @@ type RGBA=readonly [number,number,number,number];
 type Owner=Readonly<{kind:"model"}|{kind:"definition";id:string}>;
 type Row=Readonly<{id:string;owner:Owner;mode:string;layer:string;material:string|null;material_source:string}>;
 type Layer=Readonly<{id:string;visible:boolean;locked:boolean;parent:string|null;material:string|null;color:RGBA}>;
-type Material=Readonly<{id:string;diffuse:RGBA;reflectivity?:number;reflection_glossiness?:number;face_bindings?:readonly (readonly [string,string])[];transparency:number}>;
+type Material=Readonly<{id:string;render_material_id?:string|null;diffuse:RGBA;reflectivity?:number;reflection_glossiness?:number;face_bindings?:readonly (readonly [string,string])[];transparency:number}>;
 export type DisplayGraphV2=Readonly<{
   layers:readonly Layer[]; materials:readonly Material[];
   definitions:readonly Readonly<{id:string;members:readonly string[]}>[];
@@ -73,7 +75,7 @@ function position(rows:KernelRenderCacheV2["positions"]){
 
 /** Only Three caches. The already validated Rust graph remains the owner of
  * each reference; a definition is not inserted into the root pick registry. */
-export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshStandardMaterial,wire:THREE.LineBasicMaterial,initialMode:DisplayMode="shaded"){
+export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshStandardMaterial,wire:THREE.LineBasicMaterial,initialMode:DisplayMode="shaded",visibility?:import("../scenes/model").Visibility){
   const root=new THREE.Group(),occluders:THREE.Mesh[]=[];
   const leaves=new Map<THREE.Object3D,BlockLeaf>();
   root.name="Exact native block instances";
@@ -95,9 +97,9 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
   let count=0,complete=true;
   function style(row:Row,parent?:Style):Style{
     const layer=layers.get(row.layer);
-    let hidden=row.mode==="hidden"||!!parent?.hidden,locked=row.mode==="locked"||!!parent?.locked;
+    let hidden=!(visibility?.objects?.[row.id]??(row.mode!=="hidden"))||!!parent?.hidden,locked=row.mode==="locked"||!!parent?.locked;
     for(let x=layer,n=0;x&&n<64;x=x.parent===null?undefined:layers.get(x.parent),n++){
-      hidden||=!x.visible;locked||=x.locked;
+      hidden||=!(visibility?.layers?.[x.id]??x.visible);locked||=x.locked;
     }
     const source=row.material_source;
     if(source==="parent"&&parent)return {...parent,hidden,locked};
@@ -115,6 +117,8 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
         mat.metalness=THREE.MathUtils.clamp(s.finish.reflectivity??0,0,1);
         mat.roughness=THREE.MathUtils.clamp(1-(s.finish.reflection_glossiness??.25),.04,1);
         mat.userData.authoredFinish=true;
+        const tile=textureById(s.finish.render_material_id);
+        if(tile)mapSurface(mat,tile);
       }
       roles.set(mat,{kind:"surface",opacity:1-transparency});
       styleExactPresentation(mat,mode,"surface",1-transparency);
