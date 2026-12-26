@@ -1,0 +1,253 @@
+//! Reviewed source-curve references from the real whole-file DWG decoder.
+//! No display-polyline approximation, model-space completeness or original
+//! object semantics are claimed. Host owns source fingerprint and selection.
+use super::parse_dwg_internal;
+use crate::model::{CadEntity, CadError, CadLayer, CadUnits};
+use serde::Serialize;
+use std::collections::BTreeSet;
+use tomo_geom::{Plane, Vec3};
+use tomo_nurbs::brep::v2::{
+    command::{EntityIdV2, KernelCommandV2},
+    session::KernelSessionV2,
+    ParameterRange, RigidPlacement,
+};
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DwgSourceCurve {
+    Line {
+        start: [f64; 3],
+        end: [f64; 3],
+    },
+    Circle {
+        center: [f64; 3],
+        radius: f64,
+    },
+    Arc {
+        center: [f64; 3],
+        radius: f64,
+        start_rad: f64,
+        end_rad: f64,
+    },
+    Polyline {
+        points: Vec<[f64; 3]>,
+        closed: bool,
+    },
+}
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DwgSourceCurveRow {
+    pub source_ordinal: usize,
+    pub source_handle: u64,
+    pub source_handle_hex: String,
+    pub source_layer: String,
+    pub kind: String,
+    /// Original curve parameters, in source units (not display tessellation).
+    pub curve: Option<DwgSourceCurve>,
+}
+pub(super) fn dwg_kind(e: &CadEntity) -> &'static str {
+    match e {
+        CadEntity::Line { .. } => "line",
+        CadEntity::Circle { .. } => "circle",
+        CadEntity::Arc { .. } => "arc",
+        CadEntity::Polyline { .. } => "polyline",
+        CadEntity::Ellipse { .. } => "ellipse",
+        CadEntity::Spline { .. } => "spline",
+        CadEntity::Point { .. } => "point",
+        CadEntity::Text { .. } => "text",
+        CadEntity::Face3D { .. } => "face3d",
+        CadEntity::Insert { .. } => "insert",
+        CadEntity::Hatch { .. } => "hatch",
+    }
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct DwgReferenceInspection {
+    pub source_version: String,
+    pub source_units: CadUnits,
+    pub resolved_units: Option<CadUnits>,
+    pub layers: Vec<CadLayer>,
+    pub rows: Vec<DwgSourceCurveRow>,
+    pub parser_warnings: Vec<String>,
+    pub block_definition_count: usize,
+    pub block_content_entity_count: usize,
+    pub source_group_count: usize,
+    pub whole_file_imported: bool,
+    pub selection_required: bool,
+}
+fn invalid(message: impl Into<String>) -> CadError {
+    CadError::InvalidDxf(message.into())
+}
+pub fn inspect_dwg_references(
+    bytes: &[u8],
+    explicit_units: Option<CadUnits>,
+) -> Result<DwgReferenceInspection, CadError> {
+    let (doc, rows) = parse_dwg_internal(bytes, true)?;
+    if explicit_units == Some(CadUnits::Unitless) {
+        return Err(invalid("explicit physical DWG reference units required"));
+    }
+    let resolved = explicit_units.or((doc.units != CadUnits::Unitless).then_some(doc.units));
+    Ok(DwgReferenceInspection {
+        source_version: doc.acad_version,
+        source_units: doc.units,
+        resolved_units: resolved,
+        layers: doc.layers,
+        rows,
+        parser_warnings: doc.warnings,
+        block_definition_count: doc.blocks.len(),
+        block_content_entity_count: doc.blocks.values().map(|b| b.entities.len()).sum(),
+        source_group_count: doc.groups.len(),
+        whole_file_imported: false,
+        selection_required: true,
+    })
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct DwgReferenceBinding {
+    pub source_handle: u64,
+    pub source_handle_hex: String,
+    pub source_ordinal: usize,
+    pub source_layer: String,
+    pub entity_id: EntityIdV2,
+}
+#[derive(Debug, Serialize)]
+pub struct DwgReferenceImport {
+    pub schema: &'static str,
+    pub revision: u64,
+    pub inspection: DwgReferenceInspection,
+    pub bindings: Vec<DwgReferenceBinding>,
+    pub unselected_or_unsupported_source_count: usize,
+    pub native_geometry_only: bool,
+    pub whole_file_imported: bool,
+    pub checkpoint: String,
+}
+fn command(
+    curve: &DwgSourceCurve,
+    id: EntityIdV2,
+    factor: f64,
+) -> Result<KernelCommandV2, CadError> {
+    let p = |a: [f64; 3]| Vec3::new(a[0] * factor, a[1] * factor, a[2] * factor);
+    let frame = |center: [f64; 3]| {
+        RigidPlacement::try_from(Plane {
+            origin: p(center),
+            x_axis: Vec3::unit_x(),
+            y_axis: Vec3::unit_y(),
+            normal: Vec3::unit_z(),
+        })
+        .map_err(|e| invalid(e.to_string()))
+    };
+    Ok(match curve {
+        DwgSourceCurve::Line { start, end } => KernelCommandV2::Line {
+            id,
+            start: p(*start),
+            end: p(*end),
+        },
+        DwgSourceCurve::Circle { center, radius } => KernelCommandV2::Circle {
+            id,
+            placement: frame(*center)?,
+            radius: radius * factor,
+        },
+        DwgSourceCurve::Arc {
+            center,
+            radius,
+            start_rad,
+            end_rad,
+        } => {
+            if !start_rad.is_finite() || !end_rad.is_finite() || *start_rad == *end_rad {
+                return Err(invalid("degenerate DWG reference arc"));
+            }
+            let end = if end_rad < start_rad {
+                end_rad + std::f64::consts::TAU
+            } else {
+                *end_rad
+            };
+            KernelCommandV2::Arc {
+                id,
+                placement: frame(*center)?,
+                radius: radius * factor,
+                angles: ParameterRange {
+                    min: *start_rad,
+                    max: end,
+                },
+            }
+        }
+        DwgSourceCurve::Polyline { points, closed } => KernelCommandV2::Polyline {
+            id,
+            points: points.iter().copied().map(p).collect(),
+            closed: *closed,
+        },
+    })
+}
+/// Explicitly select exact decoded model-space reference curves; prepare
+/// in a private native session and publish one new atomic curve checkpoint.
+/// Caller still owns project permission, source pin, and output publication.
+pub fn import_dwg_references(
+    bytes: &[u8],
+    explicit_units: Option<CadUnits>,
+    selected_handles: &[u64],
+) -> Result<DwgReferenceImport, CadError> {
+    let inspection = inspect_dwg_references(bytes, explicit_units)?;
+    let factor = inspection
+        .resolved_units
+        .ok_or_else(|| invalid("DWG physical units unknown; explicit units required"))?
+        .to_meters_factor();
+    let selected: BTreeSet<_> = selected_handles.iter().copied().collect();
+    if selected.is_empty() || selected.len() != selected_handles.len() || selected.len() > 256 {
+        return Err(invalid("select 1..256 distinct DWG source handles"));
+    }
+    let mut scratch =
+        KernelSessionV2::new("dwg-source-curve-preparation").map_err(|e| invalid(e.to_string()))?;
+    let mut bindings = Vec::new();
+    for handle in selected {
+        let mut rows = inspection.rows.iter().filter(|r| r.source_handle == handle);
+        let row = rows
+            .next()
+            .ok_or_else(|| invalid("selected DWG handle absent"))?;
+        if rows.next().is_some() {
+            return Err(invalid("ambiguous selected DWG handle"));
+        }
+        let curve = row.curve.as_ref().ok_or_else(|| {
+            invalid(format!(
+                "DWG {} handle {} lacks exact curve source provenance; display-only/unsupported",
+                row.kind, handle
+            ))
+        })?;
+        let id = EntityIdV2(format!("dwg-reference-{handle:x}"));
+        scratch
+            .execute(command(curve, id.clone(), factor)?)
+            .map_err(|e| invalid(e.to_string()))?;
+        bindings.push(DwgReferenceBinding {
+            source_handle: handle,
+            source_handle_hex: format!("{handle:x}"),
+            source_ordinal: row.source_ordinal,
+            source_layer: row.source_layer.clone(),
+            entity_id: id,
+        });
+    }
+    let entities = scratch.entities().map(|(_, e)| e.clone()).collect();
+    let mut session =
+        KernelSessionV2::new("dwg-native-reference").map_err(|e| invalid(e.to_string()))?;
+    session
+        .import_entities_atomic_at(0, entities)
+        .map_err(|e| invalid(e.to_string()))?;
+    let checkpoint = session
+        .export_checkpoint_json()
+        .map_err(|e| invalid(e.to_string()))?;
+    let cold = KernelSessionV2::import_checkpoint_json("dwg-native-reference-cold", &checkpoint)
+        .map_err(|e| invalid(e.to_string()))?;
+    if cold.entities().ne(session.entities())
+        || cold
+            .export_checkpoint_json()
+            .map_err(|e| invalid(e.to_string()))?
+            != checkpoint
+    {
+        return Err(invalid("DWG exact reference cold mismatch"));
+    }
+    Ok(DwgReferenceImport {
+        schema: "tomo.dwg-native-reference/1",
+        revision: session.revision(),
+        unselected_or_unsupported_source_count: inspection.rows.len() - bindings.len(),
+        inspection,
+        bindings,
+        native_geometry_only: true,
+        whole_file_imported: false,
+        checkpoint,
+    })
+}

@@ -740,6 +740,7 @@ fn resolve_entity_kind(object_type: u16, classes: &HashMap<u16, DwgClassInfo>) -
 }
 
 pub(crate) struct DecodedObjects {
+    pub(crate) source_curves: Vec<super::DwgSourceCurveRow>,
     pub(crate) layers: Vec<CadLayer>,
     pub(crate) blocks: HashMap<String, CadBlock>,
     pub(crate) entities: Vec<CadEntity>,
@@ -762,12 +763,14 @@ pub(crate) fn decode_all_objects(
     classes: &HashMap<u16, DwgClassInfo>,
     handle_rows: &[(u64, usize)],
     objects: &[u8],
+    collect_source_curves: bool,
 ) -> DecodedObjects {
     let mut layer_map: HashMap<u64, CadLayer> = HashMap::new();
     let mut block_headers: Vec<BlockHeaderInfo> = Vec::new();
     let mut group_records: Vec<GroupRecord> = Vec::new();
     let mut dict_names: HashMap<u64, String> = HashMap::new();
     let mut pending_entities: Vec<PendingEntity> = Vec::new();
+    let mut source_curves = HashMap::<u64, super::DwgSourceCurve>::new();
     let mut pending_polylines: HashMap<u64, (bool, [f64; 3], u64, Option<i32>, u8, Option<u64>)> =
         HashMap::new();
     let mut pending_vertices: HashMap<u64, Vec<([f64; 3], f64)>> = HashMap::new();
@@ -871,6 +874,12 @@ pub(crate) fn decode_all_objects(
                         }
                     })();
                     if let Ok([start, end]) = res {
+                        if collect_source_curves {
+                            source_curves.insert(
+                                common.self_handle,
+                                super::DwgSourceCurve::Line { start, end },
+                            );
+                        }
                         pending_entities.push(PendingEntity {
                             handle: common.self_handle,
                             entmode: common.entmode,
@@ -898,8 +907,19 @@ pub(crate) fn decode_all_objects(
                 ) {
                     let r = &mut streams.data;
                     if let (Ok(center), Ok(radius)) = (r.bd3(), r.bd()) {
-                        let _t = r.bt(release);
-                        let ext = r.be().unwrap_or([0.0, 0.0, 1.0]);
+                        let thickness = r.bt(release);
+                        let extrusion = r.be();
+                        if collect_source_curves
+                            && thickness == Ok(0.0)
+                            && extrusion == Ok([0.0, 0.0, 1.0])
+                            && radius > 0.0
+                        {
+                            source_curves.insert(
+                                common.self_handle,
+                                super::DwgSourceCurve::Circle { center, radius },
+                            );
+                        }
+                        let ext = extrusion.unwrap_or([0.0, 0.0, 1.0]);
                         let center = ocs_to_wcs(center, ext);
                         if radius > 0.0 {
                             pending_entities.push(PendingEntity {
@@ -928,10 +948,30 @@ pub(crate) fn decode_all_objects(
                 ) {
                     let r = &mut streams.data;
                     if let (Ok(center), Ok(radius)) = (r.bd3(), r.bd()) {
-                        let _t = r.bt(release);
-                        let ext = r.be().unwrap_or([0.0, 0.0, 1.0]);
-                        let a0 = r.bd().unwrap_or(0.0).to_degrees();
-                        let a1 = r.bd().unwrap_or(std::f64::consts::TAU).to_degrees();
+                        let thickness = r.bt(release);
+                        let extrusion = r.be();
+                        let ext = extrusion.unwrap_or([0.0, 0.0, 1.0]);
+                        let a0_raw = r.bd();
+                        let a0 = a0_raw.unwrap_or(0.0).to_degrees();
+                        let a1_raw = r.bd();
+                        let a1 = a1_raw.unwrap_or(std::f64::consts::TAU).to_degrees();
+                        if collect_source_curves
+                            && thickness == Ok(0.0)
+                            && extrusion == Ok([0.0, 0.0, 1.0])
+                            && radius > 0.0
+                        {
+                            if let (Ok(start_rad), Ok(end_rad)) = (a0_raw, a1_raw) {
+                                source_curves.insert(
+                                    common.self_handle,
+                                    super::DwgSourceCurve::Arc {
+                                        center,
+                                        radius,
+                                        start_rad,
+                                        end_rad,
+                                    },
+                                );
+                            }
+                        }
                         let center = ocs_to_wcs(center, ext);
                         if radius > 0.0 {
                             pending_entities.push(PendingEntity {
@@ -1111,6 +1151,19 @@ pub(crate) fn decode_all_objects(
                             let _ = r.bd();
                         }
                         let closed = (flags & 512) != 0;
+                        if collect_source_curves
+                            && flags & (2 | 4 | 16 | 32) == 0
+                            && ext == [0.0, 0.0, 1.0]
+                            && count >= 2
+                        {
+                            source_curves.insert(
+                                common.self_handle,
+                                super::DwgSourceCurve::Polyline {
+                                    points: verts.iter().map(|p| [p[0], p[1], elevation]).collect(),
+                                    closed,
+                                },
+                            );
+                        }
                         let pts = tessellate_2d_bulges(&verts, &bulges, elevation, closed)
                             .into_iter()
                             .map(|p| ocs_to_wcs(p, ext))
@@ -1963,6 +2016,11 @@ pub(crate) fn decode_all_objects(
     // Drop top-level INSERTs referencing missing/empty metadata blocks (e.g. AVE_RENDER / AR3_INFO)
     // so nominal [0,0,0] anchors do not pollute drawing bounds or shift origin centering.
     let mut top_entities: Vec<CadEntity> = Vec::with_capacity(raw_top_entities.len());
+    let mut source_rows = Vec::with_capacity(if collect_source_curves {
+        raw_top_entities.len()
+    } else {
+        0
+    });
     let mut handle_to_top_index: HashMap<u64, usize> = HashMap::new();
     for (handle, entity) in raw_top_entities {
         if let CadEntity::Insert { block_name, .. } = &entity {
@@ -1972,6 +2030,16 @@ pub(crate) fn decode_all_objects(
         }
         let idx = top_entities.len();
         handle_to_top_index.insert(handle, idx);
+        if collect_source_curves {
+            source_rows.push(super::DwgSourceCurveRow {
+                source_ordinal: idx,
+                source_handle: handle,
+                source_handle_hex: format!("{handle:x}"),
+                source_layer: entity.layer().to_string(),
+                kind: super::reference::dwg_kind(&entity).to_string(),
+                curve: source_curves.remove(&handle),
+            });
+        }
         top_entities.push(entity);
     }
 
@@ -2094,6 +2162,7 @@ pub(crate) fn decode_all_objects(
     }
 
     DecodedObjects {
+        source_curves: source_rows,
         layers,
         blocks,
         entities: top_entities,

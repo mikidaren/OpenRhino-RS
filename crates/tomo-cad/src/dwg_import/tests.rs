@@ -1359,7 +1359,7 @@ fn decodes_tianzheng_text_mtext_elevation_coord_and_ignores_non_entity_classes()
         push_obj(106, pack_record(release, 67, &d, None, &BitWriter::default()));
     }
 
-    let decoded = decode_all_objects(release, &classes, &map, &objects);
+    let decoded = decode_all_objects(release, &classes, &map, &objects, false);
     let texts: Vec<&str> = decoded
         .entities
         .iter()
@@ -1384,4 +1384,88 @@ fn decodes_tianzheng_text_mtext_elevation_coord_and_ignores_non_entity_classes()
         "unexpected warning: {}",
         decoded.warnings[0]
     );
+}
+
+#[test]
+fn actual_binary_dwg_reference_curves_and_native_circle_extrusion() {
+    use super::{import_dwg_references, inspect_dwg_references, DwgSourceCurve};
+    use crate::model::CadUnits;
+    use tomo_geom::Vec3;
+    use tomo_nurbs::brep::v2::{
+        command::{EntityIdV2, KernelCommandV2, KernelEntityV2},
+        session::{
+            session_batch_types::{ExtrudeSourceOutputV2, ExtrudeSourceV2},
+            KernelSessionV2,
+        },
+        Curve3D,
+    };
+    let bytes = build_rich_drawing(DwgRelease::R2018, b"AC1032", true);
+    if let Some(path) = std::env::var_os("TOMO_DWG_SYNTHETIC_FIXTURE_OUT") { std::fs::OpenOptions::new().write(true).create_new(true).open(path).and_then(|mut f|std::io::Write::write_all(&mut f,&bytes)).unwrap(); }
+    let report = inspect_dwg_references(&bytes, Some(CadUnits::Millimeters)).unwrap();
+    assert_eq!(report.source_version, "AC1032");
+    assert_eq!(report.resolved_units, Some(CadUnits::Millimeters));
+    assert_eq!(report.rows.len(), 6);
+    let line = report.rows.iter().find(|r| r.source_handle == 100).unwrap();
+    let circle = report.rows.iter().find(|r| r.source_handle == 101).unwrap();
+    assert_eq!(line.source_layer, "建筑-墙体");
+    assert_eq!(
+        line.curve,
+        Some(DwgSourceCurve::Line {
+            start: [0.0, 0.0, 0.0],
+            end: [6000.0, 0.0, 0.0]
+        })
+    );
+    assert_eq!(
+        circle.curve,
+        Some(DwgSourceCurve::Circle {
+            center: [1000.0, 2000.0, 0.0],
+            radius: 500.0
+        })
+    );
+    assert!(report
+        .rows
+        .iter()
+        .find(|r| r.source_handle == 102)
+        .unwrap()
+        .curve
+        .is_none());
+    assert!(report
+        .parser_warnings
+        .iter()
+        .any(|w| w.contains("unsupported/proxy")));
+    assert!(import_dwg_references(&bytes, Some(CadUnits::Millimeters), &[102]).is_err());
+    let imported = import_dwg_references(&bytes, Some(CadUnits::Millimeters), &[100, 101]).unwrap();
+    assert_eq!(imported.revision, 1);
+    assert_eq!(imported.unselected_or_unsupported_source_count, 4);
+    let mut native =
+        KernelSessionV2::import_checkpoint_json("dwg-actual-cold", &imported.checkpoint).unwrap();
+    let line_id = EntityIdV2("dwg-reference-64".into());
+    let circle_id = EntityIdV2("dwg-reference-65".into());
+    assert!(
+        matches!(native.entity(&line_id),Some(KernelEntityV2::Curve{curve:Curve3D::Line{start,end},..}) if *start==Vec3::zero()&&*end==Vec3::new(6.0,0.0,0.0))
+    );
+    assert!(
+        matches!(native.entity(&circle_id),Some(KernelEntityV2::Curve{curve:Curve3D::Circle{frame,radius},..}) if frame.origin==Vec3::new(1.0,2.0,0.0)&&*radius==0.5)
+    );
+    let new_id = EntityIdV2("dwg-extruded-circle".into());
+    native
+        .execute(KernelCommandV2::ExtrudeSourcesBatch {
+            sources: vec![ExtrudeSourceOutputV2 {
+                source: ExtrudeSourceV2::Curve {
+                    id: circle_id.clone(),
+                },
+                entity_id: new_id.clone(),
+                object_id: None,
+            }],
+            world_displacement: Vec3::new(0.0, 0.0, 1.0),
+            layer: None,
+        })
+        .unwrap();
+    let next = native.export_checkpoint_json().unwrap();
+    let cold = KernelSessionV2::import_checkpoint_json("dwg-edit-cold", &next).unwrap();
+    assert!(cold.entity(&new_id).and_then(|x| x.body()).is_some());
+    assert_eq!(cold.entity(&line_id), native.entity(&line_id));
+    assert_eq!(cold.entity(&circle_id), native.entity(&circle_id));
+    assert_eq!(cold.revision(), 2);
+    assert_eq!(cold.export_checkpoint_json().unwrap(), next);
 }
