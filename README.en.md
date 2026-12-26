@@ -60,6 +60,7 @@ npm --prefix apps/desktop run tauri dev
 | **Exact Make2D & Takeoff** | 6-view ortho/iso projection, HLR hidden-line removal, native SVG/DXF; exact layer/material `takeoff` / `mass-props` | 🟡 Wiring | ✅ | `brep/v2/projection.rs`, `tomo-cli/` |
 | **Headless CLI & MCP** | `tomo3d` exact session, semantic face/edge selectors, geometric `lint`, zero-GPU CPU 4-view PNG (~5.0 ms cold start) | — | ✅ | `crates/tomo-cli/` |
 | **SubD & Persistence** | SubD subdivide/bridge/retopo; shared `KernelSessionV2`, Undo/Redo, full-history cold-reopen checkpoints | ✅ | ✅ | `tomo-subd/`, `brep/v2/session.rs` |
+| **TOMO Render (Native GPU/CPU)** | WebGPU / WebGL2 real-time rendering, HDRI lighting, native/per-face materials, and 4-worker CPU BVH path-traced stills | ✅ | ✅ | `crates/tomo-render-gpu/` |
 
 ### 2. Industrial Format Exchange Matrix
 
@@ -68,8 +69,9 @@ npm --prefix apps/desktop run tauri dev
 | **STEP (AP214 / AP242)** | ✅ | ✅ | Analytic faces and `B_SPLINE_SURFACE_WITH_KNOTS`, zero mesh wrapping (independently verified via FreeCAD / OCCT readback) |
 | **Rhino `.3dm` (V7 / V8)** | ✅ | ✅ | Pure-Rust `io_3dm_v2.rs` native read/write for NURBS, B-Rep, layers, materials, groups, and static blocks (10 files verified via McNeel readback in #800) |
 | **SketchUp `.skp`** | ✅ | ✅ | MIT `openskp` (Classic 3–2020 & VFF 2021+) read/write + pure-Rust `tomo-skp` atomic batch import |
+| **IFC4 (BIM)** | ✅ | ✅ | Pure-Rust `crates/tomo-cad/src/ifc4/` bidirectional read/write preserving spatial hierarchy, openings, and BIM semantics |
 | **AutoCAD `.dxf`** | ✅ | ✅ | Fast pure-Rust `tomo-cad` import (layer filter, ACI-256, survey-scale anchor, exact curves) + Make2D DXF export |
-| **AutoCAD `.dwg`** | 🟡 | — | Public `AC1024/AC1027/AC1032` logical-section decoding & static INSERT audit (#805); full binary container reader in progress |
+| **AutoCAD `.dwg`** | ✅ | — | Pure-Rust `AC1015`–`AC1032` whole-file import (blocks, groups, hatches, text, TianZheng annotations) with local converter bridge (`#1022`) |
 | **Mesh Formats (`OBJ / STL / PLY / glTF / GLB`)** | ✅ | ✅ | Retained for external mesh exchange only — never masquerades as exact B-Rep |
 | **Project Archive (`.tomo3d.json`)** | ✅ | ✅ | Persists authoritative Rust `KernelSession` geometry and complete Undo/Redo history |
 
@@ -94,7 +96,7 @@ Common verification commands:
 
 | Script / Command | Purpose |
 | --- | --- |
-| `cargo test --workspace --exclude tomo-desktop` | Workspace pure-Rust test gate (**2,682 passed / 0 failed** across **454** `.rs` files; excludes `tomo-desktop` on Windows to avoid Tauri build-script crashes) |
+| `cargo test --workspace --exclude tomo-desktop` | Workspace pure-Rust test gate (**3,516+ passed / 0 failed** across **905** `.rs` files in `crates/` + `src-tauri/`; excludes `tomo-desktop` on Windows to avoid Tauri build-script crashes) |
 | `npm --prefix apps/desktop test` | Full frontend Vitest suite (including `architectureBudget.test.ts` line & import ceilings) |
 | `node tools/kernel-session-proof/run.mjs` | Byte-for-byte parity proof between native Rust and real Chromium WASM Worker |
 | `tools/kernel-smoke/gate.sh` | Local kernel and STEP smoke gate |

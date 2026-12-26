@@ -10,7 +10,7 @@
   <rect x="336" y="254" width="692" height="404" fill="none" stroke="#111111" stroke-width="1.4" stroke-dasharray="6 4"/>
   <rect x="350" y="278" width="664" height="366" fill="none" stroke="#111111" stroke-width="1.0" stroke-dasharray="3 3"/>
   <text x="354" y="270" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#111111">纯 RUST 内核主权边界</text>
-  <text x="1010" y="270" text-anchor="end" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#555555">零 C++ · 零 OCCT · 454 个 .RS 源码</text>
+  <text x="1010" y="270" text-anchor="end" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#555555">零 C++ · 零 OCCT · 905 个 .RS 源码</text>
   <line x1="630" y1="110" x2="630" y2="130" stroke="#111111" stroke-width="2"/>
   <path d="M 625.68 125 L 630 131 L 634.32 125" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
   <line x1="630" y1="178" x2="630" y2="196" stroke="#111111" stroke-width="2"/>
@@ -23,9 +23,15 @@
   <path d="M 625.32 380.5 L 630 387 L 634.68 380.5" fill="none" stroke="#111111" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
   <line x1="544" y1="446" x2="506" y2="446" stroke="#111111" stroke-width="2.2"/>
   <path d="M 511.5 441.32 L 505 446 L 511.5 450.68" fill="none" stroke="#111111" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
-  <polyline points="436,414 436,319 552,319" fill="none" stroke="#111111" stroke-width="1.2" stroke-linejoin="miter"/>
+  <line x1="416" y1="414" x2="416" y2="356" stroke="#111111" stroke-width="1.8"/>
+  <path d="M 412.256 360.2 L 416 355 L 419.744 360.2" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  <polyline points="472,414 472,380 526,380 526,319 552,319" fill="none" stroke="#111111" stroke-width="1.2" stroke-linejoin="miter"/>
+  <line x1="504" y1="319" x2="526" y2="319" stroke="#111111" stroke-width="1.2"/>
   <path d="M 547.5 315.04 L 553 319 L 547.5 322.96" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
-  <text x="492" y="312" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9" font-weight="600" letter-spacing="0.4" fill="#444444">ID 回传</text>
+  <text x="529" y="311" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.5" font-weight="600" letter-spacing="0.3" fill="#444444">ID 回传</text>
+  <polyline points="366,325 289,325 289,416" fill="none" stroke="#111111" stroke-width="1.8" stroke-linejoin="miter"/>
+  <path d="M 362.2 321.256 L 367 325 L 362.2 328.744" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M 285.256 412.2 L 289 417 L 292.744 412.2" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
   <line x1="436" y1="478" x2="436" y2="542" stroke="#111111" stroke-width="1.2"/>
   <path d="M 432.04 537.5 L 436 543 L 439.96 537.5" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
   <polyline points="504,569 740,569" fill="none" stroke="#111111" stroke-width="1.2" stroke-linejoin="miter"/>
@@ -65,38 +71,42 @@
   <path d="M 147.5 647.04 L 153 651 L 147.5 654.96" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
   <polyline points="300,651 436,651 436,596" fill="none" stroke="#111111" stroke-width="2" stroke-linejoin="miter"/>
   <path d="M 431.68 601 L 436 595 L 440.32 601" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="998" y1="344" x2="1042" y2="344" stroke="#111111" stroke-width="1.8"/>
+  <line x1="998" y1="344" x2="1036" y2="344" stroke="#111111" stroke-width="1.8"/>
   <path d="M 1002 340.4 L 997 344 L 1002 347.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 1038 340.4 L 1043 344 L 1038 347.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="1068" y1="344" x2="1090" y2="344" stroke="#111111" stroke-width="1.8"/>
-  <path d="M 1072 340.4 L 1067 344 L 1072 347.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M 1032 340.4 L 1037 344 L 1032 347.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  <line x1="1072" y1="344" x2="1090" y2="344" stroke="#111111" stroke-width="1.8"/>
+  <path d="M 1076 340.4 L 1071 344 L 1076 347.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
   <path d="M 1086 340.4 L 1091 344 L 1086 347.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="998" y1="418" x2="1042" y2="418" stroke="#111111" stroke-width="1.8"/>
+  <line x1="998" y1="418" x2="1036" y2="418" stroke="#111111" stroke-width="1.8"/>
   <path d="M 1002 414.4 L 997 418 L 1002 421.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 1038 414.4 L 1043 418 L 1038 421.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="1068" y1="418" x2="1090" y2="418" stroke="#111111" stroke-width="1.8"/>
-  <path d="M 1072 414.4 L 1067 418 L 1072 421.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M 1032 414.4 L 1037 418 L 1032 421.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  <line x1="1072" y1="418" x2="1090" y2="418" stroke="#111111" stroke-width="1.8"/>
+  <path d="M 1076 414.4 L 1071 418 L 1076 421.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
   <path d="M 1086 414.4 L 1091 418 L 1086 421.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="998" y1="492" x2="1042" y2="492" stroke="#111111" stroke-width="1.8"/>
+  <line x1="998" y1="492" x2="1036" y2="492" stroke="#111111" stroke-width="1.8"/>
   <path d="M 1002 488.4 L 997 492 L 1002 495.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 1038 488.4 L 1043 492 L 1038 495.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="1068" y1="492" x2="1090" y2="492" stroke="#111111" stroke-width="1.8"/>
-  <path d="M 1072 488.4 L 1067 492 L 1072 495.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M 1032 488.4 L 1037 492 L 1032 495.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  <line x1="1072" y1="492" x2="1090" y2="492" stroke="#111111" stroke-width="1.8"/>
+  <path d="M 1076 488.4 L 1071 492 L 1076 495.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
   <path d="M 1086 488.4 L 1091 492 L 1086 495.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="998" y1="566" x2="1042" y2="566" stroke="#111111" stroke-width="1.8"/>
+  <line x1="998" y1="566" x2="1036" y2="566" stroke="#111111" stroke-width="1.8"/>
   <path d="M 1002 562.4 L 997 566 L 1002 569.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 1038 562.4 L 1043 566 L 1038 569.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="1068" y1="566" x2="1090" y2="566" stroke="#111111" stroke-width="1.8"/>
-  <path d="M 1072 562.4 L 1067 566 L 1072 569.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 1086 562.4 L 1091 566 L 1086 569.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M 1032 562.4 L 1037 566 L 1032 569.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  <line x1="1072" y1="566" x2="1090" y2="566" stroke="#111111" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <path d="M 1076 562.4 L 1071 566 L 1076 569.6" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M 1086 562.4 L 1091 566 L 1086 569.6" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
   <line x1="1238" y1="344" x2="1260" y2="344" stroke="#111111" stroke-width="1.6"/>
   <path d="M 1242 340.4 L 1237 344 L 1242 347.6" fill="none" stroke="#111111" stroke-width="1.4" stroke-linecap="square" stroke-linejoin="miter"/>
   <path d="M 1256 340.4 L 1261 344 L 1256 347.6" fill="none" stroke="#111111" stroke-width="1.4" stroke-linecap="square" stroke-linejoin="miter"/>
   <line x1="1238" y1="418" x2="1260" y2="418" stroke="#111111" stroke-width="1.6"/>
   <path d="M 1242 414.4 L 1237 418 L 1242 421.6" fill="none" stroke="#111111" stroke-width="1.4" stroke-linecap="square" stroke-linejoin="miter"/>
   <path d="M 1256 414.4 L 1261 418 L 1256 421.6" fill="none" stroke="#111111" stroke-width="1.4" stroke-linecap="square" stroke-linejoin="miter"/>
+  <line x1="1238" y1="492" x2="1260" y2="492" stroke="#111111" stroke-width="1.6"/>
+  <path d="M 1242 488.4 L 1237 492 L 1242 495.6" fill="none" stroke="#111111" stroke-width="1.4" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M 1256 488.4 L 1261 492 L 1256 495.6" fill="none" stroke="#111111" stroke-width="1.4" stroke-linecap="square" stroke-linejoin="miter"/>
   <line x1="1238" y1="566" x2="1260" y2="566" stroke="#111111" stroke-width="1.2" stroke-dasharray="4 3"/>
   <path d="M 1242 562.4 L 1237 566 L 1242 569.6" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M 1256 562.4 L 1261 566 L 1256 569.6" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
   <line x1="630" y1="754" x2="630" y2="732" stroke="#111111" stroke-width="2.2"/>
   <path d="M 625.536 737.2 L 630 731 L 634.464 737.2" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
   <line x1="630" y1="682" x2="630" y2="506" stroke="#111111" stroke-width="2.2"/>
@@ -119,6 +129,9 @@
   <text x="630" y="430" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="14" font-weight="800" letter-spacing="0.8" fill="#FFFFFF">TOMO.BREP/2</text>
   <text x="630" y="450" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="12.5" font-weight="700" letter-spacing="0.5" fill="#FFFFFF">精确内核真源</text>
   <text x="630" y="470" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.5" font-weight="400" letter-spacing="0.2" fill="#CCCCCC">持久化拓扑 ID</text>
+  <rect x="368" y="296" width="136" height="58" fill="#111111"/>
+  <text x="436" y="321" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.8" font-weight="700" letter-spacing="0.4" fill="#FFFFFF">TOMO-RENDER-GPU</text>
+  <text x="436" y="337" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.4" font-weight="400" letter-spacing="0.1" fill="#D4D4D4">WebGPU · 路径追踪 · HDRI</text>
   <rect x="368" y="414" width="136" height="64" fill="#111111"/>
   <text x="436" y="442" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.6" fill="#FFFFFF">只读显示缓冲</text>
   <text x="436" y="458" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9" font-weight="400" letter-spacing="0.2" fill="#D4D4D4">网格 · 边线 · ID 映射</text>
@@ -129,16 +142,16 @@
   <text x="764" y="460" text-anchor="middle" dominant-baseline="central" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="1.4" fill="#111111" transform="rotate(-90 764 460)">统一内核协议 V2</text>
   <rect x="814" y="318" width="182" height="52" fill="#111111"/>
   <text x="905" y="340" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.5" fill="#FFFFFF">TOMO-NURBS</text>
-  <text x="905" y="356" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9" font-weight="400" letter-spacing="0.15" fill="#D4D4D4">曲面 · 布尔 · 倒角 · 抽壳</text>
+  <text x="905" y="356" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9" font-weight="400" letter-spacing="0.1" fill="#D4D4D4">曲面 · 布尔 · 倒角 · 抽壳 · 消隐</text>
   <rect x="814" y="392" width="182" height="52" fill="#111111"/>
   <text x="905" y="414" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.5" fill="#FFFFFF">TOMO-BLUEPRINT</text>
-  <text x="905" y="430" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9" font-weight="400" letter-spacing="0.15" fill="#D4D4D4">蓝图单核求值与原子烘焙</text>
+  <text x="905" y="430" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9" font-weight="400" letter-spacing="0.1" fill="#D4D4D4">蓝图单核求值 · GHX 烘焙</text>
   <rect x="814" y="466" width="182" height="52" fill="#111111"/>
   <text x="905" y="488" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.5" fill="#FFFFFF">TOMO-CAD / SKP</text>
-  <text x="905" y="504" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9" font-weight="400" letter-spacing="0.15" fill="#D4D4D4">DXF · DWG · SKP 读写</text>
+  <text x="905" y="504" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9" font-weight="400" letter-spacing="0.1" fill="#D4D4D4">DWG · DXF · IFC4 · SKP 读写</text>
   <rect x="814" y="540" width="182" height="52" fill="#111111"/>
   <text x="905" y="562" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.5" fill="#FFFFFF">TOMO-SUBD / GEOM</text>
-  <text x="905" y="578" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9" font-weight="400" letter-spacing="0.15" fill="#D4D4D4">细分 · 精确投影 · 算量</text>
+  <text x="905" y="578" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9" font-weight="400" letter-spacing="0.1" fill="#D4D4D4">细分 · 网格交换 · SVG · 算量</text>
   <rect x="24" y="236" width="168" height="38" fill="#111111"/>
   <text x="108" y="259" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.6" fill="#FFFFFF">在线 DEMO / STUDIO</text>
   <rect x="24" y="624" width="88" height="54" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
@@ -152,7 +165,8 @@
   <rect x="96" y="316" width="134" height="42" fill="#111111"/>
   <text x="163" y="341" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.35" fill="#FFFFFF">REACT 工作台</text>
   <rect x="96" y="378" width="134" height="42" fill="#111111"/>
-  <text x="163" y="403" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.35" fill="#FFFFFF">THREE.JS 视口</text>
+  <text x="163" y="396" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.3" fill="#FFFFFF">3D 视口 / RENDER</text>
+  <text x="163" y="410" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.4" font-weight="400" letter-spacing="0.1" fill="#D4D4D4">Three.js · TOMO Render</text>
   <rect x="96" y="440" width="134" height="42" fill="#111111"/>
   <text x="163" y="465" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.35" fill="#FFFFFF">蓝图参数画布</text>
   <rect x="96" y="502" width="134" height="42" fill="#111111"/>
@@ -160,40 +174,37 @@
   <rect x="260" y="418" width="58" height="56" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
   <text x="289" y="443.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="0.5" fill="#111111">交互 /</text>
   <text x="289" y="456.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.8" font-weight="400" letter-spacing="0.15" fill="#555555">拾取</text>
-  <rect x="1044" y="321" width="22" height="46" fill="#111111"/>
-  <text x="1055" y="344" text-anchor="middle" dominant-baseline="central" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="1" fill="#FFFFFF" transform="rotate(-90 1055 344)">I/O</text>
-  <rect x="1044" y="395" width="22" height="46" fill="#111111"/>
-  <text x="1055" y="418" text-anchor="middle" dominant-baseline="central" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="1" fill="#FFFFFF" transform="rotate(-90 1055 418)">I/O</text>
-  <rect x="1044" y="469" width="22" height="46" fill="#111111"/>
-  <text x="1055" y="492" text-anchor="middle" dominant-baseline="central" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="1" fill="#FFFFFF" transform="rotate(-90 1055 492)">I/O</text>
-  <rect x="1044" y="543" width="22" height="46" fill="#111111"/>
-  <text x="1055" y="566" text-anchor="middle" dominant-baseline="central" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="1" fill="#FFFFFF" transform="rotate(-90 1055 566)">I/O</text>
+  <rect x="1038" y="318" width="32" height="274" fill="#111111"/>
+  <text x="1054" y="455" text-anchor="middle" dominant-baseline="central" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1.2" fill="#FFFFFF" transform="rotate(-90 1054 455)">原生 I/O 编解码层</text>
   <rect x="1092" y="321" width="144" height="46" fill="#111111"/>
-  <text x="1164" y="341" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.8" font-weight="700" letter-spacing="0.4" fill="#FFFFFF">STEP AP214 / 242</text>
-  <text x="1164" y="355" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.8" font-weight="400" letter-spacing="0.1" fill="#D4D4D4">真实解析体双向读写</text>
+  <text x="1164" y="341" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.3" fill="#FFFFFF">STEP · RHINO .3DM</text>
+  <text x="1164" y="355" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.6" font-weight="400" letter-spacing="0.1" fill="#D4D4D4">AP214/242 · V7/V8 原生</text>
   <rect x="1092" y="395" width="144" height="46" fill="#111111"/>
-  <text x="1164" y="415" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.8" font-weight="700" letter-spacing="0.4" fill="#FFFFFF">RHINO .3DM</text>
-  <text x="1164" y="429" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.8" font-weight="400" letter-spacing="0.1" fill="#D4D4D4">V7 / V8 原生读写</text>
+  <text x="1164" y="415" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.8" font-weight="700" letter-spacing="0.2" fill="#FFFFFF">IFC4 · SKETCHUP .SKP</text>
+  <text x="1164" y="429" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.6" font-weight="400" letter-spacing="0.1" fill="#D4D4D4">BIM 语义 · 原子批量读写</text>
   <rect x="1092" y="469" width="144" height="46" fill="#111111"/>
-  <text x="1164" y="489" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.8" font-weight="700" letter-spacing="0.4" fill="#FFFFFF">SKETCHUP .SKP</text>
-  <text x="1164" y="503" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.8" font-weight="400" letter-spacing="0.1" fill="#D4D4D4">双向与原子批量导入</text>
-  <rect x="1092" y="543" width="144" height="46" fill="#111111"/>
-  <text x="1164" y="563" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.8" font-weight="700" letter-spacing="0.4" fill="#FFFFFF">DXF / DWG · SVG</text>
-  <text x="1164" y="577" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.8" font-weight="400" letter-spacing="0.1" fill="#D4D4D4">曲线与消隐工程图</text>
+  <text x="1164" y="489" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.35" fill="#FFFFFF">DWG / DXF · SVG</text>
+  <text x="1164" y="503" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.5" font-weight="400" letter-spacing="0.05" fill="#D4D4D4">原生读图 · 天正 · 消隐出图</text>
+  <rect x="1092" y="543" width="144" height="46" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
+  <text x="1164" y="563" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.4" font-weight="700" letter-spacing="0.4" fill="#111111">外来网格通道</text>
+  <text x="1164" y="577" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.6" font-weight="400" letter-spacing="0.15" fill="#555555">OBJ · STL · PLY · GLB</text>
   <rect x="1262" y="321" width="134" height="46" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
-  <text x="1329" y="341" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.5" fill="#111111">FREECAD 回读验证</text>
-  <text x="1329" y="355" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.6" font-weight="400" letter-spacing="0.15" fill="#555555">OCCT 独立闭体核验</text>
+  <text x="1329" y="341" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.8" font-weight="700" letter-spacing="0.3" fill="#111111">FREECAD / MCNEEL</text>
+  <text x="1329" y="355" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.4" font-weight="400" letter-spacing="0.1" fill="#555555">OCCT 闭体 · 3DM / GHX</text>
   <rect x="1262" y="395" width="134" height="46" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
-  <text x="1329" y="415" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.5" fill="#111111">MCNEEL / GHX 互通</text>
-  <text x="1329" y="429" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.6" font-weight="400" letter-spacing="0.15" fill="#555555">3DM 与蓝图导入</text>
+  <text x="1329" y="415" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.6" font-weight="700" letter-spacing="0.25" fill="#111111">BIM / SKETCHUP 互通</text>
+  <text x="1329" y="429" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.3" font-weight="400" letter-spacing="0.05" fill="#555555">门窗洞口 · 图层材质保留</text>
+  <rect x="1262" y="469" width="134" height="46" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
+  <text x="1329" y="489" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.6" font-weight="700" letter-spacing="0.25" fill="#111111">AUTOCAD / 天正互通</text>
+  <text x="1329" y="503" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.2" font-weight="400" letter-spacing="0.05" fill="#555555">图块 · 填充 · 标高与工程图</text>
   <rect x="1262" y="543" width="134" height="46" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
-  <text x="1329" y="563" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.5" fill="#111111">外来网格通道</text>
-  <text x="1329" y="577" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.6" font-weight="400" letter-spacing="0.15" fill="#555555">OBJ · STL · GLB</text>
+  <text x="1329" y="563" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.25" fill="#111111">隔离边界 · 绝不降级</text>
+  <text x="1329" y="577" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.2" font-weight="400" letter-spacing="0.05" fill="#555555">仅网格交换 · 不冒充 B-Rep</text>
   <rect x="534" y="682" width="192" height="48" fill="#111111"/>
   <text x="630" y="702.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.6" fill="#FFFFFF">TOMO3D 无头 CLI &amp; MCP</text>
   <text x="630" y="717.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9" font-weight="400" letter-spacing="0.2" fill="#D4D4D4">单工具协议 · 5ms 冷启动</text>
   <rect x="510" y="754" width="240" height="50" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
-  <text x="630" y="775.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="0.5" fill="#111111">2,682 测试 · 12 项基准</text>
+  <text x="630" y="775.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="0.5" fill="#111111">3,500+ RUST 测试 · 12 项基准</text>
   <text x="630" y="790.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9" font-weight="400" letter-spacing="0.15" fill="#555555">Native = WASM · 逐字节一致</text>
   <rect x="1044" y="706" width="352" height="98" fill="#FFFFFF" stroke="#CCCCCC" stroke-width="1"/>
   <text x="1058" y="724" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9" font-weight="700" letter-spacing="1.0" fill="#555555">图例说明</text>
