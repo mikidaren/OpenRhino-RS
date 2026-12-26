@@ -9,6 +9,23 @@ pub(super) fn stage(
     g: &mut DocumentGraphV2,
     definitions: Vec<BlockDefinitionReplacementV2>,
 ) -> Result<()> {
+    stage_cardinality(session, g, definitions, false)
+}
+
+pub(super) fn stage_revise(
+    session: &KernelSessionV2,
+    g: &mut DocumentGraphV2,
+    definitions: Vec<BlockDefinitionReplacementV2>,
+) -> Result<()> {
+    stage_cardinality(session, g, definitions, true)
+}
+
+fn stage_cardinality(
+    session: &KernelSessionV2,
+    g: &mut DocumentGraphV2,
+    definitions: Vec<BlockDefinitionReplacementV2>,
+    revise: bool,
+) -> Result<()> {
     if session.document_graph() != Some(g) || !(1..=32).contains(&definitions.len()) {
         return Err(refuse(
             "replacement batch requires current graph and 1..=32 definitions",
@@ -61,7 +78,8 @@ pub(super) fn stage(
         }
         for edit in d.edits {
             total_parts = total_parts.saturating_add(edit.replacements.len());
-            if !(2..=256).contains(&edit.replacements.len())
+            if edit.replacements.len() > 256
+                || (!revise && edit.replacements.len() < 2)
                 || total_parts > MAX_BLOCK_EDIT
                 || plans.contains_key(&edit.source_object)
                 || !original.members.contains(&edit.source_object)
@@ -76,13 +94,26 @@ pub(super) fn stage(
                 .find(|o| o.id == edit.source_object)
                 .ok_or_else(|| refuse("replacement source is not direct embedded geometry"))?;
             validate_source(g, &d.definition, source, &edit.expected_entity)?;
+            if revise
+                && !edit.replacements.is_empty()
+                && g.materials.iter().any(|m| {
+                    m.face_bindings
+                        .iter()
+                        .any(|(id, _)| id == &edit.source_object)
+                })
+            {
+                return Err(refuse(
+                    "replacement of face-painted definition member requires explicit face mapping",
+                ));
+            }
             let group_expansions = g
                 .groups
                 .iter()
                 .filter(|x| x.members.contains(&edit.source_object))
                 .count();
-            links = links
-                .saturating_add((group_expansions + 1).saturating_mul(edit.replacements.len() - 1));
+            links = links.saturating_add(
+                (group_expansions + 1).saturating_mul(edit.replacements.len().saturating_sub(1)),
+            );
             if links > MAX_LINKS {
                 return Err(refuse("replacement membership budget"));
             }
@@ -104,7 +135,18 @@ pub(super) fn stage(
         *members = expanded;
     };
     for definition in &mut g.definitions {
+        let touched = definition.members.iter().any(|id| plans.contains_key(id));
         expand(&mut definition.members);
+        if revise && touched && definition.members.is_empty() {
+            return Err(refuse("definition revision cannot remove every member"));
+        }
+    }
+    if revise {
+        for material in &mut g.materials {
+            material
+                .face_bindings
+                .retain(|(id, _)| !plans.get(id).is_some_and(Vec::is_empty));
+        }
     }
     for group in &mut g.groups {
         expand(&mut group.members);

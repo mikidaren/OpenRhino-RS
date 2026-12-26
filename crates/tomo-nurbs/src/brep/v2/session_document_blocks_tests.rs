@@ -1901,3 +1901,6 @@ fn replacement_batch_preserves_nested_shared_occurrences_and_one_history() {
         nested_after
     );
 }
+
+#[path = "session_document_block_revise_tests.rs"]
+mod revise_tests;
