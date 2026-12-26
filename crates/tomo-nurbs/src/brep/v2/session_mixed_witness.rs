@@ -14,6 +14,12 @@ pub(super) enum MixedOperation {
     Replacement {
         edit: ExactReplacementV2,
     },
+    SolidBoolean {
+        #[serde(deserialize_with = "boolean_document::read_operands")]
+        writable: Vec<EntityIdV2>,
+        #[serde(deserialize_with = "boolean_document::read_operands")]
+        read_only: Vec<EntityIdV2>,
+    },
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -49,17 +55,19 @@ impl MixedOperation {
                         )
                     })
             }
-            Self::Replacement { .. } => true,
+            Self::Replacement { .. } | Self::SolidBoolean { .. } => true,
         }
     }
     fn apply(self, s: &KernelSessionV2) -> Result<Option<EntityEdit>> {
         match self {
             Self::CurveEdits { edits } => s.prepare_curve_edits(edits),
             Self::Replacement { edit } => s.prepare_exact_replacement(edit),
+            Self::SolidBoolean { .. } => Err(invalid("solid Boolean witness only derives document rows")),
         }
     }
     fn work(&self) -> usize {
         match self {
+            Self::SolidBoolean { writable, read_only } => writable.len() + read_only.len(),
             Self::CurveEdits { edits } => edits
                 .iter()
                 .map(|e| match e {
@@ -97,6 +105,15 @@ impl MixedOperation {
     }
 }
 impl MixedWitness {
+    pub(super) fn solid_boolean(base_revision: u64, writable: Vec<EntityIdV2>, read_only: Vec<EntityIdV2>) -> Self {
+        Self { base_revision, operation: MixedOperation::SolidBoolean { writable, read_only } }
+    }
+    pub(super) fn is_solid_boolean(&self) -> bool {
+        matches!(self.operation, MixedOperation::SolidBoolean { .. })
+    }
+    pub(super) fn can_receipt_graph_changes(&self) -> bool {
+        self.is_authored_corner() || self.is_solid_boolean()
+    }
     pub(super) fn bound_offset_source(&self) -> Option<(&EntityIdV2,&EntityIdV2)> {
         let MixedOperation::CurveEdits{edits}=&self.operation else {return None};
         match edits.as_slice(){
@@ -164,6 +181,7 @@ pub(super) fn verify(
     live: &BTreeMap<EntityIdV2, usize>,
     pool: &[StoredEntity],
     records: &[RecordDelta],
+    evolution: Option<&TopologyEvolution>,
     work: &mut usize,
 ) -> Result<()> {
     if !w.operation.permitted() {
@@ -176,6 +194,29 @@ pub(super) fn verify(
         records.len(),
         work,
     )?;
+    if let MixedOperation::SolidBoolean { writable, read_only } = &w.operation {
+        let evolution = evolution.ok_or_else(|| invalid("solid Boolean witness has no topology evolution"))?;
+        boolean_document::check_operands(writable, read_only, |id| {
+            live.get(id)
+                .and_then(|i| pool.get(*i))
+                .and_then(|e| e.body())
+                .is_some_and(boolean_document::closed)
+        })?;
+        // The original revision bounds the UUID namespace. Undo branches
+        // keep all lifetime IDs; only this edit's added IDs are not prior.
+        let prior = session_document::graph_ids(old.graph());
+        let mut reserved = archive.allocated_document.clone();
+        for id in session_document::graph_ids(new.graph()).difference(&prior) {
+            reserved.remove(id);
+        }
+        let computed = boolean_document::derive_boolean_graph(
+            old, writable, read_only, records, evolution, w.base_revision, &reserved,
+        )?;
+        if &computed != new.graph() || &computed == old.graph() {
+            return Err(invalid("solid Boolean history does not reproduce the archived graph"));
+        }
+        return Ok(());
+    }
     let mut s = KernelSessionV2::new("replay-picked-operation")?;
     s.revision = w.base_revision;
     s.document = Some(Arc::clone(old));

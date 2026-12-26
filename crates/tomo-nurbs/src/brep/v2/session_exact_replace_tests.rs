@@ -549,6 +549,82 @@ fn exact_replace_solid_by_solid_keeps_both_exact_parts_and_knife() {
 }
 
 #[test]
+fn ordinary_split_central_solid_cutter_preserves_every_product_and_native_layer() {
+    use crate::brep::v2::primitives::create_box;
+    let stock=box_body("stock",8.,3.,3.);
+    let knife=create_box(BodyId("knife".into()),RigidPlacement::try_from(Plane{
+        origin:v(3.,-1.,-1.),..Plane::xy()
+    }).unwrap(),2.,6.,6.).unwrap();
+    for linked in [false,true] {
+        let mut s=KernelSessionV2::new("ordinary-multi-product-split").unwrap();
+        s.import_entities_atomic_at(0,vec![
+            KernelEntityV2::Body{body:stock.clone()},
+            KernelEntityV2::Body{body:knife.clone()},
+        ]).unwrap();
+        if linked {
+            doc(&mut s,DocumentEditV2::Initialize(DocumentLayerV2 {
+                id:uid(1),name:"结构".into(),parent:None,material:None,color:[0;4],plot_color:[0;4],
+                plot_weight_mm:0.,visible:true,locked:false,expanded:true,
+            }));
+            doc(&mut s,DocumentEditV2::Attach([("stock",2),("knife",3)].into_iter().map(|(name,n)|DocumentObjectV2{
+                id:uid(n),name:name.into(),owner:DocumentOwnerV2::Model,mode:DocumentObjectModeV2::Normal,
+                layer:uid(1),material:None,material_source:DocumentMaterialSourceV2::Layer,
+                geometry:DocumentGeometryV2::SessionEntity{id:id(name)}
+            }).collect()));
+        }
+        let old=s.revision();
+        let old_depth=s.history_depths();
+        let before=s.document_graph().cloned();
+        let edit=split(&["stock"],&["knife"],vec![],"pieces");
+        let reply=if linked {s.execute(edit).unwrap().output} else {
+            let KernelOutputV2::Preview{lease,change}=s.execute(Cmd::Preview{
+                owner:"ordinary-split".into(),base_revision:old,edit:Box::new(edit),
+            }).unwrap().output else {panic!("no complete native split preview")};
+            assert_eq!(change.upserted,["pieces:0:0","pieces:0:1","pieces:0:2"].map(id));
+            assert_eq!(s.revision(),old);
+            let result=s.execute(Cmd::CommitPreview{lease}).unwrap().output;
+            let KernelOutputV2::Edited{change:published}= &result else {panic!("missing commit")};
+            assert_eq!(&change,published);
+            result
+        };
+        let KernelOutputV2::Edited{change}=reply else {panic!("missing complete native split")};
+        assert_eq!(change.removed,vec![id("stock")]);
+        assert_eq!(change.upserted,["pieces:0:0","pieces:0:1","pieces:0:2"].map(id));
+        assert_eq!(s.revision(),old+1);
+        assert_eq!(s.history_depths().0,old_depth.0+1);
+        assert_eq!(s.entities().count(),4);
+        assert_eq!(s.body(&id("knife")).unwrap(),&knife);
+        let products=["pieces:0:0","pieces:0:1","pieces:0:2"].map(|key|{
+            let b=s.body(&id(key)).unwrap();
+            validate::validate(b,GEOMETRY_TOLERANCE).unwrap();
+            assert_eq!(b.shells.len(),1);
+            measure::measure(b).unwrap().volume
+        });
+        assert_eq!(products,[27.,18.,27.]);
+        assert_eq!(products.iter().sum::<f64>(),measure::measure(&stock).unwrap().volume);
+        if linked {
+            let g=s.document_graph().unwrap();
+            let owned=g.objects.iter().filter(|r|r.name=="stock").collect::<Vec<_>>();
+            assert_eq!(owned.len(),3);
+            assert!(owned.iter().all(|row|row.layer==uid(1)));
+            assert!(g.objects.iter().any(|row|row.id==uid(3)&&row.name=="knife"));
+        }
+        let archive=s.export_checkpoint_json().unwrap();
+        let mut cold=KernelSessionV2::import_checkpoint_json("independent-cold",&archive).unwrap();
+        assert_eq!(cold.export_checkpoint_json().unwrap(),archive);
+        cold.execute(Cmd::Undo{}).unwrap();
+        assert_eq!(cold.body(&id("stock")).unwrap(),&stock);
+        assert_eq!(cold.body(&id("knife")).unwrap(),&knife);
+        assert_eq!(cold.document_graph(),before.as_ref());
+        cold.execute(Cmd::Redo{}).unwrap();
+        for key in ["pieces:0:0","pieces:0:1","pieces:0:2"] {
+            assert_eq!(cold.body(&id(key)).unwrap(),s.body(&id(key)).unwrap());
+        }
+        assert_eq!(cold.document_graph(),s.document_graph());
+    }
+}
+
+#[test]
 fn exact_replace_mix_a_line_and_box_against_a_finite_sheet_in_one_revision() {
     let base = box_body("box", 4., 4., 4.);
     let cb = box_body("sheet-source", 2., 4., 4.);

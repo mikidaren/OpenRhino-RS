@@ -43,3 +43,20 @@ describe("no unsafe empty native command fallback",()=>{
   });
 
 });
+
+import {createExactLineStartGateV2} from "../../exactLineAppToolV2";
+import {WORLD_TOP_CPLANE} from "../../../viewport/cplane";
+it.each(["BooleanUnion","BooleanDifference","BooleanIntersection","BooleanSplit"])("routes a Shift-preselected pair of exact bodies to the replacement driver for %s",async name=>{
+  setViewportInteractionProfile("rhino");const f=setup(false,true),dispatch=f.parsed,start=vi.fn((_name:string)=>true);
+  dispatch.documentStore.getKernelReadProjectionV2=()=>({...view,caches:[{} as never]});
+  Object.assign(dispatch,{exactV2:{locked:()=>true,active:()=>({})},
+    exactPicks:{get:()=>({body:{intent:"body",pick:{bodyId:"b"},previous:{bodyId:"a"}}})},
+    rhinoOptionsRef:{current:{units:"m"}},cplaneRef:{current:WORLD_TOP_CPLANE},
+    interactiveSessionRef:{current:null},primitiveGate:createExactLineStartGateV2(),
+    featurePicker:{cancel:vi.fn()},exactCurveEdit:{retireOrdered:vi.fn(),cancel:vi.fn(),start},exactSurface:{cancel:vi.fn()},solidTool:{cancel:vi.fn()}});
+  const parsed=resolveSketchCommandInput(name,false,false,{});
+  expect(parsed?.spec.name).toBe(name);
+  await runParsedCommandV2(dispatch,parsed!);
+  expect(start).toHaveBeenCalledOnce();expect(start.mock.calls[0][0]).toBe(name);
+  expect(f.body).not.toHaveBeenCalled();
+});

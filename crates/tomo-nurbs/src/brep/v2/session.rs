@@ -123,6 +123,8 @@ pub(crate) fn read_architect_targets<'de, D: serde::Deserializer<'de>>(d: D)
 
 #[path = "session_boolean.rs"]
 mod session_boolean;
+#[path = "session_boolean_document.rs"]
+mod boolean_document;
 #[path = "session_mixed_cut.rs"]
 mod session_mixed_cut;
 #[path = "session_curve_edit.rs"]
@@ -271,7 +273,7 @@ impl EntityEdit {
         let mut change = KernelChangeV2::default();
         change.document_changed = self.document_mutation;
         if self.document_batch || self.bound_offset_rows().is_some()
-            || self.mixed_witness.as_ref().is_some_and(mixed_witness::MixedWitness::is_authored_corner)
+            || self.mixed_witness.as_ref().is_some_and(mixed_witness::MixedWitness::can_receipt_graph_changes)
         {
             let (before,after) = if reverse { (&self.document,&self.document_before) }
                 else { (&self.document_before,&self.document) };
@@ -773,7 +775,7 @@ impl KernelSessionV2 {
         let generation = advance(self.preview_generation)?;
         let edit = prepare(self)?.ok_or(KernelSessionErrorV2::PreviewUnchanged)?;
         if edit.document.is_some() && !graph_append && !edit.document_batch && edit.bound_offset_rows().is_none()
-            && !edit.mixed_witness.as_ref().is_some_and(mixed_witness::MixedWitness::is_authored_corner)
+            && !edit.mixed_witness.as_ref().is_some_and(mixed_witness::MixedWitness::can_receipt_graph_changes)
         {
             return Err(KernelSessionErrorV2::NotPreviewable);
         }

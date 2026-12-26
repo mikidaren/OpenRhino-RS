@@ -292,33 +292,31 @@ impl KernelSessionV2 {
                                     },
                                 ]
                             } else {
-                                let e = self
-                                    .prepare(KernelCommandV2::SplitSolid {
-                                        body: body.id.clone(),
-                                        cutter: cutter.id.clone(),
-                                        inside_body: ids[1].clone(),
-                                    })?
-                                    .ok_or_else(|| invalid("no independent solid products"))?;
-                                let get = |id: &BodyId| {
-                                    e.records
-                                        .iter()
-                                        .find(|r| r.id == EntityIdV2::from(id))
-                                        .and_then(|r| r.after.as_deref())
-                                        .and_then(KernelEntityV2::body)
-                                        .ok_or_else(|| invalid("missing solid split product"))
-                                };
-                                let a = transform::copy_body(
-                                    get(&body.id)?,
-                                    ids[0].clone(),
-                                    GEOMETRY_TOLERANCE,
-                                )?
-                                .body;
-                                vec![
-                                    KernelEntityV2::Body { body: a },
-                                    KernelEntityV2::Body {
-                                        body: get(&ids[1])?.clone(),
-                                    },
-                                ]
+                                // Native Split can generate more than one
+                                // disconnected outside or inside component.
+                                // Keep the complete ordered set. Prefix slots
+                                // 0/1 remain the original outside/inside
+                                // convention; remaining slots use native
+                                // component order, never temporary ID spelling.
+                                let mut products=self.solid_split_geometry(body,cutter,ids[1].clone())?
+                                    .ok_or_else(||invalid("no independent solid products"))?.bodies;
+                                let outside=products.iter().position(|p|p.id==body.id)
+                                    .ok_or_else(||invalid("missing original outside solid product"))?;
+                                let a=products.remove(outside);
+                                let inside=products.iter().position(|p|p.id==ids[1])
+                                    .ok_or_else(||invalid("missing first inside solid product"))?;
+                                let b=products.remove(inside);
+                                let ordered=std::iter::once(a).chain(std::iter::once(b)).chain(products);
+                                ordered.enumerate().map(|(j,product)|{
+                                    let dest=BodyId(key(j).0);
+                                    let body=if product.id==dest {
+                                        validate::validate(&product,GEOMETRY_TOLERANCE)?;
+                                        product
+                                    } else {
+                                        transform::copy_body(&product,dest,GEOMETRY_TOLERANCE)?.body
+                                    };
+                                    Ok(KernelEntityV2::Body{body})
+                                }).collect::<Result<Vec<_>>>()?
                             }
                         }
                         _ => return Err(invalid("cannot split zero-dimensional target")),

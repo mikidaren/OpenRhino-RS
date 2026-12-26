@@ -33,3 +33,45 @@ it("classifies committed curve bindings by entity ID (not UI name), conservative
  expect(classifyOffsetSourceV2({...view,documentGraph:{...graph,sourceOmissions:[{type_code:1,byte_length:8}]}},"other")).toBe("unknown");
  expect(classifyOffsetSourceV2({...view,documentGraph:{status:"unavailable",code:"budget"}},"other")).toBe("unknown");
 });
+
+import * as THREE from "three";
+import {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
+import {createM2WorkbenchV2} from "./m2WorkbenchV2";
+import {KernelReadDisplay} from "../viewport/kernelReadDisplay";
+import type {KernelRenderCacheV2} from "./kernelReadProjectionV2";
+it("keeps genuine native proof order and renders the second cutter group while respecting Ctrl removal",async()=>{
+  const lease={documentId:"booleans",revision:3};
+  const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+  const caches:KernelRenderCacheV2[]=["wall","cut1","cut2","discard"].map(bodyId=>({bodyId,placement,
+    positions:[[0,0,0],[1,0,0],[0,1,0]],normals:[[0,0,1],[0,0,1],[0,0,1]],indices:[0,1,2],edges:[[0,0,0],[1,0,0]],triangleFaceIds:["f"],edgeSegmentIds:["e"]}));
+  const view:KernelReadProjectionV2={...lease,caches,unavailable:[],undoDepth:3,redoDepth:0};
+  const binding=bindKernelViewportV2(view,()=>lease),picks=createExactInteractionSelectionV2();
+  const selection=picks.get,execute=vi.fn(async()=>({kind:"published"})),stageBoolean=vi.fn(()=>true),setPicking=vi.fn();
+  const scene=new THREE.Scene(),display=new KernelReadDisplay();scene.add(display.group);display.sync(undefined,view);
+  const resting=display.renderSurface("cut1")!.material;
+  const unsub=picks.subscribe(()=>{
+    const s=selection();display.setExactSelectionV2(s.view,s.body?.pick,s.group,s.body?.intent);
+  });
+  const native=caches.map(c=>binding.resolveBody(c)!);
+  const common={current:()=>lease,clear:picks.clear,mint:()=>"new",report:vi.fn(),session:()=>null,setSession:vi.fn(),paint:vi.fn(),peek:async()=>undefined,execute};
+  const tool=orderedWorkbenchV2({...common,selection,published:()=>view,binding:()=>binding,blocked:()=>false,
+    publishBooleanPicks(v,bodies){picks.marquee(v,{bodies,curves:[]},"replace");return true;},
+    makeExtra:(selected,setBooleanSelection)=>createM2WorkbenchV2({...common,selected,setBooleanSelection,stageBoolean},()=>view,setPicking)});
+  try{
+    tool.start("BooleanDifference","","m",placement);expect(tool.managesSelection()).toBe(true);
+    tool.pickBody(native[0]);await tool.finish();
+    tool.pickBody(native[1]);tool.marquee({bodies:[native[2],native[3]],curves:[]},"add");
+    expect(selection().group?.bodies).toEqual(native);
+    expect(display.renderSurface("cut1")!.material).not.toBe(resting);
+    // A clone cannot forge a receipt to select or remove a native resident.
+    tool.marquee({bodies:[{...native[1]}],curves:[]},"remove");
+    expect(selection().group?.bodies).toEqual(native);
+    tool.marquee({bodies:[native[3]],curves:[]},"remove");
+    expect(selection().group?.bodies).toEqual(native.slice(0,3));
+    expect(display.renderSurface("discard")!.material).toBe(resting);
+    await tool.finish();
+    expect(stageBoolean).toHaveBeenCalledWith(expect.objectContaining({command:{
+      type:"boolean_sets",operation:"difference",targets:["wall"],tools:["cut1","cut2"]}}));
+    expect(execute).not.toHaveBeenCalled();expect(tool.managesSelection()).toBe(false);
+  }finally{unsub();display.dispose();}
+});

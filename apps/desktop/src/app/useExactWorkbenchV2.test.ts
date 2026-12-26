@@ -6,7 +6,7 @@ import type {MeasurementUnit} from "../core/measurement";
 import * as THREE from "three";
 import {mountExactOutputsPreviewV2,type ExactOutputsPreviewV2} from "../viewport/exactOutputsPreviewSceneV2";
 import type {OffsetPairGhostV2,OffsetEdit} from "./orderedExactEditV2";
-import {acceptWorkbenchMarqueeV2,createWorkbenchOffsetPairPortV2,detachedOwnershipV2} from "./useExactWorkbenchV2";
+import {acceptWorkbenchMarqueeV2,createWorkbenchOffsetPairPortV2,detachedOwnershipV2,finishExactWorkbenchToolsV2} from "./useExactWorkbenchV2";
 import {capturePrimitiveAuthorityV2} from "./useExactPointToolsV2";
 import {createExactLineStartGateV2} from "./exactLineAppToolV2";
 import {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
@@ -156,4 +156,30 @@ describe("Circle/Sweep ↔ Offset paired output arbitration",()=>{
     expect(detachedOwnershipV2(array,false,pair,circle)).toEqual({visible:array,blockPair:true,blockSurface:true});
     expect(detachedOwnershipV2(undefined,true,pair,undefined)).toEqual({visible:undefined,blockPair:true,blockSurface:true});
   });
+});
+
+
+import {createExactUnionDraftV2} from "./exactUnionDraftV2";
+import type {ExactUnionReplacementV2} from "../viewport/exactUnionReplacementSceneV2";
+it("routes shared finish to the painted native Boolean lease instead of swallowing Enter or falling into a competing tool",async()=>{
+  const lease={documentId:"boolean-doc",revision:3},operands=["wall","window1","window2"];
+  const projection:KernelReadProjectionV2={...lease,caches:[cache("wall")],unavailable:[],undoDepth:3,redoDepth:0};
+  const token={...lease,owner:"native",generation:1,outputs:[{id:"wall",kind:"body" as const}],unionOperands:operands,maskedIds:operands};
+  let overlay:ExactUnionReplacementV2|undefined;
+  const replacement=createExactUnionDraftV2(v=>{overlay=v;},vi.fn());
+  const stage=vi.fn(async()=>({kind:"preview" as const,revision:3,lease:token,projection}));
+  const commit=vi.fn(async()=>({kind:"published" as const,revision:4}));
+  replacement.stage({name:"BooleanDifference",command:{type:"boolean_sets",operation:"difference",targets:["wall"],tools:operands.slice(1)},
+    source:projection,lease,operands,current:()=>true,controller:{
+      previewUnionReplacement:stage,previewBooleanReplacement:stage,markPreviewUnionReplacementRendered:()=>true,
+      commitPreviewUnionReplacement:commit,cancelPreviewOutputs:async()=>({kind:"unchanged",revision:3}),
+    }});
+  const ordered={active:()=>true,finish:vi.fn(()=>true)},corner={finish:vi.fn(()=>true)},curve={finish:vi.fn(async()=>true)};
+  const finish=()=>finishExactWorkbenchToolsV2(replacement,ordered,corner,curve);
+  expect(await finish()).toBe(true);await replacement.settled();expect(commit).not.toHaveBeenCalled();
+  overlay!.rendered(["wall"],operands,projection,()=>true);
+  expect(await finish()).toBe(true);await finish();await replacement.settled();
+  expect(commit).toHaveBeenCalledTimes(1);expect(commit).toHaveBeenCalledWith(lease,token);
+  expect(ordered.finish).not.toHaveBeenCalled();expect(corner.finish).not.toHaveBeenCalled();expect(curve.finish).not.toHaveBeenCalled();
+  expect(overlay).toBeUndefined();
 });

@@ -9,6 +9,7 @@ const needsExistingGeometry = new Set([
   "Array","ArrayLinear","ArrayPolar","Join","JoinCurves","Trim","Trim2D","Offset","Offset2D","Extend",
   "Fillet","Fillet2D","Chamfer","Chamfer2D","Cap","Shell","FilletEdge","ChamferEdge","MoveEdge","OffsetFace","OffsetSolid",
   "PushPull","ExtrudeCrv","Revolve","Sweep1","Sweep2","Split","PlanarSrf","Loft","Group","Ungroup","Delete",
+  "BooleanUnion","BooleanDifference","BooleanIntersection","BooleanSplit",
   "Pipe","MultiPipe","QuadRemesh","SubDExtrude","ToNURBS","ToSubD","ToMesh",
 ]);
 export function needsExactSceneGuardV2(name:string):boolean {

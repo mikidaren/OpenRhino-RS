@@ -182,19 +182,21 @@ describe("Rhino 9 command interaction logic audit (RHINO9-COMMAND-INTERACTION-SP
     const prepared=prepareExactBooleanV2("BooleanDifference","",{
       ...lease,targets:[{kind:"body",bodyId:"base"},{kind:"body",bodyId:"cutter"}],
     },authority,()=>"out");
-    expect(prepared).toMatchObject({kind:"ready",command:{type:"boolean",operation:"difference",left:"base",right:"cutter"}});
+    expect(prepared).toMatchObject({kind:"ready",command:{type:"boolean_sets",operation:"difference",targets:["base"],tools:["cutter"]}});
 
     const execute=vi.fn(async()=>({kind:"published"}));
+    const stageBoolean=vi.fn(()=>true);
     const boolTool=createOrderedBooleanV2({
       current:()=>lease,selected:()=>[],clear:()=>{},mint:()=>"out",
-      session:()=>null,setSession:()=>{},peek:async()=>undefined,paint:()=>{},execute,report:()=>{},
+      session:()=>null,setSession:()=>{},peek:async()=>undefined,paint:()=>{},execute,stageBoolean,report:()=>{},
     });
     expect(boolTool.start("BooleanDifference","","m",xyFrame)).toBe(true);
     boolTool.pick(hit("base","body"));
     await boolTool.finish();
     boolTool.pick(hit("cutter","body"));
     await boolTool.finish();
-    expect(execute).toHaveBeenCalledWith(lease,{type:"boolean",operation:"difference",left:"base",right:"cutter"});
+    expect(stageBoolean).toHaveBeenCalledWith(expect.objectContaining({lease,command:{type:"boolean_sets",operation:"difference",targets:["base"],tools:["cutter"]}}));
+    expect(execute).not.toHaveBeenCalled();
 
     for(const name of ["OffsetFace","MoveEdge","CutOpening","PushPull"]){
       expect(isExactToolbarArgumentCommandV2(name),name).toBe(true);

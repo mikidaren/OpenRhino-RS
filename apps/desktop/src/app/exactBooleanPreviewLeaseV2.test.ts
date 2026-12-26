@@ -1,0 +1,112 @@
+import {describe,it,expect} from "vitest";
+import {createExactAuthoringV2,type ExactAuthoringLeaseV2,type ExactBooleanReplacementCommandV2} from "./exactAuthoringV2";
+import {projectKernelReadReplyV2,type KernelReadProjectionV2} from "./kernelReadProjectionV2";
+
+const documentId="booleans";
+const origin={x:0,y:0,z:0},x_axis={x:1,y:0,z:0},y_axis={x:0,y:1,z:0},normal={x:0,y:0,z:1};
+const row=(id:string,dx=0)=>({entityId:id,display:{kind:"body",status:"ready",placement:{origin:{...origin,x:dx},x_axis,y_axis,normal},
+  positions:[[0,0,0],[1,0,0],[0,1,0]],normals:[[0,0,1],[0,0,1],[0,0,1]],
+  indices:[0,1,2],edges:[[0,0,0],[1,0,0]],triangleFaceIds:["face"],edgeSegmentIds:["edge"]}});
+const object=(id:string)=>({id:"uuid-"+id,name:id,entityId:id,owner:{kind:"model"},mode:"normal",layer:"layer",material:null,material_source:"layer"});
+const graph=(ids:string[],groups:{id:string;name:string;members:string[]}[]=[])=>({status:"ready",unitSystem:4,metresPerUnit:1,
+  sourceOmissions:[],layers:[{id:"layer",name:"Custom",parent:null,material:null,color:[0,0,0,255],plot_color:[0,0,0,255],
+    plot_weight_mm:0,visible:true,locked:false,expanded:false}],materials:[],groups,definitions:[],objects:ids.map(object),instances:[],definitionViews:[]});
+const topology={preserved:[],created:[],deleted:[],split:[],merged:[]};
+type Plan={change:{upserted:string[];removed:string[];document_changed?:boolean;document_upserted?:string[];document_removed?:string[]};
+  command:ExactBooleanReplacementCommandV2; oldGraph?:ReturnType<typeof graph>; newGraph?:ReturnType<typeof graph>; altered?:boolean; commitChange?:unknown};
+function fixture({change,command,oldGraph,newGraph,altered,commitChange}:Plan){
+  const sent:any[]=[],sources=["a","b","c","sentinel"],preview=change.upserted.map(id=>row(id,1));
+  let revision=0,lease:ExactAuthoringLeaseV2|undefined,view:KernelReadProjectionV2|undefined,live=true;
+  const c=createExactAuthoringV2({documentId,chordTolerance:.001,project:projectKernelReadReplyV2,
+    publish(v,l){view=v;lease=l;return true;},
+    client:{async send(input){
+      const q=JSON.parse(input);sent.push(q);
+      const reply=(result:unknown)=>({kind:"reply",output:JSON.stringify({ok:true,protocolVersion:2,documentId,revision,result})} as const);
+      if(q.op==="open")return reply({op:"open"});
+      if(q.op==="read"){
+        const currentGraph=q.previewLease?undefined:revision?newGraph:oldGraph;
+        const final=preview.map(r=>altered?row(r.entityId,2):r).concat(sources.filter(id=>!change.removed.includes(id)&&!change.upserted.includes(id)).map(id=>row(id)));
+        return reply({op:"read",undoDepth:revision,redoDepth:0,views:q.previewLease?preview:revision?final:sources.map(id=>row(id)),
+          ...(currentGraph?{documentGraph:currentGraph}:{})});
+      }
+      const base_revision=revision;
+      let output:unknown;
+      if(q.command.type==="preview")output={kind:"preview",change:{...change,topology},lease:{session:"native",owner:q.command.owner,generation:1,base_revision}};
+      if(q.command.type==="cancel_preview")output={kind:"preview_cancelled"};
+      if(q.command.type==="commit_preview"){revision++;output={kind:"edited",change:commitChange??{...change,topology}};}
+      if(!output)throw Error("Unexpected wire call");
+      return reply({op:"execute",reply:{revision,base_revision,output}});
+    }},
+  });
+  return {c,sent,lease:()=>lease!,view:()=>view!,expire(){live=false;},
+    stage:()=>c.previewBooleanReplacement(lease!,"boolean",command,view!,()=>live)};
+}
+const intersection:ExactBooleanReplacementCommandV2={type:"boolean_many",operation:"intersection",operands:["a","b","c"]};
+const split:ExactBooleanReplacementCommandV2={type:"boolean_sets",operation:"split",targets:["a","b"],tools:["c"]};
+const union:ExactBooleanReplacementCommandV2={type:"boolean_many",operation:"union",operands:["a","b","c"]};
+
+describe("native multi-Boolean replacement leases",()=>{
+  it.each([
+    {name:"retains native RHS unexpectedly",command:union,upserted:["b"],removed:["a","c"],mask:["a","b","c"]},
+    {name:"splits both targets but never masks the cutter",command:split,upserted:["a","b","new-piece-1","new-piece-2"],removed:[],mask:["a","b"]},
+    {name:"paints an empty intersection without inventing a body",command:intersection,upserted:[],removed:["a","b","c"],mask:["a","b","c"]},
+  ])("$name",async({command,upserted,removed,mask})=>{
+    const f=fixture({command,change:{upserted,removed}}),c=f.c;await c.open();const l=f.lease();
+    const p=await f.stage();
+    if(p.kind!=="preview")throw Error(JSON.stringify(p));
+    expect(f.sent[2].command.edit).toEqual(command);
+    expect(f.sent[3]).toMatchObject(upserted.length?{entityIds:upserted}:{entityId:removed[0]});
+    expect(p.lease.outputs.map(o=>o.id)).toEqual(upserted);
+    expect(c.markPreviewOutputsRendered(l,p.lease,upserted,p.projection)).toBe(false);
+    if(upserted.length>1)expect(c.markPreviewUnionReplacementRendered(l,p.lease,upserted.slice(1),mask,p.projection,()=>true)).toBe(false);
+    expect(await c.commitPreviewUnionReplacement(l,p.lease)).toMatchObject({kind:"rejected",code:"previewNotRendered"});
+    expect(c.markPreviewUnionReplacementRendered(l,p.lease,upserted,mask,p.projection,()=>true)).toBe(true);
+    expect(await c.commitPreviewUnionReplacement(l,p.lease)).toMatchObject({kind:"published",revision:1});
+    expect(f.sent.filter(x=>x.command?.type==="commit_preview")).toHaveLength(1);
+    expect(f.view().caches.map(x=>x.bodyId)).toContain("sentinel");
+  });
+  it("accepts an authored-graph Split with identical native UUID receipt at preview and commit",async()=>{
+    const command:ExactBooleanReplacementCommandV2={type:"boolean_sets",operation:"split",targets:["a"],tools:["c"]};
+    const f=fixture({command,change:{upserted:["a","piece"],removed:[],document_changed:true,document_upserted:["uuid-piece"]},
+      oldGraph:graph(["a","b","c","sentinel"]),newGraph:graph(["a","b","c","sentinel","piece"])});
+    await f.c.open();const l=f.lease(),p=await f.stage();if(p.kind!=="preview")throw Error(JSON.stringify(p));
+    expect(f.c.markPreviewUnionReplacementRendered(l,p.lease,["piece","a"],["a"],p.projection,()=>true)).toBe(true);
+    expect(await f.c.commitPreviewUnionReplacement(l,p.lease)).toEqual({kind:"published",revision:1});
+    expect(f.view().documentGraph).toMatchObject({status:"ready",objects:expect.arrayContaining([object("piece"),object("c")])});
+  });
+  it("publishes actual authored removals with original layer and surviving body UUID",async()=>{
+    const f=fixture({command:union,change:{upserted:["a"],removed:["b","c"],document_changed:true,document_removed:["uuid-b","uuid-c"]},
+      oldGraph:graph(["a","b","c","sentinel"],[{id:"g",name:"Assembly",members:["uuid-a","uuid-b"]}]),
+      newGraph:graph(["a","sentinel"],[{id:"g",name:"Assembly",members:["uuid-a"]}])});
+    await f.c.open();const l=f.lease(),p=await f.stage();if(p.kind!=="preview")throw Error(JSON.stringify(p));
+    expect(f.c.markPreviewUnionReplacementRendered(l,p.lease,["a"],["a","b","c"],p.projection,()=>true)).toBe(true);
+    expect(await f.c.commitPreviewUnionReplacement(l,p.lease)).toEqual({kind:"published",revision:1});
+    expect(f.view().documentGraph).toMatchObject({status:"ready",objects:[object("a"),object("sentinel")],groups:[{id:"g",name:"Assembly",members:["uuid-a"]}]});
+  });
+  it.each([
+    {upserted:["a","sentinel"],removed:["b","c"]},{upserted:["a"],removed:["b","c","sentinel"]},
+    {upserted:["a"],removed:["b","b","c"]},{upserted:["a","a"],removed:["b","c"]},
+  ])("cancels a replacement outside the owned operand set %o",async change=>{
+    const f=fixture({command:union,change});await f.c.open();
+    expect(await f.stage()).toMatchObject({kind:"rejected",code:"invalidPreviewTarget"});
+    expect(f.sent[f.sent.length-1].command.type).toBe("cancel_preview");
+  });
+  it("cancels an expired proof and never commits",async()=>{
+    const f=fixture({command:split,change:{upserted:["a","b","piece"],removed:[]}});
+    await f.c.open();const l=f.lease(),p=await f.stage();if(p.kind!=="preview")throw Error(JSON.stringify(p));
+    expect(f.c.markPreviewUnionReplacementRendered(l,p.lease,["a","b","piece"],["a","b"],p.projection,()=>true)).toBe(true);
+    f.expire();
+    expect(await f.c.commitPreviewUnionReplacement(l,p.lease)).toMatchObject({kind:"rejected",code:"stalePreviewAuthority"});
+    expect(f.sent[f.sent.length-1].command.type).toBe("cancel_preview");
+  });
+  it.each(["receipt","geometry","graph"] as const)("quarantines mismatched committed %s and does not publish",async variant=>{
+    const change={upserted:["a"],removed:["b","c"],document_changed:true,document_removed:["uuid-b","uuid-c"]};
+    const f=fixture({command:union,change,oldGraph:graph(["a","b","c","sentinel"]),
+      newGraph:graph(variant==="graph"?["a"]:["a","sentinel"]),altered:variant==="geometry",
+      ...(variant==="receipt"?{commitChange:{...change,topology:{...topology,created:[{unrelated:true}]}}}:{})});
+    await f.c.open();const l=f.lease(),p=await f.stage();if(p.kind!=="preview")throw Error(JSON.stringify(p));
+    expect(f.c.markPreviewUnionReplacementRendered(l,p.lease,["a"],["a","b","c"],p.projection,()=>true)).toBe(true);
+    expect(await f.c.commitPreviewUnionReplacement(l,p.lease)).toEqual({kind:"quarantined",write:"committed",revision:1});
+    expect(f.view().revision).toBe(0);
+  });
+});

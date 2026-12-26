@@ -44,7 +44,7 @@ export function m2PreviewPlan(c:M2Command,splitKinds?:readonly ("body"|"curve")[
     return {owner:prefix,kind:v=>{const r=read(v);return r&&kinds[r[0]];},outputs:(up,rm)=>{
       if(!matches(rm,targets))return false;const counts=targets.map(()=>0);
       for(const v of up){const r=read(v);if(!r||r[0]>=counts.length)return false;counts[r[0]]++;}
-      return counts.every((n,i)=>n>=2&&(kinds[i]!=="body"||n===2)&&Array.from({length:n},(_,j)=>up.includes(prefix+":"+i+":"+j)).every(Boolean));
+      return counts.every((n,i)=>n>=2&&Array.from({length:n},(_,j)=>up.includes(prefix+":"+i+":"+j)).every(Boolean));
     }};
   }
   if(!divide&&edit.operation==="wire_cut"&&ids(edit.targets)&&edit.targets.length){

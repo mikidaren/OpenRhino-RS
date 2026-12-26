@@ -1,4 +1,6 @@
-import type {ExactUnionRequestV2} from "./exactUnionDraftV2";
+import {exactBooleanPreviewScopeV2,type ExactBooleanReplacementCommandV2} from "./exactBooleanPreviewReceiptV2";
+import {viewportInteractionGeneration} from "../rhino/interactionPreference";
+import type {ExactBooleanRequestV2,ExactUnionRequestV2} from "./exactUnionDraftV2";
 import type {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
 import type {bindKernelViewportV2} from "./kernelViewportV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
@@ -34,4 +36,33 @@ export function startSelectedUnionV2(name:string,raw:string,authorized:(()=>bool
     if(owner===p.owner()&&p.selection.get()===snap)p.selection.clear();
   }});
   p.report("info","BooleanUnion: preparing the native replacement preview.");return true;
+}
+
+type BooleanOwner={controller:ExactBooleanRequestV2["controller"]&{canSave():boolean}};
+type BooleanPorts=Omit<Ports,"owner"|"stage">&{owner():BooleanOwner|undefined;stage(req:ExactBooleanRequestV2):void};
+
+/** Authenticate real whole-body receipts before the painter hides their
+ * residents. The frozen authority pins selection, not the masked visibility
+ * that is proved separately by the current renderer. */
+export function startSelectedBooleanV2(name:string,command:ExactBooleanReplacementCommandV2,authorized:()=>boolean,p:BooleanPorts){
+  const snap=p.selection.get(),owner=p.owner(),lease=p.current(),view=snap.view,binding=p.binding();
+  const scope=view?exactBooleanPreviewScopeV2(command,view):undefined;
+  const bodyHits=snap.group?.bodies??(snap.body?.intent==="body"?[snap.body.pick]:[]);
+  const ids=new Set(bodyHits.map(x=>x.bodyId)),sv=p.selection.version,pv=p.planeVersion(),mode=viewportInteractionGeneration();
+  const live=()=>{
+    const now=p.current();
+    return !!owner&&p.owner()===owner&&!!lease&&now?.documentId===lease.documentId&&now.revision===lease.revision&&
+      !!view&&view===p.published()&&view.documentId===lease.documentId&&view.revision===lease.revision&&
+      p.selection.version===sv&&p.planeVersion()===pv&&viewportInteractionGeneration()===mode&&authorized()&&
+      !!binding&&p.binding()?.view===binding.view&&binding.view===view&&!!scope&&scope.operands.every(id=>!p.blocked(id));
+  };
+  if(!scope||!owner||!lease||!view||!binding||!owner.controller.canSave()||snap.curve||snap.subObjects?.length||
+    snap.group?.curves.length||snap.group?.points?.length||ids.size!==scope.operands.length||ids.size!==bodyHits.length||
+    scope.operands.some(id=>!ids.has(id))||!live()||bodyHits.some(hit=>!binding.bodyEditSelection(hit))){
+    p.report("error",name+": select editable whole solids in the current document, then press Enter.");return true;
+  }
+  p.stage({controller:owner.controller,lease,name,command:scope.command,operands:scope.operands,source:view,current:live,published(){
+    if(owner===p.owner()&&p.selection.get()===snap)p.selection.clear();
+  }});
+  p.report("info",name+": preparing the native replacement preview.");return true;
 }

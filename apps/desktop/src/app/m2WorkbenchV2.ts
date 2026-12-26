@@ -23,7 +23,7 @@ export function createM2WorkbenchV2(p:M2ToolPorts,read:()=>KernelReadProjectionV
   const drivers:M2Tool[]=[createSphereDiameterV2(ports),selection,createArchitectCurveToolsV2(ports),createOrderedWireCutV2(ports),createOrderedBooleanV2(ports)];
   return {start(...args){for(const t of drivers)if(t.start(...args)){
       if(t.active()){active=t;setPicking(true);}return true;}return false;},
-    active:()=>!!active?.active(),cancel(announce){const had=active?.cancel(announce)??false;sync();return had;},
+    active:()=>!!active?.active(),managesSelection:()=>active?.managesSelection?.()===true,cancel(announce){const had=active?.cancel(announce)??false;sync();return had;},
     pick(h){return active?.pick(h)??false;},pickGroup(hits,mode){if(!active?.active())return false;
       if(active.pickGroup)return active.pickGroup(hits,mode);
       ports.report("info","Pick each operand directly in the viewport.");return true;},
