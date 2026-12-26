@@ -3,7 +3,7 @@ import {createExactAuthoringV2,type ExactAuthoringLeaseV2} from "./exactAuthorin
 import {createExactCornerToolV2} from "./exactCornerToolV2";
 import type {InteractiveSessionState} from "../types/blueprint";
 import {formatMeasurement} from "../core/measurement";
-import type {KernelLineRenderCacheV2} from "./kernelReadProjectionV2";
+import type {KernelLineRenderCacheV2,KernelCurveRenderCacheV2} from "./kernelReadProjectionV2";
 
 type Pt=[number,number,number];
 const xyz=(x:number,y:number,z=0)=>({x,y,z});
@@ -12,7 +12,7 @@ const lease={documentId:"exact",revision:8};
 const line=(id:string,start:ReturnType<typeof xyz>,dx:number,dy:number,dz=0):KernelLineRenderCacheV2=>
   ({entityId:id,representation:"line",placement:{...frame,origin:start},positions:[[0,0,0],[dx,dy,dz]]});
 const horizontal=line("left",xyz(-8,0),10,0), vertical=line("up",xyz(0,-2),0,10);
-const hit=(cache:KernelLineRenderCacheV2,x:number,y:number,z=0)=>({pick:{...lease,kind:"curve" as const,entityId:cache.entityId},point:xyz(x,y,z)});
+const hit=(cache:KernelCurveRenderCacheV2,x:number,y:number,z=0)=>({pick:{...lease,kind:"curve" as const,entityId:cache.entityId},point:xyz(x,y,z)});
 const left=hit(horizontal,-4,0),up=hit(vertical,0,5);
 const fixture=(a=horizontal,b=vertical)=>{
   const caches=new Map([[a.entityId,a],[b.entityId,b]]);
@@ -200,6 +200,35 @@ describe("Fillet Rhino interactive radius",()=>{
       operation:"fillet_2d_directed",incoming:"left",outgoing:"up",radius:expect.any(Number)}]});
     expect(f.setSession).toHaveBeenLastCalledWith(null);
   });
+  it.each(["inline","between picks"])("uses the %s typed radius on the second actual line pick",async where=>{
+    const f=interactiveFixture(),first=hit(horizontal,1,0),second=hit(vertical,0,-1);
+    f.start("Fillet",where==="inline"?"_Radius=500mm":"","m",frame);
+    await f.pick(first);
+    if(where==="between picks")expect(f.text("Radius=500mm")).toBe(true);
+    await f.hover(second);
+    const preview=f.peek.mock.calls[0]![2];
+    expect(preview.edits[0]).toMatchObject({incoming:"up",outgoing:"left",radius:.5});
+    expect(f.paint).toHaveBeenLastCalledWith({lease,cache:horizontal});
+    expect(f.execute).not.toHaveBeenCalled();
+    await f.pick(second);
+    expect(f.execute.mock.calls).toEqual([[lease,preview]]);
+    expect(f.setSession).not.toHaveBeenCalled();
+    expect(f.finish()).toBe(false);
+  });
+  it("lets Dynamic explicitly switch a typed radius back to the existing drag flow",async()=>{
+    const f=interactiveFixture();
+    f.start("Fillet","Radius=.5m","m",frame);
+    await f.pick(left);
+    expect(f.text("_Dynamic")).toBe(true);
+    await f.pick(up);
+    const mode=f.session()!.exactCurveConstruction!;
+    expect(mode.dragToPick).toBe(true);
+    expect(f.execute).not.toHaveBeenCalled();
+    mode.point([-1,1,0]);
+    await vi.waitFor(()=>expect(f.session()).toBeNull());
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    expect(f.execute.mock.calls[0]?.[1].edits[0]).toMatchObject({radius:Math.hypot(1,1)*Math.sin(Math.PI/4)});
+  });
   it.each([
     [-4, 5, "left","up",{}],
     [-4,-1, "left","up",{reverse_outgoing:true}],
@@ -347,4 +376,68 @@ describe("native corner rejection transport",()=>{
     expect(await controller.execute(current!,command)).toMatchObject({kind:"quarantined",write:"unknown"});
     expect(controller.canSave()).toBe(false);expect(current?.revision).toBe(0);
   });
+});
+
+describe("picked native circular fillet",()=>{
+  const arc=(entityId:string):KernelCurveRenderCacheV2=>({
+    entityId,representation:"conic_polyline",
+    // Rendering placement is neither the authored plane nor the centre.
+    placement:{...frame,origin:xyz(90,80,70)},positions:[[0,0,0],[1,1,1]],
+  });
+  const a=arc("arc-a"),b=arc("arc-b"),connector=arc("connector");
+  it("undoes an unsupported first conic pick without restarting or losing the radius",async()=>{
+    type Ports=Parameters<typeof createExactCornerToolV2>[0];
+    const circle=arc("circle"),sources=new Map([horizontal,circle,b].map(cache=>[cache.entityId,cache]));
+    const execute=vi.fn<Ports["execute"]>()
+      .mockResolvedValueOnce({kind:"rejected",code:"geometryRejected",message:"expected a straight line or an open circular arc"})
+      .mockResolvedValueOnce({kind:"published"});
+    const peek=vi.fn<Ports["peek"]>(async()=>({cache:connector}));
+    const report=vi.fn();
+    const f=createExactCornerToolV2({current:()=>lease,resolve:p=>sources.get(p.entityId),mintId:()=>connector.entityId,
+      execute,peek,paint:vi.fn(),report,session:()=>null,setSession:vi.fn()});
+    const second=hit(b,2,6,13);
+    f.start("Fillet","Radius=250mm","m",frame);
+    await f.pick(hit(circle,1,1));await f.pick(second);
+    expect(report).toHaveBeenLastCalledWith("error",expect.stringContaining("open circular arc"));
+    expect(f.text("_U")).toBe(true);
+    expect(report).toHaveBeenLastCalledWith("info",expect.stringContaining("first line or circular arc"));
+    await f.pick(left);await f.hover(second);
+    const native=peek.mock.calls[0]![2];
+    expect(native.edits[0]).toMatchObject({incoming:"left",outgoing:"arc-b",radius:.25});
+    await f.pick(second);
+    expect(execute.mock.calls[1]).toEqual([lease,native]);
+    expect(f.active()).toBe(false);
+  });
+  it.each([[horizontal,b],[a,vertical],[a,b]])(
+    "uses original ordered world hits and a single click (%#)", async (first,second)=>{
+      type Ports=Parameters<typeof createExactCornerToolV2>[0];
+      const sources=new Map([[first.entityId,first],[second.entityId,second]]);
+      const execute=vi.fn<Ports["execute"]>(async()=>({kind:"published"}));
+      const peek=vi.fn<Ports["peek"]>(async()=>({cache:connector}));
+      const paint=vi.fn(), setSession=vi.fn();
+      const f=createExactCornerToolV2({current:()=>lease,resolve:p=>sources.get(p.entityId),mintId:()=>connector.entityId,
+        execute,peek,paint,report:vi.fn(),selected:()=>[hit(first,0,0).pick,hit(second,0,0).pick],
+        session:()=>null,setSession});
+      const keepA=hit(first,-4,7,12),hoverB=hit(second,2,6,13),keepB=hit(second,3,5,14);
+      f.start("Fillet","Radius=1m","m",frame);
+      await f.hover(hoverB);
+      expect(peek).not.toHaveBeenCalled(); // Preselection is not a guessed arc side.
+      await f.pick(keepA);
+      expect(f.text("_Radius=250mm")).toBe(true);
+      await f.hover(hoverB);
+      expect(peek).toHaveBeenLastCalledWith(lease,connector.entityId,{type:"curve_edit",edits:[{
+        operation:"fillet_2d_directed",incoming:first.entityId,outgoing:second.entityId,connector:connector.entityId,
+        chart:frame,extend:false,radius:.25,retained_picks:[keepA.point,hoverB.point],
+      }]});
+      expect(paint).toHaveBeenLastCalledWith({lease,cache:connector});
+      expect(execute).not.toHaveBeenCalled();
+      await f.pick(keepB);
+      expect(execute.mock.calls).toEqual([[lease,{type:"curve_edit",edits:[{
+        operation:"fillet_2d_directed",incoming:first.entityId,outgoing:second.entityId,connector:connector.entityId,
+        chart:frame,extend:false,radius:.25,retained_picks:[keepA.point,keepB.point],
+      }]}]]);
+      expect(setSession).not.toHaveBeenCalled();
+      expect(f.finish()).toBe(false);
+    },
+  );
 });

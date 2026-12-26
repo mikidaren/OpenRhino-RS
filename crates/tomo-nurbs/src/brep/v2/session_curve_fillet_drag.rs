@@ -1,4 +1,4 @@
-//! Interactive two-line fillet. Analytic line/arc masters stay native; only
+//! Interactive line and circular fillets. Analytic line/arc masters stay native; only
 //! the final binary64 coincidence and tangency residuals use model precision.
 use super::*;
 
@@ -89,9 +89,6 @@ impl Staged<'_> {
         {
             return Err(invalid("corner cannot be represented at model precision; move the geometry nearer the origin"));
         }
-        let row_a = self.pick_row(&incoming)?;
-        let row_b = self.pick_row(&outgoing)?;
-        let owner = row_a.or(row_b).cloned();
         let line = |start, end, reverse| {
             if reverse {
                 Curve3D::Line {
@@ -102,16 +99,46 @@ impl Staged<'_> {
                 Curve3D::Line { start, end }
             }
         };
-        self.replace(incoming, line(a0, a, rev_a))?;
-        self.replace(outgoing, line(b, b1, rev_b))?;
-        self.create(
-            connector.clone(),
-            Curve3D::Arc {
-                frame,
-                radius,
-                angles: ParameterRange { min: 0., max: turn },
-            },
+        self.publish_fillet(
+            [incoming, outgoing],
+            connector,
+            [line(a0, a, rev_a), line(b, b1, rev_b)],
+            Curve3D::Arc { frame, radius, angles: ParameterRange { min: 0., max: turn } },
+        )
+    }
+
+    pub(super) fn fillet_arcs_picked(
+        &mut self,
+        incoming: EntityIdV2,
+        outgoing: EntityIdV2,
+        connector: EntityIdV2,
+        radius: f64,
+        picks: [Vec3; 2],
+    ) -> Result<()> {
+        let result = crate::brep::v2::curve_2d::picked_fillet::fillet_picked_arcs(
+            self.source(&incoming)?, self.source(&outgoing)?, picks, radius,
         )?;
+        self.publish_fillet(
+            [incoming, outgoing],
+            connector,
+            [result.first, result.second],
+            result.connector,
+        )
+    }
+
+    fn publish_fillet(
+        &mut self,
+        [incoming, outgoing]: [EntityIdV2; 2],
+        connector: EntityIdV2,
+        [first, second]: [Curve3D; 2],
+        rounded: Curve3D,
+    ) -> Result<()> {
+        let row_a = self.pick_row(&incoming)?;
+        let row_b = self.pick_row(&outgoing)?;
+        let owner = row_a.or(row_b).cloned();
+        self.replace(incoming, first)?;
+        self.replace(outgoing, second)?;
+        self.create(connector.clone(), rounded)?;
         if let Some(mut src) = owner {
             src.name.clear();
             self.add_linked_pick(&src, connector, false)?;

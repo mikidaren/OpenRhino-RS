@@ -67,7 +67,7 @@ const uv=(p:XYZ,frame:KernelDisplayPlacementV2):[number,number]=>{
   return [dot(frame.x_axis),dot(frame.y_axis)];
 };
 const prompt=(d:Draft)=>d.step==="first"?
-  ({Join:"Select curves or surfaces to join; Enter confirms.",Explode:"Select polylines to explode; Enter confirms.",Split:"Select objects to split; press Enter before picking cutters.",Trim:"Select cutters; press Enter.",Extend:"Click one boundary, or window-select boundaries and press Enter.",Offset:"Select the curve to offset."})[d.name]:
+  ({Join:"Select curves or surfaces to join; Enter confirms.",Explode:"Select curves to explode into segments; press Enter.",Split:"Select objects to split; press Enter before picking cutters.",Trim:"Select cutters; press Enter.",Extend:"Click one boundary, or window-select boundaries and press Enter.",Offset:"Select the curve to offset."})[d.name]:
   d.step==="second"?({Split:"Select cutting objects, or type Point; Enter splits and keeps all pieces.",Trim:"Click pieces to remove; U undoes the last pick, Enter applies the edit.",Extend:"Click near the end of the curve to extend to the boundary:",Join:"",Explode:"",Offset:""})[d.name]:
   d.step==="points"?"Click split points; Enter confirms.":d.step==="distance"?"Enter a positive offset distance or choose ThroughPoint.":"Click the offset side.";
 const EPS=1e-9;
@@ -312,7 +312,7 @@ export function createOrderedExactEditV2(p:Ports){
         return;
       }
       cancel(false);
-      if(s.name==="Explode"&&r.kind==="unchanged")p.report("info","Explode: no multiple-segment polylines selected.");
+      if(s.name==="Explode"&&r.kind==="unchanged")p.report("info","Explode: no selected curve has separate segments.");
       else p.report(r.kind==="published"?"result":"error",r.kind==="published"?s.name+": exact edit committed. One Undo restores the sources.":
         s.name+": "+(r.message??r.code??r.kind)+". Edit not confirmed.");
     }catch{if(d===s){cancel(false);p.report("error",s.name+": edit not confirmed.");}}

@@ -1,7 +1,29 @@
 //! Resolve the number of exact intervals in Rust, not by guessing from a UI pick count.
 use super::*;
 
+use crate::brep::v2::deterministic_curve_angles as angles;
+
 pub(in crate::brep::v2::session) fn split_curves(
+    source: &Curve3D,
+    cutters: &[&Curve3D],
+    points: &[Vec3],
+    chart: KernelLocalPlaneV2,
+) -> Result<Vec<Curve3D>> {
+    let legacy = split_charted(source, cutters, points, chart);
+    match legacy {
+        Err(KernelSessionErrorV2::Geometry(BrepV2Error::UnsupportedGeometry { .. }))
+            if cutters.is_empty()
+                && matches!(source, Curve3D::Arc { .. } | Curve3D::Circle { .. }) =>
+        {
+            rigid_plane(chart)?;
+            split_analytic_points(source, points)
+        }
+        other => other,
+    }
+}
+
+/// Preserve the historical certified chart results whenever they apply.
+fn split_charted(
     source: &Curve3D,
     cutters: &[&Curve3D],
     points: &[Vec3],
@@ -70,6 +92,72 @@ pub(in crate::brep::v2::session) fn split_curves(
         }
     })
     .collect()
+}
+
+/// A world-space point cut on a tilted conic does not require a shared
+/// chart or an intersection solve. Check the authored support and keep its
+/// exact center/radius/basis; only the finite angular interval changes.
+fn split_analytic_points(source: &Curve3D, points: &[Vec3]) -> Result<Vec<Curve3D>> {
+    let (frame, radius, lo, hi, closed) = match *source {
+        Curve3D::Arc { frame, radius, angles } => (frame, radius, angles.min, angles.max, false),
+        Curve3D::Circle { frame, radius } => (frame, radius, 0., TAU, true),
+        _ => return Err(invalid("expected a circular support")),
+    };
+    let placement = RigidPlacement::try_from(frame).map_err(BrepV2Error::from)?;
+    let at_angle = |phase: f64| {
+        let (s, c) = angles::sin_cos(phase);
+        frame.point_at(radius * c, radius * s)
+    };
+    let mut cuts = Vec::with_capacity(points.len() + 2);
+    for &point in points {
+        let local = placement.local_point(point).map_err(BrepV2Error::from)?;
+        if !(local.z.abs() <= GEOMETRY_TOLERANCE
+            && (angles::radial_distance(local.x, local.y) - radius).abs() <= GEOMETRY_TOLERANCE)
+        {
+            return Err(invalid("split point is outside the authored circular support"));
+        }
+        let bearing = angles::bearing(local.x, local.y);
+        let phase = if closed {
+            if bearing < 0. { angles::add_turns(bearing, 1.) } else { bearing }
+        } else {
+            angles::interior_phase(bearing, lo, hi)
+                .ok_or_else(|| invalid("split point is not inside the finite arc"))?
+        };
+        let phase = if closed && phase == TAU { lo } else { phase };
+        if !(at_angle(phase).distance(point) <= GEOMETRY_TOLERANCE) {
+            return Err(unsupported("split point cannot be represented at model precision"));
+        }
+        cuts.push(phase);
+    }
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup_by(|a, b| *a == *b);
+    if closed {
+        if cuts.len() < 2 {
+            return Err(invalid("a circle split needs two distinct points"));
+        }
+        let wrap = angles::add_turns(cuts[0], 1.);
+        if !(at_angle(wrap).distance(at_angle(cuts[0])) <= GEOMETRY_TOLERANCE) {
+            return Err(unsupported("wrapped split seam cannot be represented at model precision"));
+        }
+        cuts.push(wrap);
+    } else {
+        if cuts.is_empty() {
+            return Err(invalid("an arc split needs an interior point"));
+        }
+        cuts.insert(0, lo);
+        cuts.push(hi);
+    }
+    cuts.windows(2)
+        .map(|ends| {
+            let arc = Curve3D::Arc {
+                frame,
+                radius,
+                angles: ParameterRange { min: ends[0], max: ends[1] },
+            };
+            checked_import_curve(&arc)?;
+            Ok(arc)
+        })
+        .collect()
 }
 
 // Reuse the same named chart and bounded member readers as CurveEditV2.

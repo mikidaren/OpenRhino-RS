@@ -421,16 +421,46 @@ impl KernelSessionV2 {
         division: ArchitectDivisionV2,
         mark_ends: bool,
     ) -> Result<Option<EntityEdit>> {
-        input(self, &sources, &prefix)?;
+        self.prepare(self.divide_point_command(&sources, &prefix, &division, mark_ends)?)
+    }
+
+    /// Compute the canonical Divide points from this revision without writing
+    /// geometry, claiming IDs or advancing history. The caller can bind the
+    /// points to an explicit destination layer, then preview/commit against
+    /// the same revision using the existing native transaction.
+    pub fn prepare_divide_stations_at(
+        &self,
+        expected_revision: u64,
+        sources: &[EntityIdV2],
+        prefix: &str,
+        division: &ArchitectDivisionV2,
+        mark_ends: bool,
+    ) -> Result<KernelCommandV2> {
+        self.check_revision(expected_revision)?;
+        let command = self.divide_point_command(sources, prefix, division, mark_ends)?;
+        // The same point-batch validation checks actual output count and IDs
+        // in both paths. Preparing the edit here is read-only.
+        self.prepare(command.clone())?;
+        Ok(command)
+    }
+
+    fn divide_point_command(
+        &self,
+        sources: &[EntityIdV2],
+        prefix: &str,
+        division: &ArchitectDivisionV2,
+        mark_ends: bool,
+    ) -> Result<KernelCommandV2> {
+        input(self, sources, prefix)?;
         let mut rows = Vec::new();
-        for id in &sources {
-            for point in divide::nodes(source(self, id)?, &division, mark_ends, 256 - rows.len())? {
+        for id in sources {
+            for point in divide::nodes(source(self, id)?, division, mark_ends, 256 - rows.len())? {
                 rows.push(super::session_batch_types::KernelPointV2 {
-                    id: named(&prefix, rows.len() + 1),
+                    id: named(prefix, rows.len() + 1),
                     point,
                 });
             }
         }
-        self.prepare(KernelCommandV2::PointBatch { points: rows })
+        Ok(KernelCommandV2::PointBatch { points: rows })
     }
 }

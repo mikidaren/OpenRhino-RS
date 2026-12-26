@@ -6,7 +6,7 @@ import type {ExactCurvePickV2,ExactCurveHitV2} from "../viewport/kernelReadDispl
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
 import {isExactPickedCornerV2,planExactPickedCornerV2,updateExactCornerOptionsV2,
   type ExactCornerCommandV2,type ExactCornerCurveV2,type ExactCornerOptionsV2,type ExactPickedCornerNameV2} from "./exactCurveEditV2";
-import type {KernelCurveRenderCacheV2,KernelDisplayPlacementV2,KernelLineRenderCacheV2} from "./kernelReadProjectionV2";
+import type {KernelCurveRenderCacheV2,KernelDisplayPlacementV2} from "./kernelReadProjectionV2";
 
 type Pt=[number,number,number];
 type XYZ=Readonly<{x:number;y:number;z:number}>;
@@ -14,7 +14,7 @@ type Receipt={kind:string;code?:string;message?:string};
 export type ExactCornerPreviewV2=Readonly<{lease:ExactAuthoringLeaseV2;cache:KernelCurveRenderCacheV2}>;
 type Ports={
   current:()=>ExactAuthoringLeaseV2|undefined;
-  resolve:(pick:ExactCurvePickV2)=>KernelLineRenderCacheV2|undefined;
+  resolve:(pick:ExactCurvePickV2)=>KernelCurveRenderCacheV2|undefined;
   mintId:()=>string;
   execute:(lease:ExactAuthoringLeaseV2,command:ExactCornerCommandV2)=>Promise<Receipt>;
   peek:(lease:ExactAuthoringLeaseV2,connector:string,command:ExactCornerCommandV2)=>Promise<{cache?:KernelCurveRenderCacheV2}>;
@@ -40,6 +40,7 @@ const dot3=(a:Pt,b:Pt)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
 const xyz=(p:Pt):XYZ=>({x:p[0],y:p[1],z:p[2]});
 const bareRadius=(text:string)=>/^[+\-.\d]/.test(text.trim());
 const specifiesRadius=(text:string)=>bareRadius(text)||/(?:^|\s)radius\s*=/i.test(text);
+const dynamicRadius=(text:string)=>/^(?:drag|dynamic)$/i.test(text);
 type LinePair=Exclude<ReturnType<typeof filletLinePair>,{error:string}>;
 
 function buildFilletPreview(cornerPt:Pt,u:Pt,v:Pt,halfAngle:number,radius:number,
@@ -61,9 +62,10 @@ export function createExactCornerToolV2(ports:Ports){
   let running:Promise<void>|undefined;
   const live=(d:Draft)=>draft===d&&same(ports.current(),d.lease);
   const length=(d:Draft,value:number)=>formatMeasurement(value,1,d.units);
-  const describe=(d:Draft)=>d.name+": pick the "+(d.first?"second":"first")+" straight line on the side to keep. "+
+  const describe=(d:Draft)=>d.name+": pick the "+(d.first?"second":"first")+(d.name==="Fillet"?" line or circular arc":" straight line")+" on the side to keep. "+
     (d.name==="Fillet"?"Radius="+length(d,d.options.first):"Distances="+length(d,d.options.first)+","+length(d,d.options.second))+
-    ", Trim="+(d.options.trim?"Yes":"No")+", Join="+(d.options.join?"Yes":"No")+".";
+    ", Trim="+(d.options.trim?"Yes":"No")+", Join="+(d.options.join?"Yes":"No")+"."+
+    (d.name==="Fillet"&&d.first?" U undoes the first pick.":"");
   const prompt=(d:Draft)=>ports.report("info",describe(d));
   const interactive=()=>!!ports.setSession;
   function clearHover(){
@@ -115,7 +117,7 @@ export function createExactCornerToolV2(ports:Ports){
       if(!usable())return;
       const s=raw.trim().replace(/^_/,"");
       if(!s){finish();return;}
-      if(/^drag$/i.test(s)){
+      if(dynamicRadius(s)){
         d.fixedRadius=false;
         if(cursor)hover(cursor);else void hoverHit(second);
         ports.report("info",d.mode!.prompt);
@@ -151,15 +153,16 @@ export function createExactCornerToolV2(ports:Ports){
   function start(name:string,raw:string,units:MeasurementUnit,chart:KernelDisplayPlacementV2){
     if(!isExactPickedCornerV2(name))return false;
     cancel(false);
-    const lease=ports.current(),options=updateExactCornerOptionsV2(name,defaults,raw,units);
+    const input=raw.trim().replace(/^_/,"");
+    const lease=ports.current(),options=updateExactCornerOptionsV2(name,defaults,input,units);
     if(!lease){ports.report("error",name+": no active exact document.");return true;}
     if(!options){ports.report("error",name+": invalid radius, distances or Yes/No option.");return true;}
-    draft={name,lease,units,chart,connector:ports.mintId(),options,fixedRadius:name==="Fillet"&&specifiesRadius(raw)};
+    draft={name,lease,units,chart,connector:ports.mintId(),options,fixedRadius:name==="Fillet"&&specifiesRadius(input)};
     if(interactive()&&name==="Fillet"){
       const pre=ports.selected?.()??[];
       if(pre.length===2){
         const cacheA=ports.resolve(pre[0]!),cacheB=ports.resolve(pre[1]!);
-        if(cacheA&&cacheB){
+        if(cacheA?.representation==="line"&&cacheB?.representation==="line"){
           const pair=filletLinePair(cacheA,cacheB);
           if("error" in pair){ports.report("info",name+": "+pair.error+".");prompt(draft);return true;}
           // Preselection conveys IDs only. Only here may the endpoints infer retained rays.
@@ -173,10 +176,13 @@ export function createExactCornerToolV2(ports:Ports){
   function text(raw:string){
     const d=draft,s=raw.trim().replace(/^_/,"");
     if(!d)return false;
-    const drag=d.mode&&/^drag$/i.test(s);
-    if(!drag&&!/^(?:[+\-.\d]|(?:radius|distances|distancea|distanceb|trim|join)\b)/i.test(s))return false;
+    const drag=d.name==="Fillet"&&dynamicRadius(s);
+    const undo=d.name==="Fillet"&&d.first&&!d.mode&&/^(?:u|undo)$/i.test(s);
+    if(!drag&&!undo&&!/^(?:[+\-.\d]|(?:radius|distances|distancea|distanceb|trim|join)\b)/i.test(s))return false;
     if(d.committing){ports.report("info",d.name+": finishing the current corner.");return true;}
     if(d.mode?.exactCurveConstruction){d.mode.exactCurveConstruction.text(s);return true;}
+    if(undo){d.first=undefined;candidate=undefined;clearHover();prompt(d);return true;}
+    if(drag){d.fixedRadius=false;prompt(d);return true;}
     const next=updateExactCornerOptionsV2(d.name,d.options,s,d.units);
     if(!next){ports.report("error",d.name+": enter a positive length (or two comma-separated distances), Trim=Yes/No, or Join=Yes/No.");return true;}
     d.options=next;if(d.name==="Fillet"&&specifiesRadius(s))d.fixedRadius=true;
@@ -187,7 +193,7 @@ export function createExactCornerToolV2(ports:Ports){
   function source(d:Draft,h:ExactCurveHitV2):ExactCornerCurveV2|undefined{
     if(!same(h.pick,d.lease))return;
     const cache=ports.resolve(h.pick);
-    return cache?{cache,point:h.point}:undefined;
+    if(cache?.representation==="line"||d.name==="Fillet"&&cache?.representation==="conic_polyline")return {cache,point:h.point};
   }
   function plan(d:Draft,h:ExactCurveHitV2){
     const a=d.first&&source(d,d.first),b=source(d,h);
@@ -230,7 +236,7 @@ export function createExactCornerToolV2(ports:Ports){
     const resolution=plan(d,h);
     if(resolution?.kind!=="ready"){
       clearHover();
-      ports.report("info",d.name+": "+(resolution?.reason??"the first line is no longer available")+". No geometry changed.");
+      ports.report("info",d.name+": "+(resolution?.reason??"the first curve is no longer available")+". No geometry changed.");
       return true;
     }
     const cmd=resolution.command;
@@ -243,7 +249,7 @@ export function createExactCornerToolV2(ports:Ports){
       const result=await ports.execute(d.lease,cmd);
       if(draft!==d)return true;
       if(result.kind==="published"){
-        cancel(false);ports.report("result",d.name+": exact corner created. Undo restores the original lines.");
+        cancel(false);ports.report("result",d.name+": exact corner created. Undo restores the original curves.");
       }else{
         d.committing=false;
         ports.report("error",d.name+": "+(result.code??result.kind)+(result.message?": "+result.message:"")+". Exact corner was not confirmed.");
@@ -257,11 +263,11 @@ export function createExactCornerToolV2(ports:Ports){
     const d=draft;if(!d)return false;
     if(d.committing)return true;
     if(!live(d)){cancel(false);ports.report("error",d.name+": selection expired. No geometry changed.");return true;}
-    if(!source(d,h)){ports.report("info",d.name+": pick an editable exact straight line.");return true;}
+    if(!source(d,h)){ports.report("info",d.name+(d.name==="Fillet"?": pick an editable exact line or circular arc.":": pick an editable exact straight line."));return true;}
     if(!d.first){d.first=h;prompt(d);return true;}
-    if(interactive()&&d.name==="Fillet"&&!d.mode){
+    if(interactive()&&d.name==="Fillet"&&!d.mode&&!d.fixedRadius){
       const a=source(d,d.first),b=source(d,h);
-      if(a&&b){
+      if(a?.cache.representation==="line"&&b?.cache.representation==="line"){
         const pair=filletLinePair(a.cache,b.cache);
         if("error" in pair){ports.report("info",d.name+": "+pair.error+".");return true;}
         captureRadius(d,d.first,h,pair);
