@@ -10,7 +10,7 @@ use super::{
     reviewed_source::{NativeReviewedCadSource, ReviewedSourceFrame, IMPORT_REVISION},
     safe_revision, uuid, valid_id, NativeLinearArrayProvenance, NativeProjectError,
     NativeProjectRequestIdentity, NativeProjectResolution, NativeProjectTerminal, Result,
-    MAX_ARCHIVE_BYTES, MAX_REQUESTS,
+    MAX_ARCHIVE_BYTES, MAX_MANAGED_ENVELOPE_BYTES, MAX_REQUESTS,
 };
 use crate::session_v2_checkpoint::{bounded_json, JournaledSessionV2};
 use serde::{
@@ -118,7 +118,7 @@ impl NativeExactProjectArchive {
     /// source receipt, never a binding of edited geometry to that source.
     /// Verify the kernel checkpoint without installing it in the live registry.
     pub fn decode(bytes: &[u8]) -> Result<Self> {
-        strict_json(bytes)?;
+        strict_json(bytes, MAX_MANAGED_ENVELOPE_BYTES)?;
         let Named(frame) = serde_json::from_slice::<Named<ArchiveFrame>>(bytes)
             .map_err(|_| NativeProjectError::InvalidProject)?;
         if frame.app != "TOMO3D"
@@ -235,7 +235,7 @@ impl NativeExactProjectArchive {
         if self.0.schema_version == Schema::V2 {
             return invalid();
         }
-        bounded_json(&self.0, MAX_ARCHIVE_BYTES)
+        bounded_json(&self.0, MAX_MANAGED_ENVELOPE_BYTES)
             .map(String::into_bytes)
             .ok_or(NativeProjectError::InvalidProject)
     }
@@ -366,7 +366,7 @@ impl NativeExactProjectArchive {
     }
 
     fn verify_checkpoint(&self) -> Result<()> {
-        strict_json(self.checkpoint().as_bytes())?;
+        strict_json(self.checkpoint().as_bytes(), MAX_ARCHIVE_BYTES)?;
         let session = JournaledSessionV2::restore("native-exact-archive-check", self.checkpoint())
             .map_err(|_| NativeProjectError::InvalidProject)?;
         if !safe_revision(self.revision()) || session.session().revision() != self.revision() {
@@ -462,7 +462,7 @@ fn pristine_import_metadata(json: &str) -> bool {
 }
 
 fn checked_metadata(json: &str) -> Result<Box<RawValue>> {
-    strict_json(json.as_bytes())?;
+    strict_json(json.as_bytes(), 64 * 1024 * 1024)?;
     metadata(json)?;
     RawValue::from_string(json.into()).map_err(|_| NativeProjectError::InvalidProject)
 }
@@ -661,7 +661,7 @@ fn present_relation<'de, D: Deserializer<'de>>(
 
 // Inspect every JSON object, including metadata not interpreted by this codec.
 // Skip values without materializing geometry or normalizing float spellings.
-fn strict_json(bytes: &[u8]) -> Result<()> {
+fn strict_json(bytes: &[u8], max_bytes: usize) -> Result<()> {
     struct Check;
     impl<'de> Deserialize<'de> for Check {
         fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
@@ -706,7 +706,7 @@ fn strict_json(bytes: &[u8]) -> Result<()> {
             Ok(self)
         }
     }
-    if bytes.len() > MAX_ARCHIVE_BYTES {
+    if bytes.len() > max_bytes {
         return invalid();
     }
     serde_json::from_slice::<Check>(bytes)

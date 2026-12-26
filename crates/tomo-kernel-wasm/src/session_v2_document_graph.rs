@@ -6,7 +6,9 @@ use tomo_nurbs::brep::v2::session_document::{
 };
 
 const MAX_METADATA_ROWS: usize = 4_096;
-const MAX_DEFINITION_VIEWS: usize = 256;
+// Count unique definition members, not repeated occurrences. Real authored
+// models may have hundreds of distinct native B-Rep components.
+const MAX_DEFINITION_VIEWS: usize = 1_024;
 const MAX_DISPLAY_ITEMS: usize = 500_000;
 
 fn budget() -> Value {
@@ -102,4 +104,45 @@ mod tests {
         assert!(call(targeted)["result"].get("documentGraph").is_none());
         assert_eq!(call(full(1)),read); // derived read does not write or mint IDs
     }
+}
+
+// Operator-supplied native checkpoints stay outside the repository. Exercise
+// the actual registry and display projection, never reconstruct the source.
+#[cfg(test)]
+#[test]
+#[ignore = "requires a local native checkpoint with more than 256 embedded views"]
+fn actual_large_native_document_display() {
+    use crate::session_v2::{run_session_command_v2, KernelDocumentRegistryV2};
+    use std::time::Instant;
+    let path = std::env::var_os("TOMO_LARGE_NATIVE_DISPLAY_CP").expect("checkpoint path");
+    let started = Instant::now();
+    let archive = std::fs::read_to_string(&path).unwrap();
+    let bytes = archive.len();
+    let doc = "large-native-display-proof";
+    let mut registry = KernelDocumentRegistryV2::default();
+    let request = json!({"protocolVersion":2,"documentId":doc,"op":"stage_open","archive":archive}).to_string();
+    let request_bytes = request.len();
+    let open:Value=serde_json::from_str(&run_session_command_v2(&mut registry,&request)).unwrap();
+    drop(request);
+    println!("native stage_open bytes={bytes} request_bytes={request_bytes} elapsed={:.3}s reply={open}",started.elapsed().as_secs_f64());
+    assert_eq!(open["ok"],true,"{open}");
+    let revision=open["revision"].as_u64().unwrap();
+    let read_timer=Instant::now();
+    let text=run_session_command_v2(&mut registry,&json!({"protocolVersion":2,"documentId":doc,"op":"read","expectedRevision":revision,"chordTolerance":0.001}).to_string());
+    let reply:Value=serde_json::from_str(&text).unwrap();
+    let graph=&reply["result"]["documentGraph"];
+    assert_eq!(reply["ok"],true);
+    assert_eq!(graph["status"],"ready","{}",graph["code"]);
+    let views=graph["definitionViews"].as_array().unwrap();
+    assert!(views.len()>256);
+    let mut items=0usize;
+    for row in views {
+        let view=&row["view"]["display"];
+        assert_eq!(view["status"],"ready");
+        for key in ["positions","normals","indices","edges","triangleFaceIds","edgeSegmentIds","topologyVertices"] {
+            items+=view[key].as_array().map_or(0,Vec::len);
+        }
+    }
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),archive);
+    println!("actual full read revision={revision} views={} instances={} objects={} display_items={items} response_bytes={} read_elapsed={:.3}s total_elapsed={:.3}s source_unchanged=true",views.len(),graph["instances"].as_array().unwrap().len(),graph["objects"].as_array().unwrap().len(),text.len(),read_timer.elapsed().as_secs_f64(),started.elapsed().as_secs_f64());
 }
