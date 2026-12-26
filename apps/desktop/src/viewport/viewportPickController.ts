@@ -71,7 +71,9 @@ export function pickKernelAt(
   const pixelWorld=camera instanceof THREE.OrthographicCamera
     ? (camera.top-camera.bottom)/camera.zoom/h
     : 2*camera.position.distanceTo(target)*Math.tan(camera.fov*Math.PI/360)/camera.zoom/h;
-  const radius=intent==="body"?0:4*pixelWorld;
+  const pencilPick=down.interactionProfile==="sketchup"&&intent==="body"&&!host.hasPreview&&
+    !down.ctrlKey&&!down.shiftKey&&host.allows("subObject");
+  const radius=intent==="body"&&!pencilPick?0:4*pixelWorld;
   // Idle Rhino modifiers edit the same whole-object selection as marquee.
   // Keep ordinary clicks (and subobject/feature pick callbacks) independent.
   const modifiedSelection=intent==="body"&&down.interactionProfile==="rhino"&&down.ctrlKey!==down.shiftKey&&!host.hasPreview
@@ -127,6 +129,7 @@ export function pickKernelAt(
   if(hit?.pick&&exact) {
     const pick=hit.pick, scope=exact.groupEdit?.current(exact.view);
     if(host.lockedBodies.includes(pick.bodyId)||(scope&&!exactGroupEntityIdsV2(exact.view,[pick.bodyId],scope).length))exact.blocked?.();
+    else if(pencilPick&&pick.kind==="edge"&&exactGroupEntityIdsV2(exact.view,[pick.bodyId],scope).length===1)exact.picked(pick,"subObject");
     else if(intent==="subObject")exact.picked(pick,intent,true);
     else {
       const hits=expand({bodies:[pick],curves:[]});

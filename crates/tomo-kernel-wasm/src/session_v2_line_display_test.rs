@@ -230,3 +230,58 @@ fn native_point_batch_wire_returns_world_points_and_reopens_exact_undo() {
     assert_eq!(execute(&mut reg,"cold",1,json!({"type":"undo"}))["ok"],true);
     assert_eq!(read(&mut reg,"cold",2),json!([]));
 }
+
+#[test]
+fn super_line_closure_partition_and_checkpoint_replay() {
+    let mut registry = KernelDocumentRegistryV2::default();
+    let doc = "pencil-rpc";
+    open(&mut registry, doc);
+    let point = |x: i32, y: i32| json!({"x":x,"y":y,"z":0});
+    let corners = [point(0,0),point(4,0),point(4,3),point(0,3)];
+    for i in 0..4 {
+        let cmd = json!({"type":"super_line","id":format!("p{i}"),
+            "start":corners[i],"end":corners[(i+1)%4]});
+        let result=execute(&mut registry,doc,i as u64,cmd);
+        assert_eq!(result["ok"],true,"{result}");
+    }
+    let single=read(&mut registry,doc,4);
+    assert_eq!(single.as_array().unwrap().len(),1);
+    assert_eq!(single[0]["display"]["status"],"ready","{single}");
+    let split=json!({"type":"super_line","id":"divider","start":point(2,0),"end":point(2,3)});
+    let peek=rpc(&mut registry,json!({"protocolVersion":2,"documentId":doc,"op":"read",
+        "expectedRevision":4,"chordTolerance":0.001,"pencil":split}));
+    assert_eq!(peek["result"]["undoDepth"],4,"{peek}");
+    assert_eq!(read(&mut registry,doc,4),single);
+    let result=execute(&mut registry,doc,4,split);
+    assert_eq!(result["ok"],true,"{result}");
+    let divided=read(&mut registry,doc,5);
+    assert_eq!(divided.as_array().unwrap().len(),1);
+    assert_ne!(divided,single);
+    assert_eq!(peek["result"]["views"],divided);
+    let saved=rpc(&mut registry,json!({"protocolVersion":2,"documentId":doc,"op":"checkpoint","expectedRevision":5}));
+    let archive=saved["result"]["archive"].as_str().unwrap();
+    let mut cold=KernelDocumentRegistryV2::default();
+    let opened=rpc(&mut cold,json!({"protocolVersion":2,"documentId":"cold","op":"stage_open","archive":archive}));
+    assert_eq!(opened["revision"],5,"{opened}");
+    assert_eq!(read(&mut cold,"cold",5),divided);
+    execute(&mut cold,"cold",5,json!({"type":"undo"}));
+    assert_eq!(read(&mut cold,"cold",6),single);
+}
+
+#[test]
+fn pencil_sees_all_linear_spans_even_when_subdivision_samples_align() {
+    let mut registry = KernelDocumentRegistryV2::default();
+    let doc = "pencil-linear-spans";
+    open(&mut registry, doc);
+    let points: Vec<_> = (0..=1000).map(|i| json!({
+        "x":i as f64 / 20., "y":(i % 2) as f64 * 0.005, "z":0.
+    })).collect();
+    let stroke = json!({"type":"polyline","id":"zigzag","points":points,"closed":false});
+    assert_eq!(execute(&mut registry,doc,0,stroke)["ok"], true);
+    let view = read(&mut registry,doc,1);
+    let positions = view[0]["display"]["positions"].as_array().unwrap();
+    assert_eq!(positions.len(), 1001);
+    for (p, source) in positions.iter().zip(points) {
+        assert_eq!(p, &json!([source["x"],source["y"],source["z"]]));
+    }
+}

@@ -1,3 +1,4 @@
+import {prepareSegmentIndex} from "./snapSegmentIndex";
 import {prepareSnapPointIndex} from "./snapPointIndex";
 import {appendExactSnapsV2} from "./exactInteractionV2";
 /* Pre-seeded verbatim UTF-8 scene-sync helpers from Viewport3D.tsx. */
@@ -213,6 +214,7 @@ export function syncOsnapCandidates(ctx: ViewportSceneSyncContext): (() => void)
       const merged = [...snapCandidatesRef.current];
       appendExactSnapsV2(merged,snapSegmentsRef.current,ctx.exactViewV2,ctx.exactVisibleV2,new Set(hiddenMeshIds),new Set(hiddenCurveIds));
       prepareSnapPointIndex(merged);
+      prepareSegmentIndex(snapSegmentsRef.current);
       snapCandidatesRef.current=merged;
     }
     packedProofLegacy.current=!hasExact&&lease&&lease.visibility===hiddenCurveIds&&lease.curves===extraCurves&&

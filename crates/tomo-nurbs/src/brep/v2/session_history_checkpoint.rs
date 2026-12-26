@@ -896,6 +896,7 @@ use super::*;
                     .eq(at_cursor.values().copied()),
                 "current scene disagrees with history cursor",
             )?;
+            session.stroke_index = Default::default();
             session.entities = at_cursor
                 .into_iter()
                 .map(|(k, i)| (k, pool[i].clone()))

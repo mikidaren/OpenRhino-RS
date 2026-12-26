@@ -1,3 +1,4 @@
+import {pickPencilReferences,resolvePencilReference} from "./exactPencilReferenceV2";
 import { makeThreeClippingPlane } from "./controlPoints";
 import { clippingSectionPlane } from "./rhino8";
 import { createRhinoDirectionLock, createRhinoElevatorLock, resolveRhinoDirectionSample, rhinoOsnapSuspended, type RhinoDirectionSample } from "./rhinoPointModifiers";
@@ -149,12 +150,13 @@ export function createViewportPointResolver({
   function findOsnapHit(clientX: number, clientY: number, preset: CameraPreset,
     facePoints?: SnapCandidate[], certify = false): SnapHit | null {
     if(osnapSuspended())return null;
-    return queryViewportOsnap(clientX, clientY, preset, {
+    const hit=queryViewportOsnap(clientX, clientY, preset, {
       aids: aidsRef.current, options: optionsRef.current, layout: layoutRef.current,
       panes: panesRef.current, canvasWrapEl: canvasWrapRef.current,paneRectForPreset,
       candidates: snapCandidatesRef.current, segments: snapSegmentsRef.current,
       pickedPoints: sessionRef.current?.pickedPoints,
     }, facePoints, certify ? (segment, point, t) => certifyPencilEdge(segment, point, t, preset) : undefined);
+    return hit && sessionRef.current?.exactPencilReset && !visiblePencilPoint(hit.point,preset) ? null : hit;
   }
 
   type InteractivePoint = {point:[number,number,number]; snap:SnapHit|null; gridAdjusted?:true; pencilAxis?:WorldAxis;
@@ -165,6 +167,8 @@ export function createViewportPointResolver({
     return clippingPlaneRef.current?.enabled || clippingSectionsRef.current?.some(section => section.enabled);
   }
   function livePencilEdge(id: string, source?: object, renderIndex?: number): PencilReferenceEdge | null {
+    if(sessionRef.current?.exactPencilReset && source)
+      return resolvePencilReference(snapSegmentsRef.current,id,source);
     const {standaloneScene,extraCurves,generatedCurves,hiddenCurveIds} = referenceInputs.current;
     if (!standaloneScene || hiddenCurveIds.includes(id) || lockedCurveRef.current.includes(id) ||
         pencilReferenceClipped() || !passesSelectionFilter("curve",selectionFilterRef.current)) return null;
@@ -216,6 +220,21 @@ export function createViewportPointResolver({
     if (!pane || !cursor || !ray) return null;
     const {w,h}=containerSize();
     return {cursor,ray:ray.ray,camera:pane.camera,size:paneRectForPreset(preset,w,h)};
+  }
+  function visiblePencilPoint(point:Pt,preset:CameraPreset){
+    const pane=panesRef.current.get(preset);
+    if(!pane)return false;
+    if(displayModeRef.current==="wireframe"||displayModeRef.current==="xray")return true;
+    const target=new THREE.Vector3(...point);
+    const screen=target.clone().project(pane.camera);
+    const ray=new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(screen.x,screen.y),pane.camera);
+    const front=kernelDisplayRef.current?.raycastSurfacePointV2(ray,pane.camera);
+    return !front || front.distance+1e-6>=target.distanceTo(ray.ray.origin);
+  }
+  function pencilDonors(x:number,y:number,preset:CameraPreset){
+    const pointer=referencePointer(x,y,preset);
+    return pointer?pickPencilReferences(snapSegmentsRef.current,pointer,p=>visiblePencilPoint(p,preset)):[];
   }
   function referenceScope(session: InteractiveSessionState, preset:CameraPreset) {
     const view=panesRef.current.get(preset)?.camera;
@@ -498,7 +517,7 @@ export function createViewportPointResolver({
     }
   }
   return {
-    referenceScope, isSketchPencilSession, pencilReferenceClipped, referencePointer, livePencilEdge,
+    pencilDonors, referenceScope, isSketchPencilSession, pencilReferenceClipped, referencePointer, livePencilEdge,
     clearPickMarker, computeInteractivePoint, cacheHoverPick, emitCursorMove,
     osnapSuspended,setRhinoAlt,recordRhinoDirectionSample,toggleRhinoDirection,activeRhinoDirection,clearRhinoDirection:rhinoModifiers.direction.clear,
     activeRhinoElevator,beginRhinoElevator,clearRhinoElevator,

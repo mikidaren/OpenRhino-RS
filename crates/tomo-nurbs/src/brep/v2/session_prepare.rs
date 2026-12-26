@@ -12,9 +12,15 @@ impl KernelSessionV2 {
     }
     pub(super) fn prepare(&self, command: KernelCommandV2) -> Result<Option<EntityEdit>> {
         use KernelCommandV2::*;
+        if let PushPull {target,signed_distance} | PushPullWithMode {target,signed_distance,mode:super::super::command::KernelPushPullModeV2::Extrude} = &command {
+            if let Some(edit) = self.prepare_sheet_pull(target,*signed_distance)? {
+                return Ok(Some(edit));
+            }
+        }
         match command {
             ReplaceExact { edit } => self.prepare_mixed_candidate(mixed_witness::MixedOperation::Replacement { edit }),
             EdgeSrf { id, boundaries } => self.prepare_edge_srf(id, boundaries),
+            HealEdge { target } => self.prepare_heal_edge(target),
             MergeAllCoplanarFaces { targets } => self.prepare_merge_all_coplanar_faces(targets),
             DivideCurve { sources, output_prefix, division, mark_ends } =>
                 self.prepare_architect_divide(sources, output_prefix, division, mark_ends),
@@ -249,6 +255,8 @@ impl KernelSessionV2 {
                 radius,
                 height,
             )?),
+            SuperLine { id, start, end, layer, object_id } => self.prepare_super_line(id, start, end, layer, object_id, None),
+            ResizeSuperLine { previous, id, start, end, layer, object_id } => self.prepare_super_line(id, start, end, layer, object_id, Some(previous)),
             Line { id, start, end } => {
                 if distance(start, end)? <= GEOMETRY_TOLERANCE {
                     return Err(BrepV2Error::InvalidParameter {

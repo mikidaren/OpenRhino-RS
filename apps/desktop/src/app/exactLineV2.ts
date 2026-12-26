@@ -24,6 +24,10 @@ function parseWorldPoint(text:string,units:MeasurementUnit):Vec3|undefined {
   if(x!=null&&y!=null&&z!=null)return {x,y,z};
 }
 
+export function pencilCoordinateInput(raw:string){
+  return raw.trim().replace(/^\[(.*)\]$/,"$1").replace(/^<(.*)>$/,"r$1");
+}
+
 /** World-space coordinates shared by the ready-owner and immediate blank-canvas gestures. */
 export function exactLineCoordinateV2(raw:string,units:MeasurementUnit,first?:readonly number[]):
     {point:[number,number,number]}|{error:string} {

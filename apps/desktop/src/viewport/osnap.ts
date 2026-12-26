@@ -1,3 +1,4 @@
+import {closedSegments,segmentAperture} from "./snapSegmentIndex";
 import {dotPt} from "./cplane";
 import { surfaceDistancePoint } from "./surfaceDistancePoint";
 import {
@@ -655,7 +656,7 @@ export function findOsnapHit(
     // Keep the same stable nearest 64 without sorting every visible CAD segment.
     const window: SegDist[] = [];
     const limit = 64;
-    for (const seg of segments) {
+    for (const seg of segmentAperture(segments,ray.ray,osnapRadiusPx*4,perspScale,orthoPxWorld)) {
       const d2 = ray.ray.distanceSqToSegment(
         segA.set(seg.a[0], seg.a[1], seg.a[2]),
         segB.set(seg.b[0], seg.b[1], seg.b[2]),
@@ -727,7 +728,7 @@ export function findOsnapHit(
        Segments are grouped by owning curve; a closed loop contributes each
        vertex once (its segments run a -> b in curve order). */
     const loops = new Map<number, [number, number, number][]>();
-    for (const seg of segments) {
+    for (const seg of closedSegments(segments)) {
       if (!seg.closedCurve) continue;
       const key = seg.curveIndex ?? -1;
       const loop = loops.get(key);
@@ -876,8 +877,8 @@ export function computeInteractivePoint(
     !snap &&
     a.osnap &&
     session.pickConstraint.kind === "cplane" &&
-    (preset === "perspective" || preset === "isometric") &&
-    (!session.viewportPointFrame || isDefaultWorldTopCPlane(session.viewportPointFrame.plane)) &&
+    (session.exactPencilReset || ((preset === "perspective" || preset === "isometric") &&
+    (!session.viewportPointFrame || isDefaultWorldTopCPlane(session.viewportPointFrame.plane)))) &&
     !session.centerArcPlane &&
     !session.rectanglePlane
   ) {

@@ -250,6 +250,7 @@ pub enum KernelCommandV2 {
         #[serde(deserialize_with = "super::session::read_edge_boundaries")]
         boundaries: Vec<EntityIdV2>,
     },
+    HealEdge { target: EdgeTargetV2 },
     MergeAllCoplanarFaces {
         #[serde(deserialize_with = "super::session::read_merge_targets")]
         targets: Vec<EntityIdV2>,
@@ -397,6 +398,20 @@ pub enum KernelCommandV2 {
         profile:super::sweep_extrude::PlanarProfile,
         direction:Vec3,
         target:FaceTargetV2,
+    },
+    ResizeSuperLine {
+        previous: EntityIdV2, id: EntityIdV2, start: Vec3, end: Vec3,
+        #[serde(default, skip_serializing_if="Option::is_none")]
+        layer: Option<super::session_document::DocumentIdV2>,
+        #[serde(default, skip_serializing_if="Option::is_none")]
+        object_id: Option<super::session_document::DocumentIdV2>,
+    },
+    SuperLine {
+        id: EntityIdV2, start: Vec3, end: Vec3,
+        #[serde(default, skip_serializing_if="Option::is_none")]
+        layer: Option<super::session_document::DocumentIdV2>,
+        #[serde(default, skip_serializing_if="Option::is_none")]
+        object_id: Option<super::session_document::DocumentIdV2>,
     },
     Line {
         id: EntityIdV2,
@@ -923,7 +938,7 @@ impl KernelCommandV2 {
     pub fn is_mutating(&self) -> bool {
         use KernelCommandV2::*;
         match self {
-            ReplaceExact { .. } | EdgeSrf { .. } | MergeAllCoplanarFaces { .. } | DivideCurve { .. } | Point { .. } | PointBatch { .. } | Box { .. } | BoxMm { .. } | BoxBoundsMm { .. } | ExtrudeOrthogonalPrismMm { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Line { .. }
+            ReplaceExact { .. } | EdgeSrf { .. } | HealEdge { .. } | MergeAllCoplanarFaces { .. } | DivideCurve { .. } | Point { .. } | PointBatch { .. } | Box { .. } | BoxMm { .. } | BoxBoundsMm { .. } | ExtrudeOrthogonalPrismMm { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Line { .. } | SuperLine { .. } | ResizeSuperLine { .. }
             | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. } | RoundedRectangleLoft { .. } | RoundedCornerBandLoft { .. } | ExtrudeProfileOptions { .. } | ExtrudeProfileToBoundary { .. }
             | Polyline { .. } | Rectangle { .. } | Circle { .. } | Arc { .. } | NurbsCurve { .. }
             | PlanarSrf { .. } | ExtrudeProfile { .. } | LoftSections { .. }

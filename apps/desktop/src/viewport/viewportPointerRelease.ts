@@ -84,7 +84,7 @@ export function createPointerRelease(
 
   const endPointer = (e: PointerEvent, cancelled: boolean) => {
     if(!pointerOwner.end("canvas",e.pointerId)) return;
-    const down = downInfoRef.current;
+    let down = downInfoRef.current;
     const wasCtrlDolly = ctrlDollyRef.current !== null && (cancelled || e.button === 2);
     if (wasCtrlDolly) ctrlDollyRef.current = null;
     downInfoRef.current = null;
@@ -156,7 +156,14 @@ export function createPointerRelease(
 
     // SketchUp keyboard tools can take ownership without moving focus away
     // from the canvas. The previous tool must not use this press's release.
-    if (down.interactionProfile === "sketchup" && down.sessionAtDown !== sessionRef.current) return;
+    if (down.interactionProfile === "sketchup" && down.sessionAtDown !== sessionRef.current) {
+      // A previous stroke can publish between press and release. Re-pick
+      // against the new step only within the same continuous pencil run.
+      const current=sessionRef.current;
+      if (!current?.exactPencilDrag || !current.viewportPointFrame ||
+          down.sessionAtDown?.viewportPointFrame !== current.viewportPointFrame) return;
+      down={...down,sessionAtDown:current};
+    }
 
     const batchSelect=exactBatchPostSelectV2(sessionRef.current),batchThen=exactBatchPostSelectV2(down.sessionAtDown);
     if((batchSelect||batchThen)&&sessionRef.current!==down.sessionAtDown)return;
@@ -167,13 +174,15 @@ export function createPointerRelease(
       if ((down.sessionAtDown?.exactDocumentPoint||sessionRef.current?.exactDocumentPoint) &&
           down.sessionAtDown!==sessionRef.current) return;
       /* Interactive LMB click: snapped 3D point pick (no marquee / object select). */
+      const pencilDrag=dist>=5&&down.interactionProfile==="sketchup"&&down.sessionAtDown===sessionRef.current
+        ? sessionRef.current?.exactPencilDrag : undefined;
       const dragToPick =
         down.sessionAtDown === sessionRef.current &&
         !!sessionRef.current?.exactCurveConstruction?.dragToPick;
       const chamferOrFillet = !!(sessionRef.current?.chamferPick || sessionRef.current?.filletPick);
       const maxInteractiveSlip = chamferOrFillet ? 12 : 32;
-      if (dist < maxInteractiveSlip || dragToPick) {
-        const useStart = !dragToPick && dist >= 5;
+      if (dist < maxInteractiveSlip || pencilDrag || dragToPick) {
+        const useStart = !pencilDrag && !dragToPick && dist >= 5;
         const pickX = useStart ? down.startX : e.clientX;
         const pickY = useStart ? down.startY : e.clientY;
         if(down.packedProofAtDown){
@@ -228,7 +237,12 @@ export function createPointerRelease(
             ? { point: cachedPick.point, snap: cachedPick.snap }
             : computeInteractivePoint(pickX, pickY, down.pane, constrain?false:e.shiftKey, pencilClick,true);
         if(computed&&constrain&&!canReusePick)computed.point=constrain(computed.point,e.shiftKey);
-        const rimLookup=sketchPullRef.current?.rectangleRim;
+        if(pencilDrag){
+          const origin=currentPointSession?.pickedPoints[0]??computeInteractivePoint(down.startX,down.startY,down.pane,false)?.point;
+          if(origin&&computed)void pencilDrag(origin,computed.point);
+          return;
+        }
+        const rimLookup=currentPointSession?.exactPencilReset?undefined:sketchPullRef.current?.rectangleRim;
         if(pencilClick && rimLookup && !axisLock.current && !e.shiftKey && down.pane==="perspective" &&
            layoutRef.current==="single" && !pencilReferenceClipped() && aidsRef.current.osnap) {
           const camera=panesRef.current.get("perspective")?.camera;

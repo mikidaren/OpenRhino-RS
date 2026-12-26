@@ -135,7 +135,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     return {kind:"quarantined",write,revision};
   }
   async function request(
-    op: Operation, signal?: AbortSignal, payload?: WritePayload | PreviewReadV2 | OffsetSideReadV2 | {feature:ExactSurfaceFeatureV2} | ReadBaseV2,
+    op: Operation, signal?: AbortSignal, payload?: WritePayload | {pencil:unknown} | PreviewReadV2 | OffsetSideReadV2 | {feature:ExactSurfaceFeatureV2} | ReadBaseV2,
     preparedInput?:string,
   ): Promise<Reply> {
     let input: string;
@@ -158,7 +158,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
         const type=op==="execute"&&payload&&"command" in payload?(payload.command as {type?:unknown})?.type:undefined;
         const edit=type==="preview"?(payload as {command?:{edit?:{type?:unknown}}}).command?.edit?.type:undefined;
         const solidPreview=typeof edit==="string"&&["fillet_edge","chamfer_edge","shell_solid","offset_solid"].includes(edit);
-        const detailAllowed=typeof type==="string"&&["transform_batch","copy_batch","array_batch","remove_batch","document_edit","curve_edit","extrude_sources_batch"].includes(type)||
+        const detailAllowed=typeof type==="string"&&["super_line","resize_super_line","heal_edge","transform_batch","copy_batch","array_batch","remove_batch","document_edit","curve_edit","extrude_sources_batch"].includes(type)||
           (solidPreview||type==="commit_preview")&&data.documentId===documentId&&data.revision===revision;
         const detail=detailAllowed&&typeof data.error.message==="string"?data.error.message.replace(/[\u0000-\u001f\u007f]/g," ").trim().slice(0,400):"";
         return {ok:false,code:data.error.code,uncertain,...(detail?{message:detail}:{})};
@@ -619,6 +619,14 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
   async function peekLayerBox(expected:ExactAuthoringLeaseV2,command:unknown){
     return layerCreationIdentityV2(command)?.kind==="box"?peekLayerBody(expected,command):rejected("invalidPreviewTarget");
   }
+  // A pencil hover is a read of one revision. Never hold the authoring
+  // lease or queue the user's next click behind a preview/cancel roundtrip.
+  async function peekPencil(expected:ExactAuthoringLeaseV2,pencil:unknown){
+    if(readyError(expected))return;
+    const result=await request("read",undefined,{pencil});
+    if(!result.ok||readyError(expected))return;
+    return project(result.data,expected);
+  }
   async function peekM2(expected:ExactAuthoringLeaseV2,command:M2Command,splitKinds?:readonly ("curve"|"body")[]){
     const plan=m2PreviewPlan(command,splitKinds);if(!plan)return rejected("invalidPreviewTarget");
     const result=await previewTarget(expected,plan.owner,{bodyId:plan.owner,m2:plan},command);
@@ -758,5 +766,5 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     settle("closed");
     return {kind:"closed",revision};
   }
-  return {open,stageOpen,refresh,acceptDxf,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,previewUnionReplacement,markPreviewUnionReplacementRendered,commitPreviewUnionReplacement,peekCornerConnector,peekOffsetCurve,prepareOffsetPair,peekLayerBox,peekLayerBody,peekLayerGeometry,peekM2,peekExtrudeOutputs,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
+  return {open,stageOpen,refresh,acceptDxf,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,previewUnionReplacement,markPreviewUnionReplacementRendered,commitPreviewUnionReplacement,peekCornerConnector,peekOffsetCurve,prepareOffsetPair,peekLayerBox,peekLayerBody,peekLayerGeometry,peekPencil,peekM2,peekExtrudeOutputs,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
 }

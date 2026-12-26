@@ -268,7 +268,6 @@ insetFaceLocal,resizeMeshToDimensions
 import { useWallCutPreference,wallCutPreference } from "./rhino/wallCutPreference";
 import { isCurrentViewportGesture,subscribeViewportInteractionTransition,useViewportInteractionProfile,viewportInteractionGeneration,viewportInteractionProfile } from "./rhino/interactionPreference";
 import { retireWorkspaceInteractionDraft } from "./rhino/workspaceInteractionDraft";
-import { superLineFaceSplitPreference,useSuperLineFaceSplitPreference } from "./rhino/superLineFaceSplitPreference";
 import {
 computeMeshStats,extrudeCurveLocal,
 getCatalog,
@@ -284,10 +283,7 @@ import { createSketchRectanglePicker } from "./app/rhino/sketchRectanglePicker";
 import { createSketchRectangleDividerEditor } from "./app/sketchRectangleDividerEdit";
 import { beginFaceCopy,captureFacePick,editableFaceSource } from "./app/rhino/pushPullEdit";
 import { armSketchPushPull } from "./app/rhino/sketchPushPull";
-import { applySuperLineOutcome } from "./app/profileSuperLine";
-import type { SuperLineEdgeReceipt } from "./app/rhino/superLineSplit";
 import type { SketchPullHost } from "./viewport/sketchPullInput";
-import { isRectanglePencilRimHit } from "./viewport/rectanglePencilRim";
 import { formatMeasurement } from "./core/measurement";
 
 // Settings must remain accessible after an open tab outlives a deployment.
@@ -348,7 +344,6 @@ finishInteractiveSession,scaleMeshAlongAxis,
 scaleCurveAlongAxis,
 shouldCommitDefaultOnEmptyEnter,
 startInteractiveSession, startDotLabelEdit,
-resetSketchPencilStroke,
 updateInteractiveSelection
 } from "./rhino/interactive";
 import { polarTransforms } from "./rhino/polarCopies";
@@ -371,7 +366,6 @@ GumballMode,
 GumballTransformDelta,
 InteractiveSessionState,
 OsnapFilters,
-PencilSurfaceRimHit,
 NodeSpec,
 PinValue,
 RhinoOptionsState,
@@ -577,7 +571,7 @@ export default function App() {
     sketchUpTrayOpen, setSketchUpTrayOpen, sketchUpTrayPinned, setSketchUpTrayPinned, sketchUpTrayFocus,
     sketchUpTrayTrigger, sketchUpTrayOpenSections, setSketchUpTrayOpenSections, sketchUpTrayClosedSections,
     setSketchUpTrayClosedSections, toggleSketchUpTray, closeSketchUpTray, showSketchUpTraySection,
-    pendingPushPull, superLines, pencilDraft } = useProfileTools();
+    pendingPushPull } = useProfileTools();
 
   const [captureSignal, setCaptureSignal] = useState(0);
   const [cursorPos, setCursorPos] = useState<[number, number, number]>([0, 0, 0]);
@@ -1069,7 +1063,6 @@ export default function App() {
 
   /* ---------------- undo / redo stack ---------------- */
   const devRectangleRegions=import.meta.env.VITE_SKETCH_RECTANGLE_REGIONS === "1";
-  const splitPreference=useSuperLineFaceSplitPreference();
   const rectangleRegionStoreRef=useRef<ReturnType<typeof createSketchRectangleRegionStore<LegacySnapshot>> | null>(null);
   const makeDividerEditor=useRef<(viewLease:()=>object|undefined)=>ReturnType<typeof createSketchRectangleDividerEditor<LegacySnapshot>>>();
   const takeSnapshot = useCallback((): LegacySnapshot => {
@@ -1113,7 +1106,7 @@ export default function App() {
     const owners = blockMemberIndex(s.blockInstances ?? []);
     // Undo/Redo replaces the drawing's source scene. Do not leave a locked
     // segment ready to accept a point against the restored document.
-    if (interactiveSessionRef.current?.sketchPencil ||
+    if (interactiveSessionRef.current?.exactPencilReset ||
         (sketchAxisLock.current && sketchAxisLock.current.session === interactiveSessionRef.current)) {
       interactiveSessionRef.current = null;
       setInteractiveSession(null);
@@ -2318,7 +2311,6 @@ export default function App() {
         selectedMeshIdsRef.current = []; setSelectedMeshIds([]);
         selectedCurveIdsRef.current = []; setSelectedCurveIds([]);
       }
-      pencilDraft.current=undefined;
       localComponentPlacement.current?.lease.cancel();
       localComponentPlacement.current=null;
       interactiveSessionRef.current = null;
@@ -2330,19 +2322,8 @@ export default function App() {
 
   const escapeInteractiveSession = useCallback(() => {
     const session=interactiveSessionRef.current;
-    if (!session?.sketchPencil) {cancelInteractiveSession();return;}
-    pencilDraft.current=undefined;
-    const ready=resetSketchPencilStroke(session);
-    interactiveSessionRef.current=ready;
-    setInteractiveSession(ready);
-    log("info",rhinoOptionsRef.current.appearance.language==="zh-CN"
-      ? "SuperLine：请选择新的起点。Esc 或空格切回选择。"
-      : "SuperLine: pick a new start point. Esc or Space returns to Select.");
-  },[cancelInteractiveSession,log]);
-
-  useEffect(()=>{
-    if(pencilDraft.current?.rim)escapeInteractiveSession();
-  },[splitPreference,escapeInteractiveSession]);
+    if (!session?.exactPencilReset?.()) cancelInteractiveSession();
+  },[cancelInteractiveSession]);
 
   const commitArray = useCallback((result:ReturnType<typeof stageLegacyArray>,label="Array")=>{
     if (!result.ok) { log("error",label+": "+result.error); return; }
@@ -2432,7 +2413,7 @@ export default function App() {
 
   const submitExactPick=useRef<((p:NonNullable<SessionStepOutcome["exactPrimitiveV2"]>)=>Promise<void>) | null>(null),exactContourCancel=useRef<()=>void>(),exactMoveCancel=useRef<()=>void>();
   const applyInteractiveOutcome = useCallback(
-    (outcome: SessionStepOutcome, edgeReceipt?:SuperLineEdgeReceipt,rimReceipt?:PencilSurfaceRimHit) => {
+    (outcome: SessionStepOutcome) => {
       if (outcome.exactPrimitiveV2) {
         const submit=submitExactPick.current;submitExactPick.current=null;
         interactiveSessionRef.current=null;setInteractiveSession(null);
@@ -2463,36 +2444,6 @@ export default function App() {
       const transform = outcome.transformAction;
       if (transform?.kind === "scale2d" && unsupportedScale2D(sceneCurvesRef.current,new Set(transform.targetIds))) {
         outcome = {status:"cancel",session:null,logMessage:"Scale2D: only Line and Polyline curves are supported. Nothing changed."};
-      }
-      const pencil=interactiveSessionRef.current;
-      if (pencil?.sketchPencil) {
-        const layer=activeLayerRef.current;
-        const next=applySuperLineOutcome({
-          documentStore, layer, zh:rhinoOptionsRef.current.appearance.language==="zh-CN", superLines, pencilDraft,
-          layerWritable:()=>layersRef.current.some(l=>l.name===layer&&!l.layerHidden&&!l.layerLocked),
-          mayCreateGeometry:()=>!exactRegistry.current&&!groupEditCtxRef.current,
-          canSplit:curve=>{
-            const id=curve.id;
-            return !!id && superLines.owns(documentStore.session,curve) &&
-              !hiddenCurveIdsRef.current.includes(id) && !lockedCurveIdsRef.current.includes(id) &&
-              !blockObjectMapRef.current.has(id) && !groupsRef.current.some(g=>g.ids.includes(id)) &&
-              !historyLinksRef.current.has(id) && !Array.from(historyLinksRef.current.values()).includes(id) &&
-              !clippingPlaneRef.current.enabled && !clippingSectionsRef.current.some(section=>section.enabled) &&
-              layersRef.current.some(l=>l.name===curve.layer&&!l.layerHidden&&!l.layerLocked);
-          },
-          modelIds:()=>new Set([...allMeshesNow(),...(resultRef.current?.curves??[]),
-            ...blockInstancesRef.current,...annotationsRef.current,...sceneLightsRef.current,...clippingSectionsRef.current,
-            ...referenceImagesRef.current,...documentStore.getSnapshot().cadLineReferences].flatMap(o=>o.id ? [o.id] : [])
-            .concat(deletedMeshIdsRef.current,[...blockObjectMapRef.current.keys()])),
-          makeDividerEditor:makeDividerEditor.current,
-          readCurves:()=>sceneCurvesRef.current, readMeshes:()=>sceneMeshesRef.current, readArch:()=>archPropsMapRef.current,
-          uniqueCurveName, uniqueMeshName, commit, log,
-          setSession:next=>{interactiveSessionRef.current=next;setInteractiveSession(next);},
-          created:(id,curve)=>{lastCreatedIdsRef.current=[id];lastCurveRef.current=curve;},
-          committed:()=>{lastInteractiveCommitAtRef.current=performance.now();},
-        },pencil,outcome,edgeReceipt,rimReceipt);
-        if(!next)return;
-        outcome=next;
       }
       let authoredRectangle:readonly Vec3[]|undefined;
       const rectangleFace = interactiveSessionRef.current?.sketchRectangleFace;
@@ -2814,7 +2765,7 @@ export default function App() {
         log("result", `${commandName} complete.`);
       }
     },
-    [allMeshesNow, arraySources, refuseRectangleLegacyEdit, attachAndSyncNewBlockObjects, readOrdinaryScale, bakeTransformed, commit, commitArray, commitLinearArray, devRectangleRegions, documentStore, log, prepareMove, pushHistory, publishPatch, superLines, takeSnapshot, uniqueCurveName, uniqueMeshName],
+    [allMeshesNow, arraySources, refuseRectangleLegacyEdit, attachAndSyncNewBlockObjects, readOrdinaryScale, bakeTransformed, commit, commitArray, commitLinearArray, devRectangleRegions, documentStore, log, prepareMove, pushHistory, publishPatch, takeSnapshot, uniqueCurveName, uniqueMeshName],
   );
   const { beginInteractiveSession } = useCommandSessionStart({
     documentStore, setActivePrompt, setLastCommand, setInteractiveSession, setHoverPoint,
@@ -2914,10 +2865,8 @@ export default function App() {
         applyInteractiveOutcome(pick(session,line,point));
         return;
       }
-      const pencil=session.sketchPencil ? snap as {pencilEdge?:SuperLineEdgeReceipt;pencilRim?:PencilSurfaceRimHit}|null|undefined : undefined;
       applyInteractiveOutcome(
         applyInteractivePoint(session, point, activeLayerRef.current, allMeshesNow(), rhinoOptionsRef.current.units),
-        pencil?.pencilEdge,isRectanglePencilRimHit(pencil?.pencilRim)?pencil.pencilRim:undefined,
       );
     },
     [allMeshesNow, applyInteractiveOutcome, exactContour.pick, exactAngle, exactLine, exactMove, finishLocalComponent],
@@ -4534,7 +4483,7 @@ export default function App() {
   }, [lineStartGate]);
   const cancelInteractiveStep = useCallback(() => {
     const interactive=interactiveSessionRef.current;
-    if (interactive?.sketchPencil && interactive.pickedPoints.length===0) {
+    if (interactive?.exactPencilReset && interactive.pickedPoints.length===0) {
       cancelInteractiveSession(rhinoOptionsRef.current.appearance.language==="zh-CN"
         ? "SuperLine：已返回选择。" : "SuperLine: returned to Select.",true);
     } else escapeInteractiveSession();
@@ -4658,10 +4607,10 @@ export default function App() {
   }, []);
   const startSketchPullFromToolbar = useCallback(() => sketchPullViewport.current?.(), []);
 
-  const regionPilot=devRectangleRegions||splitPreference.enabled;
+  const regionPilot=devRectangleRegions;
   // The same user gesture can enable the pilot and target an authored face.
   // Keep both adapters available on the first paint, without a chunk-readiness gap.
-  const regionsStillEnabled=()=>devRectangleRegions || (splitPreference.enabled&&superLineFaceSplitPreference()===splitPreference);
+  const regionsStillEnabled=()=>devRectangleRegions;
   const sketchRectangleEditable=(source:TriMeshData)=>{
     const layer=layersRef.current.find(l=>l.name===source.layer);
     return Boolean(layer && !layer.layerHidden && !layer.layerLocked && !hiddenMeshIdsRef.current.includes(source.id) &&
@@ -5152,7 +5101,7 @@ export default function App() {
     if (name === previous) return; activeLayerVersion.current++;
     // This panel change is not a document transaction. Retire the stroke
     // now so a second layer click cannot restore its original layer lease.
-    if (interactiveSessionRef.current?.sketchPencil) escapeInteractiveSession();
+    if (interactiveSessionRef.current?.exactPencilReset) escapeInteractiveSession();
     const facePlane = interactiveSessionRef.current?.facePlane;
     if (facePlane && !facePlane.current()) {
       cancelInteractiveSession(lang === "zh-CN"
@@ -5407,7 +5356,7 @@ export default function App() {
               if(nativeMaterials.armed){nativeMaterials.stop();return;}
               if(sketchUpObjectPaintLease.current){stopSketchUpObjectPaint();return;}
               // Select leaves the Pencil tool; Esc only clears its pending stroke.
-              if (interactiveSessionRef.current?.sketchPencil) cancelInteractiveSession();
+              if (interactiveSessionRef.current?.exactPencilReset) cancelInteractiveSession();
               else if (interactiveSession || activePrompt) handleEscape();
             }}
             onLayers={() => showSketchUpTraySection("layers")}
@@ -6039,7 +5988,7 @@ export default function App() {
 
       {/* ======================= Status bar ======================= */}
       {interactionProfile === "sketchup" ? <Suspense fallback={null}><SketchupStatus language={lang}
-        prompt={viewportSession?.sketchPencil && lang==="zh-CN"
+        prompt={viewportSession?.exactPencilReset && lang==="zh-CN"
           ? viewportSession.pickedPoints.length ? "SuperLine：请选择终点。" : "SuperLine：请选择起点。"
           : viewportSession?.prompt ?? activePrompt?.spec.prompt}
         status={logs[logs.length - 1]?.text}

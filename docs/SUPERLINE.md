@@ -1,0 +1,89 @@
+# SuperLine · SketchUp profile · Refs #715
+
+Accepted product specification, not a completion report. The authority for edits is
+KernelSessionV2 (tomo.brep/2) on native and WASM. The viewport sends world picks
+and topology handles, renders derived buffers and owns no fallback geometry.
+
+## Contract and implementation order
+
+- S0–S3. One accepted stroke is one reversible kernel transaction including intersections,
+  overlap normalization, splitting and bounded region discovery across commands.
+  Preserve loose ends. Only real 3D contacts count. Close on arbitrary planes, reuse
+  existing boundaries, discover every minimal cell including self-crossings. Inner
+  loops yield editable inserts and trimmed surrounding faces. A deleted region
+  remains void until explicitly retraced. Erase a divider to heal coplanar faces.
+- S4. SketchUp L, Line, SuperLine and pencil share continuous click/drag drawing.
+  Closure resets the start. Escape drops the pending segment then exits. Space
+  selects. Camera motion preserves the gesture. Axis keys right/left/up, down for
+  parallel/perpendicular, Shift hold, Alt cycle, hover inference, point/edge/face
+  snaps, occlusion and X-Ray. Explicit constraint wins. Display inferred color,
+  guides, dimension, cut points and candidate regions. Accept unit lengths,
+  absolute and relative coordinates. Amend the latest stroke before the next pick.
+- S5–S7. Preserve closed solids; allow attached sheets via cross-shell associations.
+  Identify sealed shells, inherit orientation, UV, material and references. On heal
+  prefer larger area then stable ID. Preserve independent neighbors through extrusion,
+  recess and through-cut. Linked vertex/edge move, auto-fold, connected selection,
+  component propagation. Real curves participate. Straight chords by default,
+  explicit on-surface and projection tools for curved trims. Hidden geometry excluded,
+  locked and out-of-context geometry reference only. Respect groups and active layer.
+- S8. Share the exact document with Rhino. Preserve legacy data, never infer exactness
+  from tessellation. Reopen with topology intact. Serialize confirmed input, discard
+  stale previews. One history entry per stroke. Use local spatial queries and incremental
+  changes. No arbitrary polygon count or world-axis limits. Distinguish snap pixels
+  from model tolerance. Geometry failure leaves the session intact.
+- S9. Verify native and WASM, then real Chromium gestures. Log hardware, model, versions
+  and p95. Targets 60 FPS, snap 16 ms, line 50 ms, closure 100 ms; test 100k and 1M edges.
+
+## Acceptance scenarios
+
+T01 separate strokes close; T02 pentagram; T03 floor-plan partitions; T04 through-window;
+T05 nested frames; T06 pitched roof; T07 folded roof; T08 floor/wall junction;
+T09 canopy; T10 arch; T11 cylindrical curtain wall; T12 linked components;
+T13 erase/heal; T14 undo/redo compound partition; T15 reopen and edit;
+T16 Rhino round-trip; T17 large model; T18 six-sided shell recognition.
+
+## Reproducing the second-stage checks
+
+Use a blank document in the SketchUp profile. Select Top in the view menu,
+press L without clicking the canvas first, then draw a rectangle. Pause at
+the first point before closing it. The blue candidate must leave three
+committed curves and three undo steps. Click to publish one four-edge face.
+A diagonal between opposite endpoints gives two faces sharing one edge.
+Delete the divider, then undo and redo. Expect one, two, then one face.
+
+Draw a second rectangle. Use two vertical and two horizontal dividers,
+pressing Escape once between cuts. Expect 2, 3, 6, then 9 faces and 24 edges.
+Switch to Perspective and pull only the middle cell. The open shell should
+have 13 faces and 32 edges. Retain the 16 original vertices and add four
+cap vertices. Undo, redo, save the project, open it in a fresh session and
+undo the pull. A diagonal across one cell should give 10 faces and 25 edges.
+
+With a loose line, type a new length without moving the pointer. Repeat,
+then move the pointer in a different direction and type the next length.
+The revision for each correction should be reversible. The new line starts
+at the corrected endpoint. A stroke already split or consumed into a face
+does not yet support length correction.
+
+For a solid test, close a cube of side 6 and split a face along its diagonal.
+Pull the half-face by 2, undo and recess by 2. The expected volumes are
+252 and 180. Separately draw a centered square of side 2 in an uncut face
+and push it to the opposite face. Expect volume 192, two trimmed faces,
+four tunnel walls and a twin on every coedge.
+
+### Performance measurement
+
+Measure sparse edits separately from global intersections. The background
+fixture uses 1,000 segments per degree-one curve. Point j on curve i is
+(j / 20, i / 50 + 0.005 × (j mod 2), 0) in model metres for j from 0 to
+1,000. Confirm 100,100 or 1,001,000 displayed vertices before timing.
+Use a separate area of the viewport for 20 four-stroke rectangles. Record
+pointer release to receipt of the matching committed delta, keeping the
+60 open and 20 closing strokes separate. This does not measure final
+presentation or prove the frame-rate target.
+
+### Remaining coverage
+
+Curved trims on cylinders, cross-shell attachments, linked components,
+deleted-region intent, material conflicts, automatic folding and sustained
+large-model frame rate remain open. A successful geometric partition alone
+does not establish connected edit semantics across separate bodies.

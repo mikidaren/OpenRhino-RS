@@ -8,7 +8,7 @@ type Operation = typeof operations[number];
 const opensDocument = (op: Operation) => op === "open" || op === "stage_open";
 const passiveRead = (op: Operation) => op==="discard_dxf" || op==="review_dxf" || op === "inspect_mass_properties" || op === "export_exact" || op === "query_offset_preview_side";
 const executesCommand = (op: Operation) => op==="accept_dxf" || op === "execute" || op === "extrude_profile" || op === "loft_sections" || op === "planar_srf" || op === "bake_blueprint_exact" || op === "copy_bodies_translated";
-type Header = { documentId: string; op: Operation; expectedRevision?: number; surface?:SurfacePreparationTargetV2 };
+type Header = { pencilRead?:boolean; documentId: string; op: Operation; expectedRevision?: number; surface?:SurfacePreparationTargetV2 };
 type Fault = "invalidRequest" | "invalidReply" | "staleRevision" | "busy" | "cancelled" |
   "timedOut" | "kernelUnavailable" | "documentQuarantined" | "documentNotOpen" | "documentAlreadyOpen";
 export type KernelSessionV2TransportReceipt =
@@ -24,7 +24,7 @@ const isRevision = (value: unknown): value is number =>
 
 function parseHeader(input: string): Header | undefined {
   try {
-    const { protocolVersion, documentId, op, expectedRevision, archive, feature } = JSON.parse(input);
+    const { protocolVersion, documentId, op, expectedRevision, archive, feature, pencil } = JSON.parse(input);
     if (protocolVersion !== 2 || typeof documentId !== "string" || !documentId.trim() ||
         !operations.includes(op) ||
         (opensDocument(op) ? expectedRevision !== undefined : !isRevision(expectedRevision)) ||
@@ -44,7 +44,7 @@ function parseHeader(input: string): Header | undefined {
       }
       return {documentId,op,expectedRevision,surface};
     }
-    return { documentId, op, expectedRevision };
+    return { documentId, op, expectedRevision, pencilRead:op==="read" && pencil?.type==="super_line" };
   } catch { return; }
 }
 
@@ -156,7 +156,7 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
     // These Rust operations do not mutate. Leave the slot open for authoring
     // and retirement (New must be able to close the previous registry entry),
     // even while the old host is still preparing an export.
-    const passive = checkpointRead || passiveRead(h.op);
+    const passive = checkpointRead || h.pencilRead===true || passiveRead(h.op);
     const uncertain = !passive;
     if (!passive) busy.add(h.documentId);
     const requestId = ++id;

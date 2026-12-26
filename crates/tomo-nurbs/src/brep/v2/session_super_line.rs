@@ -1,0 +1,908 @@
+//! Stroke edits use the same draft, preview lease and history as other V2 commands.
+use super::*;
+use crate::brep::v2::{
+    sweep_extrude::{create_planar_srf, PlanarProfile, ProfileSegment},
+    PCurve2D, Surface3D,
+};
+use tomo_geom::Plane;
+#[path = "stroke_arc.rs"]
+mod arc;
+#[path = "stroke_graph.rs"]
+mod graph;
+#[path = "stroke_layer.rs"]
+mod layer;
+#[path = "stroke_pull.rs"]
+mod pull;
+#[path = "stroke_scope.rs"]
+mod scope;
+pub(super) use scope::StrokeIndex;
+#[path = "stroke_seal.rs"]
+mod seal;
+#[path = "stroke_partition.rs"]
+mod sew;
+use graph::{boundary, Graph, P};
+const T: f64 = GEOMETRY_TOLERANCE;
+fn xyz(v: Vec3) -> P {
+    [v.x, v.y, v.z]
+}
+fn v([x, y, z]: P) -> Vec3 {
+    Vec3::new(x, y, z)
+}
+fn bad(reason: &str) -> KernelSessionErrorV2 {
+    BrepV2Error::InvalidParameter {
+        field: "super_line",
+        reason: reason.into(),
+    }
+    .into()
+}
+
+struct Sheet {
+    face: usize,
+    id: EntityIdV2,
+    rings: Vec<Vec<Vec3>>,
+    normal: Vec3,
+}
+impl Sheet {
+    fn read(id: &EntityIdV2, b: &BrepBodyV2, index: usize) -> Option<Self> {
+        let face = &b.faces[index];
+        let Surface3D::Plane { frame } = face.surface else {
+            return None;
+        };
+        let mut rings = vec![];
+        for lid in std::iter::once(face.outer_loop.as_ref()?).chain(&face.inner_loops) {
+            let r = b.loops.iter().find(|r| &r.id == lid)?;
+            let mut pts = vec![];
+            for cid in &r.coedges {
+                let c = b.coedges.iter().find(|c| &c.id == cid)?;
+                let PCurve2D::Line { start: [u, w], .. } = c.pcurve else {
+                    return None;
+                };
+                pts.push(
+                    b.placement
+                        .world_point(frame.origin + frame.x_axis * u + frame.y_axis * w)
+                        .ok()?,
+                );
+            }
+            rings.push(pts);
+        }
+        Some(Self {
+            face: index,
+            id: id.clone(),
+            rings,
+            normal: b.placement.world_vector(frame.normal).ok()?,
+        })
+    }
+    fn contains(&self, p: Vec3) -> bool {
+        self.rings
+            .iter()
+            .fold(false, |inside, ring| inside ^ self.inside_ring(ring, p))
+    }
+    fn inside_ring(&self, ring: &[Vec3], p: Vec3) -> bool {
+        let origin = self.rings[0][0];
+        if (p - origin).dot(self.normal).abs() > T {
+            return false;
+        }
+        let x = (self.rings[0][1] - origin).normalize();
+        let y = self.normal.cross(x);
+        let mut inside = false;
+        for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+            let (u, w) = (a - p, b - p);
+            let (ay, by) = (u.dot(y), w.dot(y));
+            if (ay > 0.) != (by > 0.) && u.dot(x) + (w - u).dot(x) * ay / (ay - by) > 0. {
+                inside = !inside
+            }
+        }
+        inside
+    }
+}
+fn planar(id: String, rings: &[Vec<Vec3>], normal: Vec3) -> Result<(BrepBodyV2, Plane)> {
+    let origin = rings[0][0];
+    let x_axis = (rings[0][1] - origin).normalize();
+    let y_axis = normal.cross(x_axis).normalize();
+    let frame = Plane {
+        origin,
+        x_axis,
+        y_axis,
+        normal,
+    };
+    let uv = |p: Vec3| [(p - origin).dot(x_axis), (p - origin).dot(y_axis)];
+    let segments = |r: &Vec<Vec3>| {
+        r.iter()
+            .zip(r.iter().cycle().skip(1))
+            .map(|(&a, &b)| ProfileSegment::Line {
+                start: uv(a),
+                end: uv(b),
+            })
+            .collect()
+    };
+    let profile = PlanarProfile {
+        frame,
+        outer: segments(&rings[0]),
+        holes: rings[1..].iter().map(segments).collect(),
+    };
+    Ok((create_planar_srf(BodyId(id), &profile, T)?, frame))
+}
+// New coplanar cells connected by a full edge belong to one open shell.
+// Vertex-only contacts and folds belong to different charts.
+struct Patch {
+    normal: Vec3,
+    edges: BTreeSet<(usize, usize)>,
+    cells: Vec<sew::Rings>,
+}
+impl Patch {
+    fn build(self, id: String) -> Result<KernelEntityV2> {
+        let (mut body, frame) = planar(id.clone(), &self.cells[0], self.normal)?;
+        if self.cells.len() == 1 {
+            return Ok(KernelEntityV2::Body { body });
+        }
+        let sheet = Sheet::read(&EntityIdV2(id.clone()), &body, 0)
+            .ok_or_else(|| bad("Missing planar stroke chart."))?;
+        let face = &mut body.faces[0];
+        for &p in self.cells.iter().flatten().flatten() {
+            for (axis, range) in [
+                (frame.x_axis, &mut face.domain.u),
+                (frame.y_axis, &mut face.domain.v),
+            ] {
+                let t = (p - frame.origin).dot(axis);
+                range.min = range.min.min(t);
+                range.max = range.max.max(t);
+            }
+        }
+        let parts = sew::Partition::from([(0, self.cells)]);
+        Ok(KernelEntityV2::Body {
+            body: sew::partition(&body, &[sheet], &parts, &id, vec![])?,
+        })
+    }
+}
+
+impl KernelSessionV2 {
+    /// Compute the changed cells and cut segments for a hover. This read
+    /// neither allocates entity identities nor replaces a tool preview.
+    pub fn pencil_candidates(
+        &self,
+        command: KernelCommandV2,
+    ) -> Result<Vec<(EntityIdV2, Arc<KernelEntityV2>)>> {
+        if !matches!(command, KernelCommandV2::SuperLine { .. }) {
+            return Err(bad("Expected a pencil stroke."));
+        }
+        let Some(edit) = self.prepare(command)? else {
+            return Ok(vec![]);
+        };
+        self.check_document_geometry_edit(&edit)?;
+        // The transient rubber band already shows an isolated straight line.
+        if matches!(edit.records.as_slice(),[r] if r.before.is_none() && matches!(r.after.as_deref(),Some(KernelEntityV2::Curve{..})))
+        {
+            return Ok(vec![]);
+        }
+        Ok(edit
+            .records
+            .into_iter()
+            .filter_map(|r| r.after.map(|e| (r.id, e)))
+            .collect())
+    }
+
+    pub(super) fn prepare_super_line(
+        &self,
+        id: EntityIdV2,
+        start: Vec3,
+        end: Vec3,
+        layer: Option<session_document::DocumentIdV2>,
+        object_id: Option<session_document::DocumentIdV2>,
+        previous: Option<EntityIdV2>,
+    ) -> Result<Option<EntityEdit>> {
+        if distance(start, end)? <= T {
+            return Err(bad("Choose distinct endpoints."));
+        }
+        valid_id(&id.0, "stroke")?;
+        if self.allocated.contains(&id) {
+            return Err(KernelSessionErrorV2::DuplicateEntity(id));
+        }
+        let binding = layer::Binding::read(self, layer, object_id)?;
+        // A measurement correction can replace a loose last segment. Once a
+        // stroke has changed other topology, its fragments are not a handle.
+        if let Some(old) = &previous {
+            let last = self
+                .undo
+                .last()
+                .ok_or_else(|| bad("No stroke to resize."))?;
+            let mut outputs = last.records.iter().filter(|r| r.after.is_some());
+            let Some(row) = outputs
+                .next()
+                .filter(|r| r.id == *old && r.before.is_none())
+            else {
+                return Err(bad("Select the most recent loose stroke."));
+            };
+            if outputs.next().is_some()
+                || binding.as_ref().is_some_and(|b| !b.mergeable.contains(old))
+            {
+                return Err(bad("Cannot resize a divided stroke."));
+            }
+            let Some(KernelEntityV2::Curve {
+                curve: Curve3D::Line { start: a, end: b },
+                ..
+            }) = row.after.as_deref()
+            else {
+                return Err(bad("The stroke has already formed a face."));
+            };
+            let other = if (*a - start).length() <= T {
+                *b
+            } else if (*b - start).length() <= T {
+                *a
+            } else {
+                return Err(bad("The stroke anchor changed."));
+            };
+            let axis = (other - start).normalize();
+            if (end - start).dot(axis) <= T || (end - start).cross(axis).length() > T {
+                return Err(bad("A length edit must preserve the stroke direction."));
+            }
+            if (end - other).length() <= T {
+                return Ok(None);
+            }
+        }
+        let mut lines = vec![];
+        let mut loose = vec![];
+        let mut sheets = vec![];
+        let mut arcs = vec![];
+        for eid in scope::connected(self, binding.as_ref(), start, end)? {
+            if previous.as_ref() == Some(&eid) {
+                continue;
+            }
+            let entity = self.entities[&eid].as_ref();
+            match entity {
+                KernelEntityV2::Curve {
+                    curve: Curve3D::Line { start, end },
+                    ..
+                } => {
+                    loose.push(eid.clone());
+                    lines.push([xyz(*start), xyz(*end)])
+                }
+                // Each nonempty degree-one knot span is exactly the segment
+                // joining its controls, including for positive rational weights.
+                KernelEntityV2::Curve {
+                    curve: Curve3D::NurbsCurve { curve },
+                    ..
+                } if curve.degree == 1 => {
+                    for (i, pair) in curve.control_points.windows(2).enumerate() {
+                        if curve.knots[i + 1] < curve.knots[i + 2] {
+                            loose.push(eid.clone());
+                            lines.push([xyz(pair[0].pos), xyz(pair[1].pos)]);
+                        }
+                    }
+                }
+                KernelEntityV2::Curve { curve, .. } => {
+                    if let Some(cut) = arc::Cut::intersect(eid, curve, start, end) {
+                        arcs.push(cut)
+                    }
+                }
+                KernelEntityV2::Body { body } => {
+                    if let Some(panels) = (0..body.faces.len())
+                        .map(|i| Sheet::read(&eid, body, i))
+                        .collect::<Option<Vec<_>>>()
+                    {
+                        sheets.extend(panels)
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut owner = vec![None; lines.len()];
+        for (idx, s) in sheets.iter().enumerate() {
+            for r in &s.rings {
+                for (&a, &b) in r.iter().zip(r.iter().cycle().skip(1)) {
+                    lines.push([xyz(a), xyz(b)]);
+                    owner.push(Some(idx));
+                }
+            }
+        }
+        let g = Graph::build(
+            &lines,
+            [xyz(start), xyz(end)],
+            T,
+            arcs.iter().flat_map(arc::Cut::points),
+        );
+        let mut removed: BTreeSet<_> = previous.into_iter().collect();
+        let mut created = vec![];
+        let mut used = BTreeSet::new();
+        let name = |i: usize| {
+            if i == 0 {
+                id.0.clone()
+            } else {
+                format!("{}:{}", id.0, i)
+            }
+        };
+        let mut partition = sew::Partition::new();
+        let mut inserts: BTreeMap<usize, Vec<Vec<Vec3>>> = BTreeMap::new();
+        let mut patches: Vec<Patch> = vec![];
+        for ring in &g.cells {
+            let keys = boundary(ring);
+            let points: Vec<_> = ring.iter().map(|&i| v(g.pts[i])).collect();
+            let origin = points[0];
+            let normal = points
+                .iter()
+                .zip(points.iter().cycle().skip(1))
+                .fold(Vec3::new(0., 0., 0.), |sum, (&a, &b)| {
+                    sum + (a - origin).cross(b - origin)
+                })
+                .normalize();
+            let mut parts = vec![points];
+            // A boundary in the interior of a sheet partitions that sheet. A detached
+            // closed loop instead adds one inner trim and an independently editable face.
+            let mut host = None;
+            let mut duplicate = false;
+            let mut crosses_void = false;
+            for (i, s) in sheets.iter().enumerate() {
+                if s.normal.cross(normal).length() > T
+                    || ((s.rings[0][0] - origin).dot(normal)).abs() > T
+                {
+                    continue;
+                }
+                let shared = |e: &(usize, usize)| g.edges[e].iter().any(|&j| owner[j] == Some(i));
+                if keys.iter().all(shared) {
+                    duplicate = true;
+                    break;
+                }
+                let interior = keys
+                    .iter()
+                    .filter(|e| !shared(e))
+                    .any(|&(a, b)| s.contains((v(g.pts[a]) + v(g.pts[b])) * 0.5));
+                if !interior {
+                    // A stroke across a trim also bounds cycles on the empty
+                    // side of the rim. Only an actual insert can own those cells.
+                    if keys.iter().any(shared) && s.rings.len() > 1 {
+                        crosses_void |= keys.iter().filter(|e| !shared(e)).any(|&(a, b)| {
+                            let mid = (v(g.pts[a]) + v(g.pts[b])) * 0.5;
+                            s.rings[1..].iter().any(|r| s.inside_ring(r, mid))
+                        });
+                    }
+                    continue;
+                }
+                host = Some(i);
+                if keys.iter().any(shared) {
+                    let cell = Sheet {
+                        face: 0,
+                        id: id.clone(),
+                        rings: parts.clone(),
+                        normal,
+                    };
+                    for hole in &s.rings[1..] {
+                        if !hole
+                            .iter()
+                            .any(|p| cell.rings[0].iter().any(|q| (*p - *q).length() <= T))
+                            && cell.contains(hole[0])
+                        {
+                            parts.push(hole.clone())
+                        }
+                    }
+                } else {
+                    inserts.entry(i).or_default().push(parts[0].clone());
+                }
+            }
+            if duplicate || (host.is_none() && crosses_void) {
+                continue;
+            }
+            used.extend(keys.iter().copied());
+            if let Some(i) = host {
+                partition.entry(i).or_default().push(parts)
+            } else {
+                let mut patch = Patch {
+                    normal,
+                    edges: keys.into_iter().collect(),
+                    cells: vec![parts],
+                };
+                for i in (0..patches.len()).rev() {
+                    let other = &patches[i];
+                    if other.normal.cross(normal).length() <= T
+                        && !other.edges.is_disjoint(&patch.edges)
+                        && other
+                            .cells
+                            .iter()
+                            .flatten()
+                            .flatten()
+                            .all(|p| (*p - origin).dot(normal).abs() <= T)
+                    {
+                        let joined = patches.remove(i);
+                        patch.edges.extend(joined.edges);
+                        patch.cells.extend(joined.cells);
+                    }
+                }
+                patches.push(patch)
+            }
+        }
+        for patch in patches {
+            created.push(patch.build(name(created.len()))?)
+        }
+        for (i, holes) in inserts {
+            let s = &sheets[i];
+            let mut rings = s.rings.clone();
+            rings.extend(holes);
+            partition.entry(i).or_default().insert(0, rings);
+        }
+        for cut in arcs {
+            if cut.apply(&g, &mut used, &mut created, &name)? {
+                removed.insert(cut.id);
+            }
+        }
+        let mut count = vec![0; lines.len()];
+        for sources in g.edges.values() {
+            for &j in sources {
+                count[j] += 1;
+            }
+        }
+        // A T-junction on a rim must survive beyond this single gesture.
+        // Store the new boundary vertex even before there is a second cell.
+        let mut cuts: BTreeMap<EntityIdV2, Vec<Vec3>> = BTreeMap::new();
+        for (&(a, b), sources) in &g.edges {
+            for &j in sources {
+                if count[j] < 2 {
+                    continue;
+                }
+                if let Some(i) = owner[j] {
+                    let s = &sheets[i];
+                    cuts.entry(s.id.clone())
+                        .or_default()
+                        .extend([v(g.pts[a]), v(g.pts[b])]);
+                    partition.entry(i).or_insert_with(|| vec![s.rings.clone()]);
+                }
+            }
+        }
+        for (&e, sources) in &g.edges {
+            let covered = used.contains(&e) || sources.iter().any(|&j| owner[j].is_some());
+            for &j in sources.iter().filter(|&&j| j < loose.len()) {
+                if covered || count[j] > 1 {
+                    removed.insert(loose[j].clone());
+                }
+            }
+        }
+        // Retire a touched curve as a unit. Re-emit all its unconsumed spans,
+        // even those encountered before the intersection in graph order.
+        for (&e, sources) in &g.edges {
+            let covered = used.contains(&e) || sources.iter().any(|&j| owner[j].is_some());
+            let emit = sources
+                .iter()
+                .all(|&j| j < loose.len() && removed.contains(&loose[j]));
+            if emit && !covered {
+                let (a, b) = e;
+                created.push(KernelEntityV2::Curve {
+                    id: EntityIdV2(name(created.len())),
+                    curve: Curve3D::Line {
+                        start: v(g.pts[a]),
+                        end: v(g.pts[b]),
+                    },
+                });
+            }
+        }
+        let mut records = vec![];
+        for key in partition
+            .keys()
+            .map(|i| sheets[*i].id.clone())
+            .collect::<BTreeSet<_>>()
+        {
+            let source = self.body(&key)?;
+            let body = sew::partition(
+                source,
+                &sheets,
+                &partition,
+                &id.0,
+                cuts.remove(&key).unwrap_or_default(),
+            )?;
+            self.check_new_topology(source, &body)?;
+            records.push(RecordDelta {
+                before: Some(self.entities[&key].clone()),
+                id: key,
+                after: Some(Arc::new(KernelEntityV2::Body { body })),
+            });
+        }
+        if created.iter().any(|e| e.body().is_some()) {
+            seal::close(
+                self,
+                &sheets,
+                binding.as_ref(),
+                &mut created,
+                &mut records,
+                &mut removed,
+            )?;
+        }
+        if !created.is_empty() {
+            records.extend(self.prepare_entity_batch(created.into_iter())?.records)
+        }
+        if records.is_empty() && removed.is_empty() {
+            return Ok(None);
+        }
+        let mut edit = EntityEdit {
+            records,
+            authored_evolution: None,
+            document: None,
+            document_before: None,
+            document_mutation: false,
+            document_batch: false,
+            mixed_witness: None,
+        };
+        for key in removed {
+            edit.records.push(RecordDelta {
+                before: Some(self.entities[&key].clone()),
+                id: key,
+                after: None,
+            });
+        }
+        if let Some(binding) = binding {
+            binding.apply(self, &mut edit)?
+        }
+        Ok(Some(edit))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn last_stroke_seals_a_skew_prism_and_undo_restores_the_sheets() {
+        for delta in [Vec3::new(0., 0., 6.), Vec3::new(1., -2., -5.)] {
+            let mut s = KernelSessionV2::new("shell").unwrap();
+            let p = |x, y| Vec3::new(x, y, 0.);
+            let base = [p(0., 0.), p(6., 0.), p(6., 6.), p(0., 6.)];
+            for i in 0..4 {
+                stroke(&mut s, i, base[i], base[(i + 1) % 4]);
+            }
+            for (i, &q) in base.iter().enumerate() {
+                stroke(&mut s, 4 + i, q, q + delta);
+            }
+            for i in 0..3 {
+                stroke(&mut s, 8 + i, base[i] + delta, base[i + 1] + delta);
+            }
+            let before = s.entities.clone();
+            stroke(&mut s, 11, base[3] + delta, base[0] + delta);
+            assert_eq!(s.entities().count(), 1);
+            let b = s.entities().next().unwrap().1.body().unwrap();
+            assert_eq!(b.shells[0].kind, crate::brep::v2::ShellKind::Outer);
+            assert_eq!((b.vertices.len(), b.edges.len(), b.faces.len()), (8, 12, 6));
+            assert!(b.coedges.iter().all(|c| c.twin.is_some()));
+            s.execute(KernelCommandV2::Undo {}).unwrap();
+            assert_eq!(s.entities, before);
+            s.execute(KernelCommandV2::Redo {}).unwrap();
+            assert_eq!(counts(&s), (6, 0));
+        }
+    }
+    #[test]
+    fn solid_partition_preserves_the_shell() {
+        let mut s = KernelSessionV2::new("box").unwrap();
+        let body = primitives::create_box(
+            BodyId("box".into()),
+            RigidPlacement::try_from(Plane::xy()).unwrap(),
+            8.,
+            6.,
+            4.,
+        )
+        .unwrap();
+        s.import_entities_atomic_at(0, vec![KernelEntityV2::Body { body: body.clone() }])
+            .unwrap();
+        let key = EntityIdV2("box".into());
+        stroke(&mut s, 0, Vec3::new(2., 0., 4.), Vec3::new(5., 6., 4.));
+        let b = s.body(&key).unwrap();
+        assert_eq!(b.faces.len(), 7);
+        assert_eq!(b.edges.len(), 15);
+        assert!(b.coedges.iter().all(|c| c.twin.is_some()));
+        assert_eq!(b.shells[0].kind, crate::brep::v2::ShellKind::Outer);
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(s.body(&key).unwrap(), &body);
+    }
+    #[test]
+    fn layer_stroke_replay() {
+        use session_document::*;
+        let mut s = KernelSessionV2::new("layers").unwrap();
+        let uid = |i: u32| DocumentIdV2(format!("00000000-0000-0000-0000-{i:012x}"));
+        let layer = DocumentLayerV2 {
+            id: uid(20),
+            name: "Walls".into(),
+            parent: None,
+            material: None,
+            color: [0; 4],
+            plot_color: [0; 4],
+            plot_weight_mm: 0.25,
+            visible: true,
+            locked: false,
+            expanded: true,
+        };
+        s.execute(KernelCommandV2::DocumentEdit {
+            edit: DocumentEditV2::Initialize(layer),
+        })
+        .unwrap();
+        let p = [point(0., 0.), point(4., 0.), point(0., 4.)];
+        for i in 0..3 {
+            s.execute(KernelCommandV2::SuperLine {
+                id: EntityIdV2(format!("sl{i}")),
+                start: p[i],
+                end: p[(i + 1) % 3],
+                layer: Some(uid(20)),
+                object_id: Some(uid(100 + i as u32)),
+            })
+            .unwrap();
+        }
+        assert_eq!(counts(&s), (1, 0));
+        assert_eq!(s.document.as_ref().unwrap().graph().objects.len(), 1);
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(s.document.as_ref().unwrap().graph().objects.len(), 2);
+    }
+    #[test]
+    fn chained_divider_reuses_boundary_contact() {
+        for endpoint in [point(3., 6.), point(6., 3.)] {
+            let mut s = KernelSessionV2::new("bent").unwrap();
+            square(&mut s, 0, 0., 6.);
+            stroke(&mut s, 4, point(0., 3.), point(3., 2.));
+            assert_eq!(counts(&s), (1, 1));
+            stroke(&mut s, 5, point(3., 2.), endpoint);
+            assert_eq!(counts(&s), (2, 0));
+        }
+    }
+    #[test]
+    fn stroke_across_an_opening_preserves_the_void() {
+        let mut s = KernelSessionV2::new("opening").unwrap();
+        let p = |x, y| Vec3::new(x, y, 0.);
+        let rings = vec![
+            vec![p(0., 0.), p(6., 0.), p(6., 6.), p(0., 6.)],
+            vec![p(2., 2.), p(2., 4.), p(4., 4.), p(4., 2.)],
+        ];
+        let (body, _) = planar("rim".into(), &rings, Vec3::new(0., 0., 1.)).unwrap();
+        s.import_entities_atomic_at(0, vec![KernelEntityV2::Body { body: body.clone() }])
+            .unwrap();
+        stroke(&mut s, 0, p(0., 3.), p(6., 3.));
+        assert_eq!(counts(&s), (2, 1));
+        assert!(s.entities().any(|(_,e)| matches!(e,KernelEntityV2::Curve{curve:Curve3D::Line{start,end},..} if (*start==p(2.,3.) && *end==p(4.,3.))||(*start==p(4.,3.) && *end==p(2.,3.)))));
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(s.body(&EntityIdV2("rim".into())).unwrap(), &body);
+    }
+    #[test]
+    fn cut_through_filled_frame_and_grid() {
+        let mut s = KernelSessionV2::new("window").unwrap();
+        square(&mut s, 0, 0., 6.);
+        square(&mut s, 4, 2., 4.);
+        stroke(&mut s, 8, point(0., 3.), point(6., 3.));
+        assert_eq!(counts(&s), (4, 0));
+        let mut s = KernelSessionV2::new("grid").unwrap();
+        square(&mut s, 0, 0., 6.);
+        for (i, u) in [2., 4.].into_iter().enumerate() {
+            stroke(&mut s, 4 + 2 * i, point(u, 0.), point(u, 6.));
+            stroke(&mut s, 5 + 2 * i, point(0., u), point(6., u));
+        }
+        assert_eq!(counts(&s), (9, 0));
+    }
+    #[test]
+    fn erase_only_one_of_two_dividers() {
+        let mut s = KernelSessionV2::new("heal").unwrap();
+        square(&mut s, 0, 0., 6.);
+        for (i, x) in [2., 4.].into_iter().enumerate() {
+            stroke(&mut s, 4 + i, point(x, 0.), point(x, 6.))
+        }
+        let b = s.entities().next().unwrap().1.body().unwrap();
+        let edge = b
+            .coedges
+            .iter()
+            .find(|c| c.twin.is_some())
+            .unwrap()
+            .edge
+            .clone();
+        let target = crate::brep::v2::command::EdgeTargetV2 {
+            body: b.id.clone(),
+            edge,
+        };
+        s.execute(KernelCommandV2::HealEdge { target }).unwrap();
+        assert_eq!(counts(&s), (2, 0));
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(counts(&s), (3, 0));
+    }
+    #[test]
+    fn star_produces_six_cells() {
+        let mut s = KernelSessionV2::new("star").unwrap();
+        let p = |i: usize| {
+            let a = (i * 2 % 5) as f64 * std::f64::consts::TAU / 5.;
+            Vec3::new(a.cos(), a.sin(), 0.)
+        };
+        for i in 0..5 {
+            stroke(&mut s, i, p(i), p(i + 1))
+        }
+        assert_eq!(counts(&s), (6, 0));
+    }
+    fn point(x: f64, y: f64) -> Vec3 {
+        Vec3::new(x, y, x + 2. * y)
+    }
+    fn stroke(s: &mut KernelSessionV2, i: usize, a: Vec3, b: Vec3) {
+        let command = KernelCommandV2::SuperLine {
+            layer: None,
+            object_id: None,
+            id: EntityIdV2(format!("s{i}")),
+            start: a,
+            end: b,
+        };
+        let json = serde_json::to_string(&command).unwrap();
+        assert!(json.contains("super_line"));
+        s.execute(serde_json::from_str(&json).unwrap()).unwrap();
+    }
+    fn square(s: &mut KernelSessionV2, i: usize, a: f64, b: f64) {
+        let p = [point(a, a), point(b, a), point(b, b), point(a, b)];
+        for k in 0..4 {
+            stroke(s, i + k, p[k], p[(k + 1) % 4])
+        }
+    }
+    fn counts(s: &KernelSessionV2) -> (usize, usize) {
+        let faces = s.entities().filter(|(_, e)| e.body().is_some()).count();
+        (
+            s.entities()
+                .filter_map(|(_, e)| e.body())
+                .map(|b| b.faces.len())
+                .sum(),
+            s.entities().count() - faces,
+        )
+    }
+    #[test]
+    fn resize_last_line_reintersects_and_undo_restores_the_original() {
+        let mut s = KernelSessionV2::new("measure").unwrap();
+        stroke(&mut s, 0, point(2., -1.), point(2., 1.));
+        stroke(&mut s, 1, point(0., 0.), point(1., 0.));
+        let resize = |end| KernelCommandV2::ResizeSuperLine {
+            previous: EntityIdV2("s1".into()),
+            id: EntityIdV2("new".into()),
+            start: point(0., 0.),
+            end,
+            layer: None,
+            object_id: None,
+        };
+        assert!(s.execute(resize(point(1., 1.))).is_err());
+        assert_eq!(s.revision(), 2);
+        s.execute(resize(point(3., 0.))).unwrap();
+        assert_eq!(counts(&s), (0, 4));
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(counts(&s), (0, 2));
+        assert!(s.entities.contains_key(&EntityIdV2("s1".into())));
+        s.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(counts(&s), (0, 4));
+    }
+    #[test]
+    fn polyline_cut_keeps_tail_and_undo_restores_curve() {
+        let mut s = KernelSessionV2::new("poly").unwrap();
+        let id = EntityIdV2("wire".into());
+        let points = vec![point(0., 0.), point(4., 0.), point(4., 4.)];
+        s.execute(KernelCommandV2::Polyline {
+            id: id.clone(),
+            points: points.clone(),
+            closed: false,
+        })
+        .unwrap();
+        let before = s.entities[&id].clone();
+        stroke(&mut s, 0, point(3., 2.), point(5., 2.));
+        assert_eq!(counts(&s), (0, 5));
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(counts(&s), (0, 1));
+        assert_eq!(s.entities[&id], before);
+        stroke(&mut s, 1, points[2], points[0]);
+        assert_eq!(counts(&s), (1, 0));
+    }
+
+    #[test]
+    fn circular_strokes_keep_analytic_arcs_and_true_contacts() {
+        use crate::brep::v2::ParameterRange;
+        let p = |x, y| Vec3::new(x, y, 0.);
+        let placement = RigidPlacement::try_from(Plane::xy()).unwrap();
+        let circle = || {
+            let mut s = KernelSessionV2::new("circle").unwrap();
+            s.execute(KernelCommandV2::Circle {
+                id: EntityIdV2("ring".into()),
+                placement,
+                radius: 2.,
+            })
+            .unwrap();
+            s
+        };
+        let mut s = circle();
+        stroke(&mut s, 0, p(-3., 2.), p(3., 2.));
+        assert_eq!(counts(&s), (0, 3));
+        assert!(matches!(
+            s.entity(&EntityIdV2("ring".into())),
+            Some(KernelEntityV2::Curve {
+                curve: Curve3D::Circle { .. },
+                ..
+            })
+        ));
+        let mut s = circle();
+        stroke(&mut s, 0, Vec3::new(-3., 0., 1.), Vec3::new(3., 0., 1.));
+        assert_eq!(counts(&s), (0, 2));
+        let mut s = circle();
+        stroke(&mut s, 0, p(-3., 0.5), p(3., 0.5));
+        assert_eq!(counts(&s), (2, 2));
+        for b in s.entities().filter_map(|(_, e)| e.body()) {
+            assert!(b
+                .edges
+                .iter()
+                .any(|e| matches!(e.curve,Curve3D::Arc{radius,..} if radius==2.)));
+        }
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(counts(&s), (0, 1));
+        let mut s = KernelSessionV2::new("arch").unwrap();
+        s.execute(KernelCommandV2::Arc {
+            id: EntityIdV2("arch".into()),
+            placement,
+            radius: 2.,
+            angles: ParameterRange {
+                min: 0.,
+                max: std::f64::consts::PI,
+            },
+        })
+        .unwrap();
+        stroke(&mut s, 0, p(-2., 0.), p(2., 0.));
+        assert_eq!(counts(&s), (1, 0));
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        stroke(&mut s, 1, p(0., 1.), p(0., 3.));
+        assert_eq!(counts(&s), (0, 4));
+    }
+
+    #[test]
+    fn rectangle_diagonal_forms_two_cells() {
+        let mut s = KernelSessionV2::new("rect").unwrap();
+        s.execute(KernelCommandV2::Rectangle {
+            id: EntityIdV2("rim".into()),
+            placement: RigidPlacement::try_from(Plane::xy()).unwrap(),
+            width: 4.,
+            height: 3.,
+        })
+        .unwrap();
+        stroke(&mut s, 0, Vec3::new(0., 0., 0.), Vec3::new(4., 3., 0.));
+        assert_eq!(counts(&s), (2, 0));
+        assert_eq!(s.entities().count(), 1);
+        let b = s.entities().next().unwrap().1.body().unwrap();
+        assert_eq!(b.edges.len(), 5);
+        assert_eq!(b.coedges.iter().filter(|c| c.twin.is_some()).count(), 2);
+    }
+
+    #[test]
+    fn close_split_restore() {
+        let mut s = KernelSessionV2::new("pencil").unwrap();
+        square(&mut s, 0, 0., 4.);
+        assert_eq!(counts(&s), (1, 0));
+        stroke(&mut s, 4, point(-1., 2.), point(5., 2.));
+        assert_eq!(counts(&s), (2, 2));
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(counts(&s), (1, 0));
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(counts(&s), (0, 3));
+        s.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(counts(&s), (1, 0));
+        s.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(counts(&s), (2, 2));
+    }
+    #[test]
+    fn nested_trim() {
+        let mut s = KernelSessionV2::new("nested").unwrap();
+        square(&mut s, 0, 0., 6.);
+        square(&mut s, 4, 1., 5.);
+        square(&mut s, 8, 2., 4.);
+        assert_eq!(counts(&s), (3, 0));
+        assert_eq!(
+            s.entities()
+                .map(|(_, e)| e
+                    .body()
+                    .unwrap()
+                    .faces
+                    .iter()
+                    .map(|f| f.inner_loops.len())
+                    .sum::<usize>())
+                .sum::<usize>(),
+            2
+        );
+    }
+    #[test]
+    fn crossing_and_degenerate() {
+        let mut s = KernelSessionV2::new("cross").unwrap();
+        stroke(&mut s, 0, point(0., 0.), point(2., 2.));
+        stroke(&mut s, 1, point(2., 0.), point(0., 2.));
+        assert_eq!(counts(&s), (0, 4));
+        assert!(s
+            .execute(KernelCommandV2::SuperLine {
+                layer: None,
+                object_id: None,
+                id: EntityIdV2("bad".into()),
+                start: point(0., 0.),
+                end: point(0., 0.)
+            })
+            .is_err());
+        assert_eq!(counts(&s), (0, 4));
+    }
+}

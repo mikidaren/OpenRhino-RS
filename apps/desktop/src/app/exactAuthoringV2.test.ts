@@ -64,6 +64,18 @@ function setup() {
 }
 
 describe("v2 authoritative document host",()=>{
+  it("lets a click supersede a read-only pencil preview without holding the store",async()=>{
+    const t=setup(),c=t.controller;
+    await c.open();
+    const lease=t.published()!,stroke={type:"super_line",id:"s",start:{x:0,y:0,z:0},end:{x:1,y:0,z:0}};
+    const hover=c.peekPencil(lease,stroke);
+    expect(t.held()).toBe(false);
+    expect(t.sent[t.sent.length-1]).toMatchObject({op:"read",pencil:stroke,expectedRevision:0});
+    const write=c.execute(lease,stroke);
+    expect(await hover).toBeUndefined();
+    expect(await write).toMatchObject({kind:"published",revision:1});
+    expect(t.sent.map(r=>r.op)).toEqual(["open","read","read","execute","read"]);
+  });
   it("reads and publishes full committed snapshots only, under compare-and-swap",async()=>{
     const t=setup(), c=t.controller;
     expect(c.canSave()).toBe(false);
