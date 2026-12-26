@@ -782,8 +782,7 @@ fn app_data(app: &tauri::AppHandle, window: &tauri::WebviewWindow) -> Result<Pat
             "native project storage requires the local main window",
         ));
     }
-    app.path()
-        .app_data_dir()
+    crate::desktop_app_data_dir(app)
         .map_err(|e| StorageError::new("appDataUnavailable", e.to_string()))
 }
 async fn blocking<T: Send + 'static>(

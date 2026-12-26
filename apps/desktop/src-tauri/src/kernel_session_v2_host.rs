@@ -24,6 +24,10 @@ pub use native_cad_review::{
     NativeCadReviewInput, NativeCadReviewStamp, NativeCadReviewSummary, NativePickedCadFile, MAX_NATIVE_DXF_REVIEW_BYTES,
 };
 
+#[path = "kernel_session_v2_tomoai_scope.rs"]
+mod tomoai_scope;
+pub(crate) use tomoai_scope::{AgentDocumentScope, AgentSource};
+
 const SESSION_UNAVAILABLE: &str = "kernelSessionUnavailable";
 
 #[derive(Default)]

@@ -19,6 +19,7 @@ mod k4_native_workflow;
 
 mod kernel_session_host;
 mod kernel_session_v2_host;
+mod tomoai_desktop;
 pub use kernel_session_v2_host::{
     NativeCadReviewCandidate, NativeCadReviewDxf, NativeCadReviewError, NativeCadReviewFormat,
     NativeCadReviewInput, NativeCadReviewStamp, NativeCadReviewSummary, NativePickedCadFile, NativeExactProjectHandleV2,
@@ -556,6 +557,25 @@ fn cad_export_skp(
 }
 
 /// The window is injected by Tauri, not supplied in the caller’s JSON.
+/// The isolated desktop smoke process can explicitly select a private temp
+/// profile. Invalid overrides fail closed instead of falling back to the
+/// user's existing recovery or project storage. Production is unchanged.
+pub(crate) fn desktop_app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf,String> {
+    use tauri::Manager;
+    #[cfg(debug_assertions)]
+    if let Some(path)=std::env::var_os("TOMOAI_DESKTOP_TEST_APPDATA") {
+        let path=PathBuf::from(path);
+        if !path.is_absolute(){return Err("test app-data must be absolute".into())}
+        let resolved=path.canonicalize().map_err(|_|"test app-data directory must exist".to_owned())?;
+        let temp=std::env::temp_dir().canonicalize().map_err(|_|"test temp unavailable".to_owned())?;
+        if !resolved.is_dir()||!resolved.starts_with(&temp)||resolved==temp||
+            !resolved.file_name().and_then(|s|s.to_str()).is_some_and(|s|s.starts_with("tomoai-ui-smoke-")) {
+            return Err("test app-data must be an owned tomoai-ui-smoke-* directory inside temp".into())
+        }
+        return Ok(resolved)
+    }
+    app.path().app_data_dir().map_err(|e|e.to_string())
+}
 pub(crate) fn trusted_main(window: &tauri::WebviewWindow) -> bool {
     window.label() == "main"
 }
@@ -610,7 +630,8 @@ pub fn run() {
             use tauri::Manager;
             // Optional native authority. If unavailable, leave ordinary
             // editing/Save alone. Native consumers use try_state, never IPC.
-            if let Ok(path) = app.path().app_data_dir() {
+            if let Ok(path) = desktop_app_data_dir(app.handle()) {
+                if let Ok(agent) = tomoai_desktop::TomoAiDesktopHost::new(&path) { app.manage(agent); }
                 if let Ok(root) = NativeExactProjectRoot::from_trusted_app_data_dir(&path) {
                     app.manage(root);
                 }
@@ -629,6 +650,15 @@ pub fn run() {
             body_archive_read,
             kernel_session_command,
             kernel_session_command_v2,
+            tomoai_desktop::tomoai_desktop_config,
+            tomoai_desktop::tomoai_desktop_attach,
+            tomoai_desktop::tomoai_desktop_forget_attachment,
+            tomoai_desktop::tomoai_desktop_start,
+            tomoai_desktop::tomoai_desktop_status,
+            tomoai_desktop::tomoai_desktop_cancel,
+            tomoai_desktop::tomoai_desktop_discard,
+            tomoai_desktop::tomoai_desktop_preview,
+            tomoai_desktop::tomoai_desktop_apply,
             export_step,
             export_iges,
             export_obj,
