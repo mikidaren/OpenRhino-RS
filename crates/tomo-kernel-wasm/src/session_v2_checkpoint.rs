@@ -140,6 +140,17 @@ impl JournaledSessionV2 {
         Ok(result)
     }
 
+    /// Native trusted owner only. A staged imported graph is a single pending
+    /// history edit; no serialization or public WASM command is introduced.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn preview_native_document_append(
+        &mut self,
+        owner: String,
+        expected: u64,
+        source: &KernelSessionV2,
+    ) -> Result<KernelReplyV2, KernelSessionErrorV2> {
+        self.session.preview_append_document_at(owner, expected, source)
+    }
     pub(crate) fn install_dxf_graph(&mut self, graph:tomo_nurbs::brep::v2::session_document::DocumentGraphV2,
         entities:Vec<tomo_nurbs::brep::v2::command::KernelEntityV2>)->Result<KernelReplyV2,KernelSessionErrorV2>{
         let reply=self.session.import_document_atomic_at(0,graph,entities)?;

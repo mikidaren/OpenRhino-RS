@@ -1,0 +1,113 @@
+//! Thin trusted local Tauri registration. The actual embedded AI and native
+//! owner workflow lives in the independently testable Rust host below.
+#[path = "tomoai_desktop_host.rs"]
+mod host;
+use crate::kernel_session_v2_host::{AgentSource, NativeKernelSessionV2};
+pub(crate) use host::TomoAiDesktopHost;
+use host::{unavailable, AttachRequest, ConfirmRequest, StartRequest};
+use serde_json::Value;
+use tauri::{AppHandle, Manager};
+fn host(app: &AppHandle) -> Result<tauri::State<'_, TomoAiDesktopHost>, String> {
+    app.try_state::<TomoAiDesktopHost>()
+        .ok_or_else(|| "TOMOAI host unavailable".into())
+}
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|_| "TOMOAI host worker unavailable".to_owned())?
+}
+fn require_main(window: &tauri::WebviewWindow) -> Result<(), String> {
+    if !crate::trusted_main(window) {
+        return Err("TOMOAI commands require the trusted main window".into());
+    }
+    Ok(())
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_config(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || Ok(host(&app).map_or_else(|_| unavailable(), |h| h.config()))).await
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_attach(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    request: AttachRequest,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.attach(request)).await
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_forget_attachment(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    id: String,
+) -> Result<(), String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.forget(&id)).await
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_start(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    request: StartRequest,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.start(&app.state::<NativeKernelSessionV2>(), request)).await
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_status(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    id: String,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.status(&app.state::<NativeKernelSessionV2>(), &id)).await
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_cancel(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    id: String,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.cancel(&app.state::<NativeKernelSessionV2>(), &id)).await
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_discard(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    id: String,
+) -> Result<(), String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.discard(&app.state::<NativeKernelSessionV2>(), &id)).await
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_preview(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    id: String,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.preview(&app.state::<NativeKernelSessionV2>(), &id)).await
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_apply(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    id: String,
+    source: AgentSource,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || {
+        host(&app)?.apply(
+            &app.state::<NativeKernelSessionV2>(),
+            ConfirmRequest { id, source },
+        )
+    })
+    .await
+}

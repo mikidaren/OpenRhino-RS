@@ -262,6 +262,14 @@ export function projectKernelReadReplyV2(reply:unknown,current:KernelReadLeaseV2
     projectNativeDocumentGraphV2(result.documentGraph),result.supportsDelta===true);
 }
 
+/** Detached staged display only. It is never a committed delta base. */
+export function projectKernelStagedReadV2(reply:unknown,current:KernelReadProjectionV2):KernelReadProjectionV2|undefined {
+  const result=readResult(reply,current);
+  if(!result||hasKernelReadDeltaFieldsV2(reply)||result.undoDepth!==current.undoDepth||result.redoDepth!==current.redoDepth)return;
+  const views=readViews(result.views,new Set());if(!views)return;
+  return snapshot(current,current.undoDepth,current.redoDepth,views,projectNativeDocumentGraphV2(result.documentGraph),false);
+}
+
 const byBodyId=(x:KernelRenderCacheV2)=>x.bodyId;
 const byEntityId=(x:KernelCurveRenderCacheV2|KernelPointCacheV2|KernelUnavailableDisplayV2)=>x.entityId;
 // Rust EntityIdV2 is an ordered UTF-8 String. Compare Unicode scalar values

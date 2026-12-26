@@ -23,5 +23,10 @@ tomo-cad.workspace = true
 tomo-skp.workspace = true
 tomo-kernel-wasm = { path = "../../../crates/tomo-kernel-wasm" }
 
+# Embedded TOMOAI core: released exact upstream revision.
+tomoai-core = { git = "https://github.com/mikidaren/TOMOAI.git", rev = "3c13b0381e62ab744b82efba48180e0f7c53c6bb" }
+sha2 = "=0.11.3"
+base64 = "=0.22.1"
+
 [features]
 planar-step-proof = ["tomo-nurbs/planar-step-proof"]

@@ -1,13 +1,14 @@
 import * as THREE from "three";
+import {nativeDocumentDisplayV2,type DisplayGraphV2} from "./nativeDocumentDisplayV2";
 import {buildKernelViewportResidentV2} from "../app/kernelViewportV2";
 import type {KernelCurveRenderCacheV2,KernelPointCacheV2,KernelReadLeaseV2,KernelRenderCacheV2} from "../app/kernelReadProjectionV2";
 
 /** Only already-projected, staged Rust display data. Never a selection or write payload. */
 export type NativeBatchGhostV2=Readonly<{lease:KernelReadLeaseV2;bodies:readonly KernelRenderCacheV2[];
-  curves:readonly KernelCurveRenderCacheV2[];points:readonly KernelPointCacheV2[];rendered?():void}>;
+  curves:readonly KernelCurveRenderCacheV2[];points:readonly KernelPointCacheV2[];graph?:DisplayGraphV2;rendered?():void}>;
 
 export function mountNativeBatchGhostV2(parent:THREE.Group,ghost:NativeBatchGhostV2,planes:THREE.Plane[]|null){
-  if(!(ghost.bodies.length+ghost.curves.length+ghost.points.length))return;
+  if(!(ghost.bodies.length+ghost.curves.length+ghost.points.length+(ghost.graph?.instances.length??0)))return;
   const root=new THREE.Group(),cleanup:(()=>void)[]=[];
   root.name="exact-native-batch-preview";
   // Same construction-guide styling as the existing native solid preview.
@@ -16,11 +17,12 @@ export function mountNativeBatchGhostV2(parent:THREE.Group,ghost:NativeBatchGhos
   const wire=new THREE.LineBasicMaterial({color:0x8ff6ff,depthWrite:false});
   const dot=new THREE.PointsMaterial({color:0x8ff6ff,size:7,sizeAttenuation:false,depthWrite:false});
   let live=true,seen=false;
-  function clipping(p:THREE.Plane[]|null){for(const material of [surface,wire,dot])material.clippingPlanes=p;}
+  let graphDisplay:ReturnType<typeof nativeDocumentDisplayV2>|undefined;
+  function clipping(p:THREE.Plane[]|null){for(const material of [surface,wire,dot])material.clippingPlanes=p;graphDisplay?.setClipping(p??[]);}
   clipping(planes);
   function dispose(){
     if(!live)return;
-    live=false;root.removeFromParent();for(const fn of cleanup)fn();
+    live=false;graphDisplay?.dispose();root.removeFromParent();for(const fn of cleanup)fn();
     root.clear();surface.dispose();wire.dispose();dot.dispose();
   }
   const prepare=(o:THREE.Mesh|THREE.Line|THREE.Points)=>{
@@ -30,6 +32,12 @@ export function mountNativeBatchGhostV2(parent:THREE.Group,ghost:NativeBatchGhos
       seen=true;queueMicrotask(()=>{if(live)ghost.rendered?.();});
     };
   };
+  if(ghost.graph){
+    graphDisplay=nativeDocumentDisplayV2(ghost.graph,surface,wire);
+    if(!graphDisplay.complete){dispose();return;}
+    graphDisplay.root.traverse(o=>{o.raycast=()=>{};if(o instanceof THREE.Mesh||o instanceof THREE.Line||o instanceof THREE.Points){prepare(o);for(const material of Array.isArray(o.material)?o.material:[o.material]){if("color" in material&&material.color instanceof THREE.Color)material.color.setHex(o instanceof THREE.Mesh?0x1e90ff:0x8ff6ff);material.transparent=true;material.opacity=.68;material.depthWrite=false;}}});
+    graphDisplay.setClipping(planes??[]);root.add(graphDisplay.root);
+  }
   for(const cache of ghost.bodies){
     const r=buildKernelViewportResidentV2(cache,surface,wire);
     if(!r){dispose();return;}

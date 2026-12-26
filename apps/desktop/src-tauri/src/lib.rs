@@ -19,6 +19,7 @@ mod k4_native_workflow;
 
 mod kernel_session_host;
 mod kernel_session_v2_host;
+mod tomoai_desktop;
 pub use kernel_session_v2_host::{
     NativeCadReviewCandidate, NativeCadReviewDxf, NativeCadReviewError, NativeCadReviewFormat,
     NativeCadReviewInput, NativeCadReviewStamp, NativeCadReviewSummary, NativePickedCadFile, NativeExactProjectHandleV2,
@@ -556,6 +557,47 @@ fn cad_export_skp(
 }
 
 /// The window is injected by Tauri, not supplied in the caller’s JSON.
+/// The isolated desktop smoke process can explicitly select a private temp
+/// profile. Invalid overrides fail closed instead of falling back to the
+/// user's existing recovery or project storage. Production is unchanged.
+#[cfg(debug_assertions)]
+fn isolated_smoke_app_data() -> Result<Option<PathBuf>, String> {
+    let Some(path) = std::env::var_os("TOMOAI_DESKTOP_TEST_APPDATA") else {
+        return Ok(None);
+    };
+    let path=PathBuf::from(path);
+    if !path.is_absolute(){return Err("test app-data must be absolute".into())}
+    let resolved=path.canonicalize().map_err(|_|"test app-data directory must exist".to_owned())?;
+    let temp=std::env::temp_dir().canonicalize().map_err(|_|"test temp unavailable".to_owned())?;
+    if !resolved.is_dir()||!resolved.starts_with(&temp)||resolved==temp||
+        !resolved.file_name().and_then(|s|s.to_str()).is_some_and(|s|s.starts_with("tomoai-ui-smoke-")) {
+        return Err("test app-data must be an owned tomoai-ui-smoke-* directory inside temp".into())
+    }
+    Ok(Some(resolved))
+}
+pub(crate) fn desktop_app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf,String> {
+    use tauri::Manager;
+    #[cfg(debug_assertions)]
+    if let Some(path)=isolated_smoke_app_data()? {return Ok(path)}
+    app.path().app_data_dir().map_err(|e|e.to_string())
+}
+/// Debug desktop smoke only: the operator chooses a numeric loopback CDP
+/// endpoint on a fresh, dedicated WebView profile under the isolated app data.
+/// Nothing in a release build or normal startup can enable this path.
+#[cfg(all(debug_assertions,target_os="windows"))]
+fn smoke_cdp_args() -> Result<Option<String>,String> {
+    let Some(port)=std::env::var_os("TOMOAI_DESKTOP_TEST_CDP_PORT") else{return Ok(None)};
+    let port=port.to_str().and_then(|s|s.parse::<u16>().ok()).filter(|p|*p>=1024)
+        .ok_or("invalid isolated smoke CDP port")?;
+    let root=isolated_smoke_app_data()?.ok_or("isolated smoke app-data required for CDP")?;
+    let profile=PathBuf::from(std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").ok_or("isolated WebView profile required for CDP")?);
+    if !profile.is_absolute(){return Err("isolated WebView profile must be absolute".into())}
+    let profile=profile.canonicalize().map_err(|_|"isolated WebView profile must exist")?;
+    if !profile.is_dir()||!profile.starts_with(&root)||profile==root {
+        return Err("isolated WebView profile must be strictly inside smoke app-data".into())
+    }
+    Ok(Some(format!("--remote-debugging-address=127.0.0.1 --remote-debugging-port={port}")))
+}
 pub(crate) fn trusted_main(window: &tauri::WebviewWindow) -> bool {
     window.label() == "main"
 }
@@ -602,6 +644,13 @@ async fn cad_audit_job<T: Send + 'static>(
 }
 
 pub fn run() {
+    #[allow(unused_mut)]
+    let mut context=tauri::generate_context!();
+    #[cfg(all(debug_assertions,target_os="windows"))]
+    match smoke_cdp_args(){
+        Ok(Some(args))=>{if let Some(w)=context.config_mut().app.windows.iter_mut().find(|w|w.label=="main"){w.additional_browser_args=Some(args)}else{eprintln!("isolated smoke main window unavailable");return}}
+        Ok(None)=>{},Err(e)=>{eprintln!("{e}");return}
+    }
     tauri::Builder::default()
         .manage(kernel_session_host::NativeKernelSession::default())
         .manage(kernel_session_v2_host::NativeKernelSessionV2::default())
@@ -610,7 +659,8 @@ pub fn run() {
             use tauri::Manager;
             // Optional native authority. If unavailable, leave ordinary
             // editing/Save alone. Native consumers use try_state, never IPC.
-            if let Ok(path) = app.path().app_data_dir() {
+            if let Ok(path) = desktop_app_data_dir(app.handle()) {
+                if let Ok(agent) = tomoai_desktop::TomoAiDesktopHost::new(&path) { app.manage(agent); }
                 if let Ok(root) = NativeExactProjectRoot::from_trusted_app_data_dir(&path) {
                     app.manage(root);
                 }
@@ -629,6 +679,15 @@ pub fn run() {
             body_archive_read,
             kernel_session_command,
             kernel_session_command_v2,
+            tomoai_desktop::tomoai_desktop_config,
+            tomoai_desktop::tomoai_desktop_attach,
+            tomoai_desktop::tomoai_desktop_forget_attachment,
+            tomoai_desktop::tomoai_desktop_start,
+            tomoai_desktop::tomoai_desktop_status,
+            tomoai_desktop::tomoai_desktop_cancel,
+            tomoai_desktop::tomoai_desktop_discard,
+            tomoai_desktop::tomoai_desktop_preview,
+            tomoai_desktop::tomoai_desktop_apply,
             export_step,
             export_iges,
             export_obj,
@@ -672,6 +731,6 @@ pub fn run() {
             project_recovery::project_recovery_cleanup,
             project_startup::project_startup_take_v1
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running TOMO3D");
 }

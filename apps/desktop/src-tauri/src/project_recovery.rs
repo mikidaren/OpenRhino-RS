@@ -446,9 +446,7 @@ fn app_data(window: &tauri::WebviewWindow) -> R<PathBuf> {
             "Recovery commands require the trusted main window",
         ));
     }
-    window
-        .path()
-        .app_data_dir()
+    crate::desktop_app_data_dir(window.app_handle())
         .map_err(|e| err("app_data_unavailable", e.to_string()))
 }
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> R<T> + Send + 'static) -> R<T> {

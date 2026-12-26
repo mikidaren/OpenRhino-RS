@@ -1994,6 +1994,7 @@ export default function Viewport3D({
         allCurves={allCurves}
         legacyView={kernelRead?.view}
         exactView={kernelViewportV2?.view}
+        hasNativePreview={!!kernelViewportV2?.nativePreview}
         referenceImages={referenceImages}
         selectedMeshIds={selectedMeshIds}
         selectedCurveIds={selectedCurveIds} selectedOrganization={selectedOrganization}

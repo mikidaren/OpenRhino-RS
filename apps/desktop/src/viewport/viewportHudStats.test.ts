@@ -44,3 +44,19 @@ it("counts a standalone exact line as one curve, zero triangles, and no start-mo
     objectCount:1,triangleCount:0,vertexCount:2,showEmpty:false,
   });
 });
+
+it("counts editable native roots once and measures placed nested definition leaves per occurrence",()=>{
+  const model={kind:"model"},member={kind:"definition"};
+  const graph={status:"ready" as const,
+    objects:[{id:"direct-row",entityId:"loose",owner:model},{id:"a",entityId:"a-body",owner:member},{id:"b",entityId:"b-body",owner:member},{id:"unused",entityId:"unused-body",owner:member}],
+    instances:[{id:"root-1",definition:"parent",owner:model},{id:"root-2",definition:"parent",owner:model},{id:"nested",definition:"child",owner:member}],
+    definitions:[{id:"parent",members:["a","nested"]},{id:"child",members:["b"]},{id:"unplaced",members:["unused"]}],
+    definitionViews:[{objectId:"a",cache:body("a-body",12,8)},{objectId:"b",cache:body("b-body",20,12)},{objectId:"unused",cache:body("unused-body",999,999)}]};
+  expect(viewportHudStats([],[],undefined,{caches:[body("loose")],unavailable:[],documentGraph:graph})).toEqual({objectCount:3,triangleCount:76,vertexCount:48,showEmpty:false});
+});
+
+it("hides the empty prompt during detached preview without counting uncommitted geometry",()=>{
+  const blank={caches:[],unavailable:[]};
+  expect(viewportHudStats([],[],undefined,blank,undefined,true)).toEqual({objectCount:0,triangleCount:0,vertexCount:0,showEmpty:false});
+  expect(viewportHudStats([],[],undefined,blank)).toEqual({objectCount:0,triangleCount:0,vertexCount:0,showEmpty:true});
+});
