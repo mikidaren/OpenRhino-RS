@@ -153,6 +153,22 @@ function Actions({ w }: Props) {
     </div>
   );
 }
+function acceptAssets(w: Workspace): React.HTMLAttributes<HTMLElement> {
+  return {
+    onDragOver(e) {
+      if (e.dataTransfer.types.includes("Files")) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = w.importing ? "none" : "copy";
+      }
+    },
+    onDrop(e) {
+      if (!e.dataTransfer.files.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!w.importing) void w.importFiles(Array.from(e.dataTransfer.files));
+    },
+  };
+}
 export function AssetShelf({ w, strip = false }: Props & { strip?: boolean }) {
   useWorkspace(w);
   const show = !strip || w.strip;
@@ -161,13 +177,14 @@ export function AssetShelf({ w, strip = false }: Props & { strip?: boolean }) {
   }, [w, show]);
   if (!show) return null;
   return (
-    <section className={"ta " + (strip ? "ta-strip" : "ta-side")}>
+    <section {...acceptAssets(w)} className={"ta " + (strip ? "ta-strip" : "ta-side")}>
       <button title="打开资产库" onClick={() => open(w)}>
         <FolderOpen size={16} />
         TOMO Asset
       </button>
       <Grid w={w} strip={strip} />
       <Actions w={w} />
+      {w.importing && <small role="status">正在导入 {w.importing}</small>}
       {w.message && <small>{w.message}</small>}
     </section>
   );
@@ -238,14 +255,17 @@ function Details({ w, item }: Props & { item: Item }) {
       {m && (
         <>
           <img src={m.thumb} alt={item.name} />
+          {m.stepParts && <span>STEP · {m.stepParts} 个零件 · 整件放置</span>}
           <b>{m.dimensions.map((n) => Math.round(1000 * n * a.size)).join(" × ")} mm</b>
           <div className="ta-row">
-            <Numeric
-              name="高度 mm"
-              value={1000 * m.dimensions[2] * a.size}
-              min={0.001}
-              apply={(n) => mount({ size: n / (1000 * m.dimensions[2]) })}
-            />
+            {m.dimensions[2] > 0 && (
+              <Numeric
+                name="高度 mm"
+                value={1000 * m.dimensions[2] * a.size}
+                min={0.001}
+                apply={(n) => mount({ size: n / (1000 * m.dimensions[2]) })}
+              />
+            )}
             <Numeric name="朝向 °" value={a.turn} apply={(turn) => mount({ turn })} />
           </div>
           <span>基点相对底面中心 · mm</span>
@@ -326,7 +346,7 @@ export function AssetDialog({ w }: Props) {
         if (e.target === e.currentTarget) close();
       }}
     >
-      <section role="dialog" aria-label="TOMO Asset" aria-modal="true">
+      <section role="dialog" aria-label="TOMO Asset" aria-modal="true" {...acceptAssets(w)}>
         <header>
           <Boxes /> <strong>TOMO Asset</strong>
           <span>本机与项目 · {w.items.size}</span>
@@ -335,16 +355,16 @@ export function AssetDialog({ w }: Props) {
             type="file"
             hidden
             multiple
-            accept=".glb"
+            accept=".glb,.step,.stp"
             onChange={async (e) => {
               const files = Array.from(e.target.files ?? []);
               e.target.value = "";
-              for (const file of files) await w.import(file).catch(w.fail);
+              await w.importFiles(files);
             }}
           />
-          <button className="ta-primary" onClick={() => input.current?.click()}>
+          <button className="ta-primary" disabled={!!w.importing} onClick={() => input.current?.click()}>
             <Plus size={15} />
-            导入 GLB
+            导入 GLB / STEP
           </button>
           <button title="关闭" onClick={close}>
             <X size={16} />
@@ -352,6 +372,11 @@ export function AssetDialog({ w }: Props) {
         </header>
         <main>
           <article>
+            <small role="status">
+              {w.importing
+                ? "正在导入 " + w.importing
+                : "拖入 GLB、STEP 或 STP 文件 · STEP 转为轻量模型，原文件保留在本机原位置"}
+            </small>
             <Grid w={w} manage />
             {w.message && <p role="alert">{w.message}</p>}
           </article>

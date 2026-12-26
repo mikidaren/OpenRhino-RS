@@ -1,7 +1,7 @@
 import { ARCH_MATERIALS } from "../rhino/arch";
 import * as T from "three";
 import type { Instance, Mount, Point } from "./archive";
-export type Model = { root: T.Group; proxy: T.Group; dimensions: Point; thumb: string };
+export type Model = { root: T.Group; proxy: T.Group; dimensions: Point; thumb: string; stepParts?: number };
 export async function digest(bytes: ArrayBuffer) {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (n) =>
     n.toString(16).padStart(2, "0"),
@@ -87,6 +87,7 @@ export async function decode(bytes: ArrayBuffer): Promise<Model> {
     proxy: proxy.children.length ? proxy : root,
     dimensions: box.getSize(new T.Vector3()).toArray(),
     thumb: preview(root, box),
+    stepParts: scene.children[0]?.userData.sourceFormat === "STEP" ? meshes.length : undefined,
   };
 }
 export const defaultMount = (): Mount => ({ turn: 0, base: [0, 0, 0], size: 1 });

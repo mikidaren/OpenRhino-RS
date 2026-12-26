@@ -1,3 +1,4 @@
+import { stepFile } from "./step";
 import { useSyncExternalStore } from "react";
 import type { Instance, Item, ProjectAssets, Mount } from "./archive";
 import { replace } from "./archive";
@@ -36,6 +37,7 @@ export class Workspace {
   strip = false;
   moving = false;
   message = "";
+  importing = "";
   private revision = 0;
   private listeners = new Set<() => void>();
   private pending = new Map<string, Promise<void>>();
@@ -111,6 +113,23 @@ export class Workspace {
       await this.db
     )(item);
     this.items.set(item.id, item);
+    this.notify();
+  }
+  async importFiles(files: File[]) {
+    const errors: string[] = [];
+    this.message = "";
+    for (const source of files) {
+      this.importing = source.name;
+      this.notify();
+      try {
+        const step = /\.(step|stp)$/i.test(source.name);
+        await this.import(step ? await stepFile(source) : source);
+      } catch (e) {
+        errors.push(source.name + " · " + (e instanceof Error ? e.message : String(e)));
+      }
+    }
+    this.importing = "";
+    this.message = errors.join(" · ");
     this.notify();
   }
   async import(file: File) {
