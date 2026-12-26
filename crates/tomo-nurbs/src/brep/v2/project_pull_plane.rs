@@ -1,0 +1,421 @@
+//! Affine curve projection against the actual trimmed planar face.
+use super::*;
+use crate::{ControlPoint, NurbsCurve};
+use std::collections::BTreeMap;
+
+fn unavailable(reason: &str) -> BrepV2Error {
+    BrepV2Error::UnsupportedGeometry {
+        operation: "Project/Pull",
+        reason: reason.into(),
+    }
+}
+
+fn rings(body: &BrepBodyV2, face: &Face) -> R<Vec<Vec<ProfileSegment>>> {
+    let outer = face.outer_loop.as_ref().ok_or_else(|| unavailable("face has no outer trim"))?;
+    let coedges: BTreeMap<_, _> = body.coedges.iter().map(|c| (&c.id, &c.pcurve)).collect();
+    std::iter::once(outer)
+        .chain(&face.inner_loops)
+        .map(|id| {
+            let ring = body.loops.iter().find(|l| &l.id == id)
+                .ok_or_else(|| unavailable("face trim is missing"))?;
+            ring.coedges.iter().map(|id| match coedges.get(id) {
+                Some(PCurve2D::Line { start, end, .. }) => Ok(ProfileSegment::Line {
+                    start: *start, end: *end,
+                }),
+                Some(PCurve2D::Arc { center, radius, angles, reversed }) => {
+                    let (start, end) = if *reversed { (angles.max, angles.min) } else { (angles.min, angles.max) };
+                    Ok(ProfileSegment::Arc {
+                        center: *center, radius: *radius, start_angle: start, sweep_angle: end - start,
+                    })
+                }
+                _ => Err(unavailable("the face needs analytic line or arc trims")),
+            }).collect()
+        })
+        .collect()
+}
+
+fn covers(rings: &[Vec<ProfileSegment>], q: Uv, t: f64) -> R<bool> {
+    if rings.iter().flatten().any(|s| s.contains(q, t)) {
+        return Ok(true);
+    }
+    if !inside(&rings[0], q, t)? {
+        return Ok(false);
+    }
+    for hole in &rings[1..] {
+        if inside(hole, q, t)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn components(v: Vec3, f: Plane) -> Vec3 {
+    Vec3::new(v.dot(f.x_axis), v.dot(f.y_axis), v.dot(f.normal))
+}
+
+struct Projection {
+    placement: RigidPlacement,
+    chart: RigidPlacement,
+    axis: Vec3,
+    tolerance: f64,
+}
+
+impl Projection {
+    fn new(placement: RigidPlacement, frame: Plane, direction: Option<Vec3>, tolerance: f64) -> R<Self> {
+        let chart = RigidPlacement::try_from(frame).map_err(|_| unavailable("invalid face frame"))?;
+        let axis = if let Some(d) = direction {
+            let scale = d.x.abs().max(d.y.abs()).max(d.z.abs());
+            if ![d.x, d.y, d.z].into_iter().all(f64::is_finite) || scale == 0. {
+                return Err(unavailable("Project direction must be finite and nonzero"));
+            }
+            let d = Vec3::new(d.x / scale, d.y / scale, d.z / scale);
+            let body_frame = placement.frame();
+            let mut local = components(components(d, body_frame), frame);
+            // Bound cancellation in the two composed dot products by the sum
+            // of their absolute terms. A small but resolved normal component
+            // (e.g. in XY) keeps its full value; there is no angular cutoff.
+            let abs = |v: Vec3| Vec3::new(v.x.abs(), v.y.abs(), v.z.abs());
+            let sum = |axis| abs(d).dot(abs(axis));
+            let normal_terms = Vec3::new(sum(body_frame.x_axis), sum(body_frame.y_axis),
+                sum(body_frame.normal)).dot(abs(frame.normal));
+            if local.z.abs() <= 8. * f64::EPSILON * normal_terms {
+                local.z = 0.;
+            }
+            local.normalize()
+        } else {
+            Vec3::unit_z()
+        };
+        Ok(Self { placement, chart, axis, tolerance })
+    }
+
+    fn local(&self, p: Vec3) -> R<Vec3> {
+        self.placement.local_point(p).and_then(|p| self.chart.local_point(p))
+            .map_err(|_| unavailable("the face chart cannot represent this location"))
+    }
+
+    fn vector(&self, v: Vec3) -> Vec3 {
+        components(components(v, self.placement.frame()), self.chart.frame())
+    }
+
+    fn hit(&self, p: Vec3) -> R<Uv> {
+        let axis = self.axis;
+        if axis.z == 0. {
+            return if p.z.abs() <= self.tolerance {
+                Ok([p.x, p.y])
+            } else {
+                Err(unavailable("Project direction is parallel to the picked face"))
+            };
+        }
+        Ok([p.x - p.z * axis.x / axis.z, p.y - p.z * axis.y / axis.z])
+    }
+
+    fn lift(&self, [u, v]: Uv, origin: Vec3) -> R<Vec3> {
+        let world = self.placement.world_point(self.chart.frame().point_at(u, v))
+            .map_err(|_| unavailable("the projected curve exceeds coordinate precision"))?;
+        let chart_point = self.local(world)?;
+        if !(chart_point.distance(Vec3::new(u, v, 0.)) <= self.tolerance
+            && (chart_point - origin).cross(self.axis).length() <= self.tolerance)
+        {
+            return Err(unavailable("the projected curve cannot be represented at model tolerance"));
+        }
+        Ok(world)
+    }
+}
+
+fn planar_face<'a>(body: &'a BrepBodyV2, id: &FaceId) -> R<(&'a Face, Plane)> {
+    let face = body.faces.iter().find(|f| &f.id == id)
+        .ok_or_else(|| unavailable("the picked face is not on this body"))?;
+    let Surface3D::Plane { frame } = face.surface else {
+        return Err(unavailable("the picked face has a nonplanar support"));
+    };
+    Ok((face, frame))
+}
+
+/// Direction is a bidirectional world-space projection axis. With no
+/// direction, use the face normal (Pull), requiring the closest normal feet
+/// to stay within the trimmed face. Returns one ordered nondegenerate span;
+/// disjoint spans require a multi-output transaction.
+pub fn project_line_to_planar_face(
+    body: &BrepBodyV2,
+    id: &FaceId,
+    ends: [Vec3; 2],
+    direction: Option<Vec3>,
+    tolerance: f64,
+) -> R<[Vec3; 2]> {
+    let (spans, full) = line_spans(body, id, ends, direction, tolerance)?;
+    let [span] = spans.as_slice() else {
+        return Err(unavailable("the picked face gives multiple disconnected projected spans"));
+    };
+    if direction.is_none() && !full {
+        return Err(unavailable("the normal projection does not stay inside the picked face trim"));
+    }
+    Ok(*span)
+}
+
+/// Ordered, independently authored pieces of a projected line on the
+/// selected face. Without an axis, these are its normal feet wherever they
+/// fall in the trim, not paths following the boundary outside the material.
+pub fn project_line_spans_to_planar_face(
+    body: &BrepBodyV2,
+    id: &FaceId,
+    ends: [Vec3; 2],
+    direction: Option<Vec3>,
+    tolerance: f64,
+) -> R<Vec<[Vec3; 2]>> {
+    line_spans(body, id, ends, direction, tolerance).map(|(spans, _)| spans)
+}
+
+fn line_spans(
+    body: &BrepBodyV2,
+    id: &FaceId,
+    ends: [Vec3; 2],
+    direction: Option<Vec3>,
+    tolerance: f64,
+) -> R<(Vec<[Vec3; 2]>, bool)> {
+    let (face, frame) = planar_face(body, id)?;
+    let projection = Projection::new(body.placement, frame, direction, tolerance)?;
+    let [p, q] = [projection.local(ends[0])?, projection.local(ends[1])?];
+    let [a, b] = [projection.hit(p)?, projection.hit(q)?];
+    let length = dist(a, b);
+    if !length.is_finite() || length <= tolerance {
+        return Err(unavailable("the projected line collapses or exceeds coordinate precision"));
+    }
+    let line = ProfileSegment::Line { start: a, end: b };
+    let unit = mul(sub(b, a), 1. / length);
+    let at = |s| if s == length { b } else { add(a, mul(unit, s)) };
+
+    // Every open span between actual trim crossings has one region class.
+    // Boundary contacts do not become sample points in the saved curve.
+    let rings = rings(body, face)?;
+    let mut cuts = vec![0., length];
+    for &trim in rings.iter().flatten() {
+        cuts.extend(contacts(line, trim, tolerance).into_iter()
+            .map(|uv| dot(sub(uv, a), unit).clamp(0., length)));
+    }
+    cuts.sort_by(f64::total_cmp);
+    let mut ranges: Vec<[f64; 2]> = Vec::new();
+    for cut in cuts.windows(2).filter(|s| s[1] > s[0]) {
+        if !covers(&rings, at(cut[0] + (cut[1] - cut[0]) * 0.5), tolerance)? {
+            continue;
+        }
+        if let Some(last) = ranges.last_mut().filter(|last| cut[0] - last[1] <= tolerance) {
+            last[1] = cut[1];
+        } else {
+            ranges.push([cut[0], cut[1]]);
+        }
+    }
+    ranges.retain(|[start, end]| end - start > tolerance);
+    if ranges.is_empty() {
+        return Err(unavailable("the line misses the picked face trim or lands only at a point"));
+    }
+    let full = matches!(ranges.as_slice(), [[start, end]] if *start <= tolerance && length - end <= tolerance);
+    let output = |s| projection.lift(at(s), p.lerp(q, s / length));
+    let spans = ranges.into_iter().map(|[start, end]| Ok([output(start)?, output(end)?]))
+        .collect::<R<Vec<_>>>()?;
+    Ok((spans, full))
+}
+
+struct AffineConic {
+    center: Uv,
+    a: Uv,
+    b: Uv,
+    sweep: f64,
+}
+
+impl AffineConic {
+    fn at(&self, t: f64) -> Uv {
+        let (s, c) = t.sin_cos();
+        add(self.center, add(mul(self.a, c), mul(self.b, s)))
+    }
+
+    fn radius_bound(&self) -> f64 {
+        let (a, b) = (dot(self.a, self.a), dot(self.b, self.b));
+        ((a + b) * 0.5 + ((a - b) * 0.5).hypot(dot(self.a, self.b))).sqrt()
+    }
+
+    fn check_inside(&self, rings: &[Vec<ProfileSegment>], model_tol: f64, trim_tol: f64) -> R<()> {
+        let major = self.radius_bound();
+        if !major.is_finite() || !(cross(self.a, self.b).abs() / major > model_tol) {
+            return Err(unavailable("the projected conic collapses at model tolerance"));
+        }
+        let mut cuts = vec![0., self.sweep];
+        for &trim in rings.iter().flatten() {
+            self.cuts(trim, trim_tol, &mut cuts)?;
+        }
+        cuts.sort_by(f64::total_cmp);
+        for t in std::iter::once(0.)
+            .chain(cuts.windows(2).map(|ab| ab[0] + (ab[1] - ab[0]) * 0.5))
+            .chain(std::iter::once(self.sweep))
+        {
+            if !covers(rings, self.at(t), trim_tol)? {
+                return Err(unavailable("the conic does not stay inside the picked face trim"));
+            }
+        }
+        Ok(())
+    }
+
+    fn cuts(&self, trim: ProfileSegment, tol: f64, cuts: &mut Vec<f64>) -> R<()> {
+        let mut add_angle = |t: f64| {
+            let t = t.rem_euclid(TAU);
+            if t < self.sweep && trim.contains(self.at(t), tol) {
+                cuts.push(t);
+            }
+        };
+        match trim {
+            ProfileSegment::Line { start, end } => {
+                let edge = mul(sub(end, start), 1. / dist(end, start));
+                let (a, b) = (cross(edge, self.a), cross(edge, self.b));
+                let radius = a.hypot(b);
+                let level = -cross(edge, sub(self.center, start));
+                if radius > 0. && level.abs() <= radius + tol {
+                    let phase = b.atan2(a);
+                    let offset = (level / radius).clamp(-1., 1.).acos();
+                    add_angle(phase - offset);
+                    add_angle(phase + offset);
+                }
+            }
+            ProfileSegment::Arc { center, radius, .. } => {
+                if (dist(self.center, center) - radius).abs() > self.radius_bound() + tol {
+                    return Ok(());
+                }
+                // Reuse the circle-circle contact solver when the projected
+                // axes retain their circular relationship to model precision.
+                let sign = cross(self.a, self.b).signum();
+                if dist(self.b, mul([-self.a[1], self.a[0]], sign)) > tol * 0.25 {
+                    return Err(unavailable("an elliptic result meeting a curved trim needs conic trim intersection"));
+                }
+                let start_angle = self.a[1].atan2(self.a[0]);
+                let circular = ProfileSegment::Arc {
+                    center: self.center, radius: norm(self.a), start_angle, sweep_angle: sign * self.sweep,
+                };
+                for q in contacts(circular, trim, tol) {
+                    let d = sub(q, self.center);
+                    add_angle((d[1].atan2(d[0]) - start_angle) * sign);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn project_rational_conic(
+    body: &BrepBodyV2,
+    face: &Face,
+    projection: &Projection,
+    curve: &NurbsCurve,
+) -> R<NurbsCurve> {
+    let unsupported = || unavailable("the rational spline is not a certified affine conic");
+    // Same degree, positive weights and basis as native Ellipse. Merely
+    // matching the weights/knots does not certify that the spline is a conic.
+    let unit = NurbsCurve::circle_on_plane(Plane::xy(), 1.)
+        .map_err(|_| unsupported())?;
+    if !curve.closed || curve.degree != unit.degree || curve.knots != unit.knots
+        || curve.control_points.len() != unit.control_points.len()
+        || curve.control_points.first() != curve.control_points.last()
+        || !curve.control_points.iter().zip(&unit.control_points).all(|(a, b)| a.weight == b.weight)
+    {
+        return Err(unsupported());
+    }
+    let identify = |points: &[Vec3], planar: bool| -> R<(Vec3, Vec3, Vec3, f64)> {
+        let flatten = |p: Vec3| if planar { Vec3::new(p.x, p.y, 0.) } else { p };
+        let center = flatten(points[0].lerp(points[4], 0.5));
+        let a = flatten((points[0] - points[4]) * 0.5);
+        let b = flatten((points[2] - points[6]) * 0.5);
+        let mut error = 0_f64;
+        for (&actual, reference) in points.iter().zip(&unit.control_points) {
+            let error_at_pole = actual.distance(center + a * reference.pos.x + b * reference.pos.y);
+            if !error_at_pole.is_finite() {
+                return Err(unsupported());
+            }
+            error = error.max(error_at_pole);
+        }
+        Ok((center, a, b, error))
+    };
+    let tolerance = projection.tolerance;
+    let local = curve.control_points.iter().map(|p| projection.local(p.pos)).collect::<R<Vec<_>>>()?;
+    let (_, _, _, source_error) = identify(&local, false)?;
+    if source_error > tolerance {
+        return Err(unsupported());
+    }
+    // Publish the affine image of the actual poles, retaining their weights
+    // and knots. Certify the coordinates that will be persisted, not an
+    // earlier chart net that has yet to round-trip through world coordinates.
+    let mut result = curve.clone();
+    let mut chart = Vec::with_capacity(local.len());
+    for (pole, origin) in result.control_points.iter_mut().zip(local) {
+        pole.pos = projection.lift(projection.hit(origin)?, origin)?;
+        chart.push(projection.local(pole.pos)?);
+    }
+    let (center, a, b, chart_error) = identify(&chart, true)?;
+    // Positive rational basis coefficients form a partition of unity: the
+    // largest pole residual bounds the entire curve's deviation from the
+    // reference. Reserve that measured error in the trim tolerance.
+    let trim_tol = tolerance - chart_error;
+    if trim_tol <= 0. {
+        return Err(unavailable("the projected rational conic exceeds model precision"));
+    }
+    AffineConic { center: [center.x, center.y], a: [a.x, a.y], b: [b.x,b.y], sweep: TAU }
+        .check_inside(&rings(body, face)?, tolerance, trim_tol)?;
+    Ok(result)
+}
+
+/// The complete affine image of an analytic circle/arc/ellipse that stays
+/// inside the selected face. The unit rational conic's knots and weights are
+/// unchanged by projection; no sampling or curve fitting creates its poles.
+pub fn project_conic_to_planar_face(
+    body: &BrepBodyV2,
+    id: &FaceId,
+    source: &Curve3D,
+    direction: Option<Vec3>,
+    tolerance: f64,
+) -> R<NurbsCurve> {
+    let (face, frame) = planar_face(body, id)?;
+    let projection = Projection::new(body.placement, frame, direction, tolerance)?;
+    let (basis, radii, start, sweep, closed) = match source {
+        Curve3D::Circle { frame, radius } => (*frame, [*radius; 2], 0., TAU, true),
+        Curve3D::Arc { frame, radius, angles } =>
+            (*frame, [*radius; 2], angles.min, angles.max - angles.min, false),
+        Curve3D::Ellipse { frame, radius_x, radius_y } => (*frame, [*radius_x, *radius_y], 0., TAU, true),
+        Curve3D::NurbsCurve { curve } => return project_rational_conic(body, face, &projection, curve),
+        _ => return Err(unavailable("pick an exact line or analytic conic")),
+    };
+    let (s, c) = start.sin_cos();
+    let x = projection.vector(basis.x_axis * radii[0]);
+    let y = projection.vector(basis.y_axis * radii[1]);
+    let (u, v) = (x * c + y * s, y * c - x * s);
+    let origin = projection.local(basis.origin)?;
+    let conic = AffineConic {
+        center: projection.hit(origin)?,
+        a: projection.hit(u)?,
+        b: projection.hit(v)?,
+        sweep,
+    };
+    conic.check_inside(&rings(body, face)?, tolerance, tolerance)?;
+
+    let mut result = if closed {
+        NurbsCurve::circle_on_plane(Plane::xy(), 1.)
+    } else if sweep.to_degrees() < 1e-12 {
+        // The standard unit-arc helper flattens this angle even if an
+        // engineering-scale radius makes the span distinguishable.
+        let (s, c) = sweep.sin_cos();
+        let half = sweep * 0.5;
+        NurbsCurve::new(2, vec![0., 0., 0., 1., 1., 1.], vec![
+            ControlPoint::unweighted(Vec3::unit_x()),
+            ControlPoint::new(Vec3::new(1., half.tan(), 0.), half.cos()),
+            ControlPoint::unweighted(Vec3::new(c, s, 0.)),
+        ], false)
+    } else {
+        NurbsCurve::arc_on_plane(Plane::xy(), 1., 0., sweep.to_degrees())
+    }.map_err(|_| unavailable("the conic has no representable rational span"))?;
+    result.closed = closed;
+    for pole in &mut result.control_points {
+        let (a, b) = (pole.pos.x, pole.pos.y);
+        let uv = add(conic.center, add(mul(conic.a, a), mul(conic.b, b)));
+        pole.pos = projection.lift(uv, origin + u * a + v * b)?;
+    }
+    let start = result.control_points[0].pos;
+    if !result.control_points[1..].iter().any(|p| p.pos.distance(start) > tolerance) {
+        return Err(unavailable("the projected arc span collapses at model tolerance"));
+    }
+    Ok(result)
+}

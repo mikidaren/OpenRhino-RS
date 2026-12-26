@@ -460,6 +460,94 @@ fn wave_a_curve_edit_joined_closed_rectangles_produce_exact_oriented_boolean_loo
 }
 
 #[test]
+fn curve_boolean_native_keeps_rotated_rectangles_in_their_world_plane() {
+    for (up, n) in [
+        (p(-0.8, 0.6, 0.), Vec3::unit_z()),
+        (p(-0.48, 0.36, 0.8), p(0.64, -0.48, 0.6)),
+    ] {
+        let across = p(0.6, 0.8, 0.);
+        let origin = p(12., -7., 5.);
+        let world = |x, y| origin + across * x + up * y;
+        let chart = KernelLocalPlaneV2 {
+            origin,
+            x_axis: up,
+            y_axis: -across,
+            normal: n,
+        };
+        let rectangle = |name, points: [Vec3; 4]| KernelEntityV2::Curve {
+            id: id(name),
+            curve: Curve3D::NurbsCurve {
+                curve: NurbsCurve::unchecked(
+                    1,
+                    vec![0., 0., 1., 2., 3., 4., 4.],
+                    points
+                        .into_iter()
+                        .chain([points[0]])
+                        .map(|p| ControlPoint::new(p, 1.))
+                        .collect(),
+                    true,
+                ),
+            },
+        };
+        let a = [world(0., 0.), world(8., 0.), world(8., 4.), world(0., 4.)];
+        let b = [world(6., -1.), world(9., -1.), world(9., 1.), world(6., 1.)];
+        let ids = ["b0", "b1", "b2", "b3"];
+        let mut entities = vec![
+            rectangle("a", a),
+            rectangle("off-plane", b.map(|p| p + n * 0.005)),
+        ];
+        entities.extend((0..4).map(|i| line(ids[i], b[i], b[(i + 1) % 4])));
+        let mut s = create(entities);
+        let command = |right| KernelCurveEditV2::CurveBoolean2d {
+            left: vec![id("a")],
+            right,
+            results: vec![KernelCurveRegionIdsV2 {
+                outer: id("outline"),
+                holes: vec![],
+            }],
+            chart,
+            mode: KernelCurveBooleanOpV2::Union,
+        };
+        let before = s.export_checkpoint_json().unwrap();
+        assert!(execute(&mut s, vec![command(vec![id("off-plane")])]).is_err());
+        assert_eq!(s.export_checkpoint_json().unwrap(), before);
+
+        execute(&mut s, vec![command(ids.into_iter().map(id).collect())]).unwrap();
+        let shape = curve(&s, "outline");
+        let Curve3D::NurbsCurve { curve: result } = &shape else {
+            panic!("expected the original analytical line segments in a native polyline")
+        };
+        assert!(result.closed);
+        assert_eq!(result.degree, 1);
+        let expected = [
+            world(0., 0.),
+            world(6., 0.),
+            world(6., -1.),
+            world(9., -1.),
+            world(9., 1.),
+            world(8., 1.),
+            world(8., 4.),
+            world(0., 4.),
+            world(0., 0.),
+        ];
+        assert_eq!(result.control_points.len(), expected.len());
+        for (p, q) in result.control_points.iter().zip(expected) {
+            assert!(
+                p.pos.distance(q) <= GEOMETRY_TOLERANCE,
+                "{:?} != {q:?}",
+                p.pos
+            );
+            assert_eq!(p.weight, 1.);
+        }
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert!(s.entity(&id("outline")).is_none());
+        assert!(s.entity(&id("a")).is_some());
+        s.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(curve(&s, "outline"), shape);
+    }
+}
+
+#[test]
 fn wave_a_curve_edit_wire_rejects_complete_positional_and_over_cap_records() {
     let offset = json!({"operation":"offset_2d","curve":"x","chart":xy(),"distance":0.5});
     let full_positional = json!(["offset_2d", "x", xy(), 0.5]);

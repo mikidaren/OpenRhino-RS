@@ -78,13 +78,16 @@ fn support<'a>(c: &'a Curve3D, work: &mut Work) -> Result<(Support<'a>, f64, boo
         }
         Curve3D::NurbsCurve { curve } => {
             let p = curve.degree;
-            let spans = (p..curve.control_points.len())
-                .filter(|&i| curve.knots[i] < curve.knots[i + 1])
-                .map(|i| ParamSpan::rational(
-                    &curve.knots[i - p..=i + p + 1],
-                    &curve.control_points[i - p..=i],
-                ))
-                .collect::<Result<Vec<_>>>()?;
+            let mut spans = Vec::new();
+            for i in p..curve.control_points.len() {
+                if curve.knots[i] >= curve.knots[i + 1] {
+                    continue;
+                }
+                let knots = &curve.knots[i - p..=i + p + 1];
+                let controls = &curve.control_points[i - p..=i];
+                spans.push(ParamSpan::rational(knots, controls, false)?);
+                spans.push(ParamSpan::rational(knots, controls, true)?);
+            }
             integrated(spans, curve.closed, work)
         }
         Curve3D::Ellipse { frame, radius_x, radius_y } => integrated(
@@ -153,8 +156,14 @@ fn point(s: &Support<'_>, at: f64, total: f64, work: &mut Work) -> Result<Vec3> 
             let panel = &panels[i];
             let prev = if i == 0 { 0. } else { panels[i - 1].end };
             let span = &spans[panel.span];
-            let t = if at == prev { panel.lo } else if at == panel.end { panel.hi } else {
-                parameter_at(span, panel, at - prev, panel.end - prev, work)?
+            let reversed = span.reflected();
+            let t = if at == prev {
+                if reversed { panel.hi } else { panel.lo }
+            } else if at == panel.end {
+                if reversed { panel.lo } else { panel.hi }
+            } else {
+                let local_distance = if reversed { panel.end - at } else { at - prev };
+                parameter_at(span, panel, local_distance, panel.end - prev, work)?
             };
             span.position(t)?
         }
@@ -255,6 +264,7 @@ enum ParamSpan<'a> {
         controls: &'a [ControlPoint],
         origin: Vec3,
         weight_scale: f64,
+        reflected: bool,
     },
     Ellipse { frame: Plane, rx: f64, ry: f64, quarter: usize },
 }
@@ -266,29 +276,52 @@ struct Sample {
 }
 
 impl<'a> ParamSpan<'a> {
-    fn rational(knots: &[f64], controls: &'a [ControlPoint]) -> Result<Self> {
+    fn rational(knots: &[f64], controls: &'a [ControlPoint], reflected: bool) -> Result<Self> {
         let p = controls.len() - 1;
-        let start = knots[p];
-        let width = knots[p + 1] - start;
-        // The exact knot span has span index p in this local knot window.
-        // Rebase to [0, 1] so large absolute knot values do not round away
-        // inverse stations or dominate the derivative.
-        let knots = knots.iter().map(|&k| (k - start) / width).collect::<Vec<_>>();
+        let left = knots[p];
+        let right = knots[p + 1];
+        let width = right - left;
+        // Evaluate each half from its nearest original endpoint. For the
+        // second half, reflect the knot/control basis itself, not the sampled
+        // parameter: 1 - t would again lose resolution near the far knot.
+        let knots: Vec<_> = if reflected {
+            knots.iter().rev().map(|&k| (right - k) / width).collect()
+        } else {
+            knots.iter().map(|&k| (k - left) / width).collect()
+        };
         if !knots.iter().all(|k| k.is_finite()) {
             return Err(unsupported("Divide knot spacing is not representable at model precision"));
         }
         let weight_scale = controls.iter().map(|p| p.weight).fold(0., f64::max);
-        Ok(Self::Rational { knots, controls, origin: controls[0].pos, weight_scale })
+        let origin = controls[if reflected { p } else { 0 }].pos;
+        Ok(Self::Rational { knots, controls, origin, weight_scale, reflected })
+    }
+
+    fn reflected(&self) -> bool {
+        matches!(self, Self::Rational { reflected: true, .. })
+    }
+
+    fn limit(&self) -> f64 {
+        match self {
+            Self::Rational { .. } => 0.5,
+            Self::Ellipse { .. } => 1.,
+        }
+    }
+
+    fn authored_ends(&self) -> [f64; 2] {
+        if self.reflected() { [self.limit(), 0.] } else { [0., self.limit()] }
     }
 
     fn sample(&self, t: f64) -> Result<Sample> {
         let sample = match self {
-            Self::Rational { knots, controls, origin, weight_scale } => {
+            Self::Rational { knots, controls, origin, weight_scale, reflected } => {
                 let p = controls.len() - 1;
                 let basis = ders_basis_funs(p, t, p, 1, knots);
+                let pole = |i| &controls[if *reflected { p - i } else { i }];
                 let mut w = 0.;
                 let mut numerator = Vec3::zero();
-                for (cp, &n) in controls.iter().zip(&basis[0]) {
+                for (i, &n) in basis[0].iter().enumerate() {
+                    let cp = pole(i);
                     let q = n * (cp.weight / weight_scale);
                     w += q;
                     numerator = numerator + (cp.pos - *origin) * q;
@@ -298,7 +331,8 @@ impl<'a> ParamSpan<'a> {
                 }
                 let point = numerator * (1. / w);
                 let mut derivative = Vec3::zero();
-                for (cp, &n) in controls.iter().zip(&basis[1]) {
+                for (i, &n) in basis[1].iter().enumerate() {
+                    let cp = pole(i);
                     // Quotient rule, centered on the evaluated point: this
                     // avoids subtracting two large homogeneous derivatives.
                     derivative = derivative + ((cp.pos - *origin) - point) * (n * (cp.weight / weight_scale));
@@ -342,7 +376,7 @@ impl<'a> ParamSpan<'a> {
         // Higher polynomial degrees get independent interior estimates even
         // if one quadrature pair happens to agree on the entire knot span.
         match self {
-            Self::Rational { controls, .. } => controls.len().div_ceil(8),
+            Self::Rational { controls, .. } => controls.len().div_ceil(16),
             Self::Ellipse { .. } => 1,
         }
     }
@@ -475,8 +509,8 @@ impl CompensatedSum {
 fn integrated<'a>(spans: Vec<ParamSpan<'a>>, closed: bool, work: &mut Work) -> Result<(Support<'a>, f64, bool)> {
     let joins = spans.iter().zip(spans.iter().skip(1));
     for (a, b) in joins.chain(spans.last().zip(spans.first()).filter(|_| closed)) {
-        let end = work.sample(a, 1.)?.point;
-        let start = work.sample(b, 0.)?.point;
+        let end = work.sample(a, a.authored_ends()[1])?.point;
+        let start = work.sample(b, b.authored_ends()[0])?.point;
         if !(extent((a.origin() - b.origin()) + (end - start)) <= GEOMETRY_TOLERANCE) {
             return Err(unsupported("Divide requires a continuous curve"));
         }
@@ -484,13 +518,26 @@ fn integrated<'a>(spans: Vec<ParamSpan<'a>>, closed: bool, work: &mut Work) -> R
     let tolerance = LENGTH_TOL / spans.len().max(1) as f64;
     let mut panels: Vec<DistancePanel> = Vec::with_capacity(spans.len());
     let mut total = CompensatedSum::default();
+    let mut reflected_panels = Vec::new();
     for (i, span) in spans.iter().enumerate() {
-        integrate(span, 0., 1., tolerance, work, |lo, hi, length| {
+        let mut record = |lo, hi, length| {
             total.add(length);
             if total.value > panels.last().map_or(0., |p| p.end) {
                 panels.push(DistancePanel { span: i, lo, hi, end: total.value });
             }
-        })?;
+        };
+        if span.reflected() {
+            // The integrator visits increasing local parameters. The caller
+            // still travels from the authored start to the authored end.
+            integrate(span, 0., span.limit(), tolerance, work, |lo, hi, length| {
+                reflected_panels.push((lo, hi, length));
+            })?;
+            for (lo, hi, length) in reflected_panels.drain(..).rev() {
+                record(lo, hi, length);
+            }
+        } else {
+            integrate(span, 0., span.limit(), tolerance, work, record)?;
+        }
     }
     // Binary64 accumulation must leave room for the integration and
     // inversion budgets, even on very long curves.
@@ -556,18 +603,73 @@ mod tests {
     }
 
     #[test]
-    fn divide_rational_speed_resolves_a_concentrated_endpoint() {
-        let curve = Curve3D::NurbsCurve { curve: NurbsCurve::new(
-            2, vec![0., 0., 0., 1., 1., 1.],
-            vec![ControlPoint::new(p(0.), 1e-8), ControlPoint::unweighted(p(1.)), ControlPoint::unweighted(p(2.))],
-            false,
-        ).unwrap() };
-        // Monotone collinear rational Bezier: physical distances are trivial,
-        // but half a metre lies near parameter 5e-9, not at 1/4.
-        let pts = nodes(&curve, &ArchitectDivisionV2::Count { segments: 4 }, true, 256).unwrap();
-        assert_eq!(pts.len(), 5);
-        for (i, point) in pts.iter().enumerate() {
-            assert!(point.distance(p(i as f64 * 0.5)) < GEOMETRY_TOLERANCE, "{point:?}");
+    fn divide_rational_speed_resolves_both_directions_at_a_concentrated_endpoint() {
+        for weight in [1e-7, 1e-8] {
+            let curve = NurbsCurve::new(
+                2, vec![0., 0., 0., 1., 1., 1.],
+                vec![ControlPoint::new(p(0.), weight), ControlPoint::unweighted(p(1.)), ControlPoint::unweighted(p(2.))],
+                false,
+            ).unwrap();
+            let division = ArchitectDivisionV2::Count { segments: 4 };
+            let reverse = nodes(&Curve3D::NurbsCurve { curve: curve.reverse() }, &division, true, 256).unwrap();
+            let forward = nodes(&Curve3D::NurbsCurve { curve }, &division, true, 256).unwrap();
+            // Monotone collinear rational Bezier: physical distances are
+            // trivial, but the first half metre lies near the small-weight
+            // endpoint rather than at a quarter of the parameter domain.
+            assert_eq!(forward.len(), 5);
+            assert_eq!(reverse.len(), 5);
+            for (i, (a, b)) in forward.iter().zip(reverse.iter().rev()).enumerate() {
+                assert!(a.distance(p(i as f64 * 0.5)) < GEOMETRY_TOLERANCE, "{a:?}");
+                assert!(a.distance(*b) < GEOMETRY_TOLERANCE, "{a:?} vs {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn divide_reflected_rational_arc_keeps_the_remainder_at_the_authored_end() {
+        let radius = 2.;
+        let mut curve = NurbsCurve::arc_on_plane(Plane::xy(), radius, 0., 90.).unwrap();
+        // Positive geometric progression in the three homogeneous weights
+        // reparameterizes the same rational quadratic circle span.
+        let k = 0.0001;
+        curve.control_points[1].weight *= k;
+        curve.control_points[2].weight *= k * k;
+        let rule = ArchitectDivisionV2::Length { spacing: 0.78 };
+        for (c, start, sign) in [(curve.clone(), 0., 1.), (curve.reverse(), FRAC_PI_2, -1.)] {
+            let pts = nodes(&Curve3D::NurbsCurve { curve: c }, &rule, true, 256).unwrap();
+            assert_eq!(pts.len(), 6);
+            for (i, point) in pts.into_iter().enumerate() {
+                let angle = start + sign * (i as f64 * 0.78 / radius).min(FRAC_PI_2);
+                let expected = Vec3::new(radius * angle.cos(), radius * angle.sin(), 0.);
+                assert!(point.distance(expected) < GEOMETRY_TOLERANCE, "{point:?} vs {expected:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn divide_reflected_rational_circle_preserves_the_closed_seam() {
+        let mut curve = NurbsCurve::arc_on_plane(Plane::xy(), 2., 0., 360.).unwrap();
+        curve.control_points[8].pos = curve.control_points[0].pos;
+        // Reparameterize each exact quarter independently, with matching
+        // weights at the shared endpoint and sharp weight contrast on both
+        // sides of the circle seam.
+        let weights = [1e-8_f64, 1., 1e-8, 1., 1e-8];
+        for i in 0..4 {
+            curve.control_points[2 * i].weight = weights[i];
+            curve.control_points[2 * i + 1].weight *= (weights[i] * weights[i + 1]).sqrt();
+        }
+        curve.control_points[8].weight = weights[4];
+        assert!(curve.closed);
+        let rule = ArchitectDivisionV2::Count { segments: 8 };
+        for (basis, sign) in [(curve.clone(), 1.), (curve.reverse(), -1.)] {
+            let pts = nodes(&Curve3D::NurbsCurve { curve: basis }, &rule, true, 256).unwrap();
+            assert_eq!(pts.len(), 8);
+            assert_eq!(pts[0], p(2.));
+            for (i, point) in pts.into_iter().enumerate().skip(1) {
+                let angle = sign * TAU * i as f64 / 8.;
+                let expected = Vec3::new(2. * angle.cos(), 2. * angle.sin(), 0.);
+                assert!(point.distance(expected) < GEOMETRY_TOLERANCE, "{point:?} vs {expected:?}");
+            }
         }
     }
 

@@ -298,7 +298,6 @@ fn curve2d_boolean_rectangles_and_mixed_strict_nesting() {
         curve_boolean_2d(&a, &c, Intersection).unwrap()[0].outer,
         rect([6., 0.], [8., 1.])
     );
-    assert!(curve_boolean_2d(&a, &c, Union).is_err());
     let inside = [circle([4., 2.], 1., F)];
     let cut = curve_boolean_2d(&a, &inside, Difference).unwrap();
     assert_eq!(cut[0].holes, [vec![inside[0].reversed()]]);
@@ -310,6 +309,61 @@ fn curve2d_boolean_rectangles_and_mixed_strict_nesting() {
     assert!(curve_boolean_2d(&a, &rect([8., 0.], [10., 4.]), Union).is_err());
     let arc = trim_curve_2d(inside[0], 0., PI).unwrap();
     assert!(curve_boolean_2d(&a, &[arc, line([3., 2.], [5., 2.])], Union).is_err());
+}
+
+#[test]
+fn curve2d_boolean_crossing_rectangles_keep_concave_exact_boundaries() {
+    use CurveBoolean2D::*;
+    let left = rect([10., -5.], [18., -1.]);
+    let right = rect([16., -6.], [19., -4.]);
+    let check = |operation, vertices: &[[f64; 2]]| {
+        let regions = curve_boolean_2d(&left, &right, operation).unwrap();
+        assert_eq!(regions.len(), 1);
+        assert!(regions[0].holes.is_empty());
+        let expected = vertices
+            .iter()
+            .zip(vertices.iter().cycle().skip(1))
+            .map(|(&start, &end)| Curve2D::Line { start, end })
+            .collect::<Vec<_>>();
+        assert_eq!(regions[0].outer, expected);
+        join_curves_2d(&regions[0].outer, true).unwrap();
+    };
+    check(
+        Union,
+        &[
+            [10., -5.],
+            [16., -5.],
+            [16., -6.],
+            [19., -6.],
+            [19., -4.],
+            [18., -4.],
+            [18., -1.],
+            [10., -1.],
+        ],
+    );
+    check(
+        Difference,
+        &[
+            [10., -5.],
+            [16., -5.],
+            [16., -4.],
+            [18., -4.],
+            [18., -1.],
+            [10., -1.],
+        ],
+    );
+}
+
+#[test]
+fn curve2d_boolean_crossing_rectangle_difference_keeps_both_separated_parts() {
+    let left = rect([0., 0.], [8., 4.]);
+    let separator = rect([2., -2.], [6., 5.]);
+    let regions = curve_boolean_2d(&left, &separator, CurveBoolean2D::Difference).unwrap();
+    assert_eq!(
+        regions.iter().map(|r| &r.outer).collect::<Vec<_>>(),
+        [&rect([0., 0.], [2., 4.]), &rect([6., 0.], [8., 4.])],
+    );
+    assert!(regions.iter().all(|r| r.holes.is_empty()));
 }
 
 fn weighted(x: f64, y: f64, weight: f64) -> WeightedUv {

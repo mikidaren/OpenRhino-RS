@@ -5,6 +5,26 @@ mod pick;
 #[path = "session_curve_fillet_drag.rs"]
 mod fillet_drag;
 
+fn native_polyline_ring(curve: &NurbsCurve) -> bool {
+    curve.closed
+        && curve.degree == 1
+        && (4..=LIMIT).contains(&curve.control_points.len())
+        && curve.control_points.iter().all(|p| p.weight == 1.)
+        && curve.control_points.first() == curve.control_points.last()
+        && curve.knots.windows(2).enumerate().all(|(i, k)| {
+            if i == 0 || i + 2 == curve.knots.len() {
+                k[0] == k[1]
+            } else {
+                k[0] < k[1]
+            }
+        })
+}
+
+enum BooleanOutputChart {
+    Exact(Chart),
+    Rectangle(RectangleBooleanChart),
+}
+
 struct Staged<'a> {
     session: &'a KernelSessionV2,
     claimed: BTreeSet<EntityIdV2>,
@@ -66,19 +86,7 @@ impl Staged<'_> {
     fn rings(&self, ids: &[EntityIdV2], chart: &Chart) -> Result<Vec<ExactCurve2D>> {
         if let [id] = ids {
             if let Curve3D::NurbsCurve { curve } = self.source(id)? {
-                if curve.closed
-                    && curve.degree == 1
-                    && (4..=LIMIT).contains(&curve.control_points.len())
-                    && curve.control_points.iter().all(|p| p.weight == 1.)
-                    && curve.control_points.first() == curve.control_points.last()
-                    && curve.knots.windows(2).enumerate().all(|(i, k)| {
-                        if i == 0 || i + 2 == curve.knots.len() {
-                            k[0] == k[1]
-                        } else {
-                            k[0] < k[1]
-                        }
-                    })
-                {
+                if native_polyline_ring(curve) {
                     let uv = curve
                         .control_points
                         .iter()
@@ -99,6 +107,32 @@ impl Staged<'_> {
         }
         self.chain(ids, chart)
     }
+    fn native_rectangle_vertices(&self, ids: &[EntityIdV2]) -> Result<Option<[Vec3; 4]>> {
+        if let [id] = ids {
+            if let Curve3D::NurbsCurve { curve } = self.source(id)? {
+                if native_polyline_ring(curve) && curve.control_points.len() == 5 {
+                    let p = &curve.control_points;
+                    return Ok(Some([p[0].pos, p[1].pos, p[2].pos, p[3].pos]));
+                }
+            }
+        }
+        let [a, b, c, d] = ids else {
+            return Ok(None);
+        };
+        let mut starts = [Vec3::zero(); 4];
+        let mut ends = [Vec3::zero(); 4];
+        for (i, id) in [a, b, c, d].into_iter().enumerate() {
+            let Curve3D::Line { start, end } = self.source(id)? else {
+                return Ok(None);
+            };
+            starts[i] = *start;
+            ends[i] = *end;
+        }
+        Ok((0..4)
+            .all(|i| ends[i] == starts[(i + 1) % 4])
+            .then_some(starts))
+    }
+
     fn corner_lines(
         &self,
         ids: &[EntityIdV2],
@@ -705,17 +739,39 @@ impl Staged<'_> {
                 chart,
                 mode,
             } => {
-                let chart = Chart::new(chart)?;
                 let mode = match mode {
                     KernelCurveBooleanOpV2::Union => CurveBoolean2D::Union,
                     KernelCurveBooleanOpV2::Difference => CurveBoolean2D::Difference,
                     KernelCurveBooleanOpV2::Intersection => CurveBoolean2D::Intersection,
                 };
-                let rows = exact_curve_boolean_2d(
-                    &self.rings(&left, &chart)?,
-                    &self.rings(&right, &chart)?,
-                    mode,
-                )?;
+                let exact: Result<_> = (|| {
+                    let chart = Chart::new(chart)?;
+                    let rows = exact_curve_boolean_2d(
+                        &self.rings(&left, &chart)?,
+                        &self.rings(&right, &chart)?,
+                        mode,
+                    )?;
+                    Ok((rows, chart))
+                })();
+                let (rows, output_chart) = match exact {
+                    Ok((rows, chart)) => (rows, BooleanOutputChart::Exact(chart)),
+                    Err(failure @ KernelSessionErrorV2::Geometry(
+                        BrepV2Error::UnsupportedGeometry { .. },
+                    )) => {
+                        let (Some(left), Some(right)) = (
+                            self.native_rectangle_vertices(&left)?,
+                            self.native_rectangle_vertices(&right)?,
+                        ) else {
+                            return Err(failure);
+                        };
+                        let plane = RectangleBooleanChart::new(chart, left)?;
+                        let (left, bounds) = plane.rectangle(left, None)?;
+                        let (right, _) = plane.rectangle(right, Some(bounds))?;
+                        let rows = exact_curve_boolean_2d(&left, &right, mode)?;
+                        (rows, BooleanOutputChart::Rectangle(plane))
+                    }
+                    Err(failure) => return Err(failure),
+                };
                 if results.len() != rows.len() {
                     return Err(invalid(
                         "result region ID count does not match exact Boolean output",
@@ -726,7 +782,13 @@ impl Staged<'_> {
                         return Err(invalid("hole ID count does not match exact Boolean output"));
                     }
                     let ring = |p: Vec<Curve2D>| {
-                        chart.line_chain(p.into_iter().map(Into::into).collect(), true)
+                        let p = p.into_iter().map(Into::into).collect();
+                        match &output_chart {
+                            BooleanOutputChart::Exact(chart) => chart.line_chain(p, true),
+                            BooleanOutputChart::Rectangle(chart) => {
+                                lifted_line_chain(p, true, |p| chart.lift(p))
+                            }
+                        }
                     };
                     self.create(ids.outer, ring(row.outer)?)?;
                     for (hole, id) in row.holes.into_iter().zip(ids.holes) {
