@@ -751,7 +751,18 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
            a.rings!=links.rings || a.face_rings!=links.face_rings || a.shell_faces!=links.shell_faces ||
            b.shells[0].kind!=ShellKind::Outer || b.vertices.len()!=proof.vertices.len() ||
            b.vertices.iter().zip(&proof.vertices).any(|(x,y)|(x.position-y.position).length()>t) ||
-           b.edges.iter().zip(&proof.edges).any(|(x,y)|x.curve!=y.curve||x.domain!=y.domain) ||
+           b.edges.iter().zip(&proof.edges).enumerate().any(|(i,(x,y))|{
+               // A rail is defined by the two stored vertices. The chart
+               // already checks their locations against the ideal cylinder.
+               // Recomputing sin/cos need not give identical bits across hosts.
+               x.domain!=y.domain || match (&x.curve,&y.curve) {
+                   (Curve3D::Line{start,end},Curve3D::Line{..})=>{
+                       let (u,v)=a.ends[i];
+                       *start!=b.vertices[u].position || *end!=b.vertices[v].position
+                   }
+                   _=>x.curve!=y.curve
+               }
+           }) ||
            b.coedges.iter().zip(&proof.coedges).any(|(x,y)|x.orientation!=y.orientation||x.pcurve!=y.pcurve) ||
            b.faces.iter().zip(&proof.faces).any(|(x,y)|x.orientation!=y.orientation||x.surface!=y.surface||x.domain!=y.domain||!x.inner_loops.is_empty()){
             return Err(unsupported("inconsistent cylindrical grid trims"));

@@ -1170,6 +1170,25 @@ mod tests {
                 .iter()
                 .all(|f| display.triangle_face_ids.contains(&f.id)));
             let mut broken = b.clone();
+            // A different sin/cos implementation can round a shared rail
+            // coordinate differently, but it must still meet its own vertex.
+            let mut rounded = b.clone();
+            let vertex = rounded.vertices[0].position;
+            let mut shifted = vertex;
+            shifted.x += f64::EPSILON * 16.;
+            rounded.vertices[0].position = shifted;
+            assert!(validate::validate(&rounded, T).is_err());
+            for edge in &mut rounded.edges {
+                if let Curve3D::Line { start, end } = &mut edge.curve {
+                    if *start == vertex {
+                        *start = shifted
+                    }
+                    if *end == vertex {
+                        *end = shifted
+                    }
+                }
+            }
+            validate::validate(&rounded, T).unwrap();
             broken.faces[2].domain.v.max += 1.;
             assert!(validate::validate(&broken, T).is_err());
             let mut cold = KernelSessionV2::import_checkpoint_json(
