@@ -1,5 +1,4 @@
 import type { CommandLog,BeginInteractiveCommand } from "./commandContracts";
-import { viewportInteractionProfile } from "../../../rhino/interactionPreference";
 import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
 import type { RhinoOptionsState,CurveData,SubObjectSelection } from "../../../types/blueprint";
 import type { ParsedCommand } from "../../../rhino/commands";
@@ -25,9 +24,7 @@ export function routeAngle(ports: AnglePorts, input: AngleInput): CommandRouteRe
   const { parsed, name } = input;
   if (name === "Angle") {
     const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
-    if (viewportInteractionProfile() !== "rhino") {
-      log("info", zh ? "Angle：四点测角仅在 Rhino 操作习惯下可用。" : "Angle: four-point measurement is available in Rhino controls only.");
-    } else if (parsed.inMacro || parsed.hasExplicitArgs) {
+    if (parsed.inMacro || parsed.hasExplicitArgs) {
       log("info", zh ? "Angle：单独运行 Angle，然后在视口拾取四点；暂不支持参数或 TwoObjects。"
         : "Angle: run Angle by itself and pick four viewport points. Arguments and TwoObjects are not supported.");
     } else {
@@ -68,7 +65,7 @@ export function routeMeasurement(ports: MeasurementPorts, input: MeasurementInpu
   if (["Copy","Delete","Group","AddToGroup","Block","Move","Rotate","Scale","Scale1D","Scale2D","Mirror","Twist",
        "Array","ArrayLinear","ArrayPolar","ChangeLayer","ChangeToCurrentLayer","SetMaterial"].includes(name) &&
       refuseRectangleLegacyEdit(name,[...selectedMeshIdsRef.current,...(subObjectRef.current?[subObjectRef.current.meshId]:[])])) return;
-  if (name === "Length" && viewportInteractionProfile() === "rhino") {
+  if (name === "Length") {
     const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
     if (parsed.inMacro || parsed.hasExplicitArgs) {
       log("info", zh ? "Length：先选中一条直线，再单独运行 Length；仅使用文档单位，不接受参数。"

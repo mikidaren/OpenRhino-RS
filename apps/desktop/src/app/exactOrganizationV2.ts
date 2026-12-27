@@ -1,6 +1,6 @@
 import type {MeasurementUnit} from "../core/measurement";
 import type {ParsedCommand} from "../rhino/commands";
-import {viewportInteractionGeneration,viewportInteractionProfile} from "../rhino/interactionPreference";
+import {viewportInteractionGeneration} from "../rhino/interactionPreference";
 import type {InteractiveSessionState} from "../types/blueprint";
 import type {CPlaneState} from "../viewport/cplane";
 import type {ExactLineToolPortsV2} from "./exactLineAppToolV2";
@@ -32,7 +32,7 @@ type Ports=ExactDocumentEditHostV2&{
 export function useExactOrganizationV2(p:Ports){
   const frame=()=>{
     const view=p.view(),owner=p.owner();
-    if(!view||!owner||viewportInteractionProfile()!=="rhino"||!p.modelAllowed())return;
+    if(!view||!owner||!p.modelAllowed())return;
     return {view,owner,plane:p.readPlane(),units:p.readUnits(),layerName:p.readLayer(),viewportGeneration:viewportInteractionGeneration()};
   };
   // Placement / shared-definition line picking still uses the existing

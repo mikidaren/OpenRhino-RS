@@ -22,9 +22,12 @@ interface Props {
   onEnvironment?:()=>void;
   onShadows?:()=>void;
   onSketchPushPull?:()=>void;
+  onZoomWindow?:()=>void;
+  onPreviousView?:()=>void;
+  onFocusViewport?:()=>void;
 }
 
-export function SketchupToolStrip({language,activeCommand,onRunCommand,onSelect,onLayers,onProperties,onMaterials,onSketchPushPull,paintingObjects,onPrepareComponents}:Props){
+export function SketchupToolStrip({language,activeCommand,onRunCommand,onSelect,onLayers,onProperties,onMaterials,onSketchPushPull,onZoomWindow,onPreviousView,onFocusViewport,paintingObjects,onPrepareComponents}:Props){
   const locale=language==="zh-CN"?1:0;
   const [preset,setPreset]=useState<SketchupToolPreset|"components"|null>(null);
   const [componentMenu,setComponentMenu]=useState<LocalComponentMenu|null>(null);
@@ -41,6 +44,7 @@ export function SketchupToolStrip({language,activeCommand,onRunCommand,onSelect,
   };
   const callbacks:Record<SketchupToolAction,(()=>void)|undefined>={
     select:onSelect,pull:onSketchPushPull,layers:onLayers,materials:onMaterials??onProperties,
+    zoomWindow:onZoomWindow, previousView:onPreviousView,
     components:onPrepareComponents?()=>{
       const menu=onPrepareComponents();
       if(menu){setComponentMenu(menu);setPreset("components");}
@@ -51,12 +55,15 @@ export function SketchupToolStrip({language,activeCommand,onRunCommand,onSelect,
     <div role="group" aria-label={name[locale]} key={id} className="sketchup-tool-strip__group" data-toolbar-group={id}>
       {tools.map((tool,index)=>{
         const title=tool.name[locale], command="command" in tool?tool.command:undefined;
+        const commandArgs="command" in tool?tool.args:undefined;
         const callback="action" in tool?callbacks[tool.action]:undefined;
-        const action=command ? ()=>onRunCommand(command)
-          : "preset" in tool ? ()=>setPreset(tool.preset) : callback;
+        const action=command ? ()=>{onRunCommand(commandArgs?`${command} ${commandArgs}`:command);onFocusViewport?.();}
+          : "preset" in tool ? ()=>setPreset(tool.preset)
+          : callback && ("action" in tool) && (tool.action==="select" || tool.action==="pull" || tool.action==="zoomWindow" || tool.action==="previousView")
+            ? ()=>{callback();onFocusViewport?.();} : callback;
         const disabledReason="unavailable" in tool ? tool.unavailable[locale]
           :"action" in tool && !callback ? tool.missing[locale] : undefined;
-        const isActive=Boolean(action) && (command ? active===command.toLowerCase()
+        const isActive=Boolean(action) && (command ? !commandArgs && active===command.toLowerCase()
           : "action" in tool && (tool.action==="select" && !active && !paintingObjects || tool.action==="materials" && paintingObjects || tool.action==="components" && active==="componentinsert" || tool.action==="pull"&&(active==="pushpull"||active==="sketchpushpull")));
         const materialFallback="action" in tool && tool.action==="materials" && !onMaterials && onProperties;
         const detail=disabledReason ?? (materialFallback
@@ -89,7 +96,7 @@ export function SketchupToolStrip({language,activeCommand,onRunCommand,onSelect,
         <h2 id={titleId}>{preset==="camera"?(locale?"相机视图":"Camera views"):(locale?"施工平面预设":"Construction plane presets")}</h2>
         <div className="su-tool-presets__choices">
           {SKETCHUP_TOOL_PRESETS[preset].map(choice=>
-            <button type="button" key={choice.command} onClick={()=>{dismiss();onRunCommand(choice.command);}}>
+            <button type="button" key={choice.command} onClick={()=>{dismiss();onRunCommand(choice.command);onFocusViewport?.();}}>
               {choice.name[locale]}
             </button>)}
         </div>

@@ -4677,7 +4677,7 @@ export default function App() {
   const bindSketchPullViewport = useCallback((start: ((options?:ExactPushPullOptionsV2) => boolean) | null) => {
     sketchPullViewport.current = start;
   }, []);
-  const startSketchPullFromToolbar = useCallback(() => sketchPullViewport.current?.(), []);
+  const startSketchPullFromToolbar = useCallback(() => { viewportPaneRef.current?.querySelector<HTMLCanvasElement>("canvas[data-model-viewport=true]")?.focus({preventScroll:true}); return sketchPullViewport.current?.(); }, []);
 
   const regionPilot=devRectangleRegions||splitPreference.enabled;
   // The same user gesture can enable the pilot and target an authored face.
@@ -4769,6 +4769,7 @@ export default function App() {
     subdCagesRef, sketchKeysBusy, interactiveSessionRef, viewportProfile:viewportInteractionProfile,
     cancelInteractiveSession, exactPreviewCancel, log, nativeDesktop:isTauri,
     viewportCameraAction:cameraShortcut, viewportDirectionLock,
+    openSketchUpMaterials:()=>showSketchUpTraySection("materials"),
     rhinoDisplayShortcut:mode=>{setDisplayMode(mode);return true;},
     rhinoEditShortcut:command=>{runCommand(command);return true;},
     rhinoPlatformShortcut:id=>runRhinoPlatformShortcut(id,{
@@ -5421,6 +5422,7 @@ export default function App() {
             onEnvironment={()=>showSketchUpTraySection("environment")}
             onShadows={()=>showSketchUpTraySection("shadows")}
             onSketchPushPull={startSketchPullFromToolbar}
+            onZoomWindow={()=>cameraShortcut("zoomWindow")} onPreviousView={()=>cameraShortcut("undoView")} onFocusViewport={()=>viewportPaneRef.current?.querySelector<HTMLCanvasElement>("canvas[data-model-viewport=true]")?.focus({preventScroll:true})}
             language={lang}
             activeCommand={interactiveSession?.commandName ?? activePrompt?.spec.name}
             onRunCommand={runCommand}

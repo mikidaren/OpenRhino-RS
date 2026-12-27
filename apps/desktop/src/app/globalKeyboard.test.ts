@@ -30,6 +30,7 @@ function fixture(optionsOpen=false,nativeDesktop=false){
     actionsRef:{current:a}, optionsOpen,nativeDesktop,
     rhinoEditShortcut:vi.fn((_name:string)=>true),rhinoDisplayShortcut:vi.fn((_name:string)=>true),
     viewportCameraAction:vi.fn((_name:string)=>true),viewportDirectionLock:vi.fn(()=>false),
+    openSketchUpMaterials:vi.fn(),
     rhinoPlatformShortcut:vi.fn((_name:string)=>true), blueprintPane:()=>pane as unknown as HTMLElement,documentStore:{session:{}},
     layoutModeRef:{current:"split" as "split"|"viewport"},rhinoOptionsRef:{current:{appearance:{language:"en"}}},
     clipboardRef:{current:{meshes:[] as unknown[],curves:[] as unknown[]}},
@@ -217,6 +218,22 @@ describe("App global keyboard listener integration",()=>{
     f.key("c",f.canvas,{ctrlKey:true});expect(f.a.copySelection).toHaveBeenCalledTimes(2);
     f.stop();
   });
+  it("routes SketchUp single-key tools, Shift+Z, view history and group chords on a focused canvas",()=>{
+    const f=fixture();f.ports.viewportProfile.mockReturnValue("sketchup");f.doc.activeElement=f.canvas;
+    for(const [key,name] of [["a","Arc"],["t","Distance"],["f","Offset"],["e","Delete"],["g","Group"]] as const){
+      expect(f.key(key,f.canvas).defaultPrevented).toBe(true);
+      expect(f.a.executeRaw).toHaveBeenCalledWith(name);
+    }
+    expect(f.key("Z",f.canvas,{shiftKey:true}).defaultPrevented).toBe(true);
+    expect(f.key("Home",f.canvas).defaultPrevented).toBe(true);
+    expect(f.key("End",f.canvas).defaultPrevented).toBe(true);
+    expect(f.a.executeRaw.mock.calls.map(([name])=>name)).toEqual(["Arc","Distance","Offset","Delete","Group","ZoomExtents"]);
+    expect(f.ports.viewportCameraAction.mock.calls.map(([name])=>name)).toEqual(["undoView","redoView"]);
+    expect(f.key("g",f.canvas,{ctrlKey:true}).defaultPrevented).toBe(true);
+    expect(f.key("G",f.canvas,{ctrlKey:true,shiftKey:true}).defaultPrevented).toBe(true);
+    expect(f.a.executeRaw.mock.calls.slice(6).map(([name])=>name)).toEqual(["Group","Ungroup"]);
+    f.stop();
+  });
   it("cleans up the actual keydown and all captured DOM listeners with matching callbacks/capture",()=>{
     const f=fixture();f.stop();
     const aa=vi.spyOn(f.doc,"addEventListener"),rr=vi.spyOn(f.doc,"removeEventListener");
@@ -346,4 +363,14 @@ describe("Rhino-only keyboard ownership",()=>{
     f.stop();
   });
 
+  it("opens SketchUp Materials on bare B key on focused canvas and cancels active drawing tool",()=>{
+    const f=fixture();
+    f.ports.viewportProfile.mockReturnValue("sketchup");
+    f.doc.activeElement=f.canvas;
+    f.ports.interactiveSessionRef.current={commandName:"Line"};
+    expect(f.key("b",f.canvas).defaultPrevented).toBe(true);
+    expect(f.ports.cancelInteractiveSession).toHaveBeenCalledTimes(1);
+    expect(f.ports.openSketchUpMaterials).toHaveBeenCalledTimes(1);
+    f.stop();
+  });
 });

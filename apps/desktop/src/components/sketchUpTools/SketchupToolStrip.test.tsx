@@ -13,17 +13,17 @@ it("keeps the verified twenty tool pairs and uses only real command names",()=>{
   expect(right.slice(0,4).map(t=>t.id)).toEqual(["grid","dots","library","model"]);
   const mapped=[...left,...right].flatMap(t=>"command"in t?[t.command]:[]);
   for(const cmd of [...mapped,...Object.values(SKETCHUP_TOOL_PRESETS).flatMap(list=>list.map(({command})=>command))])expect(findCommandSpec(cmd)?.name,cmd).toBe(cmd);
-  expect(right.flatMap(t=>"command"in t?[t.command]:[])).toEqual(["BooleanIntersection","BooleanUnion"]);
+  expect(right.flatMap(t=>"command"in t?[t.command]:[])).toEqual(["BooleanIntersection","BooleanUnion","BooleanDifference","BooleanSplit"]);
 });
 it("does not arm unidentified or order-sensitive tools; materials falls back truthfully",()=>{
   const base={language:"en" as const,activeCommand:"Rectangle",onRunCommand:vi.fn(),onSelect:vi.fn()};
   const html=renderToStaticMarkup(<SketchupToolStrip {...base} onProperties={()=>{}}/>);
   expect(html).toMatch(/data-sketchup-tool="rectangle"[^>]*aria-pressed="true"/);
-  expect(html).toMatch(/data-sketchup-tool="subtract"[^>]*aria-disabled="true"[^>]*disabled=""/);
+  expect(html).toMatch(/data-sketchup-tool="subtract"[^>]*data-command="BooleanDifference"/);
   expect(html).toMatch(/data-sketchup-tool="letters"[^>]*aria-disabled="true"/);
   expect(html).toContain("Open the existing Properties panel; does not paint faces.");
   const materials=renderToStaticMarkup(<SketchupToolStrip {...base} onMaterials={()=>{}} onProperties={()=>{}}/>);
-  expect(materials).toContain("Choose a finish in Materials to paint a face.");
+  expect(materials).toContain("Choose a finish in Materials to paint a face (B).");
   expect(materials).not.toContain("Open the existing Properties panel");
   expect(base.onRunCommand).not.toHaveBeenCalled();
 });
@@ -35,7 +35,24 @@ it("offers reversible view/work-plane choices and never writes an angle on the i
   expect(lookup("zoom")).toMatchObject({command:"ZoomSelected"});
   expect(lookup("angle")).toMatchObject({command:"DimAngle"});
   expect(findCommandSpec("DimAngle")?.interactive).toBe(true);
-  for(const id of ["lasso","pan","fov","zoomWindow","previous","walk"]) expect(lookup(id)).toHaveProperty("unavailable");
+  for(const id of ["lasso","pan","fov","walk"]) expect(lookup(id)).toHaveProperty("unavailable");
+  const commandById=new Map([...left,...right].map(tool=>[tool.id,tool]));
+  for(const [id,command] of [["eraser","Delete"],["offset","Offset"],["sweep","Sweep1"],["flip","Mirror"],["subtract","BooleanDifference"],["split","BooleanSplit"]] as const)
+    expect(commandById.get(id)).toMatchObject({command});
+  expect(commandById.get("rotated")).toMatchObject({command:"Rectangle",args:"_3Point"});
+  expect(commandById.get("arcThree")).toMatchObject({command:"Arc",args:"_StartPoint _ThroughPoint"});
+  expect(commandById.get("paint")).toMatchObject({key:"B"});
+  expect(lookup("zoomWindow")).toHaveProperty("missing");
+  expect(lookup("previous")).toHaveProperty("missing");
+  const base={language:"en" as const,activeCommand:"Rectangle",onRunCommand:vi.fn(),onSelect:vi.fn()};
+  const html=renderToStaticMarkup(<SketchupToolStrip {...base} onProperties={()=>{}}/>);
+  expect(html).toMatch(/data-sketchup-tool="zoomWindow"[^>]*aria-disabled="true"[^>]*disabled=""/);
+  expect(html).toMatch(/data-sketchup-tool="previous"[^>]*aria-disabled="true"[^>]*disabled=""/);
+  const withCallbacks=renderToStaticMarkup(<SketchupToolStrip {...base} onZoomWindow={()=>{}} onPreviousView={()=>{}}/>);
+  expect(withCallbacks).not.toMatch(/data-sketchup-tool="zoomWindow"[^>]*aria-disabled="true"/);
+  expect(withCallbacks).not.toMatch(/data-sketchup-tool="zoomWindow"[^>]*disabled=""/);
+  expect(withCallbacks).not.toMatch(/data-sketchup-tool="previous"[^>]*aria-disabled="true"/);
+  expect(withCallbacks).not.toMatch(/data-sketchup-tool="previous"[^>]*disabled=""/);
 });
 
 

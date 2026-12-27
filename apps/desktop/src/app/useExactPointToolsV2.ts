@@ -3,7 +3,7 @@ import {captureExactLayerCreationV2} from "./exactLayerCreationV2";
 import {useCallback, useRef} from "react";
 import type {MeasurementUnit} from "../core/measurement";
 import type {CameraPreset, InteractiveSessionState, InteractiveViewportPointSource} from "../types/blueprint";
-import {isCurrentViewportGesture, subscribeViewportInteractionTransition, viewportInteractionGeneration, viewportInteractionProfile} from "../rhino/interactionPreference";
+import {isCurrentViewportGesture, subscribeViewportInteractionTransition, viewportInteractionGeneration} from "../rhino/interactionPreference";
 import {effectiveCPlaneForPane,sameCPlane, WORLD_FRONT_CPLANE, WORLD_RIGHT_CPLANE, WORLD_TOP_CPLANE, type CPlaneState, type CPlanePt} from "../viewport/cplane";
 import type {useExactWorkbenchV2} from "./useExactWorkbenchV2";
 import type {DocumentStore} from "./documentStore";
@@ -131,7 +131,7 @@ export function useExactPointToolsV2(ports: Ports) {
     readPlane:ports.readPlane,readPlaneVersion:()=>ports.readPlaneVersion?.(),readUnits:ports.readUnits,
     readPreset:()=>ports.readActivePreset?.()??"perspective",single:()=>ports.isSingleLayout?.()??true,
     modelAllowed:()=>(ports.isModelView?.()??ports.isPerspective())&&!(ports.isClippingActive?.()??!ports.isPerspective())&&
-      viewportInteractionProfile()==="rhino"&&!live.current.isGrouped(),
+      !live.current.isGrouped(),
     canStart:()=>!ports.exactEditSubmitting(),hoverPoint:ports.hoverPoint,paint:ports.paintBoxPreview,
     id:()=>uid("body"),report:ports.log,committed:ports.markCommit,
   });
@@ -164,13 +164,13 @@ export function useExactPointToolsV2(ports: Ports) {
   };
   const frameForView = (requirePerspective:boolean) => {
     const owner = ports.exactV2.active(), lease = ports.exactV2.current();
-    if (!owner || !lease || viewportInteractionProfile() !== "rhino" || (requirePerspective&&!ports.isPerspective()) || ports.isGrouped()) return;
+    if (!owner || !lease || (requirePerspective&&!ports.isPerspective()) || ports.isGrouped()) return;
     return {...lease, owner, cplane:ports.readPlane(), viewportGeneration:viewportInteractionGeneration()};
   };
   const frameForTransform = () => {
     const owner = ports.exactV2.active(), lease = ports.exactV2.current();
     const modelView = ports.isModelView ? ports.isModelView() : ports.isPerspective();
-    if (!owner || !lease || viewportInteractionProfile() !== "rhino" || !modelView || ports.isGrouped()) return;
+    if (!owner || !lease || !modelView || ports.isGrouped()) return;
     const rawPlane = ports.readPlane();
     const cplane = transformCPlane(rawPlane, ports.readActivePreset?.(), ports.isSingleLayout?.() ?? true);
     return {...lease, owner, cplane, baseCPlane:rawPlane, viewportGeneration:viewportInteractionGeneration()};

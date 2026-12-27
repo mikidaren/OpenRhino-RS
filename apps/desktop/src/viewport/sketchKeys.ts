@@ -6,8 +6,9 @@ type SketchKey = Pick<KeyboardEvent, "key"> & Partial<Pick<KeyboardEvent,
   "metaKey" | "ctrlKey" | "altKey" | "shiftKey">>;
 
 const tools: ReadonlyMap<string, string> = new Map([
-  ["l", "Line"], ["r", "Rectangle"], ["c", "Circle"],
-  ["m", "Move"], ["q", "Rotate"], ["s", "Scale"],
+  ["l", "Line"], ["r", "Rectangle"], ["c", "Circle"], ["a", "Arc"],
+  ["m", "Move"], ["q", "Rotate"], ["s", "Scale"], ["f", "Offset"],
+  ["t", "Distance"], ["e", "Delete"], ["g", "Group"],
 ] as const);
 const toolNames = new Set(tools.values());
 export const isSketchViewportTool = (name: string) => toolNames.has(name);
@@ -19,9 +20,14 @@ export function canSketchPullReplace(session: Pick<InteractiveSessionState,"comm
 
 // A viewport shortcut must start a picker, never apply a default dimension.
 export function sketchKey(e: SketchKey, state: "idle" | "drawing" | "busy") {
-  if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || isCommandImeKey(e)) return null;
+  if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || isCommandImeKey(e)) return null;
+  if (e.shiftKey) {
+    if (e.key.toLowerCase() !== "z" || state === "busy") return null;
+    return e.repeat ? "consume" : "ZoomExtents";
+  }
   if (e.key === " ") return state === "drawing" && !e.repeat ? "cancelDrawing" : "consume";
   if (state === "busy") return null;
+  if (e.key.toLowerCase() === "b") return e.repeat ? "consume" : "materials";
   const tool = tools.get(e.key.toLowerCase());
   if (!tool) return null;
   if (e.repeat) return "consume";
