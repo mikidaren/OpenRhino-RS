@@ -279,7 +279,13 @@ try:
         panel.get_by_role("checkbox",name=re.compile("Send prompt to configured model|将请求发送给已配置模型")).check()
         if drawing_kind and not dwg_architecture:panel.get_by_role("checkbox",name=re.compile("Send derived drawing text and coordinates|发送图纸派生文字及坐标")).check()
         elif not drawing_kind:panel.get_by_role("checkbox",name=re.compile("Send selected reference images|发送所选参考图片")).check()
-        if professional:panel.get_by_role("checkbox",name=re.compile("Allow configured supervisor to review approved sources|允许配置监督 Agent 评审已授权资料")).check()
+        if professional:
+            review_consent=panel.locator("fieldset label").filter(has_text=re.compile("supervisor|监督",re.I)).locator("input[type=checkbox]")
+            try:review_consent.check()
+            except Exception:
+                page.screenshot(path=str(proof/"professional-consent-preflight.png"))
+                (proof/"professional-consent-preflight.json").write_text(json.dumps({"visible":panel.inner_text(),"labels":panel.locator("fieldset label").all_inner_texts()},ensure_ascii=False),encoding="utf-8")
+                raise
         send=panel.get_by_role("button",name=re.compile("^(Send|发送)$"))
         expect(send).to_be_enabled(timeout=30000)
         send.click()
