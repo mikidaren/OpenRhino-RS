@@ -2807,7 +2807,7 @@ export default function App() {
       units: rhinoOptions.units, zh: lang === "zh-CN", readUnits: () => rhinoOptionsRef.current.units,
       readPlane: () => cplaneRef.current, readSession: () => interactiveSessionRef.current,
       readLayer:()=>activeLayerRef.current,readLayerVersion:()=>activeLayerVersion.current,layerExists:name=>layersRef.current.some(l=>l.name.toLowerCase()===name.toLowerCase()),
-      setSession(next) {interactiveSessionRef.current=next; setInteractiveSession(next); if(next)setLastCommand(next.commandName);},
+      setSession(next) {interactiveSessionRef.current=next; setInteractiveSession(next); if(next)setLastCommand(next.exactPencilReset?SUPER_LINE:next.commandName);},
       isPerspective: () => layoutModeRef.current !== "blueprint" && viewportLayoutRef.current === "single" &&
         cameraPresetRef.current === "perspective" && !clippingPlaneRef.current.enabled && !clippingSectionsRef.current.some(s=>s.enabled), isModelView: () => layoutModeRef.current !== "blueprint", isClippingActive: () => clippingPlaneRef.current.enabled || clippingSectionsRef.current.some(s=>s.enabled), readActivePreset: () => viewportLayoutRef.current==="single"?cameraPresetRef.current:activeModelPaneRef.current, isSingleLayout: () => viewportLayoutRef.current === "single",
       isDefaultLayerWritable: () => activeLayerRef.current === "Default" &&
@@ -5379,7 +5379,7 @@ export default function App() {
           <RhinoLeftDockFrame><RhinoLeftSidebar
             onNotice={message => log("info", message)}
             onRunPrimaryBox={runPrimaryBox}
-            activeCommand={interactiveSession?.commandName ?? activePrompt?.spec.name ?? lastCommand}
+            activeCommand={interactiveSession?.exactPencilReset ? SUPER_LINE : interactiveSession?.commandName ?? activePrompt?.spec.name ?? lastCommand}
             language={lang}
             onRunCommand={runToolbarCommand}
           />

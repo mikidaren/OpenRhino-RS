@@ -4,6 +4,13 @@ Accepted product specification, not a completion report. The authority for edits
 KernelSessionV2 (tomo.brep/2) on native and WASM. The viewport sends world picks
 and topology handles, renders derived buffers and owns no fallback geometry.
 
+## Rhino and SketchUp entry points
+
+Rhino exposes a standalone SuperLine button in the first left palette row.
+The adjacent space is intentionally empty. The bare SuperLine command uses
+the same V2 pencil. Ordinary Rhino Line and L keep their two-point behavior.
+In SketchUp the Line shortcut and the pencil button both start SuperLine.
+
 ## Contract and implementation order
 
 - S0–S3. One accepted stroke is one reversible kernel transaction including intersections,

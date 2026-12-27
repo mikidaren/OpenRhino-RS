@@ -28,14 +28,14 @@ describe("no unsafe empty native command fallback",()=>{
     expect(clear).toHaveBeenCalledOnce();
     expect(f.body).not.toHaveBeenCalled();
   });
-  it.each(["SuperLine","Line","L"])("routes SketchUp %s only to the exact pencil",async command=>{
-    setViewportInteractionProfile("sketchup");
+  it.each([["sketchup","SuperLine"],["sketchup","Line"],["sketchup","L"],["rhino","SuperLine"]] as const)("routes %s %s only to the exact pencil",async (profile,command)=>{
+    setViewportInteractionProfile(profile);
     const f=setup(false,true),start=vi.fn(),owner={};
     Object.assign(f.parsed.exactV2,{active:()=>owner});
     Object.assign(f.parsed,{featurePicker:{cancel:vi.fn()},exactCurveEdit:{},lineLayerReady:()=>true,
       lineStartGate:{request:()=>()=>true},exactLine:{start}});
-    const parsed=resolveSketchCommandInput(command,true,false,{},{authority:"exactV2"});
-    expect(parsed?.spec.name).toBe("Line");
+    const parsed=resolveSketchCommandInput(command,profile==="sketchup",false,{},{authority:"exactV2"});
+    expect(parsed?.spec.name).toBe(profile==="rhino"?"SuperLine":"Line");
     await runParsedCommandV2(f.parsed,parsed!);
     expect(start).toHaveBeenCalledWith(undefined,true);
     expect(f.body).not.toHaveBeenCalled();

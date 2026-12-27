@@ -7,7 +7,6 @@ import type { CommandLogEntry, InteractiveSessionState } from "../types/blueprin
 import {
   findCommandSpec,
   formatCommandOptions,
-  suggestCommands,
 } from "../rhino/commands";
 import type { RhinoCommandContext, RhinoCommandSpec } from "../rhino/commands";
 import {
@@ -17,7 +16,7 @@ import {
   sanitizeCommandInput,
   sanitizeCommandLine,
 } from "../rhino/commandInputSanitize";
-import { suggestSketchupCommands } from "../rhino/sketchSuperLine";
+import { suggestSketchupCommands,suggestRhinoCommands } from "../rhino/sketchSuperLine";
 import {
   loadCommandUsage,
   rankSuggestedCommands,
@@ -312,7 +311,7 @@ export default function CommandBar({
   const hasInteractive = Boolean(interactiveSession);
   const firstToken = value.trim().split(/\s+/)[0] ?? "";
   const computeSuggestions = (token: string): RhinoCommandSpec[] => {
-    const base = (measurementMode ? suggestSketchupCommands : suggestCommands)(token, 16, customAliases, catalog);
+    const base = (measurementMode ? suggestSketchupCommands : suggestRhinoCommands)(token, 16, customAliases, catalog);
     return rankSuggestedCommands(token, base, usage, customAliases, catalog).slice(0, 8);
   };
   const suggestions = useMemo<RhinoCommandSpec[]>(() => {
