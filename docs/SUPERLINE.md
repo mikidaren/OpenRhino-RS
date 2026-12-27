@@ -124,6 +124,20 @@ Document objects must be eligible for merging on the same layer. Incidence
 is derived again on each move. Partial overlaps and isolated point contacts
 do not establish a joint. No association is saved separately.
 
+### Repeated rectangles and recovery
+
+Use the same 100 pointer locations at both model sizes. Verify all 80
+commands are axis-aligned and that every fourth stroke closes a new face.
+Check the first segment of each new rectangle separately for contention
+with automatic checkpoints. A new start point restarts the existing idle
+timer without adding a revision. Leaving the tab still flushes pending work.
+The local recovery size limit still applies. Check manual Save separately.
+
+After dwelling at a previous corner, try a starting point near its imaginary
+45-degree diagonal. The pencil should track orthogonal guides within the
+same six CSS pixels as axis inference. Angled references require an acquired
+edge. Ordinary Rhino polar tracking remains available.
+
 ### Remaining coverage
 
 Curved trims on cylinders, general cross-shell attachments, linked components,
