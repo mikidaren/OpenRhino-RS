@@ -135,7 +135,12 @@ function session(mode:"new"|"old"|"malformed",initialRevision=0) {
       const q=JSON.parse(input);sent.push(q);
       let response:unknown;
       if(q.op==="open")response=frame(0,{op:"open"});
-      else if(q.op==="execute"){const previous=revision++;response=frame(revision,{op:"execute",reply:{base_revision:previous,revision}});}
+      else if(q.op==="execute"){
+        const previous=revision++;
+        const delta=q.deltaChordTolerance?{op:"read",undoDepth:revision,redoDepth:0,views:[line("first",revision+1)],
+          ...patch(mode==="malformed"?previous+1:previous,[])}:undefined;
+        response=frame(revision,{op:"execute",reply:{base_revision:previous,revision},delta});
+      }
       else if(q.baseRevision!==undefined&&!fallback)response=read(revision,revision===q.baseRevision?[]:[line("first",revision+1)],
         patch(mode==="malformed"?q.baseRevision+1:q.baseRevision,[]));
       else response=read(revision,[line("first",revision+1),body("second")],mode==="old"?{}:{supportsDelta:true});
@@ -149,6 +154,18 @@ function session(mode:"new"|"old"|"malformed",initialRevision=0) {
 }
 
 describe("authoring full/delta read negotiation",()=>{
+  it("publishes a pencil delta in one round trip and checks its base",async()=>{
+    for(const mode of ["new","malformed"] as const){
+      const {controller:c,sent,published}=session(mode);
+      await c.open();
+      const before=published();
+      const result=await c.execute(lease(0),{type:"super_line"});
+      expect(sent.slice(2)).toMatchObject([{op:"execute",expectedRevision:0,deltaChordTolerance:0.001}]);
+      expect(result.kind).toBe(mode==="new"?"published":"quarantined");
+      expect(published()===before).toBe(mode==="malformed");
+    }
+  });
+
   it("uses the last published revision for deltas, and processes authoritative full fallback in one read",async()=>{
     const {controller:c,sent,published,fallback}=session("new");
     expect(await c.open()).toMatchObject({kind:"published",revision:0});

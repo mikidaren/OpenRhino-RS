@@ -60,6 +60,17 @@ fn bounds(e: &KernelEntityV2) -> Result<Option<SceneAabb>> {
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             envelope(vertices)?
         }
+        KernelEntityV2::Body { body } => {
+            let Some(wall) = crate::brep::v2::circular_wall::CircularWall::read(body) else {
+                return Ok(None);
+            };
+            let [lo, hi] = wall.bounds();
+            let d = Vec3::new(wall.radius(), wall.radius(), wall.radius());
+            envelope([
+                body.placement.world_point(lo).map_err(BrepV2Error::from)? - d,
+                body.placement.world_point(hi).map_err(BrepV2Error::from)? + d,
+            ])?
+        }
         _ => return Ok(None),
     };
 

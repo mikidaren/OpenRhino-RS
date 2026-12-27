@@ -125,7 +125,7 @@ fn normalize_circle(s: LevelGraphCylinderSection) -> R<(f64, [f64; 2], f64)> {
     }
     Ok((s.height, center, radius))
 }
-pub(super) fn rename(b: &mut BrepBodyV2, p: &str) {
+pub(crate) fn rename(b: &mut BrepBodyV2, p: &str) {
     let n = |id: &mut String| id.insert_str(0, p);
     for x in &mut b.shells {
         n(&mut x.id.0);

@@ -252,7 +252,17 @@ fn super_line_closure_partition_and_checkpoint_replay() {
         "expectedRevision":4,"chordTolerance":0.001,"pencil":split}));
     assert_eq!(peek["result"]["undoDepth"],4,"{peek}");
     assert_eq!(read(&mut registry,doc,4),single);
-    let result=execute(&mut registry,doc,4,split);
+    let mut request=json!({"protocolVersion":2,"documentId":doc,"op":"execute",
+        "expectedRevision":4,"command":split,"deltaChordTolerance":0.});
+    let invalid=rpc(&mut registry,request.clone());
+    assert_eq!(invalid["error"]["code"],"invalidTolerance");
+    assert_eq!(invalid["revision"],4);
+    request["deltaChordTolerance"]=json!(0.001);
+    let result=rpc(&mut registry,request);
+    let explicit=rpc(&mut registry,json!({"protocolVersion":2,"documentId":doc,"op":"read",
+        "expectedRevision":5,"chordTolerance":0.001,"baseRevision":4,"baseChordTolerance":0.001}));
+    assert_eq!(result["result"]["delta"]["baseRevision"],4);
+    assert_eq!(result["result"]["delta"],explicit["result"]);
     assert_eq!(result["ok"],true,"{result}");
     let divided=read(&mut registry,doc,5);
     assert_eq!(divided.as_array().unwrap().len(),1);

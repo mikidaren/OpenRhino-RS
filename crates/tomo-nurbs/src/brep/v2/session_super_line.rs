@@ -253,6 +253,9 @@ impl KernelSessionV2 {
                 return Ok(None);
             }
         }
+        let mut records = vec![];
+        let mut children = BTreeMap::new();
+        let mut on_wall = false;
         let mut lines = vec![];
         let mut loose = vec![];
         let mut sheets = vec![];
@@ -289,7 +292,21 @@ impl KernelSessionV2 {
                     }
                 }
                 KernelEntityV2::Body { body } => {
-                    if let Some(panels) = (0..body.faces.len())
+                    if let Some(wall) = crate::brep::v2::circular_wall::CircularWall::read(body) {
+                        let local = |p| body.placement.local_point(p).map_err(BrepV2Error::from);
+                        if let Some(u) = wall.generator(local(start)?, local(end)?, T) {
+                            on_wall = true;
+                            if let Some((next, from, to)) = wall.split(u, &id.0, T)? {
+                                self.check_new_topology(body, &next)?;
+                                children.insert((eid.clone(), from.0), vec![to.0]);
+                                records.push(RecordDelta {
+                                    before: Some(self.entities[&eid].clone()),
+                                    id: eid,
+                                    after: Some(Arc::new(KernelEntityV2::Body { body: next })),
+                                });
+                            }
+                        }
+                    } else if let Some(panels) = (0..body.faces.len())
                         .map(|i| Sheet::read(&eid, body, i))
                         .collect::<Option<Vec<_>>>()
                     {
@@ -321,7 +338,11 @@ impl KernelSessionV2 {
         );
         let mut removed: BTreeSet<_> = previous.into_iter().collect();
         let mut created = vec![];
-        let mut used = BTreeSet::new();
+        let mut used = if on_wall {
+            g.stroke.clone()
+        } else {
+            BTreeSet::new()
+        };
         let name = |i: usize| {
             if i == 0 {
                 id.0.clone()
@@ -490,8 +511,7 @@ impl KernelSessionV2 {
                 });
             }
         }
-        let mut records = vec![];
-        let mut children = BTreeMap::new();
+
         for key in partition
             .keys()
             .map(|i| sheets[*i].id.clone())
@@ -824,6 +844,44 @@ mod tests {
             s.execute(KernelCommandV2::Redo {}).unwrap();
             assert_eq!(counts(&s), (6, 0));
         }
+    }
+    #[test]
+    fn cylinder_generator_partition() {
+        let mut s = KernelSessionV2::new("cyl").unwrap();
+        let body = primitives::create_cylinder(
+            BodyId("cyl".into()),
+            RigidPlacement::try_from(Plane::xy()).unwrap(),
+            10.,
+            20.,
+        )
+        .unwrap();
+        s.import_entities_atomic_at(0, vec![KernelEntityV2::Body { body: body.clone() }])
+            .unwrap();
+        let key = EntityIdV2("cyl".into());
+        for (i, (x, y)) in [(0., -10.), (-10., 0.), (6., 8.)].into_iter().enumerate() {
+            let a = Vec3::new(x, y, 0.);
+            let b = Vec3::new(x, y, 20.);
+            stroke(&mut s, i, b, a);
+            let wall = s.body(&key).unwrap();
+            assert_eq!(wall.faces.len(), 4 + i);
+            assert_eq!(wall.edges.len(), 3 * (i + 2));
+            assert!(wall.coedges.iter().all(|c| c.twin.is_some()));
+            let display = crate::brep::v2::tessellate::tessellate(wall, 0.01).unwrap();
+            assert!(wall
+                .faces
+                .iter()
+                .all(|f| display.triangle_face_ids.contains(&f.id)));
+            let rev = s.revision();
+            stroke(&mut s, 10 + i, a, b);
+            assert_eq!(s.revision(), rev);
+        }
+        for _ in 0..3 {
+            s.execute(KernelCommandV2::Undo {}).unwrap();
+        }
+        assert_eq!(s.body(&key).unwrap(), &body);
+        stroke(&mut s, 20, Vec3::new(0., 10., 0.), Vec3::new(0., -10., 20.));
+        assert_eq!(s.body(&key).unwrap(), &body);
+        assert_eq!(s.entities().count(), 2);
     }
     #[test]
     fn solid_partition_preserves_the_shell() {

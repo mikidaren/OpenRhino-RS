@@ -201,6 +201,7 @@ enum Request {
         document_id: String,
         expected_revision: u64,
         command: KernelCommandV2,
+        delta_chord_tolerance: Option<f64>,
     },
     Read {
         protocol_version: u16,
@@ -612,9 +613,22 @@ impl KernelDocumentRegistryV2 {
                     None => kernel_failure(&id, revision, &KernelSessionErrorV2::MissingEntity(entity_id)),
                 }
             }
-            Request::Execute { expected_revision, command, .. } => {
+            Request::Execute { expected_revision, command, delta_chord_tolerance, .. } => {
+                if delta_chord_tolerance.is_some_and(|t| !t.is_finite() || t <= 0.) {
+                    return failure(Some(&id), Some(revision), "invalidTolerance", "Chord tolerance must be finite and positive");
+                }
                 match session.execute_at(expected_revision, command) {
-                    Ok(reply) => success(&id, reply.revision, json!({"op": "execute", "reply": reply})),
+                    Ok(reply) => {
+                        let mut result = json!({"op": "execute", "reply": reply});
+                        // Same retained change set and display contract as an explicit
+                        // read. A step larger than the journal budget needs a full read.
+                        if reply.revision != expected_revision {
+                            if let Some(delta) = delta_chord_tolerance.and_then(|t| delta_read(session, expected_revision, t)) {
+                                result["delta"] = delta;
+                            }
+                        }
+                        success(&id, reply.revision, result)
+                    },
                     Err(e) => kernel_failure(&id, revision, &e),
                 }
             }

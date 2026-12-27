@@ -68,7 +68,7 @@ type Phase = "new" | "ready" | "closed" | "pending" | "quarantined";
 const writePayload = {accept_dxf:"review",execute:"command",extrude_profile:"profile",loft_sections:"loft",planar_srf:"profile",bake_blueprint_exact:"blueprint",copy_bodies_translated:"transfers"} as const;
 type WriteOperation = keyof typeof writePayload;
 type Operation = "query_offset_preview_side" | "open" | "read" | "prepare_surface_feature" | "measure_angle" | "measure_curve_length" | WriteOperation | "close";
-type WritePayload = Partial<Record<typeof writePayload[WriteOperation],unknown>>;
+type WritePayload = Partial<Record<typeof writePayload[WriteOperation],unknown>> & {deltaChordTolerance?:number};
 type ReadBaseV2 = {baseRevision:number;baseChordTolerance:number};
 type Write = "none" | "unknown" | "committed";
 export type ExactStepSchemaV2 = "ap214" | "ap242";
@@ -190,8 +190,11 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
   async function readAndPublish(write:Write,signal?:AbortSignal,validate?:(projection:T)=>boolean,change?:KernelEditChangeV2):Promise<Outcome> {
     const {r,base}=await readCommitted(signal);
     if(!r.ok)return quarantine(write);
+    return publishRead(write,r.data,base,validate,change);
+  }
+  function publishRead(write:Write,data:unknown,base:typeof committed,validate?: (projection:T)=>boolean,change?:KernelEditChangeV2):Outcome {
     try {
-      const current=lease(), projection=projectCommitted(r.data,current,base);
+      const current=lease(), projection=projectCommitted(data,current,base);
       if(projection===undefined||validate&&!validate(projection)||!publish(projection,current))return quarantine(write);
       committed={revision,projection};
     }catch{return quarantine(write);}
@@ -274,7 +277,9 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     if (signal?.aborted) return rejected("cancelled");
     if (!hold()) return rejected("busy");
     begin();
-    const r = await request(op,signal,{[writePayload[op]]:value});
+    const pencil=op==="execute"&&(value as {type?:string}).type==="super_line";
+    const base=pencil&&committed?.revision===revision&&deltaRead?.canUseBase(committed.projection)?committed:undefined;
+    const r = await request(op,signal,{[writePayload[op]]:value,...(base?{deltaChordTolerance:chordTolerance}:{})});
     if (!r.ok) {
       if (lost(r)) return quarantine("unknown");
       settle("ready");
@@ -299,8 +304,13 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     // No projection means we cannot publish or pretend Rust rolled back.
     const output=executeOutput(r);
     if(extrude&&(output?.kind!=="edited"||!matchesExactExtrudeBatchChangeV2(extrude,output.change)))return quarantine("committed");
-    return readAndPublish("committed",signal,identity?projection=>matchesLayerCreationProjectionV2(identity,projection):
-      extrude?projection=>matchesExactExtrudeBatchProjectionV2(extrude,projection):undefined,output?.kind==="edited"?output.change:undefined);
+    const validate=identity?(projection:T)=>matchesLayerCreationProjectionV2(identity,projection):
+      extrude?(projection:T)=>matchesExactExtrudeBatchProjectionV2(extrude,projection):undefined;
+    const change=output?.kind==="edited"?output.change:undefined;
+    const data=r.data as {result:{delta?:unknown}};
+    if(base&&data.result.delta!==undefined)
+      return publishRead("committed",{...data,result:data.result.delta},base,validate,change);
+    return readAndPublish("committed",signal,validate,change);
   }
 
   async function applyTomoAi(expected:ExactAuthoringLeaseV2,id:string,selectionIds:string[]):Promise<Outcome>{
