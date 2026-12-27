@@ -616,6 +616,9 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
             if let Some(camera) = raster.camera {
                 receipt["camera"] = camera;
             }
+            if let Some(projection) = raster.orthographic_projection {
+                receipt["orthographic_projection"] = projection;
+            }
             if style == ExactStyle::Shaded {
                 receipt["display_style"] = json!("shaded");
             }
@@ -657,6 +660,9 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
             if let Some(camera) = raster.camera {
                 receipt["camera"] = camera;
             }
+            if let Some(projection) = raster.orthographic_projection {
+                receipt["orthographic_projection"] = projection;
+            }
             return Ok(receipt);
         }
         if assembly {
@@ -685,6 +691,9 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
     });
     if let Some(camera) = raster.camera {
         receipt["camera"] = camera;
+    }
+    if let Some(projection) = raster.orthographic_projection {
+        receipt["orthographic_projection"] = projection;
     }
     if assembly {
         receipt["profile"] = json!("bounded_all_body_assembly");
