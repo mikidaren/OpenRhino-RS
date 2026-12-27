@@ -1,5 +1,6 @@
 import {FinishEditor} from "../tomoAsset/FinishEditor";
 import {fullMeshes,type Context} from "../tomoAsset/workspace";
+import { Batch } from "./Batch";
 import { finishAtlas } from "../materials/mapping";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { SkyControls, useHdri, restoreEnvironment } from "../viewport/hdri";
@@ -412,6 +413,7 @@ export default function RenderPane({
                 <button disabled={!studio} onClick={() => scenes.save(undefined, true)}>
                   ＋ {t("保存机位", "Save view")}
                 </button>
+                {studio && <Batch views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} />}
                 {views.map((v, i) => (
                   <div key={v.id} className="tr-saved">
                     <button onClick={() => scenes.visit(v, false, true)}>
