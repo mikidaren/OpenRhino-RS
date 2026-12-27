@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { readScene } from "../scenes/model";
-import { coefficients, neutral, presets } from "./atmosphere";
+import { coefficients, controls, neutral, presets } from "./atmosphere";
 
 it("keeps D65 neutral and computes fog in project units", () => {
   const a = coefficients(neutral, 1);
@@ -11,6 +11,7 @@ it("keeps D65 neutral and computes fog in project units", () => {
 it("round trips each architectural lighting profile and preserves older camera records", () => {
   for (const preset of presets) {
     const { atmosphere } = preset;
+    for (const [key, , , min, , step] of controls) expect((atmosphere[key] - min) % step).toBe(0);
     const raw = JSON.parse(JSON.stringify({ mask: ["render"], atmosphere }));
     expect(readScene(raw)?.atmosphere).toEqual(atmosphere);
   }

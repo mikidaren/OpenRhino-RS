@@ -1,7 +1,7 @@
 export const neutral = { kelvin: 6500, contrast: 100, saturation: 100, distance: 100, density: 0, sun: 100 };
 export type Atmosphere = typeof neutral;
 export const controls = [
-  ["kelvin", "白平衡 K", "White balance K", 2800, 10000, 100],
+  ["kelvin", "白平衡 K", "White balance K", 2800, 10000, 50],
   ["contrast", "对比度 %", "Contrast %", 50, 150, 1],
   ["saturation", "饱和度 %", "Saturation %", 0, 180, 1],
   ["sun", "直射光 %", "Direct sun %", 0, 150, 1],
