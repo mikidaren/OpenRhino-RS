@@ -301,7 +301,7 @@ it.each([0,.1])("distinguishes a meeting sheet from an occluder at depth %s",z=>
   const down={...h.down,interactionProfile:"sketchup" as const};
   for(const [x,kind] of [[.25,"edge"],[.001,"vertex"]] as const){
     pickKernelAt(h.host,{...h.pointer,clientX:x,clientY:.001},down,"body");
-    expect(h.picked.mock.calls.at(-1)?.[0]).toMatchObject({kind:z?"face":kind,bodyId:"body"});
+    expect(h.picked.mock.lastCall?.[0]).toMatchObject({kind:z?"face":kind,bodyId:"body"});
   }
   h.display.dispose();
 });

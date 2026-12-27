@@ -3263,6 +3263,7 @@ export default function App() {
   }),[blankLayoutSheet, clearGhReport, closeCadImport, commit, compileGraph, exactV2, focusReferenceInView, hasProjectWork, lang, log, refuseRustReplacement, replaceReferenceImages, rustProjectLocked, setRhinoOptions]);
 
   const restoreAutosave = useLocalProjectAutosave({
+    pencilStarted:!!interactiveSession?.exactPencilReset && interactiveSession.pickedPoints.length===1,
     enabled:!isTauri,chinese:lang==="zh-CN",store:documentStore,exactV2,rustProjectLocked,hasProjectWork,beginOpen,applyTomo3DProject,log,
     readProject:snapshot=>readCurrentSaveProject(snapshot,graphRef.current.name?.trim()||projectNameRef.current||"Untitled"),
   });

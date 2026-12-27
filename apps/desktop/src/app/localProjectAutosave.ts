@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import { useLocalAutosave } from "./localAutosave";
 import { readOpenFile, type OpenTicket } from "./projectOpen";
 import type { ApplyProject } from "./projectIngress";
@@ -10,9 +10,9 @@ import type { Tomo3DProjectState } from "../core/projectIO";
 type Store=Pick<DocumentStore<unknown>,"session"|"revision"|"getSnapshot"|"getKernelReadProjection"|"getKernelReadProjectionV2">;
 
 export function useLocalProjectAutosave({
-  enabled,chinese,store,exactV2,readProject,rustProjectLocked,hasProjectWork,beginOpen,applyTomo3DProject,log,
+  enabled,chinese,pencilStarted,store,exactV2,readProject,rustProjectLocked,hasProjectWork,beginOpen,applyTomo3DProject,log,
 }:{
-  enabled:boolean;chinese:boolean;store:Store;
+  enabled:boolean;chinese:boolean;pencilStarted:boolean;store:Store;
   exactV2:Pick<ReturnType<typeof createExactAppSessionV2>,"locked"|"autosaveCheckpoint">;
   readProject:(snapshot:ReturnType<Store["getSnapshot"]>)=>Tomo3DProjectState;
   rustProjectLocked:()=>boolean;hasProjectWork:()=>boolean;
@@ -43,6 +43,9 @@ export function useLocalProjectAutosave({
       ?"有本机恢复副本。输入 RestoreAutosave 恢复最近的自动保存。"
       :"Type RestoreAutosave to recover the last local snapshot.");
   });
+  // The first anchor after closure changes no revision. Count it as input
+  // so the next stroke gets the same idle window as consecutive segments.
+  useEffect(()=>{if(pencilStarted)localDraft.current?.defer();},[localDraft,pencilStarted]);
   return useCallback(async ()=>{
     const msg=(zh:string,en:string)=>chinese?zh:en;
     const kept=()=>log("info",msg("RestoreAutosave：请使用新的空白窗口，当前工程未修改。",
