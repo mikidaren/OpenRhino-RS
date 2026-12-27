@@ -30,6 +30,8 @@ if professional:
     image.write_bytes(previous_ref.read_bytes())
     assert sha(image)==sha(previous_ref)
 drawing_kind=os.getenv("TOMOAI_DRAWING_KIND","")
+dwg_architecture=os.getenv("TOMOAI_DWG_ARCHITECTURE")=="1"
+assert not dwg_architecture or drawing_kind=="dwg"
 assert drawing_kind in ("","pdf","dwg","dxf") and not (drawing_kind and professional)
 attachment=Path(os.environ["TOMOAI_DRAWING_SOURCE"]).resolve(strict=True) if drawing_kind else image
 source_pin=sha(attachment)
@@ -84,6 +86,34 @@ class Fixture(BaseHTTPRequestHandler):
         content=body["messages"][1]["content"]
         if professional:
             chosen=professional_decision(body,content,self.server.server_port)
+        elif dwg_architecture:
+            assert isinstance(content,list)
+            assert all(str(path).replace("\\","\\\\") not in json.dumps(content,ensure_ascii=False) for path in (attachment,runtime)) and base64.b64encode(attachment.read_bytes()).decode() not in json.dumps(content)
+            frame=json.loads(content[0]["text"])
+            source=frame["cad_drawing"]
+            assert frame["original"]=="\u5e2e\u6211\u5efa\u6a21" and source["source_units"]=="Unitless" and source["model_scale_assumption_required"] is True
+            assert source["admitted_exact_rows"]==2 and source["omitted_exact_rows"]==4 and source["presentation"]["decoded_annotation_count"]==1
+            images=[c["image_url"]["url"] for c in content if c.get("type")=="image_url"]
+            turn=len(requests);assert turn<4 and len(images)==len(source["images"])+int(turn>0)
+            assert not any(v.get("tool")=="public_research" for v in frame["offers"])
+            if turn>0:
+                current=next((runtime/"runs").iterdir())/"cad-architecture/projections"
+                image=next(p for p in [current/"query-001.transport.png",current/"query-001.png"] if p.exists())
+                assert base64.b64decode(images[-1].split(",",1)[1])==image.read_bytes()
+            region=source["presentation_bounds_xy"].copy()
+            if turn==0:region[2]=(region[0]+region[2])/2
+            if turn<3:
+                if turn==2:
+                    observed=next(o for o in frame["observations"] if o["status"]=="cad_region_observed" and o["result"]["kind"]=="annotations")
+                    assert observed["result"]["returned"]==1
+                chosen={"type":"call","tool":"cad_region","arguments":{"kind":["visual","annotations","geometry"][turn],"region_xy":region,"limit":8}}
+            else:
+                observed=next(o for o in frame["observations"] if o["status"]=="cad_region_observed" and o["result"]["kind"]=="geometry")
+                assert observed["result"]["returned"]==2
+                def component(key,role,origin,size):return {"key":key,"role":role,"material":"stone","rect":{"origin_mm":origin,"size_mm":size},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"Generic fixture concept, nominal scale not measured."}
+                layout={"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"generic-room","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[170,160,150]}],"prototypes":[{"key":"room","extent_mm":[4000,3000,3000],"parts":[component("deck","floor",[0,0,0],[4000,3000,250]),component("west","wall",[0,0,250],[250,3000,2500]),component("east","wall",[3750,0,250],[250,3000,2500]),component("roof","roof",[0,0,2750],[4000,3000,250])],"protected_voids":[]}],"instances":[{"key":"room-1","prototype":"room","group":"room","origin_mm":[0,0,0]}]}
+                chosen={"type":"call","tool":"component_layout","arguments":layout,"finish_if_prepared":True}
+            requests.append({"model":model,"drawing":"dwg-architecture-fixture","turn":turn+1,"images":len(images),"stream":body.get("stream")})
         elif drawing_kind:
             assert isinstance(content,str)
             assert str(attachment) not in content and "data:application/" not in content and base64.b64encode(attachment.read_bytes()).decode() not in content
@@ -196,6 +226,7 @@ try:
         rail.click()
         panel=page.locator("section.native-tomoai:visible")
         prompt="Read the selected DXF, import the reference line and circle, then extrude the circle by 1 m." if drawing_kind=="dxf" else "Read the selected DWG, import the reference line and circle, then extrude the circle by 1 m." if drawing_kind=="dwg" else "Read the selected PDF drawing and import editable reference lines at the nominal scale." if drawing_kind else "Create an editable generic concept assembly with two separate panel and post components from the supplied image."
+        if dwg_architecture:prompt="\u5e2e\u6211\u5efa\u6a21"
         if professional:
             prompt=GOAL
             pro=panel.get_by_role("button",name=re.compile("^(Professional|专业)$"));expect(pro).to_be_enabled(timeout=30000);pro.click()
@@ -221,10 +252,15 @@ try:
         if drawing_kind in ("dwg","dxf"):
             expect(panel.get_by_text("Unitless",exact=False)).to_be_visible(timeout=30000)
             if drawing_kind=="dxf":expect(panel.get_by_text(re.compile("Reviewed native curve fragments|已审查原生曲线片段"))).to_have_count(0)
-            panel.get_by_role("combobox",name=re.compile("Intended drawing units|图纸实际单位")).select_option("mm")
+            if dwg_architecture:
+                panel.get_by_role("checkbox",name=re.compile("Build architectural concept from DWG|根据 DWG 生成建筑概念模型")).check()
+                expect(panel.get_by_role("combobox",name=re.compile("Nominal drawing units|名义图纸单位"))).to_have_value("")
+            else:panel.get_by_role("combobox",name=re.compile("Intended drawing units|图纸实际单位")).select_option("mm")
         panel.locator("summary").filter(has_text=re.compile("Model and source permissions|模型与资料权限")).click()
         boxes=panel.locator("fieldset input[type=checkbox]")
-        boxes.nth(0).check();boxes.nth(2 if drawing_kind else 1).check()
+        panel.get_by_role("checkbox",name=re.compile("Send prompt to configured model|将请求发送给已配置模型")).check()
+        if drawing_kind and not dwg_architecture:panel.get_by_role("checkbox",name=re.compile("Send derived drawing text and coordinates|发送图纸派生文字及坐标")).check()
+        elif not drawing_kind:panel.get_by_role("checkbox",name=re.compile("Send selected reference images|发送所选参考图片")).check()
         if professional:boxes.nth(4).check()
         send=panel.get_by_role("button",name=re.compile("^(Send|发送)$"))
         expect(send).to_be_enabled(timeout=30000)
@@ -239,7 +275,8 @@ try:
         if drawing_kind=="dxf":
             expect(panel.get_by_text(re.compile("DXF selected references and native solid|DXF 所选参考及原生实体"))).to_be_visible(timeout=30000)
             expect(panel.get_by_text(re.compile("Unselected native curves|未选择的原生曲线"))).to_be_visible(timeout=30000)
-        if not drawing_kind: expect(panel.locator("img")).to_be_visible(timeout=60000)
+        if dwg_architecture:expect(panel.get_by_text(re.compile("DWG editable architectural concept|DWG 可编辑建筑概念模型"))).to_be_visible(timeout=30000)
+        if not drawing_kind or dwg_architecture: expect(panel.locator("img")).to_be_visible(timeout=60000)
         if drawing_kind or os.getenv("TOMOAI_EXPECT_VIEWPORT")=="1":
             expect(panel.get_by_text(re.compile("Native viewport preview drawn|原生视口预览已绘制"))).to_be_visible(timeout=60000)
             assert not any(r.get("command")=="tomoai_desktop_apply" for r in page.evaluate("window.__tomoProof"))
@@ -271,7 +308,7 @@ try:
         after=native_read(doc_id,1);records.append(after)
         (proof/"actual-native-read-summary.json").write_text(json.dumps(records,indent=2),encoding="utf-8")
         assert after.get("ok") and after.get("revision")==1 and after.get("undoDepth")==1,after
-        expected=4 if drawing_kind=="pdf" else 3 if drawing_kind in ("dwg","dxf") else 2
+        expected=4 if drawing_kind=="pdf" or dwg_architecture else 3 if drawing_kind in ("dwg","dxf") else 2
         assert (after.get("graphObjects") or 0)>=expected or (after.get("views") or 0)>=expected,after
         page.locator(".viewport-profile-switch select").select_option("rhino")
         command=page.locator(".command-bar__input")
@@ -297,9 +334,13 @@ try:
             assert complete["supervisor_accepted"] is True and complete["latest_verified_native"]["revision"]==9 and complete["reported_tokens"]==520
             print("Actual Professional two localhost roles, isolated same-history revision8→9, final native Apply/Undo verified; zero remote.",flush=True)
         elif drawing_kind:
-            assert len(requests)==(2 if drawing_kind=="pdf" else 1),requests
+            assert len(requests)==(4 if dwg_architecture else 2 if drawing_kind=="pdf" else 1),requests
+            if dwg_architecture:
+                actual=json.loads((runtime/"runs"/run_id/"receipt.json").read_bytes())
+                assert actual["state"]=="isolated_native_architectural_concept" and actual["actual_geometry_generated"] is True and actual["survey_verified"] is False
+                assert actual["source_unchanged"] is True and actual["native_report"]["total_reported_tokens"]==520
             assert sha(attachment)==source_pin
-            print("Actual local drawing UI, model-selected native references, viewport preview, Apply and Undo verified; no remote model.",flush=True)
+            print("Actual local DWG architecture UI, native concept, viewport preview, Apply and Undo verified; no remote model." if dwg_architecture else "Actual local drawing UI, model-selected native references, viewport preview, Apply and Undo verified; no remote model.",flush=True)
         else:
             command_action("Redo");redo=wait_native(3);records.append(redo)
             assert redo.get("undoDepth")==1 and redo.get("redoDepth")==0,redo

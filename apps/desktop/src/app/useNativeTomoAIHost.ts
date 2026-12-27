@@ -8,7 +8,7 @@ import {prepareNativeTomoAiGhostV2,type NativeTomoAiViewportPreview} from "./nat
 import type {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
 
 type Selection=ReturnType<typeof createExactInteractionSelectionV2>;
-type DesktopConfig={configured:boolean;models?:string[];professionalAvailable?:boolean;maxTimeSeconds?:number;selectedEditSupported?:boolean;builder?:string|null;supervisor?:string|null;currentDocumentApplySupported:boolean;message?:string};
+type DesktopConfig={configured:boolean;models?:string[];professionalAvailable?:boolean;dwgArchitectureAvailable?:boolean;maxTimeSeconds?:number;selectedEditSupported?:boolean;builder?:string|null;supervisor?:string|null;currentDocumentApplySupported:boolean;message?:string};
 function selectionIds(view:KernelReadProjectionV2|undefined|null,picks:Selection):string[]{
   const pick=picks.get();
   if(!view||pick.view!==view)return [];
@@ -40,7 +40,7 @@ export function useNativeTomoAIHost(isTauri:boolean,read:()=>KernelReadProjectio
   const [config,setConfig]=useState<DesktopConfig>();
   useEffect(()=>{if(!isTauri)return;let active=true;void invoke<DesktopConfig>("tomoai_desktop_config").then(c=>{if(active)setConfig(c);},()=>{});return()=>{active=false;};},[isTauri]);
   const host=useMemo<NativeTomoAIHost|undefined>(()=>!isTauri||!config?.configured?undefined:{
-    sourceMatches,models:config.models,defaultBuilder:config.builder??undefined,defaultSupervisor:config.supervisor??undefined,professionalAvailable:config.professionalAvailable,maxTimeSeconds:config.maxTimeSeconds,selectionAvailable:config.selectedEditSupported===true,selectedLooseBody:selectedLooseBody(read(),picks),
+    sourceMatches,models:config.models,defaultBuilder:config.builder??undefined,defaultSupervisor:config.supervisor??undefined,professionalAvailable:config.professionalAvailable,dwgArchitectureAvailable:config.dwgArchitectureAvailable===true,maxTimeSeconds:config.maxTimeSeconds,selectionAvailable:config.selectedEditSupported===true,selectedLooseBody:selectedLooseBody(read(),picks),
     async start({prompt,settings:{grants,...settings},attachments}){
       if(!read())await ensureBlank();
       const view=read();

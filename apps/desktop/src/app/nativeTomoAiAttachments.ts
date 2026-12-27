@@ -10,7 +10,7 @@ export interface AgentAttachment {
   page?:number;scale?:number;units?:DrawingUnits;
 }
 export type AttachmentOptions=Pick<AgentAttachment,"page"|"scale"|"units">;
-export type DrawingProblem="singleDrawingOnly"|"recognitionPending"|"pageRequired"|"unitsRequired"|"scaleInvalid"|"derivedGrantRequired"|"localOnly"|"quickOnly";
+export type DrawingProblem="singleDrawingOnly"|"recognitionPending"|"pageRequired"|"unitsRequired"|"scaleInvalid"|"derivedGrantRequired"|"localOnly"|"quickOnly"|"dwgArchitectureUnavailable";
 export function isCadDrawing(a:AgentAttachment){return a.kind==="dwg"||a.kind==="dxf";}
 export function isDrawing(a:AgentAttachment){return a.kind==="pdf"||isCadDrawing(a);}
 const integer=(x:unknown):x is number=>typeof x==="number"&&Number.isSafeInteger(x)&&x>0;
@@ -33,7 +33,7 @@ export function attachmentReference(a:AgentAttachment){
     ...(kind==="pdf"&&a.scale!==undefined&&validPdfScale(a.scale)?{scale:a.scale}:{}),
     ...(isCadDrawing(a)&&a.sourceUnits==="Unitless"&&a.units&&DRAWING_UNITS.includes(a.units)?{units:a.units}:{})};
 }
-export function drawingProblem(attachments:readonly AgentAttachment[],grants:{derivedText:boolean;publicResearch:boolean},mode:"quick"|"professional"):DrawingProblem|undefined{
+export function drawingProblem(attachments:readonly AgentAttachment[],grants:{derivedText:boolean;publicResearch:boolean;images?:boolean},mode:"quick"|"professional",dwgArchitectureAvailable=false):DrawingProblem|undefined{
   const drawings=attachments.filter(isDrawing);
   if(!drawings.length)return;
   if(drawings.length!==1||attachments.length!==1)return "singleDrawingOnly";
@@ -42,7 +42,9 @@ export function drawingProblem(attachments:readonly AgentAttachment[],grants:{de
   if(a.kind==="pdf"&&!validPdfPage(a))return "pageRequired";
   if(a.kind==="pdf"&&!validPdfScale(a.scale))return "scaleInvalid";
   if(isCadDrawing(a)&&!a.sourceUnits)return "recognitionPending";
-  if(isCadDrawing(a)&&a.sourceUnits==="Unitless"&&(!a.units||!DRAWING_UNITS.includes(a.units)))return "unitsRequired";
+  if(a.kind==="dwg"&&grants.images&&!dwgArchitectureAvailable)return "dwgArchitectureUnavailable";
+  const visualConcept=a.kind==="dwg"&&grants.images&&dwgArchitectureAvailable;
+  if(isCadDrawing(a)&&a.sourceUnits==="Unitless"&&(!a.units||!DRAWING_UNITS.includes(a.units))&&!visualConcept)return "unitsRequired";
   if(mode!=="quick")return "quickOnly";
   if(grants.publicResearch)return "localOnly";
   if(!grants.derivedText)return "derivedGrantRequired";
