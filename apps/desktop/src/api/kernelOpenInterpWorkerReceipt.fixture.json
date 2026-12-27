@@ -1,0 +1,35 @@
+{
+  "request": {
+    "protocolVersion": 2,
+    "documentId": "e37aa3c4-0c37-47e7-b5d9-840766339947",
+    "op": "prepare_surface_feature",
+    "expectedRevision": 2,
+    "feature": {
+      "type": "curve_points",
+      "bodyId": "curve_035209b4",
+      "points": [{"x":-4,"y":-2,"z":0},{"x":-3,"y":-2,"z":0},{"x":-3,"y":1,"z":0},{"x":1,"y":1,"z":0},{"x":1,"y":-5,"z":0}],
+      "mode": "interpolate",
+      "closed": false,
+      "knotStyle": "uniform",
+      "startTangent": {"type":"direction","vector":{"x":0,"y":1,"z":0}},
+      "endTangent": {"type":"direction","vector":{"x":1,"y":0,"z":0}}
+    }
+  },
+  "reply": {
+    "documentId": "e37aa3c4-0c37-47e7-b5d9-840766339947",
+    "ok": true,
+    "protocolVersion": 2,
+    "result": {
+      "command": {
+        "closed": false,
+        "controls": [[-4.0,-2.0,0.0,1.0],[-4.0,-1.6666666666666667,0.0,1.0],[-2.035714285714285,-3.1190476190476195,0.0,1.0],[-4.875000000000001,1.4166666666666665,0.0,1.0],[3.5357142857142874,3.4523809523809534,0.0,1.0],[-1.0,-5.0,0.0,1.0],[1.0,-5.0,0.0,1.0]],
+        "degree": 3,
+        "id": "curve_035209b4",
+        "knots": [0.0,0.0,0.0,0.0,0.25,0.5,0.75,1.0,1.0,1.0,1.0],
+        "type": "nurbs_curve"
+      },
+      "op": "prepare_surface_feature"
+    },
+    "revision": 2
+  }
+}

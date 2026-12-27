@@ -205,6 +205,8 @@ impl KernelSessionV2 {
                 let (graph, entities) = crate::io_3dm_v2::prepare_native_3dm_document(&bytes)?;
                 self.prepare_document_edit(graph, entities).map(Some)
             }
+            ImportExchangeDocument { graph, entities } =>
+                self.prepare_exchange_import(graph,entities).map(Some),
             Box {
                 id,
                 placement,

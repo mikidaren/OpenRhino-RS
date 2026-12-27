@@ -65,18 +65,20 @@ npm --prefix apps/desktop run tauri dev
 | **TOMO Asset 共享资产库** | GLB / STEP / SKP 本机转换与 SHA-256 去重、IndexedDB 持久化、中英双语管理与资源清理、`FinishEditor` 分区材质、`CellBatches` 批渲染、`TSA1` 便携归档 | ✅ | ✅ | `apps/desktop/src/tomoAsset/` |
 | **嵌入式 TOMOAI 侧边栏** | Quick 单 Agent 与 Professional 双 Agent、PDF/DWG/DXF 证据驱动与渐进楼层审查、选区局部改图幽灵预览 → 显式 Apply → 单步撤销 | — | ✅ | [mikidaren/TOMOAI](https://github.com/mikidaren/TOMOAI) |
 | **Blueprint 参数化与 SubD** | 单核参数化蓝图节点求值并直出 `tomo.brep/2` 原子烘焙；`.gh`/`.ghx` 解码映射；SubD 细分/桥接/重拓扑 | ✅ | ✅ | `crates/tomo-blueprint/`、`tomo-subd/` |
-| **Make2D、算量与 CLI/MCP** | 正交/等轴测精确投影与隐藏线消除（HLR）、直出 SVG/DXF；精确 `takeoff` / `boq` / `mass-props`；无头 `tomo3d` CLI & MCP | 🟡 接线中 | ✅ | `crates/tomo-cli/` |
+| **Make2D 工程出图** | 原生 B-Rep 与空间曲线分层消隐；当前/四视图、正交、等轴测及透视目标平面；SVG 纸面比例、DXF 模型空间 1:1 单位；曲线/曲面轮廓以派生矢量折线表达，源模型不变 | ✅ | ✅ | `crates/tomo-nurbs/` · `crates/tomo-cad/` |
+| **精确算量** | 原生 `Takeoff` / `BOQ` / `MassProps`、混合选集、五种单位 CSV/JSON | ✅ | ✅ | `crates/tomo-nurbs/`、`apps/desktop/` |
+| **CLI/MCP** | 无头 `tomo3d` CLI & MCP，工作台算量报表 `--workbench` | 🟡 接线中 | ✅ | `crates/tomo-cli/` |
 
 ### 2. 双向工程格式交换矩阵
 
 | 格式 | 导入 | 导出 | 说明 |
 | --- | :---: | :---: | --- |
 | **Rhino `.3dm` (V7 / V8)** | ✅ | ✅ | 纯 Rust 原生双向读写 B-Rep / NURBS / 图层 / 材质 / 编组 / 静态图块（经独立 McNeel 回读验证） |
-| **STEP (AP214 / AP242)** | ✅ | ✅ | 真实解析面与 `B_SPLINE_SURFACE_WITH_KNOTS` 双向读写，零三角碎面（经 FreeCAD / OCCT 回读验证） |
-| **IFC4 (OpenBIM)** | ✅ | ✅ | 纯 Rust `crates/tomo-cad/src/ifc4/` 双向读写，保留空间归属、门窗洞口与 BIM 语义 |
+| **STEP (AP214 / AP242)** | ✅ | ✅ | 工作台多构件与选区导出、解析实体 / 原生样条 / 图层 / 编组（FreeCAD 独立回读；链接 Block 装配暂未接线） |
+| **IFC4 (OpenBIM)** | ✅ | ✅ | 工作台多构件、洞口、解析实体与样条标注双向读写，保留名称、层、编组（IfcOpenShell 独立校验；链接 Block 暂未接线） |
 | **AutoCAD `.dwg`** | ✅ | — | 纯 Rust `AC1015`–`AC1032` 整档原生导入（图块/组/填充/文字 + 天正标注恢复与证据查询） |
 | **AutoCAD `.dxf`** | ✅ | ✅ | 纯 Rust 审阅级导入（选图层、ACI-256、大坐标归零、精确曲线）与精确 Make2D DXF 导出 |
-| **SketchUp `.skp`** | ✅ | ✅ | 拓扑/层级/材质双向读写 + 桌面端纯 Rust 原子批量导入与资产转换 |
+| **SketchUp `.skp`** | ✅ | ✅ | 原生平面 B-Rep、直线、洞口、Block、编组、图层及材质双向读写；不可无损表达的解析曲面/样条明确列为遗漏，不降级网格 |
 | **网格 (`GLB / OBJ / STL / PLY`)** | ✅ | ✅ | 外来网格与配景资产通道，绝不冒充精确 B-Rep |
 | **项目存档 (`.tomo3d.json` / `TSA1`)** | ✅ | ✅ | 完整内核历史 Checkpoint 冷重开存档与便携资产归档包 |
 

@@ -3203,6 +3203,7 @@ dependencies = [
  "tomo-cad",
  "tomo-geom",
  "tomo-nurbs",
+ "tomo-skp",
  "uuid",
  "wasm-bindgen",
 ]
@@ -3242,7 +3243,7 @@ dependencies = [
 [[package]]
 name = "tomoai-core"
 version = "0.1.0"
-source = "git+https://github.com/mikidaren/TOMOAI.git?rev=001a87280c90681d188535d7359d67ca77de00df#001a87280c90681d188535d7359d67ca77de00df"
+source = "git+https://github.com/mikidaren/TOMOAI.git?rev=ed8ceabc36cf823cf168416de61dedfc0b729eae#ed8ceabc36cf823cf168416de61dedfc0b729eae"
 dependencies = [
  "jpeg-decoder",
  "png",

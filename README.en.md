@@ -65,18 +65,20 @@ npm --prefix apps/desktop run tauri dev
 | **TOMO Asset** | Shared GLB / STEP / SKP library with local conversion & SHA-256 deduplication, IndexedDB storage, bilingual management & cleanup, `FinishEditor` zones, `CellBatches`, `TSA1` portable bundles | ✅ | ✅ | `apps/desktop/src/tomoAsset/` |
 | **Embedded TOMOAI Sidebar** | Quick single-agent & Professional dual-agent, PDF/DWG/DXF evidence with progressive floor review, scoped edit proposals → ghost preview → explicit Apply → single native Undo | — | ✅ | [mikidaren/TOMOAI](https://github.com/mikidaren/TOMOAI) |
 | **Blueprint & SubD** | Single-kernel parametric graph evaluation & atomic `brep/2` bake; `.gh`/`.ghx` decoding; SubD subdivision, bridging & retopology | ✅ | ✅ | `crates/tomo-blueprint/`, `tomo-subd/` |
-| **Make2D, Takeoffs & CLI/MCP** | Orthogonal/axonometric exact projection, HLR to SVG/DXF; exact `takeoff` / `boq` / `mass-props`; headless `tomo3d` CLI & MCP | 🟡 Wiring | ✅ | `crates/tomo-cli/` |
+| **Make2D drawings** | Native B-Rep and spatial-curve HLR with visible/hidden/section layers; current, four-view, orthographic, axonometric and perspective target-plane drawings; paper-scale SVG and 1:1 model-space DXF; curved outlines are derived vector polylines, leaving the source model unchanged | ✅ | ✅ | `crates/tomo-nurbs/` · `crates/tomo-cad/` |
+| **Exact quantities** | Native `Takeoff` / `BOQ` / `MassProps`, mixed selections, five-unit CSV/JSON | ✅ | ✅ | `crates/tomo-nurbs/`, `apps/desktop/` |
+| **CLI/MCP** | Headless `tomo3d` CLI & MCP; workbench quantity report `--workbench` | 🟡 Wiring | ✅ | `crates/tomo-cli/` |
 
 ### 2. Bidirectional Format Exchange
 
 | Format | Import | Export | Notes |
 | --- | :---: | :---: | --- |
 | **Rhino `.3dm` (V7 / V8)** | ✅ | ✅ | Pure-Rust bidirectional B-Rep / NURBS / layers / materials / groups / static blocks (independent McNeel read-back verified) |
-| **STEP (AP214 / AP242)** | ✅ | ✅ | Analytic surfaces & `B_SPLINE_SURFACE_WITH_KNOTS`, zero mesh facets (FreeCAD / OCCT read-back verified) |
-| **IFC4 (OpenBIM)** | ✅ | ✅ | Pure-Rust `crates/tomo-cad/src/ifc4/` round-trip preserving spatial containment, openings & BIM semantics |
+| **STEP (AP214 / AP242)** | ✅ | ✅ | Workbench multi-object/selected export, analytic solids, native splines, layers and groups (independent FreeCAD read-back; linked Block assemblies not wired) |
+| **IFC4 (OpenBIM)** | ✅ | ✅ | Workbench multi-object round-trip of openings, analytic solids and spline annotations, names/layers/groups (independent IfcOpenShell validation; linked Blocks not wired) |
 | **AutoCAD `.dwg`** | ✅ | — | Pure-Rust `AC1015`–`AC1032` import (blocks/groups/hatches/text + TianZheng annotations & evidence queries) |
 | **AutoCAD `.dxf`** | ✅ | ✅ | Reviewed exact-curve import (layers, ACI-256, origin recenter) and exact Make2D DXF export |
-| **SketchUp `.skp`** | ✅ | ✅ | Topology/layer/material round-trip + desktop pure-Rust atomic batch import & asset conversion |
+| **SketchUp `.skp`** | ✅ | ✅ | Native planar B-Rep, lines, openings, Blocks, groups, layers and materials; non-representable analytic surfaces/splines are reported as omissions, never tessellated silently |
 | **Meshes (`GLB / OBJ / STL / PLY`)** | ✅ | ✅ | External mesh & entourage lane; never disguised as exact B-Rep |
 | **Project Archives (`.tomo3d.json` / `TSA1`)** | ✅ | ✅ | Full kernel history checkpoints for cold reopen + portable asset archive |
 

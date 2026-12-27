@@ -24,14 +24,30 @@ use tomo_nurbs::{
 #[path = "session_v2_point_exchange.rs"]
 mod point_exchange;
 
+#[path = "session_v2_make2d.rs"]
+mod make2d;
+#[path = "session_v2_industrial_exchange.rs"]
+mod industrial;
+use industrial::{ExchangeUnit, ExchangeSchema, ImportFormat};
+
 const MAX_FILE: usize = 32 * 1024 * 1024;
 const TOL: f64 = 1e-9;
 
 #[derive(Deserialize)]
 #[serde(tag = "format", deny_unknown_fields, rename_all_fields = "camelCase")]
 pub(super) enum ExportRequest {
+    #[serde(rename = "make2d")]
+    Make2d(make2d::DrawingRequest),
     #[serde(rename = "3dm")]
-    Rhino { version: u8 },
+    Rhino { version: Option<u8>, ids:Option<Vec<String>>, unit:Option<ExchangeUnit> },
+    #[serde(rename = "step")]
+    Step { schema:Option<ExchangeSchema>, ids:Option<Vec<String>>, unit:Option<ExchangeUnit> },
+    #[serde(rename = "ifc")]
+    Ifc { ids:Option<Vec<String>>, unit:Option<ExchangeUnit> },
+    #[serde(rename = "skp")]
+    Skp { ids:Option<Vec<String>>, unit:Option<ExchangeUnit> },
+    #[serde(rename = "prepare_import")]
+    PrepareImport { source_format:ImportFormat, bytes_base64:String },
     #[serde(rename = "svg")]
     Svg {
         view: View,
@@ -83,7 +99,7 @@ pub(super) fn export_exact(
     session: &KernelSessionV2,
     request: ExportRequest,
 ) -> Result<Value, ExportError> {
-    if matches!(request, ExportRequest::Rhino { .. }) && session.document_graph().is_none()
+    if matches!(request, ExportRequest::Rhino { ids:None, unit:None, .. }) && session.document_graph().is_none()
         && (session.entities().next().is_none() || !session.entities().all(|(_,e)|matches!(e,KernelEntityV2::Point{..}))) {
         return Err(ExportError{code:"nativeDocumentGraphRequired",message:"Rhino export requires a native-compatible document graph with authored object attributes.".into()});
     }
@@ -95,8 +111,9 @@ pub(super) fn export_exact(
 
 fn encode(session: &KernelSessionV2, request: ExportRequest) -> Result<Value, String> {
     let (format, bytes) = match request {
-        ExportRequest::Rhino { version } => {
-            let version = match version {
+        ExportRequest::Make2d(request) => return make2d::render(session, request),
+        ExportRequest::Rhino { version, ids:None, unit:None } => {
+            let version = match version.unwrap_or(8) {
                 7 => Native3dmWriteVersion::V7,
                 8 => Native3dmWriteVersion::V8,
                 _ => {
@@ -110,6 +127,7 @@ fn encode(session: &KernelSessionV2, request: ExportRequest) -> Result<Value, St
                 if session.document_graph().is_some() {write_native_3dm_document(session, version).map_err(|e| e.to_string())?} else {point_exchange::loose_rhino(session,version)?},
             )
         }
+        request @ (ExportRequest::Rhino { .. } | ExportRequest::Step { .. } | ExportRequest::Ifc { .. } | ExportRequest::Skp { .. } | ExportRequest::PrepareImport { .. }) => return industrial::exchange(session,request),
         ExportRequest::Svg { view, source_body } => {
             ("svg", drawing(session, view, source_body.as_deref(), true)?)
         }
@@ -328,7 +346,7 @@ mod tests {
             2
         );
         assert!(drawing(&session, View::Top, Some("different"), true).is_err());
-        assert!(export_exact(&session, ExportRequest::Rhino { version: 8 }).is_err());
+        assert!(export_exact(&session, ExportRequest::Rhino { version: Some(8), ids: None, unit: None }).is_err());
         assert_eq!(checkpoint, session.export_checkpoint_json().unwrap());
     }
 }

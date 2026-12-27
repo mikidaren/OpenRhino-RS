@@ -1,3 +1,5 @@
+import {NativeQuantityInspector} from "./NativeQuantityInspectorV2";
+import type {ExactExchangeScope} from "./exactExchangeV2";
 import {lazy, useMemo, useSyncExternalStore} from "react";
 import type {Viewport3DProps} from "../components/Viewport3D";
 import type {ArchInspectorProps, ExactV2MultiSelection} from "../components/ArchInspector";
@@ -69,8 +71,8 @@ export function ExactViewport3D({selectionSource,kernelViewportV2,...props}: Omi
     exactSubPickV2={current?.body?.intent==="subObject"?current.body.pick:undefined} exactGumballSelectionV2={gumball} exactMarqueeSelectionV2={current?.group}/>;
 }
 
-export function ExactArchInspector({selectionSource,readView,...props}: Omit<ArchInspectorProps,"exactV2Selection"|"exactV2MultiSelection"> &
-    {selectionSource:ExactSelectionSourceV2;readView:KernelReadProjectionV2|undefined}) {
+export function ExactArchInspector({selectionSource,readView,quantityScope,...props}: Omit<ArchInspectorProps,"exactV2Selection"|"exactV2MultiSelection"> &
+    {selectionSource:ExactSelectionSourceV2;readView:KernelReadProjectionV2|undefined;quantityScope?:ExactExchangeScope}) {
   const snapshot=useSyncExternalStore(selectionSource.subscribe,selectionSource.get,selectionSource.get);
   const single = snapshot.view===readView ? snapshot.body??null : null;
   const multi = useMemo(() => {
@@ -79,7 +81,7 @@ export function ExactArchInspector({selectionSource,readView,...props}: Omit<Arc
     const total = collected.bodyIds.length + collected.curveIds.length + collected.pointIds.length;
     return total > 0 ? collected : null;
   }, [single, snapshot, readView]);
-  return <ArchInspector {...props} exactV2Selection={single} exactV2MultiSelection={multi}/>;
+  return <ArchInspector {...props} exactV2Selection={single} exactV2MultiSelection={multi} nativeQuantityPanel={quantityScope&&readView?<NativeQuantityInspector session={quantityScope} view={readView} snapshot={snapshot} units={props.units}/>:undefined}/>;
 }
 
 export function ExactRhinoStatusBar({selectionSource,readView,selectedCount,totalObjects,...props}: RhinoStatusBarProps &

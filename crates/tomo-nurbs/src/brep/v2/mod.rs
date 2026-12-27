@@ -30,12 +30,15 @@ mod deterministic_curve_angles;
 pub mod validate;
 
 pub mod measure;
+pub mod workbench_quantities;
+pub mod workbench_exchange;
 pub mod scene_bvh;
 pub mod projection;
 pub mod spatial_bounds;
 pub mod section_v2;
 pub mod subd_limit;
 pub mod projection_hlr;
+pub mod workbench_drafting;
 pub mod projection_cylinder;
 pub mod tessellate;
 

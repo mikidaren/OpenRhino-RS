@@ -32,6 +32,14 @@ mod curve_length;
 #[path = "session_v2_face_query.rs"]
 mod face_query;
 use angle::AnglePointV2;
+use tomo_nurbs::brep::v2::workbench_quantities::{self, MeasureScope};
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum PointMeasurement {
+    Distance { start: AnglePointV2, end: AnglePointV2 },
+    Angle { from1: AnglePointV2, to1: AnglePointV2, from2: AnglePointV2, to2: AnglePointV2 },
+}
 #[path = "session_v2_translated_copy.rs"]
 mod translated_copy;
 #[cfg(not(target_arch = "wasm32"))]
@@ -179,7 +187,9 @@ enum Request {
         protocol_version: u16,
         document_id: String,
         expected_revision: u64,
-        entity_id: EntityIdV2,
+        entity_id: Option<EntityIdV2>,
+        scope: Option<MeasureScope>,
+        measurement: Option<PointMeasurement>,
     },
     MeasureAngle {
         protocol_version: u16,
@@ -440,7 +450,13 @@ impl KernelDocumentRegistryV2 {
         };
         let revision = session.session().revision();
         #[cfg(not(target_arch = "wasm32"))]
-        if session.managed && !matches!(request, Request::Read { .. } | Request::Checkpoint { .. } | Request::QueryCardinalFaceHit { .. } | Request::QueryOffsetPreviewSide { .. }) {
+        // Make2D borrows only the pinned session and returns derived drawing bytes.
+        // Never route an arbitrary export or editing command through this read exemption.
+        if session.managed && !matches!(request,
+            Request::Read { .. } | Request::Checkpoint { .. } | Request::QueryCardinalFaceHit { .. }
+            | Request::QueryOffsetPreviewSide { .. } | Request::InspectMassProperties { .. }
+            | Request::ExportExact { export: exchange::ExportRequest::Make2d(_) | exchange::ExportRequest::Rhino { .. } | exchange::ExportRequest::Step { .. } | exchange::ExportRequest::Ifc { .. } | exchange::ExportRequest::Skp { .. } | exchange::ExportRequest::PrepareImport { .. }, .. }
+        ) {
             return failure(Some(id), Some(revision), "nativeProjectAuthorityRequired",
                 "Managed exact projects accept mutations only through the bound native authority");
         }
@@ -587,10 +603,26 @@ impl KernelDocumentRegistryV2 {
                     Err(e) => kernel_failure(&id, revision, &e),
                 }
             }
-            Request::InspectMassProperties { entity_id, .. } => {
-                match session.session().body(&entity_id) {
-                    Ok(body) => success(&id, revision, mass::inspect(&entity_id.0, body)),
-                    Err(e) => kernel_failure(&id, revision, &e),
+            Request::InspectMassProperties { entity_id, scope, measurement, .. } => {
+                match (entity_id, scope, measurement) {
+                    (Some(entity_id), None, None) => match session.session().body(&entity_id) {
+                        Ok(body) => success(&id, revision, mass::inspect(&entity_id.0, body)),
+                        Err(e) => kernel_failure(&id, revision, &e),
+                    },
+                    (None, None, Some(measurement)) => {
+                        let result = match measurement {
+                            PointMeasurement::Distance { start, end } => workbench_quantities::point_distance(start.0, end.0)
+                                .map(|metres| json!({"kind":"distance","metres":metres})),
+                            PointMeasurement::Angle { from1, to1, from2, to2 } => angle::measure_angle_v2(from1,to1,from2,to2)
+                                .map(|m|json!({"kind":"angle","radians":m.radians,"degrees":m.degrees})),
+                        };
+                        match result {
+                            Some(measurement) => success(&id, revision, json!({"op":"inspect_mass_properties","measurement":measurement})),
+                            None => failure(Some(&id), Some(revision), "measurementRejected", "Pick finite points and two nonzero directions for an angle"),
+                        }
+                    }
+                    (None, scope, None) => success(&id, revision, json!({"op":"inspect_mass_properties","report":workbench_quantities::report(session.session(),scope.as_ref())})),
+                    _ => failure(Some(&id), Some(revision), "ambiguousMeasurement", "Choose a single quantity query or a point measurement"),
                 }
             }
             Request::MeasureAngle { from1, to1, from2, to2, .. } => {

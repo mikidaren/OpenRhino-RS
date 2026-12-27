@@ -10,7 +10,7 @@ function fixture(impl:ExactAngleToolPortsV2["measure"]=async()=>135){
   const measure=vi.fn(impl),report=vi.fn();
   const tool=createExactAngleAppToolV2(()=>({
     read:()=>busy?undefined:{frame:{owner,documentId,revision,viewportGeneration,cplane}},
-    readSession:()=>session,setSession:next=>{session=next;},observe:()=>()=>{},measure,report,
+    readSession:()=>session,setSession:next=>{session=next;},observe:()=>()=>{},measure,report,measureDistance:async()=>0.6,units:()=>"mm",
   }));
   const hit=()=>({session:session!,frame:session!.viewportPointFrame!,generation:viewportGeneration});
   const revoke={
@@ -112,4 +112,12 @@ describe("exact Angle viewport points",()=>{
     expect(f.session).toBeNull();
     expect(f.report).toHaveBeenLastCalledWith("error","Angle: Rust could not measure the supplied points.");
   });
+});
+
+it("Distance uses two real viewport points and native metres in document units",async()=>{
+  const f=fixture(); f.tool.start("Distance");
+  await f.tool.point([0,0,0],f.hit()); expect(f.session?.stepIndex).toBe(1);
+  await f.tool.point([0.6,0,0],f.hit());
+  expect(f.report).toHaveBeenLastCalledWith("result","Exact Distance: 600 mm");
+  expect(f.session).toBeNull();
 });

@@ -247,12 +247,33 @@ fn verify_encoded_native_document(session: &KernelSessionV2, bytes: &[u8]) -> R<
         ));
     }
     graph.source_omissions = expected.source_omissions.clone();
+    // Noncanonical live root handles use the digest-bound standard
+    // ObjectAttributes identity written by this exporter. These authored
+    // curves/points can round by a bounded unit conversion term just like
+    // an authored B-Rep. Untouched canonical external curves remain strict.
+    use crate::brep::v2::session_document::DocumentGeometryV2;
+    let authored_alias=|id:&EntityIdV2|expected.objects.iter().any(|o|
+        matches!(&o.geometry,DocumentGeometryV2::SessionEntity{id:i} if i==id)
+        && write_document::uuid(&o.id).is_ok_and(|raw|write_document::entity_text(raw)!=id.0));
     if graph != *expected
         || entities.len() != session.entities().count()
         || entities.iter().any(|e| match session.entity(&e.id()) {
             Some(source) if source==e=>false,
             Some(KernelEntityV2::Body{body:source})=>match e {
-                KernelEntityV2::Body{body:readback}=>!authored_identity::verified_world_baked_equivalent(source,readback),
+                KernelEntityV2::Body{body:readback}=>{
+                    let authored=expected.objects.iter().any(|o|
+                        matches!(&o.geometry,DocumentGeometryV2::SessionEntity{id} if id.0==source.id.0)
+                        && write_document::uuid(&o.id).is_ok_and(|raw|authored_identity::requires_root_identity(source,raw)));
+                    !authored||!authored_identity::verified_world_baked_equivalent(source,readback)
+                },
+                _=>true,
+            },
+            Some(KernelEntityV2::Curve{curve,..}) if authored_alias(&e.id())=>match e{
+                KernelEntityV2::Curve{curve:readback,..}=>!authored_identity::curves_near(curve,readback),
+                _=>true,
+            },
+            Some(KernelEntityV2::Point{point,..}) if authored_alias(&e.id())=>match e{
+                KernelEntityV2::Point{point:readback,..}=>point.distance(*readback)>1e-9,
                 _=>true,
             },
             _=>true,
@@ -298,6 +319,8 @@ pub struct Native3dmLayer {
 pub enum Native3dmFaceSupport {
     Nurbs(NurbsSurface),
     SweptArc { profile: Curve3D, displacement: Vec3 },
+    Cylinder { frame: tomo_geom::Plane, radius: f64 },
+    Sphere { frame: tomo_geom::Plane, radius: f64 },
     Plane {
         plane_m: tomo_geom::Plane,
         u_domain: [f64; 2],
@@ -312,6 +335,7 @@ pub enum Native3dmFaceSupport {
 pub struct Native3dmTrimSource {
     pub face_index: usize,
     pub loop_index: usize,
+    /// usize::MAX for an OpenNURBS singular trim with no 3D edge.
     pub edge_index: usize,
     pub curve_2d_index: usize,
     pub reversed_edge: bool,
@@ -404,9 +428,10 @@ impl Native3dmObject {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
+        let alias=self.restored_entity.clone().unwrap_or_else(||id.clone());
         match &self.geometry {
             Native3dmGeometry::Point(point) => Ok(KernelEntityV2::Point {
-                id: EntityIdV2(id),
+                id: EntityIdV2(alias),
                 point: *point,
             }),
             Native3dmGeometry::Body(body) if body.id.0 == id || self.restored_entity.as_ref()==Some(&body.id.0) => {
@@ -423,7 +448,7 @@ impl Native3dmObject {
                 | Curve3D::Circle { .. }
                 | Curve3D::NurbsCurve { .. }),
             ) => Ok(KernelEntityV2::Curve {
-                id: EntityIdV2(id),
+                id: EntityIdV2(alias),
                 curve: curve.clone(),
             }),
             _ => Err(unsupported(
@@ -942,7 +967,7 @@ fn object(c: Chunk<'_>, unit: Option<u32>, version:u32, identity_budget:&mut u64
     let attributes = document_metadata::attributes(&mut a)?;
     a.done()?;
     let hint=if p.0.starts_with(&standard_user_strings::ATTR_DATA.to_le_bytes()) {
-        if cl!=brep_import::CLASS_BREP || kind!=16 || attributes.mode==3 {
+        if attributes.mode==3 || !matches!(kind,1|4|16) {
             return Err(unsupported("identity extension is unsupported for this native object kind"));
         }
         let envelope=p.expect(standard_user_strings::ATTR_DATA)?;
@@ -963,7 +988,11 @@ fn object(c: Chunk<'_>, unit: Option<u32>, version:u32, identity_budget:&mut u64
             None,
         )
     } else if cl == brep_import::CLASS_BREP && kind == 16 {
-        let (body, source) = brep_import::body(data, id, units)?;
+        let authored_engineering=match hint.as_ref() {
+            Some((key,value)) if key==authored_identity::KEY=>{authored_identity::Identity::bound(value,id,units,class_bytes)?; true},
+            _=>false,
+        };
+        let (body, source) = brep_import::body_engineering(data, id, units, authored_engineering)?;
         (Native3dmGeometry::Body(body), Some(source))
     } else if let Some(curve) = write_geometry::decode_analytic_curve(cl, &data, kind, units)? {
         (curve, None)
@@ -987,8 +1016,9 @@ fn object(c: Chunk<'_>, unit: Option<u32>, version:u32, identity_budget:&mut u64
         (g, None)
     };
     let restored_entity=match (hint,&mut geometry) {
-        (Some(value),Native3dmGeometry::Body(body))=>Some(authored_identity::Identity::restore(&value,id,units,class_bytes,body)?),
-        (Some(_),_)=>return Err(unsupported("authored identity requires a native B-Rep")),
+        (Some((key,value)),Native3dmGeometry::Body(body)) if key==authored_identity::KEY=>Some(authored_identity::Identity::restore(&value,id,units,class_bytes,body)?),
+        (Some((key,value)),Native3dmGeometry::Curve(_)|Native3dmGeometry::Point(_)) if key==authored_identity::ENTITY_KEY=>Some(authored_identity::EntityIdentity::restore(&value,id,units,class_bytes)?),
+        (Some(_),_)=>return Err(unsupported("authored identity kind does not match native geometry")),
         _=>None,
     };
     Ok(Native3dmObject {

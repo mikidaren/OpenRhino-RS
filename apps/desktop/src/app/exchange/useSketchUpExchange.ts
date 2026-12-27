@@ -1,3 +1,4 @@
+import {importIndustrialFileB3} from "../exactIndustrialImportB3";
 import { allocateCadIds } from "../../cad/allocateCadIds";
 import { importArrival } from "../../cad/importArrival";
 import { retainedExportNotice } from "../../cad/retainedExportNotice";
@@ -36,6 +37,7 @@ export function useSketchUpExchange({
       skpAbortRef.current = controller;
       const docSession = documentStore.session;
       const docMarker = documentStore.marker;
+      if(exactV2.active()||exactEligible()){await importIndustrialFileB3(exactV2,"skp",file,exactEligible,()=>!controller.signal.aborted&&documentStore.session===docSession&&documentStore.marker===docMarker,log);return;}
       if(isTauri&&await importExactAppSkpV2(exactV2,file,uid("body"),controller.signal,log,exactEligible,()=>documentStore.session===docSession&&documentStore.marker===docMarker,(count,mesh)=>confirmExactSkpConversionV2(count,mesh,rhinoOptionsRef.current.appearance.language==="zh-CN")))return;
       let rawResult: Awaited<ReturnType<typeof import("../../cad/readSkp").readSkp>>;
       try {

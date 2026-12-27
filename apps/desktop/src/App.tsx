@@ -25,6 +25,10 @@ import { useInteractiveCommandInput } from "./app/commands/dispatch/useInteracti
 import { createSubdCommandOperations } from "./app/commands/dispatch/createSubdCommandOperations";
 import { createSelectionCommandOperations } from "./app/commands/dispatch/createSelectionCommandOperations";
 import { beginCommandLineLease, useCommandDispatch } from "./app/commands/useCommandDispatch";
+import {importIndustrialFileB3} from "./app/exactIndustrialImportB3";
+import {routeIndustrialExportB3} from "./app/workbenchIndustrialExchangeB3";
+import {useExactQuantityWorkbenchV2} from "./app/useExactQuantityWorkbenchV2";
+import { useMake2dWorkbenchB1 } from "./app/useMake2dWorkbenchB1";
 import { runParsedCommandV2 } from "./app/commands/dispatch/runParsedCommandV2";
 import { runNewDocumentCommand } from "./app/commands/dispatch/runNewDocumentCommand";
 import { runBoxBatchCommand } from "./app/commands/dispatch/runBoxBatchCommand";
@@ -82,7 +86,7 @@ import { useLocalProjectAutosave } from "./app/localProjectAutosave";
 import { Native3dmGraphPanelV2 } from "./components/Native3dmGraphPanelV2";
 import type {AiExactBoxMetresV2} from "./ai/exactAiActionV2";
 import {prepareHostExactBoxReviewV2} from "./ai/hostExactBoxReviewV2";
-import { exactSaveBlockedByOwnerV2,importExactAppStepV2,isExactToolbarArgumentCommandV2 } from "./app/exactAppSessionV2";
+import { exactSaveBlockedByOwnerV2,isExactToolbarArgumentCommandV2 } from "./app/exactAppSessionV2";
 import {useExactInteractionRefV2} from "./app/exactPreviewAuthorityV2";
 import { isExactCurveV2 } from "./app/exactCurveV2";
 import { importExactNative3dmV2 } from "./app/exactNative3dmImportV2";
@@ -3327,8 +3331,8 @@ export default function App() {
     restoreAssets:p=>assets.restore(p),
     beginOpen,beginDocumentIntent,applyTomo3DProject,importGrasshopperFile,importReferenceImage,openCadFile,openSkpFile,
     handleImportedGeometry,tomo3dmLabel,log,setStatus,
-    importStep:file=>importExactAppStepV2(exactV2,exactEligible,file,log),
-    importNativeRhino:(file,current)=>importExactNative3dmV2(exactV2,file,exactEligible,current,log),
+    importStep:(file,current)=>importIndustrialFileB3(exactV2,"step",file,exactEligible,current??(()=>true),log), importIfc:(file,current)=>importIndustrialFileB3(exactV2,"ifc",file,exactEligible,current??(()=>true),log),
+    importNativeRhino:(file,current)=>(exactV2.current()?.revision??0)>0?importIndustrialFileB3(exactV2,"3dm",file,exactEligible,current,log):importExactNative3dmV2(exactV2,file,exactEligible,current,log),
     captureNativeRhino:()=>{const {session,revision}=documentStore; return ()=>documentStore.session===session&&
         documentStore.revision===revision&&!interactiveSessionRef.current&&!groupEditCtxRef.current;},
   }),[beginDocumentIntent, beginOpen, applyTomo3DProject, documentStore, exactEligible, exactV2, handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, openSkpFile]);
@@ -3675,7 +3679,11 @@ export default function App() {
 
   // Explicit primitive creation is already authorized; an interactive
   // point picker has not committed anything and does not block Save.
+  const make2dDrawing=useMake2dWorkbenchB1({exactV2,exactPicks,documentStore,rhinoOptionsRef,renderCamera,clippingPlaneRef,clippingSectionsRef,selectedClippingSectionIdRef,selectedMeshIdsRef,selectedCurveIdsRef,projectNameRef,lang,log});
+  const quantities=useExactQuantityWorkbenchV2({exactV2,exactPicks,documentStore,units:rhinoOptions.units,selectedMeshIdsRef,selectedCurveIdsRef,lang,log,exactAngle});
   const executeParsed = useCallback(async (parsed: ParsedCommand, ownsAiSession?: () => boolean): Promise<void> => {
+    const drawing=make2dDrawing.route(parsed,ownsAiSession);if(drawing)return drawing; const quantity=quantities.route(parsed,ownsAiSession);if(quantity)return quantity;
+    const industrial=routeIndustrialExportB3(parsed,{exactV2,exactPicks,view:documentStore.getKernelReadProjectionV2(),unit:rhinoOptionsRef.current.units,projectName:projectNameRef.current,lang,log},ownsAiSession);if(industrial)return industrial;
     if (routeRhinoZoom(parsed,viewportInteractionProfile(),cameraActionRef.current,log,ownsAiSession)) return;
     return runParsedCommandV2({
     documentStore, rhinoOptionsRef, setSelectedMeshIds, setSelectedCurveIds, selectedMeshIdsRef,
@@ -3798,7 +3806,7 @@ export default function App() {
       },
       project: (text, token) => runRawProjectCommand({
         rhinoOptionsRef, sceneMeshesRef, archPropsMapRef, subdCagesRef, blockObjectMapRef,
-        log, saveTomo3DProject, triggerOpenProject,
+        log, saveTomo3DProject, triggerOpenProject, onExactTakeoff:quantities.open,
       }, text, token.toLowerCase()),
       extension: (text, token) => runRawExtensionCommand({
         graphRef, documentStore, rhinoOptionsRef, setLastCommand, log, applySunStudyCommand,
@@ -3811,7 +3819,7 @@ export default function App() {
     [commit, dispatchExact, readWall, cancelEdgeFilter, applySunStudyCommand, exactEligible, exactV2,
       executeParsed, handleLayerStateCommand, handlePluginCommand, log, repeatLast, saveTomo3DProject,
       applyTomo3DProject,beginDocumentIntent,exactEditSubmitting,isTauri,refuseSaveDuringExplicitEdit,
-      triggerOpenProject, triggerImportGh, documentStore, restoreAutosave, rhinoOptionsRef],
+      triggerOpenProject, triggerImportGh, documentStore, restoreAutosave, rhinoOptionsRef, quantities.open],
   );
 
   const executeRaw = useCommandDispatch({
@@ -5272,7 +5280,7 @@ export default function App() {
         onExportCad={() => handleExportCad(false)}
         onExportSelectedCad={() => handleExportCad(true)}
         onImportSkp={() => skpFileInputRef.current?.click()}
-        onExportSkp={() => void handleExportSkp({ format: "vff" })}
+        onExportSkp={() => exactV2.locked()?void runCommand("ExportSKP"):void handleExportSkp({ format: "vff" })}
         language={lang}
         layoutMode={layoutMode}
         runtime={{isTauri, status}}
@@ -5410,7 +5418,7 @@ export default function App() {
           >
             <AssetPanels zh={lang==="zh-CN"} ctx={assetContext} strip={interactionProfile==="sketchup"} selection={()=>[selectedRender,exactPicks.get(),documentStore.getKernelReadProjectionV2()]}/>
             {interactionProfile==="sketchup"&&namedViews.length>0&&<SceneTabs api={scenes}/>}
-            {exactPanel}{exactContour.ui}
+            {exactPanel}{exactContour.ui}{make2dDrawing.panel}{quantities.panel}
             {loft.panel}
             {edgeFilter.panel}
             {revolveUI.panel}
@@ -5418,7 +5426,7 @@ export default function App() {
             {matchUI.panel}
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <ExactViewport3D selectionSource={exactPicks} onActiveModelPaneChange={preset=>{activeModelPaneRef.current=preset;}}
-              kernelViewportV2={tomoAiViewport} readExactRootSelectionRef={readExactRootSelectionRef}
+              kernelViewportV2={tomoAiViewport} nativeDwgReference={nativeAiConversation.referenceOverlay} readExactRootSelectionRef={readExactRootSelectionRef}
               onBeginExactGumballV2={onBeginExactGumballV2} onBeginExactExtrudeV2={onBeginExactExtrudeV2} onBeginExactSubGripV2={onBeginExactSubGripV2} onExtractExactSubobjectV2={onExtractExactSubobjectV2} onTransformExactSubobjectV2={onTransformExactSubobjectV2} onExactMarquee={onExactMarquee} exactSolidPreviewV2={solidTool.view} exactOutputPreviewV2={arrayPreview.view} exactUnionPreviewV2={unionPreview.view}
               kernelRead={kernelRead?.caches.length ? {view:kernelRead,resolve:documentStore.pickKernelDisplay.bind(documentStore),
                 picked:pick=>log("info",`${pick.kind==="face"?"Kernel face":"Kernel edge"}: ${pick.id}`)} : undefined}
@@ -5874,7 +5882,7 @@ export default function App() {
               {visibleDockTab==="materials"&&(nativePalette||curveLayerPalette)?<RhinoMaterials api={nativeMaterials} layerOnly={curveLayerPalette} zh={lang==="zh-CN"} render={()=>setDisplayMode("rendered")}/>:
               (visibleDockTab === "properties" || visibleDockTab === "materials") && (
                 <Suspense fallback={null}>
-                <ExactArchInspector section={visibleDockTab === "materials" ? "materials" : undefined} inspectExactMass={inspectExactMass} selectionSource={exactPicks} readView={readV2}
+                <ExactArchInspector section={visibleDockTab === "materials" ? "materials" : undefined} inspectExactMass={inspectExactMass} quantityScope={quantities.inspect} selectionSource={exactPicks} readView={readV2}
                   language={lang}
                   selectedMeshes={selectedRender}
                   subdCages={subdCagesRef.current}

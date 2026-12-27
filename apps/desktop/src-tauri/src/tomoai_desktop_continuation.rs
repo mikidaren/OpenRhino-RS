@@ -91,7 +91,7 @@ pub(super) fn locate_source(root: &Path, pin: &str) -> Result<PathBuf, String> {
         if p.parent() != Some(dir.as_path()) {
             continue;
         }
-        if checked(&p, pin, 8 * MIB).is_ok() {
+        if verify_pin(&p, pin, DWG_SOURCE_CAP).is_ok() {
             return Ok(p);
         }
     }
@@ -323,6 +323,7 @@ impl TomoAiDesktopHost {
             apply_message: None,
             applied_revision: None,
             continuation: Some(info),
+            dwg_source_pin: Some(c.request.source_sha256.clone()),
         };
         let reply = run.view(&run_id, kernel);
         s.runs.insert(run_id, run);

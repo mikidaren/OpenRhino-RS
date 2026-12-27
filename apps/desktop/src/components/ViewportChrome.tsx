@@ -16,7 +16,7 @@ interface ViewportChromeProps {
   allCurves: readonly CurveData[];
   legacyView: KernelViewportBinding["view"] | undefined;
   exactView: KernelViewportV2Binding["view"] | undefined;
-  hasNativePreview?:boolean;
+  hasNativePreview?:boolean; hasNativeReference?:boolean;
   referenceImages: Viewport3DProps["referenceImages"];
   selectedOrganization?: string;
   selectedMeshIds: readonly string[];
@@ -55,7 +55,7 @@ export function ViewportChrome({assetContext,
   allCurves,
   legacyView,
   exactView,
-  hasNativePreview,
+  hasNativePreview,hasNativeReference,
   referenceImages,
   selectedOrganization, selectedMeshIds,
   selectedCurveIds,
@@ -438,7 +438,7 @@ export function ViewportChrome({assetContext,
         </span>
       </div>
 
-      {showEmpty && !assets && (
+      {showEmpty && !assets && !hasNativeReference && (
         <div className="vp-empty">
           <strong>{isZh ? "开始建模" : "Start modeling"}</strong>
           <span>{isZh

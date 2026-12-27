@@ -1,12 +1,14 @@
 //! Explicit, bounded IFC4 ADD2 TC1 export. No inferred BIM semantics,
 //! tessellation, scene-graph flattening or invented material/quantity data.
 mod advanced;
+mod curve_annotations;
 mod geometry;
 mod import;
 mod import_geometry;
 mod import_legacy;
 mod native_source;
 mod read_spf;
+pub mod workbench;
 pub use import::{
     read_ifc4, read_ifc_native_source, Ifc4Import, Ifc4ImportedQuantity, Ifc4OpeningBinding,
     IfcSourceLabel, IfcSourceLabelSet,
@@ -101,6 +103,7 @@ pub enum Ifc4GeometryKind {
     FacetedBrep,
     ExtrudedCircle,
     ExtrudedRectangle,
+    Sphere,
     AdvancedBrep,
 }
 
@@ -302,6 +305,37 @@ fn checked_frame(p: Plane) -> R<()> {
     }
     Ok(())
 }
+fn frame_mode(p: Plane, workbench: bool) -> R<()> {
+    if workbench {
+        RigidPlacement::try_from(p)
+            .map(|_| ())
+            .map_err(|_| Ifc4Error::Invalid("invalid rigid placement"))
+    } else {
+        checked_frame(p)
+    }
+}
+fn relative_mode(parent: Plane, child: Plane, workbench: bool) -> R<Plane> {
+    if !workbench {
+        return relative(parent, child);
+    }
+    frame_mode(parent, true)?;
+    frame_mode(child, true)?;
+    let inverse = |v: Vec3| {
+        Vec3::new(
+            v.dot(parent.x_axis),
+            v.dot(parent.y_axis),
+            v.dot(parent.normal),
+        )
+    };
+    let p = Plane {
+        origin: inverse(child.origin - parent.origin),
+        x_axis: inverse(child.x_axis),
+        y_axis: inverse(child.y_axis),
+        normal: inverse(child.normal),
+    };
+    frame_mode(p, true)?;
+    Ok(p)
+}
 fn relative(parent: Plane, child: Plane) -> R<Plane> {
     checked_frame(parent)?;
     checked_frame(child)?;
@@ -335,15 +369,15 @@ fn relative(parent: Plane, child: Plane) -> R<Plane> {
 fn vector(v: Vec3) -> R<String> {
     Ok(format!("({},{},{})", real(v.x)?, real(v.y)?, real(v.z)?))
 }
-fn axis(w: &mut Spf, p: Plane) -> R<Ref> {
-    checked_frame(p)?;
+fn axis(w: &mut Spf, p: Plane, workbench: bool) -> R<Ref> {
+    frame_mode(p, workbench)?;
     let x = w.entity("IFCCARTESIANPOINT", vector(p.origin)?)?;
     let n = w.entity("IFCDIRECTION", vector(p.normal)?)?;
     let u = w.entity("IFCDIRECTION", vector(p.x_axis)?)?;
     w.entity("IFCAXIS2PLACEMENT3D", format!("{x},{n},{u}"))
 }
-fn place(w: &mut Spf, parent: Option<Ref>, p: Plane) -> R<Ref> {
-    let at = axis(w, p)?;
+fn place(w: &mut Spf, parent: Option<Ref>, p: Plane, workbench: bool) -> R<Ref> {
+    let at = axis(w, p, workbench)?;
     w.entity(
         "IFCLOCALPLACEMENT",
         format!(
@@ -403,17 +437,17 @@ fn element_keyword(k: Ifc4ElementClass) -> &'static str {
 /// IFC4 schema subset, not a claim of complete BIM or a particular MVD.
 /// The input bodies and their local topology are never mutated.
 pub fn write_ifc4(model: &Ifc4Model, bodies: &[&BrepBodyV2]) -> R<Ifc4Export> {
-    write_ifc4_profile(model, bodies, false, false, &[], None)
+    write_ifc4_profile(model, bodies, false, false, &[], None, None)
 }
 /// Explicit optional bounded cardinal polyhedral profile. This certifies the
 /// existing true polygon faces (at least three incident faces per vertex)
 /// by an exact rank-cell material proof; no geometry is retopologized.
 /// The ordinary conservative `write_ifc4` profile is unchanged.
 pub fn write_ifc4_with_cardinal_facets(model: &Ifc4Model, bodies: &[&BrepBodyV2]) -> R<Ifc4Export> {
-    write_ifc4_profile(model, bodies, true, false, &[], None)
+    write_ifc4_profile(model, bodies, true, false, &[], None, None)
 }
 pub fn write_ifc4_with_advanced(model: &Ifc4Model, bodies: &[&BrepBodyV2]) -> R<Ifc4Export> {
-    write_ifc4_profile(model, bodies, false, true, &[], None)
+    write_ifc4_profile(model, bodies, false, true, &[], None, None)
 }
 /// Explicit gross host + separate void geometry. The host is not pre-cut.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -435,7 +469,7 @@ pub fn write_ifc4_with_openings(
     bodies: &[&BrepBodyV2],
     openings: &[Ifc4Opening<'_>],
 ) -> R<Ifc4Export> {
-    write_ifc4_profile(model, bodies, false, false, openings, None)
+    write_ifc4_profile(model, bodies, false, false, openings, None, None)
 }
 /// Explicit source-authored per-occurrence exchange profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -476,7 +510,19 @@ pub fn write_ifc4_mixed(
             "missing or duplicate source profile binding",
         ));
     }
-    write_ifc4_profile(model, bodies, false, false, openings, Some(&map))
+    write_ifc4_profile(model, bodies, false, false, openings, Some(&map), None)
+}
+#[derive(Debug, Clone)]
+pub(super) struct WorkbenchGroup {
+    pub uuid: String,
+    pub name: String,
+    pub relation_uuid: String,
+    pub members: Vec<BodyId>,
+}
+#[derive(Debug, Clone)]
+pub(super) struct WorkbenchAnnotation {
+    pub occurrence: Ifc4Occurrence,
+    pub curve: tomo_nurbs::brep::v2::Curve3D,
 }
 fn write_ifc4_profile(
     model: &Ifc4Model,
@@ -485,11 +531,14 @@ fn write_ifc4_profile(
     advanced: bool,
     openings: &[Ifc4Opening<'_>],
     explicit_profiles: Option<&BTreeMap<BodyId, Ifc4OccurrenceProfile>>,
+    workbench_state: Option<(&[WorkbenchGroup], u32, &[WorkbenchAnnotation])>,
 ) -> R<Ifc4Export> {
+    let workbench = workbench_state.is_some();
+    let annotations = workbench_state.map(|(_, _, a)| a).unwrap_or(&[]);
     if model.spatial.is_empty()
-        || model.occurrences.is_empty()
+        || (model.occurrences.is_empty() && annotations.is_empty())
         || model.spatial.len() > MAX_OBJECTS
-        || model.occurrences.len() > MAX_OBJECTS
+        || model.occurrences.len() + annotations.len() > MAX_OBJECTS
         || model.materials.len() > MAX_OBJECTS
         || bodies.len() > MAX_OBJECTS
     {
@@ -506,7 +555,7 @@ fn write_ifc4_profile(
         register(&mut uuids, &p.uuid)?;
         register(&mut uuids, &p.aggregation_uuid)?;
         string(&p.name)?;
-        checked_frame(p.world_frame)?;
+        frame_mode(p.world_frame, workbench)?;
         spatial.insert(p.id.as_str(), p);
     }
     for p in &model.spatial {
@@ -521,7 +570,7 @@ fn write_ifc4_profile(
             if spatial_rank(parent.kind) + 1 != spatial_rank(p.kind) {
                 return Err(Ifc4Error::Invalid("incorrect spatial hierarchy"));
             }
-            relative(parent.world_frame, p.world_frame)?;
+            relative_mode(parent.world_frame, p.world_frame, workbench)?;
         }
     }
     let mut mats = BTreeMap::new();
@@ -541,22 +590,33 @@ fn write_ifc4_profile(
     let mut layers = BTreeMap::<&str, &Ifc4Layer>::new();
     let mut layer_names = BTreeSet::new();
     let mut layer_identifiers = BTreeSet::new();
-    for p in &model.occurrences {
+    for p in model
+        .occurrences
+        .iter()
+        .chain(annotations.iter().map(|a| &a.occurrence))
+    {
         entity_id(&mut ids, &p.body_id.0)?;
         register(&mut uuids, &p.uuid)?;
         register(&mut uuids, &p.containment_uuid)?;
         string(&p.name)?;
-        let b = live
-            .get(p.body_id.0.as_str())
-            .ok_or(Ifc4Error::Invalid("unknown occurrence body"))?;
+        let b = live.get(p.body_id.0.as_str());
+        if b.is_none()
+            && !annotations
+                .iter()
+                .any(|a| a.occurrence.body_id == p.body_id)
+        {
+            return Err(Ifc4Error::Invalid("unknown occurrence body"));
+        }
         let parent = spatial
             .get(p.storey_id.as_str())
             .ok_or(Ifc4Error::Invalid("missing occurrence storey"))?;
         if parent.kind != Ifc4SpatialKind::Storey {
             return Err(Ifc4Error::Invalid("occurrence parent is not storey"));
         }
-        relative(parent.world_frame, b.placement.frame())?;
-        selected.insert(p.body_id.0.as_str());
+        if let Some(b) = b {
+            relative_mode(parent.world_frame, b.placement.frame(), workbench)?;
+            selected.insert(p.body_id.0.as_str());
+        }
         if let Some(m) = &p.material {
             register(&mut uuids, &m.relation_uuid)?;
             if !mats.contains_key(m.material_id.as_str()) {
@@ -630,7 +690,7 @@ fn write_ifc4_profile(
         net_hosts.insert(o.host_body_id.0.as_str(), net);
     }
     let mut w = Spf::new();
-    let wcs = axis(&mut w, Plane::xy())?;
+    let wcs = axis(&mut w, Plane::xy(), workbench)?;
     let ctx = w.entity(
         "IFCGEOMETRICREPRESENTATIONCONTEXT",
         format!("$,'Model',3,1.E-9,{wcs},$"),
@@ -642,13 +702,23 @@ fn write_ifc4_profile(
         w.entity("IFCSIUNIT", "*,.PLANEANGLEUNIT.,$,.RADIAN.")?,
     ];
     let units = w.entity("IFCUNITASSIGNMENT", reference_list(&units))?;
+    // IFC geometry uses metre SI units. Preserve the authored CAD display unit
+    // as a human-readable project description, never as a second geometry scale.
+    let cad_units = workbench_state
+        .map(|(_, u, _)| {
+            string(&format!(
+                "TOMO3D CAD display unit: {u}; IFC dimensions in metres"
+            ))
+        })
+        .transpose()?
+        .unwrap_or_else(|| "$".into());
     let root = w.entity(
         "IFCPROJECT",
         format!(
             "{},$,{},{},{},{},{},({ctx}),{units}",
             guid_literal(&model.project.uuid)?,
             string(&model.project.name)?,
-            "$",
+            cad_units,
             "$",
             "$",
             "$"
@@ -666,7 +736,12 @@ fn write_ifc4_profile(
                 .ok_or(Ifc4Error::Invalid("missing parent order"))?;
             (entity, Some(placement), frame)
         };
-        let loc = place(&mut w, parent_location, relative(frame, p.world_frame)?)?;
+        let loc = place(
+            &mut w,
+            parent_location,
+            relative_mode(frame, p.world_frame, workbench)?,
+            workbench,
+        )?;
         let (key, tail) = spatial_keyword(p.kind);
         let entity = w.entity(
             key,
@@ -702,8 +777,8 @@ fn write_ifc4_profile(
     for p in order {
         let body = live[p.body_id.0.as_str()];
         let (parent, loc, frame) = parents[p.storey_id.as_str()];
-        let relative_frame = relative(frame, body.placement.frame())?;
-        let placement = place(&mut w, Some(loc), relative_frame)?;
+        let relative_frame = relative_mode(frame, body.placement.frame(), workbench)?;
+        let placement = place(&mut w, Some(loc), relative_frame, workbench)?;
         let profile = explicit_profiles
             .map(|m| m[&p.body_id])
             .unwrap_or(if advanced {
@@ -713,13 +788,20 @@ fn write_ifc4_profile(
             } else {
                 Ifc4OccurrenceProfile::StrictDefault
             });
-        let (representation, shape_representation, geometry_kind) = match profile {
-            Ifc4OccurrenceProfile::AdvancedBrep => advanced::emit_body(&mut w, body, ctx)?,
-            Ifc4OccurrenceProfile::CardinalFacets => {
-                geometry::emit_body_profile(&mut w, body, ctx, true)?
-            }
-            Ifc4OccurrenceProfile::StrictDefault => geometry::emit_body(&mut w, body, ctx)?,
-        };
+        let (representation, shape_representation, geometry_kind) =
+            if workbench && geometry::sphere_radius(body).is_some() {
+                geometry::emit_sphere(&mut w, body, ctx)?
+            } else if workbench && geometry::workbench_facets(body).is_ok() {
+                geometry::emit_workbench_facets(&mut w, body, ctx)?
+            } else {
+                match profile {
+                    Ifc4OccurrenceProfile::AdvancedBrep => advanced::emit_body(&mut w, body, ctx)?,
+                    Ifc4OccurrenceProfile::CardinalFacets => {
+                        geometry::emit_body_profile(&mut w, body, ctx, true)?
+                    }
+                    Ifc4OccurrenceProfile::StrictDefault => geometry::emit_body(&mut w, body, ctx)?,
+                }
+            };
         let gid = ifc_guid(&p.uuid)?;
         let product = w.entity(
             element_keyword(p.class),
@@ -841,12 +923,58 @@ fn write_ifc4_profile(
             surface_area_m2,
         });
     }
+    for a in annotations {
+        let p = &a.occurrence;
+        let (parent, loc, frame) = parents[p.storey_id.as_str()];
+        let placement = place(
+            &mut w,
+            Some(loc),
+            relative_mode(frame, Plane::xy(), true)?,
+            true,
+        )?;
+        let (representation, shape_representation) =
+            curve_annotations::emit(&mut w, &a.curve, ctx)?;
+        let product = w.entity(
+            "IFCANNOTATION",
+            format!(
+                "{},$,{},$,$,{placement},{representation}",
+                guid_literal(&p.uuid)?,
+                string(&p.name)?
+            ),
+        )?;
+        relationship(
+            &mut w,
+            "IFCRELCONTAINEDINSPATIALSTRUCTURE",
+            &p.containment_uuid,
+            product,
+            parent,
+            true,
+        )?;
+        if let Some(m) = &p.material {
+            relationship(
+                &mut w,
+                "IFCRELASSOCIATESMATERIAL",
+                &m.relation_uuid,
+                product,
+                material_rows[m.material_id.as_str()],
+                true,
+            )?;
+        }
+        if let Some(layer) = &p.layer {
+            layer_items
+                .entry(layer.id.as_str())
+                .or_default()
+                .push(shape_representation);
+        }
+        product_rows.insert(p.body_id.0.as_str(), (product, placement, Plane::xy()));
+    }
     for o in openings {
         let (host, host_place, host_frame) = product_rows[o.host_body_id.0.as_str()];
         let location = place(
             &mut w,
             Some(host_place),
-            relative(host_frame, o.body.placement.frame())?,
+            relative_mode(host_frame, o.body.placement.frame(), workbench)?,
+            workbench,
         )?;
         let (rep, _, _) = geometry::emit_body(&mut w, o.body, ctx)?;
         let opening = w.entity(
@@ -866,6 +994,37 @@ fn write_ifc4_profile(
             "IFCRELVOIDSELEMENT",
             format!("{},$,$,$,{host},{opening}", guid_literal(&o.relation_uuid)?),
         )?;
+    }
+    if let Some((groups, _, _)) = workbench_state {
+        for g in groups {
+            register(&mut uuids, &g.uuid)?;
+            register(&mut uuids, &g.relation_uuid)?;
+            let members = g
+                .members
+                .iter()
+                .map(|id| {
+                    product_rows
+                        .get(id.0.as_str())
+                        .map(|(r, _, _)| *r)
+                        .ok_or(Ifc4Error::Invalid("unknown IFC group member"))
+                })
+                .collect::<R<Vec<_>>>()?;
+            if members.is_empty() {
+                continue;
+            }
+            let row = w.entity(
+                "IFCGROUP",
+                format!("{},$,{},$,$", guid_literal(&g.uuid)?, string(&g.name)?),
+            )?;
+            w.entity(
+                "IFCRELASSIGNSTOGROUP",
+                format!(
+                    "{},$,$,$,{},$,{row}",
+                    guid_literal(&g.relation_uuid)?,
+                    reference_list(&members)
+                ),
+            )?;
+        }
     }
     // IfcPresentationLayerAssignment.AssignedItems accepts geometric
     // shape representations, not IfcProductDefinitionShape or products.

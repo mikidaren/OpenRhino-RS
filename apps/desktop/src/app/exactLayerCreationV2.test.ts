@@ -235,8 +235,11 @@ it.each(["aba","revision","document","locked","hidden","cancel"] as const)("laye
   expect(done.preview([2,3,0])).toBeNull();done.finish?.();await Promise.resolve();
   expect(f.execute).not.toHaveBeenCalled();expect(f.executeParsedBody).not.toHaveBeenCalled();
 });
-it.each(["Polyline _Mode=Arc","Rectangle _Rounded","Polygon Star"] as const)("does not promote %s to authored geometry",async cmd=>{
+it.each(["Polyline _Mode=Arc"] as const)("does not promote %s to authored geometry",async cmd=>{
   const f=dispatchFixture();await f.run(cmd);expect(f.interactiveSessionRef.current).toBeNull();expect(f.execute).not.toHaveBeenCalled();expect(f.executeParsedBody).not.toHaveBeenCalled();
+});
+it.each(["Rectangle _Rounded","Polygon Star"] as const)("starts authored interactive session for %s",async cmd=>{
+  const f=dispatchFixture();await f.run(cmd);expect(f.interactiveSessionRef.current).not.toBeNull();expect(f.execute).not.toHaveBeenCalled();expect(f.executeParsedBody).not.toHaveBeenCalled();
 });
 it("refuses unbound authored path and retains the old no-graph ordinary path",async()=>{
   const missing=dispatchFixture();missing.ports.captureLayerCreation=undefined;await missing.run("Polyline");

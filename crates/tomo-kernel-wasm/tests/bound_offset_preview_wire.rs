@@ -59,10 +59,60 @@ fn bound_two_identifier_preview_does_not_publish_until_confirmed_and_preserves_a
   s.exec(json!({"type":"redo"}));let redone=s.read();assert_eq!(redone["documentGraph"],*g);assert_eq!(redone["views"],after["views"]);
  }
 }
+// #1038 added a certified single-sided authored preview. It must not
+// acquire the two-output binding or publish anything before confirmation.
 #[test]
-fn no_graph_preview_permission_for_single_or_mixed_or_locked(){
+fn bound_single_preview_keeps_original_graph_until_confirm_and_reopens_cold(){
+ for obj in [false,true]{
+  let mut s=fixture(obj);let before=s.read();let cp=s.cp();let rev=s.rev;
+  let command=json!({"type":"preview","owner":"single","base_revision":rev,"edit":edit(false)});
+  let first=s.exec(command.clone())["result"]["reply"]["output"].clone();
+  assert_eq!(first["change"]["upserted"],json!(["pair:1"]));
+  assert_eq!(first["change"]["removed"],json!([]));
+  assert_eq!(first["change"]["document_upserted"].as_array().unwrap().len(),1);
+  assert_eq!(s.rev,rev);assert_eq!(s.cp(),cp);assert_eq!(s.read(),before);
+  let target=|l:&Value|json!({"chordTolerance":0.001,"entityIds":["pair:1"],"previewLease":l});
+  let lease=&first["lease"];
+  assert_eq!(lease["owner"],"single");assert_eq!(lease["base_revision"],rev);
+  let preview=s.call("read",target(lease),true)["result"].clone();
+  assert!(preview.get("offsetPairBinding").is_none());
+  let views=preview["views"].as_array().unwrap();assert_eq!(views.len(),1);
+  let view=&views[0];assert_eq!(view["entityId"],"pair:1");
+  assert_eq!(view["display"]["representation"],"line");
+  assert_eq!(view["display"]["placement"]["origin"],json!({"x":0.,"y":2.,"z":0.}));
+  assert_eq!(view["display"]["positions"],json!([[0.,0.,0.],[8.,0.,0.]]));
+  s.exec(json!({"type":"cancel_preview","lease":lease}));
+  s.call("read",target(lease),false);assert_eq!(s.cp(),cp);assert_eq!(s.read(),before);
+  let next=s.exec(command)["result"]["reply"]["output"].clone();
+  let change=s.exec(json!({"type":"commit_preview","lease":next["lease"]}))["result"]["reply"]["output"]["change"].clone();
+  assert_eq!(change,next["change"]);assert_eq!(s.rev,rev+1);
+  let after=s.read();let graph=&after["documentGraph"];
+  for key in ["layers","materials","groups","instances","definitions"]{assert_eq!(graph[key],before["documentGraph"][key]);}
+  let rows=graph["objects"].as_array().unwrap();assert_eq!(rows.len(),3);
+  assert_eq!(&rows[..2],before["documentGraph"]["objects"].as_array().unwrap());
+  assert_eq!(rows[2]["entityId"],"pair:1");
+  assert_eq!(rows[2]["id"],change["document_upserted"][0]);
+  for key in ["layer","material","material_source"]{assert_eq!(rows[2][key],rows[0][key]);}
+  assert_eq!(rows[2]["material_source"],if obj{"object"}else{"layer"});
+  assert_eq!(rows[2]["layer"],id(2));
+  assert_eq!(rows[2]["material"],if obj{json!(id(12))}else{Value::Null});
+  assert!(after["views"].as_array().unwrap().contains(view));
+  let saved=s.cp();s.id="cold-single".into();s.call("stage_open",json!({"archive":saved}),true);
+  assert_eq!(s.cp(),saved);assert_eq!(s.read(),after);
+  s.exec(json!({"type":"undo"}));let undone=s.read();
+  assert_eq!(undone["views"],before["views"]);assert_eq!(undone["documentGraph"],before["documentGraph"]);
+  s.exec(json!({"type":"redo"}));let redone=s.read();
+  assert_eq!(redone["views"],after["views"]);assert_eq!(redone["documentGraph"],*graph);
+ }
+}
+
+#[test]
+fn no_graph_preview_permission_for_mixed_or_locked(){
  let mut s=fixture(false);let mut mixed=edit(true);mixed["edits"].as_array_mut().unwrap().push(json!({"operation":"offset_picked","curve":"keep","chart":edit(true)["edits"][0]["chart"],"pick":[4,8],"distance":1,"both_sides":true,"output_prefix":"other"}));
- for c in [edit(false),mixed]{let cp=s.cp();let rev=s.rev;let er=s.call("execute",json!({"command":{"type":"preview","owner":"pair","base_revision":rev,"edit":c}}),false);assert_eq!(er["error"]["code"],"notPreviewable");assert_eq!(s.cp(),cp);}
+ let cp=s.cp();let rev=s.rev;let er=s.call("execute",json!({"command":{"type":"preview","owner":"pair","base_revision":rev,"edit":mixed}}),false);
+ assert_eq!(er["error"]["code"],"notPreviewable");assert_eq!(s.cp(),cp);
  s.doc("layer",json!([{"kind":"set_locked","id":id(1),"locked":true}]));let cp=s.cp();let rev=s.rev;
- s.call("execute",json!({"command":{"type":"preview","owner":"pair","base_revision":rev,"edit":edit(true)}}),false);assert_eq!(s.cp(),cp);
+ for both in [false,true]{
+  s.call("execute",json!({"command":{"type":"preview","owner":"pair","base_revision":rev,"edit":edit(both)}}),false);assert_eq!(s.cp(),cp);
+ }
 }

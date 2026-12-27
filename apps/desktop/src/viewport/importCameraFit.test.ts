@@ -49,3 +49,21 @@ it("respects orbit and near limits for details; points and large imports retain 
     } else expect(distance).toBeCloseTo(ordinary);
   }
 });
+
+it("fits and navigates large uncalibrated CAD extents without clipping or a fixed zoom ceiling",()=>{
+  const canvas=Object.assign(new EventTarget(),{style:{},clientWidth:800,clientHeight:600,getRootNode:()=>new EventTarget(),setPointerCapture(){},releasePointerCapture(){}});
+  const panes=createPaneCameras(canvas as unknown as HTMLElement,1.5);
+  const box=new Box3(new Vector3(-600_000,0,0),new Vector3(3_400_000,1_200_000,0));
+  for(const preset of ["top","perspective"] as const){
+    const pane=panes.get(preset)!;
+    fitCameraToBounds(pane,box,true,1.5);
+    pane.camera.updateMatrixWorld();
+    expect(pane.camera.position.distanceTo(pane.target)).toBeGreaterThan(2_000_000);
+    expect(pane.controls.maxDistance).toBeGreaterThan(pane.camera.position.distanceTo(pane.target));
+    expect(pane.camera.far).toBeGreaterThan(pane.camera.position.distanceTo(pane.target));
+    for(const p of [box.min,box.max]){const ndc=p.clone().project(pane.camera);expect(Math.abs(ndc.x)).toBeLessThan(1);expect(Math.abs(ndc.y)).toBeLessThan(1);expect(Math.abs(ndc.z)).toBeLessThan(1);}
+    if(preset==="top")expect(pane.viewHeight/pane.controls.maxZoom).toBeLessThanOrEqual(0.25);
+    fitCameraToBounds(pane,new Box3(new Vector3(),new Vector3(2,2,2)),true,1.5);
+    expect(pane.controls.maxDistance).toBe(2000);
+  }
+});

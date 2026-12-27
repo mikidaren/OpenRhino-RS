@@ -7,7 +7,7 @@ const matches=(a:string[],b:string[])=>a.length===b.length&&a.every(v=>b.include
 type Plan={kind:Kind|((id:string)=>Kind|undefined);owner:string;outputs(up:string[],removed:string[]):boolean;removalRead?:true;removedProbe?:string};
 /** Only outputs promised by these operation contracts may be rendered. No
  * result count, U/V location, B-Rep, or point is inferred from display geometry. */
-export function m2PreviewPlan(c:M2Command,splitKinds?:readonly ("body"|"curve")[]):Plan|undefined {
+export function m2PreviewPlan(c:M2Command,sourceKinds?:readonly ("body"|"curve")[]):Plan|undefined {
   if((c.type==="edge_srf"||c.type==="sphere"||c.type==="cylinder"||c.type==="cone"||c.type==="planar_srf"||c.type==="extrude_profile"||c.type==="loft_sections"||c.type==="box")&&id(c.id)){
     const entity=c.id;return {kind:"body",owner:entity,outputs:(up,rm)=>!rm.length&&matches(up,[entity])};
   }
@@ -15,14 +15,34 @@ export function m2PreviewPlan(c:M2Command,splitKinds?:readonly ("body"|"curve")[
     const sources=c.targets;return {kind:"body",owner:sources[0],outputs:(up,rm)=>!rm.length&&up.every(s=>sources.includes(s))};
   }
   const rebuild=c.type==="curve_edit"&&Array.isArray(c.edits)&&c.edits.length===1?c.edits[0]:undefined;
+  if(record(rebuild)&&(rebuild.operation==="offset_2d"||rebuild.operation==="trim_2d")&&id(rebuild.curve)){
+    const curve=rebuild.curve;
+    return {kind:"curve",owner:curve,outputs:(up,rm)=>!rm.length&&matches(up,[curve])};
+  }
+  if(record(rebuild)&&rebuild.operation==="join_curves"&&id(rebuild.result)){
+    const result=rebuild.result;
+    return {kind:"curve",owner:result,outputs:(up,rm)=>!rm.length&&matches(up,[result])};
+  }
+  if(record(rebuild)&&(rebuild.operation==="fillet_2d"||rebuild.operation==="chamfer_2d")&&
+    ids([rebuild.incoming,rebuild.outgoing,rebuild.connector])){
+    const sources=[rebuild.incoming,rebuild.outgoing,rebuild.connector] as string[],result=sources[2];
+    return {kind:"curve",owner:result,outputs:(up,rm)=>!rm.length&&up.includes(result)&&up.every(v=>sources.includes(v))};
+  }
   if(record(rebuild)&&(rebuild.operation==="fillet_2d_directed"||rebuild.operation==="chamfer_2d_directed")&&
-    rebuild.join===true&&rebuild.connector_only!==true&&ids([rebuild.incoming,rebuild.outgoing,rebuild.connector])){
+    ids([rebuild.incoming,rebuild.outgoing,rebuild.connector])){
     const source=[rebuild.incoming,rebuild.outgoing] as string[], result=rebuild.connector as string;
-    return {kind:"curve",owner:result,outputs:(up,rm)=>matches(up,[result])&&matches(rm,source)};
+    if(rebuild.join===true)return rebuild.connector_only===true?undefined:
+      {kind:"curve",owner:result,outputs:(up,rm)=>matches(up,[result])&&matches(rm,source)};
+    return {kind:"curve",owner:result,outputs:(up,rm)=>!rm.length&&(rebuild.connector_only===true?
+      matches(up,[result]):up.includes(result)&&up.every(id=>id===result||source.includes(id)))};
   }
   if(record(rebuild)&&rebuild.operation==="rebuild_curves"&&ids(rebuild.sources)&&rebuild.sources.length){
     const sources=rebuild.sources;
     return {kind:"curve",owner:sources[0],outputs:(up,rm)=>!rm.length&&up.every(id=>sources.includes(id))};
+  }
+  if(record(rebuild)&&rebuild.operation==="extend_picked"&&id(rebuild.curve)){
+    const curve=rebuild.curve;
+    return {kind:"curve",owner:curve,outputs:(up,rm)=>!rm.length&&matches(up,[curve])};
   }
   if(c.type==="curve_edit"&&Array.isArray(c.edits)&&c.edits.length&&c.edits.every(e=>record(e)&&e.operation==="trim_picked"&&id(e.curve)&&id(e.output_prefix))){
     const edits=c.edits as {curve:string;output_prefix:string}[];
@@ -41,15 +61,22 @@ export function m2PreviewPlan(c:M2Command,splitKinds?:readonly ("body"|"curve")[
     }};
   }
   const edit=c.type==="divide_curve"?c:c.type==="replace_exact"&&record(c.edit)?c.edit:undefined;
+  if(edit?.operation==="join"&&ids(edit.sources)&&edit.sources.length>=2&&id(edit.result)&&
+    sourceKinds?.length===edit.sources.length&&sourceKinds.every(k=>k===sourceKinds[0])){
+    const sources=edit.sources,result=edit.result;
+    return {kind:sourceKinds[0],owner:result,outputs:(up,rm)=>matches(up,[result])&&matches(rm,sources)};
+  }
   if(!edit||!id(edit.output_prefix))return;
   const prefix=edit.output_prefix,divide=c.type==="divide_curve";
-  if(!divide&&edit.operation==="split_batch"&&ids(edit.targets)&&edit.targets.length&&splitKinds?.length===edit.targets.length){
-    const targets=edit.targets,kinds=[...splitKinds];
+  const explode=edit.operation==="explode_curves",targets=explode?edit.sources:edit.targets;
+  if(!divide&&(explode||edit.operation==="split_batch")&&ids(targets)&&targets.length&&(explode||sourceKinds?.length===targets.length)){
+    const kinds=explode?targets.map(()=>"curve" as const):sourceKinds!;
     const read=(v:string)=>{if(!v.startsWith(prefix+":"))return;const m=/^(0|[1-9]\d*):(0|[1-9]\d*)$/.exec(v.slice(prefix.length+1));return m?[Number(m[1]),Number(m[2])]:undefined;};
     return {owner:prefix,kind:v=>{const r=read(v);return r&&kinds[r[0]];},outputs:(up,rm)=>{
-      if(!matches(rm,targets))return false;const counts=targets.map(()=>0);
+      const counts=targets.map(()=>0);
       for(const v of up){const r=read(v);if(!r||r[0]>=counts.length)return false;counts[r[0]]++;}
-      return counts.every((n,i)=>n>=2&&Array.from({length:n},(_,j)=>up.includes(prefix+":"+i+":"+j)).every(Boolean));
+      return matches(rm,explode?targets.filter((_,i)=>counts[i]>0):targets)&&counts.every((n,i)=>
+        explode&&n===0||n>=2&&Array.from({length:n},(_,j)=>up.includes(prefix+":"+i+":"+j)).every(Boolean));
     }};
   }
   if(!divide&&edit.operation==="wire_cut"&&ids(edit.targets)&&edit.targets.length){

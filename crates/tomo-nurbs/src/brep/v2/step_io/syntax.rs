@@ -331,14 +331,44 @@ impl Data {
                 radians += 1;
             }
             if u.iter().any(|v| v.is("LENGTH_UNIT")) {
-                let si = parts(u, "SI_UNIT", 2)?;
-                check(si[1].atom()? == ".METRE.", "not an SI metre unit")?;
-                units.push(match si[0].atom()? {
-                    "$" => 1.,
-                    ".MILLI." => 0.001,
-                    ".CENTI." => 0.01,
-                    _ => return Err(err("unsupported length prefix")),
-                })
+                let si_scale = |u: &[Val]| -> R<f64> {
+                    let si = parts(u, "SI_UNIT", 2)?;
+                    check(si[1].atom()? == ".METRE.", "not an SI metre unit")?;
+                    Ok(match si[0].atom()? {
+                        "$" => 1.,
+                        ".MICRO." => 0.000001,
+                        ".MILLI." => 0.001,
+                        ".CENTI." => 0.01,
+                        ".KILO." => 1000.,
+                        _ => return Err(err("unsupported length prefix")),
+                    })
+                };
+                let scale = if u.iter().any(|v| v.is("CONVERSION_BASED_UNIT")) {
+                    // Inch and foot use a standard dimensional measure
+                    // referring to an SI base length unit, not a relabeled
+                    // metre context. Apply the factor exactly once.
+                    let c = parts(u, "CONVERSION_BASED_UNIT", 2)?;
+                    let factor = self.get(c[1].id()?)?;
+                    let a = if factor.is("LENGTH_MEASURE_WITH_UNIT") {
+                        factor.args("LENGTH_MEASURE_WITH_UNIT", 2)?
+                    } else {
+                        parts(factor.list()?, "MEASURE_WITH_UNIT", 2)?
+                    };
+                    let m = a[0].args("LENGTH_MEASURE", 1)?[0].real()?;
+                    let base = self.get(a[1].id()?)?.list()?;
+                    check(
+                        base.iter().any(|v| v.is("LENGTH_UNIT")),
+                        "conversion base is not a length unit",
+                    )?;
+                    m * si_scale(base)?
+                } else {
+                    si_scale(u)?
+                };
+                check(
+                    scale.is_finite() && scale > 0.,
+                    "invalid conversion-based length unit",
+                )?;
+                units.push(scale)
             }
         }
         check(units.len() == 1, "missing/ambiguous length unit")?;

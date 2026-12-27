@@ -11,7 +11,10 @@ import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 export function createM2WorkbenchV2(p:M2ToolPorts,read:()=>KernelReadProjectionV2|undefined,setPicking:(on:boolean)=>void):M2Tool{
   let active:M2Tool|undefined;
   const sync=()=>{if(active&&!active.active()){active=undefined;setPicking(false);}};
-  const ports={...p,report(...args:Parameters<M2ToolPorts["report"]>){p.report(...args);queueMicrotask(sync);}};
+  const ports={...p,
+    setSession(next:Parameters<M2ToolPorts["setSession"]>[0]){p.setSession(next);if(!next)queueMicrotask(sync);},
+    report(...args:Parameters<M2ToolPorts["report"]>){p.report(...args);queueMicrotask(sync);},
+  };
   const selection=createM2SelectionToolV2(ports,(name,id,hits)=>{
     if(!hits.length||!hits.every(h=>h.owns()))return;
     if(name==="EdgeSrf")return prepareEdgeSrfV2(id,hits);

@@ -1,6 +1,7 @@
 import {describe,expect,it,vi} from "vitest";
 import {createExactAuthoringV2,type ExactAuthoringLeaseV2} from "./exactAuthoringV2";
 import {createExactCornerToolV2} from "./exactCornerToolV2";
+import type {ExactCornerCommandV2} from "./exactCurveEditV2";
 import type {InteractiveSessionState} from "../types/blueprint";
 import {formatMeasurement} from "../core/measurement";
 import type {KernelLineRenderCacheV2,KernelCurveRenderCacheV2} from "./kernelReadProjectionV2";
@@ -14,10 +15,14 @@ const line=(id:string,start:ReturnType<typeof xyz>,dx:number,dy:number,dz=0):Ker
 const horizontal=line("left",xyz(-8,0),10,0), vertical=line("up",xyz(0,-2),0,10);
 const hit=(cache:KernelCurveRenderCacheV2,x:number,y:number,z=0)=>({pick:{...lease,kind:"curve" as const,entityId:cache.entityId},point:xyz(x,y,z)});
 const left=hit(horizontal,-4,0),up=hit(vertical,0,5);
+const bridge=line("connector",xyz(-.5,0),.5,.5);
+const draftCurves=(cmd:ExactCornerCommandV2,a:KernelCurveRenderCacheV2,b:KernelCurveRenderCacheV2,
+  result:KernelCurveRenderCacheV2=bridge)=>cmd.edits[0].join||cmd.edits[0].connector_only?[result]:[a,b,result];
+const ghost=(curves:readonly KernelCurveRenderCacheV2[],trimSources:readonly string[])=>({lease,curves,trimSources,bodies:[],points:[]});
 const fixture=(a=horizontal,b=vertical)=>{
   const caches=new Map([[a.entityId,a],[b.entityId,b]]);
   type Ports=Parameters<typeof createExactCornerToolV2>[0];
-  const execute=vi.fn<Ports["execute"]>(async()=>({kind:"published"})), peek=vi.fn<Ports["peek"]>(async()=>({cache:a})), paint=vi.fn(),report=vi.fn();
+  const execute=vi.fn<Ports["execute"]>(async()=>({kind:"published"})), peek=vi.fn<Ports["peek"]>(async(_,cmd)=>draftCurves(cmd,a,b)), paint=vi.fn(),report=vi.fn();
   const f=createExactCornerToolV2({current:()=>lease,resolve:p=>caches.get(p.entityId),mintId:()=>"connector",execute,peek,paint,report});
   return {...f,execute,peek,paint,report};
 };
@@ -38,8 +43,8 @@ describe("exact picked corner",()=>{
     await f.hover(up);
     const cmd={type:"curve_edit",edits:[{operation:"fillet_2d_directed",chart:frame,incoming:"left",outgoing:"up",
       connector:"connector",radius:.5,extend:true,engineering:true}]};
-    expect(f.peek).toHaveBeenCalledWith(lease,"connector",cmd);
-    expect(f.paint).toHaveBeenLastCalledWith({lease,cache:a});
+    expect(f.peek).toHaveBeenCalledWith(lease,cmd);
+    expect(f.paint).toHaveBeenLastCalledWith(ghost([a,b,bridge],["left","up"]));
     expect(f.execute).not.toHaveBeenCalled();
     expect(await f.pick(up)).toBe(true);
     expect(f.execute).toHaveBeenCalledTimes(1);
@@ -65,7 +70,7 @@ describe("exact picked corner",()=>{
     await f.pick(a);await f.hover(b);
     const cmd={type:"curve_edit",edits:[{operation:"chamfer_2d_directed",chart:tilted,incoming:"first",
       outgoing:"second",connector:"connector",retained_picks:[a.point,b.point],first_setback:.3,second_setback:1,extend:true}]};
-    expect(f.peek).toHaveBeenCalledWith(lease,"connector",cmd);
+    expect(f.peek).toHaveBeenCalledWith(lease,cmd);
     expect(f.execute).not.toHaveBeenCalled();
     await f.pick(b);expect(f.execute.mock.calls).toEqual([[lease,cmd]]);
   });
@@ -87,8 +92,9 @@ describe("exact picked corner",()=>{
     expect(f.peek).not.toHaveBeenCalled();
     expect(f.execute).not.toHaveBeenCalled();
     f.text("Join=No");await f.hover(up);
-    const edit=f.peek.mock.lastCall![2];
+    const edit=f.peek.mock.lastCall![1];
     expect(edit.edits[0]).toMatchObject({operation:"fillet_2d_directed",connector_only:true,radius:.5});
+    expect(f.paint).toHaveBeenLastCalledWith(ghost([bridge],[]));
     await f.pick(up);
     expect(f.execute.mock.calls).toEqual([[lease,edit]]);
     expect(f.report).toHaveBeenLastCalledWith("result",expect.stringContaining("Original curves unchanged"));
@@ -99,9 +105,10 @@ describe("exact picked corner",()=>{
     await f.pick(left);
     expect(f.text("Join=Yes")).toBe(true);
     await f.hover(up);
-    const edit=f.peek.mock.lastCall![2];
+    const edit=f.peek.mock.lastCall![1];
     expect(edit.edits[0]).toMatchObject({join:true,incoming:"left",outgoing:"up",connector:"connector"});
     expect(edit.edits[0]).not.toHaveProperty("connector_only");
+    expect(f.paint).toHaveBeenLastCalledWith(ghost([bridge],["left","up"]));
     expect(f.execute).not.toHaveBeenCalled();
     await f.pick(up);
     expect(f.execute.mock.calls).toEqual([[lease,edit]]);
@@ -111,17 +118,29 @@ describe("exact picked corner",()=>{
     const f=fixture();
     f.start("Chamfer","Distances=1m,2m Trim=No","m",frame);
     await f.pick(left);await f.hover(up);
-    const edit=f.peek.mock.lastCall![2];
+    const edit=f.peek.mock.lastCall![1];
     expect(edit.edits[0]).toMatchObject({operation:"chamfer_2d_directed",connector_only:true,
       first_setback:1,second_setback:2,retained_picks:[left.point,up.point],extend:true});
     expect(f.execute).not.toHaveBeenCalled();
     await f.pick(up);
     expect(f.execute.mock.calls).toEqual([[lease,edit]]);
   });
+  it("masks only the rewritten sources in a native partial corner delta",async()=>{
+    const f=fixture();
+    const trimmedUp=line("up",xyz(0,2),0,6);
+    f.peek.mockResolvedValueOnce([trimmedUp,bridge]);
+    f.start("Chamfer","Distances=1m,2m","m",frame);
+    await f.pick(left);await f.hover(up);
+    expect(f.paint).toHaveBeenLastCalledWith(ghost([trimmedUp,bridge],["up"]));
+    expect(f.execute).not.toHaveBeenCalled();
+    await f.pick(up);
+    expect(f.execute.mock.calls).toEqual([[lease,f.peek.mock.calls[0]![1]]]);
+  });
+
   it("does not accept a new radius after the second click while a hover lease retires",async()=>{
     const f=fixture();
     let release=()=>{};
-    f.peek.mockImplementationOnce(()=>new Promise(done=>{release=()=>done({cache:horizontal});}));
+    f.peek.mockImplementationOnce(()=>new Promise(done=>{release=()=>done([horizontal,vertical,bridge]);}));
     f.start("Fillet","Radius=.5","m",frame);
     await f.pick(left);
     const hover=f.hover(up);
@@ -153,7 +172,7 @@ describe("Fillet Rhino interactive radius",()=>{
     const caches=new Map([[a.entityId,a],[b.entityId,b]]);
     let session:InteractiveSessionState|null=null;
     const execute=vi.fn<Ports["execute"]>(async()=>({kind:"published"}));
-    const peek=vi.fn<Ports["peek"]>(async()=>({cache:horizontal}));
+    const peek=vi.fn<Ports["peek"]>(async(_,cmd)=>draftCurves(cmd,a,b));
     const paint=vi.fn(),report=vi.fn();
     const setSession=vi.fn<(s:InteractiveSessionState|null)=>void>(s=>{session=s;});
     const f=createExactCornerToolV2({
@@ -173,7 +192,7 @@ describe("Fillet Rhino interactive radius",()=>{
     expect(mode).toMatchObject({commandName:"Fillet",stepIndex:2,canFinishWithEnter:true,
       prompt:"Fillet: drag mouse to adjust radius, click or press Enter to apply.",
       options:{Trim:"Yes",Join:"No"},selectedTargetIds:["left","up"],pickConstraint:{kind:"cplane"}});
-    await vi.waitFor(()=>expect(f.paint).toHaveBeenLastCalledWith({lease,cache:horizontal}));
+    await vi.waitFor(()=>expect(f.paint).toHaveBeenLastCalledWith(ghost([horizontal,vertical,bridge],["left","up"])));
     expect(mode?.exactCurveConstruction?.dragToPick).toBe(true);
     const construction=mode!.exactCurveConstruction!;
     const pointer:Pt=[-1,-1,0];
@@ -201,7 +220,7 @@ describe("Fillet Rhino interactive radius",()=>{
     const mode=f.session()!.exactCurveConstruction!;
     mode.hover!([2.6079,4.9043,12]);
     await vi.waitFor(()=>expect(f.peek).toHaveBeenCalledTimes(2));
-    const edit=f.peek.mock.calls[1]![2].edits[0];
+    const edit=f.peek.mock.calls[1]![1].edits[0];
     expect(edit).toMatchObject({engineering:true,reverse_incoming:true});
     expect(f.execute).not.toHaveBeenCalled();
     mode.point([2.6079,4.9043,12]);
@@ -217,7 +236,7 @@ describe("Fillet Rhino interactive radius",()=>{
     expect(await f.pick(hit(vertical,0,5))).toBe(true);
     expect(f.execute).not.toHaveBeenCalled();
     const construction=f.session()?.exactCurveConstruction;
-    await vi.waitFor(()=>expect(f.paint).toHaveBeenLastCalledWith({lease,cache:horizontal}));
+    await vi.waitFor(()=>expect(f.paint).toHaveBeenLastCalledWith(ghost([horizontal,vertical,bridge],["left","up"])));
     expect(construction?.dragToPick).toBe(true);
     const pointer:Pt=[-2,-2,0];
     const preview=construction!.preview(pointer);
@@ -236,9 +255,9 @@ describe("Fillet Rhino interactive radius",()=>{
     await f.pick(first);
     if(where==="between picks")expect(f.text("Radius=500mm")).toBe(true);
     await f.hover(second);
-    const preview=f.peek.mock.calls[0]![2];
+    const preview=f.peek.mock.calls[0]![1];
     expect(preview.edits[0]).toMatchObject({incoming:"up",outgoing:"left",radius:.5});
-    expect(f.paint).toHaveBeenLastCalledWith({lease,cache:horizontal});
+    expect(f.paint).toHaveBeenLastCalledWith(ghost([horizontal,vertical,bridge],["up","left"]));
     expect(f.execute).not.toHaveBeenCalled();
     await f.pick(second);
     expect(f.execute.mock.calls).toEqual([[lease,preview]]);
@@ -279,7 +298,7 @@ describe("Fillet Rhino interactive radius",()=>{
       operation:"fillet_2d_directed",chart:frame,incoming,outgoing,connector:"connector",
       radius:Math.hypot(...pointer)*Math.sin(Math.PI/4),extend:true,engineering:true,...reverse,
     }]};
-    await vi.waitFor(()=>expect(f.peek).toHaveBeenLastCalledWith(lease,"connector",expected));
+    await vi.waitFor(()=>expect(f.peek).toHaveBeenLastCalledWith(lease,expected));
     expect(f.execute).not.toHaveBeenCalled();
     c.point(pointer);
     await vi.waitFor(()=>expect(f.execute).toHaveBeenCalledTimes(1));
@@ -289,7 +308,7 @@ describe("Fillet Rhino interactive radius",()=>{
 
   it("keeps an explicit radius unchanged on native preview refusal and lets the user correct it",async()=>{
     const f=interactiveFixture([left,up]);
-    f.peek.mockResolvedValueOnce({});
+    f.peek.mockResolvedValueOnce(undefined);
     f.execute.mockResolvedValueOnce({kind:"rejected",code:"geometryRejected",message:"setback consumes or reverses an incident line"});
     f.start("Fillet","Radius=100000","mm",frame);
     const mode=f.session()!,c=mode.exactCurveConstruction!,pointer:Pt=[1,1,0];
@@ -298,7 +317,7 @@ describe("Fillet Rhino interactive radius",()=>{
     c.hover!(pointer);
     expect(c.preview(pointer)?.dimensionLabel).toBe("R 100000 mm");
     expect(f.peek).toHaveBeenCalledTimes(1);
-    expect(f.peek.mock.calls[0]?.[2].edits[0]).toMatchObject({radius:100});
+    expect(f.peek.mock.calls[0]?.[1].edits[0]).toMatchObject({radius:100});
     expect(f.paint).toHaveBeenLastCalledWith(undefined);
     expect(f.execute).not.toHaveBeenCalled();
     c.point(pointer);
@@ -306,7 +325,7 @@ describe("Fillet Rhino interactive radius",()=>{
     expect(f.execute.mock.calls[0]?.[1].edits[0]).toMatchObject({radius:100});
     expect(f.session()).toBe(mode);
     c.text("Radius=.5m");
-    await vi.waitFor(()=>expect(f.peek.mock.calls[1]?.[2].edits[0]).toMatchObject({radius:.5}));
+    await vi.waitFor(()=>expect(f.peek.mock.calls[1]?.[1].edits[0]).toMatchObject({radius:.5}));
     expect(f.finish()).toBe(true);
     await vi.waitFor(()=>expect(f.session()).toBeNull());
     expect(f.execute).toHaveBeenCalledTimes(2);
@@ -321,16 +340,44 @@ describe("Fillet Rhino interactive radius",()=>{
     c.text("Radius=500mm");
     c.hover!(pointer);
     expect(c.preview(pointer)?.dimensionLabel).toBe("R 0.5 m");
-    await vi.waitFor(()=>expect(f.peek.mock.calls[f.peek.mock.calls.length-1]?.[2].edits[0]).toMatchObject({radius:.5}));
+    await vi.waitFor(()=>expect(f.peek.mock.calls[f.peek.mock.calls.length-1]?.[1].edits[0]).toMatchObject({radius:.5}));
     c.text("_Drag",pointer);
     c.hover!(pointer);
     expect(c.preview(pointer)?.dimensionLabel).toBe("R 1 m");
-    await vi.waitFor(()=>expect(f.peek.mock.calls[f.peek.mock.calls.length-1]?.[2].edits[0]).toMatchObject({radius:Math.hypot(...pointer)*Math.sin(Math.PI/4)}));
-    const last=f.peek.mock.calls[f.peek.mock.calls.length-1]?.[2];
+    await vi.waitFor(()=>expect(f.peek.mock.calls[f.peek.mock.calls.length-1]?.[1].edits[0]).toMatchObject({radius:Math.hypot(...pointer)*Math.sin(Math.PI/4)}));
+    const last=f.peek.mock.calls[f.peek.mock.calls.length-1]?.[1];
     expect(f.execute).not.toHaveBeenCalled();
     c.point(pointer);c.finish!();c.text("");
     await vi.waitFor(()=>expect(f.session()).toBeNull());
     expect(f.execute.mock.calls).toEqual([[lease,last]]);
+  });
+
+  it("previews a bare typed radius without committing until the ordinary Enter",async()=>{
+    const f=interactiveFixture([left,up]);
+    f.start("Fillet","","m",frame);
+    const c=f.session()!.exactCurveConstruction!;
+    c.text("500mm");
+    await vi.waitFor(()=>expect(f.peek.mock.lastCall?.[1].edits[0]).toMatchObject({radius:.5}));
+    await vi.waitFor(()=>expect(f.paint).toHaveBeenLastCalledWith(ghost([horizontal,vertical,bridge],["left","up"])));
+    expect(f.execute).not.toHaveBeenCalled();
+    c.text("");
+    await vi.waitFor(()=>expect(f.execute.mock.calls).toEqual([[lease,f.peek.mock.lastCall![1]]]));
+  });
+
+  it("command-line Escape clears the native radius preview through the session callback",async()=>{
+    const f=interactiveFixture([left,up]);
+    f.start("Fillet","","m",frame);
+    const mode=f.session()!;
+    await vi.waitFor(()=>expect(f.paint).toHaveBeenLastCalledWith(ghost([horizontal,vertical,bridge],["left","up"])));
+    mode.exactDocumentCancel!();
+    expect(f.paint).toHaveBeenLastCalledWith(undefined);
+    expect(f.session()).toBeNull();
+    expect(f.active()).toBe(false);
+    expect(f.execute).not.toHaveBeenCalled();
+    f.start("Fillet","","m",frame);
+    mode.exactDocumentCancel!();
+    expect(f.active()).toBe(true);
+    f.cancel(false);
   });
 
   it("accepts empty command-line Enter in radius capture without a viewport click",async()=>{
@@ -421,7 +468,7 @@ describe("picked native circular fillet",()=>{
     const execute=vi.fn<Ports["execute"]>()
       .mockResolvedValueOnce({kind:"rejected",code:"geometryRejected",message:"expected a straight line or an open circular arc"})
       .mockResolvedValueOnce({kind:"published"});
-    const peek=vi.fn<Ports["peek"]>(async()=>({cache:connector}));
+    const peek=vi.fn<Ports["peek"]>(async(_,cmd)=>draftCurves(cmd,horizontal,b,connector));
     const report=vi.fn();
     const f=createExactCornerToolV2({current:()=>lease,resolve:p=>sources.get(p.entityId),mintId:()=>connector.entityId,
       execute,peek,paint:vi.fn(),report,session:()=>null,setSession:vi.fn()});
@@ -432,7 +479,7 @@ describe("picked native circular fillet",()=>{
     expect(f.text("_U")).toBe(true);
     expect(report).toHaveBeenLastCalledWith("info",expect.stringContaining("first line or circular arc"));
     await f.pick(left);await f.hover(second);
-    const native=peek.mock.calls[0]![2];
+    const native=peek.mock.lastCall![1];
     expect(native.edits[0]).toMatchObject({incoming:"left",outgoing:"arc-b",radius:.25});
     await f.pick(second);
     expect(execute.mock.calls[1]).toEqual([lease,native]);
@@ -442,7 +489,7 @@ describe("picked native circular fillet",()=>{
     let session:InteractiveSessionState|null=null;
     type Ports=Parameters<typeof createExactCornerToolV2>[0];
     const keepA=hit(first,-4,0,7),keepB=hit(b,4,0,7),paint=vi.fn();
-    const peek=vi.fn<Ports["peek"]>(async()=>({cache:connector}));
+    const peek=vi.fn<Ports["peek"]>(async(_,cmd)=>draftCurves(cmd,first,b,connector));
     const execute=vi.fn<Ports["execute"]>(async()=>({kind:"published"}));
     const f=createExactCornerToolV2({current:()=>lease,resolve:p=>p.entityId===first.entityId?first:b,
       mintId:()=>connector.entityId,execute,peek,paint,report:vi.fn(),session:()=>session,setSession:s=>{session=s;}});
@@ -457,12 +504,12 @@ describe("picked native circular fillet",()=>{
     expect(x.execute).not.toHaveBeenCalled();
     const mode=x.session()!,drag=mode.exactCurveConstruction!;
     expect(mode.centerArcPlane?.origin).toEqual([4,0,7]);
-    await vi.waitFor(()=>expect(x.peek.mock.lastCall?.[2].edits[0]).toMatchObject({radius:1}));
+    await vi.waitFor(()=>expect(x.peek.mock.lastCall?.[1].edits[0]).toMatchObject({radius:1}));
     drag.hover?.([4.25,3,7]); // Perpendicular movement does not affect radius.
-    await vi.waitFor(()=>expect(x.peek.mock.lastCall?.[2].edits[0]).toMatchObject({
+    await vi.waitFor(()=>expect(x.peek.mock.lastCall?.[1].edits[0]).toMatchObject({
       radius:1.25,retained_picks:[x.keepA.point,x.keepB.point],
     }));
-    await vi.waitFor(()=>expect(x.paint).toHaveBeenLastCalledWith({lease,cache:connector}));
+    await vi.waitFor(()=>expect(x.paint).toHaveBeenLastCalledWith(ghost([first,b,connector],[first.entityId,b.entityId])));
     expect(drag.preview([4.25,3,7])).toMatchObject({curves:[],dimensionLabel:"R 1.25 m"});
     expect(x.execute).not.toHaveBeenCalled();
     const click=first.representation==="line";
@@ -488,11 +535,11 @@ describe("picked native circular fillet",()=>{
     expect(x.execute).not.toHaveBeenCalled();
     drag.text("_Radius=250mm");
     drag.hover?.([6,0,7]);
-    await vi.waitFor(()=>expect(x.peek.mock.lastCall?.[2].edits[0]).toMatchObject({radius:.25}));
+    await vi.waitFor(()=>expect(x.peek.mock.lastCall?.[1].edits[0]).toMatchObject({radius:.25}));
     expect(drag.preview([6,0,7])).toMatchObject({dimensionLabel:"R 0.25 m"});
     drag.text("_Drag",[6,0,7]);
     drag.hover?.([6.25,0,7]);
-    await vi.waitFor(()=>expect(x.peek.mock.lastCall?.[2].edits[0]).toMatchObject({radius:.5}));
+    await vi.waitFor(()=>expect(x.peek.mock.lastCall?.[1].edits[0]).toMatchObject({radius:.5}));
     expect(x.execute).not.toHaveBeenCalled();
     x.f.cancel();drag.finish?.();
     expect(x.session()).toBe(null);
@@ -511,7 +558,7 @@ describe("picked native circular fillet",()=>{
       type Ports=Parameters<typeof createExactCornerToolV2>[0];
       const sources=new Map([[first.entityId,first],[second.entityId,second]]);
       const execute=vi.fn<Ports["execute"]>(async()=>({kind:"published"}));
-      const peek=vi.fn<Ports["peek"]>(async()=>({cache:connector}));
+      const peek=vi.fn<Ports["peek"]>(async(_,cmd)=>draftCurves(cmd,first,second,connector));
       const paint=vi.fn(), setSession=vi.fn();
       const f=createExactCornerToolV2({current:()=>lease,resolve:p=>sources.get(p.entityId),mintId:()=>connector.entityId,
         execute,peek,paint,report:vi.fn(),selected:()=>[hit(first,0,0).pick,hit(second,0,0).pick],
@@ -523,17 +570,19 @@ describe("picked native circular fillet",()=>{
       await f.pick(keepA);
       expect(f.text("_Radius=250mm")).toBe(true);
       await f.hover(hoverB);
-      expect(peek).toHaveBeenLastCalledWith(lease,connector.entityId,{type:"curve_edit",edits:[{
+      expect(peek).toHaveBeenLastCalledWith(lease,{type:"curve_edit",edits:[{
         operation:"fillet_2d_directed",incoming:first.entityId,outgoing:second.entityId,connector:connector.entityId,
         chart:frame,extend:false,radius:.25,retained_picks:[keepA.point,hoverB.point],
       }]});
-      expect(paint).toHaveBeenLastCalledWith({lease,cache:connector});
+      expect(paint).toHaveBeenLastCalledWith(ghost([first,second,connector],[first.entityId,second.entityId]));
       expect(execute).not.toHaveBeenCalled();
       await f.pick(keepB);
       expect(execute.mock.calls).toEqual([[lease,{type:"curve_edit",edits:[{
         operation:"fillet_2d_directed",incoming:first.entityId,outgoing:second.entityId,connector:connector.entityId,
         chart:frame,extend:false,radius:.25,retained_picks:[keepA.point,keepB.point],
       }]}]]);
+      expect(peek.mock.lastCall).toEqual(execute.mock.lastCall);
+      expect(peek.mock.invocationCallOrder[peek.mock.invocationCallOrder.length-1]!).toBeLessThan(execute.mock.invocationCallOrder[0]!);
       expect(setSession).not.toHaveBeenCalled();
       expect(f.finish()).toBe(false);
     },

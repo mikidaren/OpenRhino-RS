@@ -75,9 +75,7 @@ it("prompts for Polygon sides before center, and authors the picked-phase radius
   expect(file(pick(phase(pick(preselected,[0,0,0])),[2,0,0])).points).toHaveLength(4);
 });
 it("does not make unsupported commands or concatenate macros", ()=>{
-  expect(commands.Rectangle.start("_Rounded",ctx)).toBeUndefined();
   expect(commands.Rectangle.start("_Center; Delete",ctx)).toBeUndefined();
-  expect(commands.Polygon.start("_Star",ctx)).toBeUndefined();
   expect(commands.Polygon.start("_NumSides=4 _Edge; Delete",ctx)).toBeUndefined();
   expect(commands.Rectangle.start("Width=3 Height=4",ctx)).toBeUndefined();
 });
@@ -204,4 +202,74 @@ it("lets an end-on view type a Vertical height and retains Vertical when undoing
   const undone=phase(text(third,"Undo"));
   expect(undone.points).toEqual([[1,5,1]]);
   expect(phase(text(undone,"U")).options?.Vertical).toBe("Yes");
+});
+
+it("emits a valid closed degree-2 rational NURBS curve for Rectangle _Rounded with clamping and default Enter radius",()=>{
+  const d0=phase(commands.Rectangle.start("_Rounded",ctx));
+  expect(d0.options?.Rounded).toBe("Yes");
+  const d1=phase(pick(d0,[0,0,0]));
+  expect(d1.preview!([10,6,0])?.curves[0]).toMatchObject({kind:"Rectangle",closed:true});
+  const d2=phase(pick(d1,[10,6,0]));
+  expect(d2.canFinish).toBe(true);
+  expect(d2.preview!([1,0,0])?.curves[0]).toMatchObject({kind:"Rectangle",closed:true});
+
+  // Default on Enter = min(w,h) * 0.15 = 0.9
+  const def=file(d2.step({kind:"finish"})) as {type:string;degree:number;knots:number[];controls:[number,number,number,number][]};
+  expect(def).toMatchObject({
+    type:"nurbs_curve",id:ctx.id,degree:2,closed:true,
+    knots:[0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,8],
+  });
+  if(def.type!=="nurbs_curve")throw Error("Expected nurbs_curve");
+  expect(def.controls).toHaveLength(17);
+  expect(def.knots).toHaveLength(def.controls.length+def.degree+1);
+  // Arc corners have weight SQRT1_2, tangent joins have weight 1
+  expect(def.controls[0]![3]).toBe(1);
+  expect(def.controls[3]![3]).toBeCloseTo(Math.SQRT1_2,12);
+  expect(def.controls[7]![3]).toBeCloseTo(Math.SQRT1_2,12);
+  expect(def.controls[11]![3]).toBeCloseTo(Math.SQRT1_2,12);
+  expect(def.controls[15]![3]).toBeCloseTo(Math.SQRT1_2,12);
+  expect(def.controls[0]).toEqual(def.controls[16]);
+  // Check bottom-left tangent X coordinate = 0.9
+  expect(def.controls[0]![0]).toBeCloseTo(0.9,9);
+
+  // Oversized radius clamps smoothly to min(w,h) * 0.499 = 2.994 without error
+  const clamped=file(text(d2,"100m")) as {type:string;controls:[number,number,number,number][]};
+  if(clamped.type!=="nurbs_curve")throw Error("Expected nurbs_curve");
+  expect(clamped.controls[0]![0]).toBeCloseTo(6*0.499,9);
+  expect(text(d2,"0")).toHaveProperty("error");
+
+  // Picking corner point clamps smoothly too
+  const picked=file(pick(d2,[5,3,0])) as {type:string;controls:[number,number,number,number][]};
+  if(picked.type!=="nurbs_curve")throw Error("Expected nurbs_curve");
+  expect(picked.controls[0]![0]).toBeCloseTo(6*0.499,9);
+});
+
+it("emits a closed 2*N vertex polyline for Polygon _Star with default inner radius on Enter and NumSides option",()=>{
+  const d0=phase(commands.Polygon.start("_Star",ctx));
+  expect(d0.options?.Star).toBe("Yes");
+  expect(d0.options?.NumSides).toBe("5");
+  const d1=phase(pick(d0,[0,0,0]));
+  expect(d1.preview!([10,0,0])?.curves[0]?.points).toHaveLength(10);
+  const d2=phase(pick(d1,[10,0,0]));
+  expect(d2.canFinish).toBe(true);
+  // Enter uses default 0.5 * outerRadius = 5
+  const def=file(d2.step({kind:"finish"})) as {type:string;points:{x:number;y:number;z:number}[]};
+  expect(def).toMatchObject({type:"polyline",id:ctx.id,closed:true});
+  if(def.type!=="polyline")throw Error("Expected polyline");
+  expect(def.points).toHaveLength(10);
+  def.points.forEach((pt,i)=>{
+    const r=Math.hypot(pt.x,pt.y);
+    expect(r).toBeCloseTo(i%2===0?10:5,9);
+  });
+  // Explicit inner radius via text
+  const custom=file(text(d2,"3m")) as {type:string;points:{x:number;y:number;z:number}[]};
+  if(custom.type!=="polyline")throw Error("Expected polyline");
+  expect(Math.hypot(custom.points[1]!.x,custom.points[1]!.y)).toBeCloseTo(3,9);
+  // Custom NumSides=6
+  const s6=phase(commands.Polygon.start("_Star _NumSides=6",ctx));
+  const res6=file(pick(phase(pick(phase(pick(s6,[0,0,0])),[8,0,0])),[4,0,0])) as {type:string;points:{x:number;y:number;z:number}[]};
+  if(res6.type!=="polyline")throw Error("Expected polyline");
+  expect(res6.points).toHaveLength(12);
+  expect(Math.hypot(res6.points[0]!.x,res6.points[0]!.y)).toBeCloseTo(8,9);
+  expect(Math.hypot(res6.points[1]!.x,res6.points[1]!.y)).toBeCloseTo(4,9);
 });

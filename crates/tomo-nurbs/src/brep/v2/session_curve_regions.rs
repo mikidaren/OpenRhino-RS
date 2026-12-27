@@ -244,9 +244,9 @@ fn resolve_chart_seams(
 
 /// Circular Bézier arcs use exact rational weights; this is not a fit.
 /// Roundoff in a shared control point must stay within model tolerance.
-fn boundary(plane: RigidPlacement, spans: Vec<Curve2D>) -> Result<Curve3D> {
+pub(super) fn boundary(plane: RigidPlacement, spans: Vec<Curve2D>, closed: bool) -> Result<Curve3D> {
     if spans.iter().all(|c| matches!(c,Curve2D::Line{..})) {
-        return lifted_line_chain(spans.into_iter().map(Into::into).collect(),true,|p| world(plane,p));
+        return lifted_line_chain(spans.into_iter().map(Into::into).collect(),closed,|p| world(plane,p));
     }
     let mut poles = Vec::<ControlPoint>::new();
     let mut push = |start: Vec3, mid: Vec3, weight: f64, end: Vec3| -> Result<()> {
@@ -282,17 +282,19 @@ fn boundary(plane: RigidPlacement, spans: Vec<Curve2D>) -> Result<Curve3D> {
             _ => return Err(invalid("expected split analytic boundary")),
         }
     }
-    let first=poles[0];
-    let end=poles.last_mut().unwrap();
-    if distance(first.pos,end.pos)? > GEOMETRY_TOLERANCE {
-        return Err(unsupported("native region boundary does not close"));
+    if closed {
+        let first=poles[0];
+        let end=poles.last_mut().unwrap();
+        if distance(first.pos,end.pos)? > GEOMETRY_TOLERANCE {
+            return Err(unsupported("native region boundary does not close"));
+        }
+        *end=first;
     }
-    *end=first;
     let n=(poles.len()-1)/2;
     let mut knots=vec![0.;3];
     for i in 1..n {knots.extend([i as f64;2]);}
     knots.extend([n as f64;3]);
-    Ok(Curve3D::NurbsCurve{curve:NurbsCurve::unchecked(2,knots,poles,true)})
+    Ok(Curve3D::NurbsCurve{curve:NurbsCurve::unchecked(2,knots,poles,closed)})
 }
 
 impl Staged<'_> {
@@ -459,7 +461,7 @@ impl Staged<'_> {
         }
         for (i,ring) in loops.into_iter().enumerate() {
             let id=EntityIdV2(format!("{}:{}",prefix.0,i+1));
-            self.create(id.clone(),boundary(plane,ring)?)?;
+            self.create(id.clone(),boundary(plane,ring,true)?)?;
             if let Some(owner)=&owner{self.add_linked_pick(owner,id,false)?;}
         }
         Ok(())

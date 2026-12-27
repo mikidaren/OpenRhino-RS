@@ -102,10 +102,10 @@ describe("leased Rhino transforms",()=>{
     }
     await f.tool.point([1,0,0],f.source());
     if(mode!=="factor"){
-      const ghost=computeInteractivePreview(f.session!,[0,2,0],[]);
+      const ghost=computeInteractivePreview(f.session!,[2,2,0],[]);
       expect(ghost.meshes[0]?.positions).toEqual([[0,0,0],[2,0,0],[0,1,0]]);
       expect(f.calls).toEqual([]);
-      if(mode==="point")await f.tool.point([0,2,0],f.source());
+      if(mode==="point")await f.tool.point([2,2,0],f.source());
       else f.tool.text("2000",[1,0,0]);
     }
     await vi.waitFor(()=>expect(f.session).toBeNull());

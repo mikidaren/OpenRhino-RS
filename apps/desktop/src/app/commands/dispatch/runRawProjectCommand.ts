@@ -13,6 +13,7 @@ export interface RunRawProjectCommandPorts {
   log: CommandLog;
   saveTomo3DProject: (asName?: string | undefined) => Promise<boolean>;
   triggerOpenProject: () => void;
+  onExactTakeoff?: () => boolean;
 }
 
 export function runRawProjectCommand(ports: RunRawProjectCommandPorts, text: string, projectToken: string) {
@@ -55,28 +56,31 @@ export function runRawProjectCommand(ports: RunRawProjectCommandPorts, text: str
     projectToken === "exporttakeoffcsv" ||
     projectToken === "quantitytakeoff" ||
     projectToken === "schedulecsv"
-  ) return (async () => {
-    log("command", text);
-    const { computeQuantityTakeoff, downloadTakeoffCsv } = await import("../../../core/takeoffCsv");
-    // Project totals count authored meshes, not transient Blueprint previews.
-    // Selection and viewport visibility are deliberately not quantity filters.
-    const summary = computeQuantityTakeoff(
-      sceneMeshesRef.current,
-      archPropsMapRef.current,
-      rhinoOptionsRef.current.units,
-      subdCagesRef.current,
-      blockObjectMapRef.current,
-    );
-    downloadTakeoffCsv(summary);
-    const measured = summary.grandTotal.measuredCount;
-    const coverage = measured < summary.objectCount ? ` (measured only ${measured}/${summary.objectCount})` : "";
-    log(
-      "result",
-      `Quantity takeoff exported: ${summary.objectCount} object(s), ` +
-        `${summary.totalTriangles} triangles, volume ` +
-        (summary.totalVolume === null ? "N/A (open or unverified objects)." : `${fmt2(summary.totalVolume)} ${rhinoOptionsRef.current.units}^3${coverage}.`),
-    );
-    return;
-  })();
+  ) {
+    if(ports.onExactTakeoff?.())return;
+    return (async () => {
+      log("command", text);
+      const { computeQuantityTakeoff, downloadTakeoffCsv } = await import("../../../core/takeoffCsv");
+      // Project totals count authored meshes, not transient Blueprint previews.
+      // Selection and viewport visibility are deliberately not quantity filters.
+      const summary = computeQuantityTakeoff(
+        sceneMeshesRef.current,
+        archPropsMapRef.current,
+        rhinoOptionsRef.current.units,
+        subdCagesRef.current,
+        blockObjectMapRef.current,
+      );
+      downloadTakeoffCsv(summary);
+      const measured = summary.grandTotal.measuredCount;
+      const coverage = measured < summary.objectCount ? ` (measured only ${measured}/${summary.objectCount})` : "";
+      log(
+        "result",
+        `Quantity takeoff exported: ${summary.objectCount} object(s), ` +
+          `${summary.totalTriangles} triangles, volume ` +
+          (summary.totalVolume === null ? "N/A (open or unverified objects)." : `${fmt2(summary.totalVolume)} ${rhinoOptionsRef.current.units}^3${coverage}.`),
+      );
+      return;
+    })();
+  }
   return NEXT_COMMAND;
 }

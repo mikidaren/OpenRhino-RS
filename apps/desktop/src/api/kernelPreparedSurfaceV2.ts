@@ -1,7 +1,9 @@
+import {matchesOpenInterpPreparationV2,type ExactInterpolationOptionsV2} from "./kernelOpenInterpPreparedV2";
+
 export type SurfacePreparationTargetV2=Readonly<{
   type:string;bodyId:string;authored?:boolean;closed?:boolean;mode?:string;degree?:number;
   points?:readonly Readonly<{x:number;y:number;z:number}>[];
-}>;
+}> & ExactInterpolationOptionsV2;
 
 function matchesPointCurve(feature:SurfacePreparationTargetV2, command:Record<string,unknown>):boolean {
   const {degree,knots,controls,closed}=command;
@@ -49,6 +51,7 @@ export function matchesSurfacePreparationV2(feature:SurfacePreparationTargetV2,c
   command is Record<string,unknown> {
   if(!command)return false;
   if(feature.type==="curve_points")return matchesPointCurve(feature,command);
+  if(feature.type==="open_interp_curve")return matchesOpenInterpPreparationV2(feature,command);
   if(feature.type==="ellipse")return matchesEllipse(feature,command);
   if(feature.type==="spiral_curve")return matchesSpiral(feature,command);
   if(feature.type==="offset_curve")

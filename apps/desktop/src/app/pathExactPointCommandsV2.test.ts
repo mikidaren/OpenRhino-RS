@@ -170,3 +170,36 @@ it("InterpCrv PersistentClose needs four through-points and shares exact Enter a
   const seam=advance(advance(open,{kind:"text",text:"_P"}),{kind:"point",point:[0,0,0]});
   expect(seam.step({kind:"finish"})).toEqual(prepared);
 });
+
+it("routes open InterpCrv knot styles and relative direction options to the canonical creation request",()=>{
+  const raw="_Knots=SqrtChrd _StartTangent=0, 1000, 0 _EndTangent=w0,0,-1000 Degree=3";
+  const plane={...WORLD_FRONT_CPLANE,origin:[1e8,-2e8,3e8] as [number,number,number]};
+  expect(keepsExplicitExactCurveV2("InterpCrv",raw)).toBe(false);
+  let draft=exactPointDefinitionV2("InterpCrv")!.start(raw,{...context,plane})!;
+  expect(draft.options).toMatchObject({Knots:"SqrtChrd",StartTangent:"Direction",EndTangent:"Direction"});
+  for(const point of [[0,0,0],[4,0,1],[4,3,1]] as const)
+    draft=advance(draft,{kind:"point",point:[...point]});
+  const back=advance(draft,{kind:"text",text:"Undo"});
+  expect(back.step({kind:"finish"})).toEqual({prepareRequest:{type:"open_interp_curve",bodyId:"drawn",knotStyle:"sqrt_chord",startTangent:{type:"direction",vector:{x:0,y:0,z:1}},
+    endTangent:{type:"direction",vector:{x:0,y:0,z:-1}},points:[{x:0,y:0,z:0},{x:4,y:0,z:1}]}});
+  expect(back.step({kind:"text",text:"StartTangent=0,0,0"})).toHaveProperty("error");
+});
+
+it("lets Rhino option chips change an open draft without clearing its points, and keeps ordinary Close",()=>{
+  let draft=commands.InterpCrv.start("",context)!;
+  for(const point of [[0,0,0],[5,0,1],[4,4,2],[0,3,0]] as const)
+    draft=advance(draft,{kind:"point",point:[...point]});
+  const uniform=advance(draft,{kind:"text",text:"Knots"});
+  const chord=advance(uniform,{kind:"text",text:"Knots"});
+  const sqrt=advance(chord,{kind:"text",text:"Knots"});
+  const tangents=advance(advance(sqrt,{kind:"text",text:"StartTangent"}),{kind:"text",text:"EndTangent=Chord"});
+  expect(tangents.points).toEqual(draft.points);
+  expect(tangents.options).toMatchObject({Knots:"SqrtChrd",StartTangent:"Chord",EndTangent:"Chord"});
+  expect(tangents.step({kind:"finish"})).toMatchObject({prepareRequest:{knotStyle:"sqrt_chord",
+    startTangent:{type:"chord"},endTangent:{type:"chord"}}});
+  expect(tangents.step({kind:"text",text:"Close"})).toHaveProperty("error",expect.stringContaining("Knots=Default"));
+  const reset=advance(advance(advance(tangents,{kind:"text",text:"Knots"}),
+    {kind:"text",text:"StartTangent"}),{kind:"text",text:"EndTangent=None"});
+  expect(reset.options).toMatchObject({Knots:"Default",StartTangent:"None",EndTangent:"None"});
+  expect(reset.step({kind:"text",text:"Close"})).toEqual(draft.step({kind:"text",text:"Close"}));
+});

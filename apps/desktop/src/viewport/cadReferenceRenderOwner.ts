@@ -1,4 +1,5 @@
 import { Box3, Vector3, type Group, type Scene } from "three";
+import {buildNativeDwgOverlay,type NativeDwgOverlayView} from "./nativeDwgReferenceOverlay";
 import type { RetainedDxfAssets } from "../cad/retainedDxfArchive";
 import { retainedReferenceBounds, type DxfLineReference } from "../cad/retainedDxfLineGraph";
 
@@ -22,6 +23,8 @@ export function createCadReferenceRenderOwner(
   let disposed=false, suspended=false, shown=true, generation=0;
   let ready:Prepared[]=[], readyBox:Box3|null=null;
   let state:CadReferenceRenderState="empty";
+  let live:NativeDwgOverlayView|undefined,liveHandle:ReturnType<typeof buildNativeDwgOverlay>|undefined;
+  function refreshLive(next:NativeDwgOverlayView|undefined){const changed=live?.source!==next?.source;live=next;if(changed||suspended||!next){liveHandle?.dispose();liveHandle=undefined;}if(!suspended&&next){if(!liveHandle){liveHandle=buildNativeDwgOverlay(next.source);scene.add(liveHandle.group);}liveHandle.group.visible=next.shown&&shown;liveHandle.setLayer(next.selectedLayer);liveHandle.setRegion(next.region);}return changed&&!!liveHandle&&!!next?.shown;}
   function publish(next:CadReferenceRenderState) {
     state=next;
     notify(next);
@@ -75,15 +78,17 @@ export function createCadReferenceRenderOwner(
     setShown(value:boolean) {
       shown=value;
       for(const item of ready) item.group.visible=value;
+      if(liveHandle)liveHandle.group.visible=value&&!!live?.shown;
     },
-    contextLost() { if(!disposed&&!suspended){suspended=true;refresh();} },
-    contextRestored() { if(!disposed&&suspended){suspended=false;refresh();} },
+    setNativeDwg(next:NativeDwgOverlayView|undefined){return disposed?false:refreshLive(next);},
+    contextLost() { if(!disposed&&!suspended){suspended=true;refresh();refreshLive(live);} },
+    contextRestored() { if(!disposed&&suspended){suspended=false;refresh();refreshLive(live);} },
     state:()=>state,
-    bounds:()=>shown ? readyBox : null,
+    bounds:()=>{if(!shown)return null;const b=live?.shown?liveHandle?.bounds:null;return readyBox&&b?readyBox.clone().union(b):readyBox??b??null;},
     dispose() {
       if(disposed) return;
       disposed=true;generation++;desired=undefined;
-      release(ready);ready=[];readyBox=null;
+      release(ready);ready=[];readyBox=null;liveHandle?.dispose();liveHandle=undefined;live=undefined;
     },
   };
 }

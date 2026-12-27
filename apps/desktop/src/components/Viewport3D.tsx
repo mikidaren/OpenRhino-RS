@@ -31,6 +31,7 @@ import { ViewportHeatmapLegend } from "./ViewportHeatmapLegend";
 import { ViewportWholeObjectPaintCue } from "./ViewportWholeObjectPaintCue";
 import { ViewportGroupEditCue } from "./ViewportGroupEditCue";
 import { ViewportCadReferenceCue } from "./ViewportCadReferenceCue";
+import {useNativeDwgReferenceOverlay} from "../viewport/useNativeDwgReferenceOverlay";
 import { ViewportPaneTabs } from "./ViewportPaneTabs";
 import { ViewportPointHud } from "./ViewportPointHud";
 import { ViewportGumballNumericHud } from "./ViewportGumballNumericHud";
@@ -192,6 +193,7 @@ export interface Viewport3DProps {
   exactOrigins?: ReadonlyMap<string,[number,number,number]>;
   /** Validated read-only assets; intentionally outside authored model records. */
   cadLineReferences?: RetainedDxfAssets;
+  nativeDwgReference?: import("../viewport/nativeDwgReferenceOverlay").NativeDwgOverlayView;
   standaloneScene?: readonly TriMeshData[];
   extraMeshes?: TriMeshData[];
   extraCurves?: CurveData[];
@@ -321,7 +323,7 @@ export default function Viewport3D({
   result,
   standaloneScene,
   exactOrigins,
-  cadLineReferences,
+  cadLineReferences, nativeDwgReference,
   extraMeshes = EMPTY,
   extraCurves = EMPTY,
   displayMode,
@@ -459,7 +461,7 @@ export default function Viewport3D({
     }
     slot.allowed=!!standaloneScene&&!exactOrigins&&!result?.meshes.length&&!result?.curves.length&&
       !extraMeshes.length&&!hiddenCurveIds.length&&!lockedCurveIds.length&&
-      !cadAssets?.length&&!referenceImages?.length&&!sceneLights?.length&&!editingGroupLabel&&
+      !cadAssets?.length&&!nativeDwgReference?.shown&&!referenceImages?.length&&!sceneLights?.length&&!editingGroupLabel&&
       !mappingWidgetVisible&&!analysisOverlays.curvatureGraph&&!analysisOverlays.dir&&!analysisOverlays.nakedEdges;
   }
   if(CAD_DISPLAY_PILOT&&rendererRef.current){
@@ -1833,6 +1835,7 @@ export default function Viewport3D({
     }
   }, [interactiveSession]);
 
+  const nativeDwgReady=useNativeDwgReferenceOverlay(cadRenderOwnerRef,nativeDwgReference,fitAllPanes,onCameraPresetChange,quadFrames.invalidate);
   useViewportCameraSignals(sceneResources, cameraRig, { cameraPreset, viewportLayout, interactionProfile, focusReference,
     importBounds, captureCameraRef, restoreCameraSignal, fitSignal, fitSelectedSignal, cadAssets, cadClipped, cameraPresetRef,
     cancelViewGesture() {
@@ -1967,7 +1970,7 @@ export default function Viewport3D({
         onChangeClippingPlane={onChangeClippingPlane}
       />
       <ViewportCadReferenceCue
-        hasCadReferences={!!cadLineReferences?.length}
+        hasCadReferences={!!cadLineReferences?.length} dwgReference={nativeDwgReference} dwgReady={nativeDwgReady}
         cadClipped={cadClipped}
         isZh={isZh}
         cadRenderState={cadRenderState}
@@ -1995,7 +1998,7 @@ export default function Viewport3D({
         allCurves={allCurves}
         legacyView={kernelRead?.view}
         exactView={kernelViewportV2?.view}
-        hasNativePreview={!!kernelViewportV2?.nativePreview}
+        hasNativePreview={!!kernelViewportV2?.nativePreview} hasNativeReference={nativeDwgReady}
         referenceImages={referenceImages}
         selectedMeshIds={selectedMeshIds}
         selectedCurveIds={selectedCurveIds} selectedOrganization={selectedOrganization}

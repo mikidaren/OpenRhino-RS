@@ -1,8 +1,10 @@
 import {expect,it,vi} from "vitest";
 import {createArchitectCurveToolsV2} from "./architectCurveToolsV2";
+import {createM2WorkbenchV2} from "./m2WorkbenchV2";
 import { m2PreviewIds, m2PreviewPlan, m2PreviewRows } from "./m2PreviewV2";
 import { isM2EditV2 } from "./m2NamesV2";
-import type {M2Command,M2Ghost} from "./m2ToolPortsV2";
+import {resolveCommandInput} from "../rhino/commands";
+import type {M2Command,M2Ghost,M2ToolPorts} from "./m2ToolPortsV2";
 import type {EditHit} from "./orderedExactEditV2";
 import type {InteractiveSessionState} from "../types/blueprint";
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
@@ -19,9 +21,10 @@ function create(pre:EditHit[]=[]){
   const peek=vi.fn(async(l:ExactAuthoringLeaseV2,_cmd:M2Command):Promise<M2Ghost|undefined>=>ghost(l));
   const execute=vi.fn(async(_l:ExactAuthoringLeaseV2,_cmd:M2Command)=>({kind:"published"}));
   const paint=vi.fn(),report=vi.fn();
-  const ui=createArchitectCurveToolsV2({current:()=>current,selected:()=>pre,session:()=>mode,setSession:s=>{mode=s;},
-    clear:()=>{},mint:()=>"new"+(++seq),peek,paint,execute,report});
-  return {ui,peek,paint,execute,report,mode:()=>mode,advance:()=>{current={...current,revision:current.revision+1};}};
+  const ports:M2ToolPorts={current:()=>current,selected:()=>pre,session:()=>mode,setSession:s=>{mode=s;},
+    clear:()=>{},mint:()=>"new"+(++seq),peek,paint,execute,report};
+  return {ui:createArchitectCurveToolsV2(ports),ports,peek,paint,execute,report,mode:()=>mode,
+    advance:()=>{current={...current,revision:current.revision+1};}};
 }
 it("FilletCorners collects only exact curves and publishes the same previewed multisource replacement",async()=>{
   const f=create();expect(f.ui.start("FilletCorners","","mm",chart)).toBe(true);
@@ -33,12 +36,16 @@ it("FilletCorners collects only exact curves and publishes the same previewed mu
   expect(f.execute).toHaveBeenCalledWith(lease,cmd);expect(f.peek.mock.calls[f.peek.mock.calls.length-1]?.[1]).toBe(f.execute.mock.calls[0][1]);
   expect(f.mode()).toBeNull();
 });
-it("CloseCrv has a revocable native preview before Enter, and one-key valid preselection",async()=>{
+it("CloseCrv previews before Enter with either preselection or postselection",async()=>{
   const f=create();f.ui.start("CloseCrv","","m",chart);f.ui.pick(curve("a"));f.ui.pick(curve("b"));
   await tick();expect(f.paint).toHaveBeenCalledWith(ghost());expect(f.execute).not.toHaveBeenCalled();
   f.ui.pickGroup!([curve("b")],"remove");await f.ui.finish();
   expect(f.execute.mock.calls[0][1]).toEqual({type:"replace_exact",edit:{operation:"close_curve",sources:["a"],output_prefix:"new1"}});
-  const g=create([curve("pre")]);g.ui.start("CloseCrv","","m",chart);await tick();expect(g.execute).toHaveBeenCalledTimes(1);
+  const g=create([curve("pre")]);g.ui.start("CloseCrv","","m",chart);await tick();
+  expect(g.paint).toHaveBeenLastCalledWith(ghost());expect(g.execute).not.toHaveBeenCalled();
+  expect(g.mode()?.prompt).toContain("Enter to close");
+  await g.ui.finish();expect(g.execute).toHaveBeenCalledTimes(1);
+  expect(g.execute.mock.calls[0][1]).toBe(g.peek.mock.calls[0][1]);
 });
 it("Divide count, real units, multiple sources and MarkEnds are transported without constructing points in JS",async()=>{
   const f=create([curve("p"),curve("q")]);f.ui.start("Divide","","ft",chart);await tick();
@@ -134,16 +141,21 @@ it("rejects unavailable or foreign preview projections; an unrelated model edit 
   }
 });
 
+it("advertises PointCount and Degree only for the exact Rebuild",()=>{
+  expect(resolveCommandInput("Rebuild")?.options).toEqual({Count:"16"});
+  expect(resolveCommandInput("_Rebuild 8 2",undefined,{authority:"exactV2"})?.options).toEqual({PointCount:"8",Degree:"2"});
+});
+
 it("Rebuild routes to one native in-place edit with caller Count and Degree",async()=>{
   expect(isM2EditV2("Rebuild","Count=12 Degree=4")).toBe(true);
   const f=create();
   f.ui.start("Rebuild","Count=12 Degree=4","m",chart);
   f.ui.pick(curve("original"));
   await f.ui.finish();await tick();
-  expect(f.mode()?.options).toEqual({Count:"12",Degree:"4"});
+  expect(f.mode()?.options).toEqual({PointCount:"12",Degree:"4"});
   expect(f.execute).not.toHaveBeenCalled();
   expect(f.ui.text("Count=bad")).toBe(true);
-  expect(f.mode()?.options).toEqual({Count:"12",Degree:"4"});
+  expect(f.mode()?.options).toEqual({PointCount:"12",Degree:"4"});
   f.ui.text("Degree=5");await tick();
   const edit={type:"curve_edit",edits:[{operation:"rebuild_curves",sources:["original"],count:12,degree:5}]};
   expect(f.peek).toHaveBeenLastCalledWith(lease,edit);
@@ -165,25 +177,71 @@ it("admits only native ready curve displays of the same stable source IDs for Re
 
 it.each([
   ["Degree","2",10,2],
-  ["Count","12",12,3],
-  ["","8",8,3],
-] as const)("Rebuild %s directs a bare value to the right field and submits the verified edit once",async(option,value,count,degree)=>{
+  ["Degree","8",10,8],
+  ["Degree","9",10,9],
+  ["Degree","10",11,10],
+  ["Degree","11",12,11],
+  ["PointCount","12",12,3],
+  ["Count","8",8,3],
+  ["","6",6,3],
+] as const)("Rebuild %s previews a bare value without submitting",async(option,value,count,degree)=>{
   const f=create([curve("original")]);
   f.ui.start("Rebuild","","m",chart);await tick();
   f.paint.mockClear();
   if(option){
     f.mode()!.exactCurveConstruction!.text(option);
     expect(f.mode()!.prompt).toContain(option==="Degree"?"degree":"control point count");
-    expect(f.report).not.toHaveBeenCalledWith("error",expect.anything());
   }
   expect(f.peek).toHaveBeenCalledTimes(1);
   expect(f.paint).not.toHaveBeenCalled();
-  expect(f.execute).not.toHaveBeenCalled();
   f.mode()!.exactCurveConstruction!.text(value);await tick();
   const cmd={type:"curve_edit",edits:[{operation:"rebuild_curves",sources:["original"],count,degree}]};
   expect(f.peek).toHaveBeenLastCalledWith(lease,cmd);
+  expect(f.paint.mock.calls).toEqual([[ghost()]]);
+  expect(f.execute).not.toHaveBeenCalled();
+  await f.ui.finish();
   expect(f.execute.mock.calls).toEqual([[lease,cmd]]);
   expect(f.execute.mock.calls[0][1]).toBe(f.peek.mock.calls[1][1]);
+});
+
+it("Rebuild adjusts the companion option when changing one value, without altering an invalid explicit pair",async()=>{
+  const f=create([curve("original")]);
+  f.ui.start("Rebuild","_PointCount=4 _Degree=3","m",chart);await tick();
+  expect(f.peek).toHaveBeenCalledTimes(1);
+  f.ui.text("Degree=6");await tick();
+  expect(f.mode()?.options).toEqual({PointCount:"7",Degree:"6"});
+  f.ui.text("PointCount=3");await tick();
+  expect(f.mode()?.options).toEqual({PointCount:"3",Degree:"2"});
+  const current=f.mode();f.paint.mockClear();
+  f.ui.text("Count=2 Degree=3");await tick();
+  expect(f.mode()).toBe(current);
+  expect(f.paint).not.toHaveBeenCalled();
+  expect(f.execute).not.toHaveBeenCalled();
+  await f.ui.finish();
+  expect(f.execute.mock.calls[0][1]).toBe(f.peek.mock.calls[2][1]);
+  const g=create([curve("original")]);g.ui.start("Rebuild","8 2","m",chart);await tick();
+  expect(g.peek.mock.calls[0][1]).toMatchObject({edits:[{count:8,degree:2}]});
+  expect(g.execute).not.toHaveBeenCalled();
+});
+
+it("Rebuild keeps the prior shape during a slow edit and commits only the latest painted native candidate",async()=>{
+  const f=create([curve("original")]);
+  const draft=(n:number):M2Ghost=>({...ghost(),curves:[{representation:"line",entityId:"original",placement:chart,positions:[[0,0,0],[n,0,0]]}]});
+  f.peek.mockResolvedValueOnce(draft(10));
+  f.ui.start("Rebuild","","m",chart);await tick();
+  expect(f.paint).toHaveBeenLastCalledWith(draft(10));
+  let release!:(g:M2Ghost)=>void;
+  f.peek.mockImplementationOnce(()=>new Promise(r=>{release=r;}));
+  f.ui.text("PointCount=12");await tick();
+  f.peek.mockResolvedValueOnce(draft(14));f.ui.text("PointCount=14");
+  const accept=f.ui.finish();await tick();
+  expect(f.paint).toHaveBeenLastCalledWith(draft(10));
+  expect(f.execute).not.toHaveBeenCalled();
+  release(draft(12));await accept;
+  expect(f.paint).not.toHaveBeenCalledWith(draft(12));
+  expect(f.paint).toHaveBeenCalledWith(draft(14));
+  expect(f.execute.mock.calls[0][1]).toBe(f.peek.mock.calls[2][1]);
+  expect(f.paint.mock.invocationCallOrder[1]).toBeLessThan(f.execute.mock.invocationCallOrder[0]);
 });
 
 it("FilletCorners Radius keeps the rendered candidate until a valid radius is entered",async()=>{
@@ -201,6 +259,28 @@ it("FilletCorners Radius keeps the rendered candidate until a valid radius is en
   f.mode()!.exactCurveConstruction!.text("250 mm");await tick();
   const cmd={type:"replace_exact",edit:{operation:"fillet_corners",sources:["profile"],output_prefix:"new1",chart,radius:.25}};
   expect(f.peek).toHaveBeenLastCalledWith(lease,cmd);
+  expect(f.execute).not.toHaveBeenCalled();
+  await f.ui.finish();
   expect(f.execute.mock.calls).toEqual([[lease,cmd]]);
   expect(f.execute.mock.calls[0][1]).toBe(f.peek.mock.calls[1][1]);
+});
+
+
+it("cancels the active Rebuild from the command bar without leaving a ghost or viewport picker",async()=>{
+  const f=create([curve("original")]),picking=vi.fn();
+  const tool=createM2WorkbenchV2(f.ports,()=>undefined,picking);
+  tool.start("Rebuild","","m",chart);await tick();
+  const earlier=f.mode()!;
+  expect(f.paint).toHaveBeenLastCalledWith(ghost());
+  expect(picking).toHaveBeenCalledWith(true);
+  tool.text("PointCount=9");await tick();
+  earlier.exactDocumentCancel!();
+  expect(tool.active()).toBe(true);
+  expect(f.paint).toHaveBeenLastCalledWith(ghost());
+  f.mode()!.exactDocumentCancel!();await tick();
+  expect(tool.active()).toBe(false);
+  expect(picking).toHaveBeenLastCalledWith(false);
+  expect(f.paint).toHaveBeenLastCalledWith(undefined);
+  expect(f.mode()).toBeNull();
+  expect(f.execute).not.toHaveBeenCalled();
 });

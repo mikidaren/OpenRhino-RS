@@ -27,6 +27,7 @@ fn push_id(ids: &mut Vec<String>, value: &str) -> CliResult<()> {
 }
 
 pub(crate) fn run(args: &[String]) -> CliResult<Value> {
+    if args.iter().any(|arg|arg=="--workbench") {return crate::workbench_quantity_cli::run(args,"takeoff");}
     let (input, flags) = args
         .split_first()
         .filter(|(path, _)| !path.is_empty() && !path.starts_with("--"))

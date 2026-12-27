@@ -54,6 +54,17 @@ pub(super) fn spline_curve_xyz(
     uv: bool,
     xyz: impl Fn(u64) -> R<Vec3>,
 ) -> R<crate::NurbsCurve> {
+    spline_curve_xyz_mode(d, id, scale, uv, false, xyz)
+}
+
+pub(super) fn spline_curve_xyz_mode(
+    d: &Data,
+    id: u64,
+    scale: f64,
+    uv: bool,
+    allow_closed: bool,
+    xyz: impl Fn(u64) -> R<Vec3>,
+) -> R<crate::NurbsCurve> {
     let item = d.get(id)?;
     let (base, knots, weights) = if item.is("B_SPLINE_CURVE_WITH_KNOTS") {
         let a = item.args("B_SPLINE_CURVE_WITH_KNOTS", 9)?;
@@ -79,7 +90,7 @@ pub(super) fn spline_curve_xyz(
     check(
         deg > 0
             && deg < points.len()
-            && base[3].atom()? == ".F."
+            && (base[3].atom()? == ".F." || (allow_closed && base[3].atom()? == ".T."))
             && matches!(base[4].atom()?, ".F." | ".U."),
         "requires open B-Spline curve",
     )?;
@@ -103,11 +114,28 @@ pub(super) fn spline_curve_xyz(
             ))
         })
         .collect::<R<Vec<_>>>()?;
-    Ok(crate::NurbsCurve::new(deg, ks, cp, false)?)
+    Ok(crate::NurbsCurve::new(
+        deg,
+        ks,
+        cp,
+        base[3].atom()? == ".T.",
+    )?)
 }
 pub(super) fn write_curve(w: &mut Writer, c: &crate::NurbsCurve, uv: bool) -> R<u64> {
+    write_curve_mode(w, c, uv, false)
+}
+
+pub(super) fn write_curve_mode(
+    w: &mut Writer,
+    c: &crate::NurbsCurve,
+    uv: bool,
+    allow_closed: bool,
+) -> R<u64> {
     c.validate()?;
-    check(!c.closed, "closed spline trim requires explicit seam")?;
+    check(
+        allow_closed || !c.closed,
+        "closed spline trim requires explicit seam",
+    )?;
     let pts = c
         .control_points
         .iter()
@@ -124,7 +152,12 @@ pub(super) fn write_curve(w: &mut Writer, c: &crate::NurbsCurve, uv: bool) -> R<
         })
         .collect::<R<Vec<_>>>()?;
     let (m, k) = knot_lists(&c.knots);
-    let base = format!("{},({}),.UNSPECIFIED.,.F.,.U.", c.degree, refs(&pts));
+    let base = format!(
+        "{},({}),.UNSPECIFIED.,{},.U.",
+        c.degree,
+        refs(&pts),
+        if c.closed { ".T." } else { ".F." }
+    );
     let knots = format!("({m}),({k}),.UNSPECIFIED.");
     Ok(if c.control_points.iter().all(|x| x.weight == 1.) {
         w.put(format!("B_SPLINE_CURVE_WITH_KNOTS('',{base},{knots})"))

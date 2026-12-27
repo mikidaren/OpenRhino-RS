@@ -193,8 +193,13 @@ export function syncGumballGeometry(host:GeometryHost) {
   const gumballSizeOpt = finiteOr(host.options?.modelingAids.gumballSize, 0);
   g.setSize(gumballSizeOpt > 0 ? THREE.MathUtils.clamp(gumballSizeOpt, 0.4, 1.8) : 1);
   g.setTranslateSnap(aids.gridSnap && aids.gridSnapStep > 0 ? aids.gridSnapStep : null);
-  const rotSnapDeg = finiteOr(host.options?.modelingAids.orthoAngleDeg, 15);
-  g.setRotateSnap(aids.ortho ? THREE.MathUtils.degToRad(rotSnapDeg > 0 ? rotSnapDeg : 15) : null);
+  const rawOrthoDeg = finiteOr(host.options?.modelingAids.orthoAngleDeg, 45);
+  const rotSnapDeg = rawOrthoDeg > 0 ? rawOrthoDeg : 45;
+  g.setRotateSnap(aids.ortho ? THREE.MathUtils.degToRad(rotSnapDeg) : null);
+  // Default persisted orthoAngleDeg is 30°, which misses 45°. Shift-rotate
+  // snaps to 45°/90° by default while honoring explicit 90°/45°/15° choices.
+  const shiftRotDeg = rotSnapDeg === 90 || rotSnapDeg === 45 || rotSnapDeg === 15 ? rotSnapDeg : 45;
+  g.setShiftRotateSnap(THREE.MathUtils.degToRad(shiftRotDeg));
 
   if (interactiveSession) {
     g.setEnabled(false);

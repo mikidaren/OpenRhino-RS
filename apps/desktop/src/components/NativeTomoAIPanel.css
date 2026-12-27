@@ -23,3 +23,4 @@
 .native-tomoai__attachment>div:first-child{display:flex;justify-content:space-between;align-items:center;gap:4px}
 .native-tomoai__attachment>div:first-child button{padding:2px 6px}
 .native-tomoai__attachment label{margin:3px 0}
+.native-tomoai__source-warning{border:1px solid #c99a2e;border-radius:4px;padding:6px 8px}

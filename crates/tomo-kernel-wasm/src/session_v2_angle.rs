@@ -7,7 +7,7 @@ use std::fmt;
 use tomo_geom::Vec3;
 
 #[derive(Clone, Copy)]
-pub(super) struct AnglePointV2(Vec3);
+pub(super) struct AnglePointV2(pub(super) Vec3);
 
 impl<'de> Deserialize<'de> for AnglePointV2 {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {

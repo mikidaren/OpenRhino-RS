@@ -496,6 +496,7 @@ export class RhinoGumball {
   private sizeMultiplier = 1;
   private translateSnap: number | null = null;
   private rotateSnap: number | null = null;
+  private shiftRotateSnap: number = Math.PI / 4;
   private hoverKey = "";
   /* scratch objects (per-frame / per-move math, no allocation churn) */
   private readonly _v1 = new THREE.Vector3();
@@ -534,6 +535,10 @@ export class RhinoGumball {
 
   setRotateSnap(rad: number | null): void {
     this.rotateSnap = rad && rad > 1e-9 ? rad : null;
+  }
+
+  setShiftRotateSnap(rad: number | null): void {
+    this.shiftRotateSnap = rad && rad > 1e-9 ? rad : Math.PI / 4;
   }
 
   setCanExtrude(value: boolean): void {
@@ -1046,6 +1051,10 @@ export class RhinoGumball {
     window.addEventListener("pointermove", this.onDragPointerMove);
     window.addEventListener("pointerup", this.onDragPointerUp);
     window.addEventListener("pointercancel", this.onDragPointerUp);
+    if (handle.kind === "rotate") {
+      window.addEventListener("keydown", this.onDragKeyChange);
+      window.addEventListener("keyup", this.onDragKeyChange);
+    }
     if (handle.kind === "cut") this.opts.onCutChange?.({distance:0,ready:false});
     else this.opts.onDragStart?.(handle, e.altKey || e.ctrlKey, e.altKey);
   };
@@ -1119,15 +1128,7 @@ export class RhinoGumball {
       if (d > Math.PI) d -= 2 * Math.PI;
       else if (d < -Math.PI) d += 2 * Math.PI;
       drag.angleAccum += d;
-      const snapped =
-        this.rotateSnap !== null
-          ? this.snapValue(drag.angleAccum, this.rotateSnap)
-          : getGumballSettings().angleSnap
-            ? snapGumballAngle(drag.angleAccum)
-            : drag.angleAccum;
-      this._q1.setFromAxisAngle(drag.axisWorld,this.opts.mapPointerRotation?.(drag.angleAccum,snapped)??snapped);
-      this.opts.pivot.quaternion.copy(this._q1).multiply(drag.startQuat);
-      this.opts.onPreview?.(drag.handle);
+      this.applyRotateDrag(e.shiftKey);
     } else if (kind === "scale") {
       const s = this._v1.copy(hit).sub(drag.startPos).dot(drag.axisWorld);
       const rawFactor = THREE.MathUtils.clamp(
@@ -1153,11 +1154,36 @@ export class RhinoGumball {
     }
   };
 
+  private applyRotateDrag(shiftKey: boolean): void {
+    const drag = this.drag;
+    if (!drag || drag.handle.kind !== "rotate") return;
+    const effectiveSnap =
+      this.rotateSnap !== null
+        ? (shiftKey ? null : this.rotateSnap)
+        : (shiftKey ? this.shiftRotateSnap : null);
+    const snapped =
+      effectiveSnap !== null
+        ? this.snapValue(drag.angleAccum, effectiveSnap)
+        : (!shiftKey && getGumballSettings().angleSnap
+          ? snapGumballAngle(drag.angleAccum)
+          : drag.angleAccum);
+    this._q1.setFromAxisAngle(drag.axisWorld, this.opts.mapPointerRotation?.(drag.angleAccum, snapped) ?? snapped);
+    this.opts.pivot.quaternion.copy(this._q1).multiply(drag.startQuat);
+    this.opts.onPreview?.(drag.handle);
+  }
+
+  private onDragKeyChange = (e: KeyboardEvent): void => {
+    if (e.key === "Shift" && this.drag?.handle.kind === "rotate") {
+      this.applyRotateDrag(e.shiftKey);
+    }
+  };
+
   private onDragPointerUp = (e: PointerEvent): void => {
     const drag = this.drag;
     if (!drag) return;
     // Re-solve at the actual release coordinate; a last-good move is not authority.
     if ((drag.cut || drag.handle.surfaceExtrude || this.opts.exactSubGripActive?.() || this.exactExtrude&&drag.handle.kind==="extrude") && e.type === "pointerup") this.onDragPointerMove(e);
+    else if (drag.handle.kind === "rotate" && e.type === "pointerup") this.applyRotateDrag(e.shiftKey);
     if (!this.owner.end("gumball",e.pointerId)) return;
     if (e.type === "pointercancel") {
       this.cancelDrag();
@@ -1182,6 +1208,8 @@ export class RhinoGumball {
     window.removeEventListener("pointermove", this.onDragPointerMove);
     window.removeEventListener("pointerup", this.onDragPointerUp);
     window.removeEventListener("pointercancel", this.onDragPointerUp);
+    window.removeEventListener("keydown", this.onDragKeyChange);
+    window.removeEventListener("keyup", this.onDragKeyChange);
     this.opts.domElement.style.cursor = "";
     this.hoverKey = "";
     this.setHover(null);
@@ -1234,6 +1262,8 @@ export class RhinoGumball {
     window.removeEventListener("pointermove", this.onDragPointerMove);
     window.removeEventListener("pointerup", this.onDragPointerUp);
     window.removeEventListener("pointercancel", this.onDragPointerUp);
+    window.removeEventListener("keydown", this.onDragKeyChange);
+    window.removeEventListener("keyup", this.onDragKeyChange);
     this.opts.domElement.removeEventListener("pointerdown", this.onPointerDown);
     this.opts.domElement.removeEventListener("pointermove", this.onHoverPointerMove);
     this.opts.scene.remove(this.root);

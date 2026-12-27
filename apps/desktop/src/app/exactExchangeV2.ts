@@ -2,8 +2,9 @@ import {nativePickerV2,saveToPickedExportV2,type SaveReceiptV2} from "./saveExac
 import type {AppLanguage} from "../i18n";
 import type { KernelSessionV2TransportReceipt } from "../api/kernelSessionV2";
 
+export type IndustrialExportOptionsV2=Readonly<{format:"3dm"|"step"|"ifc"|"skp";version?:7|8;schema?:"ap214"|"ap242";ids?:readonly string[];unit?:"mm"|"cm"|"m"|"ft"|"in"}>;
 export type ExactExportOptionsV2 =
-  | Readonly<{format:"3dm";version:7|8}>
+  | IndustrialExportOptionsV2
   | Readonly<{format:"dxf";geometry:"model";ids?:readonly string[]}>
   | Readonly<{format:"svg"|"dxf";view:"top"|"bottom"|"front"|"back"|"left"|"right";sourceBody?:string}>;
 
@@ -12,13 +13,13 @@ type Owner = {
   controller:{canSave():boolean};
   client:{send(input:string):Promise<KernelSessionV2TransportReceipt>};
 };
-type Scope = {
+export type ExactExchangeScope = {
   active():Owner|undefined;
   current():Readonly<{documentId:string;revision:number}>|null|undefined;
 };
 type Save = (name:string, bytes:Uint8Array, mime:string)=>void;
-type Result = Readonly<SaveReceiptV2>;
-const mime = {"3dm":"application/octet-stream",svg:"image/svg+xml",dxf:"application/dxf"} as const;
+type Result = Readonly<SaveReceiptV2 & {omitted?:readonly {entityId:string;reason:string}[]}>;
+const mime = {"3dm":"application/octet-stream",svg:"image/svg+xml",dxf:"application/dxf",step:"application/step",ifc:"application/x-step",skp:"application/octet-stream"} as const;
 const MAX_BYTES=32*1024*1024;
 const fail = (code:string,message:string):Result=>({ok:false,code,message});
 const invalidFile = ()=>fail("invalidExportReply","The exact kernel returned an invalid export file.");
@@ -43,7 +44,8 @@ function filename(projectName:string,format:ExactExportOptionsV2["format"]):stri
   return base.toLowerCase().endsWith("."+format)?base:base+"."+format;
 }
 
-function decodeBytes(data:unknown,options:ExactExportOptionsV2):Uint8Array|undefined {
+type FileSignature = {format:"svg"|"dxf"}|IndustrialExportOptionsV2;
+function decodeBytes(data:unknown,options:FileSignature):Uint8Array|undefined {
   if(!data||typeof data!=="object")return;
   const {op,format,byteLength,bytesBase64}=data as Record<string,unknown>;
   if(op!=="export_exact"||format!==options.format||typeof byteLength!=="number"||
@@ -53,7 +55,9 @@ function decodeBytes(data:unknown,options:ExactExportOptionsV2):Uint8Array|undef
   try { binary=atob(bytesBase64); } catch { return; }
   if(binary.length!==byteLength)return;
   // Detect a mismatched payload before offering it with the requested extension.
-  if(options.format==="3dm" && (binary.length<32 || binary.slice(0,32)!=="3D Geometry File Format "+String(options.version*10).padStart(8," ")))return;
+  if(options.format==="3dm" && (binary.length<32 || binary.slice(0,32)!=="3D Geometry File Format "+String((options.version??8)*10).padStart(8," ")))return;
+  if((options.format==="step"||options.format==="ifc")&&(!binary.startsWith("ISO-10303-21;")||!binary.trimEnd().endsWith("END-ISO-10303-21;")))return;
+  if(options.format==="skp"&&!(binary.startsWith("SketchUp")||binary.startsWith("VFF")||binary.startsWith("\xff\xfe\xff\x0e")||binary.slice(0,64).replace(/\x00/g,"").includes("SketchUp")))return;
   if(options.format==="svg" && (!binary.startsWith('<?xml version="1.0"')||!binary.slice(0,200).includes("<svg ")||!binary.slice(-16).trimEnd().endsWith("</svg>")))return;
   if(options.format==="dxf" && (!/^0\r?\nSECTION\r?\n2\r?\nHEADER\r?\n/.test(binary)||!/(?:^|\n)0\r?\nEOF\s*$/.test(binary.slice(-16))))return;
   const bytes=new Uint8Array(byteLength);
@@ -64,7 +68,7 @@ function decodeBytes(data:unknown,options:ExactExportOptionsV2):Uint8Array|undef
 /** Export only an immutable, live exact document. No mesh fallback, checkpoint
  * re-import, authoring transaction, or fabricated document metadata. */
 export async function exportExactExchangeV2(
-  operation:Scope,options:ExactExportOptionsV2,projectName:string,saveOrLanguage:Save|AppLanguage="en",
+  operation:ExactExchangeScope,options:ExactExportOptionsV2,projectName:string,saveOrLanguage:Save|AppLanguage="en",
 ):Promise<Result> {
   const owner=operation.active(),lease=operation.current();
   if(!owner||!lease||owner.documentId!==lease.documentId||!owner.controller.canSave())
@@ -85,7 +89,15 @@ export async function exportExactExchangeV2(
     return fail(reply.error.code,detail);
   }
   if(reply.ok!==true)return invalidFile();
-  const bytes=decodeBytes(reply.result,options);
+  const receipt=await deliverExactExchangeFile(reply.result,options,projectName,current,saveOrLanguage);
+  const omitted=reply.result?.omitted;
+  return receipt.ok&&Array.isArray(omitted)?{...receipt,omitted:omitted.filter((r:unknown)=>r&&typeof r==="object"&&"entityId" in r&&"reason" in r)}:receipt;
+}
+
+/** A shared native picker / browser download, used for read-only exact model and drawing exports. */
+export async function deliverExactExchangeFile(result:unknown,options:FileSignature,projectName:string,
+    current:()=>boolean,saveOrLanguage:Save|AppLanguage="en"):Promise<Result> {
+  const bytes=decodeBytes(result,options);
   if(!bytes)return invalidFile();
   if(!current())return stale();
   const name=filename(projectName,options.format);

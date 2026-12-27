@@ -7,16 +7,15 @@ export function distanceReport(from: Point, to: Point, length: number, units: Rh
   return `Distance: ${formatMeasurement(length, 1, units)} — ${formatCoordinateTriple(from, units)} → ${formatCoordinateTriple(to, units)}`;
 }
 
-/** Named Distance endpoints are absolute world XYZ. Bare coordinates retain
- * this command's existing metres convention, independent of display units. */
-function explicitWorldEndpoints(raw:string):{from:Point;to:Point}|null {
+/** Named Distance endpoints are absolute world XYZ. The caller may provide document units for native named input; legacy defaults to metres. */
+function explicitWorldEndpoints(raw:string,units:RhinoUnitSystem="m"):{from:Point;to:Point}|null {
   const tokens=raw.trim().replace(/\s*([=,])\s*/g,"$1").split(/\s+/);
   if(tokens.length!==2) return null;
   const points=new Map<string,Point>();
   for(const token of tokens) {
     const match=/^(from|to)=(.*)$/i.exec(token);
     if(!match) return null;
-    const key=match[1].toLowerCase(), xyz=match[2].split(",").map(s=>parseModelLength(s));
+    const key=match[1].toLowerCase(), xyz=match[2].split(",").map(s=>parseModelLength(s,units));
     if(points.has(key) || xyz.length!==3 || xyz.some(v=>v===null)) return null;
     points.set(key,xyz as Point);
   }
@@ -26,8 +25,8 @@ function explicitWorldEndpoints(raw:string):{from:Point;to:Point}|null {
 
 /** Exact documents forward authored points to the current Rust session.
  * Not a CPlane mapper, viewport pick interpreter, or distance calculation. */
-export function exactDistanceInputV2(raw:string) {
-  const points=explicitWorldEndpoints(raw);
+export function exactDistanceInputV2(raw:string,units:RhinoUnitSystem="m") {
+  const points=explicitWorldEndpoints(raw,units);
   if(!points)return null;
   const world=([x,y,z]:Point)=>Object.freeze({x,y,z});
   return Object.freeze({kind:"distance" as const,start:world(points.from),end:world(points.to)});

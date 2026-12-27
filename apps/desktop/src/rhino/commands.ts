@@ -125,6 +125,11 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     options: [opt("From", "vec3", "0,0,0"), opt("To", "vec3", "10,0,0")],
     interactive: true,
   }),
+  c({ name: "LineBothSides", aliases: [], category: "Curve", interactive: true }),
+  c({ name: "LineVertical", aliases: [], category: "Curve", interactive: true }),
+  c({ name: "LineAngled", aliases: [], category: "Curve", interactive: true }),
+  c({ name: "LineBisector", aliases: [], category: "Curve", interactive: true }),
+  c({ name: "LineFourPoint", aliases: [], category: "Curve", interactive: true }),
   c({
     name: "Polyline", aliases: ["PL"], category: "Curve",
     interactive: true,
@@ -821,6 +826,10 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "ExportSTEP", aliases: ["Export"], category: "File",
+  }),
+  c({name:"ExportSelected",aliases:[],category:"File",summary:"Export selected native model objects"
+  }),
+  c({name:"ExportIFC",aliases:["ExportIFC4"],category:"File",summary:"Export native IFC4 geometry"
   }),
   c({
     name: "ExportIGES", aliases: ["ExportIges"], category: "File",
@@ -2075,6 +2084,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "RailRevolve", aliases: [], category: "Solid", options: [opt("Angle", "number", "360"), opt("Axis", "vec3", "0,0,1"), opt("Origin", "vec3", "0,0,0"), opt("Segments", "number", "24")] }),
   c({ name: "Rebuild", aliases: [], category: "Curve", options: [opt("Count", "number", "16")] }),
   c({ name: "Render", aliases: [], category: "Render", options: [] }),
+  c({ name: "RotateFace", aliases: ["RotFace"], category: "Solid", options: [opt("Angle", "number", "15"), opt("Axis", "string", ""), opt("Pivot", "vec3", "0,0,0")] }),
   c({ name: "Rib", aliases: [], category: "Solid", options: [opt("Thickness", "number", "0.8"), opt("Direction", "string", "y")] }),
   c({ name: "ShrinkTrimmedSrf", aliases: [], category: "Solid", options: [opt("Factor", "number", "0.9")] }),
   c({ name: "SimplifyCrv", aliases: [], category: "Curve", options: [opt("Tolerance", "number", "0.1")] }),
@@ -2571,7 +2581,7 @@ const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, E
   ["Divide",{summary:"Place exact points on selected curves by count or spacing",prompt:"Divide: select curves and press Enter, choose Segments or Length and MarkEnds, then confirm.",options:[]}],
   ["ExtrudeCrv",{summary:"Extrude a selected exact curve",prompt:"ExtrudeCrv — select the curve, then pick a height or enter a distance.",options:[exactOption("Solid","bool")]}],
   ["Offset",{extraAliases:["O"],summary:"Create an exact offset copy of the selected curve",prompt:"Offset — select the curve, set Distance or ThroughPoint, then pick the side.",options:[exactOption("Distance","number"),exactOption("ThroughPoint","bool")]}],
-  ["Make2D",{summary:"Export a certified orthographic drawing with visible and hidden lines",prompt:"Make2D [Format=SVG|DXF] [View=Top|Bottom|Front|Back|Left|Right]",options:[exactOption("Format","string"),exactOption("View","string")]}],
+  ["Make2D",{summary:"Project native objects into visible, hidden and section layers; export SVG or DXF",prompt:"Make2D [View=Current|4View|Top|Front|Right|Isometric|Perspective|Bottom|Back|Left] [Scale=1:100] [Unit=mm|cm|m|ft|in] [Hidden=Yes|No] [Tangents=Yes|No] [SourceLayers=Yes|No] [Format=SVG|DXF]",options:[exactOption("View","string"),exactOption("Scale","string"),exactOption("Unit","string"),exactOption("Hidden","bool"),exactOption("Tangents","bool"),exactOption("SourceLayers","bool"),exactOption("Section","string"),exactOption("Format","string")]}],
   ["Export3DM",{summary:"Export native Rhino objects with their layer, material and block information",prompt:"Export3DM [Version=7|8] — preserves certified native document metadata.",options:[exactOption("Version","number")]}],
   ["FilletEdge",{summary:"Round selected exact edges",prompt:"FilletEdge: choose edges, enter Radius (e.g. 200mm), and confirm the native preview.",options:[exactOption("Radius","number")]}],
   ["ChamferEdge",{summary:"Bevel selected exact edges",prompt:"ChamferEdge: choose edges, enter Distance (e.g. 200mm), and confirm the native preview.",options:[exactOption("Distance","number")]}],
@@ -2597,10 +2607,17 @@ const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, E
     prompt: name+" — click the first solid, Shift-click the second, then run the command.",
   }] as const),
   ["ExportSTEP", {
-    summary: "Export the selected exact body or sheet in AP242 or AP214",
-    prompt: "ExportSTEP — select one exact body or sheet. Default AP242; optionally enter Schema=AP214.",
-    options: [exactOption("Schema","string")],
+    summary: "Export native model geometry in AP242 or AP214",
+    prompt: "ExportSTEP — export the whole native model. To export a selection, use ExportSelected Format=STEP. Default AP242; Schema=AP214 is also available.",
+    options: [exactOption("Schema","string"),exactOption("Unit","string")],
   }],
+  ["Rebuild", {
+    summary: "Rebuild curves to a point count and degree",
+    prompt: "Rebuild — select curves, set PointCount and Degree, then press Enter to accept the preview.",
+    options: [opt("PointCount", "number", "10"), opt("Degree", "number", "3")],
+  }],
+  ["ExportSelected", {summary:"Export the selected native objects",prompt:"ExportSelected — select objects, then choose Format=3DM, STEP, IFC or SKP.",options:[exactOption("Format","string"),exactOption("Unit","string")]}],
+  ["ExportIFC", {summary:"Export native IFC4 geometry with engineering attributes",prompt:"ExportIFC — export the model as IFC4. ExportSelected Format=IFC exports only the selected objects.",options:[exactOption("Unit","string")]}],
   ["Split", {
     summary: "Split selected exact curves or bodies and retain all pieces",
     prompt: "Split: select targets and press Enter, select cutters or points, then press Enter. Explicit plane: Split Point=1000mm,0,0 Normal=1,0,0.",
@@ -2668,9 +2685,9 @@ const exactOffsetSolid=c({name:"OffsetSolid",aliases:[],category:"Solid",
   summary:"Offset selected exact solids",prompt:"OffsetSolid — select bodies, enter a signed distance, then review preview.",
   options:[exactOption("Distance","number")]});
 const exactMassProperties = c({
-  name:"MassProperties", aliases:[], category:"Analysis",
-  summary:"Read the Rust-certified area, volume, centroid and bounds of one exact body",
-  prompt:"MassProperties — select one whole exact body, then run without arguments.",
+  name:"MassProperties", aliases:["MassProps"], category:"Analysis",
+  summary:"Read native area, volume, lengths and quantities",
+  prompt:"MassProperties — select objects or subobjects, then run without arguments.",
 });
 const advancedCommands = [
   c({name:"Plane3Point",aliases:[],category:"Solid",summary:"Exact rectangular plane from two edge corners and a point on the opposite side",prompt:"Plane3Point — pick the two ends of the edge, then the opposite side."}),
@@ -2682,7 +2699,7 @@ const advancedCommands = [
   c({name:"SplitHeightfieldByPlane",aliases:[],category:"Solid",summary:"Split and cap a certified roof face by an exact plane",prompt:"Ctrl+Shift-click the roof face, then the planar cutter face. Press Enter."}),
   c({name:"DoorwayDifference",aliases:[],category:"Boolean",summary:"Subtract a through-cutter from a wall at floor level",prompt:"Click the wall, then its exact cutter. Enter performs a general Boolean difference."}),
   c({name:"ExportNative3DM",aliases:[],category:"File",summary:"Export native Rhino .3dm",prompt:"ExportNative3DM [Version=7|8]. Open a native .3dm file first.",options:[exactOption("Version","number")]}),
-  ...["Make2DSVG","Make2DDXF"].map(name=>c({name,aliases:[],category:"Drafting",summary:"Export exact visible and hidden lines",prompt:name+" [View=Top|Bottom|Front|Back|Left|Right]",options:[exactOption("View","string")]})),
+  ...["Make2DSVG","Make2DDXF"].map(name=>c({name,aliases:[],category:"Drafting",summary:"Export layered native drawing at scale",prompt:name+" [View=Current|4View|Top|Front|Right|Isometric|Perspective|Bottom|Back|Left] [Scale=1:100] [Unit=mm|cm|m|ft|in] [Hidden=Yes|No]",options:[exactOption("View","string"),exactOption("Scale","string"),exactOption("Unit","string"),exactOption("Hidden","bool"),exactOption("Tangents","bool"),exactOption("SourceLayers","bool"),exactOption("Section","string")]})),
 ];
 const exactCurveCommands = [
   c({name:"NurbsCurve",aliases:[],category:"Curve",summary:"Create an exact weighted spline",prompt:"NurbsCurve — Degree= Knots=… Controls=x,y,z,w|… [Closed=true|false].",options:[exactOption("Degree","number"),exactOption("Knots","string"),exactOption("Controls","string"),exactOption("Closed","bool")]}),
@@ -2701,7 +2718,7 @@ export function rhinoCommandCatalog(context?: RhinoCommandContext): readonly Rhi
     const { extraAliases, ...copy } = details;
     return { ...spec, ...copy, options: details.options, interactive: undefined,
       aliases: extraAliases ? [...spec.aliases, ...extraAliases] : spec.aliases };
-  }), exactOffsetFace, exactCutOpening, exactMassProperties, exactOffsetSolid, ...exactCurveCommands, ...advancedCommands];
+  }), exactOffsetFace, exactCutOpening, exactMassProperties, c({name:"Takeoff",aliases:["BOQ"],category:"Analysis",summary:"Native quantity report by layer, material and component",prompt:"Takeoff — selected objects or the visible model."}), exactOffsetSolid, ...exactCurveCommands, ...advancedCommands];
 }
 
 function normalizeToken(token: string): string {

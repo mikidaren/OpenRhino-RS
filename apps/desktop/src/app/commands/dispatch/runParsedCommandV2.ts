@@ -15,6 +15,7 @@ import type { createExactInteractionSelectionV2 } from "../../exactInteractionSe
 import { resolveExactBatchSelectionV2 } from "../../exactBatchTargetsV2";
 import {isExactSolidFeatureV2,isExactEdgeFeatureV2} from "../../exactSolidFeatureV2";
 import {isExactSolidBatchFeatureV2} from "../../exactSolidBatchFeatureV2";
+import {isExactFaceCommandV2} from "../../exactFaceCommandToolV2";
 import { isExactPrimitiveV2,type ExactPrimitiveNameV2 } from "../../exactPrimitiveV2";
 import { isExactSurfaceFeatureV2 } from "../../exactSurfacePickToolV2";
 import { isExactCurveConstructionV2 } from "../../exactCurveConstructionV2";
@@ -323,7 +324,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     return;
   }
   if(name==="ExtrudeContour")return exactContour.start(raw,!!parsed.inMacro||!!ownsAiSession); if(isExactPrimitiveV2(name))return runExactPrimitiveV2(name,raw,!!parsed.inMacro||!!ownsAiSession,ownsAiSession).then(()=>{});
-  if(locked&&(isExactEdgeFeatureV2(name)||isExactSolidBatchFeatureV2(name))){
+  if(locked&&(isExactEdgeFeatureV2(name)||isExactSolidBatchFeatureV2(name)||isExactFaceCommandV2(name))){
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
     if(!rhino||parsed.inMacro||ownsAiSession||interactiveSessionRef.current){
       log("info",name+": use the native Rhino selection and preview.");return;

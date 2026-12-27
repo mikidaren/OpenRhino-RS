@@ -45,8 +45,9 @@ fn curve<'a>(session: &'a KernelSessionV2, id: &str) -> &'a NurbsCurve {
 }
 
 #[test]
-fn close_authored_rational_and_interpolated_curves_previews_and_preserves_the_source_locus() {
-    for doc in ["close-authored-rational-cubic", "close-authored-interpolated-cubic"] {
+fn close_authored_curves_preview_and_preserve_the_source_locus() {
+    for doc in ["close-authored-rational-cubic", "close-authored-interpolated-cubic",
+        "close-authored-unclamped-cubic", "close-authored-4097-pole-curve"] {
         let mut r = KernelDocumentRegistryV2::default();
         let mut rpc = |q| call(&mut r, doc, q);
         assert_eq!(rpc(json!({"op":"open"}))["ok"], true);
@@ -63,8 +64,17 @@ fn close_authored_rational_and_interpolated_curves_previews_and_preserves_the_so
             }}));
             assert_eq!(fitting["ok"], true, "{fitting}");
             fitting["result"]["command"].clone()
+        } else if doc.contains("4097") {
+            let controls=(0..=4096).map(|i|[f64::from(i)/16.,f64::from(i%2),0.,1.])
+                .collect::<Vec<_>>();
+            let mut knots=vec![0.];
+            knots.extend((0..=4096).map(|i|f64::from(i)/4096.));
+            knots.push(1.);
+            json!({"type":"nurbs_curve","id":"original","degree":1,"knots":knots,"controls":controls,"closed":false})
         } else {
-            json!({"type":"nurbs_curve","id":"original","degree":3,"knots":[0.,0.,0.,0.,0.125,0.625,1.,1.,1.,1.],
+            let knots=if doc.contains("unclamped") {[-2.,-1.,-0.25,0.,0.125,0.625,1.,1.25,2.,3.]}
+                else {[0.,0.,0.,0.,0.125,0.625,1.,1.,1.,1.]};
+            json!({"type":"nurbs_curve","id":"original","degree":3,"knots":knots,
                 "controls":[[0.,0.,4.,1.5],[2.,-1.,5.,0.75],[4.,0.,6.,1.75],[8.,4.,3.,0.875],[7.,8.,3.,1.],[2.,9.,5.,1.25]],
                 "closed":false})
         };
@@ -114,15 +124,25 @@ fn close_authored_rational_and_interpolated_curves_previews_and_preserves_the_so
         assert!(cold.entity(&EntityIdV2("original".into())).is_none());
         assert!(closed.closed);
         assert_eq!(closed.degree, original.degree);
-        assert_eq!(original.control_points, &closed.control_points[..original.control_points.len()]);
-        assert_eq!(&original.knots[..original.knots.len()-1], &closed.knots[..original.knots.len()-1]);
-        for i in 0..=100 {
-            let u = f64::from(i)/100.;
-            assert_eq!(original.evaluate(u), closed.evaluate(u));
+        if doc.contains("unclamped") {
+            assert_eq!(closed.knots[..=closed.degree],[0.;4]);
+            assert_ne!(closed.control_points[0].pos,original.control_points[0].pos);
+            for i in 0..=100 {
+                let u=f64::from(i)/100.;
+                assert!(original.evaluate(u).distance(closed.evaluate(u))<1e-9);
+            }
+        } else {
+            assert_eq!(original.control_points, &closed.control_points[..original.control_points.len()]);
+            assert_eq!(&original.knots[..original.knots.len()-1], &closed.knots[..original.knots.len()-1]);
+            for i in 0..=100 {
+                let u=f64::from(i)/100.;
+                assert_eq!(original.evaluate(u),closed.evaluate(u));
+            }
         }
         assert_eq!(closed.evaluate(0.), closed.evaluate(2.));
-        let end = original.evaluate(1.);
-        let chord = original.evaluate(0.) - end;
+        let end=closed.evaluate(1.);
+        let chord=closed.evaluate(0.)-end;
+        assert!(end.distance(original.evaluate(1.))<1e-9);
         for i in 1..100 {
             let delta = closed.evaluate(1. + f64::from(i)/100.) - end;
             assert!(delta.cross(chord).length() < 1e-12);

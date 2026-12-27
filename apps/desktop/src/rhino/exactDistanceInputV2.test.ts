@@ -45,3 +45,15 @@ it("uses the existing same-lease read-only v2 query contract and rejects later o
 it("preserves coincident explicit points for Rust, where zero is a valid distance",()=>{
   expect(exactDistanceInputV2("From=0,0,0 To=0,0,0")).toEqual({kind:"distance",start:{x:0,y:0,z:0},end:{x:0,y:0,z:0}});
 });
+it("uses document units for native named Distance when supplied, including equivalent metres and feet",()=>{
+  const from={x:0,y:0,z:0};
+  expect(exactDistanceInputV2("From=0,0,0 To=3000,4000,0","mm")).toEqual({kind:"distance",start:from,end:{x:3,y:4,z:0}});
+  expect(exactDistanceInputV2("From=0,0,0 To=3,4,0","m")).toEqual({kind:"distance",start:from,end:{x:3,y:4,z:0}});
+  const ft=exactDistanceInputV2("From=0,0,0 To=3ft,4ft,0","mm")!;
+  const bareFt=exactDistanceInputV2("From=0,0,0 To=3,4,0","ft")!;
+  expect(bareFt).toEqual(ft);
+  const sameMetres=exactDistanceInputV2("From=0,0,0 To=9.84251968503937,13.12335958005249,0","ft")!;
+  expect(sameMetres.end.x).toBeCloseTo(3,12);
+  expect(sameMetres.end.y).toBeCloseTo(4,12);
+  expect(explicitDistance("From=0,0,0 To=3,4,0")?.length).toBe(5);
+});

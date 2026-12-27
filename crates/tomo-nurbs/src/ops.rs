@@ -3,7 +3,7 @@
 //! curve extraction, and differential (Gaussian / mean / principal)
 //! surface curvature analysis.
 
-use crate::basis::{basis_funs, find_span};
+use crate::basis::{basis_funs, clamped_uniform_knots, find_span};
 use crate::{ControlPoint, NurbsCurve, NurbsError, NurbsResult, NurbsSurface};
 use tomo_geom::Vec3;
 
@@ -530,7 +530,7 @@ fn arc_length_resample(curve: &NurbsCurve, count: usize, distinct_closed: bool) 
 }
 
 /// Global interpolation of `points` at the given `degree`
-/// (`1..=7`, clamped to `points.len() - 1`): chord-length
+/// (clamped to `1..points.len()`): chord-length
 /// parameters, Piegl knot averaging, clamped knots over `[0, 1]`.
 fn global_interpolate_open(points: &[Vec3], degree: usize) -> NurbsResult<NurbsCurve> {
     let n = points.len();
@@ -540,7 +540,7 @@ fn global_interpolate_open(points: &[Vec3], degree: usize) -> NurbsResult<NurbsC
     if points.iter().any(|p| !finite_vec(*p)) {
         return Err(invalid("interpolation points must be finite"));
     }
-    let p = degree.clamp(1, 7).min(n - 1);
+    let p = degree.clamp(1, n - 1);
     let mut increments: Vec<f64> = points.windows(2).map(|w| w[0].distance(w[1])).collect();
     if increments.iter().any(|d| !d.is_finite() || *d <= 0.0) {
         increments = vec![1.0; n - 1];
@@ -809,6 +809,120 @@ pub fn nurbs_blend_curves(
     )
 }
 
+pub(crate) const REBUILD_MAX_DEGREE: usize = 11;
+
+/// Least-squares fit with exactly fixed endpoints. Samples arrive in knot
+/// order, so each new row and the rows already in its Givens QR have no
+/// support beyond its last basis index. The upper factor has only degree
+/// superdiagonals, and the solve never squares the condition number.
+fn approximate_curve_clamped(
+    samples: &[Vec3],
+    degree: usize,
+    count: usize,
+) -> NurbsResult<NurbsCurve> {
+    let knots = clamped_uniform_knots(count, degree);
+    let width = degree + 1;
+    let interior = count - 2;
+    let mut upper = vec![0.0_f64; interior * width];
+    let mut rhs = vec![Vec3::zero(); interior];
+    let mut row = vec![0.0; width];
+    let start = samples[0];
+    let end = samples[samples.len() - 1];
+    let steps = samples.len() - 1;
+
+    for (i, &point) in samples.iter().enumerate().take(steps).skip(1) {
+        let t = i as f64 / steps as f64;
+        let span = find_span(count - 1, degree, t, &knots);
+        let basis = basis_funs(span, t, degree, &knots);
+        let first_basis = span - degree;
+        let first = first_basis.max(1);
+        let last = span.min(count - 2);
+        let mut value = point;
+        for (offset, weight) in basis.into_iter().enumerate() {
+            let j = first_basis + offset;
+            if j == 0 {
+                value = value - start.scale(weight);
+            } else if j == count - 1 {
+                value = value - end.scale(weight);
+            } else {
+                row[j - first] = weight;
+            }
+        }
+        for j in first..=last {
+            let a = row[j - first];
+            if a == 0.0 {
+                continue;
+            }
+            let r = (j - 1) * width;
+            let diagonal = upper[r];
+            let scale = diagonal.max(a.abs());
+            let x = diagonal / scale;
+            let y = a / scale;
+            let norm = (x * x + y * y).sqrt();
+            let (c, s) = (x / norm, y / norm);
+            upper[r] = scale * norm;
+            for k in j + 1..=last {
+                let b = upper[r + k - j];
+                let w = row[k - first];
+                upper[r + k - j] = c * b + s * w;
+                row[k - first] = c * w - s * b;
+            }
+            let b = rhs[j - 1];
+            rhs[j - 1] = b.scale(c) + value.scale(s);
+            value = value.scale(c) - b.scale(s);
+        }
+    }
+
+    for i in (0..interior).rev() {
+        let r = i * width;
+        let mut value = rhs[i];
+        for j in i + 1..(i + width).min(interior) {
+            value = value - rhs[j].scale(upper[r + j - i]);
+        }
+        let diagonal = upper[r];
+        if diagonal == 0.0 {
+            return Err(invalid("Rebuild approximation has a singular basis"));
+        }
+        rhs[i] = value.scale(1.0 / diagonal);
+    }
+    let cps = std::iter::once(start)
+        .chain(rhs)
+        .chain(std::iter::once(end))
+        .map(ControlPoint::unweighted)
+        .collect();
+    NurbsCurve::new(degree, knots, cps, false)
+}
+
+/// Native Rebuild uses an endpoint-clamped fit, including both seam samples
+/// when the source is closed. The session owns the requested pole count.
+pub(crate) fn rebuild_curve_clamped(
+    curve: &NurbsCurve,
+    degree: usize,
+    count: usize,
+) -> NurbsResult<NurbsCurve> {
+    curve.validate()?;
+    if degree <= 7 {
+        return global_interpolate_open(&arc_length_resample(curve, count, false), degree);
+    }
+
+    // Interpolating one point per pole can oscillate dramatically between
+    // samples at high degree. Fit an oversampled source in local coordinates
+    // instead, with uniform knots and exact endpoint constraints.
+    let origin = curve.control_points[0].pos;
+    let mut local = curve.clone();
+    for cp in &mut local.control_points {
+        cp.pos = cp.pos - origin;
+    }
+    let samples = arc_length_resample(&local, count * 16 + 1, false);
+    let mut fitted = approximate_curve_clamped(&samples, degree, count)?;
+    for cp in &mut fitted.control_points {
+        cp.pos = cp.pos + origin;
+    }
+    fitted.control_points[0].pos = curve.start_point();
+    fitted.control_points[count - 1].pos = curve.end_point();
+    Ok(fitted)
+}
+
 /// Rebuild `curve` at the given `degree` (`1..=7`, clamped to
 /// `ctrl_count - 1`) with `ctrl_count` control points: the curve
 /// is resampled at uniform arc length and a global NURBS curve
@@ -830,7 +944,7 @@ pub fn nurbs_rebuild_curve(
         global_interpolate_closed(&points, degree)
     } else {
         let points = arc_length_resample(curve, ctrl_count, false);
-        global_interpolate_open(&points, degree)
+        global_interpolate_open(&points, degree.min(7))
     }
 }
 

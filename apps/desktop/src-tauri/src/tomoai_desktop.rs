@@ -4,7 +4,7 @@
 mod host;
 use crate::kernel_session_v2_host::{AgentSource, NativeKernelSessionV2};
 pub(crate) use host::TomoAiDesktopHost;
-use host::{unavailable, AttachRequest, ConfirmRequest, StartRequest};
+use host::{unavailable, AttachRequest, AttachmentTransferRequest, ConfirmRequest, StartRequest};
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 fn host(app: &AppHandle) -> Result<tauri::State<'_, TomoAiDesktopHost>, String> {
@@ -50,6 +50,35 @@ pub(crate) async fn tomoai_desktop_attach(
     blocking(move || host(&app)?.attach(request)).await
 }
 #[tauri::command]
+pub(crate) async fn tomoai_desktop_attachment_transfer(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    request: AttachmentTransferRequest,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.attachment_transfer(request)).await
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_read_dwg_overlay(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    attachment_id: String,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.read_dwg_overlay(&attachment_id)).await
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_copy_dwg_layer(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    attachment_id: String,
+    layer: String,
+    units: Option<String>,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.copy_dwg_layer(&attachment_id, &layer, units.as_deref())).await
+}
+#[tauri::command]
 pub(crate) async fn tomoai_desktop_inspect_dwg_reference(
     app: AppHandle,
     window: tauri::WebviewWindow,
@@ -58,6 +87,15 @@ pub(crate) async fn tomoai_desktop_inspect_dwg_reference(
 ) -> Result<Value, String> {
     require_main(&window)?;
     blocking(move || host(&app)?.inspect_dwg_reference(&attachment_id, units.as_deref())).await
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_read_reference_progress(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    attachment_id: String,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.read_dwg_reference_progress(&attachment_id)).await
 }
 #[tauri::command]
 pub(crate) async fn tomoai_desktop_compare_dwg_reference_sheets(

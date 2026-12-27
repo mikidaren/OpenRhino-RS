@@ -163,6 +163,8 @@ mod mixed_witness;
 mod session_prepare;
 #[path = "session_super_line.rs"]
 mod session_super_line;
+#[path = "session_exchange_import.rs"]
+mod session_exchange_import;
 #[path = "session_edge_features.rs"]
 mod session_edge_features;
 #[path = "session_solid_features.rs"]
@@ -450,7 +452,7 @@ fn checked_placement(placement: RigidPlacement) -> Result<RigidPlacement> {
     Ok(placement)
 }
 
-fn distance(start: Vec3, end: Vec3) -> Result<f64> {
+pub(super) fn distance(start: Vec3, end: Vec3) -> Result<f64> {
     let d = end - start;
     let metres = d.x.hypot(d.y).hypot(d.z);
     if [start.x, start.y, start.z, end.x, end.y, end.z, metres]
@@ -741,7 +743,7 @@ impl KernelSessionV2 {
         command: KernelCommandV2,
     ) -> Result<KernelOutputV2> {
         self.check_revision(expected)?;
-        if matches!(&command, KernelCommandV2::Import3dmDocument { .. }) {
+        if matches!(&command, KernelCommandV2::Import3dmDocument { .. } | KernelCommandV2::ImportExchangeDocument { .. }) {
             // The viewport preview exposes geometry records only and cannot
             // faithfully preview a new static document assembly.
             return Err(KernelSessionErrorV2::NotPreviewable);
