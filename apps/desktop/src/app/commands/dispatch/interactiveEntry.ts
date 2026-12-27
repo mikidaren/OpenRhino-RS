@@ -92,10 +92,10 @@ export function routeInteractiveEntry(ports: InteractiveEntryPorts, input: Inter
 
   if (polarAxis?.error) { log("error",polarAxis.error); return; }
   const polarPick = name==="ArrayPolar" && /^axis\s*=\s*(cplane|worldz)$/i.test(parsed.rawArgs.trim());
-  const centerArcPick = name==="ArcCenter" && !parsed.inMacro &&
+  const centerArcPick = (name==="ArcCenter"||name==="Pie") && !parsed.inMacro &&
     (!parsed.hasExplicitArgs || /^direction\s*=\s*(cw|ccw)$/i.test(parsed.rawArgs.trim()));
-  if(name==="ArcCenter"&&!centerArcPick){
-    log("error","ArcCenter: start the viewport tool with no arguments, or Direction=CW/CCW.");
+  if((name==="ArcCenter"||name==="Pie")&&!centerArcPick){
+    log("error",`${name}: start the viewport tool with no arguments, or Direction=CW/CCW.`);
     return;
   }
   const dotPick = name === "Dot" && !parsed.inMacro && (!options.Point || !options.Text?.trim());

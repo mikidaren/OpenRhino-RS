@@ -141,6 +141,8 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
   let v2Ready=false,v2Displayed:SketchPullV2Receipt|undefined,pressV2Frame:object|undefined;
   let v2Options:ExactPushPullOptionsV2|undefined,confirmQueued=false,pressPane:CameraPreset|undefined,pressKey="";
   let v2PaintKey="";
+  const lastDistance: Partial<Record<RegionOperation, number>> = {};
+  let armedAt = 0, armedPoint: Point | undefined;
   const rhino=()=>view.profile?.()==="rhino";
   let tool: Tool | undefined, region:ArmedRectangleRegion|undefined, mode:RegionOperation|undefined, press: PointerEvent | undefined, frame = 0;
   let target: { face?: SubObjectSelection; source?: TriMeshData; v2?: {bodyId:string;frame:object}; start?: Point; distance: (r:Ray)=>number|null; key: string } | undefined;
@@ -164,6 +166,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     cancelAnimationFrame(frame);
     paintLease.invalidate();
     numeric="";numericDirty=false;confirmQueued=false;v2Options=undefined;pressPane=undefined;pressKey="";v2PaintKey="";
+    armedAt = 0; armedPoint = undefined;
     if (press) {
       view.owner.end("canvas", press.pointerId);
       if (canvas.hasPointerCapture(press.pointerId)) canvas.releasePointerCapture(press.pointerId);
@@ -186,6 +189,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
   }
   function confirm() {
     if (!current())return;
+    const confirmedMode = mode;
     if(exactV2) {
       if(exactConfirming)return;
       if(pending||numericDirty||!v2Displayed){confirmQueued=true;return;}
@@ -197,23 +201,39 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
         return;
       }
       const owned=exactV2;
+      const dist = v2Displayed.distance;
       exactConfirming=true;
       void owned.confirm(v2Displayed).then(ok=>{
         if(exactV2!==owned)return;
-        if(ok)exactV2=undefined;
+        if(ok){
+          if(confirmedMode&&Number.isFinite(dist)&&dist!==0)lastDistance[confirmedMode]=dist;
+          exactV2=undefined;
+        }
         end();
       },()=>{if(exactV2===owned)end();});
     } else if(pending||numericDirty)return;
     else if(exactRegion) {
       if(!regionDisplayed||exactConfirming)return;
       const owned=exactRegion;
+      const dist = regionDisplayed.distance;
       exactConfirming=true;
-      void owned.confirm(regionDisplayed).finally(()=>{
+      void owned.confirm(regionDisplayed).then(ok=>{
+        if(ok&&confirmedMode&&Number.isFinite(dist)&&dist!==0)lastDistance[confirmedMode]=dist;
+      }).finally(()=>{
         if(exactRegion===owned)end();
       });
     } else if(region) {
-      if(regionDisplayed&&(region.confirm(regionDisplayed)||region.closed))end();
-    } else if(displayed&&tool?.confirm(displayed))end();
+      if(regionDisplayed){
+        const dist = regionDisplayed.distance;
+        const ok = region.confirm(regionDisplayed);
+        if(ok&&confirmedMode&&Number.isFinite(dist)&&dist!==0)lastDistance[confirmedMode]=dist;
+        if(ok||region.closed)end();
+      }
+    } else if(displayed&&tool?.confirm(displayed)){
+      const dist = displayed.kind === "shell" ? displayed.distance : undefined;
+      if(confirmedMode&&dist!==undefined&&Number.isFinite(dist)&&dist!==0)lastDistance[confirmedMode]=dist;
+      end();
+    }
   }
   function paint(distance:number|null, typed:boolean) {
     if(!target||(!region&&!tool&&!exactRegion&&!exactV2)||exactConfirming)return;
@@ -254,6 +274,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
       void selectedExact.preview(distance).then(sample=>{
         if(!valid()||pending||numericDirty||!current()||exactRegion!==selectedExact)return;
         if(!sample){
+          confirmQueued=false;
           if(typed)view.hint("Enter a valid box height change · Esc cancels","请输入有效的盒体高度改变量 · Esc 取消");
           else distanceHint();
           return;
@@ -263,6 +284,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
           regionDisplayed=sample;
           if(typed)view.hint(`Typed preview (${numeric}) · Enter to confirm · Esc cancels`,`数字预览（${numeric}）· Enter 确认 · Esc 取消`,sample.distance);
           else view.hint("Click or Enter to confirm · Esc cancels","单击或 Enter 确认 · Esc 取消",sample.distance);
+          if(confirmQueued)confirm();
         },sampled??target?.start);
       });
       return;
@@ -272,6 +294,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     const mesh=regionSample?.mesh??(sample?.kind==="shell"?sample.mesh:undefined);
     view.clear();
     if(!mesh) {
+      confirmQueued=false;
       if(typed)view.hint(`Height: ${numeric} · enter a valid nonzero length`,`高度：${numeric} · 请输入有效的非零长度`);
       else distanceHint();
       return;
@@ -286,6 +309,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
       const amount=regionSample?.distance??(sample?.kind==="shell"?sample.distance:undefined);
       if(typed)view.hint(`Typed preview (${numeric}) · Enter to confirm · Esc cancels`,`数字预览（${numeric}）· Enter 确认 · Esc 取消`,amount);
       else view.hint("Click or Enter to confirm · Esc cancels","单击或 Enter 确认 · Esc 取消",amount);
+      if(confirmQueued)confirm();
     },sampled??target?.start);
   }
   function tick() {
@@ -319,6 +343,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     if(!lease)return false;
     tool?.cancel();tool=undefined;exactV2=lease;
     target={v2:{bodyId:hit.pick.bodyId,frame:ownerFrame},start,distance,key:view.key(false,start)};
+    if(start){armedAt=(start as SketchPullPoint & {timeStamp?:number}).timeStamp??0;armedPoint=start;}
     if(v2Options?.distance!==undefined&&Number.isFinite(v2Options.distance)&&v2Options.distance!==0){
       numeric=String(v2Options.distance)+"m";numericDirty=true;confirmQueued=true;
     }
@@ -435,6 +460,15 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     if(v2Ready&&((view.paneAt&&pressPane!==view.paneAt(e))||!sameSketchPullView(pressKey,view.key(false,e))))return;
     swallowDoubleClick = true;
     if (target) {
+      const repeat = mode ? lastDistance[mode] : undefined;
+      const elapsed = armedPoint ? e.timeStamp - armedAt : Infinity;
+      if (!sampled && !numeric && !exactConfirming && repeat !== undefined && Number.isFinite(repeat) && repeat !== 0 &&
+          armedPoint && delta(e, armedPoint) < 5 && elapsed >= 0 && elapsed <= 450) {
+        confirmQueued = true;
+        sampled = e;
+        paint(repeat, false);
+        return;
+      }
       if(exactV2){
         if(!numeric&&(!sampled||delta(sampled,e)>=2)){pending=e;v2Displayed=undefined;paintLease.invalidate();}
         confirm();
@@ -467,7 +501,8 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
           ()=>exact&&mode==="centerPull"&&sameSketchPullView(key,view.key()));
         if(distance&&lease){
           exact=true;tool?.cancel();tool=undefined;
-          exactRegion=lease;target={...hit,start:e,distance,key};distanceHint();
+          exactRegion=lease;target={...hit,start:e,distance,key};
+          armedAt=e.timeStamp;armedPoint=e;distanceHint();
         }else hintExactFace();
         return;
       }
@@ -490,7 +525,8 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
         a&&pullProjection({normal:next.normal,centroid:[a.x,a.y,a.z]},ray,!!view.parseDistance);
       if(distance) {
         region=next;tool?.cancel();tool=undefined;
-        target={source:front.source,start:e,distance,key:view.key()};paint(null,false);return;
+        target={source:front.source,start:e,distance,key:view.key()};
+        armedAt=e.timeStamp;armedPoint=e;paint(null,false);return;
       }
       next.cancel();
     }
@@ -505,6 +541,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
       try {
         if (tool.select(hit.source)) {
           target = { ...hit, start:e, distance, key:view.key() };
+          armedAt=e.timeStamp;armedPoint=e;
           distanceHint();
           return;
         }
@@ -528,6 +565,8 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
   window.addEventListener("blur",end);
   function dispose() {
     end();
+    delete lastDistance.centerPull;
+    delete lastDistance.offset;
     canvas.removeEventListener("keydown",key);
     canvas.removeEventListener("pointerdown",down,true);
     canvas.removeEventListener("pointermove",move,true);

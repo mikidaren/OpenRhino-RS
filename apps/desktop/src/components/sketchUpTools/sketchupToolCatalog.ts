@@ -58,7 +58,7 @@ export const SKETCHUP_MAIN_TOOL_GROUPS:SketchupToolGroup[]=[
     cmd("arcCenter",["Center arc","圆心弧"],"ArcCenter",undefined,["Pick center, start and end direction on the construction plane.","在施工平面依次拾取圆心、起点与末端方向。"]),
     cmd("arc",["2-point arc","两点圆弧"],"Arc","A",["Pick start, end, then bulge point.","依次拾取起点、终点和弧上点。"]),
     cmd("arcThree",["3-point arc","三点圆弧"],"Arc",undefined,["Pick start, point on arc, then end.","依次拾取起点、弧上中间点与终点。"],"_StartPoint _ThroughPoint"),
-    off("pie",["Pie","扇形"],["The pie sector tool is not connected.","尚未接入闭合扇形。"]),
+    cmd("pie",["Pie","扇形"],"Pie",undefined,["Pick center, start and end direction on the construction plane to draw a closed pie sector.","在施工平面依次拾取圆心、起点与末端方向绘制闭合扇形。"]),
   ]},
   {id:"edit",name:["Editing","编辑"],tools:[
     cmd("move",["Move","移动"],"Move","M"),

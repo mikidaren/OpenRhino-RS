@@ -163,6 +163,10 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     options: [opt("Direction", "string", "CCW")],
   }),
   c({
+    name: "Pie", aliases: ["PieArc", "Sector"], category: "Curve",
+    options: [opt("Direction", "string", "CCW")],
+  }),
+  c({
     name: "Rectangle", aliases: ["Rec", "Rect"], category: "Curve",
     options: [
       opt("Width", "number", "10"),
