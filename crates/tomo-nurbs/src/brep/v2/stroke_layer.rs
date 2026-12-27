@@ -57,7 +57,12 @@ impl Binding {
             mergeable,
         }))
     }
-    pub fn apply(self, session: &KernelSessionV2, edit: &mut EntityEdit) -> Result<()> {
+    pub fn apply(
+        self,
+        session: &KernelSessionV2,
+        edit: &mut EntityEdit,
+        children: &BTreeMap<(EntityIdV2, String), Vec<String>>,
+    ) -> Result<()> {
         let old = session.document.as_ref().unwrap();
         let mut graph = old.graph().clone();
         let mut live: BTreeSet<_> = session.entities.keys().cloned().collect();
@@ -94,13 +99,39 @@ impl Binding {
                 });
             }
         }
+        // New trims share their parent's surface chart. Inherit authored face
+        // overrides by lineage, never by comparing sampled display geometry.
+        if !children.is_empty() && !graph.materials.is_empty() {
+            let objects: BTreeMap<_, _> = graph
+                .objects
+                .iter()
+                .filter_map(|row| match &row.geometry {
+                    Geometry::SessionEntity { id } => Some((&row.id, id)),
+                    _ => None,
+                })
+                .collect();
+            for material in &mut graph.materials {
+                let mut inherited = vec![];
+                for (object, face) in &material.face_bindings {
+                    let Some(&id) = objects.get(object) else {
+                        continue;
+                    };
+                    if let Some(ids) = children.get(&(id.clone(), face.clone())) {
+                        inherited.extend(ids.iter().map(|f| (object.clone(), f.clone())));
+                    }
+                }
+                material.face_bindings.extend(inherited);
+            }
+        }
         let candidate = ValidatedDocumentV2::build(graph)?;
         session.check_document_id_reservation(candidate.graph())?;
         verify_live_bindings(&candidate, &live)?;
         edit.document_before = Some(old.clone());
         edit.document = Some(Arc::new(candidate));
         edit.document_mutation = true;
-        edit.document_batch = true;
+        // Material inheritance needs full command replay. Ordinary row-only
+        // changes still use the standard batch validator.
+        edit.document_batch = old.graph().materials == edit.document.as_ref().unwrap().graph().materials;
         Ok(())
     }
 }

@@ -36,7 +36,18 @@ pub(super) fn partition(
     sheets: &[Sheet],
     parts: &Partition,
     stroke: &str,
+    cuts: Vec<Vec3>,
+) -> Result<BrepBodyV2> {
+    partition_with_children(source, sheets, parts, stroke, cuts, |_, _| {})
+}
+
+pub(super) fn partition_with_children(
+    source: &BrepBodyV2,
+    sheets: &[Sheet],
+    parts: &Partition,
+    stroke: &str,
     mut cuts: Vec<Vec3>,
+    mut child: impl FnMut(&FaceId, &FaceId),
 ) -> Result<BrepBodyV2> {
     let mut out = source.clone();
     out.loops.clear();
@@ -98,6 +109,7 @@ pub(super) fn partition(
             let mut face = original.clone();
             if k != 0 {
                 face.id = FaceId(fresh());
+                child(&original.id, &face.id);
                 let shell = out
                     .shells
                     .iter_mut()

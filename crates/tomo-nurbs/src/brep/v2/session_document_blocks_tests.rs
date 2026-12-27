@@ -1972,3 +1972,70 @@ fn pencil_definition_closes_across_commands_and_keeps_an_independent_definition(
     s.execute(Cmd::Redo {}).unwrap();
     assert_eq!(s.document_graph().unwrap(), &after);
 }
+
+#[test]
+fn heal_painted_divider_keeps_area_winner_and_replays_both_bindings() {
+    use crate::brep::v2::command::{EdgeTargetV2, KernelCommandV2 as Cmd};
+    for x in [1., 3., 5.] {
+        let mut source = KernelSessionV2::new("draw").unwrap();
+        let pt = |x,y| Vec3::new(x,y,0.);
+        let p = [pt(0.,0.),pt(6.,0.),pt(6.,6.),pt(0.,6.),pt(0.,0.)];
+        for (i,(start,end)) in p.windows(2).map(|w|(w[0],w[1]))
+            .chain([(pt(x,0.),pt(x,6.))]).enumerate() {
+            source.execute(Cmd::SuperLine { id:e(&format!("line{i}")), start,end,layer:None,object_id:None }).unwrap();
+        }
+        let (id, entity) = source.entities().next().unwrap();
+        let body = entity.body().unwrap();
+        let lhs = |f:&crate::brep::v2::Face| {
+            let outer = body.loops.iter().find(|l|Some(&l.id)==f.outer_loop.as_ref()).unwrap();
+            outer.coedges.iter().any(|cid|{
+                let c = body.coedges.iter().find(|c|&c.id==cid).unwrap();
+                let edge = body.edges.iter().find(|edge|edge.id==c.edge).unwrap();
+                let v = body.vertices.iter().find(|v|v.id==edge.start).unwrap();
+                body.placement.world_point(v.position).unwrap().x==0.
+            })
+        };
+        let winner = if x==3. { body.faces.iter().min_by_key(|f|&f.id).unwrap() }
+            else { body.faces.iter().find(|f|lhs(f)==(x>3.)).unwrap() };
+        let target = EdgeTargetV2 { body:body.id.clone(),edge:body.coedges.iter().find(|c|c.twin.is_some()).unwrap().edge.clone() };
+        let mut g = graph();
+        g.objects[0].geometry = DocumentGeometryV2::SessionEntity{id:id.clone()};
+        let mut paint = atomic_block_scene().0.materials.remove(0);
+        for (i,f) in body.faces.iter().enumerate(){
+            paint.id=u(20+i as u32);
+            paint.name=format!("Paint{i}");
+            paint.diffuse=[(i*120) as u8,110,120,0];
+            paint.face_bindings=vec![(u(2),f.id.0.clone())];
+            g.materials.push(paint.clone());
+        }
+        let mut s = open(g.clone(),vec![entity.clone()]);
+        s.execute(Cmd::HealEdge{target}).unwrap();
+        assert_eq!(s.body(id).unwrap().faces[0].id,winner.id);
+        let after = s.document_graph().unwrap();
+        for (a,b) in after.materials.iter().zip(&g.materials) {
+            if b.face_bindings[0].1==winner.id.0 { assert_eq!(a,b); }
+            else { assert!(a.face_bindings.is_empty()); }
+        }
+        let mut cold = KernelSessionV2::import_checkpoint_json("cold-painted",&s.export_checkpoint_json().unwrap()).unwrap();
+        cold.execute(Cmd::Undo{}).unwrap();
+        assert_eq!(cold.document_graph().unwrap(),&g);
+        cold.execute(Cmd::Redo{}).unwrap();
+        assert_eq!(cold.document_graph().unwrap(),after);
+        cold.execute(Cmd::SuperLine{
+            id:e("cut-again"), start:pt(0.,2.),end:pt(6.,2.),
+            layer:Some(u(1)),object_id:Some(u(61)),
+        }).unwrap();
+        let split = cold.body(id).unwrap();
+        assert_eq!(split.faces.len(), 2);
+        let material = cold.document_graph().unwrap().materials.iter()
+            .find(|m|!m.face_bindings.is_empty()).unwrap();
+        assert_eq!(material.face_bindings.len(), 2);
+        for f in &split.faces {
+            assert_eq!(f.surface,winner.surface);
+            assert!(material.face_bindings.contains(&(u(2),f.id.0.clone())));
+        }
+        let mut reopened = KernelSessionV2::import_checkpoint_json("cold-trims",&cold.export_checkpoint_json().unwrap()).unwrap();
+        reopened.execute(Cmd::Undo{}).unwrap();
+        assert_eq!(reopened.document_graph(),Some(after));
+    }
+}

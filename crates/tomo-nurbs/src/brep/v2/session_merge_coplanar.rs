@@ -12,7 +12,10 @@ impl KernelSessionV2 {
         self.check_exact_edit_access(std::slice::from_ref(&key))?;
         let edited = topology::merge_at(self.body(&key)?, GEOMETRY_TOLERANCE, Some(&target.edge))?
             .ok_or_else(|| edit::parameter("edge", "Choose an internal divider between two coplanar faces."))?;
-        self.update_body(&key, edited.body, edited.evolution)
+        let Some(edit) = self.update_body(&key, edited.body, edited.evolution)? else {
+            return Ok(None);
+        };
+        self.finish_preserving_feature_graph(edit)
     }
 
 

@@ -76,6 +76,8 @@ pub(super) fn apply(
         layer: Some(root.layer.clone()),
         object_id: Some(object_id),
     })?;
+    g.materials
+        .clone_from(&draft.document_graph().unwrap().materials);
     let mut updated = BTreeMap::new();
     let mut additions = Vec::new();
     for row in &draft.document_graph().unwrap().objects {

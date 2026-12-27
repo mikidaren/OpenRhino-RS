@@ -152,14 +152,43 @@ struct Acc {
     removed_edges: Set<EdgeId>,
     merged: Vec<MergedTopology>,
 }
+// Integrate each oriented trim in one common plane. Inner loops subtract.
+// A local erasure preserves the dominant face's identity, chart and paint.
+fn dominant_face(src: &BrepBodyV2, k: &Links, fs: &Set<usize>, first: usize) -> R<usize> {
+    let chart = support(&src.faces[first]).unwrap().0;
+    let mut best = first;
+    let mut largest = D::ZERO;
+    for &i in fs {
+        let f = &src.faces[i];
+        let mut area = D::ZERO;
+        for lid in f.outer_loop.iter().chain(&f.inner_loops) {
+            for cid in &src.loops[k.loops[lid]].coedges {
+                let (a, b, _) = uv_pair(src, k, k.uses[cid], chart)?;
+                area = area.add(determinant(a, b)?)?;
+            }
+        }
+        if area.significand < 0 {
+            area = D::ZERO.sub(area)?;
+        }
+        let delta = area.sub(largest)?.significand;
+        if delta > 0 || (delta == 0 && f.id < src.faces[best].id) {
+            largest = area;
+            best = i;
+        }
+    }
+    Ok(best)
+}
+
 fn group(
     src: &BrepBodyV2,
     out: &mut BrepBodyV2,
     k: &Links,
     fs: &Set<usize>,
     acc: &mut Acc,
+    local: bool,
 ) -> R<()> {
-    let seed = *fs.first().ok_or_else(|| fail("empty group"))?;
+    let first = *fs.first().ok_or_else(|| fail("empty group"))?;
+    let seed = if local { dominant_face(src, k, fs, first)? } else { first };
     let survivor = &src.faces[seed];
     let chart = support(survivor)
         .ok_or_else(|| fail("nonplanar survivor"))?
@@ -364,7 +393,7 @@ pub(super) fn merge_at(b:&BrepBodyV2,t:f64,edge:Option<&EdgeId>)->R<Option<edit:
                 stack.extend(adj[j].iter().copied());
             }
         }
-        group(b, &mut out, &k, &fs, &mut acc)?;
+        group(b, &mut out, &k, &fs, &mut acc, edge.is_some())?;
     }
     out.faces.retain(|x| !acc.removed_faces.contains(&x.id));
     for s in &mut out.shells {

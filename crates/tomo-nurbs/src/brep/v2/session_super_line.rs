@@ -491,18 +491,25 @@ impl KernelSessionV2 {
             }
         }
         let mut records = vec![];
+        let mut children = BTreeMap::new();
         for key in partition
             .keys()
             .map(|i| sheets[*i].id.clone())
             .collect::<BTreeSet<_>>()
         {
             let source = self.body(&key)?;
-            let body = sew::partition(
+            let body = sew::partition_with_children(
                 source,
                 &sheets,
                 &partition,
                 &id.0,
                 cuts.remove(&key).unwrap_or_default(),
+                |from, to| {
+                    children
+                        .entry((key.clone(), from.0.clone()))
+                        .or_insert_with(Vec::new)
+                        .push(to.0.clone());
+                },
             )?;
             self.check_new_topology(source, &body)?;
             records.push(RecordDelta {
@@ -544,7 +551,7 @@ impl KernelSessionV2 {
             });
         }
         if let Some(binding) = binding {
-            binding.apply(self, &mut edit)?
+            binding.apply(self, &mut edit, &children)?
         }
         Ok(Some(edit))
     }
