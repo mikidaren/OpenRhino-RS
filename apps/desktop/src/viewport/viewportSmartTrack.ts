@@ -181,7 +181,7 @@ export function createViewportSmartTrack(host: ViewportSmartTrackHost) {
     // Each active anchor owns two unit meshes. Retain them as the pointer
     // moves, including when the camera changes scale or direction.
     for (const child of [...group.children]) {
-      if (child instanceof THREE.Mesh && Number(child.name.split("_").at(-1)) < points.length) continue;
+      if (child instanceof THREE.Mesh && Number(child.name.slice(child.name.lastIndexOf("_")+1)) < points.length) continue;
       group.remove(child);
       disposeObject(child);
     }
