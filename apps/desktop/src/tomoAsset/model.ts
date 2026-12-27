@@ -10,11 +10,7 @@ export type Model = {
   triangles?: number;
   stepParts?: number;
 };
-export async function digest(bytes: ArrayBuffer) {
-  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (n) =>
-    n.toString(16).padStart(2, "0"),
-  ).join("");
-}
+export { digest } from "./digest";
 let renderer: T.WebGLRenderer | undefined;
 function preview(root: T.Group, box: T.Box3) {
   renderer ??= new T.WebGLRenderer({ alpha: true, antialias: true });
