@@ -12,6 +12,7 @@ mod linear;
 pub(super) mod rational;
 #[path = "session_exact_split_points.rs"]
 mod points;
+pub(super) use points::clamp_spline_ends;
 #[path = "session_exact_join_sheets.rs"]
 mod sheets;
 #[path = "session_wire_cut.rs"]
@@ -113,6 +114,10 @@ fn invalid(reason: &str) -> KernelSessionErrorV2 {
 fn distinct(ids: &[EntityIdV2]) -> bool {
     ids.iter().collect::<BTreeSet<_>>().len() == ids.len()
 }
+pub(super) fn trim_nurbs_with_lines(c: &crate::NurbsCurve, cutters: &[&Curve3D], picks: &[Vec3]) -> Result<Vec<Curve3D>> {
+    points::trim_nurbs_with_lines(c,cutters,picks)
+}
+
 pub(super) type Part = (Vec<EntityIdV2>, Vec<KernelEntityV2>, Vec<DocumentIdV2>);
 
 impl KernelSessionV2 {
@@ -256,9 +261,17 @@ impl KernelSessionV2 {
                                 }
                                 points::split_line(curve, &coords)?
                             } else {
-                                session_curve_edit::replacement::split_curves(
-                                    curve, &knives, &coords, chart,
-                                )?
+                                match session_curve_edit::replacement::split_curves(curve, &knives, &coords, chart) {
+                                    Err(KernelSessionErrorV2::Geometry(BrepV2Error::UnsupportedGeometry { .. }))
+                                        if matches!(curve, Curve3D::NurbsCurve { .. })
+                                            && knives.iter().all(|c| matches!(c, Curve3D::Line { .. })) =>
+                                    {
+                                        let Curve3D::NurbsCurve { curve } = curve else { unreachable!() };
+                                        RigidPlacement::try_from(tomo_geom::Plane::from(chart)).map_err(BrepV2Error::from)?;
+                                        points::split_nurbs_with_lines(curve,&knives,&coords)?
+                                    }
+                                    other => other?,
+                                }
                             };
                             pieces
                                 .into_iter()

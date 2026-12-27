@@ -12,7 +12,7 @@ mod duplicate_border;
 use std::collections::BTreeSet;
 use std::f64::consts::PI;
 use tomo_geom::{Plane,Vec3};
-use tomo_nurbs::{ControlPoint, NurbsCurve};
+use tomo_nurbs::{curve::{InterpolationKnotStyle, InterpolationTangent}, ControlPoint, NurbsCurve};
 use tomo_nurbs::brep::v2::{
     command::{EntityIdV2, FaceTargetV2, KernelCommandV2, KernelEntityV2},
     session::{ArchitectDivisionV2, KernelSessionV2},
@@ -38,6 +38,8 @@ enum Feature {
         sources: Vec<EntityIdV2>, output_prefix: String, division: ArchitectDivisionV2, mark_ends: bool,
     },
     CurvePoints { body_id: BodyId, points: Vec<Vec3>, mode: point_curves::Mode, degree: Option<usize>, closed: bool },
+    OpenInterpCurve { body_id: BodyId, points: Vec<Vec3>, knot_style: Option<InterpolationKnotStyle>, start_tangent: Option<InterpolationTangent>,
+        end_tangent: Option<InterpolationTangent> },
     Ellipse { body_id: BodyId, frame: Plane, radius_x: f64, radius_y: f64 },
     SpiralCurve { body_id: BodyId, frame: Plane, radius_start: f64, radius_end: f64, height: f64, turns: f64, tolerance: f64 },
     DupEdge { body_id: BodyId, source: EntityIdV2, edge_id: tomo_nurbs::brep::v2::EdgeId },
@@ -65,7 +67,7 @@ pub(crate) fn prepare_surface_feature(session:&KernelSessionV2, raw:&str) -> Res
     let feature:Feature=serde_json::from_str(raw).map_err(|e|e.to_string())?;
     let body_id=match &feature {
         Feature::DivideStations{..}=>None,
-        Feature::CurvePoints{body_id,..}|Feature::Ellipse{body_id,..}|Feature::Revolve{body_id,..}|Feature::Sweep1{body_id,..}|Feature::Sweep2{body_id,..}
+        Feature::CurvePoints{body_id,..}|Feature::OpenInterpCurve{body_id,..}|Feature::Ellipse{body_id,..}|Feature::Revolve{body_id,..}|Feature::Sweep1{body_id,..}|Feature::Sweep2{body_id,..}
         |Feature::DupEdge{body_id,..}|Feature::DupBorder{body_id,..}|Feature::SpiralCurve{body_id,..}|Feature::ExtrudeCurve{body_id,..}|Feature::OffsetCurve{body_id,..}
         |Feature::PlanarSrfCurves{body_id,..}|Feature::LoftCurves{body_id,..}
         |Feature::ProjectCurve{body_id,..}|Feature::PullCurve{body_id,..}=>Some(body_id)
@@ -83,7 +85,10 @@ pub(crate) fn prepare_surface_feature(session:&KernelSessionV2, raw:&str) -> Res
             session.prepare_divide_stations_at(session.revision(), &sources, &output_prefix, &division, mark_ends)
                 .map_err(|e| e.to_string())?,
         Feature::CurvePoints { body_id, points, mode, degree, closed } =>
-            point_curves::prepare(EntityIdV2(body_id.0), points, mode, degree, closed)? ,
+            point_curves::prepare(EntityIdV2(body_id.0), points, mode, degree, closed, None, [None; 2])?,
+        Feature::OpenInterpCurve { body_id, points, knot_style, start_tangent, end_tangent } =>
+            point_curves::prepare(EntityIdV2(body_id.0), points, point_curves::Mode::Interpolate,
+                None, false, knot_style, [start_tangent, end_tangent])?,
         Feature::Ellipse { body_id, frame, radius_x, radius_y } =>
             ellipse(EntityIdV2(body_id.0), frame, radius_x, radius_y)?,
         Feature::SpiralCurve { body_id, frame, radius_start, radius_end, height, turns, tolerance } =>

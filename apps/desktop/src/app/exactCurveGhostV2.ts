@@ -1,7 +1,8 @@
 import type { Pt } from "./types";
+import type { ExactInterpolationOptionsV2 } from "./exactSurfacePickToolV2";
 
 type XYZ={x:number;y:number;z:number};
-type Request={points:XYZ[];mode:"controls"|"interpolate";degree?:number;closed:boolean};
+type Request={points:XYZ[];mode:"controls"|"interpolate";degree?:number;closed:boolean}&ExactInterpolationOptionsV2;
 type Sampler=(request:Request)=>Promise<XYZ[]|undefined>;
 let loaded:Promise<typeof import("tomo-body-wasm")>|undefined;
 async function sample(request:Request,current?:()=>boolean):Promise<XYZ[]|undefined>{
@@ -122,15 +123,16 @@ export function sampleInterpCurveV2(points:readonly Pt[],samples=65):XYZ[]|undef
  * shown. A delayed completion can repaint but never replace the session or
  * mutate any committed geometry. */
 export function createPointCurveGhostV2(points:readonly Pt[],mode:Request["mode"],degree?:number,
-    {sampler=sample,closed=false}:{sampler?:Sampler;closed?:boolean}={}){
-  const useSyncFallback=sampler===sample;
+    {sampler=sample,closed=false,interpolation={}}:{sampler?:Sampler;closed?:boolean;interpolation?:ExactInterpolationOptionsV2}={}){
+  const explicit=!!(interpolation.knotStyle||interpolation.startTangent||interpolation.endTangent);
+  const useSyncFallback=sampler===sample&&!explicit;
   const accepted=closed?withoutCurveSeamV2(points):points;
   const closedInterpolation=mode==="interpolate"&&closed;
   let cursor:Pt|undefined, sampled:XYZ[]|undefined, generation=0;
   let acceptedSamples:XYZ[]|undefined, acceptedPending=false;
   function request(proposed:readonly Pt[],current:()=>boolean){
     const effectiveDegree=mode==="controls"&&degree!==undefined?Math.min(degree,proposed.length-1):degree;
-    const input={points:proposed.map(xyz),mode,degree:effectiveDegree,closed};
+    const input={points:proposed.map(xyz),mode,degree:effectiveDegree,closed,...interpolation};
     return sampler===sample?sample(input,current):sampler(input);
   }
   function proposedFor(point:Pt):readonly Pt[]|undefined{
@@ -159,12 +161,12 @@ export function createPointCurveGhostV2(points:readonly Pt[],mode:Request["mode"
       }).catch(()=>{if(mine===generation){sampled=undefined;repaint();}});
     },
     prepareAccepted(repaint:()=>void,current:()=>boolean){
-      if(!closedInterpolation||accepted.length<4||acceptedPending||acceptedSamples)return;
+      if((!closedInterpolation&&!explicit)||accepted.length<(closedInterpolation?4:2)||acceptedPending||acceptedSamples)return;
       acceptedPending=true;
       void request(accepted,current).then(result=>{
         if(!result||!current())return;
         acceptedSamples=result;repaint();
-      }).catch(()=>{/* No approximate closed fit replaces the native samples. */})
+      }).catch(()=>{/* No approximate fit replaces native closed or optioned samples. */})
         .finally(()=>{acceptedPending=false;});
     },
     invalidate(){++generation;cursor=undefined;sampled=undefined;},

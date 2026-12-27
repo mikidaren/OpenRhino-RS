@@ -182,6 +182,12 @@ pub enum KernelOffsetCornerV2 {
     Sharp,
     Round,
 }
+impl Default for KernelOffsetCornerV2 {
+    fn default() -> Self { Self::Sharp }
+}
+impl KernelOffsetCornerV2 {
+    fn is_sharp(&self) -> bool { *self == Self::Sharp }
+}
 impl From<KernelOffsetCornerV2> for OffsetCorner2D {
     fn from(v: KernelOffsetCornerV2) -> Self {
         match v {
@@ -189,6 +195,12 @@ impl From<KernelOffsetCornerV2> for OffsetCorner2D {
             KernelOffsetCornerV2::Round => Self::Round,
         }
     }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KernelOffsetCapV2 {
+    Flat,
+    Round,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -453,6 +465,11 @@ pub enum KernelCurveEditV2 {
         /// Fixed-distance native line only; left then right of source traversal.
         #[serde(default, skip_serializing_if = "is_false")]
         both_sides: bool,
+        #[serde(default, skip_serializing_if = "KernelOffsetCornerV2::is_sharp")]
+        corner: KernelOffsetCornerV2,
+        /// Join both offset rails as a single closed outline, not a pair receipt.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cap: Option<KernelOffsetCapV2>,
         output_prefix: EntityIdV2,
     },
     #[serde(rename = "extend_picked")]

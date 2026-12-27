@@ -2,6 +2,12 @@
 //! chooses an interval, endpoint or side only: no sampled coordinate is ever
 //! used as a Trim/Extend intersection or as a fitted output control point.
 use super::*;
+#[path = "round_plane_depth.rs"]
+mod round_plane_depth;
+#[path = "round_closed_offset.rs"]
+mod round_closed_offset;
+#[path = "offset_curve_cap.rs"]
+mod cap;
 #[path = "session_curve_pick_graph.rs"]
 mod graph;
 
@@ -175,6 +181,266 @@ fn signed_side(curves: &[Curve2D], pick: P) -> Result<f64> {
         )),
     }
 }
+// Check actual nonadjacent support contacts; arcs crossing the phase seam
+// are split only for the event solver, never tessellated.
+fn simple_rounded_rails(parts:&[Curve2D],closed:bool)->Result<()> {
+    use crate::brep::v2::curve_2d::curve_events::{intersect_curves,PairEvents};
+    let finite=|curve| match curve {
+        Curve2D::Arc{center,radius,min,max,sense} if max>TAU => vec![
+            Curve2D::Arc{center,radius,min,max:TAU,sense},
+            Curve2D::Arc{center,radius,min:0.,max:max-TAU,sense},
+        ],
+        _=>vec![curve],
+    };
+    let boxes=closed.then(||parts.iter().copied().map(cap::bounds).collect::<Vec<_>>());
+    for (i,&a) in parts.iter().enumerate() {
+        for (j,&b) in parts.iter().enumerate().skip(i+2) {
+            if closed && i==0 && j+1==parts.len() {continue;}
+            if let Some(b)=&boxes {
+                if (0..2).any(|k|b[i][1][k]<b[j][0][k]||b[j][1][k]<b[i][0][k]) {continue;}
+            }
+            for a in finite(a) {for b in finite(b) {
+                let overlap=match intersect_curves(a,b)? {
+                    PairEvents::Points(hits)=>!hits.is_empty(),
+                    PairEvents::SharedSupport=>match (a,b) {
+                        (Curve2D::Line{start:p,end:q},Curve2D::Line{start:r,end:s})=>{
+                            let k=usize::from((p[1]-q[1]).abs()>(p[0]-q[0]).abs());
+                            p[k].min(q[k]).max(r[k].min(s[k]))<=p[k].max(q[k]).min(r[k].max(s[k]))
+                        }
+                        (Curve2D::Arc{min:a,max:b,..},Curve2D::Arc{min:c,max:d,..})=>
+                            a.max(c)<=b.min(d) || (a==0.&&d==TAU) || (c==0.&&b==TAU),
+                        _=>true,
+                    },
+                };
+                if overlap {return Err(unsupported("nonadjacent offset spans intersect or touch"));}
+            }}
+        }
+    }
+    Ok(())
+}
+
+// Use the construction plane as a rigid chart, not an axis gate.
+fn polyline_offset_chart(curve:&NurbsCurve,frame:KernelLocalPlaneV2,pick:P)
+    ->Result<(RigidPlacement,Vec<P>,P)>
+{
+    // For degree one, each nonempty knot interval has its own two
+    // controlling poles, regardless of their positive rational weights.
+    // Empty end intervals do not create rails; a full break cannot be
+    // bridged by inventing a segment between disconnected poles.
+    let mut vertices=Vec::new();
+    for (i,poles) in curve.control_points.windows(2).enumerate() {
+        if curve.knots[i+1]>=curve.knots[i+2] {continue;}
+        let (a,b)=(poles[0].pos,poles[1].pos);
+        if let Some(last)=vertices.last() {
+            if *last!=a {return Err(unsupported("offset rails must form one connected native curve"));}
+        } else {
+            vertices.push(a);
+        }
+        if a!=b {vertices.push(b);}
+    }
+    if curve.closed {vertices=round_closed_offset::coalesce_straight_closed(vertices);}
+    let Some(&anchor)=vertices.first().filter(|_|vertices.len()>=2) else {
+        return Err(invalid("offset needs a nonzero source rail"));
+    };
+    let input=rigid_plane(frame)?;
+    let mut local_frame=input.frame();
+    let depth=round_plane_depth::point_plane_depth(xyz(anchor),xyz(local_frame.origin),xyz(local_frame.normal))
+        .ok_or_else(|| unsupported("offset source-to-plane depth is not representable"))?;
+    if depth.abs()>GEOMETRY_TOLERANCE {return Err(unsupported("offset rails must share the construction plane"));}
+    local_frame.origin=anchor-local_frame.normal*depth;
+    let plane=RigidPlacement::try_from(local_frame).map_err(BrepV2Error::from)?;
+    // Shift the pick expressed in the old CPlane without reconstructing
+    // a large world point or subtracting a metre-scale offset from its origin.
+    let shift=input.local_point(local_frame.origin).map_err(BrepV2Error::from)?;
+    let pick=delta(pick,[shift.x,shift.y]);
+    let points=vertices.into_iter().map(|p| {
+        let q=plane.local_point(p).map_err(BrepV2Error::from)?;
+        if q.z.abs()>GEOMETRY_TOLERANCE {return Err(unsupported("offset rails must share the construction plane"));}
+        Ok([q.x,q.y])
+    }).collect::<Result<Vec<_>>>()?;
+    Ok((plane,points,pick))
+}
+
+fn round_polyline(curve:&NurbsCurve, frame:KernelLocalPlaneV2, pick:P, offset:f64) -> Result<Curve3D> {
+    let (plane,points,pick)=polyline_offset_chart(curve,frame,pick)?;
+    let rail=|start,end|Curve2D::Line{start,end};
+    let source=points.windows(2).map(|p|rail(p[0],p[1])).collect::<Vec<_>>();
+    let d=offset*signed_side(&source,pick)?;
+    if curve.closed {
+        use round_closed_offset::ClosedRoundError::*;
+        let parts=round_closed_offset::closed_round_parts(&points,d,GEOMETRY_TOLERANCE)
+            .map_err(|e| match e {
+                InvalidRing=>invalid("closed offset needs a nonreversing native line loop"),
+                ConsumedRail=>invalid("offset consumes a source rail"),
+                IntersectingRails=>unsupported("nonadjacent offset spans intersect or touch"),
+                Unrepresentable=>unsupported("closed offset is not representable at model precision"),
+            })?;
+        return super::curve_regions::boundary(plane,parts,true);
+    }
+    let parts=open_offset_parts(&points,d,OffsetCorner2D::Round)?;
+    super::curve_regions::boundary(plane,parts,false)
+}
+
+fn open_offset_parts(points:&[P],d:f64,corner:OffsetCorner2D)->Result<Vec<Curve2D>> {
+    use crate::brep::v2::deterministic_curve_angles as trig;
+    let rail=|start,end|Curve2D::Line{start,end};
+    let source=points.windows(2).map(|p|rail(p[0],p[1])).collect::<Vec<_>>();
+    simple_rounded_rails(&source,false)?;
+    let dot=|[x,y]:P,[u,v]:P|x.mul_add(u,y*v);
+    let cross=|[x,y]:P,[u,v]:P| {
+        let yu=y*u;
+        x.mul_add(v,-yu)+(-y).mul_add(u,yu)
+    };
+    let mul=|[x,y]:P,s:f64|[x*s,y*s];
+    let add=|[x,y]:P,[u,v]:P|[x+u,y+v];
+    let verify=|p:P,origin:P,tangent:P| -> Result<()> {
+        if (cross(tangent,delta(p,origin))-d).abs()>GEOMETRY_TOLERANCE {
+            return Err(unsupported("offset rail is not representable at model precision"));
+        }
+        Ok(())
+    };
+    let mut directions=Vec::with_capacity(source.len());
+    let mut shifted=Vec::with_capacity(source.len());
+    for p in points.windows(2) {
+        let raw=delta(p[1],p[0]);
+        let length=trig::radial_distance(raw[0],raw[1]);
+        if !(length>0.) {return Err(invalid("offset needs nonzero source rails"));}
+        let u=mul(raw,length.recip());
+        let n=mul([-u[1],u[0]],d);
+        let [a,b]=[add(p[0],n),add(p[1],n)];
+        if a==p[0] || b==p[1] {return Err(unsupported("offset displacement is not representable"));}
+        verify(a,p[0],u)?;verify(b,p[1],u)?;
+        directions.push((raw,u,n));
+        shifted.push([a,b]);
+    }
+    let mut arcs=vec![None;shifted.len()];
+    for i in 0..shifted.len()-1 {
+        let (u0,u,du)=directions[i];
+        let (v0,v,dv)=directions[i+1];
+        let (sign,sin,cos)=(cross(u0,v0).signum(),cross(u,v).abs(),dot(u,v));
+        let center=points[i+1];
+        if sin==0. {
+            if cos<=0. {return Err(invalid("reversing rails have no simple offset corner"));}
+            let seam=shifted[i][1];
+            verify(seam,center,v)?;
+            shifted[i+1][0]=seam;
+        } else if sign*d>0. || corner==OffsetCorner2D::Sharp {
+            // Inner rails trim toward each other; a sharp outer corner
+            // extends to the same finite miter from the opposite side.
+            let half_tan=if cos>=0. {sin/(1.+cos)} else {(1.-cos)/sin};
+            let signed=if sign*d>0. {-d.abs()} else {d.abs()};
+            let seam=add(shifted[i][1],mul(u,signed*half_tan));
+            verify(seam,center,u)?;verify(seam,center,v)?;
+            shifted[i][1]=seam;
+            shifted[i+1][0]=seam;
+        } else {
+            let (dir,sense)=if sign>0. {(du,CurveSense2D::Forward)} else {(dv,CurveSense2D::Reversed)};
+            let phase=trig::bearing(dir[0],dir[1]).rem_euclid(TAU);
+            let from=if phase==TAU {0.} else {phase};
+            let to=from+trig::bearing(cos,sin);
+            if !(to>from) {return Err(unsupported("offset arc sweep is not representable"));}
+            arcs[i]=Some(Curve2D::Arc{center,radius:d.abs(),min:from,max:to,sense});
+        }
+    }
+    let mut parts=Vec::new();
+    for (([a,b],(_,u,_)),arc) in shifted.into_iter().zip(directions).zip(arcs) {
+        if !(dot(u,delta(b,a))>0.) {return Err(invalid("offset consumes a source rail"));}
+        parts.push(rail(a,b));
+        parts.extend(arc);
+    }
+    simple_rounded_rails(&parts,false)?;
+    Ok(parts)
+}
+
+fn capped_offset(source:&Curve3D,frame:KernelLocalPlaneV2,pick:P,distance:Option<f64>,
+    corner:OffsetCorner2D,kind:KernelOffsetCapV2)
+    ->Result<Curve3D>
+{
+    let kind=match kind {KernelOffsetCapV2::Flat=>cap::Cap::Flat,KernelOffsetCapV2::Round=>cap::Cap::Round};
+    let error=|e|match e {
+        cap::CapError::InvalidRail=>invalid("cap offset has a collapsed source or inner rail"),
+        cap::CapError::Unrepresentable=>unsupported("offset cap exceeds model precision"),
+    };
+    let (plane,parts)=match *source {
+        Curve3D::Line {start,end}=>{
+            let chart=UnaryChart::for_line(frame,start,end)?;
+            let (a,b)=(chart.project(start)?,chart.project(end)?);
+            let d=if let Some(d)=distance {d} else {
+                let (t,d,_)=projected(a,b,chart.pick(pick))?;
+                if !(0. ..=1.).contains(&t) || d==0. {
+                    return Err(invalid("through point must offset the finite source rail"));
+                }
+                d.abs()
+            };
+            // The two rails and endpoint half-disks of a segment are
+            // disjoint by construction, even when the radius is long.
+            let parts=cap::line_cap(a,b,d,kind,GEOMETRY_TOLERANCE).map_err(error)?;
+            return super::curve_regions::boundary(chart.placement,parts.into(),true);
+        }
+        Curve3D::Arc {frame:original,radius,angles}=>{
+            let d=if let Some(d)=distance {d} else {
+                let (_,plane,q,radial)=conic_pick(frame,&original,pick)?;
+                check_arc_through_pick(plane,original,angles,radius,q)?;
+                (radial-radius).abs()
+            };
+            if d==0. {return Err(invalid("through point lies on the arc"));}
+            let plane=RigidPlacement::try_from(original).map_err(BrepV2Error::from)?;
+            (plane,cap::arc_cap(radius,angles.min,angles.max,d,kind,GEOMETRY_TOLERANCE).map_err(error)?.to_vec())
+        }
+        Curve3D::NurbsCurve {ref curve} if curve.degree==1 && !curve.closed=>{
+            let (plane,points,pick)=polyline_offset_chart(curve,frame,pick)?;
+            let d=match distance {
+                Some(d)=>d,
+                None=>{
+                    let mut closest=f64::INFINITY;
+                    for span in points.windows(2) {
+                        let (t,side,_)=projected(span[0],span[1],pick)?;
+                        if (0. ..=1.).contains(&t) {closest=closest.min(side.abs());}
+                    }
+                    if !closest.is_finite()||closest==0. {
+                        return Err(invalid("through point must offset a finite source rail"));
+                    }
+                    closest
+                }
+            };
+            let mut left=open_offset_parts(&points,d,corner)?;
+            let right=open_offset_parts(&points,-d,corner)?;
+            let ends=|parts:&[Curve2D]|{
+                // Open profile offsets always start and end on the
+                // endpoint rails; only internal corners insert arcs.
+                let Curve2D::Line {start,..}=parts[0] else{unreachable!()};
+                let Curve2D::Line {end,..}=parts[parts.len()-1] else{unreachable!()};
+                [start,end]
+            };
+            let [l0,l1]=ends(&left);
+            let [r0,r1]=ends(&right);
+            left.push(cap::end_cap(points[points.len()-1],l1,r1,d,kind,GEOMETRY_TOLERANCE).map_err(error)?);
+            left.extend(right.into_iter().rev().map(Curve2D::reversed));
+            left.push(cap::end_cap(points[0],r0,l0,d,kind,GEOMETRY_TOLERANCE).map_err(error)?);
+            (plane,left)
+        }
+        _=>return Err(unsupported("end caps need an open native line, circular arc or linear polyline")),
+    };
+    simple_rounded_rails(&parts,true)?;
+    super::curve_regions::boundary(plane,parts,true)
+}
+
+fn check_arc_through_pick(plane:RigidPlacement,source:Plane,angles:crate::brep::v2::ParameterRange,radius:f64,q:P)
+    ->Result<()>
+{
+    let chart=plane.frame();
+    let v=chart.x_axis*q[0]+chart.y_axis*q[1];
+    let x=v.dot(source.x_axis);
+    let y=v.dot(source.y_axis);
+    let (sin,cos)=angles.min.sin_cos();
+    let phase=(y*cos-x*sin).atan2(x*cos+y*sin);
+    let angular_tol=GEOMETRY_TOLERANCE/radius;
+    if phase.abs()>angular_tol && phase.rem_euclid(TAU)>angles.max-angles.min+angular_tol {
+        return Err(invalid("through-point outside authored arc interval"));
+    }
+    Ok(())
+}
+
 impl Staged<'_> {
     fn primitive_pick_source(&self, id: &EntityIdV2, chart: &Chart) -> Result<Curve2D> {
         match chart.planar(self.source(id)?)? {
@@ -212,7 +478,9 @@ impl Staged<'_> {
         let closed_linear = ordinary_closed_linear(source);
         let (outputs, keep_id) = match self.trim_charted(&id, &cutters, frame, &picks, &world_picks) {
             Err(KernelSessionErrorV2::Geometry(BrepV2Error::UnsupportedGeometry { .. }))
-                if closed_linear.is_some() || matches!(source, Curve3D::Arc { .. } | Curve3D::Circle { .. }) =>
+                if closed_linear.is_some()
+                    || matches!(source, Curve3D::Arc { .. } | Curve3D::Circle { .. })
+                    || matches!(source, Curve3D::NurbsCurve { curve } if curve.degree > 1 && !world_picks.is_empty()) =>
             {
                 if !(1..=LIMIT).contains(&cutters.len()) || cutters.iter().collect::<BTreeSet<_>>().len() != cutters.len() {
                     return Err(invalid("expected a nonempty list of distinct cutters"));
@@ -220,6 +488,8 @@ impl Staged<'_> {
                 let knives = cutters.iter().map(|c| self.source(c)).collect::<Result<Vec<_>>>()?;
                 if let Some(polyline) = closed_linear {
                     (trim_closed_linear(polyline, &knives, frame, &picks, &world_picks)?, true)
+                } else if let Curve3D::NurbsCurve { curve } = source {
+                    (super::super::session_exact_replace::trim_nurbs_with_lines(curve, &knives, &world_picks)?, false)
                 } else {
                     (trim_analytic(source, &knives, frame, &picks, &world_picks)?, false)
                 }
@@ -323,6 +593,8 @@ impl Staged<'_> {
         pick: P,
         distance: Option<f64>,
         both_sides: bool,
+        corner: OffsetCorner2D,
+        cap: Option<KernelOffsetCapV2>,
         prefix: EntityIdV2,
     ) -> Result<()> {
         use crate::brep::v2::curve_2d::{offset_curve_2d, offset_extensions::offset_through_point_2d};
@@ -333,7 +605,10 @@ impl Staged<'_> {
         if distance.is_some_and(|d| !d.is_finite() || d <= 0.) {
             return Err(invalid("expected positive offset distance or ThroughPoint"));
         }
-        let output = if let Curve3D::Line { start, end } = *source {
+        let output = if let Some(cap)=cap {
+            if both_sides {return Err(invalid("end caps use one closed output instead of a BothSides pair"));}
+            vec![capped_offset(source,frame,pick,distance,corner,cap)?]
+        } else if let Curve3D::Line { start, end } = *source {
             let chart = UnaryChart::for_line(frame, start, end)?;
             let line = chart.line(start, end)?;
             let Curve2D::Line { start, end } = line else { unreachable!("unary line solver") };
@@ -379,16 +654,7 @@ impl Staged<'_> {
             } else {
                 if distance.is_none() {
                     if let Curve3D::Arc { angles, .. } = *source {
-                        let chart = plane.frame();
-                        let v = chart.x_axis * q[0] + chart.y_axis * q[1];
-                        let x = v.dot(source_frame.x_axis);
-                        let y = v.dot(source_frame.y_axis);
-                        let (sin, cos) = angles.min.sin_cos();
-                        let phase = (y * cos - x * sin).atan2(x * cos + y * sin);
-                        let angular_tol = GEOMETRY_TOLERANCE / radius;
-                        if phase.abs() > angular_tol && phase.rem_euclid(TAU) > angles.max - angles.min + angular_tol {
-                            return Err(invalid("through-point outside authored arc interval"));
-                        }
+                        check_arc_through_pick(plane,source_frame,angles,radius,q)?;
                     }
                 }
                 let next = distance.map_or(radial, |d| radius + d * (radial - radius).signum());
@@ -397,18 +663,32 @@ impl Staged<'_> {
         } else if both_sides {
             return Err(unsupported("picked BothSides requires a native line, circle or arc"));
         } else {
-            let chart = Chart::new(frame)?;
-            let closed = matches!(source, Curve3D::NurbsCurve { curve } if curve.closed);
-            let cs = self.offset_primitives(std::slice::from_ref(&id), &chart, closed)?;
-            let side = signed_side(&cs, pick)?;
-            let out = match distance {
-                Some(d) => offset_chain_2d(&cs, closed, side * d, OffsetCorner2D::Sharp)?,
-                None => offset_chain_through_point_2d(&cs, closed, pick, OffsetCorner2D::Sharp)?,
+            let legacy = || -> Result<Vec<Curve3D>> {
+                let chart = Chart::new(frame)?;
+                let closed = matches!(source, Curve3D::NurbsCurve { curve } if curve.closed);
+                let cs = self.offset_primitives(std::slice::from_ref(&id), &chart, closed)?;
+                let side = signed_side(&cs, pick)?;
+                let out = match distance {
+                    Some(d) => offset_chain_2d(&cs, closed, side * d, corner)?,
+                    None => offset_chain_through_point_2d(&cs, closed, pick, corner)?,
+                };
+                Ok(vec![match out.as_slice() {
+                    [only] => chart.spatial((*only).into())?,
+                    _ if out.iter().any(|c| matches!(c, Curve2D::Arc { .. })) =>
+                        super::curve_regions::boundary(rigid_plane(frame)?, out, closed)?,
+                    _ => chart.line_chain(out.into_iter().map(Into::into).collect(), closed)?,
+                }])
             };
-            vec![match out.as_slice() {
-                [only] => chart.spatial((*only).into())?,
-                _ => chart.line_chain(out.into_iter().map(Into::into).collect(), closed)?,
-            }]
+            match legacy() {
+                Ok(output) => output,
+                Err(error) => match (source, distance, corner) {
+                    (Curve3D::NurbsCurve {curve}, Some(d), OffsetCorner2D::Round)
+                        if curve.degree==1 && (2..=LIMIT).contains(&curve.control_points.len())
+                            && curve.control_points.iter().all(|p|p.weight>0.) =>
+                        vec![round_polyline(curve,frame,pick,d)?],
+                    _ => return Err(error),
+                },
+            }
         };
         for (i, curve) in output.into_iter().enumerate() {
             let out = EntityIdV2(format!("{}:{}", prefix.0, i + 1));

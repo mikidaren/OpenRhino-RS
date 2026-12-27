@@ -369,9 +369,10 @@ impl Staged<'_> {
     }
 
     fn rebuild_curves(&mut self, sources: Vec<EntityIdV2>, count: usize, degree: usize) -> Result<()> {
-        if sources.is_empty() || !(1..=7).contains(&degree) || count <= degree ||
+        if sources.is_empty() || !(1..=crate::ops::REBUILD_MAX_DEGREE).contains(&degree) || count <= degree ||
             count.saturating_mul(count).saturating_mul(sources.len()) > session_batch_types::MAX_BATCH_WORK {
-            return Err(invalid("Rebuild needs Count greater than Degree (1–7) and a bounded solve"));
+            return Err(invalid(&format!("Rebuild needs Count greater than Degree (1–{}) and a bounded solve",
+                crate::ops::REBUILD_MAX_DEGREE)));
         }
         self.session.check_exact_edit_access(&sources)?;
         for id in sources {
@@ -395,7 +396,7 @@ impl Staged<'_> {
             // periodic controls are silently added, and this fit does not promise G1 at the seam.
             let mut source = original;
             source.closed = false;
-            let mut rebuilt = crate::nurbs_rebuild_curve(&source, degree, count).map_err(BrepV2Error::from)?;
+            let mut rebuilt = crate::ops::rebuild_curve_clamped(&source, degree, count).map_err(BrepV2Error::from)?;
             if closed {
                 let seam = rebuilt.control_points[0];
                 let end = rebuilt.control_points.last_mut().ok_or_else(|| invalid("empty rebuilt curve"))?;
@@ -774,6 +775,8 @@ impl Staged<'_> {
                 pick,
                 distance,
                 both_sides,
+                corner,
+                cap,
                 output_prefix,
             } => self.offset_picked(
                 curve,
@@ -781,6 +784,8 @@ impl Staged<'_> {
                 pick,
                 distance,
                 both_sides,
+                corner.into(),
+                cap,
                 output_prefix,
             ),
             RoomRegions2d {

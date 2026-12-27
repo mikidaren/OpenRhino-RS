@@ -177,6 +177,10 @@ it("admits only native ready curve displays of the same stable source IDs for Re
 
 it.each([
   ["Degree","2",10,2],
+  ["Degree","8",10,8],
+  ["Degree","9",10,9],
+  ["Degree","10",11,10],
+  ["Degree","11",12,11],
   ["PointCount","12",12,3],
   ["Count","8",8,3],
   ["","6",6,3],

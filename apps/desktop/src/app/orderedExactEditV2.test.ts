@@ -13,13 +13,14 @@ const hit=(id:string,kind:EditHit["kind"]="curve",owns=()=>true):EditHit=>({kind
 function fixture(initial:EditHit[]=[],pairPreview?:OffsetPairPortV2,
     pickedPreview?:Parameters<typeof createOrderedExactEditV2>[0]["pickedPreview"],
     resolveCurve?:Parameters<typeof createOrderedExactEditV2>[0]["resolveCurve"],
-    splitPreview?:Parameters<typeof createOrderedExactEditV2>[0]["splitPreview"]){
+    splitPreview?:Parameters<typeof createOrderedExactEditV2>[0]["splitPreview"],
+    paintCap?:Parameters<typeof createOrderedExactEditV2>[0]["paintCap"]){
   let mode:InteractiveSessionState|null=null,rev=4,i=0;
   const execute=vi.fn(async(_l:ExactAuthoringLeaseV2,_cmd:Readonly<Record<string,unknown>>):Promise<{kind:string;code?:string;message?:string}>=>({kind:"published"}));
-  const peek=vi.fn(async(_l:ExactAuthoringLeaseV2,_c:OffsetEdit)=>undefined);
+  const peek=vi.fn<Parameters<typeof createOrderedExactEditV2>[0]["peek"]>(async()=>undefined);
   const paint=vi.fn(),clear=vi.fn(),report=vi.fn(),setPicking=vi.fn();
   return {execute,peek,paint,clear,report,setPicking,mode:()=>mode,bump:()=>++rev,tool:createOrderedExactEditV2({
-    pairPreview,pickedPreview,splitPreview,resolveCurve,setPicking,selected:()=>initial,current:()=>({documentId:"d",revision:rev}),
+    pairPreview,pickedPreview,splitPreview,resolveCurve,setPicking,paintCap,selected:()=>initial,current:()=>({documentId:"d",revision:rev}),
     session:()=>mode,setSession:next=>{mode=next;},clear,report,paint,mint:()=>`fresh${++i}`,peek,execute,
   })};
 }
@@ -379,6 +380,71 @@ describe("Rhino ordered exact commands",()=>{
   });
 });
 
+describe("Offset Cap uses one native closed result",()=>{
+  const lease={documentId:"d",revision:4};
+  const paintCap=()=>vi.fn<NonNullable<Parameters<typeof createOrderedExactEditV2>[0]["paintCap"]>>();
+  const closed={lease,cache:{entityId:"fresh1:1",representation:"nurbs_polyline" as const,placement:frame,
+    positions:[[0,0,0],[3,0,0],[3,1,0],[0,1,0],[0,0,0]] as const}};
+  it.each(["Flat","Round"])("Cap=%s bypasses the two-output pair and commits the staged exact candidate",async label=>{
+    const paint=paintCap();
+    const f=fixture([hit("source")],undefined,undefined,undefined,undefined,paint);
+    f.peek.mockResolvedValue(closed);
+    f.tool.start("Offset",`Distance = 2 m BothSides=Yes Cap=${label}`,"m",frame);
+    expect(f.mode()?.options?.Cap).toBe(label);
+    const mode=f.mode()!.exactCurveConstruction!;
+    mode.hover!([3,5,7]);await f.tool.settled();
+    const edit=f.peek.mock.lastCall?.[1];
+    expect(edit?.edits[0]).toMatchObject({curve:"source",distance:2,cap:label.toLowerCase()});
+    expect(edit?.edits[0].both_sides).toBeUndefined();
+    const shown=paint.mock.lastCall?.[0]!;
+    expect(shown.curves).toEqual([closed.cache]);
+    mode.point([3,6,7]);await tick();
+    expect(f.peek).toHaveBeenCalledTimes(1);
+    expect(f.execute).toHaveBeenCalledOnce();
+    expect(f.execute).toHaveBeenCalledWith(lease,edit);
+  });
+  it("ThroughPoint stages the final cap click and Esc cancels while the native peek is pending",async()=>{
+    const paint=paintCap();
+    const f=fixture([hit("source")],undefined,undefined,undefined,undefined,paint);
+    f.peek.mockResolvedValue(closed);
+    f.tool.start("Offset","ThroughPoint Cap=Round","m",frame);
+    const mode=f.mode()!.exactCurveConstruction!;
+    mode.hover!([3,5,7]);await f.tool.settled();
+    expect(paint.mock.lastCall?.[0]?.curves).toEqual([closed.cache]);
+    let release!:()=>void;
+    const pending=new Promise<void>(ok=>{release=ok;});
+    f.peek.mockImplementationOnce(async()=>{await pending;return closed;});
+    mode.point([3,6,7]);await tick();
+    expect(f.peek.mock.lastCall?.[1].edits[0]).toMatchObject({pick:[2,2],distance:null,cap:"round"});
+    expect(f.execute).not.toHaveBeenCalled();
+    f.mode()!.exactDocumentCancel!();
+    release();await f.tool.settled();await tick();
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(paint).toHaveBeenLastCalledWith(undefined);
+  });
+  it("a missing display receipt does not impose another confirmation on a native cap",async()=>{
+    const paint=paintCap();
+    const f=fixture([hit("source")],undefined,undefined,undefined,undefined,paint);
+    f.tool.start("Offset","Distance=1m Cap=Flat","m",frame);
+    f.mode()!.exactCurveConstruction!.point([3,6,7]);await f.tool.settled();await tick();
+    expect(f.peek).toHaveBeenCalledOnce();
+    expect(f.execute).toHaveBeenCalledOnce();
+    expect(f.execute).toHaveBeenCalledWith(lease,f.peek.mock.lastCall?.[1]);
+  });
+  it("changes cap kind using the current cursor without an extra pick",async()=>{
+    const paint=paintCap();
+    const f=fixture([hit("source")],undefined,undefined,undefined,undefined,paint);
+    f.peek.mockResolvedValue(closed);
+    f.tool.start("Offset","Distance=1m","m",frame);
+    f.mode()!.exactCurveConstruction!.text("Cap=Round",[3,5,7]);await f.tool.settled();
+    expect(f.mode()?.options?.Cap).toBe("Round");
+    expect(f.peek.mock.lastCall?.[1].edits[0].cap).toBe("round");
+    expect(f.execute).not.toHaveBeenCalled();
+    f.mode()!.exactCurveConstruction!.text("Cap=None",[3,5,7]);await f.tool.settled();
+    expect(f.peek.mock.lastCall?.[1].edits[0].cap).toBeUndefined();
+  });
+});
+
 describe("paired Offset with real-output acknowledgement",()=>{
   const loose:EditHit={...hit("rail"),offsetSource:()=>"loose"};
   function staged(c:OffsetEdit,generation=1){
@@ -405,6 +471,19 @@ describe("paired Offset with real-output acknowledgement",()=>{
     expect(executeParsedBody).not.toHaveBeenCalled();
     expect(setActivePrompt).not.toHaveBeenCalled();
   }
+  it("dispatches Rhino _Cap without modifying the catalog or using the pair receipt",async()=>{
+    const port=adapter(),paint=vi.fn(),f=fixture([loose],port,undefined,undefined,undefined,paint);
+    f.peek.mockResolvedValue({lease:{documentId:"d",revision:4},cache:{entityId:"fresh1:1",
+      representation:"nurbs_polyline",placement:frame,positions:[[0,0,0],[1,0,0],[0,0,0]]}});
+    await startInline(f,"_Offset _Distance = 100 cm _BothSides=Yes _Cap = Round");
+    expect(f.mode()?.options).toMatchObject({Cap:"Round",Distance:"1000 mm"});
+    f.mode()!.exactCurveConstruction!.hover!([3,5,8]);await f.tool.settled();
+    expect(paint.mock.lastCall?.[0].curves.map((c:{entityId:string})=>c.entityId)).toEqual(["fresh1:1"]);
+    expect(port.peek).not.toHaveBeenCalled();
+    expect(f.execute).not.toHaveBeenCalled();
+    pick(f);await tick();
+    expect(f.execute.mock.lastCall?.[1]).toBe(f.peek.mock.lastCall?.[1]);
+  });
   it.each(["Offset BothSides=Yes Distance=1m","_Offset _Distance = 100 cm _BothSides = Yes"])(
     "starts %s through the Rhino parser and commits the native pair after one click",async command=>{
       const port=adapter(),f=fixture([loose],port);
@@ -435,6 +514,35 @@ describe("paired Offset with real-output acknowledgement",()=>{
     expect(f.execute).toHaveBeenCalledOnce();
     const edit=(f.execute.mock.calls[0][1] as OffsetEdit).edits[0];
     expect(edit.distance).toBe(distance);expect(edit).not.toHaveProperty("both_sides");
+  });
+  it("routes inline Corner=Round through Rhino dispatch, native hover and the same side-pick execute",async()=>{
+    const f=fixture([hit("polyline")]);
+    await startInline(f,"_Offset _Distance = 1m _Corner = Round");
+    expect(f.mode()?.options).toMatchObject({Corner:"Round",Distance:"1000 mm",ThroughPoint:"No"});
+    const capture=f.mode()!.exactCurveConstruction!;
+    capture.hover!([3,5,8]);await tick();
+    const [lease,cmd]=f.peek.mock.lastCall!;
+    // startInline uses WORLD_TOP_CPLANE, so the XY side pick is [3,5].
+    expect(cmd.edits[0]).toMatchObject({curve:"polyline",distance:1,corner:"round",pick:[3,5]});
+    expect(capture.preview([3,5,8])).toBeNull();
+    expect(f.execute).not.toHaveBeenCalled();
+    capture.point([3,5,8]);await tick();
+    expect(f.execute.mock.calls).toEqual([[lease,cmd]]);
+  });
+  it("uses the same live Corner chip text route, retaining distance and source on correction",async()=>{
+    const f=fixture([hit("polyline")]);
+    await startInline(f,"Offset Distance=1m");
+    expect(f.mode()?.options.Corner).toBe("Sharp");
+    f.mode()!.exactCurveConstruction!.text("Corner",[3,5,8]);await tick();
+    expect(f.mode()?.options.Corner).toBe("Round");
+    expect(f.peek.mock.lastCall?.[1].edits[0]).toMatchObject({corner:"round",distance:1});
+    const current=f.mode();
+    f.mode()!.exactCurveConstruction!.text("Corner=typo");
+    expect(f.mode()).toBe(current);
+    f.mode()!.exactCurveConstruction!.text("Corner=Sharp",[3,5,8]);await tick();
+    expect(f.mode()?.options.Corner).toBe("Sharp");
+    expect(f.peek.mock.lastCall?.[1].edits[0]).not.toHaveProperty("corner");
+    expect(f.execute).not.toHaveBeenCalled();
   });
   it("does not silently drop an explicit BothSides request in inline ThroughPoint mode",async()=>{
     const port=adapter(),f=fixture([loose],port);

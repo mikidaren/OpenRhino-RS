@@ -222,6 +222,23 @@ fn architect_curve_close_preserves_old_rational_parameterization_and_adds_exact_
     assert!(run(&mut s, close_cmd(&["c:1"])).is_err());
 }
 #[test]
+fn architect_curve_close_tiny_gap_and_saturated_knot_keep_source_parameters() {
+    let cp=|x,y,z|crate::ControlPoint::new(p(x,y,z),1.);
+    for (a,b,gap) in [(0.,1.,2_f64.powi(-33)),(f64::MAX*0.5,f64::MAX,1.)] {
+        let original=NurbsCurve::new(3,vec![a,a,a,a,b,b,b,b],
+            vec![cp(0.,0.,0.),cp(2.,3.,4.),cp(3.,-2.,5.),cp(gap,0.,0.)],false).unwrap();
+        let Curve3D::NurbsCurve { curve }=close(&Curve3D::NurbsCurve {curve:original.clone()}).unwrap() else {panic!()};
+        assert!(curve.closed);
+        let (lo,hi)=curve.domain();
+        assert!(lo< a && hi==b || lo==a && hi>b);
+        assert_eq!(curve.control_points.first().unwrap().pos,curve.control_points.last().unwrap().pos);
+        for u in [a,a.midpoint(b),b] {
+            assert_eq!(curve.evaluate(u),original.evaluate(u));
+        }
+    }
+}
+
+#[test]
 fn architect_curve_close_quarter_arc_keeps_curved_edge_and_adds_chord() {
     let mut s = initial();
     let c = Curve3D::Arc {

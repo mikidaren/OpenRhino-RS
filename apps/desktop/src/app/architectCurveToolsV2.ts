@@ -15,7 +15,8 @@ type Draft=RebuildSettings&{name:Name;lease:ExactAuthoringLeaseV2;chart:KernelDi
   length:number;segments:number;by:"count"|"length";ends:boolean;mode?:InteractiveSessionState;
   awaiting?:RebuildField|"radius";sequence:number;preview?:{cmd:M2Command;ghost?:M2Ghost};committing:boolean};
 const isName=(n:string):n is Name=>n==="FilletCorners"||n==="CloseCrv"||n==="Divide"||n==="Rebuild";
-const rebuildInputHint="Enter PointCount (at least 2) and Degree (1–7), with PointCount greater than Degree.";
+const rebuildMaxDegree=11;
+const rebuildInputHint=`Enter PointCount (at least 2) and Degree (1–${rebuildMaxDegree}), with PointCount greater than Degree.`;
 function rebuildField(raw:string):RebuildField|undefined {
   const option=raw.toLowerCase();
   if(option==="pointcount"||option==="count")return "count";
@@ -32,7 +33,7 @@ function rebuildOptions(s:RebuildSettings,raw:string,field:RebuildField="count")
     for(const [,key,value] of text.matchAll(assignment))values[rebuildField(key)!]=Number(value);
   }
   let {count=s.count,degree=s.degree}=values;
-  if(!Number.isSafeInteger(count)||count<2||degree<1||degree>7)return;
+  if(!Number.isSafeInteger(count)||count<2||degree<1||degree>rebuildMaxDegree)return;
   // Changing one field keeps the requested value and adjusts the other only when necessary.
   // An explicit incompatible pair is not silently rewritten.
   if(count<=degree){
