@@ -62,7 +62,7 @@ export async function resolveRawCatalogCommand(ports: ResolveRawCatalogCommandPo
   if (
     !inMacro && !((exactV2.locked()||viewportInteractionProfile()==="rhino")&&isM2EditV2(parsed.spec.name,parsed.rawArgs)) && !(exactV2.locked()&&(isOrderedExactEdit(parsed.spec.name)||isExactEdgeFeatureV2(parsed.spec.name)||isExactSolidBatchFeatureV2(parsed.spec.name)||isExactToolbarArgumentCommandV2(parsed.spec.name)||parsed.spec.name==="Loft"||parsed.spec.name==="PlanarSrf")) &&
     parsed.spec.interactive &&
-    !(!sketchup&&exactPointDefinitionV2(parsed.spec.name)) &&
+    !((!sketchup||exactV2.locked())&&exactPointDefinitionV2(parsed.spec.name)) &&
     parsed.spec.name !== "PushPull" &&
     !parsed.hasExplicitArgs &&
     !isInteractiveViewportCommand(parsed.spec.name) &&

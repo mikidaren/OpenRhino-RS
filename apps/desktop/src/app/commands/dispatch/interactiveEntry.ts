@@ -1,6 +1,6 @@
 import type { CommandLog,BeginInteractiveCommand } from "./commandContracts";
 import type { captureFacePick } from "../../rhino/pushPullEdit";
-import { viewportInteractionProfile,isCurrentViewportGesture } from "../../../rhino/interactionPreference";
+import { isCurrentViewportGesture } from "../../../rhino/interactionPreference";
 import { lockFacePlane } from "../../../rhino/facePlane";
 import { editableFaceSource } from "../../rhino/pushPullEdit";
 import { isInteractiveViewportCommand } from "../../../rhino/interactive";
@@ -54,7 +54,7 @@ export function routeInteractiveEntry(ports: InteractiveEntryPorts, input: Inter
     // A real Rhino subface selection is explicit user intent. Leave
     // ordinary CPlane drawing, macros, and SketchUp's keys untouched.
     const inferFace = !parsed.inMacro && !parsed.hasExplicitArgs && !requested &&
-      viewportInteractionProfile() === "rhino" && face?.kind === "face";
+      face?.kind === "face";
     if (explicit || inferFace) {
       const pick = pickedFace.current, layer = activeLayerRef.current;
       const source = face && editableFaceSource(face.meshId,readFaceDocument(face.meshId));

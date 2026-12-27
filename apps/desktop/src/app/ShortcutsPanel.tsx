@@ -143,6 +143,9 @@ export default function ShortcutsPanel({ lang = "en" }: { lang?: AppLanguage }) 
       "Line / Polyline after the first pick: lock world X / Y / Z; press the same key to unlock"],
     ["Space", zh ? "在视口取消上述工具，不重复上一条命令" : "Cancel these viewport tools without repeating the last command"],
     ["Enter", zh ? "完成可确认的步骤；空闲时重复上一条命令" : "Finish a ready step or repeat the last command when idle"],
+    ["A / T / F", zh ? "视口聚焦并空闲时：两点圆弧 / 卷尺量距 / 偏移" : "Focused idle viewport: 2-Point Arc / Tape Measure / Offset"],
+    ["E / G / Shift+Z", zh ? "视口聚焦时：删除选中 / 成组 / 缩放至全部" : "Focused viewport: Delete selection / Make Group / Zoom Extents"],
+    ["Home / End", zh ? "上一个 / 下一个相机视图" : "Previous / Next camera view"],
   ] : rhinoShortcuts(zh)).filter(([k, d]) => match(`${k} ${d}`));
   const aliases = RHINO_COMMAND_CATALOG.filter(
     (s) => s.aliases.length > 0 && match(`${s.name} ${s.aliases.join(" ")} ${s.summary} ${s.shortcut ?? ""}`),

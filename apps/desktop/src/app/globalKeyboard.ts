@@ -259,13 +259,18 @@ export function bindGlobalKeyboard(
         a.duplicateSelection();
         return;
       }
+      if (!rhino && !e.altKey && !inField && modelFocus && !graphFocus && letter === "G") {
+        e.preventDefault();
+        if (!e.repeat) void a.executeRaw(e.shiftKey ? "Ungroup" : "Group");
+        return;
+      }
       return;
     }
 
     const commandDelete=(isDelete||isBackspace)&&!e.shiftKey&&target===active&&tag==="INPUT"&&
       target?.classList.contains("command-bar__input")&&isEmptyCommandDraft(target as HTMLInputElement);
     if ((inField&&!commandDelete) || e.altKey || (rhino&&graphFocus)) return;
-    if(scopedModel&&!e.shiftKey&&(key==="Home"||key==="End")){
+    if(!inField&&modelFocus&&!graphFocus&&!e.shiftKey&&(key==="Home"||key==="End")){
       claim("camera:"+key,()=>viewportCameraAction?.(key==="Home"?"undoView":"redoView"));
       return;
     }
