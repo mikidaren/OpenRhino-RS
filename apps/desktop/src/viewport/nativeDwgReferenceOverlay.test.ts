@@ -14,6 +14,8 @@ describe("native drawing presentation ownership",()=>{
   expect(owner.setNativeDwg(view)).toBe(true);expect(scene.children.length).toBe(1);expect(scene.children[0].position).toEqual(new Vector3(100,200,0));expect(owner.bounds()?.min).toEqual(new Vector3(98,199,0));
   owner.setNativeDwg({...view,region:{sourceSha256:"wrong",region:[99,199,101,201],label:"wrong",receiptSha256:pin}});expect(scene.children[0].children.length).toBe(1);
   owner.setNativeDwg({...view,region:{sourceSha256:pin,region:[99,199,101,201],label:"candidate",receiptSha256:pin}});expect(scene.children[0].children.length).toBe(2);
+  owner.setNativeDwg({...view,selectedLayer:"other"});expect(scene.children[0].children[0].visible).toBe(false);
+  owner.setNativeDwg({...view,selectedLayer:"drawing-layer"});expect(scene.children[0].children[0].visible).toBe(true);
   owner.setNativeDwg({...view,shown:false});expect(scene.children[0].visible).toBe(false);expect(owner.bounds()).toBeNull();
   owner.setNativeDwg(view);expect(scene.children[0].visible).toBe(true);expect(scene.children[0].children.length).toBe(1);
   owner.setNativeDwg(undefined);expect(scene.children.length).toBe(0);owner.dispose();

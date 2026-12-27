@@ -24,7 +24,7 @@ export function createCadReferenceRenderOwner(
   let ready:Prepared[]=[], readyBox:Box3|null=null;
   let state:CadReferenceRenderState="empty";
   let live:NativeDwgOverlayView|undefined,liveHandle:ReturnType<typeof buildNativeDwgOverlay>|undefined;
-  function refreshLive(next:NativeDwgOverlayView|undefined){const changed=live?.source!==next?.source;live=next;if(changed||suspended||!next){liveHandle?.dispose();liveHandle=undefined;}if(!suspended&&next){if(!liveHandle){liveHandle=buildNativeDwgOverlay(next.source);scene.add(liveHandle.group);}liveHandle.group.visible=next.shown&&shown;liveHandle.setRegion(next.region);}return changed&&!!liveHandle&&!!next?.shown;}
+  function refreshLive(next:NativeDwgOverlayView|undefined){const changed=live?.source!==next?.source;live=next;if(changed||suspended||!next){liveHandle?.dispose();liveHandle=undefined;}if(!suspended&&next){if(!liveHandle){liveHandle=buildNativeDwgOverlay(next.source);scene.add(liveHandle.group);}liveHandle.group.visible=next.shown&&shown;liveHandle.setLayer(next.selectedLayer);liveHandle.setRegion(next.region);}return changed&&!!liveHandle&&!!next?.shown;}
   function publish(next:CadReferenceRenderState) {
     state=next;
     notify(next);

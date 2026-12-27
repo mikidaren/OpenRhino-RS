@@ -68,6 +68,17 @@ pub(crate) async fn tomoai_desktop_read_dwg_overlay(
     blocking(move || host(&app)?.read_dwg_overlay(&attachment_id)).await
 }
 #[tauri::command]
+pub(crate) async fn tomoai_desktop_copy_dwg_layer(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    attachment_id: String,
+    layer: String,
+    units: Option<String>,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.copy_dwg_layer(&attachment_id, &layer, units.as_deref())).await
+}
+#[tauri::command]
 pub(crate) async fn tomoai_desktop_inspect_dwg_reference(
     app: AppHandle,
     window: tauri::WebviewWindow,

@@ -491,6 +491,14 @@ fn pack_dwg_file_with_classes(
 }
 
 fn build_rich_drawing(release: DwgRelease, sig: &[u8; 6], compressed: bool) -> Vec<u8> {
+    build_rich_drawing_with_lines(release, sig, compressed, 0)
+}
+fn build_rich_drawing_with_lines(
+    release: DwgRelease,
+    sig: &[u8; 6],
+    compressed: bool,
+    extra: usize,
+) -> Vec<u8> {
     let mut objects = Vec::new();
     let mut map = Vec::new();
 
@@ -799,6 +807,19 @@ fn build_rich_drawing(release: DwgRelease, sig: &[u8; 6], compressed: bool) -> V
         push_obj(300, pack_record(release, 505, &d, None, &h));
     }
 
+    for i in 0..extra {
+        let handle = 1000 + i as u64;
+        let mut d = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, handle, 2, None, 10, 256);
+        d.b(true);
+        let y = i as f64 * 10.0 + 100.0;
+        d.rd(0.0);
+        d.dd(6000.0, 0.0);
+        d.rd(y);
+        d.dd(y, y);
+        push_obj(handle, pack_record(release, 19, &d, None, &h));
+    }
     let handles = if release == DwgRelease::R2000 {
         // R2000 object map stores file-relative offsets (objects start at 0x100).
         let shifted: Vec<(u64, usize)> = map.iter().map(|&(h, off)| (h, off + 0x100)).collect();
@@ -1705,5 +1726,28 @@ fn decodes_extended_r2010_class_string_stream() {
     for n in 500u16..=572 {
         assert_eq!(classes[&n].dxf_name, format!("GENERICCLASS{n}"));
         assert!(classes[&n].is_entity);
+    }
+}
+
+#[test]
+fn actual_dwg_layer_copy_above_old_limit() {
+    use crate::model::CadUnits;
+    use tomo_nurbs::brep::v2::{command::KernelCommandV2, session::KernelSessionV2};
+    let bytes = build_rich_drawing_with_lines(DwgRelease::R2018, b"AC1032", true, 300);
+    let view = super::DwgSourceView::parse(&bytes, Some(CadUnits::Millimeters)).unwrap();
+    let layer = view.inspection().rows.iter().find(|r| r.source_handle == 100).unwrap().source_layer.clone();
+    let selected = view.inspection().rows.iter().filter(|r| r.source_layer == layer && r.curve.is_some()).map(|r| r.source_handle).collect::<Vec<_>>();
+    assert_eq!(selected.len(), 302);
+    let copy = view.import_selected_references(&selected).unwrap();
+    assert_eq!(copy.bindings.len(), 302);
+    let mut cold = KernelSessionV2::import_checkpoint_json("layer-copy-cold", &copy.checkpoint).unwrap();
+    assert_eq!(cold.entities().count(), 302);
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.entities().count(), 0);
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.entities().count(), 302);
+    if let Some(path) = std::env::var_os("TOMO_DWG_LAYER_COPY_FIXTURE_OUT") {
+        std::fs::OpenOptions::new().write(true).create_new(true).open(path)
+            .and_then(|mut f|std::io::Write::write_all(&mut f, &bytes)).unwrap();
     }
 }

@@ -684,6 +684,7 @@ pub fn run() {
             tomoai_desktop::tomoai_desktop_attach,
             tomoai_desktop::tomoai_desktop_attachment_transfer,
             tomoai_desktop::tomoai_desktop_read_dwg_overlay,
+            tomoai_desktop::tomoai_desktop_copy_dwg_layer,
             tomoai_desktop::tomoai_desktop_read_reference_progress,
             tomoai_desktop::tomoai_desktop_inspect_dwg_reference,
             tomoai_desktop::tomoai_desktop_inspect_dwg_reference_image,
