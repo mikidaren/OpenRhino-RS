@@ -36,13 +36,13 @@ pub(crate) use attachment_transfer::AttachmentTransferRequest;
 use attachment_transfer::{attachment_cap, verify_pin, DWG_SOURCE_CAP};
 #[path = "tomoai_desktop_continuation.rs"]
 mod continuation;
-#[path = "tomoai_desktop_dwg_overlay.rs"]
-mod dwg_overlay;
 #[path = "tomoai_desktop_drawing.rs"]
 mod drawing;
 #[cfg(test)]
 #[path = "tomoai_desktop_drawing_tests.rs"]
 mod drawing_tests;
+#[path = "tomoai_desktop_dwg_overlay.rs"]
+mod dwg_overlay;
 #[cfg(test)]
 #[path = "tomoai_desktop_host_tests.rs"]
 mod host_tests;
@@ -320,6 +320,7 @@ struct Run {
     apply_message: Option<String>,
     applied_revision: Option<u64>,
     continuation: Option<Value>,
+    dwg_source_pin: Option<String>,
 }
 struct Inner {
     root: PathBuf,
@@ -329,6 +330,7 @@ struct Inner {
     runs: BTreeMap<String, Run>,
     review_active: bool,
     reference_sets: BTreeMap<String, reference_set::ReferenceInspection>,
+    reference_pending: BTreeMap<String, (PathBuf, String)>,
 }
 pub(crate) struct TomoAiDesktopHost(Mutex<Inner>);
 impl TomoAiDesktopHost {
@@ -345,6 +347,7 @@ impl TomoAiDesktopHost {
             runs: BTreeMap::new(),
             review_active: false,
             reference_sets: BTreeMap::new(),
+            reference_pending: BTreeMap::new(),
         })))
     }
     pub(crate) fn config(&self) -> Value {
@@ -449,6 +452,7 @@ impl TomoAiDesktopHost {
             .lock()
             .map_err(|_| "TOMOAI host unavailable".to_owned())?;
         s.attachments.remove(id);
+        s.reference_pending.remove(id);
         s.reference_sets.retain(|_, set| set.attachment_id != id);
         Ok(())
     }
@@ -634,6 +638,7 @@ impl TomoAiDesktopHost {
             isolated_draft: true,
             preview: true,
         };
+        let dwg_source_pin = dwg_architecture.then(|| attachments[0].sha256.clone());
         let options = DesktopAgentOptions {
             mode,
             source_context: Some(DesktopSourceContext {
@@ -691,6 +696,7 @@ impl TomoAiDesktopHost {
             apply_message: None,
             applied_revision: None,
             continuation: None,
+            dwg_source_pin,
         };
         let reply = run.view(&run_id, kernel);
         s.runs.insert(run_id, run);
@@ -1131,7 +1137,7 @@ impl Run {
         } else {
             progress = Value::Null;
         }
-        json!({"id":id,"state":state,"message":message,"progressiveProgress":progress,"elapsedSeconds":self.terminal_elapsed.unwrap_or_else(||self.started.elapsed().as_secs_f64()),
+        json!({"id":id,"state":state,"message":message,"referenceProgress":self.dwg_source_pin.as_deref().and_then(|pin| reference_set::run_reference_progress(&self.root,pin)),"progressiveProgress":progress,"elapsedSeconds":self.terminal_elapsed.unwrap_or_else(||self.started.elapsed().as_secs_f64()),
             "reportedTokens":self.status["reported_tokens"],"tokenUsageComplete":self.status["token_usage_complete"],"providerBoundaryAttempts":self.status["provider_boundary_attempts"],"actualRemoteModelCalls":self.status["actual_remote_model_calls"],"roleStages":self.status["role_stages"],"deadlineReached":self.status["deadline_reached"],"previewAvailable":has_preview,
             "sourceConflict":conflict,"applyAvailable":!progressive_partial&&self.review_available&&self.staged.is_some()&&!conflict&&!self.cancel_requested,
             "applyMessage":self.apply_message,"nativeRevision":self.applied_revision,"nativeStatus":self.status["state"],"planningOutcome":self.status["cli_reported_state"],"sourceContinuation":self.continuation,"newSegmentReportedTokens":self.status["new_segment_reported_tokens"],"geometryKind":self.status["geometry_kind"],"appendEligible":self.status["append_eligible"],"threeDimensionalModel":if dwg_concept{json!(verified)}else{self.status["three_dimensional_model"].clone()},"providerMode":self.status["provider_mode"],"phase":self.status["phase"],"drawingReview":drawing_review(&self.status),"supervisorDecision":self.status["last_supervisor_review"]["decision"],"supervisorAccepted":self.status["supervisor_accepted"],

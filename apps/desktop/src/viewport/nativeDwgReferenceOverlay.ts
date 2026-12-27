@@ -3,8 +3,8 @@ import {referenceStrokeContrast} from "../cad/referenceStrokeContrast";
 
 export type RawDrawingBounds=[number,number,number,number];
 export type NativeDwgOverlay={schema:"tomoai.native-dwg-reference-overlay/1";attachment_id:string;source_sha256:string;source_units:string;physical_scale_verified:false;unitless_display_only:boolean;display_scale:number;source_bounds_xy:RawDrawingBounds;raw_origin_xy:[number,number];projection:"native_visible_source_xy";groups:{source_layer:string;rgb:[number,number,number];segment_count:number;positions_f32le_base64:string}[];segment_count:number;native_display_curve_count:number;native_display_mesh_count:number;source_layer_count:number;source_block_definition_count:number;decoded_annotation_count:number;text_glyphs_rendered:false;source_unchanged:true;provider_calls:0;project_writes:0};
-export type NativeDwgRegion={sourceSha256:string;region:RawDrawingBounds;label:string;receiptSha256:string};
-export type NativeDwgOverlayView={source:NativeDwgOverlay;shown:boolean;region?:NativeDwgRegion};
+export type NativeDwgRegion={sourceSha256:string;region:RawDrawingBounds;label:string;receiptSha256?:string;origin?:"owner"|"native_preparation"|"tool_result";relatedRegions?:RawDrawingBounds[];eventSequence?:number;receiptId?:number};
+export type NativeDwgOverlayView={source:NativeDwgOverlay;shown:boolean;region?:NativeDwgRegion;progress?:{origin:"native_preparation"|"tool_result";label:string;key:string;eventSequence?:number;receiptId?:number}};
 
 export function validateDwgOverlay(value:NativeDwgOverlay,id:string,pin:string):NativeDwgOverlay {
   if(value.schema!=="tomoai.native-dwg-reference-overlay/1"||value.attachment_id!==id||value.source_sha256!==pin||value.projection!=="native_visible_source_xy"||value.source_unchanged!==true||value.provider_calls!==0||value.project_writes!==0||value.physical_scale_verified!==false||!Number.isFinite(value.display_scale)||value.display_scale<=0||!value.source_bounds_xy.every(Number.isFinite)||!value.raw_origin_xy.every(Number.isFinite)||!value.groups.length||value.groups.reduce((n,g)=>n+g.segment_count,0)!==value.segment_count)throw Error("Native drawing display receipt differs");
@@ -34,9 +34,9 @@ export function buildNativeDwgOverlay(ref:NativeDwgOverlay){
   return {group,bounds,setRegion(region:NativeDwgRegion|undefined){
     if(highlight){disposeLine(highlight);highlight=undefined;}
     if(!region||region.sourceSha256!==ref.source_sha256||!region.region.every(Number.isFinite))return;
-    const [x0,y0,x1,y1]=region.region;if(x1<=x0||y1<=y0)return;
-    const corners:[[number,number],[number,number],[number,number],[number,number]]=[[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
-    const pts=new Float32Array(corners.flatMap((p,i)=>[...xy(ref,p).toArray(),...xy(ref,corners[(i+1)%4]).toArray()]));
+    const regions=[region.region,...(region.relatedRegions??[])].filter(r=>r.every(Number.isFinite)&&r[2]>r[0]&&r[3]>r[1]);
+    const pts=new Float32Array(regions.flatMap(([x0,y0,x1,y1])=>{const corners:[[number,number],[number,number],[number,number],[number,number]]=[[x0,y0],[x1,y0],[x1,y1],[x0,y1]];return corners.flatMap((p,i)=>[...xy(ref,p).toArray(),...xy(ref,corners[(i+1)%4]).toArray()]);}));
+    if(!pts.length)return;
     highlight=nonpickable(geometry(pts),new LineBasicMaterial({color:0x00b8f0,depthTest:false,transparent:true,opacity:1,toneMapped:false}));highlight.renderOrder=8;highlight.name="Actual selected source region";group.add(highlight);
   },dispose(){for(const line of [...group.children] as LineSegments[])disposeLine(line);group.removeFromParent();}};
 }

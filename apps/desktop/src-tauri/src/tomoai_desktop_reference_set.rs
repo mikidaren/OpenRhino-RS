@@ -44,6 +44,41 @@ fn browser_summary(receipt: &Value, set_id: &str, attachment_id: &str) -> Value 
     }
     result
 }
+fn progress(root: &Path, pin: &str) -> Option<Value> {
+    tomoai_core::desktop_reference_progress::read_dwg_reference_progress(root, pin)
+}
+/// Roots are produced by the embedded core, never a provider/user path. Latest
+/// real floor observation wins, otherwise schedule or quick CAD source progress.
+pub(super) fn run_reference_progress(root: &Path, pin: &str) -> Option<Value> {
+    let mut floors = fs::read_dir(root.join("professional"))
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().starts_with("floor-"))
+        .map(|e| e.path())
+        .collect::<Vec<_>>();
+    floors.sort();
+    for floor in floors.into_iter().rev() {
+        let mut rounds = fs::read_dir(floor)
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with("round-"))
+            .map(|e| e.path())
+            .collect::<Vec<_>>();
+        rounds.sort();
+        for round in rounds.into_iter().rev() {
+            if let Some(v) = progress(&round.join("cad-source"), pin) {
+                return Some(v);
+            }
+        }
+    }
+    progress(&root.join("professional/schedule/cad-source"), pin)
+        .or_else(|| progress(&root.join("cad-architecture"), pin))
+        .or_else(|| progress(root, pin))
+}
 impl TomoAiDesktopHost {
     /// A local source-only inspection. No provider configuration or project
     /// geometry operation; the attached file stays in the owner directory.
@@ -56,7 +91,7 @@ impl TomoAiDesktopHost {
             return Err("Choose an explicit supported nominal unit or leave it unknown.".into());
         }
         let (source, pin, native, native_pin, out, set_id) = {
-            let s = self.0.lock().map_err(|_| "TOMOAI host unavailable")?;
+            let mut s = self.0.lock().map_err(|_| "TOMOAI host unavailable")?;
             let a = s
                 .attachments
                 .get(attachment_id)
@@ -74,65 +109,106 @@ impl TomoAiDesktopHost {
             let refs = s.root.join("reference-sets");
             fs::create_dir_all(&refs).map_err(|_| "Reference inspection directory unavailable")?;
             let set_id = id("reference-set");
-            (
-                a.path.clone(),
-                a.description.sha256.clone(),
-                c.native,
-                c.native_sha256,
-                refs.join(&set_id),
-                set_id,
-            )
+            let p = refs.join(&set_id);
+            let source = a.path.clone();
+            let pin = a.description.sha256.clone();
+            if s.reference_pending.contains_key(attachment_id) {
+                return Err("This local drawing is already being inspected.".into());
+            }
+            s.reference_pending
+                .insert(attachment_id.into(), (p.clone(), pin.clone()));
+            (source, pin, c.native, c.native_sha256, p, set_id)
         };
-        verify_pin(&source, &pin, DWG_SOURCE_CAP)?;
-        let receipt = tomoai_core::dwg_reference_set::build_dwg_reference_set(
-            &source,
-            &pin,
-            &native,
-            &native_pin,
-            &out,
-            units,
-        )
-        .map_err(|e| e.message)?;
-        verify_pin(&source, &pin, DWG_SOURCE_CAP)?;
-        if receipt["schema"] != "tomoai.dwg-reference-set/1"
-            || receipt["source_sha256"] != pin
-            || receipt["native_sha256"] != native_pin
-            || receipt["source_unchanged"] != true
-            || receipt["provider_calls"] != 0
-            || receipt["geometry_written"] != false
-        {
-            return Err("Reference inspection receipt could not be verified.".into());
+        let result = (|| {
+            verify_pin(&source, &pin, DWG_SOURCE_CAP)?;
+            let receipt = tomoai_core::dwg_reference_set::build_dwg_reference_set(
+                &source,
+                &pin,
+                &native,
+                &native_pin,
+                &out,
+                units,
+            )
+            .map_err(|e| e.message)?;
+            verify_pin(&source, &pin, DWG_SOURCE_CAP)?;
+            if receipt["schema"] != "tomoai.dwg-reference-set/1"
+                || receipt["source_sha256"] != pin
+                || receipt["native_sha256"] != native_pin
+                || receipt["source_unchanged"] != true
+                || receipt["provider_calls"] != 0
+                || receipt["geometry_written"] != false
+            {
+                return Err("Reference inspection receipt could not be verified.".into());
+            }
+            let root = fs::canonicalize(out).map_err(|_| "Reference inspection unavailable")?;
+            let bytes = bounded(&root.join("reference-set.json"), 32 * MIB)?;
+            let retained: Value = serde_json::from_slice(&bytes)
+                .map_err(|_| "Retained reference receipt unavailable")?;
+            if retained != receipt {
+                return Err("Retained reference receipt differs".into());
+            }
+            let manifest_sha = digest(&bytes);
+            let mut s = self.0.lock().map_err(|_| "TOMOAI host unavailable")?;
+            let a = s
+                .attachments
+                .get(attachment_id)
+                .ok_or("Original attachment removed")?;
+            if a.description.sha256 != pin || a.path != source {
+                return Err("Original attachment changed".into());
+            }
+            s.reference_sets
+                .retain(|_, set| set.attachment_id != attachment_id);
+            let result = browser_summary(&receipt, &set_id, attachment_id);
+            s.reference_sets.insert(
+                set_id,
+                ReferenceInspection {
+                    attachment_id: attachment_id.into(),
+                    path: root,
+                    receipt,
+                    manifest_sha,
+                    rois: BTreeMap::new(),
+                },
+            );
+            Ok(result)
+        })();
+        if let Ok(mut s) = self.0.lock() {
+            if s.reference_pending
+                .get(attachment_id)
+                .is_some_and(|(_, p)| p == &pin)
+            {
+                s.reference_pending.remove(attachment_id);
+            }
         }
-        let root = fs::canonicalize(out).map_err(|_| "Reference inspection unavailable")?;
-        let bytes = bounded(&root.join("reference-set.json"), 32 * MIB)?;
-        let retained: Value =
-            serde_json::from_slice(&bytes).map_err(|_| "Retained reference receipt unavailable")?;
-        if retained != receipt {
-            return Err("Retained reference receipt differs".into());
-        }
-        let manifest_sha = digest(&bytes);
-        let mut s = self.0.lock().map_err(|_| "TOMOAI host unavailable")?;
-        let a = s
-            .attachments
-            .get(attachment_id)
-            .ok_or("Original attachment removed")?;
-        if a.description.sha256 != pin || a.path != source {
-            return Err("Original attachment changed".into());
-        }
-        s.reference_sets
-            .retain(|_, set| set.attachment_id != attachment_id);
-        let result = browser_summary(&receipt, &set_id, attachment_id);
-        s.reference_sets.insert(
-            set_id,
-            ReferenceInspection {
-                attachment_id: attachment_id.into(),
-                path: root,
-                receipt,
-                manifest_sha,
-                rois: BTreeMap::new(),
-            },
-        );
-        Ok(result)
+        result
+    }
+    pub(crate) fn read_dwg_reference_progress(&self, attachment_id: &str) -> Result<Value, String> {
+        let (path, pin) = {
+            let s = self.0.lock().map_err(|_| "TOMOAI host unavailable")?;
+            let a = s
+                .attachments
+                .get(attachment_id)
+                .ok_or("Unknown owned attachment")?;
+            if a.description.kind != AttachmentKind::Dwg {
+                return Err("Select attached DWG".into());
+            }
+            let pin = a.description.sha256.clone();
+            let path = s
+                .reference_pending
+                .get(attachment_id)
+                .filter(|(_, p)| p == &pin)
+                .map(|(p, _)| p.clone())
+                .or_else(|| {
+                    s.reference_sets
+                        .values()
+                        .find(|r| r.attachment_id == attachment_id)
+                        .map(|r| r.path.clone())
+                });
+            (path, pin)
+        };
+        Ok(path
+            .as_deref()
+            .and_then(|p| progress(p, &pin))
+            .unwrap_or(Value::Null))
     }
     pub(crate) fn inspect_dwg_reference_roi(
         &self,

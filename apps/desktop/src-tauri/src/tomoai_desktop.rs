@@ -78,6 +78,15 @@ pub(crate) async fn tomoai_desktop_inspect_dwg_reference(
     blocking(move || host(&app)?.inspect_dwg_reference(&attachment_id, units.as_deref())).await
 }
 #[tauri::command]
+pub(crate) async fn tomoai_desktop_read_reference_progress(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    attachment_id: String,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.read_dwg_reference_progress(&attachment_id)).await
+}
+#[tauri::command]
 pub(crate) async fn tomoai_desktop_compare_dwg_reference_sheets(
     app: AppHandle,
     window: tauri::WebviewWindow,
