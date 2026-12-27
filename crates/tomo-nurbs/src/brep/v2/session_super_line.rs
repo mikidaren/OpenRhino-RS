@@ -687,6 +687,44 @@ mod tests {
         }
         s.execute(KernelCommandV2::Undo {}).unwrap();
         assert_eq!(s.entities, old);
+
+        // Pick the opposite side of the joint. The wall's vertex order need
+        // not match the canopy's. Only the picked end should follow.
+        let wall = s.body(&id).unwrap();
+        let origin = Vec3::new(0., 0., 10.);
+        let vertex = wall
+            .vertices
+            .iter()
+            .find(|v| wall.placement.world_point(v.position).unwrap() == origin)
+            .unwrap()
+            .id
+            .clone();
+        let delta = Vec3::new(0., 0., 2.);
+        s.execute(KernelCommandV2::MovePencilJoint {
+            target: SubobjectTargetV2::Vertex {
+                body: id.clone(),
+                vertex,
+            },
+            world_displacement: delta,
+        })
+        .unwrap();
+        let moved = s.entities.clone();
+        for (_, e) in s.entities() {
+            let body = e.body().unwrap();
+            let has = |p: Vec3| {
+                body.vertices
+                    .iter()
+                    .any(|v| (body.placement.world_point(v.position).unwrap() - p).length() <= T)
+            };
+            assert!(has(origin + delta));
+            assert!(has(Vec3::new(20., 0., 10.)));
+            assert!(!has(origin));
+        }
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(s.entities, old);
+        s.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(s.entities, moved);
+        s.execute(KernelCommandV2::Undo {}).unwrap();
         stroke(
             &mut s,
             11,

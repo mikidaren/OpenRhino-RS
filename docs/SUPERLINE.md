@@ -109,9 +109,23 @@ pointer release to receipt of the matching committed delta, keeping the
 60 open and 20 closing strokes separate. This does not measure final
 presentation or prove the frame-rate target.
 
+### Three-face junction replay
+
+Draw a 20 by 20 floor and an upright wall along its front edge. Draw a
+20 by 10 canopy at height 10 with its back edge across the wall. The wall
+divider and the free canopy edge should share both endpoints. Select that
+edge and move it vertically. Check both shells in preview, on release and
+after a single undo and redo. Repeat from one endpoint and check that the
+opposite endpoint stays put.
+
+MovePencilJoint resolves complete matching straight edges in world space
+on open planar shells. One edge must be a divider and the other free.
+Document objects must be eligible for merging on the same layer. Incidence
+is derived again on each move. Partial overlaps and isolated point contacts
+do not establish a joint. No association is saved separately.
+
 ### Remaining coverage
 
-Curved trims on cylinders, cross-shell attachments, linked components,
-deleted-region intent, material conflicts, automatic folding and sustained
-large-model frame rate remain open. A successful geometric partition alone
-does not establish connected edit semantics across separate bodies.
+Curved trims on cylinders, general cross-shell attachments, linked components,
+deletion beyond simple inserts, material conflicts, complex folds and sustained
+large-model frame rate remain open.
