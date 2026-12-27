@@ -72,8 +72,8 @@ function expectButtonStates(markup: string, enabled: readonly string[], disabled
 describe("exact ribbon availability mirrors the left tools", () => {
   it("Surface ribbon enables left-tool and exact-only commands only", () => {
     expectButtonStates(render("Surface", true),
-      ["Plane", "Plane3Point", "PlaneVertical", "EdgeSrf", "SrfPt", "PlanarSrf", "Loft", "ExtrudeCrv", "Revolve", "Sweep1", "Sweep2", "Split", "Cap", "FilletEdge", "ChamferEdge", "Shell"],
-      ["SrfPtGrid", "ExtrudeSrf", "Pipe", "DevLoft", "NetworkSrf", "Patch", "MatchSrf", "FitSrf", "FlattenSrf", "MergeSrf", "SoftTransformSrf", "OffsetSrf", "FilletSrf", "BlendSrf", "UnrollSrf", "CreateSolid", "BlendEdge", "GlobalEdgeContinuity"]);
+      ["Plane", "Plane3Point", "PlaneVertical", "EdgeSrf", "SrfPt", "PlanarSrf", "Loft", "ExtrudeCrv", "Revolve", "Sweep1", "Sweep2", "Split", "Cap", "FilletEdge", "ChamferEdge", "Shell", "ExtrudeSrf", "OffsetSrf"],
+      ["SrfPtGrid", "Pipe", "DevLoft", "NetworkSrf", "Patch", "MatchSrf", "FitSrf", "FlattenSrf", "MergeSrf", "SoftTransformSrf", "FilletSrf", "BlendSrf", "UnrollSrf", "CreateSolid", "BlendEdge", "GlobalEdgeContinuity"]);
   });
 
   it("Curve ribbon enables left-tool and exact-only commands only", () => {
@@ -84,8 +84,8 @@ describe("exact ribbon availability mirrors the left tools", () => {
 
   it("Solid ribbon enables left-tool and exact-only commands only", () => {
     expectButtonStates(render("Solid", true),
-      ["Box", "Cylinder", "Sphere", "Cone", "Plane", "ExtrudeCrv", "ExtrudeCrvSolid", "Revolve", "PushPull", "FilletEdge", "ChamferEdge", "Shell", "WireCut", "MergeAllCoplanarFaces", "OffsetFace", "MoveEdge", "CutOpening", "OffsetSolid", "BooleanUnion", "BooleanDifference", "BooleanIntersection", "BooleanSplit", "Loft"],
-      ["Ellipsoid", "Torus", "Pyramid", "Tube", "Pipe", "Inset"]);
+      ["Box", "Cylinder", "Sphere", "Cone", "Plane", "ExtrudeCrv", "ExtrudeCrvSolid", "Revolve", "PushPull", "FilletEdge", "ChamferEdge", "Shell", "WireCut", "MergeAllCoplanarFaces", "OffsetFace", "MoveEdge", "CutOpening", "OffsetSolid", "BooleanUnion", "BooleanDifference", "BooleanIntersection", "BooleanSplit", "Loft", "Inset"],
+      ["Ellipsoid", "Torus", "Pyramid", "Tube", "Pipe"]);
   });
 
   it("SubD ribbon plans every command the left tools cannot run", () => {

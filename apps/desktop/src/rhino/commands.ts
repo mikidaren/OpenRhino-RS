@@ -2080,6 +2080,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "RailRevolve", aliases: [], category: "Solid", options: [opt("Angle", "number", "360"), opt("Axis", "vec3", "0,0,1"), opt("Origin", "vec3", "0,0,0"), opt("Segments", "number", "24")] }),
   c({ name: "Rebuild", aliases: [], category: "Curve", options: [opt("Count", "number", "16")] }),
   c({ name: "Render", aliases: [], category: "Render", options: [] }),
+  c({ name: "RotateFace", aliases: ["RotFace"], category: "Solid", options: [opt("Angle", "number", "15"), opt("Axis", "string", ""), opt("Pivot", "vec3", "0,0,0")] }),
   c({ name: "Rib", aliases: [], category: "Solid", options: [opt("Thickness", "number", "0.8"), opt("Direction", "string", "y")] }),
   c({ name: "ShrinkTrimmedSrf", aliases: [], category: "Solid", options: [opt("Factor", "number", "0.9")] }),
   c({ name: "SimplifyCrv", aliases: [], category: "Curve", options: [opt("Tolerance", "number", "0.1")] }),
