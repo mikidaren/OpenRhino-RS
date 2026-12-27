@@ -5,6 +5,7 @@ import { singleExtrudeProfile } from "../app/rhino/ordinaryCurveEdits";
 import { extrudeCurveLocal } from "../core/geometry/localOps";
 import { disposeObject, finiteOr } from "./constants";
 import { objectFrame } from "./gumballFrame";
+import { canonicalizeQuaternion, resolvePrecisionGuard } from "./precisionGuard";
 import type { InteractionProfile } from "./interactionProfile";
 import { projectToContainer, type PaneRect } from "./osnap";
 import { RhinoGumball, type RhinoGumballOptions } from "./rhinoGumball";
@@ -200,6 +201,8 @@ export function syncGumballGeometry(host:GeometryHost) {
   // snaps to 45°/90° by default while honoring explicit 90°/45°/15° choices.
   const shiftRotDeg = rotSnapDeg === 90 || rotSnapDeg === 45 || rotSnapDeg === 15 ? rotSnapDeg : 45;
   g.setShiftRotateSnap(THREE.MathUtils.degToRad(shiftRotDeg));
+  const guard = resolvePrecisionGuard(host.options);
+  g.setPrecisionGuard(guard);
 
   if (interactiveSession) {
     g.setEnabled(false);
@@ -231,6 +234,7 @@ export function syncGumballGeometry(host:GeometryHost) {
         const x=new THREE.Vector3(...host.exactSubGrip.tangent),y=normal.clone().cross(x).normalize();
         pivot.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x,y,normal));
       }else pivot.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),normal);
+      if (guard.enabled) pivot.quaternion.copy(canonicalizeQuaternion(pivot.quaternion, guard.angleDeg));
     }else pivot.quaternion.identity();
     pivot.scale.set(1,1,1);pivot.updateMatrixWorld(true);g.setCanExtrude(false);g.setEnabled(true);return;
   }
@@ -244,6 +248,7 @@ export function syncGumballGeometry(host:GeometryHost) {
         nrm.normalize();
         pivot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), nrm);
       }
+      if (guard.enabled) pivot.quaternion.copy(canonicalizeQuaternion(pivot.quaternion, guard.angleDeg));
     }
     pivot.scale.set(1, 1, 1);
     pivot.updateMatrixWorld(true);
@@ -264,6 +269,7 @@ export function syncGumballGeometry(host:GeometryHost) {
         if(host.settings.space==="object"){
           const q=host.auxiliaryQuaternion?.();
           if(q)pivot.quaternion.copy(q);else pivot.quaternion.identity();
+          if (guard.enabled) pivot.quaternion.copy(canonicalizeQuaternion(pivot.quaternion, guard.angleDeg));
         }else pivot.quaternion.identity();
         pivot.scale.set(1,1,1);
         pivot.updateMatrixWorld(true);
@@ -312,6 +318,7 @@ export function syncGumballGeometry(host:GeometryHost) {
         firstRec.object.updateWorldMatrix(true, false);
         pivot.quaternion.copy(objectFrame(firstRec.object));
       }
+      if (guard.enabled) pivot.quaternion.copy(canonicalizeQuaternion(pivot.quaternion, guard.angleDeg));
     } else {
       pivot.quaternion.identity();
     }
