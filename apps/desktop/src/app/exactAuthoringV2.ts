@@ -493,6 +493,8 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
         ...(target.unionOperands?{unionOperands:target.unionOperands}:{})}:{bodyId:target.bodyId})}) as PreviewTokenV2;
     activePreview={lease:pending,wire,rendered:false,stillCurrent};
     const changed=output.change;
+    const joint="bodyId" in target && "type" in command && command.type==="move_pencil_joint" && Array.isArray(changed?.upserted)
+      ? changed.upserted.map((id:string)=>({id,kind:"body" as const})) : undefined;
     const scope="outputs" in target?target.booleanScope:undefined;
     const replacement=scope?readExactBooleanPreviewReceiptV2(scope,changed,EXACT_PREVIEW_OUTPUT_LIMIT_V2):undefined;
     if(scope){
@@ -518,15 +520,15 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       if(!matchesChange)return rejectPreview("invalidPreviewTarget");
     }else if(!Array.isArray(changed?.upserted)||!changed.upserted.includes(target.bodyId)||
        new Set(changed.upserted).size!==changed.upserted.length||
-       changed.upserted.some(id=>id!==target.bodyId&&!target.curveSources?.includes(id))||
+       (!joint&&changed.upserted.some(id=>id!==target.bodyId&&!target.curveSources?.includes(id)))||
        !Array.isArray(changed.removed)||changed.removed.length)return rejectPreview("invalidPreviewTarget");
     if(signal?.aborted||!bindingMatches())return rejectPreview(signal?.aborted?"cancelled":"staleRevision");
     if(!previewAuthorityMatches(stillCurrent))return rejectPreview("stalePreviewAuthority");
-    const ids="outputs" in target ? replacement?.outputs??target.outputs : [{id:target.bodyId,kind:target.layerPeekKind??(target.curveSources?"curve":"body")}];
+    const ids="outputs" in target ? replacement?.outputs??target.outputs : joint ?? [{id:target.bodyId,kind:target.layerPeekKind??(target.curveSources?"curve":"body")}];
     const view=await request("read",undefined,{previewLease:wire,
       ...(replacement&&!ids.length ? {entityId:replacement.maskedIds[0]} :
         requested ? (requested.length>1 ? {entityIds:requested} : {entityId:requested[0]}) :
-        "outputs" in target||target.layerPeekKind ? {entityIds:ids.map(o=>o.id)} : {entityId:target.bodyId})});
+        "outputs" in target||joint||target.layerPeekKind ? {entityIds:ids.map(o=>o.id)} : {entityId:target.bodyId})});
     if(!view.ok)return lost(view)?quarantine("none"):rejectPreview(view.code);
     if(signal?.aborted||!bindingMatches())return rejectPreview(signal?.aborted?"cancelled":"staleRevision");
     if(!previewAuthorityMatches(stillCurrent))return rejectPreview("stalePreviewAuthority");

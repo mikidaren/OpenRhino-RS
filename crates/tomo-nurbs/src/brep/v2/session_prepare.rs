@@ -172,6 +172,7 @@ impl KernelSessionV2 {
                 }
                 self.insert(entity)
             }
+            MovePencilJoint { target, world_displacement } => self.prepare_pencil_move(target, world_displacement),
             TransformSubobject { target, transform } => {
                 let body_id = super::super::edit_subobject::target_body(&target).clone();
                 self.check_editable_roots([&body_id])?;

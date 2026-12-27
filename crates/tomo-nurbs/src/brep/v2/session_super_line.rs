@@ -11,6 +11,8 @@ mod arc;
 mod graph;
 #[path = "stroke_insert.rs"]
 mod insert;
+#[path = "stroke_joint.rs"]
+mod joint;
 #[path = "stroke_layer.rs"]
 mod layer;
 #[path = "stroke_pull.rs"]
@@ -638,6 +640,53 @@ mod tests {
         }
         assert_eq!(counts(&s), (4, 0));
         assert_eq!(s.entities().count(), 2);
+        let (canopy, b) = s
+            .entities()
+            .find_map(|(key, e)| {
+                e.body()
+                    .filter(|b| b.faces.len() == 1)
+                    .map(|b| (key.clone(), b))
+            })
+            .unwrap();
+        let attachment = b
+            .edges
+            .iter()
+            .find(|edge| {
+                [&edge.start, &edge.end].iter().all(|id| {
+                    b.placement
+                        .world_point(b.vertices.iter().find(|v| &v.id == *id).unwrap().position)
+                        .unwrap()
+                        .y
+                        .abs()
+                        <= T
+                })
+            })
+            .unwrap();
+        let target = SubobjectTargetV2::Edge {
+            body: canopy,
+            edge: attachment.id.clone(),
+        };
+        let old = s.entities.clone();
+        s.execute(KernelCommandV2::MovePencilJoint {
+            target,
+            world_displacement: Vec3::new(0., 0., 2.),
+        })
+        .unwrap();
+        for (_, e) in s.entities() {
+            let body = e.body().unwrap();
+            assert_eq!(
+                body.vertices
+                    .iter()
+                    .filter(|v| {
+                        let p = body.placement.world_point(v.position).unwrap();
+                        p.y.abs() <= T && (p.z - 12.).abs() <= T
+                    })
+                    .count(),
+                2
+            );
+        }
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(s.entities, old);
         stroke(
             &mut s,
             11,

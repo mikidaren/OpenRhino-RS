@@ -33,7 +33,7 @@ export interface SketchExactPullLease {
   confirm(receipt:RectangleRegionReceipt):Promise<boolean>;
   cancel():void;
 }
-export type SketchPullV2Receipt = Readonly<{cache:KernelRenderCacheV2;distance:number;mode?:"offset"|"pull"|"edge"}>;
+export type SketchPullV2Receipt = Readonly<{cache:KernelRenderCacheV2;linked?:readonly KernelRenderCacheV2[];distance:number;mode?:"offset"|"pull"|"edge"}>;
 export interface SketchPullV2Lease {
   readonly closed: boolean;
   readonly failure?:string;

@@ -591,6 +591,7 @@ pub enum KernelCommandV2 {
     },
     /// Move, rotate, or scale a planar face or straight edge inside a closed
     /// planar B-Rep, rebuilding adjacent geometry atomically.
+    MovePencilJoint { target: SubobjectTargetV2, world_displacement: Vec3 },
     TransformSubobject {
         target: SubobjectTargetV2,
         transform: super::session::session_batch_types::BatchTransformV2,
@@ -1026,7 +1027,7 @@ impl KernelCommandV2 {
             | PlanarSrf { .. } | ExtrudeProfile { .. } | LoftSections { .. }
             | ImportBrep { .. } | ImportBrepBatch { .. } | ImportStep { .. } | Import3dmDocument { .. } | CurveEdit { .. } | DocumentEdit { .. }
             | RemoveBatch { .. } | TransformBatch { .. } | CopyBatch { .. } | ArrayBatch { .. } | ExtrudeSourcesBatch { .. }
-            | ExtractSubobject { .. } | TransformSubobject { .. }
+            | ExtractSubobject { .. } | MovePencilJoint { .. } | TransformSubobject { .. }
             | Remove { .. } | SetPlacement { .. } | Move { .. } | MoveMm { .. } | Rotate { .. }
             | Scale1d { .. } | Scale2d { .. } | Scale3d { .. } | Mirror { .. } | Orient2Pt { .. } | Orient3Pt { .. } | Scale1dReference { .. } | Scale2dReference { .. } | Mirror3Pt { .. }
             | Copy { .. } | ArrayLinear { .. } | ArrayPolar { .. } | ArrayCrv { .. } | OffsetFace { .. } | PartitionFaceRect { .. } | InsetFace { .. } | PushPull { .. } | PushPullWithMode { .. } | MoveEdge { .. }
