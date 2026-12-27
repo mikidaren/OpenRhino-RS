@@ -21,6 +21,11 @@ describe("native progressive floor status presentation",()=>{
     const v=html({phase:"level_schedule",sequence:2,completed:false,schedule_evidence_review:{schema:"tomoai.schedule-evidence-review/1",attempt:2,ready:false,global_missing:["subject"],missing:[{level_id:"lower",missing:["plan_reference"]}],remaining_decision_turns:11,remaining_reported_token_allowance:900000,remaining_task_seconds:10000}});
     expect(v).toContain("Completing drawing evidence");expect(v).toContain("Source evidence review");expect(v).toContain("plan_reference");expect(v).toContain("900,000");expect(v).not.toContain("Current floor</strong>");expect(v).not.toContain("Planned levels");
   });
+  it("does not confuse concept admission with verified source registration",()=>{
+    const concept=html({phase:"level_schedule",sequence:2,completed:false,schedule_evidence_review:{schema:"tomoai.schedule-evidence-review/1",attempt:2,ready:true,source_registration_ready:false,concept_execution_ready:true,measurement_verified:false}});
+    expect(concept).toContain("Adjustable concept may proceed; source registration unverified");
+    expect(html({phase:"anchor_registration",sequence:3,completed:false,planned_levels:[level1]})).toContain("Nominal anchor established");
+  });
   it("labels the current actual floor and previous cumulative preview by distinct source-bound IDs",()=>{
     const p:NativeFloorProgress={phase:"floor_building",sequence:4,subject:"building",planned_levels:[level1,level2],current_level:{...level2,index:2,total:2},accepted_floors:[level1],preview_sha256:"prior",preview_level_id:"lower",preview_revision:8,completed:false};
     const v=html(p,{sha256:"prior",image:"data:image/png;base64,fixture-only"});
