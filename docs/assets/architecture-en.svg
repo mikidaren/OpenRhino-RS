@@ -1,229 +1,198 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1480 820" width="1480" height="820" role="img" aria-label="TOMO3D System Architecture">
-  <title>TOMO3D · System Architecture v0.3.4</title>
-  <desc>Pure-Rust exact B-Rep kernel, single source of geometric truth, minimalist 4-stage black/white/gray/red architecture</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 840" width="1200" height="840">
   <defs>
-    <marker id="arrBlk" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#0D0D0D"/>
+    <marker id="arr-black" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0,1 L10,5 L0,9 z" fill="#0D0D0D"/>
     </marker>
-    <marker id="arrRed" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#D92626"/>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0,1 L10,5 L0,9 z" fill="#D92626"/>
     </marker>
-    <marker id="arrGray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#7A7A7A"/>
+    <marker id="arr-gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0,1 L10,5 L0,9 z" fill="#7A7A7A"/>
     </marker>
   </defs>
 
   <style>
-    text { font-family: 'Helvetica Neue', Inter, 'Segoe UI', Arial, sans-serif; }
-    .mono { font-family: 'Cascadia Mono', 'JetBrains Mono', Consolas, 'Courier New', monospace; }
-    .h1 { font-size: 20px; font-weight: 900; fill: #0D0D0D; letter-spacing: 0.8px; }
-    .hSub { font-size: 9.8px; font-weight: 600; fill: #666666; letter-spacing: 0.7px; }
-    .colNum { font-size: 28px; font-weight: 900; fill: #D4D4D4; letter-spacing: -1px; }
-    .colTitle { font-size: 10.5px; font-weight: 800; fill: #0D0D0D; letter-spacing: 1px; }
-    .tWht { font-size: 11.4px; font-weight: 800; fill: #FFFFFF; letter-spacing: 0.4px; }
-    .sWht { font-size: 9.2px; font-weight: 400; fill: #BDBDBD; letter-spacing: 0.1px; }
-    .tBlk { font-size: 11.4px; font-weight: 800; fill: #0D0D0D; letter-spacing: 0.3px; }
-    .sBlk { font-size: 9.2px; font-weight: 400; fill: #666666; letter-spacing: 0.1px; }
-    .tRed { font-size: 11.4px; font-weight: 800; fill: #D92626; letter-spacing: 0.3px; }
-    .edgeLbl { font-size: 8.4px; font-weight: 700; fill: #525252; letter-spacing: 0.3px; }
-    .edgeRed { font-size: 8.4px; font-weight: 700; fill: #D92626; letter-spacing: 0.3px; }
-    .foot { font-size: 9.2px; font-weight: 500; fill: #666666; }
+    .sans { font-family: 'Segoe UI', 'Microsoft YaHei UI', 'PingFang SC', 'Helvetica Neue', Arial, sans-serif; }
+    .mono { font-family: 'Cascadia Mono', 'Consolas', monospace; }
   </style>
 
-  <!-- Pure White Gallery Canvas -->
-  <rect x="0" y="0" width="1480" height="820" fill="#FFFFFF"/>
+  <!-- Stark Gallery Canvas -->
+  <rect x="0" y="0" width="1200" height="840" fill="#FFFFFF"/>
 
-  <!-- ==================== HEADER ==================== -->
-  <rect x="36" y="28" width="5" height="46" fill="#D92626"/>
-  <text x="54" y="50" class="h1">TOMO3D · SYSTEM ARCHITECTURE</text>
-  <text x="54" y="69" class="hSub">PURE-RUST EXACT B-REP KERNEL · SINGLE SOURCE OF TRUTH · BYTE-IDENTICAL NATIVE ↔ WASM</text>
+  <!-- Header -->
+  <rect x="36" y="28" width="4" height="46" fill="#D92626"/>
+  <text x="52" y="50" class="sans" font-size="22" font-weight="700" fill="#0D0D0D" letter-spacing="0.6">TOMO3D · SYSTEM ARCHITECTURE</text>
+  <text x="52" y="70" class="mono" font-size="11" fill="#7A7A7A" letter-spacing="0.6">PURE-RUST EXACT B-REP KERNEL · SINGLE GEOMETRIC TRUTH · NATIVE ↔ WASM BIT-EXACT</text>
 
-  <rect x="1152" y="34" width="154" height="32" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.2"/>
-  <text x="1229" y="54" text-anchor="middle" font-size="9.5" font-weight="800" fill="#0D0D0D" class="mono">ZERO C++ · 998 .RS</text>
+  <rect x="1084" y="34" width="76" height="30" fill="#0D0D0D"/>
+  <text x="1122" y="54" class="mono" font-size="12" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0.8">v0.3.4</text>
 
-  <rect x="1316" y="34" width="128" height="32" fill="#0D0D0D"/>
-  <rect x="1316" y="34" width="4" height="32" fill="#D92626"/>
-  <text x="1382" y="54" text-anchor="middle" font-size="10.5" font-weight="800" fill="#FFFFFF" class="mono" letter-spacing="0.8">RELEASE v0.3.4</text>
+  <!-- Left Band Index Column -->
+  <text x="36" y="152" class="mono" font-size="18" font-weight="700" fill="#0D0D0D">01</text>
+  <text x="36" y="170" class="mono" font-size="10.5" font-weight="700" fill="#7A7A7A">INPUT &amp; IMPORT</text>
 
-  <line x1="36" y1="90" x2="1444" y2="90" stroke="#0D0D0D" stroke-width="1.5"/>
+  <text x="36" y="268" class="mono" font-size="18" font-weight="700" fill="#0D0D0D">02</text>
+  <text x="36" y="286" class="mono" font-size="10.5" font-weight="700" fill="#7A7A7A">BRIDGE &amp; GATE</text>
 
-  <!-- ==================== 4-STAGE HEADERS ==================== -->
-  <g transform="translate(36, 112)">
-    <text x="0" y="26" class="colNum mono">01</text>
-    <text x="42" y="24" class="colTitle">WORKBENCH</text>
-    <line x1="0" y1="36" x2="240" y2="36" stroke="#0D0D0D" stroke-width="1.8"/>
-  </g>
-  <g transform="translate(318, 112)">
-    <text x="0" y="26" class="colNum mono">02</text>
-    <text x="42" y="24" class="colTitle">GATE</text>
-    <line x1="0" y1="36" x2="200" y2="36" stroke="#0D0D0D" stroke-width="1.8"/>
-  </g>
-  <g transform="translate(562, 112)">
-    <text x="0" y="26" class="colNum mono">03</text>
-    <text x="42" y="24" class="colTitle">PURE-RUST CORE</text>
-    <line x1="0" y1="36" x2="536" y2="36" stroke="#D92626" stroke-width="2.2"/>
-  </g>
-  <g transform="translate(1140, 112)">
-    <text x="0" y="26" class="colNum mono">04</text>
-    <text x="42" y="24" class="colTitle">EXCHANGE</text>
-    <line x1="0" y1="36" x2="304" y2="36" stroke="#0D0D0D" stroke-width="1.8"/>
-  </g>
+  <text x="36" y="458" class="mono" font-size="18" font-weight="700" fill="#D92626">03</text>
+  <text x="36" y="476" class="mono" font-size="10.5" font-weight="700" fill="#0D0D0D">RUST CORE</text>
 
-  <!-- ==================== STAGE 01: WORKBENCH ==================== -->
-  <rect x="36" y="182" width="114" height="68" fill="#0D0D0D"/>
-  <text x="93" y="211" text-anchor="middle" font-size="10.4" font-weight="800" fill="#FFFFFF" class="mono">WEB · WASM</text>
-  <text x="93" y="230" text-anchor="middle" class="sWht">GitHub Pages</text>
+  <text x="36" y="688" class="mono" font-size="18" font-weight="700" fill="#0D0D0D">04</text>
+  <text x="36" y="706" class="mono" font-size="10.5" font-weight="700" fill="#7A7A7A">DELIVERABLES</text>
 
-  <rect x="162" y="182" width="114" height="68" fill="#0D0D0D"/>
-  <text x="219" y="211" text-anchor="middle" font-size="10.4" font-weight="800" fill="#FFFFFF" class="mono">DESKTOP</text>
-  <text x="219" y="230" text-anchor="middle" class="sWht">MSI · NSIS</text>
+  <!-- Return Rail (Read-Only Feedback Loop, Zero Crossings) -->
+  <polyline points="1099,376 1099,102 283,102 283,121" fill="none" stroke="#7A7A7A" stroke-width="1.3" stroke-dasharray="5,4" marker-end="url(#arr-gray)"/>
+  <line x1="580" y1="102" x2="580" y2="121" stroke="#7A7A7A" stroke-width="1.3" stroke-dasharray="5,4" marker-end="url(#arr-gray)"/>
+  <rect x="614" y="92" width="286" height="18" fill="#FFFFFF"/>
+  <text x="757" y="105" class="mono" font-size="9.5" fill="#7A7A7A" text-anchor="middle" letter-spacing="0.4">READ-ONLY FEEDBACK · INCREMENTAL / PICK ID</text>
 
-  <rect x="36" y="286" width="240" height="86" fill="#0D0D0D"/>
-  <text x="156" y="324" text-anchor="middle" class="tWht">DUAL WORKBENCH</text>
-  <text x="156" y="346" text-anchor="middle" class="sWht">Rhino 9 · SketchUp · 4-View</text>
+  <!-- BAND 01: INPUT & IMPORT (y=124..192, x=150..1010) -->
+  <!-- Box 1: Architect Workbench -->
+  <rect x="150" y="124" width="266" height="68" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.5"/>
+  <text x="283" y="153" class="sans" font-size="14" font-weight="700" fill="#0D0D0D" text-anchor="middle" letter-spacing="0.3">ARCHITECT WORKBENCH</text>
+  <text x="283" y="174" class="sans" font-size="11" fill="#7A7A7A" text-anchor="middle">Desktop / Web · Viewport / Gumball / Blueprint</text>
 
-  <rect x="36" y="400" width="240" height="86" fill="#0D0D0D"/>
-  <text x="156" y="438" text-anchor="middle" class="tWht">TOMO RENDER</text>
-  <text x="156" y="460" text-anchor="middle" class="sWht">WebGPU · Trace · Passes · Batch</text>
+  <!-- Box 2: TOMOAI Agent -->
+  <rect x="447" y="124" width="266" height="68" fill="#FFFFFF" stroke="#D92626" stroke-width="1.5"/>
+  <rect x="447" y="124" width="266" height="3.5" fill="#D92626"/>
+  <text x="580" y="153" class="sans" font-size="14" font-weight="700" fill="#0D0D0D" text-anchor="middle" letter-spacing="0.3">TOMOAI AGENT</text>
+  <text x="580" y="174" class="sans" font-size="11" fill="#7A7A7A" text-anchor="middle">NL Planning · MCP / Headless CLI Proposals</text>
 
-  <rect x="36" y="514" width="240" height="86" fill="#0D0D0D"/>
-  <text x="156" y="552" text-anchor="middle" class="tWht">TOMO ASSET</text>
-  <text x="156" y="574" text-anchor="middle" class="sWht">GLB · STEP · SKP · TSA1</text>
+  <!-- Box 3: External Imports -->
+  <rect x="744" y="124" width="266" height="68" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.5"/>
+  <text x="877" y="153" class="sans" font-size="14" font-weight="700" fill="#0D0D0D" text-anchor="middle" letter-spacing="0.3">EXTERNAL IMPORTS</text>
+  <text x="877" y="174" class="mono" font-size="10.5" fill="#7A7A7A" text-anchor="middle">STEP · 3DM · DWG · DXF · IFC · SKP · Mesh</text>
 
-  <rect x="36" y="628" width="240" height="86" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.6"/>
-  <rect x="36" y="628" width="5" height="86" fill="#D92626"/>
-  <text x="158" y="666" text-anchor="middle" class="tBlk">TOMOAI SIDEBAR</text>
-  <text x="158" y="688" text-anchor="middle" class="sBlk">Dual-Agent · DWG / DXF / PDF</text>
+  <!-- Band 01 -> Band 02 Connectors -->
+  <line x1="283" y1="192" x2="283" y2="237" stroke="#0D0D0D" stroke-width="1.5" marker-end="url(#arr-black)"/>
+  <line x1="580" y1="192" x2="580" y2="237" stroke="#D92626" stroke-width="2" marker-end="url(#arr-red)"/>
+  <polyline points="877,192 877,216 776,216 776,237" fill="none" stroke="#0D0D0D" stroke-width="1.5" marker-end="url(#arr-black)"/>
 
-  <!-- ==================== STAGE 02: GATE ==================== -->
-  <rect x="318" y="182" width="200" height="80" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.4" stroke-dasharray="5 3"/>
-  <text x="418" y="217" text-anchor="middle" class="tBlk">SESSION V2 BUS</text>
-  <text x="418" y="238" text-anchor="middle" class="sBlk">Commands &amp; Picking</text>
+  <!-- BAND 02: BRIDGE & GATE (y=240..308, x=150..1010) -->
+  <!-- Bridge -->
+  <rect x="150" y="240" width="340" height="68" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.5"/>
+  <text x="320" y="269" class="sans" font-size="13" font-weight="700" fill="#0D0D0D" text-anchor="middle" letter-spacing="0.2">UNIFIED COMMAND BRIDGE · WASM / TAURI</text>
+  <text x="320" y="290" class="sans" font-size="11" fill="#7A7A7A" text-anchor="middle">Session V2 · UI / AI Proposals / Imports</text>
 
-  <rect x="318" y="294" width="200" height="76" fill="#0D0D0D"/>
-  <text x="418" y="327" text-anchor="middle" class="tWht">WASM / TAURI BRIDGE</text>
-  <text x="418" y="348" text-anchor="middle" class="sWht">Single Registry Lock</text>
+  <!-- Bridge -> Gate -->
+  <line x1="490" y1="274" x2="511" y2="274" stroke="#0D0D0D" stroke-width="1.5" marker-end="url(#arr-black)"/>
 
-  <rect x="318" y="402" width="200" height="84" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.8"/>
-  <text x="418" y="439" text-anchor="middle" class="tBlk">TRANSACTION GATE</text>
-  <text x="418" y="460" text-anchor="middle" class="sBlk">Revision Lock · Undo / Redo</text>
+  <!-- Transaction Gate -->
+  <rect x="514" y="240" width="330" height="68" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.5"/>
+  <rect x="514" y="240" width="5" height="68" fill="#D92626"/>
+  <text x="681" y="269" class="sans" font-size="13" font-weight="700" fill="#0D0D0D" text-anchor="middle" letter-spacing="0.2">TRANSACTION GATE · REVISION LOCK</text>
+  <text x="681" y="290" class="sans" font-size="11" fill="#7A7A7A" text-anchor="middle">Topology ID Pin · Confirm · 1-Step Undo</text>
 
-  <rect x="318" y="518" width="200" height="82" fill="#262626"/>
-  <text x="418" y="554" text-anchor="middle" class="tWht">DISPLAY BUFFER</text>
-  <text x="418" y="575" text-anchor="middle" class="sWht">Read-Only Mesh · ID Map</text>
+  <!-- Gate -> Atomic Refusal -->
+  <line x1="844" y1="274" x2="873" y2="274" stroke="#D92626" stroke-width="1.5" marker-end="url(#arr-red)"/>
 
-  <rect x="318" y="632" width="200" height="82" fill="#FFFFFF" stroke="#D92626" stroke-width="1.6"/>
-  <rect x="318" y="632" width="5" height="82" fill="#D92626"/>
-  <text x="420" y="668" text-anchor="middle" class="tRed">ATOMIC REFUSAL</text>
-  <text x="420" y="689" text-anchor="middle" class="sBlk">No Mesh Fallback</text>
+  <!-- Atomic Refusal -->
+  <rect x="876" y="240" width="134" height="68" fill="#FFFFFF" stroke="#D92626" stroke-width="1.5"/>
+  <text x="943" y="269" class="sans" font-size="12.5" font-weight="700" fill="#D92626" text-anchor="middle">ATOMIC REFUSAL</text>
+  <text x="943" y="290" class="sans" font-size="10.5" fill="#7A7A7A" text-anchor="middle">No Mesh Fallback</text>
 
-  <!-- ==================== STAGE 03: PURE-RUST CORE ==================== -->
-  <rect x="562" y="182" width="536" height="532" fill="#FAFAFA" stroke="#262626" stroke-width="1.5" stroke-dasharray="6 4"/>
-  <text x="576" y="202" font-size="9.2" font-weight="800" fill="#0D0D0D" letter-spacing="0.8">PURE-RUST SOVEREIGNTY</text>
-  <text x="1084" y="202" text-anchor="end" font-size="9" font-weight="700" fill="#666666" class="mono">ZERO C++ · ZERO OCCT · 10 CRATES</text>
+  <!-- Band 02 -> Band 03 Red Spine -->
+  <line x1="580" y1="308" x2="580" y2="369" stroke="#D92626" stroke-width="2.5" marker-end="url(#arr-red)"/>
 
-  <rect x="584" y="346" width="192" height="196" fill="#0D0D0D"/>
-  <rect x="584" y="346" width="192" height="6" fill="#D92626"/>
-  <text x="680" y="424" text-anchor="middle" font-size="20" font-weight="900" fill="#FFFFFF" class="mono" letter-spacing="1">TOMO.BREP/2</text>
-  <text x="680" y="454" text-anchor="middle" font-size="12.4" font-weight="700" fill="#FFFFFF">Exact Geometry Truth</text>
-  <text x="680" y="480" text-anchor="middle" font-size="9.8" fill="#BDBDBD">Persistent Topology IDs</text>
+  <!-- BAND 03: PURE-RUST SOVEREIGN CORE (y=350..578, x=150..1010) -->
+  <rect x="150" y="350" width="860" height="228" fill="#FAFAFA" stroke="#7A7A7A" stroke-width="1.3" stroke-dasharray="6,4"/>
+  <text x="166" y="366" class="mono" font-size="10" font-weight="700" fill="#7A7A7A" letter-spacing="0.8">PURE RUST · ZERO C++ · ZERO OCCT</text>
 
-  <rect x="802" y="230" width="34" height="446" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.2" stroke-dasharray="4 3"/>
-  <text x="819" y="453" text-anchor="middle" dominant-baseline="central" font-size="9.6" font-weight="800" fill="#0D0D0D" letter-spacing="1.6" transform="rotate(-90 819 453)">KERNEL PROTOCOL V2</text>
+  <!-- Hero Monolith -->
+  <rect x="290" y="372" width="580" height="74" fill="#0D0D0D"/>
+  <rect x="290" y="372" width="580" height="4" fill="#D92626"/>
+  <text x="580" y="405" class="sans" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0.4">TOMO.BREP/2 — SINGLE EXACT GEOMETRIC TRUTH</text>
+  <text x="580" y="427" class="sans" font-size="11" fill="#D4D4D4" text-anchor="middle">Persistent Topology IDs · Exact NURBS / B-Rep · Binary Snapshot</text>
 
-  <rect x="862" y="230" width="214" height="72" fill="#0D0D0D"/>
-  <text x="969" y="261" text-anchor="middle" class="tWht mono">TOMO-NURBS</text>
-  <text x="969" y="282" text-anchor="middle" class="sWht">Boolean · Fillet · Shell · Make2D</text>
+  <!-- Display Buffer Feedback Box (Right Rail) -->
+  <line x1="870" y1="409" x2="1035" y2="409" stroke="#7A7A7A" stroke-width="1.3" stroke-dasharray="5,4" marker-end="url(#arr-gray)"/>
+  <rect x="1038" y="376" width="122" height="68" fill="#FFFFFF" stroke="#7A7A7A" stroke-width="1.3" stroke-dasharray="5,3"/>
+  <text x="1099" y="405" class="sans" font-size="11.5" font-weight="700" fill="#0D0D0D" text-anchor="middle">DISPLAY BUFFER</text>
+  <text x="1099" y="425" class="sans" font-size="10" fill="#7A7A7A" text-anchor="middle">Incremental · Pick ID</text>
 
-  <rect x="862" y="323" width="214" height="72" fill="#0D0D0D"/>
-  <text x="969" y="354" text-anchor="middle" class="tWht mono">TOMO-RENDER-GPU</text>
-  <text x="969" y="375" text-anchor="middle" class="sWht">WebGPU · Clay · BVH Trace</text>
+  <!-- Kernel Protocol V2 Manifold -->
+  <line x1="580" y1="446" x2="580" y2="466" stroke="#0D0D0D" stroke-width="1.5"/>
+  <line x1="244" y1="466" x2="916" y2="466" stroke="#0D0D0D" stroke-width="1.5"/>
+  <rect x="510" y="457" width="140" height="16" fill="#FAFAFA"/>
+  <text x="580" y="469" class="mono" font-size="9.5" font-weight="700" fill="#7A7A7A" text-anchor="middle" letter-spacing="0.6">KERNEL PROTOCOL V2</text>
 
-  <rect x="862" y="416" width="214" height="72" fill="#0D0D0D"/>
-  <text x="969" y="447" text-anchor="middle" class="tWht mono">TOMO-BLUEPRINT</text>
-  <text x="969" y="468" text-anchor="middle" class="sWht">Parametric · GHX Bake</text>
+  <line x1="244" y1="466" x2="244" y2="483" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arr-black)"/>
+  <line x1="412" y1="466" x2="412" y2="483" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arr-black)"/>
+  <line x1="580" y1="473" x2="580" y2="483" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arr-black)"/>
+  <line x1="748" y1="466" x2="748" y2="483" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arr-black)"/>
+  <line x1="916" y1="466" x2="916" y2="483" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arr-black)"/>
 
-  <rect x="862" y="509" width="214" height="72" fill="#0D0D0D"/>
-  <text x="969" y="540" text-anchor="middle" class="tWht mono">TOMO-CAD / SKP</text>
-  <text x="969" y="561" text-anchor="middle" class="sWht">DWG · DXF · IFC4 · SKP</text>
+  <!-- 5 Pure-Rust Engines -->
+  <rect x="166" y="486" width="156" height="72" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.2"/>
+  <text x="244" y="517" class="sans" font-size="12.5" font-weight="700" fill="#0D0D0D" text-anchor="middle">NURBS / SOLID</text>
+  <text x="244" y="538" class="sans" font-size="10.2" fill="#7A7A7A" text-anchor="middle">Boolean · Fillet · Shell · PushPull</text>
 
-  <rect x="862" y="602" width="214" height="72" fill="#0D0D0D"/>
-  <text x="969" y="633" text-anchor="middle" class="tWht mono">TOMO-SUBD / CLI</text>
-  <text x="969" y="654" text-anchor="middle" class="sWht">SubD · BOQ · Headless MCP</text>
+  <rect x="334" y="486" width="156" height="72" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.2"/>
+  <text x="412" y="517" class="sans" font-size="12.5" font-weight="700" fill="#0D0D0D" text-anchor="middle">BLUEPRINT</text>
+  <text x="412" y="538" class="sans" font-size="10.2" fill="#7A7A7A" text-anchor="middle">Parametric Graph · GHX</text>
 
-  <!-- ==================== STAGE 04: EXCHANGE ==================== -->
-  <rect x="1140" y="230" width="34" height="446" fill="#0D0D0D"/>
-  <text x="1157" y="453" text-anchor="middle" dominant-baseline="central" font-size="9.6" font-weight="800" fill="#FFFFFF" letter-spacing="1.6" transform="rotate(-90 1157 453)">NATIVE I/O CODEC</text>
+  <rect x="502" y="486" width="156" height="72" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.2"/>
+  <text x="580" y="517" class="sans" font-size="12.5" font-weight="700" fill="#0D0D0D" text-anchor="middle">CAD / BIM I/O</text>
+  <text x="580" y="538" class="mono" font-size="9.8" fill="#7A7A7A" text-anchor="middle">STEP · 3DM · IFC4 · SKP</text>
 
-  <rect x="1202" y="230" width="242" height="72" fill="#0D0D0D"/>
-  <text x="1323" y="261" text-anchor="middle" class="tWht mono">STEP · RHINO .3DM</text>
-  <text x="1323" y="282" text-anchor="middle" class="sWht">AP214/242 · V7/V8 Native</text>
+  <rect x="670" y="486" width="156" height="72" fill="#FFFFFF" stroke="#7A7A7A" stroke-width="1.2" stroke-dasharray="4,3"/>
+  <text x="748" y="517" class="sans" font-size="12.5" font-weight="700" fill="#0D0D0D" text-anchor="middle">SUBD / MESH</text>
+  <text x="748" y="538" class="sans" font-size="10.2" fill="#7A7A7A" text-anchor="middle">SubD · Isolated Mesh Zone</text>
 
-  <rect x="1202" y="323" width="242" height="72" fill="#0D0D0D"/>
-  <text x="1323" y="354" text-anchor="middle" class="tWht mono">IFC4 · SKETCHUP .SKP</text>
-  <text x="1323" y="375" text-anchor="middle" class="sWht">OpenBIM · Layers &amp; Materials</text>
+  <rect x="838" y="486" width="156" height="72" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.2"/>
+  <text x="916" y="517" class="sans" font-size="12.5" font-weight="700" fill="#0D0D0D" text-anchor="middle">GPU RENDER</text>
+  <text x="916" y="538" class="sans" font-size="10.2" fill="#7A7A7A" text-anchor="middle">wgpu Path-Trace · Make2D</text>
 
-  <rect x="1202" y="416" width="242" height="72" fill="#0D0D0D"/>
-  <text x="1323" y="447" text-anchor="middle" class="tWht mono">DWG / DXF / SVG</text>
-  <text x="1323" y="468" text-anchor="middle" class="sWht">Native Read · TianZheng · 2D</text>
+  <!-- Engines -> Native I/O Output Bus -->
+  <line x1="244" y1="558" x2="244" y2="616" stroke="#0D0D0D" stroke-width="1.2"/>
+  <line x1="412" y1="558" x2="412" y2="616" stroke="#0D0D0D" stroke-width="1.2"/>
+  <line x1="580" y1="558" x2="580" y2="616" stroke="#0D0D0D" stroke-width="1.2"/>
+  <line x1="748" y1="558" x2="748" y2="616" stroke="#7A7A7A" stroke-width="1.2" stroke-dasharray="4,3"/>
+  <line x1="916" y1="558" x2="916" y2="616" stroke="#0D0D0D" stroke-width="1.2"/>
 
-  <rect x="1202" y="509" width="242" height="72" fill="#0D0D0D"/>
-  <text x="1323" y="540" text-anchor="middle" class="tWht mono">.TOMO3D.JSON · TSA1</text>
-  <text x="1323" y="561" text-anchor="middle" class="sWht">Cold History · Portable Assets</text>
+  <!-- BAND 04: DELIVERABLES (y=616..738, x=150..1010) -->
+  <line x1="150" y1="616" x2="1010" y2="616" stroke="#0D0D0D" stroke-width="2"/>
+  <rect x="490" y="606" width="180" height="19" fill="#FFFFFF"/>
+  <text x="580" y="620" class="mono" font-size="10" font-weight="700" fill="#0D0D0D" text-anchor="middle" letter-spacing="0.7">NATIVE I/O OUTPUT BUS</text>
 
-  <rect x="1202" y="602" width="242" height="72" fill="#FFFFFF" stroke="#7A7A7A" stroke-width="1.4" stroke-dasharray="5 3"/>
-  <text x="1323" y="633" text-anchor="middle" class="tBlk">MESH ISOLATION LANE</text>
-  <text x="1323" y="654" text-anchor="middle" class="sBlk">GLB · OBJ · STL · Not B-Rep</text>
+  <line x1="230" y1="616" x2="230" y2="643" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arr-black)"/>
+  <line x1="405" y1="616" x2="405" y2="643" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arr-black)"/>
+  <line x1="580" y1="625" x2="580" y2="643" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arr-black)"/>
+  <line x1="755" y1="616" x2="755" y2="643" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arr-black)"/>
+  <line x1="930" y1="616" x2="930" y2="643" stroke="#D92626" stroke-width="1.8" marker-end="url(#arr-red)"/>
 
-  <!-- ==================== CONNECTORS ==================== -->
-  <path d="M 276 216 L 318 216" fill="none" stroke="#0D0D0D" stroke-width="1.6" marker-end="url(#arrBlk)"/>
-  <path d="M 276 329 L 294 329 L 294 232 L 318 232" fill="none" stroke="#0D0D0D" stroke-width="1.5" marker-end="url(#arrBlk)"/>
-  <path d="M 276 557 L 288 557 L 288 456 L 276 456" fill="none" stroke="#7A7A7A" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrGray)"/>
-  <path d="M 276 671 L 304 671 L 304 248 L 318 248" fill="none" stroke="#D92626" stroke-width="1.9" marker-end="url(#arrRed)"/>
+  <!-- 5 Deliverable Cards (w=160, gap=15) -->
+  <rect x="150" y="646" width="160" height="92" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.5"/>
+  <text x="230" y="685" class="sans" font-size="13" font-weight="700" fill="#0D0D0D" text-anchor="middle">EXACT CAD</text>
+  <text x="230" y="707" class="mono" font-size="10.5" fill="#7A7A7A" text-anchor="middle">STEP · Rhino 3DM</text>
 
-  <line x1="418" y1="262" x2="418" y2="294" stroke="#0D0D0D" stroke-width="1.6" marker-end="url(#arrBlk)"/>
-  <line x1="418" y1="370" x2="418" y2="402" stroke="#0D0D0D" stroke-width="1.6" marker-end="url(#arrBlk)"/>
-  <line x1="418" y1="486" x2="418" y2="518" stroke="#7A7A7A" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrGray)"/>
-  <line x1="418" y1="600" x2="418" y2="632" stroke="#D92626" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrRed)"/>
+  <rect x="325" y="646" width="160" height="92" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.5"/>
+  <text x="405" y="685" class="sans" font-size="13" font-weight="700" fill="#0D0D0D" text-anchor="middle">BIM / SKP</text>
+  <text x="405" y="707" class="mono" font-size="10.5" fill="#7A7A7A" text-anchor="middle">IFC4 · SketchUp SKP</text>
 
-  <path d="M 518 444 L 584 444" fill="none" stroke="#D92626" stroke-width="2.2" marker-end="url(#arrRed)"/>
-  <path d="M 584 510 L 548 510 L 548 559 L 518 559" fill="none" stroke="#7A7A7A" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrGray)"/>
-  <text x="539" y="502" text-anchor="middle" class="edgeLbl">ID MAP</text>
-  <path d="M 318 574 L 298 574 L 298 430 L 276 430" fill="none" stroke="#7A7A7A" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrGray)"/>
-  <path d="M 680 542 L 680 673 L 518 673" fill="none" stroke="#D92626" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#arrRed)"/>
-  <text x="614" y="665" text-anchor="middle" class="edgeRed">REFUSE / ROLLBACK</text>
+  <rect x="500" y="646" width="160" height="92" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.5"/>
+  <text x="580" y="685" class="sans" font-size="13" font-weight="700" fill="#0D0D0D" text-anchor="middle">2D DRAWINGS</text>
+  <text x="580" y="707" class="mono" font-size="10.5" fill="#7A7A7A" text-anchor="middle">Make2D · DXF · SVG</text>
 
-  <path d="M 776 444 L 802 444" fill="none" stroke="#D92626" stroke-width="2" marker-end="url(#arrRed)" marker-start="url(#arrRed)"/>
-  <line x1="836" y1="266" x2="862" y2="266" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
-  <line x1="836" y1="359" x2="862" y2="359" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
-  <line x1="836" y1="452" x2="862" y2="452" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
-  <line x1="836" y1="545" x2="862" y2="545" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
-  <line x1="836" y1="638" x2="862" y2="638" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
+  <rect x="675" y="646" width="160" height="92" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.5"/>
+  <text x="755" y="685" class="sans" font-size="13" font-weight="700" fill="#0D0D0D" text-anchor="middle">RENDER PASSES</text>
+  <text x="755" y="707" class="sans" font-size="10.8" fill="#7A7A7A" text-anchor="middle">PNG · AOV · Assets</text>
 
-  <line x1="1076" y1="266" x2="1140" y2="266" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
-  <line x1="1076" y1="359" x2="1140" y2="359" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
-  <line x1="1076" y1="452" x2="1140" y2="452" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
-  <line x1="1076" y1="545" x2="1140" y2="545" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
-  <line x1="1076" y1="638" x2="1140" y2="638" stroke="#7A7A7A" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrGray)" marker-start="url(#arrGray)"/>
+  <rect x="850" y="646" width="160" height="92" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.5"/>
+  <rect x="850" y="734" width="160" height="4" fill="#D92626"/>
+  <text x="930" y="685" class="sans" font-size="13" font-weight="700" fill="#0D0D0D" text-anchor="middle">NATIVE PROJECT</text>
+  <text x="930" y="707" class="mono" font-size="10.5" fill="#7A7A7A" text-anchor="middle">.tomo3d.json · TSA1</text>
 
-  <line x1="1174" y1="266" x2="1202" y2="266" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
-  <line x1="1174" y1="359" x2="1202" y2="359" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
-  <line x1="1174" y1="452" x2="1202" y2="452" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
-  <line x1="1174" y1="545" x2="1202" y2="545" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
-  <line x1="1174" y1="638" x2="1202" y2="638" stroke="#7A7A7A" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrGray)" marker-start="url(#arrGray)"/>
+  <!-- Footer -->
+  <line x1="36" y1="778" x2="1160" y2="778" stroke="#E5E5E5" stroke-width="1"/>
+  <line x1="36" y1="803" x2="64" y2="803" stroke="#D92626" stroke-width="2.5"/>
+  <text x="72" y="807" class="sans" font-size="11" fill="#7A7A7A">Core Truth / Gate / Atomic Refusal</text>
 
-  <!-- ==================== MINIMAL FOOTER & LEGEND ==================== -->
-  <line x1="36" y1="762" x2="1444" y2="762" stroke="#D4D4D4" stroke-width="1"/>
-  <text x="36" y="788" class="foot">TOMO3D (AGPL-3.0-only) · github.com/mikidaren/OpenRhino-RS · AI: github.com/mikidaren/TOMOAI · 2026-12-27</text>
+  <line x1="288" y1="803" x2="316" y2="803" stroke="#0D0D0D" stroke-width="1.5"/>
+  <text x="324" y="807" class="sans" font-size="11" fill="#7A7A7A">Inputs / Exact Output Spine</text>
 
-  <g transform="translate(970, 784)">
-    <line x1="0" y1="0" x2="26" y2="0" stroke="#D92626" stroke-width="2.2"/>
-    <text x="34" y="3.5" class="foot" fill="#0D0D0D">Truth &amp; TX Flow</text>
+  <line x1="504" y1="803" x2="532" y2="803" stroke="#7A7A7A" stroke-width="1.4" stroke-dasharray="5,3"/>
+  <text x="540" y="807" class="sans" font-size="11" fill="#7A7A7A">Read-Only Feedback / Mesh Isolation</text>
 
-    <line x1="154" y1="0" x2="180" y2="0" stroke="#0D0D0D" stroke-width="1.8"/>
-    <text x="188" y="3.5" class="foot" fill="#0D0D0D">Commands &amp; Exchange</text>
-
-    <line x1="336" y1="0" x2="362" y2="0" stroke="#7A7A7A" stroke-width="1.8" stroke-dasharray="4 3"/>
-    <text x="370" y="3.5" class="foot" fill="#0D0D0D">Display / Isolation</text>
-  </g>
+  <text x="1160" y="807" class="mono" font-size="10.5" fill="#7A7A7A" text-anchor="end">TOMO3D · github.com/mikidaren/OpenRhino-RS</text>
 </svg>
