@@ -1,0 +1,9 @@
+import {describe,it,expect} from "vitest";
+import {renderToStaticMarkup} from "react-dom/server";
+import {NativeTomoAIModelChoices,type GoCatalog} from "./NativeTomoAIModelChoices";
+const row={id:"vision",name:"Vision",selectable:true,pngJpegVision:true,inputModalities:["text","image/png","image/jpeg"],outputModalities:["text"],contextTokens:1000000,outputTokens:131072,inputPrice:0.435,outputPrice:0.87,structuredOutput:false,chatCompletions:true};
+const catalog:GoCatalog={source:"https://opencode.ai/inference/go/v1/models",fetchedUnixSeconds:1,models:[row,{...row,id:"text-only",name:"Text",pngJpegVision:false},{...row,id:"unsupported",name:"Other",selectable:false}]};
+describe("explicit account model catalogue",()=>{
+it("offers text builder and only vision-capable supervisor",()=>{const html=renderToStaticMarkup(<NativeTomoAIModelChoices builder="opencode-go:text-only" supervisor="opencode-go:vision" catalog={catalog} visionRequired={false} professional blocked={false} language="en" edit={()=>{}} refresh={()=>{}}/>);expect(html.match(/value="opencode-go:text-only"/g)).toHaveLength(1);expect(html.match(/value="opencode-go:vision"/g)).toHaveLength(2);expect(html).not.toContain('value="opencode-go:unsupported"');expect(html).toContain("131,072");expect(html).toContain("0.435");expect(html).toContain("not benchmark")});
+it("filters text-only builder with authorized image input",()=>{const html=renderToStaticMarkup(<NativeTomoAIModelChoices builder="" supervisor="" catalog={catalog} visionRequired professional blocked={false} language="en" edit={()=>{}}/>);expect(html).not.toContain('value="opencode-go:text-only"');});
+});
