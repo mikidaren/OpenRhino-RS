@@ -111,7 +111,7 @@ export default function RenderPane({
   useEffect(
     () => {
       if(!studio)return;
-      let last:unknown, loaded=0;
+      let last:unknown, loaded=0, live=true;
       const update=()=>{
         const w=assetContext?.w;
         if(w&&last===w.instances&&loaded===w.models.size)return;
@@ -122,9 +122,14 @@ export default function RenderPane({
         loaded=w?.models.size??0;
         last=w?.instances;
         studio.update({ view, meshes, hidden, sceneVisibility, furniture:assetContext&&fullMeshes(assetContext) });
+        const request = finishAtlas();
+        request.then(data => {
+          if (live && request === finishAtlas()) studio.setAtlas(data);
+        }).catch(e => { if (live) fail(String(e)); });
       };
       update();
-      return assetContext?.w.subscribe(update);
+      const unsubscribe = assetContext?.w.subscribe(update);
+      return () => { live = false; unsubscribe?.(); };
     },
     [studio, view, meshes, hidden, sceneVisibility,assetContext],
   );
@@ -205,6 +210,7 @@ export default function RenderPane({
         job.current = current;
         progress(0);
       }
+      studio!.setAtlas(await finishAtlas());
       const ratio=aspectOf(format);
       const blob = trace
         ? await tracePng(studio!.snapshot(width,ratio), current.signal, progress,{spp,denoise,preview:preview.current!})

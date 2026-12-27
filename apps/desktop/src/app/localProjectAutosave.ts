@@ -1,4 +1,4 @@
-import {pack,unpack} from "../tomoAsset/archive";
+import {unpack} from "../tomoAsset/archive";
 import { useCallback,useEffect } from "react";
 import { useLocalAutosave } from "./localAutosave";
 import { readOpenFile, type OpenTicket } from "./projectOpen";
@@ -21,7 +21,7 @@ export function useLocalProjectAutosave({
   beginOpen:()=>OpenTicket;applyTomo3DProject:ApplyProject;log:FileNotice;
 }) {
   const localDraft = useLocalAutosave(enabled,{
-    resources:()=>assets?.instances.length?pack("",assets.instances,assets.items):undefined,
+    resources:()=>assets?.resources(""),
     readStamp:()=>{
       const kernel=store.getKernelReadProjectionV2()??store.getKernelReadProjection();
       return {assetEdit:assets?.editNumber,session:store.session,revision:store.revision,kernel:kernel?.revision ? kernel : undefined};

@@ -106,3 +106,25 @@
   position: relative;
   overflow: hidden;
 }
+.finish-library .fl-local-item {
+  position: relative;
+  min-width: 0;
+}
+.finish-library .fl-local-item > button:first-child {
+  width: 100%;
+}
+.finish-library .fl-local-item .fl-remove {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  background: var(--bg-2);
+  color: var(--text-0);
+  border-color: var(--line);
+  opacity: 0;
+}
+.finish-library .fl-local-item:is(:hover, :focus-within) .fl-remove {
+  opacity: 1;
+}
+.finish-library .fl-bar span {
+  overflow-wrap: anywhere;
+}

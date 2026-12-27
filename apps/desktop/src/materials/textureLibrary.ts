@@ -1,0 +1,112 @@
+import type { TextureSource } from "./localTexture";
+import type { Instance } from "../tomoAsset/archive";
+
+export type LibraryTexture = TextureSource & {
+  id: string;
+  width: number;
+  height: number;
+  thumb: string;
+};
+
+// The local library belongs to this device. Embedded copies live only
+// for the current project, even when a matching local file is removed.
+export class TextureLibrary {
+  private local = new Map<string, LibraryTexture>();
+  private embedded = new Map<string, LibraryTexture>();
+  private current = new Map<string, LibraryTexture>();
+  private listeners = new Set<() => void>();
+
+  subscribe = (notify: () => void) => {
+    this.listeners.add(notify);
+    return () => {
+      this.listeners.delete(notify);
+    };
+  };
+  snapshot = (): ReadonlyMap<string, LibraryTexture> => this.current;
+  private publish() {
+    this.current = new Map([...this.local, ...this.embedded]);
+    this.listeners.forEach((notify) => notify());
+  }
+
+  restore(images: readonly LibraryTexture[]) {
+    this.embedded = new Map(images.map((image) => [image.id, image]));
+    this.publish();
+  }
+
+  updatePreview(image: LibraryTexture, preview: Pick<LibraryTexture, "width" | "height" | "thumb">) {
+    if (this.embedded.get(image.id) !== image) return;
+    this.embedded.set(image.id, { ...image, ...preview });
+    this.publish();
+  }
+
+  isLocal(id: string) {
+    return this.local.has(id);
+  }
+
+  async open() {
+    const images = await transact("readonly", (store) => store.getAll());
+    this.local = new Map(images.map((image: LibraryTexture) => [image.id, image]));
+    this.publish();
+  }
+
+  async add(images: readonly LibraryTexture[]) {
+    const additions = new Map<string, LibraryTexture>();
+    for (const image of images) {
+      if (!this.local.has(image.id) && !additions.has(image.id)) additions.set(image.id, image);
+    }
+    if (!additions.size) return;
+    await transact("readwrite", (store) => {
+      for (const image of additions.values()) store.put(image);
+    });
+    additions.forEach((image, id) => this.local.set(id, image));
+    this.publish();
+  }
+
+  async remove(id: string) {
+    await transact("readwrite", (store) => {
+      store.delete(id);
+    });
+    this.local.delete(id);
+    this.publish();
+  }
+
+  used(
+    materials: readonly { render_material_id?: string | null }[],
+    instances: readonly Pick<Instance, "finish" | "zones">[],
+  ) {
+    const used = new Set<LibraryTexture>();
+    const include = (id?: string | null) => {
+      const image = id && this.current.get(id);
+      if (image) used.add(image);
+    };
+    for (const material of materials) include(material.render_material_id);
+    for (const instance of instances) {
+      include(instance.finish);
+      for (const zone of Object.values(instance.zones ?? {})) include(zone);
+    }
+    return [...used];
+  }
+}
+
+function transact(
+  mode: "readonly",
+  run: (store: IDBObjectStore) => IDBRequest<LibraryTexture[]>,
+): Promise<LibraryTexture[]>;
+function transact(mode: "readwrite", run: (store: IDBObjectStore) => void): Promise<void>;
+function transact(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<LibraryTexture[]> | void) {
+  return new Promise<LibraryTexture[] | void>((resolve, reject) => {
+    const request = indexedDB.open("tomo-finish-textures", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("images", { keyPath: "id" });
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction("images", mode);
+      const result = run(tx.objectStore("images"));
+      tx.oncomplete = () => resolve(result?.result);
+      tx.onabort = () => reject(tx.error);
+      db.close();
+    };
+  });
+}
+
+export const textureLibrary = new TextureLibrary();

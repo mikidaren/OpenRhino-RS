@@ -2,9 +2,20 @@ import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { FolderPlus, Pencil, Trash2, Check, Settings2 } from "lucide-react";
 import type { TrayObjectBrush as Brush } from "../app/sketchUpMaterial";
 import { catalog, categories, filter, members, swatches, toggleMember, type Group, type Item } from "./library";
+import { TextureShelf } from "./TextureShelf";
+import { textureLibrary, type LibraryTexture } from "./textureLibrary";
 import { textureById } from "./textures";
 import "./library.css";
 
+function textureBrush(image: LibraryTexture): Brush {
+  return {
+    name: image.name,
+    textureId: image.id,
+    materialId: "default",
+    color: "#ffffff",
+    appearance: { metalness: 0, roughness: 0.65, opacity: 1 },
+  };
+}
 const key = "tomo3d.finish.groups.v1";
 const listeners = new Set<() => void>();
 const subscribe = (cb: () => void) => {
@@ -89,6 +100,7 @@ export function MaterialLibrary({ zh, choose, apply, disabled, project = [], fav
         <select aria-label={tr("材质分类", "Collection")} value={mode} onChange={(e) => open(e.target.value)}>
           {colors && <option value="colors">{tr("纯色", "Colors")}</option>}
           <option value="surfaces">{tr("建筑饰面", "Architectural finishes")}</option>
+          <option value="local">{tr("本地贴图", "Local textures")}</option>
           <option value="poly">Poly Haven · {all.filter((x) => x.brush.textureId).length}</option>
           <option value="project">
             {tr("项目材质", "In project")} · {projectItems.length}
@@ -187,7 +199,17 @@ export function MaterialLibrary({ zh, choose, apply, disabled, project = [], fav
           </button>
         </div>
       )}
-      {mode === "colors" ? (
+      {mode === "local" ? (
+        <TextureShelf
+          library={textureLibrary}
+          zh={zh}
+          active={active?.textureId}
+          disabled={disabled}
+          inUse={new Set(project.flatMap((b) => (b.textureId ? [b.textureId] : [])))}
+          choose={(image) => choose(textureBrush(image))}
+          apply={apply && ((image) => apply(textureBrush(image)))}
+        />
+      ) : mode === "colors" ? (
         colors
       ) : (
         <>

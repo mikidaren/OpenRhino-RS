@@ -1,8 +1,12 @@
+import { textureLibrary } from "../materials/textureLibrary";
+import { restoreTextures } from "../materials/textures";
+import { clearLocalMaps } from "../materials/mapping";
+import type { KernelReadProjectionV2 } from "../app/kernelReadProjectionV2";
 import { releaseOverrides, releaseDefinition } from "./resources";
 import { convertAssetFile } from "./convert";
 import { useSyncExternalStore } from "react";
 import type { Instance, Item, ProjectAssets, Mount } from "./archive";
-import { replace } from "./archive";
+import { pack, replace } from "./archive";
 import { decode, digest, defaultMount, display, type Model } from "./model";
 import { Vector3, Quaternion, type Mesh } from "three";
 function arrayPoint(i: Instance, spacing: number) {
@@ -30,7 +34,18 @@ async function library() {
     });
 }
 export class Workspace {
-  constructor(private readonly documentRevision: () => number = () => 0) {}
+  constructor(
+    private readonly documentRevision: () => number = () => 0,
+    private readonly projection?: () => KernelReadProjectionV2 | undefined,
+  ) {}
+  usedTextures() {
+    const graph = this.projection?.()?.documentGraph;
+    return textureLibrary.used(graph?.status === "ready" ? graph.materials : [], this.instances);
+  }
+  resources(text: string) {
+    const images = this.usedTextures();
+    if (this.instances.length || images.length) return pack(text, this.instances, this.items, images);
+  }
   private historyRevision = -1;
   private recent = 0;
   unit = 1;
@@ -213,6 +228,8 @@ export class Workspace {
     this.notify();
   }
   restore(p: ProjectAssets = { instances: [], items: [] }) {
+    clearLocalMaps();
+    restoreTextures(p.textures ?? []);
     prune(this, new Set());
     this.removed.clear();
     for (const id of this.items.keys()) if (!this.local.has(id) && !this.builtins.has(id)) this.forget(id);

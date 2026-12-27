@@ -1,3 +1,6 @@
+import { textureLibrary, type LibraryTexture } from "./textureLibrary";
+import { textureId, previewTexture, type TextureSource } from "./localTexture";
+
 // Poly Haven CC0. Source credits and derivation in public/finishes/CREDITS.txt.
 // Stable render_material_id values survive translations, renaming and project saves.
 export const textures = [
@@ -134,5 +137,55 @@ export const textures = [
     metalness: 0,
   },
 ].map((t, slot) => ({ ...t, slot, url: import.meta.env.BASE_URL + "finishes/" + t.asset + ".webp" }));
-export const textureById = (id?: string | null) => textures.find((t) => t.id === id);
+export const textureById = (id?: string | null) =>
+  textures.find((t) => t.id === id) ?? (id ? localFinish(id) : undefined);
 export type FinishTexture = (typeof textures)[number];
+
+const active = new Map<string, FinishTexture>();
+export function activeTextures() {
+  return [...active.values()];
+}
+
+function localFinish(id: string) {
+  const tile = active.get(id);
+  if (tile) return tile;
+  const image = textureLibrary.snapshot().get(id);
+  if (!image) return;
+  const entry: FinishTexture = {
+    id,
+    asset: image.name,
+    name: image.name,
+    zh: image.name,
+    group: "local",
+    color: "#ffffff",
+    metres: 1,
+    roughness: 0.65,
+    metalness: 0,
+    slot: textures.length + active.size,
+    url: URL.createObjectURL(image.file),
+  };
+  active.set(id, entry);
+  return entry;
+}
+
+export function restoreTextures(images: TextureSource[]) {
+  for (const entry of active.values()) URL.revokeObjectURL(entry.url);
+  active.clear();
+  const entries = images.map((source) => ({
+    ...source,
+    id: textureId(source.hash),
+    width: 0,
+    height: 0,
+    thumb: "",
+  }));
+  textureLibrary.restore(entries);
+  if (typeof createImageBitmap === "function") void loadThumbnails(entries);
+}
+
+async function loadThumbnails(images: LibraryTexture[]) {
+  for (const image of images) {
+    if (textureLibrary.snapshot().get(image.id) !== image) return;
+    const preview = await previewTexture(image);
+    textureLibrary.updatePreview(image, preview);
+  }
+}

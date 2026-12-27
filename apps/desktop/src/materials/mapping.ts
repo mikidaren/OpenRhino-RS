@@ -1,5 +1,5 @@
 import * as T from "three";
-import { textures, type FinishTexture } from "./textures";
+import { activeTextures, textures, type FinishTexture } from "./textures";
 
 // Project in model metres. No edits to indexed geometry or kernel face order.
 const cache = new Map<string, T.Texture>();
@@ -39,10 +39,33 @@ export function mapSurface(mat: T.MeshStandardMaterial, t: FinishTexture) {
 }
 
 const side = 512;
+let builtin: Promise<Uint8Array> | undefined;
 let atlas: Promise<Uint8Array> | undefined;
+let revision = "";
+
+export function clearLocalMaps() {
+  for (const tile of activeTextures()) {
+    cache.get(tile.id)?.dispose();
+    cache.delete(tile.id);
+  }
+  atlas = undefined;
+}
 
 export function finishAtlas() {
-  return (atlas ??= packFinishes(textures));
+  builtin ??= packFinishes(textures);
+  const extra = activeTextures();
+  if (!extra.length) return builtin;
+  const key = extra.map((t) => t.id).join("/");
+  if (!atlas || key !== revision) {
+    revision = key;
+    atlas = Promise.all([builtin, packFinishes(extra)]).then(([base, local]) => {
+      const data = new Uint8Array(base.length + local.length);
+      data.set(base);
+      data.set(local, base.length);
+      return data;
+    });
+  }
+  return atlas;
 }
 
 // Store consecutive layers, not a 2D mosaic. A sample can never blend
