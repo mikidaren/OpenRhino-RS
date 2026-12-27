@@ -3242,7 +3242,7 @@ dependencies = [
 [[package]]
 name = "tomoai-core"
 version = "0.1.0"
-source = "git+https://github.com/mikidaren/TOMOAI.git?rev=c0ef967917be06d8122998d0415f9a4c69a3b05e#c0ef967917be06d8122998d0415f9a4c69a3b05e"
+source = "git+https://github.com/mikidaren/TOMOAI.git?rev=ed8ceabc36cf823cf168416de61dedfc0b729eae#ed8ceabc36cf823cf168416de61dedfc0b729eae"
 dependencies = [
  "jpeg-decoder",
  "png",
