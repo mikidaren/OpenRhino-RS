@@ -11,7 +11,9 @@ mod lz;
 mod objects;
 mod sections;
 
+mod evidence;
 mod reference;
+pub use evidence::{query_dwg_source_evidence, DwgEvidenceKind, DwgEvidencePage};
 #[cfg(test)]
 mod tests;
 pub use reference::*;
@@ -186,12 +188,12 @@ fn expand_entity_bounds(
 
 /// Parse a binary `.dwg` file directly into a shared [`CadDocument`].
 pub fn parse_dwg_bytes(bytes: &[u8]) -> Result<CadDocument, CadError> {
-    parse_dwg_internal(bytes, false).map(|(document, _)| document)
+    parse_dwg_internal(bytes, false).map(|(document, _, _)| document)
 }
 fn parse_dwg_internal(
     bytes: &[u8],
     collect_source_curves: bool,
-) -> Result<(CadDocument, Vec<DwgSourceCurveRow>), CadError> {
+) -> Result<(CadDocument, Vec<DwgSourceCurveRow>, evidence::SourceGraph), CadError> {
     if bytes.len() < 6 {
         return Err(CadError::InvalidDxf("truncated DWG file".into()));
     }
@@ -241,5 +243,6 @@ fn parse_dwg_internal(
             measurement: header_info.measurement,
         },
         decoded.source_curves,
+        decoded.evidence,
     ))
 }

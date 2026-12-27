@@ -741,6 +741,7 @@ fn resolve_entity_kind(object_type: u16, classes: &HashMap<u16, DwgClassInfo>) -
 
 pub(crate) struct DecodedObjects {
     pub(crate) source_curves: Vec<super::DwgSourceCurveRow>,
+    pub(crate) evidence: super::evidence::SourceGraph,
     pub(crate) layers: Vec<CadLayer>,
     pub(crate) blocks: HashMap<String, CadBlock>,
     pub(crate) entities: Vec<CadEntity>,
@@ -771,6 +772,7 @@ pub(crate) fn decode_all_objects(
     let mut dict_names: HashMap<u64, String> = HashMap::new();
     let mut pending_entities: Vec<PendingEntity> = Vec::new();
     let mut source_curves = HashMap::<u64, super::DwgSourceCurve>::new();
+    let mut evidence = super::evidence::SourceGraph::default();
     let mut pending_polylines: HashMap<u64, (bool, [f64; 3], u64, Option<i32>, u8, Option<u64>)> =
         HashMap::new();
     let mut pending_vertices: HashMap<u64, Vec<([f64; 3], f64)>> = HashMap::new();
@@ -1579,11 +1581,21 @@ pub(crate) fn decode_all_objects(
                     streams.strings.as_mut(),
                 ) {
                     // Dimension entities store handle 0 = dimstyle, handle 1 = anonymous *D block header.
-                    if streams.handles.handle().is_ok() {
+                    if let Ok((_, dimstyle)) = streams.handles.resolve_handle(common.self_handle) {
                         if let Ok((_, anon_bh)) =
                             streams.handles.resolve_handle(common.self_handle)
                         {
                             if anon_bh != 0 {
+                                if collect_source_curves {
+                                    evidence.dimensions.insert(
+                                        common.self_handle,
+                                        super::evidence::DimensionLink {
+                                            kind,
+                                            dimstyle,
+                                            anonymous_block: anon_bh,
+                                        },
+                                    );
+                                }
                                 pending_entities.push(PendingEntity {
                                     handle: common.self_handle,
                                     entmode: common.entmode,
@@ -1975,6 +1987,9 @@ pub(crate) fn decode_all_objects(
                 } else if upper.starts_with("*PAPER_SPACE") {
                     continue;
                 } else {
+                    if collect_source_curves {
+                        evidence.members.entry(bh.handle).or_default().push(pe.handle);
+                    }
                     block_entities.entry(bh.handle).or_default().push(pe.entity);
                 }
                 continue;
@@ -2000,6 +2015,9 @@ pub(crate) fn decode_all_objects(
                 .get(&bh.handle)
                 .cloned()
                 .unwrap_or_else(|| bh.name.clone());
+            if collect_source_curves {
+                evidence.block_handles.insert(uname.clone(), bh.handle);
+            }
             blocks.insert(
                 uname.clone(),
                 CadBlock {
@@ -2163,6 +2181,10 @@ pub(crate) fn decode_all_objects(
 
     DecodedObjects {
         source_curves: source_rows,
+        evidence: {
+            evidence.member_curves = source_curves;
+            evidence
+        },
         layers,
         blocks,
         entities: top_entities,

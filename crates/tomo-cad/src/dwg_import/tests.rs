@@ -1060,6 +1060,22 @@ fn disambiguates_duplicate_dimension_blocks_and_counts_block_leaf_layers() {
         d.dd(0.0, 0.0);
         push_obj(lh, pack_record(release, 19, &d, None, &h));
     }
+    // The first dimension's graphical label is a real decoded DWG TEXT,
+    // deliberately unlike the 500 raw-unit line length. No measurement inferred.
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 102, 0, Some(20), 10, 256);
+        d.rc(0xff);
+        d.rd(1250.);
+        d.rd(0.);
+        d.b(true);
+        d.b(true);
+        d.rd(2.5);
+        s.tu("2500");
+        push_obj(102, pack_record(release, 1, &d, Some(&s), &h));
+    }
     // Two DIMENSION_ALIGNED entities (handles 200, 201) referencing *D blocks 20 and 21
     for (dh, bh) in [(200u64, 20u64), (201u64, 21u64)] {
         let mut d = BitWriter::default();
@@ -1091,7 +1107,27 @@ fn disambiguates_duplicate_dimension_blocks_and_counts_block_leaf_layers() {
     assert!((doc.bounds.min[0] - 1000.0).abs() < 1e-6, "min.x={}", doc.bounds.min[0]);
     assert!((doc.bounds.max[0] - 2500.0).abs() < 1e-6, "max.x={}", doc.bounds.max[0]);
     let dims = doc.layers.iter().find(|l| l.name == "DIMS").expect("layer DIMS");
-    assert_eq!(dims.entity_count, 2, "leaf entities inside *D blocks should be counted");
+    assert_eq!(dims.entity_count, 3, "leaf entities inside *D blocks should be counted");
+    let page = super::query_dwg_source_evidence(
+        &file, Some([999., -1., 1501., 1.]), None, Some(200), super::DwgEvidenceKind::Dimension, 0, 64
+    ).unwrap();
+    assert!(!page.native_dimension_measurements_decoded);
+    assert_eq!(page.eligible_region_rows, 2);
+    let rows = &page.rows;
+    assert_eq!(rows[0].source_handle_path_hex, ["c8","64"]);
+    assert_eq!(rows[0].insert_factors[0].block_handle_hex, "14");
+    let dimension = rows[0].insert_factors[0].dimension.as_ref().unwrap();
+    assert_eq!(dimension.subtype, "aligned");
+    assert_eq!(dimension.dimension_style_handle_hex, "3e7");
+    assert_eq!(rows[0].source_local_curve, Some(super::DwgSourceCurve::Line { start: [1000.,0.,0.], end: [1500.,0.,0.] }));
+    assert_eq!(rows[0].bounds_xy, [1000.,0.,1500.,0.]);
+    assert_eq!(rows[1].source_handle_path_hex, ["c8","66"]);
+    let annotation = rows[1].decoded_annotation.as_ref().unwrap();
+    assert_eq!(annotation.decoded_display_text, "2500");
+    assert_eq!(annotation.source_world_anchor, [1250.,0.,0.]);
+    let second = super::query_dwg_source_evidence(&file, None, None, Some(201), super::DwgEvidenceKind::Dimension, 0, 64).unwrap();
+    assert_eq!(second.rows[0].source_handle_path_hex, ["c9","65"]);
+    assert_eq!(second.rows[0].insert_factors[0].block_handle_hex, "15");
 }
 
 #[test]
