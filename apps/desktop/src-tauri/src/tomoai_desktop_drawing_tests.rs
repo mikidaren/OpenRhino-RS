@@ -423,38 +423,43 @@ fn run_drawing(parent: &Path, kind: AttachmentKind, arch: bool) {
             .as_array()
             .unwrap()
             .len(),
-        if arch { 1 } else { count }
+        if arch { 0 } else { count }
     );
-    let views = preview["viewportPreview"]["read"]["result"]["views"]
-        .as_array()
-        .unwrap();
-    assert_eq!(views.len(), count);
-    assert_eq!(
-        views
-            .iter()
-            .filter(|v| v["display"]["kind"] == "curve")
-            .count(),
-        if arch {
-            0
-        } else if pdf {
-            4
-        } else {
-            2
-        }
-    );
-    assert_eq!(
-        views
-            .iter()
-            .filter(|v| v["display"]["kind"] == "body")
-            .count(),
-        if arch {
-            4
-        } else if pdf {
-            0
-        } else {
+    let read_preview = &preview["viewportPreview"]["read"]["result"];
+    let views = read_preview["views"].as_array().unwrap();
+    if arch {
+        assert!(views.is_empty());
+        assert_eq!(
+            preview["viewportPreview"]["addedRootInstanceIds"]
+                .as_array()
+                .unwrap()
+                .len(),
             1
-        }
-    );
+        );
+        assert_eq!(
+            read_preview["documentGraph"]["definitionViews"]
+                .as_array()
+                .unwrap()
+                .len(),
+            4
+        );
+    } else {
+        assert_eq!(views.len(), count);
+        assert_eq!(
+            views
+                .iter()
+                .filter(|v| v["display"]["kind"] == "curve")
+                .count(),
+            if pdf { 4 } else { 2 }
+        );
+        assert_eq!(
+            views
+                .iter()
+                .filter(|v| v["display"]["kind"] == "body")
+                .count(),
+            if pdf { 0 } else { 1 }
+        );
+    }
     assert_eq!(cp(1), before);
     let applied = host
         .apply(
@@ -469,8 +474,17 @@ fn run_drawing(parent: &Path, kind: AttachmentKind, arch: bool) {
     let after = read(2);
     assert_eq!(
         after["result"]["views"].as_array().unwrap().len(),
-        count + 1
+        if arch { 1 } else { count + 1 }
     );
+    if arch {
+        assert_eq!(
+            after["result"]["documentGraph"]["definitionViews"]
+                .as_array()
+                .unwrap()
+                .len(),
+            4
+        );
+    }
     assert!(after["result"]["views"]
         .as_array()
         .unwrap()
