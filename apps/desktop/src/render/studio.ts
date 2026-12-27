@@ -106,6 +106,7 @@ export class Studio {
   sync = false;
   visible = true;
   vertical = false;
+  frameRatio = 0;
   ev = -0.5;
   altitude = 37;
   azimuth = -45;
@@ -370,7 +371,7 @@ export class Studio {
     if (height > 8192) throw Error("PNG > 8192 px · reduce width or widen the render pane");
     return height;
   }
-  snapshot(width: number,ratio=0) {
+  snapshot(width: number,ratio=this.frameRatio) {
     this.draw(performance.now());
     const height = this.outputHeight(width,ratio);
     const cam = cropped(this.current,this.canvas.clientWidth/this.canvas.clientHeight,ratio);
@@ -398,7 +399,7 @@ export class Studio {
       params,
     };
   }
-  png(width: number,ratio=0) {
+  png(width: number,ratio=this.frameRatio) {
     this.outputHeight(width,ratio);
     this.draw(performance.now(), width,ratio);
     return new Promise<Blob>((resolve, reject) =>

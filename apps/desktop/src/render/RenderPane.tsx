@@ -109,6 +109,9 @@ export default function RenderPane({
     if (studio) Object.assign(studio, params, { sync: split && sync, visible, dirty: true });
   }, [studio, params, visible, split, sync]);
   const [format,frame]=useState("");
+  useEffect(() => {
+    if (studio) studio.frameRatio = aspectOf(format);
+  }, [studio, format]);
   const [spp,samples]=useState(64);
   const [denoise,filter]=useState(true);
   const preview=useRef<HTMLCanvasElement>(null);
