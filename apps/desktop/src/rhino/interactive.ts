@@ -144,16 +144,24 @@ function scale2DOutcome(s:InteractiveSessionState,pivot:Pt,factor:number,referen
     logMessage:`Scale2D: ×${fmt2(factor)} about (${fmt2(pivot[0])}, ${fmt2(pivot[1])}, ${fmt2(pivot[2])})`});
 }
 
-function scale1D(base: Pt, reference: Pt, target: Pt, factor: string | undefined, component: boolean) {
+function scale1D(base: Pt, reference: Pt, target: Pt, factor: string | undefined) {
   const length = dist(base, reference);
   if (length < 1e-12) return null;
   const u = normPt(sub(reference, base), [1, 0, 0]);
-  // A component drag is constrained to its authored axis. Whole-object Rhino
-  // points can be free 3D coordinates and use their measured length instead.
-  const f = factor === undefined ? (component ? dot(sub(target,base),u) : dist(target,base)) / length : Number(factor);
+  // Project onto the 1D scale axis (Rhino Scale1D behavior): snapping to an
+  // off-axis corner keeps the axial component instead of inflating L1 by 3D distance.
+  const projected = factor === undefined ? dot(sub(target, base), u) : Number(factor) * length;
+  const f = factor === undefined ? projected / length : Number(factor);
   if (!Number.isFinite(f)) return null;
   const end = scalePointAlongAxis(reference, base, u, f);
-  return { u, f, end, label: Math.abs(f) < 0.01 && f !== 0 ? String(+f.toPrecision(5)) : fmt2(f) };
+  return {
+    u,
+    f,
+    end,
+    refLen: length,
+    targetLen: projected,
+    label: Math.abs(f) < 0.01 && f !== 0 ? String(+f.toPrecision(5)) : fmt2(f),
+  };
 }
 function sidesOf(s: InteractiveSessionState): number {
   const raw = optVal(s.options, ["NumSides", "Sides"]);
@@ -718,12 +726,12 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string, 
     }
     case "Scale1D": {
       if (!p1) break;
-      const result = scale1D(p0, p1, p2 ?? p1, s.options.__scaleFactor, !!s.componentTransform);
+      const result = scale1D(p0, p1, p2 ?? p1, s.options.__scaleFactor);
       if (!result) return continueOut(cloneSession(s), { logMessage: "Pick a direction away from the base point." });
-      const { u, f, label } = result;
+      const { u, f, refLen, targetLen, label } = result;
       return commitOut({ transformAction: { kind: "scale1d", targetIds: [...s.selectedTargetIds], pivot: copyPt(p0), scaleAxis: u, scaleFactor: f, copy: copyYes(s),
-        ...(s.exactGhostMesh&&p2&&s.options.__scaleFactor===undefined?
-          {scaleReferenceLengths:[dist(p0,p1),dist(p0,p2)] as [number,number]}:{}) }, logMessage: `Scale1D: ×${label} along (${fmt2(u[0])}, ${fmt2(u[1])}, ${fmt2(u[2])})` });
+        ...(s.exactGhostMesh&&p2&&s.options.__scaleFactor===undefined&&targetLen>1e-12?
+          {scaleReferenceLengths:[refLen,targetLen] as [number,number]}:{}) }, logMessage: `Scale1D: ×${label} along (${fmt2(u[0])}, ${fmt2(u[1])}, ${fmt2(u[2])})` });
     }
     case "Scale2D": {
       if (!p1) break;
@@ -996,6 +1004,13 @@ export function applyInteractivePoint(
       if (picked.length === 2) {
         if (dist(picked[0]!, pt) < 1e-12) return continueOut(cloneSession(session), { logMessage: "Pick a reference distinct from the base point." });
         if (cmd === "Scale1D" && session.options.__scaleFactor !== undefined) return commitFromPoints(session, picked, activeLayer);
+      }
+      if (cmd === "Scale1D" && picked.length === 3 && session.options.__scaleFactor === undefined) {
+        const u = normPt(sub(picked[1]!, picked[0]!), [1, 0, 0]);
+        const projected = dot(sub(pt, picked[0]!), u);
+        if (Math.abs(projected) === 0 || (session.exactGhostMesh && projected <= 1e-12)) {
+          return continueOut(cloneSession(session), { logMessage: "Scale1D: pick a target point with nonzero distance along the scale axis." });
+        }
       }
       return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
     case "Angle": {
@@ -1432,25 +1447,31 @@ export function computeInteractivePreview(
         break;
       }
       const ref = p1 ?? cursor;
-      const result = scale1D(p0, ref, cursor, factor, !!session.componentTransform);
+      const result = scale1D(p0, ref, cursor, factor);
       if (!result) break;
-      const { u, f, end, label } = result;
-      if (session.componentTransform) {
-        const delta = componentScale1D(p0, u, f, copyYes(session));
-        out.meshes.push(...session.componentTransform.preview(delta).map(previewGhostMesh));
-      } else {
-        for (const m of targetMeshes(session, allMeshes)) {
-          out.meshes.push(previewGhostMesh(scaleMeshAlongAxis(m, p0, u, f)));
-        }
-        const ids = new Set(session.selectedTargetIds);
-        for (const c of allCurves) {
-          if (c.id && ids.has(c.id)) out.curves.push(scaleCurveAlongAxis(c, p0, u, f));
+      const { u, f, end, refLen, targetLen, label } = result;
+      const hideExactGhost = !!session.exactGhostMesh && f <= 1e-12;
+      if (!hideExactGhost) {
+        if (session.componentTransform) {
+          const delta = componentScale1D(p0, u, f, copyYes(session));
+          out.meshes.push(...session.componentTransform.preview(delta).map(previewGhostMesh));
+        } else {
+          for (const m of targetMeshes(session, allMeshes)) {
+            out.meshes.push(previewGhostMesh(scaleMeshAlongAxis(m, p0, u, f)));
+          }
+          const ids = new Set(session.selectedTargetIds);
+          for (const c of allCurves) {
+            if (c.id && ids.has(c.id)) out.curves.push(scaleCurveAlongAxis(c, p0, u, f));
+          }
         }
       }
       guide(p0, ref);
-      guide(p0, factor === undefined && !session.componentTransform ? cursor : end, false);
+      guide(p0, end, false);
+      if (factor === undefined && dist(cursor, end) > 1e-4) {
+        guide(cursor, end, false);
+      }
       out.markers.push(end);
-      labelAt(`Scale1D ×${label} (L0 ${fmt(dist(p0, ref))}, L1 ${fmt(dist(p0, end))})`, end);
+      labelAt(`Scale1D ×${label} (L0 ${fmt(refLen)}, L1 ${fmt(targetLen)})`, end);
       break;
     }
     case "Scale2D": {

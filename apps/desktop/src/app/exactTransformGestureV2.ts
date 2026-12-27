@@ -215,8 +215,9 @@ export function prepareExactExplicitTransformV2(name:string,raw:string,units:Mea
       const p0=parsePt(positional[0]!),p1=parsePt(positional[1]!),p2=parsePt(positional[2]!);
       if(!p0||!p1||!p2)return invalid;
       const refLen=Math.hypot(p1[0]-p0[0],p1[1]-p0[1],p1[2]-p0[2]);
-      const targetLen=Math.hypot(p2[0]-p0[0],p2[1]-p0[1],p2[2]-p0[2]);
       const axis=normalizeVec(displacement(p0,p1));
+      const d2=displacement(p0,p2);
+      const targetLen=axis?d2[0]*axis[0]+d2[1]*axis[1]+d2[2]*axis[2]:0;
       if(!axis||!(refLen>1e-12)||!(targetLen>1e-12))return "choose distinct finite base, reference, and target points";
       const transform=prepare({...part,kind:"scale1d",pivot:p0,scaleFactor:targetLen/refLen,scaleAxis:axis,
         scaleReferenceLengths:[refLen,targetLen]},frame);
