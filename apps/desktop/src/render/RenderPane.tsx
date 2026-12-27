@@ -8,6 +8,7 @@ import { MaterialLibrary } from "../materials/MaterialLibrary";
 import { Studio, start, type CameraSource } from "./studio";
 import type { Source, Hit } from "./scene";
 import "./render.css";
+import { RenderNumber } from "./RenderNumber";
 import { tracePng } from "./trace";
 
 import type { Scenes } from "../scenes/useScenes";
@@ -210,18 +211,8 @@ export default function RenderPane({
     max: number,
     step = 1,
   ) => (
-    <label>
-      {label} <output>{params[k]}</output>
-      <input
-        type="range"
-        aria-label={label}
-        min={min}
-        max={max}
-        step={step}
-        value={params[k]}
-        onChange={(e) => set({ ...params, [k]: +e.target.value })}
-      />
-    </label>
+    <RenderNumber label={label} zh={zh} value={params[k]} initial={defaults[k]}
+      min={min} max={max} step={step} change={value => set(old => ({ ...old, [k]: value }))} />
   );
   const finish = hit && api.graph ? readFinish(api.graph, hit, zh) : undefined;
   function paint(value: Parameters<Props["api"]["paint"]>[0]) {
@@ -290,7 +281,7 @@ export default function RenderPane({
         <button aria-pressed={panel === "light"} onClick={() => show(panel === "light" ? null : "light")}>
           {t("光照", "Light")}
         </button>
-        <select aria-label="PNG width" value={width} onChange={(e) => size(+e.target.value)}>
+        <select aria-label={t("PNG 宽度", "PNG width")} value={width} onChange={(e) => size(+e.target.value)}>
           {[1280, 1920, 2560, 3840].map((w) => (
             <option key={w}>{w}</option>
           ))}
@@ -302,7 +293,7 @@ export default function RenderPane({
               : "↓ PNG"
             : t("取消 ", "Cancel ") + percent + "%"}
         </button>
-        <button aria-label="Close TOMO Render" onClick={() => layout("viewport", false)}>
+        <button aria-label={t("关闭 TOMO Render", "Close TOMO Render")} onClick={() => layout("viewport", false)}>
           ×
         </button>
       </div>
@@ -330,7 +321,7 @@ export default function RenderPane({
         {error ? <output role="alert">{error}</output> : !studio ? <output>TOMO Render…</output> : null}
         {panel && (
           <aside>
-            <button style={{ float: "right" }} onClick={() => show(null)}>
+            <button className="tr-close" aria-label={t("关闭面板", "Close panel")} onClick={() => show(null)}>
               ×
             </button>
             {panel === "light" && (
@@ -401,7 +392,7 @@ export default function RenderPane({
                   ＋ {t("保存机位", "Save view")}
                 </button>
                 {views.map((v, i) => (
-                  <div key={v.id} style={{ marginTop: 6 }}>
+                  <div key={v.id} className="tr-saved">
                     <button onClick={() => scenes.visit(v, false, true)}>
                       {v.name}
                       {v.render && " · " + Math.round(v.render.mm) + " mm"}
