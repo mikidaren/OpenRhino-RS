@@ -423,6 +423,7 @@ impl KernelSessionV2 {
         let mut on_wall = false;
         let mut lines = vec![];
         let mut loose = vec![];
+        let mut strips = vec![];
         let mut sheets = vec![];
         let mut arcs = vec![];
         for eid in scope::connected(self, binding.as_ref(), start, end)? {
@@ -444,6 +445,7 @@ impl KernelSessionV2 {
                     curve: Curve3D::NurbsCurve { curve },
                     ..
                 } if curve.degree == 1 => {
+                    strips.push((loose.len(), curve));
                     for (i, pair) in curve.control_points.windows(2).enumerate() {
                         if curve.knots[i + 1] < curve.knots[i + 2] {
                             loose.push(eid.clone());
@@ -660,13 +662,87 @@ impl KernelSessionV2 {
                 }
             }
         }
-        // Retire a touched curve as a unit. Re-emit all its unconsumed spans,
-        // even those encountered before the intersection in graph order.
+        // Preserve uninterrupted runs on a split degree-one NURBS. A single
+        // incision must not expand every distant control span into an entity.
+        // Never bridge a stroke, a junction, a repeated knot or a consumed edge.
+        let mut kept = vec![false; loose.len()];
+        if strips
+            .iter()
+            .any(|(first, _)| removed.contains(&loose[*first]))
+        {
+            let mut degree = vec![0usize; g.pts.len()];
+            let mut eligible = vec![None; loose.len()];
+            for (&e, sources) in &g.edges {
+                let (a, b) = e;
+                degree[a] += 1;
+                degree[b] += 1;
+                if sources.len() != 1 || used.contains(&e) || g.stroke.contains(&e) {
+                    continue;
+                }
+                let j = *sources.first().unwrap();
+                if j >= loose.len() || count[j] != 1 {
+                    continue;
+                }
+                let [p, q] = lines[j];
+                if [g.pts[a], g.pts[b]] == [p, q] {
+                    eligible[j] = Some((a, b));
+                } else if [g.pts[b], g.pts[a]] == [p, q] {
+                    eligible[j] = Some((b, a));
+                }
+            }
+            for (mut j, curve) in strips {
+                if !removed.contains(&loose[j]) {
+                    continue;
+                }
+                let mut spans = vec![];
+                for i in 0..curve.control_points.len() - 1 {
+                    if curve.knots[i + 1] < curve.knots[i + 2] {
+                        spans.push((j, i, eligible[j]));
+                        j += 1;
+                    }
+                }
+                let mut from = 0;
+                while from < spans.len() {
+                    let mut to = from + 1;
+                    while to < spans.len() {
+                        let (_, prev, Some((_, a))) = spans[to - 1] else {
+                            break;
+                        };
+                        let (_, next, Some((b, _))) = spans[to] else {
+                            break;
+                        };
+                        if prev + 1 != next || a != b || degree[a] != 2 {
+                            break;
+                        }
+                        to += 1;
+                    }
+                    if to - from >= 2 {
+                        let start = spans[from].1;
+                        let end = spans[to - 1].1 + 1;
+                        let mut knots = curve.knots[start..=end + 2].to_vec();
+                        knots[0] = curve.knots[start + 1];
+                        *knots.last_mut().unwrap() = curve.knots[end + 1];
+                        let run = crate::NurbsCurve {
+                            degree: 1,
+                            knots,
+                            control_points: curve.control_points[start..=end].to_vec(),
+                            closed: false,
+                        };
+                        created.push(KernelEntityV2::Curve {
+                            id: EntityIdV2(name(created.len())),
+                            curve: Curve3D::NurbsCurve { curve: run },
+                        });
+                        kept[spans[from].0..=spans[to - 1].0].fill(true);
+                    }
+                    from = to;
+                }
+            }
+        }
         for (&e, sources) in &g.edges {
             let covered = used.contains(&e) || sources.iter().any(|&j| owner[j].is_some());
             let emit = sources
                 .iter()
-                .all(|&j| j < loose.len() && removed.contains(&loose[j]));
+                .all(|&j| j < loose.len() && !kept[j] && removed.contains(&loose[j]));
             if emit && !covered {
                 let (a, b) = e;
                 created.push(KernelEntityV2::Curve {
@@ -1337,6 +1413,58 @@ mod tests {
         s.execute(KernelCommandV2::Redo {}).unwrap();
         assert_eq!(counts(&s), (0, 4));
     }
+    #[test]
+    fn pencil_batch_accepts_32768_and_rejects_the_next_entity_atomically() {
+        let mut s = KernelSessionV2::new("capacity").unwrap();
+        let lines = |n: usize| {
+            (0..n)
+                .map(|i| KernelEntityV2::Curve {
+                    id: EntityIdV2(format!("edge-{i}")),
+                    curve: Curve3D::Line {
+                        start: point(0., i as f64),
+                        end: point(1., i as f64),
+                    },
+                })
+                .collect::<Vec<_>>()
+        };
+        let error = s.import_entities_atomic_at(0, lines(32_769)).unwrap_err();
+        assert!(error.to_string().contains("expected 1 to 32768 entities"));
+        assert_eq!(counts(&s), (0, 0));
+        s.import_entities_atomic_at(0, lines(32_768)).unwrap();
+        assert_eq!(counts(&s), (0, 32_768));
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(counts(&s), (0, 0));
+        s.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(counts(&s), (0, 32_768));
+    }
+
+    #[test]
+    fn incision_preserves_long_uninterrupted_runs() {
+        let mut s = KernelSessionV2::new("dense").unwrap();
+        let points = (0..=5000).map(|i| point(i as f64, 0.)).collect();
+        s.execute(KernelCommandV2::Polyline {
+            id: EntityIdV2("long".into()),
+            points,
+            closed: false,
+        })
+        .unwrap();
+        stroke(&mut s, 0, point(2500.5, -1.), point(2500.5, 1.));
+        assert_eq!(counts(&s), (0, 6));
+        let n: usize = s
+            .entities()
+            .filter_map(|(_, e)| match e {
+                KernelEntityV2::Curve {
+                    curve: Curve3D::NurbsCurve { curve },
+                    ..
+                } => Some(curve.control_points.len() - 1),
+                _ => None,
+            })
+            .sum();
+        assert_eq!(n, 4999);
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(counts(&s), (0, 1));
+    }
+
     #[test]
     fn polyline_cut_keeps_tail_and_undo_restores_curve() {
         let mut s = KernelSessionV2::new("poly").unwrap();

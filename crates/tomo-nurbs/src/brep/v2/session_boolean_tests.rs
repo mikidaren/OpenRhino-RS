@@ -360,7 +360,7 @@ fn p2b_commands_ordered_native_batch_atomic_through_wire_preview_and_history() {
     };
     assert!(s.execute_at(1, import(vec![a.clone(), b.clone()])).is_err());
     assert!(s.execute(import(Vec::new())).is_err());
-    assert!(s.execute(import(vec![String::new(); 4097])).is_err());
+    assert!(s.execute(import(vec![String::new(); MAX_IMPORT_BATCH_BODIES + 1])).is_err());
     assert!(s
         .execute(import(vec![a.clone(), "{\"broken\":1}".into()]))
         .is_err());

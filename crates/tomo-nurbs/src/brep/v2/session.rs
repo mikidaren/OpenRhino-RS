@@ -189,7 +189,7 @@ pub use session_spatial_v2::{SceneProjectionCacheV2,CachedProjection,ProjectionC
 mod session_direct_edit_j3_tests;
 
 const GEOMETRY_TOLERANCE: f64 = 1e-9;
-const MAX_IMPORT_BATCH_BODIES: usize = 4096;
+const MAX_IMPORT_BATCH_BODIES: usize = 32_768;
 // Transport often crosses a JavaScript host. Never emit a ticket/counter
 // numeric value that this host could round to a different capability.
 const MAX_WIRE_COUNTER: u64 = (1 << 53) - 1;
