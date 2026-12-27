@@ -269,13 +269,14 @@ fn navigation_regions(r: &Raster) -> Value {
         "candidate_component_count":total,"returned":rows.len(),"regions":rows})
 }
 pub(crate) fn project(args: &[String]) -> CliResult<Value> {
-    let a=ToolArgs::new(args,&["--units","--region","--layer","--png-out","--width","--height","--offset","--limit","--text-offset","--text-limit","--evidence-offset","--evidence-limit","--evidence-root","--evidence-kind"],&["--presentation"],
+    let a=ToolArgs::new(args,&["--units","--region","--layer","--png-out","--width","--height","--offset","--limit","--text-offset","--text-limit","--evidence-offset","--evidence-limit","--evidence-root","--evidence-kind","--evidence-text-contains"],&["--presentation"],
         "kernel dwg-project-references drawing.dwg [--region xmin,ymin,xmax,ymax] [--layer NAME] [--png-out NEW.png] [--offset N --limit N]")?;
     let raw = source(a.path)?;
     let evidence_requested = a.flag("--evidence-offset")
         || a.flag("--evidence-limit")
         || a.flag("--evidence-root")
-        || a.flag("--evidence-kind");
+        || a.flag("--evidence-kind")
+        || a.flag("--evidence-text-contains");
     let source_view = DwgSourceView::parse(&raw, units(a.get("--units", "declared"))?)
         .map_err(|e| e.to_string())?;
     let report = source_view.inspection();
@@ -481,14 +482,20 @@ pub(crate) fn project(args: &[String]) -> CliResult<Value> {
         if unlocated && a.flag("--region") {
             return Err("unlocated elevation labels have no admitted region".into());
         }
+        let annotation_text_filter = if a.flag("--evidence-text-contains") {
+            Some(a.required("--evidence-text-contains")?)
+        } else {
+            None
+        };
         out["source_evidence"] = json!(source_view
-            .query_source_evidence(
+            .query_source_evidence_with_text(
                 (!unlocated).then_some(region),
                 (!layer.is_empty()).then_some(layer),
                 root,
                 kind,
                 offset,
-                limit
+                limit,
+                annotation_text_filter
             )
             .map_err(|e| e.to_string())?);
     }

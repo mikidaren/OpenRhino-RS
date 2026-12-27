@@ -176,6 +176,11 @@ pub struct DwgEvidencePage {
     pub(super) selected_root_handle_hex: Option<String>,
     pub(super) layer_filter: Option<String>,
     pub(super) kind_filter: DwgEvidenceKind,
+    /// Literal Unicode-lowercased substring of decoded, located annotation text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) annotation_text_filter: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) eligible_annotation_rows_before_text_filter: Option<usize>,
     pub(super) coordinates: &'static str,
     pub(super) region_relation: &'static str,
     pub(super) visibility_policy: &'static str,
@@ -236,6 +241,8 @@ struct Query<'a> {
     region: Option<Bounds>,
     layer: Option<&'a str>,
     kind: DwgEvidenceKind,
+    text_filter: Option<String>,
+    eligible_before_text_filter: usize,
     offset: usize,
     limit: usize,
     rows: Vec<EvidenceRow>,
@@ -391,6 +398,14 @@ impl Query<'_> {
         if self.region.is_some_and(|r| !intersects(r, b)) {
             return Ok(());
         }
+        if let Some(filter) = &self.text_filter {
+            self.eligible_before_text_filter += 1;
+            if !annotation.as_ref().is_some_and(|a| {
+                a.decoded_display_text.to_lowercase().contains(filter)
+            }) {
+                return Ok(());
+            }
+        }
         self.eligible += 1;
         if self.eligible <= self.offset || self.rows.len() == self.limit {
             return Ok(());
@@ -449,6 +464,7 @@ pub fn query_dwg_source_evidence(
         kind,
         offset,
         limit,
+        None,
     )
 }
 
@@ -462,12 +478,20 @@ pub(super) fn query_dwg_source_evidence_from_decoded(
     kind: DwgEvidenceKind,
     offset: usize,
     limit: usize,
+    annotation_text_filter: Option<&str>,
 ) -> Result<DwgEvidencePage, CadError> {
     if !(1..=256).contains(&limit)
         || region.is_some_and(|r| !r.iter().all(|v| v.is_finite()) || r[0] > r[2] || r[1] > r[3])
     {
         return Err(CadError::InvalidDxf(
             "invalid DWG source evidence region or page".into(),
+        ));
+    }
+    if annotation_text_filter.is_some_and(|t| t.is_empty() || t.len() > 4096)
+        || (annotation_text_filter.is_some() && !matches!(kind, DwgEvidenceKind::Annotations))
+    {
+        return Err(CadError::InvalidDxf(
+            "nonempty annotation text filter requires evidence kind annotations".into(),
         ));
     }
     let unlocated = matches!(kind, DwgEvidenceKind::UnlocatedElevations);
@@ -508,6 +532,8 @@ pub(super) fn query_dwg_source_evidence_from_decoded(
         region,
         layer,
         kind,
+        text_filter: annotation_text_filter.map(str::to_lowercase),
+        eligible_before_text_filter: 0,
         offset,
         limit,
         rows: Vec::new(),
@@ -556,6 +582,8 @@ pub(super) fn query_dwg_source_evidence_from_decoded(
         selected_root_handle_hex: root_handle.map(|h| format!("{h:x}")),
         layer_filter: layer.map(str::to_owned),
         kind_filter: kind,
+        annotation_text_filter: annotation_text_filter.map(str::to_owned),
+        eligible_annotation_rows_before_text_filter: annotation_text_filter.map(|_| q.eligible_before_text_filter),
         coordinates: "raw_source_units; no physical scale inferred",
         region_relation: if unlocated { "no spatial region admitted for these labels" } else { "conservative transformed curve bounds or decoded annotation anchor, not certified dimension endpoints" },
         visibility_policy: "decoded model-space and local block members including hidden layers; filter effective layer",
