@@ -1,0 +1,519 @@
+// Wave 4A exact Curve & Edge authoring tool (Box-grade M2Tool).
+// Live native Rust peekM2 previews, pre-/post-selection, clickable option pills,
+// bare numeric shortcuts in active document units, Enter defaults, single-Undo commit.
+import { formatMeasurement, parseModelLength, type MeasurementUnit } from "../core/measurement";
+import type { InteractiveSessionState } from "../types/blueprint";
+import type { ExactAuthoringLeaseV2 } from "./exactAuthoringV2";
+import type { KernelDisplayPlacementV2, KernelReadProjectionV2 } from "./kernelReadProjectionV2";
+import type { EditHit } from "./orderedExactEditV2";
+import type { M2Command, M2Ghost, M2PickMode, M2Tool, M2ToolPorts } from "./m2ToolPortsV2";
+
+export type ExtraCurveCommandName =
+  | "BlendCrv"
+  | "ArcBlend"
+  | "Match"
+  | "Connect"
+  | "ChangeDegree"
+  | "SimplifyCrv"
+  | "ProjectToCPlane"
+  | "TweenCurves"
+  | "OffsetMultiple"
+  | "Crv2View"
+  | "DupEdge"
+  | "DupBorder"
+  | "Reverse"
+  | "FitCrv"
+  | "Fair"
+  | "SubCrv"
+  | "CurveBoolean";
+
+const EXTRA_CURVE_NAMES = new Set<string>([
+  "BlendCrv", "ArcBlend", "Match", "Connect", "ChangeDegree", "SimplifyCrv",
+  "ProjectToCPlane", "TweenCurves", "OffsetMultiple", "Crv2View",
+  "DupEdge", "DupBorder", "Reverse", "FitCrv", "Fair", "SubCrv", "CurveBoolean",
+]);
+
+export function isExtraCurveCommandV2(name: string): name is ExtraCurveCommandName {
+  return EXTRA_CURVE_NAMES.has(name);
+}
+
+const PAIR_COMMANDS = new Set<ExtraCurveCommandName>([
+  "BlendCrv", "ArcBlend", "Match", "Connect", "TweenCurves", "Crv2View",
+]);
+const BODY_COMMANDS = new Set<ExtraCurveCommandName>(["DupBorder", "DupEdge"]);
+
+type Draft = {
+  name: ExtraCurveCommandName;
+  lease: ExactAuthoringLeaseV2;
+  chart: KernelDisplayPlacementV2;
+  units: MeasurementUnit;
+  authorized?: () => boolean;
+  selected: EditHit[];
+  prefix: string;
+  mode?: InteractiveSessionState;
+  sequence: number;
+  preview?: { cmd: M2Command; ghost?: M2Ghost };
+  committing: boolean;
+  // Command options
+  g2: boolean;
+  bulgeA: number;
+  bulgeB: number;
+  ratio: number;
+  continuity: 0 | 1 | 2;
+  average: boolean;
+  degree: number;
+  tolerance: number;
+  count: number;
+  distance: number;
+  bothSides: boolean;
+  iterations: number;
+  startParam: number;
+  endParam: number;
+  combineRegions: boolean;
+  booleanMode: "union" | "difference" | "intersection";
+  deleteInput: boolean;
+  samples: number;
+  layer?: string;
+};
+
+function makeUuidList(count: number): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < count; i++) {
+    out.push(
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `obj-${Date.now()}-${i}-${Math.random().toString(16).slice(2)}`,
+    );
+  }
+  return out;
+}
+
+function buildOp(s: Draft, view?: KernelReadProjectionV2): Record<string, unknown> | undefined {
+  const ids = s.selected.map((h) => h.id);
+  switch (s.name) {
+    case "BlendCrv":
+      if (ids.length < 2) return;
+      return { op: "blend_crv", a: ids[0], b: ids[1], g2: s.g2, bulge_a: s.bulgeA, bulge_b: s.bulgeB };
+    case "ArcBlend":
+      if (ids.length < 2) return;
+      return { op: "arc_blend", a: ids[0], b: ids[1], ratio: s.ratio };
+    case "Match":
+      if (ids.length < 2) return;
+      return { op: "match_curve", source: ids[0], target: ids[1], continuity: s.continuity, average: s.average, delete_input: s.deleteInput };
+    case "Connect":
+      if (ids.length < 2) return;
+      return { op: "connect_curves", a: ids[0], b: ids[1], delete_input: s.deleteInput };
+    case "ChangeDegree":
+      if (!ids.length) return;
+      return { op: "change_degree", sources: ids, degree: s.degree, delete_input: s.deleteInput };
+    case "SimplifyCrv":
+      if (!ids.length) return;
+      return { op: "simplify_crv", sources: ids, tolerance: s.tolerance, delete_input: s.deleteInput };
+    case "ProjectToCPlane":
+      if (!ids.length) return;
+      return {
+        op: "project_to_cplane",
+        sources: ids,
+        plane: {
+          origin: s.chart.origin,
+          x_axis: s.chart.xAxis,
+          y_axis: s.chart.yAxis,
+          normal: s.chart.normal,
+        },
+        delete_input: s.deleteInput,
+      };
+    case "TweenCurves":
+      if (ids.length < 2) return;
+      return { op: "tween_curves", a: ids[0], b: ids[1], count: s.count };
+    case "OffsetMultiple":
+      if (!ids.length) return;
+      return { op: "offset_multiple", sources: ids, distance: s.distance, samples: s.samples, both_sides: s.bothSides };
+    case "Crv2View":
+      if (ids.length < 2) return;
+      return { op: "crv2_view", plan: ids[0], elevation: ids[1], samples: s.samples };
+    case "DupBorder":
+      if (!ids.length) return;
+      return { op: "dup_border", bodies: ids };
+    case "DupEdge": {
+      if (!ids.length) return;
+      return { op: "dup_edge", targets: [], bodies: ids };
+    }
+    case "Reverse":
+      if (!ids.length) return;
+      return { op: "reverse_curve", sources: ids };
+    case "FitCrv":
+      if (!ids.length) return;
+      return { op: "fit_crv", sources: ids, degree: s.degree, tolerance: s.tolerance, delete_input: s.deleteInput };
+    case "Fair":
+      if (!ids.length) return;
+      return { op: "fair_curve", sources: ids, tolerance: s.tolerance, iterations: s.iterations, delete_input: s.deleteInput };
+    case "SubCrv":
+      if (!ids.length) return;
+      return { op: "sub_crv", source: ids[0], start_param: s.startParam, end_param: s.endParam };
+    case "CurveBoolean":
+      if (!ids.length) return;
+      return { op: "curve_boolean", sources: ids, mode: s.booleanMode, combine_regions: s.combineRegions, delete_input: s.deleteInput };
+  }
+}
+
+function estimateCreatedCount(s: Draft, view?: KernelReadProjectionV2): number {
+  switch (s.name) {
+    case "BlendCrv":
+    case "Crv2View":
+    case "SubCrv":
+    case "CurveBoolean":
+      return s.combineRegions || s.name !== "CurveBoolean" ? 1 : s.selected.length;
+    case "ArcBlend":
+      return 2;
+    case "TweenCurves":
+      return s.count;
+    case "OffsetMultiple":
+      return s.selected.length * (s.bothSides ? 2 : 1);
+    case "Reverse":
+      return 0;
+    case "DupBorder":
+    case "DupEdge":
+      return Math.min(256, Math.max(64, s.selected.length * 24));
+    case "Match":
+      return s.deleteInput ? 0 : s.average ? 2 : 1;
+    case "Connect":
+      return s.deleteInput ? 0 : 2;
+    default:
+      return s.deleteInput ? 0 : s.selected.length;
+  }
+}
+
+function buildOptions(s: Draft): Record<string, string> {
+  const opts: Record<string, string> = {};
+  if (s.name === "BlendCrv") {
+    opts.Continuity = s.g2 ? "G2" : "G1";
+    opts.BulgeA = s.bulgeA.toFixed(2);
+    opts.BulgeB = s.bulgeB.toFixed(2);
+  } else if (s.name === "ArcBlend") {
+    opts.Ratio = s.ratio.toFixed(2);
+  } else if (s.name === "Match") {
+    opts.Continuity = `G${s.continuity}`;
+    opts.Average = s.average ? "Yes" : "No";
+    opts.DeleteInput = s.deleteInput ? "Yes" : "No";
+  } else if (s.name === "ChangeDegree" || s.name === "FitCrv") {
+    opts.Degree = String(s.degree);
+    if (s.name === "FitCrv") {
+      opts.Tolerance = formatMeasurement(s.tolerance, 1, s.units);
+    }
+    opts.DeleteInput = s.deleteInput ? "Yes" : "No";
+  } else if (s.name === "SimplifyCrv") {
+    opts.Tolerance = formatMeasurement(s.tolerance, 1, s.units);
+    opts.DeleteInput = s.deleteInput ? "Yes" : "No";
+  } else if (s.name === "TweenCurves") {
+    opts.Count = String(s.count);
+  } else if (s.name === "OffsetMultiple") {
+    opts.Distance = formatMeasurement(s.distance, 1, s.units);
+    opts.BothSides = s.bothSides ? "Yes" : "No";
+  } else if (s.name === "Fair") {
+    opts.Iterations = String(s.iterations);
+    opts.Tolerance = formatMeasurement(s.tolerance, 1, s.units);
+    opts.DeleteInput = s.deleteInput ? "Yes" : "No";
+  } else if (s.name === "SubCrv") {
+    opts.Start = s.startParam.toFixed(2);
+    opts.End = s.endParam.toFixed(2);
+  } else if (s.name === "CurveBoolean") {
+    opts.Mode = s.booleanMode === "union" ? "Union" : s.booleanMode === "difference" ? "Difference" : "Intersection";
+    opts.CombineRegions = s.combineRegions ? "Yes" : "No";
+    opts.DeleteInput = s.deleteInput ? "Yes" : "No";
+  } else if (s.name === "Connect" || s.name === "ProjectToCPlane") {
+    opts.DeleteInput = s.deleteInput ? "Yes" : "No";
+  }
+  return opts;
+}
+
+function promptFor(s: Draft): string {
+  if (BODY_COMMANDS.has(s.name)) {
+    return s.selected.length
+      ? `${s.name}: ${s.selected.length} body selected — Enter to extract, Esc to cancel`
+      : `${s.name}: select B-Rep body/surface to extract edge(s)`;
+  }
+  if (PAIR_COMMANDS.has(s.name)) {
+    if (s.selected.length === 0) return `${s.name}: select first curve`;
+    if (s.selected.length === 1) return `${s.name}: select second curve`;
+  } else if (s.selected.length === 0) {
+    return `${s.name}: select curve(s)`;
+  }
+  return `${s.name}: ${s.selected.length} selected — adjust options or press Enter`;
+}
+
+function applyOptionText(s: Draft, raw: string): boolean {
+  const t = raw.trim().replace(/^_+/, "");
+  if (!t) return false;
+  const low = t.toLowerCase();
+  if (low === "g1") { s.g2 = false; s.continuity = 1; return true; }
+  if (low === "g2") { s.g2 = true; s.continuity = 2; return true; }
+  if (low === "g0") { s.continuity = 0; return true; }
+  if (low === "union" || low === "difference" || low === "intersection") { s.booleanMode = low; return true; }
+  const kv = /^([a-z]+)\s*=\s*(.+)$/i.exec(t);
+  if (kv) {
+    const key = kv[1].toLowerCase();
+    const val = kv[2].trim();
+    const boolVal = /^(yes|true|1|on)$/i.test(val);
+    const numVal = Number(val);
+    if (key === "mode") {
+      const m = val.toLowerCase();
+      if (m === "union" || m === "difference" || m === "intersection") { s.booleanMode = m; return true; }
+    }
+    if (key === "deleteinput") { s.deleteInput = boolVal; return true; }
+    if (key === "average") { s.average = boolVal; return true; }
+    if (key === "bothsides") { s.bothSides = boolVal; return true; }
+    if (key === "combineregions") { s.combineRegions = boolVal; return true; }
+    if (key === "continuity") {
+      if (val.toLowerCase() === "g0" || numVal === 0) { s.continuity = 0; return true; }
+      if (val.toLowerCase() === "g1" || numVal === 1) { s.continuity = 1; s.g2 = false; return true; }
+      if (val.toLowerCase() === "g2" || numVal === 2) { s.continuity = 2; s.g2 = true; return true; }
+    }
+    if (key === "bulgea" && Number.isFinite(numVal) && numVal > 0) { s.bulgeA = numVal; return true; }
+    if (key === "bulgeb" && Number.isFinite(numVal) && numVal > 0) { s.bulgeB = numVal; return true; }
+    if (key === "ratio" && Number.isFinite(numVal) && numVal > 0 && numVal < 1) { s.ratio = numVal; return true; }
+    if (key === "degree" && Number.isInteger(numVal) && numVal >= 1 && numVal <= 11) { s.degree = numVal; return true; }
+    if (key === "count" && Number.isInteger(numVal) && numVal >= 1 && numVal <= 64) { s.count = numVal; return true; }
+    if (key === "iterations" && Number.isInteger(numVal) && numVal >= 1 && numVal <= 20) { s.iterations = numVal; return true; }
+    if (key === "start" && Number.isFinite(numVal) && numVal >= 0 && numVal <= 1) { s.startParam = numVal; return true; }
+    if (key === "end" && Number.isFinite(numVal) && numVal >= 0 && numVal <= 1) { s.endParam = numVal; return true; }
+    if (key === "distance") {
+      const d = parseModelLength(val, s.units);
+      if (d !== null && d !== 0) { s.distance = d; return true; }
+    }
+    if (key === "tolerance") {
+      const tol = parseModelLength(val, s.units);
+      if (tol !== null && tol > 0) { s.tolerance = tol; return true; }
+    }
+    return false;
+  }
+  // Bare numeric shortcut in active document units.
+  const len = parseModelLength(t, s.units);
+  if (len !== null && Number.isFinite(len)) {
+    if (s.name === "OffsetMultiple" && len !== 0) { s.distance = len; return true; }
+    if (s.name === "ChangeDegree" && Number.isInteger(len) && len >= 1 && len <= 11) { s.degree = len; return true; }
+    if (s.name === "TweenCurves" && Number.isInteger(len) && len >= 1 && len <= 64) { s.count = len; return true; }
+    if (s.name === "FitCrv" && len > 0) { s.tolerance = len; return true; }
+    if (s.name === "SimplifyCrv" && len > 0) { s.tolerance = len; return true; }
+    if (s.name === "Fair" && Number.isInteger(len) && len >= 1 && len <= 20) { s.iterations = len; return true; }
+    if (s.name === "ArcBlend" && len > 0 && len < 1) { s.ratio = len; return true; }
+    if (s.name === "BlendCrv" && len > 0) { s.bulgeA = len; s.bulgeB = len; return true; }
+  }
+  return false;
+}
+
+export function createExactExtraCurveToolV2(
+  p: M2ToolPorts,
+  read: () => KernelReadProjectionV2 | undefined,
+): M2Tool {
+  let d: Draft | undefined;
+  let queue: Promise<void> = Promise.resolve();
+
+  const live = (s: Draft) => {
+    const l = p.current();
+    const mode = p.session();
+    return d === s && !!l && l.documentId === s.lease.documentId && l.revision === s.lease.revision &&
+      s.authorized?.() !== false && (s.mode ? mode === s.mode : !mode) && s.selected.every((h) => h.owns());
+  };
+
+  function syncMode(s: Draft) {
+    const current = (): boolean => d === s && p.session() === mode;
+    const mode: InteractiveSessionState = {
+      commandName: s.name,
+      stepIndex: s.selected.length,
+      prompt: promptFor(s),
+      options: buildOptions(s),
+      pickedPoints: [],
+      pickConstraint: { kind: "cplane" },
+      canFinishWithEnter: PAIR_COMMANDS.has(s.name) ? s.selected.length >= 2 : s.selected.length >= 1,
+      selectedTargetIds: s.selected.map((h) => h.id),
+      exactDocumentCancel: () => { if (current()) cancel(false); },
+      exactCurveConstruction: {
+        point: () => {},
+        preview: () => null,
+        text: (raw) => { if (current()) { if (raw.trim()) { if (applyOptionText(s, raw)) refresh(s); } else void commit(s); } },
+        finish: () => { if (current()) void commit(s); },
+      },
+    };
+    s.mode = mode;
+    p.setSession(mode);
+  }
+
+  function cancel(announce = true): boolean {
+    if (!d) return false;
+    const s = d;
+    d = undefined;
+    s.sequence++;
+    p.paint(undefined);
+    if (s.mode && p.session() === s.mode) p.setSession(null);
+    if (announce) p.report("info", `${s.name}: cancelled. No geometry changed.`);
+    return true;
+  }
+
+  function buildCommand(s: Draft): M2Command | undefined {
+    const view = read();
+    const op = buildOp(s, view);
+    if (!op) return;
+    const needIds = estimateCreatedCount(s, view);
+    const layer = view?.documentGraph?.status === "ready"
+      ? view.documentGraph.layers.find((l) => l.visible && !l.locked)?.id
+      : undefined;
+    const cmd: Record<string, unknown> = {
+      type: "extra_curve_op",
+      output_prefix: s.prefix,
+      op,
+    };
+    if (layer && needIds > 0) {
+      cmd.layer = layer;
+      const alloc = (s.name === "DupBorder" || s.name === "DupEdge")
+        ? Math.min(256, Math.max(needIds, 64))
+        : (s.name === "CurveBoolean" ? Math.max(needIds, 64) : needIds);
+      cmd.object_ids = makeUuidList(alloc);
+    }
+    return cmd;
+  }
+
+  function refresh(s: Draft) {
+    const seq = ++s.sequence;
+    s.preview = undefined;
+    syncMode(s);
+    const cmd = buildCommand(s);
+    if (!cmd || !live(s)) {
+      p.paint(undefined);
+      return;
+    }
+    const task = async () => {
+      if (seq !== s.sequence || !live(s)) return;
+      let ghost: M2Ghost | undefined;
+      try {
+        ghost = await p.peek(s.lease, cmd);
+      } catch {
+        ghost = undefined;
+      }
+      if (seq !== s.sequence || !live(s)) return;
+      if (ghost && (ghost.lease.documentId !== s.lease.documentId || ghost.lease.revision !== s.lease.revision)) {
+        ghost = undefined;
+      }
+      s.preview = { cmd, ghost };
+      p.paint(ghost);
+    };
+    queue = queue.then(task, task);
+  }
+
+  async function commit(s: Draft): Promise<boolean> {
+    if (s.committing || !live(s)) return false;
+    const cmd = s.preview?.cmd ?? buildCommand(s);
+    if (!cmd) {
+      p.report("info", promptFor(s));
+      return true;
+    }
+    s.committing = true;
+    const res = await p.execute(s.lease, cmd);
+    if (d === s) {
+      d = undefined;
+      p.paint(undefined);
+      if (s.mode && p.session() === s.mode) p.setSession(null);
+    }
+    if (res.kind === "published" || res.kind === "committed") {
+      p.clear();
+      p.report("result", `${s.name}: exact result committed.`);
+    } else if (res.kind === "unchanged") {
+      p.report("info", `${s.name}: unchanged.`);
+    } else {
+      p.report("error", `${s.name}: ${res.message ?? res.code ?? res.kind}`);
+    }
+    return true;
+  }
+
+  function acceptsHit(s: Draft, hit: EditHit): boolean {
+    if (!hit.owns()) return false;
+    return BODY_COMMANDS.has(s.name) ? hit.kind === "body" : hit.kind === "curve";
+  }
+
+  return {
+    start(name, raw, units, chart, authorized) {
+      if (!isExtraCurveCommandV2(name)) return false;
+      const lease = p.current();
+      if (!lease) {
+        p.report("error", `${name}: no active exact document.`);
+        return true;
+      }
+      cancel(false);
+      const wantKind = BODY_COMMANDS.has(name) ? "body" : "curve";
+      const preSelected = p.selected().filter((h) => h.owns() && h.kind === wantKind);
+      const draft: Draft = {
+        name,
+        lease,
+        chart,
+        units,
+        authorized,
+        selected: [...preSelected],
+        prefix: p.mint(),
+        sequence: 0,
+        committing: false,
+        g2: false,
+        bulgeA: 1.0,
+        bulgeB: 1.0,
+        ratio: 0.5,
+        continuity: 1,
+        average: false,
+        degree: 3,
+        tolerance: 0.01,
+        count: 3,
+        distance: 1.0,
+        bothSides: false,
+        iterations: 3,
+        startParam: 0.25,
+        endParam: 0.75,
+        combineRegions: true,
+        booleanMode: "union",
+        deleteInput: name === "Match" || name === "Connect" || name === "ChangeDegree" || name === "SimplifyCrv" || name === "FitCrv" || name === "Fair",
+        samples: 32,
+      };
+      if (raw.trim()) {
+        for (const tok of raw.trim().split(/\s+/)) applyOptionText(draft, tok);
+      }
+      d = draft;
+      refresh(draft);
+      return true;
+    },
+    active: () => !!d,
+    managesSelection: () => !!d,
+    cancel,
+    pick(hit) {
+      if (!d || !acceptsHit(d, hit)) return false;
+      if (!d.selected.some((h) => h.id === hit.id)) {
+        d.selected.push(hit);
+      }
+      refresh(d);
+      return true;
+    },
+    pickGroup(hits, mode: M2PickMode) {
+      if (!d) return false;
+      const valid = hits.filter((h) => acceptsHit(d!, h));
+      if (mode === "replace") d.selected = valid;
+      else if (mode === "add") {
+        for (const h of valid) if (!d.selected.some((x) => x.id === h.id)) d.selected.push(h);
+      } else if (mode === "remove") {
+        const drop = new Set(valid.map((h) => h.id));
+        d.selected = d.selected.filter((x) => !drop.has(x.id));
+      } else {
+        for (const h of valid) {
+          const i = d.selected.findIndex((x) => x.id === h.id);
+          if (i >= 0) d.selected.splice(i, 1);
+          else d.selected.push(h);
+        }
+      }
+      refresh(d);
+      return true;
+    },
+    text(raw) {
+      if (!d) return false;
+      if (applyOptionText(d, raw)) {
+        refresh(d);
+        return true;
+      }
+      return false;
+    },
+    finish: () => (d ? commit(d) : false),
+  };
+}
