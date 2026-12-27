@@ -325,29 +325,39 @@ impl Renderer {
             },
             env.size(),
         );
-        let (w, h, bytes) = if atlas.is_empty() {
+        let (side, layers, bytes) = if atlas.is_empty() {
             (1, 1, &[255u8; 4][..])
         } else {
-            (2048, 1536, atlas)
+            (super::FINISH_SIDE as u32, (atlas.len() / super::FINISH_BYTES) as u32, atlas)
         };
-        let finishes = texture(
-            d,
-            w,
-            h,
-            TextureFormat::Rgba8UnormSrgb,
-            TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-        );
+        let finishes = d.create_texture(&TextureDescriptor {
+            label: Some("Architectural finish layers"),
+            size: Extent3d {
+                width: side,
+                height: side,
+                depth_or_array_layers: layers,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8UnormSrgb,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
         self.queue.write_texture(
             finishes.as_image_copy(),
             bytes,
             TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(w * 4),
-                rows_per_image: None,
+                bytes_per_row: Some(side * 4),
+                rows_per_image: Some(side),
             },
             finishes.size(),
         );
-        let swatches = finishes.create_view(&Default::default());
+        let swatches = finishes.create_view(&TextureViewDescriptor {
+            dimension: Some(TextureViewDimension::D2Array),
+            ..Default::default()
+        });
         let image = env.create_view(&Default::default());
         let linear = d.create_sampler(&SamplerDescriptor {
             address_mode_u: AddressMode::Repeat,
