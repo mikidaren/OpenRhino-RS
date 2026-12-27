@@ -7,7 +7,7 @@ import { Surfaces, type Source } from "./scene";
 interface GPU {
   upload(vertices: Float32Array, solid: number, tiles: Float32Array): void;
   environment(w: number, h: number, data: Uint8Array, atlas: Uint8Array): void;
-  draw(w: number, h: number, params: Float32Array, moving: boolean): void;
+  draw(w: number, h: number, params: Float32Array, moving: boolean, clay:boolean): void;
   free(): void;
 }
 interface Module {
@@ -116,6 +116,7 @@ export class Studio {
   sample = 0;
   aperture = 0;
   focus = 10;
+  clay = false;
   walking = false;
   keys = new Set<string>();
   tick = 0;
@@ -347,6 +348,7 @@ export class Studio {
           1 / (this.sample + 1),
         ]),
         moving && !exportWidth,
+        this.clay,
       );
     }
     this.dirty = !!exportWidth;
@@ -387,6 +389,7 @@ export class Studio {
       cam instanceof T.PerspectiveCamera ? this.aperture : 0,
       this.focus,
       ...cam.getWorldDirection(new T.Vector3()).toArray(),
+      Number(this.clay),
     ]);
     return {
       width,

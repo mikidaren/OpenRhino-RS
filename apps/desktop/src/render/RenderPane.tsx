@@ -13,6 +13,7 @@ import "./render.css";
 import { RenderNumber } from "./RenderNumber";
 import { tracePng } from "./trace";
 
+import { Presentation } from "./Presentation";
 import type { Scenes } from "../scenes/useScenes";
 import { enabled } from "../scenes/model";
 type Props = Source & {
@@ -286,6 +287,7 @@ export default function RenderPane({
         >
           {t("全景缩放", "Fit")}
         </button>
+        <Presentation studio={studio} width={width} zh={zh} report={api.report}/>
         <button aria-pressed={panel === "camera"} onClick={() => show(panel === "camera" ? null : "camera")}>
           {t("相机", "Camera")}
         </button>

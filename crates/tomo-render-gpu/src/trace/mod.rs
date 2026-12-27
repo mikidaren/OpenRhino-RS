@@ -1,6 +1,7 @@
 //! Still-only CPU path integrator. The browser runs a snapshot on a worker.
 //! Each strip is deterministic, including the reconstruction filter's halo.
 mod bvh;
+mod passes;
 use bvh::Scene;
 use glam::{Mat4, Vec3};
 use std::f32::consts::{PI, TAU};
@@ -61,6 +62,7 @@ pub struct Still {
     sun_color: Vec3,
     exposure: f32,
     visible: bool,
+    clay: bool,
     aperture: f32,
     focus: f32,
 }
@@ -97,6 +99,7 @@ impl Still {
         Vec3::ZERO
     }
     fn albedo(&self, f: &bvh::Triangle, p: Vec3, n: Vec3) -> Vec3 {
+        if self.clay && f.alpha >= 0.999 { return Vec3::splat(0.76); }
         if self.tiles.is_empty() {
             return f.base;
         }
@@ -155,29 +158,34 @@ impl Still {
                     d = reflect;
                 }
             } else {
+                let (metal, roughness) = if self.clay { (0., 0.84) } else { (f.metal, f.rough) };
+                if self.clay && depth == 0 {
+                    let ao = self.contact(pos + self.scene.epsilon * n, n, rng);
+                    throughput *= 1. - 0.5 * ao;
+                }
                 let sun = (self.sun + rng.disk(self.sun) * 0.00465).normalize();
                 let nl = n.dot(sun);
-                let diffuse = (1. - f.metal) * base;
+                let diffuse = (1. - metal) * base;
                 if nl > 0. {
                     let incident =
                         self.sun_color * self.sun_visibility(pos + self.scene.epsilon * n, sun);
                     let h = (sun - d).normalize_or_zero();
                     let nh = n.dot(h).clamp(0., 1.);
-                    let a2 = f.rough.max(0.08).powi(4);
-                    let k = (f.rough + 1.).powi(2) / 8.;
+                    let a2 = roughness.max(0.08).powi(4);
+                    let k = (roughness + 1.).powi(2) / 8.;
                     let spec = a2
                         / (4.
                             * (nh * nh * (a2 - 1.) + 1.).powi(2)
                             * (cos * (1. - k) + k)
                             * (nl * (1. - k) + k));
-                    let tint = Vec3::splat(fresnel(cos)).lerp(base, f.metal);
+                    let tint = Vec3::splat(fresnel(cos)).lerp(base, metal);
                     light += throughput * incident * nl * (diffuse * 0.96 + tint * spec.min(16.));
                 }
-                let probability = f.metal + (1. - f.metal) * fresnel(cos);
+                let probability = metal + (1. - metal) * fresnel(cos);
                 if rng.next() < probability {
-                    let rough = f.rough * f.rough;
+                    let rough = roughness * roughness;
                     d = reflect.lerp(rng.diffuse(n), rough).normalize();
-                    throughput *= Vec3::ONE.lerp(base, f.metal);
+                    throughput *= Vec3::ONE.lerp(base, metal);
                 } else {
                     d = rng.diffuse(n);
                     throughput *= base;
@@ -270,6 +278,7 @@ impl Still {
             sun_color,
             exposure: params[19],
             visible: params[20] > 0.,
+            clay: params.get(28).copied().unwrap_or_default() > 0.,
             width: params[21] as usize,
             height: params[22] as usize,
             aperture: params[23] * 0.0005,
