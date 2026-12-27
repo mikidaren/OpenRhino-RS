@@ -1,0 +1,186 @@
+.ts-tabs,
+.ts-panel,
+.ts-menu {
+  font:
+    12px/1.4 "Segoe UI",
+    system-ui,
+    sans-serif;
+  color: #252d39;
+  background: #f1f3f7;
+  color-scheme: light;
+}
+.ts-tabs,
+.ts-tabs > div,
+.ts-tools {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.ts-tabs {
+  flex: none;
+  border-bottom: 1px solid #bac3ce;
+  padding: 2px 6px 0;
+  gap: 3px;
+}
+.ts-tabs > div {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+:is(.ts-tabs, .ts-menu, .ts-panel) button {
+  font: inherit;
+  color: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  padding: 4px 6px;
+  min-height: 26px;
+}
+:is(.ts-tabs, .ts-panel) svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.ts-tabs > div button {
+  padding: 4px 14px;
+  border-radius: 4px 4px 0 0;
+  border-right-color: #d0d6de;
+}
+:is(.ts-tabs, .ts-panel, .ts-menu) button:hover:enabled {
+  background: #dce8f7;
+}
+:is(.ts-tabs, .ts-panel) button[aria-current="true"] {
+  background: #e0eeff;
+  color: #104f91;
+  border-color: #629bd5;
+}
+.ts-tabs button[aria-current="true"] {
+  background: white;
+  box-shadow: inset 0 -2px #2771bd;
+}
+.ts-menu {
+  position: fixed;
+  z-index: 9999;
+  padding: 4px;
+  border: 1px solid #bbc3ce;
+  box-shadow: 0 6px 20px #16253730;
+  width: 176px;
+  max-height: 90vh;
+  overflow: auto;
+  border-radius: 5px;
+}
+.ts-menu button {
+  width: 100%;
+  justify-content: start;
+  padding: 5px 12px;
+}
+.ts-panel {
+  padding: 6px 8px 10px;
+}
+.ts-tools {
+  gap: 2px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.ts-tools button:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+.ts-tools button:first-child {
+  color: #16558d;
+  background: #e1edfc;
+  border-color: #adc6df;
+}
+.ts-views {
+  max-height: 26vh;
+  overflow: auto;
+  background: white;
+  scrollbar-width: thin;
+}
+.ts-views strong {
+  display: block;
+  padding: 4px 8px;
+  background: #e6ebf1;
+  overflow-wrap: anywhere;
+}
+.ts-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 3px;
+  padding: 4px;
+}
+.ts-cards button {
+  flex-direction: column;
+  min-width: 0;
+}
+.ts-cards :is(img, span) {
+  width: 100%;
+  aspect-ratio: 1.85;
+  object-fit: cover;
+  background: #e8ebef;
+  color: #8291a2;
+  display: grid;
+  place-items: center;
+}
+.ts-list button {
+  width: 100%;
+  justify-content: start;
+}
+.ts-views b {
+  font-weight: 500;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ts-panel label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+}
+.ts-panel input,
+.ts-tabs input {
+  font: inherit;
+  accent-color: #2267ab;
+  color: #203049;
+}
+.ts-fields {
+  display: grid;
+  gap: 3px;
+  margin: 8px 0;
+}
+.ts-fields input:not([type]) {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid #bec6d1;
+  background: white;
+  padding: 4px 6px;
+}
+.ts-fields label {
+  justify-content: space-between;
+  display: grid;
+  grid-template-columns: 56px 1fr;
+}
+.ts-fields label:last-child {
+  display: flex;
+  justify-content: start;
+}
+.ts-panel summary {
+  font-weight: 600;
+  padding: 6px 0;
+  cursor: pointer;
+  border-top: 1px solid #cbd2dc;
+}
+.ts-mask {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin-bottom: 6px;
+}
+.ts-settings input[type="range"] {
+  flex: 1;
+}

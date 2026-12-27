@@ -443,3 +443,85 @@ fn h3_nonbox_star_and_explicit_triangular_miter() {
         assert_eq!(b, r.body);
     }
 }
+
+fn bevel_set(b:&BrepBodyV2, vertical:bool, distance:f64)->Vec<(EdgeId,f64,FaceId)> {
+    b.edges.iter().filter(|e|matches!(e.curve,Curve3D::Line{start,end} if
+        if vertical { (start.x-end.x).abs()<1e-10 && (start.y-end.y).abs()<1e-10 && (start.z-end.z).abs()>1e-9 }
+        else { (start.z-2.).abs()<1e-10 && (end.z-2.).abs()<1e-10 }
+    )).enumerate().map(|(i,e)|(e.id.clone(),distance,FaceId(format!("bevel-{i}")))).collect()
+}
+
+fn assert_bevel_set(source:&BrepBodyV2, members:&[(EdgeId,f64,FaceId)], expected:f64) -> BrepBodyV2 {
+    let edited=chamfer_edges(source,members,1e-9).unwrap();
+    let b=edited.body;
+    assert_eq!(b.id,source.id);
+    validate::validate(&b,1e-9).unwrap();
+    assert!(matches!(b.shells.as_slice(),[s] if s.kind==ShellKind::Outer));
+    assert!((measure(&b).unwrap().volume-expected).abs()<1e-8);
+    assert!(source.faces.iter().all(|f|b.faces.iter().any(|g|g.id==f.id)));
+    for (edge,_,face) in members{
+        assert!(!b.edges.iter().any(|e|&e.id==edge));
+        assert!(b.faces.iter().any(|f|&f.id==face && matches!(f.surface,Surface3D::Plane{..})));
+    }
+    assert_eq!(source.faces.len()+members.len(),b.faces.len());
+    assert_eq!(edited.evolution.preserved.len()+edited.evolution.deleted.len(),topology_ids(source).len());
+    assert_eq!(edited.evolution.preserved.len()+edited.evolution.created.len(),topology_ids(&b).len());
+    // Real archived native B-Rep, rather than a triangulated shape.
+    let command=crate::brep::v2::command::KernelCommandV2::ImportBrep{archive:serde_json::to_string(&b).unwrap()};
+    let mut session=crate::brep::v2::session::KernelSessionV2::new("bevel-cold").unwrap();
+    session.execute(command).unwrap();
+    let file=session.export_checkpoint_json().unwrap();
+    let cold=crate::brep::v2::session::KernelSessionV2::import_checkpoint_json("bevel-reopened",&file).unwrap();
+    assert_eq!(file,cold.export_checkpoint_json().unwrap());
+    assert_eq!(cold.body(&crate::brep::v2::command::EntityIdV2(b.id.0.clone())).unwrap(),&b);
+    b
+}
+
+#[test]
+fn chamfer_four_original_vertical_and_top_rim_rails() {
+    let r=0.2;
+    for angle in [0.,30_f64.to_radians()]{
+        let (s,c)=angle.sin_cos();
+        let mut b=cuboid();
+        b.placement=RigidPlacement::try_from(Plane{
+            origin:Vec3::new(0.15,0.23,0.),x_axis:Vec3::new(c,s,0.),y_axis:Vec3::new(-s,c,0.),normal:Vec3::unit_z()
+        }).unwrap();
+        let vertical=bevel_set(&b,true,r);
+        assert_eq!(vertical.len(),4);
+        assert_bevel_set(&b,&vertical,24.-4.*0.5*r*r*2.);
+        let top=bevel_set(&b,false,r);
+        assert_eq!(top.len(),4);
+        assert_bevel_set(&b,&top,24.-7.*r*r+4.*r*r*r/3.);
+    }
+}
+
+#[test]
+fn chamfer_four_vertical_rails_after_real_rotated_scale1d() {
+    use crate::brep::v2::{session::KernelSessionV2,command::{KernelCommandV2,EntityIdV2}};
+    let mut b=cuboid();
+    let(s,c)=30_f64.to_radians().sin_cos();
+    b.placement=RigidPlacement::try_from(Plane{
+        origin:Vec3::new(0.15,0.23,0.),x_axis:Vec3::new(c,s,0.),y_axis:Vec3::new(-s,c,0.),normal:Vec3::unit_z()
+    }).unwrap();
+    let mut live=KernelSessionV2::new("scale-skew-bevel").unwrap();
+    live.execute(KernelCommandV2::ImportBrep{archive:serde_json::to_string(&b).unwrap()}).unwrap();
+    live.execute(serde_json::from_value(serde_json::json!({
+        "type":"transform_batch","targets":[{"kind":"entity","id":"b"}],
+        "transform":{"kind":"scale_axis","world_pivot":{"x":0.15,"y":0.23,"z":0.},"world_axis":{"x":1.,"y":0.,"z":0.},"factor":1.25}
+    })).unwrap()).unwrap();
+    let b=live.body(&EntityIdV2("b".into())).unwrap();
+    let r=0.2;
+    let vertical=bevel_set(b,true,r);
+    assert_eq!(vertical.len(),4);
+    let mut removed=0.;
+    for (id,_,_) in &vertical{
+        let e=b.edges.iter().find(|e|&e.id==id).unwrap();
+        let Curve3D::Line{start,end}=e.curve else{unreachable!()};
+        let owners=b.faces.iter().filter(|f|f.outer_loop.iter().filter_map(|l|b.loops.iter().find(|r|&r.id==l)).any(|l|l.coedges.iter().any(|c|b.coedges.iter().any(|u| &u.id==c&&u.edge==*id)))).map(|f|match f.surface{Surface3D::Plane{frame}=>frame.normal,_=>panic!("planar support required")}).collect::<Vec<_>>();
+        assert_eq!(owners.len(),2);
+        assert!(owners[0].dot(owners[1]).abs()>1e-3,"fixture really has non-orthogonal supports");
+        removed+=0.5*r*r*owners[0].cross(owners[1]).length()*start.distance(end);
+    }
+    let expected=measure(b).unwrap().volume-removed;
+    assert_bevel_set(b,&vertical,expected);
+}

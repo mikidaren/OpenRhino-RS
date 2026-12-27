@@ -145,7 +145,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     interactive: true,
   }),
   c({
-    name: "Arc", aliases: [], category: "Curve",
+    name: "Arc", aliases: ["A"], category: "Curve",
     options: [
       opt("Radius", "number", "5"),
       opt("Center", "vec3", "0,0,0"),
@@ -198,7 +198,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     name: "Curve", aliases: ["Crv"], category: "Curve", interactive: true,
   }),
   c({
-    name: "InterpCrv", aliases: ["InterpCurve"], category: "Curve",
+    name: "InterpCrv", aliases: ["InterpCurve", "IC"], category: "Curve",
     interactive: true,
   }),
   c({
@@ -233,7 +233,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     options: [opt("Distance", "string", "")],
   }),
   c({
-    name: "Extend", aliases: ["ExtendCrv", "et"], category: "Curve",
+    name: "Extend", aliases: ["ExtendCrv", "et", "EXD"], category: "Curve",
     options: [opt("Length", "number", "5"), opt("AtEnd", "bool", "true")],
   }),
   c({
@@ -780,7 +780,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     name: "Join", aliases: ["J"], category: "Solid",
   }),
   c({
-    name: "Explode", aliases: ["Expl", "ex"], category: "Transform",
+    name: "Explode", aliases: ["Expl", "ex", "X"], category: "Transform",
   }),
   c({
     name: "Delete", aliases: ["Del"], category: "Transform",
@@ -2080,11 +2080,11 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "SimplifyCrv", aliases: [], category: "Curve", options: [opt("Tolerance", "number", "0.1")] }),
   c({ name: "Slab", aliases: [], category: "Solid", options: [opt("Width", "number", "24"), opt("Depth", "number", "16"), opt("Thickness", "number", "0.8"), opt("Elevation", "number", "0")] }),
   c({ name: "Smooth", aliases: [], category: "Edit", options: [opt("Iterations", "number", "2"), opt("Strength", "number", "0.4")] }),
-  c({ name: "Split", aliases: [], category: "Edit", options: [opt("Axis", "string", "z"), opt("Point", "vec3", "0,0,0")] }),
+  c({ name: "Split", aliases: ["SP"], category: "Edit", options: [opt("Axis", "string", "z"), opt("Point", "vec3", "0,0,0")] }),
   c({ name: "SplitDisjointMesh", aliases: [], category: "Edit", options: [] }),
   c({ name: "Sweep1", aliases: [], category: "Solid", options: [] }),
   c({ name: "Sweep2", aliases: [], category: "Solid", options: [] }),
-  c({ name: "Trim", aliases: [], category: "Edit", options: [opt("Axis", "string", "z"), opt("Point", "vec3", "0,0,0"), opt("Keep", "string", "Positive")] }),
+  c({ name: "Trim", aliases: ["TR"], category: "Edit", options: [opt("Axis", "string", "z"), opt("Point", "vec3", "0,0,0"), opt("Keep", "string", "Positive")] }),
   c({ name: "TweenCurves", aliases: [], category: "Curve", options: [opt("Count", "number", "3")] }),
   c({ name: "UnifyMeshNormals", aliases: [], category: "Edit", options: [] }),
   c({ name: "UnrollSrf", aliases: [], category: "Solid", options: [] }),
@@ -2569,13 +2569,14 @@ const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, E
   ["FilletCorners",{summary:"Round the corners of exact polylines",prompt:"FilletCorners: select polylines and press Enter, specify Radius, then confirm.",options:[]}],
   ["CloseCrv",{summary:"Close compatible open exact curves",prompt:"CloseCrv: select open curves, inspect the closing geometry, then press Enter.",options:[]}],
   ["Divide",{summary:"Place exact points on selected curves by count or spacing",prompt:"Divide: select curves and press Enter, choose Segments or Length and MarkEnds, then confirm.",options:[]}],
-  ["ExtrudeCrv",{extraAliases:["EX"],summary:"Extrude a selected exact curve",prompt:"ExtrudeCrv — select the curve, then pick a height or enter a distance.",options:[exactOption("Solid","bool")]}],
+  ["ExtrudeCrv",{summary:"Extrude a selected exact curve",prompt:"ExtrudeCrv — select the curve, then pick a height or enter a distance.",options:[exactOption("Solid","bool")]}],
   ["Offset",{extraAliases:["O"],summary:"Create an exact offset copy of the selected curve",prompt:"Offset — select the curve, set Distance or ThroughPoint, then pick the side.",options:[exactOption("Distance","number"),exactOption("ThroughPoint","bool")]}],
   ["Make2D",{summary:"Export a certified orthographic drawing with visible and hidden lines",prompt:"Make2D [Format=SVG|DXF] [View=Top|Bottom|Front|Back|Left|Right]",options:[exactOption("Format","string"),exactOption("View","string")]}],
   ["Export3DM",{summary:"Export native Rhino objects with their layer, material and block information",prompt:"Export3DM [Version=7|8] — preserves certified native document metadata.",options:[exactOption("Version","number")]}],
-  ["FilletEdge",{summary:"Round one selected exact edge",prompt:"FilletEdge — select an exact edge and enter Radius=.",options:[exactOption("Radius","number")]}],
-  ["ChamferEdge",{summary:"Bevel one selected exact edge",prompt:"ChamferEdge — select an exact edge and enter Distance=.",options:[exactOption("Distance","number")]}],
-  ["Shell",{summary:"Shell a selected exact body or open selected exact faces",prompt:"Shell — select a body or face, enter Thickness= [Boundary=Closed|Open].",options:[exactOption("Thickness","number"),exactOption("Boundary","string")]}],
+  ["FilletEdge",{summary:"Round selected exact edges",prompt:"FilletEdge: choose edges, enter Radius (e.g. 200mm), and confirm the native preview.",options:[exactOption("Radius","number")]}],
+  ["ChamferEdge",{summary:"Bevel selected exact edges",prompt:"ChamferEdge: choose edges, enter Distance (e.g. 200mm), and confirm the native preview.",options:[exactOption("Distance","number")]}],
+  ["Cap",{summary:"Close all native planar boundary loops",prompt:"Cap — select open sheets or naked edges, then review the native preview.",options:[]}],
+  ["Shell",{summary:"Shell a selected exact body or open selected exact faces",prompt:"Shell — select bodies or Ctrl+Shift opening faces, enter thickness, then review preview.",options:[exactOption("Thickness","number"),exactOption("Boundary","string")]}],
   ["Angle",{summary:"Measure two world directions in the exact Rust session",
     prompt:"Angle: pick four points in the viewport, or specify From1=x,y,z To1=x,y,z From2=x,y,z To2=x,y,z.",
     options:["From1","To1","From2","To2"].map(key=>exactOption(key,"vec3"))}],
@@ -2664,7 +2665,7 @@ const exactCutOpening = c({
   options:[exactOption("Angle","string"),exactOption("Sweep","string")],
 });
 const exactOffsetSolid=c({name:"OffsetSolid",aliases:[],category:"Solid",
-  summary:"Offset one selected exact solid",prompt:"OffsetSolid — select a body and enter signed Distance=.",
+  summary:"Offset selected exact solids",prompt:"OffsetSolid — select bodies, enter a signed distance, then review preview.",
   options:[exactOption("Distance","number")]});
 const exactMassProperties = c({
   name:"MassProperties", aliases:[], category:"Analysis",

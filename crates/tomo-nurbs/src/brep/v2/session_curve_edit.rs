@@ -33,6 +33,16 @@ use tomo_geom::Plane;
 
 const LIMIT: usize = 256;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RegionDeleteInput {
+    #[default]
+    No,
+    Used,
+    All,
+}
+impl RegionDeleteInput { fn is_no(&self) -> bool { *self == Self::No } }
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KernelCurveBooleanOpV2 {
@@ -146,6 +156,20 @@ fn read_bounded<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     d.deserialize_seq(Items(PhantomData))
 }
 
+#[derive(Deserialize)]
+#[serde(transparent)]
+struct CurveWorldPick(
+    #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::point")] Vec3,
+);
+
+fn read_trim_world_picks<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<Vec3>, D::Error> {
+    Ok(read_bounded::<_, CurveWorldPick>(d)?.into_iter().map(|p| p.0).collect())
+}
+
+fn read_extend_world_pick<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<Vec3>, D::Error> {
+    Ok(Option::<CurveWorldPick>::deserialize(d)?.map(|p| p.0))
+}
+
 pub(in crate::brep::v2) fn read_curve_edits<'de, D: Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<Vec<KernelCurveEditV2>, D::Error> {
@@ -204,6 +228,21 @@ impl From<KernelExtendModeV2> for ExtendMode2D {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self", tag = "operation", deny_unknown_fields)]
 pub enum KernelCurveEditV2 {
+    /// Move an authored NURBS pole to an absolute world-space location.
+    #[serde(rename = "move_curve_control")]
+    MoveCurveControl {
+        curve: EntityIdV2,
+        index: usize,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::point")]
+        point: Vec3,
+    },
+    #[serde(rename = "rebuild_curves")]
+    RebuildCurves {
+        #[serde(deserialize_with = "read_bounded")]
+        sources: Vec<EntityIdV2>,
+        count: usize,
+        degree: usize,
+    },
     #[serde(rename = "offset_2d")]
     Offset2d {
         curve: EntityIdV2,
@@ -266,6 +305,13 @@ pub enum KernelCurveEditV2 {
         /// Resolve two world-space supports at native modelling precision.
         #[serde(default, skip_serializing_if = "is_false")]
         engineering: bool,
+        /// Finite conic trim: world-space retained-side picks in operand order.
+        /// These are authoritative instead of the legacy line reversal flags.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        retained_picks: Option<[Vec3; 2]>,
+        /// Publish only the connector, leaving both input objects unchanged.
+        #[serde(default, skip_serializing_if = "is_false")]
+        connector_only: bool,
     },
     #[serde(rename = "chamfer_2d_directed")]
     Chamfer2dDirected {
@@ -277,6 +323,12 @@ pub enum KernelCurveEditV2 {
         first_setback: f64,
         second_setback: f64,
         extend: bool,
+        /// World-space retained-side hints in operand order.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        retained_picks: Option<[Vec3; 2]>,
+        /// Publish only the connector, leaving both input objects unchanged.
+        #[serde(default, skip_serializing_if = "is_false")]
+        connector_only: bool,
     },
     /// Preserve originals; optional reversal is exact. Genuine gaps are not snapped.
     #[serde(rename = "join_curves_oriented")]
@@ -379,6 +431,9 @@ pub enum KernelCurveEditV2 {
         /// together; each cursor is compared to the immutable cutter split.
         #[serde(default, deserialize_with = "read_bounded", skip_serializing_if = "Vec::is_empty")]
         additional_picks: Vec<[f64; 2]>,
+        /// The same ordered hits before projection loses chart-normal depth.
+        #[serde(default, deserialize_with = "read_trim_world_picks", skip_serializing_if = "Vec::is_empty")]
+        world_picks: Vec<Vec3>,
         output_prefix: EntityIdV2,
     },
     /// Positive distance selects a side; null passes through the picked point.
@@ -402,6 +457,9 @@ pub enum KernelCurveEditV2 {
         #[serde(deserialize_with = "strict_chart")]
         chart: KernelLocalPlaneV2,
         pick: [f64; 2],
+        /// The actual 3D hit before projection into the cursor chart.
+        #[serde(default, deserialize_with = "read_extend_world_pick", skip_serializing_if = "Option::is_none")]
+        world_pick: Option<Vec3>,
     },
     /// Classify individually closed curve entities as rooms, holes and islands.
     /// Geometry and area certificates must be valid before any output commits.
@@ -413,6 +471,22 @@ pub enum KernelCurveEditV2 {
         results: Vec<KernelCurveRegionIdsV2>,
         #[serde(deserialize_with = "strict_chart")]
         chart: KernelLocalPlaneV2,
+    },
+    /// Keep picked bounded regions; original inputs are not deleted.
+    #[serde(rename = "curve_boolean_regions")]
+    CurveBooleanRegions {
+        #[serde(deserialize_with = "read_bounded")]
+        sources: Vec<EntityIdV2>,
+        #[serde(deserialize_with = "replacement::points_wire")]
+        picks: Vec<Vec3>,
+        #[serde(deserialize_with = "strict_chart")]
+        chart: KernelLocalPlaneV2,
+        combine: bool,
+        #[serde(default, skip_serializing_if = "RegionDeleteInput::is_no")]
+        delete_input: RegionDeleteInput,
+        output_prefix: EntityIdV2,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<crate::brep::v2::session_document::DocumentIdV2>,
     },
     #[serde(rename = "curve_boolean_2d")]
     CurveBoolean2d {
@@ -492,6 +566,207 @@ fn cardinal(v: Vec3) -> Option<(usize, f64)> {
     (0..3).find_map(|i| {
         (a[i].abs() == 1. && (0..3).all(|j| i == j || a[j] == 0.)).then_some((i, a[i]))
     })
+}
+
+/// A rigid local chart for one source, without changing the coordinate or
+/// topology predicates used by multi-operand edits.
+struct UnaryChart {
+    placement: RigidPlacement,
+    pick_shift: [f64; 2],
+}
+
+fn rigid_plane(input: KernelLocalPlaneV2) -> Result<RigidPlacement> {
+    RigidPlacement::try_from(Plane::from(input)).map_err(|_| invalid("expected a finite right-handed orthonormal chart"))
+}
+
+impl UnaryChart {
+    fn for_line(input: KernelLocalPlaneV2, start: Vec3, end: Vec3) -> Result<Self> {
+        let chart = rigid_plane(input)?;
+        let mut frame = chart.frame();
+        let local = chart.local_point(start).map_err(|_| invalid("unrepresentable line anchor"))?;
+        let anchored = Chart::new(input).and_then(|c| {
+            c.project(start)?;
+            c.project(end)?;
+            Ok(())
+        }).is_err();
+        let pick_shift = if anchored {
+            frame.origin = start;
+            [local.x, local.y]
+        } else { [0., 0.] };
+        let placement = RigidPlacement::try_from(frame).map_err(|_| invalid("invalid line frame"))?;
+        let delta = end - start;
+        if delta.dot(frame.normal).abs() > GEOMETRY_TOLERANCE {
+            return Err(unsupported("line direction is outside the work plane"));
+        }
+        Ok(Self { placement, pick_shift })
+    }
+
+    fn project(&self, point: Vec3) -> Result<[f64; 2]> {
+        let p = self.placement.local_point(point).map_err(|_| invalid("unrepresentable local line point"))?;
+        Ok([p.x, p.y])
+    }
+
+    fn pick(&self, point: [f64; 2]) -> [f64; 2] {
+        [point[0] - self.pick_shift[0], point[1] - self.pick_shift[1]]
+    }
+
+    fn line(&self, start: Vec3, end: Vec3) -> Result<Curve2D> {
+        Ok(Curve2D::Line { start: self.project(start)?, end: self.project(end)? })
+    }
+
+    fn lift(&self, point: [f64; 2]) -> Result<Vec3> {
+        let local = Vec3::new(point[0], point[1], 0.);
+        let world = self.placement.world_point(local).map_err(|_| invalid("unrepresentable world line point"))?;
+        let roundtrip = self.placement.local_point(world).map_err(|_| invalid("unrepresentable local line point"))?;
+        if roundtrip.distance(local) > GEOMETRY_TOLERANCE {
+            return Err(unsupported("line edit exceeds model precision at this location"));
+        }
+        Ok(world)
+    }
+
+    fn spatial_line(&self, line: Curve2D) -> Result<Curve3D> {
+        let Curve2D::Line { start, end } = line else { unreachable!("unary line solver") };
+        Ok(Curve3D::Line { start: self.lift(start)?, end: self.lift(end)? })
+    }
+}
+
+fn conic_sense(input: KernelLocalPlaneV2, frame: &Plane) -> Result<f64> {
+    let normal = rigid_plane(input)?.frame().normal;
+    if normal.cross(frame.normal).length() > GEOMETRY_TOLERANCE {
+        return Err(unsupported("curve plane is not parallel to the work plane"));
+    }
+    Ok(normal.dot(frame.normal).signum())
+}
+
+fn conic_with_radius(source: &Curve3D, radius: f64) -> Result<Curve3D> {
+    let output = match *source {
+        Curve3D::Circle { frame, .. } => Curve3D::Circle { frame, radius },
+        Curve3D::Arc { frame, angles, .. } => Curve3D::Arc { frame, radius, angles },
+        _ => unreachable!("analytic circular source"),
+    };
+    checked_import_curve(&output)?;
+    Ok(output)
+}
+
+/// Rectangle Boolean accepts a source-aligned rigid chart. Unlike the exact
+/// signed-cardinal chart, this path verifies binary64 world conversions at
+/// the model tolerance rather than requiring each rotation to be lossless.
+struct RectangleBooleanChart(RigidPlacement);
+
+impl RectangleBooleanChart {
+    fn new(input: KernelLocalPlaneV2, first: [Vec3; 4]) -> Result<Self> {
+        let requested = rigid_plane(input)?;
+        let frame = requested.frame();
+        let anchor = requested
+            .local_point(first[0])
+            .map_err(|_| invalid("unrepresentable rectangle origin"))?;
+        if anchor.z.abs() > GEOMETRY_TOLERANCE {
+            return Err(unsupported("rectangle is outside the Boolean plane"));
+        }
+        let edge = first[1] - first[0];
+        let x = edge - frame.normal * edge.dot(frame.normal);
+        if x.length() <= GEOMETRY_TOLERANCE {
+            return Err(unsupported(
+                "rectangle side is shorter than the model tolerance",
+            ));
+        }
+        let x = x.normalize();
+        let aligned = Plane {
+            origin: first[0],
+            x_axis: x,
+            y_axis: frame.normal.cross(x).normalize(),
+            normal: frame.normal,
+        };
+        RigidPlacement::try_from(aligned)
+            .map(Self)
+            .map_err(|_| invalid("unrepresentable rectangle frame"))
+    }
+
+    fn local(&self, p: Vec3) -> Result<Vec3> {
+        self.0
+            .local_point(p)
+            .map_err(|_| invalid("unrepresentable local rectangle point"))
+    }
+
+    fn lift(&self, [x, y]: [f64; 2]) -> Result<Vec3> {
+        let p = Vec3::new(x, y, 0.);
+        let world = self
+            .0
+            .world_point(p)
+            .map_err(|_| invalid("unrepresentable world rectangle point"))?;
+        if self.local(world)?.distance(p) > GEOMETRY_TOLERANCE {
+            return Err(unsupported(
+                "rectangle edit exceeds model precision at this location",
+            ));
+        }
+        Ok(world)
+    }
+
+    fn rectangle(
+        &self,
+        points: [Vec3; 4],
+        match_bounds: Option<[[f64; 2]; 2]>,
+    ) -> Result<(Vec<ExactCurve2D>, [[f64; 2]; 2])> {
+        let local = [
+            self.local(points[0])?,
+            self.local(points[1])?,
+            self.local(points[2])?,
+            self.local(points[3])?,
+        ];
+        let bounds = |axis: fn(Vec3) -> f64| {
+            let values = local.map(axis);
+            let lo = values.into_iter().fold(f64::INFINITY, f64::min);
+            let hi = values.into_iter().fold(f64::NEG_INFINITY, f64::max);
+            [lo, hi]
+        };
+        let mut xy = [bounds(|p| p.x), bounds(|p| p.y)];
+        if let Some(other) = match_bounds {
+            for (axis, to_match) in xy.iter_mut().zip(other) {
+                let scale = axis
+                    .iter()
+                    .chain(to_match.iter())
+                    .map(|v| v.abs())
+                    .fold(1., f64::max);
+                // Absorb projection roundoff for a shared support, not
+                // sub-tolerance but representable separation between sides.
+                let roundoff = (16. * f64::EPSILON * scale).min(GEOMETRY_TOLERANCE * 0.25);
+                let snapped = axis.map(|v| {
+                    to_match
+                        .into_iter()
+                        .find(|other| (v - other).abs() <= roundoff)
+                        .unwrap_or(v)
+                });
+                if snapped[0] < snapped[1] {
+                    *axis = snapped;
+                }
+            }
+        }
+        let nearest = |v: f64, [lo, hi]: [f64; 2]| {
+            if (v - lo).abs() <= (v - hi).abs() {
+                lo
+            } else {
+                hi
+            }
+        };
+        let corners = local.map(|p| [nearest(p.x, xy[0]), nearest(p.y, xy[1])]);
+        for (point, corner) in points.into_iter().zip(corners) {
+            if self.lift(corner)?.distance(point) > GEOMETRY_TOLERANCE {
+                return Err(unsupported(
+                    "expected coplanar rectangles with parallel corresponding sides",
+                ));
+            }
+        }
+        let curves = (0..4)
+            .map(|i| {
+                Curve2D::Line {
+                    start: corners[i],
+                    end: corners[(i + 1) % 4],
+                }
+                .into()
+            })
+            .collect();
+        Ok((curves, xy))
+    }
 }
 
 /// Certify a rigid planar chart using signed coordinate permutations so all
@@ -793,27 +1068,35 @@ impl Chart {
         if let [only] = pieces.as_slice() {
             return self.spatial(only.clone());
         }
-        let mut p = Vec::with_capacity(pieces.len() + 1);
-        for (i, c) in pieces.into_iter().enumerate() {
-            let ExactCurve2D::Primitive(Curve2D::Line { start, end }) = c else {
-                return Err(unsupported(
-                    "a mixed-component join needs a durable exact polycurve representation",
-                ));
-            };
-            if i == 0 {
-                p.push(ControlPoint::new(self.lift(start)?, 1.));
-            }
-            p.push(ControlPoint::new(self.lift(end)?, 1.));
-        }
-        let n = p.len() - 1;
-        let knots = std::iter::once(0.)
-            .chain((0..=n).map(|i| i as f64))
-            .chain(std::iter::once(n as f64))
-            .collect();
-        Ok(Curve3D::NurbsCurve {
-            curve: NurbsCurve::unchecked(1, knots, p, closed),
-        })
+        lifted_line_chain(pieces, closed, |p| self.lift(p))
     }
+}
+
+fn lifted_line_chain(
+    pieces: Vec<ExactCurve2D>,
+    closed: bool,
+    lift: impl Fn([f64; 2]) -> Result<Vec3>,
+) -> Result<Curve3D> {
+    let mut p = Vec::with_capacity(pieces.len() + 1);
+    for (i, c) in pieces.into_iter().enumerate() {
+        let ExactCurve2D::Primitive(Curve2D::Line { start, end }) = c else {
+            return Err(unsupported(
+                "a mixed-component join needs a durable exact polycurve representation",
+            ));
+        };
+        if i == 0 {
+            p.push(ControlPoint::new(lift(start)?, 1.));
+        }
+        p.push(ControlPoint::new(lift(end)?, 1.));
+    }
+    let n = p.len() - 1;
+    let knots = std::iter::once(0.)
+        .chain((0..=n).map(|i| i as f64))
+        .chain(std::iter::once(n as f64))
+        .collect();
+    Ok(Curve3D::NurbsCurve {
+        curve: NurbsCurve::unchecked(1, knots, p, closed),
+    })
 }
 
 #[path = "session_curve_edit_stage.rs"]

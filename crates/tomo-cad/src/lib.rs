@@ -6,8 +6,9 @@
 
 pub mod aci;
 pub mod dwg;
+pub mod dwg_import;
 pub mod dwg_native;
-#[cfg(all(feature = "local-dwg", any(unix, windows)))]
+#[cfg(all(any(unix, windows), not(target_arch = "wasm32")))]
 pub mod local_dwg;
 pub mod dxf_export;
 pub mod dxf_import;
@@ -19,9 +20,15 @@ pub mod model;
 
 pub use aci::*;
 pub use dwg::*;
+pub use dwg_import::parse_dwg_bytes;
 pub use dxf_export::*;
 pub use dxf_import::*;
 pub use model::*;
+
+/// Parse a binary DWG byte slice into a CAD document (convenience wrapper).
+pub fn inspect_dwg(bytes: &[u8]) -> Result<CadDocument, CadError> {
+    parse_dwg_bytes(bytes)
+}
 
 /// Parse a DXF string into a CAD document (convenience wrapper).
 pub fn inspect_dxf(dxf_str: &str) -> Result<CadDocument, CadError> {

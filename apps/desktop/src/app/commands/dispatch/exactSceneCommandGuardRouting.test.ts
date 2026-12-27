@@ -69,3 +69,37 @@ describe("no unsafe empty native command fallback",()=>{
   });
 
 });
+
+import {createExactLineStartGateV2} from "../../exactLineAppToolV2";
+import {WORLD_TOP_CPLANE} from "../../../viewport/cplane";
+it.each(["BooleanUnion","BooleanDifference","BooleanIntersection","BooleanSplit"])("routes a Shift-preselected pair of exact bodies to the replacement driver for %s",async name=>{
+  setViewportInteractionProfile("rhino");const f=setup(false,true),dispatch=f.parsed,start=vi.fn((_name:string)=>true);
+  dispatch.documentStore.getKernelReadProjectionV2=()=>({...view,caches:[{} as never]});
+  Object.assign(dispatch,{exactV2:{locked:()=>true,active:()=>({})},
+    exactPicks:{get:()=>({body:{intent:"body",pick:{bodyId:"b"},previous:{bodyId:"a"}}})},
+    rhinoOptionsRef:{current:{units:"m"}},cplaneRef:{current:WORLD_TOP_CPLANE},
+    interactiveSessionRef:{current:null},primitiveGate:createExactLineStartGateV2(),
+    featurePicker:{cancel:vi.fn()},exactCurveEdit:{retireOrdered:vi.fn(),cancel:vi.fn(),start},exactSurface:{cancel:vi.fn()},solidTool:{cancel:vi.fn()}});
+  const parsed=resolveSketchCommandInput(name,false,false,{});
+  expect(parsed?.spec.name).toBe(name);
+  await runParsedCommandV2(dispatch,parsed!);
+  expect(start).toHaveBeenCalledOnce();expect(start.mock.calls[0][0]).toBe(name);
+  expect(f.body).not.toHaveBeenCalled();
+});
+
+it.each(["FilletEdge","ChamferEdge","FilletEdge 200mm","ChamferEdge Distance=0.2","Shell","Shell 200mm","Shell Thickness=0.2","OffsetSolid","OffsetSolid -200mm","Cap","CapHoles"])("starts the exact solid replacement command rather than generic argument prompt/direct execution for %s",async command=>{
+  setViewportInteractionProfile("rhino");const f=setup(false,true),dispatch=f.parsed,start=vi.fn((_name:string,_raw:string)=>true);
+  dispatch.documentStore.getKernelReadProjectionV2=()=>({...view,caches:[{} as never]});
+  const exactV2={locked:()=>true,active:()=>({})};
+  Object.assign(f.raw,{exactV2,currentExactProjection:dispatch.documentStore.getKernelReadProjectionV2});
+  await resolveRawCatalogCommand(f.raw,command,false,f.issue);
+  expect(f.prompt).not.toHaveBeenCalled();expect(f.issue).toHaveBeenCalledOnce();
+  Object.assign(dispatch,{exactV2,exactMove:{accepts:()=>false},exactPicks:{get:()=>({})},
+    rhinoOptionsRef:{current:{units:"m"}},cplaneRef:{current:WORLD_TOP_CPLANE},
+    interactiveSessionRef:{current:null},primitiveGate:createExactLineStartGateV2(),
+    featurePicker:{cancel:vi.fn()},exactCurveEdit:{retireOrdered:vi.fn(),cancel:vi.fn(),start},exactSurface:{cancel:vi.fn()},solidTool:{cancel:vi.fn(),start:vi.fn()}});
+  const parsed=resolveSketchCommandInput(command,false,false,{},{authority:"exactV2"});
+  expect(parsed).toBeTruthy();await runParsedCommandV2(dispatch,parsed!);
+  expect(start.mock.calls[0]).toEqual([parsed!.spec.name,parsed!.rawArgs,expect.anything(),expect.anything(),expect.any(Function)]);
+  expect(dispatch.solidTool.start).not.toHaveBeenCalled();expect(f.body).not.toHaveBeenCalled();
+});

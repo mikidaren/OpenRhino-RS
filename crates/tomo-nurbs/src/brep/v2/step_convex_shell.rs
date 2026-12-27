@@ -72,7 +72,7 @@ pub(super) fn certify_native(body: &BrepBodyV2) -> R<(usize, usize)> {
     )?;
     // Native multi-shell validation proves strict volume, signs and
     // containment, plus complete loop/coedge ownership on both components.
-    crate::brep::v2::validate::validate(body, 1e-9)?;
+    crate::brep::v2::validate::strict_convex_components(body, 1e-9)?;
     Ok((a, b))
 }
 

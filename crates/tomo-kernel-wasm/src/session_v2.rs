@@ -46,6 +46,7 @@ const MAX_SAFE_REVISION: u64 = (1_u64 << 53) - 1;
 const MAX_OPEN_DOCUMENTS: usize = 64;
 const MAX_DOCUMENT_INCARNATIONS: usize = 16_384;
 const MAX_PREVIEW_OUTPUTS: usize = 256;
+const MAX_PENDING_DXF_BYTES: usize = 64 * 1024 * 1024;
 const MAX_PREVIEW_DISPLAY_POINTS: usize = 350_000;
 
 /// A document ID identifies one incarnation, not a saved filename or model
@@ -513,7 +514,7 @@ impl KernelDocumentRegistryV2 {
                 self.pending_dxf.remove(&id);
                 match reviewed_dxf::prepare(&id,session.session(),&source,options){
                     Ok((pending,summary))=>{
-                        if self.pending_dxf.values().map(|p|p.cost).sum::<usize>().saturating_add(pending.cost)>MAX_ARCHIVE_BYTES{
+                        if self.pending_dxf.values().map(|p|p.cost).sum::<usize>().saturating_add(pending.cost)>MAX_PENDING_DXF_BYTES{
                             return failure(Some(&id),Some(revision),"dxfReviewBusy","Finish or cancel another native DXF review.");
                         }
                         self.pending_dxf.insert(id.clone(),pending);success(&id,revision,json!({"op":"review_dxf","summary":summary}))}

@@ -61,12 +61,45 @@ describe("certified architect tools",()=>{
     const split=m2PreviewPlan({type:"replace_exact",edit:{operation:"split_batch",targets:["a","b"],output_prefix:"s"}},["body","curve"])!;
     const sids=["s:1:0","s:0:0","s:1:1","s:0:1"];
     expect(m2PreviewIds(split,{upserted:sids,removed:["a","b"]})).toEqual(sids);
-    expect(m2PreviewIds(split,{upserted:[...sids,"s:0:2"],removed:["a","b"]})).toBeUndefined();
+    expect(m2PreviewIds(split,{upserted:[...sids,"s:0:2"],removed:["a","b"]})).toEqual([...sids,"s:0:2"]);
     expect(m2PreviewIds(split,{upserted:sids.slice(1),removed:["a","b"]})).toBeUndefined();
     expect(m2PreviewRows(split,sids,sids.map(i=>row(i,i.startsWith("s:1:")?"curve":"body")))).toBe(true);
     expect(m2PreviewRows(split,sids,sids.map(i=>row(i,"body")))).toBe(false);
     const cut=m2PreviewPlan({type:"replace_exact",edit:{operation:"wire_cut",targets:["A"],keep_all:true,output_prefix:"w"}})!;
     expect(m2PreviewIds(cut,{upserted:["w:0:0","w:0:1"],removed:["A"]})).toEqual(["w:0:0","w:0:1"]);
     expect(m2PreviewIds(cut,{upserted:["w:any"],removed:["A"]})).toBeUndefined();
+  });
+});
+
+
+describe("ordinary native Split product receipts",()=>{
+  const plan=m2PreviewPlan({type:"replace_exact",edit:{operation:"split_batch",targets:["wall","line"],output_prefix:"split-7"}},["body","curve"])!;
+  const products=["split-7:0:2","split-7:1:1","split-7:0:0","split-7:1:0","split-7:0:1"];
+  const row=(entityId:string,kind:string)=>({entityId,display:{status:"ready",kind}});
+  const changed=(upserted:string[],removed=["wall","line"])=>m2PreviewIds(plan,{upserted,removed});
+  it("accepts three native wall fragments and two curves in their actual receipt order, including all real product kinds",()=>{
+    expect(changed(products)).toEqual(products);
+    expect(changed([...products,"split-7:1:2"],["line","wall"])).toEqual([...products,"split-7:1:2"]);
+    expect(m2PreviewRows(plan,products,products.map(id=>row(id,id.startsWith("split-7:0:")?"body":"curve")))).toBe(true);
+    expect(m2PreviewRows(plan,products,[...products.slice(0,4).map(id=>row(id,id.startsWith("split-7:0:")?"body":"curve")),row(products[4],"curve")])).toBe(false);
+  });
+  it("keeps the whole native receipt bound to contiguous product indices and exact consumed targets",()=>{
+    for(const invalid of [
+      products.filter(id=>id!=="split-7:0:1"), // middle hole: 0 and 2 remain
+      products.filter(id=>id!=="split-7:1:1"), // one unsplit target
+      [...products,products[0]], // duplicate
+      [...products,"split-7:2:0"], // nonexistent target index
+      [...products,"foreign:0:3"], // foreign output prefix
+      [...products,"split-7:0:03"], // ambiguous noncanonical index
+    ])expect(changed(invalid)).toBeUndefined();
+    expect(changed(products,["wall"])).toBeUndefined();
+    expect(changed(products,["wall","other"])).toBeUndefined();
+    expect(changed(products,["wall","line","other"])).toBeUndefined();
+  });
+  it("accepts a contiguous bounded native product list but not a receipt beyond the transport limit",()=>{
+    const bodyParts=Array.from({length:254},(_,i)=>"split-7:0:"+i);
+    const max=[...bodyParts,"split-7:1:0","split-7:1:1"];
+    expect(changed(max)).toEqual(max);
+    expect(changed([...max,"split-7:0:254"])).toBeUndefined();
   });
 });

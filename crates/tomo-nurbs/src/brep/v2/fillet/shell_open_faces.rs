@@ -81,6 +81,35 @@ pub fn shell_open_faces(
     sew_open_faces(body, inner, &selected, tolerance)
 }
 
+/// Convex material retains the existing supporting-plane clearance check;
+/// a concave translated prism needs its finite projected contour instead.
+pub(super) fn certify_open_clearance(
+    body: &BrepBodyV2,
+    inner: &BrepBodyV2,
+    selected: &BTreeSet<FaceId>,
+    tolerance: f64,
+) -> R<()> {
+    let clear = body
+        .faces
+        .iter()
+        .filter(|f| !selected.contains(&f.id))
+        .all(|f| {
+            frame(f, OP)
+                .ok()
+                .zip(normal(f, OP).ok())
+                .is_some_and(|(plane, n)| {
+                    inner
+                        .vertices
+                        .iter()
+                        .all(|v| upper(plane.origin, n, v.position) < -tolerance)
+                })
+        });
+    if !clear {
+        crate::brep::v2::validate::nested_prism_clearance(body, inner, selected, tolerance)?;
+    }
+    Ok(())
+}
+
 /// Assemble disjoint aperture rims from two already certified convex support
 /// hulls with identical authored incidence and coplanar selected supports.
 /// Callers must validate the selection and certify each prepared hull.
@@ -91,22 +120,7 @@ pub(super) fn sew_open_faces(
     tolerance: f64,
 ) -> R<EditedBody> {
     isolate_openings(body, selected)?;
-    for f in body.faces.iter().filter(|f| !selected.contains(&f.id)) {
-        let origin = frame(f, OP)?.origin;
-        let n = normal(f, OP)?;
-        // Since both boundaries are convex, extrema lie at vertices.
-        // Include incident vertices of the *inner* support, so an ambiguous
-        // or numerically swallowed wall never passes as positive material.
-        if inner.vertices.iter().any(|v| {
-            let hi = upper(origin, n, v.position);
-            !hi.is_finite() || hi >= -tolerance
-        }) {
-            return Err(unstable(
-                OP,
-                "inner wall lacks certified clearance from exterior",
-            ));
-        }
-    }
+    certify_open_clearance(body, &inner, selected, tolerance)?;
 
     let mut out = body.clone();
     let mut used = BTreeSet::new();

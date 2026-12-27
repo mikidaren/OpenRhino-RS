@@ -212,6 +212,9 @@ export function createPointerMove(
         setHoverSnap(null);
         smartTrack.hideHud();
         clearPickMarker();
+      } else {
+        const curve=exactBinding.current?.curve;
+        if(curve?.hovering?.())curve.hover?.();
       }
     }
   };

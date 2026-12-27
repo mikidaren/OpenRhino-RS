@@ -15,7 +15,7 @@ import type { ExchangePorts } from "./exchangePorts";
 
 type CadImportPublicationPorts = Pick<ExchangePorts,
   "rhinoOptionsRef" | "allMeshesNow" | "deletedMeshIdsRef" | "sceneCurvesRef" | "annotationsRef" |
-  "groupsRef" | "blockInstancesRef" | "setCadImportModalState" | "log" | "layersRef" |
+  "groupsRef" | "blocksRef" | "blockInstancesRef" | "setCadImportModalState" | "log" | "layersRef" |
   "mixedPackedDxfEnabled" | "sceneMeshesRef" | "documentStore" | "exactRegistry" |
   "drawingSheetFiles" | "commit" | "mixedDxfProof" | "packedDxfProofEnabled" |
   "packedDxfProofSession" | "aiCadBatch" | "closeCadImport" | "finishImport" |
@@ -24,7 +24,7 @@ type CadImportPublicationPorts = Pick<ExchangePorts,
 
 export function useCadImportPublication({
   rhinoOptionsRef, allMeshesNow, deletedMeshIdsRef, sceneCurvesRef, annotationsRef, groupsRef,
-  blockInstancesRef, setCadImportModalState, log, layersRef, mixedPackedDxfEnabled,
+  blocksRef, blockInstancesRef, setCadImportModalState, log, layersRef, mixedPackedDxfEnabled,
   sceneMeshesRef, documentStore, exactRegistry, drawingSheetFiles, commit, mixedDxfProof,
   packedDxfProofEnabled, packedDxfProofSession, aiCadBatch, closeCadImport, finishImport,
   cadImportModalState, retainedCadClaim, retainedDxfEnabled,
@@ -77,13 +77,53 @@ export function useCadImportPublication({
       // Review may bind this exact source only after this successful append.
       // Capturing the File reference does not read or analyze it.
       const bindSheet=!retain && !pilot ? drawingSheetFiles.prepareAdoption(sheetFileClaim) : null;
-      // All newly imported geometry and annotations share one document transaction.
+      // Merge imported block definitions, block instances, and named groups (avoiding name collisions).
+      const existingBlocks = blocksRef?.current ?? [];
+      const nextBlocks = [...existingBlocks];
+      const blockRename = new Map<string, string>();
+      if (res.importedBlocks?.length) {
+        const usedNames = new Set(existingBlocks.map((b) => b.name.toLowerCase()));
+        for (const def of res.importedBlocks) {
+          let name = def.name || "Block";
+          for (let n = 2; usedNames.has(name.toLowerCase()); n++) name = `${def.name} (${n})`;
+          usedNames.add(name.toLowerCase());
+          blockRename.set(def.name, name);
+          nextBlocks.push(name === def.name ? def : { ...def, name });
+        }
+      }
+      const nextBlockInstances = res.importedBlockInstances?.length
+        ? [
+            ...blockInstancesRef.current,
+            ...res.importedBlockInstances.map((inst) => ({
+              ...inst,
+              blockName: blockRename.get(inst.blockName) ?? inst.blockName,
+            })),
+          ]
+        : undefined;
+      const nextGroups = res.importedGroups?.length
+        ? (() => {
+            const out = [...groupsRef.current];
+            const usedNames = new Set(out.map((g) => g.name.trim().toLowerCase()));
+            for (const grp of res.importedGroups!) {
+              const base = grp.name.trim() || "Group";
+              let name = base;
+              for (let n = 2; usedNames.has(name.toLowerCase()); n++) name = `${base} (${n})`;
+              usedNames.add(name.toLowerCase());
+              out.push({ name, ids: grp.ids, memberIds: grp.ids });
+            }
+            return out;
+          })()
+        : undefined;
+      // All newly imported geometry, annotations, blocks, and groups share one document transaction.
       if (!commit({
         ...(assets ? {cadLineReferences:assets} : {}),
         layers: mergedLayers,
         sceneMeshes: [...sceneMeshesRef.current, ...res.meshes],
         sceneCurves: mixedReceipt ? res.curves : [...sceneCurvesRef.current, ...res.curves],
         ...(res.annotations.length ? {annotations:[...annotationsRef.current, ...res.annotations]} : {}),
+        ...(res.importedBlocks?.length ? { blocks: nextBlocks } : {}),
+        ...(nextBlockInstances ? { blockInstances: nextBlockInstances } : {}),
+        ...(nextGroups ? { groups: nextGroups } : {}),
         selectedMeshIds: arrival.selectedMeshIds, selectedCurveIds: arrival.selectedCurveIds,
       })) return false;
       if(mixedPackedDxfEnabled)mixedDxfProof.current=mixedReceipt&&sceneCurvesRef.current===mixedReceipt.curves
@@ -120,14 +160,16 @@ export function useCadImportPublication({
           : `ImportCAD: subtracted offset (${offset.join(", ")}) m using all model layers after expanding blocks.`);
       }
       const pickCount = arrival.selectedMeshIds.length + arrival.selectedCurveIds.length;
+      const blkCount = res.importedBlockInstances?.length ?? 0;
+      const grpCount = res.importedGroups?.length ?? 0;
       const partial = res.skippedMInsert ? zh
         ? "部分导入：已跳过不支持的阵列块。"
         : "Partial import: Skipped MINSERT array blocks. " : "";
       log(
         "result",
         zh
-          ? `ImportCAD：${partial}已导入 ${res.stats.curves} 条曲线、${res.stats.meshes} 个网格、${res.stats.annotations} 个标注。SelLast 可重选本批 ${pickCount} 个网格和曲线。`
-          : `ImportCAD: ${partial}imported ${res.stats.curves} curves, ${res.stats.meshes} meshes, ${res.stats.annotations} annotations across ${res.stats.layers} CAD layers. SelLast: ${pickCount} selectable meshes/curves.`,
+          ? `ImportCAD：${partial}已导入 ${res.stats.curves} 条曲线、${res.stats.meshes} 个网格、${res.stats.annotations} 个标注${blkCount ? `、${blkCount} 个图块` : ""}${grpCount ? `、${grpCount} 个组` : ""}。SelLast 可重选本批 ${pickCount} 个网格和曲线。`
+          : `ImportCAD: ${partial}imported ${res.stats.curves} curves, ${res.stats.meshes} meshes, ${res.stats.annotations} annotations${blkCount ? `, ${blkCount} block(s)` : ""}${grpCount ? `, ${grpCount} group(s)` : ""} across ${res.stats.layers} CAD layers. SelLast: ${pickCount} selectable meshes/curves.`,
       );
       return true;
     },

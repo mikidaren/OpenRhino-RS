@@ -1,0 +1,32 @@
+import os
+from pathlib import Path
+from playwright.sync_api import sync_playwright,expect
+with sync_playwright() as p:
+  browser=p.chromium.launch(executable_path=os.environ["CHROMIUM_PATH"],args=["--use-angle=swiftshader","--enable-unsafe-swiftshader"])
+  page=browser.new_page(viewport={"width":1500,"height":950})
+  page.goto(os.environ.get("TOMOAI_PANEL_URL","http://127.0.0.1:5197/"),wait_until="domcontentloaded")
+  rail=page.locator("[data-panel=TomoAI]")
+  expect(rail).to_be_visible(timeout=90000)
+  ids=page.locator("nav.rhino9-panel-rail [data-panel]").evaluate_all("(els)=>els.map(e=>e.dataset.panel)")
+  assert ids.index("BlueprintParameters")<ids.index("TomoAI")<ids.index("Help"),ids
+  rail.click()
+  panel=page.locator("section.native-tomoai:visible")
+  expect(panel).to_have_count(1)
+  panel.locator("textarea").fill("Keep my current draft.")
+  expect(panel.locator("button").last).to_be_disabled()
+  if os.getenv("TOMOAI_PANEL_EVIDENCE"): page.screenshot(path=str(Path(os.environ["TOMOAI_PANEL_EVIDENCE"])/"rhino.png"))
+  rail.click()
+  expect(panel).to_have_count(0)
+  page.locator(".viewport-profile-switch select").select_option("sketchup")
+  section=page.locator(".tomo-su-tray__section").filter(has=page.locator("summary",has_text="TOMOAI"))
+  expect(section).to_be_visible()
+  section.locator(":scope > summary").click()
+  expect(panel.locator("textarea")).to_have_value("Keep my current draft.")
+  if os.getenv("TOMOAI_PANEL_EVIDENCE"): page.screenshot(path=str(Path(os.environ["TOMOAI_PANEL_EVIDENCE"])/"sketchup.png"))
+  section.locator(":scope > summary").click()
+  expect(panel).to_have_count(0)
+  page.locator(".viewport-profile-switch select").select_option("rhino")
+  page.locator("[data-panel=TomoAI]").click()
+  expect(panel.locator("textarea")).to_have_value("Keep my current draft.")
+  print("PASS: same project draft, Rhino rail order, SketchUp disclosure, unsupported host disabled")
+  browser.close()

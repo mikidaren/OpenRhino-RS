@@ -27,12 +27,15 @@ fn line(s: &mut KernelSessionV2, name: &str, a: Vec3, b: Vec3) {
     .unwrap();
 }
 fn join(src: &[&str], out: &str) -> Cmd {
+    join_with_closure(src, out, false)
+}
+fn join_with_closure(src: &[&str], out: &str, closed: bool) -> Cmd {
     Cmd::ReplaceExact {
         edit: ExactReplacementV2::Join {
             sources: src.iter().map(|s| id(s)).collect(),
             result: id(out),
             chart: chart(),
-            closed: false,
+            closed,
             object_ids: vec![],
         },
     }
@@ -272,6 +275,141 @@ fn exact_replace_join_unsorted_three_dimensional_lines_and_refuse_an_ambiguous_b
         vec![Vec3::zero(), v(1., 2., 3.), v(2., 5., 3.), v(3., 7., 6.)]
     );
 }
+
+fn linear_join_result(s: &KernelSessionV2) -> &crate::NurbsCurve {
+    let KernelEntityV2::Curve {
+        curve: Curve3D::NurbsCurve { curve },
+        ..
+    } = s.entity(&id("out")).unwrap()
+    else {
+        panic!("expected a joined polyline")
+    };
+    curve
+}
+
+#[test]
+fn exact_replace_join_welds_a_unique_3d_gap_without_a_bridge_or_moving_exact_vertices() {
+    let mut s = KernelSessionV2::new("gapped 3d chain").unwrap();
+    let (a, b, c, d) = (
+        v(-1., -2., 3.),
+        v(1., 2., 3.),
+        v(2., 5., 3.),
+        v(3., 7., 6.),
+    );
+    let near_b = b + v(3e-10, -4e-10, 5e-10);
+    line(&mut s, "a", a, b);
+    line(&mut s, "b", c, near_b);
+    line(&mut s, "c", d, c);
+
+    let revision = s.revision();
+    s.execute(join(&["a", "c", "b"], "out")).unwrap();
+    assert_eq!(s.revision(), revision + 1);
+    assert_eq!(s.entities().count(), 1);
+    let curve = linear_join_result(&s);
+    assert!(!curve.closed);
+    assert_eq!(curve.degree, 1);
+    assert_eq!(curve.knots, [0., 0., 1., 2., 3., 3.]);
+    let poles: Vec<_> = curve.control_points.iter().map(|p| p.pos).collect();
+    assert_eq!(poles.len(), 4);
+    assert_eq!((poles[0], poles[2], poles[3]), (a, c, d));
+    let half_gap = b.distance(near_b) * 0.5;
+    assert!((poles[1].distance(b) - half_gap).abs() < 1e-14);
+    assert!((poles[1].distance(near_b) - half_gap).abs() < 1e-14);
+    for (i, (start, end)) in [(a, b), (near_b, c), (c, d)].into_iter().enumerate() {
+        for t in [0., 0.25, 0.5, 0.75, 1.] {
+            assert!(
+                curve.evaluate(i as f64 + t).distance(start.lerp(end, t)) <= GEOMETRY_TOLERANCE
+            );
+        }
+    }
+}
+
+#[test]
+fn exact_replace_join_keeps_loop_direction_and_reopens_welded_closure_with_history() {
+    let (a, b, c) = (v(2., 3., 4.), v(3., 6., 5.), v(4., 2., 6.));
+    let names = ["c", "b", "a"];
+    for gap in [Vec3::zero(), v(3e-10, -4e-10, 5e-10)] {
+        let mut s = KernelSessionV2::new("directed join loop").unwrap();
+        line(&mut s, "a", a, b);
+        line(&mut s, "b", c, b);
+        line(&mut s, "c", a + gap, c);
+        let sources = names.map(|name| s.entity(&id(name)).unwrap().clone());
+
+        if gap != Vec3::zero() {
+            // An already exact open chain remains open unless closure is
+            // requested, even when its two free endpoints are nearly coincident.
+            s.execute(join(&names, "open-result")).unwrap();
+            let KernelEntityV2::Curve { curve: Curve3D::NurbsCurve { curve: open }, .. } = s.entity(&id("open-result")).unwrap() else { panic!("expected open joined polyline") };
+            assert!(!open.closed);
+            assert_eq!(open.evaluate(0.), a + gap);
+            assert_eq!(open.evaluate(3.), a);
+            s.execute(Cmd::Undo {}).unwrap();
+            assert!(s.entity(&id("open-result")).is_none());
+        }
+
+        s.execute(join_with_closure(&names, "out", gap != Vec3::zero()))
+            .unwrap();
+        let curve = linear_join_result(&s);
+        let seam = a + (((a + gap) - a) * 0.5);
+        assert!(curve.closed);
+        assert_eq!(curve.degree, 1);
+        assert_eq!(curve.knots, [0., 0., 1., 2., 3., 3.]);
+        let poles: Vec<_> = curve.control_points.iter().map(|p| p.pos).collect();
+        assert_eq!(poles, [seam, c, b, seam]);
+        assert_eq!(curve.evaluate(0.), curve.evaluate(3.));
+
+        let output = s.entity(&id("out")).unwrap().clone();
+        let mut cold =
+            KernelSessionV2::import_checkpoint_json("cold", &s.export_checkpoint_json().unwrap())
+                .unwrap();
+        assert_eq!(cold.entity(&id("out")), Some(&output));
+        cold.execute(Cmd::Undo {}).unwrap();
+        assert!(cold.entity(&id("out")).is_none());
+        for (name, source) in names.into_iter().zip(&sources) {
+            assert_eq!(cold.entity(&id(name)), Some(source));
+        }
+        cold.execute(Cmd::Redo {}).unwrap();
+        assert_eq!(cold.entities().count(), 1);
+        assert_eq!(cold.entity(&id("out")), Some(&output));
+    }
+}
+
+#[test]
+fn exact_replace_join_refuses_out_of_range_ambiguous_or_disjoint_gaps_atomically() {
+    let z = Vec3::zero();
+    let t = GEOMETRY_TOLERANCE;
+    for segments in [
+        // Each coordinate is within tolerance, but the 3D distance is not.
+        vec![
+            (v(-1., 1., 0.), z),
+            (v(0.7 * t, 0.7 * t, 0.7 * t), v(1., 2., 3.)),
+        ],
+        // Two candidates around one endpoint; neither selection order nor
+        // chained proximity can resolve this three-way junction.
+        vec![
+            (v(-1., 1., 0.), z),
+            (v(0.75 * t, 0., 0.), v(1., 2., 3.)),
+            (v(-0.75 * t, 0., 0.), v(-2., 2., 3.)),
+        ],
+        // Two separate components, though each has a valid local repair.
+        vec![
+            (v(-1., 1., 0.), z),
+            (v(0.5 * t, 0., 0.), v(1., 2., 3.)),
+            (v(8., 9., 10.), v(8., 10., 11.)),
+            (v(8., 10., 11. + 0.5 * t), v(9., 11., 12.)),
+        ],
+    ] {
+        let mut s = KernelSessionV2::new("invalid join gap").unwrap();
+        let names = &["a", "b", "c", "d"][..segments.len()];
+        for (name, (start, end)) in names.iter().zip(segments) {
+            line(&mut s, name, start, end);
+        }
+        let before = s.export_checkpoint_json().unwrap();
+        assert!(s.execute(join(names, "out")).is_err());
+        assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    }
+}
+
 #[test]
 fn exact_replace_hidden_or_locked_cutter_refuses_without_writing_targets() {
     for mode in [DocumentObjectModeV2::Hidden, DocumentObjectModeV2::Locked] {
@@ -408,6 +546,82 @@ fn exact_replace_solid_by_solid_keeps_both_exact_parts_and_knife() {
             .unwrap();
     cold.execute(Cmd::Undo {}).unwrap();
     assert_eq!(cold.body(&id("a")).unwrap(), &a);
+}
+
+#[test]
+fn ordinary_split_central_solid_cutter_preserves_every_product_and_native_layer() {
+    use crate::brep::v2::primitives::create_box;
+    let stock=box_body("stock",8.,3.,3.);
+    let knife=create_box(BodyId("knife".into()),RigidPlacement::try_from(Plane{
+        origin:v(3.,-1.,-1.),..Plane::xy()
+    }).unwrap(),2.,6.,6.).unwrap();
+    for linked in [false,true] {
+        let mut s=KernelSessionV2::new("ordinary-multi-product-split").unwrap();
+        s.import_entities_atomic_at(0,vec![
+            KernelEntityV2::Body{body:stock.clone()},
+            KernelEntityV2::Body{body:knife.clone()},
+        ]).unwrap();
+        if linked {
+            doc(&mut s,DocumentEditV2::Initialize(DocumentLayerV2 {
+                id:uid(1),name:"结构".into(),parent:None,material:None,color:[0;4],plot_color:[0;4],
+                plot_weight_mm:0.,visible:true,locked:false,expanded:true,
+            }));
+            doc(&mut s,DocumentEditV2::Attach([("stock",2),("knife",3)].into_iter().map(|(name,n)|DocumentObjectV2{
+                id:uid(n),name:name.into(),owner:DocumentOwnerV2::Model,mode:DocumentObjectModeV2::Normal,
+                layer:uid(1),material:None,material_source:DocumentMaterialSourceV2::Layer,
+                geometry:DocumentGeometryV2::SessionEntity{id:id(name)}
+            }).collect()));
+        }
+        let old=s.revision();
+        let old_depth=s.history_depths();
+        let before=s.document_graph().cloned();
+        let edit=split(&["stock"],&["knife"],vec![],"pieces");
+        let reply=if linked {s.execute(edit).unwrap().output} else {
+            let KernelOutputV2::Preview{lease,change}=s.execute(Cmd::Preview{
+                owner:"ordinary-split".into(),base_revision:old,edit:Box::new(edit),
+            }).unwrap().output else {panic!("no complete native split preview")};
+            assert_eq!(change.upserted,["pieces:0:0","pieces:0:1","pieces:0:2"].map(id));
+            assert_eq!(s.revision(),old);
+            let result=s.execute(Cmd::CommitPreview{lease}).unwrap().output;
+            let KernelOutputV2::Edited{change:published}= &result else {panic!("missing commit")};
+            assert_eq!(&change,published);
+            result
+        };
+        let KernelOutputV2::Edited{change}=reply else {panic!("missing complete native split")};
+        assert_eq!(change.removed,vec![id("stock")]);
+        assert_eq!(change.upserted,["pieces:0:0","pieces:0:1","pieces:0:2"].map(id));
+        assert_eq!(s.revision(),old+1);
+        assert_eq!(s.history_depths().0,old_depth.0+1);
+        assert_eq!(s.entities().count(),4);
+        assert_eq!(s.body(&id("knife")).unwrap(),&knife);
+        let products=["pieces:0:0","pieces:0:1","pieces:0:2"].map(|key|{
+            let b=s.body(&id(key)).unwrap();
+            validate::validate(b,GEOMETRY_TOLERANCE).unwrap();
+            assert_eq!(b.shells.len(),1);
+            measure::measure(b).unwrap().volume
+        });
+        assert_eq!(products,[27.,18.,27.]);
+        assert_eq!(products.iter().sum::<f64>(),measure::measure(&stock).unwrap().volume);
+        if linked {
+            let g=s.document_graph().unwrap();
+            let owned=g.objects.iter().filter(|r|r.name=="stock").collect::<Vec<_>>();
+            assert_eq!(owned.len(),3);
+            assert!(owned.iter().all(|row|row.layer==uid(1)));
+            assert!(g.objects.iter().any(|row|row.id==uid(3)&&row.name=="knife"));
+        }
+        let archive=s.export_checkpoint_json().unwrap();
+        let mut cold=KernelSessionV2::import_checkpoint_json("independent-cold",&archive).unwrap();
+        assert_eq!(cold.export_checkpoint_json().unwrap(),archive);
+        cold.execute(Cmd::Undo{}).unwrap();
+        assert_eq!(cold.body(&id("stock")).unwrap(),&stock);
+        assert_eq!(cold.body(&id("knife")).unwrap(),&knife);
+        assert_eq!(cold.document_graph(),before.as_ref());
+        cold.execute(Cmd::Redo{}).unwrap();
+        for key in ["pieces:0:0","pieces:0:1","pieces:0:2"] {
+            assert_eq!(cold.body(&id(key)).unwrap(),s.body(&id(key)).unwrap());
+        }
+        assert_eq!(cold.document_graph(),s.document_graph());
+    }
 }
 
 #[test]

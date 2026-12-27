@@ -1,5 +1,5 @@
-//! Bounded multi-cutter operations. Intersection parameters are exact dyadics
-//! or exact cardinal angle tokens; no fitting or tolerance snapping.
+//! Bounded multi-cutter operations. Preserve exact results where available;
+//! line edits may also use analytic construction checked at model tolerance.
 use super::*;
 const OP: &str = "split_extend_2d";
 const CAP: usize = 64;
@@ -135,29 +135,139 @@ fn line_circle(o: Point2, d: Point2, c: Point2, r: f64) -> R<Vec<Point2>> {
     }
     Ok(out)
 }
-/// All infinite-support transverse intersections; exact roots are required
-/// before filtering finite domains. Collinear/coincident and tangencies refuse.
+fn delta(a: Point2, b: Point2) -> Point2 {
+    [a[0] - b[0], a[1] - b[1]]
+}
+
+fn line_unit(d: Point2) -> R<Point2> {
+    let len = d[0].hypot(d[1]);
+    if !len.is_finite() || len <= 0. {
+        return Err(deg(OP, "invalid line direction"));
+    }
+    Ok([d[0] / len, d[1] / len])
+}
+
+fn across(unit: Point2, d: Point2) -> f64 {
+    unit[0].mul_add(d[1], -unit[1] * d[0])
+}
+
+/// Only called for a line target and a full-circle cutter. No circular
+/// target phases or arc-cutter domain predicates are changed.
+fn line_circle_metric(a: Point2, b: Point2, center: Point2, radius: f64) -> R<Vec<Point2>> {
+    let unit = line_unit(delta(b, a))?;
+    let q = delta(a, center);
+    let side = across(unit, q);
+    let gap = radius - side.abs();
+    if !gap.is_finite() {
+        return Err(no(OP, "circle intersection exceeds model precision"));
+    }
+    let uncertainty = 8. * f64::EPSILON * radius.max(q[0].abs()).max(q[1].abs());
+    if gap < -uncertainty {
+        return Ok(vec![]);
+    }
+    if gap <= uncertainty {
+        return Err(deg(OP, "tangent or unresolved cutter contact"));
+    }
+    let h = gap.sqrt() * radius.sqrt() * (1. + side.abs() / radius).sqrt();
+    let foot = [-unit[1] * side, unit[0] * side];
+    let points = [-h, h].map(|t| [
+        center[0] + unit[0].mul_add(t, foot[0]),
+        center[1] + unit[1].mul_add(t, foot[1]),
+    ]);
+    for p in points {
+        let q = delta(p, center);
+        if !finite(p) || !((q[0].hypot(q[1]) - radius).abs() <= LINE_EDIT_TOLERANCE)
+            || !(across(unit, delta(p, a)).abs() <= LINE_EDIT_TOLERANCE)
+        {
+            return Err(no(OP, "line/circle point exceeds model precision"));
+        }
+    }
+    if points[0] == points[1] {
+        return Err(deg(OP, "line/circle roots are not distinguishable"));
+    }
+    Ok(points.to_vec())
+}
+
+// Keep the small parts of both coordinate differences and products until
+// after cancellation. A rounded direction may shift a near-parallel seam
+// far along both supports without violating a perpendicular-distance check.
+pub(super) fn line_cross(a: [Point2; 2], b: [Point2; 2]) -> f64 {
+    let mut terms = Vec::with_capacity(16);
+    let mut grow = |mut x| {
+        if x == 0. {
+            return;
+        }
+        for term in &mut terms {
+            let (sum, error) = rounded_add(x, *term);
+            *term = error;
+            x = sum;
+        }
+        terms.retain(|&term| term != 0.);
+        if x != 0. {
+            terms.push(x);
+        }
+    };
+    for (u, v, sign) in [(a[0], b[1], 1.), (a[1], b[0], -1.)] {
+        for x in u {
+            for y in v {
+                let product = x * y;
+                grow(sign * x.mul_add(y, -product));
+                grow(sign * product);
+            }
+        }
+    }
+    terms.into_iter().sum()
+}
+
+fn line_cutter(p: Point2, q: Point2, r: Point2, s: Point2) -> R<Vec<Point2>> {
+    let diff = |a: Point2, b: Point2| {
+        std::array::from_fn(|i| {
+            let (high, low) = rounded_add(a[i], -b[i]);
+            [low, high]
+        })
+    };
+    let (d, e, z) = (diff(q, p), diff(s, r), diff(r, p));
+    let den = line_cross(d, e);
+    if den == 0. {
+        return if line_cross(z, d) == 0. {
+            Err(deg(OP, "collinear cutter support"))
+        } else {
+            Ok(vec![])
+        };
+    }
+
+    let u = line_cross(z, d) / den;
+    if !u.is_finite() || !den.is_finite() {
+        return Err(no(OP, "line intersection exceeds model precision"));
+    }
+    if !(0. ..=1.).contains(&u) {
+        return Ok(vec![]);
+    }
+    if u == 0. || u == 1. {
+        return Err(deg(OP, "cutter endpoint contact"));
+    }
+
+    // The Cartesian seam must lie on both supports at model tolerance;
+    // the intermediate quotient need not be exactly representable.
+    let x = trim_line_point(p, q, line_cross(z, e) / den, OP)?;
+    if !(across(line_unit(delta(s, r))?, delta(x, r)).abs() <= LINE_EDIT_TOLERANCE) {
+        return Err(no(OP, "line supports disagree at model precision"));
+    }
+    Ok(vec![x])
+}
+
+/// Infinite-support intersections involving a circular primitive. Collinear
+/// line cutters are handled separately; circular-domain predicates stay exact.
 fn supports(a: Curve2D, b: Curve2D) -> R<Vec<Point2>> {
     match (line(a), line(b), circle(a), circle(b)) {
-        (Some((p, q)), Some((r, s)), _, _) => {
-            let d = minus(q, p)?;
-            let e = minus(s, r)?;
-            let z = minus(r, p)?;
-            let den = cross(d, e)?;
-            if den == 0. {
-                if cross(z, d)? == 0. {
-                    return Err(deg(OP, "collinear cutter support"));
-                }
-                return Ok(vec![]);
+        (Some((p, q)), _, _, Some((c, r))) => {
+            let exact = minus(q, p).and_then(|d| line_circle(p, d, c, r));
+            match exact {
+                Err(BrepV2Error::UnsupportedGeometry { .. }) if matches!(b, Curve2D::Circle { .. }) =>
+                    line_circle_metric(p, q, c, r),
+                other => other,
             }
-            let num = cross(z, e)?;
-            let x = plus(p, [div(mul(d[0], num)?, den)?, div(mul(d[1], num)?, den)?])?;
-            if cross(minus(x, r)?, e)? != 0. {
-                return Err(no(OP, "line supports disagree"));
-            }
-            Ok(vec![x])
         }
-        (Some((p, q)), _, _, Some((c, r))) => line_circle(p, minus(q, p)?, c, r),
         (_, Some((p, q)), Some((c, r)), _) => line_circle(p, minus(q, p)?, c, r),
         (_, _, Some((a, r)), Some((b, s))) => {
             let d = minus(b, a)?;
@@ -184,7 +294,7 @@ fn supports(a: Curve2D, b: Curve2D) -> R<Vec<Point2>> {
         _ => Err(no(OP, "unsupported support pair")),
     }
 }
-fn line_parameter(a: Point2, b: Point2, p: Point2) -> R<f64> {
+fn exact_line_parameter(a: Point2, b: Point2, p: Point2) -> R<f64> {
     let d = minus(b, a)?;
     let k = usize::from(d[0] == 0.);
     let t = div(sub(p[k], a[k])?, d[k])?;
@@ -192,6 +302,21 @@ fn line_parameter(a: Point2, b: Point2, p: Point2) -> R<f64> {
         return Err(no(OP, "point not exactly on support"));
     }
     Ok(t)
+}
+fn line_parameter(a: Point2, b: Point2, p: Point2) -> R<f64> {
+    match exact_line_parameter(a, b, p) {
+        Err(BrepV2Error::UnsupportedGeometry { .. }) => {
+            let d = delta(b, a);
+            let i = usize::from(d[1].abs() > d[0].abs());
+            let t = (p[i] - a[i]) / d[i];
+            let residual = delta(trim_line_point(a, b, t, OP)?, p);
+            if !t.is_finite() || !(residual[0].hypot(residual[1]) <= LINE_EDIT_TOLERANCE) {
+                return Err(no(OP, "point not on finite-precision line support"));
+            }
+            Ok(t)
+        }
+        other => other,
+    }
 }
 fn angular_parameter(c: Point2, r: f64, p: Point2) -> R<f64> {
     let q = minus(p, c)?;
@@ -243,6 +368,20 @@ fn on_finite(c: Curve2D, p: Point2) -> R<bool> {
     }
     Ok(lo < t && t < hi)
 }
+fn finite_intersections(target: Curve2D, cutter: Curve2D) -> R<Vec<Point2>> {
+    if let (Some((p, q)), Some((r, s))) = (line(target), line(cutter)) {
+        return line_cutter(p, q, r, s);
+    }
+    let points = supports(target, cutter)?;
+    let mut result = Vec::with_capacity(points.len());
+    for p in points {
+        if on_finite(cutter, p)? {
+            result.push(p);
+        }
+    }
+    Ok(result)
+}
+
 fn cuts(target: Curve2D, cutters: &[ExactCurve2D]) -> R<Vec<f64>> {
     if cutters.is_empty() || cutters.len() > CAP {
         return Err(invalid("cutters", "expected 1..64 cutters"));
@@ -251,10 +390,7 @@ fn cuts(target: Curve2D, cutters: &[ExactCurve2D]) -> R<Vec<f64>> {
     let (lo, hi) = limits(target);
     for c in cutters {
         let c = primitive(c)?;
-        for p in supports(target, c)? {
-            if !on_finite(c, p)? {
-                continue;
-            }
+        for p in finite_intersections(target, c)? {
             let t = parameter(target, p)?;
             if !matches!(target, Curve2D::Circle { .. }) && (t == lo || t == hi) {
                 return Err(deg(OP, "target endpoint contact"));
@@ -397,7 +533,11 @@ fn extend_parameter(c: Curve2D, end: ExtendEnd2D, t: f64) -> R<Curve2D> {
     }
     let out = match c {
         Curve2D::Line { start, end } => {
-            let p = plus(start, scale(minus(end, start)?, t)?)?;
+            let exact = minus(end, start).and_then(|d| scale(d, t)).and_then(|d| plus(start, d));
+            let p = match exact {
+                Err(BrepV2Error::UnsupportedGeometry { .. }) => trim_line_point(start, end, t, OP)?,
+                other => other?,
+            };
             if low {
                 Curve2D::Line { start: p, end }
             } else {
@@ -439,26 +579,38 @@ pub fn extend_2d(
         // Extension owns metric displacement, not a source interval. Avoid
         // requiring distance/segment_length itself to fit binary64 (6m + 2m
         // has exact endpoints even though its relative parameter is 1/3).
-        let displacement = if let Some(unit) = direction(a, b) {
-            scale(unit, distance)?
-        } else {
-            let d = minus(b, a)?;
-            let length = sqrt_exact(dot(d, d)?)?;
-            [
-                div(mul(d[0], distance)?, length)?,
-                div(mul(d[1], distance)?, length)?,
-            ]
+        let exact = || -> R<Curve2D> {
+            let displacement = if let Some(unit) = direction(a, b) {
+                scale(unit, distance)?
+            } else {
+                let d = minus(b, a)?;
+                let length = sqrt_exact(dot(d, d)?)?;
+                [div(mul(d[0], distance)?, length)?, div(mul(d[1], distance)?, length)?]
+            };
+            Ok(if end == ExtendEnd2D::Start {
+                Curve2D::Line { start: minus(a, displacement)?, end: b }
+            } else {
+                Curve2D::Line { start: a, end: plus(b, displacement)? }
+            })
         };
-        let out = if end == ExtendEnd2D::Start {
-            Curve2D::Line {
-                start: minus(a, displacement)?,
-                end: b,
+        let out = match exact() {
+            Err(BrepV2Error::UnsupportedGeometry { .. }) => {
+                let unit = line_unit(delta(b, a))?;
+                let low = end == ExtendEnd2D::Start;
+                let (anchor, sign) = if low { (a, -1.) } else { (b, 1.) };
+                let q = [anchor[0] + unit[0] * distance * sign,
+                         anchor[1] + unit[1] * distance * sign];
+                let moved = delta(q, anchor);
+                let along = unit[0].mul_add(moved[0], unit[1] * moved[1]) * sign;
+                if !finite(q) || !(along > 0. && (along - distance).abs() <= LINE_EDIT_TOLERANCE)
+                    || !(across(unit, moved).abs() <= LINE_EDIT_TOLERANCE)
+                {
+                    return Err(no(OP, "extension exceeds model precision at this location"));
+                }
+                if low { Curve2D::Line { start: q, end: b } }
+                else { Curve2D::Line { start: a, end: q } }
             }
-        } else {
-            Curve2D::Line {
-                start: a,
-                end: plus(b, displacement)?,
-            }
+            other => other?,
         };
         validate(out, OP)?;
         return Ok(out);
@@ -501,11 +653,17 @@ pub fn extend_to_cutters_2d(
             let mut best: Option<(f64, Point2)> = None;
             for cutter in cutters {
                 let cutter = primitive(cutter)?;
-                for p in supports(ray, cutter)? {
-                    if !on_finite(cutter, p)? {
-                        continue;
-                    }
-                    let t = dot(minus(p, o)?, d)?;
+                for p in finite_intersections(ray, cutter)? {
+                    let t = match minus(p, o).and_then(|q| dot(q, d)) {
+                        Err(BrepV2Error::UnsupportedGeometry { .. })
+                            if matches!(cutter, Curve2D::Circle { .. } | Curve2D::Line { .. }) => {
+                            let q = delta(p, o);
+                            let t = q[0].mul_add(d[0], q[1] * d[1]);
+                            if !t.is_finite() { return Err(no(OP, "unrepresentable boundary distance")); }
+                            t
+                        }
+                        other => other?,
+                    };
                     if t > 0. && best.is_none_or(|q| t < q.0) {
                         best = Some((t, p));
                     }
@@ -526,10 +684,7 @@ pub fn extend_to_cutters_2d(
     let mut best = None;
     for cutter in cutters {
         let cutter = primitive(cutter)?;
-        for p in supports(c, cutter)? {
-            if !on_finite(cutter, p)? {
-                continue;
-            }
+        for p in finite_intersections(c, cutter)? {
             let mut t = parameter(c, p)?;
             if matches!(c, Curve2D::Arc { .. }) && !low && t == 0. {
                 t = TAU

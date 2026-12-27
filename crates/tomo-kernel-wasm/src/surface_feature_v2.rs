@@ -3,27 +3,55 @@
 use serde::Deserialize;
 #[path = "point_curves_v2.rs"]
 pub(crate) mod point_curves;
+#[path = "spiral_curve_v2.rs"]
+mod spiral_curve;
+#[path = "duplicate_edge_v2.rs"]
+mod duplicate_edge;
+#[path = "duplicate_border_v2.rs"]
+mod duplicate_border;
 use std::collections::BTreeSet;
 use std::f64::consts::PI;
 use tomo_geom::{Plane,Vec3};
 use tomo_nurbs::{ControlPoint, NurbsCurve};
 use tomo_nurbs::brep::v2::{
-    command::{EntityIdV2, KernelCommandV2, KernelEntityV2},
-    session::KernelSessionV2,
-    session_document::{AuthoredProfileV2, AuthoredLoftSectionV2},
-    BodyId, Curve3D, RigidPlacement, ShellKind,
-    sweep_extrude::{create_extrude_profile, create_loft, create_planar_srf, PlanarProfile, ProfileSegment},
+    command::{EntityIdV2, FaceTargetV2, KernelCommandV2, KernelEntityV2},
+    session::{ArchitectDivisionV2, KernelSessionV2},
+    session_document::{AuthoredLayerCreateBatchV2, AuthoredLayerObjectV2, AuthoredLoftSectionV2,
+        AuthoredPrimitiveV2, AuthoredProfileV2, DocumentEditV2, DocumentIdV2},
+    BodyId, BrepBodyV2, Curve3D, FaceId, RigidPlacement, ShellKind, Surface3D,
+    sweep_extrude::{create_extrude_profile, create_loft, create_planar_srf, project_conic_to_planar_face,
+        project_line_spans_to_planar_face, project_line_to_cylindrical_face, project_line_to_planar_face,
+        project_nurbs_to_planar_face, CylinderProjectionPiece, PlanarProfile, ProfileSegment},
 };
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ProjectionBatch {
+    layer: DocumentIdV2,
+    object_ids: Vec<DocumentIdV2>,
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase", deny_unknown_fields)]
 enum Feature {
+    DivideStations {
+        sources: Vec<EntityIdV2>, output_prefix: String, division: ArchitectDivisionV2, mark_ends: bool,
+    },
     CurvePoints { body_id: BodyId, points: Vec<Vec3>, mode: point_curves::Mode, degree: Option<usize>, closed: bool },
+    Ellipse { body_id: BodyId, frame: Plane, radius_x: f64, radius_y: f64 },
+    SpiralCurve { body_id: BodyId, frame: Plane, radius_start: f64, radius_end: f64, height: f64, turns: f64, tolerance: f64 },
+    DupEdge { body_id: BodyId, source: EntityIdV2, edge_id: tomo_nurbs::brep::v2::EdgeId },
+    DupBorder { body_id: BodyId, source: EntityIdV2, face_id: Option<tomo_nurbs::brep::v2::FaceId>,
+        layer: DocumentIdV2, object_ids: Vec<DocumentIdV2> },
     Revolve { body_id: BodyId, profile: EntityIdV2, origin: Vec3, axis: Vec3, radians: f64 },
     Sweep1 { body_id: BodyId, profile: EntityIdV2, rail: EntityIdV2 },
     Sweep2 { body_id: BodyId, profile: EntityIdV2, rail_a: EntityIdV2, rail_b: EntityIdV2 },
     ExtrudeCurve { body_id: BodyId, profile: EntityIdV2, frame: Plane, distance: f64, solid: Option<bool>, #[serde(default)] both_sides: bool, #[serde(default)] authored: bool },
     OffsetCurve { body_id: BodyId, profile: EntityIdV2, frame: Plane, side_point: Vec3, distance: Option<f64> },
+    ProjectCurve { body_id: BodyId, profile: EntityIdV2, target: FaceTargetV2, direction: Vec3,
+        batch: Option<ProjectionBatch> },
+    PullCurve { body_id: BodyId, profile: EntityIdV2, target: FaceTargetV2,
+        batch: Option<ProjectionBatch> },
     PlanarSrfCurves { body_id: BodyId, curves: Vec<EntityIdV2>, frame: Plane, #[serde(default)] authored: bool },
     LoftCurves { body_id: BodyId, sections: Vec<EntityIdV2>, #[serde(default)] authored: bool },
 }
@@ -36,12 +64,14 @@ fn curve<'a>(session:&'a KernelSessionV2, id:&EntityIdV2) -> Result<&'a Curve3D,
 pub(crate) fn prepare_surface_feature(session:&KernelSessionV2, raw:&str) -> Result<KernelCommandV2,String> {
     let feature:Feature=serde_json::from_str(raw).map_err(|e|e.to_string())?;
     let body_id=match &feature {
-        Feature::CurvePoints{body_id,..}|Feature::Revolve{body_id,..}|Feature::Sweep1{body_id,..}|Feature::Sweep2{body_id,..}
-        |Feature::ExtrudeCurve{body_id,..}|Feature::OffsetCurve{body_id,..}
-        |Feature::PlanarSrfCurves{body_id,..}|Feature::LoftCurves{body_id,..}=>body_id
+        Feature::DivideStations{..}=>None,
+        Feature::CurvePoints{body_id,..}|Feature::Ellipse{body_id,..}|Feature::Revolve{body_id,..}|Feature::Sweep1{body_id,..}|Feature::Sweep2{body_id,..}
+        |Feature::DupEdge{body_id,..}|Feature::DupBorder{body_id,..}|Feature::SpiralCurve{body_id,..}|Feature::ExtrudeCurve{body_id,..}|Feature::OffsetCurve{body_id,..}
+        |Feature::PlanarSrfCurves{body_id,..}|Feature::LoftCurves{body_id,..}
+        |Feature::ProjectCurve{body_id,..}|Feature::PullCurve{body_id,..}=>Some(body_id)
     };
-    if body_id.0.is_empty() || body_id.0.len()>128 || body_id.0.trim()!=body_id.0 || body_id.0.chars().any(char::is_control)
-        || session.entity(&EntityIdV2::from(body_id)).is_some()
+    if body_id.is_some_and(|id| id.0.is_empty() || id.0.len()>128 || id.0.trim()!=id.0 || id.0.chars().any(char::is_control)
+        || session.entity(&EntityIdV2::from(id)).is_some())
     {
         return Err("A fresh exact body ID is required.".into());
     }
@@ -49,12 +79,27 @@ pub(crate) fn prepare_surface_feature(session:&KernelSessionV2, raw:&str) -> Res
     // coordinates. Identity placement leaves the authored basis unchanged.
     let placement=RigidPlacement::try_from(Plane::xy()).map_err(|e|e.to_string())?;
     Ok(match feature {
+        Feature::DivideStations { sources, output_prefix, division, mark_ends } =>
+            session.prepare_divide_stations_at(session.revision(), &sources, &output_prefix, &division, mark_ends)
+                .map_err(|e| e.to_string())?,
         Feature::CurvePoints { body_id, points, mode, degree, closed } =>
             point_curves::prepare(EntityIdV2(body_id.0), points, mode, degree, closed)? ,
+        Feature::Ellipse { body_id, frame, radius_x, radius_y } =>
+            ellipse(EntityIdV2(body_id.0), frame, radius_x, radius_y)?,
+        Feature::SpiralCurve { body_id, frame, radius_start, radius_end, height, turns, tolerance } =>
+            spiral_curve::prepare(EntityIdV2(body_id.0), frame, radius_start, radius_end, height, turns, tolerance)?,
+        Feature::DupEdge { body_id, source, edge_id } =>
+            duplicate_edge::prepare(session, EntityIdV2(body_id.0), &source, &edge_id)?,
+        Feature::DupBorder { body_id, source, face_id, layer, object_ids } =>
+            duplicate_border::prepare(session, &body_id.0, &source, face_id.as_ref(), &layer, &object_ids)?,
         Feature::ExtrudeCurve { body_id,profile,frame,distance,solid,both_sides,authored } =>
             extrude(body_id,curve(session,&profile)?,frame,distance,solid,both_sides,authored)?,
         Feature::OffsetCurve { body_id,profile,frame,side_point,distance } =>
             offset(EntityIdV2(body_id.0),curve(session,&profile)?,frame,side_point,distance)?,
+        Feature::ProjectCurve { body_id,profile,target,direction,batch } =>
+            project_pull(session, EntityIdV2(body_id.0), &profile, &target, Some(direction), batch)?,
+        Feature::PullCurve { body_id,profile,target,batch } =>
+            project_pull(session, EntityIdV2(body_id.0), &profile, &target, None, batch)?,
         Feature::PlanarSrfCurves { body_id, curves, frame, authored } =>
             planar_srf_curves(session, body_id, &curves, frame, authored)?,
         Feature::LoftCurves { body_id, sections, authored } =>
@@ -76,7 +121,159 @@ pub(crate) fn prepare_surface_feature(session:&KernelSessionV2, raw:&str) -> Res
     })
 }
 
+fn ellipse(
+    id: EntityIdV2, frame: Plane, radius_x: f64, radius_y: f64,
+) -> Result<KernelCommandV2, String> {
+    let frame = RigidPlacement::try_from(frame).map_err(|e| e.to_string())?.frame();
+    if ![radius_x, radius_y].into_iter().all(|r| r.is_finite() && r > 0.) {
+        return Err("Ellipse semiaxes must be positive and finite.".into());
+    }
+    // Affine image of the exact rational unit circle, with unchanged weights
+    // and knots. The saved spline is the conic itself, not a sampled fit.
+    let circle = NurbsCurve::circle_on_plane(Plane::xy(), 1.).map_err(|e| e.to_string())?;
+    let controls: Vec<_> = circle.control_points.iter().map(|p| {
+        let q = frame.point_at(p.pos.x * radius_x, p.pos.y * radius_y);
+        [q.x, q.y, q.z, p.weight]
+    }).collect();
+    if !controls.iter().flatten().all(|v| v.is_finite())
+        || controls[0] == controls[4] || controls[2] == controls[6]
+    {
+        return Err("Ellipse semiaxes cannot be represented at this location.".into());
+    }
+    Ok(KernelCommandV2::NurbsCurve {
+        id, degree: circle.degree, knots: circle.knots, controls, closed: true,
+    })
+}
+
 const TOL: f64 = 1e-9;
+
+fn project_pull(
+    session: &KernelSessionV2, id: EntityIdV2, profile: &EntityIdV2,
+    target: &FaceTargetV2, direction: Option<Vec3>, batch: Option<ProjectionBatch>,
+) -> Result<KernelCommandV2, String> {
+    let body = session.body(&EntityIdV2::from(&target.body)).map_err(|e| e.to_string())?;
+    let source = curve(session, profile)?;
+    let piece_id = |i| EntityIdV2(format!("{}:{}", id.0, i + 1));
+    if let Curve3D::Line { start, end } = source {
+        if body.faces.iter().find(|f| f.id == target.face)
+            .is_some_and(|f| matches!(f.surface, Surface3D::Cylinder { .. }))
+        {
+            if let Some(axis) = direction {
+                return project_cylinder_line(id, body, &target.face, [*start, *end], axis, batch);
+            }
+            let [start,end] = body.pull_line_on_cylindrical_face(&target.face, [*start,*end], TOL)
+                .map_err(|e| e.to_string())?;
+            return if let Some(batch) = batch {
+                projection_batch(batch, vec![AuthoredPrimitiveV2::Line { id: piece_id(0), start, end }])
+            } else {
+                Ok(KernelCommandV2::Line { id, start, end })
+            };
+        }
+        if direction.is_none() {
+            if let Some(projected) = body.pull_line_on_planar_circular_hole(&target.face, [*start,*end], TOL)
+                .map_err(|e| e.to_string())?
+            {
+                let NurbsCurve { degree, knots, control_points, closed } = projected;
+                let controls = projection_controls(control_points);
+                return if let Some(batch) = batch {
+                    projection_batch(batch, vec![AuthoredPrimitiveV2::NurbsCurve {
+                        id: piece_id(0), degree, knots, controls, closed,
+                    }])
+                } else {
+                    Ok(KernelCommandV2::NurbsCurve { id, degree, knots, controls, closed })
+                };
+            }
+        }
+        if let Some(batch) = batch {
+            let spans = project_line_spans_to_planar_face(body, &target.face, [*start, *end], direction, TOL)
+                .map_err(|e| e.to_string())?;
+            let pieces = spans.into_iter().enumerate().map(|(i, [start, end])|
+                AuthoredPrimitiveV2::Line { id: piece_id(i), start, end }).collect();
+            return projection_batch(batch, pieces);
+        }
+        let [start, end] = project_line_to_planar_face(body, &target.face, [*start, *end], direction, TOL)
+            .map_err(|e| e.to_string())?;
+        return Ok(KernelCommandV2::Line { id, start, end });
+    }
+    let (mut pieces, full) = match project_conic_to_planar_face(body, &target.face, source, direction, TOL) {
+        Ok(curve) => (vec![curve], true),
+        Err(error) => {
+            let Curve3D::NurbsCurve { curve } = source else { return Err(error.to_string()); };
+            project_nurbs_to_planar_face(body, &target.face, curve, direction, TOL)
+                .map_err(|e| e.to_string())?
+        }
+    };
+    if let Some(batch) = batch {
+        let authored = pieces.into_iter().enumerate().map(|(i, projected)| AuthoredPrimitiveV2::NurbsCurve {
+            id: piece_id(i), degree: projected.degree, knots: projected.knots,
+            controls: projection_controls(projected.control_points), closed: projected.closed,
+        }).collect();
+        return projection_batch(batch, authored);
+    }
+    if pieces.len() != 1 {
+        return Err("The picked face gives multiple disconnected projected spans; use a batch.".into());
+    }
+    if direction.is_none() && !full {
+        return Err("The normal projection does not stay inside the picked face trim.".into());
+    }
+    let projected = pieces.pop().unwrap();
+    Ok(KernelCommandV2::NurbsCurve {
+        id, degree: projected.degree, knots: projected.knots,
+        controls: projection_controls(projected.control_points), closed: projected.closed,
+    })
+}
+
+fn projection_controls(points: Vec<ControlPoint>) -> Vec<[f64; 4]> {
+    points.into_iter().map(|p| [p.pos.x, p.pos.y, p.pos.z, p.weight]).collect()
+}
+
+fn project_cylinder_line(
+    id: EntityIdV2, body: &BrepBodyV2, face: &FaceId, ends: [Vec3; 2],
+    axis: Vec3, batch: Option<ProjectionBatch>,
+) -> Result<KernelCommandV2, String> {
+    use CylinderProjectionPiece::{Generator, Rational};
+    let mut pieces = project_line_to_cylindrical_face(body, face, ends, axis, TOL)
+        .map_err(|e| e.to_string())?.into_iter().flat_map(|branch| branch.pieces);
+    let first = pieces.next().ok_or("The line does not project onto the picked cylinder trim.")?;
+    if let Some(batch) = batch {
+        let authored = std::iter::once(first).chain(pieces).enumerate().map(|(i, piece)| {
+            let id = EntityIdV2(format!("{}:{}", id.0, i + 1));
+            match piece {
+                Generator { start, end } => AuthoredPrimitiveV2::Line { id, start, end },
+                Rational(curve) => AuthoredPrimitiveV2::NurbsCurve {
+                    id, degree: curve.degree, knots: curve.knots,
+                    controls: projection_controls(curve.control_points), closed: curve.closed,
+                },
+            }
+        }).collect();
+        return projection_batch(batch, authored);
+    }
+    if pieces.next().is_some() {
+        return Err("The picked cylinder gives multiple projected spans; use a batch.".into());
+    }
+    Ok(match first {
+        Generator { start, end } => KernelCommandV2::Line { id, start, end },
+        Rational(curve) => KernelCommandV2::NurbsCurve {
+            id, degree: curve.degree, knots: curve.knots,
+            controls: projection_controls(curve.control_points), closed: curve.closed,
+        },
+    })
+}
+
+fn projection_batch(
+    batch: ProjectionBatch, pieces: Vec<AuthoredPrimitiveV2>,
+) -> Result<KernelCommandV2, String> {
+    if batch.object_ids.len() < pieces.len() {
+        return Err(format!("Supply at least {} destination object IDs for the projected spans.", pieces.len()));
+    }
+    // The caller can reserve IDs before the kernel knows the number of
+    // intersections. Unused IDs are not part of the preview or transaction.
+    let objects = pieces.into_iter().zip(batch.object_ids).map(|(geometry, object_id)|
+        AuthoredLayerObjectV2 { object_id, geometry }).collect();
+    Ok(KernelCommandV2::DocumentEdit {
+        edit: DocumentEditV2::CreateOnLayerBatch(AuthoredLayerCreateBatchV2 { layer: batch.layer, objects }),
+    })
+}
 
 fn validate_request(frame: Plane, distance: f64) -> Result<(),String> {
     RigidPlacement::try_from(frame).map_err(|e|e.to_string())?;

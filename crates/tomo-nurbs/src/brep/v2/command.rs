@@ -27,6 +27,34 @@ pub struct EdgeTargetV2 {
     pub edge: EdgeId,
 }
 
+/// Each edge addresses the original native body-local topology. The batch
+/// applies per-edge engineering radii in metres as one native transaction.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FilletEdgeMemberV2 {
+    pub target: EdgeTargetV2,
+    pub radius: f64,
+    pub new_face: FaceId,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChamferEdgeMemberV2 {
+    pub target: EdgeTargetV2,
+    pub distance: f64,
+    pub new_face: FaceId,
+}
+
+/// Explicit two-stage selection for solid Booleans. Split preserves cutters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BooleanSetOpV2 {
+    Union,
+    Difference,
+    Intersection,
+    Split,
+}
+
 /// A sealed shell needs a fresh nested shell ID. Open-face shelling instead
 /// joins the exterior and interior at the rims; there is no nested void shell.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +62,32 @@ pub struct EdgeTargetV2 {
 pub enum ShellBoundaryV2 {
     Sealed { void_shell: super::ShellId },
     Open { opening_faces: Vec<FaceId> },
+}
+
+/// One original body and its requested open or sealed shell boundary.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShellSolidMemberV2 {
+    pub body: BodyId,
+    pub inward_thickness: f64,
+    pub boundary: ShellBoundaryV2,
+}
+
+/// Signed engineering distance in metres, preserving the original body ID.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OffsetSolidMemberV2 {
+    pub body: BodyId,
+    pub signed_distance: f64,
+}
+
+/// The kernel discovers every eligible planar free boundary and assigns new
+/// faces within this caller-minted namespace, not guessed display-edge IDs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CapSolidMemberV2 {
+    pub body: BodyId,
+    pub face_prefix: String,
 }
 
 impl From<&BodyId> for EntityIdV2 {
@@ -676,6 +730,9 @@ pub enum KernelCommandV2 {
         radius: f64,
         new_face: FaceId,
     },
+    /// All supplied original edges, across one or more bodies, form one
+    /// native edit. No intermediate body replacement is published.
+    FilletEdges { members: Vec<FilletEdgeMemberV2> },
     /// Ordered durable edge IDs of one connected rolling-radius chain.
     FilletEdgeChain {
         body: BodyId,
@@ -697,6 +754,8 @@ pub enum KernelCommandV2 {
         distance: f64,
         new_face: FaceId,
     },
+    /// Equal-setback bevels of multiple original native edges.
+    ChamferEdges { members: Vec<ChamferEdgeMemberV2> },
     /// Atomic three-rail chamfer based on original selected supports.
     ChamferEdgeStar {body:BodyId,members:Vec<super::fillet::edge_chamfer::ChamferStarMemberV2>,#[serde(default)] corner_face:Option<FaceId>},
     /// Inward shell thickness in metres. The face list, when supplied, names
@@ -706,6 +765,9 @@ pub enum KernelCommandV2 {
         inward_thickness: f64,
         boundary: ShellBoundaryV2,
     },
+    /// Multiple original closed bodies, each with its independently selected
+    /// opening set or sealed cavity, committed as one native edit.
+    ShellSolids { members: Vec<ShellSolidMemberV2> },
     /// All selected faces contribute to one staged shelling operation.
     ShellWithOpenings {
         body: BodyId,
@@ -736,6 +798,10 @@ pub enum KernelCommandV2 {
         body: BodyId,
         signed_distance: f64,
     },
+    /// Whole-solid signed offsets across several selected original bodies.
+    OffsetSolids { members: Vec<OffsetSolidMemberV2> },
+    /// Cap all native planar holes on each selected open shell in one edit.
+    CapSolids { members: Vec<CapSolidMemberV2> },
     /// Consume the two operands and replace them with the certified result set.
     /// Strictly disjoint union is a no-op; an empty intersection removes both.
     Boolean {
@@ -743,11 +809,20 @@ pub enum KernelCommandV2 {
         left: BodyId,
         right: BodyId,
     },
-    /// Ordered, connected exact union of three through sixteen loose solids.
+    /// Ordered exact Boolean of two through sixteen solids (first stock for Difference).
     BooleanMany {
         operation: super::boolean::ops::BooleanOpV2,
         #[serde(deserialize_with = "read_boolean_operands")]
         operands: Vec<BodyId>,
+    },
+    /// Two explicit ordered sets, selected in consecutive command stages.
+    /// Difference/Intersection consume tools; Split preserves the cutters.
+    BooleanSets {
+        operation: BooleanSetOpV2,
+        #[serde(deserialize_with = "read_boolean_set")]
+        targets: Vec<BodyId>,
+        #[serde(deserialize_with = "read_boolean_set")]
+        tools: Vec<BodyId>,
     },
     /// Split two certified open sheets in their common frame. The result
     /// slots are [NURBS, plane] × [low, high] in each source chart.
@@ -888,20 +963,26 @@ impl<'de> Deserialize<'de> for KernelCommandV2 {
     }
 }
 
+fn read_boolean_set<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<BodyId>, D::Error> { read_bounded_boolean_operands(d, 1) }
+
 fn read_boolean_operands<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<BodyId>, D::Error> {
-    struct Operands;
+    read_bounded_boolean_operands(d, 2)
+}
+
+fn read_bounded_boolean_operands<'de, D: serde::Deserializer<'de>>(d: D, minimum: usize) -> Result<Vec<BodyId>, D::Error> {
+    struct Operands(usize);
     impl<'de> serde::de::Visitor<'de> for Operands {
         type Value = Vec<BodyId>;
         fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("3 through 16 ordered body IDs")
+            write!(f, "{} through 16 ordered body IDs", self.0)
         }
         fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
             let mut ids = Vec::new();
             while ids.len() < 16 {
                 match seq.next_element()? {
                     Some(id) => ids.push(id),
-                    None => return if ids.len() >= 3 { Ok(ids) } else {
-                        Err(serde::de::Error::custom("boolean_many needs at least 3 operands"))
+                    None => return if ids.len() >= self.0 { Ok(ids) } else {
+                        Err(serde::de::Error::custom("too few Boolean operands"))
                     },
                 }
             }
@@ -911,7 +992,7 @@ fn read_boolean_operands<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<B
             Ok(ids)
         }
     }
-    d.deserialize_seq(Operands)
+    d.deserialize_seq(Operands(minimum))
 }
 
 fn read_array_ids<'de,D:serde::Deserializer<'de>>(d:D)->Result<Vec<BodyId>,D::Error>{
@@ -949,11 +1030,11 @@ impl KernelCommandV2 {
             | Remove { .. } | SetPlacement { .. } | Move { .. } | MoveMm { .. } | Rotate { .. }
             | Scale1d { .. } | Scale2d { .. } | Scale3d { .. } | Mirror { .. } | Orient2Pt { .. } | Orient3Pt { .. } | Scale1dReference { .. } | Scale2dReference { .. } | Mirror3Pt { .. }
             | Copy { .. } | ArrayLinear { .. } | ArrayPolar { .. } | ArrayCrv { .. } | OffsetFace { .. } | PartitionFaceRect { .. } | InsetFace { .. } | PushPull { .. } | PushPullWithMode { .. } | MoveEdge { .. }
-            | Cap { .. } | Boolean { .. } | BooleanMany { .. } | SplitSolid { .. } | CutOpening { .. } | CutPlanarWallOpening { .. } | MovePlanarWallOpening { .. } | CutPlanarWallOpeningMm { .. } | MovePlanarWallOpeningMm { .. }
+            | Cap { .. } | CapSolids { .. } | Boolean { .. } | BooleanMany { .. } | BooleanSets { .. } | SplitSolid { .. } | CutOpening { .. } | CutPlanarWallOpening { .. } | MovePlanarWallOpening { .. } | CutPlanarWallOpeningMm { .. } | MovePlanarWallOpeningMm { .. }
             | SplitMixedSurfaces { .. } | SplitHeightfieldByPlane { .. }
-            | FilletEdge { .. } | FilletEdgeChain { .. } | VariableFilletEdge { .. } | ChamferEdge { .. } | ChamferEdgeStar { .. }
-            | ShellSolid { .. } | ShellWithOpenings { .. } | ShellBetween { .. }
-            | ShellSupportOffsets { .. } | ShellSupportOffsetsWithOpenings { .. } | OffsetSolid { .. }
+            | FilletEdge { .. } | FilletEdges { .. } | FilletEdgeChain { .. } | VariableFilletEdge { .. } | ChamferEdge { .. } | ChamferEdges { .. } | ChamferEdgeStar { .. }
+            | ShellSolid { .. } | ShellSolids { .. } | ShellWithOpenings { .. } | ShellBetween { .. }
+            | ShellSupportOffsets { .. } | ShellSupportOffsetsWithOpenings { .. } | OffsetSolid { .. } | OffsetSolids { .. }
             | SplitPlane { .. } | Undo {} | Redo {} => true,
             Preview { .. } | CommitPreview { .. } | CancelPreview { .. }
             | ExportStep { .. } | MassProperties { .. } | PlanarQuery { .. }

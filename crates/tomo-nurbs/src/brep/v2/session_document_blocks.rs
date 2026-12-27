@@ -76,6 +76,13 @@ pub enum BlockEditV2 {
         #[serde(deserialize_with = "named_rows")]
         definitions: Vec<BlockDefinitionReplacementV2>,
     },
+    /// Revise explicit definition leaves with zero, one or many fresh native
+    /// bodies. A zero replacement removes only that selected leaf; an empty
+    /// definition is not admitted. All affected occurrences remain.
+    ReviseDefinitionMembers {
+        #[serde(deserialize_with = "named_rows")]
+        definitions: Vec<BlockDefinitionReplacementV2>,
+    },
     /// Fork a bounded list of selected direct model instances in one native
     /// graph transaction. Complete ordered source membership is witnessed;
     /// no other root, material, group, or original definition is rewritten.
@@ -589,6 +596,9 @@ pub(super) fn prepare_block_edit(
         }
         BlockEditV2::ReplaceDefinitionMembersBatch { definitions } => {
             replace_members_batch::stage(session, &mut candidate, definitions)?;
+        }
+        BlockEditV2::ReviseDefinitionMembers { definitions } => {
+            replace_members_batch::stage_revise(session, &mut candidate, definitions)?;
         }
         BlockEditV2::ForkSelectedInstances { forks } => {
             fork_selected::stage(session, &mut candidate, forks)?;

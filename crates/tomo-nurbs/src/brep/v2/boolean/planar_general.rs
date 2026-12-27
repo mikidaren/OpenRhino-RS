@@ -5,7 +5,7 @@
 //! Booleans, L-shapes, punched openings) when the strict cardinal fast lanes
 //! refuse. Every emitted body passes `validate::validate`.
 use super::super::*;
-use super::ops::{BooleanOpV2, BooleanResultV2};
+use super::ops::{identity, BooleanOpV2, BooleanResultV2};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::f64::consts::PI;
 use tomo_geom::{Plane, Vec3};
@@ -32,6 +32,22 @@ enum PolyClass {
     Outside,
     CoplanarSame,
     CoplanarOpposite,
+}
+
+#[derive(Clone, Copy)]
+struct SplitTolerance {
+    plane: f64,
+    snap: f64,
+    check_full_plane: bool,
+}
+
+impl SplitTolerance {
+    fn coplanar(self, polygon: &ConvexPoly, origin: Vec3, normal: Vec3) -> bool {
+        polygon.normal.dot(normal).abs() > 1. - 1e-7
+            && (polygon.verts[0] - origin).dot(normal).abs() <= self.snap
+            && (!self.check_full_plane
+                || polygon.verts.iter().all(|p| (*p - origin).dot(normal).abs() <= self.snap))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -270,13 +286,39 @@ fn ear_clip_2d(ring: &[[f64; 2]]) -> Option<Vec<[usize; 3]>> {
     Some(tris)
 }
 
-fn segs_properly_cross(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
-    let o1 = cross_2d(a, b, c);
-    let o2 = cross_2d(a, b, d);
-    let o3 = cross_2d(c, d, a);
-    let o4 = cross_2d(c, d, b);
-    (o1 > 1e-12 && o2 < -1e-12 || o1 < -1e-12 && o2 > 1e-12)
-        && (o3 > 1e-12 && o4 < -1e-12 || o3 < -1e-12 && o4 > 1e-12)
+fn ear_clip_perforated(ring: &[[f64; 2]]) -> Option<Vec<[usize; 3]>> {
+    // Only the predicates are normalized; triangle indices retain the exact
+    // authored boundary vertices. No display mesh is read or produced here.
+    let origin = ring[0];
+    let size = ring.iter().map(|p| (p[0] - origin[0]).abs().max((p[1] - origin[1]).abs()))
+        .fold(0.0_f64, f64::max);
+    if !size.is_finite() || size <= 0. { return None; }
+    let unit: Vec<_> = ring.iter().map(|p| [(p[0] - origin[0]) / size, (p[1] - origin[1]) / size]).collect();
+    // Strict ear clipping knows the duplicate visits to the bridge endpoints
+    // are the same vertex and does not force a cut across any concavity.
+    let tris = crate::planar_display_trim::ear_clip_impl(&unit, true);
+    if tris.len() + 2 != ring.len() { return None; }
+
+    let visits = ring.iter().map(|p| ring.iter().position(|q| q == p)).collect::<Option<Vec<_>>>()?;
+    let rim: BTreeSet<_> = (0..visits.len()).map(|i| (visits[i], visits[(i + 1) % visits.len()])).collect();
+    let mut edges = BTreeSet::new();
+    let mut area = 0.;
+    for &[a, b, c] in &tris {
+        let cross = cross_2d(unit[a], unit[b], unit[c]);
+        if cross <= 0. { return None; }
+        area += 0.5 * cross;
+        let (a, b, c) = (visits[a], visits[b], visits[c]);
+        if ![(a,b),(b,c),(c,a)].into_iter().all(|e| edges.insert(e)) { return None; }
+    }
+    // Internal diagonals and the two bridge visits cancel in opposite pairs.
+    // The noncancelled edges must reproduce every oriented trim boundary.
+    let boundary = |s: &BTreeSet<(usize, usize)>| s.iter().filter(|&&(a, b)| !s.contains(&(b, a)))
+        .copied().collect::<BTreeSet<_>>();
+    let rounding = 64. * f64::EPSILON * ring.len() as f64;
+    if boundary(&edges) != boundary(&rim) || (area - signed_area_2d(&unit)).abs() > rounding {
+        return None;
+    }
+    Some(tris)
 }
 
 fn triangulate_with_holes_3d(
@@ -330,66 +372,23 @@ fn triangulate_with_holes_3d(
     hole_list.sort_by(|a, b| b.0.total_cmp(&a.0));
 
     for (_, h3, h2) in hole_list {
-        let mut h_idx = 0;
-        for (i, p) in h2.iter().enumerate() {
-            if p[0] > h2[h_idx][0] {
-                h_idx = i;
-            }
-        }
-        let hp = h2[h_idx];
-        // Find a visible vertex on merged_2d (prefer rightmost visible).
-        let mut best_m = None;
-        let mut best_dist = f64::INFINITY;
-        let mlen = merged_2d.len();
-        for mi in 0..mlen {
-            let mp = merged_2d[mi];
-            let d = (mp[0] - hp[0]).hypot(mp[1] - hp[1]);
-            if d >= best_dist {
-                continue;
-            }
-            let mut blocked = false;
-            for ei in 0..mlen {
-                if ei == mi || (ei + 1) % mlen == mi {
-                    continue;
-                }
-                if segs_properly_cross(hp, mp, merged_2d[ei], merged_2d[(ei + 1) % mlen]) {
-                    blocked = true;
-                    break;
-                }
-            }
-            if !blocked {
-                best_dist = d;
-                best_m = Some(mi);
-            }
-        }
-        let mi = best_m?;
+        // The UV bridge utility connects original vertices, rather than
+        // inventing an approximate trim along the infinite face plane.
+        let (mi, h_idx) = crate::planar_display_trim::bridge_hole(&merged_2d, &h2)?;
         let mut next_3d = Vec::with_capacity(merged_3d.len() + h3.len() + 2);
-        let mut next_2d = Vec::with_capacity(merged_2d.len() + h2.len() + 2);
-        for i in 0..=mi {
-            next_3d.push(merged_3d[i]);
-            next_2d.push(merged_2d[i]);
-        }
-        for k in 0..=h3.len() {
-            let idx = (h_idx + k) % h3.len();
-            next_3d.push(h3[idx]);
-            next_2d.push(h2[idx]);
-        }
-        next_3d.push(merged_3d[mi]);
-        next_2d.push(merged_2d[mi]);
-        for i in (mi + 1)..merged_3d.len() {
-            next_3d.push(merged_3d[i]);
-            next_2d.push(merged_2d[i]);
-        }
+        next_3d.extend_from_slice(&merged_3d[..=mi]);
+        next_3d.extend((0..=h3.len()).map(|k| h3[(h_idx + k) % h3.len()]));
+        next_3d.extend_from_slice(&merged_3d[mi..]);
         merged_3d = next_3d;
-        merged_2d = next_2d;
+        crate::planar_display_trim::merge_hole(&mut merged_2d, &h2, mi, h_idx);
     }
 
-    let tris = ear_clip_2d(&merged_2d)?;
+    let tris = if holes.is_empty() { ear_clip_2d(&merged_2d)? } else { ear_clip_perforated(&merged_2d)? };
     let mut out = Vec::with_capacity(tris.len());
     for [i, j, k] in tris {
         let verts = vec![merged_3d[i], merged_3d[j], merged_3d[k]];
         let (area, _) = poly_area_and_normal(&verts);
-        if area > EPS_AREA {
+        if area > EPS_AREA || (!holes.is_empty() && area > 0.) {
             out.push(ConvexPoly { verts, normal });
         }
     }
@@ -587,6 +586,7 @@ fn split_and_classify(
     source_polys: &[ConvexPoly],
     peer_polys: &[ConvexPoly],
     peer_tris: &[Tri],
+    eps: SplitTolerance,
 ) -> Option<Vec<(ConvexPoly, PolyClass)>> {
     // Collect unique non-degenerate planes of peer.
     let mut peer_planes: Vec<(Vec3, Vec3)> = Vec::new();
@@ -594,7 +594,8 @@ fn split_and_classify(
         let o = p.verts[0];
         let n = p.normal;
         let dup = peer_planes.iter().any(|(po, pn)| {
-            (n.dot(*pn).abs() > 1. - 1e-9) && ((o - *po).dot(*pn).abs() <= EPS_PLANE)
+            (n.dot(*pn).abs() > 1. - 1e-9) && ((o - *po).dot(*pn).abs() <= eps.plane)
+                && (!eps.check_full_plane || eps.coplanar(p, *po, *pn))
         });
         if !dup {
             peer_planes.push((o, n));
@@ -605,12 +606,12 @@ fn split_and_classify(
     for sp in source_polys {
         let mut pieces = vec![sp.clone()];
         for &(po, pn) in &peer_planes {
-            if sp.normal.dot(pn).abs() > 1. - 1e-7 && (sp.verts[0] - po).dot(pn).abs() <= EPS_SNAP {
+            if eps.coplanar(sp, po, pn) {
                 continue;
             }
             let mut next = Vec::with_capacity(pieces.len());
             for piece in pieces {
-                let (f, b) = split_poly_by_plane(&piece, po, pn, EPS_PLANE);
+                let (f, b) = split_poly_by_plane(&piece, po, pn, eps.plane);
                 if let Some(fp) = f {
                     next.push(fp);
                 }
@@ -628,8 +629,8 @@ fn split_and_classify(
         let coplanar_peer: Vec<&ConvexPoly> = peer_polys
             .iter()
             .filter(|pp| {
-                sp.normal.dot(pp.normal).abs() > 1. - 1e-7
-                    && (pp.verts[0] - sp.verts[0]).dot(sp.normal).abs() <= EPS_SNAP
+                eps.coplanar(pp, sp.verts[0], sp.normal)
+                    && (!eps.check_full_plane || eps.coplanar(sp, pp.verts[0], pp.normal))
             })
             .collect();
         for pp in &coplanar_peer {
@@ -645,7 +646,7 @@ fn split_and_classify(
                 let wall_n = sp.normal.cross(edge) * (1. / len);
                 let mut next = Vec::with_capacity(pieces.len());
                 for piece in pieces {
-                    let (f, b) = split_poly_by_plane(&piece, e0, wall_n, EPS_PLANE);
+                    let (f, b) = split_poly_by_plane(&piece, e0, wall_n, eps.plane);
                     if let Some(fp) = f {
                         next.push(fp);
                     }
@@ -664,7 +665,7 @@ fn split_and_classify(
             let c = poly_centroid(&piece.verts);
             let mut coplanar_hit = None;
             for pp in &coplanar_peer {
-                if point_in_convex_3d(c, pp, EPS_SNAP) {
+                if point_in_convex_3d(c, pp, eps.snap) {
                     coplanar_hit = Some(if piece.normal.dot(pp.normal) > 0. {
                         PolyClass::CoplanarSame
                     } else {
@@ -676,12 +677,17 @@ fn split_and_classify(
             let cls = if let Some(ch) = coplanar_hit {
                 ch
             } else {
-                match classify_point(peer_tris, c, EPS_SNAP) {
+                match classify_point(peer_tris, c, eps.snap) {
                     PointClass::Inside => PolyClass::Inside,
                     PointClass::Outside => PolyClass::Outside,
                     PointClass::On => {
-                        let back = c - piece.normal * 1e-5;
-                        match classify_point(peer_tris, back, 1e-8) {
+                        let (step, on) = if eps.check_full_plane {
+                            (10. * eps.snap, eps.snap)
+                        } else {
+                            (1e-5, 1e-8)
+                        };
+                        let back = c - piece.normal * step;
+                        match classify_point(peer_tris, back, on) {
                             PointClass::Inside => PolyClass::Inside,
                             _ => PolyClass::Outside,
                         }
@@ -707,17 +713,19 @@ fn signed_volume(polys: &[ConvexPoly]) -> f64 {
 
 struct VertexPool {
     positions: Vec<Vec3>,
+    snap: f64,
 }
 
 impl VertexPool {
-    fn new() -> Self {
+    fn new(snap: f64) -> Self {
         Self {
             positions: Vec::new(),
+            snap,
         }
     }
     fn intern(&mut self, p: Vec3) -> usize {
         for (i, q) in self.positions.iter().enumerate() {
-            if (*q - p).length() <= EPS_SNAP {
+            if (*q - p).length() <= self.snap {
                 return i;
             }
         }
@@ -727,7 +735,7 @@ impl VertexPool {
     }
 }
 
-fn split_tjunctions(indices: &[usize], positions: &[Vec3]) -> Vec<usize> {
+fn split_tjunctions(indices: &[usize], positions: &[Vec3], eps: SplitTolerance) -> Vec<usize> {
     let mut out = Vec::with_capacity(indices.len());
     let n = indices.len();
     for i in 0..n {
@@ -744,17 +752,18 @@ fn split_tjunctions(indices: &[usize], positions: &[Vec3]) -> Vec<usize> {
         if len_sq <= 1e-18 {
             continue;
         }
+        let end = if eps.check_full_plane { eps.snap / len_sq.sqrt() } else { eps.snap };
         let mut mids: Vec<(f64, usize)> = Vec::new();
         for (w, &pw) in positions.iter().enumerate() {
             if w == u || w == v {
                 continue;
             }
             let t = (pw - a).dot(ab) / len_sq;
-            if t <= EPS_SNAP || t >= 1. - EPS_SNAP {
+            if t <= end || t >= 1. - end {
                 continue;
             }
             let proj = a + ab * t;
-            if (pw - proj).length() <= EPS_SNAP {
+            if (pw - proj).length() <= eps.snap {
                 mids.push((t, w));
             }
         }
@@ -1293,6 +1302,54 @@ fn is_closed_planar_linear(body: &BrepBodyV2, tol: f64) -> bool {
     validate::validate(body, tol).is_ok()
 }
 
+// A face only separates the interiors if its complete solid lies behind it
+// and the complete peer lies in front. This also proves contact for rotated
+// bodies whose world-axis bounding boxes overlap.
+fn separating_gap(source: &[ConvexPoly], peer: &[ConvexPoly], tol: f64) -> Option<f64> {
+    source.iter().filter_map(|p| {
+        let dist = |q: &Vec3| (*q - p.verts[0]).dot(p.normal);
+        let mut gap = f64::INFINITY;
+        for q in peer.iter().flat_map(|face| &face.verts) {
+            gap = gap.min(dist(q));
+            if gap < -tol { return None; }
+        }
+        source.iter().flat_map(|face| &face.verts).all(|q| dist(q) <= tol).then_some(gap)
+    }).max_by(f64::total_cmp)
+}
+
+/// Prove that near-parallel supports belong to physically separated finite
+/// patches. A gap in any unit tangent direction also exceeds the spatial
+/// snap radius, so neither entire infinite plane should veto this edit.
+fn separated_footprints(a: &ConvexPoly, b: &ConvexPoly, snap: f64) -> bool {
+    [a, b].into_iter().any(|p| {
+        (0..p.verts.len()).any(|i| {
+            let tangent = a.normal.cross(p.verts[(i + 1) % p.verts.len()] - p.verts[i]);
+            let length = tangent.length();
+            if length <= snap { return false; }
+            let axis = tangent * length.recip();
+            let range = |poly: &ConvexPoly| {
+                poly.verts.iter().map(|v| (*v - a.verts[0]).dot(axis))
+                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| (lo.min(x), hi.max(x)))
+            };
+            let (al, ah) = range(a);
+            let (bl, bh) = range(b);
+            bl - ah > snap || al - bh > snap
+        })
+    })
+}
+
+fn separated_result(left: &BrepBodyV2, right: &BrepBodyV2, op: BooleanOpV2, tol: f64) -> R<BooleanResultV2> {
+    match op {
+        BooleanOpV2::Union => identity(left, right, &[left, right], tol),
+        BooleanOpV2::Difference => identity(left, right, &[left], tol),
+        BooleanOpV2::Intersection => identity(left, right, &[], tol),
+    }
+}
+
+fn areas(polys: impl Iterator<Item = impl AsRef<[Vec3]>>) -> f64 {
+    polys.map(|p| poly_area_and_normal(p.as_ref()).0).sum()
+}
+
 pub(in crate::brep::v2) fn try_boolean(
     left: &BrepBodyV2,
     right: &BrepBodyV2,
@@ -1325,24 +1382,38 @@ pub(in crate::brep::v2) fn try_boolean(
     // Compute world AABBs and choose a centered world-aligned working frame.
     let (a_world_polys, _, a_raw_aabb) = extract_solid(left, Vec3::new(0., 0., 0.))?;
     let (b_world_polys, _, b_raw_aabb) = extract_solid(right, Vec3::new(0., 0., 0.))?;
-    if a_world_polys.is_empty()
-        || b_world_polys.is_empty()
-        || !a_raw_aabb.strictly_overlaps(b_raw_aabb, tol)
-    {
-        return None;
+    if !a_raw_aabb.overlaps(b_raw_aabb, tol) {
+        return Some(separated_result(left, right, op, tol));
     }
-    // Reject near-coplanar sub-snap gaps (e.g. 1-ULP offsets like 1_f64.next_up())
-    // so EPS_SNAP never silently welds distinct parallel planes together.
-    for pa in &a_world_polys {
-        for pb in &b_world_polys {
-            if pa.normal == pb.normal || pa.normal == -pb.normal {
-                let gap = (pb.verts[0] - pa.verts[0]).dot(pa.normal).abs();
-                if gap > 0. && gap <= EPS_SNAP {
-                    return None;
+    let separation = separating_gap(&a_world_polys, &b_world_polys, tol)
+        .into_iter().chain(separating_gap(&b_world_polys, &a_world_polys, tol))
+        .max_by(f64::total_cmp);
+    if let Some(gap) = separation {
+        if gap > tol || op != BooleanOpV2::Union {
+            return Some(separated_result(left, right, op, tol));
+        }
+    } else {
+        if !a_raw_aabb.strictly_overlaps(b_raw_aabb, tol) { return None; }
+        // Preserve the strict snap guard for interacting near supports. A
+        // pair of distant finite patches at nominally the same height (for
+        // example the sills of two windows) cannot weld to each other.
+        for pa in &a_world_polys {
+            for pb in &b_world_polys {
+                if pa.normal == pb.normal || pa.normal == -pb.normal {
+                    let gap = (pb.verts[0] - pa.verts[0]).dot(pa.normal).abs();
+                    if gap > 0. && gap <= EPS_SNAP && !separated_footprints(pa, pb, EPS_SNAP) {
+                        return None;
+                    }
                 }
             }
         }
     }
+    let contact = separation.is_some();
+    let eps = if contact {
+        SplitTolerance { plane: tol, snap: tol, check_full_plane: true }
+    } else {
+        SplitTolerance { plane: EPS_PLANE, snap: EPS_SNAP, check_full_plane: false }
+    };
     let min = Vec3::new(
         a_raw_aabb.min.x.min(b_raw_aabb.min.x),
         a_raw_aabb.min.y.min(b_raw_aabb.min.y),
@@ -1362,14 +1433,13 @@ pub(in crate::brep::v2) fn try_boolean(
 
     let (a_polys, a_tris, a_aabb) = extract_solid(left, shift)?;
     let (b_polys, b_tris, b_aabb) = extract_solid(right, shift)?;
-    if !a_aabb.overlaps(b_aabb, EPS_SNAP) {
+    if !a_aabb.overlaps(b_aabb, eps.snap) {
         return None;
     }
 
-    let a_cls = split_and_classify(&a_polys, &b_polys, &b_tris)?;
-    let b_cls = split_and_classify(&b_polys, &a_polys, &a_tris)?;
+    let a_cls = split_and_classify(&a_polys, &b_polys, &b_tris, eps)?;
+    let b_cls = split_and_classify(&b_polys, &a_polys, &a_tris, eps)?;
 
-    // Strict interior overlap guard (refuses pure kissing / face-only contacts).
     let mut inter_polys = Vec::new();
     for (p, c) in &a_cls {
         if *c == PolyClass::Inside || *c == PolyClass::CoplanarSame {
@@ -1381,9 +1451,22 @@ pub(in crate::brep::v2) fn try_boolean(
             inter_polys.push(p.clone());
         }
     }
-    let inter_vol = signed_volume(&inter_polys);
-    if !inter_vol.is_finite() || inter_vol <= EPS_VOL {
-        return None;
+    if contact {
+        // Only opposing positive-area patches are weldable. Edge/point
+        // contact leaves two separate manifold solids, not a pinched shell.
+        let opposite_area = |parts: &[(ConvexPoly, PolyClass)]| {
+            areas(parts.iter().filter(|(_, c)| *c == PolyClass::CoplanarOpposite).map(|(p, _)| &p.verts))
+        };
+        let (a, b) = (opposite_area(&a_cls), opposite_area(&b_cls));
+        if a <= EPS_AREA && b <= EPS_AREA {
+            return Some(separated_result(left, right, op, tol));
+        }
+        if a <= EPS_AREA || b <= EPS_AREA {
+            return None;
+        }
+    } else {
+        let inter_vol = signed_volume(&inter_polys);
+        if !inter_vol.is_finite() || inter_vol <= EPS_VOL { return None; }
     }
 
     let mut kept: Vec<ConvexPoly> = Vec::new();
@@ -1428,7 +1511,7 @@ pub(in crate::brep::v2) fn try_boolean(
     }
 
     // Global vertex snapping + T-junction splitting.
-    let mut pool = VertexPool::new();
+    let mut pool = VertexPool::new(eps.snap);
     let raw_rings: Vec<(Vec<usize>, Vec3)> = kept
         .iter()
         .map(|p| {
@@ -1444,7 +1527,7 @@ pub(in crate::brep::v2) fn try_boolean(
 
     let split_rings: Vec<(Vec<usize>, Vec3)> = raw_rings
         .iter()
-        .map(|(r, n)| (split_tjunctions(r, &pool.positions), *n))
+        .map(|(r, n)| (split_tjunctions(r, &pool.positions, eps), *n))
         .filter(|(r, _)| r.len() >= 3)
         .collect();
 
@@ -1454,7 +1537,9 @@ pub(in crate::brep::v2) fn try_boolean(
         let p0 = pool.positions[r[0]];
         if let Some((_, _, grp)) = groups
             .iter_mut()
-            .find(|(gn, gp, _)| gn.dot(*n) > 1. - 1e-9 && (p0 - *gp).dot(*gn).abs() <= 1e-8)
+            .find(|(gn, gp, _)| gn.dot(*n) > 1. - 1e-9
+                && (p0 - *gp).dot(*gn).abs() <= if contact { tol } else { 1e-8 }
+                && (!contact || r.iter().all(|&i| (pool.positions[i] - *gp).dot(*gn).abs() <= tol)))
         {
             grp.push((r, *n));
         } else {
@@ -1483,8 +1568,20 @@ pub(in crate::brep::v2) fn try_boolean(
         .map(|p| p.x.abs().max(p.y.abs()).max(p.z.abs()))
         .fold(0_f64, f64::max);
     let display_tol = 1e-3_f64.max(max_local * 1e-5);
+    let contact_volume = contact.then(|| {
+        (signed_volume(&a_polys) + signed_volume(&b_polys),
+         areas(a_polys.iter().chain(&b_polys).map(|p| &p.verts)))
+    });
     let try_certified = |faces: &[MergedFace], positions: &[Vec3]| -> Option<BrepBodyV2> {
         let candidate = assemble_body(left.id.clone(), common_placement, faces, positions, tol)?;
+        if let Some((expected, area)) = contact_volume {
+            let actual = measure::measure(&candidate).ok()?.volume;
+            // The seam is an equal-volume regularized union, bounded by
+            // the length tolerance applied along its planar supports.
+            if !actual.is_finite() || actual <= 0. || (actual - expected).abs() > 4. * tol * area {
+                return None;
+            }
+        }
         crate::brep::v2::tessellate::tessellate(&candidate, display_tol).ok()?;
         Some(candidate)
     };
@@ -1502,6 +1599,7 @@ pub(in crate::brep::v2) fn try_boolean(
             try_certified(&unmerged, &pool.positions)
         })
         .or_else(|| {
+            if contact { return None; }
             let mut tri_pos = pool.positions.clone();
             let mut tri_faces = Vec::new();
             for (r, n) in &split_rings {
@@ -1598,6 +1696,82 @@ mod tests {
     }
 
     #[test]
+    fn planar_general_two_decimal_sills_do_not_weld_distant_supports() {
+        use crate::brep::v2::{
+            command::{EntityIdV2, KernelCommandV2, KernelOutputV2},
+            session::KernelSessionV2,
+        };
+
+        for (height, sill, angle, expected) in [(3., 0.65, 0., 19.8), (5.6, 0.63, 0., 38.52),
+                                                (3., 0.65, 30_f64.to_radians(), 19.8)] {
+            let (sin, cos) = angle.sin_cos();
+            let rotated = |x, y, z| Vec3::new(cos * x - sin * y, sin * x + cos * y, z);
+            let a = make_box("a", rotated(0.15, 0.23, 0.), angle, 12., 0.6, height);
+            let b = make_box("b", rotated(2.15, -0.77, sill), angle, 1.2, 2., 1.5);
+            let c = make_box("c", rotated(7.15, -0.77, sill), angle, 1., 2., 1.2);
+            let mut live = KernelSessionV2::new("decimal-sills").unwrap();
+            for b in [&a, &b, &c] {
+                live.execute(KernelCommandV2::ImportBrep { archive: serde_json::to_string(b).unwrap() }).unwrap();
+            }
+            let stock = EntityIdV2(a.id.0.clone());
+            let tool = EntityIdV2(c.id.0.clone());
+            let cut = |tool: &BrepBodyV2| KernelCommandV2::Boolean {
+                operation: BooleanOpV2::Difference, left: a.id.clone(), right: tool.id.clone(),
+            };
+            live.execute(cut(&b)).unwrap();
+            let first = live.body(&stock).unwrap().clone();
+            let first_save = live.export_checkpoint_json().unwrap();
+            let rev = live.revision();
+            assert!(matches!(live.execute(cut(&c)).unwrap().output, KernelOutputV2::Edited { .. }));
+            assert_eq!(live.revision(), rev + 1);
+            let body = live.body(&stock).unwrap().clone();
+            assert!(matches!(body.shells.as_slice(), [s] if s.kind == ShellKind::Outer));
+            let measured = measure(&body).unwrap();
+            let expected_area = 2. * (12. * 0.6 + (12. + 0.6) * height) - 0.12;
+            assert!((measured.volume - expected).abs() < 1e-8);
+            assert!((measured.area - expected_area).abs() < 1e-8);
+            if angle == 0. {
+                assert_eq!(body.faces.iter().filter(|f| f.inner_loops.len() == 2).count(), 2);
+            }
+            let (cells, _, _) = extract_solid(&body, Vec3::zero()).unwrap();
+            let cell_areas = cells.iter().map(|p| poly_area_and_normal(&p.verts).0).collect::<Vec<_>>();
+            assert!(cell_areas.iter().all(|a| *a > 0.));
+            assert!((cell_areas.iter().sum::<f64>() - expected_area).abs() < 1e-8);
+            let saved = live.export_checkpoint_json().unwrap();
+            let mut cold = KernelSessionV2::import_checkpoint_json("decimal-sills-cold", &saved).unwrap();
+            assert_eq!(cold.export_checkpoint_json().unwrap(), saved);
+            assert_eq!(cold.body(&stock).unwrap(), &body);
+            cold.execute(KernelCommandV2::Undo {}).unwrap();
+            assert_eq!(cold.body(&stock).unwrap(), &first);
+            cold.execute(KernelCommandV2::Redo {}).unwrap();
+            assert_eq!(cold.body(&stock).unwrap(), &body);
+
+            let inside = BodyId("inside-second-window".into());
+            let inside_entity = EntityIdV2(inside.0.clone());
+            let mut split = KernelSessionV2::import_checkpoint_json("second-sill-split", &first_save).unwrap();
+            assert!(matches!(split.execute(KernelCommandV2::SplitSolid {
+                body: a.id.clone(), cutter: c.id.clone(), inside_body: inside,
+            }).unwrap().output, KernelOutputV2::Edited { .. }));
+            assert_eq!(split.revision(), rev + 1);
+            assert_eq!(split.body(&tool).unwrap(), &c);
+            let outside = split.body(&stock).unwrap().clone();
+            let inside = split.body(&inside_entity).unwrap().clone();
+            assert!((measure(&outside).unwrap().volume - expected).abs() < 1e-8);
+            assert!((measure(&inside).unwrap().volume - 0.72).abs() < 1e-8);
+            let saved = split.export_checkpoint_json().unwrap();
+            let mut reopened = KernelSessionV2::import_checkpoint_json("second-sill-split-cold", &saved).unwrap();
+            assert_eq!(reopened.export_checkpoint_json().unwrap(), saved);
+            reopened.execute(KernelCommandV2::Undo {}).unwrap();
+            assert_eq!(reopened.body(&stock).unwrap(), &first);
+            assert!(reopened.entity(&inside_entity).is_none());
+            reopened.execute(KernelCommandV2::Redo {}).unwrap();
+            assert_eq!(reopened.body(&stock).unwrap(), &outside);
+            assert_eq!(reopened.body(&inside_entity).unwrap(), &inside);
+            assert_eq!(reopened.body(&tool).unwrap(), &c);
+        }
+    }
+
+    #[test]
     fn planar_general_different_height_boxes_tessellate_cleanly() {
         let cases = [
             // Corner overlap with different heights
@@ -1666,10 +1840,55 @@ mod tests {
     }
 
     #[test]
-    fn planar_general_refuses_kissing_and_astronomical_coords() {
+    fn planar_general_welds_full_partial_and_rotated_face_contacts() {
+        let rotate = 30_f64.to_radians();
+        let (s, c) = rotate.sin_cos();
+        let o = Vec3::new(0.15, 0.23, 0.);
+        let offset = o + Vec3::new(c, s, 0.) * 4. + Vec3::new(-s, c, 0.);
+        let cases = [
+            (make_box("a", Vec3::zero(), 0., 4., 4., 4.),
+             make_box("b", Vec3::new(4., 0., 0.), 0., 4., 4., 4.), 16.),
+            (make_box("a", o, 0., 4., 4., 4.),
+             make_box("b", Vec3::new(4.15, 1.23, 0.), 0., 4., 2., 4.), 8.),
+            (make_box("a", Vec3::zero(), 0., 6., 5., 4.),
+             make_box("b", Vec3::new(6., 1., 1.), 0., 2., 2., 2.), 4.),
+            (make_box("a", o, rotate, 4., 4., 4.),
+             make_box("b", offset, rotate, 4., 2., 4.), 8.),
+            (make_box("a", o, 0., 4., 4., 4.),
+             make_box("b", Vec3::new(1.25, 1.15, 4.), rotate, 2., 2., 4.), 4.),
+        ];
+        for (a, b, contact_area) in cases {
+            let am = measure(&a).unwrap();
+            let bm = measure(&b).unwrap();
+            let result = try_boolean(&a, &b, BooleanOpV2::Union, 1e-9).unwrap().unwrap();
+            let [body] = result.bodies.as_slice() else { panic!("connected union required") };
+            assert_eq!(body.id, a.id);
+            assert!(matches!(body.shells.as_slice(), [s] if s.kind == ShellKind::Outer));
+            let union = measure(body).unwrap();
+            assert!((union.volume - am.volume - bm.volume).abs() < 1e-8);
+            assert!((union.area - am.area - bm.area + 2. * contact_area).abs() < 1e-8);
+            assert!(body.faces.iter().all(|f| matches!(f.surface, Surface3D::Plane { .. })));
+            assert!(try_boolean(&a, &b, BooleanOpV2::Intersection, 1e-9).unwrap().unwrap().bodies.is_empty());
+            assert_eq!(try_boolean(&a, &b, BooleanOpV2::Difference, 1e-9).unwrap().unwrap().bodies, [a]);
+        }
+    }
+
+    #[test]
+    fn planar_general_keeps_edge_point_and_resolvable_gap_as_distinct_solids() {
         let a = make_box("a", Vec3::new(0., 0., 0.), 0., 4., 4., 4.);
-        let kiss = make_box("k", Vec3::new(4., 0., 0.), 0., 4., 4., 4.);
-        assert!(try_boolean(&a, &kiss, BooleanOpV2::Union, 1e-9).is_none());
+        for origin in [Vec3::new(4., 4., 0.), Vec3::new(4., 4., 4.), Vec3::new(4.0000001, 0., 0.)] {
+            let b = make_box("b", origin, 0., 4., 4., 4.);
+            let u = try_boolean(&a, &b, BooleanOpV2::Union, 1e-9).unwrap().unwrap();
+            assert_eq!(u.bodies, [a.clone(), b.clone()]);
+            assert!(u.evolution.created.is_empty() && u.evolution.deleted.is_empty());
+            assert!(try_boolean(&a, &b, BooleanOpV2::Intersection, 1e-9).unwrap().unwrap().bodies.is_empty());
+            assert_eq!(try_boolean(&a, &b, BooleanOpV2::Difference, 1e-9).unwrap().unwrap().bodies, [a.clone()]);
+        }
+    }
+
+    #[test]
+    fn planar_general_keeps_precision_and_crossing_gap_guards() {
+        let a = make_box("a", Vec3::new(0., 0., 0.), 0., 4., 4., 4.);
         let far = make_box("f", Vec3::new(2.0_f64.powi(58), 0., 0.), 0., 4., 4., 4.);
         assert!(try_boolean(&a, &far, BooleanOpV2::Union, 1e-9).is_none());
         let l = make_box("l", Vec3::new(0., 0., 1.), 0., 8., 1., 4.);

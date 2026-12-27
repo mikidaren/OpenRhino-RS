@@ -447,7 +447,7 @@ fn solve_linear_system(matrix: Vec<Vec<f64>>, rhs: &[Vec3]) -> NurbsResult<Vec<V
         .collect())
 }
 
-/// `count` points on `curve` at uniform arc length. With
+/// `count` points on `curve` at equal linear or approximate curved lengths. With
 /// `distinct_closed` the points are the distinct points around
 /// the loop (the last is not a repeat of the first); otherwise
 /// both ends are included.
@@ -463,19 +463,33 @@ fn arc_length_resample(curve: &NurbsCurve, count: usize, distinct_closed: bool) 
     let mut dense = Vec::with_capacity(DENSE + 1);
     let mut cumulative = Vec::with_capacity(DENSE + 1);
     let mut total = 0.0;
-    let mut previous: Option<Vec3> = None;
-    for i in 0..=DENSE {
-        let u = lo + (hi - lo) * i as f64 / DENSE as f64;
+    let mut push = |u| {
         let point = curve.evaluate(u);
-        if let Some(prev) = previous {
-            total += prev.distance(point);
+        if let Some(&(_, previous)) = dense.last() {
+            total += point.distance(previous);
         }
-        previous = Some(point);
-        dense.push(point);
+        dense.push((u, point));
         cumulative.push(total);
+    };
+    // Build the length table in the source knot spans. Nonzero degree-one
+    // spans are straight even with rational weights, so their endpoints
+    // give the actual polygon length. Give each curved span interior samples
+    // even if it occupies a minute part of the total knot domain.
+    let domain_knots = &curve.knots[curve.degree..=curve.control_points.len()];
+    for span in domain_knots.windows(2).filter(|k| k[1] > k[0]) {
+        let width = span[1] - span[0];
+        let samples = if curve.degree == 1 {
+            1
+        } else {
+            ((width / (hi - lo) * DENSE as f64).ceil() as usize).max(4)
+        };
+        for i in 0..samples {
+            push(width.mul_add(i as f64 / samples as f64, span[0]));
+        }
     }
+    push(hi);
     if !total.is_finite() || total <= 1e-300 {
-        return vec![dense[0]; count];
+        return vec![dense[0].1; count];
     }
     let mut result = Vec::with_capacity(count);
     let mut segment = 0usize;
@@ -491,7 +505,7 @@ fn arc_length_resample(curve: &NurbsCurve, count: usize, distinct_closed: bool) 
             segment += 1;
         }
         if segment + 1 >= dense.len() {
-            result.push(dense[dense.len() - 1]);
+            result.push(dense[dense.len() - 1].1);
         } else {
             let seg_len = cumulative[segment + 1] - cumulative[segment];
             let t = if seg_len > 0.0 {
@@ -499,7 +513,17 @@ fn arc_length_resample(curve: &NurbsCurve, count: usize, distinct_closed: bool) 
             } else {
                 0.0
             };
-            result.push(dense[segment].lerp(dense[segment + 1], t));
+            let (u, a) = dense[segment];
+            let (v, b) = dense[segment + 1];
+            result.push(if t == 0. {
+                a
+            } else if t == 1. {
+                b
+            } else if curve.degree == 1 {
+                a.lerp(b, t)
+            } else {
+                curve.evaluate((v - u).mul_add(t, u))
+            });
         }
     }
     result

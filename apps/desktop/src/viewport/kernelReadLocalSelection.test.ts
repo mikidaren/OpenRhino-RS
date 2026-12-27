@@ -65,3 +65,25 @@ it("uses the bounded edge halo outside the silhouette without stealing foregroun
   const overlap=setup({...cache,edges:[[0,0,0],[1,0,0],[.1,0,0],[.9,0,0]],edgeSegmentIds:["long","short"]});
   expect(overlap.hit(.5,-.02,[],.04)).toBeUndefined();overlap.d.dispose();
 });
+
+it("keeps same-root face and edge local while simultaneously highlighting a different whole-body root",()=>{
+  const other:KernelRenderCacheV2={...cache,bodyId:"other",placement:{...placement,origin:{x:4,y:0,z:0}}};
+  const view={...lease,caches:[cache,other],unavailable:[],undoDepth:0,redoDepth:0};
+  const display=new KernelReadDisplay();display.sync(undefined,view);
+  const binding=bindKernelViewportV2(view,()=>view);
+  const face=binding.resolve(cache,"face",0)!,edge=binding.resolve(cache,"edge",1)!;
+  const sameRoot=binding.resolveBody(cache)!,otherRoot=binding.resolveBody(other)!;
+  const source=display.renderSurface("box")!,otherSurface=display.renderSurface("other")!;
+  const sourceWire=source.parent!.children.find(o=>o instanceof T.LineSegments) as T.LineSegments;
+  const otherWire=otherSurface.parent!.children.find(o=>o instanceof T.LineSegments) as T.LineSegments;
+  const original=[source.material,sourceWire.material,otherSurface.material,otherWire.material];
+  for(const component of [face,edge]){
+    display.setExactSelectionV2(view,component,{bodies:[sameRoot,otherRoot],curves:[]},"subObject");
+    expect([source.material,sourceWire.material]).toEqual(original.slice(0,2));
+    expect(otherSurface.material).not.toBe(original[2]);expect(otherWire.material).not.toBe(original[3]);
+    expect(source.parent!.getObjectByName("exact-selected-"+component.kind)).toBeDefined();
+    display.setExactSelectionV2(view);
+    expect([source.material,sourceWire.material,otherSurface.material,otherWire.material]).toEqual(original);
+  }
+  display.dispose();
+});

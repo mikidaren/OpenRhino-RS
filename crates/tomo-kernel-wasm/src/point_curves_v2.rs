@@ -4,7 +4,7 @@
 use serde::Deserialize;
 use tomo_geom::Vec3;
 use tomo_nurbs::brep::v2::command::{EntityIdV2, KernelCommandV2};
-use tomo_nurbs::NurbsCurve;
+use tomo_nurbs::{ControlPoint, NurbsCurve};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -16,15 +16,15 @@ pub(crate) enum Mode {
 pub(crate) fn prepare(
     id: EntityIdV2, points: Vec<Vec3>, mode: Mode, degree: Option<usize>, closed: bool,
 ) -> Result<KernelCommandV2, String> {
-    let minimum = if closed { 3 } else { 2 };
-    if !(minimum..=64).contains(&points.len())
+    // Two distinct controls can form a periodic degree-one curve.
+    if !(2..=64).contains(&points.len())
         || points.iter().any(|p| ![p.x,p.y,p.z].iter().all(|v| v.is_finite()))
         || points.windows(2).any(|w| !w[0].distance(w[1]).is_finite() || w[0].distance(w[1]) <= 1e-9)
         || points.first().zip(points.last()).is_some_and(|(a,b)| a.distance(*b) <= 1e-9)
     {
         return Err("Supply distinct finite consecutive points (64 maximum); use Close for the seam.".into());
     }
-    let (degree, knots, controls) = match mode {
+    let (degree, mut knots, mut controls) = match mode {
         Mode::Controls => {
             let n = points.len();
             let degree = degree.unwrap_or(3.min(n-1));
@@ -72,7 +72,28 @@ pub(crate) fn prepare(
             (degree,knots,controls)
         }
     };
+    if closed {
+        let clamped = clamp_periodic_seam(degree, &controls)?;
+        knots = clamped.knots;
+        controls = clamped.control_points.into_iter()
+            .map(|p| [p.pos.x,p.pos.y,p.pos.z,p.weight]).collect();
+    }
     Ok(KernelCommandV2::NurbsCurve { id, degree, knots, controls, closed })
+}
+
+/// Extend one span each way so Boehm insertion can clamp the original seam
+/// without changing the period, authored locus, or degree.
+fn clamp_periodic_seam(degree: usize, controls: &[[f64; 4]]) -> Result<NurbsCurve, String> {
+    let period = controls.len() - degree;
+    let extended = (0..controls.len()+2).map(|i| {
+        let [x,y,z,w] = controls[(i+period-1)%period];
+        ControlPoint::new(Vec3::new(x,y,z), w)
+    }).collect::<Vec<_>>();
+    let knots = (0..extended.len()+degree+1)
+        .map(|i| i as f64 - degree as f64 - 1.).collect();
+    NurbsCurve::new(degree, knots, extended, false)
+        .and_then(|curve| curve.subcurve(0., period as f64))
+        .map_err(|e| e.to_string())
 }
 
 fn uniform_periodic_knots(degree: usize, control_count: usize) -> Vec<f64> {
@@ -102,7 +123,7 @@ pub(crate) fn preview(raw: &str) -> String {
             prepare(EntityIdV2("point-curve-preview".into()), input.points, input.mode, input.degree, input.closed)?
         else { return Err("Unexpected point-curve preparation.".into()); };
         let curve = NurbsCurve::new(degree, knots, controls.into_iter().map(|[x,y,z,w]|
-            tomo_nurbs::ControlPoint::new(Vec3::new(x,y,z),w)).collect(), closed)
+            ControlPoint::new(Vec3::new(x,y,z),w)).collect(), closed)
             .map_err(|e| e.to_string())?;
         let points = curve.to_polyline_curve(65).points;
         if points.iter().any(|p| ![p.x,p.y,p.z].iter().all(|v|v.is_finite())) {

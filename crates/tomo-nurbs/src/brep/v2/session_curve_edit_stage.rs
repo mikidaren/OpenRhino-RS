@@ -4,6 +4,28 @@ use super::*;
 mod pick;
 #[path = "session_curve_fillet_drag.rs"]
 mod fillet_drag;
+#[path = "session_curve_regions.rs"]
+mod curve_regions;
+
+fn native_polyline_ring(curve: &NurbsCurve) -> bool {
+    curve.closed
+        && curve.degree == 1
+        && (4..=LIMIT).contains(&curve.control_points.len())
+        && curve.control_points.iter().all(|p| p.weight == 1.)
+        && curve.control_points.first() == curve.control_points.last()
+        && curve.knots.windows(2).enumerate().all(|(i, k)| {
+            if i == 0 || i + 2 == curve.knots.len() {
+                k[0] == k[1]
+            } else {
+                k[0] < k[1]
+            }
+        })
+}
+
+enum BooleanOutputChart {
+    Exact(Chart),
+    Rectangle(RectangleBooleanChart),
+}
 
 struct Staged<'a> {
     session: &'a KernelSessionV2,
@@ -66,19 +88,7 @@ impl Staged<'_> {
     fn rings(&self, ids: &[EntityIdV2], chart: &Chart) -> Result<Vec<ExactCurve2D>> {
         if let [id] = ids {
             if let Curve3D::NurbsCurve { curve } = self.source(id)? {
-                if curve.closed
-                    && curve.degree == 1
-                    && (4..=LIMIT).contains(&curve.control_points.len())
-                    && curve.control_points.iter().all(|p| p.weight == 1.)
-                    && curve.control_points.first() == curve.control_points.last()
-                    && curve.knots.windows(2).enumerate().all(|(i, k)| {
-                        if i == 0 || i + 2 == curve.knots.len() {
-                            k[0] == k[1]
-                        } else {
-                            k[0] < k[1]
-                        }
-                    })
-                {
+                if native_polyline_ring(curve) {
                     let uv = curve
                         .control_points
                         .iter()
@@ -99,6 +109,32 @@ impl Staged<'_> {
         }
         self.chain(ids, chart)
     }
+    fn native_rectangle_vertices(&self, ids: &[EntityIdV2]) -> Result<Option<[Vec3; 4]>> {
+        if let [id] = ids {
+            if let Curve3D::NurbsCurve { curve } = self.source(id)? {
+                if native_polyline_ring(curve) && curve.control_points.len() == 5 {
+                    let p = &curve.control_points;
+                    return Ok(Some([p[0].pos, p[1].pos, p[2].pos, p[3].pos]));
+                }
+            }
+        }
+        let [a, b, c, d] = ids else {
+            return Ok(None);
+        };
+        let mut starts = [Vec3::zero(); 4];
+        let mut ends = [Vec3::zero(); 4];
+        for (i, id) in [a, b, c, d].into_iter().enumerate() {
+            let Curve3D::Line { start, end } = self.source(id)? else {
+                return Ok(None);
+            };
+            starts[i] = *start;
+            ends[i] = *end;
+        }
+        Ok((0..4)
+            .all(|i| ends[i] == starts[(i + 1) % 4])
+            .then_some(starts))
+    }
+
     fn corner_lines(
         &self,
         ids: &[EntityIdV2],
@@ -251,46 +287,216 @@ impl Staged<'_> {
         Ok(())
     }
 
+    fn chamfer_picked(&mut self, incoming: EntityIdV2, outgoing: EntityIdV2, connector: EntityIdV2,
+                      picks: [Vec3; 2], setbacks: [f64; 2], extend: bool, connector_only: bool) -> Result<()> {
+        if incoming == outgoing || setbacks.iter().any(|d| !d.is_finite() || *d <= 0.) {
+            return Err(invalid("choose two distinct lines and positive chamfer distances"));
+        }
+        let ends = |id| match self.source(id)? {
+            Curve3D::Line { start, end } => Ok((*start, *end)),
+            _ => Err(invalid("choose two straight lines for this chamfer")),
+        };
+        let (a0, a1) = ends(&incoming)?;
+        let (b0, b1) = ends(&outgoing)?;
+        let u = (a1 - a0) * (1. / distance(a0, a1)?);
+        let v = (b1 - b0) * (1. / distance(b0, b1)?);
+        let cross = u.cross(v);
+        let sin = distance(Vec3::zero(), cross)?;
+        if sin == 0. { return Err(invalid("parallel lines have no chamfer corner")); }
+        let n = cross * (1. / sin);
+        let delta = b0 - a0;
+        let sa = delta.cross(v).dot(n) / sin;
+        let sb = delta.cross(u).dot(n) / sin;
+        let ca = a0 + u * sa;
+        let cb = b0 + v * sb;
+        if distance(ca, cb)? > GEOMETRY_TOLERANCE {
+            return Err(invalid("line supports do not meet; choose two coplanar lines"));
+        }
+        let trim = |start: Vec3, end: Vec3, dir: Vec3, offset: f64, corner: Vec3, pick: Vec3, setback: f64| {
+            let side = (pick - corner).dot(dir);
+            if !side.is_finite() || side.abs() <= GEOMETRY_TOLERANCE {
+                return Err(invalid("pick a retained side away from the support intersection"));
+            }
+            if !extend && (offset < -GEOMETRY_TOLERANCE || offset > distance(start, end)? + GEOMETRY_TOLERANCE) {
+                return Err(invalid("the corner lies beyond an endpoint; enable line extension"));
+            }
+            let at = corner + dir * setback.copysign(side);
+            let (start, end) = if side < 0. { (start, at) } else { (at, end) };
+            if !((end - start).dot(dir) > 0.) {
+                return Err(invalid("chamfer distance consumes the retained end; enter a smaller distance"));
+            }
+            if (distance(corner, at)? - setback).abs() > GEOMETRY_TOLERANCE ||
+               distance(Vec3::zero(), (at - corner).cross(dir))? > GEOMETRY_TOLERANCE {
+                return Err(invalid("chamfer distance cannot be represented at model precision"));
+            }
+            Ok((Curve3D::Line { start, end }, at))
+        };
+        let (a, start) = trim(a0, a1, u, sa, ca, picks[0], setbacks[0])?;
+        let (b, end) = trim(b0, b1, v, sb, cb, picks[1], setbacks[1])?;
+        let owner = if self.session.document_graph().is_some() {
+            Some(self.chamfer_connector_owner(&incoming, &outgoing)?)
+        } else { None };
+        if !connector_only {
+            self.replace(incoming, a)?;
+            self.replace(outgoing, b)?;
+        }
+        self.create(connector.clone(), Curve3D::Line { start, end })?;
+        if let Some(owner) = owner { self.add_linked_pick(&owner, connector, false)?; }
+        Ok(())
+    }
+
+    fn rebuild_curves(&mut self, sources: Vec<EntityIdV2>, count: usize, degree: usize) -> Result<()> {
+        if sources.is_empty() || !(1..=7).contains(&degree) || count <= degree ||
+            count.saturating_mul(count).saturating_mul(sources.len()) > session_batch_types::MAX_BATCH_WORK {
+            return Err(invalid("Rebuild needs Count greater than Degree (1–7) and a bounded solve"));
+        }
+        self.session.check_exact_edit_access(&sources)?;
+        for id in sources {
+            let original = match self.source(&id)? {
+                Curve3D::Line { start, end } => NurbsCurve::line(*start, *end),
+                Curve3D::Arc { frame, radius, angles } => NurbsCurve::arc_on_plane(*frame, *radius,
+                    angles.min.to_degrees(), angles.max.to_degrees()).map_err(BrepV2Error::from)?,
+                Curve3D::Circle { frame, radius } => NurbsCurve::circle_on_plane(*frame, *radius).map_err(BrepV2Error::from)?,
+                Curve3D::Ellipse { frame, radius_x, radius_y } => {
+                    let mut unit = NurbsCurve::circle_on_plane(Plane::xy(), 1.).map_err(BrepV2Error::from)?;
+                    for cp in &mut unit.control_points {
+                        cp.pos = frame.point_at(cp.pos.x * *radius_x, cp.pos.y * *radius_y);
+                    }
+                    unit
+                }
+                Curve3D::NurbsCurve { curve } => curve.clone(),
+            };
+            let closed = original.closed;
+            // An endpoint-clamped rebuild honors the requested stored pole count.
+            // On a closed source the duplicate seam is included in Count; no extra
+            // periodic controls are silently added, and this fit does not promise G1 at the seam.
+            let mut source = original;
+            source.closed = false;
+            let mut rebuilt = crate::nurbs_rebuild_curve(&source, degree, count).map_err(BrepV2Error::from)?;
+            if closed {
+                let seam = rebuilt.control_points[0];
+                let end = rebuilt.control_points.last_mut().ok_or_else(|| invalid("empty rebuilt curve"))?;
+                if distance(seam.pos, end.pos)? > GEOMETRY_TOLERANCE {
+                    return Err(invalid("rebuilt curve cannot close at the source seam"));
+                }
+                *end = seam;
+                rebuilt.closed = true;
+            }
+            self.replace(id, Curve3D::NurbsCurve { curve: rebuilt })?;
+        }
+        Ok(())
+    }
+
+    fn move_curve_control(&mut self, id: EntityIdV2, index: usize, point: Vec3) -> Result<()> {
+        self.session.check_exact_edit_access(std::slice::from_ref(&id))?;
+        let Curve3D::NurbsCurve { curve } = self.source(&id)? else {
+            return Err(invalid("control edit requires a standalone NURBS curve"));
+        };
+        let mut curve = curve.clone();
+        let n = curve.control_points.len();
+        if index >= n {
+            return Err(invalid("curve control index is out of range"));
+        }
+        if curve.closed {
+            let p = curve.degree;
+            let (a,b) = curve.domain();
+            if curve.knots[..=p].iter().all(|&k| k == a) && curve.knots[n..].iter().all(|&k| k == b) {
+                if index == 0 || index == n-1 {
+                    curve.control_points[0].pos = point;
+                    curve.control_points[n-1].pos = point;
+                }
+            } else {
+                // Periodic controls are duplicated in the authored basis.
+                // Move the other occurrence of the same pole, not its weight.
+                let shift = n-p;
+                if shift <= p || curve.control_points[..p] != curve.control_points[shift..] {
+                    return Err(invalid("closed curve has no identifiable control seam"));
+                }
+                if index < p {
+                    curve.control_points[index+shift].pos = point;
+                } else if index >= shift {
+                    curve.control_points[index-shift].pos = point;
+                }
+            }
+        }
+        curve.control_points[index].pos = point;
+        self.replace(id, Curve3D::NurbsCurve { curve })
+    }
+
     fn prepare(&mut self, op: KernelCurveEditV2) -> Result<()> {
         use KernelCurveEditV2::*;
         match op {
+            MoveCurveControl { curve, index, point } => self.move_curve_control(curve, index, point),
+            RebuildCurves { sources, count, degree } => self.rebuild_curves(sources, count, degree),
             Offset2d {
                 curve,
                 chart,
                 distance,
             } => {
-                let chart = Chart::new(chart)?;
-                let c = chart.planar(self.source(&curve)?)?;
-                self.replace(curve, chart.spatial(c.offset(distance)?)?)
+                let source = self.source(&curve)?;
+                let edited = match *source {
+                    Curve3D::Line { start, end } => {
+                        let chart = UnaryChart::for_line(chart, start, end)?;
+                        if distance == 0. {
+                            source.clone()
+                        } else {
+                            let line = chart.line(start, end)?;
+                            chart.spatial_line(crate::brep::v2::curve_2d::offset_curve_2d(line, distance)?)?
+                        }
+                    }
+                    Curve3D::Circle { frame, radius } | Curve3D::Arc { frame, radius, .. } => {
+                        let sense = conic_sense(chart, &frame)?;
+                        let next = radius - sense * distance;
+                        if distance != 0. && next == radius {
+                            return Err(unsupported("offset radius change is not representable"));
+                        }
+                        conic_with_radius(source, next)?
+                    }
+                    _ => {
+                        let chart = Chart::new(chart)?;
+                        chart.spatial(chart.planar(source)?.offset(distance)?)?
+                    }
+                };
+                self.replace(curve, edited)
             }
-            Trim2d {
-                curve,
-                chart,
-                from,
-                to,
-            } => {
-                let chart = Chart::new(chart)?;
-                let c = chart.planar(self.source(&curve)?)?;
+            Trim2d { curve, chart, from, to } => {
                 if !from.is_finite() || !to.is_finite() || from >= to {
                     return Err(invalid("trim expects an increasing finite source interval"));
                 }
-                // Curve2D keeps its range in positively-oriented chart
-                // angles, even for a reversed traversal. The command speaks
-                // the source frame's authored parameter, not those chart angles.
-                let (from, to) = match &c {
-                    ExactCurve2D::Primitive(
-                        Curve2D::Circle {
-                            sense: CurveSense2D::Reversed,
-                            ..
+                let source = self.source(&curve)?;
+                let edited = match *source {
+                    Curve3D::Line { start, end } => {
+                        let chart = UnaryChart::for_line(chart, start, end)?;
+                        let line = chart.line(start, end)?;
+                        let Curve3D::Line { start: a, end: b } = chart.spatial_line(
+                            crate::brep::v2::curve_2d::trim_curve_2d(line, from, to)?
+                        )? else { unreachable!("unary line solver") };
+                        Curve3D::Line {
+                            start: if from == 0. { start } else { a },
+                            end: if to == 1. { end } else { b },
                         }
-                        | Curve2D::Arc {
-                            sense: CurveSense2D::Reversed,
-                            ..
-                        },
-                    ) => Chart::reverse_interval(from, to)?,
-                    _ => (from, to),
+                    }
+                    Curve3D::Circle { frame, radius } | Curve3D::Arc { frame, radius, .. } => {
+                        conic_sense(chart, &frame)?;
+                        let (lo, hi) = match *source {
+                            Curve3D::Arc { angles, .. } => (angles.min, angles.max),
+                            _ => (0., TAU),
+                        };
+                        if from < lo || to > hi {
+                            return Err(invalid("trim interval is outside the source support"));
+                        }
+                        if matches!(source, Curve3D::Circle { .. }) && from == lo && to == hi {
+                            source.clone()
+                        } else {
+                            Curve3D::Arc { frame, radius, angles: ParameterRange { min: from, max: to } }
+                        }
+                    }
+                    _ => {
+                        let chart = Chart::new(chart)?;
+                        chart.spatial(chart.planar(source)?.trim(from, to)?)?
+                    }
                 };
-                self.replace(curve, chart.spatial(c.trim(from, to)?)?)
+                self.replace(curve, edited)
             }
             Fillet2d {
                 incoming,
@@ -326,6 +532,9 @@ impl Staged<'_> {
                 self.create(result, curve)
             }
             Fillet2dDirected {
+                incoming, outgoing, connector, radius, retained_picks: Some(picks), connector_only, ..
+            } => self.fillet_arcs_picked(incoming, outgoing, connector, radius, picks, connector_only),
+            Fillet2dDirected {
                 incoming,
                 outgoing,
                 connector,
@@ -335,7 +544,11 @@ impl Staged<'_> {
                 reverse_incoming,
                 reverse_outgoing,
                 engineering,
-            } if engineering => self.fillet_drag(incoming, outgoing, connector, radius, extend, reverse_incoming, reverse_outgoing, chart),
+                retained_picks: None,
+                connector_only,
+            } if engineering => self.fillet_drag(incoming, outgoing, connector, radius, extend, reverse_incoming, reverse_outgoing, chart, connector_only),
+            Fillet2dDirected { connector_only: true, .. } =>
+                Err(invalid("connector-only fillet needs an engineering line or retained-side conic pick")),
             Fillet2dDirected { incoming, outgoing, connector, chart, radius, extend, reverse_incoming, reverse_outgoing, .. } => self.corner(incoming, outgoing, connector, Chart::new(chart)?, false, |a, b| {
                 let mut out = fillet_directed_lines_2d(
                     if reverse_incoming { a.reversed() } else { a },
@@ -345,6 +558,11 @@ impl Staged<'_> {
                 if reverse_outgoing { out.outgoing = out.outgoing.reversed(); }
                 Ok(out)
             }),
+            Chamfer2dDirected { incoming, outgoing, connector, first_setback, second_setback,
+                extend, retained_picks: Some(picks), connector_only, .. } =>
+                self.chamfer_picked(incoming, outgoing, connector, picks, [first_setback, second_setback], extend, connector_only),
+            Chamfer2dDirected { connector_only: true, .. } =>
+                Err(invalid("connector-only chamfer needs retained-side picks")),
             Chamfer2dDirected {
                 incoming,
                 outgoing,
@@ -353,6 +571,8 @@ impl Staged<'_> {
                 first_setback,
                 second_setback,
                 extend,
+                retained_picks: None,
+                connector_only: false,
             } => self.corner(incoming, outgoing, connector, Chart::new(chart)?, true, |a, b| {
                 chamfer_directed_lines_2d(a, b, first_setback, second_setback, extend)
             }),
@@ -507,21 +727,19 @@ impl Staged<'_> {
                 chart,
                 pick,
                 additional_picks,
+                world_picks,
                 output_prefix,
-            } => self.trim_picked(
-                curve,
-                cutters,
-                Chart::new(chart)?,
-                pick,
-                additional_picks,
-                output_prefix,
-            ),
+            } => {
+                let picks = std::iter::once(pick).chain(additional_picks).collect();
+                self.trim_picked(curve, cutters, chart, picks, world_picks, output_prefix)
+            },
             ExtendPicked {
                 curve,
                 cutters,
                 chart,
                 pick,
-            } => self.extend_picked(curve, cutters, Chart::new(chart)?, pick),
+                world_pick,
+            } => self.extend_picked(curve, cutters, chart, pick, world_pick),
             OffsetPicked {
                 curve,
                 chart,
@@ -531,7 +749,7 @@ impl Staged<'_> {
                 output_prefix,
             } => self.offset_picked(
                 curve,
-                Chart::new(chart)?,
+                chart,
                 pick,
                 distance,
                 both_sides,
@@ -563,6 +781,8 @@ impl Staged<'_> {
                     .collect::<Result<Vec<_>>>()?;
                 self.regions(room_regions_2d(&input)?, results, &chart)
             }
+            CurveBooleanRegions { sources, picks, chart, combine, output_prefix, layer, delete_input } =>
+                self.curve_boolean_regions(sources, picks, chart, combine, output_prefix, layer, delete_input),
             CurveBoolean2d {
                 left,
                 right,
@@ -570,17 +790,39 @@ impl Staged<'_> {
                 chart,
                 mode,
             } => {
-                let chart = Chart::new(chart)?;
                 let mode = match mode {
                     KernelCurveBooleanOpV2::Union => CurveBoolean2D::Union,
                     KernelCurveBooleanOpV2::Difference => CurveBoolean2D::Difference,
                     KernelCurveBooleanOpV2::Intersection => CurveBoolean2D::Intersection,
                 };
-                let rows = exact_curve_boolean_2d(
-                    &self.rings(&left, &chart)?,
-                    &self.rings(&right, &chart)?,
-                    mode,
-                )?;
+                let exact: Result<_> = (|| {
+                    let chart = Chart::new(chart)?;
+                    let rows = exact_curve_boolean_2d(
+                        &self.rings(&left, &chart)?,
+                        &self.rings(&right, &chart)?,
+                        mode,
+                    )?;
+                    Ok((rows, chart))
+                })();
+                let (rows, output_chart) = match exact {
+                    Ok((rows, chart)) => (rows, BooleanOutputChart::Exact(chart)),
+                    Err(failure @ KernelSessionErrorV2::Geometry(
+                        BrepV2Error::UnsupportedGeometry { .. },
+                    )) => {
+                        let (Some(left), Some(right)) = (
+                            self.native_rectangle_vertices(&left)?,
+                            self.native_rectangle_vertices(&right)?,
+                        ) else {
+                            return Err(failure);
+                        };
+                        let plane = RectangleBooleanChart::new(chart, left)?;
+                        let (left, bounds) = plane.rectangle(left, None)?;
+                        let (right, _) = plane.rectangle(right, Some(bounds))?;
+                        let rows = exact_curve_boolean_2d(&left, &right, mode)?;
+                        (rows, BooleanOutputChart::Rectangle(plane))
+                    }
+                    Err(failure) => return Err(failure),
+                };
                 if results.len() != rows.len() {
                     return Err(invalid(
                         "result region ID count does not match exact Boolean output",
@@ -591,7 +833,13 @@ impl Staged<'_> {
                         return Err(invalid("hole ID count does not match exact Boolean output"));
                     }
                     let ring = |p: Vec<Curve2D>| {
-                        chart.line_chain(p.into_iter().map(Into::into).collect(), true)
+                        let p = p.into_iter().map(Into::into).collect();
+                        match &output_chart {
+                            BooleanOutputChart::Exact(chart) => chart.line_chain(p, true),
+                            BooleanOutputChart::Rectangle(chart) => {
+                                lifted_line_chain(p, true, |p| chart.lift(p))
+                            }
+                        }
                     };
                     self.create(ids.outer, ring(row.outer)?)?;
                     for (hole, id) in row.holes.into_iter().zip(ids.holes) {
@@ -656,7 +904,7 @@ impl KernelSessionV2 {
         // geometry-only records would bypass ordinary document guards.
         if self.document.is_some() && edits.len() != 1
             && edits.iter().any(|e| matches!(e,
-                KernelCurveEditV2::Fillet2dDirected { engineering: true, .. } | KernelCurveEditV2::Chamfer2d { .. } | KernelCurveEditV2::Chamfer2dDirected { .. }))
+                KernelCurveEditV2::CurveBooleanRegions { .. } | KernelCurveEditV2::Fillet2dDirected { engineering: true, .. } | KernelCurveEditV2::Fillet2dDirected { retained_picks: Some(_), .. } | KernelCurveEditV2::Chamfer2d { .. } | KernelCurveEditV2::Chamfer2dDirected { .. }))
         {
             return Err(unsupported("authored corner requires a single atomic edit"));
         }

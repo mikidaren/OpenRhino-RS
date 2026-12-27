@@ -129,7 +129,7 @@ export const RHINO_MENUS:readonly MenuSpec[]=[
     group("circle","圆(C)","Circle",cmd("圆","Circle","Circle")),group("arc","圆弧(A)","Arc",cmd("圆弧","Arc","Arc")),
     group("ellipse","椭圆(E)","Ellipse",cmd("椭圆","Ellipse","Ellipse")),
     planned("抛物线(R)","Parabola"),planned("双曲线(H)","Hyperbola"),planned("悬链线(A)","Catenary"),
-    planned("圆锥线(N)","Conic"),planned("弹簧线(X)","Spiral"),cmd("螺旋线(S)","Helix","Helix","P1"),sep,
+    planned("圆锥线(N)","Conic"),cmd("弹簧线(X)","Spiral","Spiral","P1"),cmd("螺旋线(S)","Helix","Helix","P1"),sep,
     group("extend","延伸曲线(D)","Extend Curve",cmd("延伸","Extend","Extend")),
     cmd("曲线圆角(F)","Fillet Curves","Fillet"),cmd("全部圆角(F)","Fillet Corners","FilletCorners"),
     cmd("曲线斜角(H)","Chamfer Curves","Chamfer"),cmd("连接曲线(U)","Connect Curves","Connect"),

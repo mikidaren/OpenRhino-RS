@@ -28,13 +28,13 @@ const unsignedZero=(a:Pt):Pt=>a.map(n=>n===0?0:n) as Pt;
 const finite=(a:Pt)=>a.length===3&&a.every(Number.isFinite);
 function length(a:Pt){const n=norm(a);return Number.isFinite(n)&&n>eps?n:undefined;}
 function unit(a:Pt){const n=length(a);return n===undefined?undefined:mul(a,1/n);}
-function coordinate(text:string,ctx:Context,previous:Pt):Pt|undefined {
+function coordinate(text:string,ctx:Context,previous:Pt,barePair=true):Pt|undefined {
   const prefix=/^([wr])\s*/i.exec(text)?.[1].toLowerCase();
   const pieces=text.slice(prefix?.length??0).split(",");
-  if(pieces.length!==3)return;
+  if(pieces.length!==3&&!(pieces.length===2&&(prefix||barePair)))return;
   const values=pieces.map(p=>parseModelLength(p.trim(),ctx.units));
   if(values.some(n=>n===null||!Number.isFinite(n)))return;
-  const [x,y,z]=values as Pt;
+  const [x,y,z=0]=values as Pt;
   if(prefix==="w")return [x,y,z];
   const {origin,xAxis,yAxis}=ctx.plane;
   const normal=cross(xAxis,yAxis);
@@ -124,7 +124,8 @@ export function startPlaneV2(raw:string,ctx:Context):Draft|undefined {
   if(!xHat||!up||!yHat)return;
   function planeCoordinate(text:string,a:Pt):Pt|undefined {
     const trimmed=text.trim();
-    const p=coordinate(trimmed,ctx,a);
+    // The opposite corner also accepts an unprefixed width/height pair.
+    const p=coordinate(trimmed,ctx,a,false);
     if(p)return p;
     const pieces=trimmed.split(",");
     if(pieces.length!==2)return;

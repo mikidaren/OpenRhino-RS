@@ -1,0 +1,411 @@
+import * as T from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import type { PaneState } from "../viewport/cameraController";
+import { Surfaces, type Source } from "./scene";
+
+interface GPU {
+  upload(vertices: Float32Array, solid: number, tiles: Float32Array): void;
+  environment(w: number, h: number, data: Uint8Array, atlas: Uint8Array): void;
+  draw(w: number, h: number, params: Float32Array, moving: boolean): void;
+  free(): void;
+}
+interface Module {
+  default(): Promise<unknown>;
+  open(canvas: HTMLCanvasElement, webgpu: boolean): Promise<GPU>;
+}
+let loading: Promise<Module> | undefined;
+export async function start(canvas: HTMLCanvasElement) {
+  const url = import.meta.env.BASE_URL + "tomo-render/tomo_render.js";
+  const mod = await (loading ??= import(/* @vite-ignore */ url).then(async (m: Module) => {
+    await m.default();
+    return m;
+  }));
+  // Use the GL path for software-only adapters so modeling and rendering
+  // share the browser compositor instead of starting a software Vulkan device.
+  const web = navigator as Navigator & {
+    gpu?: {
+      requestAdapter(options: { powerPreference: string }): Promise<{
+        info?: { isFallbackAdapter?: boolean };
+        isFallbackAdapter?: boolean;
+      } | null>;
+    };
+  };
+  const adapter = await web.gpu?.requestAdapter({ powerPreference: "high-performance" });
+  return mod.open(canvas, !!adapter && !(adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter));
+}
+export type CameraSource = (preset?: PaneState["preset"]) => PaneState | undefined;
+export type Shot = {
+  eye: [number, number, number];
+  target: [number, number, number];
+  mm: number;
+  vertical: boolean;
+  ev: number;
+  altitude: number;
+  azimuth: number;
+  aperture: number;
+  focus: number;
+};
+const z = new T.Vector3(0, 0, 1);
+const toGPU = new T.Matrix4().set(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
+const project = (c: T.Camera) => toGPU.clone().multiply(c.projectionMatrix).multiply(c.matrixWorldInverse);
+export function lens(camera: T.PerspectiveCamera, eye: T.Vector3, target: T.Vector3, vertical: boolean) {
+  const forward = target.clone().sub(eye);
+  const horizontal = Math.hypot(forward.x, forward.y);
+  camera.position.copy(eye);
+  camera.up.copy(z);
+  camera.updateProjectionMatrix();
+  if (vertical && horizontal > 1e-5) {
+    camera.lookAt(target.x, target.y, eye.z);
+    camera.projectionMatrix.elements[9] = (camera.projectionMatrix.elements[5] * forward.z) / horizontal;
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+  } else camera.lookAt(target);
+  camera.updateMatrixWorld();
+}
+// Offset the entrance pupil while preserving projection at the focal plane.
+export function sampleCamera(
+  camera: T.PerspectiveCamera | T.OrthographicCamera,
+  i: number,
+  count: number,
+  w: number,
+  h: number,
+  aperture: number,
+  focus: number,
+) {
+  const c = camera.clone();
+  const m = c.projectionMatrix.elements;
+  if (c instanceof T.PerspectiveCamera && aperture > 0) {
+    const r = aperture * 0.0005 * Math.sqrt((i + 0.5) / count),
+      angle = i * 2.39996323;
+    const dx = r * Math.cos(angle),
+      dy = r * Math.sin(angle);
+    c.translateX(dx);
+    c.translateY(dy);
+    m[8] -= (dx * m[0]) / focus;
+    m[9] -= (dy * m[5]) / focus;
+    c.updateMatrixWorld();
+  }
+  const offset = c instanceof T.PerspectiveCamera ? 8 : 12;
+  m[offset] += (((i + 0.5) / count - 0.5) * 2) / w;
+  m[offset + 1] += (((((i * (count === 4 ? 3 : 5)) % count) + 0.5) / count - 0.5) * 2) / h;
+  return c;
+}
+// Interpolate magnification in stops so a telephoto cut doesn't jump at the wide end.
+export function travelLens(from: Pick<Shot, "mm" | "ev">, to: Pick<Shot, "mm" | "ev">, t: number) {
+  return { mm: from.mm * (to.mm / from.mm) ** t, ev: T.MathUtils.lerp(from.ev, to.ev, t) };
+}
+export class Studio {
+  scene = new Surfaces();
+  camera = new T.PerspectiveCamera();
+  output = new T.PerspectiveCamera();
+  ortho = new T.OrthographicCamera();
+  controls: OrbitControls;
+  radius = 1;
+  center = new T.Vector3();
+  dirty = true;
+  sync = false;
+  visible = true;
+  vertical = false;
+  ev = -0.5;
+  altitude = 37;
+  azimuth = -45;
+  mm = 35;
+  lastMotion = 0;
+  raf = 0;
+  sample = 0;
+  aperture = 0;
+  focus = 10;
+  walking = false;
+  keys = new Set<string>();
+  tick = 0;
+  motionScale = 0.75;
+  private nextScaleChange = 0;
+  private wasMoving = false;
+  look(dx: number, dy: number) {
+    const eye = this.camera.position;
+    const v = this.controls.target.clone().sub(eye);
+    const angle = Math.atan2(v.y, v.x) - dx * 0.004;
+    const pitch = T.MathUtils.clamp(Math.atan2(v.z, Math.hypot(v.x, v.y)) - dy * 0.004, -1.53, 1.53);
+    this.controls.target.set(Math.cos(angle), Math.sin(angle), Math.tan(pitch)).setLength(v.length()).add(eye);
+    this.camera.lookAt(this.controls.target);
+  }
+  walk(eye: number) {
+    this.walking = true;
+    this.transition = undefined;
+    this.camera.position.z = eye;
+    this.controls.target.z = eye;
+    this.controls.update();
+  }
+  step(now: number) {
+    const speed = Math.min(0.08, (now - this.tick) / 1000) * 1.65;
+    this.tick = now;
+    if (!this.walking || this.sync || !this.keys.size) return;
+    const forward = this.controls.target.clone().sub(this.camera.position).setZ(0).normalize();
+    const right = forward.clone().cross(z);
+    const axis = (a: string, b: string) => Number(this.keys.has(a)) - Number(this.keys.has(b));
+    const delta = forward.multiplyScalar(axis("w", "s")).addScaledVector(right, axis("d", "a")).setLength(speed);
+    this.camera.position.add(delta);
+    this.controls.target.add(delta);
+    this.controls.update();
+  }
+  transition?: { from: Shot; to: Shot; start: number; duration: number; lens: Pick<Shot, "mm" | "ev"> };
+  current: T.Camera = this.output;
+  previous = new T.Matrix4();
+  constructor(
+    readonly canvas: HTMLCanvasElement,
+    readonly gpu: GPU,
+    readonly source: CameraSource,
+    readonly error: (s: string) => void,
+    readonly atlas: Uint8Array,
+  ) {
+    this.camera.up.copy(z);
+    this.controls = new OrbitControls(this.camera, canvas);
+    this.controls.addEventListener("start", () => (this.transition = undefined));
+    this.fit();
+    this.raf = requestAnimationFrame(this.frame);
+  }
+  private tiles: Float32Array = new Float32Array();
+  private vertices: Float32Array = new Float32Array();
+  private environment = { stride: 1, sky: new Uint8Array([78, 87, 98, 255]) };
+  update(source: Source) {
+    const empty = this.scene.bounds.isEmpty();
+    const { data, solid, tiles } = this.scene.build(source);
+    this.vertices = data;
+    this.tiles = tiles;
+    this.gpu.upload(data, solid, tiles);
+    if (data.length) {
+      this.radius = this.scene.bounds.getBoundingSphere(new T.Sphere()).radius || 1;
+      this.scene.bounds.getCenter(this.center);
+      if (empty) this.fit();
+    }
+    this.dirty = true;
+  }
+  sky(map?: T.DataTexture) {
+    if (map) {
+      const { width, height, data } = map.image;
+      const bytes = new Uint8Array(data.length);
+      for (let i = 0; i < data.length; i++)
+        bytes[i] = Math.min(255, Math.sqrt(T.DataUtils.fromHalfFloat(data[i]) / 8) * 255);
+      this.environment = { stride: width, sky: bytes };
+      this.gpu.environment(width, height, bytes, this.atlas);
+    } else {
+      this.environment = { stride: 1, sky: new Uint8Array([78, 87, 98, 255]) };
+      this.gpu.environment(1, 1, this.environment.sky, this.atlas);
+    }
+    this.dirty = true;
+  }
+  fit() {
+    this.transition = undefined;
+    this.controls.target.copy(this.center);
+    const aspect = this.canvas.clientWidth / Math.max(this.canvas.clientHeight, 1) || 1;
+    const distance = this.radius * 1.1 * Math.hypot(1, (2 * this.mm) / (35 / Math.max(1, aspect)));
+    this.camera.position.set(0.65, -1, 0.42).setLength(distance).add(this.center);
+    this.controls.update();
+    this.dirty = true;
+  }
+  shot(): Shot {
+    return {
+      eye: this.camera.position.toArray(),
+      target: this.controls.target.toArray(),
+      mm: this.sync
+        ? 17.5 / (Math.tan(T.MathUtils.degToRad(this.output.fov / 2)) * this.output.aspect)
+        : (this.transition?.lens.mm ?? this.mm),
+      vertical: this.vertical,
+      ev: this.transition?.lens.ev ?? this.ev,
+      altitude: this.altitude,
+      azimuth: this.azimuth,
+      aperture: this.aperture,
+      focus: this.focus,
+    };
+  }
+  recall(to: Shot, duration = 1500) {
+    const from = this.shot();
+    this.transition = { from, to, duration, start: performance.now(), lens: from };
+  }
+  animate(now: number) {
+    if (!this.transition) return;
+    const { from, to, start } = this.transition;
+    const t = this.transition.duration ? T.MathUtils.smoothstep(now, start, start + this.transition.duration) : 1;
+    this.transition.lens = travelLens(from, to, t);
+    this.dirty = true;
+    const a = new T.Vector3().fromArray(from.eye).sub(new T.Vector3().fromArray(from.target));
+    const b = new T.Vector3().fromArray(to.eye).sub(new T.Vector3().fromArray(to.target));
+    const distance = T.MathUtils.lerp(a.length(), b.length(), t);
+    const rotation = new T.Quaternion().setFromUnitVectors(a.normalize(), b.normalize());
+    this.controls.target.fromArray(from.target).lerp(new T.Vector3().fromArray(to.target), t);
+    this.camera.position
+      .copy(a)
+      .applyQuaternion(new T.Quaternion().slerp(rotation, t))
+      .multiplyScalar(distance)
+      .add(this.controls.target);
+    this.controls.update();
+    if (t === 1) this.transition = undefined;
+  }
+  frame = (now: number) => {
+    try {
+      this.step(now);
+      this.animate(now);
+      this.draw(now);
+      this.raf = requestAnimationFrame(this.frame);
+    } catch (e) {
+      this.error(String(e));
+    }
+  };
+  draw(now: number, exportWidth?: number) {
+    const c = this.canvas,
+      aspect = c.clientWidth / c.clientHeight;
+    if (!c.clientWidth || !c.clientHeight) return;
+    const linked = this.sync ? this.source() : undefined;
+    this.controls.enabled = !linked && !this.walking;
+    if (linked) {
+      this.camera.position.copy(linked.camera.position);
+      this.controls.target.copy(linked.target);
+    }
+    const src = linked?.camera;
+    const lensSettings = this.transition?.lens ?? this;
+    if (src instanceof T.OrthographicCamera) {
+      const o = this.ortho.copy(src);
+      o.right = ((o.top - o.bottom) * aspect) / 2;
+      o.left = -o.right;
+      o.updateProjectionMatrix();
+      o.updateMatrixWorld();
+      this.current = o;
+    } else {
+      const cam = this.output;
+      cam.aspect = aspect;
+      cam.near = this.radius * 0.0005;
+      cam.far = this.camera.position.distanceTo(this.center) + this.radius * 4;
+      if (src instanceof T.PerspectiveCamera) cam.fov = src.getEffectiveFOV();
+      else cam.fov = T.MathUtils.radToDeg(2 * Math.atan(17.5 / (lensSettings.mm * aspect)));
+      this.camera.fov = cam.fov;
+      this.camera.aspect = aspect;
+      this.camera.updateProjectionMatrix();
+      lens(cam, this.camera.position, this.controls.target, this.vertical);
+      this.current = cam;
+    }
+    const vp = project(this.current);
+    if (this.transition || !this.previous.equals(vp)) {
+      const dt = now - this.lastMotion;
+      // Resizing recreates all frame attachments. Pick a tier for a short
+      // interval rather than reallocating textures on every pointer event.
+      if (dt > 0 && dt < 180 && now >= this.nextScaleChange) {
+        this.motionScale = T.MathUtils.clamp(this.motionScale + (dt > 38 ? -0.25 : dt < 20 ? 0.25 : 0), 0.5, 1);
+        this.nextScaleChange = now + 400;
+      }
+      this.lastMotion = now;
+      this.previous.copy(vp);
+      this.dirty = true;
+    }
+    const moving = now - this.lastMotion < 180;
+    // Restart the still pass even if the motion tier already matches the display resolution.
+    if (moving !== this.wasMoving) this.dirty = true;
+    this.wasMoving = moving;
+    const scale = moving ? this.motionScale : Math.min(2, devicePixelRatio);
+    const w = exportWidth ?? Math.min(3840, Math.max(1, Math.round(c.clientWidth * scale)));
+    const h = Math.max(1, Math.round(w / aspect));
+    const samples = this.aperture ? 16 : 4;
+    if (this.dirty || exportWidth || c.width !== w || c.height !== h) this.sample = 0;
+    if (this.sample >= (moving ? 1 : samples)) return;
+    if (c.width !== w) c.width = w;
+    if (c.height !== h) c.height = h;
+    const r = this.radius;
+    const sun = this.sunDirection();
+    const light = new T.OrthographicCamera(-r, r, r, -r, r * 0.5, r * 3.5);
+    light.position.copy(this.center).addScaledVector(sun, 2 * r);
+    light.up.copy(z);
+    light.lookAt(this.center);
+    light.updateMatrixWorld();
+    const count = exportWidth ? samples : moving ? 1 : samples;
+    const end = exportWidth ? count : this.sample + 1;
+    for (; this.sample < end; this.sample++) {
+      const cam = sampleCamera(
+        this.current as T.PerspectiveCamera | T.OrthographicCamera,
+        this.sample,
+        count,
+        w,
+        h,
+        moving && !exportWidth ? 0 : this.aperture,
+        this.focus,
+      );
+      const matrix = project(cam);
+      this.gpu.draw(
+        w,
+        h,
+        new Float32Array([
+          ...matrix.elements,
+          ...matrix.clone().invert().elements,
+          ...project(light).elements,
+          ...cam.position.toArray(),
+          2 ** lensSettings.ev,
+          ...sun.toArray(),
+          Number(this.visible),
+          w,
+          h,
+          1,
+          1 / (this.sample + 1),
+        ]),
+        moving && !exportWidth,
+      );
+    }
+    this.dirty = !!exportWidth;
+  }
+  pick(x: number, y: number) {
+    const rect = this.canvas.getBoundingClientRect(),
+      ray = new T.Raycaster();
+    ray.setFromCamera(
+      new T.Vector2((2 * (x - rect.left)) / rect.width - 1, 1 - (2 * (y - rect.top)) / rect.height),
+      this.current,
+    );
+    return this.scene.pick(ray);
+  }
+  private sunDirection() {
+    const sun = new T.Vector3();
+    const angle = T.MathUtils.degToRad(this.azimuth);
+    sun.set(Math.cos(angle), Math.sin(angle), Math.tan(T.MathUtils.degToRad(this.altitude))).normalize();
+    return sun;
+  }
+  private outputHeight(width: number) {
+    const height = Math.round((width * this.canvas.clientHeight) / this.canvas.clientWidth);
+    if (height > 8192) throw Error("PNG > 8192 px · reduce width or widen the render pane");
+    return height;
+  }
+  snapshot(width: number) {
+    const height = this.outputHeight(width);
+    const cam = this.current;
+    const inv = project(cam).invert();
+    const url = new URL(import.meta.env.BASE_URL + "tomo-render/tomo_render.js", document.baseURI).href;
+    const params = new Float32Array([
+      ...inv.elements,
+      ...this.sunDirection().toArray(),
+      2 ** (this.transition?.lens.ev ?? this.ev),
+      Number(this.visible),
+      width,
+      height,
+      cam instanceof T.PerspectiveCamera ? this.aperture : 0,
+      this.focus,
+      ...cam.getWorldDirection(new T.Vector3()).toArray(),
+    ]);
+    return {
+      width,
+      height,
+      vertices: this.vertices,
+      tiles: this.tiles,
+      atlas: this.atlas,
+      ...this.environment,
+      url,
+      params,
+    };
+  }
+  png(width: number) {
+    this.outputHeight(width);
+    this.draw(performance.now(), width);
+    return new Promise<Blob>((resolve, reject) =>
+      this.canvas.toBlob((b) => (b ? resolve(b) : reject(Error("PNG")))),
+    );
+  }
+  dispose() {
+    cancelAnimationFrame(this.raf);
+    this.controls.dispose();
+    this.scene.dispose();
+    this.gpu.free();
+  }
+}

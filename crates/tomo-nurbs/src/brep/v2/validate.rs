@@ -532,6 +532,27 @@ pub(super) use height_graph_proof::{closed_graph_candidate};
 #[path = "validate/component_proof.rs"]
 mod component_proof;
 use component_proof::{polyhedral_components};
+#[path = "validate/nested_line_prism.rs"]
+mod nested_line_prism;
+pub(super) use nested_line_prism::clearance as nested_prism_clearance;
+/// The native finite prism proof also certifies each lifted trim point;
+/// this identifies the stable local-anchor mass integration path without
+/// widening the existing exact UV-domain checks.
+pub(super) fn verified_nested_line_prism(b: &BrepBodyV2, t: f64) -> bool {
+    nested_line_prism::candidate(b) && nested_line_prism::certify(b, t).is_ok()
+}
+
+
+/// The convex exchange profile needs this specific certificate even when
+/// the interactive native validator also admits a finite concave prism.
+pub(super) fn strict_convex_components(b: &BrepBodyV2, t: f64) -> Check<()> {
+    validate(b, t)?;
+    let links = Links::build(b)?;
+    topo_invariants(b, &links)?;
+    check_edges(b, &links, t)?;
+    polyhedral_components(b, &links, t)
+}
+
 #[path = "validate/rational_sector.rs"]
 mod rational_sector;
 use rational_sector::{rational_sector_prism};
@@ -549,6 +570,11 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
             field: "tolerance",
             reason: "expected a finite positive length".into(),
         });
+    }
+    if super::fillet::edge_fillet_rim::candidate(b) {
+        let a=Links::build(b)?;
+        topo_invariants(b,&a)?;
+        return super::fillet::edge_fillet_rim::certificate(b,t).map(|_|());
     }
     if super::fillet::spherical_star::candidate(b) {
         let a=Links::build(b)?;
@@ -671,6 +697,11 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
         topo_invariants(b, &links)?;
         return super::boolean::mixed_trim::certify_planar_graph_trim(b, t);
     }
+    if super::edit::bezier_prism_candidate(b) {
+        let links=Links::build(b)?;
+        topo_invariants(b,&links)?;
+        return super::edit::certified_bezier_prism(b,t).map(|_|());
+    }
     // These verification-only changes of coordinates do not change a
     // canonical record. Apply at most once: every matching variant is
     // eliminated before recursion; failures are returned without repair.
@@ -740,8 +771,9 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
         check_edges(b, &a, t)?;
         match polyhedral_components(b, &a, t) {
             Ok(()) => return Ok(()),
-            Err(e) if !orthogonal_box_void::candidate(b) => return Err(e),
-            Err(_) => return orthogonal_box_void::certify(b, &a, t),
+            Err(_) if orthogonal_box_void::candidate(b) => return orthogonal_box_void::certify(b, &a, t),
+            Err(_) if nested_line_prism::candidate(b) => return nested_line_prism::certify(b, t),
+            Err(e) => return Err(e),
         }
     }
     if b.faces
@@ -788,6 +820,14 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
     }
     if finite_open_cylinder(b) {
         return curved_patch(b, &a, 0, t);
+    }
+    if b.shells[0].kind == ShellKind::Open
+        && b.faces.iter().any(|f|matches!(f.surface,Surface3D::ExtrudedSurface{..}))
+        && b.faces.iter().all(|f|matches!(f.surface,Surface3D::Plane{..}|Surface3D::ExtrudedSurface{..}))
+    {
+        // A truly uncapped analytic translated wall is valid iff its
+        // actual directed planar boundaries close into a certified solid.
+        return super::edit::close_analytic_open(b,"__open_wall_certificate",t).map(|_|());
     }
     if b.shells[0].kind != ShellKind::Outer {
         return Err(unsupported("open nonplanar shell certificate"));

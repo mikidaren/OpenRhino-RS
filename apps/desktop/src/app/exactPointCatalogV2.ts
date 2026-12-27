@@ -1,18 +1,22 @@
 import {startRoundSolidV2} from "./roundExactPointCommandsV2";
-import {standalonePointV2} from "./standalonePointV2";
+import {singlePointV2,standalonePointV2} from "./standalonePointV2";
 import {conicExactPointCommandsV2} from "./conicExactPointCommandsV2";
+import {ellipseExactPointCommandV2} from "./ellipseExactPointCommandV2";
+import {helixSpiralExactPointCommandsV2} from "./helixSpiralExactPointCommandsV2";
 import {startPlane3PointV2,startPlaneV2,startPlaneVerticalV2,startSrfPtV2} from "./planeExactPointCommandsV2";
 import type {ExactPointDefinitionV2} from "./exactPointCommandV2";
 import {pathExactPointCommandsV2} from "./pathExactPointCommandsV2";
 import {rectanglePolygonExactPointCommandsV2} from "./rectanglePolygonExactPointCommandsV2";
 
 const definitions:Readonly<Record<string,ExactPointDefinitionV2>>={
-  Point:standalonePointV2, Points:standalonePointV2,
+  Point:singlePointV2, Points:standalonePointV2,
   ...pathExactPointCommandsV2,
   // The exact named curve remains available; a bare command uses the existing
   // native control-point workflow instead of requiring a weighted JSON-like draft.
   NurbsCurve:pathExactPointCommandsV2.Curve,
   ...conicExactPointCommandsV2,
+  Ellipse:ellipseExactPointCommandV2,
+  ...helixSpiralExactPointCommandsV2,
   Cylinder:{start:(raw,ctx)=>startRoundSolidV2("Cylinder",raw,ctx)},
   Cone:{start:(raw,ctx)=>startRoundSolidV2("Cone",raw,ctx)},
   Sphere:{start:(raw,ctx)=>startRoundSolidV2("Sphere",raw,ctx)},

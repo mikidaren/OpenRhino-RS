@@ -1,6 +1,6 @@
 import { DXF_ENCODING_ERROR, decodeDxfImport, dxfEncodingGuidance } from "../../cad/decodeDxfImport";
 import { mayRouteMixedCadImport } from "../../cad/mixedCadImportRoute";
-import { DWG_PILOT_MAX_BYTES, DWG_PILOT_MIN_BYTES, readCadSource } from "../../cad/readCadSource";
+import { readCadSource } from "../../cad/readCadSource";
 import { readDxf } from "../../cad/readDxf";
 import { useCallback } from "react";
 import type { MixedCadWorkerSession } from "../../cad/mixedCadWorkerClient";
@@ -53,59 +53,127 @@ export function useCadFileRead({
         const bytes = new Uint8Array(buffer);
         const dwgInfo = inspectDwgBytes(bytes);
         if (dwgInfo.isDwg || source.namedDwg) {
-          if (pilot && dwgInfo.versionCode === "AC1032") {
-            const common = {convert, fileName:file.name, parsedDoc:null, dwgInfo};
-            const reject = (zh:string, en:string) => {
-              if (!current()) {
-                if (cadRead.current === reader) closeCadImport();
-                return;
-              }
-              const problem = lang==="zh-CN" ? zh : en;
-              setCadImportModalState({...common, pilot:{current,problem}});
-              log("error","ImportCAD: "+problem);
-            };
-            if (exactRegistry.current) return reject("请在普通工程中导入线条。","Use a non-B-Rep project for line imports.");
-            if (file.size > DWG_PILOT_MAX_BYTES) return reject("试验仅支持不超过 2 MiB 的文件。","The pilot accepts files up to 2 MiB.");
-            const invalid = () => reject("未通过校验。仅支持毫米或英寸的模型空间直线和无弧、零宽轻量多段线。",
-              "Validation failed. Only model-space LINE and straight, zero-width LWPOLYLINE in mm or inches are supported.");
-            if (file.size < DWG_PILOT_MIN_BYTES) return invalid();
-            if (!current()) return;
-            setCadImportModalState({...common, reading:reader, pilot:{current}});
-            window.addEventListener("keydown", cancel, true);
-            let parsedDoc:CadParsedDocument;
-            try {
-              const {previewDwgLines} = await import("../../cad/dwgLines");
-              const payload = await source.readDwgPayload({pilot, versionCode:dwgInfo.versionCode, current});
-              if (!payload || !current()) {
-                if (cadRead.current === reader) closeCadImport();
-                return;
-              }
-              parsedDoc = await previewDwgLines(payload,reader.signal);
-            } catch (e) {
-              const message=e instanceof Error ? e.message : "";
-              if (/assets unavailable|worker failed/i.test(message))
-                return reject("本地 DWG 组件不可用。","Local DWG component unavailable.");
-              if (/timed out/.test(message)) return reject("本地解析超时。","Local conversion timed out.");
-              if (/declared/.test(message)) return reject("原图须明确标注毫米或英寸。","The drawing must declare millimetres or inches.");
-              return invalid();
-            }
-            if (!current()) {
-              if (cadRead.current === reader) closeCadImport();
-              return;
-            }
-            setCadImportModalState({...common,parsedDoc,dwgInfo:null,pilot:{current}});
-            return;
-          }
-          // A .dwg suffix is not evidence of a readable drawing. Never route
-          // unknown binary input through the DXF parser or its layer picker.
           if (!dwgInfo.isDwg) {
             const prefix = new TextDecoder().decode(bytes.subarray(0, 8192));
             const looksLikeDxf = /(?:^|\n)[ \t]*0[ \t]*\r?\n[ \t]*SECTION[ \t]*\r?\n[ \t]*2[ \t]*\r?\n/i.test(prefix);
             dwgInfo.hintZh = looksLikeDxf ? "文件扩展名为 .dwg，内容却像 DXF 文本。请核对原文件格式。" : "无法识别 DWG 文件头。请检查文件是否完整、格式是否正确。";
             dwgInfo.hintEn = looksLikeDxf ? "The .dwg extension does not match the apparent DXF text. Check the original file format." : "Unrecognized DWG header. Check the file format and whether the file is complete.";
+            setCadImportModalState({ convert, fileName: file.name, parsedDoc: null, dwgInfo });
+            log("info", `ImportCAD: ${file.name} — ${dwgInfo.hintEn} No geometry imported.`);
+            return;
           }
-          setCadImportModalState({ convert, fileName: file.name, parsedDoc: null, dwgInfo });
-          log("info", `ImportCAD: ${file.name} — ${dwgInfo.isDwg ? "DWG header " + dwgInfo.versionCode : dwgInfo.hintEn} No geometry imported.`);
+          if (!current()) return;
+          setCadImportModalState({ convert, fileName: file.name, parsedDoc: null, dwgInfo, reading: reader, dwgReading: true });
+          window.addEventListener("keydown", cancel, true);
+          const payload = await source.readDwgBytes(current);
+          if (!current()) {
+            if (cadRead.current === reader) closeCadImport();
+            return;
+          }
+          if (!payload) {
+            setCadImportModalState({ convert, fileName: file.name, parsedDoc: null, dwgInfo });
+            log("info", `ImportCAD: ${file.name} — DWG header ${dwgInfo.versionCode}. File too short or oversized for native parsing.`);
+            return;
+          }
+          const dwgBytes = new Uint8Array(payload);
+          const { readDwgWithBestEngine, loadSavedDwgConverterPath, saveDwgConverterPath } = await import("../../cad/readDwg");
+          const makeRetry = (currentDwgInfo: typeof dwgInfo | null) =>
+            isTauri
+              ? async (customPath?: string) => {
+                  const chosen = customPath?.trim() || loadSavedDwgConverterPath();
+                  if (customPath !== undefined) saveDwgConverterPath(customPath);
+                  setCadImportModalState((prev) =>
+                    prev?.fileName === file.name && prev.dwgSession
+                      ? { ...prev, dwgSession: { ...prev.dwgSession, busyConverter: true, converterError: undefined } }
+                      : prev,
+                  );
+                  const retryRes = await readDwgWithBestEngine(dwgBytes, {
+                    isTauri: true,
+                    converterPath: chosen,
+                    preferConverter: true,
+                  });
+                  if (!current()) return;
+                  if (retryRes.ok) {
+                    setCadImportModalState({
+                      convert,
+                      fileName: file.name,
+                      parsedDoc: retryRes.doc,
+                      dwgInfo: null,
+                      dwgSession: {
+                        bytes: dwgBytes,
+                        engine: retryRes.engine,
+                        converterName: retryRes.converterName,
+                        detectedConverters: retryRes.detectedConverters,
+                        onRetryConverter: makeRetry(null),
+                      },
+                    });
+                    log(
+                      "info",
+                      `ImportCAD: parsed ${file.name} via ${retryRes.converterName || "converter"} — ${retryRes.doc.entityCount} entities across ${retryRes.doc.layers.length} layer(s).`,
+                    );
+                  } else {
+                    setCadImportModalState((prev) =>
+                      prev?.fileName === file.name
+                        ? {
+                            ...prev,
+                            dwgInfo: prev.dwgInfo ?? currentDwgInfo,
+                            dwgSession: prev.dwgSession
+                              ? {
+                                  ...prev.dwgSession,
+                                  busyConverter: false,
+                                  converterError: retryRes.error,
+                                  detectedConverters: retryRes.detectedConverters,
+                                }
+                              : undefined,
+                          }
+                        : prev,
+                    );
+                    log("error", `ImportCAD: ${retryRes.error}`);
+                  }
+                }
+              : undefined;
+          const result = await readDwgWithBestEngine(dwgBytes, {
+            isTauri,
+            converterPath: loadSavedDwgConverterPath(),
+          });
+          if (!current()) {
+            if (cadRead.current === reader) closeCadImport();
+            return;
+          }
+          if (result.ok) {
+            setCadImportModalState({
+              convert,
+              fileName: file.name,
+              parsedDoc: result.doc,
+              dwgInfo: null,
+              dwgSession: {
+                bytes: dwgBytes,
+                engine: result.engine,
+                converterName: result.converterName,
+                detectedConverters: result.detectedConverters,
+                onRetryConverter: makeRetry(dwgInfo),
+              },
+            });
+            const via = result.engine === "converter" ? (result.converterName || "converter") : "native Rust";
+            log(
+              "info",
+              `ImportCAD: parsed ${file.name} via ${via} — ${result.doc.entityCount} entities across ${result.doc.layers.length} layer(s).`,
+            );
+          } else {
+            setCadImportModalState({
+              convert,
+              fileName: file.name,
+              parsedDoc: null,
+              dwgInfo,
+              dwgSession: {
+                bytes: dwgBytes,
+                detectedConverters: result.detectedConverters,
+                nativeError: result.error,
+                onRetryConverter: makeRetry(dwgInfo),
+              },
+            });
+            log("info", `ImportCAD: ${file.name} — ${result.error}`);
+          }
           return;
         }
         const canCalibrate=()=>current() && !exactRegistry.current;

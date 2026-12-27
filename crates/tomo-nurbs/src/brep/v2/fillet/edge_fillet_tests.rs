@@ -88,7 +88,7 @@ fn rolling_ball_checks_each_axis_and_does_not_depend_on_table_order() {
     }
 }
 #[test]
-fn round_rejects_pinched_circular_envelope_and_nonright_dihedral_without_change() {
+fn round_rejects_pinched_circular_envelope_and_rounds_nonright_dihedral() {
     let cy = primitives::create_cylinder(
         BodyId("cy".into()),
         RigidPlacement::try_from(Plane::xy()).unwrap(),
@@ -124,11 +124,12 @@ fn round_rejects_pinched_circular_envelope_and_nonright_dihedral_without_change(
     )
     .unwrap();
     let orig = tri.clone();
-    assert!(matches!(
-        fillet_edge(&tri, at_origin(&tri), 0.5, FaceId("f".into()), T),
-        Err(BrepV2Error::UnsupportedGeometry { .. } | BrepV2Error::UnsupportedDegeneracy { .. })
-    ));
-    assert_eq!(tri, orig);
+    let rounded=fillet_edge(&tri,at_origin(&tri),0.5,FaceId("f".into()),T).unwrap().body;
+    validate::validate(&rounded,T).unwrap();
+    let turn=3.*std::f64::consts::FRAC_PI_4;
+    let expected=8.-2.*0.5_f64.powi(2)*((turn/2.).tan()-turn/2.);
+    assert!((measure(&rounded).unwrap().volume-expected).abs()<T);
+    assert_eq!(tri,orig);
 }
 #[test]
 fn round_step_rejects_finite_same_locus_with_reversed_face_parameter_direction() {
@@ -485,4 +486,103 @@ fn five_mm_on_a_two_metre_radius_roundtrips_but_survey_scale_loss_is_refused() {
             assert_eq!(step_io::read_step(&s).unwrap(), new);
         }
     }
+}
+
+
+/// The cap-normal rails are selected by actual owned topology, not a fixed
+/// edge name or world-axis assumption. Test real rotation and Scale1D
+/// engineering transform before resolving their persistent source IDs.
+fn four_normal_rails(b:&BrepBodyV2,r:f64)->Vec<(EdgeId,f64,FaceId)> {
+    let frame=b.placement.frame();
+    let cap_axis=Vec3::new(frame.x_axis.z,frame.y_axis.z,frame.normal.z);
+    let mut rails=b.edges.iter().filter(|e|matches!(e.curve,Curve3D::Line{start,end} if (end-start).normalize().cross(cap_axis).length()<1e-9))
+        .map(|e|e.id.clone()).collect::<Vec<_>>();
+    rails.sort();
+    assert_eq!(rails.len(),4);
+    rails.into_iter().enumerate().map(|(i,e)|(e,r,FaceId(format!("rolling-rail-{i}")))).collect()
+}
+
+fn real_rail_turn(b:&BrepBodyV2,id:&EdgeId)->f64{
+    let uses:BTreeSet<_>=b.coedges.iter().filter(|c|&c.edge==id).map(|c|&c.id).collect();
+    let normals=b.faces.iter().filter(|f|f.outer_loop.iter().chain(&f.inner_loops).filter_map(|l|b.loops.iter().find(|r|&r.id==l))
+        .any(|l|l.coedges.iter().any(|c|uses.contains(c))))
+        .map(|f|{let Surface3D::Plane{frame}=f.surface else{panic!("expected original plane")};
+            if f.orientation==Orientation::Forward{frame.normal.normalize()}else{-frame.normal.normalize()}})
+        .collect::<Vec<_>>();
+    let [a,z]=normals.as_slice()else{panic!("expected two source faces")};
+    a.cross(*z).length().atan2(a.dot(*z))
+}
+
+fn four_rails_oracle(source:&BrepBodyV2,r:f64){
+    let rails=four_normal_rails(source,r);
+    let old=source.clone();
+    let result=fillet_edges(source,&rails,1e-9).unwrap();
+    let b=&result.body;
+    assert_eq!(source,&old);
+    assert_eq!(b.id,source.id);
+    assert_eq!(b.placement,source.placement);
+    validate::validate(b,1e-9).unwrap();
+    assert_eq!(b.shells.len(),1);
+    assert_eq!(b.faces.len(),source.faces.len()+4);
+    assert_eq!(b.edges.iter().filter(|e|matches!(e.curve,Curve3D::Arc{..})).count(),8);
+    let mut loss=0.;
+    for (edge, radius, face) in &rails {
+        let original=source.edges.iter().find(|e|&e.id==edge).unwrap();
+        let Curve3D::Line{start,end}=original.curve else{panic!("expected original rail")};
+        let angle=real_rail_turn(source,edge);
+        let expected=start.distance(end)*r*r*((angle/2.).tan()-angle/2.);
+        loss+=expected;
+        let f=b.faces.iter().find(|f| &f.id==face).unwrap();
+        let Surface3D::ExtrudedSurface{profile:Curve3D::Arc{radius:actual,angles,..},displacement}=&f.surface else{panic!("missing true rolling support")};
+        assert_eq!(*actual,*radius);
+        assert!(((angles.max-angles.min)-angle).abs()<1e-12);
+        assert!((displacement.length()-start.distance(end)).abs()<1e-9);
+        assert!(!b.edges.iter().any(|e|&e.id==edge));
+        assert!(result.evolution.deleted.iter().any(|e|e.entity==TopologyId::Edge(edge.clone())));
+        assert!(result.evolution.created.iter().any(|e|e.entity==TopologyId::Face(face.clone())));
+    }
+    for original in &source.faces {
+        assert!(b.faces.iter().any(|f|f.id==original.id));
+    }
+    assert!((measure(b).unwrap().volume-(measure(source).unwrap().volume-loss)).abs()<1e-8);
+    assert!(crate::brep::v2::tessellate::tessellate(b,0.001).is_ok());
+    // Independent native checkpoint faithfully restores the actual product.
+    use crate::brep::v2::{command::KernelCommandV2 as Cmd, session::KernelSessionV2};
+    let mut s=KernelSessionV2::new("rounded-product").unwrap();
+    s.execute(Cmd::ImportBrep{archive:serde_json::to_string(b).unwrap()}).unwrap();
+    let cold=KernelSessionV2::import_checkpoint_json("cold",&s.export_checkpoint_json().unwrap()).unwrap();
+    let id=crate::brep::v2::command::EntityIdV2::from(&b.id);
+    assert_eq!(cold.body(&id).unwrap(),b);
+}
+
+#[test]
+fn four_disjoint_vertical_rails_keep_exact_circular_geometry_and_cold_topology(){
+    for angle in [0_f64,30.] {
+        let (sin,cos)=angle.to_radians().sin_cos();
+        let placed=create_box(BodyId("four".into()),RigidPlacement::try_from(Plane{
+            origin:Vec3::new(0.15,0.23,0.),
+            x_axis:Vec3::new(cos,sin,0.),y_axis:Vec3::new(-sin,cos,0.),normal:Vec3::unit_z(),
+        }).unwrap(),4.,3.,2.).unwrap();
+        four_rails_oracle(&placed,0.2);
+    }
+}
+
+#[test]
+fn four_rails_after_real_scale1d_use_original_nonright_dihedral_geometry(){
+    use crate::brep::v2::{command::{KernelCommandV2 as Cmd,EntityIdV2},session::KernelSessionV2};
+    let (sin,cos)=30_f64.to_radians().sin_cos();
+    let b=create_box(BodyId("skew".into()),RigidPlacement::try_from(Plane{
+        origin:Vec3::new(0.15,0.23,0.),
+        x_axis:Vec3::new(cos,sin,0.),y_axis:Vec3::new(-sin,cos,0.),normal:Vec3::unit_z(),
+    }).unwrap(),4.,3.,2.).unwrap();
+    let mut s=KernelSessionV2::new("scaled-rails").unwrap();
+    s.execute(Cmd::ImportBrep{archive:serde_json::to_string(&b).unwrap()}).unwrap();
+    let cmd:Cmd=serde_json::from_value(serde_json::json!({"type":"transform_batch",
+        "targets":[{"kind":"entity","id":"skew"}],"transform":{"kind":"scale_axis",
+        "world_pivot":{"x":0.15,"y":0.23,"z":0.},"world_axis":{"x":1.,"y":0.,"z":0.},"factor":1.25}})).unwrap();
+    s.execute(cmd).unwrap();
+    let part=s.body(&EntityIdV2("skew".into())).unwrap();
+    let edges=four_normal_rails(part,0.2);
+    assert!(edges.iter().any(|(e,_,_)|(real_rail_turn(part,e)-std::f64::consts::FRAC_PI_2).abs()>0.01));
+    four_rails_oracle(part,0.2);
 }

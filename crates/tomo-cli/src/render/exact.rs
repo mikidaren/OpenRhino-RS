@@ -1,4 +1,4 @@
-//! Read-only exact-body presentation on a bounded, orthographic CPU raster.
+//! Read-only exact-body presentation on a bounded CPU raster with orthographic and finite ground-view projection.
 //! B-Rep remains authoritative; display triangles and semantic rails are
 //! transient and are neither returned as model geometry nor written to disk.
 use super::{
@@ -42,6 +42,8 @@ pub enum ExactView {
     Top,
     Right,
     Iso,
+    LowIso,
+    Ground,
     Quad,
 }
 impl ExactView {
@@ -51,8 +53,12 @@ impl ExactView {
             "top" => Ok(Self::Top),
             "right" => Ok(Self::Right),
             "iso" => Ok(Self::Iso),
+            "low-iso" => Ok(Self::LowIso),
+            "ground" => Ok(Self::Ground),
             "4view" => Ok(Self::Quad),
-            _ => Err("exact render view must be front, top, right, iso or 4view".into()),
+            _ => Err(
+                "exact render view must be front, top, right, iso, low-iso, ground or 4view".into(),
+            ),
         }
     }
     pub fn name(self) -> &'static str {
@@ -61,6 +67,8 @@ impl ExactView {
             Self::Top => "top",
             Self::Right => "right",
             Self::Iso => "iso",
+            Self::LowIso => "low-iso",
+            Self::Ground => "ground",
             Self::Quad => "4view",
         }
     }
@@ -99,6 +107,7 @@ pub struct ExactRaster {
     pub edge_segment_count: usize,
     /// Upper bound checked before any raster frame/encoder allocation.
     pub projection_visit_budget: u64,
+    pub camera: Option<serde_json::Value>,
 }
 
 fn bad(reason: &str) -> String {
@@ -593,6 +602,7 @@ struct View {
     up: Vec3,
     mid: [f64; 2],
     px_per_m: f64,
+    eye: Option<Vec3>,
 }
 
 fn panel(view: ExactView, ox: u32, oy: u32, w: u32, h: u32) -> Panel {
@@ -600,6 +610,12 @@ fn panel(view: ExactView, ox: u32, oy: u32, w: u32, h: u32) -> Panel {
         ExactView::Front => (-Vec3::unit_y(), Vec3::unit_z(), "FRONT"),
         ExactView::Top => (Vec3::unit_z(), Vec3::unit_y(), "TOP"),
         ExactView::Right => (Vec3::unit_x(), Vec3::unit_z(), "RIGHT"),
+        ExactView::LowIso => (
+            Vec3::new(1., -1., -0.5).normalize(),
+            Vec3::unit_z(),
+            "LOW ISO",
+        ),
+        ExactView::Ground => (Vec3::new(1., -1., 0.).normalize(), Vec3::unit_z(), "GROUND"),
         ExactView::Iso | ExactView::Quad => {
             (Vec3::new(1., -1., 1.).normalize(), Vec3::unit_z(), "ISO")
         }
@@ -631,13 +647,49 @@ fn views(o: ExactRasterOptions, display: &Display) -> CliResult<Vec<View>> {
     };
     panels
         .into_iter()
-        .map(|panel| {
+        .map(|mut panel| {
+            // For a whole-model architectural view, place a finite camera
+            // outside the actual display bounds, above the lowest Z station.
+            // No geometry is moved or hidden. All points remain in front.
+            let eye = if o.view == ExactView::Ground {
+                let mut lo = [f64::INFINITY; 3];
+                let mut hi = [f64::NEG_INFINITY; 3];
+                for v in &display.points {
+                    for (i, p) in [v.p.x, v.p.y, v.p.z].into_iter().enumerate() {
+                        lo[i] = lo[i].min(p);
+                        hi[i] = hi[i].max(p);
+                    }
+                }
+                let span = Vec3::new(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+                let center = Vec3::new(
+                    lo[0] + span.x * 0.5,
+                    lo[1] + span.y * 0.5,
+                    lo[2] + span.z * 0.5,
+                );
+                let distance = 2.0 * span.x.hypot(span.y).hypot(span.z).max(0.1);
+                let pos = center + panel.eye_dir * distance;
+                let pos = Vec3::new(pos.x, pos.y, lo[2] + (span.z * 0.25).clamp(0.05, 1.7));
+                panel.eye_dir = (pos - center).normalize();
+                panel.perspective = true;
+                Some(pos)
+            } else {
+                None
+            };
             let right = panel.up_hint.cross(panel.eye_dir).normalize();
             let up = panel.eye_dir.cross(right).normalize();
             let mut lo = [f64::INFINITY; 2];
             let mut hi = [f64::NEG_INFINITY; 2];
             for v in &display.points {
-                let xy = [v.p.dot(right), v.p.dot(up)];
+                let xy = if let Some(eye) = eye {
+                    let rel = v.p - eye;
+                    let depth = -rel.dot(panel.eye_dir);
+                    if !(depth.is_finite() && depth > 0.0) {
+                        return Err(bad("ground camera requires positive forward depth"));
+                    }
+                    [rel.dot(right) / depth, rel.dot(up) / depth]
+                } else {
+                    [v.p.dot(right), v.p.dot(up)]
+                };
                 if xy.iter().any(|x| !x.is_finite()) {
                     return Err(bad("nonfinite projected bounds"));
                 }
@@ -654,7 +706,7 @@ fn views(o: ExactRasterOptions, display: &Display) -> CliResult<Vec<View>> {
                 (0.90 * f64::from(panel.w) / dx).min(0.86 * f64::from(panel.h) / dy)
             };
             if !dx.is_finite() || !dy.is_finite() || !(scale.is_finite() && scale > 0.) {
-                return Err(bad("no finite orthographic fit"));
+                return Err(bad("no finite view fit"));
             }
             Ok(View {
                 panel,
@@ -662,6 +714,7 @@ fn views(o: ExactRasterOptions, display: &Display) -> CliResult<Vec<View>> {
                 up,
                 mid: [lo[0] + 0.5 * dx, lo[1] + 0.5 * dy],
                 px_per_m: scale,
+                eye,
             })
         })
         .collect()
@@ -669,6 +722,20 @@ fn views(o: ExactRasterOptions, display: &Display) -> CliResult<Vec<View>> {
 
 impl View {
     fn screen(&self, p: Vec3) -> Screen {
+        if let Some(eye) = self.eye {
+            let rel = p - eye;
+            let depth = -rel.dot(self.panel.eye_dir);
+            // Reciprocal camera depth is affine across a projected triangle;
+            // greater means nearer, as in the original orthographic path.
+            let z = 1.0 / depth;
+            return [
+                (rel.dot(self.right) * z - self.mid[0]) * self.px_per_m
+                    + f64::from(self.panel.w) * 0.5,
+                f64::from(self.panel.h) * 0.5
+                    - (rel.dot(self.up) * z - self.mid[1]) * self.px_per_m,
+                z,
+            ];
+        }
         [
             (p.dot(self.right) - self.mid[0]) * self.px_per_m + f64::from(self.panel.w) * 0.5,
             f64::from(self.panel.h) * 0.5 - (p.dot(self.up) - self.mid[1]) * self.px_per_m,
@@ -804,6 +871,11 @@ fn paint(
                     let k = view.at(o.width, x, y);
                     // Stable body/triangle order breaks ties independently of hash order.
                     if z > depth[k] {
+                        let ws = if view.eye.is_some() {
+                            [ws[0] * a[2] / z, ws[1] * b[2] / z, ws[2] * c[2] / z]
+                        } else {
+                            ws
+                        };
                         depth[k] = z;
                         frame[k] = std::array::from_fn(|chan| {
                             (ws[0] * f64::from(colors[tri[0]][chan])
@@ -851,7 +923,12 @@ fn paint(
                 }
                 let k = view.at(o.width, x as u32, y as u32);
                 let z = a[2] + (b[2] - a[2]) * t;
-                if z >= depth[k] - bias {
+                let edge_bias = if view.eye.is_some() {
+                    (o.chord_tolerance + 0.70 / (view.px_per_m * z)) * z * z
+                } else {
+                    bias
+                };
+                if z >= depth[k] - edge_bias {
                     frame[k] = ink;
                 }
             }
@@ -1024,6 +1101,13 @@ fn render_display(d: Display, options: ExactRasterOptions, n: usize) -> CliResul
             0
         },
         projection_visit_budget: visited,
+        camera: panels.first().and_then(|view| view.eye.map(|eye| {
+            let xyz = |v: Vec3| [v.x,v.y,v.z];
+            serde_json::json!({"projection":"perspective","coordinate_frame":"renderer_rebased_metres",
+                "eye":xyz(eye),"forward":xyz(-view.panel.eye_dir),"right":xyz(view.right),"up":xyz(view.up),
+                "film_center":view.mid,"focal_pixels":view.px_per_m,
+                "depth_representation":"reciprocal_camera_depth","camera_fit":"whole_model_ground_preset"})
+        })),
     })
 }
 
@@ -1085,6 +1169,10 @@ mod tests {
 
     #[test]
     fn bonus_render_exact_four_distinct_geometric_views_and_true_edges() {
+        let low = panel(ExactView::LowIso, 0, 0, 320, 240);
+        assert!(low.eye_dir.dot(Vec3::unit_z()) < 0.0);
+        assert!(low.eye_dir.dot(Vec3::unit_x()) > 0.0);
+        assert!(!low.perspective);
         let body = box_at("box", Vec3::zero(), [8., 2., 3.]);
         let d = display(&[&body], 0.001).unwrap();
         assert_eq!(d.rails.len(), 12, "no tessellation diagonals");

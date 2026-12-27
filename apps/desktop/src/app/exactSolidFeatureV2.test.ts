@@ -20,7 +20,7 @@ it.each(cases)("prepares %s against unchanged expected revision",(name,args,targ
 const bad:Array<[string,string,ExactSolidFeatureTargetV2[]]>=[
  ["Shell","Thickness=6",[face("f"),face("f")]],["Shell","Thickness=6",[face("f"),face("g","b")]],
  ["Shell","Thickness=6 Boundary=Open",[body("a")]],["Shell","Thickness=6 Boundary=Closed",[face("f")]],
- ["Shell","Thickness=-6",[body("a")]],["FilletEdge","Radius=2",[edge("e"),edge("q")]],
+ ["Shell","Thickness=-6",[body("a")]],
  ["FilletEdge","Radius=2",[face("f")]],["FilletEdge","Radius=2 Edge=e",[edge("e")]],
  ["ChamferEdge","Distance=2",[edge("unknown")]],["ChamferEdge","Distance=0",[edge("e")]],
  ["OffsetSolid","Distance=1e999",[body("a")]],["OffsetSolid","Distance=2 Distance=3",[body("a")]],
@@ -35,3 +35,25 @@ it("rejects cancelled or stale selection; rejects current topology ID reuse",()=
  expect(prepare("FilletEdge","Radius=2","mm",sel([edge("e")]),authority,()=>"f")).toEqual({kind:"rejected",reason:"invalidOutputId"});
 });
 
+
+
+it.each([
+  ["FilletEdge","200mm","radius",.2],
+  ["FilletEdge","Radius=.2m","radius",.2],
+  ["ChamferEdge","0.2","distance",.0002],
+  ["ChamferEdge","Distance=200 mm","distance",.2],
+] as const)("prepares ordered native %s for three edges spanning two bodies", (name,raw,key,metres)=>{
+  let n=0;
+  expect(prepare(name,raw,"mm",sel([edge("e","a"),edge("q","a"),edge("e","b")]),authority,()=>`fresh-${++n}`)).toEqual({
+    kind:"ready",documentId:"D",expectedRevision:12,
+    command:{type:name==="FilletEdge"?"fillet_edges":"chamfer_edges",members:[
+      {target:{body:"a",edge:"e"},[key]:metres,new_face:"fresh-1"},
+      {target:{body:"a",edge:"q"},[key]:metres,new_face:"fresh-2"},
+      {target:{body:"b",edge:"e"},[key]:metres,new_face:"fresh-3"},
+    ]},
+  });
+});
+it("prepares a bare direct radius for one native edge and never trusts text IDs",()=>{
+  expect(prepare("FilletEdge","200mm","m",sel([edge("e")]),authority,()=>"fresh")).toMatchObject({kind:"ready",command:{radius:.2}});
+  expect(prepare("FilletEdge","200mm","m",sel([edge("e"),edge("e")]),authority,()=>"fresh")).toMatchObject({kind:"rejected"});
+});

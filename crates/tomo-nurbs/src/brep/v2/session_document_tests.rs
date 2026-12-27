@@ -745,3 +745,89 @@ fn j2_occurrence_refuses_lost_nested_displacement_without_mutating_source() {
     assert_eq!(factors[0].instance_metre_transforms, vec![a, b]);
     assert_eq!(s.export_checkpoint_json().unwrap(), before);
 }
+
+#[test]
+fn trusted_append_preview_durable_commit_preserves_graph_and_one_history() {
+    use crate::brep::v2::command::KernelOutputV2;
+    let (mut draft_graph, roots) = fixture();
+    draft_graph.source_omissions.clear();
+    let mut draft = KernelSessionV2::new("isolated-draft").unwrap();
+    draft.import_document_atomic_at(0, draft_graph.clone(), roots.clone()).unwrap();
+    let draft_archive = draft.export_checkpoint_json().unwrap();
+    let draft = KernelSessionV2::import_checkpoint_json("cold-draft", &draft_archive).unwrap();
+    let mut prior_graph = draft_graph.clone();
+    prior_graph.groups.clear(); prior_graph.definitions.clear(); prior_graph.instances.clear();
+    let mut existing = prior_graph.objects[0].clone();
+    existing.id = uid(90); existing.name = "prior independent body".into();
+    existing.mode = DocumentObjectModeV2::Normal;
+    let body = crate::brep::v2::primitives::create_box(BodyId("existing-body".into()),
+        RigidPlacement::try_from(Plane::xy()).unwrap(), 2., 3., 4.).unwrap();
+    let peer = KernelEntityV2::Body {body};
+    existing.geometry = DocumentGeometryV2::SessionEntity {id:peer.id()};
+    prior_graph.objects=vec![existing];
+    let mut current = KernelSessionV2::new("existing-doc").unwrap();
+    current.import_document_atomic_at(0, prior_graph.clone(), vec![peer.clone()]).unwrap();
+    let before=current.export_checkpoint_json().unwrap();
+    assert!(current.preview_append_document_at("owner".into(),0,&draft).is_err());
+    assert_eq!(current.export_checkpoint_json().unwrap(),before);
+    let KernelOutputV2::Preview {lease,..}=current.preview_append_document_at("owner".into(),1,&draft).unwrap().output else {panic!("expected native lease")};
+    let mut merged=prior_graph.clone();
+    merged.objects.extend(draft_graph.objects.clone());
+    merged.definitions=draft_graph.definitions.clone(); merged.instances=draft_graph.instances.clone(); merged.groups=draft_graph.groups.clone();
+    assert_eq!(current.preview_document_graph(&lease).unwrap(), Some(&merged));
+    assert_eq!(current.document_graph(),Some(&prior_graph)); assert_eq!(current.history_depths(),(1,0));
+    let failed=current.commit_preview_with_checkpoint_at(1,&lease,|_,_|Err::<(),_>("storage failed")).unwrap();
+    assert_eq!(failed.unwrap_err(),"storage failed");
+    assert_eq!(current.document_graph(),Some(&prior_graph));
+    let mut persisted=String::new();
+    let reply=current.commit_preview_with_checkpoint_at(1,&lease,|archive,_|{persisted=archive.to_owned();Ok::<(),()>(())}).unwrap().unwrap();
+    assert_eq!(reply.revision,2); assert_eq!(current.history_depths(),(2,0));
+    assert_eq!(current.document_graph(),Some(&merged)); assert_eq!(current.entity(&peer.id()),Some(&peer));
+    for entity in &roots {assert_eq!(current.entity(&entity.id()),Some(entity));}
+    assert_eq!(current.export_checkpoint_json().unwrap(),persisted);
+    assert!(current.commit_preview_with_checkpoint_at(1,&lease,|_,_|Ok::<(),()>(())).is_err());
+    let mut cold=KernelSessionV2::import_checkpoint_json("cold-target",&persisted).unwrap();
+    assert_eq!(cold.document_graph(),Some(&merged)); assert_eq!(cold.entity(&peer.id()),Some(&peer));
+    cold.execute(KernelCommandV2::Undo{}).unwrap();
+    assert_eq!(cold.document_graph(),Some(&prior_graph)); assert_eq!(cold.entity(&peer.id()),Some(&peer));
+    for entity in &roots {assert!(cold.entity(&entity.id()).is_none());}
+    // Reusing retired identities as a new append must not impersonate redo.
+    assert!(cold.preview_append_document_at("owner".into(),3,&draft).is_err());
+    cold.execute(KernelCommandV2::Redo{}).unwrap();
+    assert_eq!(cold.document_graph(),Some(&merged)); assert_eq!(cold.history_depths(),(2,0));
+    assert_eq!(draft.export_checkpoint_json().unwrap(),draft_archive);
+}
+#[test]
+fn trusted_append_into_blank_or_loose_native_document_one_undo() {
+    use crate::brep::v2::command::KernelOutputV2;
+    let (mut graph, roots)=fixture(); graph.source_omissions.clear();
+    let mut source=KernelSessionV2::new("blank-source").unwrap();
+    source.import_document_atomic_at(0,graph.clone(),roots.clone()).unwrap();
+    let archive=source.export_checkpoint_json().unwrap();
+    let source=KernelSessionV2::import_checkpoint_json("cold-source",&archive).unwrap();
+    for loose in [false,true] {
+        let mut target=KernelSessionV2::new("blank-target").unwrap();
+        let id=BodyId("unbound-existing".into());
+        if loose {
+            target.execute(KernelCommandV2::Box{id:id.clone(),placement:RigidPlacement::try_from(Plane::xy()).unwrap(),width:2.,depth:3.,height:4.}).unwrap();
+        }
+        let entity=target.entity(&entity_id("unbound-existing")).cloned();
+        let rev=target.revision();
+        let KernelOutputV2::Preview{lease,..}=target.preview_append_document_at("owner".into(),rev,&source).unwrap().output else {panic!("native preview")};
+        assert_eq!(target.preview_document_graph(&lease).unwrap(),Some(&graph));
+        assert!(target.document_graph().is_none());
+        let mut saved=String::new();
+        target.commit_preview_with_checkpoint_at(rev,&lease,|cp,_|{saved=cp.to_owned();Ok::<(),()>(())}).unwrap().unwrap();
+        assert_eq!(target.revision(),rev+1);
+        let mut cold=KernelSessionV2::import_checkpoint_json("cold-blank",&saved).unwrap();
+        assert_eq!(cold.document_graph(),Some(&graph));
+        assert_eq!(cold.entity(&entity_id("unbound-existing")),entity.as_ref());
+        cold.execute(KernelCommandV2::Undo{}).unwrap();
+        assert!(cold.document_graph().is_none());
+        assert_eq!(cold.entity(&entity_id("unbound-existing")),entity.as_ref());
+        for r in &roots { assert!(cold.entity(&r.id()).is_none()); }
+        cold.execute(KernelCommandV2::Redo{}).unwrap();
+        assert_eq!(cold.document_graph(),Some(&graph));
+        for r in &roots { assert_eq!(cold.entity(&r.id()),Some(r)); }
+    }
+}

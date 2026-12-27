@@ -111,12 +111,12 @@ export const isExactPickedCornerV2=(name:string):name is ExactPickedCornerNameV2
 export type ExactPickedCornerNameV2="Fillet"|"Chamfer";
 export type ExactCornerOptionsV2=Readonly<{first:number;second:number;trim:boolean;join:boolean}>;
 export type ExactCornerCurveV2=Readonly<{
-  cache:import("./kernelReadProjectionV2").KernelLineRenderCacheV2;
+  cache:import("./kernelReadProjectionV2").KernelCurveRenderCacheV2;
   point:XYZ;
 }>;
 export type ExactCornerCommandV2=Readonly<{type:"curve_edit";edits:readonly [{
-  incoming:string;outgoing:string;connector:string;chart:Chart;extend:true;
-}&({operation:"fillet_2d_directed";radius:number;engineering?:true;reverse_incoming?:true;reverse_outgoing?:true}|{operation:"chamfer_2d_directed";first_setback:number;second_setback:number})]}>;
+  incoming:string;outgoing:string;connector:string;chart:Chart;extend:boolean;connector_only?:true;
+}&({operation:"fillet_2d_directed";radius:number;engineering?:true;reverse_incoming?:true;reverse_outgoing?:true;retained_picks?:readonly [XYZ,XYZ]}|{operation:"chamfer_2d_directed";first_setback:number;second_setback:number;retained_picks:readonly [XYZ,XYZ]})]}>;
 
 export function updateExactCornerOptionsV2(name:ExactPickedCornerNameV2,previous:ExactCornerOptionsV2,
     raw:string,units:MeasurementUnit):ExactCornerOptionsV2|undefined{
@@ -156,19 +156,25 @@ export function updateExactCornerOptionsV2(name:ExactPickedCornerNameV2,previous
   return next;
 }
 
-/** Resolve the side of each proven line hit, not the authored geometry. Rust
- * exclusively constructs the connector and replacements. Its directed command
- * keeps incoming.start and outgoing.end and certifies perpendicular supports. */
+/** Pass retained-side intent to the owner; only Rust authors geometry. */
 export type ExactCornerPlanV2={kind:"ready";command:ExactCornerCommandV2}|{kind:"rejected";reason:string};
 export function planExactPickedCornerV2(name:ExactPickedCornerNameV2,opts:ExactCornerOptionsV2,
     a:ExactCornerCurveV2,b:ExactCornerCurveV2,chartInput:Chart,connector:string):ExactCornerPlanV2{
   const refused=(reason:string):ExactCornerPlanV2=>({kind:"rejected",reason});
-  const chart=copyChart(chartInput);
   if(opts.join)return refused("Join=Yes needs a native mixed-curve join");
-  if(!opts.trim)return refused("Trim=No needs a native connector-only edit");
-  if(a.cache.entityId===b.cache.entityId)return refused("pick two distinct lines");
+  const publication=opts.trim?{}:{connector_only:true as const};
+  if(a.cache.entityId===b.cache.entityId)return refused(
+    a.cache.representation==="line"&&b.cache.representation==="line"?"pick two distinct lines":"pick two distinct curves");
   if(!id(connector)||connector===a.cache.entityId||connector===b.cache.entityId)return refused("invalid connector identity");
   if(name==="Fillet"){
+    if(a.cache.representation==="conic_polyline"||b.cache.representation==="conic_polyline"){
+      const analytic=(c:ExactCornerCurveV2)=>c.cache.representation==="line"||c.cache.representation==="conic_polyline";
+      if(!analytic(a)||!analytic(b))return refused("pick a straight line or a circular arc");
+      return {kind:"ready",command:{type:"curve_edit",edits:[{operation:"fillet_2d_directed",
+        incoming:a.cache.entityId,outgoing:b.cache.entityId,connector,chart:chartInput,extend:false,
+        radius:opts.first,retained_picks:[{...a.point},{...b.point}],...publication}]}};
+    }
+    if(a.cache.representation!=="line"||b.cache.representation!=="line")return refused("pick a straight line or a circular arc");
     const pair=filletLinePair(a.cache,b.cache);
     if("error" in pair)return refused(pair.error!);
     const signA=worldDot(sub(tuple(a.point),pair.corner),pair.u),signB=worldDot(sub(tuple(b.point),pair.corner),pair.v);
@@ -176,40 +182,10 @@ export function planExactPickedCornerV2(name:ExactPickedCornerNameV2,opts:ExactC
     const first=signA<0,second=signB<0;
     return {kind:"ready",command:{type:"curve_edit",edits:[{operation:"fillet_2d_directed",
       incoming:(first?a:b).cache.entityId,outgoing:(first?b:a).cache.entityId,connector,chart:chartInput,extend:true,
-      radius:opts.first,engineering:true,...(first===second?(first?{reverse_outgoing:true}:{reverse_incoming:true}):{})}]}};
+      radius:opts.first,engineering:true,...publication,...(first===second?(first?{reverse_outgoing:true}:{reverse_incoming:true}):{})}]}};
   }
-  if(!chart)return refused("the active CPlane is not a certified cardinal chart");
-  const dot=(u:XYZ,v:XYZ)=>u.x*v.x+u.y*v.y+u.z*v.z;
-  const diff=(u:XYZ,v:XYZ)=>({x:u.x-v.x,y:u.y-v.y,z:u.z-v.z});
-  const read=(h:ExactCornerCurveV2)=>{
-    const start=diff(h.cache.placement.origin,chart.origin),cursor=diff(h.point,chart.origin);
-    const [x,y,z]=h.cache.positions[1],delta={x,y,z};
-    const dx=dot(delta,chart.x_axis),dy=dot(delta,chart.y_axis);
-    if(![start.x,start.y,start.z,dx,dy,cursor.x,cursor.y,cursor.z].every(Number.isFinite))
-      return {error:"invalid line or pick coordinates"} as const;
-    if(dot(delta,chart.normal)!==0)return {error:"line direction is not coplanar with the active CPlane"} as const;
-    if(dx===0&&dy===0)return {error:"degenerate line direction"} as const;
-    if(dx!==0&&dy!==0)return {error:"native directed edit requires cardinal line supports in the active CPlane"} as const;
-    return {x:dot(start,chart.x_axis),y:dot(start,chart.y_axis),dx,dy,
-      cursorX:dot(cursor,chart.x_axis),cursorY:dot(cursor,chart.y_axis)};
-  };
-  const ca=read(a),cb=read(b);
-  if("error" in ca)return refused(ca.error!);
-  if("error" in cb)return refused(cb.error!);
-  if((ca.dx===0)===(cb.dx===0))return refused("line supports are not perpendicular");
-  const ix=ca.dx===0?ca.x:cb.x,iy=ca.dy===0?ca.y:cb.y;
-  const keepsStart=(c:typeof ca)=>{
-    const t=c.dx!==0?(c.cursorX-ix)/c.dx:(c.cursorY-iy)/c.dy;
-    return t===0||!Number.isFinite(t)?undefined:t<0;
-  };
-  const first=keepsStart(ca),second=keepsStart(cb);
-  // Exactly one input must pick its start side. Swapping two inputs preserves
-  // the clicked sides, including unequal bevel distances.
-  if(first===undefined||second===undefined)return refused("pick a retained side away from the support intersection");
-  if(first===second)return refused("the native directed edit cannot preserve both selected retained sides");
-  const incoming=(first?a:b).cache.entityId,outgoing=(first?b:a).cache.entityId;
-  const common={incoming,outgoing,connector,chart,extend:true as const};
-  return {kind:"ready",command:{type:"curve_edit",edits:[
-    {...common,operation:"chamfer_2d_directed",first_setback:first?opts.first:opts.second,second_setback:first?opts.second:opts.first}]}};
-
+  if(a.cache.representation!=="line"||b.cache.representation!=="line")return refused("pick two straight lines");
+  return {kind:"ready",command:{type:"curve_edit",edits:[{operation:"chamfer_2d_directed",
+    incoming:a.cache.entityId,outgoing:b.cache.entityId,connector,chart:chartInput,extend:true,
+    retained_picks:[{...a.point},{...b.point}],first_setback:opts.first,second_setback:opts.second,...publication}]}};
 }

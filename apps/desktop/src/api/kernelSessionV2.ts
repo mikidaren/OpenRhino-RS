@@ -15,7 +15,9 @@ export type KernelSessionV2TransportReceipt =
   | { kind: "reply"; output: string }
   | { kind: "transportError"; code: Fault; uncertain: boolean };
 
-type ClientOptions = { invokeLibrary?:LibraryInvoke; native?: boolean; invokeNative?: NativeInvoke; makeWorker?: () => Worker; timeoutMs?: number };
+export type TomoAiApplySource = {documentId:string;revision:number;selectionIds:string[];selectionVersion?:number;planeVersion?:number};
+type TomoAiApplyInvoke = (command:"tomoai_desktop_apply",args:{id:string;source:TomoAiApplySource})=>Promise<unknown>;
+type ClientOptions = { invokeTomoAiApply?:TomoAiApplyInvoke; invokeLibrary?:LibraryInvoke; native?: boolean; invokeNative?: NativeInvoke; makeWorker?: () => Worker; timeoutMs?: number };
 type Delivery = { finish: (output: unknown) => void; unavailable: () => void };
 const fault = (code: Fault, uncertain = false): KernelSessionV2TransportReceipt =>
   ({ kind: "transportError", code, uncertain });
@@ -198,7 +200,23 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
       } catch { delivery.unavailable(); }
     });
   }
+  async function applyTomoAi(id:string,source:TomoAiApplySource):Promise<KernelSessionV2TransportReceipt>{
+    const {documentId,revision}=source;
+    if(!native||stopped)return fault("kernelUnavailable");
+    if(quarantined.has(documentId))return fault("documentQuarantined");
+    if(busy.has(documentId))return fault("busy");
+    if(live.get(documentId)!==revision)return fault("staleRevision");
+    busy.add(documentId);
+    try{
+      const result=await (options.invokeTomoAiApply??invoke<unknown>)("tomoai_desktop_apply",{id,source}) as {state?:string;id?:string;documentId?:string;nativeRevision?:number;kernelReply?:unknown};
+      const raw=JSON.stringify(result.kernelReply);
+      if(result.id!==id||result.state!=="completed"||result.documentId!==documentId||result.nativeRevision!==revision+1||
+        (result.kernelReply as {revision?:number})?.revision!==revision+1||!accept(raw,{documentId,op:"execute",expectedRevision:revision},false)){quarantined.add(documentId);return fault("invalidReply",true);}
+      return {kind:"reply",output:raw};
+    }catch{quarantined.add(documentId);return fault("kernelUnavailable",true);}
+    finally{busy.delete(documentId);}
+  }
   return { ...createManagedProjectPort({native,invoke:options.invokeLibrary??invoke<unknown>,stopped:()=>stopped,live,busy,quarantined}),
-    send, warmup, dispose: loseTransport,
+    send, applyTomoAi, warmup, dispose: loseTransport,
     readCheckpoint: (input:string,signal?:AbortSignal)=>send(input,signal,true) };
 }

@@ -196,11 +196,11 @@ dependencies = [
 
 [[package]]
 name = "tomo-dxf-arc"
-version = "0.3.2"
+version = "0.3.3"
 
 [[package]]
 name = "tomo-geom"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -211,7 +211,7 @@ dependencies = [
 
 [[package]]
 name = "tomo-nurbs"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "serde",
  "serde_json",

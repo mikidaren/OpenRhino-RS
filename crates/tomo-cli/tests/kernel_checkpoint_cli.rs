@@ -342,7 +342,7 @@ fn exact_cli_applies_reversible_input_budgets_before_modeling() {
     let over = w.batch(
         "too-many.json",
         0,
-        (0..257).map(|_| KernelCommandV2::Undo {}).collect(),
+        (0..1025).map(|_| KernelCommandV2::Undo {}).collect(),
     );
     fail(apply(&over, None, &output), "command count limit");
     let path = w.file("too-long.json");
@@ -359,5 +359,61 @@ fn exact_cli_applies_reversible_input_budgets_before_modeling() {
     let batch = w.batch("proper.json", 0, vec![stock()]);
     fail(apply(&batch, Some(&checkpoint), &output), "byte limit");
     assert!(!output.exists());
+    w.no_stage();
+}
+
+#[test]
+fn exact_cli_admits_264_solids_and_1024_durable_commands() {
+    let w = Work::new();
+    let body_batch = w.batch(
+        "264-bodies.json",
+        0,
+        (0..264)
+            .map(|i| KernelCommandV2::Box {
+                id: BodyId(format!("body-{i}")),
+                placement: RigidPlacement::try_from(Plane {
+                    origin: Vec3::new((i * 2) as f64, 0., 0.),
+                    ..Plane::xy()
+                })
+                .unwrap(),
+                width: 1.,
+                depth: 1.,
+                height: 1.,
+            })
+            .collect(),
+    );
+    let body_cp = w.file("264.checkpoint.json");
+    let r = pass(apply(&body_batch, None, &body_cp));
+    assert_eq!(r["command_count"], 264);
+    assert_eq!(r["body_count"], 264);
+    let s = cold(&body_cp);
+    assert_eq!(s.revision(), 264);
+    assert_eq!(s.history_depths(), (264, 0));
+    assert_eq!(s.entities().count(), 264);
+    for i in 0..264 {
+        assert!(s
+            .entity(&EntityIdV2(format!("body-{i}")))
+            .unwrap()
+            .body()
+            .is_some());
+    }
+    let point_batch = w.batch(
+        "1024-points.json",
+        0,
+        (0..1024)
+            .map(|i| KernelCommandV2::Point {
+                id: EntityIdV2(format!("point-{i}")),
+                point: Vec3::new(i as f64, 0., 0.),
+            })
+            .collect(),
+    );
+    let point_cp = w.file("1024.checkpoint.json");
+    let r = pass(apply(&point_batch, None, &point_cp));
+    assert_eq!(r["command_count"], 1024);
+    assert_eq!(r["point_count"], 1024);
+    let s = cold(&point_cp);
+    assert_eq!(s.revision(), 1024);
+    assert_eq!(s.history_depths(), (1024, 0));
+    assert_eq!(s.entities().count(), 1024);
     w.no_stage();
 }

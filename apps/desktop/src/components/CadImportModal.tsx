@@ -10,7 +10,7 @@ import type { CalibrationImportConfirmation, PendingCadCalibrationImport } from 
 import type { PreviewCalibrationRequest } from "../cad/calibrationRawPreview";
 import { hatchNotice } from "../cad/hatchNotices";
 import type { CadImportOptions, CadParsedDocument, DwgHeaderInfo } from "../cad/tomoCad";
-import { insunitsToMeters, largeCadCoordinates } from "../cad/cadUnits";
+import { largeCadCoordinates, resolveCadAutoUnit } from "../cad/cadUnits";
 
 /*
  * Wave C-1D — Bilingual CAD Import & Layer Picker Modal.
@@ -51,6 +51,16 @@ export interface CadImportModalProps {
   onConfirmReadOnlyReferences?: (options: CadImportOptions) => void;
   readOnlyReferenceProblem?: string;
   readOnlyReferenceBusy?: boolean;
+  dwgSession?: {
+    bytes: Uint8Array;
+    engine?: "native" | "converter";
+    converterName?: string;
+    detectedConverters: Array<{ kind: "odaFileConverter" | "libreDwg"; name: string; path: string }>;
+    nativeError?: string;
+    busyConverter?: boolean;
+    converterError?: string;
+    onRetryConverter?: (customPath?: string) => Promise<void>;
+  };
   onClose: () => void;
 }
 
@@ -178,6 +188,7 @@ export function CadImportModal({
   onConfirmReadOnlyReferences,
   readOnlyReferenceProblem,
   readOnlyReferenceBusy = false,
+  dwgSession,
   onClose,
 }: CadImportModalProps) {
   // ---- ALL hooks strictly above the `if (!open) return null` early return ----
@@ -205,13 +216,21 @@ export function CadImportModal({
     setMixedOpen(false);
     mixedCalibration?.session.invalidateDraft();
   };
-  const [shiftToOrigin, setCenterToOrigin] = useState(false);
+  const autoUnit = useMemo(() => (parsedDoc ? resolveCadAutoUnit(parsedDoc) : null), [parsedDoc]);
+  const autoLargeCoordinates = useMemo(
+    () => !!parsedDoc && !!autoUnit && largeCadCoordinates(parsedDoc.bounds, autoUnit.scale),
+    [parsedDoc, autoUnit],
+  );
+  const [shiftToOrigin, setCenterToOrigin] = useState(autoLargeCoordinates);
   const [requestReferences, setRequestReferences] = useState(false);
   const offersReferences = !!onConfirmReadOnlyReferences && /\.dxf$/i.test(fileName)
     && (parsedDoc?.entityBreakdown.INSERT ?? 0) > 0;
   const useReferences = offersReferences && requestReferences;
   const centerToOrigin = !useReferences && !calibrationOpen && !mixedOpen && shiftToOrigin;
   const [showSkipped, setShowSkipped] = useState(false);
+  const [converterPathInput, setConverterPathInput] = useState(
+    () => dwgSession?.detectedConverters[0]?.path ?? "",
+  );
   const defaults = useMemo(() => (parsedDoc?.layers ?? []).filter(autoLayer).map(l => l.name), [parsedDoc]);
   const [selectedLayerNames, writeLayerNames] = useState<string[]>(defaults);
   const setSelectedLayerNames=(value:React.SetStateAction<string[]>)=>{
@@ -230,7 +249,7 @@ export function CadImportModal({
   // Reset when the picker opens or the document changes.
   useEffect(() => {
     if (!open) return;
-    setCenterToOrigin(false);
+    setCenterToOrigin(autoLargeCoordinates);
     setRequestReferences(false);
     setSelectedLayerNames(defaults);
     setShowSkipped(false);
@@ -239,7 +258,7 @@ export function CadImportModal({
     closeMixed();
     updateAdoption(null);
     setQuery("");
-  }, [open, defaults, calibration, mixedCalibration]);
+  }, [open, defaults, calibration, mixedCalibration, autoLargeCoordinates]);
 
   const busyCancel = useRef<HTMLButtonElement>(null);
   const refusalAction = useRef<HTMLButtonElement>(null);
@@ -266,8 +285,14 @@ export function CadImportModal({
     () => [
       {
         value: "auto",
-        label: parsedDoc
-          ? `Auto (${parsedDoc.unitLabel} → m, ×${insunitsToMeters(parsedDoc.insunits)})`
+        label: parsedDoc && autoUnit
+          ? autoUnit.inferred
+            ? (zh
+                ? `自动换算（${autoUnit.labelZh} → m, ×${autoUnit.scale}）`
+                : `Auto (${autoUnit.labelEn} → m, ×${autoUnit.scale})`)
+            : (zh
+                ? `自动（${autoUnit.labelZh} → m, ×${autoUnit.scale}）`
+                : `Auto (${autoUnit.labelEn} → m, ×${autoUnit.scale})`)
           : "Auto",
       },
       { value: "0.001", label: "mm → m (×0.001)" },
@@ -276,7 +301,7 @@ export function CadImportModal({
       { value: "0.0254", label: "inch → m (×0.0254)" },
       { value: "0.3048", label: "feet → m (×0.3048)" },
     ],
-    [parsedDoc],
+    [parsedDoc, autoUnit, zh],
   );
 
   const unitScaleOverride = useMemo(
@@ -375,18 +400,22 @@ export function CadImportModal({
       return Array.from(next);
     });
 
-  // The parser uses Unitless for both missing/zero and unrecognized codes.
+  // Zero-friction auto unit conversion: never disable Import for unitless drawings.
   const requiresUnit = parsedDoc?.unitLabel === "Unitless";
-  const needsUnit = requiresUnit && unitScale === "auto" && !adopted && !adoptedMixed;
-  const displayScale=adoptedMixed?.review.metresPerRawUnit??adopted?.scale??unitScaleOverride;
-  // Changing units may trigger a warning, never an implicit move.
-  const largeCoordinates = !!parsedDoc && (displayScale === undefined
-    ? parsedDoc.bounds.isGeoreferenced : largeCadCoordinates(parsedDoc.bounds, displayScale));
+  const resolvedUnitScale = unitScaleOverride ?? (autoUnit?.inferred ? autoUnit.scale : undefined);
+  const displayScale = adoptedMixed?.review.metresPerRawUnit ?? adopted?.scale ?? resolvedUnitScale;
+  const effectiveScale = displayScale ?? autoUnit?.scale ?? 1;
+  const largeCoordinates = !!parsedDoc && largeCadCoordinates(parsedDoc.bounds, effectiveScale);
   const noModel = parsedDoc?.skippedPaperSpace && !parsedDoc.layers.some(layer => layer.entityCount > 0);
-  const cannotImport = readOnlyReferenceBusy || mixedCalibrationBusy || needsUnit || selectionStats.selected === 0 || !!noModel;
+  const cannotImport = readOnlyReferenceBusy || mixedCalibrationBusy || selectionStats.selected === 0 || !!noModel;
   const handleConfirm = () => {
     if (cannotImport) return;
-    const options={unitScaleOverride,centerToOrigin,includeLayers:selectedLayerNames,curveSegments:32};
+    const options = {
+      unitScaleOverride: resolvedUnitScale,
+      centerToOrigin,
+      includeLayers: selectedLayerNames,
+      curveSegments: 32,
+    };
     if(adoptedMixed){
       onConfirmMixedCalibrated?.(options,{review:adoptedMixed.review,current:()=>activeMixed.current===adoptedMixed.claim});
       return;
@@ -404,13 +433,16 @@ export function CadImportModal({
     const hasInserts = parsedDoc.entityBreakdown.INSERT > 0;
     // cadDocumentToScene subtracts the full drawing offset before filtering layers.
     const { min, max, valid } = parsedDoc.bounds;
-    const offset = !exactDxf && centerToOrigin && valid && !needsUnit && !hasInserts
-      ? [(min[0]+max[0])/2, (min[1]+max[1])/2, min[2]].map(v =>
-          v * (unitScaleOverride ?? insunitsToMeters(parsedDoc.insunits)))
+    const offset = !exactDxf && centerToOrigin && valid && !hasInserts
+      ? [(min[0]+max[0])/2, (min[1]+max[1])/2, min[2]].map(v => v * effectiveScale)
       : null;
-    const span = needsUnit || hasInserts ? null : sourceSpan(parsedDoc.bounds, displayScale ?? insunitsToMeters(parsedDoc.insunits));
+    const span = hasInserts ? null : sourceSpan(parsedDoc.bounds, effectiveScale);
     const fileUnit = requiresUnit
-      ? (parsedDoc.insunits ? (isZh ? "未知" : "Unknown") + " (" + parsedDoc.insunits + ")" : (isZh ? "未声明" : "Unitless"))
+      ? (parsedDoc.insunits
+          ? (isZh ? "未知" : "Unknown") + " (" + parsedDoc.insunits + ")"
+          : autoUnit?.inferred
+            ? (isZh ? `未声明 → ${autoUnit.labelZh}` : `Unitless → ${autoUnit.labelEn}`)
+            : (isZh ? "未声明" : "Unitless"))
       : parsedDoc.unitLabel;
     return (
       <div style={overlayStyle} role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -445,7 +477,7 @@ export function CadImportModal({
           </div>
 
           {/* Show current settings, not just the initial suggestions. */}
-          {(centerToOrigin || largeCoordinates || needsUnit || hasInserts || parsedDoc.skippedPaperSpace) && (
+          {(centerToOrigin || largeCoordinates || (autoUnit?.inferred && unitScale === "auto") || hasInserts || parsedDoc.skippedPaperSpace) && (
             <div
               style={{
                 display: "flex",
@@ -484,11 +516,10 @@ export function CadImportModal({
                   {noModel && (isZh ? "没有可导入的模型图元。" : " No importable model entities found.")}
                 </div>}
                 {hasInserts && <div>{blockNotice}</div>}
-                {needsUnit && (
+                {autoUnit?.inferred && unitScale === "auto" && !adopted && !adoptedMixed && (
                   <div>{isZh
-                    ? (calibration || mixedCalibration ? "文件没有可识别的单位。可以用已知长度校准，或手动选择导入比例。" : "文件没有可识别的单位。请先选择原图单位：毫米选 mm → m，米选 m → m。")
-                    : (calibration || mixedCalibration ? "The drawing has no recognized unit. Calibrate with a known length or choose an import scale manually."
-                      : "Choose the drawing unit before importing. For millimeters select mm → m; for meters select m → m.")}</div>
+                    ? `${autoUnit.reasonZh ?? "已自动识别单位比例"}（×${autoUnit.scale}），如需调整可在下方下拉框切换。`
+                    : `${autoUnit.reasonEn ?? "Auto-selected unit scale"} (×${autoUnit.scale}). You can change it in the dropdown below.`}</div>
                 )}
               </div>
             </div>
@@ -532,9 +563,6 @@ export function CadImportModal({
               <span style={{ whiteSpace: "nowrap" }}>{isZh ? "单位比例" : "Unit Scale"}</span>
               <select
                 value={unitScale}
-                autoFocus={requiresUnit}
-                aria-required={requiresUnit}
-                aria-invalid={needsUnit}
                 onChange={(e) => {
                   setUnitScale(e.target.value);
                   setCalibrationOpen(false);
@@ -553,10 +581,8 @@ export function CadImportModal({
                 }}
               >
                 {unitScaleOptions.map((option) => (
-                  <option key={option.value} value={option.value} disabled={requiresUnit && option.value === "auto"}>
-                    {requiresUnit && option.value === "auto"
-                      ? (isZh ? "请选择原图单位" : "Choose the drawing unit")
-                      : option.label}
+                  <option key={option.value} value={option.value}>
+                    {option.label}
                   </option>
                 ))}
               </select>
@@ -805,9 +831,35 @@ export function CadImportModal({
               </button>
             </div>
           )}
-          {conversionProblem && (
+              {conversionProblem && (
             <p role="alert" style={{ margin: "12px 20px 0", color: "#f0c675", fontSize: 13, lineHeight: 1.5 }}>
               {conversionProblem}
+            </p>
+          )}
+          {dwgSession?.engine && (
+            <div role="status" style={{ margin: "10px 20px 0", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, fontSize: 12, color: "#7fb7ea" }}>
+              <span>
+                {dwgSession.engine === "converter"
+                  ? (isZh ? `已通过本地转换器解析：${dwgSession.converterName || "DWG Converter"}` : `Parsed via local converter: ${dwgSession.converterName || "DWG Converter"}`)
+                  : (isZh ? "已通过 TOMO3D 原生纯 Rust DWG 引擎解析（无需外部工具）。" : "Parsed via native pure-Rust DWG engine (zero external dependencies).")}
+              </span>
+              {dwgSession.onRetryConverter && (
+                <button
+                  type="button"
+                  disabled={!!dwgSession.busyConverter}
+                  onClick={() => void dwgSession.onRetryConverter?.(converterPathInput)}
+                  style={{ ...batchButtonStyle, padding: "4px 10px", fontSize: 11 }}
+                >
+                  {dwgSession.busyConverter
+                    ? (isZh ? "正在转换…" : "Converting…")
+                    : (isZh ? "使用本地转换器重解析 (ODA / dwg2dxf)" : "Re-parse via local converter (ODA / dwg2dxf)")}
+                </button>
+              )}
+            </div>
+          )}
+          {dwgSession?.converterError && (
+            <p role="alert" style={{ margin: "6px 20px 0", color: "#f0c675", fontSize: 12 }}>
+              {dwgSession.converterError}
             </p>
           )}
           {/* Footer */}
@@ -847,6 +899,7 @@ export function CadImportModal({
               {exactDxf&&!useReferences?<ExactDxfChooserAction key={JSON.stringify([unitScale,centerToOrigin,selectedLayerNames,displayScale])} source={exactDxf.source} flow={exactDxf.flow}
                 options={{unitScaleOverride:displayScale,centerToOrigin,includeLayers:selectedLayerNames}} disabled={cannotImport} zh={isZh} done={onClose}/>:              <button
                 type="button"
+                autoFocus={!cannotImport}
                 onClick={handleConfirm}
                 disabled={cannotImport}
                 style={{
@@ -922,6 +975,40 @@ export function CadImportModal({
               {isZh ? "未解析或导入几何，文件也没有上传。"
                 : "No geometry was decoded or imported. The file was not uploaded."}</>}
             </p>
+            {dwgSession?.nativeError && (
+              <p role="alert" style={{ margin: 0, maxWidth: 520, fontSize: 12, lineHeight: 1.5, color: "#f0c675" }}>
+                {dwgSession.nativeError}
+              </p>
+            )}
+            {dwgSession?.onRetryConverter && (
+              <div style={{ width: "100%", maxWidth: 540, display: "flex", flexDirection: "column", gap: 8, textAlign: "left" }}>
+                <label style={{ fontSize: 12, color: "#c6d0dc" }}>
+                  {isZh ? "本地转换器路径（ODAFileConverter.exe 或 dwg2dxf.exe，可留空自动检测）：" : "Local converter path (ODAFileConverter or dwg2dxf; leave blank to auto-detect):"}
+                </label>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <input
+                    type="text"
+                    value={converterPathInput}
+                    onChange={(e) => setConverterPathInput(e.target.value)}
+                    placeholder={isZh ? "例如 C:\\Program Files\\ODA\\...\\ODAFileConverter.exe" : "e.g. C:\\Program Files\\ODA\\...\\ODAFileConverter.exe"}
+                    style={{ flex: 1, minWidth: 0, padding: "6px 10px", borderRadius: 6, border: "1px solid #39424f", background: "#0f1318", color: "#e6ebf2", fontSize: 12 }}
+                  />
+                  <button
+                    type="button"
+                    disabled={!!dwgSession.busyConverter}
+                    onClick={() => void dwgSession.onRetryConverter?.(converterPathInput)}
+                    style={{ ...batchButtonStyle, padding: "6px 12px", fontSize: 12, borderColor: "#3d6fd6", color: "#ffffff", background: dwgSession.busyConverter ? "#2a2f38" : "#2f56ac" }}
+                  >
+                    {dwgSession.busyConverter
+                      ? (isZh ? "转换中…" : "Converting…")
+                      : (isZh ? "使用本地转换器导入" : "Import via local converter")}
+                  </button>
+                </div>
+                {dwgSession.converterError && (
+                  <span role="alert" style={{ fontSize: 12, color: "#f0c675" }}>{dwgSession.converterError}</span>
+                )}
+              </div>
+            )}
 
             <div
               style={{

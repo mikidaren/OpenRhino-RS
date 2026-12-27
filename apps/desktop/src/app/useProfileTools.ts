@@ -44,7 +44,7 @@ export function useProfileTools() {
   const [sketchUpTrayPinned,setSketchUpTrayPinned] = useState(true);
   const [sketchUpTrayFocus,setSketchUpTrayFocus] = useState(false);
   const sketchUpTrayTrigger = useRef<HTMLButtonElement>(null);
-  const [sketchUpTrayOpenSections,setSketchUpTrayOpenSections] = useState({layers:true,materials:false,environment:false,shadows:false});
+  const [sketchUpTrayOpenSections,setSketchUpTrayOpenSections] = useState({layers:true,materials:false,environment:false,shadows:false,scenes:false});
   const [sketchUpTrayClosedSections,setSketchUpTrayClosedSections] = useState<SketchUpTraySection[]>([]);
   const [superLines]=useState(createSuperLineAuthority);
   const pencilDraft=useRef<{

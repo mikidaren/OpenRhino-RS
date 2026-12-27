@@ -123,7 +123,17 @@ fn sparse_oversize_or_nonregular_path_is_refused_before_read_or_truncation() {
         "unsafePath"
     );
     assert_eq!(open_project(&d.app(), &dir).unwrap_err().code, "unsafePath");
-    for bad in [PathBuf::from("file.tomo"), d.0.join("child/../house.tomo")] {
+    // PathBuf::join may normalize parent traversal for a Windows verbatim root.
+    // Build the actual caller-supplied path text to test the owner rejection.
+    let separator = std::path::MAIN_SEPARATOR;
+    let raw_parent = PathBuf::from(format!(
+        "{}{separator}child{separator}..{separator}house.tomo",
+        d.0.display()
+    ));
+    assert!(raw_parent
+        .components()
+        .any(|c| matches!(c, Component::ParentDir)));
+    for bad in [PathBuf::from("file.tomo"), raw_parent] {
         assert_eq!(
             save_project(&d.app(), &bad, &project().to_string())
                 .unwrap_err()

@@ -123,6 +123,8 @@ pub(crate) fn read_architect_targets<'de, D: serde::Deserializer<'de>>(d: D)
 
 #[path = "session_boolean.rs"]
 mod session_boolean;
+#[path = "session_boolean_document.rs"]
+mod boolean_document;
 #[path = "session_mixed_cut.rs"]
 mod session_mixed_cut;
 #[path = "session_curve_edit.rs"]
@@ -161,6 +163,10 @@ mod mixed_witness;
 mod session_prepare;
 #[path = "session_super_line.rs"]
 mod session_super_line;
+#[path = "session_edge_features.rs"]
+mod session_edge_features;
+#[path = "session_solid_features.rs"]
+mod session_solid_features;
 
 #[path = "session_durable_preview.rs"]
 mod session_durable_preview;
@@ -273,7 +279,7 @@ impl EntityEdit {
         let mut change = KernelChangeV2::default();
         change.document_changed = self.document_mutation;
         if self.document_batch || self.bound_offset_rows().is_some()
-            || self.mixed_witness.as_ref().is_some_and(mixed_witness::MixedWitness::is_authored_corner)
+            || self.mixed_witness.as_ref().is_some_and(mixed_witness::MixedWitness::can_receipt_graph_changes)
         {
             let (before,after) = if reverse { (&self.document,&self.document_before) }
                 else { (&self.document_before,&self.document) };
@@ -753,6 +759,18 @@ impl KernelSessionV2 {
         expected: u64,
         prepare: impl FnOnce(&Self) -> Result<Option<EntityEdit>>,
     ) -> Result<KernelOutputV2> {
+        self.stage_preview_internal(owner, expected, false, prepare)
+    }
+
+    // Only the trusted, typed append adapter can enter this path. Ordinary
+    // command previews retain their existing graph restrictions.
+    fn stage_preview_internal(
+        &mut self,
+        owner: String,
+        expected: u64,
+        graph_append: bool,
+        prepare: impl FnOnce(&Self) -> Result<Option<EntityEdit>>,
+    ) -> Result<KernelOutputV2> {
         self.check_revision(expected)?;
         valid_id(&owner, "preview owner")?;
         if self
@@ -764,8 +782,8 @@ impl KernelSessionV2 {
         }
         let generation = advance(self.preview_generation)?;
         let edit = prepare(self)?.ok_or(KernelSessionErrorV2::PreviewUnchanged)?;
-        if edit.document.is_some() && !edit.document_batch && edit.bound_offset_rows().is_none()
-            && !edit.mixed_witness.as_ref().is_some_and(mixed_witness::MixedWitness::is_authored_corner)
+        if edit.document.is_some() && !graph_append && !edit.document_batch && edit.bound_offset_rows().is_none()
+            && !edit.mixed_witness.as_ref().is_some_and(mixed_witness::MixedWitness::can_receipt_graph_changes)
         {
             return Err(KernelSessionErrorV2::NotPreviewable);
         }

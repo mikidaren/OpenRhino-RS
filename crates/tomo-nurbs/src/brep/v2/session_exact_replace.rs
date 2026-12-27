@@ -8,6 +8,8 @@ use crate::brep::v2::command::KernelLocalPlaneV2;
 use serde::{Deserialize, Serialize};
 #[path = "session_exact_linear_join.rs"]
 mod linear;
+#[path = "session_exact_rational_join.rs"]
+mod rational;
 #[path = "session_exact_split_points.rs"]
 mod points;
 #[path = "session_exact_join_sheets.rs"]
@@ -32,6 +34,11 @@ pub enum ExactReplacementV2 {
         radius: f64,
     },
     CloseCurve {
+        #[serde(deserialize_with = "session_curve_edit::replacement::bounded")]
+        sources: Vec<EntityIdV2>,
+        output_prefix: String,
+    },
+    ExplodeCurves {
         #[serde(deserialize_with = "session_curve_edit::replacement::bounded")]
         sources: Vec<EntityIdV2>,
         output_prefix: String,
@@ -118,6 +125,8 @@ impl KernelSessionV2 {
                 self.prepare_architect_curve_replacement(sources, output_prefix, Some((chart, radius))),
             ExactReplacementV2::CloseCurve { sources, output_prefix } =>
                 self.prepare_architect_curve_replacement(sources, output_prefix, None),
+            ExactReplacementV2::ExplodeCurves { sources, output_prefix } =>
+                self.prepare_explode_curves(sources, output_prefix, true),
             ExactReplacementV2::WireCut { wire, targets, direction, depth, both_sides, keep_all, output_prefix } =>
                 self.prepare_wire_cut(wire, targets, direction, depth, both_sides, keep_all, output_prefix),
             ExactReplacementV2::Join {
@@ -133,7 +142,11 @@ impl KernelSessionV2 {
                 self.check_exact_edit_access(&sources)?;
                 let entity = match self.entity(&sources[0]) {
                     Some(KernelEntityV2::Curve { .. }) => {
-                        if let Some(curve) = linear::joined(self, &sources, closed)? {
+                        let native = match linear::joined(self, &sources, closed)? {
+                            Some(curve) => Some(curve),
+                            None => rational::joined(self, &sources, closed)?,
+                        };
+                        if let Some(curve) = native {
                             KernelEntityV2::Curve {
                                 id: result.clone(),
                                 curve,
@@ -285,33 +298,31 @@ impl KernelSessionV2 {
                                     },
                                 ]
                             } else {
-                                let e = self
-                                    .prepare(KernelCommandV2::SplitSolid {
-                                        body: body.id.clone(),
-                                        cutter: cutter.id.clone(),
-                                        inside_body: ids[1].clone(),
-                                    })?
-                                    .ok_or_else(|| invalid("no independent solid products"))?;
-                                let get = |id: &BodyId| {
-                                    e.records
-                                        .iter()
-                                        .find(|r| r.id == EntityIdV2::from(id))
-                                        .and_then(|r| r.after.as_deref())
-                                        .and_then(KernelEntityV2::body)
-                                        .ok_or_else(|| invalid("missing solid split product"))
-                                };
-                                let a = transform::copy_body(
-                                    get(&body.id)?,
-                                    ids[0].clone(),
-                                    GEOMETRY_TOLERANCE,
-                                )?
-                                .body;
-                                vec![
-                                    KernelEntityV2::Body { body: a },
-                                    KernelEntityV2::Body {
-                                        body: get(&ids[1])?.clone(),
-                                    },
-                                ]
+                                // Native Split can generate more than one
+                                // disconnected outside or inside component.
+                                // Keep the complete ordered set. Prefix slots
+                                // 0/1 remain the original outside/inside
+                                // convention; remaining slots use native
+                                // component order, never temporary ID spelling.
+                                let mut products=self.solid_split_geometry(body,cutter,ids[1].clone())?
+                                    .ok_or_else(||invalid("no independent solid products"))?.bodies;
+                                let outside=products.iter().position(|p|p.id==body.id)
+                                    .ok_or_else(||invalid("missing original outside solid product"))?;
+                                let a=products.remove(outside);
+                                let inside=products.iter().position(|p|p.id==ids[1])
+                                    .ok_or_else(||invalid("missing first inside solid product"))?;
+                                let b=products.remove(inside);
+                                let ordered=std::iter::once(a).chain(std::iter::once(b)).chain(products);
+                                ordered.enumerate().map(|(j,product)|{
+                                    let dest=BodyId(key(j).0);
+                                    let body=if product.id==dest {
+                                        validate::validate(&product,GEOMETRY_TOLERANCE)?;
+                                        product
+                                    } else {
+                                        transform::copy_body(&product,dest,GEOMETRY_TOLERANCE)?.body
+                                    };
+                                    Ok(KernelEntityV2::Body{body})
+                                }).collect::<Result<Vec<_>>>()?
                             }
                         }
                         _ => return Err(invalid("cannot split zero-dimensional target")),
@@ -327,6 +338,51 @@ impl KernelSessionV2 {
                 self.finish_replacement_parts(parts)
             }
         }
+    }
+
+    pub(super) fn prepare_explode_curves(
+        &self, sources: Vec<EntityIdV2>, prefix: String, rational: bool,
+    ) -> Result<Option<EntityEdit>> {
+        if sources.is_empty() || !distinct(&sources) {
+            return Err(invalid("Explode requires distinct sources"));
+        }
+        valid_id(&prefix, "explode output prefix")?;
+        let mut parts = Vec::new();
+        let mut changed = Vec::new();
+        // Cold replay charges both inserted segments and each retired source.
+        let mut records_left = MAX_IMPORT_BATCH_BODIES;
+        for (i, source) in sources.into_iter().enumerate() {
+            let Some(KernelEntityV2::Curve { curve: Curve3D::NurbsCurve { curve }, .. }) = self.entity(&source) else {
+                if self.entity(&source).is_none() { return Err(KernelSessionErrorV2::MissingEntity(source)); }
+                continue; // A line, conic, point or body is not a polyline.
+            };
+            let curves = if curve.degree == 1 {
+                // Preserve the established exact polyline path, including
+                // non-unit weights and periodic seams.
+                curve.control_points.windows(2).enumerate()
+                    .filter(|(j, poles)| curve.knots[j + 1] < curve.knots[j + 2] && poles[0].pos != poles[1].pos)
+                    .take(MAX_IMPORT_BATCH_BODIES)
+                    .map(|(_, poles)| Curve3D::Line { start: poles[0].pos, end: poles[1].pos })
+                    .collect::<Vec<_>>()
+            } else if rational {
+                crate::curve_ops_r6::nurbs_explode_c0(curve)
+                    .map_err(BrepV2Error::from)?
+                    .into_iter().map(|curve| Curve3D::NurbsCurve { curve }).collect()
+            } else { continue; };
+            let segments = curves.into_iter().enumerate().map(|(j, curve)| KernelEntityV2::Curve {
+                id: EntityIdV2(format!("{prefix}:{i}:{j}")),
+                curve,
+            }).collect::<Vec<_>>();
+            if segments.len() > 1 {
+                records_left = records_left.checked_sub(1 + segments.len())
+                    .ok_or_else(|| invalid("Explode exceeds the native history batch capacity"))?;
+                changed.push(source.clone());
+                parts.push((vec![source], segments, vec![]));
+            }
+        }
+        if parts.is_empty() { return Ok(None); }
+        self.check_exact_edit_access(&changed)?;
+        self.finish_replacement_parts_with_limit(parts, MAX_IMPORT_BATCH_BODIES)
     }
 
     pub(super) fn check_exact_edit_access(&self, ids: &[EntityIdV2]) -> Result<()> {
@@ -362,6 +418,9 @@ impl KernelSessionV2 {
         self.finish_replacement_parts(vec![(sources.to_vec(), outputs, object_ids)])
     }
     pub(super) fn finish_replacement_parts(&self, parts: Vec<Part>) -> Result<Option<EntityEdit>> {
+        self.finish_replacement_parts_with_limit(parts, 256)
+    }
+    fn finish_replacement_parts_with_limit(&self, parts: Vec<Part>, output_limit: usize) -> Result<Option<EntityEdit>> {
         let mut graph = self.document_graph().cloned();
         let mut records = Vec::new();
         let mut ids = BTreeSet::new();
@@ -373,7 +432,7 @@ impl KernelSessionV2 {
                 || src.len() > 256
                 || !distinct(&src)
                 || outputs.is_empty()
-                || outputs.len() > 256
+                || outputs.len() > output_limit
             {
                 return Err(invalid("invalid replacement arity"));
             }

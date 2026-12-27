@@ -1,12 +1,12 @@
 # TOMO3D Engineering Status Board
 
-> Updated on `2026-12-25` (`v0.3.2`). Single concise checkpoint for PM, DOT coordinators, and internal-beta gating (`v0.4.0-beta.1`). Roadmap authority: Issue **#715 (`26.12.18 当前任务要求`)**.
+> Updated on `2026-12-26` (`v0.3.3`). Single concise checkpoint for PM, DOT coordinators, and internal-beta gating (`v0.4.0-beta.1`). Roadmap authority: Issue **#715 (`26.12.18 当前任务要求`)**.
 
 ## 1. Current Baseline
 
-- **Release / Head**: `v0.3.2` released (incorporating `#976`, `#977`, `#980`, `#981`, `#982`, `#983`, `#984`) with green `Windows CI` and automated Windows Tauri installer workflow.
-- **Architecture Budgets**: `App.tsx` `6,194 / 6,292` lines · `Viewport3D.tsx` `2,018 / 2,037` lines · `app/rhino/` `<= 40` files.
-- **Automated Tests**: Rust workspace full gate · Frontend Vitest `5,717+ passed | 1 skipped` (`vitest --pool=threads`).
+- **Release / Head**: `v0.3.3` released (incorporating `#986`–`#1022`: native `.dwg` + TianZheng annotations, TOMO Render & HDRI materials, `Scale1D`/`Move`/`PushPull`/sub-object fixes, 6-mode `Align`, atomic Block edits, and 3DM/DXF round-trip fidelity) with green `Windows CI`.
+- **Architecture Budgets**: `App.tsx` `5,974 / 6,292` lines · `Viewport3D.tsx` `1,957 / 2,037` lines · `app/rhino/` `<= 40` files.
+- **Automated Tests**: Rust workspace full gate · Frontend Vitest `6,232+ passed | 1 skipped` (`vitest --pool=threads`).
 - **Recently Landed (`#954`–`#974`)**:
   - **UX & Governance (`#954`)**: exact Menu ↔ Ribbon alignment (`isMenuCommandPlanned`), `+49` ASD-STE100 bilingual tooltips (`128` → `177`), `App.tsx` pure helper extraction (`-124` lines).
   - **DOT1 (`#956`–`#970`, `#972` in flight)**: active-layer binding for Point/Line/Box/Polyline/Chamfer, CPlane Box preview, atomic Block definition + first instance, connected solid union preview, oblique line chamfers, native inventory & `.tomo` save names.

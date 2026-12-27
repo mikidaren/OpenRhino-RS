@@ -86,7 +86,7 @@ fn void_owns_new_ids_and_roundtrips_real_step() {
         .all(|r| !ids.contains(&r.entity)));
 }
 #[test]
-fn collapse_concavity_and_curvature_do_not_return_an_edit() {
+fn collapse_and_curvature_do_not_return_an_edit() {
     let a = rect();
     for h in [-1., -1.5, -3., 0., f64::NAN] {
         assert!(offset_solid(&a, h, T).is_err(), "{h}");
@@ -99,10 +99,7 @@ fn collapse_concavity_and_curvature_do_not_return_an_edit() {
         assert!(shell_solid(&a, id, 0.2, T).is_err())
     }
     let x = prism(&[[0., 0.], [3., 0.], [3., 1.], [1., 1.], [1., 3.], [0., 3.]]);
-    assert!(matches!(
-        offset_solid(&x, 0.1, T),
-        Err(BrepV2Error::UnsupportedDegeneracy { .. })
-    ));
+    assert!(offset_solid(&x, -0.5, T).is_err());
     let c = create_cylinder(BodyId("round".into()), p(), 2., 3.).unwrap();
     assert!(matches!(
         offset_solid(&c, 0.1, T),
@@ -167,5 +164,286 @@ fn sloping_shell_mass_refuses_one_ulp_of_chart_slack() {
             ),
             "face {i}"
         );
+    }
+}
+
+#[test]
+fn signed_miter_offsets_l_plan_and_retains_original_topology() {
+    let body = prism(&[[0., 0.], [3., 0.], [3., 1.], [1., 1.], [1., 3.], [0., 3.]]);
+    for d in [-0.15, 0.23] {
+        let result = offset_solid(&body, d, T).unwrap();
+        let expected = (5. + 12. * d + 4. * d * d) * (4. + 2. * d);
+        close(measure(&result.body).unwrap().volume, expected);
+        assert_eq!(result.evolution, same_ids(&body));
+        assert_eq!(result.body.placement, body.placement);
+        crate::brep::v2::validate::validate(&result.body, T).unwrap();
+    }
+}
+
+#[test]
+fn positive_and_negative_offset_follow_material_normals_around_a_sealed_void() {
+    let body = shell_solid(&rect(), ShellId("inner-offset".into()), 0.25, T)
+        .unwrap()
+        .body;
+    for d in [-0.1, 0.15] {
+        let result = offset_solid(&body, d, T).unwrap();
+        close(
+            measure(&result.body).unwrap().volume,
+            (6. + 2. * d) * (4. + 2. * d) * (2. + 2. * d)
+                - (5.5 - 2. * d) * (3.5 - 2. * d) * (1.5 - 2. * d),
+        );
+        assert_eq!(result.evolution, same_ids(&body));
+        assert_eq!(result.body.shells, body.shells);
+        crate::brep::v2::validate::validate(&result.body, T).unwrap();
+    }
+}
+
+#[test]
+fn offsets_opening_rim_material_normals_without_filling_the_aperture() {
+    let stock = rect();
+    let top = stock
+        .faces
+        .iter()
+        .find(|f| normal(f, OFFSET).unwrap().z > 0.9)
+        .unwrap()
+        .id
+        .clone();
+    let body = super::super::shell_open_faces::shell_open_faces(&stock, &[top], 0.25, T)
+        .unwrap()
+        .body;
+    for d in [-0.1, 0.15] {
+        let result = offset_solid(&body, d, T).unwrap();
+        // The top moves out d, cavity floor moves in d; the cavity height is
+        // also adjusted accordingly. Cavity side supports face the material void.
+        close(
+            measure(&result.body).unwrap().volume,
+            (6. + 2. * d) * (4. + 2. * d) * (2. + 2. * d)
+                - (5.5 - 2. * d) * (3.5 - 2. * d) * (1.75),
+        );
+        assert_eq!(result.evolution, same_ids(&body));
+        assert_eq!(
+            result
+                .body
+                .faces
+                .iter()
+                .filter(|f| !f.inner_loops.is_empty())
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn decimal_rotated_and_scale1d_skew_offsets_are_true_support_distances() {
+    let mut body = rect();
+    let theta = std::f64::consts::PI / 6.;
+    body.placement = RigidPlacement::try_from(Plane {
+        origin: Vec3::new(0.15, 0.23, 0.),
+        x_axis: Vec3::new(theta.cos(), theta.sin(), 0.),
+        y_axis: Vec3::new(-theta.sin(), theta.cos(), 0.),
+        normal: Vec3::unit_z(),
+    })
+    .unwrap();
+    for d in [0.15, -0.1] {
+        let result = offset_solid(&body, d, T).unwrap();
+        close(
+            measure(&result.body).unwrap().volume,
+            (6. + 2. * d) * (4. + 2. * d) * (2. + 2. * d),
+        );
+    }
+    // Actual local support geometry after native non-uniform transform.
+    use crate::brep::v2::{
+        command::{EntityIdV2, KernelCommandV2 as Cmd},
+        session::KernelSessionV2,
+    };
+    let mut session = KernelSessionV2::new("offset-skew").unwrap();
+    session
+        .execute(Cmd::ImportBrep {
+            archive: serde_json::to_string(&body).unwrap(),
+        })
+        .unwrap();
+    let cmd:Cmd = serde_json::from_value(serde_json::json!({"type":"transform_batch",
+        "targets":[{"kind":"entity","id":"host"}],"transform":{"kind":"scale_axis",
+        "world_pivot":{"x":0.15,"y":0.23,"z":0.},"world_axis":{"x":1.,"y":0.,"z":0.},"factor":1.25}})).unwrap();
+    session.execute(cmd).unwrap();
+    let skew = session.body(&EntityIdV2("host".into())).unwrap();
+    let u = Vec3::new(1.25 * theta.cos(), theta.sin(), 0.);
+    let v = Vec3::new(-1.25 * theta.sin(), theta.cos(), 0.);
+    let perimeter = 2. * (6. * u.length() + 4. * v.length());
+    let sin = u.cross(v).length() / (u.length() * v.length());
+    for d in [0.15, -0.1] {
+        let result = offset_solid(skew, d, T).unwrap();
+        let expected = (30. + perimeter * d + 4. * d * d / sin) * (2. + 2. * d);
+        close(measure(&result.body).unwrap().volume, expected);
+        for (before, after) in skew.faces.iter().zip(&result.body.faces) {
+            let old = frame(before, OFFSET).unwrap();
+            let new = frame(after, OFFSET).unwrap();
+            close(
+                (new.origin - old.origin).dot(normal(before, OFFSET).unwrap()),
+                d,
+            );
+            assert_eq!(old.normal, new.normal);
+        }
+        assert_eq!(result.evolution, same_ids(skew));
+    }
+}
+
+#[test]
+fn inward_offset_can_erase_a_bevel_without_collapsing_the_solid() {
+    let source = rect();
+    let rail = source.edges.iter().find(|e| matches!(e.curve, Curve3D::Line{start,end} if (end-start).normalize().z.abs() > 0.9)).unwrap();
+    let face = FaceId("short-lived-bevel".into());
+    let beveled = super::super::edge_chamfer::chamfer_edge(&source, &rail.id, 0.2, face.clone(), T)
+        .unwrap()
+        .body;
+    assert!(beveled.faces.iter().any(|f| f.id == face));
+    let result = offset_solid(&beveled, -0.5, T).unwrap();
+    close(measure(&result.body).unwrap().volume, 5. * 3. * 1.);
+    assert_eq!(result.body.faces.len(), 6);
+    assert!(!result.body.faces.iter().any(|f| f.id == face));
+    assert!(result
+        .evolution
+        .deleted
+        .iter()
+        .any(|r| r.entity == TopologyId::Face(face.clone())));
+    assert!(source
+        .faces
+        .iter()
+        .all(|f| result.body.faces.iter().any(|q| q.id == f.id)));
+    crate::brep::v2::validate::validate(&result.body, T).unwrap();
+}
+
+#[test]
+fn native_offset_changed_incidence_preview_confirm_undo_and_cold_redo() {
+    use crate::brep::v2::{
+        command::{EntityIdV2, KernelCommandV2 as Cmd, KernelOutputV2},
+        session::KernelSessionV2,
+    };
+    let stock = rect();
+    let rail = stock
+        .edges
+        .iter()
+        .find(|e| matches!(e.curve,Curve3D::Line{start,end} if (end-start).normalize().z.abs()>0.9))
+        .unwrap();
+    let input = super::super::edge_chamfer::chamfer_edge(
+        &stock,
+        &rail.id,
+        0.2,
+        FaceId("bevel-to-retire".into()),
+        T,
+    )
+    .unwrap()
+    .body;
+    let mut s = KernelSessionV2::new("offset-incidence-history").unwrap();
+    s.execute(Cmd::ImportBrep {
+        archive: serde_json::to_string(&input).unwrap(),
+    })
+    .unwrap();
+    let id = EntityIdV2::from(&input.id);
+    let before = s.export_checkpoint_json().unwrap();
+    let rev = s.revision();
+    let reply = s
+        .execute(Cmd::Preview {
+            owner: "offset-distance".into(),
+            base_revision: rev,
+            edit: Box::new(Cmd::OffsetSolid {
+                body: input.id.clone(),
+                signed_distance: -0.5,
+            }),
+        })
+        .unwrap();
+    let KernelOutputV2::Preview { lease, change } = reply.output else {
+        panic!("expected native offset preview")
+    };
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    assert_eq!(s.body(&id).unwrap(), &input);
+    assert!(!change.topology.created.is_empty());
+    assert!(!change.topology.deleted.is_empty());
+    let reply = s.execute(Cmd::CommitPreview { lease }).unwrap();
+    assert_eq!(reply.output, KernelOutputV2::Edited { change });
+    let edited = s.body(&id).unwrap().clone();
+    close(measure(&edited).unwrap().volume, 15.);
+    let depth = s.history_depths();
+    s.execute(Cmd::Undo {}).unwrap();
+    assert_eq!(s.body(&id).unwrap(), &input);
+    assert_eq!(s.history_depths(), (depth.0 - 1, depth.1 + 1));
+    let checkpoint = s.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("offset-cold", &checkpoint).unwrap();
+    cold.execute(Cmd::Redo {}).unwrap();
+    assert_eq!(cold.body(&id).unwrap(), &edited);
+    // Another valid direct edit proves the rebuild didn't strand references.
+    cold.execute(Cmd::OffsetSolid {
+        body: edited.id.clone(),
+        signed_distance: 0.1,
+    })
+    .unwrap();
+    close(
+        measure(cold.body(&id).unwrap()).unwrap().volume,
+        5.2 * 3.2 * 1.2,
+    );
+}
+
+#[test]
+fn expansion_consumes_a_provably_collapsed_cavity_without_losing_stock() {
+    let stock = rect();
+    let cavity = ShellId("void-to-disappear".into());
+    let body = shell_solid(&stock, cavity.clone(), 0.25, T).unwrap().body;
+    let out = offset_solid(&body, 0.8, T).unwrap();
+    assert_eq!(out.body.shells, stock.shells);
+    assert!(out
+        .evolution
+        .deleted
+        .iter()
+        .any(|r| r.entity == TopologyId::Shell(cavity.clone())));
+    close(measure(&out.body).unwrap().volume, 7.6 * 5.6 * 3.6);
+    assert!(stock
+        .faces
+        .iter()
+        .all(|f| out.body.faces.iter().any(|q| q.id == f.id)));
+}
+
+#[test]
+fn coplanar_owned_face_partition_offsets_with_its_host_without_retiring_ids() {
+    let stock = rect();
+    let top = stock
+        .faces
+        .iter()
+        .find(|f| normal(f, OFFSET).unwrap().z > 0.9)
+        .unwrap();
+    let min = [top.domain.u.min + 0.8, top.domain.v.min + 0.7];
+    let max = [top.domain.u.max - 0.8, top.domain.v.max - 0.7];
+    let region = FaceId("coplanar-authored-patch".into());
+    let input = super::super::planar_wall_opening::partition_rectangle(
+        &stock,
+        &top.id,
+        min,
+        max,
+        region.clone(),
+        T,
+    )
+    .unwrap()
+    .body;
+    for d in [-0.15, 0.23] {
+        let result = offset_solid(&input, d, T).unwrap();
+        close(
+            measure(&result.body).unwrap().volume,
+            (6. + 2. * d) * (4. + 2. * d) * (2. + 2. * d),
+        );
+        assert_eq!(result.evolution, same_ids(&input));
+        let before = input.faces.iter().find(|f| f.id == region).unwrap();
+        let after = result.body.faces.iter().find(|f| f.id == region).unwrap();
+        assert_eq!(after.domain, before.domain);
+        assert_eq!(after.outer_loop, before.outer_loop);
+        assert_eq!(
+            after.surface,
+            Surface3D::Plane {
+                frame: Plane {
+                    origin: frame(before, OFFSET).unwrap().origin
+                        + normal(before, OFFSET).unwrap() * d,
+                    ..frame(before, OFFSET).unwrap()
+                }
+            }
+        );
+        crate::brep::v2::validate::validate(&result.body, T).unwrap();
     }
 }

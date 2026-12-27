@@ -28,16 +28,44 @@ impl KernelSessionV2 {
             } => {
                 let a = EntityIdV2::from(&left);
                 let b = EntityIdV2::from(&right);
-                let mut result = placed_boolean(self.body(&a)?, self.body(&b)?, operation)?;
+                let inputs = vec![a,b];
+                self.check_editable_roots(inputs.iter())?;
+                let stock=self.body(&inputs[0])?;
+                let mut result = placed_boolean(stock, self.body(&inputs[1])?, operation)?;
+                // Subtracting no material is an ordinary no-op. Keep both
+                // original objects instead of consuming an untouched tool.
+                if operation==BooleanOpV2::Difference
+                    && matches!(result.bodies.as_slice(),[out] if out==stock) {
+                    return Ok(None);
+                }
                 self.freshen_boolean_topology(&mut result);
-                self.replace_boolean_inputs(&[a, b], result)
+                let edit=self.replace_boolean_inputs(&inputs,result)?;
+                self.finish_solid_boolean_graph(edit, inputs, Vec::new())
             }
-            KernelCommandV2::BooleanMany { operation, operands } => self.prepare_boolean_many(operation, operands),
+            KernelCommandV2::BooleanMany { operation, operands } => {
+                let inputs = operands.iter().map(EntityIdV2::from).collect();
+                let edit=self.prepare_boolean_many(operation, operands)?;
+                self.finish_solid_boolean_graph(edit, inputs, Vec::new())
+            }
+            KernelCommandV2::BooleanSets { operation, targets, tools } => {
+                let split=operation==crate::brep::v2::command::BooleanSetOpV2::Split;
+                let mut writable:Vec<_>=targets.iter().map(EntityIdV2::from).collect();
+                let mut read_only:Vec<_>=tools.iter().map(EntityIdV2::from).collect();
+                if !split { writable.append(&mut read_only); }
+                let edit=self.prepare_boolean_sets(operation,targets,tools)?;
+                self.finish_solid_boolean_graph(edit,writable,read_only)
+            }
             KernelCommandV2::SplitSolid {
                 body,
                 cutter,
                 inside_body,
-            } => self.prepare_solid_split(body, cutter, inside_body),
+            } => {
+                let writable=vec![EntityIdV2::from(&body)];
+                let read_only=vec![EntityIdV2::from(&cutter)];
+                self.check_editable_roots(writable.iter().chain(&read_only))?;
+                let edit=self.prepare_solid_split(body,cutter,inside_body)?;
+                self.finish_solid_boolean_graph(edit,writable,read_only)
+            }
             KernelCommandV2::CutOpening {
                 body,
                 outer_face,
@@ -144,11 +172,23 @@ impl KernelSessionV2 {
         }
         let a = self.body(&source)?;
         let b = self.body(&EntityIdV2::from(&cutter))?;
-        let outside = placed_boolean(a, b, BooleanOpV2::Difference)?;
-        let inside = placed_boolean(a, b, BooleanOpV2::Intersection)?;
-        let mut result = split_outputs(a, outside, inside, inside_body)?;
-        self.freshen_boolean_topology(&mut result);
+        let Some(result)=self.solid_split_geometry(a,b,inside_body)? else { return Ok(None); };
         self.replace_boolean_inputs(&[source], result)
+    }
+
+    /// Shared, read-only original-solid partition. The order of real native
+    /// products is preserved even if their temporary IDs are allocated
+    /// differently. Both BooleanSplit and replace-exact Split consume this
+    /// complete result; neither may discard disconnected outside shells.
+    pub(super) fn solid_split_geometry(
+        &self, stock:&BrepBodyV2, cutter:&BrepBodyV2, inside_id:BodyId,
+    )->Result<Option<BooleanResultV2>> {
+        let outside=placed_boolean(stock,cutter,BooleanOpV2::Difference)?;
+        let inside=placed_boolean(stock,cutter,BooleanOpV2::Intersection)?;
+        if outside.bodies.is_empty() || inside.bodies.is_empty() {return Ok(None);}
+        let mut result=many::normalize_split_products(self,stock,outside,inside,inside_id)?;
+        self.freshen_boolean_topology(&mut result);
+        Ok(Some(result))
     }
 
     /// Ensure newly synthesized Boolean/split topology IDs (e.g. `bool-f:0`,
@@ -166,11 +206,24 @@ impl KernelSessionV2 {
         bodies: &mut [BrepBodyV2],
         evolution: &mut TopologyEvolution,
     ) {
-        let created_keys: BTreeSet<(BodyId, TopologyId)> = evolution
+        let mut created_keys: BTreeSet<(BodyId, TopologyId)> = evolution
             .created
             .iter()
             .map(|r| (r.body.clone(), r.entity.clone()))
             .collect();
+        // After a sequence of native operations, a synthesized destination
+        // can have the spelling of a live original despite deriving solely
+        // from a different original. Only an actual self-ancestry link
+        // authorizes retention of that original identity.
+        for p in &evolution.preserved {
+            if p.from != p.to { created_keys.insert(key(&p.to)); }
+        }
+        for p in &evolution.split {
+            created_keys.extend(p.into.iter().filter(|r|**r!=p.from).map(key));
+        }
+        for p in &evolution.merged {
+            if !p.from.contains(&p.into) { created_keys.insert(key(&p.into)); }
+        }
         let mut rename_map: BTreeMap<(BodyId, TopologyId), TopologyId> = BTreeMap::new();
 
         for body in bodies {
@@ -490,50 +543,48 @@ fn split_outputs(
     inside: BooleanResultV2,
     inside_id: BodyId,
 ) -> Result<BooleanResultV2> {
+    split_outputs_many(source,outside,inside,inside_id,||Err(invalid("split_solid","expected a single piece on each side")))
+}
+
+fn split_outputs_many(
+    source: &BrepBodyV2,
+    outside: BooleanResultV2,
+    inside: BooleanResultV2,
+    inside_id: BodyId,
+    mut additional: impl FnMut()->Result<BodyId>,
+) -> Result<BooleanResultV2> {
     let mut pairs = BTreeSet::<(Key, Key)>::new();
-    let mut bodies = Vec::with_capacity(2);
-    for (slice, dest) in [(outside, &source.id), (inside, &inside_id)] {
-        let [mut part]: [_; 1] = slice.bodies.try_into().map_err(|_| {
-            invalid(
-                "split_solid",
-                "the cutter must produce two nonempty single-solid pieces",
-            )
-        })?;
-        let old = part.id.clone();
-        part.id = dest.clone();
-        let mut link = |from: &TopologyRef, to: &TopologyRef| -> Result<()> {
-            if from.body != source.id || matches!(from.entity, TopologyId::Body(_)) {
-                return Ok(());
+    let mut bodies = Vec::new();
+    for (slice, first_id) in [(outside, &source.id), (inside, &inside_id)] {
+        if slice.bodies.is_empty() {
+            return Err(invalid("split_solid","the cutter must partition the solid into nonempty pieces"));
+        }
+        let mut destinations=BTreeMap::new();
+        for (i,mut part) in slice.bodies.into_iter().enumerate() {
+            let old=part.id.clone();
+            let dest=if i==0 {first_id.clone()} else {additional()?};
+            if destinations.insert(old,dest.clone()).is_some() {
+                return Err(invalid("split_solid","duplicate native result identity"));
             }
-            if to.body != old || matches!(to.entity, TopologyId::Body(_)) {
-                return Err(invalid(
-                    "split_solid",
-                    "invalid result ownership in source lineage",
-                ));
-            }
-            pairs.insert((key(from), (dest.clone(), to.entity.clone())));
+            part.id=dest.clone();
+            pairs.insert((body_key(&source.id), body_key(&dest)));
+            bodies.push(part);
+        }
+        let mut link=|from:&TopologyRef,to:&TopologyRef|->Result<()> {
+            if from.body!=source.id || matches!(from.entity,TopologyId::Body(_)) {return Ok(());}
+            let dest=destinations.get(&to.body).ok_or_else(||invalid("split_solid","invalid result ownership in source lineage"))?;
+            if matches!(to.entity,TopologyId::Body(_)) {return Err(invalid("split_solid","invalid body ancestry"));}
+            pairs.insert((key(from),(dest.clone(),to.entity.clone())));
             Ok(())
         };
-        for p in &slice.evolution.preserved {
-            link(&p.from, &p.to)?;
-        }
-        for p in &slice.evolution.split {
-            for t in &p.into {
-                link(&p.from, t)?;
-            }
-        }
-        for p in &slice.evolution.merged {
-            for f in &p.from {
-                link(f, &p.into)?;
-            }
-        }
-        pairs.insert((body_key(&source.id), body_key(dest)));
-        bodies.push(part);
+        for p in &slice.evolution.preserved {link(&p.from,&p.to)?;}
+        for p in &slice.evolution.split {for t in &p.into {link(&p.from,t)?;}}
+        for p in &slice.evolution.merged {for f in &p.from {link(f,&p.into)?;}}
     }
-    let before = topology_refs(source);
-    let after: BTreeSet<_> = bodies.iter().flat_map(topology_refs).collect();
-    let evolution = project_lineage("split_solid", &before, &after, pairs)?;
-    Ok(BooleanResultV2 { bodies, evolution })
+    let before=topology_refs(source);
+    let after=bodies.iter().flat_map(topology_refs).collect();
+    let evolution=project_lineage("split_solid",&before,&after,pairs)?;
+    Ok(BooleanResultV2{bodies,evolution})
 }
 
 fn project_lineage(operation: &'static str, before: &BTreeSet<Key>, after: &BTreeSet<Key>,

@@ -12,14 +12,14 @@ function picker(layer: string, units: number, x: number, zh: boolean) {
   }));
 }
 
-it("reports only the current drawing's unit fallback, centering and layer notices", () => {
+it("reports only the current drawing's auto-unit conversion, centering and layer notices", () => {
   const a = picker("PLAN_A",0,40000,false);
-  expect(a).toContain("Choose the drawing unit");
-  expect(a.slice(a.lastIndexOf("<button"))).toContain('disabled=""');
-  expect(a).not.toContain("XY span");
+  expect(a).toContain("Auto (Millimeters → m, ×0.001)");
+  expect(a.slice(a.lastIndexOf("<button"))).not.toContain('disabled=""');
+  expect(a).toContain("Source XY span (all layers) ≈ 6 × 0 m");
   expect(a).toContain("mm → m");
   expect(a).toContain("m → m");
-  expect(a).toContain("Original coordinates retained");
+  expect(a).not.toContain("Original coordinates retained");
   expect(a).toContain("DXF notices (1)");
   expect(a).toContain("not declared in TABLES");
   const b = picker("PLAN_B",4,0,false);
@@ -32,14 +32,13 @@ it("reports only the current drawing's unit fallback, centering and layer notice
   expect(b).toContain("PLAN_B");
 });
 
-it("explains unknown units and the current centering choice in Chinese", () => {
+it("auto-converts unknown units without blocking import in Chinese", () => {
   const html = picker("标注",999,40000,true);
-  expect(html).toContain("请选择原图单位");
+  expect(html).toContain("自动换算（毫米 (mm) → m, ×0.001）");
   expect(html).toContain("999");
   expect(html).not.toContain("自动模式按米导入");
-  expect(html.slice(html.lastIndexOf("<button"))).toContain('disabled=""');
-  expect(html).not.toContain("坐标跨度");
-  expect(html).toContain("保留原坐标");
+  expect(html.slice(html.lastIndexOf("<button"))).not.toContain('disabled=""');
+  expect(html).toContain("坐标跨度");
   expect(html).toContain("解析提示（2）");
   expect(html).toContain("$INSUNITS 声明冲突、无效或未知");
 });
@@ -63,9 +62,9 @@ it("does not invent a span for unavailable or point-only bounds", () => {
   }
 });
 
-it("preserves a local 40 m plan in mm and warns without moving a distant site in km", () => {
-  expect(picker("SITE",4,40000,false)).not.toContain("Original coordinates retained");
-  expect(picker("SITE",7,40,false)).toContain("Original coordinates retained");
+it("preserves a local 40 m plan in mm and auto-centers a distant site in km", () => {
+  expect(picker("SITE",4,40000,false)).not.toContain("Moves the imported XY coordinates");
+  expect(picker("SITE",7,40,false)).toContain("Moves the imported XY coordinates");
 });
 
 it("warns only when the initial selection contains a source layer restriction", () => {
@@ -110,7 +109,7 @@ it("defaults to reachable visible content, including nested block leaves and ann
     .toEqual(["OFF","FROZEN","LOCK","LEAF","NOTES"]);
 });
 
-it("never auto-scales conflicting, malformed or unknown DXF unit declarations", () => {
+it("never blocks modal import while preserving strict unit validation in direct cadDocumentToScene", () => {
   const draw = (...units:(number|string)[]) => parseDxfText([
     0,"SECTION",2,"HEADER",...units,0,"ENDSEC",0,"SECTION",2,"ENTITIES",
     0,"LINE",8,"PLAN",10,0,20,0,11,6000,21,0,0,"ENDSEC",0,"EOF","",
@@ -123,8 +122,8 @@ it("never auto-scales conflicting, malformed or unknown DXF unit declarations", 
     const html = renderToStaticMarkup(createElement(CadImportModal, {
       open:true,fileName:"units.dxf",parsedDoc,onClose:()=>{},onConfirm:()=>{},
     }));
-    expect(html).toContain("Choose the drawing unit");
-    expect(html.slice(html.lastIndexOf("<button"))).toContain('disabled=""');
+    expect(html).toContain("Auto (Millimeters");
+    expect(html.slice(html.lastIndexOf("<button"))).not.toContain('disabled=""');
     expect(parsedDoc.warnings.join(" ")).toContain("$INSUNITS");
     expect(()=>cadDocumentToScene(parsedDoc)).toThrow(/unit/i);
     expect(()=>cadDocumentToScene(parsedDoc,{unitScaleOverride:NaN})).toThrow(/unit/i);

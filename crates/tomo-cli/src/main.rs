@@ -178,6 +178,9 @@ fn help_text() -> &'static str {
        tomo3d ifc re-export <bundle.json> --out <new.ifc>\n\
        tomo3d kernel ifc-export <checkpoint> --body-id ID --mapping META.json --out NEW.ifc [--cardinal-facets|--advanced-brep]\n\
        tomo3d kernel dxf-source-audit <drawing.dxf> [--units declared|mm|cm|m|in|ft]\n\
+       tomo3d kernel dwg-project-references <drawing.dwg> [--region xmin,ymin,xmax,ymax] [--png-out NEW.png] [--presentation] [--offset N --limit N]\n\
+       tomo3d kernel dwg-inspect-references <drawing.dwg> [--units declared|mm|cm|m|in|ft]\n\
+       tomo3d kernel dwg-import-references <drawing.dwg> --handles HEX[,HEX...] --checkpoint-out NEW.json [--units declared|mm|cm|m|in|ft]\n\
        tomo3d kernel dxf-inspect-exact <drawing.dxf> [--units declared|mm|cm|m|in|ft]\n\
        tomo3d kernel dxf-prepare-attributed-review <drawing.dxf> --out NEW.json [--units declared|mm|cm|m|in|ft]\n\
        tomo3d kernel dxf-inspect-attributed-review <drawing.dxf> [--units declared|mm|cm|m|in|ft]\n\
@@ -253,6 +256,9 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         }
         "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-source-audit")) => exact_cli::run_dxf_source_audit(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-inspect-exact")) => exact_cli::run_dxf_inspect(&rest[1..]),
+        "kernel" if matches!(rest.first().map(String::as_str), Some("dwg-project-references")) => exact_cli::run_dwg_reference_project(&rest[1..]),
+        "kernel" if matches!(rest.first().map(String::as_str), Some("dwg-inspect-references")) => exact_cli::run_dwg_reference_inspect(&rest[1..]),
+        "kernel" if matches!(rest.first().map(String::as_str), Some("dwg-import-references")) => exact_cli::run_dwg_reference_import(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-import-exact")) => exact_cli::run_dxf_import(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-prepare-attributed-review")) => exact_cli::run_dxf_attributed_review(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-inspect-attributed-review")) => exact_cli::run_dxf_attributed_inspect(&rest[1..]),

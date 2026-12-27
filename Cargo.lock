@@ -1461,6 +1461,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "jpeg-decoder"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
+
+[[package]]
 name = "js-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3113,7 +3119,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "tomo-blueprint"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -3126,7 +3132,7 @@ dependencies = [
 
 [[package]]
 name = "tomo-cad"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -3137,7 +3143,7 @@ dependencies = [
 
 [[package]]
 name = "tomo-cli"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -3152,10 +3158,12 @@ dependencies = [
 
 [[package]]
 name = "tomo-desktop"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
+ "base64 0.22.1",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tomo-blueprint",
@@ -3165,15 +3173,16 @@ dependencies = [
  "tomo-nurbs",
  "tomo-skp",
  "tomo-subd",
+ "tomoai-core",
 ]
 
 [[package]]
 name = "tomo-dxf-arc"
-version = "0.3.2"
+version = "0.3.3"
 
 [[package]]
 name = "tomo-geom"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -3199,7 +3208,7 @@ dependencies = [
 
 [[package]]
 name = "tomo-nurbs"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -3210,7 +3219,7 @@ dependencies = [
 
 [[package]]
 name = "tomo-skp"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "openskp",
  "serde",
@@ -3222,11 +3231,25 @@ dependencies = [
 
 [[package]]
 name = "tomo-subd"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
  "tomo-geom",
+]
+
+[[package]]
+name = "tomoai-core"
+version = "0.1.0"
+source = "git+https://github.com/mikidaren/TOMOAI.git?rev=e437e6d9a4f3968b4071c5aadf6470fe2ec33e4c#e437e6d9a4f3968b4071c5aadf6470fe2ec33e4c"
+dependencies = [
+ "jpeg-decoder",
+ "png",
+ "quick-xml",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

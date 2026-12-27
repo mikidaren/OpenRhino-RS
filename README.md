@@ -5,7 +5,7 @@
 面向建筑师的纯 Rust 精确建模与 AI 参数化设计工作台，桌面端（Tauri v2）与 Web 端（WASM Worker）共享同一套 **`tomo.brep/2`** 精确几何内核，让规划、建筑、景观和出图共用一套模型。
 
 [![在线 Demo](https://img.shields.io/badge/Online_Demo-GitHub_Pages-0ea5e9?logo=github)](https://mikidaren.github.io/OpenRhino-RS/)
-[![Release v0.3.2](https://img.shields.io/badge/Release-v0.3.2-111111)](https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.3.2)
+[![Release v0.3.3](https://img.shields.io/badge/Release-v0.3.3-111111)](https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.3.3)
 [![查看里程碑达成进度](apps/desktop/public/progress.svg)](ROADMAP.md)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg)](LICENSE)
 
@@ -60,6 +60,7 @@ npm --prefix apps/desktop run tauri dev
 | **精确 Make2D 与算量** | 六向正交/等轴测精确投影、隐藏线消除（HLR）、直出 SVG/DXF；按图层/材质精确 `takeoff` / `mass-props` | 🟡 接线中 | ✅ | `brep/v2/projection.rs`、`tomo-cli/` |
 | **无头 CLI & 单工具 MCP** | `tomo3d` 精确会话、语义选边/选面、几何 `lint`、CPU 零 GPU 四视图 PNG（~5.0 ms 冷启动） | — | ✅ | `crates/tomo-cli/` |
 | **SubD 与会话持久化** | SubD 细分/桥接/重拓扑；共享 `KernelSessionV2`、Undo/Redo、完整历史 Checkpoint 存档/冷重开 | ✅ | ✅ | `tomo-subd/`、`brep/v2/session.rs` |
+| **TOMO Render 原生渲染** | WebGPU / WebGL2 实时渲染、HDRI 环境光照、原生材质/单面覆盖与 4-Worker CPU BVH 路径追踪静帧 | ✅ | ✅ | `crates/tomo-render-gpu/` |
 
 ### 2. 外部格式交换矩阵
 
@@ -68,8 +69,9 @@ npm --prefix apps/desktop run tauri dev
 | **STEP (AP214 / AP242)** | ✅ | ✅ | 真实解析面与 `B_SPLINE_SURFACE_WITH_KNOTS` 双向读写，零三角碎面（已通过 FreeCAD / OCCT 独立回读验证） |
 | **Rhino `.3dm` (V7 / V8)** | ✅ | ✅ | 纯 Rust `io_3dm_v2.rs` 原生双向读写 NURBS / B-Rep / 图层 / 材质 / 编组 / 静态图块（#800 经 McNeel 独立回读 10 份） |
 | **SketchUp `.skp`** | ✅ | ✅ | MIT `openskp`（Classic 3–2020 & VFF 2021+）双向读写 + 桌面端纯 Rust `tomo-skp` 原子批量导入 |
+| **IFC4 (BIM)** | ✅ | ✅ | 纯 Rust `crates/tomo-cad/src/ifc4/` 双向读写，保留空间归属、门窗洞口与 BIM 语义 |
 | **AutoCAD `.dxf`** | ✅ | ✅ | 纯 Rust `tomo-cad` 高速读取（选图层、ACI-256、大坐标归零、精确曲线提取）及精确 Make2D DXF 导出 |
-| **AutoCAD `.dwg`** | 🟡 | — | 纯 Rust 已支持公开 `AC1024/AC1027/AC1032` 逻辑段解码与静态 INSERT 审计（#805）；整档二进制容器持续攻坚中 |
+| **AutoCAD `.dwg`** | ✅ | — | 纯 Rust `AC1015`–`AC1032` 整档原生导入（图块/组/填充/文字 + 天正文字/标高/坐标标注恢复）与本地转换桥接（`#1022`） |
 | **网格格式 (`OBJ / STL / PLY / glTF / GLB`)** | ✅ | ✅ | 保留作为外来网格只读/导入导出通道，不冒充精确 B-Rep |
 | **项目存档 (`.tomo3d.json`)** | ✅ | ✅ | 持久化 Rust `KernelSession` 权威实体与完整撤销/重做历史 |
 
@@ -94,7 +96,7 @@ node tools/benchmark/run.mjs --full
 
 | 脚本 / 命令 | 用途 |
 | --- | --- |
-| `cargo test --workspace --exclude tomo-desktop` | 全工作区纯 Rust 单测门禁（当前 **2,682 passed / 0 failed**，覆盖 **454** 个 `.rs` 文件；Windows 下排除 `tomo-desktop` 避免 Tauri build script 崩溃） |
+| `cargo test --workspace --exclude tomo-desktop` | 全工作区纯 Rust 单测门禁（当前 **3,516+ passed / 0 failed**，覆盖 **905** 个 `crates/` + `src-tauri/` `.rs` 文件；Windows 下排除 `tomo-desktop` 避免 Tauri build script 崩溃） |
 | `npm --prefix apps/desktop test` | 前端全量 Vitest 单测（含 `architectureBudget.test.ts` 行数与导入预算） |
 | `node tools/kernel-session-proof/run.mjs` | Native 与真实 Chromium WASM Worker 同源回执字节级对照 |
 | `tools/kernel-smoke/gate.sh` | 内核与 STEP 局部快验门 |
@@ -107,7 +109,7 @@ node tools/benchmark/run.mjs --full
 
 > **最高权威入口**：自 `2026-12-18` 起直至 **P4 全部结束**，所有 AI Agent（DOT2 / DOT3 / 子代理）一律以 **[Issue #715（26.12.18 当前任务要求）](https://github.com/mikidaren/OpenRhino-RS/issues/715)**、[`AGENTS.md`](AGENTS.md) 与 [`docs/DOT-PLAYBOOK.md`](docs/DOT-PLAYBOOK.md) 为唯一行动准绳。
 
-### `#715` 阶段实况（截至 `v0.3.2` / `2026-12-25`）
+### `#715` 阶段实况（截至 `v0.3.3` / `2026-12-26`）
 
 | 阶段 | 状态 | 关键已合入 PR | 当前聚焦 |
 | --- | :---: | --- | --- |

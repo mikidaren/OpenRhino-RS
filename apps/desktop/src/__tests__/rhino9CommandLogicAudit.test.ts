@@ -40,7 +40,7 @@ describe("Rhino 9 command interaction logic audit (RHINO9-COMMAND-INTERACTION-SP
       }
     }
     const planned:readonly [tab:"Curve"|"Surface"|"Solid"|"SubD",cmd:string][]=[
-      ["Curve","Helix"],["Curve","Ellipse"],["Curve","Spiral"],["Curve","Rebuild"],["Curve","Pipe"],
+      ["Curve","Rebuild"],["Curve","Pipe"],
       ["Surface","OffsetSrf"],["Surface","FilletSrf"],["Surface","BlendSrf"],["Surface","Patch"],["Surface","NetworkSrf"],
       ["Solid","Inset"],["Solid","Torus"],["Solid","Ellipsoid"],["Solid","Pyramid"],["Solid","Tube"],
       ["SubD","SubDPlane"],["SubD","SubDBox"],["SubD","SubDLoft"],["SubD","PointsOn"],
@@ -48,10 +48,11 @@ describe("Rhino 9 command interaction logic audit (RHINO9-COMMAND-INTERACTION-SP
     for(const [tab,cmd] of planned){
       expect(isRibbonCommandPlanned(tab,cmd,true),`${tab}/${cmd}`).toBe(true);
     }
+    for(const name of ["Ellipse","Helix","Spiral"])expect(isRibbonCommandPlanned("Curve",name,true)).toBe(false);
   });
 
   it("§2 2D Draw: every enabled primitive/curve exposes an interactive point definition",()=>{
-    for(const name of ["Point","Points","Polyline","Curve","InterpCrv","Circle","CircleDiameter","Circle3Pt","Arc","Rectangle","Polygon"]){
+    for(const name of ["Point","Points","Polyline","Curve","InterpCrv","Circle","CircleDiameter","Circle3Pt","Arc","Ellipse","Helix","Spiral","Rectangle","Polygon"]){
       const def=exactPointDefinitionV2(name);
       expect(def,name).toBeDefined();
       const draft=def!.start("",{id:"audit-id",plane:WORLD_TOP_CPLANE,units:"m"});
@@ -59,6 +60,19 @@ describe("Rhino 9 command interaction logic audit (RHINO9-COMMAND-INTERACTION-SP
       expect(draft!.prompt.length,name).toBeGreaterThan(0);
       expect(typeof draft!.step,name).toBe("function");
     }
+  });
+
+  it("§2 Ellipse: previews both axes and prepares the native curve only after the third pick",()=>{
+    const ellipse=exactPointDefinitionV2("Ellipse")!.start("",{id:"ellipse-audit",plane:WORLD_TOP_CPLANE,units:"m"})!;
+    const center=ellipse.step({kind:"point",point:[3,4,5]});
+    if(!("step" in center))throw Error("The center pick must advance to the first axis.");
+    const first=center.step({kind:"point",point:[5,4,5]});
+    if(!("step" in first))throw Error("The first axis pick must advance to the second axis.");
+    expect(first.preview?.([3,7,5])).toMatchObject({curves:[{closed:true}],dimensionLabel:"2 m × 3 m"});
+    expect(first.step({kind:"point",point:[3,7,5]})).toMatchObject({prepareRequest:{
+      type:"ellipse",bodyId:"ellipse-audit",radiusX:2,radiusY:3,
+      frame:{origin:{x:3,y:4,z:5},normal:{x:0,y:0,z:1}},
+    }});
   });
 
   it("§3 Redlines #1 & #10: Trim=cutters->target, Split=target->cutters, Offset waits for side click",async()=>{
@@ -168,19 +182,21 @@ describe("Rhino 9 command interaction logic audit (RHINO9-COMMAND-INTERACTION-SP
     const prepared=prepareExactBooleanV2("BooleanDifference","",{
       ...lease,targets:[{kind:"body",bodyId:"base"},{kind:"body",bodyId:"cutter"}],
     },authority,()=>"out");
-    expect(prepared).toMatchObject({kind:"ready",command:{type:"boolean",operation:"difference",left:"base",right:"cutter"}});
+    expect(prepared).toMatchObject({kind:"ready",command:{type:"boolean_sets",operation:"difference",targets:["base"],tools:["cutter"]}});
 
     const execute=vi.fn(async()=>({kind:"published"}));
+    const stageBoolean=vi.fn(()=>true);
     const boolTool=createOrderedBooleanV2({
       current:()=>lease,selected:()=>[],clear:()=>{},mint:()=>"out",
-      session:()=>null,setSession:()=>{},peek:async()=>undefined,paint:()=>{},execute,report:()=>{},
+      session:()=>null,setSession:()=>{},peek:async()=>undefined,paint:()=>{},execute,stageBoolean,report:()=>{},
     });
     expect(boolTool.start("BooleanDifference","","m",xyFrame)).toBe(true);
     boolTool.pick(hit("base","body"));
     await boolTool.finish();
     boolTool.pick(hit("cutter","body"));
     await boolTool.finish();
-    expect(execute).toHaveBeenCalledWith(lease,{type:"boolean",operation:"difference",left:"base",right:"cutter"});
+    expect(stageBoolean).toHaveBeenCalledWith(expect.objectContaining({lease,command:{type:"boolean_sets",operation:"difference",targets:["base"],tools:["cutter"]}}));
+    expect(execute).not.toHaveBeenCalled();
 
     for(const name of ["OffsetFace","MoveEdge","CutOpening","PushPull"]){
       expect(isExactToolbarArgumentCommandV2(name),name).toBe(true);

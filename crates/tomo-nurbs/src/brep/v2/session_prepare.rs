@@ -100,7 +100,7 @@ impl KernelSessionV2 {
             SplitMixedSurfaces { patch, plane, outputs } => {
                 self.prepare_mixed_cut(patch, plane, outputs)
             }
-            cmd @ (Boolean { .. } | BooleanMany { .. } | SplitSolid { .. } | CutOpening { .. }) => {
+            cmd @ (Boolean { .. } | BooleanMany { .. } | BooleanSets { .. } | SplitSolid { .. } | CutOpening { .. }) => {
                 self.prepare_boolean_command(cmd)
             }
             PlanarSrf {id,profile} => self.prepare_unbound_profile(session_document::AuthoredPrimitiveV2::PlanarSrf {id,profile}),
@@ -488,9 +488,16 @@ impl KernelSessionV2 {
                     Err(err) => Err(err),
                 }
             }),
+            CapSolids { members } => self.prepare_cap_solids(members),
+            ShellSolids { members } => self.prepare_shell_solids(members),
+            OffsetSolids { members } => self.prepare_offset_solids(members),
             Cap { target, new_face } => self.edit_body(target.body, |b| {
                 edit::cap(b, &target.edge, new_face, GEOMETRY_TOLERANCE)
             }),
+            FilletEdges { members } => self.prepare_edge_features(members.into_iter().map(|m|
+                (m.target,m.radius,m.new_face)), super::super::fillet::edge_fillet::fillet_edges),
+            ChamferEdges { members } => self.prepare_edge_features(members.into_iter().map(|m|
+                (m.target,m.distance,m.new_face)), super::super::fillet::edge_chamfer::chamfer_edges),
             FilletEdge { target, radius, new_face } => {
                 valid_id(&new_face.0, "fillet face")?;
                 self.edit_body(target.body, |b| {
@@ -613,9 +620,9 @@ impl KernelSessionV2 {
                     )
                 })
             }
-            OffsetSolid { body, signed_distance } => self.edit_body(body, |b| {
-                super::super::fillet::shell_offset::offset_solid(b, signed_distance, GEOMETRY_TOLERANCE)
-            }),
+            OffsetSolid { body, signed_distance } => self.prepare_offset_solids(vec![
+                super::super::command::OffsetSolidMemberV2 {body,signed_distance}
+            ]),
             SplitPlane {
                 body,
                 local_plane,

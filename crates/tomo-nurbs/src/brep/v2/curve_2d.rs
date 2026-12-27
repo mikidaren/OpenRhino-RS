@@ -5,8 +5,12 @@ use super::{BrepV2Error, PCurve2D, ParameterRange, WeightedUv};
 use std::f64::consts::{FRAC_PI_2 as Q, PI, TAU};
 
 pub mod regions;
+pub mod line_arrangement;
+pub mod curve_events;
+pub mod curved_arrangement;
 pub mod offset_extensions;
 pub mod corner_join;
+pub mod picked_fillet;
 mod oblique_chamfer;
 pub mod split_extend;
 pub type Point2 = [f64; 2];
@@ -181,7 +185,25 @@ fn validate(curve: Curve2D, op: &'static str) -> R<()> {
     Ok(())
 }
 
-fn offset_line(start: Point2, end: Point2, distance: f64, op: &'static str) -> R<Curve2D> {
+// Match the session's 1 nm model tolerance for authored line coordinates,
+// without changing the exact arithmetic used for topology predicates.
+const LINE_EDIT_TOLERANCE: f64 = 1e-9;
+
+fn rounded_add(a: f64, b: f64) -> (f64, f64) {
+    let value = a + b;
+    let v = value - a;
+    (value, (a - (value - v)) + (b - v))
+}
+
+fn line_result(point: Point2, residual: Point2, op: &'static str) -> R<Point2> {
+    let error2 = residual[0] * residual[0] + residual[1] * residual[1];
+    if !finite(point) || !(error2 <= LINE_EDIT_TOLERANCE * LINE_EDIT_TOLERANCE) {
+        return Err(no(op, "line coordinates exceed model precision"));
+    }
+    Ok(point.map(|v| if v == 0. { 0. } else { v }))
+}
+
+fn offset_line_exact(start: Point2, end: Point2, distance: f64, op: &'static str) -> R<Curve2D> {
     if let Some(d) = direction(start, end) {
         let left = [-d[1], d[0]];
         return Ok(Curve2D::Line {
@@ -189,9 +211,7 @@ fn offset_line(start: Point2, end: Point2, distance: f64, op: &'static str) -> R
             end: shift(end, left, distance, op)?,
         });
     }
-    // An oblique line is admitted only if its norm and its signed offset
-    // displacement have an exact finite proof, e.g. a 3-4-5 support with
-    // distance 5. sqrt alone is not a certificate.
+    // Preserve the original exact displacement and addition where possible.
     let dx = sum(end[0], -start[0], op)?;
     let dy = sum(end[1], -start[1], op)?;
     let norm2 = sum(product(dx, dx, op)?, product(dy, dy, op)?, op)?;
@@ -219,6 +239,74 @@ fn offset_line(start: Point2, end: Point2, distance: f64, op: &'static str) -> R
         start: apply(start)?,
         end: apply(end)?,
     })
+}
+
+fn offset_line(start: Point2, end: Point2, distance: f64, op: &'static str) -> R<Curve2D> {
+    // Authored Offset witnesses replay and compare the original geometry
+    // byte-for-byte. Keep the former exact result whenever one exists.
+    if let Ok(legacy_exact) = offset_line_exact(start, end, distance, op) {
+        return Ok(legacy_exact);
+    }
+    let dx = end[0] - start[0];
+    let dy = end[1] - start[1];
+    let scale = dx.abs().max(dy.abs());
+    if !scale.is_finite() || scale == 0. {
+        return Err(no(op, "line direction is not representable"));
+    }
+    let (x, y) = (dx / scale, dy / scale);
+    let norm = (x * x + y * y).sqrt();
+    let delta = [(-y / norm) * distance, (x / norm) * distance];
+    let along = |v: Point2| x.mul_add(v[0], y * v[1]) / norm;
+    let across = |v: Point2| x.mul_add(v[1], -y * v[0]) / norm;
+    let parallel_error = along(delta);
+    let distance_error = across(delta) - distance;
+    let apply = |p: Point2| -> R<Point2> {
+        let (qx, rx) = rounded_add(p[0], delta[0]);
+        let (qy, ry) = rounded_add(p[1], delta[1]);
+        // Account for both the computed normal and the actual rounded
+        // endpoint translation in the source's tangent/normal basis.
+        let rounding = [rx, ry];
+        let q = line_result(
+            [qx, qy],
+            [parallel_error - along(rounding), distance_error - across(rounding)],
+            op,
+        )?;
+        if q == p {
+            return Err(no(op, "offset vanishes at a line endpoint"));
+        }
+        Ok(q)
+    };
+    let (a, b) = (apply(start)?, apply(end)?);
+    if a == b {
+        return Err(deg(op, "offset collapses the line"));
+    }
+    Ok(Curve2D::Line { start: a, end: b })
+}
+
+fn trim_line_point(start: Point2, end: Point2, t: f64, op: &'static str) -> R<Point2> {
+    if t == 0. {
+        return Ok(start);
+    }
+    if t == 1. {
+        return Ok(end);
+    }
+    // Anchor at the nearer endpoint. Account for the actual roundoff of
+    // the subtraction, scaled displacement, and world-coordinate addition.
+    let (a, b, u) = if t <= 0.5 {
+        (start, end, t)
+    } else {
+        (end, start, 1. - t)
+    };
+    let coordinate = |i: usize| {
+        let (delta, delta_err) = rounded_add(b[i], -a[i]);
+        let scaled = delta * u;
+        let mul_err = delta.mul_add(u, -scaled);
+        let (p, add_err) = rounded_add(a[i], scaled);
+        rounded_add(p, (add_err + mul_err) + delta_err * u)
+    };
+    let (x, rx) = coordinate(0);
+    let (y, ry) = coordinate(1);
+    line_result([x, y], [rx, ry], op)
 }
 
 /// Positive distance is left-of-travel, inward for forward circles/arcs.
@@ -288,21 +376,15 @@ pub fn trim_curve_2d(curve: Curve2D, from: f64, to: f64) -> R<Curve2D> {
     }
     match curve {
         Curve2D::Line { start, end } => {
-            let at = |t| -> R<Point2> {
-                if t == 0. {
-                    return Ok(start);
-                }
-                if t == 1. {
-                    return Ok(end);
-                }
-                let coordinate =
-                    |i: usize| sum(start[i], product(sum(end[i], -start[i], OP)?, t, OP)?, OP);
-                Ok([coordinate(0)?, coordinate(1)?])
-            };
-            Ok(Curve2D::Line {
-                start: at(from)?,
-                end: at(to)?,
-            })
+            let a = trim_line_point(start, end, from, OP)?;
+            let b = trim_line_point(start, end, to, OP)?;
+            if a == b {
+                return Err(deg(OP, "trim interval collapses at model precision"));
+            }
+            if a == start && b == end {
+                return Err(no(OP, "trim has no representable endpoint change"));
+            }
+            Ok(Curve2D::Line { start: a, end: b })
         }
         Curve2D::Circle {
             center,
@@ -660,10 +742,93 @@ fn nested(a: Shape, b: Shape, op: &'static str) -> R<bool> {
     }
 }
 
+fn crossing_rectangle_regions(
+    (a_min, a_max): (Point2, Point2),
+    (b_min, b_max): (Point2, Point2),
+    operation: CurveBoolean2D,
+) -> R<Vec<CurveRegion2D>> {
+    // The input bounds partition the plane into cells. Classify whole cells
+    // with bound comparisons, then emit only exposed, counterclockwise edges.
+    let coordinates = |axis| {
+        let mut values = vec![a_min[axis], a_max[axis], b_min[axis], b_max[axis]];
+        values.sort_unstable_by(f64::total_cmp);
+        values.dedup();
+        values
+    };
+    let (xs, ys) = (coordinates(0), coordinates(1));
+    // At most three cells per axis, with a one-cell empty border.
+    let mut inside = [[false; 5]; 5];
+    for (i, x) in xs.windows(2).enumerate() {
+        for (j, y) in ys.windows(2).enumerate() {
+            let in_bounds = |lo: Point2, hi: Point2| {
+                lo[0] <= x[0] && x[1] <= hi[0] && lo[1] <= y[0] && y[1] <= hi[1]
+            };
+            let (a, b) = (in_bounds(a_min, a_max), in_bounds(b_min, b_max));
+            let keep = match operation {
+                CurveBoolean2D::Union => a || b,
+                CurveBoolean2D::Difference => a && !b,
+                CurveBoolean2D::Intersection => a && b,
+            };
+            inside[i + 1][j + 1] = keep;
+        }
+    }
+    let mut edges = std::collections::BTreeMap::new();
+    for i in 1..xs.len() {
+        for j in 1..ys.len() {
+            if !inside[i][j] {
+                continue;
+            }
+            let (a, b, c, d) = ((i - 1, j - 1), (i, j - 1), (i, j), (i - 1, j));
+            for (neighbor, start, end) in [
+                (inside[i][j - 1], a, b),
+                (inside[i + 1][j], b, c),
+                (inside[i][j + 1], c, d),
+                (inside[i - 1][j], d, a),
+            ] {
+                if !neighbor {
+                    edges.insert(start, end);
+                }
+            }
+        }
+    }
+
+    // Positive-area overlap, outside strict nesting, gives simple disjoint
+    // outer rings (no holes or vertex-only contacts between kept cells).
+    let mut regions = Vec::new();
+    while let Some((start, mut next)) = edges.pop_first() {
+        let mut vertices = vec![start];
+        while next != start {
+            vertices.push(next);
+            next = edges.remove(&next).ok_or_else(|| {
+                deg("curve_boolean_2d", "rectangle boundary is not a closed ring")
+            })?;
+        }
+        let n = vertices.len();
+        let corners = (0..n)
+            .filter_map(|i| {
+                let before = vertices[(i + n - 1) % n];
+                let here = vertices[i];
+                let after = vertices[(i + 1) % n];
+                (before.0 != after.0 && before.1 != after.1)
+                    .then(|| [xs[here.0], ys[here.1]])
+            })
+            .collect::<Vec<_>>();
+        regions.push(CurveRegion2D {
+            outer: corners
+                .iter()
+                .zip(corners.iter().cycle().skip(1))
+                .map(|(&start, &end)| Curve2D::Line { start, end })
+                .collect(),
+            holes: Vec::new(),
+        });
+    }
+    Ok(regions)
+}
+
 /// Boolean of two simple single-loop operands, not approximate clipping.
 /// Supported: exact equal, strictly separated or strictly nested disks and
-/// rectangles; exact crossing rectangle intersection; same-strip crossing
-/// rectangle union/difference. Tangency and general crossings fail closed.
+/// rectangles; axis-aligned rectangles with positive-area overlap. Tangency
+/// and general crossings of curved boundaries are not supported.
 pub fn curve_boolean_2d(
     a: &[Curve2D],
     b: &[Curve2D],
@@ -726,27 +891,7 @@ pub fn curve_boolean_2d(
         let lo = [p[0].max(r[0]), p[1].max(r[1])];
         let hi = [q[0].min(s[0]), q[1].min(s[1])];
         if lo[0] < hi[0] && lo[1] < hi[1] {
-            if operation == Intersection {
-                return Ok(vec![Shape::Rect { lo, hi }.section()]);
-            }
-            if let Some(axis) = (0..2).find(|&i| p[1 - i] == r[1 - i] && q[1 - i] == s[1 - i]) {
-                let (mut l, mut h) = (p, q);
-                if operation == Union {
-                    l[axis] = p[axis].min(r[axis]);
-                    h[axis] = q[axis].max(s[axis]);
-                    return Ok(vec![Shape::Rect { lo: l, hi: h }.section()]);
-                }
-                let mut parts = Vec::new();
-                if p[axis] < r[axis] {
-                    h[axis] = r[axis];
-                    parts.push(Shape::Rect { lo: p, hi: h }.section());
-                }
-                if s[axis] < q[axis] {
-                    l[axis] = s[axis];
-                    parts.push(Shape::Rect { lo: l, hi: q }.section());
-                }
-                return Ok(parts);
-            }
+            return crossing_rectangle_regions((p, q), (r, s), operation);
         }
     }
     Err(no(

@@ -9,6 +9,11 @@ import {createExactInteractionSelectionV2} from "../app/exactInteractionSelectio
 import {createWorkbenchFeaturePickerV2} from "../app/workbenchFeaturePickerV2";
 import {createExactSurfacePickToolV2} from "../app/exactSurfacePickToolV2";
 import {createExactCurveEditPickToolV2} from "../app/exactCurveEditPickToolV2";
+import {orderedWorkbenchV2} from "../app/orderedWorkbenchV2";
+import {createM2WorkbenchV2} from "../app/m2WorkbenchV2";
+import {createExactUnionDraftV2} from "../app/exactUnionDraftV2";
+import {startSelectedBooleanV2} from "../app/selectedUnionV2";
+import type {ExactUnionReplacementV2} from "../viewport/exactUnionReplacementSceneV2";
 import {bindKernelViewportV2} from "../app/kernelViewportV2";
 import {bindExactSubobjectEditV2} from "../app/exactSubobjectEditV2";
 import {resolveCommandInput} from "../rhino/commands";
@@ -79,13 +84,32 @@ it("exact Boolean dispatch respects current minted selections, and never falls t
  const display={kind:"body",status:"ready",placement:{origin:point(0),x_axis:point(1),y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}},
    positions:[[0,0,0],[1,0,0],[0,1,0]],normals:[[0,0,1],[0,0,1],[0,0,1]],indices:[0,1,2],
    edges:[[0,0,0],[1,0,0]],triangleFaceIds:["f"],edgeSegmentIds:["e"]};
- let revision=0;
+ let revision=0,draftOwner="",generation=0;
+ const topology={preserved:[],created:[],deleted:[],split:[],merged:[]};
+ const change={upserted:["a"],removed:["b"],topology,document_changed:false};
+ const nativeViews=[{entityId:"a",display},{entityId:"b",display}];
+ let livePreview=false;
  const exactV2=createExactAppSessionV2(documentStore,true,()=>({dispose:noop,async send(input){
-   const {op,documentId,command}=JSON.parse(input), base_revision=revision;
-   if(op==="execute"){revision++;write(command);}
-   const views=revision>0 ? [{entityId:"a",display},{entityId:"b",display}] : [];
-   const result=op==="read"?{op,undoDepth:revision,redoDepth:0,views}:
-     op==="execute"?{op,reply:{base_revision,revision,output:{kind:"edited"}}}:{op};
+   const {op,documentId,command,previewLease}=JSON.parse(input),base_revision=revision;
+   let result:unknown={op};
+   if(op==="read")result={op,undoDepth:revision,redoDepth:0,views:previewLease||revision===2?nativeViews.slice(0,1):revision===1?nativeViews:[]};
+   if(op==="execute"){
+     write(command);
+     let output:unknown;
+     if(command.type==="box"){revision++;output={kind:"edited"};}
+     else if(command.type==="preview"){
+       expect(revision).toBe(1);expect(livePreview).toBe(false);expect(command.base_revision).toBe(1);
+       expect(command.edit).toEqual({type:"boolean_many",operation:"union",operands:["a","b"]});
+       draftOwner=command.owner;livePreview=true;
+       output={kind:"preview",change,lease:{session:"exact-native",owner:draftOwner,generation:++generation,base_revision}};
+     }else if(command.type==="cancel_preview"){
+       expect(livePreview).toBe(true);expect(command.lease.owner).toBe(draftOwner);expect(command.lease.generation).toBe(generation);livePreview=false;output={kind:"preview_cancelled"};
+     }else if(command.type==="commit_preview"){
+       expect(livePreview).toBe(true);expect(command.lease.owner).toBe(draftOwner);expect(command.lease.generation).toBe(generation);livePreview=false;
+       revision++;output={kind:"edited",change};
+     }else throw Error("Unexpected native command: "+command.type);
+     result={op,reply:{base_revision,revision,output}};
+   }
    return {kind:"reply",output:JSON.stringify({protocolVersion:2,ok:true,documentId,revision,result})};
  }}),()=>"exact");
  const owner=await exactV2.ensure(()=>true);
@@ -120,24 +144,47 @@ it("exact Boolean dispatch respects current minted selections, and never falls t
    expect(legacy).not.toHaveBeenCalled();
    expect(documentStore.getKernelReadProjectionV2()).toBe(view);
  }
+ let overlay:ExactUnionReplacementV2|undefined;
+ const draft=createExactUnionDraftV2(next=>{overlay=next;},log);
+ const common={current:exactV2.current,clear:exactPicks.clear,mint:()=>"fresh",report:log,session:()=>null,setSession:noop,
+   paint:noop,peek:async()=>undefined,execute:denied};
+ const ordered=orderedWorkbenchV2({...common,selection:exactPicks.get,published:documentStore.getKernelReadProjectionV2,
+   binding:()=>binding,blocked:()=>false,publishBooleanPicks(v,bodies){exactPicks.marquee(v,{bodies,curves:[]},"replace");return true;},
+   makeExtra:(selected,setBooleanSelection)=>createM2WorkbenchV2({...common,selected,setBooleanSelection,
+     stageBoolean:({name,command,allow})=>startSelectedBooleanV2(name,command,allow,{
+       selection:exactPicks,owner:exactV2.active,current:exactV2.current,published:documentStore.getKernelReadProjectionV2,
+       planeVersion:()=>0,blocked:()=>false,binding:()=>binding,stage:draft.stage,report:log,
+     })},documentStore.getKernelReadProjectionV2,noop),
+ });
+ ports.exactCurveEdit={start:ordered.start,cancel:ordered.cancel,retireOrdered:()=>draft.cancel()||ordered.cancel(false)};
  const run=()=>runParsedCommandV2(ports,resolveCommandInput("BooleanUnion",undefined,{authority:"exactV2"})!);
- const readAuthority=binding.editAuthority;
- // An active selection change can occur at the same publication revision.
- ports.viewV2={...binding,editAuthority(){
-   exactPicks.body(view,{intent:"body",pick:first});
-   return readAuthority();
- }};
- await run();
- expect(write).not.toHaveBeenCalled();
- expect(legacy).not.toHaveBeenCalled();
- expect(documentStore.getKernelReadProjectionV2()).toBe(view);
- expect(log).toHaveBeenLastCalledWith("info",expect.stringContaining("No geometry changed"));
- ports.viewV2=binding;
+ // Unminted clone never produces a native preview or legacy geometry.
+ exactPicks.body(view,{...stillFocused,pick:{...second}});
+ await run();await draft.settled();
+ expect(write).not.toHaveBeenCalled();expect(legacy).not.toHaveBeenCalled();expect(documentStore.getKernelReadProjectionV2()).toBe(view);
+
+ // A selection can change after the native replacement is painted without
+ // advancing the committed revision. The exact lease must retire, not write.
  exactPicks.body(view,stillFocused);
- await run();
- expect(write.mock.calls).toEqual([[{type:"boolean",operation:"union",left:"a",right:"b"}]]);
+ await run();await draft.settled();
+ const firstDraft=overlay!;
+ expect(firstDraft).toBeDefined();expect(write).toHaveBeenCalledTimes(1);
+ expect(documentStore.getKernelReadProjectionV2()).toBe(view);
+ firstDraft.rendered(["a"],["a","b"],firstDraft.projection,()=>true);
+ exactPicks.body(view,{intent:"body",pick:first});draft.invalidate();draft.enter();await draft.settled();
+ expect(write.mock.calls.map(([c])=>c.type)).toEqual(["preview","cancel_preview"]);
+ expect(legacy).not.toHaveBeenCalled();expect(documentStore.getKernelReadProjectionV2()).toBe(view);
+
+ // The same current minted pair now reviews and commits exactly once.
+ write.mockClear();exactPicks.body(view,stillFocused);
+ await run();await draft.settled();
+ const approved=overlay!;expect(approved).toBeDefined();
+ expect(documentStore.getKernelReadProjectionV2()).toBe(view);
+ approved.rendered(["a"],["a","b"],approved.projection,()=>true);
+ draft.enter();draft.enter();await draft.settled();
+ expect(write.mock.calls.map(([c])=>c.type)).toEqual(["preview","commit_preview"]);
  expect(legacy).not.toHaveBeenCalled();
- expect(documentStore.getKernelReadProjectionV2()).toMatchObject({revision:2,undoDepth:2});
+ expect(documentStore.getKernelReadProjectionV2()).toMatchObject({revision:2,undoDepth:2,caches:[{bodyId:"a"}]});
 });
 
 it("keeps independent user paths for open, drop, export and both SketchUp and CAD",()=>{
