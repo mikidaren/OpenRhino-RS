@@ -876,6 +876,7 @@ export function computeInteractivePoint(
     !snap &&
     a.osnap &&
     session.pickConstraint.kind === "cplane" &&
+    !(session.commandName === "Scale1D" && session.pickedPoints.length === 2) &&
     (preset === "perspective" || preset === "isometric") &&
     (!session.viewportPointFrame || isDefaultWorldTopCPlane(session.viewportPointFrame.plane)) &&
     !session.centerArcPlane &&
@@ -1006,20 +1007,8 @@ export function computeInteractivePoint(
     const dir = new THREE.Vector3(...reference!).sub(new THREE.Vector3(...base!));
     if (dir.lengthSq() > 1e-24) {
       const axis = dir.normalize().toArray();
-      const near = surfaceDistancePoint(base!,axis,ray.ray);
-      if (near) {
-        const projected = new THREE.Vector3(...near).project(pane.camera);
-        const rectangle = ctx.canvasWrapEl?.getBoundingClientRect();
-        const tolerance = 3; // CSS-pixel reference track; farther clicks stay free.
-        const paneScale = ctx.layout === "single" ? .5 : .25;
-        const onTrack = rectangle
-          ? Math.hypot((projected.x-ndc.x)*rectangle.width*paneScale,(projected.y-ndc.y)*rectangle.height*paneScale)<=tolerance
-          : Math.hypot(projected.x-ndc.x,projected.y-ndc.y)<=1e-6;
-        if (session.componentTransform || onTrack) {
-          const point = a.gridSnap ? surfaceDistancePoint(base!,axis,ray.ray,step) : near;
-          return point ? {point,snap:null} : null;
-        }
-      }
+      const point = surfaceDistancePoint(base!, axis, ray.ray, a.gridSnap ? step : 0);
+      if (point) return { point, snap: null };
       if (session.componentTransform) return null;
     }
   }
