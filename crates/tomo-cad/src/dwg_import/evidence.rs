@@ -33,6 +33,30 @@ pub(super) struct ElevationSource {
     pub(super) suffix: Option<String>,
 }
 
+/// Actual decoded label without an admitted source coordinate. This is
+/// deliberately not an EvidenceRow or a region/occurrence claim.
+#[derive(Clone, Serialize)]
+pub(super) struct UnlocatedElevation {
+    pub(super) source_handle_hex: String,
+    pub(super) source_entity_type_code: u16,
+    pub(super) source_dxf_class_name: &'static str,
+    pub(super) source_layer_handle_hex: String,
+    pub(super) source_layer: Option<String>,
+    pub(super) source_owner_handle_hex: Option<String>,
+    pub(super) source_entity_mode_code: u8,
+    pub(super) elevation_source: ElevationSource,
+    pub(super) source_world_anchor: Option<[f64; 3]>,
+    pub(super) anchor_status: &'static str,
+}
+
+#[derive(Serialize)]
+pub(super) struct UnlocatedElevationPage {
+    pub(super) eligible_source_rows: usize,
+    pub(super) returned: usize,
+    pub(super) next_offset: Option<usize>,
+    pub(super) rows: Vec<UnlocatedElevation>,
+}
+
 #[derive(Default)]
 pub(super) struct SourceGraph {
     pub(super) header_insunits_code: Option<u16>,
@@ -42,6 +66,7 @@ pub(super) struct SourceGraph {
     pub(super) object_types: HashMap<u64, u16>,
     pub(super) dynamic_classes: BTreeMap<u16, DynamicClassEvidence>,
     pub(super) elevations: HashMap<u64, ElevationSource>,
+    pub(super) unlocated_elevations: BTreeMap<u64, UnlocatedElevation>,
     pub(super) dimensions: HashMap<u64, DimensionLink>,
     pub(super) block_handles: HashMap<String, u64>,
     pub(super) members: HashMap<u64, Vec<u64>>,
@@ -123,6 +148,7 @@ pub enum DwgEvidenceKind {
     Curves,
     Annotations,
     Elevations,
+    UnlocatedElevations,
     Dimension,
 }
 
@@ -137,6 +163,8 @@ pub struct DwgEvidencePage {
     pub(super) indexed_builtin_dimension_records: usize,
     pub(super) decoded_builtin_dimension_graph_links: usize,
     pub(super) dynamic_classes: Vec<DynamicClassEvidence>,
+    pub(super) unlocated_elevation_label_count: usize,
+    pub(super) unlocated_elevation_page: Option<UnlocatedElevationPage>,
     /// Display configuration only, not source scale or a per-entity dimension measurement.
     pub(super) header_dimlfac: Option<f64>,
     pub(super) header_dimpost: Option<String>,
@@ -323,6 +351,7 @@ impl Query<'_> {
             DwgEvidenceKind::Curves => raw_curve.is_none(),
             DwgEvidenceKind::Annotations => !matches!(entity, CadEntity::Text { .. }),
             DwgEvidenceKind::Elevations => !self.graph.elevations.contains_key(&handle),
+            DwgEvidenceKind::UnlocatedElevations => true,
             DwgEvidenceKind::Dimension => !factors.iter().any(|f| f.dimension.is_some()),
         } {
             return Ok(());
@@ -407,6 +436,38 @@ pub fn query_dwg_source_evidence(
         ));
     }
     let (doc, source, graph) = parse_dwg_internal(bytes, true)?;
+    let unlocated = matches!(kind, DwgEvidenceKind::UnlocatedElevations);
+    if unlocated && (region.is_some() || root_handle.is_some()) {
+        return Err(CadError::InvalidDxf(
+            "unlocated elevation labels cannot be filtered by region or occurrence root".into(),
+        ));
+    }
+    let unlocated_page = if unlocated {
+        let eligible: Vec<_> = graph
+            .unlocated_elevations
+            .values()
+            .filter(|r| layer.is_none_or(|l| r.source_layer.as_deref() == Some(l)))
+            .collect();
+        if offset > eligible.len() {
+            return Err(CadError::InvalidDxf(
+                "invalid unlocated elevation page offset".into(),
+            ));
+        }
+        let rows: Vec<_> = eligible
+            .iter()
+            .skip(offset)
+            .take(limit)
+            .map(|r| (**r).clone())
+            .collect();
+        Some(UnlocatedElevationPage {
+            eligible_source_rows: eligible.len(),
+            returned: rows.len(),
+            next_offset: (offset + rows.len() < eligible.len()).then_some(offset + rows.len()),
+            rows,
+        })
+    } else {
+        None
+    };
     let mut q = Query {
         doc: &doc,
         graph: &graph,
@@ -422,7 +483,7 @@ pub fn query_dwg_source_evidence(
         visited: 0,
     };
     let mut found = root_handle.is_none();
-    for (row, entity) in source.iter().zip(&doc.entities) {
+    for (row, entity) in source.iter().zip(&doc.entities).filter(|_| !unlocated) {
         if root_handle.is_some_and(|h| h != row.source_handle) {
             continue;
         }
@@ -437,7 +498,7 @@ pub fn query_dwg_source_evidence(
             &mut Vec::new(),
         )?;
     }
-    if !found || offset > q.eligible {
+    if !found || (!unlocated && offset > q.eligible) {
         return Err(CadError::InvalidDxf(
             "unknown DWG evidence root or page offset".into(),
         ));
@@ -452,6 +513,8 @@ pub fn query_dwg_source_evidence(
         indexed_builtin_dimension_records: graph.object_types.values().filter(|&&k| (20..=26).contains(&k)).count(),
         decoded_builtin_dimension_graph_links: graph.dimensions.len(),
         dynamic_classes: graph.dynamic_classes.values().cloned().collect(),
+        unlocated_elevation_label_count:graph.unlocated_elevations.len(),
+        unlocated_elevation_page:unlocated_page,
         header_dimlfac: doc.dim_scale_factor,
         header_dimpost: doc.dim_post.clone(),
         native_dimension_measurements_decoded: false,
@@ -460,11 +523,11 @@ pub fn query_dwg_source_evidence(
         layer_filter: layer.map(str::to_owned),
         kind_filter: kind,
         coordinates: "raw_source_units; no physical scale inferred",
-        region_relation: "conservative transformed curve bounds or decoded annotation anchor, not certified dimension endpoints",
+        region_relation: if unlocated { "no spatial region admitted for these labels" } else { "conservative transformed curve bounds or decoded annotation anchor, not certified dimension endpoints" },
         visibility_policy: "decoded model-space and local block members including hidden layers; filter effective layer",
         returned: q.rows.len(),
         eligible_region_rows: q.eligible,
-        next_offset: (offset + q.rows.len() < q.eligible).then_some(offset + q.rows.len()),
+        next_offset: if unlocated {None} else {(offset + q.rows.len() < q.eligible).then_some(offset + q.rows.len())},
         omitted_unsupported_leaves: q.omitted_leaves,
         omitted_insert_branches: q.omitted_branches,
         rows: q.rows,

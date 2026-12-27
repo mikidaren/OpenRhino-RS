@@ -378,6 +378,17 @@ fn pack_dwg_file(
     handles: Vec<u8>,
     compressed: bool,
 ) -> Vec<u8> {
+    pack_dwg_file_with_classes(release, sig, objects, handles, compressed, None)
+}
+
+fn pack_dwg_file_with_classes(
+    release: DwgRelease,
+    sig: &[u8; 6],
+    objects: Vec<u8>,
+    handles: Vec<u8>,
+    compressed: bool,
+    classes: Option<Vec<u8>>,
+) -> Vec<u8> {
     if release == DwgRelease::R2000 {
         let mut file = vec![0u8; 0x100];
         file[..6].copy_from_slice(sig);
@@ -421,9 +432,13 @@ fn pack_dwg_file(
     append_data_section(&mut file, &handles, 1, &mut page_map_entries);
     append_data_section(&mut file, &objects, 2, &mut page_map_entries);
 
+    if let Some(classes) = &classes {
+        append_data_section(&mut file, classes, 5, &mut page_map_entries);
+    }
+
     // Section Map (system page 3).
     let mut sec_map = vec![0u8; 20];
-    sec_map[0..4].copy_from_slice(&2u32.to_le_bytes());
+    sec_map[0..4].copy_from_slice(&(2u32 + u32::from(classes.is_some())).to_le_bytes());
     let push_sec = |buf: &mut Vec<u8>, name: &str, size: usize, page_id: u32| {
         let mut desc = vec![0u8; 96 + 16];
         desc[0..8].copy_from_slice(&(size as u64).to_le_bytes());
@@ -439,6 +454,7 @@ fn pack_dwg_file(
     };
     push_sec(&mut sec_map, "AcDb:Handles", handles.len(), 1);
     push_sec(&mut sec_map, "AcDb:AcDbObjects", objects.len(), 2);
+    if let Some(classes) = &classes { push_sec(&mut sec_map, "AcDb:Classes", classes.len(), 5); }
 
     let sec_map_off = file.len();
     let sec_map_payload = compress_ac18_literals(&sec_map);
@@ -1354,6 +1370,28 @@ fn decodes_tianzheng_text_mtext_elevation_coord_and_ignores_non_entity_classes()
         push_obj(102, pack_record(release, 502, &d, Some(&s), &h));
     }
 
+    // TCH_ELEVATION (type 502, handle 108)
+    {
+        let mut d = BitWriter::default();
+        let mut s = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 108, 2, None, 10, 256);
+        write_tdb_base(&mut d, &mut s, 500.0, 0.0, 1, 3);
+        d.bd(3.5); // paper_h
+        d.bs(0);
+        d.bs(0);
+        d.rc(0);
+        d.bs(0);
+        for _ in 0..6 {
+            d.b(false);
+        }
+        d.rd(1e100);
+        d.rd(600.0);
+        s.tu("99.99");
+        s.tu("m");
+        push_obj(108, pack_record(release, 502, &d, Some(&s), &h));
+    }
+
     // TCH_COORD (type 503, handle 103)
     {
         let mut d = BitWriter::default();
@@ -1397,6 +1435,76 @@ fn decodes_tianzheng_text_mtext_elevation_coord_and_ignores_non_entity_classes()
         push_obj(106, pack_record(release, 67, &d, None, &BitWriter::default()));
     }
 
+
+    // A standard LINE supplies model-space geometric extent in the same
+    // synthetic DWG; it is unrelated to the textual elevation measurement.
+    {
+        let mut d = BitWriter::default();
+        let mut h = BitWriter::default();
+        write_common_entity(&mut d, &mut h, release, 107, 2, None, 10, 256);
+        d.b(true);
+        d.rd(0.);
+        d.dd(1000., 0.);
+        d.rd(0.);
+        d.dd(1000., 0.);
+        push_obj(107, pack_record(release, 19, &d, None, &h));
+    }
+    let mut data = BitWriter::default();
+    let mut strings = BitWriter::default();
+    data.rl(0);
+    data.bs(505);
+    data.rc(0);
+    data.rc(0);
+    data.b(true);
+    for code in 500u16..=505 {
+        let class = &classes[&code];
+        data.bs(code);
+        data.bs(0);
+        strings.tu("GenericSynthetic");
+        strings.tu("GenericSyntheticEntity");
+        strings.tu(&class.dxf_name);
+        data.b(false);
+        data.bs(if class.is_entity { 0x1f2 } else { 0x1f3 });
+        data.bl(1);
+        data.bs(23);
+        data.bs(0);
+        data.bl(0);
+        data.bl(0);
+    }
+    let bit_size = data.bit_pos + strings.bit_pos + 17;
+    let length = (strings.bit_pos as u16).to_le_bytes();
+    data.append_bits(&strings);
+    data.rc(length[0]); data.rc(length[1]); data.b(true);
+    let mut body = data.finish_bytes();
+    body[0..4].copy_from_slice(&(bit_size as u32).to_le_bytes());
+    let mut section = vec![0x8d,0xa1,0xc4,0xb8,0xc4,0xa9,0xf8,0xc5,0xc0,0xdc,0xf4,0x5f,0xe7,0xcf,0xb6,0x8a];
+    section.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    section.extend_from_slice(&body);
+    let file = pack_dwg_file_with_classes(release,b"AC1024",objects.clone(),build_handles_section(&map),true,Some(section));
+    let page = super::query_dwg_source_evidence(&file,None,None,None,super::DwgEvidenceKind::Elevations,0,16).unwrap();
+    assert_eq!(page.eligible_region_rows,1);
+    assert_eq!(page.unlocated_elevation_label_count, 1);
+    assert!(page.unlocated_elevation_page.is_none());
+    let unlocated_page = super::query_dwg_source_evidence(&file,None,None,None,super::DwgEvidenceKind::UnlocatedElevations,0,16).unwrap();
+    assert_eq!(unlocated_page.eligible_region_rows,0);
+    assert!(unlocated_page.rows.is_empty());
+    let labels = unlocated_page.unlocated_elevation_page.unwrap();
+    assert_eq!(labels.eligible_source_rows,1);
+    assert_eq!(labels.returned,1);
+    let label = &labels.rows[0];
+    assert_eq!(label.source_handle_hex,"6c");
+    assert_eq!(label.source_layer.as_deref(),Some("ANNO"));
+    assert_eq!(label.elevation_source.label,"99.99");
+    assert_eq!(label.elevation_source.suffix.as_deref(),Some("m"));
+    assert!(label.source_world_anchor.is_none());
+    assert!(super::query_dwg_source_evidence(&file,Some([0.,0.,1000.,1000.]),None,None,super::DwgEvidenceKind::UnlocatedElevations,0,16).is_err());
+    assert_eq!(page.rows[0].source_handle_path_hex,["66"]);
+    let source_annotation = page.rows[0].decoded_annotation.as_ref().unwrap();
+    assert_eq!(source_annotation.source_world_anchor,[500.,600.,0.]);
+    assert_eq!(source_annotation.elevation_source.as_ref().unwrap().label,"22.21");
+    if let Some(path) = std::env::var_os("TOMO_DWG_ELEVATION_FIXTURE_OUT") {
+        std::fs::OpenOptions::new().write(true).create_new(true).open(path).and_then(|mut f| std::io::Write::write_all(&mut f,&file)).unwrap();
+    }
     let decoded = decode_all_objects(release, &classes, &map, &objects, true);
     let texts: Vec<&str> = decoded
         .entities
@@ -1413,7 +1521,7 @@ fn decodes_tianzheng_text_mtext_elevation_coord_and_ignores_non_entity_classes()
     assert_eq!(elevation.suffix.as_deref(), Some("m"));
     let class = &decoded.evidence.dynamic_classes[&502];
     assert_eq!(class.dxf_class_name.as_deref(), Some("TCH_ELEVATION"));
-    assert_eq!(class.indexed_source_records, 1);
+    assert_eq!(class.indexed_source_records, 2);
     assert_eq!(class.decoded_graphical_source_handles, 1);
     assert!(class.decoder_dispatch_available);
     let unsupported = &decoded.evidence.dynamic_classes[&505];
@@ -1433,7 +1541,7 @@ fn decodes_tianzheng_text_mtext_elevation_coord_and_ignores_non_entity_classes()
     )));
     assert_eq!(decoded.warnings.len(), 1, "warnings={:?}", decoded.warnings);
     assert!(
-        decoded.warnings[0].contains("Skipped 1 unsupported/proxy DWG object(s) (TCH_DIMENSION2×1)."),
+        decoded.warnings[0].contains("Skipped 2 unsupported/proxy DWG object(s)") && decoded.warnings[0].contains("TCH_DIMENSION2×1") && decoded.warnings[0].contains("TCH_ELEVATION×1"),
         "unexpected warning: {}",
         decoded.warnings[0]
     );

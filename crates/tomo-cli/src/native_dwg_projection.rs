@@ -472,12 +472,17 @@ pub(crate) fn project(args: &[String]) -> CliResult<Value> {
             "curves" => DwgEvidenceKind::Curves,
             "annotations" => DwgEvidenceKind::Annotations,
             "elevations" => DwgEvidenceKind::Elevations,
+            "unlocated_elevations" => DwgEvidenceKind::UnlocatedElevations,
             "dimension" => DwgEvidenceKind::Dimension,
             _ => return Err("invalid evidence kind".into()),
         };
+        let unlocated = matches!(kind, DwgEvidenceKind::UnlocatedElevations);
+        if unlocated && a.flag("--region") {
+            return Err("unlocated elevation labels have no admitted region".into());
+        }
         out["source_evidence"] = json!(tomo_cad::dwg_import::query_dwg_source_evidence(
             &raw,
-            Some(region),
+            (!unlocated).then_some(region),
             (!layer.is_empty()).then_some(layer),
             root,
             kind,

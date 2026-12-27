@@ -1754,6 +1754,29 @@ pub(crate) fn decode_all_objects(
                     let elev_text = r.read_text(release, streams.strings.as_mut())?;
                     let suffix = r.read_text(release, streams.strings.as_mut()).ok();
                     if !valid_tch_coord(xy) || !valid_tch_height(paper_h) {
+                        // The separately decoded text stream may still contain a
+                        // genuine label. Do not publish a guessed geometric anchor.
+                        if collect_source_curves
+                            && !valid_tch_coord(xy)
+                            && valid_tch_height(paper_h)
+                            && !strip_mtext_formatting(&elev_text).trim().is_empty()
+                        {
+                            evidence.unlocated_elevations.insert(
+                                common.self_handle,
+                                super::evidence::UnlocatedElevation {
+                                    source_handle_hex: format!("{:x}", common.self_handle),
+                                    source_entity_type_code: streams.object_type,
+                                    source_dxf_class_name: "TCH_ELEVATION",
+                                    source_layer_handle_hex: format!("{:x}", common.layer_handle),
+                                    source_layer: None,
+                                    source_owner_handle_hex: common.owner_handle.map(|h| format!("{h:x}")),
+                                    source_entity_mode_code: common.entmode,
+                                    elevation_source: super::evidence::ElevationSource { label: elev_text, suffix },
+                                    source_world_anchor: None,
+                                    anchor_status: "unavailable_invalid_coordinate",
+                                },
+                            );
+                        }
                         return Err("invalid TCH_ELEVATION payload");
                     }
                     let text = strip_mtext_formatting(&elev_text);
@@ -1944,6 +1967,12 @@ pub(crate) fn decode_all_objects(
         }
     }
 
+    for row in evidence.unlocated_elevations.values_mut() {
+        row.source_layer = u64::from_str_radix(&row.source_layer_handle_hex, 16)
+            .ok()
+            .and_then(|h| layer_map.get(&h))
+            .map(|l| l.name.clone());
+    }
     let mut layers: Vec<CadLayer> = layer_map.values().cloned().collect();
     if !layers.iter().any(|l| l.name == "0") {
         let rgb = aci_to_rgb(7);
