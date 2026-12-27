@@ -372,6 +372,55 @@ pub enum KernelCommandV2 {
         radius: f64,
         height: f64,
     },
+    Torus {
+        id: BodyId,
+        placement: RigidPlacement,
+        major_radius: f64,
+        minor_radius: f64,
+    },
+    Tube {
+        id: BodyId,
+        placement: RigidPlacement,
+        outer_radius: f64,
+        inner_radius: f64,
+        height: f64,
+    },
+    TruncatedCone {
+        id: BodyId,
+        placement: RigidPlacement,
+        bottom_radius: f64,
+        top_radius: f64,
+        height: f64,
+    },
+    Pyramid {
+        id: BodyId,
+        placement: RigidPlacement,
+        sides: u32,
+        radius: f64,
+        height: f64,
+        top_radius: f64,
+    },
+    Ellipsoid {
+        id: BodyId,
+        placement: RigidPlacement,
+        radius_x: f64,
+        radius_y: f64,
+        radius_z: f64,
+    },
+    Paraboloid {
+        id: BodyId,
+        placement: RigidPlacement,
+        radius: f64,
+        height: f64,
+    },
+    PipeEntity {
+        id: BodyId,
+        rail: EntityIdV2,
+        radius_start: f64,
+        radius_end: f64,
+        #[serde(default)]
+        cap: super::extra_primitives::PipeCapV2,
+    },
     /// Open exact surface around an authored body-local axis; radians are signed.
     Revolve {
         id: BodyId,
@@ -1040,7 +1089,7 @@ impl KernelCommandV2 {
     pub fn is_mutating(&self) -> bool {
         use KernelCommandV2::*;
         match self {
-            ReplaceExact { .. } | EdgeSrf { .. } | EraseInsert { .. } | HealEdge { .. } | MergeAllCoplanarFaces { .. } | DivideCurve { .. } | Point { .. } | PointBatch { .. } | Box { .. } | BoxMm { .. } | BoxBoundsMm { .. } | ExtrudeOrthogonalPrismMm { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Line { .. } | SuperLineTrace { .. } | SuperLineRing { .. } | SuperLine { .. } | ResizeSuperLine { .. }
+            ReplaceExact { .. } | EdgeSrf { .. } | EraseInsert { .. } | HealEdge { .. } | MergeAllCoplanarFaces { .. } | DivideCurve { .. } | Point { .. } | PointBatch { .. } | Box { .. } | BoxMm { .. } | BoxBoundsMm { .. } | ExtrudeOrthogonalPrismMm { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Torus { .. } | Tube { .. } | TruncatedCone { .. } | Pyramid { .. } | Ellipsoid { .. } | Paraboloid { .. } | PipeEntity { .. } | Line { .. } | SuperLineTrace { .. } | SuperLineRing { .. } | SuperLine { .. } | ResizeSuperLine { .. }
             | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. } | RoundedRectangleLoft { .. } | RoundedCornerBandLoft { .. } | ExtrudeProfileOptions { .. } | ExtrudeProfileToBoundary { .. }
             | Polyline { .. } | Rectangle { .. } | Circle { .. } | Arc { .. } | NurbsCurve { .. }
             | PlanarSrf { .. } | ExtrudeProfile { .. } | LoftSections { .. }

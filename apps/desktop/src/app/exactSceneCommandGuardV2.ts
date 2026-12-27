@@ -1,8 +1,8 @@
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import {isExactJsonCommandDraft} from "../rhino/commandInputSanitize";
 
-/** These names currently resolve to legacy triangulation, not a native exact primitive. */
-const unsupportedExactPrimitives = new Set(["Torus","NurbsTorus","NurbsSphere"]);
+/** All primary primitives now map to native exact Rust geometry. */
+const unsupportedExactPrimitives = new Set<string>([]);
 /** No-source edit/conversion commands must not manufacture demonstration geometry. */
 const needsExistingGeometry = new Set([
   "Move","Copy","Rotate","Rotate3D","Scale","Scale1D","Scale2D","ScaleNU","Scale3D","Mirror",

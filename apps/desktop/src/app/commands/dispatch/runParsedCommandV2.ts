@@ -212,7 +212,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     const units=rhinoOptionsRef.current.units,plane=cplaneRef.current,epoch=viewportInteractionGeneration();
     const session=documentStore.session,revision=documentStore.revision;
     startExactPointCommandV2(pointDefinition,{
-      name,raw,context:{id:uid(name.startsWith("Plane")||name==="SrfPt"||isExactPrimitiveV2(name)?"body":name==="Point"||name==="Points"?"point":"curve"),plane,units},
+      name,raw,context:{id:uid(name.startsWith("Plane")||name==="SrfPt"||isExactPrimitiveV2(name)||["Torus","NurbsTorus","NurbsSphere","Tube","TCone","Pyramid","TruncatedPyramid","Ellipsoid","Paraboloid"].includes(name)?"body":name==="Point"||name==="Points"?"point":"curve"),plane,units},
       operation:exactV2,eligible:exactEligible,session:()=>interactiveSessionRef.current,creation:captured,readPane:ports.readPane,repaintPreview:ports.repaintPreview,paintNativePreview:ports.paintNativePreview,
       current:()=>documentStore.session===session&&documentStore.revision===revision&&cplaneRef.current===plane&&
         rhinoOptionsRef.current.units===units&&isCurrentViewportGesture(epoch)&&(captured?.current()??lineLayerReady()),
@@ -324,7 +324,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     return;
   }
   if(name==="ExtrudeContour")return exactContour.start(raw,!!parsed.inMacro||!!ownsAiSession); if(isExactPrimitiveV2(name))return runExactPrimitiveV2(name,raw,!!parsed.inMacro||!!ownsAiSession,ownsAiSession).then(()=>{});
-  if(locked&&(isExactEdgeFeatureV2(name)||isExactSolidBatchFeatureV2(name)||isExactFaceCommandV2(name))){
+  if(locked&&(isExactEdgeFeatureV2(name)||isExactSolidBatchFeatureV2(name)||isExactFaceCommandV2(name)||name==="Pipe")){
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
     if(!rhino||parsed.inMacro||ownsAiSession||interactiveSessionRef.current){
       log("info",name+": use the native Rhino selection and preview.");return;

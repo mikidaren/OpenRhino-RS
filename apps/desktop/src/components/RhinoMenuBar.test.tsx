@@ -78,7 +78,7 @@ it("disables exact-unsupported menu commands when exactDocument is true while ke
     renderToStaticMarkup(<RhinoMenuPanel locale="en" menuId={id} exactDocument={true} accessibleName={menu(id).en}
       entries={menu(id).entries} openGroups={openGroups} onToggleGroup={() => {}} activate={() => {}} actions={{}} />);
 
-  expect(renderExact("Solid")).toMatch(/aria-disabled="true"[^>]*>[^]*?Torus \(Planned\)/);
+  expect(renderExact("Solid")).not.toMatch(/aria-disabled="true"[^>]*>[^]*?Torus \(Planned\)/);
   expect(renderExact("Solid", ["box"])).not.toMatch(/<button[^>]*aria-disabled="true"[^>]*>(?:(?!<\/button>)[\s\S])*?Box/);
   const curveHtml=renderExact("Curve"),buttons=curveHtml.match(/<button\b[^>]*>.*?<\/button>/g)??[];
   const runCurve=vi.fn(),notifyCurve=vi.fn();

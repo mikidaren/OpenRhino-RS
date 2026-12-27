@@ -19,6 +19,7 @@ pub mod primitives;
 pub mod circular_wall;
 pub mod surface_trace;
 mod circular_grid;
+pub mod extra_primitives;
 pub mod section_sweep;
 pub mod rounded_rectangle_loft;
 pub mod rounded_corner_band;

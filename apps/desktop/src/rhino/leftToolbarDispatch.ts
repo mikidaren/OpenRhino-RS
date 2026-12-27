@@ -39,6 +39,8 @@ const DEDICATED_VARIANTS:Readonly<Record<string,readonly [source:string,command:
   "ellipse-2-3":["Ellipse _FitPoints","Ellipse"," _FitPoints"],
   "rectangle-2-2":["Rectangle _Rounded","Rectangle"," _Rounded"],
   "polygon-2-3":["Polygon _Star","Polygon"," _Star"],
+  "solid-creation-3-3":["Pipe (_Cap=_Flat)","Pipe"," _Cap=Flat"],
+  "solid-creation-3-4":["Pipe (_Cap=_Round)","Pipe"," _Cap=Round"],
 };
 
 export function leftToolbarCommand(item: LeftToolbarItem): string | null {
