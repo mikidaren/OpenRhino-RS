@@ -295,3 +295,31 @@ fn pencil_sees_all_linear_spans_even_when_subdivision_samples_align() {
         assert_eq!(p, &json!([source["x"],source["y"],source["z"]]));
     }
 }
+
+#[test]
+fn rim_quadrants_survive_a_cylinder_partition_and_checkpoint() {
+    use tomo_nurbs::brep::v2::{BodyId, RigidPlacement};
+    let mut registry = KernelDocumentRegistryV2::default();
+    let doc = "cylinder-rpc";
+    open(&mut registry,doc);
+    let cylinder=KernelCommandV2::Cylinder {
+        id:BodyId("drum".into()), placement:RigidPlacement::try_from(Plane::xy()).unwrap(),radius:10.,height:20.,
+    };
+    let created=execute(&mut registry,doc,0,serde_json::to_value(cylinder).unwrap());
+    assert_eq!(created["revision"],1,"{created}");
+    let before=read(&mut registry,doc,1);
+    let marks=&before[0]["display"]["rimQuadrants"];
+    assert_eq!(marks[3],json!([0.,-10.,0.]));
+    assert_eq!(marks[7],json!([0.,-10.,20.]));
+    let point=|i:usize|json!({"x":marks[i][0],"y":marks[i][1],"z":marks[i][2]});
+    let split=execute(&mut registry,doc,1,json!({"type":"super_line","id":"rail","start":point(3),"end":point(7)}));
+    assert_eq!(split["revision"],2,"{split}");
+    let after=read(&mut registry,doc,2);
+    assert_eq!(after.as_array().unwrap().len(),1);
+    assert_eq!(after[0]["display"]["rimQuadrants"],*marks);
+    let checkpoint=rpc(&mut registry,json!({"protocolVersion":2,"documentId":doc,"op":"checkpoint","expectedRevision":2}));
+    let mut cold=KernelDocumentRegistryV2::default();
+    let reopened=rpc(&mut cold,json!({"protocolVersion":2,"documentId":"drum-cold","op":"stage_open","archive":checkpoint["result"]["archive"]}));
+    assert_eq!(reopened["revision"],2,"{reopened}");
+    assert_eq!(read(&mut cold,"drum-cold",2),after);
+}

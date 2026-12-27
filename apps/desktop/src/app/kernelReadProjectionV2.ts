@@ -8,6 +8,7 @@ export type KernelRenderCacheV2 = Readonly<{
   bodyId: string;
   planarSheet?:boolean;
   insertFaceIds?:readonly string[];
+  rimQuadrants?: readonly Tuple[];
   topologyVertices?: readonly Readonly<{id:string;position:Tuple}>[];
   placement: KernelDisplayPlacementV2;
   positions: readonly Tuple[];
@@ -122,9 +123,10 @@ function readyBody(bodyId: string, display: Record<string, unknown>): KernelRend
   const edgeSegmentIds = cloneVector(display.edgeSegmentIds, identity);
   if (!indices?.length || !triangleFaceIds || indices.length !== triangleFaceIds.length * 3 ||
       !edgeSegmentIds || edges.length !== edgeSegmentIds.length * 2) return;
+  const rimQuadrants=cloneTuples(display.rimQuadrants);
   const topologyVertices=nativeVertices(display.topologyVertices);
   const insertFaceIds=cloneVector(display.insertFaceIds,identity);
-  return Object.freeze({bodyId,...(insertFaceIds?.length?{insertFaceIds}:{}),...(topologyVertices?{topologyVertices}:{}), placement, positions, normals, indices, edges, triangleFaceIds, edgeSegmentIds,...(typeof display.planarSheet==="boolean"?{planarSheet:display.planarSheet}:{})});
+  return Object.freeze({bodyId,...(rimQuadrants?.length?{rimQuadrants}:{}),...(insertFaceIds?.length?{insertFaceIds}:{}),...(topologyVertices?{topologyVertices}:{}), placement, positions, normals, indices, edges, triangleFaceIds, edgeSegmentIds,...(typeof display.planarSheet==="boolean"?{planarSheet:display.planarSheet}:{})});
 }
 
 /** Validate a derived body display without inventing document authority. */

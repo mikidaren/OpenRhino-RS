@@ -18,6 +18,12 @@ function collect(v:KernelReadProjectionV2, visible=(id:string)=>!!id,hiddenBodie
   return {points,segs};
 }
 describe("exact interaction: committed world-space geometry only",()=>{
+  it("places analytic rim quadrants independently of tessellation and vertex picks",()=>{
+    const v={...view,caches:[{...body,rimQuadrants:[[0,-10,20] as const]}]};
+    const mark=[18,-5,32];
+    expect(collect(v).points.filter(p=>p.kind==="Quad")).toEqual([{kind:"Quad",point:mark}]);
+    expect(collect(v,()=>false).points).toEqual([]);
+  });
   it("uses native double vertices for endpoints, midpoints and the entire snap segment",()=>{
     const a=[-20.552922837780336,-14.698664184968727,0] as const;
     const b=[16.182758093624667,22.668364041038213,0] as const;

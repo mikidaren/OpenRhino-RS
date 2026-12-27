@@ -1,7 +1,7 @@
 import { Ray,Vector3 } from "three";
 import { it,expect } from "vitest";
 import type { SnapSegment } from "./osnap";
-import {closedSegments,prepareSegmentIndex,segmentAperture,shareSegmentRun} from "./snapSegmentIndex";
+import {hasSnapSegments,closedSegments,prepareSegmentIndex,segmentAperture,shareSegmentRun} from "./snapSegmentIndex";
 
 it("retains every narrow-phase hit in source order across perspective and parallel views",()=>{
   const segments:SnapSegment[]=Array.from({length:10000},(_,i)=>{
@@ -33,10 +33,17 @@ it("keeps the prefix and suffix around a reused immutable run",()=>{
   const prefix=make(.01),suffix=make(-.01);
   const all=[prefix];
   shareSegmentRun(all,run);
-  all.push(...run,suffix);
+  all.push(suffix);
   prepareSegmentIndex(all);
   const ray=new Ray(new Vector3(0,0,10),new Vector3(0,0,-1));
   const hits=segmentAperture(all,ray,1,0,.05);
   expect(hits.filter(s=>Math.abs(s.a[0])<.05)).toEqual([prefix,run[250],suffix]);
-  expect(closedSegments(all)).toEqual(all);
+  expect(closedSegments(all)).toEqual([prefix,...run,suffix]);
+  expect(all).toEqual([prefix,suffix]);
+  const only:SnapSegment[]=[];
+  shareSegmentRun(only,run);
+  prepareSegmentIndex(only);
+  expect(only).toHaveLength(0);
+  expect(hasSnapSegments(only)).toBe(true);
+  expect(segmentAperture(only,ray,1,0,.05)).toContain(run[250]);
 });

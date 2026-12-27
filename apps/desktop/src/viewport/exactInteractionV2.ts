@@ -75,6 +75,7 @@ export function appendExactSnapsV2(candidates:SnapCandidate[],segments:SnapSegme
   }
   for(const body of view.caches){
     if(hiddenBodies.has(body.bodyId)||!visible(body.bodyId))continue;
+    for(const p of body.rimQuadrants??[])add("Quad",world(p,body.placement));
     // Wire buffers are packed to f32. Use the original Rust vertex whenever
     // its packed coordinate identifies a unique point in this body.
     const vertices=new Map<string,readonly number[]|null>();
@@ -124,9 +125,6 @@ export function appendExactSnapsV2(candidates:SnapCandidate[],segments:SnapSegme
       }
       if(!skip.size){
         shareSegmentRun(segments,batch.segments);
-        const offset=segments.length;
-        segments.length+=batch.segments.length;
-        for(let j=0;j<batch.segments.length;j++)segments[offset+j]=batch.segments[j];
       }else{
         for(let j=0;j<batch.segments.length;j++)if(!skip.has(j))segments.push(batch.segments[j]);
       }

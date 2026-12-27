@@ -1,4 +1,4 @@
-import {closedSegments,segmentAperture} from "./snapSegmentIndex";
+import {closedSegments,segmentAperture,hasSnapSegments} from "./snapSegmentIndex";
 import {dotPt} from "./cplane";
 import { surfaceDistancePoint } from "./surfaceDistancePoint";
 import {
@@ -631,7 +631,7 @@ export function findOsnapHit(
   // even if a subsequent segment-derived Int/Perp/Tan beats that point.
   const solveNear = enabled("Near") && nearestDiscrete2 === Infinity;
   const wantSolve = solveNear || enabled("Int") || (enabled("Perp") && prev !== null);
-  if (wantSolve && segments.length > 0) {
+  if (wantSolve && hasSnapSegments(segments)) {
     /* 3D ray-to-segment cone filter so elevated edges (Z != 0) are never
        dropped by a flat construction-plane intersection at grazing angles. */
     const ndc = new THREE.Vector2(

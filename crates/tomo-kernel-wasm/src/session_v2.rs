@@ -985,6 +985,10 @@ fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
         KernelEntityV2::Body { body } => match tessellate::tessellate(body, adaptive_body_display_tolerance(body, tolerance)) {
             Ok(d) => json!({
                 "kind":"body", "status":"ready", "placement":d.placement,
+                "rimQuadrants":tomo_nurbs::brep::v2::circular_wall::CircularWall::read(body).map(|wall|{
+                    let r=wall.radius();
+                    wall.bounds().into_iter().flat_map(|p|[[r,0.,p.z],[0.,r,p.z],[-r,0.,p.z],[0.,-r,p.z]]).collect::<Vec<_>>()
+                }),
                 "insertFaceIds":body.planar_insert_faces(),
                 "planarSheet":tomo_nurbs::brep::v2::session::supports_planar_sheet_extrusion(body),
                 "positions":d.mesh.positions, "normals":d.mesh.normals,
