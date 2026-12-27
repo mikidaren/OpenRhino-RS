@@ -74,6 +74,74 @@ fn bounds(c: &DwgSourceCurve) -> Option<Bounds> {
     }
     valid(b).then_some(b)
 }
+// A rectangular closed direct source polyline is a boundary candidate, not a
+// verified sheet: rectangular architectural details are intentionally retained.
+fn rectangle_boundary(curve: &DwgSourceCurve) -> Option<Bounds> {
+    let DwgSourceCurve::Polyline { points, closed: true } = curve else {
+        return None;
+    };
+    let points = if points.len() == 5 && points.first() == points.last() {
+        &points[..4]
+    } else {
+        points.as_slice()
+    };
+    if points.len() != 4 || !points.iter().flatten().all(|v| v.is_finite()) {
+        return None;
+    }
+    let b = bounds(curve)?;
+    if b[0] >= b[2] || b[1] >= b[3] || points.iter().any(|p| p[2] != points[0][2]) {
+        return None;
+    }
+    for i in 0..4 {
+        let p = points[i];
+        let q = points[(i + 1) % 4];
+        if !((p[0] == q[0]) ^ (p[1] == q[1]))
+            || ![b[0], b[2]].contains(&p[0])
+            || ![b[1], b[3]].contains(&p[1])
+            || points[..i].contains(&p)
+        {
+            return None;
+        }
+    }
+    Some(b)
+}
+fn contains_region(a: Bounds, b: Bounds) -> bool {
+    a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3]
+}
+fn frame_candidates(
+    candidates: &[(&tomo_cad::dwg_import::DwgSourceCurveRow, Bounds)],
+    region: Bounds,
+) -> Value {
+    let mut frames: Vec<_> = candidates.iter().filter_map(|(row, _)| {
+        let b = rectangle_boundary(row.curve.as_ref()?)?;
+        let area = (b[2] - b[0]) * (b[3] - b[1]);
+        area.is_finite().then_some((*row, b, area))
+    }).collect();
+    frames.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.source_handle.cmp(&b.0.source_handle)));
+    let total = frames.len();
+    frames.truncate(256);
+    let rows: Vec<_> = frames.iter().map(|(row, b, area)| {
+        let mut parents = Vec::new();
+        let mut overlaps_without_containment = 0;
+        for (other, ob, _) in &frames {
+            if row.source_handle == other.source_handle { continue; }
+            if *ob != *b && contains_region(*ob, *b) {
+                parents.push(other.source_handle_hex.as_str());
+            } else if !contains_region(*b, *ob) && !contains_region(*ob, *b)
+                && b[0] < ob[2] && ob[0] < b[2] && b[1] < ob[3] && ob[1] < b[3] {
+                overlaps_without_containment += 1;
+            }
+        }
+        json!({"source_handle_hex":row.source_handle_hex,"source_layer":row.source_layer,
+            "region_xy":b,"area_source_units_squared":area,"fully_in_query_region":contains_region(region,*b),
+            "contained_by_returned_handles":parents,"overlapping_returned_count":overlaps_without_containment})
+    }).collect();
+    json!({"method":"direct_closed_axis_aligned_source_polyline_rectangle",
+        "scope":"decoded direct model-space source curves; no nested, rotated or multi-entity boundary inference",
+        "sheet_identity_verified":false,"completeness_verified":false,
+        "containment_scope":"returned candidate rectangles only",
+        "candidate_count":total,"returned":rows.len(),"truncated":total>rows.len(),"rows":rows})
+}
 struct Raster {
     w: u32,
     h: u32,
@@ -269,7 +337,7 @@ fn navigation_regions(r: &Raster) -> Value {
         "candidate_component_count":total,"returned":rows.len(),"regions":rows})
 }
 pub(crate) fn project(args: &[String]) -> CliResult<Value> {
-    let a=ToolArgs::new(args,&["--units","--region","--layer","--png-out","--width","--height","--offset","--limit","--text-offset","--text-limit","--evidence-offset","--evidence-limit","--evidence-root","--evidence-kind","--evidence-text-contains"],&["--presentation"],
+    let a=ToolArgs::new(args,&["--units","--region","--layer","--png-out","--width","--height","--offset","--limit","--text-offset","--text-limit","--evidence-offset","--evidence-limit","--evidence-root","--evidence-kind","--evidence-text-contains"],&["--presentation","--frame-candidates"],
         "kernel dwg-project-references drawing.dwg [--region xmin,ymin,xmax,ymax] [--layer NAME] [--png-out NEW.png] [--offset N --limit N]")?;
     let raw = source(a.path)?;
     let evidence_requested = a.flag("--evidence-offset")
@@ -398,6 +466,9 @@ pub(crate) fn project(args: &[String]) -> CliResult<Value> {
         "visibility_policy":"all model-space admitted curves including hidden layers; optional exact layer filter",
         "region_relation":"conservative source-curve XY bounding box intersects region; original uncut curve rows",
         "display_only":true,"whole_file_imported":false});
+    if a.flag("--frame-candidates") {
+        out["frame_candidates"] = frame_candidates(&candidates, region);
+    }
     if let Some(scene) = &presentation {
         out["presentation"] = json!({"schema":"tomo.dwg-cad-presentation/1","bounds_xy":presentation_bounds,
             "visible_layers":scene.layers.len(),"expanded_display_curve_count":scene.curves.len(),
@@ -603,6 +674,18 @@ pub(crate) fn project(args: &[String]) -> CliResult<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn boundary_candidate_requires_actual_closed_rectangle() {
+        let p = vec![[0.,0.,0.],[8.,0.,0.],[8.,5.,0.],[0.,5.,0.]];
+        let closed = |points| DwgSourceCurve::Polyline { points, closed:true };
+        assert_eq!(rectangle_boundary(&closed(p.clone())),Some([0.,0.,8.,5.]));
+        let mut repeated = p.clone();
+        repeated.push(p[0]);
+        assert_eq!(rectangle_boundary(&closed(repeated)),Some([0.,0.,8.,5.]));
+        assert!(rectangle_boundary(&DwgSourceCurve::Polyline {points:p.clone(),closed:false}).is_none());
+        let crossed = vec![p[0],p[2],p[1],p[3]];
+        assert!(rectangle_boundary(&closed(crossed)).is_none());
+    }
     #[test]
     fn xy_source_region_preserves_arc_extent_and_clips_display() {
         let c = DwgSourceCurve::Arc {
