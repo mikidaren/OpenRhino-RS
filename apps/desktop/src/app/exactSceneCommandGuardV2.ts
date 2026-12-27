@@ -8,6 +8,7 @@ const needsExistingGeometry = new Set([
   "Move","Copy","Rotate","Rotate3D","Scale","Scale1D","Scale2D","ScaleNU","Scale3D","Mirror",
   "Array","ArrayLinear","ArrayPolar","Join","JoinCurves","Trim","Trim2D","Offset","Offset2D","Extend",
   "Fillet","Fillet2D","Chamfer","Chamfer2D","Cap","Shell","FilletEdge","ChamferEdge","MoveEdge","OffsetFace","OffsetSolid",
+  "Inset","ExtractSrf","MoveFace","RotateFace","OffsetSrf","ExtrudeSrf",
   "PushPull","ExtrudeCrv","Revolve","Sweep1","Sweep2","Split","PlanarSrf","Loft","Group","Ungroup","Delete",
   "BooleanUnion","BooleanDifference","BooleanIntersection","BooleanSplit",
   "Pipe","MultiPipe","QuadRemesh","SubDExtrude","ToNURBS","ToSubD","ToMesh",
