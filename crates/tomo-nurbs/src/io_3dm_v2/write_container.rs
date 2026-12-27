@@ -33,18 +33,30 @@ pub(super) const OBJECT_TABLE: u32 = 0x1000_0013;
 pub(super) const OPENNURBS_VERSION: u32 = 0xa000_0026;
 pub(super) const UNITS_AND_TOLERANCES: u32 = 0x2000_8031;
 
-// Canonical write order of the sections this exporter can author. The
-// OpenNURBS V7/V8 readers also require an empty History table after Objects.
-const TABLES: [u32; 7] = [
-    PROPERTIES_TABLE,
-    SETTINGS_TABLE,
-    MATERIAL_TABLE,
-    LAYER_TABLE,
-    GROUP_TABLE,
-    DEFINITION_TABLE,
-    OBJECT_TABLE,
+// Standard V70/V80 order, including mandatory empty framing tables. Rhino
+// desktop expects the bitmap and other ancillary tables even when the model
+// contains no such data. Their only payload is a zero-valued TABLE_END.
+pub(super) const EMPTY_COMPAT_TABLES: [u32; 7] = [
+    0x1000_0016, // bitmap
+    0x1000_0025, // texture mapping
+    0x1000_0023, // linetype
+    0x1000_0019, // text style
+    0x1000_0020, // dimension style
+    0x1000_0012, // light
+    0x1000_0022, // hatch pattern
 ];
-const REQUIRED_TABLES: u8 = (1 << 0) | (1 << 1) | (1 << 3) | (1 << 6);
+const AUTHORED_TABLES: [u32; 7] = [
+    PROPERTIES_TABLE, SETTINGS_TABLE, MATERIAL_TABLE, LAYER_TABLE,
+    GROUP_TABLE, DEFINITION_TABLE, OBJECT_TABLE,
+];
+const TABLES: [u32; 14] = [
+    PROPERTIES_TABLE, SETTINGS_TABLE,
+    EMPTY_COMPAT_TABLES[0], EMPTY_COMPAT_TABLES[1],
+    MATERIAL_TABLE, EMPTY_COMPAT_TABLES[2], LAYER_TABLE, GROUP_TABLE,
+    EMPTY_COMPAT_TABLES[3], EMPTY_COMPAT_TABLES[4], EMPTY_COMPAT_TABLES[5],
+    EMPTY_COMPAT_TABLES[6], DEFINITION_TABLE, OBJECT_TABLE,
+];
+const REQUIRED_TABLES: u16 = (1 << 0) | (1 << 1) | (1 << 6) | (1 << 13);
 const HISTORY_TABLE: u32 = 0x1000_0026;
 
 /// Compatibility marker emitted by McNeel's V70 and V80 archive fixtures.
@@ -328,7 +340,7 @@ pub(super) fn encode_class(
 pub(super) struct ArchiveWriter {
     bytes: Vec<u8>,
     limit: usize,
-    seen: u8,
+    seen: u16,
     last_table: Option<usize>,
 }
 impl ArchiveWriter {
@@ -355,6 +367,11 @@ impl ArchiveWriter {
             last_table: None,
         })
     }
+    fn empty_table(&mut self, tag: u32) -> R<()> {
+        ChunkWriter::at_root(&mut self.bytes, self.limit).long(tag, |t| {
+            append(t.buf, &header(TABLE_END, 0), t.limit)
+        })
+    }
     /// Write one supported top-level table in canonical OpenNURBS order.
     /// The body closure writes record chunks; the table sentinel is automatic.
     pub(super) fn table(
@@ -362,6 +379,9 @@ impl ArchiveWriter {
         tag: u32,
         records: impl FnOnce(&mut ChunkWriter<'_>) -> R<()>,
     ) -> R<()> {
+        if !AUTHORED_TABLES.contains(&tag) {
+            return Err(unsupported("native 3DM writer does not author this archive table"));
+        }
         let index = TABLES
             .iter()
             .position(|&t| t == tag)
@@ -373,20 +393,37 @@ impl ArchiveWriter {
                 "native 3DM table order, prerequisite or uniqueness is invalid",
             ));
         }
-        ChunkWriter::at_root(&mut self.bytes, self.limit).long(tag, |table| {
-            table.table = Some(TableGuard {
-                tag,
-                required_record: false,
-            });
-            records(table)?;
-            table
-                .table
-                .take()
-                .ok_or_else(|| bad("missing native 3DM table state"))?
-                .check_required()?;
-            append(table.buf, &header(TABLE_END, 0), table.limit)
-        })?;
-        self.seen |= 1 << index;
+        let first = self.last_table.map_or(0, |last| last + 1);
+        let start = self.bytes.len();
+        let result = (|| -> R<()> {
+            // A skipped optional authored table is also an ordinary empty
+            // table. Required tables were checked before making any writes.
+            for &missing in &TABLES[first..index] {
+                self.empty_table(missing)?;
+            }
+            ChunkWriter::at_root(&mut self.bytes, self.limit).long(tag, |table| {
+                table.table = Some(TableGuard {
+                    tag,
+                    required_record: false,
+                });
+                records(table)?;
+                table
+                    .table
+                    .take()
+                    .ok_or_else(|| bad("missing native 3DM table state"))?
+                    .check_required()?;
+                append(table.buf, &header(TABLE_END, 0), table.limit)
+            })
+        })();
+        if let Err(error) = result {
+            // The inserted framing and the requested record table are one
+            // operation; a failed record callback cannot leave early tables.
+            self.bytes.truncate(start);
+            return Err(error);
+        }
+        for written in first..=index {
+            self.seen |= 1 << written;
+        }
         self.last_table = Some(index);
         Ok(())
     }
@@ -394,9 +431,7 @@ impl ArchiveWriter {
         if self.seen & REQUIRED_TABLES != REQUIRED_TABLES {
             return Err(bad("native 3DM writer is missing required archive tables"));
         }
-        ChunkWriter::at_root(&mut self.bytes, self.limit).long(HISTORY_TABLE, |t| {
-            append(t.buf, &header(TABLE_END, 0), t.limit)
-        })?;
+        self.empty_table(HISTORY_TABLE)?;
         let size = self
             .bytes
             .len()

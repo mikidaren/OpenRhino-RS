@@ -278,16 +278,16 @@ fn v7_and_v8_containers_reopen_a_real_native_curve_and_reject_trailing_or_wrong_
             sections.push(c.tag);
         }
         r.done().unwrap();
-        assert_eq!(
-            sections,
-            [
-                PROPERTIES_TABLE,
-                SETTINGS_TABLE,
-                LAYER_TABLE,
-                OBJECT_TABLE,
-                HISTORY_TABLE
-            ]
-        );
+        let mut canonical = TABLES.to_vec();
+        canonical.push(HISTORY_TABLE);
+        assert_eq!(sections, canonical);
+        for tag in EMPTY_COMPAT_TABLES
+            .into_iter()
+            .chain([MATERIAL_TABLE, GROUP_TABLE, DEFINITION_TABLE, HISTORY_TABLE])
+        {
+            let framed = selected_table(&bytes, tag);
+            assert_eq!(framed.0, &header(TABLE_END, 0));
+        }
         selected_table(&bytes, HISTORY_TABLE)
             .end(TABLE_END)
             .unwrap();
