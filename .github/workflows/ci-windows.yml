@@ -118,6 +118,17 @@ jobs:
         working-directory: apps/desktop
         run: npm run build
 
+      - name: Retain exact browser kernel for SuperLine Chrome acceptance
+        if: github.head_ref == 'feat/superline-kernel-v2' && github.event.pull_request.number == 1008
+        uses: actions/upload-artifact@v4
+        with:
+          name: superline-browser-kernel
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            apps/desktop/src/api/generated/prism.js
+            apps/desktop/src/api/generated/prism_bg.wasm
+
       - name: Check Tauri Desktop Crate (Windows)
         if: steps.scope.outputs.run_tauri == 'true'
         working-directory: apps/desktop/src-tauri
