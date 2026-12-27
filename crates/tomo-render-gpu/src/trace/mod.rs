@@ -1,8 +1,9 @@
 //! Still-only CPU path integrator. The browser runs a snapshot on a worker.
 //! Each strip is deterministic, including the reconstruction filter's halo.
 mod bvh;
+mod finish;
 mod passes;
-use super::{FINISH_BYTES, FINISH_SIDE};
+use super::FINISH_BYTES;
 use bvh::Scene;
 use glam::{Mat4, Vec3};
 use std::f32::consts::{PI, TAU};
@@ -123,17 +124,7 @@ impl Still {
         let slot = tile[0] as usize - 1;
         let u = hit.weights.dot(Vec3::new(tile[1], tile[3], tile[5]));
         let v = hit.weights.dot(Vec3::new(tile[2], tile[4], tile[6]));
-        let pixel = |x: f32| (x.rem_euclid(1.) * (FINISH_SIDE - 1) as f32).round() as usize;
-        let offset = slot * FINISH_BYTES + 4 * (pixel(-v) * FINISH_SIDE + pixel(u));
-        let linear = |i: usize| {
-            let x = self.atlas[offset + i] as f32 / 255.;
-            if x <= 0.04045 {
-                x / 12.92
-            } else {
-                ((x + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        f.base * Vec3::new(linear(0), linear(1), linear(2))
+        f.base * finish::sample(&self.atlas[slot * FINISH_BYTES..], u, -v)
     }
     fn trace(&self, mut p: Vec3, mut d: Vec3, rng: &mut Sampler) -> Vec3 {
         let mut throughput = Vec3::ONE;
@@ -438,7 +429,12 @@ fn finishes_interpolate_unwrapped_uv_before_sampling_layers() {
         let start = slot * FINISH_BYTES;
         atlas[start..start + 3].copy_from_slice(&(color * 255.).to_array().map(|c| c as u8));
     }
-    still.textures(vec![1., -1., -1., 1., -1., 0., 1.], atlas);
+    // Place the central hit exactly on the first texel centre.
+    let h = 0.5 / super::FINISH_SIDE as f32;
+    still.textures(
+        vec![1., -1. + h, -1. - h, 1. + h, -1. - h, h, 1. - h],
+        atlas,
+    );
     let center = still.scene.cast(Vec3::ZERO, Vec3::Z).unwrap();
     let edge = still.scene.cast(Vec3::new(-0.25, 0., 0.), Vec3::Z).unwrap();
     for (slot, expected) in slots {

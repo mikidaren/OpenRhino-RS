@@ -367,6 +367,13 @@ impl Renderer {
             min_filter: FilterMode::Linear,
             ..Default::default()
         });
+        let repeat = d.create_sampler(&SamplerDescriptor {
+            address_mode_u: AddressMode::Repeat,
+            address_mode_v: AddressMode::Repeat,
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            ..Default::default()
+        });
         let pcf = d.create_sampler(&SamplerDescriptor {
             compare: Some(CompareFunction::LessEqual),
             mag_filter: FilterMode::Linear,
@@ -399,6 +406,12 @@ impl Renderer {
                     binding: 6,
                     resource: self.atmosphere.as_entire_binding(),
                 });
+                if i != 0 {
+                    rows.push(BindGroupEntry {
+                        binding: 7,
+                        resource: BindingResource::Sampler(&repeat),
+                    });
+                }
                 d.create_bind_group(&BindGroupDescriptor {
                     label: None,
                     layout: &p.get_bind_group_layout(1),

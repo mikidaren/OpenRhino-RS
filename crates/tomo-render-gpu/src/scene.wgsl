@@ -11,6 +11,7 @@ struct Scene {
 @group(1) @binding(5) var finishes: texture_2d_array<f32>;
 struct Atmosphere { balanceSun: vec4f, gradeFog: vec4f }
 @group(1) @binding(6) var<uniform> air: Atmosphere;
+@group(1) @binding(7) var finishSampler: sampler;
 struct Vertex {
     @builtin(position) clip: vec4f,
     @location(0) pos: vec3f,
@@ -100,9 +101,7 @@ fn illuminate(v:Vertex,front:bool)->vec4f {
     var base=v.base.rgb;
     let clay=scene.presentation.x>0.5 && v.base.a>=0.999;
     if clay {base=vec3f(0.76);} else if v.layer>0.0 {
-        let size=vec2f(textureDimensions(finishes,0));
-        let pixel=0.5+fract(v.uv*vec2f(1,-1))*(size-1.0);
-        base*=textureSampleLevel(finishes,linearSampler,pixel/size,i32(v.layer)-1,0.0).rgb;
+        base*=textureSampleLevel(finishes,finishSampler,v.uv*vec2f(1,-1),i32(v.layer)-1,0.0).rgb;
     }
     let metal=select(v.finish.x,0.0,clay);
     let rough=select(clamp(v.finish.y,0.09,1.0),0.84,clay);
