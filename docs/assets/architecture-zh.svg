@@ -1,291 +1,249 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1520 900" width="1520" height="900" role="img" aria-label="TOMO3D（图谋）系统架构图">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1480 820" width="1480" height="820" role="img" aria-label="TOMO3D（图谋）系统架构图">
   <title>TOMO3D（图谋）· 系统架构图 v0.3.4</title>
-  <desc>纯 Rust 精确 B-Rep 内核 · 唯一几何真源 · WebGPU/路径追踪渲染 · 资产库 · 嵌入式 TOMOAI</desc>
+  <desc>纯 Rust 精确 B-Rep 内核 · 唯一几何真源 · 黑白灰红四段极简架构</desc>
   <defs>
-    <marker id="arrDark" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#1E293B"/>
+    <marker id="arrBlk" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#0D0D0D"/>
     </marker>
-    <marker id="arrTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#0F766E"/>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#D92626"/>
     </marker>
-    <marker id="arrMuted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#64748B"/>
+    <marker id="arrGray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#7A7A7A"/>
     </marker>
-    <pattern id="gridDots" width="24" height="24" patternUnits="userSpaceOnUse">
-      <circle cx="2" cy="2" r="0.9" fill="#CBD5E1" opacity="0.55"/>
-    </pattern>
   </defs>
 
   <style>
-    text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, -apple-system, sans-serif; }
-    .h1 { font-size: 20px; font-weight: 800; fill: #0F172A; letter-spacing: 0.6px; }
-    .sub { font-size: 11px; font-weight: 500; fill: #475569; letter-spacing: 0.4px; }
-    .colTitle { font-size: 11px; font-weight: 700; fill: #0F172A; letter-spacing: 1px; }
-    .colNum { font-size: 10px; font-weight: 700; fill: #0F766E; }
-    .cardTitle { font-size: 12.5px; font-weight: 700; fill: #0F172A; }
-    .cardTitleW { font-size: 12.5px; font-weight: 700; fill: #FFFFFF; }
-    .cardSub { font-size: 10px; font-weight: 400; fill: #475569; }
-    .cardSubW { font-size: 10px; font-weight: 400; fill: #CBD5E1; }
-    .tag { font-size: 9.5px; font-weight: 700; fill: #0F766E; }
-    .edgeLbl { font-size: 9.5px; font-weight: 600; fill: #334155; }
-    .footerTxt { font-size: 10px; font-weight: 500; fill: #64748B; }
+    text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Helvetica Neue', Arial, sans-serif; }
+    .mono { font-family: 'Cascadia Mono', 'JetBrains Mono', Consolas, 'Courier New', monospace; }
+    .h1 { font-size: 20px; font-weight: 900; fill: #0D0D0D; letter-spacing: 1px; }
+    .hSub { font-size: 10px; font-weight: 600; fill: #666666; letter-spacing: 0.9px; }
+    .colNum { font-size: 28px; font-weight: 900; fill: #D4D4D4; letter-spacing: -1px; }
+    .colTitle { font-size: 11px; font-weight: 800; fill: #0D0D0D; letter-spacing: 1.2px; }
+    .tWht { font-size: 12px; font-weight: 800; fill: #FFFFFF; letter-spacing: 0.5px; }
+    .sWht { font-size: 9.5px; font-weight: 400; fill: #BDBDBD; letter-spacing: 0.2px; }
+    .tBlk { font-size: 12px; font-weight: 800; fill: #0D0D0D; letter-spacing: 0.4px; }
+    .sBlk { font-size: 9.5px; font-weight: 400; fill: #666666; letter-spacing: 0.2px; }
+    .tRed { font-size: 12px; font-weight: 800; fill: #D92626; letter-spacing: 0.4px; }
+    .edgeLbl { font-size: 8.8px; font-weight: 700; fill: #525252; letter-spacing: 0.3px; }
+    .edgeRed { font-size: 8.8px; font-weight: 700; fill: #D92626; letter-spacing: 0.3px; }
+    .foot { font-size: 9.5px; font-weight: 500; fill: #666666; }
   </style>
 
-  <!-- Artboard -->
-  <rect x="0" y="0" width="1520" height="900" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5"/>
-  <rect x="0" y="84" width="1520" height="772" fill="url(#gridDots)"/>
+  <!-- Pure White Gallery Canvas -->
+  <rect x="0" y="0" width="1480" height="820" fill="#FFFFFF"/>
 
-  <!-- Header -->
-  <rect x="0" y="0" width="1520" height="84" rx="14" fill="#FFFFFF"/>
-  <rect x="0" y="70" width="1520" height="14" fill="#FFFFFF"/>
-  <line x1="0" y1="84" x2="1520" y2="84" stroke="#CBD5E1" stroke-width="1.2"/>
+  <!-- ==================== HEADER ==================== -->
+  <rect x="36" y="28" width="5" height="46" fill="#D92626"/>
+  <text x="54" y="50" class="h1">TOMO3D（图谋）· 系统架构图</text>
+  <text x="54" y="69" class="hSub">纯 RUST 精确 B-REP 内核 · 唯一几何真源 · NATIVE ↔ WASM 逐字节一致</text>
 
-  <!-- Brand accent bar -->
-  <rect x="34" y="24" width="6" height="36" rx="2" fill="#0F766E"/>
-  <text x="52" y="42" class="h1">TOMO3D（图谋）· 系统架构图</text>
-  <text x="52" y="61" class="sub">纯 Rust 精确 B-Rep 内核 · 唯一几何真源 · Native ↔ WASM 逐字节一致 · 建筑全链路工作台</text>
+  <rect x="1152" y="34" width="154" height="32" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.2"/>
+  <text x="1229" y="54" text-anchor="middle" font-size="9.5" font-weight="800" fill="#0D0D0D" class="mono">ZERO C++ · 998 .RS</text>
 
-  <!-- Right Header Badges -->
-  <rect x="1152" y="26" width="210" height="32" rx="6" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
-  <text x="1257" y="46" text-anchor="middle" font-size="10.5" font-weight="700" fill="#334155">零 C++ · 零 OCCT · 997 个 .rs</text>
-  <rect x="1374" y="26" width="112" height="32" rx="6" fill="#0F172A"/>
-  <text x="1430" y="46" text-anchor="middle" font-size="11" font-weight="700" fill="#5EEAD4" letter-spacing="0.6">RELEASE v0.3.4</text>
+  <rect x="1316" y="34" width="128" height="32" fill="#0D0D0D"/>
+  <rect x="1316" y="34" width="4" height="32" fill="#D92626"/>
+  <text x="1382" y="54" text-anchor="middle" font-size="10.5" font-weight="800" fill="#FFFFFF" class="mono" letter-spacing="0.8">RELEASE v0.3.4</text>
 
-  <!-- ==================== COLUMN HEADERS ==================== -->
-  <g transform="translate(34, 108)">
-    <text x="0" y="14" class="colNum">01</text>
-    <text x="20" y="14" class="colTitle">交付与交互工作台层</text>
-    <line x1="0" y1="22" x2="318" y2="22" stroke="#0F172A" stroke-width="1.5"/>
+  <line x1="36" y1="90" x2="1444" y2="90" stroke="#0D0D0D" stroke-width="1.5"/>
+
+  <!-- ==================== 4-STAGE HEADERS ==================== -->
+  <g transform="translate(36, 112)">
+    <text x="0" y="26" class="colNum mono">01</text>
+    <text x="42" y="24" class="colTitle">交互与交付</text>
+    <line x1="0" y1="36" x2="240" y2="36" stroke="#0D0D0D" stroke-width="1.8"/>
   </g>
-  <g transform="translate(392, 108)">
-    <text x="0" y="14" class="colNum">02</text>
-    <text x="20" y="14" class="colTitle">协议与事务门禁层</text>
-    <line x1="0" y1="22" x2="256" y2="22" stroke="#0F172A" stroke-width="1.5"/>
+  <g transform="translate(318, 112)">
+    <text x="0" y="26" class="colNum mono">02</text>
+    <text x="42" y="24" class="colTitle">协议与门禁</text>
+    <line x1="0" y1="36" x2="200" y2="36" stroke="#0D0D0D" stroke-width="1.8"/>
   </g>
-  <g transform="translate(688, 108)">
-    <text x="0" y="14" class="colNum">03</text>
-    <text x="20" y="14" class="colTitle">纯 RUST 内核主权边界</text>
-    <line x1="0" y1="22" x2="466" y2="22" stroke="#0F766E" stroke-width="2"/>
+  <g transform="translate(562, 112)">
+    <text x="0" y="26" class="colNum mono">03</text>
+    <text x="42" y="24" class="colTitle">纯 RUST 内核主权边界</text>
+    <line x1="0" y1="36" x2="536" y2="36" stroke="#D92626" stroke-width="2.2"/>
   </g>
-  <g transform="translate(1194, 108)">
-    <text x="0" y="14" class="colNum">04</text>
-    <text x="20" y="14" class="colTitle">双向工程交换与持久化</text>
-    <line x1="0" y1="22" x2="292" y2="22" stroke="#0F172A" stroke-width="1.5"/>
+  <g transform="translate(1140, 112)">
+    <text x="0" y="26" class="colNum mono">04</text>
+    <text x="42" y="24" class="colTitle">双向交换与存档</text>
+    <line x1="0" y1="36" x2="304" y2="36" stroke="#0D0D0D" stroke-width="1.8"/>
   </g>
 
-  <!-- ==================== COLUMN 1: DELIVERY & WORKBENCH ==================== -->
-  <!-- Web & Desktop -->
-  <rect x="34" y="148" width="154" height="74" rx="8" fill="#0F172A"/>
-  <text x="111" y="176" text-anchor="middle" class="cardTitleW">Web 工作台 (WASM)</text>
-  <text x="111" y="196" text-anchor="middle" class="cardSubW">GitHub Pages 在线建模</text>
-  <text x="111" y="211" text-anchor="middle" class="cardSubW">免安装加载真内核</text>
+  <!-- ==================== STAGE 01: WORKBENCH ==================== -->
+  <!-- Twin top delivery anchors -->
+  <rect x="36" y="182" width="114" height="68" fill="#0D0D0D"/>
+  <text x="93" y="211" text-anchor="middle" font-size="10.8" font-weight="800" fill="#FFFFFF" class="mono">WEB · WASM</text>
+  <text x="93" y="230" text-anchor="middle" class="sWht">GitHub Pages</text>
 
-  <rect x="198" y="148" width="154" height="74" rx="8" fill="#0F172A"/>
-  <text x="275" y="176" text-anchor="middle" class="cardTitleW">Windows 桌面端</text>
-  <text x="275" y="196" text-anchor="middle" class="cardSubW">Tauri v2 · MSI / NSIS</text>
-  <text x="275" y="211" text-anchor="middle" class="cardSubW">冷重开实机验证 (#1017)</text>
+  <rect x="162" y="182" width="114" height="68" fill="#0D0D0D"/>
+  <text x="219" y="211" text-anchor="middle" font-size="10.8" font-weight="800" fill="#FFFFFF" class="mono">DESKTOP</text>
+  <text x="219" y="230" text-anchor="middle" class="sWht">MSI · NSIS</text>
 
-  <!-- Dual-paradigm UI -->
-  <rect x="34" y="240" width="318" height="122" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
-  <rect x="34" y="240" width="318" height="28" rx="8" fill="#F1F5F9"/>
-  <rect x="34" y="258" width="318" height="10" fill="#F1F5F9"/>
-  <text x="48" y="259" font-size="11" font-weight="700" fill="#0F172A">双范式建模工作台 (React + Three.js 视口)</text>
-  <text x="48" y="286" class="cardSub">• Rhino 9 范式：15 选项卡 · 命令行 · OSnap · Gumball</text>
-  <text x="48" y="305" class="cardSub">• SketchUp 范式：快捷工具栏 · 材质托盘 · 场景漫游</text>
-  <text x="48" y="324" class="cardSub">• 四视图 / 透视 / 正交 · Ctrl+Shift 子物件直接推拉变换</text>
-  <text x="48" y="343" class="cardSub">• 实时预览幽灵 · 图层材质 · 撤销重做栈 (SuperLine 开发中)</text>
+  <!-- 2-line monoliths -->
+  <rect x="36" y="286" width="240" height="86" fill="#0D0D0D"/>
+  <text x="156" y="324" text-anchor="middle" class="tWht">双范式工作台</text>
+  <text x="156" y="346" text-anchor="middle" class="sWht">Rhino 9 · SketchUp · 四视图</text>
 
-  <!-- TOMO Render UI -->
-  <rect x="34" y="380" width="318" height="104" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
-  <rect x="34" y="380" width="318" height="6" rx="3" fill="#0F766E"/>
-  <text x="48" y="408" class="cardTitle">TOMO Render · 实时表现与出图面板</text>
-  <text x="48" y="429" class="cardSub">• 分屏联动 / 独立构图 · 精确数值控制 · 安全框裁切</text>
-  <text x="48" y="447" class="cardSub">• 黏土推敲模式 · Material ID / Depth / AO 后期通道导出</text>
-  <text x="48" y="465" class="cardSub">• 天光预设 / 白平衡 / 大气雾效 · 多机位批量可取消导出</text>
+  <rect x="36" y="400" width="240" height="86" fill="#0D0D0D"/>
+  <text x="156" y="438" text-anchor="middle" class="tWht">TOMO RENDER</text>
+  <text x="156" y="460" text-anchor="middle" class="sWht">WebGPU · 光追 · 通道 · 批出图</text>
 
-  <!-- TOMO Asset -->
-  <rect x="34" y="502" width="318" height="104" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
-  <rect x="34" y="502" width="318" height="6" rx="3" fill="#0284C7"/>
-  <text x="48" y="530" class="cardTitle">TOMO Asset · 共享资产库与配景</text>
-  <text x="48" y="551" class="cardSub">• GLB / STEP / SKP 本机转换与 SHA-256 去重入库</text>
-  <text x="48" y="569" class="cardSub">• IndexedDB 持久化 · 中英双语管理 · 删除/重命名/清理</text>
-  <text x="48" y="587" class="cardSub">• 分区换材 (FinishEditor) · CellBatches 批渲染 · TSA1 归档</text>
+  <rect x="36" y="514" width="240" height="86" fill="#0D0D0D"/>
+  <text x="156" y="552" text-anchor="middle" class="tWht">TOMO ASSET</text>
+  <text x="156" y="574" text-anchor="middle" class="sWht">GLB · STEP · SKP · TSA1</text>
 
-  <!-- Embedded TOMOAI Sidebar -->
-  <rect x="34" y="624" width="318" height="132" rx="8" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.5"/>
-  <text x="48" y="650" class="cardTitle">嵌入式 TOMOAI 侧边栏</text>
-  <rect x="210" y="635" width="128" height="20" rx="4" fill="#0F766E"/>
-  <text x="274" y="649" text-anchor="middle" font-size="9.5" font-weight="700" fill="#FFFFFF">mikidaren/TOMOAI</text>
-  <text x="48" y="673" class="cardSub">• Quick 单 Agent / Professional 建模+评审双 Agent</text>
-  <text x="48" y="692" class="cardSub">• 原生 PDF / DWG / DXF 图纸证据与渐进楼层审查</text>
-  <text x="48" y="711" class="cardSub">• 选区局部改图提案 → 幽灵预览 → 显式 Apply 确认</text>
-  <text x="48" y="730" class="cardSub">• 单步原生 Undo/Redo · 失败零写入 · 严格隔离边界</text>
+  <!-- TOMOAI Sidebar (white + black border + red left rib) -->
+  <rect x="36" y="628" width="240" height="86" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.6"/>
+  <rect x="36" y="628" width="5" height="86" fill="#D92626"/>
+  <text x="158" y="666" text-anchor="middle" class="tBlk">TOMOAI 侧边栏</text>
+  <text x="158" y="688" text-anchor="middle" class="sBlk">双 Agent · DWG / DXF / PDF</text>
 
-  <!-- Local Autosave note -->
-  <rect x="34" y="772" width="318" height="58" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2" stroke-dasharray="4 3"/>
-  <text x="193" y="797" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1E293B">浏览器本地自动保存与工程槽位</text>
-  <text x="193" y="816" text-anchor="middle" class="cardSub">刷新可恢复 · 完整历史与资产随工程冷重开</text>
+  <!-- ==================== STAGE 02: PROTOCOL & GATE ==================== -->
+  <rect x="318" y="182" width="200" height="80" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.4" stroke-dasharray="5 3"/>
+  <text x="418" y="217" text-anchor="middle" class="tBlk">SESSION V2 总线</text>
+  <text x="418" y="238" text-anchor="middle" class="sBlk">统一指令与拾取</text>
 
-  <!-- ==================== COLUMN 2: PROTOCOL & TRANSACTION GATE ==================== -->
-  <!-- Command Bus -->
-  <rect x="392" y="160" width="256" height="92" rx="8" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.5"/>
-  <text x="520" y="189" text-anchor="middle" class="cardTitle">统一指令与拾取总线</text>
-  <text x="520" y="210" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0F766E">Session V2 JSON 命令协议</text>
-  <text x="520" y="230" text-anchor="middle" class="cardSub">手动命令 · 交互手势 · AI 提案共用入口</text>
+  <rect x="318" y="294" width="200" height="76" fill="#0D0D0D"/>
+  <text x="418" y="327" text-anchor="middle" class="tWht">WASM / TAURI 桥接</text>
+  <text x="418" y="348" text-anchor="middle" class="sWht">单一注册表锁</text>
 
-  <!-- WASM / Tauri Bridge -->
-  <rect x="392" y="280" width="256" height="72" rx="8" fill="#1E293B"/>
-  <text x="520" y="311" text-anchor="middle" class="cardTitleW">WASM Worker / Tauri IPC</text>
-  <text x="520" y="331" text-anchor="middle" class="cardSubW">tomo-kernel-wasm · 单一注册表锁</text>
+  <rect x="318" y="402" width="200" height="84" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.8"/>
+  <text x="418" y="439" text-anchor="middle" class="tBlk">会话事务门禁</text>
+  <text x="418" y="460" text-anchor="middle" class="sBlk">修订锁 · 撤销重做</text>
 
-  <!-- Transaction Gate -->
-  <rect x="392" y="382" width="256" height="122" rx="8" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.8"/>
-  <text x="520" y="410" text-anchor="middle" class="cardTitle">会话事务门禁</text>
-  <text x="520" y="430" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0F766E">KernelSessionV2</text>
-  <text x="520" y="452" text-anchor="middle" class="cardSub">• 文档修订锁 / Lease / 1024 命令容量</text>
-  <text x="520" y="470" text-anchor="middle" class="cardSub">• 原子级提交与完整 Undo/Redo 历史</text>
-  <text x="520" y="488" text-anchor="middle" class="cardSub">• 脏体增量投影 · 并发失效保护</text>
+  <rect x="318" y="518" width="200" height="82" fill="#262626"/>
+  <text x="418" y="554" text-anchor="middle" class="tWht">只读显示缓冲</text>
+  <text x="418" y="575" text-anchor="middle" class="sWht">网格 · 边线 · ID 映射</text>
 
-  <!-- Read-Only Display Buffer -->
-  <rect x="392" y="534" width="256" height="94" rx="8" fill="#0F172A"/>
-  <text x="520" y="564" text-anchor="middle" class="cardTitleW">只读显示缓冲</text>
-  <text x="520" y="585" text-anchor="middle" class="cardSubW">自适应渲染网格 · 边线 · 拓扑 ID 映射</text>
-  <text x="520" y="605" text-anchor="middle" font-size="9.5" font-weight="600" fill="#5EEAD4">仅用于展示与拾取，绝不作真源</text>
+  <rect x="318" y="632" width="200" height="82" fill="#FFFFFF" stroke="#D92626" stroke-width="1.6"/>
+  <rect x="318" y="632" width="5" height="82" fill="#D92626"/>
+  <text x="420" y="668" text-anchor="middle" class="tRed">严格原子拒绝</text>
+  <text x="420" y="689" text-anchor="middle" class="sBlk">绝不降级三角网格</text>
 
-  <!-- Atomic Refusal -->
-  <rect x="392" y="658" width="256" height="94" rx="8" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.3"/>
-  <text x="520" y="688" text-anchor="middle" font-size="12" font-weight="700" fill="#991B1B">严格原子拒绝 / 零污染回滚</text>
-  <text x="520" y="709" text-anchor="middle" font-size="10" fill="#7F1D1D">真实退化或非法输入直接回滚</text>
-  <text x="520" y="728" text-anchor="middle" font-size="10" font-weight="600" fill="#991B1B">绝不静默降级为死三角网格</text>
+  <!-- ==================== STAGE 03: PURE-RUST CORE ==================== -->
+  <rect x="562" y="182" width="536" height="532" fill="#FAFAFA" stroke="#262626" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="576" y="202" font-size="9.5" font-weight="800" fill="#0D0D0D" letter-spacing="0.8">纯 RUST 内核主权边界</text>
+  <text x="1084" y="202" text-anchor="end" font-size="9.2" font-weight="700" fill="#666666" class="mono">零 C++ · 零 OCCT · 10 CRATES</text>
 
-  <!-- ==================== COLUMN 3: PURE RUST SOVEREIGN CORE ==================== -->
-  <rect x="688" y="148" width="466" height="682" rx="12" fill="#FFFFFF" stroke="#0F766E" stroke-width="2" stroke-dasharray="7 4"/>
-  <rect x="706" y="160" width="204" height="22" rx="4" fill="#CCFBF1"/>
-  <text x="808" y="175" text-anchor="middle" font-size="10" font-weight="700" fill="#0F766E">纯 RUST 内核主权边界 (10 Crates)</text>
-  <text x="1136" y="175" text-anchor="end" font-size="10" font-weight="600" fill="#64748B">原生与 WASM 同源</text>
+  <!-- HERO MONOLITH: TOMO.BREP/2 -->
+  <rect x="584" y="346" width="192" height="196" fill="#0D0D0D"/>
+  <rect x="584" y="346" width="192" height="6" fill="#D92626"/>
+  <text x="680" y="424" text-anchor="middle" font-size="20" font-weight="900" fill="#FFFFFF" class="mono" letter-spacing="1">TOMO.BREP/2</text>
+  <text x="680" y="454" text-anchor="middle" font-size="13" font-weight="700" fill="#FFFFFF">精确几何真源</text>
+  <text x="680" y="480" text-anchor="middle" font-size="10" fill="#BDBDBD">持久化拓扑 ID</text>
 
-  <!-- Hero: tomo.brep/2 -->
-  <rect x="708" y="196" width="426" height="94" rx="10" fill="#0F172A"/>
-  <text x="921" y="227" text-anchor="middle" font-size="17" font-weight="800" fill="#5EEAD4" letter-spacing="0.8">tomo.brep/2 精确几何真源</text>
-  <text x="921" y="251" text-anchor="middle" font-size="11.5" font-weight="600" fill="#FFFFFF">持久化拓扑 ID · TopologyEvolution 演化追踪</text>
-  <text x="921" y="272" text-anchor="middle" font-size="10" fill="#CBD5E1">实体 · 曲面 · 空间曲线 · 图块定义/实例 · 图层 · 材质 · 单面覆盖</text>
+  <!-- Vertical Kernel Protocol Strip (signature from old diagram) -->
+  <rect x="802" y="230" width="34" height="446" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="819" y="453" text-anchor="middle" dominant-baseline="central" font-size="10" font-weight="800" fill="#0D0D0D" letter-spacing="2" transform="rotate(-90 819 453)">统一内核协议 V2</text>
 
-  <!-- Crate 1: tomo-nurbs -->
-  <rect x="708" y="308" width="426" height="96" rx="8" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
-  <rect x="708" y="308" width="6" height="96" rx="3" fill="#0F766E"/>
-  <text x="726" y="334" class="cardTitle">tomo-nurbs</text>
-  <rect x="822" y="320" width="90" height="18" rx="4" fill="#E2E8F0"/>
-  <text x="867" y="333" text-anchor="middle" font-size="9" font-weight="700" fill="#334155">核心几何与编辑</text>
-  <text x="726" y="357" class="cardSub">• 多体精确布尔 (并/差/交/切割) · 多边倒圆/倒角 · 抽壳/偏移/封口</text>
-  <text x="726" y="376" class="cardSub">• 空间曲线 / 有理样条分割 / 区域编辑 · 放样/扫掠/旋转 · 精确 HLR Make2D</text>
-  <text x="726" y="394" class="cardSub">• 原生 3DM V7/V8 与 STEP AP214/AP242 双向无损读写</text>
+  <!-- 5 Compact Engine Bars -->
+  <rect x="862" y="230" width="214" height="72" fill="#0D0D0D"/>
+  <text x="969" y="261" text-anchor="middle" class="tWht mono">TOMO-NURBS</text>
+  <text x="969" y="282" text-anchor="middle" class="sWht">布尔 · 倒角 · 抽壳 · Make2D</text>
 
-  <!-- Crate 2: tomo-render-gpu -->
-  <rect x="708" y="420" width="426" height="92" rx="8" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
-  <rect x="708" y="420" width="6" height="92" rx="3" fill="#0284C7"/>
-  <text x="726" y="446" class="cardTitle">tomo-render-gpu</text>
-  <rect x="854" y="432" width="102" height="18" rx="4" fill="#E0F2FE"/>
-  <text x="905" y="445" text-anchor="middle" font-size="9" font-weight="700" fill="#0369A1">WebGPU / 光追</text>
-  <text x="726" y="469" class="cardSub">• wgpu (WebGPU / WebGL2) 实时 PBR + 3D 体素 AO + 局部反射</text>
-  <text x="726" y="488" class="cardSub">• 黏土模式 · Material ID / Depth / AO 通道 · 天光预设/白平衡/雾效</text>
-  <text x="726" y="505" class="cardSub">• 4-Worker BVH CPU 渐进路径追踪静帧 · 折射/全内反射/降噪</text>
+  <rect x="862" y="323" width="214" height="72" fill="#0D0D0D"/>
+  <text x="969" y="354" text-anchor="middle" class="tWht mono">TOMO-RENDER-GPU</text>
+  <text x="969" y="375" text-anchor="middle" class="sWht">WebGPU · 黏土通道 · 光追</text>
 
-  <!-- Crate 3: tomo-blueprint -->
-  <rect x="708" y="528" width="426" height="72" rx="8" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
-  <rect x="708" y="528" width="6" height="72" rx="3" fill="#6366F1"/>
-  <text x="726" y="554" class="cardTitle">tomo-blueprint</text>
-  <text x="726" y="576" class="cardSub">• 单核参数化蓝图节点求值 · 直出 tomo.brep/2 原子烘焙</text>
-  <text x="726" y="592" class="cardSub">• Rhino 8/9 Grasshopper (.gh / .ghx) 节点解析与映射</text>
+  <rect x="862" y="416" width="214" height="72" fill="#0D0D0D"/>
+  <text x="969" y="447" text-anchor="middle" class="tWht mono">TOMO-BLUEPRINT</text>
+  <text x="969" y="468" text-anchor="middle" class="sWht">单核参数化 · GHX 烘焙</text>
 
-  <!-- Crate 4: tomo-cad / tomo-dxf-arc / tomo-skp -->
-  <rect x="708" y="616" width="426" height="84" rx="8" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
-  <rect x="708" y="616" width="6" height="84" rx="3" fill="#D97706"/>
-  <text x="726" y="642" class="cardTitle">tomo-cad · tomo-dxf-arc · tomo-skp</text>
-  <text x="726" y="664" class="cardSub">• 纯 Rust DWG (AC1015–AC1032) 整档导入 + 天正标注恢复与证据溯源</text>
-  <text x="726" y="683" class="cardSub">• DXF 审阅导入与 Make2D 导出 · IFC4 双向 BIM · SketchUp .skp 读写</text>
+  <rect x="862" y="509" width="214" height="72" fill="#0D0D0D"/>
+  <text x="969" y="540" text-anchor="middle" class="tWht mono">TOMO-CAD / SKP</text>
+  <text x="969" y="561" text-anchor="middle" class="sWht">DWG · 天正 · DXF · IFC4</text>
 
-  <!-- Crate 5: tomo-subd / tomo-geom / tomo-cli -->
-  <rect x="708" y="716" width="426" height="92" rx="8" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
-  <rect x="708" y="716" width="6" height="92" rx="3" fill="#475569"/>
-  <text x="726" y="742" class="cardTitle">tomo-subd · tomo-geom · tomo-cli</text>
-  <text x="726" y="764" class="cardSub">• SubD 细分/桥接/重拓扑与周期极限面误差界</text>
-  <text x="726" y="783" class="cardSub">• 基础算术/包围盒/精确算量 (takeoff / boq / mass-props)</text>
-  <text x="726" y="800" class="cardSub">• 无头 tomo3d CLI &amp; 单工具 MCP · 零 GPU 四视图 PNG (~5 ms)</text>
+  <rect x="862" y="602" width="214" height="72" fill="#0D0D0D"/>
+  <text x="969" y="633" text-anchor="middle" class="tWht mono">TOMO-SUBD / CLI</text>
+  <text x="969" y="654" text-anchor="middle" class="sWht">SubD · 算量 · 无头 MCP</text>
 
-  <!-- ==================== COLUMN 4: EXCHANGE & PERSISTENCE ==================== -->
-  <rect x="1194" y="160" width="292" height="80" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
-  <text x="1212" y="189" class="cardTitle">.3dm · Rhino V7 / V8</text>
-  <text x="1212" y="210" class="cardSub">双向读写 · 保留图层/图块/材质/B-Rep</text>
-  <text x="1212" y="227" class="tag">✓ 独立 McNeel 回读验证</text>
+  <!-- ==================== STAGE 04: EXCHANGE & PERSISTENCE ==================== -->
+  <!-- Vertical Native I/O Codec Strip (signature from old diagram) -->
+  <rect x="1140" y="230" width="34" height="446" fill="#0D0D0D"/>
+  <text x="1157" y="453" text-anchor="middle" dominant-baseline="central" font-size="10" font-weight="800" fill="#FFFFFF" letter-spacing="2" transform="rotate(-90 1157 453)">原生 I/O 编解码</text>
 
-  <rect x="1194" y="256" width="292" height="80" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
-  <text x="1212" y="285" class="cardTitle">STEP · AP214 / AP242</text>
-  <text x="1212" y="306" class="cardSub">解析面与 NURBS 双向 · 零三角碎面</text>
-  <text x="1212" y="323" class="tag">✓ 独立 FreeCAD / OCCT 回读</text>
+  <rect x="1202" y="230" width="242" height="72" fill="#0D0D0D"/>
+  <text x="1323" y="261" text-anchor="middle" class="tWht mono">STEP · RHINO .3DM</text>
+  <text x="1323" y="282" text-anchor="middle" class="sWht">AP214/242 · V7/V8 原生</text>
 
-  <rect x="1194" y="352" width="292" height="80" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
-  <text x="1212" y="381" class="cardTitle">IFC4 · OpenBIM</text>
-  <text x="1212" y="402" class="cardSub">空间归属 · 门窗洞口 · BIM 语义双向</text>
-  <text x="1212" y="419" class="tag">✓ 纯 Rust 读写校验</text>
+  <rect x="1202" y="323" width="242" height="72" fill="#0D0D0D"/>
+  <text x="1323" y="354" text-anchor="middle" class="tWht mono">IFC4 · SKETCHUP .SKP</text>
+  <text x="1323" y="375" text-anchor="middle" class="sWht">OpenBIM · 拓扑材质</text>
 
-  <rect x="1194" y="448" width="292" height="84" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
-  <text x="1212" y="477" class="cardTitle">DWG / DXF · AutoCAD</text>
-  <text x="1212" y="498" class="cardSub">DWG 原生导入 + 天正标注 · 证据查询</text>
-  <text x="1212" y="517" class="cardSub">DXF 精确曲线导入 + Make2D SVG/DXF</text>
+  <rect x="1202" y="416" width="242" height="72" fill="#0D0D0D"/>
+  <text x="1323" y="447" text-anchor="middle" class="tWht mono">DWG / DXF / SVG</text>
+  <text x="1323" y="468" text-anchor="middle" class="sWht">原生读图 · 天正 · 出图</text>
 
-  <rect x="1194" y="548" width="292" height="84" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
-  <text x="1212" y="577" class="cardTitle">SKP / GLB / OBJ / STL / PLY</text>
-  <text x="1212" y="598" class="cardSub">SketchUp 拓扑/材质/图层双向交换</text>
-  <text x="1212" y="617" class="cardSub">外来网格通道（不冒充精确 B-Rep）</text>
+  <rect x="1202" y="509" width="242" height="72" fill="#0D0D0D"/>
+  <text x="1323" y="540" text-anchor="middle" class="tWht mono">.TOMO3D.JSON · TSA1</text>
+  <text x="1323" y="561" text-anchor="middle" class="sWht">冷重开历史 · 便携资产</text>
 
-  <rect x="1194" y="648" width="292" height="92" rx="8" fill="#0F172A"/>
-  <text x="1212" y="677" class="cardTitleW">.tomo3d.json + TSA1</text>
-  <text x="1212" y="699" class="cardSubW">完整内核历史 Checkpoint 冷重开存档</text>
-  <text x="1212" y="719" class="cardSubW">TSA1 单文件便携资产归档包</text>
+  <rect x="1202" y="602" width="242" height="72" fill="#FFFFFF" stroke="#7A7A7A" stroke-width="1.4" stroke-dasharray="5 3"/>
+  <text x="1323" y="633" text-anchor="middle" class="tBlk">外来网格隔离通道</text>
+  <text x="1323" y="654" text-anchor="middle" class="sBlk">GLB · OBJ · STL · 不冒充 B-Rep</text>
 
-  <rect x="1194" y="756" width="292" height="74" rx="8" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.2"/>
-  <text x="1212" y="784" font-size="11.5" font-weight="700" fill="#0F766E">PNG 渲染与后期通道导出</text>
-  <text x="1212" y="804" class="cardSub">实时 / 光追静帧 · 批量机位 · ID/Depth/AO</text>
-  <text x="1212" y="819" class="cardSub">直入 Photoshop / 汇报排版</text>
+  <!-- ==================== CONNECTORS (3 CLEAN STYLES: RED / BLACK / GRAY) ==================== -->
+  <!-- Stage 01 -> Stage 02 (Black command flow) -->
+  <path d="M 276 216 L 318 216" fill="none" stroke="#0D0D0D" stroke-width="1.6" marker-end="url(#arrBlk)"/>
+  <path d="M 276 329 L 294 329 L 294 232 L 318 232" fill="none" stroke="#0D0D0D" stroke-width="1.5" marker-end="url(#arrBlk)"/>
+  <!-- Stage 01 Asset -> Render (Gray dashed display feed) -->
+  <path d="M 276 557 L 288 557 L 288 456 L 276 456" fill="none" stroke="#7A7A7A" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrGray)"/>
+  <!-- Stage 01 TOMOAI -> Stage 02 Session V2 (RED authoritative transaction flow) -->
+  <path d="M 276 671 L 304 671 L 304 248 L 318 248" fill="none" stroke="#D92626" stroke-width="1.9" marker-end="url(#arrRed)"/>
 
-  <!-- ==================== CONNECTORS ==================== -->
-  <!-- Col 1 -> Col 2 -->
-  <path d="M 352 185 L 372 185 L 372 206 L 392 206" fill="none" stroke="#1E293B" stroke-width="1.6" marker-end="url(#arrDark)"/>
-  <path d="M 352 301 L 372 301 L 372 222 L 392 222" fill="none" stroke="#1E293B" stroke-width="1.5" marker-end="url(#arrDark)"/>
-  <path d="M 352 690 L 378 690 L 378 240 L 392 240" fill="none" stroke="#0F766E" stroke-width="1.6" marker-end="url(#arrTeal)"/>
-  <!-- Render <- Read-only buffer -->
-  <path d="M 392 581 L 366 581 L 366 432 L 352 432" fill="none" stroke="#64748B" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrMuted)"/>
-  <!-- Asset -> Render/Display -->
-  <path d="M 352 554 L 366 554 L 366 462 L 352 462" fill="none" stroke="#0284C7" stroke-width="1.3" stroke-dasharray="3 3" marker-end="url(#arrMuted)"/>
+  <!-- Stage 02 vertical spine -->
+  <line x1="418" y1="262" x2="418" y2="294" stroke="#0D0D0D" stroke-width="1.6" marker-end="url(#arrBlk)"/>
+  <line x1="418" y1="370" x2="418" y2="402" stroke="#0D0D0D" stroke-width="1.6" marker-end="url(#arrBlk)"/>
+  <line x1="418" y1="486" x2="418" y2="518" stroke="#7A7A7A" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrGray)"/>
+  <line x1="418" y1="600" x2="418" y2="632" stroke="#D92626" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrRed)"/>
 
-  <!-- Col 2 vertical spine -->
-  <line x1="520" y1="252" x2="520" y2="280" stroke="#1E293B" stroke-width="1.6" marker-end="url(#arrDark)"/>
-  <line x1="520" y1="352" x2="520" y2="382" stroke="#1E293B" stroke-width="1.6" marker-end="url(#arrDark)"/>
-  <line x1="520" y1="504" x2="520" y2="534" stroke="#0F766E" stroke-width="1.6" marker-end="url(#arrTeal)"/>
-  <line x1="520" y1="628" x2="520" y2="658" stroke="#DC2626" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <!-- Stage 02 <-> Stage 03 Core Spine -->
+  <!-- Gate -> TOMO.BREP/2 (RED solid) -->
+  <path d="M 518 444 L 584 444" fill="none" stroke="#D92626" stroke-width="2.2" marker-end="url(#arrRed)"/>
+  <!-- TOMO.BREP/2 -> Read-Only Display Buffer (GRAY dashed) -->
+  <path d="M 584 510 L 548 510 L 548 559 L 518 559" fill="none" stroke="#7A7A7A" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrGray)"/>
+  <text x="539" y="502" text-anchor="middle" class="edgeLbl">ID 回传</text>
+  <!-- Read-Only Display Buffer -> Workbench / Render (GRAY dashed) -->
+  <path d="M 318 574 L 298 574 L 298 430 L 276 430" fill="none" stroke="#7A7A7A" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrGray)"/>
+  <!-- TOMO.BREP/2 -> Atomic Refusal (RED dashed) -->
+  <path d="M 680 542 L 680 673 L 518 673" fill="none" stroke="#D92626" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#arrRed)"/>
+  <text x="614" y="665" text-anchor="middle" class="edgeRed">原子拒绝 / 回滚</text>
 
-  <!-- Col 2 -> Col 3 -->
-  <path d="M 648 443 L 670 443 L 670 243 L 708 243" fill="none" stroke="#0F766E" stroke-width="2" marker-end="url(#arrTeal)"/>
-  <path d="M 708 265 L 678 265 L 678 581 L 648 581" fill="none" stroke="#64748B" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrMuted)"/>
+  <!-- Stage 03 Internal: TOMO.BREP/2 <-> Protocol Strip (RED solid) -->
+  <path d="M 776 444 L 802 444" fill="none" stroke="#D92626" stroke-width="2" marker-end="url(#arrRed)" marker-start="url(#arrRed)"/>
+  <!-- Protocol Strip <-> 5 Engine Bars (Black solid) -->
+  <line x1="836" y1="266" x2="862" y2="266" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
+  <line x1="836" y1="359" x2="862" y2="359" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
+  <line x1="836" y1="452" x2="862" y2="452" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
+  <line x1="836" y1="545" x2="862" y2="545" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
+  <line x1="836" y1="638" x2="862" y2="638" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
 
-  <!-- Col 3 internal bus -->
-  <line x1="921" y1="290" x2="921" y2="308" stroke="#0F172A" stroke-width="1.6"/>
-  <line x1="921" y1="404" x2="921" y2="420" stroke="#94A3B8" stroke-width="1.2"/>
-  <line x1="921" y1="512" x2="921" y2="528" stroke="#94A3B8" stroke-width="1.2"/>
-  <line x1="921" y1="600" x2="921" y2="616" stroke="#94A3B8" stroke-width="1.2"/>
-  <line x1="921" y1="700" x2="921" y2="716" stroke="#94A3B8" stroke-width="1.2"/>
+  <!-- 5 Engine Bars <-> Native I/O Codec Strip -->
+  <line x1="1076" y1="266" x2="1140" y2="266" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
+  <line x1="1076" y1="359" x2="1140" y2="359" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
+  <line x1="1076" y1="452" x2="1140" y2="452" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
+  <line x1="1076" y1="545" x2="1140" y2="545" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
+  <line x1="1076" y1="638" x2="1140" y2="638" stroke="#7A7A7A" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrGray)" marker-start="url(#arrGray)"/>
 
-  <!-- Col 3 -> Col 4 -->
-  <path d="M 1134 356 L 1170 356 L 1170 200 L 1194 200" fill="none" stroke="#1E293B" stroke-width="1.4" marker-end="url(#arrDark)" marker-start="url(#arrDark)"/>
-  <path d="M 1134 366 L 1176 366 L 1176 296 L 1194 296" fill="none" stroke="#1E293B" stroke-width="1.4" marker-end="url(#arrDark)" marker-start="url(#arrDark)"/>
-  <path d="M 1134 658 L 1166 658 L 1166 392 L 1194 392" fill="none" stroke="#1E293B" stroke-width="1.4" marker-end="url(#arrDark)" marker-start="url(#arrDark)"/>
-  <path d="M 1134 668 L 1174 668 L 1174 490 L 1194 490" fill="none" stroke="#1E293B" stroke-width="1.4" marker-end="url(#arrDark)" marker-start="url(#arrDark)"/>
-  <path d="M 1134 678 L 1180 678 L 1180 590 L 1194 590" fill="none" stroke="#1E293B" stroke-width="1.4" marker-end="url(#arrDark)" marker-start="url(#arrDark)"/>
-  <path d="M 1134 252 L 1160 252 L 1160 694 L 1194 694" fill="none" stroke="#0F766E" stroke-width="1.5" marker-end="url(#arrTeal)" marker-start="url(#arrTeal)"/>
-  <path d="M 1134 466 L 1152 466 L 1152 793 L 1194 793" fill="none" stroke="#0284C7" stroke-width="1.4" marker-end="url(#arrTeal)"/>
+  <!-- Native I/O Codec Strip <-> Exchange Targets -->
+  <line x1="1174" y1="266" x2="1202" y2="266" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
+  <line x1="1174" y1="359" x2="1202" y2="359" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
+  <line x1="1174" y1="452" x2="1202" y2="452" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
+  <line x1="1174" y1="545" x2="1202" y2="545" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arrBlk)" marker-start="url(#arrBlk)"/>
+  <line x1="1174" y1="638" x2="1202" y2="638" stroke="#7A7A7A" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrGray)" marker-start="url(#arrGray)"/>
 
-  <!-- Footer -->
-  <line x1="34" y1="856" x2="1486" y2="856" stroke="#CBD5E1" stroke-width="1"/>
-  <text x="34" y="878" class="footerTxt">OpenRhino-RS (TOMO3D) · AGPL-3.0-only + 商业双授权 · 配套独立 AI 引擎：github.com/mikidaren/TOMOAI</text>
-  <text x="1486" y="878" text-anchor="end" class="footerTxt">在线体验：mikidaren.github.io/OpenRhino-RS · 2026-12-27</text>
+  <!-- ==================== MINIMAL FOOTER & 3-ITEM LEGEND ==================== -->
+  <line x1="36" y1="762" x2="1444" y2="762" stroke="#D4D4D4" stroke-width="1"/>
+  <text x="36" y="788" class="foot">TOMO3D (AGPL-3.0-only) · github.com/mikidaren/OpenRhino-RS · AI: github.com/mikidaren/TOMOAI · 2026-12-27</text>
+
+  <g transform="translate(966, 784)">
+    <line x1="0" y1="0" x2="26" y2="0" stroke="#D92626" stroke-width="2.2"/>
+    <text x="34" y="3.5" class="foot" fill="#0D0D0D">核心真源与事务流</text>
+
+    <line x1="168" y1="0" x2="194" y2="0" stroke="#0D0D0D" stroke-width="1.8"/>
+    <text x="202" y="3.5" class="foot" fill="#0D0D0D">指令与精确交换</text>
+
+    <line x1="324" y1="0" x2="350" y2="0" stroke="#7A7A7A" stroke-width="1.8" stroke-dasharray="4 3"/>
+    <text x="358" y="3.5" class="foot" fill="#0D0D0D">只读回传与隔离</text>
+  </g>
 </svg>

@@ -33,6 +33,14 @@ pub(crate) async fn tomoai_desktop_config(
     blocking(move || Ok(host(&app).map_or_else(|_| unavailable(), |h| h.config()))).await
 }
 #[tauri::command]
+pub(crate) async fn tomoai_desktop_model_catalog(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.model_catalog()).await
+}
+#[tauri::command]
 pub(crate) async fn tomoai_desktop_attach(
     app: AppHandle,
     window: tauri::WebviewWindow,

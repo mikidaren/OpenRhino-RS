@@ -130,6 +130,20 @@ impl DwgSourceView {
         offset: usize,
         limit: usize,
     ) -> Result<super::DwgEvidencePage, CadError> {
+        self.query_source_evidence_with_text(region, layer, root_handle, kind, offset, limit, None)
+    }
+
+    /// Filter located annotations before pagination without re-decoding the source.
+    pub fn query_source_evidence_with_text(
+        &self,
+        region: Option<[f64; 4]>,
+        layer: Option<&str>,
+        root_handle: Option<u64>,
+        kind: super::DwgEvidenceKind,
+        offset: usize,
+        limit: usize,
+        annotation_text_filter: Option<&str>,
+    ) -> Result<super::DwgEvidencePage, CadError> {
         super::evidence::query_dwg_source_evidence_from_decoded(
             &self.document,
             &self.inspection.rows,
@@ -140,6 +154,7 @@ impl DwgSourceView {
             kind,
             offset,
             limit,
+            annotation_text_filter,
         )
     }
 }
