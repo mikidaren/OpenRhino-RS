@@ -200,3 +200,22 @@ describe("exact Line bootstrap cancellation",()=>{
     expect(arm.mock.calls).toEqual([["new"]]);
   });
 });
+
+it("cuts only the release level on a ring drag, without a stray next anchor",async()=>{
+  const f=fixture(async()=>({kind:"published",revision:5}));
+  f.tool.start(undefined,true);
+  f.session!.exactDocumentText?.("环切");
+  await f.session!.exactPencilDrag?.([5.4,0,3.5],[5.4,0,3.6]);
+  expect(f.execute).toHaveBeenCalledTimes(1);
+  expect(f.execute.mock.calls[0][1]).toMatchObject({type:"super_line_ring",point:{x:5.4,y:0,z:3.6}});
+  expect(f.session!.pickedPoints).toEqual([]);
+  expect(f.session!.pencilSurfaceMode).toBeUndefined();
+});
+it.each([["投影",true],["贴面",false]] as const)("uses the surface command for %s",async(label,project)=>{
+  const f=fixture(async()=>({kind:"published",revision:5}));
+  f.tool.start(undefined,true);
+  f.session!.exactDocumentText?.(label);
+  await f.session!.exactPencilDrag?.([0,0,4],[6,3.6,4]);
+  expect(f.execute.mock.calls[0][1]).toMatchObject({type:"super_line_trace",project});
+  expect(f.session!.pencilSurfaceMode).toBeUndefined();
+});

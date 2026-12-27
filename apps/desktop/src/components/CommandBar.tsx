@@ -1,3 +1,4 @@
+import {pencilSurfacePrompt} from "../app/pencilSurfacePrompt";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { Check, ChevronDown, ChevronUp, History, Terminal, Trash2, X } from "lucide-react";
@@ -687,7 +688,7 @@ export default function CommandBar({
   const draftHint = exactArgumentDraftHint(value, catalog, customAliases, promptActive);
   const draftHintId = useId();
   const promptLabel = interactiveSession
-    ? interactiveSession.prompt
+    ? pencilSurfacePrompt(interactiveSession,lang==="zh-CN")
     : activePrompt
       ? activePrompt.spec.prompt
       : "";

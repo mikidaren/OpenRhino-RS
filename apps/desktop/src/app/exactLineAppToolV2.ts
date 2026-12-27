@@ -76,7 +76,8 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
     const staged:InteractiveSessionState={...session,pencilSurfaceMode:gesture.mode,...(gesture.instance?{pencilInstance:gesture.instance,prompt:"Linked block · "+session.prompt}:{}),exactDocumentText(raw:string){
       if(active!==gesture||gesture.session!==staged||gesture.pending||!isLive(gesture))return true;
       if(gesture.pencil&&!raw.trim()){clear(gesture);return true;}
-      const option=raw.trim().toLowerCase();
+      const keyword=raw.trim().toLowerCase();
+      const option=keyword==="环切"?"ring":keyword==="投影"?"project":keyword==="贴面"?"onsurface":keyword;
       if(gesture.pencil&&!gesture.instance&&(option==="ring"||option==="project"||option==="onsurface")){
         gesture.mode=option;
         gesture.last=undefined;
@@ -117,6 +118,7 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
     };
     if(gesture.pencil)staged.exactPencilDrag=async(start,end)=>{
       if(active!==gesture||gesture.session!==staged||gesture.pending||!isLive(gesture))return;
+      if(gesture.mode==="ring")return acceptPoint(gesture,end);
       if(!gesture.first)await acceptPoint(gesture,start);
       await acceptPoint(gesture,end);
     };

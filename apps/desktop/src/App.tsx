@@ -1,3 +1,4 @@
+import {pencilSurfacePrompt} from "./app/pencilSurfacePrompt";
 import {createBlankNativeLayerV2} from "./app/blankNativeLayerV2";
 import {useScenes} from "./scenes/useScenes";
 import {AssetTools,AssetShelf,AssetPanels,Workspace,assetFiles,StudioPane,dockPanels} from "./tomoAsset/host";
@@ -6010,7 +6011,7 @@ export default function App() {
 
       {/* ======================= Status bar ======================= */}
       {interactionProfile === "sketchup" ? <Suspense fallback={null}><SketchupStatus language={lang}
-        prompt={viewportSession?.exactPencilReset && lang==="zh-CN"
+        prompt={viewportSession?.pencilSurfaceMode ? pencilSurfacePrompt(viewportSession,lang==="zh-CN") : viewportSession?.exactPencilReset && lang==="zh-CN"
           ? (viewportSession.pencilInstance ? "组件联动 · " : "") + (viewportSession.pickedPoints.length ? "SuperLine：请选择终点。" : "SuperLine：请选择起点。")
           : viewportSession?.prompt ?? activePrompt?.spec.prompt}
         status={logs[logs.length - 1]?.text}
