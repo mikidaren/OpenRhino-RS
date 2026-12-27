@@ -179,7 +179,23 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
     }
   }
   for(const item of graph.instances)if(item.owner.kind==="model")instance(root,item);
-  return {root,occluders,complete,
+  // Use the displayed occurrence path, including nested placements and
+  // visibility. Keep the kernel's double precision vertices and edge IDs.
+  function pencilSnaps(instanceId:string){
+    const caches:KernelRenderCacheV2[]=[],curveCaches:KernelCurveRenderCacheV2[]=[],pointCaches:KernelPointCacheV2[]=[];
+    for(const [object,leaf] of leaves){
+      if(leaf.instanceId!==instanceId)continue;
+      const cache=views.get(leaf.objectId)!;
+      object.updateWorldMatrix(true,false);
+      const column=(i:number)=>new THREE.Vector3().setFromMatrixColumn(object.matrixWorld,i);
+      const placement={origin:column(3),x_axis:column(0),y_axis:column(1),normal:column(2)};
+      if("point" in cache)pointCaches.push({...cache,point:placement.origin});
+      else if("bodyId" in cache)caches.push({...cache,placement});
+      else curveCaches.push({...cache,placement});
+    }
+    return {caches,curveCaches,pointCaches};
+  }
+  return {root,occluders,complete,pencilSnaps,
     pickInstance:(ray:THREE.Raycaster,camera:THREE.OrthographicCamera|THREE.PerspectiveCamera,
       ordinary:readonly THREE.Object3D[],radius:number)=>pickNativeBlockLeaf(leaves,occluders,ray,camera,ordinary,radius),
     bindFaces:(mesh:THREE.Mesh,cache:KernelRenderCacheV2,base:THREE.Material)=>{

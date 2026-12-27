@@ -978,6 +978,10 @@ export class KernelReadDisplay {
     return hit?{point:[hit.point.x,hit.point.y,hit.point.z],distance:hit.distance}:null;
   }
 
+  pencilSnaps(view:KernelReadProjectionV2,instance:string){
+    if(this.#frameV2===view&&this.#native)return {...view,...this.#native.pencilSnaps(instance)};
+  }
+
   nativeBounds(view:KernelReadProjectionV2):THREE.Box3|null {
     if(this.#frameV2!==view||!this.#native)return null;
     const box=new THREE.Box3().setFromObject(this.#native.root);

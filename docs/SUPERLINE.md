@@ -138,8 +138,26 @@ After dwelling at a previous corner, try a starting point near its imaginary
 same six CSS pixels as axis inference. Angled references require an acquired
 edge. Ordinary Rhino polar tracking remains available.
 
+### Shared definition pencil
+
+In SketchUp, double-click the same visible block leaf to start SuperLine in
+its root occurrence. The selected occurrence supplies the display transform
+and the layer for new strokes. The kernel maps the two world picks into
+definition metres and runs a normal V2 stroke on the ungrouped direct leaves
+of that definition. Committing changes the shared definition in one history
+entry. Other definitions and loose model entities stay outside that edit.
+Escape drops a pending start, then leaves the tool. Check that the next
+ordinary stroke goes to the model. Rhino's BlockEdit keeps its replacement
+line prompts.
+
+Use two occurrences of one definition (one mirrored) plus a similar box
+with an independent definition. Draw a divider on the mirrored box, check
+both linked faces and compare the independent box. Undo, redo and reopen.
+Also draw a loose triangle across three clicks and a closing click. Check
+that undo restores the two previous lines.
+
 ### Remaining coverage
 
-Curved trims on cylinders, general cross-shell attachments, linked components,
+Curved trims on cylinders, general cross-shell attachments, nested component editing,
 deletion beyond simple inserts, material conflicts, complex folds and sustained
 large-model frame rate remain open.

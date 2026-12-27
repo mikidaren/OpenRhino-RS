@@ -1935,3 +1935,40 @@ fn pencil_definition_splits_mirrored_stock_without_touching_model() {
     s.execute(Cmd::Redo {}).unwrap();
     assert_eq!(s.document_graph().unwrap(), &after);
 }
+
+#[test]
+fn pencil_definition_closes_across_commands_and_keeps_an_independent_definition() {
+    use crate::brep::v2::command::KernelCommandV2 as Cmd;
+    let mut g = graph();
+    g.objects[0].owner = DocumentOwnerV2::Definition { id: u(3) };
+    g.objects[0].mode = DocumentObjectModeV2::DefinitionMember;
+    g.objects[0].geometry = DocumentGeometryV2::DefinitionEntity { entity: stock() };
+    let mut other = g.objects[0].clone();
+    other.owner = DocumentOwnerV2::Definition { id: u(6) };
+    other.id = u(7);
+    other.geometry = DocumentGeometryV2::DefinitionEntity { entity: repeat_box("other", 0., 0.) };
+    g.objects.push(other.clone());
+    g.definitions = vec![definition(3, vec![u(2)]), definition(6, vec![u(7)])];
+    g.instances = vec![instance(4, 3, -1., 10.), instance(5, 3, 1., 20.), instance(8, 6, 1., 0.)];
+    let mut s = open(g.clone(), vec![]);
+    let p = [(8., 4.),(10., 4.),(9., 5.),(8., 4.)].map(|(x,y)|Vec3::new(x,y,0.));
+    for (i, pair) in p.windows(2).enumerate() {
+        s.execute(Cmd::DocumentEdit {
+            edit: DocumentEditV2::Block(BlockEditV2::Pencil {
+                instance: u(4), id: e(&format!("edge{i}")), object_id: u(20+i as u32),
+                start: pair[0], end: pair[1],
+            }),
+        }).unwrap();
+    }
+    let after = s.document_graph().unwrap().clone();
+    assert_eq!(after.objects.len(), 3);
+    assert_eq!(after.objects[1], other);
+    assert_eq!(after.definitions[1], g.definitions[1]);
+    assert_eq!(after.instances, g.instances);
+    let DocumentGeometryV2::DefinitionEntity { entity } = &after.objects[2].geometry else { panic!() };
+    assert_eq!(entity.body().unwrap().faces.len(), 1);
+    s.execute(Cmd::Undo {}).unwrap();
+    assert_eq!(s.document_graph().unwrap().objects.len(), 4);
+    s.execute(Cmd::Redo {}).unwrap();
+    assert_eq!(s.document_graph().unwrap(), &after);
+}
