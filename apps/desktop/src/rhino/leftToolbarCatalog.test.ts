@@ -55,6 +55,7 @@ describe("integrated Rhino left catalog", () => {
       "circle-2-4":"Circle _Deformable","circle-2-5":"Circle _FitPoints",
       "ellipse-2-2":"Ellipse _Deformable","ellipse-2-3":"Ellipse _FitPoints",
       "rectangle-2-2":"Rectangle _Rounded","polygon-2-3":"Polygon _Star",
+      "solid-creation-3-3":"Pipe _Cap=Flat","solid-creation-3-4":"Pipe _Cap=Round",
     };
     expect(Object.entries(activeVariants).map(([id])=>leftToolbarCommand(entries.find(item=>item.id===id)!)))
       .toEqual(Object.values(activeVariants));

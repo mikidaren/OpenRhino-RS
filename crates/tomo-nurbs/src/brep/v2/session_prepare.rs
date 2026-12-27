@@ -251,6 +251,109 @@ impl KernelSessionV2 {
                 radius,
                 height,
             )?),
+            Torus {
+                id,
+                placement,
+                major_radius,
+                minor_radius,
+            } => self.body_insert(primitives::create_torus(
+                id,
+                checked_placement(placement)?,
+                major_radius,
+                minor_radius,
+            )?),
+            Tube {
+                id,
+                placement,
+                outer_radius,
+                inner_radius,
+                height,
+            } => self.body_insert(super::super::extra_primitives::create_tube(
+                id,
+                checked_placement(placement)?,
+                outer_radius,
+                inner_radius,
+                height,
+                GEOMETRY_TOLERANCE,
+            )?),
+            TruncatedCone {
+                id,
+                placement,
+                bottom_radius,
+                top_radius,
+                height,
+            } => self.body_insert(super::super::extra_primitives::create_truncated_cone(
+                id,
+                checked_placement(placement)?,
+                bottom_radius,
+                top_radius,
+                height,
+            )?),
+            Pyramid {
+                id,
+                placement,
+                sides,
+                radius,
+                height,
+                top_radius,
+            } => self.body_insert(super::super::extra_primitives::create_pyramid(
+                id,
+                checked_placement(placement)?,
+                sides,
+                radius,
+                height,
+                top_radius,
+            )?),
+            Ellipsoid {
+                id,
+                placement,
+                radius_x,
+                radius_y,
+                radius_z,
+            } => self.body_insert(super::super::extra_primitives::create_ellipsoid(
+                id,
+                checked_placement(placement)?,
+                radius_x,
+                radius_y,
+                radius_z,
+            )?),
+            Paraboloid {
+                id,
+                placement,
+                radius,
+                height,
+            } => self.body_insert(super::super::extra_primitives::create_paraboloid(
+                id,
+                checked_placement(placement)?,
+                radius,
+                height,
+            )?),
+            PipeEntity {
+                id,
+                rail,
+                radius_start,
+                radius_end,
+                cap,
+            } => {
+                let entity = self
+                    .entities
+                    .get(&rail)
+                    .ok_or_else(|| KernelSessionErrorV2::MissingEntity(rail.clone()))?;
+                let KernelEntityV2::Curve { curve, .. } = entity.as_ref() else {
+                    return Err(BrepV2Error::InvalidParameter {
+                        field: "rail",
+                        reason: "Pipe rail entity must be a curve".into(),
+                    }
+                    .into());
+                };
+                self.body_insert(super::super::extra_primitives::create_pipe_along_curve(
+                    id,
+                    curve,
+                    radius_start,
+                    radius_end,
+                    cap,
+                )?)
+            }
             Line { id, start, end } => {
                 if distance(start, end)? <= GEOMETRY_TOLERANCE {
                     return Err(BrepV2Error::InvalidParameter {

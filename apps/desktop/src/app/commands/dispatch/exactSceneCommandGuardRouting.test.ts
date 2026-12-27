@@ -14,16 +14,16 @@ const setup=(eligibleBlank:boolean,owner:boolean)=>{
 };
 afterEach(()=>setViewportInteractionProfile("rhino"));
 describe("no unsafe empty native command fallback",()=>{
-  it.each(["Tor","NurbsTor MajorRadius=10 MinorRadius=3","Pipe Radius=2","Move","ArrayLinear","JoinCurves"])("refuses %s before generic prompt or legacy dispatch",async command=>{
+  it.each(["MultiPipe","QuadRemesh","Pipe Radius=2","Move","ArrayLinear","JoinCurves"])("refuses %s before generic prompt or legacy dispatch",async command=>{
     setViewportInteractionProfile("rhino");
     const f=setup(true,false);await resolveRawCatalogCommand(f.raw,command,false,f.issue);
     expect(f.prompt).not.toHaveBeenCalled();expect(f.issue).not.toHaveBeenCalled();expect(f.log).toHaveBeenLastCalledWith("info",expect.stringContaining("No geometry changed"));
   });
   it("direct parsed/menu route protects a ready native r0 before resetting other tools",async()=>{
     setViewportInteractionProfile("rhino");const f=setup(false,true);
-    const p=resolveSketchCommandInput("Torus MajorRadius=10 MinorRadius=3",false,false,{});expect(p).toBeTruthy();
+    const p=resolveSketchCommandInput("Move",false,false,{});expect(p).toBeTruthy();
     await runParsedCommandV2(f.parsed,p!);
-    expect(f.reset).not.toHaveBeenCalled();expect(f.body).not.toHaveBeenCalled();expect(f.log).toHaveBeenLastCalledWith("info",expect.stringContaining("native exact geometry"));
+    expect(f.reset).not.toHaveBeenCalled();expect(f.body).not.toHaveBeenCalled();expect(f.log).toHaveBeenLastCalledWith("info",expect.stringContaining("draw or open exact geometry first"));
   });
   it("retains explicitly ordinary modeling and native creation routes",async()=>{
     setViewportInteractionProfile("rhino");const ordinary=setup(false,false);

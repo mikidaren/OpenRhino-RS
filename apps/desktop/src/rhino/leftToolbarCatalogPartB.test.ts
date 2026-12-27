@@ -6,6 +6,7 @@ import { leftToolbarCatalogPartB as groups } from "./leftToolbarCatalogPartB";
 const items = groups.flatMap(group => group.items);
 const reviewed:Readonly<Record<string,string>>={
   "solid-creation-1-4":"Sphere _Diameter","surface-creation-2-2":"Plane3Point","surface-creation-2-3":"PlaneVertical","solid-creation-3-5":"ExtrudeCrvSolid",
+  "solid-creation-3-3":"Pipe _Cap=Flat","solid-creation-3-4":"Pipe _Cap=Round",
 };
 
 describe("Rhino 9 catalog B.8–B.14", () => {
@@ -30,7 +31,7 @@ describe("Rhino 9 catalog B.8–B.14", () => {
   it("retains documentary macros and invokes only the reviewed dedicated variants", () => {
     const at = (id: string) => items.find(item => item.id === id);
     expect(at("surface-creation-2-2")).toMatchObject({ labelZh: "三点平面", macro: "Plane _3Point", availability: true });
-    expect(at("solid-creation-3-4")).toMatchObject({ macro: "Pipe (_Cap=_Round)", availability: false });
+    expect(at("solid-creation-3-4")).toMatchObject({ macro: "Pipe (_Cap=_Round)", availability: true });
     expect(at("solid-creation-3-5")).toMatchObject({ macro: "ExtrudeCrv _Solid=Yes", availability: true });
     expect(at("solid-tools-3-4")).toMatchObject({ macro: "MoveFace _ToBoundary", availability: false });
     expect(at("surface-tools-5-7")).toMatchObject({ macro: "Zebra / EMap / CurvatureAnalysis", nested: true, availability: false });

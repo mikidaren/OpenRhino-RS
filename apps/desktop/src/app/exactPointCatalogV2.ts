@@ -9,6 +9,7 @@ import {pathExactPointCommandsV2} from "./pathExactPointCommandsV2";
 import {rectanglePolygonExactPointCommandsV2} from "./rectanglePolygonExactPointCommandsV2";
 import {lineVariantExactPointCommandsV2} from "./lineVariantsExactPointCommandsV2";
 import {analyticCurveExactPointCommandsV2} from "./analyticCurveExactPointCommandsV2";
+import {solidExtraExactPointCommandsV2} from "./solidExtraExactPointCommandsV2";
 
 const definitions:Readonly<Record<string,ExactPointDefinitionV2>>={
   Point:singlePointV2, Points:standalonePointV2,
@@ -24,6 +25,7 @@ const definitions:Readonly<Record<string,ExactPointDefinitionV2>>={
   Cylinder:{start:(raw,ctx)=>startRoundSolidV2("Cylinder",raw,ctx)},
   Cone:{start:(raw,ctx)=>startRoundSolidV2("Cone",raw,ctx)},
   Sphere:{start:(raw,ctx)=>startRoundSolidV2("Sphere",raw,ctx)},
+  ...solidExtraExactPointCommandsV2,
   Plane:{start:startPlaneV2},
   Plane3Point:{start:startPlane3PointV2},
   PlaneVertical:{start:startPlaneVerticalV2},

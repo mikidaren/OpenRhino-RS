@@ -107,6 +107,9 @@ pub fn measure(b: &BrepBodyV2) -> Result<MassProperties, BrepV2Error> {
 }
 /// Geometry-fit tolerance for checking persisted trims is separate from display tolerance.
 pub fn measure_with_tolerance(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2Error> {
+    if super::extra_primitives::candidate(b) {
+        return super::extra_primitives::mass_properties(b);
+    }
     place_properties(b, relative_properties(b, t)?)
 }
 fn place_properties(b: &BrepBodyV2, mut m: MassProperties) -> Result<MassProperties, BrepV2Error> {

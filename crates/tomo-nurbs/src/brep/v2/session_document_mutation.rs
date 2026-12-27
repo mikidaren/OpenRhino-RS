@@ -94,6 +94,61 @@ pub enum AuthoredPrimitiveV2 {
         radius: f64,
         height: f64,
     },
+    Torus {
+        id: BodyId,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::placement")]
+        placement: RigidPlacement,
+        major_radius: f64,
+        minor_radius: f64,
+    },
+    Tube {
+        id: BodyId,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::placement")]
+        placement: RigidPlacement,
+        outer_radius: f64,
+        inner_radius: f64,
+        height: f64,
+    },
+    TruncatedCone {
+        id: BodyId,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::placement")]
+        placement: RigidPlacement,
+        bottom_radius: f64,
+        top_radius: f64,
+        height: f64,
+    },
+    Pyramid {
+        id: BodyId,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::placement")]
+        placement: RigidPlacement,
+        sides: u32,
+        radius: f64,
+        height: f64,
+        top_radius: f64,
+    },
+    Ellipsoid {
+        id: BodyId,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::placement")]
+        placement: RigidPlacement,
+        radius_x: f64,
+        radius_y: f64,
+        radius_z: f64,
+    },
+    Paraboloid {
+        id: BodyId,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::placement")]
+        placement: RigidPlacement,
+        radius: f64,
+        height: f64,
+    },
+    PipeEntity {
+        id: BodyId,
+        rail: EntityIdV2,
+        radius_start: f64,
+        radius_end: f64,
+        #[serde(default)]
+        cap: crate::brep::v2::extra_primitives::PipeCapV2,
+    },
     PlanarSrf {
         id: BodyId,
         #[serde(deserialize_with = "named_profile")]
@@ -240,6 +295,95 @@ impl AuthoredPrimitiveV2 {
                 placement,
                 radius,
                 height,
+            },
+            Self::Torus {
+                id,
+                placement,
+                major_radius,
+                minor_radius,
+            } => KernelCommandV2::Torus {
+                id,
+                placement,
+                major_radius,
+                minor_radius,
+            },
+            Self::Tube {
+                id,
+                placement,
+                outer_radius,
+                inner_radius,
+                height,
+            } => KernelCommandV2::Tube {
+                id,
+                placement,
+                outer_radius,
+                inner_radius,
+                height,
+            },
+            Self::TruncatedCone {
+                id,
+                placement,
+                bottom_radius,
+                top_radius,
+                height,
+            } => KernelCommandV2::TruncatedCone {
+                id,
+                placement,
+                bottom_radius,
+                top_radius,
+                height,
+            },
+            Self::Pyramid {
+                id,
+                placement,
+                sides,
+                radius,
+                height,
+                top_radius,
+            } => KernelCommandV2::Pyramid {
+                id,
+                placement,
+                sides,
+                radius,
+                height,
+                top_radius,
+            },
+            Self::Ellipsoid {
+                id,
+                placement,
+                radius_x,
+                radius_y,
+                radius_z,
+            } => KernelCommandV2::Ellipsoid {
+                id,
+                placement,
+                radius_x,
+                radius_y,
+                radius_z,
+            },
+            Self::Paraboloid {
+                id,
+                placement,
+                radius,
+                height,
+            } => KernelCommandV2::Paraboloid {
+                id,
+                placement,
+                radius,
+                height,
+            },
+            Self::PipeEntity {
+                id,
+                rail,
+                radius_start,
+                radius_end,
+                cap,
+            } => KernelCommandV2::PipeEntity {
+                id,
+                rail,
+                radius_start,
+                radius_end,
+                cap,
             },
             Self::PlanarSrf { id, profile } => return session.body_insert(profile.planar_srf(id)?),
             Self::ExtrudeProfile {
