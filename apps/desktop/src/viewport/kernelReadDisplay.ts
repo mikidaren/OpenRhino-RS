@@ -1,3 +1,4 @@
+import {PencilCurveBatch} from "./pencilCurveBatch";
 import {ExactPointResidentsV2,type ExactPointPickV2} from "./exactPointResidentsV2";
 import {collectExactCurveHits,perspectiveLineThresholdAtDepth,type ExactCurvePickAperture} from "./exactCurvePickV2";
 import {mountNativeBatchGhostV2,type NativeBatchGhostV2} from "./nativeBatchGhostV2";
@@ -122,6 +123,7 @@ export class KernelReadDisplay {
   #surface=new THREE.MeshStandardMaterial({color:0xbbc7da,roughness:0.75,side:THREE.DoubleSide});
   #wire=new THREE.LineBasicMaterial({color:0x3a4658});
   #curve=new THREE.LineBasicMaterial({color:0x3a4658});
+  readonly pencilBatch=new PencilCurveBatch(this.group,this.#curve);
   #mode:DisplayMode="shaded";
   #selectedSurface=new THREE.MeshStandardMaterial({color:0xffd43b,roughness:.75,emissive:0x4d3b00,emissiveIntensity:.65,side:THREE.DoubleSide});
   #selectedVertex=new THREE.PointsMaterial({color:0xffd43b,size:8,sizeAttenuation:false});
@@ -281,6 +283,7 @@ export class KernelReadDisplay {
       old.wire.removeFromParent();old.wire.geometry.dispose();
     }
     this.#curveById=nextCurves;this.#curveWires=[...nextCurves.values()];
+    this.pencilBatch.sync(this.#curveWires);
     if(graphChanged&&planes?.length)this.#native?.setClipping(planes);
   }
 
@@ -1019,6 +1022,7 @@ export class KernelReadDisplay {
   }
 
   dispose() {
+    this.pencilBatch.dispose();
     this.sync(undefined);
     this.group.removeFromParent();
     this.pointDisplay.dispose();

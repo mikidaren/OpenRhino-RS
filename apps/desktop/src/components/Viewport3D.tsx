@@ -1499,7 +1499,8 @@ export default function Viewport3D({
               () => draw(key)));
         } else {
           sunOrbit.invalidate();
-          draw(staticKey);
+          if(sessionRef.current?.exactPencilReset&&kernelDisplayRef.current)kernelDisplayRef.current.pencilBatch.draw(()=>draw(staticKey));
+          else draw(staticKey);
         }
       } else {
         if(CAD_DISPLAY_PILOT)pilotSlot?.pilot?.text.dispose();

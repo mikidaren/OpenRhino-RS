@@ -46,8 +46,20 @@ export function useLocalProjectAutosave({
       ?"有本机恢复副本。输入 RestoreAutosave 恢复最近的自动保存。"
       :"Type RestoreAutosave to recover the last local snapshot.");
   });
-  // An anchor changes no revision but starts the next stroke's idle window.
-  useEffect(()=>{if(pencilStarted)localDraft.current?.defer();},[localDraft,pencilStarted]);
+  // Anchors and pen-down events do not change the document revision.
+  // Keep a queued snapshot behind the current gesture, including the
+  // interval between pointer down and release on a busy viewport.
+  useEffect(()=>{
+    if(!pencilStarted)return;
+    const defer=()=>localDraft.current?.defer();
+    defer();
+    window.addEventListener("pointerdown",defer,true);
+    window.addEventListener("keydown",defer,true);
+    return ()=>{
+      window.removeEventListener("pointerdown",defer,true);
+      window.removeEventListener("keydown",defer,true);
+    };
+  },[localDraft,pencilStarted]);
   useEffect(()=>assets?.subscribe(()=>localDraft.current?.observe()),[assets,localDraft]);
   return useCallback(async ()=>{
     const msg=(zh:string,en:string)=>chinese?zh:en;
