@@ -462,6 +462,12 @@ export function syncInteractivePreview(ctx: ViewportSceneSyncContext): void {
   if (!group) return;
   for (const child of [...group.children]) {
     if (child.name.startsWith("pick_point_")) continue;
+    // The pencil updates endpoints on every move. Keep its GPU buffers and
+    // linked program live for as long as the same preview primitive exists.
+    if (child.name==="preview_curve_0" && child instanceof THREE.Line &&
+        !child.userData.protectedObject && !interactivePreview?.protectedObjects &&
+        interactivePreview?.curves?.[0]?.points.length===2 &&
+        child.geometry.getAttribute("position").count===2) continue;
     group.remove(child);
     disposeObject(child);
   }
@@ -470,6 +476,15 @@ export function syncInteractivePreview(ctx: ViewportSceneSyncContext): void {
 
   (interactivePreview.curves ?? []).forEach((curve: any, ci: number) => {
     if (!curve.points || curve.points.length < 2) return;
+    const prior=ci===0?group.getObjectByName("preview_curve_0"):undefined;
+    if(prior instanceof THREE.Line){
+      const attr=prior.geometry.getAttribute("position");
+      curve.points.forEach((p:any,i:number)=>attr.setXYZ(i,p.x,p.y,p.z));
+      attr.needsUpdate=true;
+      prior.geometry.computeBoundingSphere();
+      prior.material.color.setHex(referenceCue ? PENCIL_REFERENCE_COLOR : pencilColorAxis === null ? 0x38bdf8 : PENCIL_AXIS_COLORS[pencilColorAxis]);
+      return;
+    }
     const pts = curve.points.map((p: any) => new THREE.Vector3(p.x, p.y, p.z));
     const geo = new THREE.BufferGeometry().setFromPoints(pts);
     const mat = new THREE.LineBasicMaterial({

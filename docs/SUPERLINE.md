@@ -199,8 +199,22 @@ suffix in order. Measure release to returned geometry separately from display
 latency. Draw 20 rectangles outside the background at each size and check
 the 60 ordinary and 20 closing strokes separately.
 
+### Surface commands in both interaction profiles
+
+Choose SuperLine and enter a mode before the first point or after anchoring it.
+Ring takes one point on the cylinder. It splits every angular sector at that
+axial station. A later generator crosses all existing bands. Undo treats each
+cut as one transaction. Repeating a station leaves the revision unchanged.
+
+Project takes two points above a rectangular NURBS height field with affine
+local XY coordinates and projects along the body's local Z axis. OnSurface
+finds surface parameters for the two endpoints and traces the straight UV
+segment between them. The kernel restricts the rational surface on each knot
+span and emits an independent NURBS curve. Neither operation trims the face.
+Holes, partial domains and ambiguous targets are excluded.
+
 ### Remaining coverage
 
-Circumferential or oblique projected trims on cylinders, general cross-shell attachments, nested component editing,
+Oblique projected trims on cylinders, arbitrary projection directions and trimmed patches, general cross-shell attachments, nested component editing,
 deletion beyond simple inserts, cross-body material conflicts, complex folds and sustained
 large-model frame rate remain open.

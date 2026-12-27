@@ -401,8 +401,10 @@ export function createViewportPointResolver({
   ) {
     const group = previewGroupRef.current;
     if (!group) return;
+    let dot: THREE.Mesh<THREE.SphereGeometry,THREE.MeshBasicMaterial> | undefined;
     for (const child of [...group.children]) {
-      if (child.name.startsWith("pick_point_")) {
+      if (child.name === "pick_point_dot") dot = child as NonNullable<typeof dot>;
+      else if (child.name.startsWith("pick_point_")) {
         group.remove(child);
         disposeObject(child);
       }
@@ -411,19 +413,16 @@ export function createViewportPointResolver({
     const pane = panesRef.current.get(preset);
     const camDist = pane ? pane.camera.position.distanceTo(pointVec) : 100;
     const radius = THREE.MathUtils.clamp(camDist * 0.014, 0.12, 2.2);
-    const dot = new THREE.Mesh(
-      new THREE.SphereGeometry(radius, 20, 14),
-      new THREE.MeshBasicMaterial({
-        color: magenta ? PENCIL_REFERENCE_COLOR : pencilAxis !== undefined ? PENCIL_AXIS_COLORS[pencilAxis] : snap ? 0xffd84d : 0x5eead4,
-        transparent: true,
-        opacity: 0.98,
-        depthTest: false,
-      }),
-    );
-    dot.name = "pick_point_dot";
+    if (!dot) {
+      dot = new THREE.Mesh(new THREE.SphereGeometry(1,20,14),
+        new THREE.MeshBasicMaterial({transparent:true,opacity:0.98,depthTest:false}));
+      dot.name = "pick_point_dot";
+      dot.renderOrder = 20;
+      group.add(dot);
+    }
+    dot.material.color.setHex(magenta ? PENCIL_REFERENCE_COLOR : pencilAxis !== undefined ? PENCIL_AXIS_COLORS[pencilAxis] : snap ? 0xffd84d : 0x5eead4);
+    dot.scale.setScalar(radius);
     dot.position.copy(pointVec);
-    dot.renderOrder = 20;
-    group.add(dot);
 
     if (!magenta && pencilAxis !== 2 && Math.abs(pointVec.z) > 1e-4) {
       const ground = new THREE.Vector3(pointVec.x, pointVec.y, 0);
