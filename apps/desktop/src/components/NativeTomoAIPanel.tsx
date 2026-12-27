@@ -75,7 +75,7 @@ export function useNativeTomoAI(project:object,host:NativeTomoAIHost|undefined,s
   async function action(operation:()=>Promise<AgentRunStatus>){
     if(state.busy)return;
     state.busy=true;state.error="";notify(state);
-    try{const status=await operation();state.status=status;state.progressImage=undefined;state.viewportRendered=false;state.viewportHidden=false;if(status.state!=="running")state.messages.push({role:"assistant",text:status.message});}
+    try{const prior=state.status;const status=await operation();state.status=status.id===prior?.id&&status.state==="completed"&&prior.progressiveProgress?.completed===true&&!status.progressiveProgress?{...status,progressiveProgress:prior.progressiveProgress}:status;state.progressImage=undefined;state.viewportRendered=false;state.viewportHidden=false;if(status.state!=="running")state.messages.push({role:"assistant",text:status.message});}
     catch(error){state.error=localHostMessage(error);}
     finally{state.busy=false;notify(state);}
   }
