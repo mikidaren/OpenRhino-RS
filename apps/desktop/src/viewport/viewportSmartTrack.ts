@@ -247,7 +247,7 @@ export function createViewportSmartTrack(host: ViewportSmartTrackHost) {
 
 
   function guide(core: PointSnap, preset: CameraPreset, cp: CPlaneState, fallbackPlane: CPlaneState,
-    language: "en" | "zh-CN"): PointSnap | null {
+    language: "en" | "zh-CN", accepts?: (point:Point)=>boolean): PointSnap | null {
     const session = host.session();
     if (!host.enabled() || !session) {
       winner = null;
@@ -282,7 +282,7 @@ export function createViewportSmartTrack(host: ViewportSmartTrackHost) {
       renderSmartTrackOverlay(null, preset);
       return null;
     }
-    winner = resolved.smartTrack;
+    winner = resolved.smartTrack && accepts && !accepts(resolved.point) ? null : resolved.smartTrack;
     if (!winner) {
       hideHud();
       renderSmartTrackOverlay(null, preset);

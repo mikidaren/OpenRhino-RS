@@ -5,7 +5,7 @@ import { createRhinoDirectionLock, createRhinoElevatorLock, resolveRhinoDirectio
 import type { Pt } from "../core/geometry/math";
 import { canLockAxis, worldAxisPoint, type WorldAxis } from "./sketchAxis";
 import { findPencilAuthoredOccurrence, inferPencilReference, pointOnPencilReference, PENCIL_REFERENCE_COLOR, type PencilReferenceEdge } from "./sketchPencilReference";
-import { inferSketchPencilAxis, pencilAxisGridPoint, PENCIL_AXIS_COLORS, visibleSketchAxisPoint } from "./sketchPencilAxis";
+import { pencilGuideInRange, inferSketchPencilAxis, pencilAxisGridPoint, PENCIL_AXIS_COLORS, visibleSketchAxisPoint } from "./sketchPencilAxis";
 import * as THREE from "three";
 import type { CameraPreset, InteractiveSessionState, SnapHit } from "../types/blueprint";
 import { disposeObject } from "./constants";
@@ -370,7 +370,12 @@ export function createViewportPointResolver({
       const point=direction.project(core.point);
       return point?{point,snap:null}:null;
     }
-    return smartTrack.guide(core, preset, cp, cplaneRef.current, pointerLanguage.current) ?? autoAxis(core);
+    const acceptsGuide = session?.exactPencilReset ? (point:Pt) => {
+      const pane=panesRef.current.get(preset),cursor=ndcForClient(clientX,clientY,preset);
+      const {w,h}=containerSize();
+      return !!pane && !!cursor && pencilGuideInRange(point,cursor,pane.camera,paneRectForPreset(preset,w,h));
+    } : undefined;
+    return smartTrack.guide(core, preset, cp, cplaneRef.current, pointerLanguage.current, acceptsGuide) ?? autoAxis(core);
   }
   /* ---------------------------------------------------------------- */
   /* 3D pick-point marker (dot + drop-line to z = 0) + zero-drift cache */

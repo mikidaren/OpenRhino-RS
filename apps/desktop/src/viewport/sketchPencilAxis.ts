@@ -8,6 +8,14 @@ const MIN_TRAVEL_PX = 8;
 const MIN_WIN_PX = 1.25;
 export const PENCIL_AXIS_COLORS = [0xef4444,0x22c55e,0x3b82f6] as const;
 
+/** A distant smart point can produce a polar guide far outside the pencil
+ * aperture, particularly after zooming in an orthographic view. */
+export function pencilGuideInRange(point:Pt,cursor:Vector2,camera:Camera,
+    {width,height}:{width:number;height:number}){
+  const p=new Vector3(...point).project(camera);
+  return Math.abs(p.z)<=1 && Math.hypot((p.x-cursor.x)*width/2,(p.y-cursor.y)*height/2)<=ENTER_PX;
+}
+
 export function visibleSketchAxisPoint(point: Pt, camera: Camera): boolean {
   const p = new Vector3(...point).project(camera);
   return [p.x,p.y,p.z].every(Number.isFinite) && p.z >= -1 && p.z <= 1;
