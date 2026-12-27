@@ -1,11 +1,13 @@
 import * as T from "three";
 import { textures, type FinishTexture } from "./textures";
 
+import { bindDetail, shadeDetail } from "./surfaceDetail";
 // Project in model metres. No edits to indexed geometry or kernel face order.
 const cache = new Map<string, T.Texture>();
 export function mapSurface(mat: T.MeshStandardMaterial, t: FinishTexture) {
   mat.userData.tile = t;
   if (typeof document === "undefined") return;
+  bindDetail(mat, t);
   let map = cache.get(t.id);
   if (!map) {
     map = new T.TextureLoader().load(t.url);
@@ -34,6 +36,7 @@ export function mapSurface(mat: T.MeshStandardMaterial, t: FinishTexture) {
  diffuseColor.rgb*=texture2D(tomoMap,plane/tomoSize).rgb/tomoMean;
  `,
       );
+    shadeDetail(shader, mat);
   };
   mat.customProgramCacheKey = () => "tomo-world-finish";
 }
