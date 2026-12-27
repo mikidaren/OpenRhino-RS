@@ -3,6 +3,7 @@
 use super::*;
 use crate::brep::v2::{command::KernelTransformAxisV2, session_document::DocumentIdV2};
 use serde::{Deserialize, Serialize};
+use tomo_geom::Plane;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self", deny_unknown_fields)]
@@ -124,6 +125,13 @@ pub enum BatchTransformV2 {
     SetPt {
         axes: [bool; 3],
         world_point: Vec3,
+    },
+    /// Match checked coordinates in a construction-plane frame. The picked
+    /// reference stays in world metres, like all other batch transform picks.
+    SetPtInFrame {
+        axes: [bool; 3],
+        world_point: Vec3,
+        frame: Plane,
     },
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -553,6 +553,11 @@ pub(super) fn transform_batch_body(body: &BrepBodyV2, op: &BatchTransformV2) -> 
         } => align(body, *world_axis, *anchor, *world_coordinate),
         BatchTransformV2::AlignAlong {world_direction,world_reference,anchor} => align_direction::Direction::new(*world_direction,*world_reference)?.body(body,*anchor),
         BatchTransformV2::SetPt { axes, world_point } => setpt(body, *axes, *world_point),
+        BatchTransformV2::SetPtInFrame { axes, world_point, frame } => {
+            let projection = super::session_batch_curve::SetPtProjection::new(*axes, *world_point, *frame)?;
+            let axes = projection.world_axes().ok_or_else(|| unsupported("SetPt in this frame does not yet support sheets"))?;
+            setpt(body, axes, *world_point)
+        }
     }
 }
 

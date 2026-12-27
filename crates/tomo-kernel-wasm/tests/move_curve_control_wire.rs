@@ -120,3 +120,154 @@ fn moving_the_clamped_closure_control_preserves_both_seam_aliases() {
     assert_eq!(c.control_points[4].weight,0.75);
     assert!(c.evaluate(0.).distance(c.evaluate(2.))<1e-12);
 }
+
+fn selected_poles(id: &str, indices: &[usize], axes: [bool; 3], target: Vec3, frame: Option<tomo_geom::Plane>) -> Value {
+    let mut op = json!({"operation":"set_curve_control_coordinates","curve":id,"indices":indices,
+        "axes":axes,"world_point":target});
+    if let Some(frame) = frame { op["frame"] = json!(frame); }
+    op
+}
+fn named_spline<'a>(s: &'a KernelSessionV2, id: &str) -> &'a NurbsCurve {
+    let Some(KernelEntityV2::Curve { curve: Curve3D::NurbsCurve { curve }, .. }) =
+        s.entity(&EntityIdV2(id.into())) else { panic!("missing authored spline {id}") };
+    curve
+}
+fn curve_command(id: &str, c: &NurbsCurve) -> Value {
+    let controls: Vec<_> = c.control_points.iter().map(|p| [p.pos.x,p.pos.y,p.pos.z,p.weight]).collect();
+    json!({"type":"nurbs_curve","id":id,"degree":c.degree,"knots":c.knots,"controls":controls,"closed":c.closed})
+}
+fn set_pt_preview(rev: u64, edits: Vec<Value>) -> Value {
+    exec(rev,json!({"type":"preview","owner":"set-pt-poles","base_revision":rev,
+        "edit":{"type":"curve_edit","edits":edits}}))
+}
+
+#[test]
+fn selected_set_pt_is_one_exact_tilted_preview_for_weighted_curves_and_seam_aliases() {
+    let mut r = KernelDocumentRegistryV2::default();
+    let doc = "set-pt-grouped-authored-grips";
+    let send = |r: &mut KernelDocumentRegistryV2, rq| call(r,doc,rq);
+    assert_eq!(send(&mut r,json!({"op":"open"}))["ok"],true);
+    let layer = "00000000-0000-4000-8000-000000000021";
+    let l = json!({"id":layer,"name":"Walls","parent":null,"material":null,"color":[0,0,0,0],
+        "plot_color":[0,0,0,0],"plot_weight_mm":0.1,"visible":true,"locked":false,"expanded":true});
+    assert_eq!(send(&mut r,exec(0,json!({"type":"document_edit","edit":{"kind":"initialize","edit":l}})))["ok"],true);
+    let p = |x,y,z,w| tomo_nurbs::ControlPoint::new(Vec3::new(x,y,z),w);
+    let closed = NurbsCurve::new(2,vec![0.,0.,0.,1.,1.,2.,2.,2.],
+        vec![p(0.,0.,0.,1.),p(1.,0.,1.,2.),p(3.,3.,2.,3.),p(0.,2.,1.,2.),p(0.,0.,0.,0.75)],true).unwrap();
+    let open = NurbsCurve::from_weighted_control_points(&[
+        p(9.,9.,1.,1.),p(11.,8.,2.,0.5),p(13.,10.,3.,1.5),p(10.,13.,5.,2.)],2,false).unwrap();
+    for (i,id,c) in [(1,"closed",&closed),(2,"open",&open)] {
+        let object = format!("00000000-0000-4000-8000-00000000003{i}");
+        let reply = send(&mut r,exec(i,json!({"type":"document_edit","edit":{"kind":"create_on_layer","edit":{
+            "layer":layer,"object_id":object,"geometry":curve_command(id,c)}}})));
+        assert_eq!(reply["ok"],true,"{reply}");
+    }
+    let before=send(&mut r,checkpoint(3));
+    let original=send(&mut r,read(3));
+    let basis=tomo_geom::Plane{origin:Vec3::new(100.,-200.,40.),x_axis:Vec3::new(0.6,0.8,0.),
+        y_axis:Vec3::new(-0.48,0.36,0.8),normal:Vec3::new(0.64,-0.48,0.6)};
+    let target=Vec3::new(4.,6.,5.);
+    let axes=[true,false,true];
+    let first=selected_poles("closed",&[0,2,4,2],axes,target,Some(basis));
+    let bad=selected_poles("open",&[1,700],axes,target,Some(basis));
+    let rejected=send(&mut r,set_pt_preview(3,vec![first.clone(),bad]));
+    assert_eq!(rejected["ok"],false,"{rejected}");
+    assert_eq!(send(&mut r,checkpoint(3)),before);
+    let second=selected_poles("open",&[1,3],axes,target,Some(basis));
+    let draft=send(&mut r,set_pt_preview(3,vec![first,second]));
+    assert_eq!(draft["ok"],true,"{draft}");
+    assert_eq!(draft["revision"],3);
+    let output=&draft["result"]["reply"]["output"];
+    assert_eq!(output["change"]["upserted"],json!(["closed","open"]));
+    assert_eq!(output["change"]["removed"],json!([]));
+    let lease=&output["lease"];
+    let ghost=send(&mut r,json!({"op":"read","expectedRevision":3,"chordTolerance":0.01,
+        "entityIds":["closed","open"],"previewLease":lease}));
+    let views=ghost["result"]["views"].as_array().unwrap();
+    assert_eq!(views.len(),2);
+    assert!(views.iter().all(|v|v["display"]["status"]=="ready"));
+    assert_eq!(send(&mut r,checkpoint(3)),before);
+    assert_eq!(send(&mut r,read(3)),original);
+    let done=send(&mut r,exec(3,json!({"type":"commit_preview","lease":lease})));
+    assert_eq!(done["revision"],4,"{done}");
+    let committed=send(&mut r,read(4));
+    assert_eq!(committed["result"]["views"],ghost["result"]["views"]);
+    assert_eq!(committed["result"]["documentGraph"],original["result"]["documentGraph"]);
+    assert_eq!(committed["result"]["undoDepth"],4);
+    let saved=send(&mut r,checkpoint(4));
+    let result=KernelSessionV2::import_checkpoint_json("set-pt-poles-restored",archive(&saved)).unwrap();
+    for (id,old,changed) in [("closed",&closed,vec![0,2,4]),("open",&open,vec![1,3])] {
+        let after=named_spline(&result,id);
+        assert_eq!((&after.knots,after.degree,after.closed),(&old.knots,old.degree,old.closed));
+        for (i,(a,b)) in after.control_points.iter().zip(&old.control_points).enumerate() {
+            assert_eq!(a.weight,b.weight);
+            if changed.contains(&i) {
+                assert!((a.pos-target).dot(basis.x_axis).abs()<1e-12);
+                assert!((a.pos-target).dot(basis.normal).abs()<1e-12);
+                assert!((a.pos-b.pos).dot(basis.y_axis).abs()<1e-12);
+                assert_ne!(a.pos,b.pos);
+            } else { assert_eq!(a,b); }
+        }
+        let (lo,hi)=after.domain();
+        if old.closed { assert!(after.evaluate(lo).distance(after.evaluate(hi))<1e-12); }
+    }
+    let cold="set-pt-grouped-cold";
+    assert_eq!(call(&mut r,cold,json!({"op":"stage_open","archive":archive(&saved)}))["ok"],true);
+    assert_eq!(call(&mut r,cold,exec(4,json!({"type":"undo"})))["revision"],5);
+    assert_eq!(call(&mut r,cold,read(5))["result"]["views"],original["result"]["views"]);
+    assert_eq!(call(&mut r,cold,exec(5,json!({"type":"redo"})))["revision"],6);
+    assert_eq!(call(&mut r,cold,read(6))["result"]["views"],committed["result"]["views"]);
+}
+
+#[test]
+fn selected_world_axis_set_pt_is_not_limited_by_curve_edit_row_count() {
+    let mut r=KernelDocumentRegistryV2::default();
+    let doc="set-pt-many-authored-poles";
+    let s=NurbsCurve::from_control_points(&(0..270).map(|i|Vec3::new(i as f64,(i%3) as f64,2.)).collect::<Vec<_>>(),1,false).unwrap();
+    assert_eq!(call(&mut r,doc,json!({"op":"open"}))["ok"],true);
+    assert_eq!(call(&mut r,doc,exec(0,curve_command("path",&s)))["ok"],true);
+    let indices=(0..269).collect::<Vec<_>>();
+    let edit=selected_poles("path",&indices,[false,false,true],Vec3::new(-20.,-30.,7.),None);
+    let done=call(&mut r,doc,exec(1,json!({"type":"curve_edit","edits":[edit]})));
+    assert_eq!(done["revision"],2,"{done}");
+    let saved=call(&mut r,doc,checkpoint(2));
+    let cold=KernelSessionV2::import_checkpoint_json("set-pt-many-restored",archive(&saved)).unwrap();
+    let mut expected=s.clone();
+    for &i in &indices { expected.control_points[i].pos.z=7.; }
+    assert_eq!(spline(&cold),&expected);
+}
+
+#[test]
+fn periodic_selected_poles_preserve_both_authored_aliases_without_inventing_display() {
+    let mut r=KernelDocumentRegistryV2::default();
+    let doc="set-pt-periodic-pole-alias";
+    let p=|x,y,z,w|tomo_nurbs::ControlPoint::new(Vec3::new(x,y,z),w);
+    let source=NurbsCurve::from_weighted_control_points(&[
+        p(9.,9.,1.,1.),p(11.,8.,2.,0.5),p(13.,10.,3.,1.5),p(10.,13.,5.,2.)],2,true).unwrap();
+    assert_eq!(call(&mut r,doc,json!({"op":"open"}))["ok"],true);
+    assert_eq!(call(&mut r,doc,exec(0,curve_command("path",&source)))["ok"],true);
+    let original=call(&mut r,doc,read(1));
+    assert_eq!(original["result"]["views"][0]["display"]["code"],"nurbsDisplayUnrepresentable");
+    let shift=source.control_points.len()-source.degree;
+    let row=selected_poles("path",&[shift+1], [false,true,false],Vec3::new(0.,4.,0.),None);
+    let draft=call(&mut r,doc,set_pt_preview(1,vec![row.clone()]));
+    assert_eq!(draft["ok"],true,"{draft}");
+    let lease=&draft["result"]["reply"]["output"]["lease"];
+    let preview=call(&mut r,doc,json!({"op":"read","expectedRevision":1,"entityId":"path",
+        "chordTolerance":0.01,"previewLease":lease}));
+    assert_eq!(preview["result"]["views"][0]["display"],original["result"]["views"][0]["display"]);
+    // The viewport cannot display this pre-existing periodic support. Do not
+    // treat the unrenderable lease as a user-visible preview acceptance.
+    assert_eq!(call(&mut r,doc,exec(1,json!({"type":"cancel_preview","lease":lease})))["ok"],true);
+    let recorded=call(&mut r,doc,exec(1,json!({"type":"curve_edit","edits":[row]})));
+    assert_eq!(recorded["revision"],2,"{recorded}");
+    let saved=call(&mut r,doc,checkpoint(2));
+    let restored=KernelSessionV2::import_checkpoint_json("set-pt-periodic-cold",archive(&saved)).unwrap();
+    let mut expected=source.clone();
+    expected.control_points[1].pos.y=4.;
+    expected.control_points[1+shift].pos.y=4.;
+    let actual=spline(&restored);
+    assert_eq!(actual,&expected);
+    let (lo,hi)=actual.domain();
+    assert!(actual.evaluate(lo).distance(actual.evaluate(hi))<1e-12);
+}
