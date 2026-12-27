@@ -133,18 +133,16 @@ export function routeTransforms(ports: TransformsPorts, input: TransformsInput):
         break;
       }
       case "Mirror": {
-        if (viewportInteractionProfile() === "rhino") {
-          if ([...parsed.explicitOptions ?? []].some(key=>/^mode$/i.test(key))) {
-            log("error", "Mirror: Mode is not supported. Use Copy=Yes or Copy=No. Model unchanged.");
-            return;
-          }
-          const copy = [...parsed.rawArgs.matchAll(/(?:^|\s)copy\s*=\s*([^\s]*)/ig)].map((m) => m[1].toLowerCase());
-          if (copy.length > 1 || (copy.length && !/^(yes|no)$/.test(copy[0]))) {
-            log("error", "Mirror: use one Copy=Yes or Copy=No. Model unchanged.");
-            return;
-          }
-          if (copy[0] === "yes") mode = "copy";
+        if ([...parsed.explicitOptions ?? []].some(key=>/^mode$/i.test(key))) {
+          log("error", "Mirror: Mode is not supported. Use Copy=Yes or Copy=No. Model unchanged.");
+          return;
         }
+        const copy = [...parsed.rawArgs.matchAll(/(?:^|\s)copy\s*=\s*([^\s]*)/ig)].map((m) => m[1].toLowerCase());
+        if (copy.length > 1 || (copy.length && !/^(yes|no)$/.test(copy[0]))) {
+          log("error", "Mirror: use one Copy=Yes or Copy=No. Model unchanged.");
+          return;
+        }
+        if (copy[0] === "yes") mode = "copy";
         const pivot = vec(["Point", "Center", "Origin", "Pivot"], [0, 0, 0]);
         const normal = vec(["Normal", "PlaneNormal"], [0, 0, 1]);
         affine = { mirrorNormal: normal, pivot };

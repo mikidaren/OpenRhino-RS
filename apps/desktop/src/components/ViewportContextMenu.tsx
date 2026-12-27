@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import type { ViewportContextCommand, ViewportContextPosition } from "../viewport/viewportContext";
+import { OBJECT_CONTEXT_COMMANDS, VIEW_CONTEXT_COMMANDS } from "../viewport/contextTarget";
 
-const labels: Record<ViewportContextCommand,[string,string]> = {
-  ZoomExtents:["Zoom extents","缩放至全图"],
-  UndoView:["Previous view preset","上一个视图预设"],
-  ZoomSelected:["Zoom selected","缩放至所选"],
-  SelNone:["Deselect all","取消选择"],
+const labels: Record<ViewportContextCommand, [string, string]> = {
+  Group: ["Make Group", "创建群组"],
+  Ungroup: ["Ungroup", "解组"],
+  Hide: ["Hide", "隐藏"],
+  Lock: ["Lock", "锁定"],
+  Delete: ["Erase", "删除"],
+  Show: ["Unhide all", "取消隐藏全部"],
+  ZoomExtents: ["Zoom extents", "缩放至全图"],
+  UndoView: ["Previous view preset", "上一个视图预设"],
+  ZoomSelected: ["Zoom selected", "缩放至所选"],
+  SelNone: ["Deselect all", "取消选择"],
 };
 
 export default function ViewportContextMenu({position, selected, zh, close, run}: {
@@ -55,7 +62,7 @@ export default function ViewportContextMenu({position, selected, zh, close, run}
     };
   },[close,restoreViewportFocus]);
 
-  const choices:ViewportContextCommand[]=selected ? ["ZoomSelected","SelNone"] : ["ZoomExtents","UndoView"];
+  const choices = selected ? OBJECT_CONTEXT_COMMANDS : VIEW_CONTEXT_COMMANDS;
   return <div role="menu" tabIndex={-1} ref={root} aria-label={zh ? "视口操作" : "Viewport actions"}
     onContextMenu={e=>e.preventDefault()}
     onKeyDown={e=>{
@@ -69,7 +76,7 @@ export default function ViewportContextMenu({position, selected, zh, close, run}
       buttons[e.key==="Home"?0:e.key==="End"?n-1:(i+(e.key==="ArrowDown"?1:-1)+n)%n]?.focus();
     }}
     style={{position:"fixed", zIndex:82, left:Math.max(8,Math.min(position.x,window.innerWidth-228)),
-      top:Math.max(8,Math.min(position.y,window.innerHeight-104)),width:216,padding:5,
+      top:Math.max(8,Math.min(position.y,window.innerHeight-(choices.length*38+20))),width:216,padding:5,
       border:"1px solid var(--line-strong)",borderRadius:9,background:"var(--bg-2)",boxShadow:"0 8px 24px #0006"}}>
     {choices.map(command=><button key={command} role="menuitem" type="button"
       onClick={()=>{restoreViewportFocus();close();run(command);}}
