@@ -294,7 +294,7 @@ impl WorldMap {
                     vec_from(p),
                 )?
             }
-            BatchTransformV2::Align { .. } | BatchTransformV2::AlignAlong { .. } | BatchTransformV2::SetPt { .. } => {
+            BatchTransformV2::Align { .. } | BatchTransformV2::AlignAlong { .. } | BatchTransformV2::SetPt { .. } | BatchTransformV2::SetPtInFrame { .. } => {
                 return Err(refusal(
                     "linked instance bounds/point editing are outside this affine profile",
                 )

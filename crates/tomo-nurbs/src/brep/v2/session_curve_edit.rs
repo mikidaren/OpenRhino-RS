@@ -127,21 +127,32 @@ fn strict_chart<'de, D: Deserializer<'de>>(
 fn read_bounded<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
 ) -> std::result::Result<Vec<T>, D::Error> {
-    struct Items<T>(PhantomData<T>);
-    impl<'de, T: Deserialize<'de>> Visitor<'de> for Items<T> {
+    read_members::<_, _, LIMIT>(d)
+}
+
+fn read_control_indices<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<usize>, D::Error> {
+    // Match the existing standalone NURBS capacity; not the edit-row limit.
+    read_members::<_, _, 65_536>(d)
+}
+
+fn read_members<'de, D: Deserializer<'de>, T: Deserialize<'de>, const N: usize>(
+    d: D,
+) -> std::result::Result<Vec<T>, D::Error> {
+    struct Items<T, const N: usize>(PhantomData<T>);
+    impl<'de, T: Deserialize<'de>, const N: usize> Visitor<'de> for Items<T, N> {
         type Value = Vec<T>;
         fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("a sequence of at most 256 curve edit members")
+            write!(f, "a sequence of at most {N} curve edit members")
         }
         fn visit_seq<S: SeqAccess<'de>>(
             self,
             mut s: S,
         ) -> std::result::Result<Self::Value, S::Error> {
-            if s.size_hint().is_some_and(|n| n > LIMIT) {
+            if s.size_hint().is_some_and(|n| n > N) {
                 return Err(serde::de::Error::custom("too many curve edit members"));
             }
             let mut out = Vec::with_capacity(s.size_hint().unwrap_or(0));
-            while out.len() < LIMIT {
+            while out.len() < N {
                 let Some(item) = s.next_element()? else {
                     return Ok(out);
                 };
@@ -153,7 +164,7 @@ fn read_bounded<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
             Ok(out)
         }
     }
-    d.deserialize_seq(Items(PhantomData))
+    d.deserialize_seq(Items::<T, N>(PhantomData))
 }
 
 #[derive(Deserialize)]
@@ -247,6 +258,19 @@ pub enum KernelCurveEditV2 {
         index: usize,
         #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::point")]
         point: Vec3,
+    },
+    /// Set selected coordinates of the same authored poles addressed by
+    /// MoveCurveControl. Apply once per curve regardless of pole count.
+    #[serde(rename = "set_curve_control_coordinates")]
+    SetCurveControlCoordinates {
+        curve: EntityIdV2,
+        #[serde(deserialize_with = "read_control_indices")]
+        indices: Vec<usize>,
+        axes: [bool; 3],
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::point")]
+        world_point: Vec3,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<Plane>,
     },
     #[serde(rename = "rebuild_curves")]
     RebuildCurves {
