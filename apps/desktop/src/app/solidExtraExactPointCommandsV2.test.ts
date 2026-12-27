@@ -73,7 +73,7 @@ describe("solidExtraExactPointCommandsV2", () => {
   it("Ellipsoid and Paraboloid emit exact commands with previews", () => {
     let e = solidExtraExactPointCommandsV2.Ellipsoid.start("", ctx("e1"))!;
     e = e.step({ kind: "point", point: [0, 0, 0] }) as typeof e;
-    expect(e.preview([2, 0, 0])?.guideLines.length).toBeGreaterThan(0);
+    expect(e.preview?.([2, 0, 0])?.guideLines.length).toBeGreaterThan(0);
     e = e.step({ kind: "text", text: "3" }) as typeof e;
     e = e.step({ kind: "text", text: "2" }) as typeof e;
     const eo = e.step({ kind: "text", text: "1" });
@@ -87,7 +87,7 @@ describe("solidExtraExactPointCommandsV2", () => {
     let p = solidExtraExactPointCommandsV2.Paraboloid.start("", ctx("pb1"))!;
     p = p.step({ kind: "point", point: [0, 0, 0] }) as typeof p;
     p = p.step({ kind: "text", text: "2" }) as typeof p;
-    expect(p.preview([0, 0, 3])?.guideLines.length).toBeGreaterThan(0);
+    expect(p.preview?.([0, 0, 3])?.guideLines.length).toBeGreaterThan(0);
     const po = p.step({ kind: "text", text: "4" });
     expect("command" in po && po.command).toMatchObject({ type: "paraboloid", radius: 2, height: 4 });
   });
