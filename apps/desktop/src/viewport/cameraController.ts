@@ -155,6 +155,20 @@ export function fitCameraToBounds(
   const sphere = box.getBoundingSphere(new THREE.Sphere());
   const radius = Math.max(sphere.radius, 1);
   pane.target.copy(center);
+  // A fitted CAD or survey-scale drawing may span millions of source units.
+  // Fixed 2 km orbit distance / 200x orthographic zoom made its first fit
+  // clamp to the wrong eye position and prevented detailed navigation. Adapt
+  // to the actual fitted extent, while retaining ordinary small-scene limits.
+  const navigationExtent = (distance: number) => {
+    pane.controls.maxDistance = Math.max(2000, distance * 4, radius * 4);
+    camera.far = Math.max(5000, pane.controls.maxDistance + radius * 2);
+    if (camera instanceof THREE.OrthographicCamera) {
+      // Permit examination of sub-unit source details even if the uncalibrated
+      // drawing spans millions of raw units. This is display, not a unit guess.
+      pane.controls.maxZoom = Math.max(200, pane.viewHeight / 0.25);
+    }
+    camera.updateProjectionMatrix();
+  };
 
   if (camera instanceof THREE.PerspectiveCamera) {
     const aspect = camera.aspect > 0 ? camera.aspect : 1;
@@ -167,12 +181,14 @@ export function fitCameraToBounds(
     const fitRadius = detail ? sphere.radius : radius;
     const minimum = detail ? Math.max(pane.controls.minDistance, fitRadius + camera.near * 1.08) : 18;
     const dist = Math.max((fitRadius / Math.sin(halfEff)) * 1.08, minimum);
+    navigationExtent(dist);
     camera.position.copy(center).addScaledVector(dir, dist);
   } else {
     const aspect = Math.max(orthoAspect, 0.0001);
     const halfH = Math.max(radius, radius / aspect) * 1.08;
     pane.viewHeight = Math.max(halfH * 2, 2);
     const dist = Math.max(250, radius * 4 + 50);
+    navigationExtent(dist);
     camera.position.copy(center).addScaledVector(dir, dist);
     applyOrthoFrustum(pane, aspect, true);
   }
