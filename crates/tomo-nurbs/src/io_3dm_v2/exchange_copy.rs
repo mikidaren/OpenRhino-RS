@@ -364,7 +364,7 @@ pub fn write_native_3dm_exchange_copy(
     if model_seen != session.entities().map(|(id, _)| id.clone()).collect() {
         return Err(err("unmapped source model geometry"));
     }
-    if g.objects.len() + g.instances.len() > 4096 {
+    if g.objects.len() + g.instances.len() > MAX_DOCUMENT_OBJECT_RECORDS {
         return Err(err("exchange-copy nested native object budget exceeded"));
     }
     let mut copy =

@@ -33,7 +33,7 @@ const GROUP: [u8; 16] = [
 const DEFINITION: [u8; 16] = [
     246, 191, 248, 38, 24, 38, 127, 65, 161, 88, 21, 61, 100, 169, 73, 137,
 ];
-const MAX_OBJECT_RECORDS: usize = 4096;
+
 const MAX_STRING_UNITS: usize = 65_535; // Terminator is counted separately.
 
 #[derive(Clone, Copy)]
@@ -232,7 +232,7 @@ pub(super) fn prepare(session: &KernelSessionV2) -> R<DocumentPlan<'_>> {
         .document_graph()
         .ok_or_else(|| unsupported("no native-compatible document graph"))?;
     let n = graph.objects.len().saturating_add(graph.instances.len());
-    if !(1..=MAX_OBJECT_RECORDS).contains(&n) || graph.layers.is_empty() {
+    if !(1..=super::MAX_DOCUMENT_OBJECT_RECORDS).contains(&n) || graph.layers.is_empty() {
         return Err(unsupported(
             "native object table outside strict writer budget",
         ));
