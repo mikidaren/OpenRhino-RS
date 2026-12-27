@@ -192,3 +192,51 @@ it("uses two real spatial foci and a through point and stays accurate for a very
   expect(thin.radiusY).toBeCloseTo(1e-4,12);
   expect(d.step({kind:"text",text:"Deformable"})).toHaveProperty("error");
 });
+
+it("fits a centered oriented ellipse via _FitPoints from 3+ points",()=>{
+  const d0=modeStart("_FitPoints");
+  expect(d0.planePolicy).toBe("free");
+  expect(d0.canFinish).toBe(false);
+  expect(d0.step({kind:"finish"})).toHaveProperty("error");
+  const d1=toDraft(point(d0,[4,0,0]));
+  const d2=toDraft(point(d1,[-4,0,0]));
+  expect(d2.canFinish).toBe(false);
+  const d3=toDraft(point(d2,[0,2,0]));
+  expect(d3.canFinish).toBe(true);
+  const d4=toDraft(point(d3,[0,-2,0]));
+  expect(d4.preview!([3,1,0])?.curves[0]).toMatchObject({kind:"Nurbs",closed:true});
+  const res=ellipse(d4.step({kind:"finish"}));
+  expect(res.type).toBe("ellipse");
+  expect(res.radiusX).toBeGreaterThanOrEqual(4-1e-6);
+  expect(res.radiusY).toBeGreaterThanOrEqual(2-1e-6);
+  expect(res.frame.origin.x).toBeCloseTo(0,9);
+  expect(res.frame.origin.y).toBeCloseTo(0,9);
+});
+
+it("emits a valid closed degree-3 NURBS ellipse via _Deformable with editable PointCount",()=>{
+  const d0=modeStart("_Deformable");
+  expect(d0.options?.PointCount).toBe("12");
+  const d1=toDraft(text(d0,"PointCount=16"));
+  expect(d1.options?.PointCount).toBe("16");
+  const d2=toDraft(point(d1,[0,0,0]));
+  const d3=toDraft(point(d2,[5,0,0]));
+  const res=point(d3,[0,3,0]);
+  if(!("command" in res)||res.command.type!=="nurbs_curve")throw Error(JSON.stringify(res));
+  const c=res.command as {type:"nurbs_curve";degree:number;closed:boolean;knots:number[];controls:[number,number,number,number][]};
+  expect(c.degree).toBe(3);
+  expect(c.closed).toBe(true);
+  expect(c.controls.length).toBe(16+3);
+  expect(c.knots.length).toBe(c.controls.length+c.degree+1);
+  // Clamped ends and interior multiplicity < degree + 1
+  for(let i=0;i<=c.degree;i++){
+    expect(c.knots[i]).toBe(c.knots[0]);
+    expect(c.knots[c.knots.length-1-i]).toBe(c.knots[c.knots.length-1]);
+  }
+  const u0=c.knots[c.degree]!,u1=c.knots[c.controls.length]!;
+  expect(u0).toBeLessThan(u1);
+  const mult=new Map<number,number>();
+  for(const k of c.knots)if(k>u0&&k<u1)mult.set(k,(mult.get(k)??0)+1);
+  for(const count of mult.values())expect(count).toBeLessThan(c.degree+1);
+  expect(c.controls[0]).toEqual(c.controls[c.controls.length-1]);
+  for(const [,,,w] of c.controls)expect(w).toBeGreaterThan(0);
+});

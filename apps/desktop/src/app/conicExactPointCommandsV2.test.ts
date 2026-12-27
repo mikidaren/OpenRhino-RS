@@ -325,3 +325,102 @@ it("accepts a numeric center-arc radius along the cursor and then a sweep in the
   near(worldAt(a,0),[1,2,5]);near(worldAt(a,angle(a)),[-1,2,3]);
   expect(draft(typed(startSet,"Undo")).prompt).toMatch(/^Start of arc/);
 });
+
+function assertValidNurbsInvariants(c:Extract<ExactCurveCommandV2,{type:"nurbs_curve"}>){
+  const {degree,knots,controls,closed}=c;
+  expect(closed).toBe(true);
+  expect(knots.length).toBe(controls.length+degree+1);
+  // Clamped ends
+  for(let i=0;i<=degree;i++){
+    expect(knots[i]).toBe(knots[0]);
+    expect(knots[knots.length-1-i]).toBe(knots[knots.length-1]);
+  }
+  // Non-decreasing and valid domain
+  for(let i=1;i<knots.length;i++)expect(knots[i]!).toBeGreaterThanOrEqual(knots[i-1]!);
+  expect(knots[degree]!).toBeLessThan(knots[controls.length]!);
+  // Interior knot multiplicity < degree + 1
+  const u0=knots[degree]!,u1=knots[controls.length]!;
+  const mult=new Map<number,number>();
+  for(const k of knots){
+    if(k>u0&&k<u1)mult.set(k,(mult.get(k)??0)+1);
+  }
+  for(const count of mult.values())expect(count).toBeLessThan(degree+1);
+  // Euclidean controls with positive weights
+  for(const [x,y,z,w] of controls){
+    expect(Number.isFinite(x)&&Number.isFinite(y)&&Number.isFinite(z)&&Number.isFinite(w)).toBe(true);
+    expect(w).toBeGreaterThan(0);
+  }
+}
+
+describe("Wave 1B circle additions",()=>{
+  it("builds a _Vertical _Diameter circle through two 3D endpoints in a vertical plane",()=>{
+    const d=start("Circle","_Vertical _Diameter");
+    expect(d.prompt).toMatch(/vertical diameter/i);
+    expect(d.options?.Vertical).toBe("Yes");
+    const p1:Point=[0,0,0],p2:Point=[6,0,8];
+    const second=p(d,p1);
+    const circle=cmd<Circle>(pick(second,p2));
+    expect(circle.type).toBe("circle");
+    expect(circle.radius).toBeCloseTo(5,9);
+    expect(circle.placement.origin).toEqual({x:3,y:0,z:4});
+    // Plane contains both CPlane Z (0,0,1) and p2-p1 (6,0,8), so normal is along Y.
+    expect(Math.abs(circle.placement.normal.y)).toBeCloseTo(1,9);
+    expect(circle.placement.normal.z).toBeCloseTo(0,9);
+    near(worldAt(circle,0),p2);
+    near(worldAt(circle,Math.PI),p1);
+    // Typed numeric diameter along cursor
+    const typedRes=cmd<Circle>(typed(second,"10000mm",[3,0,4]));
+    expect(typedRes.radius).toBeCloseTo(5,9);
+    expect(Math.abs(typedRes.placement.normal.y)).toBeCloseTo(1,9);
+    // Strictly vertical diameter falls back to frameX
+    const vert=cmd<Circle>(pick(p(start("Circle","_Vertical _Diameter"),[1,2,0]),[1,2,6]));
+    expect(vert.radius).toBeCloseTo(3,9);
+    expect(vert.placement.origin).toEqual({x:1,y:2,z:3});
+    expect(Math.abs(vert.placement.normal.y)).toBeCloseTo(1,9);
+  });
+
+  it("fits a circle via _FitPoints for 3 exact points and 4+ least-squares points",()=>{
+    const d0=start("Circle","_FitPoints");
+    expect(d0.canFinish).toBe(false);
+    expect(d0.step({kind:"finish"})).toHaveProperty("error");
+    const d1=p(d0,[5,0,0]);
+    const d2=p(d1,[0,5,0]);
+    expect(d2.canFinish).toBe(false);
+    const d3=p(d2,[-5,0,0]);
+    expect(d3.canFinish).toBe(true);
+    expect(d3.preview!([0,-5,0])?.curves[0]).toMatchObject({kind:"Circle",closed:true});
+    const exact3=cmd<Circle>(d3.step({kind:"finish"}));
+    expect(exact3.type).toBe("circle");
+    expect(exact3.radius).toBeCloseTo(5,9);
+    expect(exact3.placement.origin.x).toBeCloseTo(0,9);
+    expect(exact3.placement.origin.y).toBeCloseTo(0,9);
+    // 4+ points on tilted circle centered at (2, 1, 3) with radius 4
+    const pts:Point[]=[0,Math.PI/3,2*Math.PI/3,Math.PI,4*Math.PI/3,5*Math.PI/3]
+      .map(a=>[2+4*Math.cos(a),1+4*Math.sin(a),3]);
+    let cur=start("Circle","_FitPoints");
+    for(const pt of pts)cur=p(cur,pt);
+    expect(cur.canFinish).toBe(true);
+    const fitted=cmd<Circle>(cur.step({kind:"finish"}));
+    expect(fitted.radius).toBeCloseTo(4,6);
+    near([fitted.placement.origin.x,fitted.placement.origin.y,fitted.placement.origin.z],[2,1,3]);
+  });
+
+  it("emits a valid closed degree-3 NURBS circle via _Deformable with editable PointCount",()=>{
+    const d0=start("Circle","_Deformable");
+    expect(d0.options?.PointCount).toBe("12");
+    const d1=draft(typed(d0,"PointCount=16"));
+    expect(d1.options?.PointCount).toBe("16");
+    expect(typed(d1,"PointCount=3")).toHaveProperty("error");
+    const d2=p(d1,[1,2,0]);
+    const res=d2.step({kind:"text",text:"5000mm"});
+    if(!("command" in res))throw Error(JSON.stringify(res));
+    const curve=res.command as Extract<ExactCurveCommandV2,{type:"nurbs_curve"}>;
+    expect(curve.type).toBe("nurbs_curve");
+    expect(curve.degree).toBe(3);
+    assertValidNurbsInvariants(curve);
+    expect(curve.controls.length).toBe(16+3);
+    expect(curve.knots.length).toBe(16+7);
+    // Endpoints match exactly for closed curve
+    expect(curve.controls[0]).toEqual(curve.controls[curve.controls.length-1]);
+  });
+});

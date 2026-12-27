@@ -125,6 +125,11 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     options: [opt("From", "vec3", "0,0,0"), opt("To", "vec3", "10,0,0")],
     interactive: true,
   }),
+  c({ name: "LineBothSides", aliases: [], category: "Curve", interactive: true }),
+  c({ name: "LineVertical", aliases: [], category: "Curve", interactive: true }),
+  c({ name: "LineAngled", aliases: [], category: "Curve", interactive: true }),
+  c({ name: "LineBisector", aliases: [], category: "Curve", interactive: true }),
+  c({ name: "LineFourPoint", aliases: [], category: "Curve", interactive: true }),
   c({
     name: "Polyline", aliases: ["PL"], category: "Curve",
     interactive: true,

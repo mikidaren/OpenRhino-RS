@@ -24,6 +24,21 @@ const DEDICATED_VARIANTS:Readonly<Record<string,readonly [source:string,command:
   "ellipse-1-2":["Ellipse _Diameter","Ellipse"," _Diameter"],
   "ellipse-1-3":["Ellipse _FromFoci","Ellipse"," _FromFoci"],
   "ellipse-2-1":["Ellipse _Corner","Ellipse"," _Corner"],
+  "lines-1-3":["Line _BothSides","LineBothSides"],
+  "lines-1-5":["Line _Vertical","LineVertical"],
+  "lines-2-1":["Line _FourPoint","LineFourPoint"],
+  "lines-2-2":["Line _Bisector","LineBisector"],
+  "lines-2-3":["Line _Angled","LineAngled"],
+  "curves-2-5":["Conic (Tangent)","Conic"," _Tangent"],
+  "curves-3-2":["Parabola _Focus","Parabola"," _Focus"],
+  "circle-2-2":["Circle _Vertical","Circle"," _Vertical"],
+  "circle-2-3":["Circle _Vertical _Diameter","Circle"," _Vertical _Diameter"],
+  "circle-2-4":["Circle _Deformable","Circle"," _Deformable"],
+  "circle-2-5":["Circle _FitPoints","Circle"," _FitPoints"],
+  "ellipse-2-2":["Ellipse _Deformable","Ellipse"," _Deformable"],
+  "ellipse-2-3":["Ellipse _FitPoints","Ellipse"," _FitPoints"],
+  "rectangle-2-2":["Rectangle _Rounded","Rectangle"," _Rounded"],
+  "polygon-2-3":["Polygon _Star","Polygon"," _Star"],
 };
 
 export function leftToolbarCommand(item: LeftToolbarItem): string | null {
