@@ -2,9 +2,9 @@
  * fall back to the geometry importer on a decode error. Keep this module light
  * so the viewport does not eagerly load projectIO. */
 export function isTomo3DProjectFileName(name:string):boolean {
-  return /(?:\.tomo|\.(?:tomo3d|openrhino|blueprint)\.json)$/i.test(name);
+  return /(?:\.tomo(?:3d)?|\.(?:tomo3d|openrhino|blueprint)\.json)$/i.test(name);
 }
 
 export function probesProjectFile(name:string):boolean {
-  return /\.(?:json|tomo)$/i.test(name);
+  return /\.(?:json|tomo|tomo3d)$/i.test(name);
 }

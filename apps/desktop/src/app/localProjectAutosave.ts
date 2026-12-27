@@ -1,4 +1,5 @@
-import { useCallback, useEffect } from "react";
+import {pack,unpack} from "../tomoAsset/archive";
+import { useCallback,useEffect } from "react";
 import { useLocalAutosave } from "./localAutosave";
 import { readOpenFile, type OpenTicket } from "./projectOpen";
 import type { ApplyProject } from "./projectIngress";
@@ -10,8 +11,9 @@ import type { Tomo3DProjectState } from "../core/projectIO";
 type Store=Pick<DocumentStore<unknown>,"session"|"revision"|"getSnapshot"|"getKernelReadProjection"|"getKernelReadProjectionV2">;
 
 export function useLocalProjectAutosave({
-  enabled,chinese,pencilStarted,store,exactV2,readProject,rustProjectLocked,hasProjectWork,beginOpen,applyTomo3DProject,log,
+  assets,enabled,chinese,pencilStarted,store,exactV2,readProject,rustProjectLocked,hasProjectWork,beginOpen,applyTomo3DProject,log,
 }:{
+  assets?:import("../tomoAsset/workspace").Workspace;
   enabled:boolean;chinese:boolean;pencilStarted:boolean;store:Store;
   exactV2:Pick<ReturnType<typeof createExactAppSessionV2>,"locked"|"autosaveCheckpoint">;
   readProject:(snapshot:ReturnType<Store["getSnapshot"]>)=>Tomo3DProjectState;
@@ -19,9 +21,10 @@ export function useLocalProjectAutosave({
   beginOpen:()=>OpenTicket;applyTomo3DProject:ApplyProject;log:FileNotice;
 }) {
   const localDraft = useLocalAutosave(enabled,{
+    resources:()=>assets?.instances.length?pack("",assets.instances,assets.items):undefined,
     readStamp:()=>{
       const kernel=store.getKernelReadProjectionV2()??store.getKernelReadProjection();
-      return {session:store.session,revision:store.revision,kernel:kernel?.revision ? kernel : undefined};
+      return {assetEdit:assets?.editNumber,session:store.session,revision:store.revision,kernel:kernel?.revision ? kernel : undefined};
     },
     async capture(signal,current) {
       if(!hasProjectWork())return;
@@ -43,9 +46,9 @@ export function useLocalProjectAutosave({
       ?"有本机恢复副本。输入 RestoreAutosave 恢复最近的自动保存。"
       :"Type RestoreAutosave to recover the last local snapshot.");
   });
-  // The first anchor after closure changes no revision. Count it as input
-  // so the next stroke gets the same idle window as consecutive segments.
+  // An anchor changes no revision but starts the next stroke's idle window.
   useEffect(()=>{if(pencilStarted)localDraft.current?.defer();},[localDraft,pencilStarted]);
+  useEffect(()=>assets?.subscribe(()=>localDraft.current?.observe()),[assets,localDraft]);
   return useCallback(async ()=>{
     const msg=(zh:string,en:string)=>chinese?zh:en;
     const kept=()=>log("info",msg("RestoreAutosave：请使用新的空白窗口，当前工程未修改。",
@@ -61,6 +64,8 @@ export function useLocalProjectAutosave({
     try {
       const {decodeKernelSessionProjectV2}=await import("./kernelSessionProjectHostV2");
       if(!ticket.unchanged())return kept();
+      const resources=row.assets?await unpack(row.assets):undefined;
+      if(!ticket.unchanged())return kept();
       const decoded=decodeKernelSessionProjectV2(row.text);
       let applied=false;
       if(decoded.kind==="session") {
@@ -71,6 +76,7 @@ export function useLocalProjectAutosave({
         if(result.kind==="project")applied=await applyTomo3DProject(ticket,result.payload,name);
       }
       if(!opening.current())return;
+      if(applied)assets?.restore(resources?.assets);
       if(applied)log("result",msg("RestoreAutosave：已恢复本机自动保存。","RestoreAutosave: local recovery restored."));
       else log("error",msg("RestoreAutosave：未能恢复，当前工程保持不变。",
         "RestoreAutosave: recovery was not applied. The current project was kept."));

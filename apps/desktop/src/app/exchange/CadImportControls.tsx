@@ -131,7 +131,7 @@ export function ExchangeFilePickers({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".dxf,.dwg,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.tomo,.json,.tomo3d.json,.blueprint.json,.gh,.ghx,.jpg,.jpeg,.png,.skp"
+        accept=".dxf,.dwg,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.tomo,.tomo3d,.json,.tomo3d.json,.blueprint.json,.gh,.ghx,.jpg,.jpeg,.png,.skp"
         aria-label="Import CAD file, TOMO3D project, or Grasshopper .gh/.ghx file"
         style={{ display: "none" }}
         onChange={(e) => {
@@ -155,7 +155,7 @@ export function ExchangeFilePickers({
       <input
         ref={projectFileInputRef}
         type="file"
-        accept=".tomo,.tomo3d.json,.blueprint.json,.json"
+        accept=".tomo,.tomo3d,.tomo3d.json,.blueprint.json,.json"
         aria-label="Open TOMO3D project"
         style={{ display: "none" }}
         onChange={(e) => {
