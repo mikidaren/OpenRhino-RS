@@ -7,10 +7,11 @@ use crate::{
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
+use tomo_nurbs::brep::v2::session_document::DocumentIdV2;
 use tomo_nurbs::brep::v2::{command::KernelOutputV2, session::KernelSessionV2};
 
-const USAGE:&str="kernel append-document <target.checkpoint.json> --source <stage.checkpoint.json> --expect-revision N --expect-target-sha256 HEX --expect-source-sha256 HEX --checkpoint-out NEW.json";
+const USAGE:&str="kernel append-document <target.checkpoint.json> --source <stage.checkpoint.json> --expect-revision N --expect-target-sha256 HEX --expect-source-sha256 HEX --checkpoint-out NEW.json [--reuse-definitions UUID[,UUID]]";
 fn digest(b: &[u8]) -> String {
     Sha256::digest(b)
         .iter()
@@ -37,6 +38,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             "--expect-target-sha256",
             "--expect-source-sha256",
             "--checkpoint-out",
+            "--reuse-definitions",
         ],
         &[],
         USAGE,
@@ -54,8 +56,21 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
     )?;
     let source_revision = source.revision();
     let old_depth = target.history_depths();
+    let mut reuse = BTreeSet::new();
+    if let Some(ids) = a.values.get("--reuse-definitions") {
+        for id in ids.split(',') {
+            if id.is_empty() || !reuse.insert(DocumentIdV2(id.into())) {
+                return Err("invalid or duplicate reused definition UUID".into());
+            }
+        }
+    }
     let preview = target
-        .preview_append_document_at("cli-native-append".into(), expected, &source)
+        .preview_append_document_reusing_definitions_at(
+            "cli-native-append".into(),
+            expected,
+            &source,
+            &reuse,
+        )
         .map_err(|e| e.to_string())?;
     let KernelOutputV2::Preview { lease, .. } = preview.output else {
         return Err("native append did not return a lease".into());
@@ -89,7 +104,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         json!({"ok":true,"schema":"tomo.cli.document-append-receipt/1","command":"kernel append-document",
       "base_revision":expected,"revision":reply.revision,"source_revision":source_revision,
       "target_sha256":target_sha,"source_sha256":source_sha,"checkpoint_sha256":output_sha,
-      "checkpoint_out":out,"undo_depth":target.history_depths().0,"redo_depth":target.history_depths().1,
+      "checkpoint_out":out,"reused_definitions":reuse,"undo_depth":target.history_depths().0,"redo_depth":target.history_depths().1,
       "document":{"objects":candidate.objects.len(),"definitions":candidate.definitions.len(),"instances":candidate.instances.len(),"groups":candidate.groups.len()}}),
     )
 }

@@ -17,6 +17,9 @@ fn sha(path: &Path) -> String {
         .collect::<String>()
 }
 fn make_floor(stage: u32, z: f64) -> KernelSessionV2 {
+    make_floor_def(stage, stage, z, 0.5)
+}
+fn make_floor_def(stage: u32, definition_stage: u32, z: f64, width: f64) -> KernelSessionV2 {
     let layer = DocumentLayerV2 {
         id: uid(0, 1),
         name: "Structure".into(),
@@ -29,19 +32,19 @@ fn make_floor(stage: u32, z: f64) -> KernelSessionV2 {
         locked: false,
         expanded: true,
     };
-    let member = uid(stage, 2);
-    let def_id = uid(stage, 3);
+    let member = uid(definition_stage, 2);
+    let def_id = uid(definition_stage, 3);
     let body = tomo_nurbs::brep::v2::primitives::create_box(
-        BodyId(format!("floor-{stage}-column")),
+        BodyId(format!("floor-{definition_stage}-column")),
         RigidPlacement::try_from(Plane::xy()).unwrap(),
-        0.5,
+        width,
         0.5,
         3.,
     )
     .unwrap();
     let def = DocumentDefinitionV2 {
         id: def_id.clone(),
-        name: format!("floor-{stage}-column"),
+        name: format!("floor-{definition_stage}-column"),
         description: "repeated column".into(),
         url: "".into(),
         url_tag: "".into(),
@@ -168,4 +171,78 @@ fn progressive_native_floor_append_cli() {
     assert_eq!(sha(&a), sa);
     assert_eq!(sha(&b), sb);
     eprintln!("native progressive proof retained at {}", root.display());
+}
+
+#[test]
+fn progressive_native_explicit_shared_block() {
+    let root = std::env::temp_dir().join(format!("tomo-floor-shared-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&root).unwrap();
+    let a = root.join("floor1.json");
+    let b = root.join("floor2.json");
+    let changed = root.join("changed.json");
+    let out = root.join("successor.json");
+    let f1 = make_floor(1, 0.);
+    let f2 = make_floor_def(2, 1, 3., 0.5);
+    let wrong = make_floor_def(2, 1, 3., 0.75);
+    for (path, session) in [(&a, &f1), (&b, &f2), (&changed, &wrong)] {
+        fs::write(path, session.export_checkpoint_json().unwrap()).unwrap();
+    }
+    let (sa, sb, sw) = (sha(&a), sha(&b), sha(&changed));
+    let reuse = uid(1, 3).0;
+    let invoke = |source: &Path, source_sha: &str, opt: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_tomo3d"));
+        cmd.args(["kernel", "append-document"])
+            .arg(&a)
+            .arg("--source")
+            .arg(source)
+            .args([
+                "--expect-revision",
+                "1",
+                "--expect-target-sha256",
+                &sa,
+                "--expect-source-sha256",
+                source_sha,
+                "--checkpoint-out",
+            ])
+            .arg(&out);
+        if opt {
+            cmd.args(["--reuse-definitions", &reuse]);
+        }
+        cmd.output().unwrap()
+    };
+    assert!(!invoke(&b, &sb, false).status.success());
+    assert!(!out.exists());
+    let rejected = invoke(&changed, &sw, true);
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("different native geometry"));
+    assert!(!out.exists());
+    let pass = invoke(&b, &sb, true);
+    assert!(
+        pass.status.success(),
+        "{}",
+        String::from_utf8_lossy(&pass.stderr)
+    );
+    let receipt: serde_json::Value = serde_json::from_slice(&pass.stdout).unwrap();
+    assert_eq!(receipt["reused_definitions"], serde_json::json!([reuse]));
+    let mut expected = f1.document_graph().unwrap().clone();
+    let next = f2.document_graph().unwrap();
+    expected.groups.extend(next.groups.clone());
+    expected.instances.extend(next.instances.clone());
+    let mut cold =
+        KernelSessionV2::import_checkpoint_json("shared-cold", &fs::read_to_string(&out).unwrap())
+            .unwrap();
+    assert_eq!(cold.document_graph(), Some(&expected));
+    assert_eq!(cold.history_depths(), (2, 0));
+    assert_eq!(expected.definitions.len(), 1);
+    assert_eq!(expected.objects.len(), 1);
+    assert_eq!(expected.groups.len(), 2);
+    assert_eq!(expected.instances.len(), 4);
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.document_graph(), f1.document_graph());
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&expected));
+    assert_eq!(sha(&a), sa);
+    assert_eq!(sha(&b), sb);
+    assert_eq!(sha(&changed), sw);
+    eprintln!("shared block native proof {}", root.display());
 }

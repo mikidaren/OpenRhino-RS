@@ -5,20 +5,26 @@ use super::*;
 fn complete(g: &DocumentGraphV2) -> bool {
     g.source_omissions.is_empty()
         || (g.source_omissions.len() == 1
-            && (g.source_omissions[0].type_code, g.source_omissions[0].byte_length)
-                == (0x10000026, 12))
+            && (
+                g.source_omissions[0].type_code,
+                g.source_omissions[0].byte_length,
+            ) == (0x10000026, 12))
 }
 
-// The only shared rows allowed are identical defaults/resources. All other
+// Default shared rows are identical resources. Other (non-opted-in)
 // graph identifiers are independent, never merged by name or rewritten.
 fn append_resources<T: Clone + PartialEq>(
-    dest: &mut Vec<T>, source: &[T], id: impl Fn(&T) -> &DocumentIdV2,
+    dest: &mut Vec<T>,
+    source: &[T],
+    id: impl Fn(&T) -> &DocumentIdV2,
 ) -> Result<()> {
     let existing: BTreeMap<_, _> = dest.iter().map(|r| (id(r).clone(), r)).collect();
     let mut added = Vec::new();
     for row in source {
         if let Some(prior) = existing.get(id(row)) {
-            if *prior != row { return Err(invalid("append resource UUID has different metadata").into()); }
+            if *prior != row {
+                return Err(invalid("append resource UUID has different metadata").into());
+            }
         } else {
             added.push(row.clone());
         }
@@ -34,33 +40,82 @@ impl KernelSessionV2 {
     /// to this lease, then commit via the ordinary or durable preview seam.
     /// No project write or user authorization is implied by staging.
     pub fn preview_append_document_at(
-        &mut self, owner: String, expected_revision: u64, source: &KernelSessionV2,
+        &mut self,
+        owner: String,
+        expected_revision: u64,
+        source: &KernelSessionV2,
     ) -> Result<KernelReplyV2> {
-        let output = self.stage_preview_internal(owner, expected_revision, true, |s| {
-            s.prepare_append_document(source).map(Some)
-        })?;
-        Ok(KernelReplyV2 { base_revision: expected_revision, revision: self.revision, output })
+        self.preview_append_document_reusing_definitions_at(
+            owner,
+            expected_revision,
+            source,
+            &BTreeSet::new(),
+        )
     }
 
-    fn prepare_append_document(&self, source: &KernelSessionV2) -> Result<EntityEdit> {
-        let incoming = source.document.as_ref().ok_or_else(|| invalid("append source requires an authored document"))?;
+    /// Explicitly reuse existing native definitions, never by name. Their
+    /// complete source closure must have exactly the same immutable rows.
+    pub fn preview_append_document_reusing_definitions_at(
+        &mut self,
+        owner: String,
+        expected_revision: u64,
+        source: &KernelSessionV2,
+        reuse: &BTreeSet<DocumentIdV2>,
+    ) -> Result<KernelReplyV2> {
+        let output = self.stage_preview_internal(owner, expected_revision, true, |s| {
+            s.prepare_append_document(source, reuse).map(Some)
+        })?;
+        Ok(KernelReplyV2 {
+            base_revision: expected_revision,
+            revision: self.revision,
+            output,
+        })
+    }
+
+    fn prepare_append_document(
+        &self,
+        source: &KernelSessionV2,
+        reuse: &BTreeSet<DocumentIdV2>,
+    ) -> Result<EntityEdit> {
+        let incoming = source
+            .document
+            .as_ref()
+            .ok_or_else(|| invalid("append source requires an authored document"))?;
         let b = incoming.graph();
         if !complete(b) || (b.objects.is_empty() && b.instances.is_empty()) {
-            return Err(invalid("append requires nonempty complete source and matching document units").into());
+            return Err(invalid(
+                "append requires nonempty complete source and matching document units",
+            )
+            .into());
         }
         let source_roots: BTreeSet<_> = source.entities.keys().cloned().collect();
         if incoming.model_ids != source_roots {
             return Err(invalid("append source has unbound root geometry").into());
         }
+        let prior = self.document_graph();
+        if !reuse.is_empty() {
+            let a =
+                prior.ok_or_else(|| invalid("definition reuse requires an existing document"))?;
+            verify_reuse(a, b, reuse)?;
+        }
         // Reject collision with previously allocated root identities even if
         // the incoming object embeds its geometry inside a definition.
         for object in &b.objects {
+            if reused_owner(&object.owner, reuse) {
+                continue;
+            }
             let id = match &object.geometry {
                 DocumentGeometryV2::SessionEntity { id } => id.clone(),
                 DocumentGeometryV2::DefinitionEntity { entity } => entity.id(),
             };
-            if self.allocated.contains(&id) || self.document_graph().is_some_and(|a| embedded_geometry_id(a, &id)) {
-                return Err(invalid("append geometry identity already exists or was retired").into());
+            if self.allocated.contains(&id)
+                || self
+                    .document_graph()
+                    .is_some_and(|a| embedded_geometry_id(a, &id))
+            {
+                return Err(
+                    invalid("append geometry identity already exists or was retired").into(),
+                );
             }
         }
         // No authored unit or layer authority exists yet. The initial native
@@ -68,31 +123,127 @@ impl KernelSessionV2 {
         // already-live loose roots. It is still one prepared preview edit.
         let Some(old) = self.document.as_ref() else {
             self.check_document_id_reservation(b)?;
-            return self.prepare_document_edit(b.clone(), source.entities.values().map(|e| (**e).clone()).collect());
+            return self.prepare_document_edit(
+                b.clone(),
+                source.entities.values().map(|e| (**e).clone()).collect(),
+            );
         };
         let a = old.graph();
-        if a.schema != b.schema || a.unit_system != b.unit_system
-            || a.metres_per_unit.to_bits() != b.metres_per_unit.to_bits() || !complete(a) {
+        if a.schema != b.schema
+            || a.unit_system != b.unit_system
+            || a.metres_per_unit.to_bits() != b.metres_per_unit.to_bits()
+            || !complete(a)
+        {
             return Err(invalid("append requires matching complete document units").into());
         }
         let mut graph = a.clone();
         append_resources(&mut graph.layers, &b.layers, |r| &r.id)?;
         append_resources(&mut graph.materials, &b.materials, |r| &r.id)?;
         graph.groups.extend(b.groups.iter().cloned());
-        graph.definitions.extend(b.definitions.iter().cloned());
-        graph.objects.extend(b.objects.iter().cloned());
-        graph.instances.extend(b.instances.iter().cloned());
+        graph.definitions.extend(
+            b.definitions
+                .iter()
+                .filter(|d| !reuse.contains(&d.id))
+                .cloned(),
+        );
+        graph.objects.extend(
+            b.objects
+                .iter()
+                .filter(|o| !reused_owner(&o.owner, reuse))
+                .cloned(),
+        );
+        graph.instances.extend(
+            b.instances
+                .iter()
+                .filter(|i| !reused_owner(&i.owner, reuse))
+                .cloned(),
+        );
+        if &graph == a {
+            return Err(invalid("append has no new document rows").into());
+        }
         let candidate = ValidatedDocumentV2::build(graph)?;
         self.check_document_id_reservation(candidate.graph())?;
-        let records = if source.entities.is_empty() { Vec::new() } else {
-            self.prepare_entity_batch(source.entities.values().map(|e| (**e).clone()))?.records
+        let records = if source.entities.is_empty() {
+            Vec::new()
+        } else {
+            self.prepare_entity_batch(source.entities.values().map(|e| (**e).clone()))?
+                .records
         };
         let live = self.entities.keys().cloned().chain(source_roots).collect();
         verify_live_bindings(&candidate, &live)?;
         Ok(EntityEdit {
-            records, authored_evolution: None, document: Some(Arc::new(candidate)),
-            document_before: Some(Arc::clone(old)), document_mutation: true,
-            document_batch: false, mixed_witness: None,
+            records,
+            authored_evolution: None,
+            document: Some(Arc::new(candidate)),
+            document_before: Some(Arc::clone(old)),
+            document_mutation: true,
+            document_batch: false,
+            mixed_witness: None,
         })
     }
+}
+fn reused_owner(owner: &DocumentOwnerV2, reuse: &BTreeSet<DocumentIdV2>) -> bool {
+    matches!(owner, DocumentOwnerV2::Definition { id } if reuse.contains(id))
+}
+
+fn verify_reuse(
+    a: &DocumentGraphV2,
+    b: &DocumentGraphV2,
+    reuse: &BTreeSet<DocumentIdV2>,
+) -> Result<()> {
+    let ad: BTreeMap<_, _> = a.definitions.iter().map(|d| (&d.id, d)).collect();
+    let bd: BTreeMap<_, _> = b.definitions.iter().map(|d| (&d.id, d)).collect();
+    for id in reuse {
+        if ad.get(id).is_none() || ad.get(id) != bd.get(id) {
+            return Err(invalid(
+                "explicitly reused definition UUID is absent or has different metadata/members",
+            )
+            .into());
+        }
+    }
+    // Definition members are native embedded geometry or nested occurrences;
+    // full structural equality includes native body and topology identifiers.
+    let ao: BTreeMap<_, _> = a.objects.iter().map(|o| (&o.id, o)).collect();
+    let ai: BTreeMap<_, _> = a.instances.iter().map(|i| (&i.id, i)).collect();
+    for o in &b.objects {
+        if reused_owner(&o.owner, reuse) && ao.get(&o.id) != Some(&o) {
+            return Err(invalid(
+                "reused definition member has different native geometry or metadata",
+            )
+            .into());
+        }
+    }
+    // Face material overlays live on material rows, not on the embedded
+    // object itself. A new source material cannot repaint a retained member.
+    let members: BTreeSet<_> = b
+        .objects
+        .iter()
+        .filter(|o| reused_owner(&o.owner, reuse))
+        .map(|o| o.id.clone())
+        .collect();
+    let bindings = |g: &DocumentGraphV2| -> BTreeSet<_> {
+        let mut result = BTreeSet::new();
+        for m in &g.materials {
+            for (object, face) in &m.face_bindings {
+                if members.contains(object) {
+                    result.insert((m.id.clone(), object.clone(), face.clone()));
+                }
+            }
+        }
+        result
+    };
+    if bindings(a) != bindings(b) {
+        return Err(invalid("reused definition member face materials differ").into());
+    }
+    for i in &b.instances {
+        if reused_owner(&i.owner, reuse)
+            && (ai.get(&i.id) != Some(&i) || !reuse.contains(&i.definition))
+        {
+            return Err(invalid(
+                "reused nested occurrence differs or its definition is not explicitly reused",
+            )
+            .into());
+        }
+    }
+    Ok(())
 }

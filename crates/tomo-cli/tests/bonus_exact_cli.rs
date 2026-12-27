@@ -116,6 +116,16 @@ fn bonus_exact_native_cli_compose_lint_make2d_and_cpu_without_rewrite() {
     let metadata = json_result(&out);
     assert_eq!(metadata["gpu"], false);
     assert_eq!(metadata["body_count"], 1);
+    let projection = &metadata["orthographic_projection"];
+    assert_eq!(projection["schema"], "tomo.render-orthographic/1");
+    assert_eq!(projection["raster_size_px"], serde_json::json!([320, 240]));
+    assert_eq!(projection["panels"][1]["view"], "front");
+    assert_eq!(
+        projection["panels"][1]["rect_px"],
+        serde_json::json!([160, 0, 160, 120])
+    );
+    assert_eq!(projection["panels"][2]["view"], "right");
+    assert_eq!(projection["panels"][3]["view"], "top");
     let png = fs::read(scratch.path("four.png")).unwrap();
     assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
     assert_eq!(&png[12..16], b"IHDR");

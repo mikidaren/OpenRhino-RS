@@ -147,6 +147,7 @@ pub(crate) fn parse_classes(
 #[derive(Debug, Default)]
 pub(crate) struct HeaderInfo {
     pub(crate) units: CadUnits,
+    pub(crate) insunits_code: Option<u16>,
     pub(crate) measurement: Option<u16>,
     pub(crate) dim_scale_factor: Option<f64>,
     pub(crate) dim_post: Option<String>,
@@ -350,6 +351,7 @@ pub(crate) fn parse_header(
 
         let mut out = HeaderInfo::default();
         out.units = CadUnits::from_insunits(i32::from(insunits));
+        out.insunits_code = Some(insunits);
         if dimlfac.is_finite() && dimlfac > 0.0 {
             out.dim_scale_factor = Some(dimlfac);
         }
