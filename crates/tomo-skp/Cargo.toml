@@ -8,9 +8,7 @@ description = "Pure-Rust SketchUp (.skp) VFF 2021+ & Classic 3-2020 import/expor
 [dependencies]
 openskp = { git = "https://github.com/iamahsanmehmood/openskp", tag = "v1.9.0" }
 serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 tomo-geom = { path = "../tomo-geom" }
 tomo-nurbs = { path = "../tomo-nurbs" }
-
-[dev-dependencies]
-serde_json = { workspace = true }

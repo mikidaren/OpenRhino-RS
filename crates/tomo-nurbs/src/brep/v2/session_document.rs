@@ -681,12 +681,21 @@ impl KernelSessionV2 {
         graph: DocumentGraphV2,
         model_entities: Vec<KernelEntityV2>,
     ) -> Result<EntityEdit> {
+        self.prepare_document_edit_profile(graph, model_entities, false)
+    }
+
+    pub(super) fn prepare_document_edit_profile(
+        &self,
+        graph: DocumentGraphV2,
+        model_entities: Vec<KernelEntityV2>,
+        allow_nested_groups: bool,
+    ) -> Result<EntityEdit> {
         if self.document.is_some() {
             return Err(
                 invalid("a native graph is already installed; open it in a new session").into(),
             );
         }
-        if graph_has_nested_groups(&graph) {
+        if !allow_nested_groups && graph_has_nested_groups(&graph) {
             return Err(invalid("native import cannot contain authored nested group relationships").into());
         }
         let graph = ValidatedDocumentV2::build(graph)?;

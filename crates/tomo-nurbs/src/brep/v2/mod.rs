@@ -28,6 +28,7 @@ pub mod validate;
 
 pub mod measure;
 pub mod workbench_quantities;
+pub mod workbench_exchange;
 pub mod scene_bvh;
 pub mod projection;
 pub mod spatial_bounds;

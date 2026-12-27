@@ -181,17 +181,17 @@ fn decode(ud: Chunk<'_>, version: u32) -> R<Vec<(String, String)>> {
 
 /// Decode precisely one bounded ObjectAttributes list. No unknown keys, owner
 /// classes or user data are silently dropped by the strict native path.
-pub(super) fn identity_value(c:Chunk<'_>,version:u32)->R<String>{
+pub(super) fn identity_value(c:Chunk<'_>,version:u32)->R<(String,String)>{
     if c.tag!=ATTR_DATA || c.value > MAX_LIST_BYTES{return Err(unsupported("unexpected identity list envelope"))}
     let ud=attributes_chunk(c)?;
     let entries=decode(ud,version)?;
     match entries.as_slice(){
-        [(k,v)] if k==authored_identity::KEY && v.len()<=authored_identity::MAX_JSON => Ok(v.clone()),
+        [(k,v)] if (k==authored_identity::KEY||k==authored_identity::ENTITY_KEY) && v.len()<=authored_identity::MAX_JSON => Ok((k.clone(),v.clone())),
         _=>Err(unsupported("unrepresented object attributes user data")),
     }
 }
 
-pub(super) fn write_identity(w:&mut write_container::ChunkWriter<'_>,value:&str,archive:u32)->R<()> {
+pub(super) fn write_identity(w:&mut write_container::ChunkWriter<'_>,key:&str,value:&str,archive:u32)->R<()> {
     if value.len()>authored_identity::MAX_JSON || !matches!(archive,70|80){return Err(unsupported("native identity budget or version"))}
     fn u32v(w:&mut write_container::ChunkWriter<'_>,v:u32)->R<()>{w.raw(&v.to_le_bytes())}
     fn wide(w:&mut write_container::ChunkWriter<'_>,s:&str)->R<()>{
@@ -209,7 +209,7 @@ pub(super) fn write_identity(w:&mut write_container::ChunkWriter<'_>,value:&str,
             u.long(ANON,|wrapper|wrapper.long(ANON,|list|{
                 u32v(list,1)?;u32v(list,0)?;u32v(list,1)?;
                 list.long(ANON,|entry|{
-                    u32v(entry,1)?;u32v(entry,0)?;wide(entry,authored_identity::KEY)?;wide(entry,value)
+                    u32v(entry,1)?;u32v(entry,0)?;wide(entry,key)?;wide(entry,value)
                 })
             }))
         })?;

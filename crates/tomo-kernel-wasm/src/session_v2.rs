@@ -453,7 +453,7 @@ impl KernelDocumentRegistryV2 {
         if session.managed && !matches!(request,
             Request::Read { .. } | Request::Checkpoint { .. } | Request::QueryCardinalFaceHit { .. }
             | Request::QueryOffsetPreviewSide { .. } | Request::InspectMassProperties { .. }
-            | Request::ExportExact { export: exchange::ExportRequest::Make2d(_), .. }
+            | Request::ExportExact { export: exchange::ExportRequest::Make2d(_) | exchange::ExportRequest::Rhino { .. } | exchange::ExportRequest::Step { .. } | exchange::ExportRequest::Ifc { .. } | exchange::ExportRequest::Skp { .. } | exchange::ExportRequest::PrepareImport { .. }, .. }
         ) {
             return failure(Some(id), Some(revision), "nativeProjectAuthorityRequired",
                 "Managed exact projects accept mutations only through the bound native authority");

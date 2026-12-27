@@ -77,6 +77,8 @@ use topology::*;
 use writer::encode_step;
 use writer::finish_file;
 pub use writer::write_step;
+mod workbench;
+pub use workbench::{read_workbench_step, write_workbench_step};
 #[cfg(test)]
 #[path = "tests.rs"]
 mod step_io_tests;

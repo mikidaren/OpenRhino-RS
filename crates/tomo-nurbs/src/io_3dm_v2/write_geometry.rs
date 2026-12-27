@@ -27,6 +27,9 @@ pub(super) const SUM_UUID: [u8; 16] = [
 const PLANE_UUID: [u8; 16] = [
     0xdf, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0, 0x10, 0x83, 1, 0x22, 0xf0,
 ];
+#[path="sphere_geometry.rs"]
+mod sphere_geometry;
+pub(super) const REV_UUID:[u8;16]=[0xd3,0x20,0x62,0xa1,0x3b,0x16,0xd4,0x11,0x80,0,0,0x10,0x83,1,0x22,0xf0];
 const GEOMETRY_RECORD_LIMIT: usize = 128 * 1024 * 1024;
 const UNIT: ParameterRange = ParameterRange { min: 0., max: 1. };
 const FULL: ParameterRange = ParameterRange { min: 0., max: TAU };
@@ -499,11 +502,15 @@ pub(super) fn decode_analytic_curve(
     Ok(Some(Native3dmGeometry::Curve(curve)))
 }
 
+#[cfg(test)]
 pub(super) fn encode_geometry(
     geometry: &Native3dmGeometry,
     unit_system: u32,
 ) -> R<EncodedGeometry> {
-    let scale = Units::new(unit_system)?;
+    encode_geometry_engineering(geometry,unit_system,false)
+}
+pub(super) fn encode_geometry_engineering(geometry:&Native3dmGeometry,unit_system:u32,engineering:bool)->R<EncodedGeometry>{
+    let scale = Units{engineering,..Units::new(unit_system)?};
     let (object_type, class_record) = match geometry {
         Native3dmGeometry::Point(pos) => (1, encode_class(POINT_UUID, GEOMETRY_RECORD_LIMIT, |w| {
             w.raw(&[0x10])?;
@@ -768,7 +775,7 @@ fn arc_bbox(frame:Plane,radius:f64,angles:ParameterRange)->(Vec3,Vec3){
     (lo,hi)
 }
 fn native_swept_data(w:&mut ChunkWriter<'_>, frame:Plane,radius:f64,angles:ParameterRange,
-    displacement:Vec3, scale:Units)->R<()>{
+    displacement:Vec3, rail_domain:ParameterRange, scale:Units)->R<()>{
     w.raw(&[0x10])?;
     point(w,Vec3::zero())?;
     // This cache bounds the full actual analytic section and displacement;
@@ -779,7 +786,7 @@ fn native_swept_data(w:&mut ChunkWriter<'_>, frame:Plane,radius:f64,angles:Param
     // The cache need not roundtrip bitwise.
     point(w,lo * (1. / scale.scale))?; point(w,hi * (1. / scale.scale))?;
     w.class(ARC_UUID,|a|arc_data(a,frame,radius,angles,scale))?;
-    w.class(LINE_UUID,|a|line_data(a,Vec3::zero(),scale.point(displacement)?,UNIT,3))
+    w.class(LINE_UUID,|a|line_data(a,Vec3::zero(),scale.point(displacement)?,rail_domain,3))
 }
 fn same_native_natural_chart(
     s: &NurbsSurface,
@@ -876,6 +883,12 @@ fn exact_face_use(
             }
             Ok(uv.map(|p|Vec3::new(p[0],p[1],0.)))
         }
+        Surface3D::Cylinder{frame,radius} => {
+            if uv.iter().zip(ends).any(|(p,x)|(arc_point(*frame,*radius,p[0])+frame.normal*p[1]).distance(x)>1e-9) {
+                return Err(bad("cylindrical trim misses its master edge"));
+            }
+            Ok(uv.map(|p|Vec3::new(p[0],p[1],0.)))
+        }
         Surface3D::NurbsSurface { surface: s } => {
             let index = |p: [f64; 2]| -> R<usize> {
                 let low_high = |v, lim: [f64; 2]| {
@@ -961,6 +974,7 @@ fn face_uuid(b: &crate::brep::v2::BrepBodyV2, f: &crate::brep::v2::Face) -> [u8;
 
 fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> {
     use crate::brep::v2::{validate, Orientation, PCurve2D, ShellKind};
+    if let Some(encoded)=sphere_geometry::sphere_brep(b,scale){return encoded;}
     let [shell] = b.shells.as_slice() else {
         return Err(unsupported(
             "native B-Rep writer requires one material component",
@@ -984,7 +998,8 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
         return Err(unsupported("native B-Rep empty topology or row budget"));
     }
     validate::validate(b, 1e-9)?;
-    let engineering = b.edges.iter().any(|e| !matches!(e.curve,Curve3D::Line{..}))
+    let authored_order=scale.engineering;
+    let engineering = scale.engineering || b.edges.iter().any(|e| !matches!(e.curve,Curve3D::Line{..}))
         || b.faces.iter().any(|f| match &f.surface {
             Surface3D::Plane {frame} => [frame.x_axis,frame.y_axis,frame.normal].iter().any(|v| [v.x,v.y,v.z].iter().any(|x| *x!=0. && x.abs()!=1.)),
             Surface3D::NurbsSurface{surface} => natural_rim(surface),
@@ -996,16 +1011,16 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
     let ti = indexes(&b.coedges, |x| &x.id)?;
     let li = indexes(&b.loops, |x| &x.id)?;
     let fi = indexes(&b.faces, |x| &x.id)?;
-    if shell
-        .faces
-        .iter()
-        .map(|id| ix(&fi, id))
-        .collect::<R<Vec<_>>>()?
-        != (0..b.faces.len()).collect::<Vec<_>>()
-    {
-        return Err(unsupported(
-            "native single-shell face order differs from canonical face order",
-        ));
+    let face_order=shell.faces.iter().map(|id|ix(&fi,id)).collect::<R<Vec<_>>>()?;
+    if face_order!=(0..b.faces.len()).collect::<Vec<_>>() {
+        if !authored_order {
+            return Err(unsupported("native single-shell face order requires an authored identity"));
+        }
+        // The actual native face table remains in the body's row order.
+        // Digest-bound authored metadata restores the original shell
+        // traversal permutation without rewriting standard face geometry.
+        let mut sorted=face_order;sorted.sort_unstable();
+        if sorted!=(0..b.faces.len()).collect::<Vec<_>>(){return Err(bad("shell face membership differs from its complete face table"));}
     }
     let points = b
         .vertices
@@ -1022,12 +1037,13 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
             Curve3D::Arc{frame,radius,angles} => *angles==e.domain &&
                 (1e-12..TAU-1e-12).contains(&(angles.max-angles.min)) &&
                 [angles.min,angles.max].into_iter().zip(endpoints).all(|(t,x)|arc_point(*frame,*radius,t).distance(x)<=1e-9),
+            Curve3D::Circle{frame,radius}=>e.domain==FULL && ends[0]==ends[1] && arc_point(*frame,*radius,0.).distance(endpoints[0])<=1e-9,
             Curve3D::NurbsCurve{curve} => curve.degree==2 && curve.control_points.len()==3 &&
                 curve.domain()==(e.domain.min,e.domain.max) &&
                 [e.domain.min,e.domain.max].into_iter().zip(endpoints).all(|(t,x)|curve.evaluate(t).distance(x)<=1e-9),
             _ => false,
         };
-        if !valid || ends[0]==ends[1] {return Err(unsupported("native B-Rep requires a complete incident line, arc or quadratic master"));}
+        if !valid || (ends[0]==ends[1]&&!matches!(e.curve,Curve3D::Circle{..})) {return Err(unsupported("native B-Rep requires a complete incident line, arc or quadratic master"));}
         vertex_edges[ends[0]].push(i);
         vertex_edges[ends[1]].push(i);
         edge_rows.push(EdgeRow { ends, uses: vec![] });
@@ -1038,6 +1054,7 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
         let direction = f.orientation == Orientation::Reversed;
         match &f.surface {
             Surface3D::Plane { .. } => {}
+            Surface3D::Cylinder{..} if f.domain.u==FULL && f.inner_loops.is_empty()=>{},
             Surface3D::NurbsSurface { surface } => {
                 if !f.inner_loops.is_empty() {
                     return Err(unsupported(
@@ -1064,8 +1081,9 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
                 return Err(bad("two native face owners for one loop"));
             }
             let ring = &b.loops[l].coedges;
-            if ring.len() < 3
-                || (!matches!(f.surface, Surface3D::Plane { .. }) && ring.len() != 4)
+            let disk=ring.len()==1&&matches!(f.surface,Surface3D::Plane{..})&&matches!(&b.coedges[ix(&ti,&ring[0])?].pcurve,PCurve2D::Arc{angles,..} if *angles==FULL);
+            if !disk && (ring.len() < 3
+                || (!matches!(f.surface, Surface3D::Plane { .. }) && ring.len() != 4))
             {
                 return Err(unsupported(
                     "native B-Rep trim ring arity is outside the existing reader profile",
@@ -1148,8 +1166,8 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
             [a, z]
                 if b.coedges[*a].twin.as_ref() == Some(&b.coedges[*z].id)
                     && b.coedges[*z].twin.as_ref() == Some(&b.coedges[*a].id)
-                    && loop_rows[trim_rows[*a].loop_i].owner
-                        != loop_rows[trim_rows[*z].loop_i].owner => {}
+                    && (loop_rows[trim_rows[*a].loop_i].owner != loop_rows[trim_rows[*z].loop_i].owner
+                        || matches!(b.faces[loop_rows[trim_rows[*a].loop_i].owner].surface,Surface3D::Cylinder{..})) => {}
             _ => {
                 return Err(unsupported(
                     "nonmanifold, periodic or mismatched twin uses in B-Rep writer",
@@ -1189,6 +1207,7 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
                 match &b.edges[i].curve {
                     Curve3D::Line{..} => slot(a,LINE_UUID,|r|line_data(r,points[e.ends[0]],points[e.ends[1]],UNIT,3))?,
                     Curve3D::Arc{frame,radius,angles} => slot(a,ARC_UUID,|r|arc_data(r,*frame,*radius,*angles,scale))?,
+                    Curve3D::Circle{frame,radius} => slot(a,ARC_UUID,|r|arc_data(r,*frame,*radius,FULL,scale))?,
                     Curve3D::NurbsCurve{curve} => slot(a,UUID_CURVE,|r|nurbs_curve_data(r,curve,3,scale,None))?,
                     _=>return Err(unsupported("native edge master")),
                 }
@@ -1205,7 +1224,12 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
                         slot(a, UUID_SURFACE, |r| nurbs_surface_data(r, surface, scale))?
                     }
                     Surface3D::ExtrudedSurface{profile:Curve3D::Arc{frame,radius,angles},displacement} =>
-                        slot(a,SUM_UUID,|r|native_swept_data(r,*frame,*radius,*angles,*displacement,scale))?,
+                        slot(a,SUM_UUID,|r|native_swept_data(r,*frame,*radius,*angles,*displacement,UNIT,scale))?,
+                    Surface3D::Cylinder{frame,radius}=>{
+                        let profile=Plane{origin:frame.origin+frame.normal*f.domain.v.min,..*frame};
+                        let displacement=frame.normal*(f.domain.v.max-f.domain.v.min);
+                        slot(a,SUM_UUID,|r|native_swept_data(r,profile,*radius,FULL,displacement,f.domain.v,scale))?
+                    },
                     _ => return Err(unsupported("uncertified native surface slot")),
                 }
             }
@@ -1243,7 +1267,9 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
                 count(a, c.ends[0])?;
                 count(a, c.ends[1])?;
                 word(a, u32::from(c.rev))?;
-                word(a, edge_rows[c.edge].uses.len() as u32)?;
+                let peer=edge_rows[c.edge].uses.iter().copied().find(|&j|j!=i);
+                let seam=peer.is_some_and(|j|loop_rows[trim_rows[j].loop_i].owner==loop_rows[c.loop_i].owner);
+                word(a, if seam {3}else{edge_rows[c.edge].uses.len() as u32})?;
                 word(a, c.iso)?;
                 count(a, c.loop_i)?;
                 reals(a, &[0., 0.])?;
@@ -1291,6 +1317,7 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
             for e in &b.edges {
                 match &e.curve {
                     Curve3D::Arc{frame,radius,angles}=>{let (l,h)=arc_bbox(*frame,*radius,*angles);extend(l);extend(h);},
+                    Curve3D::Circle{frame,radius}=>{let(l,h)=arc_bbox(*frame,*radius,FULL);extend(l);extend(h);},
                     Curve3D::NurbsCurve{curve}=>for p in &curve.control_points{extend(p.pos);},
                     _=>{},
                 }

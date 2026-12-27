@@ -191,7 +191,12 @@ fn wave_c_document_writer_refuses_opaque_unbound_foreign_or_unrepresentable_inpu
         panic!("known curve object")
     };
     *id = foreign;
-    assert!(prepare(&session(unbound, wrong)).is_err());
+    use super::super::{write_native_3dm_document,Native3dmWriteVersion,import_native_3dm_document_at};
+    let renamed=session(unbound,wrong);
+    let out=write_native_3dm_document(&renamed,Native3dmWriteVersion::V8).unwrap();
+    let mut cold=KernelSessionV2::new("stable-live-curve-id").unwrap();
+    import_native_3dm_document_at(&out,&mut cold,0).unwrap();
+    assert_eq!(cold.entity(&EntityIdV2("changed-geometry-handle".into())),renamed.entity(&EntityIdV2("changed-geometry-handle".into())));
 }
 #[test]
 fn wave_c_document_archive_guid_endian_and_units_are_exact() {

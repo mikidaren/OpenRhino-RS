@@ -221,7 +221,7 @@ pub(crate) fn reexport(bundle: &Value) -> CliResult<(String, &'static str)> {
                 profile: match k {
                     Ifc4GeometryKind::AdvancedBrep => Ifc4OccurrenceProfile::AdvancedBrep,
                     Ifc4GeometryKind::FacetedBrep => Ifc4OccurrenceProfile::CardinalFacets,
-                    Ifc4GeometryKind::ExtrudedCircle | Ifc4GeometryKind::ExtrudedRectangle => {
+                    Ifc4GeometryKind::ExtrudedCircle | Ifc4GeometryKind::ExtrudedRectangle | Ifc4GeometryKind::Sphere => {
                         Ifc4OccurrenceProfile::StrictDefault
                     }
                 },

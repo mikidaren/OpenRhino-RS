@@ -4,11 +4,11 @@ import type {KernelSessionV2TransportReceipt} from "../api/kernelSessionV2";
 
 const {readFileSync}=await vi.importActual<{readFileSync(path:URL):Uint8Array}>("node:fs");
 const admitted=new Uint8Array(readFileSync(new URL("../../proofs/fixtures/exact-export-admitted-mm.3dm",import.meta.url)));
-const fixture=(format:"3dm"|"svg"|"dxf")=>format==="3dm"?admitted:
-  new TextEncoder().encode(format==="svg"?'<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0L2 2"/></svg>':
+const fixture=(format:ExactExportOptionsV2["format"])=>format==="3dm"?admitted:
+  new TextEncoder().encode(format==="step"||format==="ifc"?"ISO-10303-21;\nHEADER;\nENDSEC;\nEND-ISO-10303-21;":format==="skp"?"SketchUp Model fixture":format==="svg"?'<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0L2 2"/></svg>':
     "0\nSECTION\n2\nHEADER\n0\nENDSEC\n0\nEOF\n");
-const options: readonly ExactExportOptionsV2[]=[{format:"3dm",version:8},{format:"svg",view:"top"},{format:"dxf",view:"front",sourceBody:"solid-a"},{format:"dxf",geometry:"model",ids:["point-a","line-b"]}];
-function packet(format:"3dm"|"svg"|"dxf",bytes=fixture(format)){
+const options: readonly ExactExportOptionsV2[]=[{format:"3dm",version:8},{format:"svg",view:"top"},{format:"dxf",view:"front",sourceBody:"solid-a"},{format:"dxf",geometry:"model",ids:["point-a","line-b"]},{format:"step",schema:"ap242",ids:["a","b"],unit:"mm"},{format:"ifc",unit:"ft"},{format:"skp",unit:"m"}];
+function packet(format:ExactExportOptionsV2["format"],bytes=fixture(format)){
   return {protocolVersion:2,op:"export_exact",documentId:"original",revision:4,ok:true,
     result:{op:"export_exact",format,byteLength:bytes.byteLength,bytesBase64:btoa(Array.from(bytes,n=>String.fromCharCode(n)).join(""))}};
 }
@@ -27,7 +27,7 @@ describe("exact export download boundary",()=>{
     expect(JSON.parse(send.mock.calls[0][0])).toEqual({protocolVersion:2,op:"export_exact",documentId:"original",expectedRevision:4,export:opt});
     expect(save).toHaveBeenCalledTimes(1);
     expect(save.mock.calls[0][1]).toEqual(bytes);
-    expect(save.mock.calls[0][2]).toBe({"3dm":"application/octet-stream",svg:"image/svg+xml",dxf:"application/dxf"}[opt.format]);
+    expect(save.mock.calls[0][2]).toBe({"3dm":"application/octet-stream",svg:"image/svg+xml",dxf:"application/dxf",step:"application/step",ifc:"application/x-step",skp:"application/octet-stream"}[opt.format]);
   });
   it("does not even dispatch when a live edit or preview is pending",async()=>{
     const {scope,send,save,busy}=setup(packet("dxf"));busy();

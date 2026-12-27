@@ -831,3 +831,55 @@ fn trusted_append_into_blank_or_loose_native_document_one_undo() {
         for r in &roots { assert_eq!(cold.entity(&r.id()),Some(r)); }
     }
 }
+#[test]
+fn workbench_export_subsets_keep_real_nested_block_and_selected_group_members() {
+    use crate::brep::v2::workbench_exchange::export_scope;
+    let (graph, entities) = fixture();
+    let mut source = KernelSessionV2::new("export-source").unwrap();
+    source.import_document_atomic_at(0,graph,entities).unwrap();
+    let before=source.export_checkpoint_json().unwrap();
+    let subset=export_scope(&source,Some(&[uid(62).0]),Some(9)).unwrap();
+    let g=subset.document_graph().unwrap();
+    assert_eq!(g.unit_system,9);
+    assert_eq!(g.definitions.len(),2);
+    assert_eq!(g.instances.len(),2);
+    assert_eq!(g.objects.len(),1);
+    assert_eq!(subset.entities().count(),0);
+    assert_eq!(g.groups[0].members,vec![uid(62)]);
+    let root=g.instances.iter().find(|i|i.id==uid(62)).unwrap();
+    assert!((root.metre_transform[0][3]-1.).abs()<1e-12);
+    let all=export_scope(&source,Some(&[uid(30).0]),Some(2)).unwrap();
+    assert_eq!(all.document_graph().unwrap().instances.len(),3);
+    assert_eq!(all.entities().count(),1);
+    assert_eq!(source.export_checkpoint_json().unwrap(),before);
+}
+
+#[test]
+fn workbench_exchange_import_is_one_reversible_native_document() {
+    let (graph,entities)=fixture();
+    let mut target=KernelSessionV2::new("exchange-import-target").unwrap();
+    let wire=serde_json::to_string(&KernelCommandV2::ImportExchangeDocument {graph:graph.clone(),entities:entities.clone()}).unwrap();
+    let cmd:KernelCommandV2=serde_json::from_str(&wire).unwrap();
+    target.execute_at(0,cmd).unwrap();
+    assert_eq!(target.document_graph(),Some(&graph));
+    assert_eq!(target.entities().count(),1);
+    target.execute_at(1,KernelCommandV2::Undo{}).unwrap();
+    assert!(target.document_graph().is_none());
+    target.execute_at(2,KernelCommandV2::Redo{}).unwrap();
+    assert_eq!(target.document_graph(),Some(&graph));
+    let cold=KernelSessionV2::import_checkpoint_json("exchange-cold",&target.export_checkpoint_json().unwrap()).unwrap();
+    assert_eq!(cold.document_graph(),Some(&graph));
+}
+
+#[test]
+fn structured_exchange_native_nested_group_survives_cold_open() {
+    let (mut graph,entities)=fixture();
+    graph.groups.push(DocumentGroupV2{id:uid(31),name:"Building".into(),members:vec![uid(30)]});
+    let mut target=KernelSessionV2::new("nested-exchange").unwrap();
+    target.execute_at(0,KernelCommandV2::ImportExchangeDocument{graph:graph.clone(),entities}).unwrap();
+    let saved=target.export_checkpoint_json().unwrap();
+    let cold=KernelSessionV2::import_checkpoint_json("nested-exchange-cold",&saved).unwrap();
+    assert_eq!(cold.document_graph(),Some(&graph));
+    let selected=crate::brep::v2::workbench_exchange::export_scope(&cold,Some(&[uid(31).0]),None).unwrap();
+    assert_eq!(selected.document_graph().unwrap().groups,graph.groups);
+}

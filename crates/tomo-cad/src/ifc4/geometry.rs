@@ -43,6 +43,9 @@ enum Shape {
 fn plan(body: &BrepBodyV2) -> R<Shape> {
     plan_profile(body, false)
 }
+pub(super) fn can_export(body: &BrepBodyV2, cardinal: bool) -> R<()> {
+    plan_profile(body, cardinal).map(|_| ())
+}
 fn plan_profile(body: &BrepBodyV2, cardinal: bool) -> R<Shape> {
     if !matches!(body.shells.as_slice(),[s] if s.kind==ShellKind::Outer) {
         return Err(unsupported());
@@ -211,6 +214,135 @@ fn direction(spf: &mut Spf, vals: &[f64]) -> R<Ref> {
     spf.entity("IFCDIRECTION", tuple(vals)?)
 }
 
+/// Workbench plane/line shell admission delegates closure, manifoldness,
+/// intersections and material measure to the original native kernel.
+pub(super) fn workbench_facets(body: &BrepBodyV2) -> R<()> {
+    use tomo_nurbs::brep::v2::{Curve3D, PCurve2D};
+    if !matches!(body.shells.as_slice(),[s] if s.kind==ShellKind::Outer)
+        || !body
+            .faces
+            .iter()
+            .all(|f| matches!(f.surface, Surface3D::Plane { .. }))
+        || !body
+            .edges
+            .iter()
+            .all(|e| matches!(e.curve, Curve3D::Line { .. }))
+        || !body
+            .coedges
+            .iter()
+            .all(|e| matches!(e.pcurve, PCurve2D::Line { .. }))
+    {
+        return Err(unsupported());
+    }
+    let p = tomo_nurbs::brep::v2::measure::measure(body).map_err(|_| unsupported())?;
+    if p.volume <= 0. || !p.bounds.is_valid() {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+pub(super) fn emit_workbench_facets(
+    spf: &mut Spf,
+    body: &BrepBodyV2,
+    ctx: Ref,
+) -> R<(Ref, Ref, Ifc4GeometryKind)> {
+    workbench_facets(body)?;
+    let points = body
+        .vertices
+        .iter()
+        .map(|v| {
+            Ok((
+                &v.id,
+                point(spf, &[v.position.x, v.position.y, v.position.z])?,
+            ))
+        })
+        .collect::<R<BTreeMap<_, _>>>()?;
+    let edges = body
+        .edges
+        .iter()
+        .map(|e| (&e.id, e))
+        .collect::<BTreeMap<_, _>>();
+    let coedges = body
+        .coedges
+        .iter()
+        .map(|c| (&c.id, c))
+        .collect::<BTreeMap<_, _>>();
+    let loops = body
+        .loops
+        .iter()
+        .map(|l| (&l.id, l))
+        .collect::<BTreeMap<_, _>>();
+    let mut faces = Vec::new();
+    for f in &body.faces {
+        let mut bounds = Vec::new();
+        for (i, lid) in f.outer_loop.iter().chain(&f.inner_loops).enumerate() {
+            let l = loops.get(lid).ok_or_else(unsupported)?;
+            let ring = l
+                .coedges
+                .iter()
+                .map(|id| {
+                    let c = coedges.get(id).ok_or_else(unsupported)?;
+                    let e = edges.get(&c.edge).ok_or_else(unsupported)?;
+                    points
+                        .get(if c.orientation == Orientation::Forward {
+                            &e.start
+                        } else {
+                            &e.end
+                        })
+                        .copied()
+                        .ok_or_else(unsupported)
+                })
+                .collect::<R<Vec<_>>>()?;
+            let lp = spf.entity("IFCPOLYLOOP", reference_list(&ring))?;
+            bounds.push(spf.entity(
+                if i == 0 {
+                    "IFCFACEOUTERBOUND"
+                } else {
+                    "IFCFACEBOUND"
+                },
+                format!("{lp},.T."),
+            )?);
+        }
+        faces.push(spf.entity("IFCFACE", reference_list(&bounds))?);
+    }
+    let shell = spf.entity("IFCCLOSEDSHELL", reference_list(&faces))?;
+    let solid = spf.entity("IFCFACETEDBREP", shell.to_string())?;
+    let rep = spf.entity(
+        "IFCSHAPEREPRESENTATION",
+        format!("{ctx},'Body','Brep',({solid})"),
+    )?;
+    let shape = spf.entity("IFCPRODUCTDEFINITIONSHAPE", format!("$,$,({rep})"))?;
+    Ok((shape, rep, Ifc4GeometryKind::FacetedBrep))
+}
+/// A canonical full sphere, proved by comparing the original native B-Rep
+/// with the native analytic primitive. The old faceted profile stays unchanged.
+pub(super) fn sphere_radius(body: &BrepBodyV2) -> Option<f64> {
+    let Surface3D::Sphere { radius, .. } = &body.faces.first()?.surface else {
+        return None;
+    };
+    let expected =
+        tomo_nurbs::brep::v2::primitives::create_sphere(body.id.clone(), body.placement, *radius)
+            .ok()?;
+    (&expected == body).then_some(*radius)
+}
+pub(super) fn emit_sphere(
+    spf: &mut Spf,
+    body: &BrepBodyV2,
+    context: Ref,
+) -> R<(Ref, Ref, Ifc4GeometryKind)> {
+    let radius = sphere_radius(body).ok_or_else(unsupported)?;
+    let p = point(spf, &[0., 0., 0.])?;
+    let z = direction(spf, &[0., 0., 1.])?;
+    let x = direction(spf, &[1., 0., 0.])?;
+    let frame = spf.entity("IFCAXIS2PLACEMENT3D", format!("{p},{z},{x}"))?;
+    let sphere = spf.entity("IFCSPHERE", format!("{frame},{}", real(radius)?))?;
+    let csg = spf.entity("IFCCSGSOLID", sphere.to_string())?;
+    let rep = spf.entity(
+        "IFCSHAPEREPRESENTATION",
+        format!("{context},'Body','CSG',({csg})"),
+    )?;
+    let shape = spf.entity("IFCPRODUCTDEFINITIONSHAPE", format!("$,$,({rep})"))?;
+    Ok((shape, rep, Ifc4GeometryKind::Sphere))
+}
 pub(super) fn emit_body(
     spf: &mut Spf,
     body: &BrepBodyV2,

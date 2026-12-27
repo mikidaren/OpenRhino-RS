@@ -336,13 +336,14 @@ fn native_brep_holds_real_bilinear_support_instead_of_flattening_it() {
 #[test]
 fn unsupported_curve_or_forged_trim_cannot_silently_produce_reduced_brep() {
     let b = create_cylinder(
-        BodyId("must not polygonize native cylinder".into()),
+        BodyId("native periodic cylinder".into()),
         RigidPlacement::try_from(Plane::xy()).unwrap(),
         2.,
         3.,
     )
     .unwrap();
-    assert!(encode_geometry(&Native3dmGeometry::Body(b), 4).is_err());
+    let native=check_brep(b,4);
+    assert!(native.supports.iter().any(|s|matches!(s,Native3dmFaceSupport::Cylinder{..})));
     let mut b = stock_box();
     if let PCurve2D::Line { start, .. } = &mut b.coedges[0].pcurve {
         start[0] = start[0].next_up();

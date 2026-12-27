@@ -18,7 +18,7 @@ type ProjectIngress = {
   beginOpen:()=>OpenTicket; beginDocumentIntent:ReturnType<typeof createOpenGate>; applyTomo3DProject:ApplyProject;
   importGrasshopperFile:(file:File,ticket?:OpenTicket)=>Promise<boolean>;
   importReferenceImage:(file:File)=>Promise<void>;
-  importStep:(file:File)=>Promise<unknown>; importNativeRhino:(file:File,current:()=>boolean)=>Promise<unknown>;
+  importStep:(file:File,current?:()=>boolean)=>Promise<unknown>; importIfc?:(file:File,current?:()=>boolean)=>Promise<unknown>; importNativeRhino:(file:File,current:()=>boolean)=>Promise<unknown>;
   captureNativeRhino:()=>()=>boolean;
   openCadFile:(file:File)=>Promise<void>; openSkpFile:(file:File)=>Promise<void>;
   handleImportedGeometry:(result:CadGeometry,name:string)=>void;
@@ -47,7 +47,7 @@ async function hasTomoWriterMeta(file:File):Promise<boolean>{
 }
 export function createProjectIngress({
   restoreAssets,beginOpen,beginDocumentIntent,applyTomo3DProject,importGrasshopperFile,importReferenceImage,
-  importStep,importNativeRhino,captureNativeRhino,openCadFile,openSkpFile,handleImportedGeometry,tomo3dmLabel,log,setStatus,
+  importStep,importIfc,importNativeRhino,captureNativeRhino,openCadFile,openSkpFile,handleImportedGeometry,tomo3dmLabel,log,setStatus,
 }:ProjectIngress) {
   // Empty input has no route. Otherwise only a recognized native header claims it.
   async function tryNative3dm(file:File):Promise<boolean>{
@@ -169,7 +169,8 @@ export function createProjectIngress({
          that is not a project (e.g. glTF) falls through to CAD import. */
       const ticket = probesProjectFile(file.name) ? beginOpen() : undefined;
       if (ticket && await routeProjectFile(ticket, file, true)) return;
-      if (/\.(step|stp)$/i.test(file.name)){await importStep(file);return;}
+      if (/\.(step|stp)$/i.test(file.name)){await importStep(file,captureNativeRhino());return;}
+      if (/\.ifc$/i.test(file.name)&&importIfc){await importIfc(file,captureNativeRhino());return;}
       /* Wave C-1I: native CAD files open the layer picker dialog. */
       if (/\.(dxf|dwg)$/i.test(file.name)) {
         await openCadFile(file);
@@ -256,6 +257,8 @@ export function createProjectIngress({
         if (batchIntent && !batchIntent.current()) return;
         try {
           if (/\.3dm$/i.test(file.name) && await tryNative3dm(file)) continue;
+          if (/\.(step|stp)$/i.test(file.name)){await importStep(file,captureNativeRhino());continue;}
+          if (/\.ifc$/i.test(file.name)&&importIfc){await importIfc(file,captureNativeRhino());continue;}
           if (/\.(jpe?g|png)$/i.test(file.name)) {
             await importReferenceImage(file);
             continue;

@@ -14,6 +14,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 base64 = "0.22"
 tomo-cad = { path = "../tomo-cad", default-features = false }
+tomo-skp = { path = "../tomo-skp" }
 tomo-blueprint = { path = "../tomo-blueprint" }
 tomo-nurbs = { path = "../tomo-nurbs" }
 tomo-geom = { path = "../tomo-geom" }

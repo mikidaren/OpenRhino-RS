@@ -27,7 +27,7 @@ export function routeFileExchange(ports: FileExchangePorts, input: FileExchangeI
           ? ".dxf"
           : name === "ImportPLY"
             ? ".ply"
-            : ".dxf,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.tomo,.json,.gh,.ghx,.jpg,.jpeg,.png,.skp";
+            : ".dxf,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.ifc,.iges,.tomo,.json,.gh,.ghx,.jpg,.jpeg,.png,.skp";
     }
     fileInputRef.current?.click();
     log(
@@ -36,7 +36,7 @@ export function routeFileExchange(ports: FileExchangePorts, input: FileExchangeI
         ? "ImportDXF: choose a .dxf file."
         : name === "ImportPLY"
           ? "ImportPLY: choose a .ply file."
-          : "Import: choose geometry, a JPG/PNG tracing reference, or a Grasshopper .gh/.ghx file (STEP uses the exact kernel; IGES needs the desktop app).",
+          : "Import: choose geometry, a JPG/PNG tracing reference, or a Grasshopper .gh/.ghx file (STEP/IFC use the exact kernel; IGES needs the desktop app).",
     );
     return;
   }

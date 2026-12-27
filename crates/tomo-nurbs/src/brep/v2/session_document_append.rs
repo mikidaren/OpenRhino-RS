@@ -72,7 +72,7 @@ impl KernelSessionV2 {
         })
     }
 
-    fn prepare_append_document(
+    pub(in crate::brep::v2::session) fn prepare_append_document(
         &self,
         source: &KernelSessionV2,
         reuse: &BTreeSet<DocumentIdV2>,

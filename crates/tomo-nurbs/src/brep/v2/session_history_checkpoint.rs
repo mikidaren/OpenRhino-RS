@@ -141,6 +141,10 @@ use super::*;
         document_mutation: bool,
         #[serde(default, skip_serializing_if="is_false",deserialize_with="present_true")]
         document_batch: bool,
+        // Structured exchange may admit real, validated nested groups. Old
+        // imported archives without this marker keep their legacy contract.
+        #[serde(default, skip_serializing_if="is_false",deserialize_with="present_true")]
+        exchange_group_import: bool,
         #[serde(default, skip_serializing_if="Option::is_none", deserialize_with="present_witness")]
         mixed_witness: Option<Named<mixed_witness::MixedWitness>>,
     }
@@ -484,6 +488,7 @@ use super::*;
                     document: edit.document.as_deref().map(|doc| Named(doc.graph().clone())),
                     document_mutation: edit.document_mutation,
                     document_batch: edit.document_batch,
+                    exchange_group_import: !edit.document_mutation && edit.document.as_ref().is_some_and(|g| session_document::graph_has_nested_groups(g.graph())),
                     mixed_witness: edit.mixed_witness.clone().map(Named),
                 }));
             }
@@ -622,6 +627,9 @@ use super::*;
                 let before_document = live_document.clone();
                 check(!edit.document_mutation || doc.is_some(), "document edit has no graph")?;
                 check(!edit.document_batch || edit.document_mutation && live_document.is_some(), "invalid graph batch marker")?;
+                check(!edit.exchange_group_import || (!edit.document_mutation && live_document.is_none()
+                    && doc.as_ref().is_some_and(|g|session_document::graph_has_nested_groups(g.graph()))),
+                    "invalid structured exchange group marker")?;
                 if let Some(Named(w)) = &edit.mixed_witness {
                     check(edit.document_mutation && !edit.document_batch
                         && edit.evolution.is_some() == w.authors_topology_graph()
@@ -691,8 +699,8 @@ use super::*;
                         }
                     } else {
                         check(live_document.is_none(), "document graph cannot be overwritten by import")?;
-                        check(!session_document::graph_has_nested_groups(graph.graph()),
-                            "import checkpoint cannot contain nested authored groups")?;
+                        check(!session_document::graph_has_nested_groups(graph.graph()) || edit.exchange_group_import,
+                            "import checkpoint cannot contain nested authored groups without structured exchange")?;
                         check(
                             edit.records.iter().all(|Named(r)| r.before.is_none() && r.after.is_some())
                                 && edit.records.iter().map(|Named(r)| r.id.clone()).collect::<BTreeSet<_>>() == graph.model_ids,

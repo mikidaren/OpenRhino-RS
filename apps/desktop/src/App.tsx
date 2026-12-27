@@ -25,6 +25,8 @@ import { useInteractiveCommandInput } from "./app/commands/dispatch/useInteracti
 import { createSubdCommandOperations } from "./app/commands/dispatch/createSubdCommandOperations";
 import { createSelectionCommandOperations } from "./app/commands/dispatch/createSelectionCommandOperations";
 import { beginCommandLineLease, useCommandDispatch } from "./app/commands/useCommandDispatch";
+import {importIndustrialFileB3} from "./app/exactIndustrialImportB3";
+import {routeIndustrialExportB3} from "./app/workbenchIndustrialExchangeB3";
 import {useExactQuantityWorkbenchV2} from "./app/useExactQuantityWorkbenchV2";
 import { useMake2dWorkbenchB1 } from "./app/useMake2dWorkbenchB1";
 import { runParsedCommandV2 } from "./app/commands/dispatch/runParsedCommandV2";
@@ -84,7 +86,7 @@ import { useLocalProjectAutosave } from "./app/localProjectAutosave";
 import { Native3dmGraphPanelV2 } from "./components/Native3dmGraphPanelV2";
 import type {AiExactBoxMetresV2} from "./ai/exactAiActionV2";
 import {prepareHostExactBoxReviewV2} from "./ai/hostExactBoxReviewV2";
-import { exactSaveBlockedByOwnerV2,importExactAppStepV2,isExactToolbarArgumentCommandV2 } from "./app/exactAppSessionV2";
+import { exactSaveBlockedByOwnerV2,isExactToolbarArgumentCommandV2 } from "./app/exactAppSessionV2";
 import {useExactInteractionRefV2} from "./app/exactPreviewAuthorityV2";
 import { isExactCurveV2 } from "./app/exactCurveV2";
 import { importExactNative3dmV2 } from "./app/exactNative3dmImportV2";
@@ -3379,8 +3381,8 @@ export default function App() {
     restoreAssets:p=>assets.restore(p),
     beginOpen,beginDocumentIntent,applyTomo3DProject,importGrasshopperFile,importReferenceImage,openCadFile,openSkpFile,
     handleImportedGeometry,tomo3dmLabel,log,setStatus,
-    importStep:file=>importExactAppStepV2(exactV2,exactEligible,file,log),
-    importNativeRhino:(file,current)=>importExactNative3dmV2(exactV2,file,exactEligible,current,log),
+    importStep:(file,current)=>importIndustrialFileB3(exactV2,"step",file,exactEligible,current??(()=>true),log), importIfc:(file,current)=>importIndustrialFileB3(exactV2,"ifc",file,exactEligible,current??(()=>true),log),
+    importNativeRhino:(file,current)=>(exactV2.current()?.revision??0)>0?importIndustrialFileB3(exactV2,"3dm",file,exactEligible,current,log):importExactNative3dmV2(exactV2,file,exactEligible,current,log),
     captureNativeRhino:()=>{const {session,revision}=documentStore; return ()=>documentStore.session===session&&
         documentStore.revision===revision&&!interactiveSessionRef.current&&!groupEditCtxRef.current;},
   }),[beginDocumentIntent, beginOpen, applyTomo3DProject, documentStore, exactEligible, exactV2, handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, openSkpFile]);
@@ -3731,6 +3733,7 @@ export default function App() {
   const quantities=useExactQuantityWorkbenchV2({exactV2,exactPicks,documentStore,units:rhinoOptions.units,selectedMeshIdsRef,selectedCurveIdsRef,lang,log,exactAngle});
   const executeParsed = useCallback(async (parsed: ParsedCommand, ownsAiSession?: () => boolean): Promise<void> => {
     const drawing=make2dDrawing.route(parsed,ownsAiSession);if(drawing)return drawing; const quantity=quantities.route(parsed,ownsAiSession);if(quantity)return quantity;
+    const industrial=routeIndustrialExportB3(parsed,{exactV2,exactPicks,view:documentStore.getKernelReadProjectionV2(),unit:rhinoOptionsRef.current.units,projectName:projectNameRef.current,lang,log},ownsAiSession);if(industrial)return industrial;
     if (routeRhinoZoom(parsed,viewportInteractionProfile(),cameraActionRef.current,log,ownsAiSession)) return;
     return runParsedCommandV2({
     documentStore, rhinoOptionsRef, setSelectedMeshIds, setSelectedCurveIds, selectedMeshIdsRef,
@@ -5327,7 +5330,7 @@ export default function App() {
         onExportCad={() => handleExportCad(false)}
         onExportSelectedCad={() => handleExportCad(true)}
         onImportSkp={() => skpFileInputRef.current?.click()}
-        onExportSkp={() => void handleExportSkp({ format: "vff" })}
+        onExportSkp={() => exactV2.locked()?void runCommand("ExportSKP"):void handleExportSkp({ format: "vff" })}
         language={lang}
         layoutMode={layoutMode}
         runtime={{isTauri, status}}

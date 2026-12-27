@@ -1351,3 +1351,8 @@ pub use exact_face_rings::{
     certify_skp_face_rings, SkpCertifiedFaceRings, SkpCertifiedRing, SkpFaceRingError,
     SkpFaceRingIssue,
 };
+
+mod workbench_skp;
+pub use workbench_skp::{
+    read_workbench_skp, write_workbench_skp, WorkbenchSkpExport, WorkbenchSkpOmission,
+};
