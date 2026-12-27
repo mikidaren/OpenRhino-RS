@@ -27,7 +27,7 @@ fn run_stamp(id: &str) -> Option<u128> {
     fields.next().is_none().then_some(stamp)
 }
 
-fn prior_root(root: &Path, id: &str) -> Result<PathBuf, String> {
+pub(super) fn prior_root(root: &Path, id: &str) -> Result<PathBuf, String> {
     if run_stamp(id).is_none() {
         return Err("Unknown owned source run.".into());
     }
@@ -46,7 +46,7 @@ fn prior_root(root: &Path, id: &str) -> Result<PathBuf, String> {
     Ok(prior)
 }
 
-fn retained_json(root: &Path, leaf: &str) -> Result<(Value, String), String> {
+pub(super) fn retained_json(root: &Path, leaf: &str) -> Result<(Value, String), String> {
     let path = fs::canonicalize(root.join(leaf)).map_err(|_| "Retained source review missing")?;
     if !path.starts_with(root) {
         return Err("Retained source review escaped owning directory.".into());
@@ -64,7 +64,7 @@ fn local_port(p: CompatibleProvider) -> Option<u16> {
     }
 }
 
-fn locate_source(root: &Path, pin: &str) -> Result<PathBuf, String> {
+pub(super) fn locate_source(root: &Path, pin: &str) -> Result<PathBuf, String> {
     if !pin_valid(pin) {
         return Err("Retained source pin unavailable.".into());
     }
@@ -217,7 +217,7 @@ fn summary(id: &str, prior: &SourceScheduleResume) -> Value {
         "projectWriteAuthorized":false})
 }
 
-fn latest_terminal(root: &Path) -> Option<String> {
+pub(super) fn latest_terminal(root: &Path) -> Option<String> {
     fs::read_dir(root.join("runs"))
         .ok()?
         .flatten()
@@ -237,10 +237,12 @@ fn latest_terminal(root: &Path) -> Option<String> {
 impl TomoAiDesktopHost {
     pub(crate) fn inspect_continuation(&self, prior_id: Option<&str>) -> Result<Value, String> {
         let mut s = self.0.lock().map_err(|_| "TOMOAI host unavailable")?;
-        if s.runs.values_mut().any(|r| {
-            r.refresh();
-            r.is_running()
-        }) {
+        if s.review_active
+            || s.runs.values_mut().any(|r| {
+                r.refresh();
+                r.is_running()
+            })
+        {
             return Ok(json!({"eligible":false,"reason":"A TOMOAI task is already running."}));
         }
         let Some(id) = prior_id
@@ -266,10 +268,12 @@ impl TomoAiDesktopHost {
             return Err("Continue the same source task explicitly.".into());
         }
         let mut s = self.0.lock().map_err(|_| "TOMOAI host unavailable")?;
-        if s.runs.values_mut().any(|r| {
-            r.refresh();
-            r.is_running()
-        }) {
+        if s.review_active
+            || s.runs.values_mut().any(|r| {
+                r.refresh();
+                r.is_running()
+            })
+        {
             return Err("A TOMOAI task is already running.".into());
         }
         let c = candidate(&s.root, prior_id)?; // Re-admit actual durable files; no stale UI authority.

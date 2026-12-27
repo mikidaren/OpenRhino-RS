@@ -1,0 +1,12 @@
+import {describe,it,expect} from "vitest";
+import {renderToStaticMarkup} from "react-dom/server";
+import {RetainedFloorReviewCard,retainedReviewerOptions} from "./RetainedFloorReviewCard";
+import type {GoCatalog} from "./NativeTomoAIModelChoices";
+const model={id:"visual",name:"Visual",selectable:true,pngJpegVision:true,inputModalities:["text","image/png","image/jpeg"],outputModalities:["text"],structuredOutput:false,chatCompletions:true};
+const catalog:GoCatalog={source:"https://opencode.ai/inference/go/v1/models",fetchedUnixSeconds:1,models:[model,{...model,id:"text",name:"Text",pngJpegVision:false},{...model,id:"other",name:"Other",selectable:false}]};
+const inspection={eligible:true,revision:10,occurrences:6,builderProvider:"local",builderModel:"old-builder",supervisorProvider:"local",supervisorModel:"old-reviewer",priorReportedTokens:390,remainingTokens:99610,remainingSeconds:480};
+const html=(selected:string)=>renderToStaticMarkup(<RetainedFloorReviewCard inspection={inspection} selected={selected} defaultSupervisor="opencode-go:old" catalog={catalog} language="en" inspect={()=>{}} choose={()=>{}} refresh={()=>{}} review={()=>{}}/>);
+describe("retained floor independently selected reviewer",()=>{
+  it("keeps old roles visible and requires explicit compatible new reviewer",()=>{const blank=html("");expect(blank).toContain("old-builder");expect(blank).toContain("old-reviewer");expect(blank).toContain("99,610");expect(blank).toContain('disabled="">Review this retained floor');expect(blank).not.toContain('value="opencode-go:text"');expect(blank).not.toContain('value="opencode-go:other"');const picked=html("opencode-go:visual");expect(picked).toContain("Review this retained floor with OpenCode Go / Visual");expect(picked).not.toContain('disabled="">Review this retained floor');expect(picked).toContain("No builder replay, model changes or Apply.");});
+  it("does not silently use an unrefreshed Go default, but includes the explicitly installed alternate provider",()=>{expect(retainedReviewerOptions("opencode-go:old",undefined)).toEqual([]);expect(retainedReviewerOptions("local:1234:reviewer",undefined)).toEqual([{value:"local:1234:reviewer",label:"local:1234:reviewer"}]);});
+});

@@ -96,6 +96,29 @@ pub(crate) async fn tomoai_desktop_continue_source(
     .await
 }
 #[tauri::command]
+pub(crate) async fn tomoai_desktop_inspect_retained_floor(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    prior_run_id: Option<String>,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.inspect_retained_floor(prior_run_id.as_deref())).await
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_review_retained_floor(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    prior_run_id: String,
+    selected_reviewer: String,
+    allow_review: bool,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || {
+        host(&app)?.review_retained_floor(&prior_run_id, &selected_reviewer, allow_review)
+    })
+    .await
+}
+#[tauri::command]
 pub(crate) async fn tomoai_desktop_status(
     app: AppHandle,
     window: tauri::WebviewWindow,
