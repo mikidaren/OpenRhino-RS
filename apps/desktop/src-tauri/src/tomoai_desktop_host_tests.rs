@@ -36,7 +36,12 @@ fn actual_embedded_desktop_host_preview_apply_undo() {
         &serde_json::to_vec(&cfg).unwrap(),
     )
     .unwrap();
-    assert_eq!(host.config()["configured"], true);
+    let config = host.config();
+    assert_eq!(config["configured"], true);
+    assert_eq!(config["maxTimeSeconds"], 10800);
+    assert_eq!(config["maxOutputTokens"], 500000);
+    assert_eq!(config["builderOutputLimit"], 32768);
+    assert_eq!(config["defaultOutputTokens"], 32768);
     let descriptor = host
         .attach(AttachRequest {
             name: "reference.png".into(),
@@ -96,6 +101,7 @@ fn actual_embedded_desktop_host_preview_apply_undo() {
         drop(reader);
         let wire: Value = serde_json::from_slice(&raw).unwrap();
         assert_eq!(wire["model"], "fixture");
+        assert_eq!(wire["max_tokens"], 32768);
         let content = wire["messages"][1]["content"].as_array().unwrap();
         assert_eq!(
             content.iter().filter(|p| p["type"] == "image_url").count(),
@@ -110,7 +116,7 @@ fn actual_embedded_desktop_host_preview_apply_undo() {
         write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",events.len(),events).unwrap();
     });
     let req:StartRequest=serde_json::from_value(json!({"prompt":"Create an editable generic concept assembly with two separate panel and post components from the supplied image.",
-        "settings":{"mode":"quick","scope":"project","builder":format!("local:{port}:fixture"),"supervisor":"","totalTokens":80000,"timeSeconds":120,"iterations":1},
+        "settings":{"mode":"quick","scope":"project","builder":format!("local:{port}:fixture"),"supervisor":"","totalTokens":2000000,"timeSeconds":10800,"maxOutputTokens":500000,"iterations":1},
         "attachments":[{"id":descriptor["id"],"name":"reference.png","kind":"image"}],"source":source,
         "grants":{"text":true,"images":true,"publicResearch":false,"supervisorReview":false,"derivedText":false}})).unwrap();
     let started = host.start(&kernel, req).unwrap();
