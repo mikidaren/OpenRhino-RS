@@ -199,6 +199,20 @@ suffix in order. Measure release to returned geometry separately from display
 latency. Draw 20 rectangles outside the background at each size and check
 the 60 ordinary and 20 closing strokes separately.
 
+### Dense strokes and batch size
+
+KernelSessionV2 accepts up to 32,768 new entities per batch, inclusive.
+Document admission also reserves room for layers, materials and block rows.
+When cutting degree-one NURBS, a continuous run of untouched spans retains
+its weights and knot intervals. A junction, repeated knot or consumed edge
+ends that run. A stroke that exceeds the batch size is rejected atomically.
+This does not change the array, instance traversal or file decoder limits.
+
+Segment snapping keeps the nearest 64 candidates in source order on ties.
+A previous full window predicts the initial search radius. When fewer than
+64 hits qualify, search the full aperture. Parallel views use inflated
+block bounds, including when the view direction is oblique.
+
 ### Surface commands in both interaction profiles
 
 Choose SuperLine and enter a mode before the first point or after anchoring it.
