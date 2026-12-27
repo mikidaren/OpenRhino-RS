@@ -773,6 +773,10 @@ pub(crate) fn decode_all_objects(
     let mut pending_entities: Vec<PendingEntity> = Vec::new();
     let mut source_curves = HashMap::<u64, super::DwgSourceCurve>::new();
     let mut evidence = super::evidence::SourceGraph::default();
+    if collect_source_curves {
+        evidence.indexed_object_records = handle_rows.len();
+        evidence.decoded_class_table_entries = classes.len();
+    }
     let mut pending_polylines: HashMap<u64, (bool, [f64; 3], u64, Option<i32>, u8, Option<u64>)> =
         HashMap::new();
     let mut pending_vertices: HashMap<u64, Vec<([f64; 3], f64)>> = HashMap::new();
@@ -782,9 +786,28 @@ pub(crate) fn decode_all_objects(
 
     for &(map_handle, offset) in handle_rows {
         let Some(mut streams) = split_object_record(release, objects, offset) else {
+            if collect_source_curves { evidence.unreadable_object_headers += 1; }
             continue;
         };
-        let Some(kind) = resolve_entity_kind(streams.object_type, classes) else {
+        let mapped_kind = resolve_entity_kind(streams.object_type, classes);
+        if collect_source_curves {
+            evidence.object_types.insert(map_handle, streams.object_type);
+            if streams.object_type >= 500 {
+                let info = classes.get(&streams.object_type);
+                let stats = evidence.dynamic_classes.entry(streams.object_type).or_insert_with(|| {
+                    super::evidence::DynamicClassEvidence {
+                        object_type_code: streams.object_type,
+                        dxf_class_name: info.map(|i| i.dxf_name.clone()),
+                        is_graphical_entity: info.map(|i| i.is_entity),
+                        decoder_dispatch_available: mapped_kind.is_some(),
+                        indexed_source_records: 0,
+                        decoded_graphical_source_handles: 0,
+                    }
+                });
+                stats.indexed_source_records += 1;
+            }
+        }
+        let Some(kind) = mapped_kind else {
             if streams.object_type >= 500 {
                 match classes.get(&streams.object_type) {
                     Some(info) if info.is_entity => {
@@ -1709,7 +1732,7 @@ pub(crate) fn decode_all_objects(
                 }
             }
             OT_TCH_ELEVATION => {
-                let decoded = (|| -> Result<(EntityCommon, [f64; 3], String, f64, f64), &'static str> {
+                let decoded = (|| -> Result<(EntityCommon, [f64; 3], String, f64, f64, String, Option<String>), &'static str> {
                     let common = read_common_entity(
                         release,
                         &mut streams.data,
@@ -1729,7 +1752,7 @@ pub(crate) fn decode_all_objects(
                     }
                     let xy = r.rd2()?;
                     let elev_text = r.read_text(release, streams.strings.as_mut())?;
-                    let _suffix = r.read_text(release, streams.strings.as_mut()).unwrap_or_default();
+                    let suffix = r.read_text(release, streams.strings.as_mut()).ok();
                     if !valid_tch_coord(xy) || !valid_tch_height(paper_h) {
                         return Err("invalid TCH_ELEVATION payload");
                     }
@@ -1743,10 +1766,18 @@ pub(crate) fn decode_all_objects(
                         text,
                         paper_h * base.scale,
                         base.angle_rad.to_degrees(),
+                        elev_text,
+                        suffix,
                     ))
                 })();
                 match decoded {
-                    Ok((common, position, text, height, rotation_deg)) => {
+                    Ok((common, position, text, height, rotation_deg, label, suffix)) => {
+                        if collect_source_curves {
+                            evidence.elevations.insert(
+                                common.self_handle,
+                                super::evidence::ElevationSource { label, suffix },
+                            );
+                        }
                         pending_entities.push(PendingEntity {
                             handle: common.self_handle,
                             entmode: common.entmode,
@@ -2059,6 +2090,21 @@ pub(crate) fn decode_all_objects(
             });
         }
         top_entities.push(entity);
+    }
+
+    if collect_source_curves {
+        let retained: std::collections::BTreeSet<_> = source_rows
+            .iter()
+            .map(|r| r.source_handle)
+            .chain(evidence.members.values().flatten().copied())
+            .collect();
+        for handle in retained {
+            if let Some(kind) = evidence.object_types.get(&handle) {
+                if let Some(stats) = evidence.dynamic_classes.get_mut(kind) {
+                    stats.decoded_graphical_source_handles += 1;
+                }
+            }
+        }
     }
 
     // Materialize CadGroups.

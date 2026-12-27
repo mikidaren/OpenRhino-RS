@@ -1112,6 +1112,8 @@ fn disambiguates_duplicate_dimension_blocks_and_counts_block_leaf_layers() {
         &file, Some([999., -1., 1501., 1.]), None, Some(200), super::DwgEvidenceKind::Dimension, 0, 64
     ).unwrap();
     assert!(!page.native_dimension_measurements_decoded);
+    assert_eq!(page.indexed_builtin_dimension_records, 2);
+    assert_eq!(page.decoded_builtin_dimension_graph_links, 2);
     assert_eq!(page.eligible_region_rows, 2);
     let rows = &page.rows;
     assert_eq!(rows[0].source_handle_path_hex, ["c8","64"]);
@@ -1348,7 +1350,7 @@ fn decodes_tianzheng_text_mtext_elevation_coord_and_ignores_non_entity_classes()
         d.rd(500.0);
         d.rd(600.0);
         s.tu("22.21");
-        s.tu("");
+        s.tu("m");
         push_obj(102, pack_record(release, 502, &d, Some(&s), &h));
     }
 
@@ -1395,7 +1397,7 @@ fn decodes_tianzheng_text_mtext_elevation_coord_and_ignores_non_entity_classes()
         push_obj(106, pack_record(release, 67, &d, None, &BitWriter::default()));
     }
 
-    let decoded = decode_all_objects(release, &classes, &map, &objects, false);
+    let decoded = decode_all_objects(release, &classes, &map, &objects, true);
     let texts: Vec<&str> = decoded
         .entities
         .iter()
@@ -1405,6 +1407,21 @@ fn decodes_tianzheng_text_mtext_elevation_coord_and_ignores_non_entity_classes()
         })
         .collect();
     assert_eq!(texts.len(), 4, "expected 4 recovered TianZheng texts: {texts:?}");
+    assert_eq!(decoded.evidence.object_types[&102], 502);
+    let elevation = &decoded.evidence.elevations[&102];
+    assert_eq!(elevation.label, "22.21");
+    assert_eq!(elevation.suffix.as_deref(), Some("m"));
+    let class = &decoded.evidence.dynamic_classes[&502];
+    assert_eq!(class.dxf_class_name.as_deref(), Some("TCH_ELEVATION"));
+    assert_eq!(class.indexed_source_records, 1);
+    assert_eq!(class.decoded_graphical_source_handles, 1);
+    assert!(class.decoder_dispatch_available);
+    let unsupported = &decoded.evidence.dynamic_classes[&505];
+    assert_eq!(unsupported.dxf_class_name.as_deref(), Some("TCH_DIMENSION2"));
+    assert_eq!(unsupported.is_graphical_entity, Some(true));
+    assert_eq!(unsupported.indexed_source_records, 1);
+    assert_eq!(unsupported.decoded_graphical_source_handles, 0);
+    assert!(!unsupported.decoder_dispatch_available);
     assert!(texts.contains(&"A0   1:500"), "texts={texts:?}");
     assert!(texts.contains(&"(±0.000)"), "texts={texts:?}");
     assert!(texts.contains(&"22.21"), "texts={texts:?}");
@@ -1504,4 +1521,54 @@ fn actual_binary_dwg_reference_curves_and_native_circle_extrusion() {
     assert_eq!(cold.entity(&circle_id), native.entity(&circle_id));
     assert_eq!(cold.revision(), 2);
     assert_eq!(cold.export_checkpoint_json().unwrap(), next);
+}
+
+#[test]
+fn decodes_extended_r2010_class_string_stream() {
+    const CLASSES_SENTINEL: [u8; 16] = [
+        0x8d, 0xa1, 0xc4, 0xb8, 0xc4, 0xa9, 0xf8, 0xc5, 0xc0, 0xdc, 0xf4, 0x5f, 0xe7, 0xcf, 0xb6, 0x8a,
+    ];
+    let mut data = BitWriter::default();
+    let mut strings = BitWriter::default();
+    data.rl(0);
+    data.bs(572);
+    data.rc(0);
+    data.rc(0);
+    data.b(true);
+    for n in 500u16..=572 {
+        data.bs(n);
+        data.bs(0);
+        strings.tu("GenericApplication");
+        strings.tu(&format!("GenericDrawingEntity{n}"));
+        strings.tu(&format!("GENERICCLASS{n}"));
+        data.b(false);
+        data.bs(0x1f2);
+        data.bl(1);
+        data.bs(23);
+        data.bs(6);
+        data.bl(0);
+        data.bl(0);
+    }
+    let length = strings.bit_pos;
+    assert!(length >= 32768);
+    let bitsize = data.bit_pos + length + 33;
+    data.append_bits(&strings);
+    let high = ((length >> 15) as u16).to_le_bytes();
+    let low = (((length & 0x7fff) as u16) | 0x8000).to_le_bytes();
+    for byte in high.into_iter().chain(low) {
+        data.rc(byte);
+    }
+    data.b(true);
+    let mut body = data.finish_bytes();
+    body[0..4].copy_from_slice(&(bitsize as u32).to_le_bytes());
+    let mut framed = CLASSES_SENTINEL.to_vec();
+    framed.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    framed.extend_from_slice(&0u32.to_le_bytes());
+    framed.extend_from_slice(&body);
+    let classes = super::sections::parse_classes(DwgRelease::R2010, 6, &framed);
+    assert_eq!(classes.len(), 73);
+    for n in 500u16..=572 {
+        assert_eq!(classes[&n].dxf_name, format!("GENERICCLASS{n}"));
+        assert!(classes[&n].is_entity);
+    }
 }

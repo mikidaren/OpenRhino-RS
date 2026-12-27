@@ -4,7 +4,7 @@
 use super::{mul_affine, parse_dwg_internal, transform_pt, DwgSourceCurve, IDENTITY_AFFINE};
 use crate::model::{CadDocument, CadEntity, CadError, CadUnits};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 type Affine = [[f64; 4]; 3];
 type Bounds = [f64; 4];
@@ -16,8 +16,32 @@ pub(super) struct DimensionLink {
     pub(super) anonymous_block: u64,
 }
 
+#[derive(Clone, Serialize)]
+pub(super) struct DynamicClassEvidence {
+    pub(super) object_type_code: u16,
+    pub(super) dxf_class_name: Option<String>,
+    pub(super) is_graphical_entity: Option<bool>,
+    /// A mapped decoder is not a completeness or measurement claim.
+    pub(super) decoder_dispatch_available: bool,
+    pub(super) indexed_source_records: usize,
+    pub(super) decoded_graphical_source_handles: usize,
+}
+
+#[derive(Clone, Serialize)]
+pub(super) struct ElevationSource {
+    pub(super) label: String,
+    pub(super) suffix: Option<String>,
+}
+
 #[derive(Default)]
 pub(super) struct SourceGraph {
+    pub(super) header_insunits_code: Option<u16>,
+    pub(super) indexed_object_records: usize,
+    pub(super) unreadable_object_headers: usize,
+    pub(super) decoded_class_table_entries: usize,
+    pub(super) object_types: HashMap<u64, u16>,
+    pub(super) dynamic_classes: BTreeMap<u16, DynamicClassEvidence>,
+    pub(super) elevations: HashMap<u64, ElevationSource>,
     pub(super) dimensions: HashMap<u64, DimensionLink>,
     pub(super) block_handles: HashMap<String, u64>,
     pub(super) members: HashMap<u64, Vec<u64>>,
@@ -67,6 +91,8 @@ impl From<DimensionLink> for DimensionEvidence {
 #[derive(Serialize)]
 pub(super) struct Annotation {
     pub(super) decoded_display_text: String,
+    /// Native decoded TCH_ELEVATION label and suffix, not a certified metric elevation.
+    pub(super) elevation_source: Option<ElevationSource>,
     pub(super) source_local_anchor: [f64; 3],
     pub(super) source_world_anchor: [f64; 3],
     pub(super) source_local_height: f64,
@@ -77,6 +103,8 @@ pub(super) struct Annotation {
 pub(super) struct EvidenceRow {
     pub(super) root_handle_hex: String,
     pub(super) member_handle_hex: String,
+    pub(super) source_entity_type_code: Option<u16>,
+    pub(super) source_dxf_class_name: Option<String>,
     /// Root-to-leaf original decoded INSERT handles, then member handle.
     pub(super) source_handle_path_hex: Vec<String>,
     pub(super) source_layer: String,
@@ -94,6 +122,7 @@ pub enum DwgEvidenceKind {
     All,
     Curves,
     Annotations,
+    Elevations,
     Dimension,
 }
 
@@ -101,6 +130,13 @@ pub enum DwgEvidenceKind {
 pub struct DwgEvidencePage {
     pub(super) schema: &'static str,
     pub(super) source_units: CadUnits,
+    pub(super) indexed_object_records: usize,
+    pub(super) unreadable_object_headers: usize,
+    pub(super) decoded_class_table_entries: usize,
+    pub(super) header_insunits_code: Option<u16>,
+    pub(super) indexed_builtin_dimension_records: usize,
+    pub(super) decoded_builtin_dimension_graph_links: usize,
+    pub(super) dynamic_classes: Vec<DynamicClassEvidence>,
     /// Display configuration only, not source scale or a per-entity dimension measurement.
     pub(super) header_dimlfac: Option<f64>,
     pub(super) header_dimpost: Option<String>,
@@ -286,6 +322,7 @@ impl Query<'_> {
             DwgEvidenceKind::All => false,
             DwgEvidenceKind::Curves => raw_curve.is_none(),
             DwgEvidenceKind::Annotations => !matches!(entity, CadEntity::Text { .. }),
+            DwgEvidenceKind::Elevations => !self.graph.elevations.contains_key(&handle),
             DwgEvidenceKind::Dimension => !factors.iter().any(|f| f.dimension.is_some()),
         } {
             return Ok(());
@@ -304,6 +341,7 @@ impl Query<'_> {
                 bound_points([*position], &matrix),
                 Some(Annotation {
                     decoded_display_text: text.clone(),
+                    elevation_source: self.graph.elevations.get(&handle).cloned(),
                     source_local_anchor: *position,
                     source_world_anchor: transform_pt(*position, &matrix),
                     source_local_height: *height,
@@ -330,9 +368,14 @@ impl Query<'_> {
             .map(|f| f.insert_handle_hex.clone())
             .collect();
         path.push(format!("{handle:x}"));
+        let source_entity_type_code = self.graph.object_types.get(&handle).copied();
         self.rows.push(EvidenceRow {
             root_handle_hex: format!("{root:x}"),
             member_handle_hex: format!("{handle:x}"),
+            source_entity_type_code,
+            source_dxf_class_name: source_entity_type_code
+                .and_then(|k| self.graph.dynamic_classes.get(&k))
+                .and_then(|c| c.dxf_class_name.clone()),
             source_handle_path_hex: path,
             source_layer: layer.to_owned(),
             effective_layer: effective.to_owned(),
@@ -402,6 +445,13 @@ pub fn query_dwg_source_evidence(
     Ok(DwgEvidencePage {
         schema: "tomo.dwg-source-evidence/1",
         source_units: doc.units,
+        indexed_object_records: graph.indexed_object_records,
+        unreadable_object_headers: graph.unreadable_object_headers,
+        decoded_class_table_entries: graph.decoded_class_table_entries,
+        header_insunits_code: graph.header_insunits_code,
+        indexed_builtin_dimension_records: graph.object_types.values().filter(|&&k| (20..=26).contains(&k)).count(),
+        decoded_builtin_dimension_graph_links: graph.dimensions.len(),
+        dynamic_classes: graph.dynamic_classes.values().cloned().collect(),
         header_dimlfac: doc.dim_scale_factor,
         header_dimpost: doc.dim_post.clone(),
         native_dimension_measurements_decoded: false,

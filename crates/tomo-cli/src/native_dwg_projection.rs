@@ -471,6 +471,7 @@ pub(crate) fn project(args: &[String]) -> CliResult<Value> {
             "all" => DwgEvidenceKind::All,
             "curves" => DwgEvidenceKind::Curves,
             "annotations" => DwgEvidenceKind::Annotations,
+            "elevations" => DwgEvidenceKind::Elevations,
             "dimension" => DwgEvidenceKind::Dimension,
             _ => return Err("invalid evidence kind".into()),
         };

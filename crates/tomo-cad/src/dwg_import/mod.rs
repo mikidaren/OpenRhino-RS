@@ -243,6 +243,10 @@ fn parse_dwg_internal(
             measurement: header_info.measurement,
         },
         decoded.source_curves,
-        decoded.evidence,
+        {
+            let mut evidence = decoded.evidence;
+            evidence.header_insunits_code = header_info.insunits_code;
+            evidence
+        },
     ))
 }
