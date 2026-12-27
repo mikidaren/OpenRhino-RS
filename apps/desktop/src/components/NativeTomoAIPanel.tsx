@@ -1,5 +1,6 @@
 import {useEffect, useMemo, useRef, useState} from "react";
 import {drawingProblem,initializeAttachment,type AgentAttachment,type AttachmentOptions} from "../app/nativeTomoAiAttachments";
+import {NativeDwgReferenceInspector,type DwgReferenceSet,type DwgReferenceImage} from "./NativeDwgReferenceInspector";
 import {NativeTomoAIAttachmentCard,attachmentProblemMessage} from "./NativeTomoAIAttachmentCard";
 import type {NativeBatchGhostV2} from "../viewport/nativeBatchGhostV2";
 import type {AppLanguage} from "../i18n";
@@ -28,6 +29,8 @@ export interface AgentRunStatus {
   sourceConflict?:boolean; applyAvailable?:boolean; applyMessage?:string; nativeStatus?:string; planningOutcome?:string; supervisorDecision?:string; supervisorAccepted?:boolean; previewAvailable?:boolean; previewImage?:string; viewportPreview?:NativeBatchGhostV2; viewportMessage?:string;
 }
 export interface NativeTomoAIHost {
+  inspectDwgReference?(attachmentId:string,units?:string):Promise<DwgReferenceSet>;
+  readDwgReferenceImage?(setId:string,sheetId:string):Promise<DwgReferenceImage>;
   modelCatalog?():Promise<GoCatalog>;
   inspectRetainedFloor?(priorRunId?:string):Promise<RetainedFloorReviewInspection>;
   reviewRetainedFloor?(priorRunId:string,selectedReviewer:string):Promise<RetainedFloorReviewResult>;
@@ -175,7 +178,7 @@ export function NativeTomoAIPanel({conversation:c,language}:{conversation:Native
     <div className="native-tomoai__attachments"><button type="button" disabled={(!host?.pickAttachments&&!host?.dropAttachments)||blocked} onClick={()=>host?.pickAttachments?void c.pick():fileInput.current?.click()}>{t("Attach file","添加附件")}</button>
       <input ref={fileInput} type="file" multiple hidden accept=".pdf,.dwg,.dxf,.png,.jpg,.jpeg,.gif,.webp"/>
       <small>{t("PDF, DWG, DXF and images; model files currently use CAD import.","PDF、DWG、DXF、图片；模型文件暂用 CAD 导入。")}</small>
-      {s.attachments.map(item=><NativeTomoAIAttachmentCard key={item.id} attachment={item} language={language} disabled={blocked} edit={patch=>c.editAttachment(item.id,patch)} remove={()=>void c.removeAttachment(item.id)} dwgArchitecture={soleDwg&&(s.settings.mode==="quick"||host?.dwgProfessionalAvailable===true)?{enabled:!!dwgConcept,setEnabled:enabled=>{if(!enabled&&item.sourceUnits==="Unitless")c.editAttachment(item.id,{units:undefined});c.edit({grants:{...s.settings.grants,images:enabled,derivedText:enabled}});}}:undefined}/>)}
+      {s.attachments.map(item=><div key={item.id}><NativeTomoAIAttachmentCard attachment={item} language={language} disabled={blocked} edit={patch=>c.editAttachment(item.id,patch)} remove={()=>void c.removeAttachment(item.id)} dwgArchitecture={soleDwg&&(s.settings.mode==="quick"||host?.dwgProfessionalAvailable===true)?{enabled:!!dwgConcept,setEnabled:enabled=>{if(!enabled&&item.sourceUnits==="Unitless")c.editAttachment(item.id,{units:undefined});c.edit({grants:{...s.settings.grants,images:enabled,derivedText:enabled}});}}:undefined}/>{item.kind==="dwg"&&host?.inspectDwgReference&&host.readDwgReferenceImage&&<NativeDwgReferenceInspector attachment={item} disabled={blocked} language={language} inspect={host.inspectDwgReference} readImage={host.readDwgReferenceImage}/>}</div>)}
     </div>
     <details><summary>{t("Model and source permissions","模型与资料权限")} · {s.settings.grants.text?t("Approved","已授权"):t("Not authorized","未授权")}</summary><fieldset>{(["text","images","derivedText","publicResearch","supervisorReview"] as const).filter(key=>(key!=="supervisorReview"||s.settings.mode==="professional")&&(!soleDwg||key!=="images"&&(!dwgConcept||key!=="derivedText"))).map(key=><label key={key}><span>{key==="text"?t("Send prompt to configured model","将请求发送给已配置模型"):key==="images"?t("Send selected reference images","发送所选参考图片"):key==="derivedText"?t("Send derived drawing text and coordinates (not raw drawing)","发送图纸派生文字及坐标（不发送原始图纸）"):key==="publicResearch"?t("Allow public research","允许公开资料检索"):t("Allow configured supervisor to review approved sources and actual native previews","允许已配置监督 Agent 审核已授权资料")}</span><input type="checkbox" checked={s.settings.grants[key]} disabled={blocked} onChange={e=>c.edit({grants:{...s.settings.grants,[key]:e.target.checked}})}/></label>)}</fieldset></details>
     {c.selectionIssue&&<small role="status">{t("Selected edits require Quick mode, one loose native body, no attachments, and only text permission.","当前选择编辑需要快速模式、一个独立原生实体、不带附件、仅授权文字。")}</small>}

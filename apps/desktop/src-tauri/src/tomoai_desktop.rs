@@ -50,6 +50,26 @@ pub(crate) async fn tomoai_desktop_attach(
     blocking(move || host(&app)?.attach(request)).await
 }
 #[tauri::command]
+pub(crate) async fn tomoai_desktop_inspect_dwg_reference(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    attachment_id: String,
+    units: Option<String>,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.inspect_dwg_reference(&attachment_id, units.as_deref())).await
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_inspect_dwg_reference_image(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    set_id: String,
+    sheet_id: String,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.inspect_dwg_reference_image(&set_id, &sheet_id)).await
+}
+#[tauri::command]
 pub(crate) async fn tomoai_desktop_forget_attachment(
     app: AppHandle,
     window: tauri::WebviewWindow,
