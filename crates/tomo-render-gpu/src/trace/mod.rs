@@ -33,10 +33,20 @@ fn refract(d: Vec3, n: Vec3, entering: bool) -> Option<Vec3> {
     let discriminant = 1. - eta * eta * (1. - c * c);
     (discriminant >= 0.).then(|| eta * d + (eta * c - discriminant.sqrt()) * n)
 }
-fn encode(x: Vec3) -> Vec3 {
+fn sunlight(sun: Vec3) -> Vec3 {
+    let day = ((sun.z - 0.06) / 0.61).clamp(0., 1.);
+    Vec3::new(1.48, 0.73, 0.34).lerp(Vec3::new(1.32, 1.25, 1.16), day)
+}
+fn encode(x: Vec3, settings: &[f32; 8]) -> Vec3 {
+    let x = x * Vec3::from_slice(settings);
     let film = x * (2.51 * x + Vec3::splat(0.03))
         / (x * (2.43 * x + Vec3::splat(0.59)) + Vec3::splat(0.14));
-    film.clamp(Vec3::ZERO, Vec3::ONE).powf(1. / 2.2)
+    let y = film.clamp(Vec3::ZERO, Vec3::ONE);
+    let luma = y.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+    let color = Vec3::splat(luma).lerp(y, settings[5]);
+    ((color - 0.18) * settings[4] + 0.18)
+        .clamp(Vec3::ZERO, Vec3::ONE)
+        .powf(1. / 2.2)
 }
 struct Pixel {
     radiance: Vec3,
@@ -48,6 +58,7 @@ struct Pixel {
 const HALO: usize = 5;
 #[wasm_bindgen]
 pub struct Still {
+    atmosphere: [f32; 8],
     scene: Scene,
     atlas: Vec<u8>,
     tiles: Vec<f32>,
@@ -264,9 +275,8 @@ impl Still {
     pub fn new(vertices: &[f32], sky: Vec<u8>, stride: usize, params: &[f32]) -> Self {
         let inverse = Mat4::from_cols_slice(&params[..16]);
         let sun = Vec3::from_slice(&params[16..]);
-        let day = ((sun.z - 0.06) / 0.61).clamp(0., 1.);
-        let sun_color = Vec3::new(1.48, 0.73, 0.34).lerp(Vec3::new(1.32, 1.25, 1.16), day);
         Self {
+            atmosphere: [1., 1., 1., 1., 1., 1., 0., 0.],
             scene: Scene::new(vertices),
             atlas: vec![],
             tiles: vec![],
@@ -275,7 +285,7 @@ impl Still {
             stride,
             inverse,
             sun,
-            sun_color,
+            sun_color: sunlight(sun),
             exposure: params[19],
             visible: params[20] > 0.,
             clay: params.get(28).copied().unwrap_or_default() > 0.,
@@ -285,6 +295,10 @@ impl Still {
             focus: params[24],
             forward: Vec3::from_slice(&params[25..]),
         }
+    }
+    pub fn grade(&mut self, settings: &[f32]) {
+        self.atmosphere.copy_from_slice(settings);
+        self.sun_color = settings[3] * sunlight(self.sun);
     }
     pub fn textures(&mut self, tiles: Vec<f32>, atlas: Vec<u8>) {
         self.tiles = tiles;
@@ -326,8 +340,12 @@ impl Still {
                         }
                     }
                 }
+                let a = &self.atmosphere;
+                let haze = a[7] * (1. - (-c.depth * a[6]).exp());
+                let color = encode(sum / total, a);
+                let sky = encode(Vec3::new(0.68, 0.74, 0.82) * self.exposure, a);
                 out.extend(
-                    (encode(sum / total) * 255.)
+                    (color.lerp(sky, haze) * 255.)
                         .to_array()
                         .map(|v| v.round() as u8),
                 );
@@ -336,6 +354,24 @@ impl Still {
         }
         out
     }
+}
+
+#[test]
+fn grading_is_snapshot_local_and_reversible() {
+    let mut params = Mat4::IDENTITY.to_cols_array().to_vec();
+    params.extend([0., 0., 1., 1., 1., 4., 4., 0., 10., 0., 0., 1.]);
+    let mut still = Still::new(&[], vec![60, 22, 10, 255], 1, &params);
+    let direct = still.sun_color;
+    let original = still.atmosphere;
+    let neutral = encode(Vec3::new(0.4, 0.2, 0.1), &original);
+    assert!(neutral.x > neutral.z);
+    still.grade(&[1., 1., 1., 0., 1., 0., 0.1, 0.6]);
+    let mono = encode(Vec3::new(0.4, 0.2, 0.1), &still.atmosphere);
+    assert_eq!(mono.x, mono.z);
+    assert_eq!(still.sun_color, Vec3::ZERO);
+    still.grade(&original);
+    assert_eq!(still.sun_color, direct);
+    assert_eq!(encode(Vec3::new(0.4, 0.2, 0.1), &still.atmosphere), neutral);
 }
 
 #[test]

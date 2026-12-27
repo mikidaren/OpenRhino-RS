@@ -1,3 +1,5 @@
+import { neutral } from "./atmosphere";
+import { AtmospherePanel } from "./AtmospherePanel";
 import {FinishEditor} from "../tomoAsset/FinishEditor";
 import {fullMeshes,type Context} from "../tomoAsset/workspace";
 import { Batch } from "./Batch";
@@ -75,6 +77,9 @@ export default function RenderPane({
   const [asset,selectAsset]=useState<{asset:string;zone:number;id:string}>();
   const [hit, select] = useState<Hit>();
   const [scope, applyTo] = useState("shared");
+  const [atmosphere, grade] = useState(neutral);
+  const metres = assetContext?.unit ?? 1;
+  useEffect(() => studio?.setAtmosphere(atmosphere, metres), [studio, atmosphere, metres]);
   const [params, set] = useState(defaults);
   const [width, size] = useState(1920);
   const down = useRef([0, 0]);
@@ -154,6 +159,7 @@ export default function RenderPane({
           target,
           render: { ...settings, sky, visible },
           quality: trace,
+          atmosphere,
           canvas: canvas.current!,
         };
       },
@@ -168,6 +174,7 @@ export default function RenderPane({
       apply(v, duration) {
         const r = v.render;
         const next = { ...params };
+        if (enabled(v, "render")) grade(v.scene?.atmosphere ?? neutral);
         if (enabled(v, "quality") && v.scene?.quality !== undefined) setTrace(v.scene.quality);
         if (r && enabled(v, "render")) Object.assign(next, { ev: r.ev, focus: r.focus, aperture: r.aperture });
         if (r && enabled(v, "sun")) Object.assign(next, { altitude: r.altitude, azimuth: r.azimuth });
@@ -183,7 +190,7 @@ export default function RenderPane({
     return () => {
       render.current = null;
     };
-  }, [studio, render, params, sync, split, sky, visible, trace]);
+  }, [studio, render, atmosphere, params, sync, split, sky, visible, trace]);
   const [percent, progress] = useState<number | null>(null);
   const job = useRef<AbortController>();
   useEffect(() => () => job.current?.abort(), []);
@@ -352,6 +359,13 @@ export default function RenderPane({
                 {slider(t("高度角 °", "Altitude °"), "altitude", 3, 87)}
                 {slider(t("方位角 °", "Azimuth °"), "azimuth", -180, 180)}
                 <SkyControls zh={zh} />
+                <AtmospherePanel zh={zh} value={atmosphere} edit={grade}
+                  apply={({sky, atmosphere, ...sun}) => {
+                    set(old => ({...old, ...sun}));
+                    grade(atmosphere);
+                    restoreEnvironment({sky, visible});
+                  }}
+                />
               </>
             )}
             {panel === "camera" && (

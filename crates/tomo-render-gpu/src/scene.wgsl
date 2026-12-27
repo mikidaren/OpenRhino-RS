@@ -9,6 +9,8 @@ struct Scene {
 @group(1) @binding(3) var pcf: sampler_comparison;
 @group(1) @binding(4) var surfaces: texture_3d<f32>;
 @group(1) @binding(5) var finishes: texture_2d<f32>;
+struct Atmosphere { balanceSun: vec4f, gradeFog: vec4f }
+@group(1) @binding(6) var<uniform> air: Atmosphere;
 struct Vertex {
     @builtin(position) clip: vec4f,
     @location(0) pos: vec3f,
@@ -32,9 +34,11 @@ fn hdri(d: vec3f)->vec3f {
     return 8*e*e;
 }
 fn film(c:vec3f)->vec3f {
-    let x=max(c*scene.eye.w,vec3f(0.0));
+    let x=max(c*scene.eye.w*air.balanceSun.rgb,vec3f(0.0));
     let y=clamp(x*(2.51*x+vec3f(0.03))/(x*(2.43*x+vec3f(0.59))+vec3f(0.14)),vec3f(0.0),vec3f(1.0));
-    return pow(y,vec3f(scene.options.z));
+    let luma=dot(y,vec3f(0.2126,0.7152,0.0722));
+    let graded=(mix(vec3f(luma),y,air.gradeFog.y)-0.18)*air.gradeFog.x+0.18;
+    return pow(clamp(graded,vec3f(0),vec3f(1)),vec3f(scene.options.z));
 }
 @fragment fn background(@builtin(position) p:vec4f)->@location(0) vec4f {
     let q=scene.inverse*vec4f((p.xy/scene.options.xy-0.5)*vec2f(2,-2),0.5,1.0);
@@ -73,6 +77,11 @@ fn localReflection(p:vec3f,n:vec3f,r:vec3f,sky:vec3f)->vec3f {
     return sky*(1.0-hit.a)+hit.rgb*scene.irradiance.rgb;
 }
 @fragment fn shade(v:Vertex,@builtin(front_facing) front:bool)->@location(0) vec4f {
+    let surface=illuminate(v,front);
+    let haze=air.gradeFog.w*(1.0-exp(-distance(scene.eye.xyz,v.pos)*air.gradeFog.z));
+    return vec4f(mix(surface.rgb,film(vec3f(0.68,0.74,0.82)),haze),surface.a);
+}
+fn illuminate(v:Vertex,front:bool)->vec4f {
     let n=normalize(select(-v.normal,v.normal,front));
     let l=scene.sun.xyz;
     let view=normalize(scene.eye.xyz-v.pos);
@@ -85,7 +94,7 @@ fn localReflection(p:vec3f,n:vec3f,r:vec3f,sky:vec3f)->vec3f {
     let d=0.65/2048.0;
     let visibility=0.25*(textureSampleCompare(shadow,pcf,st+vec2f(d,d),biasDepth)+textureSampleCompare(shadow,pcf,st+vec2f(-d,d),biasDepth)+textureSampleCompare(shadow,pcf,st+vec2f(d,-d),biasDepth)+textureSampleCompare(shadow,pcf,st-vec2f(d,d),biasDepth));
     let daylight=smoothstep(0.06,0.67,l.z);
-    let sunlight=mix(vec3f(1.48,0.73,0.34),vec3f(1.32,1.25,1.16),daylight);
+    let sunlight=air.balanceSun.w*mix(vec3f(1.48,0.73,0.34),vec3f(1.32,1.25,1.16),daylight);
     let direct=sunlight*nl*visibility;
     var base=v.base.rgb;
     let clay=scene.presentation.x>0.5 && v.base.a>=0.999;

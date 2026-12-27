@@ -9,6 +9,7 @@ pub struct Renderer {
     device: Device,
     queue: Queue,
     frame: Buffer,
+    atmosphere: Buffer,
     view: Vec<BindGroup>,
     images: Vec<BindGroup>,
     field: Texture,
@@ -183,8 +184,11 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, webgpu: bool) -> Result<Re
     let (device, queue) = adapter
         .request_device(
             &DeviceDescriptor {
-                required_limits: Limits::downlevel_webgl2_defaults()
-                    .using_resolution(adapter.limits()),
+                // Every pass writes a single color target, including accumulation.
+                required_limits: Limits {
+                    max_color_attachments: 1,
+                    ..Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
+                },
                 ..Default::default()
             },
             None,
@@ -248,7 +252,14 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, webgpu: bool) -> Result<Re
         usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
         view_formats: &[],
     });
+    let atmosphere = device.create_buffer(&BufferDescriptor {
+        label: Some("White balance, sun and aerial perspective"),
+        size: 32,
+        usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
     let mut r = Renderer {
+        atmosphere,
         field,
         light_matrix: None,
         accumulate,
@@ -287,6 +298,11 @@ fn clear(view: &TextureView) -> Option<RenderPassDepthStencilAttachment<'_>> {
 }
 #[wasm_bindgen]
 impl Renderer {
+    pub fn grade(&self, settings: &[f32]) {
+        self.queue
+            .write_buffer(&self.atmosphere, 0, bytemuck::cast_slice(settings));
+    }
+
     pub fn environment(&mut self, width: u32, height: u32, pixels: &[u8], atlas: &[u8]) {
         let sky = super::skylight(width as usize, height as usize, pixels);
         self.queue
@@ -358,7 +374,7 @@ impl Renderer {
             .iter()
             .enumerate()
             .map(|(i, p)| {
-                let rows: Vec<_> = entries
+                let mut rows: Vec<_> = entries
                     .iter()
                     .take(if i == 0 { 2 } else { 6 })
                     .enumerate()
@@ -367,6 +383,10 @@ impl Renderer {
                         resource: x.clone(),
                     })
                     .collect();
+                rows.push(BindGroupEntry {
+                    binding: 6,
+                    resource: self.atmosphere.as_entire_binding(),
+                });
                 d.create_bind_group(&BindGroupDescriptor {
                     label: None,
                     layout: &p.get_bind_group_layout(1),
