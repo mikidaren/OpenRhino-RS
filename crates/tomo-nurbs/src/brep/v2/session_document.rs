@@ -17,7 +17,9 @@ use std::{
     sync::Arc,
 };
 
-const MAX_ROWS: usize = 32_768;
+// The root batch and its layers, materials and block records must fit
+// together in both live admission and the checkpoint reader.
+const MAX_ROWS: usize = super::MAX_IMPORT_BATCH_BODIES + 32_768;
 const MAX_LINKS: usize = 131_072;
 const MAX_TREE_DEPTH: usize = 64;
 const MAX_TEXT_BYTES: usize = 4 * 1024 * 1024;
@@ -259,7 +261,7 @@ fn named_rows<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     impl<'de, T: Deserialize<'de>> Visitor<'de> for Rows<T> {
         type Value = Vec<T>;
         fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("an array of at most 32768 named document records")
+            write!(f, "an array of at most {MAX_ROWS} named document records")
         }
         fn visit_seq<A: SeqAccess<'de>>(
             self,
