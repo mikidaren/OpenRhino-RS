@@ -1,3 +1,5 @@
+const FINISH_SIDE: usize = 512;
+const FINISH_BYTES: usize = FINISH_SIDE * FINISH_SIDE * 4;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod field;
 #[cfg(any(test, target_arch = "wasm32"))]

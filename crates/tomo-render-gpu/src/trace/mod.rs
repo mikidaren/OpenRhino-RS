@@ -2,6 +2,7 @@
 //! Each strip is deterministic, including the reconstruction filter's halo.
 mod bvh;
 mod passes;
+use super::{FINISH_BYTES, FINISH_SIDE};
 use bvh::Scene;
 use glam::{Mat4, Vec3};
 use std::f32::consts::{PI, TAU};
@@ -127,8 +128,8 @@ impl Still {
         } else {
             (p.y, p.z)
         };
-        let pixel = |x: f32| ((x / metres).rem_euclid(1.) * 511.).round() as usize;
-        let offset = 4 * ((slot / 4 * 512 + pixel(-v)) * 2048 + slot % 4 * 512 + pixel(u));
+        let pixel = |x: f32| ((x / metres).rem_euclid(1.) * (FINISH_SIDE - 1) as f32).round() as usize;
+        let offset = slot * FINISH_BYTES + 4 * (pixel(-v) * FINISH_SIDE + pixel(u));
         let linear = |i: usize| {
             let x = self.atlas[offset + i] as f32 / 255.;
             if x <= 0.04045 {
@@ -436,16 +437,23 @@ fn finishes_use_model_metres_on_walls_and_floors() {
         vertices.extend([x, y, 1., 0., 0., -1., 1., 1., 1., 1., 0., 0.5]);
     }
     let mut still = Still::new(&vertices, vec![100, 40, 20, 255], 1, &params);
-    let mut atlas = vec![0; 2048 * 1536 * 4];
-    atlas[(512 * 2048 + 512) * 4] = 255;
-    still.textures(vec![5., 2.], atlas);
+    let mut atlas = vec![0; 17 * FINISH_BYTES];
+    let slots = [(0, Vec3::X), (5, Vec3::Y), (12, Vec3::Z), (16, Vec3::ONE)];
+    for (slot, color) in slots {
+        let start = slot * FINISH_BYTES;
+        atlas[start..start + 3].copy_from_slice(&(color * 255.).to_array().map(|c| c as u8));
+    }
+    still.textures(vec![0., 2.], atlas);
     let face = still.scene.cast(Vec3::ZERO, Vec3::Z).unwrap().face;
-    assert_eq!(still.albedo(face, Vec3::new(-2., 2., 1.), Vec3::Z), Vec3::X);
-    assert_eq!(still.albedo(face, Vec3::new(2., 1., -2.), Vec3::Y), Vec3::X);
-    assert_eq!(
-        still.albedo(face, Vec3::new(1., 0., 1.), Vec3::Z),
-        Vec3::ZERO
-    );
+    for (slot, expected) in slots {
+        still.tiles[0] = slot as f32;
+        assert_eq!(still.albedo(face, Vec3::new(-2., 2., 1.), Vec3::Z), expected);
+        assert_eq!(still.albedo(face, Vec3::new(2., 1., -2.), Vec3::Y), expected);
+        assert_eq!(
+            still.albedo(face, Vec3::new(1., 0., 1.), Vec3::Z),
+            Vec3::ZERO
+        );
+    }
 }
 
 #[test]
