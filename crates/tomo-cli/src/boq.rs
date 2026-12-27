@@ -476,6 +476,7 @@ fn report_csv(r: &BoqReport) -> CliResult<String> {
 }
 
 pub(crate) fn run(args: &[String]) -> CliResult<Value> {
+    if args.iter().any(|arg|arg=="--workbench") {return crate::workbench_quantity_cli::run(args,"boq");}
     let usage="usage: tomo3d boq CHECKPOINT [--entity-id ID ...] [--require-complete] [--format json|csv] [--out NEW.json|NEW.csv]";
     let (file, flags) = args
         .split_first()

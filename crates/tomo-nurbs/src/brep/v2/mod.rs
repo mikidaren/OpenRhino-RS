@@ -27,6 +27,7 @@ mod deterministic_curve_angles;
 pub mod validate;
 
 pub mod measure;
+pub mod workbench_quantities;
 pub mod scene_bvh;
 pub mod projection;
 pub mod spatial_bounds;

@@ -89,6 +89,7 @@ export interface ArchInspectorProps {
   selectedBlock?: { name: string; instanceId: string; instanceCount: number; memberCount: number } | null;
   /** Read-only kernel properties are requested only for a minted whole-body pick. */
   inspectExactMass?: InspectExactMass;
+  nativeQuantityPanel?: React.ReactNode;
   exactV2Selection?: {
     intent: "body" | "subObject";
     pick: InspectorPickV2;
@@ -880,6 +881,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
           </div>
         </section>
       )}
+      {props.nativeQuantityPanel}
       {!exactKind && exactMultiCount === 0 && subObject && (
         <section style={S.subCard} aria-label={tr("arch.subObject", "Sub-object selection")}>
           <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "8px" }}>

@@ -447,7 +447,7 @@ fn checked_placement(placement: RigidPlacement) -> Result<RigidPlacement> {
     Ok(placement)
 }
 
-fn distance(start: Vec3, end: Vec3) -> Result<f64> {
+pub(super) fn distance(start: Vec3, end: Vec3) -> Result<f64> {
     let d = end - start;
     let metres = d.x.hypot(d.y).hypot(d.z);
     if [start.x, start.y, start.z, end.x, end.y, end.z, metres]

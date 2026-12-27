@@ -25,6 +25,7 @@ import { useInteractiveCommandInput } from "./app/commands/dispatch/useInteracti
 import { createSubdCommandOperations } from "./app/commands/dispatch/createSubdCommandOperations";
 import { createSelectionCommandOperations } from "./app/commands/dispatch/createSelectionCommandOperations";
 import { beginCommandLineLease, useCommandDispatch } from "./app/commands/useCommandDispatch";
+import {useExactQuantityWorkbenchV2} from "./app/useExactQuantityWorkbenchV2";
 import { useMake2dWorkbenchB1 } from "./app/useMake2dWorkbenchB1";
 import { runParsedCommandV2 } from "./app/commands/dispatch/runParsedCommandV2";
 import { runNewDocumentCommand } from "./app/commands/dispatch/runNewDocumentCommand";
@@ -3727,8 +3728,9 @@ export default function App() {
   // Explicit primitive creation is already authorized; an interactive
   // point picker has not committed anything and does not block Save.
   const make2dDrawing=useMake2dWorkbenchB1({exactV2,exactPicks,documentStore,rhinoOptionsRef,renderCamera,clippingPlaneRef,clippingSectionsRef,selectedClippingSectionIdRef,selectedMeshIdsRef,selectedCurveIdsRef,projectNameRef,lang,log});
+  const quantities=useExactQuantityWorkbenchV2({exactV2,exactPicks,documentStore,units:rhinoOptions.units,selectedMeshIdsRef,selectedCurveIdsRef,lang,log,exactAngle});
   const executeParsed = useCallback(async (parsed: ParsedCommand, ownsAiSession?: () => boolean): Promise<void> => {
-    const drawing=make2dDrawing.route(parsed,ownsAiSession);if(drawing)return drawing;
+    const drawing=make2dDrawing.route(parsed,ownsAiSession);if(drawing)return drawing; const quantity=quantities.route(parsed,ownsAiSession);if(quantity)return quantity;
     if (routeRhinoZoom(parsed,viewportInteractionProfile(),cameraActionRef.current,log,ownsAiSession)) return;
     return runParsedCommandV2({
     documentStore, rhinoOptionsRef, setSelectedMeshIds, setSelectedCurveIds, selectedMeshIdsRef,
@@ -3851,7 +3853,7 @@ export default function App() {
       },
       project: (text, token) => runRawProjectCommand({
         rhinoOptionsRef, sceneMeshesRef, archPropsMapRef, subdCagesRef, blockObjectMapRef,
-        log, saveTomo3DProject, triggerOpenProject,
+        log, saveTomo3DProject, triggerOpenProject, onExactTakeoff:quantities.open,
       }, text, token.toLowerCase()),
       extension: (text, token) => runRawExtensionCommand({
         graphRef, documentStore, rhinoOptionsRef, setLastCommand, log, applySunStudyCommand,
@@ -3864,7 +3866,7 @@ export default function App() {
     [commit, dispatchExact, readWall, cancelEdgeFilter, applySunStudyCommand, exactEligible, exactV2,
       executeParsed, handleLayerStateCommand, handlePluginCommand, log, repeatLast, saveTomo3DProject,
       applyTomo3DProject,beginDocumentIntent,exactEditSubmitting,isTauri,refuseSaveDuringExplicitEdit,
-      triggerOpenProject, triggerImportGh, documentStore, restoreAutosave, rhinoOptionsRef],
+      triggerOpenProject, triggerImportGh, documentStore, restoreAutosave, rhinoOptionsRef, quantities.open],
   );
 
   const executeRaw = useCommandDispatch({
@@ -5463,7 +5465,7 @@ export default function App() {
           >
             <AssetPanels zh={lang==="zh-CN"} ctx={assetContext} strip={interactionProfile==="sketchup"} selection={()=>[selectedRender,exactPicks.get(),documentStore.getKernelReadProjectionV2()]}/>
             {interactionProfile==="sketchup"&&namedViews.length>0&&<SceneTabs api={scenes}/>}
-            {exactPanel}{exactContour.ui}{make2dDrawing.panel}
+            {exactPanel}{exactContour.ui}{make2dDrawing.panel}{quantities.panel}
             {loft.panel}
             {edgeFilter.panel}
             {revolveUI.panel}
@@ -5927,7 +5929,7 @@ export default function App() {
               {visibleDockTab==="materials"&&(nativePalette||curveLayerPalette)?<RhinoMaterials api={nativeMaterials} layerOnly={curveLayerPalette} zh={lang==="zh-CN"} render={()=>setDisplayMode("rendered")}/>:
               (visibleDockTab === "properties" || visibleDockTab === "materials") && (
                 <Suspense fallback={null}>
-                <ExactArchInspector section={visibleDockTab === "materials" ? "materials" : undefined} inspectExactMass={inspectExactMass} selectionSource={exactPicks} readView={readV2}
+                <ExactArchInspector section={visibleDockTab === "materials" ? "materials" : undefined} inspectExactMass={inspectExactMass} quantityScope={quantities.inspect} selectionSource={exactPicks} readView={readV2}
                   language={lang}
                   selectedMeshes={selectedRender}
                   subdCages={subdCagesRef.current}
