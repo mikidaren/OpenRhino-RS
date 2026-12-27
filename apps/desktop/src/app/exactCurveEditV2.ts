@@ -115,7 +115,7 @@ export type ExactCornerCurveV2=Readonly<{
   point:XYZ;
 }>;
 export type ExactCornerCommandV2=Readonly<{type:"curve_edit";edits:readonly [{
-  incoming:string;outgoing:string;connector:string;chart:Chart;extend:boolean;
+  incoming:string;outgoing:string;connector:string;chart:Chart;extend:boolean;connector_only?:true;
 }&({operation:"fillet_2d_directed";radius:number;engineering?:true;reverse_incoming?:true;reverse_outgoing?:true;retained_picks?:readonly [XYZ,XYZ]}|{operation:"chamfer_2d_directed";first_setback:number;second_setback:number;retained_picks:readonly [XYZ,XYZ]})]}>;
 
 export function updateExactCornerOptionsV2(name:ExactPickedCornerNameV2,previous:ExactCornerOptionsV2,
@@ -162,7 +162,7 @@ export function planExactPickedCornerV2(name:ExactPickedCornerNameV2,opts:ExactC
     a:ExactCornerCurveV2,b:ExactCornerCurveV2,chartInput:Chart,connector:string):ExactCornerPlanV2{
   const refused=(reason:string):ExactCornerPlanV2=>({kind:"rejected",reason});
   if(opts.join)return refused("Join=Yes needs a native mixed-curve join");
-  if(!opts.trim)return refused("Trim=No needs a native connector-only edit");
+  const publication=opts.trim?{}:{connector_only:true as const};
   if(a.cache.entityId===b.cache.entityId)return refused(
     a.cache.representation==="line"&&b.cache.representation==="line"?"pick two distinct lines":"pick two distinct curves");
   if(!id(connector)||connector===a.cache.entityId||connector===b.cache.entityId)return refused("invalid connector identity");
@@ -172,7 +172,7 @@ export function planExactPickedCornerV2(name:ExactPickedCornerNameV2,opts:ExactC
       if(!analytic(a)||!analytic(b))return refused("pick a straight line or a circular arc");
       return {kind:"ready",command:{type:"curve_edit",edits:[{operation:"fillet_2d_directed",
         incoming:a.cache.entityId,outgoing:b.cache.entityId,connector,chart:chartInput,extend:false,
-        radius:opts.first,retained_picks:[{...a.point},{...b.point}]}]}};
+        radius:opts.first,retained_picks:[{...a.point},{...b.point}],...publication}]}};
     }
     if(a.cache.representation!=="line"||b.cache.representation!=="line")return refused("pick a straight line or a circular arc");
     const pair=filletLinePair(a.cache,b.cache);
@@ -182,10 +182,10 @@ export function planExactPickedCornerV2(name:ExactPickedCornerNameV2,opts:ExactC
     const first=signA<0,second=signB<0;
     return {kind:"ready",command:{type:"curve_edit",edits:[{operation:"fillet_2d_directed",
       incoming:(first?a:b).cache.entityId,outgoing:(first?b:a).cache.entityId,connector,chart:chartInput,extend:true,
-      radius:opts.first,engineering:true,...(first===second?(first?{reverse_outgoing:true}:{reverse_incoming:true}):{})}]}};
+      radius:opts.first,engineering:true,...publication,...(first===second?(first?{reverse_outgoing:true}:{reverse_incoming:true}):{})}]}};
   }
   if(a.cache.representation!=="line"||b.cache.representation!=="line")return refused("pick two straight lines");
   return {kind:"ready",command:{type:"curve_edit",edits:[{operation:"chamfer_2d_directed",
     incoming:a.cache.entityId,outgoing:b.cache.entityId,connector,chart:chartInput,extend:true,
-    retained_picks:[{...a.point},{...b.point}],first_setback:opts.first,second_setback:opts.second}]}};
+    retained_picks:[{...a.point},{...b.point}],first_setback:opts.first,second_setback:opts.second,...publication}]}};
 }

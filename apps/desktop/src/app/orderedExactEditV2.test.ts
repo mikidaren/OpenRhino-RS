@@ -115,26 +115,47 @@ describe("Rhino ordered exact commands",()=>{
     f.tool.pick(hit("a"),v(3,2,8));f.tool.pick(hit("a"),v(3,9,3));f.tool.pick(hit("a"),v(3,9,3));
     await f.tool.finish();expect(f.execute.mock.calls[0][1]).toMatchObject({edits:[{curve:"a",pick:[-2,3],additional_picks:[[5,-2]]}]});
   });
-  it("sends the actual native conic hits even when two trim segments project to one chart point",async()=>{
+  it.each(["conic_polyline","nurbs_polyline"] as const)(
+    "sends the actual native %s Trim hits even when opposite sides share one chart point",async representation=>{
     const stage=vi.fn<NonNullable<Parameters<typeof createOrderedExactEditV2>[0]["trimPreview"]>["peek"]>(async()=>undefined);
-    const f=fixture([],undefined,{peek:stage,paint:vi.fn()},id=>id==="arc"?
-      {entityId:id,representation:"conic_polyline",placement:frame,positions:[[0,0,0],[0,2,4]]}:undefined);
-    const cut=hit("blade"),arc=hit("arc"),front=v(8,6,7),back=v(-2,6,7);
+    const placement={origin:v(-2,4,7),x_axis:v(1,0,0),y_axis:v(0,1,0),normal:v(0,0,1)};
+    const positions=representation==="nurbs_polyline"?
+      [[0,0,0],[10,0,0],[10,4,0],[0,4,0],[0,0,0]] as const:
+      [[0,2,0],[5,-3,0],[10,2,0],[5,7,0],[0,2,0]] as const;
+    const f=fixture([],undefined,{peek:stage,paint:vi.fn()},id=>id==="target"?
+      {entityId:id,representation,placement,positions}:undefined);
+    const cut=hit("blade"),target=hit("target"),front=v(8,6,7),back=v(-2,6,7);
     f.tool.start("Trim","","m",frame);
     f.tool.pick(cut);
     await f.tool.finish();
-    f.tool.hoverTrim(arc,front);
+    const edit={operation:"trim_picked",curve:"target",cutters:["blade"],chart:frame,pick:[2,2],output_prefix:"fresh1:0"};
+    for(const world of [front,back]){
+      f.tool.hoverTrim(target,world);
+      await f.tool.settled();
+      expect(stage.mock.calls[stage.mock.calls.length-1]?.[1]).toEqual({type:"curve_edit",edits:[{...edit,world_picks:[world]}]});
+    }
+    f.tool.pick(target,front);
+    f.tool.pick(target,back);
     await f.tool.settled();
-    expect(stage.mock.calls[0]?.[1]).toMatchObject({edits:[{
-      operation:"trim_picked",curve:"arc",cutters:["blade"],pick:[2,2],world_picks:[front],
-    }]});
-    f.tool.pick(arc,front);
-    f.tool.pick(arc,back);
+    const command={type:"curve_edit",edits:[{...edit,additional_picks:[[2,2]],world_picks:[front,back]}]};
+    expect(stage.mock.calls[stage.mock.calls.length-1]?.[1]).toEqual(command);
+    expect(f.execute).not.toHaveBeenCalled();
     await f.tool.finish();
-    expect(f.execute).toHaveBeenCalledTimes(1);
-    expect(f.execute.mock.calls[0][1]).toMatchObject({edits:[{
-      operation:"trim_picked",curve:"arc",cutters:["blade"],pick:[2,2],additional_picks:[[2,2]],world_picks:[front,back],
-    }]});
+    expect(f.execute.mock.calls).toEqual([[{documentId:"d",revision:4},command]]);
+  });
+  it("keeps the ordinary in-plane line Trim on its original UV route",async()=>{
+    const chart={origin:v(0,0,0),x_axis:v(1,0,0),y_axis:v(0,1,0),normal:v(0,0,1)};
+    const stage=vi.fn<NonNullable<Parameters<typeof createOrderedExactEditV2>[0]["trimPreview"]>["peek"]>(async()=>undefined);
+    const f=fixture([],undefined,{peek:stage,paint:vi.fn()},id=>id==="rail"?
+      {entityId:id,representation:"line",placement:chart,positions:[[0,0,0],[4,0,0]]}:undefined);
+    const target=hit("rail"),world=v(3,0,0);
+    f.tool.start("Trim","","m",chart);f.tool.pick(hit("blade"));await f.tool.finish();
+    f.tool.hoverTrim(target,world);await f.tool.settled();
+    const command={type:"curve_edit",edits:[{operation:"trim_picked",curve:"rail",cutters:["blade"],
+      chart,pick:[3,0],output_prefix:"fresh1:0"}]};
+    expect(stage.mock.calls[stage.mock.calls.length-1]?.[1]).toEqual(command);
+    f.tool.pick(target,world);await f.tool.finish();
+    expect(f.execute.mock.calls).toEqual([[{documentId:"d",revision:4},command]]);
   });
   it("extends the actual picked end of an edge-on curve immediately after boundary selection",async()=>{
     for(const representation of ["line","conic_polyline"] as const){

@@ -244,3 +244,172 @@ fn authored_mixed_join_replays_fixed_arc_poles_and_different_weights() {
     assert_eq!(bindings[0]["entityId"],"joined");
     assert_eq!(bindings[0]["layer"],LAYER);
 }
+
+fn add_authored(r: &mut KernelDocumentRegistryV2, doc: &str, rev: u64, geometry: Value) {
+    let create = json!({"type":"document_edit","edit":{"kind":"create_on_layer","edit":{
+        "layer":LAYER,"object_id":format!("00000000-0000-0000-0000-{:012x}",20+rev-1),"geometry":geometry
+    }}});
+    let reply = rpc(r, doc, execute(create, rev));
+    assert_eq!(reply["revision"], rev + 1, "{reply}");
+}
+
+fn join_selection(sources: &[&str], closed: bool) -> Value {
+    let mut command = join(closed);
+    command["edit"]["sources"] = json!(sources);
+    command
+}
+
+#[test]
+fn shuffled_authored_mixed_join_preserves_weighted_loci_and_cold_undo() {
+    for (doc, x, radius, gap, valid) in [
+        ("join-shuffled-exact", 0., 4., 0., true),
+        ("join-shuffled-weld", 0., 4., 5e-10, true),
+        ("join-shuffled-disconnected", 0., 4., 1e-5, false),
+        ("join-shuffled-far", 2_f64.powi(53), 4., 0., true),
+        ("join-shuffled-far-unrepresentable", 2_f64.powi(53), 3., 0., false),
+    ] {
+        let mut r = KernelDocumentRegistryV2::default();
+        let origin = Vec3::new(x, 0., 0.);
+        let frame = Plane { origin, ..Plane::xy() };
+        let start = frame.point_at(radius, 0.);
+        let free = start - Vec3::unit_y() * 2.;
+        let tail_end = Vec3::new(x-6., 9., 2.);
+        setup(&mut r, doc,
+            json!({"type":"line","id":"lead","start":free,"end":start-Vec3::unit_y()*gap}),
+            json!({"type":"arc","id":"arc","placement":frame,"radius":radius,
+                "angles":{"min":0.,"max":std::f64::consts::FRAC_PI_2}}));
+        add_authored(&mut r, doc, 3, json!({"type":"nurbs_curve","id":"tail","degree":2,
+            "knots":[0.,0.,0.,0.4,1.,1.,1.],
+            "controls":[[x,radius,0.,1.25],[x-2.,5.,0.,0.75],[x-4.,8.,1.,1.5],[x-6.,9.,2.,1.75]],"closed":false}));
+        let before = rpc(&mut r,doc,checkpoint(4));
+        let change = rpc(&mut r,doc,execute(join_selection(&["lead","tail","arc"],false),4));
+        if !valid {
+            assert_eq!(change["ok"],false,"{change}");
+            assert_eq!(rpc(&mut r,doc,checkpoint(4)),before);
+            continue;
+        }
+        assert_eq!(change["revision"],5,"{change}");
+        let view = rpc(&mut r,doc,read(5));
+        let rows = view["result"]["documentGraph"]["objects"].as_array().unwrap();
+        assert_eq!(rows.len(),1);
+        assert_eq!(rows[0]["entityId"],"joined");
+        assert_eq!(rows[0]["layer"],LAYER);
+        assert_eq!(view["result"]["views"][0]["display"]["status"],"ready");
+        let before_session = KernelSessionV2::import_checkpoint_json("before",archive(&before)).unwrap();
+        let saved = rpc(&mut r,doc,checkpoint(5));
+        let joined = KernelSessionV2::import_checkpoint_json("shuffled",archive(&saved)).unwrap();
+        let curve = spline(&joined,"joined").translate(-origin);
+        let tail = spline(&before_session,"tail").translate(-origin);
+        assert_eq!(curve.domain(),(0.,3.));assert!(!curve.closed);
+        assert!(curve.evaluate(0.).distance(free-origin)<1e-12);
+        assert!(curve.evaluate(3.).distance(tail_end-origin)<1e-12);
+        assert!(curve.control_points.iter().any(|pole| pole.weight != 1.));
+        for i in 0..=32 {
+            let f = f64::from(i)/32.;
+            assert!(curve.evaluate(f).distance((free-origin).lerp(start-origin,f))<1e-12);
+            assert!((curve.evaluate(1.+f).length()-radius).abs()<1e-12);
+            assert!(curve.evaluate(2.+f).distance(tail.evaluate(f))<1e-12);
+        }
+        let ordered_doc = format!("{doc}-ordered");
+        assert_eq!(rpc(&mut r,&ordered_doc,json!({"op":"stage_open","archive":archive(&before)}))["revision"],4);
+        assert_eq!(rpc(&mut r,&ordered_doc,execute(join_selection(&["lead","arc","tail"],false),4))["revision"],5);
+        let ordered = rpc(&mut r,&ordered_doc,checkpoint(5));
+        let ordered = KernelSessionV2::import_checkpoint_json("ordered",archive(&ordered)).unwrap();
+        assert_eq!(spline(&joined,"joined"),spline(&ordered,"joined"));
+        let cold = format!("{doc}-cold");
+        assert_eq!(rpc(&mut r,&cold,json!({"op":"stage_open","archive":archive(&saved)}))["revision"],5);
+        assert_eq!(archive(&rpc(&mut r,&cold,checkpoint(5))),archive(&saved));
+        assert_eq!(rpc(&mut r,&cold,execute(json!({"type":"undo"}),5))["revision"],6);
+        let undo = rpc(&mut r,&cold,checkpoint(6));
+        let undo = KernelSessionV2::import_checkpoint_json("undo",archive(&undo)).unwrap();
+        assert_eq!(undo.document_graph(),before_session.document_graph());
+        for id in ["lead","arc","tail"] {
+            let id = EntityIdV2(id.into());
+            assert_eq!(undo.entity(&id),before_session.entity(&id));
+        }
+        assert!(undo.entity(&EntityIdV2("joined".into())).is_none());
+        assert_eq!(rpc(&mut r,&cold,execute(json!({"type":"redo"}),6))["revision"],7);
+        let redo = rpc(&mut r,&cold,read(7));
+        assert_eq!(redo["result"]["views"],view["result"]["views"]);
+        assert_eq!(redo["result"]["documentGraph"],view["result"]["documentGraph"]);
+    }
+}
+
+#[test]
+fn shuffled_ring_uses_the_first_pick_without_guessing_a_branched_chain() {
+    let p = |x,y| Vec3::new(x,y,0.);
+    for (doc, branch) in [("join-shuffled-ring",None),("join-shuffled-branch",Some(0.)),
+        ("join-shuffled-near-choice",Some(2e-10))] {
+        let mut r = KernelDocumentRegistryV2::default();
+        let gap = if branch.is_some_and(|gap| gap != 0.) {-5e-10} else {0.};
+        setup(&mut r,doc,
+            json!({"type":"line","id":"lead","start":p(4.,-2.),"end":p(4.,gap)}),
+            json!({"type":"arc","id":"arc","placement":Plane::xy(),"radius":4.,
+                "angles":{"min":0.,"max":std::f64::consts::FRAC_PI_2}}));
+        add_authored(&mut r,doc,3,json!({"type":"line","id":"tail","start":p(0.,4.),"end":p(-4.,0.)}));
+        add_authored(&mut r,doc,4,json!({"type":"line","id":"last","start":p(-4.,0.),"end":p(4.,-2.)}));
+        if let Some(gap) = branch {
+            add_authored(&mut r,doc,5,json!({"type":"line","id":"branch","start":p(4.,gap),"end":p(8.,3.)}));
+            let before = rpc(&mut r,doc,checkpoint(6));
+            let rejected = rpc(&mut r,doc,execute(join_selection(&["tail","lead","last","arc","branch"],false),6));
+            assert_eq!(rejected["ok"],false,"{rejected}");
+            assert!(rejected["error"]["message"].as_str().unwrap().contains("more than one possible continuation"));
+            assert_eq!(rpc(&mut r,doc,checkpoint(6)),before);
+            continue;
+        }
+        let reply = rpc(&mut r,doc,execute(join_selection(&["tail","lead","last","arc"],true),5));
+        assert_eq!(reply["revision"],6,"{reply}");
+        let checkpoint = rpc(&mut r,doc,checkpoint(6));
+        let scene = KernelSessionV2::import_checkpoint_json("ring",archive(&checkpoint)).unwrap();
+        let curve = spline(&scene,"joined");
+        assert!(curve.closed);
+        assert_eq!(curve.domain(),(0.,4.));
+        for (t, point) in [(0.,p(0.,4.)),(1.,p(-4.,0.)),(2.,p(4.,-2.)),(3.,p(4.,0.)),(4.,p(0.,4.))] {
+            assert!(curve.evaluate(t).distance(point)<1e-12);
+        }
+    }
+}
+
+#[test]
+fn closed_d_ring_can_follow_its_first_pick_without_confusing_reversal_with_branching() {
+    let p = |x,y| Vec3::new(x,y,0.);
+    for (doc, sources, line_first) in [
+        ("join-diameter-first",["a","b"],true),
+        ("join-semicircle-first",["b","a"],false),
+    ] {
+        let mut r = KernelDocumentRegistryV2::default();
+        setup(&mut r,doc,
+            json!({"type":"line","id":"a","start":p(1.,0.),"end":p(-1.,0.)}),
+            json!({"type":"arc","id":"b","placement":Plane::xy(),"radius":1.,
+                "angles":{"min":0.,"max":std::f64::consts::PI}}));
+        let before = rpc(&mut r,doc,checkpoint(3));
+        let reply = rpc(&mut r,doc,execute(join_selection(&sources,true),3));
+        assert_eq!(reply["revision"],4,"{reply}");
+        let saved = rpc(&mut r,doc,checkpoint(4));
+        let cold = format!("{doc}-cold");
+        assert_eq!(rpc(&mut r,&cold,json!({"op":"stage_open","archive":archive(&saved)}))["revision"],4);
+        let session = KernelSessionV2::import_checkpoint_json("d-ring",archive(&saved)).unwrap();
+        let ring = spline(&session,"joined");
+        assert!(ring.closed);
+        assert!(ring.start_point().distance(p(1.,0.)) < 1e-12);
+        assert_eq!(ring.start_point(),ring.end_point());
+        assert!(ring.evaluate(1.).distance(p(-1.,0.)) < 1e-12);
+        let [line_t,arc_t] = if line_first {[0.5,1.5]} else {[1.5,0.5]};
+        assert!(ring.evaluate(line_t).distance(p(0.,0.)) < 1e-12);
+        assert!(ring.evaluate(arc_t).distance(p(0.,1.)) < 1e-12);
+        let view = rpc(&mut r,&cold,read(4));
+        assert_eq!(view["result"]["documentGraph"]["objects"][0]["layer"],LAYER);
+        assert_eq!(view["result"]["views"][0]["display"]["status"],"ready","{view}");
+        assert_eq!(rpc(&mut r,&cold,execute(json!({"type":"undo"}),4))["revision"],5);
+        let undone = rpc(&mut r,&cold,checkpoint(5));
+        let old = KernelSessionV2::import_checkpoint_json("d-ring-source",archive(&before)).unwrap();
+        let un = KernelSessionV2::import_checkpoint_json("d-ring-undo",archive(&undone)).unwrap();
+        assert_eq!(un.document_graph(),old.document_graph());
+        for id in ["a","b"] {
+            let id = EntityIdV2(id.into());
+            assert_eq!(un.entity(&id),old.entity(&id));
+        }
+        assert_eq!(rpc(&mut r,&cold,execute(json!({"type":"redo"}),5))["revision"],6);
+        assert_eq!(rpc(&mut r,&cold,read(6))["result"]["views"],view["result"]["views"]);
+    }
+}

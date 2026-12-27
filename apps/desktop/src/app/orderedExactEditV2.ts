@@ -283,7 +283,7 @@ export function createOrderedExactEditV2(p:Ports){
       return {
         operation:trim?"trim_picked":"extend_picked",curve:hit.id,cutters:s.first.map(h=>h.id),chart:s.frame,pick:uv(world,s.frame),
         ...(trim?{output_prefix:s.prefix+":"+i,...(extra.length?{additional_picks:extra.map(p=>uv(p,s.frame))}:{}),
-          ...(kind==="conic_polyline"?{world_picks:[world,...extra]}:{})}:
+          ...(kind==="conic_polyline"||kind==="nurbs_polyline"?{world_picks:[world,...extra]}:{})}:
           kind==="line"||kind==="conic_polyline"?{world_pick:world}:{}),
       };
     })};

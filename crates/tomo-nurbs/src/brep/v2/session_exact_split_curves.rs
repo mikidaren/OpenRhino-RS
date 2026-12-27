@@ -10,12 +10,22 @@ use crate::brep::v2::{
 mod extend;
 pub(in crate::brep::v2::session) use extend::extend_analytic;
 
+#[path = "session_exact_linear_target.rs"]
+mod linear_target;
+pub(in crate::brep::v2::session) use linear_target::{ordinary_closed_linear, trim_closed_linear};
+
 pub(in crate::brep::v2::session) fn split_curves(
     source: &Curve3D,
     cutters: &[&Curve3D],
     points: &[Vec3],
     chart: KernelLocalPlaneV2,
 ) -> Result<Vec<Curve3D>> {
+    if points.is_empty() && !cutters.is_empty() {
+        if let Some(source) = ordinary_closed_linear(source) {
+            rigid_plane(chart)?;
+            return linear_target::split_closed_linear(source, cutters);
+        }
+    }
     let legacy = split_charted(source, cutters, points, chart);
     match legacy {
         Err(KernelSessionErrorV2::Geometry(BrepV2Error::UnsupportedGeometry { .. }))
@@ -301,13 +311,14 @@ impl CircularSupport {
             _ => {
                 let support = Self::new(cutter)?;
                 let knife_frame = support.placement.frame();
-                let center = self.local(knife_frame.origin)?;
-                let deviation = support.radius * angles::radial_distance(
-                    frame.normal.dot(knife_frame.x_axis), frame.normal.dot(knife_frame.y_axis),
-                );
-                if !(center.z.abs() + deviation <= GEOMETRY_TOLERANCE) {
-                    return Err(unsupported("circular cutter is not in the source plane"));
+                match plane_section(frame, knife_frame) {
+                    PlaneSection::Separate => return Ok(()),
+                    PlaneSection::Crossing { x, y, distance } => {
+                        return self.circular_section_cuts(support, x, y, distance, cuts);
+                    }
+                    PlaneSection::Coincident => {}
                 }
+                let center = self.local(knife_frame.origin)?;
                 circular = Some(support);
                 disc([center.x, center.y], support.radius)
             }
@@ -336,6 +347,32 @@ impl CircularSupport {
                 if !(world.distance(line_at(start, end, t)) <= GEOMETRY_TOLERANCE) {
                     return Err(unsupported("intersection is outside finite line at model precision"));
                 }
+            }
+            self.push_knife_point(local, world, cuts)?;
+        }
+        Ok(())
+    }
+
+    fn circular_section_cuts(self, cutter: Self, x: f64, y: f64, distance: f64, cuts: &mut Vec<f64>) -> Result<()> {
+        let frame = self.placement.frame();
+        for [u, v] in circle_section(self.radius, x, y, distance).into_iter().flatten() {
+            let local = Vec3::new(u, v, 0.);
+            let Some(phase) = self.phase(local) else { continue };
+            let world = frame.point_at(u, v);
+            let hit = cutter.local(world)?;
+            if !cutter.contains(hit) {
+                continue;
+            }
+            let Some(knife_phase) = cutter.phase(hit).or_else(|| cutter.endpoint(hit)) else { continue };
+            let knife_point = cutter.at(knife_phase);
+            if !(knife_point.distance(world) <= GEOMETRY_TOLERANCE) {
+                continue;
+            }
+            let authored = self.at(phase);
+            if !(self.local(world)?.distance(local) <= GEOMETRY_TOLERANCE
+                && authored.distance(knife_point) <= GEOMETRY_TOLERANCE)
+            {
+                return Err(unsupported("intersection loses precision in world coordinates"));
             }
             self.push_knife_point(local, world, cuts)?;
         }
@@ -387,6 +424,67 @@ impl CircularSupport {
         }
         Ok(())
     }
+}
+
+enum PlaneSection {
+    Coincident,
+    Separate,
+    Crossing { x: f64, y: f64, distance: f64 },
+}
+
+fn plane_section(source: Plane, cutter: Plane) -> PlaneSection {
+    let a = source.normal;
+    let b = cutter.normal;
+    // Keep the low part of the subtracted product; for nearly parallel
+    // normals the meaningful direction can be entirely in those low bits.
+    let det = |a: f64, b: f64, c: f64, d: f64| {
+        let p = c * d;
+        a.mul_add(b, -p) + (-c).mul_add(d, p)
+    };
+    let t = Vec3::new(det(a.y, b.z, a.z, b.y), det(a.z, b.x, a.x, b.z), det(a.x, b.y, a.y, b.x));
+    let scale = t.x.abs().max(t.y.abs()).max(t.z.abs());
+    let offset = cutter.origin - source.origin;
+    let p = [offset.x * b.x, offset.y * b.y, offset.z * b.z];
+    let (sum, carry1) = two_sum(p[0], p[1]);
+    let (sum, carry2) = two_sum(sum, p[2]);
+    let signed = sum + (carry1 + carry2 + offset.x.mul_add(b.x, -p[0])
+        + offset.y.mul_add(b.y, -p[1]) + offset.z.mul_add(b.z, -p[2]));
+    if scale == 0. {
+        // Recreating the exact rounded center also admits ordinary authored
+        // in-plane translations whose origin addition rounded one component.
+        // A genuinely separated plane must not be projected onto the source.
+        let roundoff = 4. * f64::EPSILON * (p[0].abs() + p[1].abs() + p[2].abs());
+        return if signed.abs() <= GEOMETRY_TOLERANCE
+            && (signed.abs() <= roundoff
+                || source.point_at(offset.dot(source.x_axis), offset.dot(source.y_axis)) == cutter.origin)
+        {
+            PlaneSection::Coincident
+        } else {
+            PlaneSection::Separate
+        };
+    }
+    let n = Vec3::new(t.x / scale, t.y / scale, t.z / scale).cross(a);
+    let (x, y) = (n.dot(source.x_axis), n.dot(source.y_axis));
+    let length = angles::radial_distance(x, y);
+    PlaneSection::Crossing { x: x / length, y: y / length, distance: (signed / length) / scale }
+}
+
+fn two_sum(a: f64, b: f64) -> (f64, f64) {
+    let sum = a + b;
+    let part_b = sum - a;
+    (sum, (a - (sum - part_b)) + (b - part_b))
+}
+
+fn circle_section(radius: f64, x: f64, y: f64, distance: f64) -> [Option<[f64; 2]>; 2] {
+    let d = distance.abs();
+    if !(d <= radius) {
+        return [None, None];
+    }
+    // Separate the square roots so neither a shallow secant nor a small
+    // radius is lost by forming r² − d² or by rounding d/r to one.
+    let half = (radius - d).sqrt() * radius.sqrt() * (1. + d / radius).sqrt();
+    let at = |t| [(-y).mul_add(t, x * distance), x.mul_add(t, y * distance)];
+    [Some(at(half)), (half != 0.).then(|| at(-half))]
 }
 
 fn line_at(start: Vec3, end: Vec3, t: f64) -> Vec3 {

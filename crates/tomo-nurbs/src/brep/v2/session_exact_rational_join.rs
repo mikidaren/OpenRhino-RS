@@ -1,4 +1,4 @@
-//! Ordered spatial Join for mixed analytic edges and exact open splines.
+//! Spatial Join for mixed analytic edges and exact open splines.
 use super::*;
 use crate::brep::v2::deterministic_curve_angles as angles;
 use crate::{curve_ops_r6::nurbs_join_clamped_c0, ControlPoint, NurbsCurve};
@@ -68,11 +68,24 @@ pub(super) fn joined(
         match (orient(false,weld), orient(true,weld)) {
             (Some(s),None) | (None,Some(s)) => { sense = Some(s); break; }
             (Some(s),Some(_)) if forward => { sense = Some(s); break; }
+            // On a closed chain both orientations may be the same cycle.
+            // Certify its endpoint graph before retaining the first pick.
+            (Some(_),Some(_)) if closed => break,
             (Some(_),Some(_)) => return Err(invalid("ambiguous ordered Join")),
             (None,None) => (),
         }
     }
-    let sense = sense.ok_or_else(|| invalid("ordered Join endpoints do not meet at model tolerance"))?;
+    let sense = match sense {
+        Some(sense) => sense,
+        None => {
+            // Leave every already-supported ordered witness unchanged. Only
+            // an unsorted selection needs the endpoint graph.
+            let chain = endpoint_chain(&ends, closed)?;
+            let mut unused = pieces.into_iter().zip(sources).map(Some).collect::<Vec<_>>();
+            (pieces, sources) = chain.iter().map(|&(i, _)| unused[i].take().unwrap()).unzip();
+            chain.into_iter().map(|(_, reverse)| reverse).collect()
+        }
+    };
     for (curve,&reverse) in pieces.iter_mut().zip(&sense) {
         if reverse { *curve = curve.reverse(); }
     }
@@ -104,6 +117,47 @@ pub(super) fn joined(
     }
     let curve = nurbs_join_clamped_c0(pieces, closed).map_err(BrepV2Error::from)?;
     Ok(Some(Curve3D::NurbsCurve { curve }))
+}
+
+fn endpoint_chain(ends: &[[Vec3; 2]], closed: bool) -> Result<Vec<(usize, bool)>> {
+    let points = ends.iter().flatten().copied().collect::<Vec<_>>();
+    let mut links = vec![None; points.len()];
+    for exact in [true, false] {
+        let mut pairs = vec![None; points.len()];
+        for (i, &a) in points.iter().enumerate() {
+            if links[i].is_some() { continue; }
+            for (j, &b) in points.iter().enumerate().skip(i + 1) {
+                if i / 2 == j / 2 || links[j].is_some() { continue; }
+                let meets = if exact { a == b } else { a.distance(b) <= GEOMETRY_TOLERANCE };
+                if meets && (pairs[i].replace(j).is_some() || pairs[j].replace(i).is_some()) {
+                    return Err(invalid("Join endpoint has more than one possible continuation"));
+                }
+            }
+        }
+        for (link, pair) in links.iter_mut().zip(pairs) {
+            if pair.is_some() { *link = pair; }
+        }
+    }
+    let free = links.iter().enumerate().filter_map(|(i, next)| next.is_none().then_some(i)).collect::<Vec<_>>();
+    let disconnected = || invalid("Join endpoints do not form one connected chain at model tolerance");
+    // For an open chain start at the earlier picked free end. For a ring
+    // start with the first picked curve in its authored direction.
+    let start = match free.as_slice() {
+        [] => 0,
+        [first, _] if !closed => *first,
+        _ => return Err(disconnected()),
+    };
+    let mut visited = vec![false; ends.len()];
+    let mut chain = Vec::with_capacity(ends.len());
+    let mut next = Some(start);
+    for _ in ends {
+        let entry = next.ok_or_else(disconnected)?;
+        if std::mem::replace(&mut visited[entry / 2], true) { return Err(disconnected()); }
+        chain.push((entry / 2, entry % 2 != 0));
+        next = links[entry ^ 1];
+    }
+    if next != free.is_empty().then_some(start) { return Err(disconnected()); }
+    Ok(chain)
 }
 
 fn arc_spline(frame: Plane, radius: f64, range: crate::brep::v2::ParameterRange) -> Result<NurbsCurve> {

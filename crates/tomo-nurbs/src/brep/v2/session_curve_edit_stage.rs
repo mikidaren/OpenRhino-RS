@@ -288,7 +288,7 @@ impl Staged<'_> {
     }
 
     fn chamfer_picked(&mut self, incoming: EntityIdV2, outgoing: EntityIdV2, connector: EntityIdV2,
-                      picks: [Vec3; 2], setbacks: [f64; 2], extend: bool) -> Result<()> {
+                      picks: [Vec3; 2], setbacks: [f64; 2], extend: bool, connector_only: bool) -> Result<()> {
         if incoming == outgoing || setbacks.iter().any(|d| !d.is_finite() || *d <= 0.) {
             return Err(invalid("choose two distinct lines and positive chamfer distances"));
         }
@@ -336,8 +336,10 @@ impl Staged<'_> {
         let owner = if self.session.document_graph().is_some() {
             Some(self.chamfer_connector_owner(&incoming, &outgoing)?)
         } else { None };
-        self.replace(incoming, a)?;
-        self.replace(outgoing, b)?;
+        if !connector_only {
+            self.replace(incoming, a)?;
+            self.replace(outgoing, b)?;
+        }
         self.create(connector.clone(), Curve3D::Line { start, end })?;
         if let Some(owner) = owner { self.add_linked_pick(&owner, connector, false)?; }
         Ok(())
@@ -530,8 +532,8 @@ impl Staged<'_> {
                 self.create(result, curve)
             }
             Fillet2dDirected {
-                incoming, outgoing, connector, radius, retained_picks: Some(picks), ..
-            } => self.fillet_arcs_picked(incoming, outgoing, connector, radius, picks),
+                incoming, outgoing, connector, radius, retained_picks: Some(picks), connector_only, ..
+            } => self.fillet_arcs_picked(incoming, outgoing, connector, radius, picks, connector_only),
             Fillet2dDirected {
                 incoming,
                 outgoing,
@@ -543,7 +545,10 @@ impl Staged<'_> {
                 reverse_outgoing,
                 engineering,
                 retained_picks: None,
-            } if engineering => self.fillet_drag(incoming, outgoing, connector, radius, extend, reverse_incoming, reverse_outgoing, chart),
+                connector_only,
+            } if engineering => self.fillet_drag(incoming, outgoing, connector, radius, extend, reverse_incoming, reverse_outgoing, chart, connector_only),
+            Fillet2dDirected { connector_only: true, .. } =>
+                Err(invalid("connector-only fillet needs an engineering line or retained-side conic pick")),
             Fillet2dDirected { incoming, outgoing, connector, chart, radius, extend, reverse_incoming, reverse_outgoing, .. } => self.corner(incoming, outgoing, connector, Chart::new(chart)?, false, |a, b| {
                 let mut out = fillet_directed_lines_2d(
                     if reverse_incoming { a.reversed() } else { a },
@@ -554,8 +559,10 @@ impl Staged<'_> {
                 Ok(out)
             }),
             Chamfer2dDirected { incoming, outgoing, connector, first_setback, second_setback,
-                extend, retained_picks: Some(picks), .. } =>
-                self.chamfer_picked(incoming, outgoing, connector, picks, [first_setback, second_setback], extend),
+                extend, retained_picks: Some(picks), connector_only, .. } =>
+                self.chamfer_picked(incoming, outgoing, connector, picks, [first_setback, second_setback], extend, connector_only),
+            Chamfer2dDirected { connector_only: true, .. } =>
+                Err(invalid("connector-only chamfer needs retained-side picks")),
             Chamfer2dDirected {
                 incoming,
                 outgoing,
@@ -565,6 +572,7 @@ impl Staged<'_> {
                 second_setback,
                 extend,
                 retained_picks: None,
+                connector_only: false,
             } => self.corner(incoming, outgoing, connector, Chart::new(chart)?, true, |a, b| {
                 chamfer_directed_lines_2d(a, b, first_setback, second_setback, extend)
             }),

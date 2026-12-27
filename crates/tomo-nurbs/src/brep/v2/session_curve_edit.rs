@@ -309,6 +309,9 @@ pub enum KernelCurveEditV2 {
         /// These are authoritative instead of the legacy line reversal flags.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         retained_picks: Option<[Vec3; 2]>,
+        /// Publish only the connector, leaving both input objects unchanged.
+        #[serde(default, skip_serializing_if = "is_false")]
+        connector_only: bool,
     },
     #[serde(rename = "chamfer_2d_directed")]
     Chamfer2dDirected {
@@ -323,6 +326,9 @@ pub enum KernelCurveEditV2 {
         /// World-space retained-side hints in operand order.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         retained_picks: Option<[Vec3; 2]>,
+        /// Publish only the connector, leaving both input objects unchanged.
+        #[serde(default, skip_serializing_if = "is_false")]
+        connector_only: bool,
     },
     /// Preserve originals; optional reversal is exact. Genuine gaps are not snapped.
     #[serde(rename = "join_curves_oriented")]

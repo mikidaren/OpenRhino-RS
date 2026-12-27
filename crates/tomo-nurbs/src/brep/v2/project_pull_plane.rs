@@ -1,6 +1,6 @@
 //! Affine curve projection against the actual trimmed planar face.
 use super::*;
-use super::super::deterministic_curve_angles::sin_cos;
+use super::super::deterministic_curve_angles::{add_turns, sin_cos};
 use super::super::{measure::Iv, projection::Dyadic};
 use crate::{ControlPoint, NurbsCurve};
 use std::collections::BTreeMap;
@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 mod param_trim;
 #[path = "project_cylinder_line.rs"]
 mod cylinder_line;
+#[path = "project_pull_circular_hole.rs"]
+mod circular_hole;
 pub use cylinder_line::{project_line_to_cylindrical_face, CylinderProjectionBranch, CylinderProjectionPiece};
 
 fn unavailable(reason: &str) -> BrepV2Error {
@@ -136,6 +138,86 @@ fn planar_face<'a>(body: &'a BrepBodyV2, id: &FaceId) -> R<(&'a Face, Plane)> {
         return Err(unavailable("the picked face has a nonplanar support"));
     };
     Ok((face, frame))
+}
+
+/// Prove that the owned coedges trace one full circle, including their
+/// finite phase intervals, not just that they share a carrier. Only the
+/// rounding of stored angles may account for a join's angular residual.
+fn circular_hole_trim(
+    ring: &Loop, coedges: &BTreeMap<&CoedgeId, &PCurve2D>, tolerance: f64,
+) -> Option<(Uv, f64, f64)> {
+    let PCurve2D::Arc { center, radius, reversed, .. } = **coedges.get(ring.coedges.first()?)?
+        else { return None; };
+    let directed = |id| {
+        let PCurve2D::Arc { center:c, radius:r, angles, reversed:rev } = **coedges.get(id)?
+            else { return None; };
+        if c != center || r != radius || rev != reversed || !(angles.min < angles.max) { return None; }
+        Some(if rev { (angles.max,angles.min) } else { (angles.min,angles.max) })
+    };
+    let ulp = |x:f64| x.abs().next_up() - x.abs();
+    let mut winding = 0_i128;
+    let mut gap: f64 = 0.;
+    for i in 0..ring.coedges.len() {
+        let (_,end) = directed(&ring.coedges[i])?;
+        let (start,_) = directed(&ring.coedges[(i+1)%ring.coedges.len()])?;
+        if start == end { continue; }
+        let turns = ((end-start)/TAU).round();
+        let lifted = if turns == 0. { start } else { add_turns(start,turns) };
+        let difference = (end-lifted).abs();
+        let roundoff = ((ulp(end)+ulp(start)).next_up()+ulp(lifted)).next_up();
+        if !(difference <= roundoff) { return None; }
+        let distance = (((difference+roundoff).next_up())*radius).next_up();
+        if !(distance <= tolerance) { return None; }
+        gap = gap.max(distance);
+        winding = winding.checked_add(turns as i128)?;
+    }
+    (winding == if reversed { -1 } else { 1 }).then_some((center,radius,gap))
+}
+
+fn local_bounds(frame: Plane, point: [Iv; 3]) -> [Iv; 3] {
+    let origin = [frame.origin.x,frame.origin.y,frame.origin.z];
+    let offset = std::array::from_fn::<_, 3, _>(|i| point[i].plus(Iv::exact(-origin[i])));
+    [frame.x_axis,frame.y_axis,frame.normal].map(|d|
+        offset[0].scale(d.x).plus(offset[1].scale(d.y)).plus(offset[2].scale(d.z)))
+}
+
+impl BrepBodyV2 {
+    /// A line with normal feet in an owned circular inner loop has a unique
+    /// nearest arc unless it reaches the hole center. Other trims keep the
+    /// existing line Pull path.
+    pub fn pull_line_on_planar_circular_hole(
+        &self, id: &FaceId, ends: [Vec3; 2], tolerance: f64,
+    ) -> R<Option<NurbsCurve>> {
+        let (face,frame) = planar_face(self,id)?;
+        if face.inner_loops.is_empty() { return Ok(None); }
+        let projection = Projection::new(self.placement,frame,None,tolerance)?;
+        let feet = [projection.hit(projection.local(ends[0])?)?,projection.hit(projection.local(ends[1])?)?];
+        let bounds = ends.map(|p| {
+            let [x,y,_] = local_bounds(frame,local_bounds(self.placement.frame(),[p.x,p.y,p.z].map(Iv::exact)));
+            [x,y]
+        });
+        let coedges = self.coedges.iter().map(|c| (&c.id,&c.pcurve)).collect();
+        for inner in &face.inner_loops {
+            let Some(ring) = self.loops.iter().find(|l| l.id == *inner) else { continue; };
+            let Some((center,radius,trim_error)) = circular_hole_trim(ring,&coedges,tolerance) else { continue; };
+            let Some((mut arc,authored_error)) = circular_hole::pull_line_in_circular_hole(
+                center,radius,feet,Some(bounds),tolerance-trim_error,
+            )? else { continue; };
+            let mut lift_error: f64 = 0.;
+            for pole in &mut arc.control_points {
+                let uv = pole.pos;
+                pole.pos = projection.lift([uv.x,uv.y],uv)?;
+                lift_error = lift_error.max(projection.local(pole.pos)?.distance(uv));
+            }
+            // The positive rational basis bounds any world-write deformation
+            // by the largest pole error, not by the (outside-circle) hull.
+            if !(((trim_error+authored_error).next_up()+lift_error).next_up() <= tolerance) {
+                return Err(unavailable("the closest circular arc exceeds world-coordinate precision"));
+            }
+            return Ok(Some(arc));
+        }
+        Ok(None)
+    }
 }
 
 /// Direction is a bidirectional world-space projection axis. With no

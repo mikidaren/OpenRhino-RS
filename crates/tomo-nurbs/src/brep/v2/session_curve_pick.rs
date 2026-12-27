@@ -203,25 +203,31 @@ impl Staged<'_> {
             return Err(invalid("expected one world point per trim pick"));
         }
         valid_id(&prefix.0, "trim output prefix")?;
-        let linked = self.pick_row(&id)?.is_some();
+        use super::super::replacement::{ordinary_closed_linear, trim_analytic, trim_closed_linear};
+        let linked = self.pick_row(&id)?.cloned();
         for cutter in &cutters {
             self.pick_row(cutter)?;
         }
         let source = self.source(&id)?;
-        let outputs = match self.trim_charted(&id, &cutters, frame, &picks, &world_picks) {
+        let closed_linear = ordinary_closed_linear(source);
+        let (outputs, keep_id) = match self.trim_charted(&id, &cutters, frame, &picks, &world_picks) {
             Err(KernelSessionErrorV2::Geometry(BrepV2Error::UnsupportedGeometry { .. }))
-                if matches!(source, Curve3D::Arc { .. } | Curve3D::Circle { .. }) =>
+                if closed_linear.is_some() || matches!(source, Curve3D::Arc { .. } | Curve3D::Circle { .. }) =>
             {
                 if !(1..=LIMIT).contains(&cutters.len()) || cutters.iter().collect::<BTreeSet<_>>().len() != cutters.len() {
                     return Err(invalid("expected a nonempty list of distinct cutters"));
                 }
                 let knives = cutters.iter().map(|c| self.source(c)).collect::<Result<Vec<_>>>()?;
-                super::super::replacement::trim_analytic(source, &knives, frame, &picks, &world_picks)?
+                if let Some(polyline) = closed_linear {
+                    (trim_closed_linear(polyline, &knives, frame, &picks, &world_picks)?, true)
+                } else {
+                    (trim_analytic(source, &knives, frame, &picks, &world_picks)?, false)
+                }
             }
-            other => other?,
+            other => (other?, false),
         };
         let mut outputs = outputs.into_iter();
-        if linked {
+        if linked.is_some() && (!keep_id || outputs.len() == 0) {
             let src = self.retire_linked_pick(&id)?;
             for (i, part) in outputs.enumerate() {
                 let out = EntityIdV2(format!("{}:{}", prefix.0, i + 1));
@@ -245,9 +251,13 @@ impl Staged<'_> {
             });
             return Ok(());
         };
-        self.replace(id.clone(), first)?;
+        self.replace(id, first)?;
         for (i, part) in outputs.enumerate() {
-            self.create(EntityIdV2(format!("{}:{}", prefix.0, i + 1)), part)?;
+            let out = EntityIdV2(format!("{}:{}", prefix.0, i + 1));
+            self.create(out.clone(), part)?;
+            if let Some(src) = &linked {
+                self.add_linked_pick(src, out, true)?;
+            }
         }
         Ok(())
     }

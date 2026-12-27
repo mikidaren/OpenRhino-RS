@@ -771,6 +771,136 @@ fn planar_pull_follows_finite_closest_edges_instead_of_dropping_outside_feet() {
 }
 
 #[test]
+fn planar_pull_inside_owned_circular_hole_authorizes_exact_arcs_and_one_layer_undo() {
+    let uuid = |n:u32| format!("00000000-0000-0000-0000-{n:012x}");
+    let layer = |n| json!({"id":uuid(n),"name":format!("Layer {n}"),"parent":null,"material":null,
+        "color":[1,2,3,0],"plot_color":[0,0,0,0],"plot_weight_mm":0.,
+        "visible":true,"locked":false,"expanded":true});
+    let edit = |kind: &str, args| json!({"type":"document_edit","edit":{"kind":kind,"edit":args}});
+    for tilt in [false,true] {
+        let frame = if tilt { Plane::from_origin_normal(Vec3::new(8.,-5.,3.), Vec3::new(0.3,-0.4,0.8)) }
+            else { Plane::xy() };
+        let pose = RigidPlacement::try_from(frame).unwrap();
+        let world = |x,y,z| pose.world_point(Vec3::new(x,y,z)).unwrap();
+        let outer = [[0.,0.],[4.,0.],[4.,4.],[0.,4.]];
+        let edges: Vec<_> = (0..4).map(|i| json!({"kind":"line","start":outer[i],"end":outer[(i+1)%4]})).collect();
+        let panel = |id, hole| json!({"type":"planar_srf","id":id,
+            "profile":{"frame":pose,"outer":edges,"holes":[hole]}});
+        let full = panel("panel",json!([{"kind":"arc","center":[2.,2.],"radius":0.5,
+            "start_angle":if tilt {-0.43} else {0.},"sweep_angle":std::f64::consts::TAU}]));
+        let partial = panel("partial",json!([
+            {"kind":"arc","center":[2.,2.],"radius":0.5,"start_angle":0.,"sweep_angle":std::f64::consts::PI},
+            {"kind":"line","start":[1.5,2.],"end":[2.5,2.]}
+        ]));
+        let y = if tilt {2.18} else {2.15};
+        let inputs = [
+            full, partial,
+            line("short",world(1.85,y,2.),world(2.15,y,2.5)),
+            line("wide",world(1.65,2.1,2.),world(2.35,2.1,2.5)),
+            line("reversed",world(2.35,2.1,2.5),world(1.65,2.1,2.)),
+            line("center",world(1.7,2.,2.),world(2.3,2.,2.5)),
+            line("same-ray",world(2.1,2.,2.),world(2.3,2.,2.5)),
+            line("material",world(0.5,0.5,2.),world(1.,0.5,3.)),
+        ].into_iter().enumerate().map(|(i,geometry)| json!({"object_id":uuid(161+i as u32),"geometry":geometry}))
+            .collect::<Vec<_>>();
+        let doc = if tilt { "circular-hole-tilted" } else { "circular-hole-flat" };
+        let mut reg = KernelDocumentRegistryV2::default();
+        assert_eq!(call(&mut reg, doc, "open", json!({}))["ok"],true);
+        for (i, command) in [
+            edit("initialize",layer(160)),
+            edit("layer",json!([{"kind":"create","layer":layer(170)}])),
+            edit("create_on_layer_batch",json!({"layer":uuid(160),"objects":inputs})),
+        ].into_iter().enumerate() {
+            let reply = exec(&mut reg, doc, i as u64, command);
+            assert_eq!(reply["revision"],i+1,"{reply}");
+        }
+        let rev = 3;
+        let before = checkpoint(&mut reg, doc, rev);
+        let original = KernelSessionV2::import_checkpoint_json("circular-hole-source",&before).unwrap();
+        let face = |name:&str| original.body(&EntityIdV2(name.into())).unwrap().faces[0].id.0.clone();
+        let pull = |profile, body:&str| json!({"type":"pull_curve","bodyId":"pulled","profile":profile,
+            "target":{"body":body,"face":face(body)}});
+        let nearest = |x:f64,y:f64| {
+            let (x,y) = (x-2.,y-2.);
+            let scale = 0.5/x.hypot(y);
+            world(2.+scale*x,2.+scale*y,0.)
+        };
+        let mut wide = None;
+        for (name,n,points) in [
+            ("short",3,[[1.85,y],[2.15,y]]),
+            ("wide",5,[[1.65,2.1],[2.35,2.1]]),
+            ("reversed",5,[[2.35,2.1],[1.65,2.1]]),
+        ] {
+            let prepared = prepare(&mut reg, doc, rev, pull(name,"panel"));
+            assert_eq!(prepared["ok"],true,"{prepared}");
+            let arc = rational(&prepared["result"]["command"]);
+            assert_eq!(arc.degree,2);
+            assert_eq!(arc.control_points.len(),n);
+            assert!(!arc.closed);
+            assert!(arc.control_points.iter().all(|p| p.weight > 0.));
+            assert_positions([arc.start_point(),arc.end_point()],points.map(|[x,y]| nearest(x,y)));
+            assert!(arc.evaluate(0.5).distance(world(2.,2.5,0.)) < 1e-9);
+            for i in 0..=32 {
+                let t = f64::from(i)/32.;
+                let p = pose.local_point(arc.evaluate(t)).unwrap();
+                assert!(p.z.abs() < 1e-9 && ((p.x-2.).hypot(p.y-2.)-0.5).abs() < 1e-9);
+            }
+            if name == "wide" { wide = Some(arc); }
+            else if name == "reversed" {
+                for i in 0..=16 {
+                    let t = f64::from(i)/16.;
+                    assert!(arc.evaluate(t).distance(wide.as_ref().unwrap().evaluate(1.-t)) < 1e-9);
+                }
+            }
+        }
+        for (profile,body,reason) in [("center","panel","center"),("same-ray","panel","nearest"),
+            ("short","partial","misses")] {
+            let rejected = prepare(&mut reg, doc, rev, pull(profile,body));
+            assert_eq!(rejected["error"]["code"],"surfaceFeatureRejected","{rejected}");
+            assert!(rejected["error"]["message"].as_str().unwrap().contains(reason),"{rejected}");
+        }
+        let material = prepare(&mut reg, doc, rev, pull("material","panel"));
+        assert_positions(positions(&material["result"]["command"]),[world(0.5,0.5,0.),world(1.,0.5,0.)]);
+        let projected = prepare(&mut reg, doc, rev, json!({"type":"project_curve","bodyId":"directed",
+            "profile":"wide","target":{"body":"panel","face":face("panel")},"direction":frame.normal}));
+        assert_eq!(projected["error"]["code"],"surfaceFeatureRejected","{projected}");
+
+        let mut request = pull("wide","panel");
+        request["batch"] = json!({"layer":uuid(170),"objectIds":[uuid(171)]});
+        let prepared = prepare(&mut reg, doc, rev, request);
+        assert_eq!(prepared["ok"],true,"{prepared}");
+        let command = &prepared["result"]["command"];
+        assert_eq!(command["edit"]["edit"]["layer"],uuid(170));
+        let row = &command["edit"]["edit"]["objects"][0];
+        assert_eq!(row["object_id"],uuid(171));
+        assert_eq!(rational(&row["geometry"]),wide.unwrap());
+        let preview = exec(&mut reg, doc, rev, json!({"type":"preview","owner":doc,"base_revision":rev,"edit":command}));
+        assert_eq!(preview["ok"],true,"{preview}");
+        let lease = &preview["result"]["reply"]["output"]["lease"];
+        let shown = call(&mut reg, doc, "read", json!({"expectedRevision":rev,"previewLease":lease,
+            "entityIds":["pulled:1"],"chordTolerance":0.001}));
+        assert_eq!(shown["result"]["views"][0]["display"]["status"],"ready","{shown}");
+        assert_eq!(checkpoint(&mut reg, doc, rev),before);
+        assert_eq!(exec(&mut reg, doc, rev, json!({"type":"commit_preview","lease":lease}))["revision"],rev+1);
+        let saved = checkpoint(&mut reg, doc, rev+1);
+        let live = KernelSessionV2::import_checkpoint_json("circular-hole-published",&saved).unwrap();
+        let out = EntityIdV2("pulled:1".into());
+        let object = live.document_graph().unwrap().objects.iter().find(|o| o.id.0 == uuid(171)).unwrap();
+        assert_eq!(object.layer.0,uuid(170));
+        let cold = format!("{doc}-cold");
+        assert_eq!(call(&mut reg, &cold, "stage_open", json!({"archive":saved}))["revision"],rev+1);
+        assert_eq!(exec(&mut reg, &cold, rev+1, json!({"type":"undo"}))["revision"],rev+2);
+        let un = KernelSessionV2::import_checkpoint_json("circular-hole-undo",&checkpoint(&mut reg,&cold,rev+2)).unwrap();
+        assert!(un.entity(&out).is_none());
+        assert_eq!(un.document_graph(),original.document_graph());
+        assert_eq!(exec(&mut reg, &cold, rev+2, json!({"type":"redo"}))["revision"],rev+3);
+        let re = KernelSessionV2::import_checkpoint_json("circular-hole-redo",&checkpoint(&mut reg,&cold,rev+3)).unwrap();
+        assert_eq!(re.entity(&out),live.entity(&out));
+        assert_eq!(re.document_graph(),live.document_graph());
+    }
+}
+
+#[test]
 fn oblique_projection_preserves_the_rational_conic_and_the_arc_phase() {
     let mut reg = KernelDocumentRegistryV2::default();
     let doc = "project-conic";

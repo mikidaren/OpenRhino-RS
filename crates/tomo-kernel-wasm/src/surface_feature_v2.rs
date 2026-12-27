@@ -169,6 +169,21 @@ fn project_pull(
                 Ok(KernelCommandV2::Line { id, start, end })
             };
         }
+        if direction.is_none() {
+            if let Some(projected) = body.pull_line_on_planar_circular_hole(&target.face, [*start,*end], TOL)
+                .map_err(|e| e.to_string())?
+            {
+                let NurbsCurve { degree, knots, control_points, closed } = projected;
+                let controls = projection_controls(control_points);
+                return if let Some(batch) = batch {
+                    projection_batch(batch, vec![AuthoredPrimitiveV2::NurbsCurve {
+                        id: piece_id(0), degree, knots, controls, closed,
+                    }])
+                } else {
+                    Ok(KernelCommandV2::NurbsCurve { id, degree, knots, controls, closed })
+                };
+            }
+        }
         if let Some(batch) = batch {
             let spans = project_line_spans_to_planar_face(body, &target.face, [*start, *end], direction, TOL)
                 .map_err(|e| e.to_string())?;
