@@ -1488,6 +1488,25 @@ fn decodes_tianzheng_text_mtext_elevation_coord_and_ignores_non_entity_classes()
     let view = super::DwgSourceView::parse(&file, None).unwrap();
     assert_eq!(view.inspection().rows, super::inspect_dwg_references(&file, None).unwrap().rows);
     assert_eq!(view.document().entities.len(), view.inspection().rows.len());
+    // Query only the actual decoded annotation, case-insensitively and before pagination.
+    let matched = view.query_source_evidence_with_text(
+        Some([0., 0., 1000., 1000.]), Some("ANNO"), None,
+        super::DwgEvidenceKind::Annotations, 0, 1, Some("a0"),
+    ).unwrap();
+    assert_eq!(matched.annotation_text_filter.as_deref(), Some("a0"));
+    assert!(matched.eligible_annotation_rows_before_text_filter.unwrap() > 1);
+    assert_eq!(matched.eligible_region_rows, 1);
+    assert_eq!(matched.next_offset, None);
+    assert_eq!(matched.rows[0].source_handle_path_hex, ["64"]);
+    let text = matched.rows[0].decoded_annotation.as_ref().unwrap();
+    assert_eq!(text.decoded_display_text, "A0   1:500");
+    assert_eq!(text.source_world_anchor, [100., 200., 0.]);
+    let legacy = view.query_source_evidence(
+        None, None, None, super::DwgEvidenceKind::Annotations, 0, 16,
+    ).unwrap();
+    assert!(legacy.annotation_text_filter.is_none());
+    assert!(legacy.eligible_annotation_rows_before_text_filter.is_none());
+
     let located_view = view.query_source_evidence(None,None,None,super::DwgEvidenceKind::Elevations,0,16).unwrap();
     let unlocated_view = view.query_source_evidence(None,None,None,super::DwgEvidenceKind::UnlocatedElevations,0,16).unwrap();
     assert_eq!(located_view.eligible_region_rows, page.eligible_region_rows);
