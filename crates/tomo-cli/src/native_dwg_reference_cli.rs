@@ -23,11 +23,16 @@ fn units(s: &str) -> CliResult<Option<CadUnits>> {
         _ => return Err("units must be declared|mm|cm|m|in|ft".into()),
     })
 }
+// Drawing intake is independent of the bounded JSON receipt and generic exact
+// command limits. The underlying DWG decoder retains its section/object/work
+// limits; evidence pages remain bounded separately.
+const MAX_DWG_SOURCE_BYTES: usize = 64 * 1024 * 1024;
+
 fn source(path: &Path) -> CliResult<Vec<u8>> {
     if crate::scene::extension(path) != "dwg" {
         return Err("native .dwg source required".into());
     }
-    read_limited_bytes(path, MAX_EXACT_READ_BYTES)
+    read_limited_bytes(path, MAX_DWG_SOURCE_BYTES)
 }
 fn bounded(value: Value) -> CliResult<Value> {
     if serde_json::to_vec(&value).map_err(|e| e.to_string())?.len() > MAX_EXACT_READ_BYTES {

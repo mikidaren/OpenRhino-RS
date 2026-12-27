@@ -351,6 +351,17 @@ fn reconcile(
     assert!(!refused.status.success() && refused.stdout.is_empty());
     assert!(!d.0.join("never.json").exists());
     let old = json_ok(&run(&d.0, "dxf-inspect-exact", &[]));
+    let page = json_ok(&run(&d.0, "dxf-inspect-exact",
+        &["--record-offset", "0", "--curve-offset", "0", "--limit", "1"]));
+    assert_eq!(page["schema"], "tomo.dxf-exact-inspection-page/1");
+    assert_eq!(page["source_record_page"]["eligible"].as_u64().unwrap() as usize,
+        old["report"]["source_records"].as_array().unwrap().len());
+    assert_eq!(page["curve_page"]["eligible"].as_u64().unwrap() as usize,
+        old["report"]["curves"].as_array().unwrap().len());
+    assert_eq!(page["report"]["source_records"][0], old["report"]["source_records"][0]);
+    assert_eq!(page["report"]["curves"][0], old["report"]["curves"][0]);
+    assert_eq!(page["report"]["complete"], old["report"]["complete"]);
+
     assert_eq!(x["diagnostic"]["profile"], old["profile"]);
     assert_eq!(x["diagnostic"]["inspection_only"], true);
     let report = &x["diagnostic"]["report"];
