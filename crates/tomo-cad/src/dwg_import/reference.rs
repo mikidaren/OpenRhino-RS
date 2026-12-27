@@ -4,7 +4,7 @@
 use super::parse_dwg_internal;
 use crate::model::{CadEntity, CadError, CadLayer, CadUnits};
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::{Plane, Vec3};
 use tomo_nurbs::brep::v2::{
     command::{EntityIdV2, KernelCommandV2},
@@ -242,6 +242,9 @@ fn command(
         },
     })
 }
+/// Capacity of one native atomic entity-import transaction.
+pub const MAX_DWG_REFERENCE_IMPORT_HANDLES: usize = 4096;
+
 /// Explicitly select exact decoded model-space reference curves; prepare
 /// in a private native session and publish one new atomic curve checkpoint.
 /// Caller still owns project permission, source pin, and output publication.
@@ -250,71 +253,90 @@ pub fn import_dwg_references(
     explicit_units: Option<CadUnits>,
     selected_handles: &[u64],
 ) -> Result<DwgReferenceImport, CadError> {
-    let inspection = inspect_dwg_references(bytes, explicit_units)?;
-    let factor = inspection
-        .resolved_units
-        .ok_or_else(|| invalid("DWG physical units unknown; explicit units required"))?
-        .to_meters_factor();
-    let selected: BTreeSet<_> = selected_handles.iter().copied().collect();
-    if selected.is_empty() || selected.len() != selected_handles.len() || selected.len() > 256 {
-        return Err(invalid("select 1..256 distinct DWG source handles"));
-    }
-    let mut scratch =
-        KernelSessionV2::new("dwg-source-curve-preparation").map_err(|e| invalid(e.to_string()))?;
-    let mut bindings = Vec::new();
-    for handle in selected {
-        let mut rows = inspection.rows.iter().filter(|r| r.source_handle == handle);
-        let row = rows
-            .next()
-            .ok_or_else(|| invalid("selected DWG handle absent"))?;
-        if rows.next().is_some() {
-            return Err(invalid("ambiguous selected DWG handle"));
+    DwgSourceView::parse(bytes, explicit_units)?.import_selected_references(selected_handles)
+}
+
+impl DwgSourceView {
+    pub fn import_selected_references(
+        self,
+        selected_handles: &[u64],
+    ) -> Result<DwgReferenceImport, CadError> {
+        let inspection = self.inspection;
+        let factor = inspection
+            .resolved_units
+            .ok_or_else(|| invalid("DWG physical units unknown; explicit units required"))?
+            .to_meters_factor();
+        let selected: BTreeSet<_> = selected_handles.iter().copied().collect();
+        if selected.is_empty()
+            || selected.len() != selected_handles.len()
+            || selected.len() > MAX_DWG_REFERENCE_IMPORT_HANDLES
+        {
+            return Err(invalid(
+                "select 1..4096 distinct DWG source handles per native atomic import",
+            ));
         }
-        let curve = row.curve.as_ref().ok_or_else(|| {
-            invalid(format!(
+        let mut scratch = KernelSessionV2::new("dwg-source-curve-preparation")
+            .map_err(|e| invalid(e.to_string()))?;
+        let mut bindings = Vec::new();
+        let mut rows_by_handle = BTreeMap::new();
+        for row in &inspection.rows {
+            if selected.contains(&row.source_handle)
+                && rows_by_handle.insert(row.source_handle, row).is_some()
+            {
+                return Err(invalid("ambiguous selected DWG handle"));
+            }
+        }
+        for handle in selected {
+            let row = rows_by_handle
+                .get(&handle)
+                .ok_or_else(|| invalid("selected DWG handle absent"))?;
+            let curve = row.curve.as_ref().ok_or_else(|| {
+                invalid(format!(
                 "DWG {} handle {} lacks exact curve source provenance; display-only/unsupported",
                 row.kind, handle
             ))
-        })?;
-        let id = EntityIdV2(format!("dwg-reference-{handle:x}"));
-        scratch
-            .execute(command(curve, id.clone(), factor)?)
+            })?;
+            let id = EntityIdV2(format!("dwg-reference-{handle:x}"));
+            scratch
+                .execute(command(curve, id.clone(), factor)?)
+                .map_err(|e| invalid(e.to_string()))?;
+            bindings.push(DwgReferenceBinding {
+                source_handle: handle,
+                source_handle_hex: format!("{handle:x}"),
+                source_ordinal: row.source_ordinal,
+                source_layer: row.source_layer.clone(),
+                entity_id: id,
+            });
+        }
+        let entities = scratch.entities().map(|(_, e)| e.clone()).collect();
+        let mut session =
+            KernelSessionV2::new("dwg-native-reference").map_err(|e| invalid(e.to_string()))?;
+        session
+            .import_entities_atomic_at(0, entities)
             .map_err(|e| invalid(e.to_string()))?;
-        bindings.push(DwgReferenceBinding {
-            source_handle: handle,
-            source_handle_hex: format!("{handle:x}"),
-            source_ordinal: row.source_ordinal,
-            source_layer: row.source_layer.clone(),
-            entity_id: id,
-        });
-    }
-    let entities = scratch.entities().map(|(_, e)| e.clone()).collect();
-    let mut session =
-        KernelSessionV2::new("dwg-native-reference").map_err(|e| invalid(e.to_string()))?;
-    session
-        .import_entities_atomic_at(0, entities)
-        .map_err(|e| invalid(e.to_string()))?;
-    let checkpoint = session
-        .export_checkpoint_json()
-        .map_err(|e| invalid(e.to_string()))?;
-    let cold = KernelSessionV2::import_checkpoint_json("dwg-native-reference-cold", &checkpoint)
-        .map_err(|e| invalid(e.to_string()))?;
-    if cold.entities().ne(session.entities())
-        || cold
+        let checkpoint = session
             .export_checkpoint_json()
-            .map_err(|e| invalid(e.to_string()))?
-            != checkpoint
-    {
-        return Err(invalid("DWG exact reference cold mismatch"));
+            .map_err(|e| invalid(e.to_string()))?;
+        let cold =
+            KernelSessionV2::import_checkpoint_json("dwg-native-reference-cold", &checkpoint)
+                .map_err(|e| invalid(e.to_string()))?;
+        if cold.entities().ne(session.entities())
+            || cold
+                .export_checkpoint_json()
+                .map_err(|e| invalid(e.to_string()))?
+                != checkpoint
+        {
+            return Err(invalid("DWG exact reference cold mismatch"));
+        }
+        Ok(DwgReferenceImport {
+            schema: "tomo.dwg-native-reference/1",
+            revision: session.revision(),
+            unselected_or_unsupported_source_count: inspection.rows.len() - bindings.len(),
+            inspection,
+            bindings,
+            native_geometry_only: true,
+            whole_file_imported: false,
+            checkpoint,
+        })
     }
-    Ok(DwgReferenceImport {
-        schema: "tomo.dwg-native-reference/1",
-        revision: session.revision(),
-        unselected_or_unsupported_source_count: inspection.rows.len() - bindings.len(),
-        inspection,
-        bindings,
-        native_geometry_only: true,
-        whole_file_imported: false,
-        checkpoint,
-    })
 }
