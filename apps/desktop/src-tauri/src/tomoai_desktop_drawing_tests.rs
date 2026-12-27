@@ -20,7 +20,7 @@ fn actual_pdf_dwg_desktop_recognize_apply_undo() {
     assert!(parent.is_absolute() && !parent.exists());
     fs::create_dir(&parent).unwrap();
     for kind in [AttachmentKind::Pdf, AttachmentKind::Dwg] {
-        run_drawing(&parent, kind)
+        run_drawing(&parent, kind, false)
     }
 }
 #[test]
@@ -29,9 +29,25 @@ fn actual_dxf_desktop_recognize_apply_undo() {
     let parent = PathBuf::from(std::env::var_os("TOMOAI_HOST_DXF_ROOT").unwrap());
     assert!(parent.is_absolute() && !parent.exists());
     fs::create_dir(&parent).unwrap();
-    run_drawing(&parent, AttachmentKind::Dxf)
+    run_drawing(&parent, AttachmentKind::Dxf, false)
 }
-fn run_drawing(parent: &Path, kind: AttachmentKind) {
+#[test]
+#[ignore = "actual pinned synthetic DWG and native local tools; localhost reference fixture"]
+fn actual_dwg_desktop_reference_unchanged() {
+    let parent = PathBuf::from(std::env::var_os("TOMOAI_HOST_DWG_REFERENCE_ROOT").unwrap());
+    assert!(parent.is_absolute() && !parent.exists());
+    fs::create_dir(&parent).unwrap();
+    run_drawing(&parent, AttachmentKind::Dwg, false)
+}
+#[test]
+#[ignore = "actual pinned synthetic DWG, native presentation and local model protocol"]
+fn actual_dwg_architecture_desktop_preview_apply_undo() {
+    let parent = PathBuf::from(std::env::var_os("TOMOAI_HOST_DWG_ARCH_ROOT").unwrap());
+    assert!(parent.is_absolute() && !parent.exists());
+    fs::create_dir(&parent).unwrap();
+    run_drawing(&parent, AttachmentKind::Dwg, true)
+}
+fn run_drawing(parent: &Path, kind: AttachmentKind, arch: bool) {
     let pdf = kind == AttachmentKind::Pdf;
     let dxf = kind == AttachmentKind::Dxf;
     let format = if pdf {
@@ -60,7 +76,13 @@ fn run_drawing(parent: &Path, kind: AttachmentKind) {
     let curl_sha = std::env::var("TOMOAI_HOST_TEST_CURL_SHA").unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let model = if pdf { "pdf-fixture" } else { "fixture" };
+    let model = if pdf {
+        "pdf-fixture"
+    } else if arch {
+        "cad-architecture-fixture"
+    } else {
+        "fixture"
+    };
     let mut cfg = json!({"schema":"tomoai.desktop-install/1","native":native,"nativeSha256":native_sha,"curl":curl,"curlSha256":curl_sha,"builderProvider":format!("local:{port}"),"builderModel":model,"supervisorProvider":null,"supervisorModel":null,"supervisorVisionDocumentation":null});
     if pdf {
         for (p, s, k) in [
@@ -123,11 +145,11 @@ fn run_drawing(parent: &Path, kind: AttachmentKind) {
         let cfg = InstallConfig::metadata(&root.join("tomoai")).unwrap();
         let state = host.0.lock().unwrap();
         let stored = &state.attachments[&id];
-        assert!(drawing::to_kind(&cfg, stored, &reference, true).is_err());
+        assert!(drawing::to_kind(&cfg, stored, &reference, true, false).is_err());
         reference.units = Some("mm".into());
-        assert!(drawing::to_kind(&cfg, stored, &reference, false).is_err());
+        assert!(drawing::to_kind(&cfg, stored, &reference, false, false).is_err());
         assert!(
-            matches!(drawing::to_kind(&cfg,stored,&reference,true).unwrap(),tomoai_core::desktop_agent_embedded::DesktopAttachmentKind::DxfReference(opts) if opts.explicit_units.as_deref()==Some("mm"))
+            matches!(drawing::to_kind(&cfg,stored,&reference,true,false).unwrap(),tomoai_core::desktop_agent_embedded::DesktopAttachmentKind::DxfReference(opts) if opts.explicit_units.as_deref()==Some("mm"))
         );
         let reviewed = tomo_cad::exact_dxf_candidate::prepare_reviewed_dxf(
             unitless.as_bytes(),
@@ -140,6 +162,25 @@ fn run_drawing(parent: &Path, kind: AttachmentKind) {
         assert_eq!(descriptor["sourceUnits"], "Unitless");
         assert_eq!(descriptor["recognizedRows"], 2);
         assert_eq!(descriptor["unsupportedRows"], 4)
+    }
+    if arch {
+        assert_eq!(host.config()["dwgArchitectureAvailable"], true);
+        let reference = AttachmentRef {
+            id: descriptor["id"].as_str().unwrap().to_owned(),
+            name: name.clone(),
+            kind,
+            page: None,
+            scale: None,
+            units: None,
+        };
+        let cfg = InstallConfig::metadata(&root.join("tomoai")).unwrap();
+        let state = host.0.lock().unwrap();
+        let stored = &state.attachments[&reference.id];
+        assert!(drawing::to_kind(&cfg, stored, &reference, true, false).is_err());
+        assert!(drawing::to_kind(&cfg, stored, &reference, false, true).is_err());
+        assert!(
+            matches!(drawing::to_kind(&cfg,stored,&reference,true,true).unwrap(),DesktopAttachmentKind::DwgReference(opts) if opts.explicit_units.is_none())
+        );
     }
     dispatch(
         &kernel,
@@ -163,8 +204,9 @@ fn run_drawing(parent: &Path, kind: AttachmentKind) {
     };
     let before = cp(1);
     let before_read = read(1);
+    let original_encoded = STANDARD.encode(&original);
     let server = thread::spawn(move || {
-        for turn in 0..if pdf { 2 } else { 1 } {
+        for turn in 0..if pdf || arch { 2 } else { 1 } {
             let (mut s, _) = listener.accept().unwrap();
             s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
             let mut r = BufReader::new(&s);
@@ -186,7 +228,15 @@ fn run_drawing(parent: &Path, kind: AttachmentKind) {
             r.read_exact(&mut raw).unwrap();
             drop(r);
             let request: Value = serde_json::from_slice(&raw).unwrap();
-            let text = request["messages"][1]["content"].as_str().unwrap();
+            let content = &request["messages"][1]["content"];
+            let text = if arch {
+                let entries = content.as_array().unwrap();
+                assert!(entries.iter().any(|x| x["type"] == "image_url"));
+                assert!(!String::from_utf8_lossy(&raw).contains(&original_encoded));
+                entries[0]["text"].as_str().unwrap()
+            } else {
+                content.as_str().unwrap()
+            };
             assert!(
                 !text.contains("drawing-owner")
                     && !text.contains("protected-line")
@@ -195,7 +245,33 @@ fn run_drawing(parent: &Path, kind: AttachmentKind) {
                     && !text.contains("source.dxf")
             );
             let frame: Value = serde_json::from_str(text).unwrap();
-            let decision = if pdf {
+            let decision = if arch {
+                assert_eq!(frame["original"], "帮我建模");
+                assert_eq!(frame["cad_drawing"]["source_units"], "Unitless");
+                assert_eq!(
+                    frame["cad_drawing"]["model_scale_assumption_required"],
+                    true
+                );
+                assert_eq!(frame["cad_drawing"]["admitted_exact_rows"], 2);
+                assert_eq!(frame["cad_drawing"]["omitted_exact_rows"], 4);
+                if turn == 0 {
+                    json!({"type":"call","tool":"cad_region","arguments":{"kind":"geometry","region_xy":frame["cad_drawing"]["presentation_bounds_xy"],"limit":8}})
+                } else {
+                    let observed = frame["observations"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|r| {
+                            r["status"] == "cad_region_observed"
+                                && r["result"]["kind"] == "geometry"
+                        })
+                        .unwrap();
+                    assert_eq!(observed["result"]["returned"], 2);
+                    let part = |key: &str, role: &str, origin, size| json!({"key":key,"role":role,"material":"stone","rect":{"origin_mm":origin,"size_mm":size},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"Generic fixture concept using nominal 1 mm/source unit, not measured."});
+                    let layout = json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"generic-room","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[170,160,150]}],"prototypes":[{"key":"room","extent_mm":[4000,3000,3000],"parts":[part("deck","floor",[0,0,0],[4000,3000,250]),part("west","wall",[0,0,250],[250,3000,2500]),part("east","wall",[3750,0,250],[250,3000,2500]),part("roof","roof",[0,0,2750],[4000,3000,250])],"protected_voids":[]}],"instances":[{"key":"room-1","prototype":"room","group":"room","origin_mm":[0,0,0]}]});
+                    json!({"type":"call","tool":"component_layout","arguments":layout,"finish_if_prepared":true})
+                }
+            } else if pdf {
                 assert_eq!(frame["offers"][0]["tool"], "local_pdf_drawing");
                 if turn == 0 {
                     json!({"type":"call","tool":"local_pdf_drawing","arguments":{"operation":"inspect","offset":0,"limit":8}})
@@ -279,10 +355,10 @@ fn run_drawing(parent: &Path, kind: AttachmentKind) {
     let mut reference = json!({"id":descriptor["id"],"name":name,"kind":format});
     if pdf {
         reference["scale"] = json!(100)
-    } else if !dxf {
+    } else if !dxf && !arch {
         reference["units"] = json!("mm")
     }
-    let req:StartRequest=serde_json::from_value(json!({"prompt":if pdf{"Read my selected PDF drawing and import its four visible boundary reference lines using the supplied nominal scale."}else{"Import the reference line and circle; extrude the original circle by 1 m."},"settings":{"mode":"quick","scope":"project","builder":format!("local:{port}:{model}"),"supervisor":"","totalTokens":10000,"timeSeconds":3600,"iterations":1},"attachments":[reference],"source":scope,"grants":{"text":true,"images":false,"publicResearch":false,"supervisorReview":false,"derivedText":true}})).unwrap();
+    let req:StartRequest=serde_json::from_value(json!({"prompt":if arch{"帮我建模"}else if pdf{"Read my selected PDF drawing and import its four visible boundary reference lines using the supplied nominal scale."}else{"Import the reference line and circle; extrude the original circle by 1 m."},"settings":{"mode":"quick","scope":"project","builder":format!("local:{port}:{model}"),"supervisor":"","totalTokens":if arch{2000000}else{10000},"timeSeconds":3600,"iterations":1},"attachments":[reference],"source":scope,"grants":{"text":true,"images":arch,"publicResearch":false,"supervisorReview":false,"derivedText":true}})).unwrap();
     let started = host.start(&kernel, req).unwrap();
     let id = started["id"].as_str().unwrap();
     let deadline = Instant::now() + Duration::from_secs(240);
@@ -294,11 +370,13 @@ fn run_drawing(parent: &Path, kind: AttachmentKind) {
         assert!(Instant::now() < deadline);
         thread::sleep(Duration::from_millis(40));
     };
-    server.join().unwrap();
     assert_eq!(status["state"], "preview", "{status}");
+    server.join().unwrap();
     assert_eq!(
         status["geometryKind"],
-        if pdf {
+        if arch {
+            "dwg_architectural_concept"
+        } else if pdf {
             "pdf_reference_lines"
         } else if dxf {
             "dxf_reference_and_native_solid"
@@ -315,18 +393,37 @@ fn run_drawing(parent: &Path, kind: AttachmentKind) {
         assert_eq!(status["drawingReview"]["omittedSourceRecords"], 0);
         assert_eq!(status["drawingReview"]["omittedSessionSegments"], 0);
     }
-    assert_eq!(status["reportedTokens"], if pdf { 260 } else { 40 });
+    assert_eq!(
+        status["reportedTokens"],
+        if pdf {
+            260
+        } else if arch {
+            80
+        } else {
+            40
+        }
+    );
     assert_eq!(cp(1), before);
     let preview = host.preview(&kernel, id).unwrap();
     assert_eq!(preview["applyAvailable"], true, "{preview}");
-    assert!(preview["pngBase64"].is_null());
-    let count = if pdf { 4 } else { 3 };
+    if arch {
+        assert!(preview["pngBase64"].is_string());
+        assert_eq!(status["threeDimensionalModel"], true);
+        assert_eq!(status["drawingReview"]["scaleVerified"], false);
+        assert_eq!(
+            status["drawingReview"]["modelScaleAssumptionRequired"],
+            true
+        );
+    } else {
+        assert!(preview["pngBase64"].is_null());
+    }
+    let count = if pdf || arch { 4 } else { 3 };
     assert_eq!(
         preview["viewportPreview"]["addedRootObjectIds"]
             .as_array()
             .unwrap()
             .len(),
-        count
+        if arch { 1 } else { count }
     );
     let views = preview["viewportPreview"]["read"]["result"]["views"]
         .as_array()
@@ -337,14 +434,26 @@ fn run_drawing(parent: &Path, kind: AttachmentKind) {
             .iter()
             .filter(|v| v["display"]["kind"] == "curve")
             .count(),
-        if pdf { 4 } else { 2 }
+        if arch {
+            0
+        } else if pdf {
+            4
+        } else {
+            2
+        }
     );
     assert_eq!(
         views
             .iter()
             .filter(|v| v["display"]["kind"] == "body")
             .count(),
-        if pdf { 0 } else { 1 }
+        if arch {
+            4
+        } else if pdf {
+            0
+        } else {
+            1
+        }
     );
     assert_eq!(cp(1), before);
     let applied = host
