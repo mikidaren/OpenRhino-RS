@@ -156,8 +156,18 @@ both linked faces and compare the independent box. Undo, redo and reopen.
 Also draw a loose triangle across three clicks and a closing click. Check
 that undo restores the two previous lines.
 
+### Planar face paint
+
+Paint both sides of a divider differently. Delete the divider. Keep the
+larger face's ID, chart and override. Compare signed planar areas including
+holes, then use the smaller stable face ID on ties. Verify that bindings
+to retired faces disappear. On another cut both trims must retain the
+same plane coordinates and paint. Checkpoint replay verifies the original
+stroke for edits that also inherited face bindings. Reopen and undo each
+step. This applies to straight-sided planar partitions within one body.
+
 ### Remaining coverage
 
 Curved trims on cylinders, general cross-shell attachments, nested component editing,
-deletion beyond simple inserts, material conflicts, complex folds and sustained
+deletion beyond simple inserts, cross-body material conflicts, complex folds and sustained
 large-model frame rate remain open.
