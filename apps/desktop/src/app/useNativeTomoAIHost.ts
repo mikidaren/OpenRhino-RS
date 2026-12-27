@@ -8,7 +8,7 @@ import {prepareNativeTomoAiGhostV2,type NativeTomoAiViewportPreview} from "./nat
 import type {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
 
 type Selection=ReturnType<typeof createExactInteractionSelectionV2>;
-type DesktopConfig={configured:boolean;models?:string[];professionalAvailable?:boolean;dwgArchitectureAvailable?:boolean;maxTimeSeconds?:number;selectedEditSupported?:boolean;builder?:string|null;supervisor?:string|null;currentDocumentApplySupported:boolean;message?:string};
+type DesktopConfig={configured:boolean;models?:string[];professionalAvailable?:boolean;dwgArchitectureAvailable?:boolean;maxTimeSeconds?:number;defaultTaskSeconds?:number;maxOutputTokens?:number;defaultOutputTokens?:number;maxReviewRounds?:number;defaultReviewRounds?:number;builderOutputLimit?:number;builderOutputLimitBasis?:string;builderContextCompactionTokens?:number;selectedEditSupported?:boolean;builder?:string|null;supervisor?:string|null;currentDocumentApplySupported:boolean;message?:string};
 function selectionIds(view:KernelReadProjectionV2|undefined|null,picks:Selection):string[]{
   const pick=picks.get();
   if(!view||pick.view!==view)return [];
@@ -40,14 +40,14 @@ export function useNativeTomoAIHost(isTauri:boolean,read:()=>KernelReadProjectio
   const [config,setConfig]=useState<DesktopConfig>();
   useEffect(()=>{if(!isTauri)return;let active=true;void invoke<DesktopConfig>("tomoai_desktop_config").then(c=>{if(active)setConfig(c);},()=>{});return()=>{active=false;};},[isTauri]);
   const host=useMemo<NativeTomoAIHost|undefined>(()=>!isTauri||!config?.configured?undefined:{
-    sourceMatches,models:config.models,defaultBuilder:config.builder??undefined,defaultSupervisor:config.supervisor??undefined,professionalAvailable:config.professionalAvailable,dwgArchitectureAvailable:config.dwgArchitectureAvailable===true,maxTimeSeconds:config.maxTimeSeconds,selectionAvailable:config.selectedEditSupported===true,selectedLooseBody:selectedLooseBody(read(),picks),
+    sourceMatches,models:config.models,defaultBuilder:config.builder??undefined,defaultSupervisor:config.supervisor??undefined,professionalAvailable:config.professionalAvailable,dwgArchitectureAvailable:config.dwgArchitectureAvailable===true,budgetPolicy:{maxTimeSeconds:config.maxTimeSeconds,defaultTaskSeconds:config.defaultTaskSeconds,maxOutputTokens:config.maxOutputTokens,defaultOutputTokens:config.defaultOutputTokens,maxReviewRounds:config.maxReviewRounds,defaultReviewRounds:config.defaultReviewRounds,builderOutputLimit:config.builderOutputLimit,builderOutputLimitBasis:config.builderOutputLimitBasis,builderContextCompactionTokens:config.builderContextCompactionTokens},selectionAvailable:config.selectedEditSupported===true,selectedLooseBody:selectedLooseBody(read(),picks),
     async start({prompt,settings:{grants,...settings},attachments}){
       if(!read())await ensureBlank();
       const view=read();
       if(!view)throw new Error("No current native document");
       if(settings.scope==="selection"&&(!config.selectedEditSupported||!selectedLooseBody(view,picks)))throw Error("Select one loose native body for a Quick edit");
       const source:TomoAiApplySource={documentId:view.documentId,revision:view.revision,selectionIds:selectionIds(view,picks),...(settings.scope==="selection"?{selectionVersion:picks.version,planeVersion:readPlaneVersion()}:{})};
-      const status=await invoke<AgentRunStatus>("tomoai_desktop_start",{request:{prompt,settings:{...settings,builder:settings.builder||config.builder||"",supervisor:settings.supervisor||config.supervisor||""},attachments:attachments.map(attachmentReference),grants,source}});
+      const status=await invoke<AgentRunStatus>("tomoai_desktop_start",{request:{prompt,settings:{...settings,timeSeconds:settings.timeSeconds??config.defaultTaskSeconds??1800,iterations:settings.iterations??config.defaultReviewRounds??8,...(config.maxOutputTokens!=null?{maxOutputTokens:settings.maxOutputTokens??config.defaultOutputTokens??config.maxOutputTokens}:{}),builder:settings.builder||config.builder||"",supervisor:settings.supervisor||config.supervisor||""},attachments:attachments.map(attachmentReference),grants,source}});
       runSources.current.set(status.id,source);return checkSource(status.id,status);
     },
     poll:async id=>checkSource(id,await invoke<AgentRunStatus>("tomoai_desktop_status",{id})),

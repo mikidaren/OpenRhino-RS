@@ -4,13 +4,13 @@ import {NativeTomoAIAttachmentCard,attachmentProblemMessage} from "./NativeTomoA
 import type {NativeBatchGhostV2} from "../viewport/nativeBatchGhostV2";
 import type {AppLanguage} from "../i18n";
 import "./NativeTomoAIPanel.css";
+import {NativeTomoAIBudgetSettings,type AgentBudget,type NativeTomoAIBudgetPolicy} from "./NativeTomoAIBudgetSettings";
 
 export type AgentMode = "quick" | "professional";
 export type AgentScope = "project" | "selection";
 export type {AgentAttachment} from "../app/nativeTomoAiAttachments";
-export interface AgentSettings {
+export interface AgentSettings extends AgentBudget {
   mode:AgentMode; scope:AgentScope; builder:string; supervisor:string;
-  totalTokens:number; timeSeconds:number; iterations:number;
   grants:{text:boolean;images:boolean;publicResearch:boolean;supervisorReview:boolean;derivedText:boolean};
 }
 export interface AgentRunStatus {
@@ -29,11 +29,11 @@ export interface NativeTomoAIHost {
   discard?(id:string):Promise<AgentRunStatus>;
   sourceMatches?(id:string):boolean;
   models?:readonly string[]; defaultBuilder?:string; defaultSupervisor?:string;
-  professionalAvailable?:boolean; dwgArchitectureAvailable?:boolean; maxTimeSeconds?:number;
+  professionalAvailable?:boolean; dwgArchitectureAvailable?:boolean; budgetPolicy?:NativeTomoAIBudgetPolicy;
   selectionAvailable?:boolean; selectedLooseBody?:boolean;
   forgetAttachment?(id:string):Promise<void>;
 }
-const defaults:AgentSettings={mode:"quick",scope:"project",builder:"",supervisor:"",totalTokens:2000000,timeSeconds:1800,iterations:16,grants:{text:false,images:false,publicResearch:false,supervisorReview:false,derivedText:false}};
+const defaults:AgentSettings={mode:"quick",scope:"project",builder:"",supervisor:"",totalTokens:2000000,grants:{text:false,images:false,publicResearch:false,supervisorReview:false,derivedText:false}};
 type Message={role:"user"|"assistant"; text:string};
 function createConversation(){
   return {prompt:"",settings:{...defaults},attachments:[] as AgentAttachment[],messages:[] as Message[],status:undefined as AgentRunStatus|undefined,busy:false,error:"",viewportRendered:false,viewportHidden:false,listeners:new Set<()=>void>()};
@@ -124,8 +124,7 @@ export function NativeTomoAIPanel({conversation:c,language}:{conversation:Native
         <select value={s.settings[key]} disabled={blocked||!host?.models?.length||(key==="supervisor"&&s.settings.mode!=="professional")} onChange={e=>c.edit({[key]:e.target.value})}>
           <option value="">{t("Host default","宿主默认")}{(key==="builder"?host?.defaultBuilder:host?.defaultSupervisor)? " · "+(key==="builder"?host?.defaultBuilder:host?.defaultSupervisor):""}</option>{host?.models?.map(model=><option key={model}>{model}</option>)}
         </select></label>)}
-      {(["totalTokens","timeSeconds","iterations"] as const).map(key=><label key={key}>{key==="totalTokens"?t("Total tokens","总 Token"):key==="timeSeconds"?t("Time (seconds)","时间（秒）"):t("Iterations","迭代次数")}
-        <input aria-label={key} type="number" min={1} max={key==="timeSeconds"?(host?.maxTimeSeconds??1800):key==="totalTokens"?2000000:undefined} step={1} disabled={blocked} value={s.settings[key]} onChange={e=>{if(e.target.valueAsNumber>0&&Number.isInteger(e.target.valueAsNumber)&&(key==="timeSeconds"?e.target.valueAsNumber<=(host?.maxTimeSeconds??1800):key==="totalTokens"?e.target.valueAsNumber<=2000000:true))c.edit({[key]:e.target.valueAsNumber});}}/></label>)}
+      <NativeTomoAIBudgetSettings settings={s.settings} policy={host?.budgetPolicy} professional={s.settings.mode==="professional"} blocked={blocked} language={language} edit={c.edit}/>
     </details>
     <div className="native-tomoai__messages" aria-label={t("Conversation","对话")} aria-live="polite">{!s.messages.length&&<p className="native-tomoai__empty">{t("Describe a modeling task to start this project’s conversation.","描述建模任务，开始当前项目的对话。")}</p>}{s.messages.map((m,i)=><p key={i}><strong>{m.role==="user"?t("You","你"):"TOMOAI"}:</strong> {m.text}</p>)}</div>
     {c.liveConflict&&<p role="alert">{t("Project changed after this run started. Current-document apply is unavailable.","运行开始后项目已更改，暂不可应用到当前项目。")}</p>}
