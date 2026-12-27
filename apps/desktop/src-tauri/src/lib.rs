@@ -683,6 +683,8 @@ pub fn run() {
             tomoai_desktop::tomoai_desktop_attach,
             tomoai_desktop::tomoai_desktop_forget_attachment,
             tomoai_desktop::tomoai_desktop_start,
+            tomoai_desktop::tomoai_desktop_inspect_continuation,
+            tomoai_desktop::tomoai_desktop_continue_source,
             tomoai_desktop::tomoai_desktop_status,
             tomoai_desktop::tomoai_desktop_cancel,
             tomoai_desktop::tomoai_desktop_discard,

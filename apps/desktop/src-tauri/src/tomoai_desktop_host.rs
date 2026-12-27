@@ -28,6 +28,8 @@ use tomoai_core::{
     desktop_agent_run::DesktopAgentGrant,
 };
 
+#[path = "tomoai_desktop_continuation.rs"]
+mod continuation;
 #[path = "tomoai_desktop_drawing.rs"]
 mod drawing;
 #[cfg(test)]
@@ -286,6 +288,7 @@ struct Run {
     staged: Option<NativeAgentAppendV2>,
     apply_message: Option<String>,
     applied_revision: Option<u64>,
+    continuation: Option<Value>,
 }
 struct Inner {
     root: PathBuf,
@@ -333,7 +336,7 @@ impl TomoAiDesktopHost {
         let go_flash = matches!(builder_provider, CompatibleProvider::OpenCodeGo)
             && c.builder_model == "deepseek-v4.1-flash";
         json!({"configured":true,"models":models,"builder":c.builder(),"supervisor":supervisor,
-            "professionalAvailable":supervisor.is_some(),"dwgProfessionalAvailable":supervisor.is_some(),"dwgArchitectureAvailable":true,"isolatedDraftOnly":false,"currentDocumentApplySupported":true,"selectedEditSupported":true,"maxTimeSeconds":MAX_DESKTOP_TASK_SECONDS,
+            "professionalAvailable":supervisor.is_some(),"dwgProfessionalAvailable":supervisor.is_some(),"sourceContinuationAvailable":supervisor.is_some(),"dwgArchitectureAvailable":true,"isolatedDraftOnly":false,"currentDocumentApplySupported":true,"selectedEditSupported":true,"maxTimeSeconds":MAX_DESKTOP_TASK_SECONDS,
             "maxReviewRounds":MAX_PROFESSIONAL_ROUNDS,"defaultReviewRounds":16,"defaultTaskSeconds":if go_flash{MAX_DESKTOP_TASK_SECONDS}else{1800},"maxOutputTokens":MAX_LOGICAL_OUTPUT_TOKENS,"defaultOutputTokens":default_output,"builderOutputLimit":builder_output_limit,"builderOutputLimitBasis":if go_flash{"advertised_catalog_not_live_probe"}else{"conservative_product_ceiling"},
             "builderContextCompactionTokens":CompatibleConfig::default_context_compaction_tokens_for(builder_provider,&c.builder_model),"supervisorOutputLimit":c.supervisor_provider.as_deref().and_then(|p|provider(p).ok()).zip(c.supervisor_model.as_deref()).map(|(p,m)|CompatibleConfig::provider_output_limit_for(p,m)),
             "message":"Embedded TOMOAI: isolated native draft, explicit native append when compatible. Selected Quick edit: one loose native body, Move or linear Array."})
@@ -620,6 +623,7 @@ impl TomoAiDesktopHost {
             staged: None,
             apply_message: None,
             applied_revision: None,
+            continuation: None,
         };
         let reply = run.view(&run_id, kernel);
         s.runs.insert(run_id, run);
@@ -1063,7 +1067,7 @@ impl Run {
         json!({"id":id,"state":state,"message":message,"progressiveProgress":progress,"elapsedSeconds":self.terminal_elapsed.unwrap_or_else(||self.started.elapsed().as_secs_f64()),
             "reportedTokens":self.status["reported_tokens"],"tokenUsageComplete":self.status["token_usage_complete"],"providerBoundaryAttempts":self.status["provider_boundary_attempts"],"actualRemoteModelCalls":self.status["actual_remote_model_calls"],"roleStages":self.status["role_stages"],"deadlineReached":self.status["deadline_reached"],"previewAvailable":has_preview,
             "sourceConflict":conflict,"applyAvailable":!progressive_partial&&self.review_available&&self.staged.is_some()&&!conflict&&!self.cancel_requested,
-            "applyMessage":self.apply_message,"nativeRevision":self.applied_revision,"nativeStatus":self.status["state"],"planningOutcome":self.status["cli_reported_state"],"geometryKind":self.status["geometry_kind"],"appendEligible":self.status["append_eligible"],"threeDimensionalModel":if dwg_concept{json!(verified)}else{self.status["three_dimensional_model"].clone()},"providerMode":self.status["provider_mode"],"phase":self.status["phase"],"drawingReview":drawing_review(&self.status),"supervisorDecision":self.status["last_supervisor_review"]["decision"],"supervisorAccepted":self.status["supervisor_accepted"],
+            "applyMessage":self.apply_message,"nativeRevision":self.applied_revision,"nativeStatus":self.status["state"],"planningOutcome":self.status["cli_reported_state"],"sourceContinuation":self.continuation,"newSegmentReportedTokens":self.status["new_segment_reported_tokens"],"geometryKind":self.status["geometry_kind"],"appendEligible":self.status["append_eligible"],"threeDimensionalModel":if dwg_concept{json!(verified)}else{self.status["three_dimensional_model"].clone()},"providerMode":self.status["provider_mode"],"phase":self.status["phase"],"drawingReview":drawing_review(&self.status),"supervisorDecision":self.status["last_supervisor_review"]["decision"],"supervisorAccepted":self.status["supervisor_accepted"],
             "projectWriteAuthorized":false})
     }
 }
