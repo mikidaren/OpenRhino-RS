@@ -8,6 +8,8 @@ use tomo_geom::{Plane, Vec3};
 
 #[path = "session_document_block_respace.rs"]
 mod respace;
+#[path = "stroke_definition.rs"]
+mod pencil;
 pub use respace::DefinitionAxisV2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -37,6 +39,14 @@ pub enum BlockEditV2 {
         blocks: Vec<BlockAssemblyEntryV2>,
         #[serde(deserialize_with = "named_rows")]
         groups: Vec<DocumentGroupV2>,
+    },
+    /// World picks on a live occurrence, applied once to its definition.
+    Pencil {
+        instance: DocumentIdV2,
+        id: EntityIdV2,
+        object_id: DocumentIdV2,
+        start: Vec3,
+        end: Vec3,
     },
     /// Replace a definition leaf's geometry, keeping its existing identity.
     EditGeometry {
@@ -542,6 +552,9 @@ pub(super) fn prepare_block_edit(
             }
             check_layer(&candidate, &instance.layer)?;
             candidate.instances.push(instance);
+        }
+        BlockEditV2::Pencil {instance,id,object_id,start,end} => {
+            pencil::apply(&mut candidate,instance,id,object_id,start,end)?;
         }
         BlockEditV2::EditGeometry {
             definition,

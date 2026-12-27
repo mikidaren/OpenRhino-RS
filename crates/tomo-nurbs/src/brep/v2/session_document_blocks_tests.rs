@@ -1904,3 +1904,34 @@ fn replacement_batch_preserves_nested_shared_occurrences_and_one_history() {
 
 #[path = "session_document_block_revise_tests.rs"]
 mod revise_tests;
+
+#[test]
+fn pencil_definition_splits_mirrored_stock_without_touching_model() {
+    use crate::brep::v2::command::KernelCommandV2 as Cmd;
+    let mut g = graph();
+    g.objects[0].owner = DocumentOwnerV2::Definition { id: u(3) };
+    g.objects[0].mode = DocumentObjectModeV2::DefinitionMember;
+    g.objects[0].geometry = DocumentGeometryV2::DefinitionEntity { entity: stock() };
+    g.definitions.push(definition(3, vec![u(2)]));
+    g.instances = vec![instance(4, 3, -1., 10.), instance(5, 3, 1., 20.)];
+    let mut s = open(g.clone(), vec![]);
+    let stroke = |instance| Cmd::DocumentEdit {
+        edit: DocumentEditV2::Block(BlockEditV2::Pencil {
+            instance, id: e("divider"), object_id: u(10),
+            start: Vec3::new(9., 0., 4.), end: Vec3::new(9., 3., 4.),
+        }),
+    };
+    assert!(s.execute(stroke(u(8))).is_err());
+    assert_eq!(s.document_graph().unwrap(), &g);
+    s.execute(stroke(u(4))).unwrap();
+    let after = s.document_graph().unwrap().clone();
+    assert_eq!(after.instances, g.instances);
+    assert_eq!(after.objects.len(), 1);
+    let DocumentGeometryV2::DefinitionEntity { entity } = &after.objects[0].geometry else { panic!() };
+    assert_eq!(entity.body().unwrap().faces.len(), 7);
+    assert_eq!(s.entities().count(), 0);
+    s.execute(Cmd::Undo {}).unwrap();
+    assert_eq!(s.document_graph().unwrap(), &g);
+    s.execute(Cmd::Redo {}).unwrap();
+    assert_eq!(s.document_graph().unwrap(), &after);
+}

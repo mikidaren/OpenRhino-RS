@@ -23,6 +23,25 @@ function fixture(submit:ExactLineToolPortsV2["execute"]=async()=>({kind:"publish
 }
 
 describe("SketchUp exact pencil",()=>{
+  it("keeps successive strokes in the double-clicked occurrence and exits to the model",async()=>{
+    let session:InteractiveSessionState|null=null,revision=0;
+    const owner={},execute=vi.fn(async()=>({kind:"published" as const,revision:++revision}));
+    const tool=createExactLineAppToolV2(()=>({
+      read:()=>({frame:{owner,documentId:"doc",revision,viewportGeneration:1,cplane:WORLD_TOP_CPLANE},units:"mm"}),
+      readSession:()=>session,setSession:s=>{session=s;},id:()=>"s"+revision,execute,report:vi.fn(),observe:()=>()=>{},
+    }));
+    tool.start(undefined,true,[],"linked");
+    await session!.exactPencilDrag?.([0,0,0],[1,0,0]);
+    expect(session!.pencilInstance).toBe("linked");
+    expect(tool.candidate([1,1,0])).toBeUndefined();
+    session!.exactDocumentText?.("1m,1m,0");
+    await Promise.resolve();
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(execute).toHaveBeenLastCalledWith({documentId:"doc",revision:1},expect.objectContaining({type:"super_line"}),undefined,"linked");
+    tool.cancel();
+    tool.start(undefined,true);
+    expect(session!.pencilInstance).toBeUndefined();
+  });
   it("resizes the latest loose stroke until the cursor indicates a new direction",async()=>{
     let session:InteractiveSessionState|null=null,revision=0;
     let cursor:[number,number,number]=[2,0,0];

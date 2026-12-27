@@ -180,7 +180,13 @@ export function useExactPointToolsV2(ports: Ports) {
     return frame&&ports.viewV2?{frame,selection,binding:ports.viewV2,units:ports.readUnits()}:undefined;
   };
   const point = {readSession:ports.readSession, setSession:ports.setSession, observe, report:ports.log};
-  const execute: ExactLineToolPortsV2["execute"] = (lease, command,creation) => {
+  const execute: ExactLineToolPortsV2["execute"] = (lease, command,creation,instance) => {
+    if(instance){
+      const {id,start,end}=command;
+      return live.current.exactV2.active()!.controller.execute(lease,{type:"document_edit",edit:{
+        kind:"block",edit:{operation:"pencil",instance,id,start,end,object_id:crypto.randomUUID()}
+      }});
+    }
     const prepared=creation?.wrap(command,lease);
     if(prepared?.kind==="rejected")return Promise.resolve({kind:"rejected",code:"invalidLayer",message:prepared.reason});
     return live.current.exactV2.active()?.controller.execute(lease,prepared?.command??command) ?? Promise.resolve({kind:"rejected",code:"ownerUnavailable"});
@@ -253,6 +259,7 @@ export function useExactPointToolsV2(ports: Ports) {
     },
   });
   const exactOrganization=useExactOrganizationV2({
+    startPencil:instance=>exactLine.start(undefined,true,[],instance),
     view:()=>ports.documentStore.getKernelReadProjectionV2(),owner:()=>ports.exactV2.active()?.controller,
     session:()=>ports.documentStore.session,
     selection:()=>resolveExactBatchSelectionV2(ports.exactPicks.get(),ports.viewV2)?.targets.map(t=>t.id),

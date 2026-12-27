@@ -53,7 +53,7 @@ export function createPointerPress(
         first.pick.instanceId===second.pick.instanceId&&first.pick.objectId===second.pick.objectId&&
         first.pane===pane&&second.pane===pane&&first.cameraKey===second.cameraKey&&second.cameraKey===pickCameraKey(pane)&&
         Math.hypot(first.at[0]-e.clientX,first.at[1]-e.clientY)<5&&Math.hypot(second.at[0]-e.clientX,second.at[1]-e.clientY)<5&&
-        viewportInteractionProfile()==="rhino"&&e.target===rendererRef.current?.domElement&&
+        e.target===rendererRef.current?.domElement&&
         !e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey){
         const current=exact.blockEdit.readLease();
         if(current?.documentId===exact.view.documentId&&current.revision===exact.view.revision)

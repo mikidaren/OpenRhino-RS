@@ -62,7 +62,7 @@ export function createPointerRelease(
   const pickBlockClick=(e:PointerEvent,down:DownInfo)=>{
     const binding=exactBinding.current, display=kernelDisplayRef.current, cameraKey=down.pickReuse?.cameraKey;
     if(!binding?.blockEdit||!display||binding.view!==down.exactViewAtDown||e.target!==rendererRef.current?.domElement||
-      down.interactionProfile!=="rhino"||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||down.sessionAtDown||
+      e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||down.sessionAtDown||
       previewGroupRef.current?.children.length||binding.groupEdit?.current(binding.view)||
       !cameraKey||cameraKey!==pickCameraKey(down.pane)||paneAtClient(e.clientX,e.clientY)!==down.pane)return false;
     const pane=panesRef.current.get(down.pane), ray=modelRayAt(e.clientX,e.clientY,down.pane);

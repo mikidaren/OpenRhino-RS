@@ -27,7 +27,7 @@ export type ExactLineToolPortsV2={
   id():string;
   captureLayerCreation?():ExactLayerCreationV2|{kind:"rejected";reason:string};
   hover?():CPlanePt|undefined;
-  execute(lease:ExactAuthoringLeaseV2,command:ExactLineCommandV2 | (Omit<ExactLineCommandV2,"type">&({type:"super_line"}|{type:"resize_super_line";previous:string})),creation?:ExactLayerCreationV2):Promise<KernelOutcome>;
+  execute(lease:ExactAuthoringLeaseV2,command:ExactLineCommandV2 | (Omit<ExactLineCommandV2,"type">&({type:"super_line"}|{type:"resize_super_line";previous:string})),creation?:ExactLayerCreationV2,instance?:string):Promise<KernelOutcome>;
   report:Report;
 };
 
@@ -43,7 +43,7 @@ function basis(plane:CPlaneState){
 export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
   type Gesture={
     last?:{id:string;start:CPlanePt;cursor?:CPlanePt};
-    pencil:boolean; generation:number; origin?:CPlanePt; queue:CPlanePt[];
+    instance?:string; pencil:boolean; generation:number; origin?:CPlanePt; queue:CPlanePt[];
     session:InteractiveSessionState;lease:ExactAuthoringLeaseV2;units:MeasurementUnit;
     live(current:Context|undefined):boolean;first?:CPlanePt;pending:boolean;creation?:ExactLayerCreationV2;
   };
@@ -62,7 +62,7 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
   }
   function present(gesture:Gesture,session:InteractiveSessionState){
     // A stale callback from a prior command step cannot authorize the next step.
-    const staged:InteractiveSessionState={...session,exactDocumentText(raw:string){
+    const staged:InteractiveSessionState={...session,...(gesture.instance?{pencilInstance:gesture.instance,prompt:"Linked block · "+session.prompt}:{}),exactDocumentText(raw:string){
       if(active!==gesture||gesture.session!==staged||gesture.pending||!isLive(gesture))return true;
       if(gesture.pencil&&!raw.trim()){clear(gesture);return true;}
       if(gesture.pencil&&gesture.first){
@@ -120,16 +120,18 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
     if(!cmd){host.report("info","Line: choose a different valid end point.");return;}
     gesture.pending=true;
     try{
-      const result=await (gesture.pencil?host.execute(gesture.lease,resize?{...cmd,type:"resize_super_line",previous:resize.id}:{...cmd,type:"super_line"},gesture.creation):gesture.creation?host.execute(gesture.lease,cmd,gesture.creation):host.execute(gesture.lease,cmd));
+      const result=gesture.instance
+        ? await host.execute(gesture.lease,{...cmd,type:"super_line"},undefined,gesture.instance)
+        : await (gesture.pencil?host.execute(gesture.lease,resize?{...cmd,type:"resize_super_line",previous:resize.id}:{...cmd,type:"super_line"},gesture.creation):gesture.creation?host.execute(gesture.lease,cmd,gesture.creation):host.execute(gesture.lease,cmd));
       if(gesture.pencil&&active===gesture&&host.readSession()===gesture.session){
         if(result.kind==="published"||result.kind==="unchanged"){
           const next=ports().read();
           if(!next||next.frame.documentId!==gesture.lease.documentId||next.frame.revision!==result.revision)return;
           const closed=!!gesture.origin&&Math.hypot(...point.map((x,i)=>x-gesture.origin![i]))<=1e-9;
-          gesture.last=closed?undefined:result.kind==="published"?{id:cmd.id,start,cursor}:resize;
+          gesture.last=closed||gesture.instance?undefined:result.kind==="published"?{id:cmd.id,start,cursor}:resize;
           gesture.first=closed?undefined:[...point];
           if(closed)gesture.origin=undefined;
-          const binding=ports().captureLayerCreation?.();
+          const binding=gesture.instance?undefined:ports().captureLayerCreation?.();
           if(binding?.kind==="rejected"){host.report("info",binding.reason);return;}
           gesture.creation=binding;
           gesture.lease={documentId:next.frame.documentId,revision:next.frame.revision};
@@ -154,7 +156,7 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
     }
   }
   return {
-    start(creation?:ExactLayerCreationV2,pencil=false,buffered:CPlanePt[]=[]){
+    start(creation?:ExactLayerCreationV2,pencil=false,buffered:CPlanePt[]=[],instance?:string){
       const host=ports(),context=host.read(creation);
       if(active||host.readSession()||!context){
         host.report("info","Line: use an unclipped model viewport and a writable exact layer.");
@@ -173,7 +175,7 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
       const session:InteractiveSessionState={commandName:"Line",...(pencil?{sketchPencil:true}:{}),stepIndex:0,prompt:pencil?"SuperLine: start point":"Start of line:",options:{},pickedPoints:[],
         pickConstraint:{kind:"cplane"},canFinishWithEnter:false,selectedTargetIds:[],sourceCurve:null,
         viewportPointFrame:Object.freeze({plane:cplane,preset:"perspective",anyPane:true,basePlane:cplane})};
-      active={session,lease,units,live,pending:false,creation,pencil,generation:viewportGeneration,queue:[]};
+      active={session,lease,units,live,pending:false,creation,instance,pencil,generation:viewportGeneration,queue:[]};
       present(active,session);
       if(pencil&&buffered.length){
         const gesture=active;
@@ -187,7 +189,7 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
     },
     candidate(point:CPlanePt){
       const g=active;
-      if(!g?.pencil||!g.first||g.pending||!isLive(g))return;
+      if(!g?.pencil||g.instance||!g.first||g.pending||!isLive(g))return;
       const xyz=([x,y,z]:CPlanePt)=>({x,y,z});
       const line=exactLineFromWorldPointsV2(xyz(g.first),xyz(point),ports().id());
       if(!line)return;

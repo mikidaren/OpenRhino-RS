@@ -6003,7 +6003,7 @@ export default function App() {
       {/* ======================= Status bar ======================= */}
       {interactionProfile === "sketchup" ? <Suspense fallback={null}><SketchupStatus language={lang}
         prompt={viewportSession?.exactPencilReset && lang==="zh-CN"
-          ? viewportSession.pickedPoints.length ? "SuperLine：请选择终点。" : "SuperLine：请选择起点。"
+          ? (viewportSession.pencilInstance ? "组件联动 · " : "") + (viewportSession.pickedPoints.length ? "SuperLine：请选择终点。" : "SuperLine：请选择起点。")
           : viewportSession?.prompt ?? activePrompt?.spec.prompt}
         status={logs[logs.length - 1]?.text}
         measurement={interactivePreview?.dimensionLabel}
