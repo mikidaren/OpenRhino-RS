@@ -1,4 +1,4 @@
-import {closedSegments,segmentAperture,hasSnapSegments} from "./snapSegmentIndex";
+import {closedSegments,visitSegmentAperture,hasSnapSegments} from "./snapSegmentIndex";
 import {dotPt} from "./cplane";
 import { surfaceDistancePoint } from "./surfaceDistancePoint";
 import {
@@ -656,7 +656,9 @@ export function findOsnapHit(
     // Keep the same stable nearest 64 without sorting every visible CAD segment.
     const window: SegDist[] = [];
     const limit = 64;
-    for (const seg of segmentAperture(segments,ray.ray,osnapRadiusPx*4,perspScale,orthoPxWorld)) {
+    visitSegmentAperture(segments,ray.ray,
+      ()=>window.length===limit?window[limit-1].dist:osnapRadiusPx*4,
+      perspScale,orthoPxWorld,seg=>{
       const d2 = ray.ray.distanceSqToSegment(
         segA.set(seg.a[0], seg.a[1], seg.a[2]),
         segB.set(seg.b[0], seg.b[1], seg.b[2]),
@@ -664,12 +666,12 @@ export function findOsnapHit(
         ptOnSeg,
       );
       const depth = ptOnRay.sub(ray.ray.origin).dot(ray.ray.direction);
-      if (isPerspective && !(depth > pane.camera.near * 0.5)) continue;
+      if (isPerspective && !(depth > pane.camera.near * 0.5)) return;
       const pxWorld = isPerspective ? Math.max(1e-6, depth * perspScale) : Math.max(1e-6, orthoPxWorld);
       const maxWorld = osnapRadiusPx * pxWorld * 4;
-      if (!(d2 <= maxWorld * maxWorld)) continue;
+      if (!(d2 <= maxWorld * maxWorld)) return;
       const dist = Math.sqrt(d2) / pxWorld;
-      if (window.length === limit && dist >= window[limit - 1].dist) continue;
+      if (window.length === limit && dist >= window[limit - 1].dist) return;
       // Upper bound preserves drawing order on ties, including at the cutoff.
       let lo = 0, hi = window.length;
       while (lo < hi) {
@@ -679,7 +681,7 @@ export function findOsnapHit(
       }
       if (window.length === limit) window.pop();
       window.splice(lo, 0, { seg, dist });
-    }
+    });
 
     if (solveNear) {
       for (const r of window) {

@@ -460,6 +460,8 @@ export function syncInteractivePreview(ctx: ViewportSceneSyncContext): void {
   const { previewGroupRef, interactivePreview, pencilColorAxis, referenceCue } = ctx;
   const group = previewGroupRef.current;
   if (!group) return;
+  const guides=new Map<string,THREE.LineBasicMaterial>();
+  let markerMaterial:THREE.PointsMaterial|undefined;
   for (const child of [...group.children]) {
     if (child.name.startsWith("pick_point_")) continue;
     // The pencil updates endpoints on every move. Keep its GPU buffers and
@@ -469,7 +471,13 @@ export function syncInteractivePreview(ctx: ViewportSceneSyncContext): void {
         interactivePreview?.curves?.[0]?.points.length===2 &&
         child.geometry.getAttribute("position").count===2) continue;
     group.remove(child);
-    disposeObject(child);
+    if (interactivePreview && child instanceof THREE.Points && child.name==="preview_markers") {
+      markerMaterial=child.material;
+      child.geometry.dispose();
+    } else if(interactivePreview && child instanceof THREE.Line && child.name.startsWith("preview_guide_")){
+      guides.set(child.name,child.material);
+      child.geometry.dispose();
+    } else disposeObject(child);
   }
   if (!interactivePreview) return;
   const protectedObjects=interactivePreview.protectedObjects;
@@ -593,11 +601,17 @@ export function syncInteractivePreview(ctx: ViewportSceneSyncContext): void {
       : pencilColorAxis === null ? new THREE.Color(guide.color ?? 0xf5b93d)
       : new THREE.Color(PENCIL_AXIS_COLORS[pencilColorAxis]);
     const isDashed = guide.dashed !== false;
-    let mat: THREE.Material;
+    const key=`preview_guide_${gi}`;
+    const previous=guides.get(key);
+    let mat: THREE.LineBasicMaterial;
     if (isDashed) {
       const len = from.distanceTo(to);
       const dash = THREE.MathUtils.clamp(len / 14, 0.25, 1.6);
-      mat = new THREE.LineDashedMaterial({
+      if(previous instanceof THREE.LineDashedMaterial){
+        mat=previous;
+        previous.dashSize=dash;
+        previous.gapSize=dash*0.62;
+      }else mat = new THREE.LineDashedMaterial({
         color: guideColor,
         transparent: true,
         opacity: 0.92,
@@ -606,13 +620,15 @@ export function syncInteractivePreview(ctx: ViewportSceneSyncContext): void {
         gapSize: dash * 0.62,
       });
     } else {
-      mat = new THREE.LineBasicMaterial({
+      mat = previous && !(previous instanceof THREE.LineDashedMaterial) ? previous : new THREE.LineBasicMaterial({
         color: guideColor,
         transparent: true,
         opacity: 0.92,
         depthTest: false,
       });
     }
+    if(mat===previous)guides.delete(key);
+    mat.color.copy(guideColor);
     const line = new THREE.Line(geo, mat);
     if(guide.infiniteDirection){
       // Determine the visible interval of an unbounded line independently for
@@ -637,10 +653,12 @@ export function syncInteractivePreview(ctx: ViewportSceneSyncContext): void {
     group.add(line);
   });
 
+  for(const unused of guides.values())unused.dispose();
+  if(!markers.length)markerMaterial?.dispose();
   if (markers.length > 0) {
     const pts = markers.map((m: any) => new THREE.Vector3(m[0], m[1], m[2]));
     const geo = new THREE.BufferGeometry().setFromPoints(pts);
-    const mat = new THREE.PointsMaterial({
+    const mat = markerMaterial ?? new THREE.PointsMaterial({
       color: 0xe0f7ff,
       size: 7,
       sizeAttenuation: false,

@@ -1,7 +1,7 @@
 import { Ray,Vector3 } from "three";
 import { it,expect } from "vitest";
 import type { SnapSegment } from "./osnap";
-import {hasSnapSegments,closedSegments,prepareSegmentIndex,segmentAperture,shareSegmentRun} from "./snapSegmentIndex";
+import {visitSegmentAperture,hasSnapSegments,closedSegments,prepareSegmentIndex,segmentAperture,shareSegmentRun} from "./snapSegmentIndex";
 
 it("retains every narrow-phase hit in source order across perspective and parallel views",()=>{
   const segments:SnapSegment[]=Array.from({length:10000},(_,i)=>{
@@ -46,4 +46,30 @@ it("keeps the prefix and suffix around a reused immutable run",()=>{
   expect(only).toHaveLength(0);
   expect(hasSnapSegments(only)).toBe(true);
   expect(segmentAperture(only,ray,1,0,.05)).toContain(run[250]);
+});
+
+it("matches a stable full scan when the 64th distance tightens, including ties",()=>{
+  const segments:SnapSegment[]=Array.from({length:12000},(_,i)=>{
+    const x=(i%200-100)*.01,y=Math.floor(i/200)*.01;
+    return {a:[x,y,0],b:[x+.01,y,0],closedCurve:false};
+  });
+  prepareSegmentIndex(segments);
+  for(const slope of [0,.001]){
+    const ray=new Ray(new Vector3(0,.3,10),new Vector3(0,0,-1));
+    const distance=(seg:SnapSegment)=>Math.sqrt(ray.distanceSqToSegment(
+      new Vector3(...seg.a),new Vector3(...seg.b)))/.01;
+    const rank=(a:SnapSegment,b:SnapSegment)=>distance(a)-distance(b);
+    const best:SnapSegment[]=[];
+    let count=0;
+    visitSegmentAperture(segments,ray,()=>best.length===64?distance(best[63]):40,slope,slope?0:.01,seg=>{
+      count++;
+      if(distance(seg)<=40){
+        best.push(seg);
+        best.sort(rank);
+        if(best.length>64)best.pop();
+      }
+    });
+    expect(count).toBeLessThan(segments.length);
+    expect(best).toEqual(segments.filter(s=>distance(s)<=40).sort(rank).slice(0,64));
+  }
 });

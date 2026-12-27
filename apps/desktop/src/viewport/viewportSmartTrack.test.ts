@@ -57,6 +57,10 @@ describe("viewport guidance ownership", () => {
     expect(s.group.children).toHaveLength(0);
     s.advance(351);
     expect(s.group.children.map(o => o.name)).toEqual(["smarttrack_ring_0", "smarttrack_dot_0"]);
+    const [ring,dot]=s.group.children;
+    s.guide();
+    expect(s.group.children[0]).toBe(ring);
+    expect(s.group.children[1]).toBe(dot);
     s.controller.clearPoints();
     expect(s.group.children).toHaveLength(0);
     expect(s.showHud).toHaveBeenLastCalledWith(null);
