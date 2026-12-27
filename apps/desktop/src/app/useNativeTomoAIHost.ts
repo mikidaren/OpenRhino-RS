@@ -4,6 +4,7 @@ import type {DwgReferenceSet,DwgReferenceImage,DwgReferenceRoi,DwgReferenceCompa
 import type {GoCatalog} from "../components/NativeTomoAIModelChoices";
 import {attachmentReference} from "./nativeTomoAiAttachments";
 import {transferLocalAttachment} from "./nativeTomoAiAttachmentTransfer";
+import {validateDwgOverlay,type NativeDwgOverlay} from "../viewport/nativeDwgReferenceOverlay";
 import type {AgentAttachment,AgentRunStatus,NativeTomoAIHost,SourceContinuationStatus,RetainedFloorReviewInspection,RetainedFloorReviewResult} from "../components/NativeTomoAIPanel";
 import type {TomoAiApplySource} from "../api/kernelSessionV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
@@ -37,6 +38,7 @@ export function useNativeTomoAIHost(isTauri:boolean,read:()=>KernelReadProjectio
   const [config,setConfig]=useState<DesktopConfig>();
   useEffect(()=>{if(!isTauri)return;let active=true;void invoke<DesktopConfig>("tomoai_desktop_config").then(c=>{if(active)setConfig(c);},()=>{});return()=>{active=false;};},[isTauri]);
   const host=useMemo<NativeTomoAIHost|undefined>(()=>!isTauri||!config?.configured?undefined:{
+    async readDwgOverlay(attachment:AgentAttachment){if(!attachment.sha256)throw Error("Native attachment pin unavailable");return validateDwgOverlay(await invoke<NativeDwgOverlay>("tomoai_desktop_read_dwg_overlay",{attachmentId:attachment.id}),attachment.id,attachment.sha256);},
     ...(config.dwgReferenceCompareAvailable?{compareDwgReferenceSheets:(setId:string,firstSheetId:string,secondSheetId:string)=>invoke<DwgReferenceComparison>("tomoai_desktop_compare_dwg_reference_sheets",{setId,firstSheetId,secondSheetId})}:{}),
     ...(config.dwgReferenceRoiAvailable?{projectDwgReferenceRoi:(setId:string,parentSheetId:string,regionXY:[number,number,number,number])=>invoke<DwgReferenceRoi>("tomoai_desktop_inspect_dwg_reference_roi",{setId,parentSheetId,regionXy:regionXY})}:{}),
     ...(config.dwgReferenceSetAvailable?{inspectDwgReference:(attachmentId:string,units?:string)=>invoke<DwgReferenceSet>("tomoai_desktop_inspect_dwg_reference",{attachmentId,units:units??null}),readDwgReferenceImage:(setId:string,sheetId:string)=>invoke<DwgReferenceImage>("tomoai_desktop_inspect_dwg_reference_image",{setId,sheetId})}:{}),

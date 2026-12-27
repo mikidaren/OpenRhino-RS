@@ -1,3 +1,4 @@
+import type {NativeDwgRegion} from "../viewport/nativeDwgReferenceOverlay";
 import {useEffect,useRef,useState,type PointerEvent} from "react";
 import "./NativeDwgReferenceInspector.css";
 import type {AppLanguage} from "../i18n";
@@ -14,7 +15,7 @@ export type DwgReferenceRoi={schema:string;setId:string;source_sha256:string;par
 type AxisFingerprint={state?:string;family_match_count?:number;family_match_candidates?:{raw_source_similarity_scale?:number;matched_parallel_offsets?:number;max_gap_residual_source_units?:number;tangent_translation_known?:boolean}[];two_family_candidates?:unknown[];physical_registration_verified?:boolean;physical_scale_verified?:boolean};
 export type DwgReferenceComparison={schema:string;setId:string;source_sha256:string;first_sheet_id:string;second_sheet_id:string;comparison:{axis_grid_fingerprint?:AxisFingerprint|null};physical_scale_verified:boolean;physical_alignment_verified:boolean;registration_state:string;source_unchanged:boolean;provider_calls:number;geometry_written:boolean};
 export type DwgReferenceImage={setId:string;sheetId:string;sha256:string;pngBase64:string};
-type Props={attachment:AgentAttachment;disabled:boolean;language:AppLanguage;inspect:(attachmentId:string,units?:string)=>Promise<DwgReferenceSet>;readImage:(setId:string,sheetId:string)=>Promise<DwgReferenceImage>;projectRoi?:(setId:string,parentSheetId:string,regionXY:[number,number,number,number])=>Promise<DwgReferenceRoi>;compareSheets?:(setId:string,firstSheetId:string,secondSheetId:string)=>Promise<DwgReferenceComparison>};
+type Props={onRegion?:(region:NativeDwgRegion)=>void;attachment:AgentAttachment;disabled:boolean;language:AppLanguage;inspect:(attachmentId:string,units?:string)=>Promise<DwgReferenceSet>;readImage:(setId:string,sheetId:string)=>Promise<DwgReferenceImage>;projectRoi?:(setId:string,parentSheetId:string,regionXY:[number,number,number,number])=>Promise<DwgReferenceRoi>;compareSheets?:(setId:string,firstSheetId:string,secondSheetId:string)=>Promise<DwgReferenceComparison>};
 const labelValue=(v:unknown)=>v==null?"—":typeof v==="string"?v:JSON.stringify(v);
 const boundsLabel=(v:unknown)=>Array.isArray(v)&&v.length===4&&v.every(n=>typeof n==="number"&&Number.isFinite(n))?v.map(n=>n.toLocaleString("en-US",{maximumFractionDigits:2})).join(" · "):labelValue(v);
 type Bounds=[number,number,number,number];
@@ -26,7 +27,7 @@ function sourceRegion(sheet:Sheet,pixels:Bounds):Bounds|undefined{
   const region:Bounds=[Math.max(b[0],Math.min(x(pixels[0]),x(pixels[2]))),Math.max(b[1],Math.min(y(pixels[1]),y(pixels[3]))),Math.min(b[2],Math.max(x(pixels[0]),x(pixels[2]))),Math.min(b[3],Math.max(y(pixels[1]),y(pixels[3])))];
   return region[2]>region[0]&&region[3]>region[1]?region:undefined;
 }
-export function NativeDwgReferenceInspector({attachment,disabled,language,inspect,readImage,projectRoi,compareSheets}:Props){
+export function NativeDwgReferenceInspector({attachment,disabled,language,inspect,readImage,projectRoi,compareSheets,onRegion}:Props){
   const t=(en:string,zh:string)=>language==="zh-CN"?zh:en;
   const [set,setSet]=useState<DwgReferenceSet>();
   const [image,setImage]=useState<DwgReferenceImage>();
@@ -52,7 +53,7 @@ export function NativeDwgReferenceInspector({attachment,disabled,language,inspec
     setActive(sheet.sheet_id);setImage(undefined);setCompareTo("");setSelectingRoi(false);setDrag(undefined);dragStart.current=undefined;
     const png=await readImage(result.setId,sheet.sheet_id);
     if(png.setId!==result.setId||png.sheetId!==sheet.sheet_id||png.sha256!==sheet.sha256)throw Error("Reference image pin differs");
-    if(generation.current===epoch)setImage(png);
+    if(generation.current===epoch){setImage(png);if(sheet.region_xy.length===4&&sheet.region_xy.every(Number.isFinite))onRegion?.({sourceSha256:result.source_sha256,region:sheet.region_xy as Bounds,label:sheet.title_occurrences?.map(x=>x.raw_title).join(" / ")||sheet.sheet_id,receiptSha256:sheet.native_receipt_sha256??sheet.sha256});}
   }
   async function inspectNow(){
     if(working)return;const epoch=++generation.current;setWorking(true);setFailure("");setSet(undefined);setImage(undefined);setActive(undefined);setUserRois([]);setComparison(undefined);setCompareTo("");setSelectingRoi(false);setDrag(undefined);

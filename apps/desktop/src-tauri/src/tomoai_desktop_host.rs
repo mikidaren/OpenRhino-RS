@@ -36,6 +36,8 @@ pub(crate) use attachment_transfer::AttachmentTransferRequest;
 use attachment_transfer::{attachment_cap, verify_pin, DWG_SOURCE_CAP};
 #[path = "tomoai_desktop_continuation.rs"]
 mod continuation;
+#[path = "tomoai_desktop_dwg_overlay.rs"]
+mod dwg_overlay;
 #[path = "tomoai_desktop_drawing.rs"]
 mod drawing;
 #[cfg(test)]

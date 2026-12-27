@@ -4,7 +4,7 @@
 mod host;
 use crate::kernel_session_v2_host::{AgentSource, NativeKernelSessionV2};
 pub(crate) use host::TomoAiDesktopHost;
-use host::{unavailable, AttachmentTransferRequest, AttachRequest, ConfirmRequest, StartRequest};
+use host::{unavailable, AttachRequest, AttachmentTransferRequest, ConfirmRequest, StartRequest};
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 fn host(app: &AppHandle) -> Result<tauri::State<'_, TomoAiDesktopHost>, String> {
@@ -57,6 +57,15 @@ pub(crate) async fn tomoai_desktop_attachment_transfer(
 ) -> Result<Value, String> {
     require_main(&window)?;
     blocking(move || host(&app)?.attachment_transfer(request)).await
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_read_dwg_overlay(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    attachment_id: String,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.read_dwg_overlay(&attachment_id)).await
 }
 #[tauri::command]
 pub(crate) async fn tomoai_desktop_inspect_dwg_reference(
