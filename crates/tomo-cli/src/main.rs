@@ -169,7 +169,7 @@ fn help_text() -> &'static str {
        tomo3d kernel component-session status <archive> | extract <archive> <new-checkpoint>\n\
        tomo3d kernel apply --commands <file> [--checkpoint-in <file>] --checkpoint-out <new-file>\n\
        tomo3d kernel wall-thickness <plan.json> --checkpoint-in <old.json> --checkpoint-out <new.json>\n\
-       tomo3d kernel append-document <target> --source <draft> --expect-revision N --expect-target-sha256 HEX --expect-source-sha256 HEX --checkpoint-out NEW.json\n\
+       tomo3d kernel append-document <target> --source <draft> --expect-revision N --expect-target-sha256 HEX --expect-source-sha256 HEX --checkpoint-out NEW.json [--reuse-definitions UUID[,UUID]]\n\
        tomo3d kernel bake-levels <plan.json> --checkpoint-out <new.json> [--checkpoint-in <old.json>]\n\
        tomo3d kernel step <input> --out <new.step> [--schema ap214|ap242] [--body-id ID]\n\
        tomo3d kernel tonurbs <cage.json> --face-index N|--face-indices N,N|--closed-regular --body-id ID --checkpoint-out NEW.json\n\
