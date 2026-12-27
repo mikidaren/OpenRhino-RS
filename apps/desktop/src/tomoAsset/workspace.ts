@@ -1,0 +1,321 @@
+import { convertAssetFile } from "./convert";
+import { useSyncExternalStore } from "react";
+import type { Instance, Item, ProjectAssets, Mount } from "./archive";
+import { replace } from "./archive";
+import { decode, digest, defaultMount, display, type Model } from "./model";
+import { Vector3, Quaternion, type Mesh } from "three";
+function arrayPoint(i: Instance, spacing: number) {
+  return new Vector3(spacing, 0, 0)
+    .applyAxisAngle(new Vector3(0, 0, 1), ((i.angle + i.mount.turn) * Math.PI) / 180)
+    .applyQuaternion(new Quaternion(...i.plane))
+    .add(new Vector3(...i.point))
+    .toArray();
+}
+
+async function library() {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const req = indexedDB.open("tomo-assets", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("library", { keyPath: "id" });
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return (item?: Item) =>
+    new Promise<Item[]>((resolve, reject) => {
+      const tx = db.transaction("library", item ? "readwrite" : "readonly"),
+        store = tx.objectStore("library");
+      const req = item ? store.put(item) : store.getAll();
+      tx.oncomplete = () => resolve(item ? [] : (req.result as Item[]));
+      tx.onabort = () => reject(tx.error);
+    });
+}
+export class Workspace {
+  constructor(private readonly documentRevision: () => number = () => 0) {}
+  private historyRevision = -1;
+  private recent = 0;
+  unit = 1;
+  items = new Map<string, Item>();
+  models = new Map<string, Model>();
+  mounts = new Map<string, Mount>();
+  instances: Instance[] = [];
+  editNumber = 0;
+  past: Instance[][] = [];
+  future: Instance[][] = [];
+  selected = "";
+  focus = "";
+  armed = "";
+  manager = false;
+  fit?: () => void;
+  strip = false;
+  moving = false;
+  copying = false;
+  message = "";
+  importing = "";
+  private revision = 0;
+  private listeners = new Set<() => void>();
+  private pending = new Map<string, Promise<void>>();
+  private db?: ReturnType<typeof library>;
+  private startup?: Promise<void>;
+  subscribe = (f: () => void) => {
+    this.listeners.add(f);
+    return () => {
+      this.listeners.delete(f);
+    };
+  };
+  snapshot = () => this.revision;
+  notify = () => {
+    this.revision++;
+    this.listeners.forEach((f) => f());
+  };
+  fail = (err: unknown) => {
+    this.message = String(err);
+    this.notify();
+  };
+  projectName(graph: string | undefined, empty: string | undefined, project: string) {
+    return this.instances.length && graph === empty ? project : graph?.trim() || project || "Untitled";
+  }
+  get current() {
+    return this.instances.find((i) => i.key === this.selected);
+  }
+  get mount() {
+    return this.mounts.get(this.focus) ?? defaultMount();
+  }
+  start() {
+    this.startup ??= this.init().catch(this.fail);
+  }
+  private async init() {
+    this.db = library();
+    const saved = await (await this.db)();
+    for (const item of saved) this.items.set(item.id, item);
+    this.notify();
+    await Promise.all(
+      [
+        ["reed", "Reed · 餐椅", "座椅"],
+        ["frame", "Frame · 餐桌", "桌几"],
+        ["halo", "Halo · 落地灯", "照明"],
+        ["fern", "Fern · 盆栽", "绿植"],
+      ].map(async ([slug, name, folder]) => {
+        const res = await fetch(import.meta.env.BASE_URL + "tomo-assets/" + slug + ".glb");
+        if (!res.ok) throw Error(name);
+        const file = await res.blob(),
+          id = await digest(await file.arrayBuffer());
+        if (!this.items.has(id)) this.items.set(id, { id, name, folder, file, favorite: false });
+        this.notify();
+      }),
+    );
+  }
+  load(id: string) {
+    if (this.models.has(id)) return Promise.resolve();
+    if (!this.pending.has(id)) {
+      const file = this.items.get(id)!.file;
+      this.pending.set(
+        id,
+        file
+          .arrayBuffer()
+          .then(async (bytes) => {
+            if ((await digest(bytes)) !== id) throw Error("Asset checksum mismatch");
+            this.models.set(id, await decode(bytes));
+            this.notify();
+          })
+          .catch(this.fail)
+          .finally(() => this.pending.delete(id)),
+      );
+    }
+    return this.pending.get(id)!;
+  }
+  async save(item: Item) {
+    this.db ??= library();
+    await (
+      await this.db
+    )(item);
+    this.items.set(item.id, item);
+    this.notify();
+  }
+  async importFiles(files: File[]) {
+    const errors: string[] = [];
+    this.message = "";
+    for (const source of files) {
+      this.importing = source.name;
+      this.notify();
+      try {
+        const convert = /\.(step|stp|skp)$/i.test(source.name);
+        await this.import(convert ? await convertAssetFile(source) : source);
+      } catch (e) {
+        errors.push(source.name + " · " + (e instanceof Error ? e.message : String(e)));
+      }
+    }
+    this.importing = "";
+    this.message = errors.join(" · ");
+    this.notify();
+  }
+  async import(file: File) {
+    const bytes = await file.arrayBuffer(),
+      id = await digest(bytes);
+    if (!this.models.has(id)) this.models.set(id, await decode(bytes));
+    await this.save(
+      this.items.get(id) ?? {
+        id,
+        file,
+        name: file.name.replace(/\.glb$/i, ""),
+        folder: "我的资产",
+        favorite: false,
+      },
+    );
+    this.focus = id;
+    this.message = "";
+    this.notify();
+  }
+  restore(p: ProjectAssets = { instances: [], items: [] }) {
+    for (const item of p.items) if (!this.items.has(item.id)) this.items.set(item.id, item);
+    this.recent = 0;
+    this.historyRevision = -1;
+    this.instances = p.instances;
+    this.past = [];
+    this.future = [];
+    this.cancel();
+  }
+  cancel() {
+    this.selected = this.armed = "";
+    this.moving = this.copying = false;
+    this.notify();
+  }
+  commit(next: Instance[]) {
+    this.editNumber++;
+    const revision = this.documentRevision();
+    this.recent = this.historyRevision === revision ? this.recent + 1 : 1;
+    this.historyRevision = revision;
+    this.past.push(this.instances);
+    this.future = [];
+    this.instances = next;
+    this.moving = this.copying = false;
+    this.armed = "";
+    this.notify();
+  }
+  // Only route consecutive asset edits here. A CAD edit hands history back to the document.
+  undoLatest(redo: boolean) {
+    return this.historyRevision === this.documentRevision() && (redo || this.recent > 0) && this.history(redo);
+  }
+  history(redo: boolean) {
+    const next = (redo ? this.future : this.past).pop();
+    if (!next) return false;
+    if (this.historyRevision === this.documentRevision()) this.recent = Math.max(0, this.recent + (redo ? 1 : -1));
+    (redo ? this.past : this.future).push(this.instances);
+    this.editNumber++;
+    this.instances = next;
+    this.cancel();
+    return true;
+  }
+  transform(patch: Partial<Instance>, copy: boolean) {
+    if (!copy) return this.edit(patch);
+    const next = { ...this.current!, ...patch, key: crypto.randomUUID() };
+    this.selected = next.key;
+    this.commit([...this.instances, next]);
+  }
+  line(count: number, spacing: number) {
+    const source = this.current!;
+    const copies = Array.from({ length: count - 1 }, (_, index) => ({
+      ...source,
+      key: crypto.randomUUID(),
+      point: arrayPoint(source, spacing * (index + 1)),
+    }));
+    this.commit([...this.instances, ...copies]);
+  }
+  edit(patch: Partial<Instance>) {
+    this.commit(this.instances.map((i) => (i.key === this.selected ? { ...i, ...patch } : i)));
+  }
+  paint(key: string, zone: number, value: string, all: boolean) {
+    const source = this.instances.find((i) => i.key === key)!;
+    const next = this.instances.map((i) => {
+      if (i !== source && (!all || i.family !== source.family || i.id !== source.id)) return i;
+      if (zone === -1)
+        return {
+          ...i,
+          finish: value && !value.startsWith("#") ? value : undefined,
+          color: value.startsWith("#") ? value : undefined,
+        };
+      const zones = { ...i.zones };
+      if (value) zones[zone] = value;
+      else delete zones[zone];
+      return { ...i, zones: Object.keys(zones).length ? zones : undefined };
+    });
+    this.commit(next);
+  }
+  swap(all: boolean) {
+    const i = this.current!;
+    if (
+      this.instances.some((j) => (all ? j.family === i.family : j === i) && j.id !== this.focus && j.zones) &&
+      !confirm("更换款式将清除原有分区覆盖，保留整件材质。继续替换？")
+    )
+      return;
+    this.manager = false;
+    this.commit(replace(this.instances, i, this.focus, this.mount, all));
+  }
+  select(key: string) {
+    this.selected = key;
+    if (this.current) this.focus = this.current.id;
+    this.notify();
+  }
+  command(cmd: string) {
+    if (!this.current) return false;
+    switch (cmd.toLowerCase()) {
+      case "copy":
+      case "move":
+        this.copying = cmd.toLowerCase() === "copy";
+        this.moving = true;
+        this.notify();
+        break;
+      case "rotate":
+        this.edit({ angle: this.current.angle + 15 });
+        break;
+      case "delete":
+        this.commit(this.instances.filter((i) => i.key !== this.selected));
+        this.select("");
+        break;
+      default:
+        return false;
+    }
+    return true;
+  }
+}
+export function useWorkspace(w: Workspace) {
+  useSyncExternalStore(w.subscribe, w.snapshot);
+  return w;
+}
+export type Context = {
+  w: Workspace;
+  gumball?: boolean;
+  release?: () => void;
+  unit: number;
+  layer: string;
+  hidden: Set<string>;
+};
+export function visible({ w, hidden }: Context) {
+  return w.instances.filter((i) => !hidden.has(i.layer));
+}
+// Instance records are immutable across edits. Unchanged placements keep
+// their full-detail surfaces when a neighbouring chair changes finish.
+type Projection = { unit: number; model: Model; meshes: Mesh[] };
+const projected = new WeakMap<Workspace, Map<Instance, Projection>>();
+export function fullMeshes(ctx: Context) {
+  const previous = projected.get(ctx.w);
+  const active = new Map<Instance, Projection>();
+  const out: Mesh[] = [];
+  for (const i of visible(ctx)) {
+    const model = ctx.w.models.get(i.id);
+    if (!model) continue;
+    let entry = previous?.get(i);
+    if (!entry || entry.model !== model || entry.unit !== ctx.unit) {
+      const meshes: Mesh[] = [];
+      display(model, i, ctx.unit, true).traverseVisible((o) => {
+        if ("isMesh" in o) {
+          o.userData.tomoAsset = i.key;
+          meshes.push(o as Mesh);
+        }
+      });
+      entry = { unit: ctx.unit, model, meshes };
+    }
+    active.set(i, entry);
+    for (const mesh of entry.meshes) out.push(mesh);
+  }
+  projected.set(ctx.w, active);
+  return out;
+}

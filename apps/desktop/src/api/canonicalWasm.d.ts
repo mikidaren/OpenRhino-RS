@@ -9,6 +9,7 @@ declare module "tomo-body-wasm" {
   export function session_command_v2(input: string): string;
   export function evaluate_exact_blueprint_v2(request: string): string;
   export function exact_blueprint_body_ports_v2(): string;
+  export function project_step_asset_v1(text: string): string;
   export function parse_dwg_v1(bytes: Uint8Array): string;
   export function preview_point_curve_v2(request: string): string;
 }

@@ -74,6 +74,14 @@ async function generatedKernel(dir, bytes) {
     throw Error("Generated Rust WASM did not retain the exact createBox result in its session");
   }
   verifySessionV2(glue);
+  // A shared prototype must stay shared when projected outside a document.
+  const source = readFileSync(join(crate, "tests/fixtures/asset-table.step"), "utf8");
+  const table = JSON.parse(glue.project_step_asset_v1(source));
+  const children = table.nodes?.[table.roots?.[0]]?.children;
+  if (table.meshes?.length !== 2 || children?.length !== 5 ||
+      children[1][0] !== children[4][0] || Math.abs(children[4][1][12] - 0.706) > 1e-9) {
+    throw Error("STEP asset projection lost a part, placement or shared prototype");
+  }
   return glue;
 }
 

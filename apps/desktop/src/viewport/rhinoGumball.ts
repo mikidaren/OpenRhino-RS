@@ -1022,6 +1022,12 @@ export class RhinoGumball {
     return true;
   }
 
+  /** Let viewport capture route a handle before its underlying model is picked. */
+  captureHandle(e:PointerEvent) {
+    this.onPointerDown(e);
+    return this.dragging;
+  }
+
   private onPointerDown = (e: PointerEvent): void => {
     // Reserve Ctrl/Cmd+Shift for viewport component picking, even over a handle.
     if (e.button !== 0 || (e.shiftKey && (e.ctrlKey || e.metaKey))) return;

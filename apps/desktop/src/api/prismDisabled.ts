@@ -8,3 +8,4 @@ export const session_command_v2 = prism_command;
 export const preview_point_curve_v2 = prism_command;
 export const body_archive_read = prism_command;
 export class KernelSession { constructor() { prism_command(); } }
+export const project_step_asset_v1 = prism_command;

@@ -157,3 +157,14 @@ mod dwg_wasm_tests {
         assert!(reply["error"].as_str().unwrap_or("").len() > 0);
     }
 }
+
+mod step_asset;
+
+/// Read-only furniture projection shared by desktop and web. No session is opened.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn project_step_asset_v1(text: &str) -> String {
+    match step_asset::project(text) {
+        Ok(asset) => serde_json::to_string(&asset).expect("serializable display buffers"),
+        Err(error) => serde_json::json!({"error":error}).to_string(),
+    }
+}

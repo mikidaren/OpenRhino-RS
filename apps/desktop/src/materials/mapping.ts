@@ -22,7 +22,7 @@ export function mapSurface(mat: T.MeshStandardMaterial, t: FinishTexture) {
       "varying vec3 tomoWorld;\n" +
       shader.vertexShader.replace(
         "#include <project_vertex>",
-        "#include <project_vertex>\n tomoWorld=(modelMatrix*vec4(transformed,1.)).xyz;",
+        "#include <project_vertex>\n vec4 tomoPoint=vec4(transformed,1.);\n#ifdef USE_INSTANCING\n tomoPoint=instanceMatrix*tomoPoint;\n#endif\n tomoWorld=(modelMatrix*tomoPoint).xyz;",
       );
     shader.fragmentShader =
       "varying vec3 tomoWorld;uniform sampler2D tomoMap; uniform vec3 tomoMean; uniform float tomoSize;\n" +

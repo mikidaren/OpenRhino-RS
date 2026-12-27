@@ -43,7 +43,7 @@ export function useViewportCameraRig(resources: ViewportSceneResources, ports: C
 }
 
 export function createViewportCameraRig(
-  { canvasWrapRef, rendererRef, panesRef, orbitingRef, kernelDisplayRef, cadRenderOwnerRef, modelRef, recordsRef, curveRecordsRef }: ViewportSceneResources,
+  { sceneRef, canvasWrapRef, rendererRef, panesRef, orbitingRef, kernelDisplayRef, cadRenderOwnerRef, modelRef, recordsRef, curveRecordsRef }: ViewportSceneResources,
   { layoutRef, cameraPresetRef, activePaneRef, setActivePane, isControlsBusy, gfxQualityRef, exactBinding, selectedRef, selectedCurveRef, cadRenderInputs, exactUiRef }: CameraPorts
 ) {
   const history=createViewportCameraHistory();
@@ -128,9 +128,14 @@ export function createViewportCameraRig(
     if(exactFit?.view!==view)exactFit={view,box:committedWorldFitBounds([...view.caches,...(view.curveCaches??[])])};
     const model=exactFit.box,blocks=kernelDisplayRef.current?.nativeBounds(view);return model&&blocks?model.clone().union(blocks):model??blocks??null;
   }
+  const assetBounds=(selected=false):THREE.Box3|null=>sceneRef?.current?.userData.assetBounds?.(selected)??null;
+  function documentBounds(){
+    const exact=exactCommittedFitBox(),assets=assetBounds();
+    return assets&&exact?assets.union(exact):assets??exact;
+  }
   function computeModelBox(includeReferences=false): THREE.Box3 | null {
     const cadBounds = includeReferences ? cadRenderOwnerRef.current?.bounds() ?? null : null;
-    return fitComputeModelBox(modelRef.current, includeReferences, cadBounds, exactCommittedFitBox());
+    return fitComputeModelBox(modelRef.current, includeReferences, cadBounds, documentBounds());
   }
 
   function fitReadyCad() {
@@ -164,7 +169,7 @@ export function createViewportCameraRig(
   }
 
   function computeSelectedBox(): THREE.Box3 | null {
-    return fitComputeSelectedBox({
+    return assetBounds(true)??fitComputeSelectedBox({
       records: recordsRef.current,
       curveRecords: curveRecordsRef.current,
       selectedIds: selectedRef.current,
@@ -195,7 +200,7 @@ export function createViewportCameraRig(
   function fitAllPanes(usePresetDir: boolean) {
     fitModelPanes(
       paneFitContext(),
-      { model: modelRef.current, cadBounds: cadRenderOwnerRef.current?.bounds() ?? null, exactBounds: exactCommittedFitBox() },
+      { model: modelRef.current, cadBounds: cadRenderOwnerRef.current?.bounds() ?? null, exactBounds: documentBounds() },
       usePresetDir,
     );
   }
@@ -214,7 +219,7 @@ export function createViewportCameraRig(
       const pane=panesRef.current.get(key);
       if(!pane)continue;
       const done=history.begin(pane);
-      fitSinglePaneToBox(pane,box,false,fitPaneRectForPreset(layoutRef.current,key,w,h));
+      fitSinglePaneToBox(pane,box,false,fitPaneRectForPreset(layoutRef.current,key,w,h),assetBounds(!!selection)?'import':'default');
       done();
     }
     return true;
@@ -230,7 +235,7 @@ export function createViewportCameraRig(
     const exact = exactUiRef?.current
       ? selectedExactZoomBounds(exactBinding.current?.view, kernelDisplayRef.current, exactUiRef.current)
       : undefined;
-    if (exact) {
+    if (exact||assetBounds(true)) {
       fitViewportExtents(false, { exact });
       return;
     }

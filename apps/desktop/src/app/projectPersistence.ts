@@ -24,11 +24,12 @@ type SavePort = {
   activeV2:()=>boolean; checkpointV2:(read:()=>Tomo3DProjectState)=>Promise<string>;
   rustProjectLocked:()=>boolean; legacyKernel:()=>DefaultKernelCommand|null;
   interactive:()=>boolean; chinese:()=>boolean; log:FileNotice;
+  packaged?:()=>boolean;
   download:(text:string,filename:string)=>void;
 };
 
-export function downloadProject(text:string,filename:string) {
-          const blob = new Blob([text], { type: "application/json" });
+export function downloadProject(text:string|Blob,filename:string) {
+          const blob = text instanceof Blob?text:new Blob([text], { type: "application/json" });
           const url = URL.createObjectURL(blob);
           const anchor = document.createElement("a");
           anchor.href = url;
@@ -40,7 +41,7 @@ export function downloadProject(text:string,filename:string) {
 }
 export function createProjectSave({
   store,refuseSaveDuringExplicitEdit,readCurrentSaveProject,getName,didDownload,activeV2,
-  checkpointV2,rustProjectLocked,legacyKernel,interactive,chinese,log,download,
+  checkpointV2,rustProjectLocked,legacyKernel,interactive,chinese,log,download,packaged,
 }:SavePort) {
   return async function saveTomo3DProject(asName?:string):Promise<boolean> {
       if (refuseSaveDuringExplicitEdit()) return false;
@@ -82,7 +83,8 @@ export function createProjectSave({
           ? rectangleCodec!.serializeSketchRectangleProject(project,snapshot.sketchRectangleOwners)
           : serializeTomo3DProjectStrict(project);
         if (store.session !== session) throw Error("Project changed before the download.");
-        const filename = tomo3DProjectFileName(projectName);
+        const base = tomo3DProjectFileName(projectName);
+        const filename = packaged?.()?base.replace(/\.tomo(?:3d\.json)?$/i,".tomo3d"):base;
         try {
           download(text,filename);
         } catch {

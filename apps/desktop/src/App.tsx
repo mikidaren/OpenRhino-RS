@@ -1,5 +1,6 @@
 import {createBlankNativeLayerV2} from "./app/blankNativeLayerV2";
 import {useScenes} from "./scenes/useScenes";
+import {AssetTools,AssetShelf,AssetPanels,Workspace,assetFiles,StudioPane,dockPanels} from "./tomoAsset/host";
 import {ScenePanel,SceneTabs} from "./scenes/Scenes";
 import {useClearLegacySelectionV2,useExactRootCommandV2} from "./app/useExactRootSelectionRegistrationV2";
 import { applyExactLayerPanelActionV2 } from "./app/exactDocumentEditV2"; import { createExactClipboardV2, type ExactClipboardPortsV2 } from "./app/exactClipboardV2"; import { beginExactGumballExtrudeV2 } from "./app/exactGumballExtrudeV2";
@@ -74,7 +75,7 @@ import type { ConfirmedExactNewV2 } from "./app/projectIngress";
 import { createExchangeExport } from "./app/projectExchangeExport";
 import { collectWorkspaceLayers,createLayerPanelActions,inspectWorkspaceLayers,quickWorkspaceLayers,workspaceLayerObjectCounts } from "./app/workspaceLayers";
 import { createProjectIngress } from "./app/projectIngress";
-import { createProjectReplace,createProjectSave,downloadProject } from "./app/projectPersistence";
+import { createProjectReplace,createProjectSave } from "./app/projectPersistence";
 import { useLocalProjectAutosave } from "./app/localProjectAutosave";
 
 
@@ -218,9 +219,7 @@ import { SUPER_LINE } from "./rhino/sketchSuperLine";
 import RhinoStatusBar from "./components/RhinoStatusBar";
 import { RhinoDockResizeHandle, RhinoLeftDockFrame } from "./components/RhinoDockResizeHandle";
 import { RhinoRightPanelRail, rhinoRailPanelInitiallyEnabled } from "./components/RhinoRightPanelRail";
-import { RHINO_RIGHT_PANELS, type RhinoRightPanelPorts } from "./components/rhinoRightPanelRegistry";
 import { useRhinoDockWidths } from "./viewport/useRhinoDockWidths";
-const RenderPane=lazy(()=>import("./render/RenderPane"));
 import { WorkspaceMenu } from "./app/WorkspaceMenu";
 import { SkipToStandard } from "./components/SkipToStandard";
 import { planarMeshNormal } from "./viewport/gumball";
@@ -1292,7 +1291,9 @@ export default function App() {
     return true;
   },[documentStore,log]);
 
+  const [assets]=useState(()=>new Workspace(()=>documentStore.revision));
   const doUndo = useCallback(() => {
+    if(assets.undoLatest(false))return;
     if(exactV2.history("undo"))return;
     const kernel=defaultKernelCommand.current;
     if(kernel?.ownsHistory()) {
@@ -1304,9 +1305,10 @@ export default function App() {
       return;
     }
     log("result", "Undo — reverted the last change (Ctrl+Z).");
-  }, [applySnapshot, documentStore, exactV2, log, takeSnapshot]);
+  }, [applySnapshot, assets, documentStore, exactV2, log, takeSnapshot]);
 
   const doRedo = useCallback(() => {
+    if(assets.undoLatest(true))return;
     if(exactV2.history("redo"))return;
     const kernel=defaultKernelCommand.current;
     if(kernel?.ownsHistory()) {
@@ -1318,7 +1320,7 @@ export default function App() {
       return;
     }
     log("result", "Redo — reapplied the undone change (Ctrl+Y).");
-  }, [applySnapshot, documentStore, exactV2, log, takeSnapshot]);
+  }, [applySnapshot, assets, documentStore, exactV2, log, takeSnapshot]);
 
   /* ---------------- kinetic timeline ---------------- */
   const handleKineticSliderUpdate = useCallback(
@@ -3141,12 +3143,12 @@ export default function App() {
     },{options:optionsWithModelUnits(rhinoOptionsRef.current,snapshot.modelUnits),
       subdCages:Array.from(subdCagesRef.current,([meshId,cage])=>({meshId,cage})),historyLinks:[...historyLinksRef.current]});
 
+  const assetProjectName=()=>assets.projectName(graphRef.current.name,EMPTY_GRAPH.name,projectNameRef.current);
   const saveTomo3DProject=useMemo(()=>createProjectSave({
     store:documentStore,refuseSaveDuringExplicitEdit,readCurrentSaveProject,rustProjectLocked,log,
     activeV2:()=>!!exactV2.active(),checkpointV2:exactV2.checkpoint,legacyKernel:()=>defaultKernelCommand.current,
     interactive:()=>!!interactiveSessionRef.current,chinese:()=>rhinoOptionsRef.current.appearance.language==="zh-CN",
-    getName:asName=>asName?.trim() || graphRef.current.name?.trim() || projectNameRef.current || "Untitled",
-    download:downloadProject,
+    ...assetFiles(assets,assetProjectName),
     didDownload(projectName,filename,inventory) {
         projectNameRef.current = projectName;
         log(
@@ -3163,7 +3165,7 @@ export default function App() {
   // download is not proof that the user kept the file either, so guard
   // replacement conservatively rather than claiming to detect dirty state.
   const hasProjectWork = useCallback(() => Boolean(
-    rustProjectLocked() || graphRef.current !== EMPTY_GRAPH || !isWorkspaceTemplateLayers(layersRef.current) ||
+    assets.instances.length || rustProjectLocked() || graphRef.current !== EMPTY_GRAPH || !isWorkspaceTemplateLayers(layersRef.current) ||
     documentStore.hasHistory || exactRegistry.current || documentStore.getSnapshot().cadLineReferences.length ||
     sceneMeshesRef.current.length || sceneCurvesRef.current.length || groupsRef.current.length ||
     layoutSheetRef.current !== blankLayoutSheet || annotationsRef.current.length || blocksRef.current.length || sceneLightsRef.current.length ||
@@ -3181,6 +3183,7 @@ export default function App() {
     publish:(patch,cold,confirmedNew)=>commit(patch,"replace","full",cold,confirmedNew),adoptV2:exactV2.adopt,
     setPendingCold:opened=>{pendingColdKernel.current=opened;},
     resetBeforeLegacyPublish(p) {
+      assets.restore();
       // An open menu belongs to the old viewport selection, even if the user
       // opened it while the incoming project was still being read.
       setViewportMenu(null);
@@ -3313,9 +3316,9 @@ export default function App() {
     },
   }),[blankLayoutSheet, clearGhReport, closeCadImport, commit, compileGraph, exactV2, focusReferenceInView, hasProjectWork, lang, log, refuseRustReplacement, replaceReferenceImages, rustProjectLocked, setRhinoOptions]);
 
-  const restoreAutosave = useLocalProjectAutosave({
+  const restoreAutosave = useLocalProjectAutosave({assets,
     enabled:!isTauri,chinese:lang==="zh-CN",store:documentStore,exactV2,rustProjectLocked,hasProjectWork,beginOpen,applyTomo3DProject,log,
-    readProject:snapshot=>readCurrentSaveProject(snapshot,graphRef.current.name?.trim()||projectNameRef.current||"Untitled"),
+    readProject:snapshot=>readCurrentSaveProject(snapshot,assetProjectName()),
   });
 
   // Keep open work intact. A web example opens in a new tab when needed.
@@ -3371,6 +3374,7 @@ export default function App() {
   }, [log,refuseRustReplacement,rustProjectLocked,unionPreview.tool]);
 
   const {onImportFile,onImportDroppedFiles,onOpenProjectFile}=useMemo(()=>createProjectIngress({
+    restoreAssets:p=>assets.restore(p),
     beginOpen,beginDocumentIntent,applyTomo3DProject,importGrasshopperFile,importReferenceImage,openCadFile,openSkpFile,
     handleImportedGeometry,tomo3dmLabel,log,setStatus,
     importStep:file=>importExactAppStepV2(exactV2,exactEligible,file,log),
@@ -3803,6 +3807,7 @@ export default function App() {
             desktop:isTauri,manual:!inMacro&&!ownsAiSession,log,
             save:async()=>{
               if(refuseSaveDuringExplicitEdit())throw Error("Finish the current edit before saving.");
+              if(assets.instances.length)throw Error(lang==="zh-CN"?"请使用「保存」将家具与工程一起存为 .tomo3d。":"Use Save to include furniture in a .tomo3d project.");
               return exactV2.saveManaged(()=>readCurrentSaveProject(documentStore.getSnapshot(),graphRef.current.name?.trim()||projectNameRef.current||"Untitled"));
             },
             open:async id=>{
@@ -3955,7 +3960,7 @@ export default function App() {
 
   const runCommand = useCallback(
     (cmd: string) => {
-      void executeRaw(cmd);
+      if(!assets.command(cmd))void executeRaw(cmd);
     },
     [executeRaw],
   );
@@ -5291,16 +5296,12 @@ export default function App() {
     onRestore={name => void handleLayerStateCommand("RestoreLayerState", "", {Name:name})}
     onDelete={name => void handleLayerStateCommand("LayerStateManager", "", {Action:"Delete",Name:name})} />;
   const runToolbarCommand=(name:string)=>name!=="Line"&&!exactPointDefinitionV2(name)&&!exactMove.accepts(name)&&(exactV2.locked()||exactEligible()&&isExactCurveV2(name))&&(needsFeatureArgsV2(name)||isExactToolbarArgumentCommandV2(name))?focusCommandBar(name+" "):runCommand(name);
-  const visibleDockTab = !rhinoChrome && (dockTab === "materials" || dockTab === "layerStates" || dockTab === "tomoai") ? "properties" : dockTab;
-  const dockPanelIds = {properties:"Properties", layers:"Layers", shortcuts:"Help", layerStates:"LayerStateManager", materials:"Materials", tomoai:"TomoAI"} as const;
-  const dockPanelId = dockPanelIds[visibleDockTab];
-  const activeDockPanel = sunStudyOpen ? "Sun" : rightDockOpen ? dockPanelId : undefined;
+  const assetContext=useMemo(()=>({w:assets,layer:activeLayer,gumball:aids.gumball,release:()=>{clearLegacySelection();clearExactSelectionV2()},unit:({mm:.001,cm:.01,m:1,in:.0254,ft:.3048})[modelUnits],
+    hidden:new Set(layersForInspector.filter(l=>!l.visible).map(l=>l.name))}),[assets,activeLayer,modelUnits,layersForInspector,aids.gumball,clearLegacySelection,clearExactSelectionV2]);
   const openPanel = (tab: DockTab) => () => { if (sunStudyOpen) applySunStudyCommand("SunOff"); setDockTab(tab); setRightDockOpen(true); };
-  const rightPanels: RhinoRightPanelPorts = {Properties:openPanel("properties"), Layers:openPanel("layers"),
-    TomoAI:openPanel("tomoai"), Help:openPanel("shortcuts"), LayerStateManager:openPanel("layerStates"), Materials:openPanel("materials"),
-    Sun:() => { if (!sunStudyOpen) runCommand("Sun"); }, BlueprintParameters:() => chooseLayout("split"), KineticTimeline:() => setKineticOpen(v => !v)};
+  const {visibleDockTab,activeDockPanel,rightPanels,dockTitle}=dockPanels(dockTab,rhinoChrome,lang==="zh-CN",sunStudyOpen,rightDockOpen,openPanel,{
+    Sun:() => { if (!sunStudyOpen) runCommand("Sun"); }, BlueprintParameters:() => chooseLayout("split"), KineticTimeline:() => setKineticOpen(v => !v)});
   const closeRailPanel = () => activeDockPanel === "Sun" ? applySunStudyCommand("SunOff") : setRightDockOpen(false);
-  const dockTitle = dockPanelId==="TomoAI"?"TOMOAI":RHINO_RIGHT_PANELS.find(([id]) => id === dockPanelId)?.[lang === "zh-CN" ? 1 : 2];
   return (
     <div className={rhinoChrome ? "app" : "app app--sketchup-chrome"} style={{ "--tomo-ui-scale": uiScale, ...dockWidths.style } as CSSProperties}>
       {/* ======================= Rhino 9 native top stack: Menu → Command → Ribbon ======================= */}
@@ -5365,7 +5366,7 @@ export default function App() {
       </div>}
 
       {/* ======================= Ribbon ======================= */}
-      {interactionProfile === "sketchup" ? <Suspense fallback={null}><SketchupTopToolbar
+      {interactionProfile === "sketchup" ? <Suspense fallback={null}><SketchupTopToolbar assetTools={<AssetTools w={assets}/>}
         language={lang}
         onRunCommand={cmd=>cmd==="NamedView"?showSketchUpTraySection("scenes"):runCommand(cmd)}
         osnap={aids.osnap}
@@ -5457,6 +5458,7 @@ export default function App() {
               blueprintFocusRef.current = false;
             }}
           >
+            <AssetPanels ctx={assetContext} strip={interactionProfile==="sketchup"} selection={()=>[selectedRender,exactPicks.get(),documentStore.getKernelReadProjectionV2()]}/>
             {interactionProfile==="sketchup"&&namedViews.length>0&&<SceneTabs api={scenes}/>}
             {exactPanel}{exactContour.ui}
             {loft.panel}
@@ -5492,7 +5494,7 @@ export default function App() {
                     return {lease:packedDxfProofLease(live,curves,ids),curves,hiddenIds:mixedDxfVisibility.current.hidden};
                   },
               }:undefined}
-              renderCamera={renderCamera} axisLock={sketchAxisLock} viewportDirectionLockRef={viewportDirectionLockRef} cameraActionRef={cameraActionRef} onFocalLengthChange={setFocalLengthMm}
+              assetContext={assetContext} renderCamera={renderCamera} axisLock={sketchAxisLock} viewportDirectionLockRef={viewportDirectionLockRef} cameraActionRef={cameraActionRef} onFocalLengthChange={setFocalLengthMm}
               result={rhinoChrome && layoutMode === "split" ? viewportBlueprintResult : result} blueprintPreviewPick={blueprintPreviewPick}
               exactOrigins={renderRegistry?.origins}
               standaloneScene={!groupEditCtx && !groups.length && !blockInstancesRef.current.length &&
@@ -5666,11 +5668,8 @@ export default function App() {
           </div>
         )}
 
-        {inRender&&<section onPointerDownCapture={()=>{scenes.lastRender.current=true;}} ref={blueprintPaneRef} style={{position:"relative",flex:"1 1 0",minWidth:0,minHeight:0}}>
-          <Suspense fallback="TOMO Render…"><RenderPane zh={lang==="zh-CN"} split={layoutMode==="split"}
-            scenes={scenes} sceneVisibility={scenes.visibility} camera={renderCamera} layout={chooseWorkspaceLayoutButton} view={readV2} api={nativeMaterials}
-            meshes={result?.exactBlueprint?sceneMeshes:allMeshesRender} hidden={viewportHiddenIds}/></Suspense>
-        </section>}
+        {inRender&&<StudioPane host={blueprintPaneRef} assetContext={assetContext} zh={lang==="zh-CN"} split={layoutMode==="split"} scenes={scenes} camera={renderCamera}
+          layout={chooseWorkspaceLayoutButton} view={readV2} api={nativeMaterials} meshes={result?.exactBlueprint?sceneMeshes:allMeshesRender} hidden={viewportHiddenIds}/>}
         {!inRender&&layoutMode !== "viewport" && (
           <section
             ref={blueprintPaneRef}
@@ -5920,6 +5919,7 @@ export default function App() {
 
             {rhinoChrome && <RhinoDockResizeHandle side="right" controller={dockWidths.right} language={lang} />}
             <div key={visibleDockTab} className="tomo-dock-scroll" style={{ flex: "1 1 0%", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", padding: "10px 12px 32px" }}>
+              {visibleDockTab==="assets"&&<AssetShelf w={assets}/>}
               {visibleDockTab==="tomoai"&&<NativeTomoAIPanel conversation={nativeAiConversation} language={lang}/>}
               {visibleDockTab==="materials"&&(nativePalette||curveLayerPalette)?<RhinoMaterials api={nativeMaterials} layerOnly={curveLayerPalette} zh={lang==="zh-CN"} render={()=>setDisplayMode("rendered")}/>:
               (visibleDockTab === "properties" || visibleDockTab === "materials") && (
