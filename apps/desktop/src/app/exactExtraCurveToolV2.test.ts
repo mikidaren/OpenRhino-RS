@@ -6,12 +6,11 @@ import type { M2ToolPorts } from "./m2ToolPortsV2";
 import type { KernelDisplayPlacementV2 } from "./kernelReadProjectionV2";
 
 const chart: KernelDisplayPlacementV2 = {
-  origin: [0, 0, 0],
-  xAxis: [1, 0, 0],
-  yAxis: [0, 1, 0],
-  zAxis: [0, 0, 1],
-  normal: [0, 0, 1],
-} as KernelDisplayPlacementV2;
+  origin: { x: 0, y: 0, z: 0 },
+  x_axis: { x: 1, y: 0, z: 0 },
+  y_axis: { x: 0, y: 1, z: 0 },
+  normal: { x: 0, y: 0, z: 1 },
+};
 
 function makePorts() {
   const lease = { documentId: "doc-1", revision: 1 };

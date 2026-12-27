@@ -116,8 +116,8 @@ function buildOp(s: Draft, view?: KernelReadProjectionV2): Record<string, unknow
         sources: ids,
         plane: {
           origin: s.chart.origin,
-          x_axis: s.chart.xAxis,
-          y_axis: s.chart.yAxis,
+          x_axis: s.chart.x_axis,
+          y_axis: s.chart.y_axis,
           normal: s.chart.normal,
         },
         delete_input: s.deleteInput,

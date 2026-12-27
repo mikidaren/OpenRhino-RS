@@ -2035,7 +2035,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
 
   // ---- Wave R6-10B: Promoted 66 partials + Sel* suite + Animation/Render/Camera (gapFillR610.ts) ----
   c({ name: "BlendCrv", aliases: [], category: "Curve", options: [opt("Radius", "number", "2")] }),
-  c({ name: "Match", aliases: ["MatchCrv"], category: "Curve", options: [opt("Continuity", "string", "G1"), opt("Average", "boolean", "false")] }),
+  c({ name: "Match", aliases: ["MatchCrv"], category: "Curve", options: [opt("Continuity", "string", "G1"), opt("Average", "bool", "false")] }),
   c({ name: "Reverse", aliases: ["ReverseCrv", "FlipCurve"], category: "Curve", options: [] }),
   c({ name: "BlendSrf", aliases: [], category: "Solid", options: [] }),
   c({ name: "Boss", aliases: [], category: "Solid", options: [opt("Radius", "number", "3"), opt("Height", "number", "4"), opt("Point", "vec3", "0,0,0")] }),
