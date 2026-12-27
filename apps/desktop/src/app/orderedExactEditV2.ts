@@ -37,7 +37,8 @@ type Ports={
   session():InteractiveSessionState|null;setSession(s:InteractiveSessionState|null):void;
   execute(l:ExactAuthoringLeaseV2,cmd:Readonly<Record<string,unknown>>):Promise<{kind:string;code?:string;message?:string}>;
   peek(l:ExactAuthoringLeaseV2,cmd:OffsetEdit):Promise<import("./exactCornerToolV2").ExactCornerPreviewV2|undefined>;
-  paint(p:import("./exactCornerToolV2").ExactCornerPreviewV2|undefined):void;
+  observeOffsetFrame?:true;
+  paint:SplitPreviewPortV2["paint"];
   paintCap?(p:M2Ghost|undefined):void;
   mint():string;report(level:"info"|"error"|"result",msg:string):void;
 };
@@ -143,7 +144,14 @@ export function createOrderedExactEditV2(p:Ports){
   type CapReview={cmd:OffsetEdit;ready:boolean;accept:boolean};
   let capReview:CapReview|undefined;
   const pairPort=()=>typeof p.pairPreview?.capture==="function"?p.pairPreview:undefined;
-  const queue=(run:()=>Promise<void>)=>{flight=flight.then(run).catch(()=>p.report("error","Offset: could not verify the native preview state."));};
+  function schedule<T>(run:()=>Promise<T>){
+    const next=flight.then(run);flight=next.then(()=>{},()=>{});return next;
+  }
+  const queue=(run:()=>Promise<void>)=>{void schedule(run).catch(()=>p.report("error","Offset: could not verify the native preview state."));};
+  const singlePreview=createSplitResultPreviewV2({observeFrame:p.observeOffsetFrame,paint:p.paint,peek:(lease,cmd)=>schedule(async()=>{
+    const preview=await p.peek(lease,cmd as OffsetEdit);
+    if(preview)return {lease:preview.lease,bodies:[],curves:[preview.cache],points:[]};
+  })});
   const live=(s:Draft)=>d===s&&s.authorized?.()!==false&&same(p.current(),s.lease)&&[...s.first,...s.second,...s.clicks.map(c=>c.hit)].every(h=>h.owns());
   const say=(s:Draft)=>p.report("info",s.name+": "+prompt(s));
   function invalidate(){
@@ -156,7 +164,7 @@ export function createOrderedExactEditV2(p:Ports){
     }
     p.pairPreview?.clear();
   }
-  function clearHover(){selectionPreview.clear();pickedPreview.clear();pickedHover=undefined;invalidate();p.paint(undefined);}
+  function clearHover(){selectionPreview.clear();pickedPreview.clear();singlePreview.clear();pickedHover=undefined;invalidate();}
   function block(s:Draft):string|undefined{
     if(!s.both||s.cap)return;
     const source=s.first[0]?.offsetSource?.()??"unknown";
@@ -255,18 +263,16 @@ export function createOrderedExactEditV2(p:Ports){
     }
     invalidate();
     const serial=ticket,valid=()=>ticket===serial&&live(s)&&s.mode===p.session()&&!block(s)&&(!s.both||input?.()===true);
-    const stage:Review|undefined=s.both?{pick,current:valid,click}:undefined;
+    if(!s.both){
+      single=cmd;singlePreview.show(s.lease,cmd,[],valid,true);
+      if(confirm)void commit(s,cmd);
+      return;
+    }
+    const stage:Review={pick,current:valid,click};
     review=stage;
-    if(!s.both)single=cmd;
     queue(async()=>{
       if(!valid())return;
-      if(!cmd.edits[0].both_sides){
-        let single;
-        try{single=await p.peek(s.lease,cmd);}catch{/* no synthetic preview */}
-        if(valid())p.paint(single);
-        return;
-      }
-      if(!port||!stage)return;
+      if(!port)return;
       let g:OffsetPairGhostV2|undefined;
       try{g=await port.peek(s.lease,cmd,valid);}catch{/* reject, never submit a single offset */}
       if(!valid()){if(g)await g.cancel();return;}
@@ -297,7 +303,6 @@ export function createOrderedExactEditV2(p:Ports){
         }
       });}catch{invalidate();p.report("error","Offset: could not draw the two native curves. No edit sent.");}
     });
-    if(!s.both&&confirm)void commit(s,cmd);
   }
   const splitCommand=(s:Draft)=>({type:"replace_exact",edit:{operation:"split_batch",targets:s.first.map(h=>h.id),cutters:s.second.map(h=>h.id),points:s.points.map(q=>({...q})),chart:s.frame,output_prefix:s.prefix}});
   function previewSelection(s:Draft){
@@ -357,19 +362,26 @@ export function createOrderedExactEditV2(p:Ports){
       // the exact click before writing, with no second confirmation gesture.
       if(!hover||hover.hit.id!==click.hit.id||!samePoint(hover.world,click.world)||!hover.hit.owns())
         pickedPreview.show(s.lease,cmd,[],()=>live(s),true);
-    }else if(s.name!=="Offset")clearHover();
-    await flight;await selectionPreview.settled();await pickedPreview.settled();
+    }else if(s.name==="Offset"&&!s.both&&!s.cap){
+      singlePreview.confirm(s.lease,cmd,[],()=>live(s)&&s.mode===p.session());
+    }else if(s.name==="Trim"){
+      pickedPreview.confirm(s.lease,cmd,[],()=>live(s));
+    }else if(s.name!=="Offset"){
+      selectionPreview.confirm(s.lease,cmd,s.first.map(h=>h.kind==="body"?"body":"curve"),()=>live(s));
+    }
+    await flight;await selectionPreview.settled();await pickedPreview.settled();await singlePreview.settled();
+    await selectionPreview.presented();await pickedPreview.presented();await singlePreview.presented();
     if(!live(s)){if(d===s){cancel(false);p.report("error",s.name+": input expired. No edit sent.");}return;}
     try{
       const r=await p.execute(s.lease,cmd);
       if(d!==s)return;
       if(s.name==="Trim"&&r.kind==="rejected"){
-        s.busy=false;
+        s.busy=false;pickedPreview.clear();pickedHover=undefined;
         p.report("error","Trim: "+(r.message??r.code)+". Type Undo to remove the last pick, or Esc to cancel.");
         return;
       }
       if(s.step==="points"&&r.kind==="rejected"&&live(s)){
-        s.busy=false;
+        s.busy=false;selectionPreview.clear();
         p.report("error","Split: "+(r.message??"Could not split at the supplied points")+". Type U to remove the last point.");
         return;
       }
@@ -566,5 +578,5 @@ export function createOrderedExactEditV2(p:Ports){
     return true;
   }
   return {start,finish,pick,pickGroup,text,hoverPicking,hoverPicked,invalidatePicked,active:()=>!!d,cancel,
-    settled:()=>Promise.all([flight,selectionPreview.settled(),pickedPreview.settled()]).then(()=>{})};
+    settled:()=>Promise.all([flight,selectionPreview.settled(),pickedPreview.settled(),singlePreview.settled()]).then(()=>{})};
 }

@@ -8,7 +8,13 @@ export function createQuadFrameGate() {
   let dirty = true;
   let lastDraw = -Infinity;
   let skipped = false;
+  let afterFrame: Set<()=>void>|undefined;
   const invalidate = () => { dirty = true; };
+  function afterNextDrawOpportunity(finish:()=>void) {
+    const pending=afterFrame??=new Set();
+    pending.add(finish);invalidate();
+    return ()=>{pending.delete(finish);};
+  }
   function take(now: number, live: boolean): "live" | "wake" | "skip" {
     if (!live && !dirty && (!skipped || now - lastDraw < 1000)) {
       skipped = true;
@@ -17,6 +23,12 @@ export function createQuadFrameGate() {
     skipped = false;
     dirty = live; // Draw one final, settled frame after animation / drag.
     lastDraw = now;
+    if(afterFrame){
+      const pending=afterFrame;afterFrame=undefined;
+      // The caller draws all panes synchronously after take(). Onscreen
+      // drawables acknowledge in this frame's microtasks before we settle.
+      queueMicrotask(()=>queueMicrotask(()=>pending.forEach(finish=>finish())));
+    }
     return live ? "live" : "wake";
   }
   function listen(canvas: EventTarget, isDomOnlyMove?: (event: Event) => boolean) {
@@ -30,5 +42,5 @@ export function createQuadFrameGate() {
       for (const type of events) canvas.removeEventListener(type, onInput, { capture: true });
     };
   }
-  return { invalidate, take, listen };
+  return { invalidate, take, listen, afterNextDrawOpportunity };
 }
