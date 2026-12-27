@@ -194,6 +194,10 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
         return closed_ridge_display::display(body, tol, proof);
     }
     super::validate::validate(body, geometry_tol)?;
+    if super::extra_primitives::candidate(body) {
+        super::extra_primitives::certificate(body)?;
+        return super::extra_primitives::display(body, tol);
+    }
     if super::rounded_corner_band::candidate(body) {
         let proof=super::rounded_corner_band::certificate(body,geometry_tol)?;
         return section_sweep_display::display_corner_band(body,tol,proof.display_segments(tol)?);

@@ -5,9 +5,9 @@ const empty=(revision=0)=>({documentId:"d",revision,caches:[],curveCaches:[],poi
 const blank:ExactSceneGuardV2={rhino:true,activeOwner:false,eligibleBlank:true};
 const active=(view?:KernelReadProjectionV2):ExactSceneGuardV2=>({...blank,activeOwner:true,eligibleBlank:false,view});
 describe("exact scene guard without legacy fallback",()=>{
-  it.each(["Torus","NurbsTorus","NurbsSphere"])("refuses fake exact %s in blank, ready r0 and nonempty native context",name=>{
+  it.each(["Torus","NurbsTorus","NurbsSphere"])("allows exact native %s in blank, ready r0 and nonempty native context",name=>{
     const geometry={...empty(2),caches:[{}]} as unknown as KernelReadProjectionV2;
-    for(const ctx of [blank,active(empty()),active(geometry)])expect(exactSceneCommandRefusalV2(name,"",ctx)).toContain("native exact geometry is not supported");
+    for(const ctx of [blank,active(empty()),active(geometry)])expect(exactSceneCommandRefusalV2(name,"",ctx)).toBeUndefined();
     expect(exactSceneCommandRefusalV2(name,"",{rhino:true,activeOwner:false,eligibleBlank:false})).toBeUndefined();
   });
   it.each(["Pipe","MultiPipe","QuadRemesh","SubDExtrude","ToNURBS","ToSubD","ToMesh","Move","ScaleNU","ArrayLinear","Trim","JoinCurves","Shell","PushPull","Delete"])("refuses %s on genuinely empty exact scenes",name=>{

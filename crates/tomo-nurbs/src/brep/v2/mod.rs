@@ -16,6 +16,7 @@ pub use types::*;
 mod tests;
 
 pub mod primitives;
+pub mod extra_primitives;
 pub mod section_sweep;
 pub mod rounded_rectangle_loft;
 pub mod rounded_corner_band;
