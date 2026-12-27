@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyInteractivePoint, applyInteractiveTextInput, startInteractiveSession } from "./interactive";
+import { applyInteractivePoint, applyInteractiveTextInput, computeInteractivePreview, startInteractiveSession } from "./interactive";
 import { interactiveAffine } from "./interactiveAffine";
 
 const L = "Default";
@@ -81,5 +81,72 @@ describe("SketchUp VCB ergonomics & Move Copy=Yes", () => {
     expect(r3dOut.status).toBe("commit");
     expect(r3dOut.transformAction?.rotateDegZ).toBeCloseTo(60, 9);
     expect(r3dOut.transformAction?.copy).toBe(false);
+  });
+
+  it("supports Rectangle _3Point (angled XY, 3D tilted, live preview, VCB edge + width)", () => {
+    const s0 = startInteractiveSession("Rectangle", { "3Point": "Yes" }, []);
+    expect(s0.prompt).toBe("Start of edge:");
+
+    const s1 = applyInteractivePoint(s0, [0, 0, 0], L, []).session!;
+    expect(s1.prompt).toBe("End of edge or length:");
+
+    const s2 = applyInteractivePoint(s1, [3, 4, 0], L, []).session!;
+    expect(s2.prompt).toBe("Width point or width:");
+
+    // Live preview at step 2 matches commit geometry.
+    const preview = computeInteractivePreview(s2, [0, 2, 0], [], []);
+    expect(preview.curves).toHaveLength(1);
+    const out = applyInteractivePoint(s2, [0, 2, 0], L, []);
+    expect(out.status).toBe("commit");
+    const pts = out.newCurves![0]!.points;
+    expect(out.newCurves![0]!.closed).toBe(true);
+    expect(pts).toHaveLength(4);
+    expect(preview.curves[0]!.points).toEqual(pts);
+    const e1 = [pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y, pts[1]!.z - pts[0]!.z];
+    const e2 = [pts[3]!.x - pts[0]!.x, pts[3]!.y - pts[0]!.y, pts[3]!.z - pts[0]!.z];
+    expect(e1[0]! * e2[0]! + e1[1]! * e2[1]! + e1[2]! * e2[2]!).toBeCloseTo(0, 9);
+
+    // 3D tilted edge + width
+    const t1 = applyInteractivePoint(s0, [0, 0, 0], L, []).session!;
+    const t2 = applyInteractivePoint(t1, [3, 0, 4], L, []).session!;
+    const tOut = applyInteractivePoint(t2, [0, 2, 0], L, []);
+    expect(tOut.status).toBe("commit");
+    const tPts = tOut.newCurves![0]!.points;
+    expect(Math.hypot(tPts[1]!.x - tPts[0]!.x, tPts[1]!.y - tPts[0]!.y, tPts[1]!.z - tPts[0]!.z)).toBeCloseTo(5, 9);
+    expect(Math.hypot(tPts[3]!.x - tPts[0]!.x, tPts[3]!.y - tPts[0]!.y, tPts[3]!.z - tPts[0]!.z)).toBeCloseTo(2, 9);
+
+    // VCB 5000mm edge + 2000mm perpendicular width
+    const v1 = applyInteractivePoint(s0, [0, 0, 0], L, [], "m").session!;
+    const v2 = applyInteractiveTextInput(v1, "5000mm", [1, 0, 0], L, [], "m").session!;
+    expect(v2.pickedPoints[1]).toEqual([5, 0, 0]);
+    const vOut = applyInteractiveTextInput(v2, "2000mm", [2, 1, 0], L, [], "m");
+    expect(vOut.status).toBe("commit");
+    const vPts = vOut.newCurves![0]!.points;
+    expect(vPts[1]!.x).toBeCloseTo(5, 9);
+    expect(vPts[2]!.y).toBeCloseTo(2, 9);
+  });
+
+  it("supports Arc _StartPoint _ThroughPoint (preview matches commit and passes through middle pick)", () => {
+    const s0 = startInteractiveSession("Arc", { ThroughPoint: "Yes" }, []);
+    expect(s0.prompt).toBe("Start point of arc:");
+
+    const s1 = applyInteractivePoint(s0, [-1, 0, 0], L, []).session!;
+    expect(s1.prompt).toBe("Point on arc:");
+
+    const s2 = applyInteractivePoint(s1, [0, 1, 0], L, []).session!;
+    expect(s2.prompt).toBe("End point of arc:");
+
+    const preview = computeInteractivePreview(s2, [1, 0, 0], [], []);
+    expect(preview.curves).toHaveLength(1);
+    const out = applyInteractivePoint(s2, [1, 0, 0], L, []);
+    expect(out.status).toBe("commit");
+    const pts = out.newCurves![0]!.points;
+    expect(preview.curves[0]!.points).toEqual(pts);
+    expect(pts[0]!.x).toBeCloseTo(-1, 6);
+    expect(pts[0]!.y).toBeCloseTo(0, 6);
+    expect(pts[pts.length - 1]!.x).toBeCloseTo(1, 6);
+    expect(pts[pts.length - 1]!.y).toBeCloseTo(0, 6);
+    const midDist = Math.min(...pts.map((p) => Math.hypot(p.x - 0, p.y - 1, p.z)));
+    expect(midDist).toBeLessThan(0.05);
   });
 });
