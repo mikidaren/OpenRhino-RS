@@ -437,7 +437,8 @@ export function createExactTransformGestureV2(ports:()=>ExactMoveToolPortsV2){
     text(raw:string,cursor:CPlanePt){
       const state=active;
       if(!state||state.pending||!valid(state)||!cursor.every(Number.isFinite))return;
-      if(state.session.commandName==="Move"&&hasMmSuffix(raw)&&state.targets){
+      const moveCopy=/^(yes|true|1|on)$/i.test((state.session.options.Copy??"").trim());
+      if(state.session.commandName==="Move"&&hasMmSuffix(raw)&&state.targets&&!moveCopy){
         const parsed=moveMmGesture(raw,state.session.pickedPoints[0],cursor,state.current.units);
         if(typeof parsed==="string"){ports().report("info","Move: "+parsed+".");return;}
         if("base" in parsed)return publish(applyInteractivePoint(state.session,parsed.base,"Default",[],state.current.units));

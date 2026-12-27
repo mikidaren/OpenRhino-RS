@@ -1,4 +1,5 @@
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
+import { installSketchCopyToggle } from "../../../viewport/sketchCopyToggle";
 import { validSketchLockPreview,type SketchAxisLock } from "../../../viewport/sketchAxis";
 import { isSketchMoveDirectionStep,type createSketchMoveDirection } from "../../rhino/sketchMoveDirection";
 import { viewportInteractionGeneration,viewportInteractionProfile } from "../../../rhino/interactionPreference";
@@ -125,6 +126,12 @@ export function useInteractiveCommandInput(ports: UseInteractiveCommandInputPort
     },
     [allMeshesNow, applyInteractiveOutcome, exactTransformText],
   );
+
+  useEffect(() => installSketchCopyToggle({
+    profile: viewportInteractionProfile,
+    session: () => interactiveSessionRef.current,
+    onToggle: () => handleInteractiveOptionClick("Copy"),
+  }), [handleInteractiveOptionClick, interactiveSessionRef]);
 
   return { handleInteractiveHover, handleInteractiveText, handleInteractiveOptionClick };
 }

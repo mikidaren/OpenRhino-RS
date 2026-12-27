@@ -289,10 +289,11 @@ const count=(s:string)=>{
 type PolygonMode="inscribed"|"circumscribed"|"edge"|"star";
 type PolygonOptions={sides?:number;mode:PolygonMode;flip:boolean};
 const namedSides=/^_?(?:numsides|sides)\s*=\s*(\d{1,4})$/i;
+const shortSides=/^(\d{1,4})s$/i;
 const polygonMode=/^_?(?:(inscribed|circumscribed|edge|star)(?:\s*=\s*(yes|no))?|mode\s*=\s*_?(inscribed|circumscribed|star))$/i;
 
 function polygonOption(input:string,config:PolygonOptions):PolygonOptions|undefined {
-  const sides=namedSides.exec(input);
+  const sides=namedSides.exec(input)??shortSides.exec(input);
   if(sides){
     const n=count(sides[1]!);
     return n?{...config,sides:n}:undefined;

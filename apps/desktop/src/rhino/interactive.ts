@@ -127,8 +127,22 @@ function extrusionOptionMetres(s: InteractiveSessionState): number | null {
 }
 function isYes(v: string | undefined): boolean { return ["yes", "true", "1", "on"].includes((v ?? "").trim().toLowerCase()); }
 function centerYes(s: InteractiveSessionState): boolean { return isYes(optVal(s.options, ["Center"])); }
+function rect3PointYes(s: InteractiveSessionState): boolean { return isYes(optVal(s.options, ["3Point"])); }
+function arcThroughYes(s: InteractiveSessionState): boolean { return isYes(optVal(s.options, ["ThroughPoint"])); }
+function rect3PointCorners(p0: Pt, p1: Pt, p2: Pt): { corners: [Pt, Pt, Pt, Pt]; w: number; d: number } | null {
+  const edge = sub(p1, p0);
+  const w = Math.hypot(edge[0], edge[1], edge[2]);
+  if (!Number.isFinite(w) || w <= 1e-12) return null;
+  const u: Pt = [edge[0] / w, edge[1] / w, edge[2] / w];
+  const rel = sub(p2, p0);
+  const proj = dot(rel, u);
+  const perp: Pt = [rel[0] - proj * u[0], rel[1] - proj * u[1], rel[2] - proj * u[2]];
+  const d = Math.hypot(perp[0], perp[1], perp[2]);
+  if (!Number.isFinite(d) || d <= 1e-12) return null;
+  return { corners: [copyPt(p0), copyPt(p1), add(p1, perp), add(p0, perp)], w, d };
+}
 const centerArcDirection=(s:InteractiveSessionState)=>readCenterArcDirection(optVal(s.options,["Direction"]))??"CCW";
-const COPY_TRANSFORM_COMMANDS: readonly string[] = ["Scale1D", "Scale2D", "Scale", "Rotate", "Rotate3D", "Mirror"];
+const COPY_TRANSFORM_COMMANDS: readonly string[] = ["Move", "Scale1D", "Scale2D", "Scale", "Rotate", "Rotate3D", "Mirror"];
 function copyYes(s: InteractiveSessionState): boolean { return isYes(optVal(s.options, ["Copy"])); }
 
 function uniformScaleOutcome(s: InteractiveSessionState, pivot: Pt, factor: number, reference?:[number,number]): SessionStepOutcome {
@@ -207,7 +221,11 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
       : n===0 ? P(1,"Pick the insertion point:") : !s.options.Scale ? P(2,"Enter the scale (Enter = 1):",cplane(),true)
       : P(3,"Enter rotation in degrees (Enter = 0):",cplane(),true);
     case "ComponentInsert": return P(0,"Pick the insertion point for this component:");
-    case "Rectangle": return n === 0 ? P(0, cen ? "Center point of rectangle:" : "First corner of rectangle:", cplane(), true) : P(1, cen ? "Other corner of rectangle:" : "Other corner or length:");
+    case "Rectangle":
+      if (rect3PointYes(s)) {
+        return P(Math.min(n, 2), ["Start of edge:", "End of edge or length:", "Width point or width:"][Math.min(n, 2)] as string, cplane(), n === 0);
+      }
+      return n === 0 ? P(0, cen ? "Center point of rectangle:" : "First corner of rectangle:", cplane(), true) : P(1, cen ? "Other corner of rectangle:" : "Other corner or length:");
     case "Box":
       if (n === 0) return P(0, cen ? "Center point of base:" : "First corner of base:", cplane(), !exactPrimitiveOwner(s));
       if (n === 1) return s.options.__boxLength
@@ -237,6 +255,7 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
       return P(Math.min(n,2),["Center of arc:","Arc start point:","Arc end direction:"][Math.min(n,2)]!);
     case "Arc":
       if (cen) return P(Math.min(n, 2), ["Center point of arc:", "Start point of arc:", "End point of arc:"][Math.min(n, 2)] as string);
+      if (arcThroughYes(s)) return P(Math.min(n, 2), ["Start point of arc:", "Point on arc:", "End point of arc:"][Math.min(n, 2)] as string);
       return P(Math.min(n, 2), ["Start point of arc:", "End point of arc:", "Point on arc:"][Math.min(n, 2)] as string);
     case "Polygon": return n === 0 ? P(0, "Center point of polygon:") : P(1, "Vertex point or radius:");
     case "Move": return n === 0 ? P(0, "Point to move from:") : P(1, "Point to move to:");
@@ -610,6 +629,17 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string, 
   const p0 = pts[0] as Pt; const p1 = pts[1] as Pt; const p2 = pts[2] as Pt;
   switch (cmd) {
     case "Rectangle": {
+      if (rect3PointYes(s)) {
+        if (!p1 || !p2) break;
+        const r = rect3PointCorners(p0, p1, p2);
+        if (!r || r.corners.some((pt) => !pt.every(Number.isFinite))) {
+          return cancelOut("Rectangle cancelled: zero edge length or width.");
+        }
+        return commitOut({
+          newCurves: [{ kind: "Rectangle", closed: true, points: r.corners.map(vec) }],
+          logMessage: `Rectangle: W ${fmt(r.w)} × D ${fmt(r.d)}`,
+        });
+      }
       if (!p1) break;
       const framed = s.rectanglePlane && framedRectangle(s.rectanglePlane,p0,p1,cen);
       const r = framed ?? rectCorners(p0, p1, cen);
@@ -632,7 +662,11 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string, 
       if (!p1) break;
       const radius = dist(p0, p1);
       if (radius <= 1e-12) return cancelOut("Circle cancelled: zero radius.");
-      return commitOut({ newCurves: [createCurvePrimitive("circle", { center: p0, radius })], logMessage: `Circle: R ${fmt(radius)}` });
+      const hasSides = optVal(s.options, ["NumSides", "Sides"]) !== undefined;
+      return commitOut({
+        newCurves: [createCurvePrimitive("circle", { center: p0, radius, ...(hasSides ? { segments: sidesOf(s) } : {}) })],
+        logMessage: `Circle: R ${fmt(radius)}`,
+      });
     }
     case "Sphere": {
       if (!p1) break;
@@ -689,7 +723,7 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string, 
     }
     case "Arc": {
       if (!p1 || !p2) break;
-      const curve = cen ? arcFromCenter(p0, p1, p2) : arc3Point(p0, p1, p2);
+      const curve = cen ? arcFromCenter(p0, p1, p2) : arcThroughYes(s) ? arc3Point(p0, p2, p1) : arc3Point(p0, p1, p2);
       return commitOut({ newCurves: [curve], logMessage: "Arc created." });
     }
     case "Polygon": {
@@ -700,7 +734,11 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string, 
     }
     case "Move": {
       if (!p1) break;
-      return commitOut({ transformAction: { kind: "move", targetIds: [...s.selectedTargetIds], translate: sub(p1, p0) }, logMessage: `Move: (${fmt2(p1[0] - p0[0])}, ${fmt2(p1[1] - p0[1])}, ${fmt2(p1[2] - p0[2])})` });
+      const copy = copyYes(s);
+      return commitOut({
+        transformAction: { kind: "move", targetIds: [...s.selectedTargetIds], translate: sub(p1, p0), copy },
+        logMessage: `${copy ? "Move (Copy)" : "Move"}: (${fmt2(p1[0] - p0[0])}, ${fmt2(p1[1] - p0[1])}, ${fmt2(p1[2] - p0[2])})`,
+      });
     }
     case "Rotate": {
       if (!p1) break;
@@ -993,7 +1031,19 @@ export function applyInteractivePoint(
     case "Block": case "Insert":
       return isYes(session.options.__selecting) || (cmd==="Insert" && !session.options.Name) || session.pickedPoints.length
         ? continueOut(session) : continueOut(cloneSession(session,picked));
-    case "Rectangle": case "Plane": case "Line": case "Circle": case "Sphere": case "Torus": case "Polygon":
+    case "Rectangle":
+      if (rect3PointYes(session)) {
+        if (picked.length === 1) return continueOut(cloneSession(session, picked));
+        if (picked.length === 2) {
+          if (dist(picked[0]!, pt) <= 1e-12) {
+            return continueOut(cloneSession(session), { logMessage: "Rectangle: pick an edge endpoint distinct from the start point." });
+          }
+          return continueOut(cloneSession(session, picked));
+        }
+        return commitFromPoints(session, picked, activeLayer, units);
+      }
+      return picked.length === 1 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer, units);
+    case "Plane": case "Line": case "Circle": case "Sphere": case "Torus": case "Polygon":
     case "Move": case "Distance":
       return picked.length === 1 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer, units);
     case "Mirror":
@@ -1212,6 +1262,22 @@ export function computeInteractivePreview(
   switch (cmd) {
     case "Rectangle": case "Plane": {
       if (!p0) break;
+      if (cmd === "Rectangle" && rect3PointYes(session)) {
+        if (!p1) {
+          guide(p0, cursor);
+          labelAt(`L ${fmt(dist(p0, cursor))}`, cursor);
+          break;
+        }
+        const r = rect3PointCorners(p0, p1, cursor);
+        if (r) {
+          out.curves.push({ kind: "Rectangle", closed: true, points: r.corners.map(vec) });
+          guide(p1, r.corners[2]);
+          labelAt(`W ${fmt(r.w)} × D ${fmt(r.d)}`, cursor);
+        } else {
+          guide(p0, p1);
+        }
+        break;
+      }
       const frame = cmd === "Rectangle" ? session.rectanglePlane : undefined;
       const cur: Pt = cen && !frame ? [2 * p0[0] - cursor[0], 2 * p0[1] - cursor[1], p0[2]] : cursor;
       const framed = frame && framedRectangle(frame,p0,cur,cen);
@@ -1329,9 +1395,10 @@ export function computeInteractivePreview(
       if (picked.length === 1 && p0) {
         guide(p0, cursor); labelAt(`L ${fmt(dist(p0, cursor))}`, cursor);
       } else if (p0 && p1) {
-        const curve = cen ? arcFromCenter(p0, p1, cursor) : arc3Point(p0, p1, cursor);
+        const through = !cen && arcThroughYes(session);
+        const curve = cen ? arcFromCenter(p0, p1, cursor) : through ? arc3Point(p0, cursor, p1) : arc3Point(p0, p1, cursor);
         out.curves.push(curve); guide(p1, cursor);
-        const c = cen ? p0 : circumcenter(p0, p1, cursor);
+        const c = cen ? p0 : through ? circumcenter(p0, cursor, p1) : circumcenter(p0, p1, cursor);
         labelAt(c ? `R ${fmt(dist(c, p0))}` : "", cursor);
       }
       break;
@@ -1627,6 +1694,13 @@ function parseNums(text: string): number[] | null {
   const nums = parts.map((p) => Number.parseFloat(p));
   return nums.every(Number.isFinite) ? nums : null;
 }
+function parseLengthPair(text: string, units: RhinoUnitSystem): [number, number] | null {
+  const parts = text.replace(/([\d.])\s+(?=(?:mm|cm|m|ft|in)\b)/gi, "$1").split(/[\s,]+/).filter(Boolean);
+  if (parts.length !== 2) return null;
+  const a = parseModelLength(parts[0]!, units);
+  const b = parseModelLength(parts[1]!, units);
+  return a !== null && b !== null && Number.isFinite(a) && Number.isFinite(b) ? [a, b] : null;
+}
 function pointFromNums(nums: number[], s: InteractiveSessionState, cursor: Pt): Pt {
   const last = s.pickedPoints[s.pickedPoints.length - 1];
   return [nums[0] as number, nums[1] as number, nums[2] ?? (last ? last[2] : cursor[2])];
@@ -1919,25 +1993,102 @@ export function applyInteractiveTextInput(
     return continueOut(cloneSession(session), { logMessage: "Relative point needs @dx,dy[,dz]." });
   }
 
-  // Two numbers (space or comma) on Rectangle/Box/Plane step 1 => W D from first corner.
-  const isWDStep = (cmd === "Rectangle" || cmd === "Box" || cmd === "Plane") && session.pickedPoints.length === 1;
-  const nums = parseNums(text);
-  if (nums && nums.length === 2 && isWDStep) {
-    const p0 = session.pickedPoints[0] as Pt;
-    // Comma form only counts as W,D when it is not a plausible absolute point
-    // entered with a comma from a non-origin start in tests following the
-    // contract's explicit "20 15" wording; space form is always W,D here.
-    // For comma form, treat as W,D as the contract lists space/comma numbers.
-    const frame = session.rectanglePlane;
-    const next = cmd === "Box" && session.options.__boxLength ? cloneSession(session) : session;
-    if (next !== session) delete next.options.__boxLength;
-    const pt: Pt = frame ? cplanePointToWorld({...frame,origin:p0},nums[0],nums[1])
-      : [p0[0] + (nums[0] as number), p0[1] + (nums[1] as number), p0[2]];
-    return applyInteractivePoint(next, pt, activeLayer, allMeshes);
+  // SketchUp Ns sides shorthand (e.g. 8s, 24s) for Polygon & Circle.
+  if (cmd === "Polygon" || cmd === "Circle") {
+    const sidesMatch = /^(\d{1,3})\s*s$/i.exec(text);
+    if (sidesMatch) {
+      const n = Number(sidesMatch[1]);
+      if (n < 3 || n > 128) return continueOut(cloneSession(session), { logMessage: `${cmd}: sides must be between 3 and 128.` });
+      const next = cloneSession(session);
+      next.options.NumSides = String(n);
+      next.options.Sides = String(n);
+      return continueOut(next, { logMessage: `${cmd}: ${n} sides` });
+    }
   }
+  // Two numbers or unit lengths (space or comma) on Rectangle/Box/Plane step 1 => W D from first corner.
+  const isWDStep = ((cmd === "Rectangle" && !rect3PointYes(session)) || cmd === "Box" || cmd === "Plane") && session.pickedPoints.length === 1;
+  if (isWDStep) {
+    const wd = parseLengthPair(text, units);
+    if (wd) {
+      const p0 = session.pickedPoints[0] as Pt;
+      const frame = session.rectanglePlane;
+      const next = cmd === "Box" && session.options.__boxLength ? cloneSession(session) : session;
+      if (next !== session) delete next.options.__boxLength;
+      const pt: Pt = frame ? cplanePointToWorld({ ...frame, origin: p0 }, wd[0], wd[1])
+        : [p0[0] + wd[0], p0[1] + wd[1], p0[2]];
+      return applyInteractivePoint(next, pt, activeLayer, allMeshes, units);
+    }
+  }
+  if (cmd === "Rectangle" && rect3PointYes(session) && session.pickedPoints.length >= 1) {
+    const length = parseModelLength(text, units);
+    if (length !== null && length > 1e-12) {
+      if (session.pickedPoints.length === 1) {
+        const pt = directDistancePoint(session, cursor, length);
+        if (pt) return applyInteractivePoint(session, pt, activeLayer, allMeshes, units);
+      } else {
+        const p0 = session.pickedPoints[0] as Pt;
+        const p1 = session.pickedPoints[1] as Pt;
+        const edge = sub(p1, p0);
+        const w = Math.hypot(edge[0], edge[1], edge[2]);
+        if (w > 1e-12) {
+          const u: Pt = [edge[0] / w, edge[1] / w, edge[2] / w];
+          const rel = sub(cursor, p0);
+          const proj = dot(rel, u);
+          const perp: Pt = [rel[0] - proj * u[0], rel[1] - proj * u[1], rel[2] - proj * u[2]];
+          const perpLen = Math.hypot(perp[0], perp[1], perp[2]);
+          let v: Pt;
+          if (perpLen > 1e-12) {
+            v = [perp[0] / perpLen, perp[1] / perpLen, perp[2] / perpLen];
+          } else {
+            const zCross = cross([0, 0, 1], u);
+            v = Math.hypot(zCross[0], zCross[1], zCross[2]) > 1e-9
+              ? normPt(zCross, [0, 1, 0])
+              : normPt(cross([1, 0, 0], u), [0, 1, 0]);
+          }
+          const pt: Pt = [p0[0] + v[0] * length, p0[1] + v[1] * length, p0[2] + v[2] * length];
+          return applyInteractivePoint(session, pt, activeLayer, allMeshes, units);
+        }
+      }
+    }
+  }
+  const nums = parseNums(text);
   // Absolute coordinates x,y[,z] (comma or space separated, 2-3 numbers)
   if (nums && nums.length >= 2) {
     return typedRectangleCorner(pointFromNums(nums, session, cursor));
+  }
+
+  // Unit-aware radius on Circle/Polygon/Sphere/Cylinder/Cone/Torus.
+  const radiusStep = ["Circle", "Sphere", "Cylinder", "Cone", "Torus", "Polygon"].includes(cmd) && session.pickedPoints.length === 1;
+  if (radiusStep) {
+    const length = parseModelLength(text, units);
+    if (length !== null) {
+      if (length <= 1e-12) return continueOut(cloneSession(session), { logMessage: `${cmd}: enter a positive radius.` });
+      const center = session.pickedPoints[0] as Pt;
+      const d = sub(cursor, center); const len = Math.hypot(d[0], d[1], d[2]);
+      const dir: Pt = len < 1e-12 ? [1, 0, 0] : [d[0] / len, d[1] / len, d[2] / len];
+      const pt: Pt = [center[0] + dir[0] * length, center[1] + dir[1] * length, center[2] + dir[2] * length];
+      return applyInteractivePoint(session, pt, activeLayer, allMeshes, units);
+    }
+  }
+
+  // Angle degree suffix (45°, -90deg, 30 deg) on Rotate / Rotate3D.
+  if ((cmd === "Rotate" && session.pickedPoints.length >= 1) || (cmd === "Rotate3D" && session.pickedPoints.length >= 2)) {
+    const degMatch = /^([+-]?(?:\d+\.?\d*|\.\d+))\s*(?:°|deg)$/i.exec(text);
+    if (degMatch) {
+      const value = Number(degMatch[1]);
+      if (Number.isFinite(value)) {
+        if (cmd === "Rotate") {
+          const pivot = session.pickedPoints[0] as Pt;
+          return commitOut({ transformAction: { kind: "rotate", targetIds: [...session.selectedTargetIds], rotateDegZ: value, pivot: copyPt(pivot), copy: copyYes(session) }, logMessage: `Rotate: ${fmt(value)}° about (${fmt2(pivot[0])}, ${fmt2(pivot[1])}, ${fmt2(pivot[2])})` });
+        }
+        const p0 = session.pickedPoints[0] as Pt, p1 = session.pickedPoints[1] as Pt;
+        const u = normPt(sub(p1, p0), [0, 0, 1]);
+        return commitOut({
+          transformAction: { kind: "rotate", targetIds: [...session.selectedTargetIds], rotateDegZ: value, rotateAxis: u, pivot: copyPt(p0), copy: copyYes(session) },
+          logMessage: `Rotate3D: ${fmt(value)}° about axis (${fmt2(u[0])}, ${fmt2(u[1])}, ${fmt2(u[2])})`,
+        });
+      }
+    }
   }
 
   // Pencil's Measurements field is a length, in document units unless
@@ -2033,14 +2184,6 @@ export function applyInteractiveTextInput(
     if (cmd === "Scale2D" && session.pickedPoints.length >= 1) {
       const pivot = session.pickedPoints[0] as Pt;
       return scale2DOutcome(session,pivot,value);
-    }
-    const radiusStep = ["Circle", "Sphere", "Cylinder", "Cone", "Torus", "Polygon"].includes(cmd) && session.pickedPoints.length === 1;
-    if (radiusStep) {
-      const center = session.pickedPoints[0] as Pt;
-      const d = sub(cursor, center); const len = Math.hypot(d[0], d[1], d[2]);
-      const dir: Pt = len < 1e-12 ? [1, 0, 0] : [d[0] / len, d[1] / len, d[2] / len];
-      const pt: Pt = [center[0] + dir[0] * value, center[1] + dir[1] * value, center[2] + dir[2] * value];
-      return applyInteractivePoint(session, pt, activeLayer, allMeshes);
     }
     if (session.pickedPoints.length >= 1) {
       const pt = directDistancePoint(session, cursor, value, true);
