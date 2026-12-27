@@ -27,7 +27,9 @@ export function viewportRightAction(down: RightPress, up: RightRelease, distance
   return down.navigationDragged || distance >= 4 ? "refresh" : "none";
 }
 
-export type ViewportContextCommand = "ZoomExtents" | "UndoView" | "ZoomSelected" | "SelNone";
+export type ViewportContextCommand =
+  | "Group" | "Ungroup" | "Hide" | "Lock" | "Delete" | "Show"
+  | "ZoomExtents" | "UndoView" | "ZoomSelected" | "SelNone";
 export type ViewportContextPosition = {
   x:number; y:number;
   /** Restore the invoking viewport only after explicit menu dismissal. */

@@ -4926,12 +4926,20 @@ export default function App() {
   }, [groupEditCtx, interactionProfile]);
 
   const contextSelection = () => ({ meshIds: selectedMeshIdsRef.current, curveIds: selectedCurveIdsRef.current });
+  const hasExactSelection = () => {
+    const ep = exactPicks.get();
+    return !!(ep.body || ep.curve || ep.subObjects?.length ||
+      (ep.group && (ep.group.bodies.length || ep.group.curves.length || (ep.group.points?.length ?? 0))));
+  };
   function openViewportMenu(position: ViewportContextPosition, hit?: FrontHit) {
     if (contextBusy || interactiveSessionRef.current || chainRef.current || subDPostSelectRef.current) return;
     if (interactionProfile !== "sketchup") return setViewportMenu(position);
     if (!hit || hit.kind === "blocked") return;
     let plan: ContextPlan = { kind: "view" };
-    if (hit.kind === "picked") {
+    if (hit.kind === "exact") {
+      if (!hasExactSelection()) return;
+      plan = { kind: "exact" };
+    } else if (hit.kind === "picked") {
       const ids = expandSelectionForGroupsAndBlocks([hit.id], groupsRef.current, blockInstancesRef.current, null);
       const meshes = new Set(allMeshesNow().map(m => m.id));
       const curves = new Set(sceneCurvesRef.current.map(c => c.id));
@@ -6137,14 +6145,13 @@ export default function App() {
         <Suspense fallback={null}>
           <ViewportContextMenu
             position={viewportMenu}
-            selected={viewportMenu.context ? viewportMenu.context.plan.kind === "picked"
-              : !!(selectedMeshIds.length || selectedCurveIds.length)}
+            selected={viewportMenu.context ? (viewportMenu.context.plan.kind === "picked" || viewportMenu.context.plan.kind === "exact") : !!(selectedMeshIds.length || selectedCurveIds.length || hasExactSelection())}
             zh={lang === "zh-CN"}
             close={closeViewportMenu}
             run={name => {
               const ctx = viewportMenu.context;
               if (ctx && (ctx.session !== documentStore.session || ctx.revision !== documentStore.revision ||
-                  !contextTargetCommands(ctx.plan, contextSelection()).includes(name))) return;
+                  !contextTargetCommands(ctx.plan, contextSelection(), hasExactSelection()).includes(name))) return;
               // A user alias must never turn a read-only view action into a write.
               if (resolveCommandInput(name, rhinoOptionsRef.current.customAliases)?.spec.name === name)
                 runCommand(name);

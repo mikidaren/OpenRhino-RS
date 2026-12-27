@@ -73,7 +73,7 @@ type View = {
   paintV2?(receipt:SketchPullV2Receipt,rendered:()=>void,point?:Point):void;
   front?(p: Point): {kind:"denied"} | {kind:"bound";source:TriMeshData;triangle:number} | undefined;
   region?(source:TriMeshData,triangle:number,operation:RegionOperation): RectangleRegionPick;
-  paint(source: TriMeshData, mesh: TriMeshData, rendered: () => void): void;
+  paint(source: TriMeshData, mesh: TriMeshData, rendered: () => void, point?: Point): void;
   clear(): void;
   parseDistance?(text:string): number|null;
   hint(en: string, zh: string, distance?: number): void;
@@ -223,7 +223,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
       const bodyId=target.v2?.bodyId;
       v2Displayed=undefined;
       view.clear();
-      const point=sampled??target.start,paintKey=view.key(false,point);
+      const point=sampled??target?.start,paintKey=view.key(false,point);
       v2PaintKey=paintKey;
       if(!paintKey){confirmQueued=false;void selectedV2.preview(null);return;}
       void selectedV2.preview(distance).then(sample=>{
@@ -263,7 +263,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
           regionDisplayed=sample;
           if(typed)view.hint(`Typed preview (${numeric}) · Enter to confirm · Esc cancels`,`数字预览（${numeric}）· Enter 确认 · Esc 取消`,sample.distance);
           else view.hint("Click or Enter to confirm · Esc cancels","单击或 Enter 确认 · Esc 取消",sample.distance);
-        });
+        },sampled??target?.start);
       });
       return;
     }
@@ -286,7 +286,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
       const amount=regionSample?.distance??(sample?.kind==="shell"?sample.distance:undefined);
       if(typed)view.hint(`Typed preview (${numeric}) · Enter to confirm · Esc cancels`,`数字预览（${numeric}）· Enter 确认 · Esc 取消`,amount);
       else view.hint("Click or Enter to confirm · Esc cancels","单击或 Enter 确认 · Esc 取消",amount);
-    });
+    },sampled??target?.start);
   }
   function tick() {
     if (!current()) return;
@@ -376,7 +376,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     if(nextNumber===undefined&&!e.repeat&&(mode==="offset"||region||exact||exactV2)&&/^[fp]$/i.test(e.key)) {
       end();if(start(e.key.toLowerCase()==="f"?"offset":"centerPull"))consume(e);return;
     }
-    if(nextNumber===undefined&&!e.repeat&&(mode==="offset"||region||exact||exactV2)&&/^[lrcmqs]$/i.test(e.key)){end();return;}
+    if(nextNumber===undefined&&!e.repeat&&(mode==="offset"||tool||region||exact||exactV2)&&/^[lrcamqsteg]$/i.test(e.key)){end();return;}
     consume(e);
     if (e.repeat || (exactConfirming && e.key!=="Escape" && e.key!==" ")) return;
     if(nextNumber!==undefined) {

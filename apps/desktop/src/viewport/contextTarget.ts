@@ -1,7 +1,7 @@
 import type { ViewportContextCommand } from "./viewportContext";
 
 export type ContextSelection = { meshIds: readonly string[]; curveIds: readonly string[] };
-type NonObject = { kind: "view" } | { kind: "blocked" };
+type NonObject = { kind: "view" } | { kind: "blocked" } | { kind: "exact" };
 
 // Resolve the frontmost object and expand its group/block before planning.
 // A locked foreground, component handle or ambiguous hit is blocked, not blank.
@@ -11,6 +11,11 @@ export type ContextTarget = NonObject | {
 export type ContextPlan = NonObject | {
   kind: "picked"; action: "keep" | "replace"; selection: ContextSelection;
 };
+
+export const VIEW_CONTEXT_COMMANDS: readonly ViewportContextCommand[] = ["Show", "ZoomExtents", "UndoView"];
+export const OBJECT_CONTEXT_COMMANDS: readonly ViewportContextCommand[] = [
+  "Group", "Ungroup", "Hide", "Lock", "Delete", "ZoomSelected", "SelNone",
+];
 
 function valid(ids: readonly string[]) {
   return ids.every(id => id.trim().length > 0) && new Set(ids).size === ids.length;
@@ -39,11 +44,12 @@ export function planContextTarget(target: ContextTarget, selected: ContextSelect
 
 // Check again when invoking the command. An uncommitted replacement or stale
 // selection must not silently authorize a different target. Drop plans on file change.
-export function contextTargetCommands(plan: ContextPlan, live: ContextSelection): ViewportContextCommand[] {
-  if (plan.kind === "view") return ["ZoomExtents", "UndoView"];
+export function contextTargetCommands(plan: ContextPlan, live: ContextSelection, liveExact = false): ViewportContextCommand[] {
+  if (plan.kind === "view") return [...VIEW_CONTEXT_COMMANDS];
+  if (plan.kind === "exact") return liveExact ? [...OBJECT_CONTEXT_COMMANDS] : [];
   if (plan.kind !== "picked") return [];
   const { selection } = plan;
   if (live.meshIds.length !== selection.meshIds.length || live.curveIds.length !== selection.curveIds.length
       || !contains(live, selection)) return [];
-  return ["ZoomSelected", "SelNone"];
+  return [...OBJECT_CONTEXT_COMMANDS];
 }

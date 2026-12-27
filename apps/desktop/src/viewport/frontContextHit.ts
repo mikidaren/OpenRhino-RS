@@ -2,7 +2,7 @@ import type { Intersection } from "three";
 
 type Hit = Pick<Intersection, "object" | "distance">;
 type EntityType = "mesh" | "curve";
-export type FrontHit = { kind: "view" } | { kind: "blocked" }
+export type FrontHit = { kind: "view" } | { kind: "blocked" } | { kind: "exact" }
   | { kind: "picked"; type: EntityType; id: string };
 
 /**

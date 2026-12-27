@@ -31,11 +31,13 @@ export function wantsSketchInferenceShift(event: ArrowEvent) {
     !event.repeat && !event.defaultPrevented && !isCommandImeKey(event);
 }
 
+const AXIS_LOCK_COMMANDS = new Set(["Line", "Polyline", "Move", "Copy", "Scale1D", "Distance"]);
+
 export function canLockAxis(session: {
   commandName: string; pickedPoints: Pt[]; options: Record<string, string>;
   facePlane?: unknown; componentTransform?: unknown; unitCell?: unknown;
 }) {
-  return (session.commandName === "Line" || session.commandName === "Polyline") &&
+  return AXIS_LOCK_COMMANDS.has(session.commandName) &&
     session.pickedPoints.length > 0 && !session.facePlane && !session.componentTransform &&
     !session.unitCell && session.options.__selecting !== "Yes";
 }

@@ -627,8 +627,8 @@ export default function Viewport3D({
   const pencilReference = useRef<{edge:PencilReferenceEdge; id:string; pane:CameraPreset; session:InteractiveSessionState} | null>(null);
   const referenceInputs = useRef({standaloneScene,extraCurves,generatedCurves:result?.curves,hiddenCurveIds,documentRevision});
   referenceInputs.current = {standaloneScene,extraCurves,generatedCurves:result?.curves,hiddenCurveIds,documentRevision};
-  const pencilColorAxis = interactionProfile === "sketchup" && interactiveSession?.commandName === "Line"
-    ? axisCue ?? inferredAxis : null;
+  const pencilColorAxis = interactionProfile === "sketchup" && interactiveSession && canLockAxis(interactiveSession)
+    ? (axisCue ?? (interactiveSession.commandName === "Line" ? inferredAxis : null)) : null;
   const [axisEndOn, setAxisEndOn] = useState(false);
   useLayoutEffect(() => {
     pencilReference.current = null;
@@ -1060,7 +1060,7 @@ export default function Viewport3D({
       profile:()=>interactionProfileRef.current,paneAt:pullPane,
       key(starting,point) {
         const preset=pullPane(point);
-        if (!preset || (interactionProfileRef.current==="sketchup"&&(layoutRef.current!=="single"||preset!=="perspective")) ||
+        if (!preset ||
             turntableRef.current || clippingPlaneRef.current?.enabled || clippingSectionsRef.current?.some(s=>s.enabled) ||
             gumballNumericRef.current || (sessionRef.current && !(starting && canSketchPullReplace(sessionRef.current)))) return "";
         const camera = panesRef.current.get(preset)?.camera;
@@ -1114,17 +1114,19 @@ export default function Viewport3D({
       region(source,triangle,operation) {
         return sketchPullRef.current?.rectangleRegion?.(source,triangle,operation)??{kind:"ordinary"};
       },
-      pick({clientX,clientY}) {
-        const face = pickSubObjectAt(clientX,clientY,"perspective",true);
+      pick(point) {
+        const preset = pullPane(point);
+        const face = preset ? pickSubObjectAt(point.clientX, point.clientY, preset, true) : null;
         const source = face && meshesDataRef.current.get(face.meshId);
         if (source && face) return {source,face};
       },
-      paint(source, mesh, rendered) {
+      paint(source, mesh, rendered, point) {
+        const paintCamera = panesRef.current.get(pullPane(point) ?? activePaneRef.current)?.camera;
         const record = recordsRef.current.find(r=>r.id===source.id), group = pushPullPreviewRef.current;
-        if (!record || !group || source !== meshesDataRef.current.get(source.id)) return;
+        if (!record || !group || !paintCamera || source !== meshesDataRef.current.get(source.id)) return;
         const shell = paintFaceShell(record,mesh,group);
         if (shell) shell.onAfterRender = (renderer, _scene, camera) => {
-          if (camera !== panesRef.current.get("perspective")?.camera || renderer.getRenderTarget()) return;
+          if (camera !== paintCamera || renderer.getRenderTarget()) return;
           shell.onAfterRender = () => {};
           rendered();
         };
