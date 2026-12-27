@@ -64,6 +64,8 @@ export interface SnapCandidate {
   kind: Exclude<OsnapKind, "Grid">;
 }
 
+const recentCutoff=new WeakMap<SnapSegment[],number>();
+
 /** A flat curve segment (polyline edge, circle chord, ...) used by Near/Int/Perp/Tan. */
 export interface SnapSegment {
   a: [number, number, number];
@@ -656,8 +658,8 @@ export function findOsnapHit(
     // Keep the same stable nearest 64 without sorting every visible CAD segment.
     const window: SegDist[] = [];
     const limit = 64;
-    visitSegmentAperture(segments,ray.ray,
-      ()=>window.length===limit?window[limit-1].dist:osnapRadiusPx*4,
+    const search=(radius:number)=>visitSegmentAperture(segments,ray.ray,
+      ()=>window.length===limit?window[limit-1].dist:radius,
       perspScale,orthoPxWorld,seg=>{
       const d2 = ray.ray.distanceSqToSegment(
         segA.set(seg.a[0], seg.a[1], seg.a[2]),
@@ -668,7 +670,7 @@ export function findOsnapHit(
       const depth = ptOnRay.sub(ray.ray.origin).dot(ray.ray.direction);
       if (isPerspective && !(depth > pane.camera.near * 0.5)) return;
       const pxWorld = isPerspective ? Math.max(1e-6, depth * perspScale) : Math.max(1e-6, orthoPxWorld);
-      const maxWorld = osnapRadiusPx * pxWorld * 4;
+      const maxWorld = radius * pxWorld;
       if (!(d2 <= maxWorld * maxWorld)) return;
       const dist = Math.sqrt(d2) / pxWorld;
       if (window.length === limit && dist >= window[limit - 1].dist) return;
@@ -682,6 +684,20 @@ export function findOsnapHit(
       if (window.length === limit) window.pop();
       window.splice(lo, 0, { seg, dist });
     });
+
+    // The previous cutoff predicts a starting radius only. A complete
+    // window proves all outside segments rank lower. On leaving dense
+    // geometry, restart in drawing order with the full aperture.
+    const full=osnapRadiusPx*4;
+    const prior=recentCutoff.get(segments);
+    const radius=prior===undefined?full:Math.min(full,prior+1);
+    search(radius);
+    if(radius<full&&window.length<limit){
+      window.length=0;
+      search(full);
+    }
+    if(window.length===limit)recentCutoff.set(segments,window[limit-1].dist);
+    else recentCutoff.delete(segments);
 
     if (solveNear) {
       for (const r of window) {

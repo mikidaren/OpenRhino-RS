@@ -71,17 +71,12 @@ export function visitSegmentAperture(segments:SnapSegment[],ray:Ray,pixels:()=>n
   const index=indices.get(segments);
   if(!index){for(const segment of segments)accept(segment);return;}
   const offset=new Vector3();
-  const {origin,direction}=ray;
-  const axial=!perspScale && Number(direction.x===0)+Number(direction.y===0)+Number(direction.z===0)===2;
+  const expanded=new Box3();
   function visit(node:Block,source:SnapSegment[]){
-    if (axial) {
-      // In a world-axis parallel view each block projects to a rectangle.
-      // A sphere around a long strip would include many unrelated rows.
-      const d=pixels()*Math.max(1e-6,orthoScale);
-      const {min,max}=node.bounds;
-      if ((!direction.x && (origin.x<min.x-d || origin.x>max.x+d)) ||
-          (!direction.y && (origin.y<min.y-d || origin.y>max.y+d)) ||
-          (!direction.z && (origin.z<min.z-d || origin.z>max.z+d))) return;
+    if (!perspScale) {
+      // The ray intersects the inflated box for every point in the
+      // orthographic aperture, including in rotated parallel views.
+      if(!ray.intersectsBox(expanded.copy(node.bounds).expandByScalar(pixels()*Math.max(1e-6,orthoScale))))return;
     } else {
       const {center,radius}=node.sphere;
       // Any closest point on the ray has depth no greater than the block's
