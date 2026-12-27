@@ -1,6 +1,7 @@
 import * as T from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { PaneState } from "../viewport/cameraController";
+import { cropped } from "./frame";
 import { Surfaces, type Source } from "./scene";
 
 interface GPU {
@@ -105,6 +106,7 @@ export class Studio {
   sync = false;
   visible = true;
   vertical = false;
+  frameRatio = 0;
   ev = -0.5;
   altitude = 37;
   azimuth = -45;
@@ -250,7 +252,7 @@ export class Studio {
       this.error(String(e));
     }
   };
-  draw(now: number, exportWidth?: number) {
+  draw(now: number, exportWidth?: number, ratio=0) {
     const c = this.canvas,
       aspect = c.clientWidth / c.clientHeight;
     if (!c.clientWidth || !c.clientHeight) return;
@@ -301,7 +303,7 @@ export class Studio {
     this.wasMoving = moving;
     const scale = moving ? this.motionScale : Math.min(2, devicePixelRatio);
     const w = exportWidth ?? Math.min(3840, Math.max(1, Math.round(c.clientWidth * scale)));
-    const h = Math.max(1, Math.round(w / aspect));
+    const h = Math.max(1, Math.round(w / (ratio||aspect)));
     const samples = this.aperture ? 16 : 4;
     if (this.dirty || exportWidth || c.width !== w || c.height !== h) this.sample = 0;
     if (this.sample >= (moving ? 1 : samples)) return;
@@ -316,9 +318,10 @@ export class Studio {
     light.updateMatrixWorld();
     const count = exportWidth ? samples : moving ? 1 : samples;
     const end = exportWidth ? count : this.sample + 1;
+    const projection = cropped(this.current,aspect,ratio);
     for (; this.sample < end; this.sample++) {
       const cam = sampleCamera(
-        this.current as T.PerspectiveCamera | T.OrthographicCamera,
+        projection as T.PerspectiveCamera | T.OrthographicCamera,
         this.sample,
         count,
         w,
@@ -363,14 +366,15 @@ export class Studio {
     sun.set(Math.cos(angle), Math.sin(angle), Math.tan(T.MathUtils.degToRad(this.altitude))).normalize();
     return sun;
   }
-  private outputHeight(width: number) {
-    const height = Math.round((width * this.canvas.clientHeight) / this.canvas.clientWidth);
+  private outputHeight(width: number,ratio:number) {
+    const height = Math.max(1,Math.round(width/(ratio||this.canvas.clientWidth/this.canvas.clientHeight)));
     if (height > 8192) throw Error("PNG > 8192 px · reduce width or widen the render pane");
     return height;
   }
-  snapshot(width: number) {
-    const height = this.outputHeight(width);
-    const cam = this.current;
+  snapshot(width: number,ratio=this.frameRatio) {
+    this.draw(performance.now());
+    const height = this.outputHeight(width,ratio);
+    const cam = cropped(this.current,this.canvas.clientWidth/this.canvas.clientHeight,ratio);
     const inv = project(cam).invert();
     const url = new URL(import.meta.env.BASE_URL + "tomo-render/tomo_render.js", document.baseURI).href;
     const params = new Float32Array([
@@ -395,9 +399,9 @@ export class Studio {
       params,
     };
   }
-  png(width: number) {
-    this.outputHeight(width);
-    this.draw(performance.now(), width);
+  png(width: number,ratio=this.frameRatio) {
+    this.outputHeight(width,ratio);
+    this.draw(performance.now(), width,ratio);
     return new Promise<Blob>((resolve, reject) =>
       this.canvas.toBlob((b) => (b ? resolve(b) : reject(Error("PNG")))),
     );

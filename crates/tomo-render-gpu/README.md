@@ -4,13 +4,13 @@ Open **TOMO Render** above the Rhino or SketchUp workspace. Right-click **Split*
 
 Pick a native surface. The default edit rebinds shared model objects, faces and layers in one existing document paint command. With no material binding the default creates a face finish. Choose the face or object scope to narrow the edit. Object assignment preserves face overrides. Ordinary display triangles can occlude picks and render, but cannot issue native edits.
 
-Use **Camera** to save views and **Light** to adjust sun, exposure and HDRI. Save the project to retain named views. Click any view to travel to it. PNG width is in pixels and height follows the pane aspect. Max height is 8192 pixels. Widen the pane or switch to Solo for a landscape print.
+Use **Camera** to save views and **Light** to adjust sun, exposure and HDRI. Save the project to retain named views. Click any view to travel to it. PNG width is in pixels. Choose Viewport or a centered safe frame in Camera. Both PNG paths crop to the frame without changing the lens. Maximum height is 8192 pixels.
 
 ### Reference stills
 
-In Camera, enable **Path-traced still · CPU**, then click **Trace PNG**. Click the progress indicator to cancel. You can continue to navigate or edit the scene while the immutable frame is being rendered. Closing the render pane cancels its job. Each output uses the existing display triangles, camera, sky and material snapshot at launch.
+In Camera, enable **Path-traced still · CPU**, then click **Trace PNG**. Click the progress indicator to cancel. You can continue to navigate or edit the scene while the immutable frame is being rendered. Closing the render pane cancels its job. The live strip preview shows the export as workers finish. Each output uses the existing display triangles, camera, sky and material snapshot at launch.
 
-Up to four browser workers instantiate the same Rust module and build local triangle BVHs. The integrator samples 24 paths per pixel with a finite solar disc, diffuse interreflection, approximate glossy reflection, dielectric refraction and Fresnel reflection. It limits paths to 12 surface encounters. It reconstructs linear radiance using first-hit surface and direct visibility guides before the film curve. It uses a fixed glass IOR of 1.5, simplified transmission and the preview's compressed sky. This is a CPU reference renderer with limited samples. It does not use RT cores or simulate caustics.
+Up to four browser workers instantiate the same Rust module and build local triangle BVHs. The integrator samples 16, 64, 128 or 256 paths per pixel with a finite solar disc, diffuse interreflection, approximate glossy reflection, dielectric refraction and Fresnel reflection. It limits paths to 12 surface encounters. Optional denoising reconstructs linear radiance using first-hit surface and direct visibility guides before the film curve. It uses a fixed glass IOR of 1.5, simplified transmission and the preview's compressed sky. This is a CPU reference renderer with limited samples. It does not use RT cores or simulate caustics.
 
 ## Ownership
 
