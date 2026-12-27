@@ -1,5 +1,6 @@
 import {invoke} from "@tauri-apps/api/core";
 import {useEffect,useMemo,useRef,useState,useSyncExternalStore} from "react";
+import type {DwgReferenceSet,DwgReferenceImage,DwgReferenceRoi,DwgReferenceComparison} from "../components/NativeDwgReferenceInspector";
 import type {GoCatalog} from "../components/NativeTomoAIModelChoices";
 import {attachmentReference} from "./nativeTomoAiAttachments";
 import type {AgentAttachment,AgentRunStatus,NativeTomoAIHost,SourceContinuationStatus,RetainedFloorReviewInspection,RetainedFloorReviewResult} from "../components/NativeTomoAIPanel";
@@ -9,7 +10,7 @@ import {prepareNativeTomoAiGhostV2,type NativeTomoAiViewportPreview} from "./nat
 import type {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
 
 type Selection=ReturnType<typeof createExactInteractionSelectionV2>;
-type DesktopConfig={configured:boolean;goCatalogAvailable?:boolean;models?:string[];professionalAvailable?:boolean;dwgArchitectureAvailable?:boolean;dwgProfessionalAvailable?:boolean;sourceContinuationAvailable?:boolean;retainedFloorReviewAvailable?:boolean;maxTimeSeconds?:number;defaultTaskSeconds?:number;maxOutputTokens?:number;defaultOutputTokens?:number;maxReviewRounds?:number;defaultReviewRounds?:number;builderOutputLimit?:number;supervisorOutputLimit?:number;builderOutputLimitBasis?:string;builderContextCompactionTokens?:number;selectedEditSupported?:boolean;builder?:string|null;supervisor?:string|null;currentDocumentApplySupported:boolean;message?:string};
+type DesktopConfig={configured:boolean;dwgReferenceSetAvailable?:boolean;dwgReferenceRoiAvailable?:boolean;dwgReferenceCompareAvailable?:boolean;goCatalogAvailable?:boolean;models?:string[];professionalAvailable?:boolean;dwgArchitectureAvailable?:boolean;dwgProfessionalAvailable?:boolean;sourceContinuationAvailable?:boolean;retainedFloorReviewAvailable?:boolean;maxTimeSeconds?:number;defaultTaskSeconds?:number;maxOutputTokens?:number;defaultOutputTokens?:number;maxReviewRounds?:number;defaultReviewRounds?:number;builderOutputLimit?:number;supervisorOutputLimit?:number;builderOutputLimitBasis?:string;builderContextCompactionTokens?:number;selectedEditSupported?:boolean;builder?:string|null;supervisor?:string|null;currentDocumentApplySupported:boolean;message?:string};
 function selectionIds(view:KernelReadProjectionV2|undefined|null,picks:Selection):string[]{
   const pick=picks.get();
   if(!view||pick.view!==view)return [];
@@ -41,6 +42,9 @@ export function useNativeTomoAIHost(isTauri:boolean,read:()=>KernelReadProjectio
   const [config,setConfig]=useState<DesktopConfig>();
   useEffect(()=>{if(!isTauri)return;let active=true;void invoke<DesktopConfig>("tomoai_desktop_config").then(c=>{if(active)setConfig(c);},()=>{});return()=>{active=false;};},[isTauri]);
   const host=useMemo<NativeTomoAIHost|undefined>(()=>!isTauri||!config?.configured?undefined:{
+    ...(config.dwgReferenceCompareAvailable?{compareDwgReferenceSheets:(setId:string,firstSheetId:string,secondSheetId:string)=>invoke<DwgReferenceComparison>("tomoai_desktop_compare_dwg_reference_sheets",{setId,firstSheetId,secondSheetId})}:{}),
+    ...(config.dwgReferenceRoiAvailable?{projectDwgReferenceRoi:(setId:string,parentSheetId:string,regionXY:[number,number,number,number])=>invoke<DwgReferenceRoi>("tomoai_desktop_inspect_dwg_reference_roi",{setId,parentSheetId,regionXy:regionXY})}:{}),
+    ...(config.dwgReferenceSetAvailable?{inspectDwgReference:(attachmentId:string,units?:string)=>invoke<DwgReferenceSet>("tomoai_desktop_inspect_dwg_reference",{attachmentId,units:units??null}),readDwgReferenceImage:(setId:string,sheetId:string)=>invoke<DwgReferenceImage>("tomoai_desktop_inspect_dwg_reference_image",{setId,sheetId})}:{}),
     ...(config.goCatalogAvailable?{modelCatalog:()=>invoke<GoCatalog>("tomoai_desktop_model_catalog")} : {}),
     sourceMatches,models:config.models,defaultBuilder:config.builder??undefined,defaultSupervisor:config.supervisor??undefined,professionalAvailable:config.professionalAvailable,dwgArchitectureAvailable:config.dwgArchitectureAvailable===true,dwgProfessionalAvailable:config.dwgProfessionalAvailable===true,budgetPolicy:{maxTimeSeconds:config.maxTimeSeconds,defaultTaskSeconds:config.defaultTaskSeconds,maxOutputTokens:config.maxOutputTokens,defaultOutputTokens:config.defaultOutputTokens,maxReviewRounds:config.maxReviewRounds,defaultReviewRounds:config.defaultReviewRounds,builderOutputLimit:config.builderOutputLimit,supervisorOutputLimit:config.supervisorOutputLimit,builderOutputLimitBasis:config.builderOutputLimitBasis,builderContextCompactionTokens:config.builderContextCompactionTokens},selectionAvailable:config.selectedEditSupported===true,selectedLooseBody:selectedLooseBody(read(),picks),
     ...(config.retainedFloorReviewAvailable?{inspectRetainedFloor:(priorRunId?:string)=>invoke<RetainedFloorReviewInspection>("tomoai_desktop_inspect_retained_floor",{priorRunId:priorRunId??null}),reviewRetainedFloor:(priorRunId:string,selectedReviewer:string)=>invoke<RetainedFloorReviewResult>("tomoai_desktop_review_retained_floor",{priorRunId,selectedReviewer,allowReview:true})}:{}),

@@ -42,6 +42,8 @@ mod drawing_tests;
 mod host_tests;
 #[path = "tomoai_desktop_models.rs"]
 mod models;
+#[path = "tomoai_desktop_reference_set.rs"]
+mod reference_set;
 #[path = "tomoai_desktop_retained_floor_review.rs"]
 mod retained_floor_review;
 #[path = "tomoai_desktop_selected.rs"]
@@ -302,6 +304,7 @@ struct Inner {
     attachments: BTreeMap<String, StoredAttachment>,
     runs: BTreeMap<String, Run>,
     review_active: bool,
+    reference_sets: BTreeMap<String, reference_set::ReferenceInspection>,
 }
 pub(crate) struct TomoAiDesktopHost(Mutex<Inner>);
 impl TomoAiDesktopHost {
@@ -316,6 +319,7 @@ impl TomoAiDesktopHost {
             attachments: BTreeMap::new(),
             runs: BTreeMap::new(),
             review_active: false,
+            reference_sets: BTreeMap::new(),
         })))
     }
     pub(crate) fn config(&self) -> Value {
@@ -345,7 +349,7 @@ impl TomoAiDesktopHost {
             CompatibleConfig::default_logical_output_limit_for(builder_provider, &c.builder_model);
         let go_flash = matches!(builder_provider, CompatibleProvider::OpenCodeGo)
             && c.builder_model == "deepseek-v4.1-flash";
-        json!({"configured":true,"goCatalogAvailable":models::installed_go(&c),"models":models,"builder":c.builder(),"supervisor":supervisor,
+        json!({"configured":true,"dwgReferenceSetAvailable":true,"dwgReferenceRoiAvailable":true,"dwgReferenceCompareAvailable":true,"goCatalogAvailable":models::installed_go(&c),"models":models,"builder":c.builder(),"supervisor":supervisor,
             "professionalAvailable":supervisor.is_some(),"dwgProfessionalAvailable":supervisor.is_some(),"sourceContinuationAvailable":supervisor.is_some(),"retainedFloorReviewAvailable":supervisor.is_some()||models::installed_go(&c),"dwgArchitectureAvailable":true,"isolatedDraftOnly":false,"currentDocumentApplySupported":true,"selectedEditSupported":true,"maxTimeSeconds":MAX_DESKTOP_TASK_SECONDS,
             "maxReviewRounds":MAX_PROFESSIONAL_ROUNDS,"defaultReviewRounds":16,"defaultTaskSeconds":if go_flash{MAX_DESKTOP_TASK_SECONDS}else{1800},"maxOutputTokens":MAX_LOGICAL_OUTPUT_TOKENS,"defaultOutputTokens":default_output,"builderOutputLimit":builder_output_limit,"builderOutputLimitBasis":if go_flash{"advertised_catalog_not_live_probe"}else{"conservative_product_ceiling"},
             "builderContextCompactionTokens":CompatibleConfig::default_context_compaction_tokens_for(builder_provider,&c.builder_model),"supervisorOutputLimit":c.supervisor_provider.as_deref().and_then(|p|provider(p).ok()).zip(c.supervisor_model.as_deref()).map(|(p,m)|CompatibleConfig::provider_output_limit_for(p,m)),
@@ -416,11 +420,12 @@ impl TomoAiDesktopHost {
         Ok(reply)
     }
     pub(crate) fn forget(&self, id: &str) -> Result<(), String> {
-        self.0
+        let mut s = self
+            .0
             .lock()
-            .map_err(|_| "TOMOAI host unavailable".to_owned())?
-            .attachments
-            .remove(id);
+            .map_err(|_| "TOMOAI host unavailable".to_owned())?;
+        s.attachments.remove(id);
+        s.reference_sets.retain(|_, set| set.attachment_id != id);
         Ok(())
     }
     pub(crate) fn start(
