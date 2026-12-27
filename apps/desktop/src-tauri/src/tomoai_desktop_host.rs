@@ -333,9 +333,9 @@ impl TomoAiDesktopHost {
         let go_flash = matches!(builder_provider, CompatibleProvider::OpenCodeGo)
             && c.builder_model == "deepseek-v4.1-flash";
         json!({"configured":true,"models":models,"builder":c.builder(),"supervisor":supervisor,
-            "professionalAvailable":supervisor.is_some(),"dwgArchitectureAvailable":true,"isolatedDraftOnly":false,"currentDocumentApplySupported":true,"selectedEditSupported":true,"maxTimeSeconds":MAX_DESKTOP_TASK_SECONDS,
+            "professionalAvailable":supervisor.is_some(),"dwgProfessionalAvailable":supervisor.is_some(),"dwgArchitectureAvailable":true,"isolatedDraftOnly":false,"currentDocumentApplySupported":true,"selectedEditSupported":true,"maxTimeSeconds":MAX_DESKTOP_TASK_SECONDS,
             "maxReviewRounds":MAX_PROFESSIONAL_ROUNDS,"defaultReviewRounds":16,"defaultTaskSeconds":if go_flash{MAX_DESKTOP_TASK_SECONDS}else{1800},"maxOutputTokens":MAX_LOGICAL_OUTPUT_TOKENS,"defaultOutputTokens":default_output,"builderOutputLimit":builder_output_limit,"builderOutputLimitBasis":if go_flash{"advertised_catalog_not_live_probe"}else{"conservative_product_ceiling"},
-            "builderContextCompactionTokens":CompatibleConfig::default_context_compaction_tokens_for(builder_provider,&c.builder_model),
+            "builderContextCompactionTokens":CompatibleConfig::default_context_compaction_tokens_for(builder_provider,&c.builder_model),"supervisorOutputLimit":c.supervisor_provider.as_deref().and_then(|p|provider(p).ok()).zip(c.supervisor_model.as_deref()).map(|(p,m)|CompatibleConfig::provider_output_limit_for(p,m)),
             "message":"Embedded TOMOAI: isolated native draft, explicit native append when compatible. Selected Quick edit: one loose native body, Move or linear Array."})
     }
     pub(crate) fn attach(&self, request: AttachRequest) -> Result<Value, String> {
@@ -509,11 +509,14 @@ impl TomoAiDesktopHost {
         if drawing_requested
             && (images_requested
                 || req.attachments.len() != 1
-                || req.settings.mode != "quick"
+                || (req.settings.mode != "quick"
+                    && !(req.attachments[0].kind == AttachmentKind::Dwg
+                        && req.grants.images
+                        && req.grants.derived_text))
                 || req.grants.public_research)
         {
             return Err(
-                "One local drawing in Quick mode; no mixed images or public research.".into(),
+                "One local drawing, no mixed images or public research. Professional requires the derived DWG architecture route.".into(),
             );
         }
         let pdf_vision_requested = req.grants.images
@@ -890,7 +893,7 @@ fn drawing_review(status: &Value) -> Value {
     Value::Object(out)
 }
 pub(super) fn unavailable() -> Value {
-    json!({"configured":false,"models":[],"builder":null,"supervisor":null,"professionalAvailable":false,"dwgArchitectureAvailable":false,
+    json!({"configured":false,"models":[],"builder":null,"supervisor":null,"professionalAvailable":false,"dwgProfessionalAvailable":false,"dwgArchitectureAvailable":false,
     "isolatedDraftOnly":true,"currentDocumentApplySupported":false,"selectedEditSupported":false,"maxTimeSeconds":MAX_DESKTOP_TASK_SECONDS,"message":"Trusted embedded TOMOAI runtime has not been configured."})
 }
 impl Run {

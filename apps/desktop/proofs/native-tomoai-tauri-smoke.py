@@ -25,49 +25,66 @@ def decision():
 professional=os.getenv("TOMOAI_PROFESSIONAL")=="1"
 GOAL="Model an editable generic concept assembly with two separate rectangular panel and post components from the supplied image; keep the post while refining the panel. This is an adjustable concept, not an as-built survey."
 FEEDBACK="Narrow the panel from 1000 mm to 750 mm; retain the post and other geometry."
-if professional:
+if professional and os.getenv("TOMOAI_DWG_ARCHITECTURE")!="1":
     previous_ref=Path(os.environ["TOMOAI_PROFESSIONAL_REFERENCE"]).resolve(strict=True)
     image.write_bytes(previous_ref.read_bytes())
     assert sha(image)==sha(previous_ref)
 drawing_kind=os.getenv("TOMOAI_DRAWING_KIND","")
 dwg_architecture=os.getenv("TOMOAI_DWG_ARCHITECTURE")=="1"
 assert not dwg_architecture or drawing_kind=="dwg"
-assert drawing_kind in ("","pdf","dwg","dxf") and not (drawing_kind and professional)
+assert drawing_kind in ("","pdf","dwg","dxf") and (not (drawing_kind and professional) or dwg_architecture)
+professional_dwg=professional and dwg_architecture
 attachment=Path(os.environ["TOMOAI_DRAWING_SOURCE"]).resolve(strict=True) if drawing_kind else image
 source_pin=sha(attachment)
 requests=[]
 professional_original=None
 professional_review_images=None
+professional_source_images=None
 def professional_decision(body,content,port):
-    global professional_original,professional_review_images
-    stage=len(requests);assert stage<4
+    global professional_original,professional_review_images,professional_source_images
+    turn=len(requests);stage=turn-int(professional_dwg);assert stage<4
     model=body["model"]
-    assert model==("fixture" if stage in (0,2) else "supervisor-fixture")
-    assert port==(server.server_port if stage in (0,2) else review_server.server_port)
+    assert model==("fixture" if stage in (-1,0,2) else "supervisor-fixture")
+    assert port==(server.server_port if stage in (-1,0,2) else review_server.server_port)
     assert isinstance(content,list)
     frame=json.loads(next(c["text"] for c in content if c.get("text","").startswith("{")))
     imgs=[c["image_url"]["url"] for c in content if c.get("type")=="image_url"]
-    assert base64.b64decode(imgs[0].split(",",1)[1])==image.read_bytes()
+    if professional_dwg:
+        assert base64.b64encode(attachment.read_bytes()).decode() not in json.dumps(content)
+        assert all(str(path).replace("\\","\\\\") not in json.dumps(content,ensure_ascii=False) for path in (attachment,runtime))
+        if stage==-1:
+            assert body["max_tokens"]==32768
+            source=frame["cad_drawing"]
+            assert source["source_units"]=="Unitless" and source["model_scale_assumption_required"] is True
+            assert len(imgs)==len(source["images"]) and 1<=len(imgs)<=5
+            assert frame["original"]==GOAL and not any(v.get("tool")=="public_research" for v in frame["offers"])
+            professional_source_images=imgs
+            requests.append({"model":model,"stage":turn+1,"images":len(imgs),"stream":body.get("stream"),"requested_output":body["max_tokens"]})
+            return {"type":"call","tool":"cad_region","arguments":{"kind":"annotations","region_xy":source["presentation_bounds_xy"],"limit":8},"finish_if_prepared":False}
+        assert imgs[:len(professional_source_images)]==professional_source_images
+    else:
+        assert base64.b64decode(imgs[0].split(",",1)[1])==image.read_bytes()
     assert 0<body["max_tokens"]<=32768
     if stage==0:
-        assert len(imgs)==1 and frame["original"]==GOAL and any(v["tool"]=="component_layout" for v in frame["offers"])
+        assert len(imgs)==(len(professional_source_images) if professional_dwg else 1) and frame["original"]==GOAL and any(v["tool"]=="component_layout" for v in frame["offers"])
+        if professional_dwg:assert any(o["status"]=="cad_region_observed" and o["result"]["kind"]=="annotations" for o in frame["observations"])
         result=decision();result["arguments"]["building_key"]="generic-frame"
         for part_row in result["arguments"]["prototypes"][0]["parts"]:part_row["photo_region_note"]="Synthetic local reference; adjustable dimensions."
     else:
         run_dir=next((runtime/"runs").iterdir())/"professional"
         old=run_dir/"round-01/native/document/master.checkpoint.json"
         if stage==1:
-            assert len(imgs)==2 and frame["original_task"]==GOAL and "tools" not in body and "offers" not in frame
+            assert len(imgs)==(len(professional_source_images)+1 if professional_dwg else 2) and frame["original_task"]==GOAL and "tools" not in body and "offers" not in frame
             professional_original=old.read_bytes();professional_review_images=imgs
             before=json.loads(professional_original);assert before["revision"]==8 and frame["current_revision"]==8
-            preview=run_dir/"round-01/preview/preview.png";assert base64.b64decode(imgs[1].split(",",1)[1])==preview.read_bytes()
+            preview=run_dir/"round-01/preview/preview.png";assert base64.b64decode(imgs[-1].split(",",1)[1])==preview.read_bytes()
             result={"decision":"revise","deviations":["Panel is wider than the desired concept."],"local_corrections":[FEEDBACK],"user_question":None}
         elif stage==2:
             assert imgs==professional_review_images and FEEDBACK in json.dumps(frame) and GOAL in json.dumps(frame)
             panel=next(g for g in frame["grouped_members"] if g["prototype"]=="frame" and g["part"]=="panel");assert len(panel["members"])==1
             result={"type":"revise_grouped_members","targets":[{"prototype":"frame","part":"panel","repeat_indices":[0],"replacements":[{"key":"narrow","origin_mm":[0,0,0],"size_mm":[750,500,1000]}]}]}
         else:
-            assert len(imgs)==2 and imgs[0]==professional_review_images[0] and imgs[1]!=professional_review_images[1] and frame["current_revision"]==9 and frame["original_task"]==GOAL and "tools" not in body
+            assert len(imgs)==len(professional_review_images) and imgs[:-1]==professional_review_images[:-1] and imgs[-1]!=professional_review_images[-1] and frame["current_revision"]==9 and frame["original_task"]==GOAL and "tools" not in body
             assert old.read_bytes()==professional_original
             before=json.loads(professional_original);after=json.loads((run_dir/"round-02/native/successor.checkpoint.json").read_bytes());assert after["revision"]==9 and after["edits"][:-1]==before["edits"]
             prev=before["edits"][-1]["document"];next_doc=after["edits"][-1]["document"]
@@ -75,7 +92,7 @@ def professional_decision(body,content,port):
             for field in ("instances","groups","materials","layers"):assert prev[field]==next_doc[field]
             assert json.loads((run_dir/"round-02/native/result.json").read_bytes())["single_undo"] is True
             result={"decision":"accept","deviations":[],"local_corrections":[],"user_question":None}
-    requests.append({"model":model,"stage":stage+1,"images":len(imgs),"stream":body.get("stream"),"requested_output":body["max_tokens"]})
+    requests.append({"model":model,"stage":turn+1,"images":len(imgs),"stream":body.get("stream"),"requested_output":body["max_tokens"]})
     return result
 class Fixture(BaseHTTPRequestHandler):
     def log_message(self,*_): pass
@@ -231,7 +248,8 @@ try:
             prompt=GOAL
             pro=panel.get_by_role("button",name=re.compile("^(Professional|专业)$"));expect(pro).to_be_enabled(timeout=30000);pro.click()
             panel.locator("summary").filter(has_text=re.compile("Advanced settings|高级设置")).click()
-            panel.get_by_role("spinbutton",name="totalTokens").fill("80000");panel.get_by_role("spinbutton",name="timeSeconds").fill("600");panel.get_by_role("spinbutton",name="iterations").fill("2")
+            panel.get_by_role("spinbutton",name="totalTokens").fill("2000000" if professional_dwg else "80000");panel.get_by_role("spinbutton",name="timeSeconds").fill("10800" if professional_dwg else "600");panel.get_by_role("spinbutton",name="iterations").fill("16" if professional_dwg else "2")
+            if professional_dwg:panel.get_by_role("spinbutton",name="maxOutputTokens").fill("500000")
         panel.locator("textarea").fill(prompt)
         expect(panel.get_by_role("button",name=re.compile("Attach file|添加附件"))).to_be_enabled(timeout=30000)
         panel.locator("input[type=file]").evaluate("el=>el.addEventListener('change',()=>{const files=[...el.files];window.__tomoProof.push({event:'file-change',files:files.map(f=>({name:f.name,size:f.size}))});for(const f of files)f.arrayBuffer().then(b=>window.__tomoProof.push({event:'file-read',bytes:b.byteLength}),e=>window.__tomoProof.push({event:'file-read-error',name:e.name}))},{capture:true})")
@@ -261,7 +279,7 @@ try:
         panel.get_by_role("checkbox",name=re.compile("Send prompt to configured model|将请求发送给已配置模型")).check()
         if drawing_kind and not dwg_architecture:panel.get_by_role("checkbox",name=re.compile("Send derived drawing text and coordinates|发送图纸派生文字及坐标")).check()
         elif not drawing_kind:panel.get_by_role("checkbox",name=re.compile("Send selected reference images|发送所选参考图片")).check()
-        if professional:boxes.nth(4).check()
+        if professional:panel.get_by_role("checkbox",name=re.compile("Allow configured supervisor to review approved sources|允许配置监督 Agent 评审已授权资料")).check()
         send=panel.get_by_role("button",name=re.compile("^(Send|发送)$"))
         expect(send).to_be_enabled(timeout=30000)
         send.click()
@@ -271,7 +289,7 @@ try:
         expect(panel).to_be_visible()
         expect(panel.locator(".native-tomoai__messages").get_by_text(prompt,exact=False)).to_be_visible()
         preview=panel.get_by_role("button",name=re.compile("^(Preview|预览|Draft render|草案渲染)$"))
-        expect(preview).to_be_enabled(timeout=240000);preview.click()
+        expect(preview).to_be_enabled(timeout=420000 if professional_dwg else 240000);preview.click()
         if drawing_kind=="dxf":
             expect(panel.get_by_text(re.compile("DXF selected references and native solid|DXF 所选参考及原生实体"))).to_be_visible(timeout=30000)
             expect(panel.get_by_text(re.compile("Unselected native curves|未选择的原生曲线"))).to_be_visible(timeout=30000)
@@ -308,7 +326,7 @@ try:
         after=native_read(doc_id,1);records.append(after)
         (proof/"actual-native-read-summary.json").write_text(json.dumps(records,indent=2),encoding="utf-8")
         assert after.get("ok") and after.get("revision")==1 and after.get("undoDepth")==1,after
-        expected=4 if drawing_kind=="pdf" or dwg_architecture else 3 if drawing_kind in ("dwg","dxf") else 2
+        expected=2 if professional else 4 if drawing_kind=="pdf" or dwg_architecture else 3 if drawing_kind in ("dwg","dxf") else 2
         assert (after.get("graphObjects") or 0)>=expected or (after.get("views") or 0)>=expected,after
         page.locator(".viewport-profile-switch select").select_option("rhino")
         command=page.locator(".command-bar__input")
@@ -329,9 +347,10 @@ try:
         page.screenshot(path=str(proof/"after-undo.png"))
         (proof/"actual-native-read-summary.json").write_text(json.dumps(records,indent=2),encoding="utf-8")
         if professional:
-            assert len(requests)==4,requests
+            assert len(requests)==(5 if professional_dwg else 4),requests
             complete=json.loads((runtime/"runs"/run_id/"professional"/"complete.json").read_bytes())
-            assert complete["supervisor_accepted"] is True and complete["latest_verified_native"]["revision"]==9 and complete["reported_tokens"]==520
+            assert complete["supervisor_accepted"] is True and complete["latest_verified_native"]["revision"]==9 and complete["reported_tokens"]==(650 if professional_dwg else 520)
+            if professional_dwg:assert sha(attachment)==source_pin and status["geometryKind"]=="dwg_architectural_concept"
             print("Actual Professional two localhost roles, isolated same-history revision8→9, final native Apply/Undo verified; zero remote.",flush=True)
         elif drawing_kind:
             assert len(requests)==(4 if dwg_architecture else 2 if drawing_kind=="pdf" else 1),requests
@@ -348,7 +367,7 @@ try:
             rail.click();expect(panel).to_be_visible()
             panel.locator("textarea").fill("Create a second editable generic concept assembly from the supplied image.")
             expect(send).to_be_enabled(timeout=30000);send.click()
-            expect(preview).to_be_enabled(timeout=240000);preview.click();expect(apply).to_be_enabled(timeout=60000)
+            expect(preview).to_be_enabled(timeout=420000 if professional_dwg else 240000);preview.click();expect(apply).to_be_enabled(timeout=60000)
             command_action("Undo");changed=wait_native(4);records.append(changed)
             expect(panel.get_by_text(re.compile("Project changed after this run started|运行开始后项目已变更"))).to_be_visible(timeout=30000)
             expect(apply).to_be_disabled()

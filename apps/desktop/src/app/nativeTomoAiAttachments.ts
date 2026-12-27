@@ -33,7 +33,7 @@ export function attachmentReference(a:AgentAttachment){
     ...(kind==="pdf"&&a.scale!==undefined&&validPdfScale(a.scale)?{scale:a.scale}:{}),
     ...(isCadDrawing(a)&&a.sourceUnits==="Unitless"&&a.units&&DRAWING_UNITS.includes(a.units)?{units:a.units}:{})};
 }
-export function drawingProblem(attachments:readonly AgentAttachment[],grants:{derivedText:boolean;publicResearch:boolean;images?:boolean},mode:"quick"|"professional",dwgArchitectureAvailable=false):DrawingProblem|undefined{
+export function drawingProblem(attachments:readonly AgentAttachment[],grants:{derivedText:boolean;publicResearch:boolean;images?:boolean},mode:"quick"|"professional",dwgArchitectureAvailable=false,dwgProfessionalAvailable=false):DrawingProblem|undefined{
   const drawings=attachments.filter(isDrawing);
   if(!drawings.length)return;
   if(drawings.length!==1||attachments.length!==1)return "singleDrawingOnly";
@@ -45,7 +45,7 @@ export function drawingProblem(attachments:readonly AgentAttachment[],grants:{de
   if(a.kind==="dwg"&&grants.images&&!dwgArchitectureAvailable)return "dwgArchitectureUnavailable";
   const visualConcept=a.kind==="dwg"&&grants.images&&dwgArchitectureAvailable;
   if(isCadDrawing(a)&&a.sourceUnits==="Unitless"&&(!a.units||!DRAWING_UNITS.includes(a.units))&&!visualConcept)return "unitsRequired";
-  if(mode!=="quick")return "quickOnly";
+  if(mode!=="quick"&&!(visualConcept&&dwgProfessionalAvailable))return "quickOnly";
   if(grants.publicResearch)return "localOnly";
   if(!grants.derivedText)return "derivedGrantRequired";
 }

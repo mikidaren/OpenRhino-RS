@@ -69,6 +69,12 @@ describe("native drawing attachment control (descriptor fixtures)",()=>{
     expect(drawingProblem([unitless],{...visual,derivedText:false},"quick",true)).toBe("derivedGrantRequired");
     expect(drawingProblem([unitless],{...visual,publicResearch:true},"quick",true)).toBe("localOnly");
     expect(drawingProblem([unitless],visual,"professional",true)).toBe("quickOnly");
+    expect(drawingProblem([unitless],visual,"professional",true,true)).toBeUndefined();
+    expect(drawingProblem([unitless],{...visual,derivedText:false},"professional",true,true)).toBe("derivedGrantRequired");
+    expect(drawingProblem([unitless],{...visual,publicResearch:true},"professional",true,true)).toBe("localOnly");
+    expect(drawingProblem([{...unitless,units:"mm"}],grants,"professional",true,true)).toBe("quickOnly");
+    expect(drawingProblem([pdf({pageCount:1,page:1})],visual,"professional",true,true)).toBe("quickOnly");
+    expect(drawingProblem([{...unitless,kind:"dxf",units:"mm"}],visual,"professional",true,true)).toBe("quickOnly");
     expect(drawingProblem([unitless],grants,"quick",true)).toBe("unitsRequired");
     expect(drawingProblem([{...unitless,kind:"dxf"}],visual,"quick",true)).toBe("unitsRequired");
     expect(attachmentReference(unitless)).toEqual({id:"dwg",name:"plan.dwg",kind:"dwg"});
