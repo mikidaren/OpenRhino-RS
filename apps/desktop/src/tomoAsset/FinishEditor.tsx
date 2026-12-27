@@ -1,3 +1,4 @@
+import { localized } from "./labels";
 import { useState } from "react";
 import { ARCH_MATERIALS } from "../rhino/arch";
 import { textures, textureById } from "../materials/textures";
@@ -29,14 +30,14 @@ export function FinishEditor({
     <div style={{ display: "grid", gap: 6, minWidth: 0 }}>
       <select
         style={{ width: "100%" }}
-        aria-label="材质分区"
+        aria-label={zh ? "材质分区" : "Material zone"}
         value={zone}
         onChange={(e) => choose(Number(e.target.value))}
       >
         <option value={-1}>{zh ? "整件 · 保留分区覆盖" : "Whole · retain overrides"}</option>
         {zones.map((z, j) => (
           <option key={j} value={j}>
-            {j + 1} · {z.label} {i.zones?.[j] ? "●" : ""}
+            {j + 1} · {localized(z.label, zh)} {i.zones?.[j] ? "●" : ""}
           </option>
         ))}
       </select>
@@ -44,13 +45,13 @@ export function FinishEditor({
         <input
           type="color"
           style={{ width: 34 }}
-          aria-label="分区颜色"
+          aria-label={zh ? "分区颜色" : "Zone color"}
           value={color(value) ?? color(i.finish) ?? i.color ?? zones[zone]?.color ?? "#cccccc"}
           onChange={(e) => paint(e.target.value)}
         />
         <select
           style={{ minWidth: 0, flex: 1 }}
-          aria-label="单件材质"
+          aria-label={zh ? "单件材质" : "Instance finish"}
           value={value ?? ""}
           onChange={(e) => paint(e.target.value)}
         >
