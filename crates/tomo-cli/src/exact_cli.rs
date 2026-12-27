@@ -950,3 +950,7 @@ pub(crate) fn run_3dm_occurrences(args: &[String]) -> CliResult<Value> {
 #[path = "wall_thickness_cli.rs"]
 mod wall_thickness_cli;
 pub(crate) use wall_thickness_cli::run_wall_thickness;
+
+#[path = "append_document_cli.rs"]
+mod append_document_cli;
+pub(crate) use append_document_cli::run as run_append_document;
