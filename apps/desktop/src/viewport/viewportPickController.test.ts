@@ -8,7 +8,7 @@ import { KernelReadDisplay } from "./kernelReadDisplay";
 import { pickKernelAt, publishMarqueeSelection, type KernelPickHost, type KernelPickPress } from "./viewportPickController";
 
 const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
-function fixture(curves=false, grouped=false,insert=false) {
+function fixture(curves=false, grouped=false,insert=false,neighborZ?:number) {
   const lease={documentId:"test-owner",revision:7};
   const body={...lease,undoDepth:1,redoDepth:0,unavailable:[],caches:[{
     bodyId:"body",placement,topologyVertices:[{id:"corner",position:[0,0,0] as [number,number,number]}],positions:[[0,0,0],[1,0,0],[0,1,0]] as [number,number,number][],
@@ -16,6 +16,9 @@ function fixture(curves=false, grouped=false,insert=false) {
     indices:[0,1,2],edges:[[0,0,0],[1,0,0]] as [number,number,number][],
     triangleFaceIds:["face"],edgeSegmentIds:["edge"],insertFaceIds:insert?["face"]:[],
   }]};
+  if(neighborZ!==undefined)body.caches.push({...body.caches[0]!,bodyId:"neighbor",
+    positions:[[0,0,neighborZ],[0,-1,neighborZ],[1,0,neighborZ]],
+    edges:[[0,0,neighborZ],[1,0,neighborZ]],topologyVertices:[]});
   const initial=curves?projectKernelReadReplyV2({protocolVersion:2,ok:true,...lease,result:{
     op:"read",undoDepth:1,redoDepth:0,views:[{entityId:"line",display:{
       kind:"curve",status:"ready",representation:"line",placement,positions:[[0,0,0],[1,0,0]],
@@ -290,5 +293,15 @@ it.each(["body","subObject"] as const)("does not mint a %s receipt or clear sele
   }
   expect(resolve).not.toHaveBeenCalled();
   expect(h.picked).not.toHaveBeenCalled();expect(h.blocked).not.toHaveBeenCalled();
+  h.display.dispose();
+});
+
+it.each([0,.1])("distinguishes a meeting sheet from an occluder at depth %s",z=>{
+  const h=fixture(false,false,false,z);
+  const down={...h.down,interactionProfile:"sketchup" as const};
+  for(const [x,kind] of [[.25,"edge"],[.001,"vertex"]] as const){
+    pickKernelAt(h.host,{...h.pointer,clientX:x,clientY:.001},down,"body");
+    expect(h.picked.mock.calls.at(-1)?.[0]).toMatchObject({kind:z?"face":kind,bodyId:"body"});
+  }
   h.display.dispose();
 });

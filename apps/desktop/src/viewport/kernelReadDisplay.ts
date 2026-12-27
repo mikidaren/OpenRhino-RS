@@ -314,14 +314,17 @@ export class KernelReadDisplay {
   }
 
   pickV2(binding:KernelViewportV2Binding,ray:THREE.Raycaster,camera:THREE.Camera,
-         ordinary:THREE.Object3D[],allow:boolean,edgeRadius:number):PickResultV2|undefined {
-    const hit=this.#hit(ray,camera,ordinary,edgeRadius,r=>allow&&r.version===2&&!this.#native?.modelStyle(r.cache.bodyId)?.locked&&this.#frameV2===binding.view,true);
+         ordinary:THREE.Object3D[],allow:boolean,edgeRadius:number,pencilPick=false):PickResultV2|undefined {
+    // The cursor ray must still identify a single surface. A second native
+    // sheet meeting its edge at equal depth does not hide the joint.
+    const touching=pencilPick?(object:THREE.Object3D)=>this.#residents.some(r=>r.version===2&&r.surface===object):undefined;
+    const hit=this.#hit(ray,camera,ordinary,edgeRadius,r=>allow&&r.version===2&&!this.#native?.modelStyle(r.cache.bodyId)?.locked&&this.#frameV2===binding.view,true,touching);
     if(!hit||!("resident" in hit))return hit;
     const {resident,kind,index}=hit;
     if(resident.version!==2)return claim;
     if(edgeRadius>0&&!binding.componentPicking&&resident.cache.topologyVertices?.length){
       const blockers=[...this.#residents.map(r=>r.surface),...ordinary,...(this.#native?.occluders??[])].filter(objectVisible);
-      const v=frontNativeVertex(resident.cache,resident.surface,hit.hit.point,ray,camera,edgeRadius,blockers);
+      const v=frontNativeVertex(resident.cache,resident.surface,hit.hit.point,ray,camera,edgeRadius,blockers,touching);
       if(v){
         const pick=binding.resolve(resident.cache,"vertex",v.index);
         return pick?{claimed:true,pick,point:v.point}:claim;
@@ -905,7 +908,7 @@ export class KernelReadDisplay {
   }
 
   #hit(ray:THREE.Raycaster,camera:THREE.Camera,ordinary:THREE.Object3D[],
-       edgeRadius:number,allow:(resident:Resident)=>boolean,exactEdgeHalo=false) {
+       edgeRadius:number,allow:(resident:Resident)=>boolean,exactEdgeHalo=false,touching?:(object:THREE.Object3D)=>boolean) {
     if(!this.#residents.length)return;
     const residents=this.#residents,owned=residents.map(r=>r.surface).filter(objectVisible);
     const hit=ray.intersectObjects(owned,false).find(h=>withinClip(camera,h.point));
@@ -952,7 +955,7 @@ export class KernelReadDisplay {
       if(edges.length) {
         if(item.version===2){
           const best=frontEdgeIndex(item.cache,item.wire,edges,ray,camera,
-            [...owned,...ordinary,...(this.#native?.occluders??[])].filter(objectVisible),item.surface);
+            [...owned,...ordinary,...(this.#native?.occluders??[])].filter(objectVisible),item.surface,touching);
           if(best===null)return claim; // distinct authored edges geometrically overlap
           if(best!==undefined){kind="edge";index=best;} // otherwise the visible face wins
         } else {
