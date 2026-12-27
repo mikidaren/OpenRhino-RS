@@ -7,10 +7,14 @@ import {startPlane3PointV2,startPlaneV2,startPlaneVerticalV2,startSrfPtV2} from 
 import type {ExactPointDefinitionV2} from "./exactPointCommandV2";
 import {pathExactPointCommandsV2} from "./pathExactPointCommandsV2";
 import {rectanglePolygonExactPointCommandsV2} from "./rectanglePolygonExactPointCommandsV2";
+import {lineVariantExactPointCommandsV2} from "./lineVariantsExactPointCommandsV2";
+import {analyticCurveExactPointCommandsV2} from "./analyticCurveExactPointCommandsV2";
 
 const definitions:Readonly<Record<string,ExactPointDefinitionV2>>={
   Point:singlePointV2, Points:standalonePointV2,
   ...pathExactPointCommandsV2,
+  ...lineVariantExactPointCommandsV2,
+  ...analyticCurveExactPointCommandsV2,
   // The exact named curve remains available; a bare command uses the existing
   // native control-point workflow instead of requiring a weighted JSON-like draft.
   NurbsCurve:pathExactPointCommandsV2.Curve,

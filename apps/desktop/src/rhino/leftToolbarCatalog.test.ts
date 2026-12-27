@@ -46,10 +46,19 @@ describe("integrated Rhino left catalog", () => {
       "ellipse-1-3":"Ellipse _FromFoci",
       "ellipse-2-1":"Ellipse _Corner",
       "curves-3-5":"Helix","curves-4-1":"Spiral","ellipse-1-1":"Ellipse",
+      "lines-1-3":"LineBothSides","lines-1-5":"LineVertical","lines-2-1":"LineFourPoint",
+      "lines-2-2":"LineBisector","lines-2-3":"LineAngled","lines-2-4":"LineThroughPt",
+      "curves-1-5":"HandleCurve","curves-2-1":"CurveThroughPt","curves-2-4":"Conic",
+      "curves-2-5":"Conic _Tangent","curves-3-1":"Parabola","curves-3-2":"Parabola _Focus",
+      "curves-3-3":"Hyperbola","curves-3-4":"Catenary",
+      "circle-2-2":"Circle _Vertical","circle-2-3":"Circle _Vertical _Diameter",
+      "circle-2-4":"Circle _Deformable","circle-2-5":"Circle _FitPoints",
+      "ellipse-2-2":"Ellipse _Deformable","ellipse-2-3":"Ellipse _FitPoints",
+      "rectangle-2-2":"Rectangle _Rounded","polygon-2-3":"Polygon _Star",
     };
     expect(Object.entries(activeVariants).map(([id])=>leftToolbarCommand(entries.find(item=>item.id===id)!)))
       .toEqual(Object.values(activeVariants));
-    for (const source of ["Polygon _Star", "Rectangle _Rounded"]) {
+    for (const source of ["Line _Normal", "Line _Tangent"]) {
       const item=entries.find(entry=>entry.macro===source);
       expect(item).toBeDefined();
       expect(leftToolbarCommand(item!)).toBeNull();
