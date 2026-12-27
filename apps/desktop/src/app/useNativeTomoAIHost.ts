@@ -1,14 +1,14 @@
 import {invoke} from "@tauri-apps/api/core";
 import {useEffect,useMemo,useRef,useState,useSyncExternalStore} from "react";
 import {attachmentReference} from "./nativeTomoAiAttachments";
-import type {AgentAttachment,AgentRunStatus,NativeTomoAIHost} from "../components/NativeTomoAIPanel";
+import type {AgentAttachment,AgentRunStatus,NativeTomoAIHost,SourceContinuationStatus} from "../components/NativeTomoAIPanel";
 import type {TomoAiApplySource} from "../api/kernelSessionV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import {prepareNativeTomoAiGhostV2,type NativeTomoAiViewportPreview} from "./nativeTomoAiViewportPreviewV2";
 import type {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
 
 type Selection=ReturnType<typeof createExactInteractionSelectionV2>;
-type DesktopConfig={configured:boolean;models?:string[];professionalAvailable?:boolean;dwgArchitectureAvailable?:boolean;dwgProfessionalAvailable?:boolean;maxTimeSeconds?:number;defaultTaskSeconds?:number;maxOutputTokens?:number;defaultOutputTokens?:number;maxReviewRounds?:number;defaultReviewRounds?:number;builderOutputLimit?:number;supervisorOutputLimit?:number;builderOutputLimitBasis?:string;builderContextCompactionTokens?:number;selectedEditSupported?:boolean;builder?:string|null;supervisor?:string|null;currentDocumentApplySupported:boolean;message?:string};
+type DesktopConfig={configured:boolean;models?:string[];professionalAvailable?:boolean;dwgArchitectureAvailable?:boolean;dwgProfessionalAvailable?:boolean;sourceContinuationAvailable?:boolean;maxTimeSeconds?:number;defaultTaskSeconds?:number;maxOutputTokens?:number;defaultOutputTokens?:number;maxReviewRounds?:number;defaultReviewRounds?:number;builderOutputLimit?:number;supervisorOutputLimit?:number;builderOutputLimitBasis?:string;builderContextCompactionTokens?:number;selectedEditSupported?:boolean;builder?:string|null;supervisor?:string|null;currentDocumentApplySupported:boolean;message?:string};
 function selectionIds(view:KernelReadProjectionV2|undefined|null,picks:Selection):string[]{
   const pick=picks.get();
   if(!view||pick.view!==view)return [];
@@ -41,6 +41,15 @@ export function useNativeTomoAIHost(isTauri:boolean,read:()=>KernelReadProjectio
   useEffect(()=>{if(!isTauri)return;let active=true;void invoke<DesktopConfig>("tomoai_desktop_config").then(c=>{if(active)setConfig(c);},()=>{});return()=>{active=false;};},[isTauri]);
   const host=useMemo<NativeTomoAIHost|undefined>(()=>!isTauri||!config?.configured?undefined:{
     sourceMatches,models:config.models,defaultBuilder:config.builder??undefined,defaultSupervisor:config.supervisor??undefined,professionalAvailable:config.professionalAvailable,dwgArchitectureAvailable:config.dwgArchitectureAvailable===true,dwgProfessionalAvailable:config.dwgProfessionalAvailable===true,budgetPolicy:{maxTimeSeconds:config.maxTimeSeconds,defaultTaskSeconds:config.defaultTaskSeconds,maxOutputTokens:config.maxOutputTokens,defaultOutputTokens:config.defaultOutputTokens,maxReviewRounds:config.maxReviewRounds,defaultReviewRounds:config.defaultReviewRounds,builderOutputLimit:config.builderOutputLimit,supervisorOutputLimit:config.supervisorOutputLimit,builderOutputLimitBasis:config.builderOutputLimitBasis,builderContextCompactionTokens:config.builderContextCompactionTokens},selectionAvailable:config.selectedEditSupported===true,selectedLooseBody:selectedLooseBody(read(),picks),
+    ...(config.sourceContinuationAvailable?{
+      inspectContinuation:(priorRunId?:string)=>invoke<SourceContinuationStatus>("tomoai_desktop_inspect_continuation",{priorRunId:priorRunId??null}),
+      async continueSource(priorRunId:string){
+        if(!read())await ensureBlank();const view=read();if(!view)throw Error("No current native document");
+        const source:TomoAiApplySource={documentId:view.documentId,revision:view.revision,selectionIds:selectionIds(view,picks)};
+        const status=await invoke<AgentRunStatus>("tomoai_desktop_continue_source",{priorRunId,source,allowContinue:true});
+        runSources.current.set(status.id,source);return checkSource(status.id,status);
+      },
+    }:{}),
     async start({prompt,settings:{grants,...settings},attachments}){
       if(!read())await ensureBlank();
       const view=read();
