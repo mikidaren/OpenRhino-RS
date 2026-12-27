@@ -1,5 +1,6 @@
 import {createSplitResultPreviewV2,type SplitPreviewPortV2} from "./splitResultPreviewV2";
 import {typedExactInputPointV2} from "./pathExactPointCommandsV2";
+import type {M2Command} from "./m2ToolPortsV2";
 import {formatMeasurement,parseModelLength,type MeasurementUnit} from "../core/measurement";
 import type {InteractivePreview,InteractiveSessionState} from "../types/blueprint";
 import type {ExactAuthoringLeaseV2,ExactPreviewOutputsLeaseV2} from "./exactAuthoringV2";
@@ -28,7 +29,7 @@ export type OffsetPairPortV2={
 type Ports={
   pairPreview?:OffsetPairPortV2;
   splitPreview?:SplitPreviewPortV2;
-  trimPreview?:SplitPreviewPortV2;
+  pickedPreview?:SplitPreviewPortV2;
   setPicking?(active:boolean):void;
   resolveCurve?(id:string):KernelCurveRenderCacheV2|undefined;
   current():ExactAuthoringLeaseV2|undefined;selected():EditHit[];clear():void;
@@ -41,6 +42,7 @@ type Ports={
 type Draft={name:Name;frame:KernelDisplayPlacementV2;units:MeasurementUnit;lease:ExactAuthoringLeaseV2;
   first:EditHit[];second:EditHit[];points:XYZ[];clicks:{hit:EditHit;world:XYZ;extra:XYZ[]}[];step:"first"|"second"|"distance"|"side"|"points";
   trimHistory:string[];
+  selectionEdit?:M2Command;
   prefix:string;authorized?:()=>boolean;mode?:InteractiveSessionState;distance?:number|null;both?:boolean;busy?:boolean};
 
 function inlineOffsetOptions(input:string,units:MeasurementUnit):Pick<Draft,"both"|"distance">|string{
@@ -84,7 +86,7 @@ function worldCurvePoints(cache:KernelCurveRenderCacheV2):Pt[]{
   const o=tuple(origin),x=tuple(x_axis),y=tuple(y_axis),n=tuple(normal);
   return cache.positions.map(([u,v,w])=>add(o,add(mul(x,u),add(mul(y,v),mul(n,w)))));
 }
-function buildOffsetPreview(s:Draft,cache:KernelCurveRenderCacheV2|undefined,pointer:Pt):InteractivePreview|null{
+function buildOffsetGuide(s:Draft,cache:KernelCurveRenderCacheV2|undefined,pointer:Pt):InteractivePreview|null{
   if(!cache||cache.positions.length<2)return null;
   const points=worldCurvePoints(cache);
   const closed=Math.hypot(...sub(points[0],points[points.length-1]))<=EPS;
@@ -107,24 +109,14 @@ function buildOffsetPreview(s:Draft,cache:KernelCurveRenderCacheV2|undefined,poi
   if(!closest||Math.abs(closest.signed)<=EPS){
     return {curves:[sourceCurve],meshes:[],markers:[],guideLines:[]};
   }
-  const distance=s.distance!=null?Math.sign(closest.signed)*s.distance:closest.signed;
-  const ghost=points.map((pt,i)=>{
-    const before=points[i?i-1:closed?points.length-2:0];
-    const after=points[i+1]??(closed?points[1]:pt);
-    const tangent=sub(after,before);
-    const dir=Math.hypot(...tangent)>EPS?unit(cross(normal,tangent)):[0,0,0] as Pt;
-    return add(pt,mul(dir,distance));
-  });
-  const guideLines:InteractivePreview["guideLines"]=[
-    ...ghost.slice(1).map((to,i)=>({from:ghost[i],to})),
-    {from:closest.point,to:pointer,dashed:true},
-  ];
   return {
     curves:[sourceCurve],
     meshes:[],
     markers:[],
-    guideLines,
-    dimensionLabel:formatMeasurement(Math.abs(distance),1,s.units),
+    // This is a cursor annotation, not a second guessed offset. Only the
+    // Rust peek paints the result curve (including its actual corner shape).
+    guideLines:[{from:closest.point,to:pointer,dashed:true}],
+    dimensionLabel:formatMeasurement(s.distance??Math.abs(closest.signed),1,s.units),
     dimensionAnchor:pointer,
   };
 }
@@ -136,27 +128,27 @@ const stageCap=(s:Draft)=>s.name==="Offset"?1:s.name==="Split"&&s.step==="second
 
 export function createOrderedExactEditV2(p:Ports){
   let d:Draft|undefined;
-  const splitPreview=createSplitResultPreviewV2(p.splitPreview),trimPreview=createSplitResultPreviewV2(p.trimPreview);
-  let trimHover:{hit:EditHit;world:XYZ}|undefined;
+  const selectionPreview=createSplitResultPreviewV2(p.splitPreview),pickedPreview=createSplitResultPreviewV2(p.pickedPreview);
+  let pickedHover:{hit:EditHit;world:XYZ}|undefined;
   const samePoint=(a:XYZ,b:XYZ)=>a.x===b.x&&a.y===b.y&&a.z===b.z;
   let ticket=0,held:OffsetPairGhostV2|undefined,flight=Promise.resolve();
   type PairClick={pick:[number,number];current():boolean};
   type Review=PairClick&{click?:PairClick;drawn?:{ghost:OffsetPairGhostV2;ids:readonly string[]}};
-  let review:Review|undefined, sideTicket=0;
+  let review:Review|undefined, single:OffsetEdit|undefined, sideTicket=0;
   const pairPort=()=>typeof p.pairPreview?.capture==="function"?p.pairPreview:undefined;
   const queue=(run:()=>Promise<void>)=>{flight=flight.then(run).catch(()=>p.report("error","Offset: could not verify the native preview state."));};
   const live=(s:Draft)=>d===s&&s.authorized?.()!==false&&same(p.current(),s.lease)&&[...s.first,...s.second,...s.clicks.map(c=>c.hit)].every(h=>h.owns());
   const say=(s:Draft)=>p.report("info",s.name+": "+prompt(s));
   function invalidate(){
     ticket++;
-    review=undefined;sideTicket++;
+    review=undefined;single=undefined;sideTicket++;
     if(held){
       const old=held;held=undefined;
       queue(async()=>{const r=await old.cancel();if(r.kind!=="unchanged")p.report("error","Offset: preview cancellation not confirmed.");});
     }
     p.pairPreview?.clear();
   }
-  function clearHover(){splitPreview.clear();trimPreview.clear();trimHover=undefined;invalidate();p.paint(undefined);}
+  function clearHover(){selectionPreview.clear();pickedPreview.clear();pickedHover=undefined;invalidate();p.paint(undefined);}
   function block(s:Draft):string|undefined{
     if(!s.both)return;
     const source=s.first[0]?.offsetSource?.()??"unknown";
@@ -209,6 +201,11 @@ export function createOrderedExactEditV2(p:Ports){
     const blocked=block(s);
     if(blocked){invalidate();if(confirm)p.report("error","Offset: "+blocked);return;}
     const cmd=offset(s,xyz(point)),pick=cmd.edits[0].pick,port=pairPort();
+    const last=single?.edits[0].pick;
+    if(!s.both&&single&&last?.[0]===pick[0]&&last?.[1]===pick[1]){
+      if(confirm)void commit(s,single);
+      return;
+    }
     // Capture the input event's selection/plane/document incarnation before any queued work.
     const input=s.both?port?.capture(s.lease):undefined;
     if(s.both&&(!input||!input()||(review&&!review.current()))){
@@ -225,6 +222,7 @@ export function createOrderedExactEditV2(p:Ports){
     const serial=ticket,valid=()=>ticket===serial&&live(s)&&s.mode===p.session()&&!block(s)&&(!s.both||input?.()===true);
     const stage:Review|undefined=s.both?{pick,current:valid,click}:undefined;
     review=stage;
+    if(!s.both)single=cmd;
     queue(async()=>{
       if(!valid())return;
       if(!cmd.edits[0].both_sides){
@@ -264,13 +262,23 @@ export function createOrderedExactEditV2(p:Ports){
         }
       });}catch{invalidate();p.report("error","Offset: could not draw the two native curves. No edit sent.");}
     });
+    if(!s.both&&confirm)void commit(s,cmd);
   }
   const splitCommand=(s:Draft)=>({type:"replace_exact",edit:{operation:"split_batch",targets:s.first.map(h=>h.id),cutters:s.second.map(h=>h.id),points:s.points.map(q=>({...q})),chart:s.frame,output_prefix:s.prefix}});
-  function previewSplit(s:Draft){
-    if(s.name!=="Split"||s.step==="first")return;
-    if(!s.second.length&&!s.points.length){splitPreview.clear();return;}
-    if(s.first.some(h=>h.kind==="point"))return;
-    splitPreview.show(s.lease,splitCommand(s),s.first.map(h=>h.kind==="body"?"body":"curve"),()=>live(s)&&!s.busy);
+  function previewSelection(s:Draft){
+    if(s.name==="Split"){
+      if(s.step==="first")return;
+      if(!s.second.length&&!s.points.length){selectionPreview.clear();return;}
+      selectionPreview.show(s.lease,splitCommand(s),s.first.map(h=>h.kind==="body"?"body":"curve"),()=>live(s)&&!s.busy);
+      return;
+    }
+    if(s.name!=="Join"&&s.name!=="Explode")return;
+    const sources=s.first.map(h=>h.id);
+    s.selectionEdit=s.name==="Explode"&&sources.length?{type:"replace_exact",edit:{
+      operation:"explode_curves",sources,output_prefix:s.prefix}}:s.name==="Join"&&sources.length>=2?{type:"replace_exact",edit:{
+      operation:"join",sources,chart:s.frame,result:s.prefix,closed:false}}:undefined;
+    if(!s.selectionEdit){selectionPreview.clear();return;}
+    selectionPreview.show(s.lease,s.selectionEdit,s.first.map(h=>h.kind==="body"?"body":"curve"),()=>live(s)&&!s.busy);
   }
   function pickedCommand(s:Draft,hover?:{hit:EditHit;world:XYZ}) {
     const trim=s.name==="Trim", picks=s.clicks.map(p=>({...p,extra:[...p.extra]}));
@@ -289,25 +297,33 @@ export function createOrderedExactEditV2(p:Ports){
       };
     })};
   }
-  function previewTrim(s:Draft,hover?:{hit:EditHit;world:XYZ}){
+  function previewPicked(s:Draft,hover?:{hit:EditHit;world:XYZ}){
     const command=pickedCommand(s,hover);
-    if(!command.edits.length){trimPreview.clear();return;}
-    trimPreview.show(s.lease,command,[],()=>live(s)&&!s.busy&&(!hover||hover.hit.owns()),true);
+    if(!command.edits.length){pickedPreview.clear();return;}
+    pickedPreview.show(s.lease,command,[],()=>live(s)&&(!s.busy||s.name==="Extend")&&(!hover||hover.hit.owns()),s.name==="Trim");
   }
-  const trimPicking=()=>d?.name==="Trim"&&d.step==="second"&&!d.busy;
-  function invalidateTrim(){
-    if(d&&trimPicking()&&!live(d))cancel(false);
+  const hoverPicking=()=>!!d&&(d.name==="Trim"||d.name==="Extend")&&d.step==="second"&&!d.busy;
+  function invalidatePicked(){
+    if(d&&hoverPicking()&&!live(d))cancel(false);
   }
-  function hoverTrim(hit?:EditHit,world?:XYZ){
-    const s=d;if(!s||!trimPicking())return;
+  function hoverPicked(hit?:EditHit,world?:XYZ){
+    const s=d;if(!s||!hoverPicking())return;
     if(!live(s)){cancel(false);return;}
     const hover=hit?.kind==="curve"&&hit.owns()&&world&&finite(world)&&!s.first.some(h=>h.id===hit.id)?{hit,world}:undefined;
-    if(trimHover?.hit.id===hover?.hit.id&&(!trimHover||!hover||samePoint(trimHover.world,hover.world)))return;
-    trimHover=hover;previewTrim(s,hover);
+    if(pickedHover?.hit.id===hover?.hit.id&&(!pickedHover||!hover||samePoint(pickedHover.world,hover.world)))return;
+    pickedHover=hover;previewPicked(s,hover);
   }
-  async function commit(s:Draft,cmd:Readonly<Record<string,unknown>>){
+  async function commit(s:Draft,cmd:M2Command){
     if(s.busy)return;
-    s.busy=true;clearHover();await flight;await splitPreview.settled();await trimPreview.settled();
+    s.busy=true;
+    if(s.name==="Extend"){
+      const click=s.clicks[0],hover=pickedHover;
+      // Down/up may resolve a different point than the rendered hover. Stage
+      // the exact click before writing, with no second confirmation gesture.
+      if(!hover||hover.hit.id!==click.hit.id||!samePoint(hover.world,click.world)||!hover.hit.owns())
+        pickedPreview.show(s.lease,cmd,[],()=>live(s),true);
+    }else if(s.name!=="Offset")clearHover();
+    await flight;await selectionPreview.settled();await pickedPreview.settled();
     if(!live(s)){if(d===s){cancel(false);p.report("error",s.name+": input expired. No edit sent.");}return;}
     try{
       const r=await p.execute(s.lease,cmd);
@@ -330,18 +346,19 @@ export function createOrderedExactEditV2(p:Ports){
   }
   function addSplitPoint(s:Draft,point:Pt){
     if(s.points.length+s.second.length>=64){p.report("error","Split: at most 64 cutters and points combined.");return;}
-    s.points.push(xyz(point));previewSplit(s);say(s);
+    s.points.push(xyz(point));previewSelection(s);say(s);
   }
   function capture(s:Draft){
     const fn=(point:Pt)=>{
       if(!live(s)||s.mode!==p.session()||s.busy||!point.every(Number.isFinite))return;
       if(s.step==="points")addSplitPoint(s,point);
-      else if(s.step==="side"){if(s.both)hover(s,point,true);else void commit(s,offset(s,xyz(point)));}
+      else if(s.step==="side")hover(s,point,true);
       else say(s);
     };
     s.mode={commandName:s.name,stepIndex:2,prompt:prompt(s),options:s.name==="Offset"?{Distance:s.distance==null?"":formatMeasurement(s.distance,1,s.units),ThroughPoint:s.distance===null?"Yes":"No",...(pairPort()?{BothSides:s.both?"Yes":"No"}:{})}:{},
       pickedPoints:[],selectedTargetIds:s.first.map(v=>v.id),pickConstraint:{kind:"cplane"},canFinishWithEnter:s.step==="points",
-      exactCurveConstruction:{point:fn,preview:point=>s.name==="Offset"&&!s.both&&s.first[0]?buildOffsetPreview(s,p.resolveCurve?.(s.first[0].id),point):null,text:raw=>{if(raw.trim())text(raw);else void finish();},
+      exactDocumentCancel:()=>{if(d===s)cancel(false);},
+      exactCurveConstruction:{point:fn,preview:point=>s.name==="Offset"&&!s.both&&s.first[0]?buildOffsetGuide(s,p.resolveCurve?.(s.first[0].id),point):null,text:raw=>{if(raw.trim())text(raw);else void finish();},
         hover:point=>{if(s.mode===p.session())hover(s,point);},finish:()=>{void finish();}}};
     p.setSession(s.mode);say(s);
   }
@@ -355,13 +372,13 @@ export function createOrderedExactEditV2(p:Ports){
       if(last===undefined){p.report("info","Trim: no pick to undo.");return true;}
       const i=s.clicks.findIndex(c=>c.hit.id===last),row=s.clicks[i];
       if(row.extra.length)row.extra.pop();else s.clicks.splice(i,1);
-      trimHover=undefined;previewTrim(s);say(s);return true;
+      pickedHover=undefined;previewPicked(s);say(s);return true;
     }
     if(s.busy||!live(s))return false;
     if(s.name==="Split"&&s.step==="second"&&/^point$/i.test(arg)){s.step="points";capture(s);return true;}
     if(s.step==="points"&&arg){
       if(/^(?:u|undo)$/i.test(arg)){
-        if(s.points.pop()){previewSplit(s);say(s);}
+        if(s.points.pop()){previewSelection(s);say(s);}
         else p.report("info","Split: no point to undo.");
         return true;
       }
@@ -399,18 +416,16 @@ export function createOrderedExactEditV2(p:Ports){
     if(s.name==="Offset"){
       if(s.first.length!==1){p.report("info","Offset: select one exact curve.");return;}
       s.step=s.distance===undefined?"distance":"side";capture(s);const reason=block(s);if(reason)p.report("error","Offset: "+reason);
-    }else if(s.name==="Explode"){
-      void commit(s,{type:"replace_exact",edit:{operation:"explode_curves",sources:s.first.map(h=>h.id),output_prefix:s.prefix}});
-    }else if(s.name==="Join"){
-      if(s.first.length<2){say(s);return;}
-      void commit(s,{type:"replace_exact",edit:{operation:"join",sources:s.first.map(v=>v.id),chart:s.frame,result:s.prefix,closed:false}});
+    }else if(s.name==="Explode"||s.name==="Join"){
+      if(s.selectionEdit)return commit(s,s.selectionEdit);
+      say(s);
     }else{s.step="second";p.clear();say(s);}
   }
   async function finish(){
     const s=d;if(!s)return false;
     if(s.busy)return true;
     if(!live(s)){cancel(false);p.report("error",s.name+": input expired. No edit sent.");return true;}
-    if(s.step==="first"){advance(s);return true;}
+    if(s.step==="first"){await advance(s);return true;}
     if(s.name==="Split"&&(s.second.length||s.points.length)){
       await commit(s,splitCommand(s));
     }else if((s.name==="Trim"||s.name==="Extend")&&s.clicks.length){
@@ -433,13 +448,13 @@ export function createOrderedExactEditV2(p:Ports){
         prior.extra.push(world);
       }else s.clicks.push({hit:h,world,extra:[]});
       if(s.name==="Extend"){void finish();return true;}
-      s.trimHistory.push(h.id);trimHover=undefined;previewTrim(s);
+      s.trimHistory.push(h.id);pickedHover=undefined;previewPicked(s);
       return true;
     }
     const list=s.step==="first"?s.first:s.second,i=list.findIndex(v=>v.id===h.id);
     if(mode==="remove"||mode==="toggle"&&i>=0){if(i>=0)list.splice(i,1);}
     else if(i<0){if(list.length>=stageCap(s)){p.report("error",s.name+": select at most "+stageCap(s)+" objects in this step.");return true;}list.push(h);}
-    if(refresh)previewSplit(s);
+    if(refresh)previewSelection(s);
     if(s.name==="Offset"&&s.first.length)advance(s);
     // A batch selection collects boundaries rather than guessing its first edge is the whole set.
     if(refresh&&s.name==="Extend"&&s.step==="first"&&mode==="add"&&s.first.length===1)advance(s);
@@ -459,7 +474,11 @@ export function createOrderedExactEditV2(p:Ports){
     }
     d=s;p.setPicking?.(true);const selection=p.selected(),pre=name==="Explode"?selection.filter(h=>h.kind==="curve"):selection;
     if(pre.length>stageCap(s)){p.report("error",name+": preselection exceeds this step’s "+stageCap(s)+"-object limit. Select again.");return true;}
-    if(pre.length&&pre.every(h=>h.owns()&&fits(s,h))){s.first=[...pre];advance(s);}
+    if(pre.length&&pre.every(h=>h.owns()&&fits(s,h))){
+      s.first=[...pre];
+      if(name==="Join"||name==="Explode"){previewSelection(s);say(s);}
+      else advance(s);
+    }
     else say(s);
     return true;
   }
@@ -485,8 +504,9 @@ export function createOrderedExactEditV2(p:Ports){
       if(s.step==="first")s.first=[];else s.second=[];
     }
     for(const h of unique)pick(h,undefined,mode==="replace"?"add":mode,false);
-    previewSplit(s);
+    previewSelection(s);
     return true;
   }
-  return {start,finish,pick,pickGroup,text,trimPicking,hoverTrim,invalidateTrim,active:()=>!!d,cancel,settled:()=>Promise.all([flight,trimPreview.settled()]).then(()=>{})};
+  return {start,finish,pick,pickGroup,text,hoverPicking,hoverPicked,invalidatePicked,active:()=>!!d,cancel,
+    settled:()=>Promise.all([flight,selectionPreview.settled(),pickedPreview.settled()]).then(()=>{})};
 }

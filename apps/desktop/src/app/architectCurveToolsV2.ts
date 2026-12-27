@@ -8,22 +8,39 @@ import type {EditHit} from "./orderedExactEditV2";
 import type {M2Command,M2Ghost,M2PickMode,M2Tool,M2ToolPorts} from "./m2ToolPortsV2";
 
 type Name="FilletCorners"|"CloseCrv"|"Divide"|"Rebuild";
-type Draft={name:Name;lease:ExactAuthoringLeaseV2;chart:KernelDisplayPlacementV2;units:MeasurementUnit;
+type RebuildSettings={count:number;degree:number};
+type RebuildField=keyof RebuildSettings;
+type Draft=RebuildSettings&{name:Name;lease:ExactAuthoringLeaseV2;chart:KernelDisplayPlacementV2;units:MeasurementUnit;
   authorized?:()=>boolean;selected:EditHit[];prefix:string;stage:"select"|"options";radius:number;
-  length:number;segments:number;count:number;degree:number;by:"count"|"length";ends:boolean;mode?:InteractiveSessionState;
-  awaiting?:"count"|"degree"|"radius";sequence:number;preview?:{seq:number;cmd:M2Command;ghost?:M2Ghost};invalid:boolean;committing:boolean};
+  length:number;segments:number;by:"count"|"length";ends:boolean;mode?:InteractiveSessionState;
+  awaiting?:RebuildField|"radius";sequence:number;preview?:{cmd:M2Command;ghost?:M2Ghost};committing:boolean};
 const isName=(n:string):n is Name=>n==="FilletCorners"||n==="CloseCrv"||n==="Divide"||n==="Rebuild";
-function rebuildOptions(s:Pick<Draft,"count"|"degree">,raw:string,field:"count"|"degree"="count") {
-  const text=raw.trim().replace(/^_/,"");
-  if(/^\d+$/.test(text))return {count:s.count,degree:s.degree,[field]:Number(text)};
-  const tokens=text.match(/_?(?:count|degree)\s*=\s*\d+/gi);
-  if(!tokens||tokens.join("").replace(/\s/g,"").toLowerCase()!==text.replace(/\s/g,"").toLowerCase())return;
-  const next={count:s.count,degree:s.degree};
-  for(const part of tokens){
-    const [key,value]=part.split("=");
-    next[key.trim().replace(/^_/,"").toLowerCase() as "count"|"degree"]=Number(value);
+const rebuildInputHint="Enter PointCount (at least 2) and Degree (1–7), with PointCount greater than Degree.";
+function rebuildField(raw:string):RebuildField|undefined {
+  const option=raw.toLowerCase();
+  if(option==="pointcount"||option==="count")return "count";
+  if(option==="degree")return "degree";
+}
+function rebuildOptions(s:RebuildSettings,raw:string,field:RebuildField="count"):RebuildSettings|undefined {
+  const text=raw.trim();
+  const values:Partial<RebuildSettings>={};
+  if(/^\d+$/.test(text))values[field]=Number(text);
+  else if(/^\d+\s+\d+$/.test(text))[values.count,values.degree]=text.split(/\s+/).map(Number);
+  else {
+    const assignment=/_?(pointcount|count|degree)\s*=\s*(\d+)(?=\s|$)/gi;
+    if(text.replace(assignment,"").trim())return;
+    for(const [,key,value] of text.matchAll(assignment))values[rebuildField(key)!]=Number(value);
   }
-  return next;
+  let {count=s.count,degree=s.degree}=values;
+  if(!Number.isSafeInteger(count)||count<2||degree<1||degree>7)return;
+  // Changing one field keeps the requested value and adjusts the other only when necessary.
+  // An explicit incompatible pair is not silently rewritten.
+  if(count<=degree){
+    if(values.count===undefined)count=degree+1;
+    else if(values.degree===undefined)degree=count-1;
+    else return;
+  }
+  return {count,degree};
 }
 function setDivideOption(s:Draft,raw:string):boolean {
   const text=raw.trim().replace(/^_/,"");
@@ -68,8 +85,8 @@ export function createArchitectCurveToolsV2(p:M2ToolPorts):M2Tool{
       {operation:"fillet_corners",sources,output_prefix,chart:s.chart,radius:s.radius}};
   }
   function refresh(s:Draft){
-    const seq=++s.sequence;s.preview=undefined;p.paint(undefined);
-    if(!s.selected.length||s.invalid||!live(s))return;
+    const seq=++s.sequence;s.preview=undefined;
+    if(!s.selected.length||!live(s)){p.paint(undefined);return;}
     const cmd=wire(s);
     const task=async()=>{
       if(seq!==s.sequence||!live(s))return;
@@ -77,17 +94,17 @@ export function createArchitectCurveToolsV2(p:M2ToolPorts):M2Tool{
       try{ghost=await p.peek(s.lease,cmd);}catch{/* refusal or a revoked native preview lease */}
       if(seq!==s.sequence||!live(s))return;
       if(ghost&&(ghost.lease.documentId!==s.lease.documentId||ghost.lease.revision!==s.lease.revision))ghost=undefined;
-      s.preview={seq,cmd,ghost};p.paint(ghost);
+      s.preview={cmd,ghost};p.paint(ghost);
       if(!ghost)p.report("error",s.name+": Rust could not preview these inputs. No geometry changed.");
     };
     queue=queue.then(task,task);
   }
   async function publish(s:Draft){
-    if(s.committing||s.invalid||!s.selected.length)return true;
+    if(s.committing||!s.selected.length)return true;
     s.committing=true;await queue;
     if(!live(s)){stale(s);return true;}
     const prepared=s.preview;
-    if(!prepared?.ghost||prepared.seq!==s.sequence){s.committing=false;p.report("error",s.name+": no current verified preview. Nothing committed.");return true;}
+    if(!prepared?.ghost){s.committing=false;p.report("error",s.name+": no current verified preview. Nothing committed.");return true;}
     try{
       const r=await p.execute(s.lease,prepared.cmd);
       if(d===s){cancel(false);p.report(r.kind==="published"?"result":"error",r.kind==="published"?
@@ -97,12 +114,16 @@ export function createArchitectCurveToolsV2(p:M2ToolPorts):M2Tool{
   }
   function capture(s:Draft){
     const prompt=s.awaiting==="count"?"Enter control point count.":s.awaiting==="degree"?"Enter curve degree.":
-      s.awaiting==="radius"?"Enter a radius (e.g. 250 mm).":s.name==="Rebuild"?"Set Count and Degree, then press Enter to rebuild. Closed Count includes the clamped seam.":s.name==="Divide"?(s.by==="length"?"Length per segment:":"Number of segments:")+" Press Enter to accept the preview.":"Enter fillet radius. Enter accepts the preview.";
-    const options:Record<string,string>=s.name==="Rebuild"?{Count:String(s.count),Degree:String(s.degree)}:s.name==="FilletCorners"?{Radius:formatMeasurement(s.radius,1,s.units)}:
-      {Segments:String(s.segments),Length:formatMeasurement(s.length,1,s.units),MarkEnds:s.ends?"Yes":"No"};
+      s.awaiting==="radius"?"Enter a radius (e.g. 250 mm).":s.name==="Rebuild"?"Set PointCount and Degree. Enter accepts the preview.":
+      s.name==="Divide"?(s.by==="length"?"Length per segment:":"Number of segments:")+" Press Enter to accept the preview.":
+      s.name==="CloseCrv"?"Press Enter to close the previewed curves.":"Set the fillet radius. Enter accepts the preview.";
+    const options:Record<string,string>=s.name==="Rebuild"?{PointCount:String(s.count),Degree:String(s.degree)}:
+      s.name==="FilletCorners"?{Radius:formatMeasurement(s.radius,1,s.units)}:s.name==="Divide"?
+      {Segments:String(s.segments),Length:formatMeasurement(s.length,1,s.units),MarkEnds:s.ends?"Yes":"No"}:{};
     const current=():boolean=>d===s&&p.session()===mode;
     const mode:InteractiveSessionState={commandName:s.name,stepIndex:1,prompt,options,selectedTargetIds:s.selected.map(h=>h.id),
       pickedPoints:[],pickConstraint:{kind:"cplane"},canFinishWithEnter:true,
+      exactDocumentCancel:()=>{if(current())cancel(false);},
       exactCurveConstruction:{point:()=>{},preview:()=>null,text:raw=>{if(current()){if(raw.trim())text(raw);else void finish();}},
         finish:()=>{if(current())void finish();}}};
     s.mode=mode;p.setSession(mode);
@@ -121,34 +142,22 @@ export function createArchitectCurveToolsV2(p:M2ToolPorts):M2Tool{
       }
       capture(s);refresh(s);return true;
     }
-    const option=t.toLowerCase();
-    if(s.name==="Rebuild"&&(option==="count"||option==="degree")||s.name==="FilletCorners"&&option==="radius"){
-      s.awaiting=option;
-      capture(s);p.report("info",s.mode!.prompt);
-      return true;
+    if(s.name==="CloseCrv")return false;
+    const option=s.name==="Rebuild"?rebuildField(t):t.toLowerCase()==="radius"?"radius":undefined;
+    if(option){
+      s.awaiting=option;capture(s);p.report("info",s.mode!.prompt);return true;
     }
-    let valid=false,submit=false;
-    const parseLength=(v:string)=>{const n=parseModelLength(v,s.units);return n!==null&&n>0?n:undefined;};
     if(s.name==="Rebuild"){
       const next=rebuildOptions(s,t,s.awaiting==="degree"?"degree":"count");
-      if(next&&Number.isSafeInteger(next.count)&&next.count>=2&&next.degree>=1&&next.degree<=7){
-        Object.assign(s,next);valid=true;submit=next.count>next.degree&&!t.includes("=");
-      }
-    }else if(s.name==="FilletCorners"){
-      const opt=/^radius\s*=\s*(.*)$/i.exec(t),n=parseLength(opt?opt[1]:t);
-      if(n!==undefined){s.radius=n;valid=true;submit=!opt;}
+      if(!next){p.report("error","Rebuild: "+rebuildInputHint+" Previous preview kept.");return true;}
+      Object.assign(s,next);
+    }else{
+      const value=t.replace(/^radius\s*=\s*/i,""),radius=parseModelLength(value,s.units);
+      if(radius===null||radius<=0){p.report("error",s.name+": enter a positive radius. Previous preview kept.");return true;}
+      s.radius=radius;
     }
-    if(s.name==="Rebuild"){
-      if(!valid){p.report("error","Rebuild: enter Count and Degree (1–7). Previous settings kept.");return true;}
-      s.awaiting=undefined;
-      if(s.count<=s.degree){
-        s.invalid=true;capture(s);refresh(s);
-        p.report("error","Rebuild: Count must exceed Degree.");return true;
-      }
-    }
-    if(!valid){p.report("error",s.name+": enter a positive radius. Previous preview kept.");return true;}
-    s.awaiting=undefined;s.invalid=false;
-    capture(s);refresh(s);if(submit)void publish(s);return true;
+    s.awaiting=undefined;
+    capture(s);refresh(s);return true;
   }
   function pickGroup(hits:EditHit[],mode:M2PickMode){
     const s=d;if(!s)return false;if(!live(s)){stale(s);return true;}
@@ -172,22 +181,25 @@ export function createArchitectCurveToolsV2(p:M2ToolPorts):M2Tool{
     const lease=p.current();if(!lease||p.session()){p.report("error",name+": finish the current tool first.");return true;}
     const unit=parseModelLength("1",units)!;
     const s:Draft={name,lease,chart,units,authorized,selected:[],prefix:p.mint(),stage:"select",radius:unit,
-      length:unit,segments:4,count:10,degree:3,by:"count",ends:true,sequence:0,committing:false,invalid:false};d=s;
+      length:unit,segments:4,count:10,degree:3,by:"count",ends:true,sequence:0,committing:false};d=s;
     const pre=p.selected();
     if(pre.length>64||pre.some(h=>h.kind!=="curve"||!h.owns())){p.report("error",name+": preselection contains incompatible objects. Reselect exact curves.");return true;}
     if(raw.trim()&&name!=="Rebuild"&&name!=="Divide"&&(!pre.length||name==="CloseCrv")){cancel(false);p.report("error",name+": pick curves before setting options.");return true;}
-    if(name==="Rebuild"&&raw.trim()&&!pre.length){
+    if(name==="Rebuild"&&raw.trim()){
       const next=rebuildOptions(s,raw);
-      if(next&&Number.isSafeInteger(next.count)&&next.count>=2&&next.degree>=1&&next.degree<=7){
-        Object.assign(s,next);s.invalid=s.count<=s.degree;
-      }else p.report("error","Rebuild: enter Count and Degree (1–7). Default settings kept.");
+      if(next)Object.assign(s,next);
+      else p.report("error","Rebuild: "+rebuildInputHint+" Default settings kept.");
     }
     if(name==="Divide"&&raw.trim()&&!setDivideOption(s,raw))
       p.report("error","Divide: enter a valid segment count, length or MarkEnds. Default settings kept.");
     if(pre.length){
       pickGroup(pre,"replace");
-      if(name==="CloseCrv")void publish(s);
-      else{options(s);if(name!=="Divide"&&raw.trim())text(raw);}
+      if(name==="CloseCrv"){
+        s.stage="options";capture(s);p.report("info",s.mode!.prompt);
+      }else{
+        options(s);
+        if(name==="FilletCorners"&&raw.trim())text(raw);
+      }
     }else p.report("info",name+": select one or more exact curves, then press Enter.");
     return true;
   }

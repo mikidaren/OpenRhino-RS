@@ -285,3 +285,56 @@ fn trim_join_publishes_one_exact_corner_and_replays_atomic_history() {
         }
     }
 }
+
+#[test]
+fn trimmed_corner_preview_reads_the_two_retained_curves_and_connector_before_writing() {
+    let p = Vec3::new;
+    for (doc, mut edit, a_end, b_end, ids) in [
+        ("preview-fillet", json!({"operation":"fillet_2d_directed","engineering":true,"radius":1.}),
+         p(4.,0.,0.),p(0.,-4.,0.),vec!["a","b","round"]),
+        ("preview-chamfer", json!({"operation":"chamfer_2d_directed","first_setback":1.,"second_setback":2.,
+            "retained_picks":[p(-3.,0.,0.),p(0.,3.,0.)]}),
+         p(4.,0.,0.),p(0.,-4.,0.),vec!["a","b","round"]),
+        ("preview-already-trimmed", json!({"operation":"chamfer_2d_directed","first_setback":1.,"second_setback":2.,
+            "retained_picks":[p(-3.,0.,0.),p(0.,3.,0.)]}),
+         p(-1.,0.,0.),p(0.,-4.,0.),vec!["b","round"]),
+    ] {
+        let mut r = KernelDocumentRegistryV2::default();
+        setup(&mut r, doc, [
+            json!({"type":"line","id":"a","start":p(-5.,0.,0.),"end":a_end}),
+            json!({"type":"line","id":"b","start":b_end,"end":p(0.,5.,0.)}),
+        ]);
+        edit.as_object_mut().unwrap().extend(json!({"incoming":"a","outgoing":"b",
+            "connector":"round","chart":Plane::xy(),"extend":true}).as_object().unwrap().clone());
+        let cmd = json!({"type":"curve_edit","edits":[edit]});
+        let before = archive(&mut r, doc, 4);
+        let started = exec(&mut r, doc, 4, json!({"type":"preview","owner":"round","base_revision":4,"edit":cmd}));
+        assert_eq!(started["ok"], true, "{started}");
+        let output = &started["result"]["reply"]["output"];
+        assert_eq!(output["change"]["upserted"], json!(ids));
+        assert_eq!(output["change"]["removed"], json!([]));
+        let lease = &output["lease"];
+        let staged = call(&mut r, doc, "read", json!({"expectedRevision":4,"entityIds":ids,
+            "previewLease":lease,"chordTolerance":0.001}));
+        let views = staged["result"]["views"].as_array().expect("native preview views");
+        assert_eq!(views.len(), ids.len());
+        for id in &ids {
+            let row = views.iter().find(|r|r["entityId"] == *id).expect("preview output row");
+            assert_eq!(row["display"]["kind"], "curve");
+            assert_eq!(row["display"]["status"], "ready");
+        }
+        assert_eq!(archive(&mut r, doc, 4), before);
+        assert_eq!(exec(&mut r, doc, 4, json!({"type":"cancel_preview","lease":lease}))["revision"], 4);
+        assert_eq!(exec(&mut r, doc, 4, cmd)["revision"], 5);
+        let written = call(&mut r, doc, "read", json!({"expectedRevision":5,"chordTolerance":0.001}));
+        let committed = written["result"]["views"].as_array().expect("native committed views");
+        for row in views {
+            assert_eq!(committed.iter().find(|r|r["entityId"] == row["entityId"]), Some(row));
+        }
+        assert_eq!(exec(&mut r, doc, 5, json!({"type":"undo"}))["revision"], 6);
+        let undone = KernelSessionV2::import_checkpoint_json("undo", &archive(&mut r, doc, 6)).unwrap();
+        let original = KernelSessionV2::import_checkpoint_json("before", &before).unwrap();
+        assert_eq!(undone.entities().collect::<Vec<_>>(), original.entities().collect::<Vec<_>>());
+        assert_eq!(undone.document_graph(), original.document_graph());
+    }
+}

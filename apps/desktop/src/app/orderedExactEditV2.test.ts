@@ -11,21 +11,25 @@ const v=(x:number,y:number,z:number)=>({x,y,z});
 const frame={origin:v(3,4,5),x_axis:v(0,1,0),y_axis:v(0,0,1),normal:v(1,0,0)};
 const hit=(id:string,kind:EditHit["kind"]="curve",owns=()=>true):EditHit=>({kind,id,owns});
 function fixture(initial:EditHit[]=[],pairPreview?:OffsetPairPortV2,
-    trimPreview?:Parameters<typeof createOrderedExactEditV2>[0]["trimPreview"],
-    resolveCurve?:Parameters<typeof createOrderedExactEditV2>[0]["resolveCurve"]){
+    pickedPreview?:Parameters<typeof createOrderedExactEditV2>[0]["pickedPreview"],
+    resolveCurve?:Parameters<typeof createOrderedExactEditV2>[0]["resolveCurve"],
+    splitPreview?:Parameters<typeof createOrderedExactEditV2>[0]["splitPreview"]){
   let mode:InteractiveSessionState|null=null,rev=4,i=0;
   const execute=vi.fn(async(_l:ExactAuthoringLeaseV2,_cmd:Readonly<Record<string,unknown>>):Promise<{kind:string;code?:string;message?:string}>=>({kind:"published"}));
   const peek=vi.fn(async(_l:ExactAuthoringLeaseV2,_c:OffsetEdit)=>undefined);
   const paint=vi.fn(),clear=vi.fn(),report=vi.fn(),setPicking=vi.fn();
   return {execute,peek,paint,clear,report,setPicking,mode:()=>mode,bump:()=>++rev,tool:createOrderedExactEditV2({
-    pairPreview,trimPreview,resolveCurve,setPicking,selected:()=>initial,current:()=>({documentId:"d",revision:rev}),
+    pairPreview,pickedPreview,splitPreview,resolveCurve,setPicking,selected:()=>initial,current:()=>({documentId:"d",revision:rev}),
     session:()=>mode,setSession:next=>{mode=next;},clear,report,paint,mint:()=>`fresh${++i}`,peek,execute,
   })};
 }
 const tick=()=>new Promise(r=>setTimeout(r,0));
 describe("Rhino ordered exact commands",()=>{
-  it.each(["Explode","X","ex"])("runs Rhino %s as one native Explode when curves are preselected",async(command)=>{
-    const f=fixture([hit("tilted-loop"),hit("polyline")]),cancel=vi.fn();
+  it.each(["Explode","X","ex"])("previews Rhino %s on preselected curves before the usual Enter",async(command)=>{
+    const ghost={lease:{documentId:"d",revision:4},bodies:[],points:[],curves:[{entityId:"fresh1:0:0",
+      representation:"line" as const,placement:frame,positions:[[0,0,0],[1,1,1]] as const}]};
+    const preview={peek:vi.fn<NonNullable<Parameters<typeof createOrderedExactEditV2>[0]["splitPreview"]>["peek"]>(async()=>ghost),paint:vi.fn()};
+    const f=fixture([hit("tilted-loop"),hit("polyline")],undefined,undefined,undefined,preview),cancel=vi.fn();
     const exactV2={locked:()=>true,active:()=>({})},executeParsedBody=vi.fn(),setActivePrompt=vi.fn(),setLastCommand=vi.fn(),start=vi.fn(f.tool.start),log=vi.fn();
     const raw={exactV2,exactEligible:()=>false,rhinoOptionsRef:{current:{units:"m",customAliases:{},appearance:{language:"en"}}},
       setActivePrompt,setLastCommand,lastExecutedRef:{current:null},log} as unknown as ResolveRawCatalogCommandPorts;
@@ -33,13 +37,17 @@ describe("Rhino ordered exact commands",()=>{
       primitiveGate:{reset:vi.fn()},featurePicker:{cancel},solidTool:{cancel},exactSurface:{cancel},
       exactCurveEdit:{cancel,start},executeParsedBody} as unknown as RunParsedCommandV2Ports;
     await resolveRawCatalogCommand(raw,command,false,parsed=>runParsedCommandV2(dispatch,parsed));
-    await tick();
+    await f.tool.settled();
     expect(setActivePrompt).not.toHaveBeenCalled();
     expect(executeParsedBody).not.toHaveBeenCalled();
     expect(setLastCommand,JSON.stringify(log.mock.calls)).toHaveBeenCalledWith("Explode");
     expect(start).toHaveBeenCalledOnce();
+    expect(preview.paint).toHaveBeenLastCalledWith(ghost);
+    expect(f.execute).not.toHaveBeenCalled();
+    await f.tool.finish();
     expect(f.execute.mock.calls).toEqual([[{documentId:"d",revision:4},{type:"replace_exact",edit:{
       operation:"explode_curves",sources:["tilted-loop","polyline"],output_prefix:"fresh1"}}]]);
+    expect(f.execute.mock.calls[0][1]).toBe(preview.peek.mock.lastCall?.[1]);
   });
   it("collects postselected Explode curves, then Enter submits once without a preview gate",async()=>{
     const f=fixture();
@@ -89,8 +97,65 @@ describe("Rhino ordered exact commands",()=>{
   });
   it("honors valid Join preselection but never applies after a selected proof expires",async()=>{
     let valid=true;const f=fixture([hit("a","curve",()=>valid),hit("b")]);
-    f.tool.start("Join","","m",frame);valid=false;await tick();expect(f.execute).not.toHaveBeenCalled();
-    valid=true;f.tool.start("Join","","m",frame);await tick();expect(f.execute).toHaveBeenCalledTimes(1);
+    f.tool.start("Join","","m",frame);valid=false;await f.tool.finish();expect(f.execute).not.toHaveBeenCalled();
+    valid=true;f.tool.start("Join","","m",frame);expect(f.execute).not.toHaveBeenCalled();
+    await f.tool.finish();expect(f.execute).toHaveBeenCalledTimes(1);
+  });
+  it("previews the latest Join selection and commits the exact same command with Enter",async()=>{
+    const ghost={lease:{documentId:"d",revision:4},bodies:[],curves:[],points:[]},peek=vi.fn<
+      NonNullable<Parameters<typeof createOrderedExactEditV2>[0]["splitPreview"]>["peek"]>(async()=>ghost),paint=vi.fn();
+    const f=fixture([],undefined,undefined,undefined,{peek,paint});
+    f.tool.start("Join","","m",frame);f.tool.pick(hit("a"));await f.tool.settled();
+    expect(peek).not.toHaveBeenCalled();
+    f.tool.pickGroup([hit("b"),hit("c")],"add");await f.tool.settled();
+    expect(peek.mock.lastCall?.[1]).toMatchObject({edit:{sources:["a","b","c"]}});
+    f.tool.pickGroup([hit("b")],"remove");await f.tool.settled();
+    expect(peek.mock.lastCall?.[1]).toMatchObject({edit:{sources:["a","c"]}});
+    expect(paint).toHaveBeenLastCalledWith(ghost);
+    expect(f.execute).not.toHaveBeenCalled();
+    await f.tool.finish();
+    expect(f.execute.mock.lastCall?.[1]).toBe(peek.mock.lastCall?.[1]);
+    expect(paint).toHaveBeenLastCalledWith(undefined);
+  });
+  it("previews the native Extend endpoint on hover and keeps the single-click finish",async()=>{
+    const target=hit("rail"),boundary=hit("boundary"),world=v(3,6,7),lease={documentId:"d",revision:4};
+    const cache={entityId:"rail",representation:"line" as const,placement:frame,positions:[[0,0,0],[0,3,4]] as const};
+    const ghost={lease,bodies:[],points:[],curves:[cache]},peek=vi.fn<
+      NonNullable<Parameters<typeof createOrderedExactEditV2>[0]["pickedPreview"]>["peek"]>(async()=>ghost),paint=vi.fn();
+    const f=fixture([],undefined,{peek,paint},()=>cache);
+    f.tool.start("Extend","","m",frame);f.tool.pick(boundary);
+    f.tool.hoverPicked(boundary,world);await f.tool.settled();expect(peek).not.toHaveBeenCalled();
+    f.tool.hoverPicked(target,world);await f.tool.settled();
+    expect(peek.mock.lastCall?.[1]).toEqual({type:"curve_edit",edits:[{
+      operation:"extend_picked",curve:"rail",cutters:["boundary"],chart:frame,pick:[2,2],world_pick:world}]});
+    expect(paint).toHaveBeenLastCalledWith(ghost);expect(f.execute).not.toHaveBeenCalled();
+    f.tool.hoverPicked();expect(paint).toHaveBeenLastCalledWith(undefined);
+    f.tool.hoverPicked(target,world);await f.tool.settled();
+    const previews=peek.mock.calls.length;f.tool.pick(target,world);await tick();
+    expect(peek).toHaveBeenCalledTimes(previews);
+    expect(f.execute.mock.calls).toEqual([[lease,peek.mock.lastCall?.[1]]]);
+    expect(f.tool.active()).toBe(false);
+  });
+  it.each([false,true])("stages the actual Extend click before publishing (Escape=%s)",async cancelled=>{
+    const target=hit("rail"),boundary=hit("edge"),world=v(3,6,7),clicked=v(3,6+1e-12,7),lease={documentId:"d",revision:4};
+    const cache={entityId:"rail",representation:"line" as const,placement:frame,positions:[[0,0,0],[0,3,4]] as const};
+    const ghost={lease,bodies:[],points:[],curves:[cache]};
+    let resolve!:()=>void;
+    const final=new Promise<void>(ok=>{resolve=ok;});
+    const paint=vi.fn(),peek=vi.fn<NonNullable<Parameters<typeof createOrderedExactEditV2>[0]["pickedPreview"]>["peek"]>()
+      .mockResolvedValueOnce(ghost).mockImplementationOnce(async()=>{await final;return ghost;});
+    const f=fixture([],undefined,{peek,paint},()=>cache);
+    f.tool.start("Extend","","m",frame);f.tool.pick(boundary);f.tool.hoverPicked(target,world);await f.tool.settled();
+    f.tool.pick(target,clicked);
+    const actual=peek.mock.lastCall?.[1];
+    expect(actual).toMatchObject({edits:[{world_pick:clicked}]});
+    expect(peek).toHaveBeenCalledTimes(2);
+    expect(f.execute).not.toHaveBeenCalled();
+    if(cancelled)f.tool.cancel(false);
+    resolve();await f.tool.settled();await tick();
+    if(cancelled)expect(f.execute).not.toHaveBeenCalled();
+    else expect(f.execute.mock.lastCall?.[1]).toBe(actual);
+    expect(paint).toHaveBeenLastCalledWith(undefined);
   });
   it("freezes Split targets before cutters; point entities and free picked points are distinct",async()=>{
     const f=fixture();f.tool.start("Split","","m",frame);f.tool.pick(hit("wall","body"));f.tool.pick(hit("axis"));
@@ -98,6 +163,19 @@ describe("Rhino ordered exact commands",()=>{
     expect(f.tool.text("Point")).toBe(true);f.mode()?.exactCurveConstruction?.point([6,7,8]);await f.tool.finish();
     expect(f.execute.mock.calls[0][1]).toEqual({type:"replace_exact",edit:{operation:"split_batch",targets:["wall","axis"],cutters:["blade","pt"],
       points:[v(6,7,8)],chart:frame,output_prefix:"fresh1"}});expect(f.mode()).toBeNull();
+  });
+  it("retires a Split Point preview through the interactive-session cancel route",async()=>{
+    const ghost={lease:{documentId:"d",revision:4},bodies:[],points:[],curves:[]};
+    const paint=vi.fn(),peek=vi.fn(async()=>ghost);
+    const f=fixture([hit("target")],undefined,undefined,undefined,{paint,peek});
+    f.tool.start("Split","","m",frame);f.tool.text("Point");
+    const input=f.mode()!;
+    input.exactCurveConstruction!.point([3,6,8]);await f.tool.settled();
+    expect(paint).toHaveBeenLastCalledWith(ghost);
+    input.exactDocumentCancel!();
+    expect(paint).toHaveBeenLastCalledWith(undefined);
+    expect(f.mode()).toBeNull();expect(f.tool.active()).toBe(false);
+    expect(f.execute).not.toHaveBeenCalled();
   });
   it("does not substitute a selection ID for the physical Trim/Extend click; queues one atomic edit",async()=>{
     for(const name of ["Trim","Extend"] as const){
@@ -117,7 +195,7 @@ describe("Rhino ordered exact commands",()=>{
   });
   it.each(["conic_polyline","nurbs_polyline"] as const)(
     "sends the actual native %s Trim hits even when opposite sides share one chart point",async representation=>{
-    const stage=vi.fn<NonNullable<Parameters<typeof createOrderedExactEditV2>[0]["trimPreview"]>["peek"]>(async()=>undefined);
+    const stage=vi.fn<NonNullable<Parameters<typeof createOrderedExactEditV2>[0]["pickedPreview"]>["peek"]>(async()=>undefined);
     const placement={origin:v(-2,4,7),x_axis:v(1,0,0),y_axis:v(0,1,0),normal:v(0,0,1)};
     const positions=representation==="nurbs_polyline"?
       [[0,0,0],[10,0,0],[10,4,0],[0,4,0],[0,0,0]] as const:
@@ -130,7 +208,7 @@ describe("Rhino ordered exact commands",()=>{
     await f.tool.finish();
     const edit={operation:"trim_picked",curve:"target",cutters:["blade"],chart:frame,pick:[2,2],output_prefix:"fresh1:0"};
     for(const world of [front,back]){
-      f.tool.hoverTrim(target,world);
+      f.tool.hoverPicked(target,world);
       await f.tool.settled();
       expect(stage.mock.calls[stage.mock.calls.length-1]?.[1]).toEqual({type:"curve_edit",edits:[{...edit,world_picks:[world]}]});
     }
@@ -145,12 +223,12 @@ describe("Rhino ordered exact commands",()=>{
   });
   it("keeps the ordinary in-plane line Trim on its original UV route",async()=>{
     const chart={origin:v(0,0,0),x_axis:v(1,0,0),y_axis:v(0,1,0),normal:v(0,0,1)};
-    const stage=vi.fn<NonNullable<Parameters<typeof createOrderedExactEditV2>[0]["trimPreview"]>["peek"]>(async()=>undefined);
+    const stage=vi.fn<NonNullable<Parameters<typeof createOrderedExactEditV2>[0]["pickedPreview"]>["peek"]>(async()=>undefined);
     const f=fixture([],undefined,{peek:stage,paint:vi.fn()},id=>id==="rail"?
       {entityId:id,representation:"line",placement:chart,positions:[[0,0,0],[4,0,0]]}:undefined);
     const target=hit("rail"),world=v(3,0,0);
     f.tool.start("Trim","","m",chart);f.tool.pick(hit("blade"));await f.tool.finish();
-    f.tool.hoverTrim(target,world);await f.tool.settled();
+    f.tool.hoverPicked(target,world);await f.tool.settled();
     const command={type:"curve_edit",edits:[{operation:"trim_picked",curve:"rail",cutters:["blade"],
       chart,pick:[3,0],output_prefix:"fresh1:0"}]};
     expect(stage.mock.calls[stage.mock.calls.length-1]?.[1]).toEqual(command);
@@ -236,7 +314,7 @@ describe("Rhino ordered exact commands",()=>{
       edits:[{operation:"extend_picked",curve:"target",cutters:["boundary"],pick:[2,3],chart:frame}],
     });
   });
-  it("highlights the source curve and shows live Offset preview in both fixed-distance and ThroughPoint modes",()=>{
+  it("draws Offset from the native receipt, with only cursor guides for fixed distance and ThroughPoint",async()=>{
     let mode:InteractiveSessionState|null=null;
     const topFrame={origin:v(0,0,0),x_axis:v(1,0,0),y_axis:v(0,1,0),normal:v(0,0,1)};
     const curveCache={
@@ -245,33 +323,59 @@ describe("Rhino ordered exact commands",()=>{
       placement:topFrame,
       positions:[[0,0,0],[10,0,0]] as readonly [[number,number,number],[number,number,number]],
     };
+    const lease={documentId:"d",revision:4};
+    const paint=vi.fn(),execute=vi.fn(async()=>({kind:"published"}));
+    const native={lease,cache:{...curveCache,entityId:"fresh1:1",
+      positions:[[0,-4,0],[10,-4,0]] as readonly [[number,number,number],[number,number,number]]}};
+    const peek=vi.fn(async(_lease:ExactAuthoringLeaseV2,_cmd:OffsetEdit)=>native);
     const tool=createOrderedExactEditV2({
       selected:()=>[hit("profile")],
-      current:()=>({documentId:"d",revision:4}),
+      current:()=>lease,
       session:()=>mode,
       setSession:next=>{mode=next;},
-      clear:vi.fn(),report:vi.fn(),paint:vi.fn(),mint:()=>"fresh1",
-      peek:vi.fn(async()=>undefined),
-      execute:vi.fn(async()=>({kind:"published"})),
+      clear:vi.fn(),report:vi.fn(),paint,mint:()=>"fresh1",peek,execute,
       resolveCurve:id=>id==="profile"?curveCache:undefined,
     });
     tool.start("Offset","","m",topFrame);
-    // Immediate mouse-driven preview in distance stage & source highlight
+    // Keep the source highlight and distance guide while selecting options.
     const p0=mode!.exactCurveConstruction!.preview([5,3,0]);
     expect(p0?.curves).toHaveLength(1);
-    expect(p0?.guideLines.length).toBeGreaterThanOrEqual(2);
+    expect(p0?.guideLines).toEqual([{from:[5,0,0],to:[5,3,0],dashed:true}]);
     expect(p0?.dimensionLabel).toContain("3");
     // Fixed distance mode
     mode!.exactCurveConstruction!.text("2");
     const pFixed=mode!.exactCurveConstruction!.preview([5,5,0]);
     expect(pFixed?.curves).toHaveLength(1);
+    expect(pFixed?.guideLines).toEqual([{from:[5,0,0],to:[5,5,0],dashed:true}]);
     expect(pFixed?.dimensionLabel).toContain("2");
     // Mouse-driven ThroughPoint mode
     mode!.exactCurveConstruction!.text("ThroughPoint");
     const pThrough=mode!.exactCurveConstruction!.preview([5,-4,0]);
     expect(pThrough?.curves).toHaveLength(1);
-    expect(pThrough?.guideLines.length).toBeGreaterThanOrEqual(2);
+    expect(pThrough?.guideLines).toEqual([{from:[5,0,0],to:[5,-4,0],dashed:true}]);
     expect(pThrough?.dimensionLabel).toContain("4");
+    mode!.exactCurveConstruction!.hover!([5,-4,0]);await tool.settled();
+    expect(paint).toHaveBeenLastCalledWith(native);expect(execute).not.toHaveBeenCalled();
+    mode!.exactCurveConstruction!.point([5,-4,0]);await tick();
+    expect(peek).toHaveBeenCalledOnce();
+    expect(execute).toHaveBeenCalledWith(lease,peek.mock.lastCall?.[1]);
+  });
+  it.each(["no-hover","changed-click","cancel"] as const)("stages the exact single-side Offset click (%s)",async path=>{
+    const f=fixture([hit("rail")]);f.tool.start("Offset","Distance=2m","m",frame);
+    const mode=f.mode()!,point=mode.exactCurveConstruction!;
+    if(path!=="no-hover"){point.hover!([3,5,7]);await f.tool.settled();}
+    let release!:()=>void;
+    const final=new Promise<void>(ok=>{release=ok;});
+    f.peek.mockImplementationOnce(async()=>{await final;return undefined;});
+    point.point([3,6,7]);await tick();
+    const exact=f.peek.mock.lastCall?.[1];
+    expect(exact).toMatchObject({edits:[{pick:[2,2],curve:"rail",distance:2}]});
+    expect(f.peek).toHaveBeenCalledTimes(path==="no-hover"?1:2);
+    expect(f.execute).not.toHaveBeenCalled();
+    if(path==="cancel")mode.exactDocumentCancel!();
+    release();await f.tool.settled();await tick();
+    if(path==="cancel")expect(f.execute).not.toHaveBeenCalled();
+    else expect(f.execute.mock.lastCall?.[1]).toBe(exact);
   });
 });
 
@@ -370,6 +474,16 @@ describe("paired Offset with real-output acknowledgement",()=>{
     f.mode()!.exactCurveConstruction!.hover!([3,2,1]); // hovering cannot replace the user's pending click
     paint([...ids].reverse(),actual.projection);await tick();
     expect(port.peek).toHaveBeenCalledTimes(2);expect(actual.mark).toHaveBeenCalledOnce();expect(actual.commit).toHaveBeenCalledOnce();
+    expect(f.execute).not.toHaveBeenCalled();
+  });
+  it("retires a drawn BothSides Offset lease through the interactive-session cancel route",async()=>{
+    const port=adapter(),f=fixture([loose],port);f.tool.start("Offset","Distance=2m BothSides=Yes","m",frame);
+    const input=f.mode()!;
+    input.exactCurveConstruction!.hover!([3,5,7]);await f.tool.settled();
+    const [g,ack]=port.show.mock.calls[0];ack(["fresh1:1","fresh1:2"],g.projection);
+    input.exactDocumentCancel!();await f.tool.settled();
+    expect(g.cancel).toHaveBeenCalledOnce();expect(g.commit).not.toHaveBeenCalled();
+    expect(f.mode()).toBeNull();expect(f.tool.active()).toBe(false);
     expect(f.execute).not.toHaveBeenCalled();
   });
   it("keeps the selected source and drawn native lease after a mistyped BothSides option",async()=>{
@@ -483,17 +597,17 @@ it("Trim previews native survivors of the hovered physical solid-free curve, the
   f.tool.start("Trim","","m",frame);
   const knife=hit("knife"),target=hit("cut-me");
   f.tool.pick(knife);
-  f.tool.hoverTrim(target,v(3,6,7));expect(peek).not.toHaveBeenCalled();
+  f.tool.hoverPicked(target,v(3,6,7));expect(peek).not.toHaveBeenCalled();
   await f.tool.finish();
-  f.tool.hoverTrim(knife,v(3,6,7));expect(peek).not.toHaveBeenCalled();
-  f.tool.hoverTrim(target,v(3,6,7));await f.tool.settled();
+  f.tool.hoverPicked(knife,v(3,6,7));expect(peek).not.toHaveBeenCalled();
+  f.tool.hoverPicked(target,v(3,6,7));await f.tool.settled();
   const edit={operation:"trim_picked",curve:"cut-me",cutters:["knife"],chart:frame,pick:[2,2],output_prefix:"fresh1:0"};
   expect(peek).toHaveBeenLastCalledWith(lease,{type:"curve_edit",edits:[edit]},[]);
   expect(paint).toHaveBeenLastCalledWith(ghost);expect(f.execute).not.toHaveBeenCalled();
   f.tool.pick(target,v(3,6,7));await f.tool.settled();
-  f.tool.hoverTrim(target,v(3,2,1));await f.tool.settled();
+  f.tool.hoverPicked(target,v(3,2,1));await f.tool.settled();
   expect(peek).toHaveBeenLastCalledWith(lease,{type:"curve_edit",edits:[{...edit,additional_picks:[[-2,-4]]}]},[]);
-  f.tool.hoverTrim();await f.tool.settled();
+  f.tool.hoverPicked();await f.tool.settled();
   expect(peek).toHaveBeenLastCalledWith(lease,{type:"curve_edit",edits:[edit]},[]);
   await f.tool.finish();
   expect(f.execute.mock.calls).toEqual([[lease,{type:"curve_edit",edits:[edit]}]]);
@@ -513,7 +627,7 @@ it("keeps Trim's cutters and queue after a native refusal and undoes the most re
   await f.tool.finish();
   expect(f.execute).toHaveBeenCalledTimes(1);
   expect(f.report).toHaveBeenLastCalledWith("error",expect.stringContaining("ambiguous pick at split node"));
-  expect(f.tool.trimPicking()).toBe(true);
+  expect(f.tool.hoverPicking()).toBe(true);
   expect(f.tool.text("_Undo")).toBe(true);
   await f.tool.settled();
   expect(f.execute).toHaveBeenCalledTimes(1);
@@ -537,7 +651,7 @@ it("consumes U as Trim draft undo even when it leaves no applied picks",async()=
   expect(f.tool.text("undo")).toBe(true);
   expect(f.tool.text("U")).toBe(true);
   await f.tool.finish();
-  expect(f.tool.trimPicking()).toBe(true);
+  expect(f.tool.hoverPicking()).toBe(true);
   expect(f.execute).not.toHaveBeenCalled();
 });
 
@@ -553,7 +667,7 @@ it("Trim accepts a zero-upsert preview and escape retires the pending native que
   expect(paint).toHaveBeenLastCalledWith(gone);
   await f.tool.finish();expect(f.execute).toHaveBeenCalledTimes(1);
   peek.mockImplementationOnce(()=>new Promise(resolve=>{release=()=>resolve(gone);}));
-  f.tool.start("Trim","","m",frame);f.tool.hoverTrim(hit("a"),v(3,1,2));await tick();
+  f.tool.start("Trim","","m",frame);f.tool.hoverPicked(hit("a"),v(3,1,2));await tick();
   f.tool.cancel();release();await f.tool.settled();
   expect(paint).toHaveBeenLastCalledWith(undefined);
   expect(f.execute).toHaveBeenCalledTimes(1);

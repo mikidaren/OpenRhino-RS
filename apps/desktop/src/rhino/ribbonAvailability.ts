@@ -34,6 +34,7 @@ export const PLANNED_RIBBON_COMMANDS: ReadonlySet<string> = new Set(["GlobalEdge
 export function isRibbonCommandPlanned(tab: RibbonTabId, canonical: string, exactAuthority: boolean): boolean {
   if (PLANNED_RIBBON_COMMANDS.has(canonical)) return true;
   if (!ALIGNED_MODELING_TABS.has(tab)) return false;
+  if (canonical === "Rebuild" && tab !== "Curve") return true; // The native command rebuilds curves, not surfaces.
   if (LEFT_TOOLS_AVAILABLE_COMMANDS.has(canonical)) return false;
   if (exactAuthority && EXACT_RIBBON_ONLY_AVAILABLE.has(canonical)) return false;
   return true;
@@ -45,7 +46,7 @@ export function isMenuCommandPlanned(menuId: string, command: string, exactDocum
   if (menuId === "Curve" || menuId === "Surface" || menuId === "Solid" || menuId === "SubD") {
     return isRibbonCommandPlanned(menuId as RibbonTabId, command, true);
   }
-  if (menuId === "Edit" && (command === "PointsOn" || command === "PointsOff" || command === "Rebuild")) {
+  if (menuId === "Edit" && (command === "PointsOn" || command === "PointsOff")) {
     return true;
   }
   if (menuId === "Mesh" && command === "ToMesh") {

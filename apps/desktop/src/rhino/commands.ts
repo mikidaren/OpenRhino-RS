@@ -2601,6 +2601,11 @@ const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, E
     prompt: "ExportSTEP — select one exact body or sheet. Default AP242; optionally enter Schema=AP214.",
     options: [exactOption("Schema","string")],
   }],
+  ["Rebuild", {
+    summary: "Rebuild curves to a point count and degree",
+    prompt: "Rebuild — select curves, set PointCount and Degree, then press Enter to accept the preview.",
+    options: [opt("PointCount", "number", "10"), opt("Degree", "number", "3")],
+  }],
   ["Split", {
     summary: "Split selected exact curves or bodies and retain all pieces",
     prompt: "Split: select targets and press Enter, select cutters or points, then press Enter. Explicit plane: Split Point=1000mm,0,0 Normal=1,0,0.",

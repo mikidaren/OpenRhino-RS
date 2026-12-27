@@ -93,7 +93,13 @@ it("disables exact-unsupported menu commands when exactDocument is true while ke
   expect(notifyCurve).not.toHaveBeenCalled();
   expect(renderExact("Curve", ["freeform"])).not.toMatch(/<button[^>]*aria-disabled="true"[^>]*>(?:(?!<\/button>)[\s\S])*?Control Point Curve/);
   expect(renderExact("SubD", ["subdPrimitives"])).toMatch(/aria-disabled="true"[^>]*>[^]*?SubD Box \(Planned\)/);
-  expect(renderExact("Edit")).toMatch(/aria-disabled="true"[^>]*>[^]*?Rebuild \(Planned\)/);
+  const rebuildButton=(renderExact("Edit").match(/<button\b[^>]*>.*?<\/button>/g)??[]).find(b=>b.includes(">Rebuild<"));
+  expect(rebuildButton).toBeDefined();
+  expect(rebuildButton).not.toContain('aria-disabled="true"');
+  const rebuildRun=vi.fn(),rebuildNotify=vi.fn(),rebuild=item("Edit","Rebuild");
+  expect(activateRhinoMenuItem(rebuild,"en",{},rebuildRun,rebuildNotify,isMenuCommandPlanned("Edit","Rebuild",true))).toBe(true);
+  expect(rebuildRun).toHaveBeenCalledWith("Rebuild");
+  expect(rebuildNotify).not.toHaveBeenCalled();
 
   const run = vi.fn(), notify = vi.fn();
   expect(activateRhinoMenuItem(item("Solid", "Torus"), "en", {}, run, notify, true)).toBe(false);
