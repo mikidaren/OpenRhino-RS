@@ -160,7 +160,7 @@ describe("TOMO3D Architecture Surgery Wave 1 budgets", () => {
     // Wave A actual measured ceilings include the trailing empty line;
     // the final targets are App < 2,500 lines and Viewport < 1,500 lines.
     expect(appLines).toBeLessThanOrEqual(6292);
-    expect(vpLines).toBeLessThanOrEqual(2037);
+    expect(vpLines).toBeLessThanOrEqual(1700);
   });
 
   it("keeps lazy chrome, command modules, SKP exchange, and subd.ts out of App.tsx static value imports", () => {

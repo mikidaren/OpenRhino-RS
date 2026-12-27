@@ -302,70 +302,73 @@ fn align_value(curve: &Curve3D, i: usize, anchor: BatchAlignAnchorV2) -> Result<
         BatchAlignAnchorV2::Center => exact_mid(lo, hi)?,
     })
 }
-fn set_pt(curve: &Curve3D, axes: [bool; 3], world: Vec3) -> Result<Curve3D> {
-    if !axes.into_iter().any(|a| a) || !finite(world) {
-        return Err(refusal("SetPt requires selected axes and finite point"));
+#[derive(Clone, Copy)]
+pub(super) struct SetPtProjection {
+    axes: [bool; 3],
+    world: Vec3,
+    basis: [Vec3; 3],
+}
+impl SetPtProjection {
+    pub(super) fn new(axes: [bool; 3], world: Vec3, frame: Plane) -> Result<Self> {
+        if !axes.into_iter().any(|a| a) || !finite(world) {
+            return Err(refusal("SetPt requires selected axes and finite point"));
+        }
+        RigidPlacement::try_from(frame).map_err(BrepV2Error::from)?;
+        Ok(Self { axes, world, basis: [frame.x_axis, frame.y_axis, frame.normal] })
     }
-    let goal = xyz(world);
-    let project = |p: Vec3| {
-        let p = xyz(p);
-        vec(std::array::from_fn(
-            |i| if axes[i] { goal[i] } else { p[i] },
-        ))
-    };
-    Ok(match curve {
-        Curve3D::Line { start, end } => Curve3D::Line {
-            start: project(*start),
-            end: project(*end),
-        },
-        Curve3D::NurbsCurve { curve } => {
-            let mut c = curve.clone();
-            for p in &mut c.control_points {
-                p.pos = project(p.pos);
-            }
-            Curve3D::NurbsCurve { curve: c }
+    pub(super) fn world_axes(self) -> Option<[bool; 3]> {
+        let mut out = [false; 3];
+        for (take, axis) in self.axes.into_iter().zip(self.basis) {
+            if take { out[unit_axis(axis).ok()?] = true; }
         }
-        Curve3D::Circle { frame, radius } => {
-            let i = unit_axis(frame.normal)?;
-            if xyz(frame.x_axis)[i] != 0.
-                || xyz(frame.y_axis)[i] != 0.
-                || axes.iter().enumerate().any(|(j, a)| *a && j != i)
-            {
-                return Err(refusal(
-                    "SetPt cannot flatten analytic circle tangent geometry",
-                ));
-            }
-            let mut f = *frame;
-            f.origin = project(f.origin);
-            Curve3D::Circle {
-                frame: f,
-                radius: *radius,
-            }
+        Some(out)
+    }
+    pub(super) fn point(self, p: Vec3) -> Vec3 {
+        if self.axes == [true; 3] { return self.world; }
+        if let Some(axes) = self.world_axes() {
+            let (p, world) = (xyz(p), xyz(self.world));
+            return vec(std::array::from_fn(|i| if axes[i] { world[i] } else { p[i] }));
         }
-        Curve3D::Arc {
-            frame,
-            radius,
-            angles,
-        } => {
-            let i = unit_axis(frame.normal)?;
-            if xyz(frame.x_axis)[i] != 0.
-                || xyz(frame.y_axis)[i] != 0.
-                || axes.iter().enumerate().any(|(j, a)| *a && j != i)
-            {
-                return Err(refusal(
-                    "SetPt cannot flatten analytic arc tangent geometry",
-                ));
+        // The projection uses point differences, so even a far-away CPlane
+        // origin cancels without first rounding both local coordinates.
+        let delta = self.world - p;
+        self.axes.into_iter().zip(self.basis).filter(|(take, _)| *take)
+            .fold(p, |out, (_, axis)| out + axis * delta.dot(axis))
+    }
+    fn preserves_support(self, frame: Plane) -> bool {
+        self.axes.into_iter().zip(self.basis)
+            .all(|(take, axis)| !take || (axis.dot(frame.x_axis) == 0. && axis.dot(frame.y_axis) == 0.))
+    }
+    fn curve(self, curve: &Curve3D) -> Result<Curve3D> {
+        let mut out = curve.clone();
+        match &mut out {
+            Curve3D::Line { start, end } => {
+                *start = self.point(*start);
+                *end = self.point(*end);
             }
-            let mut f = *frame;
-            f.origin = project(f.origin);
-            Curve3D::Arc {
-                frame: f,
-                radius: *radius,
-                angles: *angles,
+            Curve3D::Circle { frame, .. } | Curve3D::Arc { frame, .. } if self.preserves_support(*frame) => {
+                frame.origin = self.point(frame.origin);
             }
+            Curve3D::NurbsCurve { curve } => {
+                for p in &mut curve.control_points { p.pos = self.point(p.pos); }
+            }
+            Curve3D::Circle { .. } | Curve3D::Arc { .. } => {
+                // An affine projection acts directly on rational poles. Do
+                // not refit samples or reject an analytic curve which can
+                // legitimately become an ellipse or traverse a line.
+                let mut spline = match curve {
+                    Curve3D::Circle { frame, radius } => crate::NurbsCurve::circle_on_plane(*frame, *radius),
+                    Curve3D::Arc { frame, radius, angles } => crate::NurbsCurve::arc_on_plane(
+                        *frame, *radius, angles.min.to_degrees(), angles.max.to_degrees()),
+                    _ => unreachable!(),
+                }.map_err(|e| refusal(&e.to_string()))?;
+                for p in &mut spline.control_points { p.pos = self.point(p.pos); }
+                out = Curve3D::NurbsCurve { curve: spline };
+            }
+            _ => return Err(refusal("unsupported standalone curve kind")),
         }
-        _ => return Err(refusal("unsupported standalone curve kind")),
-    })
+        Ok(out)
+    }
 }
 
 fn batch_affine(op: &BatchTransformV2) -> Result<Affine> {
@@ -407,7 +410,7 @@ fn batch_affine(op: &BatchTransformV2) -> Result<Affine> {
         RotateAngle { .. } | MirrorPlane { .. } | ScaleAxis { .. } | ScalePlane { .. } => {
             Err(refusal("handled by general float affine path"))
         }
-        Align { .. } | AlignAlong { .. } | SetPt { .. } => Err(refusal("requires geometry-specific anchors")),
+        Align { .. } | AlignAlong { .. } | SetPt { .. } | SetPtInFrame { .. } => Err(refusal("requires geometry-specific anchors")),
     }
 }
 
@@ -805,16 +808,10 @@ pub(super) fn transform_batch_point(point: Vec3, op: &BatchTransformV2) -> Resul
             p[axis_index(*world_axis)] = *world_coordinate;
             vec(p)
         }
-        BatchTransformV2::SetPt { axes, world_point } => {
-            if !axes.iter().any(|v| *v) {
-                return Err(refusal("SetPt needs selected axes"));
-            }
-            checked_point(*world_point)?;
-            let (src, dst) = (xyz(point), xyz(*world_point));
-            vec(std::array::from_fn(
-                |i| if axes[i] { dst[i] } else { src[i] },
-            ))
-        }
+        BatchTransformV2::SetPt { axes, world_point } =>
+            SetPtProjection::new(*axes, *world_point, Plane::xy())?.point(point),
+        BatchTransformV2::SetPtInFrame { axes, world_point, frame } =>
+            SetPtProjection::new(*axes, *world_point, *frame)?.point(point),
         _ => {
             if let Some(g) = GeneralAffine::from_scale_op(op)? {
                 match batch_affine(op).and_then(|a| a.point(point)) {
@@ -842,7 +839,8 @@ pub(super) fn transform_batch_curve(curve: &Curve3D, op: &BatchTransformV2) -> R
             Ok(c) => c,
             Err(_) => checked_move_curve(curve, *world_displacement)?,
         },
-        SetPt { axes, world_point } => set_pt(curve, *axes, *world_point)?,
+        SetPt { axes, world_point } => SetPtProjection::new(*axes, *world_point, Plane::xy())?.curve(curve)?,
+        SetPtInFrame { axes, world_point, frame } => SetPtProjection::new(*axes, *world_point, *frame)?.curve(curve)?,
         AlignAlong {world_direction,world_reference,anchor}=>super::session_batch_body::align_direction::Direction::new(*world_direction,*world_reference)?.curve(curve,*anchor)?,
         Align {
             world_axis,
@@ -1188,14 +1186,12 @@ mod tests {
                 max: 2.25
             }
         );
-        assert!(transform_batch_curve(
+        let Curve3D::NurbsCurve { curve: flattened } = transform_batch_curve(
             &a,
-            &BatchTransformV2::SetPt {
-                axes: [true, false, false],
-                world_point: Vec3::zero()
-            }
-        )
-        .is_err());
+            &BatchTransformV2::SetPt { axes: [true, false, false], world_point: Vec3::zero() },
+        ).unwrap() else { panic!("exact projected arc") };
+        assert!(flattened.control_points.iter().all(|p| p.pos.x == 0.));
+        assert!(flattened.control_points.iter().any(|p| p.weight < 1.));
     }
 
     #[test]

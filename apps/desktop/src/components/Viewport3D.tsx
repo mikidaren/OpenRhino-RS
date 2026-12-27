@@ -1,31 +1,26 @@
 import {useAssetViewport,useRenderCamera} from "../tomoAsset/viewport";
-import {passesSelectionFilter,useExactRootSelectionRegistrationV2,type ExactRootSelectionReadRefV2} from "../app/useExactRootSelectionRegistrationV2";
+import { passesSelectionFilter, useExactRootSelectionRegistrationV2 } from "../app/useExactRootSelectionRegistrationV2";
 import {useKernelViewportPresentation} from "../viewport/useKernelViewportPresentation";
 import { createRhinoDirectionLock } from "../viewport/rhinoPointModifiers";
 import {useExactPreviewPresentationV2} from "../viewport/useExactPreviewPresentationV2";
 import {exactSubGripFrameV2} from "../app/exactSubGripFrameV2";
 import type {GripOverlayV2} from "../viewport/exactSubGripDragV2";
 import {exactGripPreviewColorsV2} from "../viewport/exactGripPreviewSceneV2";
-import {canExactGumballExtrudeV2,type ExactGumballExtrudeGestureV2} from "../app/exactGumballExtrudeV2";
-import type {ExactPushPullOptionsV2} from "../app/exactPushPullOptionsV2";
-import { createRhinoCameraGuide } from "../viewport/rhinoCameraGuide";
+import { canExactGumballExtrudeV2 } from "../app/exactGumballExtrudeV2";
+import {startViewportFrames} from "../viewport/viewportFrameLoop";
 import { setQuadPaneSurface } from "../viewport/quadPaneSurface";
-import { listenViewportFocusLoss } from "../viewport/viewportFocusLoss";
+import type {Viewport3DProps,ExactMarqueeSelectionV2} from "../viewport/viewport3DProps";
 import { useViewportSceneResources } from "../viewport/viewportSceneResources";
 import { useViewportEnvironment, listenViewportQuality } from "../viewport/useViewportEnvironment";
 import { useViewportCameraRig, useViewportCameraSignals } from "../viewport/useViewportCameraRig";
-import { useViewportCameraActions,type ViewportCameraActionPort } from "../viewport/viewportCameraActions";
+import { useViewportCameraActions } from "../viewport/viewportCameraActions";
 import { useViewportSceneHost, CAD_DISPLAY_PILOT, cadPilotByRenderer, type ViewportFrameScene } from "../viewport/useViewportSceneHost";
 import type { DownInfo, HoverPick } from "../viewport/viewportPointerPorts";
 import { createViewportPointResolver } from "../viewport/viewportPointResolver";
 import { useViewportPointerFlow } from "../viewport/useViewportPointerFlow";
 import { createGumballGestureSession } from "../viewport/gumballGestureSession";
 import type { FaceDragState, GumballNumericEntry } from "../viewport/gumballGesturePorts";
-import {type ExactGumballCommitV2,type ExactGumballSelectionV2} from "../app/exactGumballInteractionV2";
-import type {ExactCurvePickV2} from "../viewport/kernelReadDisplay";
-import type {KernelDisplayPickV2} from "../app/kernelReadProjectionV2";
 import {exactObjectQuaternionV2,exactPointerScaleFactorV2} from "../viewport/exactInteractionV2";
-import { type KernelViewportBinding, type KernelViewportV2Binding } from "../viewport/kernelReadDisplay";
 import { mountViewportGumball, syncGumballGeometry } from "../viewport/viewportGumballController";
 import { ViewportHeatmapLegend } from "./ViewportHeatmapLegend";
 import { ViewportWholeObjectPaintCue } from "./ViewportWholeObjectPaintCue";
@@ -44,56 +39,30 @@ import { useViewportFileDrop } from "./useViewportFileDrop";
 import { buildKernelViewportResidentV2 } from "../app/kernelViewportV2";
 import type { Pt } from "../core/geometry/math";
 import { type CadReferenceRenderState } from "../viewport/cadReferenceRenderOwner";
-import type { RetainedDxfAssets } from "../cad/retainedDxfArchive";
-import { canLockAxis, type WorldAxis, type SketchAxisLock } from "../viewport/sketchAxis";
+import { canLockAxis, type WorldAxis } from "../viewport/sketchAxis";
 import { type PencilReferenceEdge } from "../viewport/sketchPencilReference";
 import { PointerOwner } from "../viewport/pointerOwner";
 import { subscribeViewportInteractionTransition } from "../rhino/interactionPreference";
-import type { FaceCopyGripLease } from "../viewport/faceCopyGrip";
-import { type SurfaceExtrudeHost, type SurfaceExtrudeLease } from "../viewport/surfaceExtrude";
+import { type SurfaceExtrudeLease } from "../viewport/surfaceExtrude";
 import { canSketchPullReplace } from "../viewport/sketchKeys";
 import { createRectangleRegionPickReceipts } from "../viewport/rectangleRegionPickReceipt";
-import { installSketchPull, type SketchPullHost } from "../viewport/sketchPullInput";
+import { installSketchPull } from "../viewport/sketchPullInput";
 import type { SubDCage } from "../core/geometry/subd";
 import { formatMeasurement, parseModelLength } from "../core/measurement";
-import type { PushPullEdit } from "../app/rhino/pushPullEdit";
 import { createDenseOrbitPass } from "../viewport/denseOrbit";
 import { createPreviewOrbitPass } from "../viewport/previewOrbitPass";
-import { createSettledLodGate } from "../viewport/settledLod";
-import { createCameraSettledCheck } from "../viewport/settledCamera";
 import { createQuadFrameGate } from "../viewport/quadFrameGate";
 import { ExactMeshPass } from "../viewport/exactMeshPass";
-import type { ReferenceImage } from "../core/referenceImage";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import type {
-  ArchObjectProps,
-  CameraPreset,
-  CurveData,
-  DisplayMode,
-  EvaluationResult,
-  GumballMode,
-  GumballTransformDelta,
-  InteractivePreview,
-  InteractiveSessionState, InteractiveViewportPointSource,
-  ModelingAids,
-  RhinoOptionsState,
-  SnapHit,
-  SubObjectSelection,
-  SubDSelectionMode,
-  SubObjectKind,
-  TriMeshData,
-  ViewportLayout
-} from "../types/blueprint";
+import type { CameraPreset, CurveData, DisplayMode, GumballTransformDelta, InteractiveSessionState, RhinoOptionsState, SnapHit, SubObjectSelection, TriMeshData, ViewportLayout } from "../types/blueprint";
 import { DEFAULT_RHINO_OPTIONS } from "../rhino/arch";
 import { FOUR_PRESETS, LIGHT_BACKDROP_MODES } from "../viewport/constants";
 import { WORLD_TOP_CPLANE } from "../viewport/cplane";
 import type { CPlaneState } from "../viewport/cplane";
 import { OSNAP_ORDER, osnapFilterEnabled, projectToContainer } from "../viewport/osnap";
-import {PackedMixedCadHost,type MixedCadHostAuthority} from "../viewport/packedMixedCadHost";
-import type {PackedMixedDxfReceipt} from "../cad/packedMixedDxfReceipt";
+import { PackedMixedCadHost } from "../viewport/packedMixedCadHost";
 import { PackedCadSnapLifecycle,type PackedCadSnapScope } from "../viewport/packedCadSnapLifecycle";
-import type { PackedViewportCadLease } from "../viewport/packedCadViewportProof";
 import type { PackedSnapLease } from "../viewport/packedEndMidSnap";
 import type { SnapCandidate, SnapSegment } from "../viewport/osnap";
 import type { GumballSnapshot } from "../viewport/gumball";
@@ -106,16 +75,14 @@ import { syncModelGeometry, syncAnalysisOverlays, syncSceneLights, syncOsnapCand
 import { CurveDisplayPrefix } from "../viewport/curveDisplayPrefix";
 import {  idleCurveSelectionStamp } from "../viewport/idleCurveSelection";
 import type { SceneLight } from "../viewport/lights";
-import type { UvMappingMode } from "../viewport/uvMapping";
 import { DraftingLayer } from "../viewport/draftingLayer";
 import { annotationAnchorPosition } from "../viewport/drafting";
 import type { DraftingAnnotation } from "../viewport/drafting";
-import { applySceneLodAndCulling, loadGraphicsQuality, cloudDriftSpeed } from "../viewport/graphicsQuality";
+import { loadGraphicsQuality } from "../viewport/graphicsQuality";
 import type { GraphicsQualitySettings } from "../viewport/graphicsQuality";
 import {
   DEFAULT_ANALYSIS_OVERLAYS
 } from "../viewport/analysisModes";
-import type { AnalysisOverlayState } from "../viewport/analysisModes";
 import type { PaneState } from "../viewport/cameraController";
 import {
   modelRayAt as pickModelRayAt,
@@ -133,14 +100,10 @@ import {
   type ViewportPickHost
 } from "../viewport/viewportPicking";
 import { type FrontHit } from "../viewport/frontContextHit";
-import { loadCadPilotSlot, type CadPilotSlot } from "../viewport/cadPilotSlot";
-import { type ViewportContextPosition } from "../viewport/viewportContext";
-import { type InteractionProfile } from "../viewport/interactionProfile";
-import { sketchUpTrayBackground } from "../viewport/sketchUpTrayAppearance";
+import { type CadPilotSlot } from "../viewport/cadPilotSlot";
 import { computeMarqueeCurveSelection as computeMarqueeCurveSelectionCore, computeMarqueeMeshSelection } from "../viewport/marqueeSelect";
 import { paintMarqueeOverlay } from "../viewport/marqueeOverlay";
-import { createMarqueeSkyClock } from "../viewport/marqueeSkyClock";
-import type { MarqueeState, PhysicalEdgePick } from "../viewport/marqueeSelect";
+import type { MarqueeState } from "../viewport/marqueeSelect";
 import {
   GRIP_ACTIVE_COLOR,
   GRIP_COLOR,
@@ -156,166 +119,8 @@ import type { SelectionFilterState } from "./SelectionFilterBar";
 export {passesSelectionFilter} from "../app/useExactRootSelectionRegistrationV2";
 export { isSupportedCadFilename } from "../viewport/studioEnv";
 
-/* ------------------------------------------------------------------ */
-/* Contract props (rhino-ui-contract.md section 6)                     */
-/* ------------------------------------------------------------------ */
-export type ExactMarqueeSelectionV2=import("../viewport/kernelReadDisplay").ExactMarqueeSelectionV2;
-export interface Viewport3DProps {
-  viewportDirectionLockRef?: MutableRefObject<(() => boolean) | null>;
-  exactGumballSelectionV2?:ExactGumballSelectionV2;
-  exactSubPickV2?:import("../app/kernelReadProjectionV2").KernelDisplayPickV2;
-  onBeginExactExtrudeV2?:(selection:ExactGumballSelectionV2,axis:[number,number,number])=>ExactGumballExtrudeGestureV2|undefined;
-  onBeginExactSubGripV2?:(pick:NonNullable<Viewport3DProps["exactSubPickV2"]>,axis:[number,number,number])=>import("../viewport/sketchPullInput").SketchPullV2Lease|undefined;
-  onExtractExactSubobjectV2?:(pick:NonNullable<Viewport3DProps["exactSubPickV2"]>,worldDisplacement:[number,number,number])=>void;
-  onTransformExactSubobjectV2?:(pick:NonNullable<Viewport3DProps["exactSubPickV2"]>,delta:GumballTransformDelta)=>void;
-  exactMarqueeSelectionV2?:ExactMarqueeSelectionV2;
-  onBeginExactGumballV2?:ExactGumballCommitV2;
-  onExactMarquee?:(hits:ExactMarqueeSelectionV2, mode:"replace"|"add"|"toggle"|"remove")=>void;
-  kernelRead?:KernelViewportBinding;
-  kernelViewportV2?:KernelViewportV2Binding;
-  readExactRootSelectionRef?:ExactRootSelectionReadRefV2;
-  exactUnionPreviewV2?:import("../viewport/exactUnionReplacementSceneV2").ExactUnionReplacementV2;
-  exactOutputPreviewV2?:import("../viewport/exactOutputsPreviewSceneV2").ExactOutputPresentationV2;
-  exactSolidPreviewV2?:Readonly<{cache:import("../app/kernelReadProjectionV2").KernelRenderCacheV2;rendered:()=>void}>;
-  exactSelectionIntentV2?:"body"|"subObject";
-  exactSubObjectsV2?:readonly import("../app/kernelReadProjectionV2").KernelDisplayPickV2[];
-  exactSelectionV2?: import("../app/kernelReadProjectionV2").KernelDisplayPickV2;
-  interactionProfile?: InteractionProfile;
-  sketchPull?: SketchPullHost;
-  bindSketchPullViewport?: (start: ((options?:ExactPushPullOptionsV2) => boolean) | null) => void;
-  documentRevision?: number;
-  readPackedDxfProofLease?:()=>PackedViewportCadLease|null;
-  packedMixedDxfSource?:{receipt:PackedMixedDxfReceipt;read:()=>MixedCadHostAuthority|null};
-  axisLock: MutableRefObject<SketchAxisLock | null>;
-  wallCut?: import("../app/rhino/wallHole").WallCut;
-  result: EvaluationResult | null;
-  // Exact authored array only in documents free of block, group, history and SubD owners.
-  exactOrigins?: ReadonlyMap<string,[number,number,number]>;
-  /** Validated read-only assets; intentionally outside authored model records. */
-  cadLineReferences?: RetainedDxfAssets;
-  nativeDwgReference?: import("../viewport/nativeDwgReferenceOverlay").NativeDwgOverlayView;
-  standaloneScene?: readonly TriMeshData[];
-  extraMeshes?: TriMeshData[];
-  extraCurves?: CurveData[];
-  referenceImages?: readonly ReferenceImage[];
-  focusReference?: { seq: number; image: ReferenceImage };
-  displayMode: DisplayMode;
-  cameraPreset: CameraPreset;
-  sceneVisibility?:import('../scenes/model').Visibility;
-  assetContext?:import("../tomoAsset/workspace").Context;
-  renderCamera?:MutableRefObject<import("../render/studio").CameraSource|null>;
-  cameraActionRef?: MutableRefObject<ViewportCameraActionPort|null>; onFocalLengthChange?: (mm:number|null)=>void;
-  viewportLayout: ViewportLayout;
-  showRhinoCameraGuide?:boolean;
-  hiddenMeshIds?: string[];
-  lockedMeshIds?: string[];
-  selectedMeshIds?: string[];
-  selectedCurveIds?: string[];
-  hiddenCurveIds?: string[];
-  lockedCurveIds?: string[];
-  aids: ModelingAids;
-  /* Active construction plane: grid orientation, cursor picking plane. */
-  cplane?: CPlaneState;
-  fitSignal?: number;
-  importBounds?: import("../cad/importArrival").ImportBounds;
-  fitSelectedSignal?: number;
-  onDisplayModeChange?: (mode: DisplayMode) => void;
-  onCameraPresetChange?: (preset: CameraPreset) => void;
-  onViewportLayoutChange?: (layout: ViewportLayout) => void;
-  onActiveModelPaneChange?: (preset:CameraPreset)=>void;
-  onPickMixedGroup?: (id: string, mode: "replace" | "add" | "toggle" | "remove") => boolean; blueprintPreviewPick?: {ids: ReadonlySet<string>; pick(id:string):void};
-  onSampleMeshAppearance?: (id: string | null, face?:import("../app/kernelReadProjectionV2").KernelDisplayPickV2) => void;
-  paintingWholeObject?: boolean;
-  paintingFace?:boolean;
-  onSelectMeshes?: (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => void;
-  onSelectCurves?: (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => void;
-  onRepeatLastCommand?: () => void;
-  onOpenViewportMenu?: (position:ViewportContextPosition, hit?:FrontHit) => void;
-  onOpenMmbPopup?: (pos: { x: number; y: number }) => void;
-  onCursorMove?: (pos: [number, number, number]) => void;
-  blockAxisDeg?: number;
-  selectedOrganization?: string;
-  onBeginDirectOrdinaryCopy?: (id:string)=>import("../app/directOrdinaryCopy").DirectOrdinaryCopyLease|undefined;
-  onBeginBlockGumball?: (ids:string[])=>((delta:GumballTransformDelta)=>boolean|undefined)|undefined;
-  onGumballTransform?: (ids: string[], delta: GumballTransformDelta) => void;
-  onGumballTransformCurves?: (ids: string[], delta: GumballTransformDelta) => void;
-  onGumballModeChange?: (mode: GumballMode) => void;
-  /* U1c: Rhino Gumball extrude-dot commit (curve / planar surface extrusion
-     along the gumball +Z/normal axis; wired by App in U1e). */
-  onGumballExtrude?: (distance: number, axis: [number, number, number]) => void;
-  surfaceExtrude?: SurfaceExtrudeHost | null;
-  language?: "en" | "zh-CN";
-  interactiveSession?: InteractiveSessionState | null;
-  interactivePreview?: InteractivePreview | null;
-  onViewportPickPoint?: (point: [number, number, number], snap: SnapHit | null, curveId?: string, source?:InteractiveViewportPointSource) => void;
-  onViewportHoverPoint?: (point: [number, number, number], snap: SnapHit | null) => void;
-  onInteractiveFinish?: () => void;
-  onInteractiveCancel?: () => void;
-  /* Phase 4: architectural props, live Rhino options, sub-objects, capture */
-  archPropsMap?: Record<string, ArchObjectProps>;
-  options?: RhinoOptionsState;
-  subObjectSelection?: SubObjectSelection | null;
-  subdCages?: ReadonlyMap<string, SubDCage>;
-  nativeSubDSelection?: readonly SubObjectSelection[];
-  physicalEdgeSelection?: readonly PhysicalEdgePick[];
-  onSelectComponentEdges?: (physical: PhysicalEdgePick[], subd: SubObjectSelection[]) => void;
-  subdSelectionMode?: SubDSelectionMode;
-  subdPostSelectKind?: SubObjectKind | null;
-  onSelectSubObject?: (sub: SubObjectSelection | null, subtract?: boolean, ctrl?: boolean) => void;
-  onBeginPushPull?: (sub: SubObjectSelection, extrude: boolean, hit: TriMeshData) => PushPullEdit | undefined;
-  onBeginFaceCopy?: (face: SubObjectSelection, source: TriMeshData) => FaceCopyGripLease | null;
-  onSubObjectPushPullDrag?: (edit: PushPullEdit, distance: number, extrudeWalls: boolean) => void;
-  captureSignal?: number;
-  onCapturedImage?: (dataUrl: string) => void;
-  /* Wave L3: Rhino 9 `PointsOn` grips, live `ClippingPlane` cut, `Turntable` */
-  pointsOn?: boolean;
-  subdControlPoints?: Record<string, [number, number, number][]>;
-  onMoveControlPoint?: (targetKind: "curve" | "subd", targetId: string, pointIndex: number, pos: [number, number, number], firstMove?: boolean) => void;
-  clippingPlane?: ClippingPlaneConfig;
-  onChangeClippingPlane?: (next: ClippingPlaneConfig) => void;
-  /* Wave R8-1B: Rhino 8 named clipping sections (+ live linked drawings) */
-  clippingSections?: ClippingSectionState[];
-  turntable?: boolean;
-  /* Wave P: Rhino 9 `NamedView` camera bookmark capture/restore bridge */
-  captureCameraRef?: MutableRefObject<(() => { position: [number, number, number]; target: [number, number, number] } | null) | null>;
-  restoreCameraSignal?: { seq: number; position: [number, number, number]; target: [number, number, number] } | null;
-  /* Wave R6-4c: CurvatureGraph / Dir / ShowEdges analysis overlays */
-  analysisOverlays?: AnalysisOverlayState;
-  /* Wave R6-6B1: Rhino 6 scene lights + UV texture mapping */
-  sceneLights?: SceneLight[];
-  selectedLightId?: string | null;
-  selectedAnnotationId?: string | null;
-  onSelectLight?: (lightId: string | null) => void;
-  onSelectAnnotation?: (annotationId: string | null) => void;
-  onMoveLight?: (lightId: string, delta: [number, number, number]) => void;
-  onMoveAnnotation?: (annotationId: string, delta: [number, number, number]) => void;
-  uvMappings?: Record<string, UvMappingMode>;
-  mappingWidgetVisible?: boolean;
-  /** Drafting annotations (dimensions, leaders, text, hatch, ...) rendered over the model. */
-  annotations?: DraftingAnnotation[];
-  /* Q-9B: live Rhino 9 SmartTrack 3D guides. Defaults to `aids.smartTrack`
-     when omitted; App passes the status-bar toggle state explicitly. */
-  smartTrackEnabled?: boolean;
-  /* Q-13B: Rhino 9 Selection Filter — when enabled, click/marquee picking
-     only returns object kinds whose toggle is on. Omitted = unrestricted. */
-  selectionFilter?: SelectionFilterState;
-  /* Q-10B: files dropped on the viewport (9 CAD formats, pre-filtered by
-     Viewport3D); App routes them through the lazy cadIoImport importer. */
-  onImportDroppedFiles?: (files: File[], originalCount?: number) => void | Promise<void>;
-  /* Q-22B: group/block double-click edit — hit id (or null for empty
-     space) on canvas dblclick, meshes dimmed outside the edit context,
-     and the top-center "Editing <label>" pill. */
-  onDoubleClickAnnotation?: (id: string) => boolean;
-  onDoubleClickMesh?: (hitMeshId: string | null) => void;
-  dimmedMeshIds?: string[];
-  editingGroupLabel?: string | null;
-  onExitGroupEdit?: () => void;
-}
+export type {Viewport3DProps,ExactMarqueeSelectionV2} from "../viewport/viewport3DProps";
 
-
-/* ================================================================== */
-/* Viewport3D                                                          */
-/* ================================================================== */
 const EMPTY: never[] = [];
 
 export default function Viewport3D({
@@ -1230,308 +1035,17 @@ export default function Viewport3D({
     startFrames,
   });
 
-  function startFrames({ mount, renderer, scene, model, panes, gumball, sunOrbit, pilotSlot, firstGumballPaint, gumballShaders }: ViewportFrameScene) {
-    /* --- render loop: ONE renderer, scissor-tested panes --- */
-    let raf = 0;
-    let lastFrameTime = performance.now();
-    const cameraGuide=createRhinoCameraGuide(scene);
-    let lastOrbiting = orbitingRef.current;
-    const takeLod = createSettledLodGate();
-    const cameraSettled = createCameraSettledCheck();
-    let lodFrame = 0;
-    let lodLastMs = 0;
-    let lodSettling = false;
-    /* Orbit-perf guard: while the camera orbits, the full-model LOD walk
-       (below) is deferred — a transient dip like dynamic resolution —
-       and runs on the first post-orbit frame, so the settled view
-       matches the eager path. */
-    let lodPendingAfterOrbit = false;
-    const removeFocusListeners = listenViewportFocusLoss(window, document, () => {
-      if (pointerOwner.mode === "dragging") cancelHandleDrag();
-      else if (pointerOwner.cancel("canvas")) {
-        downInfoRef.current = null;
-        ctrlDollyRef.current = null;
-        finishGripDrag();
-        setMarquee(null);
-        updateControlsEnabled();
-      }
-    }, orbitingRef, () => { lodPendingAfterOrbit = true; }, quadFrames.invalidate);
-    /* Reused scratch objects for the turntable / cloud-dome math below. */
-    const turntableOffset = new THREE.Vector3();
-    const turntableSpherical = new THREE.Spherical();
-    const turntablePos = new THREE.Vector3();
-    const cloudSunDir = new THREE.Vector3();
-    const marqueeSkyTime = createMarqueeSkyClock();
-    const marqueeSkyCameraSettled = createCameraSettledCheck();
-    /* Per-pane gumball refresh: update() rebases scale/billboards for
-       the given camera, so it must run for every rendered pane. */
-    const updateGumballForCamera = (camera: THREE.PerspectiveCamera | THREE.OrthographicCamera) => {
-      gumballRef.current?.update(camera);
-      sceneRef.current?.userData.assetGumball?.update(camera);
-    };
-    const loop = () => {
-      raf = requestAnimationFrame(loop);
-      const now = performance.now();
-      const dt = Math.min(Math.max((now - lastFrameTime) / 1000, 0), 0.1);
-      lastFrameTime = now;
-      const w = mount.clientWidth || 1;
-      const h = mount.clientHeight || 1;
-      const active = panes.get(activePaneRef.current);
-      previewOrbit.current?.update(orbitingRef.current, selectedRef.current);
-      if (orbitingRef.current !== lastOrbiting) {
-        lastOrbiting = orbitingRef.current;
-        applyEffectivePixelRatio(renderer);
-        if (lastOrbiting) {
-          /* Orbit start: defer the LOD walk until the first post-orbit
-             frame (below). Shadow-map behavior is untouched, so there
-             is no frozen state to restore if an orbit-end is missed. */
-          lodPendingAfterOrbit = true;
-        }
-      }
-      /* Turntable: smooth perspective azimuth orbit (~0.24 rad/s, dt-based),
-         paused while the user drags the camera / gumball / a PointsOn grip. */
-      if (
-        turntableRef.current &&
-        !gumballDraggingRef.current &&
-        !gripDragRef.current &&
-        !ctrlDollyRef.current &&
-        !downInfoRef.current
-      ) {
-        const persp = panes.get("perspective");
-        if (persp && persp.camera instanceof THREE.PerspectiveCamera) {
-          const offset = turntableOffset.copy(persp.camera.position).sub(persp.target);
-          if (offset.lengthSq() > 1e-12) {
-            const spherical = turntableSpherical.setFromVector3(offset);
-            spherical.theta += 0.24 * dt;
-            persp.camera.position.copy(persp.target).add(turntablePos.setFromSpherical(spherical));
-            persp.camera.lookAt(persp.target);
-            persp.controls.target.copy(persp.target);
-          }
-        }
-      }
-      if (active && !gumballDraggingRef.current && !(downInfoRef.current?.button === 0 && !downInfoRef.current.orbitRecords)) active.controls.update();
-
-      const down = downInfoRef.current;
-      const domOnlyMarquee = !!down?.domOnlyMarquee && canPaintOnlyMarquee(down);
-      // Preserve the decorative sky only when the camera is independently
-      // settled. Damping/dolly, tools and other live work keep their own
-      // render signals; pausing this clock does not pause the renderer.
-      const canPauseSky = domOnlyMarquee && !lodPendingAfterOrbit && !!active &&
-        marqueeSkyCameraSettled(active.camera);
-      /* Wave P-4H2: volumetric cloud dome follows the active camera. */
-      const dome = cloudDomeRef.current;
-      let driftingClouds = false;
-      if (dome) {
-        const q = gfxQualityRef.current;
-        // Zero is the slider's static sky, not a missing legacy preference.
-        const speed = cloudDriftSpeed(q.cloudSpeed);
-        const mode = displayModeRef.current;
-        const trayColor = sketchUpTrayBackground(optionsRef.current,interactionProfileRef.current,mode);
-        const showClouds = !sceneRef.current?.userData.hdri && !trayColor && q.volumetricClouds &&
-          (mode === "rendered" || mode === "concept" || mode === "shaded");
-        dome.mesh.visible = showClouds;
-        const pauseSky = showClouds && speed > 0 && canPauseSky;
-        const skyTime = marqueeSkyTime(now, pauseSky);
-        driftingClouds = showClouds && speed > 0 && !pauseSky;
-        if (showClouds && active && !pauseSky) {
-          const sunDir = keyLightRef.current
-            ? cloudSunDir.copy(keyLightRef.current.position).normalize()
-            : cloudSunDir.set(0.45, -0.35, 0.82);
-          dome.update({
-            elapsedSec: (skyTime / 1000) * speed,
-            sunDirection: sunDir,
-            coverage: q.cloudCoverage,
-            speed,
-            cameraPos: active.camera.position,
-            skyStyle: mode === "concept" ? "concept" : "day",
-          });
-        }
-      }
-
-      // Leave RAF + controls running. Reuse the preserved image only for a
-      // settled, unattended single view or the existing static quad composite.
-      const live = driftingClouds || !!turntableRef.current ||
-        orbitingRef.current || lodPendingAfterOrbit || gumballDraggingRef.current ||
-        !!gripDragRef.current || !!ctrlDollyRef.current || (!!down && !domOnlyMarquee) || !!sessionRef.current;
-      // One selected mesh among ordinary opaque Shaded meshes. orbitEdge excludes anchored,
-      // preview, locked and preset-material meshes. Selection changes invalidate
-      // via the React effect; canvas capture wakes hover even over a handle.
-      const settledHandles = !gumball.dragging && !gumballCenterDragRef.current &&
-        !gumballNumericRef.current && !subObjectDragRef.current.edit && !faceMask.current;
-      const idleSelection = gumball.root.visible && settledHandles && selectedRef.current.length === 1 &&
-        idleMeshIds.current?.has(selectedRef.current[0]) && !curveRecordsRef.current.length;
-      // Curve count is not activity. Reuse a settled frame only when this
-      // exact, already-painted standalone Line/Arc selection was certified.
-      const idleCurves = settledHandles && !selectedRef.current.length &&
-        appliedIdleCurveSelection.current === selectedCurveRef.current &&
-        !previewGroupRef.current?.children.length && previewFrame.current === null;
-      const frame = quadFrames.take(now, live || (layoutRef.current !== "4view" && (
-        (displayModeRef.current !== "shaded" && displayModeRef.current !== "wireframe") ||
-        !active || active.preset !== cameraPresetRef.current || (!!selectedRef.current.length && !idleSelection) ||
-        (!!selectedCurveRef.current.length && !idleCurves) || !!selectedLightIdRef.current || !!selectedAnnotationIdRef.current ||
-        !!auxDragRef.current || !!gumballSnapshotRef.current || !!subObjectRef.current || !!pointsOnRef.current ||
-        !cameraSettled(active.camera) // Pointer events already invalidate the preserved frame in quadFrames.listen.
-      )));
-      // A selection/model edit can land inside the LOD throttle window.
-      // Allow one final pass when that window closes before staying idle.
-      if (frame === "skip" && (!lodSettling || now - lodLastMs <= 120)) return;
-      lodSettling = frame === "wake";
-
-      /* Wave P-4H2: distance/screen-space LOD + small-feature culling,
-         throttled to ~8 frames / 120ms so it costs nothing per frame.
-         Orbit-perf: that pass traverses every model object and forces a
-         matrix-world update, so while the user is orbiting it is deferred
-         wholesale (pending flag) and runs once on the first post-orbit
-         frame at the settled camera — same function, same camera, and a
-         fresh selection set from the live selection ref, hence identical
-         final visibility and shadows. */
-      lodFrame += 1;
-      if (modelRef.current && active && (lodPendingAfterOrbit || lodFrame % 8 === 0 || now - lodLastMs > 120)) {
-        if (orbitingRef.current) {
-          lodPendingAfterOrbit = true;
-        } else {
-          // The LOD cache is independent of the preserved frame gate.
-          // A model rebuild rotates this token; a drag invalidates it.
-          const settledKey = layoutRef.current !== "4view" && !lodPendingAfterOrbit &&
-            !selectedRef.current.length && !selectedCurveRef.current.length &&
-            !gumballDraggingRef.current && !gumballSnapshotRef.current &&
-            !sessionRef.current && !gripDragRef.current && !ctrlDollyRef.current &&
-            !downInfoRef.current && !turntableRef.current && !dome?.mesh.visible
-            ? staticOrbitKey.current : undefined;
-          lodPendingAfterOrbit = false;
-          lodLastMs = now;
-          lodSettling = false;
-          const quadViews = layoutRef.current === "4view" ? FOUR_PRESETS.flatMap(preset => {
-            const pane = panes.get(preset);
-            if (!pane) return [];
-            return [{ camera: pane.camera, viewportHeightPx: paneRectForPreset(preset, w, h).height }];
-          }) : [];
-          const lodCamera = quadViews[0]?.camera ?? active.camera;
-          const lodHeight = quadViews[0]?.viewportHeightPx ?? h;
-          if (takeLod(now, settledKey, lodCamera, lodHeight, gfxQualityRef.current)) {
-            // LOD owns normal visibility. Preserve its latest decision behind
-            // the candidate shell without ever drawing both at once.
-            faceMask.current?.restore();
-            applySceneLodAndCulling(
-              modelRef.current,
-              lodCamera,
-              lodHeight,
-              gfxQualityRef.current,
-              new Set(selectedRef.current),
-              quadViews.slice(1),
-            );
-            faceMask.current?.hide();
-          }
-        }
-      }
-
-      const staticKey = orbitingRef.current && !gumballDraggingRef.current &&
-        !gumballSnapshotRef.current && !selectedRef.current.length && !selectedCurveRef.current.length
-        ? staticOrbitKey.current : undefined;
-      const repaintGizmo=firstGumballPaint.draw(gumball.root,exactUi.current.exactGumballSelectionV2?.selection.targets[0]?.id,prepareGizmo=>{
-      if (layoutRef.current !== "4view") {
-        const pane = panes.get(cameraPresetRef.current) ?? active;
-        if (!pane) return false;
-        prepareGizmo(()=>updateGumballForCamera(pane.camera));
-        renderer.setScissorTest(false);
-        renderer.setViewport(0, 0, w, h);
-        const drawPilot=CAD_DISPLAY_PILOT&&pilotSlot?()=>{
-          if(pilotSlot.state!=="retired"){
-            // One certified subset of ordinary scenes. This is never the
-            // offscreen capture, four views, hit testing, or an edit pass.
-            const top=pilotSlot.allowed&&pilotSlot.ordinaryAnnotations&&pane.preset==="top"&&
-              cameraPresetRef.current==="top"&&active?.preset==="top"&&
-              (displayModeRef.current==="wireframe"||displayModeRef.current==="shaded")&&settledHandles&&
-              !selectedRef.current.length&&!gumballSnapshotRef.current&&!auxDragRef.current&&!subObjectRef.current&&
-              !pointsOnRef.current&&!selectedLightIdRef.current&&!selectedAnnotationIdRef.current&&
-              !clippingPlaneRef.current?.enabled&&!clippingSectionsRef.current?.some(section=>section.enabled)&&
-              !previewGroupRef.current?.children.length&&previewFrame.current===null;
-            // The previously verified trusted Rhino Top RMB receipt protects
-            // curves only. Text stays native for every moving-camera frame.
-            const pan=top&&down?.selectedCadTopPan&&down.navigationDragged&&down.orbitRecords===recordsRef.current&&
-              !down.sunOrbitInterrupted&&pointerOwner.mode==="orbiting"&&orbitingRef.current&&
-              interactionProfileRef.current==="rhino"&&active?.controls.enabled&&active.controls.enablePan&&
-              !down.sessionAtDown&&!sessionRef.current&&!driftingClouds&&!turntableRef.current&&
-              !ctrlDollyRef.current&&!gripDragRef.current&&!gumballDraggingRef.current&&!gumballRef.current?.dragging;
-            const still=top&&!live&&!down;
-            const curves=!!(pilotSlot.curveSource&&(still||pan)&&
-              selectedCurveRef.current.length===pilotSlot.curveSource.records.length);
-            const text=!!(still&&draftingLayer.group&&annotationsRef.current.length>=512);
-            if(!pilotSlot.pilot&&(curves||text))
-              loadCadPilotSlot(pilotSlot,()=>import("../viewport/cadDisplayPilot"),quadFrames.invalidate);
-            const pilot=pilotSlot.pilot;
-            if(pilot){
-              if(!text)pilot.text.dispose(); // avoid holding stale/source or moving-view copies
-              if(curves||text){
-                const ordinary=()=>renderer.render(scene,pane.camera);
-                const drawText=text?()=>pilot.text.render(renderer,scene,pane.camera,draftingLayer.group??undefined,
-                  true,selectedAnnotationIdRef.current,ordinary):ordinary;
-                if(curves)pilot.curves.render(scene,pane.camera,selectedCurveRef.current,drawText);
-                else drawText();
-                return true;
-              }
-            }
-          }
-          return false;
-        }:undefined;
-        const draw = (key?: object) => {
-          if (key) model.renderViews([pane.camera], camera => renderer.render(scene, camera), key);
-          else if (!CAD_DISPLAY_PILOT||!drawPilot?.()) renderer.render(scene, pane.camera);
-        };
-        const down = downInfoRef.current, pass = denseOrbit.current;
-        if (pass && orbitingRef.current && down?.navigationDragged && down.orbitRecords === recordsRef.current &&
-            down.pane === "perspective" && pane.camera instanceof THREE.PerspectiveCamera &&
-            displayModeRef.current === "shaded" && gfxQualityRef.current.lodEnabled &&
-            !down.interactive && !sessionRef.current && !gripDragRef.current && !ctrlDollyRef.current &&
-            !gumballDraggingRef.current && !gumballSnapshotRef.current && !turntableRef.current &&
-            !subObjectRef.current && !pointsOnRef.current && !clippingPlaneRef.current?.enabled &&
-            !clippingSectionsRef.current?.some(section => section.enabled)) {
-          // Mesh selection changes materials and edge visibility, not transforms.
-          // This dense orbit excludes live edits; the Gumball is a scene sibling.
-          const key = selectedCurveRef.current.length ? undefined : staticOrbitKey.current;
-          const sun = keyLightRef.current;
-          const view = pane.camera;
-          const stableSun = staticKey && sun && sunOrbitModel.current && down.interactionProfile === "rhino" &&
-            interactionProfileRef.current === "rhino" && down.button === 2 && !down.sunOrbitInterrupted &&
-            !sceneLightsRef.current?.length && !faceMask.current && previewFrame.current === null &&
-            renderer.shadowMap.enabled && renderer.shadowMap.autoUpdate && !renderer.shadowMap.needsUpdate &&
-            renderer.shadowMap.type === THREE.PCFSoftShadowMap;
-          pass(view, h, gfxQualityRef.current.lodEdgeCullPx, selectedRef.current, () =>
-            sunOrbit.render(stableSun ? { key:staticKey, camera:view, sun, model, records:recordsRef.current } : undefined,
-              () => draw(key)));
-        } else {
-          sunOrbit.invalidate();
-          if(sessionRef.current?.exactPencilReset&&kernelDisplayRef.current)kernelDisplayRef.current.pencilBatch.draw(()=>draw(staticKey));
-          else draw(staticKey);
-        }
-      } else {
-        if(CAD_DISPLAY_PILOT)pilotSlot?.pilot?.text.dispose();
-        sunOrbit.invalidate();
-        renderer.setScissorTest(true);
-        let drew=false;
-        const perspective=panes.get("perspective");
-        cameraGuide.prepare(showCameraGuideRef.current,perspective?.camera,perspective?.target);
-        model.renderViews(FOUR_PRESETS, (preset) => {
-          const pane = panes.get(preset);
-          if (!pane) return;
-          drew=true;
-          setQuadPaneSurface(renderer, preset);
-          prepareGizmo(()=>updateGumballForCamera(pane.camera));
-          cameraGuide.draw(preset,()=>renderer.render(scene,pane.camera));
-        }, staticKey);
-        renderer.setScissorTest(false);
-        return drew;
-      }
-      return true;
-      });
-      if(repaintGizmo)quadFrames.invalidate();
-      if(active&&aidsRef.current.gumball&&mount.clientWidth>0&&mount.clientHeight>0)gumballShaders.afterDraw(active.camera);
-    };
-    loop();
-    return {
-      stop() { cancelAnimationFrame(raf); cameraGuide.dispose(); },
-      removeFocusListeners,
-    };
+  function startFrames(frame:ViewportFrameScene) {
+    return startViewportFrames(frame,{
+      orbitingRef,pointerOwner,cancelHandleDrag,downInfoRef,ctrlDollyRef,finishGripDrag,setMarquee,updateControlsEnabled,
+      quadFrames,gumballRef,sceneRef,activePaneRef,previewOrbit,selectedRef,applyEffectivePixelRatio,turntableRef,
+      gumballDraggingRef,gripDragRef,canPaintOnlyMarquee,cloudDomeRef,gfxQualityRef,displayModeRef,optionsRef,
+      interactionProfileRef,keyLightRef,sessionRef,gumballCenterDragRef,gumballNumericRef,subObjectDragRef,faceMask,
+      idleMeshIds,curveRecordsRef,appliedIdleCurveSelection,selectedCurveRef,previewGroupRef,previewFrame,layoutRef,
+      cameraPresetRef,selectedLightIdRef,selectedAnnotationIdRef,auxDragRef,gumballSnapshotRef,subObjectRef,pointsOnRef,
+      modelRef,staticOrbitKey,paneRectForPreset,exactUi,clippingPlaneRef,clippingSectionsRef,recordsRef,draftingLayer,
+      annotationsRef,denseOrbit,sunOrbitModel,sceneLightsRef,showCameraGuideRef,aidsRef,kernelDisplayRef
+    });
   }
   /* ================================================================== */
   /* Keep single-key tool shortcuts local to the model canvas.         */

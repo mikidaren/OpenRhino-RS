@@ -1,0 +1,74 @@
+import {afterEach,expect,it,vi} from "vitest";
+import * as THREE from "three";
+import {DEFAULT_AIDS} from "../app/constants";
+import {DEFAULT_RHINO_OPTIONS} from "../rhino/arch";
+import {QUALITY_PRESETS} from "./graphicsQuality";
+import {createViewportSceneResources} from "./viewportSceneResources";
+import {createQuadFrameGate} from "./quadFrameGate";
+import {createGumballFirstPaintGate} from "./gumballFirstPaint";
+import {DraftingLayer} from "./draftingLayer";
+import {PointerOwner} from "./pointerOwner";
+import {FOUR_PRESETS} from "./constants";
+import {startViewportFrames,type ViewportFrameLoopPorts} from "./viewportFrameLoop";
+import type {ViewportFrameScene} from "./useViewportSceneHost";
+import type {DownInfo} from "./viewportPointerPorts";
+
+const ref=<T>(current:T)=>({current});
+afterEach(()=>vi.unstubAllGlobals());
+function fixture(layout:"single"|"4view"){
+  const windowTarget=new EventTarget(),documentTarget=Object.assign(new EventTarget(),{visibilityState:"visible"});
+  const scheduled=vi.fn(()=>17),cancelled=vi.fn();
+  vi.stubGlobal("window",windowTarget);vi.stubGlobal("document",documentTarget);
+  vi.stubGlobal("requestAnimationFrame",scheduled);vi.stubGlobal("cancelAnimationFrame",cancelled);
+  const resources=createViewportSceneResources(),scene=new THREE.Scene();resources.sceneRef.current=scene;
+  const perspective=new THREE.PerspectiveCamera(48,1,0.1,100);perspective.position.set(6,-9,7);perspective.lookAt(0,0,0);
+  const cameras=new Map(FOUR_PRESETS.map(preset=>[preset,preset==="perspective"?perspective:new THREE.OrthographicCamera(-4,4,4,-4)]));
+  const controls=vi.fn(),panes=new Map([...cameras].map(([preset,camera])=>[preset,{preset,camera,controls:{update:controls},target:new THREE.Vector3(),viewHeight:8}]));
+  const renderer={setScissorTest:vi.fn(),setViewport:vi.fn(),setScissor:vi.fn(),render:vi.fn(),getPixelRatio:()=>1,domElement:{width:800,height:600}};
+  const model={renderViews:(views:readonly unknown[],draw:(view:unknown)=>void)=>views.forEach(draw)};
+  const pointerOwner=new PointerOwner(),finishGripDrag=vi.fn(),setMarquee=vi.fn(),updateControlsEnabled=vi.fn();
+  const ports:ViewportFrameLoopPorts={...resources,pointerOwner,cancelHandleDrag:vi.fn(()=>true),downInfoRef:ref<DownInfo|null>(null),
+    ctrlDollyRef:ref(null),finishGripDrag,setMarquee,updateControlsEnabled,quadFrames:createQuadFrameGate(),activePaneRef:ref("perspective"),
+    previewOrbit:ref(null),selectedRef:ref([]),applyEffectivePixelRatio:vi.fn(),turntableRef:ref(false),gumballDraggingRef:ref(false),
+    gripDragRef:ref(null),canPaintOnlyMarquee:()=>false,gfxQualityRef:ref({...QUALITY_PRESETS.high}),displayModeRef:ref("shaded"),
+    optionsRef:ref(DEFAULT_RHINO_OPTIONS),interactionProfileRef:ref("rhino"),sessionRef:ref(null),gumballCenterDragRef:ref(null),
+    gumballNumericRef:ref(null),subObjectDragRef:ref({active:false,startCentroid:new THREE.Vector3(),distance:0}),faceMask:ref(null),
+    selectedCurveRef:ref([]),previewFrame:ref(null),layoutRef:ref(layout),cameraPresetRef:ref("perspective"),selectedLightIdRef:ref(null),
+    selectedAnnotationIdRef:ref(null),auxDragRef:ref(null),gumballSnapshotRef:ref(null),subObjectRef:ref(null),pointsOnRef:ref(false),
+    paneRectForPreset:()=>({left:0,top:0,width:800,height:600}),exactUi:ref({}),clippingPlaneRef:ref(undefined),clippingSectionsRef:ref(undefined),
+    draftingLayer:new DraftingLayer(),annotationsRef:ref([]),denseOrbit:ref(undefined),sunOrbitModel:ref(false),sceneLightsRef:ref(undefined),
+    showCameraGuideRef:ref(false),aidsRef:ref({...DEFAULT_AIDS,gumball:false})};
+  const gumballRoot=new THREE.Group();gumballRoot.visible=false;
+  // Three scene/camera and the RAF gates are real. Only the WebGL renderer,
+  // controls transport and model composite are test doubles (no GPU needed).
+  const frame={mount:{clientWidth:800,clientHeight:600},renderer,scene,model,panes,gumball:{root:gumballRoot,dragging:false},
+    sunOrbit:{invalidate:vi.fn()},firstGumballPaint:createGumballFirstPaintGate(),gumballShaders:{afterDraw:vi.fn()}} as unknown as ViewportFrameScene;
+  return {windowTarget,scheduled,cancelled,resources,scene,cameras,renderer,ports,frame,pointerOwner,finishGripDrag,setMarquee,updateControlsEnabled,controls};
+}
+
+it("owns one RAF, draws the active pane, and revokes pointer bookkeeping on focus loss and teardown",()=>{
+  const f=fixture("single");f.pointerOwner.begin("selecting",7);
+  f.ports.downInfoRef.current={button:0} as DownInfo;
+  f.resources.orbitingRef.current=true;
+  const running=startViewportFrames(f.frame,f.ports);
+  expect(f.scheduled).toHaveBeenCalledTimes(1);
+  expect(f.renderer.render).toHaveBeenCalledTimes(1);
+  expect(f.renderer.render).toHaveBeenCalledWith(f.scene,f.cameras.get("perspective"));
+  f.windowTarget.dispatchEvent(new Event("blur"));
+  expect(f.pointerOwner.mode).toBe("idle");expect(f.ports.downInfoRef.current).toBeNull();
+  expect(f.resources.orbitingRef.current).toBe(false);expect(f.finishGripDrag).toHaveBeenCalledTimes(1);
+  expect(f.setMarquee).toHaveBeenCalledWith(null);expect(f.updateControlsEnabled).toHaveBeenCalledTimes(1);
+  running.stop();running.removeFocusListeners();expect(f.cancelled).toHaveBeenCalledWith(17);
+  expect(f.scene.getObjectByName("rhino_camera_guide")).toBeUndefined();
+  f.pointerOwner.begin("selecting",8);f.windowTarget.dispatchEvent(new Event("blur"));
+  expect(f.pointerOwner.mode).toBe("selecting");expect(f.finishGripDrag).toHaveBeenCalledTimes(1);
+});
+
+it("draws all four panes in the established order and restores scissor state",()=>{
+  const f=fixture("4view"),running=startViewportFrames(f.frame,f.ports);
+  expect(f.scheduled).toHaveBeenCalledTimes(1);
+  expect(f.renderer.render.mock.calls.map(call=>call[1])).toEqual(FOUR_PRESETS.map(p=>f.cameras.get(p)));
+  expect(f.renderer.setScissor).toHaveBeenCalledTimes(4);
+  expect(f.renderer.setScissorTest.mock.calls).toEqual([[true],[false]]);
+  running.stop();running.removeFocusListeners();
+});

@@ -27,6 +27,37 @@ enum BooleanOutputChart {
     Rectangle(RectangleBooleanChart),
 }
 
+#[derive(Clone, Copy)]
+enum ControlSeam {
+    Open,
+    Clamped { last: usize },
+    Periodic { degree: usize, shift: usize },
+}
+impl ControlSeam {
+    fn of(curve: &NurbsCurve) -> Result<Self> {
+        if !curve.closed { return Ok(Self::Open); }
+        let n = curve.control_points.len();
+        let p = curve.degree;
+        let (a, b) = curve.domain();
+        if curve.knots[..=p].iter().all(|&k| k == a) && curve.knots[n..].iter().all(|&k| k == b) {
+            return Ok(Self::Clamped { last: n - 1 });
+        }
+        let shift = n - p;
+        if shift <= p || curve.control_points[..p] != curve.control_points[shift..] {
+            return Err(invalid("closed curve has no identifiable control seam"));
+        }
+        Ok(Self::Periodic { degree: p, shift })
+    }
+    fn pair(self, index: usize) -> (usize, Option<usize>) {
+        match self {
+            Self::Clamped { last } if index == 0 || index == last => (0, Some(last)),
+            Self::Periodic { degree, shift } if index < degree => (index, Some(index + shift)),
+            Self::Periodic { shift, .. } if index >= shift => (index - shift, Some(index)),
+            _ => (index, None),
+        }
+    }
+}
+
 struct Staged<'a> {
     session: &'a KernelSessionV2,
     claimed: BTreeSet<EntityIdV2>,
@@ -411,46 +442,38 @@ impl Staged<'_> {
         Ok(())
     }
 
-    fn move_curve_control(&mut self, id: EntityIdV2, index: usize, point: Vec3) -> Result<()> {
+    fn edit_curve_controls(&mut self, id: EntityIdV2, indices: &[usize], map: impl Fn(Vec3) -> Vec3) -> Result<()> {
         self.session.check_exact_edit_access(std::slice::from_ref(&id))?;
-        let Curve3D::NurbsCurve { curve } = self.source(&id)? else {
+        let Curve3D::NurbsCurve { curve: source } = self.source(&id)? else {
             return Err(invalid("control edit requires a standalone NURBS curve"));
         };
-        let mut curve = curve.clone();
-        let n = curve.control_points.len();
-        if index >= n {
+        if indices.is_empty() { return Err(invalid("select one or more curve controls")); }
+        if indices.iter().any(|&i| i >= source.control_points.len()) {
             return Err(invalid("curve control index is out of range"));
         }
-        if curve.closed {
-            let p = curve.degree;
-            let (a,b) = curve.domain();
-            if curve.knots[..=p].iter().all(|&k| k == a) && curve.knots[n..].iter().all(|&k| k == b) {
-                if index == 0 || index == n-1 {
-                    curve.control_points[0].pos = point;
-                    curve.control_points[n-1].pos = point;
-                }
-            } else {
-                // Periodic controls are duplicated in the authored basis.
-                // Move the other occurrence of the same pole, not its weight.
-                let shift = n-p;
-                if shift <= p || curve.control_points[..p] != curve.control_points[shift..] {
-                    return Err(invalid("closed curve has no identifiable control seam"));
-                }
-                if index < p {
-                    curve.control_points[index+shift].pos = point;
-                } else if index >= shift {
-                    curve.control_points[index-shift].pos = point;
-                }
-            }
+        let seam = ControlSeam::of(source)?;
+        let mut curve = source.clone();
+        for &index in indices {
+            let (primary, alias) = seam.pair(index);
+            // Every pole is calculated from the original curve, including
+            // two selections that refer to the same stored seam position.
+            let point = map(source.control_points[primary].pos);
+            curve.control_points[primary].pos = point;
+            if let Some(alias) = alias { curve.control_points[alias].pos = point; }
         }
-        curve.control_points[index].pos = point;
         self.replace(id, Curve3D::NurbsCurve { curve })
     }
 
     fn prepare(&mut self, op: KernelCurveEditV2) -> Result<()> {
         use KernelCurveEditV2::*;
         match op {
-            MoveCurveControl { curve, index, point } => self.move_curve_control(curve, index, point),
+            MoveCurveControl { curve, index, point } => self.edit_curve_controls(curve, &[index], |_| point),
+            SetCurveControlCoordinates { curve, indices, axes, world_point, frame } => {
+                let project = super::super::session_batch_curve::SetPtProjection::new(
+                    axes, world_point, frame.unwrap_or_else(Plane::xy),
+                )?;
+                self.edit_curve_controls(curve, &indices, |point| project.point(point))
+            }
             RebuildCurves { sources, count, degree } => self.rebuild_curves(sources, count, degree),
             Offset2d {
                 curve,
