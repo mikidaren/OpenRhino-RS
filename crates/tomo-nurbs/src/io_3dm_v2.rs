@@ -1147,10 +1147,16 @@ pub fn read_native_3dm(bytes: &[u8]) -> R<Native3dmGeometryFile> {
                         }
                     }
                 }
-                omitted_tables.push(Native3dmOmittedTable {
-                    type_code: c.tag,
-                    byte_length: c.value,
-                });
+                // The normal V7/V8 empty bitmap/mapping/style/light/hatch
+                // tables have no omitted content. The parser above checked
+                // their actual TABLE_END and complete payload, not just length.
+                // Non-empty ancillary content remains explicit omission data.
+                if !(write_container::EMPTY_COMPAT_TABLES.contains(&c.tag) && c.value == 12) {
+                    omitted_tables.push(Native3dmOmittedTable {
+                        type_code: c.tag,
+                        byte_length: c.value,
+                    });
+                }
             }
             t if t & 0xffff0000 == 0x10000000 => {
                 return Err(unsupported(&format!(
