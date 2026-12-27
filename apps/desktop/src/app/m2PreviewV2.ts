@@ -15,6 +15,11 @@ export function m2PreviewPlan(c:M2Command,splitKinds?:readonly ("body"|"curve")[
     const sources=c.targets;return {kind:"body",owner:sources[0],outputs:(up,rm)=>!rm.length&&up.every(s=>sources.includes(s))};
   }
   const rebuild=c.type==="curve_edit"&&Array.isArray(c.edits)&&c.edits.length===1?c.edits[0]:undefined;
+  if(record(rebuild)&&(rebuild.operation==="fillet_2d_directed"||rebuild.operation==="chamfer_2d_directed")&&
+    rebuild.join===true&&rebuild.connector_only!==true&&ids([rebuild.incoming,rebuild.outgoing,rebuild.connector])){
+    const source=[rebuild.incoming,rebuild.outgoing] as string[], result=rebuild.connector as string;
+    return {kind:"curve",owner:result,outputs:(up,rm)=>matches(up,[result])&&matches(rm,source)};
+  }
   if(record(rebuild)&&rebuild.operation==="rebuild_curves"&&ids(rebuild.sources)&&rebuild.sources.length){
     const sources=rebuild.sources;
     return {kind:"curve",owner:sources[0],outputs:(up,rm)=>!rm.length&&up.every(id=>sources.includes(id))};

@@ -77,13 +77,13 @@ describe("exact picked corner",()=>{
       incoming:"up",outgoing:"left",reverse_incoming:true,radius:.5});
   });
 
-  it("does not guess a result for Join=Yes, but allows Trim=No by itself",async()=>{
+  it("keeps Trim=No and Join=Yes distinct without losing pending picks",async()=>{
     const f=fixture();
     f.start("Fillet","Radius=.5","m",frame);
     await f.pick(left);
     f.text("Join=Yes");
+    f.text("Trim=No");
     await f.hover(up);await f.pick(up);
-    f.text("Trim=No");await f.pick(up);
     expect(f.peek).not.toHaveBeenCalled();
     expect(f.execute).not.toHaveBeenCalled();
     f.text("Join=No");await f.hover(up);
@@ -92,6 +92,20 @@ describe("exact picked corner",()=>{
     await f.pick(up);
     expect(f.execute.mock.calls).toEqual([[lease,edit]]);
     expect(f.report).toHaveBeenLastCalledWith("result",expect.stringContaining("Original curves unchanged"));
+  });
+  it.each(["Fillet","Chamfer"] as const)("uses the same native joined %s draft and commits on the next pick",async name=>{
+    const f=fixture();
+    f.start(name,name==="Fillet"?"Radius=.5":"Distances=1,2","m",frame);
+    await f.pick(left);
+    expect(f.text("Join=Yes")).toBe(true);
+    await f.hover(up);
+    const edit=f.peek.mock.lastCall![2];
+    expect(edit.edits[0]).toMatchObject({join:true,incoming:"left",outgoing:"up",connector:"connector"});
+    expect(edit.edits[0]).not.toHaveProperty("connector_only");
+    expect(f.execute).not.toHaveBeenCalled();
+    await f.pick(up);
+    expect(f.execute.mock.calls).toEqual([[lease,edit]]);
+    expect(f.active()).toBe(false);
   });
   it("Chamfer Trim=No previews and sends the same unequal setbacks without a third pick",async()=>{
     const f=fixture();
@@ -525,3 +539,47 @@ describe("picked native circular fillet",()=>{
     },
   );
 });
+
+it.each([["left","up"],["left"],["left","other"]])(
+  "only paints a joined native receipt with both selected operand retirements (%s)",
+  async (...removed)=>{
+    const sent:any[]=[];
+    let current:ExactAuthoringLeaseV2|undefined, held=false;
+    const controller=createExactAuthoringV2({
+      documentId:lease.documentId,chordTolerance:.001,
+      client:{async send(raw){
+        const request=JSON.parse(raw);sent.push(request);
+        const reply=(result:unknown)=>({kind:"reply" as const,output:JSON.stringify({
+          ok:true,protocolVersion:2,documentId:lease.documentId,revision:0,result,
+        })});
+        const executed=(output:unknown)=>reply({op:"execute",reply:{base_revision:0,revision:0,output}});
+        if(request.op==="open")return reply({op:"open"});
+        if(request.op==="read")return reply({op:"read",views:request.previewLease
+          ?[{entityId:"connector",display:{kind:"curve",status:"ready"}}]:[]});
+        if(request.command.type==="preview")return executed({kind:"preview",
+          change:{upserted:["connector"],removed},lease:{owner:"connector",session:"native",base_revision:0,generation:1}});
+        if(request.command.type==="cancel_preview")return executed({kind:"preview_cancelled"});
+        throw Error("unexpected native request");
+      }},
+      project:(_data,binding)=>binding,
+      publish:(view,binding)=>{current=binding;return view===binding;},
+      leaseOwner:{current:()=>current,holdAuthoring:()=>{held=true;return true;},releaseAuthoring:()=>{held=false;}},
+    });
+    await controller.open();
+    const cmd={type:"curve_edit",edits:[{operation:"fillet_2d_directed",incoming:"left",outgoing:"up",
+      connector:"connector",chart:frame,extend:true,radius:.5,engineering:true,join:true}]} as const;
+    const result=await controller.peekM2(current!,cmd);
+    if(removed.includes("up")){
+      expect(result).toMatchObject({kind:"projection"});
+      expect(sent.slice(2)).toMatchObject([{op:"execute",command:{type:"preview",edit:cmd}},
+        {op:"read",entityId:"connector",previewLease:{generation:1}},
+        {op:"execute",command:{type:"cancel_preview"}}]);
+    }else{
+      expect(result).toEqual({kind:"rejected",code:"invalidPreviewTarget"});
+      expect(sent.slice(2)).toMatchObject([{op:"execute",command:{type:"preview",edit:cmd}},
+        {op:"execute",command:{type:"cancel_preview"}}]);
+    }
+    expect(held).toBe(false);
+    expect(current?.revision).toBe(0);
+  },
+);

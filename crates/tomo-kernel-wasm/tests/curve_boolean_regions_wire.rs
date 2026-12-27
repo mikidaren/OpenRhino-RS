@@ -664,3 +664,164 @@ fn a_long_quadratic_is_not_straightened_past_model_tolerance() {
     assert!(rejected["error"]["message"].as_str().unwrap().contains("certified circular or straight"));
     assert_eq!(save(&mut r,d,4),before);
 }
+
+#[test]
+fn authored_tilted_ellipse_and_finite_line_select_exact_regions_and_keep_rational_remainders() {
+    let mut r=KernelDocumentRegistryV2::default();
+    let d="authored-ellipse-and-knife";
+    assert_eq!(rpc(&mut r,d,"open",json!({}))["revision"],0);
+    assert_eq!(exec(&mut r,d,0,doc("initialize",layer(10)))["revision"],1);
+    assert_eq!(exec(&mut r,d,1,doc("layer",json!([{"kind":"create","layer":layer(11)}])))["revision"],2);
+    let frame=Plane {origin:Vec3::new(12.,-4.,7.),x_axis:Vec3::new(0.8,0.,0.6),
+        y_axis:Vec3::unit_y(),normal:Vec3::new(-0.6,0.,0.8)};
+    let prep=rpc(&mut r,d,"prepare_surface_feature",json!({"expectedRevision":2,
+        "feature":{"type":"ellipse","bodyId":"oval","frame":frame,"radiusX":5.,"radiusY":3.}}));
+    let authored=&prep["result"]["command"];
+    assert_eq!(authored["type"],"nurbs_curve","{prep}");
+    let add=|n,geometry| doc("create_on_layer",json!({"object_id":uid(n),"layer":uid(10),"geometry":geometry}));
+    assert_eq!(exec(&mut r,d,2,add(2,authored.clone()))["revision"],3);
+    let [start,end]=[frame.point_at(-8.,1.5),frame.point_at(8.,1.5)];
+    assert_eq!(exec(&mut r,d,3,add(3,json!({"type":"line","id":"knife","start":start,"end":end})))["revision"],4);
+    let before=save(&mut r,d,4);
+    let source=KernelSessionV2::import_checkpoint_json("original-ellipse",&before).unwrap();
+    let oval=EntityIdV2("oval".into());
+    let knife=EntityIdV2("knife".into());
+    let Some(KernelEntityV2::Curve{curve:Curve3D::NurbsCurve{curve:original},..})=source.entity(&oval)
+        else {panic!("expected authored rational ellipse");};
+    for (d,mode,combine,both,count) in [
+        ("ellipse-top","no",true,false,1),
+        ("ellipse-used","used",true,false,1),
+        ("ellipse-all","all",true,false,1),
+        ("ellipse-two-cells","used",false,true,2),
+        ("ellipse-combined","used",true,true,1),
+    ] {
+        assert_eq!(rpc(&mut r,d,"stage_open",json!({"archive":before}))["revision"],4);
+        let mut picks=vec![frame.point_at(0.,2.)];
+        if both {picks.push(frame.origin);}
+        let edit=json!({"type":"curve_edit","edits":[{"operation":"curve_boolean_regions",
+            "sources":["oval","knife"],"picks":picks,"chart":Plane::xy(),"combine":combine,
+            "delete_input":mode,"output_prefix":"picked","layer":uid(11)}]});
+        let preview=exec(&mut r,d,4,json!({"type":"preview","owner":"ellipse-regions","base_revision":4,"edit":edit}));
+        assert_eq!(preview["ok"],true,"{preview}");
+        let lease=&preview["result"]["reply"]["output"]["lease"];
+        let ids=(1..=count).map(|i|format!("picked:{i}")).collect::<Vec<_>>();
+        let shown=rpc(&mut r,d,"read",json!({"expectedRevision":4,"previewLease":lease,
+            "entityIds":ids,"chordTolerance":0.001}));
+        assert_eq!(shown["ok"],true,"{shown}");
+        assert_eq!(shown["revision"],4);
+        let preview_views=shown["result"]["views"].as_array().unwrap();
+        assert_eq!(preview_views.len(),count);
+        for (id,view) in ids.iter().zip(preview_views) {
+            assert_eq!(view["entityId"].as_str(),Some(id.as_str()));
+            let display=&view["display"];
+            assert_eq!(display["status"],"ready","{view}");
+            assert_eq!(display["kind"],"curve","{view}");
+            assert_eq!(display["representation"],"nurbs_polyline","{view}");
+            assert!(display["positions"].as_array().is_some_and(|p|p.len()>2),"{view}");
+        }
+        assert_eq!(save(&mut r,d,4),before);
+        let commit=exec(&mut r,d,4,json!({"type":"commit_preview","lease":lease}));
+        assert_eq!(commit["revision"],5,"{commit}");
+        let saved=save(&mut r,d,5);
+        let scene=KernelSessionV2::import_checkpoint_json("ellipse-region",&saved).unwrap();
+        let cold=format!("{d}-cold");
+        assert_eq!(rpc(&mut r,&cold,"stage_open",json!({"archive":saved}))["revision"],5);
+        assert_eq!(save(&mut r,&cold,5),saved);
+        let rows=rpc(&mut r,&cold,"read",json!({"expectedRevision":5,"chordTolerance":0.001}));
+        let rows=rows["result"]["documentGraph"]["objects"].as_array().unwrap();
+        for (id,view) in ids.into_iter().zip(preview_views) {
+            for namespace in [d,cold.as_str()] {
+                let committed=rpc(&mut r,namespace,"read",json!({"expectedRevision":5,
+                    "entityId":id,"chordTolerance":0.001}));
+                assert_eq!(committed["ok"],true,"{committed}");
+                assert_eq!(committed["revision"],5);
+                assert_eq!(committed["result"]["views"].as_array().unwrap().as_slice(),
+                    std::slice::from_ref(view),"{namespace}: {id}");
+            }
+            assert!(rows.iter().any(|r|r["entityId"]==id && r["layer"]==uid(11)));
+            let Some(KernelEntityV2::Curve{curve:Curve3D::NurbsCurve{curve},..})=
+                scene.entity(&EntityIdV2(id)) else {panic!("expected exact rational result");};
+            assert!(curve.closed && curve.degree==2);
+            let (a,b)=curve.domain();
+            for i in 0..=40 {
+                let q=curve.point_at(a+(b-a)*f64::from(i)/40.)-frame.origin;
+                let (x,y)=(q.dot(frame.x_axis),q.dot(frame.y_axis));
+                assert!(q.dot(frame.normal).abs()<=1e-9);
+                assert!((x*x/25.+y*y/9.-1.).abs().min((y-1.5).abs())<=1e-9);
+                if !both {assert!(y>=1.5-1e-9);}
+            }
+        }
+        match (mode,both,combine) {
+            ("no",_,_) => {
+                assert_eq!(scene.entity(&oval),source.entity(&oval));
+                assert_eq!(scene.entity(&knife),source.entity(&knife));
+            }
+            ("all",_,_) => assert!(scene.entity(&oval).is_none()&&scene.entity(&knife).is_none()),
+            ("used",true,true) => {
+                assert!(scene.entity(&oval).is_none());
+                assert_eq!(scene.entity(&knife),source.entity(&knife));
+            }
+            ("used",false,_) => {
+                let Some(KernelEntityV2::Curve{curve:Curve3D::NurbsCurve{curve},..})=scene.entity(&oval)
+                    else {panic!("expected one original unwrapped rational remainder");};
+                assert!(!curve.closed);
+                let (a,b)=curve.domain();
+                assert!(a<1.&&b>1.);
+                for f in [0.,0.2,0.72,1.] {
+                    let t=(b-a).mul_add(f,a);
+                    assert!(curve.point_at(t).distance(original.point_at(if t>1. {t-1.} else {t}))<=1e-9);
+                }
+                for (i,t) in [a,b].into_iter().enumerate() {
+                    let q=curve.point_at(t)-frame.origin;
+                    let x=5.*3_f64.sqrt()*0.5*if i==0 {-1.} else {1.};
+                    assert!((q.dot(frame.x_axis)-x).abs()<=1e-9 && (q.dot(frame.y_axis)-1.5).abs()<=1e-9);
+                }
+                for id in ["oval","knife","picked:remain:2:2"] {
+                    assert!(rows.iter().any(|r|r["entityId"]==id&&r["layer"]==uid(10)));
+                }
+            }
+            _ => {
+                assert!(scene.entity(&oval).is_none());
+                assert!(scene.entity(&knife).is_some()); // the untouched knife tail remains
+            }
+        }
+        check_history(&mut r,&cold,5,&before,&saved);
+    }
+}
+
+#[test]
+fn perturbed_affine_ellipse_cannot_remove_a_knife_above_its_authored_hull() {
+    let mut r=KernelDocumentRegistryV2::default();
+    let d="ellipse-real-hull";
+    assert_eq!(rpc(&mut r,d,"open",json!({}))["revision"],0);
+    assert_eq!(exec(&mut r,d,0,doc("initialize",layer(10)))["revision"],1);
+    let prepared=rpc(&mut r,d,"prepare_surface_feature",json!({"expectedRevision":1,
+        "feature":{"type":"ellipse","bodyId":"oval","frame":Plane::xy(),"radiusX":5.,"radiusY":3.}}));
+    let mut geometry=prepared["result"]["command"].clone();
+    assert_eq!(geometry["type"],"nurbs_curve","{prepared}");
+    geometry["controls"][6][1]=json!(-3.-1e-9);
+    let add=|n,geometry|doc("create_on_layer",json!({"object_id":uid(n),"layer":uid(10),"geometry":geometry}));
+    assert_eq!(exec(&mut r,d,1,add(1,geometry))["revision"],2);
+    let y=3.+2.5e-10;
+    assert_eq!(exec(&mut r,d,2,add(2,json!({"type":"line","id":"knife",
+        "start":Vec3::new(-1.,y,0.),"end":Vec3::new(1.,y,0.)})))["revision"],3);
+    let before=save(&mut r,d,3);
+    let original=KernelSessionV2::import_checkpoint_json("original-tilted-ellipse",&before).unwrap();
+    let oval=EntityIdV2("oval".into());
+    let knife=EntityIdV2("knife".into());
+    let Some(KernelEntityV2::Curve {curve:Curve3D::NurbsCurve {curve},..})=original.entity(&oval)
+        else {panic!("expected authored quadratic ellipse");};
+    assert!(curve.control_points.iter().all(|p|p.pos.y<=3.&&p.weight>0.));
+    let done=exec(&mut r,d,3,json!({"type":"curve_edit","edits":[{"operation":"curve_boolean_regions",
+        "sources":["oval","knife"],"picks":[Vec3::zero()],"chart":Plane::xy(),"combine":true,
+        "delete_input":"used","output_prefix":"whole","layer":uid(10)}]}));
+    assert_eq!(done["revision"],4,"{done}");
+    let saved=save(&mut r,d,4);
+    let after=KernelSessionV2::import_checkpoint_json("whole-ellipse",&saved).unwrap();
+    assert!(after.entity(&oval).is_none());
+    assert_eq!(after.entity(&knife),original.entity(&knife));
+    let Some(KernelEntityV2::Curve {curve:Curve3D::NurbsCurve {curve:whole},..})=
+        after.entity(&EntityIdV2("whole:1".into())) else {panic!("expected unchanged full boundary");};
+    assert_eq!(whole.knots,curve.knots);
+    assert_eq!(whole.control_points,curve.control_points);
+}

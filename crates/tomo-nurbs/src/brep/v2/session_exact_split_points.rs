@@ -1,5 +1,8 @@
 use super::*;
 use crate::brep::v2::projection::Dyadic;
+use crate::NurbsCurve;
+#[path = "session_exact_spline_split.rs"]
+mod spline;
 // Comparisons use represented Cartesian coordinates, never rounded projected
 // distances. Cross multiplication accepts e.g. x=1 on the segment x=0..3.
 pub(super) fn split_line(curve: &Curve3D, points: &[Vec3]) -> Result<Vec<Curve3D>> {
@@ -76,26 +79,22 @@ fn interior(a: Vec3, b: Vec3, q: Vec3) -> Result<bool> {
     }
     Ok(true)
 }
-/// A clamped, degree-one, unit-weight chain has exactly its control polygon
-/// as the represented 3D locus. Split retained corners in authored order; a
-/// crossing with multiple valid path parameters is ambiguous and must fail.
-pub(super) fn split_polyline(curve: &Curve3D, points: &[Vec3]) -> Result<Vec<Curve3D>> {
-    let Curve3D::NurbsCurve { curve: c } = curve else {
-        return Err(invalid("expected an exact polyline"));
-    };
+pub(super) fn split_nurbs(c: &NurbsCurve, points: &[Vec3]) -> Result<Vec<Curve3D>> {
     let n = c.control_points.len();
-    if c.degree != 1
-        || !(2..=4096).contains(&n)
-        || c.control_points.iter().any(|p| p.weight != 1.)
-        || c.knots.len() != n + 2
-        || c.knots[0] != c.knots[1]
-        || c.knots[n] != c.knots[n + 1]
-        || !c.knots[1..=n].windows(2).all(|w| w[0] < w[1])
+    if c.degree == 1 && (2..=4096).contains(&n)
+        && c.control_points.iter().all(|p| p.weight == 1.) && c.knots.len() == n + 2
+        && c.knots[0] == c.knots[1] && c.knots[n] == c.knots[n + 1]
+        && c.knots[1..=n].windows(2).all(|w| w[0] < w[1])
     {
-        return Err(invalid(
-            "exact point split requires an ordinary clamped degree-one chain",
-        ));
+        return split_polyline(c,points);
     }
+    spline::split_points(c,points)
+}
+
+/// A clamped, degree-one, unit-weight chain has exactly its control polygon
+/// as the represented locus. Keep the historical bitwise path for this basis.
+fn split_polyline(c: &NurbsCurve, points: &[Vec3]) -> Result<Vec<Curve3D>> {
+    let n = c.control_points.len();
     let v = c.control_points.iter().map(|p| p.pos).collect::<Vec<_>>();
     if c.closed != (v[0] == v[n - 1]) {
         return Err(invalid("unsupported periodic polyline seam"));

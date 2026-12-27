@@ -1,4 +1,5 @@
 import {createSplitResultPreviewV2,type SplitPreviewPortV2} from "./splitResultPreviewV2";
+import {typedExactInputPointV2} from "./pathExactPointCommandsV2";
 import {formatMeasurement,parseModelLength,type MeasurementUnit} from "../core/measurement";
 import type {InteractivePreview,InteractiveSessionState} from "../types/blueprint";
 import type {ExactAuthoringLeaseV2,ExactPreviewOutputsLeaseV2} from "./exactAuthoringV2";
@@ -69,7 +70,7 @@ const uv=(p:XYZ,frame:KernelDisplayPlacementV2):[number,number]=>{
 const prompt=(d:Draft)=>d.step==="first"?
   ({Join:"Select curves or surfaces to join; Enter confirms.",Explode:"Select curves to explode into segments; press Enter.",Split:"Select objects to split; press Enter before picking cutters.",Trim:"Select cutters; press Enter.",Extend:"Click one boundary, or window-select boundaries and press Enter.",Offset:"Select the curve to offset."})[d.name]:
   d.step==="second"?({Split:"Select cutting objects, or type Point; Enter splits and keeps all pieces.",Trim:"Click pieces to remove; U undoes the last pick, Enter applies the edit.",Extend:"Click near the end of the curve to extend to the boundary:",Join:"",Explode:"",Offset:""})[d.name]:
-  d.step==="points"?"Click split points; Enter confirms.":d.step==="distance"?"Enter a positive offset distance or choose ThroughPoint.":"Click the offset side.";
+  d.step==="points"?"Pick or enter split coordinates; U removes the last point, Enter confirms.":d.step==="distance"?"Enter a positive offset distance or choose ThroughPoint.":"Click the offset side.";
 const EPS=1e-9;
 const tuple=(p:XYZ):Pt=>[p.x,p.y,p.z];
 const add=(a:Pt,b:Pt):Pt=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]];
@@ -316,19 +317,25 @@ export function createOrderedExactEditV2(p:Ports){
         p.report("error","Trim: "+(r.message??r.code)+". Type Undo to remove the last pick, or Esc to cancel.");
         return;
       }
+      if(s.step==="points"&&r.kind==="rejected"&&live(s)){
+        s.busy=false;
+        p.report("error","Split: "+(r.message??"Could not split at the supplied points")+". Type U to remove the last point.");
+        return;
+      }
       cancel(false);
       if(s.name==="Explode"&&r.kind==="unchanged")p.report("info","Explode: no selected curve has separate segments.");
       else p.report(r.kind==="published"?"result":"error",r.kind==="published"?s.name+": exact edit committed. One Undo restores the sources.":
         s.name+": "+(r.message??r.code??r.kind)+". Edit not confirmed.");
     }catch{if(d===s){cancel(false);p.report("error",s.name+": edit not confirmed.");}}
   }
+  function addSplitPoint(s:Draft,point:Pt){
+    if(s.points.length+s.second.length>=64){p.report("error","Split: at most 64 cutters and points combined.");return;}
+    s.points.push(xyz(point));previewSplit(s);say(s);
+  }
   function capture(s:Draft){
     const fn=(point:Pt)=>{
       if(!live(s)||s.mode!==p.session()||s.busy||!point.every(Number.isFinite))return;
-      if(s.step==="points"){
-        if(s.points.length+s.second.length>=64){p.report("error","Split: at most 64 cutters and points combined.");return;}
-        s.points.push(xyz(point));previewSplit(s);say(s);
-      }
+      if(s.step==="points")addSplitPoint(s,point);
       else if(s.step==="side"){if(s.both)hover(s,point,true);else void commit(s,offset(s,xyz(point)));}
       else say(s);
     };
@@ -352,6 +359,21 @@ export function createOrderedExactEditV2(p:Ports){
     }
     if(s.busy||!live(s))return false;
     if(s.name==="Split"&&s.step==="second"&&/^point$/i.test(arg)){s.step="points";capture(s);return true;}
+    if(s.step==="points"&&arg){
+      if(/^(?:u|undo)$/i.test(arg)){
+        if(s.points.pop()){previewSplit(s);say(s);}
+        else p.report("info","Split: no point to undo.");
+        return true;
+      }
+      if(!/^(?:[rw]\s*)?[+\d.-]/i.test(arg))return false;
+      const {origin,x_axis,y_axis}=s.frame;
+      const plane={name:"Split",origin:tuple(origin),xAxis:tuple(x_axis),yAxis:tuple(y_axis)};
+      const prior=s.points[s.points.length-1];
+      const point=typedExactInputPointV2(arg,{id:s.prefix,units:s.units,plane},prior&&tuple(prior));
+      if(point?.every(Number.isFinite))addSplitPoint(s,point);
+      else p.report("info","Split: pick a point or enter CPlane x,y,z or world wX,Y,Z.");
+      return true;
+    }
     if(s.name==="Offset"&&/^BothSides\b/i.test(arg)){
       const m=/^BothSides(?:\s*=\s*(Yes|No))?$/i.exec(arg);
       if(!m){p.report("error","Offset: use BothSides=Yes or No. Current settings kept.");return true;}

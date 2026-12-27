@@ -203,3 +203,85 @@ fn connector_only_never_silently_trims_and_false_keeps_the_old_wire() {
         assert_ne!(before.entity(&id),after.entity(&id));
     }
 }
+
+#[test]
+fn trim_join_publishes_one_exact_corner_and_replays_atomic_history() {
+    let plane=Plane { origin:Vec3::new(12.,-7.,5.), x_axis:Vec3::new(0.6,0.8,0.),
+        y_axis:Vec3::new(-0.48,0.36,0.8), normal:Vec3::new(0.64,-0.48,0.6) };
+    let arc_frame=Plane {origin:plane.point_at(4.,0.),..plane};
+    for chamfer in [false,true] {
+        let doc=if chamfer {"joined-chamfer"} else {"joined-conic-fillet"};
+        let q=std::f64::consts::FRAC_PI_2;
+        let a=json!({"type":"line","id":"a","start":plane.point_at(-8.,0.),"end":plane.origin});
+        let (b,mut edit,far)=if chamfer {
+            let far=plane.point_at(0.,5.);
+            (json!({"type":"line","id":"b","start":plane.origin,"end":far}),
+             json!({"operation":"chamfer_2d_directed","first_setback":1.,"second_setback":2.,
+                  "retained_picks":[plane.point_at(-4.,0.),plane.point_at(0.,3.)]}),far)
+        } else {
+            let far=arc_frame.point_at(0.,4.);
+            (json!({"type":"arc","id":"b","placement":arc_frame,"radius":4.,"angles":{"min":q,"max":2.*q}}),
+             json!({"operation":"fillet_2d_directed","radius":1.,
+                  "retained_picks":[plane.point_at(-4.,0.),far]}),far)
+        };
+        edit["incoming"]=json!("a");
+        edit["outgoing"]=json!("b");
+        edit["connector"]=json!("joined");
+        edit["chart"]=json!(Plane::xy());
+        edit["extend"]=json!(false);
+        edit["join"]=json!(true);
+        let mut r=KernelDocumentRegistryV2::default();
+        setup(&mut r,doc,[a,b]);
+        let before=archive(&mut r,doc,4);
+        let mut impossible=edit.clone();
+        impossible[if chamfer {"first_setback"} else {"radius"}]=json!(if chamfer {100.} else {-1.});
+        let command=|edit:Value|json!({"type":"curve_edit","edits":[edit]});
+        let bad=exec(&mut r,doc,4,command(impossible));
+        assert_eq!(bad["ok"],false,"{bad}");
+        assert_eq!(archive(&mut r,doc,4),before);
+        let preview=exec(&mut r,doc,4,json!({"type":"preview","owner":"join","base_revision":4,"edit":command(edit)}));
+        assert_eq!(preview["ok"],true,"{preview}");
+        let output=&preview["result"]["reply"]["output"];
+        assert_eq!(output["change"]["upserted"],json!(["joined"]));
+        assert_eq!(output["change"]["removed"].as_array().unwrap().len(),2);
+        let shown=call(&mut r,doc,"read",json!({"expectedRevision":4,"previewLease":output["lease"],
+            "entityId":"joined","chordTolerance":0.001}));
+        assert_eq!(shown["result"]["views"][0]["display"]["status"],"ready","{shown}");
+        assert_eq!(archive(&mut r,doc,4),before);
+        let done=exec(&mut r,doc,4,json!({"type":"commit_preview","lease":output["lease"]}));
+        assert_eq!(done["revision"],5,"{done}");
+        let saved=archive(&mut r,doc,5);
+        let scene=KernelSessionV2::import_checkpoint_json("joined-result",&saved).unwrap();
+        assert!(scene.entity(&EntityIdV2("a".into())).is_none() && scene.entity(&EntityIdV2("b".into())).is_none());
+        let Some(KernelEntityV2::Curve {curve:Curve3D::NurbsCurve {curve},..})=
+            scene.entity(&EntityIdV2("joined".into())) else {panic!("expected one exact joined curve");};
+        assert_eq!(curve.degree,if chamfer {1}else{2});
+        assert_eq!(curve.domain(),(0.,3.));
+        assert!(curve.point_at(0.).distance(plane.point_at(-8.,0.))<=1e-9);
+        assert!(curve.point_at(3.).distance(far)<=1e-9);
+        for i in 0..=20 {
+            let t=f64::from(i)/20.;
+            if chamfer {
+                assert!(curve.point_at(1.+t).distance(plane.point_at(-1.,0.).lerp(plane.point_at(0.,2.),t))<=1e-9);
+            } else {
+                let center=plane.point_at(4.-24_f64.sqrt(),1.);
+                assert!((curve.point_at(1.+t).distance(center)-1.).abs()<=1e-9);
+                assert!((curve.point_at(2.+t).distance(arc_frame.origin)-4.).abs()<=1e-9);
+            }
+        }
+        let cold=format!("{doc}-cold");
+        assert_eq!(call(&mut r,&cold,"stage_open",json!({"archive":saved}))["revision"],5);
+        let rows=call(&mut r,&cold,"read",json!({"expectedRevision":5,"chordTolerance":0.001}));
+        let rows=rows["result"]["documentGraph"]["objects"].as_array().unwrap();
+        assert_eq!(rows.len(),1);
+        assert_eq!(rows[0]["entityId"],"joined");
+        assert_eq!(rows[0]["layer"],WALLS);
+        for (rev,op,snapshot) in [(5,"undo",&before),(6,"redo",&saved)] {
+            assert_eq!(exec(&mut r,&cold,rev,json!({"type":op}))["revision"],rev+1);
+            let actual=KernelSessionV2::import_checkpoint_json("after-history",&archive(&mut r,&cold,rev+1)).unwrap();
+            let expected=KernelSessionV2::import_checkpoint_json("snapshot",snapshot).unwrap();
+            assert_eq!(actual.document_graph(),expected.document_graph());
+            assert!(actual.entities().eq(expected.entities()));
+        }
+    }
+}
