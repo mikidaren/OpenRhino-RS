@@ -3,6 +3,9 @@ import {useEffect,useMemo,useRef,useState,useSyncExternalStore} from "react";
 import type {DwgReferenceSet,DwgReferenceImage,DwgReferenceRoi,DwgReferenceComparison} from "../components/NativeDwgReferenceInspector";
 import type {GoCatalog} from "../components/NativeTomoAIModelChoices";
 import {attachmentReference} from "./nativeTomoAiAttachments";
+import {transferLocalAttachment} from "./nativeTomoAiAttachmentTransfer";
+import type {NativeDwgReferenceProgress} from "../viewport/nativeDwgReferenceProgress";
+import {validateDwgOverlay,type NativeDwgOverlay} from "../viewport/nativeDwgReferenceOverlay";
 import type {AgentAttachment,AgentRunStatus,NativeTomoAIHost,SourceContinuationStatus,RetainedFloorReviewInspection,RetainedFloorReviewResult} from "../components/NativeTomoAIPanel";
 import type {TomoAiApplySource} from "../api/kernelSessionV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
@@ -28,12 +31,6 @@ function kind(name:string):"image"|"pdf"|"dwg"|"dxf"|undefined{
   if(extension==="pdf"||extension==="dwg"||extension==="dxf")return extension;
   if(extension&&["png","jpeg","jpg","webp","gif"].includes(extension))return "image";
 }
-async function encode(file:File):Promise<string>{
-  const bytes=new Uint8Array(await file.arrayBuffer());
-  const chunks:string[]=[];
-  for(let i=0;i<bytes.length;i+=32768)chunks.push(String.fromCharCode(...bytes.subarray(i,i+32768)));
-  return btoa(chunks.join(""));
-}
 export function useNativeTomoAIHost(isTauri:boolean,read:()=>KernelReadProjectionV2|undefined|null,picks:Selection,ensureBlank:()=>Promise<void>,applyNative:(id:string,source:TomoAiApplySource)=>Promise<void>,readPlaneVersion:()=>number){
   const runSources=useRef(new Map<string,TomoAiApplySource>());
   useSyncExternalStore(picks.subscribe,()=>picks.version);
@@ -42,6 +39,8 @@ export function useNativeTomoAIHost(isTauri:boolean,read:()=>KernelReadProjectio
   const [config,setConfig]=useState<DesktopConfig>();
   useEffect(()=>{if(!isTauri)return;let active=true;void invoke<DesktopConfig>("tomoai_desktop_config").then(c=>{if(active)setConfig(c);},()=>{});return()=>{active=false;};},[isTauri]);
   const host=useMemo<NativeTomoAIHost|undefined>(()=>!isTauri||!config?.configured?undefined:{
+    readDwgReferenceProgress:(attachmentId:string)=>invoke<NativeDwgReferenceProgress|null>("tomoai_desktop_read_reference_progress",{attachmentId}),
+    async readDwgOverlay(attachment:AgentAttachment){if(!attachment.sha256)throw Error("Native attachment pin unavailable");return validateDwgOverlay(await invoke<NativeDwgOverlay>("tomoai_desktop_read_dwg_overlay",{attachmentId:attachment.id}),attachment.id,attachment.sha256);},
     ...(config.dwgReferenceCompareAvailable?{compareDwgReferenceSheets:(setId:string,firstSheetId:string,secondSheetId:string)=>invoke<DwgReferenceComparison>("tomoai_desktop_compare_dwg_reference_sheets",{setId,firstSheetId,secondSheetId})}:{}),
     ...(config.dwgReferenceRoiAvailable?{projectDwgReferenceRoi:(setId:string,parentSheetId:string,regionXY:[number,number,number,number])=>invoke<DwgReferenceRoi>("tomoai_desktop_inspect_dwg_reference_roi",{setId,parentSheetId,regionXy:regionXY})}:{}),
     ...(config.dwgReferenceSetAvailable?{inspectDwgReference:(attachmentId:string,units?:string)=>invoke<DwgReferenceSet>("tomoai_desktop_inspect_dwg_reference",{attachmentId,units:units??null}),readDwgReferenceImage:(setId:string,sheetId:string)=>invoke<DwgReferenceImage>("tomoai_desktop_inspect_dwg_reference_image",{setId,sheetId})}:{}),
@@ -74,11 +73,11 @@ export function useNativeTomoAIHost(isTauri:boolean,read:()=>KernelReadProjectio
       const candidates=files.map(file=>{
         const type=kind(file.name);
         if(!type)throw new Error("File format not supported by the TOMOAI host");
-        if(file.size<=0||file.size>(type==="image"?4:32)*1024*1024)throw new Error("Attachment size not supported");
+        if(file.size<=0)throw new Error("Selected file is empty");
         return {file,type};
       });
       const handles:AgentAttachment[]=[];
-      try{for(const {file,type} of candidates)handles.push(await invoke<AgentAttachment>("tomoai_desktop_attach",{request:{name:file.name,kind:type,base64:await encode(file)}}));}
+      try{for(const {file,type} of candidates)handles.push(await transferLocalAttachment(file,type,request=>invoke("tomoai_desktop_attachment_transfer",{request})));}
       catch(error){for(const handle of handles)await invoke("tomoai_desktop_forget_attachment",{id:handle.id}).catch(()=>{});throw error;}
       return handles;
     },
