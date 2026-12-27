@@ -19,7 +19,9 @@ use std::{
 };
 use tomo_kernel_wasm::session_v2::native_review_pin::NativeAgentAppendV2;
 use tomoai_core::{
-    agent_provider::compatible::{CompatibleConfig, CompatibleProvider, MAX_LOGICAL_OUTPUT_TOKENS},
+    agent_provider::compatible::{
+        CompatibleConfig, CompatibleProvider, GoModelCatalog, MAX_LOGICAL_OUTPUT_TOKENS,
+    },
     desktop_agent_embedded::{
         DesktopAgentMode, DesktopAgentOptions, DesktopAttachment, DesktopAttachmentKind,
         DesktopEmbeddedConfig, DesktopProfessionalOptions, DesktopSourceContext,
@@ -38,6 +40,8 @@ mod drawing_tests;
 #[cfg(test)]
 #[path = "tomoai_desktop_host_tests.rs"]
 mod host_tests;
+#[path = "tomoai_desktop_models.rs"]
+mod models;
 #[path = "tomoai_desktop_selected.rs"]
 mod selected;
 
@@ -292,6 +296,7 @@ struct Run {
 }
 struct Inner {
     root: PathBuf,
+    go_catalog: Option<GoModelCatalog>,
     attachments: BTreeMap<String, StoredAttachment>,
     runs: BTreeMap<String, Run>,
 }
@@ -304,6 +309,7 @@ impl TomoAiDesktopHost {
             .map_err(|_| "TOMOAI app-data unavailable".to_owned())?;
         Ok(Self(Mutex::new(Inner {
             root: fs::canonicalize(root).map_err(|_| "TOMOAI app-data unavailable".to_owned())?,
+            go_catalog: None,
             attachments: BTreeMap::new(),
             runs: BTreeMap::new(),
         })))
@@ -335,7 +341,7 @@ impl TomoAiDesktopHost {
             CompatibleConfig::default_logical_output_limit_for(builder_provider, &c.builder_model);
         let go_flash = matches!(builder_provider, CompatibleProvider::OpenCodeGo)
             && c.builder_model == "deepseek-v4.1-flash";
-        json!({"configured":true,"models":models,"builder":c.builder(),"supervisor":supervisor,
+        json!({"configured":true,"goCatalogAvailable":models::installed_go(&c),"models":models,"builder":c.builder(),"supervisor":supervisor,
             "professionalAvailable":supervisor.is_some(),"dwgProfessionalAvailable":supervisor.is_some(),"sourceContinuationAvailable":supervisor.is_some(),"dwgArchitectureAvailable":true,"isolatedDraftOnly":false,"currentDocumentApplySupported":true,"selectedEditSupported":true,"maxTimeSeconds":MAX_DESKTOP_TASK_SECONDS,
             "maxReviewRounds":MAX_PROFESSIONAL_ROUNDS,"defaultReviewRounds":16,"defaultTaskSeconds":if go_flash{MAX_DESKTOP_TASK_SECONDS}else{1800},"maxOutputTokens":MAX_LOGICAL_OUTPUT_TOKENS,"defaultOutputTokens":default_output,"builderOutputLimit":builder_output_limit,"builderOutputLimitBasis":if go_flash{"advertised_catalog_not_live_probe"}else{"conservative_product_ceiling"},
             "builderContextCompactionTokens":CompatibleConfig::default_context_compaction_tokens_for(builder_provider,&c.builder_model),"supervisorOutputLimit":c.supervisor_provider.as_deref().and_then(|p|provider(p).ok()).zip(c.supervisor_model.as_deref()).map(|(p,m)|CompatibleConfig::provider_output_limit_for(p,m)),
@@ -454,10 +460,15 @@ impl TomoAiDesktopHost {
         if s.runs.len() >= 32 {
             return Err("Discard completed run entries before starting more.".into());
         }
-        let c = InstallConfig::read(&s.root)?;
-        if req.settings.builder != c.builder() {
-            return Err("Selected builder is not the installed model.".into());
+        let mut c = InstallConfig::read(&s.root)?;
+        let (builder_provider, builder_model, builder_catalog) =
+            models::resolve_role(&c, s.go_catalog.as_ref(), &req.settings.builder, false)?;
+        let mut catalog_roles = Vec::new();
+        if let Some(m) = &builder_catalog {
+            catalog_roles.push(m.clone());
         }
+        c.builder_provider = builder_provider;
+        c.builder_model = builder_model;
         if req.settings.total_tokens == 0
             || req.settings.total_tokens > 2_000_000
             || req
@@ -473,12 +484,22 @@ impl TomoAiDesktopHost {
             if !(1..=MAX_PROFESSIONAL_ROUNDS).contains(&req.settings.iterations) {
                 return Err("Invalid supervisor review round budget.".into());
             }
-            if !req.grants.supervisor_review
-                || req.grants.public_research
-                || c.supervisor().as_deref() != Some(req.settings.supervisor.as_str())
-            {
+            if !req.grants.supervisor_review || req.grants.public_research {
                 return Err("Professional requires the explicitly approved configured supervisor and separate local-reference scope.".into());
             }
+            let (supervisor_provider, supervisor_model, supervisor_catalog) =
+                models::resolve_role(&c, s.go_catalog.as_ref(), &req.settings.supervisor, true)?;
+            let documentation = models::catalog_vision_documentation(
+                supervisor_catalog.as_ref(),
+                c.supervisor_vision_documentation.clone(),
+            );
+            if let Some(m) = supervisor_catalog {
+                if !catalog_roles.iter().any(|r| r.id() == m.id()) {
+                    catalog_roles.push(m);
+                }
+            }
+            c.supervisor_provider = Some(supervisor_provider);
+            c.supervisor_model = Some(supervisor_model);
             DesktopAgentMode::Professional(DesktopProfessionalOptions {
                 supervisor_provider: provider(
                     c.supervisor_provider
@@ -489,7 +510,7 @@ impl TomoAiDesktopHost {
                     .supervisor_model
                     .clone()
                     .ok_or("Supervisor not installed")?,
-                supervisor_vision_documentation: c.supervisor_vision_documentation.clone(),
+                supervisor_vision_documentation: documentation,
                 rounds: req.settings.iterations,
                 max_task_tokens: req.settings.total_tokens,
                 time_budget_seconds: req.settings.time_seconds,
@@ -604,7 +625,22 @@ impl TomoAiDesktopHost {
                 selection_ids: scope.source.selection_ids.clone(),
             };
             let raw = serde_json::to_vec(packet).map_err(|e| e.to_string())?;
-            EmbeddedDesktopAgentRun::start_selected(&config, &source, &raw, true, &root)
+            if let Some(model) = builder_catalog.as_ref() {
+                EmbeddedDesktopAgentRun::start_selected_with_go_catalog(
+                    &config, &source, &raw, true, &root, model,
+                )
+            } else {
+                EmbeddedDesktopAgentRun::start_selected(&config, &source, &raw, true, &root)
+            }
+        } else if !catalog_roles.is_empty() {
+            EmbeddedDesktopAgentRun::start_with_go_catalog(
+                &config,
+                &grant,
+                &options,
+                &root,
+                &req.prompt,
+                catalog_roles,
+            )
         } else {
             EmbeddedDesktopAgentRun::start(&config, &grant, &options, &root, &req.prompt)
         }

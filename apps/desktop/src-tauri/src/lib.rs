@@ -680,6 +680,7 @@ pub fn run() {
             kernel_session_command,
             kernel_session_command_v2,
             tomoai_desktop::tomoai_desktop_config,
+            tomoai_desktop::tomoai_desktop_model_catalog,
             tomoai_desktop::tomoai_desktop_attach,
             tomoai_desktop::tomoai_desktop_forget_attachment,
             tomoai_desktop::tomoai_desktop_start,

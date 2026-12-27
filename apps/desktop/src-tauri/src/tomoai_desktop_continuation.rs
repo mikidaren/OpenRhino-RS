@@ -100,6 +100,9 @@ fn locate_source(root: &Path, pin: &str) -> Result<PathBuf, String> {
 
 fn candidate(root: &Path, id: &str) -> Result<Candidate, String> {
     let prior_root = prior_root(root, id)?;
+    if prior_root.join("go-catalog-selection.json").exists() {
+        return Err("This catalogue-selected task requires its original model settings; continuation is not available in this release.".into());
+    }
     // A historical terminal without this contract cannot be upgraded by the host.
     let (contract, contract_pin)=retained_json(&prior_root,"professional/resume-contract.json")
         .map_err(|_|"This earlier source run has no verified continuation contract. Start a new concept if needed.")?;
