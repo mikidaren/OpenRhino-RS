@@ -195,7 +195,8 @@ it("resolves shared parts, picks render zones, and projects a finish at physical
   expect(meshes[1].material).toBe(before[1].material);
   const scene = new Surfaces();
   const { tiles } = scene.build({ meshes: [], hidden: [], furniture: meshes });
-  expect(tiles[1]).toBeCloseTo(textures[0].metres * 1000);
+  expect(tiles[0]).toBe(textures[0].slot + 1);
+  expect(Math.hypot(tiles[3] - tiles[1], tiles[4] - tiles[2])).toBeCloseTo(1 / textures[0].metres);
   expect(scene.pick(new T.Raycaster(new T.Vector3(3000, 0, 1000), new T.Vector3(0, 0, -1)))).toEqual({
     asset: "a",
     zone: 1,

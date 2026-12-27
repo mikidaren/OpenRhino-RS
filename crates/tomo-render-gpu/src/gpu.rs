@@ -112,9 +112,9 @@ fn pipeline(
     blend: bool,
 ) -> RenderPipeline {
     let buffers = [VertexBufferLayout {
-        array_stride: 56,
+        array_stride: 60,
         step_mode: VertexStepMode::Vertex,
-        attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4,3=>Float32x2,4=>Float32x2],
+        attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4,3=>Float32x2,4=>Float32x3],
     }];
     let targets = [Some(ColorTargetState {
         format,
@@ -335,7 +335,9 @@ impl Renderer {
             size: Extent3d {
                 width: side,
                 height: side,
-                depth_or_array_layers: layers,
+                // The GL backend selects TEXTURE_2D for a single layer.
+                // Keep a 2D array binding even for one finish.
+                depth_or_array_layers: layers.max(2),
             },
             mip_level_count: 1,
             sample_count: 1,
@@ -352,7 +354,7 @@ impl Renderer {
                 bytes_per_row: Some(side * 4),
                 rows_per_image: Some(side),
             },
-            finishes.size(),
+            Extent3d { depth_or_array_layers: layers, ..finishes.size() },
         );
         let swatches = finishes.create_view(&TextureViewDescriptor {
             dimension: Some(TextureViewDimension::D2Array),
@@ -435,11 +437,13 @@ impl Renderer {
         );
         self.mesh = (!vertices.is_empty()).then(|| {
             // Keep the acceleration structures on the original 12-float ABI.
-            let mut stream = Vec::with_capacity(self.count as usize * 14);
+            let mut stream = Vec::with_capacity(self.count as usize * 15);
             for (i, row) in vertices.chunks_exact(12).enumerate() {
                 stream.extend_from_slice(row);
-                let offset = i / 3 * 2;
-                stream.extend_from_slice(&tiles[offset..offset + 2]);
+                let tile = i / 3 * crate::TILE_STRIDE;
+                let uv = tile + 1 + (i % 3) * 2;
+                stream.push(tiles[tile]);
+                stream.extend_from_slice(&tiles[uv..uv + 2]);
             }
             self.device.create_buffer_init(&util::BufferInitDescriptor {
                 label: None,

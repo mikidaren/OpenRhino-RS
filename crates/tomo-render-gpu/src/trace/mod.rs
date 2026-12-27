@@ -110,25 +110,20 @@ impl Still {
         }
         Vec3::ZERO
     }
-    fn albedo(&self, f: &bvh::Triangle, p: Vec3, n: Vec3) -> Vec3 {
+    fn albedo(&self, hit: &bvh::Hit<'_>) -> Vec3 {
+        let f = hit.face;
         if self.clay && f.alpha >= 0.999 { return Vec3::splat(0.76); }
         if self.tiles.is_empty() {
             return f.base;
         }
-        let slot = self.tiles[2 * f.index] as usize;
-        let metres = self.tiles[2 * f.index + 1];
-        if metres == 0. {
+        let tile = &self.tiles[f.index * crate::TILE_STRIDE..];
+        if tile[0] == 0. {
             return f.base;
         }
-        let a = n.abs();
-        let (u, v) = if a.z >= a.x.max(a.y) {
-            (p.x, p.y)
-        } else if a.y > a.x {
-            (p.x, p.z)
-        } else {
-            (p.y, p.z)
-        };
-        let pixel = |x: f32| ((x / metres).rem_euclid(1.) * (FINISH_SIDE - 1) as f32).round() as usize;
+        let slot = tile[0] as usize - 1;
+        let u = hit.weights.dot(Vec3::new(tile[1], tile[3], tile[5]));
+        let v = hit.weights.dot(Vec3::new(tile[2], tile[4], tile[6]));
+        let pixel = |x: f32| (x.rem_euclid(1.) * (FINISH_SIDE - 1) as f32).round() as usize;
         let offset = slot * FINISH_BYTES + 4 * (pixel(-v) * FINISH_SIDE + pixel(u));
         let linear = |i: usize| {
             let x = self.atlas[offset + i] as f32 / 255.;
@@ -157,7 +152,7 @@ impl Still {
             let f = hit.face;
             let n = hit.normal;
             let pos = p + d * hit.distance;
-            let base = self.albedo(f, pos, n);
+            let base = self.albedo(&hit);
             let cos = (-n.dot(d)).clamp(0., 1.);
             let reflect = d + 2. * cos * n;
             if f.alpha < 0.999 {
@@ -252,7 +247,7 @@ impl Still {
             Pixel {
                 radiance,
                 normal: hit.normal,
-                albedo: self.albedo(hit.face, p, hit.normal),
+                albedo: self.albedo(&hit),
                 depth: hit.distance,
                 sun,
             }
@@ -429,7 +424,7 @@ fn mirror_sees_environment_even_when_background_hidden() {
 }
 
 #[test]
-fn finishes_use_model_metres_on_walls_and_floors() {
+fn finishes_interpolate_unwrapped_uv_before_sampling_layers() {
     let mut params = Mat4::IDENTITY.to_cols_array().to_vec();
     params.extend([0., 0., 1., 1., 0., 8., 8., 0., 10., 0., 0., 1.]);
     let mut vertices = vec![];
@@ -443,16 +438,13 @@ fn finishes_use_model_metres_on_walls_and_floors() {
         let start = slot * FINISH_BYTES;
         atlas[start..start + 3].copy_from_slice(&(color * 255.).to_array().map(|c| c as u8));
     }
-    still.textures(vec![0., 2.], atlas);
-    let face = still.scene.cast(Vec3::ZERO, Vec3::Z).unwrap().face;
+    still.textures(vec![1., -1., -1., 1., -1., 0., 1.], atlas);
+    let center = still.scene.cast(Vec3::ZERO, Vec3::Z).unwrap();
+    let edge = still.scene.cast(Vec3::new(-0.25, 0., 0.), Vec3::Z).unwrap();
     for (slot, expected) in slots {
-        still.tiles[0] = slot as f32;
-        assert_eq!(still.albedo(face, Vec3::new(-2., 2., 1.), Vec3::Z), expected);
-        assert_eq!(still.albedo(face, Vec3::new(2., 1., -2.), Vec3::Y), expected);
-        assert_eq!(
-            still.albedo(face, Vec3::new(1., 0., 1.), Vec3::Z),
-            Vec3::ZERO
-        );
+        still.tiles[0] = (slot + 1) as f32;
+        assert_eq!(still.albedo(&center), expected);
+        assert_eq!(still.albedo(&edge), Vec3::ZERO);
     }
 }
 
