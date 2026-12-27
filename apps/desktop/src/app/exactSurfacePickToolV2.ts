@@ -1,3 +1,5 @@
+import type {ExactInterpolationOptionsV2} from "../api/kernelOpenInterpPreparedV2";
+export type {ExactInterpolationOptionsV2,ExactInterpolationTangentV2} from "../api/kernelOpenInterpPreparedV2";
 import type {ExactLayerCreationV2} from "./exactLayerCreationV2";
 import {parseModelLength,type MeasurementUnit} from "../core/measurement";
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
@@ -12,6 +14,9 @@ export type ExactPointCurvePreparationV2 = Readonly<{
   type:"curve_points"; bodyId:string; points:readonly XYZ[]; mode:"controls"|"interpolate";
   degree?:number; closed:boolean;
 }>;
+export type ExactOpenInterpPreparationV2 = Readonly<{
+  type:"open_interp_curve";bodyId:string;points:readonly XYZ[];
+}> & ExactInterpolationOptionsV2;
 export type ExactEllipsePreparationV2 = Readonly<{
   type:"ellipse";bodyId:string;frame:KernelDisplayPlacementV2;radiusX:number;radiusY:number;
 }>;
@@ -19,7 +24,7 @@ export type ExactSpiralPreparationV2 = Readonly<{
   type:"spiral_curve";bodyId:string;frame:KernelDisplayPlacementV2;radiusStart:number;radiusEnd:number;
   height:number;turns:number;tolerance:number;
 }>;
-export type ExactSurfaceFeatureV2 = ExactCurveConstructionRequestV2 | ExactPointCurvePreparationV2 | ExactEllipsePreparationV2 | ExactSpiralPreparationV2
+export type ExactSurfaceFeatureV2 = ExactCurveConstructionRequestV2 | ExactPointCurvePreparationV2 | ExactOpenInterpPreparationV2 | ExactEllipsePreparationV2 | ExactSpiralPreparationV2
   | Readonly<{type:"revolve";bodyId:string;profile:string;origin:XYZ;axis:XYZ;radians:number}>
   | Readonly<{type:"sweep1";bodyId:string;rail:string;profile:string}>
   | Readonly<{type:"sweep2";bodyId:string;railA:string;railB:string;profile:string}>

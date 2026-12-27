@@ -336,20 +336,19 @@ fn close(curve: &Curve3D) -> Result<Curve3D> {
     let Curve3D::NurbsCurve { curve: c } = curve else {
         return Err(unsupported("CloseCrv requires an open noncollinear curve; lines and closed conics cannot be closed"));
     };
-    let p = c.degree;
-    let n = c.control_points.len();
-    if c.closed || p == 0 || n <= p || n > 4096 || !transverse(c)? {
-        return Err(bad(
-            "curve is closed, collapsed, collinear, or exceeds control limit",
-        ));
+    if c.closed {
+        return Err(bad("curve is already closed"));
     }
-    let (a, b) = c.domain();
-    if !c.knots[..=p].iter().all(|&k| k == a) || !c.knots[n..].iter().all(|&k| k == b) {
-        return Err(unsupported(
-            "CloseCrv requires an exactly clamped authoring basis",
-        ));
-    }
-    append_closing_chord(c)
+    let (a,b)=c.domain();
+    let c=if c.knots[..=c.degree].iter().all(|&k|k==a)
+        && c.knots[c.control_points.len()..].iter().all(|&k|k==b)
+    {
+        std::borrow::Cow::Borrowed(c)
+    } else {
+        std::borrow::Cow::Owned(super::session_exact_replace::clamp_spline_ends(c)?)
+    };
+    if !transverse(&c)? { return Err(bad("curve is collapsed or collinear")); }
+    append_closing_chord(&c)
 }
 
 fn append_closing_chord(c: &NurbsCurve) -> Result<Curve3D> {
@@ -364,21 +363,27 @@ fn append_closing_chord(c: &NurbsCurve) -> Result<Curve3D> {
         .collect::<Vec<_>>();
     let mut knots = c.knots.clone();
     if first != last {
-        if distance(first, last)? <= GEOMETRY_TOLERANCE {
-            return Err(bad("sub-tolerance closing chord"));
-        }
-        let next = b + (b - a);
-        if !next.is_finite() || next <= b {
+        let interval_end=|a:f64,b:f64| {
+            let valid=|t:f64|t>b && (t-a).is_finite();
+            let full=b+(b-a);
+            if valid(full) { Some(full) } else { Some(b.next_up()).filter(|&t|valid(t)) }
+        };
+        if let Some(next)=interval_end(a,b) {
+            // Keep historical knot and pole bits on already supported
+            // inputs. Repeating the chord endpoints is exact for any degree.
+            knots.pop();
+            knots.extend(std::iter::repeat(next).take(p + 1));
+            poles.extend(std::iter::repeat(ctrl(last,c.control_points[n-1].weight)).take(p-1));
+            poles.push(ctrl(first,c.control_points[0].weight));
+        } else if let Some(previous)=interval_end(-b,-a).map(|t|-t) {
+            // At the representable right limit, put the same chord before
+            // the source rather than renumbering the original parameters.
+            knots.splice(..1,std::iter::repeat(previous).take(p+1));
+            poles.splice(..0,std::iter::once(ctrl(last,c.control_points[n-1].weight))
+                .chain(std::iter::repeat(ctrl(first,c.control_points[0].weight)).take(p-1)));
+        } else {
             return Err(bad("cannot allocate a finite closing knot span"));
         }
-        knots.pop();
-        knots.extend(std::iter::repeat(next).take(p + 1));
-        // The old spans, original weights and knot parameterization are
-        // unchanged. The new homogeneous poles describe precisely one chord.
-        for _ in 1..p {
-            poles.push(ctrl(last, c.control_points[n - 1].weight));
-        }
-        poles.push(ctrl(first, c.control_points[0].weight));
     }
     Ok(create_nurbs(p, knots, poles, true)?)
 }

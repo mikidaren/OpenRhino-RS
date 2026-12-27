@@ -3,6 +3,7 @@ use crate::brep::v2::projection::Dyadic;
 use crate::NurbsCurve;
 #[path = "session_exact_spline_split.rs"]
 mod spline;
+pub(in crate::brep::v2::session) use spline::clamp_spline_ends;
 // Comparisons use represented Cartesian coordinates, never rounded projected
 // distances. Cross multiplication accepts e.g. x=1 on the segment x=0..3.
 pub(super) fn split_line(curve: &Curve3D, points: &[Vec3]) -> Result<Vec<Curve3D>> {
@@ -79,6 +80,14 @@ fn interior(a: Vec3, b: Vec3, q: Vec3) -> Result<bool> {
     }
     Ok(true)
 }
+pub(super) fn split_nurbs_with_lines(c: &NurbsCurve, cutters: &[&Curve3D], points: &[Vec3]) -> Result<Vec<Curve3D>> {
+    spline::split_lines(c,cutters,points)
+}
+
+pub(super) fn trim_nurbs_with_lines(c: &NurbsCurve, cutters: &[&Curve3D], picks: &[Vec3]) -> Result<Vec<Curve3D>> {
+    spline::trim_lines(c,cutters,picks)
+}
+
 pub(super) fn split_nurbs(c: &NurbsCurve, points: &[Vec3]) -> Result<Vec<Curve3D>> {
     let n = c.control_points.len();
     if c.degree == 1 && (2..=4096).contains(&n)

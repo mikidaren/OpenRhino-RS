@@ -246,6 +246,27 @@ fn relative_controls(points: &[ControlPoint], q: Vec3, tight: bool) -> Result<Ve
     }).collect()
 }
 
+fn scaled_relative_controls(points: &[ControlPoint], q: Vec3, unit: Option<Iv>)
+    -> Result<Vec<H>, PointLocationError>
+{
+    let scale = points.iter().map(|p| p.weight).fold(0_f64,f64::max);
+    points.iter().map(|p| {
+        let w = Iv::exact(p.weight).deweight(Iv::exact(scale)).map_err(|_| Unresolved)?;
+        let d = |x,y| {
+            let [x,y] = [Iv::exact(x), Iv::exact(y)];
+            let offset = difference(x,y);
+            let scale = |v: Iv, unit| if zero(v) { Ok(v) } else { v.deweight(unit).map_err(|_| Unresolved) };
+            let offset = match unit {
+                Some(u) if offset.lo.is_finite() && offset.hi.is_finite() => scale(offset,u)?,
+                Some(u) => difference(scale(x,u)?,scale(y,u)?),
+                None => offset,
+            };
+            Ok(mul(offset,w))
+        };
+        Ok([d(p.pos.x,q.x)?,d(p.pos.y,q.y)?,d(p.pos.z,q.z)?,w])
+    }).collect()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Contact { Outside, Inside, Uncertain }
 
@@ -672,6 +693,141 @@ fn large_saved_bernstein_net_proves_exact_cancellation_not_a_broad_error_budget(
     assert!(certify_saved_piece(&original,interval,&saved,interval,1e-9).is_err());
 }
 
+// Squared world distance to the click: a rational Bernstein net with
+// numerator Hx²+Hy²+Hz² and strictly positive denominator W². Keep the
+// binomial denominator (unlike a pole-only hull) to subdivide this net.
+fn distance_net(row: &[H], factors: &[Iv], weights: &[Iv]) -> Result<Vec<H>, PointLocationError> {
+    let p = row.len() - 1;
+    weights.iter().enumerate().map(|(k, &weight)| {
+        let [mut num, mut den] = [Iv::exact(0.); 2];
+        for i in k.saturating_sub(p)..=k.min(p) {
+            let j = k-i;
+            let factor = mul(factors[i], factors[j]);
+            let dot = (0..3).fold(Iv::exact(0.), |v, h| plus(v, mul(row[i][h], row[j][h])));
+            num = plus(num, mul(factor, dot));
+            den = plus(den, mul(factor, mul(row[i][3], row[j][3])));
+        }
+        let divide = |v: Iv| v.deweight(weight).map_err(|_| Unresolved);
+        Ok([divide(num)?, Iv::exact(0.), Iv::exact(0.), divide(den)?])
+    }).collect()
+}
+
+/// Enclosures for the true endpoints of one source section.
+pub(super) type TrimRange = [[f64; 2]; 2];
+
+struct DistanceCell {
+    inside: bool,
+    range: [f64; 2],
+    row: Vec<H>,
+    lower: f64,
+}
+
+impl DistanceCell {
+    fn new(part: usize, range: [f64; 2], row: Vec<H>, inside: bool, best: &mut (f64,usize))
+        -> Result<Self, PointLocationError>
+    {
+        let distance = |h: H| h[0].deweight(h[3]).map_err(|_| Unresolved);
+        // The outer envelope gives a lower bound. Only evaluated points
+        // guaranteed to belong to the part can bound its minimum from above.
+        if inside {
+            let upper = distance(row[0])?.hi.min(distance(*row.last().unwrap())?.hi).max(0.);
+            if upper < best.0 { *best = (upper, part); }
+        }
+        // Positive rational weights put the function between its pole values.
+        let lower = row.iter().try_fold(f64::INFINITY, |low, &h| {
+            Ok(low.min(distance(h)?.lo))
+        })?.max(0.);
+        Ok(Self { inside, range, row, lower })
+    }
+}
+
+// BinaryHeap visits the most competitive geometric lower bound first.
+impl Ord for DistanceCell {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        other.lower.total_cmp(&self.lower)
+    }
+}
+impl PartialOrd for DistanceCell {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> { Some(self.cmp(other)) }
+}
+impl PartialEq for DistanceCell {
+    fn eq(&self, other: &Self) -> bool { self.cmp(other).is_eq() }
+}
+impl Eq for DistanceCell {}
+
+/// Select a *source interval*, not a parameter, using the world-space
+/// click even when it lies on a display chord, off the native spline.
+/// Group the two original ranges of a wrapped part in the same entry.
+/// Equal minima in distinct parts cannot establish a winner.
+pub(super) fn nearest_split_part(c: &NurbsCurve, parts: &[Vec<TrimRange>], q: Vec3)
+    -> Result<usize, PointLocationError>
+{
+    use crate::brep::v2::session::session_batch_types::MAX_BATCH_WORK;
+    use std::collections::BinaryHeap;
+    // Distances can be squared in dimensionless click-relative coordinates.
+    // One shared gauge preserves distance order across all source ranges.
+    let extent = c.control_points.iter().map(|p| p.pos-q)
+        .flat_map(|v| [v.x.abs(),v.y.abs(),v.z.abs()])
+        .fold(0.,f64::max).min(f64::MAX);
+    let unit = Iv::exact(f64::from_bits(extent.to_bits() & (0x7ff_u64<<52)).max(f64::MIN_POSITIVE));
+    let factors = binomial(c.degree)?;
+    let weights = binomial(2*c.degree)?;
+    let mut best = (f64::INFINITY, 0);
+    let mut frontiers = (0..parts.len()).map(|_| BinaryHeap::new()).collect::<Vec<_>>();
+    let mut indivisible = vec![f64::INFINITY; parts.len()];
+    for (part, ranges) in parts.iter().enumerate() {
+        for &[[lo, inner_lo], [inner_hi, hi]] in ranges {
+            let segments = if inner_lo <= inner_hi {
+                [([lo, inner_lo], false), ([inner_lo, inner_hi], true), ([inner_hi, hi], false)]
+            } else {
+                // Ordered cuts can have overlapping enclosures. Nothing
+                // between them is yet certified to be inside the part.
+                [([lo, hi], false), ([lo, lo], false), ([hi, hi], false)]
+            };
+            for (range, inside) in segments {
+                if range[0] >= range[1] { continue; }
+                for (i, nodes) in sections(c, range) {
+                    let poles = scaled_relative_controls(&c.control_points[i-c.degree..=i],q,Some(unit))?;
+                    let source = bezier_section(c,i,nodes,&poles,false)?;
+                    let row = distance_net(&source, &factors, &weights)?;
+                    frontiers[part].push(DistanceCell::new(part, nodes, row, inside, &mut best)?);
+                }
+            }
+        }
+    }
+    let mut work = 0;
+    loop {
+        let competitive = |part: usize, queue: &BinaryHeap<DistanceCell>, upper: f64| {
+            indivisible[part] <= upper || queue.peek().is_some_and(|c| c.lower <= upper)
+        };
+        if best.0.is_finite() && frontiers.iter().enumerate().all(|(part,queue)| {
+            part == best.1 || !competitive(part, queue, best.0)
+        }) { return Ok(best.1); }
+        let mut progressed = false;
+        // Refine each competitor in turn. The winning part's lower bound
+        // alone would starve its rivals before they can be ruled out.
+        for (part, queue) in frontiers.iter_mut().enumerate() {
+            if !queue.peek().is_some_and(|cell| cell.lower <= best.0) { continue; }
+            let cell = queue.pop().unwrap();
+            progressed = true;
+            let [a,b] = cell.range;
+            let mid = a.midpoint(b);
+            if !(a < mid && mid < b) {
+                // An indivisible cell remains a contender.
+                indivisible[part] = indivisible[part].min(cell.lower);
+                continue;
+            }
+            work += cell.row.len()*cell.row.len();
+            if work > MAX_BATCH_WORK { return Err(Unresolved); }
+            let (left,right) = split_row(cell.row, relative(mid,a,b,false)?,false);
+            for (range, row) in [([a,mid], left), ([mid,b], right)] {
+                queue.push(DistanceCell::new(part, range, row, cell.inside, &mut best)?);
+            }
+        }
+        if !progressed { return Err(Unresolved); }
+    }
+}
+
 /// Certify the actual stored poles against the original rational segments,
 /// not a finite set of sampled points. A cyclic head may use a translated
 /// knot domain; corresponding nonzero spans then share their unit parameter.
@@ -754,6 +910,64 @@ mod tests {
         assert_eq!(locate_spline_point(&c,p(2.,4./3.)+perp*(2.*TOL),TOL),Err(OffCurve));
         assert_eq!(locate_spline_point(&c,p(2.,3.),TOL),Err(OffCurve));
         assert_eq!(station(&c,p(0.,0.),-2.,0.),-2.);
+    }
+
+    #[test]
+    fn trim_picks_on_real_display_chords_select_the_original_weighted_interval() {
+        let p = |x,y| Vec3::new(16.+x,-8.+y,4.+x+y);
+        let spline = c(2,&[0.,0.,0.,1.,1.,1.],&[
+            (p(0.,1.),1.), (p(2.,-1.),2.), (p(4.,1.),1.),
+        ],false);
+        use crate::brep::v2::Curve3D;
+        let knife = Curve3D::Line { start:p(0.,0.), end:p(4.,0.) };
+        let materialized = super::super::split_lines(&spline,&[&knife],&[]).unwrap();
+        let parts = materialized.iter().map(|curve| match curve {
+            Curve3D::NurbsCurve { curve } => {
+                let (a,b) = curve.domain();
+                vec![[[a,a],[b,b]]]
+            }
+            _ => panic!("a rational section must retain its source representation"),
+        }).collect::<Vec<_>>();
+        assert_eq!(parts.len(),3);
+        // Midpoints of real native read/display chord pairs at chord
+        // tolerance 1 mm, lifted through the returned curve placement.
+        let clicks = [
+            Vec3::new(16.730753512935777,-7.685087967474564,5.045665545461214),
+            Vec3::new(17.85354672300537,-8.32243480282309,5.53111192018228),
+            Vec3::new(18.89825588996679,-7.976527294755467,6.921728595211324),
+        ];
+        for (i,click) in clicks.into_iter().enumerate() {
+            assert_eq!(locate_spline_point(&spline, click, TOL), Err(OffCurve));
+            assert_eq!(nearest_split_part(&spline, &parts, click), Ok(i));
+        }
+    }
+
+    #[test]
+    fn trim_does_not_guess_between_separate_equal_distance_visits() {
+        let p = |x,y| Vec3::new(x,y,0.);
+        let spline = c(2,&[0.,0.,0.,1.,1.,1.],&[
+            (p(0.,1.),1.), (p(4.,-1.),2.), (p(0.,1.),1.),
+        ],false);
+        let [a,b] = [0.5-3_f64.sqrt()/6.,0.5+3_f64.sqrt()/6.];
+        let click = (spline.evaluate(0.1)+spline.evaluate(0.11))*0.5;
+        let parts = [vec![[[0.;2],[a;2]]],vec![[[a;2],[b;2]]],vec![[[b;2],[1.;2]]]];
+        assert_eq!(nearest_split_part(&spline, &parts, click), Err(Unresolved));
+        // Two source ranges can intentionally be one kept/discarded
+        // wrapped interval, so equivalent visits here are not ambiguous.
+        let wrapped = [vec![[[b;2],[1.;2]],[[0.;2],[a;2]]],vec![[[a;2],[b;2]]]];
+        assert_eq!(nearest_split_part(&spline, &wrapped, click), Ok(0));
+    }
+
+    #[test]
+    fn trim_distance_uses_local_scale_without_squaring_world_magnitude() {
+        let scale = 2_f64.powi(512);
+        let p = |x,y| Vec3::new((4.+x)*scale,y*scale,0.);
+        let spline = c(2,&[0.,0.,0.,1.,1.,1.],&[
+            (p(0.,1.),1.), (p(2.,-1.),2.), (p(4.,1.),1.),
+        ],false);
+        let parts = [vec![[[0.;2],[0.5;2]]],vec![[[0.5;2],[1.;2]]]];
+        assert_eq!(nearest_split_part(&spline, &parts, p(3.,0.)), Ok(1));
+        assert_eq!(nearest_split_part(&spline, &parts, p(2.,-1./3.)), Err(Unresolved));
     }
 
     #[test]

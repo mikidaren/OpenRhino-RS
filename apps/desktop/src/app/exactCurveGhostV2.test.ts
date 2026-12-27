@@ -141,3 +141,30 @@ it("does not cache or repaint an accepted interpolation of a retired draft",asyn
   expect(repaint).not.toHaveBeenCalled();
   expect(ghost.acceptedPreview()).toBeUndefined();
 });
+
+it("previews accepted and prospective optioned open interpolation only from the same native request",async()=>{
+  const end=points[points.length-1], next:Pt=[4,1,3];
+  const base=[{x:0,y:0,z:0},{x:3,y:2,z:0}], extended=[base[0],{x:4,y:1,z:3}];
+  const interpolation={knotStyle:"sqrt_chord",startTangent:{type:"chord"},
+    endTangent:{type:"direction",vector:{x:0,y:1,z:2}}} as const;
+  const sampler=vi.fn().mockResolvedValueOnce(base).mockResolvedValueOnce(extended);
+  const ghost=createPointCurveGhostV2(points,"interpolate",3,{interpolation,sampler});
+  const defaultSampler=createPointCurveGhostV2(points,"interpolate",3,{interpolation});
+  expect(defaultSampler.acceptedPreview()).toBeUndefined();
+  expect(defaultSampler.preview(next)).toBeUndefined(); // no Catmull-Rom lookalike
+  const repaint=vi.fn();
+  ghost.prepareAccepted(repaint,()=>true);
+  ghost.hover(end,repaint);
+  expect(sampler).toHaveBeenCalledTimes(1);
+  expect(sampler).toHaveBeenLastCalledWith({points:points.map(([x,y,z])=>({x,y,z})),
+    mode:"interpolate",degree:3,closed:false,...interpolation});
+  await tick();
+  expect(ghost.acceptedPreview()).toEqual(base);
+  ghost.hover(next,repaint);
+  expect(ghost.preview(next)).toEqual(base);
+  expect(sampler).toHaveBeenLastCalledWith({points:[...points,next].map(([x,y,z])=>({x,y,z})),
+    mode:"interpolate",degree:3,closed:false,...interpolation});
+  await tick();
+  expect(ghost.preview(next)).toEqual(extended);
+  expect(ghost.acceptedPreview()).toEqual(base);
+});

@@ -484,7 +484,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       const cache=receipt?.kind==="projection"&&owner===exactV2.active()?receipt.projection.curveCaches?.find(c=>c.entityId===command.edits[0].output_prefix+":1"):undefined;
       return cache?{lease,cache}:undefined;
     },
-    paint:setCornerPreview,mint:()=>uid("exact"),report:log,
+    paint:setCornerPreview,paintCap:setNativePreview,mint:()=>uid("exact"),report:log,
   }),[documentStore,exactV2,exactPicks,log,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef,stageBoolean,pair]);
   useLayoutEffect(()=>{orderedFlight.current=ordered.settled;return ()=>{orderedFlight.current=undefined;};},[ordered]);
   const cornerTool=useMemo(()=>createExactCornerToolV2({

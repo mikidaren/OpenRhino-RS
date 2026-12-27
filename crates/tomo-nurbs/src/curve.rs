@@ -151,6 +151,24 @@ fn knot_multiplicity(knots: &[f64], u: f64) -> usize {
     knots.iter().filter(|&&value| value == u).count()
 }
 
+/// Parameter spacing for interpolation through authored points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InterpolationKnotStyle {
+    Uniform,
+    Chord,
+    SqrtChord,
+}
+
+/// A direction already resolved in world space, or the adjacent chord
+/// when the endpoint was not snapped to another curve.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum InterpolationTangent {
+    Chord,
+    Direction { vector: Vec3 },
+}
+
 /// A rational B-spline curve.
 ///
 /// `knots.len() == control_points.len() + degree + 1`; the
@@ -441,9 +459,7 @@ impl NurbsCurve {
         if closed {
             return Self::interpolate_closed_cubic(&distinct);
         }
-        // Open global interpolation.
         let n = distinct.len();
-        let degree = 3usize.min(n - 1);
         // Chord-length parameters, uniform if any segment degenerates.
         let mut params = vec![0.0; n];
         let mut increments: Vec<f64> = distinct
@@ -462,6 +478,168 @@ impl NurbsCurve {
             acc += increments[i - 1];
             params[i] = acc / total;
         }
+        Self::interpolate_open_cubic(&distinct, &params)
+    }
+
+    /// Open interpolation with explicit knot spacing and the exact
+    /// parameter of each through-point.
+    pub fn interpolate_open_cubic_with_style(
+        points: &[Vec3],
+        style: InterpolationKnotStyle,
+    ) -> NurbsResult<(Self, Vec<f64>)> {
+        if points.len() < 2 || points.iter().any(|p| !finite_vec(*p)) {
+            return Err(invalid("interpolation needs finite through-points"));
+        }
+        let params = Self::interpolation_parameters(points, style)?;
+        let curve = Self::interpolate_open_cubic(points, &params)?;
+        Ok((curve, params))
+    }
+
+    /// Open cubic interpolation with directed endpoint tangents. An
+    /// unspecified end uses the natural condition (zero second derivative).
+    /// The directions do not set speed: the endpoint uses the speed of its
+    /// adjacent chord over the authored parameter interval.
+    pub fn interpolate_cubic_with_tangents(
+        points: &[Vec3],
+        style: InterpolationKnotStyle,
+        start: Option<InterpolationTangent>,
+        end: Option<InterpolationTangent>,
+    ) -> NurbsResult<(Self, Vec<f64>)> {
+        if start.is_none() && end.is_none() {
+            return Self::interpolate_open_cubic_with_style(points, style);
+        }
+        if points.len() < 2 || points.iter().any(|p| !finite_vec(*p)) {
+            return Err(invalid("interpolation needs finite through-points"));
+        }
+        let params = Self::interpolation_parameters(points, style)?;
+        let degree = 3;
+        let n = points.len() + 2;
+        let origin = points[0];
+        let end_point = points[points.len() - 1];
+        let mut knots = vec![0.0; 4];
+        knots.extend_from_slice(&params[1..params.len() - 1]);
+        knots.extend([1.0; 4]);
+
+        let mut poles = vec![Vec3::zero(); n];
+        poles[0] = origin;
+        poles[n - 1] = end_point;
+        if let Some(start) = start {
+            poles[1] = Self::interpolation_tangent_handle(origin, points[1] - origin, start, 1.0)?;
+        }
+        if let Some(end) = end {
+            let chord = end_point - points[points.len() - 2];
+            poles[n - 2] = Self::interpolation_tangent_handle(end_point, chord, end, -1.0)?;
+        }
+        let first = 1 + usize::from(start.is_some());
+        let past = n - 1 - usize::from(end.is_some());
+        if first < past {
+            let mut matrix = Vec::with_capacity(past - first);
+            let mut rhs = Vec::with_capacity(past - first);
+            let mut add_row = |index: usize, weights: &[f64], mut value: Vec3| {
+                let mut row = vec![0.0; past - first];
+                for (i, &weight) in (index..).zip(weights) {
+                    if (first..past).contains(&i) {
+                        row[i - first] = weight;
+                    } else if weight != 0.0 {
+                        value = value - (poles[i] - origin).scale(weight);
+                    }
+                }
+                matrix.push(row);
+                rhs.push(value);
+            };
+            for (&u, &point) in params[1..params.len() - 1].iter().zip(&points[1..points.len() - 1]) {
+                let span = find_span(n - 1, degree, u, &knots);
+                add_row(span - degree, &basis_funs(span, u, degree, &knots), point - origin);
+            }
+            // Zero second derivative means the first two derivative poles
+            // agree, and analogously at the end. These ratios keep the
+            // natural-end equations on the scale of the point equations.
+            if start.is_none() {
+                let r = knots[4] / knots[5];
+                add_row(0, &[-1.0, 1.0 + r, -r], Vec3::zero());
+            }
+            if end.is_none() {
+                let r = (1.0 - knots[n - 1]) / (1.0 - knots[n - 2]);
+                add_row(n - 3, &[-r, 1.0 + r, -1.0], Vec3::zero());
+            }
+            for (pole, local) in poles[first..past].iter_mut().zip(solve_linear_system(matrix, &rhs)?) {
+                *pole = origin + local;
+            }
+        }
+        let controls = poles.into_iter().map(ControlPoint::unweighted).collect();
+        Ok((Self::new(degree, knots, controls, false)?, params))
+    }
+
+    fn interpolation_tangent_handle(
+        endpoint: Vec3,
+        chord: Vec3,
+        tangent: InterpolationTangent,
+        sign: f64,
+    ) -> NurbsResult<Vec3> {
+        let vector = match tangent {
+            InterpolationTangent::Chord => chord,
+            InterpolationTangent::Direction { vector } => vector,
+        };
+        let max = vector.x.abs().max(vector.y.abs()).max(vector.z.abs());
+        if max == 0.0 || !finite_vec(vector) {
+            return Err(invalid("an endpoint tangent needs a finite nonzero direction"));
+        }
+        let scaled = Vec3::new(vector.x / max, vector.y / max, vector.z / max);
+        let dir = scaled.scale(1.0 / scaled.length());
+        let pole = endpoint + dir.scale(sign * Self::interpolation_chord_length(chord) / 3.0);
+        let stored = (pole - endpoint).scale(sign);
+        // Test the actual world-space handle, not the pre-rounding vector.
+        // Its off-axis distance is measured at the point-curve model tolerance.
+        if !(stored.dot(dir) > 0.0) || stored.cross(dir).length() > 1e-9 {
+            return Err(invalid("the endpoint tangent is unrepresentable at the authored point"));
+        }
+        Ok(pole)
+    }
+
+    fn interpolation_chord_length(d: Vec3) -> f64 {
+        let scale = d.x.abs().max(d.y.abs()).max(d.z.abs());
+        if scale == 0.0 {
+            return 0.0;
+        }
+        let (x, y, z) = (d.x / scale, d.y / scale, d.z / scale);
+        // The parameter knots are persisted. Avoid platform hypot
+        // implementations rounding the chord differently.
+        scale * ((x * x + y * y) + z * z).sqrt()
+    }
+
+    fn interpolation_parameters(
+        points: &[Vec3],
+        style: InterpolationKnotStyle,
+    ) -> NurbsResult<Vec<f64>> {
+        let spacing = |a, b| {
+            if style == InterpolationKnotStyle::Uniform {
+                return 1.0;
+            }
+            let length = Self::interpolation_chord_length(b - a);
+            if style == InterpolationKnotStyle::SqrtChord {
+                length.sqrt()
+            } else {
+                length
+            }
+        };
+        let mut params = vec![0.0];
+        let mut total = 0.0;
+        for pair in points.windows(2) {
+            total += spacing(pair[0], pair[1]);
+            params.push(total);
+        }
+        params.iter_mut().for_each(|u| *u /= total);
+        if !total.is_finite()
+            || params.windows(2).any(|w| !(w[0] < w[1]))
+        {
+            return Err(invalid("interpolation distances cannot give distinct parameters"));
+        }
+        Ok(params)
+    }
+
+    fn interpolate_open_cubic(distinct: &[Vec3], params: &[f64]) -> NurbsResult<Self> {
+        let n = distinct.len();
+        let degree = 3usize.min(n - 1);
         // Clamped knots with interior knots by averaging parameters.
         let mut knots = vec![0.0; n + degree + 1];
         for slot in knots.iter_mut().skip(n) {
@@ -491,7 +669,7 @@ impl NurbsCurve {
                 }
             }
         }
-        let solved = solve_linear_system(matrix, &distinct)?;
+        let solved = solve_linear_system(matrix, distinct)?;
         let cps: Vec<ControlPoint> = solved.iter().map(|&pos| ControlPoint::unweighted(pos)).collect();
         Self::new(degree, knots, cps, false)
     }
