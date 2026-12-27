@@ -686,6 +686,8 @@ pub fn run() {
             tomoai_desktop::tomoai_desktop_start,
             tomoai_desktop::tomoai_desktop_inspect_continuation,
             tomoai_desktop::tomoai_desktop_continue_source,
+            tomoai_desktop::tomoai_desktop_inspect_retained_floor,
+            tomoai_desktop::tomoai_desktop_review_retained_floor,
             tomoai_desktop::tomoai_desktop_status,
             tomoai_desktop::tomoai_desktop_cancel,
             tomoai_desktop::tomoai_desktop_discard,

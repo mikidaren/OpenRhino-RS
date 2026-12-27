@@ -2,14 +2,14 @@ import {invoke} from "@tauri-apps/api/core";
 import {useEffect,useMemo,useRef,useState,useSyncExternalStore} from "react";
 import type {GoCatalog} from "../components/NativeTomoAIModelChoices";
 import {attachmentReference} from "./nativeTomoAiAttachments";
-import type {AgentAttachment,AgentRunStatus,NativeTomoAIHost,SourceContinuationStatus} from "../components/NativeTomoAIPanel";
+import type {AgentAttachment,AgentRunStatus,NativeTomoAIHost,SourceContinuationStatus,RetainedFloorReviewInspection,RetainedFloorReviewResult} from "../components/NativeTomoAIPanel";
 import type {TomoAiApplySource} from "../api/kernelSessionV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import {prepareNativeTomoAiGhostV2,type NativeTomoAiViewportPreview} from "./nativeTomoAiViewportPreviewV2";
 import type {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
 
 type Selection=ReturnType<typeof createExactInteractionSelectionV2>;
-type DesktopConfig={configured:boolean;goCatalogAvailable?:boolean;models?:string[];professionalAvailable?:boolean;dwgArchitectureAvailable?:boolean;dwgProfessionalAvailable?:boolean;sourceContinuationAvailable?:boolean;maxTimeSeconds?:number;defaultTaskSeconds?:number;maxOutputTokens?:number;defaultOutputTokens?:number;maxReviewRounds?:number;defaultReviewRounds?:number;builderOutputLimit?:number;supervisorOutputLimit?:number;builderOutputLimitBasis?:string;builderContextCompactionTokens?:number;selectedEditSupported?:boolean;builder?:string|null;supervisor?:string|null;currentDocumentApplySupported:boolean;message?:string};
+type DesktopConfig={configured:boolean;goCatalogAvailable?:boolean;models?:string[];professionalAvailable?:boolean;dwgArchitectureAvailable?:boolean;dwgProfessionalAvailable?:boolean;sourceContinuationAvailable?:boolean;retainedFloorReviewAvailable?:boolean;maxTimeSeconds?:number;defaultTaskSeconds?:number;maxOutputTokens?:number;defaultOutputTokens?:number;maxReviewRounds?:number;defaultReviewRounds?:number;builderOutputLimit?:number;supervisorOutputLimit?:number;builderOutputLimitBasis?:string;builderContextCompactionTokens?:number;selectedEditSupported?:boolean;builder?:string|null;supervisor?:string|null;currentDocumentApplySupported:boolean;message?:string};
 function selectionIds(view:KernelReadProjectionV2|undefined|null,picks:Selection):string[]{
   const pick=picks.get();
   if(!view||pick.view!==view)return [];
@@ -43,6 +43,7 @@ export function useNativeTomoAIHost(isTauri:boolean,read:()=>KernelReadProjectio
   const host=useMemo<NativeTomoAIHost|undefined>(()=>!isTauri||!config?.configured?undefined:{
     ...(config.goCatalogAvailable?{modelCatalog:()=>invoke<GoCatalog>("tomoai_desktop_model_catalog")} : {}),
     sourceMatches,models:config.models,defaultBuilder:config.builder??undefined,defaultSupervisor:config.supervisor??undefined,professionalAvailable:config.professionalAvailable,dwgArchitectureAvailable:config.dwgArchitectureAvailable===true,dwgProfessionalAvailable:config.dwgProfessionalAvailable===true,budgetPolicy:{maxTimeSeconds:config.maxTimeSeconds,defaultTaskSeconds:config.defaultTaskSeconds,maxOutputTokens:config.maxOutputTokens,defaultOutputTokens:config.defaultOutputTokens,maxReviewRounds:config.maxReviewRounds,defaultReviewRounds:config.defaultReviewRounds,builderOutputLimit:config.builderOutputLimit,supervisorOutputLimit:config.supervisorOutputLimit,builderOutputLimitBasis:config.builderOutputLimitBasis,builderContextCompactionTokens:config.builderContextCompactionTokens},selectionAvailable:config.selectedEditSupported===true,selectedLooseBody:selectedLooseBody(read(),picks),
+    ...(config.retainedFloorReviewAvailable?{inspectRetainedFloor:(priorRunId?:string)=>invoke<RetainedFloorReviewInspection>("tomoai_desktop_inspect_retained_floor",{priorRunId:priorRunId??null}),reviewRetainedFloor:(priorRunId:string,selectedReviewer:string)=>invoke<RetainedFloorReviewResult>("tomoai_desktop_review_retained_floor",{priorRunId,selectedReviewer,allowReview:true})}:{}),
     ...(config.sourceContinuationAvailable?{
       inspectContinuation:(priorRunId?:string)=>invoke<SourceContinuationStatus>("tomoai_desktop_inspect_continuation",{priorRunId:priorRunId??null}),
       async continueSource(priorRunId:string){
