@@ -80,7 +80,7 @@ pub fn inspect_dwg_references(
     bytes: &[u8],
     explicit_units: Option<CadUnits>,
 ) -> Result<DwgReferenceInspection, CadError> {
-    let (doc, rows) = parse_dwg_internal(bytes, true)?;
+    let (doc, rows, _) = parse_dwg_internal(bytes, true)?;
     if explicit_units == Some(CadUnits::Unitless) {
         return Err(invalid("explicit physical DWG reference units required"));
     }
