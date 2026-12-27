@@ -658,7 +658,13 @@ fn actual_large_native_managed_save_and_cold_reopen() {
     let (_file,_binding)=saved.expect("actual managed project save");
     let file=root.0.join(id.filename());
     let bytes=fs::metadata(&file).unwrap().len();
-    assert!(bytes>128*1024*1024);
+    // Keep the original >128 MiB painted-document witness by default.
+    // A different actual large assembly may have more members but a compact
+    // history; select its independent lower envelope bound explicitly.
+    let minimum = std::env::var("TOMO_LARGE_NATIVE_STORE_MIN_BYTES").ok()
+        .map(|n| n.parse::<u64>().expect("positive managed envelope bound"))
+        .unwrap_or(128*1024*1024);
+    assert!(minimum>0 && bytes>minimum && bytes>raw.len() as u64);
     let save_elapsed=start.elapsed().as_secs_f64();
     drop(registry);
     let reopen=std::time::Instant::now();

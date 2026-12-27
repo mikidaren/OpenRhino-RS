@@ -130,6 +130,7 @@ pub(super) fn to_kind(
     stored: &StoredAttachment,
     a: &AttachmentRef,
     derived_text: bool,
+    dwg_architecture: bool,
 ) -> Result<DesktopAttachmentKind, String> {
     let r = &stored.description.drawing;
     if a.kind == AttachmentKind::Image {
@@ -184,15 +185,21 @@ pub(super) fn to_kind(
                 .as_deref()
                 .ok_or_else(|| "Native DWG/DXF source recognition unavailable.".to_owned())?;
             let explicit_units = if declared == "Unitless" {
-                Some(
-                    a.units
-                        .as_ref()
-                        .filter(|u| matches!(u.as_str(), "mm" | "cm" | "m" | "in" | "ft"))
-                        .ok_or_else(|| {
-                            "Unitless DWG/DXF: choose physical source units.".to_owned()
-                        })?
-                        .clone(),
-                )
+                if a.units.is_none() && dwg_architecture && a.kind == AttachmentKind::Dwg {
+                    // The approved derived visual route may model a nominal concept
+                    // in unknown units. Never silently assume a physical source scale.
+                    None
+                } else {
+                    Some(
+                        a.units
+                            .as_ref()
+                            .filter(|u| matches!(u.as_str(), "mm" | "cm" | "m" | "in" | "ft"))
+                            .ok_or_else(|| {
+                                "Unitless DWG/DXF: choose physical source units.".to_owned()
+                            })?
+                            .clone(),
+                    )
+                }
             } else {
                 if a.units.is_some() {
                     return Err("DWG/DXF has declared units; no implicit override.".into());

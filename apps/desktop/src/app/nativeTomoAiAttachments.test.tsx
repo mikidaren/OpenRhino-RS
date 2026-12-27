@@ -61,4 +61,23 @@ describe("native drawing attachment control (descriptor fixtures)",()=>{
     expect(card(unitless)).toContain("Choose units");expect(card(unitless)).not.toContain("Reviewed native curve fragments");
     expect(drawingProblem([{...dxf,state:"needs_local_recognition"}],grants,"quick")).toBe("recognitionPending");
   });
+  it("permits unknown units only for explicitly authorized, host-supported DWG concept modeling",()=>{
+    const unitless=dwg({sourceUnits:"Unitless"});
+    const visual={...grants,images:true};
+    expect(drawingProblem([unitless],visual,"quick",true)).toBeUndefined();
+    expect(drawingProblem([unitless],visual,"quick",false)).toBe("dwgArchitectureUnavailable");
+    expect(drawingProblem([unitless],{...visual,derivedText:false},"quick",true)).toBe("derivedGrantRequired");
+    expect(drawingProblem([unitless],{...visual,publicResearch:true},"quick",true)).toBe("localOnly");
+    expect(drawingProblem([unitless],visual,"professional",true)).toBe("quickOnly");
+    expect(drawingProblem([unitless],grants,"quick",true)).toBe("unitsRequired");
+    expect(drawingProblem([{...unitless,kind:"dxf"}],visual,"quick",true)).toBe("unitsRequired");
+    expect(attachmentReference(unitless)).toEqual({id:"dwg",name:"plan.dwg",kind:"dwg"});
+    const card=(enabled:boolean)=>renderToStaticMarkup(<NativeTomoAIAttachmentCard attachment={unitless} language="en" disabled={false} edit={()=>{}} remove={()=>{}} dwgArchitecture={{enabled,setEnabled:()=>{}}}/>);
+    expect(card(false)).toContain("Build architectural concept from DWG");
+    expect(card(false)).toContain("Choose units");
+    expect(card(true)).toContain("Nominal drawing units (optional)");
+    expect(card(true)).toContain("The original DWG stays local; no web search");
+    expect(card(true)).toContain("not verified dimensions or an as-built survey");
+    expect(card(true)).not.toContain("Intended drawing units");
+  });
 });

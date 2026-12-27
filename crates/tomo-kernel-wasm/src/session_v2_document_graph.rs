@@ -5,10 +5,12 @@ use tomo_nurbs::brep::v2::session_document::{
     DocumentGeometryV2, DocumentGraphV2, DocumentOwnerV2,
 };
 
-const MAX_METADATA_ROWS: usize = 4_096;
+// Each definition member contributes an object and an authored membership row.
+// Allow the full 2,048-view assembly plus ordinary layers, instances and groups.
+const MAX_METADATA_ROWS: usize = 8_192;
 // Count unique definition members, not repeated occurrences. Real authored
 // models may have hundreds of distinct native B-Rep components.
-const MAX_DEFINITION_VIEWS: usize = 1_024;
+const MAX_DEFINITION_VIEWS: usize = 2_048;
 const MAX_DISPLAY_ITEMS: usize = 500_000;
 
 fn budget() -> Value {
@@ -65,6 +67,59 @@ mod tests {
     use super::*;
     use crate::session_v2::{run_session_command_v2, KernelDocumentRegistryV2};
 
+    #[test]
+    fn large_regular_native_definition_views_keep_unique_body_identity() {
+        use tomo_geom::{Plane, Vec3};
+        use tomo_nurbs::brep::v2::{
+            command::KernelEntityV2, primitives::create_box,
+            session::KernelSessionV2, session_document::*,
+            BodyId, RigidPlacement,
+        };
+        // Real generic distinct box members, not repeated views of one entity;
+        // this protects the independently bounded assembly renderer's capacity.
+        const COUNT:usize=2_048;
+        let id=|n| DocumentIdV2(format!("00000000-0000-4000-8000-{n:012x}"));
+        let layer=id(1);let def=id(2);let instance=id(3);
+        let mut g=DocumentGraphV2{
+            schema:DocumentGraphSchemaV2::V1,unit_system:4,metres_per_unit:1.,
+            source_omissions:vec![],layers:vec![DocumentLayerV2{id:layer.clone(),name:"Regular".into(),
+                parent:None,material:None,color:[0;4],plot_color:[0;4],plot_weight_mm:0.,visible:true,locked:false,expanded:true}],
+            materials:vec![],groups:vec![],definitions:vec![],objects:vec![],instances:vec![],
+        };
+        let mut members=Vec::new();
+        for i in 0..COUNT{
+            let object=id(i+10);members.push(object.clone());
+            let plane=Plane{origin:Vec3::new((i%48) as f64*2.,(i/48) as f64*2.,0.),..Plane::xy()};
+            let body=create_box(BodyId(format!("regular-member-{i}")),RigidPlacement::try_from(plane).unwrap(),1.,1.,1.).unwrap();
+            g.objects.push(DocumentObjectV2{id:object,name:format!("Member {i}"),owner:DocumentOwnerV2::Definition{id:def.clone()},
+                mode:DocumentObjectModeV2::DefinitionMember,layer:layer.clone(),material:None,
+                material_source:DocumentMaterialSourceV2::Layer,geometry:DocumentGeometryV2::DefinitionEntity{entity:KernelEntityV2::Body{body}}});
+        }
+        g.definitions.push(DocumentDefinitionV2{id:def.clone(),name:"Regular members".into(),description:String::new(),
+            url:String::new(),url_tag:String::new(),units:0,metres_per_unit:1.,custom_unit_name:String::new(),members});
+        let identity=[[1.,0.,0.,0.],[0.,1.,0.,0.],[0.,0.,1.,0.],[0.,0.,0.,1.]];
+        g.instances.push(DocumentInstanceV2{id:instance,name:"Regular assembly".into(),owner:DocumentOwnerV2::Model,mode:DocumentObjectModeV2::Normal,
+            definition:def,layer,material:None,material_source:DocumentMaterialSourceV2::Layer,native_transform:identity,metre_transform:identity});
+        let mut s=KernelSessionV2::new("large-regular-display").unwrap();
+        s.import_document_atomic_at(0,g,vec![]).unwrap();
+        let before=s.revision();
+        let display=document_graph_display(s.document_graph().unwrap(),0.001);
+        assert_eq!(display["status"],"ready","{}",display["code"]);
+        let views=display["definitionViews"].as_array().unwrap();
+        assert_eq!(views.len(),COUNT);
+        assert_eq!(display["instances"].as_array().unwrap().len(),1);
+        let mut actual=std::collections::BTreeSet::new();
+        let mut items=0usize;
+        for view in views {
+            assert_eq!(view["view"]["display"]["status"],"ready");
+            assert!(actual.insert(view["view"]["entityId"].as_str().unwrap()));
+            for key in ["positions","normals","indices","edges","triangleFaceIds","edgeSegmentIds","topologyVertices"] {
+                items+=view["view"]["display"][key].as_array().map_or(0,Vec::len);
+            }
+        }
+        assert_eq!(s.revision(),before);
+        println!("regular native definition views={COUNT} display_items={items}");
+    }
     #[test]
     fn full_reads_share_definition_views_without_publishing_interactive_members() {
         let mut registry = KernelDocumentRegistryV2::default();

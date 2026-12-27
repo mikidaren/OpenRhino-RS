@@ -323,7 +323,7 @@ impl TomoAiDesktopHost {
             }
         }
         json!({"configured":true,"models":models,"builder":c.builder(),"supervisor":supervisor,
-            "professionalAvailable":supervisor.is_some(),"isolatedDraftOnly":false,"currentDocumentApplySupported":true,"selectedEditSupported":true,"maxTimeSeconds":MAX_DESKTOP_TASK_SECONDS,
+            "professionalAvailable":supervisor.is_some(),"dwgArchitectureAvailable":true,"isolatedDraftOnly":false,"currentDocumentApplySupported":true,"selectedEditSupported":true,"maxTimeSeconds":MAX_DESKTOP_TASK_SECONDS,
             "message":"Embedded TOMOAI: isolated native draft, explicit native append when compatible. Selected Quick edit: one loose native body, Move or linear Array."})
     }
     pub(crate) fn attach(&self, request: AttachRequest) -> Result<Value, String> {
@@ -500,6 +500,13 @@ impl TomoAiDesktopHost {
         let pdf_vision_requested = req.grants.images
             && req.attachments.len() == 1
             && req.attachments[0].kind == AttachmentKind::Pdf;
+        // For a sole local DWG, the image grant approves derived native
+        // presentation rasters, never raw drawing bytes. TOMOAI owns routing
+        // and modeling; without this grant the existing exact reference route
+        // remains unchanged.
+        let dwg_architecture = req.grants.images
+            && req.attachments.len() == 1
+            && req.attachments[0].kind == AttachmentKind::Dwg;
         let mut attachments = Vec::new();
         for a in req.attachments {
             let stored = s
@@ -518,7 +525,7 @@ impl TomoAiDesktopHost {
                     32 * MIB
                 },
             )?;
-            let kind = drawing::to_kind(&c, stored, &a, req.grants.derived_text)?;
+            let kind = drawing::to_kind(&c, stored, &a, req.grants.derived_text, dwg_architecture)?;
             attachments.push(DesktopAttachment {
                 path: stored.path.clone(),
                 sha256: stored.description.sha256.clone(),
@@ -557,7 +564,7 @@ impl TomoAiDesktopHost {
                 revision: scope.source.revision,
                 selection_ids: Vec::new(),
             }),
-            allow_image_vision: images_requested || pdf_vision_requested,
+            allow_image_vision: images_requested || pdf_vision_requested || dwg_architecture,
             attachments,
         };
         let selected_packet = if selected {
@@ -848,6 +855,11 @@ fn drawing_review(status: &Value) -> Value {
         ("omitted_session_segments", "omittedSessionSegments"),
         ("source_insunits", "sourceInsunits"),
         ("scale_verified", "scaleVerified"),
+        ("admitted_source_rows", "admittedSourceRows"),
+        (
+            "model_scale_assumption_required",
+            "modelScaleAssumptionRequired",
+        ),
     ] {
         if let Some(v) = source.get(from).filter(|v| v.is_number() || v.is_boolean()) {
             out.insert(to.into(), v.clone());
@@ -859,7 +871,7 @@ fn drawing_review(status: &Value) -> Value {
     Value::Object(out)
 }
 pub(super) fn unavailable() -> Value {
-    json!({"configured":false,"models":[],"builder":null,"supervisor":null,"professionalAvailable":false,
+    json!({"configured":false,"models":[],"builder":null,"supervisor":null,"professionalAvailable":false,"dwgArchitectureAvailable":false,
     "isolatedDraftOnly":true,"currentDocumentApplySupported":false,"selectedEditSupported":false,"maxTimeSeconds":MAX_DESKTOP_TASK_SECONDS,"message":"Trusted embedded TOMOAI runtime has not been configured."})
 }
 impl Run {
@@ -881,6 +893,7 @@ impl Run {
         let verified = self.status["state"] == "isolated_native_draft_verified";
         let drawing_result = verified && self.status["geometry_kind"].is_string();
         let scan_concept = self.status["geometry_kind"] == "pdf_scan_visual_concept";
+        let dwg_concept = self.status["geometry_kind"] == "dwg_architectural_concept";
         let selected_ready =
             self.selected_snapshot.is_some() && self.status["state"] == "selected_proposal_ready";
         let has_preview = selected_ready
@@ -925,6 +938,8 @@ impl Run {
                 "preview",
                 if selected_ready {
                     "Selected edit proposal ready; open actual native preview."
+                } else if dwg_concept {
+                    "Verified adjustable DWG architectural concept ready; not a surveyed or complete drawing reconstruction."
                 } else if scan_concept {
                     "Verified adjustable scanned-PDF visual concept ready; not a measured drawing."
                 } else if drawing_result {
@@ -938,6 +953,8 @@ impl Run {
                 "completed",
                 if selected_ready {
                     "Selected edit proposal ready; open actual native preview."
+                } else if dwg_concept {
+                    "Verified adjustable DWG architectural concept ready; not a surveyed or complete drawing reconstruction."
                 } else if scan_concept {
                     "Verified adjustable scanned-PDF visual concept ready; not a measured drawing."
                 } else if drawing_result {
@@ -961,7 +978,7 @@ impl Run {
         json!({"id":id,"state":state,"message":message,"elapsedSeconds":self.terminal_elapsed.unwrap_or_else(||self.started.elapsed().as_secs_f64()),
             "reportedTokens":self.status["reported_tokens"],"tokenUsageComplete":self.status["token_usage_complete"],"providerBoundaryAttempts":self.status["provider_boundary_attempts"],"actualRemoteModelCalls":self.status["actual_remote_model_calls"],"roleStages":self.status["role_stages"],"deadlineReached":self.status["deadline_reached"],"previewAvailable":has_preview,
             "sourceConflict":conflict,"applyAvailable":self.review_available&&self.staged.is_some()&&!conflict&&!self.cancel_requested,
-            "applyMessage":self.apply_message,"nativeRevision":self.applied_revision,"nativeStatus":self.status["state"],"geometryKind":self.status["geometry_kind"],"appendEligible":self.status["append_eligible"],"threeDimensionalModel":self.status["three_dimensional_model"],"providerMode":self.status["provider_mode"],"phase":self.status["phase"],"drawingReview":drawing_review(&self.status),"supervisorDecision":self.status["last_supervisor_review"]["decision"],"supervisorAccepted":self.status["supervisor_accepted"],
+            "applyMessage":self.apply_message,"nativeRevision":self.applied_revision,"nativeStatus":self.status["state"],"geometryKind":self.status["geometry_kind"],"appendEligible":self.status["append_eligible"],"threeDimensionalModel":if dwg_concept{json!(verified)}else{self.status["three_dimensional_model"].clone()},"providerMode":self.status["provider_mode"],"phase":self.status["phase"],"drawingReview":drawing_review(&self.status),"supervisorDecision":self.status["last_supervisor_review"]["decision"],"supervisorAccepted":self.status["supervisor_accepted"],
             "projectWriteAuthorized":false})
     }
 }
