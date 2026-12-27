@@ -29,6 +29,110 @@ fn valid(b: Bounds) -> bool {
 fn overlaps(a: Bounds, b: Bounds) -> bool {
     a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
 }
+// Display-only fallback. No geometry or fixed world-size cutoff. A split is
+// considered only when the median positive drawable span collapses below one
+// pixel, and actual disjoint bounding intervals separate the children.
+#[derive(Clone, Copy)]
+struct ViewRegion {
+    bounds: Bounds,
+    primitive_count: usize,
+    drawable_count: usize,
+}
+fn extent(b: Bounds) -> f64 {
+    (b[2] - b[0]).max(b[3] - b[1])
+}
+fn view_region(items: &[Bounds]) -> ViewRegion {
+    let mut b = empty();
+    let mut count = 0;
+    for &item in items {
+        merge(&mut b, item);
+        if extent(item) > 0. {
+            count += 1;
+        }
+    }
+    ViewRegion {
+        bounds: b,
+        primitive_count: items.len(),
+        drawable_count: count,
+    }
+}
+fn collapsed_fit(items: &[Bounds], b: Bounds, w: u32, h: u32) -> bool {
+    let mut spans: Vec<_> = items
+        .iter()
+        .map(|v| extent(*v))
+        .filter(|v| *v > 0. && v.is_finite())
+        .collect();
+    if spans.is_empty() {
+        return false;
+    }
+    let mid = spans.len() / 2;
+    let (_, median, _) = spans.select_nth_unstable_by(mid, f64::total_cmp);
+    let scale = ((w as f64 - 16.) / (b[2] - b[0])).min((h as f64 - 16.) / (b[3] - b[1]));
+    scale.is_finite() && *median * scale < 1.
+}
+fn separating_axis(items: &mut [Bounds]) -> Option<(usize, usize)> {
+    let mut best = None;
+    for axis in 0..2 {
+        items.sort_unstable_by(|a, b| {
+            a[axis]
+                .total_cmp(&b[axis])
+                .then(a[axis + 2].total_cmp(&b[axis + 2]))
+        });
+        let low = items[0][axis];
+        let high = items
+            .iter()
+            .map(|b| b[axis + 2])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let mut prefix = items[0][axis + 2];
+        for i in 1..items.len() {
+            let next = items[i][axis];
+            let gap = next - prefix;
+            let child_span = (prefix - low).max(high - next);
+            if gap.is_finite() && gap > child_span && gap > 0. {
+                let ratio = gap / child_span;
+                if best.is_none_or(|(old, _, _)| ratio > old) {
+                    best = Some((ratio, axis, i));
+                }
+            }
+            prefix = prefix.max(items[i][axis + 2]);
+        }
+    }
+    best.map(|(_, axis, index)| (axis, index))
+}
+fn selectable(r: &ViewRegion) -> bool {
+    r.drawable_count > 0 && r.bounds[0] < r.bounds[2] && r.bounds[1] < r.bounds[3]
+}
+fn spatial_overview(items: &mut [Bounds], w: u32, h: u32) -> Option<Vec<ViewRegion>> {
+    if items.len() < 2 || !collapsed_fit(items, view_region(items).bounds, w, h) {
+        return None;
+    }
+    let mut pending = vec![items];
+    let mut regions = Vec::new();
+    while let Some(part) = pending.pop() {
+        let r = view_region(part);
+        if part.len() > 1 && collapsed_fit(part, r.bounds, w, h) {
+            if let Some((axis, index)) = separating_axis(part) {
+                part.sort_unstable_by(|a, b| {
+                    a[axis]
+                        .total_cmp(&b[axis])
+                        .then(a[axis + 2].total_cmp(&b[axis + 2]))
+                });
+                let (left, right) = part.split_at_mut(index);
+                pending.push(right);
+                pending.push(left);
+                continue;
+            }
+        }
+        regions.push(r);
+    }
+    regions.sort_by(|a, b| {
+        b.drawable_count
+            .cmp(&a.drawable_count)
+            .then(a.bounds[0].total_cmp(&b.bounds[0]))
+            .then(a.bounds[1].total_cmp(&b.bounds[1]))
+    });
+    (regions.len() > 1 && regions.iter().any(selectable)).then_some(regions)
+}
 fn sweep(start: f64, end: f64) -> f64 {
     if end >= start {
         end - start
@@ -77,7 +181,11 @@ fn bounds(c: &DwgSourceCurve) -> Option<Bounds> {
 // A rectangular closed direct source polyline is a boundary candidate, not a
 // verified sheet: rectangular architectural details are intentionally retained.
 fn rectangle_boundary(curve: &DwgSourceCurve) -> Option<Bounds> {
-    let DwgSourceCurve::Polyline { points, closed: true } = curve else {
+    let DwgSourceCurve::Polyline {
+        points,
+        closed: true,
+    } = curve
+    else {
         return None;
     };
     let points = if points.len() == 5 && points.first() == points.last() {
@@ -112,12 +220,18 @@ fn frame_candidates(
     candidates: &[(&tomo_cad::dwg_import::DwgSourceCurveRow, Bounds)],
     region: Bounds,
 ) -> Value {
-    let mut frames: Vec<_> = candidates.iter().filter_map(|(row, _)| {
-        let b = rectangle_boundary(row.curve.as_ref()?)?;
-        let area = (b[2] - b[0]) * (b[3] - b[1]);
-        area.is_finite().then_some((*row, b, area))
-    }).collect();
-    frames.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.source_handle.cmp(&b.0.source_handle)));
+    let mut frames: Vec<_> = candidates
+        .iter()
+        .filter_map(|(row, _)| {
+            let b = rectangle_boundary(row.curve.as_ref()?)?;
+            let area = (b[2] - b[0]) * (b[3] - b[1]);
+            area.is_finite().then_some((*row, b, area))
+        })
+        .collect();
+    frames.sort_by(|a, b| {
+        b.2.total_cmp(&a.2)
+            .then(a.0.source_handle.cmp(&b.0.source_handle))
+    });
     let total = frames.len();
     frames.truncate(256);
     let rows: Vec<_> = frames.iter().map(|(row, b, area)| {
@@ -337,8 +451,8 @@ fn navigation_regions(r: &Raster) -> Value {
         "candidate_component_count":total,"returned":rows.len(),"regions":rows})
 }
 pub(crate) fn project(args: &[String]) -> CliResult<Value> {
-    let a=ToolArgs::new(args,&["--units","--region","--layer","--png-out","--width","--height","--offset","--limit","--text-offset","--text-limit","--evidence-offset","--evidence-limit","--evidence-root","--evidence-kind","--evidence-text-contains"],&["--presentation","--frame-candidates"],
-        "kernel dwg-project-references drawing.dwg [--region xmin,ymin,xmax,ymax] [--layer NAME] [--png-out NEW.png] [--offset N --limit N]")?;
+    let a=ToolArgs::new(args,&["--units","--region","--layer","--png-out","--width","--height","--offset","--limit","--text-offset","--text-limit","--evidence-offset","--evidence-limit","--evidence-root","--evidence-kind","--evidence-text-contains"],&["--presentation","--frame-candidates","--full-extents"],
+        "kernel dwg-project-references drawing.dwg [--region xmin,ymin,xmax,ymax] [--layer NAME] [--png-out NEW.png] [--full-extents] [--offset N --limit N]")?;
     let raw = source(a.path)?;
     let evidence_requested = a.flag("--evidence-offset")
         || a.flag("--evidence-limit")
@@ -427,6 +541,44 @@ pub(crate) fn project(args: &[String]) -> CliResult<Value> {
             return Err("no visible expanded CAD presentation".into());
         }
     }
+    // Explicit ROI and metadata-only requests preserve their original scope.
+    let mut spatial = None;
+    let mut primary = None;
+    if a.flag("--png-out") && !a.flag("--region") && !a.flag("--full-extents") {
+        if let Some(scene) = &presentation {
+            let w = a.bounded_count("--width", "1600")?;
+            let h = a.bounded_count("--height", "1200")?;
+            if w < 32 || h < 32 || u64::from(w) * u64::from(h) > 4_194_304 {
+                return Err("projection pixel budget exceeded".into());
+            }
+            let mut items = Vec::new();
+            for points in scene
+                .curves
+                .iter()
+                .map(|c| c.points.as_slice())
+                .chain(scene.meshes.iter().map(|m| m.vertices.as_slice()))
+            {
+                let mut b = empty();
+                for &p in points {
+                    add(&mut b, p);
+                }
+                if valid(b) {
+                    items.push(b);
+                }
+            }
+            for t in &scene.texts {
+                let [x, y, _] = t.position;
+                let b = [x, y, x, y];
+                if valid(b) {
+                    items.push(b);
+                }
+            }
+            if let Some(regions) = spatial_overview(&mut items, w, h) {
+                primary = regions.iter().find(|r| selectable(r)).map(|r| r.bounds);
+                spatial = Some(regions);
+            }
+        }
+    }
     let region = if a.flag("--region") {
         let nums = a
             .required("--region")?
@@ -443,7 +595,7 @@ pub(crate) fn project(args: &[String]) -> CliResult<Value> {
         b
     } else {
         if presentation.is_some() {
-            presentation_bounds
+            primary.unwrap_or(presentation_bounds)
         } else {
             selected_bounds
         }
@@ -466,6 +618,14 @@ pub(crate) fn project(args: &[String]) -> CliResult<Value> {
         "visibility_policy":"all model-space admitted curves including hidden layers; optional exact layer filter",
         "region_relation":"conservative source-curve XY bounding box intersects region; original uncut curve rows",
         "display_only":true,"whole_file_imported":false});
+    if let Some(regions) = &spatial {
+        out["spatial_navigation"] = json!({"method":"disjoint_display_bounds_pixel_resolution_fallback",
+            "global_presentation_bounds_xy":presentation_bounds,"selected_region_xy":region,
+            "full_extents_available":true,"source_geometry_changed":false,"semantic_or_registration_claim":false,
+            "primitive_count":regions.iter().map(|r|r.primitive_count).sum::<usize>(),
+            "regions":regions.iter().map(|r|json!({"region_xy":r.bounds,"primitive_count":r.primitive_count,
+                "drawable_count":r.drawable_count,"selected":r.bounds==region,"selectable_roi":selectable(r)})).collect::<Vec<_>>()});
+    }
     if a.flag("--frame-candidates") {
         out["frame_candidates"] = frame_candidates(&candidates, region);
     }
@@ -675,15 +835,52 @@ pub(crate) fn project(args: &[String]) -> CliResult<Value> {
 mod tests {
     use super::*;
     #[test]
+    fn collapsed_overview_retains_disjoint_local_and_remote_frames() {
+        let mut source = vec![];
+        for shift in [0., 1.0e7] {
+            for k in 0..5 {
+                let x = shift + 10. * k as f64;
+                source.push([x, 0., x + 8., 40.]);
+            }
+        }
+        source.push([1.0e70, 1.0e70, 1.0e70, 1.0e70]);
+        let original = view_region(&source).bounds;
+        let regions = spatial_overview(&mut source, 1200, 800).unwrap();
+        assert_eq!(regions.len(), 3);
+        assert_eq!(
+            regions.iter().map(|r| r.primitive_count).sum::<usize>(),
+            source.len()
+        );
+        assert_eq!(regions[0].bounds, [0., 0., 48., 40.]);
+        assert_eq!(regions[1].bounds, [1.0e7, 0., 1.0e7 + 48., 40.]);
+        assert_eq!(regions[2].drawable_count, 0);
+        assert_eq!(view_region(&source).bounds, original);
+        let mut ordinary = vec![[0., 0., 8., 40.], [12., 0., 20., 40.], [60., 0., 68., 40.]];
+        assert!(spatial_overview(&mut ordinary, 1200, 800).is_none());
+    }
+    #[test]
     fn boundary_candidate_requires_actual_closed_rectangle() {
-        let p = vec![[0.,0.,0.],[8.,0.,0.],[8.,5.,0.],[0.,5.,0.]];
-        let closed = |points| DwgSourceCurve::Polyline { points, closed:true };
-        assert_eq!(rectangle_boundary(&closed(p.clone())),Some([0.,0.,8.,5.]));
+        let p = vec![[0., 0., 0.], [8., 0., 0.], [8., 5., 0.], [0., 5., 0.]];
+        let closed = |points| DwgSourceCurve::Polyline {
+            points,
+            closed: true,
+        };
+        assert_eq!(
+            rectangle_boundary(&closed(p.clone())),
+            Some([0., 0., 8., 5.])
+        );
         let mut repeated = p.clone();
         repeated.push(p[0]);
-        assert_eq!(rectangle_boundary(&closed(repeated)),Some([0.,0.,8.,5.]));
-        assert!(rectangle_boundary(&DwgSourceCurve::Polyline {points:p.clone(),closed:false}).is_none());
-        let crossed = vec![p[0],p[2],p[1],p[3]];
+        assert_eq!(
+            rectangle_boundary(&closed(repeated)),
+            Some([0., 0., 8., 5.])
+        );
+        assert!(rectangle_boundary(&DwgSourceCurve::Polyline {
+            points: p.clone(),
+            closed: false
+        })
+        .is_none());
+        let crossed = vec![p[0], p[2], p[1], p[3]];
         assert!(rectangle_boundary(&closed(crossed)).is_none());
     }
     #[test]
