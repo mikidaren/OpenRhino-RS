@@ -8,7 +8,7 @@ struct Scene {
 @group(1) @binding(2) var shadow: texture_depth_2d;
 @group(1) @binding(3) var pcf: sampler_comparison;
 @group(1) @binding(4) var surfaces: texture_3d<f32>;
-@group(1) @binding(5) var finishes: texture_2d<f32>;
+@group(1) @binding(5) var finishes: texture_2d_array<f32>;
 struct Atmosphere { balanceSun: vec4f, gradeFog: vec4f }
 @group(1) @binding(6) var<uniform> air: Atmosphere;
 struct Vertex {
@@ -17,7 +17,7 @@ struct Vertex {
     @location(1) normal: vec3f,
     @location(2) base: vec4f,
     @location(3) finish: vec2f,
-    @location(4) tile: vec2f,
+    @location(4) @interpolate(flat) tile: vec2f,
 }
 @vertex fn depth(@location(0) p: vec3f) -> @builtin(position) vec4f {
     return scene.light*vec4f(p,1.0);
@@ -101,9 +101,9 @@ fn illuminate(v:Vertex,front:bool)->vec4f {
     if clay {base=vec3f(0.76);} else if v.tile.y>0.0 {
         let axis=abs(n);
         let coord=select(select(v.pos.yz,v.pos.xz,axis.y>axis.x),v.pos.xy,axis.z>=max(axis.x,axis.y));
-        let cellIndex=vec2f(v.tile.x%4.0,floor(v.tile.x/4.0));
-        let pixel=cellIndex*512.0+0.5+fract(coord*vec2f(1,-1)/v.tile.y)*511.0;
-        base*=textureSampleLevel(finishes,linearSampler,pixel/vec2f(2048,1536),0.0).rgb;
+        let size=vec2f(textureDimensions(finishes,0));
+        let pixel=0.5+fract(coord*vec2f(1,-1)/v.tile.y)*(size-1.0);
+        base*=textureSampleLevel(finishes,linearSampler,pixel/size,i32(v.tile.x),0.0).rgb;
     }
     let metal=select(v.finish.x,0.0,clay);
     let rough=select(clamp(v.finish.y,0.09,1.0),0.84,clay);

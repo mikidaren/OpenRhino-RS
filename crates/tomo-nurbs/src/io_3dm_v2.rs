@@ -30,6 +30,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::Vec3;
 type R<T> = Result<T, BrepV2Error>;
 
+// Standard document record budget shared by strict read/write and exchange copy.
+const MAX_DOCUMENT_OBJECT_RECORDS: usize = 8192;
+
 #[path = "io_3dm_v2/archive_extrusion_view.rs"]
 mod archive_extrusion_view;
 #[path = "io_3dm_v2/archive_local_text_dot.rs"]

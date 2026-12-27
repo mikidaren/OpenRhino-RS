@@ -182,7 +182,7 @@ fn help_text() -> &'static str {
        tomo3d kernel dwg-project-references <drawing.dwg> [--region xmin,ymin,xmax,ymax] [--png-out NEW.png] [--presentation] [--offset N --limit N]\n\
        tomo3d kernel dwg-inspect-references <drawing.dwg> [--units declared|mm|cm|m|in|ft]\n\
        tomo3d kernel dwg-import-references <drawing.dwg> --handles HEX[,HEX...] --checkpoint-out NEW.json [--units declared|mm|cm|m|in|ft]\n\
-       tomo3d kernel dxf-inspect-exact <drawing.dxf> [--units declared|mm|cm|m|in|ft]\n\
+       tomo3d kernel dxf-inspect-exact <drawing.dxf> [--units declared|mm|cm|m|in|ft] [--record-offset N --curve-offset N --limit N]\n\
        tomo3d kernel dxf-prepare-attributed-review <drawing.dxf> --out NEW.json [--units declared|mm|cm|m|in|ft]\n\
        tomo3d kernel dxf-inspect-attributed-review <drawing.dxf> [--units declared|mm|cm|m|in|ft]\n\
        tomo3d kernel dxf-import-exact <drawing.dxf> (--checkpoint-out NEW.json | --reviewed-partial-out NEW.json [--with-source-evidence]) [--units declared|mm|cm|m|in|ft]\n\

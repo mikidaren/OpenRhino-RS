@@ -26,20 +26,49 @@ fn units(s: &str) -> CliResult<ExactDxfUnitPolicy> {
         _ => return Err("units must be declared|mm|cm|m|in|ft".into()),
     })
 }
+// The exact DXF profile already admits up to 32 MiB; retain its separate
+// record/geometry bounds and do not enlarge ordinary diagnostic JSON.
+const MAX_DXF_INSPECTION_SOURCE_BYTES: usize = 32 * 1024 * 1024;
+
 pub(crate) fn inspect(args: &[String]) -> CliResult<Value> {
     let a = ToolArgs::new(
         args,
-        &["--units"],
+        &["--units", "--record-offset", "--curve-offset", "--limit"],
         &[],
-        "kernel dxf-inspect-exact <drawing.dxf> [--units declared|mm|cm|m|in|ft]",
+        "kernel dxf-inspect-exact <drawing.dxf> [--units declared|mm|cm|m|in|ft] [--record-offset N --curve-offset N --limit N]",
     )?;
     if crate::scene::extension(a.path) != "dxf" {
         return Err("native .dxf input required".into());
     }
-    let bytes = read_limited_bytes(a.path, MAX_EXACT_READ_BYTES)?;
+    let paged = a.flag("--record-offset") || a.flag("--curve-offset") || a.flag("--limit");
+    let bytes = read_limited_bytes(a.path, if paged { MAX_DXF_INSPECTION_SOURCE_BYTES } else { MAX_EXACT_READ_BYTES })?;
     let r = inspect_exact_dxf_geometry(&bytes, units(a.get("--units", "declared"))?)
         .map_err(|e| e.to_string())?;
-    let result = json!({"inspection_only":true,"profile":"exact_curve_geometry","report":r});
+    let result = if paged {
+        let offset = |name| a.get(name,"0").parse::<usize>().map_err(|_|"invalid DXF page offset");
+        let ro = offset("--record-offset")?;
+        let co = offset("--curve-offset")?;
+        let limit = a.get("--limit","128").parse::<usize>().map_err(|_|"invalid DXF page limit")?;
+        let nr = r.source_records.len();
+        let nc = r.curves.len();
+        if !(1..=256).contains(&limit) || ro > nr || co > nc {
+            return Err("invalid DXF inspection page".into());
+        }
+        let records = &r.source_records[ro..ro.saturating_add(limit).min(nr)];
+        let curves = &r.curves[co..co.saturating_add(limit).min(nc)];
+        let page = |offset:usize, returned:usize, total:usize| json!({
+            "offset":offset,"limit":limit,"returned":returned,"eligible":total,
+            "next_offset":(offset+returned<total).then_some(offset+returned)
+        });
+        json!({"schema":"tomo.dxf-exact-inspection-page/1","inspection_only":true,"profile":"exact_curve_geometry",
+            "whole_report_returned":ro==0 && co==0 && records.len()==nr && curves.len()==nc,
+            "source_record_page":page(ro,records.len(),nr),"curve_page":page(co,curves.len(),nc),
+            "report":{"source_insunits":r.source_insunits,"resolved_units":r.resolved_units,
+                "metres_per_source_unit":r.metres_per_source_unit,"complete":r.complete,
+                "source_records":records,"curves":curves,"unreferenced_block_count":r.unreferenced_blocks.len()}})
+    } else {
+        json!({"inspection_only":true,"profile":"exact_curve_geometry","report":r})
+    };
     if serde_json::to_vec(&result)
         .map_err(|e| e.to_string())?
         .len()

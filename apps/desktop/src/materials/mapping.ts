@@ -38,21 +38,30 @@ export function mapSurface(mat: T.MeshStandardMaterial, t: FinishTexture) {
   mat.customProgramCacheKey = () => "tomo-world-finish";
 }
 
+const side = 512;
 let atlas: Promise<Uint8Array> | undefined;
+
 export function finishAtlas() {
-  return (atlas ??= Promise.all(
-    textures.map(async (t) => {
+  return (atlas ??= packFinishes(textures));
+}
+
+// Store consecutive layers, not a 2D mosaic. A sample can never blend
+// with a neighbouring material, and only one tile-sized canvas is needed.
+export async function packFinishes(entries: readonly Pick<FinishTexture, "url">[]) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = side;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+  const layerBytes = 4 * side * side;
+  const pixels = new Uint8Array(entries.length * layerBytes);
+  await Promise.all(
+    entries.map(async ({ url }, slot) => {
       const img = new Image();
-      img.src = t.url;
+      img.src = url;
       await img.decode();
-      return img;
+      ctx.clearRect(0, 0, side, side);
+      ctx.drawImage(img, 0, 0, side, side);
+      pixels.set(ctx.getImageData(0, 0, side, side).data, slot * layerBytes);
     }),
-  ).then((images) => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 2048;
-    canvas.height = 1536;
-    const ctx = canvas.getContext("2d")!;
-    images.forEach((img, i) => ctx.drawImage(img, (i % 4) * 512, Math.floor(i / 4) * 512));
-    return new Uint8Array(ctx.getImageData(0, 0, 2048, 1536).data.buffer);
-  }));
+  );
+  return pixels;
 }

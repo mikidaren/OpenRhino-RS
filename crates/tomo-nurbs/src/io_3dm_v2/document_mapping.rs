@@ -51,9 +51,9 @@ fn material_document_row(m: &Native3dmMaterial) -> DocumentMaterialV2 {
 pub(super) fn map_native_document(
     native: &Native3dmGeometryFile,
 ) -> R<(DocumentGraphV2, Vec<KernelEntityV2>)> {
-    if !(1..=4096).contains(&native.objects.len()) {
+    if !(1..=MAX_DOCUMENT_OBJECT_RECORDS).contains(&native.objects.len()) {
         return Err(unsupported(
-            "native document requires 1 to 4096 geometry/occurrence records",
+            "native document requires 1 to 8192 geometry/occurrence records",
         ));
     }
     let metres_per_unit = brep_import::unit_scale(native.unit_system)?;

@@ -179,12 +179,6 @@ export function buildSubObjectHighlight(
     lines.renderOrder = 13;
     group.add(lines);
   }
-  const arrowLen = THREE.MathUtils.clamp(Math.sqrt(Math.max(sub.area || 1, 0.0001)), 1.2, 6);
-  const centroid = new THREE.Vector3(...sub.centroid).addScaledVector(normal, 0.03);
-  const arrow = new THREE.ArrowHelper(normal, centroid, arrowLen, 0xffd84d, Math.min(0.6, arrowLen * 0.3), 0.3);
-  arrow.name = "SubObjectNormalArrow";
-  arrow.renderOrder = 14;
-  group.add(arrow);
 }
 
 /** Show the exact candidate shell, including authored edge topology.

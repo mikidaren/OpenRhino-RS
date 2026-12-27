@@ -50,6 +50,52 @@ pub(crate) async fn tomoai_desktop_attach(
     blocking(move || host(&app)?.attach(request)).await
 }
 #[tauri::command]
+pub(crate) async fn tomoai_desktop_inspect_dwg_reference(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    attachment_id: String,
+    units: Option<String>,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.inspect_dwg_reference(&attachment_id, units.as_deref())).await
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_compare_dwg_reference_sheets(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    set_id: String,
+    first_sheet_id: String,
+    second_sheet_id: String,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || {
+        host(&app)?.compare_dwg_reference_sheets(&set_id, &first_sheet_id, &second_sheet_id)
+    })
+    .await
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_inspect_dwg_reference_roi(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    set_id: String,
+    parent_sheet_id: String,
+    region_xy: [f64; 4],
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.inspect_dwg_reference_roi(&set_id, &parent_sheet_id, region_xy))
+        .await
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_inspect_dwg_reference_image(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    set_id: String,
+    sheet_id: String,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.inspect_dwg_reference_image(&set_id, &sheet_id)).await
+}
+#[tauri::command]
 pub(crate) async fn tomoai_desktop_forget_attachment(
     app: AppHandle,
     window: tauri::WebviewWindow,
@@ -92,6 +138,29 @@ pub(crate) async fn tomoai_desktop_continue_source(
             source,
             allow_continue,
         )
+    })
+    .await
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_inspect_retained_floor(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    prior_run_id: Option<String>,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.inspect_retained_floor(prior_run_id.as_deref())).await
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_review_retained_floor(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    prior_run_id: String,
+    selected_reviewer: String,
+    allow_review: bool,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || {
+        host(&app)?.review_retained_floor(&prior_run_id, &selected_reviewer, allow_review)
     })
     .await
 }

@@ -26,4 +26,5 @@ it("does not collapse a 125 mm transient and its picked highlight near easting 1
  buildSubObjectHighlight(group,mesh,face,undefined,anchor);
  const fill=group.getObjectByName("SubObjectHighlightFill")!;
  expect(new THREE.Box3().setFromObject(fill).getSize(new THREE.Vector3()).x).toBeCloseTo(.125*(c+s),6);
+ expect(group.getObjectByName("SubObjectNormalArrow")).toBeUndefined();
 });
