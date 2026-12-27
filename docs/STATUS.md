@@ -1,33 +1,36 @@
 # TOMO3D Engineering Status Board
 
-> Updated on `2026-12-26` (`v0.3.3`). Single concise checkpoint for PM, DOT coordinators, and internal-beta gating (`v0.4.0-beta.1`). Roadmap authority: Issue **#715 (`26.12.18 当前任务要求`)**.
+> Updated on `2026-12-27` (`v0.3.4`). Single engineering checkpoint for PM, DOT coordinators, and internal-beta gating (`v0.4.0-beta.1`). Roadmap authority: Issue **#715 (`26.12.18 当前任务要求`)**.
 
 ## 1. Current Baseline
 
-- **Release / Head**: `v0.3.3` released (incorporating `#986`–`#1022`: native `.dwg` + TianZheng annotations, TOMO Render & HDRI materials, `Scale1D`/`Move`/`PushPull`/sub-object fixes, 6-mode `Align`, atomic Block edits, and 3DM/DXF round-trip fidelity) with green `Windows CI`.
-- **Architecture Budgets**: `App.tsx` `5,974 / 6,292` lines · `Viewport3D.tsx` `1,957 / 2,037` lines · `app/rhino/` `<= 40` files.
-- **Automated Tests**: Rust workspace full gate · Frontend Vitest `6,232+ passed | 1 skipped` (`vitest --pool=threads`).
-- **Recently Landed (`#954`–`#974`)**:
-  - **UX & Governance (`#954`)**: exact Menu ↔ Ribbon alignment (`isMenuCommandPlanned`), `+49` ASD-STE100 bilingual tooltips (`128` → `177`), `App.tsx` pure helper extraction (`-124` lines).
-  - **DOT1 (`#956`–`#970`, `#972` in flight)**: active-layer binding for Point/Line/Box/Polyline/Chamfer, CPlane Box preview, atomic Block definition + first instance, connected solid union preview, oblique line chamfers, native inventory & `.tomo` save names.
-  - **DOT3 (`#971`, `#973`, `#974`)**: `Loft` direction/style confirmation gate, DXF US survey feet handling, non-positive Box dimension diagnostics; live deployed QA surfaced 3DM Save/re-import and `Sweep1` early-write P0s.
-  - **TOMOAI Integration (`#936`, `#955`)**: optional build-time read-only `desktop-plan/1` panel channel and nested native Block occurrence renderer; AI planning engine lives in standalone public repo [`mikidaren/TOMOAI`](https://github.com/mikidaren/TOMOAI).
+- **Release / Head**: `v0.3.4` (integrating `#1017`–`#1059` on top of `v0.3.3`) — green `Windows CI` and verified Windows MSI/NSIS cold-reopen gate.
+- **Codebase Metrics**: **997** `.rs` files across **10** crates (`tomo-blueprint`, `tomo-cad`, `tomo-cli`, `tomo-dxf-arc`, `tomo-geom`, `tomo-kernel-wasm`, `tomo-nurbs`, `tomo-render-gpu`, `tomo-skp`, `tomo-subd`) + `src-tauri/`.
+- **Architecture Budgets**: `App.tsx` `6,213 / 6,292` lines (**79** lines headroom) · `Viewport3D.tsx` `2,030 / 2,037` lines (**7** lines headroom) · `app/rhino/` `<= 40` files.
+- **Roadmap Progress**: **`11 / 20 (55%)`** (`ROADMAP.md` & `apps/desktop/public/progress.svg`).
+- **Major Deliveries Since `v0.3.3`**:
+  - **Embedded TOMOAI & DWG/DXF/PDF Evidence (`#1032`, `#1035`, `#1036`, `#1049`, `#1052`–`#1059`)**: Quick & dual-agent desktop sidebar, native source evidence, progressive floor reviews, ghost preview → Apply → single native Undo.
+  - **TOMO Render Wave (`#1033`, `#1034`, `#1048`, `#1051`, `#1055`)**: workspace theme & numeric controls, safe frames & progressive path-traced previews/denoiser, clay study & Material ID/Depth/AO passes, cancellable batch scene PNG export, architectural sky presets, white balance & fog.
+  - **TOMO Asset (`#1025`, `#1050`)**: shared GLB/STEP/SKP library, `CellBatches`, `FinishEditor` zones, `TSA1` portable archive, bilingual management & resource cleanup.
+  - **B-Rep Solid Editing & Spatial Curves (`#1037`–`#1047`, `8c9f60e`, `49814f1`, `bf684f6`)**: multi-body Booleans, multi-edge `FilletEdge`/`ChamferEdge`, `Shell`/`OffsetSolid`/`Cap`, spatial curves, rational spline splitting & joined corner editing.
+  - **Release Engineering (`#1017`, `#1024`–`#1031`)**: verified Windows MSI/NSIS cold-reopen gate, initial native layers, managed large-document envelopes, 1024 durable CLI commands, atomic definition member edits & canonical empty Rhino archive tables.
 
-## 2. 3-DOT Ownership & Anti-Overlap Boundaries
+## 2. Multi-DOT Ownership & Anti-Overlap Boundaries
 
-| Track | Repo & Model | Active Scope | Hard Rule |
+| Track | Repo / Surface | Active Focus | Hard Rule |
 | --- | --- | --- | --- |
-| **DOT1** | `OpenRhino-RS` (`6.2 Astra` / `gpt-6.2-sol`) | M1–M4 ergonomics: remaining active-layer/CPlane commands, `PushPull` all-view + `P`, `Ctrl+Shift` sub-object Gumball + selection retention, multi-modal `Move`/`ScaleNU`/N≥2 Booleans, `RhinoLayerPanel`, `Distance`/`ExportSTEP`/clipboard | Batch by milestone; stop artificial pre-execution refusals; never touch frozen `src/ai/` legacy planners |
-| **DOT3** | `OpenRhino-RS` (`6.2 Astra` × 6) | P0 I/O round-trip (`.3dm` Save checkpoint fix, `.3dm` export→cold re-import, native DXF default import), land ready `Offset BothSides`/`Circle`/`Align`/`Sweep1-2`, `Make2D` export, Windows Tauri installer workflow, continuous 15-min Playwright QA | Ignore closed `#934`; do not defer `OpenRhino-RS` gaps to DOT2; freeze legacy `src/ai/` additions |
-| **DOT2** | `mikidaren/TOMOAI` (`6.3 Astra`) | Real remote LLM usability (`opencode`/`deepseek`), `desktop-session/1` host integration contract, end-to-end parametric multi-storey buildings | Sole AI repo; max 1 open PR; do not add synthetic-loopback micro-PRs while real LLM calls = 0 |
-| **PM / Architect** | Both repos | `AGENTS.md`, `docs/**`, release gates, live QA & coordination | Keep `TOMO3D` ↔ `TOMOAI` single-source-of-truth clean |
+| **DOT1** | `OpenRhino-RS` (`src/app/`, `brep/v2/`) | Core B-Rep hardening & Windows installer stability | Anti-defensive rule: positive cases >= 75%, no artificial refusals, never exceed `App.tsx` / `Viewport3D.tsx` ceilings |
+| **DOT2 (Main)** | `TOMOAI` + `src-tauri/src/tomoai*` | Embedded AI evidence loop, DXF/DWG recognition & dual-agent benchmarks | Keep `TOMO3D` ↔ `TOMOAI` single-source-of-truth clean; never touch Render/Asset/Curve files |
+| **DOT2 (Chat)** | `OpenRhino-RS` (`#1008` Draft) | SketchUp `SuperLine` V2 continuous strokes & planar face partitions | Keep Draft until T07–T09/T11–T12 & T17 latency goals close |
+| **DOT3 (Main)** | `OpenRhino-RS` (`curve_*`) | Spatial Curve drawing, preview, picking & corner editing | Stay inside curve modules; rebase cleanly over `origin/main` |
+| **DOT3 (Chat)** | `OpenRhino-RS` (`tomo-render-gpu`, `render/`, `materials/`, `scenes/`, `tomoAsset/`) | Render × Material × Scenes × Asset Wave 2–4 (emissive/artificial lights, GLB texture/alpha, scatter) | Maintain `docs/RENDER-ASSET-ROADMAP.md`; net-zero lines in `App.tsx` / `Viewport3D.tsx` |
 
 - Attribution: strictly `mikidaren <101031404+mikidaren@users.noreply.github.com>`, no `Co-authored-by:`, always `Refs #715` in `OpenRhino-RS` (never in `TOMOAI`).
 
-## 3. `v0.4.0-beta.1` Internal Beta Exit Checklist (7-Day Target)
+## 3. Open Queue Toward `v0.4.0-beta.1`
 
-- [ ] **DOT1 M1–M4**: all-layer/CPlane creation, all-view `PushPull` (`P`), sub-object Gumball with preserved selection, multi-modal `Move`/`ScaleNU`/N≥2 Booleans, `RhinoLayerPanel`, `Distance`/`ExportSTEP`/clipboard.
-- [ ] **DOT3 P0 I/O & Ready Tools**: `.3dm` add-layer `Save` fix, `.3dm` export → cold re-import `1/1`, native DXF default import, `Offset BothSides` / `Circle` / `Align` / `Sweep1-2` confirmation gates.
-- [ ] **15-Minute Architect E2E QA**: 3 consecutive passes of [`docs/BETA-TEST-CHECKLIST.md`](BETA-TEST-CHECKLIST.md) on the live deployed build (0 P0 blockers).
-- [ ] **Windows Tauri Desktop Installer**: reproducible `.msi`/`.exe` artifact workflow + cold-launch smoke check.
-- [ ] **TOMOAI Integration Prep (Next Week)**: first real remote DeepSeek blind test on `TOMOAI` (`#101`) + `desktop-session/1` wiring into `OpenRhino-RS` to retire frozen `tomoAiEngine.ts`.
+- [ ] **SuperLine (`#1008` Draft)**: finish cross-shell connectivity (T07–T09), T11–T12, and bring dense-scene p95 stroke latency below `50 ms`.
+- [ ] **Architecture Headroom**: extract helpers from `App.tsx` (`79` lines left) and `Viewport3D.tsx` (`7` lines left) before new UI wiring.
+- [ ] **UI Visual Review & Screenshots**: complete Neon visual audit pass before publishing README UI screenshots.
+- [ ] **15-Minute Architect E2E QA**: 3 consecutive green passes of [`docs/BETA-TEST-CHECKLIST.md`](BETA-TEST-CHECKLIST.md) on the installed Windows build (`v0.3.4+`).
+- [ ] **TOMO Render Wave 3–4**: emissive/artificial lights (indoor & night views), GLB texture/alpha passthrough, multi-select & scatter entourage tools.
