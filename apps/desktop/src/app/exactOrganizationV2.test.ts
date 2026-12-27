@@ -17,7 +17,7 @@ function fixture(){
  const report=vi.fn(),clear=vi.fn(),execute=vi.fn(async()=>({kind:"published" as const,revision:11}));
  const owner={execute};let model=true,selectionAllowed=true,pickAllowed=false;
  let session:InteractiveSessionState|null=null,selected:readonly string[]=["normal"];
- const tool=useExactOrganizationV2({view:()=>view,owner:()=>owner,selection:()=>selected,hasSubSelection:()=>false,
+ const tool=useExactOrganizationV2({startPencil:vi.fn(),view:()=>view,owner:()=>owner,selection:()=>selected,hasSubSelection:()=>false,
    sessionState:()=>session,present:s=>{session=s},clear,report,
    readLayer:()=>"Default",layerExists:()=>true,readPlane:()=>WORLD_TOP_CPLANE,readUnits:()=>"m",
    modelAllowed:()=>model,selectionAllowed:()=>selectionAllowed,pickAllowed:()=>pickAllowed});
