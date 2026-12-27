@@ -22,6 +22,7 @@ import { createGapBudgetR6Pack,createGapR9Pack,createSubdR7Pack,createWaveR8Pack
 import { dispatchRawCommand } from "./app/commands/dispatch/rawCommandRoutes";
 import { useCommandSessionStart } from "./app/commands/dispatch/useCommandSessionStart";
 import { useInteractiveCommandInput } from "./app/commands/dispatch/useInteractiveCommandInput";
+import { parseSketchCopyArrayInput, stageSketchCopyArray, type SketchCopyTransformRecord } from "./rhino/sketchCopyArray";
 import { createSubdCommandOperations } from "./app/commands/dispatch/createSubdCommandOperations";
 import { createSelectionCommandOperations } from "./app/commands/dispatch/createSelectionCommandOperations";
 import { beginCommandLineLease, useCommandDispatch } from "./app/commands/useCommandDispatch";
@@ -808,6 +809,8 @@ export default function App() {
   cameraPresetRef.current = cameraPreset;
   const displayModeRef = useRef(displayMode);
   displayModeRef.current = displayMode;
+  const lastNonXRayModeRef = useRef<DisplayMode>("shaded");
+  const lastSketchCopyRef = useRef<SketchCopyTransformRecord | null>(null);
   const hatchSpacingRef = useRef(1);
   const subObjectRef = useRef<SubObjectSelection | null>(null);
   const osnapFiltersRef = useRef(osnapFilters);
@@ -2739,7 +2742,7 @@ export default function App() {
             (m) => placement?.moved.get(m.id) ?? transformMeshLocal(m, affine),
             copy ? "copy" : "replace",
           );
-          commit(
+          const committedCopy = commit(
             {
               ...(copy
                 ? copiedBlockPatch(blockInstancesRef.current, placement, editable, baked.newIds, () => uid("blk"))
@@ -2754,6 +2757,16 @@ export default function App() {
             },
             false,
           );
+          if (committedCopy && copy && (t.kind === "move" || t.kind === "copy" || t.kind === "rotate") &&
+              baked.newIds.length + (curveEdit?.selectedCurveIds?.length ?? 0) > 0) {
+            lastSketchCopyRef.current = {
+              documentSession: documentStore.session, revision: documentStore.revision,
+              sourceIds: [...t.targetIds], spawnedMeshIds: [...baked.newIds],
+              spawnedCurveIds: [...(curveEdit?.selectedCurveIds ?? [])],
+              kind: t.kind === "rotate" ? "rotate" : "move",
+              translate: t.translate, pivot: t.pivot, rotateDegZ: t.rotateDegZ, rotateAxis: t.rotateAxis,
+            };
+          }
           lastCreatedIdsRef.current = [...baked.newIds, ...(curveEdit?.selectedCurveIds ?? [])];
         }
       }
@@ -3842,6 +3855,31 @@ export default function App() {
         }
         if (!/^(?:save|saveas)$/i.test(commandToken.replace(/^[_!-]+/,""))) softCreaseAbort.current?.abort();
         if (!/^(?:save|saveas|enter)$/i.test(commandToken.replace(/^[_!-]+/,""))) cancelEdgeFilter();
+        if (!inMacro && lastSketchCopyRef.current && lastSketchCopyRef.current.documentSession === documentStore.session &&
+            lastSketchCopyRef.current.revision === documentStore.revision) {
+          const parsedArr = parseSketchCopyArrayInput(text);
+          if (parsedArr) {
+            if ("error" in parsedArr) { log("error", parsedArr.error); return; }
+            const staged = stageSketchCopyArray(lastSketchCopyRef.current, parsedArr, {
+              sceneMeshes: sceneMeshesRef.current, sceneCurves: sceneCurvesRef.current,
+              subdCages: subdCagesRef.current, archPropsMap: archPropsMapRef.current,
+              blockInstances: blockInstancesRef.current, lockedMeshIds: lockedMeshIdsRef.current,
+              hiddenMeshIds: hiddenMeshIdsRef.current, lockedCurveIds: lockedCurveIdsRef.current,
+              hiddenCurveIds: hiddenCurveIdsRef.current,
+            });
+            if (!staged.ok) { log("error", staged.error); return; }
+            pushHistory();
+            if (commit(staged.patch, false)) {
+              lastSketchCopyRef.current = { ...lastSketchCopyRef.current, revision: documentStore.revision,
+                spawnedMeshIds: staged.spawnedMeshIds, spawnedCurveIds: staged.spawnedCurveIds };
+              lastCreatedIdsRef.current = [...staged.spawnedMeshIds, ...staged.spawnedCurveIds];
+              log("result", rhinoOptionsRef.current.appearance.language === "zh-CN"
+                ? `阵列复制（${text.trim()}）：共 ${staged.count} 个副本。`
+                : `Copy array (${text.trim()}): ${staged.count} copies.`);
+            }
+            return;
+          }
+        }
         const wall = !inMacro && /^_?makehole$/i.test(text);
         if (wall) {
           lastExecutedRef.current = null;
@@ -4770,6 +4808,7 @@ export default function App() {
     cancelInteractiveSession, exactPreviewCancel, log, nativeDesktop:isTauri,
     viewportCameraAction:cameraShortcut, viewportDirectionLock,
     openSketchUpMaterials:()=>showSketchUpTraySection("materials"),
+    toggleSketchUpXRay:()=>{if(displayModeRef.current==="xray")setDisplayMode(lastNonXRayModeRef.current);else{lastNonXRayModeRef.current=displayModeRef.current;setDisplayMode("xray");}},
     rhinoDisplayShortcut:mode=>{setDisplayMode(mode);return true;},
     rhinoEditShortcut:command=>{runCommand(command);return true;},
     rhinoPlatformShortcut:id=>runRhinoPlatformShortcut(id,{

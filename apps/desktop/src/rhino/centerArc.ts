@@ -19,7 +19,7 @@ export function arcPointOnPlane(frame:CPlaneState,p:CPlanePt) {
 /** Three authored inputs: a center on the captured plane, a start point
  * establishing radius, and a directional point establishing the end angle.
  * The third point chooses an angle, not a different radius. */
-export function centerArcOnPlane(frame:CPlaneState,center:CPlanePt,start:CPlanePt,end:CPlanePt,direction:CenterArcDirection):
+export function centerArcOnPlane(frame:CPlaneState,center:CPlanePt,start:CPlanePt,end:CPlanePt,direction:CenterArcDirection,pie=false):
   {curve:CurveData;radius:number;sweepRadians:number}|null {
   if(![center,start,end].every(p=>arcPointOnPlane(frame,p)))return null;
   const s=delta(start,center),e=delta(end,center);
@@ -40,5 +40,8 @@ export function centerArcOnPlane(frame:CPlaneState,center:CPlanePt,start:CPlaneP
     return {x:px!,y:py!,z:pz!};
   });
   return points.every(p=>[p.x,p.y,p.z].every(Number.isFinite))
-    ? {curve:{kind:"Arc",closed:false,points},radius,sweepRadians:sweep} : null;
+    ? pie
+      ? {curve:{kind:"Polyline",closed:true,points:[{x:center[0],y:center[1],z:center[2]},...points]},radius,sweepRadians:sweep}
+      : {curve:{kind:"Arc",closed:false,points},radius,sweepRadians:sweep}
+    : null;
 }

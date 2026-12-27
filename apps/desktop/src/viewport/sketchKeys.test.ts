@@ -41,3 +41,11 @@ it("hands Push/Pull only an unanchored SketchUp Pencil", () => {
   expect(canSketchPullReplace({...ready,sketchPencil:false})).toBe(false);
   expect(canSketchPullReplace({...ready,commandName:"Rectangle"})).toBe(false);
 });
+
+it("maps K to toggleXRay when idle or drawing, consumes repeat, and ignores busy", () => {
+  expect(sketchKey({ key: "k" }, "idle")).toBe("toggleXRay");
+  expect(sketchKey({ key: "K" }, "drawing")).toBe("toggleXRay");
+  expect(sketchKey({ key: "k", repeat: true }, "idle")).toBe("consume");
+  expect(sketchKey({ key: "k", repeat: true }, "drawing")).toBe("consume");
+  expect(sketchKey({ key: "k" }, "busy")).toBeNull();
+});

@@ -31,6 +31,7 @@ function fixture(optionsOpen=false,nativeDesktop=false){
     rhinoEditShortcut:vi.fn((_name:string)=>true),rhinoDisplayShortcut:vi.fn((_name:string)=>true),
     viewportCameraAction:vi.fn((_name:string)=>true),viewportDirectionLock:vi.fn(()=>false),
     openSketchUpMaterials:vi.fn(),
+    toggleSketchUpXRay:vi.fn(),
     rhinoPlatformShortcut:vi.fn((_name:string)=>true), blueprintPane:()=>pane as unknown as HTMLElement,documentStore:{session:{}},
     layoutModeRef:{current:"split" as "split"|"viewport"},rhinoOptionsRef:{current:{appearance:{language:"en"}}},
     clipboardRef:{current:{meshes:[] as unknown[],curves:[] as unknown[]}},
@@ -371,6 +372,24 @@ describe("Rhino-only keyboard ownership",()=>{
     expect(f.key("b",f.canvas).defaultPrevented).toBe(true);
     expect(f.ports.cancelInteractiveSession).toHaveBeenCalledTimes(1);
     expect(f.ports.openSketchUpMaterials).toHaveBeenCalledTimes(1);
+    f.stop();
+  });
+
+  it("toggles SketchUp X-Ray on K without cancelling an active drawing tool and forwards * and / to the command bar", () => {
+    const f = fixture();
+    f.ports.viewportProfile.mockReturnValue("sketchup");
+    f.doc.activeElement = f.canvas;
+    f.ports.interactiveSessionRef.current = { commandName: "Line" };
+    const k = f.key("k", f.canvas);
+    expect(k.defaultPrevented).toBe(true);
+    expect(f.ports.toggleSketchUpXRay).toHaveBeenCalledTimes(1);
+    expect(f.ports.cancelInteractiveSession).not.toHaveBeenCalled();
+
+    f.ports.interactiveSessionRef.current = null;
+    expect(f.key("*", f.canvas).defaultPrevented).toBe(true);
+    expect(f.a.focusCommand).toHaveBeenCalledWith("*");
+    expect(f.key("/", f.canvas).defaultPrevented).toBe(true);
+    expect(f.a.focusCommand).toHaveBeenCalledWith("/");
     f.stop();
   });
 });

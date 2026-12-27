@@ -281,3 +281,86 @@ it("CommandBar gives the bare PushPull picker the final focus ownership, never i
     expect(t.confirm).toHaveBeenCalledWith(expect.objectContaining({distance:-.6}));
   }finally{t.dispose();}
 });
+
+it("repeats the last confirmed exact V2 Push/Pull distance on double-click",async()=>{
+  const t=v2Gesture();
+  try {
+    t.key("p");t.click(20);
+    for(const k of ["1",".","5","m","Enter"])t.key(k);
+    await t.tick();t.paintDone();
+    expect(t.confirm).toHaveBeenCalledTimes(1);
+    expect(t.confirm.mock.calls[0][0]).toMatchObject({distance:1.5});
+
+    // Double-click a face immediately repeats 1.5m after preview renders.
+    await Promise.resolve();
+    t.key("p");
+    t.click(20);
+    t.click(20);
+    await t.tick();
+    expect(t.preview.mock.calls[t.preview.mock.calls.length-1]?.[0]).toBeCloseTo(1.5,10);
+    t.paintDone();
+    expect(t.confirm).toHaveBeenCalledTimes(2);
+    expect(t.confirm.mock.calls[1][0]).toMatchObject({distance:1.5});
+  }finally{t.dispose();}
+});
+
+it("repeats the last confirmed ordinary Push/Pull distance on double-click, and ignores double-click with no prior distance",()=>{
+  class Surface extends EventTarget {
+    setPointerCapture() {}
+    hasPointerCapture(){return false;}
+  }
+  const canvas=new Surface(),windowTarget=new EventTarget(),frames=new Map<number,FrameRequestCallback>();
+  let counter=0,render:()=>void=()=>{};
+  const confirm=vi.fn((_sample:unknown)=>true),cancel=vi.fn();
+  const preview=vi.fn((distance:number|null)=>distance===null||distance===0?undefined:{kind:"shell" as const,mesh,distance});
+  const tool={phase:"picked" as const,select:vi.fn(()=>true),preview,confirm,cancel};
+  vi.stubGlobal("window",windowTarget);
+  const doc={activeElement:canvas as EventTarget,querySelector:()=>null};
+  vi.stubGlobal("document",doc);
+  vi.stubGlobal("requestAnimationFrame",(f:FrameRequestCallback)=>{frames.set(++counter,f);return counter;});
+  vi.stubGlobal("cancelAnimationFrame",(id:number)=>frames.delete(id));
+  const app=installSketchPull(canvas as never,{
+    owner:new PointerOwner(),
+    host:()=>({begin:()=>tool as never,select:()=>true,clear:()=>{}}),
+    profile:()=>"sketchup",
+    key:()=>"perspective-camera",
+    ray:({clientX})=>{
+      const eye=new Vector3(5,-7,10),hit=new Vector3(0,0,(clientX-20)/20);
+      return new Ray(eye,hit.sub(eye).normalize());
+    },
+    pick:()=>({face,source:mesh}),
+    paint:(_s,_m,done)=>{render=done;},
+    clear:()=>{},hint:()=>{},
+    parseDistance:text=>parseModelLength(text,"m"),
+  });
+  const event=(type:string,attrs:Record<string,unknown>)=>{
+    const e=Object.assign(new Event(type,{cancelable:true}),attrs);canvas.dispatchEvent(e);
+  };
+  const key=(k:string)=>event("keydown",{key:k});
+  const click=(x:number)=>{
+    event("pointerdown",{pointerId:1,pointerType:"mouse",button:0,clientX:x,clientY:20});
+    event("pointerup",{pointerId:1,pointerType:"mouse",button:0,clientX:x,clientY:20});
+  };
+  const tick=()=>{
+    const active=[...frames.values()];frames.clear();
+    for(const f of active)f(0);
+  };
+  try {
+    // No prior distance: double-click does not commit.
+    key("p");click(20);click(20);tick();
+    expect(confirm).not.toHaveBeenCalled();
+
+    // Confirm 2m via typed entry.
+    for(const k of ["2","m"])key(k);
+    tick();render();key("Enter");
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[0][0]).toMatchObject({distance:2});
+
+    // Next face double-click repeats 2m automatically.
+    key("p");click(20);click(20);
+    expect(preview.mock.calls[preview.mock.calls.length-1]?.[0]).toBeCloseTo(2,10);
+    render();
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(confirm.mock.calls[1][0]).toMatchObject({distance:2});
+  }finally{app.dispose();vi.unstubAllGlobals();}
+});

@@ -137,8 +137,11 @@ export default function ShortcutsPanel({ lang = "en" }: { lang?: AppLanguage }) 
     ...(zh ? KEYBOARD_SHORTCUTS_ZH : KEYBOARD_SHORTCUTS).slice(2),
     ["L / R / C", zh ? "视口聚焦并空闲时：直线 / 矩形 / 圆" : "Focused idle viewport: Line / Rectangle / Circle"],
     ["M / Q / S", zh ? "视口聚焦并空闲时：移动 / 旋转 / 缩放" : "Focused idle viewport: Move / Rotate / Scale"],
-    ["P", zh ? "推拉：在未裁切的单透视图中选独立盒体面或直挤出封盖，移动鼠标预览，单击或按 Enter 确认" :
-      "Push/Pull in an unclipped single Perspective view: pick a standalone box face or extrusion cap, move to preview, then click or press Enter"],
+    ["P", zh ? "推拉：在未裁切的单透视图中选独立盒体面或直挤出封盖，移动鼠标预览，单击或按 Enter 确认；双击重复上次距离" :
+      "Push/Pull in an unclipped single Perspective view: pick a standalone box face or extrusion cap, move to preview, then click or press Enter; double-click repeats last distance"],
+    ["K", zh ? "切换 X 光（透视背面边线）显示模式" : "Toggle X-Ray (Back Edges) display mode"],
+    ["xN / *N / /N", zh ? "移动或旋转复制后输入：按倍数（x4、*4）或等分（/4）生成阵列副本" :
+      "After Move/Rotate+Copy: multiply (x4, *4) or divide (/4) copies into an array"],
     ["→ / ← / ↑", zh ? "直线、折线拾取首点后：锁定世界 X / Y / Z；再按同键解除" :
       "Line / Polyline after the first pick: lock world X / Y / Z; press the same key to unlock"],
     ["Space", zh ? "在视口取消上述工具，不重复上一条命令" : "Cancel these viewport tools without repeating the last command"],
