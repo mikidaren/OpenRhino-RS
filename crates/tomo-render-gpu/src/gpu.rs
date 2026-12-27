@@ -205,7 +205,7 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, webgpu: bool) -> Result<Re
     let sun = pipeline(&device, &shader, "depth", "", config.format, false);
     let frame = device.create_buffer(&BufferDescriptor {
         label: None,
-        size: 272,
+        size: 288,
         usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
@@ -424,7 +424,9 @@ impl Renderer {
         h: u32,
         params: &mut [f32],
         moving: bool,
+        clay: bool,
     ) -> Result<(), JsValue> {
+        self.queue.write_buffer(&self.frame, 272, bytemuck::bytes_of(&(clay as u32 as f32)));
         if (self.config.width, self.config.height) != (w, h) {
             self.config.width = w;
             self.config.height = h;

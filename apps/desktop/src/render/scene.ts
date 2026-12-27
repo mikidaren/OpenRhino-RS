@@ -18,6 +18,7 @@ export interface Source {
 }
 export class Surfaces {
   readonly display = new KernelReadDisplay();
+  labels:Uint32Array=new Uint32Array();
   readonly bounds = new T.Box3();
   readonly ids = new Map<T.Object3D, { bodyId: string; triangleFaceIds: readonly string[] }>();
   readonly ordinary: T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>[] = [];
@@ -28,6 +29,7 @@ export class Surfaces {
     }
     this.ordinary.length = 0;
     this.ids.clear();
+    this.labels=new Uint32Array();
     this.bounds.makeEmpty();
   }
   build({ sceneVisibility, view, meshes, hidden, assets }: Source) {
@@ -81,6 +83,8 @@ export class Surfaces {
     });
     const data = new Float32Array(parts.reduce((n, p) => n + p.group.count * 12, 0));
     const tiles = new Float32Array(data.length / 18);
+    this.labels=new Uint32Array(data.length/36);
+    const palette=new Map<string,number>();
     let offset = 0,
       solid = 0;
     const point = new T.Vector3(),
@@ -97,6 +101,11 @@ export class Surfaces {
           tint.b /= mean.b;
         }
         const { index, attributes } = mesh.geometry;
+        // Native material objects are already shared per authored binding.
+        // Asset overrides are cloned, so key equivalent finishes by appearance.
+        const key=m.userData.authoredFinish?m.uuid:[m.color.getHex(),m.metalness,m.roughness,m.opacity,tile?.id,m.map?.uuid].join("/");
+        if (!palette.has(key)) palette.set(key, ((palette.size+1)*0x9e3779)&0xffffff);
+        this.labels.fill(palette.get(key)!,offset/36,offset/36+group.count/3);
         const matrix = new T.Matrix3().getNormalMatrix(mesh.matrixWorld);
         for (let i = group.start; i < group.start + group.count; i++) {
           const j = index ? index.getX(i) : i;

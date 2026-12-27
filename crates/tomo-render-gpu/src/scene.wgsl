@@ -1,6 +1,6 @@
 struct Scene {
     vp: mat4x4f, inverse: mat4x4f, light: mat4x4f,
-    eye: vec4f, sun: vec4f, options: vec4f, irradiance: vec4f, field: vec4f,
+    eye: vec4f, sun: vec4f, options: vec4f, irradiance: vec4f, field: vec4f, presentation: vec4f,
 }
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(1) @binding(0) var env: texture_2d<f32>;
@@ -88,15 +88,16 @@ fn localReflection(p:vec3f,n:vec3f,r:vec3f,sky:vec3f)->vec3f {
     let sunlight=mix(vec3f(1.48,0.73,0.34),vec3f(1.32,1.25,1.16),daylight);
     let direct=sunlight*nl*visibility;
     var base=v.base.rgb;
-    if v.tile.y>0.0 {
+    let clay=scene.presentation.x>0.5 && v.base.a>=0.999;
+    if clay {base=vec3f(0.76);} else if v.tile.y>0.0 {
         let axis=abs(n);
         let coord=select(select(v.pos.yz,v.pos.xz,axis.y>axis.x),v.pos.xy,axis.z>=max(axis.x,axis.y));
         let cellIndex=vec2f(v.tile.x%4.0,floor(v.tile.x/4.0));
         let pixel=cellIndex*512.0+0.5+fract(coord*vec2f(1,-1)/v.tile.y)*511.0;
         base*=textureSampleLevel(finishes,linearSampler,pixel/vec2f(2048,1536),0.0).rgb;
     }
-    let metal=v.finish.x;
-    let rough=clamp(v.finish.y,0.09,1.0);
+    let metal=select(v.finish.x,0.0,clay);
+    let rough=select(clamp(v.finish.y,0.09,1.0),0.84,clay);
     let f0=mix(vec3f(0.04),base,metal);
     let fresnel=f0+(1-f0)*pow(1-nv,5.0);
     let a2=pow(rough,4.0);
@@ -122,6 +123,11 @@ fn localReflection(p:vec3f,n:vec3f,r:vec3f,sky:vec3f)->vec3f {
         return vec4f(film(pane+spec*fresnel*direct),opacity);
     }
     let nearby=surroundings(p,n);
+    if clay {
+        let contact=1.0-clamp(nearby.a*2.25,0.0,0.76);
+        let soft=vec3f(dot(ambient,vec3f(0.2126,0.7152,0.0722)));
+        return vec4f(film(base*(soft*contact+direct*mix(0.58,1.0,contact))),1.0);
+    }
     let occlusion=clamp(nearby.a*1.45,0.0,0.68);
     let bounce=nearby.rgb*(0.28*scene.irradiance.rgb+0.12*sunlight);
     let diffuse=base*(1-metal)*(ambient*(1.0-occlusion)+bounce+direct);
