@@ -140,3 +140,17 @@ describe("viewport guidance ownership", () => {
     expect(controller.guide({ point: [4, 3, 7], snap: null }, "perspective", WORLD_TOP_CPLANE, WORLD_TOP_CPLANE, "en")).toBeNull();
   });
 });
+
+it("keeps pencil orthogonal tracking without borrowing a 45 degree ray from a past endpoint",()=>{
+  const s=setup();
+  s.controller.registerHovered();
+  s.current.snap=null;
+  s.current.point=[4,5,0];
+  expect(s.guide()).not.toBeNull();
+  Object.assign(s.current.session!,{exactPencilReset:()=>{}});
+  expect(s.guide()).toBeNull();
+  s.current.point=[4,2.1,0];
+  expect(s.guide()?.point).toEqual([4,2,0]);
+  expect(s.controller.guide(s.current,"top",WORLD_TOP_CPLANE,WORLD_TOP_CPLANE,"en",()=>false)).toBeNull();
+  expect(s.showHud).toHaveBeenLastCalledWith(null);
+});

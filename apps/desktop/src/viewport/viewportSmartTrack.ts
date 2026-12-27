@@ -271,6 +271,8 @@ export function createViewportSmartTrack(host: ViewportSmartTrackHost) {
       smartPoints: points,
       enabled: true,
       language,
+      // Pencil angles come from an acquired edge, not every prior dwell point.
+      polarStepDeg: session.exactPencilReset ? 0 : undefined,
       snapTolerance: smartTrackToleranceFor(preset, core.point),
       planeNormal: [normal[0], normal[1], normal[2]],
     });
