@@ -1,9 +1,11 @@
+import { coefficients, neutral, type Atmosphere } from "./atmosphere";
 import * as T from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { PaneState } from "../viewport/cameraController";
 import { Surfaces, type Source } from "./scene";
 
 interface GPU {
+  grade(values: Float32Array): void;
   upload(vertices: Float32Array, solid: number, tiles: Float32Array): void;
   environment(w: number, h: number, data: Uint8Array, atlas: Uint8Array): void;
   draw(w: number, h: number, params: Float32Array, moving: boolean): void;
@@ -150,6 +152,12 @@ export class Studio {
   transition?: { from: Shot; to: Shot; start: number; duration: number; lens: Pick<Shot, "mm" | "ev"> };
   current: T.Camera = this.output;
   previous = new T.Matrix4();
+  private grading = coefficients(neutral, 1);
+  setAtmosphere(value: Atmosphere, metres: number) {
+    this.grading = coefficients(value, metres);
+    this.gpu.grade(this.grading);
+    this.dirty = true;
+  }
   constructor(
     readonly canvas: HTMLCanvasElement,
     readonly gpu: GPU,
@@ -157,6 +165,7 @@ export class Studio {
     readonly error: (s: string) => void,
     readonly atlas: Uint8Array,
   ) {
+    this.gpu.grade(this.grading);
     this.camera.up.copy(z);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.addEventListener("start", () => (this.transition = undefined));
@@ -387,6 +396,7 @@ export class Studio {
     return {
       width,
       height,
+      grading: this.grading,
       vertices: this.vertices,
       tiles: this.tiles,
       atlas: this.atlas,

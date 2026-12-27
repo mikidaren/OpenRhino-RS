@@ -1,0 +1,92 @@
+export const neutral = { kelvin: 6500, contrast: 100, saturation: 100, distance: 100, density: 0, sun: 100 };
+export type Atmosphere = typeof neutral;
+export const controls = [
+  ["kelvin", "白平衡 K", "White balance K", 2800, 10000, 100],
+  ["contrast", "对比度 %", "Contrast %", 50, 150, 1],
+  ["saturation", "饱和度 %", "Saturation %", 0, 180, 1],
+  ["sun", "直射光 %", "Direct sun %", 0, 150, 1],
+  ["distance", "雾距 m", "Fog distance m", 1, 1000, 1],
+  ["density", "雾浓度 %", "Fog density %", 0, 100, 1],
+] as const;
+export type Lighting = {
+  sky: string;
+  altitude: number;
+  azimuth: number;
+  ev: number;
+  atmosphere: Atmosphere;
+};
+export const presets: (Lighting & { name: [string, string] })[] = [
+  {
+    name: ["清晨暖光", "Warm morning"],
+    sky: "kloppenheim_06",
+    altitude: 15,
+    azimuth: 55,
+    ev: -0.6,
+    atmosphere: { kelvin: 7600, contrast: 95, saturation: 95, sun: 90, distance: 120, density: 22 },
+  },
+  {
+    name: ["正午晴空", "Clear noon"],
+    sky: "kloppenheim_06",
+    altitude: 72,
+    azimuth: -125,
+    ev: -0.9,
+    atmosphere: { kelvin: 6300, contrast: 106, saturation: 105, sun: 120, distance: 250, density: 6 },
+  },
+  {
+    name: ["黄金黄昏", "Golden hour"],
+    sky: "venice_sunset",
+    altitude: 7,
+    azimuth: -38,
+    ev: -1.1,
+    atmosphere: { kelvin: 7450, contrast: 102, saturation: 90, sun: 82, distance: 140, density: 18 },
+  },
+  {
+    name: ["阴天柔光", "Overcast"],
+    sky: "kloppenheim_06",
+    altitude: 42,
+    azimuth: -90,
+    ev: -0.1,
+    atmosphere: { kelvin: 6100, contrast: 92, saturation: 80, sun: 0, distance: 110, density: 20 },
+  },
+  {
+    name: ["室内棚拍", "Studio"],
+    sky: "studio_small_08",
+    altitude: 45,
+    azimuth: -45,
+    ev: 0.4,
+    atmosphere: { kelvin: 6500, contrast: 100, saturation: 94, sun: 0, distance: 100, density: 0 },
+  },
+  {
+    name: ["蓝调夜景", "Blue hour"],
+    sky: "kloppenheim_06",
+    altitude: 3,
+    azimuth: -130,
+    ev: -2.5,
+    atmosphere: { kelvin: 4150, contrast: 102, saturation: 79, sun: 0, distance: 80, density: 18 },
+  },
+];
+
+export function validAtmosphere(value: Atmosphere) {
+  return controls.every(
+    ([key, , , min, max]) => Number.isFinite(value[key]) && value[key] >= min && value[key] <= max,
+  );
+}
+
+// A camera white-balance adjustment around D65. Normalize luminance so the
+// exposure slider stays independent. Fog distance is in project metres.
+export function coefficients(a: Atmosphere, metres: number) {
+  const shift = 1e6 * (1 / 6500 - 1 / a.kelvin);
+  const r = Math.exp(0.005 * shift),
+    b = Math.exp(-0.007 * shift);
+  const y = 0.2126 * r + 0.7152 + 0.0722 * b;
+  return new Float32Array([
+    r / y,
+    1 / y,
+    b / y,
+    a.sun / 100,
+    a.contrast / 100,
+    a.saturation / 100,
+    metres / a.distance,
+    a.density / 100,
+  ]);
+}

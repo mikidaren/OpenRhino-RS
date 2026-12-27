@@ -1,3 +1,4 @@
+import { validAtmosphere, type Atmosphere } from "../render/atmosphere";
 import type { CameraPreset, DisplayMode, RhinoOptionsState } from "../types/blueprint";
 import type { CPlaneState } from "../viewport/cplane";
 import type { SceneLight } from "../viewport/lights";
@@ -37,6 +38,7 @@ export type SceneData = Visibility & {
   sky?: { sky: string; visible: boolean };
   lights?: SceneLight[];
   quality?: boolean;
+  atmosphere?: Atmosphere;
 };
 export function enabled(v: View, k: Key) {
   return v.scene
@@ -64,6 +66,7 @@ export function readScene(raw: unknown): SceneData | undefined {
   if (!/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(s.thumbnail ?? "")) delete data.thumbnail;
   if (!["perspective", "top", "bottom", "left", "right", "front", "back", "isometric"].includes(String(s.preset)))
     delete data.preset;
+  if (s.atmosphere && !validAtmosphere(s.atmosphere)) delete data.atmosphere;
   if (s.sky && (!/^[a-z0-9_]*$/.test(s.sky.sky) || typeof s.sky.visible !== "boolean")) delete data.sky;
   if (s.sections && (!s.sections.enabled || !s.sections.plane)) delete data.sections;
   for (const key of ["folder", "description"] as const) if (typeof s[key] !== "string") delete data[key];

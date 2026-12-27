@@ -1,0 +1,37 @@
+.tr-atmosphere {
+  border-block: 1px solid var(--line);
+  padding-block: 8px;
+  margin-block: 8px;
+}
+.tr-atmosphere > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.tr-host .tr-atmosphere button {
+  margin: 0;
+  color: var(--text-1);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  white-space: normal;
+  height: auto;
+  min-height: 26px;
+}
+.tr-host .tr-atmosphere button:hover {
+  background: var(--bg-4);
+  color: var(--text-0);
+}
+.tr-host .tr-atmosphere label {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px;
+}
+.tr-atmosphere output {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-1);
+}
+.tr-atmosphere input {
+  grid-column: 1/-1;
+  width: 100%;
+  min-width: 0;
+}

@@ -1,6 +1,7 @@
 import type { TraceInput } from "./trace";
 
 type Still = {
+  grade(values: Float32Array): void;
   textures(tiles: Float32Array, atlas: Uint8Array): void;
   strip(start: number, rows: number, spp: number): Uint8Array;
 };
@@ -16,6 +17,7 @@ self.onmessage = async ({ data }: { data: { input?: TraceInput; start: number; r
       const api: Module = await import(/* @vite-ignore */ input.url);
       await api.default();
       renderer = new api.Still(input.vertices, input.sky, input.stride, input.params);
+      renderer.grade(input.grading);
       renderer.textures(input.tiles, input.atlas);
     }
     const rgba = renderer.strip(start, rows, 24);
