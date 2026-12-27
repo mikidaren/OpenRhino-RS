@@ -79,11 +79,14 @@ export function acceptWorkbenchMarqueeV2(binding: MarqueeBinding | undefined,
   hits: ExactPickGroupV2, mode: ExactPickModeV2) {
   if (!binding || !lease || binding.view !== published || published?.documentId !== lease.documentId ||
       published.revision !== lease.revision || published.documentGraph?.status === "unavailable") return false;
-  if (mode !== "replace" && !hits.bodies.length && !hits.curves.length && !hits.points?.length) return false;
+  if (mode !== "replace" && !hits.bodies.length && !hits.curves.length && !hits.points?.length && !hits.drawingOccurrences?.length) return false;
   const bodies = hits.bodies.filter(binding.owns), curves = hits.curves.filter(binding.ownsCurve);
   const points=hits.points?.filter(p=>binding.ownsPoint?.(p));
-  selection.marquee(binding.view, {bodies, curves,...(points?.length?{points}:{})}, mode);
-  return bodies.length + curves.length + (points?.length??0) > 0;
+  const graph=published.documentGraph;
+  const rootIds=new Set(graph?.status==="ready"?graph.instances.filter(i=>i.owner.kind==="model"&&i.mode!=="hidden").map(i=>i.id):[]);
+  const drawingOccurrences=hits.drawingOccurrences?.filter(id=>rootIds.has(id));
+  selection.marquee(binding.view, {bodies, curves,...(points?.length?{points}:{}),...(drawingOccurrences?.length?{drawingOccurrences}:{})}, mode);
+  return bodies.length + curves.length + (points?.length??0) + (drawingOccurrences?.length??0) > 0;
 }
 
 /** Native replacement owns confirmation while its draft is active. Its own

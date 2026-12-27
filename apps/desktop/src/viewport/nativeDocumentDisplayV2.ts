@@ -1,6 +1,9 @@
 import {mapSurface} from "../materials/mapping";
 import {textureById} from "../materials/textures";
 import * as THREE from "three";
+import {meshMarqueeTest} from "./marqueeMesh";
+import {computeMarqueeCurveSelection,marqueeRectFromState,type MarqueeState} from "./marqueeSelect";
+import type {PaneRect} from "./osnap";
 import type {DisplayMode} from "../types/blueprint";
 import {styleExactPresentation,type ExactPresentationRole} from "./exactDisplayModes";
 import type {KernelPointCacheV2,KernelCurveRenderCacheV2,KernelDisplayPlacementV2,KernelRenderCacheV2} from "../app/kernelReadProjectionV2";
@@ -63,6 +66,29 @@ function pickNativeBlockLeaf(leaves:ReadonlyMap<THREE.Object3D,BlockLeaf>,occlud
     }
     return {claimed:true,pick:Object.freeze({instanceId:leaf.instanceId,objectId:leaf.objectId})};
   }finally{ray.params.Line.threshold=prior;ray.params.Points.threshold=priorPoint;}
+}
+/** A read-only drawing scope: identify the root occurrence, not an editable
+ * body derived from its shared definition. Window includes all visible leaves;
+ * Crossing includes an occurrence if any of its visible leaves intersects. */
+function drawingMarquee(leaves:ReadonlyMap<THREE.Object3D,BlockLeaf>,area:MarqueeState,
+    camera:THREE.Camera,pane:PaneRect):string[]{
+  const rect=marqueeRectFromState(area),test=meshMarqueeTest(camera,pane,rect);
+  const result=new Map<string,boolean>();
+  for(const [object,leaf] of leaves){
+    if(leaf.locked||!visible(object))continue;
+    let hit=false;
+    if(object instanceof THREE.Mesh){
+      if(!object.geometry.boundingBox)object.geometry.computeBoundingBox();
+      hit=test({id:leaf.instanceId,object,box:object.geometry.boundingBox!});
+    }else if(object instanceof THREE.Line||object instanceof THREE.Points){
+      const pos=object.geometry.getAttribute("position");
+      const points=Array.from({length:pos.count},(_,i)=>[pos.getX(i),pos.getY(i),pos.getZ(i)] as const);
+      hit=computeMarqueeCurveSelection([{id:leaf.instanceId,object,points}],area,camera,pane,new Set()).length>0;
+    }
+    const prior=result.get(leaf.instanceId);
+    result.set(leaf.instanceId,prior===undefined?hit:rect.windowSelect?prior&&hit:prior||hit);
+  }
+  return [...result].filter(([,hit])=>hit).map(([id])=>id);
 }
 const defaultColor:RGBA=[187,199,218,0],budget=4096;
 const axis=(v:{x:number;y:number;z:number})=>new THREE.Vector3(v.x,v.y,v.z);
@@ -180,6 +206,7 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
   }
   for(const item of graph.instances)if(item.owner.kind==="model")instance(root,item);
   return {root,occluders,complete,
+    drawingMarquee:(area:MarqueeState,camera:THREE.Camera,pane:PaneRect)=>drawingMarquee(leaves,area,camera,pane),
     pickInstance:(ray:THREE.Raycaster,camera:THREE.OrthographicCamera|THREE.PerspectiveCamera,
       ordinary:readonly THREE.Object3D[],radius:number)=>pickNativeBlockLeaf(leaves,occluders,ray,camera,ordinary,radius),
     bindFaces:(mesh:THREE.Mesh,cache:KernelRenderCacheV2,base:THREE.Material)=>{

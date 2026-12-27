@@ -438,7 +438,13 @@ impl KernelDocumentRegistryV2 {
         };
         let revision = session.session().revision();
         #[cfg(not(target_arch = "wasm32"))]
-        if session.managed && !matches!(request, Request::Read { .. } | Request::Checkpoint { .. } | Request::QueryCardinalFaceHit { .. } | Request::QueryOffsetPreviewSide { .. }) {
+        // Make2D borrows only the pinned session and returns derived drawing bytes.
+        // Never route an arbitrary export or editing command through this read exemption.
+        if session.managed && !matches!(request,
+            Request::Read { .. } | Request::Checkpoint { .. } | Request::QueryCardinalFaceHit { .. }
+            | Request::QueryOffsetPreviewSide { .. }
+            | Request::ExportExact { export: exchange::ExportRequest::Make2d(_), .. }
+        ) {
             return failure(Some(id), Some(revision), "nativeProjectAuthorityRequired",
                 "Managed exact projects accept mutations only through the bound native authority");
         }

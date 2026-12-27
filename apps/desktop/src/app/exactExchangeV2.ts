@@ -12,7 +12,7 @@ type Owner = {
   controller:{canSave():boolean};
   client:{send(input:string):Promise<KernelSessionV2TransportReceipt>};
 };
-type Scope = {
+export type ExactExchangeScope = {
   active():Owner|undefined;
   current():Readonly<{documentId:string;revision:number}>|null|undefined;
 };
@@ -43,7 +43,8 @@ function filename(projectName:string,format:ExactExportOptionsV2["format"]):stri
   return base.toLowerCase().endsWith("."+format)?base:base+"."+format;
 }
 
-function decodeBytes(data:unknown,options:ExactExportOptionsV2):Uint8Array|undefined {
+type FileSignature = {format:"svg"|"dxf"}|{format:"3dm";version:7|8};
+function decodeBytes(data:unknown,options:FileSignature):Uint8Array|undefined {
   if(!data||typeof data!=="object")return;
   const {op,format,byteLength,bytesBase64}=data as Record<string,unknown>;
   if(op!=="export_exact"||format!==options.format||typeof byteLength!=="number"||
@@ -64,7 +65,7 @@ function decodeBytes(data:unknown,options:ExactExportOptionsV2):Uint8Array|undef
 /** Export only an immutable, live exact document. No mesh fallback, checkpoint
  * re-import, authoring transaction, or fabricated document metadata. */
 export async function exportExactExchangeV2(
-  operation:Scope,options:ExactExportOptionsV2,projectName:string,saveOrLanguage:Save|AppLanguage="en",
+  operation:ExactExchangeScope,options:ExactExportOptionsV2,projectName:string,saveOrLanguage:Save|AppLanguage="en",
 ):Promise<Result> {
   const owner=operation.active(),lease=operation.current();
   if(!owner||!lease||owner.documentId!==lease.documentId||!owner.controller.canSave())
@@ -85,7 +86,13 @@ export async function exportExactExchangeV2(
     return fail(reply.error.code,detail);
   }
   if(reply.ok!==true)return invalidFile();
-  const bytes=decodeBytes(reply.result,options);
+  return deliverExactExchangeFile(reply.result,options,projectName,current,saveOrLanguage);
+}
+
+/** A shared native picker / browser download, used for read-only exact model and drawing exports. */
+export async function deliverExactExchangeFile(result:unknown,options:FileSignature,projectName:string,
+    current:()=>boolean,saveOrLanguage:Save|AppLanguage="en"):Promise<Result> {
+  const bytes=decodeBytes(result,options);
   if(!bytes)return invalidFile();
   if(!current())return stale();
   const name=filename(projectName,options.format);

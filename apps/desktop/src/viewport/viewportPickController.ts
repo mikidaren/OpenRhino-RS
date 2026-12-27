@@ -151,7 +151,7 @@ type MarqueePress = Pick<KernelPickPress, "pane" | "interactionProfile" | "shift
   marquee: boolean; startedOnEmpty: boolean; relX: number; relY: number; edgeRecords?: unknown;
 };
 type MarqueeMode = NonNullable<ReturnType<typeof selectionMode>>;
-export type ExactMarqueeHits<Body = unknown, Curve = unknown> = { bodies: readonly Body[]; curves: readonly Curve[]; points?:ExactMarqueeSelectionV2["points"] };
+export type ExactMarqueeHits<Body = unknown, Curve = unknown> = { bodies: readonly Body[]; curves: readonly Curve[]; points?:ExactMarqueeSelectionV2["points"]; drawingOccurrences?:readonly string[] };
 type MarqueeHost<Edge, SubD, Body, Curve> = {
   rect(): { left: number; top: number };
   currentEdgeRecords: unknown;
@@ -197,7 +197,7 @@ export function publishMarqueeSelection<Edge, SubD, Body = unknown, Curve = unkn
   const ids = host.computeMarqueeSelection(area, down.pane);
   const curveIds = host.computeMarqueeCurveSelection(area, down.pane);
   const exact = host.computeExactMarqueeSelection?.(area, down.pane);
-  const exactCount = (exact?.bodies.length ?? 0) + (exact?.curves.length ?? 0) + (exact?.points?.length??0);
+  const exactCount = (exact?.bodies.length ?? 0) + (exact?.curves.length ?? 0) + (exact?.points?.length??0) + (exact?.drawingOccurrences?.length??0);
   const mode = selectionMode({ shiftKey: down.shiftKey, ctrlKey: down.selectionCtrlKey }, ids.length + curveIds.length + exactCount > 0, down.interactionProfile);
   if (!mode) return;
   host.onMeshes?.(ids, mode);

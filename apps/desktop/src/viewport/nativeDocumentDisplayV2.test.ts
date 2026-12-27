@@ -93,3 +93,27 @@ it("uses layer PBR plus exact face overrides without changing ray ordinals acros
   expect(glass.roughness).toBeCloseTo(.08);
   d.dispose();
 });
+
+it("collects visible root occurrences for drawing with Rhino window/crossing semantics, never definition member IDs",()=>{
+  const graph:DisplayGraphV2={
+    layers:[{id:"normal",visible:true,locked:false,parent:null,material:null,color:[37,67,97,0]}],
+    materials:[],definitions:[{id:"unit",members:["member"]}],
+    objects:[{...style,id:"member",owner,entityId:"native-line"}],
+    instances:[
+      {...style,id:"a",owner:model,definition:"unit",metre_transform:m(2)},
+      {...style,id:"b",owner:model,definition:"unit",metre_transform:m(5)},
+      {...style,id:"hidden",mode:"hidden",owner:model,definition:"unit",metre_transform:m(8)},
+    ],
+    definitionViews:[{objectId:"member",cache:{entityId:"native-line",representation:"line",placement:mesh.placement,
+      positions:[[0,0,0],[1,0,0]]}}],
+  };
+  const d=nativeDocumentDisplayV2(graph,new THREE.MeshStandardMaterial(),new THREE.LineBasicMaterial());
+  const camera=new THREE.OrthographicCamera(-10,10,10,-10,.1,50);
+  camera.position.set(0,0,10);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);
+  const pane={left:0,top:0,width:200,height:200};
+  expect(d.drawingMarquee({startX:118,curX:132,startY:90,curY:110},camera,pane)).toEqual(["a"]);
+  expect(d.drawingMarquee({startX:128,curX:125,startY:90,curY:110},camera,pane)).toEqual(["a"]);
+  expect(d.drawingMarquee({startX:125,curX:128,startY:90,curY:110},camera,pane)).toEqual([]);
+  expect(d.drawingMarquee({startX:100,curX:200,startY:90,curY:110},camera,pane)).toEqual(["a","b"]);
+  d.dispose();
+});

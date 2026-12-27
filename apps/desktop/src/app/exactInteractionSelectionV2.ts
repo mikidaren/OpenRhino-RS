@@ -6,6 +6,7 @@ import {createExactInteractionRefV2} from "./exactPreviewAuthorityV2";
 
 export type ExactPickGroupV2 = Readonly<{
   points?:readonly ExactPointPickV2[];
+  drawingOccurrences?:readonly string[];
   bodies: readonly KernelDisplayPickV2[];
   curves: readonly ExactCurvePickV2[];
 }>;
@@ -16,6 +17,8 @@ type Snapshot = Readonly<{
   curve?: ExactCurvePickV2;
   group?: ExactPickGroupV2;
   subObjects?:readonly KernelDisplayPickV2[];
+  /** Never participates in authoring targets or selection proofs. */
+  drawingOccurrences?:readonly string[];
 }>;
 const empty: Snapshot = Object.freeze({});
 
@@ -60,7 +63,7 @@ export function createExactInteractionSelectionV2() {
       publish({view,...(bodies.length?{group:{bodies,curves:[]}}:{}),...(subObjects.length?{subObjects}:{})});
     },
     marquee(view: KernelReadProjectionV2, hits: ExactPickGroupV2, mode: ExactPickModeV2) {
-      if (mode !== "replace" && !hits.bodies.length && !hits.curves.length && !hits.points?.length) return;
+      if (mode !== "replace" && !hits.bodies.length && !hits.curves.length && !hits.points?.length && !hits.drawingOccurrences?.length) return;
       const last = state.current.view === view ? state.current : empty;
       const beforeBodies=last.group?.bodies??(last.body?.intent==="body"?[last.body.pick]:[]);
       const beforeCurves=last.group?.curves??(last.curve?[last.curve]:[]);
@@ -68,10 +71,13 @@ export function createExactInteractionSelectionV2() {
       const curves=groupEdit(beforeCurves,hits.curves,p=>p.entityId,mode);
       const beforePoints=last.group?.points??[];
       const points=groupEdit(beforePoints,hits.points??[],p=>p.entityId,mode);
-      if(mode==="remove"&&points.length===beforePoints.length&&bodies.length===beforeBodies.length&&curves.length===beforeCurves.length)return;
+      const priorOccurrences=last.drawingOccurrences??[];
+      const drawingOccurrences=groupEdit(priorOccurrences,hits.drawingOccurrences??[],id=>id,mode);
+      if(mode==="remove"&&points.length===beforePoints.length&&bodies.length===beforeBodies.length&&curves.length===beforeCurves.length&&drawingOccurrences.length===priorOccurrences.length)return;
       const count = bodies.length + curves.length + points.length;
-      publish(!count ? empty : (count > 1 || points.length) ? {view,group:{bodies,curves,...(points.length?{points}:{})}}
-        : bodies.length ? {view,body:{intent:"body",pick:bodies[0]}} : {view,curve:curves[0]});
+      const editable:Snapshot=!count ? empty : (count > 1 || points.length) ? {view,group:{bodies,curves,...(points.length?{points}:{})}}
+        : bodies.length ? {view,body:{intent:"body",pick:bodies[0]}} : {view,curve:curves[0]};
+      publish(drawingOccurrences.length?{...editable,view,drawingOccurrences}:editable);
     },
   };
 }

@@ -1189,6 +1189,29 @@ impl Dxf {
         self.drawing_tables(f, false)
     }
     fn drawing_tables(&mut self, f: f64, section: bool) -> R<[String; 2]> {
+        let rows: &[(&str, i32, &str, i32)] = if section {
+            &[
+                ("0", 7, "CONTINUOUS", -3),
+                ("SECTION_CUT", 7, "CONTINUOUS", 50),
+                ("SECTION_HATCH", 7, "CONTINUOUS", 13),
+                ("SECTION_VISIBLE", 7, "CONTINUOUS", 25),
+                ("SECTION_HIDDEN", 8, "MAKE2D_DASH", 18),
+            ]
+        } else {
+            &[
+                ("0", 7, "CONTINUOUS", -3),
+                (VISIBLE, 7, "CONTINUOUS", -3),
+                (HIDDEN, 8, "MAKE2D_DASH", -3),
+            ]
+        };
+        self.drawing_symbol_tables(f, rows, section)
+    }
+    fn drawing_symbol_tables(
+        &mut self,
+        f: f64,
+        rows: &[(&str, i32, &str, i32)],
+        weights: bool,
+    ) -> R<[String; 2]> {
         self.section("TABLES")?;
         let types = self.table("LTYPE", 4)?;
         for (name, desc, hidden) in [
@@ -1211,29 +1234,15 @@ impl Dxf {
             }
         }
         self.pair(0, "ENDTAB")?;
-        let rows: &[(&str, i32, &str, i32)] = if section {
-            &[
-                ("0", 7, "CONTINUOUS", -3),
-                ("SECTION_CUT", 7, "CONTINUOUS", 50),
-                ("SECTION_HATCH", 7, "CONTINUOUS", 13),
-                ("SECTION_VISIBLE", 7, "CONTINUOUS", 25),
-                ("SECTION_HIDDEN", 8, "MAKE2D_DASH", 18),
-            ]
-        } else {
-            &[
-                ("0", 7, "CONTINUOUS", -3),
-                (VISIBLE, 7, "CONTINUOUS", -3),
-                (HIDDEN, 8, "MAKE2D_DASH", -3),
-            ]
-        };
-        let layers = self.table("LAYER", rows.len() as u16)?;
+        let layer_count = rows.len().try_into().map_err(|_| ExactDrawingError::ResourceLimit)?;
+        let layers = self.table("LAYER", layer_count)?;
         for &(name, aci, style, weight) in rows {
             self.symbol("LAYER", &layers, "AcDbLayerTableRecord", name)?;
             self.pair(70, 0)?;
             self.pair(62, aci)?;
             self.pair(6, style)?;
             self.pair(290, 1)?;
-            if section {
+            if weights {
                 self.pair(370, weight)?;
             }
         }
@@ -1697,3 +1706,6 @@ pub use cylinder::{
 #[path = "exact_section_export.rs"]
 mod exact_section_export;
 pub use exact_section_export::{export_exact_section_dxf, export_exact_section_svg,export_exact_section_dxf_query,export_exact_section_svg_query};
+
+#[path = "drafting_vector.rs"]
+pub mod drafting_vector;
