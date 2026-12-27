@@ -66,7 +66,8 @@ npm --prefix apps/desktop run tauri dev
 | **Embedded TOMOAI Sidebar** | Quick single-agent & Professional dual-agent, PDF/DWG/DXF evidence with progressive floor review, scoped edit proposals → ghost preview → explicit Apply → single native Undo | — | ✅ | [mikidaren/TOMOAI](https://github.com/mikidaren/TOMOAI) |
 | **Blueprint & SubD** | Single-kernel parametric graph evaluation & atomic `brep/2` bake; `.gh`/`.ghx` decoding; SubD subdivision, bridging & retopology | ✅ | ✅ | `crates/tomo-blueprint/`, `tomo-subd/` |
 | **Make2D drawings** | Native B-Rep and spatial-curve HLR with visible/hidden/section layers; current, four-view, orthographic, axonometric and perspective target-plane drawings; paper-scale SVG and 1:1 model-space DXF; curved outlines are derived vector polylines, leaving the source model unchanged | ✅ | ✅ | `crates/tomo-nurbs/` · `crates/tomo-cad/` |
-| **Takeoffs & CLI/MCP** | Exact `takeoff` / `boq` / `mass-props`; headless `tomo3d` CLI & MCP | 🟡 Wiring | ✅ | `crates/tomo-cli/` |
+| **Exact quantities** | Native `Takeoff` / `BOQ` / `MassProps`, mixed selections, five-unit CSV/JSON | ✅ | ✅ | `crates/tomo-nurbs/`, `apps/desktop/` |
+| **CLI/MCP** | Headless `tomo3d` CLI & MCP; workbench quantity report `--workbench` | 🟡 Wiring | ✅ | `crates/tomo-cli/` |
 
 ### 2. Bidirectional Format Exchange
 

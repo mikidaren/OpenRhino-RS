@@ -3,6 +3,7 @@ import type {InteractiveSessionState,InteractiveViewportPointSource} from "../ty
 import type {CPlanePt,CPlaneState} from "../viewport/cplane";
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
 import type {ExactMoveFrameV2} from "./exactTwoPointMoveV2";
+import {formatMeasurement,type MeasurementUnit} from "../core/measurement";
 import {validAngleLegV2} from "./exactMeasurementV2";
 
 type Report=(level:"info"|"error"|"result",message:string)=>void;
@@ -17,6 +18,8 @@ export type ExactAngleToolPortsV2={
   setSession(next:InteractiveSessionState|null):void;
   observe(fn:()=>void):()=>void;
   measure(lease:ExactAuthoringLeaseV2,intent:ExactAnglePickIntentV2,signal:AbortSignal):Promise<number|undefined>;
+  measureDistance?(lease:ExactAuthoringLeaseV2,intent:{kind:"distance";start:WorldPoint;end:WorldPoint},signal:AbortSignal):Promise<number|undefined>;
+  units?():MeasurementUnit;
   report:Report;
 };
 
@@ -47,10 +50,10 @@ export function createExactAngleAppToolV2(ports:()=>ExactAngleToolPortsV2){
     return active===g&&host.readSession()===g.session&&g.live(host.read());
   }
   return {
-    start(){
+    start(name:"Angle"|"Distance"="Angle"){
       const host=ports(), context=host.read();
       if(active||host.readSession()||!context){
-        host.report("info","Angle: pick four points in an unclipped model viewport.");
+        host.report("info",name+": pick points in a model viewport.");
         return;
       }
       const {owner,documentId,revision,viewportGeneration,cplane}=context.frame, initial=basis(cplane);
@@ -63,7 +66,7 @@ export function createExactAngleAppToolV2(ports:()=>ExactAngleToolPortsV2){
         return f.owner===owner&&f.documentId===documentId&&f.revision===revision&&
           f.viewportGeneration===viewportGeneration&&f.cplane===cplane&&!!values&&values.every((v,i)=>v===initial[i]);
       };
-      const session:InteractiveSessionState={commandName:"Angle",stepIndex:0,prompt:prompts[0],options:{},pickedPoints:[],
+      const session:InteractiveSessionState={commandName:name,stepIndex:0,prompt:name==="Distance"?"Start point:":prompts[0],options:{},pickedPoints:[],
         pickConstraint:{kind:"cplane"},canFinishWithEnter:false,selectedTargetIds:[],sourceCurve:null,
         viewportPointFrame:Object.freeze({plane:cplane,preset:"perspective",anyPane:true,basePlane:cplane})};
       active={session,lease,live,points:[]};
@@ -83,12 +86,13 @@ export function createExactAngleAppToolV2(ports:()=>ExactAngleToolPortsV2){
       if(host.readSession()!==g.session||!current||!g.live(current)){clear(g);return;}
       if(!finitePoint(point)||source?.session!==g.session||source.frame!==g.session.viewportPointFrame||
          source.generation!==current.frame.viewportGeneration)return;
-      if(g.points.length%2===1&&!validAngleLegV2(xyz(g.points[g.points.length-1]),xyz(point))){
+      if(g.session.commandName==="Angle"&&g.points.length%2===1&&!validAngleLegV2(xyz(g.points[g.points.length-1]),xyz(point))){
         host.report("info","Angle: choose a different finite endpoint for this leg.");return;
       }
       g.points.push([...point]);
-      if(g.points.length<4){
-        g.session={...g.session,stepIndex:g.points.length,pickedPoints:g.points.map(p=>[...p]),prompt:prompts[g.points.length]};
+      const distance=g.session.commandName==="Distance";
+      if(g.points.length<(distance?2:4)){
+        g.session={...g.session,stepIndex:g.points.length,pickedPoints:g.points.map(p=>[...p]),prompt:distance?"End point:":prompts[g.points.length]};
         host.setSession(g.session);
         host.report("info",g.session.prompt);
         return;
@@ -97,12 +101,12 @@ export function createExactAngleAppToolV2(ports:()=>ExactAngleToolPortsV2){
       const [from1,to1,from2,to2]=g.points.map(xyz);
       const abort=new AbortController();
       g.pending=abort;
-      const refusal=()=>ports().report("error","Angle: Rust could not measure the supplied points.");
+      const refusal=()=>ports().report("error",g.session.commandName+": Rust could not measure the supplied points.");
       try{
-        const degrees=await host.measure(g.lease,Object.freeze({kind:"angle",from1,to1,from2,to2}),abort.signal);
+        const degrees=distance?await host.measureDistance?.(g.lease,{kind:"distance",start:from1,end:to1},abort.signal):await host.measure(g.lease,Object.freeze({kind:"angle",from1,to1,from2,to2}),abort.signal);
         if(abort.signal.aborted||!stillCurrent(g))return;
-        if(typeof degrees!=="number"||!Number.isFinite(degrees)||degrees<0||degrees>180){refusal();return;}
-        ports().report("result","Exact Angle: "+degrees+"°.");
+        if(typeof degrees!=="number"||!Number.isFinite(degrees)||degrees<0||(!distance&&degrees>180)){refusal();return;}
+        ports().report("result",distance?"Exact Distance: "+formatMeasurement(degrees,1,host.units?.()??"m"):"Exact Angle: "+degrees+"°.");
       }catch{
         if(!abort.signal.aborted&&stillCurrent(g))refusal();
       }finally{

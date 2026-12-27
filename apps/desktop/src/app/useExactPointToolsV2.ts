@@ -1,3 +1,4 @@
+import {queryQuantity} from "./exactQuantitiesV2";
 import {captureExactLayerCreationV2} from "./exactLayerCreationV2";
 import {useCallback, useRef} from "react";
 import type {MeasurementUnit} from "../core/measurement";
@@ -84,7 +85,7 @@ export function workbenchOwnsPointSessionV2(session: PointSession) {
 export function dispatchWorkbenchPointV2(session: PointSession, tools: RouteTools, point: CPlanePt,
   snap?: unknown, source?: InteractiveViewportPointSource) {
   if (session.viewportPointFrame) {
-    const tool = session.commandName === "Line" ? tools.line : session.commandName === "Angle" ? tools.angle : tools.move;
+    const tool = session.commandName === "Line" ? tools.line : (session.commandName === "Angle" || session.commandName === "Distance") ? tools.angle : tools.move;
     void tool.point(point, source);
     return true;
   }
@@ -224,10 +225,14 @@ export function useExactPointToolsV2(ports: Ports) {
       const frame=modelView&&unclipped?frameForView(false):undefined;
       return frame?{frame}:undefined;
     },
-    async measure(lease, intent, signal) {
-      const owner = ports.exactV2.active(), result = await owner?.controller.queryMeasurement(lease, intent, signal);
-      return owner === ports.exactV2.active() && result?.kind === "measurement" && result.measurement.kind === "angle"
-        ? result.measurement.degrees : undefined;
+    units:ports.readUnits,
+    async measure(lease,intent,signal) {
+      const result=await queryQuantity(ports.exactV2,lease,{measurement:intent});
+      return signal.aborted?undefined:result?.measurement?.degrees;
+    },
+    async measureDistance(lease,intent,signal) {
+      const result=await queryQuantity(ports.exactV2,lease,{measurement:intent});
+      return signal.aborted?undefined:result?.measurement?.metres;
     },
   });
   const exactOrganization=useExactOrganizationV2({

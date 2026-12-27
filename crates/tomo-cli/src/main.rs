@@ -7,6 +7,7 @@
 mod animate;
 mod arch_paths;
 mod boq;
+mod workbench_quantity_cli;
 mod component_session_cli;
 mod convert_arch;
 mod durable_request;
@@ -155,7 +156,7 @@ fn help_text() -> &'static str {
        tomo3d make2d <input> --out <out.svg|out.dxf> [--views 4view|top|front|right|perspective] [--hidden] [--width-mm 297] [--height-mm 210] [--param key=value ...] [--json]\n\
        tomo3d convert <input> <new-output> --report-json\n\
        tomo3d make2d-batch <checkpoint> --levels-m Z[,Z...] --section-y-m Y --out-dir NEW_DIR [--expect-revision N]\n\
-       tomo3d boq <checkpoint> [--entity-id ID ...] [--require-complete] [--format json|csv] [--out NEW.json|NEW.csv]\n\
+       tomo3d boq <checkpoint> [--workbench --unit mm|cm|m|ft|in] [--entity-id ID ...] [--require-complete] [--format json|csv] [--out NEW.json|NEW.csv]\n\
        tomo3d convert <input> <output> [--json]\n\
        tomo3d render-exact <input> --out <new.png> [--input-format checkpoint|brep-v2|step-v2] [--views 4view|front|top|right|iso] [--chord-m metres] [--assembly-view]\n\
        tomo3d make2d-exact <checkpoint> [--view top|front|right|isometric] [--body-id ID] [--select semantic] [--out NEW.svg|NEW.dxf]\n\
@@ -199,7 +200,7 @@ fn help_text() -> &'static str {
        tomo3d lint <input> [--input-format checkpoint|brep-v2|step-v2] [--tol-m metres] [--min-wall-m metres] [--require-closed] [--check-intersections [--pair-budget 1..128]]\n\
        tomo3d clearance <checkpoint> --a ID --b ID --min-m metres [--expect-revision N] [--tol-m metres]\n\
        tomo3d shadow-exact <checkpoint> --body-id ID --receiver-z-m Z --ray DX,DY,DZ [--point-xy-m X,Y] [--expect-revision N] [--tol-m metres]\n\
-       tomo3d takeoff|mass-props <checkpoint> [--entity-id ID ...] [--curtain-entity-id ID ...] [--require-complete] [--area-error-m2 M2] [--bounds-error-m M] [--format json|csv] [--out NEW.json|NEW.csv]\n\
+       tomo3d takeoff|mass-props <checkpoint> [--workbench --unit mm|cm|m|ft|in] [--entity-id ID ...] [--curtain-entity-id ID ...] [--require-complete] [--area-error-m2 M2] [--bounds-error-m M] [--format json|csv] [--out NEW.json|NEW.csv]\n\
        tomo3d mcp [--profile exact-cad|exact-ifc|exact-section|exact-subd|exact-architecture]\n\
      \n\
      New architecture commands: exit 0 = complete; 1 = refused or failed; 2 = reported incomplete; 3 = output not writable.\n\

@@ -2668,9 +2668,9 @@ const exactOffsetSolid=c({name:"OffsetSolid",aliases:[],category:"Solid",
   summary:"Offset selected exact solids",prompt:"OffsetSolid — select bodies, enter a signed distance, then review preview.",
   options:[exactOption("Distance","number")]});
 const exactMassProperties = c({
-  name:"MassProperties", aliases:[], category:"Analysis",
-  summary:"Read the Rust-certified area, volume, centroid and bounds of one exact body",
-  prompt:"MassProperties — select one whole exact body, then run without arguments.",
+  name:"MassProperties", aliases:["MassProps"], category:"Analysis",
+  summary:"Read native area, volume, lengths and quantities",
+  prompt:"MassProperties — select objects or subobjects, then run without arguments.",
 });
 const advancedCommands = [
   c({name:"Plane3Point",aliases:[],category:"Solid",summary:"Exact rectangular plane from two edge corners and a point on the opposite side",prompt:"Plane3Point — pick the two ends of the edge, then the opposite side."}),
@@ -2701,7 +2701,7 @@ export function rhinoCommandCatalog(context?: RhinoCommandContext): readonly Rhi
     const { extraAliases, ...copy } = details;
     return { ...spec, ...copy, options: details.options, interactive: undefined,
       aliases: extraAliases ? [...spec.aliases, ...extraAliases] : spec.aliases };
-  }), exactOffsetFace, exactCutOpening, exactMassProperties, exactOffsetSolid, ...exactCurveCommands, ...advancedCommands];
+  }), exactOffsetFace, exactCutOpening, exactMassProperties, c({name:"Takeoff",aliases:["BOQ"],category:"Analysis",summary:"Native quantity report by layer, material and component",prompt:"Takeoff — selected objects or the visible model."}), exactOffsetSolid, ...exactCurveCommands, ...advancedCommands];
 }
 
 function normalizeToken(token: string): string {
