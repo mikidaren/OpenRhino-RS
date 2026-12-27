@@ -60,6 +60,32 @@ pub(crate) async fn tomoai_desktop_inspect_dwg_reference(
     blocking(move || host(&app)?.inspect_dwg_reference(&attachment_id, units.as_deref())).await
 }
 #[tauri::command]
+pub(crate) async fn tomoai_desktop_compare_dwg_reference_sheets(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    set_id: String,
+    first_sheet_id: String,
+    second_sheet_id: String,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || {
+        host(&app)?.compare_dwg_reference_sheets(&set_id, &first_sheet_id, &second_sheet_id)
+    })
+    .await
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_inspect_dwg_reference_roi(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    set_id: String,
+    parent_sheet_id: String,
+    region_xy: [f64; 4],
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.inspect_dwg_reference_roi(&set_id, &parent_sheet_id, region_xy))
+        .await
+}
+#[tauri::command]
 pub(crate) async fn tomoai_desktop_inspect_dwg_reference_image(
     app: AppHandle,
     window: tauri::WebviewWindow,

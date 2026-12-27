@@ -684,6 +684,8 @@ pub fn run() {
             tomoai_desktop::tomoai_desktop_attach,
             tomoai_desktop::tomoai_desktop_inspect_dwg_reference,
             tomoai_desktop::tomoai_desktop_inspect_dwg_reference_image,
+            tomoai_desktop::tomoai_desktop_inspect_dwg_reference_roi,
+            tomoai_desktop::tomoai_desktop_compare_dwg_reference_sheets,
             tomoai_desktop::tomoai_desktop_forget_attachment,
             tomoai_desktop::tomoai_desktop_start,
             tomoai_desktop::tomoai_desktop_inspect_continuation,

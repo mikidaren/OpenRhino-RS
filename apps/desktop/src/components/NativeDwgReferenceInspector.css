@@ -9,4 +9,4 @@
 .native-tomoai__reference figcaption {font-size:0.78em;overflow-wrap:anywhere;}
 .native-tomoai__reference p {margin:6px 0;}
 .native-tomoai__reference button {white-space:normal;overflow-wrap:anywhere;}
-.native-tomoai__reference summary {cursor:pointer;}
+.native-tomoai__reference summary {cursor:pointer;}.native-tomoai__reference-image {position:relative;} .native-tomoai__reference-roi {position:absolute;border:2px solid #dc2626;background:#dc262622;pointer-events:none;box-sizing:border-box;}

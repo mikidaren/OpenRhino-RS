@@ -4,6 +4,8 @@ pub(super) struct ReferenceInspection {
     pub(super) attachment_id: String,
     path: PathBuf,
     receipt: Value,
+    manifest_sha: String,
+    rois: BTreeMap<String, (PathBuf, Value)>,
 }
 
 fn local_leaf(root: &Path, raw: &Value) -> Result<PathBuf, String> {
@@ -102,6 +104,13 @@ impl TomoAiDesktopHost {
             return Err("Reference inspection receipt could not be verified.".into());
         }
         let root = fs::canonicalize(out).map_err(|_| "Reference inspection unavailable")?;
+        let bytes = bounded(&root.join("reference-set.json"), 32 * MIB)?;
+        let retained: Value =
+            serde_json::from_slice(&bytes).map_err(|_| "Retained reference receipt unavailable")?;
+        if retained != receipt {
+            return Err("Retained reference receipt differs".into());
+        }
+        let manifest_sha = digest(&bytes);
         let mut s = self.0.lock().map_err(|_| "TOMOAI host unavailable")?;
         let a = s
             .attachments
@@ -119,9 +128,171 @@ impl TomoAiDesktopHost {
                 attachment_id: attachment_id.into(),
                 path: root,
                 receipt,
+                manifest_sha,
+                rois: BTreeMap::new(),
             },
         );
         Ok(result)
+    }
+    pub(crate) fn inspect_dwg_reference_roi(
+        &self,
+        set_id: &str,
+        parent_sheet_id: &str,
+        region_xy: [f64; 4],
+    ) -> Result<Value, String> {
+        let (attachment_id, source, pin, native, native_pin, manifest, manifest_sha, out) = {
+            let s = self.0.lock().map_err(|_| "TOMOAI host unavailable")?;
+            let set = s
+                .reference_sets
+                .get(set_id)
+                .ok_or("Unknown owned reference inspection")?;
+            let a = s
+                .attachments
+                .get(&set.attachment_id)
+                .ok_or("Original attachment removed")?;
+            let c = InstallConfig::read(&s.root)?;
+            if set.receipt["native_sha256"] != c.native_sha256
+                || set.receipt["source_sha256"] != a.description.sha256
+            {
+                return Err("Reference source or native pin changed".into());
+            }
+            (
+                set.attachment_id.clone(),
+                a.path.clone(),
+                a.description.sha256.clone(),
+                c.native,
+                c.native_sha256,
+                set.path.join("reference-set.json"),
+                set.manifest_sha.clone(),
+                s.root.join("reference-sets").join(id("reference-roi")),
+            )
+        };
+        checked(&source, &pin, 32 * MIB)?;
+        let result = tomoai_core::dwg_reference_set::project_dwg_reference_roi(
+            &source,
+            &pin,
+            &native,
+            &native_pin,
+            &manifest,
+            &manifest_sha,
+            parent_sheet_id,
+            region_xy,
+            &out,
+        )
+        .map_err(|e| e.message)?;
+        checked(&source, &pin, 32 * MIB)?;
+        if result["schema"] != "tomoai.dwg-reference-roi/1"
+            || result["source_sha256"] != pin
+            || result["native_sha256"] != native_pin
+            || result["manifest_sha256"] != manifest_sha
+            || result["parent_sheet_id"] != parent_sheet_id
+            || result["provider_calls"] != 0
+            || result["geometry_written"] != false
+            || result["source_unchanged"] != true
+        {
+            return Err("Reference ROI receipt differs".into());
+        }
+        let root = fs::canonicalize(out).map_err(|_| "Reference ROI unavailable")?;
+        let crop = result["crop"].clone();
+        let key = crop["sheet_id"]
+            .as_str()
+            .ok_or("Reference ROI crop ID missing")?
+            .to_owned();
+        let mut s = self.0.lock().map_err(|_| "TOMOAI host unavailable")?;
+        if s.attachments
+            .get(&attachment_id)
+            .is_none_or(|a| a.description.sha256 != pin)
+        {
+            return Err("Original attachment changed".into());
+        }
+        let set = s
+            .reference_sets
+            .get_mut(set_id)
+            .ok_or("Reference inspection replaced")?;
+        if set.manifest_sha != manifest_sha {
+            return Err("Original reference manifest changed".into());
+        }
+        set.rois.insert(key, (root, crop.clone()));
+        let mut reply = result;
+        reply["setId"] = json!(set_id);
+        if let Some(m) = reply["crop"].as_object_mut() {
+            m.remove("image_path");
+            m.remove("native_receipt_path");
+        }
+        Ok(reply)
+    }
+    pub(crate) fn compare_dwg_reference_sheets(
+        &self,
+        set_id: &str,
+        first_sheet_id: &str,
+        second_sheet_id: &str,
+    ) -> Result<Value, String> {
+        let (source, pin, native, native_pin, manifest, manifest_sha, out) = {
+            let s = self.0.lock().map_err(|_| "TOMOAI host unavailable")?;
+            let set = s
+                .reference_sets
+                .get(set_id)
+                .ok_or("Unknown owned reference inspection")?;
+            let a = s
+                .attachments
+                .get(&set.attachment_id)
+                .ok_or("Original attachment removed")?;
+            let c = InstallConfig::read(&s.root)?;
+            if set.receipt["native_sha256"] != c.native_sha256
+                || set.receipt["source_sha256"] != a.description.sha256
+            {
+                return Err("Reference source or native pin changed".into());
+            }
+            (
+                a.path.clone(),
+                a.description.sha256.clone(),
+                c.native,
+                c.native_sha256,
+                set.path.join("reference-set.json"),
+                set.manifest_sha.clone(),
+                s.root
+                    .join("reference-sets")
+                    .join(id("reference-comparison")),
+            )
+        };
+        checked(&source, &pin, 32 * MIB)?;
+        let result = tomoai_core::dwg_reference_set::compare_dwg_reference_sheets(
+            &source,
+            &pin,
+            &native,
+            &native_pin,
+            &manifest,
+            &manifest_sha,
+            first_sheet_id,
+            second_sheet_id,
+            None,
+            &out,
+        )
+        .map_err(|e| e.message)?;
+        checked(&source, &pin, 32 * MIB)?;
+        if result["schema"] != "tomoai.dwg-reference-sheet-comparison/1"
+            || result["source_sha256"] != pin
+            || result["native_sha256"] != native_pin
+            || result["manifest_sha256"] != manifest_sha
+            || result["first_sheet_id"] != first_sheet_id
+            || result["second_sheet_id"] != second_sheet_id
+            || result["source_unchanged"] != true
+            || result["provider_calls"] != 0
+            || result["geometry_written"] != false
+        {
+            return Err("Reference comparison receipt differs".into());
+        }
+        let s = self.0.lock().map_err(|_| "TOMOAI host unavailable")?;
+        let set = s
+            .reference_sets
+            .get(set_id)
+            .ok_or("Reference inspection replaced")?;
+        if set.manifest_sha != manifest_sha {
+            return Err("Original reference manifest changed".into());
+        }
+        Ok(
+            json!({"schema":result["schema"],"setId":set_id,"source_sha256":pin,"first_sheet_id":first_sheet_id,"second_sheet_id":second_sheet_id,"comparison":{"axis_grid_fingerprint":result["comparison"]["axis_grid_fingerprint"]},"physical_scale_verified":result["physical_scale_verified"],"physical_alignment_verified":result["physical_alignment_verified"],"registration_state":result["registration_state"],"source_unchanged":true,"provider_calls":0,"geometry_written":false}),
+        )
     }
     pub(crate) fn inspect_dwg_reference_image(
         &self,
@@ -136,15 +307,19 @@ impl TomoAiDesktopHost {
         if !s.attachments.contains_key(&set.attachment_id) {
             return Err("Original attachment removed".into());
         }
-        let row = if set.receipt["overview"]["sheet_id"] == sheet_id {
+        let base = if set.receipt["overview"]["sheet_id"] == sheet_id {
             Some(&set.receipt["overview"])
         } else {
             set.receipt["sheets"]
                 .as_array()
                 .and_then(|rows| rows.iter().find(|v| v["sheet_id"] == sheet_id))
-        }
-        .ok_or("Unknown reference crop")?;
-        let path = local_leaf(&set.path, &row["image_path"])?;
+        };
+        let (root, row) = if let Some((path, row)) = set.rois.get(sheet_id) {
+            (path, row)
+        } else {
+            (&set.path, base.ok_or("Unknown reference crop")?)
+        };
+        let path = local_leaf(root, &row["image_path"])?;
         let pin = row["sha256"]
             .as_str()
             .ok_or("Reference image SHA missing")?;
@@ -204,6 +379,76 @@ mod tests {
             count += 1;
         }
         assert!(count >= 1);
+        let sheets = set["sheets"].as_array().unwrap();
+        assert!(
+            sheets.len() >= 2,
+            "actual generic source needs two distinct candidate crops"
+        );
+        let first = sheets[0]["sheet_id"].as_str().unwrap();
+        let second = sheets[1]["sheet_id"].as_str().unwrap();
+        assert!(host
+            .compare_dwg_reference_sheets(sid, first, first)
+            .is_err());
+        let compared = host
+            .compare_dwg_reference_sheets(sid, first, second)
+            .unwrap();
+        assert_eq!(compared["source_sha256"], source_pin);
+        assert_eq!(compared["source_unchanged"], true);
+        assert_eq!(compared["provider_calls"], 0);
+        assert_eq!(compared["geometry_written"], false);
+        assert_eq!(compared["physical_alignment_verified"], false);
+        assert_eq!(compared["physical_scale_verified"], false);
+        assert!(compared["comparison"]["axis_grid_fingerprint"].is_object());
+        fs::write(
+            root.join("actual-owner-reference-comparison-proof.json"),
+            serde_json::to_vec_pretty(&compared).unwrap(),
+        )
+        .unwrap();
+
+        let overview = &set["overview"];
+        let xy = overview["region_xy"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap())
+            .collect::<Vec<_>>();
+        let region = [
+            xy[0] + (xy[2] - xy[0]) * 0.1,
+            xy[1] + (xy[3] - xy[1]) * 0.1,
+            xy[2] - (xy[2] - xy[0]) * 0.1,
+            xy[3] - (xy[3] - xy[1]) * 0.1,
+        ];
+        assert!(host
+            .inspect_dwg_reference_roi(sid, "unknown", region)
+            .is_err());
+        let roi = host
+            .inspect_dwg_reference_roi(sid, overview["sheet_id"].as_str().unwrap(), region)
+            .unwrap();
+        assert_eq!(roi["schema"], "tomoai.dwg-reference-roi/1");
+        assert_eq!(roi["source_sha256"], source_pin);
+        assert_eq!(roi["source_unchanged"], true);
+        assert_eq!(roi["provider_calls"], 0);
+        assert_eq!(roi["geometry_written"], false);
+        let child = &roi["crop"];
+        assert_eq!(child["parent_sheet_id"], overview["sheet_id"]);
+        assert!(child.get("image_path").is_none());
+        let preview = host
+            .inspect_dwg_reference_image(sid, child["sheet_id"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(
+            digest(
+                &STANDARD
+                    .decode(preview["pngBase64"].as_str().unwrap())
+                    .unwrap()
+            ),
+            child["sha256"].as_str().unwrap()
+        );
+        fs::write(
+            root.join("actual-owner-reference-roi-proof.json"),
+            serde_json::to_vec_pretty(&roi).unwrap(),
+        )
+        .unwrap();
+
         assert!(host.inspect_dwg_reference_image(sid, "unknown").is_err());
         assert!(host.0.lock().unwrap().runs.is_empty());
         assert_eq!(fs::read(&source).unwrap(), raw);
