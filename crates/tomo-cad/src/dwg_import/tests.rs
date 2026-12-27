@@ -1485,6 +1485,14 @@ fn decodes_tianzheng_text_mtext_elevation_coord_and_ignores_non_entity_classes()
     assert_eq!(page.eligible_region_rows,1);
     assert_eq!(page.unlocated_elevation_label_count, 1);
     assert!(page.unlocated_elevation_page.is_none());
+    let view = super::DwgSourceView::parse(&file, None).unwrap();
+    assert_eq!(view.inspection().rows, super::inspect_dwg_references(&file, None).unwrap().rows);
+    assert_eq!(view.document().entities.len(), view.inspection().rows.len());
+    let located_view = view.query_source_evidence(None,None,None,super::DwgEvidenceKind::Elevations,0,16).unwrap();
+    let unlocated_view = view.query_source_evidence(None,None,None,super::DwgEvidenceKind::UnlocatedElevations,0,16).unwrap();
+    assert_eq!(located_view.eligible_region_rows, page.eligible_region_rows);
+    assert_eq!(located_view.rows[0].source_handle_path_hex, page.rows[0].source_handle_path_hex);
+    assert_eq!(unlocated_view.unlocated_elevation_page.unwrap().rows[0].source_handle_hex, "6c");
     let unlocated_page = super::query_dwg_source_evidence(&file,None,None,None,super::DwgEvidenceKind::UnlocatedElevations,0,16).unwrap();
     assert_eq!(unlocated_page.eligible_region_rows,0);
     assert!(unlocated_page.rows.is_empty());
