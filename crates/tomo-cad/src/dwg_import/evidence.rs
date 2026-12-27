@@ -1,7 +1,10 @@
 //! Source-identity evidence for decoded model-space/block presentation.
 //! The anonymous DIMENSION block is graphical annotation, not a decoded
 //! dimension definition or a verified real-world measurement.
-use super::{mul_affine, parse_dwg_internal, transform_pt, DwgSourceCurve, IDENTITY_AFFINE};
+use super::{
+    mul_affine, parse_dwg_internal, transform_pt, DwgSourceCurve, DwgSourceCurveRow,
+    IDENTITY_AFFINE,
+};
 use crate::model::{CadDocument, CadEntity, CadError, CadUnits};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -436,6 +439,37 @@ pub fn query_dwg_source_evidence(
         ));
     }
     let (doc, source, graph) = parse_dwg_internal(bytes, true)?;
+    query_dwg_source_evidence_from_decoded(
+        &doc,
+        &source,
+        &graph,
+        region,
+        layer,
+        root_handle,
+        kind,
+        offset,
+        limit,
+    )
+}
+
+pub(super) fn query_dwg_source_evidence_from_decoded(
+    doc: &CadDocument,
+    source: &[DwgSourceCurveRow],
+    graph: &SourceGraph,
+    region: Option<Bounds>,
+    layer: Option<&str>,
+    root_handle: Option<u64>,
+    kind: DwgEvidenceKind,
+    offset: usize,
+    limit: usize,
+) -> Result<DwgEvidencePage, CadError> {
+    if !(1..=256).contains(&limit)
+        || region.is_some_and(|r| !r.iter().all(|v| v.is_finite()) || r[0] > r[2] || r[1] > r[3])
+    {
+        return Err(CadError::InvalidDxf(
+            "invalid DWG source evidence region or page".into(),
+        ));
+    }
     let unlocated = matches!(kind, DwgEvidenceKind::UnlocatedElevations);
     if unlocated && (region.is_some() || root_handle.is_some()) {
         return Err(CadError::InvalidDxf(
@@ -469,8 +503,8 @@ pub fn query_dwg_source_evidence(
         None
     };
     let mut q = Query {
-        doc: &doc,
-        graph: &graph,
+        doc,
+        graph,
         region,
         layer,
         kind,

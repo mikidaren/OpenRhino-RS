@@ -76,29 +76,81 @@ pub struct DwgReferenceInspection {
 fn invalid(message: impl Into<String>) -> CadError {
     CadError::InvalidDxf(message.into())
 }
+/// One immutable decoded source, its original references and evidence index.
+/// The caller chooses the source bytes once; presentation and evidence reads
+/// reuse exactly this decoded document without a cache or a second file read.
+pub struct DwgSourceView {
+    document: crate::model::CadDocument,
+    inspection: DwgReferenceInspection,
+    graph: super::evidence::SourceGraph,
+}
+
+impl DwgSourceView {
+    pub fn parse(bytes: &[u8], explicit_units: Option<CadUnits>) -> Result<Self, CadError> {
+        let (document, rows, graph) = parse_dwg_internal(bytes, true)?;
+        if explicit_units == Some(CadUnits::Unitless) {
+            return Err(invalid("explicit physical DWG reference units required"));
+        }
+        let resolved =
+            explicit_units.or((document.units != CadUnits::Unitless).then_some(document.units));
+        let inspection = DwgReferenceInspection {
+            source_version: document.acad_version.clone(),
+            source_units: document.units,
+            resolved_units: resolved,
+            layers: document.layers.clone(),
+            rows,
+            parser_warnings: document.warnings.clone(),
+            block_definition_count: document.blocks.len(),
+            block_content_entity_count: document.blocks.values().map(|b| b.entities.len()).sum(),
+            source_group_count: document.groups.len(),
+            whole_file_imported: false,
+            selection_required: true,
+        };
+        Ok(Self {
+            document,
+            inspection,
+            graph,
+        })
+    }
+
+    pub fn inspection(&self) -> &DwgReferenceInspection {
+        &self.inspection
+    }
+
+    pub fn document(&self) -> &crate::model::CadDocument {
+        &self.document
+    }
+
+    pub fn query_source_evidence(
+        &self,
+        region: Option<[f64; 4]>,
+        layer: Option<&str>,
+        root_handle: Option<u64>,
+        kind: super::DwgEvidenceKind,
+        offset: usize,
+        limit: usize,
+    ) -> Result<super::DwgEvidencePage, CadError> {
+        super::evidence::query_dwg_source_evidence_from_decoded(
+            &self.document,
+            &self.inspection.rows,
+            &self.graph,
+            region,
+            layer,
+            root_handle,
+            kind,
+            offset,
+            limit,
+        )
+    }
+}
+
 pub fn inspect_dwg_references(
     bytes: &[u8],
     explicit_units: Option<CadUnits>,
 ) -> Result<DwgReferenceInspection, CadError> {
-    let (doc, rows, _) = parse_dwg_internal(bytes, true)?;
-    if explicit_units == Some(CadUnits::Unitless) {
-        return Err(invalid("explicit physical DWG reference units required"));
-    }
-    let resolved = explicit_units.or((doc.units != CadUnits::Unitless).then_some(doc.units));
-    Ok(DwgReferenceInspection {
-        source_version: doc.acad_version,
-        source_units: doc.units,
-        resolved_units: resolved,
-        layers: doc.layers,
-        rows,
-        parser_warnings: doc.warnings,
-        block_definition_count: doc.blocks.len(),
-        block_content_entity_count: doc.blocks.values().map(|b| b.entities.len()).sum(),
-        source_group_count: doc.groups.len(),
-        whole_file_imported: false,
-        selection_required: true,
-    })
+    Ok(DwgSourceView::parse(bytes, explicit_units)?.inspection)
 }
+
 #[derive(Debug, Clone, Serialize)]
 pub struct DwgReferenceBinding {
     pub source_handle: u64,

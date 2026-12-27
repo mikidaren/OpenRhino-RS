@@ -2,7 +2,7 @@ use super::{bounded, source, units, ToolArgs};
 use crate::{exact_io::publish_new, render::encode_png, scene::CliResult};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, f64::consts::TAU, path::Path};
-use tomo_cad::dwg_import::{inspect_dwg_references, DwgSourceCurve};
+use tomo_cad::dwg_import::{DwgSourceCurve, DwgSourceView};
 
 type Bounds = [f64; 4];
 fn add(b: &mut Bounds, p: [f64; 3]) {
@@ -276,8 +276,9 @@ pub(crate) fn project(args: &[String]) -> CliResult<Value> {
         || a.flag("--evidence-limit")
         || a.flag("--evidence-root")
         || a.flag("--evidence-kind");
-    let report = inspect_dwg_references(&raw, units(a.get("--units", "declared"))?)
+    let source_view = DwgSourceView::parse(&raw, units(a.get("--units", "declared"))?)
         .map_err(|e| e.to_string())?;
+    let report = source_view.inspection();
     let mut all = empty();
     let mut layers: BTreeMap<&str, (usize, usize, usize, Bounds)> = BTreeMap::new();
     for l in &report.layers {
@@ -316,7 +317,7 @@ pub(crate) fn project(args: &[String]) -> CliResult<Value> {
         return Err("selected DWG layer has no admitted XY curves".into());
     }
     let presentation = if a.flag("--presentation") {
-        let doc = tomo_cad::parse_dwg_bytes(&raw).map_err(|e| e.to_string())?;
+        let doc = source_view.document();
         let visible = doc
             .layers
             .iter()
@@ -325,7 +326,7 @@ pub(crate) fn project(args: &[String]) -> CliResult<Value> {
             .collect();
         Some(
             tomo_cad::try_cad_document_to_scene(
-                &doc,
+                doc,
                 &tomo_cad::CadImportOptions {
                     unit_scale_override: Some(1.),
                     center_to_origin: false,
@@ -480,16 +481,16 @@ pub(crate) fn project(args: &[String]) -> CliResult<Value> {
         if unlocated && a.flag("--region") {
             return Err("unlocated elevation labels have no admitted region".into());
         }
-        out["source_evidence"] = json!(tomo_cad::dwg_import::query_dwg_source_evidence(
-            &raw,
-            (!unlocated).then_some(region),
-            (!layer.is_empty()).then_some(layer),
-            root,
-            kind,
-            offset,
-            limit
-        )
-        .map_err(|e| e.to_string())?);
+        out["source_evidence"] = json!(source_view
+            .query_source_evidence(
+                (!unlocated).then_some(region),
+                (!layer.is_empty()).then_some(layer),
+                root,
+                kind,
+                offset,
+                limit
+            )
+            .map_err(|e| e.to_string())?);
     }
     if a.flag("--png-out") {
         let path = Path::new(a.required("--png-out")?);
