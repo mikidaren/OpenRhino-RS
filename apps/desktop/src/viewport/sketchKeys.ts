@@ -27,6 +27,7 @@ export function sketchKey(e: SketchKey, state: "idle" | "drawing" | "busy") {
   }
   if (e.key === " ") return state === "drawing" && !e.repeat ? "cancelDrawing" : "consume";
   if (state === "busy") return null;
+  if (e.key.toLowerCase() === "b") return e.repeat ? "consume" : "materials";
   const tool = tools.get(e.key.toLowerCase());
   if (!tool) return null;
   if (e.repeat) return "consume";

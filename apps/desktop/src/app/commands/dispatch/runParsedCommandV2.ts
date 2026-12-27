@@ -147,7 +147,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     else log("info",name+": exact document tools are unavailable. No state changed.");
     return;
   }
-  if (rhino && (name==="ShowSelected" || name==="UnlockSelected")) {
+  if (name==="ShowSelected" || name==="UnlockSelected") {
     if (!parsed.inMacro&&!ownsAiSession&&!raw.trim()&&ports.startProtectedSelection) ports.startProtectedSelection(name);
     else log("info",name+": use the standalone Rhino viewport selection. No state changed.");
     return;

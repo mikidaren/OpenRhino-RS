@@ -10,6 +10,10 @@ it("starts or switches ordinary viewport tools, never acting as the Push/Pull pi
     expect(sketchKey({key, repeat: true}, "idle")).toBe("consume");
   }
   expect(sketchKey({key:"p"}, "idle")).toBeNull();
+  expect(sketchKey({key:"b"}, "idle")).toBe("materials");
+  expect(sketchKey({key:"B"}, "drawing")).toBe("materials");
+  expect(sketchKey({key:"b"}, "busy")).toBeNull();
+  expect(sketchKey({key:"b", repeat:true}, "idle")).toBe("consume");
   expect(sketchKey({key:"Z", shiftKey:true}, "idle")).toBe("ZoomExtents");
   expect(sketchKey({key:"Z", shiftKey:true}, "drawing")).toBe("ZoomExtents");
   expect(sketchKey({key:"Z", shiftKey:true}, "busy")).toBeNull();

@@ -30,6 +30,7 @@ function fixture(optionsOpen=false,nativeDesktop=false){
     actionsRef:{current:a}, optionsOpen,nativeDesktop,
     rhinoEditShortcut:vi.fn((_name:string)=>true),rhinoDisplayShortcut:vi.fn((_name:string)=>true),
     viewportCameraAction:vi.fn((_name:string)=>true),viewportDirectionLock:vi.fn(()=>false),
+    openSketchUpMaterials:vi.fn(),
     rhinoPlatformShortcut:vi.fn((_name:string)=>true), blueprintPane:()=>pane as unknown as HTMLElement,documentStore:{session:{}},
     layoutModeRef:{current:"split" as "split"|"viewport"},rhinoOptionsRef:{current:{appearance:{language:"en"}}},
     clipboardRef:{current:{meshes:[] as unknown[],curves:[] as unknown[]}},
@@ -362,4 +363,14 @@ describe("Rhino-only keyboard ownership",()=>{
     f.stop();
   });
 
+  it("opens SketchUp Materials on bare B key on focused canvas and cancels active drawing tool",()=>{
+    const f=fixture();
+    f.ports.viewportProfile.mockReturnValue("sketchup");
+    f.doc.activeElement=f.canvas;
+    f.ports.interactiveSessionRef.current={commandName:"Line"};
+    expect(f.key("b",f.canvas).defaultPrevented).toBe(true);
+    expect(f.ports.cancelInteractiveSession).toHaveBeenCalledTimes(1);
+    expect(f.ports.openSketchUpMaterials).toHaveBeenCalledTimes(1);
+    f.stop();
+  });
 });

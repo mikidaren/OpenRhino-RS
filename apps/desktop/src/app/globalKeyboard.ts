@@ -44,6 +44,7 @@ export type GlobalKeyboardPorts = {
   rhinoDisplayShortcut?:(mode:RhinoDisplayShortcut)=>boolean;
   viewportCameraAction?:ViewportCameraActionPort;
   viewportDirectionLock?:()=>boolean;
+  openSketchUpMaterials?:()=>void;
   cancelInteractiveSession():void;
   exactPreviewCancel(face:undefined,label:"MakeHole"):boolean;
   log(level:"info",message:string):void;
@@ -97,7 +98,7 @@ export function bindGlobalKeyboard(
     const {
       actionsRef,optionsOpen,blueprintPane,documentStore,layoutModeRef,rhinoOptionsRef,clipboardRef,
       subdCagesRef,sketchKeysBusy,interactiveSessionRef,viewportProfile,cancelInteractiveSession,exactPreviewCancel,log,
-      nativeDesktop=false,rhinoPlatformShortcut,rhinoEditShortcut,rhinoDisplayShortcut,viewportCameraAction,viewportDirectionLock,
+      nativeDesktop=false,rhinoPlatformShortcut,rhinoEditShortcut,rhinoDisplayShortcut,viewportCameraAction,viewportDirectionLock,openSketchUpMaterials,
     }=readPorts();
     if (e.defaultPrevented || optionsOpen || doc.querySelector(modalSelector) || isCommandImeKey(e) ||
         e.key === "AltGraph" || e.getModifierState?.("AltGraph")) return;
@@ -294,7 +295,10 @@ export function bindGlobalKeyboard(
       if (action) {
         e.preventDefault();
         if (action === "cancelDrawing") cancelInteractiveSession();
-        else if (action !== "consume" && action !== session?.commandName) {
+        else if (action === "materials") {
+          if (drawing) cancelInteractiveSession();
+          openSketchUpMaterials?.();
+        } else if (action !== "consume" && action !== session?.commandName) {
           if (drawing) cancelInteractiveSession();
           void a.executeRaw(action);
         }

@@ -99,7 +99,9 @@ export function routeInteractiveEntry(ports: InteractiveEntryPorts, input: Inter
     return;
   }
   const dotPick = name === "Dot" && !parsed.inMacro && (!options.Point || !options.Text?.trim());
-  if ((!parsed.hasExplicitArgs || polarPick || centerArcPick || dotPick) && isInteractiveViewportCommand(name)) {
+  const rect3PtPick = name === "Rectangle" && !parsed.inMacro && /^_?3point$/i.test(parsed.rawArgs.trim());
+  const arc3PtPick = name === "Arc" && !parsed.inMacro && /^_?startpoint\s+_?throughpoint$/i.test(parsed.rawArgs.trim());
+  if ((!parsed.hasExplicitArgs || polarPick || centerArcPick || dotPick || rect3PtPick || arc3PtPick) && isInteractiveViewportCommand(name)) {
     // Lazy command modules can load across a controls change before any
     // picker exists to retire. Typed non-interactive commands are distinct.
     if(!isCurrentViewportGesture(toolGeneration)){
@@ -115,7 +117,12 @@ export function routeInteractiveEntry(ports: InteractiveEntryPorts, input: Inter
       beginInteractiveSession(name, polarPick ? {...options,Axis:polarAxis?.normal ? "CPlane" : "WorldZ"} : name === "ArrayLinear" ? {} : {...options}, targetIds);
       return;
     }
-    beginInteractiveSession(name, { ...options }, [], undefined, undefined, undefined,
+    const initialOptions = rect3PtPick
+      ? { ...options, "3Point": "Yes" }
+      : arc3PtPick
+        ? { ...options, ThroughPoint: "Yes" }
+        : { ...options };
+    beginInteractiveSession(name, initialOptions, [], undefined, undefined, undefined,
       name === "Circle" && !parsed.inMacro && !parsed.hasExplicitArgs,
       name === "Rectangle" && !parsed.inMacro && !parsed.hasExplicitArgs);
     return;

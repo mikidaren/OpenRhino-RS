@@ -55,14 +55,15 @@ export function SketchupToolStrip({language,activeCommand,onRunCommand,onSelect,
     <div role="group" aria-label={name[locale]} key={id} className="sketchup-tool-strip__group" data-toolbar-group={id}>
       {tools.map((tool,index)=>{
         const title=tool.name[locale], command="command" in tool?tool.command:undefined;
+        const commandArgs="command" in tool?tool.args:undefined;
         const callback="action" in tool?callbacks[tool.action]:undefined;
-        const action=command ? ()=>{onRunCommand(command);onFocusViewport?.();}
+        const action=command ? ()=>{onRunCommand(commandArgs?`${command} ${commandArgs}`:command);onFocusViewport?.();}
           : "preset" in tool ? ()=>setPreset(tool.preset)
           : callback && ("action" in tool) && (tool.action==="select" || tool.action==="pull" || tool.action==="zoomWindow" || tool.action==="previousView")
             ? ()=>{callback();onFocusViewport?.();} : callback;
         const disabledReason="unavailable" in tool ? tool.unavailable[locale]
           :"action" in tool && !callback ? tool.missing[locale] : undefined;
-        const isActive=Boolean(action) && (command ? active===command.toLowerCase()
+        const isActive=Boolean(action) && (command ? !commandArgs && active===command.toLowerCase()
           : "action" in tool && (tool.action==="select" && !active && !paintingObjects || tool.action==="materials" && paintingObjects || tool.action==="components" && active==="componentinsert" || tool.action==="pull"&&(active==="pushpull"||active==="sketchpushpull")));
         const materialFallback="action" in tool && tool.action==="materials" && !onMaterials && onProperties;
         const detail=disabledReason ?? (materialFallback

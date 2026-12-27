@@ -4769,6 +4769,7 @@ export default function App() {
     subdCagesRef, sketchKeysBusy, interactiveSessionRef, viewportProfile:viewportInteractionProfile,
     cancelInteractiveSession, exactPreviewCancel, log, nativeDesktop:isTauri,
     viewportCameraAction:cameraShortcut, viewportDirectionLock,
+    openSketchUpMaterials:()=>showSketchUpTraySection("materials"),
     rhinoDisplayShortcut:mode=>{setDisplayMode(mode);return true;},
     rhinoEditShortcut:command=>{runCommand(command);return true;},
     rhinoPlatformShortcut:id=>runRhinoPlatformShortcut(id,{

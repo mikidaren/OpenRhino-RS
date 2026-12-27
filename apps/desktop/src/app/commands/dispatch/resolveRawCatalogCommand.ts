@@ -8,6 +8,7 @@ import { isModelCommandV2 } from "../../workbenchFeaturePickerV2";
 import { isWorkbenchExportV2 } from "../../workbenchExportOptionsV2";
 import {isExactEdgeFeatureV2} from "../../exactSolidFeatureV2";
 import {isExactSolidBatchFeatureV2} from "../../exactSolidBatchFeatureV2";
+import {isExactFaceCommandV2} from "../../exactFaceCommandToolV2";
 import { isExactToolbarArgumentCommandV2,type createExactAppSessionV2 } from "../../exactAppSessionV2";
 import { resolveSketchCommandInput,SUPER_LINE } from "../../../rhino/sketchSuperLine";
 import { viewportInteractionProfile } from "../../../rhino/interactionPreference";
@@ -60,7 +61,7 @@ export async function resolveRawCatalogCommand(ports: ResolveRawCatalogCommandPo
   }
   log("command", sketchup && !inMacro && !parsed.hasExplicitArgs && parsed.spec.name==="Line" ? SUPER_LINE : text);
   if (
-    !inMacro && !((exactV2.locked()||viewportInteractionProfile()==="rhino")&&isM2EditV2(parsed.spec.name,parsed.rawArgs)) && !(exactV2.locked()&&(isOrderedExactEdit(parsed.spec.name)||isExactEdgeFeatureV2(parsed.spec.name)||isExactSolidBatchFeatureV2(parsed.spec.name)||isExactToolbarArgumentCommandV2(parsed.spec.name)||parsed.spec.name==="Loft"||parsed.spec.name==="PlanarSrf")) &&
+    !inMacro && !((exactV2.locked()||viewportInteractionProfile()==="rhino")&&isM2EditV2(parsed.spec.name,parsed.rawArgs)) && !(exactV2.locked()&&(isOrderedExactEdit(parsed.spec.name)||isExactEdgeFeatureV2(parsed.spec.name)||isExactSolidBatchFeatureV2(parsed.spec.name)||isExactFaceCommandV2(parsed.spec.name)||isExactToolbarArgumentCommandV2(parsed.spec.name)||parsed.spec.name==="Loft"||parsed.spec.name==="PlanarSrf")) &&
     parsed.spec.interactive &&
     !((!sketchup||exactV2.locked())&&exactPointDefinitionV2(parsed.spec.name)) &&
     parsed.spec.name !== "PushPull" &&
@@ -74,9 +75,9 @@ export async function resolveRawCatalogCommand(ports: ResolveRawCatalogCommandPo
   }
   /* Q-19B: inside a macro (`_Box; _SelAll`) no segment may stall on the
      interactive prompt — run it with explicit (default) args instead. */
-  const rhinoMirror = parsed.spec.name === "Mirror" && viewportInteractionProfile() === "rhino";
-  const copyOnly = (parsed.spec.name === "Scale1D" || rhinoMirror) && /^copy\s*=\s*(yes|no)$/i.test(parsed.rawArgs);
-  if (inMacro && rhinoMirror && copyOnly) {
+  const isMirror = parsed.spec.name === "Mirror";
+  const copyOnly = (parsed.spec.name === "Scale1D" || isMirror) && /^copy\s*=\s*(yes|no)$/i.test(parsed.rawArgs);
+  if (inMacro && isMirror && copyOnly) {
     log("error", "Mirror: specify the plane in a macro; no geometry changed.");
     return;
   }

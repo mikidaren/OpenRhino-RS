@@ -21,11 +21,11 @@ export const SKETCHUP_TOOL_PRESETS={
 export type SketchupToolPreset=keyof typeof SKETCHUP_TOOL_PRESETS;
 export type SketchupToolAction="select"|"pull"|"layers"|"materials"|"components"|"zoomWindow"|"previousView";
 type Common={id:SketchupToolGlyphName;name:Label;key?:string;help?:Label};
-export type SketchupTool=Common & ({command:string}|{action:SketchupToolAction;missing:Label}|{preset:SketchupToolPreset}|{unavailable:Label});
+export type SketchupTool=Common & ({command:string;args?:string}|{action:SketchupToolAction;missing:Label}|{preset:SketchupToolPreset}|{unavailable:Label});
 export type SketchupToolGroup={id:string;name:Label;tools:SketchupTool[]};
 
-function cmd(id:Common["id"],name:Label,command:string,key?:string,help?:Label):SketchupTool {
-  return {id,name,command,key,help};
+function cmd(id:Common["id"],name:Label,command:string,key?:string,help?:Label,args?:string):SketchupTool {
+  return args?{id,name,command,args,key,help}:{id,name,command,key,help};
 }
 function hook(id:Common["id"],name:Label,action:SketchupToolAction,missing:Label,key?:string,help?:Label):SketchupTool {
   return {id,name,action,missing,key,help};
@@ -43,7 +43,7 @@ export const SKETCHUP_MAIN_TOOL_GROUPS:SketchupToolGroup[]=[
   {id:"principal",name:["Selection and objects","选择与对象"],tools:[
     hook("select",["Select","选择"],"select",modeled,"Space"),
     off("lasso",["Lasso","套索选择"],["Freehand viewport lasso is not connected.","尚未接入视口手绘套索。"]),
-    hook("paint",["Paint bucket","材质桶"],"materials",["No click-to-paint material tool is connected.","尚未接入点选面上材质的工具。"],undefined,["Choose a finish in Materials to paint a face.","在材质面板选择色块后点击面上色。"]),
+    hook("paint",["Paint bucket","材质桶"],"materials",["No click-to-paint material tool is connected.","尚未接入点选面上材质的工具。"],"B",["Choose a finish in Materials to paint a face (B).","在材质面板选择色块后点击面上色（B）。"]),
     cmd("eraser",["Eraser (Delete)","删除选中"],"Delete","E",["Delete selected objects (Delete / E).","删除当前选中对象（Delete / E）。"]),
     hook("component",["Components","组件"],"components",["Local component tools are not available in this view.","当前视图没有本工程组件工具。"],undefined,["Create from the selection or pick a local definition to place in the model.","从选中对象创建，或选择本工程定义后在模型中放置。"]),
     hook("tag",["Tags","标签"],"layers",["Tag paint/assignment is not connected.","尚未接入点选分配标签。"],undefined,["Open Layers. Does not assign tags by clicking geometry.","打开图层，不会点击几何分配标签。"]),
@@ -52,12 +52,12 @@ export const SKETCHUP_MAIN_TOOL_GROUPS:SketchupToolGroup[]=[
     cmd("line",["SuperLine","SuperLine"],"Line","L"),
     off("freehand",["Freehand","手绘线"],["Continuous freehand stroke is not connected.","尚未接入连续手绘。"]),
     cmd("rectangle",["Rectangle","矩形"],"Rectangle","R"),
-    off("rotated",["Rotated rectangle","旋转矩形"],["The three-pick angled rectangle is not connected.","尚未接入三点旋转矩形。"]),
+    cmd("rotated",["Rotated rectangle","旋转矩形"],"Rectangle",undefined,["Pick first edge start, end, then opposite width.","依次拾取第一条边起点、终点与宽度方向。"],"_3Point"),
     cmd("circle",["Circle","圆"],"Circle","C"),
     cmd("polygon",["Polygon","多边形"],"Polygon"),
     cmd("arcCenter",["Center arc","圆心弧"],"ArcCenter",undefined,["Pick center, start and end direction on the construction plane.","在施工平面依次拾取圆心、起点与末端方向。"]),
     cmd("arc",["2-point arc","两点圆弧"],"Arc","A",["Pick start, end, then bulge point.","依次拾取起点、终点和弧上点。"]),
-    off("arcThree",["3-point arc","三点圆弧"],["This start–through–end picking order is not connected.","尚未接入起点—中间点—终点的取点顺序。"]),
+    cmd("arcThree",["3-point arc","三点圆弧"],"Arc",undefined,["Pick start, point on arc, then end.","依次拾取起点、弧上中间点与终点。"],"_StartPoint _ThroughPoint"),
     off("pie",["Pie","扇形"],["The pie sector tool is not connected.","尚未接入闭合扇形。"]),
   ]},
   {id:"edit",name:["Editing","编辑"],tools:[

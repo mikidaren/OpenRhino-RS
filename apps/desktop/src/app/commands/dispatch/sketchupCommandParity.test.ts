@@ -193,4 +193,15 @@ describe("SketchUp exact-kernel command parity (Wave 1)", () => {
     );
     expect(log).toHaveBeenCalledWith("result", expect.stringContaining("5"));
   });
+
+  it("allows ShowSelected and UnlockSelected in SketchUp mode", async () => {
+    setViewportInteractionProfile("sketchup");
+    for (const cmd of ["ShowSelected", "UnlockSelected"]) {
+      const f = makePorts(false, true);
+      const startProtectedSelection = vi.fn();
+      const p = resolveSketchCommandInput(cmd, true, false, {})!;
+      await runParsedCommandV2({ ...f.parsed, startProtectedSelection }, p);
+      expect(startProtectedSelection).toHaveBeenCalledWith(cmd);
+    }
+  });
 });
