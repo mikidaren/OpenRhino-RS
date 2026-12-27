@@ -250,6 +250,7 @@ impl Staged<'_> {
         connector: EntityIdV2,
         chart: Chart,
         chamfer: bool,
+        join: bool,
         edit: impl FnOnce(
             Curve2D,
             Curve2D,
@@ -265,6 +266,12 @@ impl Staged<'_> {
             ));
         };
         let out = edit(a, b)?;
+        if join {
+            let first=chart.spatial(out.incoming.into())?;
+            let middle=chart.spatial(out.connector.into())?;
+            let last=chart.spatial(out.outgoing.into())?;
+            return self.publish_joined_corner([incoming,outgoing],connector,&first,&middle,&last);
+        }
         // An oblique chamfer creates a third entity. The legacy geometry-only
         // edit cannot assign that connector a document object and layer.
         if self.session.document_graph().is_some()
@@ -287,8 +294,22 @@ impl Staged<'_> {
         Ok(())
     }
 
+    fn publish_joined_corner(
+        &mut self, [a,b]:[EntityIdV2;2], result:EntityIdV2,
+        first:&Curve3D, middle:&Curve3D, last:&Curve3D,
+    ) -> Result<()> {
+        let curve=super::super::session_exact_replace::rational::join_corner_parts(first,middle,last)?;
+        let (row_a,row_b)=(self.pick_row(&a)?,self.pick_row(&b)?);
+        let owner=row_a.or(row_b).cloned();
+        self.retire_region_source(&a)?;
+        self.retire_region_source(&b)?;
+        self.create(result.clone(),curve)?;
+        if let Some(owner)=owner {self.add_linked_pick(&owner,result,true)?;}
+        Ok(())
+    }
+
     fn chamfer_picked(&mut self, incoming: EntityIdV2, outgoing: EntityIdV2, connector: EntityIdV2,
-                      picks: [Vec3; 2], setbacks: [f64; 2], extend: bool, connector_only: bool) -> Result<()> {
+                      picks: [Vec3; 2], setbacks: [f64; 2], extend: bool, connector_only: bool, join: bool) -> Result<()> {
         if incoming == outgoing || setbacks.iter().any(|d| !d.is_finite() || *d <= 0.) {
             return Err(invalid("choose two distinct lines and positive chamfer distances"));
         }
@@ -333,6 +354,8 @@ impl Staged<'_> {
         };
         let (a, start) = trim(a0, a1, u, sa, ca, picks[0], setbacks[0])?;
         let (b, end) = trim(b0, b1, v, sb, cb, picks[1], setbacks[1])?;
+        let bridge=Curve3D::Line {start,end};
+        if join {return self.publish_joined_corner([incoming,outgoing],connector,&a,&bridge,&b);}
         let owner = if self.session.document_graph().is_some() {
             Some(self.chamfer_connector_owner(&incoming, &outgoing)?)
         } else { None };
@@ -504,7 +527,7 @@ impl Staged<'_> {
                 connector,
                 chart,
                 radius,
-            } => self.corner(incoming, outgoing, connector, Chart::new(chart)?, false, |a, b| {
+            } => self.corner(incoming, outgoing, connector, Chart::new(chart)?, false, false, |a, b| {
                 fillet_curve_2d(a, b, radius)
             }),
             Chamfer2d {
@@ -514,7 +537,7 @@ impl Staged<'_> {
                 chart,
                 first_setback,
                 second_setback,
-            } => self.corner(incoming, outgoing, connector, Chart::new(chart)?, true, |a, b| {
+            } => self.corner(incoming, outgoing, connector, Chart::new(chart)?, true, false, |a, b| {
                 chamfer_curve_2d(a, b, first_setback, second_setback)
             }),
             JoinCurves {
@@ -531,9 +554,12 @@ impl Staged<'_> {
                 };
                 self.create(result, curve)
             }
+            Fillet2dDirected { connector_only: true, join: true, .. }
+            | Chamfer2dDirected { connector_only: true, join: true, .. } =>
+                Err(invalid("Join requires trimming the input curves")),
             Fillet2dDirected {
-                incoming, outgoing, connector, radius, retained_picks: Some(picks), connector_only, ..
-            } => self.fillet_arcs_picked(incoming, outgoing, connector, radius, picks, connector_only),
+                incoming, outgoing, connector, radius, retained_picks: Some(picks), connector_only, join, ..
+            } => self.fillet_arcs_picked(incoming, outgoing, connector, radius, picks, connector_only, join),
             Fillet2dDirected {
                 incoming,
                 outgoing,
@@ -546,10 +572,11 @@ impl Staged<'_> {
                 engineering,
                 retained_picks: None,
                 connector_only,
-            } if engineering => self.fillet_drag(incoming, outgoing, connector, radius, extend, reverse_incoming, reverse_outgoing, chart, connector_only),
+                join,
+            } if engineering => self.fillet_drag(incoming, outgoing, connector, radius, extend, reverse_incoming, reverse_outgoing, chart, connector_only, join),
             Fillet2dDirected { connector_only: true, .. } =>
                 Err(invalid("connector-only fillet needs an engineering line or retained-side conic pick")),
-            Fillet2dDirected { incoming, outgoing, connector, chart, radius, extend, reverse_incoming, reverse_outgoing, .. } => self.corner(incoming, outgoing, connector, Chart::new(chart)?, false, |a, b| {
+            Fillet2dDirected { incoming, outgoing, connector, chart, radius, extend, reverse_incoming, reverse_outgoing, join, .. } => self.corner(incoming, outgoing, connector, Chart::new(chart)?, false, join, |a, b| {
                 let mut out = fillet_directed_lines_2d(
                     if reverse_incoming { a.reversed() } else { a },
                     if reverse_outgoing { b.reversed() } else { b }, radius, extend)?;
@@ -559,8 +586,8 @@ impl Staged<'_> {
                 Ok(out)
             }),
             Chamfer2dDirected { incoming, outgoing, connector, first_setback, second_setback,
-                extend, retained_picks: Some(picks), connector_only, .. } =>
-                self.chamfer_picked(incoming, outgoing, connector, picks, [first_setback, second_setback], extend, connector_only),
+                extend, retained_picks: Some(picks), connector_only, join, .. } =>
+                self.chamfer_picked(incoming, outgoing, connector, picks, [first_setback, second_setback], extend, connector_only, join),
             Chamfer2dDirected { connector_only: true, .. } =>
                 Err(invalid("connector-only chamfer needs retained-side picks")),
             Chamfer2dDirected {
@@ -573,7 +600,8 @@ impl Staged<'_> {
                 extend,
                 retained_picks: None,
                 connector_only: false,
-            } => self.corner(incoming, outgoing, connector, Chart::new(chart)?, true, |a, b| {
+                join,
+            } => self.corner(incoming, outgoing, connector, Chart::new(chart)?, true, join, |a, b| {
                 chamfer_directed_lines_2d(a, b, first_setback, second_setback, extend)
             }),
             JoinCurvesOriented {
@@ -904,7 +932,7 @@ impl KernelSessionV2 {
         // geometry-only records would bypass ordinary document guards.
         if self.document.is_some() && edits.len() != 1
             && edits.iter().any(|e| matches!(e,
-                KernelCurveEditV2::CurveBooleanRegions { .. } | KernelCurveEditV2::Fillet2dDirected { engineering: true, .. } | KernelCurveEditV2::Fillet2dDirected { retained_picks: Some(_), .. } | KernelCurveEditV2::Chamfer2d { .. } | KernelCurveEditV2::Chamfer2dDirected { .. }))
+                KernelCurveEditV2::CurveBooleanRegions { .. } | KernelCurveEditV2::Fillet2dDirected { join: true, .. } | KernelCurveEditV2::Fillet2dDirected { engineering: true, .. } | KernelCurveEditV2::Fillet2dDirected { retained_picks: Some(_), .. } | KernelCurveEditV2::Chamfer2d { .. } | KernelCurveEditV2::Chamfer2dDirected { .. }))
         {
             return Err(unsupported("authored corner requires a single atomic edit"));
         }

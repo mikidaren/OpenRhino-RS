@@ -52,7 +52,7 @@ impl MixedOperation {
                 // Reconstruct the same graph-owned corner and identity
                 // from the original command on cold open; no general
                 // relaxation of graph checkpoint geometry transitions.
-                matches!(edits.as_slice(), [KernelCurveEditV2::CurveBooleanRegions { layer: Some(_), .. } | KernelCurveEditV2::Fillet2dDirected { engineering:true, .. } | KernelCurveEditV2::Fillet2dDirected { retained_picks: Some(_), .. } | KernelCurveEditV2::Chamfer2d { .. }
+                matches!(edits.as_slice(), [KernelCurveEditV2::CurveBooleanRegions { layer: Some(_), .. } | KernelCurveEditV2::Fillet2dDirected { join:true, .. } | KernelCurveEditV2::Fillet2dDirected { engineering:true, .. } | KernelCurveEditV2::Fillet2dDirected { retained_picks: Some(_), .. } | KernelCurveEditV2::Chamfer2d { .. }
                     | KernelCurveEditV2::Chamfer2dDirected { .. }])
                     || !edits.is_empty()
                     && edits.len() <= 256
@@ -149,7 +149,7 @@ impl MixedWitness {
     // BothSides keeps its separate paired lease witness.
     pub(super) fn is_authored_corner(&self) -> bool {
         matches!(&self.operation, MixedOperation::CurveEdits { edits }
-            if matches!(edits.as_slice(), [KernelCurveEditV2::CurveBooleanRegions { layer: Some(_), .. } | KernelCurveEditV2::Fillet2dDirected { engineering:true, .. } | KernelCurveEditV2::Fillet2dDirected { retained_picks: Some(_), .. } | KernelCurveEditV2::Chamfer2d { .. }
+            if matches!(edits.as_slice(), [KernelCurveEditV2::CurveBooleanRegions { layer: Some(_), .. } | KernelCurveEditV2::Fillet2dDirected { join:true, .. } | KernelCurveEditV2::Fillet2dDirected { engineering:true, .. } | KernelCurveEditV2::Fillet2dDirected { retained_picks: Some(_), .. } | KernelCurveEditV2::Chamfer2d { .. }
                 | KernelCurveEditV2::Chamfer2dDirected { .. } | KernelCurveEditV2::OffsetPicked { both_sides: false, .. }])
             || !edits.is_empty() && edits.iter().all(|edit| matches!(edit, KernelCurveEditV2::TrimPicked { .. })))
             || matches!(&self.operation, MixedOperation::Replacement { edit: ExactReplacementV2::CloseCurve { .. } | ExactReplacementV2::SplitBatch { .. } | ExactReplacementV2::ExplodeCurves { .. } })

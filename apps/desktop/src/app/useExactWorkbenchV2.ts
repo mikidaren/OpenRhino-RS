@@ -492,7 +492,9 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       ?? Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),
     async peek(lease,connector,command){
       const owner=exactV2.active();
-      const receipt=await owner?.controller.peekCornerConnector(lease,connector,command);
+      const receipt=await (command.edits[0].join
+        ?owner?.controller.peekM2(lease,command)
+        :owner?.controller.peekCornerConnector(lease,connector,command));
       const cache=receipt?.kind==="projection"&&exactV2.active()===owner?
         receipt.projection.curveCaches?.find(c=>c.entityId===connector):undefined;
       return {cache};

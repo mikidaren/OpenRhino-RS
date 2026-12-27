@@ -160,6 +160,57 @@ fn endpoint_chain(ends: &[[Vec3; 2]], closed: bool) -> Result<Vec<(usize, bool)>
     Ok(chain)
 }
 
+/// Assemble the three already solved line/arc spans of a corner. The
+/// connector defines path direction and keeps its exact poles; only a rail
+/// endpoint within model tolerance can share a connector pole.
+pub(in crate::brep::v2::session) fn join_corner_parts(
+    first: &Curve3D,
+    connector: &Curve3D,
+    last: &Curve3D,
+) -> Result<Curve3D> {
+    let spline = |part: &Curve3D| match part {
+        Curve3D::Line { start, end } => Ok(NurbsCurve::line(*start, *end)),
+        Curve3D::Arc { frame, radius, angles } => arc_spline(*frame, *radius, *angles),
+        _ => Err(invalid("joined corner requires solved line or circular arc spans")),
+    };
+    let [mut first, connector, mut last] = [spline(first)?, spline(connector)?, spline(last)?];
+    let start = connector.control_points[0].pos;
+    let end = connector.control_points.last().unwrap().pos;
+    if start.distance(end) <= GEOMETRY_TOLERANCE {
+        return Err(invalid("joined corner has a collapsed connector"));
+    }
+    weld_corner_rail(&mut first, start, false)?;
+    weld_corner_rail(&mut last, end, true)?;
+    let curve = nurbs_join_clamped_c0(vec![first, connector, last], false).map_err(BrepV2Error::from)?;
+    Ok(Curve3D::NurbsCurve { curve })
+}
+
+fn weld_corner_rail(rail: &mut NurbsCurve, seam: Vec3, join_at_start: bool) -> Result<()> {
+    let a = rail.control_points[0].pos;
+    let b = rail.control_points.last().unwrap().pos;
+    let end = match (a == seam, b == seam) {
+        (true, false) => false,
+        (false, true) => true,
+        _ => match (a.distance(seam) <= GEOMETRY_TOLERANCE, b.distance(seam) <= GEOMETRY_TOLERANCE) {
+            (true, false) => false,
+            (false, true) => true,
+            _ => return Err(invalid("joined corner needs one matching endpoint on each trimmed rail")),
+        },
+    };
+    let outer = if end { a } else { b };
+    if outer.distance(seam) <= GEOMETRY_TOLERANCE {
+        return Err(invalid("joined corner would collapse a trimmed rail"));
+    }
+    if end == join_at_start {
+        *rail = rail.reverse();
+    }
+    let index = if join_at_start { 0 } else { rail.control_points.len() - 1 };
+    // With positive rational weights the displacement of the entire rail
+    // is bounded by the displacement of this one pole. No bridge is added.
+    rail.control_points[index].pos = seam;
+    Ok(())
+}
+
 fn arc_spline(frame: Plane, radius: f64, range: crate::brep::v2::ParameterRange) -> Result<NurbsCurve> {
     let sweep = range.max - range.min;
     let spans = (sweep / std::f64::consts::FRAC_PI_2).ceil() as usize;
@@ -221,4 +272,116 @@ fn checked_arc_point(origin: Vec3, x: Vec3, y: Vec3) -> Result<Vec3> {
         return Err(invalid("Join cannot bake this arc into world-space poles at model precision"));
     }
     Ok(world)
+}
+
+#[cfg(test)]
+mod corner_join_tests {
+    use super::*;
+    use crate::brep::v2::{curve_2d::picked_fillet::fillet_picked_arcs, ParameterRange};
+
+    fn exact_chain(first: &Curve3D, connector: &Curve3D, last: &Curve3D) -> NurbsCurve {
+        let Curve3D::NurbsCurve { curve } = join_corner_parts(first, connector, last).unwrap() else {
+            panic!("joined corner must be one exact curve");
+        };
+        curve
+    }
+
+    #[test]
+    fn joins_three_chamfer_lines_at_their_native_setbacks_without_fitting() {
+        let p = |x,y| Vec3::new(x,y,9.);
+        let a = p(-6.,0.);
+        let b = p(-1.,0.);
+        let c = p(0.,2.);
+        let d = p(0.,5.);
+        let line = |start,end| Curve3D::Line { start,end };
+        // Both trimmed pieces are authored facing away from the assembled direction.
+        let curve = exact_chain(&line(b,a), &line(b,c), &line(d,c));
+        assert_eq!(curve.degree,1);
+        assert_eq!(curve.domain(),(0.,3.));
+        assert!(!curve.closed);
+        for (i,[a,b]) in [[a,b],[b,c],[c,d]].into_iter().enumerate() {
+            for k in 0..=8 {
+                let t = f64::from(k)/8.;
+                assert!(curve.evaluate(i as f64+t).distance(a.lerp(b,t)) < 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn joins_native_spatial_arc_fillet_without_replacing_its_rational_poles() {
+        let plane = Plane {
+            origin: Vec3::new(12.,-7.,5.),
+            x_axis: Vec3::new(0.6,0.8,0.),
+            y_axis: Vec3::new(-0.48,0.36,0.8),
+            normal: Vec3::new(0.64,-0.48,0.6),
+        };
+        let arc_frame = Plane { origin: plane.point_at(4.,0.), ..plane };
+        let lead = Curve3D::Line { start: plane.point_at(-8.,0.), end: plane.origin };
+        let tail = Curve3D::Arc { frame: arc_frame, radius:4., angles:ParameterRange {
+            min:std::f64::consts::FRAC_PI_2, max:std::f64::consts::PI,
+        }};
+        let solved=fillet_picked_arcs(&lead,&tail,[plane.point_at(-4.,0.),arc_frame.point_at(0.,4.)],1.).unwrap();
+        let curve = exact_chain(&solved.first,&solved.connector,&solved.second);
+        assert_eq!(curve.degree,2);
+        assert_eq!(curve.domain(),(0.,3.));
+        let Curve3D::Arc{frame,radius,angles}=solved.connector else {panic!("expected analytic tangent arc")};
+        let connector = arc_spline(frame,radius,angles).unwrap();
+        let lead_end = connector.control_points[0].pos;
+        let first = plane.point_at(-8.,0.);
+        for k in 0..=32 {
+            let t = f64::from(k)/32.;
+            assert!(curve.evaluate(t).distance(first.lerp(lead_end,t)) < 1e-12);
+            assert!(curve.evaluate(1.+t).distance(connector.evaluate(t)) < 1e-12);
+            let tail = curve.evaluate(2.+t)-arc_frame.origin;
+            assert!((tail.length()-4.).abs() < 1e-12);
+            assert!(tail.dot(plane.normal).abs() < 1e-12);
+        }
+        assert!(curve.evaluate(3.).distance(arc_frame.point_at(0.,4.)) < 1e-12);
+        let joined_arc = curve.subcurve(1.,2.).unwrap();
+        assert_eq!(joined_arc.control_points,connector.control_points);
+        for seam in [1.,2.] {
+            let before = curve.derivative(seam-1e-8).normalize();
+            let after = curve.derivative(seam+1e-8).normalize();
+            assert!(before.distance(after) < 1e-7);
+        }
+    }
+
+    #[test]
+    fn keeps_both_circular_rails_on_their_own_supports() {
+        let p = |x,y| Vec3::new(x,y,5.);
+        let a = Plane { origin:p(-3.,0.), ..Plane::xy() };
+        let b = Plane { origin:p(4.,0.), ..Plane::xy() };
+        let arc = |frame,min,max| Curve3D::Arc {
+            frame,radius:4.,angles:ParameterRange { min,max },
+        };
+        let q = std::f64::consts::FRAC_PI_2;
+        let solved=fillet_picked_arcs(&arc(a,0.,q),&arc(b,q,2.*q),[p(-3.,4.),p(4.,4.)],1.).unwrap();
+        let curve = exact_chain(&solved.first,&solved.connector,&solved.second);
+        assert_eq!(curve.degree,2);
+        let Curve3D::Arc{frame: center,..}=solved.connector else {panic!("expected an arc connector")};
+        for k in 0..=32 {
+            let t=f64::from(k)/32.;
+            for (u,c,r) in [(t,a.origin,4.),(1.+t,center.origin,1.),(2.+t,b.origin,4.)] {
+                assert!((curve.evaluate(u).distance(c)-r).abs()<1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn shares_a_resolvable_seam_but_never_bridges_a_gap_or_an_ambiguous_end() {
+        let p = |x,y| Vec3::new(x,y,0.);
+        let line = |start,end| Curve3D::Line { start,end };
+        let a = p(0.,0.);
+        let b = p(2.,2.);
+        let connector = line(a,b);
+        let tail = line(b,p(2.,5.));
+        let fitted = exact_chain(&line(p(-4.,0.),p(-5e-10,0.)),&connector,&tail);
+        assert_eq!(fitted.domain(),(0.,3.));
+        assert_eq!(fitted.control_points[1].pos,a);
+        assert_eq!(fitted.control_points[2].pos,b);
+        assert!(join_corner_parts(&line(p(-4.,0.),p(-4e-9,0.)),&connector,&tail).is_err());
+        assert!(join_corner_parts(&line(p(-4e-10,0.),p(5e-10,0.)),&connector,&tail).is_err());
+        let circle = Curve3D::Circle { frame: Plane::xy(), radius:2. };
+        assert!(join_corner_parts(&circle,&connector,&tail).is_err());
+    }
 }
