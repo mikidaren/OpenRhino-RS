@@ -83,7 +83,7 @@ impl TomoAiDesktopHost {
                 set_id,
             )
         };
-        checked(&source, &pin, 32 * MIB)?;
+        verify_pin(&source, &pin, DWG_SOURCE_CAP)?;
         let receipt = tomoai_core::dwg_reference_set::build_dwg_reference_set(
             &source,
             &pin,
@@ -93,7 +93,7 @@ impl TomoAiDesktopHost {
             units,
         )
         .map_err(|e| e.message)?;
-        checked(&source, &pin, 32 * MIB)?;
+        verify_pin(&source, &pin, DWG_SOURCE_CAP)?;
         if receipt["schema"] != "tomoai.dwg-reference-set/1"
             || receipt["source_sha256"] != pin
             || receipt["native_sha256"] != native_pin
@@ -167,7 +167,7 @@ impl TomoAiDesktopHost {
                 s.root.join("reference-sets").join(id("reference-roi")),
             )
         };
-        checked(&source, &pin, 32 * MIB)?;
+        verify_pin(&source, &pin, DWG_SOURCE_CAP)?;
         let result = tomoai_core::dwg_reference_set::project_dwg_reference_roi(
             &source,
             &pin,
@@ -180,7 +180,7 @@ impl TomoAiDesktopHost {
             &out,
         )
         .map_err(|e| e.message)?;
-        checked(&source, &pin, 32 * MIB)?;
+        verify_pin(&source, &pin, DWG_SOURCE_CAP)?;
         if result["schema"] != "tomoai.dwg-reference-roi/1"
             || result["source_sha256"] != pin
             || result["native_sha256"] != native_pin
@@ -255,7 +255,7 @@ impl TomoAiDesktopHost {
                     .join(id("reference-comparison")),
             )
         };
-        checked(&source, &pin, 32 * MIB)?;
+        verify_pin(&source, &pin, DWG_SOURCE_CAP)?;
         let result = tomoai_core::dwg_reference_set::compare_dwg_reference_sheets(
             &source,
             &pin,
@@ -269,7 +269,7 @@ impl TomoAiDesktopHost {
             &out,
         )
         .map_err(|e| e.message)?;
-        checked(&source, &pin, 32 * MIB)?;
+        verify_pin(&source, &pin, DWG_SOURCE_CAP)?;
         if result["schema"] != "tomoai.dwg-reference-sheet-comparison/1"
             || result["source_sha256"] != pin
             || result["native_sha256"] != native_pin

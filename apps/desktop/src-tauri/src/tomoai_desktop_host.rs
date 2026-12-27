@@ -30,6 +30,10 @@ use tomoai_core::{
     desktop_agent_run::DesktopAgentGrant,
 };
 
+#[path = "tomoai_desktop_attachment_transfer.rs"]
+mod attachment_transfer;
+pub(crate) use attachment_transfer::AttachmentTransferRequest;
+use attachment_transfer::{attachment_cap, verify_pin, DWG_SOURCE_CAP};
 #[path = "tomoai_desktop_continuation.rs"]
 mod continuation;
 #[path = "tomoai_desktop_drawing.rs"]
@@ -112,6 +116,23 @@ fn own_artifact(root: &Path, leaf: &str, pin: &str, cap: usize) -> Result<Vec<u8
         return Err("isolated artifact escaped owning directory".into());
     }
     checked(&p, pin, cap)
+}
+fn valid_attachment_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 255
+        && !name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '/' | '\\'))
+}
+fn attachment_extension(kind: AttachmentKind, raw: &[u8]) -> Result<&'static str, String> {
+    match kind {
+        AttachmentKind::Image if raw.starts_with(b"\x89PNG\r\n\x1a\n") => Ok("png"),
+        AttachmentKind::Image if raw.starts_with(&[0xff, 0xd8]) => Ok("jpg"),
+        AttachmentKind::Pdf if raw.starts_with(b"%PDF-") => Ok("pdf"),
+        AttachmentKind::Dwg if raw.starts_with(b"AC10") => Ok("dwg"),
+        AttachmentKind::Dxf => Ok("dxf"),
+        _ => Err("selected bytes differ from file kind".into()),
+    }
 }
 fn private_file(path: &Path, raw: &[u8]) -> Result<(), String> {
     let mut options = OpenOptions::new();
@@ -202,7 +223,7 @@ fn provider(name: &str) -> Result<CompatibleProvider, String> {
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-enum AttachmentKind {
+pub(crate) enum AttachmentKind {
     Image,
     Pdf,
     Dwg,
@@ -302,6 +323,7 @@ struct Inner {
     root: PathBuf,
     go_catalog: Option<GoModelCatalog>,
     attachments: BTreeMap<String, StoredAttachment>,
+    pending_attachments: BTreeMap<String, attachment_transfer::PendingAttachment>,
     runs: BTreeMap<String, Run>,
     review_active: bool,
     reference_sets: BTreeMap<String, reference_set::ReferenceInspection>,
@@ -317,6 +339,7 @@ impl TomoAiDesktopHost {
             root: fs::canonicalize(root).map_err(|_| "TOMOAI app-data unavailable".to_owned())?,
             go_catalog: None,
             attachments: BTreeMap::new(),
+            pending_attachments: BTreeMap::new(),
             runs: BTreeMap::new(),
             review_active: false,
             reference_sets: BTreeMap::new(),
@@ -356,67 +379,66 @@ impl TomoAiDesktopHost {
             "message":"Embedded TOMOAI: isolated native draft, explicit native append when compatible. Selected Quick edit: one loose native body, Move or linear Array."})
     }
     pub(crate) fn attach(&self, request: AttachRequest) -> Result<Value, String> {
-        let cap = if request.kind == AttachmentKind::Image {
-            4 * MIB
-        } else {
-            32 * MIB
-        };
-        if request.name.is_empty()
-            || request.name.len() > 255
-            || request
-                .name
-                .chars()
-                .any(|c| c.is_control() || matches!(c, '/' | '\\'))
-            || request.base64.len() > cap.div_ceil(3) * 4
-        {
-            return Err("invalid local attachment".into());
+        // Compatibility route for old clients: larger DWG uses the bounded
+        // transfer command rather than raising the size of one IPC message.
+        let cap = attachment_cap(request.kind).min(32 * MIB);
+        if !valid_attachment_name(&request.name) || request.base64.len() > cap.div_ceil(3) * 4 {
+            return Err("Invalid local attachment or too large for a single IPC message; use file transfer.".into());
         }
         let raw = STANDARD
             .decode(request.base64)
-            .map_err(|_| "invalid selected file encoding".to_owned())?;
+            .map_err(|_| "invalid selected file encoding")?;
         if raw.is_empty() || raw.len() > cap {
             return Err("selected file exceeds local limit".into());
         }
-        let ext = match request.kind {
-            AttachmentKind::Image if raw.starts_with(b"\x89PNG\r\n\x1a\n") => "png",
-            AttachmentKind::Image if raw.starts_with(&[0xff, 0xd8]) => "jpg",
-            AttachmentKind::Pdf if raw.starts_with(b"%PDF-") => "pdf",
-            AttachmentKind::Dwg if raw.starts_with(b"AC10") => "dwg",
-            AttachmentKind::Dxf => "dxf",
-            _ => return Err("selected bytes differ from file kind".into()),
-        };
-        let mut state = self
+        let ext = attachment_extension(request.kind, &raw)?;
+        let root = self
             .0
             .lock()
-            .map_err(|_| "TOMOAI host unavailable".to_owned())?;
-        if state.attachments.len() >= 16 {
-            return Err("remove unused attachments before adding more".into());
-        }
+            .map_err(|_| "TOMOAI host unavailable")?
+            .root
+            .clone();
         let id = id("attachment");
-        let p = state.root.join("attachments").join(format!("{id}.{ext}"));
-        private_file(&p, &raw)?;
-        let pin = digest(&raw);
-        let config = InstallConfig::metadata(&state.root).ok();
-        let (recognition, drawing) =
-            drawing::recognize(request.kind, &p, &pin, &raw, config.as_ref());
+        let path = root.join("attachments").join(format!("{id}.{ext}"));
+        private_file(&path, &raw)?;
+        self.recognize_attachment(
+            id,
+            request.name,
+            request.kind,
+            path,
+            digest(&raw),
+            &raw,
+            &root,
+        )
+    }
+    fn recognize_attachment(
+        &self,
+        id: String,
+        name: String,
+        kind: AttachmentKind,
+        path: PathBuf,
+        pin: String,
+        raw: &[u8],
+        root: &Path,
+    ) -> Result<Value, String> {
+        let config = InstallConfig::metadata(root).ok();
+        let (recognition, drawing) = drawing::recognize(kind, &path, &pin, raw, config.as_ref());
         let description = AttachmentDescription {
             id: id.clone(),
-            name: request.name,
-            kind: request.kind,
+            name,
+            kind,
             bytes: raw.len(),
             sha256: pin,
             state: recognition,
             drawing,
         };
-        let reply = serde_json::to_value(&description)
-            .map_err(|_| "attachment descriptor unavailable".to_owned())?;
-        state.attachments.insert(
-            id,
-            StoredAttachment {
-                description,
-                path: p,
-            },
-        );
+        let reply =
+            serde_json::to_value(&description).map_err(|_| "attachment descriptor unavailable")?;
+        self.0
+            .lock()
+            .map_err(|_| "TOMOAI host unavailable")?
+            .attachments
+            .insert(id, StoredAttachment { description, path });
         Ok(reply)
     }
     pub(crate) fn forget(&self, id: &str) -> Result<(), String> {
@@ -573,14 +595,10 @@ impl TomoAiDesktopHost {
             if a.name != stored.description.name || a.kind != stored.description.kind {
                 return Err("Selected attachment descriptor changed.".into());
             }
-            checked(
+            verify_pin(
                 &stored.path,
                 &stored.description.sha256,
-                if a.kind == AttachmentKind::Image {
-                    4 * MIB
-                } else {
-                    32 * MIB
-                },
+                attachment_cap(a.kind),
             )?;
             let kind = drawing::to_kind(&c, stored, &a, req.grants.derived_text, dwg_architecture)?;
             attachments.push(DesktopAttachment {

@@ -91,7 +91,7 @@ pub(super) fn locate_source(root: &Path, pin: &str) -> Result<PathBuf, String> {
         if p.parent() != Some(dir.as_path()) {
             continue;
         }
-        if checked(&p, pin, 8 * MIB).is_ok() {
+        if verify_pin(&p, pin, DWG_SOURCE_CAP).is_ok() {
             return Ok(p);
         }
     }

@@ -3,6 +3,7 @@ import {useEffect,useMemo,useRef,useState,useSyncExternalStore} from "react";
 import type {DwgReferenceSet,DwgReferenceImage,DwgReferenceRoi,DwgReferenceComparison} from "../components/NativeDwgReferenceInspector";
 import type {GoCatalog} from "../components/NativeTomoAIModelChoices";
 import {attachmentReference} from "./nativeTomoAiAttachments";
+import {transferLocalAttachment} from "./nativeTomoAiAttachmentTransfer";
 import type {AgentAttachment,AgentRunStatus,NativeTomoAIHost,SourceContinuationStatus,RetainedFloorReviewInspection,RetainedFloorReviewResult} from "../components/NativeTomoAIPanel";
 import type {TomoAiApplySource} from "../api/kernelSessionV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
@@ -27,12 +28,6 @@ function kind(name:string):"image"|"pdf"|"dwg"|"dxf"|undefined{
   const extension=name.toLowerCase().split(".").pop();
   if(extension==="pdf"||extension==="dwg"||extension==="dxf")return extension;
   if(extension&&["png","jpeg","jpg","webp","gif"].includes(extension))return "image";
-}
-async function encode(file:File):Promise<string>{
-  const bytes=new Uint8Array(await file.arrayBuffer());
-  const chunks:string[]=[];
-  for(let i=0;i<bytes.length;i+=32768)chunks.push(String.fromCharCode(...bytes.subarray(i,i+32768)));
-  return btoa(chunks.join(""));
 }
 export function useNativeTomoAIHost(isTauri:boolean,read:()=>KernelReadProjectionV2|undefined|null,picks:Selection,ensureBlank:()=>Promise<void>,applyNative:(id:string,source:TomoAiApplySource)=>Promise<void>,readPlaneVersion:()=>number){
   const runSources=useRef(new Map<string,TomoAiApplySource>());
@@ -74,11 +69,11 @@ export function useNativeTomoAIHost(isTauri:boolean,read:()=>KernelReadProjectio
       const candidates=files.map(file=>{
         const type=kind(file.name);
         if(!type)throw new Error("File format not supported by the TOMOAI host");
-        if(file.size<=0||file.size>(type==="image"?4:32)*1024*1024)throw new Error("Attachment size not supported");
+        if(file.size<=0)throw new Error("Selected file is empty");
         return {file,type};
       });
       const handles:AgentAttachment[]=[];
-      try{for(const {file,type} of candidates)handles.push(await invoke<AgentAttachment>("tomoai_desktop_attach",{request:{name:file.name,kind:type,base64:await encode(file)}}));}
+      try{for(const {file,type} of candidates)handles.push(await transferLocalAttachment(file,type,request=>invoke("tomoai_desktop_attachment_transfer",{request})));}
       catch(error){for(const handle of handles)await invoke("tomoai_desktop_forget_attachment",{id:handle.id}).catch(()=>{});throw error;}
       return handles;
     },
