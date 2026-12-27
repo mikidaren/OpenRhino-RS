@@ -34,6 +34,9 @@ dwg_architecture=os.getenv("TOMOAI_DWG_ARCHITECTURE")=="1"
 assert not dwg_architecture or drawing_kind=="dwg"
 assert drawing_kind in ("","pdf","dwg","dxf") and (not (drawing_kind and professional) or dwg_architecture)
 professional_dwg=professional and dwg_architecture
+progressive_floor=os.getenv("TOMOAI_PROGRESSIVE_FLOOR")=="1"
+assert not progressive_floor or professional_dwg
+if progressive_floor:GOAL="\u5e2e\u6211\u5efa\u6a21"
 attachment=Path(os.environ["TOMOAI_DRAWING_SOURCE"]).resolve(strict=True) if drawing_kind else image
 source_pin=sha(attachment)
 requests=[]
@@ -94,6 +97,57 @@ def professional_decision(body,content,port):
             result={"decision":"accept","deviations":[],"local_corrections":[],"user_question":None}
     requests.append({"model":model,"stage":turn+1,"images":len(imgs),"stream":body.get("stream"),"requested_output":body["max_tokens"]})
     return result
+# Actual local two-floor protocol fixture from TOMOAI's progressive DWG proof.
+# Hold review responses until the product UI has inspected each real stage PNG.
+floor_review_seen=[threading.Event(),threading.Event()]
+def floor_layout(group,z):
+    def row(key,role,origin,size):return {"key":key,"role":role,"material":"white","rect":{"origin_mm":origin,"size_mm":size},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"Synthetic nominal repeated floor geometry, not surveyed"}
+    proto=f"{group}-bay"
+    return {"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":f"public-{group}","evidence":{"kind":"explicit_concept"},"materials":[{"key":"white","rgb":[220,220,220]}],"prototypes":[{"key":proto,"extent_mm":[2000,1200,3000],"parts":[row("slab","floor",[0,0,0],[2000,1200,100]),row("left","wall",[0,0,100],[100,1200,2900]),row("right","wall",[1900,0,100],[100,1200,2900])],"protected_voids":[{"origin_mm":[100,0,100],"size_mm":[1800,1200,2900]}]}],"instances":[{"key":f"{group}-west","prototype":proto,"group":group,"origin_mm":[0,0,z]},{"key":f"{group}-east","prototype":proto,"group":group,"origin_mm":[2000,0,z]}]}
+
+def progressive_decision(body,content,port):
+    turn=len(requests);assert turn<6
+    is_review=turn in (3,5)
+    assert body["model"]==("supervisor-fixture" if is_review else "fixture")
+    assert port==(review_server.server_port if is_review else server.server_port)
+    assert isinstance(content,list)
+    assert base64.b64encode(attachment.read_bytes()).decode() not in json.dumps(content)
+    assert all(str(path).replace("\\","\\\\") not in json.dumps(content,ensure_ascii=False) for path in (attachment,runtime))
+    frame=json.loads(next(c["text"] for c in content if c.get("text","").startswith("{")))
+    imgs=[c["image_url"]["url"] for c in content if c.get("type")=="image_url"]
+    assert imgs and 0<body["max_tokens"]<=32768
+    if is_review:
+        floor=0 if turn==3 else 1
+        summary=frame["current_document_summary"]
+        assert frame["original_task"]==GOAL and summary["occurrence_count"]==(floor+1)*6
+        assert summary["floor_stage_scope"]["current_level_id"]==("ground" if floor==0 else "upper")
+        assert len(summary["floor_stage_scope"]["pending_levels"])==1-floor
+        run_dir=next((runtime/"runs").iterdir())/"professional"
+        stage=run_dir/f"floor-{floor+1:02d}/round-01/floor-accumulation/preview/preview.png"
+        assert base64.b64decode(imgs[-1].split(",",1)[1])==stage.read_bytes()
+        requests.append({"model":body["model"],"turn":turn+1,"images":len(imgs),"requested_output":body["max_tokens"],"actual_native_preview_sha256":sha(stage)})
+        assert floor_review_seen[floor].wait(180),"UI did not inspect actual stage before review"
+        return {"decision":"accept","deviations":[],"local_corrections":[],"user_question":None}
+    assert frame["original"]==GOAL and frame["cad_drawing"]["source_sha256"]==source_pin
+    if turn==0:
+        assert all(o["tool"]=="cad_region" for o in frame["offers"])
+        chosen={"type":"call","tool":"cad_region","arguments":{"kind":"geometry","region_xy":frame["cad_drawing"]["presentation_bounds_xy"],"limit":8}}
+    elif turn==1:
+        observed=next(o for o in frame["observations"] if o["status"]=="cad_region_observed" and o["result"]["kind"]=="geometry")
+        idx,line=next((idx,row) for idx,row in enumerate(observed["result"]["rows"]) if row["row"]["curve"]["kind"]=="line")
+        point=line["row"]["curve"]["start"]
+        reference={"kind":"cad_region","receipt_id":observed["receipt_id"],"row_index":idx+1}
+        levels=[{"level_id":lid,"elevation_mm":z,"elevation_basis":"adjustable_assumption","plan_reference":{"kind":"initial_image","image_index":1},"group":group,"registration":{"anchor_id":"same-observed-line-point","source_anchor_xy":point[:2],"world_anchor_xy_mm":[0,0],"rotation_degrees":0,"mm_per_source_unit":1,"basis":"source_referenced","references":[reference]}} for lid,z,group in (("ground",0,"floor-a"),("upper",3000,"floor-b"))]
+        chosen={"type":"level_schedule","subject":"building","subject_references":[{"kind":"initial_image","image_index":1}],"levels":levels}
+    else:
+        group,z=("floor-a",0) if turn==2 else ("floor-b",3000)
+        scope=frame["floor_stage_context"]
+        assert scope["group"]==group and scope["elevation_mm"]==z
+        assert len(scope["previous_stage_summary"]["accepted_groups"])==(0 if turn==2 else 1)
+        chosen={"type":"call","tool":"component_layout","arguments":floor_layout(group,z),"finish_if_prepared":True}
+    requests.append({"model":body["model"],"turn":turn+1,"images":len(imgs),"requested_output":body["max_tokens"]})
+    return chosen
+
 class Fixture(BaseHTTPRequestHandler):
     def log_message(self,*_): pass
     def do_POST(self):
@@ -101,7 +155,9 @@ class Fixture(BaseHTTPRequestHandler):
         model=body["model"]
         assert model in (("fixture","supervisor-fixture") if professional else ("fixture",))
         content=body["messages"][1]["content"]
-        if professional:
+        if progressive_floor:
+            chosen=progressive_decision(body,content,self.server.server_port)
+        elif professional:
             chosen=professional_decision(body,content,self.server.server_port)
         elif dwg_architecture:
             assert isinstance(content,list)
@@ -294,6 +350,17 @@ try:
         page.locator(".tomo-su-tray__section > summary",has_text="TOMOAI").click()
         expect(panel).to_be_visible()
         expect(panel.locator(".native-tomoai__messages").get_by_text(prompt,exact=False)).to_be_visible()
+        if progressive_floor:
+            for floor,lid in enumerate(("ground","upper")):
+                progress=panel.get_by_role("region",name=re.compile("Progressive floor modeling|逐层建模进度"))
+                expect(progress.get_by_text(re.compile(f"(Current floor|当前楼层) {floor+1}/2"))).to_be_visible(timeout=420000)
+                stage=progress.get_by_role("button",name=re.compile(f"(Inspect cumulative native preview|查看累计原生预览).*{lid}"))
+                expect(stage).to_be_enabled(timeout=420000);stage.click()
+                actual=progress.locator("img");expect(actual).to_be_visible(timeout=60000)
+                data=base64.b64decode(actual.get_attribute("src").split(",",1)[1]);run_dir=next((runtime/"runs").iterdir())/"professional";native_stage=run_dir/f"floor-{floor+1:02d}/round-01/floor-accumulation/preview/preview.png";assert hashlib.sha256(data).hexdigest()==sha(native_stage)
+                assert panel.get_by_role("button",name=re.compile("^(Apply|应用)$")).count()==0
+                page.screenshot(path=str(proof/f"floor-{floor+1}-review-readonly.png"))
+                floor_review_seen[floor].set()
         preview=panel.get_by_role("button",name=re.compile("^(Preview|预览|Draft render|草案渲染)$"))
         expect(preview).to_be_enabled(timeout=420000 if professional_dwg else 240000);preview.click()
         if drawing_kind=="dxf":
@@ -320,9 +387,10 @@ try:
         apply=panel.get_by_role("button",name=re.compile("^(Apply|应用)$"))
         expect(apply).to_be_enabled(timeout=60000);apply.click()
         expect(panel.get_by_text(re.compile("Native append published")).first).to_be_visible(timeout=60000)
+        if progressive_floor:expect(panel.get_by_text(re.compile("All planned floors accepted|已完成全部计划楼层"))).to_be_visible(timeout=30000)
         if professional:
             expect(page.locator(".vp-empty")).to_have_count(0)
-            expect(page.locator(".vp-stats span").first).to_contain_text("1 objects")
+            expect(page.locator(".vp-stats span").first).to_contain_text("4 objects" if progressive_floor else "1 objects")
             focus=page.get_by_role("button",name=re.compile("Zoom.*Extents|显示全部")).first
             if focus.count() and focus.is_enabled():focus.click();time.sleep(1)
         page.screenshot(path=str(proof/"after-apply.png"))
@@ -332,7 +400,7 @@ try:
         after=native_read(doc_id,1);records.append(after)
         (proof/"actual-native-read-summary.json").write_text(json.dumps(records,indent=2),encoding="utf-8")
         assert after.get("ok") and after.get("revision")==1 and after.get("undoDepth")==1,after
-        expected=2 if professional else 4 if drawing_kind=="pdf" or dwg_architecture else 3 if drawing_kind in ("dwg","dxf") else 2
+        expected=6 if progressive_floor else 2 if professional else 4 if drawing_kind=="pdf" or dwg_architecture else 3 if drawing_kind in ("dwg","dxf") else 2
         assert (after.get("graphObjects") or 0)>=expected or (after.get("views") or 0)>=expected,after
         page.locator(".viewport-profile-switch select").select_option("rhino")
         command=page.locator(".command-bar__input")
@@ -352,7 +420,13 @@ try:
             expect(page.locator(".vp-stats span").first).to_contain_text("0 objects")
         page.screenshot(path=str(proof/"after-undo.png"))
         (proof/"actual-native-read-summary.json").write_text(json.dumps(records,indent=2),encoding="utf-8")
-        if professional:
+        if progressive_floor:
+            assert len(requests)==6,requests
+            complete=json.loads((runtime/"runs"/run_id/"professional"/"complete.json").read_bytes())
+            assert complete["supervisor_accepted"] is True and complete["reported_tokens"]==780 and complete["progressive_floor_workflow"]["completed"] is True
+            assert len(complete["progressive_floor_workflow"]["accepted_floors"])==2 and sha(attachment)==source_pin
+            print("Actual progressive DWG GUI: two native stage previews inspected before independent review, final Apply and Undo; zero remote.",flush=True)
+        elif professional:
             assert len(requests)==(5 if professional_dwg else 4),requests
             complete=json.loads((runtime/"runs"/run_id/"professional"/"complete.json").read_bytes())
             assert complete["supervisor_accepted"] is True and complete["latest_verified_native"]["revision"]==9 and complete["reported_tokens"]==(650 if professional_dwg else 520)

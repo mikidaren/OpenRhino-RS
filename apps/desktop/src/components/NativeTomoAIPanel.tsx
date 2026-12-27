@@ -5,6 +5,7 @@ import type {NativeBatchGhostV2} from "../viewport/nativeBatchGhostV2";
 import type {AppLanguage} from "../i18n";
 import "./NativeTomoAIPanel.css";
 import {NativeTomoAIBudgetSettings,type AgentBudget,type NativeTomoAIBudgetPolicy} from "./NativeTomoAIBudgetSettings";
+import {NativeTomoAIProgress,type NativeFloorProgress,type FloorProgressImage} from "./NativeTomoAIProgress";
 
 export type AgentMode = "quick" | "professional";
 export type AgentScope = "project" | "selection";
@@ -16,6 +17,7 @@ export interface AgentSettings extends AgentBudget {
 export interface AgentRunStatus {
   id:string; state:"running"|"preview"|"completed"|"cancelled"|"failed"|"conflict";
   message:string; progress?:string; reportedTokens?:number; elapsedSeconds?:number; geometryKind?:string; threeDimensionalModel?:boolean|null; appendEligible?:boolean; drawingReview?:{admittedSourceRows?:number;modelScaleAssumptionRequired?:boolean;page?:number;lineCount?:number;otherPathCount?:number;rasterOrImageCount?:number;recognizedRows?:number;unsupportedRows?:number;importedLineCount?:number;importedCurveCount?:number;unselectedOrUnsupportedCount?:number;unselectedNativeCurveCount?:number;omittedSourceRecords?:number;omittedSessionSegments?:number;sourceInsunits?:number;resolvedUnits?:string;scaleVerified?:boolean};
+  progressiveProgress?:NativeFloorProgress|null;
   providerBoundaryAttempts?:number|null;actualRemoteModelCalls?:number|null;tokenUsageComplete?:boolean;roleStages?:readonly {round:number;role:"builder"|"supervisor";provider_boundary_attempts:number|null;actual_remote_model_calls:number|null}[]|null;
   sourceConflict?:boolean; applyAvailable?:boolean; applyMessage?:string; nativeStatus?:string; supervisorDecision?:string; supervisorAccepted?:boolean; previewAvailable?:boolean; previewImage?:string; viewportPreview?:NativeBatchGhostV2; viewportMessage?:string;
 }
@@ -26,6 +28,7 @@ export interface NativeTomoAIHost {
   pickAttachments?():Promise<AgentAttachment[]>;
   dropAttachments?(files:File[]):Promise<AgentAttachment[]>;
   preview?(id:string):Promise<AgentRunStatus>;
+  progressPreview?(id:string,sha256:string):Promise<FloorProgressImage>;
   apply?(id:string):Promise<AgentRunStatus>;
   discard?(id:string):Promise<AgentRunStatus>;
   sourceMatches?(id:string):boolean;
@@ -37,7 +40,7 @@ export interface NativeTomoAIHost {
 const defaults:AgentSettings={mode:"quick",scope:"project",builder:"",supervisor:"",totalTokens:2000000,grants:{text:false,images:false,publicResearch:false,supervisorReview:false,derivedText:false}};
 type Message={role:"user"|"assistant"; text:string};
 function createConversation(){
-  return {prompt:"",settings:{...defaults},attachments:[] as AgentAttachment[],messages:[] as Message[],status:undefined as AgentRunStatus|undefined,busy:false,error:"",viewportRendered:false,viewportHidden:false,listeners:new Set<()=>void>()};
+  return {prompt:"",settings:{...defaults},attachments:[] as AgentAttachment[],messages:[] as Message[],status:undefined as AgentRunStatus|undefined,busy:false,error:"",viewportRendered:false,viewportHidden:false,progressImage:undefined as FloorProgressImage|undefined,listeners:new Set<()=>void>()};
 }
 type Conversation=ReturnType<typeof createConversation>;
 const sessions=new WeakMap<object,Conversation>();
@@ -72,7 +75,7 @@ export function useNativeTomoAI(project:object,host:NativeTomoAIHost|undefined,s
   async function action(operation:()=>Promise<AgentRunStatus>){
     if(state.busy)return;
     state.busy=true;state.error="";notify(state);
-    try{const status=await operation();state.status=status;state.viewportRendered=false;state.viewportHidden=false;if(status.state!=="running")state.messages.push({role:"assistant",text:status.message});}
+    try{const prior=state.status;const status=await operation();state.status=status.id===prior?.id&&status.state==="completed"&&prior.progressiveProgress?.completed===true&&!status.progressiveProgress?{...status,progressiveProgress:prior.progressiveProgress}:status;state.progressImage=undefined;state.viewportRendered=false;state.viewportHidden=false;if(status.state!=="running")state.messages.push({role:"assistant",text:status.message});}
     catch(error){state.error=localHostMessage(error);}
     finally{state.busy=false;notify(state);}
   }
@@ -83,6 +86,7 @@ export function useNativeTomoAI(project:object,host:NativeTomoAIHost|undefined,s
   const selectionIssue=state.settings.scope==="selection"&&(!host?.selectionAvailable||!host.selectedLooseBody||state.settings.mode!=="quick"||state.attachments.length>0||state.settings.grants.images||state.settings.grants.derivedText||state.settings.grants.publicResearch||state.settings.grants.supervisorReview);
   return {state,host,selectedCount,hostMessage,edit,liveConflict,viewportGhost,drawingIssue,selectionIssue,
     editAttachment:(id:string,patch:AttachmentOptions)=>{state.attachments=state.attachments.map(a=>a.id===id?{...a,...patch}:a);notify(state);},
+    inspectProgress:async()=>{const id=state.status?.id,sha=state.status?.progressiveProgress?.preview_sha256;if(!id||!sha||!host?.progressPreview||state.busy)return;state.busy=true;state.error="";notify(state);try{const image=await host.progressPreview(id,sha);if(state.status?.id===id&&state.status.progressiveProgress?.preview_sha256===image.sha256)state.progressImage=image;}catch(error){state.error=localHostMessage(error);}finally{state.busy=false;notify(state);}},
     hideViewport:()=>{state.viewportHidden=true;state.viewportRendered=false;notify(state);},
     setPrompt:(prompt:string)=>{state.prompt=prompt;notify(state);},
     removeAttachment:async(id:string)=>{try{await host?.forgetAttachment?.(id);if(state.attachments.some(a=>a.id===id&&a.kind==="dwg"))state.settings={...state.settings,grants:{...state.settings.grants,images:false,derivedText:false}};state.attachments=state.attachments.filter(a=>a.id!==id);notify(state);}catch{state.error="Attachment removal failed.";notify(state);}},
@@ -132,6 +136,7 @@ export function NativeTomoAIPanel({conversation:c,language}:{conversation:Native
     {s.status&&<div role="status"><strong>{s.status.state}</strong> {s.status.message}
       <details><summary>{t("Run details","运行详情")}</summary><p>{s.status.progress??s.status.nativeStatus}</p><p>{t("Reported tokens","实际报告 Token")}: {s.status.reportedTokens??t("Unknown","未知")} · {s.status.elapsedSeconds??"—"}s{s.status.tokenUsageComplete===false?t(" · Usage incomplete"," · 计量尚不完整"):""}</p>{s.status.providerBoundaryAttempts!=null&&<p>{t("Provider attempts","实际模型请求尝试")}: {s.status.providerBoundaryAttempts} · {t("Remote calls","远程调用")}: {s.status.actualRemoteModelCalls??t("Unknown","未知")}</p>}{s.status.roleStages?.map((r,i)=><p key={i}>{t("Round","轮次")} {r.round} · {r.role==="builder"?t("Builder","建模 Agent"):t("Supervisor","监督 Agent")} · {t("Requests","请求")}: {r.provider_boundary_attempts??t("Unknown","未知")}</p>)}</details>
     </div>}
+    {s.status?.progressiveProgress&&<NativeTomoAIProgress progress={s.status.progressiveProgress} image={s.progressImage} canInspect={!!host?.progressPreview} blocked={s.busy} language={language} inspect={()=>void c.inspectProgress()}/>}
     {s.status?.geometryKind&&<p>{t("Native result","原生结果")}: {s.status.geometryKind==="pdf_reference_lines"?t("PDF reference curves (2D)","PDF 参考线（二维）"):s.status.geometryKind==="dwg_architectural_concept"?(s.status.threeDimensionalModel===true?t("DWG editable architectural concept (not surveyed)","DWG 可编辑建筑概念模型（非实测）"):t("DWG architectural concept request (not verified)","DWG 建筑概念请求（尚未验证）")):s.status.geometryKind==="dwg_reference_curves"?t("DWG selected reference curves","DWG 所选参考曲线"):s.status.geometryKind==="dwg_reference_and_native_solid"?t("DWG selected references and native solid","DWG 所选参考及原生实体"):s.status.geometryKind==="dxf_reference_curves"?t("DXF selected reference curves","DXF 所选参考曲线"):s.status.geometryKind==="dxf_reference_and_native_solid"?t("DXF selected references and native solid","DXF 所选参考及原生实体"):s.status.geometryKind}{s.status.threeDimensionalModel===false?t(" · Not a 3D building"," · 非三维建筑模型"):""}</p>}
     {s.status?.drawingReview&&<small>{s.status.drawingReview.admittedSourceRows!=null?t("Admitted exact source rows","纳入精确源记录")+": "+s.status.drawingReview.admittedSourceRows+" · ":""}{s.status.drawingReview.modelScaleAssumptionRequired===true?t("Model scale is an assumption","模型尺度为假设")+" · ":""}{s.status.drawingReview.page!=null?t("Page","页")+" "+s.status.drawingReview.page+" · ":""}{s.status.drawingReview.lineCount!=null?t("Lines","线段")+": "+s.status.drawingReview.lineCount+" · ":""}{s.status.drawingReview.otherPathCount!=null?t("Other paths","其他路径")+": "+s.status.drawingReview.otherPathCount+" · ":""}{s.status.drawingReview.rasterOrImageCount!=null?t("Raster/images","栅格/图片")+": "+s.status.drawingReview.rasterOrImageCount+" · ":""}{s.status.drawingReview.recognizedRows!=null?t("Recognized rows","已识别记录")+": "+s.status.drawingReview.recognizedRows+" · ":""}{s.status.drawingReview.unsupportedRows!=null?t("Unsupported rows","未支持记录")+": "+s.status.drawingReview.unsupportedRows+" · ":""}{s.status.drawingReview.importedLineCount!=null?t("Imported reference lines","已导入参考线")+": "+s.status.drawingReview.importedLineCount+" · ":""}{s.status.drawingReview.importedCurveCount!=null?t("Imported reference curves","已导入参考曲线")+": "+s.status.drawingReview.importedCurveCount+" · ":""}{s.status.drawingReview.unselectedOrUnsupportedCount!=null?t("Unselected or unsupported","未选或不支持")+": "+s.status.drawingReview.unselectedOrUnsupportedCount+" · ":""}{s.status.drawingReview.unselectedNativeCurveCount!=null?t("Unselected native curves","未选择的原生曲线")+": "+s.status.drawingReview.unselectedNativeCurveCount+" · ":""}{s.status.drawingReview.omittedSourceRecords!=null?t("Omitted source records","遗漏源记录")+": "+s.status.drawingReview.omittedSourceRecords+" · ":""}{s.status.drawingReview.omittedSessionSegments!=null?t("Omitted native segments","遗漏原生线段")+": "+s.status.drawingReview.omittedSessionSegments+" · ":""}{s.status.drawingReview.sourceInsunits!=null?`$INSUNITS ${s.status.drawingReview.sourceInsunits} · `:""}{s.status.drawingReview.resolvedUnits?t("Resolved units","实际使用单位")+": "+s.status.drawingReview.resolvedUnits+" · ":""}{s.status.drawingReview.scaleVerified===false?t("Scale not verified","比例尺未验证"):""}</small>}
     {s.status?.supervisorDecision&&<p>{t("Supervisor","监督 Agent")}: {s.status.supervisorDecision}{s.status.supervisorAccepted===true?t(" · Accepted"," · 已通过"):""}</p>}
