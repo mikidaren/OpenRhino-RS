@@ -67,6 +67,7 @@ export function useNativeTomoAIHost(isTauri:boolean,read:()=>KernelReadProjectio
       return handles;
     },
     forgetAttachment:id=>invoke("tomoai_desktop_forget_attachment",{id}),
+    async progressPreview(id,sha256){const result=await invoke<{pngBase64:string;sha256:string}>("tomoai_desktop_progress_preview",{id,sha256});return {sha256:result.sha256,image:"data:image/png;base64,"+result.pngBase64};},
     async preview(id){
       const result=await invoke<{pngBase64:string|null;sha256:string|null;mime:"image/png"|null;applyAvailable:boolean;applyMessage:string;projectWriteAuthorized:false;viewportPreview?:NativeTomoAiViewportPreview|null;viewportMessage?:string|null}>("tomoai_desktop_preview",{id});
       const status=await invoke<AgentRunStatus>("tomoai_desktop_status",{id});

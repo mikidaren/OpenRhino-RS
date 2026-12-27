@@ -96,6 +96,16 @@ pub(crate) async fn tomoai_desktop_preview(
     blocking(move || host(&app)?.preview(&app.state::<NativeKernelSessionV2>(), &id)).await
 }
 #[tauri::command]
+pub(crate) async fn tomoai_desktop_progress_preview(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    id: String,
+    sha256: String,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.progress_preview(&id, &sha256)).await
+}
+#[tauri::command]
 pub(crate) async fn tomoai_desktop_apply(
     app: AppHandle,
     window: tauri::WebviewWindow,

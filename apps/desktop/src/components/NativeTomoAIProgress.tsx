@@ -1,0 +1,43 @@
+import type {AppLanguage} from "../i18n";
+
+export interface FloorLevelProgress {
+  level_id:string;
+  elevation_mm:number;
+  group?:string;
+  anchor_id?:string;
+  world_anchor_xy_mm?:readonly [number,number];
+}
+export interface NativeFloorProgress {
+  phase:string;
+  sequence:number;
+  subject?:string|null;
+  planned_levels?:readonly FloorLevelProgress[]|null;
+  current_level?: (FloorLevelProgress & {index:number;total:number})|null;
+  accepted_floors?:readonly (FloorLevelProgress & {native_revision?:number;native_occurrences?:number})[];
+  current_review?:string|null;
+  preview_sha256?:string|null;
+  preview_level_id?:string|null;
+  preview_revision?:number|null;
+  completed?:boolean;
+}
+export interface FloorProgressImage {sha256:string;image:string}
+
+export function NativeTomoAIProgress({progress,image,canInspect,blocked,language,inspect}:{progress:NativeFloorProgress;image?:FloorProgressImage;canInspect:boolean;blocked:boolean;language:AppLanguage;inspect:()=>void}){
+  const t=(en:string,cn:string)=>language==="zh-CN"?cn:en;
+  const p=progress,level=p.current_level,accepted=p.accepted_floors??[];
+  const registered=Array.isArray(p.planned_levels)&&p.planned_levels.length>0;
+  const nonBuilding=p.subject==="non_building_component";
+  const phase=({level_schedule:t("Establishing elevations and common anchor","定标高、共锚点"),anchor_registration:t("Plan views registered to the common anchor","平面图已按共锚点配准"),floor_building:t("Building the registered floor","正在建当前层"),floor_review:t("Reviewing cumulative native floor draft","正在复核本层累计模型"),floor_accepted:t("Floor review accepted","本层已复核通过"),complete:nonBuilding?t("Component review accepted","构件复核已通过"):t("All planned floors accepted","已完成全部计划楼层"),incomplete:t("Incomplete; isolated draft retained","尚未完成，已保留隔离草案"),component_review:t("Non-building component review","非建筑构件审查")} as Record<string,string>)[p.phase]??t("Working on local source","正在处理本地来源");
+  const previewAvailable=typeof p.preview_sha256==="string"&&!!p.preview_sha256;
+  const ack=p.current_review=== "accepted"?t("Accepted","通过"):p.current_review==="revise"?t("Revision requested","要求修改"):p.current_review==="incomplete"?t("Not accepted","未通过"):p.current_review==="pending"?t("Awaiting actual review","等待真实复核"):undefined;
+  return <section className="native-tomoai__attachment" aria-label={t("Progressive floor modeling","逐层建模进度")}>
+    <strong>{t("Progressive floor modeling","逐层建模进度")}</strong>
+    <p>{phase}</p>
+    {!nonBuilding&&<small>{t("Elevations","标高")}: {registered?t("Nominal schedule established","概念标高清单已确定"):t("Not established yet","尚未确定")} · {t("Common anchor","共锚点")}: {registered?t("Registered","已配准"):t("Not confirmed","尚未确认")}</small>}
+    {level&&<p><strong>{t("Current floor","当前楼层")} {level.index}/{level.total}</strong> · {level.level_id} · Z {level.elevation_mm} mm{level.anchor_id&&<> · {t("Anchor","锚点")} {level.anchor_id}</>}{level.world_anchor_xy_mm&&<> · XY [{level.world_anchor_xy_mm.join(", ")}] mm</>}</p>}
+    {p.planned_levels?.length? <details><summary>{t("Planned levels","已计划楼层")} ({p.planned_levels.length})</summary><ol>{p.planned_levels.map(l=><li key={l.level_id}>{l.level_id} · Z {l.elevation_mm} mm{accepted.some(a=>a.level_id===l.level_id)?` · ${t("Accepted","已通过")}`:""}</li>)}</ol></details>:null}
+    {ack&&<small>{t("Current review","当前复核")}: {ack}</small>}
+    {previewAvailable?<><button type="button" disabled={!canInspect||blocked} onClick={inspect}>{t("Inspect cumulative native preview","查看累计原生预览")}{p.preview_level_id?` · ${p.preview_level_id}`:""}</button>{image&&image.sha256===p.preview_sha256&&<figure><img alt={t("Actual cumulative native floor render","真实累计楼层原生渲染")} src={image.image} style={{maxWidth:"100%"}}/><figcaption>{t("Read-only isolated draft; no project write","只读隔离草案，未写入当前项目")}{p.preview_level_id?` · ${p.preview_level_id}`:""}{p.preview_revision!=null?` · rev ${p.preview_revision}`:""}</figcaption></figure>}</>:<small>{t("No native stage preview available yet","尚未生成原生阶段预览")}</small>}
+    {p.completed!==true&&<small>{nonBuilding?t("Apply remains unavailable until the component review is accepted.","构件复核通过前不可应用。"):t("Apply remains unavailable until the complete floor workflow is accepted.","全部楼层完成并验收前，不可应用整体模型。")}</small>}
+  </section>;
+}

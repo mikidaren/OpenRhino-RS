@@ -681,6 +681,38 @@ impl TomoAiDesktopHost {
         s.runs.remove(id);
         Ok(())
     }
+    /// Read the latest actual cumulative floor PNG without creating an Apply lease.
+    pub(crate) fn progress_preview(&self, id: &str, sha256: &str) -> Result<Value, String> {
+        let mut s = self
+            .0
+            .lock()
+            .map_err(|_| "TOMOAI host unavailable".to_owned())?;
+        let run = s
+            .runs
+            .get_mut(id)
+            .ok_or_else(|| "Unknown TOMOAI run".to_owned())?;
+        run.refresh();
+        let progress = &run.status["progressive_floor_progress"];
+        if progress["schema"] != "tomoai.progressive-floor-progress/1"
+            || progress["preview_sha256"].as_str() != Some(sha256)
+        {
+            return Err(
+                "Native floor preview changed or is unavailable. Read current progress first."
+                    .into(),
+            );
+        }
+        let leaf = progress["preview_leaf"]
+            .as_str()
+            .ok_or_else(|| "Native floor preview unavailable".to_owned())?;
+        let png = own_artifact(&run.root, leaf, sha256, 16 * MIB)?;
+        if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Err("Native preview is not PNG".into());
+        }
+        Ok(
+            json!({"pngBase64":STANDARD.encode(png),"sha256":sha256,"mime":"image/png","projectWriteAuthorized":false}),
+        )
+    }
+
     pub(crate) fn preview(
         &self,
         kernel: &NativeKernelSessionV2,
@@ -697,6 +729,12 @@ impl TomoAiDesktopHost {
         run.refresh();
         if run.selected_snapshot.is_some() {
             return selected_preview(run, kernel, id);
+        }
+        if run.status["progressive_floor_progress"]["schema"]
+            == "tomoai.progressive-floor-progress/1"
+            && run.status["progressive_floor_progress"]["completed"] != true
+        {
+            return Err("Complete floor workflow is not yet accepted; inspect the isolated stage preview instead.".into());
         }
         if run.status["state"] != "isolated_native_draft_verified" {
             return Err("Verified isolated native draft unavailable.".into());
@@ -785,6 +823,12 @@ impl TomoAiDesktopHost {
             .get_mut(&req.id)
             .ok_or_else(|| "Unknown TOMOAI run".to_owned())?;
         run.refresh();
+        if run.status["progressive_floor_progress"]["schema"]
+            == "tomoai.progressive-floor-progress/1"
+            && run.status["progressive_floor_progress"]["completed"] != true
+        {
+            return Err("Complete floor workflow must be accepted before Apply.".into());
+        }
         if run.cancel_requested
             || !run.review_available
             || run.applied_revision.is_some()
@@ -918,11 +962,18 @@ impl Run {
         let dwg_concept = self.status["geometry_kind"] == "dwg_architectural_concept";
         let selected_ready =
             self.selected_snapshot.is_some() && self.status["state"] == "selected_proposal_ready";
+        let progressive_partial = self.status["progressive_floor_progress"]["schema"]
+            == "tomoai.progressive-floor-progress/1"
+            && self.status["progressive_floor_progress"]["completed"] != true;
         let has_preview = selected_ready
             || verified
-                && ((drawing_result && self.status["append_eligible"] == true)
-                    || self.status["preview_leaf"].is_string()
-                        && self.status["preview_sha256"].is_string());
+                && !progressive_partial
+                && (if drawing_result {
+                    self.status["append_eligible"] == true
+                } else {
+                    self.status["preview_leaf"].is_string()
+                        && self.status["preview_sha256"].is_string()
+                });
         let (state, message) = if self.applied_revision.is_some() {
             (
                 "completed",
@@ -970,6 +1021,8 @@ impl Run {
                     "Isolated native draft and verified preview ready."
                 },
             )
+        } else if verified && progressive_partial {
+            ("completed", "Partial isolated floor draft retained; complete review not accepted, Apply unavailable.")
         } else if verified {
             (
                 "completed",
@@ -997,9 +1050,17 @@ impl Run {
                 },
             )
         };
-        json!({"id":id,"state":state,"message":message,"elapsedSeconds":self.terminal_elapsed.unwrap_or_else(||self.started.elapsed().as_secs_f64()),
+        let mut progress = self.status["progressive_floor_progress"].clone();
+        if progress["schema"] == "tomoai.progressive-floor-progress/1" {
+            if let Some(row) = progress.as_object_mut() {
+                row.remove("preview_leaf");
+            }
+        } else {
+            progress = Value::Null;
+        }
+        json!({"id":id,"state":state,"message":message,"progressiveProgress":progress,"elapsedSeconds":self.terminal_elapsed.unwrap_or_else(||self.started.elapsed().as_secs_f64()),
             "reportedTokens":self.status["reported_tokens"],"tokenUsageComplete":self.status["token_usage_complete"],"providerBoundaryAttempts":self.status["provider_boundary_attempts"],"actualRemoteModelCalls":self.status["actual_remote_model_calls"],"roleStages":self.status["role_stages"],"deadlineReached":self.status["deadline_reached"],"previewAvailable":has_preview,
-            "sourceConflict":conflict,"applyAvailable":self.review_available&&self.staged.is_some()&&!conflict&&!self.cancel_requested,
+            "sourceConflict":conflict,"applyAvailable":!progressive_partial&&self.review_available&&self.staged.is_some()&&!conflict&&!self.cancel_requested,
             "applyMessage":self.apply_message,"nativeRevision":self.applied_revision,"nativeStatus":self.status["state"],"geometryKind":self.status["geometry_kind"],"appendEligible":self.status["append_eligible"],"threeDimensionalModel":if dwg_concept{json!(verified)}else{self.status["three_dimensional_model"].clone()},"providerMode":self.status["provider_mode"],"phase":self.status["phase"],"drawingReview":drawing_review(&self.status),"supervisorDecision":self.status["last_supervisor_review"]["decision"],"supervisorAccepted":self.status["supervisor_accepted"],
             "projectWriteAuthorized":false})
     }
