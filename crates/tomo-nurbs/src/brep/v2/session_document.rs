@@ -773,3 +773,6 @@ pub(in crate::brep::v2) use mutation::{named_profile, loft_sections};
 
 #[path="session_batch_occurrence.rs"]
 pub(super) mod batch_occurrence;
+
+#[path = "session_document_append.rs"]
+mod append;

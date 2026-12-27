@@ -6,8 +6,8 @@ export function useExactUnionDraftV2(report:Parameters<typeof createExactUnionDr
   const [view,present]=useState<ExactUnionReplacementV2>(),live=useRef(report);live.current=report;
   const tool=useMemo(()=>createExactUnionDraftV2(present,(...args)=>live.current(...args)),[]);
   useEffect(()=>{
-    // A shared repeat/finish callback can also come from RMB, scripts or Space.
-    // The destructive replacement deliberately accepts only a fresh physical Enter.
+    // Capture physical Enter before command-bar repeat; explicit workbench
+    // finish also routes through the same painted native lease gate.
     const key=(e:KeyboardEvent)=>{
       if(!tool.active()||!e.isTrusted||e.defaultPrevented||e.isComposing||e.keyCode===229||
         e.key!=="Enter"||e.altKey||e.metaKey||e.ctrlKey||e.shiftKey||

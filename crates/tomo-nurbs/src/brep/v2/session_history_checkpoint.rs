@@ -623,7 +623,8 @@ use super::*;
                 check(!edit.document_mutation || doc.is_some(), "document edit has no graph")?;
                 check(!edit.document_batch || edit.document_mutation && live_document.is_some(), "invalid graph batch marker")?;
                 if let Some(Named(w)) = &edit.mixed_witness {
-                    check(edit.document_mutation && !edit.document_batch && edit.evolution.is_none()
+                    check(edit.document_mutation && !edit.document_batch
+                        && edit.evolution.is_some() == w.authors_topology_graph()
                         && w.base_revision >= idx as u64 && w.base_revision < archive.revision,
                         "invalid mixed exact-edit witness context")?;
                     let prev=before_document.as_ref().ok_or_else(||invalid("mixed witness has no prior graph"))?;
@@ -635,7 +636,7 @@ use super::*;
                         let slot=|n:usize|pool.get(n).cloned().ok_or_else(||invalid("mixed witness bad slot"));
                         Ok(RecordDelta{id:r.id.clone(),before:r.before.map(slot).transpose()?,after:r.after.map(slot).transpose()?})
                     }).collect::<Result<Vec<_>>>()?;
-                    mixed_witness::verify(w,&session,prev,graph,&live,&pool,&decoded,&mut replay_units)?;
+                    mixed_witness::verify(w,&session,prev,graph,&live,&pool,&decoded,edit.evolution.as_ref(),&mut replay_units)?;
                 }
                 if let Some(graph) = &doc {
                     let prior_ids = live_document.as_ref().map(|g| session_document::graph_ids(g.graph())).unwrap_or_default();
@@ -646,7 +647,9 @@ use super::*;
                             check(session.allocated_document.contains(id), "unreserved document UUID")?;
                         }
                     }
-                    check(edit.evolution.is_none(), "document graph cannot author unrelated topology evolution")?;
+                    check(edit.evolution.is_none()
+                        || edit.mixed_witness.as_ref().is_some_and(|Named(w)| w.authors_topology_graph()),
+                        "document graph cannot author unrelated topology evolution")?;
                     if edit.document_mutation {
                         if let Some(previous) = &live_document {
                             let old = previous.graph();

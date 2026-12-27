@@ -12,9 +12,9 @@ describe("Rhino 9 right rail registry", () => {
     ]);
   });
   it("keeps extensions opt-in and wires all seven real panels by default", () => {
-    expect(TOMO_RIGHT_EXTENSIONS.map(entry => entry[0])).toEqual(["BlueprintParameters", "QuantityTakeoff", "PluginExtensions", "TomoAsset", "KineticTimeline"]);
+    expect(TOMO_RIGHT_EXTENSIONS.map(entry => entry[0])).toEqual(["TomoAI", "BlueprintParameters", "QuantityTakeoff", "PluginExtensions", "TomoAsset", "KineticTimeline"]);
     expect(DEFAULT_RHINO_RIGHT_PANELS).toEqual([
-      "Properties", "Layers", "Materials", "Sun", "LayerStateManager", "BlueprintParameters", "Help",
+      "Properties", "Layers", "Materials", "Sun", "LayerStateManager", "BlueprintParameters", "TomoAI", "Help",
     ]);
     expect(DEFAULT_RHINO_RIGHT_PANELS).not.toContain("TomoAsset");
     expect(DEFAULT_RHINO_RIGHT_PANELS).not.toContain("KineticTimeline");

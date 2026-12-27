@@ -563,38 +563,42 @@ fn wave_d_floor_doorway_generic_difference_cold_redo_and_real_step() {
 }
 
 #[test]
-fn wave_d_floor_doorway_unproved_floor_contacts_are_typed_and_atomic() {
-    let cases = [
-        // Floor of the tool is one ULP above the host floor. Neither an
-        // exact portal nor a supported positive threshold a tolerance away.
-        (
-            prism(WALL, [0., 0., 1.], [8., 1., 5.]),
-            prism(TOOL, [2., -1., 1_f64.next_up()], [5., 3., 4.]),
+fn wave_d_floor_doorway_distinguishes_unproved_gaps_and_face_contact() {
+    // Floor of the tool is one ULP above the host floor. Neither an
+    // exact portal nor a supported positive threshold a tolerance away.
+    let left = prism(WALL, [0., 0., 1.], [8., 1., 5.]);
+    let right = prism(TOOL, [2., -1., 1_f64.next_up()], [5., 3., 4.]);
+    let mut live = start(&left, &right);
+    let before = live.export_checkpoint_json().unwrap();
+    let result = live.execute_at(1, difference());
+    assert!(
+        matches!(
+            result,
+            Err(KernelSessionErrorV2::Geometry(
+                BrepV2Error::UnsupportedGeometry { .. }
+                    | BrepV2Error::UnsupportedDegeneracy { .. }
+            ))
         ),
-        // Opposition, not redundancy: the tool's top only touches the
-        // underside of the wall, leaving no positive-volume material cut.
-        (stock(), prism(TOOL, [2., -1., -2.], [5., 3., 0.])),
-    ];
-    for (index, (left, right)) in cases.into_iter().enumerate() {
-        let mut live = start(&left, &right);
-        let before = live.export_checkpoint_json().unwrap();
-        let result = live.execute_at(1, difference());
-        assert!(
-            matches!(
-                result,
-                Err(KernelSessionErrorV2::Geometry(
-                    BrepV2Error::UnsupportedGeometry { .. }
-                        | BrepV2Error::UnsupportedDegeneracy { .. }
-                ))
-            ),
-            "negative doorway case {index}: {result:?}"
-        );
-        assert_eq!(live.export_checkpoint_json().unwrap(), before);
-        assert_eq!(live.history_depths(), (1, 0));
-        assert_eq!(live.revision(), 1);
-        assert_eq!(live.body(&entity(WALL)).unwrap(), &left);
-        assert_eq!(live.body(&entity(TOOL)).unwrap(), &right);
-    }
+        "unproved doorway floor gap: {result:?}"
+    );
+    assert_eq!(live.export_checkpoint_json().unwrap(), before);
+    assert_eq!(live.history_depths(), (1, 0));
+    assert_eq!(live.revision(), 1);
+    assert_eq!(live.body(&entity(WALL)).unwrap(), &left);
+    assert_eq!(live.body(&entity(TOOL)).unwrap(), &right);
+
+    // The tool only touches the underside of the stock. No material is cut,
+    // so successful Difference must not consume the tool or append history.
+    let left = stock();
+    let right = prism(TOOL, [2., -1., -2.], [5., 3., 0.]);
+    let mut live = start(&left, &right);
+    let before = live.export_checkpoint_json().unwrap();
+    assert_eq!(live.execute_at(1, difference()).unwrap().output, KernelOutputV2::Unchanged);
+    assert_eq!(live.export_checkpoint_json().unwrap(), before);
+    assert_eq!(live.history_depths(), (1, 0));
+    assert_eq!(live.revision(), 1);
+    assert_eq!(live.body(&entity(WALL)).unwrap(), &left);
+    assert_eq!(live.body(&entity(TOOL)).unwrap(), &right);
 
     // Two exact coincident faces (x=0 and z=0) are now solved cleanly by the
     // general planar Boolean fallback, yielding exact volume 17.0 and atomic undo.

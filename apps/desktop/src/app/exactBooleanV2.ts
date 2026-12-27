@@ -1,9 +1,10 @@
 import type {ExactEditAuthorityV2,ExactEditSelectionV2} from "./exactEditV2";
+import type {OrderedBooleanCommandV2} from "./orderedBooleanV2";
 
 type Range = {min:number;max:number};
 type Operation = "union"|"intersection"|"difference";
 type Wire =
-  | {type:"boolean";operation:Operation;left:string;right:string}
+  | OrderedBooleanCommandV2
   | {type:"split_solid";body:string;cutter:string;inside_body:string}
   | {type:"cut_opening";body:string;outer_face:string;inner_face:string;angle_range:Range;sweep_range:Range};
 type Reason = "staleSelection"|"bodyPairRequired"|"facePairRequired"|"unknownBody"|"unknownFace"|
@@ -44,17 +45,16 @@ export function prepareExactBooleanV2(
   authority:ExactEditAuthorityV2|undefined,mintId:()=>string,
 ):Resolution{
   const operation=operations.get(name),cut=name==="CutOpening";
-  const split=name==="BooleanSplit"||
-    (name==="Split"&&raw.trim()===""&&selection?.targets.length===2);
-  if(!operation&&!cut&&!split)return {kind:"unhandled"};
+  const split=name==="BooleanSplit", ordinarySplit=name==="Split"&&raw.trim()===""&&selection?.targets.length===2;
+  if(!operation&&!cut&&!split&&!ordinarySplit)return {kind:"unhandled"};
   if(!selection||!authority||!id(authority.documentId)||!Number.isSafeInteger(authority.revision)||
     authority.revision<0||authority.documentId!==selection.documentId||
     authority.revision!==selection.revision)return reject("staleSelection");
   const {documentId,revision,entities}=authority;
   const ready=(command:Wire):Resolution=>({kind:"ready",documentId,expectedRevision:revision,command});
-  const [left,right]=selection.targets;
-  if(selection.targets.length!==2||!left||!right)return reject(cut?"facePairRequired":"bodyPairRequired");
   if(cut){
+    const [left,right]=selection.targets;
+    if(selection.targets.length!==2||!left||!right)return reject("facePairRequired");
     if(left.kind!=="face"||right.kind!=="face"||left.bodyId!==right.bodyId||left.faceId===right.faceId)
       return reject("facePairRequired");
     const body=left.bodyId,stored=entities.get(body);
@@ -66,10 +66,14 @@ export function prepareExactBooleanV2(
     return ready({type:"cut_opening",body,outer_face:left.faceId,inner_face:right.faceId,...ranges});
   }
   if(raw.trim()!=="")return reject("invalidParameters");
-  if(left.kind!=="body"||right.kind!=="body"||left.bodyId===right.bodyId)return reject("bodyPairRequired");
-  const a=left.bodyId,b=right.bodyId;
-  if(!id(a)||!id(b)||entities.get(a)?.kind!=="body"||entities.get(b)?.kind!=="body")return reject("unknownBody");
-  if(operation)return ready({type:"boolean",operation,left:a,right:b});
+  const targets=selection.targets;
+  if(targets.length<2||targets.some(t=>t.kind!=="body"))return reject("bodyPairRequired");
+  const operands=targets.flatMap(t=>t.kind==="body"?[t.bodyId]:[]);
+  if(new Set(operands).size!==operands.length)return reject("bodyPairRequired");
+  if(operands.some(body=>!id(body)||entities.get(body)?.kind!=="body"))return reject("unknownBody");
+  if(operation==="union")return ready({type:"boolean_many",operation,operands});
+  const [a,b]=operands as [string,string,...string[]];
+  if(operation||split)return ready({type:"boolean_sets",operation:operation??"split",targets:[a],tools:operands.slice(1)});
   const inside_body=mintId();
   if(!id(inside_body)||entities.has(inside_body))return reject("invalidOutputId");
   return ready({type:"split_solid",body:a,cutter:b,inside_body});

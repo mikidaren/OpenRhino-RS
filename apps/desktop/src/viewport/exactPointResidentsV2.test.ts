@@ -126,8 +126,8 @@ describe("standalone exact points",()=>{
     expect(second.step({kind:"finish"})).toMatchObject({command:{type:"point_batch",points:[
       {point:{x:1,y:2,z:3}},{point:{x:3,y:3,z:3}}]}});
   });
-  it.each(["Point","Points"])("%s accumulates actual viewport picks, never creates a default origin, submits once on finish",name=>{
-    const start=exactPointDefinitionV2(name)!.start("",{id:"p",plane:WORLD_TOP_CPLANE,units:"m"})!;
+  it("Points accumulates actual viewport picks, never creates a default origin, and submits once on finish",()=>{
+    const start=exactPointDefinitionV2("Points")!.start("",{id:"p",plane:WORLD_TOP_CPLANE,units:"m"})!;
     expect(start.step({kind:"finish"})).toHaveProperty("error");
     const first=start.step({kind:"point",point:[3,8,12]});if(!("step" in first))throw Error("draft expected");
     expect(first.step({kind:"finish"})).toEqual({command:{type:"point",id:"p",point:{x:3,y:8,z:12}}});

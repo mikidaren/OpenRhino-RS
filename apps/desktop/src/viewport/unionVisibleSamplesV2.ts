@@ -1,7 +1,8 @@
 import type {Camera,WebGLRenderer} from "three";
+import {captureRenderedCameraPoseV2} from "./settledCamera";
 
 type GL=WebGL2RenderingContext;
-type Sample={gl:GL;q:WebGLQuery;camera:Camera;renderer:WebGLRenderer;current:()=>boolean;attempts:number;timer?:ReturnType<typeof setTimeout>};
+type Sample={gl:GL;q:WebGLQuery;camera:Camera;renderer:WebGLRenderer;valid:()=>boolean;current:()=>boolean;attempts:number;timer?:ReturnType<typeof setTimeout>};
 
 /** WebGL draw submission alone proves nothing about depth occlusion.
  * At most one nonblocking query per pane/camera (four total); never wait
@@ -24,9 +25,18 @@ export function watchUnionVisibleSamplesV2(owned:()=>boolean,accept:(proof:()=>b
   }
   const invalidate=()=>{if(live){dispose();retire();}};
   const canvases=new Set<HTMLCanvasElement>();let watch:ReturnType<typeof setInterval>|undefined;
+  // Camera damping may move between a submitted query and its asynchronous
+  // result. That sample is stale, not the native draft. Reacquire only before
+  // an accepted proof, retaining the scene's absolute deadline. Geometry,
+  // canvas/context, mask or authority loss still revokes the whole preview.
+  function retryPose(s:Sample){
+    if(!s.valid()){invalidate();return;}
+    if(proof){invalidate();return;}
+    drop(s);seen.delete(s.camera);requestFrame();
+  }
   function poll(s:Sample){
     if(!live||!pending.has(s))return;
-    if(!s.current()){invalidate();return;}
+    if(!s.current()){retryPose(s);return;}
     if(s.gl.getQueryParameter(s.q,s.gl.QUERY_RESULT_AVAILABLE)){
       const visible=!!s.gl.getQueryParameter(s.q,s.gl.QUERY_RESULT);drop(s);
       if(visible&&!proof){
@@ -51,17 +61,17 @@ export function watchUnionVisibleSamplesV2(owned:()=>boolean,accept:(proof:()=>b
     if(!canvas?.isConnected||!canvas.width||!canvas.height||gl.isContextLost()||!gl.createQuery||
        gl.getQuery(gl.ANY_SAMPLES_PASSED,gl.CURRENT_QUERY))return;
     const q=gl.createQuery();if(!q)return;
-    const position=camera.position.clone(),rotation=camera.quaternion.clone(),matrix=camera.matrixWorld.clone(),projection=camera.projectionMatrix.clone();
+    const poseCurrent=captureRenderedCameraPoseV2(camera);
     const rect=canvas.getBoundingClientRect(),width=canvas.width,height=canvas.height;
     if(rect.width<=0||rect.height<=0){gl.deleteQuery(q);return;}
-    const current=()=>{
+    const valid=()=>{
       if(!live||!owned()||gl.isContextLost()||!canvas.isConnected||canvas.width!==width||canvas.height!==height||
-        canvas.ownerDocument.visibilityState==="hidden"||!position.equals(camera.position)||!rotation.equals(camera.quaternion)||
-        !matrix.equals(camera.matrixWorld)||!projection.equals(camera.projectionMatrix))return false;
+        canvas.ownerDocument.visibilityState==="hidden")return false;
       const now=canvas.getBoundingClientRect();return rect.x===now.x&&rect.y===now.y&&rect.width===now.width&&rect.height===now.height;
     };
+    const current=()=>valid()&&poseCurrent();
     if(!current()){gl.deleteQuery(q);return;}
-    const s={gl,q,camera,renderer,current,attempts:0};seen.add(camera);pending.add(s);open=s;
+    const s={gl,q,camera,renderer,valid,current,attempts:0};seen.add(camera);pending.add(s);open=s;
     if(!canvases.has(canvas)){canvases.add(canvas);canvas.addEventListener("webglcontextlost",invalidate);}
     gl.beginQuery(gl.ANY_SAMPLES_PASSED,q);
     if(gl.getQuery(gl.ANY_SAMPLES_PASSED,gl.CURRENT_QUERY)!==q){open=undefined;drop(s);}
@@ -74,7 +84,8 @@ export function watchUnionVisibleSamplesV2(owned:()=>boolean,accept:(proof:()=>b
     // This viewport renders on demand. Submit the query even when no next
     // RAF draws; flush is nonblocking (never finish/readPixels).
     s.gl.flush();
-    if(!s.current()||s.camera!==camera||s.renderer!==renderer){invalidate();return;}
+    if(s.camera!==camera||s.renderer!==renderer||!s.valid()){invalidate();return;}
+    if(!s.current()){retryPose(s);return;}
     queueMicrotask(()=>poll(s));
   }
   return {before,after,dispose};

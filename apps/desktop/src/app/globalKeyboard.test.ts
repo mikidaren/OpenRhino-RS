@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { bindGlobalKeyboard } from "./globalKeyboard";
+import { bindGlobalKeyboard, type GlobalKeyboardPorts } from "./globalKeyboard";
+import { exactPointDefinitionV2 } from "./exactPointCatalogV2";
+import { startExactPointCommandV2 } from "./exactPointCommandV2";
+import type { InteractiveSessionState } from "../types/blueprint";
+import { WORLD_TOP_CPLANE } from "../viewport/cplane";
 
 class NodeTarget extends EventTarget{
   parent:NodeTarget|null=null;
@@ -30,7 +34,7 @@ function fixture(optionsOpen=false,nativeDesktop=false){
     layoutModeRef:{current:"split" as "split"|"viewport"},rhinoOptionsRef:{current:{appearance:{language:"en"}}},
     clipboardRef:{current:{meshes:[] as unknown[],curves:[] as unknown[]}},
     subdCagesRef:{current:new Map<unknown,unknown>()},sketchKeysBusy:{current:false},
-    interactiveSessionRef:{current:null as null|{commandName:string;sketchPencil?:boolean}},
+    interactiveSessionRef:{current:null as GlobalKeyboardPorts["interactiveSessionRef"]["current"]},
     viewportProfile:vi.fn<()=>"rhino"|"sketchup">(()=>"rhino"),
     cancelInteractiveSession:vi.fn(),exactPreviewCancel:vi.fn<()=>boolean>(()=>false),log:vi.fn(),
     pointerOwner:{current:null},pencilEscapeHeld:{current:false},
@@ -83,6 +87,63 @@ describe("App global keyboard listener integration",()=>{
     f.key("s",f.input,{code:"KeyS",ctrlKey:true,shiftKey:true});
     expect(next.mock.calls).toEqual([["Save"]]);
     expect(f.key("a",f.canvas,{ctrlKey:true}).defaultPrevented).toBe(false); // active field owns Ctrl+A
+    f.stop();
+  });
+  it.each([
+    ["Points",2],["Polyline",2],["Curve",2],["InterpCrv",2],["NurbsCurve",2],
+    ["Rectangle",1],["Polygon",1],["Circle",1],["CircleDiameter",1],["Circle3Pt",2],["Arc",2],["ArcCenter",2],["Ellipse",2],
+    ["Helix",2],["Spiral",2],
+  ] as const)("undoes %s draft points without touching document history",(commandName,pointCount)=>{
+    const f=fixture();
+    let draft=exactPointDefinitionV2(commandName)!.start(commandName==="Polygon"?"NumSides=6":"",
+      {id:"geometry",plane:WORLD_TOP_CPLANE,units:"m"})!;
+    const points=([[0,0,0],[2,0,0]] as const).slice(0,pointCount);
+    for(const point of points){
+      const next=draft.step({kind:"point",point:[...point]});
+      if(!("step" in next))throw Error("Expected the accepted point to update the draft");
+      draft=next;
+    }
+    const text=vi.fn((value:string)=>{
+      const next=draft.step({kind:"text",text:value});
+      if("step" in next)draft=next;
+    });
+    f.ports.interactiveSessionRef.current={commandName,exactCurveConstruction:{text,point:vi.fn(),preview:()=>null}};
+    f.doc.activeElement=f.canvas;
+    expect(f.key("z",f.canvas,{ctrlKey:true}).defaultPrevented).toBe(true);
+    expect(draft.points).toEqual(points.slice(0,-1));
+    f.doc.activeElement=f.input;
+    f.input.value="100";
+    expect(f.key("z",f.input,{ctrlKey:true}).defaultPrevented).toBe(false);
+    expect(text).toHaveBeenCalledTimes(1);
+    f.input.value="";
+    expect(f.key("z",f.input,{ctrlKey:true}).defaultPrevented).toBe(true);
+    expect(draft.points).toEqual([]);
+    expect(f.key("z",f.input,{ctrlKey:true}).defaultPrevented).toBe(true);
+    expect(draft.points).toEqual([]);
+    expect(text.mock.calls).toEqual([["Undo"],["Undo"],["Undo"]]);
+    expect(f.a.undo).not.toHaveBeenCalled();
+    f.ports.interactiveSessionRef.current=null;
+    expect(f.key("z",f.input,{ctrlKey:true}).defaultPrevented).toBe(true);
+    expect(f.a.undo).toHaveBeenCalledOnce();
+    f.stop();
+  });
+  it("routes Ctrl+Z to document history after a single Point is placed",async()=>{
+    const f=fixture(),lease={documentId:"doc",revision:2};
+    const execute=vi.fn().mockResolvedValue({kind:"published"}),owner={controller:{execute}};
+    const session:{current:InteractiveSessionState|null}={current:null};
+    startExactPointCommandV2(exactPointDefinitionV2("Point")!,{
+      name:"Point",raw:"",context:{id:"p",plane:WORLD_TOP_CPLANE,units:"m"},
+      operation:{current:()=>lease,active:()=>owner} as never,current:()=>true,eligible:()=>true,
+      session:()=>session.current,setSession:value=>{
+        session.current=value;
+        f.ports.interactiveSessionRef.current=value;
+      },log:f.ports.log,
+    });
+    session.current!.exactCurveConstruction!.point([2,3,4]);
+    await vi.waitFor(()=>expect(session.current).toBeNull());
+    expect(execute.mock.calls).toEqual([[lease,{type:"point",id:"p",point:{x:2,y:3,z:4}}]]);
+    expect(f.key("z",f.input,{ctrlKey:true}).defaultPrevented).toBe(true);
+    expect(f.a.undo).toHaveBeenCalledOnce();
     f.stop();
   });
   it("routes Delete and Backspace through an empty focused command draft only",()=>{

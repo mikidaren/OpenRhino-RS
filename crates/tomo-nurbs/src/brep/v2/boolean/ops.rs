@@ -254,7 +254,7 @@ pub(super) fn finish_with_splits(
     })
 }
 
-fn identity(
+pub(super) fn identity(
     left: &BrepBodyV2,
     right: &BrepBodyV2,
     keep: &[&BrepBodyV2],

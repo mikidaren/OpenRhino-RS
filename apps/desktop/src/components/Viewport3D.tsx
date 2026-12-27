@@ -1,4 +1,4 @@
-import {useAssetViewport} from "../tomoAsset/viewport";
+import {useAssetViewport,useRenderCamera} from "../tomoAsset/viewport";
 import {passesSelectionFilter,useExactRootSelectionRegistrationV2,type ExactRootSelectionReadRefV2} from "../app/useExactRootSelectionRegistrationV2";
 import {useKernelViewportPresentation} from "../viewport/useKernelViewportPresentation";
 import { createRhinoDirectionLock } from "../viewport/rhinoPointModifiers";
@@ -765,11 +765,7 @@ export default function Viewport3D({
   };
 
   const activePaneRef = useRef<CameraPreset>(cameraPreset);
-  useEffect(()=>{
-    if(!renderCamera)return;
-    renderCamera.current=preset=>panesRef.current.get(preset??activePaneRef.current);
-    return ()=>{renderCamera.current=null;};
-  },[renderCamera,panesRef]);
+  useRenderCamera(renderCamera,panesRef,activePaneRef);
   const [pointerOwner]=useState(()=>new PointerOwner());
   const downInfoRef = useRef<DownInfo | null>(null);
 
@@ -1268,9 +1264,7 @@ export default function Viewport3D({
     /* Per-pane gumball refresh: update() rebases scale/billboards for
        the given camera, so it must run for every rendered pane. */
     const updateGumballForCamera = (camera: THREE.PerspectiveCamera | THREE.OrthographicCamera) => {
-      const gumball = gumballRef.current;
-      if (!gumball) return;
-      gumball.update(camera);
+      gumballRef.current?.update(camera);
       sceneRef.current?.userData.assetGumball?.update(camera);
     };
     const loop = () => {
@@ -1999,6 +1993,7 @@ export default function Viewport3D({
         allCurves={allCurves}
         legacyView={kernelRead?.view}
         exactView={kernelViewportV2?.view}
+        hasNativePreview={!!kernelViewportV2?.nativePreview}
         referenceImages={referenceImages}
         selectedMeshIds={selectedMeshIds}
         selectedCurveIds={selectedCurveIds} selectedOrganization={selectedOrganization}

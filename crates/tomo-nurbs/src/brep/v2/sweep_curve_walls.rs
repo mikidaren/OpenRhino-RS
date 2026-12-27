@@ -168,6 +168,149 @@ pub(in crate::brep::v2) fn wall_candidate(b: &BrepBodyV2) -> bool {
         })
 }
 
+/// Recover one exact binary64 translation of all stored pole pairs.
+/// Subtracting a single rounded upper pole from its lower pole may not
+/// recover the original authored delta (e.g. decimal origin plus 0.3).
+/// The monotonicity of IEEE addition proves existence without interpreting
+/// close but inconsistent pole positions as a translation.
+fn translated_component(pairs: &[(f64, f64)]) -> Option<f64> {
+    use std::cmp::Ordering::*;
+    fn ordered(x: f64) -> u64 {
+        let bits = x.to_bits();
+        if bits >> 63 == 0 {
+            bits | (1 << 63)
+        } else {
+            !bits
+        }
+    }
+    fn value(rank: u64) -> f64 {
+        f64::from_bits(if rank >> 63 == 0 {
+            !rank
+        } else {
+            rank & !(1 << 63)
+        })
+    }
+    // Some pairs requiring a larger delta and others a smaller delta
+    // implies there is no common solution at *any* delta: the admissible
+    // intervals are disjoint because every sum is monotonic in d.
+    let classify = |d: f64| -> Option<std::cmp::Ordering> {
+        let mut constraint = Equal;
+        for &(p, q) in pairs {
+            if !p.is_finite() || !q.is_finite() {
+                return None;
+            }
+            let cmp = (p + d).partial_cmp(&q)?;
+            if cmp != Equal {
+                if constraint != Equal && cmp != constraint {
+                    return None;
+                }
+                constraint = cmp;
+            }
+        }
+        Some(constraint)
+    };
+    let &(a, b) = pairs.first()?;
+    if !a.is_finite() || !b.is_finite() {
+        return None;
+    }
+    let raw = b - a;
+    let first = if raw.is_finite() {
+        raw
+    } else {
+        f64::MAX.copysign(raw)
+    };
+    let preference = classify(first)?;
+    if preference == Equal {
+        return Some(first);
+    }
+    // Search ordered binary64 ranks, not arbitrary decimal rounding or
+    // a chosen geometric tolerance. Find the closest feasible representable
+    // neighbor to the prior recovered delta. At most 64 iterations.
+    let mut lo = if preference == Less {
+        ordered(first).checked_add(1)?
+    } else {
+        ordered(-f64::MAX)
+    };
+    let mut hi = if preference == Greater {
+        ordered(first).checked_sub(1)?
+    } else {
+        ordered(f64::MAX)
+    };
+    if lo > hi {
+        return None;
+    }
+    if preference == Less {
+        while lo < hi {
+            let m = lo + (hi - lo) / 2;
+            if classify(value(m))? == Less {
+                lo = m + 1;
+            } else {
+                hi = m;
+            }
+        }
+    } else {
+        while lo < hi {
+            let m = lo + (hi - lo).div_ceil(2);
+            if classify(value(m))? == Greater {
+                hi = m - 1;
+            } else {
+                lo = m;
+            }
+        }
+    }
+    let d = value(lo);
+    (classify(d)? == Equal).then_some(d)
+}
+
+/// Recover the common displacement of a complete native ruled tensor
+/// wall. Every original stored upper coordinate must be reproduced
+/// exactly by adding this finite d to its corresponding lower coordinate.
+/// Full topology, support, and overlap validation is still performed by
+/// certify_wall; no position, trim or stored control is changed.
+pub(in crate::brep::v2) fn certified_wall_delta(b: &BrepBodyV2) -> R<Vec3> {
+    let mut pairs = [Vec::new(), Vec::new(), Vec::new()];
+    for f in &b.faces {
+        let Surface3D::NurbsSurface { surface: s } = &f.surface else {
+            return Err(invalid("invalid wall support"));
+        };
+        if s.num_v != 2 || s.num_u < 2 || s.num_u > 257 || s.num_u * 2 != s.control_points.len() {
+            return Err(invalid("invalid wall control net"));
+        }
+        for p in s.control_points.chunks_exact(2) {
+            for (i, (a, z)) in [
+                (p[0].pos.x, p[1].pos.x),
+                (p[0].pos.y, p[1].pos.y),
+                (p[0].pos.z, p[1].pos.z),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                pairs[i].push((a, z));
+            }
+        }
+    }
+    // Canonical ruled walls also contain complete line rulings. A rational
+    // span endpoint may be rounded by evaluate/deweight differently from
+    // its raw control pole, so include these native endpoint constraints.
+    for e in &b.edges {
+        if let Curve3D::Line { start, end } = e.curve {
+            for (i, (a, z)) in [(start.x, end.x), (start.y, end.y), (start.z, end.z)]
+                .into_iter()
+                .enumerate()
+            {
+                pairs[i].push((a, z));
+            }
+        }
+    }
+    let a = pairs.each_ref().map(|p| translated_component(p));
+    let [Some(x), Some(y), Some(z)] = a else {
+        return Err(invalid(
+            "wall pole pairs do not have one exact common translation",
+        ));
+    };
+    Ok(Vec3::new(x, y, z))
+}
+
 pub(in crate::brep::v2) fn certify_wall(b: &BrepBodyV2, t: f64) -> R<()> {
     let spans = b
         .faces
@@ -190,10 +333,7 @@ pub(in crate::brep::v2) fn certify_wall(b: &BrepBodyV2, t: f64) -> R<()> {
             Ok(c)
         })
         .collect::<R<Vec<_>>>()?;
-    let Surface3D::NurbsSurface { surface: s } = &b.faces[0].surface else {
-        unreachable!()
-    };
-    let delta = s.control_points[1].pos - s.control_points[0].pos;
+    let delta = certified_wall_delta(b)?;
     if !finite(delta) || delta.length() <= t {
         return Err(invalid("invalid wall translation"));
     }
@@ -325,5 +465,118 @@ mod tests {
             surface.control_points[3].pos.z += 0.25;
         }
         assert!(super::super::super::validate::validate(&b, 1e-9).is_err());
+    }
+}
+
+#[cfg(test)]
+mod translation_recovery_tests {
+    use super::*;
+    use crate::ControlPoint;
+
+    fn decimal_cubic(delta: Vec3) -> BrepBodyV2 {
+        let p = [
+            [2., 0.],
+            [2., 0.5],
+            [0.5, 1.5],
+            [0., 1.5],
+            [-0.5, 1.5],
+            [-2., 0.5],
+            [-2., 0.],
+            [-2., -0.5],
+            [-0.5, -1.5],
+            [0., -1.5],
+            [0.5, -1.5],
+            [2., -0.5],
+            [2., 0.],
+        ];
+        let curve = NurbsCurve::new(
+            3,
+            vec![
+                0., 0., 0., 0., 1., 1., 1., 2., 2., 2., 3., 3., 3., 4., 4., 4., 4.,
+            ],
+            p.iter()
+                .map(|p| ControlPoint::new(Vec3::new(p[0] + 0.15, p[1] + 0.23, 0.), 1.))
+                .collect(),
+            true,
+        )
+        .unwrap();
+        sweep_curve_wall(BodyId("decimal-cubic-wall".into()), &curve, delta, 1e-9).unwrap()
+    }
+
+    #[test]
+    fn decimal_sheared_open_wall_rebuilds_exact_records_and_cold_display() {
+        use crate::brep::v2::{
+            command::{EntityIdV2, KernelCommandV2},
+            session::KernelSessionV2,
+        };
+        for authored in [Vec3::new(0.3, 0.7, 2.), Vec3::new(-0.3, 0.23, 2.)] {
+            let body = decimal_cubic(authored);
+            let Surface3D::NurbsSurface { surface: s } = &body.faces[0].surface else {
+                panic!("expected native wall");
+            };
+            assert_ne!(s.control_points[1].pos - s.control_points[0].pos, authored);
+            let delta = certified_wall_delta(&body).unwrap();
+            assert!(delta.distance(authored) < 1e-14);
+            for f in &body.faces {
+                let Surface3D::NurbsSurface { surface: s } = &f.surface else {
+                    panic!("wall support changed");
+                };
+                assert!(s
+                    .control_points
+                    .chunks_exact(2)
+                    .all(|p| p[0].pos + delta == p[1].pos));
+            }
+            certify_wall(&body, 1e-9).unwrap();
+            crate::brep::v2::validate::validate(&body, 1e-9).unwrap();
+            let display = crate::brep::v2::tessellate::tessellate(&body, 0.002).unwrap();
+            assert!(!display.mesh.indices.is_empty());
+            let mut session = KernelSessionV2::new("decimal-shear").unwrap();
+            session
+                .execute(KernelCommandV2::ImportBrep {
+                    archive: serde_json::to_string(&body).unwrap(),
+                })
+                .unwrap();
+            let json = session.export_checkpoint_json().unwrap();
+            let cold = KernelSessionV2::import_checkpoint_json("cold-shear", &json).unwrap();
+            let after = cold.body(&EntityIdV2::from(&body.id)).unwrap();
+            assert_eq!(after, &body);
+            assert_eq!(cold.export_checkpoint_json().unwrap(), json);
+            assert!(!crate::brep::v2::tessellate::tessellate(after, 0.002)
+                .unwrap()
+                .mesh
+                .indices
+                .is_empty());
+        }
+    }
+
+    #[test]
+    fn recovered_translation_preserves_exact_sum_not_tolerant_geometry() {
+        for d in [0.3, -0.3, 0.123456789, 0.23, -2.91, 1e-8] {
+            let pairs =
+                [-4.15, -1.47, -0.23, 0.15, 1.23, 4.7, 128.125, 10000.23].map(|p| (p, p + d));
+            let recovered = translated_component(&pairs).unwrap();
+            assert!(pairs.iter().all(|&(a, b)| a + recovered == b));
+        }
+        assert!(translated_component(&[(0., 1.), (0., 1.0000000000000002)]).is_none());
+        let mut b = decimal_cubic(Vec3::new(0.3, 0.7, 2.));
+        let Surface3D::NurbsSurface { surface: s } = &mut b.faces[1].surface else {
+            unreachable!()
+        };
+        s.control_points[1].pos.x += 1e-6;
+        assert!(certified_wall_delta(&b).is_err());
+        // Exact full-record comparison remains mandatory even if actual
+        // support rows reproduce one translation.
+        let mut b = decimal_cubic(Vec3::new(0.3, 0.7, 2.));
+        let e = b
+            .edges
+            .iter_mut()
+            .find(|e| matches!(e.curve, Curve3D::NurbsCurve { .. }))
+            .unwrap();
+        let Curve3D::NurbsCurve { curve } = &mut e.curve else {
+            unreachable!()
+        };
+        curve.control_points[1].pos.x += 1e-6;
+        assert!(certified_wall_delta(&b).is_ok());
+        assert!(certify_wall(&b, 1e-9).is_err());
     }
 }

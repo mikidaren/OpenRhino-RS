@@ -16,6 +16,7 @@ interface ViewportChromeProps {
   allCurves: readonly CurveData[];
   legacyView: KernelViewportBinding["view"] | undefined;
   exactView: KernelViewportV2Binding["view"] | undefined;
+  hasNativePreview?:boolean;
   referenceImages: Viewport3DProps["referenceImages"];
   selectedOrganization?: string;
   selectedMeshIds: readonly string[];
@@ -54,6 +55,7 @@ export function ViewportChrome({assetContext,
   allCurves,
   legacyView,
   exactView,
+  hasNativePreview,
   referenceImages,
   selectedOrganization, selectedMeshIds,
   selectedCurveIds,
@@ -111,8 +113,8 @@ export function ViewportChrome({assetContext,
   const count=()=>assetContext?.w.instances.filter(i=>!assetContext.hidden.has(i.layer)).length??0;
   const assets=useSyncExternalStore(assetContext?.w.subscribe??emptySubscribe,count,count);
   const { objectCount, triangleCount, vertexCount, showEmpty } = useMemo(
-    () => viewportHudStats(allMeshes, allCurves, legacyView, exactView, referenceImages),
-    [allMeshes, allCurves, legacyView, exactView, referenceImages],
+    () => viewportHudStats(allMeshes, allCurves, legacyView, exactView, referenceImages,hasNativePreview),
+    [allMeshes, allCurves, legacyView, exactView, referenceImages,hasNativePreview],
   );
   const firstSelected = useMemo(() => {
     if (!selectedMeshIds.length) return null;

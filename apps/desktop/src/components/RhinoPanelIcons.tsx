@@ -311,6 +311,7 @@ const PANEL_ART: Record<RhinoRightPanelId, ReactNode> = {
   ),
 
   // ── 3 TOMO3D Extension Panels (v3 approved) ────────────────────────────
+  TomoAI: (<g stroke="#86baff" strokeWidth="1.5" fill="none"><path d="M3 4h18v12H9l-5 4v-4H3z"/><path d="M12 6v8M8 10h8"/><circle cx="12" cy="10" r="3" fill="#86baff" stroke="none"/></g>),
   BlueprintParameters: (
     <>
       <rect x="2.6" y="2.6" width="18.8" height="18.8" rx="4.6" fill="#2ea043" stroke="#7ee3a2" strokeWidth="0.9" />

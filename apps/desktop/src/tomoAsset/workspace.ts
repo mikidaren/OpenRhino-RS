@@ -70,6 +70,9 @@ export class Workspace {
     this.message = String(err);
     this.notify();
   };
+  projectName(graph: string | undefined, empty: string | undefined, project: string) {
+    return this.instances.length && graph === empty ? project : graph?.trim() || project || "Untitled";
+  }
   get current() {
     return this.instances.find((i) => i.key === this.selected);
   }

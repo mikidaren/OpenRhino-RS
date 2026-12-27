@@ -337,3 +337,17 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
     };
   }, [ctx]);
 }
+
+export function useRenderCamera(
+  camera: React.MutableRefObject<import("../render/studio").CameraSource | null> | undefined,
+  panes: React.MutableRefObject<Map<CameraPreset, import("../viewport/cameraController").PaneState>>,
+  active: React.MutableRefObject<CameraPreset>,
+) {
+  useEffect(() => {
+    if (!camera) return;
+    camera.current = (preset) => panes.current.get(preset ?? active.current);
+    return () => {
+      camera.current = null;
+    };
+  }, [camera, panes, active]);
+}

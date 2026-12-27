@@ -17,8 +17,11 @@ export type ExactPointDraftV2={
   plane?:CPlaneState;
   /** Planar shapes retain their first point chart; spatial methods can keep picking across panes. */
   planePolicy?:"plane"|"free";
+  /** Reproject the empty draft without losing its live options. */
+  rebaseEmpty?(context:ExactPointContextV2):ExactPointDraftV2;
   hover?(point:Pt,repaint:()=>void):void;
   hoverInvalid?():void; acceptedPreview?():InteractivePreview|null;
+  prepareAccepted?(repaint:()=>void,current:()=>boolean):void;
   constrainPoint?(point:Pt,shift:boolean):Pt;
   step(input:ExactPointInputV2):ExactPointStepV2;
   preview?(point:Pt):InteractivePreview|null;
@@ -41,6 +44,8 @@ type PointPortsV2={
 export function exactPointDraftPreviewCurrentV2(session:InteractiveSessionState|null|undefined):boolean {
   return session?.exactCurveConstruction?.layerAuthorityCurrent?.()!==false;
 }
+
+const EMPTY_ENTER_CANCEL=new Set(["Point","Points","Line","Polyline","Curve","InterpCrv","NurbsCurve","Circle","CircleDiameter","Circle3Pt","Arc","ArcCenter","Arc3Pt","Ellipse","Rectangle","Polygon","Helix","Spiral"]);
 
 /** Keeps read-only drafts independent of the history owner until the sole
  * native transaction. Retired callbacks cannot emit a command or clear a new command. */
@@ -67,6 +72,7 @@ export function startExactPointCommandV2(definition:ExactPointDefinitionV2,p:Poi
     const plane=effectiveCPlaneForPane(p.context.plane,preset);
     if(context.plane===plane)return {draft,context};
     const nextContext={...p.context,plane};
+    if(draft.rebaseEmpty)return {draft:draft.rebaseEmpty(nextContext),context:nextContext};
     let rebased=definition.start(p.raw,nextContext);
     if(!rebased)return;
     for(const input of prePointOptions) {
@@ -85,10 +91,11 @@ export function startExactPointCommandV2(definition:ExactPointDefinitionV2,p:Poi
   }
   function present(draft:ExactPointDraftV2) {
     let hoverValid=true;
+    const emptyCancel=!draft.points.length&&!draft.canFinish&&EMPTY_ENTER_CANCEL.has(p.name);
     const mode:InteractiveSessionState={
       commandName:p.name,stepIndex:draft.points.length,prompt:draft.prompt,
       pickedPoints:draft.points,options:draft.options??{},selectedTargetIds:[],
-      centerArcPlane:drawingPlane(draft),canFinishWithEnter:draft.canFinish??false,pickConstraint:draft.pickConstraint??{kind:"cplane"},
+      centerArcPlane:drawingPlane(draft),canFinishWithEnter:emptyCancel||(draft.canFinish??false),pickConstraint:draft.pickConstraint??{kind:"cplane"},
       exactDocumentCancel:()=>{draft.hoverInvalid?.();void native?.retire();},
       exactCurveConstruction:{
         point(point,source){if(point.every(Number.isFinite))void step({kind:"point",point},source);},
@@ -120,13 +127,16 @@ export function startExactPointCommandV2(definition:ExactPointDefinitionV2,p:Poi
     let native=makeNative();
     async function step(input:ExactPointInputV2,source?:InteractiveViewportPointSource) {
       if(!usable()){if(p.creation&&!p.creation.current()&&p.session()===mode){void native?.retire();p.setSession(null);p.log("info",p.name+": the active layer or document changed. No geometry changed.");}return;}
+      if(emptyCancel&&input.kind==="finish"){
+        draft.hoverInvalid?.();void native?.retire();p.setSession(null);return;
+      }
       const rebased=draft.points.length?{draft,context}:rebaseFirst(draft,source?.session===mode?source.pane??p.readPane?.():p.readPane?.());
       if(!rebased){p.log("info",draft.prompt);return;}
       const next=rebased.draft.step(input);
       if("error" in next){p.log("info",next.error);return;}
       if(!("command" in next)&&!("prepareRequest" in next)){
         context=rebased.context;
-        if(!draft.points.length&&!next.points.length&&input.kind!=="point")prePointOptions.push(input);
+        if(!draft.rebaseEmpty&&!draft.points.length&&!next.points.length&&input.kind!=="point")prePointOptions.push(input);
         if(native){submitting=true;await native.retire();submitting=false;if(!usable())return;}
         present(next);return;
       }
@@ -136,7 +146,12 @@ export function startExactPointCommandV2(definition:ExactPointDefinitionV2,p:Poi
       try {
         if(native)await native.retire();
         if(p.session()!==mode||!sourceStillCurrent())return;
-        const owner=p.operation.active()??await p.operation.ensure(()=>p.session()===mode&&sourceStillCurrent()&&p.eligible());
+        const canOpen=()=>p.session()===mode&&sourceStillCurrent()&&p.eligible();
+        // Only warmup is known not to have sent a document request. If it
+        // fails, ensure opens once on a fresh worker; never retry open/edit.
+        const existing=p.operation.active();
+        if(!existing&&p.operation.warmup)await p.operation.warmup().catch(()=>{});
+        const owner=existing??await p.operation.ensure(canOpen);
         const lease=p.operation.current();
         if(p.session()!==mode||!sourceStillCurrent())return;
         if(!owner||owner!==p.operation.active()||!lease){
@@ -169,6 +184,7 @@ export function startExactPointCommandV2(definition:ExactPointDefinitionV2,p:Poi
       }finally{submitting=false;if(p.session()===mode&&sourceStillCurrent())native=makeNative();}
     }
     p.setSession(mode);
+    draft.prepareAccepted?.(()=>p.repaintPreview?.(),usable);
     p.log("info",draft.prompt);
   }
   present(initial);

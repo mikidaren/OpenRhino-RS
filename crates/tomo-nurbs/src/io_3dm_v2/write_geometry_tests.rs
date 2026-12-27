@@ -38,6 +38,22 @@ fn curve(g: Curve3D, unit: u32) -> Curve3D {
 }
 
 #[test]
+fn native_iso_tags_classify_real_skew_plane_trims_without_changing_geometry(){
+    use crate::brep::v2::SurfaceDomain;
+    let skew=SurfaceDomain{u:ParameterRange{min:-0.8739937374806561,max:3.1657496811354244},
+        v:ParameterRange{min:0.,max:4.681645887845223}};
+    // Real Scale1D+ChamferEdge cap trace: one endpoint residual 3.47e-18.
+    let a=Vec3::new(0.20000000000000004,3.469446951953614e-18,0.);
+    let b=Vec3::new(3.004001404494074,0.,0.);
+    assert_eq!(iso_tag(a,b,skew),4);
+    assert_eq!(iso_tag(b,a,skew),4);
+    let rim=SurfaceDomain{u:ParameterRange{min:0.20000000000000004,max:3.8},v:ParameterRange{min:0.2,max:2.8}};
+    assert_eq!(iso_tag(Vec3::new(0.20000000000000018,2.8,0.),Vec3::new(0.20000000000000004,0.2,0.),rim),3);
+    assert_eq!(iso_tag(Vec3::new(1.,1.,0.),Vec3::new(3.,1.+1e-16,0.),rim),2);
+    assert_eq!(iso_tag(Vec3::new(1.,1.,0.),Vec3::new(3.,1.01,0.),rim),0);
+}
+
+#[test]
 fn native_analytic_classes_preserve_line_arc_circle_without_refitting() {
     let f = Plane::xy();
     for native in [

@@ -357,3 +357,181 @@ fn h3_three_stationary_supports_thin_shell_actual_topology_and_step() {
     disconnected.reverse();
     assert!(shell_openings(&b, &disconnected, 0.125, T).is_err());
 }
+
+#[test]
+fn engineering_shell_decimal_rotation_and_scale1d_keeps_real_rims_and_cavity() {
+    use crate::brep::v2::{
+        command::{EntityIdV2, KernelCommandV2},
+        fillet::shell_offset::shell_solid,
+        session::KernelSessionV2,
+    };
+    let d = 0.15;
+    for skew in [false, true] {
+        let (s, c) = 30_f64.to_radians().sin_cos();
+        let mut source = block();
+        source.placement = RigidPlacement::try_from(Plane {
+            origin: Vec3::new(0.15, 0.23, 0.),
+            x_axis: Vec3::new(c, s, 0.),
+            y_axis: Vec3::new(-s, c, 0.),
+            normal: Vec3::unit_z(),
+        })
+        .unwrap();
+        let top = select(&source, Vec3::unit_z());
+        let bottom = select(&source, -Vec3::unit_z());
+        let front = select(&source, -Vec3::unit_y());
+        let right = select(&source, Vec3::unit_x());
+        let mut live = KernelSessionV2::new("engineering-shell").unwrap();
+        live.execute(KernelCommandV2::ImportBrep {
+            archive: serde_json::to_string(&source).unwrap(),
+        })
+        .unwrap();
+        if skew {
+            live.execute(serde_json::from_value(serde_json::json!({
+                "type": "transform_batch",
+                "targets": [{"kind":"entity","id":source.id.0}],
+                "transform": {"kind":"scale_axis","world_pivot":{"x":0.15,"y":0.23,"z":0.},"world_axis":{"x":1.,"y":0.,"z":0.},"factor":1.25}
+            })).unwrap()).unwrap();
+        }
+        let b = live.body(&EntityIdV2(source.id.0.clone())).unwrap();
+        let nfront = normal(b.faces.iter().find(|f| f.id == front).unwrap(), OP).unwrap();
+        let nright = normal(b.faces.iter().find(|f| f.id == right).unwrap(), OP).unwrap();
+        if skew {
+            assert!(
+                nfront.dot(nright).abs() > 1e-3,
+                "real nonorthogonal Scale1D incidence"
+            );
+        }
+        let original_volume = measure(b).unwrap().volume;
+        for open in [
+            vec![],
+            vec![top.clone()],
+            vec![top.clone(), bottom.clone()],
+            vec![top.clone(), front.clone()],
+            vec![top.clone(), front.clone(), right.clone()],
+            vec![front.clone(), right.clone()],
+        ] {
+            let mut ratio = 1.;
+            // Independent parallelepiped support-distance volume formula:
+            // fixed orientation, inner volume scales along each of three
+            // oblique directions by its fractional retained slab depth.
+            for id in [&top, &front, &right] {
+                let f = b.faces.iter().find(|f| &f.id == id).unwrap();
+                let n = normal(f, OP).unwrap();
+                let opp = b
+                    .faces
+                    .iter()
+                    .find(|q| normal(q, OP).unwrap().dot(n) < -1. + 1e-9)
+                    .unwrap();
+                let depth = (frame(f, OP).unwrap().origin - frame(opp, OP).unwrap().origin)
+                    .dot(n)
+                    .abs();
+                let shifted =
+                    usize::from(!open.contains(id)) + usize::from(!open.contains(&opp.id));
+                ratio *= 1. - (shifted as f64) * d / depth;
+            }
+            let cut = if open.is_empty() {
+                shell_solid(b, ShellId("engineering-cavity".into()), d, T)
+            } else {
+                shell_openings(b, &open, d, T)
+            };
+            let r = cut.unwrap_or_else(|e| panic!("skew={skew} openings={open:?}: {e:?}"));
+            let out = &r.body;
+            validate::validate(out, T).unwrap();
+            twin_check(out);
+            near(measure(out).unwrap().volume, original_volume * (1. - ratio));
+            assert_eq!(out.placement, b.placement);
+            assert_eq!(out.shells.len(), if open.is_empty() { 2 } else { 1 });
+            let mut saved = KernelSessionV2::new("shell-saved").unwrap();
+            saved
+                .execute(KernelCommandV2::ImportBrep {
+                    archive: serde_json::to_string(out).unwrap(),
+                })
+                .unwrap();
+            let bytes = saved.export_checkpoint_json().unwrap();
+            let cold = KernelSessionV2::import_checkpoint_json("shell-cold", &bytes).unwrap();
+            assert_eq!(cold.body(&EntityIdV2(out.id.0.clone())).unwrap(), out);
+            assert_eq!(cold.export_checkpoint_json().unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
+fn concave_l_stock_sealed_and_shared_apertures_actual_volume_and_cold_open() {
+    use crate::brep::v2::{
+        command::{EntityIdV2, KernelCommandV2},
+        fillet::shell_offset::shell_solid,
+        session::KernelSessionV2,
+    };
+    let xy = [[0., 0.], [6., 0.], [6., 2.], [2., 2.], [2., 5.], [0., 5.]];
+    let mut b = create_extrude_profile(
+        BodyId("l-shell".into()),
+        &PlanarProfile {
+            frame: Plane::xy(),
+            outer: segments_fixture(&xy),
+            holes: vec![],
+        },
+        Vec3::new(0., 0., 3.),
+        T,
+    )
+    .unwrap();
+    let (s, c) = 30_f64.to_radians().sin_cos();
+    b.placement = RigidPlacement::try_from(Plane {
+        origin: Vec3::new(0.15, 0.23, 0.),
+        x_axis: Vec3::new(c, s, 0.),
+        y_axis: Vec3::new(-s, c, 0.),
+        normal: Vec3::unit_z(),
+    })
+    .unwrap();
+    let top = select(&b, Vec3::unit_z());
+    let bottom = select(&b, -Vec3::unit_z());
+    // IDs distinguish the finite side of the lower bar from the parallel
+    // reentrant side. No selection by infinite supporting plane.
+    let south = FaceId("side:0:0".into());
+    let east = FaceId("side:0:1".into());
+    for d in [0.15, 0.25] {
+        let full = (6. - 2. * d) * (2. - 2. * d) + (2. - 2. * d) * 3.;
+        let south_open = (6. - 2. * d) * (2. - d) + (2. - 2. * d) * 3.;
+        for (open, expected) in [
+            (vec![], 54. - full * (3. - 2. * d)),
+            (vec![top.clone()], 54. - full * (3. - d)),
+            (vec![top.clone(), bottom.clone()], 54. - full * 3.),
+            (
+                vec![top.clone(), south.clone()],
+                54. - south_open * (3. - d),
+            ),
+            (
+                vec![top.clone(), south.clone(), east.clone()],
+                54. - (south_open + d * (2. - d)) * (3. - d),
+            ),
+        ] {
+            let r = if open.is_empty() {
+                shell_solid(&b, ShellId("l-void".into()), d, T)
+            } else {
+                shell_openings(&b, &open, d, T)
+            }
+            .unwrap();
+            let out = &r.body;
+            validate::validate(out, T).unwrap();
+            twin_check(out);
+            near(measure(out).unwrap().volume, expected);
+            assert_eq!(out.shells.len(), if open.is_empty() { 2 } else { 1 });
+            assert_eq!(out.placement, b.placement);
+            let mut live = KernelSessionV2::new("l-shell-save").unwrap();
+            live.execute(KernelCommandV2::ImportBrep {
+                archive: serde_json::to_string(out).unwrap(),
+            })
+            .unwrap();
+            let file = live.export_checkpoint_json().unwrap();
+            let cold = KernelSessionV2::import_checkpoint_json("l-shell-cold", &file).unwrap();
+            assert_eq!(cold.body(&EntityIdV2(out.id.0.clone())).unwrap(), out);
+            assert_eq!(cold.export_checkpoint_json().unwrap(), file);
+        }
+    }
+}
+
+fn segments_fixture(xy: &[[f64; 2]]) -> Vec<ProfileSegment> {
+    xy.iter()
+        .zip(xy.iter().cycle().skip(1))
+        .map(|(&start, &end)| ProfileSegment::Line { start, end })
+        .collect()
+}

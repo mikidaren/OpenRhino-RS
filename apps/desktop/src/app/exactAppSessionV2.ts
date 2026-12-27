@@ -8,6 +8,7 @@ import {isExactCurveV2,exactCurveV2Prompt,prepareExactCurveV2,type ExactCurveNam
 import {exactStepSchemaV2} from "./exactStepSchemaV2";
 import {exactBodyDownloadGuardV2,exactCurveReadGuardV2} from "./exactSelectionReadGuardV2";
 import {prepareExactBooleanV2} from "./exactBooleanV2";
+import {isOrderedBooleanNameV2} from "./orderedBooleanV2";
 import type { SketchPullV2Lease,SketchPullV2Receipt } from "../viewport/sketchPullInput";
 import { exactPrimitiveV2Command,parseExactPrimitiveV2,type ExactPrimitiveFrameV2,type ExactPrimitiveIntentV2,type ExactPrimitiveNameV2 } from "./exactPrimitiveV2";
 import { exactEditV2Command,type ExactEditIntentV2,type ExactEditTargetV2 } from "./exactEditV2";
@@ -405,7 +406,13 @@ export async function executeExactAppCommandV2(
 ) {
   const locked=operation.locked(),bodyMeasure=name==="Area"||name==="Volume"||name==="MassProperties",distanceMeasure=name==="Distance",angleMeasure=name==="Angle",lengthMeasure=name==="Length";
   const cap=name==="Cap",planar=name==="PlanarSrf",analytic=(name==="ExtrudeCrv"||name==="Loft"||planar)&&/^\s*\{/.test(raw);
-  if(locked&&(["BooleanUnion","BooleanDifference","BooleanIntersection","BooleanSplit","CutOpening"].includes(name)||
+  // The interactive ordered driver owns native Boolean replacement authority.
+  // A direct/lower-level call must never execute a binary edit or return to legacy.
+  if(isOrderedBooleanNameV2(name)&&(locked||operation.active())){
+    report("info",name+": select exact solids in the viewport and confirm the native preview. No geometry changed.");
+    return true;
+  }
+  if(locked&&(name==="CutOpening"||
       (name==="Split"&&!raw.trim()&&selection?.intent==="body"&&selection.previous))){
     const owner=operation.active(), lease=operation.current(), authority=view?.editAuthority();
     const targets=selection?.previous&&view?[selection.previous,selection.pick].flatMap<ExactEditTargetV2>(p=>

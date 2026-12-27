@@ -11,8 +11,10 @@ mod lz;
 mod objects;
 mod sections;
 
+mod reference;
 #[cfg(test)]
 mod tests;
+pub use reference::*;
 
 use std::collections::HashMap;
 
@@ -184,6 +186,12 @@ fn expand_entity_bounds(
 
 /// Parse a binary `.dwg` file directly into a shared [`CadDocument`].
 pub fn parse_dwg_bytes(bytes: &[u8]) -> Result<CadDocument, CadError> {
+    parse_dwg_internal(bytes, false).map(|(document, _)| document)
+}
+fn parse_dwg_internal(
+    bytes: &[u8],
+    collect_source_curves: bool,
+) -> Result<(CadDocument, Vec<DwgSourceCurveRow>), CadError> {
     if bytes.len() < 6 {
         return Err(CadError::InvalidDxf("truncated DWG file".into()));
     }
@@ -204,6 +212,7 @@ pub fn parse_dwg_bytes(bytes: &[u8]) -> Result<CadDocument, CadError> {
         &classes,
         &handle_rows,
         &unpacked.objects,
+        collect_source_curves,
     );
 
     let mut bounds = CadBounds::default();
@@ -215,19 +224,22 @@ pub fn parse_dwg_bytes(bytes: &[u8]) -> Result<CadDocument, CadError> {
     warnings.append(&mut handle_warnings);
     warnings.extend(decoded.warnings);
 
-    Ok(CadDocument {
-        acad_version: unpacked.version_code.to_string(),
-        units: header_info.units,
-        layers: decoded.layers,
-        blocks: decoded.blocks,
-        entities: decoded.entities,
-        bounds,
-        warnings,
-        annotations: Vec::new(),
-        groups: decoded.groups,
-        codepage: unpacked.codepage,
-        dim_scale_factor: header_info.dim_scale_factor,
-        dim_post: header_info.dim_post,
-        measurement: header_info.measurement,
-    })
+    Ok((
+        CadDocument {
+            acad_version: unpacked.version_code.to_string(),
+            units: header_info.units,
+            layers: decoded.layers,
+            blocks: decoded.blocks,
+            entities: decoded.entities,
+            bounds,
+            warnings,
+            annotations: Vec::new(),
+            groups: decoded.groups,
+            codepage: unpacked.codepage,
+            dim_scale_factor: header_info.dim_scale_factor,
+            dim_post: header_info.dim_post,
+            measurement: header_info.measurement,
+        },
+        decoded.source_curves,
+    ))
 }

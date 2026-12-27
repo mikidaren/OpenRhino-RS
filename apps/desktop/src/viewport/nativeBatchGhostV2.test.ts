@@ -44,4 +44,36 @@ describe("native multi-output overlay",()=>{
     d.sync(undefined,{...view,revision:5});expect(d.group.getObjectByName("exact-native-batch-preview")).toBeUndefined();
     d.dispose();
   });
+
+  it("draws Trim survivors and a complete removal without hiding either source from physical re-picks",()=>{
+    const identity={origin:p(0,0,0),x_axis:p(1,0,0),y_axis:p(0,1,0),normal:p(0,0,1)};
+    const source={entityId:"source",representation:"line" as const,placement:identity,positions:[[-4,0,0],[4,0,0]] as const};
+    const cutter={...source,entityId:"cutter",positions:[[2,-3,0],[2,3,0]] as const};
+    const frame={...view,curveCaches:[source,cutter]};
+    const d=new KernelReadDisplay();d.sync(undefined,frame);
+    const [original,knife]=d.group.children.filter(x=>x instanceof THREE.Line) as THREE.Line<THREE.BufferGeometry,THREE.LineBasicMaterial>[];
+    const resting=original.material;
+    const camera=new THREE.OrthographicCamera(-5,5,5,-5,.1,100);
+    camera.position.set(0,0,10);camera.lookAt(0,0,0);camera.updateMatrixWorld();
+    const ray=new THREE.Raycaster();ray.setFromCamera(new THREE.Vector2(-.6,0),camera);
+    const previous=d.pickExactCurveV2(frame,()=>frame,ray,camera,[],true,.15)?.pick;
+    expect(previous?.entityId).toBe("source");
+    const gone={lease:frame,trimSources:["source"],bodies:[],curves:[],points:[]};
+    d.setNativeBatchGhost(frame,{...gone,curves:[{...source,entityId:"survivor",positions:[[2,0,0],[4,0,0]]}]});
+    expect(d.group.getObjectByName("preview-curve:survivor")).toBeDefined();
+    expect(original.material.colorWrite).toBe(false);
+    expect(knife.material.colorWrite).toBe(true);
+    d.setNativeBatchGhost(frame,gone);
+    expect(d.group.getObjectByName("preview-curve:survivor")).toBeUndefined();
+    expect(original.material.colorWrite).toBe(false);
+    expect(d.ownsExactCurvePickV2(frame,()=>frame,previous)).toBe(true);
+    expect(d.pickExactCurveV2(frame,()=>frame,ray,camera,[],true,.15)?.pick?.entityId).toBe("source");
+    d.setExactCurveHighlightV2(frame,()=>frame,previous);
+    expect(original.material.colorWrite).toBe(false);
+    d.setNativeBatchGhost(frame);
+    expect(original.material.colorWrite).toBe(true);
+    d.setExactCurveHighlightV2();
+    expect(original.material).toBe(resting);
+    d.dispose();
+  });
 });

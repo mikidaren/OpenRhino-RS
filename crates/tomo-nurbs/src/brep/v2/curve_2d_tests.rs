@@ -57,14 +57,49 @@ fn curve2d_offset_preserves_line_circle_arc_and_orientation() {
         Err(BrepV2Error::UnsupportedDegeneracy { .. })
     ));
     assert!(matches!(
-        offset_curve_2d(line([0., 0.], [1., 1.]), 1.),
-        Err(BrepV2Error::UnsupportedGeometry { .. })
-    ));
-    assert!(matches!(
         offset_curve_2d(line([0., 1e12], [1., 1e12]), 0.01),
         Err(BrepV2Error::UnsupportedGeometry { .. })
     ));
     assert!(offset_curve_2d(east, f64::NAN).is_err());
+}
+
+#[test]
+fn curve2d_line_offset_preserves_parallel_support_and_signed_metric_distance() {
+    for (start, end) in [([0., 0.], [1., 1.]), ([12.25, -18.5], [15.25, -16.5])] {
+        let (dx, dy): (f64, f64) = (end[0] - start[0], end[1] - start[1]);
+        let length = dx.hypot(dy);
+        for distance in [-1., 1.] {
+            let Curve2D::Line { start: a, end: b } =
+                offset_curve_2d(line(start, end), distance).unwrap()
+            else {
+                panic!("a translated support must remain an analytic line");
+            };
+            for (p, q) in [(start, a), (end, b)] {
+                let (x, y) = (q[0] - p[0], q[1] - p[1]);
+                assert!(((dx * y - dy * x) / length - distance).abs() < 1e-12);
+                assert!(((dx * x + dy * y) / length).abs() < 1e-12);
+            }
+            assert!(((b[0] - a[0]) - dx).abs() < 1e-12);
+            assert!(((b[1] - a[1]) - dy).abs() < 1e-12);
+        }
+    }
+}
+
+#[test]
+fn curve2d_line_edits_respect_actual_large_coordinate_resolution() {
+    let rail = line([1e12, 1e12], [1e12 + 1., 1e12]);
+    assert_eq!(
+        offset_curve_2d(rail, 0.125).unwrap(),
+        line([1e12, 1e12 + 0.125], [1e12 + 1., 1e12 + 0.125])
+    );
+    assert_eq!(
+        trim_curve_2d(rail, 0.25, 1.).unwrap(),
+        line([1e12 + 0.25, 1e12], [1e12 + 1., 1e12])
+    );
+    assert!(matches!(
+        trim_curve_2d(rail, 0.01, 0.5),
+        Err(BrepV2Error::UnsupportedGeometry { .. })
+    ));
 }
 
 #[test]
@@ -98,7 +133,20 @@ fn curve2d_trim_retains_absolute_curve_phase_with_no_polyline_fallback() {
     );
     assert!(trim_curve_2d(disk, Q, Q).is_err());
     assert!(trim_curve_2d(arc, 0., TAU).is_err());
-    assert!(trim_curve_2d(line([0., 0.], [3., 0.]), 0.1, 0.5).is_err());
+    let Curve2D::Line { start, end } =
+        trim_curve_2d(line([0., 0.], [3., 0.]), 0.1, 0.5).unwrap()
+    else {
+        panic!("a trimmed line must remain analytic");
+    };
+    assert!((start[0] - 0.3).abs() < 1e-12);
+    assert_eq!(start[1], 0.);
+    assert_eq!(end, [1.5, 0.]);
+    let source = line([7., -2.], [-2., 6.]);
+    let Curve2D::Line { start, end } = trim_curve_2d(source, 0.1, 1.).unwrap() else {
+        panic!("fractional trim must preserve the directed line");
+    };
+    assert!((start[0] - 6.1).hypot(start[1] + 1.2) < 1e-12);
+    assert_eq!(end, [-2., 6.]);
     assert_eq!(
         trim_curve_2d(line([0., 0.], [3., 1.]), 0.25, 0.5).unwrap(),
         line([0.75, 0.25], [1.5, 0.5])
@@ -106,6 +154,12 @@ fn curve2d_trim_retains_absolute_curve_phase_with_no_polyline_fallback() {
     assert_eq!(
         offset_curve_2d(line([0., 0.], [3., 4.]), 5.).unwrap(),
         line([-4., 3.], [-1., 7.])
+    );
+    // The exact 5–12–13 offset is also the result recorded by older
+    // authored journals. Rounded normal arithmetic alone can differ by one ULP.
+    assert_eq!(
+        offset_curve_2d(line([0., 0.], [5., 12.]), 13.).unwrap(),
+        line([-12., 5.], [-7., 17.])
     );
 }
 
@@ -244,7 +298,6 @@ fn curve2d_boolean_rectangles_and_mixed_strict_nesting() {
         curve_boolean_2d(&a, &c, Intersection).unwrap()[0].outer,
         rect([6., 0.], [8., 1.])
     );
-    assert!(curve_boolean_2d(&a, &c, Union).is_err());
     let inside = [circle([4., 2.], 1., F)];
     let cut = curve_boolean_2d(&a, &inside, Difference).unwrap();
     assert_eq!(cut[0].holes, [vec![inside[0].reversed()]]);
@@ -256,6 +309,61 @@ fn curve2d_boolean_rectangles_and_mixed_strict_nesting() {
     assert!(curve_boolean_2d(&a, &rect([8., 0.], [10., 4.]), Union).is_err());
     let arc = trim_curve_2d(inside[0], 0., PI).unwrap();
     assert!(curve_boolean_2d(&a, &[arc, line([3., 2.], [5., 2.])], Union).is_err());
+}
+
+#[test]
+fn curve2d_boolean_crossing_rectangles_keep_concave_exact_boundaries() {
+    use CurveBoolean2D::*;
+    let left = rect([10., -5.], [18., -1.]);
+    let right = rect([16., -6.], [19., -4.]);
+    let check = |operation, vertices: &[[f64; 2]]| {
+        let regions = curve_boolean_2d(&left, &right, operation).unwrap();
+        assert_eq!(regions.len(), 1);
+        assert!(regions[0].holes.is_empty());
+        let expected = vertices
+            .iter()
+            .zip(vertices.iter().cycle().skip(1))
+            .map(|(&start, &end)| Curve2D::Line { start, end })
+            .collect::<Vec<_>>();
+        assert_eq!(regions[0].outer, expected);
+        join_curves_2d(&regions[0].outer, true).unwrap();
+    };
+    check(
+        Union,
+        &[
+            [10., -5.],
+            [16., -5.],
+            [16., -6.],
+            [19., -6.],
+            [19., -4.],
+            [18., -4.],
+            [18., -1.],
+            [10., -1.],
+        ],
+    );
+    check(
+        Difference,
+        &[
+            [10., -5.],
+            [16., -5.],
+            [16., -4.],
+            [18., -4.],
+            [18., -1.],
+            [10., -1.],
+        ],
+    );
+}
+
+#[test]
+fn curve2d_boolean_crossing_rectangle_difference_keeps_both_separated_parts() {
+    let left = rect([0., 0.], [8., 4.]);
+    let separator = rect([2., -2.], [6., 5.]);
+    let regions = curve_boolean_2d(&left, &separator, CurveBoolean2D::Difference).unwrap();
+    assert_eq!(
+        regions.iter().map(|r| &r.outer).collect::<Vec<_>>(),
+        [&rect([0., 0.], [2., 4.]), &rect([6., 0.], [8., 4.])],
+    );
+    assert!(regions.iter().all(|r| r.holes.is_empty()));
 }
 
 fn weighted(x: f64, y: f64, weight: f64) -> WeightedUv {

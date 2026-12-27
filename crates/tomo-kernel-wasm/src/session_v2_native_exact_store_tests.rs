@@ -635,3 +635,38 @@ fn native_exact_store_preserves_ifc_source_and_rejects_nonblank_project() {
         .pin_native_document_revision(DOC, 0)
         .is_some());
 }
+
+// A real large native checkpoint must remain an ordinary managed project,
+// not just a successful one-off registry read. Local source never enters git.
+#[test]
+#[ignore = "requires a local large native checkpoint and fresh store output"]
+fn actual_large_native_managed_save_and_cold_reopen() {
+    let start=std::time::Instant::now();
+    let source=std::env::var_os("TOMO_LARGE_NATIVE_DISPLAY_CP").expect("checkpoint path");
+    let root_out=PathBuf::from(std::env::var_os("TOMO_LARGE_NATIVE_STORE_OUT").expect("fresh store output"));
+    assert!(!root_out.exists());
+    let raw=fs::read_to_string(&source).unwrap();
+    let mut registry=KernelDocumentRegistryV2::default();
+    let stage=json!({"protocolVersion":2,"documentId":"large-managed-source","op":"stage_open","archive":raw}).to_string();
+    let opened:Value=serde_json::from_str(&run_session_command_v2(&mut registry,&stage)).unwrap();
+    drop(stage);
+    assert_eq!(opened["ok"],true);
+    let rev=opened["revision"].as_u64().unwrap();
+    let root=NativeExactProjectRoot::from_trusted_app_data_dir(&root_out).unwrap();
+    let id=NativeExactProjectId::generate();
+    let saved=root.create_live(&registry,&id,"large-managed-source",rev,META);
+    let (_file,_binding)=saved.expect("actual managed project save");
+    let file=root.0.join(id.filename());
+    let bytes=fs::metadata(&file).unwrap().len();
+    assert!(bytes>128*1024*1024);
+    let save_elapsed=start.elapsed().as_secs_f64();
+    drop(registry);
+    let reopen=std::time::Instant::now();
+    let mut cold=KernelDocumentRegistryV2::default();
+    root.reopen(&mut cold,&id,"large-managed-cold").expect("cold reopen saved project");
+    let session=cold.open.get("large-managed-cold").unwrap();
+    assert_eq!(session.session().revision(),rev);
+    assert_eq!(session.checkpoint().unwrap(),raw);
+    assert_eq!(fs::read_to_string(&source).unwrap(),raw);
+    println!("actual managed save raw_bytes={} file_bytes={bytes} revision={rev} save_elapsed={save_elapsed:.3}s cold_reopen_elapsed={:.3}s source_unchanged=true path={}",raw.len(),reopen.elapsed().as_secs_f64(),file.display());
+}

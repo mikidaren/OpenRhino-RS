@@ -247,6 +247,55 @@ fn intersection_delta(equations: [(Vec3, f64); 3], op: &'static str) -> R<Vec3> 
     Ok(delta)
 }
 
+/// Uniform material offsets may encounter authored partitions with
+/// redundant coplanar owners (rank one), subdivided edges (rank two), or
+/// more than three supports at a polyhedral corner. Solve an independent
+/// basis, retaining tangential coordinates where unconstrained, then check
+/// every original owned equation in the caller. This is not a least-squares
+/// approximation of inconsistent constraints.
+fn offset_incidence_delta(eq: &[(Vec3, f64)], op: &'static str) -> R<Vec3> {
+    let Some(&(first, h)) = eq.first() else {
+        return Err(unstable(op, "vertex has no material support"));
+    };
+    let mut pair = None;
+    let mut area = 0.;
+    for (i, (a, _)) in eq.iter().enumerate() {
+        for (j, (b, _)) in eq.iter().enumerate().skip(i + 1) {
+            let size = cross(*a, *b).length();
+            if size > area {
+                area = size;
+                pair = Some((i, j));
+            }
+        }
+    }
+    if area <= 64. * f64::EPSILON {
+        return Ok(first * (h / dot(first, first)));
+    }
+    let (i, j) = pair.unwrap();
+    let (a, u) = eq[i];
+    let (b, v) = eq[j];
+    let ab = cross(a, b);
+    let mut third = None;
+    let mut det = 0.;
+    for (k, (c, _)) in eq.iter().enumerate() {
+        let q = dot(ab, *c).abs();
+        if q > det {
+            det = q;
+            third = Some(k);
+        }
+    }
+    if det > 64. * f64::EPSILON {
+        return intersection_delta([eq[i], eq[j], eq[third.unwrap()]], op);
+    }
+    // Minimum displacement satisfying two independent normal equations.
+    // Cross-product form avoids subtracting nearly equal Gram entries.
+    let d = (cross(b, ab) * u + cross(ab, a) * v) * (1. / dot(ab, ab));
+    if !finite(d) {
+        return Err(unstable(op, "incident support displacement is not finite"));
+    }
+    Ok(d)
+}
+
 fn projected(frame: Plane, p: Vec3, tolerance: f64, op: &'static str) -> R<[f64; 2]> {
     let d = p - frame.origin;
     let uv = [dot(d, frame.x_axis), dot(d, frame.y_axis)];
@@ -272,23 +321,66 @@ pub(super) fn displaced_supports(
     t: f64,
     op: &'static str,
 ) -> R<EditedBody> {
+    displaced_supports_impl(
+        original,
+        graph,
+        shifts,
+        rigid_targets,
+        displacement,
+        t,
+        op,
+        false,
+    )
+}
+
+/// General rank-aware support solve for whole-material offset only. Other
+/// direct edits continue to require their existing strict trihedral stars.
+pub(super) fn displaced_material_supports(
+    original: &BrepBodyV2,
+    graph: &Graph,
+    shifts: &BTreeMap<FaceId, f64>,
+    t: f64,
+    op: &'static str,
+) -> R<EditedBody> {
+    displaced_supports_impl(
+        original,
+        graph,
+        shifts,
+        &BTreeSet::new(),
+        Vec3::zero(),
+        t,
+        op,
+        true,
+    )
+}
+
+fn displaced_supports_impl(
+    original: &BrepBodyV2,
+    graph: &Graph,
+    shifts: &BTreeMap<FaceId, f64>,
+    rigid_targets: &BTreeSet<VertexId>,
+    displacement: Vec3,
+    t: f64,
+    op: &'static str,
+    material_offset: bool,
+) -> R<EditedBody> {
     let mut body = original.clone();
     let mut moved = BTreeSet::new();
     for (id, star) in &graph.vertex_faces {
         if !star.iter().any(|f| shifts.contains_key(f)) {
             continue;
         }
-        if star.len() != 3 {
+        if !material_offset && star.len() != 3 {
             return Err(unsupported(
                 op,
                 "affected vertices require exactly three distinct incident plane owners",
             ));
         }
-        let mut eq = [(Vec3::zero(), 0.); 3];
+        let mut eq = Vec::with_capacity(star.len());
         let vi = graph.vertices[id];
         let p = original.vertices[vi].position;
         // FaceId order determines the arithmetic, not source row order.
-        for (k, fid) in star.iter().enumerate() {
+        for fid in star {
             let f = frame(&original.faces[graph.faces[fid]], op)?;
             if !dot_matches(p - f.origin, f.normal, 0., t) {
                 return Err(unstable(
@@ -296,12 +388,24 @@ pub(super) fn displaced_supports(
                     "cannot certify vertex incidence on an authored plane",
                 ));
             }
-            eq[k] = (f.normal, shifts.get(fid).copied().unwrap_or(0.));
+            eq.push((f.normal, shifts.get(fid).copied().unwrap_or(0.)));
         }
 
         // Solve for displacement relative to the authored vertex; no
         // world-origin rebase, projection of old geometry, or snapping.
-        let q = p + intersection_delta(eq, op)?;
+        let delta = if material_offset {
+            // Preserve the original arithmetic for the usual well-conditioned
+            // trihedral case, but support genuine lower-rank coplanar owners
+            // and overdetermined compatible corner stars.
+            match eq.as_slice() {
+                [a, b, c] => intersection_delta([*a, *b, *c], op)
+                    .or_else(|_| offset_incidence_delta(&eq, op))?,
+                _ => offset_incidence_delta(&eq, op)?,
+            }
+        } else {
+            intersection_delta([eq[0], eq[1], eq[2]], op)?
+        };
+        let q = p + delta;
         let actual = q - p;
         if !finite(q) || !eq.iter().all(|&(n, h)| dot_matches(actual, n, h, t)) {
             return Err(unstable(
@@ -537,6 +641,11 @@ pub fn move_edge(
         MOVE_EDGE,
     )
 }
+
+#[path="edit_cap_all.rs"]
+mod cap_all;
+pub use cap_all::cap_all_planar_openings;
+pub(super) use cap_all::{close_analytic_open,bezier_prism_candidate,certified_bezier_prism,BezierPrismProof,BezierPrismSpan};
 
 const CAP: &str = "cap";
 
@@ -779,6 +888,16 @@ pub fn cap(
     new_face: FaceId,
     tolerance: f64,
 ) -> R<EditedBody> {
+    cap_with_section_plane(body, free_edge, new_face, tolerance, None)
+}
+
+fn cap_with_section_plane(
+    body: &BrepBodyV2,
+    free_edge: &EdgeId,
+    new_face: FaceId,
+    tolerance: f64,
+    section_plane: Option<Plane>,
+) -> R<EditedBody> {
     let g = Graph::build(body, tolerance)?;
     g.edge(free_edge)?;
     if !matches!(body.shells.as_slice(), [s] if s.kind == ShellKind::Open)
@@ -823,7 +942,22 @@ pub fn cap(
             body.vertices[g.vertices[a]].position
         })
         .collect::<Vec<_>>();
-    let (frame, uv, domain) = cap_chart(&points, tolerance)?;
+    let (frame, uv, domain) = if let Some(frame) = section_plane {
+        // The bevel already owns a mathematical support plane. Its shared
+        // line/plane intersections have been certified against that plane.
+        // Preserve the actual vertices and project only the cap chart.
+        let uv = points.iter().map(|&p| projected(frame,p,tolerance,CAP)).collect::<R<Vec<_>>>()?;
+        let area: f64 = uv.iter().zip(uv.iter().cycle().skip(1))
+            .map(|(a,b)| a[0]*b[1]-b[0]*a[1]).sum();
+        if !area.is_finite() || area <= 0. {
+            return Err(unstable(CAP,"bevel section does not wind positively"));
+        }
+        let ranges = [0,1].map(|k| ParameterRange {
+            min:uv.iter().map(|u|u[k]).fold(f64::INFINITY,f64::min),
+            max:uv.iter().map(|u|u[k]).fold(f64::NEG_INFINITY,f64::max),
+        });
+        (frame,uv,SurfaceDomain{u:ranges[0],v:ranges[1]})
+    } else { cap_chart(&points, tolerance)? };
     let caps = (0..cycle.len())
         .map(|i| CoedgeId(format!("{}/cap-use/{i}", new_face.0)))
         .collect::<Vec<_>>();
@@ -1269,6 +1403,7 @@ fn clip_half(
     section: &FaceId,
     t: f64,
     on: Option<&BTreeSet<VertexId>>,
+    section_plane: Option<Plane>,
 ) -> R<BrepBodyV2> {
     let vs: BTreeMap<_, _> = source
         .vertices
@@ -1431,7 +1566,7 @@ fn clip_half(
         .ok_or_else(|| unsupported(SPLIT, "no closed section cycle"))?;
     // The proven cap adds only new section use records and checks positive
     // volume, closure, connectedness and the output analytic geometry.
-    Ok(cap(&out, seed, section.clone(), t)?.body)
+    Ok(cap_with_section_plane(&out, seed, section.clone(), t, section_plane)?.body)
 }
 
 fn split_lineage(
@@ -1592,6 +1727,7 @@ pub fn split_plane(
         &section_face,
         tolerance,
         None,
+        None,
     )?;
     let positive = clip_half(
         body,
@@ -1601,6 +1737,7 @@ pub fn split_plane(
         &crossings,
         &section_face,
         tolerance,
+        None,
         None,
     )?;
     let evolution = split_lineage(body, &negative, &positive);
@@ -1752,7 +1889,70 @@ pub(super) fn clip_convex_owned_plane_allow_exact_contact(
         &section,
         t,
         Some(&on),
+        None,
     )
+}
+
+/// Engineering feature only: clip an owned convex bevel against its
+/// original support plane, with 1e-9-scale metric incidence. The strict
+/// split and CAP protocols above retain their exact determinant contracts.
+pub(super) fn clip_convex_owned_bevel(body: &BrepBodyV2, cut: Plane, section: FaceId, t: f64) -> R<BrepBodyV2> {
+    let g = Graph::build(body,t)?;
+    RigidPlacement::try_from(cut)?;
+    convex_shell(body,&g,t)?;
+    if section.0.trim().is_empty() || g.faces.contains_key(&section)
+        || g.loops.contains_key(&LoopId(format!("{}/cap-loop",section.0))) {
+        return Err(parameter("section_face","fresh nonempty bevel face required"));
+    }
+    let mut on=BTreeSet::new();
+    let mut kept=BTreeSet::new();
+    let mut distances=BTreeMap::new();
+    let mut positive=false;
+    let mut negative=false;
+    for v in &body.vertices {
+        let delta=v.position-cut.origin;
+        let d=dot(delta,cut.normal);
+        if !d.is_finite() {return Err(unstable(SPLIT,"non-finite bevel incidence"));}
+        if dot_matches(delta,cut.normal,0.,t) {
+            on.insert(v.id.clone());
+            kept.insert(v.id.clone());
+            distances.insert(v.id.clone(),0.);
+        }else {
+            let d=split_signed(v.position,cut,t)?;
+            if d<0. {kept.insert(v.id.clone());negative=true;} else {positive=true;}
+            distances.insert(v.id.clone(),d);
+        }
+    }
+    if !positive || !negative {return Err(unsupported(SPLIT,"bevel does not separate positive material"));}
+    let mut crossings=BTreeMap::new();
+    for e in &body.edges {
+        let da=distances[&e.start];
+        let dz=distances[&e.end];
+        if da==0. || dz==0. || da.signum()==dz.signum() {continue;}
+        let a=body.vertices[g.vertices[&e.start]].position;
+        let z=body.vertices[g.vertices[&e.end]].position;
+        let dv=z-a;
+        let w=da/(da-dz);
+        if !w.is_finite() || !(0.<w && w<1.) {return Err(unstable(SPLIT,"invalid bevel crossing parameter"));}
+        let q=Vec3::new(dv.x.mul_add(w,a.x),dv.y.mul_add(w,a.y),dv.z.mul_add(w,a.z));
+        let axis=unit(dv).ok_or_else(||unstable(SPLIT,"collapsed bevel source line"))?;
+        let offset=q-a;
+        let line_residual=cross(offset,axis).length();
+        let roundoff=64.*f64::EPSILON * max_abs(a).max(max_abs(z)).max(max_abs(q));
+        if !finite(q) || !line_residual.is_finite() || line_residual+roundoff>t
+            || q.distance(a)<=t || q.distance(z)<=t || !dot_matches(q-cut.origin,cut.normal,0.,t) {
+            return Err(unstable(SPLIT,"bevel crossing cannot certify both owned supports"));
+        }
+        let id=VertexId(format!("{}/section-vertex/{}",section.0,e.id.0));
+        if g.vertices.contains_key(&id) {return Err(BrepV2Error::DuplicateId(TopologyId::Vertex(id)));}
+        on.insert(id.clone());
+        crossings.insert(e.id.clone(),Vertex{id,position:q});
+    }
+    for i in 0..body.edges.len()+crossings.len() {
+        let id=CoedgeId(format!("{}/cap-use/{i}",section.0));
+        if g.coedges.contains_key(&id) {return Err(BrepV2Error::DuplicateId(TopologyId::Coedge(id)));}
+    }
+    clip_half(body,&g,body.id.clone(),&kept,&crossings,&section,t,Some(&on),Some(cut))
 }
 
 #[cfg(test)]

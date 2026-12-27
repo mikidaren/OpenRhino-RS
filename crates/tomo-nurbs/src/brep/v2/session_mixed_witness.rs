@@ -14,13 +14,29 @@ pub(super) enum MixedOperation {
     Replacement {
         edit: ExactReplacementV2,
     },
+    SolidFeatureRows {
+        #[serde(deserialize_with="session_solid_features::read_feature_sources")]
+        sources: Vec<EntityIdV2>,
+    },
+    SolidBoolean {
+        #[serde(deserialize_with = "boolean_document::read_operands")]
+        writable: Vec<EntityIdV2>,
+        #[serde(deserialize_with = "boolean_document::read_operands")]
+        read_only: Vec<EntityIdV2>,
+    },
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct MixedWitness {
     pub(super) base_revision: u64,
     operation: MixedOperation,
+    // Old Explode witnesses can mention an ignored higher-degree curve.
+    // Replaying such a selection must not decompose it retroactively.
+    #[serde(default, skip_serializing_if = "is_false")]
+    rational_explode: bool,
 }
+
+fn is_false(value: &bool) -> bool { !*value }
 
 fn invalid(s: &str) -> KernelSessionErrorV2 {
     BrepV2Error::InvalidParameter {
@@ -36,7 +52,7 @@ impl MixedOperation {
                 // Reconstruct the same graph-owned corner and identity
                 // from the original command on cold open; no general
                 // relaxation of graph checkpoint geometry transitions.
-                matches!(edits.as_slice(), [KernelCurveEditV2::Fillet2dDirected { engineering:true, .. } | KernelCurveEditV2::Chamfer2d { .. }
+                matches!(edits.as_slice(), [KernelCurveEditV2::CurveBooleanRegions { layer: Some(_), .. } | KernelCurveEditV2::Fillet2dDirected { engineering:true, .. } | KernelCurveEditV2::Fillet2dDirected { retained_picks: Some(_), .. } | KernelCurveEditV2::Chamfer2d { .. }
                     | KernelCurveEditV2::Chamfer2dDirected { .. }])
                     || !edits.is_empty()
                     && edits.len() <= 256
@@ -49,17 +65,21 @@ impl MixedOperation {
                         )
                     })
             }
-            Self::Replacement { .. } => true,
+            Self::Replacement { .. } | Self::SolidBoolean { .. } | Self::SolidFeatureRows { .. } => true,
         }
     }
     fn apply(self, s: &KernelSessionV2) -> Result<Option<EntityEdit>> {
         match self {
             Self::CurveEdits { edits } => s.prepare_curve_edits(edits),
             Self::Replacement { edit } => s.prepare_exact_replacement(edit),
+            Self::SolidBoolean { .. } | Self::SolidFeatureRows { .. } =>
+                Err(invalid("solid topology witness only derives document rows")),
         }
     }
     fn work(&self) -> usize {
         match self {
+            Self::SolidBoolean { writable, read_only } => writable.len() + read_only.len(),
+            Self::SolidFeatureRows {sources}=>sources.len(),
             Self::CurveEdits { edits } => edits
                 .iter()
                 .map(|e| match e {
@@ -69,6 +89,8 @@ impl MixedOperation {
                         ..
                     } => (cutters.len() + 1) * (additional_picks.len() + 1),
                     KernelCurveEditV2::ExtendPicked { cutters, .. } => cutters.len() + 1,
+                    KernelCurveEditV2::CurveBooleanRegions { sources, picks, .. } =>
+                        sources.len().saturating_mul(sources.len()).saturating_add(picks.len()),
                     _ => 1,
                 })
                 .sum(),
@@ -88,7 +110,7 @@ impl MixedOperation {
                 edit: ExactReplacementV2::FilletCorners { sources, .. },
             } => sources.len().saturating_mul(256),
             Self::Replacement {
-                edit: ExactReplacementV2::CloseCurve { sources, .. },
+                edit: ExactReplacementV2::CloseCurve { sources, .. } | ExactReplacementV2::ExplodeCurves { sources, .. },
             } => sources.len().saturating_mul(4096),
             Self::Replacement {
                 edit: ExactReplacementV2::WireCut { targets, .. },
@@ -97,6 +119,21 @@ impl MixedOperation {
     }
 }
 impl MixedWitness {
+    pub(super) fn solid_boolean(base_revision: u64, writable: Vec<EntityIdV2>, read_only: Vec<EntityIdV2>) -> Self {
+        Self { base_revision, operation: MixedOperation::SolidBoolean { writable, read_only }, rational_explode: false }
+    }
+    pub(super) fn is_solid_boolean(&self) -> bool {
+        matches!(self.operation, MixedOperation::SolidBoolean { .. })
+    }
+    pub(super) fn solid_features(base_revision:u64,sources:Vec<EntityIdV2>)->Self{
+        Self{base_revision,operation:MixedOperation::SolidFeatureRows{sources},rational_explode:false}
+    }
+    pub(super) fn authors_topology_graph(&self)->bool{
+        self.is_solid_boolean()||matches!(self.operation,MixedOperation::SolidFeatureRows{..})
+    }
+    pub(super) fn can_receipt_graph_changes(&self) -> bool {
+        self.is_authored_corner() || self.authors_topology_graph()
+    }
     pub(super) fn bound_offset_source(&self) -> Option<(&EntityIdV2,&EntityIdV2)> {
         let MixedOperation::CurveEdits{edits}=&self.operation else {return None};
         match edits.as_slice(){
@@ -105,10 +142,17 @@ impl MixedWitness {
             _=>None,
         }
     }
+    // Authored drawable geometry previews and their document change receipts.
+    // A single Offset authenticates one inherited output row; Trim can instead
+    // leave only removals. CloseCrv and Split replace sources on their authored layers;
+    // Split never replaces the cutters. Explode replaces only the decomposed sources.
+    // BothSides keeps its separate paired lease witness.
     pub(super) fn is_authored_corner(&self) -> bool {
         matches!(&self.operation, MixedOperation::CurveEdits { edits }
-            if matches!(edits.as_slice(), [KernelCurveEditV2::Fillet2dDirected { engineering:true, .. } | KernelCurveEditV2::Chamfer2d { .. }
-                | KernelCurveEditV2::Chamfer2dDirected { .. }]))
+            if matches!(edits.as_slice(), [KernelCurveEditV2::CurveBooleanRegions { layer: Some(_), .. } | KernelCurveEditV2::Fillet2dDirected { engineering:true, .. } | KernelCurveEditV2::Fillet2dDirected { retained_picks: Some(_), .. } | KernelCurveEditV2::Chamfer2d { .. }
+                | KernelCurveEditV2::Chamfer2dDirected { .. } | KernelCurveEditV2::OffsetPicked { both_sides: false, .. }])
+            || !edits.is_empty() && edits.iter().all(|edit| matches!(edit, KernelCurveEditV2::TrimPicked { .. })))
+            || matches!(&self.operation, MixedOperation::Replacement { edit: ExactReplacementV2::CloseCurve { .. } | ExactReplacementV2::SplitBatch { .. } | ExactReplacementV2::ExplodeCurves { .. } })
     }
     pub(super) fn charge(
         &self,
@@ -140,13 +184,20 @@ impl KernelSessionV2 {
         let proof = (self.document.is_some() && op.permitted()).then(|| MixedWitness {
             base_revision: self.revision,
             operation: op.clone(),
+            rational_explode: false,
         });
         let Some(mut edit) = op.apply(self)? else {
             return Ok(None);
         };
         if graph_edit(&edit) {
-            edit.mixed_witness =
-                Some(proof.ok_or_else(|| invalid("unsupported mixed graph operation"))?);
+            let mut witness = proof.ok_or_else(|| invalid("unsupported mixed graph operation"))?;
+            witness.rational_explode = matches!(&witness.operation,
+                MixedOperation::Replacement { edit: ExactReplacementV2::ExplodeCurves { .. } }
+            ) && edit.records.iter().any(|row| row.after.is_none() && matches!(
+                row.before.as_deref(),
+                Some(KernelEntityV2::Curve { curve: Curve3D::NurbsCurve { curve }, .. }) if curve.degree > 1
+            ));
+            edit.mixed_witness = Some(witness);
         }
         Ok(Some(edit))
     }
@@ -160,6 +211,7 @@ pub(super) fn verify(
     live: &BTreeMap<EntityIdV2, usize>,
     pool: &[StoredEntity],
     records: &[RecordDelta],
+    evolution: Option<&TopologyEvolution>,
     work: &mut usize,
 ) -> Result<()> {
     if !w.operation.permitted() {
@@ -172,6 +224,37 @@ pub(super) fn verify(
         records.len(),
         work,
     )?;
+    if let MixedOperation::SolidFeatureRows{sources}=&w.operation{
+        let evolution=evolution.ok_or_else(||invalid("solid feature witness has no native topology evolution"))?;
+        let computed=session_solid_features::derive_feature_graph(old,sources,records,evolution)?;
+        if &computed!=new.graph()||&computed==old.graph(){
+            return Err(invalid("solid feature history does not reproduce its face material bindings"));
+        }
+        return Ok(());
+    }
+    if let MixedOperation::SolidBoolean { writable, read_only } = &w.operation {
+        let evolution = evolution.ok_or_else(|| invalid("solid Boolean witness has no topology evolution"))?;
+        boolean_document::check_operands(writable, read_only, |id| {
+            live.get(id)
+                .and_then(|i| pool.get(*i))
+                .and_then(|e| e.body())
+                .is_some_and(boolean_document::closed)
+        })?;
+        // The original revision bounds the UUID namespace. Undo branches
+        // keep all lifetime IDs; only this edit's added IDs are not prior.
+        let prior = session_document::graph_ids(old.graph());
+        let mut reserved = archive.allocated_document.clone();
+        for id in session_document::graph_ids(new.graph()).difference(&prior) {
+            reserved.remove(id);
+        }
+        let computed = boolean_document::derive_boolean_graph(
+            old, writable, read_only, records, evolution, w.base_revision, &reserved,
+        )?;
+        if &computed != new.graph() || &computed == old.graph() {
+            return Err(invalid("solid Boolean history does not reproduce the archived graph"));
+        }
+        return Ok(());
+    }
     let mut s = KernelSessionV2::new("replay-picked-operation")?;
     s.revision = w.base_revision;
     s.document = Some(Arc::clone(old));
@@ -191,11 +274,11 @@ pub(super) fn verify(
     for id in session_document::graph_ids(new.graph()).difference(&prior) {
         s.allocated_document.remove(id);
     }
-    let computed = w
-        .operation
-        .clone()
-        .apply(&s)?
-        .ok_or_else(|| invalid("witness did not make an edit"))?;
+    let computed = match w.operation.clone() {
+        MixedOperation::Replacement { edit: ExactReplacementV2::ExplodeCurves { sources, output_prefix } } =>
+            s.prepare_explode_curves(sources, output_prefix, w.rational_explode)?,
+        op => op.apply(&s)?,
+    }.ok_or_else(|| invalid("witness did not make an edit"))?;
     if !graph_edit(&computed)
         || computed.document.as_deref().map(|g| g.graph()) != Some(new.graph())
         || computed.records.len() != records.len()

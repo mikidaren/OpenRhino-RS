@@ -9,7 +9,7 @@ import type { KeyboardActions,LayoutMode } from "./types";
 
 type Current<T> = Readonly<{current:T}>;
 type ClipboardPointerOwner = {pane:HTMLElement;session:object;active:Element|null};
-type SketchSession = Pick<InteractiveSessionState,"commandName"|"componentTransform"|"facePlane"|"sketchPencil">;
+type KeyboardSession = Pick<InteractiveSessionState,"commandName"|"componentTransform"|"facePlane"|"sketchPencil"|"exactCurveConstruction">;
 
 export type RhinoEditShortcut = "Group"|"Ungroup"|"Join"|"Cut"|"Lock"|"UnlockAll"|"UnlockSelected"|"ShowSelected"|"Split"|"Block";
 export type RhinoDisplayShortcut = "wireframe"|"shaded"|"rendered"|"ghosted"|"xray";
@@ -21,6 +21,10 @@ const editKeys: Readonly<Partial<Record<string,RhinoEditShortcut>>> = {
   "Shift+H":"ShowSelected","Shift+S":"Split",B:"Block",
 };
 const modalSelector='dialog[open], [aria-modal="true"]:not([hidden])';
+const pointDraftUndoCommands=new Set([
+  "Point","Points","Polyline","Curve","InterpCrv","NurbsCurve",
+  "Rectangle","Polygon","Circle","CircleDiameter","Circle3Pt","Arc","ArcCenter","Ellipse","Helix","Spiral",
+]);
 
 export type GlobalKeyboardPorts = {
   actionsRef: Current<KeyboardActions>;
@@ -32,7 +36,7 @@ export type GlobalKeyboardPorts = {
   clipboardRef:Current<{meshes:readonly unknown[];curves:readonly unknown[]}>;
   subdCagesRef:Current<{size:number}>;
   sketchKeysBusy:Current<boolean>;
-  interactiveSessionRef:Current<SketchSession|null>;
+  interactiveSessionRef:Current<KeyboardSession|null>;
   viewportProfile():InteractionProfile;
   nativeDesktop?:boolean;
   rhinoPlatformShortcut?:(command:RhinoPlatformShortcut)=>boolean;
@@ -189,7 +193,12 @@ export function bindGlobalKeyboard(
       if (modifier === "nativeText") return;
       if (modifier) {
         e.preventDefault();
-        if (modifier === "undo") a.undo();
+        if (modifier === "undo") {
+          const session=interactiveSessionRef.current;
+          if(rhino && session?.exactCurveConstruction && pointDraftUndoCommands.has(session.commandName))
+            session.exactCurveConstruction.text("Undo");
+          else a.undo();
+        }
         else if (modifier === "redo") a.redo();
         else void a.executeRaw(modifier);
         return;

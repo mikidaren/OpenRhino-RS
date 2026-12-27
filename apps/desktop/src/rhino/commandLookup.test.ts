@@ -51,3 +51,14 @@ it("preserves raw unit suffixes and resolves aliases to the owner-specific metad
   expect(findCommandSpec("L")?.interactive).toBe(true);
   expect(resolveCommandInput("Split")?.options).toEqual({ Axis: "z", Point: "0,0,0" });
 });
+
+it.each([["A","Arc"],["IC","InterpCrv"],["EXD","Extend"],["X","Explode"],["ex","Explode"],
+  ["Extrude","ExtrudeCrv"],["Ext","ExtrudeCrv"],["SP","Split"],["TR","Trim"]])(
+  "resolves %s to %s in legacy and exact command catalogs",
+  (alias, name) => {
+    expect(findCommandSpec(alias)?.name).toBe(name);
+    expect(findCommandSpec(alias, undefined, exact)?.name).toBe(name);
+    expect(resolveCommandInput(alias, undefined, exact)?.spec.name).toBe(name);
+    expect(findCommandSpec("C")?.name).toBe("Copy");
+  },
+);

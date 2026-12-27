@@ -331,3 +331,77 @@ fn mouse_fillet_graph_preview_cold_undo_keeps_rows_and_one_connector(){
     assert_eq!(redone["documentGraph"],after["documentGraph"]);
     assert_eq!(redone["views"],after["views"]);
 }
+
+#[test]
+fn picked_chamfer_preserves_tilted_retained_sides_in_one_authored_edit() {
+    let corner=Vec3::new(10.,20.,30.);
+    let u=Vec3::unit_x();
+    let y=Vec3::new(0.,0.8,0.6);
+    let v=(u+y).normalize();
+    let chart=Plane{origin:corner,x_axis:u,y_axis:y,normal:u.cross(y)};
+    let sources=[[corner-u*10.,corner+u*10.],[corner-(u+y)*10.,corner+(u+y)*10.]];
+    for (d,side,keep) in [("starts",-1.,0),("ends",1.,1)] {
+        let mut r=KernelDocumentRegistryV2::default();
+        assert_eq!(rpc(&mut r,d,"open",json!({}))["revision"],0);
+        assert_eq!(exec(&mut r,d,0,document("initialize",layer(10,None)))["revision"],1);
+        for (i,(id,[start,end])) in ["a","b"].into_iter().zip(sources).enumerate() {
+            let n=(i+1) as u64;
+            let row=json!({"object_id":uid(n),"layer":uid(10),"geometry":{"type":"line","id":id,"start":start,"end":end}});
+            assert_eq!(exec(&mut r,d,n,document("create_on_layer",row))["revision"],n+1);
+        }
+        let before=read(&mut r,d,3);
+        let archive=checkpoint(&mut r,d,3);
+        let mut command=cmd(Some(true),0.3,1.);
+        command["edits"][0]["chart"]=json!(chart);
+        command["edits"][0]["retained_picks"]=json!([corner+u*(4.*side),corner+v*(4.*side)]);
+        let preview=exec(&mut r,d,3,json!({"type":"preview","owner":"user","base_revision":3,"edit":command}));
+        assert_eq!(preview["ok"],true,"{preview}");
+        let lease=&preview["result"]["reply"]["output"]["lease"];
+        assert_eq!(rpc(&mut r,d,"read",json!({"expectedRevision":3,"chordTolerance":0.001,"entityId":"c","previewLease":lease}))["ok"],true);
+        assert_eq!(checkpoint(&mut r,d,3),archive);
+        assert_eq!(exec(&mut r,d,3,json!({"type":"commit_preview","lease":lease}))["revision"],4);
+        let after=read(&mut r,d,4);
+        for id in ["a","b"] { assert_eq!(owned_row(&after,id),owned_row(&before,id)); }
+        assert_eq!(owned_row(&after,"c")["layer"],uid(10));
+        let updated=checkpoint(&mut r,d,4);
+        let fresh=KernelSessionV2::import_checkpoint_json("cold",&updated).unwrap();
+        let ends=|id:&str| match fresh.entity(&EntityIdV2(id.into())) {
+            Some(KernelEntityV2::Curve{curve:Curve3D::Line{start,end},..})=>[*start,*end],
+            _=>panic!("{id} is not an exact line"),
+        };
+        let (a,b)=(ends("a"),ends("b"));
+        assert_eq!(a[keep],sources[0][keep]);
+        assert_eq!(b[keep],sources[1][keep]);
+        assert!(a[1-keep].distance(corner+u*(0.3*side))<1e-9);
+        assert!(b[1-keep].distance(corner+v*side)<1e-9);
+        assert_eq!(ends("c"),[a[1-keep],b[1-keep]]);
+        let cold=format!("{d}-cold");
+        assert_eq!(rpc(&mut r,&cold,"stage_open",json!({"archive":updated}))["revision"],4);
+        assert_eq!(exec(&mut r,&cold,4,json!({"type":"undo"}))["revision"],5);
+        let undone=read(&mut r,&cold,5);
+        assert_eq!(undone["views"],before["views"]);
+        assert_eq!(undone["documentGraph"],before["documentGraph"]);
+        assert_eq!(exec(&mut r,&cold,5,json!({"type":"redo"}))["revision"],6);
+        let redone=read(&mut r,&cold,6);
+        assert_eq!(redone["views"],after["views"]);
+        assert_eq!(redone["documentGraph"],after["documentGraph"]);
+    }
+}
+
+#[test]
+fn picked_chamfer_rejects_parallel_and_consumed_sides_atomically() {
+    for (d,b,dist) in [
+        ("parallel",[[-5.,1.],[5.,1.]],0.3),
+        ("consumed",[[0.,-5.],[0.,5.]],6.),
+        ("ambiguous",[[0.,-5.],[0.,5.]],0.3),
+    ] {
+        let mut r=KernelDocumentRegistryV2::default();
+        setup(&mut r,d,[[-5.,0.],[5.,0.]],b);
+        let before=checkpoint(&mut r,d,2);
+        let mut command=cmd(Some(true),dist,1.);
+        command["edits"][0]["retained_picks"]=json!([pt([if d=="ambiguous" {0.} else {-3.},0.]),pt(b[0])]);
+        assert_eq!(exec(&mut r,d,2,json!({"type":"preview","owner":"user","base_revision":2,"edit":command}))["ok"],false);
+        assert_eq!(exec(&mut r,d,2,command)["ok"],false);
+        assert_eq!(checkpoint(&mut r,d,2),before);
+    }
+}

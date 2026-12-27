@@ -70,20 +70,25 @@ fn ordered_union_preview_cancel_commit_cold_undo_redo(){
     assert_eq!(state(&archive(&mut r,cold_doc,7)),state(&fin));
 }
 #[test]
-fn ordered_union_late_refusals_preserve_raw_checkpoint(){
-    for (d,c) in [("disjoint",[5.,0.]),("edge-contact",[3.,1.]),("face-contact",[3.,0.])]{
-        let mut r=KernelDocumentRegistryV2::default();
-        setup(&mut r,d,c); let initial=archive(&mut r,d,4);
-        for bad in [many(),json!({"type":"boolean_many","operation":"difference","operands":["a","b","c"]}),
-            json!({"type":"boolean_many","operation":"union","operands":["a","b","a"]}),
-            json!({"type":"boolean_many","operation":"union","operands":["a","b","c"],"left":"a"}),
-            json!({"type":"boolean_many","operation":"union","operands":["a","b"]}),
-            json!({"type":"boolean_many","operation":"union","operands":vec!["a";17]}),
-            json!({"type":"boolean_many","operation":"union","operands":["a","b","missing"]})] {
-            assert_eq!(run(&mut r,d,4,bad)["ok"],false);
-            assert_eq!(archive(&mut r,d,4),initial);
-        }
+fn invalid_operands_leave_the_exact_checkpoint_unchanged() {
+    let mut r = KernelDocumentRegistryV2::default();
+    let d = "invalid-operands";
+    setup(&mut r, d, [2., 0.]);
+    let before = archive(&mut r, d, 4);
+    for bad in [
+        json!({"type":"boolean_many","operation":"union","operands":["a","b","a"]}),
+        json!({"type":"boolean_many","operation":"union","operands":["a","b","c"],"left":"a"}),
+        json!({"type":"boolean_many","operation":"union","operands":["a"]}),
+        json!({"type":"boolean_many","operation":"union","operands":["a","b","missing"]}),
+        json!({"type":"boolean_sets","operation":"split","targets":["a","b"],"tools":["b"]}),
+        json!({"type":"boolean_sets","operation":"difference","targets":["a"],"tools":[]}),
+    ] {
+        let out = run(&mut r, d, 4, bad.clone());
+        assert_eq!(out["ok"], false, "{bad}: {out}");
+        assert_eq!(archive(&mut r, d, 4), before);
     }
+    assert_eq!(run(&mut r, d, 3, many())["error"]["code"], "staleRevision");
+    assert_eq!(archive(&mut r, d, 4), before);
 }
 #[test]
 fn ordered_union_undo_rebranch_does_not_reuse_retired_root_topology() {
@@ -102,7 +107,7 @@ fn ordered_union_undo_rebranch_does_not_reuse_retired_root_topology() {
     assert_eq!(s.history_depths(),(5,0));
 }
 #[test]
-fn ordered_union_refuses_linked_third_operand_without_a_partial_edit() {
+fn ordered_union_authors_linked_third_operand_or_honors_its_access_mode() {
     use tomo_nurbs::brep::v2::{primitives::create_box,BodyId,command::KernelEntityV2};
     for mode in ["normal","locked","hidden"] {
         let mut seed=KernelSessionV2::new("graph-seed").unwrap();
@@ -121,8 +126,27 @@ fn ordered_union_refuses_linked_third_operand_without_a_partial_edit() {
         seed.import_document_atomic_at(1,graph,vec![KernelEntityV2::Body{body:body("c",2.)}]).unwrap();
         let before=seed.export_checkpoint_json().unwrap();
         let opened=rpc(&mut r,mode,"stage_open",json!({"archive":before})); assert_eq!(opened["revision"],2,"{opened}");
-        assert_eq!(run(&mut r,mode,2,many())["ok"],false);
-        assert_eq!(archive(&mut r,mode,2),before);
+        let result = run(&mut r, mode, 2, many());
+        if mode == "normal" {
+            assert_eq!(result["revision"], 3, "{result}");
+            let after = archive(&mut r, mode, 3);
+            let cold = KernelSessionV2::import_checkpoint_json("linked-union", &after).unwrap();
+            assert_eq!(cold.entities().count(), 1);
+            assert_eq!(measure(cold.body(&EntityIdV2("a".into())).unwrap()).unwrap().volume, 4.);
+            assert!(cold.document_graph().unwrap().objects.iter().all(|row| {
+                !matches!(&row.geometry, tomo_nurbs::brep::v2::session::session_document::DocumentGeometryV2::SessionEntity { id } if id.0 == "c")
+            }));
+            assert_eq!(run(&mut r, mode, 3, json!({"type":"undo"}))["revision"], 4);
+            let restored = archive(&mut r, mode, 4);
+            assert_eq!(state(&restored), state(&before));
+            assert_eq!(
+                KernelSessionV2::import_checkpoint_json("linked-undo", &restored).unwrap().document_graph(),
+                KernelSessionV2::import_checkpoint_json("linked-before", &before).unwrap().document_graph(),
+            );
+        } else {
+            assert_eq!(result["ok"], false);
+            assert_eq!(archive(&mut r, mode, 2), before);
+        }
     }
 }
 #[test]

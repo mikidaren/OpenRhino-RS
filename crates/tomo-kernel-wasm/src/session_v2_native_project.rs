@@ -36,6 +36,9 @@ pub mod reviewed_source;
 
 const SCHEMA: &str = "tomo.native-managed-exact-project/1";
 const MAX_REQUESTS: usize = 1_024;
+// A managed file JSON-escapes its raw native checkpoint and adds its ledger.
+// Keep the native checkpoint's independent 128 MiB admission limit.
+const MAX_MANAGED_ENVELOPE_BYTES: usize = 256 * 1024 * 1024;
 static STAGE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug)]
@@ -333,14 +336,14 @@ fn regular(path: &Path) -> Result<Option<Metadata>> {
 }
 fn read_existing(path: &Path) -> Result<Vec<u8>> {
     let m = regular(path)?.ok_or(NativeProjectError::DocumentUnavailable)?;
-    if m.len() > MAX_ARCHIVE_BYTES as u64 {
+    if m.len() > MAX_MANAGED_ENVELOPE_BYTES as u64 {
         return Err(NativeProjectError::InvalidProject);
     }
     let file = File::open(path)?;
     let mut bytes = Vec::new();
-    file.take(MAX_ARCHIVE_BYTES as u64 + 1)
+    file.take(MAX_MANAGED_ENVELOPE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
-    if bytes.len() > MAX_ARCHIVE_BYTES {
+    if bytes.len() > MAX_MANAGED_ENVELOPE_BYTES {
         return Err(NativeProjectError::InvalidProject);
     }
     Ok(bytes)
@@ -376,7 +379,7 @@ fn atomic_publish(
     before_publish: impl FnOnce() -> io::Result<()>,
     exclusive: bool,
 ) -> Result<()> {
-    if bytes.len() > MAX_ARCHIVE_BYTES {
+    if bytes.len() > MAX_MANAGED_ENVELOPE_BYTES {
         return Err(NativeProjectError::InvalidProject);
     }
     let parent = path.parent().ok_or(NativeProjectError::InvalidProject)?;
