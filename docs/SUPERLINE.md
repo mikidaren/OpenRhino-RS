@@ -166,8 +166,34 @@ same plane coordinates and paint. Checkpoint replay verifies the original
 stroke for edits that also inherited face bindings. Reopen and undo each
 step. This applies to straight-sided planar partitions within one body.
 
+### Cylindrical generators and large scenes
+
+Open a capped V2 cylinder with local radius 10 and height 20. In the SketchUp
+profile draw from (0,-10,20) to (0,-10,0). The original seam and the new rail
+bound two circular walls. Draw a second rail at (-10,0) and a third at (6,8).
+Expect one solid with 4, 5 and 6 faces including the two caps, then 6, 9 and
+12 edges respectively. Repeat a rail in reverse without adding history.
+Undo, redo and reopen. A diagonal between opposite rims remains a straight chord.
+Enable Quad to target the four analytic stations on either rim by mouse.
+
+The kernel recognizes a complete, unperforated circular cylinder in body-local
+XY with a positive local Z sweep, including rigid placements. Repartitioning
+uses circular arc profiles, exact extrusion, paired rails and shared cap edges.
+The original sector ID stays on the lower-angle piece. Its new neighbor inherits
+face paint. This changes the surface representation from a periodic cylinder to
+swept circular arcs. Tools restricted to a primitive cylinder may no longer apply.
+Face and shell handles survive. Edge and vertex handles are rebuilt.
+
+For an incremental host, a pencil execute can include deltaChordTolerance.
+The reply carries the same change set as a read against the preceding revision.
+When a change exceeds journal capacity the ordinary read contract still applies.
+Snap queries retain the original sampled strip and traverse prefix, strip and
+suffix in order. Measure release to returned geometry separately from display
+latency. Draw 20 rectangles outside the background at each size and check
+the 60 ordinary and 20 closing strokes separately.
+
 ### Remaining coverage
 
-Curved trims on cylinders, general cross-shell attachments, nested component editing,
+Circumferential or oblique projected trims on cylinders, general cross-shell attachments, nested component editing,
 deletion beyond simple inserts, cross-body material conflicts, complex folds and sustained
 large-model frame rate remain open.
