@@ -756,3 +756,6 @@ mod tests {
 
 /// Native vector exchange for exact B-Rep drawings.
 pub mod exact_drafting_export;
+
+/// Layered workbench projection exports in model and paper units.
+pub use exact_drafting_export::drafting_vector;

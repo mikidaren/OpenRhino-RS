@@ -33,6 +33,7 @@ pub mod spatial_bounds;
 pub mod section_v2;
 pub mod subd_limit;
 pub mod projection_hlr;
+pub mod workbench_drafting;
 pub mod projection_cylinder;
 pub mod tessellate;
 

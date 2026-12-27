@@ -46,6 +46,8 @@ export type ExactCurveHitV2=Readonly<{pick:ExactCurvePickV2;point:Readonly<{x:nu
 export type ExactMarqueeSelectionV2 = Readonly<{
   bodies:readonly KernelDisplayPickV2[];
   curves:readonly ExactCurvePickV2[];points?:readonly ExactPointPickV2[];
+  /** Display-derived root occurrence identifiers for read-only drawings, never edit proofs. */
+  drawingOccurrences?:readonly string[];
 }>;
 export type ExactRootSelectionFilterV2="all"|"curve"|"point";
 export type ExactRootSelectionResultV2={kind:"ready";hits:ExactMarqueeSelectionV2}|{kind:"refused";reason:string};
@@ -793,7 +795,12 @@ export class KernelReadDisplay {
     }
     const points=lease?this.pointDisplay.marquee(view,lease,m,camera,pane)
       .filter(p=>allowPoint(p.entityId)&&binding.mintPointAuthority(p,()=>this.pointDisplay.owns(p,view,lease))):[];
-    return this.expandExactGroupSelectionV2(binding,{bodies,curves,...(points.length?{points}:{})},allowBody,allowCurve,allowPoint,subtract);
+    const instanceHits=this.#native?.drawingMarquee(m,camera,pane)??[];
+    const rootInstances=new Set(view.documentGraph?.status==="ready"?
+      view.documentGraph.instances.filter(i=>i.owner.kind==="model").map(i=>i.id):[]);
+    const drawingOccurrences=exactGroupEntityIdsV2(view,[...instanceHits,...bodies.map(p=>p.bodyId),...curves.map(p=>p.entityId),...points.map(p=>p.entityId)],binding.groupEdit?.current(view)).filter(id=>rootInstances.has(id));
+    const expanded=this.expandExactGroupSelectionV2(binding,{bodies,curves,...(points.length?{points}:{})},allowBody,allowCurve,allowPoint,subtract);
+    return {...expanded,...(drawingOccurrences.length?{drawingOccurrences}:{})};
   }
 
   maskV2(view:KernelReadProjectionV2,bodyId:string) {

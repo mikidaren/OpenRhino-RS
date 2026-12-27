@@ -24,12 +24,17 @@ use tomo_nurbs::{
 #[path = "session_v2_point_exchange.rs"]
 mod point_exchange;
 
+#[path = "session_v2_make2d.rs"]
+mod make2d;
+
 const MAX_FILE: usize = 32 * 1024 * 1024;
 const TOL: f64 = 1e-9;
 
 #[derive(Deserialize)]
 #[serde(tag = "format", deny_unknown_fields, rename_all_fields = "camelCase")]
 pub(super) enum ExportRequest {
+    #[serde(rename = "make2d")]
+    Make2d(make2d::DrawingRequest),
     #[serde(rename = "3dm")]
     Rhino { version: u8 },
     #[serde(rename = "svg")]
@@ -95,6 +100,7 @@ pub(super) fn export_exact(
 
 fn encode(session: &KernelSessionV2, request: ExportRequest) -> Result<Value, String> {
     let (format, bytes) = match request {
+        ExportRequest::Make2d(request) => return make2d::render(session, request),
         ExportRequest::Rhino { version } => {
             let version = match version {
                 7 => Native3dmWriteVersion::V7,

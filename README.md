@@ -65,7 +65,8 @@ npm --prefix apps/desktop run tauri dev
 | **TOMO Asset 共享资产库** | GLB / STEP / SKP 本机转换与 SHA-256 去重、IndexedDB 持久化、中英双语管理与资源清理、`FinishEditor` 分区材质、`CellBatches` 批渲染、`TSA1` 便携归档 | ✅ | ✅ | `apps/desktop/src/tomoAsset/` |
 | **嵌入式 TOMOAI 侧边栏** | Quick 单 Agent 与 Professional 双 Agent、PDF/DWG/DXF 证据驱动与渐进楼层审查、选区局部改图幽灵预览 → 显式 Apply → 单步撤销 | — | ✅ | [mikidaren/TOMOAI](https://github.com/mikidaren/TOMOAI) |
 | **Blueprint 参数化与 SubD** | 单核参数化蓝图节点求值并直出 `tomo.brep/2` 原子烘焙；`.gh`/`.ghx` 解码映射；SubD 细分/桥接/重拓扑 | ✅ | ✅ | `crates/tomo-blueprint/`、`tomo-subd/` |
-| **Make2D、算量与 CLI/MCP** | 正交/等轴测精确投影与隐藏线消除（HLR）、直出 SVG/DXF；精确 `takeoff` / `boq` / `mass-props`；无头 `tomo3d` CLI & MCP | 🟡 接线中 | ✅ | `crates/tomo-cli/` |
+| **Make2D 工程出图** | 原生 B-Rep 与空间曲线分层消隐；当前/四视图、正交、等轴测及透视目标平面；SVG 纸面比例、DXF 模型空间 1:1 单位；曲线/曲面轮廓以派生矢量折线表达，源模型不变 | ✅ | ✅ | `crates/tomo-nurbs/` · `crates/tomo-cad/` |
+| **算量与 CLI/MCP** | 精确 `takeoff` / `boq` / `mass-props`；无头 `tomo3d` CLI & MCP | 🟡 接线中 | ✅ | `crates/tomo-cli/` |
 
 ### 2. 双向工程格式交换矩阵
 

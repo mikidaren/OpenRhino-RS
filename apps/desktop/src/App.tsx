@@ -25,6 +25,7 @@ import { useInteractiveCommandInput } from "./app/commands/dispatch/useInteracti
 import { createSubdCommandOperations } from "./app/commands/dispatch/createSubdCommandOperations";
 import { createSelectionCommandOperations } from "./app/commands/dispatch/createSelectionCommandOperations";
 import { beginCommandLineLease, useCommandDispatch } from "./app/commands/useCommandDispatch";
+import { useMake2dWorkbenchB1 } from "./app/useMake2dWorkbenchB1";
 import { runParsedCommandV2 } from "./app/commands/dispatch/runParsedCommandV2";
 import { runNewDocumentCommand } from "./app/commands/dispatch/runNewDocumentCommand";
 import { runBoxBatchCommand } from "./app/commands/dispatch/runBoxBatchCommand";
@@ -3725,7 +3726,9 @@ export default function App() {
 
   // Explicit primitive creation is already authorized; an interactive
   // point picker has not committed anything and does not block Save.
+  const make2dDrawing=useMake2dWorkbenchB1({exactV2,exactPicks,documentStore,rhinoOptionsRef,renderCamera,clippingPlaneRef,clippingSectionsRef,selectedClippingSectionIdRef,selectedMeshIdsRef,selectedCurveIdsRef,projectNameRef,lang,log});
   const executeParsed = useCallback(async (parsed: ParsedCommand, ownsAiSession?: () => boolean): Promise<void> => {
+    const drawing=make2dDrawing.route(parsed,ownsAiSession);if(drawing)return drawing;
     if (routeRhinoZoom(parsed,viewportInteractionProfile(),cameraActionRef.current,log,ownsAiSession)) return;
     return runParsedCommandV2({
     documentStore, rhinoOptionsRef, setSelectedMeshIds, setSelectedCurveIds, selectedMeshIdsRef,
@@ -5460,7 +5463,7 @@ export default function App() {
           >
             <AssetPanels zh={lang==="zh-CN"} ctx={assetContext} strip={interactionProfile==="sketchup"} selection={()=>[selectedRender,exactPicks.get(),documentStore.getKernelReadProjectionV2()]}/>
             {interactionProfile==="sketchup"&&namedViews.length>0&&<SceneTabs api={scenes}/>}
-            {exactPanel}{exactContour.ui}
+            {exactPanel}{exactContour.ui}{make2dDrawing.panel}
             {loft.panel}
             {edgeFilter.panel}
             {revolveUI.panel}
