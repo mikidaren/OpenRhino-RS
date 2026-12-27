@@ -14,6 +14,7 @@ impl Staged<'_> {
         rev_a: bool,
         rev_b: bool,
         chart: KernelLocalPlaneV2,
+        connector_only: bool,
     ) -> Result<()> {
         RigidPlacement::try_from(Plane {
             origin: chart.origin,
@@ -104,6 +105,7 @@ impl Staged<'_> {
             connector,
             [line(a0, a, rev_a), line(b, b1, rev_b)],
             Curve3D::Arc { frame, radius, angles: ParameterRange { min: 0., max: turn } },
+            connector_only,
         )
     }
 
@@ -114,6 +116,7 @@ impl Staged<'_> {
         connector: EntityIdV2,
         radius: f64,
         picks: [Vec3; 2],
+        connector_only: bool,
     ) -> Result<()> {
         let result = crate::brep::v2::curve_2d::picked_fillet::fillet_picked_arcs(
             self.source(&incoming)?, self.source(&outgoing)?, picks, radius,
@@ -123,6 +126,7 @@ impl Staged<'_> {
             connector,
             [result.first, result.second],
             result.connector,
+            connector_only,
         )
     }
 
@@ -132,12 +136,15 @@ impl Staged<'_> {
         connector: EntityIdV2,
         [first, second]: [Curve3D; 2],
         rounded: Curve3D,
+        connector_only: bool,
     ) -> Result<()> {
         let row_a = self.pick_row(&incoming)?;
         let row_b = self.pick_row(&outgoing)?;
         let owner = row_a.or(row_b).cloned();
-        self.replace(incoming, first)?;
-        self.replace(outgoing, second)?;
+        if !connector_only {
+            self.replace(incoming, first)?;
+            self.replace(outgoing, second)?;
+        }
         self.create(connector.clone(), rounded)?;
         if let Some(mut src) = owner {
             src.name.clear();

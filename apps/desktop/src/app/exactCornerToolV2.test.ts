@@ -77,16 +77,32 @@ describe("exact picked corner",()=>{
       incoming:"up",outgoing:"left",reverse_incoming:true,radius:.5});
   });
 
-  it("refuses unsupported Join=Yes or Trim=No without substituting another result",async()=>{
+  it("does not guess a result for Join=Yes, but allows Trim=No by itself",async()=>{
     const f=fixture();
     f.start("Fillet","Radius=.5","m",frame);
     await f.pick(left);
     f.text("Join=Yes");
     await f.hover(up);await f.pick(up);
-    f.text("Join=No Trim=No");await f.pick(up);
-    expect(f.peek).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();
-    f.text("Trim=Yes");await f.pick(up);
-    expect(f.execute).toHaveBeenCalledTimes(1);
+    f.text("Trim=No");await f.pick(up);
+    expect(f.peek).not.toHaveBeenCalled();
+    expect(f.execute).not.toHaveBeenCalled();
+    f.text("Join=No");await f.hover(up);
+    const edit=f.peek.mock.lastCall![2];
+    expect(edit.edits[0]).toMatchObject({operation:"fillet_2d_directed",connector_only:true,radius:.5});
+    await f.pick(up);
+    expect(f.execute.mock.calls).toEqual([[lease,edit]]);
+    expect(f.report).toHaveBeenLastCalledWith("result",expect.stringContaining("Original curves unchanged"));
+  });
+  it("Chamfer Trim=No previews and sends the same unequal setbacks without a third pick",async()=>{
+    const f=fixture();
+    f.start("Chamfer","Distances=1m,2m Trim=No","m",frame);
+    await f.pick(left);await f.hover(up);
+    const edit=f.peek.mock.lastCall![2];
+    expect(edit.edits[0]).toMatchObject({operation:"chamfer_2d_directed",connector_only:true,
+      first_setback:1,second_setback:2,retained_picks:[left.point,up.point],extend:true});
+    expect(f.execute).not.toHaveBeenCalled();
+    await f.pick(up);
+    expect(f.execute.mock.calls).toEqual([[lease,edit]]);
   });
   it("does not accept a new radius after the second click while a hover lease retires",async()=>{
     const f=fixture();

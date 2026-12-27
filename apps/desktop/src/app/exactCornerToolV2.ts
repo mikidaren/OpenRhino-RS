@@ -278,7 +278,8 @@ export function createExactCornerToolV2(ports:Ports){
       const result=await ports.execute(d.lease,cmd);
       if(draft!==d)return true;
       if(result.kind==="published"){
-        cancel(false);ports.report("result",d.name+": exact corner created. Undo restores the original curves.");
+        cancel(false);ports.report("result",d.name+(cmd.edits[0].connector_only?
+          ": exact connector created. Original curves unchanged.":": exact corner created. Undo restores the original curves."));
       }else{
         d.committing=false;
         ports.report("error",d.name+": "+(result.code??result.kind)+(result.message?": "+result.message:"")+". Exact corner was not confirmed.");

@@ -99,6 +99,8 @@ pub(super) struct Dyadic {
 impl Dyadic {
     pub(super) const ZERO: Self = Self { significand: 0, exponent: 0 };
 
+    pub(super) fn exponent(self) -> i32 { self.exponent }
+
     fn new(significand: i128, exponent: i32) -> Self {
         if significand == 0 {
             return Self::ZERO;
