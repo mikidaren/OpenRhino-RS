@@ -1,0 +1,26 @@
+{
+  "schema": "tomo.b4.budgets/1",
+  "scope": "Provisional production-Web reference budget on Linux software rendering; not a Windows or hardware-GPU product SLA. Declared before first measurements.",
+  "minRepeats": 3,
+  "minOrbitIntervalsPerRepeat": 30,
+  "limits": {
+    "100": {
+      "startupMs": 5000,
+      "loadWallMs": 3000,
+      "orbitFrameP95Ms": 33.333,
+      "editWallMs": 500,
+      "saveWallMs": 2000,
+      "reopenWallMs": 3000,
+      "chromiumTreePssMiB": 1024
+    },
+    "500": {
+      "startupMs": 5000,
+      "loadWallMs": 10000,
+      "orbitFrameP95Ms": 50,
+      "editWallMs": 1000,
+      "saveWallMs": 5000,
+      "reopenWallMs": 10000,
+      "chromiumTreePssMiB": 1536
+    }
+  }
+}
