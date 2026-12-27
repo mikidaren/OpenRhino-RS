@@ -5458,7 +5458,7 @@ export default function App() {
               blueprintFocusRef.current = false;
             }}
           >
-            <AssetPanels ctx={assetContext} strip={interactionProfile==="sketchup"} selection={()=>[selectedRender,exactPicks.get(),documentStore.getKernelReadProjectionV2()]}/>
+            <AssetPanels zh={lang==="zh-CN"} ctx={assetContext} strip={interactionProfile==="sketchup"} selection={()=>[selectedRender,exactPicks.get(),documentStore.getKernelReadProjectionV2()]}/>
             {interactionProfile==="sketchup"&&namedViews.length>0&&<SceneTabs api={scenes}/>}
             {exactPanel}{exactContour.ui}
             {loft.panel}
@@ -5919,7 +5919,7 @@ export default function App() {
 
             {rhinoChrome && <RhinoDockResizeHandle side="right" controller={dockWidths.right} language={lang} />}
             <div key={visibleDockTab} className="tomo-dock-scroll" style={{ flex: "1 1 0%", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", padding: "10px 12px 32px" }}>
-              {visibleDockTab==="assets"&&<AssetShelf w={assets}/>}
+              {visibleDockTab==="assets"&&<AssetShelf zh={lang==="zh-CN"} w={assets}/>}
               {visibleDockTab==="tomoai"&&<NativeTomoAIPanel conversation={nativeAiConversation} language={lang}/>}
               {visibleDockTab==="materials"&&(nativePalette||curveLayerPalette)?<RhinoMaterials api={nativeMaterials} layerOnly={curveLayerPalette} zh={lang==="zh-CN"} render={()=>setDisplayMode("rendered")}/>:
               (visibleDockTab === "properties" || visibleDockTab === "materials") && (

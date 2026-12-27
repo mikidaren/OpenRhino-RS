@@ -1,3 +1,5 @@
+import { LibraryEntry } from "./LibraryEntry";
+import { assetMessage, AssetZh, useLabels } from "./labels";
 import { FinishEditor } from "./FinishEditor";
 import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
@@ -42,7 +44,9 @@ function arm(w: Workspace, id: string) {
   w.notify();
 }
 function Tile({ item, w, manage }: { item: Item; w: Workspace; manage: boolean }) {
-  const { id, name } = item;
+  const { zh, t, label } = useLabels();
+  const { id } = item;
+  const name = label(item.name);
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const io = new IntersectionObserver((entries) => {
@@ -83,6 +87,7 @@ function Tile({ item, w, manage }: { item: Item; w: Workspace; manage: boolean }
   );
 }
 function Grid({ w, manage = false, strip = false }: Props & { manage?: boolean; strip?: boolean }) {
+  const { zh, t, label } = useLabels();
   const [query, search] = useState(""),
     [folder, setFolder] = useState(""),
     [star, favorites] = useState(false);
@@ -93,20 +98,26 @@ function Grid({ w, manage = false, strip = false }: Props & { manage?: boolean; 
     (i) =>
       (!folder || folder === i.folder) &&
       (!star || i.favorite) &&
-      (i.name + " " + i.folder).toLowerCase().includes(query.toLowerCase()),
+      (label(i.name) + " " + label(i.folder)).toLowerCase().includes(query.toLowerCase()),
   );
   return (
     <>
       {!strip && (
         <div className="ta-row">
-          <input placeholder="搜索资产" value={query} onChange={(e) => search(e.target.value)} />
-          <select aria-label="文件夹" value={folder} onChange={(e) => setFolder(e.target.value)}>
-            <option value="">全部文件夹</option>
+          <input
+            placeholder={t("搜索资产", "Search assets")}
+            value={query}
+            onChange={(e) => search(e.target.value)}
+          />
+          <select aria-label={t("文件夹", "Folder")} value={folder} onChange={(e) => setFolder(e.target.value)}>
+            <option value="">{t("全部文件夹", "All folders")}</option>
             {[...new Set(items.map((i) => i.folder))].map((f) => (
-              <option key={f}>{f}</option>
+              <option key={f} value={f}>
+                {label(f)}
+              </option>
             ))}
           </select>
-          <button title="收藏" aria-pressed={star} onClick={() => favorites(!star)}>
+          <button title={t("收藏", "Favorites")} aria-pressed={star} onClick={() => favorites(!star)}>
             <Star size={14} />
           </button>
         </div>
@@ -120,39 +131,50 @@ function Grid({ w, manage = false, strip = false }: Props & { manage?: boolean; 
   );
 }
 function Actions({ w }: Props) {
+  const { zh, t, label } = useLabels();
   const i = w.current;
   return (
     <div className="ta-row">
-      {w.instances.length > 0 && <button onClick={() => w.fit?.()}>聚焦</button>}
-      <button title="撤销资产操作" disabled={!w.past.length} onClick={() => w.history(false)}>
+      {w.instances.length > 0 && <button onClick={() => w.fit?.()}>{t("聚焦", "Fit")}</button>}
+      <button
+        title={t("撤销资产操作", "Undo asset edit")}
+        disabled={!w.past.length}
+        onClick={() => w.history(false)}
+      >
         <Undo2 size={14} />
       </button>
-      <button title="重做资产操作" disabled={!w.future.length} onClick={() => w.history(true)}>
+      <button
+        title={t("重做资产操作", "Redo asset edit")}
+        disabled={!w.future.length}
+        onClick={() => w.history(true)}
+      >
         <Redo2 size={14} />
       </button>
       {i && (
         <>
           <button aria-pressed={w.moving && !w.copying} onClick={() => w.command("move")}>
-            移动 M
+            {t("移动 M", "Move M")}
           </button>
           <button aria-pressed={w.copying} onClick={() => w.command("copy")}>
-            复制
+            {t("复制", "Copy")}
           </button>
-          <button onClick={() => w.command("rotate")}>旋转 15°</button>
+          <button onClick={() => w.command("rotate")}>{t("旋转 15°", "Rotate 15°")}</button>
           <input
             type="color"
-            title="单件颜色"
+            title={t("单件颜色", "Instance color")}
             value={i.color ?? "#cccccc"}
             onChange={(e) => w.edit({ color: e.target.value, finish: undefined })}
           />
           {(i.color || i.finish) && (
-            <button onClick={() => w.edit({ color: undefined, finish: undefined })}>原材质</button>
+            <button onClick={() => w.edit({ color: undefined, finish: undefined })}>
+              {t("原材质", "Original finish")}
+            </button>
           )}
-          <button onClick={() => open(w)}>替换 / 编辑</button>
-          <button onClick={() => w.command("delete")}>删除</button>
+          <button onClick={() => open(w)}>{t("替换 / 编辑", "Replace / Edit")}</button>
+          <button onClick={() => w.command("delete")}>{t("删除", "Delete")}</button>
         </>
       )}
-      {(w.armed || w.moving) && <span>点击落点 · Esc 取消</span>}
+      {(w.armed || w.moving) && <span>{t("点击落点 · Esc 取消", "Click to place · Esc to cancel")}</span>}
     </div>
   );
 }
@@ -172,7 +194,15 @@ function acceptAssets(w: Workspace): React.HTMLAttributes<HTMLElement> {
     },
   };
 }
-export function AssetShelf({ w, strip = false }: Props & { strip?: boolean }) {
+export function AssetShelf({ zh, ...props }: Props & { zh: boolean; strip?: boolean }) {
+  return (
+    <AssetZh.Provider value={zh}>
+      <Shelf {...props} />
+    </AssetZh.Provider>
+  );
+}
+function Shelf({ w, strip = false }: Props & { strip?: boolean }) {
+  const { zh, t, label } = useLabels();
   useWorkspace(w);
   const show = !strip || w.strip;
   useEffect(() => {
@@ -181,14 +211,18 @@ export function AssetShelf({ w, strip = false }: Props & { strip?: boolean }) {
   if (!show) return null;
   return (
     <section {...acceptAssets(w)} className={"ta " + (strip ? "ta-strip" : "ta-side")}>
-      <button title="打开资产库" onClick={() => open(w)}>
+      <button title={t("打开资产库", "Open asset library")} onClick={() => open(w)}>
         <FolderOpen size={16} />
         TOMO Asset
       </button>
       <Grid w={w} strip={strip} />
       <Actions w={w} />
-      {w.importing && <small role="status">正在导入 {w.importing}</small>}
-      {w.message && <small>{w.message}</small>}
+      {w.importing && (
+        <small role="status">
+          {t("正在导入", "Importing")} {w.importing}
+        </small>
+      )}
+      {w.message && <small>{assetMessage(w.message, zh)}</small>}
     </section>
   );
 }
@@ -224,6 +258,7 @@ function Numeric({
   );
 }
 function LinearArray({ w }: Props) {
+  const { zh, t, label } = useLabels();
   return (
     <form
       className="ta-row"
@@ -239,11 +274,11 @@ function LinearArray({ w }: Props) {
       }}
     >
       <label>
-        总件数
+        {t("总件数", "Total count")}
         <input style={{ width: 62 }} type="number" name="count" required min={2} defaultValue={5} />
       </label>
       <label>
-        X 间距 mm
+        {t("X 间距 mm", "X spacing mm")}
         <input
           style={{ width: 80 }}
           type="number"
@@ -252,21 +287,28 @@ function LinearArray({ w }: Props) {
           step="any"
           defaultValue={1200}
           onInput={(e) =>
-            e.currentTarget.setCustomValidity(e.currentTarget.valueAsNumber === 0 ? "间距不能为零" : "")
+            e.currentTarget.setCustomValidity(
+              e.currentTarget.valueAsNumber === 0 ? t("间距不能为零", "Spacing cannot be zero") : "",
+            )
           }
         />
       </label>
-      <button title="沿所选资产的局部 X 轴排列，包含原件">等距排列</button>
+      <button title={t("沿所选资产的局部 X 轴排列，包含原件", "Along the local X axis, including the original")}>
+        {t("等距排列", "Linear array")}
+      </button>
     </form>
   );
 }
 function Details({ w, item }: Props & { item: Item }) {
+  const { zh, t, label } = useLabels();
   const m = w.models.get(item.id),
     a = w.mount,
     i = w.current;
   useEffect(() => {
     void w.load(item.id);
   }, [item.id, w]);
+  const [pending, confirmSwap] = useState<boolean>();
+  const ask = (all: boolean) => (w.losesZones(all) ? confirmSwap(all) : w.swap(all));
   function mount(p: Partial<typeof a>) {
     w.mounts.set(item.id, { ...a, ...p });
     w.notify();
@@ -277,38 +319,47 @@ function Details({ w, item }: Props & { item: Item }) {
   return (
     <aside>
       <div className="ta-row">
-        <strong>{item.name}</strong>
-        <button title="加入收藏" aria-pressed={item.favorite} onClick={() => save({ favorite: !item.favorite })}>
+        <strong>{label(item.name)}</strong>
+        <button
+          title={t("加入收藏", "Toggle favorite")}
+          aria-pressed={item.favorite}
+          onClick={() => save({ favorite: !item.favorite })}
+        >
           <Star size={16} fill={item.favorite ? "currentColor" : "none"} />
         </button>
       </div>
+      <LibraryEntry w={w} item={item} />
       <label>
-        文件夹
+        {t("文件夹", "Folder")}
         <input
-          defaultValue={item.folder}
+          defaultValue={label(item.folder)}
           onBlur={(e) => {
-            if (e.target.value.trim() && item.folder !== e.target.value.trim())
+            if (e.target.value.trim() && label(item.folder) !== e.target.value.trim())
               save({ folder: e.target.value.trim() });
           }}
         />
       </label>
       {m && (
         <>
-          <img src={m.thumb} alt={item.name} />
-          {m.stepParts && <span>STEP · {m.stepParts} 个零件 · 整件放置</span>}
+          <img src={m.thumb} alt={label(item.name)} />
+          {m.stepParts && (
+            <span>
+              STEP · {m.stepParts} {t("个零件 · 整件放置", "parts · Place as one")}
+            </span>
+          )}
           <b>{m.dimensions.map((n) => Math.round(1000 * n * a.size)).join(" × ")} mm</b>
           <div className="ta-row">
             {m.dimensions[2] > 0 && (
               <Numeric
-                name="高度 mm"
+                name={t("高度 mm", "Height mm")}
                 value={1000 * m.dimensions[2] * a.size}
                 min={0.001}
                 apply={(n) => mount({ size: n / (1000 * m.dimensions[2]) })}
               />
             )}
-            <Numeric name="朝向 °" value={a.turn} apply={(turn) => mount({ turn })} />
+            <Numeric name={t("朝向 °", "Heading °")} value={a.turn} apply={(turn) => mount({ turn })} />
           </div>
-          <span>基点相对底面中心 · mm</span>
+          <span>{t("基点相对底面中心 · mm", "Offset from bottom center · mm")}</span>
           <div className="ta-row">
             {a.base.map((v, k) => (
               <Numeric
@@ -324,29 +375,56 @@ function Details({ w, item }: Props & { item: Item }) {
             ))}
           </div>
           <div className="ta-row">
-            <button onClick={() => mount(defaultMount())}>重置</button>
+            <button onClick={() => mount(defaultMount())}>{t("重置", "Reset")}</button>
             <button className="ta-primary" onClick={() => arm(w, item.id)}>
-              放到工作平面
+              {t("放到工作平面", "Place on workplane")}
             </button>
           </div>
           {i && (
             <>
               <hr />
-              <strong>已选 · {w.items.get(i.id)?.name}</strong>
-              <FinishEditor key={i.key} w={w} instance={i.key} />
+              <strong>
+                {t("已选", "Selected")} · {label(w.items.get(i.id)?.name ?? "")}
+              </strong>
+              <FinishEditor key={i.key} w={w} instance={i.key} zh={zh} />
               <div className="ta-row">
-                <Numeric name="旋转 °" value={i.angle} apply={(angle) => w.edit({ angle })} />
-                <Numeric name="缩放" min={0.001} value={i.scale} apply={(scale) => w.edit({ scale })} />
+                <Numeric name={t("旋转 °", "Rotation °")} value={i.angle} apply={(angle) => w.edit({ angle })} />
+                <Numeric
+                  name={t("缩放", "Scale")}
+                  min={0.001}
+                  value={i.scale}
+                  apply={(scale) => w.edit({ scale })}
+                />
               </div>
-              {i.stretch && <button onClick={() => w.edit({ stretch: undefined })}>重置轴向缩放</button>}
+              {i.stretch && (
+                <button onClick={() => w.edit({ stretch: undefined })}>
+                  {t("重置轴向缩放", "Reset axis scale")}
+                </button>
+              )}
               <LinearArray w={w} />
+              {pending !== undefined && (
+                <div className="ta-notice" role="alert">
+                  {t(
+                    "更换款式将清除分区覆盖，保留整件材质。",
+                    "Replacing clears zone overrides but keeps the overall finish.",
+                  )}
+                  <div className="ta-row">
+                    <button onClick={() => confirmSwap(undefined)}>{t("取消", "Cancel")}</button>
+                    <button className="ta-primary" onClick={() => w.swap(pending)}>
+                      {pending
+                        ? t("确认替换同款", "Replace family now")
+                        : t("确认替换选中", "Replace selected now")}
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className="ta-row">
                 <button disabled={i.family !== i.id} onClick={() => w.edit({ family: crypto.randomUUID() })}>
-                  设为独立
+                  {t("设为独立", "Make unique")}
                 </button>
-                <button onClick={() => w.swap(false)}>替换选中</button>
-                <button onClick={() => w.swap(true)}>
-                  替换同款 ({w.instances.filter((j) => j.family === i.family).length})
+                <button onClick={() => ask(false)}>{t("替换选中", "Replace selected")}</button>
+                <button onClick={() => ask(true)}>
+                  {t("替换同款", "Replace family")} ({w.instances.filter((j) => j.family === i.family).length})
                 </button>
               </div>
             </>
@@ -357,11 +435,12 @@ function Details({ w, item }: Props & { item: Item }) {
   );
 }
 function Capture({ w, capture }: Props & { capture: (name: string) => Promise<File> }) {
+  const { zh, t, label } = useLabels();
   const [name, setName] = useState<string>();
   if (name === undefined)
     return (
       <button disabled={!!w.importing} onClick={() => setName("")}>
-        从选中对象创建
+        {t("从选中对象创建", "Create from selection")}
       </button>
     );
   return (
@@ -385,22 +464,30 @@ function Capture({ w, capture }: Props & { capture: (name: string) => Promise<Fi
       }}
     >
       <input
-        aria-label="资产名称"
-        placeholder="资产名称"
+        aria-label={t("资产名称", "Asset name")}
+        placeholder={t("资产名称", "Asset name")}
         value={name}
         onChange={(e) => setName(e.target.value)}
         autoFocus
       />
       <button type="submit" disabled={!name.trim() || !!w.importing}>
-        保存为资产
+        {t("保存为资产", "Save as asset")}
       </button>
       <button type="button" onClick={() => setName(undefined)}>
-        取消
+        {t("取消", "Cancel")}
       </button>
     </form>
   );
 }
-export function AssetDialog({ w, capture }: Props & { capture: (name: string) => Promise<File> }) {
+export function AssetDialog({ zh, ...props }: Props & { zh: boolean; capture: (name: string) => Promise<File> }) {
+  return (
+    <AssetZh.Provider value={zh}>
+      <Dialog {...props} />
+    </AssetZh.Provider>
+  );
+}
+function Dialog({ w, capture }: Props & { capture: (name: string) => Promise<File> }) {
+  const { zh, t, label } = useLabels();
   useWorkspace(w);
   const input = useRef<HTMLInputElement>(null);
   if (!w.manager) return null;
@@ -424,7 +511,9 @@ export function AssetDialog({ w, capture }: Props & { capture: (name: string) =>
       <section role="dialog" aria-label="TOMO Asset" aria-modal="true" {...acceptAssets(w)}>
         <header>
           <Boxes /> <strong>TOMO Asset</strong>
-          <span>本机与项目 · {w.items.size}</span>
+          <span>
+            {t("本机与项目", "Local & project")} · {w.items.size}
+          </span>
           <Capture w={w} capture={capture} />
           <input
             ref={input}
@@ -440,9 +529,9 @@ export function AssetDialog({ w, capture }: Props & { capture: (name: string) =>
           />
           <button className="ta-primary" disabled={!!w.importing} onClick={() => input.current?.click()}>
             <Plus size={15} />
-            导入 GLB / STEP / SKP
+            {t("导入 GLB / STEP / SKP", "Import GLB / STEP / SKP")}
           </button>
-          <button title="关闭" onClick={close}>
+          <button title={t("关闭", "Close")} onClick={close}>
             <X size={16} />
           </button>
         </header>
@@ -450,13 +539,16 @@ export function AssetDialog({ w, capture }: Props & { capture: (name: string) =>
           <article>
             <small role="status">
               {w.importing
-                ? "正在导入 " + w.importing
-                : "拖入 GLB、STEP、STP 或 SKP 文件 · 在本机转换，保留原文件"}
+                ? t("正在导入", "Importing") + " " + w.importing
+                : t(
+                    "拖入 GLB、STEP、STP 或 SKP 文件 · 在本机转换，保留原文件",
+                    "Drop GLB, STEP, STP or SKP files here. Files are converted locally. Originals are kept.",
+                  )}
             </small>
             <Grid w={w} manage />
-            {w.message && <p role="alert">{w.message}</p>}
+            {w.message && <p role="alert">{assetMessage(w.message, zh)}</p>}
           </article>
-          {item && <Details key={item.id} w={w} item={item} />}
+          {item && <Details key={item.id + w.selected} w={w} item={item} />}
         </main>
       </section>
     </div>,

@@ -215,3 +215,29 @@ it("resolves shared parts, picks render zones, and projects a finish at physical
   expect(fullMeshes(ctx)[1].material).toMatchObject({ metalness: 0.96 });
   scene.dispose();
 });
+
+it("releases projected overrides on hide, edits and project switches without disposing shared buffers", () => {
+  const w = new Workspace(),
+    model = furniture();
+  w.models.set(id, model);
+  w.items.set(id, item);
+  const ctx = { w, hidden: new Set<string>(), unit: 1, layer: "家具" };
+  const a = { ...sample, finish: "steel" };
+  w.commit([a, { ...a, key: "b" }]);
+  const [first, , , other] = fullMeshes(ctx);
+  let released = 0,
+    buffers = 0;
+  first.geometry.addEventListener("dispose", () => buffers++);
+  (first.material as T.Material).addEventListener("dispose", () => released++);
+  (other.material as T.Material).addEventListener("dispose", () => released++);
+  w.select("a");
+  w.command("delete");
+  expect([released, buffers]).toEqual([1, 0]);
+  expect(fullMeshes(ctx)[0]).toBe(other);
+  fullMeshes({ ...ctx, hidden: new Set(["家具"]) });
+  expect([released, buffers]).toEqual([2, 0]);
+  (fullMeshes(ctx)[0].material as T.Material).addEventListener("dispose", () => released++);
+  w.restore();
+  expect([released, buffers]).toEqual([3, 1]);
+  expect(w.models.size).toBe(0);
+});

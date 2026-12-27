@@ -7,6 +7,7 @@ export type Model = {
   dimensions: Point;
   thumb: string;
   zones?: Zone[];
+  triangles?: number;
   stepParts?: number;
 };
 export async function digest(bytes: ArrayBuffer) {
@@ -97,6 +98,10 @@ export async function decode(bytes: ArrayBuffer): Promise<Model> {
     dimensions: box.getSize(new T.Vector3()).toArray(),
     zones,
     thumb: preview(root, box),
+    triangles: meshes.reduce(
+      (sum, { geometry }) => sum + (geometry.index ?? geometry.attributes.position).count / 3,
+      0,
+    ),
     stepParts: scene.children[0]?.userData.sourceFormat === "STEP" ? meshes.length : undefined,
   };
 }

@@ -1,3 +1,4 @@
+import { releaseOverrides, releaseDefinition } from "./resources";
 import { convertAssetFile } from "./convert";
 import { useSyncExternalStore } from "react";
 import type { Instance, Item, ProjectAssets, Mount } from "./archive";
@@ -19,11 +20,11 @@ async function library() {
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
-  return (item?: Item) =>
+  return (item?: Item | string) =>
     new Promise<Item[]>((resolve, reject) => {
       const tx = db.transaction("library", item ? "readwrite" : "readonly"),
         store = tx.objectStore("library");
-      const req = item ? store.put(item) : store.getAll();
+      const req = typeof item === "string" ? store.delete(item) : item ? store.put(item) : store.getAll();
       tx.oncomplete = () => resolve(item ? [] : (req.result as Item[]));
       tx.onabort = () => reject(tx.error);
     });
@@ -34,6 +35,9 @@ export class Workspace {
   private recent = 0;
   unit = 1;
   items = new Map<string, Item>();
+  private builtins = new Set<string>();
+  private local = new Set<string>();
+  private removed = new Map<string, Item>();
   models = new Map<string, Model>();
   mounts = new Map<string, Mount>();
   instances: Instance[] = [];
@@ -85,7 +89,10 @@ export class Workspace {
   private async init() {
     this.db = library();
     const saved = await (await this.db)();
-    for (const item of saved) this.items.set(item.id, item);
+    for (const item of saved) {
+      this.local.add(item.id);
+      this.items.set(item.id, item);
+    }
     this.notify();
     await Promise.all(
       [
@@ -98,6 +105,7 @@ export class Workspace {
         if (!res.ok) throw Error(name);
         const file = await res.blob(),
           id = await digest(await file.arrayBuffer());
+        this.builtins.add(id);
         if (!this.items.has(id)) this.items.set(id, { id, name, folder, file, favorite: false });
         this.notify();
       }),
@@ -113,7 +121,9 @@ export class Workspace {
           .arrayBuffer()
           .then(async (bytes) => {
             if ((await digest(bytes)) !== id) throw Error("Asset checksum mismatch");
-            this.models.set(id, await decode(bytes));
+            const model = await decode(bytes);
+            if (!this.items.has(id) || this.models.has(id)) return releaseDefinition(model);
+            this.models.set(id, model);
             this.notify();
           })
           .catch(this.fail)
@@ -127,8 +137,46 @@ export class Workspace {
     await (
       await this.db
     )(item);
+    this.local.add(item.id);
     this.items.set(item.id, item);
     this.notify();
+  }
+  isLocal(id: string) {
+    return this.local.has(id) && !this.builtins.has(id);
+  }
+  rename(id: string, value: string) {
+    const item = this.items.get(id)!;
+    const name = value.trim();
+    if (name && name !== item.name) return this.save({ ...item, name });
+  }
+  private forget(id: string) {
+    const model = this.models.get(id);
+    if (model) releaseDefinition(model);
+    this.models.delete(id);
+    this.items.delete(id);
+    this.mounts.delete(id);
+    if (this.focus === id) this.focus = "";
+    if (this.armed === id) this.armed = "";
+  }
+  async removeLocal(id: string) {
+    if (!this.isLocal(id) || this.instances.some((i) => i.id === id)) return false;
+    const item = this.items.get(id)!;
+    this.local.delete(id);
+    // Undo can bring an instance back into this document without rewriting the library.
+    if ([...this.past, ...this.future].some((list) => list.some((i) => i.id === id))) this.removed.set(id, item);
+    this.forget(id);
+    this.notify();
+    try {
+      await (
+        await this.db!
+      )(id);
+    } catch (error) {
+      this.local.add(id);
+      this.items.set(id, item);
+      this.notify();
+      throw error;
+    }
+    return true;
   }
   async importFiles(files: File[]) {
     const errors: string[] = [];
@@ -165,6 +213,9 @@ export class Workspace {
     this.notify();
   }
   restore(p: ProjectAssets = { instances: [], items: [] }) {
+    prune(this, new Set());
+    this.removed.clear();
+    for (const id of this.items.keys()) if (!this.local.has(id) && !this.builtins.has(id)) this.forget(id);
     for (const item of p.items) if (!this.items.has(item.id)) this.items.set(item.id, item);
     this.recent = 0;
     this.historyRevision = -1;
@@ -185,6 +236,7 @@ export class Workspace {
     this.historyRevision = revision;
     this.past.push(this.instances);
     this.future = [];
+    prune(this, new Set(next));
     this.instances = next;
     this.moving = this.copying = false;
     this.armed = "";
@@ -200,6 +252,9 @@ export class Workspace {
     if (this.historyRevision === this.documentRevision()) this.recent = Math.max(0, this.recent + (redo ? 1 : -1));
     (redo ? this.past : this.future).push(this.instances);
     this.editNumber++;
+    prune(this, new Set(next));
+    for (const { id } of next)
+      if (!this.items.has(id) && this.removed.has(id)) this.items.set(id, this.removed.get(id)!);
     this.instances = next;
     this.cancel();
     return true;
@@ -239,13 +294,12 @@ export class Workspace {
     });
     this.commit(next);
   }
+  losesZones(all: boolean) {
+    const i = this.current!;
+    return this.instances.some((j) => (all ? j.family === i.family : j === i) && j.id !== this.focus && !!j.zones);
+  }
   swap(all: boolean) {
     const i = this.current!;
-    if (
-      this.instances.some((j) => (all ? j.family === i.family : j === i) && j.id !== this.focus && j.zones) &&
-      !confirm("更换款式将清除原有分区覆盖，保留整件材质。继续替换？")
-    )
-      return;
     this.manager = false;
     this.commit(replace(this.instances, i, this.focus, this.mount, all));
   }
@@ -277,7 +331,7 @@ export class Workspace {
   }
 }
 export function useWorkspace(w: Workspace) {
-  useSyncExternalStore(w.subscribe, w.snapshot);
+  useSyncExternalStore(w.subscribe, w.snapshot, w.snapshot);
   return w;
 }
 export type Context = {
@@ -295,6 +349,15 @@ export function visible({ w, hidden }: Context) {
 // their full-detail surfaces when a neighbouring chair changes finish.
 type Projection = { unit: number; model: Model; meshes: Mesh[] };
 const projected = new WeakMap<Workspace, Map<Instance, Projection>>();
+function prune(w: Workspace, keep: Set<Instance>) {
+  const cache = projected.get(w);
+  cache?.forEach((entry, instance) => {
+    if (!keep.has(instance)) {
+      releaseOverrides(entry.meshes);
+      cache.delete(instance);
+    }
+  });
+}
 export function fullMeshes(ctx: Context) {
   const previous = projected.get(ctx.w);
   const active = new Map<Instance, Projection>();
@@ -316,6 +379,9 @@ export function fullMeshes(ctx: Context) {
     active.set(i, entry);
     for (const mesh of entry.meshes) out.push(mesh);
   }
+  previous?.forEach((entry, i) => {
+    if (active.get(i) !== entry) releaseOverrides(entry.meshes);
+  });
   projected.set(ctx.w, active);
   return out;
 }

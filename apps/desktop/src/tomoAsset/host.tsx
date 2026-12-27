@@ -23,16 +23,19 @@ export function assetFiles(w: Workspace, name: () => string) {
 type Capture = Parameters<typeof import("./capture").captureSelection>;
 export function AssetPanels({
   ctx,
+  zh,
   strip,
   selection,
 }: {
   ctx: Context;
+  zh: boolean;
   strip: boolean;
   selection: () => [Capture[2], Capture[3], Capture[4]];
 }) {
   return (
     <>
       <AssetDialog
+        zh={zh}
         w={ctx.w}
         capture={async (name) => {
           const selected = selection();
@@ -40,7 +43,7 @@ export function AssetPanels({
           return captureSelection(name, ctx.unit, ...selected);
         }}
       />
-      {strip && <AssetShelf w={ctx.w} strip />}
+      {strip && <AssetShelf zh={zh} w={ctx.w} strip />}
     </>
   );
 }
