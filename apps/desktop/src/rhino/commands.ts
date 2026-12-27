@@ -647,7 +647,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     options: [],
   }),
   c({
-    name: "MatchSubD", aliases: ["Match"], category: "SubD",
+    name: "MatchSubD", aliases: [], category: "SubD",
     options: [],
   }),
   c({
@@ -2035,6 +2035,8 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
 
   // ---- Wave R6-10B: Promoted 66 partials + Sel* suite + Animation/Render/Camera (gapFillR610.ts) ----
   c({ name: "BlendCrv", aliases: [], category: "Curve", options: [opt("Radius", "number", "2")] }),
+  c({ name: "Match", aliases: ["MatchCrv"], category: "Curve", options: [opt("Continuity", "string", "G1"), opt("Average", "bool", "false")] }),
+  c({ name: "Reverse", aliases: ["ReverseCrv", "FlipCurve"], category: "Curve", options: [] }),
   c({ name: "BlendSrf", aliases: [], category: "Solid", options: [] }),
   c({ name: "Boss", aliases: [], category: "Solid", options: [opt("Radius", "number", "3"), opt("Height", "number", "4"), opt("Point", "vec3", "0,0,0")] }),
   c({ name: "Cage", aliases: [], category: "Solid", options: [opt("Margin", "number", "2"), opt("Width", "number", "20"), opt("Depth", "number", "20"), opt("Height", "number", "12")] }),

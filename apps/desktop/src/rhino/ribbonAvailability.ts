@@ -23,6 +23,7 @@ export const LEFT_TOOLS_AVAILABLE_COMMANDS: ReadonlySet<string> = collectLeftToo
 export const EXACT_RIBBON_ONLY_AVAILABLE: ReadonlySet<string> = new Set([
   "NurbsCurve", "Offset2D", "Trim2D", "Fillet2D", "Chamfer2D", "JoinCurves", "OffsetFace", "MoveEdge", "CutOpening", "OffsetSolid",
   "FilletEdgeChain", "VariableFilletEdge", "ShellWithOpenings", "SplitHeightfieldByPlane", "DoorwayDifference",
+  "DupEdge", "DupBorder", "Reverse",
 ]);
 
 /** Modeling tabs whose ribbon entries must mirror the left tools. */

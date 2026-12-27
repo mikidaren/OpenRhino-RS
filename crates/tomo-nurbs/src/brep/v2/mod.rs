@@ -17,6 +17,10 @@ mod tests;
 
 pub mod primitives;
 pub mod extra_primitives;
+pub mod extra_curve_ops;
+
+#[cfg(test)]
+mod extra_curve_ops_tests;
 pub mod section_sweep;
 pub mod rounded_rectangle_loft;
 pub mod rounded_corner_band;
