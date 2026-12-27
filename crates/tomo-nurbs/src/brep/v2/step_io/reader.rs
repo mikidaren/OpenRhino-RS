@@ -6,7 +6,10 @@ use super::*;
 /// Ingress certifies shell topology and geometry with a 1e-9 metre tolerance;
 /// unsupported trims or shell arrangements remain explicit errors.
 pub fn read_step(text: &str) -> R<BrepBodyV2> {
-    let d = parse(text)?;
+    read_step_data(parse(text)?)
+}
+
+pub(super) fn read_step_data(d: Data) -> R<BrepBodyV2> {
     let open =
         d.0.values()
             .any(|v| v.is("MANIFOLD_SURFACE_SHAPE_REPRESENTATION"));

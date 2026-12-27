@@ -28,6 +28,9 @@ pub struct Ifc4Import {
     pub quantities: Vec<Ifc4ImportedQuantity>,
     pub source_label_sets: Vec<IfcSourceLabelSet>,
     /// Actual source geometry kinds, keyed by imported occurrence BodyID.
+    pub(super) workbench_groups: Vec<super::WorkbenchGroup>,
+    pub(super) cad_unit_system: u32,
+    pub(super) workbench_annotations: Vec<super::WorkbenchAnnotation>,
     pub geometry_kinds: Vec<(BodyId, Ifc4GeometryKind)>,
 }
 /// Numeric evidence from the authored IFC quantity and independent native
@@ -157,7 +160,7 @@ fn vec(d: &SpfDocument, u: &mut BTreeSet<usize>, v: &V, key: &str) -> R<Vec3> {
         Err(bad())
     }
 }
-fn axis_read(d: &SpfDocument, u: &mut BTreeSet<usize>, v: &V) -> R<Plane> {
+fn axis_read(d: &SpfDocument, u: &mut BTreeSet<usize>, v: &V, workbench: bool) -> R<Plane> {
     let a = row(d, u, rf(v)?, "IFCAXIS2PLACEMENT3D", 3)?;
     let origin = vec(d, u, &a[0], "IFCCARTESIANPOINT")?;
     let normal = vec(d, u, &a[1], "IFCDIRECTION")?;
@@ -168,7 +171,7 @@ fn axis_read(d: &SpfDocument, u: &mut BTreeSet<usize>, v: &V) -> R<Plane> {
         x_axis,
         y_axis: normal.cross(x_axis),
     };
-    checked_frame(p)?;
+    frame_mode(p, workbench)?;
     Ok(p)
 }
 fn place_read(
@@ -176,6 +179,7 @@ fn place_read(
     u: &mut BTreeSet<usize>,
     v: &V,
     parent: Option<(usize, Plane)>,
+    workbench: bool,
 ) -> R<(usize, Plane)> {
     let n = rf(v)?;
     let a = row(d, u, n, "IFCLOCALPLACEMENT", 2)?;
@@ -184,11 +188,15 @@ fn place_read(
         Some((r, _)) if rf(&a[0])? == r => {}
         _ => return Err(bad()),
     }
-    let l = axis_read(d, u, &a[1])?;
+    let l = axis_read(d, u, &a[1], workbench)?;
     let p = if let Some((_, p)) = parent {
         let f = |v: Vec3| p.x_axis * v.x + p.y_axis * v.y + p.normal * v.z;
         Plane {
-            origin: exact_sum(p.origin, f(l.origin))?,
+            origin: if workbench {
+                p.origin + f(l.origin)
+            } else {
+                exact_sum(p.origin, f(l.origin))?
+            },
             x_axis: f(l.x_axis),
             y_axis: f(l.y_axis),
             normal: f(l.normal),
@@ -196,7 +204,7 @@ fn place_read(
     } else {
         l
     };
-    checked_frame(p)?;
+    frame_mode(p, workbench)?;
     Ok((n, p))
 }
 fn exact_text(v: &V, s: &str) -> R<()> {
@@ -477,7 +485,7 @@ pub(super) fn certify_opening(
     Ok((body.clone(), gross, removed, net))
 }
 pub fn read_ifc4(text: &str) -> R<Ifc4Import> {
-    read_document(parse_spf(text)?)
+    read_document(parse_spf(text)?, false)
 }
 
 /// Admit the existing IFC4 profile or a closed IFC2X3 analytic file subset.
@@ -487,7 +495,7 @@ pub fn read_ifc4(text: &str) -> R<Ifc4Import> {
 pub fn read_ifc_native_source(text: &str) -> R<(IfcSourceSchema, Ifc4Import)> {
     let d = parse_native_source_spf(text)?;
     let schema = d.schema;
-    let imported = read_document(d).map_err(|e| match (schema, e) {
+    let imported = read_document(d, false).map_err(|e| match (schema, e) {
         (IfcSourceSchema::Ifc2x3, Ifc4Error::Unsupported(UNSUPPORTED_SEMANTIC_RECORD)) => {
             Ifc4Error::Ifc2x3Profile("record or relation outside the certified legacy profile")
         }
@@ -499,7 +507,10 @@ pub fn read_ifc_native_source(text: &str) -> R<(IfcSourceSchema, Ifc4Import)> {
     Ok((schema, imported))
 }
 
-fn read_document(d: SpfDocument) -> R<Ifc4Import> {
+pub(super) fn read_workbench(text: &str) -> R<Ifc4Import> {
+    read_document(parse_spf(text)?, true)
+}
+fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
     let legacy = d.schema == IfcSourceSchema::Ifc2x3;
     // One bounded pass over relationship rows replaces per-occurrence
     // scans without loosening the certified profile's semantic checks.
@@ -517,7 +528,24 @@ fn read_document(d: SpfDocument) -> R<Ifc4Import> {
     let pr = **pr;
     let a = row(&d, &mut u, pr, "IFCPROJECT", 9)?;
     let g = common(&d, &mut u, a, &mut ids)?;
-    for v in &a[3..7] {
+    let mut cad_unit_system = 4;
+    if workbench {
+        if let V::String(description) = &a[3] {
+            if let Some(unit) = description
+                .strip_prefix("TOMO3D CAD display unit: ")
+                .and_then(|s| s.strip_suffix("; IFC dimensions in metres"))
+            {
+                if let Ok(unit) = unit.parse::<u32>() {
+                    if super::workbench::cad_factor(unit).is_some() {
+                        cad_unit_system = unit;
+                    }
+                }
+            }
+        }
+    } else {
+        null(&a[3])?;
+    }
+    for v in &a[4..7] {
         null(v)?;
     }
     let project = Ifc4Project {
@@ -532,7 +560,10 @@ fn read_document(d: SpfDocument) -> R<Ifc4Import> {
     let c = row(&d, &mut u, context, "IFCGEOMETRICREPRESENTATIONCONTEXT", 6)?;
     null(&c[0])?;
     exact_text(&c[1], "Model")?;
-    if num(&c[2])? != 3. || num(&c[3])? != 1e-9 || axis_read(&d, &mut u, &c[4])? != Plane::xy() {
+    if num(&c[2])? != 3.
+        || num(&c[3])? != 1e-9
+        || axis_read(&d, &mut u, &c[4], workbench)? != Plane::xy()
+    {
         return Err(bad());
     }
     null(&c[5])?;
@@ -596,7 +627,7 @@ fn read_document(d: SpfDocument) -> R<Ifc4Import> {
                 }
                 Some(p)
             };
-            let pos = place_read(&d, &mut u, &a[5], frame)?;
+            let pos = place_read(&d, &mut u, &a[5], frame, workbench)?;
             frames.insert(n, (spatial_rank(kind), pos));
             spatial.push(Ifc4Spatial {
                 id: key_id(&d, n),
@@ -690,7 +721,7 @@ fn read_document(d: SpfDocument) -> R<Ifc4Import> {
         if rank != 2 {
             return Err(bad());
         }
-        let (product_place, frame) = place_read(&d, &mut u, &a[5], Some(p))?;
+        let (product_place, frame) = place_read(&d, &mut u, &a[5], Some(p), workbench)?;
         let representation = rf(&a[6])?;
         let prod = d.rows.get(&representation).ok_or_else(bad)?;
         if prod.args.len() != 3 {
@@ -715,12 +746,13 @@ fn read_document(d: SpfDocument) -> R<Ifc4Import> {
         if occurrences.len() >= MAX_OBJECTS {
             return Err(Ifc4Error::ResourceLimit);
         }
-        let (body, kind) = super::import_geometry::decode_body(
+        let (body, kind) = super::import_geometry::decode_body_mode(
             &d,
             representation,
             frame,
             body_id.clone(),
             &mut u,
+            workbench,
         )?;
         geometry_kinds.push((body_id.clone(), kind));
         let material = if relations.contains(RelationKind::Material, n) {
@@ -824,6 +856,80 @@ fn read_document(d: SpfDocument) -> R<Ifc4Import> {
             quantity,
         });
     }
+    let mut workbench_annotations = Vec::<WorkbenchAnnotation>::new();
+    if workbench {
+        for (&n, r) in &d.rows {
+            if r.keyword != "IFCANNOTATION" {
+                continue;
+            }
+            let a = row(&d, &mut u, n, "IFCANNOTATION", 7)?;
+            let uuid = common(&d, &mut u, a, &mut ids)?;
+            null(&a[3])?;
+            null(&a[4])?;
+            let (containment_uuid, parent) =
+                relations.consume(&d, &mut u, &mut ids, RelationKind::Contained, n)?;
+            let (rank, p) = frames.get(&parent).copied().ok_or_else(bad)?;
+            if rank != 2 {
+                return Err(bad());
+            }
+            let (product_place, frame) = place_read(&d, &mut u, &a[5], Some(p), workbench)?;
+            let (mut curve, shape) =
+                super::curve_annotations::read(&d, rf(&a[6])?, context, &mut u)?;
+            let pose = RigidPlacement::try_from(frame).map_err(|_| bad())?;
+            let point = |p| pose.world_point(p).map_err(|_| bad());
+            match &mut curve {
+                tomo_nurbs::brep::v2::Curve3D::Line { start, end } => {
+                    *start = point(*start)?;
+                    *end = point(*end)?;
+                }
+                tomo_nurbs::brep::v2::Curve3D::NurbsCurve { curve } => {
+                    for p in &mut curve.control_points {
+                        p.pos = point(p.pos)?;
+                    }
+                }
+                tomo_nurbs::brep::v2::Curve3D::Circle { frame, .. }
+                | tomo_nurbs::brep::v2::Curve3D::Ellipse { frame, .. }
+                | tomo_nurbs::brep::v2::Curve3D::Arc { frame, .. } => {
+                    frame.origin = point(frame.origin)?;
+                    frame.x_axis = pose.world_vector(frame.x_axis).map_err(|_| bad())?;
+                    frame.y_axis = pose.world_vector(frame.y_axis).map_err(|_| bad())?;
+                    frame.normal = pose.world_vector(frame.normal).map_err(|_| bad())?;
+                }
+            }
+            let material = if relations.contains(RelationKind::Material, n) {
+                let (relation_uuid, m) =
+                    relations.consume(&d, &mut u, &mut ids, RelationKind::Material, n)?;
+                if !material_rows.contains(&m) {
+                    return Err(bad());
+                }
+                used_materials.insert(m);
+                Some(Ifc4MaterialBinding {
+                    material_id: key_id(&d, m),
+                    relation_uuid,
+                })
+            } else {
+                None
+            };
+            let body_id = BodyId(format!("ifc4:{}", ifc_guid(&uuid)?));
+            let i = occurrences.len() + workbench_annotations.len();
+            reps.insert(shape, i);
+            product_refs.insert(n, (i, product_place));
+            workbench_annotations.push(WorkbenchAnnotation {
+                occurrence: Ifc4Occurrence {
+                    body_id,
+                    uuid,
+                    name: txt(&a[2])?,
+                    storey_id: key_id(&d, parent),
+                    containment_uuid,
+                    class: Ifc4ElementClass::BuildingElementProxy,
+                    layer: None,
+                    material,
+                    quantity: None,
+                },
+                curve,
+            });
+        }
+    }
     let mut layer_names = BTreeSet::new();
     let mut layer_ids = BTreeSet::new();
     for (&n, r) in &d.rows {
@@ -849,10 +955,15 @@ fn read_document(d: SpfDocument) -> R<Ifc4Import> {
             }
             for v in items {
                 let i = *reps.get(&rf(v)?).ok_or_else(bad)?;
-                if occurrences[i].layer.is_some() {
+                let o = if i < occurrences.len() {
+                    &mut occurrences[i]
+                } else {
+                    &mut workbench_annotations[i - occurrences.len()].occurrence
+                };
+                if o.layer.is_some() {
                     return Err(bad());
                 }
-                occurrences[i].layer = Some(Ifc4Layer {
+                o.layer = Some(Ifc4Layer {
                     id: key_id(&d, n),
                     name: name.clone(),
                     identifier: identifier.clone(),
@@ -889,7 +1000,7 @@ fn read_document(d: SpfDocument) -> R<Ifc4Import> {
             return Err(bad());
         }
         let &(i, host_place) = product_refs.get(&host).ok_or_else(bad)?;
-        let occ = &occurrences[i];
+        let occ = occurrences.get(i).ok_or_else(bad)?;
         if !matches!(occ.class, Ifc4ElementClass::Wall | Ifc4ElementClass::Slab) {
             return Err(bad());
         }
@@ -898,6 +1009,7 @@ fn read_document(d: SpfDocument) -> R<Ifc4Import> {
             &mut u,
             &a[5],
             Some((host_place, bodies[i].placement.frame())),
+            workbench,
         )?;
         let representation = rf(&a[6])?;
         let prod = d.rows.get(&representation).ok_or_else(bad)?;
@@ -912,12 +1024,13 @@ fn read_document(d: SpfDocument) -> R<Ifc4Import> {
             return Err(bad());
         }
         let opening_body_id = BodyId(format!("ifc4:{}", ifc_guid(&opening_uuid)?));
-        let (tool, _) = super::import_geometry::decode_body(
+        let (tool, _) = super::import_geometry::decode_body_mode(
             &d,
             representation,
             frame,
             opening_body_id.clone(),
             &mut u,
+            workbench,
         )?;
         let (cut, gross_volume_m3, removed_volume_m3, net_volume_m3) =
             certify_opening(&bodies[i], &tool)?;
@@ -980,7 +1093,54 @@ fn read_document(d: SpfDocument) -> R<Ifc4Import> {
             },
         });
     }
-    if occurrences.is_empty()
+    let mut workbench_groups = Vec::new();
+    if workbench {
+        let mut group_rows = BTreeMap::new();
+        for (&n, r) in &d.rows {
+            if r.keyword == "IFCGROUP" {
+                let a = row(&d, &mut u, n, "IFCGROUP", 5)?;
+                let uuid = common(&d, &mut u, a, &mut ids)?;
+                null(&a[3])?;
+                null(&a[4])?;
+                group_rows.insert(n, (uuid, txt(&a[2])?));
+            }
+        }
+        for (&n, r) in &d.rows {
+            if r.keyword == "IFCRELASSIGNSTOGROUP" {
+                let a = row(&d, &mut u, n, "IFCRELASSIGNSTOGROUP", 7)?;
+                let relation_uuid = common(&d, &mut u, a, &mut ids)?;
+                null(&a[2])?;
+                null(&a[3])?;
+                null(&a[5])?;
+                let (uuid, name) = group_rows.remove(&rf(&a[6])?).ok_or_else(bad)?;
+                let mut members = BTreeSet::new();
+                for p in list(&a[4])? {
+                    let (i, _) = product_refs.get(&rf(p)?).ok_or_else(bad)?;
+                    let o = if *i < occurrences.len() {
+                        &occurrences[*i]
+                    } else {
+                        &workbench_annotations[*i - occurrences.len()].occurrence
+                    };
+                    if !members.insert(o.body_id.clone()) {
+                        return Err(bad());
+                    }
+                }
+                if members.is_empty() {
+                    return Err(bad());
+                }
+                workbench_groups.push(WorkbenchGroup {
+                    uuid,
+                    name,
+                    relation_uuid,
+                    members: members.into_iter().collect(),
+                });
+            }
+        }
+        if !group_rows.is_empty() {
+            return Err(bad());
+        }
+    }
+    if (occurrences.is_empty() && workbench_annotations.is_empty())
         || !relations.pending.is_empty()
         || !relations.legacy_label_relations.is_empty()
         || u.len() != d.rows.len()
@@ -1000,5 +1160,8 @@ fn read_document(d: SpfDocument) -> R<Ifc4Import> {
         quantities,
         source_label_sets,
         geometry_kinds,
+        workbench_groups,
+        cad_unit_system,
+        workbench_annotations,
     })
 }

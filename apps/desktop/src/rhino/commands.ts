@@ -822,6 +822,10 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({
     name: "ExportSTEP", aliases: ["Export"], category: "File",
   }),
+  c({name:"ExportSelected",aliases:[],category:"File",summary:"Export selected native model objects"
+  }),
+  c({name:"ExportIFC",aliases:["ExportIFC4"],category:"File",summary:"Export native IFC4 geometry"
+  }),
   c({
     name: "ExportIGES", aliases: ["ExportIges"], category: "File",
   }),
@@ -2597,15 +2601,17 @@ const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, E
     prompt: name+" — click the first solid, Shift-click the second, then run the command.",
   }] as const),
   ["ExportSTEP", {
-    summary: "Export the selected exact body or sheet in AP242 or AP214",
-    prompt: "ExportSTEP — select one exact body or sheet. Default AP242; optionally enter Schema=AP214.",
-    options: [exactOption("Schema","string")],
+    summary: "Export native model geometry in AP242 or AP214",
+    prompt: "ExportSTEP — export the whole native model. To export a selection, use ExportSelected Format=STEP. Default AP242; Schema=AP214 is also available.",
+    options: [exactOption("Schema","string"),exactOption("Unit","string")],
   }],
   ["Rebuild", {
     summary: "Rebuild curves to a point count and degree",
     prompt: "Rebuild — select curves, set PointCount and Degree, then press Enter to accept the preview.",
     options: [opt("PointCount", "number", "10"), opt("Degree", "number", "3")],
   }],
+  ["ExportSelected", {summary:"Export the selected native objects",prompt:"ExportSelected — select objects, then choose Format=3DM, STEP, IFC or SKP.",options:[exactOption("Format","string"),exactOption("Unit","string")]}],
+  ["ExportIFC", {summary:"Export native IFC4 geometry with engineering attributes",prompt:"ExportIFC — export the model as IFC4. ExportSelected Format=IFC exports only the selected objects.",options:[exactOption("Unit","string")]}],
   ["Split", {
     summary: "Split selected exact curves or bodies and retain all pieces",
     prompt: "Split: select targets and press Enter, select cutters or points, then press Enter. Explicit plane: Split Point=1000mm,0,0 Normal=1,0,0.",

@@ -377,12 +377,235 @@ fn faceted(
     validate::validate(&b, T).map_err(|_| unsupported())?;
     Ok(b)
 }
+// Full workbench plane/line shell reconstruction: keep the IFC shared
+// point rows, ordered outer and inner loops and opposite coedge twins.
+// The native validator proves the resulting shell and closed material.
+fn faceted_workbench(
+    d: &SpfDocument,
+    i: usize,
+    frame: Plane,
+    id: BodyId,
+    c: &mut BTreeSet<usize>,
+) -> R<BrepBodyV2> {
+    let a = row(d, i, "IFCFACETEDBREP", 1, c)?;
+    let a = row(d, rf(&a[0])?, "IFCCLOSEDSHELL", 1, c)?;
+    let fs = list(&a[0])?;
+    if fs.len() < 4 || fs.len() > 4096 {
+        return Err(Ifc4Error::ResourceLimit);
+    }
+    let mut body = BrepBodyV2 {
+        schema: BrepSchemaV2::V2,
+        id,
+        placement: RigidPlacement::try_from(frame).map_err(|_| bad())?,
+        shells: vec![],
+        faces: vec![],
+        loops: vec![],
+        coedges: vec![],
+        edges: vec![],
+        vertices: vec![],
+    };
+    let mut points = BTreeMap::<usize, Vec3>::new();
+    let mut edges = BTreeMap::<(usize, usize), Vec<usize>>::new();
+    let mut owned = BTreeSet::new();
+    for f in fs {
+        let f = rf(f)?;
+        if !owned.insert(f) {
+            return Err(bad());
+        }
+        let a = row(d, f, "IFCFACE", 1, c)?;
+        let mut outer = None;
+        let mut inner = Vec::new();
+        for v in list(&a[0])? {
+            let k = rf(v)?;
+            if !owned.insert(k) {
+                return Err(bad());
+            }
+            let kw = d.rows.get(&k).ok_or_else(bad)?.keyword.as_str();
+            if kw != "IFCFACEOUTERBOUND" && kw != "IFCFACEBOUND" {
+                return Err(bad());
+            }
+            let a = row(d, k, kw, 2, c)?;
+            let p = rf(&a[0])?;
+            if !owned.insert(p) {
+                return Err(bad());
+            }
+            let a2 = row(d, p, "IFCPOLYLOOP", 1, c)?;
+            let mut ring = Vec::new();
+            let mut seen = BTreeSet::new();
+            for q in list(&a2[0])? {
+                let q = rf(q)?;
+                if !seen.insert(q) {
+                    return Err(bad());
+                }
+                let pt = vec3(coords::<3>(d, q, "IFCCARTESIANPOINT", c)?);
+                points.insert(q, pt);
+                ring.push(q);
+            }
+            if ring.len() < 3 {
+                return Err(bad());
+            }
+            if is_enum(&a[1], "F") {
+                ring.reverse()
+            } else if !is_enum(&a[1], "T") {
+                return Err(bad());
+            }
+            if kw == "IFCFACEOUTERBOUND" {
+                if outer.replace((k, ring)).is_some() {
+                    return Err(bad());
+                }
+            } else {
+                inner.push((k, ring));
+            }
+        }
+        let outer = outer.ok_or_else(bad)?;
+        let origin = points[&outer.1[0]];
+        let x = (points[&outer.1[1]] - origin).normalize();
+        let normal = outer
+            .1
+            .iter()
+            .skip(2)
+            .map(|p| x.cross(points[p] - origin))
+            .find(|v| v.length() > T)
+            .ok_or_else(unsupported)?
+            .normalize();
+        let y = normal.cross(x);
+        let plane = Plane {
+            origin,
+            x_axis: x,
+            y_axis: y,
+            normal,
+        };
+        let uv = |p: usize| {
+            let q = points[&p] - origin;
+            [q.dot(x), q.dot(y)]
+        };
+        let area = outer
+            .1
+            .iter()
+            .zip(outer.1.iter().cycle().skip(1))
+            .map(|(&p, &q)| {
+                let a = uv(p);
+                let b = uv(q);
+                a[0] * b[1] - a[1] * b[0]
+            })
+            .sum::<f64>();
+        if !area.is_finite() || area.abs() <= T * T {
+            return Err(unsupported());
+        }
+        let orientation = if area > 0. {
+            Orientation::Forward
+        } else {
+            Orientation::Reversed
+        };
+        let domain = SurfaceDomain {
+            u: range(outer.1.iter().map(|&p| uv(p)[0])),
+            v: range(outer.1.iter().map(|&p| uv(p)[1])),
+        };
+        let outer_id = LoopId(format!("ifc-loop-{}", outer.0));
+        let inner_ids = inner
+            .iter()
+            .map(|(id, _)| LoopId(format!("ifc-loop-{id}")))
+            .collect();
+        for (lid, ring) in std::iter::once(outer).chain(inner) {
+            if ring
+                .iter()
+                .any(|p| (points[p] - origin).dot(normal).abs() > T)
+            {
+                return Err(unsupported());
+            }
+            let mut use_ids = Vec::new();
+            for (&p, &q) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                let (lo, hi) = if p < q { (p, q) } else { (q, p) };
+                let edge_id = EdgeId(format!("ifc-edge-{lo}-{hi}"));
+                let uses = edges.entry((lo, hi)).or_default();
+                if uses.is_empty() {
+                    body.edges.push(Edge {
+                        id: edge_id.clone(),
+                        start: VertexId(format!("ifc-point-{lo}")),
+                        end: VertexId(format!("ifc-point-{hi}")),
+                        curve: Curve3D::Line {
+                            start: points[&lo],
+                            end: points[&hi],
+                        },
+                        domain: UNIT,
+                    });
+                }
+                let i = body.coedges.len();
+                let cid = CoedgeId(format!("ifc-coedge-{i}"));
+                uses.push(i);
+                body.coedges.push(Coedge {
+                    id: cid.clone(),
+                    edge: edge_id,
+                    twin: None,
+                    orientation: if p < q {
+                        Orientation::Forward
+                    } else {
+                        Orientation::Reversed
+                    },
+                    pcurve: PCurve2D::Line {
+                        start: uv(p),
+                        end: uv(q),
+                        domain: UNIT,
+                    },
+                });
+                use_ids.push(cid);
+            }
+            body.loops.push(Loop {
+                id: LoopId(format!("ifc-loop-{lid}")),
+                coedges: use_ids,
+            });
+        }
+        body.faces.push(Face {
+            id: FaceId(format!("ifc-face-{f}")),
+            surface: Surface3D::Plane { frame: plane },
+            domain,
+            orientation,
+            outer_loop: Some(outer_id),
+            inner_loops: inner_ids,
+        });
+    }
+    for uses in edges.values() {
+        let [a, b] = uses.as_slice() else {
+            return Err(unsupported());
+        };
+        if body.coedges[*a].orientation == body.coedges[*b].orientation {
+            return Err(unsupported());
+        }
+        body.coedges[*a].twin = Some(body.coedges[*b].id.clone());
+        body.coedges[*b].twin = Some(body.coedges[*a].id.clone());
+    }
+    body.vertices = points
+        .into_iter()
+        .map(|(id, position)| Vertex {
+            id: VertexId(format!("ifc-point-{id}")),
+            position,
+        })
+        .collect();
+    body.shells.push(Shell {
+        id: ShellId("ifc-shell".into()),
+        kind: ShellKind::Outer,
+        faces: body.faces.iter().map(|f| f.id.clone()).collect(),
+    });
+    super::geometry::workbench_facets(&body)?;
+    Ok(body)
+}
+#[cfg(test)]
 pub(super) fn decode_body(
     d: &SpfDocument,
     representation: usize,
     frame: Plane,
     id: BodyId,
     consumed: &mut BTreeSet<usize>,
+) -> R<(BrepBodyV2, Ifc4GeometryKind)> {
+    decode_body_mode(d, representation, frame, id, consumed, false)
+}
+pub(super) fn decode_body_mode(
+    d: &SpfDocument,
+    representation: usize,
+    frame: Plane,
+    id: BodyId,
+    consumed: &mut BTreeSet<usize>,
+    workbench: bool,
 ) -> R<(BrepBodyV2, Ifc4GeometryKind)> {
     let mut c = BTreeSet::new();
     let p = row(d, representation, "IFCPRODUCTDEFINITIONSHAPE", 3, &mut c)?;
@@ -398,11 +621,25 @@ pub(super) fn decode_body(
     let solid = one(&a[3])?;
     let output = if is_str(&a[2], "Brep") {
         (
-            faceted(d, solid, frame, id, &mut c)?,
+            if workbench {
+                faceted_workbench(d, solid, frame, id, &mut c)?
+            } else {
+                faceted(d, solid, frame, id, &mut c)?
+            },
             Ifc4GeometryKind::FacetedBrep,
         )
     } else if is_str(&a[2], "SweptSolid") {
         swept(d, solid, frame, id, &mut c)?
+    } else if workbench && is_str(&a[2], "CSG") {
+        let csg = row(d, solid, "IFCCSGSOLID", 1, &mut c)?;
+        let s = row(d, rf(&csg[0])?, "IFCSPHERE", 2, &mut c)?;
+        canonical_axis3(d, rf(&s[0])?, &mut c)?;
+        let radius = num(&s[1])?;
+        let pose = RigidPlacement::try_from(frame).map_err(|_| bad())?;
+        (
+            primitives::create_sphere(id, pose, radius).map_err(|_| unsupported())?,
+            Ifc4GeometryKind::Sphere,
+        )
     } else if is_str(&a[2], "AdvancedBrep") {
         (
             advanced(d, solid, frame, id, &mut c)?,

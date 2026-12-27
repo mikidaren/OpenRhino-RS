@@ -2,7 +2,7 @@
 //! Uses the native archive's table rows and object attribute references;
 //! definition ownership and occurrences are never expanded or flattened.
 use super::write_container::ChunkWriter;
-use super::write_geometry::{encode_geometry, encode_geometry_with_source_curve};
+use super::write_geometry::encode_geometry_with_source_curve;
 use super::write_spline_hints::{self, ArchivePoles};
 use super::{
     document_metadata, native_natural_sheet, unsupported, KernelEntityV2, KernelSessionV2,
@@ -342,7 +342,7 @@ pub(super) fn prepare(session: &KernelSessionV2) -> R<DocumentPlan<'_>> {
             }
         };
         let archive = uuid(&r.id)?;
-        if entity.id().0 != entity_text(archive) && !matches!((&r.owner,entity),(DocumentOwnerV2::Model,KernelEntityV2::Body{..})) {
+        if entity.id().0 != entity_text(archive) && !matches!(&r.owner,DocumentOwnerV2::Model) {
             return Err(unsupported(
                 "native UUID would change the existing geometry handle",
             ));
@@ -701,17 +701,19 @@ fn object(
                 };
                 let encoded=match source {
                     Some(poles) => encode_geometry_with_source_curve(&geometry, units, poles)?,
-                    None => encode_geometry(&geometry, units)?,
+                    None => super::write_geometry::encode_geometry_engineering(&geometry, units, hint_body.is_some()||e.id().0!=entity_text(r.archive))?,
                 };
                 if let Some(b)=hint_body{
-                    identity=Some(super::authored_identity::Identity::new(b,r.archive,units,encoded.class_record.as_bytes())?.json()?);
+                    identity=Some((super::authored_identity::KEY,super::authored_identity::Identity::new(b,r.archive,units,encoded.class_record.as_bytes())?.json()?));
+                }else if e.id().0!=entity_text(r.archive){
+                    identity=Some((super::authored_identity::ENTITY_KEY,super::authored_identity::EntityIdentity::encode(&e.id().0,r.archive,units,encoded.class_record.as_bytes())?));
                 }
                 record.short(0x82000071,encoded.object_type)?;
                 record.child(&encoded.class_record)?;
             }
         }
         attribute(record,r)?;
-        if let Some(value)=identity{super::standard_user_strings::write_identity(record,&value,archive_version)?;}
+        if let Some((key,value))=identity{super::standard_user_strings::write_identity(record,key,&value,archive_version)?;}
         record.short(0x8200007f,0)
     })
 }

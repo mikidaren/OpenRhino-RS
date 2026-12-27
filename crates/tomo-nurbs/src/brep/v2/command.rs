@@ -536,6 +536,11 @@ pub enum KernelCommandV2 {
         #[serde(deserialize_with = "read_native_document_bytes")]
         bytes: Vec<u8>,
     },
+    /// An independently parsed native exchange document, installed atomically.
+    ImportExchangeDocument {
+        graph: super::session_document::DocumentGraphV2,
+        entities: Vec<KernelEntityV2>,
+    },
     /// Atomic mixed model geometry and linked occurrence selection.
     RemoveBatch {
         #[serde(deserialize_with="super::session::session_batch_types::read_batch_targets")]
@@ -1008,7 +1013,7 @@ impl KernelCommandV2 {
             | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. } | RoundedRectangleLoft { .. } | RoundedCornerBandLoft { .. } | ExtrudeProfileOptions { .. } | ExtrudeProfileToBoundary { .. }
             | Polyline { .. } | Rectangle { .. } | Circle { .. } | Arc { .. } | NurbsCurve { .. }
             | PlanarSrf { .. } | ExtrudeProfile { .. } | LoftSections { .. }
-            | ImportBrep { .. } | ImportBrepBatch { .. } | ImportStep { .. } | Import3dmDocument { .. } | CurveEdit { .. } | DocumentEdit { .. }
+            | ImportBrep { .. } | ImportBrepBatch { .. } | ImportStep { .. } | Import3dmDocument { .. } | ImportExchangeDocument { .. } | CurveEdit { .. } | DocumentEdit { .. }
             | RemoveBatch { .. } | TransformBatch { .. } | CopyBatch { .. } | ArrayBatch { .. } | ExtrudeSourcesBatch { .. }
             | ExtractSubobject { .. } | TransformSubobject { .. }
             | Remove { .. } | SetPlacement { .. } | Move { .. } | MoveMm { .. } | Rotate { .. }

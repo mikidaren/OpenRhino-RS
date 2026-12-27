@@ -131,6 +131,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
+name = "openskp"
+version = "1.9.0"
+source = "git+https://github.com/iamahsanmehmood/openskp?tag=v1.9.0#3fc6938584ab6dad8ac09012b6f18bc4941585c6"
+
+[[package]]
 name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -307,6 +312,7 @@ dependencies = [
  "tomo-cad",
  "tomo-geom",
  "tomo-nurbs",
+ "tomo-skp",
  "uuid",
  "wasm-bindgen",
 ]
@@ -320,6 +326,18 @@ dependencies = [
  "sha2",
  "thiserror",
  "tomo-geom",
+]
+
+[[package]]
+name = "tomo-skp"
+version = "0.3.4"
+dependencies = [
+ "openskp",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tomo-geom",
+ "tomo-nurbs",
 ]
 
 [[package]]

@@ -90,15 +90,16 @@
             let radius=r.f64()?;
             r.take(72)?;
             let domain=dom(&mut r)?;
-            if dom(&mut r)?!=domain || r.i32()?!=dim || radius<=0. || domain[1]-domain[0]>=std::f64::consts::TAU-1e-12 {
-                return Err(unsupported("native arc is partial, periodic or degenerate"));
+            let full=(domain[1]-domain[0]-std::f64::consts::TAU).abs()<=1e-12;
+            if dom(&mut r)?!=domain || r.i32()?!=dim || radius<=0. || domain[1]-domain[0]>std::f64::consts::TAU+1e-12 || (full&&dim==3&&domain!=[0.,std::f64::consts::TAU]) {
+                return Err(unsupported("native arc domain is not a regular arc or full circle"));
             }
             r.done()?;
             if dim==2 && (origin.z!=0. || x_axis!=Vec3::unit_x() || !(y_axis==Vec3::unit_y() || y_axis == -Vec3::unit_y())){
                 return Err(unsupported("native 2D arc requires a canonical oriented XY basis"));
             }
             let angles=ParameterRange{min:domain[0],max:domain[1]};
-            return Ok(Line{nurbs:false,geometry:Some(Curve3D::Arc{frame,radius,angles}),
+            return Ok(Line{nurbs:false,geometry:Some(if full&&dim==3{Curve3D::Circle{frame,radius}}else{Curve3D::Arc{frame,radius,angles}}),
                 a:write_geometry::arc_point(frame,radius,domain[0]),b:write_geometry::arc_point(frame,radius,domain[1]),domain});
         }
         if id == UUID_CURVE {
@@ -176,7 +177,7 @@
     fn scaled_curve(curve:&Curve3D,scale:f64)->Curve3D{
         let mut c=curve.clone();
         match &mut c {
-            Curve3D::Arc{frame,radius,..}=>{frame.origin=frame.origin*scale;*radius*=scale;},
+            Curve3D::Arc{frame,radius,..}|Curve3D::Circle{frame,radius}=>{frame.origin=frame.origin*scale;*radius*=scale;},
             Curve3D::NurbsCurve{curve}=>{for p in &mut curve.control_points {p.pos=p.pos*scale;}},
             _=>unreachable!("only actual curved master is passed here"),
         }
@@ -234,6 +235,29 @@
                 0xdf, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0, 0x10, 0x83, 1, 0x22,
                 0xf0,
             ];
+            if id == write_geometry::REV_UUID {
+                let mut r=Read(d.data);
+                if r.byte()?!=0x20{return Err(unsupported("native revolution version"))}
+                let aa=xyz(&mut r)?;let zz=xyz(&mut r)?;
+                let angle=dom(&mut r)?;let u=dom(&mut r)?;
+                let lo=xyz(&mut r)?;let hi=xyz(&mut r)?;
+                if angle!=[0.,std::f64::consts::TAU]||u!=angle||lo.x>hi.x||lo.y>hi.y||lo.z>hi.z||r.u32()?!=0||r.byte()?!=1 {
+                    return Err(unsupported("native sphere requires a complete non-transposed revolution"));
+                }
+                let (section,data)=class(r.expect(CLASS)?)?;
+                r.done()?;d.check(&[&d.data[..134]])?;
+                let profile=line(section,data,3)?;
+                let [v0,v1]=profile.domain;
+                let Some(Curve3D::Arc{frame:meridian,radius,angles:_})=profile.geometry else{return Err(unsupported("native full sphere requires an actual meridian arc"));};
+                let pole=std::f64::consts::FRAC_PI_2;
+                let axis=(zz-aa).normalize();
+                if v0!=-pole||v1!=pole||axis.distance(meridian.y_axis)>1e-9||((meridian.origin-aa).cross(axis)*scale).length()>1e-9 {
+                    return Err(unsupported("native meridian is not a complete sphere revolution about its own axis"));
+                }
+                let frame=Plane{origin:meridian.origin*scale,x_axis:meridian.x_axis,y_axis:axis.cross(meridian.x_axis),normal:axis};
+                RigidPlacement::try_from(frame)?;
+                return Ok(Chart{native:Native3dmFaceSupport::Sphere{frame,radius:radius*scale},affine:None,u,v:[v0,v1]})
+            }
             if id == write_geometry::SUM_UUID {
                 let mut r=Read(d.data);
                 if r.byte()?!=0x10 || xyz(&mut r)?!=Vec3::zero() {return Err(unsupported("B-Rep sum surface needs canonical extrusion base"));}
@@ -243,11 +267,21 @@
                 let (b,br)=class(r.expect(CLASS)?)?;
                 r.done()?;d.check(&[&d.data[..73]])?;
                 let profile=line(a,ar,3)?;let rail=line(b,br,3)?;
-                if !matches!(profile.geometry,Some(Curve3D::Arc{..}))||rail.geometry.is_some()||rail.nurbs||rail.a!=Vec3::zero()||rail.domain!=[0.,1.] {
-                    return Err(unsupported("native sum support needs an arc and full displacement line"));
-                }
-                let p=scaled_curve(profile.geometry.as_ref().unwrap(),scale);
-                return Ok(Chart{native:Native3dmFaceSupport::SweptArc{profile:p,displacement:rail.b*scale},affine:None,u:profile.domain,v:rail.domain});
+                if rail.geometry.is_some()||rail.nurbs||rail.a!=Vec3::zero() {return Err(unsupported("native sum support needs a full displacement line"));}
+                let geometry=profile.geometry.as_ref().ok_or_else(||unsupported("native sum curve profile"))?;
+                let p=scaled_curve(geometry,scale);
+                let native=match p{
+                    Curve3D::Arc{..} if rail.domain==[0.,1.]=>Native3dmFaceSupport::SweptArc{profile:p,displacement:rail.b*scale},
+                    Curve3D::Circle{mut frame,radius}=>{
+                        let displacement=rail.b*scale;
+                        let height=rail.domain[1]-rail.domain[0];
+                        if (displacement-frame.normal*height).length()>1e-9{return Err(unsupported("native cylinder rail does not match its axial domain"))}
+                        frame.origin=frame.origin-frame.normal*rail.domain[0];
+                        Native3dmFaceSupport::Cylinder{frame,radius}
+                    },
+                    _=>return Err(unsupported("native sum support needs an arc or circular cylinder")),
+                };
+                return Ok(Chart{native,affine:None,u:profile.domain,v:rail.domain});
             }
             if id == PLANE {
                 d.check(&[d.data])?;
@@ -436,6 +470,10 @@
                     Native3dmFaceSupport::Nurbs(s) => Ok(([q.x, q.y], s.evaluate(q.x, q.y))),
                     Native3dmFaceSupport::SweptArc{profile:Curve3D::Arc{frame,radius,..},displacement} =>
                         Ok(([q.x,q.y],write_geometry::arc_point(*frame,*radius,q.x)+*displacement*q.y)),
+                    Native3dmFaceSupport::Cylinder{frame,radius}=>Ok(([q.x,q.y],write_geometry::arc_point(*frame,*radius,q.x)+frame.normal*q.y)),
+                    Native3dmFaceSupport::Sphere{frame,radius}=>{
+                        let(s,c)=q.y.sin_cos();Ok(([q.x,q.y],frame.origin+(write_geometry::arc_point(*frame,*radius,q.x)-frame.origin)*c+frame.normal*(*radius*s)))
+                    },
                     _ => Err(bad("missing native surface chart")),
                 };
             };
@@ -464,6 +502,7 @@
         edge: usize,
         rev: bool,
         boundary: bool,
+        kind: u32,
         lp: usize,
         range: [f64; 2],
     }
@@ -477,11 +516,15 @@
         loops: Vec<usize>,
         surf: usize,
     }
+    #[cfg(test)]
     pub(super) fn body(
         d: Chunk<'_>,
         id: [u8; 16],
         unit: u32,
     ) -> R<(BrepBodyV2, Native3dmBrepSource)> {
+        body_engineering(d,id,unit,false)
+    }
+    pub(super) fn body_engineering(d:Chunk<'_>,id:[u8;16],unit:u32,authored_engineering:bool)->R<(BrepBodyV2,Native3dmBrepSource)> {
         let scale = unit_scale(unit)?;
         let mut p = Read(d.data);
         let vers = p.byte()?;
@@ -535,14 +578,13 @@
             |r| {
                 let crv = idx(r)?;
                 let range = dom(r)?;
-                let edge = idx(r)?;
+                let raw_edge=r.i32()?;
+                let edge=if raw_edge==-1{usize::MAX}else if raw_edge>=0 && raw_edge as usize<=MAX_CVS {raw_edge as usize}else{return Err(bad("invalid trim edge index"));};
                 let verts = [idx(r)?, idx(r)?];
                 let rev = bool32(r)?;
-                let boundary = match r.u32()? {
-                    1 => true,
-                    2 => false,
-                    _ => return Err(unsupported("singular, seam, or unsupported trim type")),
-                };
+                let kind=r.u32()?;
+                let boundary=match kind{1=>true,2|3|4=>false,_=>return Err(unsupported("unsupported trim type"))};
+                if (edge==usize::MAX)!=(kind==4) {return Err(bad("singular trim must reference no edge"));}
                 let _iso = r.u32()?;
                 let lp = idx(r)?;
                 r.take(16)?;
@@ -557,6 +599,7 @@
                     verts,
                     rev,
                     boundary,
+                    kind,
                     lp,
                 })
             },
@@ -639,6 +682,12 @@
             return Err(bad("empty shell"));
         }
         let pr = id.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        if let [chart]=charts.as_slice() {
+            if let Native3dmFaceSupport::Sphere{frame,radius}=chart.native {
+                return sphere_body(pr,frame,radius,&c2,&c3,&v,&e,&t,&l,&f,solid,scale);
+            }
+        }
+        if t.iter().any(|tr|tr.kind==4){return Err(unsupported("singular trims require a certified closed sphere"));}
         let key = |kind: &str, i: usize| format!("{pr}:{kind}:{i}");
         let mut body = BrepBodyV2 {
             schema: BrepSchemaV2::V2,
@@ -654,9 +703,15 @@
         for (i, node) in v.iter().enumerate() {
             let mut seen = BTreeSet::new();
             for &j in &node.edges {
-                if !at(&e, j)?.verts.contains(&i) || !seen.insert(j) {
+                let edge=at(&e,j)?;
+                if !edge.verts.contains(&i)||(!seen.insert(j)&&edge.verts!=[i,i]) {
                     return Err(bad("invalid vertex-edge adjacency"));
                 }
+                // OpenNURBS lists both ends of a closed circle at its single
+                // persistent vertex; all other edge incidence is unique.
+                let expected=if edge.verts==[i,i]{2}else{1};
+                if node.edges.iter().filter(|&&k|k==j).count()!=expected{return Err(bad("invalid vertex-edge multiplicity"));}
+
             }
             if seen.is_empty() {
                 return Err(bad("unreferenced vertex"));
@@ -666,18 +721,18 @@
                 position: node.pt,
             });
         }
-        let engineering=c3.iter().any(|g|g.geometry.is_some())||charts.iter().any(|c|match &c.native{
+        let engineering=authored_engineering||c3.iter().any(|g|g.geometry.is_some())||charts.iter().any(|c|match &c.native{
             Native3dmFaceSupport::Plane{plane_m,..}=>[plane_m.x_axis,plane_m.y_axis,plane_m.normal].iter().any(|v|[v.x,v.y,v.z].iter().any(|a|*a!=0.&&a.abs()!=1.)),
             Native3dmFaceSupport::Nurbs(s)=>write_geometry::natural_rim(s),
-            Native3dmFaceSupport::SweptArc{..}=>true,
+            Native3dmFaceSupport::SweptArc{..}|Native3dmFaceSupport::Cylinder{..}|Native3dmFaceSupport::Sphere{..}=>true,
         });
         let normalized = ParameterRange { min: 0., max: 1. };
         for (i, edge) in e.iter().enumerate() {
             let [a, b] = edge.verts;
-            if a == b || !at(&v, a)?.edges.contains(&i) || !at(&v, b)?.edges.contains(&i) {
+            let g = at(&c3, edge.crv)?;
+            if (a == b&&!matches!(g.geometry,Some(Curve3D::Circle{..}))) || !at(&v, a)?.edges.contains(&i) || !at(&v, b)?.edges.contains(&i) {
                 return Err(bad("edge endpoint back-reference mismatch"));
             }
-            let g = at(&c3, edge.crv)?;
             if g.domain != edge.range {
                 return Err(unsupported("partially used edge curve"));
             }
@@ -798,7 +853,8 @@
         }
         for (i, lp) in l.iter().enumerate() {
             let face = at(&f, lp.face)?;
-            if !face.loops.contains(&i) || lp.trims.len() < 3 {
+            let single_circle=lp.trims.len()==1&&matches!(at(&c3,at(&e,at(&t,lp.trims[0])?.edge)?.crv)?.geometry,Some(Curve3D::Circle{..}));
+            if !face.loops.contains(&i) || (!single_circle&&lp.trims.len() < 3) {
                 return Err(bad("invalid loop ownership or arity"));
             }
             let mut seen = BTreeSet::new();
@@ -885,6 +941,7 @@
                         Surface3D::NurbsSurface { surface: s.clone() }
                     }
                     (None,Native3dmFaceSupport::SweptArc{profile,displacement})=>Surface3D::ExtrudedSurface{profile:profile.clone(),displacement:*displacement},
+                    (None,Native3dmFaceSupport::Cylinder{frame,radius})=>Surface3D::Cylinder{frame:*frame,radius:*radius},
                     _ => return Err(bad("missing support transform")),
                 },
                 orientation: if face.reversed {
@@ -990,6 +1047,42 @@
             trims,
         };
         Ok((body, source))
+    }
+
+    // A full native sphere has a standard one-face, one-seam representation
+    // in OpenNURBS. Verify its complete singular/seam topology and actual
+    // meridian carrier; then reconstruct TOMO's equivalent two hemispheres.
+    fn sphere_body(pr:String,frame:Plane,radius:f64,c2:&[Line],c3:&[Line],v:&[V],e:&[E],t:&[T],l:&[L],f:&[F],solid:&[u8],scale:f64)->R<(BrepBodyV2,Native3dmBrepSource)> {
+        let pole=std::f64::consts::FRAC_PI_2;let tau=std::f64::consts::TAU;
+        if (c2.len(),c3.len(),v.len(),e.len(),t.len(),l.len(),f.len())!=(4,1,2,1,4,1,1)||solid!=1u32.to_le_bytes()||
+            f[0].reversed||f[0].loops!=[0]||f[0].surf!=0||l[0].face!=0||l[0].ty!=1||l[0].trims!=[0,1,2,3]||
+            e[0].crv!=0||e[0].verts!=[0,1]||e[0].trims!=[1,3]||e[0].range!=[-pole,pole]||
+            v[0].edges!=[0]||v[1].edges!=[0]||
+            v[0].pt.distance(frame.origin-frame.normal*radius)>1e-9||v[1].pt.distance(frame.origin+frame.normal*radius)>1e-9 {
+            return Err(unsupported("sphere standard B-Rep topology does not match the complete meridian and its singular poles"));
+        }
+        let seam=scaled_curve(c3[0].geometry.as_ref().ok_or_else(||bad("sphere meridian master missing"))?,scale);
+        let Curve3D::Arc{frame:meridian,radius:r,angles}=seam.clone() else{return Err(bad("sphere meridian master must be a real arc"));};
+        if meridian.origin.distance(frame.origin)>1e-9||meridian.x_axis.distance(frame.x_axis)>1e-9||meridian.y_axis.distance(frame.normal)>1e-9||(r-radius).abs()>1e-9||angles!= (ParameterRange{min:-pole,max:pole}){return Err(bad("sphere seam differs from revolved meridian"));}
+        let uv=[[0.,-pole],[tau,-pole],[tau,pole],[0.,pole]];
+        let mut trims=vec![];
+        for (i,(edge,verts,rev,kind)) in [(usize::MAX,[0,0],false,4),(0,[0,1],false,3),(usize::MAX,[1,1],false,4),(0,[1,0],true,3)].into_iter().enumerate(){
+            let tr=&t[i];let c=&c2[i];
+            if tr.crv!=i||tr.lp!=0||tr.edge!=edge||tr.verts!=verts||tr.rev!=rev||tr.kind!=kind||c.geometry.is_some()||
+                c.a!=Vec3::new(uv[i][0],uv[i][1],0.)||c.b!=Vec3::new(uv[(i+1)%4][0],uv[(i+1)%4][1],0.)||c.domain!=tr.range {
+                return Err(bad("sphere trim does not match its complete periodic or singular boundary"));
+            }
+            trims.push(Native3dmTrimSource{face_index:0,loop_index:0,edge_index:edge,curve_2d_index:i,reversed_edge:rev,
+                curve:PCurve2D::Line{start:uv[i],end:uv[(i+1)%4],domain:ParameterRange{min:c.domain[0],max:c.domain[1]}}});
+        }
+        let mut body=crate::brep::v2::primitives::create_sphere(BodyId(pr.clone()),RigidPlacement::try_from(frame)?,radius)?;
+        // Native standard UUID row labels when no authored identity is
+        // present; digest-bound authored labels may subsequently be restored.
+        body=super::authored_identity::to_world(&body)?;
+        let _=pr;
+        let source=Native3dmBrepSource{face_reversed:vec![false],edges:vec![Native3dmEdgeSource{curve_index:0,vertex_indices:[0,1],domain:ParameterRange{min:-pole,max:pole},curve:seam}],
+            supports:vec![Native3dmFaceSupport::Sphere{frame,radius}],face_surface_indices:vec![0],trims};
+        Ok((body,source))
     }
 
     #[cfg(test)]

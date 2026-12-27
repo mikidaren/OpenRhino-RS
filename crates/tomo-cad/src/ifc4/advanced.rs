@@ -88,7 +88,7 @@ fn periodic_cubic_hint(b: &BrepBodyV2) -> bool {
             .iter()
             .all(|f| matches!(&f.surface,Surface3D::NurbsSurface{surface}if cubic_surface(surface)))
 }
-fn plan(b: &BrepBodyV2) -> R<()> {
+pub(super) fn plan(b: &BrepBodyV2) -> R<()> {
     if !matches!(b.shells.as_slice(),[s]if s.kind==ShellKind::Outer)
         || b.faces.len() > 128
         || b.vertices.len() > 256

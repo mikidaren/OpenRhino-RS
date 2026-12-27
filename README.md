@@ -74,11 +74,11 @@ npm --prefix apps/desktop run tauri dev
 | 格式 | 导入 | 导出 | 说明 |
 | --- | :---: | :---: | --- |
 | **Rhino `.3dm` (V7 / V8)** | ✅ | ✅ | 纯 Rust 原生双向读写 B-Rep / NURBS / 图层 / 材质 / 编组 / 静态图块（经独立 McNeel 回读验证） |
-| **STEP (AP214 / AP242)** | ✅ | ✅ | 真实解析面与 `B_SPLINE_SURFACE_WITH_KNOTS` 双向读写，零三角碎面（经 FreeCAD / OCCT 回读验证） |
-| **IFC4 (OpenBIM)** | ✅ | ✅ | 纯 Rust `crates/tomo-cad/src/ifc4/` 双向读写，保留空间归属、门窗洞口与 BIM 语义 |
+| **STEP (AP214 / AP242)** | ✅ | ✅ | 工作台多构件与选区导出、解析实体 / 原生样条 / 图层 / 编组（FreeCAD 独立回读；链接 Block 装配暂未接线） |
+| **IFC4 (OpenBIM)** | ✅ | ✅ | 工作台多构件、洞口、解析实体与样条标注双向读写，保留名称、层、编组（IfcOpenShell 独立校验；链接 Block 暂未接线） |
 | **AutoCAD `.dwg`** | ✅ | — | 纯 Rust `AC1015`–`AC1032` 整档原生导入（图块/组/填充/文字 + 天正标注恢复与证据查询） |
 | **AutoCAD `.dxf`** | ✅ | ✅ | 纯 Rust 审阅级导入（选图层、ACI-256、大坐标归零、精确曲线）与精确 Make2D DXF 导出 |
-| **SketchUp `.skp`** | ✅ | ✅ | 拓扑/层级/材质双向读写 + 桌面端纯 Rust 原子批量导入与资产转换 |
+| **SketchUp `.skp`** | ✅ | ✅ | 原生平面 B-Rep、直线、洞口、Block、编组、图层及材质双向读写；不可无损表达的解析曲面/样条明确列为遗漏，不降级网格 |
 | **网格 (`GLB / OBJ / STL / PLY`)** | ✅ | ✅ | 外来网格与配景资产通道，绝不冒充精确 B-Rep |
 | **项目存档 (`.tomo3d.json` / `TSA1`)** | ✅ | ✅ | 完整内核历史 Checkpoint 冷重开存档与便携资产归档包 |
 

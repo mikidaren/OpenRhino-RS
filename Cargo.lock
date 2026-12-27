@@ -3203,6 +3203,7 @@ dependencies = [
  "tomo-cad",
  "tomo-geom",
  "tomo-nurbs",
+ "tomo-skp",
  "uuid",
  "wasm-bindgen",
 ]
