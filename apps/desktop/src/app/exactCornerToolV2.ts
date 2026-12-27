@@ -7,6 +7,7 @@ import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
 import {isExactPickedCornerV2,planExactPickedCornerV2,updateExactCornerOptionsV2,
   type ExactCornerCommandV2,type ExactCornerCurveV2,type ExactCornerOptionsV2,type ExactPickedCornerNameV2} from "./exactCurveEditV2";
 import type {KernelCurveRenderCacheV2,KernelDisplayPlacementV2} from "./kernelReadProjectionV2";
+import type {M2Ghost} from "./m2ToolPortsV2";
 
 type Pt=[number,number,number];
 type XYZ=Readonly<{x:number;y:number;z:number}>;
@@ -17,8 +18,8 @@ type Ports={
   resolve:(pick:ExactCurvePickV2)=>KernelCurveRenderCacheV2|undefined;
   mintId:()=>string;
   execute:(lease:ExactAuthoringLeaseV2,command:ExactCornerCommandV2)=>Promise<Receipt>;
-  peek:(lease:ExactAuthoringLeaseV2,connector:string,command:ExactCornerCommandV2)=>Promise<{cache?:KernelCurveRenderCacheV2}>;
-  paint:(preview:ExactCornerPreviewV2|undefined)=>void;
+  peek:(lease:ExactAuthoringLeaseV2,command:ExactCornerCommandV2)=>Promise<readonly KernelCurveRenderCacheV2[]|undefined>;
+  paint:(preview:(M2Ghost&{trimSources?:readonly string[]})|undefined)=>void;
   report:(kind:"info"|"error"|"result",message:string)=>void;
   selected?:()=>readonly ExactCurvePickV2[];
   session?:()=>InteractiveSessionState|null;
@@ -155,7 +156,6 @@ export function createExactCornerToolV2(ports:Ports){
       const next=updateExactCornerOptionsV2(d.name,d.options,s,d.units);
       if(!next){ports.report("error",d.name+": enter a positive radius (or Radius/Trim/Join value).");return;}
       d.options=next;if(specifiesRadius(s))d.fixedRadius=true;
-      if(bare){finish();return;}
       Object.assign(d.mode!.options,optionValues());
       ports.report("info",d.name+": Radius="+length(d,d.options.first)+
         ", Trim="+(d.options.trim?"Yes":"No")+", Join="+(d.options.join?"Yes":"No")+".");
@@ -172,6 +172,7 @@ export function createExactCornerToolV2(ports:Ports){
       centerArcPlane:plane,
       pickedPoints:[],selectedTargetIds:[first.pick.entityId,second.pick.entityId],
       pickConstraint:{kind:"cplane"},canFinishWithEnter:true,
+      exactDocumentCancel:()=>{if(draft===d&&d.mode===mode)cancel(false);},
       exactCurveConstruction:{point,hover,preview,text,finish,dragToPick:true,...(!pair?{hoverInvalid:()=>{if(usable())clearHover();}}:{})}};
     d.mode=mode;ports.setSession?.(mode);
     ports.report("info",mode.prompt);
@@ -229,27 +230,34 @@ export function createExactCornerToolV2(ports:Ports){
     return a&&b?planExactPickedCornerV2(d.name,d.options,a,b,d.chart,d.connector):undefined;
   }
   function hoverHit(h?:ExactCurveHitV2){
-    const d=draft;candidate=h;
-    const resolution=d&&h&&!d.committing&&live(d)?plan(d,h):undefined;
-    const command=resolution?.kind==="ready"?resolution.command:undefined;
-    if(!d||!command){clearHover();return running;}
+    const d=draft;if(d?.committing)return running;
+    candidate=h;
+    const resolution=d&&h&&live(d)?plan(d,h):undefined;
+    if(!d||resolution?.kind!=="ready"){clearHover();return running;}
+    return previewCommand(d,resolution.command);
+  }
+  function previewCommand(d:Draft,command:ExactCornerCommandV2){
     const key=JSON.stringify(command);
     if(latest?.key===key)return running;
+    const previous=latest?.command.edits[0],edit=command.edits[0];
+    if(previous?.incoming!==edit.incoming||previous?.outgoing!==edit.outgoing)ports.paint(undefined);
     const queued={draft:d,key,command};latest=queued;
-    ports.paint(undefined);
     // At most one request in flight. A newer hover position/option replaces,
     // rather than queues behind, the previous pending candidate.
     if(!running){
       running=(async()=>{
         try{for(let item=latest;item;){
-          let result:Awaited<ReturnType<Ports["peek"]>>={};
-          try{result=await ports.peek(item.draft.lease,item.draft.connector,item.command);}catch{/* preview stays empty */}
+          const curves=await ports.peek(item.draft.lease,item.command).catch(()=>undefined);
           if(latest===item){
-            if(live(item.draft)&&!item.draft.committing){
-              if(result.cache)ports.paint({lease:item.draft.lease,cache:result.cache});
-              else if(item.draft.mode&&item.draft.fixedRadius){
-                const e=item.command.edits[0];
-                if(e.operation==="fillet_2d_directed")ports.report("info","Fillet: no native preview for Radius="+length(item.draft,e.radius)+". Adjust the radius or choose Drag.");
+            if(live(item.draft)){
+              const e=item.command.edits[0],sources=[e.incoming,e.outgoing];
+              if(curves?.length){
+                const trimSources=e.join?sources:sources.filter(id=>curves.some(c=>c.entityId===id));
+                ports.paint({lease:item.draft.lease,bodies:[],curves,points:[],trimSources});
+              }else{
+                ports.paint(undefined);
+                if(item.draft.mode&&item.draft.fixedRadius&&e.operation==="fillet_2d_directed")
+                  ports.report("info","Fillet: no native preview for Radius="+length(item.draft,e.radius)+". Adjust the radius or choose Drag.");
               }
             }
             break;
@@ -269,7 +277,7 @@ export function createExactCornerToolV2(ports:Ports){
       return true;
     }
     const cmd=resolution.command;
-    d.committing=true;clearHover();await running;
+    d.committing=true;await previewCommand(d,cmd);
     if(!live(d)||!source(d,h)||!source(d,d.first!)){
       if(draft===d)cancel(false);
       return true;
@@ -281,11 +289,11 @@ export function createExactCornerToolV2(ports:Ports){
         cancel(false);ports.report("result",d.name+(cmd.edits[0].connector_only?
           ": exact connector created. Original curves unchanged.":": exact corner created. Undo restores the original curves."));
       }else{
-        d.committing=false;
+        d.committing=false;clearHover();
         ports.report("error",d.name+": "+(result.code??result.kind)+(result.message?": "+result.message:"")+". Exact corner was not confirmed.");
       }
     }catch{
-      if(draft===d){d.committing=false;ports.report("error",d.name+": could not verify the exact corner.");}
+      if(draft===d){d.committing=false;clearHover();ports.report("error",d.name+": could not verify the exact corner.");}
     }
     return true;
   }

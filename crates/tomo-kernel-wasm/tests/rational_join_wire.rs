@@ -67,6 +67,32 @@ fn spline<'a>(s: &'a KernelSessionV2, id: &str) -> &'a NurbsCurve {
 }
 
 #[test]
+fn loose_join_preview_reads_the_exact_curve_before_one_atomic_edit() {
+    let mut r = KernelDocumentRegistryV2::default();
+    let mut call = |q| rpc(&mut r, "loose-join-preview", q);
+    assert_eq!(call(json!({"op":"open"}))["ok"], true);
+    for (i, (id, a, b)) in [
+        ("a", Vec3::new(2.,1.,4.), Vec3::new(3.,2.,4.)),
+        ("b", Vec3::new(3.,2.,4.), Vec3::new(4.,3.,5.)),
+    ].into_iter().enumerate() {
+        assert_eq!(call(execute(json!({"type":"line","id":id,"start":a,"end":b}),i as u64))["ok"], true);
+    }
+    let before = call(checkpoint(2));
+    let preview = call(execute(json!({"type":"preview","owner":"joined","base_revision":2,"edit":join(false)}),2));
+    assert_eq!(preview["ok"], true, "{preview}");
+    let output = &preview["result"]["reply"]["output"];
+    assert_eq!(output["change"]["removed"], json!(["a","b"]));
+    assert_eq!(output["change"]["upserted"], json!(["joined"]));
+    let display = call(json!({"op":"read","expectedRevision":2,"chordTolerance":0.01,
+        "entityId":"joined","previewLease":output["lease"]}));
+    assert_eq!(display["result"]["views"][0]["display"]["status"],"ready");
+    assert_eq!(call(checkpoint(2)), before);
+    assert_eq!(call(execute(json!({"type":"cancel_preview","lease":output["lease"]}),2))["ok"], true);
+    assert_eq!(call(execute(join(false),2))["revision"], 3);
+    assert_eq!(call(read(3))["result"]["views"], display["result"]["views"]);
+}
+
+#[test]
 fn join_line_and_tilted_arc_reverses_only_the_arc_and_welds_the_line_at_model_tolerance() {
     for gap in [0., 5e-10, 1e-5] {
         let frame = Plane::from_origin_normal(Vec3::new(2.,-5.,8.),Vec3::new(1.,2.,3.));

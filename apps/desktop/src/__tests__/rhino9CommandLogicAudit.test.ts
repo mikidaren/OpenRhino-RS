@@ -40,7 +40,7 @@ describe("Rhino 9 command interaction logic audit (RHINO9-COMMAND-INTERACTION-SP
       }
     }
     const planned:readonly [tab:"Curve"|"Surface"|"Solid"|"SubD",cmd:string][]=[
-      ["Curve","Rebuild"],["Curve","Pipe"],
+      ["Surface","Rebuild"],["Curve","Pipe"],
       ["Surface","OffsetSrf"],["Surface","FilletSrf"],["Surface","BlendSrf"],["Surface","Patch"],["Surface","NetworkSrf"],
       ["Solid","Inset"],["Solid","Torus"],["Solid","Ellipsoid"],["Solid","Pyramid"],["Solid","Tube"],
       ["SubD","SubDPlane"],["SubD","SubDBox"],["SubD","SubDLoft"],["SubD","PointsOn"],
@@ -48,7 +48,7 @@ describe("Rhino 9 command interaction logic audit (RHINO9-COMMAND-INTERACTION-SP
     for(const [tab,cmd] of planned){
       expect(isRibbonCommandPlanned(tab,cmd,true),`${tab}/${cmd}`).toBe(true);
     }
-    for(const name of ["Ellipse","Helix","Spiral"])expect(isRibbonCommandPlanned("Curve",name,true)).toBe(false);
+    for(const name of ["Ellipse","Helix","Spiral","Rebuild"])expect(isRibbonCommandPlanned("Curve",name,true)).toBe(false);
   });
 
   it("§2 2D Draw: every enabled primitive/curve exposes an interactive point definition",()=>{

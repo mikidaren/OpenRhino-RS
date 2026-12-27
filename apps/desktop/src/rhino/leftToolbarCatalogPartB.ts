@@ -42,7 +42,7 @@ export const leftToolbarCatalogPartB: readonly LeftToolbarGroup[] = [
     [2, 8, "双视图曲线", "Crv2View", "P2", null],
     [3, 1, "方向/多重曲线偏移", "Dir / OffsetMultiple", "P1", false],
     [3, 2, "曲线横截面", "CSec", "P2", null],
-    [3, 3, "重建曲线", "Rebuild", "P1", null],
+    [3, 3, "重建曲线", "Rebuild", "P1", true],
     [3, 4, "非均匀重建曲线", "RebuildCrvNonUniform", "P2", null],
     [3, 5, "拟合曲线", "FitCrv", "P1", null],
     [3, 6, "变更阶数", "ChangeDegree", "P1", null],

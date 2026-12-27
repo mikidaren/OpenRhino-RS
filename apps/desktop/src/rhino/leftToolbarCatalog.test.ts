@@ -60,6 +60,8 @@ describe("integrated Rhino left catalog", () => {
     expect(leftToolbarCommand({...diameter,macro:"Sphere _Diameter; Delete"})).toBeNull();
     expect(leftToolbarCommand(entries.find(item=>item.id==="solid-creation-1-3")!)).toBe("Sphere");
     expect(leftToolbarCommand(entries.find(item=>item.id==="surface-tools-4-2")!)).toBe("Split");
+    expect(leftToolbarCommand(entries.find(item=>item.id==="curve-tools-3-3")!)).toBe("Rebuild");
+    expect(leftToolbarCommand(entries.find(item=>item.id==="surface-tools-3-2")!)).toBeNull();
     const spoof=entries.find(item=>item.id==="arc-1-2")!;
     expect(leftToolbarCommand({...spoof,macro:"Arc _Center"})).toBeNull();
     for (const item of entries.filter(item => !activeVariants[item.id]&&/\s/.test(item.macro?.trim() ?? ""))) {

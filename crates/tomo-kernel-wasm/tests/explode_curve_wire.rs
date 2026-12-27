@@ -66,12 +66,27 @@ fn explode_authored_closed_polyline_keeps_group_layer_and_cold_undo_redo() {
     assert_eq!(unchanged["revision"], 4);
     assert_eq!(read(&mut r, doc, 4), before);
 
-    let written = write(&mut r, doc, 4, explode(&["loop", "single"]));
+    let command = explode(&["single", "loop"]);
+    let staged = write(&mut r, doc, 4, json!({"type":"preview","owner":"explode",
+        "base_revision":4,"edit":command}));
+    let staged = &staged["result"]["reply"]["output"];
+    assert_eq!(staged["change"]["removed"], json!(["loop"]));
+    let preview_ids = json!(["part:1:0","part:1:1","part:1:2"]);
+    assert_eq!(staged["change"]["upserted"], preview_ids);
+    let preview = call(&mut r,doc,json!({"op":"read","expectedRevision":4,"chordTolerance":0.001,
+        "entityIds":preview_ids,"previewLease":staged["lease"]}));
+    assert_eq!(read(&mut r, doc, 4), before);
+    write(&mut r, doc, 4, json!({"type":"cancel_preview","lease":staged["lease"]}));
+
+    let written = write(&mut r, doc, 4, command);
     assert_eq!(written["revision"], 5);
     let change = &written["result"]["reply"]["output"]["change"];
     assert_eq!(change["removed"], json!(["loop"]));
-    assert_eq!(change["upserted"], json!(["part:0:0","part:0:1","part:0:2"]));
+    assert_eq!(change["upserted"], preview_ids);
     let after = read(&mut r, doc, 5);
+    for staged in preview["result"]["views"].as_array().unwrap() {
+        assert!(after["views"].as_array().unwrap().contains(staged));
+    }
     assert_eq!(after["undoDepth"], before["undoDepth"].as_u64().unwrap() + 1);
     let graph = &after["documentGraph"];
     assert_eq!(graph["groups"][0]["id"], group);
@@ -83,7 +98,7 @@ fn explode_authored_closed_polyline_keeps_group_layer_and_cold_undo_redo() {
     let saved = archive(&mut r, doc, 5);
     let decoded = KernelSessionV2::import_checkpoint_json("explode-cold-proof", &saved).unwrap();
     for (i, &a) in points.iter().enumerate() {
-        assert_line(&decoded, &format!("part:0:{i}"), a, points[(i + 1) % points.len()]);
+        assert_line(&decoded, &format!("part:1:{i}"), a, points[(i + 1) % points.len()]);
     }
     assert_line(&decoded, "single", points[0], points[1]);
     assert!(decoded.entity(&EntityIdV2("loop".into())).is_none());

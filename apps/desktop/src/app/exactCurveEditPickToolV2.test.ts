@@ -55,3 +55,27 @@ it("only JoinCurves owns a set confirmation, and stale or cancelled picks cannot
   expect(await f.tool.finish()).toBe(true);expect(f.execute).not.toHaveBeenCalled();
   f.tool.start("JoinCurves","","m",chart);await f.tool.pick(hit("one",5));f.tool.cancel();expect(f.tool.awaitingConfirmation()).toBe(false);expect(await f.tool.finish()).toBe(false);expect(f.execute).not.toHaveBeenCalled();
 });
+
+it.each([["Offset2D","Distance=1m"],["Trim2D","From=0 To=0.5"]])(
+  "%s hovers native geometry without writing and clicks the identical preview command",async(name,raw)=>{
+    const lease={documentId:"d",revision:4},entities=new Map([["one",{kind:"curve" as const}]]);
+    const ghost={lease,bodies:[],curves:[],points:[]};
+    const peek=vi.fn(async()=>ghost),paint=vi.fn(),execute=vi.fn(async()=>({kind:"published"}));
+    const tool=createExactCurveEditPickToolV2({authority:()=>({...lease,entities}),mintId:()=>"output",peek,paint,execute,report:vi.fn()});
+    tool.start(name,raw,"m",chart);expect(tool.hovering()).toBe(true);
+    tool.hover(hit("one"));await vi.waitFor(()=>expect(paint).toHaveBeenLastCalledWith(ghost));
+    expect(execute).not.toHaveBeenCalled();
+    await tool.pick(hit("one"));expect(execute.mock.calls).toEqual(peek.mock.calls);
+    expect(paint).toHaveBeenLastCalledWith(undefined);
+  });
+it("previews the specialist corner on the second pick and allows Enter or Escape",async()=>{
+  const lease={documentId:"d",revision:4},entities=new Map([["one",{kind:"curve" as const}],["two",{kind:"curve" as const}]]);
+  const ghost={lease,bodies:[],curves:[],points:[]},peek=vi.fn(async()=>ghost),paint=vi.fn(),execute=vi.fn(async()=>({kind:"published"}));
+  const tool=createExactCurveEditPickToolV2({authority:()=>({...lease,entities}),mintId:()=>"output",peek,paint,execute,report:vi.fn()});
+  tool.start("Chamfer2D","First=1m Second=2m","m",chart);await tool.pick(hit("one"));await tool.pick(hit("two"));
+  expect(paint).toHaveBeenLastCalledWith(ghost);expect(execute).not.toHaveBeenCalled();
+  expect(tool.awaitingConfirmation()).toBe(true);
+  tool.cancel();expect(paint).toHaveBeenLastCalledWith(undefined);
+  tool.start("Chamfer2D","First=1m Second=2m","m",chart);await tool.pick(hit("one"));await tool.pick(hit("two"));await tool.finish();
+  expect(execute.mock.calls).toEqual([peek.mock.calls[1]]);
+});
