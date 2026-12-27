@@ -23,7 +23,7 @@ import type { DocumentStore } from "./documentStore";
 import type { KernelDisplayPickV2, KernelReadProjectionV2 } from "./kernelReadProjectionV2";
 import type { ExactAuthoringLeaseV2 } from "./exactAuthoringV2";
 import type { ExactEditEntityV2 } from "./exactEditV2";
-import {createExactCornerToolV2,type ExactCornerPreviewV2} from "./exactCornerToolV2";
+import {createExactCornerToolV2} from "./exactCornerToolV2";
 import { createExactCurveEditPickToolV2 } from "./exactCurveEditPickToolV2";
 import { createExactSurfacePickToolV2, createSweepPresentationGuardV2 } from "./exactSurfacePickToolV2";
 import { createExactRevolveToolV2 } from "./exactRevolveToolV2";
@@ -336,7 +336,6 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     paint:setNativePreview,
     report: log,
   }), [documentStore, exactV2, log]);
-  const [cornerPreview,setCornerPreview]=useState<ExactCornerPreviewV2>();
   const [boxPreview,paintBoxPreview]=useState<M2Ghost>();
   const [orderedPicking,setOrderedPicking]=useState(false);
   const [edgeMode,setEdgeMode]=useState<"edge"|"adjust">();
@@ -512,11 +511,11 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     [exactV2,documentStore,exactPicks,cplaneRef,unionPreview.tool,sweepPresentation,log]);
   const ordered=useMemo(()=>orderedWorkbenchV2({
     pairPreview:pair.port,
-    splitPreview:{paint:setNativePreview,async peek(lease,cmd,kinds){
+    splitPreview:{observeFrame:true,paint:setNativePreview,async peek(lease,cmd,kinds){
       const owner=exactV2.active(),r=await owner?.controller.peekM2(lease,cmd,kinds);if(owner!==exactV2.active()||r?.kind!=="projection")return;
       const v=r.projection;return {lease,bodies:v.caches,curves:v.curveCaches??[],points:v.pointCaches??[]};
     }},
-    pickedPreview:{paint:setNativePreview,async peek(lease,cmd){
+    pickedPreview:{observeFrame:true,paint:setNativePreview,async peek(lease,cmd){
       const owner=exactV2.active(),r=await owner?.controller.peekM2(lease,cmd);
       if(owner!==exactV2.active()||r?.kind!=="projection")return;
       const v=r.projection,trimSources=(cmd.edits as readonly {curve:string}[]).map(e=>e.curve);
@@ -542,7 +541,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       const cache=receipt?.kind==="projection"&&owner===exactV2.active()?receipt.projection.curveCaches?.find(c=>c.entityId===command.edits[0].output_prefix+":1"):undefined;
       return cache?{lease,cache}:undefined;
     },
-    paint:setCornerPreview,paintCap:setNativePreview,mint:()=>uid("exact"),report:log,
+    paint:setNativePreview,observeOffsetFrame:true,paintCap:setNativePreview,mint:()=>uid("exact"),report:log,
   }),[documentStore,exactV2,exactPicks,log,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef,stageBoolean,pair]);
   useLayoutEffect(()=>{orderedFlight.current=ordered.settled;return ()=>{orderedFlight.current=undefined;};},[ordered]);
   const cornerTool=useMemo(()=>createExactCornerToolV2({
@@ -619,7 +618,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       }},
       blockEdit:{readLease:exactV2.current,picked:(hit:import("./exactBlockToolV2").ExactBlockOccurrencePickV2)=>exactBlockFromView?.current?.(hit)??false},
       curve:{readLease:exactV2.current,hovering:()=>ordered.hoverPicking()||cornerTool.hovering()||exactCurveEdit.hovering(),
-        hover:(hit?:import("../viewport/kernelReadDisplay").ExactCurveHitV2)=>{if(ordered.hoverPicking())ordered.hoverPicked(hit);else if(cornerTool.hovering())cornerTool.hover(hit);else exactCurveEdit.hover(hit?.pick);},preview:cornerPreview,
+        hover:(hit?:import("../viewport/kernelReadDisplay").ExactCurveHitV2)=>{if(ordered.hoverPicking())ordered.hoverPicked(hit);else if(cornerTool.hovering())cornerTool.hover(hit);else exactCurveEdit.hover(hit?.pick);},
         picked:(pick:ExactCurvePickV2,point?:import("../viewport/kernelReadDisplay").ExactCurveHitV2["point"],groupHits?:ExactPickGroupV2)=>{
           if(faceTool.active()||solidBatchTool.active()||edgeTool.active()||featurePicker.miss())return;clearLegacy();
           if(pipeTool.pickCurve(pick))return;
@@ -668,7 +667,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
         startTransition(()=>log("info",intent==="body"?"Exact body selected.":`Exact ${pick.kind} selected.`));
       },
     };
-  },[bodyBindingV2,subBindingV2,featurePicker,exactV2,exactSurface,exactCurveEdit,ordered,orderedPicking,edgeTool,edgeMode,pipeTool,faceTool,faceToolMode,solidBatchTool,solidBatchMode,nativePreview,boxPreview,curveTools,cornerTool,cornerPreview,exactPicks,exactGroup,exactBlockFromView,selectionRetention,hiddenCurveIdsRef,lockedCurveIdsRef,clearExactSelectionV2,clearLegacySelection,blueprintFocusRef,log]);
+  },[bodyBindingV2,subBindingV2,featurePicker,exactV2,exactSurface,exactCurveEdit,ordered,orderedPicking,edgeTool,edgeMode,pipeTool,faceTool,faceToolMode,solidBatchTool,solidBatchMode,nativePreview,boxPreview,curveTools,cornerTool,exactPicks,exactGroup,exactBlockFromView,selectionRetention,hiddenCurveIdsRef,lockedCurveIdsRef,clearExactSelectionV2,clearLegacySelection,blueprintFocusRef,log]);
   const onExactMarquee = useCallback((hits:ExactPickGroupV2, mode:ExactPickModeV2) => {
     if(faceTool.active()){if(faceTool.picking())faceTool.pick(hits.bodies.map(pick=>({intent:"body",pick})),mode);return;}
     if(solidBatchTool.active()){if(solidBatchTool.picking())solidBatchTool.pick(hits.bodies.map(pick=>({intent:"body",pick})),mode);return;}
@@ -776,7 +775,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
   // Release only the competing tool's own native token. A transient conflict
   // invalidates the old generation even if the competing view disappears later.
   const arrayShown=!!arrayPreview.view,unionShown=!!unionPreview.view,boxShown=!!boxPreview,
-    orderedShown=!!nativePreview||!!cornerPreview,solidShown=!!solidTool.view||!!solidTool.panel;
+    orderedShown=!!nativePreview,solidShown=!!solidTool.view||!!solidTool.panel;
   const owners=detachedOwnershipV2<ExactOutputPresentationV2>(arrayPreview.view,unionShown||boxShown||orderedShown||solidShown,pairView,surfacePreview);
   useLayoutEffect(()=>{
     competingPairView.current=owners.blockPair;

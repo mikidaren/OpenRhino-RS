@@ -19,6 +19,20 @@ it("coalesces many invalidations into a single complete composite on the next fr
   expect(gate.take(30,false)).toBe("wake");
 });
 
+it("ends the actual draw opportunity after synchronous panes and their submission acknowledgements",async()=>{
+  const gate=createQuadFrameGate(),events:string[]=[];
+  gate.take(0,false);
+  gate.afterNextDrawOpportunity(()=>events.push("frame ended"));
+  const cancel=gate.afterNextDrawOpportunity(()=>events.push("retired"));
+  expect(gate.take(1,false)).toBe("wake");
+  queueMicrotask(()=>events.push("onscreen submission"));
+  cancel();
+  expect(events).toEqual([]);
+  await Promise.resolve();await Promise.resolve();
+  expect(events).toEqual(["onscreen submission","frame ended"]);
+  expect(gate.take(2,false)).toBe("skip");
+});
+
 it("draws all live frames and a final settled frame, never leaving a dipped or stale view",()=>{
   const gate=createQuadFrameGate();
   gate.take(0,false);
