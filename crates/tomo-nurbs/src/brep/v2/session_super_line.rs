@@ -176,7 +176,13 @@ impl KernelSessionV2 {
         &self,
         command: KernelCommandV2,
     ) -> Result<Vec<(EntityIdV2, Arc<KernelEntityV2>)>> {
-        if !matches!(command, KernelCommandV2::SuperLine { .. }) {
+        let plain = matches!(command, KernelCommandV2::SuperLine { .. });
+        if !plain
+            && !matches!(
+                command,
+                KernelCommandV2::SuperLineRing { .. } | KernelCommandV2::SuperLineTrace { .. }
+            )
+        {
             return Err(bad("Expected a pencil stroke."));
         }
         let Some(edit) = self.prepare(command)? else {
@@ -184,7 +190,8 @@ impl KernelSessionV2 {
         };
         self.check_document_geometry_edit(&edit)?;
         // The transient rubber band already shows an isolated straight line.
-        if matches!(edit.records.as_slice(),[r] if r.before.is_none() && matches!(r.after.as_deref(),Some(KernelEntityV2::Curve{..})))
+        if plain
+            && matches!(edit.records.as_slice(),[r] if r.before.is_none() && matches!(r.after.as_deref(),Some(KernelEntityV2::Curve{..})))
         {
             return Ok(vec![]);
         }
@@ -193,6 +200,164 @@ impl KernelSessionV2 {
             .into_iter()
             .filter_map(|r| r.after.map(|e| (r.id, e)))
             .collect())
+    }
+
+    pub(super) fn prepare_trace(
+        &self,
+        id: EntityIdV2,
+        start: Vec3,
+        end: Vec3,
+        project: bool,
+        layer: Option<session_document::DocumentIdV2>,
+        object_id: Option<session_document::DocumentIdV2>,
+    ) -> Result<Option<EntityEdit>> {
+        use crate::brep::v2::surface_trace::{project_z, uv_segment};
+        checked_point(start)?;
+        checked_point(end)?;
+        valid_id(&id.0, "trace")?;
+        if self.allocated.contains(&id) {
+            return Err(KernelSessionErrorV2::DuplicateEntity(id));
+        }
+        let binding = layer::Binding::read(self, layer, object_id)?;
+        let mut candidates = vec![];
+        for (key, entity) in self.entities() {
+            if binding.as_ref().is_some_and(|b| !b.editable.contains(key)) {
+                continue;
+            }
+            let Some(body) = entity.body() else { continue };
+            let a = body
+                .placement
+                .local_point(start)
+                .map_err(BrepV2Error::from)?;
+            let b = body.placement.local_point(end).map_err(BrepV2Error::from)?;
+            for face in &body.faces {
+                let Surface3D::NurbsSurface { surface: s } = &face.surface else {
+                    continue;
+                };
+                if !face.inner_loops.is_empty() {
+                    continue;
+                }
+                let (u, v) = (face.domain.u, face.domain.v);
+                if face.outer_loop.is_some() {
+                    let edges = measure::trims(body, face)?;
+                    let corners = [
+                        [u.min, v.min],
+                        [u.max, v.min],
+                        [u.max, v.max],
+                        [u.min, v.max],
+                    ];
+                    if edges[0].len()!=4||!edges[0].iter().enumerate().all(|(i,c)|matches!(c,PCurve2D::Line{start,end,..} if *start==corners[i]&&*end==corners[(i+1)%4])){continue}
+                }
+                let (p, q) = if project {
+                    let Some(pair) = project_z(s, a, b, T) else {
+                        continue;
+                    };
+                    pair
+                } else {
+                    let uv = |p| {
+                        let (i, j, _, _) = s.closest_uv(p);
+                        [i, j]
+                    };
+                    (uv(a), uv(b))
+                };
+                if [p, q]
+                    .iter()
+                    .any(|x| x[0] < u.min || x[0] > u.max || x[1] < v.min || x[1] > v.max)
+                {
+                    continue;
+                }
+                let distance =
+                    s.evaluate(p[0], p[1]).distance(a) + s.evaluate(q[0], q[1]).distance(b);
+                candidates.push((distance, s, p, q, body.placement));
+            }
+        }
+        candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let Some(&(score, s, p, q, placement)) = candidates.first() else {
+            return Err(bad(if project {
+                "Choose two points over a rectangular NURBS height field (local Z)."
+            } else {
+                "Choose a rectangular NURBS surface."
+            }));
+        };
+        if candidates.len() > 1 && candidates[1].0 - score <= T {
+            return Err(bad("Choose points on one unambiguous surface."));
+        }
+        let mut curve = uv_segment(s, p, q)?;
+        for cp in &mut curve.control_points {
+            cp.pos = placement.world_point(cp.pos).map_err(BrepV2Error::from)?
+        }
+        let curve = Curve3D::NurbsCurve { curve };
+        checked_import_curve(&curve)?;
+        let Some(mut edit) = self.insert(KernelEntityV2::Curve { id, curve })? else {
+            return Ok(None);
+        };
+        if let Some(binding) = binding {
+            binding.apply(self, &mut edit, &BTreeMap::new())?
+        }
+        Ok(Some(edit))
+    }
+    pub(super) fn prepare_ring(
+        &self,
+        id: EntityIdV2,
+        point: Vec3,
+        layer: Option<session_document::DocumentIdV2>,
+        object_id: Option<session_document::DocumentIdV2>,
+    ) -> Result<Option<EntityEdit>> {
+        valid_id(&id.0, "ring")?;
+        checked_point(point)?;
+        if self.allocated.contains(&id) {
+            return Err(KernelSessionErrorV2::DuplicateEntity(id));
+        }
+        let binding = layer::Binding::read(self, layer, object_id)?;
+        let mut targets = vec![];
+        for key in scope::connected(self, binding.as_ref(), point, point)? {
+            let Some(body) = self.entities[&key].body() else {
+                continue;
+            };
+            let Some(wall) = crate::brep::v2::circular_wall::CircularWall::read(body) else {
+                continue;
+            };
+            let p = body
+                .placement
+                .local_point(point)
+                .map_err(BrepV2Error::from)?;
+            let dr = wall.radius() - p.x.hypot(p.y);
+            if dr >= -T && p.z >= -T && p.z <= wall.bounds()[1].z + T {
+                targets.push((dr.abs(), key, wall, p.z))
+            }
+        }
+        targets.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((_, key, wall, z)) = targets.first() else {
+            return Err(bad("Pick a station on the cylinder wall."));
+        };
+        if targets.len() > 1 && targets[1].0 - targets[0].0 <= T {
+            return Err(bad("Choose an unambiguous cylinder."));
+        }
+        let Some((body, pairs)) = wall.partition(true, *z, &id.0, T)? else {
+            return Ok(None);
+        };
+        self.check_new_topology(self.body(key)?, &body)?;
+        let mut edit = EntityEdit {
+            records: vec![RecordDelta {
+                id: key.clone(),
+                before: Some(self.entities[key].clone()),
+                after: Some(Arc::new(KernelEntityV2::Body { body })),
+            }],
+            authored_evolution: None,
+            document: None,
+            document_before: None,
+            document_mutation: false,
+            document_batch: false,
+            mixed_witness: None,
+        };
+        if let Some(binding) = binding {
+            let children = pairs
+                .into_iter()
+                .map(|(a, b)| ((key.clone(), a.0), vec![b.0]))
+                .collect();
+            binding.apply(self, &mut edit, &children)?
+        }
+        Ok(Some(edit))
     }
 
     pub(super) fn prepare_super_line(
@@ -296,9 +461,11 @@ impl KernelSessionV2 {
                         let local = |p| body.placement.local_point(p).map_err(BrepV2Error::from);
                         if let Some(u) = wall.generator(local(start)?, local(end)?, T) {
                             on_wall = true;
-                            if let Some((next, from, to)) = wall.split(u, &id.0, T)? {
+                            if let Some((next, pairs)) = wall.partition(false, u, &id.0, T)? {
                                 self.check_new_topology(body, &next)?;
-                                children.insert((eid.clone(), from.0), vec![to.0]);
+                                for (from, to) in pairs {
+                                    children.insert((eid.clone(), from.0), vec![to.0]);
+                                }
                                 records.push(RecordDelta {
                                     before: Some(self.entities[&eid].clone()),
                                     id: eid,
@@ -843,6 +1010,100 @@ mod tests {
             assert_eq!(s.entities, before);
             s.execute(KernelCommandV2::Redo {}).unwrap();
             assert_eq!(counts(&s), (6, 0));
+        }
+    }
+    #[test]
+    fn surface_trace_project_and_pull() {
+        let mut s = KernelSessionV2::new("roof").unwrap();
+        let a = crate::NurbsCurve::line(Vec3::new(0., 0., 0.), Vec3::new(10., 0., 0.));
+        let b = crate::NurbsCurve::line(Vec3::new(0., 10., 0.), Vec3::new(10., 10., 5.));
+        let body =
+            crate::brep::v2::sweep_extrude::create_loft(BodyId("roof".into()), &[a, b], T).unwrap();
+        s.import_entities_atomic_at(0, vec![KernelEntityV2::Body { body }])
+            .unwrap();
+        for project in [true, false] {
+            let id = EntityIdV2(format!("trace-{project}"));
+            let (h, k) = if project { (12., 12.) } else { (0., 5.) };
+            s.execute(KernelCommandV2::SuperLineTrace {
+                id: id.clone(),
+                start: Vec3::new(0., 0., h),
+                end: Vec3::new(10., 10., k),
+                project,
+                layer: None,
+                object_id: None,
+            })
+            .unwrap();
+            let Some(KernelEntityV2::Curve {
+                curve: Curve3D::NurbsCurve { curve },
+                ..
+            }) = s.entity(&id)
+            else {
+                panic!()
+            };
+            assert!(curve.evaluate(0.5).distance(Vec3::new(5., 5., 1.25)) < 1e-9);
+        }
+        let cold =
+            KernelSessionV2::import_checkpoint_json("cold", &s.export_checkpoint_json().unwrap())
+                .unwrap();
+        assert_eq!(cold.entities().count(), 3);
+    }
+    #[test]
+    fn cylinder_grid_ring_and_generators() {
+        use crate::brep::v2::{measure, tessellate, validate};
+        for first in [true, false] {
+            let mut s = KernelSessionV2::new("drum").unwrap();
+            s.execute(KernelCommandV2::Cylinder {
+                id: BodyId("c".into()),
+                placement: RigidPlacement::try_from(Plane::xy()).unwrap(),
+                radius: 10.,
+                height: 20.,
+            })
+            .unwrap();
+            let key = EntityIdV2("c".into());
+            let rail = |s: &mut KernelSessionV2| {
+                stroke(s, 1, Vec3::new(0., 10., 20.), Vec3::new(0., 10., 0.))
+            };
+            let ring = |i: usize, h: f64| KernelCommandV2::SuperLineRing {
+                id: EntityIdV2(format!("r{i}")),
+                point: Vec3::new(0., 10., h),
+                layer: None,
+                object_id: None,
+            };
+            if first {
+                rail(&mut s)
+            }
+            s.execute(ring(1, 12.)).unwrap();
+            tessellate::tessellate(s.body(&key).unwrap(), 0.001).unwrap();
+            if !first {
+                rail(&mut s)
+            }
+            s.execute(ring(2, 5.)).unwrap();
+            stroke(&mut s, 2, Vec3::new(6., 8., 0.), Vec3::new(6., 8., 20.));
+            s.execute(ring(3, 12.)).unwrap();
+            assert_eq!(s.revision(), 5);
+            let b = s.body(&key).unwrap();
+            assert_eq!(
+                (b.faces.len(), b.edges.len(), b.vertices.len()),
+                (11, 21, 12)
+            );
+            let m = measure::measure(b).unwrap();
+            assert!((m.volume - 2000. * std::f64::consts::PI).abs() < 1e-8);
+            let display = tessellate::tessellate(b, 0.001).unwrap();
+            assert!(b
+                .faces
+                .iter()
+                .all(|f| display.triangle_face_ids.contains(&f.id)));
+            let mut broken = b.clone();
+            broken.faces[2].domain.v.max += 1.;
+            assert!(validate::validate(&broken, T).is_err());
+            let mut cold = KernelSessionV2::import_checkpoint_json(
+                "cold",
+                &s.export_checkpoint_json().unwrap(),
+            )
+            .unwrap();
+            cold.execute(KernelCommandV2::Undo {}).unwrap();
+            cold.execute(KernelCommandV2::Redo {}).unwrap();
+            assert_eq!(cold.body(&key).unwrap(), b);
         }
     }
     #[test]

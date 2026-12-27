@@ -25,6 +25,22 @@ impl<'a> CircularWall<'a> {
         {
             return None;
         }
+        if let Some(grid) = super::circular_grid::Grid::read(b) {
+            return Some(Self {
+                source: b,
+                frame: Plane::xy(),
+                r: grid.r,
+                h: *grid.z.last()?,
+                caps: [&b.faces[0].id, &b.faces[1].id],
+                sectors: grid
+                    .u
+                    .iter()
+                    .take(grid.u.len() - 1)
+                    .zip(&b.faces[2..])
+                    .map(|(&u, f)| (u, &f.id))
+                    .collect(),
+            });
+        }
         let mut caps = [None, None];
         let mut spans = vec![];
         let mut support = None;
@@ -126,7 +142,74 @@ impl<'a> CircularWall<'a> {
         let p = Vec3::new(self.r * u.cos(), self.r * u.sin(), 0.);
         ((p - a).length() <= t && (p + Vec3::new(0., 0., self.h) - b).length() <= t).then_some(u)
     }
-    pub fn split(
+    /// Full ring or generator, including crossings with existing cuts.
+    /// The lower / earlier sector retains its handle; new faces inherit
+    /// the parent selected in the original chart.
+    pub fn partition(
+        &self,
+        ring: bool,
+        value: f64,
+        prefix: &str,
+        t: f64,
+    ) -> Result<Option<(BrepBodyV2, Vec<(FaceId, FaceId)>)>, BrepV2Error> {
+        let source = self.source;
+        let existing = super::circular_grid::Grid::read(source);
+        if !ring && existing.is_none() {
+            return self
+                .split(value, prefix, t)
+                .map(|r| r.map(|(b, a, c)| (b, vec![(a, c)])));
+        }
+        let mut grid = existing.unwrap_or_else(|| super::circular_grid::Grid {
+            r: self.r,
+            u: self.sectors.iter().map(|s| s.0).chain([TAU]).collect(),
+            z: vec![0., self.h],
+        });
+        let cols = grid.u.len() - 1;
+        let parents: Vec<_> = if grid.z.len() > 2 {
+            source.faces[2..].iter().map(|f| f.id.clone()).collect()
+        } else {
+            self.sectors.iter().map(|s| s.1.clone()).collect()
+        };
+        let (axis, scale) = if ring {
+            (&mut grid.z, 1.)
+        } else {
+            (&mut grid.u, self.r)
+        };
+        if axis.iter().any(|&p| (p - value).abs() * scale <= t) {
+            return Ok(None);
+        }
+        let cut = axis.partition_point(|&p| p < value);
+        if cut == 0 || cut == axis.len() {
+            return Err(BrepV2Error::InvalidParameter {
+                field: "station",
+                reason: "Choose an interior cylinder station.".into(),
+            });
+        }
+        axis.insert(cut, value);
+        let mut body = grid.build(source, t)?;
+        boolean::level_graph_cylinder::rename(&mut body, &format!("{prefix}:"));
+        body.shells[0].id = source.shells[0].id.clone();
+        let mut children = vec![];
+        for (k, f) in body.faces.iter_mut().enumerate() {
+            if k < 2 {
+                f.id = self.caps[k].clone()
+            } else {
+                let j = (k - 2) / (grid.u.len() - 1);
+                let i = (k - 2) % (grid.u.len() - 1);
+                let old =
+                    (j - usize::from(ring && j >= cut)) * cols + i - usize::from(!ring && i >= cut);
+                if (if ring { j } else { i }) == cut {
+                    children.push((parents[old].clone(), f.id.clone()));
+                } else {
+                    f.id = parents[old].clone()
+                }
+            }
+            body.shells[0].faces[k] = f.id.clone();
+        }
+        validate::validate(&body, t)?;
+        Ok(Some((body, children)))
+    }
+    fn split(
         &self,
         u: f64,
         prefix: &str,

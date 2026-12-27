@@ -290,6 +290,7 @@ fn relative_properties(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2E
                     return swept(b, sweep);
                 }
                 Surface3D::Cylinder { frame, radius } => {
+                    if let Some(grid)=super::circular_grid::Grid::read(b){return axial(b,frame,radius,0.,*grid.z.last().unwrap(),false)}
                     return axial(b, frame, radius, f.domain.v.min, f.domain.v.max, false)
                 }
                 Surface3D::Cone {

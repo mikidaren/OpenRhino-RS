@@ -194,6 +194,7 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
         return closed_ridge_display::display(body, tol, proof);
     }
     super::validate::validate(body, geometry_tol)?;
+    if super::circular_grid::Grid::read(body).is_some(){return planar_display(body,tol)}
     if super::rounded_corner_band::candidate(body) {
         let proof=super::rounded_corner_band::certificate(body,geometry_tol)?;
         return section_sweep_display::display_corner_band(body,tol,proof.display_segments(tol)?);
@@ -673,6 +674,10 @@ fn planar_display(b: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Error> 
             } else {
                 arc_wall(&mut mesh, &mut ids, f, *frame, *radius, *displacement, tol)?;
             }
+            continue;
+        }
+        if let Surface3D::Cylinder{frame,radius}=f.surface{
+            arc_wall(&mut mesh,&mut ids,f,frame,radius,frame.normal,tol)?;
             continue;
         }
         let mut rings = display_rings(b, f, tol)?;

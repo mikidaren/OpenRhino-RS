@@ -257,6 +257,8 @@ impl KernelSessionV2 {
                 radius,
                 height,
             )?),
+            SuperLineTrace {id,start,end,project,layer,object_id}=>self.prepare_mixed_candidate(mixed_witness::MixedOperation::Trace{id,start,end,project,layer,object_id}),
+            SuperLineRing {id,point,layer,object_id}=>self.prepare_mixed_candidate(mixed_witness::MixedOperation::Ring{id,point,layer,object_id}),
             SuperLine { id, start, end, layer, object_id } => self.prepare_mixed_candidate(mixed_witness::MixedOperation::Pencil { id, start, end, layer, object_id, previous: None }),
             ResizeSuperLine { previous, id, start, end, layer, object_id } => self.prepare_mixed_candidate(mixed_witness::MixedOperation::Pencil { id, start, end, layer, object_id, previous: Some(previous) }),
             Line { id, start, end } => {

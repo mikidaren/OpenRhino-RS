@@ -181,7 +181,7 @@ export function useExactPointToolsV2(ports: Ports) {
   };
   const point = {readSession:ports.readSession, setSession:ports.setSession, observe, report:ports.log};
   const execute: ExactLineToolPortsV2["execute"] = (lease, command,creation,instance) => {
-    if(instance){
+    if(instance&&command.type==="super_line"){
       const {id,start,end}=command;
       return live.current.exactV2.active()!.controller.execute(lease,{type:"document_edit",edit:{
         kind:"block",edit:{operation:"pencil",instance,id,start,end,object_id:crypto.randomUUID()}
@@ -223,7 +223,7 @@ export function useExactPointToolsV2(ports: Ports) {
   });
   const pencil=ports.readSession(),cursor=ports.hoverPoint;
   useEffect(()=>{
-    if(!pencil?.exactPencilReset||!pencil.pickedPoints.length||!cursor)return;
+    if(!pencil?.exactPencilReset||(!pencil.pickedPoints.length&&pencil.pencilSurfaceMode!=="ring")||!cursor)return;
     let current=true,painted=false;
     const timer=setTimeout(async()=>{
       const candidate=exactLine.candidate(cursor);

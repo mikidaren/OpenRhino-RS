@@ -739,6 +739,22 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
     }
     let a = Links::build(b)?;
     topo_invariants(b, &a)?;
+    if let Some(grid)=super::circular_grid::Grid::read(b){
+        // Compare indexed incidence, never names. The regenerated chart
+        // certifies shared trims and all 3D masters including the seam.
+        let proof=grid.build(b,t)?;
+        let links=Links::build(&proof)?;
+        if a.edge_of!=links.edge_of || a.ends!=links.ends || a.uses!=links.uses ||
+           a.rings!=links.rings || a.face_rings!=links.face_rings || a.shell_faces!=links.shell_faces ||
+           b.shells[0].kind!=ShellKind::Outer || b.vertices.len()!=proof.vertices.len() ||
+           b.vertices.iter().zip(&proof.vertices).any(|(x,y)|(x.position-y.position).length()>t) ||
+           b.edges.iter().zip(&proof.edges).any(|(x,y)|x.curve!=y.curve||x.domain!=y.domain) ||
+           b.coedges.iter().zip(&proof.coedges).any(|(x,y)|x.orientation!=y.orientation||x.pcurve!=y.pcurve) ||
+           b.faces.iter().zip(&proof.faces).any(|(x,y)|x.orientation!=y.orientation||x.surface!=y.surface||x.domain!=y.domain||!x.inner_loops.is_empty()){
+            return Err(unsupported("inconsistent cylindrical grid trims"));
+        }
+        return Ok(());
+    }
     if b.shells.len() == 1 && b.shells[0].kind == ShellKind::Void {
         return Err(topo(
             TopologyId::Shell(b.shells[0].id.clone()),
