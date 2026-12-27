@@ -5,7 +5,9 @@ use tomo_nurbs::brep::v2::session_document::{
     DocumentGeometryV2, DocumentGraphV2, DocumentOwnerV2,
 };
 
-const MAX_METADATA_ROWS: usize = 4_096;
+// Each definition member contributes an object and an authored membership row.
+// Allow the full 2,048-view assembly plus ordinary layers, instances and groups.
+const MAX_METADATA_ROWS: usize = 8_192;
 // Count unique definition members, not repeated occurrences. Real authored
 // models may have hundreds of distinct native B-Rep components.
 const MAX_DEFINITION_VIEWS: usize = 2_048;
@@ -75,7 +77,7 @@ mod tests {
         };
         // Real generic distinct box members, not repeated views of one entity;
         // this protects the independently bounded assembly renderer's capacity.
-        const COUNT:usize=1_104;
+        const COUNT:usize=2_048;
         let id=|n| DocumentIdV2(format!("00000000-0000-4000-8000-{n:012x}"));
         let layer=id(1);let def=id(2);let instance=id(3);
         let mut g=DocumentGraphV2{
