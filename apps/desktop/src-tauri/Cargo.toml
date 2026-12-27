@@ -24,7 +24,7 @@ tomo-skp.workspace = true
 tomo-kernel-wasm = { path = "../../../crates/tomo-kernel-wasm" }
 
 # Embedded TOMOAI core: released exact upstream revision.
-tomoai-core = { git = "https://github.com/mikidaren/TOMOAI.git", rev = "cc51411724a2739529fd71a16ec6ff3743b6685e" }
+tomoai-core = { git = "https://github.com/mikidaren/TOMOAI.git", rev = "5c043f581f2d3f3a18835963512278f361a12682" }
 sha2 = "=0.11.3"
 base64 = "=0.22.1"
 
