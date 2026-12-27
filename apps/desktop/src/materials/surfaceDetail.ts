@@ -1,3 +1,4 @@
+import { finishGain } from "./detailSettings";
 import * as T from "three";
 import { textures, type FinishTexture } from "./textures";
 
@@ -23,7 +24,7 @@ export function bindDetail(mat: T.MeshStandardMaterial, tile: FinishTexture) {
     bindings.set(mat, detail);
   }
   if (!url) {
-    detail.tomoDetailGain.value.set(0, 0, 0);
+    detail.tomoDetailGain.value = new T.Vector3();
     detail.tomoDetail.value = null;
     return;
   }
@@ -35,17 +36,7 @@ export function bindDetail(mat: T.MeshStandardMaterial, tile: FinishTexture) {
     maps.set(url, map);
   }
   detail.tomoDetail.value = map;
-  detail.tomoDetailGain.value.set(1, 1, tile.roughness);
-}
-
-export function setSurfaceResponse(
-  mat: T.MeshStandardMaterial,
-  normalStrength: number,
-  roughnessVariation: number,
-) {
-  const gain = bindings.get(mat)!.tomoDetailGain.value;
-  gain.x = normalStrength;
-  gain.y = roughnessVariation;
+  detail.tomoDetailGain.value = finishGain(tile);
 }
 
 type Shader = Parameters<T.MeshStandardMaterial["onBeforeCompile"]>[0];

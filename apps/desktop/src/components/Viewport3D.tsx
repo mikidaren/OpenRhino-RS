@@ -152,7 +152,7 @@ import type { ClippingPlaneConfig, ControlPointHandle } from "../viewport/contro
 import type { ClippingSectionState } from "../viewport/rhino8";
 import { createViewportSmartTrack } from "../viewport/viewportSmartTrack";
 import type { SelectionFilterState } from "./SelectionFilterBar";
-
+import { watchFinishDetail } from "../materials/detailSettings";
 export {passesSelectionFilter} from "../app/useExactRootSelectionRegistrationV2";
 export { isSupportedCadFilename } from "../viewport/studioEnv";
 
@@ -441,6 +441,7 @@ export default function Viewport3D({
   const [softwareRenderer, setSoftwareRenderer] = useState(false);
   const [quadFrames] = useState(createQuadFrameGate);
   useEffect(quadFrames.invalidate,[showRhinoCameraGuide,quadFrames]);
+  useEffect(() => watchFinishDetail(quadFrames.invalidate), [quadFrames]);
   // Any React commit may change model materials, overlays, or camera/layout.
   useEffect(() => { quadFrames.invalidate(); });
   const [cadRenderState, setCadRenderState] = useState<CadReferenceRenderState>("empty");
@@ -451,7 +452,6 @@ export default function Viewport3D({
   const cadRenderInputs = useRef({assets:cadAssets,clipped:cadClipped,authored:false,importBounds});
   cadRenderInputs.current = {assets:cadAssets,clipped:cadClipped,importBounds,
     authored:!!(extraMeshes.length || extraCurves.length || result?.meshes.length || result?.curves.length)};
-
   const [exactMeshPass]=useState(()=>new ExactMeshPass());
   const [curveDisplay] = useState(() => new CurveDisplayPrefix());
   function updateCadPilotScene(slot:CadPilotSlot) {
