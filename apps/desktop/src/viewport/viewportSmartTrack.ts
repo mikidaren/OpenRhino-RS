@@ -1,9 +1,10 @@
 import * as THREE from "three";
-import type { CameraPreset, InteractiveSessionState, ModelingAids, SnapHit } from "../types/blueprint";
+import type { CameraPreset, InteractiveSessionState, ModelingAids, RhinoOptionsState, SnapHit } from "../types/blueprint";
 import type { CPlaneState } from "./cplane";
 import { cplaneZAxis } from "./cplane";
 import { disposeObject } from "./constants";
 import { commandDrawingFrame } from "./osnap";
+import { resolvePrecisionGuard } from "./precisionGuard";
 import {
   MAX_SMART_POINTS, SMART_TRACK_CYAN_HEX, SMART_TRACK_DWELL_MS, SMART_TRACK_WHITE_HEX,
   SmartPointDwellTracker, registerSmartPoint, resolveSmartTrackPoint, smartPointKeyFor,
@@ -247,7 +248,7 @@ export function createViewportSmartTrack(host: ViewportSmartTrackHost) {
 
 
   function guide(core: PointSnap, preset: CameraPreset, cp: CPlaneState, fallbackPlane: CPlaneState,
-    language: "en" | "zh-CN"): PointSnap | null {
+    language: "en" | "zh-CN", options?: RhinoOptionsState): PointSnap | null {
     const session = host.session();
     if (!host.enabled() || !session) {
       winner = null;
@@ -260,19 +261,23 @@ export function createViewportSmartTrack(host: ViewportSmartTrackHost) {
       renderSmartTrackOverlay(null, preset);
       return null;
     }
-    if (core.snap) noteSmartTrackCandidate(core.snap);
+    const guard = resolvePrecisionGuard(options);
+    const strongSnap = core.snap && !(guard.enabled && core.snap.kind === "Near") ? core.snap : null;
+    if (strongSnap) noteSmartTrackCandidate(strongSnap);
     else clearCandidate();
     const drawingFrame = commandDrawingFrame(preset, session, cp);
     const lockPlane = !!drawingFrame || (session.commandName === "Box" && session.pickedPoints.length === 1 && session.pickConstraint.kind === "cplane");
     const normal = cplaneZAxis(drawingFrame ?? fallbackPlane);
     const resolved = resolveSmartTrackPoint({
       cursor: core.point,
-      osnapPoint: core.snap?.point ?? null,
+      osnapPoint: strongSnap?.point ?? null,
       smartPoints: points,
       enabled: true,
       language,
       snapTolerance: smartTrackToleranceFor(preset, core.point),
       planeNormal: [normal[0], normal[1], normal[2]],
+      precisionGuard: guard.enabled,
+      precisionGuardAngleDeg: guard.angleDeg,
     });
     // An earlier, off-plane guide cannot move a free point out of the current drawing plane.
     if (resolved.smartTrack && lockPlane &&

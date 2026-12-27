@@ -16,6 +16,7 @@
  */
 import type { AppLanguage } from "../i18n";
 import type { Pt } from "../app/types";
+import { cleanPoint } from "./precisionGuard";
 
 export type { Pt };
 
@@ -91,6 +92,9 @@ export interface SmartTrackOptions {
   planeNormal?: Pt;
   /** Extra length added beyond the snapped point / anchors when materialising guide segments. */
   guideLength?: number;
+  /** Precision Guard: suppress near-cardinal extension rays and clean snapped points. */
+  precisionGuard?: boolean;
+  precisionGuardAngleDeg?: number;
 }
 
 export interface SmartTrackSnapResult {
@@ -405,6 +409,10 @@ export function buildSmartTrackGuides(
         const dv = dot(sub(b.point, a.point), v);
         const l = Math.hypot(du, dv);
         if (l < 1e-9) continue;
+        if (options.precisionGuard) {
+          const guardCosTol = Math.cos(((options.precisionGuardAngleDeg ?? 2) * Math.PI) / 180);
+          if (Math.max(Math.abs(du / l), Math.abs(dv / l)) >= guardCosTol) continue;
+        }
         const dir = norm(add(scale(u, du / l), scale(v, dv / l)), u);
         lines.push({
           id: `${a.id}->${b.id}:extension`, kind: "extension",
@@ -601,7 +609,8 @@ export function computeSmartTrackSnap(
       const ux = du / dl;
       const uy = dv / dl;
       const t = (cur.u - a.u) * ux + (cur.v - a.v) * uy;
-      const snapped = fromUVW({ u: a.u + ux * t, v: a.v + uy * t, w: a.w }, basis);
+      const rawSnapped = fromUVW({ u: a.u + ux * t, v: a.v + uy * t, w: a.w }, basis);
+      const snapped = options.precisionGuard ? cleanPoint(rawSnapped) : rawSnapped;
       const d = dist(cursor, snapped);
       if (d <= tolerance + 1e-9) {
         const angleDeg = line.kind === "extension"
@@ -613,7 +622,8 @@ export function computeSmartTrackSnap(
       }
     } else {
       const t = dot(sub(cursor, line.anchor), line.direction);
-      const snapped = add(line.anchor, scale(line.direction, t));
+      const rawSnapped = add(line.anchor, scale(line.direction, t));
+      const snapped = options.precisionGuard ? cleanPoint(rawSnapped) : rawSnapped;
       const d = dist(cursor, snapped);
       if (d <= tolerance + 1e-9) {
         candidates.push({ point: snapped, distance: d, kind: line.kind, lines: [line], angleDeg: 90, priority: KIND_PRIORITY[line.kind] });
@@ -650,7 +660,16 @@ export function computeSmartTrackSnap(
         if (l1.anchor2 && onAnchor(toUVW(l1.anchor2, basis))) continue;
         if (l2.anchor2 && onAnchor(toUVW(l2.anchor2, basis))) continue;
         void s;
-        const snapped = fromUVW({ u: pu, v: pv, w: (a1.w + a2.w) / 2 }, basis);
+        const rawSnapped = fromUVW({
+          u: pu,
+          v: pv,
+          w: options.precisionGuard && Math.abs(a1.w - a2.w) > 1e-6
+            ? (Math.min(Math.abs(cur.w - a1.w), Math.abs(cur.w - a2.w)) <= tolerance
+                ? (Math.abs(cur.w - a1.w) <= Math.abs(cur.w - a2.w) ? a1.w : a2.w)
+                : cur.w)
+            : (a1.w + a2.w) / 2,
+        }, basis);
+        const snapped = options.precisionGuard ? cleanPoint(rawSnapped) : rawSnapped;
         const d = dist(cursor, snapped);
         if (d <= tolerance + 1e-9) {
           candidates.push({
@@ -894,6 +913,8 @@ export interface ResolveSmartTrackPointArgs {
   snapTolerance?: number;
   polarStepDeg?: number;
   planeNormal?: Pt;
+  precisionGuard?: boolean;
+  precisionGuardAngleDeg?: number;
 }
 
 export interface ResolveSmartTrackPointResult {
@@ -923,6 +944,8 @@ export function resolveSmartTrackPoint(args: ResolveSmartTrackPointArgs): Resolv
     snapTolerance: args.snapTolerance,
     polarStepDeg: args.polarStepDeg,
     planeNormal: args.planeNormal,
+    precisionGuard: args.precisionGuard,
+    precisionGuardAngleDeg: args.precisionGuardAngleDeg,
   });
   return r.snapped
     ? { point: clonePt(r.point), smartTrack: r, snapped: true }

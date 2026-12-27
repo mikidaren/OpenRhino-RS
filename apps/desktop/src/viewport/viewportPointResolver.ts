@@ -351,7 +351,7 @@ export function createViewportPointResolver({
       const point=direction.project(core.point);
       return point?{point,snap:null}:null;
     }
-    return smartTrack.guide(core, preset, cp, cplaneRef.current, pointerLanguage.current) ?? autoAxis(core);
+    return smartTrack.guide(core, preset, cp, cplaneRef.current, pointerLanguage.current, optionsRef.current) ?? autoAxis(core);
   }
   /* ---------------------------------------------------------------- */
   /* 3D pick-point marker (dot + drop-line to z = 0) + zero-drift cache */

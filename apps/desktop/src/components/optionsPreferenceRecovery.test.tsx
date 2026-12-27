@@ -49,3 +49,43 @@ it("retains valid settings and aliases when invalid fields are restored", () => 
   saveRhinoOptions(options);
   expect(loadRhinoOptions()).toEqual(options);
 });
+
+it("migrates legacy saved options without precision guard fields to safe defaults", () => {
+  useStorage({ units: "m", modelingAids: { gridSnapStep: 1, orthoAngleDeg: 45 } });
+  const options = loadRhinoOptions();
+  expect(options.modelingAids.precisionGuard).toBe(true);
+  expect(options.modelingAids.precisionGuardAngleDeg).toBe(2);
+});
+
+it("round-trips explicit precision guard settings through save and load", () => {
+  useStorage({});
+  const saved = {
+    ...loadRhinoOptions(),
+    modelingAids: { ...DEFAULT_RHINO_OPTIONS.modelingAids, precisionGuard: false, precisionGuardAngleDeg: 1.5 },
+  };
+  saveRhinoOptions(saved);
+  const loaded = loadRhinoOptions();
+  expect(loaded.modelingAids.precisionGuard).toBe(false);
+  expect(loaded.modelingAids.precisionGuardAngleDeg).toBe(1.5);
+});
+
+it("clamps out-of-range precision guard angles to [0.25, 5]", () => {
+  useStorage({ modelingAids: { precisionGuardAngleDeg: 99 } });
+  expect(loadRhinoOptions().modelingAids.precisionGuardAngleDeg).toBe(5);
+  useStorage({ modelingAids: { precisionGuardAngleDeg: -5 } });
+  expect(loadRhinoOptions().modelingAids.precisionGuardAngleDeg).toBe(0.25);
+});
+
+it("renders the Precision Guard toggle in the modeling section in English and Chinese", () => {
+  const en = renderToStaticMarkup(
+    <RhinoOptionsModal open initialSection="modeling" options={DEFAULT_RHINO_OPTIONS}
+      onChange={() => {}} onResetDefaults={() => {}} onClose={() => {}} />,
+  );
+  expect(en).toContain("Precision snap &amp; axis guard");
+  const zhOptions = { ...DEFAULT_RHINO_OPTIONS, appearance: { ...DEFAULT_RHINO_OPTIONS.appearance, language: "zh-CN" as const } };
+  const zh = renderToStaticMarkup(
+    <RhinoOptionsModal open initialSection="modeling" options={zhOptions}
+      onChange={() => {}} onResetDefaults={() => {}} onClose={() => {}} />,
+  );
+  expect(zh).toContain("建模精度保护（防微偏）");
+});
