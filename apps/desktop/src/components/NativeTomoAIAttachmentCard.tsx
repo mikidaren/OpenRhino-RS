@@ -11,7 +11,7 @@ export function attachmentProblemMessage(problem:DrawingProblem,language:AppLang
     derivedGrantRequired:["Authorize derived drawing text and coordinates to the configured model.","请授权向已配置模型发送图纸派生文字及坐标。"],
     localOnly:["Local drawing runs do not search online. Turn off public research for this run.","本地图纸任务不进行网络检索，请关闭公开资料检索。"],
     dwgArchitectureUnavailable:["The installed host cannot build architectural concepts from DWG yet. Use exact reference editing instead.","当前原生服务还不支持 DWG 建筑概念建模，请使用精确参考编辑。"],
-    quickOnly:["Use Quick mode for the currently supported local drawing route.","当前本地图纸入口支持快速模式，请切换。"],
+    quickOnly:["Use Quick for reference editing or enable DWG architectural concepts for Professional.","参考图纸编辑请使用快速模式；专业模式可启用 DWG 建筑概念建模。"],
   };
   return labels[problem][language==="zh-CN"?1:0];
 }

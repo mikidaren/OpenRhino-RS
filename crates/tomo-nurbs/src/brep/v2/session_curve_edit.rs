@@ -312,6 +312,9 @@ pub enum KernelCurveEditV2 {
         /// Publish only the connector, leaving both input objects unchanged.
         #[serde(default, skip_serializing_if = "is_false")]
         connector_only: bool,
+        /// Join the trimmed operands and connector into one exact curve.
+        #[serde(default, skip_serializing_if = "is_false")]
+        join: bool,
     },
     #[serde(rename = "chamfer_2d_directed")]
     Chamfer2dDirected {
@@ -329,6 +332,9 @@ pub enum KernelCurveEditV2 {
         /// Publish only the connector, leaving both input objects unchanged.
         #[serde(default, skip_serializing_if = "is_false")]
         connector_only: bool,
+        /// Join the trimmed operands and connector into one exact curve.
+        #[serde(default, skip_serializing_if = "is_false")]
+        join: bool,
     },
     /// Preserve originals; optional reversal is exact. Genuine gaps are not snapped.
     #[serde(rename = "join_curves_oriented")]

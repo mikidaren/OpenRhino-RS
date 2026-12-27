@@ -3119,7 +3119,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "tomo-blueprint"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -3132,7 +3132,7 @@ dependencies = [
 
 [[package]]
 name = "tomo-cad"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -3143,10 +3143,11 @@ dependencies = [
 
 [[package]]
 name = "tomo-cli"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "serde",
  "serde_json",
+ "sha2",
  "tomo-blueprint",
  "tomo-cad",
  "tomo-geom",
@@ -3158,7 +3159,7 @@ dependencies = [
 
 [[package]]
 name = "tomo-desktop"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -3178,11 +3179,11 @@ dependencies = [
 
 [[package]]
 name = "tomo-dxf-arc"
-version = "0.3.3"
+version = "0.3.4"
 
 [[package]]
 name = "tomo-geom"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -3208,7 +3209,7 @@ dependencies = [
 
 [[package]]
 name = "tomo-nurbs"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -3219,7 +3220,7 @@ dependencies = [
 
 [[package]]
 name = "tomo-skp"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "openskp",
  "serde",
@@ -3231,7 +3232,7 @@ dependencies = [
 
 [[package]]
 name = "tomo-subd"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -3241,7 +3242,7 @@ dependencies = [
 [[package]]
 name = "tomoai-core"
 version = "0.1.0"
-source = "git+https://github.com/mikidaren/TOMOAI.git?rev=55382710b58db6086a0fade4341b5b6dd3e299ca#55382710b58db6086a0fade4341b5b6dd3e299ca"
+source = "git+https://github.com/mikidaren/TOMOAI.git?rev=6086df8380ae86acf787394f5327c5a3ea655a18#6086df8380ae86acf787394f5327c5a3ea655a18"
 dependencies = [
  "jpeg-decoder",
  "png",

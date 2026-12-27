@@ -1,24 +1,30 @@
 import type { TraceInput } from "./trace";
 
 type Still = {
+  grade(values: Float32Array): void;
   textures(tiles: Float32Array, atlas: Uint8Array): void;
-  strip(start: number, rows: number, spp: number): Uint8Array;
+  strip(start: number, rows: number, spp: number, denoise: boolean): Uint8Array;
 };
 type Module = {
   default(): Promise<void>;
   Still: new (vertices: Float32Array, sky: Uint8Array, stride: number, params: Float32Array) => Still;
 };
 let renderer: Still;
-self.onmessage = async ({ data }: { data: { input?: TraceInput; start: number; rows: number } }) => {
+self.onmessage = async ({
+  data,
+}: {
+  data: { input?: TraceInput; start: number; rows: number; spp: number; denoise: boolean };
+}) => {
   const { input, start, rows } = data;
   try {
     if (input) {
       const api: Module = await import(/* @vite-ignore */ input.url);
       await api.default();
       renderer = new api.Still(input.vertices, input.sky, input.stride, input.params);
+      renderer.grade(input.grading);
       renderer.textures(input.tiles, input.atlas);
     }
-    const rgba = renderer.strip(start, rows, 24);
+    const rgba = renderer.strip(start, rows, data.spp, data.denoise);
     self.postMessage({ start, rows, rgba }, { transfer: [rgba.buffer] });
   } catch (e) {
     self.postMessage({ error: String(e) });

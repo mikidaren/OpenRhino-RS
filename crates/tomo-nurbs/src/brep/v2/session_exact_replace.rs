@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 #[path = "session_exact_linear_join.rs"]
 mod linear;
 #[path = "session_exact_rational_join.rs"]
-mod rational;
+pub(super) mod rational;
 #[path = "session_exact_split_points.rs"]
 mod points;
 #[path = "session_exact_join_sheets.rs"]
@@ -231,14 +231,13 @@ impl KernelSessionV2 {
                                     }
                                 }
                             }
-                            let pieces = if knives.is_empty()
-                                && matches!(curve, Curve3D::NurbsCurve { .. })
-                            {
-                                points::split_polyline(curve, &coords)?
-                            } else if knives.is_empty() && matches!(curve, Curve3D::Line { .. }) {
-                                points::split_line(curve, &coords)?
-                            } else if !knives.is_empty()
-                                && !coords.is_empty()
+                            let pieces = if knives.is_empty() {
+                                match curve {
+                                    Curve3D::NurbsCurve { curve } => points::split_nurbs(curve,&coords)?,
+                                    Curve3D::Line { .. } => points::split_line(curve,&coords)?,
+                                    _ => session_curve_edit::replacement::split_curves(curve,&knives,&coords,chart)?,
+                                }
+                            } else if !coords.is_empty()
                                 && matches!(curve, Curve3D::Line { .. })
                             {
                                 let pieces = session_curve_edit::replacement::split_curves(

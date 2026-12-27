@@ -1,6 +1,7 @@
 //! Still-only CPU path integrator. The browser runs a snapshot on a worker.
 //! Each strip is deterministic, including the reconstruction filter's halo.
 mod bvh;
+mod passes;
 use bvh::Scene;
 use glam::{Mat4, Vec3};
 use std::f32::consts::{PI, TAU};
@@ -32,10 +33,20 @@ fn refract(d: Vec3, n: Vec3, entering: bool) -> Option<Vec3> {
     let discriminant = 1. - eta * eta * (1. - c * c);
     (discriminant >= 0.).then(|| eta * d + (eta * c - discriminant.sqrt()) * n)
 }
-fn encode(x: Vec3) -> Vec3 {
+fn sunlight(sun: Vec3) -> Vec3 {
+    let day = ((sun.z - 0.06) / 0.61).clamp(0., 1.);
+    Vec3::new(1.48, 0.73, 0.34).lerp(Vec3::new(1.32, 1.25, 1.16), day)
+}
+fn encode(x: Vec3, settings: &[f32; 8]) -> Vec3 {
+    let x = x * Vec3::from_slice(settings);
     let film = x * (2.51 * x + Vec3::splat(0.03))
         / (x * (2.43 * x + Vec3::splat(0.59)) + Vec3::splat(0.14));
-    film.clamp(Vec3::ZERO, Vec3::ONE).powf(1. / 2.2)
+    let y = film.clamp(Vec3::ZERO, Vec3::ONE);
+    let luma = y.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+    let color = Vec3::splat(luma).lerp(y, settings[5]);
+    ((color - 0.18) * settings[4] + 0.18)
+        .clamp(Vec3::ZERO, Vec3::ONE)
+        .powf(1. / 2.2)
 }
 struct Pixel {
     radiance: Vec3,
@@ -47,6 +58,7 @@ struct Pixel {
 const HALO: usize = 5;
 #[wasm_bindgen]
 pub struct Still {
+    atmosphere: [f32; 8],
     scene: Scene,
     atlas: Vec<u8>,
     tiles: Vec<f32>,
@@ -61,6 +73,7 @@ pub struct Still {
     sun_color: Vec3,
     exposure: f32,
     visible: bool,
+    clay: bool,
     aperture: f32,
     focus: f32,
 }
@@ -97,6 +110,7 @@ impl Still {
         Vec3::ZERO
     }
     fn albedo(&self, f: &bvh::Triangle, p: Vec3, n: Vec3) -> Vec3 {
+        if self.clay && f.alpha >= 0.999 { return Vec3::splat(0.76); }
         if self.tiles.is_empty() {
             return f.base;
         }
@@ -155,29 +169,34 @@ impl Still {
                     d = reflect;
                 }
             } else {
+                let (metal, roughness) = if self.clay { (0., 0.84) } else { (f.metal, f.rough) };
+                if self.clay && depth == 0 {
+                    let ao = self.contact(pos + self.scene.epsilon * n, n, rng);
+                    throughput *= 1. - 0.5 * ao;
+                }
                 let sun = (self.sun + rng.disk(self.sun) * 0.00465).normalize();
                 let nl = n.dot(sun);
-                let diffuse = (1. - f.metal) * base;
+                let diffuse = (1. - metal) * base;
                 if nl > 0. {
                     let incident =
                         self.sun_color * self.sun_visibility(pos + self.scene.epsilon * n, sun);
                     let h = (sun - d).normalize_or_zero();
                     let nh = n.dot(h).clamp(0., 1.);
-                    let a2 = f.rough.max(0.08).powi(4);
-                    let k = (f.rough + 1.).powi(2) / 8.;
+                    let a2 = roughness.max(0.08).powi(4);
+                    let k = (roughness + 1.).powi(2) / 8.;
                     let spec = a2
                         / (4.
                             * (nh * nh * (a2 - 1.) + 1.).powi(2)
                             * (cos * (1. - k) + k)
                             * (nl * (1. - k) + k));
-                    let tint = Vec3::splat(fresnel(cos)).lerp(base, f.metal);
+                    let tint = Vec3::splat(fresnel(cos)).lerp(base, metal);
                     light += throughput * incident * nl * (diffuse * 0.96 + tint * spec.min(16.));
                 }
-                let probability = f.metal + (1. - f.metal) * fresnel(cos);
+                let probability = metal + (1. - metal) * fresnel(cos);
                 if rng.next() < probability {
-                    let rough = f.rough * f.rough;
+                    let rough = roughness * roughness;
                     d = reflect.lerp(rng.diffuse(n), rough).normalize();
-                    throughput *= Vec3::ONE.lerp(base, f.metal);
+                    throughput *= Vec3::ONE.lerp(base, metal);
                 } else {
                     d = rng.diffuse(n);
                     throughput *= base;
@@ -256,9 +275,8 @@ impl Still {
     pub fn new(vertices: &[f32], sky: Vec<u8>, stride: usize, params: &[f32]) -> Self {
         let inverse = Mat4::from_cols_slice(&params[..16]);
         let sun = Vec3::from_slice(&params[16..]);
-        let day = ((sun.z - 0.06) / 0.61).clamp(0., 1.);
-        let sun_color = Vec3::new(1.48, 0.73, 0.34).lerp(Vec3::new(1.32, 1.25, 1.16), day);
         Self {
+            atmosphere: [1., 1., 1., 1., 1., 1., 0., 0.],
             scene: Scene::new(vertices),
             atlas: vec![],
             tiles: vec![],
@@ -267,9 +285,10 @@ impl Still {
             stride,
             inverse,
             sun,
-            sun_color,
+            sun_color: sunlight(sun),
             exposure: params[19],
             visible: params[20] > 0.,
+            clay: params.get(28).copied().unwrap_or_default() > 0.,
             width: params[21] as usize,
             height: params[22] as usize,
             aperture: params[23] * 0.0005,
@@ -277,13 +296,18 @@ impl Still {
             forward: Vec3::from_slice(&params[25..]),
         }
     }
+    pub fn grade(&mut self, settings: &[f32]) {
+        self.atmosphere.copy_from_slice(settings);
+        self.sun_color = settings[3] * sunlight(self.sun);
+    }
     pub fn textures(&mut self, tiles: Vec<f32>, atlas: Vec<u8>) {
         self.tiles = tiles;
         self.atlas = atlas;
     }
-    pub fn strip(&self, start: usize, rows: usize, spp: usize) -> Vec<u8> {
-        let first = start.saturating_sub(HALO);
-        let last = (start + rows + HALO).min(self.height);
+    pub fn strip(&self, start: usize, rows: usize, spp: usize, denoise: bool) -> Vec<u8> {
+        let radius = if denoise { HALO } else { 0 };
+        let first = start.saturating_sub(radius);
+        let last = (start + rows + radius).min(self.height);
         let mut pixels = Vec::with_capacity((last - first) * self.width);
         for y in first..last {
             for x in 0..self.width {
@@ -296,9 +320,9 @@ impl Still {
                 let c = &pixels[(y - first) * self.width + x];
                 let mut sum = c.radiance;
                 let mut total = 1.;
-                if c.depth > 0. {
-                    for j in y.saturating_sub(HALO)..(y + HALO + 1).min(last) {
-                        for i in x.saturating_sub(HALO)..(x + HALO + 1).min(self.width) {
+                if denoise && c.depth > 0. {
+                    for j in y.saturating_sub(radius)..(y + radius + 1).min(last) {
+                        for i in x.saturating_sub(radius)..(x + radius + 1).min(self.width) {
                             let q = &pixels[(j - first) * self.width + i];
                             if c.normal.dot(q.normal) < 0.94
                                 || c.albedo != q.albedo
@@ -316,8 +340,12 @@ impl Still {
                         }
                     }
                 }
+                let a = &self.atmosphere;
+                let haze = a[7] * (1. - (-c.depth * a[6]).exp());
+                let color = encode(sum / total, a);
+                let sky = encode(Vec3::new(0.68, 0.74, 0.82) * self.exposure, a);
                 out.extend(
-                    (encode(sum / total) * 255.)
+                    (color.lerp(sky, haze) * 255.)
                         .to_array()
                         .map(|v| v.round() as u8),
                 );
@@ -326,6 +354,24 @@ impl Still {
         }
         out
     }
+}
+
+#[test]
+fn grading_is_snapshot_local_and_reversible() {
+    let mut params = Mat4::IDENTITY.to_cols_array().to_vec();
+    params.extend([0., 0., 1., 1., 1., 4., 4., 0., 10., 0., 0., 1.]);
+    let mut still = Still::new(&[], vec![60, 22, 10, 255], 1, &params);
+    let direct = still.sun_color;
+    let original = still.atmosphere;
+    let neutral = encode(Vec3::new(0.4, 0.2, 0.1), &original);
+    assert!(neutral.x > neutral.z);
+    still.grade(&[1., 1., 1., 0., 1., 0., 0.1, 0.6]);
+    let mono = encode(Vec3::new(0.4, 0.2, 0.1), &still.atmosphere);
+    assert_eq!(mono.x, mono.z);
+    assert_eq!(still.sun_color, Vec3::ZERO);
+    still.grade(&original);
+    assert_eq!(still.sun_color, direct);
+    assert_eq!(encode(Vec3::new(0.4, 0.2, 0.1), &still.atmosphere), neutral);
 }
 
 #[test]
@@ -341,9 +387,11 @@ fn strips_are_repeatable_and_do_not_seam() {
     let mut params = Mat4::IDENTITY.to_cols_array().to_vec();
     params.extend([0., 0., 1., 1., 1., 8., 8., 0., 10., 0., 0., 1.]);
     let still = Still::new(&[], vec![32, 80, 64, 255, 50, 66, 80, 255], 1, &params);
-    let full = still.strip(0, 8, 4);
-    assert_eq!(full, [still.strip(0, 4, 4), still.strip(4, 4, 4)].concat());
-    assert_ne!(full[0], 0);
+    for denoise in [false, true] {
+        let full = still.strip(0, 8, 4, denoise);
+        assert_eq!(full, [still.strip(0, 4, 4, denoise), still.strip(4, 4, 4, denoise)].concat());
+        assert_ne!(full[0], 0);
+    }
 }
 
 #[test]
@@ -398,4 +446,22 @@ fn finishes_use_model_metres_on_walls_and_floors() {
         still.albedo(face, Vec3::new(1., 0., 1.), Vec3::Z),
         Vec3::ZERO
     );
+}
+
+#[test]
+fn reconstruction_is_optional_and_preserves_strip_boundaries() {
+    let mut params = Mat4::IDENTITY.to_cols_array().to_vec();
+    params.extend([0., 0., -1., 1., 1., 16., 16., 0., 10., 0., 0., 1.]);
+    let mut v = vec![];
+    for (x, y) in [(-4., -4.), (4., -4.), (0., 4.)] {
+        v.extend([x, y, 1., 0., 0., -1., 0.4, 0.7, 1., 1., 0., 0.4]);
+    }
+    let still = Still::new(&v, vec![255, 40, 20, 255, 5, 30, 120, 255], 2, &params);
+    let raw = still.strip(0, 16, 4, false);
+    let clean = still.strip(0, 16, 4, true);
+    assert_ne!(raw, clean);
+    for (filter, expected) in [(false, raw), (true, clean)] {
+        let bands = [still.strip(0, 6, 4, filter), still.strip(6, 10, 4, filter)];
+        assert_eq!(expected, bands.concat());
+    }
 }

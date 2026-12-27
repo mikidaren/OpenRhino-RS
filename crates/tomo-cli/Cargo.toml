@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "=0.11.3"
 uuid.workspace = true
 tomo-geom.workspace = true
 tomo-blueprint.workspace = true

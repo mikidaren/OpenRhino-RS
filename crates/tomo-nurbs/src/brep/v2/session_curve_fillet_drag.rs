@@ -15,6 +15,7 @@ impl Staged<'_> {
         rev_b: bool,
         chart: KernelLocalPlaneV2,
         connector_only: bool,
+        join: bool,
     ) -> Result<()> {
         RigidPlacement::try_from(Plane {
             origin: chart.origin,
@@ -61,8 +62,15 @@ impl Staged<'_> {
                 "the corner lies beyond an endpoint; enable line extension",
             ));
         }
-        let turn = sin.atan2(u.dot(v));
-        let setback = radius * (turn / 2.).tan();
+        use crate::brep::v2::deterministic_curve_angles as angles;
+        let cosine=u.dot(v);
+        let (turn,half_tan)=if join {
+            (angles::bearing(cosine,sin), if cosine>=0. {sin/(1.+cosine)} else {(1.-cosine)/sin})
+        } else {
+            let turn=sin.atan2(cosine);
+            (turn,(turn/2.).tan())
+        };
+        let setback=radius*half_tan;
         if !(setback > 0. && setback < sa && setback < b0.distance(b1) - sb) {
             return Err(invalid(
                 "radius does not fit the retained ends; drag closer or enter a smaller radius",
@@ -72,7 +80,7 @@ impl Staged<'_> {
         let b = cb + v * setback;
         let x = u.cross(n).normalize();
         let center = a - x * radius;
-        let (sn, cs) = turn.sin_cos();
+        let (sn, cs) = if join {angles::sin_cos(turn)} else {turn.sin_cos()};
         let frame = Plane {
             origin: center,
             x_axis: x,
@@ -106,6 +114,7 @@ impl Staged<'_> {
             [line(a0, a, rev_a), line(b, b1, rev_b)],
             Curve3D::Arc { frame, radius, angles: ParameterRange { min: 0., max: turn } },
             connector_only,
+            join,
         )
     }
 
@@ -117,6 +126,7 @@ impl Staged<'_> {
         radius: f64,
         picks: [Vec3; 2],
         connector_only: bool,
+        join: bool,
     ) -> Result<()> {
         let result = crate::brep::v2::curve_2d::picked_fillet::fillet_picked_arcs(
             self.source(&incoming)?, self.source(&outgoing)?, picks, radius,
@@ -127,6 +137,7 @@ impl Staged<'_> {
             [result.first, result.second],
             result.connector,
             connector_only,
+            join,
         )
     }
 
@@ -137,7 +148,11 @@ impl Staged<'_> {
         [first, second]: [Curve3D; 2],
         rounded: Curve3D,
         connector_only: bool,
+        join: bool,
     ) -> Result<()> {
+        if join {
+            return self.publish_joined_corner([incoming,outgoing],connector,&first,&rounded,&second);
+        }
         let row_a = self.pick_row(&incoming)?;
         let row_b = self.pick_row(&outgoing)?;
         let owner = row_a.or(row_b).cloned();

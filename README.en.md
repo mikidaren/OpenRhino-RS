@@ -2,16 +2,22 @@
 
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
-A pure-Rust exact CAD and AI parametric modeling workbench for architects. The desktop app (Tauri v2) and Web app (WASM Worker) share the same **`tomo.brep/2`** geometry kernel so urban planning, architecture, landscape, and drafting operate on one single source of truth.
+<p align="center">A pure-Rust exact B-Rep CAD, real-time GPU / path-traced rendering, shared asset library, and AI-native architectural design workbench.</p>
 
-[![Online Demo](https://img.shields.io/badge/Online_Demo-GitHub_Pages-0ea5e9?logo=github)](https://mikidaren.github.io/OpenRhino-RS/)
-[![Release v0.3.3](https://img.shields.io/badge/Release-v0.3.3-111111)](https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.3.3)
-[![Roadmap Progress](apps/desktop/public/progress.svg)](ROADMAP.md)
-[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg)](LICENSE)
+<p align="center">
+  <a href="https://mikidaren.github.io/OpenRhino-RS/"><img src="https://img.shields.io/badge/Online_Demo-GitHub_Pages-0ea5e9?logo=github" alt="Online Demo"/></a>
+  <a href="https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.3.4"><img src="https://img.shields.io/badge/Release-v0.3.4-0f172a" alt="Release v0.3.4"/></a>
+  <a href="https://github.com/mikidaren/OpenRhino-RS/releases/latest"><img src="https://img.shields.io/badge/Windows-.msi%20%7C%20.exe-0284c7" alt="Windows Installers"/></a>
+  <a href="ROADMAP.md"><img src="apps/desktop/public/progress.svg" alt="Roadmap Progress"/></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0--only-334155" alt="License"/></a>
+</p>
 
-- **Online Demo**: [Launch Web Modeling Workbench](https://mikidaren.github.io/OpenRhino-RS/) (loads real Rust `tomo-kernel-wasm` by default; save and cold-reopen `.tomo3d.json` archives with full Undo/Redo history)
-- **Docs**: [Development & Testing](docs/DEVELOPMENT.md) · [Architecture Guide](ARCHITECTURE.md#where-to-start) · [CAD Import](docs/CAD-IMPORT.md) · [Feature Index](FEATURES.md)
-- **Agent Governance**: **[Authoritative Spec #715](https://github.com/mikidaren/OpenRhino-RS/issues/715)** · [AGENTS.md](AGENTS.md) · [Dual-DOT Playbook](docs/DOT-PLAYBOOK.md) · [Changelog](CHANGELOG.md)
+Both the desktop app (Tauri v2) and the Web app (WASM Worker) share the same **`tomo.brep/2`** exact geometric kernel (zero C++ / zero OCCT, **997 `.rs` source files**), with byte-identical Native ↔ WASM behavior across modeling, rendering, assets, takeoffs, drawings, and AI workflows.
+
+- **Try Online (no install)**: [Open Web Workbench](https://mikidaren.github.io/OpenRhino-RS/)
+- **Windows Desktop**: [Download verified `.msi` / `.exe` from Releases](https://github.com/mikidaren/OpenRhino-RS/releases/latest) (automated install + cold-reopen smoke verified)
+- **Companion AI Engine**: [mikidaren/TOMOAI](https://github.com/mikidaren/TOMOAI) (open-source evidence, skills & dual-agent planner embedded in the desktop sidebar)
+- **Docs**: [Features](FEATURES.md) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Architecture](ARCHITECTURE.md) · [Development](docs/DEVELOPMENT.md) · [CAD Import](docs/CAD-IMPORT.md)
 
 ---
 
@@ -21,14 +27,13 @@ A pure-Rust exact CAD and AI parametric modeling workbench for architects. The d
 
 ---
 
-## 2. WASM / Online Demo & Quickstart
+## 2. Quick Start
 
-### Online Demo (Zero Install)
-- **GitHub Pages (Primary Demo)**: https://mikidaren.github.io/OpenRhino-RS/
-  Built automatically by [.github/workflows/deploy-pages.yml](.github/workflows/deploy-pages.yml) on every merge to `main`, bundling real `tomo-kernel-wasm` with `--verify-dist` checks guaranteeing `session_command_v2` parity.
+### Online Demo & Desktop Installers
+- **Web App**: Visit https://mikidaren.github.io/OpenRhino-RS/ to load the real `tomo-kernel-wasm` kernel in the browser, with `.tomo3d.json` history checkpoints and `TSA1` portable asset archives.
+- **Windows Desktop**: Every `v*` tag triggers [.github/workflows/release-windows-tauri.yml](.github/workflows/release-windows-tauri.yml), building, smoke-testing cold reopen, and attaching NSIS `.exe` and MSI `.msi` installers to the GitHub Release.
 
-### Local Build & Run (Rust WASM Enabled by Default)
-
+### Local Build & Run
 Prerequisites: `Node.js 20+`, `Rust stable`, `rustup target add wasm32-unknown-unknown`, `wasm-bindgen-cli 0.2.130`.
 
 ```bash
@@ -38,7 +43,7 @@ npm --prefix apps/desktop ci
 # 2. Start Web dev server
 npm --prefix apps/desktop run dev
 
-# 3. Full production build (Rust WASM + tsc + Vite + dist verification)
+# 3. Full production build (Rust WASM + TypeScript + Vite + dist verification)
 npm --prefix apps/desktop run build
 
 # 4. Launch Tauri desktop app (Windows / macOS / Linux)
@@ -47,85 +52,68 @@ npm --prefix apps/desktop run tauri dev
 
 ---
 
-## 3. Core Capabilities & Format Exchange Matrix
+## 3. Core Capabilities Matrix
 
-### 1. Pure-Rust Modeling, Drafting & Headless Agent Engine
+### 1. Exact Modeling, Rendering, Assets & AI
 
-| Domain | Core Capabilities | Web WASM | Desktop / CLI | Authoritative Module |
+| Domain | Capabilities | Web WASM | Desktop / CLI | Authority |
 | --- | --- | :---: | :---: | --- |
-| **Exact Primitives & 2D Curves** | Box / Cylinder / Sphere / Cone / Torus; Line / Polyline / Rectangle / Circle / Arc / NurbsCurve + Offset / Fillet / Chamfer / Trim / Join | ✅ | ✅ | `tomo-nurbs/src/brep/v2/` |
-| **Sweep, Loft & Extrude** | Multi-hole line+arc extrusions, Revolve / Loft / Sweep1 / Sweep2, PlanarSrf / Cap, exact heightfield cuts | ✅ | ✅ | `tomo-nurbs/src/brep/v2/` |
-| **3D Booleans, Fillet & Shell** | Analytic Union / Difference / Intersection / Split, floor-level planar doorways, chain/variable-radius fillets, open shelling, NURBS SSI trimming | ✅ | ✅ | `brep/v2/boolean/`, `fillet/` |
-| **Single-Kernel Blueprint** | Graph nodes output `tomo.brep/2` directly with live preview and atomic Bake (legacy TS evaluator retired) | ✅ | ✅ | `tomo-blueprint/src/brep_v2_bridge.rs` |
-| **Exact Make2D & Takeoff** | 6-view ortho/iso projection, HLR hidden-line removal, native SVG/DXF; exact layer/material `takeoff` / `mass-props` | 🟡 Wiring | ✅ | `brep/v2/projection.rs`, `tomo-cli/` |
-| **Headless CLI & MCP** | `tomo3d` exact session, semantic face/edge selectors, geometric `lint`, zero-GPU CPU 4-view PNG (~5.0 ms cold start) | — | ✅ | `crates/tomo-cli/` |
-| **SubD & Persistence** | SubD subdivide/bridge/retopo; shared `KernelSessionV2`, Undo/Redo, full-history cold-reopen checkpoints | ✅ | ✅ | `tomo-subd/`, `brep/v2/session.rs` |
-| **TOMO Render (Native GPU/CPU)** | WebGPU / WebGL2 real-time rendering, HDRI lighting, native/per-face materials, and 4-worker CPU BVH path-traced stills | ✅ | ✅ | `crates/tomo-render-gpu/` |
+| **Exact B-Rep & Spatial Curves** | Primitives, spatial & rational spline curves, split/trim/corner edits, holed extrusions, `Loft` / `Sweep1–2` / `Revolve`, `PlanarSrf` / `Cap` | ✅ | ✅ | `crates/tomo-nurbs/src/brep/v2/` |
+| **Solid Editing** | Multi-body exact Booleans (union/diff/intersect/split), multi-edge `FilletEdge`/`ChamferEdge`, `Shell`/`OffsetSolid`, sub-object push/pull & auto-weld | ✅ | ✅ | `brep/v2/boolean/`, `fillet/` |
+| **Dual-Paradigm Workbench** | Rhino 9-aligned 15-tab ribbon, CommandBar, OSnap/SmartTrack, Gumball & 4-View; SketchUp tool strip, materials & scenes (*SuperLine in Draft*) | ✅ | ✅ | `apps/desktop/src/` |
+| **TOMO Render** | `wgpu` (WebGPU/WebGL2) PBR + 3D voxel AO, clay study mode, Material ID/Depth/AO passes, safe frames, 4-worker BVH progressive path tracing & denoiser, cancellable batch scene PNG export, sky presets, white balance & fog | ✅ | ✅ | `crates/tomo-render-gpu/`, `src/render/` |
+| **TOMO Asset** | Shared GLB / STEP / SKP library with local conversion & SHA-256 deduplication, IndexedDB storage, bilingual management & cleanup, `FinishEditor` zones, `CellBatches`, `TSA1` portable bundles | ✅ | ✅ | `apps/desktop/src/tomoAsset/` |
+| **Embedded TOMOAI Sidebar** | Quick single-agent & Professional dual-agent, PDF/DWG/DXF evidence with progressive floor review, scoped edit proposals → ghost preview → explicit Apply → single native Undo | — | ✅ | [mikidaren/TOMOAI](https://github.com/mikidaren/TOMOAI) |
+| **Blueprint & SubD** | Single-kernel parametric graph evaluation & atomic `brep/2` bake; `.gh`/`.ghx` decoding; SubD subdivision, bridging & retopology | ✅ | ✅ | `crates/tomo-blueprint/`, `tomo-subd/` |
+| **Make2D, Takeoffs & CLI/MCP** | Orthogonal/axonometric exact projection, HLR to SVG/DXF; exact `takeoff` / `boq` / `mass-props`; headless `tomo3d` CLI & MCP | 🟡 Wiring | ✅ | `crates/tomo-cli/` |
 
-### 2. Industrial Format Exchange Matrix
+### 2. Bidirectional Format Exchange
 
-| Format | Import | Export | Fidelity & Verification |
+| Format | Import | Export | Notes |
 | --- | :---: | :---: | --- |
-| **STEP (AP214 / AP242)** | ✅ | ✅ | Analytic faces and `B_SPLINE_SURFACE_WITH_KNOTS`, zero mesh wrapping (independently verified via FreeCAD / OCCT readback) |
-| **Rhino `.3dm` (V7 / V8)** | ✅ | ✅ | Pure-Rust `io_3dm_v2.rs` native read/write for NURBS, B-Rep, layers, materials, groups, and static blocks (10 files verified via McNeel readback in #800) |
-| **SketchUp `.skp`** | ✅ | ✅ | MIT `openskp` (Classic 3–2020 & VFF 2021+) read/write + pure-Rust `tomo-skp` atomic batch import |
-| **IFC4 (BIM)** | ✅ | ✅ | Pure-Rust `crates/tomo-cad/src/ifc4/` bidirectional read/write preserving spatial hierarchy, openings, and BIM semantics |
-| **AutoCAD `.dxf`** | ✅ | ✅ | Fast pure-Rust `tomo-cad` import (layer filter, ACI-256, survey-scale anchor, exact curves) + Make2D DXF export |
-| **AutoCAD `.dwg`** | ✅ | — | Pure-Rust `AC1015`–`AC1032` whole-file import (blocks, groups, hatches, text, TianZheng annotations) with local converter bridge (`#1022`) |
-| **Mesh Formats (`OBJ / STL / PLY / glTF / GLB`)** | ✅ | ✅ | Retained for external mesh exchange only — never masquerades as exact B-Rep |
-| **Project Archive (`.tomo3d.json`)** | ✅ | ✅ | Persists authoritative Rust `KernelSession` geometry and complete Undo/Redo history |
+| **Rhino `.3dm` (V7 / V8)** | ✅ | ✅ | Pure-Rust bidirectional B-Rep / NURBS / layers / materials / groups / static blocks (independent McNeel read-back verified) |
+| **STEP (AP214 / AP242)** | ✅ | ✅ | Analytic surfaces & `B_SPLINE_SURFACE_WITH_KNOTS`, zero mesh facets (FreeCAD / OCCT read-back verified) |
+| **IFC4 (OpenBIM)** | ✅ | ✅ | Pure-Rust `crates/tomo-cad/src/ifc4/` round-trip preserving spatial containment, openings & BIM semantics |
+| **AutoCAD `.dwg`** | ✅ | — | Pure-Rust `AC1015`–`AC1032` import (blocks/groups/hatches/text + TianZheng annotations & evidence queries) |
+| **AutoCAD `.dxf`** | ✅ | ✅ | Reviewed exact-curve import (layers, ACI-256, origin recenter) and exact Make2D DXF export |
+| **SketchUp `.skp`** | ✅ | ✅ | Topology/layer/material round-trip + desktop pure-Rust atomic batch import & asset conversion |
+| **Meshes (`GLB / OBJ / STL / PLY`)** | ✅ | ✅ | External mesh & entourage lane; never disguised as exact B-Rep |
+| **Project Archives (`.tomo3d.json` / `TSA1`)** | ✅ | ✅ | Full kernel history checkpoints for cold reopen + portable asset archive |
 
 ---
 
-## 4. Benchmarks & Verification Scripts
+## 4. Repository Boundary: `TOMO3D` ↔ `TOMOAI`
 
-A zero-dependency benchmark runner ([tools/benchmark/run.mjs](tools/benchmark/run.mjs)) and a 12-case public architectural benchmark suite (`bench/`) track slimming progress, WASM/bundle footprints, and `tomo3d` throughput:
+| Repository | Scope |
+| --- | --- |
+| **`mikidaren/OpenRhino-RS` (TOMO3D)** | Pure-Rust exact geometry truth, GPU/CPU renderer, asset library, CAD/BIM exchange, Web/Desktop workbench & host transaction gate |
+| **[`mikidaren/TOMOAI`](https://github.com/mikidaren/TOMOAI)** | AI-native architectural engine: evidence gathering, PDF/DWG/DXF recognition, construction knowledge & skills, dual-agent planning/review & token benchmarks |
+
+---
+
+## 5. Verification & Benchmarks
 
 ```bash
-# Quick benchmark (architecture metrics + gzipped bundle sizes + WASM microbench)
+# Quick benchmark (architecture metrics + gzipped bundles + WASM micro-bench)
 node tools/benchmark/run.mjs
 
-# Machine-readable JSON output
-node tools/benchmark/run.mjs --json
+# Full Rust workspace tests
+cargo test --workspace --exclude tomo-desktop
 
-# Full benchmark (includes cargo test / desktop build / vitest timings)
-node tools/benchmark/run.mjs --full
+# Frontend Vitest suite (including line-count & import budgets)
+npm --prefix apps/desktop test
+
+# Native vs. real Chromium WASM Worker receipt parity
+node tools/kernel-session-proof/run.mjs
 ```
 
-Common verification commands:
-
-| Script / Command | Purpose |
-| --- | --- |
-| `cargo test --workspace --exclude tomo-desktop` | Workspace pure-Rust test gate (**3,516+ passed / 0 failed** across **905** `.rs` files in `crates/` + `src-tauri/`; excludes `tomo-desktop` on Windows to avoid Tauri build-script crashes) |
-| `npm --prefix apps/desktop test` | Full frontend Vitest suite (including `architectureBudget.test.ts` line & import ceilings) |
-| `node tools/kernel-session-proof/run.mjs` | Byte-for-byte parity proof between native Rust and real Chromium WASM Worker |
-| `tools/kernel-smoke/gate.sh` | Local kernel and STEP smoke gate |
-| `node tools/cad-smoke/canonical-stage.cjs` | Real browser E2E modeling, Undo, save, and cold-reopen replay |
-| `node apps/desktop/scripts/probe-smart-snap.mjs` | Large CAD underlay and SmartSnap performance probe |
-
 ---
 
-## 5. Multi-Agent Governance (Dual-DOT Partitioning)
+## Contributing & Agent Guidelines
 
-> **Single Source of Truth**: Through **P4**, all AI agents (DOT2 / DOT3 / subagents) follow **[Issue #715](https://github.com/mikidaren/OpenRhino-RS/issues/715)**, [`AGENTS.md`](AGENTS.md), and [`docs/DOT-PLAYBOOK.md`](docs/DOT-PLAYBOOK.md).
+> Contributor workflows, multi-agent coordination rules, and the live engineering status board live in [`AGENTS.md`](AGENTS.md), [`docs/STATUS.md`](docs/STATUS.md), [`docs/DOT-PLAYBOOK.md`](docs/DOT-PLAYBOOK.md), and [Issue #715](https://github.com/mikidaren/OpenRhino-RS/issues/715).
 
-### `#715` Status (as of `v0.3.3` / `2026-12-26`)
+## License & Author
 
-| Milestone | Status | Key Merged PRs | Active Focus |
-| --- | :---: | --- | --- |
-| **P0** Default-on Rust kernel | ✅ Done | `#716` (`c3f5a39`) | — |
-| **P1** Unified `tomo.brep/2` foundation | ✅ Done | `#779` (`5f58c43`) | — |
-| **P2** Core modeling & real I/O in Rust | ✅ Done | `#781`, `#783`, `#786`–`#788`, `#791`–`#792`, `#800` | Native `.3dm` R/W landed |
-| **P3** Booleans / Fillets / Shell / Make2D / CLI-MCP | ✅ Certified | `#782`, `#785`, `#789`–`#857` (Waves C–K) | IFC4 / 3DM / SKP / STEP / DXF exchange, oblique Make2D, CLI/MCP architecture workflows |
-| **P4** Retire legacy TS & frontend slimming | 🟡 Active | `#699`–`#703`, `#816`–`#817`, `#831`–`#858` (Waves U1–U6 / V1–V3) | Rhino 9 design tokens & 15-tab multi-tone icons merged; progressive cuts toward `App < 2,500`, `Viewport3D < 1,500`, `index-*.js < 450 kB` |
-
-| Agent | Exclusive Paths | Forbidden Paths |
-| --- | --- | --- |
-| **Account A (DOT3)** | `apps/desktop/**`, `crates/tomo-kernel-wasm/**` | Pure-Rust crates, `bench/**`, `.github/workflows/**`, root `Cargo.toml`/`Cargo.lock` |
-| **Account B (DOT2)** | `crates/tomo-nurbs/**`, `crates/tomo-cad/**`, `crates/tomo-blueprint/**`, `crates/tomo-skp/**`, `crates/tomo-cli/**`, `crates/tomo-geom/**`, `crates/tomo-subd/**`, `bench/**` | `apps/desktop/**`, `crates/tomo-kernel-wasm/**`, `.github/workflows/**`, `README.md` |
-
----
-
-## License
-
-The core (`crates/*` and `apps/desktop`) is licensed under [AGPL-3.0-only](LICENSE), with [commercial dual licensing, an MIT plugin SDK exception for independent plugins, and a CLA](LICENSE-COMMERCIAL.md). Contact [@mikidaren](https://github.com/mikidaren) for commercial licensing.
+- **License**: Core crates and desktop app are licensed under [AGPL-3.0-only](LICENSE), with [commercial dual licensing, an MIT plugin SDK exception, and CLA](LICENSE-COMMERCIAL.md).
+- **Author**: [@mikidaren](https://github.com/mikidaren) · [Studio](https://studio.miki2022.eu.org)

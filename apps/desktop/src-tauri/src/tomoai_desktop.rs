@@ -60,6 +60,34 @@ pub(crate) async fn tomoai_desktop_start(
     blocking(move || host(&app)?.start(&app.state::<NativeKernelSessionV2>(), request)).await
 }
 #[tauri::command]
+pub(crate) async fn tomoai_desktop_inspect_continuation(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    prior_run_id: Option<String>,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.inspect_continuation(prior_run_id.as_deref())).await
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_continue_source(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    prior_run_id: String,
+    source: AgentSource,
+    allow_continue: bool,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || {
+        host(&app)?.continue_source(
+            &app.state::<NativeKernelSessionV2>(),
+            &prior_run_id,
+            source,
+            allow_continue,
+        )
+    })
+    .await
+}
+#[tauri::command]
 pub(crate) async fn tomoai_desktop_status(
     app: AppHandle,
     window: tauri::WebviewWindow,
@@ -94,6 +122,16 @@ pub(crate) async fn tomoai_desktop_preview(
 ) -> Result<Value, String> {
     require_main(&window)?;
     blocking(move || host(&app)?.preview(&app.state::<NativeKernelSessionV2>(), &id)).await
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_progress_preview(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    id: String,
+    sha256: String,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.progress_preview(&id, &sha256)).await
 }
 #[tauri::command]
 pub(crate) async fn tomoai_desktop_apply(

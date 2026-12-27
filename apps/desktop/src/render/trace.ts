@@ -1,5 +1,6 @@
 export type TraceInput = {
   url: string;
+  grading: Float32Array;
   vertices: Float32Array;
   tiles: Float32Array;
   atlas: Uint8Array;
@@ -11,12 +12,22 @@ export type TraceInput = {
 };
 
 // A job owns a snapshot. Model edits and camera navigation can continue during export.
-export async function tracePng(input: TraceInput, signal: AbortSignal, progress: (percent: number) => void) {
+export async function tracePng(
+  input: TraceInput,
+  signal: AbortSignal,
+  progress: (percent: number) => void,
+  options: { spp: number; denoise: boolean; preview: HTMLCanvasElement },
+) {
   const { width, height } = input;
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
   const context = canvas.getContext("2d")!;
+  const { spp, denoise, preview } = options;
+  const scale = Math.min(1, 640 / Math.max(width, height));
+  preview.width = Math.max(1, Math.round(width * scale));
+  preview.height = Math.max(1, Math.round(height * scale));
+  const thumb = preview.getContext("2d")!;
   const workers: Worker[] = [];
   // Every worker has its own WASM memory and BVH. Large models share a single worker.
   const count =
@@ -28,8 +39,8 @@ export async function tracePng(input: TraceInput, signal: AbortSignal, progress:
         done = 0;
       function dispatch(worker: Worker, init = false) {
         if (next >= height) return;
-        const rows = Math.min(32, height - next);
-        worker.postMessage({ input: init ? input : undefined, start: next, rows });
+        const rows = Math.min(Math.max(8, Math.min(32, Math.floor(2097152 / (width * spp)))), height - next);
+        worker.postMessage({ input: init ? input : undefined, start: next, rows, spp, denoise });
         next += rows;
       }
       for (let i = 0; i < count && next < height; i++) {
@@ -43,6 +54,9 @@ export async function tracePng(input: TraceInput, signal: AbortSignal, progress:
           }
           const { rgba, start, rows } = data;
           context.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer), width, rows), 0, start);
+          const y = Math.round((start * preview.height) / height);
+          const end = Math.round(((start + rows) * preview.height) / height);
+          thumb.drawImage(canvas, 0, start, width, rows, 0, y, preview.width, Math.max(1, end - y));
           done += rows;
           progress(Math.floor((100 * done) / height));
           if (done === height) canvas.toBlob((blob) => (blob ? resolve(blob) : reject(Error("PNG"))));

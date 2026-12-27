@@ -476,7 +476,9 @@ pub(crate) fn split_string_stream<'a>(body: &'a [u8], end_bit: usize) -> Option<
             return None;
         }
         let s2 = read_u16_le_at(flag_bit - 32);
-        let len = (usize::from(s1 & 0x7fff) << 15) | usize::from(s2);
+        // The final word carries the low 15 bits plus the extension flag.
+        // The preceding word carries the high bits.
+        let len = (usize::from(s2) << 15) | usize::from(s1 & 0x7fff);
         (len, 32usize)
     } else {
         (usize::from(s1), 16usize)

@@ -1,15 +1,22 @@
+import { neutral } from "./atmosphere";
+import { AtmospherePanel } from "./AtmospherePanel";
 import {FinishEditor} from "../tomoAsset/FinishEditor";
 import {fullMeshes,type Context} from "../tomoAsset/workspace";
+import { Batch } from "./Batch";
 import { finishAtlas } from "../materials/mapping";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { SkyControls, useHdri, restoreEnvironment } from "../viewport/hdri";
 import { readFinish, type useNativeMaterials } from "../app/nativeMaterials";
+import {SafeFrame,Output} from "./Output";
+import {aspectOf} from "./frame";
 import { MaterialLibrary } from "../materials/MaterialLibrary";
 import { Studio, start, type CameraSource } from "./studio";
 import type { Source, Hit } from "./scene";
 import "./render.css";
+import { RenderNumber } from "./RenderNumber";
 import { tracePng } from "./trace";
 
+import { Presentation } from "./Presentation";
 import type { Scenes } from "../scenes/useScenes";
 import { enabled } from "../scenes/model";
 type Props = Source & {
@@ -70,6 +77,9 @@ export default function RenderPane({
   const [asset,selectAsset]=useState<{asset:string;zone:number;id:string}>();
   const [hit, select] = useState<Hit>();
   const [scope, applyTo] = useState("shared");
+  const [atmosphere, grade] = useState(neutral);
+  const metres = assetContext?.unit ?? 1;
+  useEffect(() => studio?.setAtmosphere(atmosphere, metres), [studio, atmosphere, metres]);
   const [params, set] = useState(defaults);
   const [width, size] = useState(1920);
   const down = useRef([0, 0]);
@@ -127,6 +137,13 @@ export default function RenderPane({
   useEffect(() => {
     if (studio) Object.assign(studio, params, { sync: split && sync, visible, dirty: true });
   }, [studio, params, visible, split, sync]);
+  const [format,frame]=useState("");
+  useEffect(() => {
+    if (studio) studio.frameRatio = aspectOf(format);
+  }, [studio, format]);
+  const [spp,samples]=useState(64);
+  const [denoise,filter]=useState(true);
+  const preview=useRef<HTMLCanvasElement>(null);
   const [trace, setTrace] = useState(false);
   useEffect(() => {
     if (!studio) return;
@@ -142,6 +159,7 @@ export default function RenderPane({
           target,
           render: { ...settings, sky, visible },
           quality: trace,
+          atmosphere,
           canvas: canvas.current!,
         };
       },
@@ -156,6 +174,7 @@ export default function RenderPane({
       apply(v, duration) {
         const r = v.render;
         const next = { ...params };
+        if (enabled(v, "render")) grade(v.scene?.atmosphere ?? neutral);
         if (enabled(v, "quality") && v.scene?.quality !== undefined) setTrace(v.scene.quality);
         if (r && enabled(v, "render")) Object.assign(next, { ev: r.ev, focus: r.focus, aperture: r.aperture });
         if (r && enabled(v, "sun")) Object.assign(next, { altitude: r.altitude, azimuth: r.azimuth });
@@ -171,7 +190,7 @@ export default function RenderPane({
     return () => {
       render.current = null;
     };
-  }, [studio, render, params, sync, split, sky, visible, trace]);
+  }, [studio, render, atmosphere, params, sync, split, sky, visible, trace]);
   const [percent, progress] = useState<number | null>(null);
   const job = useRef<AbortController>();
   useEffect(() => () => job.current?.abort(), []);
@@ -186,9 +205,11 @@ export default function RenderPane({
         job.current = current;
         progress(0);
       }
+      const ratio=aspectOf(format);
       const blob = trace
-        ? await tracePng(studio!.snapshot(width), current.signal, progress)
-        : await studio!.png(width);
+        ? await tracePng(studio!.snapshot(width,ratio), current.signal, progress,{spp,denoise,preview:preview.current!})
+        : await studio!.png(width,ratio);
+      if(current.signal.aborted)return;
       const a = document.createElement("a");
       a.download = trace ? "TOMO-Path.png" : "TOMO-Render.png";
       a.href = URL.createObjectURL(blob);
@@ -210,18 +231,8 @@ export default function RenderPane({
     max: number,
     step = 1,
   ) => (
-    <label>
-      {label} <output>{params[k]}</output>
-      <input
-        type="range"
-        aria-label={label}
-        min={min}
-        max={max}
-        step={step}
-        value={params[k]}
-        onChange={(e) => set({ ...params, [k]: +e.target.value })}
-      />
-    </label>
+    <RenderNumber label={label} zh={zh} value={params[k]} initial={defaults[k]}
+      min={min} max={max} step={step} change={value => set(old => ({ ...old, [k]: value }))} />
   );
   const finish = hit && api.graph ? readFinish(api.graph, hit, zh) : undefined;
   function paint(value: Parameters<Props["api"]["paint"]>[0]) {
@@ -284,13 +295,14 @@ export default function RenderPane({
         >
           {t("全景缩放", "Fit")}
         </button>
+        <Presentation studio={studio} width={width} zh={zh} report={api.report}/>
         <button aria-pressed={panel === "camera"} onClick={() => show(panel === "camera" ? null : "camera")}>
           {t("相机", "Camera")}
         </button>
         <button aria-pressed={panel === "light"} onClick={() => show(panel === "light" ? null : "light")}>
           {t("光照", "Light")}
         </button>
-        <select aria-label="PNG width" value={width} onChange={(e) => size(+e.target.value)}>
+        <select aria-label={t("PNG 宽度", "PNG width")} value={width} onChange={(e) => size(+e.target.value)}>
           {[1280, 1920, 2560, 3840].map((w) => (
             <option key={w}>{w}</option>
           ))}
@@ -302,7 +314,7 @@ export default function RenderPane({
               : "↓ PNG"
             : t("取消 ", "Cancel ") + percent + "%"}
         </button>
-        <button aria-label="Close TOMO Render" onClick={() => layout("viewport", false)}>
+        <button aria-label={t("关闭 TOMO Render", "Close TOMO Render")} onClick={() => layout("viewport", false)}>
           ×
         </button>
       </div>
@@ -327,10 +339,17 @@ export default function RenderPane({
             show(next ? "material" : null);
           }}
         />
+        {format&&<SafeFrame format={format}/>}
+        <div className="tr-progress" hidden={percent===null}>
+          <header><span>{t("路径追踪","Path tracing")} · {percent}%</span>
+          <button onClick={()=>job.current?.abort()}>{t("取消出图","Cancel render")}</button></header>
+          <canvas ref={preview} aria-label={t("渐进预览","Progressive preview")}/>
+          <progress value={percent??0} max={100}/>
+        </div>
         {error ? <output role="alert">{error}</output> : !studio ? <output>TOMO Render…</output> : null}
         {panel && (
           <aside>
-            <button style={{ float: "right" }} onClick={() => show(null)}>
+            <button className="tr-close" aria-label={t("关闭面板", "Close panel")} onClick={() => show(null)}>
               ×
             </button>
             {panel === "light" && (
@@ -340,6 +359,13 @@ export default function RenderPane({
                 {slider(t("高度角 °", "Altitude °"), "altitude", 3, 87)}
                 {slider(t("方位角 °", "Azimuth °"), "azimuth", -180, 180)}
                 <SkyControls zh={zh} />
+                <AtmospherePanel zh={zh} value={atmosphere} edit={grade}
+                  apply={({sky, atmosphere, ...sun}) => {
+                    set(old => ({...old, ...sun}));
+                    grade(atmosphere);
+                    restoreEnvironment({sky, visible});
+                  }}
+                />
               </>
             )}
             {panel === "camera" && (
@@ -349,6 +375,7 @@ export default function RenderPane({
                   <input type="checkbox" checked={trace} onChange={(e) => setTrace(e.target.checked)} />
                   {t("静帧路径追踪 · CPU", "Path-traced still · CPU")}
                 </label>
+                <Output zh={zh} format={format} change={frame} trace={trace} spp={spp} samples={samples} denoise={denoise} filter={filter}/>
                 {split && sync ? (
                   <p>{t("同步中，关闭同步可调焦距", "Unlink to change lens")}</p>
                 ) : (
@@ -400,8 +427,9 @@ export default function RenderPane({
                 <button disabled={!studio} onClick={() => scenes.save(undefined, true)}>
                   ＋ {t("保存机位", "Save view")}
                 </button>
+                {studio && <Batch views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} />}
                 {views.map((v, i) => (
-                  <div key={v.id} style={{ marginTop: 6 }}>
+                  <div key={v.id} className="tr-saved">
                     <button onClick={() => scenes.visit(v, false, true)}>
                       {v.name}
                       {v.render && " · " + Math.round(v.render.mm) + " mm"}

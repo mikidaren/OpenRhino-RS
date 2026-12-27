@@ -2,7 +2,7 @@ use super::{bounded, source, units, ToolArgs};
 use crate::{exact_io::publish_new, render::encode_png, scene::CliResult};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, f64::consts::TAU, path::Path};
-use tomo_cad::dwg_import::{inspect_dwg_references, DwgSourceCurve};
+use tomo_cad::dwg_import::{DwgSourceCurve, DwgSourceView};
 
 type Bounds = [f64; 4];
 fn add(b: &mut Bounds, p: [f64; 3]) {
@@ -269,11 +269,16 @@ fn navigation_regions(r: &Raster) -> Value {
         "candidate_component_count":total,"returned":rows.len(),"regions":rows})
 }
 pub(crate) fn project(args: &[String]) -> CliResult<Value> {
-    let a=ToolArgs::new(args,&["--units","--region","--layer","--png-out","--width","--height","--offset","--limit","--text-offset","--text-limit"],&["--presentation"],
+    let a=ToolArgs::new(args,&["--units","--region","--layer","--png-out","--width","--height","--offset","--limit","--text-offset","--text-limit","--evidence-offset","--evidence-limit","--evidence-root","--evidence-kind"],&["--presentation"],
         "kernel dwg-project-references drawing.dwg [--region xmin,ymin,xmax,ymax] [--layer NAME] [--png-out NEW.png] [--offset N --limit N]")?;
     let raw = source(a.path)?;
-    let report = inspect_dwg_references(&raw, units(a.get("--units", "declared"))?)
+    let evidence_requested = a.flag("--evidence-offset")
+        || a.flag("--evidence-limit")
+        || a.flag("--evidence-root")
+        || a.flag("--evidence-kind");
+    let source_view = DwgSourceView::parse(&raw, units(a.get("--units", "declared"))?)
         .map_err(|e| e.to_string())?;
+    let report = source_view.inspection();
     let mut all = empty();
     let mut layers: BTreeMap<&str, (usize, usize, usize, Bounds)> = BTreeMap::new();
     for l in &report.layers {
@@ -298,18 +303,21 @@ pub(crate) fn project(args: &[String]) -> CliResult<Value> {
             *omitted_by_kind.entry(&row.kind).or_default() += 1;
         }
     }
-    if !valid(all) {
+    if !valid(all) && !evidence_requested {
         return Err("no admitted source XY curves".into());
     }
     let mut selected_bounds = empty();
     for (_, b) in &candidates {
         merge(&mut selected_bounds, *b);
     }
-    if !a.flag("--presentation") && !valid(selected_bounds) {
+    if !a.flag("--presentation")
+        && !(evidence_requested && a.flag("--region"))
+        && !valid(selected_bounds)
+    {
         return Err("selected DWG layer has no admitted XY curves".into());
     }
     let presentation = if a.flag("--presentation") {
-        let doc = tomo_cad::parse_dwg_bytes(&raw).map_err(|e| e.to_string())?;
+        let doc = source_view.document();
         let visible = doc
             .layers
             .iter()
@@ -318,7 +326,7 @@ pub(crate) fn project(args: &[String]) -> CliResult<Value> {
             .collect();
         Some(
             tomo_cad::try_cad_document_to_scene(
-                &doc,
+                doc,
                 &tomo_cad::CadImportOptions {
                     unit_scale_override: Some(1.),
                     center_to_origin: false,
@@ -381,7 +389,7 @@ pub(crate) fn project(args: &[String]) -> CliResult<Value> {
     let layer_report:Vec<_>=layers.iter().map(|(name,(total,admitted,region_n,b))|json!({"name":name,"total_rows":total,"admitted_rows":admitted,"region_candidate_rows":region_n,"bounds_xy":valid(*b).then_some(b)})).collect();
     let admitted: usize = layers.values().map(|v| v.1).sum();
     let mut out = json!({"schema":"tomo.dwg-reference-projection/1","inspection_only":true,"source_units":report.source_units,
-        "resolved_units":report.resolved_units,"source_version":report.source_version,"source_bounds_xy":all,"region_xy":region,
+        "resolved_units":report.resolved_units,"source_version":report.source_version,"source_bounds_xy":valid(all).then_some(all),"region_xy":region,
         "coordinates":"raw_source_units_world_xy","layer_filter":if layer.is_empty(){None}else{Some(layer)},
         "total_rows":report.rows.len(),"admitted_rows":admitted,"region_candidate_rows":candidates.len(),
         "omitted_source_rows":report.rows.len()-admitted,"omitted_by_kind":omitted_by_kind,"block_definition_count":report.block_definition_count,
@@ -441,6 +449,48 @@ pub(crate) fn project(args: &[String]) -> CliResult<Value> {
             .map(|(r, b)| json!({"row":r,"bounds_xy":b}))
             .collect();
         out["page"] = json!({"offset":offset,"limit":limit,"returned":rows.len(),"next_offset":if offset+rows.len()<candidates.len(){Some(offset+rows.len())}else{None},"rows":rows});
+    }
+    if evidence_requested {
+        let offset = a
+            .get("--evidence-offset", "0")
+            .parse::<usize>()
+            .map_err(|_| "invalid evidence offset")?;
+        let limit = a
+            .get("--evidence-limit", "64")
+            .parse::<usize>()
+            .map_err(|_| "invalid evidence limit")?;
+        let root = if a.flag("--evidence-root") {
+            Some(
+                u64::from_str_radix(a.required("--evidence-root")?, 16)
+                    .map_err(|_| "invalid evidence root handle")?,
+            )
+        } else {
+            None
+        };
+        use tomo_cad::dwg_import::DwgEvidenceKind;
+        let kind = match a.get("--evidence-kind", "all") {
+            "all" => DwgEvidenceKind::All,
+            "curves" => DwgEvidenceKind::Curves,
+            "annotations" => DwgEvidenceKind::Annotations,
+            "elevations" => DwgEvidenceKind::Elevations,
+            "unlocated_elevations" => DwgEvidenceKind::UnlocatedElevations,
+            "dimension" => DwgEvidenceKind::Dimension,
+            _ => return Err("invalid evidence kind".into()),
+        };
+        let unlocated = matches!(kind, DwgEvidenceKind::UnlocatedElevations);
+        if unlocated && a.flag("--region") {
+            return Err("unlocated elevation labels have no admitted region".into());
+        }
+        out["source_evidence"] = json!(source_view
+            .query_source_evidence(
+                (!unlocated).then_some(region),
+                (!layer.is_empty()).then_some(layer),
+                root,
+                kind,
+                offset,
+                limit
+            )
+            .map_err(|e| e.to_string())?);
     }
     if a.flag("--png-out") {
         let path = Path::new(a.required("--png-out")?);

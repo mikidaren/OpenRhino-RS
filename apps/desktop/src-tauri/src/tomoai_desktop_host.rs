@@ -19,15 +19,17 @@ use std::{
 };
 use tomo_kernel_wasm::session_v2::native_review_pin::NativeAgentAppendV2;
 use tomoai_core::{
-    agent_provider::compatible::CompatibleProvider,
+    agent_provider::compatible::{CompatibleConfig, CompatibleProvider, MAX_LOGICAL_OUTPUT_TOKENS},
     desktop_agent_embedded::{
         DesktopAgentMode, DesktopAgentOptions, DesktopAttachment, DesktopAttachmentKind,
         DesktopEmbeddedConfig, DesktopProfessionalOptions, DesktopSourceContext,
-        EmbeddedDesktopAgentRun,
+        EmbeddedDesktopAgentRun, MAX_DESKTOP_TASK_SECONDS, MAX_PROFESSIONAL_ROUNDS,
     },
     desktop_agent_run::DesktopAgentGrant,
 };
 
+#[path = "tomoai_desktop_continuation.rs"]
+mod continuation;
 #[path = "tomoai_desktop_drawing.rs"]
 mod drawing;
 #[cfg(test)]
@@ -40,7 +42,6 @@ mod host_tests;
 mod selected;
 
 const MIB: usize = 1024 * 1024;
-const MAX_DESKTOP_TASK_SECONDS: u64 = 7200;
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 fn id(prefix: &str) -> String {
     format!(
@@ -231,6 +232,8 @@ struct Settings {
     builder: String,
     supervisor: String,
     total_tokens: u64,
+    #[serde(default)]
+    max_output_tokens: Option<u64>,
     time_seconds: u64,
     iterations: u64,
 }
@@ -285,6 +288,7 @@ struct Run {
     staged: Option<NativeAgentAppendV2>,
     apply_message: Option<String>,
     applied_revision: Option<u64>,
+    continuation: Option<Value>,
 }
 struct Inner {
     root: PathBuf,
@@ -322,8 +326,19 @@ impl TomoAiDesktopHost {
                 models.push(m.clone());
             }
         }
+        let Ok(builder_provider) = provider(&c.builder_provider) else {
+            return unavailable();
+        };
+        let builder_output_limit =
+            CompatibleConfig::provider_output_limit_for(builder_provider, &c.builder_model);
+        let default_output =
+            CompatibleConfig::default_logical_output_limit_for(builder_provider, &c.builder_model);
+        let go_flash = matches!(builder_provider, CompatibleProvider::OpenCodeGo)
+            && c.builder_model == "deepseek-v4.1-flash";
         json!({"configured":true,"models":models,"builder":c.builder(),"supervisor":supervisor,
-            "professionalAvailable":supervisor.is_some(),"dwgArchitectureAvailable":true,"isolatedDraftOnly":false,"currentDocumentApplySupported":true,"selectedEditSupported":true,"maxTimeSeconds":MAX_DESKTOP_TASK_SECONDS,
+            "professionalAvailable":supervisor.is_some(),"dwgProfessionalAvailable":supervisor.is_some(),"sourceContinuationAvailable":supervisor.is_some(),"dwgArchitectureAvailable":true,"isolatedDraftOnly":false,"currentDocumentApplySupported":true,"selectedEditSupported":true,"maxTimeSeconds":MAX_DESKTOP_TASK_SECONDS,
+            "maxReviewRounds":MAX_PROFESSIONAL_ROUNDS,"defaultReviewRounds":16,"defaultTaskSeconds":if go_flash{MAX_DESKTOP_TASK_SECONDS}else{1800},"maxOutputTokens":MAX_LOGICAL_OUTPUT_TOKENS,"defaultOutputTokens":default_output,"builderOutputLimit":builder_output_limit,"builderOutputLimitBasis":if go_flash{"advertised_catalog_not_live_probe"}else{"conservative_product_ceiling"},
+            "builderContextCompactionTokens":CompatibleConfig::default_context_compaction_tokens_for(builder_provider,&c.builder_model),"supervisorOutputLimit":c.supervisor_provider.as_deref().and_then(|p|provider(p).ok()).zip(c.supervisor_model.as_deref()).map(|(p,m)|CompatibleConfig::provider_output_limit_for(p,m)),
             "message":"Embedded TOMOAI: isolated native draft, explicit native append when compatible. Selected Quick edit: one loose native body, Move or linear Array."})
     }
     pub(crate) fn attach(&self, request: AttachRequest) -> Result<Value, String> {
@@ -445,12 +460,19 @@ impl TomoAiDesktopHost {
         }
         if req.settings.total_tokens == 0
             || req.settings.total_tokens > 2_000_000
+            || req
+                .settings
+                .max_output_tokens
+                .is_some_and(|n| n == 0 || n > MAX_LOGICAL_OUTPUT_TOKENS)
             || req.settings.time_seconds == 0
             || req.settings.time_seconds > MAX_DESKTOP_TASK_SECONDS
         {
             return Err("Invalid task budget.".into());
         }
         let mode = if req.settings.mode == "professional" {
+            if !(1..=MAX_PROFESSIONAL_ROUNDS).contains(&req.settings.iterations) {
+                return Err("Invalid supervisor review round budget.".into());
+            }
             if !req.grants.supervisor_review
                 || req.grants.public_research
                 || c.supervisor().as_deref() != Some(req.settings.supervisor.as_str())
@@ -490,11 +512,14 @@ impl TomoAiDesktopHost {
         if drawing_requested
             && (images_requested
                 || req.attachments.len() != 1
-                || req.settings.mode != "quick"
+                || (req.settings.mode != "quick"
+                    && !(req.attachments[0].kind == AttachmentKind::Dwg
+                        && req.grants.images
+                        && req.grants.derived_text))
                 || req.grants.public_research)
         {
             return Err(
-                "One local drawing in Quick mode; no mixed images or public research.".into(),
+                "One local drawing, no mixed images or public research. Professional requires the derived DWG architecture route.".into(),
             );
         }
         let pdf_vision_requested = req.grants.images
@@ -548,7 +573,7 @@ impl TomoAiDesktopHost {
             pdf: None,
             timeout_seconds: req.settings.time_seconds,
             max_task_tokens: Some(req.settings.total_tokens),
-            max_output_tokens: None,
+            max_output_tokens: req.settings.max_output_tokens,
         };
         let grant = DesktopAgentGrant {
             public_text: true,
@@ -598,6 +623,7 @@ impl TomoAiDesktopHost {
             staged: None,
             apply_message: None,
             applied_revision: None,
+            continuation: None,
         };
         let reply = run.view(&run_id, kernel);
         s.runs.insert(run_id, run);
@@ -659,6 +685,38 @@ impl TomoAiDesktopHost {
         s.runs.remove(id);
         Ok(())
     }
+    /// Read the latest actual cumulative floor PNG without creating an Apply lease.
+    pub(crate) fn progress_preview(&self, id: &str, sha256: &str) -> Result<Value, String> {
+        let mut s = self
+            .0
+            .lock()
+            .map_err(|_| "TOMOAI host unavailable".to_owned())?;
+        let run = s
+            .runs
+            .get_mut(id)
+            .ok_or_else(|| "Unknown TOMOAI run".to_owned())?;
+        run.refresh();
+        let progress = &run.status["progressive_floor_progress"];
+        if progress["schema"] != "tomoai.progressive-floor-progress/1"
+            || progress["preview_sha256"].as_str() != Some(sha256)
+        {
+            return Err(
+                "Native floor preview changed or is unavailable. Read current progress first."
+                    .into(),
+            );
+        }
+        let leaf = progress["preview_leaf"]
+            .as_str()
+            .ok_or_else(|| "Native floor preview unavailable".to_owned())?;
+        let png = own_artifact(&run.root, leaf, sha256, 16 * MIB)?;
+        if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Err("Native preview is not PNG".into());
+        }
+        Ok(
+            json!({"pngBase64":STANDARD.encode(png),"sha256":sha256,"mime":"image/png","projectWriteAuthorized":false}),
+        )
+    }
+
     pub(crate) fn preview(
         &self,
         kernel: &NativeKernelSessionV2,
@@ -675,6 +733,12 @@ impl TomoAiDesktopHost {
         run.refresh();
         if run.selected_snapshot.is_some() {
             return selected_preview(run, kernel, id);
+        }
+        if run.status["progressive_floor_progress"]["schema"]
+            == "tomoai.progressive-floor-progress/1"
+            && run.status["progressive_floor_progress"]["completed"] != true
+        {
+            return Err("Complete floor workflow is not yet accepted; inspect the isolated stage preview instead.".into());
         }
         if run.status["state"] != "isolated_native_draft_verified" {
             return Err("Verified isolated native draft unavailable.".into());
@@ -763,6 +827,12 @@ impl TomoAiDesktopHost {
             .get_mut(&req.id)
             .ok_or_else(|| "Unknown TOMOAI run".to_owned())?;
         run.refresh();
+        if run.status["progressive_floor_progress"]["schema"]
+            == "tomoai.progressive-floor-progress/1"
+            && run.status["progressive_floor_progress"]["completed"] != true
+        {
+            return Err("Complete floor workflow must be accepted before Apply.".into());
+        }
         if run.cancel_requested
             || !run.review_available
             || run.applied_revision.is_some()
@@ -871,7 +941,7 @@ fn drawing_review(status: &Value) -> Value {
     Value::Object(out)
 }
 pub(super) fn unavailable() -> Value {
-    json!({"configured":false,"models":[],"builder":null,"supervisor":null,"professionalAvailable":false,"dwgArchitectureAvailable":false,
+    json!({"configured":false,"models":[],"builder":null,"supervisor":null,"professionalAvailable":false,"dwgProfessionalAvailable":false,"dwgArchitectureAvailable":false,
     "isolatedDraftOnly":true,"currentDocumentApplySupported":false,"selectedEditSupported":false,"maxTimeSeconds":MAX_DESKTOP_TASK_SECONDS,"message":"Trusted embedded TOMOAI runtime has not been configured."})
 }
 impl Run {
@@ -896,11 +966,18 @@ impl Run {
         let dwg_concept = self.status["geometry_kind"] == "dwg_architectural_concept";
         let selected_ready =
             self.selected_snapshot.is_some() && self.status["state"] == "selected_proposal_ready";
+        let progressive_partial = self.status["progressive_floor_progress"]["schema"]
+            == "tomoai.progressive-floor-progress/1"
+            && self.status["progressive_floor_progress"]["completed"] != true;
         let has_preview = selected_ready
             || verified
-                && ((drawing_result && self.status["append_eligible"] == true)
-                    || self.status["preview_leaf"].is_string()
-                        && self.status["preview_sha256"].is_string());
+                && !progressive_partial
+                && (if drawing_result {
+                    self.status["append_eligible"] == true
+                } else {
+                    self.status["preview_leaf"].is_string()
+                        && self.status["preview_sha256"].is_string()
+                });
         let (state, message) = if self.applied_revision.is_some() {
             (
                 "completed",
@@ -948,6 +1025,8 @@ impl Run {
                     "Isolated native draft and verified preview ready."
                 },
             )
+        } else if verified && progressive_partial {
+            ("completed", "Partial isolated floor draft retained; complete review not accepted, Apply unavailable.")
         } else if verified {
             (
                 "completed",
@@ -966,7 +1045,9 @@ impl Run {
         } else {
             (
                 "failed",
-                if self.status["cli_reported_state"] == "needs_scan_vision" {
+                if self.status["cli_reported_state"] == "schedule_not_ready" && !verified {
+                    "Drawing evidence is incomplete; no native geometry generated. The retained source review needs more evidence."
+                } else if self.status["cli_reported_state"] == "needs_scan_vision" {
                     "This scanned PDF has no native vectors. Approve selected page image vision to create an adjustable visual concept; raw PDF stays local."
                 } else if self.status["deadline_reached"] == true {
                     "Task wall-time budget reached; no automatic provider replay."
@@ -975,10 +1056,18 @@ impl Run {
                 },
             )
         };
-        json!({"id":id,"state":state,"message":message,"elapsedSeconds":self.terminal_elapsed.unwrap_or_else(||self.started.elapsed().as_secs_f64()),
+        let mut progress = self.status["progressive_floor_progress"].clone();
+        if progress["schema"] == "tomoai.progressive-floor-progress/1" {
+            if let Some(row) = progress.as_object_mut() {
+                row.remove("preview_leaf");
+            }
+        } else {
+            progress = Value::Null;
+        }
+        json!({"id":id,"state":state,"message":message,"progressiveProgress":progress,"elapsedSeconds":self.terminal_elapsed.unwrap_or_else(||self.started.elapsed().as_secs_f64()),
             "reportedTokens":self.status["reported_tokens"],"tokenUsageComplete":self.status["token_usage_complete"],"providerBoundaryAttempts":self.status["provider_boundary_attempts"],"actualRemoteModelCalls":self.status["actual_remote_model_calls"],"roleStages":self.status["role_stages"],"deadlineReached":self.status["deadline_reached"],"previewAvailable":has_preview,
-            "sourceConflict":conflict,"applyAvailable":self.review_available&&self.staged.is_some()&&!conflict&&!self.cancel_requested,
-            "applyMessage":self.apply_message,"nativeRevision":self.applied_revision,"nativeStatus":self.status["state"],"geometryKind":self.status["geometry_kind"],"appendEligible":self.status["append_eligible"],"threeDimensionalModel":if dwg_concept{json!(verified)}else{self.status["three_dimensional_model"].clone()},"providerMode":self.status["provider_mode"],"phase":self.status["phase"],"drawingReview":drawing_review(&self.status),"supervisorDecision":self.status["last_supervisor_review"]["decision"],"supervisorAccepted":self.status["supervisor_accepted"],
+            "sourceConflict":conflict,"applyAvailable":!progressive_partial&&self.review_available&&self.staged.is_some()&&!conflict&&!self.cancel_requested,
+            "applyMessage":self.apply_message,"nativeRevision":self.applied_revision,"nativeStatus":self.status["state"],"planningOutcome":self.status["cli_reported_state"],"sourceContinuation":self.continuation,"newSegmentReportedTokens":self.status["new_segment_reported_tokens"],"geometryKind":self.status["geometry_kind"],"appendEligible":self.status["append_eligible"],"threeDimensionalModel":if dwg_concept{json!(verified)}else{self.status["three_dimensional_model"].clone()},"providerMode":self.status["provider_mode"],"phase":self.status["phase"],"drawingReview":drawing_review(&self.status),"supervisorDecision":self.status["last_supervisor_review"]["decision"],"supervisorAccepted":self.status["supervisor_accepted"],
             "projectWriteAuthorized":false})
     }
 }

@@ -4,39 +4,47 @@ import {NativeTomoAIAttachmentCard,attachmentProblemMessage} from "./NativeTomoA
 import type {NativeBatchGhostV2} from "../viewport/nativeBatchGhostV2";
 import type {AppLanguage} from "../i18n";
 import "./NativeTomoAIPanel.css";
+import {NativeTomoAIBudgetSettings,type AgentBudget,type NativeTomoAIBudgetPolicy} from "./NativeTomoAIBudgetSettings";
+import {NativeTomoAIProgress,type NativeFloorProgress,type FloorProgressImage} from "./NativeTomoAIProgress";
 
 export type AgentMode = "quick" | "professional";
 export type AgentScope = "project" | "selection";
 export type {AgentAttachment} from "../app/nativeTomoAiAttachments";
-export interface AgentSettings {
+export interface AgentSettings extends AgentBudget {
   mode:AgentMode; scope:AgentScope; builder:string; supervisor:string;
-  totalTokens:number; timeSeconds:number; iterations:number;
   grants:{text:boolean;images:boolean;publicResearch:boolean;supervisorReview:boolean;derivedText:boolean};
 }
+export interface SourceContinuationStatus {priorRunId?:string;eligible:boolean;reason?:string;consumedReportedTokens?:number;remainingTokens?:number;priorElapsedMs?:number;remainingTimeSeconds?:number;priorProviderAttempts?:number;priorRemoteCalls?:number|null;}
 export interface AgentRunStatus {
+  sourceContinuation?:SourceContinuationStatus|null;newSegmentReportedTokens?:number|null;
   id:string; state:"running"|"preview"|"completed"|"cancelled"|"failed"|"conflict";
   message:string; progress?:string; reportedTokens?:number; elapsedSeconds?:number; geometryKind?:string; threeDimensionalModel?:boolean|null; appendEligible?:boolean; drawingReview?:{admittedSourceRows?:number;modelScaleAssumptionRequired?:boolean;page?:number;lineCount?:number;otherPathCount?:number;rasterOrImageCount?:number;recognizedRows?:number;unsupportedRows?:number;importedLineCount?:number;importedCurveCount?:number;unselectedOrUnsupportedCount?:number;unselectedNativeCurveCount?:number;omittedSourceRecords?:number;omittedSessionSegments?:number;sourceInsunits?:number;resolvedUnits?:string;scaleVerified?:boolean};
-  sourceConflict?:boolean; applyAvailable?:boolean; applyMessage?:string; nativeStatus?:string; supervisorDecision?:string; supervisorAccepted?:boolean; previewAvailable?:boolean; previewImage?:string; viewportPreview?:NativeBatchGhostV2; viewportMessage?:string;
+  progressiveProgress?:NativeFloorProgress|null;
+  providerBoundaryAttempts?:number|null;actualRemoteModelCalls?:number|null;tokenUsageComplete?:boolean;roleStages?:readonly {round:number;role:"builder"|"supervisor";provider_boundary_attempts:number|null;actual_remote_model_calls:number|null}[]|null;
+  sourceConflict?:boolean; applyAvailable?:boolean; applyMessage?:string; nativeStatus?:string; planningOutcome?:string; supervisorDecision?:string; supervisorAccepted?:boolean; previewAvailable?:boolean; previewImage?:string; viewportPreview?:NativeBatchGhostV2; viewportMessage?:string;
 }
 export interface NativeTomoAIHost {
+  inspectContinuation?(priorRunId?:string):Promise<SourceContinuationStatus>;
+  continueSource?(priorRunId:string):Promise<AgentRunStatus>;
   start(request:{prompt:string; settings:AgentSettings; attachments:readonly AgentAttachment[]}):Promise<AgentRunStatus>;
   poll(id:string):Promise<AgentRunStatus>;
   cancel(id:string):Promise<AgentRunStatus>;
   pickAttachments?():Promise<AgentAttachment[]>;
   dropAttachments?(files:File[]):Promise<AgentAttachment[]>;
   preview?(id:string):Promise<AgentRunStatus>;
+  progressPreview?(id:string,sha256:string):Promise<FloorProgressImage>;
   apply?(id:string):Promise<AgentRunStatus>;
   discard?(id:string):Promise<AgentRunStatus>;
   sourceMatches?(id:string):boolean;
   models?:readonly string[]; defaultBuilder?:string; defaultSupervisor?:string;
-  professionalAvailable?:boolean; dwgArchitectureAvailable?:boolean; maxTimeSeconds?:number;
+  professionalAvailable?:boolean; dwgArchitectureAvailable?:boolean; dwgProfessionalAvailable?:boolean; budgetPolicy?:NativeTomoAIBudgetPolicy;
   selectionAvailable?:boolean; selectedLooseBody?:boolean;
   forgetAttachment?(id:string):Promise<void>;
 }
-const defaults:AgentSettings={mode:"quick",scope:"project",builder:"",supervisor:"",totalTokens:2000000,timeSeconds:1800,iterations:16,grants:{text:false,images:false,publicResearch:false,supervisorReview:false,derivedText:false}};
+const defaults:AgentSettings={mode:"quick",scope:"project",builder:"",supervisor:"",totalTokens:2000000,grants:{text:false,images:false,publicResearch:false,supervisorReview:false,derivedText:false}};
 type Message={role:"user"|"assistant"; text:string};
 function createConversation(){
-  return {prompt:"",settings:{...defaults},attachments:[] as AgentAttachment[],messages:[] as Message[],status:undefined as AgentRunStatus|undefined,busy:false,error:"",viewportRendered:false,viewportHidden:false,listeners:new Set<()=>void>()};
+  return {prompt:"",settings:{...defaults},attachments:[] as AgentAttachment[],messages:[] as Message[],status:undefined as AgentRunStatus|undefined,busy:false,error:"",viewportRendered:false,viewportHidden:false,progressImage:undefined as FloorProgressImage|undefined,continuation:undefined as SourceContinuationStatus|undefined,listeners:new Set<()=>void>()};
 }
 type Conversation=ReturnType<typeof createConversation>;
 const sessions=new WeakMap<object,Conversation>();
@@ -71,17 +79,20 @@ export function useNativeTomoAI(project:object,host:NativeTomoAIHost|undefined,s
   async function action(operation:()=>Promise<AgentRunStatus>){
     if(state.busy)return;
     state.busy=true;state.error="";notify(state);
-    try{const status=await operation();state.status=status;state.viewportRendered=false;state.viewportHidden=false;if(status.state!=="running")state.messages.push({role:"assistant",text:status.message});}
+    try{const prior=state.status;const status=await operation();state.status=status.id===prior?.id&&status.state==="completed"&&prior.progressiveProgress?.completed===true&&!status.progressiveProgress?{...status,progressiveProgress:prior.progressiveProgress}:status;state.progressImage=undefined;state.viewportRendered=false;state.viewportHidden=false;if(status.state!=="running")state.messages.push({role:"assistant",text:status.message});}
     catch(error){state.error=localHostMessage(error);}
     finally{state.busy=false;notify(state);}
   }
   const liveConflict=!!state.status&&(!!state.status.sourceConflict||(state.status.state==="preview"&&host?.sourceMatches?.(state.status.id)===false));
   const staged=state.status?.viewportPreview,stagedId=state.status?.id;
   const viewportGhost=useMemo(()=>staged&&stagedId&&!liveConflict&&!state.viewportHidden&&state.status?.state==="preview"?{...staged,rendered:()=>{if(state.status?.id===stagedId&&state.status.viewportPreview===staged&&!state.viewportHidden&&host?.sourceMatches?.(stagedId)!==false&&!state.viewportRendered){state.viewportRendered=true;notify(state);}}}:undefined,[staged,stagedId,liveConflict,state,state.viewportHidden,state.status?.state,host]);
-  const drawingIssue=drawingProblem(state.attachments,state.settings.grants,state.settings.mode,host?.dwgArchitectureAvailable===true);
+  const drawingIssue=drawingProblem(state.attachments,state.settings.grants,state.settings.mode,host?.dwgArchitectureAvailable===true,host?.dwgProfessionalAvailable===true);
   const selectionIssue=state.settings.scope==="selection"&&(!host?.selectionAvailable||!host.selectedLooseBody||state.settings.mode!=="quick"||state.attachments.length>0||state.settings.grants.images||state.settings.grants.derivedText||state.settings.grants.publicResearch||state.settings.grants.supervisorReview);
   return {state,host,selectedCount,hostMessage,edit,liveConflict,viewportGhost,drawingIssue,selectionIssue,
+    inspectContinuation:async()=>{if(!host?.inspectContinuation||state.busy)return;state.busy=true;state.error="";notify(state);try{state.continuation=await host.inspectContinuation(state.status?.state==="failed"?state.status.id:undefined);}catch(error){state.error=localHostMessage(error);}finally{state.busy=false;notify(state);}},
+    continueSource:()=>{const id=state.continuation?.priorRunId;if(!host?.continueSource||!state.continuation?.eligible||!id||state.busy||["running","preview"].includes(state.status?.state??""))return;state.continuation=undefined;return action(()=>host.continueSource!(id));},
     editAttachment:(id:string,patch:AttachmentOptions)=>{state.attachments=state.attachments.map(a=>a.id===id?{...a,...patch}:a);notify(state);},
+    inspectProgress:async()=>{const id=state.status?.id,sha=state.status?.progressiveProgress?.preview_sha256;if(!id||!sha||!host?.progressPreview||state.busy)return;state.busy=true;state.error="";notify(state);try{const image=await host.progressPreview(id,sha);if(state.status?.id===id&&state.status.progressiveProgress?.preview_sha256===image.sha256)state.progressImage=image;}catch(error){state.error=localHostMessage(error);}finally{state.busy=false;notify(state);}},
     hideViewport:()=>{state.viewportHidden=true;state.viewportRendered=false;notify(state);},
     setPrompt:(prompt:string)=>{state.prompt=prompt;notify(state);},
     removeAttachment:async(id:string)=>{try{await host?.forgetAttachment?.(id);if(state.attachments.some(a=>a.id===id&&a.kind==="dwg"))state.settings={...state.settings,grants:{...state.settings.grants,images:false,derivedText:false}};state.attachments=state.attachments.filter(a=>a.id!==id);notify(state);}catch{state.error="Attachment removal failed.";notify(state);}},
@@ -89,7 +100,7 @@ export function useNativeTomoAI(project:object,host:NativeTomoAIHost|undefined,s
     drop:async(files:File[])=>{try{if(host?.dropAttachments)append(await host.dropAttachments(files));}catch(error){state.error=localHostMessage(error);notify(state);}},
     send:()=>{if(!host||drawingIssue||selectionIssue||!state.settings.grants.text||(state.settings.mode==="professional"&&!state.settings.grants.supervisorReview)||!state.prompt.trim()||state.busy||state.status?.state==="running"||state.status?.state==="preview"||(state.settings.scope==="selection"&&!selectedCount))return;
       const prompt=state.prompt;const settings={...state.settings};const attachments=[...state.attachments];
-      state.messages.push({role:"user",text:prompt});state.prompt="";notify(state);
+      state.messages.push({role:"user",text:prompt});state.prompt="";state.continuation=undefined;notify(state);
       return action(()=>host.start({prompt,settings,attachments}));},
     runAction:(kind:"cancel"|"preview"|"apply"|"discard")=>{const id=state.status?.id;const fn=host?.[kind];if(id&&fn)return action(()=>fn.call(host,id));}
   };
@@ -124,14 +135,16 @@ export function NativeTomoAIPanel({conversation:c,language}:{conversation:Native
         <select value={s.settings[key]} disabled={blocked||!host?.models?.length||(key==="supervisor"&&s.settings.mode!=="professional")} onChange={e=>c.edit({[key]:e.target.value})}>
           <option value="">{t("Host default","宿主默认")}{(key==="builder"?host?.defaultBuilder:host?.defaultSupervisor)? " · "+(key==="builder"?host?.defaultBuilder:host?.defaultSupervisor):""}</option>{host?.models?.map(model=><option key={model}>{model}</option>)}
         </select></label>)}
-      {(["totalTokens","timeSeconds","iterations"] as const).map(key=><label key={key}>{key==="totalTokens"?t("Total tokens","总 Token"):key==="timeSeconds"?t("Time (seconds)","时间（秒）"):t("Iterations","迭代次数")}
-        <input aria-label={key} type="number" min={1} max={key==="timeSeconds"?(host?.maxTimeSeconds??1800):key==="totalTokens"?2000000:undefined} step={1} disabled={blocked} value={s.settings[key]} onChange={e=>{if(e.target.valueAsNumber>0&&Number.isInteger(e.target.valueAsNumber)&&(key==="timeSeconds"?e.target.valueAsNumber<=(host?.maxTimeSeconds??1800):key==="totalTokens"?e.target.valueAsNumber<=2000000:true))c.edit({[key]:e.target.valueAsNumber});}}/></label>)}
+      <NativeTomoAIBudgetSettings settings={s.settings} policy={host?.budgetPolicy} professional={s.settings.mode==="professional"} blocked={blocked} language={language} edit={c.edit}/>
     </details>
     <div className="native-tomoai__messages" aria-label={t("Conversation","对话")} aria-live="polite">{!s.messages.length&&<p className="native-tomoai__empty">{t("Describe a modeling task to start this project’s conversation.","描述建模任务，开始当前项目的对话。")}</p>}{s.messages.map((m,i)=><p key={i}><strong>{m.role==="user"?t("You","你"):"TOMOAI"}:</strong> {m.text}</p>)}</div>
     {c.liveConflict&&<p role="alert">{t("Project changed after this run started. Current-document apply is unavailable.","运行开始后项目已更改，暂不可应用到当前项目。")}</p>}
     {s.status&&<div role="status"><strong>{s.status.state}</strong> {s.status.message}
-      <details><summary>{t("Run details","运行详情")}</summary><p>{s.status.progress??s.status.nativeStatus}</p><p>{t("Reported tokens","实际报告 Token")}: {s.status.reportedTokens??t("Unknown","未知")} · {s.status.elapsedSeconds??"—"}s</p></details>
+      <details><summary>{t("Run details","运行详情")}</summary><p>{s.status.progress??s.status.planningOutcome??s.status.nativeStatus}</p><p>{t("Reported tokens","实际报告 Token")}: {s.status.reportedTokens??t("Unknown","未知")} · {s.status.elapsedSeconds??"—"}s{s.status.tokenUsageComplete===false?t(" · Usage incomplete"," · 计量尚不完整"):""}</p>{s.status.providerBoundaryAttempts!=null&&<p>{t("Provider attempts","实际模型请求尝试")}: {s.status.providerBoundaryAttempts} · {t("Remote calls","远程调用")}: {s.status.actualRemoteModelCalls??t("Unknown","未知")}</p>}{s.status.roleStages?.map((r,i)=><p key={i}>{t("Round","轮次")} {r.round} · {r.role==="builder"?t("Builder","建模 Agent"):t("Supervisor","监督 Agent")} · {t("Requests","请求")}: {r.provider_boundary_attempts??t("Unknown","未知")}</p>)}</details>
     </div>}
+    {!blocked&&host?.inspectContinuation&&<div><button type="button" onClick={()=>void c.inspectContinuation()}>{t("Check previous source task","检查上次识图任务")}</button>{s.continuation&&<div>{s.continuation.eligible?<><small>{t("Previously reported tokens","已报告 Token")}: {s.continuation.consumedReportedTokens?.toLocaleString("en-US")} · {t("Remaining allowance","剩余额度")}: {s.continuation.remainingTokens?.toLocaleString("en-US")} · {t("Remaining time","剩余时间")}: {s.continuation.remainingTimeSeconds}s</small><button type="button" disabled={!host.continueSource} onClick={()=>void c.continueSource()}>{t("Continue same task","继续同一任务")}</button><small>{t("Keeps the original prompt, drawing, model roles and derived image/text review permissions; no previous request is replayed.","沿用原任务指令、图纸、模型角色与派生图文复核权限，不重放已完成请求。")}</small></>:<p>{s.continuation.reason}</p>}</div>}</div>}
+    {s.status?.sourceContinuation&&<small>{t("Continuing prior source task","正在续接原识图任务")} · {t("Prior reported tokens","前段已报告 Token")}: {s.status.sourceContinuation.consumedReportedTokens?.toLocaleString("en-US")} · {t("New segment reported tokens","续段已报告 Token")}: {s.status.newSegmentReportedTokens?.toLocaleString("en-US")??t("Unknown","未知")}</small>}
+    {s.status?.progressiveProgress&&<NativeTomoAIProgress progress={s.status.progressiveProgress} planningOutcome={s.status.planningOutcome} image={s.progressImage} canInspect={!!host?.progressPreview} blocked={s.busy} language={language} inspect={()=>void c.inspectProgress()}/>}
     {s.status?.geometryKind&&<p>{t("Native result","原生结果")}: {s.status.geometryKind==="pdf_reference_lines"?t("PDF reference curves (2D)","PDF 参考线（二维）"):s.status.geometryKind==="dwg_architectural_concept"?(s.status.threeDimensionalModel===true?t("DWG editable architectural concept (not surveyed)","DWG 可编辑建筑概念模型（非实测）"):t("DWG architectural concept request (not verified)","DWG 建筑概念请求（尚未验证）")):s.status.geometryKind==="dwg_reference_curves"?t("DWG selected reference curves","DWG 所选参考曲线"):s.status.geometryKind==="dwg_reference_and_native_solid"?t("DWG selected references and native solid","DWG 所选参考及原生实体"):s.status.geometryKind==="dxf_reference_curves"?t("DXF selected reference curves","DXF 所选参考曲线"):s.status.geometryKind==="dxf_reference_and_native_solid"?t("DXF selected references and native solid","DXF 所选参考及原生实体"):s.status.geometryKind}{s.status.threeDimensionalModel===false?t(" · Not a 3D building"," · 非三维建筑模型"):""}</p>}
     {s.status?.drawingReview&&<small>{s.status.drawingReview.admittedSourceRows!=null?t("Admitted exact source rows","纳入精确源记录")+": "+s.status.drawingReview.admittedSourceRows+" · ":""}{s.status.drawingReview.modelScaleAssumptionRequired===true?t("Model scale is an assumption","模型尺度为假设")+" · ":""}{s.status.drawingReview.page!=null?t("Page","页")+" "+s.status.drawingReview.page+" · ":""}{s.status.drawingReview.lineCount!=null?t("Lines","线段")+": "+s.status.drawingReview.lineCount+" · ":""}{s.status.drawingReview.otherPathCount!=null?t("Other paths","其他路径")+": "+s.status.drawingReview.otherPathCount+" · ":""}{s.status.drawingReview.rasterOrImageCount!=null?t("Raster/images","栅格/图片")+": "+s.status.drawingReview.rasterOrImageCount+" · ":""}{s.status.drawingReview.recognizedRows!=null?t("Recognized rows","已识别记录")+": "+s.status.drawingReview.recognizedRows+" · ":""}{s.status.drawingReview.unsupportedRows!=null?t("Unsupported rows","未支持记录")+": "+s.status.drawingReview.unsupportedRows+" · ":""}{s.status.drawingReview.importedLineCount!=null?t("Imported reference lines","已导入参考线")+": "+s.status.drawingReview.importedLineCount+" · ":""}{s.status.drawingReview.importedCurveCount!=null?t("Imported reference curves","已导入参考曲线")+": "+s.status.drawingReview.importedCurveCount+" · ":""}{s.status.drawingReview.unselectedOrUnsupportedCount!=null?t("Unselected or unsupported","未选或不支持")+": "+s.status.drawingReview.unselectedOrUnsupportedCount+" · ":""}{s.status.drawingReview.unselectedNativeCurveCount!=null?t("Unselected native curves","未选择的原生曲线")+": "+s.status.drawingReview.unselectedNativeCurveCount+" · ":""}{s.status.drawingReview.omittedSourceRecords!=null?t("Omitted source records","遗漏源记录")+": "+s.status.drawingReview.omittedSourceRecords+" · ":""}{s.status.drawingReview.omittedSessionSegments!=null?t("Omitted native segments","遗漏原生线段")+": "+s.status.drawingReview.omittedSessionSegments+" · ":""}{s.status.drawingReview.sourceInsunits!=null?`$INSUNITS ${s.status.drawingReview.sourceInsunits} · `:""}{s.status.drawingReview.resolvedUnits?t("Resolved units","实际使用单位")+": "+s.status.drawingReview.resolvedUnits+" · ":""}{s.status.drawingReview.scaleVerified===false?t("Scale not verified","比例尺未验证"):""}</small>}
     {s.status?.supervisorDecision&&<p>{t("Supervisor","监督 Agent")}: {s.status.supervisorDecision}{s.status.supervisorAccepted===true?t(" · Accepted"," · 已通过"):""}</p>}
@@ -145,9 +158,9 @@ export function NativeTomoAIPanel({conversation:c,language}:{conversation:Native
     <div className="native-tomoai__attachments"><button type="button" disabled={(!host?.pickAttachments&&!host?.dropAttachments)||blocked} onClick={()=>host?.pickAttachments?void c.pick():fileInput.current?.click()}>{t("Attach file","添加附件")}</button>
       <input ref={fileInput} type="file" multiple hidden accept=".pdf,.dwg,.dxf,.png,.jpg,.jpeg,.gif,.webp"/>
       <small>{t("PDF, DWG, DXF and images; model files currently use CAD import.","PDF、DWG、DXF、图片；模型文件暂用 CAD 导入。")}</small>
-      {s.attachments.map(item=><NativeTomoAIAttachmentCard key={item.id} attachment={item} language={language} disabled={blocked} edit={patch=>c.editAttachment(item.id,patch)} remove={()=>void c.removeAttachment(item.id)} dwgArchitecture={soleDwg&&s.settings.mode==="quick"?{enabled:!!dwgConcept,setEnabled:enabled=>{if(!enabled&&item.sourceUnits==="Unitless")c.editAttachment(item.id,{units:undefined});c.edit({grants:{...s.settings.grants,images:enabled,derivedText:enabled}});}}:undefined}/>)}
+      {s.attachments.map(item=><NativeTomoAIAttachmentCard key={item.id} attachment={item} language={language} disabled={blocked} edit={patch=>c.editAttachment(item.id,patch)} remove={()=>void c.removeAttachment(item.id)} dwgArchitecture={soleDwg&&(s.settings.mode==="quick"||host?.dwgProfessionalAvailable===true)?{enabled:!!dwgConcept,setEnabled:enabled=>{if(!enabled&&item.sourceUnits==="Unitless")c.editAttachment(item.id,{units:undefined});c.edit({grants:{...s.settings.grants,images:enabled,derivedText:enabled}});}}:undefined}/>)}
     </div>
-    <details><summary>{t("Model and source permissions","模型与资料权限")} · {s.settings.grants.text?t("Approved","已授权"):t("Not authorized","未授权")}</summary><fieldset>{(["text","images","derivedText","publicResearch","supervisorReview"] as const).filter(key=>(key!=="supervisorReview"||s.settings.mode==="professional")&&(!soleDwg||key!=="images"&&(!dwgConcept||key!=="derivedText"))).map(key=><label key={key}><span>{key==="text"?t("Send prompt to configured model","将请求发送给已配置模型"):key==="images"?t("Send selected reference images","发送所选参考图片"):key==="derivedText"?t("Send derived drawing text and coordinates (not raw drawing)","发送图纸派生文字及坐标（不发送原始图纸）"):key==="publicResearch"?t("Allow public research","允许公开资料检索"):t("Allow configured supervisor to review approved sources","允许已配置监督 Agent 审核已授权资料")}</span><input type="checkbox" checked={s.settings.grants[key]} disabled={blocked} onChange={e=>c.edit({grants:{...s.settings.grants,[key]:e.target.checked}})}/></label>)}</fieldset></details>
+    <details><summary>{t("Model and source permissions","模型与资料权限")} · {s.settings.grants.text?t("Approved","已授权"):t("Not authorized","未授权")}</summary><fieldset>{(["text","images","derivedText","publicResearch","supervisorReview"] as const).filter(key=>(key!=="supervisorReview"||s.settings.mode==="professional")&&(!soleDwg||key!=="images"&&(!dwgConcept||key!=="derivedText"))).map(key=><label key={key}><span>{key==="text"?t("Send prompt to configured model","将请求发送给已配置模型"):key==="images"?t("Send selected reference images","发送所选参考图片"):key==="derivedText"?t("Send derived drawing text and coordinates (not raw drawing)","发送图纸派生文字及坐标（不发送原始图纸）"):key==="publicResearch"?t("Allow public research","允许公开资料检索"):t("Allow configured supervisor to review approved sources and actual native previews","允许已配置监督 Agent 审核已授权资料")}</span><input type="checkbox" checked={s.settings.grants[key]} disabled={blocked} onChange={e=>c.edit({grants:{...s.settings.grants,[key]:e.target.checked}})}/></label>)}</fieldset></details>
     {c.selectionIssue&&<small role="status">{t("Selected edits require Quick mode, one loose native body, no attachments, and only text permission.","当前选择编辑需要快速模式、一个独立原生实体、不带附件、仅授权文字。")}</small>}
     {c.drawingIssue&&<small role="status">{attachmentProblemMessage(c.drawingIssue,language)}</small>}
     <textarea aria-label={t("Modeling prompt","建模要求")} value={s.prompt} disabled={blocked} rows={4} onChange={e=>c.setPrompt(e.target.value)} placeholder={t("Describe what to model or change…","描述要建模或修改的内容…")}/>

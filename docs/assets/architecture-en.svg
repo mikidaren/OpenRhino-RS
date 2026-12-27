@@ -1,222 +1,265 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1420 840" width="1420" height="840" role="img" aria-label="TOMO3D System Architecture Diagram">
-  <title>TOMO3D · SYSTEM ARCHITECTURE</title>
-  <desc>PURE-RUST EXACT B-REP KERNEL · SINGLE SOURCE OF TRUTH · NATIVE ↔ WASM PARITY</desc>
-  <rect x="0" y="0" width="1420" height="840" fill="#FFFFFF"/>
-  <rect x="32" y="26" width="4" height="36" fill="#111111"/>
-  <text x="46" y="42" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="16" font-weight="800" letter-spacing="1.2" fill="#111111">TOMO3D · SYSTEM ARCHITECTURE</text>
-  <text x="46" y="59" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" letter-spacing="0.9" fill="#555555">PURE-RUST EXACT B-REP KERNEL · SINGLE SOURCE OF TRUTH · NATIVE ↔ WASM PARITY</text>
-  <rect x="1258" y="28" width="134" height="26" fill="#FFFFFF" stroke="#111111" stroke-width="1.1"/>
-  <text x="1325" y="45" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="0.8" fill="#111111">RELEASE v0.3.3</text>
-  <rect x="336" y="254" width="692" height="404" fill="none" stroke="#111111" stroke-width="1.4" stroke-dasharray="6 4"/>
-  <rect x="350" y="278" width="664" height="366" fill="none" stroke="#111111" stroke-width="1.0" stroke-dasharray="3 3"/>
-  <text x="354" y="270" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#111111">PURE-RUST KERNEL BOUNDARY</text>
-  <text x="1010" y="270" text-anchor="end" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#555555">ZERO C++ · ZERO OCCT · 905 .RS FILES</text>
-  <line x1="630" y1="110" x2="630" y2="130" stroke="#111111" stroke-width="2"/>
-  <path d="M 625.68 125 L 630 131 L 634.32 125" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="630" y1="178" x2="630" y2="196" stroke="#111111" stroke-width="2"/>
-  <path d="M 625.68 191 L 630 197 L 634.32 191" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="630" y1="240" x2="630" y2="292" stroke="#111111" stroke-width="2.2"/>
-  <path d="M 625.32 286.5 L 630 293 L 634.68 286.5" fill="none" stroke="#111111" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="456" y1="155" x2="533" y2="155" stroke="#111111" stroke-width="1.2" stroke-dasharray="4 3"/>
-  <path d="M 528.5 151.04 L 534 155 L 528.5 158.96" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="630" y1="344" x2="630" y2="386" stroke="#111111" stroke-width="2.2"/>
-  <path d="M 625.32 380.5 L 630 387 L 634.68 380.5" fill="none" stroke="#111111" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="544" y1="446" x2="506" y2="446" stroke="#111111" stroke-width="2.2"/>
-  <path d="M 511.5 441.32 L 505 446 L 511.5 450.68" fill="none" stroke="#111111" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="416" y1="414" x2="416" y2="356" stroke="#111111" stroke-width="1.8"/>
-  <path d="M 412.256 360.2 L 416 355 L 419.744 360.2" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <polyline points="472,414 472,380 526,380 526,319 552,319" fill="none" stroke="#111111" stroke-width="1.2" stroke-linejoin="miter"/>
-  <line x1="504" y1="319" x2="526" y2="319" stroke="#111111" stroke-width="1.2"/>
-  <path d="M 547.5 315.04 L 553 319 L 547.5 322.96" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
-  <text x="529" y="311" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="600" letter-spacing="0.3" fill="#444444">ID PICK</text>
-  <polyline points="366,325 289,325 289,416" fill="none" stroke="#111111" stroke-width="1.8" stroke-linejoin="miter"/>
-  <path d="M 362.2 321.256 L 367 325 L 362.2 328.744" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 285.256 412.2 L 289 417 L 292.744 412.2" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="436" y1="478" x2="436" y2="542" stroke="#111111" stroke-width="1.2"/>
-  <path d="M 432.04 537.5 L 436 543 L 439.96 537.5" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
-  <polyline points="504,569 740,569" fill="none" stroke="#111111" stroke-width="1.2" stroke-linejoin="miter"/>
-  <path d="M 735.5 565.04 L 741 569 L 735.5 572.96" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
-  <text x="615" y="562" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="8.8" font-weight="600" letter-spacing="0.4" fill="#555555">ATOMIC REJECT / ROLLBACK</text>
-  <line x1="718" y1="446" x2="740" y2="446" stroke="#111111" stroke-width="2.2"/>
-  <path d="M 722.5 442.04 L 717 446 L 722.5 449.96" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 735.5 442.04 L 741 446 L 735.5 449.96" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="788" y1="344" x2="812" y2="344" stroke="#111111" stroke-width="1.8"/>
-  <path d="M 792.2 340.256 L 787 344 L 792.2 347.744" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 807.8 340.256 L 813 344 L 807.8 347.744" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="788" y1="418" x2="812" y2="418" stroke="#111111" stroke-width="1.8"/>
-  <path d="M 792.2 414.256 L 787 418 L 792.2 421.744" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 807.8 414.256 L 813 418 L 807.8 421.744" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="788" y1="492" x2="812" y2="492" stroke="#111111" stroke-width="1.8"/>
-  <path d="M 792.2 488.256 L 787 492 L 792.2 495.744" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 807.8 488.256 L 813 492 L 807.8 495.744" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="788" y1="566" x2="812" y2="566" stroke="#111111" stroke-width="1.8"/>
-  <path d="M 792.2 562.256 L 787 566 L 792.2 569.744" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 807.8 562.256 L 813 566 L 807.8 569.744" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="54" y1="624" x2="54" y2="276" stroke="#111111" stroke-width="2"/>
-  <path d="M 49.68 281 L 54 275 L 58.32 281" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="54" y1="678" x2="54" y2="730" stroke="#111111" stroke-width="2"/>
-  <path d="M 49.68 725 L 54 731 L 58.32 725" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="230" y1="337" x2="246" y2="337" stroke="#111111" stroke-width="1.2"/>
-  <line x1="230" y1="399" x2="246" y2="399" stroke="#111111" stroke-width="1.2"/>
-  <line x1="230" y1="461" x2="246" y2="461" stroke="#111111" stroke-width="1.2"/>
-  <line x1="230" y1="523" x2="246" y2="523" stroke="#111111" stroke-width="1.2"/>
-  <line x1="246" y1="337" x2="246" y2="523" stroke="#111111" stroke-width="1.2"/>
-  <line x1="246" y1="446" x2="258" y2="446" stroke="#111111" stroke-width="1.4"/>
-  <path d="M 254 442.4 L 259 446 L 254 449.6" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="320" y1="446" x2="366" y2="446" stroke="#111111" stroke-width="1.8"/>
-  <path d="M 324.5 442.04 L 319 446 L 324.5 449.96" fill="none" stroke="#111111" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 361.5 442.04 L 367 446 L 361.5 449.96" fill="none" stroke="#111111" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="114" y1="651" x2="152" y2="651" stroke="#111111" stroke-width="2"/>
-  <path d="M 118.5 647.04 L 113 651 L 118.5 654.96" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 147.5 647.04 L 153 651 L 147.5 654.96" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
-  <polyline points="300,651 436,651 436,596" fill="none" stroke="#111111" stroke-width="2" stroke-linejoin="miter"/>
-  <path d="M 431.68 601 L 436 595 L 440.32 601" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="998" y1="344" x2="1036" y2="344" stroke="#111111" stroke-width="1.8"/>
-  <path d="M 1002 340.4 L 997 344 L 1002 347.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 1032 340.4 L 1037 344 L 1032 347.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="1072" y1="344" x2="1090" y2="344" stroke="#111111" stroke-width="1.8"/>
-  <path d="M 1076 340.4 L 1071 344 L 1076 347.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 1086 340.4 L 1091 344 L 1086 347.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="998" y1="418" x2="1036" y2="418" stroke="#111111" stroke-width="1.8"/>
-  <path d="M 1002 414.4 L 997 418 L 1002 421.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 1032 414.4 L 1037 418 L 1032 421.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="1072" y1="418" x2="1090" y2="418" stroke="#111111" stroke-width="1.8"/>
-  <path d="M 1076 414.4 L 1071 418 L 1076 421.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 1086 414.4 L 1091 418 L 1086 421.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="998" y1="492" x2="1036" y2="492" stroke="#111111" stroke-width="1.8"/>
-  <path d="M 1002 488.4 L 997 492 L 1002 495.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 1032 488.4 L 1037 492 L 1032 495.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="1072" y1="492" x2="1090" y2="492" stroke="#111111" stroke-width="1.8"/>
-  <path d="M 1076 488.4 L 1071 492 L 1076 495.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 1086 488.4 L 1091 492 L 1086 495.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="998" y1="566" x2="1036" y2="566" stroke="#111111" stroke-width="1.8"/>
-  <path d="M 1002 562.4 L 997 566 L 1002 569.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 1032 562.4 L 1037 566 L 1032 569.6" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="1072" y1="566" x2="1090" y2="566" stroke="#111111" stroke-width="1.2" stroke-dasharray="4 3"/>
-  <path d="M 1076 562.4 L 1071 566 L 1076 569.6" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 1086 562.4 L 1091 566 L 1086 569.6" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="1238" y1="344" x2="1260" y2="344" stroke="#111111" stroke-width="1.6"/>
-  <path d="M 1242 340.4 L 1237 344 L 1242 347.6" fill="none" stroke="#111111" stroke-width="1.4" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 1256 340.4 L 1261 344 L 1256 347.6" fill="none" stroke="#111111" stroke-width="1.4" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="1238" y1="418" x2="1260" y2="418" stroke="#111111" stroke-width="1.6"/>
-  <path d="M 1242 414.4 L 1237 418 L 1242 421.6" fill="none" stroke="#111111" stroke-width="1.4" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 1256 414.4 L 1261 418 L 1256 421.6" fill="none" stroke="#111111" stroke-width="1.4" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="1238" y1="492" x2="1260" y2="492" stroke="#111111" stroke-width="1.6"/>
-  <path d="M 1242 488.4 L 1237 492 L 1242 495.6" fill="none" stroke="#111111" stroke-width="1.4" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 1256 488.4 L 1261 492 L 1256 495.6" fill="none" stroke="#111111" stroke-width="1.4" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="1238" y1="566" x2="1260" y2="566" stroke="#111111" stroke-width="1.2" stroke-dasharray="4 3"/>
-  <path d="M 1242 562.4 L 1237 566 L 1242 569.6" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 1256 562.4 L 1261 566 L 1256 569.6" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="630" y1="754" x2="630" y2="732" stroke="#111111" stroke-width="2.2"/>
-  <path d="M 625.536 737.2 L 630 731 L 634.464 737.2" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="630" y1="682" x2="630" y2="506" stroke="#111111" stroke-width="2.2"/>
-  <path d="M 625.32 511.5 L 630 505 L 634.68 511.5" fill="none" stroke="#111111" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
-  <rect x="270" y="132" width="186" height="46" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
-  <text x="363" y="152" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.5" fill="#111111">.TOMO3D.JSON</text>
-  <text x="363" y="166" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9" font-weight="400" letter-spacing="0.15" fill="#555555">Cold Reopen Archive</text>
-  <rect x="535" y="64" width="190" height="46" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
-  <text x="630" y="84" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.5" fill="#111111">ARCHITECT / AI AGENT</text>
-  <text x="630" y="98" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9" font-weight="400" letter-spacing="0.15" fill="#555555">Human + LLM Prompt</text>
-  <rect x="535" y="132" width="190" height="46" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
-  <text x="630" y="152" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.5" fill="#111111">COMMAND &amp; PICK BUS</text>
-  <text x="630" y="166" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9" font-weight="400" letter-spacing="0.15" fill="#555555">Unified Session API</text>
-  <rect x="535" y="198" width="190" height="42" fill="#111111"/>
-  <text x="630" y="223" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.6" fill="#FFFFFF">WASM / TAURI BRIDGE</text>
-  <rect x="554" y="294" width="152" height="50" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
-  <text x="630" y="315.5" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.5" fill="#111111">SESSION TX GATE</text>
-  <text x="630" y="330.5" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9" font-weight="400" letter-spacing="0.15" fill="#555555">Undo/Redo · Lease</text>
-  <rect x="544" y="388" width="172" height="116" fill="#111111"/>
-  <text x="630" y="430" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" font-weight="800" letter-spacing="0.8" fill="#FFFFFF">TOMO.BREP/2</text>
-  <text x="630" y="450" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" letter-spacing="0.5" fill="#FFFFFF">KERNEL CORE</text>
-  <text x="630" y="470" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="400" letter-spacing="0.2" fill="#CCCCCC">Persistent Topology ID</text>
-  <rect x="368" y="296" width="136" height="58" fill="#111111"/>
-  <text x="436" y="321" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" letter-spacing="0.4" fill="#FFFFFF">TOMO-RENDER-GPU</text>
-  <text x="436" y="337" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="8.2" font-weight="400" letter-spacing="0.08" fill="#D4D4D4">WebGPU · Path Trace · HDRI</text>
-  <rect x="368" y="414" width="136" height="64" fill="#111111"/>
-  <text x="436" y="442" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.6" fill="#FFFFFF">DISPLAY CACHE</text>
-  <text x="436" y="458" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9" font-weight="400" letter-spacing="0.2" fill="#D4D4D4">Mesh · Edge · ID</text>
-  <rect x="378" y="544" width="126" height="50" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
-  <text x="441" y="565.5" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" letter-spacing="0.5" fill="#111111">STRICT GUARD</text>
-  <text x="441" y="580.5" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9" font-weight="400" letter-spacing="0.15" fill="#555555">No Mesh Fallback</text>
-  <rect x="742" y="318" width="44" height="284" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
-  <text x="764" y="460" text-anchor="middle" dominant-baseline="central" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="1.4" fill="#111111" transform="rotate(-90 764 460)">KERNEL PROTOCOL V2</text>
-  <rect x="814" y="318" width="182" height="52" fill="#111111"/>
-  <text x="905" y="340" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.5" fill="#FFFFFF">TOMO-NURBS</text>
-  <text x="905" y="356" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9" font-weight="400" letter-spacing="0.1" fill="#D4D4D4">B-Rep · Boolean · Fillet · HLR</text>
-  <rect x="814" y="392" width="182" height="52" fill="#111111"/>
-  <text x="905" y="414" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.5" fill="#FFFFFF">TOMO-BLUEPRINT</text>
-  <text x="905" y="430" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9" font-weight="400" letter-spacing="0.1" fill="#D4D4D4">Single-Kernel Eval · GHX Bake</text>
-  <rect x="814" y="466" width="182" height="52" fill="#111111"/>
-  <text x="905" y="488" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.5" fill="#FFFFFF">TOMO-CAD / SKP</text>
-  <text x="905" y="504" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9" font-weight="400" letter-spacing="0.1" fill="#D4D4D4">DWG · DXF · IFC4 · SKP IO</text>
-  <rect x="814" y="540" width="182" height="52" fill="#111111"/>
-  <text x="905" y="562" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.5" fill="#FFFFFF">TOMO-SUBD / GEOM</text>
-  <text x="905" y="578" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9" font-weight="400" letter-spacing="0.1" fill="#D4D4D4">SubD · Mesh IO · SVG · Takeoff</text>
-  <rect x="24" y="236" width="168" height="38" fill="#111111"/>
-  <text x="108" y="259" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.6" fill="#FFFFFF">GITHUB PAGES / STUDIO</text>
-  <rect x="24" y="624" width="88" height="54" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
-  <text x="68" y="648" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.5" fill="#111111">WASM /</text>
-  <text x="68" y="662" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="8.8" font-weight="400" letter-spacing="0.15" fill="#555555">IPC</text>
-  <rect x="24" y="732" width="168" height="38" fill="#111111"/>
-  <text x="108" y="755" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.6" fill="#FFFFFF">WINDOWS .EXE (TAURI)</text>
-  <rect x="154" y="628" width="146" height="46" fill="#111111"/>
-  <text x="227" y="648" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="0.6" fill="#FFFFFF">LOCAL SNAPSHOT</text>
-  <text x="227" y="662" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9" font-weight="400" letter-spacing="0.2" fill="#D4D4D4">Offline Save &amp; Reopen</text>
-  <rect x="96" y="316" width="134" height="42" fill="#111111"/>
-  <text x="163" y="341" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.35" fill="#FFFFFF">REACT WORKBENCH</text>
-  <rect x="96" y="378" width="134" height="42" fill="#111111"/>
-  <text x="163" y="396" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.3" fill="#FFFFFF">3D VIEW / RENDER</text>
-  <text x="163" y="410" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="8.4" font-weight="400" letter-spacing="0.1" fill="#D4D4D4">Three.js · TOMO Render</text>
-  <rect x="96" y="440" width="134" height="42" fill="#111111"/>
-  <text x="163" y="465" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.35" fill="#FFFFFF">BLUEPRINT CANVAS</text>
-  <rect x="96" y="502" width="134" height="42" fill="#111111"/>
-  <text x="163" y="527" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.35" fill="#FFFFFF">TOMO AI COPILOT</text>
-  <rect x="260" y="418" width="58" height="56" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
-  <text x="289" y="443.5" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="0.5" fill="#111111">UI /</text>
-  <text x="289" y="456.5" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="8.8" font-weight="400" letter-spacing="0.15" fill="#555555">PICK</text>
-  <rect x="1038" y="318" width="32" height="274" fill="#111111"/>
-  <text x="1054" y="455" text-anchor="middle" dominant-baseline="central" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1.2" fill="#FFFFFF" transform="rotate(-90 1054 455)">NATIVE I/O CODEC BUS</text>
-  <rect x="1092" y="321" width="144" height="46" fill="#111111"/>
-  <text x="1164" y="341" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.3" fill="#FFFFFF">STEP · RHINO .3DM</text>
-  <text x="1164" y="355" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="8.4" font-weight="400" letter-spacing="0.05" fill="#D4D4D4">AP214/242 · V7/V8 Native</text>
-  <rect x="1092" y="395" width="144" height="46" fill="#111111"/>
-  <text x="1164" y="415" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="700" letter-spacing="0.2" fill="#FFFFFF">IFC4 · SKETCHUP .SKP</text>
-  <text x="1164" y="429" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="8.3" font-weight="400" letter-spacing="0.05" fill="#D4D4D4">BIM &amp; Atomic Batch R/W</text>
-  <rect x="1092" y="469" width="144" height="46" fill="#111111"/>
-  <text x="1164" y="489" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.35" fill="#FFFFFF">DWG / DXF · SVG</text>
-  <text x="1164" y="503" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="8.4" font-weight="400" letter-spacing="0.05" fill="#D4D4D4">Native CAD · Make2D HLR</text>
-  <rect x="1092" y="543" width="144" height="46" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
-  <text x="1164" y="563" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.0" font-weight="700" letter-spacing="0.35" fill="#111111">LEGACY MESH IO</text>
-  <text x="1164" y="577" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="400" letter-spacing="0.1" fill="#555555">OBJ · STL · PLY · GLB</text>
-  <rect x="1262" y="321" width="134" height="46" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
-  <text x="1329" y="341" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="700" letter-spacing="0.25" fill="#111111">FREECAD / MCNEEL</text>
-  <text x="1329" y="355" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="8.3" font-weight="400" letter-spacing="0.05" fill="#555555">OCCT &amp; 3DM / GHX</text>
-  <rect x="1262" y="395" width="134" height="46" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
-  <text x="1329" y="415" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="700" letter-spacing="0.25" fill="#111111">BIM / SKETCHUP</text>
-  <text x="1329" y="429" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="8.0" font-weight="400" letter-spacing="0.05" fill="#555555">Openings · Layers · Materials</text>
-  <rect x="1262" y="469" width="134" height="46" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
-  <text x="1329" y="489" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.0" font-weight="700" letter-spacing="0.15" fill="#111111">AUTOCAD / TIANZHENG</text>
-  <text x="1329" y="503" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="8.1" font-weight="400" letter-spacing="0.05" fill="#555555">Blocks · Hatches · Drawings</text>
-  <rect x="1262" y="543" width="134" height="46" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
-  <text x="1329" y="563" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.0" font-weight="700" letter-spacing="0.15" fill="#111111">ISOLATED MESH LANE</text>
-  <text x="1329" y="577" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="7.7" font-weight="400" letter-spacing="0.02" fill="#555555">Never Masquerades as B-Rep</text>
-  <rect x="534" y="682" width="192" height="48" fill="#111111"/>
-  <text x="630" y="702.5" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.6" fill="#FFFFFF">TOMO3D CLI &amp; MCP</text>
-  <text x="630" y="717.5" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9" font-weight="400" letter-spacing="0.2" fill="#D4D4D4">Headless · 5ms Cold Start</text>
-  <rect x="510" y="754" width="240" height="50" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
-  <text x="630" y="775.5" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="0.5" fill="#111111">3,500+ RUST TESTS · 12 BENCHMARKS</text>
-  <text x="630" y="790.5" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9" font-weight="400" letter-spacing="0.15" fill="#555555">Native = WASM · SHA-256 Parity</text>
-  <rect x="1044" y="706" width="352" height="98" fill="#FFFFFF" stroke="#CCCCCC" stroke-width="1"/>
-  <text x="1058" y="724" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9" font-weight="700" letter-spacing="1.0" fill="#555555">NOTATION</text>
-  <rect x="1058" y="738" width="16" height="12" fill="#111111"/>
-  <text x="1082" y="748" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#111111">Core / Format Anchor</text>
-  <rect x="1224" y="738" width="16" height="12" fill="#FFFFFF" stroke="#111111" stroke-width="1.2" stroke-dasharray="3 2"/>
-  <text x="1248" y="748" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#111111">Gate / Buffer / Interface</text>
-  <line x1="1058" y1="774" x2="1076" y2="774" stroke="#111111" stroke-width="2.2"/>
-  <path d="M 1072.5 770.76 L 1077 774 L 1072.5 777.24" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
-  <text x="1084" y="778" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#111111">Exact Geometry / TX Flow</text>
-  <line x1="1224" y1="774" x2="1242" y2="774" stroke="#111111" stroke-width="1.2" stroke-dasharray="3 2"/>
-  <path d="M 1238.5 770.76 L 1243 774 L 1238.5 777.24" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
-  <text x="1250" y="778" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#111111">Pick / Read / Legacy IO</text>
-  <text x="24" y="810" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9" fill="#666666">TOMO3D (AGPL-3.0-only · Open-Core) · github.com/mikidaren/OpenRhino-RS · Authoritative Roadmap: Issue #715</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1520 900" width="1520" height="900" role="img" aria-label="TOMO3D System Architecture">
+  <title>TOMO3D · System Architecture v0.3.4</title>
+  <desc>Pure-Rust exact B-Rep kernel, single source of geometric truth, WebGPU and path-traced rendering, asset library, and embedded TOMOAI</desc>
+  <defs>
+    <marker id="arrDark" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#1E293B"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrMuted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#64748B"/>
+    </marker>
+    <pattern id="gridDots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="0.9" fill="#CBD5E1" opacity="0.55"/>
+    </pattern>
+  </defs>
+
+  <style>
+    text { font-family: Inter, -apple-system, 'Segoe UI', Arial, sans-serif; }
+    .h1 { font-size: 20px; font-weight: 800; fill: #0F172A; letter-spacing: 0.4px; }
+    .sub { font-size: 11px; font-weight: 500; fill: #475569; letter-spacing: 0.2px; }
+    .colTitle { font-size: 10.5px; font-weight: 700; fill: #0F172A; letter-spacing: 0.9px; }
+    .colNum { font-size: 10px; font-weight: 700; fill: #0F766E; }
+    .cardTitle { font-size: 12.2px; font-weight: 700; fill: #0F172A; }
+    .cardTitleW { font-size: 12.2px; font-weight: 700; fill: #FFFFFF; }
+    .cardSub { font-size: 9.8px; font-weight: 400; fill: #475569; }
+    .cardSubW { font-size: 9.8px; font-weight: 400; fill: #CBD5E1; }
+    .tag { font-size: 9.3px; font-weight: 700; fill: #0F766E; }
+    .footerTxt { font-size: 10px; font-weight: 500; fill: #64748B; }
+  </style>
+
+  <!-- Artboard -->
+  <rect x="0" y="0" width="1520" height="900" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5"/>
+  <rect x="0" y="84" width="1520" height="772" fill="url(#gridDots)"/>
+
+  <!-- Header -->
+  <rect x="0" y="0" width="1520" height="84" rx="14" fill="#FFFFFF"/>
+  <rect x="0" y="70" width="1520" height="14" fill="#FFFFFF"/>
+  <line x1="0" y1="84" x2="1520" y2="84" stroke="#CBD5E1" stroke-width="1.2"/>
+
+  <rect x="34" y="24" width="6" height="36" rx="2" fill="#0F766E"/>
+  <text x="52" y="42" class="h1">TOMO3D · System Architecture</text>
+  <text x="52" y="61" class="sub">Pure-Rust exact B-Rep kernel · Single source of truth · Byte-identical Native ↔ WASM · Full-stack architectural workbench</text>
+
+  <!-- Right Header Badges -->
+  <rect x="1142" y="26" width="220" height="32" rx="6" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="1252" y="46" text-anchor="middle" font-size="10.2" font-weight="700" fill="#334155">Zero C++ · Zero OCCT · 997 .rs files</text>
+  <rect x="1374" y="26" width="112" height="32" rx="6" fill="#0F172A"/>
+  <text x="1430" y="46" text-anchor="middle" font-size="11" font-weight="700" fill="#5EEAD4" letter-spacing="0.6">RELEASE v0.3.4</text>
+
+  <!-- ==================== COLUMN HEADERS ==================== -->
+  <g transform="translate(34, 108)">
+    <text x="0" y="14" class="colNum">01</text>
+    <text x="20" y="14" class="colTitle">DELIVERY &amp; WORKBENCH LAYER</text>
+    <line x1="0" y1="22" x2="318" y2="22" stroke="#0F172A" stroke-width="1.5"/>
+  </g>
+  <g transform="translate(392, 108)">
+    <text x="0" y="14" class="colNum">02</text>
+    <text x="20" y="14" class="colTitle">PROTOCOL &amp; TRANSACTION GATE</text>
+    <line x1="0" y1="22" x2="256" y2="22" stroke="#0F172A" stroke-width="1.5"/>
+  </g>
+  <g transform="translate(688, 108)">
+    <text x="0" y="14" class="colNum">03</text>
+    <text x="20" y="14" class="colTitle">PURE-RUST SOVEREIGN CORE</text>
+    <line x1="0" y1="22" x2="466" y2="22" stroke="#0F766E" stroke-width="2"/>
+  </g>
+  <g transform="translate(1194, 108)">
+    <text x="0" y="14" class="colNum">04</text>
+    <text x="20" y="14" class="colTitle">EXCHANGE &amp; PERSISTENCE</text>
+    <line x1="0" y1="22" x2="292" y2="22" stroke="#0F172A" stroke-width="1.5"/>
+  </g>
+
+  <!-- ==================== COLUMN 1: DELIVERY & WORKBENCH ==================== -->
+  <rect x="34" y="148" width="154" height="74" rx="8" fill="#0F172A"/>
+  <text x="111" y="176" text-anchor="middle" class="cardTitleW">Web App (WASM)</text>
+  <text x="111" y="196" text-anchor="middle" class="cardSubW">GitHub Pages Demo</text>
+  <text x="111" y="211" text-anchor="middle" class="cardSubW">Real Rust kernel in browser</text>
+
+  <rect x="198" y="148" width="154" height="74" rx="8" fill="#0F172A"/>
+  <text x="275" y="176" text-anchor="middle" class="cardTitleW">Windows Desktop</text>
+  <text x="275" y="196" text-anchor="middle" class="cardSubW">Tauri v2 · MSI / NSIS</text>
+  <text x="275" y="211" text-anchor="middle" class="cardSubW">Cold-reopen verified (#1017)</text>
+
+  <rect x="34" y="240" width="318" height="122" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="34" y="240" width="318" height="28" rx="8" fill="#F1F5F9"/>
+  <rect x="34" y="258" width="318" height="10" fill="#F1F5F9"/>
+  <text x="48" y="259" font-size="10.8" font-weight="700" fill="#0F172A">Dual-Paradigm Workbench (React + Three.js)</text>
+  <text x="48" y="286" class="cardSub">• Rhino 9 mode: 15 tabs · CommandBar · OSnap · Gumball</text>
+  <text x="48" y="305" class="cardSub">• SketchUp mode: tool strip · material tray · scene tabs</text>
+  <text x="48" y="324" class="cardSub">• 4-View / Ortho / Persp · Ctrl+Shift sub-object direct edits</text>
+  <text x="48" y="343" class="cardSub">• Live ghosts · layers · undo stack (SuperLine in Draft)</text>
+
+  <rect x="34" y="380" width="318" height="104" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="34" y="380" width="318" height="6" rx="3" fill="#0F766E"/>
+  <text x="48" y="408" class="cardTitle">TOMO Render · Studio &amp; Stills</text>
+  <text x="48" y="429" class="cardSub">• Split / Solo view · numeric controls · matched Safe Frames</text>
+  <text x="48" y="447" class="cardSub">• Clay study · Material ID / Depth / AO post-process passes</text>
+  <text x="48" y="465" class="cardSub">• Sky presets / WB / Fog · cancellable batch scene PNGs</text>
+
+  <rect x="34" y="502" width="318" height="104" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="34" y="502" width="318" height="6" rx="3" fill="#0284C7"/>
+  <text x="48" y="530" class="cardTitle">TOMO Asset · Shared Library</text>
+  <text x="48" y="551" class="cardSub">• GLB / STEP / SKP local convert &amp; SHA-256 deduplication</text>
+  <text x="48" y="569" class="cardSub">• IndexedDB storage · bilingual UI · delete/rename/cleanup</text>
+  <text x="48" y="587" class="cardSub">• FinishEditor zones · CellBatches · TSA1 portable archive</text>
+
+  <rect x="34" y="624" width="318" height="132" rx="8" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.5"/>
+  <text x="48" y="650" class="cardTitle">TOMOAI Sidebar</text>
+  <rect x="206" y="635" width="132" height="20" rx="4" fill="#0F766E"/>
+  <text x="272" y="649" text-anchor="middle" font-size="9.5" font-weight="700" fill="#FFFFFF">mikidaren/TOMOAI</text>
+  <text x="48" y="673" class="cardSub">• Quick single-agent &amp; Pro builder+reviewer dual-agent</text>
+  <text x="48" y="692" class="cardSub">• Native PDF / DWG / DXF evidence &amp; floor-by-floor review</text>
+  <text x="48" y="711" class="cardSub">• Scoped edit proposals → ghost preview → explicit Apply</text>
+  <text x="48" y="730" class="cardSub">• Single native Undo/Redo · zero write on cancel/failure</text>
+
+  <rect x="34" y="772" width="318" height="58" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="193" y="797" text-anchor="middle" font-size="11.2" font-weight="700" fill="#1E293B">Local Autosave &amp; Project Slots</text>
+  <text x="193" y="816" text-anchor="middle" class="cardSub">Resume full history and assets after reload</text>
+
+  <!-- ==================== COLUMN 2: PROTOCOL & TRANSACTION GATE ==================== -->
+  <rect x="392" y="160" width="256" height="92" rx="8" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.5"/>
+  <text x="520" y="189" text-anchor="middle" class="cardTitle">Command &amp; Pick Bus</text>
+  <text x="520" y="210" text-anchor="middle" font-size="10.2" font-weight="600" fill="#0F766E">Session V2 JSON Protocol</text>
+  <text x="520" y="230" text-anchor="middle" class="cardSub">Shared by UI, gestures &amp; AI proposals</text>
+
+  <rect x="392" y="280" width="256" height="72" rx="8" fill="#1E293B"/>
+  <text x="520" y="311" text-anchor="middle" class="cardTitleW">WASM Worker / Tauri IPC</text>
+  <text x="520" y="331" text-anchor="middle" class="cardSubW">tomo-kernel-wasm · single registry lock</text>
+
+  <rect x="392" y="382" width="256" height="122" rx="8" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.8"/>
+  <text x="520" y="410" text-anchor="middle" class="cardTitle">Transaction Gate</text>
+  <text x="520" y="430" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0F766E">KernelSessionV2</text>
+  <text x="520" y="452" text-anchor="middle" class="cardSub">• Revision locks · lease · 1024-cmd cap</text>
+  <text x="520" y="470" text-anchor="middle" class="cardSub">• Atomic commits &amp; Undo/Redo history</text>
+  <text x="520" y="488" text-anchor="middle" class="cardSub">• Incremental dirty-body projection</text>
+
+  <rect x="392" y="534" width="256" height="94" rx="8" fill="#0F172A"/>
+  <text x="520" y="564" text-anchor="middle" class="cardTitleW">Read-Only Display Buffer</text>
+  <text x="520" y="585" text-anchor="middle" class="cardSubW">Adaptive meshes · edges · topology IDs</text>
+  <text x="520" y="605" text-anchor="middle" font-size="9.5" font-weight="600" fill="#5EEAD4">Display &amp; picking only, never truth</text>
+
+  <rect x="392" y="658" width="256" height="94" rx="8" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.3"/>
+  <text x="520" y="688" text-anchor="middle" font-size="11.8" font-weight="700" fill="#991B1B">Atomic Refusal &amp; Rollback</text>
+  <text x="520" y="709" text-anchor="middle" font-size="9.8" fill="#7F1D1D">Rejects true degeneracy cleanly</text>
+  <text x="520" y="728" text-anchor="middle" font-size="9.8" font-weight="600" fill="#991B1B">No silent mesh fallback</text>
+
+  <!-- ==================== COLUMN 3: PURE RUST SOVEREIGN CORE ==================== -->
+  <rect x="688" y="148" width="466" height="682" rx="12" fill="#FFFFFF" stroke="#0F766E" stroke-width="2" stroke-dasharray="7 4"/>
+  <rect x="706" y="160" width="218" height="22" rx="4" fill="#CCFBF1"/>
+  <text x="815" y="175" text-anchor="middle" font-size="9.8" font-weight="700" fill="#0F766E">PURE-RUST SOVEREIGNTY (10 Crates)</text>
+  <text x="1136" y="175" text-anchor="end" font-size="9.8" font-weight="600" fill="#64748B">Native &amp; WASM same source</text>
+
+  <rect x="708" y="196" width="426" height="94" rx="10" fill="#0F172A"/>
+  <text x="921" y="227" text-anchor="middle" font-size="17" font-weight="800" fill="#5EEAD4" letter-spacing="0.8">tomo.brep/2 Geometry Truth</text>
+  <text x="921" y="251" text-anchor="middle" font-size="11.2" font-weight="600" fill="#FFFFFF">Persistent Topology IDs · TopologyEvolution</text>
+  <text x="921" y="272" text-anchor="middle" font-size="9.8" fill="#CBD5E1">Solids · surfaces · spatial curves · nested blocks · layers · per-face materials</text>
+
+  <rect x="708" y="308" width="426" height="96" rx="8" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+  <rect x="708" y="308" width="6" height="96" rx="3" fill="#0F766E"/>
+  <text x="726" y="334" class="cardTitle">tomo-nurbs</text>
+  <rect x="822" y="320" width="112" height="18" rx="4" fill="#E2E8F0"/>
+  <text x="878" y="333" text-anchor="middle" font-size="9" font-weight="700" fill="#334155">Exact Geometry Core</text>
+  <text x="726" y="357" class="cardSub">• Multi-body Boolean · multi-edge Fillet/Chamfer · Shell / Offset / Cap</text>
+  <text x="726" y="376" class="cardSub">• Spatial &amp; rational curves · Loft / Sweep / Revolve · HLR Make2D</text>
+  <text x="726" y="394" class="cardSub">• Native 3DM V7/V8 &amp; STEP AP214/AP242 lossless round-trip</text>
+
+  <rect x="708" y="420" width="426" height="92" rx="8" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+  <rect x="708" y="420" width="6" height="92" rx="3" fill="#0284C7"/>
+  <text x="726" y="446" class="cardTitle">tomo-render-gpu</text>
+  <rect x="854" y="432" width="118" height="18" rx="4" fill="#E0F2FE"/>
+  <text x="913" y="445" text-anchor="middle" font-size="9" font-weight="700" fill="#0369A1">WebGPU / Path Trace</text>
+  <text x="726" y="469" class="cardSub">• wgpu (WebGPU / WebGL2) PBR + 3D voxel AO + local reflections</text>
+  <text x="726" y="488" class="cardSub">• Clay study · ID / Depth / AO passes · sky presets / WB / fog</text>
+  <text x="726" y="505" class="cardSub">• 4-worker BVH CPU progressive path tracer · glass TIR · denoiser</text>
+
+  <rect x="708" y="528" width="426" height="72" rx="8" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+  <rect x="708" y="528" width="6" height="72" rx="3" fill="#6366F1"/>
+  <text x="726" y="554" class="cardTitle">tomo-blueprint</text>
+  <text x="726" y="576" class="cardSub">• Single-kernel parametric graph evaluation &amp; atomic brep/2 bake</text>
+  <text x="726" y="592" class="cardSub">• Rhino 8/9 Grasshopper (.gh / .ghx) decoding &amp; node mapping</text>
+
+  <rect x="708" y="616" width="426" height="84" rx="8" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+  <rect x="708" y="616" width="6" height="84" rx="3" fill="#D97706"/>
+  <text x="726" y="642" class="cardTitle">tomo-cad · tomo-dxf-arc · tomo-skp</text>
+  <text x="726" y="664" class="cardSub">• Pure-Rust DWG (AC1015–AC1032) import + TianZheng annotations</text>
+  <text x="726" y="683" class="cardSub">• DXF reviewed import &amp; Make2D export · IFC4 BIM · SketchUp .skp</text>
+
+  <rect x="708" y="716" width="426" height="92" rx="8" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+  <rect x="708" y="716" width="6" height="92" rx="3" fill="#475569"/>
+  <text x="726" y="742" class="cardTitle">tomo-subd · tomo-geom · tomo-cli</text>
+  <text x="726" y="764" class="cardSub">• SubD subdivision / bridging / retopology &amp; limit-surface bounds</text>
+  <text x="726" y="783" class="cardSub">• Shared math / bounds / exact takeoff, BOQ &amp; mass-props</text>
+  <text x="726" y="800" class="cardSub">• Headless tomo3d CLI &amp; single-tool MCP · CPU 4-view PNG (~5 ms)</text>
+
+  <!-- ==================== COLUMN 4: EXCHANGE & PERSISTENCE ==================== -->
+  <rect x="1194" y="160" width="292" height="80" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="1212" y="189" class="cardTitle">.3dm · Rhino V7 / V8</text>
+  <text x="1212" y="210" class="cardSub">Bidirectional layers / blocks / materials / B-Rep</text>
+  <text x="1212" y="227" class="tag">✓ Independent McNeel read-back</text>
+
+  <rect x="1194" y="256" width="292" height="80" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="1212" y="285" class="cardTitle">STEP · AP214 / AP242</text>
+  <text x="1212" y="306" class="cardSub">Analytic &amp; NURBS round-trip · zero mesh facets</text>
+  <text x="1212" y="323" class="tag">✓ Independent FreeCAD / OCCT check</text>
+
+  <rect x="1194" y="352" width="292" height="80" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="1212" y="381" class="cardTitle">IFC4 · OpenBIM</text>
+  <text x="1212" y="402" class="cardSub">Spatial containment · openings · BIM semantics</text>
+  <text x="1212" y="419" class="tag">✓ Pure-Rust round-trip verified</text>
+
+  <rect x="1194" y="448" width="292" height="84" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="1212" y="477" class="cardTitle">DWG / DXF · AutoCAD</text>
+  <text x="1212" y="498" class="cardSub">Native DWG import + TianZheng · evidence queries</text>
+  <text x="1212" y="517" class="cardSub">Exact DXF curves + Make2D SVG/DXF export</text>
+
+  <rect x="1194" y="548" width="292" height="84" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="1212" y="577" class="cardTitle">SKP / GLB / OBJ / STL / PLY</text>
+  <text x="1212" y="598" class="cardSub">SketchUp topology, layers &amp; materials round-trip</text>
+  <text x="1212" y="617" class="cardSub">External mesh lane (never faked as B-Rep)</text>
+
+  <rect x="1194" y="648" width="292" height="92" rx="8" fill="#0F172A"/>
+  <text x="1212" y="677" class="cardTitleW">.tomo3d.json + TSA1</text>
+  <text x="1212" y="699" class="cardSubW">Full kernel history checkpoints for cold reopen</text>
+  <text x="1212" y="719" class="cardSubW">TSA1 portable single-file asset bundle</text>
+
+  <rect x="1194" y="756" width="292" height="74" rx="8" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.2"/>
+  <text x="1212" y="784" font-size="11.5" font-weight="700" fill="#0F766E">PNG Stills &amp; Post Passes</text>
+  <text x="1212" y="804" class="cardSub">Real-time / path-traced · batch · ID/Depth/AO</text>
+  <text x="1212" y="819" class="cardSub">Ready for Photoshop &amp; design reviews</text>
+
+  <!-- ==================== CONNECTORS ==================== -->
+  <path d="M 352 185 L 372 185 L 372 206 L 392 206" fill="none" stroke="#1E293B" stroke-width="1.6" marker-end="url(#arrDark)"/>
+  <path d="M 352 301 L 372 301 L 372 222 L 392 222" fill="none" stroke="#1E293B" stroke-width="1.5" marker-end="url(#arrDark)"/>
+  <path d="M 352 690 L 378 690 L 378 240 L 392 240" fill="none" stroke="#0F766E" stroke-width="1.6" marker-end="url(#arrTeal)"/>
+  <path d="M 392 581 L 366 581 L 366 432 L 352 432" fill="none" stroke="#64748B" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrMuted)"/>
+  <path d="M 352 554 L 366 554 L 366 462 L 352 462" fill="none" stroke="#0284C7" stroke-width="1.3" stroke-dasharray="3 3" marker-end="url(#arrMuted)"/>
+
+  <line x1="520" y1="252" x2="520" y2="280" stroke="#1E293B" stroke-width="1.6" marker-end="url(#arrDark)"/>
+  <line x1="520" y1="352" x2="520" y2="382" stroke="#1E293B" stroke-width="1.6" marker-end="url(#arrDark)"/>
+  <line x1="520" y1="504" x2="520" y2="534" stroke="#0F766E" stroke-width="1.6" marker-end="url(#arrTeal)"/>
+  <line x1="520" y1="628" x2="520" y2="658" stroke="#DC2626" stroke-width="1.2" stroke-dasharray="4 3"/>
+
+  <path d="M 648 443 L 670 443 L 670 243 L 708 243" fill="none" stroke="#0F766E" stroke-width="2" marker-end="url(#arrTeal)"/>
+  <path d="M 708 265 L 678 265 L 678 581 L 648 581" fill="none" stroke="#64748B" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrMuted)"/>
+
+  <line x1="921" y1="290" x2="921" y2="308" stroke="#0F172A" stroke-width="1.6"/>
+  <line x1="921" y1="404" x2="921" y2="420" stroke="#94A3B8" stroke-width="1.2"/>
+  <line x1="921" y1="512" x2="921" y2="528" stroke="#94A3B8" stroke-width="1.2"/>
+  <line x1="921" y1="600" x2="921" y2="616" stroke="#94A3B8" stroke-width="1.2"/>
+  <line x1="921" y1="700" x2="921" y2="716" stroke="#94A3B8" stroke-width="1.2"/>
+
+  <path d="M 1134 356 L 1170 356 L 1170 200 L 1194 200" fill="none" stroke="#1E293B" stroke-width="1.4" marker-end="url(#arrDark)" marker-start="url(#arrDark)"/>
+  <path d="M 1134 366 L 1176 366 L 1176 296 L 1194 296" fill="none" stroke="#1E293B" stroke-width="1.4" marker-end="url(#arrDark)" marker-start="url(#arrDark)"/>
+  <path d="M 1134 658 L 1166 658 L 1166 392 L 1194 392" fill="none" stroke="#1E293B" stroke-width="1.4" marker-end="url(#arrDark)" marker-start="url(#arrDark)"/>
+  <path d="M 1134 668 L 1174 668 L 1174 490 L 1194 490" fill="none" stroke="#1E293B" stroke-width="1.4" marker-end="url(#arrDark)" marker-start="url(#arrDark)"/>
+  <path d="M 1134 678 L 1180 678 L 1180 590 L 1194 590" fill="none" stroke="#1E293B" stroke-width="1.4" marker-end="url(#arrDark)" marker-start="url(#arrDark)"/>
+  <path d="M 1134 252 L 1160 252 L 1160 694 L 1194 694" fill="none" stroke="#0F766E" stroke-width="1.5" marker-end="url(#arrTeal)" marker-start="url(#arrTeal)"/>
+  <path d="M 1134 466 L 1152 466 L 1152 793 L 1194 793" fill="none" stroke="#0284C7" stroke-width="1.4" marker-end="url(#arrTeal)"/>
+
+  <!-- Footer -->
+  <line x1="34" y1="856" x2="1486" y2="856" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="34" y="878" class="footerTxt">OpenRhino-RS (TOMO3D) · AGPL-3.0-only + commercial dual license · Companion AI engine: github.com/mikidaren/TOMOAI</text>
+  <text x="1486" y="878" text-anchor="end" class="footerTxt">Live demo: mikidaren.github.io/OpenRhino-RS · 2026-12-27</text>
 </svg>

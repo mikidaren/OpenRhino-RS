@@ -741,6 +741,7 @@ fn resolve_entity_kind(object_type: u16, classes: &HashMap<u16, DwgClassInfo>) -
 
 pub(crate) struct DecodedObjects {
     pub(crate) source_curves: Vec<super::DwgSourceCurveRow>,
+    pub(crate) evidence: super::evidence::SourceGraph,
     pub(crate) layers: Vec<CadLayer>,
     pub(crate) blocks: HashMap<String, CadBlock>,
     pub(crate) entities: Vec<CadEntity>,
@@ -771,6 +772,11 @@ pub(crate) fn decode_all_objects(
     let mut dict_names: HashMap<u64, String> = HashMap::new();
     let mut pending_entities: Vec<PendingEntity> = Vec::new();
     let mut source_curves = HashMap::<u64, super::DwgSourceCurve>::new();
+    let mut evidence = super::evidence::SourceGraph::default();
+    if collect_source_curves {
+        evidence.indexed_object_records = handle_rows.len();
+        evidence.decoded_class_table_entries = classes.len();
+    }
     let mut pending_polylines: HashMap<u64, (bool, [f64; 3], u64, Option<i32>, u8, Option<u64>)> =
         HashMap::new();
     let mut pending_vertices: HashMap<u64, Vec<([f64; 3], f64)>> = HashMap::new();
@@ -780,9 +786,28 @@ pub(crate) fn decode_all_objects(
 
     for &(map_handle, offset) in handle_rows {
         let Some(mut streams) = split_object_record(release, objects, offset) else {
+            if collect_source_curves { evidence.unreadable_object_headers += 1; }
             continue;
         };
-        let Some(kind) = resolve_entity_kind(streams.object_type, classes) else {
+        let mapped_kind = resolve_entity_kind(streams.object_type, classes);
+        if collect_source_curves {
+            evidence.object_types.insert(map_handle, streams.object_type);
+            if streams.object_type >= 500 {
+                let info = classes.get(&streams.object_type);
+                let stats = evidence.dynamic_classes.entry(streams.object_type).or_insert_with(|| {
+                    super::evidence::DynamicClassEvidence {
+                        object_type_code: streams.object_type,
+                        dxf_class_name: info.map(|i| i.dxf_name.clone()),
+                        is_graphical_entity: info.map(|i| i.is_entity),
+                        decoder_dispatch_available: mapped_kind.is_some(),
+                        indexed_source_records: 0,
+                        decoded_graphical_source_handles: 0,
+                    }
+                });
+                stats.indexed_source_records += 1;
+            }
+        }
+        let Some(kind) = mapped_kind else {
             if streams.object_type >= 500 {
                 match classes.get(&streams.object_type) {
                     Some(info) if info.is_entity => {
@@ -1579,11 +1604,21 @@ pub(crate) fn decode_all_objects(
                     streams.strings.as_mut(),
                 ) {
                     // Dimension entities store handle 0 = dimstyle, handle 1 = anonymous *D block header.
-                    if streams.handles.handle().is_ok() {
+                    if let Ok((_, dimstyle)) = streams.handles.resolve_handle(common.self_handle) {
                         if let Ok((_, anon_bh)) =
                             streams.handles.resolve_handle(common.self_handle)
                         {
                             if anon_bh != 0 {
+                                if collect_source_curves {
+                                    evidence.dimensions.insert(
+                                        common.self_handle,
+                                        super::evidence::DimensionLink {
+                                            kind,
+                                            dimstyle,
+                                            anonymous_block: anon_bh,
+                                        },
+                                    );
+                                }
                                 pending_entities.push(PendingEntity {
                                     handle: common.self_handle,
                                     entmode: common.entmode,
@@ -1697,7 +1732,7 @@ pub(crate) fn decode_all_objects(
                 }
             }
             OT_TCH_ELEVATION => {
-                let decoded = (|| -> Result<(EntityCommon, [f64; 3], String, f64, f64), &'static str> {
+                let decoded = (|| -> Result<(EntityCommon, [f64; 3], String, f64, f64, String, Option<String>), &'static str> {
                     let common = read_common_entity(
                         release,
                         &mut streams.data,
@@ -1717,8 +1752,31 @@ pub(crate) fn decode_all_objects(
                     }
                     let xy = r.rd2()?;
                     let elev_text = r.read_text(release, streams.strings.as_mut())?;
-                    let _suffix = r.read_text(release, streams.strings.as_mut()).unwrap_or_default();
+                    let suffix = r.read_text(release, streams.strings.as_mut()).ok();
                     if !valid_tch_coord(xy) || !valid_tch_height(paper_h) {
+                        // The separately decoded text stream may still contain a
+                        // genuine label. Do not publish a guessed geometric anchor.
+                        if collect_source_curves
+                            && !valid_tch_coord(xy)
+                            && valid_tch_height(paper_h)
+                            && !strip_mtext_formatting(&elev_text).trim().is_empty()
+                        {
+                            evidence.unlocated_elevations.insert(
+                                common.self_handle,
+                                super::evidence::UnlocatedElevation {
+                                    source_handle_hex: format!("{:x}", common.self_handle),
+                                    source_entity_type_code: streams.object_type,
+                                    source_dxf_class_name: "TCH_ELEVATION",
+                                    source_layer_handle_hex: format!("{:x}", common.layer_handle),
+                                    source_layer: None,
+                                    source_owner_handle_hex: common.owner_handle.map(|h| format!("{h:x}")),
+                                    source_entity_mode_code: common.entmode,
+                                    elevation_source: super::evidence::ElevationSource { label: elev_text, suffix },
+                                    source_world_anchor: None,
+                                    anchor_status: "unavailable_invalid_coordinate",
+                                },
+                            );
+                        }
                         return Err("invalid TCH_ELEVATION payload");
                     }
                     let text = strip_mtext_formatting(&elev_text);
@@ -1731,10 +1789,18 @@ pub(crate) fn decode_all_objects(
                         text,
                         paper_h * base.scale,
                         base.angle_rad.to_degrees(),
+                        elev_text,
+                        suffix,
                     ))
                 })();
                 match decoded {
-                    Ok((common, position, text, height, rotation_deg)) => {
+                    Ok((common, position, text, height, rotation_deg, label, suffix)) => {
+                        if collect_source_curves {
+                            evidence.elevations.insert(
+                                common.self_handle,
+                                super::evidence::ElevationSource { label, suffix },
+                            );
+                        }
                         pending_entities.push(PendingEntity {
                             handle: common.self_handle,
                             entmode: common.entmode,
@@ -1901,6 +1967,12 @@ pub(crate) fn decode_all_objects(
         }
     }
 
+    for row in evidence.unlocated_elevations.values_mut() {
+        row.source_layer = u64::from_str_radix(&row.source_layer_handle_hex, 16)
+            .ok()
+            .and_then(|h| layer_map.get(&h))
+            .map(|l| l.name.clone());
+    }
     let mut layers: Vec<CadLayer> = layer_map.values().cloned().collect();
     if !layers.iter().any(|l| l.name == "0") {
         let rgb = aci_to_rgb(7);
@@ -1975,6 +2047,9 @@ pub(crate) fn decode_all_objects(
                 } else if upper.starts_with("*PAPER_SPACE") {
                     continue;
                 } else {
+                    if collect_source_curves {
+                        evidence.members.entry(bh.handle).or_default().push(pe.handle);
+                    }
                     block_entities.entry(bh.handle).or_default().push(pe.entity);
                 }
                 continue;
@@ -2000,6 +2075,9 @@ pub(crate) fn decode_all_objects(
                 .get(&bh.handle)
                 .cloned()
                 .unwrap_or_else(|| bh.name.clone());
+            if collect_source_curves {
+                evidence.block_handles.insert(uname.clone(), bh.handle);
+            }
             blocks.insert(
                 uname.clone(),
                 CadBlock {
@@ -2041,6 +2119,21 @@ pub(crate) fn decode_all_objects(
             });
         }
         top_entities.push(entity);
+    }
+
+    if collect_source_curves {
+        let retained: std::collections::BTreeSet<_> = source_rows
+            .iter()
+            .map(|r| r.source_handle)
+            .chain(evidence.members.values().flatten().copied())
+            .collect();
+        for handle in retained {
+            if let Some(kind) = evidence.object_types.get(&handle) {
+                if let Some(stats) = evidence.dynamic_classes.get_mut(kind) {
+                    stats.decoded_graphical_source_handles += 1;
+                }
+            }
+        }
     }
 
     // Materialize CadGroups.
@@ -2163,6 +2256,10 @@ pub(crate) fn decode_all_objects(
 
     DecodedObjects {
         source_curves: source_rows,
+        evidence: {
+            evidence.member_curves = source_curves;
+            evidence
+        },
         layers,
         blocks,
         entities: top_entities,

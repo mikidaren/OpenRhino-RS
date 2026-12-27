@@ -14,7 +14,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.3"
+version = "0.3.4"
 edition = "2021"
 license = "AGPL-3.0-only"
 
@@ -30,3 +30,12 @@ tomo-blueprint = { path = "crates/tomo-blueprint" }
 tomo-cad = { path = "crates/tomo-cad" }
 tomo-dxf-arc = { path = "crates/tomo-dxf-arc" }
 tomo-skp = { path = "crates/tomo-skp" }
+
+# TOMOAI's embedded host retains full pre/post source and carrier SHA-256
+# checks. Optimize only this digest package in development/test builds;
+# release profiles are already optimized.
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.test.package.sha2]
+opt-level = 3

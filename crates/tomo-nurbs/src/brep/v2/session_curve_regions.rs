@@ -296,7 +296,7 @@ fn boundary(plane: RigidPlacement, spans: Vec<Curve2D>) -> Result<Curve3D> {
 }
 
 impl Staged<'_> {
-    fn retire_region_source(&mut self, id: &EntityIdV2) -> Result<()> {
+    pub(super) fn retire_region_source(&mut self, id: &EntityIdV2) -> Result<()> {
         if self.pick_row(id)?.is_some() {
             self.retire_linked_pick(id)?;
         } else {
@@ -306,6 +306,24 @@ impl Staged<'_> {
             });
         }
         Ok(())
+    }
+
+    fn apply_region_remainders(
+        &mut self, id:&EntityIdV2, index:usize, prefix:&EntityIdV2, curves:Vec<Curve3D>,
+    ) -> Result<()> {
+        let mut remain=curves.into_iter();
+        let row=self.pick_row(id)?.cloned();
+        if let Some(first)=remain.next() {
+            self.replace(id.clone(),first)?;
+            for (part,curve) in remain.enumerate() {
+                let out=EntityIdV2(format!("{}:remain:{}:{}",prefix.0,index+1,part+2));
+                self.create(out.clone(),curve)?;
+                if let Some(row)=&row {self.add_linked_pick(row,out,true)?;}
+            }
+            Ok(())
+        } else {
+            self.retire_region_source(id)
+        }
     }
 
     pub(super) fn curve_boolean_regions(
@@ -328,6 +346,31 @@ impl Staged<'_> {
             _ => return Err(invalid("specify the output layer for an authored document")),
         };
         let source_curves=sources.iter().map(|id| {self.pick_row(id)?;self.source(id).cloned()}).collect::<Result<Vec<_>>>()?;
+        let ellipse_knife = match source_curves.as_slice() {
+            [ellipse,Curve3D::Line {start,end}] => ellipse_regions::basis(ellipse).map(|basis|(0,1,basis,*start,*end)),
+            [Curve3D::Line {start,end},ellipse] => ellipse_regions::basis(ellipse).map(|basis|(1,0,basis,*start,*end)),
+            _ => None,
+        };
+        if let Some((ellipse,knife,basis,start,end))=ellipse_knife {
+            let plan=ellipse_regions::plan(&source_curves[ellipse],basis,start,end,&picks,combine,delete_input)?;
+            if !plan.boundaries.is_empty() && delete_input==RegionDeleteInput::All {
+                for id in sources {self.retire_region_source(&id)?;}
+            } else {
+                for (index,remainder) in [(ellipse, plan.ellipse_remainder),
+                    (knife, plan.knife_interval.map(|cut|remaining(&source_curves[knife],vec![cut])).transpose()?)]
+                {
+                    if let Some(remainder)=remainder {
+                        self.apply_region_remainders(&sources[index],index,&prefix,remainder)?;
+                    }
+                }
+            }
+            for (i,curve) in plan.boundaries.into_iter().enumerate() {
+                let id=EntityIdV2(format!("{}:{}",prefix.0,i+1));
+                self.create(id.clone(),curve)?;
+                if let Some(owner)=&owner {self.add_linked_pick(owner,id,false)?;}
+            }
+            return Ok(());
+        }
         let plane=match source_curves.iter().find_map(|c|match c{
             Curve3D::Circle{frame,..}|Curve3D::Arc{frame,..}=>Some(*frame),_=>None
         }) {
@@ -411,19 +454,7 @@ impl Staged<'_> {
             for (index,id) in sources.into_iter().enumerate() {
                 let intervals=std::mem::take(&mut intervals[index]);
                 if intervals.is_empty() { continue; }
-                let c=&source_curves[index];
-                let mut remain=remaining(c,intervals)?.into_iter();
-                let row=self.pick_row(&id)?.cloned();
-                if let Some(first)=remain.next(){
-                    self.replace(id,first)?;
-                    for (part,curve) in remain.enumerate() {
-                        let out=EntityIdV2(format!("{}:remain:{}:{}",prefix.0,index+1,part+2));
-                        self.create(out.clone(),curve)?;
-                        if let Some(row)=&row {self.add_linked_pick(row,out,true)?;}
-                    }
-                } else {
-                    self.retire_region_source(&id)?;
-                }
+                self.apply_region_remainders(&id,index,&prefix,remaining(&source_curves[index],intervals)?)?;
             }
         }
         for (i,ring) in loops.into_iter().enumerate() {
@@ -535,3 +566,7 @@ fn remaining(source:&Curve3D,mut used:Vec<[f64;2]>) -> Result<Vec<Curve3D>> {
 
 #[path = "session_curve_regions/rational_span.rs"]
 mod rational_span;
+
+
+#[path = "session_curve_regions/ellipse_regions.rs"]
+mod ellipse_regions;

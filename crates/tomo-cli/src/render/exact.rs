@@ -108,6 +108,8 @@ pub struct ExactRaster {
     /// Upper bound checked before any raster frame/encoder allocation.
     pub projection_visit_budget: u64,
     pub camera: Option<serde_json::Value>,
+    /// Actual orthographic raster mapping; display coordinates, not a survey.
+    pub orthographic_projection: Option<serde_json::Value>,
 }
 
 fn bad(reason: &str) -> String {
@@ -365,6 +367,7 @@ struct Vertex {
     body: usize,
 }
 struct Display {
+    world_origin: Vec3,
     points: Vec<Vertex>,
     triangles: Vec<[usize; 3]>,
     rails: Vec<[Vec3; 2]>,
@@ -508,14 +511,15 @@ fn display_rows(rows: &[DisplayBody<'_>], tol: f64, cap: usize) -> CliResult<Dis
     for plan in &plans {
         budget.add(*plan)?;
     }
+    let first = rows[0];
+    let origin = add3(first.body.placement.frame().origin, first.translation, tol)?;
     let mut out = Display {
+        world_origin: origin,
         points: reserve(budget.points)?,
         triangles: reserve(budget.triangles)?,
         rails: reserve(budget.wire_segments)?,
         curve_only: false,
     };
-    let first = rows[0];
-    let origin = add3(first.body.placement.frame().origin, first.translation, tol)?;
     for (i, (row, plan)) in rows.iter().zip(plans).enumerate() {
         let body = row.body;
         let derived = if plan.convex_quad {
@@ -1022,6 +1026,7 @@ pub fn render_exact_curves(
         ns.push(n);
     }
     let mut d = Display {
+        world_origin: anchor,
         points: reserve(count + rows.len())?,
         triangles: Vec::new(),
         rails: reserve(count)?,
@@ -1101,6 +1106,27 @@ fn render_display(d: Display, options: ExactRasterOptions, n: usize) -> CliResul
             0
         },
         projection_visit_budget: visited,
+        orthographic_projection: panels.iter().all(|v| v.eye.is_none()).then(|| {
+            let xyz = |v: Vec3| [v.x, v.y, v.z];
+            serde_json::json!({
+                "schema":"tomo.render-orthographic/1",
+                "coordinate_frame":"native_world_metres",
+                "renderer_world_origin_m":xyz(d.world_origin),
+                "raster_size_px":[options.width,options.height],
+                "geometry_scope":"visible_rendered_geometry",
+                "display_derived":true,
+                "panels":panels.iter().map(|v| serde_json::json!({
+                    "view":v.panel.label.to_ascii_lowercase().replace(' ', "-"),
+                    "rect_px":[v.panel.ox,v.panel.oy,v.panel.w,v.panel.h],
+                    "toward_viewer":xyz(v.panel.eye_dir),
+                    "screen_right":xyz(v.right),
+                    "screen_up":xyz(v.up),
+                    "fit_center_rebased_m":v.mid,
+                    "pixels_per_m":v.px_per_m,
+                    "y_direction":"negative"
+                })).collect::<Vec<_>>()
+            })
+        }),
         camera: panels.first().and_then(|view| view.eye.map(|eye| {
             let xyz = |v: Vec3| [v.x,v.y,v.z];
             serde_json::json!({"projection":"perspective","coordinate_frame":"renderer_rebased_metres",
@@ -1270,6 +1296,67 @@ mod tests {
         let result = render_exact_bodies(&[&body], options(ExactView::Iso)).unwrap();
         assert!(result.triangle_count > 100 && result.edge_segment_count > 60);
         assert_eq!(result.edge_segment_count * 2, result.triangle_count);
+    }
+
+    #[test]
+    fn orthographic_projection_metadata_locates_actual_translated_geometry() {
+        let world = Vec3::new(100., 200., 300.);
+        let body = box_at("translated", world, [8., 2., 4.]);
+        let o = options(ExactView::Quad);
+        let d = display(&[&body], o.chord_tolerance).unwrap();
+        let vs = views(o, &d).unwrap();
+        let n = pixels(o).unwrap();
+        let frame = paint(
+            &d,
+            &vs,
+            o,
+            vec![o.background.rgb(); n],
+            vec![f64::NEG_INFINITY; n],
+        )
+        .unwrap();
+        let r = render_exact_bodies(&[&body], o).unwrap();
+        let m = r.orthographic_projection.unwrap();
+        assert_eq!(
+            m["renderer_world_origin_m"],
+            serde_json::json!([100., 200., 300.])
+        );
+        let panels = m["panels"].as_array().unwrap();
+        assert_eq!(panels.len(), 4);
+        for (index, name, eye, right, up) in [
+            (1, "front", [0., -1., 0.], [1., 0., 0.], [0., 0., 1.]),
+            (2, "right", [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]),
+            (3, "top", [0., 0., 1.], [1., 0., 0.], [0., 1., 0.]),
+        ] {
+            let p = &panels[index];
+            assert_eq!(p["view"], name);
+            assert_eq!(p["toward_viewer"], serde_json::json!(eye));
+            assert_eq!(p["screen_right"], serde_json::json!(right));
+            assert_eq!(p["screen_up"], serde_json::json!(up));
+            let rect: [u32; 4] = serde_json::from_value(p["rect_px"].clone()).unwrap();
+            let mid: [f64; 2] = serde_json::from_value(p["fit_center_rebased_m"].clone()).unwrap();
+            let scale = p["pixels_per_m"].as_f64().unwrap();
+            // Receipt-only projection of asymmetric world-space samples:
+            // test both near-edge interior and exterior, not just fit centre.
+            let origin: [f64; 3] =
+                serde_json::from_value(m["renderer_world_origin_m"].clone()).unwrap();
+            let pixel = |world: [f64; 3]| {
+                let d = std::array::from_fn::<_, 3, _>(|i| world[i] - origin[i]);
+                let dot = |v: [f64; 3]| d.iter().zip(v).map(|(a, b)| a * b).sum::<f64>();
+                let x = rect[0] + (f64::from(rect[2]) * 0.5 + (dot(right) - mid[0]) * scale) as u32;
+                let y = rect[1] + (f64::from(rect[3]) * 0.5 - (dot(up) - mid[1]) * scale) as u32;
+                frame[(y * o.width + x) as usize]
+            };
+            let outside = match name {
+                "front" | "top" => [99.8, 201., 302.],
+                _ => [104., 199.8, 302.],
+            };
+            assert_ne!(pixel([100.5, 200.5, 300.5]), o.background.rgb());
+            assert_ne!(pixel([107.5, 201.5, 303.5]), o.background.rgb());
+            assert_eq!(pixel(outside), o.background.rgb());
+        }
+        let ground = render_exact_bodies(&[&body], options(ExactView::Ground)).unwrap();
+        assert!(ground.camera.is_some());
+        assert!(ground.orthographic_projection.is_none());
     }
 
     #[test]
