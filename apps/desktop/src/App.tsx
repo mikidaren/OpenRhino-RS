@@ -232,6 +232,7 @@ WORLD_TOP_CPLANE
 import type { CPlaneState } from "./viewport/cplane";
 import { DeferredPanel } from "./components/DeferredPanel";
 import { useNativeTomoAIHost } from "./app/useNativeTomoAIHost";
+import { useDwgFloorUnderlays } from "./app/useDwgFloorUnderlays";
 import { NativeTomoAIPanel, useNativeTomoAI } from "./components/NativeTomoAIPanel";
 import type { TomoAIPromptSignal } from "./components/TomoAIPanel";
 import { createImportedDrawingSheetSession } from "./ai/importedDrawingSheetSession";
@@ -3087,7 +3088,7 @@ export default function App() {
       const next = [...referenceImagesRef.current, image];
       const valid = sanitizeReferenceImages(next);
       if (valid?.length !== next.length) {
-        throw new Error(lang === "zh-CN" ? "每个工程最多 8 张、总计 24 MiB。请移除旧图或缩小图片。" : "A project can hold up to 8 images and 24 MiB total. Remove or downsize images.");
+        throw new Error(lang === "zh-CN" ? "每个工程最多 32 张、总计 24 MiB。请移除旧图或缩小图片。" : "A project can hold up to 32 images and 24 MiB total. Remove or downsize images.");
       }
       commit({referenceImages:next});
       openReferenceImages();
@@ -4200,6 +4201,7 @@ export default function App() {
   const applyNativeAi=useCallback(async(id:string,source:{documentId:string;revision:number;selectionIds:string[];selectionVersion?:number;planeVersion?:number})=>{const owner=exactV2.active();if(!owner)throw Error("Native owner unavailable");const result=await owner.controller.applyTomoAi(source,id,source.selectionIds);if(result.kind!=="published")throw Error("Native edit not published");},[exactV2]);
   const readAiPlaneVersion=useCallback(()=>cplaneRef.version,[cplaneRef]);
   const nativeAiHost=useNativeTomoAIHost(isTauri,documentStore.getKernelReadProjectionV2,exactPicks,ensureAiBlank,applyNativeAi,readAiPlaneVersion);
+  const floorUnderlays=useDwgFloorUnderlays(aiDocumentSession,referenceImages,()=>referenceImagesRef.current,next=>commit({referenceImages:next},false),image=>focusReferenceInView(image,false),image=>{openReferenceImages();setActiveReferenceId(image.id);});
   const nativeAiConversation=useNativeTomoAI(aiDocumentSession,nativeAiHost.host,nativeAiHost.selectedCount,nativeAiHost.message);
   const tomoAiViewport=useMemo(()=>viewV2&&!viewV2.nativePreview&&nativeAiConversation.viewportGhost?{...viewV2,nativePreview:nativeAiConversation.viewportGhost}:viewV2,[viewV2,nativeAiConversation.viewportGhost]);
   const aiPanelGeneration = useRef({ session: aiDocumentSession, key: 0 });
@@ -5838,7 +5840,7 @@ export default function App() {
         {/* ======================= Right Dock ======================= */}
         {sketchUpTrayVisible && (
           <Suspense fallback={sketchUpTrayFloating ? null : <div className="su-tray-loading-slot" aria-hidden="true" />}>
-            <SketchUpWorkbenchTray tomoai={<NativeTomoAIPanel conversation={nativeAiConversation} language={lang}/>} scenes={<ScenePanel api={scenes}/>} language={lang} options={rhinoOptions} tags={{
+            <SketchUpWorkbenchTray tomoai={<NativeTomoAIPanel conversation={nativeAiConversation} language={lang} floorPort={floorUnderlays}/>} scenes={<ScenePanel api={scenes}/>} language={lang} options={rhinoOptions} tags={{
                 layers:layersForInspector,activeLayer,onSelectActiveLayer:selectActiveLayer,onToggleVisible:name=>{if(!scenes.clearLayer(name))toggleLayerVisible(name);},
                 onToggleLocked:toggleLayerLock,onChangeColor:changeLayerColor,onAddLayer:addLayer,onDeleteLayer:deleteLayer,
                 onSelectLayerObjects:selectLayerObjects,onIsolateLayer:handleIsolateLayer,
@@ -5925,7 +5927,7 @@ export default function App() {
             {rhinoChrome && <RhinoDockResizeHandle side="right" controller={dockWidths.right} language={lang} />}
             <div key={visibleDockTab} className="tomo-dock-scroll" style={{ flex: "1 1 0%", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", padding: "10px 12px 32px" }}>
               {visibleDockTab==="assets"&&<AssetShelf zh={lang==="zh-CN"} w={assets}/>}
-              {visibleDockTab==="tomoai"&&<NativeTomoAIPanel conversation={nativeAiConversation} language={lang}/>}
+              {visibleDockTab==="tomoai"&&<NativeTomoAIPanel conversation={nativeAiConversation} language={lang} floorPort={floorUnderlays}/>}
               {visibleDockTab==="materials"&&(nativePalette||curveLayerPalette)?<RhinoMaterials api={nativeMaterials} layerOnly={curveLayerPalette} zh={lang==="zh-CN"} render={()=>setDisplayMode("rendered")}/>:
               (visibleDockTab === "properties" || visibleDockTab === "materials") && (
                 <Suspense fallback={null}>
