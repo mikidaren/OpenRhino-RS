@@ -387,6 +387,7 @@ try:
         apply=panel.get_by_role("button",name=re.compile("^(Apply|应用)$"))
         expect(apply).to_be_enabled(timeout=60000);apply.click()
         expect(panel.get_by_text(re.compile("Native append published")).first).to_be_visible(timeout=60000)
+        if progressive_floor:expect(panel.get_by_text(re.compile("All planned floors accepted|已完成全部计划楼层"))).to_be_visible(timeout=30000)
         if professional:
             expect(page.locator(".vp-empty")).to_have_count(0)
             expect(page.locator(".vp-stats span").first).to_contain_text("4 objects" if progressive_floor else "1 objects")
