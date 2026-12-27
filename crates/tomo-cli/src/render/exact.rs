@@ -24,7 +24,7 @@ use tomo_nurbs::brep::v2::{
 const MAX_SIDE: u32 = 4096;
 // Render-specific occurrence budget; other exact CLI tools retain their own limits.
 // Allow larger exact document assemblies without relaxing the independent raster work budgets.
-const MAX_RENDER_ASSEMBLY_BODIES: usize = 2048;
+const MAX_RENDER_ASSEMBLY_BODIES: usize = 4096;
 const MAX_PIXELS: usize = 4_194_304;
 const MAX_BODIES: usize = 64;
 const MAX_TRIANGLES: usize = 100_000;
