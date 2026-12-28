@@ -1473,6 +1473,64 @@ fn factorized_logical_ifc_keeps_two_native_parts_one_guid() {
             .unwrap()
     };
     assert_eq!(graph("imported.json"), graph("restored.json"));
+    let move_batch = json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":rev,"commands":[{"type":"transform_batch","targets":[{"kind":"instance","id":root_arg}],"transform":{"kind":"move","world_displacement":{"x":0.625,"y":-0.375,"z":0.25}}}]});
+    d.write("move.json", serde_json::to_vec(&move_batch).unwrap());
+    ok(d.run(&[
+        "kernel",
+        "apply",
+        "--checkpoint-in",
+        "imported.json",
+        "--commands",
+        "move.json",
+        "--checkpoint-out",
+        "moved.json",
+    ]));
+    let moved_checkpoint = d.read("moved.json");
+    let reexport = ok(d.run(&[
+        "ifc",
+        "factorized-reexport",
+        "factorized-bundle.json",
+        "--checkpoint",
+        "moved.json",
+        "--out",
+        "moved.ifc",
+    ]));
+    assert_eq!(reexport["current_native_geometry_exported"], true);
+    assert_eq!(reexport["native_revision"], rev + 1);
+    assert_eq!(reexport["original_spf_replayed_as_output"], false);
+    assert_ne!(d.read("moved.ifc"), original_ifc);
+    let reopened = ok(d.run(&[
+        "ifc",
+        "import-factorized",
+        "moved.ifc",
+        "--out",
+        "moved-bundle.json",
+    ]));
+    let q = &reopened["source_product_bindings"][0];
+    assert_eq!(q["global_id"], p["global_id"]);
+    assert_eq!(q["storey_uuid"], p["storey_uuid"]);
+    assert_eq!(q["parts"].as_array().unwrap().len(), 2);
+    // Generic test's factors all use the same axis basis. Compare actual
+    // source-vs-edited translations, not merely the changed revision.
+    let origin = |part: &Value, axis: &str| {
+        part["ordered_factors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["origin"][axis].as_f64().unwrap())
+            .sum::<f64>()
+    };
+    for (before, after) in p["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(q["parts"].as_array().unwrap())
+    {
+        for (axis, delta) in [("x", 0.625), ("y", -0.375), ("z", 0.25)] {
+            assert!((origin(after, axis) - origin(before, axis) - delta).abs() < 1e-12);
+        }
+    }
+    assert_eq!(d.read("moved.json"), moved_checkpoint);
     assert_ne!(graph("imported.json"), graph("removed.json"));
     assert_eq!(d.read("logical.ifc"), original_ifc);
     assert_eq!(d.read("native.json"), original);

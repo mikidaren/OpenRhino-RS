@@ -915,6 +915,20 @@ fn factorized_native_import_preserves_wall_and_auxiliary_opening_relationships()
     )
     .unwrap();
     assert_eq!(cold.document_graph().unwrap().objects.len(), 2);
+    let exchange = reexport_factorized_ifc_document(&actual, &cold).unwrap();
+    let reopened = read_factorized_ifc_document(&exchange).unwrap();
+    assert_eq!(reopened.openings.len(), actual.openings.len());
+    assert!(actual
+        .openings
+        .iter()
+        .all(|p| reopened
+            .openings
+            .iter()
+            .any(|q| p.opening_global_id == q.opening_global_id
+                && p.void_relation_global_id == q.void_relation_global_id
+                && p.fill_relation_global_id == q.fill_relation_global_id
+                && p.host_native_root_id == q.host_native_root_id
+                && p.fill_native_root_id == q.fill_native_root_id)));
     for opening in &actual.openings {
         assert!(!actual
             .products

@@ -817,3 +817,261 @@ pub fn read_factorized_ifc_document(text: &str) -> R<FactorizedIfcDocument> {
         opening_net_proofs,
     })
 }
+
+/// Write a new exchange from a genuinely edited native checkpoint using the
+/// original import's explicit semantic identities. The source SPF is not the
+/// output and is never substituted for current native geometry. This scoped
+/// path preserves the same logical roots and part identities, rejects unmapped
+/// new/deleted parts, and re-proves original net-wall apertures before linking.
+pub fn reexport_factorized_ifc_document(
+    source: &FactorizedIfcDocument,
+    session: &KernelSessionV2,
+) -> R<String> {
+    let graph = session
+        .document_graph()
+        .ok_or_else(unsupported_factorized)?;
+    if !graph.source_omissions.is_empty()
+        || graph.metres_per_unit != 1.
+        || session.entities().next().is_some()
+    {
+        return Err(Ifc4Error::Unsupported(
+            "factorized re-export requires complete mapped native material",
+        ));
+    }
+    let original =
+        KernelSessionV2::import_checkpoint_json("ifc-reexport-source", &source.checkpoint)
+            .map_err(|_| bad())?;
+    let original_graph = original.document_graph().ok_or_else(bad)?;
+    if graph.layers != original_graph.layers
+        || graph.materials != original_graph.materials
+        || graph.groups != original_graph.groups
+    {
+        return Err(Ifc4Error::Unsupported(
+            "factorized re-export requires unchanged source storey and material bindings",
+        ));
+    }
+    let expected_roots = source
+        .products
+        .iter()
+        .map(|p| &p.native_root_id)
+        .collect::<BTreeSet<_>>();
+    let actual_roots = graph
+        .instances
+        .iter()
+        .filter(|i| i.owner == DocumentOwnerV2::Model)
+        .map(|i| &i.id)
+        .collect::<BTreeSet<_>>();
+    if expected_roots != actual_roots
+        || graph
+            .objects
+            .iter()
+            .any(|o| o.owner == DocumentOwnerV2::Model)
+    {
+        return Err(Ifc4Error::Unsupported(
+            "factorized re-export needs explicit mapping for added or deleted products",
+        ));
+    }
+    let mut model = source.semantic_source_model.clone();
+    let original_products = std::mem::take(&mut model.occurrences);
+    let mut factors = Ifc4FactorManifest::new();
+    let mut parts = Vec::new();
+    let mut groups = Vec::new();
+    let mut profiles = Vec::new();
+    let objects = graph
+        .objects
+        .iter()
+        .map(|o| (&o.id, o))
+        .collect::<BTreeMap<_, _>>();
+    let frame = |m: [[f64; 4]; 4]| -> R<Plane> {
+        let col = |i| Vec3::new(m[0][i], m[1][i], m[2][i]);
+        let p = Plane {
+            origin: col(3),
+            x_axis: col(0),
+            y_axis: col(1),
+            normal: col(2),
+        };
+        if m[3] != [0., 0., 0., 1.] {
+            return Err(unsupported_factorized());
+        }
+        checked_frame(p)?;
+        Ok(p)
+    };
+    // Identity factors have no geometric effect. Eliminating only exact
+    // identities prevents unnecessary chain growth across repeated exchange.
+    let compact = |mut chain: Vec<Plane>| {
+        chain.retain(|p| *p != Plane::xy());
+        if chain.is_empty() {
+            chain.push(Plane::xy());
+        }
+        chain
+    };
+    for p in &source.products {
+        let source_product = original_products
+            .iter()
+            .find(|o| o.uuid == p.native_root_id.0)
+            .ok_or_else(bad)?;
+        let storey = model
+            .spatial
+            .iter()
+            .find(|s| s.id == source_product.storey_id)
+            .ok_or_else(bad)?;
+        let leaves = session
+            .resolve_document_occurrence_factors(&p.native_root_id, 4096)
+            .map_err(|_| unsupported_factorized())?;
+        if leaves.len() != p.parts.len() {
+            return Err(Ifc4Error::Unsupported(
+                "factorized re-export needs explicit mapping for changed native parts",
+            ));
+        }
+        let mut logical = Ifc4LogicalProduct {
+            uuid: p.native_root_id.0.clone(),
+            body_ids: Vec::new(),
+        };
+        let mut used = BTreeSet::new();
+        for (i, part) in p.parts.iter().enumerate() {
+            let leaf = leaves
+                .iter()
+                .find(|l| {
+                    l.instance_path == part.native_instance_path
+                        && l.object_id == part.native_object_id
+                        && l.entity_id.0 == part.native_body_id.0
+                })
+                .ok_or(Ifc4Error::Unsupported(
+                    "factorized re-export native occurrence identity changed",
+                ))?;
+            if !used.insert(&leaf.instance_path)
+                || leaf.orientation_reversed
+                || leaf.material.is_some()
+            {
+                return Err(unsupported_factorized());
+            }
+            let obj = objects.get(&leaf.object_id).ok_or_else(bad)?;
+            let DocumentGeometryV2::DefinitionEntity {
+                entity: KernelEntityV2::Body { body },
+            } = &obj.geometry
+            else {
+                return Err(unsupported_factorized());
+            };
+            let id = BodyId(format!("ifc-reexport:{}:{i}", p.native_root_id.0));
+            let mut chain = leaf
+                .instance_metre_transforms
+                .iter()
+                .copied()
+                .map(frame)
+                .collect::<R<Vec<_>>>()?;
+            chain.push(frame(leaf.geometry_to_definition)?);
+            factors.insert(id.clone(), compact(chain));
+            let mut b = body.clone();
+            b.id = id.clone();
+            b.placement = RigidPlacement::try_from(storey.world_frame)
+                .map_err(|_| unsupported_factorized())?;
+            let mut o = source_product.clone();
+            o.body_id = id.clone();
+            o.uuid = key("ifc-factorized-reexport-part", &id.0);
+            if i != 0 {
+                o.containment_uuid = key("ifc-factorized-reexport-containment", &id.0);
+            }
+            model.occurrences.push(o);
+            profiles.push(Ifc4ProfileBinding {
+                body_id: id.clone(),
+                profile: Ifc4OccurrenceProfile::PlanarFacets,
+            });
+            logical.body_ids.push(id);
+            parts.push(b);
+        }
+        groups.push(logical);
+    }
+    let mut logical_openings = Vec::new();
+    for opening in &source.openings {
+        let host = original_products
+            .iter()
+            .find(|o| o.uuid == opening.host_native_root_id.0)
+            .ok_or_else(bad)?;
+        let storey = model
+            .spatial
+            .iter()
+            .find(|s| s.id == host.storey_id)
+            .ok_or_else(bad)?;
+        let opening_uuid = uuid(&V::String(opening.opening_global_id.clone()))?;
+        let id = BodyId(format!("ifc-reexport-cutter:{opening_uuid}"));
+        let mut cutter = opening.native_cutter.clone();
+        cutter.id = id.clone();
+        cutter.placement =
+            RigidPlacement::try_from(storey.world_frame).map_err(|_| unsupported_factorized())?;
+        factors.insert(
+            id.clone(),
+            compact(opening.original_ordered_factors.clone()),
+        );
+        let mut o = host.clone();
+        o.body_id = id.clone();
+        o.uuid = key("ifc-factorized-reexport-cutter", &id.0);
+        o.containment_uuid = key("ifc-factorized-reexport-cutter-containment", &id.0);
+        o.name = "Opening".into();
+        o.class = Ifc4ElementClass::BuildingElementProxy;
+        model.occurrences.push(o);
+        profiles.push(Ifc4ProfileBinding {
+            body_id: id.clone(),
+            profile: Ifc4OccurrenceProfile::PlanarFacets,
+        });
+        parts.push(cutter);
+        logical_openings.push(Ifc4LogicalOpening {
+            uuid: opening_uuid,
+            cutter_body_id: id,
+            host_product_uuid: opening.host_native_root_id.0.clone(),
+            void_relation_uuid: uuid(&V::String(opening.void_relation_global_id.clone()))?,
+            filling_product_uuid: opening.fill_native_root_id.as_ref().map(|x| x.0.clone()),
+            fill_relation_uuid: opening
+                .fill_relation_global_id
+                .as_ref()
+                .map(|u| uuid(&V::String(u.clone())))
+                .transpose()?,
+        });
+    }
+    let refs = parts.iter().collect::<Vec<_>>();
+    verify_logical_net_openings(&refs,&factors,&groups,&logical_openings).map_err(|_|Ifc4Error::Unsupported("edited host/filling no longer proves the original source opening; update its relationship before exchange"))?;
+    let local = write_ifc4_mixed(&model, &refs, &profiles, &[])?;
+    let (text, count) = compose_factorized_logical_exchange_with_openings(
+        &local,
+        &model,
+        &factors,
+        &groups,
+        &logical_openings,
+    )?;
+    let cold = read_factorized_ifc_document(&text)?;
+    if count != source.products.len()
+        || cold.products.len() != count
+        || cold.leaf_body_count + source.openings.len() != parts.len()
+        || cold.openings.len() != source.openings.len()
+    {
+        return Err(bad());
+    }
+    for p in &source.products {
+        let q = cold
+            .products
+            .iter()
+            .find(|q| q.global_id == p.global_id)
+            .ok_or_else(bad)?;
+        if p.class != q.class
+            || p.storey_uuid != q.storey_uuid
+            || p.storey_elevation_m != q.storey_elevation_m
+            || p.parts.len() != q.parts.len()
+        {
+            return Err(bad());
+        }
+    }
+    for o in &source.openings {
+        let q = cold
+            .openings
+            .iter()
+            .find(|q| q.opening_global_id == o.opening_global_id)
+            .ok_or_else(bad)?;
+        if o.host_native_root_id != q.host_native_root_id
+            || o.fill_native_root_id != q.fill_native_root_id
+            || o.void_relation_global_id != q.void_relation_global_id
+            || o.fill_relation_global_id != q.fill_relation_global_id
+        {
+            return Err(bad());
+        }
+    }
+    Ok(text)
+}

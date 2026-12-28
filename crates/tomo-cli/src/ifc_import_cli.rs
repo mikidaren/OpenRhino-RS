@@ -504,6 +504,29 @@ fn verify_checkpoint(input: &Path, checkpoint: &Path) -> CliResult<Value> {
 }
 
 pub(crate) fn run(args: &[String]) -> CliResult<Value> {
+    if let [action,input,checkpoint_flag,checkpoint,out_flag,out] = args {
+        if action=="factorized-reexport" && checkpoint_flag=="--checkpoint" && out_flag=="--out" {
+            let input=Path::new(input);
+            let checkpoint=Path::new(checkpoint);
+            if crate::scene::extension(input)!="json" || crate::scene::extension(checkpoint)!="json" {
+                return Err("factorized IFC re-export requires original import bundle and current native checkpoint".into());
+            }
+            let output=output_path(out,"ifc")?;
+            let bundle=read_import_bundle(input)?;
+            if bundle["schema"]!="tomo.ifc-factorized-import/1" || bundle["source_format"]!="IFC4" {
+                return Err("expected explicit factorized native import bundle".into());
+            }
+            let original=bundle["source_spf"].as_str().ok_or("missing original IFC SPF")?;
+            let admitted=tomo_cad::ifc4::read_factorized_ifc_document(original).map_err(|e|e.to_string())?;
+            if serde_json::to_value(&admitted).map_err(|e|e.to_string())?!=bundle["native"] {
+                return Err("factorized IFC original source and native binding differ".into());
+            }
+            let current=crate::exact_io::load_selected_checkpoint(checkpoint)?;
+            let text=tomo_cad::ifc4::reexport_factorized_ifc_document(&admitted,&current).map_err(|e|e.to_string())?;
+            publish_new(output,text.as_bytes())?;
+            return Ok(json!({"ok":true,"command":"ifc factorized-reexport","out":output,"native_revision":current.revision(),"logical_product_count":admitted.products.len(),"actual_native_part_count":admitted.products.iter().map(|p|p.parts.len()).sum::<usize>(),"verified_opening_count":admitted.openings.len(),"current_native_geometry_exported":true,"source_product_guids_retained":true,"source_storeys_retained":true,"native_factorized_cold_verified":true,"opening_relationships_reproved":true,"original_spf_replayed_as_output":false}));
+        }
+    }
     let [action, input, flag, out] = args else {
         return Err("usage: tomo3d ifc import <source.ifc> --out <new-bundle.json>; tomo3d ifc import-factorized <source.ifc> --out <new-bundle.json>; tomo3d ifc factorized-checkpoint <bundle.json> --out <new-checkpoint.json>; tomo3d ifc checkpoint <bundle.json> --out <new-checkpoint.json>; tomo3d ifc verify-checkpoint <bundle.json> --checkpoint <checkpoint.json>; tomo3d ifc re-export <bundle.json> --out <new.ifc>".into());
     };

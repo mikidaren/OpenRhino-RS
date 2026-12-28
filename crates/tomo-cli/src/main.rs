@@ -186,6 +186,7 @@ fn help_text() -> &'static str {
        tomo3d ifc import <source.ifc> --out <new-bundle.json>\n\
        tomo3d ifc import-factorized <source.ifc> --out <new-bundle.json>\n\
        tomo3d ifc factorized-checkpoint <bundle.json> --out <new-checkpoint.json>\n\
+       tomo3d ifc factorized-reexport <bundle.json> --checkpoint <current-checkpoint.json> --out <new.ifc>\n\
        tomo3d ifc checkpoint <bundle.json> --out <new-checkpoint.json>\n\
        tomo3d ifc verify-checkpoint <bundle.json> --checkpoint <checkpoint.json>\n\
        tomo3d ifc re-export <bundle.json> --out <new.ifc>\n\
