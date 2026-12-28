@@ -138,3 +138,24 @@ fn pack3_remove_new_line_knot_recovers_exact_source_and_weighted_remove_keeps_cl
     assert!(periodic_stride(&smaller).is_some());
     assert!(smaller.start_point().distance(smaller.end_point()) < 1e-9);
 }
+
+#[test]
+fn picked_insert_preserves_periodic_curve_aliases_at_each_side_of_the_seam() {
+    let before = fixture(true);
+    let (a,b) = before.domain();
+    for fraction in [0.03, 0.37, 0.97] {
+        let u = a + fraction * (b-a);
+        let point = before.evaluate(u) + Vec3::new(0.012, -0.016, 0.014);
+        let after = edit(&before, ControlEditActionV2::InsertPicked { direction: ControlDirectionV2::U, point });
+        assert_eq!(after.domain(), before.domain());
+        assert_eq!(after.control_points.len(), before.control_points.len()+1);
+        assert!(after.control_points.iter().any(|c| c.pos==point));
+        let stride=periodic_stride(&after).expect("picked edit retains the canonical periodic lattice");
+        assert_eq!(&after.control_points[..after.degree], &after.control_points[stride..]);
+        assert!(after.start_point().distance(after.end_point())<1e-9);
+        assert!((0..25).any(|j| {
+            let t=a+(b-a)*j as f64/24.;
+            before.evaluate(t).distance(after.evaluate(t))>1e-4
+        }));
+    }
+}

@@ -11,6 +11,9 @@ use crate::{
 };
 use tomo_geom::Vec3;
 
+#[path = "native_picked_control_insert.rs"]
+pub(super) mod picked_insert;
+
 type R<T> = Result<T, BrepV2Error>;
 fn invalid(reason: impl Into<String>) -> BrepV2Error {
     BrepV2Error::InvalidParameter {
@@ -240,8 +243,12 @@ fn insert(c: &NurbsCurve, fraction: f64) -> R<NurbsCurve> {
         return Err(invalid("pick a knot inside the curve"));
     }
     let (a, b) = c.domain();
+    insert_at(c, (b - a).mul_add(fraction, a))
+}
+
+fn insert_at(c: &NurbsCurve, u: f64) -> R<NurbsCurve> {
+    let (a, b) = c.domain();
     let period = b - a;
-    let u = period.mul_add(fraction, a);
     if let Some(m) = periodic_stride(c) {
         let p = c.degree;
         let n = 3 * m + p;
@@ -458,6 +465,17 @@ pub(super) fn edit_curve(input: &Curve3D, action: &ControlEditActionV2) -> R<Cur
             direction: ControlDirectionV2::U,
             parameter,
         } => insert(&curve, *parameter)?,
+        ControlEditActionV2::InsertPicked { direction: ControlDirectionV2::U, point } => {
+            let (u, _, _) = curve.closest_param(*point);
+            let multiplicity = picked_insert::station(&curve, u)?;
+            let refined = if periodic_stride(&curve).is_some() {
+                insert_at(&curve, u)?
+            } else {
+                refine_control_line(&curve, u)?
+            };
+            let index = picked_insert::curve_index(&refined, u, multiplicity);
+            move_controls(&refined, &[ControlPointEditV2 { index, point: *point }], false)?
+        }
         ControlEditActionV2::Remove {
             direction: ControlDirectionV2::U,
             index,

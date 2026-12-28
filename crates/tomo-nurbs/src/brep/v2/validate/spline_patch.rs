@@ -1,6 +1,9 @@
 //! Exact validation subproof; extracted without geometric changes.
 use super::*;
 
+#[path = "weighted_ruled_spans.rs"]
+mod weighted_ruled_spans;
+
 // A rigorous finite subset of genuine NURBS: clamped, positive-weight
 // rational bilinear patches. No corner triangulation or tessellation.
 pub(super) fn check_homogeneous(p: &crate::ControlPoint, f: &Face) -> Check<()> {
@@ -226,6 +229,11 @@ pub(super) fn rational_patch(b: &BrepBodyV2, a: &Links, fi: usize, t: f64) -> Ch
         && s.control_points.iter().any(|p| p.weight != 1.);
     if (s.degree_u, s.num_u, s.degree_v, s.num_v) == (1, 2, 1, 2) {
         regular_bilinear(f, bilinear_controls(f, s)?, t)?
+    } else if s.degree_v == 1 && weighted_open && s.num_u > s.degree_u + 1 {
+        let rails = (0..s.num_v).map(|j| crate::brep::surface_u_curve(s,j)).collect::<Vec<_>>();
+        if !weighted_ruled_spans::certifies(&rails, &s.knots_v, t) {
+            return Err(unsupported("NURBS patch requires a global regularity proof"));
+        }
     } else if (s.degree_v, s.num_v) == (1, 2) {
         super::super::sweep_extrude::validate_ruled_sections(&us[0], &us[1], t)?
     } else if (s.degree_u, s.num_u, s.degree_v, s.num_v) == (1, 2, 2, 3)
