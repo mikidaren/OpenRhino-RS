@@ -422,6 +422,17 @@ fn explode_entity(
         )),
     }
 }
+/// The graph is the private transaction candidate; the session validates
+/// and publishes the completed assembly exactly once.
+pub(super) fn prepare_block_assembly(
+    session: &KernelSessionV2,
+    graph: &mut DocumentGraphV2,
+    blocks: Vec<BlockAssemblyEntryV2>,
+    groups: Vec<DocumentGroupV2>,
+) -> Result<BlockGeometryDelta> {
+    assemble_blocks::stage(session, graph, blocks, groups)
+}
+
 pub(super) fn prepare_block_edit(
     session: &KernelSessionV2,
     graph: &mut DocumentGraphV2,
@@ -543,6 +554,7 @@ pub(super) fn prepare_block_edit(
         }
         BlockEditV2::AssembleBlocks { blocks, groups } => {
             delta = assemble_blocks::stage(session, &mut candidate, blocks, groups)?;
+            session.check_document_id_reservation(&candidate)?;
         }
         BlockEditV2::Insert { instance } => {
             if instance.owner != DocumentOwnerV2::Model
