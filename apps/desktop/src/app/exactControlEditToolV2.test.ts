@@ -15,7 +15,7 @@ const settle=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
 function fixture(targets:readonly {entity:string;face?:string}[]=[{entity:"curve"}],lattices=[row],autoDraw=true,memory=createSetPtMemoryV2()){
   let current=view,session:InteractiveSessionState|null=null;
   const ports={view:()=>current,targets:()=>targets,read:vi.fn(async()=>lattices),
-    peek:vi.fn(async (lease:KernelReadProjectionV2,_command:unknown):Promise<M2Ghost>=>({lease,bodies:[],curves:[{
+    peek:vi.fn(async (lease:KernelReadProjectionV2,_command:unknown):Promise<M2Ghost|undefined>=>({lease,bodies:[],curves:[{
       entityId:"curve",representation:"nurbs_polyline",positions:[[0,0,0],[1,1,0]],
       placement:{origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}},
     }],points:[]})),
@@ -67,21 +67,22 @@ describe("native control edit workflow",()=>{
     expect(ports.peek).toHaveBeenCalledOnce();expect(ports.execute).toHaveBeenCalledOnce();
     expect(ports.paint.mock.calls.filter(([frame])=>frame)).toHaveLength(1);
   });
-  it("accepts one Enter after a temporarily offscreen preview becomes visible",async()=>{
+  it("applies one Enter after a certified offscreen preview has a real draw opportunity",async()=>{
     const {tool,ports}=fixture(undefined,undefined,false);tool.start("PointsOn","","m");await settle();
     const b=tool.binding()!;b.select([b.grips[1].key],"replace");
     tool.text("Delta=0.2,0,0");await settle();ports.paint.mock.lastCall![0]!.frameUnavailable!();
     ports.session()?.exactDocumentFinish?.();await settle();
-    const confirm=ports.paint.mock.lastCall![0]!;confirm.frameUnavailable!();await settle();
-    expect(ports.report).toHaveBeenLastCalledWith("info","Bring the control edit preview into view or press Esc.");
+    const confirm=ports.paint.mock.lastCall![0]!;
     expect(ports.execute).not.toHaveBeenCalled();
-    confirm.rendered!();await settle();expect(ports.execute).toHaveBeenCalledOnce();
+    confirm.frameUnavailable!();await settle();
+    expect(ports.execute).toHaveBeenCalledOnce();
+    expect(ports.execute.mock.lastCall![1]).toEqual(ports.peek.mock.lastCall![1]);
   });
   it("cancels an undrawn pointer-up preview on Escape without writing or blocking the next grip session",async()=>{
     const {tool,ports}=fixture(undefined,undefined,false);tool.start("PointsOn","","m");await settle();
     const b=tool.binding()!;b.begin(b.grips[1].key)!.finish([.3,0,0]);await settle();
-    const frame=ports.paint.mock.lastCall![0]!;frame.frameUnavailable!();await settle();
-    ports.session()?.exactDocumentCancel?.();await settle();frame.rendered!();await settle();
+    const frame=ports.paint.mock.lastCall![0]!;
+    ports.session()?.exactDocumentCancel?.();await settle();frame.frameUnavailable!();frame.rendered!();await settle();
     expect(ports.execute).not.toHaveBeenCalled();expect(ports.paint).toHaveBeenLastCalledWith(undefined);
     tool.start("PointsOn","","m");await settle();const next=tool.binding()!;
     next.begin(next.grips[2].key)!.finish([0,0,.2]);await settle();ports.paint.mock.lastCall![0]!.rendered!();
@@ -262,5 +263,35 @@ describe("native control edit workflow",()=>{
     expect(f.ports.execute.mock.lastCall?.[1]).toMatchObject({edits:[{
       indices:[1],axes:[true,false,false],world_point:{x:7,y:8,z:9},
     }]});
+  });
+  it("uses the current construction-plane normal when rotating selected F10 points",async()=>{
+    const top={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+    const front={...top,y_axis:{x:0,y:0,z:1},normal:{x:0,y:-1,z:0}};
+    const f=fixture(undefined,undefined,false);
+    let current=top;
+    f.tool.start("PointsOn","","m",top.normal,()=>current);await settle();
+    const b=f.tool.binding()!;
+    b.select([b.grips[0].key,b.grips[1].key],"replace");
+    current=front;
+    f.tool.text("Rotate=90");await settle();
+    const command=f.ports.peek.mock.lastCall?.[1];
+    expect(command).toMatchObject({edits:[{target:{entity:"curve"},action:{operation:"move",points:[
+      {index:0,point:{x:expect.closeTo(1),y:.23,z:expect.closeTo(0)}},
+      {index:1,point:{x:expect.closeTo(0),y:.23,z:expect.closeTo(1)}},
+    ]}}]});
+    f.tool.finish();await settle();expect(f.ports.execute).not.toHaveBeenCalled();
+    f.ports.paint.mock.lastCall?.[0]?.rendered?.();await settle();
+    expect(f.ports.execute.mock.calls).toEqual([[view,command]]);
+  });
+  it("does not write a grip move that native preview rejected",async()=>{
+    const f=fixture();f.ports.peek.mockResolvedValue(undefined);
+    f.tool.start("PointsOn","","m");await settle();
+    const b=f.tool.binding()!;
+    b.select([b.grips[1].key],"replace");
+    f.tool.text("Delta=1,2,3");await settle();
+    f.tool.finish();await settle();
+    expect(f.ports.peek).toHaveBeenCalled();
+    expect(f.ports.execute).not.toHaveBeenCalled();
+    expect(f.ports.report).toHaveBeenLastCalledWith("info","The control edit cannot be previewed. Adjust the point and retry.");
   });
 });
