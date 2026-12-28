@@ -26,9 +26,10 @@ fn units(s: &str) -> CliResult<ExactDxfUnitPolicy> {
         _ => return Err("units must be declared|mm|cm|m|in|ft".into()),
     })
 }
-// The exact DXF profile already admits up to 32 MiB; retain its separate
-// record/geometry bounds and do not enlarge ordinary diagnostic JSON.
-const MAX_DXF_INSPECTION_SOURCE_BYTES: usize = 32 * 1024 * 1024;
+// Match the native source profile without widening ordinary diagnostic JSON,
+// strict checkpoint serialization or the legacy small source-audit route.
+const MAX_DXF_INSPECTION_SOURCE_BYTES: usize =
+    tomo_cad::exact_dxf_profile::MAX_EXACT_DXF_SOURCE_BYTES;
 
 pub(crate) fn inspect(args: &[String]) -> CliResult<Value> {
     let a = ToolArgs::new(

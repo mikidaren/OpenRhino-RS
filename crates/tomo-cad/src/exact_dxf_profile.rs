@@ -12,8 +12,11 @@ pub mod label_locator;
 use dxfinsert::AffineInsert as Pose;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
-const CAP: usize = 200_000;
-const BYTES: usize = 32 * 1024 * 1024;
+// Shared bounded native source-inspection capacity. The local paged carrier
+// retains all rows; individual response/strict checkpoint limits are separate.
+const CAP: usize = 400_000;
+pub const MAX_EXACT_DXF_SOURCE_BYTES: usize = 64 * 1024 * 1024;
+const BYTES: usize = MAX_EXACT_DXF_SOURCE_BYTES;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ExactDxfProfileError {
