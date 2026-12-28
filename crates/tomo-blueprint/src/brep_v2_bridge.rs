@@ -1636,6 +1636,34 @@ fn local_axes(body: &BrepBodyV2) -> Result<[(usize, f64); 3]> {
     Ok([axis(f.x_axis)?, axis(f.y_axis)?, axis(f.normal)?])
 }
 
+fn mirror_in_world(body: &BrepBodyV2, origin: Vec3, normal: Vec3) -> Result<BrepBodyV2> {
+    use tomo_nurbs::brep::v2::transform::{mirror_body, TransformAxis};
+    // Preserve the existing, exactly representable local reflection when it fits.
+    if let Some((world, _)) = cardinal(normal) {
+        let local = || -> Result<_> {
+            let axes = local_axes(body)?;
+            let axis = axes.iter().position(|(i, _)| *i == world)
+                .ok_or_else(|| unsupported_op("blueprint_mirror", "no matching local mirror axis"))?;
+            let coordinate = axes[axis].1 * exact_sub(
+                components(origin)[world], components(body.placement.frame().origin)[world],
+            )?;
+            Ok(mirror_body(body, [TransformAxis::X, TransformAxis::Y, TransformAxis::Z][axis], coordinate, 1e-9)?.body)
+        };
+        if let Ok(after) = local() {
+            return Ok(after);
+        }
+    }
+    // A plane normal encodes direction, not magnitude. Rescale before the
+    // native Mirror normalizes it, including finite very small normals.
+    let magnitude = normal.x.abs().max(normal.y.abs()).max(normal.z.abs());
+    let normal = if magnitude > 0. {
+        Vec3::new(normal.x / magnitude, normal.y / magnitude, normal.z / magnitude)
+    } else {
+        normal
+    };
+    Ok(body.mirrored_in_world(origin, normal)?)
+}
+
 fn scale_in_world(body: &BrepBodyV2, pivot: Vec3, factors: Vec3, tol: f64) -> Result<BrepBodyV2> {
     use tomo_nurbs::brep::v2::transform::{affine_scale_body, scale_3d};
     if factors == Vec3::new(1., 1., 1.) {
@@ -1851,7 +1879,7 @@ impl Resolution<'_> {
     fn composite(&mut self, n: &NodeInstance, id: &BodyId) -> Result<Option<BrepBodyV2>> {
         use tomo_nurbs::brep::v2::{
             boolean::ops::BooleanOpV2,
-            transform::{self, TransformAxis},
+            transform,
         };
         let mut body = match n.kind.as_str() {
             "solid.boolean_union" | "solid.boolean_difference" | "solid.boolean_intersection" => {
@@ -1886,31 +1914,11 @@ impl Resolution<'_> {
                 let body = self.operand_body(n, "geometry")?;
                 args.apply(&n.id, 0, &body)?
             }
-            "transform.mirror" => {
-                let b = self.operand_body(n, "geometry")?;
-                let (w, _) = cardinal(self.point(n, "normal")?).ok_or_else(|| {
-                    unsupported_op(
-                        "blueprint_mirror",
-                        "expected cardinal mirror plane in world coordinates",
-                    )
-                })?;
-                let axes = local_axes(&b)?;
-                let local = axes
-                    .iter()
-                    .position(|(i, _)| *i == w)
-                    .ok_or_else(|| bad(&n.id, "invalid local axes"))?;
-                let local_coord = axes[local].1
-                    * exact_sub(
-                        components(self.point(n, "origin")?)[w],
-                        components(b.placement.frame().origin)[w],
-                    )?;
-                transform::mirror_body(
-                    &b,
-                    [TransformAxis::X, TransformAxis::Y, TransformAxis::Z][local],
-                    local_coord,
-                    1e-9,
-                )?.body
-            }
+            "transform.mirror" => mirror_in_world(
+                &self.operand_body(n, "geometry")?,
+                self.point(n, "origin")?,
+                self.point(n, "normal")?,
+            )?,
             "transform.orient"=>{
                 let b=self.operand_body(n,"geometry")?;
                 let tilt=self.finite_scalar(n,"tilt_deg")?.to_radians();
