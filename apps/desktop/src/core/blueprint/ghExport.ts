@@ -55,6 +55,8 @@ function ghComponent(name: string, nickname: string): { name: string; nickname: 
 }
 
 const GH_NUMBER = { name: "Number", nickname: "Num", guid: "3e8ca6be-fda8-4aaf-b5c0-3c54c8bb7312" };
+// Stock Pt is a standalone parameter, not the three-input Point component.
+const GH_POINT = { name: "Point", nickname: "Pt", guid: "fbac3e32-f100-4292-8692-77240a42fd1a" };
 const isNumberParameter = (kind: string) => kind === "input.float_literal" || kind === "input.float_list";
 
 // Stock port names and order from GH_IO's Construct/Deconstruct Domain
@@ -101,12 +103,16 @@ const UNIT_COMPONENTS = [
   { axis: "z", name: "Unit Z", nickname: "Z", guid: "9103c240-a6a9-4223-9b42-dbd19bf38e2b" },
 ] as const;
 
-type PointExport = { unresolved: boolean; unit?: (typeof UNIT_COMPONENTS)[number] };
+type PointExport = {
+  unresolved: boolean;
+  unit?: (typeof UNIT_COMPONENTS)[number];
+  standalone?: Extract<PinValue, { kind: "Vec3" }>;
+};
 const coordinateScalar = (value: PinValue | undefined) =>
   (value?.kind === "Float" || value?.kind === "Int") && Number.isFinite(value.value);
 
 function planPoint(node: NodeInstance, active: ReadonlySet<string>): PointExport {
-  const unit = UNIT_COMPONENTS.find(component => component.name === node.label);
+  const unit = node.kind === "math.make_vec3" ? UNIT_COMPONENTS.find(component => component.name === node.label) : undefined;
   const factorAxes = unit ? [unit.axis] : POINT_AXES;
   const unresolved = POINT_AXES.some(axis => !active.has(axis) && node.params[axis] !== undefined &&
     !coordinateScalar(node.params[axis])) ||
@@ -116,6 +122,13 @@ function planPoint(node: NodeInstance, active: ReadonlySet<string>): PointExport
   // authored axis must keep its own editable port, even when its value is zero.
   const singleAxis = unit && !POINT_AXES.some(axis => axis !== unit.axis &&
     (active.has(axis) || node.params[axis] !== undefined));
+  if (node.kind === "input.vec3" && !unresolved && !POINT_AXES.some(axis => active.has(axis))) {
+    const scalar = (axis: (typeof POINT_AXES)[number]) => {
+      const value = node.params[axis];
+      return value?.kind === "Float" || value?.kind === "Int" ? value.value : 0;
+    };
+    return { unresolved, standalone: { kind: "Vec3", value: { x: scalar("x"), y: scalar("y"), z: scalar("z") } } };
+  }
   return { unresolved, unit: !unresolved && singleAxis ? unit : undefined };
 }
 
@@ -129,7 +142,7 @@ export const TOMO3D_TO_GH_COMPONENT: Readonly<Record<string, { name: string; nic
     "math.deconstruct_domain": { name: "Deconstruct Domain", nickname: "DeDomain", guid: "825ea536-aebb-41e9-af32-8baeb2ecb590" },
     "list.domain_range": { name: "Range", nickname: "Range", guid: "9445ca40-cc73-4861-a455-146308676855" },
     "list.length": { name: "List Length", nickname: "Lng", guid: "1817fd29-20ae-4503-b542-f0fb651e67d7" },
-    "input.vec3": ghComponent("Point", "Pt"),
+    "input.vec3": GH_POINT,
     "math.add": ghComponent("Addition", "A+B"),
     "math.sub": ghComponent("Subtraction", "A-B"),
     "math.mul": ghComponent("Multiplication", "A*B"),
@@ -277,7 +290,7 @@ function buildNumberParameterChunk(node: NodeInstance): string {
 
 
 const stockPortGuid = (node: string, kind: string, pin: string, direction: "input" | "output") =>
-  deterministicGuid(`${kind === "math.make_vec3" ? "stock-point" : CURVE_PORTS.has(kind) ? "stock-curve" : "stock-domain"}:${node}:${direction}:${pin}`);
+  deterministicGuid(`${kind === "math.make_vec3" || kind === "input.vec3" ? "stock-point" : CURVE_PORTS.has(kind) ? "stock-curve" : "stock-domain"}:${node}:${direction}:${pin}`);
 const numberText = (n: number) => Object.is(n, -0) ? "-0" : String(n);
 const countItem = (name: string, n: number) =>
   `<item name="${name}" type_name="gh_int32" type_code="3">${n}</item>`;
@@ -308,7 +321,8 @@ function buildStockPort(
   index: number, sources: readonly string[], fallback?: PinValue,
 ): string {
   const value = node.kind === "curve.circle" && pin === "normal" ? fallback : node.params[pin] ?? fallback;
-  const floatPort = node.kind === "math.make_vec3" || (node.kind === "curve.circle" && pin === "radius");
+  const floatPort = node.kind === "math.make_vec3" || node.kind === "input.vec3" ||
+    (node.kind === "curve.circle" && pin === "radius");
   const numeric = floatPort && value?.kind === "Int" ? { kind: "Float" as const, value: value.value } : value;
   const defaults = direction === "input" ? stockPersistent(numeric, pin === "normal" ? "vector" : "Coordinate") : "";
   return `<chunk name="param_${direction}" index="${index}"><items count="${4 + sources.length}">` +
@@ -411,19 +425,24 @@ function buildNodeChunk(
   const outgoing = wires.filter((wire) => wire.from_node === node.id);
   const incoming = wires.filter((wire) => wire.to_node === node.id);
   const unit = point?.unit;
-  const component = unit ?? componentFor(point?.unresolved ? "gh.unmapped" : node.kind);
+  const component = unit ?? (point && !point.unresolved && !point.standalone
+    ? CONSTRUCT_POINT : componentFor(point?.unresolved ? "gh.unmapped" : node.kind));
   const stock: StockPorts | undefined = unit
     ? { inputs: [[unit.axis, "Factor", "F"]], outputs: [["vec", "Unit vector", "V"]] }
-    : point ? point.unresolved ? undefined : POINT_PORTS : CURVE_PORTS.get(node.kind) ?? DOMAIN_PORTS.get(node.kind);
+    : point ? point.unresolved || point.standalone ? undefined : POINT_PORTS : CURVE_PORTS.get(node.kind) ?? DOMAIN_PORTS.get(node.kind);
 
   const chunks: string[] = [
     `<chunk name="Attributes"><items count="1"><item name="Pivot" type_name="gh_drawing_pointf" type_code="31"><X>${x}</X><Y>${y}</Y></item></items></chunk>`,
   ];
   if (node.kind === "input.float_slider" || node.kind === "input.int_slider") chunks.push(buildSliderChunk(node));
 
-  // A stock standalone Number has no separate param_output records: its
-  // Container InstanceGuid is the common source of all fan-out wires.
+  // Stock standalone Number and Point parameters use the Container's
+  // InstanceGuid for all fan-out wires; neither has param_output records.
   if (isNumberParameter(node.kind)) chunks.push(buildNumberParameterChunk(node));
+  else if (point?.standalone) {
+    literals.push(countItem("SourceCount", 0));
+    chunks.push(stockPersistent(point.standalone, "Coordinate"));
+  }
   else if (stock) {
     // Make Vec3 defaults to zero on an absent axis, whereas stock Unit
     // defaults to one. Author the zero when exporting an absent Factor.
@@ -478,17 +497,18 @@ export function exportBlueprintToGhx(
   const kinds = new Map(graph.nodes.map(node => [node.id, node.kind]));
   const pointInputs = new Map<string, Set<string>>();
   for (const wire of graph.wires) {
-    if (kinds.get(wire.to_node) !== "math.make_vec3") continue;
+    const kind = kinds.get(wire.to_node);
+    if (kind !== "math.make_vec3" && kind !== "input.vec3") continue;
     const inputs = pointInputs.get(wire.to_node) ?? new Set<string>();
     inputs.add(wire.to_pin);
     pointInputs.set(wire.to_node, inputs);
   }
-  const points = new Map(graph.nodes.filter(node => node.kind === "math.make_vec3")
+  const points = new Map(graph.nodes.filter(node => node.kind === "math.make_vec3" || node.kind === "input.vec3")
     .map(node => [node.id, planPoint(node, pointInputs.get(node.id) ?? new Set<string>())]));
   const sourceGuid = (wire: BlueprintGraph["wires"][number]) => {
     const kind = kinds.get(wire.from_node) ?? "";
-    if (isNumberParameter(kind)) return deterministicGuid(`node:${wire.from_node}`);
     const point = points.get(wire.from_node);
+    if (isNumberParameter(kind) || point?.standalone) return deterministicGuid(`node:${wire.from_node}`);
     const ports = point ? point.unresolved ? undefined : POINT_PORTS : CURVE_PORTS.get(kind) ?? DOMAIN_PORTS.get(kind);
     if (ports?.outputs.some(port => port[0] === wire.from_pin))
       return stockPortGuid(wire.from_node, kind, wire.from_pin, "output");
@@ -570,6 +590,9 @@ export function ghxCurveNotice(graph: BlueprintGraph, zh: boolean): string | nul
   if (graph.nodes.some(node => CURVE_PORTS.has(node.kind))) notices.push(zh
     ? "TOMO3D 可重读直线端点、XY 圆的圆心和半径，以及受支持的活动连线。未验证 Rhino/Grasshopper 原生兼容性，请保留 .orbp。"
     : "TOMO3D can reopen Line endpoints, XY Circle centers and radii, and supported live wires. Rhino/Grasshopper compatibility has not been verified; keep an .orbp.");
+  if (graph.nodes.some(node => node.kind === "input.vec3")) notices.push(zh
+    ? "TOMO3D 可重读 Point 的标量坐标；接线的坐标改用 Construct Point 插口保存。未验证外部 Rhino/Grasshopper 兼容性；请保留 .orbp。"
+    : "TOMO3D can reopen scalar Point coordinates; wired coordinates use Construct Point sockets. External Rhino/Grasshopper compatibility has not been verified. Keep an .orbp.");
   if (graph.nodes.some(node => node.kind === "math.make_vec3")) notices.push(zh
     ? "TOMO3D 可重读 Construct Point 标量坐标、Unit 标量因子及活动连线。GHX 不保留嵌入坐标列表或原始未解析因子数据；未验证原生 Rhino/Grasshopper 兼容性，请保留 .orbp。"
     : "TOMO3D can reopen scalar Construct Point coordinates, scalar Unit factors and live wires. GHX does not preserve embedded coordinate lists or original unresolved factor data. Rhino/Grasshopper compatibility has not been verified. Keep an .orbp.");
