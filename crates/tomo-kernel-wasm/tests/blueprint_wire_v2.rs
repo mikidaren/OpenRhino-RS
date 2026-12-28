@@ -57,6 +57,42 @@ fn slider_preview_no_write_then_bake_is_one_undoable_brep_batch() {
     assert!(step["result"]["reply"]["output"]["text"].as_str().is_some_and(|s|s.contains("ADVANCED_FACE")&&!s.contains("FACETED_BREP")),"{step}");
 }
 
+#[test]
+fn preview_isolates_one_cyclic_box_from_a_healthy_box() {
+    let q = json!({
+        "graph": {
+            "version": "1", "name": "Isolated cycle", "description": "",
+            "nodes": [
+                {"id": "healthy", "kind": "solid.box", "position": [0,0], "params": {}},
+                {"id": "add", "kind": "math.add", "position": [0,0], "params": {}},
+                {"id": "cyclic", "kind": "solid.box", "position": [300,0], "params": {}}
+            ],
+            "wires": [
+                {"id": "w1", "from_node": "add", "from_pin": "result", "to_node": "add", "to_pin": "a"},
+                {"id": "w2", "from_node": "add", "from_pin": "result", "to_node": "cyclic", "to_pin": "width"}
+            ]
+        },
+        "outputs": [
+            {"node": "healthy", "port": "geometry", "body": "healthy-body"},
+            {"node": "cyclic", "port": "geometry", "body": "cyclic-body"}
+        ],
+        "chordTolerance": 0.01
+    });
+    let r: Value = serde_json::from_str(&evaluate_exact_blueprint_v2(&q.to_string())).unwrap();
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["partial"], true, "{r}");
+    let views = r["views"].as_array().unwrap();
+    assert_eq!(views.len(), 1, "{r}");
+    assert_eq!(views[0]["entityId"], "healthy-body");
+    assert_eq!(views[0]["display"]["status"], "ready");
+    let diagnostics = r["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 1, "{r}");
+    assert_eq!(diagnostics[0]["node"], "cyclic");
+    assert_eq!(diagnostics[0]["port"], "geometry");
+    assert_eq!(diagnostics[0]["body"], "cyclic-body");
+    assert!(diagnostics[0]["message"].as_str().is_some_and(|m| m.contains("add")), "{r}");
+}
+
 const DEFAULT_LAYER: &str = "00000000-0000-0000-0000-000000000051";
 const WALLS_LAYER: &str = "00000000-0000-0000-0000-000000000052";
 const ROOF_LAYER: &str = "00000000-0000-0000-0000-000000000053";

@@ -977,6 +977,67 @@ pub fn evaluate_exact_batch(
     )
 }
 
+/// One failed preview pin, isolated from the healthy pins in the same batch.
+/// Never used to relax the atomicity of `evaluate_exact_batch` or Bake.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExactPinDiagnostic {
+    pub node: String,
+    pub port: String,
+    pub body: BodyId,
+    pub message: String,
+}
+
+/// Per-pin preview result: healthy exact bodies plus diagnostics for the
+/// individual pins that failed, so one cyclic node cannot hide healthy nodes.
+#[derive(Clone, Debug)]
+pub struct ExactPreviewBatch {
+    pub bodies: Vec<BrepBodyV2>,
+    pub diagnostics: Vec<ExactPinDiagnostic>,
+}
+
+/// Evaluate preview pins independently while keeping all graph-level structural
+/// checks atomic. Only for read-only preview: Bake still uses `evaluate_ports`.
+pub fn evaluate_exact_preview_batch(
+    graph: &BlueprintGraph,
+    outputs: &[ExactOutputPin],
+) -> Result<ExactPreviewBatch> {
+    if !(1..=256).contains(&outputs.len()) {
+        return Err(bad("batch", "expected 1 to 256 selected outputs"));
+    }
+    let mut ids = HashSet::new();
+    for pin in outputs {
+        if !ids.insert(&pin.body) {
+            return Err(bad(&pin.node, "duplicate requested body id"));
+        }
+    }
+    let mut r = resolution(graph)?;
+    let mut bodies = Vec::with_capacity(outputs.len());
+    let mut diagnostics = Vec::new();
+    for pin in outputs {
+        // Isolate traversal state before and after every pin: a numeric or
+        // geometry cycle on one pin must never poison a healthy sibling pin.
+        r.geometry_path.clear();
+        r.visiting.clear();
+        r.operands.clear();
+        r.engine.cache.clear();
+        match resolve_geometry(&mut r, &pin.node, &pin.port, pin.body.clone()) {
+            Ok(body) => bodies.push(body),
+            Err(e) => diagnostics.push(ExactPinDiagnostic {
+                node: pin.node.clone(),
+                port: pin.port.clone(),
+                body: pin.body.clone(),
+                message: e.to_string(),
+            }),
+        }
+        r.geometry_path.clear();
+        r.visiting.clear();
+        r.operands.clear();
+        r.engine.cache.clear();
+    }
+    Ok(ExactPreviewBatch { bodies, diagnostics })
+}
+
 /// Publish a mix of geometry ports (including two outputs of a split) in
 /// one checked transaction. Consume at most 257 input items, even for an
 /// unbounded caller-supplied iterator.
@@ -2092,6 +2153,64 @@ mod tests {
                 (0, 0, (0, 0))
             );
         }
+    }
+
+    #[test]
+    fn preview_isolates_one_cyclic_box_without_relaxing_bake_atomicity() {
+        let g = graph(
+            vec![
+                node("healthy", "solid.box", &[]),
+                node("add", "math.add", &[]),
+                node("cyclic", "solid.box", &[]),
+            ],
+            vec![
+                wire("add", "result", "add", "a"),
+                wire("add", "result", "cyclic", "width"),
+            ],
+        );
+        let outputs = [
+            ExactOutputPin { node: "healthy".into(), port: "geometry".into(), body: id("healthy-body") },
+            ExactOutputPin { node: "cyclic".into(), port: "geometry".into(), body: id("cyclic-body") },
+        ];
+        let batch = evaluate_exact_preview_batch(&g, &outputs).unwrap();
+        assert_eq!(batch.bodies.len(), 1);
+        assert_eq!(measure(&batch.bodies[0]).unwrap().volume, 8.);
+        assert_eq!(batch.diagnostics.len(), 1);
+        assert_eq!(batch.diagnostics[0].node, "cyclic");
+        assert_eq!(batch.diagnostics[0].port, "geometry");
+        assert_eq!(batch.diagnostics[0].body, id("cyclic-body"));
+        assert!(batch.diagnostics[0].message.contains("add"));
+        let mut session = KernelSessionV2::new("isolated-preview").unwrap();
+        assert!(bake_exact_ports(
+            &g,
+            outputs.iter().map(|p| (p.node.as_str(), p.port.as_str(), &p.body)),
+            &mut session,
+            0,
+        )
+        .is_err());
+        assert_eq!(session.entities().count(), 0);
+    }
+
+    #[test]
+    fn preview_ignores_a_disconnected_cyclic_island() {
+        let g = graph(
+            vec![
+                node("healthy", "solid.box", &[]),
+                node("add", "math.add", &[]),
+            ],
+            vec![wire("add", "result", "add", "a")],
+        );
+        let outputs = [ExactOutputPin { node: "healthy".into(), port: "geometry".into(), body: id("healthy-body") }];
+        let batch = evaluate_exact_preview_batch(&g, &outputs).unwrap();
+        assert_eq!(batch.bodies.len(), 1);
+        assert_eq!(measure(&batch.bodies[0]).unwrap().volume, 8.);
+        assert!(batch.diagnostics.is_empty());
+        assert!(evaluate_exact_preview_batch(&g, &[]).is_err());
+        assert!(evaluate_exact_preview_batch(
+            &g,
+            &[outputs[0].clone(), outputs[0].clone()],
+        )
+        .is_err());
     }
 }
 

@@ -938,10 +938,13 @@ pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
             return Err("Preview at most 32 exact Blueprint outputs at once.".into());
         }
         let raw = format!(r#"{{"graph":{},"outputs":{}}}"#, p.graph.get(), p.outputs.get());
-        let bodies = crate::blueprint_exact_v2::prepare_exact_blueprint(&raw)?;
-        let mut views = Vec::with_capacity(bodies.len());
+        let batch = crate::blueprint_exact_v2::prepare_exact_blueprint_preview(&raw)?;
+        if batch.bodies.is_empty() && !batch.diagnostics.is_empty() {
+            return Err(batch.diagnostics[0].message.clone());
+        }
+        let mut views = Vec::with_capacity(batch.bodies.len());
         let mut positions = 0usize;
-        for body in bodies {
+        for body in batch.bodies {
             let entity = KernelEntityV2::Body { body };
             let row = display(&entity.id(), &entity, p.chord_tolerance);
             positions += row["display"]["positions"].as_array().map_or(0, Vec::len);
@@ -950,7 +953,11 @@ pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
             }
             views.push(row);
         }
-        Ok(json!({"ok":true,"views":views}))
+        if batch.diagnostics.is_empty() {
+            Ok(json!({"ok":true,"views":views}))
+        } else {
+            Ok(json!({"ok":true,"partial":true,"views":views,"diagnostics":batch.diagnostics}))
+        }
     })();
     match result {
         Ok(value) => value,
