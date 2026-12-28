@@ -55,6 +55,7 @@ struct Pixel {
     radiance: Vec3,
     normal: Vec3,
     albedo: Vec3,
+    emission: Vec3,
     depth: f32,
     sun: f32,
 }
@@ -66,6 +67,7 @@ pub struct Still {
     detail: detail::Detail,
     atlas: Vec<u8>,
     tiles: Vec<f32>,
+    emitters: Vec<f32>,
     sky: Vec<u8>,
     stride: usize,
     sky_height: usize,
@@ -128,6 +130,13 @@ impl Still {
         let v = hit.weights.dot(Vec3::new(tile[2], tile[4], tile[6]));
         f.base * finish::sample(&self.atlas[slot * FINISH_BYTES..], u, -v)
     }
+    fn emitted(&self, triangle: usize) -> Vec3 {
+        if self.clay || self.emitters.is_empty() {
+            Vec3::ZERO
+        } else {
+            Vec3::from_slice(&self.emitters[triangle * 3..])
+        }
+    }
     fn trace(&self, mut p: Vec3, mut d: Vec3, rng: &mut Sampler) -> Vec3 {
         let mut throughput = Vec3::ONE;
         let mut light = Vec3::ZERO;
@@ -143,6 +152,7 @@ impl Still {
                 break;
             };
             let f = hit.face;
+            light += throughput * self.emitted(f.index);
             let (n, surface_rough) = if self.clay {
                 (hit.normal, 0.84)
             } else {
@@ -250,6 +260,7 @@ impl Still {
                 radiance,
                 normal: hit.normal,
                 albedo: self.albedo(&hit),
+                emission: self.emitted(hit.face.index),
                 depth: hit.distance,
                 sun,
             }
@@ -258,6 +269,7 @@ impl Still {
                 radiance,
                 normal: Vec3::ZERO,
                 albedo: Vec3::ZERO,
+                emission: Vec3::ZERO,
                 depth: 0.,
                 sun: 0.,
             }
@@ -279,6 +291,7 @@ impl Still {
             detail: detail::Detail::default(),
             atlas: vec![],
             tiles: vec![],
+            emitters: vec![],
             sky_height: sky.len() / (stride * 4),
             sky,
             stride,
@@ -301,6 +314,9 @@ impl Still {
     }
     pub fn surface_detail(&mut self, layers: Vec<u8>, settings: Vec<f32>) {
         self.detail = detail::Detail { layers, settings };
+    }
+    pub fn emission(&mut self, radiance: Vec<f32>) {
+        self.emitters = radiance;
     }
     pub fn textures(&mut self, tiles: Vec<f32>, atlas: Vec<u8>) {
         self.tiles = tiles;
@@ -328,6 +344,7 @@ impl Still {
                             let q = &pixels[(j - first) * self.width + i];
                             if c.normal.dot(q.normal) < 0.94
                                 || c.albedo != q.albedo
+                                || c.emission != q.emission
                                 || q.depth == 0.
                             {
                                 continue;
@@ -475,4 +492,31 @@ fn reconstruction_is_optional_and_preserves_strip_boundaries() {
         let bands = [still.strip(0, 6, 4, filter), still.strip(6, 10, 4, filter)];
         assert_eq!(expected, bands.concat());
     }
+}
+
+#[test]
+fn emissive_surface_lights_a_receiver_and_clay_disables_emission() {
+    let mut vertices = Vec::new();
+    for z in [0., 2.] {
+        for [x, y] in [[-8., -8.], [8., -8.], [8., 8.], [-8., -8.], [8., 8.], [-8., 8.]] {
+            vertices.extend([x, y, z, 0., 0., 1., 0.6, 0.6, 0.6, 1., 0., 1.]);
+        }
+    }
+    let mut params = Mat4::IDENTITY.to_cols_array().to_vec();
+    params.extend([0., 0., 1., 1., 1., 4., 4., 0., 10., 0., 0., 1.]);
+    let mut still = Still::new(&vertices, vec![0, 0, 0, 255], 1, &params);
+    still.grade(&[1., 1., 1., 0., 1., 1., 0., 0.]);
+    still.emission(vec![0., 0., 0., 0., 0., 0., 3., 0.4, 0., 3., 0.4, 0.]);
+    let eye = Vec3::Z;
+    let measure = |s: &Still, d| {
+        (0..64).map(|seed| s.trace(eye, d, &mut Sampler(seed))).sum::<Vec3>() / 64.
+    };
+    let panel = measure(&still, Vec3::Z);
+    let receiver = measure(&still, -Vec3::Z);
+    assert!(panel.x >= 3.);
+    assert!(receiver.x > 1. && receiver.x > receiver.y * 5.);
+    assert_eq!(receiver.z, 0.);
+    still.clay = true;
+    assert_eq!(measure(&still, Vec3::Z), Vec3::ZERO);
+    assert_eq!(measure(&still, -Vec3::Z), Vec3::ZERO);
 }

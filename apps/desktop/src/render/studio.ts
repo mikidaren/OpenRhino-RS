@@ -12,7 +12,7 @@ interface GPU {
   finish_maps(pixels: Uint8Array): void;
   finish_gains(gains: Uint8Array): void;
   grade(values: Float32Array): void;
-  upload(vertices: Float32Array, solid: number, tiles: Float32Array): void;
+  upload(vertices: Float32Array, solid: number, tiles: Float32Array, emission: Float32Array): void;
   environment(w: number, h: number, data: Uint8Array, atlas: Uint8Array): void;
   draw(w: number, h: number, params: Float32Array, moving: boolean, clay:boolean): void;
   free(): void;
@@ -191,15 +191,17 @@ export class Studio {
     this.fit();
     this.raf = requestAnimationFrame(this.frame);
   }
+  private emission = new Float32Array();
   private tiles: Float32Array = new Float32Array();
   private vertices: Float32Array = new Float32Array();
   private environment = { stride: 1, sky: new Uint8Array([78, 87, 98, 255]) };
   update(source: Source) {
     const empty = this.scene.bounds.isEmpty();
-    const { data, solid, tiles } = this.scene.build(source);
+    const { data, solid, tiles, emission } = this.scene.build(source);
     this.vertices = data;
     this.tiles = tiles;
-    this.gpu.upload(data, solid, tiles);
+    this.emission = emission;
+    this.gpu.upload(data, solid, tiles, emission);
     if (data.length) {
       this.radius = this.scene.bounds.getBoundingSphere(new T.Sphere()).radius || 1;
       this.scene.bounds.getCenter(this.center);
@@ -430,6 +432,7 @@ export class Studio {
       grading: this.grading,
       vertices: this.vertices,
       tiles: this.tiles,
+      emission: this.emission,
       atlas: this.atlas,
       ...this.environment,
       url,

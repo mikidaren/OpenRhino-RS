@@ -23,12 +23,13 @@ struct Vertex {
     @location(3) finish: vec2f,
     @location(4) @interpolate(flat) layer: f32,
     @location(5) uv: vec2f,
+    @location(6) @interpolate(flat) emission: vec3f,
 }
 @vertex fn depth(@location(0) p: vec3f) -> @builtin(position) vec4f {
     return scene.light*vec4f(p,1.0);
 }
-@vertex fn model(@location(0) p: vec3f,@location(1) n: vec3f,@location(2) c: vec4f,@location(3) f: vec2f,@location(4) tile:vec3f)-> Vertex {
-    return Vertex(scene.vp*vec4f(p,1.0),p,n,c,f,tile.x,tile.yz);
+@vertex fn model(@location(0) p: vec3f,@location(1) n: vec3f,@location(2) c: vec4f,@location(3) f: vec2f,@location(4) tile:vec3f,@location(5) emission:vec3f)-> Vertex {
+    return Vertex(scene.vp*vec4f(p,1.0),p,n,c,f,tile.x,tile.yz,emission);
 }
 @vertex fn sky(@builtin(vertex_index) i:u32)-> @builtin(position) vec4f {
     return vec4f(f32(i&1u)*4-1.0,f32(i>>1u)*4-1.0,1.0,1.0);
@@ -151,7 +152,7 @@ fn illuminate(v:Vertex,front:bool)->vec4f {
         let grazing=pow(1.0-nv,4.0);
         let opacity=mix(1.0-sqrt(1.0-v.base.a),1.0,grazing);
         let pane=mix(base*ambient,reflection,0.38+0.62*grazing);
-        return vec4f(film(pane+spec*fresnel*direct),opacity);
+        return vec4f(film(pane+spec*fresnel*direct+select(v.emission,vec3f(0),scene.presentation.x>0.5)),opacity);
     }
     let nearby=surroundings(p,n);
     if clay {
@@ -162,7 +163,7 @@ fn illuminate(v:Vertex,front:bool)->vec4f {
     let occlusion=clamp(nearby.a*1.45,0.0,0.68);
     let bounce=nearby.rgb*(0.28*scene.irradiance.rgb+0.12*sunlight);
     let diffuse=base*(1-metal)*(ambient*(1.0-occlusion)+bounce+direct);
-    return vec4f(film(diffuse+fresnel*(reflection*(1.0-occlusion)+spec*direct)),1.0);
+    return vec4f(film(v.emission+diffuse+fresnel*(reflection*(1.0-occlusion)+spec*direct)),1.0);
 }
 
 // The sample and history passes use only group zero. Reuse the frame binding

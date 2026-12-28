@@ -4,6 +4,7 @@ export type TraceInput = {
   grading: Float32Array;
   vertices: Float32Array;
   tiles: Float32Array;
+  emission: Float32Array;
   atlas: Uint8Array;
   sky: Uint8Array;
   stride: number;
