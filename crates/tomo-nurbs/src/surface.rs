@@ -1816,17 +1816,33 @@ impl NurbsSurface {
             return Self::extrude(&sections[0], Vec3::zero());
         }
         let unified = unify_sections(sections);
-        let num_u = unified[0].control_points.len();
+        let params = Self::uniform_loft_stations(sections.len());
+        Self::loft_control_net(&unified, &params, false)
+            .unwrap_or_else(|| Self::plane(Plane::xy(), 1.0, 1.0))
+    }
+
+    pub(crate) fn uniform_loft_stations(count: usize) -> Vec<f64> {
+        (0..count).map(|k| k as f64 / (count - 1) as f64).collect()
+    }
+
+    /// Sections for an exact loft already share their authored U basis.
+    /// Do not refit them or substitute controls when the solve fails.
+    pub(crate) fn loft_at_stations(sections: &[NurbsCurve], params: &[f64]) -> Option<Self> {
+        Self::loft_control_net(sections, params, true)
+    }
+
+    fn loft_control_net(
+        sections: &[NurbsCurve],
+        params: &[f64],
+        strict: bool,
+    ) -> Option<Self> {
+        let first = &sections[0];
+        let num_u = first.control_points.len();
         if num_u == 0 {
-            return Self::plane(Plane::xy(), 1.0, 1.0);
+            return None;
         }
-        let degree_u = unified[0].degree;
-        let knots_u = unified[0].knots.clone();
-        let nsec = unified.len();
-        let degree_v = if nsec == 2 { 1 } else { 3.min(nsec - 1) };
-        let params: Vec<f64> = (0..nsec)
-            .map(|k| k as f64 / (nsec - 1) as f64)
-            .collect();
+        let nsec = sections.len();
+        let degree_v = 3.min(nsec - 1);
         let mut knots_v = vec![0.0; nsec + degree_v + 1];
         for idx in nsec..knots_v.len() {
             knots_v[idx] = 1.0;
@@ -1845,7 +1861,7 @@ impl NurbsSurface {
             .iter()
             .map(|t| basis_at(nsec, degree_v, &knots_v, *t))
             .collect();
-        let rhs: Vec<Vec<f64>> = unified
+        let rhs: Vec<Vec<f64>> = sections
             .iter()
             .map(|section| {
                 let mut row = Vec::with_capacity(num_u * 4);
@@ -1859,30 +1875,33 @@ impl NurbsSurface {
         let mut control_points = Vec::with_capacity(num_u * nsec);
         for iu in 0..num_u {
             for iv in 0..nsec {
-                let cp = match &solved {
-                    Some(rows) => {
-                        let row = &rows[iv];
-                        let h = [row[iu * 4], row[iu * 4 + 1], row[iu * 4 + 2], row[iu * 4 + 3]];
-                        if h[3].is_finite() && h[3] > 1e-12 {
-                            from_homogeneous(h)
-                        } else {
-                            unified[iv].control_points[iu]
+                let h = solved.as_ref().map(|rows| {
+                    let row = &rows[iv];
+                    [row[iu * 4], row[iu * 4 + 1], row[iu * 4 + 2], row[iu * 4 + 3]]
+                });
+                let cp = match h {
+                    Some(h) if h[3].is_finite() && h[3] > 1e-12 => {
+                        let cp = from_homogeneous(h);
+                        if strict && ![cp.pos.x, cp.pos.y, cp.pos.z].iter().all(|x| x.is_finite()) {
+                            return None;
                         }
+                        cp
                     }
-                    None => unified[iv].control_points[iu],
+                    _ if strict => return None,
+                    _ => sections[iv].control_points[iu],
                 };
                 control_points.push(cp);
             }
         }
-        Self {
-            degree_u,
+        Some(Self {
+            degree_u: first.degree,
             degree_v,
-            knots_u,
+            knots_u: first.knots.clone(),
             knots_v,
             num_u,
             num_v: nsec,
             control_points,
-        }
+        })
     }
 
     /// Sweeps `profile` along `rail` with a parallel-transport frame.

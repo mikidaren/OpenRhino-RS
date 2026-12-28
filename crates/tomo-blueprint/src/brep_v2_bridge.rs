@@ -676,7 +676,12 @@ impl<'g> Resolution<'g> {
                         "restricted closed polyline4 loft is not an open spline loft",
                     ));
                 }
-                sweep_extrude::create_loft(id, &self.shape_sections(n, "curves")?, T)?
+                let sections = self.shape_sections(n, "curves")?;
+                if self.input(n, "chord_length", PinType::Bool)?.as_bool() == Some(true) {
+                    sweep_extrude::create_loft_chord_length(id, &sections, T)?
+                } else {
+                    sweep_extrude::create_loft(id, &sections, T)?
+                }
             }
             "nurbs.sweep1" => {
                 let (rail, profile) = (
@@ -1530,6 +1535,69 @@ mod tests {
     }
     fn id(s: &str) -> BodyId {
         BodyId(s.into())
+    }
+
+
+    #[test]
+    fn exact_chord_length_loft_preview_matches_one_persistent_bake() {
+        let line = |name, y, z| {
+            node(name, "curve.line", &[
+                ("start", PinValue::Vec3(Vec3::new(0., y, z))),
+                ("end", PinValue::Vec3(Vec3::new(4., y, z))),
+            ])
+        };
+        let mut g = graph(
+            vec![
+                line("bottom", 0., 0.),
+                line("middle", 4., 2.),
+                line("top", 12., 0.),
+                node("sections", "list.collect_curves", &[]),
+                node("loft", "nurbs.loft", &[("chord_length", PinValue::Bool(true))]),
+                node("view", "output.viewport", &[]),
+            ],
+            vec![
+                wire("bottom", "curve", "sections", "c0"),
+                wire("middle", "curve", "sections", "c1"),
+                wire("top", "curve", "sections", "c2"),
+                wire("sections", "curves", "loft", "curves"),
+                wire("loft", "geometry", "view", "geometry"),
+            ],
+        );
+        let key = EntityIdV2("baked:loft".into());
+        let body = evaluate_exact_node(&g, "loft", id(&key.0)).unwrap();
+        assert_eq!(evaluate_exact_port(&g, "loft", "brep", id(&key.0)).unwrap(), body);
+        let Surface3D::NurbsSurface { surface } = &body.faces[0].surface else {
+            panic!("expected exact spline surface");
+        };
+        let q = 20_f64.sqrt() / (20_f64.sqrt() + 68_f64.sqrt());
+        assert!(surface.evaluate(0.33, q).distance(Vec3::new(1.32, 4., 2.)) < 1e-10);
+        let legacy = crate::evaluate_graph(&g);
+        assert_eq!(legacy.meshes.len(), 1, "{:?}", legacy.diagnostics);
+        // A regular viewport vertex at (u=0,v=1/2) differs from the
+        // middle-section vertex that the old uniform loft would emit.
+        let p = surface.evaluate(0., 0.5);
+        let has_vertex = |q| legacy.meshes[0].positions.iter().any(|v| {
+            Vec3::new(v[0].into(), v[1].into(), v[2].into()).distance(q) < 1e-6
+        });
+        assert!(has_vertex(p));
+        assert!(!has_vertex(Vec3::new(0., 4., 2.)));
+
+        let mut session = KernelSessionV2::new("loft-scene").unwrap();
+        assert_eq!(session.entities().count(), 0);
+        let receipt = bake_exact_node(&g, "loft", id(&key.0), &mut session, 0).unwrap();
+        assert_eq!((receipt.base_revision, receipt.revision), (0, 1));
+        assert_eq!(session.body(&key).unwrap(), &body);
+        session.execute(KernelCommandV2::Undo {}).unwrap();
+        assert!(session.entity(&key).is_none());
+        session.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(session.body(&key).unwrap(), &body);
+
+        g.nodes.iter_mut().find(|n| n.id == "loft").unwrap().params.remove("chord_length");
+        let old = evaluate_exact_node(&g, "loft", id(&key.0)).unwrap();
+        let Surface3D::NurbsSurface { surface } = &old.faces[0].surface else {
+            panic!("expected exact spline surface");
+        };
+        assert!(surface.evaluate(0.33, 0.5).distance(Vec3::new(1.32, 4., 2.)) < 1e-10);
     }
 
     #[test]

@@ -1171,3 +1171,69 @@ fn nonplanar_and_diagonally_tilted_srfpt_bilinear_patches_validate_and_tessellat
         assert!(!disp.mesh.indices.is_empty(), "{name} empty tessellation");
     }
 }
+
+#[test]
+fn chord_length_loft_uses_unequal_3d_stations_and_keeps_exact_edge_trims() {
+    let move_to = |p: Vec3| p.rotate_axis(Vec3::new(1., 2., 3.).normalize(), 0.43);
+    let shifts = [
+        Vec3::zero(),
+        Vec3::new(0., 4., 2.),
+        Vec3::new(0., 12., 0.),
+    ];
+    let sections = shifts.map(|shift| {
+        let points = [
+            move_to(shift),
+            move_to(shift + Vec3::new(2., 0., 0.6)),
+            move_to(shift + Vec3::new(4., 0., 0.)),
+        ];
+        crate::NurbsCurve::from_control_points(&points, 2, false).unwrap()
+    });
+    let chord = create_loft_chord_length(id(), &sections, 1e-9).unwrap();
+    let uniform = create_loft(id(), &sections, 1e-9).unwrap();
+    verify(&chord, false);
+    assert_eq!(chord.faces.len(), 1);
+    assert_eq!(chord.edges.len(), 4);
+    let q = 20_f64.sqrt() / (20_f64.sqrt() + 68_f64.sqrt());
+    let expected = |u, v: f64| {
+        // Lagrange interpolation of the translation curve, independently of
+        // the production B-spline solve and edge construction.
+        let d1 = v * (v - 1.) / (q * (q - 1.));
+        let d2 = v * (v - q) / (1. - q);
+        sections[0].evaluate(u) + move_to(shifts[1] * d1 + shifts[2] * d2)
+    };
+    for u in [0., 0.17, 0.58, 1.] {
+        for v in [0., 0.21, q, 0.66, 1.] {
+            assert!(surface_at(&chord.faces[0].surface, [u, v]).distance(expected(u, v)) < 1e-10);
+        }
+        assert!(surface_at(&uniform.faces[0].surface, [u, 0.5]).distance(sections[1].evaluate(u)) < 1e-10);
+        assert!(surface_at(&chord.faces[0].surface, [u, 0.5]).distance(sections[1].evaluate(u)) > 1.);
+    }
+    assert_eq!(
+        create_loft_chord_length(id(), &sections[..2], 1e-9).unwrap(),
+        create_loft(id(), &sections[..2], 1e-9).unwrap()
+    );
+}
+
+#[test]
+fn chord_length_loft_retains_every_section_on_an_interior_knot_net() {
+    let y = [0., 2., 6., 9., 13.];
+    let line_at = |v| crate::NurbsCurve::line(Vec3::new(0., v, 0.), Vec3::new(4., v, 0.));
+    let sections = y.map(line_at);
+    let chord = create_loft_chord_length(id(), &sections, 1e-9).unwrap();
+    let Surface3D::NurbsSurface { surface } = &chord.faces[0].surface else {
+        panic!("expected exact spline surface");
+    };
+    assert_eq!(surface.degree_v, 3);
+    assert!((surface.knots_v[4] - 17. / 39.).abs() < 1e-14);
+    for (i, v) in y.into_iter().enumerate() {
+        assert!(surface.evaluate(0.32, v / 13.).distance(sections[i].evaluate(0.32)) < 1e-10);
+    }
+    verify(&chord, false);
+    let mut changed = [0., 4., 12.].map(line_at);
+    changed[1].control_points[1].pos.z = 0.1;
+    assert!(create_loft(id(), &changed, 1e-9).is_ok());
+    assert!(matches!(
+        create_loft_chord_length(id(), &changed, 1e-9),
+        Err(BrepV2Error::UnsupportedGeometry { reason, .. }) if reason.contains("corresponding translations")
+    ));
+}
