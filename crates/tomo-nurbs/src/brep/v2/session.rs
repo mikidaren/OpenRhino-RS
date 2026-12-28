@@ -750,7 +750,13 @@ impl KernelSessionV2 {
         }
         // Compute only from the real original source/command and attach only to a successful draft.
         let side = self.freeze_offset_side(&command);
-        let receipt = self.stage_preview(owner, expected, |s| s.prepare(command))?;
+        // This typed control has a complete candidate graph, including all
+        // affected definition instances. It uses the same native preview lease.
+        let parameter_graph = matches!(&command, KernelCommandV2::DocumentEdit {
+            edit: session_document::DocumentEditV2::Block(
+                session_document::BlockEditV2::SetWallThickness { .. })
+        });
+        let receipt = self.stage_preview_internal(owner, expected, parameter_graph, |s| s.prepare(command))?;
         if let Some(draft) = self.preview.as_mut() { draft.offset_side = side; }
         Ok(receipt)
     }
@@ -764,7 +770,7 @@ impl KernelSessionV2 {
         self.stage_preview_internal(owner, expected, false, prepare)
     }
 
-    // Only the trusted, typed append adapter can enter this path. Ordinary
+    // Only the typed document append and parameter edit can opt in here. Ordinary
     // command previews retain their existing graph restrictions.
     fn stage_preview_internal(
         &mut self,

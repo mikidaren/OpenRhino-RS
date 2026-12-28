@@ -10,6 +10,7 @@ import { CANONICAL_CACHE_OWNER, canonicalEnvelope, mixedCanonicalEnvelope } from
 import type { CanonicalBody } from "../api/canonicalKernel";
 import { exactEnvelope, type ExactBox } from "../app/rhino/canonicalArchive";
 import { readBakeSource } from "./blueprint/bakeOwnership";
+import {readNativeWallControlsV1} from "./blueprint/nativeWallControlMetadataV1";
 /*
  * Q-16B: Full `.tomo3d.json` v2 project save/load.
  *
@@ -469,6 +470,7 @@ function sanitizeGraph(value: unknown, fallbackName: string): BlueprintGraph {
     description: sanitizeString(value["description"]),
     nodes,
     wires,
+    ...(value["nativeWallControls"]===undefined?{}:{nativeWallControls:readNativeWallControlsV1(value["nativeWallControls"])}),
   };
 }
 

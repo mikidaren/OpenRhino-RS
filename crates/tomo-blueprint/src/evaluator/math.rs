@@ -2,15 +2,39 @@
 
 use tomo_geom::{Plane, Vec3};
 
-use super::{finite_or, Evaluator};
+use super::{default_for_pin, finite_or, Evaluator};
 use crate::graph::NodeInstance;
 use crate::types::PinValue;
+
+pub(super) fn numeric_literal_pin(kind: &str) -> Option<&'static str> {
+    match kind {
+        "input.float_literal" | "input.int_literal" => Some("value"),
+        "input.float_list" => Some("values"),
+        _ => None,
+    }
+}
 
 impl<'a> Evaluator<'a> {
     pub(super) fn compute_math_node(
         &mut self,
         node: &NodeInstance,
     ) -> Option<Vec<(String, PinValue)>> {
+        if let Some(pin) = numeric_literal_pin(&node.kind) {
+            let default = default_for_pin(self.catalog.get(&node.kind)?, pin, false);
+            let value = match node.params.get(pin) {
+                Some(value) if value.pin_type() == default.pin_type() => value.clone(),
+                None => default,
+                Some(_) => {
+                    self.diagnose(
+                        Some(&node.id),
+                        "error",
+                        format!("expected {:?} literal for {pin}", default.pin_type()),
+                    );
+                    return Some(Vec::new());
+                }
+            };
+            return Some(vec![(pin.into(), value)]);
+        }
         let outputs = match node.kind.as_str() {
             // ---- Input --------------------------------------------------
             "input.float_slider" => {

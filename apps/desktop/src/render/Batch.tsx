@@ -88,7 +88,7 @@ async function sequence(
       output.visible = env.visible;
       const metres = assets?.unit ?? 1;
       output.setAtmosphere(sceneAtmosphere(v, atmosphere), metres);
-      output.setFixtures(packFixtures(sceneFixtures(v, lights ?? []), metres));
+      output.setFixtures(packFixtures(sceneFixtures(v, lights ?? [])));
       const shot = sceneShot(base, v, w / h);
       const { eye, target, ...settings } = shot;
       Object.assign(output, settings);

@@ -21,6 +21,8 @@ use tomo_nurbs::brep::v2::{
 mod reviewed_dxf;
 #[path = "session_v2_document_graph.rs"]
 mod document_graph;
+#[path = "session_v2_wall_parameters.rs"]
+mod wall_parameters;
 #[path = "session_v2_exchange.rs"]
 mod exchange;
 #[path = "session_v2_mass.rs"]
@@ -203,6 +205,12 @@ enum Request {
         body_ids: PreviewEntityIds,
         chord_tolerance: f64,
     },
+    InspectDefinitionWallThickness {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+        query: wall_parameters::Query,
+    },
     InspectMassProperties {
         protocol_version: u16,
         document_id: String,
@@ -276,6 +284,7 @@ impl Request {
             | Self::QuerySubdConversionQuality { protocol_version, document_id, expected_revision, .. }
             | Self::QueryControlLattice { protocol_version, document_id, expected_revision, .. }
             | Self::QuerySurfaceCurvature { protocol_version, document_id, expected_revision, .. }
+            | Self::InspectDefinitionWallThickness { protocol_version, document_id, expected_revision, .. }
             | Self::InspectMassProperties { protocol_version, document_id, expected_revision, .. }
             | Self::QueryOffsetPreviewSide { protocol_version, document_id, expected_revision, .. }
             | Self::QueryCardinalFaceHit { protocol_version, document_id, expected_revision, .. }
@@ -477,7 +486,7 @@ impl KernelDocumentRegistryV2 {
         // Never route an arbitrary export or editing command through this read exemption.
         if session.managed && !matches!(request,
             Request::Read { .. } | Request::Checkpoint { .. } | Request::QueryCardinalFaceHit { .. }
-            | Request::QueryOffsetPreviewSide { .. } | Request::InspectMassProperties { .. }
+            | Request::QueryOffsetPreviewSide { .. } | Request::InspectDefinitionWallThickness { .. } | Request::InspectMassProperties { .. }
             | Request::QuerySubdConversionQuality { .. }
             | Request::QueryControlLattice { .. }
             | Request::QuerySurfaceCurvature { .. }
@@ -657,6 +666,12 @@ impl KernelDocumentRegistryV2 {
                     }
                 }
                 success(&id,revision,json!({"op":"query_surface_curvature","bodies":bodies}))
+            }
+            Request::InspectDefinitionWallThickness { query, .. } => {
+                match wall_parameters::inspect(session.session(), query) {
+                    Ok(state) => success(&id, revision, json!({"op":"inspect_definition_wall_thickness","state":state})),
+                    Err(e) => failure(Some(&id), Some(revision), "wallControlUnavailable", &e),
+                }
             }
             Request::InspectMassProperties { entity_id, scope, measurement, .. } => {
                 match (entity_id, scope, measurement) {

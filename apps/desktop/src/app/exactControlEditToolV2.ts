@@ -6,6 +6,7 @@ import type {ExactControlGripPortV2} from "../viewport/exactControlGripsV2";
 import type {NativeControlLatticeV2} from "./kernelControlLatticeV2";
 import type {NativeControlEditCommandV2,NativeControlActionV2,NativeControlTargetV2,NativeControlEditV2} from "./controlEditCommandV2";
 import type {M2Ghost} from "./m2ToolPortsV2";
+import {paintPreviewFrameV2,waitForPreviewDrawV2,type PreviewFrameV2} from "./splitResultPreviewV2";
 
 const names=new Set(["PointsOn","PointsOff","EditPtOn","InsertControlPoint","RemoveControlPoint","CageEdit"]);
 export const isExactControlCommandV2=(name:string)=>names.has(name);
@@ -20,7 +21,7 @@ type Ports={
   read(view:KernelReadProjectionV2,ids:readonly string[],signal:AbortSignal):Promise<readonly Row[]>;
   peek(view:KernelReadProjectionV2,command:NativeControlEditCommandV2):Promise<M2Ghost|undefined>;
   execute(view:KernelReadProjectionV2,command:NativeControlEditCommandV2):Promise<{kind:string;code?:string;message?:string}>;
-  paint(ghost:M2Ghost|undefined):void;
+  paint(ghost:(M2Ghost&PreviewFrameV2)|undefined):void;
   changed():void;
   session?():InteractiveSessionState|null;setSession?(s:InteractiveSessionState|null):void;
   report(level:"info"|"error"|"result",message:string):void;
@@ -75,7 +76,8 @@ export function createExactControlEditToolV2(p:Ports){
   let mode:Mode|undefined,units:MeasurementUnit="m",view:KernelReadProjectionV2|undefined,selectionKey="",rows:readonly Row[]=[],entries:Entry[]=[];
   let selected=new Set<string>(),direction:"u"|"v"="u",counts:[number,number,number]=[2,2,2],cage:Cage|undefined;
   let abort:AbortController|undefined,serial=0,netEpoch=0,writing=false,ready=false,initialArgs="";
-  let flight:Promise<void>|undefined,pending:{command:NativeControlEditCommandV2;version:number}|undefined,painted:NativeControlEditCommandV2|undefined;
+  let flight:Promise<void>|undefined,pending:{command:NativeControlEditCommandV2;version:number}|undefined;
+  let painted:{command:NativeControlEditCommandV2;frame:NonNullable<ReturnType<typeof paintPreviewFrameV2>>}|undefined;
   let staged:NativeControlEditCommandV2|undefined,transform:"move"|"rotate"|"scale"|undefined,axis:Vec=[0,0,1];
   let resume:{view:KernelReadProjectionV2;signature:string;keys:Set<string>}|undefined;
   let seed:Set<string>|undefined,session:InteractiveSessionState|undefined;
@@ -103,14 +105,21 @@ export function createExactControlEditToolV2(p:Ports){
   }
   const active=()=>!!mode;
   const current=()=>!!mode&&!!view&&view===p.view()&&selectionKey===signature(p.targets());
-  const clearGhost=()=>{serial++;pending=undefined;staged=undefined;painted=undefined;p.paint(undefined);};
+  function paint(command:NativeControlEditCommandV2,ghost:M2Ghost|undefined){
+    painted?.frame.retire();
+    const frame=paintPreviewFrameV2(p.paint,ghost);
+    painted=frame?{command,frame}:undefined;
+    return frame;
+  }
+  const clearGhost=()=>{serial++;pending=undefined;staged=undefined;painted?.frame.retire();painted=undefined;p.paint(undefined);};
   function cancel(announce=true){
     if(!mode)return false;
     abort?.abort();abort=undefined;resume=undefined;seed=undefined;netEpoch++;transform=undefined;mode=undefined;ready=false;rows=[];entries=[];selected.clear();clearGhost();closeSession();p.changed();
     if(announce)p.report("info","Control points hidden.");return true;
   }
   function refresh(){
-    if(!mode||writing)return;
+    if(!mode)return;
+    if(writing){if(!current())painted?.frame.retire();return;}
     const next=p.view(),targets=p.targets(),sig=signature(targets);
     if(resume&&next!==resume.view){cancel(false);return;}
     if(resume&&sig!==resume.signature){if(targets.length)cancel(false);return;}
@@ -142,7 +151,7 @@ export function createExactControlEditToolV2(p:Ports){
       let result:M2Ghost|undefined;
       try{result=await p.peek(lease,work.command);}catch{}
       if(work.version!==serial||!current())continue;
-      painted=result?work.command:undefined;p.paint(result);
+      paint(work.command,result);
     }})().finally(()=>{flight=undefined;if(pending)pump();});
   }
   function preview(command:NativeControlEditCommandV2){
@@ -156,9 +165,17 @@ export function createExactControlEditToolV2(p:Ports){
       // Coalesced preview must finish for the exact pointer-up command.
       while(flight)await flight;
       if(!current()||token!==serial)return;
-      const ghost=painted===command?true:await p.peek(lease,command);
-      if(!ghost||!current()||token!==serial){p.report("info","The control edit cannot be previewed. Adjust the point and retry.");return;}
-      if(ghost!==true)p.paint(ghost);
+      let frame=painted&&(painted.command===command||JSON.stringify(painted.command)===JSON.stringify(command))?painted.frame:undefined;
+      if(!frame){
+        const ghost=await p.peek(lease,command);
+        if(!current()||token!==serial)return;
+        frame=paint(command,ghost);
+      }else if(frame.status==="unavailable")frame=paint(command,frame.ghost);
+      if(!frame){p.report("info","The control edit cannot be previewed. Adjust the point and retry.");return;}
+      const visible=await waitForPreviewDrawV2(frame,()=>{
+        if(current()&&token===serial)p.report("info","Bring the control edit preview into view or press Esc.");
+      });
+      if(!visible||!current()||token!==serial)return;
       const oldKeys=new Set(selected),oldSignature=selectionKey;
       const result=await p.execute(lease,command);
       if(result.kind!=="published"&&result.kind!=="committed"){p.report("info",result.message??result.code??"Control edit failed.");return;}
