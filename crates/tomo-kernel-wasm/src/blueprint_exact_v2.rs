@@ -1,7 +1,10 @@
 //! One portable exact Blueprint adapter; display is derived, not authored.
 use serde::Deserialize;
 use tomo_blueprint::{
-    evaluator::brep_v2_bridge::{bake_exact_ports, evaluate_exact_batch, ExactOutputPin},
+    evaluator::brep_v2_bridge::{
+        bake_exact_ports, evaluate_exact_batch, evaluate_exact_preview_batch, ExactOutputPin,
+        ExactPreviewBatch,
+    },
     BlueprintGraph,
 };
 use tomo_nurbs::brep::v2::{
@@ -53,9 +56,13 @@ fn decode(raw: &str) -> Result<Input, String> {
     }
     Ok(p)
 }
-pub(crate) fn prepare_exact_blueprint(raw: &str) -> Result<Vec<BrepBodyV2>, String> {
+pub(crate) fn prepare_exact_blueprint_preview(raw: &str) -> Result<ExactPreviewBatch, String> {
     let Input { graph, outputs, .. } = decode(raw)?;
-    evaluate_outputs(&graph, outputs)
+    let pins: Vec<_> = outputs
+        .into_iter()
+        .map(|Output { node, port, body }| ExactOutputPin { node, port, body })
+        .collect();
+    evaluate_exact_preview_batch(&graph, &pins).map_err(|e| e.to_string())
 }
 fn evaluate_outputs(graph: &BlueprintGraph, outputs: Vec<Output>) -> Result<Vec<BrepBodyV2>, String> {
     let pins: Vec<_> = outputs
