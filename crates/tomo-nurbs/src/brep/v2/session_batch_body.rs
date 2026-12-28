@@ -386,6 +386,13 @@ pub(super) fn checked_move_vec3(origin: Vec3, delta: Vec3) -> Option<Vec3> {
     (moved != origin || delta == Vec3::zero()).then_some(moved)
 }
 
+impl BrepBodyV2 {
+    /// World placement used by the interactive Move, without editing a document.
+    pub fn moved_in_world(&self, world_displacement: Vec3) -> Result<Self> {
+        transform_batch_body(self, &BatchTransformV2::Move { world_displacement })
+    }
+}
+
 pub(super) fn transform_batch_body(body: &BrepBodyV2, op: &BatchTransformV2) -> Result<BrepBodyV2> {
     let t = GEOMETRY_TOLERANCE;
     match op {

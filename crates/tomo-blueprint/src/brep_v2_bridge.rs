@@ -816,6 +816,68 @@ fn sphere_items(r: &mut Resolution<'_>, node: &str, port: &str) -> Result<Option
     }))
 }
 
+/// A native geometry pin is either a scalar (the existing resolver), or one
+/// ordered branch. Shapes are matched before evaluating or assigning IDs.
+enum MatchedGeometry {
+    Sphere(SphereItems),
+    Move {
+        node: NodeInstance,
+        source: Option<Box<MatchedGeometry>>,
+        offsets: Column<Vec3>,
+    },
+}
+
+impl MatchedGeometry {
+    fn len(&self) -> usize {
+        match self {
+            Self::Sphere(sphere) => sphere.len(),
+            Self::Move { source, offsets, .. } => {
+                longest([source.as_deref().map_or(1, Self::len), offsets.len()])
+            }
+        }
+    }
+
+    fn body(&self, r: &mut Resolution<'_>, item: usize, id: BodyId) -> Result<BrepBodyV2> {
+        match self {
+            Self::Sphere(sphere) => sphere.body(item, id),
+            Self::Move { node, source, offsets } => {
+                let offset = offsets.item(item).ok_or_else(|| bad(&node.id, "missing Move offset"))?;
+                let body = if let Some(source) = source {
+                    let last = source.len().checked_sub(1).ok_or_else(|| bad(&node.id, "missing Move geometry"))?;
+                    source.body(r, item.min(last), id.clone())?
+                } else {
+                    r.operand_body(node, "geometry")?
+                };
+                let mut moved = body.moved_in_world(offset)?;
+                moved.id = id;
+                Ok(moved)
+            }
+        }
+    }
+}
+
+fn matched_geometry(r: &mut Resolution<'_>, node: &str, port: &str) -> Result<Option<MatchedGeometry>> {
+    if port != "geometry" {
+        return Ok(None);
+    }
+    let Some(n) = r.engine.node_clone(node) else { return Ok(None) };
+    match n.kind.as_str() {
+        "solid.sphere" => Ok(sphere_items(r, node, port)?.filter(SphereItems::list).map(MatchedGeometry::Sphere)),
+        "transform.move" => {
+            let offsets = r.point_column(&n, "offset")?;
+            let (upstream, upstream_port) = r.geometry_input_source(&n, "geometry")?;
+            if r.geometry_path.len() >= 32 || !r.geometry_path.insert(node.into()) {
+                return Err(bad(node, "cyclic or over-budget geometry graph"));
+            }
+            let source = matched_geometry(r, &upstream, &upstream_port);
+            r.geometry_path.remove(node);
+            let source = source?.map(Box::new);
+            Ok((source.is_some() || offsets.is_list()).then_some(MatchedGeometry::Move { node: n, source, offsets }))
+        }
+        _ => Ok(None),
+    }
+}
+
 fn translation(origin: Vec3) -> Result<RigidPlacement> {
     RigidPlacement::try_from(Plane {
         origin,
@@ -1090,14 +1152,14 @@ pub struct ExactPreviewGroup {
 }
 
 fn preview_group(r: &mut Resolution<'_>, pin: &ExactOutputPin, remaining: usize) -> Result<Option<(ExactPreviewGroup, Vec<BrepBodyV2>)>> {
-    let Some(sphere) = sphere_items(r, &pin.node, &pin.port)?.filter(SphereItems::list) else {
+    let Some(matched) = matched_geometry(r, &pin.node, &pin.port)? else {
         return Ok(None);
     };
-    if sphere.len() > remaining {
+    if matched.len() > remaining {
         return Err(bad(&pin.node, "exact Blueprint preview exceeds its 256-body budget"));
     }
-    let members = (0..sphere.len()).map(|i| BodyId(format!("{}:item:{i}", pin.body.0))).collect::<Vec<_>>();
-    let bodies = members.iter().enumerate().map(|(i, id)| sphere.body(i, id.clone())).collect::<Result<_>>()?;
+    let members = (0..matched.len()).map(|i| BodyId(format!("{}:item:{i}", pin.body.0))).collect::<Vec<_>>();
+    let bodies = members.iter().enumerate().map(|(i, id)| matched.body(r, i, id.clone())).collect::<Result<_>>()?;
     Ok(Some((ExactPreviewGroup { body: pin.body.clone(), members }, bodies)))
 }
 
@@ -1193,17 +1255,17 @@ pub fn evaluate_exact_bake_pins(graph: &BlueprintGraph, outputs: &[ExactBakePin<
             continue;
         }
         let Some(items) = selections.get(&key) else { continue };
-        let sphere = sphere_items(&mut r, pin.node, pin.port)?.filter(SphereItems::list)
+        let geometry = matched_geometry(&mut r, pin.node, pin.port)?
             .ok_or_else(|| bad(pin.node, "the Blueprint output is not a matched list"))?;
-        if items.len() != sphere.len() || items.iter().any(|i| *i >= sphere.len()) {
+        if items.len() != geometry.len() || items.iter().any(|i| *i >= geometry.len()) {
             return Err(bad(pin.node, "Bake needs every item of the current Blueprint output"));
         }
-        matched.insert(key, sphere);
+        matched.insert(key, geometry);
     }
     outputs.iter().map(|pin| {
         let key = (pin.node, pin.port);
         if let Some(item) = pin.item {
-            matched[&key].body(item, pin.body.clone())
+            matched[&key].body(&mut r, item, pin.body.clone())
         } else if matched.contains_key(&key) {
             Err(bad(pin.node, "mixed scalar and matched selectors for one Blueprint port"))
         } else {
@@ -1472,7 +1534,7 @@ impl Resolution<'_> {
         Ok(body)
     }
 
-    fn operand_body(&mut self, n: &NodeInstance, pin: &str) -> Result<BrepBodyV2> {
+    fn geometry_input_source(&self, n: &NodeInstance, pin: &str) -> Result<(String, String)> {
         let key = (n.id.clone(), pin.into());
         if self.ambiguous.contains(&key) {
             return Err(bad(&n.id, format!("multiple wires supply {pin}")));
@@ -1512,7 +1574,11 @@ impl Resolution<'_> {
                 ),
             ));
         }
-        let source = (w.from_node.clone(), w.from_pin.clone());
+        Ok((w.from_node.clone(), w.from_pin.clone()))
+    }
+
+    fn operand_body(&mut self, n: &NodeInstance, pin: &str) -> Result<BrepBodyV2> {
+        let source = self.geometry_input_source(n, pin)?;
         if let Some(b) = self.operands.get(&source) {
             return Ok(b.clone());
         }
@@ -1561,8 +1627,9 @@ impl Resolution<'_> {
                 let first=solids.next().filter(|_|solids.next().is_none()).ok_or_else(||unsupported_op("blueprint_boolean","output is empty or contains multiple bodies; cannot represent it on a single geometry pin"))?;
                 first.clone()
             }
-            "transform.move"
-            | "transform.rotate_z"
+            "transform.move" => self.operand_body(n, "geometry")?
+                .moved_in_world(self.point(n, "offset")?)?,
+            "transform.rotate_z"
             | "transform.rotate_axis"
             | "transform.scale"
             | "transform.scale_xyz"
@@ -1570,7 +1637,6 @@ impl Resolution<'_> {
                 let b = self.operand_body(n, "geometry")?;
                 let t = 1e-9;
                 match n.kind.as_str() {
-                    "transform.move" => transform::move_body(&b, self.point(n, "offset")?, t)?,
                     "transform.rotate_z" => transform::rotate_body(
                         &b,
                         self.point(n, "center")?,
