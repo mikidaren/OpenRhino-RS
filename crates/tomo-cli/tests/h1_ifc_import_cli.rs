@@ -1216,3 +1216,89 @@ fn shared_native_ifc_capacity(count: u64) {
         fs::write(root.join("receipt.json"), out.stdout).unwrap();
     }
 }
+
+#[test]
+fn factorized_logical_ifc_keeps_two_native_parts_one_guid() {
+    let d = Scratch::new();
+    let l = uuid(1);
+    let o = uuid(2);
+    let definition = uuid(3);
+    let roots = [uuid(4), uuid(5)];
+    let mut local = frame(0.);
+    local["origin"]["x"] = json!(0.2);
+    let instances = roots.iter().enumerate().map(|(i,id)| {
+        let t=json!([[1,0,3+3*i,0]]);
+        let _=t; // transforms below are actual native rigid charts
+        let matrix=json!([[1,0,0,3+3*i],[0,1,0,0],[0,0,1,3],[0,0,0,1]]);
+        json!({"definition":definition,"id":id,"layer":l,"material":null,"material_source":"layer","metre_transform":matrix,"mode":"normal","name":format!("member-{i}"),"native_transform":matrix,"owner":{"kind":"model"}})
+    }).collect::<Vec<_>>();
+    let native = json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":0,"commands":[
+        {"type":"box","id":"member-local","placement":local,"width":0.5,"depth":0.5,"height":3},
+        {"type":"document_edit","edit":{"kind":"initialize","edit":{"color":[220,220,220,0],"expanded":true,"id":l,"locked":false,"material":null,"name":"Structure","parent":null,"plot_color":[0,0,0,0],"plot_weight_mm":0,"visible":true}}},
+        {"type":"document_edit","edit":{"kind":"attach","edit":[{"geometry":{"id":"member-local","kind":"session_entity"},"id":o,"layer":l,"material":null,"material_source":"layer","mode":"normal","name":"Local member","owner":{"kind":"model"}}]}},
+        {"type":"document_edit","edit":{"kind":"block","edit":{"operation":"assemble_blocks","blocks":[{"definition":{"custom_unit_name":"","description":"Generic shared member","id":definition,"members":[o],"metres_per_unit":1,"name":"Shared member","units":4,"url":"","url_tag":""},"instances":instances,"model_objects":[o]}],"groups":[{"id":uuid(6),"members":roots,"name":"Level"}]}}}
+    ]});
+    d.write("batch.json", serde_json::to_vec(&native).unwrap());
+    ok(d.run(&[
+        "kernel",
+        "apply",
+        "--commands",
+        "batch.json",
+        "--checkpoint-out",
+        "native.json",
+    ]));
+    let original = d.read("native.json");
+    let ids = ["exchange-0", "exchange-1"];
+    let products=ids.iter().enumerate().map(|(i,id)|json!({"body_id":id,"uuid":uuid(200+i as u64),"name":"The logical component","storey_id":"g","containment_uuid":uuid(300+i as u64),"class":"column","material":null,"quantity":null})).collect::<Vec<_>>();
+    let profiles = ids
+        .iter()
+        .map(|id| json!({"body_id":id,"profile":"strict_default"}))
+        .collect::<Vec<_>>();
+    let bindings=ids.iter().zip(&roots).map(|(id,root)|json!({"body_id":id,"source_body_id":"member-local","object_id":o,"instance_path":[root]})).collect::<Vec<_>>();
+    let mut manifest = json!({"schema":"tomo.ifc-exact-model-mapping/1","expected_revision":4,"mapping":{"project":{"id":"p","uuid":uuid(100),"name":"Logical factor test"},"spatial":[
+        {"id":"s","uuid":uuid(101),"name":"Site","parent_id":"p","aggregation_uuid":uuid(102),"kind":"site","world_frame":frame(0.)},
+        {"id":"b","uuid":uuid(103),"name":"Building","parent_id":"s","aggregation_uuid":uuid(104),"kind":"building","world_frame":frame(0.)},
+        {"id":"g","uuid":uuid(105),"name":"Level","parent_id":"b","aggregation_uuid":uuid(106),"kind":"storey","world_frame":frame(3.)}],"materials":[],"occurrences":products},"profiles":profiles,"openings":[],"source_occurrences":bindings});
+    d.write("mapping.json", serde_json::to_vec(&manifest).unwrap());
+    let old = d.run(&[
+        "ifc",
+        "export-model",
+        "native.json",
+        "--mapping",
+        "mapping.json",
+        "--out",
+        "old.ifc",
+    ]);
+    assert!(!old.status.success());
+    assert!(String::from_utf8_lossy(&old.stderr).contains("not exactly representable"));
+    d.absent("old.ifc");
+    manifest["logical_products"] = json!([{"uuid":uuid(900),"body_ids":ids}]);
+    d.write("mapping.json", serde_json::to_vec(&manifest).unwrap());
+    let receipt = ok(d.run(&[
+        "ifc",
+        "export-model",
+        "native.json",
+        "--mapping",
+        "mapping.json",
+        "--out",
+        "logical.ifc",
+    ]));
+
+    assert_eq!(receipt["logical_product_count"], 1);
+    assert_eq!(receipt["native_part_count"], 2);
+    assert_eq!(receipt["logical_products"], manifest["logical_products"]);
+    assert_eq!(receipt["native_part_local_geometry_cold_verified"], true);
+    assert_eq!(receipt["final_standard_syntax_verified"], true);
+    assert_eq!(receipt["final_native_editable_import_verified"], false);
+    ok(d.run(&[
+        "ifc",
+        "export-model",
+        "native.json",
+        "--mapping",
+        "mapping.json",
+        "--out",
+        "repeat.ifc",
+    ]));
+    assert_eq!(d.read("logical.ifc"), d.read("repeat.ifc"));
+    assert_eq!(d.read("native.json"), original);
+}

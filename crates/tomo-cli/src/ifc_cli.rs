@@ -290,6 +290,8 @@ struct ModelManifest {
     fills: Vec<tomo_cad::ifc4::Ifc4Filling>,
     #[serde(default)]
     source_occurrences: Vec<BlockOccurrenceBinding>,
+    #[serde(default)]
+    logical_products: Vec<tomo_cad::ifc4::Ifc4LogicalProduct>,
 }
 
 /// Stable exchange-body id plus the actual immutable native occurrence path.
@@ -399,6 +401,119 @@ fn resolve_block_exchange(
     }
     Ok(result)
 }
+
+fn resolve_factorized_exchange(
+    session: &KernelSessionV2,
+    m: &ModelManifest,
+) -> CliResult<(
+    Vec<tomo_nurbs::brep::v2::BrepBodyV2>,
+    tomo_cad::ifc4::Ifc4FactorManifest,
+)> {
+    use std::collections::{BTreeMap, BTreeSet};
+    use tomo_geom::{Plane, Vec3};
+    use tomo_nurbs::brep::v2::{
+        command::KernelEntityV2,
+        session_document::{DocumentGeometryV2, DocumentOwnerV2},
+        BodyId, RigidPlacement,
+    };
+    let graph = session
+        .document_graph()
+        .ok_or("logical IFC requires actual native block graph")?;
+    let objects = graph
+        .objects
+        .iter()
+        .map(|o| (o.id.0.as_str(), o))
+        .collect::<BTreeMap<_, _>>();
+    let mut actual = BTreeMap::new();
+    for root in graph
+        .instances
+        .iter()
+        .filter(|i| matches!(i.owner, DocumentOwnerV2::Model))
+    {
+        for leaf in session
+            .resolve_document_occurrence_factors(&root.id, MAX_ROOT_LEAVES)
+            .map_err(|e| e.to_string())?
+        {
+            let key = (
+                leaf.instance_path
+                    .iter()
+                    .map(|p| p.0.clone())
+                    .collect::<Vec<_>>(),
+                leaf.object_id.0.clone(),
+            );
+            if actual.insert(key, leaf).is_some() || actual.len() > MAX_MODEL_OCCURRENCES {
+                return Err("duplicate or over-budget logical native IFC occurrence".into());
+            }
+        }
+    }
+    let mut result = Vec::new();
+    let mut factors = BTreeMap::new();
+    let mut ids = BTreeSet::new();
+    let frame = |matrix: [[f64; 4]; 4]| -> CliResult<Plane> {
+        let col = |i: usize| Vec3::new(matrix[0][i], matrix[1][i], matrix[2][i]);
+        let frame = Plane {
+            origin: col(3),
+            x_axis: col(0),
+            y_axis: col(1),
+            normal: col(2),
+        };
+        if matrix[3] != [0., 0., 0., 1.] || RigidPlacement::try_from(frame).is_err() {
+            return Err("factorized IFC requires rigid native charts".into());
+        }
+        Ok(frame)
+    };
+    for binding in &m.source_occurrences {
+        let leaf = actual
+            .remove(&(binding.instance_path.clone(), binding.object_id.clone()))
+            .ok_or("unknown logical IFC occurrence path")?;
+        if leaf.entity_id.0 != binding.source_body_id
+            || !ids.insert(&binding.body_id)
+            || leaf.orientation_reversed
+        {
+            return Err("logical IFC actual source differs or reflected".into());
+        }
+        let obj = objects
+            .get(leaf.object_id.0.as_str())
+            .ok_or("native object missing")?;
+        let DocumentGeometryV2::DefinitionEntity {
+            entity: KernelEntityV2::Body { body },
+        } = &obj.geometry
+        else {
+            return Err("logical native body missing".into());
+        };
+        let product = m
+            .mapping
+            .occurrences
+            .iter()
+            .find(|p| p.body_id.0 == binding.body_id)
+            .ok_or("logical IFC body not mapped")?;
+        let storey = m
+            .mapping
+            .spatial
+            .iter()
+            .find(|s| s.id == product.storey_id)
+            .ok_or("logical IFC storey not mapped")?;
+        let mut chain = leaf
+            .instance_metre_transforms
+            .into_iter()
+            .map(frame)
+            .collect::<CliResult<Vec<_>>>()?;
+        chain.push(frame(leaf.geometry_to_definition)?);
+        let mut body = body.clone();
+        body.id = BodyId(binding.body_id.clone());
+        // Local proof only: use identical body topology in storey chart.
+        // Standard final exchange attaches the original ordered factors.
+        body.placement =
+            RigidPlacement::try_from(storey.world_frame).map_err(|_| "invalid storey chart")?;
+        factors.insert(body.id.clone(), chain);
+        result.push(body);
+    }
+    if !actual.is_empty() {
+        return Err("logical IFC mapping omitted actual native parts".into());
+    }
+    Ok((result, factors))
+}
+
 pub(super) fn run_model(args: &[String]) -> CliResult<Value> {
     use std::collections::BTreeSet;
     use tomo_nurbs::brep::v2::BodyId;
@@ -448,7 +563,18 @@ pub(super) fn run_model(args: &[String]) -> CliResult<Value> {
                 .into(),
         );
     }
-    let expanded = resolve_block_exchange(&session, &m.source_occurrences)?;
+    let (expanded, original_factors) = if m.logical_products.is_empty() {
+        (
+            resolve_block_exchange(&session, &m.source_occurrences)?,
+            None,
+        )
+    } else {
+        if !m.openings.is_empty() || !m.fills.is_empty() {
+            return Err("factorized opening/filling relation not yet supported".into());
+        }
+        let (b, f) = resolve_factorized_exchange(&session, &m)?;
+        (b, Some(f))
+    };
     let expanded_bodies = expanded
         .iter()
         .map(|b| (b.id.0.as_str(), b))
@@ -517,6 +643,22 @@ pub(super) fn run_model(args: &[String]) -> CliResult<Value> {
         || cold.openings.iter().filter(|o| o.filling.is_some()).count() != m.fills.len()
     {
         return Err("mixed IFC cold source occupancy mismatch".into());
+    }
+    if let Some(factors) = original_factors {
+        let (text, count) = tomo_cad::ifc4::compose_factorized_logical_exchange(
+            &result,
+            &m.mapping,
+            &factors,
+            &m.logical_products,
+        )
+        .map_err(|e| e.to_string())?;
+        publish_new(output, text.as_bytes())?;
+        return Ok(
+            json!({"ok":true,"command":"ifc export-model","scope":"explicit_factorized_logical_native_occurrences","complete_scene_export":true,
+            "native_part_local_geometry_cold_verified":true,"final_standard_syntax_verified":true,"final_native_editable_import_verified":false,
+            "logical_product_count":count,"native_part_count":result.occurrences.len(),"logical_products":m.logical_products,
+            "source_occurrences":m.source_occurrences,"original_ordered_factors":factors,"bytes":text.len(),"out":output}),
+        );
     }
     publish_new(output, result.text.as_bytes())?;
     Ok(
