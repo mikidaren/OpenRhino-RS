@@ -23,7 +23,19 @@ const slider = obj(sliderGuid, "Number Slider", 2, item("Value",1.25)+item("Mini
 const sphere = (base: string, radius: string, n = 6) =>
   obj(sphereGuid,"Sphere",n,port("input","Base","B",100+n,base)+port("input","Radius","R",110+n,radius)+
     port("output","Sphere","S",120+n));
-const load = (body: string) => parseGhxString(`<Archive><chunk name="DefinitionObjects">${body}</chunk></Archive>`);
+const load = (body: string, wires = "") =>
+  parseGhxString(`<Archive><chunk name="DefinitionObjects">${body}</chunk>${wires}</Archive>`);
+const wireXml = (from: number, to: number, fromIndex = 0, toIndex = 0) =>
+  `<Wire From="${id(from)}" To="${id(to)}" FromIndex="${fromIndex}" ToIndex="${toIndex}"/>`;
+const datum = (value: string, i: number) => `<chunk name="Item" index="${i}">${item("plane",value)}</chunk>`;
+const branch = (path: string, values: string[], explicitCount = true) =>
+  `<chunk name="Branch"><items>${item("Path",path)}${explicitCount ? item("Count",values.length) : ""}</items>
+     <chunks>${values.map(datum).join("")}</chunks></chunk>`;
+const baseTree = (...branches: string[]) =>
+  `<chunk name="PersistentData">${item("Count",branches.length)}${branches.join("")}</chunk>`;
+const obliquePlane = "3,-2,5,0,1,0,0,0,1";
+const otherPlane = "-4,7,10,1,0,0,0,1,0";
+const bsp = (imported: ReturnType<typeof load>) => imported.graph.nodes.find(n => n.id === id(6));
 const routes = (spec: ReturnType<typeof load>, n: number) => spec.graph.wires
   .filter(w => w.to_node === id(n)).map(w => [w.from_node,w.from_pin,w.to_pin]);
 
@@ -54,6 +66,92 @@ describe("stock Grasshopper Relay and Sphere import", () => {
     expect(imported.graph.nodes.find(n=>n.id===id(5))?.kind).toBe("gh.unmapped");
     expect(routes(imported,6)).toContainEqual([id(5),"relay","radius"]);
     expect(imported.commentGroups).toEqual([]);
+  });
+
+  it.each([
+    ["slider instance", 2, 5, "radius", [id(2),"value","radius"]],
+    ["named point output", 11, 4, "center", [id(1),"vec","center"]],
+  ] as const)("resolves a redundant Source and explicit output zero on a known %s", (_, from, to, pin, route) => {
+    const imported = load(point + slider + relay(4,11,"Base",0,0) + relay(5,2,"Radii",450,220) +
+      sphere(source(4),source(5)), wireXml(from,to));
+    expect(imported.unmappedCount).toBe(0);
+    expect(routes(imported,6).find(r => r[2] === pin)).toEqual(route);
+    expect(imported.commentGroups.map(group => group.id)).toEqual([`gh_relay_${id(4)}`,`gh_relay_${id(5)}`]);
+    expect(imported.warnings).toEqual([]);
+  });
+
+  it("propagates a single deduplicated source through another relay", () => {
+    const imported = load(point + slider + relay(5,2,"Radii",450,220) +
+      relay(7,5,"Radius onward",675,220) + sphere(source(11),source(7)), wireXml(2,5)+wireXml(2,5));
+    expect(routes(imported,6)).toEqual([[id(1),"vec","center"],[id(2),"value","radius"]]);
+    expect(imported.commentGroups).toHaveLength(2);
+  });
+
+  it("keeps a nonzero explicit source index distinct from the Source default", () => {
+    const imported = load(point + slider + relay(5,2,"Radii",450,220) +
+      sphere(source(11),source(5)), wireXml(2,5,1));
+    expect(imported.graph.nodes.find(n => n.id === id(5))?.kind).toBe("gh.unmapped");
+    expect(imported.commentGroups).toHaveLength(0);
+  });
+
+  it.each([
+    ["single oblique Plane", baseTree(branch("{0}",[obliquePlane]))],
+    ["one populated branch after an empty branch", baseTree(branch("{1;0}",[]),branch("{1;1}",[obliquePlane]))],
+  ])("evaluates the authored center for %s", (_, base) => {
+    const imported = load(slider+sphere(base,source(2)));
+    expect(bsp(imported)?.kind).toBe("solid.sphere");
+    expect(bsp(imported)?.params.center).toEqual({kind:"Vec3",value:{x:3,y:-2,z:5}});
+    expect(imported.warnings).toEqual([]);
+  });
+
+  it("leaves a normal unconnected Sphere eligible for native default Base", () => {
+    const imported = load(slider+sphere("",source(2)), wireXml(2,116,0,1));
+    expect(bsp(imported)?.kind).toBe("solid.sphere");
+    expect(bsp(imported)?.params.gh_base_persistent).toBeUndefined();
+    expect(routes(imported,6)).toEqual([[id(2),"value","radius"]]);
+    expect(imported.warnings).toEqual([]);
+  });
+
+  it("uses an authored Plane even when the branch has no Count field", () => {
+    const base = `<chunk name="PersistentData"><chunk name="Branch">
+        ${item("Path","{2;9}")}<chunk name="Item">${item("plane",otherPlane)}</chunk>
+      </chunk></chunk>`;
+    const imported = load(slider+sphere(base,source(2)));
+    expect(bsp(imported)?.params.center).toEqual({kind:"Vec3",value:{x:-4,y:7,z:10}});
+    expect(imported.warnings).toEqual([]);
+  });
+
+  it.each(["param Source", "explicit param GUID", "explicit component port"])
+  ("keeps the live %s Base over two inactive authored values without losing their data", layout => {
+    const base = baseTree(branch("{2;7}",[obliquePlane,otherPlane]));
+    const embedded = layout === "param Source";
+    const imported = load(point+slider+sphere((embedded ? source(11) : "")+base,source(2)),
+      embedded ? "" : wireXml(11,layout === "explicit param GUID" ? 106 : 6));
+    expect(bsp(imported)?.kind).toBe("solid.sphere");
+    expect(routes(imported,6)).toContainEqual([id(1),"vec","center"]);
+    expect(bsp(imported)?.params.center).toBeUndefined();
+    expect(bsp(imported)?.params.gh_base_persistent).toEqual({kind:"String",value:expect.stringContaining(otherPlane)});
+    expect(imported.warnings).toEqual([]);
+  });
+
+  it.each([
+    ["two items in one branch with no Count field", baseTree(branch("{4;0}",[obliquePlane,otherPlane],false)), ["{4;0}"]],
+    ["one item in each of two native branches", baseTree(branch("{4;0}",[obliquePlane]),branch("{4;3}",[otherPlane])), ["{4;0}","{4;3}"]],
+  ])("keeps %s intact and does not preview a false singleton", (_, base, paths) => {
+    const imported = load(slider+sphere(base,source(2)));
+    const node = bsp(imported);
+    expect(node?.kind).toBe("gh.unmapped");
+    expect(node?.params.base).toBeUndefined();
+    expect(node?.params.center).toBeUndefined();
+    expect(imported.graph.nodes.some(node => node.kind === "output.viewport")).toBe(false);
+    expect(imported.warnings[0]).toContain("Multiple Grasshopper Sphere Base values are not yet supported for exact preview or Bake");
+    expect(routes(imported,6)).toContainEqual([id(2),"value","radius"]);
+    const tree = node?.params.gh_base_persistent;
+    expect(tree?.kind).toBe("String");
+    if (tree?.kind !== "String") throw Error("Missing original Base data");
+    for (const path of paths) expect(tree.value).toContain(path);
+    expect(tree.value.indexOf(obliquePlane)).toBeGreaterThan(0);
+    expect(tree.value.indexOf(otherPlane)).toBeGreaterThan(tree.value.indexOf(obliquePlane));
   });
 
   it("keeps the native Loft's serialized section slots across relays", () => {

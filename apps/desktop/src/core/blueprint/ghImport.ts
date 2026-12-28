@@ -38,6 +38,7 @@ const GH_VIEWPORT_KIND = "output.viewport";
 const GH_CURVE_PREVIEW_KIND = "output.curve_preview";
 const GH_LINE_PARAMETER_GUID = "8529dbdf-9b6f-42e9-8e1f-c7a2bde56a70";
 const GH_RELAY_GUID = "b6236720-8d88-4289-93c3-ac4c99f9b97b";
+const GH_SLIDER_GUID = "57da07bd-ecab-415d-9d86-af36d7073abc";
 const GH_SPHERE_GUID = "dabc854d-f50e-408a-b001-d043c7de151d";
 
 /** Structurally identical to BlueprintCanvas' BlueprintCommentGroup. */
@@ -2248,6 +2249,47 @@ function nativeLoftInput(param: GhParamInfo | undefined, index?: number): "curve
   return undefined;
 }
 
+function nativeSphereInput(param: GhParamInfo | undefined, index?: number): "center" | "radius" | undefined {
+  if (!param) return index === 0 ? "center" : index === 1 ? "radius" : undefined;
+  const names = [normKey(param.name), normKey(param.nickName)];
+  if (names.some(name => name === "base" || name === "b")) return "center";
+  if (names.some(name => name === "radius" || name === "r")) return "radius";
+  return undefined;
+}
+
+function nativeSphereBaseTree(obj: GhObjectInfo): XNode | undefined {
+  const base = pinListsFor(obj).inputs.find(param => nativeSphereInput(param) === "center");
+  if (!base) return undefined;
+  const label = (node: XNode) => normKey(getAttrCI(node, ["name"]) ?? node.tag);
+  const pending = [base.element];
+  while (pending.length) {
+    const node = pending.pop()!;
+    if (label(node) === "persistentdata") return node;
+    pending.push(...node.children);
+  }
+  return undefined;
+}
+
+// GH_IO wraps children in XML <chunks>/<items>; binary has the same
+// ordered entries directly. Count datum records, not the plane's fields.
+function sphereBaseHasMultipleValues(tree: XNode): boolean {
+  const label = (node: XNode) => normKey(getAttrCI(node, ["name"]) ?? node.tag);
+  const entries = (node: XNode): XNode[] => node.children.flatMap(child =>
+    ["chunks", "items"].includes(child.tag.toLowerCase()) ? entries(child) : [child]);
+  const countValues = (node: XNode) => entries(node).filter(child =>
+    label(child) === "item" || (child.tag.toLowerCase() === "item" &&
+      ["plane", "coordinate", "value", "point"].includes(label(child)))).length;
+  const branches = entries(tree).filter(child => label(child) === "branch");
+  if (!branches.length) return countValues(tree) > 1;
+  let count = 0;
+  for (const branch of branches) {
+    const declared = entries(branch).find(child => label(child) === "count");
+    count += Math.max(declared ? Number(textContent(declared)) || 0 : 0, countValues(branch));
+    if (count > 1) return true;
+  }
+  return false;
+}
+
 const GH_NATIVE_LOFT_GUID = "a7a41d0a-2188-4f7a-82cc-1a2c4e4ec850";
 
 type GhWireOwner = { obj: GhObjectInfo; param: GhParamInfo };
@@ -2411,7 +2453,18 @@ function buildGraphFromRoot(
   }
   const relayRoots = resolveGhRelaySources(authoredWires,
     new Set(componentObjects.filter(isPlainGhRelay).map(obj => obj.instanceGuid.toLowerCase()).filter(Boolean)),
-    knownSources);
+    knownSources, id => {
+      const owner = paramOwnerByGuid.get(id);
+      const obj = owner?.obj ?? objectByGuid.get(id);
+      if (!obj || owner?.param.direction === "Input") return false;
+      const outputs = pinListsFor(obj).outputs;
+      // A stock slider is itself the serialized output: no child port.
+      if (outputs.length !== 1 && !(outputs.length === 0 &&
+          obj.componentGuid.toLowerCase() === GH_SLIDER_GUID)) return false;
+      if (owner && outputs[0] !== owner.param) return false;
+      const { kind, mapped } = chooseKind(obj);
+      return mapped && specByKind.get(kind)?.outputs.filter(pin => pin.pin_type !== "Exec").length === 1;
+    });
   const candidates = authoredWires.flatMap(wire => {
     if (relayRoots.has(wire.targetGuid.toLowerCase())) return [];
     const source = relayRoots.get(wire.sourceGuid.toLowerCase());
@@ -2478,8 +2531,20 @@ function buildGraphFromRoot(
   for (const obj of componentObjects) {
     if (relayRoots.has(obj.instanceGuid.toLowerCase())) continue;
     const selected = chooseKind(obj, upstreamLiterals);
-    const refusal = selected.kind === "nurbs.loft"
-      ? nativeLoftUnsupported(obj, incoming, objectByGuid, paramOwnerByGuid, specByKind, upstreamLiterals) : undefined;
+    const nativeSphere = selected.kind === "solid.sphere" && obj.componentGuid.toLowerCase() === GH_SPHERE_GUID;
+    const liveBase = nativeSphere && (incoming.get(obj) ?? []).some(wire => {
+      const source = wire.sourceGuid.toLowerCase();
+      const owner = paramOwnerByGuid.get(wire.targetGuid.toLowerCase());
+      return knownSources.has(source) && (paramOwnerByGuid.get(source)?.obj ?? objectByGuid.get(source)) !== obj &&
+        nativeSphereInput(wire.targetParam ?? owner?.param, wire.targetIndex) === "center";
+    });
+    const baseTree = nativeSphere ? nativeSphereBaseTree(obj) : undefined;
+    const multiBase = baseTree && sphereBaseHasMultipleValues(baseTree) ? baseTree : undefined;
+    const refusal = multiBase && !liveBase
+      ? "Multiple Grasshopper Sphere Base values are not yet supported for exact preview or Bake. Original branches were kept; no single sphere was substituted"
+      : selected.kind === "nurbs.loft"
+        ? nativeLoftUnsupported(obj, incoming, objectByGuid, paramOwnerByGuid, specByKind, upstreamLiterals)
+        : undefined;
     const { kind, mapped, reason } = refusal
       ? {kind: GH_UNMAPPED_KIND, mapped: false, reason: refusal} : selected;
     const guidKey = cleanGuid(obj.instanceGuid).toLowerCase();
@@ -2498,6 +2563,13 @@ function buildGraphFromRoot(
 
     const spec = mapped ? specByKind.get(kind) : undefined;
     const params = mapped ? buildMappedParams(obj, kind, spec) : buildUnmappedParams(obj);
+    if (liveBase) delete params.center;
+    if (multiBase) {
+      // Keep the entire parsed tree for round trips, not the generic
+      // unmapped summary (which only captures the first scalar).
+      delete params.base;
+      params.gh_base_persistent = sv(JSON.stringify(multiBase));
+    }
     // A standalone GH Curve may contain only a Rhino document reference.
     // Never let either evaluator substitute the catalog's sample polyline.
     if (kind === "curve.polyline" && !params.points_json) {
@@ -2628,13 +2700,7 @@ function buildGraphFromRoot(
     const lists = pinListsByNodeId.get(targetNodeId);
     if (spec) {
       const inputs = spec.inputs.filter((p) => p.pin_type !== "Exec");
-      if (nativeSphere && kind === "solid.sphere") {
-        if (!targetParam) return targetIndex === 0 ? "center" : targetIndex === 1 ? "radius" : undefined;
-        const names = [normKey(targetParam.name), normKey(targetParam.nickName)];
-        if (names.some(name => name === "base" || name === "b")) return "center";
-        if (names.some(name => name === "radius" || name === "r")) return "radius";
-        return undefined;
-      }
+      if (nativeSphere && kind === "solid.sphere") return nativeSphereInput(targetParam, targetIndex);
       if (kind === "nurbs.loft") return nativeLoftInput(targetParam, targetIndex) === "curves" ? "curves" : undefined;
       if (kind === "list.range") {
         // Grasshopper Range inputs are Domain and Steps, not Start/End/Count.
