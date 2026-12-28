@@ -292,3 +292,62 @@ fn wave5_merge_two_native_sheets_and_cold_undo_restores_both() {
     assert_eq!(body_of(&cold,"join_1"),merged);assert!(cold.entity(&EntityIdV2("a_1".into())).is_none()&&cold.entity(&EntityIdV2("b_1".into())).is_none());
     }
 }
+
+#[test]
+fn exact_clamped_masters_keep_a_legal_native_f10_u_refinement_valid() {
+    use super::{validate::validate, Curve3D, Surface3D};
+    let mut session = KernelSessionV2::new("f10-clamped-masters").unwrap();
+    let id = "loft";
+    let k = 0.36500000000000005;
+    let sections = [0., 3.].map(|d| json!({
+        "degree": 3, "knots": [0., 0., 0., 0., 1., 1., 1., 1.],
+        "controls": [[0., d, 0., 1.], [1., 1.1 + d, 0., 1.],
+                     [3., -0.3 + d, 0., 1.], [4., 0.5 + d, 0., 1.]]
+    }));
+    exec_json(&mut session, json!({"type":"loft_sections","id":id,"sections":sections}));
+    let old = body_of(&session, id);
+    exec_json(&mut session, json!({
+        "type":"control_edit", "edits":[{
+            "target":{"entity":id,"face":"patch"},
+            "action":{"operation":"insert","direction":"u","parameter":k}
+        }]
+    }));
+    let new = body_of(&session, id);
+    assert_eq!(old.shells, new.shells);
+    assert_eq!(old.vertices, new.vertices);
+    assert_eq!(old.coedges, new.coedges);
+    let Surface3D::NurbsSurface { surface: source } = &old.faces[0].surface else { panic!() };
+    let Surface3D::NurbsSurface { surface } = &new.faces[0].surface else { panic!() };
+    assert_eq!((surface.num_u, surface.num_v), (5, 2));
+    assert_eq!(surface.knots_u, [0., 0., 0., 0., k, 1., 1., 1., 1.]);
+    assert_eq!(surface.knots_v, source.knots_v);
+    for u in [0., 0.27, k, 0.62, 1.] {
+        for v in [0., 0.43, 1.] {
+            assert!(surface.evaluate(u, v).distance(source.evaluate(u, v)) < 1e-12);
+        }
+    }
+    let (u0, u1) = surface.domain_u();
+    let (v0, v1) = surface.domain_v();
+    for c in &new.coedges {
+        let super::PCurve2D::Line { start, end, .. } = c.pcurve else { panic!() };
+        let along_u = start[0] != end[0];
+        let iso = if along_u {
+            assert!(start[1] == v0 || start[1] == v1);
+            crate::brep::surface_u_curve(surface, if start[1] == v0 { 0 } else { surface.num_v - 1 })
+        } else {
+            assert!(start[0] == u0 || start[0] == u1);
+            crate::brep::surface_v_curve(surface, if start[0] == u0 { 0 } else { surface.num_u - 1 })
+        };
+        let e = new.edges.iter().find(|e| e.id == c.edge).unwrap();
+        let Curve3D::NurbsCurve { curve } = &e.curve else { panic!() };
+        let ascending = if along_u { start[0] < end[0] } else { start[1] < end[1] };
+        let expected = if ascending == (c.orientation == super::Orientation::Forward) { iso } else { iso.reverse() };
+        assert_eq!(curve, &expected);
+    }
+    let t = 1e-8;
+    validate(&new, t).unwrap();
+    let mut wrong_weight = new.clone();
+    let Curve3D::NurbsCurve { curve } = &mut wrong_weight.edges[1].curve else { panic!() };
+    curve.control_points[0].weight *= 1.0001;
+    assert!(validate(&wrong_weight, t).unwrap_err().to_string().contains("weights differ"));
+}

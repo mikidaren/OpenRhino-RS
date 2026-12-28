@@ -180,9 +180,27 @@ fn exact_iso_curve(surface:&NurbsSurface,along_u:bool,fixed:f64)->R<NurbsCurve> 
     }else{
         (surface.num_u,surface.degree_u,&surface.knots_u,surface.num_v,surface.degree_v,&surface.knots_v)
     };
+    let pole=|free:usize,j:usize| if along_u {surface.control_points[free*surface.num_v+j]}else{surface.control_points[j*surface.num_v+free]};
+    // At a clamped end the exact restriction is an authored tensor slice.
+    // Evaluating the basis there can round its lone 1.0 and change every edge weight.
+    let clamped_slice = if fixed < fixed_knots[fixed_degree + 1]
+        && fixed_knots[..=fixed_degree].iter().all(|&k| k == fixed)
+    {
+        Some(0)
+    } else if fixed > fixed_knots[fixed_count - 1]
+        && fixed_knots[fixed_count..].iter().all(|&k| k == fixed)
+    {
+        Some(fixed_count - 1)
+    } else {
+        None
+    };
+    if let Some(i) = clamped_slice {
+        let controls = (0..count).map(|j| pole(j, i)).collect();
+        return NurbsCurve::new(degree, knots.clone(), controls, false)
+            .map_err(|e| invalid("surface", e.to_string()));
+    }
     let span=find_span(fixed_count-1,fixed_degree,fixed,fixed_knots);
     let basis=basis_funs(span,fixed,fixed_degree,fixed_knots);
-    let pole=|free:usize,j:usize| if along_u {surface.control_points[free*surface.num_v+j]}else{surface.control_points[j*surface.num_v+free]};
     let mut controls=Vec::with_capacity(count);
     for free in 0..count {
         if let Some(k)=basis.iter().position(|&b|b==1.0) {
