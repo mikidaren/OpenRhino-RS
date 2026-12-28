@@ -3,17 +3,23 @@ import {createExactControlEditToolV2} from "./exactControlEditToolV2";
 import type {NativeControlLatticeV2} from "./kernelControlLatticeV2";
 import type {InteractiveSessionState} from "../types/blueprint";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
+import type {M2Ghost} from "./m2ToolPortsV2";
+import type {PreviewFrameV2} from "./splitResultPreviewV2";
 
 const view:KernelReadProjectionV2={documentId:"native",revision:3,caches:[],unavailable:[],undoDepth:3,redoDepth:0};
 const row:NativeControlLatticeV2={entityId:"curve",kind:"curve",dimensions:[4],degree:[2],knots:[[0,0,0,.5,1,1,1]],source:"stored_nurbs",editable:true,
   controls:[0,1,2,3].map(i=>({index:i,uIndex:i,position:[i,.23,i===1?1:0],weight:i===1?.75:1,greville:{parameter:[i/3],position:[i,.23,i===1?.4:0]}}))};
 const settle=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
-function fixture(targets:readonly {entity:string;face?:string}[]=[{entity:"curve"}],lattices=[row]){
+function fixture(targets:readonly {entity:string;face?:string}[]=[{entity:"curve"}],lattices=[row],autoDraw=true){
   let current=view,session:InteractiveSessionState|null=null;
   const ports={view:()=>current,targets:()=>targets,read:vi.fn(async()=>lattices),
-    peek:vi.fn(async (lease:KernelReadProjectionV2,_command:unknown)=>({lease,bodies:[],curves:[],points:[]})),
+    peek:vi.fn(async (lease:KernelReadProjectionV2,_command:unknown):Promise<M2Ghost>=>({lease,bodies:[],curves:[{
+      entityId:"curve",representation:"nurbs_polyline",positions:[[0,0,0],[1,1,0]],
+      placement:{origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}},
+    }],points:[]})),
     execute:vi.fn(async(_lease:KernelReadProjectionV2,_command:unknown)=>({kind:"published"})),
-    changed:vi.fn(),paint:vi.fn(),report:vi.fn(),session:()=>session,setSession:(s:InteractiveSessionState|null)=>{session=s;}};
+    changed:vi.fn(),paint:vi.fn((frame:(M2Ghost&PreviewFrameV2)|undefined)=>{if(autoDraw)frame?.rendered?.();}),
+    report:vi.fn(),session:()=>session,setSession:(s:InteractiveSessionState|null)=>{session=s;}};
   const tool=createExactControlEditToolV2(ports);
   const ownCommit=()=>ports.execute.mockImplementation(async()=>{current={...current,revision:current.revision+1};return {kind:"published"};});
   return {tool,ports,ownCommit,select:(a:typeof targets)=>{targets=a;tool.refresh();},advance:()=>{current={...view,revision:4};tool.refresh();}};
@@ -39,6 +45,45 @@ describe("native control edit workflow",()=>{
     const drag=b.begin(g.key)!;drag.hover([.1,0,0]);drag.hover([.2,0,0]);drag.finish([.3,0,0]);await settle();
     expect(ports.execute).toHaveBeenCalledTimes(1);
     expect(ports.execute.mock.calls[0][1]).toMatchObject({edits:[{action:{operation:"move",edit_points:true,points:[{index:1,point:{x:1.3,y:.23,z:.4}}]}}]});
+  });
+  it("writes once only after the actual pointer-up frame has drawn, not an earlier hover frame",async()=>{
+    const {tool,ports}=fixture(undefined,undefined,false);tool.start("PointsOn","","m");await settle();
+    const b=tool.binding()!,drag=b.begin(b.grips[1].key)!;
+    drag.hover([.1,0,0]);await settle();const hover=ports.paint.mock.lastCall![0]!;hover.rendered!();
+    drag.finish([.3,0,0]);drag.finish([.3,0,0]);await settle();
+    const release=ports.paint.mock.lastCall![0]!;expect(release).not.toBe(hover);
+    hover.rendered!();await settle();expect(ports.execute).not.toHaveBeenCalled();
+    release.rendered!();await settle();expect(ports.execute).toHaveBeenCalledOnce();
+    expect(ports.execute.mock.calls[0][1]).toEqual(ports.peek.mock.lastCall![1]);
+    expect(ports.execute.mock.calls[0][1]).toMatchObject({edits:[{action:{points:[{index:1,point:{x:1.3,y:.23,z:1}}]}}]});
+  });
+  it("reuses an already drawn unchanged pointer-up preview without a second peek or draw",async()=>{
+    const {tool,ports}=fixture(undefined,undefined,false);tool.start("PointsOn","","m");await settle();
+    const b=tool.binding()!,drag=b.begin(b.grips[1].key)!;
+    drag.hover([.2,0,0]);await settle();ports.paint.mock.lastCall![0]!.rendered!();
+    drag.finish([.2,0,0]);await settle();
+    expect(ports.peek).toHaveBeenCalledOnce();expect(ports.execute).toHaveBeenCalledOnce();
+    expect(ports.paint.mock.calls.filter(([frame])=>frame)).toHaveLength(1);
+  });
+  it("accepts one Enter after a temporarily offscreen preview becomes visible",async()=>{
+    const {tool,ports}=fixture(undefined,undefined,false);tool.start("PointsOn","","m");await settle();
+    const b=tool.binding()!;b.select([b.grips[1].key],"replace");
+    tool.text("Delta=0.2,0,0");await settle();ports.paint.mock.lastCall![0]!.frameUnavailable!();
+    ports.session()?.exactDocumentFinish?.();await settle();
+    const confirm=ports.paint.mock.lastCall![0]!;confirm.frameUnavailable!();await settle();
+    expect(ports.report).toHaveBeenLastCalledWith("info","Bring the control edit preview into view or press Esc.");
+    expect(ports.execute).not.toHaveBeenCalled();
+    confirm.rendered!();await settle();expect(ports.execute).toHaveBeenCalledOnce();
+  });
+  it("cancels an undrawn pointer-up preview on Escape without writing or blocking the next grip session",async()=>{
+    const {tool,ports}=fixture(undefined,undefined,false);tool.start("PointsOn","","m");await settle();
+    const b=tool.binding()!;b.begin(b.grips[1].key)!.finish([.3,0,0]);await settle();
+    const frame=ports.paint.mock.lastCall![0]!;frame.frameUnavailable!();await settle();
+    ports.session()?.exactDocumentCancel?.();await settle();frame.rendered!();await settle();
+    expect(ports.execute).not.toHaveBeenCalled();expect(ports.paint).toHaveBeenLastCalledWith(undefined);
+    tool.start("PointsOn","","m");await settle();const next=tool.binding()!;
+    next.begin(next.grips[2].key)!.finish([0,0,.2]);await settle();ports.paint.mock.lastCall![0]!.rendered!();
+    await settle();expect(ports.execute).toHaveBeenCalledOnce();
   });
   it("inserts an interior normalized parameter and removes an actual selected native index",async()=>{
     const f=fixture();f.tool.start("InsertControlPoint","Parameter=0.35","m");await settle();
