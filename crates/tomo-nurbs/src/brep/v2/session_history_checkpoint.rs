@@ -703,7 +703,7 @@ use super::*;
                 check(!edit.records.is_empty() || doc.is_some(), "empty transaction")?;
                 let before_document = live_document.clone();
                 check(!edit.document_mutation || doc.is_some(), "document edit has no graph")?;
-                check(!edit.document_batch || edit.document_mutation && live_document.is_some(), "invalid graph batch marker")?;
+                check(!edit.document_batch || edit.document_mutation, "invalid graph batch marker")?;
                 check(!edit.exchange_group_import || (!edit.document_mutation && live_document.is_none()
                     && doc.as_ref().is_some_and(|g|session_document::graph_has_nested_groups(g.graph()))),
                     "invalid structured exchange group marker")?;
@@ -736,7 +736,12 @@ use super::*;
                         || edit.mixed_witness.as_ref().is_some_and(|Named(w)| w.authors_topology_graph()),
                         "document graph cannot author unrelated topology evolution")?;
                     if edit.document_mutation {
-                        if let Some(previous) = &live_document {
+                        if edit.document_batch && live_document.as_ref().is_none_or(|old| old.graph().layers != graph.graph().layers) {
+                            let inserted = edit.records.iter().filter(|Named(r)| r.before.is_none() && r.after.is_some()).map(|Named(r)| r.id.clone()).collect();
+                            let removed = edit.records.iter().filter(|Named(r)| r.before.is_some() && r.after.is_none()).map(|Named(r)| r.id.clone()).collect();
+                            let updated = edit.records.iter().filter(|Named(r)| r.before.is_some() && r.after.is_some()).map(|Named(r)| r.id.clone()).collect();
+                            session_document::validate_layer_provision_transition(live_document.as_deref(), graph, &inserted, &removed, &updated)?;
+                        } else if let Some(previous) = &live_document {
                             let old = previous.graph();
                             let new = graph.graph();
                             check(old != new && old.schema == new.schema

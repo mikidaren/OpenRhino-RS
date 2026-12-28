@@ -1,19 +1,21 @@
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
+import type {LayerState} from "./types";
 
 type Command=Readonly<Record<string,unknown>>;
 type Graph=Extract<KernelReadProjectionV2["documentGraph"],{status:"ready"}>;
 type Layer=Graph["layers"][number];
+type ShellLayer=Readonly<LayerState>;
 type State=Readonly<{session:object;workspaceRevision:number;layerName:string;layerVersion:number;selectionVersion:number;phase?:string;revision?:number;
-  view?:KernelReadProjectionV2;owner?:object;lease?:ExactAuthoringLeaseV2;defaultWritable:boolean;grouped?:boolean}>;
+  view?:KernelReadProjectionV2;owner?:object;lease?:ExactAuthoringLeaseV2;defaultWritable:boolean;shellLayer?:ShellLayer;grouped?:boolean}>;
 const geometryKinds={point:"point",line:"curve",polyline:"curve",rectangle:"curve",circle:"curve",arc:"curve",nurbs_curve:"curve",
   box:"body",box_mm:"body",cylinder:"body",sphere:"body",cone:"body",
   torus:"body",tube:"body",truncated_cone:"body",pyramid:"body",ellipsoid:"body",paraboloid:"body",pipe_entity:"body",
   planar_srf:"body",extrude_profile:"body",loft_sections:"body",extrude_profile_options:"body",sweep1:"body",sweep2:"body"} as const;
 type GeometryKind=keyof typeof geometryKinds;
-type Identity=Readonly<{layer:string;objectId:string;entityId:string;kind:GeometryKind}>;
+type Identity=Readonly<{layer:string;objectId:string;entityId:string;kind:GeometryKind|"blueprint_body";provision?:Layer}>;
 const supported=(kind:unknown):kind is GeometryKind=>typeof kind==="string"&&Object.prototype.hasOwnProperty.call(geometryKinds,kind);
-export const layerCreationDisplayKindV2=(kind:GeometryKind)=>geometryKinds[kind];
+export const layerCreationDisplayKindV2=(kind:Identity["kind"])=>kind==="blueprint_body"?"body":geometryKinds[kind];
 type Refused=Readonly<{kind:"rejected";reason:string}>;
 const refuse=(reason:string):Refused=>({kind:"rejected",reason});
 const row=(value:unknown):Record<string,unknown>|undefined=>value&&typeof value==="object"&&!Array.isArray(value)?value as Record<string,unknown>:undefined;
@@ -45,6 +47,28 @@ function resolveLayer(graph:Graph,name:string):Layer|Refused {
   }
   return refuse("Native layer ancestry is incomplete.");
 }
+function writableShellLayer(name:string,shell:ShellLayer|undefined,graph:Graph|undefined):shell is ShellLayer {
+  return shell?.name===name&&!shell.layerHidden&&!shell.layerLocked&&
+    !graph?.layers.some(layer=>layer.id===name||fold(layer.name)===fold(name));
+}
+function provisionLayer(shell:ShellLayer,id:string):Layer {
+  return {id,name:shell.name,parent:null,material:null,color:[...shell.color,0],plot_color:[0,0,0,0],
+    plot_weight_mm:0,visible:true,locked:false,expanded:true};
+}
+export function resolveExactBlueprintLayerV2(view:KernelReadProjectionV2|undefined,name:string,shell:ShellLayer|undefined,
+    mint:()=>string=()=>crypto.randomUUID()):{kind:"ready";layer?:{id:string;create?:Layer;mintObject:()=>string}}|Refused {
+  const graph=view?.documentGraph;
+  if(graph?.status==="unavailable")return refuse("Reopen the native layer graph before baking.");
+  const existing=graph&&findNativeLayerV2(graph,name);
+  if(existing)return {kind:"ready",layer:{id:existing.id,mintObject:mint}};
+  if(writableShellLayer(name,shell,graph)){
+    if(name==="Default")return !graph?{kind:"ready"}:refuse("Choose a writable native layer.");
+    const layer=provisionLayer(shell,mint());
+    return {kind:"ready",layer:{id:layer.id,create:layer,mintObject:mint}};
+  }
+  return refuse("Choose a writable native layer.");
+}
+
 /** Independent geometry creation without an authored transaction must not
  * manufacture an unattached root in a document with layer ownership. This
  * gate is deliberately NOT a general editing or measurement guard. */
@@ -76,7 +100,7 @@ export type ExactLayerCreationV2=Readonly<{kind:"ready";authored:boolean;surface
 
 /** A name is a chooser label, never a native layer identifier. Existing graph
  * identity, active-layer intent and owner/revision are pinned. */
-export function captureExactLayerCreationV2(read:()=>State,mint:()=>string=()=>crypto.randomUUID()):ExactLayerCreationV2|Refused {
+export function captureExactLayerCreationV2(read:()=>State,mint:()=>string=()=>crypto.randomUUID(),allowProvision=false):ExactLayerCreationV2|Refused {
   const start=read(), g=start.view?.documentGraph;
   if(start.grouped)return refuse("Exit group editing before creating a native root.");
   if(g?.status==="unavailable"||start.owner&&(!start.view||!start.lease||
@@ -84,29 +108,42 @@ export function captureExactLayerCreationV2(read:()=>State,mint:()=>string=()=>c
     return refuse("The current native layer graph is unavailable. Reopen the project before drawing.");
   let layer:Layer|undefined,objectId:string|undefined;
   let bootstrapOwner:object|undefined;
+  let provisioning=false;
   const pointObjects=new Map<string,string>();
-  if(g?.status==="ready"){
+  const newShell=allowProvision&&start.layerName!=="Default"&&writableShellLayer(start.layerName,start.shellLayer,g);
+  if(g&&!newShell){
     if(!start.owner||!start.lease)return refuse("The native layer is not bound to a current document.");
     const target=resolveLayer(g,start.layerName);
     if("kind" in target)return target;
     layer=target;
-    try{objectId=mint();}catch{return refuse("Could not reserve a new document object identity.");}
-    if(!uuid(objectId)||[...g.layers,...g.objects,...g.instances,...g.groups,...g.materials,...g.definitions].some(r=>r.id===objectId))
-      return refuse("Could not reserve a new document object identity.");
+  }else if(newShell){
+    try{layer=provisionLayer(start.shellLayer!,mint());}catch{return refuse("Could not reserve a native layer identity.");}
+    provisioning=true;
   }else if(start.layerName!=="Default"||!start.defaultWritable){
     return refuse("Create an editable native layer before drawing on this layer.");
+  }
+  if(layer){
+    try{objectId=mint();}catch{return refuse("Could not reserve a new document object identity.");}
+    const occupied=g?[...g.layers,...g.objects,...g.instances,...g.groups,...g.materials,...g.definitions]:[];
+    if(!uuid(objectId)||objectId===layer.id||occupied.some(row=>row.id===objectId)||
+       (provisioning&&(!uuid(layer.id)||occupied.some(row=>row.id===layer!.id))))
+      return refuse("Could not reserve a new document object identity.");
   }
   const current=()=>{
     const now=read(),graph=now.view?.documentGraph;
     if(now.grouped||start.session!==now.session||start.workspaceRevision!==now.workspaceRevision||
        start.layerName!==now.layerName||start.layerVersion!==now.layerVersion)return false;
-    if(layer){
+    if(layer&&!provisioning){
       if(start.owner!==now.owner||!sameLease(start.lease,now.lease)||
          !now.view||now.view.documentId!==now.lease?.documentId||now.view.revision!==now.lease?.revision||graph?.status!=="ready")return false;
       const target=resolveLayer(graph,now.layerName);
       return !("kind" in target)&&target.id===layer.id;
     }
-    if(now.layerName!=="Default"||!now.defaultWritable||graph!==undefined)return false;
+    if(provisioning){
+      if(graph?.status==="unavailable"||!writableShellLayer(now.layerName,now.shellLayer,graph)||
+         !now.shellLayer.color.every((v,i)=>v===layer!.color[i])||
+         (now.lease&&(now.view?.documentId!==now.lease.documentId||now.view.revision!==now.lease.revision)))return false;
+    }else if(now.layerName!=="Default"||!now.defaultWritable||graph!==undefined)return false;
     if(start.owner)return start.owner===now.owner&&sameLease(start.lease,now.lease);
     // Only the existing isolated blank bootstrap may introduce an owner.
     if(!now.owner)return !bootstrapOwner&&!now.view&&!now.lease;
@@ -115,9 +152,13 @@ export function captureExactLayerCreationV2(read:()=>State,mint:()=>string=()=>c
     return !now.view&&!now.lease?now.revision===0&&(now.phase==="new"||now.phase==="pending"):
       now.lease?.revision===0&&now.view?.documentId===now.lease.documentId&&now.view.revision===0;
   };
-  const capture:ExactLayerCreationV2={kind:"ready",authored:!!layer,...(layer&&objectId?{surfaceOutput:{layer:layer.id,objectId}}:{}),current,wrap(command:Command,lease:ExactAuthoringLeaseV2){
+  const capture:ExactLayerCreationV2={kind:"ready",authored:!!layer,...(layer&&objectId&&!provisioning?{surfaceOutput:{layer:layer.id,objectId}}:{}),current,wrap(command:Command,lease:ExactAuthoringLeaseV2){
     if(!current()||!sameLease(read().lease,lease))return refuse("The active layer or document changed. No geometry changed.");
     if(!layer)return {kind:"ready",command};
+    if(provisioning){
+      if(!supported(command.type))return refuse("Use a supported primitive to author this layer first.");
+      return {kind:"ready",command:{type:"document_edit",edit:{kind:"create_on_new_layer",edit:{layer,object_id:objectId,geometry:command}}}};
+    }
     if(command.type==="super_line"||command.type==="super_line_ring"||command.type==="super_line_trace"||command.type==="super_line_project"||command.type==="super_line_split"||command.type==="resize_super_line")return {kind:"ready",command:{...command,layer:layer.id,object_id:objectId}};
     if(command.type==="point_batch"){
       const rows=command.points;
@@ -148,11 +189,13 @@ export function captureExactLayerCreationV2(read:()=>State,mint:()=>string=()=>c
 /** Inspect only the native authored-layer command shape; the kernel remains
  * responsible for primitive validity and reservation. */
 export function isLayerCreationCommandV2(value:unknown):boolean {
-  const r=row(value),kind=row(r?.edit)?.kind;return r?.type==="document_edit"&&(kind==="create_on_layer"||kind==="create_on_layer_batch");
+  const r=row(value),kind=row(r?.edit)?.kind;return r?.type==="document_edit"&&(kind==="create_on_layer"||kind==="create_on_layer_batch"||kind==="create_on_new_layer");
 }
 export function layerCreationIdentitiesV2(value:unknown):readonly Identity[]|undefined {
   if(!isLayerCreationCommandV2(value))return;
-  const edit=row(row(value)?.edit),payload=row(edit?.edit),layer=payload?.layer;
+  const edit=row(row(value)?.edit),payload=row(edit?.edit);
+  const provision=edit?.kind==="create_on_new_layer"?row(payload?.layer) as Layer|undefined:undefined;
+  const layer=provision?.id??payload?.layer;
   if(!uuid(layer))return;
   const entries=edit?.kind==="create_on_layer_batch"?payload?.objects:[payload];
   if(!Array.isArray(entries)||!entries.length||entries.length>16384)return;
@@ -160,11 +203,28 @@ export function layerCreationIdentitiesV2(value:unknown):readonly Identity[]|und
   for(const entry of entries){
     const r=row(entry),geometry=row(r?.geometry),kind=geometry?.type,objectId=r?.object_id,entityId=geometry?.id;
     if(!uuid(objectId)||typeof entityId!=="string"||!entityId||!supported(kind))return;
-    result.push({layer,objectId,entityId,kind});
+    result.push({layer,objectId,entityId,kind,...(provision&&{provision})});
   }
   if(new Set(result.map(i=>i.objectId)).size!==result.length||new Set(result.map(i=>i.entityId)).size!==result.length)return;
   return result;
 }
+export function isBlueprintLayerProvisionV2(value:unknown):boolean {
+  return row(row(value)?.layer)?.create!==undefined;
+}
+export function blueprintProvisionIdentitiesV2(value:unknown):readonly Identity[]|undefined {
+  const request=row(value),target=row(request?.layer),provision=row(target?.create) as Layer|undefined;
+  const layer=target?.id,objects=target?.objects,outputs=request?.outputs;
+  if(!provision||!uuid(layer)||layer!==provision.id||!Array.isArray(objects)||!Array.isArray(outputs)||
+     outputs.length!==objects.length||!outputs.length)return;
+  const ids:Identity[]=[];
+  for(const [i,output] of outputs.entries()){
+    const entityId=row(output)?.body,objectId=objects[i];
+    if(typeof entityId!=="string"||!entityId||!uuid(objectId))return;
+    ids.push({layer,objectId,entityId,kind:"blueprint_body",provision});
+  }
+  return ids;
+}
+
 export function layerCreationIdentityV2(value:unknown):Identity|undefined {
   const ids=layerCreationIdentitiesV2(value);return ids?.length===1?ids[0]:undefined;
 }
@@ -184,7 +244,7 @@ export function matchesLayerCreationProjectionV2(identity:Identity|readonly Iden
   const ids:readonly Identity[]=Array.isArray(identity)?identity:[identity as Identity];
   const p=projection as KernelReadProjectionV2|undefined,g=p?.documentGraph;
   if(!p||g?.status!=="ready")return false;
-  const layers=new Set(g.layers?.map(l=>l.id));
+  const layers=new Map(g.layers?.map(l=>[l.id,l]));
   const objectsById=new Map<string,Graph["objects"][number]|null>(),objectsByEntity=new Map<string,Graph["objects"][number]|null>();
   for(const o of g.objects??[]){
     objectsById.set(o.id,objectsById.has(o.id)?null:o);
@@ -192,8 +252,12 @@ export function matchesLayerCreationProjectionV2(identity:Identity|readonly Iden
   }
   const points=new Set(p.pointCaches?.map(c=>c.entityId)),curves=new Set(p.curveCaches?.map(c=>c.entityId)),bodies=new Set(p.caches?.map(c=>c.bodyId));
   return ids.every(i=>{
-    const o=objectsById.get(i.objectId),kind=geometryKinds[i.kind];
-    return layers.has(i.layer)&&!!o&&objectsByEntity.get(i.entityId)===o&&o.layer===i.layer&&
+    const o=objectsById.get(i.objectId),kind=layerCreationDisplayKindV2(i.kind),layer=layers.get(i.layer);
+    const target=i.provision;
+    return !!layer&&(!target||(layer.name===target.name&&layer.parent===target.parent&&layer.material===target.material&&
+      layer.visible===target.visible&&layer.locked===target.locked&&layer.expanded===target.expanded&&
+      layer.plot_weight_mm===target.plot_weight_mm&&layer.color.every((v,j)=>v===target.color[j])&&
+      layer.plot_color.every((v,j)=>v===target.plot_color[j])))&&!!o&&objectsByEntity.get(i.entityId)===o&&o.layer===i.layer&&
       o.owner.kind==="model"&&o.mode==="normal"&&o.material===null&&o.material_source==="layer"&&
       (kind==="point"?points:kind==="curve"?curves:bodies).has(i.entityId);
   });

@@ -8,7 +8,7 @@ use tomo_blueprint::{
     BlueprintGraph,
 };
 use tomo_nurbs::brep::v2::{
-    command::KernelReplyV2, session::KernelSessionV2, session_document::DocumentIdV2, BodyId, BrepBodyV2,
+    command::KernelReplyV2, session::KernelSessionV2, session_document::{DocumentIdV2, DocumentLayerV2}, BodyId, BrepBodyV2,
 };
 
 pub(crate) const MAX_BLUEPRINT_BYTES: usize = 4 * 1024 * 1024;
@@ -29,6 +29,7 @@ struct Output {
 struct Layer {
     id: DocumentIdV2,
     objects: Vec<DocumentIdV2>,
+    create: Option<DocumentLayerV2>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -87,13 +88,16 @@ pub(crate) fn bake_exact_blueprint(
     raw: &str,
 ) -> Result<KernelReplyV2, String> {
     let Input { graph, outputs, layer } = decode(raw)?;
-    if let Some(Layer { id, objects }) = layer {
+    if let Some(Layer { id, objects, create }) = layer {
         if objects.len() != outputs.len() {
             return Err("Bake needs one authored object ID per exact output.".into());
         }
-        let bodies = evaluate_outputs(&graph, outputs)?;
-        return session.import_bodies_on_layer_at(expected, id, objects.into_iter().zip(bodies).collect())
-            .map_err(|e| e.to_string());
+        let bodies = objects.into_iter().zip(evaluate_outputs(&graph, outputs)?).collect();
+        return match create {
+            Some(layer) if layer.id == id => session.import_bodies_on_new_layer_at(expected, layer, bodies),
+            Some(_) => return Err("Bake layer identity does not match the requested new layer.".into()),
+            None => session.import_bodies_on_layer_at(expected, id, bodies),
+        }.map_err(|e| e.to_string());
     }
     if outputs.iter().any(|pin| pin.item.is_some()) {
         let bodies = evaluate_outputs(&graph, outputs)?;

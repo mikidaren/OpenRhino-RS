@@ -1,6 +1,6 @@
 import {boundOffsetSourceV2,boundOffsetObjectIdsV2,decodeBoundOffsetV2,boundOffsetPublishedV2,type BoundOffsetBindingV2,type BoundOffsetSourceV2} from "./boundOffsetBindingV2";
 import {exactExtrudeBatchExpectedV2,isExactExtrudeBatchV2,matchesExactExtrudeBatchChangeV2,matchesExactExtrudeBatchProjectionV2,type ExactExtrudeBatchExpectedV2} from "./exactExtrudeBatchReceiptV2";
-import {isLayerCreationCommandV2,layerCreationIdentityV2,layerCreationIdentitiesV2,layerCreationDisplayKindV2,matchesLayerCreationChangeV2,matchesLayerCreationProjectionV2} from "./exactLayerCreationV2";
+import {blueprintProvisionIdentitiesV2,isBlueprintLayerProvisionV2,isLayerCreationCommandV2,layerCreationIdentityV2,layerCreationIdentitiesV2,layerCreationDisplayKindV2,matchesLayerCreationChangeV2,matchesLayerCreationProjectionV2} from "./exactLayerCreationV2";
 import {m2PreviewPlan,m2PreviewIds,m2PreviewRows} from "./m2PreviewV2";
 import type {M2Command} from "./m2ToolPortsV2";
 import type {ExactCornerCommandV2} from "./exactCurveEditV2";
@@ -281,8 +281,10 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     }
     if(op==="execute"&&["preview","commit_preview","cancel_preview"].includes((value as {type?:string}).type??""))
       return rejected("previewApiRequired");
-    const authored=op==="execute"&&isLayerCreationCommandV2(value),identity=authored?layerCreationIdentitiesV2(value):undefined;
-    if(authored&&!identity)return rejected("invalidRequest");
+    const authored=op==="execute"&&isLayerCreationCommandV2(value);
+    const bakingLayer=op==="bake_blueprint_exact"&&isBlueprintLayerProvisionV2(value);
+    const identity=authored?layerCreationIdentitiesV2(value):bakingLayer?blueprintProvisionIdentitiesV2(value):undefined;
+    if((authored||bakingLayer)&&!identity)return rejected("invalidRequest");
     const extrude=op==="execute"&&isExactExtrudeBatchV2(value)?exactExtrudeBatchExpectedV2(value):undefined;
     if(op==="execute"&&isExactExtrudeBatchV2(value)&&!extrude)return rejected("invalidRequest");
     if (signal?.aborted) return rejected("cancelled");

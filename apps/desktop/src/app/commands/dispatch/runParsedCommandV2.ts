@@ -74,7 +74,7 @@ export interface RunParsedCommandV2Ports {
   exactContour: ReturnType<typeof useExactContourV2>;
   runExactPrimitiveV2: (name: ExactPrimitiveNameV2, raw: string, argsOnly: boolean, authorized?: (() => boolean) | undefined) => Promise<void | "closed" | "quarantined" | "rejected" | "published" | "unchanged">;
   lineLayerReady: () => boolean;
-  captureLayerCreation?:()=>ReturnType<typeof captureExactLayerCreationV2>;
+  captureLayerCreation?:(allowProvision?:boolean)=>ReturnType<typeof captureExactLayerCreationV2>;
   startExactPushPull?:(raw:string)=>boolean;
   readPane?:()=>CameraPreset; repaintPreview?:()=>void; paintNativePreview?:(ghost:import("../../m2ToolPortsV2").M2Ghost|undefined)=>void;
   exactMove: ReturnType<typeof useExactMoveAppToolV2>;
@@ -135,7 +135,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   const analyticCreation=(name==="ExtrudeCrv"||name==="Loft"||name==="PlanarSrf")&&/^\s*\{/.test(raw);
   const curveBooleanCreates=locked&&name==="CurveBoolean";
   const independent=curveBooleanCreates||name===SUPER_LINE||isSubdOutputV2(name,raw)||!!exactPointDefinitionV2(name)||isExactCurveV2(name)||isExactPrimitiveV2(name)||name==="Line"||name==="ExtrudeContour"||["ExtrudeCrv","ExtrudeCrvSolid","PlanarSrf","Loft","Sweep1","Sweep2","Heightfield"].includes(name);
-  const creation=independent?ports.captureLayerCreation?.():undefined;
+  const creation=independent?ports.captureLayerCreation?.(name==="Line"&&viewportInteractionProfile()==="rhino"):undefined;
   if(creation?.kind==="rejected"){log("info",name+": "+creation.reason);return;}
   if(independent&&documentStore.getKernelReadProjectionV2?.()?.documentGraph?.status==="ready"&&!creation){
     log("info",name+": choose a current native layer and try again.");return;
