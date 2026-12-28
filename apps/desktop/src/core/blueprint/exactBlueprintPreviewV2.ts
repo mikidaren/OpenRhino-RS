@@ -19,6 +19,7 @@ const key=(node:string,port:string)=>JSON.stringify([node,port]);
 export function exactBlueprintPreviewRequestV2<G extends Graph>(
   graph:G,declaredBodyPorts:(kind:string)=>readonly string[],chordTolerance:number,
   isExplicitSink:(kind:string)=>boolean=()=>true,
+  declaredVisualPorts?:(kind:string)=>readonly string[],
 ):Outcome<Request<G>>{
   if(!Number.isFinite(chordTolerance)||chordTolerance<=0)return fail("invalidTolerance","Invalid Blueprint preview tolerance.");
   const nodes=new Map(graph.nodes.map(node=>[node.id,node]));
@@ -33,9 +34,10 @@ export function exactBlueprintPreviewRequestV2<G extends Graph>(
     const sinkPin=exactBlueprintOutputInputPin(to.kind);
     if(sinkPin&&to.preview!==false&&isExplicitSink(to.kind)&&wire.to_pin===sinkPin)exposed.add(address);
   }
+  const isTerminal=(address:string)=>!connected.has(address)||exposed.has(address);
   const outputs:Pin[]=[];
+  let hasHiddenOutput=false;
   for(const node of graph.nodes){
-    if(node.preview===false)continue;
     const ports=declaredBodyPorts(node.kind),seen=new Set<string>();
     const loftAliases=sameExactBlueprintOutput(node.kind,"geometry","brep")
       ? ports.filter(p=>sameExactBlueprintOutput(node.kind,p,"geometry")) : [];
@@ -46,13 +48,24 @@ export function exactBlueprintPreviewRequestV2<G extends Graph>(
       seen.add(port);
       if(loftAliases.includes(port)&&port!==loftPort)continue;
       const address=key(node.id,port);
-      if(connected.has(address)&&!exposed.has(address))continue;
+      if(!isTerminal(address))continue;
+      if(node.preview===false){hasHiddenOutput=true;continue;}
       if(outputs.length===256)return fail("outputLimit","Exact Blueprint preview exceeds 256 outputs.");
       // Ephemeral request-correlation ID; never use it as an authoring ID.
       outputs.push(Object.freeze({node:node.id,port,body:"blueprint-preview:"+(outputs.length+1)}));
     }
   }
-  if(!outputs.length)return fail("noExactOutputs","No visible exact Blueprint body outputs. Symbolic, scalar-only, or unsupported graphs do not produce exact preview geometry.");
+  if(!outputs.length){
+    // Only use the full visual-pin catalogue to distinguish silence on
+    // purpose from a visible terminal which has no native body port.
+    const visibleTerminal=declaredVisualPorts&&(
+      graph.nodes.some(node=>node.preview!==false&&
+        declaredVisualPorts(node.kind).some(port=>isTerminal(key(node.id,port))))||
+      graph.wires.some(w=>nodes.get(w.from_node)?.preview!==false&&exposed.has(key(w.from_node,w.from_pin)))
+    );
+    if(!hasHiddenOutput||visibleTerminal)
+      return fail("noExactOutputs","No visible exact Blueprint body outputs. Symbolic, scalar-only, or unsupported graphs do not produce exact preview geometry.");
+  }
   return {ok:true,value:Object.freeze({graph,outputs:Object.freeze(outputs),chordTolerance})};
 }
 
