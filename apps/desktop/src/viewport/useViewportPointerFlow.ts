@@ -4,7 +4,7 @@ import { installDirectAltCopy } from "./directAltCopy";
 import { subscribeViewportInteractionTransition } from "../rhino/interactionPreference";
 import { createWorkspaceGroupClickSeries } from "../rhino/workspaceInteractionDraft";
 import { useEffect } from "react";
-import type { PointerFlowHost } from "./viewportPointerPorts";
+import type { DownInfo, PointerFlowHost } from "./viewportPointerPorts";
 import { createPointerPress } from "./viewportPointerPress";
 import { createPointerMove } from "./viewportPointerMove";
 import { createPointerRelease } from "./viewportPointerRelease";
@@ -34,13 +34,37 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
   };
   const { onContextMenu, onMouseDownCapture, onDoubleClick, onDownCapture, onDown } = createPointerPress(pointHost, wrap, groupClicks, cancelRefresh);
   const { onOrbitKey, onWheelCapture, onMove } = createPointerMove(pointHost, wrap, hover);
-  const { onUp, onCancel } = createPointerRelease(pointHost, wrap, groupClicks, hover.refreshAfterNavigation);
+  const blueprintPresses = new WeakMap<DownInfo, ReadonlySet<string>>();
+  let pressedPreview: ReadonlySet<string> | undefined;
+  const { onUp, onCancel } = createPointerRelease({
+    ...pointHost,
+    contextHitAt(x, y, pane, strict, readOnly) {
+      // This read-only ray belongs to Blueprint's current publication, not
+      // to a replacement graph that arrived while the pointer was held.
+      if (readOnly && readOnly !== pressedPreview) return {kind:"blocked"};
+      return pointHost.contextHitAt(x, y, pane, strict, readOnly);
+    },
+  }, wrap, groupClicks, hover.refreshAfterNavigation);
   const directCopy=installDirectAltCopy(host,wrap);
   const controls=createExactControlPointerV2(host,wrap),review=bindNativeReviewPointer(host,wrap);
   const captureWithControls=(event:PointerEvent)=>{if(!review.down(event)&&!controls.down(event))onDownCapture(event);};
-  const downWithCopy=(event:PointerEvent)=>{noteDirectModifiers(event);onDown(event);directCopy.down(event);};
+  const downWithCopy=(event:PointerEvent)=>{
+    noteDirectModifiers(event);
+    const before=downInfoRef.current, ids=host.callbacksRef.current.blueprintPreviewPick?.ids;
+    onDown(event);
+    const press=downInfoRef.current;
+    if(press&&press!==before&&ids)blueprintPresses.set(press,ids);
+    directCopy.down(event);
+  };
   const moveWithCopy=(event:PointerEvent)=>{if(review.move(event)||controls.move(event))return;noteDirectModifiers(event);if(!directCopy.move(event))onMove(event);};
-  const upWithCopy=(event:PointerEvent)=>{if(review.up(event)||controls.up(event))return;noteDirectModifiers(event);if(!directCopy.finish(event,false))onUp(event);};
+  const upWithCopy=(event:PointerEvent)=>{
+    if(review.up(event)||controls.up(event))return;
+    noteDirectModifiers(event);
+    if(directCopy.finish(event,false))return;
+    const press=downInfoRef.current, previous=pressedPreview;
+    pressedPreview=press?blueprintPresses.get(press):undefined;
+    try{onUp(event);}finally{pressedPreview=previous;}
+  };
   const cancelWithCopy=(event:PointerEvent)=>{if(!review.up(event,true)&&!controls.up(event,true)&&!directCopy.finish(event,true))onCancel(event);};
   const blurWithCopy=()=>{review.cancel();controls.cancel();altKeyHeldRef.current=false;directCopy.cancel();onAxisBlur();};
   const hide=()=>{if(wrap.ownerDocument.visibilityState==="hidden")blurWithCopy();};
