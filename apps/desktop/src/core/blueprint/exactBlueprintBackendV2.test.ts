@@ -104,13 +104,39 @@ it("finishes a newer edit without publishing old or halfway-through previews",as
   runtime.dispose();
 });
 
-it("does not publish a partial Bake receipt if a later native batch fails",async()=>{
+it("does not publish a partial Bake receipt if Rust refuses the whole request",async()=>{
   let batches=0;
   const evaluate=createExactBlueprintEvaluatorV2({catalog:catalogue,evaluate:async raw=>
     ++batches===2?JSON.stringify({ok:false,error:{code:"blueprintRejected",message:"Invalid curve"}}):displayReply(JSON.parse(raw))});
   const result=await evaluate(boxes(33));
   expect(batches).toBe(2);
   expect(result).toMatchObject({meshes:[],exactBlueprint:{complete:false,pins:[]},diagnostics:[{message:"Invalid curve"}]});
+});
+
+it("keeps healthy previews on both sides of an all-failed native batch",async()=>{
+  const input=boxes(65);
+  const requests:Request[]=[];
+  const evaluate=createExactBlueprintEvaluatorV2({catalog:catalogue,evaluate:async raw=>{
+    const batch:Request=JSON.parse(raw);
+    requests.push(batch);
+    return requests.length===2
+      ? JSON.stringify({ok:true,partial:true,views:[],
+          diagnostics:batch.outputs.map(pin=>({...pin,message:"invalid Float input: width"}))})
+      : displayReply(batch);
+  }});
+  const result=await evaluate(input);
+  expect(requests.map(batch=>batch.outputs.length)).toEqual([32,32,1]);
+  const healthy=[...input.nodes.slice(0,32),input.nodes[64]].map(node=>node.id);
+  expect(result.meshes).toHaveLength(healthy.length);
+  expect(result.exactBlueprint?.visuals?.map(row=>row.node)).toEqual(healthy);
+  expect(result.diagnostics.map(row=>row.node_id)).toEqual(input.nodes.slice(32,64).map(node=>node.id));
+  const publication={graph:input,evaluationRevision:1,
+    complete:result.exactBlueprint!.complete,pins:result.exactBlueprint!.pins};
+  const lease={documentId:"drawing",revision:2},mint=(node:string)=>`bake:${node}`;
+  expect(prepareExactBlueprintBakeV2(publication,publication,{kind:"all"},lease,mint))
+    .toEqual({kind:"rejected",reason:"unavailable"});
+  expect(prepareExactBlueprintBakeV2(publication,publication,{kind:"node",node:"box65"},lease,mint))
+    .toMatchObject({kind:"ready",request:{outputs:[{node:"box65",port:"geometry",body:"bake:box65"}]}});
 });
 
 it("counts the native display budget across all batches rather than resetting it for each batch",async()=>{
