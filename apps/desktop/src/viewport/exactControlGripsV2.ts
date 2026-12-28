@@ -9,7 +9,7 @@ export type ExactControlGripV2=Readonly<{key:string;entityId:string;position:XYZ
 export type ExactControlDragV2={current():boolean;hover(delta:XYZ):void;finish(delta:XYZ):void;cancel():void};
 export type ExactControlGripPortV2=Readonly<{
   view:KernelReadProjectionV2;grips:readonly ExactControlGripV2[];selected:readonly string[];
-  current():boolean;select(keys:readonly string[],mode:ExactGripPickModeV2):void;
+  current():boolean;pickingTarget?():boolean;select(keys:readonly string[],mode:ExactGripPickModeV2):void;
   begin(key:string):ExactControlDragV2|undefined;
 }>;
 
@@ -87,7 +87,7 @@ export function createExactControlPointerV2(host:PointHost,wrap:HTMLDivElement){
   const consume=(e:PointerEvent)=>{e.preventDefault();e.stopImmediatePropagation();};
   function down(e:PointerEvent){
     const port=active(),pane=host.paneAtClient(e.clientX,e.clientY),canvas=host.rendererRef.current?.domElement;
-    if(!port||!pane||e.button!==0||e.altKey||e.target!==canvas||host.pointerOwner.mode!=="idle")return false;
+    if(!port||port.pickingTarget?.()||!pane||e.button!==0||e.altKey||e.target!==canvas||host.pointerOwner.mode!=="idle")return false;
     if(!host.pointerOwner.begin("selecting",e.pointerId))return false;
     const hit=gripScreenPickV2(project(port,pane),e.clientX,e.clientY);
     const s:Press={port,pane,id:e.pointerId,x:e.clientX,y:e.clientY,mode:mods(e),hit,moved:false};press=s;

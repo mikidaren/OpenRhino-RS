@@ -6,12 +6,13 @@ import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import type {M2Ghost} from "./m2ToolPortsV2";
 import type {PreviewFrameV2} from "./splitResultPreviewV2";
 import {m2PreviewIds,m2PreviewPlan,m2PreviewRows} from "./m2PreviewV2";
+import {createSetPtMemoryV2} from "./exactSetPtToolV2";
 
 const view:KernelReadProjectionV2={documentId:"native",revision:3,caches:[],unavailable:[],undoDepth:3,redoDepth:0};
 const row:NativeControlLatticeV2={entityId:"curve",kind:"curve",dimensions:[4],degree:[2],knots:[[0,0,0,.5,1,1,1]],source:"stored_nurbs",editable:true,
   controls:[0,1,2,3].map(i=>({index:i,uIndex:i,position:[i,.23,i===1?1:0],weight:i===1?.75:1,greville:{parameter:[i/3],position:[i,.23,i===1?.4:0]}}))};
 const settle=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
-function fixture(targets:readonly {entity:string;face?:string}[]=[{entity:"curve"}],lattices=[row],autoDraw=true){
+function fixture(targets:readonly {entity:string;face?:string}[]=[{entity:"curve"}],lattices=[row],autoDraw=true,memory=createSetPtMemoryV2()){
   let current=view,session:InteractiveSessionState|null=null;
   const ports={view:()=>current,targets:()=>targets,read:vi.fn(async()=>lattices),
     peek:vi.fn(async (lease:KernelReadProjectionV2,_command:unknown):Promise<M2Ghost>=>({lease,bodies:[],curves:[{
@@ -21,7 +22,7 @@ function fixture(targets:readonly {entity:string;face?:string}[]=[{entity:"curve
     execute:vi.fn(async(_lease:KernelReadProjectionV2,_command:unknown)=>({kind:"published"})),
     changed:vi.fn(),paint:vi.fn((frame:(M2Ghost&PreviewFrameV2)|undefined)=>{if(autoDraw)frame?.rendered?.();}),
     report:vi.fn(),session:()=>session,setSession:(s:InteractiveSessionState|null)=>{session=s;}};
-  const tool=createExactControlEditToolV2(ports);
+  const tool=createExactControlEditToolV2(ports,memory);
   const ownCommit=()=>ports.execute.mockImplementation(async()=>{current={...current,revision:current.revision+1};return {kind:"published"};});
   return {tool,ports,ownCommit,select:(a:typeof targets)=>{targets=a;tool.refresh();},advance:()=>{current={...view,revision:4};tool.refresh();}};
 }
@@ -236,5 +237,30 @@ describe("native control edit workflow",()=>{
     expect(f.ports.execute).not.toHaveBeenCalled();
     f.ports.paint.mock.lastCall![0]!.rendered!();await settle();
     expect(f.ports.execute.mock.calls).toEqual([[view,cmd]]);
+  });
+  it("recalls the shared accepted options and hands F10 target clicks to the native point picker",async()=>{
+    const memory=createSetPtMemoryV2();
+    memory.accept({axes:[true,false,false],alignTo:"cplane"});
+    const f=fixture(undefined,undefined,false,memory);
+    f.tool.start("PointsOn","","m");await settle();
+    const b=f.tool.binding()!;
+    b.select([b.grips[1].key],"replace");
+    expect(b.pickingTarget?.()).toBe(false);
+    f.tool.text("SetPt");await settle();
+    expect(f.ports.session()?.options).toMatchObject({SetX:"Yes",SetZ:"No",AlignToCPlane:"Yes"});
+    expect(b.pickingTarget?.()).toBe(true);
+    const mode=f.ports.session()!,target=mode.exactCurveConstruction!;
+    target.hover?.([4,5,6]);await settle();
+    target.hover?.([7,8,9]);await settle();
+    expect(f.ports.session()).toBe(mode);
+    expect(f.ports.peek.mock.lastCall?.[1]).toMatchObject({edits:[{indices:[1],world_point:{x:7,y:8,z:9}}]});
+    expect(f.ports.execute).not.toHaveBeenCalled();
+    target.point([7,8,9]);await settle();
+    expect(f.ports.execute).not.toHaveBeenCalled();
+    f.ports.paint.mock.lastCall?.[0]?.rendered?.();await settle();
+    expect(f.ports.execute).toHaveBeenCalledOnce();
+    expect(f.ports.execute.mock.lastCall?.[1]).toMatchObject({edits:[{
+      indices:[1],axes:[true,false,false],world_point:{x:7,y:8,z:9},
+    }]});
   });
 });

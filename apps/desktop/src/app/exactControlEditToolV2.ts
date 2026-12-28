@@ -8,7 +8,7 @@ import type {NativeControlLatticeV2} from "./kernelControlLatticeV2";
 import type {NativeControlEditCommandV2,NativeControlActionV2,NativeControlTargetV2,NativeControlEditV2} from "./controlEditCommandV2";
 import type {M2Ghost} from "./m2ToolPortsV2";
 import {paintPreviewFrameV2,waitForPreviewDrawV2,type PreviewFrameV2} from "./splitResultPreviewV2";
-import {applySetPtOptionTextV2,setPtOptionPillsV2,type SetPtOptionsV2} from "./exactSetPtToolV2";
+import {applySetPtOptionTextV2,setPtOptionPillsV2,sharedSetPtMemoryV2,type SetPtOptionsV2} from "./exactSetPtToolV2";
 
 const names=new Set(["PointsOn","PointsOff","EditPtOn","InsertControlPoint","RemoveControlPoint","CageEdit"]);
 export const isExactControlCommandV2=(name:string)=>names.has(name);
@@ -81,14 +81,14 @@ function cageEntries(rows:readonly Row[],cage:Cage):Entry[]{
 }
 const option=(raw:string,name:string)=>new RegExp("(?:^|\\s)_?"+name+"\\s*=\\s*([^\\s]+)","i").exec(raw)?.[1];
 const directionOption=(raw:string)=>option(raw,"Direction")?.toLowerCase()==="v"||/^_?V$/i.test(raw.trim())?"v":option(raw,"Direction")?.toLowerCase()==="u"||/^_?U$/i.test(raw.trim())?"u":undefined;
-export function createExactControlEditToolV2(p:Ports){
+export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2){
   let mode:Mode|undefined,units:MeasurementUnit="m",view:KernelReadProjectionV2|undefined,selectionKey="",rows:readonly Row[]=[],entries:Entry[]=[];
   let selected=new Set<string>(),direction:"u"|"v"="u",counts:[number,number,number]=[2,2,2],cage:Cage|undefined;
   let abort:AbortController|undefined,serial=0,netEpoch=0,writing=false,ready=false,initialArgs="";
   let flight:Promise<void>|undefined,pending:{command:Command;version:number}|undefined;
   let painted:{command:Command;frame:NonNullable<ReturnType<typeof paintPreviewFrameV2>>}|undefined;
   let staged:Command|undefined,transform:"move"|"rotate"|"scale"|undefined,axis:Vec=[0,0,1];
-  let setPt:(SetPtOptionsV2&{wholePoints:readonly ExactPointPickV2[]})|undefined,readChart=()=>world;
+  let setPt:(SetPtOptionsV2&{wholePoints:readonly ExactPointPickV2[];hover?:Vec})|undefined,readChart=()=>world;
   let readWholePoints:ReadWholePoints=noWholePoints;
   let resume:{view:KernelReadProjectionV2;signature:string;keys:Set<string>}|undefined;
   let seed:Set<string>|undefined,session:InteractiveSessionState|undefined;
@@ -100,14 +100,19 @@ export function createExactControlEditToolV2(p:Ports){
     if(p.session()&&p.session()!==session)return;
     if(setPt){
       const draft=setPt,live=()=>p.session?.()===next&&setPt===draft;
-      const next:InteractiveSessionState={commandName:"SetPt",prompt:"SetPt: set the selected poles or press Enter.",
+      const next:InteractiveSessionState={commandName:"SetPt",prompt:"SetPt: pick a target or press Enter to accept the preview.",
         options:setPtOptionPillsV2(draft),pickedPoints:[],selectedTargetIds:p.targets().map(t=>t.entity),
         stepIndex:0,pickConstraint:{kind:"cplane"},canFinishWithEnter:!!staged,
         exactDocumentCancel(){if(live()){setPt=undefined;clearGhost();showOptions();}},
         exactDocumentFinish(){if(live())finish();},
         exactDocumentText(raw){if(!live())return false;if(raw.trim())text(raw);else finish();return true;},
         exactCurveConstruction:{
-          point(point){if(live()&&!writing){draft.target=xyz(point);showSetPt();finish();}},
+          point(point){if(live()&&!writing){draft.target=xyz(point);draft.hover=undefined;showSetPt();finish();}},
+          hover(point){
+            if(!live()||writing||draft.target||(draft.hover&&draft.hover.every((v,i)=>v===point[i])))return;
+            draft.hover=point;previewSetPt();
+          },
+          hoverInvalid(){if(live()&&!writing&&draft.hover){draft.hover=undefined;previewSetPt();}},
           text(raw){if(live()){if(raw.trim())text(raw);else finish();}},preview:()=>null,finish(){if(live())finish();},
         }};
       session=next;p.setSession(next);return;
@@ -191,7 +196,7 @@ export function createExactControlEditToolV2(p:Ports){
   }
   async function commit(command:Command){
     if(!current()||writing)return;
-    writing=true;const lease=view!,token=serial;
+    writing=true;const lease=view!,token=serial,accepted=isSetPt(command)?setPt:undefined;
     try{
       // Coalesced preview must finish for the exact pointer-up command.
       while(flight)await flight;
@@ -214,6 +219,7 @@ export function createExactControlEditToolV2(p:Ports){
       }
       const oldKeys=new Set(selected),oldSignature=selectionKey;
       const result=await p.execute(lease,command);
+      if(accepted&&(result.kind==="published"||result.kind==="committed"||result.kind==="unchanged"))memory.accept(accepted);
       if(isSetPt(command)&&result.kind==="unchanged"){
         setPt=undefined;showOptions();p.report("info","SetPt: unchanged.");return;
       }
@@ -239,11 +245,12 @@ export function createExactControlEditToolV2(p:Ports){
     }
     return groups.size?groups:undefined;
   }
-  function showSetPt(){
+  function showSetPt(){previewSetPt();showOptions();}
+  function previewSetPt(){
     const draft=setPt,groups=poleGroups();
     if(draft&&groups&&draft.axes.some(Boolean)){
       const frame=draft.alignTo==="cplane"?draft.chart:undefined;
-      const coordinates={axes:[...draft.axes] as [boolean,boolean,boolean],world_point:draft.target??frame?.origin??xyz(zero),
+      const coordinates={axes:[...draft.axes] as [boolean,boolean,boolean],world_point:draft.target??(draft.hover?xyz(draft.hover):frame?.origin??xyz(zero)),
         ...(frame?{frame}:{})};
       if(draft.wholePoints.length||[...groups.keys()].some(row=>row.kind==="surface")){
         const edits:NativeControlEditV2[]=[...groups].map(([row,indices])=>({
@@ -259,7 +266,6 @@ export function createExactControlEditToolV2(p:Ports){
           curve:row.entityId,indices,...coordinates}))});
       }
     }else clearGhost();
-    showOptions();
   }
   function commandForMove(keys:ReadonlySet<string>,delta:Vec):NativeControlEditCommandV2|undefined {
     if(!delta.every(Number.isFinite))return;
@@ -316,7 +322,7 @@ export function createExactControlEditToolV2(p:Ports){
   function binding():ExactControlGripPortV2|undefined{
     if(!view||!current()||!entries.length)return;
     const captured=view,epoch=netEpoch;
-    return {view:captured,grips:entries.map(e=>e.grip),selected:[...selected],current:()=>captured===view&&epoch===netEpoch&&current(),select,
+    return {view:captured,grips:entries.map(e=>e.grip),selected:[...selected],current:()=>captured===view&&epoch===netEpoch&&current(),pickingTarget:()=>!!setPt,select,
       begin(k){
         if(!current()||epoch!==netEpoch||writing||setPt||mode==="insert"||mode==="remove")return;
         if(!selected.has(k))select([k],"replace");
@@ -335,7 +341,7 @@ export function createExactControlEditToolV2(p:Ports){
     const set=/^_?(?:SetPt|xyz)(?:\s*=\s*|\s+|$)(.*)$/i.exec(raw.trim());
     if(set&&selected.size){
       if(!poleGroups()){p.report("info","SetPt: select authored NURBS curve or surface poles.");return true;}
-      setPt??={units,chart:readChart(),axes:[false,false,true],alignTo:"world",wholePoints:[...readWholePoints(view!)]};
+      setPt??={units,chart:readChart(),...memory.read(),wholePoints:[...readWholePoints(view!)]};
       if(set[1]&&set[1]!=="Choose")applySetPtOptionTextV2(setPt,set[1]);
       showSetPt();return true;
     }

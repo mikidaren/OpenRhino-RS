@@ -18,7 +18,20 @@ export type SetPtOptionsV2 = {
   alignTo: AlignTo;
   target?: Point;
 };
+type SetPtSettings = Pick<SetPtOptionsV2,"axes"|"alignTo">;
+export function createSetPtMemoryV2() {
+  let last: SetPtSettings = {axes:[false,false,true],alignTo:"world"};
+  return {
+    read: (): SetPtSettings => ({axes:[...last.axes],alignTo:last.alignTo}),
+    accept: (value: SetPtSettings) => {last={axes:[...value.axes],alignTo:value.alignTo};},
+  };
+}
+// Both object and F10 editions share command defaults, not geometry or a picked target.
+export const sharedSetPtMemoryV2 = createSetPtMemoryV2();
+export type SetPtMemoryV2 = ReturnType<typeof createSetPtMemoryV2>;
+
 type Draft = SetPtOptionsV2 & {
+  hover?: Point;
   lease: ExactAuthoringLeaseV2;
   authorized?: () => boolean;
   selected: EditHit[];
@@ -69,6 +82,12 @@ export function applySetPtOptionTextV2(s: SetPtOptionsV2, raw: string): boolean 
       handled = true;
       continue;
     }
+    const alignPill = /^alignto(world|cplane)=(yes|no)$/.exec(low);
+    if (alignPill) {
+      s.alignTo = (alignPill[1] === "world") === (alignPill[2] === "yes") ? "world" : "cplane";
+      handled = true;
+      continue;
+    }
     const kv = /^(set([xyz])|align(frame|to))\s*=\s*(.+)$/i.exec(t);
     if (kv) {
       const val = kv[4].trim();
@@ -87,7 +106,7 @@ export function applySetPtOptionTextV2(s: SetPtOptionsV2, raw: string): boolean 
     const axisToggle = /^(?:set)?([xyz])$/i.exec(low);
     if (axisToggle) {
       const axis: 0 | 1 | 2 = axisToggle[1] === "x" ? 0 : axisToggle[1] === "y" ? 1 : 2;
-      setAxis(s, axis, true);
+      setAxis(s, axis, low.length === 1 ? !s.axes[axis] : true);
       handled = true;
       continue;
     }
@@ -134,10 +153,10 @@ function promptFor(s: Draft): string {
     : "SetPt: select object(s) to set point(s).";
   if (!s.axes.some(Boolean)) return "SetPt: enable at least one axis (SetX, SetY, or SetZ).";
   if (s.target) return `SetPt: ${s.selected.length} selected — adjust options or press Enter`;
-  return "SetPt: enter a target point (x,y,z) or press Enter for the origin.";
+  return "SetPt: pick or enter a target point, or press Enter to accept the preview.";
 }
 
-function buildCommand(s: Draft, target: Point = s.target ?? (s.alignTo === "cplane" ? s.chart.origin : { x: 0, y: 0, z: 0 })): M2Command {
+function buildCommand(s: Draft, target: Point = s.target ?? s.hover ?? (s.alignTo === "cplane" ? s.chart.origin : { x: 0, y: 0, z: 0 })): M2Command {
   const targets = s.selected.map((h) => ({ kind: "entity", id: h.id }));
   const transform: Record<string, unknown> = {
     kind: s.alignTo === "cplane" ? "set_pt_in_frame" : "set_pt",
@@ -159,7 +178,7 @@ function acceptsHit(hit: EditHit): boolean {
   return hit.owns() && (hit.kind === "body" || hit.kind === "curve" || hit.kind === "point");
 }
 
-export function createExactSetPtToolV2(p: M2ToolPorts): M2Tool {
+export function createExactSetPtToolV2(p: M2ToolPorts, memory = sharedSetPtMemoryV2): M2Tool {
   let d: Draft | undefined;
   const preview = createSplitResultPreviewV2({
     observeFrame: true,
@@ -204,7 +223,21 @@ export function createExactSetPtToolV2(p: M2ToolPorts): M2Tool {
         point: (pt) => {
           if (!current() || s.committing || s.selecting) return;
           s.target = { x: pt[0], y: pt[1], z: pt[2] };
-          refresh(s);
+          s.hover = undefined;
+          syncMode(s);
+          if (s.axes.some(Boolean) && live(s)) preview.confirm(s.lease, buildCommand(s), [], () => live(s));
+          else preview.clear();
+        },
+        hover: ([x,y,z]) => {
+          if (!current() || s.committing || s.selecting || s.target || !s.axes.some(Boolean) ||
+              (s.hover?.x === x && s.hover.y === y && s.hover.z === z) || !live(s)) return;
+          s.hover = {x,y,z};
+          preview.show(s.lease, buildCommand(s), [], () => live(s), true);
+        },
+        hoverInvalid: () => {
+          if (!current() || s.committing || !s.hover) return;
+          s.hover = undefined;
+          refreshPreview(s);
         },
         preview: () => null,
         text: (raw) => {
@@ -221,6 +254,10 @@ export function createExactSetPtToolV2(p: M2ToolPorts): M2Tool {
 
   function refresh(s: Draft) {
     syncMode(s);
+    refreshPreview(s);
+  }
+
+  function refreshPreview(s: Draft) {
     if (s.selected.length && (!s.selecting || s.target) && s.axes.some(Boolean) && live(s)) {
       preview.show(s.lease, buildCommand(s), [], () => live(s));
     } else preview.clear();
@@ -229,7 +266,10 @@ export function createExactSetPtToolV2(p: M2ToolPorts): M2Tool {
   function update(s: Draft, raw: string): boolean {
     const previous = s.target;
     if (!raw.trim() || !applySetPtOptionTextV2(s, raw)) return false;
-    if (s.selecting && s.selected.length && s.target !== previous) s.selecting = false;
+    if (s.target !== previous) {
+      s.hover = undefined;
+      if (s.selected.length) s.selecting = false;
+    }
     refresh(s);
     return true;
   }
@@ -266,6 +306,7 @@ export function createExactSetPtToolV2(p: M2ToolPorts): M2Tool {
     if (frame?.status === "pending") await frame.done;
     if (frame?.status === "retired" || !live(s)) return false;
     const res = await p.execute(s.lease, cmd);
+    if (res.kind === "published" || res.kind === "committed" || res.kind === "unchanged") memory.accept(s);
     if (d === s) {
       d = undefined;
       preview.clear();
@@ -298,8 +339,7 @@ export function createExactSetPtToolV2(p: M2ToolPorts): M2Tool {
         units,
         authorized,
         selected,
-        axes: [false, false, true],
-        alignTo: "world",
+        ...memory.read(),
         selecting: selected.length === 0,
         committing: false,
       };
