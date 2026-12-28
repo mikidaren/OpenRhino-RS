@@ -19,6 +19,8 @@ pub struct Ifc4OpeningBinding {
     pub gross_volume_m3: f64,
     pub removed_volume_m3: f64,
     pub net_volume_m3: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filling: Option<Ifc4Filling>,
 }
 #[derive(Debug, Clone)]
 pub struct Ifc4Import {
@@ -238,6 +240,7 @@ enum RelationKind {
     Material,
     Properties,
     Voids,
+    Fills,
 }
 
 impl RelationKind {
@@ -248,12 +251,13 @@ impl RelationKind {
             Self::Material => "IFCRELASSOCIATESMATERIAL",
             Self::Properties => "IFCRELDEFINESBYPROPERTIES",
             Self::Voids => "IFCRELVOIDSELEMENT",
+            Self::Fills => "IFCRELFILLSELEMENT",
         }
     }
 
     fn child_slot(self) -> usize {
         match self {
-            Self::Aggregates | Self::Voids => 5,
+            Self::Aggregates | Self::Voids | Self::Fills => 5,
             Self::Contained | Self::Material | Self::Properties => 4,
         }
     }
@@ -286,6 +290,7 @@ impl Relations {
                 RelationKind::Material,
                 RelationKind::Properties,
                 RelationKind::Voids,
+                RelationKind::Fills,
             ]
             .into_iter()
             .find(|kind| kind.keyword() == r.keyword) else {
@@ -296,7 +301,7 @@ impl Relations {
                 return Err(bad());
             }
             let target = &r.args[kind.child_slot()];
-            let members = if kind == RelationKind::Voids {
+            let members = if matches!(kind, RelationKind::Voids | RelationKind::Fills) {
                 std::slice::from_ref(target)
             } else {
                 list(target)?
@@ -679,6 +684,10 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
             "IFCCURTAINWALL" => Ifc4ElementClass::CurtainWall,
             "IFCDOOR" => Ifc4ElementClass::Door,
             "IFCWINDOW" => Ifc4ElementClass::Window,
+            "IFCFOOTING" => Ifc4ElementClass::Footing,
+            "IFCSTAIR" => Ifc4ElementClass::Stair,
+            "IFCSTAIRFLIGHT" => Ifc4ElementClass::StairFlight,
+            "IFCRAILING" => Ifc4ElementClass::Railing,
             _ => continue,
         };
         let door = matches!(class, Ifc4ElementClass::Door | Ifc4ElementClass::Window);
@@ -692,7 +701,7 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
                     ))
                 }
             }
-        } else if door {
+        } else if door || class == Ifc4ElementClass::StairFlight {
             13
         } else {
             9
@@ -712,6 +721,11 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
             en(&a[10], "NOTDEFINED")?;
             en(&a[11], "NOTDEFINED")?;
             null(&a[12])?
+        } else if class == Ifc4ElementClass::StairFlight {
+            for v in &a[8..12] {
+                null(v)?;
+            }
+            en(&a[12], "NOTDEFINED")?
         } else {
             en(&a[8], "NOTDEFINED")?
         }
@@ -972,6 +986,7 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
         }
     }
     let mut openings = Vec::new();
+    let mut opening_rows = BTreeMap::new();
     let mut opened = BTreeSet::new();
     for (&n, r) in &d.rows {
         if r.keyword != "IFCOPENINGELEMENT" {
@@ -1035,6 +1050,7 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
         let (cut, gross_volume_m3, removed_volume_m3, net_volume_m3) =
             certify_opening(&bodies[i], &tool)?;
         let gross_body = std::mem::replace(&mut bodies[i], cut);
+        opening_rows.insert(n, openings.len());
         openings.push(Ifc4OpeningBinding {
             opening_uuid,
             name,
@@ -1048,6 +1064,40 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
             gross_volume_m3,
             removed_volume_m3,
             net_volume_m3,
+            filling: None,
+        });
+    }
+    for (&product, &(index, _)) in &product_refs {
+        if !relations
+            .pending
+            .contains_key(&(RelationKind::Fills, product))
+        {
+            continue;
+        }
+        let (relation_uuid, opening_row) =
+            relations.consume(&d, &mut u, &mut ids, RelationKind::Fills, product)?;
+        let opening = openings
+            .get_mut(*opening_rows.get(&opening_row).ok_or_else(bad)?)
+            .ok_or_else(bad)?;
+        let fill = occurrences.get(index).ok_or_else(bad)?;
+        let host = occurrences
+            .iter()
+            .find(|o| o.uuid == opening.host_uuid)
+            .ok_or_else(bad)?;
+        if legacy
+            || opening.filling.is_some()
+            || !matches!(
+                fill.class,
+                Ifc4ElementClass::Door | Ifc4ElementClass::Window
+            )
+            || fill.storey_id != host.storey_id
+        {
+            return Err(bad());
+        }
+        opening.filling = Some(Ifc4Filling {
+            opening_uuid: opening.opening_uuid.clone(),
+            filling_body_id: fill.body_id.clone(),
+            relation_uuid,
         });
     }
     // Quantities explicitly named material/boundary are checked against

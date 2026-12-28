@@ -220,6 +220,7 @@ pub fn write_workbench_ifc(session: &KernelSessionV2) -> R<Vec<u8>> {
         false,
         false,
         &[],
+        &[],
         Some(&profiles),
         Some((
             &groups,

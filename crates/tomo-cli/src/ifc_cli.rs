@@ -17,6 +17,8 @@ use std::{
 use tomo_nurbs::brep::v2::{command::EntityIdV2, session::KernelSessionV2};
 
 const MAX_MAPPING_BYTES: usize = 64 * 1024;
+const MAX_MODEL_MAPPING_BYTES: usize = 8 * 1024 * 1024;
+const MAX_MODEL_OCCURRENCES: usize = 4096;
 const MAX_BODY_ID_BYTES: usize = 255;
 const MAX_IFC_BYTES: usize = 16 * 1024 * 1024;
 const MAPPING_SCHEMA: &str = "tomo.ifc-exact-mapping/1";
@@ -79,8 +81,8 @@ fn named_model_n(value: &Value, min: usize, max: usize) -> bool {
         )
     }) || !value["project"].is_object()
         || !named_tree(&value["project"])
-        || !named_rows(&value["spatial"], 16)
-        || !named_rows(&value["materials"], 8)
+        || !named_rows(&value["spatial"], if max == 1 { 16 } else { 512 })
+        || !named_rows(&value["materials"], if max == 1 { 8 } else { 512 })
         || !named_rows(&value["occurrences"], max)
     {
         return false;
@@ -281,6 +283,118 @@ struct ModelManifest {
     mapping: tomo_cad::ifc4::Ifc4Model,
     profiles: Vec<tomo_cad::ifc4::Ifc4ProfileBinding>,
     openings: Vec<ModelOpening>,
+    #[serde(default)]
+    fills: Vec<tomo_cad::ifc4::Ifc4Filling>,
+    #[serde(default)]
+    source_occurrences: Vec<BlockOccurrenceBinding>,
+}
+
+/// Stable exchange-body id plus the actual immutable native occurrence path.
+/// Its world placement is always read from the kernel, never accepted from metadata.
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct BlockOccurrenceBinding {
+    body_id: String,
+    source_body_id: String,
+    object_id: String,
+    instance_path: Vec<String>,
+}
+
+fn resolve_block_exchange(
+    session: &KernelSessionV2,
+    bindings: &[BlockOccurrenceBinding],
+) -> CliResult<Vec<tomo_nurbs::brep::v2::BrepBodyV2>> {
+    use std::collections::{BTreeMap, BTreeSet};
+    use tomo_geom::{Plane, Vec3};
+    use tomo_nurbs::brep::v2::{
+        command::KernelEntityV2,
+        session_document::{DocumentGeometryV2, DocumentOwnerV2},
+        BodyId, RigidPlacement,
+    };
+    if bindings.is_empty() {
+        return Ok(vec![]);
+    }
+    let graph = session
+        .document_graph()
+        .ok_or("block IFC requires native document graph")?;
+    let objects = graph
+        .objects
+        .iter()
+        .map(|o| (o.id.0.as_str(), o))
+        .collect::<BTreeMap<_, _>>();
+    let mut actual = BTreeMap::new();
+    for root in graph
+        .instances
+        .iter()
+        .filter(|i| matches!(i.owner, DocumentOwnerV2::Model))
+    {
+        let leaves = session
+            .resolve_document_occurrence_leaves(&root.id, MAX_MODEL_OCCURRENCES)
+            .map_err(|e| format!("IFC exact occurrence placement: {e}"))?;
+        for leaf in leaves {
+            let object = objects
+                .get(leaf.object_id.0.as_str())
+                .ok_or("native occurrence object missing")?;
+            if !matches!(
+                &object.geometry,
+                DocumentGeometryV2::DefinitionEntity {
+                    entity: KernelEntityV2::Body { .. }
+                }
+            ) {
+                return Err("IFC occurrence is not a native B-Rep body".into());
+            }
+            let key = (
+                leaf.instance_path
+                    .iter()
+                    .map(|p| p.0.clone())
+                    .collect::<Vec<_>>(),
+                leaf.object_id.0.clone(),
+            );
+            if actual.insert(key, leaf).is_some() || actual.len() > MAX_MODEL_OCCURRENCES {
+                return Err("duplicate or over-budget native IFC occurrence".into());
+            }
+        }
+    }
+    let mut used = BTreeSet::new();
+    let mut result = Vec::new();
+    for binding in bindings {
+        let key = (binding.instance_path.clone(), binding.object_id.clone());
+        let leaf = actual
+            .remove(&key)
+            .ok_or("unknown or duplicated IFC occurrence path")?;
+        if leaf.entity_id.0 != binding.source_body_id || !used.insert(binding.body_id.clone()) {
+            return Err("IFC occurrence identity differs from native source".into());
+        }
+        let obj = objects[leaf.object_id.0.as_str()];
+        let DocumentGeometryV2::DefinitionEntity {
+            entity: KernelEntityV2::Body { body },
+        } = &obj.geometry
+        else {
+            return Err("native block body missing".into());
+        };
+        let m = leaf.geometry_to_world;
+        let col = |i: usize| Vec3::new(m[0][i], m[1][i], m[2][i]);
+        let placement = RigidPlacement::try_from(Plane {
+            origin: col(3),
+            x_axis: col(0),
+            y_axis: col(1),
+            normal: col(2),
+        })
+        .map_err(|_| {
+            "IFC block occurrence must have representable orientation preserving rigid placement"
+        })?;
+        if leaf.orientation_reversed {
+            return Err("IFC block occurrence reflection unsupported by rigid exchange".into());
+        }
+        let mut body = body.clone();
+        body.id = BodyId(binding.body_id.clone());
+        body.placement = placement;
+        result.push(body);
+    }
+    if !actual.is_empty() {
+        return Err("IFC semantic mapping omitted actual block occurrences".into());
+    }
+    Ok(result)
 }
 pub(super) fn run_model(args: &[String]) -> CliResult<Value> {
     use std::collections::BTreeSet;
@@ -300,12 +414,14 @@ pub(super) fn run_model(args: &[String]) -> CliResult<Value> {
         Err(e) if e.kind() == ErrorKind::NotFound => (),
         Err(e) => return Err(e.to_string()),
     }
-    let text = read_limited_utf8(Path::new(x.required("--mapping")?), MAX_MAPPING_BYTES)?;
+    let text = read_limited_utf8(Path::new(x.required("--mapping")?), MAX_MODEL_MAPPING_BYTES)?;
     let Unique(v) = serde_json::from_str::<Unique>(&text).map_err(|e| e.to_string())?;
     if !v.is_object()
-        || !named_model_n(&v["mapping"], 1, 32)
-        || !named_rows(&v["profiles"], 32)
-        || !named_rows(&v["openings"], 32)
+        || !named_model_n(&v["mapping"], 1, MAX_MODEL_OCCURRENCES)
+        || !named_rows(&v["profiles"], MAX_MODEL_OCCURRENCES)
+        || !named_rows(&v["openings"], MAX_MODEL_OCCURRENCES)
+        || v.get("fills")
+            .is_some_and(|f| !named_rows(f, MAX_MODEL_OCCURRENCES))
     {
         return Err(
             "IFC mixed model requires explicit bounded named occurrence profiles and openings"
@@ -316,26 +432,45 @@ pub(super) fn run_model(args: &[String]) -> CliResult<Value> {
     if m.schema != "tomo.ifc-exact-model-mapping/1" {
         return Err("unsupported mixed IFC mapping schema".into());
     }
-    let session = load_checkpoint(x.path)?;
+    let session = crate::exact_io::load_selected_checkpoint(x.path)?;
     if m.expected_revision != session.revision() {
         return Err("IFC model revision mismatch".into());
     }
     if session.document_graph().is_some_and(|g| {
-        !g.instances.is_empty() || !g.definitions.is_empty() || !g.source_omissions.is_empty()
+        !g.source_omissions.is_empty()
+            || (!g.instances.is_empty() && m.source_occurrences.is_empty())
     }) {
-        return Err("complete mixed model requires flat source with no omissions".into());
+        return Err(
+            "complete IFC model requires explicit native occurrence paths and no source omissions"
+                .into(),
+        );
     }
+    let expanded = resolve_block_exchange(&session, &m.source_occurrences)?;
+    let expanded_bodies = expanded
+        .iter()
+        .map(|b| (b.id.0.as_str(), b))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    if session
+        .entities()
+        .any(|(id, _)| expanded_bodies.contains_key(id.0.as_str()))
+    {
+        return Err("IFC occurrence exchange id collides with a live source body".into());
+    }
+    let lookup = |id: &str| -> CliResult<&tomo_nurbs::brep::v2::BrepBodyV2> {
+        if let Some(b) = expanded_bodies.get(id) {
+            return Ok(*b);
+        }
+        session
+            .body(&EntityIdV2(id.into()))
+            .map_err(|e| e.to_string())
+    };
     let mut selected = BTreeSet::new();
     let mut bodies = Vec::new();
     for p in &m.mapping.occurrences {
         if !selected.insert(p.body_id.0.clone()) {
             return Err("duplicate source occurrence".into());
         }
-        bodies.push(
-            session
-                .body(&EntityIdV2(p.body_id.0.clone()))
-                .map_err(|e| e.to_string())?,
-        );
+        bodies.push(lookup(&p.body_id.0)?);
     }
     let mut openings = vec![];
     for p in &m.openings {
@@ -348,32 +483,40 @@ pub(super) fn run_model(args: &[String]) -> CliResult<Value> {
             uuid: p.uuid.clone(),
             name: p.name.clone(),
             relation_uuid: p.relation_uuid.clone(),
-            body: session
-                .body(&EntityIdV2(p.opening_body_id.clone()))
-                .map_err(|e| e.to_string())?,
+            body: lookup(&p.opening_body_id)?,
         });
     }
     let live = session
         .entities()
         .map(|(id, _)| id.0.clone())
+        .chain(expanded.iter().map(|b| b.id.0.clone()))
         .collect::<BTreeSet<_>>();
     if live != selected {
         return Err(
             "mixed IFC requires exact coverage of source checkpoint; no unbound body".into(),
         );
     }
-    let result = tomo_cad::ifc4::write_ifc4_mixed(&m.mapping, &bodies, &m.profiles, &openings)
-        .map_err(|e| e.to_string())?;
+    let result = tomo_cad::ifc4::write_ifc4_mixed_with_fills(
+        &m.mapping,
+        &bodies,
+        &m.profiles,
+        &openings,
+        &m.fills,
+    )
+    .map_err(|e| e.to_string())?;
     if result.text.len() > MAX_IFC_BYTES {
         return Err("IFC output byte cap".into());
     }
     let cold = tomo_cad::ifc4::read_ifc4(&result.text)
         .map_err(|e| format!("mixed IFC cold admission: {e}"))?;
-    if cold.bodies.len() != bodies.len() || cold.openings.len() != openings.len() {
+    if cold.bodies.len() != bodies.len()
+        || cold.openings.len() != openings.len()
+        || cold.openings.iter().filter(|o| o.filling.is_some()).count() != m.fills.len()
+    {
         return Err("mixed IFC cold source occupancy mismatch".into());
     }
     publish_new(output, result.text.as_bytes())?;
     Ok(
-        json!({"ok":true,"command":"ifc export-model","scope":"explicit_complete_flat_model","complete_scene_export":true,"occurrences":result.occurrences,"opening_count":openings.len(),"bytes":result.text.len(),"out":output}),
+        json!({"ok":true,"command":"ifc export-model","scope":if expanded.is_empty(){"explicit_complete_flat_model"}else{"explicit_complete_native_occurrences"},"complete_scene_export":true,"occurrences":result.occurrences,"source_occurrences":m.source_occurrences,"opening_count":openings.len(),"filling_count":m.fills.len(),"bytes":result.text.len(),"out":output}),
     )
 }
