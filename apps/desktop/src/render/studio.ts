@@ -1,6 +1,7 @@
 import { coefficients, neutral, type Atmosphere } from "./atmosphere";
 import * as T from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { fitShadow } from "./shadow";
 import type { PaneState } from "../viewport/cameraController";
 import { cropped } from "./frame";
 import { Surfaces, type Source } from "./scene";
@@ -329,6 +330,7 @@ export class Studio {
     const count = exportWidth ? samples : moving ? 1 : samples;
     const end = exportWidth ? count : this.sample + 1;
     const projection = cropped(this.current,aspect,ratio);
+    fitShadow(light, projection, this.scene.shadowBounds, r);
     for (; this.sample < end; this.sample++) {
       const cam = sampleCamera(
         projection as T.PerspectiveCamera | T.OrthographicCamera,

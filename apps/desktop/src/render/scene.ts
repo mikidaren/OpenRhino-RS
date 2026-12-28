@@ -22,6 +22,7 @@ export class Surfaces {
   readonly display = new KernelReadDisplay();
   labels:Uint32Array=new Uint32Array();
   readonly bounds = new T.Box3();
+  readonly shadowBounds: T.Box3[] = [];
   readonly ids = new Map<T.Object3D, { bodyId: string; triangleFaceIds: readonly string[] }>();
   readonly ordinary: T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>[] = [];
   private furniture: T.Mesh[] = [];
@@ -35,6 +36,7 @@ export class Surfaces {
     this.ids.clear();
     this.labels=new Uint32Array();
     this.bounds.makeEmpty();
+    this.shadowBounds.length = 0;
   }
   build({ sceneVisibility, view, meshes, hidden, assets, furniture }: Source) {
     this.clear();
@@ -115,11 +117,12 @@ export class Surfaces {
         if (!palette.has(key)) palette.set(key, ((palette.size+1)*0x9e3779)&0xffffff);
         this.labels.fill(palette.get(key)!,offset/36,offset/36+group.count/3);
         const matrix = new T.Matrix3().getNormalMatrix(mesh.matrixWorld);
+        const part = new T.Box3();
         for (let i = group.start; i < group.start + group.count; i++) {
           const j = index ? index.getX(i) : i;
           point.fromBufferAttribute(attributes.position, j).applyMatrix4(mesh.matrixWorld);
           normal.fromBufferAttribute(attributes.normal, j).applyNormalMatrix(matrix);
-          this.bounds.expandByPoint(point);
+          part.expandByPoint(point);
           point.toArray(data, offset);
           normal.toArray(data, offset + 3);
           (sample?.(j, tint) ?? tint).toArray(data, offset + 6);
@@ -128,6 +131,10 @@ export class Surfaces {
           data[offset + 10] = m.metalness ?? 0;
           data[offset + 11] = m.roughness ?? 0.6;
           offset += 12;
+        }
+        if (!part.isEmpty()) {
+          this.shadowBounds.push(part);
+          this.bounds.union(part);
         }
       }
       if (!transparent) solid = offset / 12;
