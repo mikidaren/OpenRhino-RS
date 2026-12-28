@@ -1135,7 +1135,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "Zebra", aliases: [], category: "Analysis",
-    options: [opt("Frequency", "number", "18")],
+    summary:"Inspect reflected stripes on visible surfaces",options:[],
   }),
   c({
     name: "EMap", aliases: [], category: "Analysis",
@@ -1757,7 +1757,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "UntrimHoles", aliases: [], category: "Solid", options: [] }),
   c({ name: "ZebraOff", aliases: [], category: "Display", options: [] }),
   c({ name: "EMapOff", aliases: [], category: "Display", options: [] }),
-  c({ name: "CurvatureAnalysis", aliases: ["CurvAnalysis"], category: "Analysis", options: [] }),
+  c({ name: "CurvatureAnalysis", aliases: ["CurvAnalysis"], category: "Analysis", options: [opt("Mode","string","Gaussian")] }),
   c({ name: "CurvatureAnalysisOff", aliases: [], category: "Analysis", options: [] }),
   c({ name: "DraftAngleAnalysis", aliases: [], category: "Analysis", options: [] }),
   c({ name: "DraftAngleAnalysisOff", aliases: [], category: "Analysis", options: [] }),
@@ -2579,6 +2579,11 @@ const distance = exactOption("Distance", "number");
 const turn = [exactOption("Angle", "number"), center, axis];
 type ExactCommandDetails = Pick<RhinoCommandSpec, "summary" | "prompt" | "options"> & { extraAliases?: string[] };
 const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, ExactCommandDetails>([
+  ["CrvSeam",{summary:"Move the seam of a closed exact curve",prompt:"CrvSeam — select a closed curve, pick its new seam or enter Fraction from 0 to 1.",options:[exactOption("Fraction","number")]}],
+  ["MatchSrf",{summary:"Match the continuity of two surface edges",prompt:"MatchSrf — pick the edge to change and the target edge, then inspect the preview.",options:[exactOption("Continuity","string"),exactOption("Average","bool")]}],
+  ["MergeSrf",{summary:"Merge two adjacent exact surfaces",prompt:"MergeSrf — pick adjacent surface edges, optionally set Smooth, then accept the preview.",options:[exactOption("Smooth","bool")]}],
+  ["ChangeDegree",{summary:"Change the degree of an exact curve or surface",prompt:"ChangeDegree — select a curve (Degree) or surfaces (UDegree / VDegree), then accept the preview.",options:["Degree","UDegree","VDegree"].map(key=>exactOption(key,"number"))}],
+  ["Heightfield",{summary:"Create a native NURBS heightfield on the active plane",prompt:"Heightfield — pick two footprint corners; set Height and UCount / VCount, or provide row-major Heights samples.",options:[...["Width","Depth","Height","UCount","VCount"].map(key=>exactOption(key,"number")),exactOption("Heights","string")]}],
   ["WireCut",{summary:"Cut exact bodies with a planar wire",prompt:"WireCut: select the cutter curve, select bodies and press Enter, then specify direction and signed depth.",options:[]}],
   ["MergeAllCoplanarFaces",{summary:"Remove certified coplanar seams from whole exact bodies",prompt:"MergeAllCoplanarFaces: select whole bodies, inspect the preview, then press Enter.",options:[]}],
   ["EdgeSrf",{summary:"Create an exact sheet from two to four boundary curves",prompt:"EdgeSrf: select two rails or a connected three- or four-curve boundary, then press Enter.",options:[]}],
@@ -2618,9 +2623,9 @@ const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, E
     options: [exactOption("Schema","string"),exactOption("Unit","string")],
   }],
   ["Rebuild", {
-    summary: "Rebuild curves to a point count and degree",
-    prompt: "Rebuild — select curves, set PointCount and Degree, then press Enter to accept the preview.",
-    options: [opt("PointCount", "number", "10"), opt("Degree", "number", "3")],
+    summary: "Rebuild exact curves or surfaces",
+    prompt: "Rebuild — select curves (PointCount / Degree) or surfaces (UCount / VCount / UDegree / VDegree), then accept the preview.",
+    options: [opt("PointCount","number","10"),opt("Degree","number","3"),...["UCount","VCount","UDegree","VDegree"].map(key=>exactOption(key,"number"))],
   }],
   ["ExportSelected", {summary:"Export the selected native objects",prompt:"ExportSelected — select objects, then choose Format=3DM, STEP, IFC or SKP.",options:[exactOption("Format","string"),exactOption("Unit","string")]}],
   ["ExportIFC", {summary:"Export native IFC4 geometry with engineering attributes",prompt:"ExportIFC — export the model as IFC4. ExportSelected Format=IFC exports only the selected objects.",options:[exactOption("Unit","string")]}],

@@ -363,3 +363,29 @@ fn wave_a_curve_create_admits_only_certified_periodic_closed_basis() {
         .is_err());
     assert_eq!(session.export_checkpoint_json().unwrap(), before);
 }
+
+#[test]
+fn wave5_periodic_authoring_preserves_decimal_lattice_but_rejects_actual_mismatch() {
+    let pts = [
+        ControlPoint::new(p(0., 0., 0.), 1.),
+        ControlPoint::new(p(3., 0., 1.), 0.7),
+        ControlPoint::new(p(5., 2., 0.), 1.3),
+        ControlPoint::new(p(3., 4., 2.), 0.9),
+        ControlPoint::new(p(0., 2., 0.), 1.8),
+    ];
+    let source = NurbsCurve::from_weighted_control_points(&pts, 3, true).unwrap();
+    let mut session = KernelSessionV2::new("wave5-periodic").unwrap();
+    let controls: Vec<_> = source.control_points.iter()
+        .map(|q| [q.pos.x, q.pos.y, q.pos.z, q.weight]).collect();
+    let command = |name: &str, knots: Vec<f64>| KernelCommandV2::NurbsCurve {
+        id: id(name), degree: source.degree, knots, controls: controls.clone(), closed: true,
+    };
+    session.execute(command("accepted", source.knots.clone())).unwrap();
+    let Curve3D::NurbsCurve { curve: saved } = curve(&session, "accepted") else { panic!("native spline") };
+    assert_eq!(saved, &source);
+    let before = session.export_checkpoint_json().unwrap();
+    let mut invalid = source.knots.clone();
+    invalid[1] += 1e-8;
+    assert!(session.execute(command("shifted", invalid)).is_err());
+    assert_eq!(session.export_checkpoint_json().unwrap(), before);
+}

@@ -7,6 +7,7 @@ import { createPointerPress } from "./viewportPointerPress";
 import { createPointerMove } from "./viewportPointerMove";
 import { createPointerRelease } from "./viewportPointerRelease";
 import { createPointerHover } from "./viewportPointerHover";
+import { withPinnedCurvePoint } from "./viewportPinnedCurvePoint";
 
 /** Mount once per canvas; pointer capture and release see the same owner and press receipt. */
 export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElement,
@@ -19,7 +20,8 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
     clearPickMarker, setRhinoAlt, clearRhinoDirection, clearRhinoElevator, interactionProfileRef, sessionRef, rendererRef, paneAtClient,
   } = host;
   const groupClicks = createWorkspaceGroupClickSeries<import("./viewportPointerPorts").NativeBlockClickV2>();
-  const hover = createPointerHover(host, wrap);
+  const pointHost = withPinnedCurvePoint(host);
+  const hover = createPointerHover(pointHost, wrap);
   const { cancelRefresh, clearPencilDwell, onAxisKey, onAxisKeyUp, onAxisBlur, onLeave, refreshRhinoPoint, claimRhinoDirection } = hover;
   if(directionControl)directionControl.current=claimRhinoDirection;
   const noteDirectModifiers=(e:PointerEvent)=>{
@@ -28,9 +30,9 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
     setRhinoAlt(interactionProfileRef.current==="rhino"&&e.altKey&&!e.getModifierState("AltGraph")&&
       typeof Node!=="undefined"&&e.target instanceof Node&&wrap.contains(e.target)&&!!paneAtClient(e.clientX,e.clientY));
   };
-  const { onContextMenu, onMouseDownCapture, onDoubleClick, onDownCapture, onDown } = createPointerPress(host, wrap, groupClicks, cancelRefresh);
-  const { onOrbitKey, onWheelCapture, onMove } = createPointerMove(host, wrap, hover);
-  const { onUp, onCancel } = createPointerRelease(host, wrap, groupClicks, hover.refreshAfterNavigation);
+  const { onContextMenu, onMouseDownCapture, onDoubleClick, onDownCapture, onDown } = createPointerPress(pointHost, wrap, groupClicks, cancelRefresh);
+  const { onOrbitKey, onWheelCapture, onMove } = createPointerMove(pointHost, wrap, hover);
+  const { onUp, onCancel } = createPointerRelease(pointHost, wrap, groupClicks, hover.refreshAfterNavigation);
   const directCopy=installDirectAltCopy(host,wrap);
   const downWithCopy=(event:PointerEvent)=>{noteDirectModifiers(event);onDown(event);directCopy.down(event);};
   const moveWithCopy=(event:PointerEvent)=>{noteDirectModifiers(event);if(!directCopy.move(event))onMove(event);};

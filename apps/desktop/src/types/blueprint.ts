@@ -191,6 +191,10 @@ export type DisplayMode =
   | "technical"
   | "pen"
   | "zebra"
+  | "curvature-gaussian"
+  | "curvature-mean"
+  | "curvature-minimum"
+  | "curvature-maximum"
   | "emap"
   | "draftangle"
   | "artistic"
@@ -459,6 +463,8 @@ export interface InteractiveSessionState {
   exactGhostMesh?: TriMeshData;
   /** Revocable ownership of the native whole-object transform selection step. */
   exactTransformPostSelect?: () => boolean;
+  /** Revocable ownership of an ordered native edge or face pick. */
+  exactComponentPostSelect?: () => boolean;
   exactDocumentFinish?: () => void;
   exactDocumentText?: (raw:string) => boolean;
   exactDocumentPoint?: (point:[number,number,number], source?:InteractiveViewportPointSource) => void;

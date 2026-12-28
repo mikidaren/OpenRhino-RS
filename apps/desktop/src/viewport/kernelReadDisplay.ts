@@ -1,3 +1,4 @@
+import {ExactSurfaceAnalysisV2} from "./exactSurfaceAnalysisV2";
 import {indexedCurveCandidates,registerCurvePickIndex} from "./curvePickSpatialIndex";
 import {ExactCadCurveBatch} from "./exactCadCurveBatch";
 import {ExactPointResidentsV2,type ExactPointPickV2} from "./exactPointResidentsV2";
@@ -100,6 +101,10 @@ function withinClip(camera:THREE.Camera,point:THREE.Vector3) {
 export class KernelReadDisplay {
   readonly group=new THREE.Group();
   #curveBatch=new ExactCadCurveBatch(this.group);
+  #surfaceAnalysis:ExactSurfaceAnalysisV2;
+  constructor(onAnalysisPaint?:()=>void){
+    this.#surfaceAnalysis=new ExactSurfaceAnalysisV2(onAnalysisPaint);
+  }
   renderCurves<T>(draw:()=>T):T {
     if(this.#wire.clippingPlanes?.length||this.#nativeGhost||this.#cornerWire||this.#activeMasks.size)return draw();
     return this.#curveBatch.render(()=>this.#curveWires.map(row=>row.wire),draw);
@@ -159,6 +164,7 @@ export class KernelReadDisplay {
     styleExactPresentation(this.#selectedSurface,mode,"selectionSurface");
     styleExactPresentation(this.#selectedWire,mode,"selectionEdge");
     this.#native?.setMode(mode);
+    this.#surfaceAnalysis.sync(mode,this.#frameV2,this.#bodyById.values());
   }
 
   #visibility?:import('../scenes/model').Visibility;
@@ -193,7 +199,10 @@ export class KernelReadDisplay {
     }
     if(this.#frame!==view)this.#syncLegacy(view);
     this.#frameV2=viewV2;
-    if(exactChanged)this.#syncExact(viewV2?.documentGraph?.status==="unavailable"?undefined:viewV2,reuse,graphChanged);
+    if(exactChanged){
+      this.#syncExact(viewV2?.documentGraph?.status==="unavailable"?undefined:viewV2,reuse,graphChanged);
+      this.#surfaceAnalysis.sync(this.#mode,viewV2,this.#bodyById.values());
+    }
     this.#residents=[...this.#legacyResidents,...this.#bodyById.values()];
     this.#frame=view;
   }
@@ -302,6 +311,7 @@ export class KernelReadDisplay {
   }
 
   clip(planes:THREE.Plane[]) {
+    this.#surfaceAnalysis.clipping(planes);
     if(this.#wire.clippingPlanes!==planes)this.#curveBatch.invalidate();
     if(planes!==this.#wire.clippingPlanes&&(planes.length||this.#wire.clippingPlanes?.length))this.#retireUnionMask?.();
     if(Boolean(this.#wire.clippingPlanes?.length)!==Boolean(planes.length)){
@@ -887,9 +897,10 @@ export class KernelReadDisplay {
       };
     };
     const surface=entry(row.surface,.18),wire=entry(row.wire,.65);
+    const restoreAnalysis=this.#surfaceAnalysis.suppress(row.surface);
     return {
       current:()=>this.#frameV2===view&&this.#bodyById.get(id)===row&&objectVisible(row.surface)&&surface.current()&&wire.current(),
-      restore(){surface.restore();wire.restore();},
+      restore(){surface.restore();wire.restore();restoreAnalysis();},
     };
   }
 

@@ -6,6 +6,9 @@ use super::{
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use tomo_geom::{Plane, TriMesh, Vec3};
 
+#[path = "display_surface_curvature.rs"]
+pub mod curvature;
+
 #[path = "tessellate_section_sweep.rs"]
 mod section_sweep_display;
 
@@ -138,6 +141,29 @@ pub fn tessellate_edge(edge: &Edge, chord_tolerance: f64) -> Result<Vec<Vec3>, B
             radius_y,
         } => sample_ellipse(*frame, *radius_x, *radius_y),
         Curve3D::NurbsCurve { curve } => nurbs_wire(curve, min, max, chord_tolerance),
+    }
+}
+
+/// A standalone spline uses the entire active parameter domain, including
+/// an unclamped periodic seam. Refine exterior knots on a working copy
+/// before applying the same certified rational subdivision as B-Rep edges.
+pub fn tessellate_standalone_nurbs(
+    curve: &crate::NurbsCurve,
+    chord_tolerance: f64,
+) -> Result<Vec<Vec3>, BrepV2Error> {
+    check_tol(chord_tolerance)?;
+    curve.validate()?;
+    let (a, b) = curve.domain();
+    if !(b - a).is_finite() {
+        return Err(deg("invalid curve parameter interval"));
+    }
+    if curve.knots[..=curve.degree].iter().all(|x| *x == a)
+        && curve.knots[curve.control_points.len()..].iter().all(|x| *x == b)
+    {
+        nurbs_wire(curve, a, b, chord_tolerance)
+    } else {
+        let clamped = super::nurbs_endpoint_clamp::clamp_curve_ends(curve)?;
+        nurbs_wire(&clamped, a, b, chord_tolerance)
     }
 }
 

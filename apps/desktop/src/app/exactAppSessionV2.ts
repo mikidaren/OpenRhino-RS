@@ -1,3 +1,4 @@
+import {registerNativeCurvatureReadV2} from "./kernelSurfaceCurvatureV2";
 import {parseExactPushPullOptionsV2,type ExactPushPullOptionsV2} from "./exactPushPullOptionsV2";
 import {authoredSurfaceGeometryV2} from "./authoredSurfaceGeometryV2";
 import type {ExactLayerCreationV2} from "./exactLayerCreationV2";
@@ -98,6 +99,10 @@ export function createExactAppSessionV2(
       return raw.current()&&view?.documentId===id ? {documentId:id,revision:view.revision} : undefined;
     }};
   }
+  function bindCurvature(view:KernelReadProjectionV2,client:Client) {
+    registerNativeCurvatureReadV2(view,(input,signal)=>client.send(input,signal),
+      ()=>active()?.client===client&&store.getKernelReadProjectionV2()===view,CHORD_TOLERANCE);
+  }
   function prepare(id:string, client:Client, getBinding:()=>Binding|undefined) {
     return createExactAuthoringV2({documentId:id,chordTolerance:CHORD_TOLERANCE,client,project:projectKernelReadReplyV2,
       onCommitted:edit=>{
@@ -113,7 +118,10 @@ export function createExactAppSessionV2(
         }
         for(const notify of observers)try{notify(edit);}catch{/* presentation only */}},
       deltaRead:{canUseBase:kernelReadProjectionSupportsDeltaV2,project:projectKernelReadDeltaV2},
-      publish:(projection,lease)=>getBinding()?.accept(projection,lease) ?? false,
+      publish:(projection,lease)=>{
+        bindCurvature(projection,client);
+        return getBinding()?.accept(projection,lease) ?? false;
+      },
       leaseOwner:{
         current:()=>getBinding()?.current(),
         holdAuthoring:()=>getBinding()?.holdAuthoring() ?? false,
@@ -184,7 +192,9 @@ export function createExactAppSessionV2(
         return stageManagedKernelV2(source.managedProject,port,options,client.stageManaged);
       },
       (candidate,lease)=>{
-        if(!stillCurrent() || !install(candidate,lease))return false;
+        if(!stillCurrent())return false;
+        bindCurvature(candidate.projection,client);
+        if(!install(candidate,lease))return false;
         binding=bind(id,candidate.token);
         if(!binding)throw Error("Could not adopt installed exact document");
         vacancy={};owner={documentId:id,session:store.session,client,binding,controller};

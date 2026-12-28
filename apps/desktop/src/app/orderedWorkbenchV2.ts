@@ -20,7 +20,8 @@ export function classifyOffsetSourceV2(view:KernelReadProjectionV2|undefined,id:
   return !row?"unknown":isOffsetPairCurveV2(row)?"loose":"unsupported";
 }
 export function orderedWorkbenchV2(ports:Omit<Parameters<typeof createOrderedExactEditV2>[0],"selected">&{
-  makeExtra?(selected:()=>EditHit[],setBooleanSelection:(hits:readonly EditHit[])=>boolean):M2Tool;
+  makeExtra?(selected:()=>EditHit[],setBooleanSelection:(hits:readonly EditHit[])=>boolean,selectedComponents:()=>EditHit[]):M2Tool;
+  ownsComponent?(pick:KernelDisplayPickV2):boolean;
   publishBooleanPicks?(view:KernelReadProjectionV2,picks:readonly KernelDisplayPickV2[]):boolean;
   selection():Snapshot; binding():Binding|undefined; published():KernelReadProjectionV2|undefined; blocked(id:string):boolean;
 }){
@@ -37,6 +38,16 @@ export function orderedWorkbenchV2(ports:Omit<Parameters<typeof createOrderedExa
   const bodyPicks=new WeakMap<EditHit,KernelDisplayPickV2>();
   const body=(pick:KernelDisplayPickV2)=>{
     const h=hit("body",pick.bodyId,()=>!!ports.binding()?.bodyEditSelection(pick));bodyPicks.set(h,pick);return h;
+  };
+  const component=(pick:KernelDisplayPickV2):EditHit|undefined=>{
+    if(pick.kind!=="edge"&&pick.kind!=="face")return;
+    return {...hit("body",pick.bodyId,()=>ports.ownsComponent?.(pick)===true),component:{kind:pick.kind,id:pick.id}};
+  };
+  const selectedComponents=()=>{
+    const s=ports.selection();
+    if(s.view!==ports.published())return [];
+    const picks=s.subObjects??(s.body?.intent==="subObject"?[...(s.body.previous?[s.body.previous]:[]),s.body.pick]:[]);
+    return picks.flatMap(pick=>component(pick)??[]);
   };
   const setBooleanSelection=(hits:readonly EditHit[])=>{
     const view=ports.published(),binding=ports.binding(),lease=ports.current();
@@ -58,7 +69,7 @@ export function orderedWorkbenchV2(ports:Omit<Parameters<typeof createOrderedExa
     return s.group?hits(s.group):s.body?(s.body.previous?[body(s.body.previous),body(s.body.pick)]:[body(s.body.pick)]):s.curve?[curve(s.curve)]:[];
   }
   const resolveCurve=(id:string)=>ports.published()?.curveCaches?.find(c=>c.entityId===id);
-  const m1=createOrderedExactEditV2({...ports,selected,resolveCurve}),m2=ports.makeExtra?.(selected,setBooleanSelection);
+  const m1=createOrderedExactEditV2({...ports,selected,resolveCurve}),m2=ports.makeExtra?.(selected,setBooleanSelection,selectedComponents);
   const tool={start(...args:Parameters<M2Tool["start"]>){return m2?.start(...args)||m1.start(args[0],args[1],args[2],args[3],args[4]);},
     cancel(announce?:boolean){const a=m2?.cancel(announce);return m1.cancel(announce)||!!a;},
     active:()=>!!m2?.active()||m1.active(),managesSelection:()=>m2?.managesSelection?.()===true,finish:()=>m2?.active()?m2.finish():m1.finish(),
@@ -66,7 +77,12 @@ export function orderedWorkbenchV2(ports:Omit<Parameters<typeof createOrderedExa
     pick:(...args:Parameters<typeof m1.pick>)=>m2?.active()?m2.pick(args[0]):m1.pick(...args),
     pickGroup:(...args:Parameters<typeof m1.pickGroup>)=>m2?.active()?!!m2.pickGroup?.(...args):m1.pickGroup(...args)};
   const pickPoint=(pick:PointPick,mode:"replace"|"add"|"remove"|"toggle")=>tool.pickGroup([point(pick)],mode);
-  return {...tool,pickPoint,settled:m1.settled,hoverPicking:m1.hoverPicking,invalidatePicked:m1.invalidatePicked,
+  return {...tool,pickPoint,componentPicking:()=>m2?.componentPicking?.(),
+    pickComponents(picks:readonly KernelDisplayPickV2[],mode:"add"|"remove"|"replace"){
+      const kind=m2?.componentPicking?.();
+      const list=kind?picks.flatMap(p=>p.kind===kind?component(p)??[]:[]):[];
+      return list.length>0&&!!m2?.pickGroup?.(list,mode);
+    },settled:m1.settled,hoverPicking:m1.hoverPicking,invalidatePicked:m1.invalidatePicked,
     hoverPicked:(hit?:ExactCurveHitV2)=>m1.hoverPicked(hit?curve(hit.pick):undefined,hit?.point),
     pickBody:(pick:KernelDisplayPickV2)=>tool.pick(body(pick)),
     pickCurve:(pick:ExactCurvePickV2,world?:KernelReadProjectionV2["caches"][number]["placement"]["origin"])=>tool.pick(curve(pick),world),

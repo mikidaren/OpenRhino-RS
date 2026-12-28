@@ -1365,8 +1365,15 @@ impl NurbsSurface {
     /// applied twice (`A'' = S'' * W + 2 * S' * W' + S * W''` in
     /// each parameter), mirroring `partial_derivatives`.
     pub fn second_derivatives(&self, u: f64, v: f64) -> (Vec3, Vec3, Vec3, Vec3, Vec3) {
+        let (p, su, sv, suu, svv, _) = self.second_derivatives_with_mixed(u, v);
+        (p, su, sv, suu, svv)
+    }
+
+    /// Analytic rational surface jet (point, U, V, UU, VV, UV).
+    pub fn second_derivatives_with_mixed(&self, u: f64, v: f64) -> (Vec3, Vec3, Vec3, Vec3, Vec3, Vec3) {
         if self.control_points.is_empty() || self.num_u == 0 || self.num_v == 0 {
             return (
+                Vec3::zero(),
                 Vec3::zero(),
                 Vec3::zero(),
                 Vec3::zero(),
@@ -1399,6 +1406,8 @@ impl NurbsSurface {
         let mut aw_v = 0.0f64;
         let mut a_vv = Vec3::zero();
         let mut aw_vv = 0.0f64;
+        let mut a_uv = Vec3::zero();
+        let mut aw_uv = 0.0f64;
         for ai in 0..=self.degree_u {
             let iu = first_u + ai;
             if iu >= self.num_u {
@@ -1430,10 +1439,14 @@ impl NurbsSurface {
                 let basis_vv = nu[ai] * nvdd[bi];
                 a_vv = a_vv.add(pw.scale(basis_vv));
                 aw_vv += basis_vv * cp.weight;
+                let basis_uv = nud[ai] * nvd[bi];
+                a_uv = a_uv.add(pw.scale(basis_uv));
+                aw_uv += basis_uv * cp.weight;
             }
         }
         if aw.abs() < 1e-300 || !aw.is_finite() {
             return (
+                Vec3::zero(),
                 Vec3::zero(),
                 Vec3::zero(),
                 Vec3::zero(),
@@ -1448,7 +1461,9 @@ impl NurbsSurface {
             (a_uu - deriv_u.scale(2.0 * aw_u) - point.scale(aw_uu)).scale(1.0 / aw);
         let second_vv =
             (a_vv - deriv_v.scale(2.0 * aw_v) - point.scale(aw_vv)).scale(1.0 / aw);
-        (point, deriv_u, deriv_v, second_uu, second_vv)
+        let second_uv =
+            (a_uv - deriv_u.scale(aw_v) - deriv_v.scale(aw_u) - point.scale(aw_uv)).scale(1.0 / aw);
+        (point, deriv_u, deriv_v, second_uu, second_vv, second_uv)
     }
 
     /// Exact rational surface point `S(u, v)`.

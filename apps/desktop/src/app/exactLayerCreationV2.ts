@@ -71,7 +71,7 @@ export function captureIndependentLayerCreationGuardV2(read:()=>IndependentRead)
     return !independentLayerCreationRefusalV2(now.view,!!now.owner,now.lease);
   };
 }
-export type ExactLayerCreationV2=Readonly<{kind:"ready";authored:boolean;current():boolean;
+export type ExactLayerCreationV2=Readonly<{kind:"ready";authored:boolean;surfaceOutput?:Readonly<{layer:string;objectId:string}>;current():boolean;
   wrap(command:Command,lease:ExactAuthoringLeaseV2):{kind:"ready";command:Command}|Refused}>;
 
 /** A name is a chooser label, never a native layer identifier. Existing graph
@@ -115,7 +115,7 @@ export function captureExactLayerCreationV2(read:()=>State,mint:()=>string=()=>c
     return !now.view&&!now.lease?now.revision===0&&(now.phase==="new"||now.phase==="pending"):
       now.lease?.revision===0&&now.view?.documentId===now.lease.documentId&&now.view.revision===0;
   };
-  const capture:ExactLayerCreationV2={kind:"ready",authored:!!layer,current,wrap(command:Command,lease:ExactAuthoringLeaseV2){
+  const capture:ExactLayerCreationV2={kind:"ready",authored:!!layer,...(layer&&objectId?{surfaceOutput:{layer:layer.id,objectId}}:{}),current,wrap(command:Command,lease:ExactAuthoringLeaseV2){
     if(!current()||!sameLease(read().lease,lease))return refuse("The active layer or document changed. No geometry changed.");
     if(!layer)return {kind:"ready",command};
     if(command.type==="point_batch"){

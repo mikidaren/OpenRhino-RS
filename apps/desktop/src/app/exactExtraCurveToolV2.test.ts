@@ -98,3 +98,79 @@ describe("exactExtraCurveToolV2", () => {
     tool.cancel(false);
   });
 });
+
+describe("CrvSeam",()=>{
+  const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
+  const source={kind:"curve" as const,id:"loop",owns:()=>true};
+  const cmd=(op:Record<string,unknown>)=>({type:"extra_curve_op",output_prefix:"ec-1",op});
+  it("takes preselection, previews unitless seam fractions, and updates only on Enter",async()=>{
+    const f=makePorts();
+    f.ports.selected=()=>[source];
+    const tool=createExactExtraCurveToolV2(f.ports,()=>undefined);
+    expect(tool.start("CrvSeam","","mm",chart)).toBe(true);
+    expect(tool.text("0.25")).toBe(true);
+    await tick();
+    const c=cmd({op:"crv_seam",source:"loop",fraction:0.25});
+    expect(f.peek).toHaveBeenCalledWith(f.ports.current(),c);
+    expect(f.execute).not.toHaveBeenCalled();
+    await tool.finish();
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    expect(f.execute).toHaveBeenCalledWith(f.ports.current(),c);
+  });
+  it("waits for the outstanding native peek before Enter publishes the staged point",async()=>{
+    const f=makePorts();
+    f.ports.selected=()=>[source];
+    const tool=createExactExtraCurveToolV2(f.ports,()=>undefined);
+    let release=()=>{};
+    f.peek.mockImplementationOnce(async()=>new Promise(resolve=>{
+      release=()=>resolve({lease:f.ports.current()!,bodies:[],curves:[],points:[]});
+    }));
+    expect(tool.start("CrvSeam","","m",chart)).toBe(true);
+    await tick();
+    f.getSession()?.exactCurveConstruction?.point([0,2,3]);
+    const finished=tool.finish();
+    await tick();
+    expect(f.execute).not.toHaveBeenCalled();
+    release();
+    await finished;
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    expect(f.execute).toHaveBeenCalledWith(f.ports.current(),cmd({op:"crv_seam_at_point",source:"loop",point:{x:0,y:2,z:3}}));
+  });
+  it("does not publish a queued confirmation if Escape retires its lease",async()=>{
+    const f=makePorts();
+    f.ports.selected=()=>[source];
+    let release=()=>{};
+    f.peek.mockImplementationOnce(async()=>new Promise(resolve=>{
+      release=()=>resolve({lease:f.ports.current()!,bodies:[],curves:[],points:[]});
+    }));
+    const tool=createExactExtraCurveToolV2(f.ports,()=>undefined);
+    expect(tool.start("CrvSeam","0.25","m",chart)).toBe(true);
+    await tick();
+    const finished=tool.finish();
+    f.getSession()?.exactDocumentCancel?.();
+    release();
+    expect(await finished).toBe(false);
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(f.paint).toHaveBeenLastCalledWith(undefined);
+  });
+  it("acquires a curve after startup, previews a native world-point seam, and Escape discards it",async()=>{
+    const f=makePorts();
+    const tool=createExactExtraCurveToolV2(f.ports,()=>undefined);
+    expect(tool.start("CrvSeam","","m",chart)).toBe(true);
+    expect(f.getSession()?.exactTransformPostSelect?.()).toBe(true);
+    expect(tool.pickGroup?.([source],"replace")).toBe(true);
+    const mode=f.getSession();
+    expect(mode?.exactTransformPostSelect).toBeUndefined();
+    const point:[number,number,number]=[2,3,7];
+    mode?.exactCurveConstruction?.hover?.(point);
+    await tick();
+    expect(f.peek).toHaveBeenCalledWith(f.ports.current(),cmd({op:"crv_seam_at_point",source:"loop",point:{x:2,y:3,z:7}}));
+    mode?.exactCurveConstruction?.point(point);
+    await tick();
+    expect(f.execute).not.toHaveBeenCalled();
+    f.getSession()?.exactDocumentCancel?.();
+    expect(f.getSession()).toBeNull();
+    expect(f.paint).toHaveBeenLastCalledWith(undefined);
+    expect(f.execute).not.toHaveBeenCalled();
+  });
+});

@@ -324,3 +324,16 @@ it("cancels the active Rebuild from the command bar without leaving a ghost or v
   expect(f.mode()).toBeNull();
   expect(f.execute).not.toHaveBeenCalled();
 });
+
+it("retains positional Rebuild 8 2 for a postselected curve through the shared workbench",async()=>{
+  const f=create(),picking=vi.fn();
+  const tool=createM2WorkbenchV2(f.ports,()=>undefined,picking);
+  expect(tool.start("Rebuild","8 2","mm",chart)).toBe(true);
+  expect(tool.pick(curve("rail"))).toBe(true);
+  await tool.finish();await tick();
+  const edit={type:"curve_edit",edits:[{operation:"rebuild_curves",sources:["rail"],count:8,degree:2}]};
+  expect(f.peek).toHaveBeenLastCalledWith(lease,edit);
+  expect(f.execute).not.toHaveBeenCalled();
+  await tool.finish();
+  expect(f.execute.mock.calls).toEqual([[lease,edit]]);
+});

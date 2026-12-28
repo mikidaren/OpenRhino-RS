@@ -433,6 +433,15 @@ impl KernelSessionV2 {
         self.finish_replacement_parts_with_limit(parts, 256)
     }
     fn finish_replacement_parts_with_limit(&self, parts: Vec<Part>, output_limit: usize) -> Result<Option<EntityEdit>> {
+        self.finish_replacement_parts_with_policy(parts,output_limit,false)
+    }
+    /// A single merged surface takes the first picked root's properties and
+    /// replaces the inputs in every owning group. Other replacement commands
+    /// keep their existing strict metadata compatibility contract.
+    pub(super) fn finish_surface_merge_replacement(&self,sources:&[EntityIdV2],output:KernelEntityV2,object_ids:Vec<DocumentIdV2>)->Result<Option<EntityEdit>> {
+        self.finish_replacement_parts_with_policy(vec![(sources.to_vec(),vec![output],object_ids)],1,true)
+    }
+    fn finish_replacement_parts_with_policy(&self,parts:Vec<Part>,output_limit:usize,prefer_selected_metadata:bool)->Result<Option<EntityEdit>> {
         let mut graph = self.document_graph().cloned();
         let mut records = Vec::new();
         let mut ids = BTreeSet::new();
@@ -476,7 +485,9 @@ impl KernelSessionV2 {
             };
             let source_set: BTreeSet<_> = src.iter().collect();
             let linked:Vec<_>=g.objects.iter().filter(|r|matches!(&r.geometry,DocumentGeometryV2::SessionEntity{id} if source_set.contains(id))).cloned().collect();
-            let Some(first) = linked.first() else {
+            let first=if prefer_selected_metadata {linked.iter().find(|r|matches!(&r.geometry,DocumentGeometryV2::SessionEntity{id} if Some(id)==src.first()))}else{linked.first()};
+            let Some(first) = first else {
+                if prefer_selected_metadata && !linked.is_empty() {return Err(invalid("MergeSrf requires consistent document ownership of both surfaces"));}
                 if !explicit.is_empty() {
                     return Err(invalid("loose replacement has document output IDs"));
                 }
@@ -510,10 +521,10 @@ impl KernelSessionV2 {
                     || row.mode != DocumentObjectModeV2::Normal
                     || !layer.visible
                     || layer.locked
-                    || row.layer != first.layer
-                    || row.material != first.material
-                    || row.material_source != first.material_source
-                    || membership(&row.id) != membership(&first.id)
+                    || (!prefer_selected_metadata && (row.layer != first.layer
+                        || row.material != first.material
+                        || row.material_source != first.material_source
+                        || membership(&row.id) != membership(&first.id)))
                 {
                     return Err(invalid("Join/Split requires visible editable roots and compatible layer, material and groups"));
                 }

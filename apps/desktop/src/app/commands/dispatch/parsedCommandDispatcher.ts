@@ -26,6 +26,7 @@ import type { routeSelectionFilters } from "./selectionFilters";
 import type { routeMetadata } from "./metadataCommands";
 import type { routeBlockInstances } from "./blockCommands";
 import type { routeConstructionPlanes } from "./constructionPlaneCommands";
+import {isSurfaceAnalysisCommandV2} from "../../surfaceAnalysisOptionsV2";
 import type { routeAnalysis } from "./analysisCommands";
 import type { routeMeshRepair } from "./meshRepairCommands";
 import type { routeViewTools } from "./viewToolCommands";
@@ -122,6 +123,10 @@ export function createParsedCommandDispatcher(domains: DomainRoutes, extensions:
     if (ownsAiSession?.() === false) return;
     const spec: RhinoCommandSpec = parsed.spec;
     const name = spec.name;
+    if(isSurfaceAnalysisCommandV2(name)){
+      const response=displayAidsCommand({name,raw:parsed.rawArgs});
+      if(response!==NEXT_COMMAND)return response;
+    }
     {
       const response = angleCommand({ parsed, name });
       if (response !== NEXT_COMMAND) return response;
