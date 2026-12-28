@@ -61,6 +61,10 @@ pub struct SourceDisposition {
     pub solid_fill_evidence: Option<SolidFillSourceEvidence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub solid_fill_evidence_unavailable: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub face_outline_evidence: Option<FaceOutlineSourceEvidence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub face_outline_evidence_unavailable: Option<String>,
     /// Read-only legacy POLYLINE parent/physical child sequence, distinct from
     /// strict imports and construction boundary inference.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -110,6 +114,22 @@ pub struct SolidFillSourceEvidence {
     pub outline_segments:Vec<ExactDxfProfileCurve>,
     pub building_component_boundary_verified:bool,
     pub solid_3d_verified:bool,
+}
+/// DXF 3DFACE corners are WCS in the containing source/block; unlike
+/// SOLID they are already in cyclic order. Preserve edge flags and actual
+/// lines, without importing a surface or certifying a building component.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FaceOutlineSourceEvidence {
+    pub source_corner_xyz: [[f64; 3]; 4],
+    pub source_invisible_edge_flags: usize,
+    pub source_triangle_fourth_corner_repeated: bool,
+    pub world_outline_metres: Vec<[f64; 3]>,
+    pub outline_segments: Vec<ExactDxfProfileCurve>,
+    pub outline_segment_source_edge_indices: Vec<usize>,
+    pub outline_segment_invisible: Vec<bool>,
+    pub source_planar_convex_outline_candidate: bool,
+    pub building_component_boundary_verified: bool,
+    pub solid_3d_verified: bool,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LegacyPolylineVertexEvidence {
@@ -375,6 +395,47 @@ fn solid_fill_source_evidence(f:&[Field],scale:f64,parent:Pose,source_record:usi
         building_component_boundary_verified:false,solid_3d_verified:false,
     })
 }
+fn face_outline_source_evidence(f:&[Field],scale:f64,parent:Pose,source_record:usize)->R<FaceOutlineSourceEvidence>{
+    // Autodesk DXF 3DFACE groups 10..13: WCS corners in cyclic order;
+    // fourth repeats third only for a triangle. Group 70 bit i hides edge i.
+    let raw=[point(f,10)?,point(f,11)?,point(f,12)?,point(f,13)?];
+    let flags=integer(f,70,Some(0))?;
+    let triangle=raw[2]==raw[3];
+    let corners=if triangle {&raw[..3]} else {&raw[..]};
+    let normal=(raw[1]-raw[0]).cross(raw[2]-raw[0]);
+    let planar=vector_length(normal)>0. && corners.iter().all(|p|normal.dot(*p-raw[0])==0.);
+    let convex=planar && (0..corners.len()).all(|i|{
+        let a=corners[i];
+        let b=corners[(i+1)%corners.len()];
+        let c=corners[(i+2)%corners.len()];
+        let turn=(b-a).cross(c-b).dot(normal);
+        turn.is_finite() && turn>0.
+    });
+    let local=raw.iter().map(|p|Ok(Vec3::new(metric(p.x,scale)?,metric(p.y,scale)?,metric(p.z,scale)?)))
+        .collect::<R<Vec<_>>>()?;
+    let world_outline_metres=local[..corners.len()].iter()
+        .map(|p|parent.point(*p).map(components)).collect::<R<Vec<_>>>()?;
+    let mut outline_segments=Vec::new();
+    let mut outline_segment_source_edge_indices=Vec::new();
+    let mut outline_segment_invisible=Vec::new();
+    for edge in 0..4 {
+        // A repeated source vertex is not a line. In the triangle case the
+        // closing edge still corresponds to the fourth authored flag.
+        let next=(edge+1)%4;
+        if raw[edge]==raw[next] {continue;}
+        let c=parent.curve(line(local[edge],local[next])?)?;
+        outline_segments.push(ExactDxfProfileCurve{source_record,segment:edge,boundary:None,curve:c.curve,domain:c.domain});
+        outline_segment_source_edge_indices.push(edge);
+        outline_segment_invisible.push(flags & (1<<edge)!=0);
+    }
+    Ok(FaceOutlineSourceEvidence{
+        source_corner_xyz:raw.map(components),source_invisible_edge_flags:flags,
+        source_triangle_fourth_corner_repeated:triangle,world_outline_metres,outline_segments,
+        outline_segment_source_edge_indices,outline_segment_invisible,
+        source_planar_convex_outline_candidate:convex,
+        building_component_boundary_verified:false,solid_3d_verified:false,
+    })
+}
 fn legacy_polyline_source_evidence(
     rows:&[Record<'_, '_>], start:usize, scale:f64,parent:Pose,source_record:usize,
     block_record_handles:&BTreeSet<String>,
@@ -567,6 +628,8 @@ impl Reader<'_, '_> {
             source_attribute_sequence_owner_basis: None,
             solid_fill_evidence: None,
             solid_fill_evidence_unavailable: None,
+            face_outline_evidence: None,
+            face_outline_evidence_unavailable: None,
             legacy_polyline_evidence: None,
             legacy_polyline_evidence_unavailable: None,
             hatch_line_loop_evidence: None,
@@ -735,6 +798,12 @@ impl Reader<'_, '_> {
                     match solid_fill_source_evidence(&f,self.scale,parent,i+1) {
                         Ok(v)=>self.report.source_records[i].solid_fill_evidence=Some(v),
                         Err(e)=>self.report.source_records[i].solid_fill_evidence_unavailable=Some(e.to_string()),
+                    }
+                }
+                if kind=="3DFACE" {
+                    match face_outline_source_evidence(&f,self.scale,parent,i+1) {
+                        Ok(v)=>self.report.source_records[i].face_outline_evidence=Some(v),
+                        Err(e)=>self.report.source_records[i].face_outline_evidence_unavailable=Some(e.to_string()),
                     }
                 }
                 self.omit(i, e);
@@ -1008,6 +1077,39 @@ mod solid_fill_evidence_tests {
         let report=inspect_exact_dxf_geometry(crossed.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).unwrap();
         assert!(report.source_records[0].solid_fill_evidence.is_none());
         assert!(report.source_records[0].solid_fill_evidence_unavailable.is_some());
+    }
+}
+
+#[cfg(test)]
+mod face_outline_evidence_tests {
+    use super::*;
+    #[test]
+    fn actual_face_wcs_edges_and_hidden_flags_are_retained_without_surface_import(){
+        let input="0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\n3DFACE\n5\n1\n8\n0\n10\n0\n20\n0\n30\n100\n11\n4000\n21\n0\n31\n100\n12\n4000\n22\n3000\n32\n100\n13\n0\n23\n3000\n33\n100\n70\n5\n0\n3DFACE\n5\n2\n8\n0\n10\n0\n20\n0\n11\n4000\n21\n0\n12\n0\n22\n3000\n13\n0\n23\n3000\n70\n8\n0\nENDSEC\n0\nEOF\n";
+        let report=inspect_exact_dxf_geometry(input.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).unwrap();
+        assert!(report.curves.is_empty()&&!report.complete);
+        let q=report.source_records[0].face_outline_evidence.as_ref().unwrap();
+        assert!(q.source_planar_convex_outline_candidate);
+        assert_eq!(q.world_outline_metres,vec![[0.,0.,0.1],[4.,0.,0.1],[4.,3.,0.1],[0.,3.,0.1]]);
+        assert_eq!(q.outline_segment_invisible,vec![true,false,true,false]);
+        assert_eq!(q.outline_segments.len(),4);
+        assert!(!q.building_component_boundary_verified&&!q.solid_3d_verified);
+        let t=report.source_records[1].face_outline_evidence.as_ref().unwrap();
+        assert!(t.source_triangle_fourth_corner_repeated&&t.source_planar_convex_outline_candidate);
+        assert_eq!(t.outline_segment_source_edge_indices,[0,1,3]);
+        assert_eq!(t.outline_segment_invisible,[false,false,true]);
+        assert!(read_exact_dxf_geometry(input.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).is_err());
+        let skewed=input.replace("13\n0\n23\n3000\n33\n100","13\n0\n23\n3000\n33\n200");
+        let report=inspect_exact_dxf_geometry(skewed.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).unwrap();
+        let q=report.source_records[0].face_outline_evidence.as_ref().unwrap();
+        assert!(!q.source_planar_convex_outline_candidate);
+        assert_eq!(q.outline_segments.len(),4);
+        // Actual parent transform, not OCS or a flattened XY approximation.
+        let f=vec![(10,"0".into()),(20,"0".into()),(11,"4".into()),(21,"0".into()),
+          (12,"4".into()),(22,"3".into()),(13,"0".into()),(23,"3".into())];
+        let p=Pose::insert(Vec3::unit_z(),Vec3::new(10.,20.,0.),Vec3::zero(),Vec3::new(2.,1.,1.),90.).unwrap();
+        let e=face_outline_source_evidence(&f,1.,p,1).unwrap();
+        assert_eq!(e.world_outline_metres,vec![[10.,20.,0.],[10.,28.,0.],[7.,28.,0.],[7.,20.,0.]]);
     }
 }
 
