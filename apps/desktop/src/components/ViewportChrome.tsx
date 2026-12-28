@@ -275,8 +275,8 @@ export function ViewportChrome({assetContext,
     ? isInteractive
       ? (isZh ? "单击取点 · 中键拖动旋转 · Shift+中键平移 · Enter 确认 · Esc 取消"
         : "Click to pick · MMB orbit · Shift+MMB pan · Enter confirm · Esc cancel")
-      : (isZh ? "中键拖动旋转 · Shift+中键平移 · 滚轮缩放 · 右键菜单 · Ctrl+Shift+单击选面"
-        : "MMB orbit · Shift+MMB pan · Wheel zoom · RMB menu · Ctrl+Shift+Click face")
+      : (isZh ? "中键拖动旋转 · Shift+中键平移 · 滚轮缩放 · 右键菜单 · P 后单击面推拉"
+        : "MMB orbit · Shift+MMB pan · Wheel zoom · RMB menu · P then click a face to push/pull")
     : isInteractive
     ? (isZh ? "单击取点 · 右键完成或取消 · 拖动右键旋转 · 输入数值或 x,y · Esc 取消"
       : "Click viewport to pick · RMB click finish/cancel · RMB drag orbit · type value or x,y · Esc cancel")
