@@ -640,6 +640,33 @@ mod tests {
         }
     }
     #[test]
+    fn actual_mif_labels_decode_without_changing_raw_locator_evidence() {
+        // Authored generic labels in documented MIF code pages 5 (CP936),
+        // 1 (CP932), 2 (CP950), and 3 (CP949). Unknown/malformed stay raw.
+        let raw = r"\M+5D6D0\M+5B9FA\M+182A0\M+2A4A4\M+3B0A1\M+5FFFF\M+4ABCD\M+5ZZZZ\U+2605";
+        let drawing = DRAWING.replace(" A-1 ", raw);
+        let policy = ExactDxfUnitPolicy::RequireInsunits;
+        let baseline = inspect_dxf_label_locators(DRAWING.as_bytes(), policy, 0, 256).unwrap();
+        let page = inspect_dxf_label_locators(drawing.as_bytes(), policy, 0, 256).unwrap();
+        assert_eq!(page.eligible, baseline.eligible);
+        let expected = concat!("\u{4e2d}\u{56fd}\u{3042}\u{4e2d}\u{ac00}", r"\M+5FFFF\M+4ABCD\M+5ZZZZ", "\u{2605}");
+        for (row, old) in page.rows.iter().zip(&baseline.rows) {
+            if row.kind == "TEXT" {
+                assert_eq!(row.raw_text.as_deref(), Some(raw));
+                assert_eq!(row.display_text.as_deref(), Some(expected));
+                assert_eq!(row.source_world_anchor_xyz, old.source_world_anchor_xyz);
+                assert_eq!(row.occurrence_path.len(), old.occurrence_path.len());
+                for (current, previous) in row.occurrence_path.iter().zip(&old.occurrence_path) {
+                    assert_eq!(current.line, previous.line);
+                    assert_eq!(current.handle, previous.handle);
+                }
+                assert_eq!(row.source.line, old.source.line);
+                assert_eq!(row.source.handle, old.source.handle);
+            }
+        }
+    }
+
+    #[test]
     fn native_nested_label_and_dimension_directions_are_source_bound() {
         let drawing=DRAWING.replace("0\nENDBLK\n5\n12",concat!(
             "0\nDIMENSION\n5\n13\n8\n0\n70\n33\n10\n10\n20\n20\n30\n0\n13\n10\n23\n20\n33\n0\n14\n14\n24\n20\n34\n0\n",
