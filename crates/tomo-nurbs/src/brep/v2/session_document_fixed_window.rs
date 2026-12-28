@@ -36,6 +36,16 @@ pub struct DefinitionFixedWindowStateV1 {
     pub height_mm: i64,
     pub affected_pairs: Vec<FixedWindowOccurrencePairV1>,
 }
+/// Fresh definition and per-role member identities allocated by the host only
+/// when this selection still shares its original family definitions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FixedWindowSelectedForkIdsV1 {
+    pub host_definition: DocumentIdV2,
+    pub window_definition: DocumentIdV2,
+    pub host_objects: [DocumentIdV2; 4],
+    pub window_objects: [DocumentIdV2; 5],
+}
 #[derive(Clone)]
 struct Member<'a> {
     key: FixedWindowMemberV1,
@@ -372,18 +382,11 @@ fn edits<const N: usize>(
         members,
     })
 }
-pub(super) fn stage(
-    session: &KernelSessionV2,
-    g: &mut DocumentGraphV2,
-    b: DefinitionFixedWindowBindingV1,
-    expected_pairs: Vec<FixedWindowOccurrencePairV1>,
+fn size_targets(
+    f: &Family<'_>,
     width_mm: i64,
     height_mm: i64,
-) -> Result<()> {
-    let f = read(g, &b)?;
-    if f.state.affected_pairs != expected_pairs {
-        return Err(refuse("current window occurrence pairing changed"));
-    }
+) -> Result<([Bounds; 4], [Bounds; 5])> {
     let [lo, hi] = f.aperture;
     let x = lo[0].checked_add(width_mm).ok_or_else(fail)?;
     let z = lo[2].checked_add(height_mm).ok_or_else(fail)?;
@@ -425,6 +428,21 @@ pub(super) fn stage(
             "opening must leave positive frame, pane and wall members",
         ));
     }
+    Ok((h, w))
+}
+pub(super) fn stage(
+    session: &KernelSessionV2,
+    g: &mut DocumentGraphV2,
+    b: DefinitionFixedWindowBindingV1,
+    expected_pairs: Vec<FixedWindowOccurrencePairV1>,
+    width_mm: i64,
+    height_mm: i64,
+) -> Result<()> {
+    let f = read(g, &b)?;
+    if f.state.affected_pairs != expected_pairs {
+        return Err(refuse("current window occurrence pairing changed"));
+    }
+    let (h, w) = size_targets(&f, width_mm, height_mm)?;
     // The authored targets use only moved right and upper supports. All
     // unchanged members, body placements and paired root transforms survive.
     let hs = expected_pairs.iter().map(|p| p.host.clone()).collect();
@@ -441,6 +459,122 @@ pub(super) fn stage(
     {
         return Err(refuse(
             "window candidate does not preserve the paired relation",
+        ));
+    }
+    Ok(())
+}
+
+fn fork_with_targets<const N: usize>(
+    g: &DocumentGraphV2,
+    definition: &DocumentIdV2,
+    root: &DocumentIdV2,
+    new_definition: DocumentIdV2,
+    new_objects: [DocumentIdV2; N],
+    rows: &[Member<'_>; N],
+    targets: &[Bounds; N],
+) -> Result<BlockSelectedForkV2> {
+    let def = g
+        .definitions
+        .iter()
+        .find(|d| &d.id == definition)
+        .ok_or_else(fail)?;
+    let members = def
+        .members
+        .iter()
+        .map(|source| {
+            let at = rows
+                .iter()
+                .position(|m| &m.key.object == source)
+                .ok_or_else(fail)?;
+            let mut body = replacement(&rows[at], targets[at])?
+                .body()
+                .ok_or_else(fail)?
+                .clone();
+            body.id = BodyId(format!("fork-{}", new_objects[at].0));
+            Ok(BlockForkMemberV2 {
+                source_object: source.clone(),
+                expected_entity: EntityIdV2(rows[at].key.body.0.clone()),
+                new_object: new_objects[at].clone(),
+                replacement: KernelEntityV2::Body { body },
+            })
+        })
+        .collect::<Result<_>>()?;
+    let name = format!("Fixed window local {}", new_definition.0);
+    Ok(BlockSelectedForkV2 {
+        root: root.clone(),
+        expected_definition: definition.clone(),
+        new_definition,
+        new_name: name,
+        members,
+    })
+}
+pub(super) fn stage_selected(
+    session: &KernelSessionV2,
+    g: &mut DocumentGraphV2,
+    b: DefinitionFixedWindowBindingV1,
+    selected: FixedWindowOccurrencePairV1,
+    fork_ids: Option<FixedWindowSelectedForkIdsV1>,
+    width_mm: i64,
+    height_mm: i64,
+) -> Result<()> {
+    let f = read(g, &b)?;
+    if !f.state.affected_pairs.contains(&selected) {
+        return Err(refuse(
+            "selected roots are not a current hosted window pair",
+        ));
+    }
+    if f.state.affected_pairs.len() == 1 {
+        // A uniquely owned pair, including an earlier selected fork, remains
+        // editable in the same definitions. Never allocate another fork.
+        if fork_ids.is_some() {
+            return Err(refuse("unique window pair requires no new fork identities"));
+        }
+        return stage(session, g, b, vec![selected], width_mm, height_mm);
+    }
+    let ids = fork_ids.ok_or_else(|| {
+        refuse("shared window pair requires host-allocated fresh fork identities")
+    })?;
+    let (h, w) = size_targets(&f, width_mm, height_mm)?;
+    let original = f.state.clone();
+    let forks = vec![
+        fork_with_targets(
+            g,
+            &b.host_definition,
+            &selected.host,
+            ids.host_definition.clone(),
+            ids.host_objects,
+            &f.host,
+            &h,
+        )?,
+        fork_with_targets(
+            g,
+            &b.window_definition,
+            &selected.window,
+            ids.window_definition.clone(),
+            ids.window_objects,
+            &f.window,
+            &w,
+        )?,
+    ];
+    // This is the already-public atomic shared-definition fork, not a new
+    // topology or separate copy-then-resize transaction.
+    fork_selected::stage(session, g, forks)?;
+    let chosen = inspect(g, &ids.host_definition, &ids.window_definition)?.state;
+    let remaining = read(g, &b)?.state;
+    if chosen.width_mm != width_mm
+        || chosen.height_mm != height_mm
+        || chosen.affected_pairs != vec![selected.clone()]
+        || remaining.width_mm != original.width_mm
+        || remaining.height_mm != original.height_mm
+        || remaining.affected_pairs
+            != original
+                .affected_pairs
+                .into_iter()
+                .filter(|p| p != &selected)
+                .collect::<Vec<_>>()
+    {
+        return Err(refuse(
+            "selected window fork did not preserve both actual host-opening relations",
         ));
     }
     Ok(())
@@ -479,5 +613,36 @@ impl KernelSessionV2 {
         self.check_document_geometry_edit(&e)?;
         let g = e.document.as_deref().ok_or_else(fail)?.graph();
         Ok(read(g, b)?.state)
+    }
+    pub fn inspect_selected_fixed_window_preview(
+        &self,
+        b: &DefinitionFixedWindowBindingV1,
+        selected: FixedWindowOccurrencePairV1,
+        fork_ids: Option<FixedWindowSelectedForkIdsV1>,
+        width_mm: i64,
+        height_mm: i64,
+    ) -> Result<DefinitionFixedWindowStateV1> {
+        let (host, window) = fork_ids
+            .as_ref()
+            .map(|ids| (ids.host_definition.clone(), ids.window_definition.clone()))
+            .unwrap_or_else(|| (b.host_definition.clone(), b.window_definition.clone()));
+        let edit = self
+            .prepare(crate::brep::v2::command::KernelCommandV2::DocumentEdit {
+                edit: DocumentEditV2::Block(BlockEditV2::SetSelectedFixedWindowSize {
+                    binding: b.clone(),
+                    selected,
+                    fork_ids,
+                    width_mm,
+                    height_mm,
+                }),
+            })?
+            .ok_or_else(fail)?;
+        self.check_document_geometry_edit(&edit)?;
+        Ok(inspect(
+            edit.document.as_deref().ok_or_else(fail)?.graph(),
+            &host,
+            &window,
+        )?
+        .state)
     }
 }

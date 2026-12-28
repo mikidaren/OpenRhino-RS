@@ -2339,7 +2339,6 @@ fn shared_wall_control_reads_cold_geometry_and_one_history() {
     );
 }
 
-
 #[test]
 fn fixed_window_pair_resizes_existing_native_definitions_and_retains_history() {
     use crate::brep::v2::command::{KernelCommandV2, KernelOutputV2};
@@ -2542,4 +2541,223 @@ fn fixed_window_pair_retained_native_family() {
             before + 1
         );
     }
+}
+
+#[test]
+#[ignore = "actual generic source from released TOMOAI native family generator"]
+fn selected_hosted_window_pair_forks_once_and_edits_locally_after_cold() {
+    use crate::brep::v2::command::{KernelCommandV2, KernelOutputV2};
+    let path =
+        std::env::var("TOMO_SELECTED_FIXED_WINDOW_CP").expect("generic native family checkpoint");
+    let out = std::path::PathBuf::from(
+        std::env::var_os("TOMO_SELECTED_FIXED_WINDOW_OUT").expect("new isolated result directory"),
+    );
+    let raw = std::fs::read_to_string(&path).unwrap();
+    let mut s = KernelSessionV2::import_checkpoint_json("selected-window-source", &raw).unwrap();
+    let original = s.document_graph().unwrap().clone();
+    let host = original
+        .definitions
+        .iter()
+        .find(|d| d.name == "fixed-host")
+        .unwrap()
+        .id
+        .clone();
+    let window = original
+        .definitions
+        .iter()
+        .find(|d| d.name == "fixed-win")
+        .unwrap()
+        .id
+        .clone();
+    let state = s.inspect_definition_fixed_window(&host, &window).unwrap();
+    assert_eq!(
+        (state.width_mm, state.height_mm, state.affected_pairs.len()),
+        (1200, 1200, 2)
+    );
+    assert_eq!(
+        (
+            original.definitions.len(),
+            original.instances.len(),
+            original.groups.len(),
+            original.materials.len()
+        ),
+        (3, 5, 2, 4)
+    );
+    let selected = state
+        .affected_pairs
+        .iter()
+        .find(|p| {
+            original
+                .instances
+                .iter()
+                .any(|i| i.id == p.host && i.name == "first-host")
+        })
+        .unwrap()
+        .clone();
+    let other = state
+        .affected_pairs
+        .iter()
+        .find(|p| *p != &selected)
+        .unwrap()
+        .clone();
+    let ids = FixedWindowSelectedForkIdsV1 {
+        host_definition: u(900),
+        window_definition: u(901),
+        host_objects: [u(902), u(903), u(904), u(905)],
+        window_objects: [u(906), u(907), u(908), u(909), u(910)],
+    };
+    let before = s.export_checkpoint_json().unwrap();
+    let rev = s.revision();
+    let first = s
+        .inspect_selected_fixed_window_preview(
+            &state.binding,
+            selected.clone(),
+            Some(ids.clone()),
+            1500,
+            1350,
+        )
+        .unwrap();
+    assert_eq!(
+        (
+            first.width_mm,
+            first.height_mm,
+            first.affected_pairs.clone()
+        ),
+        (1500, 1350, vec![selected.clone()])
+    );
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    let make = |binding, fork_ids, width_mm, height_mm| KernelCommandV2::DocumentEdit {
+        edit: DocumentEditV2::Block(BlockEditV2::SetSelectedFixedWindowSize {
+            binding,
+            selected: selected.clone(),
+            fork_ids,
+            width_mm,
+            height_mm,
+        }),
+    };
+    let lease = match s
+        .execute(KernelCommandV2::Preview {
+            owner: "selected-window".into(),
+            base_revision: rev,
+            edit: Box::new(make(state.binding.clone(), Some(ids), 1500, 1350)),
+        })
+        .unwrap()
+        .output
+    {
+        KernelOutputV2::Preview { lease, .. } => lease,
+        _ => panic!("missing native preview lease"),
+    };
+    let candidate = s.preview_document_graph(&lease).unwrap().unwrap().clone();
+    assert_eq!(s.document_graph(), Some(&original));
+    assert_eq!(s.revision(), rev);
+    assert_eq!(
+        (
+            candidate.definitions.len(),
+            candidate.instances.len(),
+            candidate.objects.len()
+        ),
+        (5, 5, 19)
+    );
+    assert_eq!(
+        &candidate.objects[..original.objects.len()],
+        &original.objects[..]
+    );
+    assert_eq!(
+        &candidate.definitions[..original.definitions.len()],
+        &original.definitions[..]
+    );
+    assert_eq!(candidate.layers, original.layers);
+    assert_eq!(candidate.groups, original.groups);
+    assert_eq!(candidate.materials, original.materials);
+    for (old, new) in original.instances.iter().zip(&candidate.instances) {
+        if old.id == selected.host || old.id == selected.window {
+            let mut comparable = new.clone();
+            comparable.definition = old.definition.clone();
+            assert_eq!(&comparable, old);
+        } else {
+            assert_eq!(old, new);
+        }
+    }
+    s.execute(KernelCommandV2::CommitPreview { lease }).unwrap();
+    assert_eq!(s.revision(), rev + 1);
+    assert_eq!(s.document_graph(), Some(&candidate));
+    let remaining = s.read_definition_fixed_window(&state.binding).unwrap();
+    assert_eq!(
+        (
+            remaining.width_mm,
+            remaining.height_mm,
+            remaining.affected_pairs
+        ),
+        (1200, 1200, vec![other.clone()])
+    );
+    assert_eq!(
+        s.read_definition_fixed_window(&first.binding).unwrap(),
+        first
+    );
+    let saved = s.export_checkpoint_json().unwrap();
+    std::fs::create_dir(&out).unwrap();
+    std::fs::write(out.join("first-selected.checkpoint.json"), &saved).unwrap();
+    let mut s = KernelSessionV2::import_checkpoint_json("selected-window-cold", &saved).unwrap();
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(s.document_graph(), Some(&original));
+    s.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(s.document_graph(), Some(&candidate));
+    assert_eq!(
+        s.read_definition_fixed_window(&first.binding).unwrap(),
+        first
+    );
+    // Another local modification on the same now-unique pair keeps the
+    // forked definition, object and entity identities; no copy accumulation.
+    let second = s
+        .inspect_selected_fixed_window_preview(&first.binding, selected.clone(), None, 1400, 1250)
+        .unwrap();
+    assert_eq!(second.binding, first.binding);
+    let base = s.revision();
+    let lease = match s
+        .execute(KernelCommandV2::Preview {
+            owner: "selected-window".into(),
+            base_revision: base,
+            edit: Box::new(make(first.binding.clone(), None, 1400, 1250)),
+        })
+        .unwrap()
+        .output
+    {
+        KernelOutputV2::Preview { lease, .. } => lease,
+        _ => panic!("missing native preview lease"),
+    };
+    let changed = s.preview_document_graph(&lease).unwrap().unwrap().clone();
+    assert_eq!(changed.definitions, candidate.definitions);
+    assert_eq!(changed.instances, candidate.instances);
+    assert_eq!(changed.groups, candidate.groups);
+    assert_eq!(changed.materials, candidate.materials);
+    assert_eq!(
+        &changed.objects[..original.objects.len()],
+        &original.objects[..]
+    );
+    s.execute(KernelCommandV2::CommitPreview { lease }).unwrap();
+    assert_eq!(s.revision(), base + 1);
+    assert_eq!(
+        s.read_definition_fixed_window(&second.binding).unwrap(),
+        second
+    );
+    let raw2 = s.export_checkpoint_json().unwrap();
+    std::fs::write(out.join("second-selected.checkpoint.json"), &raw2).unwrap();
+    let mut s =
+        KernelSessionV2::import_checkpoint_json("selected-window-second-cold", &raw2).unwrap();
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(s.document_graph(), Some(&candidate));
+    s.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(s.document_graph(), Some(&changed));
+    assert_eq!(
+        s.read_definition_fixed_window(&second.binding).unwrap(),
+        second
+    );
+    assert_eq!(
+        s.read_definition_fixed_window(&state.binding)
+            .unwrap()
+            .affected_pairs,
+        vec![other]
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), raw);
+    println!("selected pair 1200x1200 ->1500x1350 ->1400x1250 mm; unselected remains 1200x1200; 19 world members, five definitions after one fork, stable root/group/material rows and cold graph; source revision {}",rev);
 }

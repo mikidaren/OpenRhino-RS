@@ -16,7 +16,7 @@ mod wall_parameters;
 pub use wall_parameters::{DefinitionWallThicknessBindingV1, DefinitionWallThicknessStateV1};
 #[path = "session_document_fixed_window.rs"]
 mod fixed_window;
-pub use fixed_window::{DefinitionFixedWindowBindingV1,DefinitionFixedWindowStateV1,FixedWindowMemberV1,FixedWindowOccurrencePairV1};
+pub use fixed_window::{DefinitionFixedWindowBindingV1,DefinitionFixedWindowStateV1,FixedWindowMemberV1,FixedWindowOccurrencePairV1,FixedWindowSelectedForkIdsV1};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
@@ -89,6 +89,16 @@ pub enum BlockEditV2 {
         binding: DefinitionFixedWindowBindingV1,
         #[serde(deserialize_with = "named_rows")]
         expected_pairs: Vec<FixedWindowOccurrencePairV1>,
+        width_mm: i64,
+        height_mm: i64,
+    },
+    /// Resize just the explicitly selected paired host/window occurrence.
+    /// Fork shared definitions together or reuse a uniquely owned pair.
+    SetSelectedFixedWindowSize {
+        binding: DefinitionFixedWindowBindingV1,
+        selected: FixedWindowOccurrencePairV1,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fork_ids: Option<FixedWindowSelectedForkIdsV1>,
         width_mm: i64,
         height_mm: i64,
     },
@@ -741,6 +751,9 @@ pub(super) fn prepare_block_edit(
         }
         BlockEditV2::SetFixedWindowSize { binding, expected_pairs, width_mm, height_mm } => {
             fixed_window::stage(session, &mut candidate, binding, expected_pairs, width_mm, height_mm)?;
+        }
+        BlockEditV2::SetSelectedFixedWindowSize {binding,selected,fork_ids,width_mm,height_mm} => {
+            fixed_window::stage_selected(session,&mut candidate,binding,selected,fork_ids,width_mm,height_mm)?;
         }
         BlockEditV2::ReplaceDefinitionMembers {
             definition,
