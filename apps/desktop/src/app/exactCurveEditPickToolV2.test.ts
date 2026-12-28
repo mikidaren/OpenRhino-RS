@@ -131,25 +131,30 @@ it.each([["Chamfer2D","First=1000 Second=2000","chamfer_2d"],["Fillet2D","Radius
     expect(f.execute.mock.calls).toEqual(f.peek.mock.calls);
   });
 
-it("a missed draw opportunity keeps one confirmation pending until the viewport paints",async()=>{
-  const f=make({pre:["one"]});
-  f.tool.start("Offset2D","Distance=1m","m",chart);
+it.each([
+  ["Offset2D","Distance=60m",["one"]],
+  ["Trim2D","From=0.25 To=0.75",["one"]],
+  ["Fillet2D","Radius=1m",["one","two"]],
+  ["Chamfer2D","First=1m Second=1m",["one","two"]],
+] as const)("%s accepts its native result after a completed offscreen viewport opportunity",async(name,raw,pre)=>{
+  const f=make({pre:[...pre]});
+  f.tool.start(name,raw,"m",chart);
   const accepted=f.tool.finish();await tick();
-  const frame=f.frame()!;
-  frame.frameUnavailable!();await tick();
   expect(f.execute).not.toHaveBeenCalled();
   await f.tool.finish(); // Repeated Enter neither publishes nor starts another stage.
   expect(f.peek).toHaveBeenCalledOnce();
-  frame.rendered!();await accepted;
+  f.frame()!.frameUnavailable!();
+  await accepted;
   expect(f.execute.mock.calls).toEqual(f.peek.mock.calls);
+  expect(f.report.mock.calls.some(([,message])=>message.includes("bring the preview into view"))).toBe(false);
 });
 
 it("cancels an offscreen confirmation with Esc; its stale paint cannot write",async()=>{
   const f=make();
   f.tool.start("Trim2D","From=0 To=0.5","m",chart);
   const accepted=f.tool.pick(hit("one"));await tick();
-  const frame=f.frame()!;frame.frameUnavailable!();await tick();
-  f.tool.cancel();frame.rendered!();await accepted;
+  const frame=f.frame()!;
+  f.tool.cancel();frame.frameUnavailable!();frame.rendered!();await accepted;
   expect(f.execute).not.toHaveBeenCalled();
   expect(f.tool.active()).toBe(false);
 });
