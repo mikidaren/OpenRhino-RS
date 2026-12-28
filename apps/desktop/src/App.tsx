@@ -1111,6 +1111,7 @@ export default function App() {
   }, [documentStore, takeSnapshot]);
 
   const applySnapshot = useCallback((snap: LegacySnapshot, scope:DocumentUndoScope="full") => {
+    if (scope==="blueprint") {changeGraph(clone(snap.graph));pendingCommentGroupsRef.current=snap.commentGroups;setBlueprintCommentGroups(snap.commentGroups??[]);return;}
     const { referenceImages: savedReferences, layerIsolation, ...metadata } = snap;
     layerIsolationRef.current = layerIsolation ?? null;
     const s = clone(metadata) as LegacySnapshot & {
@@ -1301,7 +1302,7 @@ export default function App() {
   const [assets]=useState(()=>new Workspace(()=>documentStore.revision));
   const doUndo = useCallback(() => {
     if(assets.undoLatest(false))return;
-    if(exactV2.history("undo"))return;
+    if((!documentStore.canTravelBlueprint("undo")||!exactV2.active()?.controller.canSave())&&exactV2.history("undo"))return;
     const kernel=defaultKernelCommand.current;
     if(kernel?.ownsHistory()) {
       void kernel.run("undo").then(ok=>{if(ok)log("result","Rust Undo complete.");});
@@ -1316,7 +1317,7 @@ export default function App() {
 
   const doRedo = useCallback(() => {
     if(assets.undoLatest(true))return;
-    if(exactV2.history("redo"))return;
+    if((!documentStore.canTravelBlueprint("redo")||!exactV2.active()?.controller.canSave())&&exactV2.history("redo"))return;
     const kernel=defaultKernelCommand.current;
     if(kernel?.ownsHistory()) {
       void kernel.run("redo").then(ok=>{if(ok)log("result","Rust Redo complete.");});
@@ -2842,12 +2843,11 @@ export default function App() {
     activeLayerRef, interactiveSessionRef, hoverPointRef, viewportLayoutRef, cameraPresetRef,
     cplaneRef, log, submitExactPick,
   });
-  const exactEligible=useCallback(()=>{
+  const exactEligible=useCallback((intent?:"blueprint")=>{
     const d=documentStore.getSnapshot();
-    return !documentStore.hasHistory&&!documentStore.getKernelReadProjection()&&!defaultKernelCommand.current&&
+    return !(intent==="blueprint"?documentStore.hasNonBlueprintHistory:documentStore.hasHistory)&&!documentStore.getKernelReadProjection()&&!defaultKernelCommand.current&&
       !d.sceneMeshes.length&&!d.sceneCurves.length&&!d.cadLineReferences.length&&!d.sketchRectangleOwners.length&&!d.exactRegistry&&!readExactGeometryExtras();
   },[documentStore,readExactGeometryExtras]);
-
   const bakePublication=graphRef.currentEvaluation;
   const handleBakeBlueprintToScene=useCallback(async(target:{kind:"node";nodeId:string}|{kind:"all"})=>{
     const published=bakePublication,ready=published?.result.exactBlueprint,session=documentStore.session;
@@ -2856,7 +2856,7 @@ export default function App() {
     }
     const current=()=>documentStore.session===session&&graphRef.currentEvaluation===published&&!interactiveSessionRef.current&&
       activeLayerRef.current==="Default"&&layersRef.current.some(row=>row.name==="Default"&&!row.layerHidden&&!row.layerLocked)&&!groupEditCtxRef.current;
-    const owner=exactV2.active()??await exactV2.ensure(()=>current()&&exactEligible()),lease=exactV2.current();
+    const owner=exactV2.active()??await exactV2.ensure(()=>current()&&exactEligible("blueprint")),lease=exactV2.current();
     if(!owner||!lease||!current()||owner!==exactV2.active()){log("info","Bake: use a writable exact document or an empty scene.");return;}
     const receipt=Object.freeze({graph:published.graph,evaluationRevision:published.revision,complete:ready.complete,pins:ready.pins});
     const destination=target.kind==="all"?target:resolveExactBlueprintBakeTargetV2(published.graph,receipt.pins,target.nodeId);

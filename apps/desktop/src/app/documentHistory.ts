@@ -22,6 +22,11 @@ export class DocumentHistory<T> {
   get revision() { return this.version; }
   get marker() { return this.stackVersion; }
   get hasHistory() { return !!(this.past.length || this.future.length); }
+  some(predicate: (frame: Readonly<T>) => boolean) { return this.past.some(predicate) || this.future.some(predicate); }
+  peek(direction: "undo" | "redo"): Readonly<T> | undefined {
+    const stack = direction === "undo" ? this.past : this.future;
+    return stack[stack.length - 1];
+  }
 
   clear() {
     this.past.length = this.future.length = 0;
