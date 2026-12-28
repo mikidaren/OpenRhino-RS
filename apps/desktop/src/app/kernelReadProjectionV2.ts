@@ -1,4 +1,4 @@
-import {readKernelDocumentGraphV2,type KernelDocumentGraphDisplayV2} from "./kernelDocumentGraphV2";
+import {patchKernelDocumentGraphV2,readKernelDocumentGraphV2,type KernelDocumentGraphDisplayV2} from "./kernelDocumentGraphV2";
 type Tuple = readonly [number, number, number];
 type Xyz = Readonly<{x: number; y: number; z: number}>;
 
@@ -191,6 +191,9 @@ function projectNativeDocumentGraphV2(raw:unknown):ProjectedNativeGraphV2|undefi
   return Object.freeze({...graph,definitionViews:Object.freeze(views)});
 }
 const deltaCapable = new WeakSet<KernelReadProjectionV2>();
+const graphPatchCapable = new WeakSet<object>();
+export const kernelReadProjectionSupportsGraphPatchV2 = (view:unknown):boolean => record(view)&&graphPatchCapable.has(view)&&record(view.documentGraph)&&view.documentGraph.status==="ready";
+export const hasKernelReadGraphPatchV2 = (reply:unknown):boolean => record(reply)&&record(reply.result)&&"documentGraphPatch" in reply.result;
 
 /** Only a projection of a full, explicitly capable reply (or its descendants)
  * can seed an incremental read. Projected caches, not raw wire arrays, are reused. */
@@ -198,7 +201,7 @@ export const kernelReadProjectionSupportsDeltaV2 = (view:KernelReadProjectionV2)
 
 export function hasKernelReadDeltaFieldsV2(reply:unknown):boolean {
   return record(reply) && record(reply.result) &&
-    ("baseRevision" in reply.result || "removedEntityIds" in reply.result);
+    ("baseRevision" in reply.result || "removedEntityIds" in reply.result || "documentGraphPatch" in reply.result);
 }
 
 function readResult(reply:unknown,current:KernelReadLeaseV2) {
@@ -250,13 +253,14 @@ type ReadViews = {
   unavailable:readonly KernelUnavailableDisplayV2[];
 };
 function snapshot(current:KernelReadLeaseV2, undoDepth:number, redoDepth:number, views:ReadViews,
-  documentGraph:ProjectedNativeGraphV2|undefined, supportsDelta:boolean):KernelReadProjectionV2 {
+  documentGraph:ProjectedNativeGraphV2|undefined, supportsDelta:boolean, supportsGraphPatch=false):KernelReadProjectionV2 {
   const {documentId,revision}=current, {caches,curveCaches,pointCaches,unavailable}=views;
   const view=Object.freeze({documentId,revision,undoDepth,redoDepth,
     ...(documentGraph?{documentGraph}:{}),caches:Object.freeze(caches),unavailable:Object.freeze(unavailable),
     ...(pointCaches?.length?{pointCaches:Object.freeze(pointCaches)}:{}),
     ...(curveCaches?.length?{curveCaches:Object.freeze(curveCaches)}:{})});
   if(supportsDelta)deltaCapable.add(view);
+  if(supportsDelta&&supportsGraphPatch)graphPatchCapable.add(view);
   return view;
 }
 
@@ -269,7 +273,7 @@ export function projectKernelReadReplyV2(reply:unknown,current:KernelReadLeaseV2
   const views=readViews(result.views,new Set());
   if(!views)return;
   return snapshot(current,result.undoDepth,result.redoDepth,views,
-    projectNativeDocumentGraphV2(result.documentGraph),result.supportsDelta===true);
+    projectNativeDocumentGraphV2(result.documentGraph),result.supportsDelta===true,result.graphPatchVersion===1);
 }
 
 /** Detached staged display only. It is never a committed delta base. */
@@ -313,7 +317,7 @@ export function projectKernelReadDeltaV2(
     dirty.add(id);
   }
   if(base.revision===current.revision){
-    if(dirty.size||result.views.length||"documentGraph" in result||
+    if(dirty.size||result.views.length||"documentGraph" in result||"documentGraphPatch" in result||
         result.undoDepth!==base.undoDepth||result.redoDepth!==base.redoDepth)return;
     return base;
   }
@@ -326,7 +330,11 @@ export function projectKernelReadDeltaV2(
     unavailable:mergeViews(base.unavailable,changed.unavailable,dirty,byEntityId),
   };
   let documentGraph=base.documentGraph;
-  if("documentGraph" in result){
+  if("documentGraphPatch" in result){
+    if("documentGraph" in result||!graphPatchCapable.has(base)||documentGraph?.status!=="ready")return;
+    documentGraph=patchKernelDocumentGraphV2(documentGraph,result.documentGraphPatch);
+    if(!documentGraph)return;
+  } else if("documentGraph" in result){
     const raw=result.documentGraph;
     if(raw===null)documentGraph=undefined;
     else {
@@ -343,7 +351,7 @@ export function projectKernelReadDeltaV2(
     ]);
     if(documentGraph.objects.some(o=>o.owner.kind==="model"&&!entityIds.has(o.entityId)))return;
   }
-  return snapshot(current,result.undoDepth,result.redoDepth,views,documentGraph,true);
+  return snapshot(current,result.undoDepth,result.redoDepth,views,documentGraph,true,graphPatchCapable.has(base));
 }
 
 /** A renderer may pick only an ordinal of a cache from the current committed snapshot. */

@@ -198,12 +198,15 @@ export class KernelReadDisplay {
     const reuse=!!prior&&!!viewV2&&prior.documentId===viewV2.documentId&&prior.revision<=viewV2.revision;
     const graphChanged=exactChanged&&(changed||!reuse||prior?.documentGraph!==viewV2?.documentGraph);
     if(graphChanged){
-      this.#native?.dispose();
       const graph=viewV2?.documentGraph;
-      this.#native=graph?.status==="ready"?nativeDocumentDisplayV2(graph,this.#surface,this.#wire,this.#mode,visibility):undefined;
-      if(this.#native){
-        this.group.add(this.#native.root);
-        this.#native.root.updateWorldMatrix(true,true);
+      if(graph?.status==="ready"&&reuse&&this.#native)this.#native.sync(graph,visibility);
+      else{
+        this.#native?.dispose();
+        this.#native=graph?.status==="ready"?nativeDocumentDisplayV2(graph,this.#surface,this.#wire,this.#mode,visibility):undefined;
+        if(this.#native){
+          this.group.add(this.#native.root);
+          this.#native.root.updateWorldMatrix(true,true);
+        }
       }
     }
     if(this.#frame!==view)this.#syncLegacy(view);
@@ -316,7 +319,13 @@ export class KernelReadDisplay {
     this.#curveByWire=new Map(this.#curveWires.map(row=>[row.wire,row]));
     const display=this;
     registerCurvePickIndex(this.#curveIndexWires,{get current(){return display.#curveIndexWires;}});
-    if(graphChanged&&planes?.length)this.#native?.setClipping(planes);
+    if(graphChanged){
+      if(planes?.length)this.#native?.setClipping(planes);
+      this.#native?.pruneMaterials([
+        ...[...nextBodies.values()].flatMap(row=>[...(Array.isArray(row.surface.material)?row.surface.material:[row.surface.material]),...(Array.isArray(row.wire.material)?row.wire.material:[row.wire.material])]),
+        ...[...nextCurves.values()].map(row=>row.resting)
+      ]);
+    }
   }
 
   clip(planes:THREE.Plane[]) {
