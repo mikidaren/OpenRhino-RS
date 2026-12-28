@@ -1,3 +1,4 @@
+import { indexFinishes, type FinishRecord } from "../materials/finishRecords";
 import type { TextureSource } from "../materials/localTexture";
 export type Point = [number, number, number];
 export type Item = { id: string; name: string; folder: string; favorite: boolean; file: Blob };
@@ -17,13 +18,19 @@ export type Instance = {
   zones?: Record<number, string>;
   mount: Mount;
 };
-export type ProjectAssets = { items: Item[]; instances: Instance[]; textures?: TextureSource[] };
+export type ProjectAssets = {
+  items: Item[];
+  instances: Instance[];
+  textures?: TextureSource[];
+  finishes?: FinishRecord[];
+};
 const magic = 0x31415354; // TSA1, little endian
 export function pack(
   text: string,
   instances: Instance[],
   library: Map<string, Item>,
   usedTextures: Iterable<TextureSource> = [],
+  finishes: readonly FinishRecord[] = [],
 ) {
   const project = new Blob([text]),
     files: Blob[] = [];
@@ -38,7 +45,15 @@ export function pack(
     files.push(file);
     return { hash, name, type: file.type, length: file.size };
   });
-  const index = new Blob([JSON.stringify({ items, instances, textures: textures.length ? textures : undefined })]);
+  if (finishes.length) indexFinishes(finishes, unique.values());
+  const index = new Blob([
+    JSON.stringify({
+      items,
+      instances,
+      textures: textures.length ? textures : undefined,
+      finishes: finishes.length ? finishes : undefined,
+    }),
+  ]);
   const h = new DataView(new ArrayBuffer(12));
   [magic, index.size, project.size].forEach((n, i) => h.setUint32(i * 4, n, true));
   return new Blob([h, index, project, ...files], { type: "application/octet-stream" });
@@ -53,9 +68,11 @@ export async function unpack(blob: Blob) {
     items: entries,
     instances,
     textures: images = [],
+    finishes = [],
   } = JSON.parse(await blob.slice(12, end).text()) as {
     items: (Omit<Item, "file" | "favorite"> & { length: number })[];
     instances: Instance[];
+    finishes?: FinishRecord[];
     textures?: { hash: string; name: string; type: string; length: number }[];
   };
   const ids = new Set<string>(),
@@ -115,7 +132,11 @@ export async function unpack(blob: Blob) {
       throw Error("Invalid instance");
     keys.add(i.key);
   }
-  return { project: blob.slice(end, end + h.getUint32(8, true)), assets: { items, instances, textures } };
+  if (finishes.length) indexFinishes(finishes, textures);
+  return {
+    project: blob.slice(end, end + h.getUint32(8, true)),
+    assets: { items, instances, textures, finishes },
+  };
 }
 export function replace(items: Instance[], selected: Instance, id: string, mount: Mount, all: boolean) {
   const family = selected.family === selected.id ? id : selected.family;
