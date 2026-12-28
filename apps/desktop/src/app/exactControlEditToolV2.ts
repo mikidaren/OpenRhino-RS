@@ -34,7 +34,7 @@ type Ports={
   session?():InteractiveSessionState|null;setSession?(s:InteractiveSessionState|null):void;
   report(level:"info"|"error"|"result",message:string):void;
 };
-type Entry={grip:Grip;row:Row;index:number;parameter:readonly number[]};
+type Entry={grip:Grip;row:Row;index:number};
 type Cage={min:Vec;max:Vec;counts:[number,number,number]};
 const xyz=(v:Vec)=>({x:v[0],y:v[1],z:v[2]});
 const plus=(a:Vec,b:Vec):Vec=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]];
@@ -57,7 +57,7 @@ function controlEntries(rows:readonly Row[],mode:Mode):Entry[]{
         else {const nv=row.dimensions[1];if(p.uIndex+1<row.dimensions[0])add(p.index+nv);
           if((p.vIndex??0)+1<nv)add(p.index+1);}
       }
-      return {row,index:p.index,parameter:p.greville.parameter,grip:{key:key(row,p.index),entityId:row.entityId,
+      return {row,index:p.index,grip:{key:key(row,p.index),entityId:row.entityId,
         kind:mode==="edit"?"edit":"pole",position:mode==="edit"?p.greville.position:p.position,links}};
     });
   });
@@ -76,7 +76,7 @@ function cageEntries(rows:readonly Row[],cage:Cage):Entry[]{
     const i=x+nx*(y+ny*z),links:string[]=[];
     if(x+1<nx)links.push("cage:"+(i+1));if(y+1<ny)links.push("cage:"+(i+nx));if(z+1<nz)links.push("cage:"+(i+nx*ny));
     const p=[x/(nx-1),y/(ny-1),z/(nz-1)].map((t,d)=>cage.min[d]+t*(cage.max[d]-cage.min[d])) as [number,number,number];
-    out.push({row:rows[0],index:i,parameter:[],grip:{key:"cage:"+i,entityId:rows[0].entityId,kind:"cage",position:p,links}});
+    out.push({row:rows[0],index:i,grip:{key:"cage:"+i,entityId:rows[0].entityId,kind:"cage",position:p,links}});
   }return out;
 }
 const option=(raw:string,name:string)=>new RegExp("(?:^|\\s)_?"+name+"\\s*=\\s*([^\\s]+)","i").exec(raw)?.[1];
@@ -93,6 +93,7 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
   let resume:{view:KernelReadProjectionV2;signature:string;keys:Set<string>}|undefined;
   let seed:Set<string>|undefined,session:InteractiveSessionState|undefined;
   let parameterValue=.5,indexValue=0,angleValue=0,scaleValue=1;
+  let insertHover:Vec|undefined,insertPoint:Vec|undefined,numericInsert=false;
   function closeSession(){if(session&&p.session?.()===session)p.setSession?.(null);session=undefined;}
   function showOptions(){
     if(!p.setSession||!p.session)return;
@@ -117,6 +118,27 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
         }};
       session=next;p.setSession(next);return;
     }
+    const row=mode==="insert"?insertRow():undefined;
+    if(row){
+      const live=()=>p.session?.()===next&&current()&&!writing;
+      const next:InteractiveSessionState={commandName:"InsertControlPoint",
+        prompt:"Pick a new control point or use Parameter for knot-only refinement; Enter applies the preview.",
+        options:{...(row.kind==="surface"?{Direction:direction.toUpperCase()}:{}),Parameter:String(parameterValue)},
+        pickedPoints:[],selectedTargetIds:[row.entityId],stepIndex:0,pickConstraint:{kind:"cplane"},canFinishWithEnter:true,
+        exactDocumentCancel(){if(p.session?.()===next)cancel(false);},
+        exactDocumentFinish(){if(live())finish();},
+        exactDocumentText(raw){if(!live())return false;if(raw.trim())text(raw);else finish();return true;},
+        exactCurveConstruction:{
+          hover(point){if(live()&&!insertPoint&&!numericInsert&&!insertHover?.every((v,i)=>v===point[i])){
+            insertHover=point;previewInsert(row,point);
+          }},
+          hoverInvalid(){if(live()&&!insertPoint&&!numericInsert&&insertHover){insertHover=undefined;clearGhost();}},
+          point(point){if(live())lockInsertPoint(row,point);},
+          text(raw){if(live()){if(raw.trim())text(raw);else finish();}},
+          preview:()=>null,finish(){if(live())finish();},
+        }};
+      session=next;p.setSession(next);return;
+    }
     const name=mode==="insert"?"InsertControlPoint":mode==="remove"?"RemoveControlPoint":mode==="cage"?"CageEdit":mode==="edit"?"EditPtOn":"PointsOn";
     const options:Record<string,string>=mode==="insert"?{Direction:direction.toUpperCase(),Parameter:String(parameterValue)}:
       mode==="remove"?{Direction:direction.toUpperCase(),Index:String(indexValue)}:
@@ -126,7 +148,7 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
       if(mode==="pole"&&poleGroups())options.SetPt="Choose";
       if(transform==="rotate")options.Angle=String(angleValue);if(transform==="scale")options.Factor=String(scaleValue);
     }
-    const next:InteractiveSessionState={commandName:name,prompt:!entries.length?"Select native geometry":mode==="insert"||mode==="remove"?"Select a point or set an option; Enter applies the preview.":"Drag selected control points or set a transform.",
+    const next:InteractiveSessionState={commandName:name,prompt:mode==="insert"?"Select the curve or surface to insert into.":!entries.length?"Select native geometry":mode==="remove"?"Select a point or set an option; Enter applies the preview.":"Drag selected control points or set a transform.",
       options:{...options,__selecting:"Yes"},pickedPoints:[],selectedTargetIds:p.targets().map(t=>t.entity),stepIndex:0,pickConstraint:{kind:"cplane"},
       canFinishWithEnter:true,exactTransformPostSelect:()=>p.session?.()===next,
       exactDocumentCancel:()=>{if(p.session?.()===next)cancel(false);},
@@ -151,6 +173,7 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
   function cancel(announce=true){
     if(!mode)return false;
     abort?.abort();abort=undefined;resume=undefined;seed=undefined;netEpoch++;transform=undefined;setPt=undefined;mode=undefined;ready=false;rows=[];entries=[];selected.clear();clearGhost();closeSession();p.changed();
+    insertHover=insertPoint=undefined;numericInsert=false;
     if(announce)p.report("info","Control points hidden.");return true;
   }
   function refresh(){
@@ -161,7 +184,8 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
     if(resume&&sig!==resume.signature){if(targets.length)cancel(false);return;}
     if(next===view&&sig===selectionKey&&(ready||abort))return;
     if(view&&next!==view){cancel(false);return;}
-    abort?.abort();netEpoch++;view=next;selectionKey=sig;ready=false;rows=[];entries=[];selected.clear();clearGhost();p.changed();showOptions();
+    abort?.abort();netEpoch++;view=next;selectionKey=sig;ready=false;rows=[];entries=[];selected.clear();
+    insertHover=insertPoint=undefined;numericInsert=false;clearGhost();p.changed();showOptions();
     if(!next||!targets.length)return;
     const controller=new AbortController();abort=controller;
     void p.read(next,[...new Set(targets.map(t=>t.entity))],controller.signal).then(result=>{
@@ -172,9 +196,9 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
       entries=cage?cageEntries(rows,cage):controlEntries(rows,mode!);
       const desired=resume?.keys??seed;
       if(desired){selected=new Set(entries.filter(e=>desired.has(e.grip.key)).map(e=>e.grip.key));resume=undefined;seed=undefined;}
-      if(selected.size&&(mode==="insert"||mode==="remove")&&!initialArgs)topology(entries.find(e=>selected.has(e.grip.key)));
+      if(selected.size&&mode==="remove"&&!initialArgs)topology(entries.find(e=>selected.has(e.grip.key)));
       if(!entries.length)p.report("info","Select an editable native curve or surface.");
-      else p.report("info",mode==="insert"?"Select a pole or enter Parameter=0.5 and Direction=U/V.":mode==="remove"?"Select the pole or U/V row to remove.":mode==="cage"?"Drag cage points; select several with Shift.":"Drag native points or select and enter world coordinates.");
+      else p.report("info",mode==="insert"?"Pick the new control point; Parameter refines knots without changing shape.":mode==="remove"?"Select the pole or U/V row to remove.":mode==="cage"?"Drag cage points; select several with Shift.":"Drag native points or select and enter world coordinates.");
       p.changed();
       const raw=initialArgs;initialArgs="";if(raw)text(raw);showOptions();
     }).catch(e=>{if(!controller.signal.aborted&&abort===controller){abort=undefined;p.report("error",String(e));}});
@@ -284,22 +308,30 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
     });
     if(edits.length)return {type:"control_edit",edits};
   }
+  function insertRow(){
+    if(rows.length===1)return rows[0];
+    const chosen=new Set(entries.filter(e=>selected.has(e.grip.key)).map(e=>e.row));
+    if(chosen.size===1)return chosen.values().next().value;
+  }
+  function previewInsert(row:Row,point:Vec){
+    const dir=row.kind==="curve"?"u":direction;
+    preview({type:"control_edit",edits:[{target:target(row),action:{operation:"insert_picked",direction:dir,point:xyz(point)}}]});
+  }
+  function lockInsertPoint(row:Row,point:Vec){
+    const same=!numericInsert&&(insertPoint??insertHover)?.every((v,i)=>v===point[i]);
+    insertPoint=point;insertHover=undefined;numericInsert=false;
+    if(!same)previewInsert(row,point);
+  }
   function topology(e:Entry|undefined,rawParameter?:number,rawIndex?:number){
-    const row=e?.row??(rows.length===1?rows[0]:undefined);if(!row)return;
+    const row=mode==="insert"?insertRow():e?.row??(rows.length===1?rows[0]:undefined);if(!row)return;
     const d=row.kind==="curve"?0:direction==="v"?1:0,dir=d===1?"v":"u";
-    const knots=row.knots[d],degree=row.degree[d],count=row.dimensions[d];
-    if(!knots||!count)return;
-    const a=knots[degree],b=knots[count];
+    const count=row.dimensions[d];
+    if(!count)return;
     let action:NativeControlActionV2;
     if(mode==="insert"){
-      let parameter=rawParameter??(e?(e.parameter[d]-a)/(b-a):NaN);
-      // A selected clamped endpoint denotes the adjoining span, not an invalid end knot.
-      if(e&&rawParameter===undefined&&(parameter<=0||parameter>=1)){
-        const inner=knots.filter(k=>k>a&&k<b);
-        parameter=parameter<=0?((inner[0]??b)-a)/(2*(b-a)):((inner[inner.length-1]??a)+b-2*a)/(2*(b-a));
-      }
-      if(!Number.isFinite(parameter)||parameter<=0||parameter>=1){p.report("info","Enter an interior parameter between 0 and 1.");return;}
-      parameterValue=parameter;action={operation:"insert",direction:dir,parameter};
+      if(rawParameter===undefined)return;
+      parameterValue=rawParameter;numericInsert=true;insertHover=insertPoint=undefined;
+      action={operation:"insert",direction:dir,parameter:rawParameter};
     }else{
       const index=rawIndex??(e?(d===0?Math.floor(e.index/(row.dimensions[1]??1)):e.index%(row.dimensions[1]??1)):NaN);
       if(!Number.isInteger(index)||index<0||index>=count){p.report("info","Select a control point or enter its index.");return;}
@@ -314,12 +346,14 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
     for(const k of keys)if(entries.some(e=>e.grip.key===k)){if(how==="remove")selected.delete(k);else selected.add(k);}
     p.changed();
     if(setPt){if(!selected.size)setPt=undefined;showSetPt();return;}
-    if(mode==="insert"||mode==="remove"){const first=entries.find(e=>selected.has(e.grip.key));if(first)topology(first);else clearGhost();}showOptions();
+    if(mode==="remove"){const first=entries.find(e=>selected.has(e.grip.key));if(first)topology(first);else clearGhost();}
+    if(mode==="insert"){insertHover=insertPoint=undefined;numericInsert=false;clearGhost();}
+    showOptions();
   }
   function binding():ExactControlGripPortV2|undefined{
     if(!view||!current()||!entries.length)return;
     const captured=view,epoch=netEpoch;
-    return {view:captured,grips:entries.map(e=>e.grip),selected:[...selected],current:()=>captured===view&&epoch===netEpoch&&current(),pickingTarget:()=>!!setPt,select,
+    return {view:captured,grips:entries.map(e=>e.grip),selected:[...selected],current:()=>captured===view&&epoch===netEpoch&&current(),pickingTarget:()=>!!setPt||mode==="insert"&&!!insertRow(),select,
       begin(k){
         if(!current()||epoch!==netEpoch||writing||setPt||mode==="insert"||mode==="remove")return;
         if(!selected.has(k))select([k],"replace");
@@ -348,13 +382,31 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
       return true;
     }
     const dir=/^Direction$/i.test(raw.trim())?(direction==="u"?"v":"u"):directionOption(raw);
-    if(dir){direction=dir;p.report("info","Direction="+dir.toUpperCase());if(!/Parameter|Index/i.test(raw)){const e=entries.find(e=>selected.has(e.grip.key));if(e&&(mode==="insert"||mode==="remove"))topology(e);else if(staged&&(mode==="insert"||mode==="remove"))topology(undefined,mode==="insert"?parameterValue:undefined,mode==="remove"?indexValue:undefined);else showOptions();return true;}}
+    if(dir){
+      direction=dir;p.report("info","Direction="+dir.toUpperCase());
+      if(!/Parameter|Index/i.test(raw)&&!(mode==="insert"&&raw.includes(","))){
+        const e=entries.find(e=>selected.has(e.grip.key));
+        if(mode==="insert"){
+          const row=insertRow(),point=insertPoint??insertHover;
+          if(numericInsert)topology(e,parameterValue);else if(row&&point)previewInsert(row,point);
+        }else if(mode==="remove"&&(e||staged)){topology(e,undefined,e?undefined:indexValue);}
+        showOptions();return true;
+      }
+    }
     if(mode==="insert"||mode==="remove"){
       const val=option(raw,mode==="insert"?"Parameter":"Index")??(/^[-+]?\d+(?:\.\d+)?$/.test(raw.trim())?raw.trim():undefined);
       if(val!==undefined){const n=Number(val);if(mode==="insert"?!(n>0&&n<1):!(Number.isInteger(n)&&n>=0)){p.report("info","Enter an interior parameter or non-negative pole index.");return true;}
         if(mode==="insert")parameterValue=n;else indexValue=n;
         if(!rows.length){initialArgs=(mode==="insert"?"Parameter=":"Index=")+n;showOptions();return true;}
         const e=entries.find(e=>selected.has(e.grip.key));topology(e,mode==="insert"?n:undefined,mode==="remove"?n:undefined);return true;}
+      if(mode==="insert"&&raw.includes(",")){
+        const input=raw.replace(/(?:^|\s)_?Direction\s*=\s*[UV](?=\s|$)/gi," ").trim().replace(/^Point\s*=\s*/i,"");
+        const row=insertRow(),point=exactLineCoordinateV2(input,units);
+        if(row&&"point" in point)lockInsertPoint(row,point.point);
+        else if(row)p.report("info","Enter world x,y,z for the new control point.");
+        else if("point" in point)initialArgs=raw;
+        return true;
+      }
     }
     if(mode==="cage"){
       let rawCounts=option(raw,"Counts");

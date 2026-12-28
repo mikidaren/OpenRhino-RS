@@ -96,6 +96,39 @@ describe("native control edit workflow",()=>{
     const b=g.tool.binding()!;b.select([b.grips[2].key],"replace");await settle();g.tool.finish();await settle();
     expect(g.ports.execute.mock.calls[0][1]).toMatchObject({edits:[{action:{operation:"remove",direction:"u",index:2}}]});
   });
+  it("postselects a curve, previews two real target positions and publishes the last drawn point once",async()=>{
+    const {tool,ports,select}=fixture([],undefined,false);
+    tool.start("InsertControlPoint","","m");
+    expect(ports.session()?.exactTransformPostSelect?.()).toBe(true);
+    select([{entity:"curve"}]);await settle();
+    const capture=ports.session()!.exactCurveConstruction!;
+    expect(ports.session()!.options.Direction).toBeUndefined();
+    expect(tool.binding()?.pickingTarget?.()).toBe(true);
+    capture.hover?.([1.761,0.53,0.17]);await settle();
+    const old=ports.paint.mock.lastCall![0]!;old.rendered!();
+    expect(ports.peek.mock.lastCall![1]).toEqual({type:"control_edit",edits:[{target:{entity:"curve"},
+      action:{operation:"insert_picked",direction:"u",point:{x:1.761,y:0.53,z:0.17}}}]});
+    capture.point([1.899,0.61,0.22]);await settle();
+    const final=ports.paint.mock.lastCall![0]!;expect(final).not.toBe(old);
+    capture.hover?.([2.799,0.82,0.26]);
+    ports.session()!.exactDocumentFinish?.();await settle();
+    expect(ports.execute).not.toHaveBeenCalled();
+    final.rendered!();await settle();
+    expect(ports.execute).toHaveBeenCalledOnce();
+    expect(ports.execute.mock.lastCall![1]).toEqual({type:"control_edit",edits:[{target:{entity:"curve"},
+      action:{operation:"insert_picked",direction:"u",point:{x:1.899,y:0.61,z:0.22}}}]});
+  });
+  it("uses a real typed point with document units on the named native V face and cancels without writing",async()=>{
+    const surface:NativeControlLatticeV2={...row,entityId:"sheet",faceId:"named",kind:"surface",dimensions:[2,2],degree:[1,1],
+      knots:[[0,0,1,1],[0,0,1,1]],controls:row.controls.map((p,i)=>({...p,uIndex:Math.floor(i/2),vIndex:i%2}))};
+    const {tool,ports}=fixture([{entity:"sheet",face:"named"}],[surface]);
+    tool.start("InsertControlPoint","Direction=V 600mm,750,300","mm");await settle();
+    expect(ports.peek.mock.lastCall![1]).toEqual({type:"control_edit",edits:[{target:{entity:"sheet",face:"named"},
+      action:{operation:"insert_picked",direction:"v",point:{x:.6,y:.75,z:.3}}}]});
+    ports.session()!.exactDocumentCancel?.();await settle();
+    expect(ports.paint).toHaveBeenLastCalledWith(undefined);
+    expect(ports.execute).not.toHaveBeenCalled();
+  });
   it("uses one U/V row index on the real native surface face",async()=>{
     const surface:NativeControlLatticeV2={...row,entityId:"surface",faceId:"face-1",kind:"surface",dimensions:[2,3],degree:[1,1],knots:[[0,0,1,1],[0,0,.5,1,1]],controls:Array.from({length:6},(_,i)=>({index:i,uIndex:Math.floor(i/3),vIndex:i%3,weight:1,position:[Math.floor(i/3),i%3,0],greville:{parameter:[Math.floor(i/3),(i%3)/2],position:[Math.floor(i/3),i%3,0]}}))};
     const {tool,ports}=fixture([{entity:"surface",face:"face-1"}],[surface]);
@@ -131,7 +164,9 @@ describe("native control edit workflow",()=>{
     f.tool.finish();await settle();expect(f.ports.execute).toHaveBeenCalledOnce();expect(f.ports.execute.mock.calls[0][1]).toEqual(scale);
   });
   it("publishes real command-bar option capsules that route their clicks and text into the native draft",async()=>{
-    const f=fixture();f.tool.start("InsertControlPoint","","m");await settle();
+    const surface:NativeControlLatticeV2={...row,entityId:"sheet",faceId:"native",kind:"surface",dimensions:[2,2],degree:[1,1],
+      knots:[[0,0,1,1],[0,0,1,1]],controls:row.controls.map((p,i)=>({...p,uIndex:Math.floor(i/2),vIndex:i%2}))};
+    const f=fixture([{entity:"sheet",face:"native"}],[surface]);f.tool.start("InsertControlPoint","","m");await settle();
     const first=f.ports.session()!;expect(first.options).toMatchObject({Direction:"U",Parameter:"0.5"});
     expect(first.exactDocumentText?.("Direction")).toBe(true);const second=f.ports.session()!;
     expect(second.options.Direction).toBe("V");expect(first.exactDocumentText?.("Parameter=0.8")).toBe(false);

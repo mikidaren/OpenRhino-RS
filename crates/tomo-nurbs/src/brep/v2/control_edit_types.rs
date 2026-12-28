@@ -43,6 +43,8 @@ pub enum ControlEditActionV2 {
     },
     /// Fraction of the original active parameter domain.
     Insert { direction: ControlDirectionV2, parameter: f64 },
+    /// Shape-changing insertion at an absolute world point (not knot refinement).
+    InsertPicked { direction: ControlDirectionV2, point: Vec3 },
     /// Authored pole index in the chosen parametric direction.
     Remove { direction: ControlDirectionV2, index: usize },
     /// World-oriented tensor cage; offsets use i + nx * (j + ny * k).
