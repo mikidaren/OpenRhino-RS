@@ -9,8 +9,8 @@ use crate::{
 use serde_json::{json, Value};
 use std::path::Path;
 use tomo_cad::ifc4::{
-    prepare_ifc4_source, prepare_ifc_file_source, IfcNativeSource,
-    IFC_SOURCE_BUNDLE_SCHEMA as BUNDLE_SCHEMA, MAX_IFC_SOURCE_CHECKPOINT_BYTES,
+    prepare_ifc4_source, prepare_ifc_local_file_source, IfcNativeSource,
+    IFC_SOURCE_BUNDLE_SCHEMA as BUNDLE_SCHEMA, MAX_IFC_LOCAL_FILE_CHECKPOINT_BYTES,
 };
 
 pub(crate) const MCP_SCHEMA: &str = "tomo.ifc-import-request/1";
@@ -29,7 +29,7 @@ pub(crate) fn build_bundle(text: &str) -> CliResult<Value> {
 }
 
 fn build_file_bundle(text: &str) -> CliResult<Value> {
-    let source = prepare_ifc_file_source(text).map_err(|e| e.to_string())?;
+    let source = prepare_ifc_local_file_source(text).map_err(|e| e.to_string())?;
     bundle_value(&source)
 }
 
@@ -52,7 +52,7 @@ fn reconcile(bundle: &Value) -> CliResult<IfcNativeSource<'_>> {
     let text = bundle["source_spf"]
         .as_str()
         .ok_or("IFC bundle needs source SPF text")?;
-    let source = prepare_ifc_file_source(text).map_err(|e| e.to_string())?;
+    let source = prepare_ifc_local_file_source(text).map_err(|e| e.to_string())?;
     if &bundle_value(&source)? != bundle {
         return Err("IFC bundle source, metadata and native checkpoint do not reconcile".into());
     }
@@ -296,6 +296,7 @@ pub(crate) fn reexport(bundle: &Value) -> CliResult<(String, &'static str)> {
             || before.gross_volume_m3 != after.gross_volume_m3
             || before.removed_volume_m3 != after.removed_volume_m3
             || before.net_volume_m3 != after.net_volume_m3
+            || before.combined_host_net_volume_m3 != after.combined_host_net_volume_m3
             || body_signature(&before.gross_body)? != body_signature(&after.gross_body)?
             || body_signature(&before.opening_body)? != body_signature(&after.opening_body)?
         {
@@ -344,7 +345,7 @@ fn verify_checkpoint(input: &Path, checkpoint: &Path) -> CliResult<Value> {
         return Err("IFC verification requires a .json import bundle and a .json checkpoint".into());
     }
     let bundle = read_import_bundle(input)?;
-    let extracted = read_limited_utf8(checkpoint, MAX_IFC_SOURCE_CHECKPOINT_BYTES)?;
+    let extracted = read_limited_utf8(checkpoint, MAX_IFC_LOCAL_FILE_CHECKPOINT_BYTES)?;
     if bundle["checkpoint"].as_str() != Some(extracted.as_str()) {
         return Err("IFC checkpoint differs from the original bundle; edited or different checkpoints do not inherit its binding".into());
     }

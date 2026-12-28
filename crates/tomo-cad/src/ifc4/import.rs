@@ -18,7 +18,10 @@ pub struct Ifc4OpeningBinding {
     pub opening_body_id: BodyId,
     pub gross_volume_m3: f64,
     pub removed_volume_m3: f64,
+    /// Net after this opening alone; the combined value is recorded for multiple openings.
     pub net_volume_m3: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub combined_host_net_volume_m3: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub filling: Option<Ifc4Filling>,
 }
@@ -488,6 +491,60 @@ pub(super) fn certify_opening(
         return Err(bad());
     }
     Ok((body.clone(), gross, removed, net))
+}
+/// Apply the actual native BooleanSets operation to separate, individually
+/// certified cutters. For disjoint material deductions the sum of individual
+/// removals must match the final analytic solid volume. Nothing modifies the
+/// caller's host or cutters, and no bounding box substitutes for material.
+pub(super) fn combine_opening_cuts(
+    host: &BrepBodyV2,
+    tools: &[&BrepBodyV2],
+    gross: f64,
+    removed: &[f64],
+) -> R<(BrepBodyV2, f64)> {
+    use tomo_nurbs::brep::v2::{
+        command::{BooleanSetOpV2, EntityIdV2, KernelCommandV2},
+        session::KernelSessionV2,
+    };
+    if tools.len() < 2 || tools.len() != removed.len() {
+        return Err(bad());
+    }
+    let total = removed
+        .iter()
+        .try_fold(0., |v, &r| exact_add(v, r).ok_or_else(bad))?;
+    let net = exact_add(gross, -total)
+        .filter(|v| *v > 0.)
+        .ok_or_else(bad)?;
+    let mut scratch = KernelSessionV2::new("ifc-combined-native-openings").map_err(|_| bad())?;
+    let mut operands = vec![host.clone()];
+    operands.extend(tools.iter().map(|x| (*x).clone()));
+    scratch
+        .import_bodies_atomic_at(0, operands)
+        .map_err(|_| bad())?;
+    scratch
+        .execute(KernelCommandV2::BooleanSets {
+            operation: BooleanSetOpV2::Difference,
+            targets: vec![host.id.clone()],
+            tools: tools.iter().map(|t| t.id.clone()).collect(),
+        })
+        .map_err(|_| Ifc4Error::Unsupported("native multiple opening Boolean unsupported"))?;
+    if scratch.entities().count() != 1 {
+        return Err(Ifc4Error::Unsupported(
+            "multiple openings split or removed the host",
+        ));
+    }
+    let body = scratch
+        .body(&EntityIdV2(host.id.0.clone()))
+        .map_err(|_| bad())?
+        .clone();
+    let mut local = body.clone();
+    local.placement = RigidPlacement::try_from(Plane::xy()).map_err(|_| bad())?;
+    if measure(&local).map_err(|_| bad())?.volume != net {
+        return Err(Ifc4Error::Unsupported(
+            "multiple openings overlap or cannot reconcile individual and combined native material",
+        ));
+    }
+    Ok((body, net))
 }
 pub fn read_ifc4(text: &str) -> R<Ifc4Import> {
     read_document(parse_spf(text)?, false)
@@ -987,7 +1044,7 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
     }
     let mut openings = Vec::new();
     let mut opening_rows = BTreeMap::new();
-    let mut opened = BTreeSet::new();
+    let mut host_cuts = BTreeMap::<usize, (BrepBodyV2, Vec<usize>)>::new();
     for (&n, r) in &d.rows {
         if r.keyword != "IFCOPENINGELEMENT" {
             continue;
@@ -1011,9 +1068,6 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
         };
         let (relation_uuid, host) =
             relations.consume(&d, &mut u, &mut ids, RelationKind::Voids, n)?;
-        if !opened.insert(host) {
-            return Err(bad());
-        }
         let &(i, host_place) = product_refs.get(&host).ok_or_else(bad)?;
         let occ = occurrences.get(i).ok_or_else(bad)?;
         if !matches!(occ.class, Ifc4ElementClass::Wall | Ifc4ElementClass::Slab) {
@@ -1049,7 +1103,12 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
         )?;
         let (cut, gross_volume_m3, removed_volume_m3, net_volume_m3) =
             certify_opening(&bodies[i], &tool)?;
-        let gross_body = std::mem::replace(&mut bodies[i], cut);
+        let gross_body = bodies[i].clone();
+        host_cuts
+            .entry(i)
+            .or_insert_with(|| (cut, Vec::new()))
+            .1
+            .push(openings.len());
         opening_rows.insert(n, openings.len());
         openings.push(Ifc4OpeningBinding {
             opening_uuid,
@@ -1064,8 +1123,33 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
             gross_volume_m3,
             removed_volume_m3,
             net_volume_m3,
+            combined_host_net_volume_m3: None,
             filling: None,
         });
+    }
+    for (i, (single, indices)) in host_cuts {
+        if indices.len() == 1 {
+            bodies[i] = single;
+            continue;
+        }
+        let tools = indices
+            .iter()
+            .map(|&index| &openings[index].opening_body)
+            .collect::<Vec<_>>();
+        let removed = indices
+            .iter()
+            .map(|&index| openings[index].removed_volume_m3)
+            .collect::<Vec<_>>();
+        let (net, volume) = combine_opening_cuts(
+            &bodies[i],
+            &tools,
+            openings[indices[0]].gross_volume_m3,
+            &removed,
+        )?;
+        bodies[i] = net;
+        for index in indices {
+            openings[index].combined_host_net_volume_m3 = Some(volume);
+        }
     }
     for (&product, &(index, _)) in &product_refs {
         if !relations

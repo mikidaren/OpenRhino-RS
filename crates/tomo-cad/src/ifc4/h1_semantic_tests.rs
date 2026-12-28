@@ -401,3 +401,181 @@ fn cad2bim_native_semantics_all_classes_and_fill() {
         std::fs::write(path, &out.text).unwrap();
     }
 }
+
+#[test]
+fn cad2bim_three_real_openings_and_fills_on_one_wall() {
+    let mut m = model(Plane::xy());
+    m.materials.clear();
+    m.occurrences.clear();
+    let bodies = [
+        prism("wall", [0., 0., 0.], [12., 1., 4.]),
+        prism("door", [1., 0.25, 0.], [3., 0.75, 3.]),
+        prism("window1", [5., 0.25, 1.], [7., 0.75, 2.5]),
+        prism("window2", [9., 0.25, 1.], [11., 0.75, 2.5]),
+    ];
+    let tools = [
+        prism("door-hole", [1., -1., 0.], [3., 3., 3.]),
+        prism("window-hole1", [5., -1., 1.], [7., 3., 2.5]),
+        prism("window-hole2", [9., -1., 1.], [11., 3., 2.5]),
+    ];
+    for (k, b) in bodies.iter().enumerate() {
+        m.occurrences.push(Ifc4Occurrence {
+            body_id: b.id.clone(),
+            uuid: u(500 + k as u64),
+            name: b.id.0.clone(),
+            storey_id: "storey".into(),
+            containment_uuid: u(510 + k as u64),
+            class: if k == 0 {
+                Ifc4ElementClass::Wall
+            } else if k == 1 {
+                Ifc4ElementClass::Door
+            } else {
+                Ifc4ElementClass::Window
+            },
+            layer: None,
+            material: None,
+            quantity: if k == 0 {
+                Some(Ifc4QuantityRequest {
+                    set_uuid: u(520),
+                    relation_uuid: u(521),
+                    volume: true,
+                    surface_area: false,
+                })
+            } else {
+                None
+            },
+        });
+    }
+    let profiles = bodies
+        .iter()
+        .map(|b| Ifc4ProfileBinding {
+            body_id: b.id.clone(),
+            profile: Ifc4OccurrenceProfile::StrictDefault,
+        })
+        .collect::<Vec<_>>();
+    let openings = tools
+        .iter()
+        .enumerate()
+        .map(|(k, b)| Ifc4Opening {
+            host_body_id: bodies[0].id.clone(),
+            predefined_type: Ifc4OpeningType::Opening,
+            uuid: u(530 + k as u64),
+            name: b.id.0.clone(),
+            relation_uuid: u(540 + k as u64),
+            body: b,
+        })
+        .collect::<Vec<_>>();
+    let fillings = bodies[1..]
+        .iter()
+        .enumerate()
+        .map(|(k, b)| Ifc4Filling {
+            opening_uuid: u(530 + k as u64),
+            filling_body_id: b.id.clone(),
+            relation_uuid: u(550 + k as u64),
+        })
+        .collect::<Vec<_>>();
+    let out = write_ifc4_mixed_with_fills(
+        &m,
+        &bodies.iter().collect::<Vec<_>>(),
+        &profiles,
+        &openings,
+        &fillings,
+    )
+    .unwrap();
+    let parsed = read_ifc4(&out.text).unwrap();
+    assert_eq!(parsed.bodies.len(), 4);
+    assert_eq!(parsed.openings.len(), 3);
+    let wall = parsed
+        .model
+        .occurrences
+        .iter()
+        .find(|o| o.class == Ifc4ElementClass::Wall)
+        .unwrap();
+    let net = parsed.bodies.iter().find(|b| b.id == wall.body_id).unwrap();
+    assert_eq!(measure(net).unwrap().volume, 36.);
+    let mut removed = parsed
+        .openings
+        .iter()
+        .map(|o| {
+            assert_eq!(o.gross_volume_m3, 48.);
+            assert_eq!(o.combined_host_net_volume_m3, Some(36.));
+            assert!(o.filling.is_some());
+            o.removed_volume_m3
+        })
+        .collect::<Vec<_>>();
+    removed.sort_by(f64::total_cmp);
+    assert_eq!(removed, vec![3., 3., 6.]);
+    let bundle = prepare_ifc4_source(out.text.as_str()).unwrap();
+    let session = tomo_nurbs::brep::v2::session::KernelSessionV2::import_checkpoint_json(
+        "cold-multiple-openings",
+        bundle.checkpoint(),
+    )
+    .unwrap();
+    assert_eq!(session.entities().count(), 4);
+    assert_eq!(
+        measure(
+            session
+                .body(&tomo_nurbs::brep::v2::command::EntityIdV2(
+                    wall.body_id.0.clone()
+                ))
+                .unwrap()
+        )
+        .unwrap()
+        .volume,
+        36.
+    );
+    if let Ok(path) = std::env::var("TOMO_CAD2BIM_MULTI_OPENINGS_PROOF") {
+        std::fs::write(path, &out.text).unwrap();
+    }
+}
+
+#[test]
+fn cad2bim_local_file_uses_native_batch_capacity_not_inline_cap() {
+    let mut m = model(Plane::xy());
+    m.materials.clear();
+    m.occurrences.clear();
+    let bodies = (0..65u64)
+        .map(|i| {
+            let mut p = Plane::xy();
+            p.origin.x = i as f64 * 4.;
+            create_box(
+                BodyId(format!("column-{i}")),
+                RigidPlacement::try_from(p).unwrap(),
+                0.5,
+                0.5,
+                3.,
+            )
+            .unwrap()
+        })
+        .collect::<Vec<_>>();
+    for (i, b) in bodies.iter().enumerate() {
+        m.occurrences.push(Ifc4Occurrence {
+            body_id: b.id.clone(),
+            uuid: u(1000 + i as u64),
+            name: b.id.0.clone(),
+            storey_id: "storey".into(),
+            containment_uuid: u(2000 + i as u64),
+            class: Ifc4ElementClass::Column,
+            layer: None,
+            material: None,
+            quantity: None,
+        });
+    }
+    let spf = write_ifc4(&m, &bodies.iter().collect::<Vec<_>>())
+        .unwrap()
+        .text;
+    assert!(
+        prepare_ifc4_source(spf.as_str()).is_err(),
+        "bounded inline source contract should remain unchanged"
+    );
+    let local = prepare_ifc_local_file_source(spf.as_str()).unwrap();
+    assert_eq!(local.source_spf(), spf);
+    let cold = tomo_nurbs::brep::v2::session::KernelSessionV2::import_checkpoint_json(
+        "local-ifc-roundtrip",
+        local.checkpoint(),
+    )
+    .unwrap();
+    assert_eq!(cold.entities().count(), 65);
+    assert_eq!(cold.history_depths().0, 1);
+    assert_eq!(local.model().occurrences.len(), 65);
+}
