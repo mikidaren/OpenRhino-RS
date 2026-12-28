@@ -11,8 +11,8 @@ export type DrawingView=typeof drawingViews[number];
 export type DrawVector=[number,number,number];
 export type DrawSection={origin:DrawVector;normal:DrawVector};
 export type DrawingCamera={projection:"parallel"|"perspective";eye:DrawVector;target:DrawVector;up:DrawVector;fovYDegrees?:number;near?:number;far?:number};
-export type DrawingOptions={view:DrawingView;output:"drawing"|"svg"|"dxf";includeHidden:boolean;includeTangents:boolean;keepSourceLayers:boolean;unit:MeasurementUnit;scaleDenominator:number;section?:DrawSection|null;explicitIds?:string[];extraIds?:string[]};
-export const drawingNames:ReadonlySet<string>=new Set(["Make2D","Make2DSVG","Make2DDXF"]);
+export type DrawingOptions={view:DrawingView;output:"drawing"|"svg"|"dxf"|"pdf";includeHidden:boolean;includeTangents:boolean;keepSourceLayers:boolean;unit:MeasurementUnit;scaleDenominator:number;section?:DrawSection|null;explicitIds?:string[];extraIds?:string[];wholeDocument?:boolean};
+export const drawingNames:ReadonlySet<string>=new Set(["Make2D","Make2DSVG","Make2DDXF","ExportPDF"]);
 export const drawingUnits:readonly MeasurementUnit[]=["mm","cm","m","ft","in"];
 const viewName=(s:string)=>({iso:"isometric",four:"4view",fourview:"4view"} as Record<string,DrawingView>)[s]??drawingViews.find(x=>x===s);
 const triple=(s:string,f:(s:string)=>number|null)=>{const xyz=s.split(",").map(v=>v.trim()?f(v):null);return xyz.length===3&&xyz.every(v=>v!==null&&Number.isFinite(v))?xyz as DrawVector:undefined;};
@@ -20,7 +20,7 @@ const triple=(s:string,f:(s:string)=>number|null)=>{const xyz=s.split(",").map(v
 /** Parse user-facing choices only. Native Rust owns geometry and unit/scale writing. */
 export function parseDrawingCommand(name:string,raw:string,unit:MeasurementUnit):DrawingOptions|undefined {
   if(!drawingNames.has(name))return;
-  const options:DrawingOptions={view:"current",output:name==="Make2DSVG"?"svg":name==="Make2DDXF"?"dxf":"drawing",includeHidden:true,includeTangents:false,keepSourceLayers:false,unit,scaleDenominator:1};
+  const options:DrawingOptions={view:name==="ExportPDF"?"top":"current",output:name==="Make2DSVG"?"svg":name==="Make2DDXF"?"dxf":name==="ExportPDF"?"pdf":"drawing",includeHidden:true,includeTangents:false,keepSourceLayers:false,unit,scaleDenominator:name==="ExportPDF"?100:1,...(name==="ExportPDF"?{wholeDocument:true}:{})};
   for(const token of raw.trim().split(/\s+/).filter(Boolean)){
     const split=token.indexOf("="), key=split<0?"":token.slice(0,split).toLowerCase(),word=token.slice(split+1),value=word.toLowerCase().replace(/^_/,"");
     if(key==="view"||key==="direction"||!key&&viewName(value)){
@@ -31,8 +31,8 @@ export function parseDrawingCommand(name:string,raw:string,unit:MeasurementUnit)
       const ratio=value.split(":").map(Number);const d=ratio.length===2?ratio[1]!/ratio[0]!:ratio[0];
       if(ratio.length>2||!ratio.every(n=>n>0&&Number.isFinite(n))||!Number.isFinite(d)||!(d!>0))return;
       options.scaleDenominator=d!;
-    }else if(key==="format"||!key&&(value==="svg"||value==="dxf")){
-      if((value!=="svg"&&value!=="dxf")||(name!=="Make2D"&&options.output!==value))return;options.output=value;
+    }else if(key==="format"||!key&&(value==="svg"||value==="dxf"||value==="pdf")){
+      if((value!=="svg"&&value!=="dxf"&&value!=="pdf")||(name!=="Make2D"&&options.output!==value))return;options.output=value;
     }else if(["hidden","includehidden","tangents","includetangents","sourcelayers","keepsourcelayers"].includes(key)){
       if(!["yes","no","true","false","on","off","1","0"].includes(value))return;
       const field=key.includes("tangent")?"includeTangents":key.includes("layer")?"keepSourceLayers":"includeHidden";

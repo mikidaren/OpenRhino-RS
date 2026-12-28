@@ -6,6 +6,9 @@ use super::{
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use tomo_geom::{Plane, TriMesh, Vec3};
 
+#[path = "display_surface_curvature.rs"]
+pub mod curvature;
+
 #[path = "tessellate_section_sweep.rs"]
 mod section_sweep_display;
 
@@ -62,7 +65,7 @@ fn count(span: f64, max_step: f64, min: usize) -> Result<usize, BrepV2Error> {
     }
     Ok((n as usize).max(min))
 }
-fn packed(p: Vec3, t: f64) -> Result<[f32; 3], BrepV2Error> {
+pub(super) fn packed(p: Vec3, t: f64) -> Result<[f32; 3], BrepV2Error> {
     let q = p.to_f32();
     let d = Vec3::from_f32(q).distance(p);
     if d.is_finite() && d <= t * 0.25 {
@@ -141,9 +144,32 @@ pub fn tessellate_edge(edge: &Edge, chord_tolerance: f64) -> Result<Vec<Vec3>, B
     }
 }
 
+/// A standalone spline uses the entire active parameter domain, including
+/// an unclamped periodic seam. Refine exterior knots on a working copy
+/// before applying the same certified rational subdivision as B-Rep edges.
+pub fn tessellate_standalone_nurbs(
+    curve: &crate::NurbsCurve,
+    chord_tolerance: f64,
+) -> Result<Vec<Vec3>, BrepV2Error> {
+    check_tol(chord_tolerance)?;
+    curve.validate()?;
+    let (a, b) = curve.domain();
+    if !(b - a).is_finite() {
+        return Err(deg("invalid curve parameter interval"));
+    }
+    if curve.knots[..=curve.degree].iter().all(|x| *x == a)
+        && curve.knots[curve.control_points.len()..].iter().all(|x| *x == b)
+    {
+        nurbs_wire(curve, a, b, chord_tolerance)
+    } else {
+        let clamped = super::nurbs_endpoint_clamp::clamp_curve_ends(curve)?;
+        nurbs_wire(&clamped, a, b, chord_tolerance)
+    }
+}
+
 /// TriMesh::new mints a random UUID. A derived view must not mint geometry
 /// identity or require browser entropy in the deterministic WASM path.
-fn display_mesh(id: &BodyId) -> TriMesh {
+pub(super) fn display_mesh(id: &BodyId) -> TriMesh {
     TriMesh {
         id: format!("{}:display", id.0),
         name: "B-Rep display".into(),
@@ -180,6 +206,7 @@ pub fn rounded_loft_display_bounds(body:&BrepBodyV2,tol:f64)->Result<Option<[usi
 }
 pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Error> {
     check_tol(tol)?;
+    if super::native_subd::candidate(body) { return super::native_subd::display(body,tol); }
 
     let geometry_tol = 1e-9_f64.min(tol / 64.);
     if super::edit::bezier_prism_candidate(body) {

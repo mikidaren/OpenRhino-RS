@@ -5,7 +5,7 @@ import type {KernelCurveRenderCacheV2,KernelPointCacheV2,KernelReadLeaseV2,Kerne
 
 /** Only already-projected, staged Rust display data. Never a selection or write payload. */
 export type NativeBatchGhostV2=Readonly<{pencil?:boolean;lease:KernelReadLeaseV2;bodies:readonly KernelRenderCacheV2[];
-  curves:readonly KernelCurveRenderCacheV2[];points:readonly KernelPointCacheV2[];graph?:DisplayGraphV2;rendered?():void}>;
+  curves:readonly KernelCurveRenderCacheV2[];points:readonly KernelPointCacheV2[];curveSeam?:string;graph?:DisplayGraphV2;rendered?():void}>;
 
 export function mountNativeBatchGhostV2(parent:THREE.Group,ghost:NativeBatchGhostV2,planes:THREE.Plane[]|null){
   if(!(ghost.bodies.length+ghost.curves.length+ghost.points.length+(ghost.graph?.instances.length??0)))return;
@@ -61,6 +61,12 @@ export function mountNativeBatchGhostV2(parent:THREE.Group,ghost:NativeBatchGhos
       prepare(ends);root.add(ends);
     }
     line.name="preview-curve:"+curve.entityId;prepare(line);root.add(line);cleanup.push(()=>geometry.dispose());
+    if(ghost.curveSeam===curve.entityId&&curve.positions.length){
+      const seamGeometry=new THREE.BufferGeometry().setAttribute("position",new THREE.BufferAttribute(values.slice(0,3),3));
+      const seam=new THREE.Points(seamGeometry,dot);
+      seam.name="preview-seam:"+curve.entityId;seam.matrixAutoUpdate=false;seam.matrix.copy(line.matrix);
+      prepare(seam);root.add(seam);cleanup.push(()=>seamGeometry.dispose());
+    }
   }
   if(ghost.points.length){
     const geometry=new THREE.BufferGeometry().setAttribute("position",new THREE.Float32BufferAttribute([0,0,0],3));

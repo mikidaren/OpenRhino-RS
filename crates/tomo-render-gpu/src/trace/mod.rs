@@ -1,11 +1,13 @@
 //! Still-only CPU path integrator. The browser runs a snapshot on a worker.
 //! Each strip is deterministic, including the reconstruction filter's halo.
 mod bvh;
+mod detail;
 mod finish;
+mod fixtures;
 mod passes;
 use super::FINISH_BYTES;
 use bvh::Scene;
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 use wasm_bindgen::prelude::*;
 
@@ -54,6 +56,7 @@ struct Pixel {
     radiance: Vec3,
     normal: Vec3,
     albedo: Vec3,
+    emission: Vec3,
     depth: f32,
     sun: f32,
 }
@@ -62,8 +65,10 @@ const HALO: usize = 5;
 pub struct Still {
     atmosphere: [f32; 8],
     scene: Scene,
+    detail: detail::Detail,
     atlas: Vec<u8>,
     tiles: Vec<f32>,
+    emitters: Vec<f32>,
     sky: Vec<u8>,
     stride: usize,
     sky_height: usize,
@@ -73,6 +78,7 @@ pub struct Still {
     forward: Vec3,
     sun: Vec3,
     sun_color: Vec3,
+    fixtures: Vec<fixtures::Light>,
     exposure: f32,
     visible: bool,
     clay: bool,
@@ -97,17 +103,25 @@ impl Still {
         let line = |j| texel(x, j).lerp(texel(x + 1, j), u - u.floor());
         line(y).lerp(line(y + 1), v.fract())
     }
-    fn sun_visibility(&self, mut p: Vec3, d: Vec3) -> Vec3 {
+    fn sun_visibility(&self, p: Vec3, d: Vec3) -> Vec3 {
+        self.visibility(p, d, f32::INFINITY)
+    }
+    fn visibility(&self, mut p: Vec3, d: Vec3, mut distance: f32) -> Vec3 {
         let mut weight = Vec3::ONE;
         for _ in 0..12 {
             let Some(hit) = self.scene.cast(p, d) else {
                 return weight;
             };
+            if hit.distance >= distance {
+                return weight;
+            }
             if hit.face.alpha >= 0.999 {
                 return Vec3::ZERO;
             }
             weight *= transmission(hit.face);
-            p += d * (hit.distance + self.scene.epsilon);
+            let step = hit.distance + self.scene.epsilon;
+            distance -= step;
+            p += d * step;
         }
         Vec3::ZERO
     }
@@ -126,6 +140,13 @@ impl Still {
         let v = hit.weights.dot(Vec3::new(tile[2], tile[4], tile[6]));
         f.base * finish::sample(&self.atlas[slot * FINISH_BYTES..], u, -v)
     }
+    fn emitted(&self, triangle: usize) -> Vec3 {
+        if self.clay || self.emitters.is_empty() {
+            Vec3::ZERO
+        } else {
+            Vec3::from_slice(&self.emitters[triangle * 3..])
+        }
+    }
     fn trace(&self, mut p: Vec3, mut d: Vec3, rng: &mut Sampler) -> Vec3 {
         let mut throughput = Vec3::ONE;
         let mut light = Vec3::ZERO;
@@ -141,7 +162,12 @@ impl Still {
                 break;
             };
             let f = hit.face;
-            let n = hit.normal;
+            light += throughput * self.emitted(f.index);
+            let (n, surface_rough) = if self.clay {
+                (hit.normal, 0.84)
+            } else {
+                self.detail.shade(&hit, &self.tiles)
+            };
             let pos = p + d * hit.distance;
             let base = self.albedo(&hit);
             let cos = (-n.dot(d)).clamp(0., 1.);
@@ -156,7 +182,8 @@ impl Still {
                     d = reflect;
                 }
             } else {
-                let (metal, roughness) = if self.clay { (0., 0.84) } else { (f.metal, f.rough) };
+                let metal = if self.clay { 0. } else { f.metal };
+                let roughness = surface_rough;
                 if self.clay && depth == 0 {
                     let ao = self.contact(pos + self.scene.epsilon * n, n, rng);
                     throughput *= 1. - 0.5 * ao;
@@ -166,7 +193,7 @@ impl Still {
                 let diffuse = (1. - metal) * base;
                 if nl > 0. {
                     let incident =
-                        self.sun_color * self.sun_visibility(pos + self.scene.epsilon * n, sun);
+                        self.sun_color * self.sun_visibility(pos + self.scene.epsilon * hit.normal, sun);
                     let h = (sun - d).normalize_or_zero();
                     let nh = n.dot(h).clamp(0., 1.);
                     let a2 = roughness.max(0.08).powi(4);
@@ -178,6 +205,30 @@ impl Still {
                             * (nl * (1. - k) + k));
                     let tint = Vec3::splat(fresnel(cos)).lerp(base, metal);
                     light += throughput * incident * nl * (diffuse * 0.96 + tint * spec.min(16.));
+                }
+                let mut light_rng = Sampler(rng.0 ^ 0x85eb_ca6b);
+                for fixture in &self.fixtures {
+                    let jitter = if fixture.is_area() {
+                        Vec2::new(light_rng.next(), light_rng.next()) - 0.5
+                    } else {
+                        Vec2::ZERO
+                    };
+                    let Some(sample) = fixture.sample(pos, jitter) else { continue };
+                    let nl = n.dot(sample.direction).max(0.);
+                    if nl == 0. { continue; }
+                    let incident = if fixture.casts_shadow {
+                        sample.irradiance * self.visibility(
+                            pos + self.scene.epsilon * hit.normal, sample.direction,
+                            sample.distance - self.scene.epsilon,
+                        )
+                    } else {
+                        sample.irradiance
+                    };
+                    let h = (sample.direction - d).normalize_or_zero();
+                    let lobe = (2. / roughness.max(0.08).powi(2) - 2.).clamp(1., 256.);
+                    let tint = Vec3::splat(fresnel(cos)).lerp(base, metal);
+                    let specular = (lobe + 2.) * n.dot(h).max(0.).powf(lobe) * 0.125;
+                    light += throughput * incident * nl * (diffuse + tint * specular);
                 }
                 let probability = metal + (1. - metal) * fresnel(cos);
                 if rng.next() < probability {
@@ -197,7 +248,11 @@ impl Still {
                     throughput /= survive;
                 }
             }
-            p = pos + n * self.scene.epsilon * n.dot(d).signum();
+            // Shading normals shape reflection, never the side of the next ray.
+            if f.alpha >= 0.999 && d.dot(hit.normal) < 0. {
+                d -= 2. * d.dot(hit.normal) * hit.normal;
+            }
+            p = pos + hit.normal * self.scene.epsilon * hit.normal.dot(d).signum();
         }
         light
     }
@@ -239,6 +294,7 @@ impl Still {
                 radiance,
                 normal: hit.normal,
                 albedo: self.albedo(&hit),
+                emission: self.emitted(hit.face.index),
                 depth: hit.distance,
                 sun,
             }
@@ -247,6 +303,7 @@ impl Still {
                 radiance,
                 normal: Vec3::ZERO,
                 albedo: Vec3::ZERO,
+                emission: Vec3::ZERO,
                 depth: 0.,
                 sun: 0.,
             }
@@ -265,14 +322,17 @@ impl Still {
         Self {
             atmosphere: [1., 1., 1., 1., 1., 1., 0., 0.],
             scene: Scene::new(vertices),
+            detail: detail::Detail::default(),
             atlas: vec![],
             tiles: vec![],
+            emitters: vec![],
             sky_height: sky.len() / (stride * 4),
             sky,
             stride,
             inverse,
             sun,
             sun_color: sunlight(sun),
+            fixtures: vec![],
             exposure: params[19],
             visible: params[20] > 0.,
             clay: params.get(28).copied().unwrap_or_default() > 0.,
@@ -283,9 +343,18 @@ impl Still {
             forward: Vec3::from_slice(&params[25..]),
         }
     }
+    pub fn set_fixtures(&mut self, rows: &[f32]) {
+        self.fixtures = rows.chunks_exact(16).map(fixtures::Light::from_row).collect();
+    }
     pub fn grade(&mut self, settings: &[f32]) {
         self.atmosphere.copy_from_slice(settings);
         self.sun_color = settings[3] * sunlight(self.sun);
+    }
+    pub fn surface_detail(&mut self, layers: Vec<u8>, settings: Vec<f32>) {
+        self.detail = detail::Detail { layers, settings };
+    }
+    pub fn emission(&mut self, radiance: Vec<f32>) {
+        self.emitters = radiance;
     }
     pub fn textures(&mut self, tiles: Vec<f32>, atlas: Vec<u8>) {
         self.tiles = tiles;
@@ -313,6 +382,7 @@ impl Still {
                             let q = &pixels[(j - first) * self.width + i];
                             if c.normal.dot(q.normal) < 0.94
                                 || c.albedo != q.albedo
+                                || c.emission != q.emission
                                 || q.depth == 0.
                             {
                                 continue;
@@ -460,4 +530,31 @@ fn reconstruction_is_optional_and_preserves_strip_boundaries() {
         let bands = [still.strip(0, 6, 4, filter), still.strip(6, 10, 4, filter)];
         assert_eq!(expected, bands.concat());
     }
+}
+
+#[test]
+fn emissive_surface_lights_a_receiver_and_clay_disables_emission() {
+    let mut vertices = Vec::new();
+    for z in [0., 2.] {
+        for [x, y] in [[-8., -8.], [8., -8.], [8., 8.], [-8., -8.], [8., 8.], [-8., 8.]] {
+            vertices.extend([x, y, z, 0., 0., 1., 0.6, 0.6, 0.6, 1., 0., 1.]);
+        }
+    }
+    let mut params = Mat4::IDENTITY.to_cols_array().to_vec();
+    params.extend([0., 0., 1., 1., 1., 4., 4., 0., 10., 0., 0., 1.]);
+    let mut still = Still::new(&vertices, vec![0, 0, 0, 255], 1, &params);
+    still.grade(&[1., 1., 1., 0., 1., 1., 0., 0.]);
+    still.emission(vec![0., 0., 0., 0., 0., 0., 3., 0.4, 0., 3., 0.4, 0.]);
+    let eye = Vec3::Z;
+    let measure = |s: &Still, d| {
+        (0..64).map(|seed| s.trace(eye, d, &mut Sampler(seed))).sum::<Vec3>() / 64.
+    };
+    let panel = measure(&still, Vec3::Z);
+    let receiver = measure(&still, -Vec3::Z);
+    assert!(panel.x >= 3.);
+    assert!(receiver.x > 1. && receiver.x > receiver.y * 5.);
+    assert_eq!(receiver.z, 0.);
+    still.clay = true;
+    assert_eq!(measure(&still, Vec3::Z), Vec3::ZERO);
+    assert_eq!(measure(&still, -Vec3::Z), Vec3::ZERO);
 }

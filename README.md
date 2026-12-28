@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://mikidaren.github.io/OpenRhino-RS/"><img src="https://img.shields.io/badge/Online_Demo-GitHub_Pages-0ea5e9?logo=github" alt="在线 Demo"/></a>
-  <a href="https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.3.4"><img src="https://img.shields.io/badge/Release-v0.3.4-0f172a" alt="Release v0.3.4"/></a>
+  <a href="https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.3.5"><img src="https://img.shields.io/badge/Release-v0.3.5-0f172a" alt="Release v0.3.5"/></a>
   <a href="https://github.com/mikidaren/OpenRhino-RS/releases/latest"><img src="https://img.shields.io/badge/Windows-.msi%20%7C%20.exe-0284c7" alt="Windows 安装包"/></a>
   <a href="https://github.com/mikidaren/OpenRhino-RS/actions/workflows/ci-windows.yml"><img src="https://img.shields.io/badge/Rust-10%20Crates%20%C2%B7%201%2C090%2B%20.rs-D92626" alt="Pure Rust"/></a>
   <a href="ROADMAP.md"><img src="apps/desktop/public/progress.svg" alt="里程碑进度"/></a>
@@ -18,7 +18,7 @@
 - **在线体验（免安装）**：[打开 Web 建模工作台](https://mikidaren.github.io/OpenRhino-RS/)
 - **Windows 桌面版**：[前往 Releases 下载验证版 `.msi` / `.exe`](https://github.com/mikidaren/OpenRhino-RS/releases/latest)（自动经过安装与冷重开冒烟门禁）
 - **配套 AI 引擎**：[mikidaren/TOMOAI](https://github.com/mikidaren/TOMOAI)（独立维护的建筑证据、Skills 与双代理规划仓库，单向嵌入桌面端）
-- **快速入口**：[系统架构](ARCHITECTURE.md) · [源码定位](ARCHITECTURE.md#where-to-start) · [功能索引](FEATURES.md) · [开发指南](docs/DEVELOPMENT.md) · [工程看板](docs/STATUS.md) · [更新日志](CHANGELOG.md)
+- **快速入口**：[系统架构](ARCHITECTURE.md) · [源码定位](ARCHITECTURE.md#where-to-start) · [功能索引](FEATURES.md) · [开发指南](docs/DEVELOPMENT.md) · [工程看板](docs/STATUS.md) · [更新日志](CHANGELOG.md) · [Wiki](https://github.com/mikidaren/OpenRhino-RS/wiki) · [路线图看板](https://github.com/users/mikidaren/projects/3)
 
 ---
 
@@ -36,7 +36,7 @@
 
 ### 1. 精确建模、双范式交互、渲染、资产与 AI
 
-| 子系统 | 核心能力（含 `v0.3.4` 后最新合入） | Web WASM | 桌面 / CLI | 权威位置 |
+| 子系统 | 核心能力（含 `v0.3.5` 后最新合入） | Web WASM | 桌面 / CLI | 权威位置 |
 | --- | --- | :---: | :---: | --- |
 | **精确 B-Rep 曲线、曲面与实体** | Waves 1–4B 全量落地：22 曲线/圆锥/椭圆/多边形变体、17 曲线/边缘工具、14 精确曲面工具、9 基本体 + `Pipe`、6 面编辑（`Inset`/`ExtractSrf`/`MoveFace`/`RotateFace`/`OffsetSrf`/`ExtrudeSrf`）、`SetPt`、`Rebuild`、多体精确布尔、多边倒圆/倒角、抽壳/偏移、**Precision Guard** 防微偏斜 | ✅ | ✅ | `crates/tomo-nurbs/src/brep/v2/` |
 | **Rhino 9 + SketchUp 双范式** | Rhino 9 对齐 15 选项卡、命令行、OSnap/SmartTrack、Gumball 与四视图；SketchUp 轴锁、等轴测推拉、VCB 单位/角度/边数、复制阵列（`*N`/`/N`）、Repeat Push/Pull、Pie 菜单与 `K` X-Ray（*SuperLine 开发中*） | ✅ | ✅ | `apps/desktop/src/` |

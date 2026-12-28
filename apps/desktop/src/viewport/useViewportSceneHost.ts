@@ -1,6 +1,6 @@
 import { useEffect, type MutableRefObject as Ref } from "react";
 import * as THREE from "three";
-import type { DisplayMode, ModelingAids, RhinoOptionsState } from "../types/blueprint";
+import type { CameraPreset, DisplayMode, ModelingAids, RhinoOptionsState } from "../types/blueprint";
 import type { CPlaneState } from "./cplane";
 import type { ViewportSceneResources } from "./viewportSceneResources";
 import { createCadReferenceRenderOwner, type CadReferenceRenderState } from "./cadReferenceRenderOwner";
@@ -8,7 +8,7 @@ import { newCadPilotSlot, releaseCadPilotSlot, type CadPilotSlot } from "./cadPi
 import { admitsCadPilotGpu } from "./cadPilotGpu";
 import { createPaneCameras } from "./cameraController";
 import { shouldUseStudioEnvironment, bakeProceduralStudioEnvironment } from "./studioEnv";
-import { buildCPlaneGrid, buildGroundShadowCatcher, buildOriginAxes } from "./grid";
+import { buildCPlaneGrid, buildGroundShadowCatcher, buildOriginAxes, withPaneCPlaneGrid } from "./grid";
 import { createVolumetricCloudDome } from "./graphicsQuality";
 import { isSoftwareRenderer } from "./softwareRenderer";
 import { MultiViewModel } from "./multiViewModel";
@@ -20,6 +20,7 @@ import { createGumballFirstPaintGate } from "./gumballFirstPaint";
 import type { mountViewportGumball } from "./viewportGumballController";
 import type { createQuadFrameGate } from "./quadFrameGate";
 import type { useViewportCameraRig } from "./useViewportCameraRig";
+import { perspectiveCadBatch } from "./perspectiveCadCurveBatch";
 import { disposeObject } from "./constants";
 
 export const CAD_DISPLAY_PILOT = import.meta.env.VITE_TOMO3D_CAD_DISPLAY_PILOT === "1";
@@ -32,6 +33,7 @@ export type ViewportFrameScene = {
   gumballShaders: ReturnType<typeof createGumballShaderWarmup>;
   firstGumballPaint: ReturnType<typeof createGumballFirstPaintGate>;
   sunOrbit: ReturnType<typeof createSunOrbitReuse>; pilotSlot?: CadPilotSlot;
+  withPaneGrid<T>(preset:CameraPreset,draw:()=>T):T;
 };
 
 type HostBindings = {
@@ -208,7 +210,7 @@ export function mountViewportSceneHost(resources: ViewportSceneResources,
   model.name = "Tomo3DModel";
   scene.add(model);
   modelRef.current = model;
-  const kernelDisplay=new KernelReadDisplay();
+  const kernelDisplay=new KernelReadDisplay(quadFrames.invalidate);
   kernelDisplay.setMode(displayModeRef.current);
   scene.add(kernelDisplay.group);
   kernelDisplayRef.current=kernelDisplay;
@@ -268,7 +270,8 @@ export function mountViewportSceneHost(resources: ViewportSceneResources,
   resize();
 
 
-  const frames = startFrames({ mount, renderer, scene, model, panes, gumball, sunOrbit, pilotSlot, firstGumballPaint, gumballShaders });
+  const frames = startFrames({ mount, renderer, scene, model, panes, gumball, sunOrbit, pilotSlot, firstGumballPaint, gumballShaders,
+    withPaneGrid:(preset,draw)=>withPaneCPlaneGrid(gridRef.current,cplaneRef.current,preset,draw) });
   return () => {
     frames.stop();
     gumballShaders.dispose();
@@ -300,6 +303,7 @@ export function mountViewportSceneHost(resources: ViewportSceneResources,
     gumballRef.current = null;
     clearDisplayCaches();
     if(CAD_DISPLAY_PILOT&&pilotSlot){releaseCadPilotSlot(pilotSlot);cadPilotByRenderer?.delete(renderer);}
+    perspectiveCadBatch(model).revoke();
     disposeObject(model);
     disposeObject(previewGroup);
     disposeObject(smartTrackGroup);

@@ -1,3 +1,5 @@
+import {useRef} from "react";
+import {planExactLayerIsolationV2,planExactLayerReleaseV2} from "./exactNativeLayerIsolationV2";
 import type {MeasurementUnit} from "../core/measurement";
 import type {ParsedCommand} from "../rhino/commands";
 import {viewportInteractionGeneration,viewportInteractionProfile} from "../rhino/interactionPreference";
@@ -12,7 +14,7 @@ import {useExactBlockToolV2,type ExactBlockOccurrencePickV2} from "./exactBlockT
 
 type BlockCommand="Block"|"Insert"|"BlockEdit";
 export const isExactOrganizationNameV2=(name:string)=>isExactPropertyCommandV2(name)||
-  ["Group","Ungroup","Block","Insert","BlockEdit","Cut"].includes(name);
+  ["Group","Ungroup","Block","Insert","BlockEdit","Cut","LayIso","LayUniso"].includes(name);
 type Ports=ExactDocumentEditHostV2&{
   selection():readonly string[]|undefined;
   hasSubSelection():boolean;
@@ -31,6 +33,7 @@ type Ports=ExactDocumentEditHostV2&{
   selectedBlock?():ExactBlockOccurrencePickV2|undefined;
 };
 export function useExactOrganizationV2(p:Ports){
+  const isolation=useRef<{owner:object;documentId:string;hidden:readonly string[]}|null>(null);
   const frame=()=>{
     const view=p.view(),owner=p.owner();
     if(!view||!owner||!p.modelAllowed())return;
@@ -79,7 +82,7 @@ export function useExactOrganizationV2(p:Ports){
     // Show/Unlock affect authored document modes even when no geometry is
     // pickable (for example a clipped model view). All other organization
     // commands still require provable current viewport selection.
-    const global=n==="Show"||n==="Unlock"||n==="UnlockAll";
+    const global=n==="Show"||n==="Unlock"||n==="UnlockAll"||n==="LayUniso";
     if(!global&&!p.selectionAllowed()){
       p.report("info",n+": select whole exact objects in an unclipped model viewport. No state changed.");return true;
     }
@@ -87,6 +90,31 @@ export function useExactOrganizationV2(p:Ports){
       next?.owner===start.owner&&next.view===start.view&&next.viewportGeneration===start.viewportGeneration;};
     const common={current,session:p.sessionState,present:p.present,report:p.report};
     const selected=p.selection();
+    if(n==="LayIso"||n==="LayUniso"){
+      const apply=async()=>{
+        if(!current())return;
+        const graph=start.view.documentGraph;
+        if(graph?.status!=="ready"){p.report("info",n+": select objects in an authored native document.");return;}
+        const old=isolation.current,owned=old?.owner===start.owner&&old.documentId===start.view.documentId?old.hidden:[];
+        const plan=n==="LayIso"?planExactLayerIsolationV2(graph,p.selection()??[],owned):
+          {owned:[],changes:planExactLayerReleaseV2(graph,owned)};
+        if(!plan){p.report("info",n+": select objects on the layers to keep visible.");return;}
+        if(!plan.changes.length){isolation.current=plan.owned.length?{owner:start.owner,documentId:start.view.documentId,hidden:plan.owned}:null;
+          p.report("info",n+": layer visibility already matches.");return;}
+        const done=await runExactDocumentEditV2(p,start.view,[],[],()=>({edit:{kind:"layer",edit:plan.changes}}),"forbid");
+        if(done.kind==="published"||done.kind==="unchanged")isolation.current=plan.owned.length?{owner:start.owner,documentId:start.view.documentId,hidden:plan.owned}:null;
+        report(n,done);
+      };
+      if(n==="LayUniso"||selected?.length)await apply();
+      else {
+        const mode:InteractiveSessionState={commandName:n,stepIndex:0,options:{__selecting:"Yes"},selectedTargetIds:[],pickedPoints:[],
+          prompt:"LayIso: select objects on the layers to keep visible, then press Enter.",pickConstraint:{kind:"cplane"},canFinishWithEnter:true,
+          exactTransformPostSelect:()=>current()&&p.sessionState()===mode,
+          exactDocumentFinish(){if(!current()||p.sessionState()!==mode||!p.selection()?.length)return;p.present(null);void apply();}};
+        p.present(mode);
+      }
+      return true;
+    }
     if(n==="Group"||n==="Ungroup"){
       const apply=async()=>{
         if(!current())return;

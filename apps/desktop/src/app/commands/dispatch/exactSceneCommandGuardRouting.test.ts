@@ -103,3 +103,60 @@ it.each(["FilletEdge","ChamferEdge","FilletEdge 200mm","ChamferEdge Distance=0.2
   expect(start.mock.calls[0]).toEqual([parsed!.spec.name,parsed!.rawArgs,expect.anything(),expect.anything(),expect.any(Function)]);
   expect(dispatch.solidTool.start).not.toHaveBeenCalled();expect(f.body).not.toHaveBeenCalled();
 });
+
+it.each(["CrvSeam","MatchSrf Continuity=G2","MergeSrf","Rebuild _Surface","ChangeDegree UDegree=4","MoveFace _ToBoundary"])(
+  "prioritizes genuine Wave 5 native interaction over generic option panels for %s",async command=>{
+    setViewportInteractionProfile("rhino");
+    const f=setup(false,true),dispatch=f.parsed,start=vi.fn(()=>true),viewWithGeometry={...view,caches:[{} as never]};
+    const exactV2={locked:()=>true,active:()=>({})};
+    dispatch.documentStore.getKernelReadProjectionV2=()=>viewWithGeometry;
+    Object.assign(f.raw,{exactV2,currentExactProjection:dispatch.documentStore.getKernelReadProjectionV2});
+    await resolveRawCatalogCommand(f.raw,command,false,f.issue);
+    expect(f.prompt).not.toHaveBeenCalled();expect(f.issue).toHaveBeenCalledOnce();
+    Object.assign(dispatch,{exactV2,rhinoOptionsRef:{current:{units:"mm"}},cplaneRef:{current:WORLD_TOP_CPLANE},
+      interactiveSessionRef:{current:null},primitiveGate:createExactLineStartGateV2(),
+      featurePicker:{cancel:vi.fn()},exactCurveEdit:{retireOrdered:vi.fn(),cancel:vi.fn(),start},
+      exactSurface:{cancel:vi.fn()},solidTool:{cancel:vi.fn()}});
+    const parsed=resolveSketchCommandInput(command,false,false,{},{authority:"exactV2"});
+    expect(parsed).toBeTruthy();await runParsedCommandV2(dispatch,parsed!);
+    expect(start).toHaveBeenCalledWith(parsed!.spec.name,parsed!.rawArgs,"mm",expect.anything(),expect.any(Function),undefined);
+    expect(f.body).not.toHaveBeenCalled();
+  });
+
+it("opens the first Heightfield in an eligible blank document and binds the active work plane and layer",async()=>{
+  setViewportInteractionProfile("rhino");
+  const f=setup(true,false),dispatch=f.parsed,start=vi.fn(()=>true);
+  const creation={kind:"ready",authored:false,current:()=>true};
+  const ensure=vi.fn(async(allowed:()=>boolean)=>allowed());
+  const exactV2={locked:()=>false,active:()=>undefined,ensure};
+  Object.assign(dispatch,{exactV2,captureLayerCreation:()=>creation,
+    rhinoOptionsRef:{current:{units:"mm"}},cplaneRef:{current:WORLD_TOP_CPLANE},readPane:()=>"front",
+    interactiveSessionRef:{current:null},primitiveGate:createExactLineStartGateV2(),
+    featurePicker:{cancel:vi.fn()},exactCurveEdit:{retireOrdered:vi.fn(),cancel:vi.fn(),start},
+    exactSurface:{cancel:vi.fn()},solidTool:{cancel:vi.fn()}});
+  const parsed=resolveSketchCommandInput("Heightfield Height=1600mm",false,false,{});
+  expect(parsed).toBeTruthy();await runParsedCommandV2(dispatch,parsed!);
+  expect(ensure).toHaveBeenCalledOnce();
+  expect(start).toHaveBeenCalledWith("Heightfield","Height=1600mm","mm",expect.objectContaining({
+    normal:expect.objectContaining({z:0}),
+  }),expect.any(Function),creation);
+  expect(f.body).not.toHaveBeenCalled();
+});
+
+it.each(["PointsOn","PointsOff","EditPtOn","InsertControlPoint Parameter=0.35","RemoveControlPoint Direction=V Index=2","CageEdit Counts=3,2,2"])(
+  "routes %s through the current native control controller without a legacy prompt",async command=>{
+    setViewportInteractionProfile("rhino");
+    const f=setup(false,true),dispatch=f.parsed,start=vi.fn(()=>true),viewWithGeometry={...view,caches:[{} as never]};
+    const exactV2={locked:()=>true,active:()=>({})};
+    dispatch.documentStore.getKernelReadProjectionV2=()=>viewWithGeometry;
+    Object.assign(f.raw,{exactV2,currentExactProjection:dispatch.documentStore.getKernelReadProjectionV2});
+    await resolveRawCatalogCommand(f.raw,command,false,f.issue);
+    expect(f.prompt).not.toHaveBeenCalled();expect(f.issue).toHaveBeenCalledOnce();
+    Object.assign(dispatch,{exactV2,rhinoOptionsRef:{current:{units:"mm"}},cplaneRef:{current:WORLD_TOP_CPLANE},
+      featurePicker:{cancel:vi.fn()},exactCurveEdit:{cancel:vi.fn(),control:{active:()=>false,start}},
+      exactSurface:{cancel:vi.fn()},solidTool:{cancel:vi.fn()}});
+    const parsed=resolveSketchCommandInput(command,false,false,{},{authority:"exactV2"});
+    expect(parsed).toBeTruthy();await runParsedCommandV2(dispatch,parsed!);
+    expect(start).toHaveBeenCalledWith(parsed!.spec.name,parsed!.rawArgs,"mm",expect.objectContaining({z:1}));
+    expect(f.body).not.toHaveBeenCalled();
+});

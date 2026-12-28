@@ -55,22 +55,47 @@ fn local_anchor(body:&BrepBodyV2,k:usize,anchor:Anchor)->Result<D>{
     }
     pair(lo,hi,anchor)
 }
-pub(super) fn align(body:&BrepBodyV2,axis:KernelTransformAxisV2,anchor:Anchor,target:f64)->Result<BrepBodyV2>{
+// A native picked reference and rotated support can be exactly dyadic while
+// their difference needs one more mantissa bit than binary64. Admit the
+// stored coordinate only when the exact support residual is within the
+// existing 1 nm geometry tolerance. Catastrophic absorption remains refused.
+fn residual_within_tolerance(residual:D)->Result<bool>{
+    let limit=d(GEOMETRY_TOLERANCE)?;
+    Ok(residual.sub(limit)?.significand<=0 && residual.add(limit)?.significand>=0)
+}
+fn align_exact(body:&BrepBodyV2,axis:KernelTransformAxisV2,anchor:Anchor,target:f64)->Result<BrepBodyV2>{
     if !target.is_finite(){return Err(invalid("nonfinite alignment target").into());}
     let k=axis_index(axis);let frame=body.placement.frame();
     let local=local_anchor(body,k,anchor)?;let goal=d(target)?;
     let mut origin=xyz(frame.origin);
-    origin[k]=goal.sub(local)?.to_f64().map_err(|_|precision())?;
+    let exact=goal.sub(local)?;
+    origin[k]=match exact.to_f64(){
+        Ok(v)=>v,
+        Err(_)=>{
+            let v=(exact.significand as f64)*2f64.powi(exact.exponent());
+            if !v.is_finite()||!residual_within_tolerance(d(v)?.sub(exact)?)?{return Err(precision().into());}
+            v
+        }
+    };
     // Topology, parameterization, source IDs, and every other placement
     // component remain byte-for-byte unchanged. The only serialized value
     // that needs to fit f64 is this new placement coordinate.
     let result=install_frame(body.clone(),Plane{origin:vec(origin),..frame})?;
     let after=result.placement.frame();
     if frame.x_axis!=after.x_axis||frame.y_axis!=after.y_axis||frame.normal!=after.normal||
-       xyz(after.origin)!=origin||d(origin[k])?.add(local)?.sub(goal)?.significand!=0{
+       xyz(after.origin)!=origin||!residual_within_tolerance(d(origin[k])?.add(local)?.sub(goal)?)?{
         return Err(precision().into());
     }
     Ok(result)
+}
+pub(super) fn align(body:&BrepBodyV2,axis:KernelTransformAxisV2,anchor:Anchor,target:f64)->Result<BrepBodyV2>{
+    // Preserve exact poses where representable. The existing directional
+    // support proof handles finite interval extrema at the same model tolerance
+    // when the dyadic profile cannot encode the actual final placement.
+    align_exact(body,axis,anchor,target).or_else(|_|{
+        let k=axis_index(axis);let mut n=[0.;3];let mut q=[0.;3];n[k]=1.;q[k]=target;
+        align_direction::Direction::new(vec(n),vec(q))?.body_at_tolerance(body,anchor,GEOMETRY_TOLERANCE,true)
+    })
 }
 #[cfg(test)]
 #[path="session_batch_align_tests.rs"]

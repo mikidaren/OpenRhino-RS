@@ -674,7 +674,7 @@ export default function CommandBar({
   const visibleLogs = logs.slice(expanded ? -6 : -2);
   const interactiveOptions = interactiveSession
     ? Object.entries(interactiveSession.options).filter(
-        ([key], _, entries) => !(key === "NumSides" && entries.some(([k]) => k === "Sides")),
+        ([key], _, entries) => key !== "__selecting" && !(key === "NumSides" && entries.some(([k]) => k === "Sides")),
       )
     : [];
   const canCloseInteractive =

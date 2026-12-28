@@ -62,7 +62,7 @@ it("writes only the current binding, retaining the previous choice for undo", as
     expect(assets.finishes).toEqual([current]);
     expect(assets.textures).toHaveLength(current === chair ? 0 : 1);
   }
-  expect(usedFinishes(records, images, [], [])).toEqual({ textures: [], finishes: [] });
+  expect(usedFinishes(records, images, [], [])).toEqual({ textures: [], finishes: [], responses: [] });
 });
 
 it("omits the optional field for old projects and rejects broken bindings", async () => {

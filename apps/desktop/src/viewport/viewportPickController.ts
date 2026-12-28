@@ -25,6 +25,7 @@ export interface KernelPickHost {
   display?: Pick<KernelReadDisplay, "pick" | "pickV2" | "pickExactCurveV2" | "ownsExactCurvePickV2"> & Partial<Pick<KernelReadDisplay,"pointDisplay"|"pickPointV2">> | null;
   canvas?: EventTarget;
   interactive: unknown;
+  componentSelection?:()=>boolean;
   batchSelection?: {current:()=>boolean;publish:(hits:ExactMarqueeSelectionV2,mode:MarqueeMode)=>void};
   wholeSelection?:(hits:ExactMarqueeSelectionV2,mode:MarqueeMode)=>void;
   expandGroups?:(hits:ExactMarqueeSelectionV2,allowBody:(id:string)=>boolean,allowCurve:(id:string)=>boolean)=>ExactMarqueeSelectionV2;
@@ -55,15 +56,17 @@ export function pickKernelAt(
   intent: "body" | "subObject",
 ): boolean {
   const exact=host.exact;
-  const batch=host.batchSelection,pane=host.pane,display=host.display;
+  const batch=host.batchSelection,component=host.componentSelection,pane=host.pane,display=host.display;
   const samePane=host.paneAtClient(e.clientX,e.clientY)===down.pane&&
     down.pickReuse?.cameraKey===host.pickCameraKey(down.pane);
   if(batch&&(intent!=="body"||!batch.current()||down.sessionAtDown!==host.interactive||
       !exact||exact.view!==down.exactViewAtDown||!pane||!display||host.subDPostSelect||!samePane||
       (e.altKey&&!(down.interactionProfile==="sketchup"&&down.selectionCtrlKey))||e.target!==host.canvas))return true;
-  const legacy=!batch&&intent==="subObject"&&down.interactionProfile==="rhino"?host.legacy:undefined;
+  if(component&&(!component()||down.sessionAtDown!==host.interactive||!exact?.componentPicking||
+      exact.view!==down.exactViewAtDown||!samePane))return true;
+  const legacy=!batch&&!component&&intent==="subObject"&&down.interactionProfile==="rhino"?host.legacy:undefined;
   if((!exact?.view.caches.length&&!exact?.view.curveCaches?.length&&!exact?.view.pointCaches?.length&&!legacy?.view.caches.length)||!pane||!display||
-      e.target!==host.canvas||(!batch&&(host.interactive||down.sessionAtDown))||
+      e.target!==host.canvas||(!batch&&!component&&(host.interactive||down.sessionAtDown))||
       host.subDPostSelect||(e.altKey&&!(down.interactionProfile==="sketchup"&&down.selectionCtrlKey)))return !!batch;
   const ray=host.modelRayAt(e.clientX,e.clientY,down.pane);
   if(!ray)return !!batch;
@@ -80,14 +83,14 @@ export function pickKernelAt(
   const selectCtrl=down.selectionCtrlKey??down.ctrlKey;
   const selectKeys={shiftKey:down.shiftKey,ctrlKey:selectCtrl};
   const hasModify=down.interactionProfile==="sketchup"?(selectCtrl||down.shiftKey):(selectCtrl!==down.shiftKey);
-  const modifiedSelection=intent==="body"&&hasModify&&!host.hasPreview
+  const modifiedSelection=!component&&intent==="body"&&hasModify&&!host.hasPreview
     ?host.wholeSelection:undefined;
   const publish=batch?.publish??(samePane&&exact?.view===down.exactViewAtDown?modifiedSelection:undefined);
   const curve=exact?.curve;
   const expand=(hits:ExactMarqueeSelectionV2)=>
     host.expandGroups?.(hits,id=>!host.lockedBodies.includes(id),id=>!host.lockedCurves.includes(id))??hits;
   const count=(hits:ExactMarqueeSelectionV2)=>hits.bodies.length+hits.curves.length+(hits.points?.length??0);
-  if(intent==="body"&&exact?.view.pointCaches?.length&&curve&&samePane&&exact.view===down.exactViewAtDown&&
+  if(!component&&intent==="body"&&exact?.view.pointCaches?.length&&curve&&samePane&&exact.view===down.exactViewAtDown&&
       (publish||(!host.hasPreview&&!e.ctrlKey&&!e.shiftKey&&!e.metaKey))){
     const hit=display.pickPointV2?.(exact.view,curve.readLease,ray,camera,ordinary,5*pixelWorld);
     if(hit){
@@ -99,7 +102,7 @@ export function pickKernelAt(
       return true;
     }
   }
-  if(intent==="body"&&exact?.view.curveCaches?.length&&curve&&samePane&&host.allows("curve")&&
+  if(!component&&intent==="body"&&exact?.view.curveCaches?.length&&curve&&samePane&&host.allows("curve")&&
       (publish||(!host.hasPreview&&!down.ctrlKey&&!down.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey))){
     const EXACT_CURVE_PICK_PX=8;
     const hit=display.pickExactCurveV2(exact.view,curve.readLease,ray,camera,ordinary,down.exactViewAtDown===exact.view,
@@ -117,7 +120,7 @@ export function pickKernelAt(
       return true;
     }
   }
-  const allowed=host.allows(intent==="body"?"solid":"subObject");
+  const allowed=host.allows(intent==="body"&&!component?"solid":"subObject");
   const hit=exact&&display.pickV2(exact,ray,camera,ordinary,allowed&&samePane&&down.exactViewAtDown===exact.view,radius,pencilPick);
   // A stale press on exact geometry consumes the gesture but must not
   // publish (or clear) a selection, or fall through to a legacy edit.
@@ -133,11 +136,11 @@ export function pickKernelAt(
   if(hit?.pick&&exact) {
     const pick=hit.pick, scope=exact.groupEdit?.current(exact.view);
     if(host.lockedBodies.includes(pick.bodyId)||(scope&&!exactGroupEntityIdsV2(exact.view,[pick.bodyId],scope).length))exact.blocked?.();
-    else if(pencilPick&&(pick.kind==="edge"||pick.kind==="vertex"||
+    else if(!component&&pencilPick&&(pick.kind==="edge"||pick.kind==="vertex"||
       (pick.kind==="face"&&exact.view.caches.some(c=>c.bodyId===pick.bodyId&&
         (c.insertFaceIds?.includes(pick.id)||c.panelFaceIds?.includes(pick.id)))))&&
       exactGroupEntityIdsV2(exact.view,[pick.bodyId],scope).length===1)exact.picked(pick,"subObject");
-    else if(intent==="subObject"){
+    else if(intent==="subObject"||component){
       if(exact.componentPicking&&exact.pickedComponents){
         if(pick.kind===exact.componentPicking)exact.pickedComponents([pick],selectCtrl&&!down.shiftKey?"remove":"add");
       }else exact.picked(pick,intent,true);
@@ -153,7 +156,7 @@ export function pickKernelAt(
   if(hit)exact?.blocked?.();
   const oldHit=legacy&&display.pick(legacy,ray,camera,ordinary,allowed&&down.kernelViewAtDown===legacy.view,radius);
   if(oldHit?.pick)legacy?.picked(oldHit.pick);
-  return !!(hit||oldHit);
+  return !!(hit||oldHit||component);
 }
 
 type MarqueePress = Pick<KernelPickPress, "pane" | "interactionProfile" | "shiftKey"> & {

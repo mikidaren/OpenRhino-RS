@@ -37,14 +37,14 @@ export function CertifiedMassRows({value,units,language}:DisplayProps){
   const unavailable=label("arch.massUnavailable"),interval=label("arch.massInterval");
   const a=value.areaM2,b=value.boundsM;
   return <>
-    {field("mass-volume","arch.volume",value.volumeM3===null?unavailable:formatMeasurement(value.volumeM3,3,units),
-      value.volumeM3===null?"unavailable":"analytic_numeric")}
-    {field("mass-area","arch.surfaceArea",a.method==="analytic_numeric"?formatMeasurement(a.value,2,units):
+    {field("mass-volume","arch.volume",value.volumeM3===null?unavailable:(value.volumeMethod==="numeric_integral"?"≈ ":"")+formatMeasurement(value.volumeM3,3,units),
+      value.volumeM3===null?"unavailable":value.volumeMethod??"analytic_numeric")}
+    {field("mass-area","arch.surfaceArea",a.method==="analytic_numeric"||a.method==="numeric_integral"?(a.method==="numeric_integral"?"≈ ":"")+formatMeasurement(a.value,2,units):
       a.method==="certified_interval"?interval+": "+range(a.lower,a.upper,"m²"):unavailable,a.method)}
-    {field("mass-bounds-min","arch.massBoundsMin",!b?unavailable:b.method==="analytic_numeric"?
-      formatCoordinateTriple(b.minLo,units):interval+": "+coords(b.minLo,b.minHi),b?.method??"unavailable")}
-    {field("mass-bounds-max","arch.massBoundsMax",!b?unavailable:b.method==="analytic_numeric"?
-      formatCoordinateTriple(b.maxHi,units):interval+": "+coords(b.maxLo,b.maxHi),b?.method??"unavailable")}
+    {field("mass-bounds-min","arch.massBoundsMin",!b?unavailable:b.method!=="certified_interval"?
+      (b.method==="numeric_integral"?"≈ ":"")+formatCoordinateTriple(b.minLo,units):interval+": "+coords(b.minLo,b.minHi),b?.method??"unavailable")}
+    {field("mass-bounds-max","arch.massBoundsMax",!b?unavailable:b.method!=="certified_interval"?
+      (b.method==="numeric_integral"?"≈ ":"")+formatCoordinateTriple(b.maxHi,units):interval+": "+coords(b.maxLo,b.maxHi),b?.method??"unavailable")}
   </>;
 }
 export function ExactInspectorMassV2({pick,read,units,language}:{pick:InspectorPickV2;read?:InspectExactMass;

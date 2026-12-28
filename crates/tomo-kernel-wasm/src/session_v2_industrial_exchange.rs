@@ -39,6 +39,9 @@ pub(in crate::session_v2) enum ExchangeSchema {
 }
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
+pub(in crate::session_v2) enum StepAssemblyMode { Geometry }
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub(in crate::session_v2) enum ImportFormat {
     #[serde(rename = "3dm")]
     Rhino,
@@ -79,18 +82,24 @@ pub(super) fn exchange(session: &KernelSessionV2, request: ExportRequest) -> Res
                 vec![],
             )
         }
-        ExportRequest::Step { schema, ids, unit } => {
+        ExportRequest::Step { schema, ids, unit, assembly } => {
             let scoped = export_scope(session, ids.as_deref(), unit.map(ExchangeUnit::value))
                 .map_err(|e| e.to_string())?;
             let schema = match schema.unwrap_or(ExchangeSchema::Ap242) {
                 ExchangeSchema::Ap214 => StepSchema::Ap214,
                 ExchangeSchema::Ap242 => StepSchema::Ap242,
             };
-            file(
+            if matches!(assembly,Some(StepAssemblyMode::Geometry)) {
+                let (bytes,projection)=step_io::write_workbench_step_geometry(&scoped,schema).map_err(|e|e.to_string())?;
+                let omitted=projection.omitted.iter().map(|o|json!({"entityId":o.entity_id,"reason":o.reason})).collect();
+                let mut result=file("step",bytes,omitted)?;
+                result["assemblyProjection"]=serde_json::to_value(projection).map_err(|e|e.to_string())?;
+                Ok(result)
+            }else{file(
                 "step",
                 step_io::write_workbench_step(&scoped, schema).map_err(|e| e.to_string())?,
                 vec![],
-            )
+            )}
         }
         ExportRequest::Ifc { ids, unit } => {
             let scoped = export_scope(session, ids.as_deref(), unit.map(ExchangeUnit::value))

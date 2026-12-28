@@ -72,8 +72,8 @@ function expectButtonStates(markup: string, enabled: readonly string[], disabled
 describe("exact ribbon availability mirrors the left tools", () => {
   it("Surface ribbon enables left-tool and exact-only commands only", () => {
     expectButtonStates(render("Surface", true),
-      ["Plane", "Plane3Point", "PlaneVertical", "EdgeSrf", "SrfPt", "PlanarSrf", "Loft", "ExtrudeCrv", "Revolve", "Sweep1", "Sweep2", "Split", "Cap", "FilletEdge", "ChamferEdge", "Shell", "ExtrudeSrf", "OffsetSrf", "Pipe", "SrfPtGrid", "NetworkSrf", "Patch", "FilletSrf", "BlendSrf", "UnrollSrf", "CreateSolid"],
-      ["DevLoft", "MatchSrf", "FitSrf", "FlattenSrf", "MergeSrf", "SoftTransformSrf", "BlendEdge", "GlobalEdgeContinuity"]);
+      ["Plane", "Plane3Point", "PlaneVertical", "EdgeSrf", "SrfPt", "PlanarSrf", "Loft", "ExtrudeCrv", "Revolve", "Sweep1", "Sweep2", "Split", "Cap", "FilletEdge", "ChamferEdge", "Shell", "ExtrudeSrf", "OffsetSrf", "Pipe", "SrfPtGrid", "NetworkSrf", "Patch", "FilletSrf", "BlendSrf", "UnrollSrf", "CreateSolid", "MatchSrf", "MergeSrf"],
+      ["DevLoft", "FitSrf", "FlattenSrf", "SoftTransformSrf", "BlendEdge", "GlobalEdgeContinuity"]);
   });
 
   it("Curve ribbon enables left-tool and exact-only commands only", () => {
@@ -89,6 +89,6 @@ describe("exact ribbon availability mirrors the left tools", () => {
   });
 
   it("SubD ribbon plans every command the left tools cannot run", () => {
-    expectButtonStates(render("SubD", true), [], ["SubDBox", "SubDPlane", "PointsOn"]);
+    expectButtonStates(render("SubD", true), ["PointsOn","SubDBox","SubDPlane","SubDSphere","SubDCylinder","ToNURBS"], ["SubDTorus","SubDCone"]);
   });
 });

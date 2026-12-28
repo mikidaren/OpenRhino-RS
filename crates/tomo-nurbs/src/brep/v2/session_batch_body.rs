@@ -369,11 +369,21 @@ pub(super) fn checked_move_coord(a: f64, b: f64) -> Option<f64> {
 }
 
 pub(super) fn checked_move_vec3(origin: Vec3, delta: Vec3) -> Option<Vec3> {
-    Some(Vec3::new(
-        checked_move_coord(origin.x, delta.x)?,
-        checked_move_coord(origin.y, delta.y)?,
-        checked_move_coord(origin.z, delta.z)?,
-    ))
+    // A picked world direction can have a sub-ULP residual on an otherwise
+    // stationary axis. Admit this only within the existing model tolerance,
+    // and only if the *complete* displacement actually moves the point.
+    let coordinate = |a: f64, b: f64| {
+        checked_move_coord(a, b).or_else(|| {
+            (a.is_finite() && b.is_finite() && b.abs() <= GEOMETRY_TOLERANCE && a + b == a)
+                .then_some(a)
+        })
+    };
+    let moved = Vec3::new(
+        coordinate(origin.x, delta.x)?,
+        coordinate(origin.y, delta.y)?,
+        coordinate(origin.z, delta.z)?,
+    );
+    (moved != origin || delta == Vec3::zero()).then_some(moved)
 }
 
 pub(super) fn transform_batch_body(body: &BrepBodyV2, op: &BatchTransformV2) -> Result<BrepBodyV2> {

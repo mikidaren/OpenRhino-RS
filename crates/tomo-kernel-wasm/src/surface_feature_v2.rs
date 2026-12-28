@@ -48,7 +48,7 @@ enum Feature {
     Revolve { body_id: BodyId, profile: EntityIdV2, origin: Vec3, axis: Vec3, radians: f64 },
     Sweep1 { body_id: BodyId, profile: EntityIdV2, rail: EntityIdV2 },
     Sweep2 { body_id: BodyId, profile: EntityIdV2, rail_a: EntityIdV2, rail_b: EntityIdV2 },
-    ExtrudeCurve { body_id: BodyId, profile: EntityIdV2, frame: Plane, distance: f64, solid: Option<bool>, #[serde(default)] both_sides: bool, #[serde(default)] authored: bool },
+    ExtrudeCurve { body_id: BodyId, profile: EntityIdV2, frame: Plane, distance: f64, solid: Option<bool>, #[serde(default)] both_sides: bool, #[serde(default)] authored: bool, #[serde(default)] source_plane: bool },
     OffsetCurve { body_id: BodyId, profile: EntityIdV2, frame: Plane, side_point: Vec3, distance: Option<f64> },
     ProjectCurve { body_id: BodyId, profile: EntityIdV2, target: FaceTargetV2, direction: Vec3,
         batch: Option<ProjectionBatch> },
@@ -97,8 +97,12 @@ pub(crate) fn prepare_surface_feature(session:&KernelSessionV2, raw:&str) -> Res
             duplicate_edge::prepare(session, EntityIdV2(body_id.0), &source, &edge_id)?,
         Feature::DupBorder { body_id, source, face_id, layer, object_ids } =>
             duplicate_border::prepare(session, &body_id.0, &source, face_id.as_ref(), &layer, &object_ids)?,
-        Feature::ExtrudeCurve { body_id,profile,frame,distance,solid,both_sides,authored } =>
-            extrude(body_id,curve(session,&profile)?,frame,distance,solid,both_sides,authored)?,
+        Feature::ExtrudeCurve { body_id,profile,frame,distance,solid,both_sides,authored,source_plane } => {
+            let source=curve(session,&profile)?;
+            validate_request(frame,distance)?;
+            let frame=if source_plane {extrude_source_plane(source,frame)} else {frame};
+            extrude(body_id,source,frame,distance,solid,both_sides,authored)?
+        },
         Feature::OffsetCurve { body_id,profile,frame,side_point,distance } =>
             offset(EntityIdV2(body_id.0),curve(session,&profile)?,frame,side_point,distance)?,
         Feature::ProjectCurve { body_id,profile,target,direction,batch } =>
@@ -337,6 +341,21 @@ fn offset(
         }),
         _ => Err("No exact offset is certified for this curve type.".into()),
     }
+}
+/// The interactive workplane supplies extrusion direction, not profile elevation.
+/// Never translate the source: choose a parallel chart anchored to its actual
+/// native support; the existing cap validation still checks every control/span.
+fn extrude_source_plane(source:&Curve3D, frame:Plane)->Plane {
+    let anchor=match source {
+        Curve3D::Circle{frame:basis,..} if basis.normal==frame.normal||basis.normal == -frame.normal =>
+            return Plane{origin:basis.origin,..frame},
+        Curve3D::NurbsCurve{curve} if curve.closed && curve.degree==1 =>
+            curve.control_points.first().map(|p|p.pos),
+        _=>None,
+    };
+    let Some(anchor)=anchor else{return frame;};
+    let h=(anchor-frame.origin).dot(frame.normal);
+    Plane{origin:frame.origin+frame.normal*h,..frame}
 }
 fn extrude(id:BodyId,source:&Curve3D,frame:Plane,distance:f64,solid:Option<bool>,both_sides:bool,authored:bool)->Result<KernelCommandV2,String>{
     validate_request(frame,distance)?;

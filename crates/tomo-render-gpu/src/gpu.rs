@@ -1,6 +1,9 @@
+mod detail;
+use super::emission;
 use super::field::{self, SIDE};
 use wasm_bindgen::prelude::*;
 use wgpu::{util::DeviceExt, *};
+mod fixtures;
 
 #[wasm_bindgen]
 pub struct Renderer {
@@ -10,6 +13,9 @@ pub struct Renderer {
     queue: Queue,
     frame: Buffer,
     atmosphere: Buffer,
+    emitters: Buffer,
+    detail: detail::Detail,
+    fixtures: fixtures::Fixtures,
     view: Vec<BindGroup>,
     images: Vec<BindGroup>,
     field: Texture,
@@ -112,9 +118,9 @@ fn pipeline(
     blend: bool,
 ) -> RenderPipeline {
     let buffers = [VertexBufferLayout {
-        array_stride: 60,
+        array_stride: 72,
         step_mode: VertexStepMode::Vertex,
-        attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4,3=>Float32x2,4=>Float32x3],
+        attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4,3=>Float32x2,4=>Float32x3,5=>Float32x3],
     }];
     let targets = [Some(ColorTargetState {
         format,
@@ -226,6 +232,8 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, webgpu: bool) -> Result<Re
             })
         })
         .collect();
+    let fixtures = fixtures::Fixtures::new(&device, [&opaque, &glass], 1);
+    fixtures.write(&queue, &[]);
     let z = depth(&device, 1, 1);
     let shadow = depth(&device, 2048, 2048);
     let accumulate = pipeline(&device, &shader, "sky", "resolve", config.format, true);
@@ -258,7 +266,15 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, webgpu: bool) -> Result<Re
         usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
+    let emitters = device.create_buffer(&BufferDescriptor {
+        label: Some("Emissive surface patches"),
+        size: (emission::FLOATS * 4) as u64,
+        usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
     let mut r = Renderer {
+        emitters,
+        detail: detail::Detail::new(&device, &queue, [&opaque, &glass], &[]),
         atmosphere,
         field,
         light_matrix: None,
@@ -279,6 +295,7 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, webgpu: bool) -> Result<Re
         glass,
         sun,
         panes: None,
+        fixtures,
         mesh: None,
         solid: 0,
         count: 0,
@@ -298,6 +315,19 @@ fn clear(view: &TextureView) -> Option<RenderPassDepthStencilAttachment<'_>> {
 }
 #[wasm_bindgen]
 impl Renderer {
+    pub fn set_fixtures(&mut self, rows: &[f32]) {
+        let count = (rows.len() / 16).max(1) as u32;
+        if self.fixtures.count() != count {
+            self.fixtures = fixtures::Fixtures::new(&self.device, [&self.opaque, &self.glass], count);
+        }
+        self.fixtures.write(&self.queue, rows);
+    }
+    pub fn finish_maps(&mut self, pixels: &[u8]) {
+        self.detail = detail::Detail::new(&self.device, &self.queue, [&self.opaque, &self.glass], pixels);
+    }
+    pub fn finish_gains(&self, gains: &[u8]) {
+        self.detail.update(&self.queue, gains);
+    }
     pub fn grade(&self, settings: &[f32]) {
         self.queue
             .write_buffer(&self.atmosphere, 0, bytemuck::cast_slice(settings));
@@ -335,9 +365,7 @@ impl Renderer {
             size: Extent3d {
                 width: side,
                 height: side,
-                // The GL backend selects TEXTURE_2D for a single layer.
-                // Keep a 2D array binding even for one finish.
-                depth_or_array_layers: layers.max(2),
+                depth_or_array_layers: crate::finish_capacity(layers),
             },
             mip_level_count: 1,
             sample_count: 1,
@@ -411,6 +439,10 @@ impl Renderer {
                         binding: 7,
                         resource: BindingResource::Sampler(&repeat),
                     });
+                    rows.push(BindGroupEntry {
+                        binding: 8,
+                        resource: self.emitters.as_entire_binding(),
+                    });
                 }
                 d.create_bind_group(&BindGroupDescriptor {
                     label: None,
@@ -420,7 +452,7 @@ impl Renderer {
             })
             .collect();
     }
-    pub fn upload(&mut self, vertices: &[f32], solid: u32, tiles: &[f32]) {
+    pub fn upload(&mut self, vertices: &[f32], solid: u32, tiles: &[f32], emission: &[f32]) {
         self.count = (vertices.len() / 12) as u32;
         self.solid = solid;
         self.light_matrix = None;
@@ -435,6 +467,9 @@ impl Renderer {
                 }),
             )
         });
+        let emitters = emission::patches(vertices, emission);
+        self.queue
+            .write_buffer(&self.emitters, 0, bytemuck::cast_slice(&emitters));
         let field = field::build(&vertices[..solid as usize * 12]);
         self.queue
             .write_buffer(&self.frame, 256, bytemuck::cast_slice(&field.origin_scale));
@@ -450,13 +485,19 @@ impl Renderer {
         );
         self.mesh = (!vertices.is_empty()).then(|| {
             // Keep the acceleration structures on the original 12-float ABI.
-            let mut stream = Vec::with_capacity(self.count as usize * 15);
+            let mut stream = Vec::with_capacity(self.count as usize * 18);
             for (i, row) in vertices.chunks_exact(12).enumerate() {
                 stream.extend_from_slice(row);
                 let tile = i / 3 * crate::TILE_STRIDE;
                 let uv = tile + 1 + (i % 3) * 2;
                 stream.push(tiles[tile]);
                 stream.extend_from_slice(&tiles[uv..uv + 2]);
+                let radiance = i / 3 * 3;
+                stream.extend_from_slice(if emission.is_empty() {
+                    &[0.; 3]
+                } else {
+                    &emission[radiance..radiance + 3]
+                });
             }
             self.device.create_buffer_init(&util::BufferInitDescriptor {
                 label: None,
@@ -556,6 +597,10 @@ impl Renderer {
                 pass.set_pipeline(pipe);
                 pass.set_bind_group(0, &self.view[i], &[]);
                 pass.set_bind_group(1, &self.images[i], &[]);
+                if i > 0 {
+                    pass.set_bind_group(2, &self.detail.groups[i - 1], &[]);
+                    pass.set_bind_group(3, self.fixtures.group(i - 1), &[]);
+                }
                 if let Some(mesh) = &self.mesh {
                     if i > 0 {
                         pass.set_vertex_buffer(0, mesh.slice(..));

@@ -47,6 +47,14 @@ export function projection({
 // One layer number (zero means untextured), then three unwrapped UV pairs.
 // Use the geometric plane even when the shading normals are smoothed.
 export const tileStride = 7;
+// Projection plane shared by the triangle stream and model-space ruler.
+export function projectionAxis(n: Vector3) {
+  const x = Math.abs(n.x),
+    y = Math.abs(n.y),
+    z = Math.abs(n.z);
+  return z >= Math.max(x, y) ? 2 : y > x ? 1 : 0;
+}
+
 export function triangleWriter() {
   const a = new Vector3(),
     b = new Vector3(),
@@ -57,12 +65,9 @@ export function triangleWriter() {
       .fromArray(data, start + 12)
       .sub(a)
       .cross(c.fromArray(data, start + 24).sub(a));
-    const x = Math.abs(n.x),
-      y = Math.abs(n.y),
-      z = Math.abs(n.z);
-    const floor = z >= Math.max(x, y);
-    const i = floor || y > x ? 0 : 1,
-      j = floor ? 1 : 2;
+    const axis = projectionAxis(n);
+    const i = axis === 0 ? 1 : 0,
+      j = axis === 2 ? 1 : 2;
     let dest = (start / 36) * tileStride;
     tiles[dest++] = slot + 1;
     for (let k = start; k < start + 36; k += 12) {

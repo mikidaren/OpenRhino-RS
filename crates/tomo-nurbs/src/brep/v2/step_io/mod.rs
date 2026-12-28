@@ -79,6 +79,8 @@ use writer::finish_file;
 pub use writer::write_step;
 mod workbench;
 pub use workbench::{read_workbench_step, write_workbench_step};
+mod geometry_projection;
+pub use geometry_projection::{write_workbench_step_geometry,StepGeometryProjection};
 #[cfg(test)]
 #[path = "tests.rs"]
 mod step_io_tests;

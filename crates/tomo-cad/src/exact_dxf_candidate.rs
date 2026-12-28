@@ -111,6 +111,16 @@ pub struct ReviewedDxfSourceEvidence<'a> {
     pub exact_traversal_complete: bool,
 }
 
+/// Layer metadata for the same admitted/omitted source evidence. Unlike the
+/// strict scene importer this never decodes an unsupported INSERT a second
+/// time; its omission stays accounted for by the candidate.
+pub fn reviewed_dxf_layer_inventory(evidence:&ReviewedDxfSourceEvidence<'_>)
+    ->Result<Vec<crate::CadLayer>,crate::CadError>{
+    let names=evidence.candidate.source_records.iter().map(|r|r.layer.as_str())
+        .chain(evidence.source_bindings.iter().map(|b|b.effective_layer.as_str()));
+    crate::dxf_import::reviewed_layer_inventory(evidence.source_utf8,names)
+}
+
 fn native_omission(c: &ExactDxfProfileCurve) -> Option<&'static str> {
     let bounds = match &c.curve {
         Curve3D::Ellipse { .. } => {

@@ -275,7 +275,9 @@ it("uses the existing unavailable-frame path and Escape cancels an in-flight Ent
   expect(retried).not.toBe(old);
   expect(f.peek).toHaveBeenCalledTimes(1);
   expect(f.execute).not.toHaveBeenCalled();
-  retried.frameUnavailable!();await confirm;
+  retried.frameUnavailable!();await tick();
+  expect(f.execute).not.toHaveBeenCalled();
+  retried.rendered!();await confirm;
   expect(f.execute).toHaveBeenCalledTimes(1);
   const g=create([curve("a")],true);
   g.peek.mockResolvedValue(points);g.ui.start("Divide","","m",chart);await tick();
@@ -323,4 +325,22 @@ it("cancels the active Rebuild from the command bar without leaving a ghost or v
   expect(f.paint).toHaveBeenLastCalledWith(undefined);
   expect(f.mode()).toBeNull();
   expect(f.execute).not.toHaveBeenCalled();
+});
+
+it("retains positional Rebuild 8 2 for a postselected curve through the shared workbench",async()=>{
+  const f=create([],true),picking=vi.fn();
+  f.peek.mockResolvedValueOnce({...ghost(),curves:[{entityId:"rail",representation:"nurbs_polyline",
+    placement:chart,positions:[[0,0,0],[1,1,0],[2,0,0]]}]});
+  const tool=createM2WorkbenchV2(f.ports,()=>undefined,picking);
+  expect(tool.start("Rebuild","8 2","mm",chart)).toBe(true);
+  expect(tool.pick(curve("rail"))).toBe(true);
+  await tool.finish();await tick();
+  const edit={type:"curve_edit",edits:[{operation:"rebuild_curves",sources:["rail"],count:8,degree:2}]};
+  expect(f.peek).toHaveBeenLastCalledWith(lease,edit);
+  expect(f.execute).not.toHaveBeenCalled();
+  const finished=tool.finish();await tick();
+  const frame=f.paint.mock.lastCall![0]!;frame.frameUnavailable!();await tick();
+  expect(f.execute).not.toHaveBeenCalled();
+  frame.rendered!();await finished;
+  expect(f.execute.mock.calls).toEqual([[lease,edit]]);
 });

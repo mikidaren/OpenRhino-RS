@@ -5,6 +5,8 @@ const FINISH_BYTES: usize = FINISH_SIDE * FINISH_SIDE * 4;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod field;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod emission;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod glass;
 #[cfg(any(test, target_arch = "wasm32"))]
 const SHADER: &str = include_str!("scene.wgsl");
@@ -53,3 +55,21 @@ fn ground_does_not_light_the_roof() {
     assert_eq!(skylight(8, 8, &pixels), [8., 8., 8., 1.]);
 }
 pub mod trace;
+
+// wgpu-hal 24 GLES infers cube textures for square arrays in multiples of
+// six and plain 2D for one layer. Pad storage only, preserving all UV slots.
+#[cfg(any(test, target_arch = "wasm32"))]
+fn finish_capacity(count: u32) -> u32 {
+    let layers = count.max(2);
+    layers + u32::from(layers % 6 == 0)
+}
+
+#[test]
+fn square_finish_storage_stays_a_2d_array() {
+    for count in [0, 1, 2, 5, 6, 7, 12, 13, 18, 24, 255, 256] {
+        let depth = finish_capacity(count);
+        assert!(depth >= count && depth >= 2);
+        assert_ne!(depth % 6, 0);
+        assert!(depth <= (count + 1).max(2));
+    }
+}

@@ -30,6 +30,7 @@ describe("integrated Rhino left catalog", () => {
     expect(groups[0].primary).toBe("lines-1-2");
     expect(leftToolbarCommand(groups[0].items[0])).toBe("Line");
     const activeVariants:Record<string,string>={
+      "subd-creation-2-6":"SubDRevolve","subd-creation-3-4":"ExtractSrf _SubD",
       "circle-1-2":"CircleDiameter","circle-1-3":"Circle3Pt","arc-1-2":"Arc _StartPoint",
       "surface-creation-2-2":"Plane3Point","surface-creation-2-3":"PlaneVertical",
       "solid-creation-1-4":"Sphere _Diameter","solid-creation-3-5":"ExtrudeCrvSolid",
@@ -55,6 +56,8 @@ describe("integrated Rhino left catalog", () => {
       "circle-2-4":"Circle _Deformable","circle-2-5":"Circle _FitPoints",
       "ellipse-2-2":"Ellipse _Deformable","ellipse-2-3":"Ellipse _FitPoints",
       "rectangle-2-2":"Rectangle _Rounded","polygon-2-3":"Polygon _Star",
+      "solid-tools-3-4":"MoveFace _ToBoundary","surface-tools-3-2":"Rebuild _Surface",
+      "surface-tools-3-5":"ChangeDegree _Surface","surface-tools-5-7":"Zebra",
       "solid-creation-3-3":"Pipe _Cap=Flat","solid-creation-3-4":"Pipe _Cap=Round",
     };
     expect(Object.entries(activeVariants).map(([id])=>leftToolbarCommand(entries.find(item=>item.id===id)!)))
@@ -71,7 +74,7 @@ describe("integrated Rhino left catalog", () => {
     expect(leftToolbarCommand(entries.find(item=>item.id==="solid-creation-1-3")!)).toBe("Sphere");
     expect(leftToolbarCommand(entries.find(item=>item.id==="surface-tools-4-2")!)).toBe("Split");
     expect(leftToolbarCommand(entries.find(item=>item.id==="curve-tools-3-3")!)).toBe("Rebuild");
-    expect(leftToolbarCommand(entries.find(item=>item.id==="surface-tools-3-2")!)).toBeNull();
+    expect(leftToolbarCommand(entries.find(item=>item.id==="surface-tools-3-2")!)).toBe("Rebuild _Surface");
     const spoof=entries.find(item=>item.id==="arc-1-2")!;
     expect(leftToolbarCommand({...spoof,macro:"Arc _Center"})).toBeNull();
     for (const item of entries.filter(item => !activeVariants[item.id]&&/\s/.test(item.macro?.trim() ?? ""))) {

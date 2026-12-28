@@ -3,6 +3,8 @@ import { createExactExtraSurfaceToolV2, isExtraSurfaceCommandV2 } from "./exactE
 import { m2PreviewPlan } from "./m2PreviewV2";
 import { isM2EditV2 } from "./m2NamesV2";
 import type { M2ToolPorts } from "./m2ToolPortsV2";
+import { createM2WorkbenchV2 } from "./m2WorkbenchV2";
+import type { EditHit } from "./orderedExactEditV2";
 import type { KernelDisplayPlacementV2 } from "./kernelReadProjectionV2";
 
 const chart: KernelDisplayPlacementV2 = {
@@ -12,17 +14,17 @@ const chart: KernelDisplayPlacementV2 = {
   normal: { x: 0, y: 0, z: 1 },
 };
 
-function makePorts() {
+function makePorts(selected: EditHit[] = []) {
   const lease = { documentId: "doc-1", revision: 1 };
   let session: ReturnType<M2ToolPorts["session"]> = null;
-  const peek = vi.fn(async () => ({ lease, bodies: [], curves: [], points: [] }));
+  const peek = vi.fn(async (_lease: Parameters<M2ToolPorts["peek"]>[0], _cmd: Parameters<M2ToolPorts["peek"]>[1]) => ({ lease, bodies: [], curves: [], points: [] }));
   const paint = vi.fn();
   const execute = vi.fn(async () => ({ kind: "published" }));
   const report = vi.fn();
   const clear = vi.fn();
   const ports: M2ToolPorts = {
     current: () => lease,
-    selected: () => [],
+    selected: () => selected,
     clear,
     mint: () => "es-1",
     session: () => session,
@@ -100,5 +102,114 @@ describe("exactExtraSurfaceToolV2", () => {
     expect(tool.text("5")).toBe(true);
     expect(getSession()?.options.Distance).toContain("5");
     tool.cancel(false);
+  });
+});
+
+const hit = (id: string, kind: EditHit["kind"] = "body", component?: {kind:"edge"|"face";id:string}): EditHit => ({id, kind, owns:()=>true, component});
+const tick=()=>new Promise<void>(resolve=>setTimeout(resolve,0));
+
+describe("Wave 5 native surface commands",()=>{
+  it("postpicks authenticated MatchSrf edges and restages G2 Average without writing before Enter",async()=>{
+    const h=makePorts(),t=createExactExtraSurfaceToolV2(h.ports,()=>undefined);
+    expect(t.start("MatchSrf","","m",chart)).toBe(true);
+    expect(t.componentPicking?.()).toBe("edge");
+    expect(t.pick(hit("a","body",{kind:"edge",id:"a1"}))).toBe(true);
+    expect(h.getSession()?.canFinishWithEnter).toBe(false);
+    expect(t.pick(hit("b","body",{kind:"edge",id:"b1"}))).toBe(true);
+    expect(t.text("Continuity=G2")).toBe(true);
+    expect(t.text("Average")).toBe(true);
+    await tick();
+    expect(h.peek).toHaveBeenLastCalledWith(expect.anything(),expect.objectContaining({op:{
+      op:"match_srf",a:"a",b:"b",edge_a:"a1",edge_b:"b1",continuity:2,average:true,
+    }}),expect.any(Function));
+    const plan=m2PreviewPlan(h.peek.mock.lastCall![1])!;
+    expect(plan.outputs(["b","a"],[])).toBe(true);
+    expect(plan.outputs(["a"],[])).toBe(false);
+    expect(h.execute).not.toHaveBeenCalled();
+    await t.finish();
+    expect(h.execute).toHaveBeenCalledTimes(1);
+    expect(h.getSession()).toBeNull();
+  });
+
+  it("preselects surfaces, offers a smooth merge, and correlates both output and removed native bodies",async()=>{
+    const h=makePorts([hit("a"),hit("b")]),t=createExactExtraSurfaceToolV2(h.ports,()=>undefined);
+    expect(t.start("MergeSrf","Smooth=Yes","m",chart)).toBe(true);
+    await tick();
+    const cmd=h.peek.mock.lastCall![1];
+    expect(cmd).toMatchObject({op:{op:"merge_srf",a:"a",b:"b",smooth:true}});
+    const plan=m2PreviewPlan(cmd)!;
+    expect(plan.outputs(["es-1_1"],["a","b"])).toBe(true);
+    expect(plan.outputs(["es-1_1"],["a"])).toBe(false);
+    expect(plan.outputs(["other"],["a","b"])).toBe(false);
+    t.cancel();
+    expect(h.paint).toHaveBeenLastCalledWith(undefined);
+    expect(h.execute).not.toHaveBeenCalled();
+  });
+
+  it("routes Rebuild and ChangeDegree by a preselected surface or the actual postselected entity",async()=>{
+    const h=makePorts(),w=createM2WorkbenchV2(h.ports,()=>undefined,vi.fn());
+    expect(w.start("Rebuild","","m",chart)).toBe(true);
+    expect(w.pick(hit("panel"))).toBe(true);
+    expect(w.text("UCount")).toBe(true);
+    expect(w.text("9")).toBe(true);
+    expect(w.text("VDegree=2")).toBe(true);
+    await tick();
+    expect(h.peek).toHaveBeenLastCalledWith(expect.anything(),expect.objectContaining({op:expect.objectContaining({
+      op:"rebuild_surface",targets:["panel"],u_count:9,degree_v:2,
+    })}),expect.any(Function));
+    await w.finish();
+    const p=makePorts([hit("roof")]),d=createM2WorkbenchV2(p.ports,()=>undefined,vi.fn());
+    expect(d.start("ChangeDegree","UDegree=4 VDegree=5","m",chart)).toBe(true);
+    await tick();
+    expect(p.peek).toHaveBeenLastCalledWith(expect.anything(),expect.objectContaining({op:{
+      op:"change_surface_degree",targets:["roof"],degree_u:4,degree_v:5,
+    }}),expect.any(Function));
+  });
+
+  it("preserves curve Rebuild in the shared no-preselection path",async()=>{
+    const h=makePorts(),w=createM2WorkbenchV2(h.ports,()=>undefined,vi.fn());
+    expect(w.start("Rebuild","PointCount=7 Degree=3","m",chart)).toBe(true);
+    expect(w.pick(hit("rail","curve"))).toBe(true);
+    await w.finish(); // retain the curve tool's existing selection confirmation
+    await tick();
+    expect(h.peek).toHaveBeenLastCalledWith(expect.anything(),expect.objectContaining({
+      type:"curve_edit",edits:[expect.objectContaining({operation:"rebuild_curves",sources:["rail"],count:7,degree:3})],
+    }));
+  });
+
+  it("generates native Heightfield on two corners in the active chart and captured layer",async()=>{
+    const h=makePorts(),t=createExactExtraSurfaceToolV2(h.ports,()=>undefined);
+    const rotated={...chart,x_axis:{x:0,y:1,z:0},y_axis:{x:-1,y:0,z:0}};
+    const creation={kind:"ready" as const,authored:true,current:()=>true,wrap:vi.fn(),
+      surfaceOutput:{layer:"terrain",objectId:"native-root"}};
+    expect(t.start("Heightfield","Height=1200mm UCount=5 VCount=7","mm",rotated,undefined,creation)).toBe(true);
+    expect(h.getSession()?.canFinishWithEnter).toBe(false);
+    h.getSession()!.exactCurveConstruction!.point([2,3,1]);
+    h.getSession()!.exactCurveConstruction!.hover?.([-4,8,1]);
+    await tick();
+    expect(h.peek).toHaveBeenLastCalledWith(expect.anything(),expect.objectContaining({layer:"terrain",object_ids:["native-root"],op:{
+      op:"heightfield",plane:{...rotated,origin:{x:2,y:3,z:1}},width:5,depth:6,u_count:5,v_count:7,height:1.2,heights:[],
+    }}),expect.any(Function));
+    expect(h.getSession()?.canFinishWithEnter).toBe(false);
+    h.getSession()!.exactCurveConstruction!.point([-4,8,1]);
+    await t.finish();
+    expect(h.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it("moves a native face to a second face, or to an explicitly picked point",async()=>{
+    const h=makePorts([hit("body","body",{kind:"face",id:"front"})]),t=createExactExtraSurfaceToolV2(h.ports,()=>undefined);
+    expect(t.start("MoveFace","_ToBoundary","mm",chart)).toBe(true);
+    expect(t.componentPicking?.()).toBe("face");
+    expect(t.pick(hit("cutter","body",{kind:"face",id:"f0"}))).toBe(true);
+    await tick();
+    expect(h.peek).toHaveBeenLastCalledWith(expect.anything(),expect.objectContaining({op:{
+      op:"move_face_to_boundary",target:{body:"body",face:"front"},boundary:{body:"cutter",face:"f0"},
+    }}),expect.any(Function));
+    expect(t.text("Point")).toBe(true);
+    h.getSession()!.exactCurveConstruction!.point([0.5,0.8,1.2]);
+    await t.finish();
+    expect(h.execute).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({op:{
+      op:"move_face_to_boundary",target:{body:"body",face:"front"},point:{x:0.5,y:0.8,z:1.2},
+    }}));
   });
 });

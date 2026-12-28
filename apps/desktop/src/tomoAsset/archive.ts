@@ -1,3 +1,5 @@
+import type { EmissionStrength } from "../materials/emission";
+import type { FinishResponse } from "../materials/detailSettings";
 import { indexFinishes, type FinishRecord } from "../materials/finishRecords";
 import type { TextureSource } from "../materials/localTexture";
 export type Point = [number, number, number];
@@ -23,6 +25,8 @@ export type ProjectAssets = {
   instances: Instance[];
   textures?: TextureSource[];
   finishes?: FinishRecord[];
+  responses?: FinishResponse[];
+  emission?: EmissionStrength[];
 };
 const magic = 0x31415354; // TSA1, little endian
 export function pack(
@@ -31,6 +35,8 @@ export function pack(
   library: Map<string, Item>,
   usedTextures: Iterable<TextureSource> = [],
   finishes: readonly FinishRecord[] = [],
+  responses: readonly FinishResponse[] = [],
+  emission: readonly EmissionStrength[] = [],
 ) {
   const project = new Blob([text]),
     files: Blob[] = [];
@@ -52,6 +58,8 @@ export function pack(
       instances,
       textures: textures.length ? textures : undefined,
       finishes: finishes.length ? finishes : undefined,
+      responses: responses.length ? responses : undefined,
+      emission: emission.length ? emission : undefined,
     }),
   ]);
   const h = new DataView(new ArrayBuffer(12));
@@ -69,10 +77,14 @@ export async function unpack(blob: Blob) {
     instances,
     textures: images = [],
     finishes = [],
+    responses = [],
+    emission = [],
   } = JSON.parse(await blob.slice(12, end).text()) as {
     items: (Omit<Item, "file" | "favorite"> & { length: number })[];
     instances: Instance[];
     finishes?: FinishRecord[];
+    responses?: FinishResponse[];
+    emission?: EmissionStrength[];
     textures?: { hash: string; name: string; type: string; length: number }[];
   };
   const ids = new Set<string>(),
@@ -133,9 +145,20 @@ export async function unpack(blob: Blob) {
     keys.add(i.key);
   }
   if (finishes.length) indexFinishes(finishes, textures);
+  if (
+    !Array.isArray(responses) ||
+    responses.some(
+      ({ source, normal, variation }) =>
+        typeof source !== "string" ||
+        ![normal, variation].every((v) => Number.isFinite(v) && v >= 0 && v <= 2),
+    )
+  )
+    throw Error("Invalid finish response");
+  if (emission.some(({ material, strength }) => typeof material !== "string" || !Number.isFinite(strength) || strength <= 0))
+    throw Error("Invalid emission strength");
   return {
     project: blob.slice(end, end + h.getUint32(8, true)),
-    assets: { items, instances, textures, finishes },
+    assets: { items, instances, textures, finishes, responses, emission },
   };
 }
 export function replace(items: Instance[], selected: Instance, id: string, mount: Mount, all: boolean) {

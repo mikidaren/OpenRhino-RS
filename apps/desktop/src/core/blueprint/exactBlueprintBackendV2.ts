@@ -4,6 +4,23 @@ import {exactBlueprintPreviewRequestV2,readExactBlueprintPreviewV2} from "./exac
 
 type Ports=Readonly<{catalog():Promise<string>;evaluate(input:string):Promise<string>}>;
 type Tuple=readonly [number,number,number];
+// Native permits 32 displays per read. Keep its display budget across the
+// whole publication without changing the single, atomic Bake request.
+const nativePreviewBatchSize=32;
+const previewPositionBudget=350_000;
+
+// Only an empty plan caused by explicit hiding needs the full pin types.
+// Ordinary exact-body previews stay on the compact native capability table.
+let visualPorts:Promise<ReadonlyMap<string,readonly string[]>>|undefined;
+function readVisualPorts(){
+  return visualPorts??=import("./catalog").then(({buildCatalog})=>new Map(buildCatalog().map(spec=>[
+    spec.kind,spec.outputs.filter(p=>p.pin_type==="Geometry"||p.pin_type==="GeometryList"||
+      p.pin_type==="Curve"||p.pin_type==="CurveList").map(p=>p.id),
+  ]))).catch(error=>{
+    visualPorts=undefined;
+    throw error;
+  });
+}
 
 function previewMesh(cache:KernelRenderCacheV2):TriMeshData {
   const {origin:o,x_axis:x,y_axis:y,normal:z}=cache.placement;
@@ -40,16 +57,36 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
     if(graph.nodes.length===0)return blank(start,[],true);
     try{
       const map=await(catalogue??=readCatalogue().catch(e=>{catalogue=undefined;throw e;}));
-      const planned=exactBlueprintPreviewRequestV2(graph,kind=>map.get(kind)??[],0.001);
+      const bodyPorts=(kind:string)=>map.get(kind)??[];
+      const planned=exactBlueprintPreviewRequestV2(graph,bodyPorts,0.001);
       if(!planned.ok)return blank(start,[{severity:"error",message:planned.error.message}]);
-      const result=readExactBlueprintPreviewV2(await ports.evaluate(JSON.stringify(planned.value)),planned.value,projectKernelBodyDisplayV2);
-      if(!result.ok)return blank(start,[{severity:"error",message:result.error.message}]);
-      const meshes=result.value.map(row=>({...previewMesh(row.display),id:`gh-preview::${row.node}::${row.display.bodyId}`}));
+      const request=planned.value;
+      if(!request.outputs.length){
+        const visuals=await readVisualPorts();
+        const checked=exactBlueprintPreviewRequestV2(graph,bodyPorts,0.001,undefined,kind=>visuals.get(kind)??[]);
+        return checked.ok ? blank(start,[],true) : blank(start,[{severity:"error",message:checked.error.message}]);
+      }
+      const graphSnapshot=JSON.stringify(request.graph);
+      const views:Array<Readonly<{node:string;port:string;display:KernelRenderCacheV2}>>=[];
+      let positions=0;
+      for(let offset=0;offset<request.outputs.length;offset+=nativePreviewBatchSize){
+        const batch={...request,outputs:request.outputs.slice(offset,offset+nativePreviewBatchSize)};
+        const input=`{"graph":${graphSnapshot},"outputs":${JSON.stringify(batch.outputs)},"chordTolerance":${batch.chordTolerance}}`;
+        const result=readExactBlueprintPreviewV2(await ports.evaluate(input),batch,projectKernelBodyDisplayV2);
+        if(!result.ok)return blank(start,[{severity:"error",message:result.error.message}]);
+        for(const row of result.value){
+          positions+=row.display.positions.length;
+          if(positions>previewPositionBudget)
+            return blank(start,[{severity:"error",message:"Exact Blueprint preview exceeds its display budget."}]);
+          views.push(row);
+        }
+      }
+      const meshes=views.map(row=>({...previewMesh(row.display),id:`gh-preview::${row.node}::${row.display.bodyId}`}));
       if(meshes.some(m=>m.positions.some(p=>!p.every(Number.isFinite))||m.edges.some(p=>!p.every(Number.isFinite))))
         return blank(start,[{severity:"error",message:"Blueprint world preview is not representable."}]);
       return {...blank(start,[],true),meshes,exactBlueprint:{complete:true,
-        pins:result.value.map(row=>({node:row.node,port:row.port,status:"ready"})),
-        visuals:result.value.map((row,index)=>({entityId:meshes[index].id,node:row.node,port:row.port})),
+        pins:views.map(row=>({node:row.node,port:row.port,status:"ready"})),
+        visuals:views.map((row,index)=>({entityId:meshes[index].id,node:row.node,port:row.port})),
       }};
     }catch(error){
       return blank(start,[{severity:"error",message:error instanceof Error?error.message:"Exact Rust Blueprint evaluation unavailable."}]);

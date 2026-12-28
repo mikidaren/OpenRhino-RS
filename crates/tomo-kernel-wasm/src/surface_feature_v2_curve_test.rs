@@ -521,3 +521,57 @@ fn circle_both_sides_decimal_center_and_rotated_chart_keep_source_pose_exactly_o
         }
     }
 }
+
+#[test]
+fn interactive_extrude_rebases_native_profile_elevation_without_moving_source() {
+    // Actual Stage2 architect witness: 240 mm rectangular outline at mid-wall
+    // height, while Top's active construction plane remains at ground level.
+    for work in [Plane::xy(), Plane::xz()] {
+        let native=Plane{origin:work.normal*1.5,..work};
+        let points=[[0.,0.8],[0.24,0.8],[0.24,8.],[0.,8.]].map(|p|native.point_at(p[0],p[1]));
+        let mut doc=surface_session("elevated-wall",vec![closed_polyline("source",points.to_vec())]);
+        let source_id=EntityIdV2("source".into());
+        let source=curve(&doc,&source_id).unwrap().clone();
+        let initial=doc.export_checkpoint_json().unwrap();
+        let mut feature=json!({"type":"extrude_curve","bodyId":"wall","profile":"source",
+            "frame":work,"distance":1.5,"bothSides":true,"sourcePlane":true});
+        let preview=prepare_surface_feature(&doc,&feature.to_string()).unwrap();
+        assert_eq!(doc.export_checkpoint_json().unwrap(),initial);
+        let KernelCommandV2::ImportBrep{archive}=preview else{panic!("expected native preview")};
+        let expected:BrepBodyV2=serde_json::from_str(&archive).unwrap();
+        feature["authored"]=json!(true);
+        let command=prepare_surface_feature(&doc,&feature.to_string()).unwrap();
+        assert!(matches!(&command,KernelCommandV2::ExtrudeProfileOptions{both_sides:true,..}));
+        doc.execute_at(1,command).unwrap();
+        let body=imported_body(&doc,"wall");
+        assert_eq!(body,expected);
+        assert_eq!(body.shells[0].kind,ShellKind::Outer);
+        tomo_nurbs::brep::v2::validate::validate(&body,1e-9).unwrap();
+        for height in [0.,3.] {
+            assert_eq!(body.vertices.iter().filter(|v|v.position.dot(work.normal)==height).count(),4);
+        }
+        let m=tomo_nurbs::brep::v2::measure::volume_centroid(&body,1e-9).unwrap();
+        assert!((m.volume-5.184).abs()<1e-9);
+        assert_eq!(curve(&doc,&source_id).unwrap(),&source);
+        let mut cold=KernelSessionV2::import_checkpoint_json("cold-wall",&doc.export_checkpoint_json().unwrap()).unwrap();
+        cold.execute_at(2,KernelCommandV2::Undo{}).unwrap();
+        assert!(cold.entity(&EntityIdV2("wall".into())).is_none());
+        cold.execute_at(3,KernelCommandV2::Redo{}).unwrap();
+        assert_eq!(imported_body(&cold,"wall"),body);
+        assert_eq!(curve(&cold,&source_id).unwrap(),&source);
+    }
+}
+
+#[test]
+fn interactive_elevated_circle_uses_native_support_plane_not_active_origin() {
+    let native=Plane{origin:Vec3::new(2.,4.,1.5),..Plane::xy()};
+    let mut doc=surface_session("elevated-circle",vec![circle("source",native,2.)]);
+    let feature=json!({"type":"extrude_curve","bodyId":"tube","profile":"source",
+        "frame":Plane::xy(),"distance":1.5,"bothSides":true,"sourcePlane":true});
+    let command=prepare_surface_feature(&doc,&feature.to_string()).unwrap();
+    doc.execute(command).unwrap();
+    let body=imported_body(&doc,"tube");
+    let m=tomo_nurbs::brep::v2::measure::volume_centroid(&body,1e-9).unwrap();
+    assert!((m.volume-12.*PI).abs()<1e-9);
+    assert!(m.centroid.distance(native.origin)<1e-9);
+}

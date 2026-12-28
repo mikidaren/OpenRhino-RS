@@ -23,7 +23,8 @@ export type KernelDocumentGraphDisplayV2 =
       layers:readonly Layer[];materials:readonly Material[];groups:readonly Group[];definitions:readonly Definition[];
       objects:readonly ObjectRow[];instances:readonly Instance[];definitionViews:readonly DefinitionView[]}>;
 
-const INVALID="invalidDocumentGraphProjection", ROW_LIMIT=4096, VIEW_LIMIT=256;
+// Match the native session_v2_document_graph display receipt budgets.
+const INVALID="invalidDocumentGraphProjection", ROW_LIMIT=8192, VIEW_LIMIT=4096;
 const rec=(x:unknown):x is Row=>x!==null&&typeof x==="object"&&!Array.isArray(x);
 const check=(b:unknown):void=>{if(!b)throw Error(INVALID);};
 const frozen=Object.freeze;

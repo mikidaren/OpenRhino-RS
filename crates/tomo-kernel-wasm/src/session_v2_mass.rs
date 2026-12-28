@@ -19,6 +19,18 @@ fn ordered_bounds(method: &str, b: measure::ExtremumBounds) -> Option<Value> {
 }
 
 pub(super) fn inspect(entity_id: &str, body: &BrepBodyV2) -> Value {
+    if tomo_nurbs::brep::v2::native_subd::candidate(body) {
+        let m=tomo_nurbs::brep::v2::native_subd::measure(body).ok();
+        // Numerical limit extrema are samples, not certified interval endpoints.
+        let closed=body.shells.first().is_some_and(|s|s.kind==ShellKind::Outer);
+        return json!({"op":"inspect_mass_properties","entityId":entity_id,
+           "volumeM3":m.filter(|_|closed).map(|m|m.volume),
+           "volumeMethod":if closed&&m.is_some(){"numeric_integral"}else{"unavailable"},
+           "areaM2":m.map(|m|json!({"method":"numeric_integral","value":m.area})).unwrap_or_else(||json!({"method":"unavailable"})),
+           "boundsM":m.map(|m|json!({"method":"numeric_integral","minLo":[m.bounds.min.x,m.bounds.min.y,m.bounds.min.z],
+               "minHi":[m.bounds.min.x,m.bounds.min.y,m.bounds.min.z],"maxLo":[m.bounds.max.x,m.bounds.max.y,m.bounds.max.z],
+               "maxHi":[m.bounds.max.x,m.bounds.max.y,m.bounds.max.z]}))});
+    }
     let solid = body.shells.iter().any(|s| s.kind == ShellKind::Outer)
         && !body.shells.iter().any(|s| s.kind == ShellKind::Open);
     let spline = body.faces.iter().any(|f| {

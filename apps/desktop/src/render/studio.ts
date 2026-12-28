@@ -1,3 +1,5 @@
+import { liveDetailGains, liveDetailMaps } from "../materials/liveDetail";
+import { watchFinishDetail } from "../materials/detailSettings";
 import { coefficients, neutral, type Atmosphere } from "./atmosphere";
 import * as T from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -7,8 +9,11 @@ import { cropped } from "./frame";
 import { Surfaces, type Source } from "./scene";
 
 interface GPU {
+  set_fixtures(rows: Float32Array): void;
+  finish_maps(pixels: Uint8Array): void;
+  finish_gains(gains: Uint8Array): void;
   grade(values: Float32Array): void;
-  upload(vertices: Float32Array, solid: number, tiles: Float32Array): void;
+  upload(vertices: Float32Array, solid: number, tiles: Float32Array, emission: Float32Array): void;
   environment(w: number, h: number, data: Uint8Array, atlas: Uint8Array): void;
   draw(w: number, h: number, params: Float32Array, moving: boolean, clay:boolean): void;
   free(): void;
@@ -20,7 +25,7 @@ interface Module {
 let loading: Promise<Module> | undefined;
 export async function start(canvas: HTMLCanvasElement) {
   const url = import.meta.env.BASE_URL + "tomo-render/tomo_render.js";
-  const mod = await (loading ??= import(/* @vite-ignore */ url).then(async (m: Module) => {
+  const moduleReady = (loading ??= import(/* @vite-ignore */ url).then(async (m: Module) => {
     await m.default();
     return m;
   }));
@@ -34,8 +39,12 @@ export async function start(canvas: HTMLCanvasElement) {
       } | null>;
     };
   };
-  const adapter = await web.gpu?.requestAdapter({ powerPreference: "high-performance" });
-  return mod.open(canvas, !!adapter && !(adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter));
+  const [mod, adapter, maps] = await Promise.all([
+    moduleReady, web.gpu?.requestAdapter({ powerPreference: "high-performance" }), liveDetailMaps(),
+  ]);
+  const gpu = await mod.open(canvas, !!adapter && !(adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter));
+  gpu.finish_maps(maps);
+  return gpu;
 }
 export type CameraSource = (preset?: PaneState["preset"]) => PaneState | undefined;
 export type Shot = {
@@ -157,11 +166,18 @@ export class Studio {
   current: T.Camera = this.output;
   previous = new T.Matrix4();
   private grading = coefficients(neutral, 1);
+  private fixtures: Float32Array = new Float32Array();
+  setFixtures(data: Float32Array) {
+    this.fixtures = data;
+    this.gpu.set_fixtures(data);
+    this.dirty = true;
+  }
   setAtmosphere(value: Atmosphere, metres: number) {
     this.grading = coefficients(value, metres);
     this.gpu.grade(this.grading);
     this.dirty = true;
   }
+  private readonly stopDetail: () => void;
   constructor(
     readonly canvas: HTMLCanvasElement,
     readonly gpu: GPU,
@@ -170,21 +186,29 @@ export class Studio {
     public atlas: Uint8Array,
   ) {
     this.gpu.grade(this.grading);
+    const syncDetail = () => {
+      this.gpu.finish_gains(liveDetailGains());
+      this.dirty = true;
+    };
+    syncDetail();
+    this.stopDetail = watchFinishDetail(syncDetail);
     this.camera.up.copy(z);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.addEventListener("start", () => (this.transition = undefined));
     this.fit();
     this.raf = requestAnimationFrame(this.frame);
   }
+  private emission = new Float32Array();
   private tiles: Float32Array = new Float32Array();
   private vertices: Float32Array = new Float32Array();
   private environment = { stride: 1, sky: new Uint8Array([78, 87, 98, 255]) };
   update(source: Source) {
     const empty = this.scene.bounds.isEmpty();
-    const { data, solid, tiles } = this.scene.build(source);
+    const { data, solid, tiles, emission } = this.scene.build(source);
     this.vertices = data;
     this.tiles = tiles;
-    this.gpu.upload(data, solid, tiles);
+    this.emission = emission;
+    this.gpu.upload(data, solid, tiles, emission);
     if (data.length) {
       this.radius = this.scene.bounds.getBoundingSphere(new T.Sphere()).radius || 1;
       this.scene.bounds.getCenter(this.center);
@@ -371,14 +395,20 @@ export class Studio {
     }
     this.dirty = !!exportWidth;
   }
-  pick(x: number, y: number) {
+  private pointerRay(x: number, y: number) {
     const rect = this.canvas.getBoundingClientRect(),
       ray = new T.Raycaster();
     ray.setFromCamera(
       new T.Vector2((2 * (x - rect.left)) / rect.width - 1, 1 - (2 * (y - rect.top)) / rect.height),
       this.current,
     );
-    return this.scene.pick(ray);
+    return ray;
+  }
+  pick(x: number, y: number) {
+    return this.scene.pick(this.pointerRay(x, y));
+  }
+  lightMount(x: number, y: number) {
+    return this.scene.lightMount(this.pointerRay(x, y));
   }
   private sunDirection() {
     const sun = new T.Vector3();
@@ -413,8 +443,10 @@ export class Studio {
       width,
       height,
       grading: this.grading,
+      fixtures: this.fixtures,
       vertices: this.vertices,
       tiles: this.tiles,
+      emission: this.emission,
       atlas: this.atlas,
       ...this.environment,
       url,
@@ -432,6 +464,7 @@ export class Studio {
     cancelAnimationFrame(this.raf);
     this.controls.dispose();
     this.scene.dispose();
+    this.stopDetail();
     this.gpu.free();
   }
 }

@@ -264,7 +264,7 @@ dependencies = [
 
 [[package]]
 name = "tomo-blueprint"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -277,7 +277,7 @@ dependencies = [
 
 [[package]]
 name = "tomo-cad"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "serde",
  "thiserror",
@@ -288,11 +288,11 @@ dependencies = [
 
 [[package]]
 name = "tomo-dxf-arc"
-version = "0.3.4"
+version = "0.3.5"
 
 [[package]]
 name = "tomo-geom"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -319,18 +319,19 @@ dependencies = [
 
 [[package]]
 name = "tomo-nurbs"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "serde",
  "serde_json",
  "sha2",
  "thiserror",
  "tomo-geom",
+ "tomo-subd",
 ]
 
 [[package]]
 name = "tomo-skp"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "openskp",
  "serde",
@@ -342,7 +343,7 @@ dependencies = [
 
 [[package]]
 name = "tomo-subd"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "serde",
  "thiserror",

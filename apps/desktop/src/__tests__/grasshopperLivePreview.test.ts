@@ -108,8 +108,15 @@ it("keeps an empty new graph empty without loading the catalogue or evaluator",a
   expect(runtime.evaluate).not.toHaveBeenCalled();
 });
 
+it("completes an intentionally muted exact Box without a native request or bakeable pins",async()=>{
+  const runtime=gate();
+  const muted=await runtime.run({...empty(),nodes:[node("solid.box",false),
+    {...node("input.float_slider"),id:"ordinary-parameter"}]});
+  expect(muted).toMatchObject({exactBlueprint:{complete:true,pins:[]},meshes:[],curves:[],diagnostics:[]});
+  expect(runtime.evaluate).not.toHaveBeenCalled();
+});
+
 it.each([
-  ["muted exact Box",node("solid.box",false)],
   ["unsupported standalone circle",node("curve.circle")],
   ["scalar-only slider",node("input.float_slider")],
   ["unknown plugin battery",node("gh.unmapped.synthetic")],

@@ -1,4 +1,4 @@
-import {createSplitResultPreviewV2,type SplitPreviewPortV2} from "./splitResultPreviewV2";
+import {createSplitResultPreviewV2,waitForPreviewDrawV2,type SplitPreviewPortV2} from "./splitResultPreviewV2";
 import {typedExactInputPointV2} from "./pathExactPointCommandsV2";
 import type {M2Command,M2Ghost} from "./m2ToolPortsV2";
 import {formatMeasurement,parseModelLength,type MeasurementUnit} from "../core/measurement";
@@ -12,7 +12,7 @@ export const isOrderedExactEdit=(name:string):name is Name=>["Join","Explode","S
 export const isOffsetPairCurveV2=(cache:KernelCurveRenderCacheV2|undefined)=>
   cache?.representation==="line"||cache?.representation==="conic_polyline";
 export type OffsetSourceV2="loose"|"bound"|"unsupported"|"unknown";
-export type EditHit=Readonly<{id:string;kind:"body"|"curve"|"point";owns():boolean;offsetSource?():OffsetSourceV2}>;
+export type EditHit=Readonly<{id:string;kind:"body"|"curve"|"point";owns():boolean;component?:Readonly<{kind:"edge"|"face";id:string}>;offsetSource?():OffsetSourceV2}>;
 type OffsetCap="flat"|"round";
 export type OffsetEdit={type:"curve_edit";edits:[{operation:"offset_picked";curve:string;chart:KernelDisplayPlacementV2;distance:number|null;both_sides?:true;corner?:"round";cap?:OffsetCap;pick:[number,number];output_prefix:string}]};
 type PairOutcome={kind:string;code?:string;message?:string};
@@ -356,21 +356,29 @@ export function createOrderedExactEditV2(p:Ports){
   async function commit(s:Draft,cmd:M2Command){
     if(s.busy)return;
     s.busy=true;
+    let presentation:typeof selectionPreview|undefined;
     if(s.name==="Extend"){
+      presentation=pickedPreview;
       const click=s.clicks[0],hover=pickedHover;
       // Down/up may resolve a different point than the rendered hover. Stage
       // the exact click before writing, with no second confirmation gesture.
       if(!hover||hover.hit.id!==click.hit.id||!samePoint(hover.world,click.world)||!hover.hit.owns())
         pickedPreview.show(s.lease,cmd,[],()=>live(s),true);
     }else if(s.name==="Offset"&&!s.both&&!s.cap){
+      presentation=singlePreview;
       singlePreview.confirm(s.lease,cmd,[],()=>live(s)&&s.mode===p.session());
     }else if(s.name==="Trim"){
+      presentation=pickedPreview;
       pickedPreview.confirm(s.lease,cmd,[],()=>live(s));
     }else if(s.name!=="Offset"){
+      presentation=selectionPreview;
       selectionPreview.confirm(s.lease,cmd,s.first.map(h=>h.kind==="body"?"body":"curve"),()=>live(s));
     }
     await flight;await selectionPreview.settled();await pickedPreview.settled();await singlePreview.settled();
-    await selectionPreview.presented();await pickedPreview.presented();await singlePreview.presented();
+    const frame=presentation?.frame();
+    if(frame&&!await waitForPreviewDrawV2(frame,()=>{
+      if(live(s))p.report("info",s.name+": bring the preview into view or press Esc.");
+    }))return;
     if(!live(s)){if(d===s){cancel(false);p.report("error",s.name+": input expired. No edit sent.");}return;}
     try{
       const r=await p.execute(s.lease,cmd);

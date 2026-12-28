@@ -15,8 +15,8 @@ export function assetFiles(w: Workspace, name: () => string) {
   return {
     getName: (asName?: string) => asName?.trim() || name(),
     packaged: () => {
-      const { textures, finishes } = w.usedResources();
-      return w.instances.length + textures.length + finishes.length > 0;
+      const { textures, finishes, responses, emission } = w.usedResources();
+      return w.instances.length + textures.length + finishes.length + responses.length + emission.length > 0;
     },
     download: (text: string, filename: string) =>
       downloadProject(w.resources(text) ?? text, filename),

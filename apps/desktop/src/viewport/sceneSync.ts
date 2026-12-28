@@ -1,5 +1,6 @@
 import {prepareSegmentIndex} from "./snapSegmentIndex";
 import {prepareSnapPointIndex} from "./snapPointIndex";
+import {registerCurvePickIndex} from "./curvePickSpatialIndex";
 import {appendExactSnapsV2} from "./exactInteractionV2";
 /* Pre-seeded verbatim UTF-8 scene-sync helpers from Viewport3D.tsx. */
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -25,6 +26,7 @@ import { buildSceneMesh, type MeshRecord } from "./materials";
 import type { CurveRecord } from "./materials";
 import type { CurveDisplayInput } from "./curveDisplayPrefix";
 import { certifyIdleCurveIds } from "./idleCurveSelection";
+import { perspectiveCadBatch } from "./perspectiveCadCurveBatch";
 import { buildSceneLightsGroup } from "./lights";
 import { buildCurvatureGraphOverlay, buildDirOverlay, buildNakedEdgeOverlay } from "./analysisModes";
 import { sketchUpTrayBackground } from "./sketchUpTrayAppearance";
@@ -115,6 +117,8 @@ export function syncModelGeometry(ctx: ViewportSceneSyncContext): void {
   previewOrbit.current = pass;
 
   const curveRecords = curvePlan.build();
+  const perspectiveBatch = perspectiveCadBatch(model);
+  perspectiveBatch.replace(curveRecords);
   const pickCurves = curveRecords.filter((record: CurveRecord) => !lockedCurves.has(record.id)).map((record: CurveRecord) => record.object);
 
   if (faceMask.current) cancelFaceDrag();
@@ -129,6 +133,7 @@ export function syncModelGeometry(ctx: ViewportSceneSyncContext): void {
     !result?.curves.length && !extraCurves.length;
   curveRecordsRef.current = curveRecords;
   pickCurvesRef.current = pickCurves;
+  registerCurvePickIndex(pickCurves, pickCurvesRef);
   updateMeshSelection.current = selectionUpdater(records);
   if(CAD_DISPLAY_PILOT&&pilotSlot&&pilotSlot.state!=="retired"&&idleCurveIds&&idleCurveIds.size>=512&&standaloneScene&&
       !hiddenCurves.size&&!lockedCurves.size&&!exactOrigins&&!gumballDraggingRef.current&&!gumballSnapshotRef.current){
@@ -138,6 +143,7 @@ export function syncModelGeometry(ctx: ViewportSceneSyncContext): void {
   const paintCurveSelection = selectionUpdater(curveRecords);
   updateCurveSelection.current = (ids: readonly string[]) => {
     paintCurveSelection(ids);
+    perspectiveBatch.selectionChanged(ids);
     if(CAD_DISPLAY_PILOT&&pilotSlot&&pilotSlot.state!=="retired"){
       pilotSlot.selection=ids;
       pilotSlot.pilot?.curves.applySelection(ids);

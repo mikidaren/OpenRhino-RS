@@ -25,6 +25,7 @@ import type {
   Wire,
 } from "../../types/blueprint";
 import { buildCatalog, bv, fv, iv, sv, vecPin } from "./catalog";
+import { resolveGhRelaySources } from "./ghRelayResolution";
 import {
   dagHierarchicalLayout,
   estimateNodeHeightForLayout,
@@ -36,6 +37,13 @@ const GH_EVENT_KIND = "event.on_build";
 const GH_VIEWPORT_KIND = "output.viewport";
 const GH_CURVE_PREVIEW_KIND = "output.curve_preview";
 const GH_LINE_PARAMETER_GUID = "8529dbdf-9b6f-42e9-8e1f-c7a2bde56a70";
+const GH_RELAY_GUID = "b6236720-8d88-4289-93c3-ac4c99f9b97b";
+const GH_SLIDER_GUID = "57da07bd-ecab-415d-9d86-af36d7073abc";
+const GH_NUMBER_PARAM_GUID = "3e8ca6be-fda8-4aaf-b5c0-3c54c8bb7312";
+const GH_RANGE_GUID = "9445ca40-cc73-4861-a455-146308676855";
+const GH_PANEL_GUID = "59e0b89a-e487-49f8-bab8-b5bab16be14c";
+const GH_UNIT_Z_GUID = "9103c240-a6a9-4223-9b42-dbd19bf38e2b";
+const GH_SPHERE_GUID = "dabc854d-f50e-408a-b001-d043c7de151d";
 
 /** Structurally identical to BlueprintCanvas' BlueprintCommentGroup. */
 export interface GhImportCommentGroup {
@@ -140,7 +148,7 @@ export const GH_COMPONENT_MAP: Readonly<Record<string, string>> = {
   Sweep1: "nurbs.sweep1",
   Sweep: "nurbs.sweep1",
   Sweep2: "nurbs.sweep2",
-  Loft: "list.loft_curve_list",
+  Loft: "nurbs.loft",
   LoftCurveList: "list.loft_curve_list",
   // Transforms. Every entry below is only a *candidate*: chooseKind()
   // re-checks the component's serialized input ports against the catalog
@@ -652,6 +660,21 @@ function directionFromContext(
 
 function sourcesFromElement(node: XNode, items: Map<string, string[]>): string[] {
   const out: string[] = [];
+  const indexed: Array<{ index: number; guid: string }> = [];
+  const collectIndexed = (el: XNode) => {
+    for (const child of el.children) {
+      if (child.tag.toLowerCase() === "item" && normKey(getAttrCI(child, ["name"]) ?? "") === "source") {
+        const raw = getAttrCI(child, ["index"]);
+        const [guid] = parseGuidList(textContent(child));
+        if (guid && raw !== undefined && /^\d+$/.test(raw)) indexed.push({ index: Number(raw), guid });
+      } else if (!isParamElement(child)) {
+        collectIndexed(child);
+      }
+    }
+  };
+  collectIndexed(node);
+  indexed.sort((a, b) => a.index - b.index);
+  for (const item of indexed) out.push(item.guid);
   const lookup = itemLookup(items);
   for (const alias of ["Source", "Sources", "SourceGuid", "SourceGuids", "SourceID", "From", "WireSource"]) {
     const single = lookup.get(normKey(alias));
@@ -1190,6 +1213,15 @@ function chooseKind(
   obj: GhObjectInfo,
   upstream?: GhUpstreamLiteralResolver,
 ): { kind: string; mapped: boolean; reason?: string } {
+  const component = obj.componentGuid.toLowerCase();
+  if (component === GH_UNIT_Z_GUID) return { kind: "math.make_vec3", mapped: true };
+  if (component === GH_RANGE_GUID) return { kind: "list.range", mapped: true };
+  if (component === GH_PANEL_GUID) return { kind: GH_UNMAPPED_KIND, mapped: false };
+  if (component === GH_NUMBER_PARAM_GUID) return {
+    kind: GH_UNMAPPED_KIND,
+    mapped: false,
+    reason: "The original Number values and wires were kept. Native Number parameter evaluation is not yet supported",
+  };
   const nick = obj.nickName.trim();
   if (nick && GH_NICKNAME_MAP[nick]) return { kind: GH_NICKNAME_MAP[nick], mapped: true };
   const typeLast = lastTypeSegment(obj.typeName);
@@ -1803,7 +1835,15 @@ function buildMappedParams(
     case "solid.cone":
       setVec("base", planeOrigin);
       break;
-    case "solid.sphere":
+    case "solid.sphere": {
+      if (obj.componentGuid.toLowerCase() === GH_SPHERE_GUID) {
+        const base = findParamByNames(obj, ["Base", "B"]);
+        if (!base?.sources.length) setVec("center", vecFromObj(obj, ["Base", "B"]) ?? planeOrigin);
+      } else {
+        setVec("center", planeOrigin);
+      }
+      break;
+    }
     case "solid.torus":
       setVec("center", planeOrigin);
       break;
@@ -2132,11 +2172,278 @@ function findDocumentName(root: XNode): { name?: string; description?: string } 
 
 interface WireCandidate {
   sourceGuid: string;
+  relayGuid?: string;
+  relaySourceIndex?: number;
   targetGuid: string;
   targetParam?: GhParamInfo;
   sourceParam?: GhParamInfo;
   sourceIndex?: number;
   targetIndex?: number;
+}
+
+function readWireCandidates(root: XNode, componentObjects: readonly GhObjectInfo[]): WireCandidate[] {
+  const candidates: WireCandidate[] = [];
+  for (const obj of componentObjects) {
+    if (!obj.instanceGuid) continue;
+    for (const param of obj.params) {
+      if (param.direction === "Output") continue;
+      for (const sourceGuid of param.sources) {
+        candidates.push({
+          sourceGuid,
+          targetGuid: obj.instanceGuid,
+          targetParam: param,
+        });
+      }
+    }
+  }
+  const wireElements: XNode[] = [];
+  const collectWires = (node: XNode) => {
+    for (const child of node.children) {
+      const tag = child.tag.toLowerCase();
+      if (tag === "wire" || tag === "connection" || tag === "link") {
+        wireElements.push(child);
+        continue;
+      }
+      if (isGroupElementTag(child.tag)) continue;
+      collectWires(child);
+    }
+  };
+  collectWires(root);
+  for (const el of wireElements) {
+    const items = collectItems(el, { skipParams: false, skipNestedObjects: false });
+    const lookup = itemLookup(items);
+    const fromGuid =
+      getAttrCI(el, ["From", "Source", "SourceGuid", "FromGuid", "Origin"]) ??
+      getNamedValue(lookup, ["From", "Source", "SourceGuid", "FromGuid"]);
+    const toGuid =
+      getAttrCI(el, ["To", "Target", "TargetGuid", "ToGuid", "Destination"]) ??
+      getNamedValue(lookup, ["To", "Target", "TargetGuid", "ToGuid"]);
+    if (!fromGuid && !toGuid) continue;
+    candidates.push({
+      sourceGuid: cleanGuid(fromGuid ?? ""),
+      targetGuid: cleanGuid(toGuid ?? ""),
+      sourceIndex: parseFirstNumber(
+        getAttrCI(el, ["SourceIndex", "FromIndex", "OutputIndex"]) ??
+          getNamedValue(lookup, ["SourceIndex", "FromIndex"]),
+      ),
+      targetIndex: parseFirstNumber(
+        getAttrCI(el, ["TargetIndex", "ToIndex", "InputIndex"]) ??
+          getNamedValue(lookup, ["TargetIndex", "ToIndex"]),
+      ),
+    });
+  }
+
+  return candidates;
+}
+
+function isPlainGhRelay(obj: GhObjectInfo): boolean {
+  if (obj.componentGuid.toLowerCase() !== GH_RELAY_GUID) return false;
+  const mapping = normKey(getNamedValue(obj.lookup, ["DataMapping", "Mapping"]) ?? "");
+  if (mapping && mapping !== "0" && mapping !== "none") return false;
+  if (["Reverse", "Simplify", "Flatten", "Graft"].some(k => {
+    const value = obj.lookup.get(normKey(k));
+    return value !== undefined && parseBoolText(value) !== false;
+  })) return false;
+  const pending = [obj.element];
+  while (pending.length) {
+    const node = pending.pop()!;
+    if (normKey(getAttrCI(node, ["name"]) ?? node.tag) === "persistentdata" &&
+        node.children.some(child => normKey(getAttrCI(child, ["name"]) ?? child.tag) !== "count" ||
+          Number(child.text) !== 0)) return false;
+    pending.push(...node.children);
+  }
+  return true;
+}
+
+function nativeLoftInput(param: GhParamInfo | undefined, index?: number): "curves" | "options" | undefined {
+  if (!param) return index !== undefined && index === 1 ? "options" : index === undefined || index === 0 ? "curves" : undefined;
+  const names = [normKey(param.name), normKey(param.nickName)];
+  if (names.some(n => n === "options" || n === "loftoptions" || n === "o")) return "options";
+  if (names.some(n => n === "curves" || n === "sectioncurves" || n === "curve" || n === "c")) return "curves";
+  return undefined;
+}
+
+function nativeSphereInput(param: GhParamInfo | undefined, index?: number): "center" | "radius" | undefined {
+  if (!param) return index === 0 ? "center" : index === 1 ? "radius" : undefined;
+  const names = [normKey(param.name), normKey(param.nickName)];
+  if (names.some(name => name === "base" || name === "b")) return "center";
+  if (names.some(name => name === "radius" || name === "r")) return "radius";
+  return undefined;
+}
+
+function nativeRangeInput(param: GhParamInfo | undefined, index?: number): "domain" | "count" | undefined {
+  if (!param) return index === 0 ? "domain" : index === 1 ? "count" : undefined;
+  if (param.direction === "Output") return undefined;
+  const keys = [normKey(param.name), normKey(param.nickName)];
+  if (keys.some(key => ["domain", "interval", "range", "d", "r"].includes(key))) return "domain";
+  if (keys.some(key => ["steps", "stepcount", "number", "n", "count"].includes(key))) return "count";
+  return undefined;
+}
+
+function nativeUnitZInput(param: GhParamInfo | undefined, index?: number): boolean {
+  return param
+    ? [normKey(param.name), normKey(param.nickName)].some(name => name === "factor" || name === "f")
+    : index === undefined || index === 0;
+}
+
+function ghArchiveLabel(node: XNode): string {
+  return normKey(getAttrCI(node, ["name"]) ?? node.tag);
+}
+
+function ghPersistentData(root: XNode): XNode | undefined {
+  const pending = [root];
+  while (pending.length) {
+    const node = pending.pop()!;
+    if (ghArchiveLabel(node) === "persistentdata") return node;
+    pending.push(...node.children);
+  }
+  return undefined;
+}
+
+// GH_IO wraps children in XML <chunks>/<items>; binary has the same
+// ordered entries directly. Count datum records, not their component fields.
+function ghDataHasMultipleValues(tree: XNode): boolean {
+  const entries = (node: XNode): XNode[] => node.children.flatMap(child =>
+    ["chunks", "items"].includes(child.tag.toLowerCase()) ? entries(child) : [child]);
+  const countValues = (node: XNode) => entries(node).filter(child =>
+    ghArchiveLabel(child) === "item" || (child.tag.toLowerCase() === "item" &&
+      ["plane", "coordinate", "value", "point", "number"].includes(ghArchiveLabel(child)))).length;
+  const branches = entries(tree).filter(child => ghArchiveLabel(child) === "branch");
+  if (!branches.length) return countValues(tree) > 1;
+  let count = 0;
+  for (const branch of branches) {
+    const declared = entries(branch).find(child => ghArchiveLabel(child) === "count");
+    count += Math.max(declared ? Number(textContent(declared)) || 0 : 0, countValues(branch));
+    if (count > 1) return true;
+  }
+  return false;
+}
+
+function ghSingleNumber(raw: string | undefined): number | undefined {
+  const text = raw?.trim();
+  if (!text || !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) return undefined;
+  const value = Number(text);
+  return Number.isFinite(value) ? value : undefined;
+}
+
+const GH_NATIVE_LOFT_GUID = "a7a41d0a-2188-4f7a-82cc-1a2c4e4ec850";
+
+type GhWireOwner = { obj: GhObjectInfo; param: GhParamInfo };
+
+function hasGhTreeModifiers(items: Map<string, string[]>): boolean {
+  const lookup = itemLookup(items);
+  const mapping = normKey(getNamedValue(lookup, ["DataMapping", "Mapping"]) ?? "");
+  // Flat/no mapping are equivalent for the one-branch inputs accepted here.
+  // A graft or several authored branch paths must never become one loft.
+  return !!(mapping && !["0", "1", "none", "flatten", "flat"].includes(mapping)) ||
+    parseBoolText(lookup.get("graft")) === true ||
+    (items.get("Path")?.length ?? 0) > 1;
+}
+
+function hasMultiItemGhData(element: XNode): boolean {
+  const stack = [element];
+  while (stack.length) {
+    const node = stack.pop()!;
+    const label = normKey(getAttrCI(node, ["name"]) ?? node.tag);
+    if (label === "branch") {
+      const items = itemLookup(collectItems(node, { skipParams: true, skipNestedObjects: true }));
+      if ((parseFirstNumber(items.get("count")) ?? 0) > 1) return true;
+    }
+    stack.push(...node.children);
+  }
+  return false;
+}
+
+const flatListPinTypes = new Set<PinType>(["FloatList", "Vec3List", "CurveList", "GeometryList"]);
+
+function nativeLoftUnsupported(
+  loft: GhObjectInfo,
+  incoming: ReadonlyMap<GhObjectInfo, WireCandidate[]>,
+  objectByGuid: ReadonlyMap<string, GhObjectInfo>,
+  paramOwnerByGuid: ReadonlyMap<string, GhWireOwner>,
+  specByKind: ReadonlyMap<string, NodeSpec>,
+  upstreamLiterals: GhUpstreamLiteralResolver,
+): string | undefined {
+  const guid = loft.componentGuid || cleanGuid(getNamedValue(loft.lookup, ["GUID"]) ?? "");
+  if (guid && guid.toLowerCase() !== GH_NATIVE_LOFT_GUID)
+    return "This is not the stock Grasshopper Loft component.";
+
+  const inputs = pinListsFor(loft).inputs;
+  const options = inputs.find(p => nativeLoftInput(p) === "options");
+  const loftWires = incoming.get(loft) ?? [];
+  if (loftWires.some(w => nativeLoftInput(
+    w.targetParam ?? paramOwnerByGuid.get(cleanGuid(w.targetGuid).toLowerCase())?.param, w.targetIndex,
+  ) === "options")) return "Live Loft Options are preserved but not yet evaluated.";
+  const values = itemLookup(options?.items ?? new Map());
+  const flag = (name: string) => values.has(name) && parseBoolText(values.get(name)) !== false;
+  const choice = (name: string) => values.has(name) && values.get(name)?.trim() !== "0";
+  // McNeel LoftType.Normal uses chord-length stations; the native
+  // interpolant uses uniform stations. They coincide for two sections.
+  // https://developer.rhino3d.com/api/rhinocommon/type/rhino.geometry.lofttype/
+  const mode = (values.get("lofttype") ?? values.get("value") ?? "0").trim().toLowerCase();
+  const uniform = mode === "5" || mode === "uniform";
+  if ((!uniform && !["0","normal","default"].includes(mode)) ||
+      flag("adjust") || flag("closed") || choice("loftends") || choice("loftsimp"))
+    return "This Loft uses non-default options not represented by the native open loft.";
+  const sections = new Set(loftWires.map(w=>cleanGuid(w.relayGuid ?? w.sourceGuid).toLowerCase()));
+  if (!uniform && sections.size > 2)
+    return "Normal Loft with more than two sections needs Grasshopper chord-length stations; it was not replaced by a uniform loft.";
+
+  const curves = inputs.find(p => nativeLoftInput(p) === "curves");
+  const mapping = normKey(getNamedValue(itemLookup(curves?.items ?? new Map()), ["DataMapping", "Mapping"]) ?? "");
+  if (mapping !== "1" && mapping !== "flatten" && mapping !== "flat") {
+    const paths = new Set<string>();
+    for (const w of incoming.get(loft) ?? []) {
+      const source = paramOwnerByGuid.get(cleanGuid(w.sourceGuid).toLowerCase())?.param;
+      for (const path of source?.items.get("Path") ?? []) paths.add(path);
+    }
+    if (paths.size > 1)
+      return "The Loft sources author different Grasshopper branch paths; they were not flattened.";
+  }
+
+  const visited = new Set<GhObjectInfo>();
+  const pending = [loft];
+  while (pending.length) {
+    const obj = pending.pop()!;
+    if (visited.has(obj)) continue;
+    visited.add(obj);
+    if (hasGhTreeModifiers(obj.items) || obj.params.some(p => hasGhTreeModifiers(p.items)))
+      return "Grasshopper grafted or multi-branch Loft data is preserved, not flattened into one surface.";
+    const upstreamWires = incoming.get(obj) ?? [];
+    if (obj !== loft) {
+      const mapped = chooseKind(obj, upstreamLiterals);
+      const spec = mapped.mapped ? specByKind.get(mapped.kind) : undefined;
+      // Absence of an explicit graft does not make a dynamically produced
+      // tree or list one branch. Only the scalar chain (one item per wire)
+      // and a known ordered native collector are convertible here.
+      if (!spec || (!uniform && mapped.kind === "list.collect_curves") || (mapped.kind !== "list.collect_curves" &&
+          ([...spec.inputs, ...spec.outputs].some(p => flatListPinTypes.has(p.pin_type)) ||
+            hasMultiItemGhData(obj.element)))) {
+        return "The Loft has an upstream list or unknown Grasshopper data shape. Its section wires were preserved without flattening.";
+      }
+      const used = new Map<string, string>();
+      for (const w of upstreamWires) {
+        const target = w.targetParam ?? paramOwnerByGuid.get(cleanGuid(w.targetGuid).toLowerCase())?.param;
+        const slot = target?.guid || target?.name || String(w.targetIndex ?? 0);
+        const source = cleanGuid(w.sourceGuid).toLowerCase();
+        if (used.has(slot) && used.get(slot) !== source) {
+          return "A scalar Loft dependency receives several items; the Grasshopper matching paths were preserved without flattening.";
+        }
+        used.set(slot, source);
+      }
+      if (mapped.kind === "curve.line" && obj.items.has("Line")) {
+        const {start, end}=buildMappedParams(obj, mapped.kind, spec);
+        if (!start || !end) return "An internalized Line is not represented by editable start and end values.";
+      }
+    }
+    for (const w of upstreamWires) {
+      const source = cleanGuid(w.sourceGuid).toLowerCase();
+      const upstream = paramOwnerByGuid.get(source)?.obj ?? objectByGuid.get(source);
+      if (!upstream) return "A Loft dependency is missing. Its other sections were not combined into a partial surface.";
+      pending.push(upstream);
+    }
+  }
+  return undefined;
 }
 
 function buildGraphFromRoot(
@@ -2175,6 +2482,48 @@ function buildGraphFromRoot(
     }
   }
 
+  const authoredWires = readWireCandidates(root, componentObjects);
+  const knownSources = new Set(componentObjects.map(obj => obj.instanceGuid.toLowerCase()).filter(Boolean));
+  for (const [id, owner] of paramOwnerByGuid) {
+    if (owner.param.direction !== "Input") knownSources.add(id);
+  }
+  const relayRoots = resolveGhRelaySources(authoredWires,
+    new Set(componentObjects.filter(isPlainGhRelay).map(obj => obj.instanceGuid.toLowerCase()).filter(Boolean)),
+    knownSources, id => {
+      const owner = paramOwnerByGuid.get(id);
+      const obj = owner?.obj ?? objectByGuid.get(id);
+      if (!obj || owner?.param.direction === "Input") return false;
+      const outputs = pinListsFor(obj).outputs;
+      // A stock slider is itself the serialized output: no child port.
+      if (outputs.length !== 1 && !(outputs.length === 0 &&
+          obj.componentGuid.toLowerCase() === GH_SLIDER_GUID)) return false;
+      if (owner && outputs[0] !== owner.param) return false;
+      if (obj.componentGuid.toLowerCase() === GH_NUMBER_PARAM_GUID) return outputs.length === 1;
+      const { kind, mapped } = chooseKind(obj);
+      return mapped && specByKind.get(kind)?.outputs.filter(pin => pin.pin_type !== "Exec").length === 1;
+    });
+  const candidates = authoredWires.flatMap(wire => {
+    if (relayRoots.has(wire.targetGuid.toLowerCase())) return [];
+    const source = relayRoots.get(wire.sourceGuid.toLowerCase());
+    return [source ? {
+      ...wire,
+      relayGuid: wire.sourceGuid.toLowerCase(),
+      relaySourceIndex: wire.sourceIndex,
+      sourceGuid: source.sourceGuid,
+      sourceIndex: source.sourceIndex,
+      sourceParam: source.sourceParam,
+    } : wire];
+  });
+  const incoming = new Map<GhObjectInfo, WireCandidate[]>();
+  for (const w of candidates) {
+    const key = cleanGuid(w.targetGuid).toLowerCase();
+    const target = paramOwnerByGuid.get(key)?.obj ?? objectByGuid.get(key);
+    if (!target) continue;
+    const rows = incoming.get(target) ?? [];
+    rows.push(w);
+    incoming.set(target, rows);
+  }
+
   // Literal-value resolver for wired params whose source is a baked
   // Grasshopper parameter (slider / number / vector / plane object).
   // Used by the transform port gate to tell whether a wired Axis or
@@ -2182,7 +2531,8 @@ function buildGraphFromRoot(
   const upstreamLiterals: GhUpstreamLiteralResolver = {
     scalarOf(param) {
       for (const sourceGuid of param.sources) {
-        const owner = paramOwnerByGuid.get(cleanGuid(sourceGuid).toLowerCase());
+        const key = cleanGuid(sourceGuid).toLowerCase();
+        const owner = paramOwnerByGuid.get(relayRoots.get(key)?.sourceGuid.toLowerCase() ?? key);
         if (!owner) continue;
         const text =
           getItemOrParam(owner.obj, ["Value", "Amount", "Current", "State"]) ??
@@ -2194,7 +2544,8 @@ function buildGraphFromRoot(
     },
     vecOf(param) {
       for (const sourceGuid of param.sources) {
-        const owner = paramOwnerByGuid.get(cleanGuid(sourceGuid).toLowerCase());
+        const key = cleanGuid(sourceGuid).toLowerCase();
+        const owner = paramOwnerByGuid.get(relayRoots.get(key)?.sourceGuid.toLowerCase() ?? key);
         if (!owner) continue;
         const v =
           vecFromObj(owner.obj, ["Value", "Vector", "Point", "Center", "Origin"]) ??
@@ -2215,8 +2566,60 @@ function buildGraphFromRoot(
   let mappedCount = 0;
   let unmappedCount = 0;
 
+  const hasLiveInput = (
+    obj: GhObjectInfo, matches: (param: GhParamInfo | undefined, index?: number) => boolean,
+  ) => (incoming.get(obj) ?? []).some(wire => {
+    const source = wire.sourceGuid.toLowerCase();
+    const owner = paramOwnerByGuid.get(wire.targetGuid.toLowerCase());
+    return knownSources.has(source) && (paramOwnerByGuid.get(source)?.obj ?? objectByGuid.get(source)) !== obj &&
+      matches(wire.targetParam ?? owner?.param, wire.targetIndex);
+  });
+
   for (const obj of componentObjects) {
-    const { kind, mapped, reason } = chooseKind(obj, upstreamLiterals);
+    if (relayRoots.has(obj.instanceGuid.toLowerCase())) continue;
+    const selected = chooseKind(obj, upstreamLiterals);
+    const component = obj.componentGuid.toLowerCase();
+    const nativeSphere = selected.kind === "solid.sphere" && component === GH_SPHERE_GUID;
+    const liveBase = nativeSphere && hasLiveInput(obj, (param, index) => nativeSphereInput(param, index) === "center");
+    const base = nativeSphere ? pinListsFor(obj).inputs.find(param => nativeSphereInput(param) === "center") : undefined;
+    const baseTree = base && ghPersistentData(base.element);
+    const multiBase = baseTree && ghDataHasMultipleValues(baseTree) ? baseTree : undefined;
+
+    const unitZ = component === GH_UNIT_Z_GUID;
+    const factor = unitZ ? pinListsFor(obj).inputs.find(param => nativeUnitZInput(param)) : undefined;
+    const factorTree = factor && ghPersistentData(factor.element);
+    const factorRaw = factor && paramScalarText(factor);
+    const z = ghSingleNumber(factorRaw);
+    const multiFactor = !!factorTree && ghDataHasMultipleValues(factorTree);
+    const unsupportedFactor = unitZ && !hasLiveInput(obj, nativeUnitZInput) &&
+      (multiFactor || ((factorTree || factorRaw !== undefined) && z === undefined));
+    const transformPorts = TRANSFORM_TARGET_PINS[selected.kind];
+    const unmappedNumberInput = transformPorts && (incoming.get(obj) ?? []).some(wire => {
+      const source = wire.sourceGuid.toLowerCase();
+      const producer = paramOwnerByGuid.get(source)?.obj ?? objectByGuid.get(source);
+      if (producer?.componentGuid.toLowerCase() !== GH_NUMBER_PARAM_GUID) return false;
+      const param = wire.targetParam ?? paramOwnerByGuid.get(wire.targetGuid.toLowerCase())?.param ??
+        (wire.targetIndex === undefined ? undefined : pinListsFor(obj).inputs[wire.targetIndex]);
+      return param && [normKey(param.name), normKey(param.nickName)].some(name => transformPorts[name] === null);
+    });
+    const rangeDomainWires = component === GH_RANGE_GUID && selected.kind === "list.range"
+      ? (incoming.get(obj) ?? []).filter(wire =>
+          nativeRangeInput(wire.targetParam ?? paramOwnerByGuid.get(wire.targetGuid.toLowerCase())?.param,
+            wire.targetIndex) === "domain")
+      : [];
+    const refusal = rangeDomainWires.length
+      ? "A connected Grasshopper Range Domain is not yet evaluated. Its original source was kept instead of using the inactive default"
+      : unmappedNumberInput
+      ? "The connected Number input has no native transform port. The original connection was kept"
+      : multiBase && !liveBase
+      ? "Multiple Grasshopper Sphere Base values are not yet supported for exact preview or Bake. Original branches were kept; no single sphere was substituted"
+      : unsupportedFactor
+        ? "Grasshopper Unit Z requires one numeric Factor for exact evaluation. The authored values were kept"
+        : selected.kind === "nurbs.loft"
+          ? nativeLoftUnsupported(obj, incoming, objectByGuid, paramOwnerByGuid, specByKind, upstreamLiterals)
+          : undefined;
+    const { kind, mapped, reason } = refusal
+      ? {kind: GH_UNMAPPED_KIND, mapped: false, reason: refusal} : selected;
     const guidKey = cleanGuid(obj.instanceGuid).toLowerCase();
     let nodeId = sanitizeNodeId(obj.instanceGuid, `gh_obj_${obj.index + 1}`);
     if (guidKey && nodeIdByGuid.has(guidKey)) {
@@ -2232,7 +2635,51 @@ function buildGraphFromRoot(
     if (guidKey) nodeIdByGuid.set(guidKey, nodeId);
 
     const spec = mapped ? specByKind.get(kind) : undefined;
-    const params = mapped ? buildMappedParams(obj, kind, spec) : buildUnmappedParams(obj);
+    const params = mapped ? unitZ ? {} : buildMappedParams(obj, kind, spec) : buildUnmappedParams(obj);
+    if (liveBase) delete params.center;
+    if (unitZ && mapped && !multiFactor) {
+      if (z !== undefined) params.z = fv(z);
+      else if (!factorTree && factorRaw === undefined) params.z = fv(1);
+    }
+    if (factorTree && (multiFactor || z === undefined)) {
+      delete params.factor;
+      params.gh_factor_persistent = sv(JSON.stringify(factorTree));
+    }
+    if (rangeDomainWires.length) {
+      const domain = pinListsFor(obj).inputs.find(param => nativeRangeInput(param) === "domain");
+      const original = domain && ghPersistentData(domain.element);
+      if (original) {
+        delete params.domain;
+        params.gh_range_domain_persistent = sv(JSON.stringify(original));
+      }
+      // Keep authored endpoints even for a source whose object is missing.
+      params.gh_range_domain_sources = sv(JSON.stringify(rangeDomainWires.map(wire => ({
+        guid: wire.relayGuid ?? wire.sourceGuid, port: wire.relayGuid ? wire.relaySourceIndex : wire.sourceIndex,
+      }))));
+    }
+    if (component === GH_NUMBER_PARAM_GUID) {
+      const original = ghPersistentData(obj.element);
+      if (original) {
+        // Generic unmapped summaries only capture the first "number".
+        // Preserve the complete ordered GH tree, including empty branches.
+        delete params.number;
+        params.gh_number_persistent = sv(JSON.stringify(original));
+      }
+    }
+    if (component === GH_PANEL_GUID) {
+      // A Panel is authored text, even if it looks numeric. Keep exact text
+      // (and any stored tree), without truncating it to the generic summary.
+      const text = findItemElement(obj.element, ["UserText"], { skipParams: true, skipNestedObjects: true });
+      if (text) params.user_text = sv(textContent(text));
+      const panelTree = ghPersistentData(obj.element);
+      if (panelTree) params.gh_panel_persistent = sv(JSON.stringify(panelTree));
+    }
+    if (multiBase) {
+      // Keep the entire parsed tree for round trips, not the generic
+      // unmapped summary (which only captures the first scalar).
+      delete params.base;
+      params.gh_base_persistent = sv(JSON.stringify(multiBase));
+    }
     // A standalone GH Curve may contain only a Rhino document reference.
     // Never let either evaluator substitute the catalog's sample polyline.
     if (kind === "curve.polyline" && !params.points_json) {
@@ -2289,6 +2736,11 @@ function buildGraphFromRoot(
         const pinId = uniquePinId(p.name || p.nickName, usedIn, `in_${i}`);
         inputs.set(pinId, pinId);
       });
+      // Standalone GH Number stores no separate input parameter. An
+      // archive-level Wire can supply its source instead of a Source item.
+      if (component === GH_NUMBER_PARAM_GUID && inputs.size === 0 && incoming.has(obj)) {
+        inputs.set("number", "number");
+      }
       lists.outputs.forEach((p, i) => {
         const pinId = uniquePinId(p.name || p.nickName, usedOut, `out_${i}`);
         outputs.set(pinId, pinId);
@@ -2304,61 +2756,10 @@ function buildGraphFromRoot(
     return nodeId ? { obj, nodeId } : undefined;
   };
 
-  // Collect wire candidates from param Sources + definition-level Wire elements.
-  const candidates: WireCandidate[] = [];
-  for (const obj of componentObjects) {
-    const targetNodeId = nodeIdByGuid.get(cleanGuid(obj.instanceGuid).toLowerCase());
-    if (!targetNodeId) continue;
-    for (const param of obj.params) {
-      if (param.direction === "Output") continue;
-      for (const sourceGuid of param.sources) {
-        candidates.push({
-          sourceGuid,
-          targetGuid: obj.instanceGuid,
-          targetParam: param,
-        });
-      }
-    }
-  }
-  const wireElements: XNode[] = [];
-  const collectWires = (node: XNode) => {
-    for (const child of node.children) {
-      const tag = child.tag.toLowerCase();
-      if (tag === "wire" || tag === "connection" || tag === "link") {
-        wireElements.push(child);
-        continue;
-      }
-      if (isGroupElementTag(child.tag)) continue;
-      collectWires(child);
-    }
-  };
-  collectWires(root);
-  for (const el of wireElements) {
-    const items = collectItems(el, { skipParams: false, skipNestedObjects: false });
-    const lookup = itemLookup(items);
-    const fromGuid =
-      getAttrCI(el, ["From", "Source", "SourceGuid", "FromGuid", "Origin"]) ??
-      getNamedValue(lookup, ["From", "Source", "SourceGuid", "FromGuid"]);
-    const toGuid =
-      getAttrCI(el, ["To", "Target", "TargetGuid", "ToGuid", "Destination"]) ??
-      getNamedValue(lookup, ["To", "Target", "TargetGuid", "ToGuid"]);
-    if (!fromGuid && !toGuid) continue;
-    candidates.push({
-      sourceGuid: cleanGuid(fromGuid ?? ""),
-      targetGuid: cleanGuid(toGuid ?? ""),
-      sourceIndex: parseFirstNumber(
-        getAttrCI(el, ["SourceIndex", "FromIndex", "OutputIndex"]) ??
-          getNamedValue(lookup, ["SourceIndex", "FromIndex"]),
-      ),
-      targetIndex: parseFirstNumber(
-        getAttrCI(el, ["TargetIndex", "ToIndex", "InputIndex"]) ??
-          getNamedValue(lookup, ["TargetIndex", "ToIndex"]),
-      ),
-    });
-  }
-
   const wires: Wire[] = [];
   const wireKeys = new Set<string>();
+  type SectionSource = { node: string; port: string; list: boolean; relayGuid?: string };
+  const loftInputs = new Map<string, SectionSource[]>();
   let wireSeq = 0;
 
   const resolveSourcePin = (
@@ -2407,21 +2808,19 @@ function buildGraphFromRoot(
     targetNodeId: string,
     targetParam: GhParamInfo | undefined,
     targetIndex: number | undefined,
+    targetComponent: string | undefined,
   ): string | undefined => {
     const kind = kindByNodeId.get(targetNodeId) ?? "";
     const spec = specByKind.get(kind);
     const lists = pinListsByNodeId.get(targetNodeId);
     if (spec) {
       const inputs = spec.inputs.filter((p) => p.pin_type !== "Exec");
-      if (kind === "list.range") {
-        // Grasshopper Range inputs are Domain and Steps, not Start/End/Count.
-        // A live interval has no equivalent in the flat Blueprint pin model.
-        const keys = targetParam ? [normKey(targetParam.name), normKey(targetParam.nickName)] : [];
-        if (keys.some(key => ["domain", "interval", "range", "d", "r"].includes(key))) return undefined;
-        if (keys.some(key => ["steps", "stepcount", "number", "n", "count"].includes(key)) ||
-            (!targetParam && targetIndex === 1)) return "count";
-        return undefined;
+      if (targetComponent === GH_SPHERE_GUID && kind === "solid.sphere") return nativeSphereInput(targetParam, targetIndex);
+      if (targetComponent === GH_UNIT_Z_GUID && kind === "math.make_vec3") {
+        return nativeUnitZInput(targetParam, targetIndex) ? "z" : undefined;
       }
+      if (kind === "nurbs.loft") return nativeLoftInput(targetParam, targetIndex) === "curves" ? "curves" : undefined;
+      if (kind === "list.range") return nativeRangeInput(targetParam, targetIndex) === "count" ? "count" : undefined;
       if (targetParam) {
         // Transform kinds remap GH ports by name first (see
         // TRANSFORM_TARGET_PINS); a null entry means "no catalog pin".
@@ -2449,6 +2848,10 @@ function buildGraphFromRoot(
       let pin: (typeof inputs)[number] | undefined;
       if (targetIndex !== undefined) pin = inputs[Math.trunc(targetIndex)];
       return (pin ?? inputs[0])?.id;
+    }
+    if (kind === GH_UNMAPPED_KIND && targetComponent === GH_RANGE_GUID) {
+      const authored = nativeRangeInput(targetParam, targetIndex);
+      if (authored) return authored === "domain" ? "domain" : "steps";
     }
     const unmapped = unmappedPinsByNodeId.get(targetNodeId);
     if (targetParam && lists && unmapped) {
@@ -2516,7 +2919,9 @@ function buildGraphFromRoot(
     const fromPin = sourceObj
       ? resolveSourcePin(sourceNodeId, sourceObj, sourceParam, candidate.sourceIndex)
       : undefined;
-    const toPin = resolveTargetPin(targetNodeId, targetParam, candidate.targetIndex);
+    const targetObj = targetParamOwner?.obj ?? objectByGuid.get(candidate.targetGuid.toLowerCase());
+    const targetComponent = targetObj?.componentGuid.toLowerCase();
+    const toPin = resolveTargetPin(targetNodeId, targetParam, candidate.targetIndex, targetComponent);
     if (!toPin && kindByNodeId.get(targetNodeId) === "list.range") {
       warnings.push(`Skipped Grasshopper Range input wire on '${targetNodeId}': only numeric Steps can be live; the Domain must be literal.`);
       continue;
@@ -2534,8 +2939,20 @@ function buildGraphFromRoot(
     const toSpec = specByKind.get(kindByNodeId.get(targetNodeId) ?? "");
     const fromType = fromSpec?.outputs.find((p) => p.id === fromPin)?.pin_type;
     const toType = toSpec?.inputs.find((p) => p.id === toPin)?.pin_type;
-    if (toSpec?.kind === "list.range" && toPin === "count" && fromType !== "Int" && fromType !== "Float") {
+    const preservedNumberSource = sourceObj?.componentGuid.toLowerCase() === GH_NUMBER_PARAM_GUID;
+    if (toSpec?.kind === "list.range" && toPin === "count" && fromType !== "Int" && fromType !== "Float" &&
+        !preservedNumberSource) {
       warnings.push(`Skipped Grasshopper Range Steps wire on '${targetNodeId}': expected a single numeric source.`);
+      continue;
+    }
+    if (toSpec?.kind === "nurbs.loft" && toPin === "curves") {
+      const rows = loftInputs.get(targetNodeId) ?? [];
+      if (!rows.some(row => row.node === sourceNodeId && row.port === fromPin && row.relayGuid === candidate.relayGuid)) {
+        rows.push({node: sourceNodeId, port: fromPin, list: fromType === "CurveList", relayGuid: candidate.relayGuid});
+        loftInputs.set(targetNodeId, rows);
+      }
+      // Even unresolved component output kinds stay wired. The exact
+      // evaluator can then refuse the original input, never loft a subset.
       continue;
     }
     // Only the geometry pin on a known curve-preserving transform may
@@ -2544,12 +2961,16 @@ function buildGraphFromRoot(
       (fromType === "Curve" && toType === "Geometry" && toPin === "geometry" && toSpec?.kind === "transform.move") ||
       (fromType === "Geometry" && toType === "Curve" && fromPin === "geometry" && fromSpec?.kind === "transform.move");
     if (fromType && toType && !moveProfile && !pinTypesCompatible(fromType, toType)) {
+      // Keep the authored source visible. Dropping an input that needs
+      // conversion would otherwise fall back to a guessed value.
+      const retained = (targetComponent === GH_SPHERE_GUID && toSpec?.kind === "solid.sphere") ||
+        (targetComponent === GH_UNIT_Z_GUID && toSpec?.kind === "math.make_vec3");
       warnings.push(
-        `Skipped Grasshopper wire ${sourceNodeId}.${fromPin} (${fromType}) -> ${targetNodeId}.${toPin} (${toType}): incompatible pin types.`,
+        `${retained ? "Preserved" : "Skipped"} Grasshopper wire ${sourceNodeId}.${fromPin} (${fromType}) -> ${targetNodeId}.${toPin} (${toType}): incompatible pin types.`,
       );
-      continue;
+      if (!retained) continue;
     }
-    const key = `${sourceNodeId}\0${fromPin}\0${targetNodeId}\0${toPin}`;
+    const key = `${sourceNodeId}\0${fromPin}\0${targetNodeId}\0${toPin}\0${candidate.relayGuid ?? ""}`;
     if (wireKeys.has(key)) continue;
     wireKeys.add(key);
     if (toSpec?.kind === "list.range" && toPin === "count") {
@@ -2568,6 +2989,41 @@ function buildGraphFromRoot(
       to_node: targetNodeId,
       to_pin: toPin,
     });
+  }
+
+  // Lower one ordered GH section list onto the existing Rust collector.
+  // list_a and list_b are read before c0..c11, so chaining preserves order
+  // even when a flat list is interleaved with individual section wires.
+  let collectorSeq = 0;
+  const attachSection = (source: SectionSource, target: string, pin: string) => {
+    wireKeys.add(`${source.node}\0${source.port}\0${target}\0${pin}`);
+    wires.push({id: `gh_wire_${++wireSeq}`, from_node: source.node, from_pin: source.port, to_node: target, to_pin: pin});
+  };
+  for (const [target, sources] of loftInputs) {
+    let list: SectionSource | undefined;
+    for (let i = 0; i < sources.length;) {
+      const next = sources[i];
+      if (!list && next.list) {
+        list = next;
+        i++;
+        continue;
+      }
+      let id: string;
+      do id = `gh_loft_sections_${++collectorSeq}`; while (usedNodeIds.has(id));
+      usedNodeIds.add(id);
+      const kind = "list.collect_curves";
+      nodes.push({id, kind, label: "Loft Sections", position: [0, 0], params: {}});
+      if (list) attachSection(list, id, "list_a");
+      if (next.list) {
+        attachSection(next, id, "list_b");
+        i++;
+      } else {
+        for (let pin = 0; pin < 12 && i < sources.length && !sources[i].list; pin++)
+          attachSection(sources[i++], id, `c${pin}`);
+      }
+      list = {node: id, port: "curves", list: true};
+    }
+    if (list) attachSection(list, target, "curves");
   }
 
   // Positions: keep GH bounds when present; DAG-layout the rest.
@@ -2722,8 +3178,23 @@ function buildGraphFromRoot(
     }
   }
 
-  // Comment groups from GH_Group / Scribble objects.
-  const commentGroups: GhImportCommentGroup[] = [];
+  // TOMO wires have no reroute geometry. Keep the routing labels and their
+  // authored anchors as compact, saveable notes, never fake executable nodes.
+  const commentGroups: GhImportCommentGroup[] = componentObjects
+    .filter(obj => relayRoots.has(obj.instanceGuid.toLowerCase()))
+    .map(obj => {
+      const label = obj.nickName.trim() || "Relay";
+      return {
+        id: `gh_relay_${obj.instanceGuid}`,
+        label,
+        nodeIds: [],
+        x: obj.bounds?.x ?? 48,
+        y: obj.bounds?.y ?? 48,
+        width: Math.min(208, Math.max(80, 7 * label.length + 46)),
+        height: 24,
+        color: "#92a6b8",
+      };
+    });
   groupObjects.forEach((obj, gi) => {
     const memberGuids: string[] = [];
     for (const key of ["IDs", "ID", "Guids", "GUIDs", "Members", "NodeIDs", "ObjectIDs", "Objects"]) {

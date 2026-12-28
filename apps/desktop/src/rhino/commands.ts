@@ -533,6 +533,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
       opt("Center", "vec3", "0,0,0"),
     ],
   }),
+  c({name:"SubDRevolve",aliases:["RevolveSubD"],category:"SubD",options:[opt("StartAngle","number","0"),opt("Sweep","number","360"),opt("ProfileCount","number","8"),opt("RadialCount","number","12")]}),
   c({
     name: "SubDLoft", aliases: ["LoftSubD"], category: "SubD",
     options: [
@@ -1135,7 +1136,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "Zebra", aliases: [], category: "Analysis",
-    options: [opt("Frequency", "number", "18")],
+    summary:"Inspect reflected stripes on visible surfaces",options:[],
   }),
   c({
     name: "EMap", aliases: [], category: "Analysis",
@@ -1757,7 +1758,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "UntrimHoles", aliases: [], category: "Solid", options: [] }),
   c({ name: "ZebraOff", aliases: [], category: "Display", options: [] }),
   c({ name: "EMapOff", aliases: [], category: "Display", options: [] }),
-  c({ name: "CurvatureAnalysis", aliases: ["CurvAnalysis"], category: "Analysis", options: [] }),
+  c({ name: "CurvatureAnalysis", aliases: ["CurvAnalysis"], category: "Analysis", options: [opt("Mode","string","Gaussian")] }),
   c({ name: "CurvatureAnalysisOff", aliases: [], category: "Analysis", options: [] }),
   c({ name: "DraftAngleAnalysis", aliases: [], category: "Analysis", options: [] }),
   c({ name: "DraftAngleAnalysisOff", aliases: [], category: "Analysis", options: [] }),
@@ -2578,7 +2579,30 @@ const normal = exactOption("Normal", "vec3");
 const distance = exactOption("Distance", "number");
 const turn = [exactOption("Angle", "number"), center, axis];
 type ExactCommandDetails = Pick<RhinoCommandSpec, "summary" | "prompt" | "options"> & { extraAliases?: string[] };
+const subdOptionsV2=(keys:string[])=>keys.map(key=>exactOption(key,["Flat","Solid","Cap","DeleteInput","ClosedSections","Flip"].includes(key)?"bool":["Center","Origin","AxisStart","AxisEnd"].includes(key)?"vec3":"number"));
 const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, ExactCommandDetails>([
+  ["SubDPlane",{summary:"Create a native SubD plane",prompt:"Pick two corners or specify Width/Depth and UCount/VCount.",options:subdOptionsV2(["Origin","Width","Depth","UCount","VCount","Flat"])}],
+  ["SubDBox",{summary:"Create a native SubD box",prompt:"Pick base corners and height; XCount/YCount/ZCount set cage subdivisions.",options:subdOptionsV2(["Origin","Width","Depth","Height","XCount","YCount","ZCount","Flat"])}],
+  ["SubDSphere",{summary:"Create a native subdivision sphere",prompt:"Pick a centre and radius; set Segments.",options:subdOptionsV2(["Center","Radius","Segments","Flat"])}],
+  ["SubDCylinder",{summary:"Create a native SubD cylinder",prompt:"Pick centre, radius and height; set RadialCount/HeightCount and Cap.",options:subdOptionsV2(["Center","Radius","Height","RadialCount","HeightCount","Cap","Flat"])}],
+  ["SubDRevolve",{summary:"Revolve a curve into native SubD",prompt:"Pick profile and confirm, then pick the axis and set start and sweep angles.",options:subdOptionsV2(["AxisStart","AxisEnd","StartAngle","Sweep","ProfileCount","RadialCount","Flat"])}],
+  ["SubDLoft",{summary:"Loft ordered native curves into SubD",prompt:"Select section curves in order; set ProfileCount, Seam, Flip and ClosedSections.",options:subdOptionsV2(["ProfileCount","Seam","Flip","ClosedSections","Flat"])}],
+  ["MultiPipe",{summary:"Create native SubD pipes along selected skeleton curves",prompt:"Select skeleton curves and enter radius; set StrutDivisions/RadialCount and Cap.",options:subdOptionsV2(["Radius","StrutDivisions","RadialCount","Cap","Flat"])}],
+  ["OffsetSubD",{summary:"Offset native SubD controls",prompt:"Select SubD objects, set signed Distance, Solid and DeleteInput, then accept preview.",options:subdOptionsV2(["Distance","Solid","DeleteInput"])}],
+  ["ToNURBS",{summary:"Convert selected native SubD to NURBS patches",prompt:"Select SubD; set conversion tolerance and DeleteInput, then accept preview.",options:subdOptionsV2(["Tolerance","DeleteInput"])}],
+  ["ToggleSubDDisplay",{summary:"Switch native SubD flat or smooth display",prompt:"Select native SubD and choose Flat.",options:subdOptionsV2(["Flat"])}],
+
+  ["PointsOn",{summary:"Show native NURBS control points",prompt:"PointsOn — select curves or surfaces, then drag poles or select and Move, Rotate or Scale.",options:[]}],
+  ["PointsOff",{summary:"Hide native control or edit points",prompt:"PointsOff — hide grips; no geometry changes.",options:[]}],
+  ["EditPtOn",{summary:"Show evaluated native NURBS edit points",prompt:"EditPtOn — select curves or surfaces, then drag evaluated edit points.",options:[]}],
+  ["InsertControlPoint",{summary:"Insert a native NURBS control point or surface row",prompt:"InsertControlPoint — choose a pole / parameter and Direction=U/V; review, Enter.",options:[exactOption("Parameter","number"),exactOption("Direction","string")]}],
+  ["RemoveControlPoint",{summary:"Remove an authored native control point or surface row",prompt:"RemoveControlPoint — select a pole / index and Direction=U/V; review, Enter.",options:[exactOption("Index","number"),exactOption("Direction","string")]}],
+  ["CageEdit",{summary:"Deform native geometry using an editable tensor cage",prompt:"CageEdit — select geometry, choose Counts, drag cage grips or enter Delta.",options:[exactOption("Counts","vec3"),exactOption("Delta","vec3")]}],
+  ["CrvSeam",{summary:"Move the seam of a closed exact curve",prompt:"CrvSeam — select a closed curve, pick its new seam or enter Fraction from 0 to 1.",options:[exactOption("Fraction","number")]}],
+  ["MatchSrf",{summary:"Match the continuity of two surface edges",prompt:"MatchSrf — pick the edge to change and the target edge, then inspect the preview.",options:[exactOption("Continuity","string"),exactOption("Average","bool")]}],
+  ["MergeSrf",{summary:"Merge two adjacent exact surfaces",prompt:"MergeSrf — pick adjacent surface edges, optionally set Smooth, then accept the preview.",options:[exactOption("Smooth","bool")]}],
+  ["ChangeDegree",{summary:"Change the degree of an exact curve or surface",prompt:"ChangeDegree — select a curve (Degree) or surfaces (UDegree / VDegree), then accept the preview.",options:["Degree","UDegree","VDegree"].map(key=>exactOption(key,"number"))}],
+  ["Heightfield",{summary:"Create a native NURBS heightfield on the active plane",prompt:"Heightfield — pick two footprint corners; set Height and UCount / VCount, or provide row-major Heights samples.",options:[...["Width","Depth","Height","UCount","VCount"].map(key=>exactOption(key,"number")),exactOption("Heights","string")]}],
   ["WireCut",{summary:"Cut exact bodies with a planar wire",prompt:"WireCut: select the cutter curve, select bodies and press Enter, then specify direction and signed depth.",options:[]}],
   ["MergeAllCoplanarFaces",{summary:"Remove certified coplanar seams from whole exact bodies",prompt:"MergeAllCoplanarFaces: select whole bodies, inspect the preview, then press Enter.",options:[]}],
   ["EdgeSrf",{summary:"Create an exact sheet from two to four boundary curves",prompt:"EdgeSrf: select two rails or a connected three- or four-curve boundary, then press Enter.",options:[]}],
@@ -2618,9 +2642,9 @@ const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, E
     options: [exactOption("Schema","string"),exactOption("Unit","string")],
   }],
   ["Rebuild", {
-    summary: "Rebuild curves to a point count and degree",
-    prompt: "Rebuild — select curves, set PointCount and Degree, then press Enter to accept the preview.",
-    options: [opt("PointCount", "number", "10"), opt("Degree", "number", "3")],
+    summary: "Rebuild exact curves or surfaces",
+    prompt: "Rebuild — select curves (PointCount / Degree) or surfaces (UCount / VCount / UDegree / VDegree), then accept the preview.",
+    options: [opt("PointCount","number","10"),opt("Degree","number","3"),...["UCount","VCount","UDegree","VDegree"].map(key=>exactOption(key,"number"))],
   }],
   ["ExportSelected", {summary:"Export the selected native objects",prompt:"ExportSelected — select objects, then choose Format=3DM, STEP, IFC or SKP.",options:[exactOption("Format","string"),exactOption("Unit","string")]}],
   ["ExportIFC", {summary:"Export native IFC4 geometry with engineering attributes",prompt:"ExportIFC — export the model as IFC4. ExportSelected Format=IFC exports only the selected objects.",options:[exactOption("Unit","string")]}],

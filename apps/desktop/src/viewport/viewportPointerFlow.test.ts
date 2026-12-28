@@ -109,9 +109,9 @@ function fixture() {
   return {host,callbacks,exactBinding,display,event,events,detach,onExactMarquee,ownerDocument,element};
 }
 
-function exactLine(f: ReturnType<typeof fixture>, offset=0) {
+function exactLine(f: ReturnType<typeof fixture>, offset=0, height=0) {
   const lease={documentId:"pointer-doc",revision:2};
-  const placement={origin:{x:offset,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+  const placement={origin:{x:offset,y:0,z:height},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
   const view=projectKernelReadReplyV2({protocolVersion:2,ok:true,...lease,result:{
     op:"read",undoDepth:0,redoDepth:0,views:[{entityId:"authored",display:{
       kind:"curve",status:"ready",representation:"line",placement,positions:[[0,0,0],[.5,0,0]],
@@ -146,6 +146,33 @@ it("passes an exact line hover point to a live corner picker without selecting o
   expect(line.picked).not.toHaveBeenCalled();
   f.event("pointermove",{buttons:0,clientX:625,clientY:540});
   expect(hover).toHaveBeenLastCalledWith(undefined);
+});
+
+it("CrvSeam previews and picks the pinned curve in 3D, not its CPlane shadow", () => {
+  const f = fixture();
+  const { view } = exactLine(f, 0, 3);
+  const pick = vi.fn(), invalid = vi.fn();
+  Object.assign(f.callbacks, { onViewportPickPoint: pick });
+  f.host.sessionRef.current = {
+    commandName: "CrvSeam", stepIndex: 1, prompt: "Pick seam", options: {},
+    pickedPoints: [], pickConstraint: { kind: "cplane" }, canFinishWithEnter: true,
+    selectedTargetIds: ["authored"],
+    exactCurveConstruction: {
+      curveTarget: { entityId: "authored", documentId: view.documentId, revision: view.revision },
+      point: () => {}, text: () => {}, preview: () => null, hoverInvalid: invalid,
+    },
+  };
+  f.event("pointermove", { buttons: 0, clientX: 625, clientY: 500 });
+  expect(f.callbacks.onViewportHoverPoint).toHaveBeenLastCalledWith([.25, 0, 3], null);
+  f.event("pointerdown", { clientX: 675 }); f.event("pointerup", { clientX: 675 });
+  expect(pick.mock.calls[0]?.[0]?.[0]).toBeCloseTo(.35, 12);
+  expect(pick.mock.calls[0]?.[0]?.slice(1)).toEqual([0, 3]);
+  expect(f.host.computeInteractivePoint).not.toHaveBeenCalled();
+  f.event("pointermove", { buttons: 0, clientX: 625, clientY: 540 });
+  expect(invalid).toHaveBeenCalled();
+  f.host.lockedCurveRef.current = ["authored"];
+  f.event("pointerdown", { clientX: 675 }); f.event("pointerup", { clientX: 675 });
+  expect(pick).toHaveBeenCalledTimes(1);
 });
 
 it("routes only a visible front Blueprint preview to graph selection and never to document selection",()=>{
@@ -674,4 +701,66 @@ it("Shell face mode keeps whole-body picks and actual Ctrl+Shift native faces se
   expect(picks.get().subObjects?.map(p=>p.id)).toEqual(["upper"]);
   expect(picks.get().group?.bodies.map(p=>p.bodyId)).toEqual(["right"]);
   expect(f.callbacks.onSelectMeshes).not.toHaveBeenCalled();
+});
+
+it.each(["edge","face"] as const)("resolves the actual %s through an active ordered component-selection session",kind=>{
+  const f=fixture(),lease={documentId:"wave5-components",revision:2},picked=vi.fn(),component=vi.fn();
+  const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+  const cache={bodyId:"panel",placement,positions:[[-.8,-.6,0],[-.2,-.6,0],[-.2,.6,0],[-.8,.6,0]] as [number,number,number][],
+    normals:Array.from({length:4},()=>[0,0,1] as [number,number,number]),indices:[0,1,2,0,2,3],triangleFaceIds:["panel-face","panel-face"],
+    edges:[[-.8,-.6,0],[-.2,-.6,0]] as [number,number,number][],edgeSegmentIds:["panel-edge"]};
+  const view={...lease,undoDepth:0,redoDepth:0,unavailable:[],caches:[cache]};
+  const binding=bindKernelViewportV2(view,()=>lease),sub=bindExactSubobjectEditV2(binding,()=>lease);
+  f.exactBinding.current={...binding,...sub,orderedPicking:true,componentPicking:kind,picked,
+    pickedComponents:(hits,mode)=>{expect(hits.every(h=>sub.owns(h))).toBe(true);component(hits,mode);}};
+  f.display.sync(undefined,view);
+  const session:NonNullable<typeof f.host.sessionRef.current>={commandName:kind==="edge"?"MatchSrf":"MoveFace",
+    stepIndex:0,options:{__selecting:"Yes"},pickedPoints:[],prompt:"Pick a native component",selectedTargetIds:[],
+    canFinishWithEnter:false,pickConstraint:{kind:"cplane"},exactComponentPostSelect:()=>f.host.sessionRef.current===session};
+  f.host.sessionRef.current=session;
+  const where={clientX:250,clientY:kind==="edge"?800:500};
+  f.event("pointerdown",where);f.event("pointerup",where);
+  expect(component).toHaveBeenCalledWith([expect.objectContaining({kind,id:"panel-"+kind,bodyId:"panel"})],"add");
+  expect(picked).not.toHaveBeenCalled();
+  expect(f.onExactMarquee).not.toHaveBeenCalled();
+  f.event("pointerdown",where);
+  f.host.sessionRef.current={...session,exactComponentPostSelect:()=>true};
+  f.event("pointerup",where);
+  expect(component).toHaveBeenCalledTimes(1);
+});
+
+it("native control grips use plain, Shift and Ctrl clicks, physical marquee and one atomic drag release",()=>{
+  const f=fixture(),view={documentId:"grips",revision:1,caches:[],undoDepth:0,redoDepth:0,unavailable:[]};
+  const binding=bindKernelViewportV2(view,()=>view);
+  let selected:string[]=[],live=true;
+  const hover=vi.fn((_delta:readonly [number,number,number])=>{}),finish=vi.fn(),cancel=vi.fn(),begin=vi.fn(()=>({current:()=>live,hover,finish,cancel}));
+  const select=vi.fn((keys:readonly string[],mode:"replace"|"add"|"remove")=>{
+    selected=mode==="replace"?[...keys]:mode==="remove"?selected.filter(k=>!keys.includes(k)):[...new Set([...selected,...keys])];
+  });
+  const grips=[
+    {key:"a",entityId:"curve",kind:"pole" as const,position:[-.4,0,0] as const},
+    {key:"b",entityId:"curve",kind:"pole" as const,position:[.4,0,0] as const},
+  ];
+  f.exactBinding.current={...binding,picked:vi.fn(),controls:{view,grips,get selected(){return selected;},current:()=>live,select,begin}};
+  const click=(x:number,mods:Partial<PointerEvent>={})=>{f.event("pointerdown",{clientX:x,clientY:500,...mods});f.event("pointerup",{clientX:x,clientY:500,...mods});};
+  click(300);click(700,{shiftKey:true});expect(selected).toEqual(["a","b"]);
+  click(300,{ctrlKey:true});expect(selected).toEqual(["b"]);
+  f.event("pointerdown",{clientX:250,clientY:450});
+  f.event("pointermove",{clientX:750,clientY:550});f.event("pointerup",{clientX:750,clientY:550});
+  expect(selected).toEqual(["a","b"]);
+  f.event("pointerdown",{clientX:300,clientY:500});
+  f.event("pointermove",{clientX:350,clientY:550});
+  expect(begin).toHaveBeenCalledWith("a");expect(finish).not.toHaveBeenCalled();
+  expect(hover.mock.calls[0][0][0]).toBeCloseTo(.1);
+  expect(hover.mock.calls[0][0][1]).toBeCloseTo(-.1);
+  f.event("pointerup",{clientX:350,clientY:550});
+  expect(finish).toHaveBeenCalledTimes(1);expect(selected).toEqual(["a","b"]);
+  f.event("pointerdown",{clientX:300,clientY:500});f.event("pointermove",{clientX:350,clientY:500});
+  f.event("pointercancel",{clientX:350,clientY:500});expect(cancel).toHaveBeenCalledTimes(1);
+  expect(finish).toHaveBeenCalledTimes(1);
+  f.event("pointerdown",{clientX:300,clientY:500});f.event("pointermove",{clientX:340,clientY:500});
+  live=false;f.event("pointerup",{clientX:340,clientY:500});
+  expect(cancel).toHaveBeenCalledTimes(2);expect(finish).toHaveBeenCalledTimes(1);
+  expect(f.callbacks.onSelectMeshes).not.toHaveBeenCalled();
+  expect(f.onExactMarquee).not.toHaveBeenCalled();
 });

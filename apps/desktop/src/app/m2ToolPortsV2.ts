@@ -4,14 +4,14 @@ import type {KernelPointCacheV2,KernelRenderCacheV2,KernelCurveRenderCacheV2,Ker
 import type {InteractiveSessionState} from "../types/blueprint";
 import type {MeasurementUnit} from "../core/measurement";
 
-export type M2Ghost=Readonly<{pencil?:boolean;lease:ExactAuthoringLeaseV2;bodies:readonly KernelRenderCacheV2[];curves:readonly KernelCurveRenderCacheV2[];points:readonly KernelPointCacheV2[]}>;
+export type M2Ghost=Readonly<{pencil?:boolean;lease:ExactAuthoringLeaseV2;bodies:readonly KernelRenderCacheV2[];curves:readonly KernelCurveRenderCacheV2[];points:readonly KernelPointCacheV2[];curveSeam?:string}>;
 export type M2Command=Readonly<Record<string,unknown>>;
 export type M2ToolPorts={
   stageBoolean?(request:import("./orderedBooleanV2").BooleanStageRequestV2):boolean;
   setBooleanSelection?(hits:readonly EditHit[]):boolean|void;
-  current():ExactAuthoringLeaseV2|undefined;selected():EditHit[];clear():void;mint():string;
+  current():ExactAuthoringLeaseV2|undefined;selected():EditHit[];selectedComponents?():EditHit[];clear():void;mint():string;
   session():InteractiveSessionState|null;setSession(s:InteractiveSessionState|null):void;
-  peek(lease:ExactAuthoringLeaseV2,command:M2Command):Promise<M2Ghost|undefined>;
+  peek(lease:ExactAuthoringLeaseV2,command:M2Command,refused?:(message:string)=>void):Promise<M2Ghost|undefined>;
   paint(ghost:M2Ghost|undefined):void;
   execute(lease:ExactAuthoringLeaseV2,command:M2Command):Promise<{kind:string;code?:string;message?:string}>;
   report(level:"info"|"error"|"result",msg:string):void;
@@ -20,5 +20,5 @@ export type M2PickMode="replace"|"add"|"remove"|"toggle";
 export type M2Tool={
   start(name:string,raw:string,units:MeasurementUnit,chart:KernelDisplayPlacementV2,authorized?:()=>boolean,creation?:import("./exactLayerCreationV2").ExactLayerCreationV2):boolean;
   pick(hit:EditHit):boolean;pickGroup?(hits:EditHit[],mode:M2PickMode):boolean;
-  finish():boolean|Promise<boolean>;text(raw:string):boolean;cancel(announce?:boolean):boolean;active():boolean;managesSelection?():boolean;
+  finish():boolean|Promise<boolean>;text(raw:string):boolean;cancel(announce?:boolean):boolean;active():boolean;managesSelection?():boolean;componentPicking?():"edge"|"face"|undefined;
 };

@@ -36,10 +36,10 @@ function DetailControls({ tile, zh }: { tile: FinishTexture; zh: boolean }) {
   );
   return (
     <details className="fl-detail">
-      <summary>{zh ? "建模视图 · 表面细节" : "Model view · Surface detail"}</summary>
+      <summary>{zh ? "表面细节" : "Surface detail"}</summary>
       <div>
         <span>
-          {zh ? tile.zh : tile.name} · {zh ? "本机同款" : "Local preset"}
+          {zh ? tile.zh : tile.name} · {zh ? "同款随工程保存" : "Saved with project"}
         </span>
         <button type="button" onClick={() => tuneFinish(tile, 1, 1)}>
           {zh ? "复位" : "Reset"}

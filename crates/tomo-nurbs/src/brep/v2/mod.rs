@@ -22,7 +22,19 @@ mod surface_trim;
 mod circular_grid;
 pub mod extra_primitives;
 pub mod extra_curve_ops;
+mod nurbs_endpoint_clamp;
 pub mod extra_surface_ops;
+mod wave5_surface_continuity;
+mod wave5_surface_rebuild;
+pub mod control_edit_types;
+pub mod control_lattice;
+mod native_curve_controls;
+mod native_surface_controls;
+mod native_cage_edit;
+pub mod native_subd;
+mod native_subd_curve_ops;
+mod native_subd_convert;
+pub mod extra_subd_ops;
 
 #[cfg(test)]
 mod extra_curve_ops_tests;

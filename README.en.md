@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://mikidaren.github.io/OpenRhino-RS/"><img src="https://img.shields.io/badge/Online_Demo-GitHub_Pages-0ea5e9?logo=github" alt="Online Demo"/></a>
-  <a href="https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.3.4"><img src="https://img.shields.io/badge/Release-v0.3.4-0f172a" alt="Release v0.3.4"/></a>
+  <a href="https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.3.5"><img src="https://img.shields.io/badge/Release-v0.3.5-0f172a" alt="Release v0.3.5"/></a>
   <a href="https://github.com/mikidaren/OpenRhino-RS/releases/latest"><img src="https://img.shields.io/badge/Windows-.msi%20%7C%20.exe-0284c7" alt="Windows Installers"/></a>
   <a href="https://github.com/mikidaren/OpenRhino-RS/actions/workflows/ci-windows.yml"><img src="https://img.shields.io/badge/Rust-10%20Crates%20%C2%B7%201%2C090%2B%20.rs-D92626" alt="Pure Rust"/></a>
   <a href="ROADMAP.md"><img src="apps/desktop/public/progress.svg" alt="Roadmap Progress"/></a>
@@ -36,7 +36,7 @@ Desktop (Tauri v2) and Web (WASM Worker) share the exact same **`tomo.brep/2`** 
 
 ### 1. Exact Modeling, Dual-Paradigm Workbench, Rendering, Assets & AI
 
-| Subsystem | Capabilities (incl. post-`v0.3.4` merges) | Web WASM | Desktop / CLI | Authority |
+| Subsystem | Capabilities (incl. post-`v0.3.5` merges) | Web WASM | Desktop / CLI | Authority |
 | --- | --- | :---: | :---: | --- |
 | **Exact B-Rep Curves, Surfaces & Solids** | Waves 1–4B: 22 curve/conic/ellipse/polygon variants, 17 curve & edge tools, 14 exact surface tools, 9 primitives + `Pipe`, 6 face edits (`Inset`/`ExtractSrf`/`MoveFace`/`RotateFace`/`OffsetSrf`/`ExtrudeSrf`), `SetPt`, `Rebuild`, multi-body Booleans, multi-edge fillet/chamfer, `Shell`/`OffsetSolid`, **Precision Guard** | ✅ | ✅ | `crates/tomo-nurbs/src/brep/v2/` |
 | **Rhino 9 + SketchUp Workbench** | Rhino 9-aligned 15-tab ribbon, CommandBar, OSnap/SmartTrack, Gumball & 4-View; SketchUp axis lock, isometric Push/Pull, VCB units/angles/sides, copy arrays (`*N`/`/N`), Repeat Push/Pull, Pie tool & `K` X-Ray (*SuperLine in Draft*) | ✅ | ✅ | `apps/desktop/src/` |

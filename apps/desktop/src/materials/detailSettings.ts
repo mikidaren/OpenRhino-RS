@@ -1,5 +1,5 @@
 import { Vector3 } from "three";
-import type { FinishTexture } from "./textures";
+import { textures, type FinishTexture } from "./textures";
 
 const listeners = new Set<() => void>();
 export function watchFinishDetail(listener: () => void) {
@@ -14,11 +14,40 @@ export function watchFinishDetail(listener: () => void) {
 const gains = new Map<string, Vector3>();
 const key = (id: string) => "tomo3d.finish.detail.v1." + id;
 
+export type FinishResponse = { source: string; normal: number; variation: number };
+let edits = 0;
+export const responseRevision = () => edits;
+
+export function snapshotResponse(sources: ReadonlySet<string>): FinishResponse[] {
+  return textures
+    .filter((tile) => sources.has(tile.id))
+    .map((tile) => {
+      const { x: normal, y: variation } = finishGain(tile);
+      return { source: tile.id, normal, variation };
+    });
+}
+
+// Keep live uniform references intact across Open/New. Loading another
+// designer's document must never write that document's values to this device.
+export function restoreResponse(rows: readonly FinishResponse[]) {
+  const overrides = new Map(rows.map((row) => [row.source, row]));
+  for (const tile of textures) {
+    const row = overrides.get(tile.id);
+    const [x, y] = row ? [row.normal, row.variation] : localResponse(tile.id);
+    finishGain(tile).set(x, y, tile.roughness);
+  }
+  listeners.forEach((listener) => listener());
+}
+
+function localResponse(id: string) {
+  const saved = typeof localStorage === "undefined" ? null : localStorage.getItem(key(id));
+  return saved ? JSON.parse(saved) : [1, 1];
+}
+
 export function finishGain(tile: FinishTexture) {
   let gain = gains.get(tile.id);
   if (!gain) {
-    const saved = typeof localStorage === "undefined" ? null : localStorage.getItem(key(tile.id));
-    const [normal, roughness] = saved ? JSON.parse(saved) : [1, 1];
+    const [normal, roughness] = localResponse(tile.id);
     gain = new Vector3(normal, roughness, tile.roughness);
     gains.set(tile.id, gain);
   }
@@ -26,6 +55,7 @@ export function finishGain(tile: FinishTexture) {
 }
 
 export function tuneFinish(tile: FinishTexture, normal: number, roughness: number) {
+  edits++;
   finishGain(tile).set(normal, roughness, tile.roughness);
   if (normal === 1 && roughness === 1) localStorage.removeItem(key(tile.id));
   else localStorage.setItem(key(tile.id), JSON.stringify([normal, roughness]));

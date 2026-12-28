@@ -23,11 +23,26 @@ const fixture=(a=horizontal,b=vertical)=>{
   const caches=new Map([[a.entityId,a],[b.entityId,b]]);
   type Ports=Parameters<typeof createExactCornerToolV2>[0];
   const execute=vi.fn<Ports["execute"]>(async()=>({kind:"published"})), peek=vi.fn<Ports["peek"]>(async(_,cmd)=>draftCurves(cmd,a,b)), paint=vi.fn(),report=vi.fn();
-  const f=createExactCornerToolV2({current:()=>lease,resolve:p=>caches.get(p.entityId),mintId:()=>"connector",execute,peek,paint,report});
-  return {...f,execute,peek,paint,report};
+  const setPicking=vi.fn();
+  const f=createExactCornerToolV2({current:()=>lease,resolve:p=>caches.get(p.entityId),mintId:()=>"connector",execute,peek,paint,report,setPicking});
+  return {...f,execute,peek,paint,report,setPicking};
 };
 
 describe("exact picked corner",()=>{
+  it("reserves ordered picking through both retained-side clicks, then releases after confirm or Escape",async()=>{
+    const f=fixture();
+    expect(f.start("Fillet","Radius=.2m","m",frame)).toBe(true);
+    expect(f.setPicking).toHaveBeenLastCalledWith(true);
+    await f.pick(left);await f.hover(up);
+    expect(f.setPicking.mock.calls).toEqual([[true]]);
+    await f.pick(up);
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    expect(f.setPicking.mock.calls).toEqual([[true],[false]]);
+    expect(f.start("Chamfer","Distances=.2m,.3m","m",frame)).toBe(true);
+    await f.pick(left);f.cancel();
+    expect(f.setPicking.mock.calls).toEqual([[true],[false],[true],[false]]);
+  });
+
   it.each([
     ["crossing",horizontal,vertical],
     ["shared endpoint",line("left",xyz(-8,0),8,0),line("up",xyz(0,0),0,8)],

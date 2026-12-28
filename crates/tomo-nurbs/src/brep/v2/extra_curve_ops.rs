@@ -13,6 +13,9 @@ use std::collections::{HashMap, HashSet};
 use std::f64::consts::{PI, TAU};
 use tomo_geom::{Plane, Vec3};
 
+#[path = "wave5_crv_seam.rs"]
+mod seam;
+
 const TOL: f64 = 1e-9;
 const MAX_OUTPUTS: usize = 256;
 
@@ -28,6 +31,10 @@ pub enum CurveBooleanModeV2 {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ExtraCurveOpV2 {
+    /// A normalized station in native parameter space, not arc length.
+    CrvSeam { source: EntityIdV2, fraction: f64 },
+    /// Project a world-space curve pick onto the native curve.
+    CrvSeamAtPoint { source: EntityIdV2, point: Vec3 },
     BlendCrv {
         a: EntityIdV2,
         b: EntityIdV2,
@@ -1199,6 +1206,20 @@ where
     let mut removed = Vec::new();
 
     match op {
+        ExtraCurveOpV2::CrvSeam { source, fraction } => {
+            let original = get_curve(source)?;
+            let curve = seam::change(&original, seam::Station::Fraction(*fraction))?;
+            if curve != original {
+                updated.push((source.clone(), curve));
+            }
+        }
+        ExtraCurveOpV2::CrvSeamAtPoint { source, point } => {
+            let original = get_curve(source)?;
+            let curve = seam::change(&original, seam::Station::Point(*point))?;
+            if curve != original {
+                updated.push((source.clone(), curve));
+            }
+        }
         ExtraCurveOpV2::BlendCrv { a, b, g2, bulge_a, bulge_b } => {
             created.push(blend_crv(&get_curve(a)?, &get_curve(b)?, *g2, *bulge_a, *bulge_b)?);
         }
