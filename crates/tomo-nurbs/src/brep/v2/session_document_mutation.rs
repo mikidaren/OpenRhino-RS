@@ -454,6 +454,22 @@ pub struct AuthoredLayerCreateV2 {
     pub geometry: AuthoredPrimitiveV2,
 }
 
+/// A root layer selected in the workspace and its first authored primitive.
+/// Both are installed or undone together; no separate layer edit is submitted.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuthoredNewLayerCreateV2 {
+    pub layer: DocumentLayerV2,
+    pub object_id: DocumentIdV2,
+    pub geometry: AuthoredPrimitiveV2,
+}
+
+fn named_new_layer_create<'de, D: Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<AuthoredNewLayerCreateV2, D::Error> {
+    Named::<AuthoredNewLayerCreateV2>::deserialize(d).map(|n| n.0)
+}
+
 impl Serialize for AuthoredPrimitiveV2 {
     fn serialize<S: serde::Serializer>(
         &self,
@@ -520,6 +536,7 @@ pub enum DocumentEditV2 {
     CreateMaterial(DocumentMaterialV2),
     Paint(PaintV2),
     CreateOnLayer(AuthoredLayerCreateV2),
+    CreateOnNewLayer(#[serde(deserialize_with = "named_new_layer_create")] AuthoredNewLayerCreateV2),
     CreateOnLayerBatch(AuthoredLayerCreateBatchV2),
     Attach(Vec<DocumentObjectV2>),
     Layer(Vec<LayerEditV2>),
@@ -543,6 +560,80 @@ fn empty_graph(layer: DocumentLayerV2) -> DocumentGraphV2 {
         objects: vec![],
         instances: vec![],
     }
+}
+
+/// Validate the only layer-changing authored creation history: add one
+/// writable root layer and exactly the normal model objects for the new entities.
+pub(in crate::brep::v2::session) fn validate_layer_provision_transition(
+    old: Option<&ValidatedDocumentV2>,
+    new: &ValidatedDocumentV2,
+    inserted: &BTreeSet<EntityIdV2>,
+    removed: &BTreeSet<EntityIdV2>,
+    updated: &BTreeSet<EntityIdV2>,
+) -> Result<()> {
+    let b = new.graph();
+    let (base_layers, base_objects) = if let Some(old) = old {
+        let a = old.graph();
+        if b.schema != a.schema
+            || b.unit_system != a.unit_system
+            || b.metres_per_unit.to_bits() != a.metres_per_unit.to_bits()
+            || b.source_omissions != a.source_omissions
+            || b.materials != a.materials
+            || b.groups != a.groups
+            || b.definitions != a.definitions
+            || b.instances != a.instances
+        {
+            return Err(invalid("layer provisioning changed unrelated document state").into());
+        }
+        (a.layers.as_slice(), a.objects.as_slice())
+    } else {
+        if b.schema != DocumentGraphSchemaV2::V1
+            || b.unit_system != 4
+            || b.metres_per_unit.to_bits() != 1.0f64.to_bits()
+            || !b.source_omissions.is_empty()
+            || !b.materials.is_empty()
+            || !b.groups.is_empty()
+            || !b.definitions.is_empty()
+            || !b.instances.is_empty()
+        {
+            return Err(invalid("invalid initial layer provisioning graph").into());
+        }
+        (&[][..], &[][..])
+    };
+    let Some([layer]) = b.layers.strip_prefix(base_layers) else {
+        return Err(invalid("layer provisioning must append exactly one layer").into());
+    };
+    let objects = b.objects.strip_prefix(base_objects)
+        .ok_or_else(|| invalid("layer provisioning changed an existing object"))?;
+    let bound = objects.iter().map(|object| {
+        if object.layer != layer.id
+            || object.owner != DocumentOwnerV2::Model
+            || object.mode != DocumentObjectModeV2::Normal
+            || !object.name.is_empty()
+            || object.material.is_some()
+            || object.material_source != DocumentMaterialSourceV2::Layer
+        {
+            return Err(invalid("layer provisioning requires a new normal model object"));
+        }
+        match &object.geometry {
+            DocumentGeometryV2::SessionEntity { id } => Ok(id.clone()),
+            _ => Err(invalid("layer provisioning requires a new session entity")),
+        }
+    }).collect::<std::result::Result<BTreeSet<_>, _>>()?;
+    if !layer.visible
+        || layer.locked
+        || layer.parent.is_some()
+        || layer.material.is_some()
+        || base_layers.iter().any(|l| l.name.eq_ignore_ascii_case(&layer.name))
+        || inserted.is_empty()
+        || bound.len() != objects.len()
+        || &bound != inserted
+        || !removed.is_empty()
+        || !updated.is_empty()
+    {
+        return Err(invalid("layer provisioning requires one new editable layer and exactly its new model entities").into());
+    }
+    Ok(())
 }
 
 pub(in crate::brep::v2::session) fn verify_live_bindings(
@@ -572,7 +663,40 @@ impl KernelSessionV2 {
     ) -> Result<KernelReplyV2> {
         self.check_revision(expected_revision)?;
         let old = self.document.clone().ok_or_else(|| invalid("no authored layer graph"))?;
-        let mut graph = old.graph().clone();
+        let graph = old.graph().clone();
+        self.import_bodies_to_layer_graph(expected_revision, Some(old), graph, layer, bodies)
+    }
+
+    /// Provision the intended layer with its evaluated Blueprint output batch.
+    /// An empty or rejected batch must never publish a layer-only edit.
+    pub fn import_bodies_on_new_layer_at(
+        &mut self,
+        expected_revision: u64,
+        layer: DocumentLayerV2,
+        bodies: Vec<(DocumentIdV2, BrepBodyV2)>,
+    ) -> Result<KernelReplyV2> {
+        self.check_revision(expected_revision)?;
+        let old = self.document.clone();
+        let id = layer.id.clone();
+        let graph = match &old {
+            Some(old) => {
+                let mut graph = old.graph().clone();
+                graph.layers.push(layer);
+                graph
+            }
+            None => empty_graph(layer),
+        };
+        self.import_bodies_to_layer_graph(expected_revision, old, graph, id, bodies)
+    }
+
+    fn import_bodies_to_layer_graph(
+        &mut self,
+        expected_revision: u64,
+        old: Option<Arc<ValidatedDocumentV2>>,
+        mut graph: DocumentGraphV2,
+        layer: DocumentIdV2,
+        bodies: Vec<(DocumentIdV2, BrepBodyV2)>,
+    ) -> Result<KernelReplyV2> {
         let state = layers::effective_layer_state(&graph, &layer)?;
         if !state.visible || state.locked {
             return Err(invalid("cannot create geometry on a hidden or locked layer").into());
@@ -590,7 +714,7 @@ impl KernelSessionV2 {
             });
             KernelEntityV2::Body { body }
         }))?.records;
-        let edit = self.finish_graph_mutation(Some(old), graph, records, true)?
+        let edit = self.finish_graph_mutation(old, graph, records, true)?
             .ok_or_else(|| invalid("no bodies to place on the layer"))?;
         let revision = advance(self.revision)?;
         let output = self.commit(edit, revision);
@@ -625,13 +749,15 @@ impl KernelSessionV2 {
         let old = self.document.clone();
         let document_batch = matches!(
             &edit,
-            DocumentEditV2::CreateOnLayer(_) | DocumentEditV2::CreateOnLayerBatch(_)
+            DocumentEditV2::CreateOnLayer(_) | DocumentEditV2::CreateOnLayerBatch(_) | DocumentEditV2::CreateOnNewLayer(_)
         );
         let mut records = Vec::new();
         let mut graph = match (&old, &edit) {
             (None, DocumentEditV2::Paint(PaintV2 { material: None, .. })) => return Ok(None),
-            (None, DocumentEditV2::Paint(PaintV2 { initialize: Some(layer), .. })) |
-            (None, DocumentEditV2::Initialize(layer)) => empty_graph(layer.clone()),
+            (None, DocumentEditV2::Paint(PaintV2 { initialize: Some(layer), .. }))
+            | (None, DocumentEditV2::Initialize(layer))
+            | (None, DocumentEditV2::CreateOnNewLayer(AuthoredNewLayerCreateV2 { layer, .. })) =>
+                empty_graph(layer.clone()),
             (Some(_), DocumentEditV2::Initialize(_)) => {
                 return Err(invalid("document graph already initialized").into());
             }
@@ -660,6 +786,15 @@ impl KernelSessionV2 {
                         object_id,
                         geometry,
                     }],
+                )?;
+            }
+            DocumentEditV2::CreateOnNewLayer(AuthoredNewLayerCreateV2 { layer, object_id, geometry }) => {
+                let id = layer.id.clone();
+                if old.is_some() {
+                    graph.layers.push(layer);
+                }
+                records = prepare_layer_creations(
+                    self, &mut graph, id, vec![AuthoredLayerObjectV2 { object_id, geometry }],
                 )?;
             }
             DocumentEditV2::CreateOnLayerBatch(AuthoredLayerCreateBatchV2 { layer, objects }) => {
@@ -788,17 +923,15 @@ impl KernelSessionV2 {
         }
         verify_live_bindings(&candidate, &live)?;
         if document_batch {
-            let prior = old
-                .as_ref()
-                .ok_or_else(|| invalid("primitive requires an existing document graph"))?;
             let inserted = records.iter().map(|r| r.id.clone()).collect();
-            super::super::session_batch::validate_batch_document_transition(
-                prior,
-                &candidate,
-                &inserted,
-                &BTreeSet::new(),
-                &BTreeSet::new(),
-            )?;
+            let none = BTreeSet::new();
+            if let Some(prior) = old.as_ref().filter(|g| g.graph().layers == candidate.graph().layers) {
+                super::super::session_batch::validate_batch_document_transition(
+                    prior, &candidate, &inserted, &none, &none,
+                )?;
+            } else {
+                validate_layer_provision_transition(old.as_deref(), &candidate, &inserted, &none, &none)?;
+            }
         }
         Ok(Some(EntityEdit {
             records,

@@ -7,6 +7,7 @@ import {isCurrentViewportGesture, subscribeViewportInteractionTransition, viewpo
 import {effectiveCPlaneForPane,sameCPlane, WORLD_FRONT_CPLANE, WORLD_RIGHT_CPLANE, WORLD_TOP_CPLANE, type CPlaneState, type CPlanePt} from "../viewport/cplane";
 import type {useExactWorkbenchV2} from "./useExactWorkbenchV2";
 import type {DocumentStore} from "./documentStore";
+import type {LayerState} from "./types";
 import {runExactAppPrimitiveV2} from "./exactAppSessionV2";
 import type {ExactPrimitiveNameV2} from "./exactPrimitiveV2";
 import {useExactContourV2} from "./exactContourAppV2";
@@ -34,6 +35,7 @@ type Ports = Pick<Workbench, "exactV2" | "viewV2" | "exactPicks" | "primitiveGat
   readPlaneVersion?():number;
   hoverPoint?:CPlanePt;
   readLayer(): string;
+  readShellLayer?():LayerState|undefined;
   readLayerVersion():number;
   layerExists(name:string):boolean;
   readSession(): InteractiveSessionState | null;
@@ -101,12 +103,12 @@ export function dispatchWorkbenchPointV2(session: PointSession, tools: RouteTool
 export function useExactPointToolsV2(ports: Ports) {
   const live = useRef(ports);
   live.current = ports;
-  const captureLayerCreation=useCallback(()=>captureExactLayerCreationV2(()=>{
+  const captureLayerCreation=useCallback((allowProvision=false)=>captureExactLayerCreationV2(()=>{
     const p=live.current;
     return {session:p.documentStore.session,workspaceRevision:p.documentStore.revision,layerName:p.readLayer(),
       layerVersion:p.readLayerVersion(),selectionVersion:p.exactPicks.version,view:p.documentStore.getKernelReadProjectionV2(),
-      owner:p.exactV2.active(),lease:p.exactV2.current(),phase:p.exactV2.active()?.controller.state().phase,revision:p.exactV2.active()?.controller.state().revision,defaultWritable:p.isDefaultLayerWritable()&&!p.isGrouped(),grouped:p.isGrouped()};
-  }),[]);
+      owner:p.exactV2.active(),lease:p.exactV2.current(),phase:p.exactV2.active()?.controller.state().phase,revision:p.exactV2.active()?.controller.state().revision,defaultWritable:p.isDefaultLayerWritable()&&!p.isGrouped(),shellLayer:p.readShellLayer?.(),grouped:p.isGrouped()};
+  },undefined,allowProvision),[]);
 
   const lineLayerReady=useCallback(()=>captureLayerCreation().kind==="ready",[captureLayerCreation]);
 

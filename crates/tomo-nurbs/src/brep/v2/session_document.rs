@@ -802,9 +802,9 @@ mod blocks;
 pub use blocks::{BlockEditV2, BlockExplodeOutputV2, BlockInitialDefinitionV2, BlockSelectedForkV2, BlockForkMemberV2, BlockReplacementMemberV2, BlockDefinitionReplacementV2, BlockSourceReplacementV2, BlockGeometryReplacementV2, BlockDefinitionGeometryEditV2, BlockAssemblyEntryV2, DefinitionAxisV2, DefinitionWallThicknessBindingV1, DefinitionWallThicknessStateV1};
 #[path = "session_document_mutation.rs"]
 mod mutation;
-pub use mutation::{PaintV2, PaintTargetV2, AuthoredLayerCreateV2, AuthoredPrimitiveV2, DocumentEditV2, AuthoredLayerCreateBatchV2, AuthoredLayerObjectV2, AuthoredProfileV2, AuthoredLoftSectionV2};
+pub use mutation::{PaintV2, PaintTargetV2, AuthoredLayerCreateV2, AuthoredNewLayerCreateV2, AuthoredPrimitiveV2, DocumentEditV2, AuthoredLayerCreateBatchV2, AuthoredLayerObjectV2, AuthoredProfileV2, AuthoredLoftSectionV2};
 
-pub(super) use mutation::verify_live_bindings;
+pub(super) use mutation::{validate_layer_provision_transition, verify_live_bindings};
 pub(in crate::brep::v2) use mutation::{named_profile, loft_sections};
 
 #[path="session_batch_occurrence.rs"]

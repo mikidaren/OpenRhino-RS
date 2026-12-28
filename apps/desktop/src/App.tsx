@@ -5,7 +5,7 @@ import {AssetTools,AssetShelf,AssetPanels,Workspace,assetFiles,StudioPane,dockPa
 import {ScenePanel,SceneTabs} from "./scenes/Scenes";
 import {useClearLegacySelectionV2,useExactRootCommandV2} from "./app/useExactRootSelectionRegistrationV2";
 import { applyExactLayerPanelActionV2 } from "./app/exactDocumentEditV2"; import { createExactClipboardV2, type ExactClipboardPortsV2 } from "./app/exactClipboardV2"; import { beginExactGumballExtrudeV2 } from "./app/exactGumballExtrudeV2";
-import {findNativeLayerV2} from "./app/exactLayerCreationV2";
+import {findNativeLayerV2,resolveExactBlueprintLayerV2} from "./app/exactLayerCreationV2";
 import {parseExactPushPullOptionsV2,type ExactPushPullOptionsV2} from "./app/exactPushPullOptionsV2";
 import {exactPointDefinitionV2} from "./app/exactPointCatalogV2";
 import {exactPointDraftPreviewCurrentV2} from "./app/exactPointCommandV2";
@@ -2820,12 +2820,12 @@ export default function App() {
       activeLayerVersion.current===layerVersion&&!groupEditCtxRef.current;
     const owner=exactV2.active()??await exactV2.ensure(()=>current()&&exactEligible("blueprint")),lease=exactV2.current();
     if(!owner||!lease||!current()||owner!==exactV2.active()){log("info","Bake: use a writable exact document or an empty scene.");return;}
-    const graph=documentStore.getKernelReadProjectionV2()?.documentGraph,layer=graph?.status==="ready"?findNativeLayerV2(graph,layerName):undefined;
-    if(graph?!layer:layerName!=="Default"||!layersRef.current.some(row=>row.name==="Default"&&!row.layerHidden&&!row.layerLocked)){log("info","Bake: choose a writable native layer.");return;}
+    const layer=resolveExactBlueprintLayerV2(documentStore.getKernelReadProjectionV2(),layerName,layersRef.current.find(row=>row.name===layerName));
+    if(layer.kind==="rejected"){log("info","Bake: "+layer.reason);return;}
     const receipt=Object.freeze({graph:published.graph,evaluationRevision:published.revision,complete:ready.complete,pins:ready.pins});
     const destination=target.kind==="all"?target:resolveExactBlueprintBakeTargetV2(published.graph,receipt.pins,target.nodeId);
     if(!destination){log("info","Bake: select one exact output port or use Bake All.");return;}
-    const planned=prepareExactBlueprintBakeV2(receipt,receipt,destination,lease,()=>uid("body"),layer&&{id:layer.id,mintObject:()=>crypto.randomUUID()});
+    const planned=prepareExactBlueprintBakeV2(receipt,receipt,destination,lease,()=>uid("body"),layer.layer);
     if(planned.kind!=="ready"){log("error","Bake: "+planned.reason+". No geometry changed.");return;}
     const baked=await owner.controller.bakeBlueprint(planned.lease,planned.request);
     if(baked.kind==="published")log("result","Bake: "+planned.request.outputs.length+" exact B-Rep bodies in one Rust edit.");
@@ -2836,7 +2836,7 @@ export default function App() {
     useExactPointToolsV2({exactV2, viewV2, exactPicks, armExactSelectionRetention, documentStore, primitiveGate, exactEligible, log,paintBoxPreview,hoverPoint,readPlaneVersion:()=>cplaneRef.version,
       units: rhinoOptions.units, zh: lang === "zh-CN", readUnits: () => rhinoOptionsRef.current.units,
       readPlane: () => cplaneRef.current, readSession: () => interactiveSessionRef.current,
-      readLayer:()=>activeLayerRef.current,readLayerVersion:()=>activeLayerVersion.current,layerExists:name=>layersRef.current.some(l=>l.name.toLowerCase()===name.toLowerCase()),
+      readLayer:()=>activeLayerRef.current,readLayerVersion:()=>activeLayerVersion.current,readShellLayer:()=>layersRef.current.find(row=>row.name===activeLayerRef.current),layerExists:name=>layersRef.current.some(l=>l.name.toLowerCase()===name.toLowerCase()),
       setSession(next) {interactiveSessionRef.current=next; setInteractiveSession(next); if(next)setLastCommand(next.exactPencilReset?SUPER_LINE:next.commandName);},
       isPerspective: () => layoutModeRef.current !== "blueprint" && viewportLayoutRef.current === "single" &&
         cameraPresetRef.current === "perspective" && !clippingPlaneRef.current.enabled && !clippingSectionsRef.current.some(s=>s.enabled), isModelView: () => layoutModeRef.current !== "blueprint", isClippingActive: () => clippingPlaneRef.current.enabled || clippingSectionsRef.current.some(s=>s.enabled), readActivePreset: () => viewportLayoutRef.current==="single"?cameraPresetRef.current:activeModelPaneRef.current, isSingleLayout: () => viewportLayoutRef.current === "single",

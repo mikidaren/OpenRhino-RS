@@ -1,4 +1,5 @@
 import {exactBlueprintOutputInputPin,sameExactBlueprintOutput} from "./exactBlueprintOutputPins";
+import type {ExactDocumentLayerV2} from "../../app/exactDocumentEditV2";
 
 // The transport adapter normalizes its Rust reply into these routing fields.
 // Geometry buffers, labels and scalar results never decide bake ownership.
@@ -9,7 +10,7 @@ export type PublishedExactBlueprintV2<Graph>=Readonly<{
 type Lease=Readonly<{documentId:string;revision:number}>;
 type Target=Readonly<{kind:"all"}|{kind:"node";node:string}|{kind:"pin";node:string;port:string}>;
 type Output=Readonly<{node:string;port:string;body:string;item?:number}>;
-type AuthoredLayer=Readonly<{id:string;objects:readonly string[]}>;
+type AuthoredLayer=Readonly<{id:string;objects:readonly string[];create?:ExactDocumentLayerV2}>;
 type Refusal="stale"|"unavailable"|"empty"|"ambiguous"|"limit"|"invalidBodyId";
 type Prepared<Graph>={
   kind:"ready";lease:Lease;request:Readonly<{graph:Graph;outputs:readonly Output[];layer?:AuthoredLayer}>;
@@ -25,7 +26,7 @@ const key=({node,port}:Pick<Pin,"node"|"port">)=>JSON.stringify([node,port]);
 export function prepareExactBlueprintBakeV2<Graph>(
   rendered:PublishedExactBlueprintV2<Graph>|null,current:PublishedExactBlueprintV2<Graph>|null,
   target:Target,lease:Lease|undefined,mintBody:(node:string,port:string,item?:number)=>string,
-  activeLayer?:Readonly<{id:string;mintObject:()=>string}>,
+  activeLayer?:Readonly<{id:string;create?:ExactDocumentLayerV2;mintObject:()=>string}>,
 ):Prepared<Graph>{
   const reject=(reason:Refusal):Prepared<Graph>=>({kind:"rejected",reason});
   if(!rendered||rendered!==current||!revision(rendered.evaluationRevision)||!lease||
@@ -55,7 +56,8 @@ export function prepareExactBlueprintBakeV2<Graph>(
   }
   return {kind:"ready",lease:Object.freeze({...lease}),request:Object.freeze({
     graph:rendered.graph,outputs:Object.freeze(outputs),
-    ...(activeLayer&&{layer:Object.freeze({id:activeLayer.id,objects:Object.freeze(outputs.map(()=>activeLayer.mintObject()))})}),
+    ...(activeLayer&&{layer:Object.freeze({id:activeLayer.id,objects:Object.freeze(outputs.map(()=>activeLayer.mintObject())),
+      ...(activeLayer.create&&{create:activeLayer.create})})}),
   })};
 }
 
