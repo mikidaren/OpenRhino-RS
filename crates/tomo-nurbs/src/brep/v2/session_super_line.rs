@@ -364,6 +364,31 @@ impl KernelSessionV2 {
                     .fold(f64::INFINITY, f64::min)
             };
             pieces.sort_by(|a, b| key(a).total_cmp(&key(b)));
+            if pieces.len() > 1 {
+                let mut ordered: Vec<crate::NurbsCurve> = vec![];
+                for part in pieces {
+                    let [a, b] = ends(&part);
+                    let mut c = match part {
+                        Curve3D::Line { start, end } => crate::NurbsCurve::line(start, end),
+                        Curve3D::NurbsCurve { curve } => curve,
+                        _ => unreachable!(),
+                    };
+                    if (b - a).dot(along) < 0. {
+                        c = c.reverse()
+                    }
+                    if let Some(prev) = ordered.last() {
+                        let seam = prev.control_points.last().unwrap().pos;
+                        if seam.distance(c.control_points[0].pos) > T {
+                            return Err(bad("Cylinder projection changes branch."));
+                        }
+                        c.control_points[0].pos = seam;
+                    }
+                    ordered.push(c);
+                }
+                let curve = crate::curve_ops_r6::nurbs_join_clamped_c0(ordered, false)
+                    .map_err(BrepV2Error::from)?;
+                pieces = vec![Curve3D::NurbsCurve { curve }];
+            }
         }
         let mut edit =
             self.prepare_entity_batch(pieces.into_iter().enumerate().map(|(i, curve)| {
@@ -1777,6 +1802,67 @@ mod tests {
             KernelSessionV2::import_checkpoint_json("cold", &s.export_checkpoint_json().unwrap())
                 .unwrap();
         assert_eq!(cold.entities().count(), 3);
+    }
+    #[test]
+    fn directional_projection_tracks_one_skin_across_levels_in_both_directions() {
+        for reverse in [false, true] {
+            let mut s = KernelSessionV2::new("front").unwrap();
+            s.execute(KernelCommandV2::Cylinder {
+                id: BodyId("c".into()),
+                placement: RigidPlacement::try_from(Plane::xy()).unwrap(),
+                radius: 10.,
+                height: 20.,
+            })
+            .unwrap();
+            for h in [5., 12.] {
+                s.execute(KernelCommandV2::SuperLineRing {
+                    id: EntityIdV2(format!("r{h}")),
+                    point: Vec3::new(0., 10., h),
+                    layer: None,
+                    object_id: None,
+                })
+                .unwrap();
+            }
+            let (a, b) = (Vec3::new(-4., -14., 2.), Vec3::new(4., -14., 16.));
+            let (start, end) = if reverse { (b, a) } else { (a, b) };
+            let id = EntityIdV2("trace".into());
+            s.execute(KernelCommandV2::SuperLineProject {
+                id: id.clone(),
+                start,
+                end,
+                direction: Vec3::new(0., 1., 0.),
+                split: false,
+                layer: None,
+                object_id: None,
+            })
+            .unwrap();
+            let mut restored = KernelSessionV2::import_checkpoint_json(
+                "cold",
+                &s.export_checkpoint_json().unwrap(),
+            )
+            .unwrap();
+            assert_eq!(restored.entities().count(), 2);
+            let Some(KernelEntityV2::Curve {
+                curve: Curve3D::NurbsCurve { curve },
+                ..
+            }) = restored.entity(&id)
+            else {
+                panic!()
+            };
+            let (lo, hi) = curve.domain();
+            assert!((curve.evaluate(lo).x - start.x).abs() < T);
+            assert!((curve.evaluate(hi).x - end.x).abs() < T);
+            for i in 0..=100 {
+                let p = curve.evaluate(lo + (hi - lo) * i as f64 / 100.);
+                assert!(
+                    p.y < 0.
+                        && (p.x.hypot(p.y) - 10.).abs() < T
+                        && (p.z - 9. - 1.75 * p.x).abs() < T
+                );
+            }
+            restored.execute(KernelCommandV2::Undo {}).unwrap();
+            assert_eq!(restored.entities().count(), 1);
+        }
     }
     #[test]
     fn cylinder_grid_ring_and_generators() {
