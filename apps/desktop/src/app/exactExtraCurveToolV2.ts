@@ -45,7 +45,7 @@ const PAIR_COMMANDS = new Set<string>([
 ]);
 const BODY_COMMANDS = new Set<ExtraCurveCommandName>(["DupBorder", "DupEdge"]);
 export function capturesExactExtraCurveLayerV2(name: string): boolean {
-  return name === "DupBorder" || name === "DupEdge" || PAIR_COMMANDS.has(name);
+  return name === "DupBorder" || name === "DupEdge" || name === "ChangeDegree" || PAIR_COMMANDS.has(name);
 }
 
 type Point = [number, number, number];
@@ -324,11 +324,16 @@ function applyOptionText(s: Draft, raw: string): boolean {
     }
     return false;
   }
+  if (s.name === "ChangeDegree") {
+    const degree = Number(t);
+    if (!Number.isInteger(degree) || degree < 1 || degree > 11) return false;
+    s.degree = degree;
+    return true;
+  }
   // Bare numeric shortcut in active document units.
   const len = parseModelLength(t, s.units);
   if (len !== null && Number.isFinite(len)) {
     if (s.name === "OffsetMultiple" && len !== 0) { s.distance = len; return true; }
-    if (s.name === "ChangeDegree" && Number.isInteger(len) && len >= 1 && len <= 11) { s.degree = len; return true; }
     if (s.name === "TweenCurves" && Number.isInteger(len) && len >= 1 && len <= 64) { s.count = len; return true; }
     if (s.name === "FitCrv" && len > 0) { s.tolerance = len; return true; }
     if (s.name === "SimplifyCrv" && len > 0) { s.tolerance = len; return true; }
@@ -343,7 +348,8 @@ const selectsResultInputs = (name: ExtraCurveCommandName) =>
   name === "CurveBoolean" || name === "Reverse" || capturesExactExtraCurveLayerV2(name);
 const observesResultFrame = ({ name }: Draft) => name === "CrvSeam" || selectsResultInputs(name);
 const usesActiveOutputLayer = ({ name, deleteInput }: Draft) =>
-  name === "CurveBoolean" || capturesExactExtraCurveLayerV2(name) && ((name !== "Match" && name !== "Connect") || !deleteInput);
+  name === "CurveBoolean" || capturesExactExtraCurveLayerV2(name) &&
+    ((name !== "Match" && name !== "Connect" && name !== "ChangeDegree") || !deleteInput);
 
 export function createExactExtraCurveToolV2(
   p: M2ToolPorts,
@@ -532,7 +538,8 @@ export function createExactExtraCurveToolV2(
     }
     if (res.kind === "published" || res.kind === "committed") {
       p.clear();
-      p.report("result", `${s.name}: exact result committed.`);
+      p.report("result", s.name === "ChangeDegree"
+        ? `ChangeDegree: degree ${s.degree} committed.` : `${s.name}: exact result committed.`);
     } else if (res.kind === "unchanged") {
       p.report("info", `${s.name}: unchanged.`);
     } else {

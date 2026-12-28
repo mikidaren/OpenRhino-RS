@@ -99,6 +99,18 @@ describe("exactExtraCurveToolV2", () => {
     expect(getSession()?.options.Degree).toBe("5");
     tool.cancel(false);
   });
+
+  it.each(["mm","in"] as const)("ChangeDegree treats typed integers as dimensionless in %s", unit=>{
+    const {ports,getSession}=makePorts();
+    const tool=createExactExtraCurveToolV2(ports,()=>undefined);
+    tool.start("ChangeDegree","",unit,chart);
+    expect(tool.text("4")).toBe(true);
+    expect(getSession()?.options.Degree).toBe("4");
+    expect(tool.text("4mm")).toBe(false);
+    expect(getSession()?.options.Degree).toBe("4");
+    expect(tool.text("Degree=5")).toBe(true);
+    expect(getSession()?.options.Degree).toBe("5");
+  });
 });
 
 describe("CrvSeam",()=>{
@@ -431,6 +443,28 @@ describe("native staged curve workflow",()=>{
     expect(f.execute).not.toHaveBeenCalled();
     frame().rendered?.();
     expect(await accepted).toBe(true);
+    expect(f.execute).toHaveBeenCalledWith(f.ports.current(),command);
+  });
+
+  it.each([true,false])("ChangeDegree postselect waits for the final native degree (delete_input=%s)",async delete_input=>{
+    const {f,peek,creation,tool,frame}=setupResult();
+    tool.start("ChangeDegree",`Degree=3 DeleteInput=${delete_input?"Yes":"No"}`,"m",chart,undefined,creation);
+    expect(f.getSession()?.exactTransformPostSelect?.()).toBe(true);
+    tool.pickGroup?.([hits[0]],"replace");
+    await tick();
+    const old=frame();
+    old.rendered?.();
+    expect(tool.text("Degree=4")).toBe(true);
+    const accepted=tool.finish();await tick();
+    const command=peek.mock.lastCall![1];
+    expect(command.op).toEqual({op:"change_degree",sources:["a"],degree:4,delete_input});
+    expect(command.layer).toBe(delete_input?undefined:layer);
+    expect(command.object_ids).toEqual(delete_input?undefined:[objectId]);
+    old.rendered?.();
+    expect(f.execute).not.toHaveBeenCalled();
+    frame().rendered?.();
+    expect(await accepted).toBe(true);
+    expect(f.execute).toHaveBeenCalledOnce();
     expect(f.execute).toHaveBeenCalledWith(f.ports.current(),command);
   });
 

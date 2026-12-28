@@ -131,6 +131,75 @@ fn match_connect_change_degree_simplify_project_work() {
 }
 
 #[test]
+fn change_degree_elevation_preserves_weighted_single_and_multispan_curves() {
+    let cases = [
+        (
+            "weighted_single",
+            4,
+            true,
+            json!([0,0,0,1,1,1]),
+            json!([[0,0,0,1],[2,2,1,0.75],[4,0,0,1]]),
+        ),
+        (
+            "weighted_multi",
+            5,
+            false,
+            json!([-2,-2,-2,-0.4,0.65,0.65,2,2,2]),
+            json!([[1,-2,0.5,1.25],[2.5,1,2,0.75],[4,-3,-0.5,1.4],[6,2,1,1.125],[7,2,2,0.8],[8,0,3,0.9]]),
+        ),
+        (
+            "unit_multi",
+            4,
+            true,
+            json!([0,0,0,0.4,0.75,1,1,1]),
+            json!([[0,0,0,1],[1,1,2,1],[2,-1,1,1],[4,3,1,1],[6,0,2,1]]),
+        ),
+    ];
+    let breaks = |knots: &[f64]| {
+        let mut values = knots.to_vec();
+        values.dedup();
+        values
+    };
+    for (id, target, delete_input, knots, controls) in cases {
+        let mut session = KernelSessionV2::new(id).unwrap();
+        exec_json(&mut session, json!({
+            "type":"nurbs_curve","id":id,"degree":2,"knots":knots,"controls":controls,"closed":false
+        }));
+        let input = curve_of(&session, id);
+        let source = curve3d_to_nurbs(&input).unwrap();
+        exec_json(&mut session, json!({
+            "type":"extra_curve_op","output_prefix":"raised",
+            "op":{"op":"change_degree","sources":[id],"degree":target,"delete_input":delete_input}
+        }));
+        let result_id = if delete_input { id } else { "raised_1" };
+        let result = curve_of(&session, result_id);
+        let elevated = curve3d_to_nurbs(&result).unwrap();
+        assert_eq!(elevated.degree, target);
+        assert_eq!(elevated.domain(), source.domain());
+        assert_eq!(breaks(&elevated.knots), breaks(&source.knots));
+        assert_eq!(elevated.control_points.first(), source.control_points.first());
+        assert_eq!(elevated.control_points.last(), source.control_points.last());
+        assert_eq!(elevated.control_points.iter().any(|cp| cp.weight != 1.0), id != "unit_multi");
+        let (start, end) = source.domain();
+        let drift = (0..=256).map(|i| {
+            let u = start + (end - start) * f64::from(i) / 256.0;
+            source.evaluate(u).distance(elevated.evaluate(u))
+        }).fold(0.0_f64, f64::max);
+        assert!(drift <= 1e-9, "{id} degree elevation moved by {drift}");
+        if !delete_input {
+            assert_eq!(curve_of(&session, id), input);
+        }
+        session.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(curve_of(&session, id), input);
+        if !delete_input {
+            assert!(session.entity(&EntityIdV2(result_id.into())).is_none());
+        }
+        session.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(curve_of(&session, result_id), result);
+    }
+}
+
+#[test]
 fn tween_offset_multiple_crv2view_reverse_fit_fair_subcrv_curve_boolean() {
     let mut s = KernelSessionV2::new("wave4a-misc").unwrap();
     exec_json(&mut s, line_cmd("t1", [0.0, 0.0, 0.0], [4.0, 0.0, 0.0]));

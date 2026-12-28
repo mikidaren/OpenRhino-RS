@@ -159,11 +159,16 @@ describe("Wave 5 native surface commands",()=>{
     })}),expect.any(Function));
     await w.finish();
     const p=makePorts([hit("roof")]),d=createM2WorkbenchV2(p.ports,()=>undefined,vi.fn());
-    expect(d.start("ChangeDegree","UDegree=4 VDegree=5","m",chart)).toBe(true);
+    const curveCopyLayer={kind:"ready" as const,authored:true,surfaceOutput:{layer:"active-layer",objectId:"copy-id"},
+      current:()=>false,wrap:(command:Parameters<M2ToolPorts["execute"]>[1])=>({kind:"ready" as const,command})};
+    expect(d.start("ChangeDegree","UDegree=4 VDegree=5","m",chart,undefined,curveCopyLayer)).toBe(true);
     await tick();
-    expect(p.peek).toHaveBeenLastCalledWith(expect.anything(),expect.objectContaining({op:{
+    const wire={type:"extra_surface_op",output_prefix:"es-1",op:{
       op:"change_surface_degree",targets:["roof"],degree_u:4,degree_v:5,
-    }}),expect.any(Function));
+    }};
+    expect(p.peek).toHaveBeenLastCalledWith(expect.anything(),wire,expect.any(Function));
+    await d.finish();
+    expect(p.execute).toHaveBeenCalledWith(expect.anything(),wire);
   });
 
   it("preserves curve Rebuild in the shared no-preselection path",async()=>{
