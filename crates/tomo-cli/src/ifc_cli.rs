@@ -18,7 +18,10 @@ use tomo_nurbs::brep::v2::{command::EntityIdV2, session::KernelSessionV2};
 
 const MAX_MAPPING_BYTES: usize = 64 * 1024;
 const MAX_MODEL_MAPPING_BYTES: usize = 8 * 1024 * 1024;
-const MAX_MODEL_OCCURRENCES: usize = 4096;
+const MAX_MODEL_OCCURRENCES: usize = tomo_cad::ifc4::MAX_IFC4_PRODUCTS;
+// Existing native root traversal bounds one root; do not pass the full
+// exchange document capacity as a single-root query limit.
+const MAX_ROOT_LEAVES: usize = 4096;
 const MAX_BODY_ID_BYTES: usize = 255;
 const MAX_IFC_BYTES: usize = 16 * 1024 * 1024;
 const MAPPING_SCHEMA: &str = "tomo.ifc-exact-mapping/1";
@@ -329,7 +332,7 @@ fn resolve_block_exchange(
         .filter(|i| matches!(i.owner, DocumentOwnerV2::Model))
     {
         let leaves = session
-            .resolve_document_occurrence_leaves(&root.id, MAX_MODEL_OCCURRENCES)
+            .resolve_document_occurrence_leaves(&root.id, MAX_ROOT_LEAVES)
             .map_err(|e| format!("IFC exact occurrence placement: {e}"))?;
         for leaf in leaves {
             let object = objects
@@ -504,7 +507,7 @@ pub(super) fn run_model(args: &[String]) -> CliResult<Value> {
         &m.fills,
     )
     .map_err(|e| e.to_string())?;
-    if result.text.len() > MAX_IFC_BYTES {
+    if result.text.len() > tomo_cad::ifc4::MAX_IFC4_SPF_BYTES {
         return Err("IFC output byte cap".into());
     }
     let cold = tomo_cad::ifc4::read_ifc4(&result.text)

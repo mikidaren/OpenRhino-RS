@@ -2,7 +2,7 @@
 use super::Ifc4Error;
 use std::fmt;
 
-const MAX_ROWS: usize = 200_000;
+const MAX_ROWS: usize = super::MAX_IFC4_SPF_ROWS;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_ARGS: usize = 1024 * 1024;
 

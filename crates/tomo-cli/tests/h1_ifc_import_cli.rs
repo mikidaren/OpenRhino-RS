@@ -202,28 +202,43 @@ fn verify_detached_ifc_checkpoint_recovers_only_the_original_binding() {
     let extracted = ok(d.run(&["ifc", "checkpoint", "bundle.json", "--out", "native.json"]));
     let native = d.read("native.json");
     let bundle = d.read("bundle.json");
-    let cli = |bundle, checkpoint| d.run(&["ifc", "verify-checkpoint", bundle, "--checkpoint", checkpoint]);
+    let cli = |bundle, checkpoint| {
+        d.run(&[
+            "ifc",
+            "verify-checkpoint",
+            bundle,
+            "--checkpoint",
+            checkpoint,
+        ])
+    };
     let bound = ok(cli("bundle.json", "native.json"));
     assert_eq!(extracted["source_products"], imported["source_products"]);
     assert_eq!(bound["checkpoint_matches_source_bundle"], true);
     assert_eq!(bound["source_products"], imported["source_products"]);
     assert_eq!(bound["model"]["occurrences"][0]["class"], "slab");
-    assert_eq!(bound["model"]["occurrences"][0]["body_id"], format!("ifc4:{guid}"));
+    assert_eq!(
+        bound["model"]["occurrences"][0]["body_id"],
+        format!("ifc4:{guid}")
+    );
     assert_eq!(bound["editable_ifc_semantics"], false);
 
     let mut edited = KernelSessionV2::import_checkpoint_json(
-        "edited-ifc", std::str::from_utf8(&native).unwrap(),
-    ).unwrap();
-    edited.execute(KernelCommandV2::Move {
-        body: BodyId(format!("ifc4:{guid}")),
-        world_displacement: Vec3::new(1., 0., 0.),
-    }).unwrap();
+        "edited-ifc",
+        std::str::from_utf8(&native).unwrap(),
+    )
+    .unwrap();
+    edited
+        .execute(KernelCommandV2::Move {
+            body: BodyId(format!("ifc4:{guid}")),
+            world_displacement: Vec3::new(1., 0., 0.),
+        })
+        .unwrap();
     d.write("edited.json", edited.export_checkpoint_json().unwrap());
     refused(cli("bundle.json", "edited.json"));
     d.write("altered.json", "{}");
     refused(cli("bundle.json", "altered.json"));
 
-    let mut altered_bundle:Value = serde_json::from_slice(&bundle).unwrap();
+    let mut altered_bundle: Value = serde_json::from_slice(&bundle).unwrap();
     altered_bundle["model"]["occurrences"][0]["class"] = json!("wall");
     d.write("altered-bundle.json", altered_bundle.to_string());
     refused(cli("altered-bundle.json", "native.json"));
@@ -552,18 +567,40 @@ fn ifc_cli_admits_multimegabyte_spf_with_the_same_exact_semantics() {
     assert_eq!(reply["source_products"][0]["global_id"], guid);
     let b: Value = serde_json::from_slice(&d.read("large.json")).unwrap();
     assert_eq!(b["source_spf"], large);
-    ok(d.run(&["ifc", "checkpoint", "large.json", "--out", "large-checkpoint.json"]));
+    ok(d.run(&[
+        "ifc",
+        "checkpoint",
+        "large.json",
+        "--out",
+        "large-checkpoint.json",
+    ]));
     let ordinary = ok(d.run(&["ifc", "import", "source.ifc", "--out", "ordinary.json"]));
     assert_eq!(ordinary["source_products"], reply["source_products"]);
-    ok(d.run(&["ifc", "checkpoint", "ordinary.json", "--out", "ordinary-checkpoint.json"]));
-    assert_eq!(d.read("large-checkpoint.json"), d.read("ordinary-checkpoint.json"));
+    ok(d.run(&[
+        "ifc",
+        "checkpoint",
+        "ordinary.json",
+        "--out",
+        "ordinary-checkpoint.json",
+    ]));
+    assert_eq!(
+        d.read("large-checkpoint.json"),
+        d.read("ordinary-checkpoint.json")
+    );
 
     let unsupported = large.replace("FILE_SCHEMA(('IFC4'))", "FILE_SCHEMA(('IFC2X3'))");
     assert_ne!(unsupported, large);
     d.write("unsupported.ifc", unsupported);
-    let failure = d.run(&["ifc", "import", "unsupported.ifc", "--out", "unsupported.json"]);
+    let failure = d.run(&[
+        "ifc",
+        "import",
+        "unsupported.ifc",
+        "--out",
+        "unsupported.json",
+    ]);
     assert!(!failure.status.success());
-    assert!(String::from_utf8_lossy(&failure.stderr).contains("requires supported IFC2X3 owner history"));
+    assert!(String::from_utf8_lossy(&failure.stderr)
+        .contains("requires supported IFC2X3 owner history"));
     d.absent("unsupported.json");
 }
 
@@ -651,8 +688,10 @@ fn ifc2x3_native_file_preserves_exact_geometry_and_original_source() {
     ok(d.run(&["ifc", "import", "circle.ifc", "--out", "circle.json"]));
     let circle: Value = serde_json::from_slice(&d.read("circle.json")).unwrap();
     let session = KernelSessionV2::import_checkpoint_json(
-        "legacy-circle-cold", circle["checkpoint"].as_str().unwrap(),
-    ).unwrap();
+        "legacy-circle-cold",
+        circle["checkpoint"].as_str().unwrap(),
+    )
+    .unwrap();
     let cylinder = session.body(&key).unwrap();
     let analytic = tomo_nurbs::brep::v2::measure::measure(cylinder).unwrap();
     assert_eq!(analytic.volume, std::f64::consts::PI * 0.25);
@@ -720,8 +759,7 @@ fn native_ifc_source_is_owned_and_cli_publishes_the_same_checkpoint_binding() {
     use tomo_cad::ifc4::{
         prepare_ifc4_source, prepare_ifc_file_source, IfcNativeSource, IfcSourceSchema,
     };
-    let owned: IfcNativeSource<'static> =
-        prepare_ifc_file_source(LEGACY_WALL.to_owned()).unwrap();
+    let owned: IfcNativeSource<'static> = prepare_ifc_file_source(LEGACY_WALL.to_owned()).unwrap();
     assert_eq!(owned.source_format(), IfcSourceSchema::Ifc2x3);
     assert_eq!(owned.source_spf(), LEGACY_WALL);
     assert_eq!(owned.revision(), 1);
@@ -736,17 +774,22 @@ fn native_ifc_source_is_owned_and_cli_publishes_the_same_checkpoint_binding() {
     let exact = owned.checkpoint();
     assert!(owned.matches_checkpoint(exact.as_bytes()));
     let mut edited = KernelSessionV2::import_checkpoint_json("edit-owned-ifc", exact).unwrap();
-    edited.execute(KernelCommandV2::Move {
-        body: BodyId(product.body_id().to_owned()),
-        world_displacement: Vec3::new(1., 0., 0.),
-    }).unwrap();
+    edited
+        .execute(KernelCommandV2::Move {
+            body: BodyId(product.body_id().to_owned()),
+            world_displacement: Vec3::new(1., 0., 0.),
+        })
+        .unwrap();
     assert!(!owned.matches_checkpoint(edited.export_checkpoint_json().unwrap().as_bytes()));
 
     let d = Scratch::new();
     d.write("source.ifc", owned.source_spf());
     ok(d.run(&["ifc", "import", "source.ifc", "--out", "source.json"]));
     let canonical = serde_json::to_value(&owned).unwrap();
-    assert_eq!(d.read("source.json"), serde_json::to_vec(&canonical).unwrap());
+    assert_eq!(
+        d.read("source.json"),
+        serde_json::to_vec(&canonical).unwrap()
+    );
 }
 
 /// Two independent placement/geometry graphs; only the real spatial parent,
@@ -833,7 +876,10 @@ fn ifc2x3_shared_storey_relation_keeps_both_products_and_one_original_guid() {
         "#155=IFCRELCONTAINEDINSPATIALSTRUCTURE('000000000000000000000C',#84,$,$,(#133),#4);\n#54=IFCPRESENTATION"));
     refused(d.run(&["ifc", "import", "duplicate.ifc", "--out", "invalid.json"]));
     d.absent("invalid.json");
-    let oversized = format!("({}),#4);", vec!["#33"; 4098].join(","));
+    let oversized = format!(
+        "({}),#4);",
+        vec!["#33"; tomo_cad::ifc4::MAX_IFC4_PRODUCTS + 2].join(",")
+    );
     d.write("oversized.ifc", src.replace("(#133,#33),#4);", &oversized));
     let limit = d.run(&["ifc", "import", "oversized.ifc", "--out", "invalid.json"]);
     assert!(!limit.status.success());
@@ -911,15 +957,36 @@ fn ifc2x3_retains_distinct_source_label_sets_but_never_interprets_them_as_quanti
     d.write("changed.json", serde_json::to_string(&changed).unwrap());
     refused(d.run(&["ifc", "checkpoint", "changed.json", "--out", "forged.json"]));
     d.absent("forged.json");
-    let oversized = src.replace("(#154)", &format!("({})", vec!["#154"; 4097].join(",")));
+    let oversized = src.replace(
+        "(#154)",
+        &format!(
+            "({})",
+            vec!["#154"; tomo_cad::ifc4::MAX_IFC4_PRODUCTS + 1].join(",")
+        ),
+    );
     d.write("oversized.ifc", oversized);
     let limited = d.run(&["ifc", "import", "oversized.ifc", "--out", "limit.json"]);
-    assert!(!limited.status.success() && String::from_utf8_lossy(&limited.stderr).contains("resource limit"));
+    assert!(
+        !limited.status.success()
+            && String::from_utf8_lossy(&limited.stderr).contains("resource limit")
+    );
     d.absent("limit.json");
-    d.write("empty-label.ifc", src.replace("IFCLABEL('A')", "IFCLABEL('')"));
-    ok(d.run(&["ifc", "import", "empty-label.ifc", "--out", "empty-label.json"]));
+    d.write(
+        "empty-label.ifc",
+        src.replace("IFCLABEL('A')", "IFCLABEL('')"),
+    );
+    ok(d.run(&[
+        "ifc",
+        "import",
+        "empty-label.ifc",
+        "--out",
+        "empty-label.json",
+    ]));
     let empty: Value = serde_json::from_slice(&d.read("empty-label.json")).unwrap();
-    assert_eq!(empty["source_label_sets"][0]["properties"][0]["ifc_label"], "");
+    assert_eq!(
+        empty["source_label_sets"][0]["properties"][0]["ifc_label"],
+        ""
+    );
     for (from, to) in [
         ("IFCLABEL('A')", "IFCLENGTHMEASURE(2.6)"),
         ("IFCLABEL('A'),$", "IFCLABEL('A'),#2"),
@@ -941,6 +1008,18 @@ fn ifc2x3_retains_distinct_source_label_sets_but_never_interprets_them_as_quanti
 
 #[test]
 fn cad2bim_shared_native_block_over_old_export_limit() {
+    shared_native_ifc_capacity(36);
+}
+#[test]
+#[ignore = "actual 10k validated native shared document and full IFC export benchmark"]
+fn cad2bim_ten_thousand_native_shared_occurrences() {
+    shared_native_ifc_capacity(10_000);
+}
+fn shared_native_ifc_capacity(count: u64) {
+    let half = count / 2;
+    let width = if count > 1000 { 100 } else { 6 };
+    let product_base = if count > 1000 { 100000 } else { 2000 };
+    let relation_base = if count > 1000 { 200000 } else { 3000 };
     use tomo_nurbs::brep::v2::{command::KernelEntityV2, session_document::*};
     let d = Scratch::new();
     let layer_id = DocumentIdV2(uuid(501));
@@ -993,11 +1072,11 @@ fn cad2bim_shared_native_block_over_old_export_limit() {
     let mut bindings = Vec::new();
     let mut occurrences = Vec::new();
     let mut profiles = Vec::new();
-    for i in 0..36u64 {
+    for i in 0..count {
         let root = DocumentIdV2(uuid(1000 + i));
-        let z = if i < 18 { 0. } else { 3. };
-        let x = ((i % 18) % 6) as f64 * 4.;
-        let y = ((i % 18) / 6) as f64 * 4.;
+        let z = if i < half { 0. } else { 3. };
+        let x = ((i % half) % width) as f64 * 4.;
+        let y = ((i % half) / width) as f64 * 4.;
         let matrix = [
             [1., 0., 0., x],
             [0., 1., 0., y],
@@ -1018,8 +1097,8 @@ fn cad2bim_shared_native_block_over_old_export_limit() {
         });
         let id = format!("exchange-column-{i}");
         bindings.push(json!({"body_id":id,"source_body_id":"column-source","object_id":object_id.0,"instance_path":[root.0]}));
-        occurrences.push(json!({"body_id":id,"uuid":uuid(2000+i),"name":format!("Column {i}"),
-            "storey_id":if i<18{"level0"}else{"level1"},"containment_uuid":uuid(3000+i),"class":"column","layer":null,"material":null,"quantity":null}));
+        occurrences.push(json!({"body_id":id,"uuid":uuid(product_base+i),"name":format!("Column {i}"),
+            "storey_id":if i<half{"level0"}else{"level1"},"containment_uuid":uuid(relation_base+i),"class":"column","layer":null,"material":null,"quantity":null}));
         profiles.push(json!({"body_id":id,"profile":"strict_default"}));
     }
     let graph = DocumentGraphV2 {
@@ -1047,6 +1126,36 @@ fn cad2bim_shared_native_block_over_old_export_limit() {
         {"id":"level1","uuid":uuid(8),"name":"Upper","parent_id":"building","aggregation_uuid":uuid(9),"kind":"storey","world_frame":frame(3.)}],
         "materials":[],"occurrences":occurrences},"profiles":profiles,"openings":[],"source_occurrences":bindings});
     d.write("mapping.json", serde_json::to_vec(&manifest).unwrap());
+    let proof = std::env::var_os("TOMO_CAD2BIM_BLOCK_PROOF").map(PathBuf::from);
+    if let Some(root) = &proof {
+        fs::create_dir_all(root).unwrap();
+        for name in ["native.json", "mapping.json"] {
+            fs::write(root.join(name), d.read(name)).unwrap();
+        }
+    }
+    if count > 1000 {
+        if let Ok(old) = std::env::var("TOMO_CAD2BIM_OLD_NATIVE_CLI") {
+            let baseline = Command::new(old)
+                .current_dir(&d.0)
+                .args([
+                    "ifc",
+                    "export-model",
+                    "native.json",
+                    "--mapping",
+                    "mapping.json",
+                    "--out",
+                    "old-limit.ifc",
+                ])
+                .output()
+                .unwrap();
+            assert!(!baseline.status.success());
+            d.absent("old-limit.ifc");
+            if let Some(root) = &proof {
+                fs::write(root.join("old-limit.stderr.txt"), baseline.stderr).unwrap();
+            }
+        }
+    }
+    let start = std::time::Instant::now();
     let out = d.run(&[
         "ifc",
         "export-model",
@@ -1063,26 +1172,38 @@ fn cad2bim_shared_native_block_over_old_export_limit() {
     );
     let r: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(r["scope"], "explicit_complete_native_occurrences");
-    assert_eq!(r["occurrences"].as_array().unwrap().len(), 36);
+    assert_eq!(r["occurrences"].as_array().unwrap().len(), count as usize);
+    eprintln!(
+        "actual native IFC export of {} occurrences: {:.3}s",
+        count,
+        start.elapsed().as_secs_f64()
+    );
     assert_eq!(d.read("native.json"), cp.as_bytes());
     let cold =
         tomo_cad::ifc4::read_ifc4(std::str::from_utf8(&d.read("structure.ifc")).unwrap()).unwrap();
-    assert_eq!(cold.bodies.len(), 36);
-    for i in 0..36u64 {
-        let occ = cold
-            .model
-            .occurrences
-            .iter()
-            .find(|o| o.uuid == uuid(2000 + i))
-            .unwrap();
-        let b = cold.bodies.iter().find(|b| b.id == occ.body_id).unwrap();
+    assert_eq!(cold.bodies.len(), count as usize);
+    let by_uuid = cold
+        .model
+        .occurrences
+        .iter()
+        .map(|o| (o.uuid.as_str(), o))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let by_body = cold
+        .bodies
+        .iter()
+        .map(|b| (b.id.0.as_str(), b))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    for i in 0..count {
+        let key = uuid(product_base + i);
+        let occ = by_uuid[key.as_str()];
+        let b = by_body[occ.body_id.0.as_str()];
         assert_eq!(occ.class, tomo_cad::ifc4::Ifc4ElementClass::Column);
         assert_eq!(
             b.placement.frame().origin,
             Vec3::new(
-                ((i % 18) % 6) as f64 * 4.,
-                ((i % 18) / 6) as f64 * 4.,
-                if i < 18 { 0. } else { 3. }
+                ((i % half) % width) as f64 * 4.,
+                ((i % half) / width) as f64 * 4.,
+                if i < half { 0. } else { 3. }
             )
         );
         assert_eq!(
@@ -1090,12 +1211,8 @@ fn cad2bim_shared_native_block_over_old_export_limit() {
             0.75
         );
     }
-    if let Ok(path) = std::env::var("TOMO_CAD2BIM_BLOCK_PROOF") {
-        let root = PathBuf::from(path);
-        fs::create_dir_all(&root).unwrap();
-        for name in ["native.json", "mapping.json", "structure.ifc"] {
-            fs::write(root.join(name), d.read(name)).unwrap();
-        }
+    if let Some(root) = proof {
+        fs::write(root.join("structure.ifc"), d.read("structure.ifc")).unwrap();
         fs::write(root.join("receipt.json"), out.stdout).unwrap();
     }
 }

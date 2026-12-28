@@ -14,8 +14,9 @@ pub use import::{
     IfcSourceLabel, IfcSourceLabelSet,
 };
 pub use native_source::{
-    prepare_ifc4_source, prepare_ifc_file_source, IfcNativeSource, IfcNativeSourceError,
-    IfcSourceProduct, IFC_SOURCE_BUNDLE_SCHEMA, MAX_IFC_SOURCE_CHECKPOINT_BYTES,
+    prepare_ifc4_source, prepare_ifc_file_source, prepare_ifc_local_file_source, IfcNativeSource,
+    IfcNativeSourceError, IfcSourceProduct, IFC_SOURCE_BUNDLE_SCHEMA,
+    MAX_IFC_LOCAL_FILE_CHECKPOINT_BYTES, MAX_IFC_SOURCE_CHECKPOINT_BYTES,
 };
 mod orthogonal;
 mod spf;
@@ -30,7 +31,13 @@ use tomo_nurbs::brep::v2::{measure::measure, BodyId, BrepBodyV2, RigidPlacement}
 /// limits (e.g. MCP frames) remain separate and may be tighter.
 pub const MAX_IFC4_SPF_BYTES: usize = 32 * 1024 * 1024;
 
-const MAX_OBJECTS: usize = 4096;
+/// A native IFC exchange can have many world occurrences of shared local bodies.
+/// The local editable IFC importer has a separate actual native batch budget.
+pub const MAX_IFC4_PRODUCTS: usize = 16_384;
+const MAX_OBJECTS: usize = MAX_IFC4_PRODUCTS;
+// A 1,104-body actual IFC used 40,880 rows; 10k comparable occurrences
+// need roughly 370k rows even without excessive geometry or metadata.
+const MAX_IFC4_SPF_ROWS: usize = 500_000;
 const MAX_IDENTIFIER_BYTES: usize = 255;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -710,12 +717,9 @@ fn write_ifc4_profile(
     if used_materials.len() != mats.len() {
         return Err(Ifc4Error::Invalid("unbound physical material"));
     }
-    let mut hosts = BTreeSet::new();
+    let mut host_openings = BTreeMap::<&str, (BrepBodyV2, f64, Vec<&BrepBodyV2>, Vec<f64>)>::new();
     let mut net_hosts = BTreeMap::new();
     for o in openings {
-        if !hosts.insert(o.host_body_id.0.as_str()) {
-            return Err(Ifc4Error::Unsupported("one opening per gross host"));
-        }
         entity_id(&mut ids, &o.body.id.0)?;
         register(&mut uuids, &o.uuid)?;
         register(&mut uuids, &o.relation_uuid)?;
@@ -733,8 +737,20 @@ fn write_ifc4_profile(
                 "opening host class or gross quantity ambiguity",
             ));
         }
-        let (net, _, _, _) = import::certify_opening(host, o.body)?;
-        net_hosts.insert(o.host_body_id.0.as_str(), net);
+        let (net, gross, removed, _) = import::certify_opening(host, o.body)?;
+        let row = host_openings
+            .entry(o.host_body_id.0.as_str())
+            .or_insert_with(|| (net, gross, Vec::new(), Vec::new()));
+        row.2.push(o.body);
+        row.3.push(removed);
+    }
+    for (id, (single, gross, tools, removed)) in host_openings {
+        let net = if tools.len() == 1 {
+            single
+        } else {
+            import::combine_opening_cuts(live[id], &tools, gross, &removed)?.0
+        };
+        net_hosts.insert(id, net);
     }
     let mut fill_by_opening = BTreeMap::new();
     let mut filling_bodies = BTreeSet::new();
