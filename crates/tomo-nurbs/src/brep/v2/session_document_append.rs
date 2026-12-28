@@ -2,6 +2,9 @@
 //! session; source history is not grafted into the active document's history.
 use super::*;
 
+#[path = "session_document_append_subset.rs"]
+mod append_subset;
+
 fn complete(g: &DocumentGraphV2) -> bool {
     g.source_omissions.is_empty()
         || (g.source_omissions.len() == 1
@@ -81,16 +84,25 @@ impl KernelSessionV2 {
             .document
             .as_ref()
             .ok_or_else(|| invalid("append source requires an authored document"))?;
-        let b = incoming.graph();
+        let source_roots: BTreeSet<_> = source.entities.keys().cloned().collect();
+        if incoming.model_ids != source_roots {
+            return Err(invalid("append source has unbound root geometry").into());
+        }
+        self.prepare_append_graph(incoming.graph(), &source.entities, reuse, false)
+    }
+
+    fn prepare_append_graph(
+        &self,
+        b: &DocumentGraphV2,
+        source_entities: &BTreeMap<EntityIdV2, Arc<KernelEntityV2>>,
+        reuse: &BTreeSet<DocumentIdV2>,
+        selective: bool,
+    ) -> Result<EntityEdit> {
         if !complete(b) || (b.objects.is_empty() && b.instances.is_empty()) {
             return Err(invalid(
                 "append requires nonempty complete source and matching document units",
             )
             .into());
-        }
-        let source_roots: BTreeSet<_> = source.entities.keys().cloned().collect();
-        if incoming.model_ids != source_roots {
-            return Err(invalid("append source has unbound root geometry").into());
         }
         let prior = self.document_graph();
         if !reuse.is_empty() {
@@ -123,9 +135,10 @@ impl KernelSessionV2 {
         // already-live loose roots. It is still one prepared preview edit.
         let Some(old) = self.document.as_ref() else {
             self.check_document_id_reservation(b)?;
-            return self.prepare_document_edit(
+            return self.prepare_document_edit_profile(
                 b.clone(),
-                source.entities.values().map(|e| (**e).clone()).collect(),
+                source_entities.values().map(|e| (**e).clone()).collect(),
+                selective,
             );
         };
         let a = old.graph();
@@ -138,7 +151,11 @@ impl KernelSessionV2 {
         }
         let mut graph = a.clone();
         append_resources(&mut graph.layers, &b.layers, |r| &r.id)?;
-        append_resources(&mut graph.materials, &b.materials, |r| &r.id)?;
+        if selective {
+            append_subset::append_materials(&mut graph.materials, &b.materials)?;
+        } else {
+            append_resources(&mut graph.materials, &b.materials, |r| &r.id)?;
+        }
         graph.groups.extend(b.groups.iter().cloned());
         graph.definitions.extend(
             b.definitions
@@ -163,13 +180,13 @@ impl KernelSessionV2 {
         }
         let candidate = ValidatedDocumentV2::build(graph)?;
         self.check_document_id_reservation(candidate.graph())?;
-        let records = if source.entities.is_empty() {
+        let records = if source_entities.is_empty() {
             Vec::new()
         } else {
-            self.prepare_entity_batch(source.entities.values().map(|e| (**e).clone()))?
+            self.prepare_entity_batch(source_entities.values().map(|e| (**e).clone()))?
                 .records
         };
-        let live = self.entities.keys().cloned().chain(source_roots).collect();
+        let live = self.entities.keys().cloned().chain(source_entities.keys().cloned()).collect();
         verify_live_bindings(&candidate, &live)?;
         Ok(EntityEdit {
             records,

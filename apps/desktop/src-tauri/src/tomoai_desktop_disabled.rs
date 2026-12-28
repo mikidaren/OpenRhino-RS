@@ -241,6 +241,7 @@ pub(crate) async fn tomoai_desktop_preview(
     _app: AppHandle,
     window: WebviewWindow,
     _id: String,
+    _review: Option<Value>,
 ) -> Result<Value, String> {
     require_main(&window)?;
     disabled_err()

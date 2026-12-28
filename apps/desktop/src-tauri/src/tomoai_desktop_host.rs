@@ -17,7 +17,9 @@ use std::{
     },
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
-use tomo_kernel_wasm::session_v2::native_review_pin::NativeAgentAppendV2;
+use tomo_kernel_wasm::session_v2::native_review_pin::{
+    NativeAgentAppendV2, NativeAppendRootSelectionV2,
+};
 use tomoai_core::{
     agent_provider::compatible::{
         CompatibleConfig, CompatibleProvider, GoModelCatalog, MAX_LOGICAL_OUTPUT_TOKENS,
@@ -34,6 +36,9 @@ use tomoai_core::{
 mod attachment_transfer;
 pub(crate) use attachment_transfer::AttachmentTransferRequest;
 use attachment_transfer::{attachment_cap, verify_pin, DWG_SOURCE_CAP};
+#[path = "tomoai_desktop_append_source_cache.rs"]
+mod append_cache;
+use append_cache::{AppendArtifactPin, CachedAppendSource};
 #[path = "tomoai_desktop_continuation.rs"]
 mod continuation;
 #[path = "tomoai_desktop_drawing.rs"]
@@ -105,7 +110,7 @@ fn checked(path: &Path, pin: &str, cap: usize) -> Result<Vec<u8>, String> {
     }
     Ok(b)
 }
-fn own_artifact(root: &Path, leaf: &str, pin: &str, cap: usize) -> Result<Vec<u8>, String> {
+fn own_artifact_path(root: &Path, leaf: &str) -> Result<PathBuf, String> {
     let p = Path::new(leaf);
     if p.is_absolute()
         || p.components()
@@ -119,7 +124,10 @@ fn own_artifact(root: &Path, leaf: &str, pin: &str, cap: usize) -> Result<Vec<u8
     if !p.starts_with(&r) {
         return Err("isolated artifact escaped owning directory".into());
     }
-    checked(&p, pin, cap)
+    Ok(p)
+}
+fn own_artifact(root: &Path, leaf: &str, pin: &str, cap: usize) -> Result<Vec<u8>, String> {
+    checked(&own_artifact_path(root, leaf)?, pin, cap)
 }
 fn valid_attachment_name(name: &str) -> bool {
     !name.is_empty()
@@ -307,6 +315,64 @@ pub(crate) struct ConfirmRequest {
     pub(crate) source: AgentSource,
 }
 
+/// Trusted main-window review message. A render acknowledgement cannot select new geometry.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AppendReviewRequest {
+    pub(crate) source: AgentSource,
+    pub(crate) review_id: Option<String>,
+    pub(crate) roots: Option<NativeAppendRootSelectionV2>,
+    #[serde(default)]
+    pub(crate) painted: bool,
+}
+fn review_matches(
+    binding: &Option<(String, AgentSource)>,
+    token: &str,
+    source: &AgentSource,
+) -> bool {
+    binding
+        .as_ref()
+        .is_some_and(|(id, expected)| id == token && expected == source)
+}
+#[cfg(test)]
+#[test]
+fn append_review_token_binds_document_revision_selection_and_plane() {
+    let generation = AgentSource {
+        document_id: "source".into(),
+        revision: 8,
+        selection_ids: vec![],
+        selection_version: Some(1),
+        plane_version: Some(2),
+    };
+    let binding = Some(("fresh".into(), generation.clone()));
+    assert!(review_matches(&binding, "fresh", &generation));
+    for changed in [
+        AgentSource {
+            document_id: "other".into(),
+            ..generation.clone()
+        },
+        AgentSource {
+            revision: 9,
+            ..generation.clone()
+        },
+        AgentSource {
+            selection_version: Some(3),
+            ..generation.clone()
+        },
+        AgentSource {
+            plane_version: Some(3),
+            ..generation.clone()
+        },
+        AgentSource {
+            selection_ids: vec!["other".into()],
+            ..generation.clone()
+        },
+    ] {
+        assert!(!review_matches(&binding, "fresh", &changed));
+    }
+    assert!(!review_matches(&binding, "old", &generation));
+    assert!(!review_matches(&None, "fresh", &generation));
+}
 struct Run {
     worker: EmbeddedDesktopAgentRun,
     root: PathBuf,
@@ -315,6 +381,8 @@ struct Run {
     started: Instant,
     terminal_elapsed: Option<f64>,
     review_available: bool,
+    append_review: Option<(String, AgentSource)>,
+    append_artifact: Option<AppendArtifactPin>,
     status: Value,
     cancel_requested: bool,
 
@@ -331,6 +399,7 @@ struct Inner {
     attachments: BTreeMap<String, StoredAttachment>,
     pending_attachments: BTreeMap<String, attachment_transfer::PendingAttachment>,
     runs: BTreeMap<String, Run>,
+    append_source_cache: Option<CachedAppendSource>,
     review_active: bool,
     reference_sets: BTreeMap<String, reference_set::ReferenceInspection>,
     reference_pending: BTreeMap<String, (PathBuf, String)>,
@@ -348,6 +417,7 @@ impl TomoAiDesktopHost {
             attachments: BTreeMap::new(),
             pending_attachments: BTreeMap::new(),
             runs: BTreeMap::new(),
+            append_source_cache: None,
             review_active: false,
             reference_sets: BTreeMap::new(),
             reference_pending: BTreeMap::new(),
@@ -692,6 +762,8 @@ impl TomoAiDesktopHost {
             started: Instant::now(),
             terminal_elapsed: None,
             review_available: false,
+            append_review: None,
+            append_artifact: None,
             status: json!({"state":"running"}),
             cancel_requested: false,
 
@@ -703,6 +775,7 @@ impl TomoAiDesktopHost {
             dwg_source_pin,
         };
         let reply = run.view(&run_id, kernel);
+        s.append_source_cache = None;
         s.runs.insert(run_id, run);
         Ok(reply)
     }
@@ -711,11 +784,25 @@ impl TomoAiDesktopHost {
             .0
             .lock()
             .map_err(|_| "TOMOAI host unavailable".to_owned())?;
-        let run = s
-            .runs
+        let Inner {
+            runs,
+            append_source_cache,
+            ..
+        } = &mut *s;
+        let run = runs
             .get_mut(id)
             .ok_or_else(|| "Unknown TOMOAI run".to_owned())?;
         run.refresh();
+        append_cache::retire_changed(append_source_cache, id, &run.status);
+        if run.selected_snapshot.is_none()
+            && run.applied_revision.is_none()
+            && (!kernel.tomoai_scope_is_current(&run.scope)
+                || run.append_artifact.as_ref().is_some_and(|pin| {
+                    AppendArtifactPin::from_status(&run.status).as_ref() != Ok(pin)
+                }))
+        {
+            run.retire_append_review(kernel, append_source_cache, id)?;
+        }
         Ok(run.view(id, kernel))
     }
     pub(crate) fn cancel(&self, kernel: &NativeKernelSessionV2, id: &str) -> Result<Value, String> {
@@ -723,11 +810,16 @@ impl TomoAiDesktopHost {
             .0
             .lock()
             .map_err(|_| "TOMOAI host unavailable".to_owned())?;
-        let run = s
-            .runs
+        let Inner {
+            runs,
+            append_source_cache,
+            ..
+        } = &mut *s;
+        let run = runs
             .get_mut(id)
             .ok_or_else(|| "Unknown TOMOAI run".to_owned())?;
         run.refresh();
+        append_cache::retire(append_source_cache, id);
         if run.is_running() {
             run.worker
                 .cancel()
@@ -737,6 +829,8 @@ impl TomoAiDesktopHost {
         if run.applied_revision.is_none() {
             run.cancel_requested = true;
             run.review_available = false;
+            run.append_review = None;
+            run.append_artifact = None;
             run.stage_baseline = None;
         }
         if let Some(stage) = run.staged.take() {
@@ -749,18 +843,23 @@ impl TomoAiDesktopHost {
             .0
             .lock()
             .map_err(|_| "TOMOAI host unavailable".to_owned())?;
-        let run = s
-            .runs
+        let Inner {
+            runs,
+            append_source_cache,
+            ..
+        } = &mut *s;
+        let run = runs
             .get_mut(id)
             .ok_or_else(|| "Unknown TOMOAI run".to_owned())?;
         run.refresh();
+        append_cache::retire(append_source_cache, id);
         if run.is_running() {
             return Err("Cancel and wait for the terminal run before discarding.".into());
         }
         if let Some(stage) = run.staged.take() {
             kernel.cancel_tomoai_append(&stage)?;
         }
-        s.runs.remove(id);
+        runs.remove(id);
         Ok(())
     }
     /// Read the latest actual cumulative floor PNG without creating an Apply lease.
@@ -795,21 +894,38 @@ impl TomoAiDesktopHost {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn preview(
         &self,
         kernel: &NativeKernelSessionV2,
         id: &str,
     ) -> Result<Value, String> {
+        self.preview_review(kernel, id, None)
+    }
+    pub(crate) fn preview_review(
+        &self,
+        kernel: &NativeKernelSessionV2,
+        id: &str,
+        request: Option<AppendReviewRequest>,
+    ) -> Result<Value, String> {
         let mut s = self
             .0
             .lock()
             .map_err(|_| "TOMOAI host unavailable".to_owned())?;
-        let run = s
-            .runs
+        let Inner {
+            runs,
+            append_source_cache,
+            ..
+        } = &mut *s;
+        let run = runs
             .get_mut(id)
             .ok_or_else(|| "Unknown TOMOAI run".to_owned())?;
         run.refresh();
+        append_cache::retire_changed(append_source_cache, id, &run.status);
         if run.selected_snapshot.is_some() {
+            if request.is_some() {
+                return Err("Selected body edits do not accept append root review.".into());
+            }
             return selected_preview(run, kernel, id);
         }
         if run.status["progressive_floor_progress"]["schema"]
@@ -824,20 +940,101 @@ impl TomoAiDesktopHost {
         if run.status["geometry_kind"].is_string() && run.status["append_eligible"] != true {
             return Err("Verified drawing reference retained locally; native authored append is unavailable.".into());
         }
+        if run.cancel_requested
+            || run.applied_revision.is_some()
+            || !kernel.tomoai_scope_is_current(&run.scope)
+        {
+            run.retire_append_review(kernel, append_source_cache, id)?;
+            return Err("Current native document changed or preview already consumed.".into());
+        }
+        let source = request
+            .as_ref()
+            .map_or_else(|| run.scope.source.clone(), |r| r.source.clone());
+        if source.document_id != run.scope.source.document_id
+            || source.revision != run.scope.source.revision
+            || source.selection_ids != run.scope.source.selection_ids
+        {
+            return Err("Review source differs from the current native document.".into());
+        }
+        if let Some(r) = request.as_ref() {
+            if r.review_id
+                .as_ref()
+                .is_some_and(|token| run.append_review.as_ref().map(|x| &x.0) != Some(token))
+                || (r.roots.is_some() && r.review_id.is_none())
+            {
+                return Err("Review changed; reopen the latest native preview.".into());
+            }
+            if r.painted {
+                if r.roots.is_some()
+                    || !r
+                        .review_id
+                        .as_ref()
+                        .is_some_and(|token| review_matches(&run.append_review, token, &source))
+                {
+                    return Err("Rendered review is not the current selection.".into());
+                }
+                if let Err(e) = run.verify_append_artifact() {
+                    run.retire_append_review(kernel, append_source_cache, id)?;
+                    return Err(e);
+                }
+                let stage = run
+                    .staged
+                    .as_ref()
+                    .ok_or("No roots in the current review.")?;
+                kernel.tomoai_append_commit_view_ready(stage)?;
+                run.review_available = true;
+                return Ok(
+                    json!({"reviewId":r.review_id,"applyAvailable":true,"projectWriteAuthorized":false}),
+                );
+            }
+        }
+        let roots = request.as_ref().and_then(|r| r.roots.as_ref());
+        let empty =
+            roots.is_some_and(|s| s.root_object_ids.is_empty() && s.root_instance_ids.is_empty());
+        if !empty
+            && request.as_ref().is_some_and(|r| r.review_id.is_some())
+            && run
+                .append_artifact
+                .as_ref()
+                .is_some_and(|pin| AppendArtifactPin::from_status(&run.status).as_ref() != Ok(pin))
+        {
+            run.retire_append_review(kernel, append_source_cache, id)?;
+            return Err("Isolated checkpoint changed; reopen the latest native preview.".into());
+        }
+        // Restaging always retires the former native lease AND its confirmation token.
+        run.review_available = false;
+        run.append_review = None;
+        run.append_artifact = None;
+        if let Some(stage) = run.staged.take() {
+            kernel.cancel_tomoai_append(&stage)?;
+        }
+        let review_token = self::id("append-review");
+        run.append_review = Some((review_token.clone(), source));
+        if empty {
+            // Empty also retires a review when the UI switches documents.
+            append_cache::retire(append_source_cache, id);
+            return Ok(
+                json!({"reviewId":review_token,"applyAvailable":false,"viewportPreview":null,"viewportMessage":"No roots selected.","projectWriteAuthorized":false}),
+            );
+        }
         // A drawing-reference result can have a real native viewport projection
         // and no PNG. Never generate or imply a fake raster preview.
-        let png = match (
-            run.status["preview_leaf"].as_str(),
-            run.status["preview_sha256"].as_str(),
-        ) {
-            (Some(leaf), Some(pin)) => {
-                let b = own_artifact(&run.root, leaf, pin, 16 * MIB)?;
-                if !b.starts_with(b"\x89PNG\r\n\x1a\n") {
-                    return Err("Native preview is not PNG".into());
+        let png = if roots.is_some() {
+            None
+        } else {
+            match (
+                run.status["preview_leaf"].as_str(),
+                run.status["preview_sha256"].as_str(),
+            ) {
+                (Some(leaf), Some(pin)) => {
+                    let b = own_artifact(&run.root, leaf, pin, 16 * MIB)?;
+                    if !b.starts_with(b"\x89PNG\r\n\x1a\n") {
+                        return Err("Native preview is not PNG".into());
+                    }
+                    Some((b, pin.to_owned()))
                 }
-                Some((b, pin.to_owned()))
+                _ => None,
             }
-            _ => None,
         };
         if run.staged.is_none()
             && run.applied_revision.is_none()
@@ -845,23 +1042,35 @@ impl TomoAiDesktopHost {
             && kernel.tomoai_scope_is_current(&run.scope)
         {
             let prepared = (|| -> Result<NativeAgentAppendV2, String> {
-                let leaf = run.status["checkpoint_leaf"]
-                    .as_str()
-                    .ok_or_else(|| "Isolated checkpoint unavailable".to_owned())?;
-                let pin = run.status["checkpoint_sha256"]
-                    .as_str()
-                    .ok_or_else(|| "Isolated checkpoint pin unavailable".to_owned())?;
-                let cp = own_artifact(&run.root, leaf, pin, tomo_kernel_wasm::persistence_limits::MAX_HISTORY_CHECKPOINT_BYTES)?;
-                let cp = std::str::from_utf8(&cp)
-                    .map_err(|_| "Isolated checkpoint is not native JSON".to_owned())?;
-                kernel.preview_tomoai_append(&run.scope, id.into(), cp)
+                let artifact = AppendArtifactPin::from_status(&run.status)?;
+                let cached = append_cache::load(
+                    append_source_cache,
+                    id,
+                    &artifact,
+                    &run.root,
+                    &run.scope,
+                    kernel,
+                )?;
+                let stage = kernel.preview_tomoai_append_cached(
+                    &run.scope,
+                    review_token.clone(),
+                    cached,
+                    roots,
+                )?;
+                run.append_artifact = Some(artifact);
+                Ok(stage)
             })();
             match prepared {
                 Ok(stage) => {
                     run.staged = Some(stage);
                     run.apply_message = None
                 }
-                Err(e) => run.apply_message = Some(e),
+                Err(e) => {
+                    if !kernel.tomoai_scope_is_current(&run.scope) {
+                        append_cache::retire(append_source_cache, id);
+                    }
+                    run.apply_message = Some(e);
+                }
             }
         }
         let (viewport, viewport_message) = match run.staged.as_ref() {
@@ -874,11 +1083,9 @@ impl TomoAiDesktopHost {
                 Some("Native viewport preview unavailable; isolated result retained.".to_owned()),
             ),
         };
-        run.review_available = false;
         if let Some(stage) = run.staged.as_ref() {
-            match kernel.tomoai_append_commit_view_ready(stage) {
-                Ok(()) => run.review_available = png.is_some() || !viewport.is_null(),
-                Err(e) => run.apply_message = Some(e),
+            if let Err(e) = kernel.tomoai_append_commit_view_ready(stage) {
+                run.apply_message = Some(e);
             }
         }
         let (png_base64, png_sha) = match png {
@@ -887,7 +1094,7 @@ impl TomoAiDesktopHost {
         };
         Ok(
             json!({"pngBase64":png_base64,"sha256":png_sha,"mime":"image/png",
-            "applyAvailable":run.review_available&&run.staged.is_some()&&kernel.tomoai_scope_is_current(&run.scope)&&!run.cancel_requested,
+            "reviewId":review_token,"applyAvailable":false,
             "applyMessage":run.apply_message,"viewportPreview":viewport,"viewportMessage":viewport_message,"projectWriteAuthorized":false}),
         )
     }
@@ -900,11 +1107,28 @@ impl TomoAiDesktopHost {
             .0
             .lock()
             .map_err(|_| "TOMOAI host unavailable".to_owned())?;
-        let run = s
+        let run_id = s
             .runs
-            .get_mut(&req.id)
-            .ok_or_else(|| "Unknown TOMOAI run".to_owned())?;
+            .iter()
+            .find_map(|(key, run)| {
+                (run.append_review
+                    .as_ref()
+                    .is_some_and(|(token, _)| token == &req.id)
+                    || (run.selected_snapshot.is_some() && key == &req.id))
+                    .then(|| key.clone())
+            })
+            .ok_or_else(|| "Unknown or expired native review".to_owned())?;
+        let Inner {
+            runs,
+            append_source_cache,
+            ..
+        } = &mut *s;
+        let run = runs.get_mut(&run_id).ok_or("Unknown TOMOAI run")?;
         run.refresh();
+        if run.selected_snapshot.is_none() && !kernel.tomoai_scope_is_current(&run.scope) {
+            run.retire_append_review(kernel, append_source_cache, &run_id)?;
+            return Err("Current native document changed or preview already consumed.".into());
+        }
         if run.status["progressive_floor_progress"]["schema"]
             == "tomoai.progressive-floor-progress/1"
             && run.status["progressive_floor_progress"]["completed"] != true
@@ -917,6 +1141,8 @@ impl TomoAiDesktopHost {
             || req.source.document_id != run.scope.source.document_id
             || req.source.revision != run.scope.source.revision
             || req.source.selection_ids != run.scope.source.selection_ids
+            || (run.selected_snapshot.is_none()
+                && !review_matches(&run.append_review, &req.id, &req.source))
             || (run.selected_snapshot.is_some()
                 && (req.source.selection_version != run.scope.source.selection_version
                     || req.source.plane_version != run.scope.source.plane_version))
@@ -924,12 +1150,24 @@ impl TomoAiDesktopHost {
         {
             return Err("Current native document changed or preview already consumed.".into());
         }
+        if run.selected_snapshot.is_none() {
+            if let Err(e) = run.verify_append_artifact() {
+                run.retire_append_review(kernel, append_source_cache, &run_id)?;
+                return Err(e);
+            }
+            // The staged native lease owns its candidate independently. The
+            // cold source is no longer needed even if the commit fails.
+            append_cache::retire(append_source_cache, &run_id);
+        }
         let stage = run
             .staged
             .as_ref()
             .ok_or_else(|| "Review the current native preview before Apply.".to_owned())?;
         let reply = kernel.commit_tomoai_append(stage)?;
         run.applied_revision = Some(reply.revision);
+        run.append_review = None;
+        run.append_artifact = None;
+        run.review_available = false;
         run.stage_baseline = None;
         run.staged = None;
         Ok(
@@ -1024,6 +1262,28 @@ pub(super) fn unavailable() -> Value {
     "isolatedDraftOnly":true,"currentDocumentApplySupported":false,"selectedEditSupported":false,"maxTimeSeconds":MAX_DESKTOP_TASK_SECONDS,"message":"Trusted embedded TOMOAI runtime has not been configured."})
 }
 impl Run {
+    fn verify_append_artifact(&self) -> Result<(), String> {
+        let current = AppendArtifactPin::from_status(&self.status)?;
+        if self.append_artifact.as_ref() != Some(&current) {
+            return Err("Isolated checkpoint changed; reopen the latest native preview.".into());
+        }
+        current.verify(&self.root)
+    }
+    fn retire_append_review(
+        &mut self,
+        kernel: &NativeKernelSessionV2,
+        cache: &mut Option<CachedAppendSource>,
+        id: &str,
+    ) -> Result<(), String> {
+        self.review_available = false;
+        self.append_review = None;
+        self.append_artifact = None;
+        append_cache::retire(cache, id);
+        if let Some(stage) = self.staged.take() {
+            kernel.cancel_tomoai_append(&stage)?;
+        }
+        Ok(())
+    }
     fn refresh(&mut self) {
         self.status = self.worker.poll();
         if !self.is_running() && self.terminal_elapsed.is_none() {

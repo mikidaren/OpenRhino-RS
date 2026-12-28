@@ -6,6 +6,14 @@ type Edit={before:ReferenceImage[];after:ReferenceImage[]};
 const floor=(rows:readonly ReferenceImage[])=>rows.filter(r=>!!r.dwgFloorBinding);
 const last=<T,>(rows:readonly T[])=>rows[rows.length-1];
 const same=(a:readonly ReferenceImage[],b:readonly ReferenceImage[])=>a.length===b.length&&a.every((r,i)=>r===b[i]);
+/** Replace only the same source crop on the same floor, never another
+ * discipline's underlay on that floor or another visible floor. */
+export function mergeFloorUnderlay(current:readonly ReferenceImage[],image:ReferenceImage){
+  if(!image.dwgFloorBinding)throw Error("No source-bound floor mapping.");
+  const candidate=image.dwgFloorBinding;
+  const previous=current.find(r=>r.dwgFloorBinding?.level===candidate.level&&r.dwgFloorBinding?.sourceSha256===candidate.sourceSha256&&r.dwgFloorBinding?.sheetId===candidate.sheetId);
+  return [...current.filter(r=>r!==previous),{...image,id:previous?.id??image.id}];
+}
 export function useDwgFloorUnderlays(session:object,images:ReferenceImage[],read:()=>ReferenceImage[],publish:(next:ReferenceImage[])=>boolean,focus:(image:ReferenceImage)=>void,editPosition:(image:ReferenceImage)=>void){
   // Reference-only history is deliberately independent of native geometry Undo/Redo.
   const state=useRef<{session:object;undo:Edit[];redo:Edit[]}>({session,undo:[],redo:[]});
@@ -26,18 +34,15 @@ export function useDwgFloorUnderlays(session:object,images:ReferenceImage[],read
   const canUndo=!!h.undo.length&&same(last(h.undo)!.after,rows),canRedo=!!h.redo.length&&same(last(h.redo)!.before,rows);
   const latestTargets:Pair|undefined=last(rows.filter(r=>r.dwgFloorBinding?.mappingState==="user_confirmed_nominal"))?.dwgFloorBinding?.worldAnchorsM;
   return {rows,latestTargets,canUndo,canRedo,bind(image:ReferenceImage){
-    if(!image.dwgFloorBinding)throw Error("No source-bound floor mapping.");
-    const current=floor(read()),previous=current.find(r=>r.dwgFloorBinding!.level===image.dwgFloorBinding!.level);
-    const bound={...image,id:previous?.id??image.id};
-    edit([...current.filter(r=>r!==previous).map(r=>r.visible?{...r,visible:false}:r),bound]);focus(bound);
+    edit(mergeFloorUnderlay(floor(read()),image));
   },unlock(id:string){
     const current=floor(read()),item=current.find(r=>r.id===id);if(!item)return;
     const unlocked={...item,dwgFloorBinding:{...item.dwgFloorBinding!,mappingState:"manual_modified" as const}};
     edit(current.map(r=>r.id===id?unlocked:r));editPosition(unlocked);
   },show(id:string){
     const current=floor(read()),item=current.find(r=>r.id===id);if(!item)return;
-    edit(current.map(r=>r.visible===(r.id===id)?r:{...r,visible:r.id===id}));focus(item);
-  },hide(){edit(floor(read()).map(r=>r.visible?{...r,visible:false}:r));},
+    edit(current.map(r=>r.id===id&&!r.visible?{...r,visible:true}:r));focus(item);
+  },setVisible(id:string,visible:boolean){edit(floor(read()).map(r=>r.id===id&&r.visible!==visible?{...r,visible}:r));},setOpacity(id:string,opacity:number){if(!Number.isFinite(opacity)||opacity<0||opacity>1)return;edit(floor(read()).map(r=>r.id===id&&r.opacity!==opacity?{...r,opacity}:r));},hide(){edit(floor(read()).map(r=>r.visible?{...r,visible:false}:r));},
   remove(id:string){edit(floor(read()).filter(r=>r.id!==id));},
   undo(){const e=last(h.undo);if(!e||!same(e.after,floor(read())))return;apply(e.before);h.undo.pop();h.redo.push(e);},
   redo(){const e=last(h.redo);if(!e||!same(e.before,floor(read())))return;apply(e.after);h.redo.pop();h.undo.push(e);}};

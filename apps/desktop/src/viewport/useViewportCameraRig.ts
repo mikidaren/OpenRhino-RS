@@ -3,6 +3,8 @@ import * as THREE from "three";
 import type { Viewport3DProps } from "../components/Viewport3D";
 import type { CameraPreset, ViewportLayout } from "../types/blueprint";
 import type { RetainedDxfAssets } from "../cad/retainedDxfArchive";
+import {nativeTomoAiReviewEvidence,sameReviewLease,type ReviewEvidence} from "./nativeTomoAiReviewEvidence";
+import type {ConflictMarker} from "./nativeReviewConflictOverlay";
 import { selectedExactZoomBounds } from "./selectedExactZoomBounds";
 import { committedWorldFitBounds } from "./committedWorldFitBounds";
 import type { KernelViewportV2Binding } from "./kernelReadDisplay";
@@ -39,7 +41,9 @@ type CameraPorts = {
 export function useViewportCameraRig(resources: ViewportSceneResources, ports: CameraPorts) {
   // Only stable refs and the state dispatcher cross this boundary; native handlers
   // and render callbacks share one rig for the entire scene lifetime.
-  return useState(() => createViewportCameraRig(resources, ports))[0];
+  const rig=useState(() => createViewportCameraRig(resources, ports))[0];
+  useEffect(()=>nativeTomoAiReviewEvidence.registerLocate(rig.fitReviewEvidence),[rig]);
+  return rig;
 }
 
 export function createViewportCameraRig(
@@ -197,6 +201,20 @@ export function createViewportCameraRig(
     fitAllPanesToBox(paneFitContext(), box, usePresetDir, fit);
   }
 
+  /** Explicit panel Locate works in the existing active pane without selecting
+   * any model object, changing layout or implicitly zooming on receipt arrival. */
+  function fitReviewEvidence(evidence:ReviewEvidence,marker:ConflictMarker):boolean{
+    if(!sameReviewLease(evidence.lease,exactBinding.current?.view)||isControlsBusy())return false;
+    const pane=panesRef.current.get(activePaneRef.current),{w,h}=containerSize();
+    if(!pane||w<=0||h<=0)return false;
+    const box=new THREE.Box3(new THREE.Vector3(...marker.bounds[0]),new THREE.Vector3(...marker.bounds[1]));
+    if(box.isEmpty())return false;
+    const done=history.begin(pane);
+    fitPaneToBox(pane,box,false,"import");done();
+    pane.controls.dispatchEvent({type:"change"});
+    return true;
+  }
+
   function fitAllPanes(usePresetDir: boolean) {
     fitModelPanes(
       paneFitContext(),
@@ -253,7 +271,7 @@ export function createViewportCameraRig(
 
   return { history, recordViewChange, containerSize, paneRectForPreset, paneAtClient, ndcForClient, surface, syncCameraSizes, updateControlsEnabled,
     applyEffectivePixelRatio, setActivePanePreset, computeModelBox, computeSelectedBox, fitPaneToBox, fitPanes, fitAllPanes,
-    fitSelectedPanes,fitViewportExtents,fitViewportZoom, fitReadyCad, syncCadRenderOwner, pendingCadFit, framedImportBounds, cadFitsDone,
+    fitSelectedPanes,fitReviewEvidence,fitViewportExtents,fitViewportZoom, fitReadyCad, syncCadRenderOwner, pendingCadFit, framedImportBounds, cadFitsDone,
     resetCadFit() { lastCadAssets = undefined; pendingCadFit.current = undefined; lastDpr = 0; } };
 }
 

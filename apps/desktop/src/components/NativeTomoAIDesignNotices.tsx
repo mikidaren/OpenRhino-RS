@@ -1,3 +1,4 @@
+import {reviewConflictMarkers,type ConflictMarker} from "../viewport/nativeReviewConflictOverlay";
 import type {AppLanguage} from "../i18n";
 
 type SourceReference={kind?:string;image_index?:number;sheet_id?:string;receipt_id?:string;region_xy?:readonly number[];source_sha256?:string};
@@ -10,8 +11,9 @@ export interface DesignConfirmationNotice {
   local_change?:{level_id?:string;state?:string;classification?:string;before_checkpoint_sha256?:string;after_checkpoint_sha256?:string;source_consistency_verified?:boolean;accepted_predecessor_preserved?:boolean;user_confirmation_notice?:string}|null;
 }
 
-export function NativeTomoAIDesignNotices({notices,language}:{notices?:readonly DesignConfirmationNotice[]|null;language:AppLanguage}){
+export function NativeTomoAIDesignNotices({notices,language,onLocate}:{notices?:readonly DesignConfirmationNotice[]|null;language:AppLanguage;onLocate?:(marker:ConflictMarker)=>void}){
   if(!notices?.length)return null;
+  const markers=reviewConflictMarkers(notices);
   const t=(en:string,cn:string)=>language==="zh-CN"?cn:en;
   const category=(v?:string)=>({evidence_insufficient:t("Insufficient source evidence","图纸证据不足"),ai_modeling_error:t("AI modeling correction","AI 建模错误修正"),source_design_conflict:t("Source drawing design discrepancy","原图设计不一致"),drawing_conflict:t("Source drawing design discrepancy","原图设计不一致") } as Record<string,string>)[v??""]??(v||t("Unclassified","尚未分类"));
   const hash=(v?:string)=>v?v.slice(0,12):undefined;
@@ -32,6 +34,7 @@ export function NativeTomoAIDesignNotices({notices,language}:{notices?:readonly 
         {s?.elevation_references&&<p>{t("Elevation/section references","立面/剖面引用")}: {s.elevation_references.length}{s.elevation_references.map((r,j)=><span key={j}> · {reference(r)}</span>)}</p>}
         {s?.registration?.anchor_id&&<small>{t("Nominal anchor","名义锚点")}: {s.registration.anchor_id}</small>}
         {c?.examples?.map((row,j)=><p key={j}>{row.kind==="material_overlap"?t("Nominal material overlap","名义材料交叠"):row.kind}: {member(row.current)} ↔ {member(row.accepted)}{row.positive_nominal_overlap_mm?` · ${row.positive_nominal_overlap_mm.join(" × ")} mm`:""}{row.current?.bounds_mm&&<small> · {t("Current bounds","当前边界")} {JSON.stringify(row.current.bounds_mm)}</small>}{row.accepted?.bounds_mm&&<small> · {t("Accepted bounds","已验收边界")} {JSON.stringify(row.accepted.bounds_mm)}</small>}</p>)}
+        {onLocate&&markers.filter(marker=>marker.key.startsWith(i+":")).map(marker=><button type="button" key={marker.key} onClick={()=>onLocate(marker)}>{t("Locate nominal evidence","定位名义证据")} · {marker.side} · {marker.level}</button>)}
         {!!c?.examples_omitted&&<small>{t("Additional conflict examples omitted","另有冲突示例未列出")}: {c.examples_omitted}</small>}
         {n.notice&&<p>{n.notice}</p>}{m?.user_confirmation_notice&&<p>{m.user_confirmation_notice}</p>}
       </details>}

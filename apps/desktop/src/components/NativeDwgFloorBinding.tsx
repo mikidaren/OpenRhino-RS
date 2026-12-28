@@ -10,7 +10,7 @@ const emptyPair=["","","",""];
 const pairFields=(pair:Pair|undefined)=>pair?pair.flat().map(String):emptyPair;
 const readPair=(v:string[]):Pair|undefined=>v.every(x=>x.trim()&&Number.isFinite(Number(x)))?[[Number(v[0]),Number(v[1])],[Number(v[2]),Number(v[3])]]:undefined;
 const sha=async(bytes:Uint8Array)=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new Uint8Array(bytes).buffer)),n=>n.toString(16).padStart(2,"0")).join("");
-export function NativeDwgFloorBinding({set,sheet,image,port,disabled,language,onBound}:{set:DwgReferenceSet;sheet:Sheet;image:DwgReferenceImage;port:FloorUnderlayPort;disabled:boolean;language:AppLanguage;onBound?:()=>void}){
+export function NativeDwgFloorBinding({set,sheet,image,port,disabled,language,onBound,displayName}:{set:Pick<DwgReferenceSet,"source_sha256"|"source_units"|"resolved_units">;sheet:Pick<Sheet,"sheet_id"|"sha256"|"width"|"height"|"title_occurrences"|"level_candidates"|"native_receipt_sha256"|"pixel_mapping"|"region_xy">;image:DwgReferenceImage;port:FloorUnderlayPort;disabled:boolean;language:AppLanguage;onBound?:()=>void;displayName?:string}){
   const t=(en:string,cn:string)=>language==="zh-CN"?cn:en;
   const [level,setLevel]=useState("");const [elevation,setElevation]=useState("");
   const declared=declaredDrawingUnit(set.source_units);
@@ -30,7 +30,7 @@ export function NativeDwgFloorBinding({set,sheet,image,port,disabled,language,on
       const info=inspectReferenceImageBytes(bytes);
       if(!info||info.mimeType!=="image/png"||info.width!==sheet.width||info.height!==sheet.height||image.sha256!==sheet.sha256||await sha(bytes)!==sheet.sha256)throw Error("Native crop bytes differ.");
       const raster=await compactReferencePng(bytes),rasterSha256=await sha(raster);
-      const ref:ReferenceImage={id:crypto.randomUUID(),name:sheet.title_occurrences?.[0]?.raw_title??sheet.sheet_id,dataUrl:pngDataUrl(raster),mimeType:"image/png",pixelWidth:info.width,pixelHeight:info.height,origin:{x:0,y:0,z:0},width:1,height:1,plane:"top",opacity:.65,visible:true};
+      const ref:ReferenceImage={id:crypto.randomUUID(),name:displayName??sheet.title_occurrences?.[0]?.raw_title??sheet.sheet_id,dataUrl:pngDataUrl(raster),mimeType:"image/png",pixelWidth:info.width,pixelHeight:info.height,origin:{x:0,y:0,z:0},width:1,height:1,plane:"top",opacity:.65,visible:true};
       const placed=placeDwgFloorRaster(ref,mapping,{sourceSha256:set.source_sha256,sheetId:sheet.sheet_id,pngSha256:sheet.sha256,rasterSha256,nativeReceiptSha256:sheet.native_receipt_sha256,level:level.trim(),elevationM:z,sourceUnits:String(set.source_units),nominalUnit:unit,sourceRegionXY:sheet.region_xy,sourceAnchors:sourcePair,worldAnchorsM:worldPair});
       if(!placed)throw Error("Two-point placement lies outside the supported reference range.");
       port.bind(placed);onBound?.();setMessage(t("Bound as a locked floor underlay. No model geometry changed.","已绑定锁定的楼层底图；模型几何未修改。"));
@@ -50,7 +50,7 @@ export function NativeDwgFloorBinding({set,sheet,image,port,disabled,language,on
     <fieldset><legend>{t("Source raw coordinates","源图原始坐标")}</legend>{fields(source,setSource,"Source")}</fieldset>
     <fieldset><legend>{t("Shared project anchors, world XY (m)","共享工程锚点，世界 XY（米）")}</legend>{fields(world,setWorld,"World")}{port.latestTargets&&<button type="button" onClick={()=>setWorld(pairFields(port.latestTargets))}>{t("Reuse prior shared anchors","复用上一楼层共享锚点")}</button>}</fieldset>
     {fit&&<small>{t("Actual mapping scale (m / raw source unit)","实际映射比例（米 / 源图原始单位）")}: {fit.scale.toPrecision(6)} · {t("Rotation","旋转")}: {(fit.rotation*180/Math.PI).toFixed(3)}°{unit&&Math.abs(fit.scale/rawUnitMetres[unit]-1)>.01&&<strong> · {t("Anchor-derived scale differs from the nominal unit; explicitly confirm the anchor mapping.","锚点推导比例与名义单位不同；请确认采用锚点映射。")}</strong>}</small>}
-    <button disabled={!eligible||busy} type="button" onClick={()=>void bind()}>{port.rows.some(r=>r.dwgFloorBinding?.level===level.trim())?t("Replace floor underlay","替换该楼层底图"):t("Confirm floor underlay","确认楼层底图")}</button>
+    <button disabled={!eligible||busy} type="button" onClick={()=>void bind()}>{port.rows.some(r=>r.dwgFloorBinding?.level===level.trim()&&r.dwgFloorBinding?.sourceSha256===set.source_sha256&&r.dwgFloorBinding?.sheetId===sheet.sheet_id)?t("Replace floor underlay","替换该楼层底图"):t("Confirm floor underlay","确认楼层底图")}</button>
     {message&&<small role="status">{message}</small>}
   </details>;
 }
@@ -59,13 +59,16 @@ export function NativeFloorUnderlayList({port,language,onShow}:{port:FloorUnderl
   const [message,setMessage]=useState("");
   if(!port.rows.length&&!port.canRedo)return null;
   const run=(action:()=>void)=>{try{action();setMessage("");}catch(e){setMessage(e instanceof Error?e.message:String(e));}};
-  const active=port.rows.find(row=>row.visible);
   return <details open><summary>{t("Floor underlays","楼层底图")} ({port.rows.length})</summary>
-    <label>{t("Display floor","显示楼层")}<select aria-label={t("Display floor","显示楼层")} value={active?.id??""} onChange={e=>run(()=>{if(e.target.value){port.show(e.target.value);onShow?.();}else port.hide();})}>
-      <option value="">{t("All floor underlays hidden","底图均隐藏")}</option>{port.rows.map(row=><option key={row.id} value={row.id}>{row.dwgFloorBinding!.level} · Z={row.origin.z}m</option>)}
-    </select></label>
-    {active&&<><small>{active.dwgFloorBinding!.mappingState==="manual_modified"?t("Manually changed; confirmation pending","人工修改，待确认"):t("Owner-confirmed nominal mapping; locked","用户确认名义映射；锁定")}</small><div><button type="button" onClick={()=>run(()=>{port.show(active.id);onShow?.();})}>{t("Focus floor underlay","定位楼层底图")}</button> <button type="button" onClick={()=>run(()=>port.unlock(active.id))}>{t("Unlock / position","解除锁定 / 定位")}</button> <button type="button" onClick={()=>run(()=>port.remove(active.id))}>{t("Remove selected underlay","移除当前底图")}</button></div></>}
-    <button type="button" onClick={()=>run(port.hide)}>{t("Hide floor underlays","隐藏楼层底图")}</button>
+    {port.rows.map(row=><article key={row.id}>
+      <label><input type="checkbox" checked={row.visible} onChange={e=>run(()=>port.setVisible(row.id,e.target.checked))}/>{row.dwgFloorBinding!.level} · {row.name} · Z={row.origin.z}m</label>
+      <label>{t("Opacity","不透明度")}<input type="range" min={0} max={1} step={.05} value={row.opacity} onChange={e=>run(()=>port.setOpacity(row.id,Number(e.target.value)))}/></label>
+      <button type="button" onClick={()=>run(()=>{port.show(row.id);onShow?.();})}>{t("Focus floor underlay","定位楼层底图")}</button>
+      <button type="button" onClick={()=>run(()=>port.unlock(row.id))}>{t("Unlock / position","解除锁定 / 定位")}</button>
+      <button type="button" onClick={()=>run(()=>port.remove(row.id))}>{t("Remove","移除")}</button>
+      <small>{row.dwgFloorBinding!.mappingState==="manual_modified"?t("Manually changed; confirmation pending","人工修改，待确认"):t("Owner-confirmed nominal mapping; locked","用户确认名义映射；锁定")}</small>
+    </article>)}
+    <button type="button" onClick={()=>run(port.hide)}>{t("Hide all","隐藏全部")}</button>
     <button type="button" disabled={!port.canUndo} onClick={()=>run(port.undo)}>{t("Undo underlay change","撤销底图变更")}</button>
     <button type="button" disabled={!port.canRedo} onClick={()=>run(port.redo)}>{t("Redo underlay change","重做底图变更")}</button>
     <small>{t("Separate reference history, not native geometry Undo.","独立参考历史，不是原生几何撤销。")}</small>{message&&<small role="alert">{message}</small>}

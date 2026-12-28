@@ -4,7 +4,10 @@
 mod host;
 use crate::kernel_session_v2_host::{AgentSource, NativeKernelSessionV2};
 pub(crate) use host::TomoAiDesktopHost;
-use host::{unavailable, AttachRequest, AttachmentTransferRequest, ConfirmRequest, StartRequest};
+use host::{
+    unavailable, AppendReviewRequest, AttachRequest, AttachmentTransferRequest, ConfirmRequest,
+    StartRequest,
+};
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 fn host(app: &AppHandle) -> Result<tauri::State<'_, TomoAiDesktopHost>, String> {
@@ -234,9 +237,11 @@ pub(crate) async fn tomoai_desktop_preview(
     app: AppHandle,
     window: tauri::WebviewWindow,
     id: String,
+    review: Option<AppendReviewRequest>,
 ) -> Result<Value, String> {
     require_main(&window)?;
-    blocking(move || host(&app)?.preview(&app.state::<NativeKernelSessionV2>(), &id)).await
+    blocking(move || host(&app)?.preview_review(&app.state::<NativeKernelSessionV2>(), &id, review))
+        .await
 }
 #[tauri::command]
 pub(crate) async fn tomoai_desktop_progress_preview(

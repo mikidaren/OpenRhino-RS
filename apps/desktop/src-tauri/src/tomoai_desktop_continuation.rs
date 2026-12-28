@@ -317,6 +317,8 @@ impl TomoAiDesktopHost {
             started: Instant::now(),
             terminal_elapsed: None,
             review_available: false,
+            append_review: None,
+            append_artifact: None,
             status: json!({"state":"running"}),
             cancel_requested: false,
             staged: None,
@@ -327,6 +329,7 @@ impl TomoAiDesktopHost {
             dwg_source_pin: Some(c.request.source_sha256.clone()),
         };
         let reply = run.view(&run_id, kernel);
+        s.append_source_cache = None;
         s.runs.insert(run_id, run);
         Ok(reply)
     }

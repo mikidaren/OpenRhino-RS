@@ -3,6 +3,8 @@ import type {PreviewFrameV2} from "../app/splitResultPreviewV2";
 import type {Viewport3DProps} from "../components/Viewport3D";
 import type {KernelReadDisplay} from "./kernelReadDisplay";
 import type {createQuadFrameGate} from "./quadFrameGate";
+import {nativeTomoAiReviewEvidence,sameReviewLease} from "./nativeTomoAiReviewEvidence";
+import {buildNativeReviewConflictOverlay} from "./nativeReviewConflictOverlay";
 import {stageGhost} from "../app/nativeTomoAiStageProjectionV2";
 import {createNativeTomoAiStageDisplayV2} from "./nativeTomoAiStageDisplayV2";
 import {applyNativeTomoAiInspectionVisibility,readNativeTomoAiInspection,subscribeNativeTomoAiInspection} from "../app/nativeTomoAiInspectionV2";
@@ -25,6 +27,14 @@ export function useKernelViewportPresentation({
   const mountedGhost=useRef<NativePreview>();
   const staged=stageGhost(kernelViewportV2?.nativePreview);
   const review=useRef<ReturnType<typeof createNativeTomoAiStageDisplayV2>>();
+  const evidence=useSyncExternalStore(nativeTomoAiReviewEvidence.subscribe,nativeTomoAiReviewEvidence.read,()=>undefined);
+  useEffect(()=>{
+    const display=kernelDisplayRef.current,view=kernelViewportV2?.view;
+    if(!display||!evidence||!sameReviewLease(evidence.lease,view))return;
+    const overlay=buildNativeReviewConflictOverlay(evidence.markers);
+    display.group.add(overlay.group);quadFrames.invalidate();
+    return()=>{overlay.dispose();quadFrames.invalidate();};
+  },[evidence,kernelViewportV2?.view,kernelDisplayRef,quadFrames]);
   const inspection=useSyncExternalStore(subscribeNativeTomoAiInspection,readNativeTomoAiInspection,()=>undefined);
   const visible=useMemo(()=>applyNativeTomoAiInspectionVisibility(kernelViewportV2?.view,sceneVisibility,inspection),
     [kernelViewportV2?.view,sceneVisibility,inspection]);

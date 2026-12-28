@@ -2,12 +2,34 @@
 //! The opaque owning-registry pin and preview lease are never IPC commands.
 use super::{KernelDocumentRegistryV2, NativeDocumentRevisionV2};
 use crate::persistence_limits::MAX_HISTORY_CHECKPOINT_BYTES;
-use std::sync::Arc;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 use tomo_nurbs::brep::v2::{
     command::{KernelCommandV2, KernelOutputV2, KernelReplyV2, PreviewLeaseV2},
     session::KernelSessionV2,
+    session_document::{DocumentGeometryV2, DocumentGraphV2, DocumentIdV2, DocumentOwnerV2},
 };
 
+/// Exact IDs from the native detached review manifest, not names or display
+/// indices. An absent selection uses the existing whole-append path; an
+/// explicitly empty selection is rejected rather than interpreted as all.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeAppendRootSelectionV2 {
+    pub root_object_ids: Vec<DocumentIdV2>,
+    pub root_instance_ids: Vec<DocumentIdV2>,
+}
+
+/// Independently cold-validated isolated source tied to exactly one live
+/// document incarnation and revision. The host may hold one such immutable
+/// read-only source while restaging different root sets; it confers no lease
+/// or write authority and never exposes the underlying session to callers.
+pub struct NativeAgentAppendSourceV2 {
+    pin: NativeDocumentRevisionV2,
+    source: KernelSessionV2,
+}
 pub struct NativeAgentAppendV2 {
     pub(super) pin: NativeDocumentRevisionV2,
     pub(super) lease: PreviewLeaseV2,
@@ -30,6 +52,30 @@ impl KernelDocumentRegistryV2 {
         owner: String,
         source_archive: &str,
     ) -> Result<NativeAgentAppendV2, String> {
+        let source = self.cold_native_agent_append_source(pin, source_archive)?;
+        self.preview_native_agent_append_cached(pin, owner, &source, None)
+    }
+
+    /// Review a subset using the same native lease, display guard and atomic
+    /// commit as the whole append. Confirm never accepts new root IDs.
+    pub fn preview_native_agent_append_subset(
+        &mut self,
+        pin: &NativeDocumentRevisionV2,
+        owner: String,
+        source_archive: &str,
+        roots: &NativeAppendRootSelectionV2,
+    ) -> Result<NativeAgentAppendV2, String> {
+        let source = self.cold_native_agent_append_source(pin, source_archive)?;
+        self.preview_native_agent_append_cached(pin, owner, &source, Some(roots))
+    }
+
+    /// First use always performs the full strict native cold-open. The
+    /// owning host independently verifies the artifact bytes/pin on reuse.
+    pub fn cold_native_agent_append_source(
+        &self,
+        pin: &NativeDocumentRevisionV2,
+        source_archive: &str,
+    ) -> Result<NativeAgentAppendSourceV2, String> {
         if !self.is_native_document_revision_current(pin) {
             return Err("native document changed".into());
         }
@@ -39,6 +85,31 @@ impl KernelDocumentRegistryV2 {
         let source =
             KernelSessionV2::import_checkpoint_json("native-agent-isolated-source", source_archive)
                 .map_err(|e| format!("isolated native draft refused: {e}"))?;
+        if source.document_graph().is_none() {
+            return Err("native staged source graph absent".into());
+        }
+        Ok(NativeAgentAppendSourceV2 {
+            pin: pin.clone(),
+            source,
+        })
+    }
+
+    /// Every restage still uses the ordinary native preview authorization and
+    /// validates the exact subset/merged graph. A cached source is not a draft.
+    pub fn preview_native_agent_append_cached(
+        &mut self,
+        pin: &NativeDocumentRevisionV2,
+        owner: String,
+        cached: &NativeAgentAppendSourceV2,
+        roots: Option<&NativeAppendRootSelectionV2>,
+    ) -> Result<NativeAgentAppendV2, String> {
+        if !cached.pin.same_incarnation(pin)
+            || cached.pin.revision != pin.revision
+            || !self.is_native_document_revision_current(pin)
+        {
+            return Err("native document changed".into());
+        }
+        let source = &cached.source;
         let session = self
             .open
             .get_mut(&pin.document_id)
@@ -46,14 +117,24 @@ impl KernelDocumentRegistryV2 {
         if session.managed || session.session().active_preview().is_some() {
             return Err("managed authority or another native preview is active".into());
         }
-        let reply = session
-            .preview_native_document_append(owner, pin.revision, &source)
-            .map_err(|e| format!("native append preview refused: {e}"))?;
+        let (reply, subset) = match roots {
+            Some(roots) => session
+                .preview_native_document_append_roots(owner, pin.revision, source, roots)
+                .map(|(reply, graph)| (reply, Some(graph))),
+            None => session
+                .preview_native_document_append(owner, pin.revision, source)
+                .map(|reply| (reply, None)),
+        }
+        .map_err(|e| format!("native append preview refused: {e}"))?;
+        let graph = subset
+            .as_ref()
+            .or_else(|| source.document_graph())
+            .ok_or_else(|| "native staged source graph absent".to_owned())?;
         let KernelOutputV2::Preview { lease, .. } = &reply.output else {
             return Err("native append did not produce a preview".into());
         };
         let lease = lease.clone();
-        if !source_matches_staged(session.session(), &source, &lease) {
+        if !source_matches_staged(session.session(), source, graph, &lease, roots.is_some()) {
             session
                 .execute_at(
                     pin.revision,
@@ -64,7 +145,7 @@ impl KernelDocumentRegistryV2 {
                 .map_err(|e| format!("native append mismatch and cancel failed: {e}"))?;
             return Err("native staged append differs from isolated source".into());
         }
-        let viewport = project_source_preview(session.session(), &source, &lease, pin);
+        let viewport = project_source_preview(session.session(), source, graph, &lease, pin);
         // If the existing document has a graph, the full candidate must also
         // support the actual committed graph projection, not just its new part.
         let commit_view=viewport.as_ref().map(|_|()).map_err(Clone::clone).and_then(|_|{
@@ -183,35 +264,49 @@ impl KernelDocumentRegistryV2 {
 fn source_matches_staged(
     target: &KernelSessionV2,
     source: &KernelSessionV2,
+    a: &DocumentGraphV2,
     lease: &PreviewLeaseV2,
+    selective: bool,
 ) -> bool {
-    use tomo_nurbs::brep::v2::session_document::DocumentIdV2;
     fn subset<T: PartialEq>(a: &[T], b: &[T], key: impl Fn(&T) -> &DocumentIdV2) -> bool {
-        let by_id: std::collections::BTreeMap<_, _> = b.iter().map(|v| (key(v), v)).collect();
+        let by_id: BTreeMap<_, _> = b.iter().map(|v| (key(v), v)).collect();
         a.iter()
             .all(|v| by_id.get(key(v)).is_some_and(|row| *row == v))
     }
-    let Some(a) = source.document_graph() else {
-        return false;
-    };
     let Ok(Some(b)) = target.preview_document_graph(lease) else {
         return false;
     };
     a.unit_system == b.unit_system
         && a.metres_per_unit == b.metres_per_unit
         && subset(&a.layers, &b.layers, |r| &r.id)
-        && subset(&a.materials, &b.materials, |r| &r.id)
+        && if selective {
+            let by_id: BTreeMap<_, _> = b.materials.iter().map(|m| (&m.id, m)).collect();
+            a.materials.iter().all(|m| {
+                by_id.get(&m.id).is_some_and(|candidate| {
+                    let bindings: BTreeSet<_> = candidate.face_bindings.iter().collect();
+                    let mut projected = (**candidate).clone();
+                    projected.face_bindings.clone_from(&m.face_bindings);
+                    &projected == m && m.face_bindings.iter().all(|b| bindings.contains(b))
+                })
+            })
+        } else {
+            subset(&a.materials, &b.materials, |r| &r.id)
+        }
         && subset(&a.groups, &b.groups, |r| &r.id)
         && subset(&a.definitions, &b.definitions, |r| &r.id)
         && subset(&a.objects, &b.objects, |r| &r.id)
         && subset(&a.instances, &b.instances, |r| &r.id)
-        && source
-            .entities()
-            .all(|(id, e)| target.preview_entity(lease, id).ok().flatten() == Some(e))
+        && a.objects.iter().all(|o| match &o.geometry {
+            DocumentGeometryV2::DefinitionEntity { .. } => true,
+            DocumentGeometryV2::SessionEntity { id } => source
+                .entity(id)
+                .is_some_and(|e| target.preview_entity(lease, id).ok().flatten() == Some(e)),
+        })
 }
 fn project_source_preview(
     target: &KernelSessionV2,
     source: &KernelSessionV2,
+    graph: &DocumentGraphV2,
     lease: &PreviewLeaseV2,
     pin: &NativeDocumentRevisionV2,
 ) -> Result<serde_json::Value, String> {
@@ -220,10 +315,6 @@ fn project_source_preview(
         MAX_PREVIEW_OUTPUTS,
     };
     use serde_json::{json, Value};
-    use tomo_nurbs::brep::v2::session_document::DocumentOwnerV2;
-    let graph = source
-        .document_graph()
-        .ok_or_else(|| "native staged source graph absent".to_owned())?;
     let g = document_graph_display(graph, 0.001);
     if g["status"] != "ready"
         || g["definitionViews"].as_array().is_none_or(|rows| {
@@ -250,12 +341,23 @@ fn project_source_preview(
     if root_objects.is_empty() && root_instances.is_empty() {
         return Err("native staged source has no added roots".into());
     }
-    if source.entities().count() > MAX_PREVIEW_OUTPUTS {
+    let root_entities: BTreeSet<_> = graph
+        .objects
+        .iter()
+        .filter_map(|o| match &o.geometry {
+            DocumentGeometryV2::SessionEntity { id } => Some(id),
+            DocumentGeometryV2::DefinitionEntity { .. } => None,
+        })
+        .collect();
+    if root_entities.len() > MAX_PREVIEW_OUTPUTS {
         return Err("native staged root display budget".into());
     }
     let mut views = Vec::<Value>::new();
     let mut points = 0usize;
-    for (id, _) in source.entities() {
+    for (id, _) in source
+        .entities()
+        .filter(|(id, _)| root_entities.contains(id))
+    {
         let e = target
             .preview_entity(lease, id)
             .map_err(|e| e.to_string())?
@@ -438,3 +540,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "session_v2_native_agent_append_subset_tests.rs"]
+mod subset_tests;
