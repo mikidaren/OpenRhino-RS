@@ -173,7 +173,11 @@ describe("Rhino ordered exact commands",()=>{
     const preview=port.paint.mock.lastCall?.[0];
     if(outcome==="already drawn")preview?.rendered?.();
     const accepted=f.tool.finish();
-    if(outcome==="unavailable")preview?.frameUnavailable?.();
+    if(outcome==="unavailable"){
+      preview?.frameUnavailable?.();await tick();
+      expect(f.execute).not.toHaveBeenCalled();
+      preview?.rendered?.();
+    }
     if(outcome==="cancel"){f.tool.cancel();preview?.rendered?.();}
     await accepted;
     expect(f.execute).toHaveBeenCalledTimes(outcome==="cancel"?0:1);
@@ -489,7 +493,11 @@ describe("Rhino ordered exact commands",()=>{
     const ghost=f.paint.mock.lastCall?.[0];
     if(state==="drawn")ghost.rendered();
     input.point(side);
-    if(state==="unavailable")ghost.frameUnavailable();
+    if(state==="unavailable"){
+      ghost.frameUnavailable();await tick();
+      expect(f.execute).not.toHaveBeenCalled();
+      ghost.rendered();
+    }
     if(state==="cancelled"){mode.exactDocumentCancel!();ghost.rendered();}
     await tick();
     expect(f.peek).toHaveBeenCalledOnce();
