@@ -80,10 +80,14 @@ export function createExactCurveEditPickToolV2(ports:Ports){
       ports.report("error","Exact "+d.name+": the kernel did not supply a displayable preview. Pick another curve or press Esc.");
       return true;
     }
-    const visible=await waitForPreviewDrawV2(frame,()=>{
-      if(live(d))ports.report("info","Exact "+d.name+": bring the preview into view or press Esc.");
-    });
-    if(!visible||!live(d)){if(pending===d)cancel(false);return true;}
+    // JoinCurves already has a certified native result. Give the viewport
+    // its real draw opportunity, without requiring a pan when it is offscreen.
+    const ready=d.name==="JoinCurves"
+      ? await frame.done.then(()=>frame.status!=="retired")
+      : await waitForPreviewDrawV2(frame,()=>{
+        if(live(d))ports.report("info","Exact "+d.name+": bring the preview into view or press Esc.");
+      });
+    if(!ready||!live(d)){if(pending===d)cancel(false);return true;}
     cancel(false);
     try{
       const result=await ports.execute(d.lease,prepared.command);
