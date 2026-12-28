@@ -468,6 +468,24 @@ describe("native staged curve workflow",()=>{
     expect(f.execute).toHaveBeenCalledWith(f.ports.current(),command);
   });
 
+  it.each([false,true])("ProjectToCPlane postselects and waits for the native projection (delete_input=%s)",async delete_input=>{
+    const {f,peek,creation,tool,frame}=setupResult(()=>!delete_input);
+    const raised={...chart,origin:{x:0,y:0,z:1}};
+    tool.start("ProjectToCPlane",`DeleteInput=${delete_input?"Yes":"No"}`,"m",raised,undefined,creation);
+    expect(f.getSession()?.exactTransformPostSelect?.()).toBe(true);
+    tool.pickGroup?.([hits[0]],"replace");
+    const accepted=tool.finish();await tick();
+    const command=peek.mock.lastCall![1];
+    expect(command.op).toEqual({op:"project_to_cplane",sources:["a"],plane:raised,delete_input});
+    expect(command.layer).toBe(delete_input?undefined:layer);
+    expect(command.object_ids).toEqual(delete_input?undefined:[objectId]);
+    expect(f.execute).not.toHaveBeenCalled();
+    frame().rendered?.();
+    expect(await accepted).toBe(true);
+    expect(f.execute).toHaveBeenCalledOnce();
+    expect(f.execute).toHaveBeenCalledWith(f.ports.current(),command);
+  });
+
   it("DupBorder accepts a post-selected sheet in the active layer after its exact boundary draws",async()=>{
     const {f,peek,creation,tool,frame}=setupResult();
     const sheet={id:"sheet",kind:"body" as const,owns:()=>true};
