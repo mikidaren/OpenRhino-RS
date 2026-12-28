@@ -118,9 +118,9 @@ fn pipeline(
     blend: bool,
 ) -> RenderPipeline {
     let buffers = [VertexBufferLayout {
-        array_stride: 80,
+        array_stride: 88,
         step_mode: VertexStepMode::Vertex,
-        attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4,3=>Float32x2,4=>Float32x3,5=>Float32x3,6=>Float32x2],
+        attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4,3=>Float32x2,4=>Float32x3,5=>Float32x3,6=>Float32x4],
     }];
     let targets = [Some(ColorTargetState {
         format,
@@ -158,7 +158,7 @@ fn pipeline(
         fragment: (!fs.is_empty()).then_some(FragmentState {
             module: shader,
             entry_point: Some(fs),
-            targets: &targets,
+            targets: if vs == "depth" { &[] } else { &targets },
             compilation_options: Default::default(),
         }),
     })
@@ -212,7 +212,7 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, webgpu: bool) -> Result<Re
     let sky = pipeline(&device, &shader, "sky", "background", config.format, false);
     let opaque = pipeline(&device, &shader, "model", "shade", config.format, false);
     let glass = pipeline(&device, &shader, "model", "shade", config.format, true);
-    let sun = pipeline(&device, &shader, "depth", "", config.format, false);
+    let sun = pipeline(&device, &shader, "depth", "depthMask", config.format, false);
     let frame = device.create_buffer(&BufferDescriptor {
         label: None,
         size: 288,
@@ -418,10 +418,20 @@ impl Renderer {
             BindingResource::TextureView(&field_view),
             BindingResource::TextureView(&swatches),
         ];
-        self.images = [&self.sky, &self.opaque, &self.glass]
+        self.images = [&self.sky, &self.opaque, &self.glass, &self.sun]
             .iter()
             .enumerate()
             .map(|(i, p)| {
+                if i == 3 {
+                    return d.create_bind_group(&BindGroupDescriptor {
+                        label: Some("Cutout shadows"),
+                        layout: &p.get_bind_group_layout(1),
+                        entries: &[
+                            BindGroupEntry { binding: 5, resource: entries[5].clone() },
+                            BindGroupEntry { binding: 7, resource: BindingResource::Sampler(&repeat) },
+                        ],
+                    });
+                }
                 let mut rows: Vec<_> = entries
                     .iter()
                     .take(if i == 0 { 2 } else { 6 })
@@ -453,7 +463,7 @@ impl Renderer {
             })
             .collect();
     }
-    pub fn upload(&mut self, vertices: &[f32], solid: u32, tiles: &[f32], emission: &[f32]) {
+    pub fn upload(&mut self, vertices: &[f32], solid: u32, tiles: &[f32], emission: &[f32], maps: &[u8]) {
         self.count = (vertices.len() / 12) as u32;
         self.solid = solid;
         self.light_matrix = None;
@@ -471,7 +481,7 @@ impl Renderer {
         let emitters = emission::patches(vertices, emission);
         self.queue
             .write_buffer(&self.emitters, 0, bytemuck::cast_slice(&emitters));
-        let field = field::build(&vertices[..solid as usize * 12]);
+        let field = field::build(&vertices[..solid as usize * 12], crate::trace::finish::Masks { tiles, maps });
         self.queue
             .write_buffer(&self.frame, 256, bytemuck::cast_slice(&field.origin_scale));
         self.queue.write_texture(
@@ -486,7 +496,7 @@ impl Renderer {
         );
         self.mesh = (!vertices.is_empty()).then(|| {
             // Keep the acceleration structures on the original 12-float ABI.
-            let mut stream = Vec::with_capacity(self.count as usize * 20);
+            let mut stream = Vec::with_capacity(self.count as usize * 22);
             for (i, row) in vertices.chunks_exact(12).enumerate() {
                 stream.extend_from_slice(row);
                 let tile = i / 3 * crate::TILE_STRIDE;
@@ -499,7 +509,8 @@ impl Renderer {
                 } else {
                     &emission[radiance..radiance + 3]
                 });
-                stream.extend_from_slice(&tiles[tile + 7..tile + 9]);
+                stream.extend_from_slice(&tiles[tile + 7..tile + 10]);
+                stream.push(tiles[tile + 10 + i % 3]);
             }
             self.device.create_buffer_init(&util::BufferInitDescriptor {
                 label: None,
@@ -568,6 +579,7 @@ impl Renderer {
             if let Some(mesh) = &self.mesh {
                 pass.set_pipeline(&self.sun);
                 pass.set_bind_group(0, &self.view[3], &[]);
+                pass.set_bind_group(1, &self.images[3], &[]);
                 pass.set_vertex_buffer(0, mesh.slice(..));
                 pass.draw(0..self.solid, 0..1);
             }

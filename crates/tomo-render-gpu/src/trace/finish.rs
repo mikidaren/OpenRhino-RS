@@ -64,3 +64,36 @@ fn blends_in_linear_light_at_both_seams_without_crossing_layers() {
         assert!(sample(&layer, u, v).distance(corner) < 1e-6);
     }
 }
+
+pub(super) fn uv_wrap(coordinate: f32, mode: f32) -> f32 {
+        let half_texel = 0.5 / crate::FINISH_SIDE as f32;
+        if mode == 1. {
+            coordinate.clamp(half_texel, 1. - half_texel)
+        } else if mode == 2. {
+            (1. - (coordinate.rem_euclid(2.) - 1.).abs()).clamp(half_texel, 1. - half_texel)
+        } else {
+            coordinate
+        }
+    }
+
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Masks<'a> {
+    pub tiles: &'a [f32],
+    pub maps: &'a [u8],
+}
+
+impl Masks<'_> {
+    pub fn covers(self, index: usize, weights: Vec3) -> bool {
+        if self.tiles.is_empty() { return true; }
+        let t = &self.tiles[index * crate::TILE_STRIDE..];
+        if t[9] == 0. { return true; }
+        let factor = weights.dot(Vec3::from_slice(&t[10..]));
+        if t[0] >= 0. { return factor >= t[9]; }
+        let layer = &self.maps[((-t[0]) as usize - 1) * crate::FINISH_BYTES..];
+        let (x, right, tx) = axis(uv_wrap(weights.dot(Vec3::new(t[1], t[3], t[5])), t[7]));
+        let (y, bottom, ty) = axis(uv_wrap(weights.dot(Vec3::new(t[2], t[4], t[6])), t[8]));
+        let alpha = |i, j| layer[4 * (j * SIDE + i) + 3] as f32 / 255.;
+        let row = |j| alpha(x,j) * (1. - tx) + alpha(right,j) * tx;
+        factor * (row(y) * (1. - ty) + row(bottom) * ty) >= t[9]
+    }
+}

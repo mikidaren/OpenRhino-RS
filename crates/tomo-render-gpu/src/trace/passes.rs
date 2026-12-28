@@ -5,7 +5,7 @@ impl Still {
     pub(super) fn contact(&self, p: Vec3, n: Vec3, rng: &mut Sampler) -> f32 {
         let direction = rng.diffuse(n);
         let reach = self.scene.epsilon * 25000.;
-        let Some(q) = self.scene.cast(p, direction) else {
+        let Some(q) = self.cast(p, direction) else {
             return 0.;
         };
         (1. - q.distance / reach).max(0.).powi(2) * q.face.alpha
@@ -27,7 +27,7 @@ impl Still {
                 );
                 let o = self.inverse.project_point3(clip);
                 let ray = (self.inverse.project_point3(clip + Vec3::Z * 0.5) - o).normalize();
-                let Some(hit) = self.scene.cast(o, ray) else {
+                let Some(hit) = self.cast(o, ray) else {
                     bytes.extend([0, 0, 0, 255, 255, 255]);
                     continue;
                 };

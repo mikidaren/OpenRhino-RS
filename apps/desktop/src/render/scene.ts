@@ -106,10 +106,12 @@ export class Surfaces {
       solid = 0;
     const point = new T.Vector3(),
       normal = new T.Vector3();
+    let masked = false;
     const coord = new T.Vector2();
     for (const transparent of [false, true]) {
       for (const { mesh, group, m } of parts) {
-        if (m.opacity < 0.999 !== transparent) continue;
+        const cutoff = m.alphaTest;
+        if ((cutoff === 0 && m.opacity < 0.999) !== transparent) continue;
         const tile = m.userData.tile as PlacedFinish | undefined;
         const uv = tile && projection(tile);
         const tint = m.color.clone();
@@ -126,7 +128,7 @@ export class Surfaces {
         const { index, attributes } = mesh.geometry;
         // Native material objects are already shared per authored binding.
         // Asset overrides are cloned, so key equivalent finishes by appearance.
-        const key=m.userData.authoredFinish?m.uuid:[m.color.getHex(),m.metalness,m.roughness,m.opacity,tile?.id,m.map?.uuid,m.emissive?.getHex(),m.emissiveIntensity].join("/");
+        const key=m.userData.authoredFinish?m.uuid:[m.color.getHex(),m.metalness,m.roughness,m.opacity,cutoff,tile?.id,m.map?.uuid,m.emissive?.getHex(),m.emissiveIntensity].join("/");
         if (!palette.has(key)) palette.set(key, ((palette.size+1)*0x9e3779)&0xffffff);
         this.labels.fill(palette.get(key)!,offset/36,offset/36+group.count/3);
         if (emission.length && m.emissive) {
@@ -157,7 +159,15 @@ export class Surfaces {
               tiles[row + 8] = wrapMode(texture.map.wrapT);
             }
           }
-          data[offset + 9] = m.opacity;
+          if (cutoff > 0) {
+            masked = true;
+            const row = Math.floor(offset / 36) * tileStride;
+            const vertex = (offset / 12) % 3;
+            const color = attributes.color;
+            tiles[row + 9] = cutoff;
+            tiles[row + 10 + vertex] = m.opacity * (m.vertexColors && color?.itemSize === 4 ? color.getW(j) : 1);
+          }
+          data[offset + 9] = cutoff > 0 ? 1 : m.opacity;
           data[offset + 10] = m.metalness ?? 0;
           data[offset + 11] = m.roughness ?? 0.6;
           offset += 12;
@@ -169,7 +179,7 @@ export class Surfaces {
       }
       if (!transparent) solid = offset / 12;
     }
-    return { data, solid, tiles, emission, assetMaps: this.assetLayers.finish() };
+    return { data, solid, tiles, emission, masked, assetMaps: this.assetLayers.finish() };
   }
   private intersection(ray: T.Raycaster) {
     return ray.intersectObjects([...this.ids.keys(), ...this.ordinary, ...this.furniture], false)[0];

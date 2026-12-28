@@ -1,6 +1,7 @@
 import { zipSync } from "three/examples/jsm/libs/fflate.module.js";
 import { guidePng } from "./guidePng";
 type Input = {
+  mask?: { tiles: Float32Array; maps: Uint8Array };
   url: string;
   params: Float32Array;
   vertices: Float32Array;
@@ -15,6 +16,7 @@ self.onmessage = async ({ data }: MessageEvent<Input>) => {
     const api = await import(/* @vite-ignore */ url);
     await api.default();
     const still = new api.Still(vertices, new Uint8Array(4), 1, params);
+    if (data.mask) still.textures(data.mask.tiles, data.mask.maps, 0);
     // Each scanline starts with PNG filter type 0.
     const rgb = new Uint8Array(height * (width * 3 + 1));
     const depth = new Uint8Array(height * (width * 2 + 1));
