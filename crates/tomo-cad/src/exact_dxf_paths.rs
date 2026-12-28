@@ -7,6 +7,9 @@ pub struct ExactDxfPath {
     /// DXF group 92 for a HATCH loop (including external/outermost bits).
     pub hatch_flags: Option<usize>,
     pub closed: bool,
+    /// DXF group 42 on the terminal vertex of an open LWPOLYLINE. There
+    /// is no following segment, so this authored value has no curve effect.
+    pub unused_open_terminal_bulge: Option<f64>,
     pub segments: Vec<ExactDxfCurve>,
 }
 
@@ -162,9 +165,19 @@ fn path_from_vertices(
     frame: Basis,
     flags: Option<usize>,
 ) -> R<ExactDxfPath> {
+    let mut v = v;
+    // A bulge always describes this vertex to the next. Open paths have
+    // no last-to-first segment; keep the authored value as evidence only.
+    let unused_open_terminal_bulge = if !closed {
+        v.last_mut().and_then(|last| {
+            let authored = last.b;
+            last.b = 0.;
+            (authored != 0.).then_some(authored)
+        })
+    } else { None };
     let v = simplify(v, frame.scale, closed)?;
-    if v.len() < 2 || (!closed && v.last().is_some_and(|p| p.b != 0.)) {
-        return Err(bad("invalid polyline endpoints or terminal bulge"));
+    if v.len() < 2 {
+        return Err(bad("invalid polyline endpoints"));
     }
     if closed && v.len() == 2 && v[0].b == -v[1].b {
         return Err(bad("closed polyline retraces a single span"));
@@ -175,6 +188,7 @@ fn path_from_vertices(
     Ok(ExactDxfPath {
         hatch_flags: flags,
         closed,
+        unused_open_terminal_bulge,
         segments,
     })
 }
@@ -577,6 +591,7 @@ fn hatch(f: &[Field], scale: f64) -> R<Vec<ExactDxfPath>> {
             ExactDxfPath {
                 hatch_flags: Some(flags),
                 closed: true,
+                unused_open_terminal_bulge: None,
                 segments,
             }
         };
@@ -631,9 +646,45 @@ pub fn read_exact_dxf_paths(
             vec![ExactDxfPath {
                 hatch_flags: None,
                 closed,
+                unused_open_terminal_bulge: None,
                 segments: vec![c],
             }]
         }
     };
     Ok(Some(p))
+}
+
+#[cfg(test)]
+mod terminal_bulge_tests {
+    use super::*;
+    fn fields(closed: bool, tail: &str) -> Vec<Field> {
+        [(90,"3"), (70, if closed {"1"} else {"0"}),
+            (10,"0"),(20,"0"),(42,"0.5"),(10,"4"),(20,"0"),
+            (10,"4"),(20,"3"),(42,tail)].into_iter()
+            .map(|(k,v)|(k,v.to_owned())).collect()
+    }
+
+    #[test]
+    fn open_terminal_bulge_is_evidence_only_and_never_a_closing_arc() {
+        let zero=read_exact_dxf_paths("LWPOLYLINE",&fields(false,"0"),1.).unwrap().unwrap().remove(0);
+        let open=read_exact_dxf_paths("LWPOLYLINE",&fields(false,"0.75"),1.).unwrap().unwrap().remove(0);
+        assert_eq!(open.unused_open_terminal_bulge,Some(0.75));
+        assert_eq!(open.segments,zero.segments);
+        assert_eq!(open.segments.len(),2);
+        assert!(!open.closed);
+        let closed=read_exact_dxf_paths("LWPOLYLINE",&fields(true,"0.75"),1.).unwrap().unwrap().remove(0);
+        assert_eq!(closed.unused_open_terminal_bulge,None);
+        assert_eq!(closed.segments.len(),3);
+        assert!(matches!(closed.segments[2].curve,Curve3D::Arc{..}));
+        assert!(read_exact_dxf_paths("LWPOLYLINE",&fields(false,"NaN"),1.).is_err());
+    }
+
+    #[test]
+    fn accepted_source_row_reports_unused_terminal_bulge() {
+        let input="0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n5\n1\n8\n0\n90\n3\n70\n0\n10\n0\n20\n0\n42\n0.5\n10\n4\n20\n0\n10\n4\n20\n3\n42\n0.75\n0\nENDSEC\n0\nEOF\n";
+        let report=super::super::exact_dxf_profile::inspect_exact_dxf_geometry(input.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).unwrap();
+        assert_eq!(report.source_records[0].disposition,"accepted");
+        assert_eq!(report.source_records[0].unused_open_terminal_bulge,Some(0.75));
+        assert_eq!(report.curves.len(),2);
+    }
 }

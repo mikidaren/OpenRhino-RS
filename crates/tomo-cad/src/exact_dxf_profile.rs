@@ -39,6 +39,9 @@ pub struct SourceDisposition {
     pub accepted_segments: usize,
     pub disposition: String,
     pub reason: Option<String>,
+    /// Authored group 42 on an open LWPOLYLINE's last vertex: no following segment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unused_open_terminal_bulge: Option<f64>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ExactDxfProfileCurve {
@@ -247,6 +250,7 @@ impl Reader<'_, '_> {
             accepted_segments: 0,
             disposition: "pending".into(),
             reason: None,
+            unused_open_terminal_bulge: None,
         };
         if let Ok(f) = &f {
             entry.handle = scalar(f, 5).ok().flatten().map(str::to_string);
@@ -342,20 +346,21 @@ impl Reader<'_, '_> {
             self.active.remove(&name);
             return Ok(());
         }
-        let geometry = (|| -> R<Vec<(Option<(usize, usize)>, ExactDxfCurve)>> {
+        let geometry = (|| -> R<(Vec<(Option<(usize, usize)>, ExactDxfCurve)>, Option<f64>)> {
             if kind == "LINE" {
                 no_thickness(&f)?;
-                return Ok(vec![(
+                return Ok((vec![(
                     None,
                     parent.curve(line(
                         metric_point(point(&f, 10)?, self.scale)?,
                         metric_point(point(&f, 11)?, self.scale)?,
                     )?)?,
-                )]);
+                )], None));
             }
             let paths = read_exact_dxf_paths(&kind, &f, self.scale)?.ok_or(invalid(
                 "unsupported source entity in precise curve profile",
             ))?;
+            let unused_open_terminal_bulge = paths.iter().find_map(|path| path.unused_open_terminal_bulge);
             let mut curves = Vec::new();
             for (index, path) in paths.into_iter().enumerate() {
                 for c in path.segments {
@@ -365,11 +370,12 @@ impl Reader<'_, '_> {
                     ));
                 }
             }
-            Ok(curves)
+            Ok((curves, unused_open_terminal_bulge))
         })();
         match geometry {
             Err(e) => self.omit(i, e),
-            Ok(curves) => {
+            Ok((curves, unused_open_terminal_bulge)) => {
+                self.report.source_records[i].unused_open_terminal_bulge = unused_open_terminal_bulge;
                 if self.report.curves.len().saturating_add(curves.len()) > CAP {
                     return Err(ExactDxfProfileError::Limit);
                 }
