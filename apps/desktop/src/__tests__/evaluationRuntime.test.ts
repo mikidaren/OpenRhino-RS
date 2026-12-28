@@ -211,6 +211,52 @@ describe("Blueprint runtime", () => {
     expect(publish).toHaveBeenCalledTimes(2);
   });
 
+  it("builds the replacement project even if the retired host responds later", async () => {
+    const { runtime, evaluate, pending, publish, dispose } = fixture();
+    const oldBuild = runtime.build();
+    const next = { ...graph(4), name: "replacement project" };
+    runtime.resetProject();
+    runtime.change(next);
+    const newBuild = runtime.build();
+
+    expect(await oldBuild).toEqual({ state: "superseded" });
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(evaluate).toHaveBeenLastCalledWith(next);
+    expect(pending).toHaveLength(2);
+    pending[1].resolve(output);
+    expect(await newBuild).toEqual({ state: "ready", result: output });
+    const replacement = runtime.currentEvaluation;
+
+    pending[0].resolve({ ...output, total_duration_ms: 6 });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(runtime.currentEvaluation).toBe(replacement);
+    expect(publish.mock.calls).toEqual([[{ state: "ready", result: output }, next]]);
+  });
+
+  it("keeps the idle worker warm through replacement and ordinary parameter edits", async () => {
+    const { runtime, evaluate, pending, publish, dispose } = fixture();
+    const first = runtime.build();
+    pending[0].resolve(output);
+    await first;
+
+    const next = { ...graph(2), name: "replacement project" };
+    runtime.resetProject();
+    expect(runtime.currentEvaluation).toBeNull();
+    runtime.change(next);
+    const second = runtime.build();
+    pending[1].resolve(output);
+    await second;
+
+    const edited = { ...graph(5), name: next.name };
+    runtime.change(edited);
+    const third = runtime.build();
+    pending[2].resolve(output);
+    await third;
+    expect(evaluate).toHaveBeenNthCalledWith(2, next);
+    expect(publish).toHaveBeenLastCalledWith({ state: "ready", result: output }, edited);
+    expect(dispose).not.toHaveBeenCalled();
+  });
+
   it("does not overwrite a direct preview edit or a remounted workspace", async () => {
     const { runtime, pending, publish, dispose } = fixture();
     runtime.change(graph(2), true);

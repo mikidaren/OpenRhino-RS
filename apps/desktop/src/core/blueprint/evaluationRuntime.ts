@@ -129,6 +129,12 @@ export class EvaluationRuntime {
     }
   }
 
+  resetProject() {
+    // A pending read belongs to the previous project. Keep an idle worker warm.
+    if (this.active) this.dispose();
+    else this.invalidate();
+  }
+
   build(): Promise<BuildOutcome> {
     this.clearTimer();
     return this.request(false);

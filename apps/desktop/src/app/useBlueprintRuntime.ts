@@ -52,7 +52,8 @@ export function useBlueprintRuntime(setStatus: (text: string) => void) {
 
   // Direct material/grip edits and project replacement own the preview now.
   const replaceResult = useCallback((next: EvaluationResult | null) => {
-    runtime.invalidate();
+    if (next === null) runtime.resetProject();
+    else runtime.invalidate();
     resultRef.current = next;
     renderResult(next);
   }, [runtime]);
