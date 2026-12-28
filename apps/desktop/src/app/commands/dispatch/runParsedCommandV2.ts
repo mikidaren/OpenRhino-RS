@@ -109,7 +109,11 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     if(parsed.inMacro||ownsAiSession){log("info",name+": use the native viewport command.");return;}
     if(name!=="PointsOff"){solidTool.cancel();featurePicker.cancel(false);exactSurface.cancel(false);if(!exactCurveEdit.control?.active())exactCurveEdit.cancel(false);}
     const readFrame=()=>exactFrameFromCPlaneV2(effectiveCPlaneForPane(cplaneRef.current,ports.readPane?.()));
-    exactCurveEdit.control?.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(cplaneRef.current).normal,readFrame);
+    const readPoints=(view:import("../../kernelReadProjectionV2").KernelReadProjectionV2)=>{
+      const selected=exactPicks.get();
+      return selected.view===view?selected.group?.points??[]:[];
+    };
+    exactCurveEdit.control?.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(cplaneRef.current).normal,readFrame,readPoints);
     return;
   }
   if(["Move","Rotate","Scale","SetPt"].includes(name)&&exactCurveEdit.control?.text(name+" "+raw))return;

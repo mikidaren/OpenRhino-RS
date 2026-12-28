@@ -2,7 +2,7 @@
 //! corresponding Greville edit points), never sampled display vertices.
 use super::{command::EntityIdV2, FaceId};
 use serde::{Deserialize, Serialize};
-use tomo_geom::Vec3;
+use tomo_geom::{Plane, Vec3};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -31,6 +31,15 @@ pub enum ControlEditActionV2 {
         points: Vec<ControlPointEditV2>,
         #[serde(default)]
         edit_points: bool,
+    },
+    /// Project a standalone point, or the explicit authored poles of a curve,
+    /// in the same atomic edit. A standalone point has no pole indices.
+    SetCoordinates {
+        indices: Vec<usize>,
+        axes: [bool; 3],
+        world_point: Vec3,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<Plane>,
     },
     /// Fraction of the original active parameter domain.
     Insert { direction: ControlDirectionV2, parameter: f64 },
