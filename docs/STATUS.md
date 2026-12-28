@@ -1,10 +1,10 @@
 # TOMO3D Engineering Status Board
 
-> Updated on `2026-12-28` (`v0.3.5`). Single engineering checkpoint for PM, DOT coordinators, and internal-beta gating (`v0.4.0-beta.1`). Roadmap authority: Issue **#715 (`26.12.18 当前任务要求`)**.
+> Updated on `2026-12-29` (`v0.3.6-Beta`). Single engineering checkpoint for PM, DOT coordinators, and internal-beta gating (`v0.4.0-beta.1`). Roadmap authority: Issue **#715 (`26.12.18 当前任务要求`)**.
 
 ## 1. Current Baseline
 
-- **Release / Head**: `v0.3.5`; Pack 1–5 tested engineering baseline `main` `21540a35` (PRs `#1119`, `#1124`, `#1137`, `#1140`, `#1141`, `#1142`, exact-head Windows CI green). This status update is based on later `main` `4ded858c` (`#1144` material changes); the three-round browser result below is pinned to the tested tree, not a claim about untested subsequent changes. Existing Windows MSI/NSIS cold-reopen gate remains verified.
+- **Web / desktop release**: `v0.3.6-Beta` / `v0.3.5`; Pack 1–5 tested engineering baseline `main` `21540a35` (PRs `#1119`, `#1124`, `#1137`, `#1140`, `#1141`, `#1142`, exact-head Windows CI green). This status update is based on later `main` `4ded858c` (`#1144` material changes); the three-round browser result below is pinned to the tested tree, not a claim about untested subsequent changes. Existing Windows MSI/NSIS cold-reopen gate remains verified.
 - **Codebase Metrics**: **1,130** `.rs` files across **10** crates (`tomo-blueprint`, `tomo-cad`, `tomo-cli`, `tomo-dxf-arc`, `tomo-geom`, `tomo-kernel-wasm`, `tomo-nurbs`, `tomo-render-gpu`, `tomo-skp`, `tomo-subd`) + `src-tauri/`.
 - **Architecture Budgets** (current `architectureBudget.test.ts` counting, including trailing empty line): `App.tsx` `6,272 / 6,292` (**20** headroom; 6,271 physical lines) · `Viewport3D.tsx` `1,552 / 1,700` (**148** headroom; 1,551 physical lines) · `app/rhino/` `<= 40` files.
 - **Roadmap Progress**: **`11 / 20 (55%)`** (`ROADMAP.md` & `apps/desktop/public/progress.svg`).

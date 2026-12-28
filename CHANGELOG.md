@@ -1,5 +1,11 @@
 # 更新日志
 
+## 0.3.6-Beta · 2026-12-29
+
+- **SuperLine（#1008）** 在 Rhino 左侧工具栏点铅笔，或在 SketchUp 模式按 L。连续画线闭合成面，可连接边界分隔房间，逐笔撤销和重做。指定投影方向后按 Esc 可回到普通起笔。
+- **组件与组（#1152）** 复制保留分组，编辑时淡化周边物件。支持组与组件互相嵌套。
+- **TOMO Asset（#1177）** 支持沿路径或在选中面上散布配景，控制随机尺度和最小间距。
+
 ## 0.3.5 · 2026-12-28
 
 - **Rhino 9 精确建模全量推进（Waves 1–4B，69 项精确命令 + `SetPt` + `Precision Guard`：`#1088` `#1090` `#1094` `#1096` `#1099` `#1105` `#1106` `#1080` `#1087` `#1089` `#1103` `#1107`）**：新增 22 项曲线/圆锥/椭圆/多边形变体、17 项精确曲线与边缘工具（含保留凹角的 2D `CurveBoolean`、`BlendCrv`、`ArcBlend`、`DupEdge`/`DupBorder`）、14 项带完整 4 边拓扑与线框的精确曲面命令（`NetworkSrf`/`Patch`/`BlendSrf`/`FilletSrf`/`PlaneThroughPt` PCA/`SrfPtGrid`/`UnrollSrf`/`Flip`/`Dir`/`CreateSolid` 等）、9 项纯 Rust 实体基本体与三封口 `Pipe`、6 项面编辑（`Inset`/`ExtractSrf`/`MoveFace`/`RotateFace`/`OffsetSrf`/`ExtrudeSrf`）、`SetPt` 控制点坐标设置与可开关 `Precision Guard` 防微偏斜。
