@@ -40,6 +40,7 @@ const GH_LINE_PARAMETER_GUID = "8529dbdf-9b6f-42e9-8e1f-c7a2bde56a70";
 const GH_RELAY_GUID = "b6236720-8d88-4289-93c3-ac4c99f9b97b";
 const GH_SLIDER_GUID = "57da07bd-ecab-415d-9d86-af36d7073abc";
 const GH_NUMBER_PARAM_GUID = "3e8ca6be-fda8-4aaf-b5c0-3c54c8bb7312";
+const GH_RANGE_GUID = "9445ca40-cc73-4861-a455-146308676855";
 const GH_PANEL_GUID = "59e0b89a-e487-49f8-bab8-b5bab16be14c";
 const GH_UNIT_Z_GUID = "9103c240-a6a9-4223-9b42-dbd19bf38e2b";
 const GH_SPHERE_GUID = "dabc854d-f50e-408a-b001-d043c7de151d";
@@ -1214,6 +1215,7 @@ function chooseKind(
 ): { kind: string; mapped: boolean; reason?: string } {
   const component = obj.componentGuid.toLowerCase();
   if (component === GH_UNIT_Z_GUID) return { kind: "math.make_vec3", mapped: true };
+  if (component === GH_RANGE_GUID) return { kind: "list.range", mapped: true };
   if (component === GH_PANEL_GUID) return { kind: GH_UNMAPPED_KIND, mapped: false };
   if (component === GH_NUMBER_PARAM_GUID) return {
     kind: GH_UNMAPPED_KIND,
@@ -2171,6 +2173,7 @@ function findDocumentName(root: XNode): { name?: string; description?: string } 
 interface WireCandidate {
   sourceGuid: string;
   relayGuid?: string;
+  relaySourceIndex?: number;
   targetGuid: string;
   targetParam?: GhParamInfo;
   sourceParam?: GhParamInfo;
@@ -2265,6 +2268,15 @@ function nativeSphereInput(param: GhParamInfo | undefined, index?: number): "cen
   const names = [normKey(param.name), normKey(param.nickName)];
   if (names.some(name => name === "base" || name === "b")) return "center";
   if (names.some(name => name === "radius" || name === "r")) return "radius";
+  return undefined;
+}
+
+function nativeRangeInput(param: GhParamInfo | undefined, index?: number): "domain" | "count" | undefined {
+  if (!param) return index === 0 ? "domain" : index === 1 ? "count" : undefined;
+  if (param.direction === "Output") return undefined;
+  const keys = [normKey(param.name), normKey(param.nickName)];
+  if (keys.some(key => ["domain", "interval", "range", "d", "r"].includes(key))) return "domain";
+  if (keys.some(key => ["steps", "stepcount", "number", "n", "count"].includes(key))) return "count";
   return undefined;
 }
 
@@ -2496,6 +2508,7 @@ function buildGraphFromRoot(
     return [source ? {
       ...wire,
       relayGuid: wire.sourceGuid.toLowerCase(),
+      relaySourceIndex: wire.sourceIndex,
       sourceGuid: source.sourceGuid,
       sourceIndex: source.sourceIndex,
       sourceParam: source.sourceParam,
@@ -2589,7 +2602,14 @@ function buildGraphFromRoot(
         (wire.targetIndex === undefined ? undefined : pinListsFor(obj).inputs[wire.targetIndex]);
       return param && [normKey(param.name), normKey(param.nickName)].some(name => transformPorts[name] === null);
     });
-    const refusal = unmappedNumberInput
+    const rangeDomainWires = component === GH_RANGE_GUID && selected.kind === "list.range"
+      ? (incoming.get(obj) ?? []).filter(wire =>
+          nativeRangeInput(wire.targetParam ?? paramOwnerByGuid.get(wire.targetGuid.toLowerCase())?.param,
+            wire.targetIndex) === "domain")
+      : [];
+    const refusal = rangeDomainWires.length
+      ? "A connected Grasshopper Range Domain is not yet evaluated. Its original source was kept instead of using the inactive default"
+      : unmappedNumberInput
       ? "The connected Number input has no native transform port. The original connection was kept"
       : multiBase && !liveBase
       ? "Multiple Grasshopper Sphere Base values are not yet supported for exact preview or Bake. Original branches were kept; no single sphere was substituted"
@@ -2624,6 +2644,18 @@ function buildGraphFromRoot(
     if (factorTree && (multiFactor || z === undefined)) {
       delete params.factor;
       params.gh_factor_persistent = sv(JSON.stringify(factorTree));
+    }
+    if (rangeDomainWires.length) {
+      const domain = pinListsFor(obj).inputs.find(param => nativeRangeInput(param) === "domain");
+      const original = domain && ghPersistentData(domain.element);
+      if (original) {
+        delete params.domain;
+        params.gh_range_domain_persistent = sv(JSON.stringify(original));
+      }
+      // Keep authored endpoints even for a source whose object is missing.
+      params.gh_range_domain_sources = sv(JSON.stringify(rangeDomainWires.map(wire => ({
+        guid: wire.relayGuid ?? wire.sourceGuid, port: wire.relayGuid ? wire.relaySourceIndex : wire.sourceIndex,
+      }))));
     }
     if (component === GH_NUMBER_PARAM_GUID) {
       const original = ghPersistentData(obj.element);
@@ -2788,15 +2820,7 @@ function buildGraphFromRoot(
         return nativeUnitZInput(targetParam, targetIndex) ? "z" : undefined;
       }
       if (kind === "nurbs.loft") return nativeLoftInput(targetParam, targetIndex) === "curves" ? "curves" : undefined;
-      if (kind === "list.range") {
-        // Grasshopper Range inputs are Domain and Steps, not Start/End/Count.
-        // A live interval has no equivalent in the flat Blueprint pin model.
-        const keys = targetParam ? [normKey(targetParam.name), normKey(targetParam.nickName)] : [];
-        if (keys.some(key => ["domain", "interval", "range", "d", "r"].includes(key))) return undefined;
-        if (keys.some(key => ["steps", "stepcount", "number", "n", "count"].includes(key)) ||
-            (!targetParam && targetIndex === 1)) return "count";
-        return undefined;
-      }
+      if (kind === "list.range") return nativeRangeInput(targetParam, targetIndex) === "count" ? "count" : undefined;
       if (targetParam) {
         // Transform kinds remap GH ports by name first (see
         // TRANSFORM_TARGET_PINS); a null entry means "no catalog pin".
@@ -2824,6 +2848,10 @@ function buildGraphFromRoot(
       let pin: (typeof inputs)[number] | undefined;
       if (targetIndex !== undefined) pin = inputs[Math.trunc(targetIndex)];
       return (pin ?? inputs[0])?.id;
+    }
+    if (kind === GH_UNMAPPED_KIND && targetComponent === GH_RANGE_GUID) {
+      const authored = nativeRangeInput(targetParam, targetIndex);
+      if (authored) return authored === "domain" ? "domain" : "steps";
     }
     const unmapped = unmappedPinsByNodeId.get(targetNodeId);
     if (targetParam && lists && unmapped) {
