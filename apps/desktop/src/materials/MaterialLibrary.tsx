@@ -192,6 +192,7 @@ export function MaterialLibrary({ zh, choose, apply, disabled, project = [], fav
         colors
       ) : (
         <>
+          {!editing && active?.textureId && <FinishDetail id={active.textureId} zh={zh} />}
           <div className="fl-bar">
             <input
               type="search"
@@ -202,7 +203,6 @@ export function MaterialLibrary({ zh, choose, apply, disabled, project = [], fav
             />
             <span>{visible.length}</span>
           </div>
-          {!editing && active?.textureId && <FinishDetail id={active.textureId} zh={zh} />}
           <div className="fl-items">
             {visible.map((item) => {
               const b = item.brush,
