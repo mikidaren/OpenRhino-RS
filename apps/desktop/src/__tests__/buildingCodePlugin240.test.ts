@@ -6,7 +6,7 @@
  * floorplans and double-loaded 90-degree parking layouts), the
  * BUILDING_CODE_MANIFEST / PluginRegistry wiring alongside mit-una,
  * ucl-space-syntax and urban-microclimate (4 official plug-ins), exact
- * 240-node catalog parity, evaluation of all four new nodes through
+ * built-in catalog parity, evaluation of all four new nodes through
  * the ShowcaseTowerCorePlan graph, frontend wiring
  * (Rhino commands, App dispatch, plug-in manager card, minimap defaults)
  * and heatmap preservation through cloneMesh and the local evaluator.
@@ -555,16 +555,16 @@ describe("BUILDING_CODE_MANIFEST & plugin identity", () => {
 });
 
 /* ===================================================================== */
-/* 240-node catalog parity + v9Eval evaluation                           */
+/* built-in catalog parity + v9Eval evaluation                           */
 /* ===================================================================== */
 
-describe("Q-27B2 240-node catalog and manifests", () => {
+describe("Q-27B2 catalog and manifests", () => {
   const catalog = buildCatalog();
   const byKind = new Map(catalog.map((s) => [s.kind, s]));
 
-  it("keeps the built-in catalog at exactly 240 nodes", () => {
-    expect(catalog.length).toBe(264);
-    expect(new Set(catalog.map((s) => s.kind)).size).toBe(264);
+  it("keeps the built-in catalog at exactly 267 nodes", () => {
+    expect(catalog.length).toBe(267);
+    expect(new Set(catalog.map((s) => s.kind)).size).toBe(267);
     expect(catalog.map((s) => s.kind)).not.toContain("freecad.sync");
   });
 
