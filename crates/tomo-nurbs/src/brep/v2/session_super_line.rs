@@ -1334,6 +1334,92 @@ mod tests {
         }
     }
     #[test]
+    fn cubic_eave_and_round_plan_opening_keep_drawable_trims() {
+        use crate::brep::v2::{spline_trim, tessellate, ParameterRange, WeightedUv};
+        let a = crate::NurbsCurve::line(Vec3::new(0., 0., 3.6), Vec3::new(6., 0., 3.6));
+        let b = crate::NurbsCurve::line(Vec3::new(0., 3.6, 2.9), Vec3::new(6., 3.6, 4.1));
+        let stock =
+            crate::brep::v2::sweep_extrude::create_loft(BodyId("roof".into()), &[a, b], T).unwrap();
+        let domain = ParameterRange { min: 0., max: 1. };
+        let p = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+        let outer: Vec<_> = (0..4)
+            .map(|i| PCurve2D::Line {
+                start: p[i],
+                end: p[(i + 1) % 4],
+                domain,
+            })
+            .collect();
+        let hole = vec![PCurve2D::NurbsCurve {
+            degree: 2,
+            knots: vec![0., 0., 0., 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1., 1., 1.],
+            control_points: [
+                [1., 0.],
+                [1., -1.],
+                [0., -1.],
+                [-1., -1.],
+                [-1., 0.],
+                [-1., 1.],
+                [0., 1.],
+                [1., 1.],
+                [1., 0.],
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(j, [x, y])| WeightedUv {
+                position: [0.5 + x * 0.15, 0.5 + y * 0.25],
+                weight: if j % 2 == 0 { 1. } else { 0.5_f64.sqrt() },
+            })
+            .collect(),
+            domain,
+        }];
+        let mut shaped = outer.clone();
+        shaped[2] = PCurve2D::NurbsCurve {
+            degree: 3,
+            knots: vec![0., 0., 0., 0., 0.42, 1., 1., 1., 1.],
+            control_points: [[1., 1.], [0.7, 0.76], [0.5, 1.], [0.3, 0.83], [0., 1.]]
+                .into_iter()
+                .map(|position| WeightedUv {
+                    position,
+                    weight: 1.,
+                })
+                .collect(),
+            domain,
+        };
+        let body = spline_trim::spline_trimmed_sheet(&stock, &[shaped, hole], T).unwrap();
+        tessellate::tessellate(&body, 0.001).unwrap();
+        for (start, end) in [
+            (Vec3::new(-1., 2.16, 6.), Vec3::new(7., 2.16, 6.)),
+            (Vec3::new(3., -1., 6.), Vec3::new(3., 5., 6.)),
+        ] {
+            let mut session = KernelSessionV2::new("roof").unwrap();
+            session
+                .import_entities_atomic_at(0, vec![KernelEntityV2::Body { body: body.clone() }])
+                .unwrap();
+
+            session
+                .execute(KernelCommandV2::SuperLineSplit {
+                    id: EntityIdV2("panel".into()),
+                    start,
+                    end,
+                    layer: None,
+                    object_id: None,
+                })
+                .unwrap();
+            let mut cold = KernelSessionV2::import_checkpoint_json(
+                "cold",
+                &session.export_checkpoint_json().unwrap(),
+            )
+            .unwrap();
+            assert_eq!(cold.entities().count(), 2);
+            for (_, e) in cold.entities() {
+                tessellate::tessellate(e.body().unwrap(), 0.001).unwrap();
+            }
+            cold.execute(KernelCommandV2::Undo {}).unwrap();
+            assert_eq!(cold.entities().count(), 1);
+            cold.execute(KernelCommandV2::Redo {}).unwrap();
+        }
+    }
+    #[test]
     fn skylight_split_keeps_void_and_replays() {
         use crate::brep::v2::{surface_trim as trim, tessellate};
         let a = crate::NurbsCurve::line(Vec3::new(0., 0., 3.6), Vec3::new(6., 0., 3.6));

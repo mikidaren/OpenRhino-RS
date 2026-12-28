@@ -259,8 +259,34 @@ On a partitioned cylinder, SketchUp clicks select a wall panel. Rhino
 uses Ctrl+Shift+click. The panel belongs to the solid and can take a
 face finish. The caps retain ordinary body selection.
 
+### Direction and curved openings
+
+In either toolbar choose SuperLine → Direction. Pick two world points
+to specify a parallel projection axis, then the two ends of the line.
+The first pair creates no geometry. The command uses the closest
+candidate by perpendicular depth of its first piece's midpoint.
+It retains all clipped pieces on that sheet or one cylinder branch.
+It does not join consecutive wall panels or draw through both skins.
+
+- On a 6 × 3.6 m bilinear canopy, use a plan circle centred at (3,1.8)
+  with radius 0.9. Set the axis from (0,0,0) to (0.3,0.15,-1).
+  Project (-1,1.8,6) to (7,1.8,6). Two rational traces stop at the hole.
+- Use SplitFace on a fresh sheet along y = 1.8 or y = 2.16, or from
+  (3,-1,6) to (3,5,6). The local Z cut opens the circular rim into
+  two independent notched sheets. Each can be selected and moved.
+- On the radius 5.4 m rotunda use the axis (0.05,1,0.1) from the origin.
+  Draw (0.25,-8,4.2) to (1.1,-8,5.4) onto the near panel.
+
+The Rust spline_trimmed_sheet constructor accepts oriented UV line,
+arc and positive-weight NURBS spans through degree 16 on a unit-domain
+bilinear height patch with affine XY and equal weights. Trim edits use
+homogeneous subdivision. Only display uses a tessellated rim. Cuts
+require transverse, paired crossings. Direction creates curves.
+SplitFace still uses local Z. Cylinder projection requires a rectangular
+UV panel. Plane projection supports single-face sheets.
+
 ### Remaining coverage
 
-Oblique projected trims on cylinders, non-affine XY projection, arbitrary directions, spline trim boundaries, splitting curved trim boundaries, general cross-shell attachments, nested component editing,
+Oblique projected trims on cylinders, non-affine XY projection, high-order curved supports with spline rims, oblique direct splitting, tangencies and coincident cuts, general cross-shell attachments, nested component editing,
 deletion beyond simple inserts, cross-body material conflicts, complex folds and sustained
 large-model frame rate remain open.
