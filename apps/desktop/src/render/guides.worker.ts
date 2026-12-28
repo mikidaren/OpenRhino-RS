@@ -1,4 +1,3 @@
-import { zipSync } from "three/examples/jsm/libs/fflate.module.js";
 import { lineworkPng } from "./linework";
 import { guidePng } from "./guidePng";
 type Input = {
@@ -48,27 +47,24 @@ self.onmessage = async ({ data }: MessageEvent<Input>) => {
     }
     const lines = still.linework(data.segments, 1);
     still.free();
-    const zip = zipSync(
-      {
-        ...lineworkPng(width, height, lines),
-        "Material-ID.png": guidePng(width, height, 3, rgb),
-        "Normal-World.png": guidePng(width, height, 3, world),
-        "Normal-View.png": guidePng(width, height, 3, view),
-        "Depth.png": guidePng(width, height, 2, depth),
-        "AO.png": guidePng(width, height, 1, ao),
-        "depth.json": new TextEncoder().encode(
-          JSON.stringify({
-            near: 0,
-            far,
-            background: 65535,
-            maxSample: 65534,
-            reference: "Axial distance from the near plane, in scene units",
-          }),
-        ),
-      },
-      { level: 0 },
-    );
-    self.postMessage({ zip }, { transfer: [zip.buffer] });
+    const files = {
+      ...lineworkPng(width, height, lines),
+      "Material-ID.png": guidePng(width, height, 3, rgb),
+      "Normal-World.png": guidePng(width, height, 3, world),
+      "Normal-View.png": guidePng(width, height, 3, view),
+      "Depth.png": guidePng(width, height, 2, depth),
+      "AO.png": guidePng(width, height, 1, ao),
+      "depth.json": new TextEncoder().encode(
+        JSON.stringify({
+          near: 0,
+          far,
+          background: 65535,
+          maxSample: 65534,
+          reference: "Axial distance from the near plane, in scene units",
+        }),
+      ),
+    };
+    self.postMessage({ files }, { transfer: Object.values(files).map(file => file.buffer) });
   } catch (e) {
     self.postMessage({ error: String(e) });
   }

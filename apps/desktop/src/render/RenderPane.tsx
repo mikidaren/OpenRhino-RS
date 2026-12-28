@@ -315,7 +315,8 @@ export default function RenderPane({
         >
           {t("全景缩放", "Fit")}
         </button>
-        <Presentation studio={studio} width={width} zh={zh} report={api.report}/>
+        <Presentation studio={studio} width={width} zh={zh} report={api.report}
+          settings={{ format, sky, atmosphere, metresPerUnit: metres, spp, denoise, transparent: trace && transparent }} />
         <button aria-pressed={panel === "camera"} onClick={() => show(panel === "camera" ? null : "camera")}>
           {t("相机", "Camera")}
         </button>

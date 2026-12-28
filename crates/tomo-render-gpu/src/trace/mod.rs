@@ -286,7 +286,9 @@ impl Still {
         (light, 1.)
     }
     fn pixel(&self, x: usize, y: usize, spp: usize) -> Pixel {
-        let mut rng = Sampler((y * self.width + x) as u32);
+        // Keep the camera sequence independent of material-dependent bounce counts.
+        let seed = (y * self.width + x) as u32;
+        let mut rng = Sampler(seed);
         let mut sum = Vec3::ZERO;
         let mut coverage = 0.;
         for i in 0..spp {
@@ -301,7 +303,8 @@ impl Still {
             let d = (self.inverse.project_point3(clip + 0.5 * Vec3::Z) - origin).normalize();
             let offset = rng.disk(self.forward) * self.aperture;
             let ray = (d * self.focus / d.dot(self.forward) - offset).normalize();
-            let (light, alpha) = self.sample(origin + offset, ray, &mut rng);
+            let mut path = Sampler(seed ^ (i as u32 + 1).wrapping_mul(0x9e3779b9));
+            let (light, alpha) = self.sample(origin + offset, ray, &mut path);
             sum += light;
             coverage += alpha;
         }
