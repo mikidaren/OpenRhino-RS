@@ -25,7 +25,7 @@ npm --prefix apps/desktop run tauri dev
 
 ## CLI 与 MCP
 
-在仓库根目录运行。CLI 为 `tomo3d`，MCP 工具前缀为 `tomo3d_*`；旧项目和脚本见[迁移说明](RUST-PACKAGE-MIGRATION.md)。涉及文件的命令使用自己的工程副本。
+在仓库根目录运行。CLI 为 `tomo3d`，MCP 工具前缀为 `tomo3d_*`（历史包名迁移说明已归档于 Git 历史）。涉及文件的命令使用自己的工程副本。
 
 ```powershell
 cargo build -p tomo-cli --release

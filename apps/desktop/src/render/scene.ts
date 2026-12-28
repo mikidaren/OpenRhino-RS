@@ -1,3 +1,4 @@
+import { projection, tileStride, triangleWriter, type PlacedFinish } from "../materials/placement";
 import { appearance } from "../tomoAsset/appearance";
 import * as T from "three";
 import { KernelReadDisplay } from "../viewport/kernelReadDisplay";
@@ -22,6 +23,7 @@ export class Surfaces {
   readonly display = new KernelReadDisplay();
   labels:Uint32Array=new Uint32Array();
   readonly bounds = new T.Box3();
+  readonly shadowBounds: T.Box3[] = [];
   readonly ids = new Map<T.Object3D, { bodyId: string; triangleFaceIds: readonly string[] }>();
   readonly ordinary: T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>[] = [];
   private furniture: T.Mesh[] = [];
@@ -35,6 +37,7 @@ export class Surfaces {
     this.ids.clear();
     this.labels=new Uint32Array();
     this.bounds.makeEmpty();
+    this.shadowBounds.length = 0;
   }
   build({ sceneVisibility, view, meshes, hidden, assets, furniture }: Source) {
     this.clear();
@@ -89,7 +92,8 @@ export class Surfaces {
       }));
     });
     const data = new Float32Array(parts.reduce((n, p) => n + p.group.count * 12, 0));
-    const tiles = new Float32Array(data.length / 18);
+    const tiles = new Float32Array((data.length / 36) * tileStride);
+    const writeTile = triangleWriter();
     this.labels=new Uint32Array(data.length/36);
     const palette=new Map<string,number>();
     let offset = 0,
@@ -99,7 +103,8 @@ export class Surfaces {
     for (const transparent of [false, true]) {
       for (const { mesh, group, m } of parts) {
         if (m.opacity < 0.999 !== transparent) continue;
-        const tile = m.userData.tile as import("../materials/textures").FinishTexture | undefined;
+        const tile = m.userData.tile as PlacedFinish | undefined;
+        const uv = tile && projection(tile);
         const tint = m.color.clone();
         const sample = mesh.userData.tomoAsset ? appearance(mesh, m) : undefined;
         if (tile) {
@@ -115,19 +120,24 @@ export class Surfaces {
         if (!palette.has(key)) palette.set(key, ((palette.size+1)*0x9e3779)&0xffffff);
         this.labels.fill(palette.get(key)!,offset/36,offset/36+group.count/3);
         const matrix = new T.Matrix3().getNormalMatrix(mesh.matrixWorld);
+        const part = new T.Box3();
         for (let i = group.start; i < group.start + group.count; i++) {
           const j = index ? index.getX(i) : i;
           point.fromBufferAttribute(attributes.position, j).applyMatrix4(mesh.matrixWorld);
           normal.fromBufferAttribute(attributes.normal, j).applyNormalMatrix(matrix);
-          this.bounds.expandByPoint(point);
+          part.expandByPoint(point);
           point.toArray(data, offset);
           normal.toArray(data, offset + 3);
           (sample?.(j, tint) ?? tint).toArray(data, offset + 6);
-          if (tile && offset % 36 === 0) tiles.set([tile.slot, tile.metres], offset / 18);
+          if (uv && offset % 36 === 24) writeTile(data, offset - 24, tiles, tile.slot, uv);
           data[offset + 9] = m.opacity;
           data[offset + 10] = m.metalness ?? 0;
           data[offset + 11] = m.roughness ?? 0.6;
           offset += 12;
+        }
+        if (!part.isEmpty()) {
+          this.shadowBounds.push(part);
+          this.bounds.union(part);
         }
       }
       if (!transparent) solid = offset / 12;

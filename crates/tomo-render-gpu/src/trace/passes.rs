@@ -65,7 +65,7 @@ mod tests {
         for alpha in [0.35, 1.] {
             let s = scene(alpha);
             let hit = s.scene.cast(Vec3::ZERO, Vec3::Z).unwrap();
-            let c = s.albedo(hit.face, Vec3::ZERO, hit.normal);
+            let c = s.albedo(&hit);
             assert_eq!(
                 c,
                 if alpha < 1. {

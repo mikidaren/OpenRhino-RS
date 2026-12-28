@@ -1,3 +1,4 @@
+import {sanitizeDwgFloorBinding,type DwgFloorBinding} from "./floorReferenceBinding";
 import { MAX_REFERENCE_ORIGIN_M, MAX_REFERENCE_SIZE_M, MIN_REFERENCE_SIZE_M } from "./referenceImageLimits";
 export { MAX_REFERENCE_ORIGIN_M, MAX_REFERENCE_SIZE_M, MIN_REFERENCE_SIZE_M } from "./referenceImageLimits";
 
@@ -21,9 +22,11 @@ export interface ReferenceImage {
   opacity: number;
   visible: boolean;
   flipHorizontal?: boolean;
+  rotationRad?:number;
+  dwgFloorBinding?:DwgFloorBinding;
 }
 
-export const MAX_REFERENCE_IMAGES = 8;
+export const MAX_REFERENCE_IMAGES = 32;
 export const MAX_REFERENCE_IMAGE_BYTES = 8 * 1024 * 1024;
 export const MAX_REFERENCE_TOTAL_BYTES = 24 * 1024 * 1024;
 const MAX_SIDE = 8192;
@@ -147,12 +150,17 @@ export function sanitizeReferenceImages(value: unknown): ReferenceImage[] | unde
     const parsed = decodeDataUrl(dataUrl);
     if (!parsed || parsed.info.mimeType !== mimeType || !sameSize(parsed.info, pixelWidth, pixelHeight)
       || total + parsed.bytes > MAX_REFERENCE_TOTAL_BYTES) continue;
+    const floorBinding=sanitizeDwgFloorBinding(entry.dwgFloorBinding);
+    if(entry.dwgFloorBinding!==undefined&&!floorBinding)continue;
+    if(entry.rotationRad!==undefined&&(!bounded(entry.rotationRad,-2*Math.PI,2*Math.PI)||plane!=="top"))continue;
     total += parsed.bytes;
     seen.add(id);
     refs.push({
       id, name: name.slice(0, 180) || "Reference image", dataUrl, mimeType, pixelWidth, pixelHeight,
       origin: { x: origin.x, y: origin.y, z: origin.z }, width, height, plane, opacity, visible,
       ...(entry.flipHorizontal === true ? { flipHorizontal: true } : {}),
+      ...(typeof entry.rotationRad==="number"?{rotationRad:entry.rotationRad}:{}),
+      ...(floorBinding?{dwgFloorBinding:floorBinding}:{}),
     });
   }
   return refs;

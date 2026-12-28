@@ -1,6 +1,7 @@
 import { coefficients, neutral, type Atmosphere } from "./atmosphere";
 import * as T from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { fitShadow } from "./shadow";
 import type { PaneState } from "../viewport/cameraController";
 import { cropped } from "./frame";
 import { Surfaces, type Source } from "./scene";
@@ -166,7 +167,7 @@ export class Studio {
     readonly gpu: GPU,
     readonly source: CameraSource,
     readonly error: (s: string) => void,
-    readonly atlas: Uint8Array,
+    public atlas: Uint8Array,
   ) {
     this.gpu.grade(this.grading);
     this.camera.up.copy(z);
@@ -189,6 +190,13 @@ export class Studio {
       this.scene.bounds.getCenter(this.center);
       if (empty) this.fit();
     }
+    this.dirty = true;
+  }
+  setAtlas(atlas: Uint8Array) {
+    if (atlas === this.atlas) return;
+    this.atlas = atlas;
+    const { stride, sky } = this.environment;
+    this.gpu.environment(stride, sky.length / (4 * stride), sky, atlas);
     this.dirty = true;
   }
   sky(map?: T.DataTexture) {
@@ -329,6 +337,7 @@ export class Studio {
     const count = exportWidth ? samples : moving ? 1 : samples;
     const end = exportWidth ? count : this.sample + 1;
     const projection = cropped(this.current,aspect,ratio);
+    fitShadow(light, projection, this.scene.shadowBounds, r);
     for (; this.sample < end; this.sample++) {
       const cam = sampleCamera(
         projection as T.PerspectiveCamera | T.OrthographicCamera,

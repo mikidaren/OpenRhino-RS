@@ -10,4 +10,4 @@
 
 此标题保留用于已有链接。[旧统计表和口径（固定历史快照）](https://github.com/mikidaren/OpenRhino-RS/blob/9d3191af01a94b2e0374f0a5a1a81b9efe3ca8e8/docs/RHINO9_FULL_ALIGNMENT_MATRIX.md#1-分类覆盖率总表)不作现版依据。
 
-验收当前版本，先用[按任务查源码](../ARCHITECTURE.md#where-to-start)找实际分派，再用[浏览器回放入口](../tools/cad-smoke/README.md)和[雪汀冰场的实际改图任务](SONGHUA_ICE_HALL.md)分别记录功能结果、交互路径和独立完成情况。
+验收当前版本，先用[按任务查源码](../ARCHITECTURE.md#where-to-start)找实际分派，再用[浏览器回放入口](../tools/cad-smoke/README.md)记录功能结果、交互路径和独立完成情况。

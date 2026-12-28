@@ -6,7 +6,6 @@ import {
 } from "../components/rhinoRightPanelRegistry";
 import type { DockTab } from "../app/types";
 import { downloadProject } from "../app/projectPersistence";
-import { pack } from "./archive";
 import { AssetDialog, AssetShelf } from "./AssetPanel";
 import { Workspace, type Context } from "./workspace";
 export { Workspace, AssetShelf };
@@ -15,9 +14,12 @@ export { AssetTools } from "./AssetPanel";
 export function assetFiles(w: Workspace, name: () => string) {
   return {
     getName: (asName?: string) => asName?.trim() || name(),
-    packaged: () => w.instances.length > 0,
+    packaged: () => {
+      const { textures, finishes } = w.usedResources();
+      return w.instances.length + textures.length + finishes.length > 0;
+    },
     download: (text: string, filename: string) =>
-      downloadProject(w.instances.length ? pack(text, w.instances, w.items) : text, filename),
+      downloadProject(w.resources(text) ?? text, filename),
   };
 }
 type Capture = Parameters<typeof import("./capture").captureSelection>;

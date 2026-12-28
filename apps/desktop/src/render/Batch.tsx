@@ -1,3 +1,4 @@
+import { finishAtlas } from "../materials/mapping";
 import { useEffect, useRef, useState } from "react";
 import { RGBELoader } from "three/examples/jsm/loaders/RGBELoader.js";
 import { zipSync } from "three/examples/jsm/libs/fflate.module.js";
@@ -7,20 +8,16 @@ import { currentEnvironment } from "../viewport/hdri";
 import { fullMeshes, type Context } from "../tomoAsset/workspace";
 import { Studio, start } from "./studio";
 import type { Source } from "./scene";
-import { tracePng, type TraceInput } from "./trace";
-import { participants, pngName, sceneShot } from "./sequence";
-type BatchStudio = Studio & { frameRatio?: number; clay?: boolean };
-type TraceStill = (
-  input: TraceInput,
-  signal: AbortSignal,
-  progress: (percent: number) => void,
-  settings: { spp: number; denoise: boolean; preview: HTMLCanvasElement },
-) => Promise<Blob>;
-const traceStill: TraceStill = tracePng;
+import type { Atmosphere } from "./atmosphere";
+import { tracePng } from "./trace";
+import { participants, pngName, sceneAtmosphere, sceneShot } from "./sequence";
 type Props = {
   views: Scenes["views"];
   zh: boolean;
-  studio: BatchStudio;
+  studio: Studio;
+  atmosphere: Atmosphere;
+  spp: number;
+  denoise: boolean;
   trace: boolean;
   width: number;
   source: Source;
@@ -29,7 +26,7 @@ type Props = {
 };
 
 async function sequence(
-  { studio, views, trace, width, source, assets }: Props,
+  { studio, views, trace, width, source, assets, atmosphere, spp, denoise }: Props,
   signal: AbortSignal,
   status: (s: string) => void,
 ) {
@@ -39,7 +36,7 @@ async function sequence(
   const { clientWidth: w, clientHeight: h } = studio.canvas;
   canvas.style.cssText = `position:fixed;left:-20000px;top:0;width:${w}px;height:${h}px;visibility:hidden`;
   document.body.appendChild(canvas);
-  let output: BatchStudio | undefined;
+  let output: Studio | undefined;
   try {
     output = new Studio(
       canvas,
@@ -53,7 +50,7 @@ async function sequence(
     cancelAnimationFrame(output.raf);
     output.frameRatio = studio.frameRatio;
     output.clay = studio.clay;
-    const settingsTrace = { spp: 64, denoise: true, preview: document.createElement("canvas") };
+    const settingsTrace = { spp, denoise, preview: document.createElement("canvas") };
     const files: Record<string, Uint8Array> = {};
     let environment: string | undefined;
     for (const [index, v] of views.entries()) {
@@ -75,6 +72,7 @@ async function sequence(
         furniture = fullMeshes({ ...assets, hidden });
       }
       output.update({ ...source, sceneVisibility: { layers, objects }, furniture });
+      output.setAtlas(await finishAtlas());
       const env = enabled(v, "sky") ? (v.scene?.sky ?? v.render ?? sky) : sky;
       if (environment !== env.sky) {
         const map = env.sky
@@ -86,6 +84,7 @@ async function sequence(
       }
       signal.throwIfAborted();
       output.visible = env.visible;
+      output.setAtmosphere(sceneAtmosphere(v, atmosphere), assets?.unit ?? 1);
       const shot = sceneShot(base, v, w / h);
       const { eye, target, ...settings } = shot;
       Object.assign(output, settings);
@@ -95,7 +94,7 @@ async function sequence(
       output.dirty = true;
       if (trace) output.draw(performance.now());
       const blob = trace
-        ? await traceStill(output.snapshot(width), signal, progress, settingsTrace)
+        ? await tracePng(output.snapshot(width), signal, progress, settingsTrace)
         : await output.png(width);
       files[name] = new Uint8Array(await blob.arrayBuffer());
     }

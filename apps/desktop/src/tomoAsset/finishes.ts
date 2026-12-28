@@ -45,7 +45,7 @@ export function applyFinishes(shape: T.Group, i: Instance, unit: number) {
         side: T.DoubleSide,
       });
       mat.userData.tomoAssetOverride = true;
-      if (tile) mapSurface(mat, { ...tile, metres: tile.metres / unit });
+      if (tile) mapSurface(mat, { ...tile, metresPerUnit: unit });
       overrides.set(value, mat);
     }
     child.material = mat;

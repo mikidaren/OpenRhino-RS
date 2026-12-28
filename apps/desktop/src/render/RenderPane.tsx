@@ -2,6 +2,7 @@ import { neutral } from "./atmosphere";
 import { AtmospherePanel } from "./AtmospherePanel";
 import {FinishEditor} from "../tomoAsset/FinishEditor";
 import {fullMeshes,type Context} from "../tomoAsset/workspace";
+import { sceneAtmosphere } from "./sequence";
 import { Batch } from "./Batch";
 import { finishAtlas } from "../materials/mapping";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
@@ -111,7 +112,7 @@ export default function RenderPane({
   useEffect(
     () => {
       if(!studio)return;
-      let last:unknown, loaded=0;
+      let last:unknown, loaded=0, live=true;
       const update=()=>{
         const w=assetContext?.w;
         if(w&&last===w.instances&&loaded===w.models.size)return;
@@ -122,9 +123,14 @@ export default function RenderPane({
         loaded=w?.models.size??0;
         last=w?.instances;
         studio.update({ view, meshes, hidden, sceneVisibility, furniture:assetContext&&fullMeshes(assetContext) });
+        const request = finishAtlas();
+        request.then(data => {
+          if (live && request === finishAtlas()) studio.setAtlas(data);
+        }).catch(e => { if (live) fail(String(e)); });
       };
       update();
-      return assetContext?.w.subscribe(update);
+      const unsubscribe = assetContext?.w.subscribe(update);
+      return () => { live = false; unsubscribe?.(); };
     },
     [studio, view, meshes, hidden, sceneVisibility,assetContext],
   );
@@ -174,7 +180,7 @@ export default function RenderPane({
       apply(v, duration) {
         const r = v.render;
         const next = { ...params };
-        if (enabled(v, "render")) grade(v.scene?.atmosphere ?? neutral);
+        grade(sceneAtmosphere(v, atmosphere));
         if (enabled(v, "quality") && v.scene?.quality !== undefined) setTrace(v.scene.quality);
         if (r && enabled(v, "render")) Object.assign(next, { ev: r.ev, focus: r.focus, aperture: r.aperture });
         if (r && enabled(v, "sun")) Object.assign(next, { altitude: r.altitude, azimuth: r.azimuth });
@@ -205,6 +211,7 @@ export default function RenderPane({
         job.current = current;
         progress(0);
       }
+      studio!.setAtlas(await finishAtlas());
       const ratio=aspectOf(format);
       const blob = trace
         ? await tracePng(studio!.snapshot(width,ratio), current.signal, progress,{spp,denoise,preview:preview.current!})
@@ -427,7 +434,7 @@ export default function RenderPane({
                 <button disabled={!studio} onClick={() => scenes.save(undefined, true)}>
                   ＋ {t("保存机位", "Save view")}
                 </button>
-                {studio && <Batch views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} />}
+                {studio && <Batch atmosphere={atmosphere} spp={spp} denoise={denoise} views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} />}
                 {views.map((v, i) => (
                   <div key={v.id} className="tr-saved">
                     <button onClick={() => scenes.visit(v, false, true)}>

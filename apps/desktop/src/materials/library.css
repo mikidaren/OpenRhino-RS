@@ -39,6 +39,21 @@
   width: 16px;
   height: 16px;
 }
+.fl-detail {
+  padding-block: 4px;
+  border-block: 1px solid var(--line);
+}
+.fl-detail summary { cursor: pointer; }
+.fl-detail :is(div, label) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 4px;
+}
+.fl-detail input[type="range"] { flex: 1; width: 0; min-width: 0; }
+.fl-detail output { text-align: right; min-width: 4ch; font-variant-numeric: tabular-nums; }
+
 .finish-library .fl-items {
   grid-auto-rows: max-content;
   display: grid;
@@ -105,4 +120,26 @@
 .su-materials__hero {
   position: relative;
   overflow: hidden;
+}
+.finish-library .fl-local-item {
+  position: relative;
+  min-width: 0;
+}
+.finish-library .fl-local-item > button:first-child {
+  width: 100%;
+}
+.finish-library .fl-local-item .fl-remove {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  background: var(--bg-2);
+  color: var(--text-0);
+  border-color: var(--line);
+  opacity: 0;
+}
+.finish-library .fl-local-item:is(:hover, :focus-within) .fl-remove {
+  opacity: 1;
+}
+.finish-library .fl-bar span {
+  overflow-wrap: anywhere;
 }

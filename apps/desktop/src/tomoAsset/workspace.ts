@@ -1,8 +1,13 @@
+import { textureLibrary } from "../materials/textureLibrary";
+import { usedFinishes } from "../materials/finishRecords";
+import { projectFinishes, restoreTextures } from "../materials/textures";
+import { clearLocalMaps } from "../materials/mapping";
+import type { KernelReadProjectionV2 } from "../app/kernelReadProjectionV2";
 import { releaseOverrides, releaseDefinition } from "./resources";
 import { convertAssetFile } from "./convert";
 import { useSyncExternalStore } from "react";
 import type { Instance, Item, ProjectAssets, Mount } from "./archive";
-import { replace } from "./archive";
+import { pack, replace } from "./archive";
 import { decode, digest, defaultMount, display, type Model } from "./model";
 import { Vector3, Quaternion, type Mesh } from "three";
 function arrayPoint(i: Instance, spacing: number) {
@@ -30,7 +35,19 @@ async function library() {
     });
 }
 export class Workspace {
-  constructor(private readonly documentRevision: () => number = () => 0) {}
+  constructor(
+    private readonly documentRevision: () => number = () => 0,
+    private readonly projection?: () => KernelReadProjectionV2 | undefined,
+  ) {}
+  usedResources() {
+    const graph = this.projection?.()?.documentGraph;
+    return usedFinishes(projectFinishes, textureLibrary.snapshot(), graph?.status === "ready" ? graph.materials : [], this.instances);
+  }
+  resources(text: string) {
+    const { textures, finishes } = this.usedResources();
+    if (this.instances.length || textures.length || finishes.length)
+      return pack(text, this.instances, this.items, textures, finishes);
+  }
   private historyRevision = -1;
   private recent = 0;
   unit = 1;
@@ -213,6 +230,8 @@ export class Workspace {
     this.notify();
   }
   restore(p: ProjectAssets = { instances: [], items: [] }) {
+    clearLocalMaps();
+    restoreTextures(p.textures ?? [], p.finishes);
     prune(this, new Set());
     this.removed.clear();
     for (const id of this.items.keys()) if (!this.local.has(id) && !this.builtins.has(id)) this.forget(id);

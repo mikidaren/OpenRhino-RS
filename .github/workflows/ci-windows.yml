@@ -6,82 +6,87 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: windows-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  build-windows:
-    runs-on: windows-latest
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      run_rust: ${{ steps.filter.outputs.run_rust }}
+      run_frontend: ${{ steps.filter.outputs.run_frontend }}
+      run_tauri: ${{ steps.filter.outputs.run_tauri }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
       - name: Determine CI scope from changed paths
-        id: scope
-        shell: pwsh
+        id: filter
+        shell: bash
         run: |
-          $runRust = $true
-          $runWasm = $true
-          $runFrontend = $true
-          $runTauri = $true
-          $reason = "non-PR event (full gate)"
+          run_rust=true
+          run_frontend=true
+          run_tauri=true
+          reason="full gate (diff unavailable)"
+          changed=""
 
-          if ($env:GITHUB_EVENT_NAME -eq "pull_request" -and $env:GITHUB_BASE_REF) {
-            $baseRef = $env:GITHUB_BASE_REF
-            git fetch --no-tags --depth=200 origin $baseRef
-            $changed = @()
-            if ($LASTEXITCODE -eq 0) {
-              $changed = @(git diff --name-only "origin/$baseRef...HEAD")
-            }
-            if ($LASTEXITCODE -ne 0 -or $changed.Count -eq 0) {
-              $reason = "diff unavailable or empty (fail-safe full gate)"
-            } elseif ($changed | Where-Object { $_ -match '^(Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|\.github/workflows/ci-windows\.yml)$' }) {
-              $reason = "workspace/CI config changed (full gate)"
-            } else {
-              $runRust = [bool]($changed | Where-Object { $_ -match '^crates/' })
-              $runWasm = [bool]($changed | Where-Object { $_ -match '^(apps/desktop/|crates/tomo-kernel-wasm/)' })
-              $runFrontend = $runWasm
-              $runTauri = [bool]($changed | Where-Object { $_ -match '^(apps/desktop/src-tauri/|crates/)' })
-              $reason = "path-scoped PR ($($changed.Count) changed files)"
-            }
-          }
+          if [[ "${{ github.event_name }}" == "pull_request" && -n "${{ github.base_ref }}" ]]; then
+            git fetch --no-tags --depth=200 origin "${{ github.base_ref }}"
+            changed=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" || true)
+            reason="path-scoped PR"
+          elif [[ "${{ github.event_name }}" == "push" && -n "${{ github.event.before }}" && "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]]; then
+            if git cat-file -e "${{ github.event.before }}^{commit}" 2>/dev/null; then
+              changed=$(git diff --name-only "${{ github.event.before }}..${{ github.sha }}" || true)
+              reason="path-scoped push"
+            fi
+          fi
 
-          $needRust = $runRust -or $runWasm -or $runTauri
-          $outputs = @(
-            "run_rust=$($runRust.ToString().ToLowerInvariant())",
-            "run_wasm=$($runWasm.ToString().ToLowerInvariant())",
-            "run_frontend=$($runFrontend.ToString().ToLowerInvariant())",
-            "run_tauri=$($runTauri.ToString().ToLowerInvariant())",
-            "need_rust=$($needRust.ToString().ToLowerInvariant())"
-          )
-          $outputs | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-          Write-Host "CI scope: $reason"
-          Write-Host ($outputs -join ", ")
+          if [[ -n "$changed" ]]; then
+            count=$(printf '%s\n' "$changed" | wc -l | tr -d ' ')
+            if printf '%s\n' "$changed" | grep -Eq '^(Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|\.github/workflows/ci-windows\.yml)$'; then
+              reason="workspace/CI config changed (full gate, ${count} files)"
+            else
+              if printf '%s\n' "$changed" | grep -Eq '^crates/'; then run_rust=true; else run_rust=false; fi
+              if printf '%s\n' "$changed" | grep -Ev '^apps/desktop/src-tauri/' | grep -Eq '^(apps/desktop/|crates/tomo-kernel-wasm/|crates/tomo-render-gpu/)'; then run_frontend=true; else run_frontend=false; fi
+              if printf '%s\n' "$changed" | grep -Eq '^(apps/desktop/src-tauri/|crates/)'; then run_tauri=true; else run_tauri=false; fi
+              reason="${reason} (${count} changed files)"
+            fi
+          fi
 
-      - name: Setup Rust with browser WASM target
-        if: steps.scope.outputs.need_rust == 'true'
+          {
+            echo "run_rust=${run_rust}"
+            echo "run_frontend=${run_frontend}"
+            echo "run_tauri=${run_tauri}"
+          } >> "$GITHUB_OUTPUT"
+          echo "CI scope: ${reason} -> run_rust=${run_rust}, run_frontend=${run_frontend}, run_tauri=${run_tauri}"
+
+  rust-tests:
+    needs: scope
+    if: needs.scope.outputs.run_rust == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
 
       - name: Cache Rust build artifacts
-        if: steps.scope.outputs.need_rust == 'true'
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: windows-ci-rust
-          workspaces: |
-            . -> target
-            apps/desktop/src-tauri -> target
+          shared-key: windows-ci-rust-tests
+          workspaces: ". -> target"
 
-      - name: Cache locked wasm-bindgen CLI
-        id: wasm_bindgen_cache
-        if: steps.scope.outputs.run_wasm == 'true'
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/bin/wasm-bindgen.exe
-          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+      - name: Test Rust workspace crates
+        run: cargo test --workspace --exclude tomo-desktop
 
-      - name: Install locked wasm-bindgen CLI
-        if: steps.scope.outputs.run_wasm == 'true' && steps.wasm_bindgen_cache.outputs.cache-hit != 'true'
-        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+  frontend-test:
+    needs: scope
+    if: needs.scope.outputs.run_frontend == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -90,31 +95,82 @@ jobs:
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
 
-      - name: Check release hygiene
-        run: node apps/desktop/scripts/release.mjs check
-
-      - name: Test Rust workspace crates
-        if: steps.scope.outputs.run_rust == 'true'
-        run: cargo test --workspace --exclude tomo-desktop
-
       - name: Install frontend dependencies
-        if: steps.scope.outputs.run_frontend == 'true'
         working-directory: apps/desktop
         run: npm ci
 
       - name: Check Smart Snap baseline (open cases reported)
-        if: steps.scope.outputs.run_frontend == 'true'
         working-directory: apps/desktop
         run: node scripts/check-smart-snap-ci.mjs --baseline
 
-      # Separate steps keep a successful Vite build from masking a failed test.
       - name: Test frontend
-        if: steps.scope.outputs.run_frontend == 'true'
         working-directory: apps/desktop
         run: npm test
 
+  frontend-build:
+    needs: scope
+    if: needs.scope.outputs.run_frontend == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Cache Rust kernel WASM output
+        id: kernel_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/src/api/generated
+            apps/desktop/.wasm-cache/kernel.stamp.json
+          key: kernel-wasm-v1-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.lock', 'crates/tomo-kernel-wasm/src/**', 'crates/tomo-kernel-wasm/tests/fixtures/**', 'crates/tomo-nurbs/Cargo.toml', 'crates/tomo-nurbs/src/**', 'crates/tomo-cad/Cargo.toml', 'crates/tomo-cad/src/**', 'crates/tomo-skp/Cargo.toml', 'crates/tomo-skp/src/**', 'crates/tomo-blueprint/Cargo.toml', 'crates/tomo-blueprint/src/**', 'crates/tomo-geom/Cargo.toml', 'crates/tomo-geom/src/**', 'crates/tomo-dxf-arc/Cargo.toml', 'crates/tomo-dxf-arc/src/**', 'crates/tomo-subd/Cargo.toml', 'crates/tomo-subd/src/**', 'apps/desktop/scripts/build-kernel.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Cache Rust render WASM output
+        id: render_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/public/tomo-render
+            apps/desktop/.wasm-cache/render.stamp.json
+          key: render-wasm-v1-${{ runner.os }}-${{ hashFiles('crates/tomo-render-gpu/Cargo.toml', 'crates/tomo-render-gpu/Cargo.lock', 'crates/tomo-render-gpu/src/**', 'apps/desktop/scripts/build-render.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Setup Rust with browser WASM target
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache WASM Rust build artifacts
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-ci-wasm-rust
+          workspaces: |
+            crates/tomo-kernel-wasm -> target
+            crates/tomo-render-gpu -> target
+
+      - name: Cache locked wasm-bindgen CLI
+        id: wasm_bindgen_cache
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen.exe
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+
+      - name: Install locked wasm-bindgen CLI
+        if: (steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true') && steps.wasm_bindgen_cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+
+      - name: Install frontend dependencies
+        working-directory: apps/desktop
+        run: npm ci
+
       - name: Build frontend
-        if: steps.scope.outputs.run_frontend == 'true'
         working-directory: apps/desktop
         run: npm run build
 
@@ -129,7 +185,62 @@ jobs:
             apps/desktop/src/api/generated/prism.js
             apps/desktop/src/api/generated/prism_bg.wasm
 
+  tauri-check:
+    needs: scope
+    if: needs.scope.outputs.run_tauri == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Tauri Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-ci-tauri
+          workspaces: "apps/desktop/src-tauri -> target"
+
       - name: Check Tauri Desktop Crate (Windows)
-        if: steps.scope.outputs.run_tauri == 'true'
         working-directory: apps/desktop/src-tauri
         run: cargo check
+
+  build-windows:
+    needs: [scope, rust-tests, frontend-test, frontend-build, tauri-check]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check release hygiene
+        run: node apps/desktop/scripts/release.mjs check
+
+      - name: Require all triggered CI jobs to succeed
+        shell: bash
+        run: |
+          results=(
+            "scope:${{ needs.scope.result }}"
+            "rust-tests:${{ needs.rust-tests.result }}"
+            "frontend-test:${{ needs.frontend-test.result }}"
+            "frontend-build:${{ needs.frontend-build.result }}"
+            "tauri-check:${{ needs.tauri-check.result }}"
+          )
+          failed=0
+          for entry in "${results[@]}"; do
+            name="${entry%%:*}"
+            status="${entry#*:}"
+            echo "  ${name}: ${status}"
+            if [[ "$name" == "scope" && "$status" != "success" ]]; then
+              failed=1
+            elif [[ "$status" != "success" && "$status" != "skipped" ]]; then
+              failed=1
+            fi
+          done
+          exit "$failed"
