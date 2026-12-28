@@ -71,6 +71,7 @@ export class Workspace {
   selected = "";
   focus = "";
   armed = "";
+  mounting: import("./mounting").Mounting = "workplane";
   manager = false;
   fit?: () => void;
   strip = false;

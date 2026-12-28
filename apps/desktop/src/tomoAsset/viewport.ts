@@ -5,9 +5,13 @@ import { effectiveCPlaneForPane, type CPlaneState } from "../viewport/cplane";
 import { visible, type Context } from "./workspace";
 import { RhinoGumball } from "../viewport/rhinoGumball";
 import { CellBatches } from "./batches";
-import { display } from "./model";
+import { placement } from "./mounting";
+import type { KernelReadDisplay, KernelViewportV2Binding } from "../viewport/kernelReadDisplay";
+import { display, pose } from "./model";
 import type { Instance } from "./archive";
 type Host = {
+  display: KernelReadDisplay | null;
+  binding?: KernelViewportV2Binding;
   fit: () => void;
   scene: T.Scene | null;
   canvas?: HTMLCanvasElement;
@@ -183,29 +187,25 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
         ndc = h.ndc(e.clientX, e.clientY, p);
       if (!camera || !ndc) return;
       ray.setFromCamera(ndc, camera);
-      return effectiveCPlaneForPane(h.plane, p);
+      return { h, camera, plane: effectiveCPlaneForPane(h.plane, p) };
     }
     function target(e: MouseEvent, id: string) {
-      const plane = aim(e);
-      if (!plane) return;
-      const x = new T.Vector3(...plane.xAxis),
-        y = new T.Vector3(...plane.yAxis),
-        z = new T.Vector3().crossVectors(x, y).normalize();
-      const pt = ray.ray.intersectPlane(
-        new T.Plane().setFromNormalAndCoplanarPoint(z, new T.Vector3(...plane.origin)),
-        new T.Vector3(),
+      const view = aim(e);
+      if (!view) return;
+      const { h, camera, plane } = view;
+      const hit = placement(w.mounting, ray.ray, plane, () =>
+        h.binding && h.display?.pickV2(h.binding, ray, camera, [], true, 0),
       );
-      if (!pt) return;
-      const point = pt.toArray();
-      if (w.moving && w.current) return { ...w.current, point };
-      const pose = new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(x, y, z));
+      if (!hit) return;
+      if (w.moving && w.current) {
+        return { ...w.current, point: hit.point, plane: w.mounting === "workplane" ? w.current.plane : hit.plane };
+      }
       return {
         id,
         family: id,
         key: "",
         layer: ctx!.layer,
-        point,
-        plane: pose.toArray(),
+        ...hit,
         angle: 0,
         scale: 1,
         mount: w.mount,
@@ -214,10 +214,10 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
     function place(e: MouseEvent, id: string) {
       const i = target(e, id);
       if (!i) {
-        w.fail("请切换到可以看到工作平面的视图");
+        w.fail(w.mounting === "workplane" ? "请切换到可以看到工作平面的视图" : "请点击可见的建筑表面");
         return;
       }
-      if (w.moving) w.transform({ point: i.point }, w.copying);
+      if (w.moving) w.transform({ point: i.point, plane: i.plane }, w.copying);
       else {
         ctx!.release?.();
         i.key = crypto.randomUUID();
@@ -264,14 +264,19 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
       if (e.target === canvas && !gizmo?.dragging) pane = latest.current().pane(e.clientX, e.clientY);
       if (e.target !== canvas || !(w.armed || w.moving)) return;
       const i = target(e, w.armed);
-      if (!i) return;
+      if (!i) {
+        if (ghost) ghost.visible = false;
+        invalidate();
+        return;
+      }
       const model = w.models.get(i.id);
       if (!model) return;
       if (!ghost) {
         ghost = display(model, i, ctx!.unit);
         add(ghost, i);
       }
-      ghost.position.fromArray(i.point);
+      ghost.visible = true;
+      pose(ghost, i, ctx!.unit);
       invalidate();
     }
     function click(e: MouseEvent) {
