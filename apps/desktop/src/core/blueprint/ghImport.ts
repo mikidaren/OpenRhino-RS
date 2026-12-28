@@ -39,6 +39,8 @@ const GH_CURVE_PREVIEW_KIND = "output.curve_preview";
 const GH_LINE_PARAMETER_GUID = "8529dbdf-9b6f-42e9-8e1f-c7a2bde56a70";
 const GH_RELAY_GUID = "b6236720-8d88-4289-93c3-ac4c99f9b97b";
 const GH_SLIDER_GUID = "57da07bd-ecab-415d-9d86-af36d7073abc";
+const GH_PANEL_GUID = "59e0b89a-e487-49f8-bab8-b5bab16be14c";
+const GH_UNIT_Z_GUID = "9103c240-a6a9-4223-9b42-dbd19bf38e2b";
 const GH_SPHERE_GUID = "dabc854d-f50e-408a-b001-d043c7de151d";
 
 /** Structurally identical to BlueprintCanvas' BlueprintCommentGroup. */
@@ -1209,6 +1211,9 @@ function chooseKind(
   obj: GhObjectInfo,
   upstream?: GhUpstreamLiteralResolver,
 ): { kind: string; mapped: boolean; reason?: string } {
+  const component = obj.componentGuid.toLowerCase();
+  if (component === GH_UNIT_Z_GUID) return { kind: "math.make_vec3", mapped: true };
+  if (component === GH_PANEL_GUID) return { kind: GH_UNMAPPED_KIND, mapped: false };
   const nick = obj.nickName.trim();
   if (nick && GH_NICKNAME_MAP[nick]) return { kind: GH_NICKNAME_MAP[nick], mapped: true };
   const typeLast = lastTypeSegment(obj.typeName);
@@ -2257,37 +2262,50 @@ function nativeSphereInput(param: GhParamInfo | undefined, index?: number): "cen
   return undefined;
 }
 
-function nativeSphereBaseTree(obj: GhObjectInfo): XNode | undefined {
-  const base = pinListsFor(obj).inputs.find(param => nativeSphereInput(param) === "center");
-  if (!base) return undefined;
-  const label = (node: XNode) => normKey(getAttrCI(node, ["name"]) ?? node.tag);
-  const pending = [base.element];
+function nativeUnitZInput(param: GhParamInfo | undefined, index?: number): boolean {
+  return param
+    ? [normKey(param.name), normKey(param.nickName)].some(name => name === "factor" || name === "f")
+    : index === undefined || index === 0;
+}
+
+function ghArchiveLabel(node: XNode): string {
+  return normKey(getAttrCI(node, ["name"]) ?? node.tag);
+}
+
+function ghPersistentData(root: XNode): XNode | undefined {
+  const pending = [root];
   while (pending.length) {
     const node = pending.pop()!;
-    if (label(node) === "persistentdata") return node;
+    if (ghArchiveLabel(node) === "persistentdata") return node;
     pending.push(...node.children);
   }
   return undefined;
 }
 
 // GH_IO wraps children in XML <chunks>/<items>; binary has the same
-// ordered entries directly. Count datum records, not the plane's fields.
-function sphereBaseHasMultipleValues(tree: XNode): boolean {
-  const label = (node: XNode) => normKey(getAttrCI(node, ["name"]) ?? node.tag);
+// ordered entries directly. Count datum records, not their component fields.
+function ghDataHasMultipleValues(tree: XNode): boolean {
   const entries = (node: XNode): XNode[] => node.children.flatMap(child =>
     ["chunks", "items"].includes(child.tag.toLowerCase()) ? entries(child) : [child]);
   const countValues = (node: XNode) => entries(node).filter(child =>
-    label(child) === "item" || (child.tag.toLowerCase() === "item" &&
-      ["plane", "coordinate", "value", "point"].includes(label(child)))).length;
-  const branches = entries(tree).filter(child => label(child) === "branch");
+    ghArchiveLabel(child) === "item" || (child.tag.toLowerCase() === "item" &&
+      ["plane", "coordinate", "value", "point", "number"].includes(ghArchiveLabel(child)))).length;
+  const branches = entries(tree).filter(child => ghArchiveLabel(child) === "branch");
   if (!branches.length) return countValues(tree) > 1;
   let count = 0;
   for (const branch of branches) {
-    const declared = entries(branch).find(child => label(child) === "count");
+    const declared = entries(branch).find(child => ghArchiveLabel(child) === "count");
     count += Math.max(declared ? Number(textContent(declared)) || 0 : 0, countValues(branch));
     if (count > 1) return true;
   }
   return false;
+}
+
+function ghSingleNumber(raw: string | undefined): number | undefined {
+  const text = raw?.trim();
+  if (!text || !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) return undefined;
+  const value = Number(text);
+  return Number.isFinite(value) ? value : undefined;
 }
 
 const GH_NATIVE_LOFT_GUID = "a7a41d0a-2188-4f7a-82cc-1a2c4e4ec850";
@@ -2528,23 +2546,40 @@ function buildGraphFromRoot(
   let mappedCount = 0;
   let unmappedCount = 0;
 
+  const hasLiveInput = (
+    obj: GhObjectInfo, matches: (param: GhParamInfo | undefined, index?: number) => boolean,
+  ) => (incoming.get(obj) ?? []).some(wire => {
+    const source = wire.sourceGuid.toLowerCase();
+    const owner = paramOwnerByGuid.get(wire.targetGuid.toLowerCase());
+    return knownSources.has(source) && (paramOwnerByGuid.get(source)?.obj ?? objectByGuid.get(source)) !== obj &&
+      matches(wire.targetParam ?? owner?.param, wire.targetIndex);
+  });
+
   for (const obj of componentObjects) {
     if (relayRoots.has(obj.instanceGuid.toLowerCase())) continue;
     const selected = chooseKind(obj, upstreamLiterals);
-    const nativeSphere = selected.kind === "solid.sphere" && obj.componentGuid.toLowerCase() === GH_SPHERE_GUID;
-    const liveBase = nativeSphere && (incoming.get(obj) ?? []).some(wire => {
-      const source = wire.sourceGuid.toLowerCase();
-      const owner = paramOwnerByGuid.get(wire.targetGuid.toLowerCase());
-      return knownSources.has(source) && (paramOwnerByGuid.get(source)?.obj ?? objectByGuid.get(source)) !== obj &&
-        nativeSphereInput(wire.targetParam ?? owner?.param, wire.targetIndex) === "center";
-    });
-    const baseTree = nativeSphere ? nativeSphereBaseTree(obj) : undefined;
-    const multiBase = baseTree && sphereBaseHasMultipleValues(baseTree) ? baseTree : undefined;
+    const component = obj.componentGuid.toLowerCase();
+    const nativeSphere = selected.kind === "solid.sphere" && component === GH_SPHERE_GUID;
+    const liveBase = nativeSphere && hasLiveInput(obj, (param, index) => nativeSphereInput(param, index) === "center");
+    const base = nativeSphere ? pinListsFor(obj).inputs.find(param => nativeSphereInput(param) === "center") : undefined;
+    const baseTree = base && ghPersistentData(base.element);
+    const multiBase = baseTree && ghDataHasMultipleValues(baseTree) ? baseTree : undefined;
+
+    const unitZ = component === GH_UNIT_Z_GUID;
+    const factor = unitZ ? pinListsFor(obj).inputs.find(param => nativeUnitZInput(param)) : undefined;
+    const factorTree = factor && ghPersistentData(factor.element);
+    const factorRaw = factor && paramScalarText(factor);
+    const z = ghSingleNumber(factorRaw);
+    const multiFactor = !!factorTree && ghDataHasMultipleValues(factorTree);
+    const unsupportedFactor = unitZ && !hasLiveInput(obj, nativeUnitZInput) &&
+      (multiFactor || ((factorTree || factorRaw !== undefined) && z === undefined));
     const refusal = multiBase && !liveBase
       ? "Multiple Grasshopper Sphere Base values are not yet supported for exact preview or Bake. Original branches were kept; no single sphere was substituted"
-      : selected.kind === "nurbs.loft"
-        ? nativeLoftUnsupported(obj, incoming, objectByGuid, paramOwnerByGuid, specByKind, upstreamLiterals)
-        : undefined;
+      : unsupportedFactor
+        ? "Grasshopper Unit Z requires one numeric Factor for exact evaluation. The authored values were kept"
+        : selected.kind === "nurbs.loft"
+          ? nativeLoftUnsupported(obj, incoming, objectByGuid, paramOwnerByGuid, specByKind, upstreamLiterals)
+          : undefined;
     const { kind, mapped, reason } = refusal
       ? {kind: GH_UNMAPPED_KIND, mapped: false, reason: refusal} : selected;
     const guidKey = cleanGuid(obj.instanceGuid).toLowerCase();
@@ -2562,8 +2597,24 @@ function buildGraphFromRoot(
     if (guidKey) nodeIdByGuid.set(guidKey, nodeId);
 
     const spec = mapped ? specByKind.get(kind) : undefined;
-    const params = mapped ? buildMappedParams(obj, kind, spec) : buildUnmappedParams(obj);
+    const params = mapped ? unitZ ? {} : buildMappedParams(obj, kind, spec) : buildUnmappedParams(obj);
     if (liveBase) delete params.center;
+    if (unitZ && mapped && !multiFactor) {
+      if (z !== undefined) params.z = fv(z);
+      else if (!factorTree && factorRaw === undefined) params.z = fv(1);
+    }
+    if (factorTree && (multiFactor || z === undefined)) {
+      delete params.factor;
+      params.gh_factor_persistent = sv(JSON.stringify(factorTree));
+    }
+    if (component === GH_PANEL_GUID) {
+      // A Panel is authored text, even if it looks numeric. Keep exact text
+      // (and any stored tree), without truncating it to the generic summary.
+      const text = findItemElement(obj.element, ["UserText"], { skipParams: true, skipNestedObjects: true });
+      if (text) params.user_text = sv(textContent(text));
+      const panelTree = ghPersistentData(obj.element);
+      if (panelTree) params.gh_panel_persistent = sv(JSON.stringify(panelTree));
+    }
     if (multiBase) {
       // Keep the entire parsed tree for round trips, not the generic
       // unmapped summary (which only captures the first scalar).
@@ -2693,14 +2744,17 @@ function buildGraphFromRoot(
     targetNodeId: string,
     targetParam: GhParamInfo | undefined,
     targetIndex: number | undefined,
-    nativeSphere: boolean,
+    targetComponent: string | undefined,
   ): string | undefined => {
     const kind = kindByNodeId.get(targetNodeId) ?? "";
     const spec = specByKind.get(kind);
     const lists = pinListsByNodeId.get(targetNodeId);
     if (spec) {
       const inputs = spec.inputs.filter((p) => p.pin_type !== "Exec");
-      if (nativeSphere && kind === "solid.sphere") return nativeSphereInput(targetParam, targetIndex);
+      if (targetComponent === GH_SPHERE_GUID && kind === "solid.sphere") return nativeSphereInput(targetParam, targetIndex);
+      if (targetComponent === GH_UNIT_Z_GUID && kind === "math.make_vec3") {
+        return nativeUnitZInput(targetParam, targetIndex) ? "z" : undefined;
+      }
       if (kind === "nurbs.loft") return nativeLoftInput(targetParam, targetIndex) === "curves" ? "curves" : undefined;
       if (kind === "list.range") {
         // Grasshopper Range inputs are Domain and Steps, not Start/End/Count.
@@ -2806,8 +2860,8 @@ function buildGraphFromRoot(
       ? resolveSourcePin(sourceNodeId, sourceObj, sourceParam, candidate.sourceIndex)
       : undefined;
     const targetObj = targetParamOwner?.obj ?? objectByGuid.get(candidate.targetGuid.toLowerCase());
-    const nativeSphere = targetObj?.componentGuid.toLowerCase() === GH_SPHERE_GUID;
-    const toPin = resolveTargetPin(targetNodeId, targetParam, candidate.targetIndex, nativeSphere);
+    const targetComponent = targetObj?.componentGuid.toLowerCase();
+    const toPin = resolveTargetPin(targetNodeId, targetParam, candidate.targetIndex, targetComponent);
     if (!toPin && kindByNodeId.get(targetNodeId) === "list.range") {
       warnings.push(`Skipped Grasshopper Range input wire on '${targetNodeId}': only numeric Steps can be live; the Domain must be literal.`);
       continue;
@@ -2845,13 +2899,14 @@ function buildGraphFromRoot(
       (fromType === "Curve" && toType === "Geometry" && toPin === "geometry" && toSpec?.kind === "transform.move") ||
       (fromType === "Geometry" && toType === "Curve" && fromPin === "geometry" && fromSpec?.kind === "transform.move");
     if (fromType && toType && !moveProfile && !pinTypesCompatible(fromType, toType)) {
-      // Keep the authored Sphere source visible. Dropping an input that
-      // needs a conversion would otherwise bake a default center or radius.
-      const retainedSphereInput = nativeSphere && toSpec?.kind === "solid.sphere";
+      // Keep the authored source visible. Dropping an input that needs
+      // conversion would otherwise fall back to a guessed value.
+      const retained = (targetComponent === GH_SPHERE_GUID && toSpec?.kind === "solid.sphere") ||
+        (targetComponent === GH_UNIT_Z_GUID && toSpec?.kind === "math.make_vec3");
       warnings.push(
-        `${retainedSphereInput ? "Preserved" : "Skipped"} Grasshopper wire ${sourceNodeId}.${fromPin} (${fromType}) -> ${targetNodeId}.${toPin} (${toType}): incompatible pin types.`,
+        `${retained ? "Preserved" : "Skipped"} Grasshopper wire ${sourceNodeId}.${fromPin} (${fromType}) -> ${targetNodeId}.${toPin} (${toType}): incompatible pin types.`,
       );
-      if (!retainedSphereInput) continue;
+      if (!retained) continue;
     }
     const key = `${sourceNodeId}\0${fromPin}\0${targetNodeId}\0${toPin}\0${candidate.relayGuid ?? ""}`;
     if (wireKeys.has(key)) continue;
