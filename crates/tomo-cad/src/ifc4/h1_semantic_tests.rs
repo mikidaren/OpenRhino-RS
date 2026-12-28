@@ -750,3 +750,180 @@ fn logical_planar_wall_actual_notch_hole_and_filling_partition() {
     shifted.get_mut(&door.id).unwrap()[0].origin.x += 0.125;
     assert!(verify_logical_net_openings(&bodies, &shifted, &groups, &openings).is_err());
 }
+
+#[test]
+fn factorized_native_import_preserves_wall_and_auxiliary_opening_relationships() {
+    use tomo_nurbs::brep::v2::sweep_extrude::{
+        create_extrude_profile, PlanarProfile, ProfileSegment,
+    };
+    let ring = |p: &[[f64; 2]]| {
+        p.iter()
+            .zip(p.iter().cycle().skip(1))
+            .map(|(a, b)| ProfileSegment::Line { start: *a, end: *b })
+            .collect()
+    };
+    let chart = Plane {
+        origin: Vec3::zero(),
+        x_axis: Vec3::unit_x(),
+        y_axis: Vec3::unit_z(),
+        normal: -Vec3::unit_y(),
+    };
+    let host = create_extrude_profile(
+        BodyId("wall".into()),
+        &PlanarProfile {
+            frame: chart,
+            outer: ring(&[
+                [0., 0.],
+                [1., 0.],
+                [1., 2.],
+                [2., 2.],
+                [2., 0.],
+                [5., 0.],
+                [5., 3.],
+                [0., 3.],
+            ]),
+            holes: vec![ring(&[[3., 1.], [3., 2.], [4., 2.], [4., 1.]])],
+        },
+        Vec3::new(0., 0.25, 0.),
+        1e-9,
+    )
+    .unwrap();
+    let cutter = |id: &str, origin: Vec3, dx, dy, dz| {
+        let p = Plane {
+            origin,
+            ..Plane::xy()
+        };
+        create_box(
+            BodyId(id.into()),
+            RigidPlacement::try_from(p).unwrap(),
+            dx,
+            dy,
+            dz,
+        )
+        .unwrap()
+    };
+    let door = cutter("door-cut", Vec3::new(1., 0., 0.), 1., 0.25, 2.);
+    let window = cutter("window-cut", Vec3::new(3., 0., 1.), 1., 0.25, 1.);
+    let panel = cutter(
+        "door-fill",
+        Vec3::new(1.125, 0.0625, 0.125),
+        0.75,
+        0.125,
+        1.75,
+    );
+    let bodies = [&host, &door, &window, &panel];
+    let factors = bodies
+        .iter()
+        .map(|b| (b.id.clone(), vec![b.placement.frame()]))
+        .collect();
+    let host_id = u(600);
+    let panel_id = u(601);
+    let groups = [
+        Ifc4LogicalProduct {
+            uuid: host_id.clone(),
+            body_ids: vec![host.id.clone()],
+        },
+        Ifc4LogicalProduct {
+            uuid: panel_id.clone(),
+            body_ids: vec![panel.id.clone()],
+        },
+    ];
+    let openings = [
+        Ifc4LogicalOpening {
+            uuid: u(602),
+            cutter_body_id: door.id.clone(),
+            host_product_uuid: host_id.clone(),
+            void_relation_uuid: u(603),
+            filling_product_uuid: Some(panel_id),
+            fill_relation_uuid: Some(u(604)),
+        },
+        Ifc4LogicalOpening {
+            uuid: u(605),
+            cutter_body_id: window.id.clone(),
+            host_product_uuid: host_id,
+            void_relation_uuid: u(606),
+            filling_product_uuid: None,
+            fill_relation_uuid: None,
+        },
+    ];
+    let proof = verify_logical_net_openings(&bodies, &factors, &groups, &openings).unwrap();
+    assert_eq!(proof[0].actual_host_parts, 1);
+    assert!(proof[0].actual_host_material_cells > 1);
+    assert_eq!(proof[0].actual_cutters, 2);
+    assert!(
+        proof[0].raw_gross_partition_residual_m3.abs() < 1e-9
+            && proof[0].raw_pair_overlap_m3 < 1e-9
+    );
+    let mut local_bodies = bodies.iter().map(|b| (*b).clone()).collect::<Vec<_>>();
+    for body in &mut local_bodies {
+        body.placement = RigidPlacement::try_from(Plane::xy()).unwrap();
+    }
+    let mut m = model(Plane::xy());
+    m.materials.clear();
+    m.occurrences = local_bodies
+        .iter()
+        .enumerate()
+        .map(|(i, b)| Ifc4Occurrence {
+            body_id: b.id.clone(),
+            uuid: u(700 + i as u64),
+            name: b.id.0.clone(),
+            storey_id: "storey".into(),
+            containment_uuid: u(800 + i as u64),
+            class: if b.id == door.id || b.id == window.id {
+                Ifc4ElementClass::BuildingElementProxy
+            } else if b.id == panel.id {
+                Ifc4ElementClass::Door
+            } else {
+                Ifc4ElementClass::Wall
+            },
+            layer: None,
+            material: None,
+            quantity: None,
+        })
+        .collect();
+    let profiles = local_bodies
+        .iter()
+        .map(|b| Ifc4ProfileBinding {
+            body_id: b.id.clone(),
+            profile: Ifc4OccurrenceProfile::PlanarFacets,
+        })
+        .collect::<Vec<_>>();
+    let local =
+        write_ifc4_mixed(&m, &local_bodies.iter().collect::<Vec<_>>(), &profiles, &[]).unwrap();
+    let (source, count) =
+        compose_factorized_logical_exchange_with_openings(&local, &m, &factors, &groups, &openings)
+            .unwrap();
+    assert_eq!(count, 2);
+    assert!(read_ifc4(&source).is_err());
+    let actual = read_factorized_ifc_document(&source).unwrap();
+    assert_eq!(actual.products.len(), 2);
+    assert_eq!(actual.leaf_body_count, 2);
+    assert_eq!(actual.openings.len(), 2);
+    assert_eq!(
+        actual
+            .openings
+            .iter()
+            .filter(|o| o.fill_native_root_id.is_some())
+            .count(),
+        1
+    );
+    assert_eq!(actual.opening_net_proofs[0].actual_host_parts, 1);
+    assert_eq!(actual.opening_net_proofs[0].actual_cutters, 2);
+    let cold = tomo_nurbs::brep::v2::session::KernelSessionV2::import_checkpoint_json(
+        "opening-cold",
+        &actual.checkpoint,
+    )
+    .unwrap();
+    assert_eq!(cold.document_graph().unwrap().objects.len(), 2);
+    for opening in &actual.openings {
+        assert!(!actual
+            .products
+            .iter()
+            .flat_map(|p| p.parts.iter())
+            .any(|p| p.native_body_id == opening.native_cutter.id));
+        assert!(actual
+            .products
+            .iter()
+            .any(|p| p.native_root_id == opening.host_native_root_id));
+    }
+}

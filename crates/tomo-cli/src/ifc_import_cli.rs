@@ -559,7 +559,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             let bytes=serde_json::to_vec(&bundle).map_err(|e|e.to_string())?;
             if bytes.len()>MAX_BUNDLE_BYTES{return Err("factorized IFC import bundle exceeds local byte budget".into());}
             publish_new(output,&bytes)?;
-            Ok(json!({"ok":true,"command":"ifc import-factorized","out":output,"schema":"tomo.ifc-factorized-import/1","logical_product_count":admitted.products.len(),"leaf_body_count":admitted.leaf_body_count,"revision":admitted.revision,"source_product_bindings":admitted.products,"native_checkpoint_embedded":true,"source_metadata_retained":true,"factorized_native_blocks":true,"opening_relationships_supported":false}))
+            Ok(json!({"ok":true,"command":"ifc import-factorized","out":output,"schema":"tomo.ifc-factorized-import/1","logical_product_count":admitted.products.len(),"leaf_body_count":admitted.leaf_body_count,"revision":admitted.revision,"source_product_bindings":admitted.products,"native_checkpoint_embedded":true,"source_metadata_retained":true,"factorized_native_blocks":true,"opening_relationships_supported":"verified_native_net_wall_subset","verified_opening_count":admitted.openings.len(),"verified_filling_count":admitted.openings.iter().filter(|o|o.fill_native_root_id.is_some()).count(),"opening_geometry_retained_in_original_bundle_not_live_material":true}))
         }
         "factorized-checkpoint" => {
             if crate::scene::extension(input)!="json"{return Err("factorized IFC extraction requires a .json import bundle".into());}
@@ -570,7 +570,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             let admitted=tomo_cad::ifc4::read_factorized_ifc_document(original).map_err(|e|e.to_string())?;
             if serde_json::to_value(&admitted).map_err(|e|e.to_string())?!=bundle["native"]{return Err("factorized IFC original source and actual native checkpoint differ".into());}
             publish_new(output,admitted.checkpoint.as_bytes())?;
-            Ok(json!({"ok":true,"command":"ifc factorized-checkpoint","out":output,"revision":admitted.revision,"source_product_bindings":admitted.products,"source_metadata_retained_in_bundle":true,"native_checkpoint_cold_verified":true}))
+            Ok(json!({"ok":true,"command":"ifc factorized-checkpoint","out":output,"revision":admitted.revision,"source_product_bindings":admitted.products,"source_metadata_retained_in_bundle":true,"native_checkpoint_cold_verified":true,"verified_opening_count":admitted.openings.len(),"opening_geometry_retained_in_original_bundle_not_live_material":true}))
         }        "checkpoint" => {
             if crate::scene::extension(input) != "json" {
                 return Err("IFC extraction requires a .json import bundle".into());

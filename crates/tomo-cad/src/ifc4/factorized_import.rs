@@ -29,15 +29,27 @@ pub struct FactorizedIfcProduct {
     pub parts: Vec<FactorizedIfcPart>,
 }
 #[derive(Debug, Serialize)]
+pub struct FactorizedIfcOpening {
+    pub opening_global_id: String,
+    pub host_native_root_id: DocumentIdV2,
+    pub fill_native_root_id: Option<DocumentIdV2>,
+    pub void_relation_global_id: String,
+    pub fill_relation_global_id: Option<String>,
+    pub native_cutter: BrepBodyV2,
+    pub original_ordered_factors: Vec<Plane>,
+}
+#[derive(Debug, Serialize)]
 pub struct FactorizedIfcDocument {
     pub checkpoint: String,
     pub revision: u64,
     pub semantic_source_model: Ifc4Model,
     pub products: Vec<FactorizedIfcProduct>,
     pub leaf_body_count: usize,
+    pub openings: Vec<FactorizedIfcOpening>,
+    pub opening_net_proofs: Vec<super::super::LogicalNetOpeningProof>,
 }
 fn unsupported_factorized() -> Ifc4Error {
-    Ifc4Error::Unsupported("factorized IFC4 import requires explicit metres, supported wall/roof/slab/column/etc material products, signed-cardinal unit-scale maps and native BRep leaves; opening/fill and other true source relations not yet admitted")
+    Ifc4Error::Unsupported("factorized IFC4 import requires explicit metres, supported wall/roof/slab/column/etc material products, signed-cardinal unit-scale maps and native BRep leaves; only verified native net-wall/cutter and filling relationships may be admitted")
 }
 fn class_of(k: &str) -> Option<Ifc4ElementClass> {
     [
@@ -141,6 +153,234 @@ fn leaves(
     used.extend(local);
     stack.remove(&rep);
     Ok(())
+}
+fn ancestor(d: &SpfDocument, mut child: usize, parent: usize) -> R<bool> {
+    let mut seen = BTreeSet::new();
+    loop {
+        if child == parent {
+            return Ok(true);
+        }
+        if !seen.insert(child) {
+            return Err(unsupported_factorized());
+        }
+        let r = d.rows.get(&child).ok_or_else(bad)?;
+        if r.keyword != "IFCLOCALPLACEMENT" || r.args.len() != 2 {
+            return Err(unsupported_factorized());
+        }
+        match r.args[0] {
+            V::Null => return Ok(false),
+            V::Ref(n) => child = n,
+            _ => return Err(unsupported_factorized()),
+        }
+    }
+}
+fn direct_source_guid(r: &SpfRow) -> R<String> {
+    uuid(r.args.first().ok_or_else(bad)?)
+}
+fn actual_opening_relations(
+    d: &SpfDocument,
+    ctx: usize,
+    shapes: &BTreeMap<String, Vec<(usize, Vec<Plane>)>>,
+    bodies: &BTreeMap<usize, BrepBodyV2>,
+    used: &mut BTreeSet<usize>,
+) -> R<(
+    Vec<FactorizedIfcOpening>,
+    Vec<super::super::LogicalNetOpeningProof>,
+)> {
+    let mut voids = BTreeMap::<usize, (String, usize)>::new();
+    let mut fills = BTreeMap::<usize, (String, usize)>::new();
+    let mut guids = BTreeSet::new();
+    for (&id, r) in &d.rows {
+        if class_of(&r.keyword).is_some()
+            || matches!(
+                r.keyword.as_str(),
+                "IFCPROJECT"
+                    | "IFCSITE"
+                    | "IFCBUILDING"
+                    | "IFCBUILDINGSTOREY"
+                    | "IFCOPENINGELEMENT"
+            )
+            || r.keyword.starts_with("IFCREL")
+        {
+            if !guids.insert(direct_source_guid(r)?) {
+                return Err(unsupported_factorized());
+            }
+        }
+        if !matches!(
+            r.keyword.as_str(),
+            "IFCRELVOIDSELEMENT" | "IFCRELFILLSELEMENT"
+        ) {
+            continue;
+        }
+        if r.args.len() != 6 {
+            return Err(unsupported_factorized());
+        }
+        for x in &r.args[1..4] {
+            null(x)?;
+        }
+        let guid = direct_source_guid(r)?;
+        let a = rf(&r.args[4])?;
+        let b = rf(&r.args[5])?;
+        let duplicate = if r.keyword == "IFCRELVOIDSELEMENT" {
+            voids.insert(b, (guid, a)).is_some()
+        } else {
+            fills.insert(a, (guid, b)).is_some()
+        };
+        if duplicate {
+            return Err(unsupported_factorized());
+        }
+        used.insert(id);
+    }
+    let opening_ids = d
+        .rows
+        .iter()
+        .filter(|(_, r)| r.keyword == "IFCOPENINGELEMENT")
+        .map(|(id, _)| *id)
+        .collect::<BTreeSet<_>>();
+    if voids.keys().copied().collect::<BTreeSet<_>>() != opening_ids
+        || fills.keys().any(|id| !opening_ids.contains(id))
+    {
+        return Err(unsupported_factorized());
+    }
+    let mut result = Vec::new();
+    let mut native_links = Vec::new();
+    let mut proof_bodies = Vec::new();
+    let mut groups = BTreeMap::<String, Ifc4LogicalProduct>::new();
+    let mut factors = Ifc4FactorManifest::new();
+    let material = |id: usize,
+                    proof_bodies: &mut Vec<BrepBodyV2>,
+                    groups: &mut BTreeMap<String, Ifc4LogicalProduct>,
+                    factors: &mut Ifc4FactorManifest|
+     -> R<String> {
+        let r = d.rows.get(&id).ok_or_else(bad)?;
+        let guid = direct_source_guid(r)?;
+        if groups.contains_key(&guid) {
+            return Ok(guid);
+        }
+        let parts = shapes.get(&guid).ok_or_else(unsupported_factorized)?;
+        let mut ids = Vec::new();
+        for (i, (leaf, chain)) in parts.iter().enumerate() {
+            let mut body = bodies.get(leaf).ok_or_else(bad)?.clone();
+            // Separate per-occurrence IDs for native world occupancy proof.
+            // No body archive in the editable document is rewritten.
+            body.id = BodyId(format!("ifc-proof:{guid}:{i}"));
+            ids.push(body.id.clone());
+            factors.insert(body.id.clone(), chain.clone());
+            proof_bodies.push(body);
+        }
+        groups.insert(
+            guid.clone(),
+            Ifc4LogicalProduct {
+                uuid: guid.clone(),
+                body_ids: ids,
+            },
+        );
+        Ok(guid)
+    };
+    let mut linked_fills = BTreeSet::new();
+    for id in opening_ids {
+        let r = d.rows.get(&id).ok_or_else(bad)?;
+        if r.args.len() != 9 {
+            return Err(unsupported_factorized());
+        }
+        for i in [1, 3, 4, 7] {
+            null(&r.args[i])?;
+        }
+        en(&r.args[8], "OPENING")?;
+        let guid = direct_source_guid(r)?;
+        let place = rf(&r.args[5])?;
+        let (rel, host_id) = voids.remove(&id).ok_or_else(bad)?;
+        let host = d.rows.get(&host_id).ok_or_else(bad)?;
+        if host.keyword != "IFCWALL" || !ancestor(d, place, rf(&host.args[5])?)? {
+            return Err(unsupported_factorized());
+        }
+        let host_guid = material(host_id, &mut proof_bodies, &mut groups, &mut factors)?;
+        let placer = placement_chain(d, place, used)?;
+        let mut local = BTreeSet::new();
+        let pds = row(
+            d,
+            &mut local,
+            rf(&r.args[6])?,
+            "IFCPRODUCTDEFINITIONSHAPE",
+            3,
+        )?;
+        null(&pds[0])?;
+        null(&pds[1])?;
+        let [rep] = list(&pds[2])? else {
+            return Err(unsupported_factorized());
+        };
+        let mut parts = Vec::new();
+        leaves(
+            d,
+            rf(rep)?,
+            &placer,
+            ctx,
+            &mut local,
+            &mut BTreeSet::new(),
+            &mut parts,
+        )?;
+        let [(leaf, chain)] = parts.as_slice() else {
+            return Err(unsupported_factorized());
+        };
+        let mut geom = BTreeSet::new();
+        let (cutter, _) = decode_leaf_body_mode(
+            d,
+            *leaf,
+            Plane::xy(),
+            BodyId(format!("ifc-factorized-opening:{guid}")),
+            &mut geom,
+            true,
+        )?;
+        used.extend(local);
+        used.extend(geom);
+        used.insert(id);
+        factors.insert(cutter.id.clone(), chain.clone());
+        proof_bodies.push(cutter.clone());
+        let (fill_guid, fill_relation) = if let Some((relation, fill_id)) = fills.remove(&id) {
+            let fill = d.rows.get(&fill_id).ok_or_else(bad)?;
+            if !matches!(fill.keyword.as_str(), "IFCDOOR" | "IFCWINDOW")
+                || !ancestor(d, rf(&fill.args[5])?, place)?
+                || !linked_fills.insert(fill_id)
+            {
+                return Err(unsupported_factorized());
+            }
+            (
+                Some(material(
+                    fill_id,
+                    &mut proof_bodies,
+                    &mut groups,
+                    &mut factors,
+                )?),
+                Some(relation),
+            )
+        } else {
+            (None, None)
+        };
+        native_links.push(Ifc4LogicalOpening {
+            uuid: guid.clone(),
+            cutter_body_id: cutter.id.clone(),
+            host_product_uuid: host_guid.clone(),
+            void_relation_uuid: rel.clone(),
+            filling_product_uuid: fill_guid.clone(),
+            fill_relation_uuid: fill_relation.clone(),
+        });
+        result.push(FactorizedIfcOpening {
+            opening_global_id: ifc_guid(&guid)?,
+            host_native_root_id: DocumentIdV2(host_guid),
+            fill_native_root_id: fill_guid.map(DocumentIdV2),
+            void_relation_global_id: ifc_guid(&rel)?,
+            fill_relation_global_id: fill_relation.map(|id| ifc_guid(&id)).transpose()?,
+            native_cutter: cutter,
+            original_ordered_factors: chain.clone(),
+        });
+    }
+    if !voids.is_empty() || !fills.is_empty() {
+        return Err(unsupported_factorized());
+    }
+    let groups = groups.into_values().collect::<Vec<_>>();
+    let refs = proof_bodies.iter().collect::<Vec<_>>();
+    let proofs = verify_logical_net_openings(&refs, &factors, &groups, &native_links)?;
+    Ok((result, proofs))
 }
 fn reachable(d: &SpfDocument, roots: &BTreeSet<usize>) -> R<BTreeSet<usize>> {
     fn references(v: &V, out: &mut Vec<usize>) {
@@ -246,7 +486,7 @@ fn instance(
     }
 }
 
-/// Explicit material-only factorized IFC4 native document admission.
+/// Explicit factorized IFC4 native material and verified net-opening admission.
 /// Existing strict IFC import is unchanged. No unsupported source entity or
 /// relation is silently dropped; a separate semantic receipt binds the
 /// original logical GUID/storey/class to actual native root and part paths.
@@ -297,10 +537,7 @@ pub fn read_factorized_ifc_document(text: &str) -> R<FactorizedIfcDocument> {
         }
         if matches!(
             r.keyword.as_str(),
-            "IFCOPENINGELEMENT"
-                | "IFCRELVOIDSELEMENT"
-                | "IFCRELFILLSELEMENT"
-                | "IFCRELASSOCIATESMATERIAL"
+            "IFCRELASSOCIATESMATERIAL"
                 | "IFCRELDEFINESBYPROPERTIES"
                 | "IFCPRESENTATIONLAYERASSIGNMENT"
         ) {
@@ -402,6 +639,8 @@ pub fn read_factorized_ifc_document(text: &str) -> R<FactorizedIfcDocument> {
             bodies.insert(*rep, b);
         }
     }
+    let (openings, opening_net_proofs) =
+        actual_opening_relations(&d, *ctx, &shapes, &bodies, &mut used)?;
     // Own factorized writer can retain unused old placement records. Decode
     // each actual orphan placement and its ancestry; never ignore geometry,
     // products, properties or relationships outside the admitted subset.
@@ -574,5 +813,7 @@ pub fn read_factorized_ifc_document(text: &str) -> R<FactorizedIfcDocument> {
         semantic_source_model: semantic.model,
         products,
         leaf_body_count: bodies.len(),
+        openings,
+        opening_net_proofs,
     })
 }
