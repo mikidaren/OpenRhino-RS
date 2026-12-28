@@ -236,14 +236,24 @@ line and circular-arc trim loops, including inner loops. Each surviving
 interval produces a NURBS curve by rational restriction across knot spans.
 The source surface stays intact.
 
-SplitFace (分面) uses the same local Z projection. Cross two boundaries of
-an open, convex, straight-trimmed height field to make two separate sheets.
-A subsequent stroke can cross several cells of the same chart. Each cell
-must be cut through. An incomplete cut leaves the transaction unchanged.
-The two sheets keep their source NURBS surface, placement, layer, object
-finish and face binding. Each has its own body identity. Pick either sheet
-to Move it. One Undo restores the whole cut. Display triangulation clips
-the surface grid to the saved UV boundary.
+SplitFace (分面) uses the same local Z projection. Draw across an open
+height field bounded by straight UV segments. A stroke can cross several
+cells of the same chart, a concave boundary and inner loops. Each cut must
+reach the trim at both ends. A stroke stopping in material leaves the
+transaction unchanged. Each result keeps its source NURBS surface, rigid
+placement, layer, object finish and face binding. Each has its own body
+identity. Pick any sheet to Move it. One Undo restores the entire cut.
+
+The Rust surface_trace::trimmed_sheet constructor accepts a full patch and
+oriented UV loops (counterclockwise outside, clockwise inside). For a cut,
+the kernel connects boundary paths across pairs of trim hits and assigns
+untouched holes to the surrounding region. Display triangulation uses the
+same saved UV boundaries, normalized into the display grid's knot domain.
+
+Reproduction on a 6 × 3.6 m twisted canopy with a central 3 × 1.8 m void:
+- Cut from (-1,1.8,6) to (7,1.8,6). Both panels have an open notch.
+- On the original, cut at y = 0.6. Only one panel owns the inner loop.
+- Open the void to the upper edge and repeat at y = 1.8. Three sheets remain.
 
 On a partitioned cylinder, SketchUp clicks select a wall panel. Rhino
 uses Ctrl+Shift+click. The panel belongs to the solid and can take a
@@ -251,6 +261,6 @@ face finish. The caps retain ordinary body selection.
 
 ### Remaining coverage
 
-Oblique projected trims on cylinders, non-affine XY projection, arbitrary directions, spline trim boundaries, splitting concave or perforated sheets, general cross-shell attachments, nested component editing,
+Oblique projected trims on cylinders, non-affine XY projection, arbitrary directions, spline trim boundaries, splitting curved trim boundaries, general cross-shell attachments, nested component editing,
 deletion beyond simple inserts, cross-body material conflicts, complex folds and sustained
 large-model frame rate remain open.
