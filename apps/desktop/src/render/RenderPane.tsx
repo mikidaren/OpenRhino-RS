@@ -1,3 +1,4 @@
+import { useSurfaceRuler } from "./SurfaceRuler";
 import { neutral } from "./atmosphere";
 import { AtmospherePanel } from "./AtmospherePanel";
 import {FinishEditor} from "../tomoAsset/FinishEditor";
@@ -242,6 +243,11 @@ export default function RenderPane({
       min={min} max={max} step={step} change={value => set(old => ({ ...old, [k]: value }))} />
   );
   const finish = hit && api.graph ? readFinish(api.graph, hit, zh) : undefined;
+  const ruler = useSurfaceRuler(hit, finish, paint, zh);
+  useEffect(() => {
+    if (panel !== "material") ruler.cancel();
+    else if (ruler.active) walking(false);
+  }, [panel, ruler.active]);
   function paint(value: Parameters<Props["api"]["paint"]>[0]) {
     if (!hit) return;
     const graph = api.graph;
@@ -328,16 +334,22 @@ export default function RenderPane({
       <div className="tr-view">
         <canvas
           ref={canvas}
+          data-placing={ruler.active}
           onPointerDown={(e) => {
             down.current = [e.clientX, e.clientY];
             if (walk) e.currentTarget.setPointerCapture(e.pointerId);
           }}
           onPointerMove={(e) => {
+            if (ruler.active) ruler.move(e.nativeEvent.offsetX, e.nativeEvent.offsetY);
             if (walk && e.buttons === 1) studio?.look(e.movementX, e.movementY);
           }}
           onClick={(e) => {
             if (Math.hypot(e.clientX - down.current[0], e.clientY - down.current[1]) > 4) return;
             const next = studio?.pick(e.clientX, e.clientY);
+            if (ruler.active) {
+              ruler.pick(next && "bodyId" in next ? next : undefined, e.nativeEvent.offsetX, e.nativeEvent.offsetY);
+              return;
+            }
             const picked = next && "asset" in next ? next : undefined;
             const item = picked && assetContext?.w.instances.find(i=>i.key===picked.asset);
             selectAsset(picked && item ? {...picked,id:item.id}:undefined);
@@ -354,7 +366,8 @@ export default function RenderPane({
           <progress value={percent??0} max={100}/>
         </div>
         {error ? <output role="alert">{error}</output> : !studio ? <output>TOMO Render…</output> : null}
-        {panel && (
+        {ruler.overlay}
+        {panel && !ruler.active && (
           <aside>
             <button className="tr-close" aria-label={t("关闭面板", "Close panel")} onClick={() => show(null)}>
               ×
@@ -460,6 +473,7 @@ export default function RenderPane({
                     <option value="object">{t("整件，保留面覆盖", "Object, retain overrides")}</option>
                   </select>
                 </label>
+                {ruler.button}
                 <form
                   key={hit.bodyId + hit.face}
                   onSubmit={(e) => {
