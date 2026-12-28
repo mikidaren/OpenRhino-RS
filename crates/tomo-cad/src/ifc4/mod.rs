@@ -14,8 +14,8 @@ pub use logical_exchange::{
 mod read_spf;
 pub mod workbench;
 pub use import::{
-    read_ifc4, read_ifc_native_source, Ifc4Import, Ifc4ImportedQuantity, Ifc4OpeningBinding,
-    IfcSourceLabel, IfcSourceLabelSet,
+    read_ifc4, read_ifc4_planar_exchange, read_ifc_native_source, Ifc4Import, Ifc4ImportedQuantity,
+    Ifc4OpeningBinding, IfcSourceLabel, IfcSourceLabelSet,
 };
 pub use native_source::{
     prepare_ifc4_source, prepare_ifc_file_source, prepare_ifc_local_file_source, IfcNativeSource,
@@ -496,6 +496,8 @@ pub fn write_ifc4_with_openings(
 pub enum Ifc4OccurrenceProfile {
     StrictDefault,
     CardinalFacets,
+    /// Exact planar native face loops, including non-cardinal planes and holes.
+    PlanarFacets,
     AdvancedBrep,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -895,6 +897,9 @@ fn write_ifc4_profile(
                     Ifc4OccurrenceProfile::AdvancedBrep => advanced::emit_body(&mut w, body, ctx)?,
                     Ifc4OccurrenceProfile::CardinalFacets => {
                         geometry::emit_body_profile(&mut w, body, ctx, true)?
+                    }
+                    Ifc4OccurrenceProfile::PlanarFacets => {
+                        geometry::emit_workbench_facets(&mut w, body, ctx)?
                     }
                     Ifc4OccurrenceProfile::StrictDefault => geometry::emit_body(&mut w, body, ctx)?,
                 }

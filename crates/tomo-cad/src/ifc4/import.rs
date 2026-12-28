@@ -569,6 +569,12 @@ pub fn read_ifc_native_source(text: &str) -> R<(IfcSourceSchema, Ifc4Import)> {
     Ok((schema, imported))
 }
 
+/// Explicit cold admission of native-authored planar exchange copies.
+/// Uses the same validated native plane/line shell reconstruction as workbench
+/// exchange; the strict default IFC and legacy source profiles remain unchanged.
+pub fn read_ifc4_planar_exchange(text: &str) -> R<Ifc4Import> {
+    read_document(parse_spf(text)?, true)
+}
 pub(super) fn read_workbench(text: &str) -> R<Ifc4Import> {
     read_document(parse_spf(text)?, true)
 }
