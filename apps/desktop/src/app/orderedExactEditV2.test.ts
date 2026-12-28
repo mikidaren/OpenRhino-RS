@@ -221,14 +221,43 @@ describe("Rhino ordered exact commands",()=>{
     if(outcome==="already drawn")preview?.rendered?.();
     const accepted=f.tool.finish();
     if(outcome==="unavailable"){
-      preview?.frameUnavailable?.();await tick();
       expect(f.execute).not.toHaveBeenCalled();
-      preview?.rendered?.();
+      preview?.frameUnavailable?.();
     }
     if(outcome==="cancel"){f.tool.cancel();preview?.rendered?.();}
     await accepted;
     expect(f.execute).toHaveBeenCalledTimes(outcome==="cancel"?0:1);
     expect(port.peek).toHaveBeenCalledOnce();
+  });
+  it("commits a certified offscreen Trim on the existing Enter",async()=>{
+    const ghost={lease:{documentId:"d",revision:4},bodies:[],points:[],curves:[{entityId:"profile",
+      representation:"line" as const,placement:frame,positions:[[2,0,0],[4,0,0]] as const}]};
+    const port={observeFrame:true as const,peek:vi.fn<SplitPreviewPortV2["peek"]>(async()=>ghost),
+      paint:vi.fn<SplitPreviewPortV2["paint"]>()};
+    const f=fixture([hit("knife")],undefined,port);
+    f.tool.start("Trim","","m",frame);
+    f.tool.pick(hit("profile"),v(3,5,5));await f.tool.settled();
+    const enter=f.tool.finish();
+    expect(f.execute).not.toHaveBeenCalled();
+    port.paint.mock.lastCall?.[0]?.frameUnavailable?.();
+    await enter;
+    expect(f.execute).toHaveBeenCalledOnce();
+    expect(f.execute.mock.lastCall?.[1]).toEqual(port.peek.mock.lastCall?.[1]);
+  });
+  it("keeps body Split waiting for the existing visible preview",async()=>{
+    const ghost={lease:{documentId:"d",revision:4},points:[],curves:[],bodies:[{bodyId:"piece",
+      placement:frame,positions:[[0,0,0],[1,0,0],[0,1,0]] as const,normals:[[0,0,1],[0,0,1],[0,0,1]] as const,
+      indices:[0,1,2],edges:[],triangleFaceIds:["face"],edgeSegmentIds:[]}]};
+    const port={observeFrame:true as const,peek:vi.fn<SplitPreviewPortV2["peek"]>(async()=>ghost),
+      paint:vi.fn<SplitPreviewPortV2["paint"]>()};
+    const f=fixture([hit("solid","body")],undefined,undefined,undefined,port);
+    f.tool.start("Split","","m",frame);f.tool.pick(hit("knife","body"));
+    const enter=f.tool.finish();await f.tool.settled();
+    const staged=port.paint.mock.lastCall?.[0];
+    staged?.frameUnavailable?.();await tick();
+    expect(f.execute).not.toHaveBeenCalled();
+    staged?.rendered?.();await enter;
+    expect(f.execute).toHaveBeenCalledOnce();
   });
   it("cancels the queued final candidate on Escape without writing",async()=>{
     let release!:()=>void;
@@ -541,9 +570,8 @@ describe("Rhino ordered exact commands",()=>{
     if(state==="drawn")ghost.rendered();
     input.point(side);
     if(state==="unavailable"){
-      ghost.frameUnavailable();await tick();
       expect(f.execute).not.toHaveBeenCalled();
-      ghost.rendered();
+      ghost.frameUnavailable();
     }
     if(state==="cancelled"){mode.exactDocumentCancel!();ghost.rendered();}
     await tick();
