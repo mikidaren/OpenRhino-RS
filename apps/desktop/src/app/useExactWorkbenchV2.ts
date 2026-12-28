@@ -314,6 +314,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
   useEffect(()=>()=>{featurePicker.cancel(false);},[featurePicker]);
   const [nativePreview,setNativePreview]=useState<M2Ghost&{trimSources?:readonly string[]}>();
   const exactCurveEdit = useMemo(() => createExactCurveEditPickToolV2({
+    selected:()=>{const s=exactPicks.get();return s.group?(s.group.bodies.length||s.group.points?.length?[]:s.group.curves):s.curve?[s.curve]:[];},
     authority() {
       const lease = exactV2.current(), view = documentStore.getKernelReadProjectionV2();
       if (!lease || !view || view.documentId !== lease.documentId || view.revision !== lease.revision) return;
@@ -336,7 +337,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     },
     paint:setNativePreview,
     report: log,
-  }), [documentStore, exactV2, log]);
+  }), [documentStore, exactV2, exactPicks, log]);
   const [boxPreview,paintBoxPreview]=useState<M2Ghost>();
   const [orderedPicking,setOrderedPicking]=useState(false);
   const [orderedComponentPicking,setOrderedComponentPicking]=useState<"edge"|"face">();

@@ -6,7 +6,7 @@ import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
 import type {KernelDisplayPlacementV2} from "./kernelReadProjectionV2";
 import type {EditHit} from "./orderedExactEditV2";
 import type {M2Command,M2Ghost,M2PickMode,M2Tool,M2ToolPorts} from "./m2ToolPortsV2";
-import {paintPreviewFrameV2} from "./splitResultPreviewV2";
+import {paintPreviewFrameV2,waitForPreviewDrawV2} from "./splitResultPreviewV2";
 
 type Name="FilletCorners"|"CloseCrv"|"Divide"|"Rebuild";
 type RebuildSettings={count:number;degree:number};
@@ -71,7 +71,7 @@ export function createArchitectCurveToolsV2(p:M2ToolPorts):M2Tool{
       s.authorized?.()!==false&&(s.mode?mode===s.mode:!mode)&&s.selected.every(h=>h.kind==="curve"&&h.owns());
   }
   function cancel(announce=true){
-    if(!d)return false;const s=d;d=undefined;s.sequence++;s.preview?.frame?.unavailable();p.paint(undefined);
+    if(!d)return false;const s=d;d=undefined;s.sequence++;s.preview?.frame?.retire();p.paint(undefined);
     if(s.mode&&p.session()===s.mode)p.setSession(null);
     if(announce)p.report("info",s.name+": cancelled. No command sent.");return true;
   }
@@ -87,7 +87,7 @@ export function createArchitectCurveToolsV2(p:M2ToolPorts):M2Tool{
       {operation:"fillet_corners",sources,output_prefix,chart:s.chart,radius:s.radius}};
   }
   function refresh(s:Draft){
-    const seq=++s.sequence;s.preview?.frame?.unavailable();s.preview=undefined;
+    const seq=++s.sequence;s.preview?.frame?.retire();s.preview=undefined;
     if(!s.selected.length||!live(s)){p.paint(undefined);return;}
     const cmd=wire(s);
     const task=async()=>{
@@ -107,8 +107,10 @@ export function createArchitectCurveToolsV2(p:M2ToolPorts):M2Tool{
     if(!live(s)){stale(s);return true;}
     const prepared=s.preview;
     if(!prepared?.ghost){s.committing=false;p.report("error",s.name+": no current verified preview. Nothing committed.");return true;}
-    if(prepared.frame?.status==="unavailable")prepared.frame=paintPreviewFrameV2(p.paint,prepared.ghost);
-    if(prepared.frame?.status==="pending")await prepared.frame.done;
+    if(prepared.frame?.status==="unavailable"){prepared.frame.retire();prepared.frame=paintPreviewFrameV2(p.paint,prepared.ghost);}
+    if(prepared.frame&&!await waitForPreviewDrawV2(prepared.frame,()=>{
+      if(live(s))p.report("info",s.name+": bring the preview into view or press Esc.");
+    }))return true;
     if(!live(s)){stale(s);return true;}
     try{
       const r=await p.execute(s.lease,prepared.cmd);

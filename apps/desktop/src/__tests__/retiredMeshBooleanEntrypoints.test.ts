@@ -129,7 +129,7 @@ it("exact Boolean dispatch respects current minted selections, and never falls t
    primitiveGate:createExactLineStartGateV2(),clearExactSelectionV2:exactPicks.clear,handleClearSubObject:noop,
    exactEligible:()=>false,lineLayerReady:()=>true,runExactPrimitiveV2:async()=>{},
    exactSurface:createExactSurfacePickToolV2({current:exactV2.current,prepare:denied,execute:denied,mintId:()=>"",report:log}),
-   exactCurveEdit:createExactCurveEditPickToolV2({authority:()=>undefined,execute:denied,mintId:()=>"",report:log}),
+   exactCurveEdit:createExactCurveEditPickToolV2({authority:()=>undefined,execute:denied,mintId:()=>"",peek:async()=>undefined,paint:()=>{},report:log}),
    featurePicker:createWorkbenchFeaturePickerV2({current:exactV2.current,owns:()=>false,execute:denied,mintId:()=>"",report:log,language:()=>"en"}),
    solidTool:{start:async()=>{},cancel:()=>false,confirm:async()=>false,view:undefined,panel:undefined},
    exactContour:{start:async()=>{},pick:noop,cancel:noop,ui:null,preview:null}, exactMove:idle,exactAngle:idle,exactLine:idle,
