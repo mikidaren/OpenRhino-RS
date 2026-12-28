@@ -1,46 +1,89 @@
-# TOMO3D 模块索引
+# TOMO3D（图谋）系统架构与模块索引
+
+> **设计基线**：`v0.3.4+`（Pure Rust · **10 Crates** · **1,090 `.rs` 源码文件**） · **权威任务书**：[Issue #715](https://github.com/mikidaren/OpenRhino-RS/issues/715)
+> **关联入口**：[中文主页](README.md) · [English](README.en.md) · [开发指南](docs/DEVELOPMENT.md) · [工程看板](docs/STATUS.md) · [协作规则](AGENTS.md)
+
+---
+
+## 1. 系统架构与核心铁律
+
+![TOMO3D 系统架构图](docs/assets/architecture-zh.svg)
+
+> 英文架构图：[`docs/assets/architecture-en.svg`](docs/assets/architecture-en.svg)
+
+五条不可妥协的架构铁律：
+1. **100% 纯 Rust 自研几何内核**：零 C++、零 OpenCASCADE、零外部重型内核依赖，保持 Web WASM 轻量与 AGPL-3.0 / Open-Core 授权主权。
+2. **`tomo.brep/2` 唯一几何真源**：Rust `KernelSession` 持有全部精确实体、持久化拓扑 ID（Face/Edge/Vertex）、图层/块关系与 Undo/Redo 历史；Native 与 WASM 输出逐字节一致。
+3. **只读显示缓冲 + 拓扑 ID 回传**：Three.js / WebGPU 视口只消费由内核派生的显示网格与边线，拾取时仅向内核回传 `entityId / faceId / edgeId`。
+4. **严格原子拒绝，绝不降级**：遇非法、退化或未认证几何时显式返回 `Err(...)`，禁止回退到三角网格 BSP 或面片重包冒充 B-Rep 精度。
+5. **双仓单向嵌入（`TOMO3D` 嵌入 `TOMOAI`）**：AI 意图规划、多源图纸理解与双代理编排全部归属 [`mikidaren/TOMOAI`](https://github.com/mikidaren/TOMOAI)；旧前端 `apps/desktop/src/ai/` 仅作冻结的宿主兼容层。
+
+---
+
+## 2. 10-Crate 纯 Rust 工作区拓扑
+
+| Crate | 核心职责 |
+| --- | --- |
+| [`crates/tomo-nurbs`](crates/tomo-nurbs) | `tomo.brep/2` 精确 B-Rep 核心、有理 NURBS 曲线/曲面、多体布尔、倒圆/倒角、抽壳/偏移、面编辑、精确 `Make2D` HLR 与 `Takeoff` |
+| [`crates/tomo-geom`](crates/tomo-geom) | Z-up 基础数学、包围盒、建筑构件原语、基础网格几何与通用格式支撑 |
+| [`crates/tomo-subd`](crates/tomo-subd) | 半锐边 Catmull-Clark 细分曲面、桥接/重拓扑与 `ToNURBS` 转换 |
+| [`crates/tomo-blueprint`](crates/tomo-blueprint) | 单核参数化蓝图图求值器（直出 `tomo.brep/2`）与 `.gh` / `.ghx` 编解码 |
+| [`crates/tomo-cad`](crates/tomo-cad) | 纯 Rust `.3dm`（V7/V8）、STEP（AP214/AP242）、IFC4、AutoCAD `.dxf` / `.dwg`（含天正标注）读写 |
+| [`crates/tomo-dxf-arc`](crates/tomo-dxf-arc) | 供 `tomo-cad` 与 `tomo-cli` 共享的 `LWPOLYLINE` OCS 圆弧采样内核 |
+| [`crates/tomo-skp`](crates/tomo-skp) | SketchUp `.skp`（Classic & VFF）原生平面 B-Rep、图块、图层与材质双向交换 |
+| [`crates/tomo-render-gpu`](crates/tomo-render-gpu) | `wgpu`（WebGPU / WebGL2）实时 PBR 渲染、3D 体素 AO、共享饰面层、后期通道 |
+| [`crates/tomo-kernel-wasm`](crates/tomo-kernel-wasm) | 面向浏览器 Web Worker 的轻量 WASM 封装（排除于根 workspace，独立目标编译） |
+| [`crates/tomo-cli`](crates/tomo-cli) | 无头 `tomo3d` CLI、6 套 MCP Profile（含 `exact-*`）、CPU 渲染/动画与核验工具 |
+| [`apps/desktop/src-tauri`](apps/desktop/src-tauri) | Tauri v2 桌面原生宿主、共享内核注册表、本地项目持久化与 Windows 打包 |
+
+---
+
+## 3. 前端双范式工作台（`apps/desktop/src/`）
+
+- **Rhino 9 + SketchUp 双范式交互**：`rhino/`、`app/`、`viewport/`、`components/` 承载 15 选项卡 Rhino 9 工具带、命令行、OSnap/SmartTrack、Gumball、四视图，以及 SketchUp 轴锁、等轴测推拉、VCB 数值/复制阵列（`*N`/`/N`）、Pie 菜单与 `K` X-Ray 模式。
+- **TOMO Render & Material**（`src/render/` + `tomo-render-gpu`）：实时 PBR + 3D 体素 AO、4-Worker BVH 渐进路径追踪/降噪、黏土/Material ID/16-bit Depth/AO 通道、共享饰面层、本地贴图与 TSA1 去重、批量机位导出与天光/白平衡/雾效。
+- **TOMO Asset 共享资产库**（`src/tomoAsset/`）：GLB / STEP / SKP 本机转换与 SHA-256 去重、IndexedDB 持久化、`FinishEditor` 分区材质、`CellBatches` 批渲染与 `TSA1` 便携归档包。
+- **嵌入式 TOMOAI 侧边栏**：Quick 单代理与 Professional 双代理、DWG/DXF/PDF 参考底图与渐进楼层审查，所有改模提案走“幽灵预览 → 显式 Apply → 单步撤销”。
+
+---
 
 <a id="where-to-start"></a>
-## 按任务定位
+## 4. 按任务快速定位源码
 
-先找到最窄的命令 ID、功能词或测试，再沿入口追到处理器；不用先通读 `App.tsx`、视口或整个目录。下表是入口索引，不是功能验收表。
+先定位最窄的命令 ID、处理器或测试，再读相邻代码；无需通读 `App.tsx` 或整个 `viewport/` 目录。
 
-| 改动 | 先看 |
-|---|---|
-| 命令行与别名 | [桌面命令目录与解析](apps/desktop/src/rhino/commands.ts) → [工作台分派](apps/desktop/src/App.tsx)；在分派中搜索命令 ID 或 `executeRaw`。 |
-| 选取、捕捉、相机 | [视口模块](apps/desktop/src/viewport) → [视口接线](apps/desktop/src/components/Viewport3D.tsx)。 |
-| Blueprint / Grasshopper | [求值链路](#blueprint-求值)；组件导入、目录与兼容验收见 [Grasshopper 功能索引](FEATURES.md#gh)。 |
-| 文档、撤销、精确内核 | [文档事务](apps/desktop/src/app/documentStore.ts) · [内核迁移及范围](docs/CORE-KERNEL-MIGRATION.md)。 |
-| CAD 交换 | [工作台导入路径](docs/CAD-IMPORT.md) · [Rust CAD 交换](crates/tomo-cad)。 |
-| Rust / 原生 | [几何](crates/tomo-geom) · [曲面](crates/tomo-nurbs) · [细分](crates/tomo-subd) · [Blueprint](crates/tomo-blueprint) · [CLI/MCP](crates/tomo-cli) · [Tauri](apps/desktop/src-tauri)。 |
+| 任务领域 | 入口目录 / 关键文件 |
+| --- | --- |
+| **命令行、别名与分派** | [`apps/desktop/src/rhino/commands.ts`](apps/desktop/src/rhino/commands.ts) → [`apps/desktop/src/App.tsx`](apps/desktop/src/App.tsx)（搜索命令 ID 或 `executeRaw`） |
+| **选取、捕捉、SmartTrack 与相机** | [`apps/desktop/src/viewport/`](apps/desktop/src/viewport) · [`docs/TOMO3D-SMART-SNAP.md`](docs/TOMO3D-SMART-SNAP.md) |
+| **精确 B-Rep 曲线、曲面与实体** | [`crates/tomo-nurbs/src/brep/v2/`](crates/tomo-nurbs/src/brep/v2)（`boolean/`、`fillet/`、`session*.rs`） |
+| **SketchUp 模式工具与托盘** | [`apps/desktop/src/rhino/`](apps/desktop/src/rhino) · [`docs/SKETCHUP-TOOLSET-REFERENCE.md`](docs/SKETCHUP-TOOLSET-REFERENCE.md) |
+| **Make2D 消隐出图与工程算量** | [`crates/tomo-nurbs/`](crates/tomo-nurbs) · [`crates/tomo-cli/src/make2d_exact.rs`](crates/tomo-cli/src/make2d_exact.rs) · [`crates/tomo-cli/src/boq.rs`](crates/tomo-cli/src/boq.rs) |
+| **TOMO Render / Material / Asset** | [`crates/tomo-render-gpu/`](crates/tomo-render-gpu) · [`apps/desktop/src/render/`](apps/desktop/src/render) · [`apps/desktop/src/tomoAsset/`](apps/desktop/src/tomoAsset) |
+| **Blueprint / Grasshopper 参数图** | [`crates/tomo-blueprint/`](crates/tomo-blueprint) · [`apps/desktop/src/core/blueprint/`](apps/desktop/src/core/blueprint) · [`FEATURES.md#gh`](FEATURES.md#gh) |
+| **工业 CAD 交换（3DM / STEP / IFC4 / DWG / DXF / SKP）** | [`crates/tomo-cad/`](crates/tomo-cad) · [`crates/tomo-skp/`](crates/tomo-skp) · [`docs/CAD-IMPORT.md`](docs/CAD-IMPORT.md) · [`docs/SKP-EXCHANGE.md`](docs/SKP-EXCHANGE.md) |
+| **无头 CLI 与 MCP Profile** | [`crates/tomo-cli/src/main.rs`](crates/tomo-cli/src/main.rs) · [`crates/tomo-cli/src/mcp.rs`](crates/tomo-cli/src/mcp.rs) · [`crates/tomo-cli/src/mcp/`](crates/tomo-cli/src/mcp) |
+| **Tauri 桌面原生宿主与存盘** | [`apps/desktop/src-tauri/`](apps/desktop/src-tauri) |
+| **文档事务、撤销与历史** | [`apps/desktop/src/app/documentStore.ts`](apps/desktop/src/app/documentStore.ts) |
 
-例如从根目录运行：`git grep -n -w 'SelName' -- apps/desktop/src/rhino apps/desktop/src/App.tsx`。定位后再读该段相邻代码和定向测试。历史矩阵和更新日志按需查，不作为启动清单。
+定位示例：`git grep -n -w 'SelName' -- apps/desktop/src/rhino apps/desktop/src/App.tsx`。
 
-手动操作与 AI 应复用同一命令校验和写入路径，是否共用以具体命令验收为准。浏览器与 Rust 的 Blueprint 节点、输入输出和结果分别验收。
+---
 
-[源码运行](docs/DEVELOPMENT.md) · [架构决策](strategy/architecture.md) · [历史记录](https://github.com/mikidaren/OpenRhino-RS/blob/c19a0c4/ARCHITECTURE.md)
+## 5. 核心运行时约定与工程预算
 
-## Blueprint 求值
+### 5.1 Blueprint 调度契约
+工作台经 `useBlueprintRuntime` 提交蓝图变更，手动构建、自动预览、导入、撤销与动画共用 [`evaluationRuntime.ts`](apps/desktop/src/core/blueprint/evaluationRuntime.ts)：
+- 每次编辑产生新快照（`changeGraph` / `compileGraph` / `replaceResult`）；拖动节点复用参数与连线引用，不触发重算。
+- 普通编辑立即作废旧请求，防抖 `220 ms` 后求值，队列最多保留一份待算快照；只有最新请求允许写回预览与诊断。
+- 桌面端调用 Rust，浏览器端走专属 Worker；几何错误直返工作台。
 
-工作台通过 [useBlueprintRuntime](apps/desktop/src/app/useBlueprintRuntime.ts) 提交蓝图修改。手动构建、自动预览、导入、撤销和动画共用一个[调度器](apps/desktop/src/core/blueprint/evaluationRuntime.ts)。新增编辑入口时，更新蓝图用 `changeGraph`，立即构建用 `compileGraph`，直接替换预览用 `replaceResult`。
+### 5.2 工程坐标与显示精度分离
+工程文件、命令行、测量与导出全部使用双精度（`f64`）工程坐标。视口可将顶点打包为相对局部基点的 `Float32` 缓冲并通过对象世界变换还原；局部显示坐标**严禁写回工程**。`DXF LWPOLYLINE` 圆弧在对象坐标系（OCS）内经共享 [`crates/tomo-dxf-arc`](crates/tomo-dxf-arc) 采样后转回世界坐标。
 
-- 每次编辑生成新快照。拖动节点时复用原有的参数对象和连线数组，只改位置就不会重新求值。修改参数或连线必须创建新对象，禁止原地写入。
-- 普通编辑立即作废旧请求，停止编辑 220 毫秒后自动构建。运行中的计算可以结束，只有最新请求可以更新预览和诊断。排队时最多保留一份待算快照。
-- 动画在运行时允许显示已采样的帧，停止后补算最后一次修改。切换工程、普通编辑或直接修改预览会使旧帧失效。
-- [后端入口](apps/desktop/src/api/bridge.ts)在桌面端调用 Rust，在浏览器复用专属 [Worker](apps/desktop/src/core/blueprint/workerBackend.ts)。浏览器不支持 Worker 或通信失败时改用本地求值器。几何计算本身的错误直接返回工作台。
-
-[调度与通信回归测试](apps/desktop/src/__tests__/evaluationRuntime.test.ts)
-
-## DXF 折线圆弧
-
-[CLI 几何读取器](crates/tomo-geom/src/io/dxf.rs)与 [tomo-cad](crates/tomo-cad/src/dxf_import.rs)共用[圆弧采样函数](crates/tomo-dxf-arc/src/lib.rs)。等高 `LWPOLYLINE` 在对象坐标系内按组码 42 采弧，再按标高 38、挤出方向 210/220/230 转到世界坐标。Rust 每段有效圆弧分 16 段；末点的弧度只用于闭合边。[共享图样](crates/tomo-cad/tests/fixtures/lw-ocs.dxf)覆盖 +Z、-Z、斜向的正负半圆与直边。
-
-未给方向时沿用 +Z，X/Y 分量可省略为零；非零 X/Y 须给出 Z。零方向、非默认方向与非标准逐点高度 30 混用会报错。CLI 的 +Z 变高折线仍按直弦处理，曲线对象仍不保存图层。旧式 `POLYLINE/VERTEX` 不在此范围内。
-
-工作台文件导入使用 [TypeScript 读取器](apps/desktop/src/cad/tomoCad.ts)，默认分段数不同。[共享图样](crates/tomo-cad/tests/fixtures/landing.dxf)用于在相同分段数下核对正负小弧、半圆和大弧的端点、中点及标高。
-
-## CLI 拉伸精度
-
-`tomo3d inspect profile.dxf --extrude-height -3` 只读预估一条闭合、水平且与坐标轴平行的矩形轮廓沿 Z 轴封口拉伸的结果。高度使用导入后的模型单位。新增的 `extrusion_preview` 给出原轮廓最小角点 `origin`、世界包围盒、体积、表面积和 `scene_v1_writable`；顶层统计仍对应原文件。该选项不写入网格。
-
-[CLI 拉伸检查](crates/tomo-cli/src/scene/extrusion.rs)先减去双精度原点，用局部网格测量。对上述矩形，预估和实际 `ExtrudeCrv` 共用写入检查：按原路径生成世界网格，逐点核对面和边；任一轴误差超过该轴跨度的十万分之一时拒绝提交。其他轮廓和拉伸方式仅检查空网格、非有限或退化三角形。场景 v1 和 STL 仍写世界坐标，不储存局部网格。
+### 5.3 架构预算与提交门禁
+- `App.tsx` 与 `Viewport3D.tsx` 受 [`architectureBudget.test.ts`](apps/desktop/src/__tests__) 行数预算硬约束（具体余量见 [`docs/STATUS.md`](docs/STATUS.md)），禁止继续堆砌大文件。
+- 每次提交前必须通过：
+  1. `node apps/desktop/scripts/release.mjs check`（版本号、`CHANGELOG.md`、`ROADMAP.md` 与 `progress.svg` 一致性）
+  2. `cargo test --workspace --exclude tomo-desktop`
+  3. `npm --prefix apps/desktop test` 与 `npm --prefix apps/desktop run build`
