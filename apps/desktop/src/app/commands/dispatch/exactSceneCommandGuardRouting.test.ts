@@ -123,6 +123,29 @@ it.each(["CrvSeam","MatchSrf Continuity=G2","MergeSrf","Rebuild _Surface","Chang
     expect(f.body).not.toHaveBeenCalled();
   });
 
+it.each([false,true])("ProjectToCPlane uses the visible Front or explicitly translated chart (custom=%s)",async custom=>{
+  setViewportInteractionProfile("rhino");
+  const f=setup(false,true),dispatch=f.parsed,start=vi.fn(()=>true);
+  dispatch.documentStore.getKernelReadProjectionV2=()=>({...view,curveCaches:[{} as never]});
+  const activeLayer={kind:"ready",authored:true,current:()=>true};
+  const plane=custom?{...WORLD_TOP_CPLANE,origin:[0,0,2]}:WORLD_TOP_CPLANE;
+  Object.assign(dispatch,{
+    exactV2:{locked:()=>true,active:()=>({})},captureLayerCreation:()=>activeLayer,
+    rhinoOptionsRef:{current:{units:"m"}},cplaneRef:{current:plane},readPane:()=>"front",
+    interactiveSessionRef:{current:null},primitiveGate:createExactLineStartGateV2(),
+    featurePicker:{cancel:vi.fn()},exactCurveEdit:{retireOrdered:vi.fn(),cancel:vi.fn(),start},
+    exactSurface:{cancel:vi.fn()},solidTool:{cancel:vi.fn()},
+  });
+  const parsed=resolveSketchCommandInput("ProjectToCPlane",false,false,{},{authority:"exactV2"});
+  expect(parsed).toBeTruthy();await runParsedCommandV2(dispatch,parsed!);
+  expect(start).toHaveBeenCalledOnce();
+  expect(start).toHaveBeenCalledWith("ProjectToCPlane","","m",{
+    origin:{x:0,y:0,z:custom?2:0},x_axis:{x:1,y:0,z:0},
+    y_axis:{x:0,y:custom?1:0,z:custom?0:1},normal:{x:0,y:custom?0:-1,z:custom?1:0},
+  },expect.any(Function),activeLayer);
+  expect(f.body).not.toHaveBeenCalled();
+});
+
 it("opens the first Heightfield in an eligible blank document and binds the active work plane and layer",async()=>{
   setViewportInteractionProfile("rhino");
   const f=setup(true,false),dispatch=f.parsed,start=vi.fn(()=>true);

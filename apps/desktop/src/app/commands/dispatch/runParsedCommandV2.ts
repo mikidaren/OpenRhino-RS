@@ -211,7 +211,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
       // Extra curve commands can create objects, but Match and Connect may also edit
       // in place. Capture a real output layer without gating those edits.
       const curveLayer=locked&&capturesExactExtraCurveLayerV2(name)?ports.captureLayerCreation?.():undefined;
-      exactCurveEdit.start(name,raw,units,exactFrameFromCPlaneV2(layerOutput||name==="SetPt"?effectivePlane():plane),allowed,
+      exactCurveEdit.start(name,raw,units,exactFrameFromCPlaneV2(layerOutput||name==="SetPt"||name==="ProjectToCPlane"?effectivePlane():plane),allowed,
         layerOutput?creation:curveLayer?.kind==="ready"?curveLayer:undefined);
     }
     return;
