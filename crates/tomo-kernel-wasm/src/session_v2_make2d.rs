@@ -8,7 +8,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tomo_cad::{
-    drafting_vector::{drawing_dxf_with_layers, drawing_svg_with_layers},
+    drafting_vector::{drawing_dxf_with_layers, drawing_svg_with_layers, drawing_pdf_with_layers},
     CadUnits,
 };
 use tomo_geom::{BoundingBox, Plane, Vec3};
@@ -25,6 +25,7 @@ enum Output {
     Drawing,
     Svg,
     Dxf,
+    Pdf,
 }
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -268,6 +269,7 @@ pub(super) fn render(session: &KernelSessionV2, req: DrawingRequest) -> Result<V
             "svg",
             drawing_svg_with_layers(&views, req.scale_denominator, &layers),
         ),
+        Output::Pdf => ("pdf", drawing_pdf_with_layers(&views,req.scale_denominator,&layers)),
         Output::Dxf => (
             "dxf",
             drawing_dxf_with_layers(&views, req.unit.into(), req.scale_denominator, &layers),

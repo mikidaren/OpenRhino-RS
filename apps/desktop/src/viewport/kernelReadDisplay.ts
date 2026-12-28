@@ -149,7 +149,8 @@ export class KernelReadDisplay {
   #selectedSurface=new THREE.MeshStandardMaterial({color:0xffd43b,roughness:.75,emissive:0x4d3b00,emissiveIntensity:.65,side:THREE.DoubleSide});
   #selectedVertex=new THREE.PointsMaterial({color:0xffd43b,size:8,sizeAttenuation:false});
   #selectedWire=new THREE.LineBasicMaterial({color:0xffd43b});
-  #selectedCurveWire=new THREE.LineBasicMaterial({color:0x11bde8});
+  #selectedCurveWire=new THREE.LineBasicMaterial({color:0xffd43b});
+  #cornerPreviewWire=new THREE.LineBasicMaterial({color:0x11bde8});
 
   readonly pointDisplay=new ExactPointResidentsV2(this.group,this.#curve.color,this.#selectedCurveWire.color);
   pickPointV2(view:KernelReadProjectionV2,read:ReadCurveLease,ray:THREE.Raycaster,camera:THREE.Camera,ordinary:THREE.Object3D[],radius:number){
@@ -332,6 +333,7 @@ export class KernelReadDisplay {
     this.#wire.clippingPlanes=planes;
     this.#curve.clippingPlanes=planes;
     this.#selectedCurveWire.clippingPlanes=planes;
+    this.#cornerPreviewWire.clippingPlanes=planes;
     this.#localFace.clippingPlanes=planes;
     this.#selectedSurface.clippingPlanes=planes;
     this.#selectedWire.clippingPlanes=planes;this.#selectedVertex.clippingPlanes=planes;
@@ -1062,8 +1064,8 @@ export class KernelReadDisplay {
     }
     if(!view||view!==this.#frameV2||preview?.lease.documentId!==view.documentId||preview.lease.revision!==view.revision)return;
     const cache=preview.cache,geometry=new THREE.BufferGeometry().setAttribute("position",positions(cache.positions));
-    const wire=cache.representation==="line"?new THREE.LineSegments(geometry,this.#selectedCurveWire):
-      new THREE.Line(geometry,this.#selectedCurveWire);
+    const wire=cache.representation==="line"?new THREE.LineSegments(geometry,this.#cornerPreviewWire):
+      new THREE.Line(geometry,this.#cornerPreviewWire);
     const {x,y,z}=cache.placement.origin;
     wire.position.set(x,y,z);
     wire.name="exact-corner-preview";
@@ -1076,7 +1078,7 @@ export class KernelReadDisplay {
     this.#curveBatch.dispose();
     this.group.removeFromParent();
     this.pointDisplay.dispose();
-    this.#surface.dispose();this.#wire.dispose();this.#curve.dispose();this.#selectedCurveWire.dispose();
+    this.#surface.dispose();this.#wire.dispose();this.#curve.dispose();this.#selectedCurveWire.dispose();this.#cornerPreviewWire.dispose();
     this.#selectedSurface.dispose();this.#selectedWire.dispose();this.#selectedVertex.dispose();this.#localFace.dispose();this.#trimMaskMaterial.dispose();
   }
 }

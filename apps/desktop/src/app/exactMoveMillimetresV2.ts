@@ -27,8 +27,13 @@ export function exactMmMoveCommand(delta:Vector,selection:ExactBatchSelectionV2,
   if(!mm.every(v=>v!==null))return rangeHint;
   const body=selection.bodies[0]?.bodyId;
   if(!body||selection.targets.length!==1||selection.targets[0]?.id!==body||
-    view.documentGraph?.objects.some(o=>o.entityId===body))
-    return "this millimetre displacement requires one loose exact body; no selection subset was moved";
+    view.documentGraph?.objects.some(o=>o.entityId===body)) {
+    // Authored and heterogeneous selections use the same engineering-
+    // tolerance placement path as interactive Move. Preserve the strict
+    // integer-millimetre contract for the original loose single-body route.
+    const [x,y,z]=(mm as CPlanePt).map(v=>v/1000);
+    return {type:"transform_batch",targets:selection.targets,transform:{kind:"move",world_displacement:{x:x!,y:y!,z:z!}}} as const;
+  }
   return {type:"move_mm",body,world_displacement_mm:mm as CPlanePt} satisfies ExactMoveMm;
 }
 // Delta components follow the project unit unless suffixed; unlike bare interactive coordinates.
@@ -40,7 +45,7 @@ function anchorLength(value:number):Length{
   const mm=canonicalMillimetrePoint([value,0,0]);
   return mm?[BigInt(mm[0]),1000n]:binaryMetres(value);
 }
-export function moveMmGesture(raw:string,base:CPlanePt|undefined,cursor:CPlanePt,unit:MeasurementUnit):
+export function moveMmGesture(raw:string,base:CPlanePt|undefined,cursor:CPlanePt,unit:MeasurementUnit,engineeringDirection=false):
   string|{base:CPlanePt}|{delta:Vector}{
   const text=raw.trim();
   if(text.includes(",")){
@@ -56,5 +61,14 @@ export function moveMmGesture(raw:string,base:CPlanePt|undefined,cursor:CPlanePt
   if(!distance)return tupleHint;
   const ray=cursor.map((x,i)=>subtract(binaryMetres(x),binaryMetres(base[i]!))) as Vector;
   const delta=alongRay(ray,distance);
-  return delta?{delta}:"this direction cannot certify the requested distance; enter a relative vector instead";
+  if(delta)return {delta};
+  // A physical direction is usually not rational (mouse projection or a
+  // rotated CPlane). Native batch placements accept finite unit directions.
+  if(engineeringDirection){
+    const d=cursor.map((v,i)=>v-base[i]!);const norm=Math.hypot(...d);
+    const metres=Number(distance[0])/Number(distance[1]);
+    if(norm>0&&Number.isFinite(norm)&&Number.isFinite(metres))
+      return {delta:d.map(v=>binaryMetres(v/norm*metres)) as Vector};
+  }
+  return "this direction cannot certify the requested distance; enter a relative vector instead";
 }

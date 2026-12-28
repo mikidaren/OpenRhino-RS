@@ -1,4 +1,4 @@
-//! TOMO authored model-root identity V1. Only labels and a pure translation are
+//! TOMO authored native object identity V1. Only labels and a pure translation are
 //! carried in metadata. All surfaces, curves and incidences come from ON_Brep.
 //! The digest is an agreement check for this file, not authentication.
 use super::*;
@@ -320,6 +320,94 @@ mod tests{
             "layer":LAYER,"material":null,"material_source":"layer","geometry":{"kind":"session_entity","id":entity_id}}]}));}
         s
     }
+    fn pack5_natural_sheet(id:&str,degree:usize,warped:bool)->BrepBodyV2{
+        let n=degree+1;let mut knots=vec![0.;n];knots.extend(vec![1.;n]);
+        let controls=(0..n).flat_map(|u|(0..n).map(move |v|{
+            let (x,y)=(u as f64*0.5,v as f64*0.75);
+            let z=if warped{0.125*x*y+0.0625*x*x}else{0.};
+            crate::ControlPoint::unweighted(Vec3::new(x,y,z))
+        })).collect();
+        let surface=crate::NurbsSurface::new(degree,degree,knots.clone(),knots,n,n,controls).unwrap();
+        crate::brep::v2::extra_surface_ops::build_exact_nurbs_sheet_body(BodyId(id.into()),surface,false).unwrap()
+    }
+    #[test]
+    fn pack5_native_natural_sheet_self_3dm_exact_affine_and_bicubic(){
+        for (id,degree,warped) in [("sharp-panel",1,false),("warped-panel",1,true),("regular-limit",3,true)]{
+            let body=pack5_natural_sheet(id,degree,warped);
+            let before=seeded_body(body.clone(),true);let checkpoint=before.export_checkpoint_json().unwrap();
+            for version in [Native3dmWriteVersion::V7,Native3dmWriteVersion::V8]{
+                let bytes=write_native_3dm_document(&before,version).unwrap();
+                let mut cold=KernelSessionV2::new("pack5-cold-sheet").unwrap();
+                let (doc,_)=import_native_3dm_document_at(&bytes,&mut cold,0).unwrap();
+                assert_eq!(doc.objects.len(),1);
+                let restored=cold.body(&EntityIdV2(id.into())).unwrap();
+                assert_eq!(restored,&body, "{id}");
+                assert_eq!(cold.document_graph().unwrap().objects,before.document_graph().unwrap().objects);
+                assert_eq!(cold.document_graph().unwrap().layers,before.document_graph().unwrap().layers);
+                let crate::brep::v2::Surface3D::NurbsSurface{surface}= &restored.faces[0].surface else{panic!("lost native tensor class")};
+                assert_eq!((surface.degree_u,surface.degree_v),(degree,degree));
+                assert_eq!(before.export_checkpoint_json().unwrap(),checkpoint);
+            }
+        }
+    }
+    #[test]
+    fn pack5_authored_block_linked_members_self_3dm() {
+        const DEF:&str="1abe26dd-63f6-4e70-8c80-48560dc51988";
+        const I1:&str="a0bbcb69-6d8a-4c07-ac22-dd4c9518ce01";
+        const I2:&str="a0bbcb69-6d8a-4c07-ac22-dd4c9518ce02";
+        const LINE:&str="fcc7013d-5381-47c5-89e8-39835d589e15";
+        let mut before=seeded(true);
+        before.import_entities_atomic_at(before.revision(),vec![KernelEntityV2::Curve{
+            id:EntityIdV2("authored-guide-line".into()),
+            curve:Curve3D::Line{start:Vec3::new(0.25,0.5,0.),end:Vec3::new(2.,0.5,0.)}
+        }]).unwrap();
+        let attach:KernelCommandV2=serde_json::from_value(json!({"type":"document_edit","edit":{"kind":"attach","edit":[
+            {"id":LINE,"name":"Guide","owner":{"kind":"model"},"mode":"normal","layer":LAYER,
+             "material":null,"material_source":"layer","geometry":{"kind":"session_entity","id":"authored-guide-line"}}
+        ]}})).unwrap();
+        before.execute(attach).unwrap();
+        let instance=|id:&str,x:f64|{let m=[[1.,0.,0.,x],[0.,1.,0.,0.],[0.,0.,1.,0.],[0.,0.,0.,1.]];
+            json!({"id":id,"name":"Housing equipment","owner":{"kind":"model"},"mode":"normal","definition":DEF,
+                "layer":LAYER,"material":null,"material_source":"layer","native_transform":m,"metre_transform":m})};
+        let def=json!({"id":DEF,"name":"Kit","description":"","url":"","url_tag":"","units":0,
+            "metres_per_unit":1.0,"custom_unit_name":"","members":[OBJ,LINE]});
+        let mut execute=|v|{let cmd:KernelCommandV2=serde_json::from_value(json!({"type":"document_edit","edit":{"kind":"block","edit":v}})).unwrap();
+            before.execute(cmd).unwrap();};
+        execute(json!({"operation":"define_with_initial_instance","definition":def,"model_objects":[OBJ,LINE],"instance":instance(I1,0.)}));
+        execute(json!({"operation":"insert","instance":instance(I2,5.)}));
+        let graph=before.document_graph().unwrap().clone();
+        assert_eq!(graph.instances.len(),2);
+        assert_eq!(graph.objects.len(),2);
+        assert_eq!(before.entities().count(),0);
+        let checkpoint=before.export_checkpoint_json().unwrap();
+        for version in [Native3dmWriteVersion::V7,Native3dmWriteVersion::V8]{
+            let bytes=write_native_3dm_document(&before,version).unwrap();
+            let mut cold=KernelSessionV2::new("pack5-cold-block").unwrap();
+            import_native_3dm_document_at(&bytes,&mut cold,0).unwrap();
+            assert_eq!(cold.entities().count(),0);
+            let mut restored=cold.document_graph().unwrap().clone();
+            // The writer emits a standard empty History table; the reader
+            // records its 12-byte framing in the transport inventory. No
+            // opaque source data or actual geometry may be omitted.
+            assert_eq!(restored.source_omissions.iter().map(|o|(o.type_code,o.byte_length)).collect::<Vec<_>>(),
+                vec![(0x10000026,12)]);
+            restored.source_omissions.clear();
+            assert_eq!(restored,graph);
+            assert_eq!(before.export_checkpoint_json().unwrap(),checkpoint);
+        }
+    }
+    #[test]
+    fn pack5_natural_sheet_marker_alone_does_not_certify_bad_edge(){
+        let mut bad_sheet=pack5_natural_sheet("bad-rim",3,true);
+        let crate::brep::v2::Curve3D::NurbsCurve{curve}= &mut bad_sheet.edges[0].curve else{panic!()};
+        curve.control_points[1].pos.z+=0.1;
+        // The old interactive marker is intentionally lightweight. The new
+        // exchange proof must independently refuse an inconsistent rim.
+        let before=seeded_body(bad_sheet,true);let checkpoint=before.export_checkpoint_json().unwrap();
+        assert!(write_native_3dm_document(&before,Native3dmWriteVersion::V8).is_err());
+        assert_eq!(before.export_checkpoint_json().unwrap(),checkpoint);
+    }
+
     #[test]
     fn native_authored_id_attached_world_box_cold_v7_v8(){
         let before=seeded(true);let frozen=before.export_checkpoint_json().unwrap();

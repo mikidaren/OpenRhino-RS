@@ -14,7 +14,7 @@ export const isExactCurveConstructionV2=(name:string):name is ExactCurveConstruc
   name==="ExtrudeCrv"||name==="Offset";
 type Input=Readonly<{bodyId:string;profile:string;frame:KernelDisplayPlacementV2}>;
 export type ExactCurveConstructionRequestV2 =
-  | Readonly<Input & {type:"extrude_curve";distance:number;authored?:true;solid?:boolean;bothSides?:true}>
+  | Readonly<Input & {type:"extrude_curve";distance:number;authored?:true;solid?:boolean;bothSides?:true;sourcePlane?:true}>
   | Readonly<Input & {type:"offset_curve";distance?:number;sidePoint:XYZ}>;
 
 export type ExactCurveConstructionCaptureV2={
@@ -170,7 +170,7 @@ export function createExactCurveConstructionV2(ports:Ports){
       if(d.previewJob||!usable()||!d.bothSides||d.submitting||nextDistance===undefined)return;
       const distance=nextDistance,version=epoch,bodyId=ports.mintId();
       nextDistance=undefined;
-      const request={type:"extrude_curve",profile:cache!.entityId,bodyId,frame:d.frame,
+      const request={type:"extrude_curve",profile:cache!.entityId,bodyId,frame:d.frame,sourcePlane:true,
         distance,solid:d.solid,bothSides:true} as const;
       d.previewJob=(async()=>{
         try{
@@ -248,7 +248,7 @@ export function createExactCurveConstructionV2(ports:Ports){
     }
     const input={bodyId:ports.mintId(),profile:d.pick.entityId,frame:d.frame};
     const request:ExactCurveConstructionRequestV2="sidePoint" in parameters?
-      {...input,...parameters,type:"offset_curve"}:{...input,...parameters,type:"extrude_curve",...(d.creation?.authored?{authored:true as const}:{}),...(d.bothSides?{bothSides:true as const}:{})};
+      {...input,...parameters,type:"offset_curve"}:{...input,...parameters,type:"extrude_curve",sourcePlane:true as const,...(d.creation?.authored?{authored:true as const}:{}),...(d.bothSides?{bothSides:true as const}:{})};
     d.submitting=true;
     try{
       if(d.previewJob)await d.previewJob;

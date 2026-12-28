@@ -44,7 +44,7 @@ impl ExtraSubdOpV2{
     }
 }
 #[derive(Default)]
-pub(super) struct SubdEvalV2 {pub created:Vec<BrepBodyV2>,pub updated:Vec<BrepBodyV2>,pub removed:Vec<BodyId>}
+pub(super) struct SubdEvalV2 {pub created:Vec<BrepBodyV2>,pub updated:Vec<BrepBodyV2>,pub removed:Vec<BodyId>,pub replacements:Vec<(BodyId,usize)>}
 fn next_id(prefix:&str,eval:&SubdEvalV2)->BodyId{BodyId(format!("{prefix}_{}",eval.created.len()+1))}
 fn new_local(eval:&mut SubdEvalV2,prefix:&str,placement:RigidPlacement,cage:SubDMesh,flat:bool)->R<()>{
     let id=next_id(prefix,eval);
@@ -106,7 +106,7 @@ pub(super) fn evaluate_extra_subd_op(
                 let shifted=mesh(native_offset::offset_native(&cage,*distance,*solid))?;
                 let flat=matches!(&body.schema,BrepSchemaV2::SubD(m) if m.mode==SubdDisplayModeV2::Flat);
                 new_local(&mut out,prefix,body.placement,shifted,flat)?;
-                if *delete_input{out.removed.push(id.clone());}
+                if *delete_input{out.removed.push(id.clone());out.replacements.push((id.clone(),1));}
             }
         }
         Extract{targets,tolerance}=>{
@@ -120,8 +120,9 @@ pub(super) fn evaluate_extra_subd_op(
             for (i,id) in sources.iter().enumerate(){
                 let body=get_body(id)?;
                 let bodies=super::native_subd_convert::convert_all(&body,&format!("{prefix}:convert:{i}"),*tolerance)?;
+                let count=bodies.len();
                 append_patches(&mut out,prefix,bodies)?;
-                if *delete_input{out.removed.push(id.clone());}
+                if *delete_input{out.removed.push(id.clone());out.replacements.push((id.clone(),count));}
             }
         }
         Display{sources,flat}=>{

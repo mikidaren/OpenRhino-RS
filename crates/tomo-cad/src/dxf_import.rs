@@ -846,6 +846,24 @@ fn ensure_layer(doc: &mut CadDocument, name: &str) {
 // Public entry point: parse
 // ---------------------------------------------------------------------------
 
+/// Read only layer-table metadata for an independently reviewed native DXF.
+/// The implicit names come from the same source audit and admitted bindings,
+/// never from geometry re-parsed by the legacy strict INSERT decoder.
+pub(crate) fn reviewed_layer_inventory<'a>(
+    input:&str, known_layers:impl IntoIterator<Item=&'a str>,
+)->Result<Vec<CadLayer>,CadError>{
+    let tokens=tokenize(input)?;
+    let mut doc=CadDocument {
+        acad_version:String::new(),units:CadUnits::Unitless,layers:vec![blank_layer()],
+        blocks:HashMap::new(),entities:Vec::new(),bounds:CadBounds::default(),
+        warnings:Vec::new(),annotations:Vec::new(),groups:Vec::new(),codepage:None,
+        dim_scale_factor:None,dim_post:None,measurement:None,
+    };
+    if let Some(tables)=section_tokens(&tokens,"TABLES"){parse_layers(tables,&mut doc)?;}
+    for layer in known_layers{ensure_layer(&mut doc,layer);}
+    Ok(doc.layers)
+}
+
 /// Parse an ASCII DXF string into a [`CadDocument`].
 pub fn parse_dxf_str(input: &str) -> Result<CadDocument, CadError> {
     let bytes = input.as_bytes();

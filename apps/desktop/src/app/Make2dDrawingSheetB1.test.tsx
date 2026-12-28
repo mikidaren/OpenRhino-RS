@@ -34,7 +34,7 @@ describe("native drawing sheet",()=>{
     expect(payloads[0]!.scope.ids).toEqual(["wall","rail"]);
     const html=renderToStaticMarkup(<Make2dDrawingSheet api={api} frame={api.get()!} zh={false}/>);
     for(const role of ["visible","hidden","section"])expect(html).toContain('data-layer="'+role+'"');
-    expect(html).toContain('aria-label="Export SVG"');expect(html).toContain('aria-label="Export DXF"');
+    expect(html).toContain('aria-label="Export SVG"');expect(html).toContain('aria-label="Export DXF"');expect(html).toContain('aria-label="Export PDF"');
     expect(html.indexOf('aria-label="Export SVG"')).toBeLessThan(html.indexOf('data-drawing-summary'));
     expect(html.indexOf('aria-label="Export DXF"')).toBeLessThan(html.indexOf('data-drawing-summary'));
   });

@@ -40,7 +40,9 @@ function matches(command:Readonly<Record<string,unknown>>,cache:KernelRenderCach
     const groups=new Map<string,number[]>(),caps=new Map<number,Set<number>>(),ids=new Set<string>();
     let arcs=0,radius:number|undefined,axisCenter:XYZ|undefined;
     const worlds=(p:XYZ)=>toWorld(cache.placement,p);
-    const projected=(p:XYZ)=>dot(minus(worlds(p),r.frame.origin),r.frame.normal);
+    const sourceOrigin=r.resolve(r.pick)?.placement.origin;
+    if(!sourceOrigin)return false;
+    const projected=(p:XYZ)=>dot(minus(worlds(p),sourceOrigin),r.frame.normal);
     cache.edgeSegmentIds.forEach((id,i)=>{const group=groups.get(id)??[];group.push(i);groups.set(id,group);});
     for(const edge of b.edges as Edge[]){
       const group=groups.get(edge.id);if(!group||ids.has(edge.id))return false;ids.add(edge.id);
@@ -94,7 +96,7 @@ export async function stageCircleExtrudePreviewV2(r:Input){
      !r.published.curveCaches?.includes(source)||source.entityId!==r.pick.entityId||!bodyId||!owner||!Number.isFinite(r.distance)||
      !r.distance||r.published.caches.some(c=>c.bodyId===bodyId)||r.published.curveCaches.some(c=>c.entityId===bodyId)||
      r.published.pointCaches?.some(c=>c.entityId===bodyId)||r.published.unavailable.some(c=>c.entityId===bodyId))return denied("invalidCircleSource");
-  const feature={type:"extrude_curve" as const,bodyId,profile:source.entityId,frame:r.frame,distance:r.distance,bothSides:true as const,solid:true};
+  const feature={type:"extrude_curve" as const,bodyId,profile:source.entityId,frame:r.frame,sourcePlane:true as const,distance:r.distance,bothSides:true as const,solid:true};
   const p=await controller.prepareSurfaceFeature(lease,feature);
   if(p.kind!=="prepared")return p;
   if(!current()||p.command.type!=="import_brep")return denied("invalidCirclePreparation");

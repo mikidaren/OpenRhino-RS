@@ -392,3 +392,110 @@ pub fn drawing_dxf_with_layers(
     w.pair(0, "EOF")?;
     Ok(w.out)
 }
+
+/// PDF numbers cannot use exponent notation. Keep sub-micron page precision
+/// while retaining exact physical scale rather than fitting to a paper size.
+fn pdf_number(v:f64)->Result<String>{
+    finite(v)?;
+    let s=format!("{v:.9}");
+    let s=s.trim_end_matches('0').trim_end_matches('.');
+    Ok(if s=="-0"{"0"}else{s}.to_owned())
+}
+fn pdf_label(s:&str)->String{
+    let mut out=String::from("<FEFF");
+    for u in s.encode_utf16(){write!(out,"{u:04X}").unwrap();}
+    out.push('>');out
+}
+
+/// Vector PDF of the same native classified drawing used by SVG and DXF.
+/// PDF points are paper points (72/inch), with a 2mm margin and true scale.
+/// Optional-content groups preserve visible, hidden, section and source roles.
+pub fn drawing_pdf_with_layers(views:&[DrawingView],scale:f64,source_layers:&LayerMap)->Result<String>{
+    let sheet=Sheet::layout(views,scale)?;
+    let b=sheet.bounds;
+    let pt=72./0.0254/scale;
+    let pad=finite(0.002*scale)?;
+    let w=pdf_number((b.span(0)+2.*pad)*pt)?;
+    let h=pdf_number((b.span(1)+2.*pad)*pt)?;
+    let mut labels:Vec<String>=LAYERS.iter().map(|row|row.1.into()).collect();
+    let names:BTreeSet<&str>=sheet.views.iter().flat_map(|(v,_)|&v.strokes)
+        .filter_map(|s|source_layers.get(&s.source).map(String::as_str)).collect();
+    let source_idx:BTreeMap<&str,usize>=names.into_iter().map(|name|{
+        let idx=labels.len();labels.push(format!("Source: {name}"));(name,idx)
+    }).collect();
+    let mut content=String::from("1 J 1 j 0 G\n");
+    for index in PAINT_ORDER{
+        let (role,_,_,_,weight)=LAYERS[index];
+        writeln!(content,"/OC /L{index} BDC").unwrap();
+        writeln!(content,"{} w",pdf_number(f64::from(weight)*0.01*72./25.4)?).unwrap();
+        if role==DrawingLayer::Hidden{
+            writeln!(content,"[{} {}] 0 d 0.45 G",pdf_number(4.*72./25.4)?,pdf_number(2.*72./25.4)?).unwrap();
+        }else{content.push_str("[] 0 d 0 G\n");}
+        for (view,d) in &sheet.views{
+            for stroke in view.strokes.iter().filter(|s|s.layer==role){
+                let source=source_layers.get(&stroke.source).and_then(|s|source_idx.get(s.as_str()));
+                if let Some(i)=source{writeln!(content,"/OC /L{i} BDC").unwrap();}
+                for (i,&p) in stroke.points.iter().enumerate(){
+                    let p=moved(p,*d)?;
+                    let (x,y)=(pdf_number((p[0]-b.lo[0]+pad)*pt)?,pdf_number((p[1]-b.lo[1]+pad)*pt)?);
+                    writeln!(content,"{x} {y} {}",if i==0{"m"}else{"l"}).unwrap();
+                }
+                content.push_str("S\n");
+                if source.is_some(){content.push_str("EMC\n");}
+                text_budget(&content)?;
+            }
+        }
+        content.push_str("EMC\n");
+    }
+    // Objects 1-4 are the document/page and exact vector stream; 5+ are
+    // named optional-content groups. All generated text is ASCII (labels
+    // encoded in UTF-16BE hex), so byte offsets are deterministic.
+    let refs=(0..labels.len()).map(|i|format!("{} 0 R",i+5)).collect::<Vec<_>>().join(" ");
+    let properties=(0..labels.len()).map(|i|format!("/L{i} {} 0 R",i+5)).collect::<Vec<_>>().join(" ");
+    let mut objects=vec![
+        format!("<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [{refs}] /D << /Order [{refs}] /ON [{refs}] >> >> >>"),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] /Resources << /Properties << {properties} >> >> /Contents 4 0 R >>"),
+        format!("<< /Length {} >>\nstream\n{content}endstream",content.len()),
+    ];
+    objects.extend(labels.iter().map(|name|format!("<< /Type /OCG /Name {} >>",pdf_label(name))));
+    let mut pdf=String::from("%PDF-1.5\n");
+    let mut offsets=Vec::new();
+    for (i,obj) in objects.iter().enumerate(){
+        offsets.push(pdf.len());
+        writeln!(pdf,"{} 0 obj\n{obj}\nendobj",i+1).unwrap();
+        text_budget(&pdf)?;
+    }
+    let xref=pdf.len();
+    writeln!(pdf,"xref\n0 {}\n0000000000 65535 f ",objects.len()+1).unwrap();
+    for off in offsets{writeln!(pdf,"{off:010} 00000 n ").unwrap();}
+    writeln!(pdf,"trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF",objects.len()+1).unwrap();
+    text_budget(&pdf)?;
+    Ok(pdf)
+}
+
+#[cfg(test)]
+mod pdf_tests {
+    use super::*;
+    #[test]
+    fn pdf_keeps_native_strokes_scale_and_optional_content(){
+        let views=[DrawingView{name:"top".into(),strokes:vec![
+            DrawingStroke{source:"wall".into(),edge:None,layer:DrawingLayer::Visible,points:vec![[0.,0.],[6.,0.]]},
+            DrawingStroke{source:"wall".into(),edge:None,layer:DrawingLayer::Hidden,points:vec![[0.,1.],[6.,1.]]},
+            DrawingStroke{source:"wall".into(),edge:None,layer:DrawingLayer::Section,points:vec![[0.,0.],[0.,2.]]},
+        ]}];
+        let pdf=drawing_pdf_with_layers(&views,50.,&BTreeMap::from([("wall".into(),"外墙".into())])).unwrap();
+        assert!(pdf.starts_with("%PDF-1.5"));
+        assert!(pdf.ends_with("%%EOF\n"));
+        let a=pdf_number(2.*72./25.4).unwrap();
+        let b=pdf_number(122.*72./25.4).unwrap();
+        assert!(pdf.contains(&format!("{a} {a} m\n{b} {a} l\nS")));
+        assert!(pdf.contains("/OC /L0 BDC"));
+        assert!(pdf.contains("/OC /L1 BDC"));
+        assert!(pdf.contains("/OC /L2 BDC"));
+        assert!(pdf.contains("/OC /L3 BDC"));
+        assert!(pdf.contains(&pdf_label("Source: 外墙")));
+        let xref=pdf.rsplit_once("startxref\n").unwrap().1.lines().next().unwrap().parse::<usize>().unwrap();
+        assert!(pdf[xref..].starts_with("xref\n"));
+    }
+}

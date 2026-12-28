@@ -19,7 +19,7 @@ export type ExactExchangeScope = {
 };
 type Save = (name:string, bytes:Uint8Array, mime:string)=>void;
 type Result = Readonly<SaveReceiptV2 & {omitted?:readonly {entityId:string;reason:string}[]}>;
-const mime = {"3dm":"application/octet-stream",svg:"image/svg+xml",dxf:"application/dxf",step:"application/step",ifc:"application/x-step",skp:"application/octet-stream"} as const;
+const mime = {"3dm":"application/octet-stream",svg:"image/svg+xml",pdf:"application/pdf",dxf:"application/dxf",step:"application/step",ifc:"application/x-step",skp:"application/octet-stream"} as const;
 const MAX_BYTES=32*1024*1024;
 const fail = (code:string,message:string):Result=>({ok:false,code,message});
 const invalidFile = ()=>fail("invalidExportReply","The exact kernel returned an invalid export file.");
@@ -38,13 +38,13 @@ function download(name:string,bytes:Uint8Array,mimeType:string):void {
   }
 }
 
-function filename(projectName:string,format:ExactExportOptionsV2["format"]):string {
+function filename(projectName:string,format:FileSignature["format"]):string {
   const base=(projectName.split(/[\\/]/).pop()??"").trim().replace(/[<>:"|?*\x00-\x1f\x7f]/g,"_")
     .replace(/[. ]+$/,"").slice(0,160) || "TOMO3D";
   return base.toLowerCase().endsWith("."+format)?base:base+"."+format;
 }
 
-type FileSignature = {format:"svg"|"dxf"}|IndustrialExportOptionsV2;
+type FileSignature = {format:"svg"|"dxf"|"pdf"}|IndustrialExportOptionsV2;
 function decodeBytes(data:unknown,options:FileSignature):Uint8Array|undefined {
   if(!data||typeof data!=="object")return;
   const {op,format,byteLength,bytesBase64}=data as Record<string,unknown>;
@@ -58,6 +58,7 @@ function decodeBytes(data:unknown,options:FileSignature):Uint8Array|undefined {
   if(options.format==="3dm" && (binary.length<32 || binary.slice(0,32)!=="3D Geometry File Format "+String((options.version??8)*10).padStart(8," ")))return;
   if((options.format==="step"||options.format==="ifc")&&(!binary.startsWith("ISO-10303-21;")||!binary.trimEnd().endsWith("END-ISO-10303-21;")))return;
   if(options.format==="skp"&&!(binary.startsWith("SketchUp")||binary.startsWith("VFF")||binary.startsWith("\xff\xfe\xff\x0e")||binary.slice(0,64).replace(/\x00/g,"").includes("SketchUp")))return;
+  if(options.format==="pdf" && (!binary.startsWith("%PDF-1.")||!binary.trimEnd().endsWith("%%EOF")))return;
   if(options.format==="svg" && (!binary.startsWith('<?xml version="1.0"')||!binary.slice(0,200).includes("<svg ")||!binary.slice(-16).trimEnd().endsWith("</svg>")))return;
   if(options.format==="dxf" && (!/^0\r?\nSECTION\r?\n2\r?\nHEADER\r?\n/.test(binary)||!/(?:^|\n)0\r?\nEOF\s*$/.test(binary.slice(-16))))return;
   const bytes=new Uint8Array(byteLength);

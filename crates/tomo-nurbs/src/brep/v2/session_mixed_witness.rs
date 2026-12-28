@@ -3,6 +3,7 @@
 //! and replay it on restore rather than loosening the legacy graph validator.
 use super::*;
 use serde::{Deserialize, Serialize};
+use crate::brep::v2::extra_subd_ops::ExtraSubdOpV2;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -13,6 +14,12 @@ pub(super) enum MixedOperation {
     },
     Replacement {
         edit: ExactReplacementV2,
+    },
+    SubdReplacement {
+        op: ExtraSubdOpV2,
+        output_prefix: String,
+        layer: Option<session_document::DocumentIdV2>,
+        object_ids: Option<Vec<session_document::DocumentIdV2>>,
     },
     SolidFeatureRows {
         #[serde(deserialize_with="session_solid_features::read_feature_sources")]
@@ -65,6 +72,8 @@ impl MixedOperation {
                         )
                     })
             }
+            Self::SubdReplacement { op, .. } => matches!(op,
+                ExtraSubdOpV2::ToNurbs{delete_input:true,..}|ExtraSubdOpV2::Offset{delete_input:true,..}),
             Self::Replacement { .. } | Self::SolidBoolean { .. } | Self::SolidFeatureRows { .. } => true,
         }
     }
@@ -72,6 +81,8 @@ impl MixedOperation {
         match self {
             Self::CurveEdits { edits } => s.prepare_curve_edits(edits),
             Self::Replacement { edit } => s.prepare_exact_replacement(edit),
+            Self::SubdReplacement { op,output_prefix,layer,object_ids } =>
+                s.prepare_extra_subd_op(op,output_prefix,layer,object_ids),
             Self::SolidBoolean { .. } | Self::SolidFeatureRows { .. } =>
                 Err(invalid("solid topology witness only derives document rows")),
         }
@@ -80,6 +91,8 @@ impl MixedOperation {
         match self {
             Self::SolidBoolean { writable, read_only } => writable.len() + read_only.len(),
             Self::SolidFeatureRows {sources}=>sources.len(),
+            Self::SubdReplacement {op,object_ids,..}=>op.source_ids().len().saturating_mul(MAX_IMPORT_BATCH_BODIES)
+                .saturating_add(object_ids.as_ref().map_or(0,Vec::len)),
             Self::CurveEdits { edits } => edits
                 .iter()
                 .map(|e| match e {
@@ -133,6 +146,7 @@ impl MixedWitness {
     }
     pub(super) fn can_receipt_graph_changes(&self) -> bool {
         self.is_authored_corner() || self.authors_topology_graph()
+            || matches!(&self.operation,MixedOperation::SubdReplacement{..})
     }
     pub(super) fn bound_offset_source(&self) -> Option<(&EntityIdV2,&EntityIdV2)> {
         let MixedOperation::CurveEdits{edits}=&self.operation else {return None};

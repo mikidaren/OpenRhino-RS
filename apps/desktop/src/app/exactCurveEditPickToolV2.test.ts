@@ -28,8 +28,9 @@ function make({pre=[],autoDraw=false}:{pre?:string[];autoDraw?:boolean}={}){
     return {lease:l,bodies:[],curves:[curve],points:[]};
   });
   const paint=vi.fn((g:(M2Ghost&PreviewFrameV2)|undefined)=>{if(autoDraw)g?.rendered?.();});
-  const tool=createExactCurveEditPickToolV2({authority:()=>state,selected:()=>pre.map(id=>hit(id)),mintId:()=>"result",execute,report,peek,paint});
-  return {tool,execute,report,peek,paint,frame:()=>paint.mock.lastCall?.[0],advance:()=>{state={...state,revision:5};}};
+  const setPicking=vi.fn();
+  const tool=createExactCurveEditPickToolV2({authority:()=>state,selected:()=>pre.map(id=>hit(id)),mintId:()=>"result",execute,report,peek,paint,setPicking});
+  return {tool,execute,report,peek,paint,setPicking,frame:()=>paint.mock.lastCall?.[0],advance:()=>{state={...state,revision:5};}};
 }
 it("joins ordered post-selected curves only after Enter and a final visible draw",async()=>{
   const f=make();
@@ -43,6 +44,22 @@ it("joins ordered post-selected curves only after Enter and a final visible draw
     operation:"join_curves",pieces:["two","one"],result:"result",chart,closed:false,
   }]});
   expect(f.peek).toHaveBeenCalledOnce();
+});
+
+it("keeps ordered JoinCurves picks authoritative until visible acceptance or cancellation",async()=>{
+  const f=make();
+  f.tool.start("JoinCurves","","m",chart);
+  expect(f.setPicking).toHaveBeenLastCalledWith(true);
+  await f.tool.pick(hit("one"));await f.tool.pick(hit("two"));
+  const accepted=f.tool.finish();await tick();
+  expect(f.setPicking).toHaveBeenLastCalledWith(true);
+  expect(f.execute).not.toHaveBeenCalled();
+  f.frame()!.rendered!();await accepted;
+  expect(f.setPicking.mock.calls).toEqual([[true],[false]]);
+  expect(f.execute).toHaveBeenCalledOnce();
+  f.tool.start("JoinCurves","","m",chart);await f.tool.pick(hit("three"));
+  f.tool.cancel();expect(f.setPicking.mock.calls).toEqual([[true],[false],[true],[false]]);
+  expect(f.execute).toHaveBeenCalledOnce();
 });
 
 it("preselected JoinCurves reuses its already visible preview for one Enter",async()=>{

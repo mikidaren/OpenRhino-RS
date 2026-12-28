@@ -12,6 +12,9 @@ import {buildSceneCurve} from "./materials";
 import {perspectiveCadBatch} from "./perspectiveCadCurveBatch";
 import {MultiViewModel} from "./multiViewModel";
 import {FOUR_PRESETS} from "./constants";
+import {buildCPlaneGrid,withPaneCPlaneGrid} from "./grid";
+import {WORLD_TOP_CPLANE} from "./cplane";
+import type {CameraPreset} from "../types/blueprint";
 import {startViewportFrames,type ViewportFrameLoopPorts} from "./viewportFrameLoop";
 import type {ViewportFrameScene} from "./useViewportSceneHost";
 import type {DownInfo} from "./viewportPointerPorts";
@@ -24,6 +27,7 @@ function fixture(layout:"single"|"4view"){
   vi.stubGlobal("window",windowTarget);vi.stubGlobal("document",documentTarget);
   vi.stubGlobal("requestAnimationFrame",scheduled);vi.stubGlobal("cancelAnimationFrame",cancelled);
   const resources=createViewportSceneResources(),scene=new THREE.Scene();resources.sceneRef.current=scene;
+  const grid=buildCPlaneGrid(undefined,false,WORLD_TOP_CPLANE);scene.add(grid);
   const perspective=new THREE.PerspectiveCamera(48,1,0.1,100);perspective.position.set(6,-9,7);perspective.lookAt(0,0,0);
   const cameras=new Map(FOUR_PRESETS.map(preset=>[preset,preset==="perspective"?perspective:new THREE.OrthographicCamera(-4,4,4,-4)]));
   const controls=vi.fn(),panes=new Map([...cameras].map(([preset,camera])=>[preset,{preset,camera,controls:{update:controls},target:new THREE.Vector3(),viewHeight:8}]));
@@ -47,8 +51,9 @@ function fixture(layout:"single"|"4view"){
   // Three scene/camera and the RAF gates are real. Only the WebGL renderer,
   // controls transport and model composite are test doubles (no GPU needed).
   const frame={mount:{clientWidth:800,clientHeight:600},renderer,scene,model,panes,gumball:{root:gumballRoot,dragging:false},
-    sunOrbit:{invalidate:vi.fn()},firstGumballPaint:createGumballFirstPaintGate(),gumballShaders:{afterDraw:vi.fn()}} as unknown as ViewportFrameScene;
-  return {windowTarget,scheduled,cancelled,resources,scene,cameras,renderer,ports,frame,displayModeRef,sessionRef,pointerOwner,finishGripDrag,setMarquee,updateControlsEnabled,controls};
+    sunOrbit:{invalidate:vi.fn()},firstGumballPaint:createGumballFirstPaintGate(),gumballShaders:{afterDraw:vi.fn()},
+    withPaneGrid:(preset:CameraPreset,draw:()=>unknown)=>withPaneCPlaneGrid(grid,WORLD_TOP_CPLANE,preset,draw)} as unknown as ViewportFrameScene;
+  return {windowTarget,scheduled,cancelled,resources,scene,grid,cameras,renderer,ports,frame,displayModeRef,sessionRef,pointerOwner,finishGripDrag,setMarquee,updateControlsEnabled,controls};
 }
 
 it("owns one RAF, draws the active pane, and revokes pointer bookkeeping on focus loss and teardown",()=>{
@@ -70,7 +75,11 @@ it("owns one RAF, draws the active pane, and revokes pointer bookkeeping on focu
 });
 
 it("draws all four panes in the established order and restores scissor state",()=>{
-  const f=fixture("4view"),running=startViewportFrames(f.frame,f.ports);
+  const f=fixture("4view"),actualGridNormals:number[][]=[];
+  f.renderer.render.mockImplementation(()=>actualGridNormals.push(new THREE.Vector3(0,0,1).applyQuaternion(f.grid.quaternion).toArray().map(v=>Math.round(v*1e12)/1e12)));
+  const running=startViewportFrames(f.frame,f.ports);
+  expect(actualGridNormals).toEqual(FOUR_PRESETS.map(p=>p==="front"?[0,-1,0]:p==="right"?[1,0,0]:[0,0,1]));
+  expect(f.grid.quaternion.toArray()).toEqual([0,0,0,1]);
   expect(f.scheduled).toHaveBeenCalledTimes(1);
   expect(f.renderer.render.mock.calls.map(call=>call[1])).toEqual(FOUR_PRESETS.map(p=>f.cameras.get(p)));
   expect(f.renderer.setScissor).toHaveBeenCalledTimes(4);
