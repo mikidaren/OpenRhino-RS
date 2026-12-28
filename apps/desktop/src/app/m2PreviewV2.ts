@@ -77,6 +77,12 @@ export function m2PreviewPlan(c:M2Command,sourceKinds?:readonly ("body"|"curve")
       up.length>0&&!rm.length&&up.every(v=>id(v))};
   }
   const rebuild=c.type==="curve_edit"&&Array.isArray(c.edits)&&c.edits.length===1?c.edits[0]:undefined;
+  if(c.type==="curve_edit"&&Array.isArray(c.edits)&&c.edits.length&&
+    c.edits.every(e=>record(e)&&e.operation==="set_curve_control_coordinates")){
+    const targets=c.edits.map(e=>e.curve);
+    if(!ids(targets))return;
+    return {kind:"curve",owner:targets[0],outputs:(up,rm)=>!rm.length&&up.length>0&&up.every(entity=>targets.includes(entity))};
+  }
   if(record(rebuild)&&(rebuild.operation==="offset_2d"||rebuild.operation==="trim_2d")&&id(rebuild.curve)){
     const curve=rebuild.curve;
     return {kind:"curve",owner:curve,outputs:(up,rm)=>!rm.length&&matches(up,[curve])};

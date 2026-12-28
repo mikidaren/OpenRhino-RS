@@ -11,15 +11,17 @@ import { createSplitResultPreviewV2 } from "./splitResultPreviewV2";
 
 type Point = { x: number; y: number; z: number };
 type AlignTo = "world" | "cplane";
-type Draft = {
-  lease: ExactAuthoringLeaseV2;
+export type SetPtOptionsV2 = {
   chart: KernelDisplayPlacementV2;
   units: MeasurementUnit;
-  authorized?: () => boolean;
-  selected: EditHit[];
   axes: [boolean, boolean, boolean];
   alignTo: AlignTo;
   target?: Point;
+};
+type Draft = SetPtOptionsV2 & {
+  lease: ExactAuthoringLeaseV2;
+  authorized?: () => boolean;
+  selected: EditHit[];
   mode?: InteractiveSessionState;
   selecting: boolean;
   committing: boolean;
@@ -32,14 +34,14 @@ export function isSetPtCommandV2(name: string): boolean {
 const YES = /^(yes|true|on|1)$/i;
 const NO = /^(no|false|off|0)$/i;
 
-function setAxis(s: Draft, axis: 0 | 1 | 2, value: boolean): boolean {
+function setAxis(s: SetPtOptionsV2, axis: 0 | 1 | 2, value: boolean): boolean {
   const next: [boolean, boolean, boolean] = [...s.axes];
   next[axis] = value;
   s.axes = next;
   return true;
 }
 
-function setTargetComponent(s: Draft, index: 0 | 1 | 2, value: number): boolean {
+function setTargetComponent(s: SetPtOptionsV2, index: 0 | 1 | 2, value: number): boolean {
   const base: Point = s.target ?? (s.alignTo === "cplane" ? s.chart.origin : { x: 0, y: 0, z: 0 });
   const next: Point = { ...base };
   if (index === 0) next.x = value;
@@ -50,7 +52,7 @@ function setTargetComponent(s: Draft, index: 0 | 1 | 2, value: number): boolean 
 }
 
 /** Parse whitespace-separated Rhino SetPt command-line tokens in active units. */
-export function applySetPtOptionTextV2(s: Draft, raw: string): boolean {
+export function applySetPtOptionTextV2(s: SetPtOptionsV2, raw: string): boolean {
   const tokens = raw.trim().split(/\s+/).filter(Boolean);
   if (!tokens.length) return false;
   let handled = false;
@@ -116,7 +118,7 @@ export function applySetPtOptionTextV2(s: Draft, raw: string): boolean {
   return handled;
 }
 
-function buildOptions(s: Draft): Record<string, string> {
+export function setPtOptionPillsV2(s: SetPtOptionsV2): Record<string, string> {
   return {
     SetX: s.axes[0] ? "Yes" : "No",
     SetY: s.axes[1] ? "Yes" : "No",
@@ -191,7 +193,7 @@ export function createExactSetPtToolV2(p: M2ToolPorts): M2Tool {
       commandName: "SetPt",
       stepIndex: s.selected.length,
       prompt: promptFor(s),
-      options: { ...buildOptions(s), ...(s.selecting ? { __selecting: "Yes" } : {}) },
+      options: { ...setPtOptionPillsV2(s), ...(s.selecting ? { __selecting: "Yes" } : {}) },
       pickedPoints: [],
       pickConstraint: { kind: "cplane" },
       canFinishWithEnter: s.selected.length > 0 && (s.selecting || s.axes.some(Boolean)),
