@@ -2640,6 +2640,7 @@ function buildGraphFromRoot(
   const numberLiterals = new Map<string, {
     values: number[];
     consumers: (PinType | undefined)[];
+    panelLabel?: string;
     warning?: number;
   }>();
 
@@ -2751,9 +2752,19 @@ function buildGraphFromRoot(
       // A Panel is authored text, even if it looks numeric. Keep exact text
       // (and any stored tree), without truncating it to the generic summary.
       const text = findItemElement(obj.element, ["UserText"], { skipParams: true, skipNestedObjects: true });
-      if (text) params.user_text = sv(textContent(text));
+      const authored = text && textContent(text);
+      if (authored !== undefined) params.user_text = sv(authored);
       const panelTree = ghPersistentData(obj.element);
       if (panelTree) params.gh_panel_persistent = sv(JSON.stringify(panelTree));
+      // GH casts a single authored line at numeric inputs. Keep the Panel
+      // as text until every authored consumer is proven to take a Float.
+      if (authored !== undefined && !/[\r\n]/.test(authored) && !panelTree &&
+          !incoming.get(obj)?.length && (parseFirstNumber(obj.lookup.get("sourcecount")) ?? 0) === 0) {
+        const value = ghSingleNumber(authored);
+        if (value !== undefined) numberLiterals.set(nodeId, {
+          values: [value], consumers: [], panelLabel: obj.nickName.trim() || readableGhLabel(obj),
+        });
+      }
     }
     if (multiBase) {
       // Keep the entire parsed tree for round trips, not the generic
@@ -2819,10 +2830,11 @@ function buildGraphFromRoot(
         const pinId = uniquePinId(p.name || p.nickName, usedIn, `in_${i}`);
         inputs.set(pinId, pinId);
       });
-      // Standalone GH Number stores no separate input parameter. An
-      // archive-level Wire can supply its source instead of a Source item.
-      if (component === GH_NUMBER_PARAM_GUID && inputs.size === 0 && incoming.has(obj)) {
-        inputs.set("number", "number");
+      // Standalone parameters can get their source from an archive-level
+      // Wire instead of a serialized Source item on the parameter itself.
+      if (inputs.size === 0 && incoming.has(obj)) {
+        if (component === GH_NUMBER_PARAM_GUID) inputs.set("number", "number");
+        if (component === GH_PANEL_GUID) inputs.set("panel", "panel");
       }
       lists.outputs.forEach((p, i) => {
         const pinId = uniquePinId(p.name || p.nickName, usedOut, `out_${i}`);
@@ -2841,6 +2853,9 @@ function buildGraphFromRoot(
 
   const wires: Wire[] = [];
   const wireKeys = new Set<string>();
+  const hasPanelLiterals = [...numberLiterals.values()].some(literal => literal.panelLabel !== undefined);
+  const authoredFloatSources = new Map<string, Set<string>>();
+  const socketKey = (node: string, pin: string) => `${node}\0${pin}`;
   type SectionSource = { node: string; port: string; list: boolean; relayGuid?: string };
   const loftInputs = new Map<string, SectionSource[]>();
   let wireSeq = 0;
@@ -2994,6 +3009,27 @@ function buildGraphFromRoot(
     if (!targetNodeId) {
       targetNodeId = nodeByGuidObject(candidate.targetGuid)?.nodeId;
     }
+    const fromPin = sourceNodeId && sourceObj
+      ? resolveSourcePin(sourceNodeId, sourceObj, sourceParam, candidate.sourceIndex)
+      : undefined;
+    const targetObj = targetParamOwner?.obj ?? objectByGuid.get(candidate.targetGuid.toLowerCase());
+    const targetComponent = targetObj?.componentGuid.toLowerCase();
+    const toSpec = targetNodeId ? specByKind.get(kindByNodeId.get(targetNodeId) ?? "") : undefined;
+    const toPin = targetNodeId ? resolveTargetPin(targetNodeId, targetParam, candidate.targetIndex, targetComponent) : undefined;
+    const authoredParam = targetParam ?? (targetNodeId && candidate.targetIndex !== undefined
+      ? pinListsByNodeId.get(targetNodeId)?.inputs[candidate.targetIndex] : undefined);
+    const consumerType = toPin && (literal || hasPanelLiterals)
+      ? ghNumberConsumerType(toSpec, targetComponent, authoredParam, toPin) : undefined;
+    if (hasPanelLiterals && targetNodeId && toPin && consumerType === "Float") {
+      // A missing or incompatible source still occupies this authored socket.
+      // Normalize duplicate archive/embedded descriptions of the same edge.
+      const key = socketKey(targetNodeId, toPin);
+      const sources = authoredFloatSources.get(key) ?? new Set<string>();
+      sources.add(sourceNodeId && fromPin
+        ? `${socketKey(sourceNodeId, fromPin)}\0${candidate.relayGuid ?? ""}`
+        : socketKey(sourceKey, String(candidate.sourceIndex ?? 0)));
+      authoredFloatSources.set(key, sources);
+    }
     if (!sourceNodeId || !targetNodeId) {
       warnings.push(
         `Skipped Grasshopper wire: ${describeEnd("source", candidate.sourceGuid, sourceNodeId, sourceParam)}` +
@@ -3005,12 +3041,6 @@ function buildGraphFromRoot(
       warnings.push(`Skipped Grasshopper self-wire on node '${sourceNodeId}'.`);
       continue;
     }
-    const fromPin = sourceObj
-      ? resolveSourcePin(sourceNodeId, sourceObj, sourceParam, candidate.sourceIndex)
-      : undefined;
-    const targetObj = targetParamOwner?.obj ?? objectByGuid.get(candidate.targetGuid.toLowerCase());
-    const targetComponent = targetObj?.componentGuid.toLowerCase();
-    const toPin = resolveTargetPin(targetNodeId, targetParam, candidate.targetIndex, targetComponent);
     if (!toPin && kindByNodeId.get(targetNodeId) === "list.range") {
       warnings.push(`Skipped Grasshopper Range input wire on '${targetNodeId}': only numeric Steps can be live; the Domain must be literal.`);
       continue;
@@ -3025,13 +3055,12 @@ function buildGraphFromRoot(
     }
     // Type compatibility for mapped endpoints.
     const fromSpec = specByKind.get(kindByNodeId.get(sourceNodeId) ?? "");
-    const toSpec = specByKind.get(kindByNodeId.get(targetNodeId) ?? "");
     const fromType = fromSpec?.outputs.find((p) => p.id === fromPin)?.pin_type;
     const toType = toSpec?.inputs.find((p) => p.id === toPin)?.pin_type;
     if (literal && usage !== undefined) {
-      const authoredParam = targetParam ?? (candidate.targetIndex === undefined ? undefined
-        : pinListsByNodeId.get(targetNodeId)?.inputs[candidate.targetIndex]);
-      literal.consumers[usage] = ghNumberConsumerType(toSpec, targetComponent, authoredParam, toPin);
+      if (literal.panelLabel === undefined || candidate.sourceIndex === undefined || candidate.sourceIndex === 0) {
+        literal.consumers[usage] = consumerType;
+      }
     }
     const preservedNumberSource = sourceObj?.componentGuid.toLowerCase() === GH_NUMBER_PARAM_GUID;
     if (toSpec?.kind === "list.range" && toPin === "count" && fromType !== "Int" && fromType !== "Float" &&
@@ -3120,14 +3149,20 @@ function buildGraphFromRoot(
     if (list) attachSection(list, target, "curves");
   }
 
+  const feedsMergedFloat = new Set(wires
+    .filter(wire => (authoredFloatSources.get(socketKey(wire.to_node, wire.to_pin))?.size ?? 0) > 1)
+    .map(wire => wire.from_node));
+
   // A complete flat array is editable regardless of downstream support.
   // A single element is only contracted to a scalar when every authored
   // consumer is explicitly scalar; neither absence nor ambiguity suffices.
   const promoted = new Map<string, "value" | "values">();
   const replacedNotices = new Set<number>();
-  for (const [id, {values, consumers, warning}] of numberLiterals) {
-    const scalar = values.length === 1 && consumers.length > 0 && consumers.every(type => type === "Float");
-    const list = values.length !== 1 || (consumers.length > 0 && consumers.every(type => type === "FloatList"));
+  for (const [id, {values, consumers, panelLabel, warning}] of numberLiterals) {
+    const panel = panelLabel !== undefined;
+    const scalar = values.length === 1 && consumers.length > 0 && consumers.every(type => type === "Float") &&
+      (!panel || !feedsMergedFloat.has(id));
+    const list = !panel && (values.length !== 1 || (consumers.length > 0 && consumers.every(type => type === "FloatList")));
     if (!scalar && !list) continue;
     const kind = scalar ? "input.float_literal" : "input.float_list";
     const port = scalar ? "value" : "values";
@@ -3135,6 +3170,7 @@ function buildGraphFromRoot(
     if (!specByKind.get(kind)?.outputs.some(pin => pin.id === port && pin.pin_type === type)) continue;
     const node = nodeById.get(id)!;
     node.kind = kind;
+    if (panel) node.label = panelLabel;
     node.params[port] = scalar ? fv(values[0]) : {kind: "FloatList", value: values};
     kindByNodeId.set(id, kind);
     promoted.set(id, port);
