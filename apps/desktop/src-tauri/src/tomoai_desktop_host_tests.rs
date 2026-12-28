@@ -135,7 +135,7 @@ fn actual_embedded_desktop_host_preview_apply_undo() {
     assert_eq!(status["reportedTokens"], 130);
     assert_eq!(cp(1), before);
     let preview = host.preview(&kernel, id).unwrap();
-    assert_eq!(preview["applyAvailable"], true, "{preview}");
+    assert_eq!(preview["applyAvailable"], false, "{preview}");
     assert!(preview["pngBase64"].as_str().is_some_and(|s| !s.is_empty()));
     let vp = &preview["viewportPreview"];
     assert_eq!(vp["read"]["revision"], 1);
@@ -149,11 +149,104 @@ fn actual_embedded_desktop_host_preview_apply_undo() {
         2
     );
     assert_eq!(cp(1), before);
-    let applied = host
+    let initial_token = preview["reviewId"].as_str().unwrap().to_owned();
+    assert!(host
         .apply(
             &kernel,
             ConfirmRequest {
                 id: id.to_owned(),
+                source: source.clone()
+            }
+        )
+        .is_err());
+    assert!(host
+        .apply(
+            &kernel,
+            ConfirmRequest {
+                id: initial_token.clone(),
+                source: source.clone()
+            }
+        )
+        .is_err());
+    let roots = serde_json::from_value(
+        json!({"rootObjectIds":[],"rootInstanceIds":vp["addedRootInstanceIds"]}),
+    )
+    .unwrap();
+    let refreshed = host
+        .preview_review(
+            &kernel,
+            id,
+            Some(AppendReviewRequest {
+                source: source.clone(),
+                review_id: Some(initial_token.clone()),
+                roots: Some(roots),
+                painted: false,
+            }),
+        )
+        .unwrap();
+    let review_id = refreshed["reviewId"].as_str().unwrap().to_owned();
+    assert_ne!(review_id, initial_token);
+    assert_eq!(
+        refreshed["viewportPreview"]["addedRootInstanceIds"],
+        vp["addedRootInstanceIds"]
+    );
+    assert!(host
+        .preview_review(
+            &kernel,
+            id,
+            Some(AppendReviewRequest {
+                source: source.clone(),
+                review_id: Some(initial_token.clone()),
+                roots: None,
+                painted: true
+            })
+        )
+        .is_err());
+    let wrong = AgentSource {
+        selection_version: Some(42),
+        ..source.clone()
+    };
+    assert!(host
+        .preview_review(
+            &kernel,
+            id,
+            Some(AppendReviewRequest {
+                source: wrong,
+                review_id: Some(review_id.clone()),
+                roots: None,
+                painted: true
+            })
+        )
+        .is_err());
+    assert_eq!(
+        host.preview_review(
+            &kernel,
+            id,
+            Some(AppendReviewRequest {
+                source: source.clone(),
+                review_id: Some(review_id.clone()),
+                roots: None,
+                painted: true
+            })
+        )
+        .unwrap()["applyAvailable"],
+        true
+    );
+    assert!(host
+        .apply(
+            &kernel,
+            ConfirmRequest {
+                id: initial_token,
+                source: source.clone()
+            }
+        )
+        .is_err());
+    assert_eq!(cp(1), before);
+    let applied = host
+        .apply(
+            &kernel,
+            ConfirmRequest {
+                id: review_id.clone(),
                 source: source.clone(),
             },
         )
@@ -164,7 +257,7 @@ fn actual_embedded_desktop_host_preview_apply_undo() {
         .apply(
             &kernel,
             ConfirmRequest {
-                id: id.to_owned(),
+                id: review_id.clone(),
                 source
             }
         )

@@ -1,4 +1,4 @@
-//! Detached native DWG XY presentation, never an authored document operation.
+//! Detached native DWG/DXF XY presentation, never an authored document operation.
 use super::*;
 use tomo_cad::{
     dwg_import::{DwgSourceView, MAX_DWG_REFERENCE_IMPORT_HANDLES},
@@ -29,21 +29,27 @@ fn add_segment(
 }
 impl TomoAiDesktopHost {
     pub(crate) fn read_dwg_overlay(&self, attachment_id: &str) -> Result<Value, String> {
-        let (source, pin) = {
+        let (source, pin, kind) = {
             let state = self.0.lock().map_err(|_| "TOMOAI host unavailable")?;
-            let stored = state
-                .attachments
-                .get(attachment_id)
-                .ok_or("Unknown attached drawing")?;
-            if stored.description.kind != AttachmentKind::Dwg {
-                return Err("Select an attached DWG".into());
+            let stored = state.attachments.get(attachment_id).ok_or("Unknown attached drawing")?;
+            if !matches!(stored.description.kind, AttachmentKind::Dwg | AttachmentKind::Dxf) {
+                return Err("Select an attached DWG or DXF".into());
             }
-            (stored.path.clone(), stored.description.sha256.clone())
+            (stored.path.clone(), stored.description.sha256.clone(), stored.description.kind.clone())
         };
-        let raw = checked(&source, &pin, DWG_SOURCE_CAP)?;
-        let source_view = DwgSourceView::parse(&raw, None)
-            .map_err(|e| format!("Native DWG source reading unavailable: {e}"))?;
-        let doc = source_view.document();
+        let cap = attachment_cap(kind);
+        let raw = checked(&source, &pin, cap)?;
+        // Native source parser only. DXF source remains an unedited, read-only
+        // display; do not infer missing source units or reconstruct annotations.
+        let dwg = if kind == AttachmentKind::Dwg {
+            Some(DwgSourceView::parse(&raw, None).map_err(|e| format!("Native DWG source reading unavailable: {e}"))?)
+        } else { None };
+        let dxf = if kind == AttachmentKind::Dxf {
+            Some(tomo_cad::inspect_dxf(std::str::from_utf8(&raw)
+                .map_err(|_| "DXF text encoding unavailable for source display")?)
+                .map_err(|e| format!("Native DXF source reading unavailable: {e}"))?)
+        } else { None };
+        let doc = dwg.as_ref().map(|v|v.document()).or(dxf.as_ref()).ok_or("No native drawing")?;
         let declared = doc.units;
         // Same native CAD presentation as dwg-project-references: flatten visible
         // INSERTs on the original source XY plane without rewriting source data.
@@ -84,7 +90,7 @@ impl TomoAiDesktopHost {
             bounds[3] = bounds[3].max(p[1]);
         }
         if !bounds.iter().all(|v| v.is_finite()) {
-            return Err("No visible native DWG linework".into());
+            return Err("No visible native drawing linework".into());
         }
         let raw_origin = [
             bounds[0] + (bounds[2] - bounds[0]) * 0.5,
@@ -136,15 +142,16 @@ impl TomoAiDesktopHost {
         let mut segment_count = 0usize;
         let groups=batches.into_iter().filter(|(_,b)|!b.is_empty()).map(|((layer,color),b)| { let count=b.len()/24;segment_count+=count;json!({"source_layer":layer,"rgb":color,"segment_count":count,"positions_f32le_base64":STANDARD.encode(b)}) }).collect::<Vec<_>>();
         if segment_count == 0 {
-            return Err("No native DWG segments displayed".into());
+            return Err("No native drawing segments displayed".into());
         }
-        verify_pin(&source, &pin, DWG_SOURCE_CAP)?;
+        verify_pin(&source, &pin, cap)?;
         let state = self.0.lock().map_err(|_| "TOMOAI host unavailable")?;
-        if !state.attachments.contains_key(attachment_id) {
-            return Err("Drawing attachment removed".into());
+        if !state.attachments.get(attachment_id).is_some_and(|a|
+            a.description.sha256 == pin && a.description.kind == kind && a.path == source) {
+            return Err("Drawing attachment changed or removed".into());
         }
         let mut counts = BTreeMap::<String, (usize, usize)>::new();
-        for row in &source_view.inspection().rows {
+        for row in dwg.iter().flat_map(|v| v.inspection().rows.iter()) {
             let entry = counts.entry(row.source_layer.clone()).or_default();
             if row.curve.is_some() {
                 entry.0 += 1;
@@ -154,7 +161,7 @@ impl TomoAiDesktopHost {
         }
         let source_layers=counts.into_iter().map(|(layer,(exact,omitted))|json!({"layer":layer,"exact_curve_count":exact,"display_only_or_unsupported_count":omitted})).collect::<Vec<_>>();
         Ok(
-            json!({"schema":"tomoai.native-dwg-reference-overlay/1","attachment_id":attachment_id,"source_sha256":pin,"source_units":declared,"physical_scale_verified":false,"unitless_display_only":declared==CadUnits::Unitless,"display_scale":scale,"source_bounds_xy":bounds,"raw_origin_xy":raw_origin,"projection":"native_visible_source_xy","groups":groups,"segment_count":segment_count,"native_display_curve_count":scene.curves.len(),"native_display_mesh_count":scene.meshes.len(),"source_layer_count":doc.layers.len(),"source_block_definition_count":doc.blocks.len(),"decoded_annotation_count":scene.texts.len(),"text_glyphs_rendered":false,"source_layers":source_layers,"parser_warnings":doc.warnings,"max_editable_copy_curves":MAX_DWG_REFERENCE_IMPORT_HANDLES,"source_unchanged":true,"provider_calls":0,"project_writes":0}),
+            json!({"schema":"tomoai.native-dwg-reference-overlay/1","attachment_id":attachment_id,"source_kind":if kind == AttachmentKind::Dwg {"dwg"} else {"dxf"},"source_sha256":pin,"source_units":declared,"physical_scale_verified":false,"unitless_display_only":declared==CadUnits::Unitless,"display_scale":scale,"source_bounds_xy":bounds,"raw_origin_xy":raw_origin,"projection":"native_visible_source_xy","groups":groups,"segment_count":segment_count,"native_display_curve_count":scene.curves.len(),"native_display_mesh_count":scene.meshes.len(),"source_layer_count":doc.layers.len(),"source_block_definition_count":doc.blocks.len(),"decoded_annotation_count":scene.texts.len(),"text_glyphs_rendered":false,"source_layers":source_layers,"parser_warnings":doc.warnings,"max_editable_copy_curves":if kind == AttachmentKind::Dwg {MAX_DWG_REFERENCE_IMPORT_HANDLES} else {0},"source_unchanged":true,"provider_calls":0,"project_writes":0}),
         )
     }
 
@@ -216,5 +223,31 @@ impl TomoAiDesktopHost {
         Ok(
             json!({"schema":"tomoai.dwg-editable-layer-copy/1","attachment_id":attachment_id,"source_sha256":pin,"source_layer":layer,"source_units":copied.inspection.source_units,"resolved_units":copied.inspection.resolved_units,"revision":copied.revision,"checkpoint":copied.checkpoint,"imported":copied.bindings.len(),"selected_omitted":selected_omitted,"source_unchanged":true,"project_writes":0,"provider_calls":0,"whole_file_imported":false}),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn dxf_overlay_is_pinned_native_source_linework_without_geometry_write() {
+        let root = std::env::temp_dir().join(format!("tomo-dxf-overlay-{}", id("test")));
+        fs::create_dir_all(&root).unwrap();
+        let host = TomoAiDesktopHost::new(&root).unwrap();
+        let raw = b"0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n1\n0\nLAYER\n2\nA-WALL\n70\n0\n62\n7\n6\nCONTINUOUS\n0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n5\n10\n8\nA-WALL\n10\n0\n20\n0\n11\n4000\n21\n3000\n0\nENDSEC\n0\nEOF\n";
+        let attachment = host.attach(AttachRequest { name: "overlay.dxf".into(),
+            kind: AttachmentKind::Dxf, base64: STANDARD.encode(raw) }).unwrap();
+        let key=attachment["id"].as_str().unwrap();
+        let overlay=host.read_dwg_overlay(key).unwrap();
+        assert_eq!(overlay["source_kind"],"dxf");
+        assert_eq!(overlay["source_sha256"],attachment["sha256"]);
+        assert_eq!(overlay["segment_count"],1);
+        assert_eq!(overlay["source_bounds_xy"],json!([0.,0.,4000.,3000.]));
+        assert_eq!(overlay["project_writes"],0);
+        assert_eq!(overlay["provider_calls"],0);
+        assert_eq!(overlay["physical_scale_verified"],false);
+        assert!(host.copy_dwg_layer(key,"A-WALL",None).is_err());
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
     }
 }

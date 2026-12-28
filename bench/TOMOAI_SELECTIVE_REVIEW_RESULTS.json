@@ -1,0 +1,756 @@
+{
+  "browser": {
+    "schema": "tomo.qa.selective-review-browser-fixture/1",
+    "scope": "synthetic host and CAD/evidence receipts, real React/Three Chromium UI; not Tauri/native validation",
+    "cases": {
+      "selective": {
+        "trace": [
+          "stage:fixture-1:root-wall,root-column",
+          "paint:fixture-1",
+          "stage:fixture-2:root-wall",
+          "paint:fixture-2",
+          "stage:fixture-3:",
+          "stage:fixture-4:root-column",
+          "paint:fixture-4",
+          "apply:root-column"
+        ],
+        "initialRoots": 2,
+        "renderAckCount": 3,
+        "emptySelectionDisabledApply": true,
+        "appliedFixtureRootIds": [
+          "root-column"
+        ],
+        "pageErrors": []
+      },
+      "evidence": {
+        "initial": {
+          "markers": [
+            "0:0:current",
+            "0:0:accepted"
+          ],
+          "painted": [
+            "0:0:current",
+            "0:0:accepted"
+          ],
+          "target": [
+            0,
+            0,
+            10
+          ],
+          "rows": [],
+          "selected": [
+            "existing-sentinel"
+          ]
+        },
+        "located": {
+          "markers": [
+            "0:0:current",
+            "0:0:accepted"
+          ],
+          "painted": [
+            "0:0:current",
+            "0:0:accepted"
+          ],
+          "target": [
+            2.5,
+            1.5,
+            3.5000000000000004
+          ],
+          "rows": [],
+          "selected": [
+            "existing-sentinel"
+          ]
+        },
+        "paintedMarkers": [
+          "0:0:current",
+          "0:0:accepted"
+        ],
+        "staleLocateRefused": true,
+        "bound": {
+          "markers": [],
+          "painted": [
+            "0:0:current",
+            "0:0:accepted"
+          ],
+          "target": [
+            2.5,
+            1.5,
+            3.5000000000000004
+          ],
+          "rows": [
+            {
+              "id": "c9d9f902-95fd-4392-976e-08adbaac4044",
+              "name": "L2 · architecture.dxf · WALL",
+              "visible": true,
+              "opacity": 0.65,
+              "origin": {
+                "x": 15,
+                "y": 25,
+                "z": 3
+              },
+              "sheet": "native-dxf-linework:fcdaf64e67a9c989080fcc58d1b58a78e5c5c93ea13674dd2904c2312bf627ee",
+              "source": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "verified": false
+            },
+            {
+              "id": "93abdc76-9822-42dc-9ac3-fe8774460475",
+              "name": "L2 · services.dwg · GRID",
+              "visible": true,
+              "opacity": 0.65,
+              "origin": {
+                "x": 15,
+                "y": 25,
+                "z": 3
+              },
+              "sheet": "native-dwg-linework:e7404b86c92a54396e9dd15862a83f6a0b14db06e51197abac985a4f9e83ccc0",
+              "source": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "verified": false
+            }
+          ],
+          "selected": [
+            "existing-sentinel"
+          ]
+        },
+        "changed": {
+          "markers": [],
+          "painted": [
+            "0:0:current",
+            "0:0:accepted"
+          ],
+          "target": [
+            2.5,
+            1.5,
+            3.5000000000000004
+          ],
+          "rows": [
+            {
+              "id": "c9d9f902-95fd-4392-976e-08adbaac4044",
+              "name": "L2 · architecture.dxf · WALL",
+              "visible": false,
+              "opacity": 0.65,
+              "origin": {
+                "x": 15,
+                "y": 25,
+                "z": 3
+              },
+              "sheet": "native-dxf-linework:fcdaf64e67a9c989080fcc58d1b58a78e5c5c93ea13674dd2904c2312bf627ee",
+              "source": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "verified": false
+            },
+            {
+              "id": "93abdc76-9822-42dc-9ac3-fe8774460475",
+              "name": "L2 · services.dwg · GRID",
+              "visible": true,
+              "opacity": 0.25,
+              "origin": {
+                "x": 15,
+                "y": 25,
+                "z": 3
+              },
+              "sheet": "native-dwg-linework:e7404b86c92a54396e9dd15862a83f6a0b14db06e51197abac985a4f9e83ccc0",
+              "source": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "verified": false
+            }
+          ],
+          "selected": [
+            "existing-sentinel"
+          ]
+        },
+        "focused": {
+          "markers": [],
+          "painted": [
+            "0:0:current",
+            "0:0:accepted"
+          ],
+          "target": [
+            15,
+            25,
+            3.0000000000000004
+          ],
+          "rows": [
+            {
+              "id": "c9d9f902-95fd-4392-976e-08adbaac4044",
+              "name": "L2 · architecture.dxf · WALL",
+              "visible": false,
+              "opacity": 0.65,
+              "origin": {
+                "x": 15,
+                "y": 25,
+                "z": 3
+              },
+              "sheet": "native-dxf-linework:fcdaf64e67a9c989080fcc58d1b58a78e5c5c93ea13674dd2904c2312bf627ee",
+              "source": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "verified": false
+            },
+            {
+              "id": "93abdc76-9822-42dc-9ac3-fe8774460475",
+              "name": "L2 · services.dwg · GRID",
+              "visible": true,
+              "opacity": 0.25,
+              "origin": {
+                "x": 15,
+                "y": 25,
+                "z": 3
+              },
+              "sheet": "native-dwg-linework:e7404b86c92a54396e9dd15862a83f6a0b14db06e51197abac985a4f9e83ccc0",
+              "source": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "verified": false
+            }
+          ],
+          "selected": [
+            "existing-sentinel"
+          ]
+        },
+        "pageErrors": []
+      },
+      "scope": {
+        "projectReviewPin": {
+          "documentId": "scope-doc",
+          "revision": 4,
+          "selectionIds": []
+        },
+        "projectToken": "scope-review-2",
+        "revisionRetiredToken": "scope-review-4",
+        "sameTargetSelectionPin": {
+          "documentId": "scope-doc",
+          "revision": 5,
+          "selectionIds": [
+            "existing-a"
+          ],
+          "selectionVersion": 6,
+          "planeVersion": 4
+        },
+        "readOnlyPickPlaneCameraPreserved": true,
+        "revisionAndDifferentTargetRefused": true,
+        "actualHookObservation": {
+          "revision": 5,
+          "pickVersion": 7,
+          "planeVersion": 5,
+          "camera": [
+            0,
+            0,
+            16
+          ],
+          "picks": "existing-a",
+          "result": {
+            "id": "scope-run-4",
+            "state": "preview",
+            "message": "Synthetic review",
+            "previewAvailable": true,
+            "applyAvailable": true,
+            "appendReview": null,
+            "viewportPreview": {
+              "lease": {
+                "documentId": "scope-doc",
+                "revision": 5
+              },
+              "bodies": [
+                {
+                  "bodyId": "existing-a",
+                  "placement": {
+                    "origin": {
+                      "x": 0,
+                      "y": 0,
+                      "z": 0
+                    },
+                    "x_axis": {
+                      "x": 1,
+                      "y": 0,
+                      "z": 0
+                    },
+                    "y_axis": {
+                      "x": 0,
+                      "y": 1,
+                      "z": 0
+                    },
+                    "normal": {
+                      "x": 0,
+                      "y": 0,
+                      "z": 1
+                    }
+                  },
+                  "positions": [
+                    [
+                      0,
+                      0,
+                      0
+                    ],
+                    [
+                      1,
+                      0,
+                      0
+                    ],
+                    [
+                      0,
+                      1,
+                      0
+                    ]
+                  ],
+                  "normals": [
+                    [
+                      0,
+                      0,
+                      1
+                    ],
+                    [
+                      0,
+                      0,
+                      1
+                    ],
+                    [
+                      0,
+                      0,
+                      1
+                    ]
+                  ],
+                  "indices": [
+                    0,
+                    1,
+                    2
+                  ],
+                  "edges": [
+                    [
+                      0,
+                      0,
+                      0
+                    ],
+                    [
+                      1,
+                      0,
+                      0
+                    ]
+                  ],
+                  "triangleFaceIds": [
+                    "f"
+                  ],
+                  "edgeSegmentIds": [
+                    "e"
+                  ]
+                }
+              ],
+              "curves": [],
+              "points": []
+            },
+            "viewportMessage": null,
+            "applyMessage": null,
+            "previewImage": null,
+            "sourceConflict": false
+          },
+          "run": "scope-run-4",
+          "messages": [
+            {
+              "command": "tomoai_desktop_config",
+              "args": {}
+            },
+            {
+              "command": "tomoai_desktop_start",
+              "args": {
+                "request": {
+                  "prompt": "Synthetic source scope",
+                  "settings": {
+                    "mode": "quick",
+                    "scope": "project",
+                    "builder": "fixture",
+                    "supervisor": "",
+                    "totalTokens": 1000,
+                    "timeSeconds": 1800,
+                    "iterations": 8
+                  },
+                  "attachments": [],
+                  "grants": {
+                    "text": true,
+                    "images": false,
+                    "derivedText": false,
+                    "publicResearch": false,
+                    "supervisorReview": false
+                  },
+                  "source": {
+                    "documentId": "scope-doc",
+                    "revision": 4,
+                    "selectionIds": []
+                  }
+                }
+              }
+            },
+            {
+              "command": "tomoai_desktop_preview",
+              "args": {
+                "id": "scope-run-1",
+                "review": {
+                  "source": {
+                    "documentId": "scope-doc",
+                    "revision": 4,
+                    "selectionIds": []
+                  }
+                }
+              }
+            },
+            {
+              "command": "tomoai_desktop_status",
+              "args": {
+                "id": "scope-run-1"
+              }
+            },
+            {
+              "command": "tomoai_desktop_preview",
+              "args": {
+                "id": "scope-run-1",
+                "review": {
+                  "reviewId": "scope-review-1",
+                  "source": {
+                    "documentId": "scope-doc",
+                    "revision": 4,
+                    "selectionIds": []
+                  },
+                  "painted": true
+                }
+              }
+            },
+            {
+              "command": "tomoai_desktop_preview",
+              "args": {
+                "id": "scope-run-1",
+                "review": {
+                  "source": {
+                    "documentId": "scope-doc",
+                    "revision": 4,
+                    "selectionIds": []
+                  },
+                  "reviewId": "scope-review-1",
+                  "roots": {
+                    "rootObjectIds": [
+                      "new-a"
+                    ],
+                    "rootInstanceIds": []
+                  }
+                }
+              }
+            },
+            {
+              "command": "tomoai_desktop_status",
+              "args": {
+                "id": "scope-run-1"
+              }
+            },
+            {
+              "command": "tomoai_desktop_preview",
+              "args": {
+                "id": "scope-run-1",
+                "review": {
+                  "reviewId": "scope-review-2",
+                  "source": {
+                    "documentId": "scope-doc",
+                    "revision": 4,
+                    "selectionIds": []
+                  },
+                  "painted": true
+                }
+              }
+            },
+            {
+              "command": "tomoai_desktop_status",
+              "args": {
+                "id": "scope-run-1"
+              }
+            },
+            {
+              "command": "tomoai_desktop_start",
+              "args": {
+                "request": {
+                  "prompt": "Synthetic source scope",
+                  "settings": {
+                    "mode": "quick",
+                    "scope": "project",
+                    "builder": "fixture",
+                    "supervisor": "",
+                    "totalTokens": 1000,
+                    "timeSeconds": 1800,
+                    "iterations": 8
+                  },
+                  "attachments": [],
+                  "grants": {
+                    "text": true,
+                    "images": false,
+                    "derivedText": false,
+                    "publicResearch": false,
+                    "supervisorReview": false
+                  },
+                  "source": {
+                    "documentId": "scope-doc",
+                    "revision": 4,
+                    "selectionIds": []
+                  }
+                }
+              }
+            },
+            {
+              "command": "tomoai_desktop_preview",
+              "args": {
+                "id": "scope-run-2",
+                "review": {
+                  "source": {
+                    "documentId": "scope-doc",
+                    "revision": 4,
+                    "selectionIds": []
+                  }
+                }
+              }
+            },
+            {
+              "command": "tomoai_desktop_status",
+              "args": {
+                "id": "scope-run-2"
+              }
+            },
+            {
+              "command": "tomoai_desktop_preview",
+              "args": {
+                "id": "scope-run-2",
+                "review": {
+                  "reviewId": "scope-review-3",
+                  "source": {
+                    "documentId": "scope-doc",
+                    "revision": 4,
+                    "selectionIds": []
+                  },
+                  "painted": true
+                }
+              }
+            },
+            {
+              "command": "tomoai_desktop_preview",
+              "args": {
+                "id": "scope-run-2",
+                "review": {
+                  "source": {
+                    "documentId": "scope-doc",
+                    "revision": 4,
+                    "selectionIds": []
+                  },
+                  "reviewId": "scope-review-3",
+                  "roots": {
+                    "rootObjectIds": [
+                      "new-a"
+                    ],
+                    "rootInstanceIds": []
+                  }
+                }
+              }
+            },
+            {
+              "command": "tomoai_desktop_status",
+              "args": {
+                "id": "scope-run-2"
+              }
+            },
+            {
+              "command": "tomoai_desktop_preview",
+              "args": {
+                "id": "scope-run-2",
+                "review": {
+                  "reviewId": "scope-review-4",
+                  "source": {
+                    "documentId": "scope-doc",
+                    "revision": 4,
+                    "selectionIds": []
+                  },
+                  "painted": true
+                }
+              }
+            },
+            {
+              "command": "tomoai_desktop_preview",
+              "args": {
+                "id": "scope-run-2",
+                "review": {
+                  "reviewId": "scope-review-4",
+                  "source": {
+                    "documentId": "scope-doc",
+                    "revision": 4,
+                    "selectionIds": []
+                  },
+                  "roots": {
+                    "rootObjectIds": [],
+                    "rootInstanceIds": []
+                  }
+                }
+              }
+            },
+            {
+              "command": "tomoai_desktop_start",
+              "args": {
+                "request": {
+                  "prompt": "Synthetic source scope",
+                  "settings": {
+                    "mode": "quick",
+                    "scope": "selection",
+                    "builder": "fixture",
+                    "supervisor": "",
+                    "totalTokens": 1000,
+                    "timeSeconds": 1800,
+                    "iterations": 8
+                  },
+                  "attachments": [],
+                  "grants": {
+                    "text": true,
+                    "images": false,
+                    "derivedText": false,
+                    "publicResearch": false,
+                    "supervisorReview": false
+                  },
+                  "source": {
+                    "documentId": "scope-doc",
+                    "revision": 5,
+                    "selectionIds": [
+                      "existing-a"
+                    ],
+                    "selectionVersion": 3,
+                    "planeVersion": 3
+                  }
+                }
+              }
+            },
+            {
+              "command": "tomoai_desktop_preview",
+              "args": {
+                "id": "scope-run-3",
+                "review": null
+              }
+            },
+            {
+              "command": "tomoai_desktop_status",
+              "args": {
+                "id": "scope-run-3"
+              }
+            },
+            {
+              "command": "tomoai_desktop_start",
+              "args": {
+                "request": {
+                  "prompt": "Synthetic source scope",
+                  "settings": {
+                    "mode": "quick",
+                    "scope": "selection",
+                    "builder": "fixture",
+                    "supervisor": "",
+                    "totalTokens": 1000,
+                    "timeSeconds": 1800,
+                    "iterations": 8
+                  },
+                  "attachments": [],
+                  "grants": {
+                    "text": true,
+                    "images": false,
+                    "derivedText": false,
+                    "publicResearch": false,
+                    "supervisorReview": false
+                  },
+                  "source": {
+                    "documentId": "scope-doc",
+                    "revision": 5,
+                    "selectionIds": [
+                      "existing-a"
+                    ],
+                    "selectionVersion": 6,
+                    "planeVersion": 4
+                  }
+                }
+              }
+            },
+            {
+              "command": "tomoai_desktop_preview",
+              "args": {
+                "id": "scope-run-4",
+                "review": null
+              }
+            },
+            {
+              "command": "tomoai_desktop_status",
+              "args": {
+                "id": "scope-run-4"
+              }
+            }
+          ],
+          "applied": [
+            {
+              "id": "scope-review-2",
+              "source": {
+                "documentId": "scope-doc",
+                "revision": 4,
+                "selectionIds": []
+              }
+            },
+            {
+              "id": "scope-run-4",
+              "source": {
+                "documentId": "scope-doc",
+                "revision": 5,
+                "selectionIds": [
+                  "existing-a"
+                ],
+                "selectionVersion": 6,
+                "planeVersion": 4
+              }
+            }
+          ]
+        },
+        "pageErrors": []
+      }
+    },
+    "browser": "151.0.7922.34"
+  },
+  "native_scale": {
+    "uncached": {
+      "checkpointBytes": 2903409,
+      "commitMs": 141.908245,
+      "nativeDefinitions": 20,
+      "previewMs": 15908.815508,
+      "selectedInstances": 5000,
+      "selectedObjects": 3,
+      "sourceBytes": 25432637,
+      "undoRedoExact": true
+    },
+    "cached": {
+      "checkpointBytes": 2903409,
+      "coldSourceMs": 11621.002047,
+      "commitMs": 128.322616,
+      "firstPreviewMs": 282.097155,
+      "nativeDefinitions": 20,
+      "previewMs": 11903.099202,
+      "restageMs": 302.44495,
+      "selectedInstances": 5000,
+      "selectedObjects": 3,
+      "sourceBytes": 25432637,
+      "undoRedoExact": true
+    },
+    "sourceCheckpointSha256": "fd732f8175130114444a106b41a2a20954f8860b466cc0c1160af21e411a1c34",
+    "sourceFixture": "bench/CHECKPOINT_HISTORY.md: generic 1500 independent exact solids, 10000 occurrences, retained 106 history transactions",
+    "scope": "Native isolated registry test, full source strict cold-read; restage reuses single verified owning-native source; not installed GUI latency."
+  },
+  "final_local_gates": {
+    "native_workspace": {
+      "passed": 3962,
+      "ignored": 38,
+      "failed": 0
+    },
+    "kernel_wasm_host": {
+      "passed": 462,
+      "ignored": 2,
+      "failed": 0
+    },
+    "vitest": {
+      "passed": 7220,
+      "skipped": 3,
+      "failed": 0
+    },
+    "typescriptErrors": 0,
+    "productionBuild": true,
+    "verifyDist": true,
+    "wireRows": 36,
+    "wireByteExact": 36,
+    "kernelWasmSha256": "3afb9992a6a16b7ef7e0b36366c8ed856c278593531277319251435b9546430c",
+    "workerSha256": "3eb9174213525c28d9a417183366c908a3601b703cbaeeb51971e14892ddc6b6",
+    "appLines": 6273,
+    "viewportLines": 1551
+  }
+}

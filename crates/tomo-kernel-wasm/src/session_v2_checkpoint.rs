@@ -150,6 +150,22 @@ impl JournaledSessionV2 {
     ) -> Result<KernelReplyV2, KernelSessionErrorV2> {
         self.session.preview_append_document_at(owner, expected, source)
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn preview_native_document_append_roots(
+        &mut self,
+        owner: String,
+        expected: u64,
+        source: &KernelSessionV2,
+        roots: &crate::session_v2::native_review_pin::NativeAppendRootSelectionV2,
+    ) -> Result<(KernelReplyV2, tomo_nurbs::brep::v2::session_document::DocumentGraphV2), KernelSessionErrorV2> {
+        self.session.preview_append_document_roots_at(
+            owner,
+            expected,
+            source,
+            &roots.root_object_ids,
+            &roots.root_instance_ids,
+        )
+    }
     pub(crate) fn install_dxf_graph(&mut self, graph:tomo_nurbs::brep::v2::session_document::DocumentGraphV2,
         entities:Vec<tomo_nurbs::brep::v2::command::KernelEntityV2>)->Result<KernelReplyV2,KernelSessionErrorV2>{
         let reply=self.session.import_document_atomic_at(0,graph,entities)?;
