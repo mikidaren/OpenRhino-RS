@@ -1,4 +1,4 @@
-import { projection, tileStride, triangleWriter, type PlacedFinish } from "../materials/placement";
+import { projectionAxis, projection, tileStride, triangleWriter, type PlacedFinish } from "../materials/placement";
 import { appearance } from "../tomoAsset/appearance";
 import * as T from "three";
 import { KernelReadDisplay } from "../viewport/kernelReadDisplay";
@@ -6,6 +6,7 @@ import type { KernelReadProjectionV2 } from "../app/kernelReadProjectionV2";
 import type { TriMeshData } from "../types/blueprint";
 
 export type Hit = { bodyId: string; face: string };
+export type SurfaceHit = Hit & { point: [number, number]; axis: number };
 // Future entourage providers supply projected display meshes only. Their ids
 // never enter the kernel face map or authorize document edits.
 export interface AssetSource {
@@ -144,12 +145,17 @@ export class Surfaces {
     }
     return { data, solid, tiles };
   }
-  pick(ray: T.Raycaster): Hit | { asset: string; zone: number } | undefined {
+  pick(ray: T.Raycaster): SurfaceHit | { asset: string; zone: number } | undefined {
     const hit = ray.intersectObjects([...this.ids.keys(), ...this.ordinary, ...this.furniture], false)[0];
     if (hit?.object.userData.tomoAsset)
       return { asset: hit.object.userData.tomoAsset as string, zone: hit.object.userData.zone as number };
     const row = this.ids.get(hit?.object);
-    if (row && hit.faceIndex != null) return { bodyId: row.bodyId, face: row.triangleFaceIds[hit.faceIndex] };
+    if (row && hit.faceIndex != null && hit.face) {
+      const axis = projectionAxis(hit.face.normal.clone().applyNormalMatrix(new T.Matrix3().getNormalMatrix(hit.object.matrixWorld)));
+      const { x, y, z } = hit.point;
+      return { bodyId: row.bodyId, face: row.triangleFaceIds[hit.faceIndex], axis,
+        point: [axis === 0 ? y : x, axis === 2 ? y : z] };
+    }
   }
   dispose() {
     this.clear();

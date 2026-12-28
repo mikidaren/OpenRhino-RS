@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { Mesh, MeshStandardMaterial, PlaneGeometry, Vector2 } from "three";
+import { Mesh, MeshStandardMaterial, PlaneGeometry, Raycaster, Vector2, Vector3 } from "three";
 import { fromEdge, projection } from "./placement";
 import { Surfaces } from "../render/scene";
 import { textures } from "./textures";
@@ -51,4 +51,40 @@ it("keeps a rotated tile anchored in metres when asset positions are in millimet
   const uv = projection({ metres: 1, placement, metresPerUnit: 0.001 });
   expect(new Vector2(1000, 2000).applyMatrix3(uv).length()).toBeLessThan(1e-8);
   expect(new Vector2(750, 2500).applyMatrix3(uv).distanceTo(new Vector2(1, 1))).toBeLessThan(1e-8);
+});
+
+it("picks the world plane used by the UV stream for floors and both wall directions", () => {
+  const scene = new Surfaces();
+  for (const axis of [0, 1, 2]) {
+    const wall = new Mesh(new PlaneGeometry(5, 3), new MeshStandardMaterial());
+    const normal = new Vector3().setComponent(axis, 1);
+    wall.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), normal);
+    wall.position.set(3, -4, 5);
+    wall.updateMatrixWorld();
+    scene.ids.set(wall, { bodyId: "wall", triangleFaceIds: ["side", "side"] });
+    const pick = (point: Vector3) => {
+      const ray = new Raycaster(point.clone().addScaledVector(normal, 3), normal.clone().negate());
+      const hit = scene.pick(ray);
+      if (!hit || !("point" in hit)) throw Error("missing wall");
+      expect(hit).toMatchObject({ axis, bodyId: "wall", face: "side" });
+      return hit.point;
+    };
+    const origin = pick(wall.position);
+    const end = pick(wall.position.clone().add(new Vector3().setComponent(axis === 0 ? 1 : 0, 0.5)));
+    expect(origin).toEqual(
+      [
+        [-4, 5],
+        [3, 5],
+        [3, -4],
+      ][axis],
+    );
+    const placement = fromEdge(origin, end, 2);
+    expect(placement.width).toBeCloseTo(0.5);
+    expect(placement.height).toBeCloseTo(0.25);
+    expect(placement.angle).toBeCloseTo(0);
+    scene.ids.clear();
+    wall.geometry.dispose();
+    wall.material.dispose();
+  }
+  scene.dispose();
 });
