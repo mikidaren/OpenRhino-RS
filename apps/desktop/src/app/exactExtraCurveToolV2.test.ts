@@ -3,7 +3,7 @@ import { createExactExtraCurveToolV2, isExtraCurveCommandV2 } from "./exactExtra
 import { m2PreviewPlan } from "./m2PreviewV2";
 import { isM2EditV2 } from "./m2NamesV2";
 import type { M2Ghost, M2ToolPorts } from "./m2ToolPortsV2";
-import type { KernelDisplayPlacementV2 } from "./kernelReadProjectionV2";
+import type { KernelDisplayPlacementV2, KernelReadProjectionV2 } from "./kernelReadProjectionV2";
 import type { PreviewFrameV2 } from "./splitResultPreviewV2";
 
 const chart: KernelDisplayPlacementV2 = {
@@ -252,5 +252,84 @@ describe("CrvSeam",()=>{
     expect(f.getSession()).toBeNull();
     expect(f.paint).toHaveBeenLastCalledWith(undefined);
     expect(f.execute).not.toHaveBeenCalled();
+  });
+});
+
+describe("CurveBoolean result confirmation",()=>{
+  const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
+  function makeBoolean(){
+    const f=makePorts();
+    const hits=["a-loop","b-loop"].map(id=>({id,kind:"curve" as const,owns:()=>true}));
+    const peek=vi.fn(async (_l,c:Record<string,unknown>):Promise<M2Ghost>=>{
+      const {mode}=c.op as {mode:string};
+      return {lease:f.ports.current()!,bodies:[],points:[],curves:[{
+        entityId:"ec-1_1",placement:chart,representation:"nurbs_polyline",
+        positions:[[0,0,0],[mode==="intersection"?1:2,0,0],[0,0,0]],
+      }]};
+    });
+    f.ports.peek=peek;
+    const read=():KernelReadProjectionV2=>({
+      ...f.ports.current()!,caches:[],unavailable:[],undoDepth:0,redoDepth:0,
+      documentGraph:{status:"ready",unitSystem:4,metresPerUnit:1,sourceOmissions:[],
+        layers:[{id:"named",name:"Named",parent:null,material:null,color:[0,0,0,0],plot_color:[0,0,0,0],
+          plot_weight_mm:0,visible:true,locked:false,expanded:true}],
+        groups:[],definitions:[],materials:[],objects:[],instances:[],definitionViews:[]},
+    });
+    const tool=createExactExtraCurveToolV2(f.ports,read);
+    const frame=()=>f.paint.mock.lastCall?.[0] as M2Ghost&PreviewFrameV2;
+    return {f,hits,peek,tool,frame};
+  }
+
+  it("paints the native intersection before fast Enter publishes it, not the superseded union",async()=>{
+    const {f,hits,peek,tool,frame}=makeBoolean();
+    f.ports.selected=()=>hits;
+    tool.start("CurveBoolean","","m",chart);
+    await tick();
+    const union=frame();
+    expect(union.curves[0].positions[1][0]).toBe(2);
+    expect(tool.text("Mode=Intersection")).toBe(true);
+    const done=tool.finish();
+    expect(await tool.finish()).toBe(false);
+    union.rendered?.();
+    await tick();
+    expect(f.execute).not.toHaveBeenCalled();
+    const current=frame();
+    expect(current.curves[0].positions[1][0]).toBe(1);
+    const [old,selected]=peek.mock.calls.map(([,c])=>c);
+    expect(selected.object_ids).toEqual(old.object_ids);
+    expect(selected.op).toMatchObject({mode:"intersection",sources:["a-loop","b-loop"]});
+    expect(peek).toHaveBeenCalledTimes(2);
+    current.rendered?.();
+    expect(await done).toBe(true);
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    expect(f.execute).toHaveBeenCalledWith(f.ports.current(),selected);
+  });
+
+  it("reuses the actual already-drawn post-selection result on the same Enter",async()=>{
+    const {f,hits,peek,tool,frame}=makeBoolean();
+    tool.start("CurveBoolean","","m",chart);
+    tool.pickGroup?.(hits,"replace");
+    await tick();
+    frame().rendered?.();
+    const final=peek.mock.lastCall?.[1];
+    expect(await tool.finish()).toBe(true);
+    expect(peek).toHaveBeenCalledTimes(1);
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    expect(f.execute).toHaveBeenCalledWith(f.ports.current(),final);
+  });
+
+  it("allows an offscreen result on the original Enter, but Escape retires the pending write",async()=>{
+    const {f,hits,tool,frame}=makeBoolean();
+    f.ports.selected=()=>hits;
+    tool.start("CurveBoolean","","m",chart);
+    const offscreen=tool.finish();await tick();
+    expect(f.execute).not.toHaveBeenCalled();
+    frame().frameUnavailable?.();
+    expect(await offscreen).toBe(true);
+    tool.start("CurveBoolean","Mode=Intersection","m",chart);
+    const cancelled=tool.finish();await tick();
+    f.getSession()?.exactDocumentCancel?.();
+    expect(await cancelled).toBe(false);
+    expect(f.execute).toHaveBeenCalledTimes(1);
   });
 });
