@@ -188,4 +188,25 @@ describe("native control edit workflow",()=>{
     expect(f.ports.execute).not.toHaveBeenCalled();expect(f.ports.session()?.commandName).toBe("PointsOn");
     expect(f.tool.binding()?.selected).toEqual([g.grips[2].key]);
   });
+  it("keeps the exact standalone point receipts and authored index together until one mixed SetPt write",async()=>{
+    const f=fixture(undefined,undefined,false);
+    const moving={kind:"point" as const,entityId:"moving",documentId:view.documentId,revision:view.revision};
+    const stationary={...moving,entityId:"stationary"};
+    f.tool.start("PointsOn","","m",undefined,undefined,()=>[moving,stationary]);await settle();
+    const g=f.tool.binding()!;g.select([g.grips[1].key],"replace");
+    f.tool.text("SetPt 0,0,4");await settle();
+    const cmd={type:"control_edit",edits:[["curve",[1]],["moving",[]],["stationary",[]]].map(([entity,indices])=>({
+      target:{entity},action:{operation:"set_coordinates",indices,axes:[false,false,true],world_point:{x:0,y:0,z:4}},
+    }))};
+    expect(f.ports.peek.mock.lastCall?.[1]).toEqual(cmd);
+    const plan=m2PreviewPlan(cmd)!,ids=m2PreviewIds(plan,{upserted:["curve","moving"],removed:[]})!;
+    const curve={entityId:"curve",display:{kind:"curve",status:"ready"}};
+    const point={entityId:"moving",display:{kind:"point",status:"ready"}};
+    expect(ids).toEqual(["curve","moving"]);
+    expect(m2PreviewRows(plan,ids,[point,curve])).toBe(true);
+    f.ports.session()?.exactCurveConstruction?.text("");await settle();
+    expect(f.ports.execute).not.toHaveBeenCalled();
+    f.ports.paint.mock.lastCall![0]!.rendered!();await settle();
+    expect(f.ports.execute.mock.calls).toEqual([[view,cmd]]);
+  });
 });

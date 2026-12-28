@@ -16,7 +16,8 @@ export function m2PreviewPlan(c:M2Command,sourceKinds?:readonly ("body"|"curve")
     for(const row of c.edits){
       if(!record(row)||!record(row.target)||!id(row.target.entity)||
         (row.target.face!==undefined&&!id(row.target.face)))return;
-      const kind=typeof row.target.face==="string"?"body":"curve";
+      const kind=typeof row.target.face==="string"?"body":record(row.action)&&row.action.operation==="set_coordinates"&&
+        Array.isArray(row.action.indices)&&!row.action.indices.length?"point":"curve";
       if(targets.has(row.target.entity)&&targets.get(row.target.entity)!==kind)return;
       targets.set(row.target.entity,kind);
     }
