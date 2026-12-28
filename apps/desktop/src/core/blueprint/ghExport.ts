@@ -99,6 +99,20 @@ const CURVE_PORTS = new Map<string, StockPorts>([
   }],
 ]);
 
+// These operations have fixed A/B sockets in the stock GH_IO archives.
+const BINARY_ARITHMETIC = new Map([
+  ["math.sub", { name: "Subtraction", nickname: "A-B", guid: "2c56ab33-c7cc-4129-886c-d5856b714010" }],
+  ["math.mul", { name: "Multiplication", nickname: "A×B", guid: "b8963bb1-aa57-476e-a20e-ed6cf635a49c" }],
+  ["math.div", { name: "Division", nickname: "A/B", guid: "9c85271f-89fa-4e9f-9f4a-d75802120ccc" }],
+]);
+const isBinaryArithmetic = (kind: string) => BINARY_ARITHMETIC.has(kind);
+const ARITHMETIC_PORTS: StockPorts = {
+  inputs: [["a", "A", "A"], ["b", "B", "B"]],
+  outputs: [["result", "Result", "R"]],
+};
+const stockPortsFor = (kind: string) =>
+  isBinaryArithmetic(kind) ? ARITHMETIC_PORTS : CURVE_PORTS.get(kind) ?? DOMAIN_PORTS.get(kind);
+
 const UNIT_COMPONENTS = [
   { axis: "x", name: "Unit X", nickname: "X", guid: "79f9fbb3-8f1d-4d9a-88a9-f7961b1012cd" },
   { axis: "y", name: "Unit Y", nickname: "Y", guid: "d3d195ea-2d59-4ffa-90b1-8b7ff3369f69" },
@@ -146,9 +160,7 @@ export const TOMO3D_TO_GH_COMPONENT: Readonly<Record<string, { name: string; nic
     "list.length": { name: "List Length", nickname: "Lng", guid: "1817fd29-20ae-4503-b542-f0fb651e67d7" },
     "input.vec3": GH_POINT,
     "math.add": ghComponent("Addition", "A+B"),
-    "math.sub": ghComponent("Subtraction", "A-B"),
-    "math.mul": ghComponent("Multiplication", "A*B"),
-    "math.div": ghComponent("Division", "A/B"),
+    ...Object.fromEntries(BINARY_ARITHMETIC),
     "math.pow": ghComponent("Power", "Pow"),
     "math.sin_cos": ghComponent("Sine", "Sin"),
     "math.remap": ghComponent("Remap Numbers", "Remap"),
@@ -302,14 +314,18 @@ function buildNumberParameterChunk(node: NodeInstance): string {
 }
 
 
-const stockPortGuid = (node: string, kind: string, pin: string, direction: "input" | "output") =>
-  deterministicGuid(`${kind === "math.make_vec3" || kind === "input.vec3" ? "stock-point" : CURVE_PORTS.has(kind) ? "stock-curve" : "stock-domain"}:${node}:${direction}:${pin}`);
+const stockPortGuid = (node: string, kind: string, pin: string, direction: "input" | "output") => {
+  const domain = kind === "math.make_vec3" || kind === "input.vec3" ? "stock-point"
+    : CURVE_PORTS.has(kind) ? "stock-curve" : isBinaryArithmetic(kind) ? "stock-arithmetic" : "stock-domain";
+  return deterministicGuid(`${domain}:${node}:${direction}:${pin}`);
+};
 const numberText = (n: number) => Object.is(n, -0) ? "-0" : String(n);
 const countItem = (name: string, n: number) =>
   `<item name="${name}" type_name="gh_int32" type_code="3">${n}</item>`;
 
-function stockPersistent(value: PinValue | undefined, pointItem: "vector" | "Coordinate"): string {
+function stockPersistent(value: PinValue | undefined, pointItem: "vector" | "Coordinate", genericNumber = false): string {
   let item: string;
+  let type = "";
   if (value?.kind === "Interval" && [value.value.start, value.value.end].every(Number.isFinite)) {
     const {start, end} = value.value;
     item = `<item name="Interval" type_name="gh_interval1d" type_code="60"><A>${numberText(start)}</A><B>${numberText(end)}</B></item>`;
@@ -319,13 +335,15 @@ function stockPersistent(value: PinValue | undefined, pointItem: "vector" | "Coo
   } else if ((value?.kind === "Float" || value?.kind === "Int") && Number.isFinite(value.value)) {
     item = value.kind === "Int" ? countItem("number", value.value)
       : `<item name="number" type_name="gh_double" type_code="6">${numberText(value.value)}</item>`;
+    // A generic arithmetic socket stores the exact GH Goo type with its datum.
+    if (genericNumber) type = stringItem("TypeName", "Grasshopper.Kernel.Types.GH_Number");
   } else {
     return "";
   }
   const count = countItem("Count", 1);
   return `<chunk name="PersistentData"><items count="1">${count}</items><chunks count="1">` +
     `<chunk name="Branch" index="0"><items count="2">${stringItem("Path", "{0}")}${count}</items>` +
-    `<chunks count="1"><chunk name="Item" index="0"><items count="1">${item}</items></chunk></chunks>` +
+    `<chunks count="1"><chunk name="Item" index="0"><items count="${type ? 2 : 1}">${type}${item}</items></chunk></chunks>` +
     `</chunk></chunks></chunk>`;
 }
 
@@ -334,10 +352,11 @@ function buildStockPort(
   index: number, sources: readonly string[], fallback?: PinValue,
 ): string {
   const value = node.kind === "curve.circle" && pin === "normal" ? fallback : node.params[pin] ?? fallback;
-  const floatPort = node.kind === "math.make_vec3" || node.kind === "input.vec3" ||
+  const arithmetic = isBinaryArithmetic(node.kind);
+  const floatPort = arithmetic || node.kind === "math.make_vec3" || node.kind === "input.vec3" ||
     (node.kind === "curve.circle" && pin === "radius");
   const numeric = floatPort && value?.kind === "Int" ? { kind: "Float" as const, value: value.value } : value;
-  const defaults = direction === "input" ? stockPersistent(numeric, pin === "normal" ? "vector" : "Coordinate") : "";
+  const defaults = direction === "input" ? stockPersistent(numeric, pin === "normal" ? "vector" : "Coordinate", arithmetic) : "";
   return `<chunk name="param_${direction}" index="${index}"><items count="${4 + sources.length}">` +
     guidItem("InstanceGuid", stockPortGuid(node.id, node.kind, pin, direction)) +
     stringItem("Name", name) + stringItem("NickName", nickname) +
@@ -443,7 +462,7 @@ function buildNodeChunk(
     ? CONSTRUCT_POINT : componentFor(point?.unresolved ? "gh.unmapped" : node.kind));
   const stock: StockPorts | undefined = unit
     ? { inputs: [[unit.axis, "Factor", "F"]], outputs: [["vec", "Unit vector", "V"]] }
-    : point ? point.unresolved || point.standalone ? undefined : POINT_PORTS : CURVE_PORTS.get(node.kind) ?? DOMAIN_PORTS.get(node.kind);
+    : point ? point.unresolved || point.standalone ? undefined : POINT_PORTS : stockPortsFor(node.kind);
 
   const chunks: string[] = [
     `<chunk name="Attributes"><items count="1"><item name="Pivot" type_name="gh_drawing_pointf" type_code="31"><X>${x}</X><Y>${y}</Y></item></items></chunk>`,
@@ -465,7 +484,11 @@ function buildNodeChunk(
       ? { kind: "Float", value: 0 } : undefined;
     stock.inputs.forEach((port, i) => {
       const sources = incoming.filter(wire => wire.to_pin === port[0]).map(sourceGuid);
-      chunks.push(buildStockPort(node, "input", port, i, sources, CURVE_DEFAULTS[node.kind]?.[port[0]] ?? fallback));
+      const arithmeticDefault: PinValue | undefined = isBinaryArithmetic(node.kind)
+        ? { kind: "Float", value: node.kind === "math.mul" || (node.kind === "math.div" && port[0] === "b") ? 1 : 0 }
+        : undefined;
+      chunks.push(buildStockPort(node, "input", port, i, sources,
+        CURVE_DEFAULTS[node.kind]?.[port[0]] ?? arithmeticDefault ?? fallback));
     });
     // Preserve a live TOMO3D display-resolution input separately from
     // CNR's three stock inputs; it has no counterpart in Grasshopper.
@@ -524,7 +547,7 @@ export function exportBlueprintToGhx(
     const kind = kinds.get(wire.from_node) ?? "";
     const point = points.get(wire.from_node);
     if (isNumberParameter(kind) || isSliderParameter(kind) || point?.standalone) return deterministicGuid(`node:${wire.from_node}`);
-    const ports = point ? point.unresolved ? undefined : POINT_PORTS : CURVE_PORTS.get(kind) ?? DOMAIN_PORTS.get(kind);
+    const ports = point ? point.unresolved ? undefined : POINT_PORTS : stockPortsFor(kind);
     if (ports?.outputs.some(port => port[0] === wire.from_pin))
       return stockPortGuid(wire.from_node, kind, wire.from_pin, "output");
     return paramGuid(wire.id, "out");
