@@ -154,18 +154,34 @@ export async function unpack(blob: Blob) {
     )
   )
     throw Error("Invalid finish response");
-  if (emission.some(({ material, strength }) => typeof material !== "string" || !Number.isFinite(strength) || strength <= 0))
+  if (
+    emission.some(
+      ({ material, strength }) => typeof material !== "string" || !Number.isFinite(strength) || strength <= 0,
+    )
+  )
     throw Error("Invalid emission strength");
   return {
     project: blob.slice(end, end + h.getUint32(8, true)),
     assets: { items, instances, textures, finishes, responses, emission },
   };
 }
-export function replace(items: Instance[], selected: Instance, id: string, mount: Mount, all: boolean) {
-  const family = selected.family === selected.id ? id : selected.family;
+export function replace(
+  items: Instance[],
+  selected: Instance,
+  id: string,
+  mount: Mount,
+  all: boolean,
+  keys = new Set([selected.key]),
+) {
   return items.map((i) =>
-    (all ? i.family === selected.family : i.key === selected.key)
-      ? { ...i, id, family, mount, zones: i.id === id ? i.zones : undefined }
+    (all ? i.family === selected.family : keys.has(i.key))
+      ? {
+          ...i,
+          id,
+          family: i.family === i.id ? id : i.family,
+          mount,
+          zones: i.id === id ? i.zones : undefined,
+        }
       : i,
   );
 }

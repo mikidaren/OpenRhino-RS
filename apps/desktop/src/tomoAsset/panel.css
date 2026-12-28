@@ -225,3 +225,10 @@
 .ta .ta-notice button {
   white-space: normal;
 }
+.ta-box {
+  position: fixed;
+  z-index: 100;
+  pointer-events: none;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+}
