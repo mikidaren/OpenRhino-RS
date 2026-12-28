@@ -9,6 +9,7 @@ import { nodeDiagnostics } from "../core/blueprint/nodeDiagnostics";
 import { isLengthField, parseLengthDraft } from "../core/blueprint/lengthDraft";
 import { isEmptyCurveSlot } from "../core/blueprint/fillCurveSlot";
 import { connectSingleInput } from "../core/blueprint/connectSingleInput";
+import { duplicateBlueprintSelection } from "../core/blueprint/duplicateBlueprintSelection";
 import { serializeStandaloneBlueprint } from "../core/blueprint/standaloneBlueprintFile";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -200,7 +201,7 @@ export function createBlueprintHistory(): BlueprintHistoryState {
 }
 
 export function cloneBlueprintGraph(graph: BlueprintGraph): BlueprintGraph {
-  return JSON.parse(JSON.stringify(graph)) as BlueprintGraph;
+  return structuredClone(graph);
 }
 
 /** Push a pre-change snapshot; clears redo, capped at 50 snapshots. */
@@ -251,25 +252,13 @@ export function redoBlueprintSnapshot(
   return { history: nextHistory, graph: cloneBlueprintGraph(next) };
 }
 
-/** Clone a node (deep-copied params) offset by (+28, +28). */
 export function duplicateBlueprintNode(
   graph: BlueprintGraph,
   nodeId: string,
   newNodeId: string = uid("node"),
 ): { graph: BlueprintGraph; nodeId: string | null } {
-  const source = graph.nodes.find((n) => n.id === nodeId);
-  if (!source) return { graph, nodeId: null };
-  const copy: NodeInstance = {
-    id: newNodeId,
-    kind: source.kind,
-    position: [source.position[0] + 28, source.position[1] + 28],
-    params: JSON.parse(JSON.stringify(source.params)) as Record<string, PinValue>,
-    label: source.label,
-  };
-  return {
-    graph: { ...graph, nodes: [...graph.nodes, copy] },
-    nodeId: newNodeId,
-  };
+  const result = duplicateBlueprintSelection(graph, [nodeId], (kind) => kind === "node" ? newNodeId : uid(kind));
+  return { graph: result.graph, nodeId: result.copies.get(nodeId) ?? null };
 }
 
 /* ------------------------------------------------------------------ */
@@ -1303,9 +1292,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedNodeId, props.onSelectedNodeChange]);
   const setSelected = useCallback(
-    (id: string | null) => {
+    (id: string | null, ids = id ? [id] : []) => {
       setInternalSelected(id);
-      setSelectedIds(id ? [id] : []);
+      setSelectedIds(ids);
       lastReportedSelectionRef.current = id;
       props.onSelectedNodeChange?.(id);
     },
@@ -1526,17 +1515,18 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     setSelected(null);
   }, [ownsHistory, setSelected]);
 
-  const duplicateNode = useCallback(
-    (nodeId?: string | null) => {
-      const id = nodeId ?? selectedNodeIdRef.current;
-      if (!id) return;
+  const duplicateNodes = useCallback(
+    (nodeId?: string) => {
       const g = graphRef.current;
-      const result = duplicateBlueprintNode(g, id);
-      if (!result.nodeId) return;
-      commitGraphEdit(g, result.graph);
-      setSelected(result.nodeId);
+      const selection = nodeId ? [nodeId] : effectiveSelectedIds();
+      const { graph: next, copies } = duplicateBlueprintSelection(g, selection, uid);
+      const copiedIds = [...copies.values()];
+      const primary = copies.get(nodeId ?? selectedNodeIdRef.current ?? "") ?? copiedIds[copiedIds.length - 1];
+      if (!primary) return;
+      commitGraphEdit(g, next);
+      setSelected(primary, copiedIds);
     },
-    [commitGraphEdit, setSelected],
+    [commitGraphEdit, effectiveSelectedIds, setSelected],
   );
 
   /** Q-14B: wrap the effective selection in a UE comment-box frame. */
@@ -2100,7 +2090,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           redoBlueprint();
         } else if (key === "d" && (!rhino || !e.shiftKey)) {
           e.preventDefault();
-          duplicateNode();
+          duplicateNodes();
         } else if (key === "g" && (!rhino || !e.shiftKey)) {
           e.preventDefault();
           wrapSelectedInCommentGroup();
@@ -2109,7 +2099,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedNodeId, deleteNode, deleteSelectedNodes, undoBlueprint, redoBlueprint, duplicateNode, effectiveSelectedIds, fitView, wrapSelectedInCommentGroup, setSelected]);
+  }, [selectedNodeId, deleteNode, deleteSelectedNodes, undoBlueprint, redoBlueprint, duplicateNodes, effectiveSelectedIds, fitView, wrapSelectedInCommentGroup, setSelected]);
 
   /* ---------------- pointer starters ---------------- */
   const startNodeDrag = (e: React.PointerEvent, node: NodeInstance) => {
@@ -2995,12 +2985,12 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 role="menuitem"
                 className="bp-btn"
                 style={{ padding: "3px 7px", fontSize: 11, textAlign: "left" }}
-                onClick={() => { duplicateNode(); setArrangeOpen(false); }}
-                disabled={!selectedNodeId}
-                title="Duplicate selected node (Ctrl+D)"
-                aria-label="Duplicate node"
+                onClick={() => { duplicateNodes(); setArrangeOpen(false); }}
+                disabled={selectedIds.length === 0 && !selectedNodeId}
+                title={language === "zh-CN" ? "复制选中（Ctrl+D）" : "Duplicate selection (Ctrl+D)"}
+                aria-label={language === "zh-CN" ? "复制选中" : "Duplicate selection"}
               >
-                <Copy size={14} /> Duplicate
+                <Copy size={14} /> {language === "zh-CN" ? "复制" : "Duplicate"}
               </button>
               <button
                 type="button"
@@ -3545,7 +3535,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 </button>
                 {!menu.node.kind.startsWith("event.") && (
                   <button type="button" className="bp-menu__item"
-                    onClick={() => { duplicateNode(menu.node!.id); setMenu(null); }}>
+                    onClick={() => { duplicateNodes(menu.node!.id); setMenu(null); }}>
                     {language === "zh-CN" ? "复制此节点" : "Duplicate this node"}
                   </button>
                 )}
