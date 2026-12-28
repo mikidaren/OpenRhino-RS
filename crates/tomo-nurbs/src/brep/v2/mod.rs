@@ -19,6 +19,7 @@ pub mod primitives;
 pub mod circular_wall;
 pub mod surface_trace;
 mod surface_trim;
+pub mod spline_trim;
 mod circular_grid;
 pub mod extra_primitives;
 pub mod extra_curve_ops;

@@ -91,7 +91,7 @@ pub fn pieces(r: &[P], p: P, q: P) -> R<[Vec<P>; 2]> {
 use super::sweep_extrude::{validate_profile_rings, PlanarProfile, ProfileSegment};
 use crate::planar_display_trim::{bridge_hole, ear_clip_impl, max_u, merge_hole, uv_signed_area};
 type Region = Vec<Vec<P>>;
-fn validate_region(rings: &[Vec<P>]) -> R<()> {
+pub(super) fn validate_region(rings: &[Vec<P>]) -> R<()> {
     let Some((outer, holes)) = rings.split_first() else {
         return Err(invalid());
     };

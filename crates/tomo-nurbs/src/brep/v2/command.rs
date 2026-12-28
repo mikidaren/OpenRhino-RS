@@ -535,6 +535,13 @@ pub enum KernelCommandV2 {
         #[serde(default,skip_serializing_if="Option::is_none")]
         object_id:Option<super::session_document::DocumentIdV2>,
     },
+    SuperLineProject {
+        id:EntityIdV2,start:Vec3,end:Vec3,direction:Vec3,
+        #[serde(default,skip_serializing_if="Option::is_none")]
+        layer:Option<super::session_document::DocumentIdV2>,
+        #[serde(default,skip_serializing_if="Option::is_none")]
+        object_id:Option<super::session_document::DocumentIdV2>,
+    },
     SuperLineTrace {
         id:EntityIdV2,start:Vec3,end:Vec3,project:bool,
         #[serde(default,skip_serializing_if="Option::is_none")]
@@ -1121,7 +1128,7 @@ impl KernelCommandV2 {
     pub fn is_mutating(&self) -> bool {
         use KernelCommandV2::*;
         match self {
-            ReplaceExact { .. } | EdgeSrf { .. } | EraseInsert { .. } | HealEdge { .. } | MergeAllCoplanarFaces { .. } | DivideCurve { .. } | ExtraCurveOp { .. } | ExtraSurfaceOp { .. } | ExtraSubdOp { .. } | ControlEdit { .. } | Point { .. } | PointBatch { .. } | Box { .. } | BoxMm { .. } | BoxBoundsMm { .. } | ExtrudeOrthogonalPrismMm { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Torus { .. } | Tube { .. } | TruncatedCone { .. } | Pyramid { .. } | Ellipsoid { .. } | Paraboloid { .. } | PipeEntity { .. } | Line { .. } | SuperLineSplit { .. } | SuperLineTrace { .. } | SuperLineRing { .. } | SuperLine { .. } | ResizeSuperLine { .. }
+            ReplaceExact { .. } | EdgeSrf { .. } | EraseInsert { .. } | HealEdge { .. } | MergeAllCoplanarFaces { .. } | DivideCurve { .. } | ExtraCurveOp { .. } | ExtraSurfaceOp { .. } | ExtraSubdOp { .. } | ControlEdit { .. } | Point { .. } | PointBatch { .. } | Box { .. } | BoxMm { .. } | BoxBoundsMm { .. } | ExtrudeOrthogonalPrismMm { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Torus { .. } | Tube { .. } | TruncatedCone { .. } | Pyramid { .. } | Ellipsoid { .. } | Paraboloid { .. } | PipeEntity { .. } | Line { .. } | SuperLineSplit { .. } | SuperLineProject { .. } | SuperLineTrace { .. } | SuperLineRing { .. } | SuperLine { .. } | ResizeSuperLine { .. }
             | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. } | RoundedRectangleLoft { .. } | RoundedCornerBandLoft { .. } | ExtrudeProfileOptions { .. } | ExtrudeProfileToBoundary { .. }
             | Polyline { .. } | Rectangle { .. } | Circle { .. } | Arc { .. } | NurbsCurve { .. }
             | PlanarSrf { .. } | ExtrudeProfile { .. } | LoftSections { .. }

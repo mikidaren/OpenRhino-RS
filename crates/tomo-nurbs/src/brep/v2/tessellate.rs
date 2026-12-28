@@ -221,7 +221,7 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
         return closed_ridge_display::display(body, tol, proof);
     }
     super::validate::validate(body, geometry_tol)?;
-    if super::surface_trim::candidate(body) {
+    if super::spline_trim::candidate(body) || super::surface_trim::candidate(body) {
         return trimmed_patch_display(body, tol);
     }
     if super::circular_grid::Grid::read(body).is_some(){return planar_display(body,tol)}
@@ -1360,7 +1360,12 @@ fn trimmed_patch_display(b: &BrepBodyV2, t: f64) -> Result<BodyDisplay, BrepV2Er
     let Surface3D::NurbsSurface { surface: s } = &f.surface else {
         unreachable!()
     };
-    let regions = super::surface_trim::display_regions(super::surface_trim::loops(b, f)?)?;
+    let rims = if super::spline_trim::candidate(b) {
+        super::spline_trim::display(b, t)?
+    } else {
+        super::surface_trim::loops(b, f)?
+    };
+    let regions = super::surface_trim::display_regions(rims)?;
     let (local, origin, us, vs) = spline_grid_plan(s, t)?;
     if us.len() - 1 > MAX_TRIANGLES / 2 / (vs.len() - 1) {
         return Err(deg("trim grid exceeds display budget"));

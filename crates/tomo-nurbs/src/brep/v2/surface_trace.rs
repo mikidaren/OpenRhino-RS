@@ -14,7 +14,7 @@ fn bad() -> BrepV2Error {
 // Bernstein coefficients of the active B-spline basis over [a,b]. The
 // interval is directed and contains no internal knot. Multiplication by
 // a linear factor raises degree d-1 to d.
-fn basis(k: &[f64], p: usize, a: f64, b: f64) -> (usize, Vec<Vec<f64>>) {
+pub(super) fn basis(k: &[f64], p: usize, a: f64, b: f64) -> (usize, Vec<Vec<f64>>) {
     let mid = a + (b - a) * 0.5;
     let span = (k.partition_point(|&x| x <= mid) - 1).clamp(p, k.len() - p - 2);
     let mut prev = vec![vec![1.]];
@@ -38,7 +38,7 @@ fn basis(k: &[f64], p: usize, a: f64, b: f64) -> (usize, Vec<Vec<f64>>) {
     }
     (span - p, prev)
 }
-fn choose(n: usize, k: usize) -> f64 {
+pub(super) fn choose(n: usize, k: usize) -> f64 {
     (0..k.min(n - k)).fold(1., |a, j| a * (n - j) as f64 / (j + 1) as f64)
 }
 /// Local-space exact trace of the UV segment on a validated tensor surface.

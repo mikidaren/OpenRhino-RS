@@ -585,6 +585,11 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
         });
     }
     if super::native_subd::candidate(b) { return super::native_subd::validate_cage(b); }
+    if super::spline_trim::candidate(b) {
+        let links = Links::build(b)?;
+        topo_invariants(b, &links)?;
+        return super::spline_trim::verify(b);
+    }
     if super::surface_trim::candidate(b) {
         let links = Links::build(b)?;
         topo_invariants(b, &links)?;

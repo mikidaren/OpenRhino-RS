@@ -16,14 +16,15 @@ export function createExactLineStartGateV2(){
   };
 }
 
-type SurfaceMode="ring"|"project"|"onsurface"|"splitface";
+type SurfaceMode="direction"|"ring"|"project"|"onsurface"|"splitface";
 type RingCommand={type:"super_line_ring";id:string;point:ExactLineCommandV2["start"]};
-type TraceCommand=Omit<ExactLineCommandV2,"type">&{type:"super_line_trace";project:boolean} | (Omit<ExactLineCommandV2,"type">&{type:"super_line_split"});
+type TraceCommand=(Omit<ExactLineCommandV2,"type">&{type:"super_line_project";direction:ExactLineCommandV2["start"]}) | Omit<ExactLineCommandV2,"type">&{type:"super_line_trace";project:boolean} | (Omit<ExactLineCommandV2,"type">&{type:"super_line_split"});
 const xyz=([x,y,z]:CPlanePt)=>({x,y,z});
-function strokeCommand(start:CPlanePt,end:CPlanePt,id:string,mode?:SurfaceMode){
+function strokeCommand(start:CPlanePt,end:CPlanePt,id:string,mode?:SurfaceMode,direction?:CPlanePt){
   if(mode==="ring")return {type:"super_line_ring" as const,id,point:xyz(end)};
   const line=exactLineFromWorldPointsV2(xyz(start),xyz(end),id);
   if(!line)return;
+  if(mode==="direction")return direction?{...line,type:"super_line_project" as const,direction:xyz(direction)}:undefined;
   if(mode==="splitface")return {...line,type:"super_line_split" as const};
   return mode?{...line,type:"super_line_trace" as const,project:mode==="project"}:line;
 }
@@ -55,7 +56,7 @@ function basis(plane:CPlaneState){
 export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
   type Gesture={
     last?:{id:string;start:CPlanePt;cursor?:CPlanePt};
-    mode?:SurfaceMode; instance?:string; pencil:boolean; generation:number; origin?:CPlanePt; queue:CPlanePt[];
+    mode?:SurfaceMode; direction?:CPlanePt; instance?:string; pencil:boolean; generation:number; origin?:CPlanePt; queue:CPlanePt[];
     session:InteractiveSessionState;lease:ExactAuthoringLeaseV2;units:MeasurementUnit;
     live(current:Context|undefined):boolean;first?:CPlanePt;pending:boolean;creation?:ExactLayerCreationV2;
   };
@@ -74,13 +75,13 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
   }
   function present(gesture:Gesture,session:InteractiveSessionState){
     // A stale callback from a prior command step cannot authorize the next step.
-    const staged:InteractiveSessionState={...session,pencilSurfaceMode:gesture.mode,...(gesture.instance?{pencilInstance:gesture.instance,prompt:"Linked block · "+session.prompt}:{}),exactDocumentText(raw:string){
+    const staged:InteractiveSessionState={...session,pencilSurfaceMode:gesture.mode,pencilDirectionReady:!!gesture.direction,...(gesture.instance?{pencilInstance:gesture.instance,prompt:"Linked block · "+session.prompt}:{}),exactDocumentText(raw:string){
       if(active!==gesture||gesture.session!==staged||gesture.pending||!isLive(gesture))return true;
       if(gesture.pencil&&!raw.trim()){clear(gesture);return true;}
       const keyword=raw.trim().toLowerCase();
       const option=keyword==="环切"?"ring":keyword==="投影"?"project":keyword==="贴面"?"onsurface":keyword==="分面"?"splitface":keyword;
-      if(gesture.pencil&&!gesture.instance&&(option==="ring"||option==="project"||option==="onsurface"||option==="splitface")){
-        gesture.mode=option;
+      if(gesture.pencil&&!gesture.instance&&(option==="direction"||option==="ring"||option==="project"||option==="onsurface"||option==="splitface")){
+        gesture.mode=option;gesture.direction=undefined;
         gesture.last=undefined;
         if(option==="ring"&&gesture.first)void acceptPoint(gesture,gesture.first);
         else present(gesture,{...staged,prompt:option==="ring"?"Ring: pick cylinder station":option+(gesture.first?": end point":": start point")});
@@ -112,7 +113,7 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
     }};
     if(gesture.pencil)staged.exactPencilReset=()=>{
       if(active!==gesture||gesture.pending||!gesture.first)return false;
-      gesture.last=undefined;gesture.mode=undefined;
+      gesture.last=undefined;gesture.mode=undefined;gesture.direction=undefined;
       gesture.first=gesture.origin=undefined;
       present(gesture,{...staged,viewportPointFrame:Object.freeze({...staged.viewportPointFrame!}),stepIndex:0,pickedPoints:[],prompt:"SuperLine: start point"});
       return true;
@@ -136,8 +137,16 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
       return;
     }
     const start=resize?.start??gesture.first??point;
+    if(gesture.mode==="direction"&&!gesture.direction){
+      const d:CPlanePt=[point[0]-start[0],point[1]-start[1],point[2]-start[2]];
+      if(!Math.hypot(...d)){host.report("info","Pick a different direction point.");return;}
+      gesture.direction=d;
+      gesture.first=gesture.origin=undefined;
+      present(gesture,{...gesture.session,stepIndex:0,pickedPoints:[],prompt:"Direction: source start"});
+      return;
+    }
     const cursor=host.hover?.();
-    const cmd=strokeCommand(start,point,host.id(),gesture.mode);
+    const cmd=strokeCommand(start,point,host.id(),gesture.mode,gesture.direction);
     if(!cmd){host.report("info","Line: choose a different valid end point.");return;}
     gesture.pending=true;
     try{
@@ -149,7 +158,7 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
           const next=ports().read();
           if(!next||next.frame.documentId!==gesture.lease.documentId||next.frame.revision!==result.revision)return;
           const closed=!!gesture.mode||!!gesture.origin&&Math.hypot(...point.map((x,i)=>x-gesture.origin![i]))<=1e-9;
-          gesture.mode=undefined;
+          gesture.mode=undefined;gesture.direction=undefined;
           gesture.last=closed||gesture.instance?undefined:result.kind==="published"?{id:cmd.id,start,cursor}:resize;
           gesture.first=closed?undefined:[...point];
           if(closed)gesture.origin=undefined;
@@ -212,7 +221,7 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
     candidate(point:CPlanePt){
       const g=active;
       if(!g?.pencil||g.instance||(!g.first&&g.mode!=="ring")||g.pending||!isLive(g))return;
-      const line=strokeCommand(g.first??point,point,ports().id(),g.mode);
+      const line=strokeCommand(g.first??point,point,ports().id(),g.mode,g.direction);
       if(!line)return;
       const command=line.type==="line"?{...line,type:"super_line" as const}:line;
       const prepared=g.creation?.wrap(command,g.lease);

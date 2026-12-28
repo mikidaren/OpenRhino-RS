@@ -182,6 +182,7 @@ impl KernelSessionV2 {
                 command,
                 KernelCommandV2::SuperLineRing { .. }
                     | KernelCommandV2::SuperLineSplit { .. }
+                    | KernelCommandV2::SuperLineProject { .. }
                     | KernelCommandV2::SuperLineTrace { .. }
             )
         {
@@ -204,6 +205,118 @@ impl KernelSessionV2 {
             .collect())
     }
 
+    pub(super) fn prepare_directional(
+        &self,
+        id: EntityIdV2,
+        start: Vec3,
+        end: Vec3,
+        direction: Vec3,
+        layer: Option<session_document::DocumentIdV2>,
+        object_id: Option<session_document::DocumentIdV2>,
+    ) -> Result<Option<EntityEdit>> {
+        use crate::brep::v2::sweep_extrude::{self as sweep, CylinderProjectionPiece as Piece};
+        checked_point(direction)?;
+        let direction = direction.normalize();
+        let normal = (end - start).cross(direction);
+        if normal.length() <= T {
+            return Err(bad("Choose a transverse direction."));
+        }
+        let axis = normal.normalize().cross((end - start).normalize());
+        checked_point(start)?;
+        checked_point(end)?;
+        valid_id(&id.0, "trace")?;
+        if self.allocated.contains(&id) {
+            return Err(KernelSessionErrorV2::DuplicateEntity(id));
+        }
+        let binding = layer::Binding::read(self, layer, object_id)?;
+        use crate::brep::v2::spline_trim;
+        let mut candidates = vec![];
+        for (key, entity) in self.entities() {
+            if binding.as_ref().is_some_and(|b| !b.editable.contains(key)) {
+                continue;
+            }
+            let Some(body) = entity.body() else { continue };
+
+            for f in &body.faces {
+                let mut add = |pieces: Vec<Curve3D>| {
+                    if let Some(piece) = pieces.first() {
+                        let mid = match piece {
+                            Curve3D::Line { start, end } => (*start + *end) * 0.5,
+                            Curve3D::NurbsCurve { curve } => curve.evaluate(0.5),
+                            _ => unreachable!(),
+                        };
+                        candidates.push((axis.dot(mid - start).abs(), pieces))
+                    }
+                };
+                match &f.surface {
+                    Surface3D::NurbsSurface { .. } => {
+                        if let Ok(paths) = spline_trim::project(body, f, [start, end], direction) {
+                            add(paths
+                                .into_iter()
+                                .map(|curve| Curve3D::NurbsCurve { curve })
+                                .collect())
+                        }
+                    }
+                    Surface3D::Cylinder { .. } => {
+                        if let Ok(branches) = sweep::project_line_to_cylindrical_face(
+                            body,
+                            &f.id,
+                            [start, end],
+                            direction,
+                            T,
+                        ) {
+                            for branch in branches {
+                                add(branch
+                                    .pieces
+                                    .into_iter()
+                                    .map(|p| match p {
+                                        Piece::Generator { start, end } => {
+                                            Curve3D::Line { start, end }
+                                        }
+                                        Piece::Rational(curve) => Curve3D::NurbsCurve { curve },
+                                    })
+                                    .collect())
+                            }
+                        }
+                    }
+                    Surface3D::Plane { .. } if body.faces.len() == 1 => {
+                        if let Ok(paths) = sweep::project_line_spans_to_planar_face(
+                            body,
+                            &f.id,
+                            [start, end],
+                            Some(direction),
+                            T,
+                        ) {
+                            add(paths
+                                .into_iter()
+                                .map(|[start, end]| Curve3D::Line { start, end })
+                                .collect())
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let (_, pieces) = candidates
+            .into_iter()
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .ok_or_else(|| bad("Direction misses the surface."))?;
+        let mut edit =
+            self.prepare_entity_batch(pieces.into_iter().enumerate().map(|(i, curve)| {
+                KernelEntityV2::Curve {
+                    id: if i == 0 {
+                        id.clone()
+                    } else {
+                        EntityIdV2(format!("{}:{}", id.0, i))
+                    },
+                    curve,
+                }
+            }))?;
+        if let Some(binding) = binding {
+            binding.apply_with_sources(self, &mut edit, &BTreeMap::new(), &BTreeMap::new())?
+        }
+        Ok(Some(edit))
+    }
     pub(super) fn prepare_trace(
         &self,
         id: EntityIdV2,
@@ -222,7 +335,7 @@ impl KernelSessionV2 {
             return Err(KernelSessionErrorV2::DuplicateEntity(id));
         }
         let binding = layer::Binding::read(self, layer, object_id)?;
-        use crate::brep::v2::surface_trim as trim;
+        use crate::brep::v2::{spline_trim as spline, surface_trim as trim};
         let mut candidates = vec![];
         for (key, entity) in self.entities() {
             if binding.as_ref().is_some_and(|b| !b.editable.contains(key)) {
@@ -251,8 +364,11 @@ impl KernelSessionV2 {
                     };
                     (uv(a), uv(b))
                 };
-                let Ok(spans) = crate::brep::v2::sweep_extrude::chart_spans(body, face, p, q)
-                else {
+                let Ok(spans) = (if spline::candidate(body) {
+                    spline::trace(&spline::read(body, face)?, p, q)
+                } else {
+                    crate::brep::v2::sweep_extrude::chart_spans(body, face, p, q)
+                }) else {
                     continue;
                 };
                 if spans.is_empty() {
@@ -295,8 +411,28 @@ impl KernelSessionV2 {
                 if body.faces.len() != 1 {
                     return Err(bad("Split across one open sheet per region."));
                 }
-                let parts = trim::partition(trim::loops(body, f)?, spans)?;
-                let part = trim::sheet(body.id.clone(), body.placement, s, &parts[0], f)?;
+                let id_for = |i: usize| {
+                    if i == 0 {
+                        body.id.clone()
+                    } else {
+                        BodyId(fresh(created.len() + i - 1).0)
+                    }
+                };
+                let mut panels = if spline::candidate(body) {
+                    spline::partition(&spline::read(body, f)?, spans)?
+                        .iter()
+                        .enumerate()
+                        .map(|(i, r)| spline::sheet(id_for(i), body.placement, s, r, f))
+                        .collect::<std::result::Result<Vec<_>, _>>()?
+                } else {
+                    trim::partition(trim::loops(body, f)?, spans)?
+                        .iter()
+                        .enumerate()
+                        .map(|(i, r)| trim::sheet(id_for(i), body.placement, s, r, f))
+                        .collect::<std::result::Result<Vec<_>, _>>()?
+                }
+                .into_iter();
+                let part = panels.next().unwrap();
                 crate::brep::v2::validate::validate(&part, T)?;
                 self.check_new_topology(body, &part)?;
                 records.push(RecordDelta {
@@ -304,12 +440,9 @@ impl KernelSessionV2 {
                     before: Some(self.entities[*key].clone()),
                     after: Some(Arc::new(KernelEntityV2::Body { body: part })),
                 });
-                for region in &parts[1..] {
-                    let next = fresh(created.len());
-                    sources.insert(next.clone(), (*key).clone());
-                    created.push(KernelEntityV2::Body {
-                        body: trim::sheet(BodyId(next.0), body.placement, s, region, f)?,
-                    });
+                for panel in panels {
+                    sources.insert(EntityIdV2(panel.id.0.clone()), (*key).clone());
+                    created.push(KernelEntityV2::Body { body: panel });
                 }
             } else {
                 for &(p, q) in spans {
@@ -1127,6 +1260,77 @@ mod tests {
             assert_eq!(s.entities, before);
             s.execute(KernelCommandV2::Redo {}).unwrap();
             assert_eq!(counts(&s), (6, 0));
+        }
+    }
+    #[test]
+    fn rational_skylight_replays_two_notched_sheets() {
+        use crate::brep::v2::{spline_trim, tessellate, ParameterRange};
+        let a = crate::NurbsCurve::line(Vec3::new(0., 0., 3.6), Vec3::new(6., 0., 3.6));
+        let b = crate::NurbsCurve::line(Vec3::new(0., 3.6, 2.9), Vec3::new(6., 3.6, 4.1));
+        let stock =
+            crate::brep::v2::sweep_extrude::create_loft(BodyId("roof".into()), &[a, b], T).unwrap();
+        let domain = ParameterRange { min: 0., max: 1. };
+        let p = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+        let outer = (0..4)
+            .map(|i| PCurve2D::Line {
+                start: p[i],
+                end: p[(i + 1) % 4],
+                domain,
+            })
+            .collect();
+        let hole = vec![PCurve2D::Arc {
+            center: [0.5, 0.5],
+            radius: 0.25,
+            angles: ParameterRange {
+                min: 0.,
+                max: std::f64::consts::TAU,
+            },
+            reversed: true,
+        }];
+        let body = spline_trim::spline_trimmed_sheet(&stock, &[outer, hole], T).unwrap();
+        tessellate::tessellate(&body, 0.001).unwrap();
+        let projections = spline_trim::project(
+            &body,
+            &body.faces[0],
+            [Vec3::new(-2., 1.8, 6.), Vec3::new(8., 1.8, 6.)],
+            Vec3::new(0.3, 0.15, -1.).normalize(),
+        )
+        .unwrap();
+        assert_eq!(projections.len(), 2);
+        for curve in projections {
+            for i in 0..=10 {
+                let p = curve.evaluate(i as f64 / 10.);
+                assert!((p.y - 1.8 - 0.15 * (6. - p.z)).abs() < T);
+            }
+        }
+        for y in [1.8, 2.16, 0.4] {
+            let mut session = KernelSessionV2::new("roof").unwrap();
+            session
+                .import_entities_atomic_at(0, vec![KernelEntityV2::Body { body: body.clone() }])
+                .unwrap();
+            let start = Vec3::new(-1., y, 6.);
+            let end = Vec3::new(7., y, 6.);
+            session
+                .execute(KernelCommandV2::SuperLineSplit {
+                    id: EntityIdV2("panel".into()),
+                    start,
+                    end,
+                    layer: None,
+                    object_id: None,
+                })
+                .unwrap();
+            let mut cold = KernelSessionV2::import_checkpoint_json(
+                "cold",
+                &session.export_checkpoint_json().unwrap(),
+            )
+            .unwrap();
+            assert_eq!(cold.entities().count(), 2);
+            for (_, e) in cold.entities() {
+                tessellate::tessellate(e.body().unwrap(), 0.001).unwrap();
+            }
+            cold.execute(KernelCommandV2::Undo {}).unwrap();
+            assert_eq!(cold.entities().count(), 1);
+            cold.execute(KernelCommandV2::Redo {}).unwrap();
         }
     }
     #[test]

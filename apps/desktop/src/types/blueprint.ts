@@ -477,7 +477,8 @@ export interface InteractiveSessionState {
   exactDocumentPoint?: (point:[number,number,number], source?:InteractiveViewportPointSource) => void;
   exactPencilDrag?: (start:[number,number,number],end:[number,number,number])=>Promise<void>;
   pencilInstance?: string;
-  pencilSurfaceMode?: "ring"|"project"|"onsurface"|"splitface";
+  pencilDirectionReady?:boolean;
+  pencilSurfaceMode?: "direction"|"ring"|"project"|"onsurface"|"splitface";
   exactPencilReset?: () => boolean;
   exactDocumentCancel?: () => void;
   editDotId?: string;
