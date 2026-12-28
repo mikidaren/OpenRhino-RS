@@ -1,3 +1,4 @@
+import {createExactSubdToolV2} from "./exactSubdToolV2";
 import {createArchitectCurveToolsV2} from "./architectCurveToolsV2";
 import {createExactExtraCurveToolV2} from "./exactExtraCurveToolV2";
 import {createExactExtraSurfaceToolV2} from "./exactExtraSurfaceToolV2";
@@ -34,7 +35,7 @@ export function createM2WorkbenchV2(p:M2ToolPorts,read:()=>KernelReadProjectionV
     return prepareMergeAllCoplanarFacesV2({targets:hits.map(h=>({kind:"entity",id:h.id})),bodies,curves:[]});
   });
   const architect=createArchitectCurveToolsV2(ports),curve=createExactExtraCurveToolV2(ports,read),surface=createExactExtraSurfaceToolV2(ports,read);
-  const drivers:M2Tool[]=[createSphereDiameterV2(ports),selection,architect,curve,surface,createOrderedWireCutV2(ports),createOrderedBooleanV2(ports)];
+  const drivers:M2Tool[]=[createExactSubdToolV2(ports,read),createSphereDiameterV2(ports),selection,architect,curve,surface,createOrderedWireCutV2(ports),createOrderedBooleanV2(ports)];
   function startDriver(t:M2Tool,args:Start,hits?:EditHit[]){
     seed=hits;
     try{

@@ -571,6 +571,7 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
             reason: "expected a finite positive length".into(),
         });
     }
+    if super::native_subd::candidate(b) { return super::native_subd::validate_cage(b); }
     if super::extra_primitives::candidate(b) {
         return super::extra_primitives::certificate(b);
     }

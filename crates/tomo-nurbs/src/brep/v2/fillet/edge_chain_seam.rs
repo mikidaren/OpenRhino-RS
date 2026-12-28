@@ -885,7 +885,7 @@ fn round_trim(s: &Source<'_>, w: &Witness<'_>, new_face: FaceId) -> Option<BrepB
     }
     let (faces, loops, coedges) = sew(s, &prefix, &edges, patches)?;
     Some(BrepBodyV2 {
-        schema: s.b.schema,
+        schema: s.b.schema.clone(),
         id: s.b.id.clone(),
         placement: s.b.placement,
         shells: vec![Shell {

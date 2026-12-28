@@ -326,6 +326,7 @@ dependencies = [
  "sha2",
  "thiserror",
  "tomo-geom",
+ "tomo-subd",
 ]
 
 [[package]]

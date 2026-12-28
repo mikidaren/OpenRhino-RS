@@ -228,6 +228,7 @@ pub fn project_placed_scene_with_options(
     let mut flat = vec![];
     let mut curved = vec![];
     for &(source, b, m) in bodies {
+        if super::native_subd::candidate(b){return Err(invalid("Convert native SubD with ToNURBS before B-Rep line drawing."));}
         let pts: BTreeMap<_, _> = b
             .edges
             .iter()

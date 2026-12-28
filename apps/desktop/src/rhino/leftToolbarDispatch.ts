@@ -4,6 +4,8 @@ import type { LeftToolbarItem } from "./leftToolbarCatalogTypes";
 // Source wording remains documentation. Only a reviewed stable placement can
 // select a fixed dedicated entry; no catalog macro is parsed or submitted.
 const DEDICATED_VARIANTS:Readonly<Record<string,readonly [source:string,command:string,suffix?:string]>>={
+  "subd-creation-2-6":["Revolve (SubD)","SubDRevolve"],
+  "subd-creation-3-4":["ExtractSrf","ExtractSrf"," _SubD"],
   "solid-tools-3-4":["MoveFace _ToBoundary","MoveFace"," _ToBoundary"],
   "surface-tools-3-2":["Rebuild","Rebuild"," _Surface"],
   "surface-tools-3-5":["ChangeDegree","ChangeDegree"," _Surface"],

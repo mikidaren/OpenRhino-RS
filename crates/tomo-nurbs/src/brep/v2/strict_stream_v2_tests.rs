@@ -292,6 +292,7 @@ fn pcurve_tag(x: &PCurve2D) -> &'static str {
 fn schema_tag(x: BrepSchemaV2) -> &'static str {
     match x {
         BrepSchemaV2::V2 => "tomo.brep/2",
+        BrepSchemaV2::SubD(_) => "tomo.subd/1",
     }
 }
 fn kind_tag(x: ShellKind) -> &'static str {

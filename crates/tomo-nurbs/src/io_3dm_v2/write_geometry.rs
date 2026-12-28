@@ -974,6 +974,9 @@ fn face_uuid(b: &crate::brep::v2::BrepBodyV2, f: &crate::brep::v2::Face) -> [u8;
 
 fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> {
     use crate::brep::v2::{validate, Orientation, PCurve2D, ShellKind};
+    if crate::brep::v2::native_subd::candidate(b){
+        return Err(unsupported("Convert native SubD with ToNURBS before exporting a B-Rep 3DM class."));
+    }
     if let Some(encoded)=sphere_geometry::sphere_brep(b,scale){return encoded;}
     let [shell] = b.shells.as_slice() else {
         return Err(unsupported(

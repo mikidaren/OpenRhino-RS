@@ -14,7 +14,7 @@ const needsExistingGeometry = new Set([
   "NetworkSrf","Patch","BlendSrf","FilletSrf","Flip","Dir","UnrollSrf","ExtrudeCrvTapered","ExtrudeCrvToPoint","ExtrudeCrvAlongCrv","CreateSolid",
   "PushPull","ExtrudeCrv","Revolve","Sweep1","Sweep2","Split","PlanarSrf","Loft","Group","Ungroup","Delete",
   "BooleanUnion","BooleanDifference","BooleanIntersection","BooleanSplit",
-  "Pipe","MultiPipe","QuadRemesh","SubDExtrude","ToNURBS","ToSubD","ToMesh",
+  "SubDRevolve","SubDLoft","OffsetSubD","ToggleSubDDisplay","Pipe","MultiPipe","QuadRemesh","SubDExtrude","ToNURBS","ToSubD","ToMesh",
 ]);
 export function needsExactSceneGuardV2(name:string):boolean {
   return unsupportedExactPrimitives.has(name)||needsExistingGeometry.has(name);

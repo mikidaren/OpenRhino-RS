@@ -34,6 +34,15 @@ export function m2PreviewPlan(c:M2Command,sourceKinds?:readonly ("body"|"curve")
     return {kind:"curve",owner:prefix,outputs:(up,rm)=>
       up.length+rm.length>0&&up.every(v=>id(v))&&rm.every(v=>id(v))};
   }
+  if(c.type==="extra_subd_op"&&id(c.output_prefix)&&record(c.op)){
+    const prefix=c.output_prefix,op=c.op;
+    if(op.op==="display"&&ids(op.sources)&&op.sources.length){
+      const sources=op.sources;return {kind:"body",owner:sources[0],outputs:(up,rm)=>!rm.length&&up.length>0&&up.every(v=>sources.includes(v))};
+    }
+    const removed=(op.op==="offset"||op.op==="to_nurbs")&&op.delete_input===true&&ids(op.sources)?op.sources:[];
+    return {kind:"body",owner:prefix,outputs:(up,rm)=>matches(rm,removed)&&up.length>0&&
+      matches(up,up.map((_,i)=>prefix+"_"+(i+1)))};
+  }
   if(c.type==="extra_surface_op"&&id(c.output_prefix)&&record(c.op)){
     const prefix=c.output_prefix,op=c.op;
     if(op.op==="match_srf"&&id(op.a)&&id(op.b)){

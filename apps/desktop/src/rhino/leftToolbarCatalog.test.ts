@@ -30,6 +30,7 @@ describe("integrated Rhino left catalog", () => {
     expect(groups[0].primary).toBe("lines-1-2");
     expect(leftToolbarCommand(groups[0].items[0])).toBe("Line");
     const activeVariants:Record<string,string>={
+      "subd-creation-2-6":"SubDRevolve","subd-creation-3-4":"ExtractSrf _SubD",
       "circle-1-2":"CircleDiameter","circle-1-3":"Circle3Pt","arc-1-2":"Arc _StartPoint",
       "surface-creation-2-2":"Plane3Point","surface-creation-2-3":"PlaneVertical",
       "solid-creation-1-4":"Sphere _Diameter","solid-creation-3-5":"ExtrudeCrvSolid",

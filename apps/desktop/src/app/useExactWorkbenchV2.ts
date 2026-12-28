@@ -1,3 +1,4 @@
+import {isNativeSubdCommandV2} from "./exactSubdToolV2";
 import {createExactControlEditToolV2} from "./exactControlEditToolV2";
 import {readNativeControlLatticeV2} from "./kernelControlLatticeV2";
 import {layerCreationIdentityV2} from "./exactLayerCreationV2";
@@ -611,7 +612,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     start(name:string,raw:string,units:MeasurementUnit,frame:KernelDisplayPlacementV2,authorized?:()=>boolean,creation?:import("./exactLayerCreationV2").ExactLayerCreationV2){
       pipeTool.cancel(false);faceTool.cancel(false);solidBatchTool.cancel(false);edgeTool.cancel(false);ordered.cancel(false);cornerTool.cancel(false);exactCurveEdit.cancel(false);
       unionPreview.tool.cancel();
-      return (isBoundaryMoveV2(name,raw)&&ordered.start(name,raw,units,frame,authorized,creation))||pipeTool.start(name,raw,units)||faceTool.start(name,raw,units,authorized)||solidBatchTool.start(name,raw,units,authorized)||edgeTool.start(name,raw,units,authorized)||ordered.start(name,raw,units,frame,authorized,creation)||cornerTool.start(name,raw,units,frame)||exactCurveEdit.start(name,raw,units,frame);
+      return ((isBoundaryMoveV2(name,raw)||isNativeSubdCommandV2(name,raw))&&ordered.start(name,raw,units,frame,authorized,creation))||pipeTool.start(name,raw,units)||faceTool.start(name,raw,units,authorized)||solidBatchTool.start(name,raw,units,authorized)||edgeTool.start(name,raw,units,authorized)||ordered.start(name,raw,units,frame,authorized,creation)||cornerTool.start(name,raw,units,frame)||exactCurveEdit.start(name,raw,units,frame);
     },
     control:controlTool,
     cancel(announce?:boolean){const control=controlTool.cancel(announce),pipe=pipeTool.cancel(announce),face=faceTool.cancel(announce),solid=solidBatchTool.cancel(announce),edge=edgeTool.cancel(announce),a=cornerTool.cancel(announce),b=ordered.cancel(announce),c=unionPreview.tool.cancel(announce);return exactCurveEdit.cancel(announce)||pipe||face||solid||edge||a||b||c||control;},

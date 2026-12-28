@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 tomo-geom = { path = "../tomo-geom" }
+tomo-subd = { path = "../tomo-subd" }
 serde.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 thiserror.workspace = true

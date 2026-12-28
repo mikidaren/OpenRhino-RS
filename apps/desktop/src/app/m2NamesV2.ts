@@ -1,3 +1,4 @@
+import {isNativeSubdCommandV2} from "./exactSubdToolV2";
 import {isBoundaryMoveV2} from "./wave5SurfaceInputV2";
 const names=new Set([
   "EdgeSrf","MergeAllCoplanarFaces","FilletCorners","CloseCrv","Rebuild","Divide","WireCut",
@@ -8,5 +9,5 @@ const names=new Set([
 ]);
 const booleanNames=new Set(["BooleanUnion","BooleanDifference","BooleanIntersection","BooleanSplit"]);
 export function isM2EditV2(name:string,raw:string){
-  return names.has(name)||isBoundaryMoveV2(name,raw)||(booleanNames.has(name)&&!raw.trim())||(name==="Sphere"&&/^_?diameter$/i.test(raw.trim()));
+  return isNativeSubdCommandV2(name,raw)||names.has(name)||isBoundaryMoveV2(name,raw)||(booleanNames.has(name)&&!raw.trim())||(name==="Sphere"&&/^_?diameter$/i.test(raw.trim()));
 }

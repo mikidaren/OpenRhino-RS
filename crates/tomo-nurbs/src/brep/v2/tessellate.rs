@@ -65,7 +65,7 @@ fn count(span: f64, max_step: f64, min: usize) -> Result<usize, BrepV2Error> {
     }
     Ok((n as usize).max(min))
 }
-fn packed(p: Vec3, t: f64) -> Result<[f32; 3], BrepV2Error> {
+pub(super) fn packed(p: Vec3, t: f64) -> Result<[f32; 3], BrepV2Error> {
     let q = p.to_f32();
     let d = Vec3::from_f32(q).distance(p);
     if d.is_finite() && d <= t * 0.25 {
@@ -169,7 +169,7 @@ pub fn tessellate_standalone_nurbs(
 
 /// TriMesh::new mints a random UUID. A derived view must not mint geometry
 /// identity or require browser entropy in the deterministic WASM path.
-fn display_mesh(id: &BodyId) -> TriMesh {
+pub(super) fn display_mesh(id: &BodyId) -> TriMesh {
     TriMesh {
         id: format!("{}:display", id.0),
         name: "B-Rep display".into(),
@@ -206,6 +206,7 @@ pub fn rounded_loft_display_bounds(body:&BrepBodyV2,tol:f64)->Result<Option<[usi
 }
 pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Error> {
     check_tol(tol)?;
+    if super::native_subd::candidate(body) { return super::native_subd::display(body,tol); }
 
     let geometry_tol = 1e-9_f64.min(tol / 64.);
     if super::edit::bezier_prism_candidate(body) {

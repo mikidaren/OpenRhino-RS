@@ -232,6 +232,9 @@ pub fn export_scope(
             _ => None,
         })
         .collect::<Result<_>>()?;
+    if entities.iter().any(|e|matches!(e,KernelEntityV2::Body{body} if super::native_subd::candidate(body))){
+        return Err(invalid("Convert native SubD limit faces with ToNURBS before this B-Rep exchange; the control cage is not a smooth solid."));
+    }
     let mut scoped = KernelSessionV2::new("exchange-scope")?;
     scoped.execute_at(
         0,
