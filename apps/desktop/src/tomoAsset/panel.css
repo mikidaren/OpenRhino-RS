@@ -232,3 +232,20 @@
   border: 1px solid var(--accent);
   background: var(--accent-soft);
 }
+.ta-scatter {
+  border-block: 1px solid var(--line);
+  padding: 8px 0;
+}
+.ta-scatter summary {
+  cursor: pointer;
+  color: var(--text-0);
+}
+.ta-scatter form {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.ta-scatter :is(small, button) {
+  grid-column: 1 / -1;
+}
