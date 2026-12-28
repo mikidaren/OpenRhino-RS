@@ -7,7 +7,7 @@ type R<T> = Result<T, BrepV2Error>;
 fn invalid() -> BrepV2Error {
     BrepV2Error::InvalidParameter {
         field: "surface trim",
-        reason: "Expected a simple convex trim on a regular NURBS height field.".into(),
+        reason: "Expected a simple polygonal trim on a regular NURBS height field.".into(),
     }
 }
 fn sub(a: P, b: P) -> P {
@@ -88,48 +88,204 @@ pub fn pieces(r: &[P], p: P, q: P) -> R<[Vec<P>; 2]> {
     }
     Ok(parts)
 }
+use super::sweep_extrude::{validate_profile_rings, PlanarProfile, ProfileSegment};
+use crate::planar_display_trim::{bridge_hole, ear_clip_impl, max_u, merge_hole, uv_signed_area};
+type Region = Vec<Vec<P>>;
+fn validate_region(rings: &[Vec<P>]) -> R<()> {
+    let Some((outer, holes)) = rings.split_first() else {
+        return Err(invalid());
+    };
+    if rings
+        .iter()
+        .enumerate()
+        .any(|(i, r)| r.len() < 3 || (uv_signed_area(r) > 0.) != (i == 0))
+    {
+        return Err(invalid());
+    }
+    let lines = |r: &Vec<P>| {
+        sides(r)
+            .map(|(start, end)| ProfileSegment::Line { start, end })
+            .collect()
+    };
+    validate_profile_rings(
+        &PlanarProfile {
+            frame: tomo_geom::Plane::xy(),
+            outer: lines(outer),
+            holes: holes.iter().map(lines).collect(),
+        },
+        1e-12,
+    )
+}
+fn contains(r: &[P], p: P) -> bool {
+    sides(r)
+        .filter(|&(x, y)| {
+            (x[1] > p[1]) != (y[1] > p[1]) && (cross(sub(y, x), sub(p, x)) > 0.) == (y[1] > x[1])
+        })
+        .count()
+        % 2
+        == 1
+}
+fn on_edge(p: P, x: P, y: P) -> bool {
+    let d = sub(y, x);
+    cross(d, sub(p, x)).abs() <= 1e-12 * d[0].hypot(d[1])
+        && (0..2).all(|i| p[i] >= x[i].min(y[i]) - 1e-12 && p[i] <= x[i].max(y[i]) + 1e-12)
+}
+/// Each cut endpoint has one outgoing boundary path. At the next endpoint
+/// cross the cut and take its mate's path. Closed walks are the new rims.
+pub(super) fn partition(mut rings: Region, spans: &[(P, P)]) -> R<Vec<Region>> {
+    if let ([r], [(p, q)]) = (rings.as_slice(), spans) {
+        if convex(r) || convex(&r.iter().copied().rev().collect::<Vec<_>>()) {
+            return Ok(pieces(r, *p, *q)?.into_iter().map(|r| vec![r]).collect());
+        }
+    }
+    for (i, r) in rings.iter_mut().enumerate() {
+        if (uv_signed_area(r) > 0.) != (i == 0) {
+            r.reverse()
+        }
+    }
+    validate_region(&rings)?;
+    let ends: Vec<P> = spans.iter().flat_map(|&(p, q)| [p, q]).collect();
+    let mut paths = vec![None; ends.len()];
+    let mut holes = vec![];
+    for (i, r) in rings.into_iter().enumerate() {
+        let mut chain = vec![];
+        let mut nodes = vec![];
+        for (x, y) in sides(&r) {
+            chain.push(x);
+            for (k, &p) in ends.iter().enumerate() {
+                if near(p, y) || !on_edge(p, x, y) {
+                    continue;
+                }
+                if !near(p, x) {
+                    chain.push(p)
+                }
+                nodes.push((chain.len() - 1, k));
+            }
+        }
+        if nodes.is_empty() {
+            if i == 0 {
+                return Err(invalid());
+            }
+            holes.push(r);
+            continue;
+        }
+        for j in 0..nodes.len() {
+            let (a, k) = nodes[j];
+            let (b, next) = nodes[(j + 1) % nodes.len()];
+            let n = if b > a { b - a } else { chain.len() + b - a };
+            let path = chain
+                .iter()
+                .cycle()
+                .skip(a)
+                .take(n + 1)
+                .copied()
+                .collect::<Vec<_>>();
+            if paths[k].replace((path, next ^ 1)).is_some() {
+                return Err(invalid());
+            }
+        }
+    }
+    if paths.iter().any(Option::is_none) {
+        return Err(invalid());
+    }
+    let mut parts = vec![];
+    for start in 0..paths.len() {
+        if paths[start].is_none() {
+            continue;
+        }
+        let mut ring = vec![];
+        let mut k = start;
+        loop {
+            let (path, next) = paths[k].take().ok_or_else(invalid)?;
+            ring.extend(path);
+            k = next;
+            if k == start {
+                break;
+            }
+        }
+        parts.push(vec![ring])
+    }
+    if parts.len() < 2 {
+        return Err(invalid());
+    }
+    for hole in holes {
+        let part = parts
+            .iter_mut()
+            .find(|p| contains(&p[0], hole[0]))
+            .ok_or_else(invalid)?;
+        part.push(hole)
+    }
+    for part in &parts {
+        validate_region(part)?
+    }
+    Ok(parts)
+}
+/// Triangles are used only to clip display cells. Geometry stays in UV.
+pub(super) fn display_regions(mut rings: Region) -> R<Region> {
+    if rings.len() == 1 && convex(&rings[0]) {
+        return Ok(rings);
+    }
+    let mut outer = rings.remove(0);
+    rings.sort_by(|a, b| max_u(b).total_cmp(&max_u(a)));
+    for hole in rings {
+        let (i, j) = bridge_hole(&outer, &hole).ok_or_else(invalid)?;
+        merge_hole(&mut outer, &hole, i, j);
+    }
+    let triangles = ear_clip_impl(&outer, true);
+    if triangles.len() + 2 != outer.len() {
+        return Err(invalid());
+    }
+    Ok(triangles
+        .into_iter()
+        .map(|t| t.map(|i| outer[i]).to_vec())
+        .collect())
+}
 pub fn sheet(
     id: BodyId,
     placement: RigidPlacement,
     s: &NurbsSurface,
-    r: &[P],
+    rings: &[Vec<P>],
     face: &Face,
 ) -> R<BrepBodyV2> {
-    if !convex(r) {
-        return Err(invalid());
-    }
+    validate_region(rings)?;
     let mut b = primitives::Builder::new(id, placement)?;
-    let ids: Vec<_> = r.iter().map(|p| b.vertex(s.evaluate(p[0], p[1]))).collect();
-    let unit = ParameterRange { min: 0., max: 1. };
-    let mut edges = Vec::new();
-    for (i, (x, y)) in sides(r).enumerate() {
-        let curve = surface_trace::uv_segment(s, x, y)?;
-        let e = b.edge(
-            ids[i],
-            ids[(i + 1) % r.len()],
-            Curve3D::NurbsCurve { curve },
-            unit,
-        );
-        edges.push((
-            e,
-            Orientation::Forward,
-            PCurve2D::Line {
-                start: x,
-                end: y,
-                domain: unit,
+    for (index, r) in rings.iter().enumerate() {
+        let ids: Vec<_> = r.iter().map(|p| b.vertex(s.evaluate(p[0], p[1]))).collect();
+        let unit = ParameterRange { min: 0., max: 1. };
+        let mut edges = Vec::new();
+        for (i, (x, y)) in sides(r).enumerate() {
+            let curve = surface_trace::uv_segment(s, x, y)?;
+            let e = b.edge(
+                ids[i],
+                ids[(i + 1) % r.len()],
+                Curve3D::NurbsCurve { curve },
+                unit,
+            );
+            edges.push((
+                e,
+                Orientation::Forward,
+                PCurve2D::Line {
+                    start: x,
+                    end: y,
+                    domain: unit,
+                },
+            ));
+        }
+        if index > 0 {
+            b.sheet_hole(edges);
+            continue;
+        }
+        let range = |(min, max)| ParameterRange { min, max };
+        b.face(
+            Surface3D::NurbsSurface { surface: s.clone() },
+            SurfaceDomain {
+                u: range(s.domain_u()),
+                v: range(s.domain_v()),
             },
-        ));
+            face.orientation,
+            edges,
+        );
     }
-    let range = |(min, max)| ParameterRange { min, max };
-    b.face(
-        Surface3D::NurbsSurface { surface: s.clone() },
-        SurfaceDomain {
-            u: range(s.domain_u()),
-            v: range(s.domain_v()),
-        },
-        face.orientation,
-        edges,
-    );
     let mut part = b.finish_sheet();
     part.faces[0].id = face.id.clone();
     part.shells[0].faces[0] = face.id.clone();
@@ -144,7 +300,7 @@ pub fn candidate(b: &BrepBodyV2) -> bool {
     };
     let (u, v) = (f.domain.u, f.domain.v);
     matches!(b.shells.as_slice(), [shell] if shell.kind == ShellKind::Open)
-        && f.inner_loops.is_empty() && f.outer_loop.is_some()
+        && f.outer_loop.is_some()
         && b.edges.len()>=3
         && b.edges.iter().all(|e|matches!(&e.curve,Curve3D::NurbsCurve{curve} if Some(curve.degree)==s.degree_u.checked_add(s.degree_v)))
         && b.coedges.iter().all(|c|matches!(c.pcurve,PCurve2D::Line{..}))
@@ -171,17 +327,16 @@ pub fn verify(b: &BrepBodyV2, t: f64) -> R<()> {
     )?;
     let rings = loops(b, f)?;
     let r = &rings[0];
-    if !convex(r)
-        || r.iter().any(|p| {
-            !(s.domain_u().0..=s.domain_u().1).contains(&p[0])
-                || !(s.domain_v().0..=s.domain_v().1).contains(&p[1])
-        })
-    {
+    if rings.iter().flatten().any(|p| {
+        !(s.domain_u().0..=s.domain_u().1).contains(&p[0])
+            || !(s.domain_v().0..=s.domain_v().1).contains(&p[1])
+    }) {
         return Err(invalid());
     }
+    validate_region(&rings)?;
     let p = s.evaluate(r[0][0], r[0][1]);
     surface_trace::project_z(s, p, p, t).ok_or_else(invalid)?;
-    let proof = sheet(b.id.clone(), b.placement, s, r, f)?;
+    let proof = sheet(b.id.clone(), b.placement, s, &rings, f)?;
     if proof != *b {
         return Err(invalid());
     }

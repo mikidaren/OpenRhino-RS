@@ -1360,7 +1360,7 @@ fn trimmed_patch_display(b: &BrepBodyV2, t: f64) -> Result<BodyDisplay, BrepV2Er
     let Surface3D::NurbsSurface { surface: s } = &f.surface else {
         unreachable!()
     };
-    let r = super::surface_trim::loops(b, f)?.remove(0);
+    let regions = super::surface_trim::display_regions(super::surface_trim::loops(b, f)?)?;
     let (local, origin, us, vs) = spline_grid_plan(s, t)?;
     if us.len() - 1 > MAX_TRIANGLES / 2 / (vs.len() - 1) {
         return Err(deg("trim grid exceeds display budget"));
@@ -1368,37 +1368,55 @@ fn trimmed_patch_display(b: &BrepBodyV2, t: f64) -> Result<BodyDisplay, BrepV2Er
     let mut mesh = display_mesh(&b.id);
     let mut ids = vec![];
     let flip = f.orientation == Orientation::Reversed;
-    for u in us.windows(2) {
-        for v in vs.windows(2) {
-            let mut ring = r.clone();
-            let rect = [[u[0], v[0]], [u[1], v[0]], [u[1], v[1]], [u[0], v[1]]];
-            for i in 0..4 {
-                ring = super::surface_trim::clip(&ring, rect[i], rect[(i + 1) % 4]);
-            }
-            if ring.len() < 3 {
-                continue;
-            }
-            let base = mesh.positions.len() as u32;
-            for &[a, z] in &ring {
-                let (p, du, dv) = local.derivatives(a, z);
-                let n = du.cross(dv).normalize();
-                mesh.positions.push(packed(
-                    raster_rebase(origin, p, t)
-                        .ok_or_else(|| deg("trim position exceeds tolerance"))?,
-                    t,
-                )?);
-                mesh.normals.push((if flip { -n } else { n }).to_f32());
-            }
-            for i in 1..ring.len() as u32 - 1 {
-                if ids.len() == MAX_TRIANGLES {
-                    return Err(deg("trim exceeds display budget"));
+
+    // spline_grid_plan reparameterizes both knot axes to [0,1].
+    let (u0, u1) = s.domain_u();
+    let (v0, v1) = s.domain_v();
+    for mut r in regions {
+        for p in &mut r {
+            *p = [(p[0] - u0) / (u1 - u0), (p[1] - v0) / (v1 - v0)];
+        }
+        let interval = |axis: usize, grid: &[f64]| {
+            let lo = r.iter().map(|p| p[axis]).fold(f64::INFINITY, f64::min);
+            let hi = r.iter().map(|p| p[axis]).fold(f64::NEG_INFINITY, f64::max);
+            let first = grid.partition_point(|&p| p <= lo) - 1;
+            let last = grid.partition_point(|&p| p < hi);
+            first..=last
+        };
+        let ur = interval(0, &us);
+        let vr = interval(1, &vs);
+        for u in us[ur].windows(2) {
+            for v in vs[vr.clone()].windows(2) {
+                let mut ring = r.clone();
+                let rect = [[u[0], v[0]], [u[1], v[0]], [u[1], v[1]], [u[0], v[1]]];
+                for i in 0..4 {
+                    ring = super::surface_trim::clip(&ring, rect[i], rect[(i + 1) % 4]);
                 }
-                let mut tri = [base, base + i, base + i + 1];
-                if flip {
-                    tri.swap(1, 2)
+                if ring.len() < 3 {
+                    continue;
                 }
-                mesh.indices.extend(tri);
-                ids.push(f.id.clone());
+                let base = mesh.positions.len() as u32;
+                for &[a, z] in &ring {
+                    let (p, du, dv) = local.derivatives(a, z);
+                    let n = du.cross(dv).normalize();
+                    mesh.positions.push(packed(
+                        raster_rebase(origin, p, t)
+                            .ok_or_else(|| deg("trim position exceeds tolerance"))?,
+                        t,
+                    )?);
+                    mesh.normals.push((if flip { -n } else { n }).to_f32());
+                }
+                for i in 1..ring.len() as u32 - 1 {
+                    if ids.len() == MAX_TRIANGLES {
+                        return Err(deg("trim exceeds display budget"));
+                    }
+                    let mut tri = [base, base + i, base + i + 1];
+                    if flip {
+                        tri.swap(1, 2)
+                    }
+                    mesh.indices.extend(tri);
+                    ids.push(f.id.clone());
+                }
             }
         }
     }

@@ -138,6 +138,38 @@ pub fn project_z(s: &NurbsSurface, a: Vec3, b: Vec3, t: f64) -> Option<([f64; 2]
     };
     Some((uv(a), uv(b)))
 }
+/// Build a sheet on a full tensor patch, with a CCW outer UV rim and
+/// clockwise inner rims. All boundaries are exact restrictions of the patch.
+pub fn trimmed_sheet(
+    source: &super::BrepBodyV2,
+    rings: &[Vec<[f64; 2]>],
+    tol: f64,
+) -> Result<super::BrepBodyV2, BrepV2Error> {
+    let bad = || BrepV2Error::InvalidParameter {
+        field: "source",
+        reason: "Expected one full NURBS patch".into(),
+    };
+    super::validate::validate(source, tol)?;
+    let [f] = source.faces.as_slice() else {
+        return Err(bad());
+    };
+    let super::Surface3D::NurbsSurface { surface: s } = &f.surface else {
+        return Err(bad());
+    };
+    let (u, v) = (s.domain_u(), s.domain_v());
+    let bounds = [[u.0, v.0], [u.1, v.0], [u.1, v.1], [u.0, v.1]];
+    if super::surface_trim::loops(source, f)? != [bounds.to_vec()]
+        || rings
+            .iter()
+            .flatten()
+            .any(|p| !(u.0..=u.1).contains(&p[0]) || !(v.0..=v.1).contains(&p[1]))
+    {
+        return Err(bad());
+    }
+    let body = super::surface_trim::sheet(source.id.clone(), source.placement, s, rings, f)?;
+    super::validate::validate(&body, tol)?;
+    Ok(body)
+}
 #[cfg(test)]
 mod tests {
     use super::*;

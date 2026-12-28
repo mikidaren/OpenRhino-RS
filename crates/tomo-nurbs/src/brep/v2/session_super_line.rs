@@ -283,31 +283,37 @@ impl KernelSessionV2 {
             if *surface != *s || source.placement != body.placement {
                 return Err(bad("Choose one unambiguous surface."));
             }
-            for &(p, q) in spans {
-                let next = if created.is_empty() {
+
+            let fresh = |n: usize| {
+                if n == 0 {
                     id.clone()
                 } else {
-                    EntityIdV2(format!("{}:{}", id.0, created.len()))
-                };
-                if split {
-                    let rings = trim::loops(body, f)?;
-                    if body.faces.len() != 1 || rings.len() != 1 || spans.len() != 1 {
-                        return Err(bad("Split across one open sheet per region."));
-                    }
-                    let [left, right] = trim::pieces(&rings[0], p, q)?;
-                    let part = trim::sheet(body.id.clone(), body.placement, s, &left, f)?;
-                    crate::brep::v2::validate::validate(&part, T)?;
-                    self.check_new_topology(body, &part)?;
+                    EntityIdV2(format!("{}:{}", id.0, n))
+                }
+            };
+            if split {
+                if body.faces.len() != 1 {
+                    return Err(bad("Split across one open sheet per region."));
+                }
+                let parts = trim::partition(trim::loops(body, f)?, spans)?;
+                let part = trim::sheet(body.id.clone(), body.placement, s, &parts[0], f)?;
+                crate::brep::v2::validate::validate(&part, T)?;
+                self.check_new_topology(body, &part)?;
+                records.push(RecordDelta {
+                    id: (*key).clone(),
+                    before: Some(self.entities[*key].clone()),
+                    after: Some(Arc::new(KernelEntityV2::Body { body: part })),
+                });
+                for region in &parts[1..] {
+                    let next = fresh(created.len());
                     sources.insert(next.clone(), (*key).clone());
-                    records.push(RecordDelta {
-                        id: (*key).clone(),
-                        before: Some(self.entities[*key].clone()),
-                        after: Some(Arc::new(KernelEntityV2::Body { body: part })),
-                    });
                     created.push(KernelEntityV2::Body {
-                        body: trim::sheet(BodyId(next.0), body.placement, s, &right, f)?,
+                        body: trim::sheet(BodyId(next.0), body.placement, s, region, f)?,
                     });
-                } else {
+                }
+            } else {
+                for &(p, q) in spans {
+                    let next = fresh(created.len());
                     if seen.contains(&(p, q)) {
                         continue;
                     }
@@ -1121,6 +1127,80 @@ mod tests {
             assert_eq!(s.entities, before);
             s.execute(KernelCommandV2::Redo {}).unwrap();
             assert_eq!(counts(&s), (6, 0));
+        }
+    }
+    #[test]
+    fn skylight_split_keeps_void_and_replays() {
+        use crate::brep::v2::{surface_trim as trim, tessellate};
+        let a = crate::NurbsCurve::line(Vec3::new(0., 0., 3.6), Vec3::new(6., 0., 3.6));
+        let b = crate::NurbsCurve::line(Vec3::new(0., 3.6, 2.9), Vec3::new(6., 3.6, 4.1));
+        let stock =
+            crate::brep::v2::sweep_extrude::create_loft(BodyId("roof".into()), &[a, b], T).unwrap();
+        let outer = vec![[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+        let hole = vec![[0.25, 0.25], [0.25, 0.75], [0.75, 0.75], [0.75, 0.25]];
+        let u = vec![
+            [0., 0.],
+            [1., 0.],
+            [1., 1.],
+            [0.75, 1.],
+            [0.75, 0.25],
+            [0.25, 0.25],
+            [0.25, 1.],
+            [0., 1.],
+        ];
+        for (rings, y, n, holes, area) in [
+            (vec![outer.clone(), hole.clone()], 1.8, 2, 0, 0.75),
+            (vec![outer, hole], 0.6, 2, 1, 0.75),
+            (vec![u], 1.8, 3, 0, 0.625),
+        ] {
+            let mut session = KernelSessionV2::new("roof").unwrap();
+            let body = crate::brep::v2::surface_trace::trimmed_sheet(&stock, &rings, T).unwrap();
+            tessellate::tessellate(&body, 0.001).unwrap();
+            session
+                .import_entities_atomic_at(0, vec![KernelEntityV2::Body { body }])
+                .unwrap();
+            let cmd = KernelCommandV2::SuperLineSplit {
+                id: EntityIdV2("panel".into()),
+                start: Vec3::new(-1., y, 6.),
+                end: Vec3::new(7., y, 6.),
+                layer: None,
+                object_id: None,
+            };
+            session.execute(cmd).unwrap();
+            let mut cold = KernelSessionV2::import_checkpoint_json(
+                "cold",
+                &session.export_checkpoint_json().unwrap(),
+            )
+            .unwrap();
+            assert_eq!(cold.entities().count(), n);
+            let mut projected = 0.;
+            let mut total = 0.;
+            let mut voids = 0;
+            for (_, e) in cold.entities() {
+                let b = e.body().unwrap();
+                let f = &b.faces[0];
+                voids += f.inner_loops.len();
+                for r in trim::loops(b, f).unwrap() {
+                    total += crate::planar_display_trim::uv_signed_area(&r);
+                }
+                let mesh = tessellate::tessellate(b, 0.001).unwrap().mesh;
+                for tri in mesh.indices.chunks_exact(3) {
+                    let [a, b, c] =
+                        [0, 1, 2].map(|i| mesh.positions[tri[i] as usize].map(f64::from));
+                    let x = (a[0] + b[0] + c[0]) / 3.;
+                    let y = (a[1] + b[1] + c[1]) / 3.;
+                    assert!(!(x > 1.5 && x < 4.5 && y > 0.9 && y < 2.7));
+                    projected +=
+                        ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() / 2.;
+                }
+            }
+            assert!((projected - 6. * 3.6 * area).abs() < 1e-5);
+            assert_eq!(voids, holes);
+            assert!((total - area).abs() < T);
+            cold.execute(KernelCommandV2::Undo {}).unwrap();
+            assert_eq!(cold.entities().count(), 1);
+            cold.execute(KernelCommandV2::Redo {}).unwrap();
+            assert_eq!(cold.entities().count(), n);
         }
     }
     #[test]

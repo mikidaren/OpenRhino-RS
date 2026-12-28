@@ -117,14 +117,11 @@ impl Builder {
     fn circle(&mut self, v: usize, frame: Plane, radius: f64) -> usize {
         self.edge(v, v, Curve3D::Circle { frame, radius }, range(0., TAU))
     }
-    pub(super) fn face(
+    fn boundary_loop(
         &mut self,
-        surface: Surface3D,
-        domain: SurfaceDomain,
-        orientation: Orientation,
         boundary: impl IntoIterator<Item = (usize, Orientation, PCurve2D)>,
-    ) {
-        let i = self.body.faces.len();
+    ) -> LoopId {
+        let i = self.body.loops.len();
         let loop_id = LoopId(format!("l{i}"));
         let mut coedges = vec![];
         for (edge, sense, pcurve) in boundary {
@@ -144,6 +141,21 @@ impl Builder {
             id: loop_id.clone(),
             coedges,
         });
+        loop_id
+    }
+    pub(super) fn sheet_hole(&mut self, boundary: Vec<(usize, Orientation, PCurve2D)>) {
+        let id = self.boundary_loop(boundary);
+        self.body.faces[0].inner_loops.push(id);
+    }
+    pub(super) fn face(
+        &mut self,
+        surface: Surface3D,
+        domain: SurfaceDomain,
+        orientation: Orientation,
+        boundary: impl IntoIterator<Item = (usize, Orientation, PCurve2D)>,
+    ) {
+        let i = self.body.faces.len();
+        let loop_id = self.boundary_loop(boundary);
         self.body.faces.push(Face {
             id: FaceId(format!("f{i}")),
             surface,
