@@ -137,6 +137,11 @@ export class Workspace {
         ["frame", "Frame · 餐桌", "桌几"],
         ["halo", "Halo · 落地灯", "照明"],
         ["fern", "Fern · 盆栽", "绿植"],
+        ["walker", "Walker · 行人", "人物"],
+        ["linden", "Linden · 椴树", "绿植"],
+        ["hedge", "Hedge · 灌木", "绿植"],
+        ["tour", "Tour · 轿车", "交通"],
+        ["loft", "Loft · 双人沙发", "座椅"],
       ].map(async ([slug, name, folder]) => {
         const res = await fetch(import.meta.env.BASE_URL + "tomo-assets/" + slug + ".glb");
         if (!res.ok) throw Error(name);
