@@ -4,7 +4,7 @@ const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&
 const id=(x:unknown):x is string=>typeof x==="string"&&!!x.trim();
 const ids=(x:unknown):x is string[]=>Array.isArray(x)&&x.length<=256&&x.every(id)&&new Set(x).size===x.length;
 const matches=(a:string[],b:string[])=>a.length===b.length&&a.every(v=>b.includes(v));
-type Plan={kind:Kind|((id:string)=>Kind|undefined);owner:string;outputs(up:string[],removed:string[]):boolean;removalRead?:true;removedProbe?:string};
+type Plan={kind:Kind|"native_entity"|((id:string)=>Kind|undefined);owner:string;outputs(up:string[],removed:string[]):boolean;removalRead?:true;removedProbe?:string};
 /** Only outputs promised by these operation contracts may be rendered. No
  * result count, U/V location, B-Rep, or point is inferred from display geometry. */
 export function m2PreviewPlan(c:M2Command,sourceKinds?:readonly ("body"|"curve")[]):Plan|undefined {
@@ -22,6 +22,17 @@ export function m2PreviewPlan(c:M2Command,sourceKinds?:readonly ("body"|"curve")
     }
     return {kind:entity=>targets.get(entity),owner:targets.keys().next().value!,
       outputs:(up,rm)=>!rm.length&&up.length>0&&up.every(entity=>targets.has(entity))};
+  }
+  if(c.type==="transform_batch"&&record(c.transform)&&
+    (c.transform.kind==="set_pt"||c.transform.kind==="set_pt_in_frame")&&
+    Array.isArray(c.targets)&&c.targets.every(target=>record(target)&&target.kind==="entity")){
+    const targets=c.targets.map(target=>target.id);
+    if(!ids(targets)||!targets.length)return;
+    const selected=new Set(targets);
+    // Point, curve and body entities may share one SetPt. The kernel only
+    // upserts those that moved, not stationary members of the selection.
+    return {kind:"native_entity",owner:targets[0],outputs:(up,rm)=>!rm.length&&
+      up.length>0&&up.every(entity=>selected.has(entity))};
   }
   if(c.type==="merge_all_coplanar_faces"&&ids(c.targets)&&c.targets.length){
     const sources=c.targets;return {kind:"body",owner:sources[0],outputs:(up,rm)=>!rm.length&&up.every(s=>sources.includes(s))};
@@ -155,6 +166,11 @@ export function m2PreviewRows(plan:Plan,expected:string[],rows:unknown):boolean 
     return expected.length===1&&expected[0]===plan.removedProbe&&Array.isArray(rows)&&!rows.length;
   if(!Array.isArray(rows)||rows.length!==expected.length)return false;
   const seen=new Set();
-  return rows.every(r=>record(r)&&id(r.entityId)&&expected.includes(r.entityId)&&!seen.has(r.entityId)&&
-    !!seen.add(r.entityId)&&record(r.display)&&r.display.kind===(typeof plan.kind==="function"?plan.kind(r.entityId):plan.kind)&&r.display.status==="ready");
+  return rows.every(r=>{
+    if(!record(r)||!id(r.entityId)||!expected.includes(r.entityId)||seen.has(r.entityId)||
+      !record(r.display)||r.display.status!=="ready")return false;
+    seen.add(r.entityId);
+    const actual=r.display.kind,kind=typeof plan.kind==="function"?plan.kind(r.entityId):plan.kind;
+    return kind==="native_entity"?actual==="point"||actual==="curve"||actual==="body":actual===kind;
+  });
 }

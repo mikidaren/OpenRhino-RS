@@ -2,9 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import { createExactSetPtToolV2, isSetPtCommandV2 } from "./exactSetPtToolV2";
 import { isM2EditV2 } from "./m2NamesV2";
 import { needsExactSceneGuardV2 } from "./exactSceneCommandGuardV2";
-import type { M2ToolPorts } from "./m2ToolPortsV2";
+import type { M2Ghost, M2ToolPorts } from "./m2ToolPortsV2";
 import type { KernelDisplayPlacementV2 } from "./kernelReadProjectionV2";
 import type { EditHit } from "./orderedExactEditV2";
+import { m2PreviewIds, m2PreviewPlan, m2PreviewRows } from "./m2PreviewV2";
+import type { PreviewFrameV2 } from "./splitResultPreviewV2";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const lease = { documentId: "doc-1", revision: 1 };
@@ -136,6 +138,26 @@ describe("exactSetPtToolV2", () => {
     expect(f.execute).toHaveBeenCalledWith(lease, cmd);
   });
 
+  it("keeps postselection clicks on objects until normal selection Enter, then captures the target point", async () => {
+    const f = makePorts();
+    const tool = createExactSetPtToolV2(f.ports);
+    tool.start("SetPt", "", "m", chart);
+    expect(f.getSession()?.exactTransformPostSelect?.()).toBe(true);
+    tool.pick(hit("rail", "curve"));
+    tool.pickGroup!([hit("datum", "point")], "add");
+    expect(f.getSession()?.selectedTargetIds).toEqual(["rail", "datum"]);
+    expect(f.getSession()?.options.__selecting).toBe("Yes");
+    await tool.finish();
+    expect(f.getSession()?.exactTransformPostSelect).toBeUndefined();
+    expect(f.execute).not.toHaveBeenCalled();
+    f.getSession()?.exactCurveConstruction?.point([1, 2, 3]);
+    await tool.finish();
+    expect(f.execute.mock.calls).toEqual([[lease, {
+      type: "transform_batch", targets: [{ kind: "entity", id: "rail" }, { kind: "entity", id: "datum" }],
+      transform: { kind: "set_pt", axes: [false, false, true], world_point: { x: 1, y: 2, z: 3 } },
+    }]]);
+  });
+
   it("applies start(raw) options immediately and exposes clickable option pills", () => {
     const f = makePorts([hit("b1")]);
     const tool = createExactSetPtToolV2(f.ports);
@@ -200,5 +222,72 @@ describe("exactSetPtToolV2", () => {
     await tick();
     expect(f.execute).not.toHaveBeenCalled();
     expect(f.paint).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it.each(["set_pt", "set_pt_in_frame"])("%s previews changed native points and curves without requiring an unchanged selected datum", (kind) => {
+    const plan = m2PreviewPlan({
+      type: "transform_batch",
+      targets: ["datum", "rail", "moving"].map(id => ({ kind: "entity", id })),
+      transform: { kind },
+    })!;
+    expect(plan.owner).toBe("datum");
+    const changed = m2PreviewIds(plan, { upserted: ["rail", "moving"], removed: [] });
+    expect(changed).toEqual(["rail", "moving"]);
+    const curve = { entityId: "rail", display: { kind: "curve", status: "ready" } };
+    const point = { entityId: "moving", display: { kind: "point", status: "ready" } };
+    expect(m2PreviewRows(plan, changed!, [point, curve])).toBe(true);
+    expect(m2PreviewRows(plan, changed!, [point, point])).toBe(false);
+    expect(m2PreviewIds(plan, { upserted: ["stranger"], removed: [] })).toBeUndefined();
+  });
+
+  function makeRenderedPorts() {
+    const f = makePorts([hit("p1", "point")]);
+    const ghost: M2Ghost = { ...f.ghost, points: [{ entityId: "p1", point: { x: 0, y: 0, z: 2 } }] };
+    f.peek.mockResolvedValue(ghost);
+    const tool = createExactSetPtToolV2(f.ports);
+    tool.start("SetPt", "0,0,2", "m", chart);
+    const frame = () => f.paint.mock.lastCall?.[0] as PreviewFrameV2;
+    return { ...f, tool, frame };
+  }
+
+  it("fast Enter waits for the presented native frame and commits the exact preview command once", async () => {
+    const f = makeRenderedPorts();
+    const saved = f.tool.finish();
+    await tick();
+    expect(f.execute).not.toHaveBeenCalled();
+    f.frame().rendered!();
+    await saved;
+    expect(f.peek).toHaveBeenCalledTimes(1);
+    expect(f.execute.mock.calls).toEqual([[lease, f.peek.mock.calls[0][1]]]);
+  });
+
+  it("already drawn native SetPt commits without a second preview or another Enter", async () => {
+    const f = makeRenderedPorts();
+    await tick();
+    f.frame().rendered!();
+    await f.tool.finish();
+    expect(f.peek).toHaveBeenCalledTimes(1);
+    expect(f.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps offscreen SetPt usable after a draw opportunity, with no extra inputs", async () => {
+    const f = makeRenderedPorts();
+    const saved = f.tool.finish();
+    await tick();
+    expect(f.execute).not.toHaveBeenCalled();
+    f.frame().frameUnavailable!();
+    await saved;
+    expect(f.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it("Escape during the first viewport opportunity does not write", async () => {
+    const f = makeRenderedPorts();
+    const saved = f.tool.finish();
+    await tick();
+    const stale = f.frame();
+    f.tool.cancel();
+    stale.rendered!();
+    await saved;
+    expect(f.execute).not.toHaveBeenCalled();
   });
 });
