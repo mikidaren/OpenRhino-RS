@@ -1456,9 +1456,9 @@ pub fn create_loft(id: BodyId, sections: &[crate::NurbsCurve], tol: f64) -> R<Br
     loft_with_spacing(id, sections, tol, false)
 }
 
-/// Chord length is unambiguous for corresponding translated open sections:
-/// every point on a section moves by the same vector. The two-section case
-/// uses the existing ruled loft, independent of spacing.
+/// Space compatible open sections by the mean length of corresponding
+/// control-point chords. A translation uses its single displacement exactly.
+/// Two sections use the existing ruled loft, independent of spacing.
 pub fn create_loft_chord_length(
     id: BodyId,
     sections: &[crate::NurbsCurve],
@@ -1577,18 +1577,23 @@ pub(super) fn validate_loft_net(s: &crate::NurbsSurface, t: f64) -> Result<(), B
     Ok(())
 }
 
-fn translated_loft_stations(sections: &[crate::NurbsCurve], tol: f64) -> R<Vec<f64>> {
+fn chord_loft_stations(sections: &[crate::NurbsCurve], tol: f64) -> R<Vec<f64>> {
     let mut stations = vec![0.];
     let mut length = 0.;
     for pair in sections.windows(2) {
         let (a, b) = (&pair[0].control_points, &pair[1].control_points);
         let delta = b[0].pos - a[0].pos;
-        // With a shared basis and weights, every displacement along the
-        // curve is a convex combination of these control displacements.
-        if a.iter().zip(b).any(|(l, r)| !((r.pos - l.pos).distance(delta) <= tol)) {
-            return Err(unsupported("loft", "chord-length sections must be corresponding translations"));
-        }
-        let next = length + delta.x.hypot(delta.y).hypot(delta.z);
+        let norm = |d: Vec3| d.x.hypot(d.y).hypot(d.z);
+        let displacements = || a.iter().zip(b).map(|(l, r)| r.pos - l.pos);
+        let chord = if displacements().all(|d| d.distance(delta) <= tol) {
+            // Retain the exact station calculation for translated sections.
+            norm(delta)
+        } else {
+            // Use the common control basis, not a centroid (which can stay
+            // fixed under rotation), and don't resample either section.
+            displacements().map(|d| norm(d) / a.len() as f64).sum()
+        };
+        let next = length + chord;
         if !next.is_finite() || next <= length {
             return Err(unsupported("loft", "chord-length stations must be distinct"));
         }
@@ -1617,7 +1622,7 @@ fn interpolating_loft(
     }
     let uniform = crate::NurbsSurface::uniform_loft_stations(sections.len());
     let stations = if chord_length {
-        translated_loft_stations(sections, tol)?
+        chord_loft_stations(sections, tol)?
     } else {
         uniform.clone()
     };
