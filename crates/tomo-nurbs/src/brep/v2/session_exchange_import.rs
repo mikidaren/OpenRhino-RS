@@ -164,22 +164,25 @@ impl KernelSessionV2 {
             .collect();
         let mut geo_ids = BTreeMap::new();
         let mut face_ids = BTreeMap::new();
-        for e in entities
-            .iter_mut()
-            .chain(g.objects.iter_mut().filter_map(|o| {
-                if let DocumentGeometryV2::DefinitionEntity { entity } = &mut o.geometry {
-                    Some(entity)
-                } else {
-                    None
-                }
-            }))
-        {
-            let old = e.id();
+        let mut rekey_geometry = |old: EntityIdV2, e: &mut KernelEntityV2| -> Result<()> {
+            let new = ns.geometry();
+            let faces = copy_entity(e, new.clone())?;
+            geo_ids.insert(old.clone(), new);
+            face_ids.insert(old, faces);
+            Ok(())
+        };
+        for entity in entities.iter_mut() {
+            let old = entity.id();
             if taken_geo.contains(&old) || copied_geometry.contains(&old) {
-                let new = ns.geometry();
-                let faces = copy_entity(e, new.clone())?;
-                geo_ids.insert(old.clone(), new);
-                face_ids.insert(old, faces);
+                rekey_geometry(old, entity)?;
+            }
+        }
+        for object in &mut g.objects {
+            if let DocumentGeometryV2::DefinitionEntity { entity } = &mut object.geometry {
+                let old = entity.id();
+                if taken_geo.contains(&old) || copied_geometry.contains(&old) {
+                    rekey_geometry(old, Arc::make_mut(entity))?;
+                }
             }
         }
         // Face painting belongs to the physical copy, not the previously
@@ -381,7 +384,7 @@ mod tests {
             layer: uid(1),
             material: None,
             material_source: DocumentMaterialSourceV2::Parent,
-            geometry: DocumentGeometryV2::DefinitionEntity { entity: panel },
+            geometry: DocumentGeometryV2::DefinitionEntity { entity: panel.into() },
         });
         g.definitions.push(DocumentDefinitionV2 {
             id: uid(30),

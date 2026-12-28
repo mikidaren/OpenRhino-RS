@@ -126,7 +126,7 @@ fn load_checkpoint(raw: &str) -> CliResult<KernelSessionV2> {
         return Err("authored document graph not supported in durable slot v1".into());
     }
     if session
-        .export_checkpoint_json()
+        .export_checkpoint_json_legacy()
         .map_err(|e| e.to_string())?
         != raw
     {
@@ -272,7 +272,7 @@ fn verify_terminal(
     let mut expected = load_checkpoint(&base.checkpoint)?;
     let expected_reply = execute_isolated(&mut expected, r);
     let expected_checkpoint = expected
-        .export_checkpoint_json()
+        .export_checkpoint_json_legacy()
         .map_err(|e| e.to_string())?;
     if expected_checkpoint != t.checkpoint {
         return Err("terminal differs from independently reconstructed canonical journal".into());
@@ -373,7 +373,7 @@ fn verify_terminal(
                             return Err("terminal differs from exact dependent draft".into());
                         }
                     }
-                    if source.export_checkpoint_json().map_err(|e| e.to_string())?
+                    if source.export_checkpoint_json_legacy().map_err(|e| e.to_string())?
                         != base.checkpoint
                     {
                         return Err("verification draft modified base".into());
@@ -493,13 +493,13 @@ fn query(args: &[String], write: bool) -> CliResult<Value> {
     let (checkpoint, outcome) = match output {
         Ok(reply) if reply.revision == b.revision + 1 => (
             session
-                .export_checkpoint_json()
+                .export_checkpoint_json_legacy()
                 .map_err(|e| e.to_string())?,
             Outcome::Committed { reply },
         ),
         Ok(_) => {
             if session
-                .export_checkpoint_json()
+                .export_checkpoint_json_legacy()
                 .map_err(|e| e.to_string())?
                 != b.checkpoint
             {
@@ -514,7 +514,7 @@ fn query(args: &[String], write: bool) -> CliResult<Value> {
         }
         Err(e) => {
             if session
-                .export_checkpoint_json()
+                .export_checkpoint_json_legacy()
                 .map_err(|e| e.to_string())?
                 != b.checkpoint
             {

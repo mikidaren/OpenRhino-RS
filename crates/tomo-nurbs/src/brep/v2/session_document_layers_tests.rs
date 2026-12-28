@@ -266,7 +266,7 @@ fn no_delete_layer_with_model_or_definition_members() {
                     start: tomo_geom::Vec3::zero(),
                     end: tomo_geom::Vec3::unit_x(),
                 },
-            },
+            }.into(),
         },
     });
     let identity = [

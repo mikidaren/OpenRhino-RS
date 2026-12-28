@@ -410,3 +410,36 @@ fn batch_assembly_wire_keeps_shared_geometry_and_cold_history() {
     edit(&mut r, cold, 6, json!({"type":"redo"}));
     assert_same_scene(&read(&mut r, cold, 7), &after);
 }
+
+#[test]
+fn compact_v7_exact_wire_retains_shared_block_and_redo_after_cold_open() {
+    let mut r = KernelDocumentRegistryV2::default();
+    let live = "compact-wire-live";
+    let cold = "compact-wire-cold";
+    assert_eq!(call(&mut r, live, "open", json!({}))["revision"], 0);
+    edit(&mut r, live, 0, doc_edit("initialize", layer(1, None)));
+    edit(&mut r, live, 1, create(20, 1, json!({"type":"box","id":"block-body",
+        "placement":RigidPlacement::try_from(Plane::xy()).unwrap(),"width":1.,"depth":2.,"height":3.})));
+    edit(&mut r, live, 2, create(21, 1, json!({"type":"line","id":"block-line",
+        "start":{"x":4.,"y":2.,"z":0.},"end":{"x":6.,"y":2.,"z":0.}})));
+    edit(&mut r, live, 3, atomic(1));
+    let initial = checkpoint(&mut r, live, 4);
+    assert_eq!(serde_json::from_str::<Value>(&initial).unwrap()["schema"], "tomo.session-history/4");
+    for i in 0..20 {
+        edit(&mut r, live, 4+i, doc_edit("layer", json!([{"kind":"set_visibility","id":uid(1),"visible":i%2==1}])));
+    }
+    let final_view = read(&mut r, live, 24);
+    edit(&mut r, live, 24, json!({"type":"undo"}));
+    let undone = read(&mut r, live, 25);
+    let archive = checkpoint(&mut r, live, 25);
+    let wire: Value = serde_json::from_str(&archive).unwrap();
+    assert_eq!(wire["schema"], "tomo.session-history/7");
+    assert!(wire["snapshots"].as_array().unwrap().iter().any(|v|v["body"].is_object()));
+    assert!(wire["edits"].as_array().unwrap().iter().skip(4).all(|v|v["document"]["instances"].is_null()));
+    assert_eq!(call(&mut r, cold, "stage_open", json!({"archive":archive}))["revision"], 25);
+    assert_eq!(checkpoint(&mut r, cold, 25), archive);
+    assert_eq!(read(&mut r, cold, 25), undone);
+    edit(&mut r, cold, 25, json!({"type":"redo"}));
+    assert_same_scene(&read(&mut r, cold, 26), &final_view);
+    assert_eq!(read(&mut r, cold, 26)["undoDepth"], 24);
+}

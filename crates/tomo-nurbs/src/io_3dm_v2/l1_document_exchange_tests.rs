@@ -170,7 +170,7 @@ fn initial_session() -> KernelSessionV2 {
                 layer: id(2),
                 material: None,
                 material_source: DocumentMaterialSourceV2::Parent,
-                geometry: DocumentGeometryV2::DefinitionEntity { entity: inner },
+                geometry: DocumentGeometryV2::DefinitionEntity { entity: inner.into() },
             },
         ],
         instances: vec![nested, root],

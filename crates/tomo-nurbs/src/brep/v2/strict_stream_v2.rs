@@ -475,7 +475,7 @@ readers!(
     coedge:CoedgeWire=>Coedge,
     edge:EdgeWire=>Edge,
     vertex:VertexWire=>Vertex,
-    body_record:BodyWire=>BrepBodyV2
+    pub(in crate::brep::v2) body_record:BodyWire=>BrepBodyV2
 );
 
 #[derive(Deserialize)]

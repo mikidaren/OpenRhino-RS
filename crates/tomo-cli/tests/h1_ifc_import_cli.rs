@@ -1065,7 +1065,7 @@ fn shared_native_ifc_capacity(count: u64) {
         material: None,
         material_source: DocumentMaterialSourceV2::Layer,
         geometry: DocumentGeometryV2::DefinitionEntity {
-            entity: KernelEntityV2::Body { body },
+            entity: KernelEntityV2::Body { body }.into(),
         },
     };
     let mut instances = Vec::new();

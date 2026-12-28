@@ -315,7 +315,7 @@ fn actual_reused_native_component_definition_and_two_affine_roots() {
         material: None,
         material_source: DocumentMaterialSourceV2::Layer,
         geometry: DocumentGeometryV2::DefinitionEntity {
-            entity: KernelEntityV2::Body { body },
+            entity: KernelEntityV2::Body { body }.into(),
         },
     };
     let def = DocumentDefinitionV2 {

@@ -334,7 +334,7 @@ fn io_3dm_v2_assembly_preserves_guid_byte_order_without_changing_geometry_ids() 
                 assert!(model.iter().any(|e| e == &native_entity));
             }
             DocumentGeometryV2::DefinitionEntity { entity } => {
-                assert_eq!(entity, &native_entity);
+                assert_eq!(entity.as_ref(), &native_entity);
                 assert!(!model.iter().any(|e| e.id() == entity.id()));
             }
         }
@@ -421,12 +421,10 @@ fn io_3dm_v2_assembly_mixed_model_undo_redo_and_cold_open_without_exploding_bloc
             id: block.id.clone()
         }
     );
-    let DocumentGeometryV2::DefinitionEntity {
-        entity: KernelEntityV2::Body { body },
-    } = &member.geometry
-    else {
+    let DocumentGeometryV2::DefinitionEntity { entity } = &member.geometry else {
         panic!("separate exact definition B-Rep")
     };
+    let body = entity.body().expect("separate exact definition B-Rep");
     assert!(!group.members.contains(&member.id));
     assert!(session.entity(&EntityIdV2::from(&body.id)).is_none());
     assert_eq!(measure::measure(body).unwrap().volume, 60.);

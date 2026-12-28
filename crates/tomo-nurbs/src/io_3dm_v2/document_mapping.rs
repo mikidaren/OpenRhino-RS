@@ -218,7 +218,7 @@ pub(super) fn map_native_document(
                 model_entities.push(entity);
                 DocumentGeometryV2::SessionEntity { id }
             } else {
-                DocumentGeometryV2::DefinitionEntity { entity }
+                DocumentGeometryV2::DefinitionEntity { entity: entity.into() }
             };
             objects.push(DocumentObjectV2 {
                 id,

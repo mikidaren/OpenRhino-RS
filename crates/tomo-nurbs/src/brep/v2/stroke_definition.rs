@@ -63,7 +63,7 @@ pub(super) fn apply(
         };
         row.owner = DocumentOwnerV2::Model;
         row.mode = DocumentObjectModeV2::Normal;
-        entities.push(entity.clone());
+        entities.push(entity.as_ref().clone());
         row.geometry = DocumentGeometryV2::SessionEntity { id: entity.id() };
     }
     let original: BTreeSet<_> = scope.objects.iter().map(|o| o.id.clone()).collect();
@@ -88,7 +88,7 @@ pub(super) fn apply(
         leaf.owner = owner.clone();
         leaf.mode = DocumentObjectModeV2::DefinitionMember;
         leaf.geometry = DocumentGeometryV2::DefinitionEntity {
-            entity: draft.entity(id).unwrap().clone(),
+            entity: draft.entities[id].clone(),
         };
         if original.contains(&leaf.id) {
             updated.insert(leaf.id.clone(), leaf);

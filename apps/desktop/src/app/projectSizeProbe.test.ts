@@ -1,5 +1,5 @@
 import {describe,expect,it,vi} from "vitest";
-import {oversizedSessionJson} from "./projectSizeProbe";
+import {fitsProjectUtf8Bytes,oversizedSessionJson} from "./projectSizeProbe";
 
 const family="tomo3d.project.kernel-session/";
 describe("root schema probe before oversized JSON reads",()=>{
@@ -27,4 +27,13 @@ describe("root schema probe before oversized JSON reads",()=>{
     expect(await oversizedSessionJson(file,()=>current)).toBe(false);
     expect(slice).toHaveBeenCalledOnce();
   });
+});
+
+describe("portable project UTF-8 budget",()=>{
+  it.each(["ASCII project", "墙壁/窗", "📐Axé中", "\uDFFF\uD800x", "a\u007f\u0080\u07ff\u0800"])(
+    "admits the exact encoded length and refuses one byte less for %j", text=>{
+      const bytes=new TextEncoder().encode(text).byteLength;
+      expect(fitsProjectUtf8Bytes(text,bytes)).toBe(true);
+      expect(fitsProjectUtf8Bytes(text,bytes-1)).toBe(false);
+    });
 });

@@ -26,7 +26,7 @@ fn revise_definition_members_mixed_cardinality_cold_history() {
         row.owner = DocumentOwnerV2::Definition { id: u(10) };
         row.mode = DocumentObjectModeV2::DefinitionMember;
         row.geometry = DocumentGeometryV2::DefinitionEntity {
-            entity: body(format!("body-{i}"), (i as f64) * 3.),
+            entity: body(format!("body-{i}"), (i as f64) * 3.).into(),
         };
         g.objects.push(row);
     }

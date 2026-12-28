@@ -19,6 +19,36 @@ impl KernelSessionV2 {
         lease: &PreviewLeaseV2,
         persist: impl FnOnce(&str, &KernelReplyV2) -> std::result::Result<(), E>,
     ) -> Result<std::result::Result<KernelReplyV2, E>> {
+        self.commit_preview_with_encoder_at(
+            expected_revision, lease, Self::export_checkpoint_json, persist,
+        )
+    }
+
+    /// Same native transaction and lease semantics, but let a version-pinned
+    /// file carrier choose its supported encoding explicitly. The automatic
+    /// product saver above stays independent of the carrier protocol.
+    pub fn commit_preview_with_carrier_checkpoint_at<E>(
+        &mut self,
+        expected_revision: u64,
+        lease: &PreviewLeaseV2,
+        compact: bool,
+        persist: impl FnOnce(&str, &KernelReplyV2) -> std::result::Result<(), E>,
+    ) -> Result<std::result::Result<KernelReplyV2, E>> {
+        self.commit_preview_with_encoder_at(
+            expected_revision,
+            lease,
+            if compact { Self::export_checkpoint_json_compact } else { Self::export_checkpoint_json_legacy },
+            persist,
+        )
+    }
+
+    fn commit_preview_with_encoder_at<E>(
+        &mut self,
+        expected_revision: u64,
+        lease: &PreviewLeaseV2,
+        encode: fn(&Self) -> Result<String>,
+        persist: impl FnOnce(&str, &KernelReplyV2) -> std::result::Result<(), E>,
+    ) -> Result<std::result::Result<KernelReplyV2, E>> {
         self.check_revision(expected_revision)?;
         let edit = self.match_preview(lease)?.edit.clone();
         let revision = advance(expected_revision)?;
@@ -44,7 +74,7 @@ impl KernelSessionV2 {
             revision,
             output: candidate.commit(edit, revision),
         };
-        let checkpoint = candidate.export_checkpoint_json()?;
+        let checkpoint = encode(&candidate)?;
         if let Err(error) = persist(&checkpoint, &reply) {
             return Ok(Err(error));
         }

@@ -1,6 +1,8 @@
 import {findNativeLayerV2} from "./exactLayerCreationV2";
 import {libraryMetadataFits} from "../api/projectLibraryPort";
-import { MAX_KERNEL_PROJECT_BYTES as MAX_BYTES } from "./projectSizeProbe";
+import {
+  fitsProjectUtf8Bytes, MAX_KERNEL_HISTORY_BYTES, MAX_KERNEL_PROJECT_BYTES, projectByteLimitLabel,
+} from "./projectSizeProbe";
 import {checkKernelSessionProjectKeys} from "../core/exactProjectKeys";
 import {
   deserializeTomo3DProject, serializeTomo3DProjectStrict,
@@ -45,7 +47,14 @@ const record = (v:unknown): v is Record<string,unknown> => v !== null && typeof 
 const own = (v:object,k:string) => Object.prototype.hasOwnProperty.call(v,k);
 const empty = (v:unknown) => Array.isArray(v) && v.length === 0;
 const counter = (v:unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
-const bounded = (text:string) => text.length <= MAX_BYTES && utf8.encode(text).length <= MAX_BYTES;
+const requireProjectSize = (text:string) => {
+  if(!fitsProjectUtf8Bytes(text, MAX_KERNEL_PROJECT_BYTES))
+    throw Error("Rust project file exceeds "+projectByteLimitLabel(MAX_KERNEL_PROJECT_BYTES)+".");
+};
+const requireHistorySize = (archive:string) => {
+  if(!fitsProjectUtf8Bytes(archive, MAX_KERNEL_HISTORY_BYTES))
+    throw Error("Rust checkpoint exceeds "+projectByteLimitLabel(MAX_KERNEL_HISTORY_BYTES)+".");
+};
 const incarnation = (id:string) => typeof id === "string" && id.length > 0 && utf8.encode(id).length <= 256 && !/\p{Cc}/u.test(id);
 
 const envelopeKeys = ["app","schemaVersion","kernelRevision","kernelCheckpoint","projectMetadata"];
@@ -154,7 +163,7 @@ export function nativeLayerMetadataV2<T extends Tomo3DProjectState>(state:T,view
 /** Only framing is parsed. The checkpoint is opaque until Rust accepts it under a new incarnation. */
 export function decodeKernelSessionProjectV2(text:string):Decoded {
   try {
-    if (!bounded(text)) throw Error("Rust project file exceeds 64 MiB.");
+    requireProjectSize(text);
     const raw:unknown=JSON.parse(text);
     if (!record(raw)) return {kind:"legacy"};
     const v2Family = typeof raw.schemaVersion === "string" &&
@@ -170,6 +179,7 @@ export function decodeKernelSessionProjectV2(text:string):Decoded {
         raw.app !== "TOMO3D" || raw.schemaVersion !== KERNEL_SESSION_PROJECT_VERSION_V2 ||
         !counter(raw.kernelRevision) || typeof raw.kernelCheckpoint !== "string" || !raw.kernelCheckpoint.length)
       throw Error("Invalid V2 Rust project archive header.");
+    requireHistorySize(raw.kernelCheckpoint);
     const pendingNativeLayer=externalLayerName(raw.projectMetadata);
     // Framing only: an external label cannot be installed unless finishStage sees it in Rust.
     return {kind:"session",...(pendingNativeLayer===undefined?{}:{pendingNativeLayer}),archive:{app:"TOMO3D",schemaVersion:KERNEL_SESSION_PROJECT_VERSION_V2,
@@ -208,12 +218,13 @@ export async function prepareKernelSessionDownloadV2(
   };
   const saved=await request(port,{op:"checkpoint",documentId,expectedRevision:revision});
   const {archive}=saved.result;
-  if (saved.revision !== revision || typeof archive !== "string" || !archive.length || !bounded(archive))
+  if (saved.revision !== revision || typeof archive !== "string" || !archive.length)
     throw new KernelProjectError("invalidReceipt","Invalid Rust checkpoint receipt.");
   if (!isCurrent()) throw Error("Rust session or project metadata changed during Save.");
+  requireHistorySize(archive);
   const text=JSON.stringify({app:"TOMO3D",schemaVersion:KERNEL_SESSION_PROJECT_VERSION_V2,
     kernelRevision:revision,kernelCheckpoint:archive,projectMetadata:{...projectMetadata,savedAt:new Date().toISOString()}})+"\n";
-  if (!bounded(text)) throw Error("Rust project file exceeds 64 MiB.");
+  requireProjectSize(text);
   return {text,current:isCurrent};
 }
 
