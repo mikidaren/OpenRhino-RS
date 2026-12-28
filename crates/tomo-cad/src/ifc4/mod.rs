@@ -9,7 +9,9 @@ mod import_legacy;
 mod logical_exchange;
 mod native_source;
 pub use logical_exchange::{
-    compose_factorized_logical_exchange, Ifc4FactorManifest, Ifc4LogicalProduct,
+    compose_factorized_logical_exchange, compose_factorized_logical_exchange_with_openings,
+    verify_logical_net_openings, Ifc4FactorManifest, Ifc4LogicalOpening, Ifc4LogicalProduct,
+    LogicalNetOpeningProof,
 };
 mod read_spf;
 pub mod workbench;
