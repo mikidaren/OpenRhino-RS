@@ -2,6 +2,7 @@ import { Calibration } from "./TextureGauge";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { FolderPlus, Pencil, Trash2, Check, Settings2, Ruler } from "lucide-react";
 import type { TrayObjectBrush as Brush } from "../app/sketchUpMaterial";
+import { FinishDetail } from "./FinishDetail";
 import { catalog, categories, filter, members, swatches, toggleMember, type Group, type Item } from "./library";
 import { TextureShelf } from "./TextureShelf";
 import { textureLibrary, type LibraryTexture } from "./textureLibrary";
@@ -218,6 +219,7 @@ export function MaterialLibrary({ zh, choose, apply, disabled, project = [], fav
         colors
       ) : (
         <>
+          {!editing && active?.textureId && <FinishDetail id={active.textureId} zh={zh} />}
           <div className="fl-bar">
             <input
               type="search"

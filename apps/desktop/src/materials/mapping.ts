@@ -2,6 +2,7 @@ import { projection, type PlacedFinish } from "./placement";
 import * as T from "three";
 import { activeTextures, textures, type FinishTexture } from "./textures";
 
+import { bindDetail, shadeDetail } from "./surfaceDetail";
 // Project in model metres. No edits to indexed geometry or kernel face order.
 const cache = new Map<string, T.Texture>();
 // Three reuses the compiled program when the same material is repainted.
@@ -13,6 +14,7 @@ const bindings = new WeakMap<T.MeshStandardMaterial, {
 export function mapSurface(mat: T.MeshStandardMaterial, t: PlacedFinish) {
   mat.userData.tile = t;
   if (typeof document === "undefined") return;
+  bindDetail(mat, t);
   let map = cache.get(t.id);
   if (!map) {
     map = new T.TextureLoader().load(t.url);
@@ -52,6 +54,7 @@ export function mapSurface(mat: T.MeshStandardMaterial, t: PlacedFinish) {
  diffuseColor.rgb*=texture2D(tomoMap,(tomoUV*vec3(plane,1.)).xy).rgb/tomoMean;
  `,
       );
+    shadeDetail(shader, mat);
   };
   mat.customProgramCacheKey = () => "tomo-world-finish";
 }
