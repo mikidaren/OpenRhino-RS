@@ -71,6 +71,29 @@ it("preselected JoinCurves reuses its already visible preview for one Enter",asy
   expect(f.peek).toHaveBeenCalledOnce();
 });
 
+it("JoinCurves commits its native result on the original Enter after an offscreen frame opportunity",async()=>{
+  const f=make({pre:["one","two"]});
+  f.tool.start("JoinCurves","","m",chart);
+  const accepted=f.tool.finish();await tick();
+  expect(f.execute).not.toHaveBeenCalled();
+  f.frame()!.frameUnavailable!();
+  expect(await accepted).toBe(true);
+  expect(f.execute).toHaveBeenCalledOnce();
+  expect(f.execute.mock.calls).toEqual(f.peek.mock.calls);
+  expect(f.report.mock.calls.some(([,message])=>message.includes("bring the preview into view"))).toBe(false);
+});
+
+it("Escape retires a staged offscreen JoinCurves candidate before it can write",async()=>{
+  const f=make({pre:["one","two"]});
+  f.tool.start("JoinCurves","","m",chart);
+  const accepted=f.tool.finish();await tick();
+  const frame=f.frame()!;
+  f.tool.cancel();
+  frame.frameUnavailable!();
+  await accepted;
+  expect(f.execute).not.toHaveBeenCalled();
+});
+
 it("gives pending JoinCurves confirmation priority over repeating the last command",async()=>{
   const f=make({autoDraw:true}),last=resolveCommandInput("JoinCurves",undefined,{authority:"exactV2"})!;
   const repeated=vi.fn(async()=>{}),ignore=()=>{},no=()=>false;
