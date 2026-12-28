@@ -46,7 +46,8 @@ const PAIR_COMMANDS = new Set<string>([
 const BODY_COMMANDS = new Set<ExtraCurveCommandName>(["DupBorder", "DupEdge"]);
 const REPLACE_OR_COPY = new Set<string>(["Match", "Connect", "ChangeDegree", "ProjectToCPlane", "FitCrv", "SimplifyCrv"]);
 export function capturesExactExtraCurveLayerV2(name: string): boolean {
-  return name === "DupBorder" || name === "DupEdge" || REPLACE_OR_COPY.has(name) || PAIR_COMMANDS.has(name);
+  return name === "DupBorder" || name === "DupEdge" || name === "OffsetMultiple" ||
+    REPLACE_OR_COPY.has(name) || PAIR_COMMANDS.has(name);
 }
 
 type Point = [number, number, number];
@@ -146,7 +147,7 @@ function buildOp(s: Draft, seam = s.seam): Record<string, unknown> | undefined {
       return { op: "tween_curves", a: ids[0], b: ids[1], count: s.count };
     case "OffsetMultiple":
       if (!ids.length) return;
-      return { op: "offset_multiple", sources: ids, distance: s.distance, samples: s.samples, both_sides: s.bothSides };
+      return { op: "offset_multiple", sources: ids, distance: s.distance, count: s.count, samples: s.samples, both_sides: s.bothSides };
     case "Crv2View":
       if (ids.length < 2) return;
       return { op: "crv2_view", plan: ids[0], elevation: ids[1], samples: s.samples };
@@ -189,7 +190,7 @@ function estimateCreatedCount(s: Draft): number {
     case "TweenCurves":
       return s.count;
     case "OffsetMultiple":
-      return s.selected.length * (s.bothSides ? 2 : 1);
+      return s.selected.length * s.count * (s.bothSides ? 2 : 1);
     case "Reverse":
     case "CrvSeam":
       return 0;
@@ -233,6 +234,7 @@ function buildOptions(s: Draft): Record<string, string> {
     opts.Count = String(s.count);
   } else if (s.name === "OffsetMultiple") {
     opts.Distance = formatMeasurement(s.distance, 1, s.units);
+    opts.Count = String(s.count);
     opts.BothSides = s.bothSides ? "Yes" : "No";
   } else if (s.name === "Fair") {
     opts.Iterations = String(s.iterations);

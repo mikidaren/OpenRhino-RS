@@ -486,6 +486,48 @@ describe("native staged curve workflow",()=>{
     expect(f.execute).toHaveBeenCalledWith(f.ports.current(),command);
   });
 
+  it.each([
+    [false,0.75,false,4],
+    [true,-0.75,true,16],
+  ] as const)("OffsetMultiple previews its full native batch before one Enter (two sources=%s)",async(twoSources,distance,bothSides,outputs)=>{
+    const {f,peek,creation,tool,frame}=setupResult();
+    peek.mockImplementation(async(lease,command)=>({
+      lease,bodies:[],points:[],curves:Array.from({length:(command.object_ids as string[]).length},(_,i)=>({
+        entityId:`offset_${i+1}`,representation:"line" as const,placement:chart,
+        positions:[[0,i+1,0],[4,i+1,0]] as const,
+      })),
+    }));
+    const selected=twoSources?hits:[hits[0]];
+    tool.start("OffsetMultiple","","mm",chart,undefined,creation);
+    expect(f.getSession()?.options.Count).toBe("3");
+    expect(f.getSession()?.exactTransformPostSelect?.()).toBe(true);
+    for(const hit of selected)tool.pickGroup?.([hit],"replace");
+    expect(f.getSession()?.selectedTargetIds).toEqual(selected.map(h=>h.id));
+    await tick();
+    expect(peek.mock.lastCall![1].op).toMatchObject({op:"offset_multiple",count:3});
+    const initial=frame();
+    expect(tool.text("Count=4")).toBe(true);
+    expect(tool.text(`Distance=${distance*1000}mm`)).toBe(true);
+    expect(tool.text(`BothSides=${bothSides?"Yes":"No"}`)).toBe(true);
+    expect(f.getSession()?.options.Count).toBe("4");
+    const accepted=tool.finish();await tick();
+    const command=peek.mock.lastCall![1];
+    expect(command.layer).toBe(layer);
+    expect(command.op).toEqual({op:"offset_multiple",sources:selected.map(h=>h.id),distance,count:4,samples:32,both_sides:bothSides});
+    const ids=command.object_ids as string[];
+    expect(ids).toHaveLength(outputs);
+    expect(new Set(ids).size).toBe(outputs);
+    expect(ids[0]).toBe(objectId);
+    expect(frame().curves).toHaveLength(outputs);
+    initial.rendered?.();
+    expect(f.execute).not.toHaveBeenCalled();
+    if(bothSides)frame().frameUnavailable?.();
+    else frame().rendered?.();
+    expect(await accepted).toBe(true);
+    expect(f.execute).toHaveBeenCalledOnce();
+    expect(f.execute).toHaveBeenCalledWith(f.ports.current(),command);
+  });
+
   describe.each([
     ["FitCrv",{op:"fit_crv",degree:3}],
     ["SimplifyCrv",{op:"simplify_crv"}],
