@@ -220,6 +220,36 @@ fn exact_iso_curve(surface:&NurbsSurface,along_u:bool,fixed:f64)->R<NurbsCurve> 
     NurbsCurve::new(degree,knots.clone(),controls,false).map_err(|e|invalid("surface",e.to_string()))
 }
 
+fn opposite(orientation: Orientation) -> Orientation {
+    match orientation {
+        Orientation::Forward => Orientation::Reversed,
+        Orientation::Reversed => Orientation::Forward,
+    }
+}
+
+// The directed UV side and its occurrence of the 3D edge reverse together.
+// The master edge (including its knots, orientation and endpoint IDs) stays put.
+fn reverse_natural_line_loop(ring: &mut Loop, coedges: &mut [Coedge]) {
+    ring.coedges.reverse();
+    for coedge in coedges {
+        if let PCurve2D::Line { start, end, .. } = &mut coedge.pcurve {
+            std::mem::swap(start, end);
+            coedge.orientation = opposite(coedge.orientation);
+        }
+    }
+}
+
+fn is_single_natural_line_sheet(body: &BrepBodyV2) -> bool {
+    let ([shell], [face], [ring]) = (body.shells.as_slice(),body.faces.as_slice(),body.loops.as_slice()) else { return false; };
+    let Surface3D::NurbsSurface { surface } = &face.surface else { return false; };
+    shell.kind == ShellKind::Open && face.inner_loops.is_empty()
+        && face.outer_loop.as_ref() == Some(&ring.id)
+        && (face.domain.u.min, face.domain.u.max) == surface.domain_u()
+        && (face.domain.v.min, face.domain.v.max) == surface.domain_v()
+        && ring.coedges.len() == 4 && body.coedges.len() == 4
+        && body.coedges.iter().all(|c| matches!(c.pcurve, PCurve2D::Line { .. }))
+}
+
 /// Shared builder producing a valid topological 4-edge NURBS sheet B-Rep.
 pub fn build_exact_nurbs_sheet_body(
     id: BodyId,
@@ -285,7 +315,7 @@ pub fn build_exact_nurbs_sheet_body(
         mk_edge(e_ids[3].clone(), v_ids[0].clone(), v_ids[3].clone(), iso_w),
     ];
 
-    let coedges = vec![
+    let mut coedges = vec![
         Coedge {
             id: c_ids[0].clone(),
             edge: e_ids[0].clone(),
@@ -316,7 +346,10 @@ pub fn build_exact_nurbs_sheet_body(
         },
     ];
 
-    let loops = vec![Loop { id: loop_id.clone(), coedges: c_ids.to_vec() }];
+    let mut loops = vec![Loop { id: loop_id.clone(), coedges: c_ids.to_vec() }];
+    if reversed {
+        reverse_natural_line_loop(&mut loops[0], &mut coedges);
+    }
     let faces = vec![Face {
         id: face_id.clone(),
         surface: Surface3D::NurbsSurface { surface },
@@ -820,11 +853,13 @@ where
                         "cannot flip a closed solid inward; select an open surface",
                     ));
                 }
+                let natural = is_single_natural_line_sheet(&body);
                 for face in &mut body.faces {
-                    face.orientation = match face.orientation {
-                        Orientation::Forward => Orientation::Reversed,
-                        Orientation::Reversed => Orientation::Forward,
-                    };
+                    face.orientation = opposite(face.orientation);
+                }
+                if natural {
+                    reverse_natural_line_loop(&mut body.loops[0], &mut body.coedges);
+                    super::validate::validate(&body, TOL)?;
                 }
                 updated.push(body);
             }

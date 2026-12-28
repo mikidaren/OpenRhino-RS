@@ -10,6 +10,7 @@ import type { M2Command, M2Ghost, M2PickMode, M2Tool, M2ToolPorts } from "./m2To
 
 import {applyWave5SurfaceTextV2,buildWave5SurfaceOpV2,isBoundaryMoveV2,isWave5SurfaceV2,wave5ComponentV2,wave5OptionsV2,wave5PromptV2,wave5SelectingV2,wave5SurfaceNames,type Wave5SurfaceInputV2} from "./wave5SurfaceInputV2";
 import type {ExactLayerCreationV2} from "./exactLayerCreationV2";
+import {createSplitResultPreviewV2} from "./splitResultPreviewV2";
 
 export type ExtraSurfaceCommandName = typeof wave5SurfaceNames[number]
 
@@ -74,9 +75,10 @@ type Draft = {
   vCount: number;
   degreeU: number;
   degreeV: number;
-  flippedOnce: boolean;
 } & Omit<Wave5SurfaceInputV2,"name">;
 
+const observesFlip = ({name}:Draft) => name==="Dir"||name==="Flip";
+const confirmsFlip = (s:Draft,raw:string) => s.name==="Dir"&&/^_?flip(?:\s*=\s*choose)?$/i.test(raw.trim());
 const wave5 = (s:Draft):Wave5SurfaceInputV2|undefined => isWave5SurfaceV2(s.name) ? s as Draft & Wave5SurfaceInputV2 : undefined;
 const sameHit = (a:EditHit,b:EditHit,name:ExtraSurfaceCommandName)=>a.id===b.id&&(name!=="MoveFace"||a.component?.id===b.component?.id);
 const pairLimited = (name:string)=>name==="MatchSrf"||name==="MergeSrf"||name==="MoveFace";
@@ -192,7 +194,7 @@ function buildOptions(s: Draft): Record<string, string> {
   } else if (s.name === "ExtrudeCrvToPoint") {
     opts.Height = formatMeasurement(s.distance, 1, s.units);
   } else if (s.name === "Dir") {
-    opts.Flip = s.flippedOnce ? "Reversed" : "Normal";
+    opts.Flip = "Choose";
   }
   return opts;
 }
@@ -233,7 +235,6 @@ function applyOptionText(s: Draft, raw: string): boolean {
   const low = t.toLowerCase();
   if (low === "g1") { s.g2 = false; return true; }
   if (low === "g2") { s.g2 = true; return true; }
-  if (low === "flip") { s.flippedOnce = !s.flippedOnce; return true; }
   const kv = /^([a-z]+)\s*=\s*(.+)$/i.exec(t);
   if (kv) {
     const key = kv[1].toLowerCase();
@@ -276,6 +277,9 @@ export function createExactExtraSurfaceToolV2(
 ): M2Tool {
   let d: Draft | undefined;
   let queue: Promise<void> = Promise.resolve();
+  const flipPreview = createSplitResultPreviewV2({observeFrame:true,
+    peek:(lease,command)=>p.peek(lease,command),paint:ghost=>p.paint(ghost),
+  });
 
   const live = (s: Draft) => {
     const l = p.current();
@@ -289,7 +293,7 @@ export function createExactExtraSurfaceToolV2(
     const s = d;
     d = undefined;
     s.sequence++;
-    p.paint(undefined);
+    if(observesFlip(s))flipPreview.clear();else p.paint(undefined);
     if (s.mode && p.session() === s.mode) p.setSession(null);
     if (announce) p.report("info", `${s.name}: cancelled. No geometry changed.`);
     return true;
@@ -324,7 +328,7 @@ export function createExactExtraSurfaceToolV2(
   function syncMode(s: Draft) {
     const current = (): boolean => d === s && p.session() === mode;
     s.hovering=false;
-    const w=wave5(s),pointInput=!w||w.name==="Heightfield"||w.name==="MoveFace"&&w.toPoint&&w.selected.length>0;
+    const w=wave5(s),pointInput=!observesFlip(s)&&(!w||w.name==="Heightfield"||w.name==="MoveFace"&&w.toPoint&&w.selected.length>0);
     const mode: InteractiveSessionState = {
       commandName: s.name,
       stepIndex: s.selected.length + s.points.length,
@@ -335,7 +339,7 @@ export function createExactExtraSurfaceToolV2(
       canFinishWithEnter: isReady(s),
       selectedTargetIds: s.selected.map((h) => h.id),
       exactDocumentCancel: () => { if (current()) cancel(false); },
-      ...(w&&wave5SelectingV2(w)?wave5ComponentV2(w)?{exactComponentPostSelect:current}:{exactTransformPostSelect:current}:{}),
+      ...(observesFlip(s)?{exactTransformPostSelect:current}:w&&wave5SelectingV2(w)?wave5ComponentV2(w)?{exactComponentPostSelect:current}:{exactTransformPostSelect:current}:{}),
       exactCurveConstruction: {
         point: (pt) => {
           if (!current()||!pointInput||s.committing) return;
@@ -349,6 +353,7 @@ export function createExactExtraSurfaceToolV2(
         text: (raw) => {
           if (!current()||s.committing) return;
           if (raw.trim()) {
+            if(confirmsFlip(s,raw)){void commit(s);return;}
             if (applyOptionText(s, raw)) refresh(s);
             else if(w)p.report("info",promptFor(s));
           } else {
@@ -370,6 +375,11 @@ export function createExactExtraSurfaceToolV2(
     const seq = ++s.sequence,mode=s.mode;
     s.preview = undefined;
     const cmd = buildCommand(s,hover);
+    if(observesFlip(s)){
+      if(cmd&&live(s))flipPreview.show(s.lease,cmd,["body"],()=>live(s));
+      else flipPreview.clear();
+      return;
+    }
     if (!cmd || !live(s)) {
       p.paint(undefined);
       return;
@@ -399,12 +409,23 @@ export function createExactExtraSurfaceToolV2(
       return true;
     }
     s.committing = true;
+    const flip = observesFlip(s) ? buildCommand(s) : undefined;
+    if(flip){
+      // Confirm this exact orientation receipt; do not require the user to
+      // change view if a certified result's first paint is offscreen.
+      flipPreview.confirm(s.lease,flip,["body"],()=>live(s));
+      await flipPreview.settled();
+      if(!live(s))return false;
+      const frame=flipPreview.frame();
+      if(frame?.status==="pending")await frame.done;
+      if(frame?.status==="retired"||!live(s))return false;
+    }
     if(wave5(s)){
       await queue;
       if(!live(s)){s.committing=false;return false;}
       if(!s.preview?.ghost){s.committing=false;p.report("info",`${s.name}: ${s.preview?.refusal??"no native preview; adjust the selections or options and try again."}`);return true;}
     }
-    const cmd = s.preview?.cmd ?? buildCommand(s);
+    const cmd = flip ?? s.preview?.cmd ?? buildCommand(s);
     if (!cmd) {
       s.committing=false;
       p.report("info", promptFor(s));
@@ -413,7 +434,7 @@ export function createExactExtraSurfaceToolV2(
     const res = await p.execute(s.lease, cmd).catch(()=>({kind:"rejected",message:"The exact transaction could not be confirmed."} as const));
     if (d === s) {
       d = undefined;
-      p.paint(undefined);
+      if(observesFlip(s))flipPreview.clear();else p.paint(undefined);
       if (s.mode && p.session() === s.mode) p.setSession(null);
     }
     if (res.kind === "published" || res.kind === "committed") {
@@ -472,7 +493,6 @@ export function createExactExtraSurfaceToolV2(
         degreeU: isWave5SurfaceV2(name)?3:1,
         degreeV: isWave5SurfaceV2(name)?3:1,
         continuity:1,average:false,smooth:false,toPoint:false,height:1,heights:[],
-        flippedOnce: false,
       };
       for(const hit of preSelected){
         if(acceptsHit(draft,hit)&&!draft.selected.some(h=>sameHit(h,hit,name))&&(!pairLimited(name)||draft.selected.length<2))draft.selected.push(hit);
@@ -485,6 +505,7 @@ export function createExactExtraSurfaceToolV2(
       }
       d = draft;
       refresh(draft);
+      if(confirmsFlip(draft,init)&&isReady(draft))void commit(draft);
       return true;
     },
     active: () => !!d,
@@ -528,6 +549,7 @@ export function createExactExtraSurfaceToolV2(
     },
     text(raw) {
       if (!d||d.committing) return false;
+      if(confirmsFlip(d,raw)){void commit(d);return true;}
       if (applyOptionText(d, raw)) {
         refresh(d);
         return true;

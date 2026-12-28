@@ -435,6 +435,12 @@ pub(super) fn replace_control_surface(
         }
         result.loops[0].coedges[i] = nc.id.clone();
     }
+    if matches!(face.surface, Surface3D::NurbsSurface { .. }) {
+        // Renaming by natural side must not reorder the original directed ring.
+        result.loops[0].coedges.clone_from(&ring.coedges);
+    } else if face.orientation == Orientation::Reversed {
+        result.loops[0].coedges.reverse();
+    }
     result.loops[0].id = ring_id.clone();
     result.faces[0].outer_loop = Some(ring_id.clone());
     Ok(result)

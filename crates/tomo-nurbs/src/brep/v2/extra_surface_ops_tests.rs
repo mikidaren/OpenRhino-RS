@@ -351,3 +351,77 @@ fn exact_clamped_masters_keep_a_legal_native_f10_u_refinement_valid() {
     curve.control_points[0].weight *= 1.0001;
     assert!(validate(&wrong_weight, t).unwrap_err().to_string().contains("weights differ"));
 }
+
+#[test]
+fn flip_natural_loft_reverses_every_directed_use_without_changing_the_native_master() {
+    use super::{extra_surface_ops::build_exact_nurbs_sheet_body, validate::validate, Orientation, PCurve2D, Surface3D};
+    use tomo_geom::Vec3;
+    let mut session = KernelSessionV2::new("dir-native-loft").unwrap();
+    let id = "dir";
+    let sections = [0., 3.].map(|d| json!({
+        "degree":3, "knots":[0.,0.,0.,0.,1.,1.,1.,1.],
+        "controls":[[0.,d,0.,1.],[1.,1.1+d,0.,0.75],[3.,-0.3+d,0.,1.25],[4.,0.5+d,0.,1.]]
+    }));
+    exec_json(&mut session,json!({"type":"loft_sections","id":id,"sections":sections}));
+    let old = body_of(&session,id);
+    let flip = json!({"type":"extra_surface_op","output_prefix":"flip","op":{"op":"flip_surface","targets":[id]}});
+    exec_json(&mut session,flip.clone());
+    let flipped = body_of(&session,id);
+    validate(&flipped,1e-9).unwrap();
+    assert_eq!(old.id,flipped.id);
+    assert_eq!(old.edges,flipped.edges);
+    assert_eq!(old.vertices,flipped.vertices);
+    assert_eq!(old.shells,flipped.shells);
+    assert_eq!(old.placement,flipped.placement);
+    assert_eq!(old.faces[0].id,flipped.faces[0].id);
+    assert_eq!(old.faces[0].surface,flipped.faces[0].surface);
+    assert_eq!(old.faces[0].domain,flipped.faces[0].domain);
+    assert_eq!(flipped.faces[0].orientation,Orientation::Reversed);
+    assert_eq!(old.loops[0].id,flipped.loops[0].id);
+    assert_eq!(flipped.loops[0].coedges,old.loops[0].coedges.iter().rev().cloned().collect::<Vec<_>>());
+    for (prior,next) in old.coedges.iter().zip(&flipped.coedges) {
+        assert_eq!(prior.id,next.id);
+        assert_eq!(prior.edge,next.edge);
+        assert_ne!(prior.orientation,next.orientation);
+        let PCurve2D::Line { start, end, domain } = prior.pcurve else { panic!() };
+        assert_eq!(next.pcurve,PCurve2D::Line { start:end, end:start, domain });
+    }
+    let winding = |body: &BrepBodyV2| {
+        let out = tessellate(body,0.001).unwrap();
+        assert_eq!(out.edge_segment_ids.iter().collect::<std::collections::BTreeSet<_>>().len(),4);
+        let mesh=out.mesh;
+        mesh.indices.chunks_exact(3).map(|tri| {
+            let [a,b,c] = [tri[0],tri[1],tri[2]].map(|i| Vec3::from_f32(mesh.positions[i as usize]));
+            (b-a).cross(c-a).z
+        }).sum::<f64>()
+    };
+    let a=winding(&old);let b=winding(&flipped);
+    assert!(a>0. && b<0. && (a+b).abs()<1e-8);
+    let Surface3D::NurbsSurface{surface}=&old.faces[0].surface else { panic!() };
+    let mut rebuilt=build_exact_nurbs_sheet_body(old.id.clone(),surface.clone(),true).unwrap();
+    rebuilt.shells[0].id=old.shells[0].id.clone();
+    // A rebuilt reversed native natural sheet must pass the strict certificate,
+    // not just the ordinary special constructor marker's display branch.
+    validate(&rebuilt,1e-9).unwrap();
+    assert!(winding(&rebuilt)<0.);
+    let mut broken=flipped.clone();
+    let PCurve2D::Line{end,..}=&mut broken.coedges[0].pcurve else { panic!() };
+    end[0]=0.03;
+    assert!(validate(&broken,1e-9).is_err());
+
+    let mut cold=KernelSessionV2::import_checkpoint_json("dir-cold",&session.export_checkpoint_json().unwrap()).unwrap();
+    assert_eq!(body_of(&cold,id),flipped);
+    exec_json(&mut cold,json!({"type":"undo"}));assert_eq!(body_of(&cold,id),old);
+    exec_json(&mut cold,json!({"type":"redo"}));assert_eq!(body_of(&cold,id),flipped);
+    exec_json(&mut cold,json!({"type":"control_edit","edits":[{"target":{"entity":id,"face":"patch"},
+        "action":{"operation":"insert","direction":"u","parameter":0.5}}]}));
+    let refined=body_of(&cold,id);
+    validate(&refined,1e-9).unwrap();
+    assert_eq!(refined.faces[0].orientation,Orientation::Reversed);
+    assert_eq!(refined.loops,flipped.loops);
+    assert!(winding(&refined)<0.);
+    let Surface3D::NurbsSurface { surface }=&refined.faces[0].surface else { panic!() };
+    assert_eq!((surface.num_u,surface.num_v),(5,2));
+    exec_json(&mut cold,json!({"type":"undo"}));assert_eq!(body_of(&cold,id),flipped);
+    exec_json(&mut cold,flip);assert_eq!(body_of(&cold,id),old);
+}
