@@ -42,7 +42,11 @@ const GH_SLIDER_GUID = "57da07bd-ecab-415d-9d86-af36d7073abc";
 const GH_NUMBER_PARAM_GUID = "3e8ca6be-fda8-4aaf-b5c0-3c54c8bb7312";
 const GH_RANGE_GUID = "9445ca40-cc73-4861-a455-146308676855";
 const GH_PANEL_GUID = "59e0b89a-e487-49f8-bab8-b5bab16be14c";
-const GH_UNIT_Z_GUID = "9103c240-a6a9-4223-9b42-dbd19bf38e2b";
+const GH_UNIT_VECTOR_AXES = new Map<string, "x" | "y" | "z">([
+  ["79f9fbb3-8f1d-4d9a-88a9-f7961b1012cd", "x"],
+  ["d3d195ea-2d59-4ffa-90b1-8b7ff3369f69", "y"],
+  ["9103c240-a6a9-4223-9b42-dbd19bf38e2b", "z"],
+]);
 const GH_SPHERE_GUID = "dabc854d-f50e-408a-b001-d043c7de151d";
 
 /** Structurally identical to BlueprintCanvas' BlueprintCommentGroup. */
@@ -1214,7 +1218,7 @@ function chooseKind(
   upstream?: GhUpstreamLiteralResolver,
 ): { kind: string; mapped: boolean; reason?: string } {
   const component = obj.componentGuid.toLowerCase();
-  if (component === GH_UNIT_Z_GUID) return { kind: "math.make_vec3", mapped: true };
+  if (GH_UNIT_VECTOR_AXES.has(component)) return { kind: "math.make_vec3", mapped: true };
   if (component === GH_RANGE_GUID) return { kind: "list.range", mapped: true };
   if (component === GH_PANEL_GUID) return { kind: GH_UNMAPPED_KIND, mapped: false };
   if (component === GH_NUMBER_PARAM_GUID) return {
@@ -2146,10 +2150,11 @@ function ghNumberConsumerType(
   const pin = spec.inputs.find(input => input.id === pinId);
   if (!pin) return;
   const keys = [normKey(param.name), normKey(param.nickName)];
+  const unitAxis = component && GH_UNIT_VECTOR_AXES.get(component);
   const mapped =
     matchPinByParam([pin], param) ||
     keys.some(key => TRANSFORM_TARGET_PINS[spec.kind]?.[key] === pinId) ||
-    (component === GH_UNIT_Z_GUID && spec.kind === "math.make_vec3" && pinId === "z" && nativeUnitZInput(param)) ||
+    (unitAxis === pinId && spec.kind === "math.make_vec3" && nativeUnitVectorFactor(param)) ||
     // Stock List Length names its only input List/L, not "values".
     (component === "1817fd29-20ae-4503-b542-f0fb651e67d7" && spec.kind === "list.length" &&
       pinId === "values" && keys.some(key => key === "list" || key === "l"));
@@ -2301,7 +2306,7 @@ function nativeRangeInput(param: GhParamInfo | undefined, index?: number): "doma
   return undefined;
 }
 
-function nativeUnitZInput(param: GhParamInfo | undefined, index?: number): boolean {
+function nativeUnitVectorFactor(param: GhParamInfo | undefined, index?: number): boolean {
   return param
     ? [normKey(param.name), normKey(param.nickName)].some(name => name === "factor" || name === "f")
     : index === undefined || index === 0;
@@ -2657,14 +2662,14 @@ function buildGraphFromRoot(
     const baseTree = base && ghPersistentData(base.element);
     const multiBase = baseTree && ghDataHasMultipleValues(baseTree) ? baseTree : undefined;
 
-    const unitZ = component === GH_UNIT_Z_GUID;
-    const factor = unitZ ? pinListsFor(obj).inputs.find(param => nativeUnitZInput(param)) : undefined;
+    const unitAxis = GH_UNIT_VECTOR_AXES.get(component);
+    const factor = unitAxis ? pinListsFor(obj).inputs.find(param => nativeUnitVectorFactor(param)) : undefined;
     const factorTree = factor && ghPersistentData(factor.element);
     const factorRaw = factor && paramScalarText(factor);
-    const z = ghSingleNumber(factorRaw);
+    const factorValue = ghSingleNumber(factorRaw);
     const multiFactor = !!factorTree && ghDataHasMultipleValues(factorTree);
-    const unsupportedFactor = unitZ && !hasLiveInput(obj, nativeUnitZInput) &&
-      (multiFactor || ((factorTree || factorRaw !== undefined) && z === undefined));
+    const unsupportedFactor = unitAxis && !hasLiveInput(obj, nativeUnitVectorFactor) &&
+      (multiFactor || ((factorTree || factorRaw !== undefined) && factorValue === undefined));
     const transformPorts = TRANSFORM_TARGET_PINS[selected.kind];
     const unmappedNumberInput = transformPorts && (incoming.get(obj) ?? []).some(wire => {
       const source = wire.sourceGuid.toLowerCase();
@@ -2686,7 +2691,7 @@ function buildGraphFromRoot(
       : multiBase && !liveBase
       ? "Multiple Grasshopper Sphere Base values are not yet supported for exact preview or Bake. Original branches were kept; no single sphere was substituted"
       : unsupportedFactor
-        ? "Grasshopper Unit Z requires one numeric Factor for exact evaluation. The authored values were kept"
+        ? `Grasshopper ${readableGhLabel(obj)} requires one numeric Factor for exact evaluation. The authored values were kept`
         : selected.kind === "nurbs.loft"
           ? nativeLoftUnsupported(obj, incoming, objectByGuid, paramOwnerByGuid, specByKind, upstreamLiterals)
           : undefined;
@@ -2707,13 +2712,13 @@ function buildGraphFromRoot(
     if (guidKey) nodeIdByGuid.set(guidKey, nodeId);
 
     const spec = mapped ? specByKind.get(kind) : undefined;
-    const params = mapped ? unitZ ? {} : buildMappedParams(obj, kind, spec) : buildUnmappedParams(obj);
+    const params = mapped ? unitAxis ? {} : buildMappedParams(obj, kind, spec) : buildUnmappedParams(obj);
     if (liveBase) delete params.center;
-    if (unitZ && mapped && !multiFactor) {
-      if (z !== undefined) params.z = fv(z);
-      else if (!factorTree && factorRaw === undefined) params.z = fv(1);
+    if (unitAxis && mapped && !multiFactor) {
+      if (factorValue !== undefined) params[unitAxis] = fv(factorValue);
+      else if (!factorTree && factorRaw === undefined) params[unitAxis] = fv(1);
     }
-    if (factorTree && (multiFactor || z === undefined)) {
+    if (factorTree && (multiFactor || factorValue === undefined)) {
       delete params.factor;
       params.gh_factor_persistent = sv(JSON.stringify(factorTree));
     }
@@ -2894,8 +2899,9 @@ function buildGraphFromRoot(
     if (spec) {
       const inputs = spec.inputs.filter((p) => p.pin_type !== "Exec");
       if (targetComponent === GH_SPHERE_GUID && kind === "solid.sphere") return nativeSphereInput(targetParam, targetIndex);
-      if (targetComponent === GH_UNIT_Z_GUID && kind === "math.make_vec3") {
-        return nativeUnitZInput(targetParam, targetIndex) ? "z" : undefined;
+      const axis = targetComponent && GH_UNIT_VECTOR_AXES.get(targetComponent);
+      if (axis && kind === "math.make_vec3") {
+        return nativeUnitVectorFactor(targetParam, targetIndex) ? axis : undefined;
       }
       if (kind === "nurbs.loft") return nativeLoftInput(targetParam, targetIndex) === "curves" ? "curves" : undefined;
       if (kind === "list.range") return nativeRangeInput(targetParam, targetIndex) === "count" ? "count" : undefined;
@@ -3052,7 +3058,7 @@ function buildGraphFromRoot(
       // Keep the authored source visible. Dropping an input that needs
       // conversion would otherwise fall back to a guessed value.
       const retained = (targetComponent === GH_SPHERE_GUID && toSpec?.kind === "solid.sphere") ||
-        (targetComponent === GH_UNIT_Z_GUID && toSpec?.kind === "math.make_vec3");
+        (GH_UNIT_VECTOR_AXES.has(targetComponent ?? "") && toSpec?.kind === "math.make_vec3");
       warnings.push(
         `${retained ? "Preserved" : "Skipped"} Grasshopper wire ${sourceNodeId}.${fromPin} (${fromType}) -> ${targetNodeId}.${toPin} (${toType}): incompatible pin types.`,
       );
