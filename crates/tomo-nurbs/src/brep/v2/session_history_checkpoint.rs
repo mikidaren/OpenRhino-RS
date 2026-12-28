@@ -70,15 +70,17 @@ use super::*;
         Option::deserialize(d)
     }
 
+    // Use the same named serde schema for owned replay and borrowed export.
+    // Export does not duplicate the document graph retained by each history edit.
     #[derive(Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Archive {
+    #[serde(deny_unknown_fields, bound(deserialize = "G: Deserialize<'de>"))]
+    struct Archive<G = DocumentGraphV2> {
         schema: String,
         revision: u64,
         /// Chronological edit count applied to produce the current scene.
         cursor: usize,
         snapshots: Vec<Named<Snapshot>>,
-        edits: Vec<Named<Edit>>,
+        edits: Vec<Named<Edit<G>>>,
         current: Vec<usize>,
         /// Canonical indexed positions; even stripping one of several proof
         /// payloads must not silently fall through to legacy graph rules.
@@ -124,8 +126,8 @@ use super::*;
     }
 
     #[derive(Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Edit {
+    #[serde(deny_unknown_fields, bound(deserialize = "G: Deserialize<'de>"))]
+    struct Edit<G = DocumentGraphV2> {
         records: Vec<Named<Delta>>,
         #[serde(deserialize_with = "read_evolution")]
         evolution: Option<TopologyEvolution>,
@@ -134,7 +136,7 @@ use super::*;
             skip_serializing_if = "Option::is_none",
             deserialize_with = "present_document"
         )]
-        document: Option<Named<DocumentGraphV2>>,
+        document: Option<Named<G>>,
         // Tagged extension within /4: unchanged wrapper dispatches this
         // schema to the canonical reader. Old imports omit the marker.
         #[serde(default, skip_serializing_if = "is_false", deserialize_with="present_true")]
@@ -153,9 +155,9 @@ use super::*;
         Named::deserialize(d).map(Some)
     }
 
-    fn present_document<'de, D: Deserializer<'de>>(
+    fn present_document<'de, D: Deserializer<'de>, G: Deserialize<'de>>(
         d: D,
-    ) -> std::result::Result<Option<Named<DocumentGraphV2>>, D::Error> {
+    ) -> std::result::Result<Option<Named<G>>, D::Error> {
         Named::deserialize(d).map(Some)
     }
 
@@ -485,7 +487,7 @@ use super::*;
                 edits.push(Named(Edit {
                     records,
                     evolution: edit.authored_evolution.clone(),
-                    document: edit.document.as_deref().map(|doc| Named(doc.graph().clone())),
+                    document: edit.document.as_deref().map(|doc| Named(doc.graph())),
                     document_mutation: edit.document_mutation,
                     document_batch: edit.document_batch,
                     exchange_group_import: !edit.document_mutation && edit.document.as_ref().is_some_and(|g| session_document::graph_has_nested_groups(g.graph())),
@@ -919,3 +921,41 @@ use super::*;
             Ok(session)
         }
     }
+
+#[cfg(test)]
+mod borrowed_document_archive_tests {
+    use super::*;
+    use crate::brep::v2::session_document::{
+        AuthoredLayerCreateV2, AuthoredPrimitiveV2, DocumentEditV2, DocumentIdV2,
+        DocumentLayerV2,
+    };
+
+    #[test]
+    fn borrowed_graph_export_is_byte_equal_to_owned_archive_serialization() {
+        let mut session = KernelSessionV2::new("borrowed-checkpoint").unwrap();
+        let id = |n| DocumentIdV2(format!("a129503a-44af-4f59-a724-{n:012x}"));
+        let layer = DocumentLayerV2 {
+            id: id(1), name: "Survey".into(), parent: None, material: None,
+            color: [0;4], plot_color:[0;4], plot_weight_mm:0.,
+            visible:true, locked:false, expanded:true,
+        };
+        session.execute(KernelCommandV2::DocumentEdit{edit:DocumentEditV2::Initialize(layer)}).unwrap();
+        for n in 0..3 {
+            session.execute(KernelCommandV2::DocumentEdit{
+                edit:DocumentEditV2::CreateOnLayer(AuthoredLayerCreateV2{
+                    layer:id(1),object_id:id(n+2),
+                    geometry:AuthoredPrimitiveV2::Point{id:EntityIdV2(format!("datum-{n}")),
+                        point:Vec3::new(n as f64,0.,0.)},
+                }),
+            }).unwrap();
+        }
+        session.execute(KernelCommandV2::Undo{}).unwrap();
+        let bytes=session.export_checkpoint_json().unwrap();
+        let owned:Named<Archive<DocumentGraphV2>>=serde_json::from_str(&bytes).unwrap();
+        assert_eq!(serde_json::to_string(&owned).unwrap(),bytes);
+        let cold=KernelSessionV2::import_checkpoint_json("borrowed-cold",&bytes).unwrap();
+        assert_eq!(cold.history_depths(),session.history_depths());
+        assert_eq!(cold.document_graph(),session.document_graph());
+        assert_eq!(cold.export_checkpoint_json().unwrap(),bytes);
+    }
+}

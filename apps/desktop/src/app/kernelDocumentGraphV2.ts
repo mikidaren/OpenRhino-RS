@@ -24,7 +24,7 @@ export type KernelDocumentGraphDisplayV2 =
       objects:readonly ObjectRow[];instances:readonly Instance[];definitionViews:readonly DefinitionView[]}>;
 
 // Match the native session_v2_document_graph display receipt budgets.
-const INVALID="invalidDocumentGraphProjection", ROW_LIMIT=8192, VIEW_LIMIT=4096;
+const INVALID="invalidDocumentGraphProjection", ROW_LIMIT=32768, LINK_LIMIT=131072, SOURCE_OMISSION_LIMIT=4096, VIEW_LIMIT=4096;
 const rec=(x:unknown):x is Row=>x!==null&&typeof x==="object"&&!Array.isArray(x);
 const check=(b:unknown):void=>{if(!b)throw Error(INVALID);};
 const frozen=Object.freeze;
@@ -50,7 +50,7 @@ function matrix(x:unknown):Matrix {
   return frozen([a,b,c,d]);
 }
 const named=(x:Row):Named=>({id:id(x.id),name:text(x.name)});
-const members=(x:Row)=>list(x.members,id);
+const members=(x:Row)=>list(x.members,id,LINK_LIMIT);
 function metadata(x:Row):Metadata {
   const o=row(x.owner);
   const owner:Owner=o.kind==="model"&&Object.keys(o).length===1?frozen({kind:"model"}):
@@ -86,7 +86,7 @@ export function readKernelDocumentGraphV2(input:unknown):KernelDocumentGraphDisp
     check(g.status==="ready");
     const unitSystem=uint(g.unitSystem,0xffffffff),metresPerUnit=num(g.metresPerUnit);
     check(metresPerUnit>0);
-    const sourceOmissions=list(g.sourceOmissions,v=>{const x=row(v);return frozen({type_code:uint(x.type_code,0xffffffff),byte_length:uint(x.byte_length)});});
+    const sourceOmissions=list(g.sourceOmissions,v=>{const x=row(v);return frozen({type_code:uint(x.type_code,0xffffffff),byte_length:uint(x.byte_length)});},SOURCE_OMISSION_LIMIT);
     const layers=list(g.layers,v=>{const x=row(v);return frozen({...named(x),parent:nullable(x.parent),material:nullable(x.material),
       color:color(x.color),plot_color:color(x.plot_color),plot_weight_mm:num(x.plot_weight_mm),visible:bool(x.visible),locked:bool(x.locked),expanded:bool(x.expanded)});});
     const materials=list(g.materials,v=>{const x=row(v);return frozen({...named(x),
@@ -105,8 +105,8 @@ export function readKernelDocumentGraphV2(input:unknown):KernelDocumentGraphDisp
     const instances=list(g.instances,v=>{const x=row(v);return frozen({...metadata(x),definition:id(x.definition),
       native_transform:matrix(x.native_transform),metre_transform:matrix(x.metre_transform)});});
     const definitionViews=list(g.definitionViews,v=>{const x=row(v);return frozen({objectId:id(x.objectId),definitionId:id(x.definitionId),view:row(x.view)});},VIEW_LIMIT);
-    check([sourceOmissions,layers,materials,groups,definitions,objects,instances].reduce((n,a)=>n+a.length,0)+
-      [...groups,...definitions].reduce((n,x)=>n+x.members.length,0)<=ROW_LIMIT);
+    check([layers,materials,groups,definitions,objects,instances].reduce((n,a)=>n+a.length,0)<=ROW_LIMIT);
+    check([...groups,...definitions].reduce((n,x)=>n+x.members.length,0)<=LINK_LIMIT);
     const layerIndex=index(layers),materialIndex=index(materials),definitionIndex=index(definitions),objectIndex=index(objects),instanceIndex=index(instances);
     const groupIndex=index(groups), all=index([...objects,...instances]);
     index([...layers,...materials,...groups,...definitions,...objects,...instances]);

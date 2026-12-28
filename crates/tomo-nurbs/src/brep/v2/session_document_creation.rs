@@ -10,7 +10,7 @@ use crate::brep::v2::{
 use crate::{ControlPoint, NurbsCurve};
 use serde::de::{Error, SeqAccess};
 
-const MAX_OBJECTS: usize = 4096;
+const MAX_OBJECTS: usize = MAX_AUTHORED_MODEL_ROOTS;
 const MAX_SEGMENTS: usize = 256;
 const MAX_HOLES: usize = 32;
 const MAX_SECTIONS: usize = 8;

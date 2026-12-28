@@ -53,7 +53,7 @@ pub enum BlockEditV2 {
     /// allocated or retired and no intermediate graph enters history.
     EditDefinitionGeometries {
         definition: DocumentIdV2,
-        #[serde(deserialize_with = "named_ids")]
+        #[serde(deserialize_with = "occurrence_witness_ids")]
         expected_instances: Vec<DocumentIdV2>,
         #[serde(deserialize_with = "named_rows")]
         members: Vec<BlockGeometryReplacementV2>,
@@ -67,7 +67,7 @@ pub enum BlockEditV2 {
     /// Symmetric edit of one explicitly bound wall in every direct instance.
     SetWallThickness {
         binding: DefinitionWallThicknessBindingV1,
-        #[serde(deserialize_with = "named_ids")]
+        #[serde(deserialize_with = "occurrence_witness_ids")]
         expected_instances: Vec<DocumentIdV2>,
         new_thickness_mm: i64,
     },
@@ -162,10 +162,16 @@ fn is_initial_identity(matrix: &[[f64; 4]; 4]) -> bool {
     })
 }
 fn named_ids<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<DocumentIdV2>, D::Error> {
+    bounded_ids::<D, MAX_BLOCK_EDIT>(d)
+}
+fn occurrence_witness_ids<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<DocumentIdV2>, D::Error> {
+    bounded_ids::<D, MAX_OCCURRENCE_WITNESSES>(d)
+}
+fn bounded_ids<'de, D: Deserializer<'de>, const LIMIT: usize>(d: D) -> std::result::Result<Vec<DocumentIdV2>, D::Error> {
     // IDs are transparent strings, not named DTO rows.
     use serde::de::{Error, SeqAccess, Visitor};
-    struct Ids;
-    impl<'de> Visitor<'de> for Ids {
+    struct Ids<const LIMIT: usize>;
+    impl<'de, const LIMIT: usize> Visitor<'de> for Ids<LIMIT> {
         type Value = Vec<DocumentIdV2>;
         fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str("bounded document ID list")
@@ -176,7 +182,7 @@ fn named_ids<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<Documen
         ) -> std::result::Result<Self::Value, A::Error> {
             let mut out = Vec::new();
             while let Some(v) = a.next_element()? {
-                if out.len() == MAX_BLOCK_EDIT {
+                if out.len() == LIMIT {
                     return Err(A::Error::custom("block member budget"));
                 }
                 out.push(v);
@@ -184,7 +190,7 @@ fn named_ids<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<Documen
             Ok(out)
         }
     }
-    d.deserialize_seq(Ids)
+    d.deserialize_seq(Ids::<LIMIT>)
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -237,7 +243,7 @@ pub struct BlockGeometryReplacementV2 {
 #[serde(deny_unknown_fields)]
 pub struct BlockDefinitionGeometryEditV2 {
     pub definition: DocumentIdV2,
-    #[serde(deserialize_with = "named_ids")]
+    #[serde(deserialize_with = "occurrence_witness_ids")]
     pub expected_instances: Vec<DocumentIdV2>,
     #[serde(deserialize_with = "named_rows")]
     pub members: Vec<BlockGeometryReplacementV2>,
@@ -253,7 +259,7 @@ pub struct BlockDefinitionReplacementV2 {
     pub expected_members: Vec<DocumentIdV2>,
     /// All instance rows affected through this definition, including enclosing
     /// instance rows for nested definitions, not just one representative root.
-    #[serde(deserialize_with = "named_ids")]
+    #[serde(deserialize_with = "occurrence_witness_ids")]
     pub expected_instances: Vec<DocumentIdV2>,
     #[serde(deserialize_with = "named_rows")]
     pub edits: Vec<BlockSourceReplacementV2>,
@@ -276,6 +282,9 @@ pub(super) struct BlockGeometryDelta {
     pub added: Vec<(EntityIdV2, KernelEntityV2)>,
 }
 const MAX_BLOCK_EDIT: usize = 4096;
+// Every graph occurrence may need to be witnessed without copying or
+// replacing its geometry. Actual member edits keep MAX_BLOCK_EDIT.
+const MAX_OCCURRENCE_WITNESSES: usize = MAX_ROWS;
 fn refuse(s: &str) -> KernelSessionErrorV2 {
     BrepV2Error::UnsupportedGeometry {
         operation: "block edit",

@@ -353,7 +353,8 @@ fn batch_assembly_wire_keeps_shared_geometry_and_cold_history() {
     );
     let source = read(&mut r, doc, 4);
     let before = checkpoint(&mut r, doc, 4);
-    let instances: Vec<_> = (0..1000)
+    let count = std::env::var("TOMO_BLOCK_ASSEMBLY_COUNT").ok().map(|n|n.parse::<u32>().unwrap()).unwrap_or(1000);
+    let instances: Vec<_> = (0..count)
         .map(|i| {
             let mut instance = first_identity(1);
             instance["id"] = json!(uid(1000 + i));
@@ -368,8 +369,8 @@ fn batch_assembly_wire_keeps_shared_geometry_and_cold_history() {
     let groups: Vec<_> = (0..10)
         .map(|i| {
             json!({
-                "id":uid(5000+i),"name":format!("Bay {i}"),
-                "members":(i..1000).step_by(10).map(|n|uid(1000+n)).collect::<Vec<_>>()
+                "id":uid(50000+i),"name":format!("Bay {i}"),
+                "members":(i..count).step_by(10).map(|n|uid(1000+n)).collect::<Vec<_>>()
             })
         })
         .collect();
@@ -381,7 +382,7 @@ fn batch_assembly_wire_keeps_shared_geometry_and_cold_history() {
         }),
     );
     let mut bad = assembly.clone();
-    bad["edit"]["edit"]["groups"][9]["members"][0] = json!(uid(8999));
+    bad["edit"]["edit"]["groups"][9]["members"][0] = json!(uid(99999));
     assert_eq!(execute(&mut r, doc, 4, bad)["ok"], false);
     assert_eq!(checkpoint(&mut r, doc, 4), before);
     edit(&mut r, doc, 4, assembly);
