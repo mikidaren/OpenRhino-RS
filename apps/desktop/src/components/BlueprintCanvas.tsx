@@ -711,10 +711,12 @@ export interface WirePinEndpoint {
   nodeKind?: string | null;
 }
 
-/** Only transforms that preserve a single Curve on both runtimes can
- * bridge Curve and Geometry. Lists and mesh-only operations stay strict. */
+/** Native Move accepts a list only on its offset. Curve/Geometry
+ * crossover is limited to curve-preserving transforms. */
 export function pinsCompatibleForWire(a: WirePinEndpoint, b: WirePinEndpoint): boolean {
   if (pinsCompatible(a.pinType, b.pinType)) return true;
+  const item = a.pinType === "Vec3List" ? b : b.pinType === "Vec3List" ? a : undefined;
+  if (item?.pinType === "Vec3" && item.nodeKind === "transform.move" && item.pinId === "offset") return true;
   const curveGeometryPair =
     (a.pinType === "Curve" && b.pinType === "Geometry") ||
     (a.pinType === "Geometry" && b.pinType === "Curve");
