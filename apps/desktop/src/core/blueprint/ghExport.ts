@@ -58,6 +58,8 @@ const GH_NUMBER = { name: "Number", nickname: "Num", guid: "3e8ca6be-fda8-4aaf-b
 // Stock Pt is a standalone parameter, not the three-input Point component.
 const GH_POINT = { name: "Point", nickname: "Pt", guid: "fbac3e32-f100-4292-8692-77240a42fd1a" };
 const isNumberParameter = (kind: string) => kind === "input.float_literal" || kind === "input.float_list";
+const GH_SLIDER = { name: "Number Slider", nickname: "Slider", guid: "57da07bd-ecab-415d-9d86-af36d7073abc" };
+const isSliderParameter = (kind: string) => kind === "input.float_slider" || kind === "input.int_slider";
 
 // Stock port names and order from GH_IO's Construct/Deconstruct Domain
 // and Range records. Each component output owns one GUID, also on fan-out.
@@ -134,8 +136,8 @@ function planPoint(node: NodeInstance, active: ReadonlySet<string>): PointExport
 
 export const TOMO3D_TO_GH_COMPONENT: Readonly<Record<string, { name: string; nickname: string; guid: string }>> =
   Object.freeze({
-    "input.float_slider": ghComponent("Number Slider", "Slider"),
-    "input.int_slider": ghComponent("Number Slider", "Slider"),
+    "input.float_slider": GH_SLIDER,
+    "input.int_slider": GH_SLIDER,
     "input.float_literal": GH_NUMBER,
     "input.float_list": GH_NUMBER,
     "math.construct_domain": { name: "Construct Domain", nickname: "Dom", guid: "d1a28e95-cf96-4936-bf34-8bf142d731bf" },
@@ -204,7 +206,7 @@ function pinNumber(value: PinValue | undefined, fallback: number, kind: "Float" 
   if (value?.kind === "Float" || value?.kind === "Int") {
     const numeric = value.value;
     if (value.kind !== kind || !Number.isFinite(numeric)) return fallback;
-    if (kind === "Int" && (!Number.isInteger(numeric) || numeric < -2147483648 || numeric > 2147483647)) return fallback;
+    if (kind === "Int" && !Number.isInteger(numeric)) return fallback;
     return numeric;
   }
   // Preserve the old conversion for untagged legacy values and missing pins.
@@ -234,18 +236,29 @@ function stringItem(name: string, value: string): string {
 // Node chunk builders
 // ---------------------------------------------------------------------------
 
-function buildSliderChunk(node: NodeInstance): string {
-  const isInt = node.kind === "input.int_slider";
-  const typeName = isInt ? "gh_int32" : "gh_double";
-  // GH_IO.GH_Types.gh_double is 6 (Int remains gh_int32, code 3).
-  const typeCode = isInt ? 3 : 6;
-  const kind = isInt ? "Int" : "Float";
-  const value = pinNumber(node.params["value"], 0, kind);
-  const min = pinNumber(node.params["min"], 0, kind);
-  const max = pinNumber(node.params["max"], 1, kind);
+function sliderState(node: NodeInstance) {
+  const kind = node.kind === "input.int_slider" ? "Int" : "Float";
+  // The fresh Canvas slider has no stored limits and starts at 0..100.
+  const value = pinNumber(node.params.value, 0, kind);
+  const lower = pinNumber(node.params.min, 0, kind);
+  const upper = pinNumber(node.params.max, lower + 100, kind);
+  const usableUpper = upper > lower ? upper : lower + 100;
+  // Editing limits in Canvas can leave the current value outside them.
+  // Widen only the exported range rather than moving driven geometry.
+  return {
+    kind, value, min: Math.min(lower, value), max: Math.max(usableUpper, value),
+    expanded: value < lower || value > usableUpper,
+  };
+}
+
+function buildSliderChunk({ kind, value, min, max }: ReturnType<typeof sliderState>): string {
   const item = (name: string, amount: number): string =>
-    `<item name="${name}" type_name="${typeName}" type_code="${typeCode}">${amount}</item>`;
-  return `<chunk name="Slider"><items count="3">${item("Value", value)}${item("Min", min)}${item("Max", max)}</items></chunk>`;
+    `<item name="${name}" type_name="gh_double" type_code="6">${numberText(amount)}</item>`;
+  // Real GH_IO stores values as doubles and the slider accuracy in Interval
+  // (GH_SliderAccuracy Float=0, Integer=1), independently of the value.
+  return `<chunk name="Slider"><items count="7">${countItem("Digits", 3)}${countItem("GripDisplay", 1)}` +
+    `${countItem("Interval", kind === "Int" ? 1 : 0)}${item("Max", max)}${item("Min", min)}` +
+    `${countItem("SnapCount", 0)}${item("Value", value)}</items></chunk>`;
 }
 
 // Reuse the path on an imported editable branch; its current values may have
@@ -425,6 +438,7 @@ function buildNodeChunk(
   const outgoing = wires.filter((wire) => wire.from_node === node.id);
   const incoming = wires.filter((wire) => wire.to_node === node.id);
   const unit = point?.unit;
+  const slider = isSliderParameter(node.kind) ? sliderState(node) : undefined;
   const component = unit ?? (point && !point.unresolved && !point.standalone
     ? CONSTRUCT_POINT : componentFor(point?.unresolved ? "gh.unmapped" : node.kind));
   const stock: StockPorts | undefined = unit
@@ -434,11 +448,12 @@ function buildNodeChunk(
   const chunks: string[] = [
     `<chunk name="Attributes"><items count="1"><item name="Pivot" type_name="gh_drawing_pointf" type_code="31"><X>${x}</X><Y>${y}</Y></item></items></chunk>`,
   ];
-  if (node.kind === "input.float_slider" || node.kind === "input.int_slider") chunks.push(buildSliderChunk(node));
-
-  // Stock standalone Number and Point parameters use the Container's
-  // InstanceGuid for all fan-out wires; neither has param_output records.
-  if (isNumberParameter(node.kind)) chunks.push(buildNumberParameterChunk(node));
+  // Stock standalone parameters use the Container InstanceGuid for fan-out.
+  if (slider) {
+    // Older TOMO3D readers infer mode from SliderType, not stock Interval.
+    literals.push(countItem("SourceCount", 0), stringItem("SliderType", slider.kind === "Int" ? "Integer" : "Float"));
+    chunks.push(buildSliderChunk(slider));
+  } else if (isNumberParameter(node.kind)) chunks.push(buildNumberParameterChunk(node));
   else if (point?.standalone) {
     literals.push(countItem("SourceCount", 0));
     chunks.push(stockPersistent(point.standalone, "Coordinate"));
@@ -465,7 +480,7 @@ function buildNodeChunk(
       `<chunk name="param_output" index="${wireIndex}"><items count="2">${guidItem("InstanceGuid", paramGuid(wire.id, "out"))}${stringItem("Name", wire.from_pin)}</items></chunk>`,
     );
   });
-  if (!stock) incoming.forEach((wire, wireIndex) => {
+  if (!stock && !slider) incoming.forEach((wire, wireIndex) => {
     chunks.push(
       `<chunk name="param_input" index="${wireIndex}"><items count="3">${guidItem("InstanceGuid", paramGuid(wire.id, "in"))}${stringItem("Name", wire.to_pin)}${guidItem("Source", sourceGuid(wire))}</items></chunk>`,
     );
@@ -475,7 +490,7 @@ function buildNodeChunk(
     `<chunk name="Object" index="${index}">` +
     `<items count="2">${guidItem("GUID", component.guid)}${stringItem("Name", component.name)}</items>` +
     `<chunks count="1"><chunk name="Container">` +
-    `<items count="${3 + literals.length}">${guidItem("InstanceGuid", instanceGuid)}${stringItem("Name", component.name)}${stringItem("NickName", stock && !unit && !CURVE_PORTS.has(node.kind) ? node.label || component.nickname : component.nickname)}${literals.join("")}</items>` +
+    `<items count="${3 + literals.length}">${guidItem("InstanceGuid", instanceGuid)}${stringItem("Name", component.name)}${stringItem("NickName", slider || (stock && !unit && !CURVE_PORTS.has(node.kind)) ? node.label || component.nickname : component.nickname)}${literals.join("")}</items>` +
     `<chunks count="${chunks.length}">${chunks.join("")}</chunks>` +
     `</chunk></chunks>` +
     `</chunk>`
@@ -508,7 +523,7 @@ export function exportBlueprintToGhx(
   const sourceGuid = (wire: BlueprintGraph["wires"][number]) => {
     const kind = kinds.get(wire.from_node) ?? "";
     const point = points.get(wire.from_node);
-    if (isNumberParameter(kind) || point?.standalone) return deterministicGuid(`node:${wire.from_node}`);
+    if (isNumberParameter(kind) || isSliderParameter(kind) || point?.standalone) return deterministicGuid(`node:${wire.from_node}`);
     const ports = point ? point.unresolved ? undefined : POINT_PORTS : CURVE_PORTS.get(kind) ?? DOMAIN_PORTS.get(kind);
     if (ports?.outputs.some(port => port[0] === wire.from_pin))
       return stockPortGuid(wire.from_node, kind, wire.from_pin, "output");
@@ -581,6 +596,9 @@ export function ghxCurveNotice(graph: BlueprintGraph, zh: boolean): string | nul
   if (graph.nodes.some(node => node.kind === "solid.box" || node.kind === "solid.sphere" || node.kind === "transform.move")) notices.push(zh
     ? "TOMO3D 可重读 Box 尺寸和中心、Sphere 半径/中心/分段数及 Move 位移。GHX 不包含所有参数，尚未验证 Rhino/Grasshopper 原生兼容性。请保留 .orbp 以保存完整蓝图。"
     : "TOMO3D can reopen Box dimensions and center, Sphere radius, center and segments, and Move offsets. GHX does not preserve all parameters, and Rhino/Grasshopper compatibility has not been verified. Keep an .orbp to preserve the full blueprint.");
+  if (graph.nodes.some(node => isSliderParameter(node.kind) && sliderState(node).expanded)) notices.push(zh
+    ? "滑块当前值越过设定范围时，GHX 会扩展导出范围来保留当前值和几何；原范围请保存在 .orbp。"
+    : "GHX widens slider limits when needed to keep the current value and geometry. Keep an .orbp to preserve the original limits.");
   if (graph.nodes.some(node => isNumberParameter(node.kind) || node.kind === "input.int_literal")) notices.push(zh
     ? "GHX 保留 Number 和 Number List 的值。单个值若未接入可识别的输入，重读时可能只保留原始数据；尚不支持整数常量往返，也未验证 Rhino/Grasshopper 原生兼容性。请保留 .orbp。"
     : "GHX keeps Number and Number List values. A single value without a recognized input connection may reopen as raw data; Integer literals do not round-trip. Rhino/Grasshopper compatibility has not been verified. Keep an .orbp.");
