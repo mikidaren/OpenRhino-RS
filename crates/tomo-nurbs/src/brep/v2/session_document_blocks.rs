@@ -9,6 +9,9 @@ use tomo_geom::{Plane, Vec3};
 #[path = "session_document_block_respace.rs"]
 mod respace;
 pub use respace::DefinitionAxisV2;
+#[path = "session_document_wall_parameters.rs"]
+mod wall_parameters;
+pub use wall_parameters::{DefinitionWallThicknessBindingV1, DefinitionWallThicknessStateV1};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
@@ -60,6 +63,13 @@ pub enum BlockEditV2 {
     EditDefinitionsGeometries {
         #[serde(deserialize_with = "named_rows")]
         definitions: Vec<BlockDefinitionGeometryEditV2>,
+    },
+    /// Symmetric edit of one explicitly bound wall in every direct instance.
+    SetWallThickness {
+        binding: DefinitionWallThicknessBindingV1,
+        #[serde(deserialize_with = "named_ids")]
+        expected_instances: Vec<DocumentIdV2>,
+        new_thickness_mm: i64,
     },
     /// Replace one existing closed body member with explicit fresh exact bodies.
     /// All occurrences keep their definition; no material or placement is inferred.
@@ -578,6 +588,9 @@ pub(super) fn prepare_block_edit(
         }
         BlockEditV2::EditDefinitionsGeometries { definitions } => {
             edit_geometries::stage_many(session, &mut candidate, definitions)?;
+        }
+        BlockEditV2::SetWallThickness { binding, expected_instances, new_thickness_mm } => {
+            wall_parameters::stage(session, &mut candidate, binding, expected_instances, new_thickness_mm)?;
         }
         BlockEditV2::ReplaceDefinitionMembers {
             definition,
