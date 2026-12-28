@@ -1500,8 +1500,21 @@ fn control_curve(
 // positive U progress in x, positive V progress in y, and disjoint cones
 // (slope_u * slope_v < 1). Convex combinations preserve both cones.
 // The full surface is then one-to-one: projected U- and V-displacements
-// cannot cancel unless both were zero. Restricted to non-rational nets.
-pub(super) fn validate_loft_net(s: &crate::NurbsSurface, t: f64) -> Result<(), BrepV2Error> {
+// cannot cancel unless both were zero.
+pub(super) fn validate_loft_net(s: &crate::NurbsSurface, t: f64) -> R<()> {
+    validate_loft_cones(s, t, false)
+}
+
+pub(super) fn validate_rational_loft_net(s: &crate::NurbsSurface, t: f64) -> R<()> {
+    // The existing affine-Y certificate also covers shapes whose control
+    // differences need not fit the more general two-cone projection.
+    if validate_affine_rational_loft(s, t).is_ok() {
+        return Ok(());
+    }
+    validate_loft_cones(s, t, true)
+}
+
+fn validate_loft_cones(s: &crate::NurbsSurface, t: f64, rational: bool) -> R<()> {
     const OP: &str = "loft";
     tol_check(t)?;
     if s.num_u.checked_mul(s.num_v) != Some(s.control_points.len())
@@ -1511,13 +1524,37 @@ pub(super) fn validate_loft_net(s: &crate::NurbsSurface, t: f64) -> Result<(), B
         || s.degree_v == 0
         || s.control_points
             .iter()
-            .any(|cp| cp.weight != 1. || !finite(cp.pos))
+            .any(|cp| (!rational && cp.weight != 1.) || !finite(cp.pos))
     {
-        return Err(unsupported(
-            OP,
-            "requires a finite nonrational tensor-product control net",
-        ));
+        let reason = if rational {
+            "requires a finite compatible tensor-product control net"
+        } else {
+            "requires a finite nonrational tensor-product control net"
+        };
+        return Err(unsupported(OP, reason));
     }
+    let weight_condition = if rational {
+        if s.degree_u != s.num_u - 1 {
+            return Err(unsupported(OP, "requires a single rational Bézier section span"));
+        }
+        let (mut lo, mut hi) = (f64::INFINITY, 0f64);
+        for column in s.control_points.chunks_exact(s.num_v) {
+            let w = column[0].weight;
+            if !w.is_finite() || w <= 0. || column.iter().any(|p| p.weight != w) {
+                return Err(unsupported(OP, "requires common positive section weights"));
+            }
+            lo = lo.min(w);
+            hi = hi.max(w);
+        }
+        // At each fixed V, adjacent U differences of the rational Bézier
+        // control rows lie in the U cone. The derivative numerator is a
+        // nonnegative sum of forward pairs (B_j/B_i increases for j>i).
+        // At fixed U the denominator is constant in V, so the standard
+        // B-spline derivative is a positive combination of V differences.
+        hi / lo
+    } else {
+        1.
+    };
     for (n, p, knots) in [
         (s.num_u, s.degree_u, &s.knots_u),
         (s.num_v, s.degree_v, &s.knots_v),
@@ -1550,7 +1587,9 @@ pub(super) fn validate_loft_net(s: &crate::NurbsSurface, t: f64) -> Result<(), B
     for i in 0..s.num_u {
         for j in 0..s.num_v {
             let p = at(i, j);
-            if !finite(p) || maxabs(p) * 128. * f64::EPSILON >= t {
+            if !finite(p) || !weight_condition.is_finite()
+                || weight_condition * maxabs(p) * 128. * f64::EPSILON >= t
+            {
                 return Err(unstable("loft control net exceeds requested precision"));
             }
             if i + 1 < s.num_u {
@@ -1627,10 +1666,12 @@ fn interpolating_loft(
         uniform.clone()
     };
     if first.control_points.iter().any(|p| p.weight != 1.) {
-        if stations != uniform {
-            return Err(unsupported(OP, "weighted loft certificate requires evenly spaced stations"));
+        if stations == uniform {
+            if let Ok(original) = weighted_interpolating_loft(id.clone(), sections, tol) {
+                return Ok(original);
+            }
         }
-        return weighted_interpolating_loft(id, sections, tol);
+        return weighted_loft_at_stations(id, sections, &stations, tol);
     }
     if first.domain() != (0., 1.) {
         return Err(unsupported(
@@ -1745,6 +1786,13 @@ fn exact_add(a: f64, b: f64) -> Option<f64> {
 const LOFT_QUADRATIC: [f64; 6] = [0., 0., 0., 1., 1., 1.];
 
 pub(super) fn validate_three_station_rational_loft(s: &crate::NurbsSurface, t: f64) -> R<()> {
+    if (s.degree_u, s.num_u, s.degree_v, s.num_v) != (2, 3, 2, 3) {
+        return Err(unsupported("loft", "requires a biquadratic rational patch"));
+    }
+    validate_rational_loft_net(s, t)
+}
+
+fn validate_affine_rational_loft(s: &crate::NurbsSurface, t: f64) -> R<()> {
     const OP: &str = "loft";
     tol_check(t)?;
     let fail = || unsupported(OP, "requires a regular 3-station rational graph");
@@ -1829,7 +1877,7 @@ fn weighted_interpolating_loft(
     }
     let surface =
         crate::NurbsSurface::new(2, 2, a.knots.clone(), LOFT_QUADRATIC.to_vec(), 3, 3, net)?;
-    validate_three_station_rational_loft(&surface, t)?;
+    validate_affine_rational_loft(&surface, t)?;
     let left = crate::brep::surface_v_curve(&surface, 0);
     let right = crate::brep::surface_v_curve(&surface, 2);
     let bounds = [
@@ -1853,6 +1901,59 @@ fn weighted_interpolating_loft(
             nurbs(left),
         ],
         t,
+    )
+}
+
+fn weighted_loft_at_stations(
+    id: BodyId,
+    sections: &[crate::NurbsCurve],
+    stations: &[f64],
+    tol: f64,
+) -> R<BrepBodyV2> {
+    const OP: &str = "loft";
+    let first = &sections[0];
+    let last = &sections[sections.len() - 1];
+    // Common U weights factor out of each V collocation column. Solve
+    // ordinary control positions in V, then attach the exact authored w_i.
+    // This also avoids dividing the solve's tolerance by a weight scale.
+    let mut positions = sections.to_vec();
+    for curve in &mut positions {
+        for cp in &mut curve.control_points {
+            cp.weight = 1.;
+        }
+    }
+    let mut surface = crate::NurbsSurface::loft_at_stations(&positions, stations)
+        .ok_or_else(|| unsupported(OP, "rational loft interpolation solve failed"))?;
+    for (i, row) in surface.control_points.chunks_exact_mut(surface.num_v).enumerate() {
+        row[0].pos = first.control_points[i].pos;
+        row[surface.num_v - 1].pos = last.control_points[i].pos;
+        let column = control_curve(
+            surface.degree_v,
+            &surface.knots_v,
+            row.iter().map(|p| crate::ControlPoint::new(p.pos, 1.)).collect(),
+        )?;
+        // An error bound on every U coefficient bounds the whole section
+        // because its normalized positive rational basis is a partition of unity.
+        for (section, &v) in sections.iter().zip(stations) {
+            if !(column.evaluate(v).distance(section.control_points[i].pos) <= tol) {
+                return Err(unsupported(OP, "interpolator missed a rational section coefficient"));
+            }
+        }
+        for p in row {
+            p.weight = first.control_points[i].weight;
+        }
+    }
+    validate_rational_loft_net(&surface, tol)?;
+    let left = crate::brep::surface_v_curve(&surface, 0);
+    let right = crate::brep::surface_v_curve(&surface, surface.num_u - 1);
+    let (u0, u1) = first.domain();
+    patch(
+        id,
+        Surface3D::NurbsSurface { surface },
+        SurfaceDomain { u: range(u0, u1), v: range(0., 1.) },
+        [first.start_point(), first.end_point(), last.end_point(), last.start_point()],
+        [nurbs(first.clone()), nurbs(right), nurbs(last.clone()), nurbs(left)],
+        tol,
     )
 }
 
