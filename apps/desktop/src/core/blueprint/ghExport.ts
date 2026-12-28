@@ -110,14 +110,21 @@ const BINARY_ARITHMETIC = new Map([
   ["math.sub", { name: "Subtraction", nickname: "A-B", guid: "2c56ab33-c7cc-4129-886c-d5856b714010" }],
   ["math.mul", { name: "Multiplication", nickname: "A×B", guid: "b8963bb1-aa57-476e-a20e-ed6cf635a49c" }],
   ["math.div", { name: "Division", nickname: "A/B", guid: "9c85271f-89fa-4e9f-9f4a-d75802120ccc" }],
+  ["math.pow", { name: "Power", nickname: "Pow", guid: "78fed580-851b-46fe-af2f-6519a9d378e0" }],
 ]);
 const isBinaryArithmetic = (kind: string) => BINARY_ARITHMETIC.has(kind);
 const ARITHMETIC_PORTS: StockPorts = {
   inputs: [["a", "A", "A"], ["b", "B", "B"]],
   outputs: [["result", "Result", "R"]],
 };
+// Keep the stock A/B socket names and order. Descriptive nicknames also
+// let the existing reader recognize live Number sources by their real pins.
+const POWER_PORTS: StockPorts = {
+  inputs: [["base", "A", "Base"], ["exp", "B", "Exponent"]],
+  outputs: ARITHMETIC_PORTS.outputs,
+};
 const stockPortsFor = (kind: string) =>
-  kind === "solid.pipe" ? PIPE_PORTS
+  kind === "solid.pipe" ? PIPE_PORTS : kind === "math.pow" ? POWER_PORTS
     : isBinaryArithmetic(kind) ? ARITHMETIC_PORTS : CURVE_PORTS.get(kind) ?? DOMAIN_PORTS.get(kind);
 
 const UNIT_COMPONENTS = [
@@ -168,7 +175,6 @@ export const TOMO3D_TO_GH_COMPONENT: Readonly<Record<string, { name: string; nic
     "input.vec3": GH_POINT,
     "math.add": ghComponent("Addition", "A+B"),
     ...Object.fromEntries(BINARY_ARITHMETIC),
-    "math.pow": ghComponent("Power", "Pow"),
     "math.sin_cos": ghComponent("Sine", "Sin"),
     "math.remap": ghComponent("Remap Numbers", "Remap"),
     "math.clamp": ghComponent("Clamp", "Clamp"),
@@ -498,7 +504,8 @@ function buildNodeChunk(
     stock.inputs.forEach((port, i) => {
       const sources = incoming.filter(wire => wire.to_pin === port[0]).map(sourceGuid);
       const arithmeticDefault: PinValue | undefined = isBinaryArithmetic(node.kind)
-        ? { kind: "Float", value: node.kind === "math.mul" || (node.kind === "math.div" && port[0] === "b") ? 1 : 0 }
+        ? { kind: "Float", value: node.kind === "math.pow" ? 2
+          : node.kind === "math.mul" || (node.kind === "math.div" && port[0] === "b") ? 1 : 0 }
         : undefined;
       chunks.push(buildStockPort(node, "input", port, i, sources,
         CURVE_DEFAULTS[node.kind]?.[port[0]] ?? arithmeticDefault ?? fallback));
@@ -521,7 +528,7 @@ function buildNodeChunk(
     );
   });
 
-  const nickname = slider || (stock && !unit && stock !== PIPE_PORTS && !CURVE_PORTS.has(node.kind))
+  const nickname = slider || (stock && !unit && stock !== PIPE_PORTS && stock !== POWER_PORTS && !CURVE_PORTS.has(node.kind))
     ? node.label || component.nickname : component.nickname;
   return (
     `<chunk name="Object" index="${index}">` +
