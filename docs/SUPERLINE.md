@@ -266,7 +266,7 @@ to specify a parallel projection axis, then the two ends of the line.
 The first pair creates no geometry. The command uses the closest
 candidate by perpendicular depth of its first piece's midpoint.
 It retains all clipped pieces on that sheet or one cylinder branch.
-It does not join consecutive wall panels or draw through both skins.
+On the same cylindrical body, follow touching endpoints from that branch across panel seams, sort along the stroke and join the supported spans as one clamped NURBS curve.
 
 - On a 6 × 3.6 m bilinear canopy, use a plan circle centred at (3,1.8)
   with radius 0.9. Set the axis from (0,0,0) to (0.3,0.15,-1).
@@ -278,15 +278,38 @@ It does not join consecutive wall panels or draw through both skins.
   Draw (0.25,-8,4.2) to (1.1,-8,5.4) onto the near panel.
 
 The Rust spline_trimmed_sheet constructor accepts oriented UV line,
-arc and positive-weight NURBS spans through degree 16 on a unit-domain
-bilinear height patch with affine XY and equal weights. Trim edits use
+arc and positive-weight NURBS spans through degree 16 on a regular unit-domain
+single-span tensor patch with a certified injective chart. Trim edits use
 homogeneous subdivision. Only display uses a tessellated rim. Cuts
 require transverse, paired crossings. Direction creates curves.
 SplitFace still uses local Z. Cylinder projection requires a rectangular
 UV panel. Plane projection supports single-face sheets.
 
+### SlopeSplit and multi-panel Direction
+
+Pick SuperLine → SlopeSplit (斜投分面). The first pair specifies the
+projection axis. The second pair specifies the finite source line.
+The first pair creates no objects. A short stroke cannot divide a sheet.
+One committed operation replaces the original and creates its neighbours
+on the same layer. Each has its own object ID and retained trims.
+
+On the canopy use (0,0,0), (0.3,0.15,-1), (-1,1.8,6), (7,1.8,6).
+The native regression uses a bicubic loft with variable plan width,
+a twist and a rational inner loop. The bilinear case uses a rational
+section directly. Higher orders require a monotone homogeneous section
+in one UV coordinate. Cubic UV pieces are subdivided until every lifted
+control point is within 1e-9 m of the projection plane. The retained
+3D curve is composed from the patch and its corresponding UV span.
+This bounds plane residual, not Hausdorff distance near a tangency.
+
+On the 5.4 m cylindrical facade use Direction, (0,0,0), (0,1,0),
+(-4,-8,2.2), (4,-8,9.4). Select the resulting curve as a single object.
+It follows vertical and horizontal seams. One undo removes the whole
+curve. On the default light layer shaded edges and curves use separate
+contrasting colours. Explicit finishes keep their authored colours.
+
 ### Remaining coverage
 
-Oblique projected trims on cylinders, non-affine XY projection, high-order curved supports with spline rims, oblique direct splitting, tangencies and coincident cuts, general cross-shell attachments, nested component editing,
+Oblique projected trims on cylinders, non-affine local Z shortcuts, multi-knot supports, folded or multi-branch sections, cross-body wall projection, tangencies and coincident cuts, general cross-shell attachments, nested component editing,
 deletion beyond simple inserts, cross-body material conflicts, complex folds and sustained
 large-model frame rate remain open.
