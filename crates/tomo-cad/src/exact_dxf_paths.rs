@@ -317,6 +317,15 @@ pub(super) fn wide_polyline_source(f: &[Field], scale: f64) -> R<(RawWidePolylin
     },path))
 }
 
+/// Simple legacy 2D POLYLINE: the parent plane elevation is authoritative,
+/// while its physically ordered VERTEX records supply planar coordinates.
+pub(super) fn legacy_2d_path(
+    f:&[Field], vertices:&[([f64;3],f64)], scale:f64, closed:bool,
+)->R<ExactDxfPath>{
+    let vertices=vertices.iter().map(|(p,b)|Vertex{x:p[0],y:p[1],b:*b}).collect();
+    path_from_vertices(vertices,closed,Basis::new(f,scale,opt(f,30,0.)?)?,None)
+}
+
 struct Cursor<'a> {
     f: &'a [Field],
     i: usize,
