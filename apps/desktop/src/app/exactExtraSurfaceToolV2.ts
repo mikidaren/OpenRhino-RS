@@ -8,7 +8,11 @@ import type { KernelDisplayPlacementV2, KernelReadProjectionV2 } from "./kernelR
 import type { EditHit } from "./orderedExactEditV2";
 import type { M2Command, M2Ghost, M2PickMode, M2Tool, M2ToolPorts } from "./m2ToolPortsV2";
 
-export type ExtraSurfaceCommandName =
+import {applyWave5SurfaceTextV2,buildWave5SurfaceOpV2,isBoundaryMoveV2,isWave5SurfaceV2,wave5ComponentV2,wave5OptionsV2,wave5PromptV2,wave5SelectingV2,wave5SurfaceNames,type Wave5SurfaceInputV2} from "./wave5SurfaceInputV2";
+import type {ExactLayerCreationV2} from "./exactLayerCreationV2";
+
+export type ExtraSurfaceCommandName = typeof wave5SurfaceNames[number]
+
   | "NetworkSrf"
   | "Patch"
   | "BlendSrf"
@@ -25,6 +29,7 @@ export type ExtraSurfaceCommandName =
   | "CreateSolid";
 
 const EXTRA_SURFACE_NAMES = new Set<string>([
+  ...wave5SurfaceNames,
   "NetworkSrf", "Patch", "BlendSrf", "FilletSrf", "Flip", "Dir", "UnrollSrf",
   "CutPlane", "PlaneThroughPt", "SrfPtGrid",
   "ExtrudeCrvTapered", "ExtrudeCrvToPoint", "ExtrudeCrvAlongCrv", "CreateSolid",
@@ -47,13 +52,16 @@ type Draft = {
   chart: KernelDisplayPlacementV2;
   units: MeasurementUnit;
   authorized?: () => boolean;
+  creation?: ExactLayerCreationV2;
   selected: EditHit[];
   points: [number, number, number][];
   prefix: string;
+  objectId?:string;
   mode?: InteractiveSessionState;
   sequence: number;
-  preview?: { cmd: M2Command; ghost?: M2Ghost };
+  preview?: { cmd: M2Command; ghost?: M2Ghost; refusal?:string };
   committing: boolean;
+  hovering?:boolean;
   // Options
   g2: boolean;
   bulge: number;
@@ -67,7 +75,11 @@ type Draft = {
   degreeU: number;
   degreeV: number;
   flippedOnce: boolean;
-};
+} & Omit<Wave5SurfaceInputV2,"name">;
+
+const wave5 = (s:Draft):Wave5SurfaceInputV2|undefined => isWave5SurfaceV2(s.name) ? s as Draft & Wave5SurfaceInputV2 : undefined;
+const sameHit = (a:EditHit,b:EditHit,name:ExtraSurfaceCommandName)=>a.id===b.id&&(name!=="MoveFace"||a.component?.id===b.component?.id);
+const pairLimited = (name:string)=>name==="MatchSrf"||name==="MergeSrf"||name==="MoveFace";
 
 function makeUuidList(count: number): string[] {
   const out: string[] = [];
@@ -159,6 +171,7 @@ function buildOp(s: Draft): Record<string, unknown> | undefined {
 }
 
 function buildOptions(s: Draft): Record<string, string> {
+  const w=wave5(s);if(w)return {...wave5OptionsV2(w),...(wave5SelectingV2(w)?{__selecting:"Yes"}:{})};
   const opts: Record<string, string> = {};
   if (s.name === "BlendSrf") {
     opts.Continuity = s.g2 ? "G2" : "G1";
@@ -185,6 +198,7 @@ function buildOptions(s: Draft): Record<string, string> {
 }
 
 function isReady(s: Draft): boolean {
+  const w=wave5(s);if(w)return !!buildWave5SurfaceOpV2(w);
   if (POINT_COMMANDS.has(s.name)) return true;
   if (s.name === "BlendSrf" || s.name === "FilletSrf" || s.name === "CreateSolid" || s.name === "NetworkSrf" || s.name === "ExtrudeCrvAlongCrv") {
     return s.selected.length >= 2;
@@ -193,6 +207,7 @@ function isReady(s: Draft): boolean {
 }
 
 function promptFor(s: Draft): string {
+  const w=wave5(s);if(w)return wave5PromptV2(w);
   if (s.name === "Dir") {
     return s.selected.length
       ? `Dir: ${s.selected.length} surface selected — click Flip or press Enter to flip normals`
@@ -212,6 +227,7 @@ function promptFor(s: Draft): string {
 }
 
 function applyOptionText(s: Draft, raw: string): boolean {
+  const w=wave5(s);if(w)return applyWave5SurfaceTextV2(w,raw);
   const t = raw.trim().replace(/^_+/, "");
   if (!t) return false;
   const low = t.toLowerCase();
@@ -265,7 +281,7 @@ export function createExactExtraSurfaceToolV2(
     const l = p.current();
     const mode = p.session();
     return d === s && !!l && l.documentId === s.lease.documentId && l.revision === s.lease.revision &&
-      s.authorized?.() !== false && (s.mode ? mode === s.mode : !mode) && s.selected.every((h) => h.owns());
+      s.authorized?.() !== false && s.creation?.current() !== false && (s.mode ? mode === s.mode : !mode) && s.selected.every((h) => h.owns());
   };
 
   function cancel(announce = true): boolean {
@@ -279,9 +295,15 @@ export function createExactExtraSurfaceToolV2(
     return true;
   }
 
-  function buildCommand(s: Draft): M2Command | undefined {
-    const op = buildOp(s);
+  function buildCommand(s: Draft,hover?:[number,number,number]): M2Command | undefined {
+    const w=wave5(s);
+    const op = w?buildWave5SurfaceOpV2(w,hover):buildOp(s);
     if (!op) return;
+    if(w){
+      const output=s.creation?.surfaceOutput;
+      const replacement=w.name==="MergeSrf"&&read()?.documentGraph?.status==="ready"?s.objectId:undefined;
+      return {type:"extra_surface_op",output_prefix:s.prefix,op,...(output?{layer:output.layer,object_ids:[output.objectId]}:replacement?{object_ids:[replacement]}:{})};
+    }
     const view = read();
     const layer = view?.documentGraph?.status === "ready"
       ? view.documentGraph.layers.find((l) => l.visible && !l.locked)?.id
@@ -301,6 +323,8 @@ export function createExactExtraSurfaceToolV2(
 
   function syncMode(s: Draft) {
     const current = (): boolean => d === s && p.session() === mode;
+    s.hovering=false;
+    const w=wave5(s),pointInput=!w||w.name==="Heightfield"||w.name==="MoveFace"&&w.toPoint&&w.selected.length>0;
     const mode: InteractiveSessionState = {
       commandName: s.name,
       stepIndex: s.selected.length + s.points.length,
@@ -311,17 +335,22 @@ export function createExactExtraSurfaceToolV2(
       canFinishWithEnter: isReady(s),
       selectedTargetIds: s.selected.map((h) => h.id),
       exactDocumentCancel: () => { if (current()) cancel(false); },
+      ...(w&&wave5SelectingV2(w)?wave5ComponentV2(w)?{exactComponentPostSelect:current}:{exactTransformPostSelect:current}:{}),
       exactCurveConstruction: {
         point: (pt) => {
-          if (!current()) return;
-          s.points.push(pt);
+          if (!current()||!pointInput||s.committing) return;
+          if(w?.name==="Heightfield")s.points=s.points.length?[s.points[0],pt]:[pt];
+          else if(w?.name==="MoveFace")s.points=[pt];
+          else s.points.push(pt);
           refresh(s);
         },
+        ...(w&&pointInput?{hover:(pt:[number,number,number])=>{if(current()&&!s.committing&&!isReady(s)&&(w.name==="MoveFace"||s.points.length>0)){s.hovering=true;schedule(s,pt);}},hoverInvalid:()=>{if(s.hovering&&current()&&!s.committing){s.hovering=false;schedule(s);}}}:{}),
         preview: () => null,
         text: (raw) => {
-          if (!current()) return;
+          if (!current()||s.committing) return;
           if (raw.trim()) {
             if (applyOptionText(s, raw)) refresh(s);
+            else if(w)p.report("info",promptFor(s));
           } else {
             void commit(s);
           }
@@ -334,27 +363,30 @@ export function createExactExtraSurfaceToolV2(
   }
 
   function refresh(s: Draft) {
-    const seq = ++s.sequence;
+    syncMode(s);schedule(s);
+  }
+
+  function schedule(s:Draft,hover?:[number,number,number]) {
+    const seq = ++s.sequence,mode=s.mode;
     s.preview = undefined;
-    syncMode(s);
-    const cmd = buildCommand(s);
+    const cmd = buildCommand(s,hover);
     if (!cmd || !live(s)) {
       p.paint(undefined);
       return;
     }
     const task = async () => {
       if (seq !== s.sequence || !live(s)) return;
-      let ghost: M2Ghost | undefined;
+      let ghost: M2Ghost | undefined,refusal:string|undefined;
       try {
-        ghost = await p.peek(s.lease, cmd);
+        ghost = await p.peek(s.lease, cmd,message=>{refusal=message;});
       } catch {
         ghost = undefined;
       }
-      if (seq !== s.sequence || !live(s)) return;
+      if (!live(s)||(seq!==s.sequence&&(!hover||!s.hovering||mode!==s.mode))) return;
       if (ghost && (ghost.lease.documentId !== s.lease.documentId || ghost.lease.revision !== s.lease.revision)) {
         ghost = undefined;
       }
-      s.preview = { cmd, ghost };
+      if(!hover||isReady(s))s.preview = { cmd, ghost,refusal };
       p.paint(ghost);
     };
     queue = queue.then(task, task);
@@ -366,13 +398,19 @@ export function createExactExtraSurfaceToolV2(
       p.report("info", promptFor(s));
       return true;
     }
+    s.committing = true;
+    if(wave5(s)){
+      await queue;
+      if(!live(s)){s.committing=false;return false;}
+      if(!s.preview?.ghost){s.committing=false;p.report("info",`${s.name}: ${s.preview?.refusal??"no native preview; adjust the selections or options and try again."}`);return true;}
+    }
     const cmd = s.preview?.cmd ?? buildCommand(s);
     if (!cmd) {
+      s.committing=false;
       p.report("info", promptFor(s));
       return true;
     }
-    s.committing = true;
-    const res = await p.execute(s.lease, cmd);
+    const res = await p.execute(s.lease, cmd).catch(()=>({kind:"rejected",message:"The exact transaction could not be confirmed."} as const));
     if (d === s) {
       d = undefined;
       p.paint(undefined);
@@ -384,20 +422,22 @@ export function createExactExtraSurfaceToolV2(
     } else if (res.kind === "unchanged") {
       p.report("info", `${s.name}: unchanged.`);
     } else {
-      p.report("error", `${s.name}: ${res.message ?? res.code ?? res.kind}`);
+      p.report("error", `${s.name}: ${res.message ?? ("code" in res?res.code:undefined) ?? res.kind}`);
     }
     return true;
   }
 
   function acceptsHit(s: Draft, hit: EditHit): boolean {
     if (!hit.owns()) return false;
+    if(s.name==="MoveFace")return hit.kind==="body"&&hit.component?.kind==="face";
+    if(s.name==="Heightfield")return false;
     if (POINT_COMMANDS.has(s.name)) return false;
     return CURVE_COMMANDS.has(s.name) ? hit.kind === "curve" : hit.kind === "body";
   }
 
   return {
-    start(name, raw, units, chart, authorized) {
-      if (!isExtraSurfaceCommandV2(name)) return false;
+    start(name, raw, units, chart, authorized,creation) {
+      if (!isExtraSurfaceCommandV2(name)||name==="MoveFace"&&!isBoundaryMoveV2(name,raw)) return false;
       const lease = p.current();
       if (!lease) {
         p.report("error", `${name}: no active exact document.`);
@@ -405,18 +445,19 @@ export function createExactExtraSurfaceToolV2(
       }
       cancel(false);
       const wantKind = CURVE_COMMANDS.has(name) ? "curve" : "body";
-      const preSelected = POINT_COMMANDS.has(name)
+      const preSelected = POINT_COMMANDS.has(name)||name==="Heightfield"
         ? []
-        : p.selected().filter((h) => h.owns() && h.kind === wantKind);
+        : [...(pairLimited(name)?p.selectedComponents?.()??[]:[]),...p.selected()].filter((h) => h.owns() && h.kind === wantKind);
       const draft: Draft = {
         name,
         lease,
         chart,
         units,
-        authorized,
-        selected: [...preSelected],
+        authorized,creation,
+        selected: [],
         points: [],
         prefix: p.mint(),
+        objectId:name==="MergeSrf"&&read()?.documentGraph?.status==="ready"?makeUuidList(1)[0]:undefined,
         sequence: 0,
         committing: false,
         g2: false,
@@ -426,49 +467,67 @@ export function createExactExtraSurfaceToolV2(
         size: 4.0,
         distance: 3.0,
         draftAngleDeg: 5.0,
-        uCount: 2,
-        vCount: 2,
-        degreeU: 1,
-        degreeV: 1,
+        uCount: isWave5SurfaceV2(name)?8:2,
+        vCount: isWave5SurfaceV2(name)?8:2,
+        degreeU: isWave5SurfaceV2(name)?3:1,
+        degreeV: isWave5SurfaceV2(name)?3:1,
+        continuity:1,average:false,smooth:false,toPoint:false,height:1,heights:[],
         flippedOnce: false,
       };
-      if (raw.trim()) {
-        for (const tok of raw.trim().split(/\s+/)) applyOptionText(draft, tok);
+      for(const hit of preSelected){
+        if(acceptsHit(draft,hit)&&!draft.selected.some(h=>sameHit(h,hit,name))&&(!pairLimited(name)||draft.selected.length<2))draft.selected.push(hit);
+      }
+      const init=raw.trim().replace(/^_?(?:Surface|ToBoundary)(?:\s+|$)/i,"");
+      if(init){
+        const tokens=isWave5SurfaceV2(name)&&init.includes("=")
+          ?init.split(/\s+(?=_?[a-z]+\s*=)/i):init.split(/\s+/);
+        for(const token of tokens)applyOptionText(draft,token);
       }
       d = draft;
       refresh(draft);
       return true;
     },
     active: () => !!d,
+    componentPicking:()=>{const w=d&&wave5(d);return w?wave5ComponentV2(w):undefined;},
     managesSelection: () => !!d,
     cancel,
     pick(hit) {
-      if (!d || !acceptsHit(d, hit)) return false;
-      if (!d.selected.some((h) => h.id === hit.id)) d.selected.push(hit);
+      if (!d || d.committing || !acceptsHit(d, hit)) return false;
+      const ix=d.selected.findIndex(h=>sameHit(h,hit,d!.name));
+      if(ix>=0){if(hit.component)d.selected[ix]=hit;}
+      else if(!pairLimited(d.name)||d.selected.length<2)d.selected.push(hit);
+      else d.selected[1]=hit;
       refresh(d);
       return true;
     },
     pickGroup(hits, mode: M2PickMode) {
-      if (!d) return false;
+      if (!d||d.committing) return false;
+      if(pairLimited(d.name)&&mode==="replace"&&hits.length===1)return this.pick(hits[0]);
       const valid = hits.filter((h) => acceptsHit(d!, h));
-      if (mode === "replace") d.selected = valid;
+      const name=d.name;
+      if (mode === "replace") d.selected = pairLimited(name)?valid.slice(0,2):valid;
       else if (mode === "add") {
-        for (const h of valid) if (!d.selected.some((x) => x.id === h.id)) d.selected.push(h);
+        for(const h of valid){
+          const i=d.selected.findIndex(x=>sameHit(x,h,name));
+          if(i>=0){if(h.component)d.selected[i]=h;}
+          else if(!pairLimited(name)||d.selected.length<2)d.selected.push(h);
+          else d.selected[1]=h;
+        }
       } else if (mode === "remove") {
-        const drop = new Set(valid.map((h) => h.id));
-        d.selected = d.selected.filter((x) => !drop.has(x.id));
+        d.selected = d.selected.filter(x=>!valid.some(h=>sameHit(x,h,name)));
       } else {
         for (const h of valid) {
-          const i = d.selected.findIndex((x) => x.id === h.id);
+          const i = d.selected.findIndex((x) => sameHit(x,h,name));
           if (i >= 0) d.selected.splice(i, 1);
-          else d.selected.push(h);
+          else if(!pairLimited(name)||d.selected.length<2)d.selected.push(h);
+          else d.selected[1]=h;
         }
       }
       refresh(d);
       return true;
     },
     text(raw) {
-      if (!d) return false;
+      if (!d||d.committing) return false;
       if (applyOptionText(d, raw)) {
         refresh(d);
         return true;

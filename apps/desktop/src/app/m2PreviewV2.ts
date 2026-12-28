@@ -15,12 +15,32 @@ export function m2PreviewPlan(c:M2Command,sourceKinds?:readonly ("body"|"curve")
     const sources=c.targets;return {kind:"body",owner:sources[0],outputs:(up,rm)=>!rm.length&&up.every(s=>sources.includes(s))};
   }
   if(c.type==="extra_curve_op"&&id(c.output_prefix)&&record(c.op)){
-    const prefix=c.output_prefix;
+    const prefix=c.output_prefix,op=c.op;
+    if((op.op==="crv_seam"||op.op==="crv_seam_at_point")&&id(op.source)){
+      const source=op.source;return {kind:"curve",owner:source,outputs:(up,rm)=>!rm.length&&matches(up,[source])};
+    }
     return {kind:"curve",owner:prefix,outputs:(up,rm)=>
       up.length+rm.length>0&&up.every(v=>id(v))&&rm.every(v=>id(v))};
   }
   if(c.type==="extra_surface_op"&&id(c.output_prefix)&&record(c.op)){
-    const prefix=c.output_prefix;
+    const prefix=c.output_prefix,op=c.op;
+    if(op.op==="match_srf"&&id(op.a)&&id(op.b)){
+      const owner=op.a,sources=op.average===true?[owner,op.b]:[owner];
+      return {kind:"body",owner,outputs:(up,rm)=>!rm.length&&matches(up,sources)};
+    }
+    if(op.op==="merge_srf"&&id(op.a)&&id(op.b)){
+      const owner=prefix+"_1",sources=[op.a,op.b];
+      return {kind:"body",owner,outputs:(up,rm)=>matches(up,[owner])&&matches(rm,sources)};
+    }
+    if((op.op==="rebuild_surface"||op.op==="change_surface_degree")&&ids(op.targets)&&op.targets.length){
+      const sources=op.targets;return {kind:"body",owner:sources[0],outputs:(up,rm)=>!rm.length&&matches(up,sources)};
+    }
+    if(op.op==="heightfield"){
+      const owner=prefix+"_1";return {kind:"body",owner,outputs:(up,rm)=>!rm.length&&matches(up,[owner])};
+    }
+    if(op.op==="move_face_to_boundary"&&record(op.target)&&id(op.target.body)){
+      const owner=op.target.body;return {kind:"body",owner,outputs:(up,rm)=>!rm.length&&matches(up,[owner])};
+    }
     return {kind:"body",owner:prefix,outputs:(up,rm)=>
       up.length>0&&!rm.length&&up.every(v=>id(v))};
   }

@@ -219,3 +219,76 @@ fn extrude_tapered_to_point_and_along_crv() {
     }));
     assert_valid_nurbs_sheet(&body_of(&s, "ea_1"));
 }
+
+#[test]
+fn rational_sheet_boundaries_are_exact_iso_masters_not_sampled_refits() {
+    use crate::{ControlPoint, NurbsSurface};
+    use super::{extra_surface_ops::build_exact_nurbs_sheet_body, BodyId, Curve3D};
+    use tomo_geom::Vec3;
+    let knots=vec![0.,0.,0.,1.,1.,1.];
+    let control_points=(0..3).flat_map(|i|(0..3).map(move |j|ControlPoint{
+        pos:Vec3::new(i as f64,j as f64,(i*j) as f64*0.17+i as f64*0.13),
+        weight:1.+(i+j) as f64*0.19,
+    })).collect();
+    let surface=NurbsSurface::new(2,2,knots.clone(),knots.clone(),3,3,control_points).unwrap();
+    let body=build_exact_nurbs_sheet_body(BodyId("rational-master".into()),surface.clone(),false).unwrap();
+    for (edge,which) in body.edges.iter().zip(0..4){
+        let Curve3D::NurbsCurve{curve}=&edge.curve else{panic!("native spline edge")};
+        assert_eq!(curve.degree,2);
+        assert_eq!(curve.knots,knots);
+        for k in 0..=31 {let t=k as f64/31.;let p=match which{0=>surface.evaluate(t,0.),1=>surface.evaluate(1.,t),2=>surface.evaluate(t,1.),_=>surface.evaluate(0.,t)};
+            assert!((curve.evaluate(t)-p).length()<1e-12,"boundary {which} at {t}");
+        }
+    }
+    assert_valid_nurbs_sheet(&body);
+}
+
+#[test]
+fn wave5_heightfield_rebuild_degree_wire_and_atomic_history() {
+    let mut s=KernelSessionV2::new("wave5-heightfield").unwrap();
+    let plane=json!({"origin":{"x":2.1,"y":-4.3,"z":1.5},"x_axis":{"x":1.,"y":0.,"z":0.},"y_axis":{"x":0.,"y":1.,"z":0.},"normal":{"x":0.,"y":0.,"z":1.}});
+    exec_json(&mut s,json!({"type":"extra_surface_op","output_prefix":"hf","op":{"op":"heightfield","plane":plane,"width":5.,"depth":3.,"u_count":4,"v_count":4,"height":1.2,"heights":[]}}));
+    assert_valid_nurbs_sheet(&body_of(&s,"hf_1"));
+    exec_json(&mut s,json!({"type":"extra_surface_op","output_prefix":"degree","op":{"op":"change_surface_degree","targets":["hf_1"],"degree_u":4,"degree_v":5}}));
+    let elevated=body_of(&s,"hf_1");
+    assert_valid_nurbs_sheet(&elevated);
+    exec_json(&mut s,json!({"type":"extra_surface_op","output_prefix":"rebuild","op":{"op":"rebuild_surface","targets":["hf_1"],"u_count":5,"v_count":6,"degree_u":3,"degree_v":3}}));
+    let rebuilt=body_of(&s,"hf_1");
+    assert_valid_nurbs_sheet(&rebuilt);
+    let mut cold=KernelSessionV2::import_checkpoint_json("cold",&s.export_checkpoint_json().unwrap()).unwrap();
+    exec_json(&mut cold,json!({"type":"undo"}));
+    assert_eq!(body_of(&cold,"hf_1"),elevated);
+    exec_json(&mut cold,json!({"type":"redo"}));
+    assert_eq!(body_of(&cold,"hf_1"),rebuilt);
+}
+
+#[test]
+fn wave5_merge_two_native_sheets_and_cold_undo_restores_both() {
+    for split_metadata in [false,true] {
+    let mut s=KernelSessionV2::new("wave5-merge").unwrap();
+    for (id,x) in [("a",0.),("b",2.)]{
+        let points=[(x,0.),(x,2.),(x+2.,0.),(x+2.,2.)].into_iter().map(|(x,y)|json!({"x":x,"y":y,"z":0.})).collect::<Vec<_>>();
+        exec_json(&mut s,json!({"type":"extra_surface_op","output_prefix":id,"op":{"op":"srf_pt_grid","u_count":2,"v_count":2,"degree_u":1,"degree_v":1,"points":points}}));
+    }
+    let a=body_of(&s,"a_1");let b=body_of(&s,"b_1");
+    use super::session_document::{DocumentIdV2,DocumentLayerV2,DocumentEditV2,DocumentObjectV2,DocumentGeometryV2,DocumentOwnerV2,DocumentObjectModeV2,DocumentMaterialSourceV2,GroupEditV2,LayerEditV2};
+    let uid=|n:u32|DocumentIdV2(format!("00000000-0000-0000-0000-{n:012x}"));
+    s.execute(KernelCommandV2::DocumentEdit {edit:DocumentEditV2::Initialize(DocumentLayerV2{id:uid(1),name:"Surfaces".into(),parent:None,material:None,color:[0;4],plot_color:[0;4],plot_weight_mm:0.,visible:true,locked:false,expanded:true})}).unwrap();
+    if split_metadata {s.execute(KernelCommandV2::DocumentEdit{edit:DocumentEditV2::Layer(vec![LayerEditV2::Create{layer:DocumentLayerV2{id:uid(5),name:"Other surfaces".into(),parent:None,material:None,color:[0;4],plot_color:[0;4],plot_weight_mm:0.,visible:true,locked:false,expanded:true}}])}).unwrap();}
+    let mut rows=["a_1","b_1"].into_iter().enumerate().map(|(i,n)|DocumentObjectV2{id:uid(i as u32+2),name:n.into(),owner:DocumentOwnerV2::Model,mode:DocumentObjectModeV2::Normal,layer:uid(if split_metadata&&i==1{5}else{1}),material:None,material_source:DocumentMaterialSourceV2::Layer,geometry:DocumentGeometryV2::SessionEntity{id:EntityIdV2(n.into())}}).collect::<Vec<_>>();
+    if split_metadata{rows.reverse();}
+    s.execute(KernelCommandV2::DocumentEdit{edit:DocumentEditV2::Attach(rows)}).unwrap();
+    s.execute(KernelCommandV2::DocumentEdit{edit:DocumentEditV2::Group(GroupEditV2::Group{id:uid(9),name:"pair".into(),members:if split_metadata{vec![uid(2)]}else{vec![uid(2),uid(3)]}})}).unwrap();
+    if split_metadata{s.execute(KernelCommandV2::DocumentEdit{edit:DocumentEditV2::Group(GroupEditV2::Group{id:uid(11),name:"other group".into(),members:vec![uid(3)]})}).unwrap();}
+    let before=s.document_graph().unwrap().clone();
+    exec_json(&mut s,json!({"type":"extra_surface_op","output_prefix":"join","object_ids":[uid(10)],"op":{"op":"merge_srf","a":"a_1","b":"b_1","smooth":false}}));
+    let merged=body_of(&s,"join_1");assert_valid_nurbs_sheet(&merged);
+    assert!(s.entity(&EntityIdV2("a_1".into())).is_none()&&s.entity(&EntityIdV2("b_1".into())).is_none());
+    let graph=s.document_graph().unwrap();assert_eq!(graph.objects.len(),1);assert_eq!(graph.objects[0].layer,uid(1));assert_eq!(graph.groups[0].members,vec![uid(10)]);if split_metadata{assert_eq!(graph.groups[1].members,vec![uid(10)]);}
+    let mut cold=KernelSessionV2::import_checkpoint_json("cold",&s.export_checkpoint_json().unwrap()).unwrap();
+    exec_json(&mut cold,json!({"type":"undo"}));
+    assert_eq!(body_of(&cold,"a_1"),a);assert_eq!(body_of(&cold,"b_1"),b);assert_eq!(cold.document_graph(),Some(&before));
+    exec_json(&mut cold,json!({"type":"redo"}));
+    assert_eq!(body_of(&cold,"join_1"),merged);assert!(cold.entity(&EntityIdV2("a_1".into())).is_none()&&cold.entity(&EntityIdV2("b_1".into())).is_none());
+    }
+}

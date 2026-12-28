@@ -14,6 +14,10 @@ export const DISPLAY_MODES: { id: DisplayMode; label: string }[] = [
   { id: "monochrome", label: "Monochrome" },
   { id: "concept", label: "Concept" },
   { id: "zebra", label: "Zebra" },
+  { id: "curvature-gaussian", label: "Gaussian curvature" },
+  { id: "curvature-mean", label: "Mean curvature" },
+  { id: "curvature-minimum", label: "Minimum curvature" },
+  { id: "curvature-maximum", label: "Maximum curvature" },
   { id: "emap", label: "EMap" },
   { id: "draftangle", label: "Draft Angle" },
 ];

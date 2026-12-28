@@ -9,7 +9,7 @@ const needsExistingGeometry = new Set([
   "Array","ArrayLinear","ArrayPolar","Join","JoinCurves","Trim","Trim2D","Offset","Offset2D","Extend",
   "Fillet","Fillet2D","Chamfer","Chamfer2D","Cap","Shell","FilletEdge","ChamferEdge","MoveEdge","OffsetFace","OffsetSolid",
   "Inset","ExtractSrf","MoveFace","RotateFace","OffsetSrf","ExtrudeSrf",
-  "BlendCrv","ArcBlend","Match","Connect","ChangeDegree","SimplifyCrv","ProjectToCPlane",
+  "CrvSeam","Rebuild","MatchSrf","MergeSrf","BlendCrv","ArcBlend","Match","Connect","ChangeDegree","SimplifyCrv","ProjectToCPlane",
   "TweenCurves","OffsetMultiple","Crv2View","DupEdge","DupBorder","Reverse","FitCrv","Fair","SubCrv","CurveBoolean",
   "NetworkSrf","Patch","BlendSrf","FilletSrf","Flip","Dir","UnrollSrf","ExtrudeCrvTapered","ExtrudeCrvToPoint","ExtrudeCrvAlongCrv","CreateSolid",
   "PushPull","ExtrudeCrv","Revolve","Sweep1","Sweep2","Split","PlanarSrf","Loft","Group","Ungroup","Delete",

@@ -1,3 +1,4 @@
+import {registerNativeCurvatureReadV2} from "../app/kernelSurfaceCurvatureV2";
 import {projectKernelBodyDisplayV2} from "../app/kernelReadProjectionV2";
 import {exactSubGripFrameV2} from "../app/exactSubGripFrameV2";
 import * as THREE from "three";
@@ -1024,5 +1025,82 @@ it("refreshes native CAD batches for hidden layers and restores original wire st
   expect(count()).toBe(1040);
   expect(source.visible).toBe(true);
   expect(render.isExactVisibleV2(reopened,"layer-0")).toBe(true);
+  render.dispose();
+});
+
+it("renders exact native Zebra stripes without changing the authoritative surface or its clipping",()=>{
+  const {render,binding}=v2Setup(), body=binding.view.caches[0]!;
+  render.sync(undefined,binding.view);
+  const surface=render.renderSurface(body.bodyId)!;
+  const prior=surface.material;
+  render.setMode("zebra");
+  const zebra=surface.children.find(child=>child.name==="native-zebra-analysis") as THREE.Mesh|undefined;
+  expect(zebra?.material).toBeInstanceOf(THREE.ShaderMaterial);
+  expect(zebra?.geometry).toBe(surface.geometry);
+  expect(render.renderSurface(body.bodyId)).toBe(surface);
+  expect(surface.material).toBe(prior);
+  const planes=[new THREE.Plane(new THREE.Vector3(0,0,1),0)];
+  render.clip(planes);
+  expect((zebra?.material as THREE.ShaderMaterial).clippingPlanes).toBe(planes);
+  render.setMode("shaded");
+  expect(surface.children).not.toContain(zebra);
+  expect(surface.material).toBe(prior);
+  render.dispose();
+});
+
+it("uses only opted-in native principal samples for heatmaps and restores on exit",async()=>{
+  const {render,binding}=v2Setup(), view=binding.view, body=view.caches[0]!;
+  const send=vi.fn(async(input:string)=>{
+    const q=JSON.parse(input);
+    expect(q).toMatchObject({op:"query_surface_curvature",documentId:view.documentId,
+      expectedRevision:view.revision,bodyIds:[body.bodyId],chordTolerance:0.001});
+    return {kind:"reply" as const,output:JSON.stringify({ok:true,documentId:view.documentId,revision:view.revision,
+      result:{op:q.op,bodies:[{bodyId:body.bodyId,vertexCount:4,principal:[[-2,3],[0,0],[-2,-1],[-1,0]]}]}})};
+  });
+  registerNativeCurvatureReadV2(view,send,()=>true,0.001);
+  render.sync(undefined,view);
+  const surface=render.renderSurface(body.bodyId)!;
+  const prior=surface.geometry.getAttribute("position");
+  expect(send).not.toHaveBeenCalled();
+  render.setMode("curvature-gaussian");
+  const read=()=>surface.children.find(c=>c.name==="native-curvature-analysis") as THREE.Mesh|undefined;
+  await vi.waitFor(()=>expect(read()).toBeInstanceOf(THREE.Mesh));
+  expect(read()!.geometry.getAttribute("position").array).toBe(prior.array);
+  const colors=()=>Array.from(read()!.geometry.getAttribute("color").array);
+  const gaussian=colors();
+  for(const mode of ["curvature-mean","curvature-minimum","curvature-maximum"] as const){
+    render.setMode(mode);
+    expect(colors()).not.toEqual(gaussian);
+  }
+  expect(send).toHaveBeenCalledTimes(1);
+  render.setMode("shaded");
+  expect(read()).toBeUndefined();
+  expect(surface.geometry.getAttribute("color")).toBeUndefined();
+  render.dispose();
+});
+
+it("wakes the painted four-pane viewport only for current native curvature",async()=>{
+  const {render:unused,binding}=v2Setup();
+  unused.dispose();
+  const wake=vi.fn(), render=new KernelReadDisplay(wake), view=binding.view, body=view.caches[0]!;
+  const newer={...view,revision:view.revision+1};
+  const reply=(revision:number)=>({kind:"reply" as const,output:JSON.stringify({ok:true,documentId:view.documentId,revision,
+    result:{op:"query_surface_curvature",bodies:[{bodyId:body.bodyId,vertexCount:4,principal:[0,0]}]}})});
+  let resolveOld!:(value:ReturnType<typeof reply>)=>void;
+  const old=vi.fn(()=>new Promise<ReturnType<typeof reply>>(resolve=>{resolveOld=resolve;}));
+  registerNativeCurvatureReadV2(view,old,()=>true,0.001);
+  registerNativeCurvatureReadV2(newer,async()=>reply(newer.revision),()=>true,0.001);
+  render.sync(undefined,view);
+  render.setMode("curvature-gaussian");
+  render.sync(undefined,newer);
+  await vi.waitFor(()=>expect(wake).toHaveBeenCalledTimes(1));
+  const surface=render.renderSurface(body.bodyId)!;
+  const overlay=()=>surface.children.find(child=>child.name==="native-curvature-analysis");
+  const current=overlay();
+  expect(current).toBeDefined();
+  resolveOld(reply(view.revision));
+  await new Promise(resolve=>setTimeout(resolve,0));
+  expect(wake).toHaveBeenCalledTimes(1);
+  expect(overlay()).toBe(current);
   render.dispose();
 });

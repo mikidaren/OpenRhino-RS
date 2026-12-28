@@ -2,6 +2,7 @@ import type { CommandLog } from "./commandContracts";
 import type { AidKey } from "../../types";
 import { DISPLAY_BY_COMMAND } from "../../constants";
 import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
+import {isSurfaceAnalysisCommandV2,surfaceAnalysisChoiceV2} from "../../surfaceAnalysisOptionsV2";
 import type { DisplayMode,ModelingAids,RhinoOptionsState } from "../../../types/blueprint";
 
 export interface DisplayAidsPorts {
@@ -13,6 +14,7 @@ export interface DisplayAidsPorts {
 }
 export interface DisplayAidsInput {
   name: string;
+  raw?:string;
 }
 
 export function routeDisplayAids(ports: DisplayAidsPorts, input: DisplayAidsInput): CommandRouteResult {
@@ -20,6 +22,14 @@ export function routeDisplayAids(ports: DisplayAidsPorts, input: DisplayAidsInpu
     setDisplayMode, aids, setRhinoOptions, log, toggleAid,
   } = ports;
   const { name } = input;
+  if(isSurfaceAnalysisCommandV2(name)){
+    const choice=surfaceAnalysisChoiceV2(name,input.raw??"");
+    const modes={Zebra:"zebra",Gaussian:"curvature-gaussian",Mean:"curvature-mean",Minimum:"curvature-minimum",Maximum:"curvature-maximum",Off:"shaded"} as const satisfies Record<string,DisplayMode>;
+    if(!choice){log("info","Surface analysis: choose Zebra, Gaussian, Mean, Minimum, Maximum, or Off.");return;}
+    setDisplayMode(modes[choice]);
+    log("result",choice==="Off"?"Surface analysis: off.":choice==="Zebra"?"Zebra surface analysis.":`Curvature analysis: ${choice.toLowerCase()}.`);
+    return;
+  }
   /* ---- Display modes ---- */
   const displayCmd = DISPLAY_BY_COMMAND[name];
   if (displayCmd) {

@@ -33,6 +33,17 @@ impl KernelSessionV2 {
         };
 
         let eval = evaluate_extra_surface_op(&op, &output_prefix, get_curve, get_body)?;
+        if !eval.removed.is_empty() {
+            // MergeSrf replaces both roots with one exact native surface.
+            // Use the established replacement transaction so group membership,
+            // layer identity and cold Undo/Redo follow the same history contract.
+            let sources=eval.removed.iter().map(EntityIdV2::from).collect::<Vec<_>>();
+            self.check_exact_edit_access(&sources)?;
+            let mut outputs=eval.created.into_iter();
+            let body=outputs.next().ok_or_else(||BrepV2Error::InvalidParameter{field:"surface",reason:"Merge returned no surface".into()})?;
+            return self.finish_surface_merge_replacement(&sources,KernelEntityV2::Body{body},object_ids.unwrap_or_default());
+        }
+        self.check_exact_edit_access(&eval.updated.iter().map(|body|EntityIdV2::from(&body.id)).collect::<Vec<_>>())?;
         let mut records: Vec<RecordDelta> = Vec::new();
         let mut inserted_ids: Vec<EntityIdV2> = Vec::new();
 

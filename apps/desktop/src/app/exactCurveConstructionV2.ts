@@ -18,6 +18,8 @@ export type ExactCurveConstructionRequestV2 =
   | Readonly<Input & {type:"offset_curve";distance?:number;sidePoint:XYZ}>;
 
 export type ExactCurveConstructionCaptureV2={
+  /** Use the selected native curve's world-space pick, never the CPlane intersection. */
+  curveTarget?: Readonly<{entityId:string;documentId:string;revision:number}>;
   point(point:Pt,source?:import("../types/blueprint").InteractiveViewportPointSource):void;
   text(raw:string,cursor?:Pt):void;
   /** A held primary button edits the value; its release confirms the last point. */

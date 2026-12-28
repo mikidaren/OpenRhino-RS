@@ -6,7 +6,7 @@
 //! - 1 `Loop`, 1 `Face` with `Surface3D::NurbsSurface { surface }`
 //! - `display()` respects `face.orientation` (`Forward` vs `Reversed`) and populates `mesh.edges` + `edge_segment_ids`
 use super::{
-    command::{EntityIdV2},
+    command::{EntityIdV2, FaceTargetV2},
     extra_curve_ops::curve3d_to_nurbs,
     measure,
     tessellate::BodyDisplay,
@@ -98,6 +98,27 @@ pub enum ExtraSurfaceOpV2 {
     CreateSolid {
         sources: Vec<BodyId>,
     },
+    MatchSrf {
+        a: BodyId, b: BodyId,
+        #[serde(default)] edge_a: Option<EdgeId>,
+        #[serde(default)] edge_b: Option<EdgeId>,
+        #[serde(default)] continuity: u8,
+        #[serde(default)] average: bool,
+    },
+    MergeSrf {
+        a: BodyId, b: BodyId,
+        #[serde(default)] edge_a: Option<EdgeId>,
+        #[serde(default)] edge_b: Option<EdgeId>,
+        #[serde(default)] smooth: bool,
+    },
+    RebuildSurface { targets: Vec<BodyId>, u_count: usize, v_count: usize, degree_u: usize, degree_v: usize },
+    ChangeSurfaceDegree { targets: Vec<BodyId>, degree_u: usize, degree_v: usize },
+    Heightfield { plane: Plane, width: f64, depth: f64, u_count: usize, v_count: usize, height: f64,
+        #[serde(default)] heights: Vec<f64> },
+    MoveFaceToBoundary { target: FaceTargetV2,
+        #[serde(default)] point: Option<Vec3>,
+        #[serde(default)] boundary: Option<FaceTargetV2>,
+    },
 }
 
 fn default_one() -> f64 { 1.0 }
@@ -149,6 +170,38 @@ fn empty_display_mesh(body_id: &BodyId) -> TriMesh {
     }
 }
 
+/// Exact tensor-product restriction in homogeneous coordinates. The curve
+/// keeps the variable-direction degree, knot vector and rational weights;
+/// no sampled/interpolated boundary replaces the native surface master.
+fn exact_iso_curve(surface:&NurbsSurface,along_u:bool,fixed:f64)->R<NurbsCurve> {
+    use crate::basis::{basis_funs,find_span};
+    let (fixed_count,fixed_degree,fixed_knots,count,degree,knots)=if along_u {
+        (surface.num_v,surface.degree_v,&surface.knots_v,surface.num_u,surface.degree_u,&surface.knots_u)
+    }else{
+        (surface.num_u,surface.degree_u,&surface.knots_u,surface.num_v,surface.degree_v,&surface.knots_v)
+    };
+    let span=find_span(fixed_count-1,fixed_degree,fixed,fixed_knots);
+    let basis=basis_funs(span,fixed,fixed_degree,fixed_knots);
+    let pole=|free:usize,j:usize| if along_u {surface.control_points[free*surface.num_v+j]}else{surface.control_points[j*surface.num_v+free]};
+    let mut controls=Vec::with_capacity(count);
+    for free in 0..count {
+        if let Some(k)=basis.iter().position(|&b|b==1.0) {
+            if basis.iter().enumerate().all(|(i,&v)|i==k||v==0.0) {
+                controls.push(pole(free,span-fixed_degree+k));
+                continue;
+            }
+        }
+        let mut weighted=Vec3::zero(); let mut weight=0.;
+        for (k,b) in basis.iter().enumerate() {
+            let cp=pole(free,span-fixed_degree+k); let w=b*cp.weight;
+            weighted=weighted+cp.pos*w;weight+=w;
+        }
+        if !weight.is_finite()||weight<=0. {return Err(invalid("surface","The boundary has a degenerate homogeneous weight."));}
+        controls.push(ControlPoint::new(weighted*(1./weight),weight));
+    }
+    NurbsCurve::new(degree,knots.clone(),controls,false).map_err(|e|invalid("surface",e.to_string()))
+}
+
 /// Shared builder producing a valid topological 4-edge NURBS sheet B-Rep.
 pub fn build_exact_nurbs_sheet_body(
     id: BodyId,
@@ -165,10 +218,10 @@ pub fn build_exact_nurbs_sheet_body(
     let p11 = surface.evaluate(u1, v1);
     let p01 = surface.evaluate(u0, v1);
 
-    let iso_s = ops::nurbs_surface_iso_curve(&surface, true, v0, 24);
-    let iso_e = ops::nurbs_surface_iso_curve(&surface, false, u1, 24);
-    let iso_n = ops::nurbs_surface_iso_curve(&surface, true, v1, 24);
-    let iso_w = ops::nurbs_surface_iso_curve(&surface, false, u0, 24);
+    let iso_s = exact_iso_curve(&surface, true, v0)?;
+    let iso_e = exact_iso_curve(&surface, false, u1)?;
+    let iso_n = exact_iso_curve(&surface, true, v1)?;
+    let iso_w = exact_iso_curve(&surface, false, u0)?;
 
     let prefix = &id.0;
     let v_ids = [
@@ -515,6 +568,59 @@ fn body_first_nurbs_surface(body: &BrepBodyV2) -> R<NurbsSurface> {
     Err(invalid("surface", "body has no convertible surface face"))
 }
 
+/// Full native surface chart for Wave 5. Planar quadrilaterals become exact
+/// bilinear patches, not the bounding rectangle of a trimmed face.
+pub(super) fn wave5_local_surface(body: &BrepBodyV2) -> R<NurbsSurface> {
+    let [face] = body.faces.as_slice() else {
+        return Err(invalid("surface", "Select a single surface, not a polysurface."));
+    };
+    if !face.inner_loops.is_empty() {
+        return Err(invalid("surface", "Choose a full-span surface edge; this face has interior trims."));
+    }
+    match &face.surface {
+        Surface3D::NurbsSurface { surface } => {
+            let (u0,u1)=surface.domain_u(); let (v0,v1)=surface.domain_v();
+            if (face.domain.u.min-u0).abs() > TOL || (face.domain.u.max-u1).abs() > TOL ||
+                (face.domain.v.min-v0).abs() > TOL || (face.domain.v.max-v1).abs() > TOL {
+                return Err(invalid("surface", "The selected face is trimmed inside its NURBS domain."));
+            }
+            if let Some(loop_id)=face.outer_loop.as_ref() {
+                let ring=body.loops.iter().find(|l|&l.id==loop_id).ok_or_else(||invalid("surface","The face boundary is missing."))?;
+                let normalize=|p:[f64;2]|[(p[0]-u0)/(u1-u0),(p[1]-v0)/(v1-v0)];
+                let corners=[[0.,0.],[1.,0.],[1.,1.],[0.,1.]];
+                let corner=|p:[f64;2]|corners.iter().position(|c|(p[0]-c[0]).abs()<=TOL&&(p[1]-c[1]).abs()<=TOL);
+                let mut sides=[false;4];
+                for id in &ring.coedges {
+                    let c=body.coedges.iter().find(|c|&c.id==id).ok_or_else(||invalid("surface","The face boundary is missing an edge."))?;
+                    let PCurve2D::Line{start,end,..}=&c.pcurve else {return Err(invalid("surface","Rebuild needs a full-span surface; use the untrimmed surface master."));};
+                    let (Some(a),Some(b))=(corner(normalize(*start)),corner(normalize(*end))) else {return Err(invalid("surface","The face is trimmed inside its surface boundary."));};
+                    let side=if (a+1)%4==b {a}else if (b+1)%4==a {b}else {return Err(invalid("surface","The face has a non-isoparametric exterior trim."));};
+                    if sides[side] {return Err(invalid("surface","The face repeats a boundary side."));} sides[side]=true;
+                }
+                if !sides.into_iter().all(|s|s) {return Err(invalid("surface","The face does not cover its complete native surface."));}
+            }
+            Ok(surface.clone())
+        }
+        Surface3D::Plane { .. } => {
+            let loop_id=face.outer_loop.as_ref().ok_or_else(||invalid("surface","The face has no boundary."))?;
+            let ring=body.loops.iter().find(|l|&l.id==loop_id).ok_or_else(||invalid("surface","The face boundary is missing."))?;
+            if ring.coedges.len()!=4 { return Err(invalid("surface","Choose a full four-sided planar surface.")); }
+            let mut corners=Vec::with_capacity(4);
+            for coedge_id in &ring.coedges {
+                let c=body.coedges.iter().find(|c|&c.id==coedge_id).ok_or_else(||invalid("surface","The face boundary is missing an edge."))?;
+                let edge=body.edges.iter().find(|e|e.id==c.edge).ok_or_else(||invalid("surface","The face boundary is missing an edge."))?;
+                if !matches!(edge.curve,Curve3D::Line{..}) { return Err(invalid("surface","Choose a planar surface with straight full-span edges.")); }
+                let vertex_id=if c.orientation==Orientation::Forward{&edge.start}else{&edge.end};
+                corners.push(body.vertices.iter().find(|v|&v.id==vertex_id).ok_or_else(||invalid("surface","The face boundary is missing a corner."))?.position);
+            }
+            let controls= [corners[0],corners[3],corners[1],corners[2]].into_iter().map(ControlPoint::unweighted).collect();
+            NurbsSurface::new(1,1,vec![0.,0.,1.,1.],vec![0.,0.,1.,1.],2,2,controls)
+                .map_err(|e|invalid("surface",e.to_string()))
+        }
+        _ => Err(invalid("surface", "Select an editable NURBS or full-span planar surface.")),
+    }
+}
+
 fn body_bounds(body: &BrepBodyV2) -> (Vec3, Vec3) {
     let mut min = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
     let mut max = Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
@@ -579,6 +685,7 @@ fn make_plane_sheet(id: BodyId, origin: Vec3, normal: Vec3, width: f64, depth: f
 pub struct ExtraSurfaceEval {
     pub created: Vec<BrepBodyV2>,
     pub updated: Vec<BrepBodyV2>,
+    pub removed: Vec<BodyId>,
 }
 
 pub fn evaluate_extra_surface_op<FC, FB>(
@@ -593,6 +700,7 @@ where
 {
     let mut created = Vec::new();
     let mut updated = Vec::new();
+    let mut removed = Vec::new();
     let next_id = |idx: usize| BodyId(format!("{prefix}_{}", idx + 1));
 
     match op {
@@ -883,7 +991,44 @@ where
             }
             created.push(build_extra_solid_box(next_id(0), min, max)?);
         }
+        ExtraSurfaceOpV2::MatchSrf { a,b,edge_a,edge_b,continuity,average } => {
+            updated.extend(super::wave5_surface_continuity::match_surfaces(&get_body(a)?,&get_body(b)?,edge_a.as_ref(),edge_b.as_ref(),*continuity,*average)?);
+        }
+        ExtraSurfaceOpV2::MergeSrf { a,b,edge_a,edge_b,smooth } => {
+            if a==b { return Err(invalid("surface", "Choose two distinct adjoining surfaces.")); }
+            let merged=super::wave5_surface_continuity::merge_surfaces(&get_body(a)?,&get_body(b)?,edge_a.as_ref(),edge_b.as_ref(),*smooth)?;
+            let face=merged.faces.first().ok_or_else(||invalid("surface","Merged surface has no face."))?;
+            let Surface3D::NurbsSurface {surface}=&face.surface else {return Err(invalid("surface","Merged surface has no NURBS master."));};
+            let mut output=build_exact_nurbs_sheet_body(next_id(0),surface.clone(),face.orientation==Orientation::Reversed)?;
+            output.placement=merged.placement;
+            created.push(output);
+            removed.extend([a.clone(),b.clone()]);
+        }
+        ExtraSurfaceOpV2::RebuildSurface { targets,u_count,v_count,degree_u,degree_v } => {
+            for target in targets {
+                updated.push(super::wave5_surface_rebuild::rebuild_surface(&get_body(target)?,*u_count,*v_count,*degree_u,*degree_v)?);
+            }
+        }
+        ExtraSurfaceOpV2::ChangeSurfaceDegree { targets,degree_u,degree_v } => {
+            for target in targets {
+                updated.push(super::wave5_surface_rebuild::change_surface_degree(&get_body(target)?,*degree_u,*degree_v)?);
+            }
+        }
+        ExtraSurfaceOpV2::Heightfield { plane,width,depth,u_count,v_count,height,heights } => {
+            created.push(super::wave5_surface_rebuild::heightfield(next_id(0),*plane,*width,*depth,*u_count,*v_count,*height,heights)?);
+        }
+        ExtraSurfaceOpV2::MoveFaceToBoundary { target,point,boundary } => {
+            let source=get_body(&target.body)?;
+            let plane=if let Some(reference)=boundary {
+                let b=get_body(&reference.body)?;
+                let face=b.faces.iter().find(|f|f.id==reference.face).ok_or_else(||invalid("boundary","Choose an existing boundary face."))?;
+                let Surface3D::Plane {frame}=&face.surface else {return Err(invalid("boundary","Choose a planar boundary or a target point."));};
+                let map_error=|e:crate::brep::placement::PlacementError|invalid("boundary",e.to_string());
+                Some(Plane {origin:b.placement.world_point(frame.origin).map_err(map_error)?,x_axis:b.placement.world_vector(frame.x_axis).map_err(map_error)?,y_axis:b.placement.world_vector(frame.y_axis).map_err(map_error)?,normal:b.placement.world_vector(frame.normal).map_err(map_error)?})
+            } else {None};
+            updated.push(super::edit::move_face_to_boundary(&source,&target.face,*point,plane)?);
+        }
     }
 
-    Ok(ExtraSurfaceEval { created, updated })
+    Ok(ExtraSurfaceEval { created, updated, removed })
 }

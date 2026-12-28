@@ -238,7 +238,7 @@ fn selected_world_axis_set_pt_is_not_limited_by_curve_edit_row_count() {
 }
 
 #[test]
-fn periodic_selected_poles_preserve_both_authored_aliases_without_inventing_display() {
+fn periodic_selected_poles_preserve_both_authored_aliases_and_native_display() {
     let mut r=KernelDocumentRegistryV2::default();
     let doc="set-pt-periodic-pole-alias";
     let p=|x,y,z,w|tomo_nurbs::ControlPoint::new(Vec3::new(x,y,z),w);
@@ -247,27 +247,56 @@ fn periodic_selected_poles_preserve_both_authored_aliases_without_inventing_disp
     assert_eq!(call(&mut r,doc,json!({"op":"open"}))["ok"],true);
     assert_eq!(call(&mut r,doc,exec(0,curve_command("path",&source)))["ok"],true);
     let original=call(&mut r,doc,read(1));
-    assert_eq!(original["result"]["views"][0]["display"]["code"],"nurbsDisplayUnrepresentable");
+    let before=call(&mut r,doc,checkpoint(1));
+    let assert_display=|reply:&Value,expected_start:Vec3|{
+        assert_eq!(reply["ok"],true,"{reply}");
+        let views=reply["result"]["views"].as_array().unwrap();
+        assert_eq!(views.len(),1);
+        assert_eq!(views[0]["entityId"],"path");
+        let display=&views[0]["display"];
+        assert_eq!(display["status"],"ready","{display}");
+        assert_eq!(display["representation"],"nurbs_polyline");
+        let origin:Vec3=serde_json::from_value(display["placement"]["origin"].clone()).unwrap();
+        assert!(origin.distance(expected_start)<1e-12,"{origin:?} != {expected_start:?}");
+        let positions=display["positions"].as_array().unwrap();
+        assert!(positions.len()>2);
+        assert_eq!(positions[0],json!([0.,0.,0.]));
+        let end:[f64;3]=serde_json::from_value(positions.last().unwrap().clone()).unwrap();
+        assert!(Vec3::new(end[0],end[1],end[2]).length()<1e-12);
+    };
+    assert_display(&original,source.start_point());
     let shift=source.control_points.len()-source.degree;
+    let mut expected=source.clone();
+    expected.control_points[1].pos.y=4.;
+    expected.control_points[1+shift].pos.y=4.;
     let row=selected_poles("path",&[shift+1], [false,true,false],Vec3::new(0.,4.,0.),None);
     let draft=call(&mut r,doc,set_pt_preview(1,vec![row.clone()]));
     assert_eq!(draft["ok"],true,"{draft}");
     let lease=&draft["result"]["reply"]["output"]["lease"];
     let preview=call(&mut r,doc,json!({"op":"read","expectedRevision":1,"entityId":"path",
         "chordTolerance":0.01,"previewLease":lease}));
-    assert_eq!(preview["result"]["views"][0]["display"],original["result"]["views"][0]["display"]);
-    // The viewport cannot display this pre-existing periodic support. Do not
-    // treat the unrenderable lease as a user-visible preview acceptance.
+    assert_eq!(preview["revision"],1);
+    assert_display(&preview,expected.start_point());
+    assert_ne!(preview["result"]["views"],original["result"]["views"]);
+    assert_eq!(call(&mut r,doc,checkpoint(1)),before);
+    assert_eq!(call(&mut r,doc,read(1)),original);
     assert_eq!(call(&mut r,doc,exec(1,json!({"type":"cancel_preview","lease":lease})))["ok"],true);
+    assert_eq!(call(&mut r,doc,checkpoint(1)),before);
     let recorded=call(&mut r,doc,exec(1,json!({"type":"curve_edit","edits":[row]})));
     assert_eq!(recorded["revision"],2,"{recorded}");
+    let committed=call(&mut r,doc,read(2));
+    assert_eq!(committed["result"]["views"],preview["result"]["views"]);
     let saved=call(&mut r,doc,checkpoint(2));
     let restored=KernelSessionV2::import_checkpoint_json("set-pt-periodic-cold",archive(&saved)).unwrap();
-    let mut expected=source.clone();
-    expected.control_points[1].pos.y=4.;
-    expected.control_points[1+shift].pos.y=4.;
     let actual=spline(&restored);
     assert_eq!(actual,&expected);
     let (lo,hi)=actual.domain();
     assert!(actual.evaluate(lo).distance(actual.evaluate(hi))<1e-12);
+    let cold="set-pt-periodic-wire-cold";
+    assert_eq!(call(&mut r,cold,json!({"op":"stage_open","archive":archive(&saved)}))["ok"],true);
+    assert_eq!(call(&mut r,cold,read(2))["result"]["views"],committed["result"]["views"]);
+    assert_eq!(call(&mut r,cold,exec(2,json!({"type":"undo"})))["revision"],3);
+    assert_eq!(call(&mut r,cold,read(3))["result"]["views"],original["result"]["views"]);
+    assert_eq!(call(&mut r,cold,exec(3,json!({"type":"redo"})))["revision"],4);
+    assert_eq!(call(&mut r,cold,read(4))["result"]["views"],committed["result"]["views"]);
 }

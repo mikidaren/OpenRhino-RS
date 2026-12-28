@@ -209,7 +209,7 @@ export function mountViewportSceneHost(resources: ViewportSceneResources,
   model.name = "Tomo3DModel";
   scene.add(model);
   modelRef.current = model;
-  const kernelDisplay=new KernelReadDisplay();
+  const kernelDisplay=new KernelReadDisplay(quadFrames.invalidate);
   kernelDisplay.setMode(displayModeRef.current);
   scene.add(kernelDisplay.group);
   kernelDisplayRef.current=kernelDisplay;

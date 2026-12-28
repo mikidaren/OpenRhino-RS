@@ -18,7 +18,10 @@ mod tests;
 pub mod primitives;
 pub mod extra_primitives;
 pub mod extra_curve_ops;
+mod nurbs_endpoint_clamp;
 pub mod extra_surface_ops;
+mod wave5_surface_continuity;
+mod wave5_surface_rebuild;
 
 #[cfg(test)]
 mod extra_curve_ops_tests;

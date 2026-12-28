@@ -12,7 +12,7 @@ export const isOrderedExactEdit=(name:string):name is Name=>["Join","Explode","S
 export const isOffsetPairCurveV2=(cache:KernelCurveRenderCacheV2|undefined)=>
   cache?.representation==="line"||cache?.representation==="conic_polyline";
 export type OffsetSourceV2="loose"|"bound"|"unsupported"|"unknown";
-export type EditHit=Readonly<{id:string;kind:"body"|"curve"|"point";owns():boolean;offsetSource?():OffsetSourceV2}>;
+export type EditHit=Readonly<{id:string;kind:"body"|"curve"|"point";owns():boolean;component?:Readonly<{kind:"edge"|"face";id:string}>;offsetSource?():OffsetSourceV2}>;
 type OffsetCap="flat"|"round";
 export type OffsetEdit={type:"curve_edit";edits:[{operation:"offset_picked";curve:string;chart:KernelDisplayPlacementV2;distance:number|null;both_sides?:true;corner?:"round";cap?:OffsetCap;pick:[number,number];output_prefix:string}]};
 type PairOutcome={kind:string;code?:string;message?:string};

@@ -23,7 +23,7 @@ export const LEFT_TOOLS_AVAILABLE_COMMANDS: ReadonlySet<string> = collectLeftToo
 export const EXACT_RIBBON_ONLY_AVAILABLE: ReadonlySet<string> = new Set([
   "NurbsCurve", "Offset2D", "Trim2D", "Fillet2D", "Chamfer2D", "JoinCurves", "OffsetFace", "MoveEdge", "CutOpening", "OffsetSolid",
   "FilletEdgeChain", "VariableFilletEdge", "ShellWithOpenings", "SplitHeightfieldByPlane", "DoorwayDifference",
-  "DupEdge", "DupBorder", "Reverse", "CreateSolid",
+  "DupEdge", "DupBorder", "Reverse", "CreateSolid", "CurvatureAnalysis", "CurvatureAnalysisOff", "ZebraOff",
 ]);
 
 /** Modeling tabs whose ribbon entries must mirror the left tools. */
@@ -35,7 +35,6 @@ export const PLANNED_RIBBON_COMMANDS: ReadonlySet<string> = new Set(["GlobalEdge
 export function isRibbonCommandPlanned(tab: RibbonTabId, canonical: string, exactAuthority: boolean): boolean {
   if (PLANNED_RIBBON_COMMANDS.has(canonical)) return true;
   if (!ALIGNED_MODELING_TABS.has(tab)) return false;
-  if (canonical === "Rebuild" && tab !== "Curve") return true; // The native command rebuilds curves, not surfaces.
   if (LEFT_TOOLS_AVAILABLE_COMMANDS.has(canonical)) return false;
   if (exactAuthority && EXACT_RIBBON_ONLY_AVAILABLE.has(canonical)) return false;
   return true;
