@@ -50,6 +50,7 @@ pub(crate) struct BitReader<'a> {
     pub(crate) data: &'a [u8],
     pub(crate) bit: usize,
     pub(crate) end: usize,
+    pub(crate) codepage: Option<u16>,
 }
 
 impl<'a> BitReader<'a> {
@@ -59,6 +60,7 @@ impl<'a> BitReader<'a> {
             data,
             bit: start_bit.min(max),
             end: end_bit.min(max),
+            codepage: None,
         }
     }
 
@@ -302,7 +304,7 @@ impl<'a> BitReader<'a> {
     pub(crate) fn tv(&mut self) -> Result<String, &'static str> {
         let len = self.bs()? as usize;
         let raw = self.read_vec(len)?;
-        Ok(decode_dwg_ansi_bytes(&raw))
+        Ok(decode_dwg_ansi_bytes(&raw, self.codepage))
     }
 
     /// Read a UTF-16LE TU string (used inside R2007+ string streams).
@@ -639,15 +641,25 @@ pub(crate) fn decode_dxf_unicode_escapes(s: &str) -> String {
     out
 }
 
-/// Decode R2000/R2004 ANSI/DBCS bytes: UTF-8 passes through directly; non-UTF-8
-/// high bytes are preserved as `\X+HH` so the frontend can decode GBK/CP936 cleanly.
-pub(crate) fn decode_dwg_ansi_bytes(raw: &[u8]) -> String {
+/// Decode pre-R2007 TV bytes using the original file's declared codepage.
+/// Unknown legacy bytes remain reversible escaped bytes rather than invented Unicode.
+pub(crate) fn decode_dwg_ansi_bytes(raw: &[u8], codepage: Option<u16>) -> String {
     let trimmed = match raw.iter().position(|&b| b == 0) {
         Some(idx) => &raw[..idx],
         None => raw,
     };
-    if let Ok(s) = std::str::from_utf8(trimmed) {
-        return decode_dxf_unicode_escapes(s);
+    // ODA DWG header codepage IDs: 31 = GB2312, 39 = ANSI-936.
+    // Decode first, before MTEXT controls: trail bytes may equal ASCII punctuation.
+    if matches!(codepage, Some(31 | 39)) {
+        if let Some(text) =
+            encoding_rs::GBK.decode_without_bom_handling_and_without_replacement(trimmed)
+        {
+            return decode_dxf_unicode_escapes(&text);
+        }
+    } else if trimmed.is_ascii() || matches!(codepage, None | Some(0)) {
+        if let Ok(s) = std::str::from_utf8(trimmed) {
+            return decode_dxf_unicode_escapes(s);
+        }
     }
     let mut out = String::with_capacity(trimmed.len() * 2);
     for &b in trimmed {
