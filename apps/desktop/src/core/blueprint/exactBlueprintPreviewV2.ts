@@ -1,4 +1,4 @@
-import {exactBlueprintOutputInputPin} from "./exactBlueprintOutputPins";
+import {exactBlueprintOutputInputPin,sameExactBlueprintOutput} from "./exactBlueprintOutputPins";
 
 type Pin=Readonly<{node:string;port:string;body:string}>;
 type Graph=Readonly<{
@@ -37,9 +37,14 @@ export function exactBlueprintPreviewRequestV2<G extends Graph>(
   for(const node of graph.nodes){
     if(node.preview===false)continue;
     const ports=declaredBodyPorts(node.kind),seen=new Set<string>();
+    const loftAliases=sameExactBlueprintOutput(node.kind,"geometry","brep")
+      ? ports.filter(p=>sameExactBlueprintOutput(node.kind,p,"geometry")) : [];
+    const loftPort=loftAliases.find(p=>exposed.has(key(node.id,p))) ??
+      (loftAliases.some(p=>connected.has(key(node.id,p)))?undefined:loftAliases[0]);
     for(const port of ports){
       if(!valid(port)||seen.has(port))return fail("invalidCatalog","Invalid Blueprint output port.");
       seen.add(port);
+      if(loftAliases.includes(port)&&port!==loftPort)continue;
       const address=key(node.id,port);
       if(connected.has(address)&&!exposed.has(address))continue;
       if(outputs.length===32)return fail("outputLimit","Exact Blueprint preview exceeds 32 outputs.");

@@ -7,3 +7,10 @@ export function exactBlueprintOutputInputPin(kind:string|undefined):"geometry"|"
     default: return undefined;
   }
 }
+
+
+/** Both Rust Loft output names reference the same evaluated B-Rep. */
+export function sameExactBlueprintOutput(kind:string|undefined,a:string,b:string):boolean {
+  return a===b||(kind==="nurbs.loft"&&
+    (a==="geometry"||a==="brep")&&(b==="geometry"||b==="brep"));
+}
