@@ -6,7 +6,8 @@ import type { InteractiveSessionState } from "../types/blueprint";
 import type { ExactAuthoringLeaseV2 } from "./exactAuthoringV2";
 import type { KernelDisplayPlacementV2 } from "./kernelReadProjectionV2";
 import type { EditHit } from "./orderedExactEditV2";
-import type { M2Command, M2Ghost, M2PickMode, M2Tool, M2ToolPorts } from "./m2ToolPortsV2";
+import type { M2Command, M2PickMode, M2Tool, M2ToolPorts } from "./m2ToolPortsV2";
+import { createSplitResultPreviewV2 } from "./splitResultPreviewV2";
 
 type Point = { x: number; y: number; z: number };
 type AlignTo = "world" | "cplane";
@@ -20,8 +21,7 @@ type Draft = {
   alignTo: AlignTo;
   target?: Point;
   mode?: InteractiveSessionState;
-  sequence: number;
-  preview?: { cmd: M2Command; ghost?: M2Ghost };
+  selecting: boolean;
   committing: boolean;
 };
 
@@ -128,7 +128,8 @@ function buildOptions(s: Draft): Record<string, string> {
 }
 
 function promptFor(s: Draft): string {
-  if (!s.selected.length) return "SetPt: select object(s) to set point(s).";
+  if (s.selecting) return s.selected.length ? 'SetPt: '+s.selected.length+' selected — Enter to finish selecting.'
+    : "SetPt: select object(s) to set point(s).";
   if (!s.axes.some(Boolean)) return "SetPt: enable at least one axis (SetX, SetY, or SetZ).";
   if (s.target) return `SetPt: ${s.selected.length} selected — adjust options or press Enter`;
   return "SetPt: enter a target point (x,y,z) or press Enter for the origin.";
@@ -158,7 +159,14 @@ function acceptsHit(hit: EditHit): boolean {
 
 export function createExactSetPtToolV2(p: M2ToolPorts): M2Tool {
   let d: Draft | undefined;
-  let queue: Promise<void> = Promise.resolve();
+  const preview = createSplitResultPreviewV2({
+    observeFrame: true,
+    paint: p.paint,
+    async peek(lease, command) {
+      const ghost = await p.peek(lease, command);
+      return ghost?.lease.documentId === lease.documentId && ghost.lease.revision === lease.revision ? ghost : undefined;
+    },
+  });
 
   const live = (s: Draft) => {
     const l = p.current();
@@ -171,8 +179,7 @@ export function createExactSetPtToolV2(p: M2ToolPorts): M2Tool {
     if (!d) return false;
     const s = d;
     d = undefined;
-    s.sequence++;
-    p.paint(undefined);
+    preview.clear();
     if (s.mode && p.session() === s.mode) p.setSession(null);
     if (announce) p.report("info", "SetPt: cancelled. No geometry changed.");
     return true;
@@ -184,63 +191,54 @@ export function createExactSetPtToolV2(p: M2ToolPorts): M2Tool {
       commandName: "SetPt",
       stepIndex: s.selected.length,
       prompt: promptFor(s),
-      options: buildOptions(s),
+      options: { ...buildOptions(s), ...(s.selecting ? { __selecting: "Yes" } : {}) },
       pickedPoints: [],
       pickConstraint: { kind: "cplane" },
-      canFinishWithEnter: s.selected.length > 0 && s.axes.some(Boolean),
+      canFinishWithEnter: s.selected.length > 0 && (s.selecting || s.axes.some(Boolean)),
       selectedTargetIds: s.selected.map((h) => h.id),
+      exactTransformPostSelect: s.selecting ? current : undefined,
       exactDocumentCancel: () => { if (current()) cancel(false); },
       exactCurveConstruction: {
         point: (pt) => {
-          if (!current() || s.committing) return;
+          if (!current() || s.committing || s.selecting) return;
           s.target = { x: pt[0], y: pt[1], z: pt[2] };
           refresh(s);
         },
         preview: () => null,
         text: (raw) => {
           if (!current() || s.committing) return;
-          if (raw.trim()) {
-            if (applySetPtOptionTextV2(s, raw)) refresh(s);
-          } else {
-            void commit(s);
-          }
+          if (raw.trim()) update(s, raw);
+          else void finish(s);
         },
-        finish: () => { if (current()) void commit(s); },
+        finish: () => { if (current()) void finish(s); },
       },
     };
     s.mode = mode;
     p.setSession(mode);
   }
 
-  function queuePreview(s: Draft) {
-    const seq = ++s.sequence;
-    s.preview = undefined;
-    if (!s.selected.length || !s.axes.some(Boolean) || !live(s)) {
-      p.paint(undefined);
-      return;
-    }
-    const cmd = buildCommand(s);
-    const task = async () => {
-      if (seq !== s.sequence || !live(s)) return;
-      let ghost: M2Ghost | undefined;
-      try {
-        ghost = await p.peek(s.lease, cmd);
-      } catch {
-        ghost = undefined;
-      }
-      if (seq !== s.sequence || !live(s)) return;
-      if (ghost && (ghost.lease.documentId !== s.lease.documentId || ghost.lease.revision !== s.lease.revision)) {
-        ghost = undefined;
-      }
-      s.preview = { cmd, ghost };
-      p.paint(ghost);
-    };
-    queue = queue.then(task, task);
-  }
-
   function refresh(s: Draft) {
     syncMode(s);
-    queuePreview(s);
+    if (s.selected.length && (!s.selecting || s.target) && s.axes.some(Boolean) && live(s)) {
+      preview.show(s.lease, buildCommand(s), [], () => live(s));
+    } else preview.clear();
+  }
+
+  function update(s: Draft, raw: string): boolean {
+    const previous = s.target;
+    if (!raw.trim() || !applySetPtOptionTextV2(s, raw)) return false;
+    if (s.selecting && s.selected.length && s.target !== previous) s.selecting = false;
+    refresh(s);
+    return true;
+  }
+
+  function finish(s: Draft): boolean | Promise<boolean> {
+    if (s.selecting && s.selected.length && live(s)) {
+      s.selecting = false;
+      refresh(s);
+      return true;
+    }
+    return commit(s);
   }
 
   async function commit(s: Draft): Promise<boolean> {
@@ -256,14 +254,19 @@ export function createExactSetPtToolV2(p: M2ToolPorts): M2Tool {
       return true;
     }
     s.committing = true;
-    // A fast Enter waits for any in-flight native peek on the leased scratch revision.
-    await queue;
+    const cmd = buildCommand(s);
+    preview.confirm(s.lease, cmd, [], () => live(s));
+    await preview.settled();
     if (!live(s)) return false;
-    const cmd = s.preview?.cmd ?? buildCommand(s);
+    // Finish on the first real viewport opportunity; an offscreen result
+    // must not force the user to pan back or press Enter again.
+    const frame = preview.frame();
+    if (frame?.status === "pending") await frame.done;
+    if (frame?.status === "retired" || !live(s)) return false;
     const res = await p.execute(s.lease, cmd);
     if (d === s) {
       d = undefined;
-      p.paint(undefined);
+      preview.clear();
       if (s.mode && p.session() === s.mode) p.setSession(null);
     }
     if (res.kind === "published" || res.kind === "committed") {
@@ -286,15 +289,16 @@ export function createExactSetPtToolV2(p: M2ToolPorts): M2Tool {
         return true;
       }
       cancel(false);
+      const selected = p.selected().filter(acceptsHit);
       const draft: Draft = {
         lease,
         chart,
         units,
         authorized,
-        selected: p.selected().filter(acceptsHit),
+        selected,
         axes: [false, false, true],
         alignTo: "world",
-        sequence: 0,
+        selecting: selected.length === 0,
         committing: false,
       };
       if (raw.trim()) applySetPtOptionTextV2(draft, raw);
@@ -307,12 +311,14 @@ export function createExactSetPtToolV2(p: M2ToolPorts): M2Tool {
     cancel,
     pick(hit) {
       if (!d || !acceptsHit(hit)) return false;
+      if (d.committing) return true;
       if (!d.selected.some((h) => h.id === hit.id)) d.selected.push(hit);
       refresh(d);
       return true;
     },
     pickGroup(hits, mode: M2PickMode) {
       if (!d) return false;
+      if (d.committing) return true;
       const valid = hits.filter(acceptsHit);
       if (mode === "replace") d.selected = valid;
       else if (mode === "add") {
@@ -331,14 +337,8 @@ export function createExactSetPtToolV2(p: M2ToolPorts): M2Tool {
       return true;
     },
     text(raw) {
-      if (!d || d.committing) return false;
-      if (!raw.trim()) return false;
-      if (applySetPtOptionTextV2(d, raw)) {
-        refresh(d);
-        return true;
-      }
-      return false;
+      return !!d && !d.committing && update(d, raw);
     },
-    finish: () => (d ? commit(d) : false),
+    finish: () => (d ? finish(d) : false),
   };
 }
