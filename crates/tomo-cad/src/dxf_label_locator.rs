@@ -318,7 +318,32 @@ pub fn inspect_dxf_label_locators(
     offset: usize,
     limit: usize,
 ) -> P<DxfLabelLocatorPage> {
-    if input.len() > BYTES || !(1..=256).contains(&limit) {
+    if !(1..=256).contains(&limit) {
+        return Err(ExactDxfProfileError::Limit);
+    }
+    collect_dxf_label_locators(input, policy, offset, limit)
+}
+
+/// Collect every admitted locator in one bounded native traversal, for a
+/// trusted local page publisher. This does not widen the public page response.
+pub fn collect_all_dxf_label_locators(
+    input: &[u8],
+    policy: ExactDxfUnitPolicy,
+) -> P<DxfLabelLocatorPage> {
+    let result = collect_dxf_label_locators(input, policy, 0, CAP)?;
+    if result.next_offset.is_some() {
+        return Err(ExactDxfProfileError::Limit);
+    }
+    Ok(result)
+}
+
+fn collect_dxf_label_locators(
+    input: &[u8],
+    policy: ExactDxfUnitPolicy,
+    offset: usize,
+    limit: usize,
+) -> P<DxfLabelLocatorPage> {
+    if input.len() > BYTES {
         return Err(ExactDxfProfileError::Limit);
     }
     let text = std::str::from_utf8(input).map_err(|_| ExactDxfProfileError::Encoding)?;
