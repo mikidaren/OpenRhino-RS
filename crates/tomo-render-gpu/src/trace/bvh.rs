@@ -28,6 +28,7 @@ pub struct Scene {
 pub struct Hit<'a> {
     pub face: &'a Triangle,
     pub distance: f32,
+    pub weights: Vec3,
     pub normal: Vec3,
     pub entering: bool,
 }
@@ -128,12 +129,14 @@ impl Scene {
                     continue;
                 }
                 best = distance;
+                let weights = Vec3::new(1. - u - v, u, v);
                 let n =
-                    (face.n[0] * (1. - u - v) + face.n[1] * u + face.n[2] * v).normalize_or_zero();
+                    (face.n[0] * weights.x + face.n[1] * u + face.n[2] * v).normalize_or_zero();
                 let entering = dir.dot(n) < 0.;
                 result = Some(Hit {
                     face,
                     distance,
+                    weights,
                     normal: if entering { n } else { -n },
                     entering,
                 });

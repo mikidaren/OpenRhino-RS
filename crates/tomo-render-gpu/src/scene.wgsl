@@ -11,19 +11,21 @@ struct Scene {
 @group(1) @binding(5) var finishes: texture_2d_array<f32>;
 struct Atmosphere { balanceSun: vec4f, gradeFog: vec4f }
 @group(1) @binding(6) var<uniform> air: Atmosphere;
+@group(1) @binding(7) var finishSampler: sampler;
 struct Vertex {
     @builtin(position) clip: vec4f,
     @location(0) pos: vec3f,
     @location(1) normal: vec3f,
     @location(2) base: vec4f,
     @location(3) finish: vec2f,
-    @location(4) @interpolate(flat) tile: vec2f,
+    @location(4) @interpolate(flat) layer: f32,
+    @location(5) uv: vec2f,
 }
 @vertex fn depth(@location(0) p: vec3f) -> @builtin(position) vec4f {
     return scene.light*vec4f(p,1.0);
 }
-@vertex fn model(@location(0) p: vec3f,@location(1) n: vec3f,@location(2) c: vec4f,@location(3) f: vec2f,@location(4) tile:vec2f)-> Vertex {
-    return Vertex(scene.vp*vec4f(p,1.0),p,n,c,f,tile);
+@vertex fn model(@location(0) p: vec3f,@location(1) n: vec3f,@location(2) c: vec4f,@location(3) f: vec2f,@location(4) tile:vec3f)-> Vertex {
+    return Vertex(scene.vp*vec4f(p,1.0),p,n,c,f,tile.x,tile.yz);
 }
 @vertex fn sky(@builtin(vertex_index) i:u32)-> @builtin(position) vec4f {
     return vec4f(f32(i&1u)*4-1.0,f32(i>>1u)*4-1.0,1.0,1.0);
@@ -98,12 +100,8 @@ fn illuminate(v:Vertex,front:bool)->vec4f {
     let direct=sunlight*nl*visibility;
     var base=v.base.rgb;
     let clay=scene.presentation.x>0.5 && v.base.a>=0.999;
-    if clay {base=vec3f(0.76);} else if v.tile.y>0.0 {
-        let axis=abs(n);
-        let coord=select(select(v.pos.yz,v.pos.xz,axis.y>axis.x),v.pos.xy,axis.z>=max(axis.x,axis.y));
-        let size=vec2f(textureDimensions(finishes,0));
-        let pixel=0.5+fract(coord*vec2f(1,-1)/v.tile.y)*(size-1.0);
-        base*=textureSampleLevel(finishes,linearSampler,pixel/size,i32(v.tile.x),0.0).rgb;
+    if clay {base=vec3f(0.76);} else if v.layer>0.0 {
+        base*=textureSampleLevel(finishes,finishSampler,v.uv*vec2f(1,-1),i32(v.layer)-1,0.0).rgb;
     }
     let metal=select(v.finish.x,0.0,clay);
     let rough=select(clamp(v.finish.y,0.09,1.0),0.84,clay);

@@ -1,3 +1,4 @@
+import { projection, tileStride, triangleWriter, type PlacedFinish } from "../materials/placement";
 import { appearance } from "../tomoAsset/appearance";
 import * as T from "three";
 import { KernelReadDisplay } from "../viewport/kernelReadDisplay";
@@ -91,7 +92,8 @@ export class Surfaces {
       }));
     });
     const data = new Float32Array(parts.reduce((n, p) => n + p.group.count * 12, 0));
-    const tiles = new Float32Array(data.length / 18);
+    const tiles = new Float32Array((data.length / 36) * tileStride);
+    const writeTile = triangleWriter();
     this.labels=new Uint32Array(data.length/36);
     const palette=new Map<string,number>();
     let offset = 0,
@@ -101,7 +103,8 @@ export class Surfaces {
     for (const transparent of [false, true]) {
       for (const { mesh, group, m } of parts) {
         if (m.opacity < 0.999 !== transparent) continue;
-        const tile = m.userData.tile as import("../materials/textures").FinishTexture | undefined;
+        const tile = m.userData.tile as PlacedFinish | undefined;
+        const uv = tile && projection(tile);
         const tint = m.color.clone();
         const sample = mesh.userData.tomoAsset ? appearance(mesh, m) : undefined;
         if (tile) {
@@ -126,7 +129,7 @@ export class Surfaces {
           point.toArray(data, offset);
           normal.toArray(data, offset + 3);
           (sample?.(j, tint) ?? tint).toArray(data, offset + 6);
-          if (tile && offset % 36 === 0) tiles.set([tile.slot, tile.metres], offset / 18);
+          if (uv && offset % 36 === 24) writeTile(data, offset - 24, tiles, tile.slot, uv);
           data[offset + 9] = m.opacity;
           data[offset + 10] = m.metalness ?? 0;
           data[offset + 11] = m.roughness ?? 0.6;
