@@ -4,6 +4,7 @@
 import { formatMeasurement, parseModelLength, type MeasurementUnit } from "../core/measurement";
 import type { InteractiveSessionState } from "../types/blueprint";
 import type { ExactAuthoringLeaseV2 } from "./exactAuthoringV2";
+import type { ExactLayerCreationV2 } from "./exactLayerCreationV2";
 import type { KernelDisplayPlacementV2, KernelReadProjectionV2 } from "./kernelReadProjectionV2";
 import type { EditHit } from "./orderedExactEditV2";
 import type { M2Command, M2Ghost, M2PickMode, M2Tool, M2ToolPorts } from "./m2ToolPortsV2";
@@ -78,6 +79,7 @@ type Draft = {
   deleteInput: boolean;
   samples: number;
   booleanObjectIds?: string[];
+  creation?: ExactLayerCreationV2;
   seam?: Seam;
 };
 
@@ -340,7 +342,7 @@ export function createExactExtraCurveToolV2(
     const l = p.current();
     const mode = p.session();
     return d === s && !!l && l.documentId === s.lease.documentId && l.revision === s.lease.revision &&
-      s.authorized?.() !== false && (s.mode ? mode === s.mode : !mode) && s.selected.every((h) => h.owns());
+      s.authorized?.() !== false && s.creation?.current() !== false && (s.mode ? mode === s.mode : !mode) && s.selected.every((h) => h.owns());
   };
 
   function originalSeamGhost(s: Draft): M2Ghost | undefined {
@@ -385,7 +387,7 @@ export function createExactExtraCurveToolV2(
       pickConstraint: { kind: "cplane" },
       canFinishWithEnter: PAIR_COMMANDS.has(s.name) ? s.selected.length >= 2 : s.selected.length >= 1,
       selectedTargetIds: s.selected.map((h) => h.id),
-      exactTransformPostSelect: s.name === "CrvSeam" && !source ? current : undefined,
+      exactTransformPostSelect: s.name === "CurveBoolean" || s.name === "CrvSeam" && !source ? current : undefined,
       exactDocumentCancel: () => { if (current()) cancel(false); },
       exactCurveConstruction: {
         curveTarget: source ? { ...s.lease, entityId: source.id } : undefined,
@@ -426,7 +428,8 @@ export function createExactExtraCurveToolV2(
     const op = buildOp(s, seam);
     if (!op) return;
     const needIds = estimateCreatedCount(s);
-    const layer = view?.documentGraph?.status === "ready"
+    const output = s.creation?.surfaceOutput;
+    const layer = s.name === "CurveBoolean" ? output?.layer : view?.documentGraph?.status === "ready"
       ? view.documentGraph.layers.find((l) => l.visible && !l.locked)?.id
       : undefined;
     const cmd: Record<string, unknown> = {
@@ -440,7 +443,7 @@ export function createExactExtraCurveToolV2(
         ? Math.min(256, Math.max(needIds, 64))
         : (s.name === "CurveBoolean" ? Math.max(needIds, 64) : needIds);
       if (s.name === "CurveBoolean") {
-        const ids = s.booleanObjectIds ??= [];
+        const ids = s.booleanObjectIds ??= output ? [output.objectId] : [];
         if (ids.length < alloc) ids.push(...makeUuidList(alloc - ids.length));
         cmd.object_ids = ids.slice(0, alloc);
       } else cmd.object_ids = makeUuidList(alloc);
@@ -528,7 +531,7 @@ export function createExactExtraCurveToolV2(
   }
 
   return {
-    start(name, raw, units, chart, authorized) {
+    start(name, raw, units, chart, authorized, creation) {
       if (!isExtraCurveCommandV2(name)) return false;
       const lease = p.current();
       if (!lease) {
@@ -544,6 +547,7 @@ export function createExactExtraCurveToolV2(
         chart,
         units,
         authorized,
+        creation: name === "CurveBoolean" ? creation : undefined,
         selected: name === "CrvSeam" ? preSelected.slice(0, 1) : [...preSelected],
         prefix: p.mint(),
         sequence: 0,
@@ -592,8 +596,11 @@ export function createExactExtraCurveToolV2(
       if (!d) return false;
       if (observesResultFrame(d) && d.committing) return true;
       const valid = hits.filter((h) => acceptsHit(d!, h));
-      if (mode === "replace") d.selected = valid;
-      else if (mode === "add") {
+      // An ordinary curve click adds to CurveBoolean's operand list; the
+      // viewport still sends explicit modifier modes and empty clicks.
+      const collect = d.name === "CurveBoolean" && mode === "replace" && valid.length > 0;
+      if (mode === "replace" && !collect) d.selected = valid;
+      else if (mode === "add" || collect) {
         for (const h of valid) if (!d.selected.some((x) => x.id === h.id)) d.selected.push(h);
       } else if (mode === "remove") {
         const drop = new Set(valid.map((h) => h.id));
