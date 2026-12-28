@@ -1393,5 +1393,87 @@ fn factorized_logical_ifc_keeps_two_native_parts_one_guid() {
         "repeat.ifc",
     ]));
     assert_eq!(d.read("logical.ifc"), d.read("repeat.ifc"));
+    let original_ifc = d.read("logical.ifc");
+    assert!(!d
+        .run(&[
+            "ifc",
+            "import",
+            "logical.ifc",
+            "--out",
+            "strict-bundle.json"
+        ])
+        .status
+        .success());
+    d.absent("strict-bundle.json");
+    let imported = ok(d.run(&[
+        "ifc",
+        "import-factorized",
+        "logical.ifc",
+        "--out",
+        "factorized-bundle.json",
+    ]));
+    assert_eq!(imported["logical_product_count"], 1);
+    assert_eq!(imported["leaf_body_count"], 2);
+    let p = &imported["source_product_bindings"][0];
+    assert_eq!(p["native_root_id"], uuid(900));
+    assert_eq!(p["storey_elevation_m"], 3.);
+    assert_eq!(p["parts"].as_array().unwrap().len(), 2);
+    let rev = imported["revision"].as_u64().unwrap();
+    ok(d.run(&[
+        "ifc",
+        "factorized-checkpoint",
+        "factorized-bundle.json",
+        "--out",
+        "imported.json",
+    ]));
+    let rev_arg = rev.to_string();
+    let root_arg = p["native_root_id"].as_str().unwrap();
+    let queried = ok(d.run(&[
+        "kernel",
+        "3dm-occurrences",
+        "imported.json",
+        "--root",
+        root_arg,
+        "--expect-revision",
+        &rev_arg,
+        "--factorized",
+    ]));
+    assert_eq!(queried["leaves"].as_array().unwrap().len(), 2);
+    let remove = json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":rev,"commands":[{"type":"document_edit","edit":{"kind":"remove","edit":[root_arg]}}]});
+    d.write("remove.json", serde_json::to_vec(&remove).unwrap());
+    ok(d.run(&[
+        "kernel",
+        "apply",
+        "--checkpoint-in",
+        "imported.json",
+        "--commands",
+        "remove.json",
+        "--checkpoint-out",
+        "removed.json",
+    ]));
+    let undo = json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":rev+1,"commands":[{"type":"undo"}]});
+    d.write("undo.json", serde_json::to_vec(&undo).unwrap());
+    ok(d.run(&[
+        "kernel",
+        "apply",
+        "--checkpoint-in",
+        "removed.json",
+        "--commands",
+        "undo.json",
+        "--checkpoint-out",
+        "restored.json",
+    ]));
+    let graph = |file: &str| {
+        let d: Value = serde_json::from_slice(&d.read(file)).unwrap();
+        let cursor = d["cursor"].as_u64().unwrap() as usize;
+        d["edits"].as_array().unwrap()[..cursor]
+            .iter()
+            .rev()
+            .find_map(|e| e.get("document").cloned())
+            .unwrap()
+    };
+    assert_eq!(graph("imported.json"), graph("restored.json"));
+    assert_ne!(graph("imported.json"), graph("removed.json"));
+    assert_eq!(d.read("logical.ifc"), original_ifc);
     assert_eq!(d.read("native.json"), original);
 }

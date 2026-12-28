@@ -17,6 +17,11 @@ use import_local_context::LocalContext;
 #[path = "import_local_openings.rs"]
 mod import_local_openings;
 use import_local_openings::{certify_local_opening, combine_local_opening_cuts};
+#[path = "factorized_import.rs"]
+mod factorized_import;
+pub use factorized_import::{
+    read_factorized_ifc_document, FactorizedIfcDocument, FactorizedIfcPart, FactorizedIfcProduct,
+};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Ifc4OpeningBinding {

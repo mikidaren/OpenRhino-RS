@@ -6,7 +6,7 @@ use tomo_nurbs::brep::v2::{
 
 // Stable namespace for generated IFC relationship/spatial IDs and absent native UUIDs.
 // Actual native object/group UUIDs are reused, never regenerated on re-export.
-fn key(tag: &str, id: &str) -> String {
+pub(super) fn key(tag: &str, id: &str) -> String {
     let mut n = 0x6c62272e07bb014262b821756295c58du128;
     for b in tag.bytes().chain([0]).chain(id.bytes()) {
         n = (n ^ u128::from(b)).wrapping_mul(0x1000000000000000000013bu128);
@@ -234,7 +234,7 @@ pub fn write_workbench_ifc(session: &KernelSessionV2) -> R<Vec<u8>> {
     .text
     .into_bytes())
 }
-fn make_layer(id: DocumentIdV2, name: String) -> DocumentLayerV2 {
+pub(super) fn make_layer(id: DocumentIdV2, name: String) -> DocumentLayerV2 {
     DocumentLayerV2 {
         id,
         name,
