@@ -1,3 +1,5 @@
+import { ScatterPanel } from "./ScatterPanel";
+import type { ScatterSelection } from "./scatterSite";
 import { LibraryEntry } from "./LibraryEntry";
 import { assetMessage, AssetZh, useLabels } from "./labels";
 import { FinishEditor } from "./FinishEditor";
@@ -343,7 +345,7 @@ function LinearArray({ w }: Props) {
     </form>
   );
 }
-function Details({ w, item }: Props & { item: Item }) {
+function Details({ w, item, selection }: Props & { item: Item; selection: ScatterSelection }) {
   const { zh, t, label } = useLabels();
   const m = w.models.get(item.id),
     a = w.mount,
@@ -428,6 +430,7 @@ function Details({ w, item }: Props & { item: Item }) {
                   : t("保持竖直", "Keep upright")}
             </button>
           </div>
+          <ScatterPanel w={w} selection={selection} />
           {i && (
             <>
               <hr />
@@ -553,14 +556,18 @@ function Capture({ w, capture }: Props & { capture: (name: string) => Promise<Fi
 export function AssetDialog({
   zh,
   ...props
-}: Props & { zh: boolean; capture: (name: string) => Promise<File> }) {
+}: Props & { zh: boolean; selection: ScatterSelection; capture: (name: string) => Promise<File> }) {
   return (
     <AssetZh.Provider value={zh}>
       <Dialog {...props} />
     </AssetZh.Provider>
   );
 }
-function Dialog({ w, capture }: Props & { capture: (name: string) => Promise<File> }) {
+function Dialog({
+  w,
+  capture,
+  selection,
+}: Props & { selection: ScatterSelection; capture: (name: string) => Promise<File> }) {
   const { zh, t, label } = useLabels();
   useWorkspace(w);
   const input = useRef<HTMLInputElement>(null);
@@ -622,7 +629,7 @@ function Dialog({ w, capture }: Props & { capture: (name: string) => Promise<Fil
             <Grid w={w} manage />
             {w.message && <p role="alert">{assetMessage(w.message, zh)}</p>}
           </article>
-          {item && <Details key={item.id + w.selected} w={w} item={item} />}
+          {item && <Details key={item.id + w.selected} w={w} item={item} selection={selection} />}
         </main>
       </section>
     </div>,
