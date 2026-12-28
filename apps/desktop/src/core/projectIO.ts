@@ -48,7 +48,7 @@ import { projectArchProps, validateBlockMembers } from "./projectRelations";
 import type { ArchObjectProps } from "../types/blueprint";
 import { trimLayerOwners } from "../app/layerMasks";
 import type { LayerState } from "../app/types";
-import type { CPlaneState } from "../viewport/cplane";
+import { dotPt, isCPlaneState, type CPlaneState } from "../viewport/cplane";
 import type { DraftingAnnotation, LayoutSheet } from "../viewport/drafting";
 import type { SceneLight, SceneLightKind } from "../viewport/lights";
 import type { SunStudyState } from "../rhino/sunStudy";
@@ -596,6 +596,16 @@ function sanitizeNamedViews(value: unknown): Tomo3DNamedView[] | undefined {
 
 function sanitizeCPlane(value: unknown): CPlaneState | undefined {
   if (!isRecord(value)) return undefined;
+  // Match the live exact CPlane contract without normalizing an already valid
+  // basis a second time; its stored coefficients are part of the project.
+  if (isCPlaneState(value) && [...value.origin].every(Number.isFinite)) {
+    const { name, origin, xAxis, yAxis } = value;
+    const tolerance = 1e-8;
+    if (Math.abs(Math.hypot(...xAxis) - 1) <= tolerance &&
+        Math.abs(Math.hypot(...yAxis) - 1) <= tolerance &&
+        Math.abs(dotPt(xAxis, yAxis)) <= tolerance)
+      return { name: nonEmptyString(name) ?? "Custom", origin: [...origin], xAxis: [...xAxis], yAxis: [...yAxis] };
+  }
   const origin = toVec3Tuple(value["origin"], [0, 0, 0]);
   const xAxisRaw = toVec3Tuple(value["xAxis"], [1, 0, 0]);
   const yAxisRaw = toVec3Tuple(value["yAxis"], [0, 1, 0]);
