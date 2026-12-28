@@ -941,6 +941,18 @@ fn ifc2x3_retains_distinct_source_label_sets_but_never_interprets_them_as_quanti
 
 #[test]
 fn cad2bim_shared_native_block_over_old_export_limit() {
+    shared_native_ifc_capacity(36);
+}
+#[test]
+#[ignore = "actual 10k validated native shared document and full IFC export benchmark"]
+fn cad2bim_ten_thousand_native_shared_occurrences() {
+    shared_native_ifc_capacity(10_000);
+}
+fn shared_native_ifc_capacity(count: u64) {
+    let half = count / 2;
+    let width = if count > 1000 { 100 } else { 6 };
+    let product_base = if count > 1000 { 100000 } else { 2000 };
+    let relation_base = if count > 1000 { 200000 } else { 3000 };
     use tomo_nurbs::brep::v2::{command::KernelEntityV2, session_document::*};
     let d = Scratch::new();
     let layer_id = DocumentIdV2(uuid(501));
@@ -993,11 +1005,11 @@ fn cad2bim_shared_native_block_over_old_export_limit() {
     let mut bindings = Vec::new();
     let mut occurrences = Vec::new();
     let mut profiles = Vec::new();
-    for i in 0..36u64 {
+    for i in 0..count {
         let root = DocumentIdV2(uuid(1000 + i));
-        let z = if i < 18 { 0. } else { 3. };
-        let x = ((i % 18) % 6) as f64 * 4.;
-        let y = ((i % 18) / 6) as f64 * 4.;
+        let z = if i < half { 0. } else { 3. };
+        let x = ((i % half) % width) as f64 * 4.;
+        let y = ((i % half) / width) as f64 * 4.;
         let matrix = [
             [1., 0., 0., x],
             [0., 1., 0., y],
@@ -1018,8 +1030,8 @@ fn cad2bim_shared_native_block_over_old_export_limit() {
         });
         let id = format!("exchange-column-{i}");
         bindings.push(json!({"body_id":id,"source_body_id":"column-source","object_id":object_id.0,"instance_path":[root.0]}));
-        occurrences.push(json!({"body_id":id,"uuid":uuid(2000+i),"name":format!("Column {i}"),
-            "storey_id":if i<18{"level0"}else{"level1"},"containment_uuid":uuid(3000+i),"class":"column","layer":null,"material":null,"quantity":null}));
+        occurrences.push(json!({"body_id":id,"uuid":uuid(product_base+i),"name":format!("Column {i}"),
+            "storey_id":if i<half{"level0"}else{"level1"},"containment_uuid":uuid(relation_base+i),"class":"column","layer":null,"material":null,"quantity":null}));
         profiles.push(json!({"body_id":id,"profile":"strict_default"}));
     }
     let graph = DocumentGraphV2 {
@@ -1047,6 +1059,36 @@ fn cad2bim_shared_native_block_over_old_export_limit() {
         {"id":"level1","uuid":uuid(8),"name":"Upper","parent_id":"building","aggregation_uuid":uuid(9),"kind":"storey","world_frame":frame(3.)}],
         "materials":[],"occurrences":occurrences},"profiles":profiles,"openings":[],"source_occurrences":bindings});
     d.write("mapping.json", serde_json::to_vec(&manifest).unwrap());
+    let proof = std::env::var_os("TOMO_CAD2BIM_BLOCK_PROOF").map(PathBuf::from);
+    if let Some(root) = &proof {
+        fs::create_dir_all(root).unwrap();
+        for name in ["native.json", "mapping.json"] {
+            fs::write(root.join(name), d.read(name)).unwrap();
+        }
+    }
+    if count > 1000 {
+        if let Ok(old) = std::env::var("TOMO_CAD2BIM_OLD_NATIVE_CLI") {
+            let baseline = Command::new(old)
+                .current_dir(&d.0)
+                .args([
+                    "ifc",
+                    "export-model",
+                    "native.json",
+                    "--mapping",
+                    "mapping.json",
+                    "--out",
+                    "old-limit.ifc",
+                ])
+                .output()
+                .unwrap();
+            assert!(!baseline.status.success());
+            d.absent("old-limit.ifc");
+            if let Some(root) = &proof {
+                fs::write(root.join("old-limit.stderr.txt"), baseline.stderr).unwrap();
+            }
+        }
+    }
+    let start = std::time::Instant::now();
     let out = d.run(&[
         "ifc",
         "export-model",
@@ -1063,26 +1105,38 @@ fn cad2bim_shared_native_block_over_old_export_limit() {
     );
     let r: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(r["scope"], "explicit_complete_native_occurrences");
-    assert_eq!(r["occurrences"].as_array().unwrap().len(), 36);
+    assert_eq!(r["occurrences"].as_array().unwrap().len(), count as usize);
+    eprintln!(
+        "actual native IFC export of {} occurrences: {:.3}s",
+        count,
+        start.elapsed().as_secs_f64()
+    );
     assert_eq!(d.read("native.json"), cp.as_bytes());
     let cold =
         tomo_cad::ifc4::read_ifc4(std::str::from_utf8(&d.read("structure.ifc")).unwrap()).unwrap();
-    assert_eq!(cold.bodies.len(), 36);
-    for i in 0..36u64 {
-        let occ = cold
-            .model
-            .occurrences
-            .iter()
-            .find(|o| o.uuid == uuid(2000 + i))
-            .unwrap();
-        let b = cold.bodies.iter().find(|b| b.id == occ.body_id).unwrap();
+    assert_eq!(cold.bodies.len(), count as usize);
+    let by_uuid = cold
+        .model
+        .occurrences
+        .iter()
+        .map(|o| (o.uuid.as_str(), o))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let by_body = cold
+        .bodies
+        .iter()
+        .map(|b| (b.id.0.as_str(), b))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    for i in 0..count {
+        let key = uuid(product_base + i);
+        let occ = by_uuid[key.as_str()];
+        let b = by_body[occ.body_id.0.as_str()];
         assert_eq!(occ.class, tomo_cad::ifc4::Ifc4ElementClass::Column);
         assert_eq!(
             b.placement.frame().origin,
             Vec3::new(
-                ((i % 18) % 6) as f64 * 4.,
-                ((i % 18) / 6) as f64 * 4.,
-                if i < 18 { 0. } else { 3. }
+                ((i % half) % width) as f64 * 4.,
+                ((i % half) / width) as f64 * 4.,
+                if i < half { 0. } else { 3. }
             )
         );
         assert_eq!(
@@ -1090,12 +1144,8 @@ fn cad2bim_shared_native_block_over_old_export_limit() {
             0.75
         );
     }
-    if let Ok(path) = std::env::var("TOMO_CAD2BIM_BLOCK_PROOF") {
-        let root = PathBuf::from(path);
-        fs::create_dir_all(&root).unwrap();
-        for name in ["native.json", "mapping.json", "structure.ifc"] {
-            fs::write(root.join(name), d.read(name)).unwrap();
-        }
+    if let Some(root) = proof {
+        fs::write(root.join("structure.ifc"), d.read("structure.ifc")).unwrap();
         fs::write(root.join("receipt.json"), out.stdout).unwrap();
     }
 }

@@ -31,7 +31,13 @@ use tomo_nurbs::brep::v2::{measure::measure, BodyId, BrepBodyV2, RigidPlacement}
 /// limits (e.g. MCP frames) remain separate and may be tighter.
 pub const MAX_IFC4_SPF_BYTES: usize = 32 * 1024 * 1024;
 
-const MAX_OBJECTS: usize = 4096;
+/// A native IFC exchange can have many world occurrences of shared local bodies.
+/// The local editable IFC importer has a separate actual native batch budget.
+pub const MAX_IFC4_PRODUCTS: usize = 16_384;
+const MAX_OBJECTS: usize = MAX_IFC4_PRODUCTS;
+// A 1,104-body actual IFC used 40,880 rows; 10k comparable occurrences
+// need roughly 370k rows even without excessive geometry or metadata.
+const MAX_IFC4_SPF_ROWS: usize = 500_000;
 const MAX_IDENTIFIER_BYTES: usize = 255;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

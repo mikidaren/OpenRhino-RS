@@ -168,7 +168,7 @@ pub fn prepare_ifc_local_file_source<'source>(
         source,
         schema,
         imported,
-        super::MAX_OBJECTS,
+        4096, // existing kernel import_bodies_atomic_at capacity, not the export occurrence count
         MAX_IFC_LOCAL_FILE_CHECKPOINT_BYTES,
     )
 }
