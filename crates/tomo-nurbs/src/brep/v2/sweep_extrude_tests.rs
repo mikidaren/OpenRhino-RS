@@ -1229,11 +1229,60 @@ fn chord_length_loft_retains_every_section_on_an_interior_knot_net() {
         assert!(surface.evaluate(0.32, v / 13.).distance(sections[i].evaluate(0.32)) < 1e-10);
     }
     verify(&chord, false);
-    let mut changed = [0., 4., 12.].map(line_at);
-    changed[1].control_points[1].pos.z = 0.1;
-    assert!(create_loft(id(), &changed, 1e-9).is_ok());
+    let coincident = [0., 0., 12.].map(line_at);
     assert!(matches!(
-        create_loft_chord_length(id(), &changed, 1e-9),
-        Err(BrepV2Error::UnsupportedGeometry { reason, .. }) if reason.contains("corresponding translations")
+        create_loft_chord_length(id(), &coincident, 1e-9),
+        Err(BrepV2Error::UnsupportedGeometry { reason, .. }) if reason.contains("stations must be distinct")
     ));
+}
+
+#[test]
+fn chord_length_loft_interpolates_tilted_scaled_lines_at_the_mean_chord_station() {
+    let sections = [
+        crate::NurbsCurve::line(Vec3::zero(), Vec3::new(4., 0., 0.)),
+        crate::NurbsCurve::line(Vec3::new(-0.5, 4., 1.25), Vec3::new(5.5, 4., 2.125)),
+        crate::NurbsCurve::line(Vec3::new(1., 12., -1.), Vec3::new(3.75, 12., -0.375)),
+    ];
+    let chord = create_loft_chord_length(id(), &sections, 1e-9).unwrap();
+    let uniform = create_loft(id(), &sections, 1e-9).unwrap();
+    let a = 17.8125_f64.sqrt() + 22.765625_f64.sqrt();
+    let b = 71.3125_f64.sqrt() + 73.3125_f64.sqrt();
+    let station = a / (a + b);
+    for u in [0., 0.2, 0.55, 1.] {
+        for (section, v) in sections.iter().zip([0., station, 1.]) {
+            assert!(surface_at(&chord.faces[0].surface, [u, v]).distance(section.evaluate(u)) < 1e-10);
+        }
+        assert!(surface_at(&uniform.faces[0].surface, [u, 0.5]).distance(sections[1].evaluate(u)) < 1e-10);
+        assert!(surface_at(&chord.faces[0].surface, [u, 0.5]).distance(sections[1].evaluate(u)) > 1.);
+    }
+    assert_eq!(chord.faces.len(), 1);
+    assert_eq!(chord.edges.len(), 4);
+    verify(&chord, false);
+}
+
+#[test]
+fn chord_length_loft_interpolates_five_differently_shaped_curved_sections() {
+    let sections = [0., 2., 6., 9., 13.].map(|y| {
+        let points = [
+            Vec3::new(-y / 32., y, y / 18.),
+            Vec3::new(2. + y / 12., y, 0.6 - y / 21.),
+            Vec3::new(4. + y / 10., y, -y / 25.),
+        ];
+        crate::NurbsCurve::from_control_points(&points, 2, false).unwrap()
+    });
+    let chord = create_loft_chord_length(id(), &sections, 1e-9).unwrap();
+    let Surface3D::NurbsSurface { surface } = &chord.faces[0].surface else {
+        panic!("expected exact spline surface");
+    };
+    // Every column now moves at a different velocity per unit y.
+    // The mean chord per unit y is fixed, so it cancels when normalized.
+    let stations = [0., 2. / 13., 6. / 13., 9. / 13., 1.];
+    assert_eq!(surface.degree_v, 3);
+    assert!((surface.knots_v[4] - 17. / 39.).abs() < 1e-14);
+    for (section, v) in sections.iter().zip(stations) {
+        for u in [0., 0.19, 0.37, 0.83, 1.] {
+            assert!(surface.evaluate(u, v).distance(section.evaluate(u)) < 1e-10);
+        }
+    }
+    verify(&chord, false);
 }
