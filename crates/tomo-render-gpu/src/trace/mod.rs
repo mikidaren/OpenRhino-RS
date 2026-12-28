@@ -1,6 +1,7 @@
 //! Still-only CPU path integrator. The browser runs a snapshot on a worker.
 //! Each strip is deterministic, including the reconstruction filter's halo.
 mod bvh;
+mod detail;
 mod finish;
 mod passes;
 use super::FINISH_BYTES;
@@ -62,6 +63,7 @@ const HALO: usize = 5;
 pub struct Still {
     atmosphere: [f32; 8],
     scene: Scene,
+    detail: detail::Detail,
     atlas: Vec<u8>,
     tiles: Vec<f32>,
     sky: Vec<u8>,
@@ -141,7 +143,11 @@ impl Still {
                 break;
             };
             let f = hit.face;
-            let n = hit.normal;
+            let (n, surface_rough) = if self.clay {
+                (hit.normal, 0.84)
+            } else {
+                self.detail.shade(&hit, &self.tiles)
+            };
             let pos = p + d * hit.distance;
             let base = self.albedo(&hit);
             let cos = (-n.dot(d)).clamp(0., 1.);
@@ -156,7 +162,8 @@ impl Still {
                     d = reflect;
                 }
             } else {
-                let (metal, roughness) = if self.clay { (0., 0.84) } else { (f.metal, f.rough) };
+                let metal = if self.clay { 0. } else { f.metal };
+                let roughness = surface_rough;
                 if self.clay && depth == 0 {
                     let ao = self.contact(pos + self.scene.epsilon * n, n, rng);
                     throughput *= 1. - 0.5 * ao;
@@ -166,7 +173,7 @@ impl Still {
                 let diffuse = (1. - metal) * base;
                 if nl > 0. {
                     let incident =
-                        self.sun_color * self.sun_visibility(pos + self.scene.epsilon * n, sun);
+                        self.sun_color * self.sun_visibility(pos + self.scene.epsilon * hit.normal, sun);
                     let h = (sun - d).normalize_or_zero();
                     let nh = n.dot(h).clamp(0., 1.);
                     let a2 = roughness.max(0.08).powi(4);
@@ -197,7 +204,11 @@ impl Still {
                     throughput /= survive;
                 }
             }
-            p = pos + n * self.scene.epsilon * n.dot(d).signum();
+            // Shading normals shape reflection, never the side of the next ray.
+            if f.alpha >= 0.999 && d.dot(hit.normal) < 0. {
+                d -= 2. * d.dot(hit.normal) * hit.normal;
+            }
+            p = pos + hit.normal * self.scene.epsilon * hit.normal.dot(d).signum();
         }
         light
     }
@@ -265,6 +276,7 @@ impl Still {
         Self {
             atmosphere: [1., 1., 1., 1., 1., 1., 0., 0.],
             scene: Scene::new(vertices),
+            detail: detail::Detail::default(),
             atlas: vec![],
             tiles: vec![],
             sky_height: sky.len() / (stride * 4),
@@ -286,6 +298,9 @@ impl Still {
     pub fn grade(&mut self, settings: &[f32]) {
         self.atmosphere.copy_from_slice(settings);
         self.sun_color = settings[3] * sunlight(self.sun);
+    }
+    pub fn surface_detail(&mut self, layers: Vec<u8>, settings: Vec<f32>) {
+        self.detail = detail::Detail { layers, settings };
     }
     pub fn textures(&mut self, tiles: Vec<f32>, atlas: Vec<u8>) {
         self.tiles = tiles;

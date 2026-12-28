@@ -1,8 +1,10 @@
+import type { DetailLayers } from "../materials/detailLayers";
 import type { TraceInput } from "./trace";
 
 type Still = {
   grade(values: Float32Array): void;
   textures(tiles: Float32Array, atlas: Uint8Array): void;
+  surface_detail(layers: Uint8Array, settings: Float32Array): void;
   strip(start: number, rows: number, spp: number, denoise: boolean): Uint8Array;
 };
 type Module = {
@@ -13,7 +15,14 @@ let renderer: Still;
 self.onmessage = async ({
   data,
 }: {
-  data: { input?: TraceInput; start: number; rows: number; spp: number; denoise: boolean };
+  data: {
+    input?: TraceInput;
+    detail?: DetailLayers;
+    start: number;
+    rows: number;
+    spp: number;
+    denoise: boolean;
+  };
 }) => {
   const { input, start, rows } = data;
   try {
@@ -23,6 +32,7 @@ self.onmessage = async ({
       renderer = new api.Still(input.vertices, input.sky, input.stride, input.params);
       renderer.grade(input.grading);
       renderer.textures(input.tiles, input.atlas);
+      if (data.detail?.layers.length) renderer.surface_detail(data.detail.layers, data.detail.settings);
     }
     const rgba = renderer.strip(start, rows, data.spp, data.denoise);
     self.postMessage({ start, rows, rgba }, { transfer: [rgba.buffer] });

@@ -23,9 +23,17 @@ fn axis(x: f32) -> (usize, usize, f32) {
 }
 
 pub(super) fn sample(layer: &[u8], u: f32, v: f32) -> Vec3 {
+    filtered(layer, u, v, &LINEAR)
+}
+
+pub(super) fn linear_data(layer: &[u8], u: f32, v: f32) -> Vec3 {
+    static DATA: LazyLock<[f32; 256]> = LazyLock::new(|| std::array::from_fn(|i| i as f32 / 255.));
+    filtered(layer, u, v, &DATA)
+}
+
+fn filtered(layer: &[u8], u: f32, v: f32, linear: &[f32; 256]) -> Vec3 {
     let (x, right, tx) = axis(u);
     let (y, below, ty) = axis(v);
-    let linear = &*LINEAR;
     let texel = |x, y| {
         let i: usize = 4 * (y * SIDE + x);
         Vec3::new(
