@@ -270,7 +270,7 @@ fn declared_unit(d: &Data) -> R<Option<u32>> {
     Ok(result)
 }
 
-fn wire_part(entity: &KernelEntityV2, schema: StepSchema) -> R<Data> {
+pub(super) fn wire_part(entity: &KernelEntityV2, schema: StepSchema) -> R<Data> {
     let mut w = Writer {
         entities: vec![],
         affine_mm: false,
@@ -447,7 +447,7 @@ fn read_wire(d: &Data, p: Product) -> R<KernelEntityV2> {
     Ok(KernelEntityV2::Curve { id, curve })
 }
 
-fn new_id(used: &mut BTreeSet<String>, next: &mut u64, preferred: Option<&str>) -> DocumentIdV2 {
+pub(super) fn new_id(used: &mut BTreeSet<String>, next: &mut u64, preferred: Option<&str>) -> DocumentIdV2 {
     if let Some(id) = preferred {
         let id = DocumentIdV2(id.into());
         if id.0.len() == 36
@@ -510,7 +510,7 @@ pub fn write_workbench_step(session: &KernelSessionV2, schema: StepSchema) -> R<
     // An independent product is not a STEP assembly occurrence. Do not
     // misrepresent native linked definitions as flattened independent objects.
     if graph.is_some_and(|g| !g.instances.is_empty()) {
-        return Err(err("STEP linked Block assemblies are not yet represented; export loose native objects or use 3DM to preserve the assembly."));
+        return Err(err("STEP linked Block assemblies are not yet represented; choose Assembly=Geometry for explicitly independent world geometry, or use 3DM to preserve linked assembly identity."));
     }
     let mut d = Data(BTreeMap::new());
     let mut layer_items: BTreeMap<DocumentIdV2, Vec<u64>> = BTreeMap::new();

@@ -661,6 +661,33 @@ pub fn metrics(
 ) -> Metrics {
     let m = geometry_to_world;
     let mut r = Metrics::default();
+    if let KernelEntityV2::Body {body}=entity {
+        if super::super::native_subd::candidate(body) {
+            let Ok(q)=super::super::native_subd::limit_quantities(body,|p|point(m,p)) else {
+                r.area_m2=Quantity::Unavailable;r.volume_m3=Quantity::Unavailable;return r;
+            };
+            match part {
+                None=>{
+                    r.area_m2=Quantity::scalar(q.mass.area,true);
+                    r.perimeter_m=Quantity::scalar(q.edge_lengths.iter().sum(),true);
+                    if body.shells.iter().any(|s|s.kind==ShellKind::Outer) {
+                        r.volume_m3=Quantity::scalar(q.mass.volume,true);
+                        let p=q.mass.centroid;r.centroid_m=Some([p.x,p.y,p.z]);
+                    }
+                },
+                Some(Part::Edge(id))=>r.length_m=Quantity::optional(body.edges.iter().position(|e|e.id.0==id).map(|i|q.edge_lengths[i]),true),
+                Some(Part::Face(id))=>{
+                    if let Some(i)=body.faces.iter().position(|f|f.id.0==id){
+                        r.area_m2=Quantity::scalar(q.face_areas[i],true);
+                        let edge_ids=body.faces[i].outer_loop.as_ref().and_then(|id|body.loops.iter().find(|l|&l.id==id));
+                        r.perimeter_m=Quantity::optional(edge_ids.map(|l|l.coedges.iter().filter_map(|id|body.coedges.iter().find(|c|&c.id==id))
+                            .filter_map(|c|body.edges.iter().position(|e|e.id==c.edge)).map(|i|q.edge_lengths[i]).sum()),true);
+                    }else{r.area_m2=Quantity::Unavailable;r.perimeter_m=Quantity::Unavailable;}
+                }
+            }
+            return r;
+        }
+    }
     match (entity, part) {
         (KernelEntityV2::Curve { curve, .. }, None) => {
             r.length_m = curve_length(curve, domain(curve), m);

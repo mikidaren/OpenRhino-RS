@@ -109,6 +109,7 @@ export interface AnalysisShaderOptions {
  * never needs the cameraPosition uniform.
  */
 const ANALYSIS_VERTEX_SHADER = /* glsl */ `
+  #include <clipping_planes_pars_vertex>
   varying vec3 vWorldPosition;
   varying vec3 vWorldNormal;
   varying vec3 vViewDir;
@@ -117,12 +118,17 @@ const ANALYSIS_VERTEX_SHADER = /* glsl */ `
     vec4 worldPosition = modelMatrix * vec4(position, 1.0);
     vWorldPosition = worldPosition.xyz;
     vWorldNormal = normalize(mat3(modelMatrix) * normal);
-    vViewDir = normalize(cameraPosition - worldPosition.xyz);
-    gl_Position = projectionMatrix * viewMatrix * worldPosition;
+    vViewDir = isOrthographic
+      ? vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2])
+      : normalize(cameraPosition - worldPosition.xyz);
+    vec4 mvPosition = viewMatrix * worldPosition;
+    gl_Position = projectionMatrix * mvPosition;
+    #include <clipping_planes_vertex>
   }
 `;
 
 const ZEBRA_FRAGMENT_SHADER = /* glsl */ `
+  #include <clipping_planes_pars_fragment>
   uniform float uFrequency;
   uniform vec3 uColorA;
   uniform vec3 uColorB;
@@ -130,6 +136,7 @@ const ZEBRA_FRAGMENT_SHADER = /* glsl */ `
   varying vec3 vViewDir;
 
   void main() {
+    #include <clipping_planes_fragment>
     vec3 normal = normalize(vWorldNormal);
     vec3 viewDir = normalize(vViewDir);
     vec3 reflected = reflect(-viewDir, normal);
@@ -207,6 +214,7 @@ export function createAnalysisMaterial(
       return new THREE.ShaderMaterial({
         ...shared,
         name: "ZebraAnalysis",
+        clipping: true,
         uniforms: {
           uFrequency: { value: options.zebraFrequency ?? 18 },
           uColorA: { value: new THREE.Color(options.zebraColorA ?? 0x101418) },

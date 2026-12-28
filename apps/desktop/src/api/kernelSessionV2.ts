@@ -3,10 +3,10 @@ import { invoke } from "@tauri-apps/api/core";
 import {matchesSurfacePreparationV2,type SurfacePreparationTargetV2} from "./kernelPreparedSurfaceV2";
 
 type NativeInvoke = (command: string, args: { request: string }) => Promise<unknown>;
-const operations = ["review_dxf", "discard_dxf", "accept_dxf", "open", "stage_open", "read", "execute", "extrude_profile", "loft_sections", "planar_srf", "prepare_surface_feature", "query_offset_preview_side", "measure_angle", "measure_curve_length", "inspect_mass_properties", "export_exact", "bake_blueprint_exact", "copy_bodies_translated", "checkpoint", "close"] as const;
+const operations = ["review_dxf", "discard_dxf", "accept_dxf", "open", "stage_open", "read", "execute", "extrude_profile", "loft_sections", "planar_srf", "prepare_surface_feature", "query_offset_preview_side", "query_surface_curvature", "query_control_lattice", "query_subd_conversion_quality", "inspect_definition_wall_thickness", "measure_angle", "measure_curve_length", "inspect_mass_properties", "export_exact", "bake_blueprint_exact", "copy_bodies_translated", "checkpoint", "close"] as const;
 type Operation = typeof operations[number];
 const opensDocument = (op: Operation) => op === "open" || op === "stage_open";
-const passiveRead = (op: Operation) => op==="discard_dxf" || op==="review_dxf" || op === "inspect_mass_properties" || op === "export_exact" || op === "query_offset_preview_side";
+const passiveRead = (op: Operation) => op==="discard_dxf" || op==="review_dxf" || op === "inspect_mass_properties" || op === "export_exact" || op === "query_offset_preview_side" || op === "query_surface_curvature" || op === "query_control_lattice" || op === "query_subd_conversion_quality" || op === "inspect_definition_wall_thickness";
 const executesCommand = (op: Operation) => op==="accept_dxf" || op === "execute" || op === "extrude_profile" || op === "loft_sections" || op === "planar_srf" || op === "bake_blueprint_exact" || op === "copy_bodies_translated";
 type Header = { documentId: string; op: Operation; expectedRevision?: number; surface?:SurfacePreparationTargetV2 };
 type Fault = "invalidRequest" | "invalidReply" | "staleRevision" | "busy" | "cancelled" |

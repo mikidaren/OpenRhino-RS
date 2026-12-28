@@ -1,3 +1,6 @@
+import {isNativeSubdCommandV2} from "./exactSubdToolV2";
+import {createExactControlEditToolV2} from "./exactControlEditToolV2";
+import {readNativeControlLatticeV2} from "./kernelControlLatticeV2";
 import {layerCreationIdentityV2} from "./exactLayerCreationV2";
 import {createExactSelectionRetentionV2} from "./exactSelectionRetentionV2";
 import {createCircleHeightPortV2} from "./exactCircleHeightPortV2";
@@ -5,6 +8,7 @@ import {startSelectedBooleanV2} from "./selectedUnionV2";
 import type {BooleanStageRequestV2} from "./orderedBooleanV2";
 import {useExactUnionDraftV2} from "./useExactUnionDraftV2";
 import type {M2Ghost} from "./m2ToolPortsV2";
+import {isBoundaryMoveV2} from "./wave5SurfaceInputV2";
 import {createM2WorkbenchV2} from "./m2WorkbenchV2";
 import type {OffsetPairGhostV2,OffsetPairPortV2} from "./orderedExactEditV2";
 import type {ExactOutputsPreviewV2,ExactOutputPresentationV2} from "../viewport/exactOutputsPreviewSceneV2";
@@ -312,7 +316,41 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
   }),[bodyBindingV2,subBindingV2,exactV2,documentStore,log,rhinoOptionsRef,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef]);
   useEffect(()=>()=>{featurePicker.cancel(false);},[featurePicker]);
   const [nativePreview,setNativePreview]=useState<M2Ghost&{trimSources?:readonly string[]}>();
+  const [controlTick,bumpControlTick]=useState(0);
+  const controlTool=useMemo(()=>createExactControlEditToolV2({
+    view:documentStore.getKernelReadProjectionV2,
+    targets(){
+      const s=exactPicks.get(),v=documentStore.getKernelReadProjectionV2();
+      if(!v||s.view!==v||v.documentGraph?.status==="unavailable")return [];
+      const unlocked=(id:string)=>!hiddenMeshIdsRef.current.includes(id)&&!lockedMeshIdsRef.current.includes(id)&&!deletedMeshIdsRef.current.includes(id)&&!hiddenCurveIdsRef.current.includes(id)&&!lockedCurveIdsRef.current.includes(id);
+      const graph=v.documentGraph,allowed=(id:string)=>{
+        if(!unlocked(id))return false;if(graph?.status!=="ready")return true;
+        const obj=graph.objects.find(o=>o.entityId===id);if(!obj)return true;
+        if(obj.mode!=="normal"||obj.owner.kind!=="model")return false;
+        let layer=graph.layers.find(l=>l.id===obj.layer);while(layer){if(layer.locked||!layer.visible)return false;layer=graph.layers.find(l=>l.id===layer!.parent);}return true;
+      };
+      const components=s.subObjects?.length?s.subObjects:s.body?.intent==="subObject"?[s.body.pick,...(s.body.previous?[s.body.previous]:[])]:[];
+      if(components.length)return components.filter(p=>p.kind==="face"&&allowed(p.bodyId)).map(p=>({entity:p.bodyId,face:p.id}));
+      const ids=[...(s.body?[s.body.pick.bodyId]:[]),...(s.curve?[s.curve.entityId]:[]),...(s.group?.bodies.map(b=>b.bodyId)??[]),...(s.group?.curves.map(c=>c.entityId)??[])];
+      return [...new Set(ids)].filter(allowed).map(entity=>({entity}));
+    },
+    read:(view,ids,signal)=>readNativeControlLatticeV2(view,[...ids],signal),
+    async peek(lease,command){const owner=exactV2.active(),r=await owner?.controller.peekM2(lease,command);if(owner!==exactV2.active()||r?.kind!=="projection")return;
+      const v=r.projection;return {lease,bodies:v.caches,curves:v.curveCaches??[],points:v.pointCaches??[]};},
+    async execute(lease,cmd){
+      const owner=exactV2.active();if(!owner)return {kind:"rejected",code:"ownerUnavailable"};
+      const retire=selectionRetention.arm(exactPicks.get());const result=await owner.controller.execute(lease,cmd);
+      if(result.kind!=="published")retire();return result;
+    },
+    paint:setNativePreview,changed:()=>bumpControlTick(n=>n+1),report:log,
+    session:()=>surfaceLive.current.readPointSession(),setSession:s=>surfaceLive.current.setPointSession(s),
+  }),[documentStore,exactV2,exactPicks,selectionRetention,hiddenMeshIdsRef,lockedMeshIdsRef,deletedMeshIdsRef,hiddenCurveIdsRef,lockedCurveIdsRef,log]);
+  useEffect(()=>exactPicks.subscribe(controlTool.refresh),[exactPicks,controlTool]);
+  useEffect(()=>{controlTool.refresh();},[controlTool,readV2,kernelDocumentSession]);
+  useEffect(()=>subscribeViewportInteractionTransition(()=>controlTool.cancel(false)),[controlTool]);
+  const [curveEditPicking,setCurveEditPicking]=useState(false);
   const exactCurveEdit = useMemo(() => createExactCurveEditPickToolV2({
+    selected:()=>{const s=exactPicks.get();return s.group?(s.group.bodies.length||s.group.points?.length?[]:s.group.curves):s.curve?[s.curve]:[];},
     authority() {
       const lease = exactV2.current(), view = documentStore.getKernelReadProjectionV2();
       if (!lease || !view || view.documentId !== lease.documentId || view.revision !== lease.revision) return;
@@ -333,11 +371,13 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       const curves=r.projection.curveCaches??[];
       return {lease,bodies:[],curves,points:[]};
     },
-    paint:setNativePreview,
+    paint:setNativePreview,setPicking:setCurveEditPicking,
     report: log,
-  }), [documentStore, exactV2, log]);
+  }), [documentStore, exactV2, exactPicks, log]);
   const [boxPreview,paintBoxPreview]=useState<M2Ghost>();
   const [orderedPicking,setOrderedPicking]=useState(false);
+  const [cornerPicking,setCornerPicking]=useState(false);
+  const [orderedComponentPicking,setOrderedComponentPicking]=useState<"edge"|"face">();
   const [edgeMode,setEdgeMode]=useState<"edge"|"adjust">();
   const edgeBindings=useRef({bodyBindingV2,subBindingV2});edgeBindings.current={bodyBindingV2,subBindingV2};
   const edgeTool=useMemo(()=>{
@@ -521,13 +561,15 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       const v=r.projection,trimSources=(cmd.edits as readonly {curve:string}[]).map(e=>e.curve);
       return {lease,bodies:[],curves:v.curveCaches??[],points:[],trimSources};
     }},
-    makeExtra:(selected,setBooleanSelection)=>createM2WorkbenchV2({
-      selected,stageBoolean,setBooleanSelection,current:exactV2.current,clear:exactPicks.clear,mint:()=>uid("exact"),report:log,
+    makeExtra:(selected,setBooleanSelection,selectedComponents)=>createM2WorkbenchV2({
+      selected,selectedComponents,stageBoolean,setBooleanSelection,current:exactV2.current,clear:exactPicks.clear,mint:()=>uid("exact"),report:log,
       session:()=>surfaceLive.current.readPointSession(),setSession:s=>surfaceLive.current.setPointSession(s),
       paint:setNativePreview,execute:(lease,cmd)=>exactV2.active()?.controller.execute(lease,cmd)??Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),
-      async peek(lease,cmd){const owner=exactV2.active(),r=await (cmd.type==="document_edit"?owner?.controller.peekLayerBody(lease,cmd):owner?.controller.peekM2(lease,cmd));if(owner!==exactV2.active()||r?.kind!=="projection")return;
+      async peek(lease,cmd,refused){const owner=exactV2.active(),r=await (cmd.type==="document_edit"?owner?.controller.peekLayerBody(lease,cmd):owner?.controller.peekM2(lease,cmd));if(owner!==exactV2.active())return;
+        if(r?.kind!=="projection"){if(r?.kind==="rejected")refused?.(r.message??r.code);return;}
         const v=r.projection;return {lease,bodies:v.caches,curves:v.curveCaches??[],points:v.pointCaches??[]};},
-    },documentStore.getKernelReadProjectionV2,setOrderedPicking),
+    },documentStore.getKernelReadProjectionV2,(on,kind)=>{setOrderedPicking(on);setOrderedComponentPicking(kind);}),
+    ownsComponent:pick=>edgeBindings.current.subBindingV2?.owns(pick)===true,
     publishBooleanPicks(view,bodies){
       exactPicks.marquee(view,{bodies,curves:[]},"replace");return true;
     },
@@ -562,7 +604,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       const receipt=await owner?.controller.peekM2(lease,command);
       if(receipt?.kind==="projection"&&exactV2.active()===owner)return receipt.projection.curveCaches??[];
     },
-    paint:setNativePreview,report:log,
+    paint:setNativePreview,report:log,setPicking:setCornerPicking,
     selected:()=>{const s=exactPicks.get();return s.group?(s.group.bodies.length||s.group.points?.length?[]:s.group.curves):s.curve?[s.curve]:[];},
     session:()=>surfaceLive.current.readPointSession(),
     setSession:s=>surfaceLive.current.setPointSession(s),
@@ -572,13 +614,14 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     start(name:string,raw:string,units:MeasurementUnit,frame:KernelDisplayPlacementV2,authorized?:()=>boolean,creation?:import("./exactLayerCreationV2").ExactLayerCreationV2){
       pipeTool.cancel(false);faceTool.cancel(false);solidBatchTool.cancel(false);edgeTool.cancel(false);ordered.cancel(false);cornerTool.cancel(false);exactCurveEdit.cancel(false);
       unionPreview.tool.cancel();
-      return pipeTool.start(name,raw,units)||faceTool.start(name,raw,units,authorized)||solidBatchTool.start(name,raw,units,authorized)||edgeTool.start(name,raw,units,authorized)||ordered.start(name,raw,units,frame,authorized,creation)||cornerTool.start(name,raw,units,frame)||exactCurveEdit.start(name,raw,units,frame);
+      return ((isBoundaryMoveV2(name,raw)||isNativeSubdCommandV2(name,raw))&&ordered.start(name,raw,units,frame,authorized,creation))||pipeTool.start(name,raw,units)||faceTool.start(name,raw,units,authorized)||solidBatchTool.start(name,raw,units,authorized)||edgeTool.start(name,raw,units,authorized)||ordered.start(name,raw,units,frame,authorized,creation)||cornerTool.start(name,raw,units,frame)||exactCurveEdit.start(name,raw,units,frame);
     },
-    cancel(announce?:boolean){const pipe=pipeTool.cancel(announce),face=faceTool.cancel(announce),solid=solidBatchTool.cancel(announce),edge=edgeTool.cancel(announce),a=cornerTool.cancel(announce),b=ordered.cancel(announce),c=unionPreview.tool.cancel(announce);return exactCurveEdit.cancel(announce)||pipe||face||solid||edge||a||b||c;},
-    finish:()=>unionPreview.tool.active()?Promise.resolve(unionPreview.tool.enter()):pipeTool.active()?Promise.resolve(pipeTool.finish()):faceTool.active()?Promise.resolve(faceTool.finish()):edgeTool.active()?Promise.resolve(edgeTool.finish()):solidBatchTool.active()?Promise.resolve(solidBatchTool.finish()):finishExactWorkbenchToolsV2(unionPreview.tool,ordered,cornerTool,exactCurveEdit),
+    control:controlTool,
+    cancel(announce?:boolean){const control=controlTool.cancel(announce),pipe=pipeTool.cancel(announce),face=faceTool.cancel(announce),solid=solidBatchTool.cancel(announce),edge=edgeTool.cancel(announce),a=cornerTool.cancel(announce),b=ordered.cancel(announce),c=unionPreview.tool.cancel(announce);return exactCurveEdit.cancel(announce)||pipe||face||solid||edge||a||b||c||control;},
+    finish:()=>controlTool.active()?Promise.resolve(controlTool.finish()):unionPreview.tool.active()?Promise.resolve(unionPreview.tool.enter()):pipeTool.active()?Promise.resolve(pipeTool.finish()):faceTool.active()?Promise.resolve(faceTool.finish()):edgeTool.active()?Promise.resolve(edgeTool.finish()):solidBatchTool.active()?Promise.resolve(solidBatchTool.finish()):finishExactWorkbenchToolsV2(unionPreview.tool,ordered,cornerTool,exactCurveEdit),
     retireOrdered:()=>pipeTool.cancel(false)||faceTool.cancel(false)||solidBatchTool.cancel(false)||edgeTool.cancel(false)||unionPreview.tool.cancel()||ordered.cancel(false),
-    text:(raw:string)=>pipeTool.text(raw)||faceTool.text(raw)||solidBatchTool.text(raw)||edgeTool.text(raw)||ordered.text(raw)||cornerTool.text(raw),active:()=>pipeTool.active()||faceTool.active()||solidBatchTool.active()||edgeTool.active()||unionPreview.tool.active()||ordered.active()||cornerTool.active()||exactCurveEdit.active(),
-  }),[pipeTool,faceTool,solidBatchTool,edgeTool,cornerTool,exactCurveEdit,ordered,unionPreview.tool]);
+    text:(raw:string)=>controlTool.text(raw)||pipeTool.text(raw)||faceTool.text(raw)||solidBatchTool.text(raw)||edgeTool.text(raw)||ordered.text(raw)||cornerTool.text(raw),active:()=>controlTool.active()||pipeTool.active()||faceTool.active()||solidBatchTool.active()||edgeTool.active()||unionPreview.tool.active()||ordered.active()||cornerTool.active()||exactCurveEdit.active(),
+  }),[pipeTool,faceTool,solidBatchTool,edgeTool,cornerTool,exactCurveEdit,ordered,unionPreview.tool,controlTool]);
   const viewV2=useMemo(()=>{
     if (!bodyBindingV2 || !subBindingV2) return;
     const clearLegacy = () => {
@@ -590,7 +633,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       if(!hits||hits.bodies.length+hits.curves.length+(hits.points?.length??0)<2)return false;
       return acceptWorkbenchMarqueeV2({...bodyBindingV2,...subBindingV2},exactV2.current(),documentStore.getKernelReadProjectionV2(),exactPicks,hits,"replace");
     };
-    return {...bodyBindingV2,...subBindingV2,orderedPicking:orderedPicking||!!edgeMode||!!solidBatchMode||!!faceToolMode,componentPicking:edgeMode==="edge"?"edge" as const:(solidBatchMode==="face"||faceToolMode==="face")?"face" as const:undefined,nativePreview:nativePreview??boxPreview,
+    return {...bodyBindingV2,...subBindingV2,orderedPicking:orderedPicking||cornerPicking||curveEditPicking||!!controlTool.binding()||!!edgeMode||!!solidBatchMode||!!faceToolMode,componentPicking:edgeMode==="edge"?"edge" as const:(solidBatchMode==="face"||faceToolMode==="face")?"face" as const:orderedComponentPicking,nativePreview:nativePreview??boxPreview,controls:controlTool.binding(),
       retainSelection:(display:import("../viewport/kernelReadDisplay").KernelReadDisplay,binding:import("../viewport/kernelReadDisplay").KernelViewportV2Binding)=>{
         if(binding.view!==bodyBindingV2.view)return;
         const allowed=(id:string)=>!lockedMeshIdsRef.current.includes(id)&&!hiddenMeshIdsRef.current.includes(id)&&!deletedMeshIdsRef.current.includes(id);
@@ -643,7 +686,8 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
         if(edgeTool.active()){edgeTool.pick(hits.filter(hit=>hit.kind==="edge"),mode);return;}
         if(faceTool.active()){faceTool.pick(hits.filter(hit=>hit.kind==="face").map(pick=>({intent:"subObject",pick})),mode);return;}
         if(solidBatchTool.active()){solidBatchTool.pick(hits.filter(hit=>hit.kind==="face").map(pick=>({intent:"subObject",pick})),mode);return;}
-        exactSurface.cancel(false);curveTools.cancel(false);clearLegacy();
+        if(ordered.componentPicking()){ordered.pickComponents(hits,mode);return;}
+        exactSurface.cancel(false);if(!controlTool.active())curveTools.cancel(false);clearLegacy();
         exactPicks.components(bodyBindingV2.view,hits,mode);
       },
       blocked:()=>{if(faceTool.active()||solidBatchTool.active()||edgeTool.active()||ordered.active()||featurePicker.miss())return;clearExactSelectionV2();exactSurface.cancel(false);curveTools.cancel(false);solidCancelRef.current?.();},
@@ -655,9 +699,9 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
         if(solidBatchTool.active()){
           if(solidBatchTool.picking())solidBatchTool.pick((intent==="body"?(groupHits?.bodies??[pick]):[pick]).map(pick=>({intent,pick})),"add");return;
         }
-        if(ordered.active()){if(intent==="body"){if(!ordered.managesSelection())exactPicks.marquee(bodyBindingV2.view,groupHits??{bodies:[pick],curves:[]},"add");if(groupHits)ordered.marquee(groupHits,"add");else ordered.pickBody(pick);}return;}
+        if(ordered.active()){if(ordered.componentPicking()){ordered.pickComponents([pick],"add");return;}if(intent==="body"){if(!ordered.managesSelection())exactPicks.marquee(bodyBindingV2.view,groupHits??{bodies:[pick],curves:[]},"add");if(groupHits)ordered.marquee(groupHits,"add");else ordered.pickBody(pick);}return;}
         const snapshot=exactPicks.get(),prior=snapshot.body,feature=featurePicker.active();
-        exactSurface.cancel(false);curveTools.cancel(false);clearLegacy();
+        exactSurface.cancel(false);if(!controlTool.active())curveTools.cancel(false);clearLegacy();
         if(!feature&&intent==="subObject"&&(pick.kind==="edge"||pick.kind==="face")&&extend){
           const priorComponents=snapshot.subObjects??(prior?.intent==="subObject"&&prior.pick.kind===pick.kind?[...(prior.previous?.kind===pick.kind?[prior.previous]:[]),prior.pick]:[]);
           exactPicks.components(bodyBindingV2.view,[...priorComponents.filter(p=>p.kind===pick.kind),pick],"replace");
@@ -667,7 +711,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
         startTransition(()=>log("info",intent==="body"?"Exact body selected.":`Exact ${pick.kind} selected.`));
       },
     };
-  },[bodyBindingV2,subBindingV2,featurePicker,exactV2,exactSurface,exactCurveEdit,ordered,orderedPicking,edgeTool,edgeMode,pipeTool,faceTool,faceToolMode,solidBatchTool,solidBatchMode,nativePreview,boxPreview,curveTools,cornerTool,exactPicks,exactGroup,exactBlockFromView,selectionRetention,hiddenCurveIdsRef,lockedCurveIdsRef,clearExactSelectionV2,clearLegacySelection,blueprintFocusRef,log]);
+  },[bodyBindingV2,subBindingV2,featurePicker,exactV2,exactSurface,exactCurveEdit,ordered,orderedPicking,cornerPicking,curveEditPicking,orderedComponentPicking,edgeTool,edgeMode,pipeTool,faceTool,faceToolMode,solidBatchTool,solidBatchMode,nativePreview,boxPreview,curveTools,cornerTool,exactPicks,exactGroup,exactBlockFromView,selectionRetention,hiddenCurveIdsRef,lockedCurveIdsRef,clearExactSelectionV2,clearLegacySelection,blueprintFocusRef,log,controlTool,controlTick]);
   const onExactMarquee = useCallback((hits:ExactPickGroupV2, mode:ExactPickModeV2) => {
     if(faceTool.active()){if(faceTool.picking())faceTool.pick(hits.bodies.map(pick=>({intent:"body",pick})),mode);return;}
     if(solidBatchTool.active()){if(solidBatchTool.picking())solidBatchTool.pick(hits.bodies.map(pick=>({intent:"body",pick})),mode);return;}

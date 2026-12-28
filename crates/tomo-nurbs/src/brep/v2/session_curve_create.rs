@@ -303,10 +303,8 @@ pub(super) fn create_nurbs(
         ));
     }
     // Admit an exactly shared clamped endpoint or a genuinely periodic
-    // authored basis. For the periodic case, the first p controls/weights
-    // recur after one period and the translated knots are exact pairs.
-    // Those identities make the two endpoint active spans identical, not
-    // just close at two numerically evaluated samples.
+    // weighted basis. The native periodic constructor uses a uniform knot
+    // lattice that can be non-dyadic; do not rewrite those authored knots.
     if closed {
         let points = &curve.control_points;
         let knots = &curve.knots;
@@ -323,17 +321,20 @@ pub(super) fn create_nurbs(
         } else {
             let shift = n - degree;
             let period = v - u;
-            if shift <= degree
-                || points[..degree] != points[shift..]
-                || exact_sum(u, period) != Some(v)
-                || !knots
-                    .iter()
-                    .zip(&knots[shift..])
-                    .all(|(a, b)| exact_sum(*a, period) == Some(*b))
-            {
+            let translated = || knots.iter().zip(&knots[shift..]);
+            let exact_lattice = exact_sum(u, period) == Some(v)
+                && translated().all(|(a, b)| exact_sum(*a, period) == Some(*b));
+            // Bound roundoff relative to a lap, not the absolute parameter
+            // origin. Require genuinely repeated poles and a closed geometric
+            // seam; a visually near-closed open spline is not periodic.
+            let roundoff = 4. * f64::EPSILON * period;
+            let periodic_lattice = exact_lattice
+                || (translated().all(|(a, b)| ((*b - *a) - period).abs() <= roundoff)
+                    && span(curve.evaluate(u), curve.evaluate(v), "closed")? <= MODEL_TOL);
+            if shift <= degree || points[..degree] != points[shift..] || !periodic_lattice {
                 return Err(unsupported(
                     "nurbs",
-                    "closed authored curve needs an exact clamped or periodic seam",
+                    "closed curve needs a shared endpoint or matching periodic knots and weights",
                 ));
             }
         }

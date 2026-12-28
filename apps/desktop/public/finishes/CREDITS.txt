@@ -13,3 +13,8 @@ Metal Plate — Rob Tuytel — https://polyhaven.com/a/metal_plate
 White Plaster 02 — Rob Tuytel — https://polyhaven.com/a/white_plaster_02
 Red Brick — Rob Tuytel — https://polyhaven.com/a/red_brick
 Granite Tile — Charlotte Baglioni — https://polyhaven.com/a/granite_tile
+
+detail/*.webp — matching Poly Haven assets credited above, CC0 1.0.
+Source files from https://api.polyhaven.com/files/{asset}, nor_gl and Rough
+1K JPEG. Box-filtered to 512 px and stored as lossless linear data.
+R/G: OpenGL tangent normal X/Y. B: roughness. Positive Z reconstructed at sampling.

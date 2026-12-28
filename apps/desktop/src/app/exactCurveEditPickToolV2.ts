@@ -5,25 +5,34 @@ import type {KernelDisplayPlacementV2} from "./kernelReadProjectionV2";
 import type {MeasurementUnit} from "../core/measurement";
 import type {M2Ghost,M2Command} from "./m2ToolPortsV2";
 import type {ExactCurvePickV2} from "../viewport/kernelReadDisplay";
+import {createSplitResultPreviewV2,waitForPreviewDrawV2,type PreviewFrameV2} from "./splitResultPreviewV2";
 
 type Ports={
   authority():ExactEditAuthorityV2|undefined;
+  selected?():readonly ExactCurvePickV2[];
   mintId():string;
   execute(lease:ExactAuthoringLeaseV2,command:Readonly<Record<string,unknown>>):Promise<{kind:string;code?:string}>;
-  peek?(lease:ExactAuthoringLeaseV2,command:M2Command):Promise<M2Ghost|undefined>;
-  paint?(preview:M2Ghost|undefined):void;
+  peek(lease:ExactAuthoringLeaseV2,command:M2Command):Promise<M2Ghost|undefined>;
+  paint(preview:(M2Ghost&PreviewFrameV2)|undefined):void;
+  setPicking?(active:boolean):void;
   report(kind:"info"|"error"|"result",message:string):void;
 };
-type Draft={name:string;raw:string;units:MeasurementUnit;chart:KernelDisplayPlacementV2;lease:ExactAuthoringLeaseV2;ids:string[];output?:string;seq:number;candidateKey?:string;preview?:{key:string;command:M2Command;shown:boolean}};
+type Draft={name:string;raw:string;units:MeasurementUnit;chart:KernelDisplayPlacementV2;lease:ExactAuthoringLeaseV2;
+  ids:string[];output?:string;hovered?:string;confirming?:true;repick?:true};
 const same=(a:ExactAuthoringLeaseV2|undefined,b:ExactAuthoringLeaseV2)=>
   !!a&&a.documentId===b.documentId&&a.revision===b.revision;
 export function createExactCurveEditPickToolV2(ports:Ports){
-  let pending:Draft|undefined,flight=Promise.resolve();
+  const preview=createSplitResultPreviewV2({observeFrame:true,paint:ports.paint,async peek(lease,command){
+    const ghost=await ports.peek(lease,command);
+    return same(ghost?.lease,lease)?ghost:undefined;
+  }});
+  let pending:Draft|undefined;
   const needed=(s:Draft)=>s.name==="JoinCurves"?256:
     s.name==="Offset2D"||s.name==="Trim2D"?1:2;
+  const live=(d:Draft)=>pending===d&&same(ports.authority(),d.lease);
   function cancel(announce=true){
     if(!pending)return false;
-    const {name}=pending;pending=undefined;ports.paint?.(undefined);
+    const {name}=pending;pending=undefined;preview.clear();ports.setPicking?.(false);
     if(announce)ports.report("info","Exact "+name+": selection cancelled. No geometry changed.");
     return true;
   }
@@ -32,44 +41,52 @@ export function createExactCurveEditPickToolV2(ports:Ports){
     cancel(false);
     const authority=ports.authority();
     if(!authority){ports.report("error","Exact "+name+": no active Rust curve document.");return true;}
-    pending={name,raw,units,chart,lease:{documentId:authority.documentId,revision:authority.revision},ids:[],seq:0};
+    const d:Draft=pending={name,raw,units,chart,lease:{documentId:authority.documentId,revision:authority.revision},ids:[]};
+    ports.setPicking?.(true);
+    const pre=[...new Set((ports.selected?.()??[]).filter(hit=>valid(d,hit)).map(hit=>hit.entityId))];
+    if(pre.length<=needed(d))d.ids=pre;
+    const selected=d.ids.length>=(name==="JoinCurves"?2:needed(d));
+    if(selected)refresh(d,d.ids);
     ports.report("info",name==="JoinCurves"
-      ?"Exact JoinCurves: click curves in order, then press Enter. Esc cancels."
-      :"Exact "+name+": click "+(needed(pending)===1?"the curve":"both curves in order")+". Esc cancels.");
+      ?"Exact JoinCurves: select curves in order, then press Enter. Esc cancels."
+      :selected?"Exact "+name+": Enter accepts the preview. Esc cancels."
+      :"Exact "+name+": click "+(needed(d)===1?"the curve":d.ids.length?"the next curve":"both curves in order")+". Esc cancels.");
     return true;
   }
   function prepare(d:Draft,ids:string[]){
     return prepareExactCurveEditV2(d.name,d.raw,d.units,{...d.lease,ids},ports.authority(),d.chart,
       ()=>d.output??=ports.mintId());
   }
-  const key=(ids:string[])=>JSON.stringify(ids);
   function refresh(d:Draft,ids:string[]){
-    if(!ports.peek)return;
-    const k=key(ids);if(d.candidateKey===k)return;d.candidateKey=k;
-    const seq=++d.seq,prepared=prepare(d,ids);
-    d.preview=undefined;
-    if(prepared.kind!=="ready"){ports.paint?.(undefined);return;}
-    const task=async()=>{
-      if(pending!==d||d.seq!==seq||!same(ports.authority(),d.lease))return;
-      const ghost=await ports.peek!(d.lease,prepared.command).catch(()=>undefined);
-      if(pending!==d||d.seq!==seq||!same(ports.authority(),d.lease))return;
-      d.preview={key:key(ids),command:prepared.command,shown:!!ghost&&same(ghost.lease,d.lease)};
-      ports.paint?.(d.preview.shown?ghost:undefined);
-    };
-    flight=flight.then(task,task);
+    const prepared=prepare(d,ids);
+    if(prepared.kind==="ready")preview.show(d.lease,prepared.command,[],()=>live(d));
+    else preview.clear();
   }
   async function commit(d:Draft){
     if(pending!==d)return false;
-    await flight;
-    if(pending!==d)return true;
+    if(d.confirming)return true;
     const prepared=prepare(d,d.ids);
-    const cmd=d.preview?.key===key(d.ids)?d.preview.command:prepared.kind==="ready"?prepared.command:undefined;
-    cancel(false);
-    if(prepared.kind!=="ready"||!cmd){
+    if(prepared.kind!=="ready"){
+      cancel(false);
       ports.report("error","Exact "+d.name+": "+(prepared.kind==="rejected"?prepared.reason:"unsupported")+". No geometry changed.");return true;
     }
+    d.confirming=true;
+    preview.confirm(d.lease,prepared.command,[],()=>live(d));
+    await preview.settled();
+    if(!live(d)){if(pending===d)cancel(false);return true;}
+    const frame=preview.frame();
+    if(!frame){
+      d.confirming=undefined;d.repick=true;d.hovered=undefined;preview.clear();
+      ports.report("error","Exact "+d.name+": the kernel did not supply a displayable preview. Pick another curve or press Esc.");
+      return true;
+    }
+    const visible=await waitForPreviewDrawV2(frame,()=>{
+      if(live(d))ports.report("info","Exact "+d.name+": bring the preview into view or press Esc.");
+    });
+    if(!visible||!live(d)){if(pending===d)cancel(false);return true;}
+    cancel(false);
     try{
-      const result=await ports.execute(d.lease,cmd);
+      const result=await ports.execute(d.lease,prepared.command);
       ports.report(result.kind==="published"?"result":"error",result.kind==="published"
         ?"Exact "+d.name+": published."
         :"Exact "+d.name+": "+(result.code??result.kind)+". No mesh fallback was used.");
@@ -80,34 +97,34 @@ export function createExactCurveEditPickToolV2(ports:Ports){
     const authority=ports.authority();
     return same(authority,d.lease)&&same(hit,d.lease)&&authority?.entities.get(hit.entityId)?.kind==="curve";
   }
-  function hovering(){return !!pending&&pending.name!=="JoinCurves"&&pending.ids.length===needed(pending)-1;}
+  function fixed(d:Draft){return d.repick?d.ids.slice(0,-1):d.ids;}
+  function hovering(){return !!pending&&!pending.confirming&&pending.name!=="JoinCurves"&&fixed(pending).length===needed(pending)-1;}
   function hover(hit?:ExactCurvePickV2){
     const d=pending;if(!d||!hovering())return;
-    if(!hit||!valid(d,hit)||d.ids.includes(hit.entityId)){
-      d.seq++;d.candidateKey=undefined;d.preview=undefined;ports.paint?.(undefined);return;
+    const ids=fixed(d);
+    if(!hit||!valid(d,hit)||ids.includes(hit.entityId)){
+      if(d.hovered!==undefined){d.hovered=undefined;preview.clear();}
+      return;
     }
-    const ids=[...d.ids,hit.entityId];
-    if(d.preview?.key!==key(ids))refresh(d,ids);
+    if(d.hovered===hit.entityId)return;
+    d.hovered=hit.entityId;refresh(d,[...ids,hit.entityId]);
   }
   async function pick(hit:ExactCurvePickV2){
     const d=pending;if(!d)return false;
+    if(d.confirming)return true;
     if(!valid(d,hit)){
       cancel(false);ports.report("error","Exact "+d.name+": selection expired. No geometry changed.");return true;
     }
-    if(d.ids.includes(hit.entityId)||d.ids.length>=needed(d))return true;
-    d.ids.push(hit.entityId);
+    const ids=d.name==="JoinCurves"?d.ids:fixed(d);
+    if(ids.includes(hit.entityId)||ids.length>=needed(d))return true;
+    d.ids=[...ids,hit.entityId];d.repick=undefined;
     if(d.name==="JoinCurves"){
       if(d.ids.length>=2)refresh(d,[...d.ids]);return true;
     }
     if(d.ids.length!==needed(d))return true;
-    // A normal hover followed by click retains the selected native candidate.
-    // On a click without hover give the user the same candidate to inspect.
-    if(!ports.peek||d.preview?.key===key(d.ids)&&d.preview.shown)return commit(d);
-    refresh(d,[...d.ids]);await flight;
-    if(pending===d)ports.report("info",d.preview?.shown
-      ?"Exact "+d.name+": Enter accepts the preview. Esc cancels."
-      :"Exact "+d.name+": native preview unavailable. Enter applies the edit; Esc cancels.");
-    return true;
+    // Freeze this physical pick, including a preview already queued by hover.
+    // The same click publishes after its final curve is actually drawn.
+    return commit(d);
   }
   async function finish(){
     const d=pending;if(!d)return false;

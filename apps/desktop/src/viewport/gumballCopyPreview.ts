@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import {applyGumballDeltaToOriginals,type GumballSnapshot} from "./gumball";
+import {invalidateCurvePickBounds} from "./curvePickSpatialIndex";
 
 /** Copy uses scene-local render duplicates, never document objects or pick records. */
 export function createGumballCopyPreview() {
@@ -12,6 +13,7 @@ export function createGumballCopyPreview() {
   }
   function restore(snapshot:GumballSnapshot) {
     for(const {object,matrix,matrixAutoUpdate} of snapshot.originals) {
+      invalidateCurvePickBounds(object);
       object.matrix.copy(matrix);matrix.decompose(object.position,object.quaternion,object.scale);
       object.matrixAutoUpdate=matrixAutoUpdate??true;object.matrixWorldNeedsUpdate=true;
     }

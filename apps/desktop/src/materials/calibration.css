@@ -1,0 +1,74 @@
+.fl-gauge {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  padding: 8px;
+  color: var(--text-1);
+  background: var(--bg-1);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.fl-gauge b {
+  overflow-wrap: anywhere;
+}
+.fl-gauge output {
+  color: var(--text-0);
+  font-variant-numeric: tabular-nums;
+}
+.gauge-image {
+  position: relative;
+  cursor: crosshair;
+  justify-self: center;
+  max-width: 100%;
+  width: fit-content;
+}
+.gauge-image img {
+  display: block;
+  max-height: 24vh;
+  max-width: 100%;
+}
+.finish-library .gauge-image svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  stroke: var(--gold);
+  stroke-width: 2;
+  fill: var(--bg-0);
+  filter: drop-shadow(0 1px 1px #000);
+}
+.gauge-wall {
+  aspect-ratio: 5/3;
+  width: 100%;
+}
+.gauge-line {
+  display: flex;
+  gap: 5px;
+}
+.gauge-line :is(input, select) {
+  min-width: 0;
+  background: var(--bg-3);
+  color: var(--text-0);
+  border: 1px solid var(--line-strong);
+  height: 26px;
+  border-radius: 3px;
+}
+.gauge-line input {
+  flex: 1;
+  width: 0;
+  padding-inline: 5px;
+}
+.fl-gauge button[aria-pressed="true"] {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+.fl-gauge button:disabled {
+  opacity: 0.5;
+}
+.gauge-line {
+  align-items: center;
+}
+.gauge-line span {
+  flex: 1;
+}

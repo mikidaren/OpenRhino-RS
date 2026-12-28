@@ -100,6 +100,7 @@ import {
   type ViewportPickHost
 } from "../viewport/viewportPicking";
 import { type FrontHit } from "../viewport/frontContextHit";
+import { perspectiveCadBatch } from "../viewport/perspectiveCadCurveBatch";
 import { type CadPilotSlot } from "../viewport/cadPilotSlot";
 import { computeMarqueeCurveSelection as computeMarqueeCurveSelectionCore, computeMarqueeMeshSelection } from "../viewport/marqueeSelect";
 import { paintMarqueeOverlay } from "../viewport/marqueeOverlay";
@@ -115,7 +116,7 @@ import type { ClippingPlaneConfig, ControlPointHandle } from "../viewport/contro
 import type { ClippingSectionState } from "../viewport/rhino8";
 import { createViewportSmartTrack } from "../viewport/viewportSmartTrack";
 import type { SelectionFilterState } from "./SelectionFilterBar";
-
+import { watchFinishDetail } from "../materials/detailSettings";
 export {passesSelectionFilter} from "../app/useExactRootSelectionRegistrationV2";
 export { isSupportedCadFilename } from "../viewport/studioEnv";
 
@@ -246,6 +247,7 @@ export default function Viewport3D({
   const [softwareRenderer, setSoftwareRenderer] = useState(false);
   const [quadFrames] = useState(createQuadFrameGate);
   useEffect(quadFrames.invalidate,[showRhinoCameraGuide,quadFrames]);
+  useEffect(() => watchFinishDetail(quadFrames.invalidate), [quadFrames]);
   // Any React commit may change model materials, overlays, or camera/layout.
   useEffect(() => { quadFrames.invalidate(); });
   const [cadRenderState, setCadRenderState] = useState<CadReferenceRenderState>("empty");
@@ -256,7 +258,6 @@ export default function Viewport3D({
   const cadRenderInputs = useRef({assets:cadAssets,clipped:cadClipped,authored:false,importBounds});
   cadRenderInputs.current = {assets:cadAssets,clipped:cadClipped,importBounds,
     authored:!!(extraMeshes.length || extraCurves.length || result?.meshes.length || result?.curves.length)};
-
   const [exactMeshPass]=useState(()=>new ExactMeshPass());
   const [curveDisplay] = useState(() => new CurveDisplayPrefix());
   function updateCadPilotScene(slot:CadPilotSlot) {
@@ -950,6 +951,7 @@ export default function Viewport3D({
     setGumballCopy, setGumballDraggingUi, setExactScaleFeedback, setGumballNumeric,
     setGumballNumericText, updateControlsEnabled,
     revokeCurvePilot() {
+      if (modelRef.current) perspectiveCadBatch(modelRef.current).revoke();
       if (!CAD_DISPLAY_PILOT || !rendererRef.current) return;
       const slot = cadPilotByRenderer?.get(rendererRef.current);
       // Preview matrices can outlive the gesture; only a geometry generation change requalifies curves.
@@ -1043,7 +1045,7 @@ export default function Viewport3D({
       interactionProfileRef,keyLightRef,sessionRef,gumballCenterDragRef,gumballNumericRef,subObjectDragRef,faceMask,
       idleMeshIds,curveRecordsRef,appliedIdleCurveSelection,selectedCurveRef,previewGroupRef,previewFrame,layoutRef,
       cameraPresetRef,selectedLightIdRef,selectedAnnotationIdRef,auxDragRef,gumballSnapshotRef,subObjectRef,pointsOnRef,
-      modelRef,staticOrbitKey,paneRectForPreset,exactUi,clippingPlaneRef,clippingSectionsRef,recordsRef,draftingLayer,
+      modelRef,staticOrbitKey,paneRectForPreset,exactUi,clippingPlaneRef,clippingSectionsRef,recordsRef,draftingLayer,kernelDisplayRef,
       annotationsRef,denseOrbit,sunOrbitModel,sceneLightsRef,showCameraGuideRef,aidsRef
     });
   }

@@ -25,12 +25,13 @@ export type ExtraCurveCommandName =
   | "FitCrv"
   | "Fair"
   | "SubCrv"
-  | "CurveBoolean";
+  | "CurveBoolean"
+  | "CrvSeam";
 
 const EXTRA_CURVE_NAMES = new Set<string>([
   "BlendCrv", "ArcBlend", "Match", "Connect", "ChangeDegree", "SimplifyCrv",
   "ProjectToCPlane", "TweenCurves", "OffsetMultiple", "Crv2View",
-  "DupEdge", "DupBorder", "Reverse", "FitCrv", "Fair", "SubCrv", "CurveBoolean",
+  "DupEdge", "DupBorder", "Reverse", "FitCrv", "Fair", "SubCrv", "CurveBoolean", "CrvSeam",
 ]);
 
 export function isExtraCurveCommandV2(name: string): name is ExtraCurveCommandName {
@@ -42,6 +43,8 @@ const PAIR_COMMANDS = new Set<ExtraCurveCommandName>([
 ]);
 const BODY_COMMANDS = new Set<ExtraCurveCommandName>(["DupBorder", "DupEdge"]);
 
+type Point = [number, number, number];
+type Seam = { fraction: number } | { point: Point };
 type Draft = {
   name: ExtraCurveCommandName;
   lease: ExactAuthoringLeaseV2;
@@ -74,6 +77,7 @@ type Draft = {
   deleteInput: boolean;
   samples: number;
   layer?: string;
+  seam?: Seam;
 };
 
 function makeUuidList(count: number): string[] {
@@ -88,9 +92,17 @@ function makeUuidList(count: number): string[] {
   return out;
 }
 
-function buildOp(s: Draft, view?: KernelReadProjectionV2): Record<string, unknown> | undefined {
+function buildOp(s: Draft, seam = s.seam): Record<string, unknown> | undefined {
   const ids = s.selected.map((h) => h.id);
   switch (s.name) {
+    case "CrvSeam": {
+      if (!ids.length) return;
+      if (seam && "point" in seam) {
+        const [x, y, z] = seam.point;
+        return { op: "crv_seam_at_point", source: ids[0], point: { x, y, z } };
+      }
+      return { op: "crv_seam", source: ids[0], fraction: seam?.fraction ?? 0 };
+    }
     case "BlendCrv":
       if (ids.length < 2) return;
       return { op: "blend_crv", a: ids[0], b: ids[1], g2: s.g2, bulge_a: s.bulgeA, bulge_b: s.bulgeB };
@@ -170,6 +182,7 @@ function estimateCreatedCount(s: Draft, view?: KernelReadProjectionV2): number {
     case "OffsetMultiple":
       return s.selected.length * (s.bothSides ? 2 : 1);
     case "Reverse":
+    case "CrvSeam":
       return 0;
     case "DupBorder":
     case "DupEdge":
@@ -185,7 +198,9 @@ function estimateCreatedCount(s: Draft, view?: KernelReadProjectionV2): number {
 
 function buildOptions(s: Draft): Record<string, string> {
   const opts: Record<string, string> = {};
-  if (s.name === "BlendCrv") {
+  if (s.name === "CrvSeam") {
+    opts.Fraction = s.seam && "fraction" in s.seam ? String(s.seam.fraction) : "0";
+  } else if (s.name === "BlendCrv") {
     opts.Continuity = s.g2 ? "G2" : "G1";
     opts.BulgeA = s.bulgeA.toFixed(2);
     opts.BulgeB = s.bulgeB.toFixed(2);
@@ -227,6 +242,9 @@ function buildOptions(s: Draft): Record<string, string> {
 }
 
 function promptFor(s: Draft): string {
+  if (s.name === "CrvSeam") return s.selected.length
+    ? "CrvSeam: pick a new seam on the curve or enter a fraction (0–1), then press Enter"
+    : "CrvSeam: select a closed curve";
   if (BODY_COMMANDS.has(s.name)) {
     return s.selected.length
       ? `${s.name}: ${s.selected.length} body selected — Enter to extract, Esc to cancel`
@@ -244,6 +262,13 @@ function promptFor(s: Draft): string {
 function applyOptionText(s: Draft, raw: string): boolean {
   const t = raw.trim().replace(/^_+/, "");
   if (!t) return false;
+  if (s.name === "CrvSeam") {
+    const rawFraction = /^(?:Fraction\s*=\s*)?((?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)$/i.exec(t)?.[1];
+    const fraction = Number(rawFraction);
+    if (!(fraction >= 0 && fraction <= 1)) return false;
+    s.seam = { fraction };
+    return true;
+  }
   const low = t.toLowerCase();
   if (low === "g1") { s.g2 = false; s.continuity = 1; return true; }
   if (low === "g2") { s.g2 = true; s.continuity = 2; return true; }
@@ -315,8 +340,22 @@ export function createExactExtraCurveToolV2(
       s.authorized?.() !== false && (s.mode ? mode === s.mode : !mode) && s.selected.every((h) => h.owns());
   };
 
+  function seamGhost(s: Draft, ghost: M2Ghost | undefined): M2Ghost | undefined {
+    const id = s.selected[0]?.id;
+    if (!id) return;
+    if (ghost?.curves.some(curve => curve.entityId === id)) return { ...ghost, curveSeam: id };
+    // The original seam is visible before a new station is acquired.
+    // This is read-only presentation, never an authoring point.
+    const curve = read()?.curveCaches?.find(curve => curve.entityId === id);
+    const first = curve?.positions[0], last = curve?.positions[curve.positions.length - 1];
+    if (curve && first && last && Math.hypot(first[0]-last[0], first[1]-last[1], first[2]-last[2]) < 1e-9) {
+      return { lease: s.lease, bodies: [], curves: [curve], points: [], curveSeam: id };
+    }
+  }
+
   function syncMode(s: Draft) {
     const current = (): boolean => d === s && p.session() === mode;
+    const source = s.name === "CrvSeam" ? s.selected[0] : undefined;
     const mode: InteractiveSessionState = {
       commandName: s.name,
       stepIndex: s.selected.length,
@@ -326,11 +365,23 @@ export function createExactExtraCurveToolV2(
       pickConstraint: { kind: "cplane" },
       canFinishWithEnter: PAIR_COMMANDS.has(s.name) ? s.selected.length >= 2 : s.selected.length >= 1,
       selectedTargetIds: s.selected.map((h) => h.id),
+      exactTransformPostSelect: s.name === "CrvSeam" && !source ? current : undefined,
       exactDocumentCancel: () => { if (current()) cancel(false); },
       exactCurveConstruction: {
-        point: () => {},
+        curveTarget: source ? { ...s.lease, entityId: source.id } : undefined,
+        point: (point) => {
+          if (!source || !current() || s.committing) return;
+          s.seam = { point };
+          refresh(s);
+        },
+        hover: source ? (point) => {
+          if (current() && !s.committing && !s.seam) queuePreview(s, buildCommand(s, { point }));
+        } : undefined,
+        hoverInvalid: source ? () => {
+          if (current() && !s.committing && !s.seam) queuePreview(s, buildCommand(s));
+        } : undefined,
         preview: () => null,
-        text: (raw) => { if (current()) { if (raw.trim()) { if (applyOptionText(s, raw)) refresh(s); } else void commit(s); } },
+        text: (raw) => { if (current() && !s.committing) { if (raw.trim()) { if (applyOptionText(s, raw)) refresh(s); } else void commit(s); } },
         finish: () => { if (current()) void commit(s); },
       },
     };
@@ -349,9 +400,9 @@ export function createExactExtraCurveToolV2(
     return true;
   }
 
-  function buildCommand(s: Draft): M2Command | undefined {
+  function buildCommand(s: Draft, seam = s.seam): M2Command | undefined {
     const view = read();
-    const op = buildOp(s, view);
+    const op = buildOp(s, seam);
     if (!op) return;
     const needIds = estimateCreatedCount(s, view);
     const layer = view?.documentGraph?.status === "ready"
@@ -373,10 +424,13 @@ export function createExactExtraCurveToolV2(
   }
 
   function refresh(s: Draft) {
-    const seq = ++s.sequence;
-    s.preview = undefined;
     syncMode(s);
-    const cmd = buildCommand(s);
+    queuePreview(s, buildCommand(s));
+  }
+
+  function queuePreview(s: Draft, cmd: M2Command | undefined) {
+    const seq = ++s.sequence;
+    if (s.name !== "CrvSeam") s.preview = undefined;
     if (!cmd || !live(s)) {
       p.paint(undefined);
       return;
@@ -394,19 +448,25 @@ export function createExactExtraCurveToolV2(
         ghost = undefined;
       }
       s.preview = { cmd, ghost };
-      p.paint(ghost);
+      p.paint(s.name === "CrvSeam" ? seamGhost(s, ghost) : ghost);
     };
     queue = queue.then(task, task);
   }
 
   async function commit(s: Draft): Promise<boolean> {
     if (s.committing || !live(s)) return false;
-    const cmd = s.preview?.cmd ?? buildCommand(s);
+    const cmd = s.name === "CrvSeam" ? buildCommand(s) : s.preview?.cmd ?? buildCommand(s);
     if (!cmd) {
       p.report("info", promptFor(s));
       return true;
     }
     s.committing = true;
+    if (s.name === "CrvSeam") {
+      // Native peek holds the session until its scratch lease is released.
+      // A fast Enter waits for that exact frame instead of failing "busy".
+      await queue;
+      if (!live(s)) return false;
+    }
     const res = await p.execute(s.lease, cmd);
     if (d === s) {
       d = undefined;
@@ -446,7 +506,7 @@ export function createExactExtraCurveToolV2(
         chart,
         units,
         authorized,
-        selected: [...preSelected],
+        selected: name === "CrvSeam" ? preSelected.slice(0, 1) : [...preSelected],
         prefix: p.mint(),
         sequence: 0,
         committing: false,
@@ -481,7 +541,9 @@ export function createExactExtraCurveToolV2(
     cancel,
     pick(hit) {
       if (!d || !acceptsHit(d, hit)) return false;
-      if (!d.selected.some((h) => h.id === hit.id)) {
+      if (d.name === "CrvSeam") {
+        d.selected = [hit];
+      } else if (!d.selected.some((h) => h.id === hit.id)) {
         d.selected.push(hit);
       }
       refresh(d);
@@ -503,11 +565,13 @@ export function createExactExtraCurveToolV2(
           else d.selected.push(h);
         }
       }
+      if (d.name === "CrvSeam") d.selected = d.selected.slice(0, 1);
       refresh(d);
       return true;
     },
     text(raw) {
       if (!d) return false;
+      if (d.name === "CrvSeam" && d.committing) return true;
       if (applyOptionText(d, raw)) {
         refresh(d);
         return true;

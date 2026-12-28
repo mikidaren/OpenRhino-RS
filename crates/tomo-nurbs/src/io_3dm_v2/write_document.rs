@@ -342,11 +342,9 @@ pub(super) fn prepare(session: &KernelSessionV2) -> R<DocumentPlan<'_>> {
             }
         };
         let archive = uuid(&r.id)?;
-        if entity.id().0 != entity_text(archive) && !matches!(&r.owner,DocumentOwnerV2::Model) {
-            return Err(unsupported(
-                "native UUID would change the existing geometry handle",
-            ));
-        }
+        // The digest-bound identity labels preserve authored noncanonical
+        // geometry handles for both model objects and actual definition members.
+        // Definition ownership is still taken solely from the validated graph.
         name(&r.name, true)?;
         records.push(ObjectRecord {
             id: &r.id,
@@ -690,8 +688,7 @@ fn object(
                     }
                 };
                 let hint_body=match e{
-                    KernelEntityV2::Body{body} if r.mode!=DocumentObjectModeV2::DefinitionMember &&
-                        (e.id().0!=entity_text(r.archive) ||
+                    KernelEntityV2::Body{body} if (e.id().0!=entity_text(r.archive) ||
                         (matches!(&geometry,Native3dmGeometry::Body(_))&&super::authored_identity::requires_root_identity(body,r.archive)))=>Some(body),
                     _=>None,
                 };

@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://mikidaren.github.io/OpenRhino-RS/"><img src="https://img.shields.io/badge/Online_Demo-GitHub_Pages-0ea5e9?logo=github" alt="在线 Demo"/></a>
-  <a href="https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.3.4"><img src="https://img.shields.io/badge/Release-v0.3.4-0f172a" alt="Release v0.3.4"/></a>
+  <a href="https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.3.5"><img src="https://img.shields.io/badge/Release-v0.3.5-0f172a" alt="Release v0.3.5"/></a>
   <a href="https://github.com/mikidaren/OpenRhino-RS/releases/latest"><img src="https://img.shields.io/badge/Windows-.msi%20%7C%20.exe-0284c7" alt="Windows 安装包"/></a>
   <a href="https://github.com/mikidaren/OpenRhino-RS/actions/workflows/ci-windows.yml"><img src="https://img.shields.io/badge/Rust-10%20Crates%20%C2%B7%201%2C090%2B%20.rs-D92626" alt="Pure Rust"/></a>
   <a href="ROADMAP.md"><img src="apps/desktop/public/progress.svg" alt="里程碑进度"/></a>
@@ -18,7 +18,7 @@
 - **在线体验（免安装）**：[打开 Web 建模工作台](https://mikidaren.github.io/OpenRhino-RS/)
 - **Windows 桌面版**：[前往 Releases 下载验证版 `.msi` / `.exe`](https://github.com/mikidaren/OpenRhino-RS/releases/latest)（自动经过安装与冷重开冒烟门禁）
 - **配套 AI 引擎**：[mikidaren/TOMOAI](https://github.com/mikidaren/TOMOAI)（独立维护的建筑证据、Skills 与双代理规划仓库，单向嵌入桌面端）
-- **快速入口**：[系统架构](ARCHITECTURE.md) · [源码定位](ARCHITECTURE.md#where-to-start) · [功能索引](FEATURES.md) · [开发指南](docs/DEVELOPMENT.md) · [工程看板](docs/STATUS.md) · [更新日志](CHANGELOG.md)
+- **快速入口**：[系统架构](ARCHITECTURE.md) · [源码定位](ARCHITECTURE.md#where-to-start) · [功能索引](FEATURES.md) · [开发指南](docs/DEVELOPMENT.md) · [工程看板](docs/STATUS.md) · [更新日志](CHANGELOG.md) · [Wiki](https://github.com/mikidaren/OpenRhino-RS/wiki) · [路线图看板](https://github.com/users/mikidaren/projects/3)
 
 ---
 
@@ -36,10 +36,10 @@
 
 ### 1. 精确建模、双范式交互、渲染、资产与 AI
 
-| 子系统 | 核心能力（含 `v0.3.4` 后最新合入） | Web WASM | 桌面 / CLI | 权威位置 |
+| 子系统 | 核心能力（含 `v0.3.5` 后最新合入） | Web WASM | 桌面 / CLI | 权威位置 |
 | --- | --- | :---: | :---: | --- |
 | **精确 B-Rep 曲线、曲面与实体** | Waves 1–4B 全量落地：22 曲线/圆锥/椭圆/多边形变体、17 曲线/边缘工具、14 精确曲面工具、9 基本体 + `Pipe`、6 面编辑（`Inset`/`ExtractSrf`/`MoveFace`/`RotateFace`/`OffsetSrf`/`ExtrudeSrf`）、`SetPt`、`Rebuild`、多体精确布尔、多边倒圆/倒角、抽壳/偏移、**Precision Guard** 防微偏斜 | ✅ | ✅ | `crates/tomo-nurbs/src/brep/v2/` |
-| **Rhino 9 + SketchUp 双范式** | Rhino 9 对齐 15 选项卡、命令行、OSnap/SmartTrack、Gumball 与四视图；SketchUp 轴锁、等轴测推拉、VCB 单位/角度/边数、复制阵列（`*N`/`/N`）、Repeat Push/Pull、Pie 菜单与 `K` X-Ray（*SuperLine 开发中*） | ✅ | ✅ | `apps/desktop/src/` |
+| **Rhino 兼容工作流 + SketchUp 双范式** | 兼容 Rhino 工作流（15 选项卡、命令行、OSnap/SmartTrack、Gumball 与四视图）；SketchUp 轴锁、等轴测推拉、VCB 单位/角度/边数、复制阵列（`*N`/`/N`）、Repeat Push/Pull、Pie 菜单与 `K` X-Ray（*SuperLine 开发中*） | ✅ | ✅ | `apps/desktop/src/` |
 | **TOMO Render & Material** | `wgpu`（WebGPU/WebGL2）PBR + 3D 体素 AO、共享饰面层与本地贴图 TSA1 去重、黏土/Material ID/16-bit Depth/AO 通道、安全框、4-Worker BVH 渐进路径追踪/降噪、批量机位导出、天光预设/白平衡/雾效 | ✅ | ✅ | `crates/tomo-render-gpu/` · `src/render/` |
 | **TOMO Asset 共享资产库** | GLB / STEP / SKP 本机转换与 SHA-256 去重、IndexedDB 持久化、中英双语管理与资源清理、`FinishEditor` 分区材质、`CellBatches` 批渲染、`TSA1` 便携归档 | ✅ | ✅ | `apps/desktop/src/tomoAsset/` |
 | **Make2D 消隐出图与精准算量** | 原生 B-Rep/空间曲线 HLR 出图（可见/隐藏/剖面层），当前/四视图/正交/等轴测/透视目标平面，比例 SVG 与 1:1 DXF；混合选区原生 `Takeoff` / `BOQ` / `MassProps` 五单位 CSV/JSON | ✅ | ✅ | `crates/tomo-nurbs/` · `crates/tomo-cad/` |
@@ -183,5 +183,6 @@ OpenRhino-RS/
 | **`mikidaren/OpenRhino-RS`（本仓 · TOMO3D）** | 纯 Rust 精确几何真源、渲染引擎、资产库、工业格式交换、桌面/Web 工作台与事务门禁 |
 | **[`mikidaren/TOMOAI`](https://github.com/mikidaren/TOMOAI)** | AI 原生建筑规划引擎：多源图纸/照片证据、568 张构造知识卡、Skills、双代理监督与基准 |
 
-- **开源协议**：核心（`crates/*`、`apps/desktop`）采用 [AGPL-3.0-only](LICENSE)；提供[商业双授权、MIT 插件 SDK 例外与 CLA](LICENSE-COMMERCIAL.md)。
+- **开源协议**：核心（`crates/*`、`apps/desktop`）采用 [AGPL-3.0-only](LICENSE)；提供[商业双授权（含 TOMO3D + TOMOAI Bundle）、MIT 插件 SDK 例外与 CLA](LICENSE-COMMERCIAL.md)。
+- **商标与第三方声明**：详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)（`Rhino`、`Grasshopper`、`SketchUp`、`AutoCAD` 等均为各自所有者商标；TOMO3D 为独立开源项目）。
 - **作者**：[@mikidaren](https://github.com/mikidaren) · [Studio](https://studio.miki2022.eu.org)

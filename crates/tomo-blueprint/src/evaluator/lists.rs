@@ -25,7 +25,7 @@ use crate::types::PinValue;
 /// Upper bound for generated sequence lengths (`list.range` / `list.series`
 /// / `list.curve_divide`). Large enough for real facades, small enough that
 /// a stray slider value cannot allocate unbounded memory.
-const MAX_LIST_COUNT: i64 = 100_000;
+pub(super) const MAX_LIST_COUNT: i64 = 100_000;
 
 /// Maximum nesting depth accepted by the `list.eval_expr` parser. Bounds
 /// recursion on hostile input such as thousands of opening parentheses.

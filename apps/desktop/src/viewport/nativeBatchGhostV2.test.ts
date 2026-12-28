@@ -32,6 +32,21 @@ describe("native multi-output overlay",()=>{
     expect(d.group.getObjectByName(overlay.name)).toBeUndefined();expect(freed).toHaveBeenCalledTimes(1);
     d.dispose();
   });
+  it("draws a nonpickable seam marker at the first position of the native curve receipt",()=>{
+    const d=new KernelReadDisplay();d.sync(undefined,view);
+    const curve={entityId:"loop",representation:"nurbs_polyline" as const,placement,
+      positions:[[.25,.5,3],[2,0,0],[.25,.5,3]] as const};
+    d.setNativeBatchGhost(view,{lease:view,bodies:[],curves:[curve],points:[],curveSeam:curve.entityId});
+    const seam=d.group.getObjectByName("preview-seam:loop") as THREE.Points;
+    const local=new THREE.Vector3().fromBufferAttribute(seam.geometry.getAttribute("position"),0);
+    expect(seam.localToWorld(local).toArray()).toEqual([4.5,2.25,3]);
+    const ray=new THREE.Raycaster(new THREE.Vector3(4.5,2.25,5),new THREE.Vector3(0,0,-1));
+    expect(ray.intersectObject(seam)).toEqual([]);
+    expect(d.pointDisplay.object("loop")).toBeUndefined();
+    d.setNativeBatchGhost(view);
+    expect(d.group.getObjectByName("preview-seam:loop")).toBeUndefined();
+    d.dispose();
+  });
   it("retires queued screen acknowledgements with their overlay and never counts scratch rendering",async()=>{
     const d=new KernelReadDisplay();d.sync(undefined,view);
     const screen=(r:THREE.Object3D,target:unknown)=>(r.onAfterRender as Function)({getRenderTarget:()=>target});

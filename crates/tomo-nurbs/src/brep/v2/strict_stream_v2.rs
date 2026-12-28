@@ -5,7 +5,7 @@
 use super::super::*;
 use crate::{ControlPoint, NurbsCurve, NurbsSurface};
 use serde::{
-    de::{self, DeserializeOwned, SeqAccess, Visitor},
+    de::{self, DeserializeOwned, MapAccess, SeqAccess, Visitor},
     Deserialize, Deserializer,
 };
 use std::{fmt, marker::PhantomData};
@@ -44,6 +44,63 @@ fn text_enum<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<T, 
     // Canonical unit enums encode as text, not {"variant": null}.
     d.deserialize_str(OnlyText(PhantomData))
 }
+// A tagged SubD cage class carries explicit native crease data; retain
+// the existing canonical string-only B-Rep schema and record validation.
+fn subd_crease<'de, D:Deserializer<'de>>(d:D)->Result<SubdCreaseV2,D::Error>{
+    SubdCreaseV2::deserialize(Object(d))
+}
+fn subd_creases<'de,D:Deserializer<'de>>(d:D)->Result<Vec<SubdCreaseV2>,D::Error>{
+    #[derive(Deserialize)]
+    #[serde(transparent)]
+    struct Via(#[serde(deserialize_with="subd_crease")] SubdCreaseV2);
+    struct List;
+    impl<'de> Visitor<'de> for List {
+        type Value=Vec<SubdCreaseV2>;
+        fn expecting(&self,f:&mut fmt::Formatter<'_>)->fmt::Result { f.write_str("native crease records") }
+        fn visit_seq<A:SeqAccess<'de>>(self,mut a:A)->Result<Self::Value,A::Error>{
+            let mut values=Vec::new();
+            while let Some(Via(row))=a.next_element()? { values.push(row); }
+            Ok(values)
+        }
+    }
+    d.deserialize_seq(List)
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SubdMetaWire {
+    #[serde(deserialize_with="text_enum")]
+    mode: SubdDisplayModeV2,
+    #[serde(deserialize_with="subd_creases")]
+    creases: Vec<SubdCreaseV2>,
+}
+fn body_schema<'de,D:Deserializer<'de>>(d:D)->Result<BrepSchemaV2,D::Error>{
+    struct Schema;
+    impl<'de> Visitor<'de> for Schema{
+        type Value=BrepSchemaV2;
+        fn expecting(&self,f:&mut fmt::Formatter<'_>)->fmt::Result {
+            f.write_str("tomo.brep/2 string or named tomo.subd/1 cage")
+        }
+        fn visit_str<E:de::Error>(self,s:&str)->Result<Self::Value,E>{
+            if s=="tomo.brep/2"{Ok(BrepSchemaV2::V2)}
+            else{Err(E::custom("unknown body schema"))}
+        }
+        fn visit_map<A:MapAccess<'de>>(self,mut m:A)->Result<Self::Value,A::Error>{
+            #[derive(Deserialize)]
+            #[serde(transparent)]
+            struct Named(#[serde(deserialize_with="named_meta")] SubdMetaWire);
+            fn named_meta<'de,D:Deserializer<'de>>(d:D)->Result<SubdMetaWire,D::Error>{
+                SubdMetaWire::deserialize(Object(d))
+            }
+            let key=m.next_key::<String>()?.ok_or_else(||de::Error::custom("missing cage schema tag"))?;
+            if key!="tomo.subd/1"{return Err(de::Error::custom("unknown cage schema tag"));}
+            let Named(meta)=m.next_value()?;
+            if m.next_key::<String>()?.is_some(){return Err(de::Error::custom("duplicate cage schema tag"));}
+            Ok(BrepSchemaV2::SubD(SubdCageMetaV2{mode:meta.mode,creases:meta.creases}))
+        }
+    }
+    d.deserialize_any(Schema)
+}
+
 fn required_option<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
 ) -> Result<Option<T>, D::Error> {
@@ -381,7 +438,7 @@ struct VertexWire {
 #[derive(Deserialize)]
 #[serde(remote = "BrepBodyV2", deny_unknown_fields)]
 struct BodyWire {
-    #[serde(deserialize_with = "text_enum")]
+    #[serde(deserialize_with = "body_schema")]
     schema: BrepSchemaV2,
     id: BodyId,
     #[serde(deserialize_with = "placement")]

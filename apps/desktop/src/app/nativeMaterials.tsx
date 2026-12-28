@@ -1,3 +1,4 @@
+import {readEmission,writeEmission} from "../materials/emission";
 import {MaterialLibrary} from "../materials/MaterialLibrary";
 import "./nativeMaterials.css";
 import {useCallback,useEffect,useState,useSyncExternalStore} from "react";
@@ -16,8 +17,9 @@ type Material=ExactDocumentGraphV2["materials"][number];
 export function nativeFinish(brush:TrayObjectBrush):Material {
   const {metalness,roughness,opacity}=brush.appearance??getArchMaterial(brush.materialId);
   const rgb=parseInt(brush.color.slice(1),16);
-  return {id:crypto.randomUUID(),name:brush.name,plugin_id:null,render_material_id:brush.textureId??null,
-    diffuse:[rgb>>16,(rgb>>8)&255,rgb&255,0],ambient:[0,0,0,0],emission:[0,0,0,0],
+  const id=crypto.randomUUID();
+  return {id,name:brush.name,plugin_id:null,render_material_id:brush.textureId??null,
+    diffuse:[rgb>>16,(rgb>>8)&255,rgb&255,0],ambient:[0,0,0,0],emission:writeEmission(id,brush.emission),
     specular:[255,255,255,0],reflection:[255,255,255,0],transparent:[255,255,255,0],
     ior:1.5,reflectivity:metalness,shine:255*(1-roughness),transparency:1-opacity,
     reflection_glossiness:1-roughness,refraction_glossiness:0,fresnel_ior:1.5,
@@ -25,10 +27,11 @@ export function nativeFinish(brush:TrayObjectBrush):Material {
 }
 export function projectFinish(m:Material):TrayObjectBrush{
  return {name:m.name,materialId:"default",textureId:m.render_material_id??undefined,
+ emission:readEmission(m),
  color:"#"+m.diffuse.slice(0,3).map(x=>x.toString(16).padStart(2,"0")).join(""),
  appearance:{roughness:1-m.reflection_glossiness,metalness:m.reflectivity,opacity:1-m.transparency}};
 }
-export function readFinish(graph:ExactDocumentGraphV2,hit:Hit,zh:boolean){
+export function readFinish(graph:ExactDocumentGraphV2,hit:Hit,zh:boolean):TrayObjectBrush & {meshId:string}{
   const obj=graph.objects.find(o=>o.entityId===hit.bodyId&&o.owner.kind==="model");
   const layer=graph.layers.find(l=>l.id===obj?.layer);
   const m=graph.materials.find(m=>m.face_bindings?.some(([o,f])=>o===obj?.id&&f===hit.face))??

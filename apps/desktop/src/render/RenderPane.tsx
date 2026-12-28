@@ -1,3 +1,6 @@
+import { useLightEditor } from "./LightEditor";
+import { packFixtures } from "./fixtures";
+import { useSurfaceRuler } from "./SurfaceRuler";
 import { neutral } from "./atmosphere";
 import { AtmospherePanel } from "./AtmospherePanel";
 import {FinishEditor} from "../tomoAsset/FinishEditor";
@@ -85,7 +88,11 @@ export default function RenderPane({
   const [width, size] = useState(1920);
   const down = useRef([0, 0]);
   const { sky, map, visible } = useHdri(true);
-  const { views, render } = scenes;
+  const { views, render, lights } = scenes;
+  const fixtures = useLightEditor({ zh, lights: lights ?? [], setLights: scenes.setLights,
+    documentId: view?.documentId, active: panel === "light" });
+  useEffect(() => { if (fixtures.picking) walking(false); }, [fixtures.picking]);
+  useEffect(() => studio?.setFixtures(packFixtures(lights ?? [])), [studio, lights]);
   useEffect(() => {
     const el = canvas.current!;
     let live = true,
@@ -112,7 +119,7 @@ export default function RenderPane({
   useEffect(
     () => {
       if(!studio)return;
-      let last:unknown, loaded=0;
+      let last:unknown, loaded=0, live=true;
       const update=()=>{
         const w=assetContext?.w;
         if(w&&last===w.instances&&loaded===w.models.size)return;
@@ -123,9 +130,14 @@ export default function RenderPane({
         loaded=w?.models.size??0;
         last=w?.instances;
         studio.update({ view, meshes, hidden, sceneVisibility, furniture:assetContext&&fullMeshes(assetContext) });
+        const request = finishAtlas();
+        request.then(data => {
+          if (live && request === finishAtlas()) studio.setAtlas(data);
+        }).catch(e => { if (live) fail(String(e)); });
       };
       update();
-      return assetContext?.w.subscribe(update);
+      const unsubscribe = assetContext?.w.subscribe(update);
+      return () => { live = false; unsubscribe?.(); };
     },
     [studio, view, meshes, hidden, sceneVisibility,assetContext],
   );
@@ -206,6 +218,7 @@ export default function RenderPane({
         job.current = current;
         progress(0);
       }
+      studio!.setAtlas(await finishAtlas());
       const ratio=aspectOf(format);
       const blob = trace
         ? await tracePng(studio!.snapshot(width,ratio), current.signal, progress,{spp,denoise,preview:preview.current!})
@@ -236,6 +249,11 @@ export default function RenderPane({
       min={min} max={max} step={step} change={value => set(old => ({ ...old, [k]: value }))} />
   );
   const finish = hit && api.graph ? readFinish(api.graph, hit, zh) : undefined;
+  const ruler = useSurfaceRuler(hit, finish, paint, zh);
+  useEffect(() => {
+    if (panel !== "material") ruler.cancel();
+    else if (ruler.active) walking(false);
+  }, [panel, ruler.active]);
   function paint(value: Parameters<Props["api"]["paint"]>[0]) {
     if (!hit) return;
     const graph = api.graph;
@@ -322,16 +340,26 @@ export default function RenderPane({
       <div className="tr-view">
         <canvas
           ref={canvas}
+          data-placing={ruler.active || fixtures.picking}
           onPointerDown={(e) => {
             down.current = [e.clientX, e.clientY];
             if (walk) e.currentTarget.setPointerCapture(e.pointerId);
           }}
           onPointerMove={(e) => {
+            if (ruler.active) ruler.move(e.nativeEvent.offsetX, e.nativeEvent.offsetY);
             if (walk && e.buttons === 1) studio?.look(e.movementX, e.movementY);
           }}
           onClick={(e) => {
             if (Math.hypot(e.clientX - down.current[0], e.clientY - down.current[1]) > 4) return;
+            if (fixtures.picking) {
+              fixtures.place(studio?.lightMount(e.clientX, e.clientY));
+              return;
+            }
             const next = studio?.pick(e.clientX, e.clientY);
+            if (ruler.active) {
+              ruler.pick(next && "bodyId" in next ? next : undefined, e.nativeEvent.offsetX, e.nativeEvent.offsetY);
+              return;
+            }
             const picked = next && "asset" in next ? next : undefined;
             const item = picked && assetContext?.w.instances.find(i=>i.key===picked.asset);
             selectAsset(picked && item ? {...picked,id:item.id}:undefined);
@@ -348,13 +376,16 @@ export default function RenderPane({
           <progress value={percent??0} max={100}/>
         </div>
         {error ? <output role="alert">{error}</output> : !studio ? <output>TOMO Render…</output> : null}
-        {panel && (
+        {ruler.overlay}
+        {fixtures.overlay}
+        {panel && !ruler.active && (
           <aside>
             <button className="tr-close" aria-label={t("关闭面板", "Close panel")} onClick={() => show(null)}>
               ×
             </button>
             {panel === "light" && (
               <>
+                {fixtures.panel}
                 <b>{t("日照与环境", "Sun & environment")}</b>
                 {slider("EV", "ev", -3, 3, 0.1)}
                 {slider(t("高度角 °", "Altitude °"), "altitude", 3, 87)}
@@ -428,7 +459,7 @@ export default function RenderPane({
                 <button disabled={!studio} onClick={() => scenes.save(undefined, true)}>
                   ＋ {t("保存机位", "Save view")}
                 </button>
-                {studio && <Batch atmosphere={atmosphere} spp={spp} denoise={denoise} views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} />}
+                {studio && <Batch atmosphere={atmosphere} lights={lights} spp={spp} denoise={denoise} views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} />}
                 {views.map((v, i) => (
                   <div key={v.id} className="tr-saved">
                     <button onClick={() => scenes.visit(v, false, true)}>
@@ -454,8 +485,9 @@ export default function RenderPane({
                     <option value="object">{t("整件，保留面覆盖", "Object, retain overrides")}</option>
                   </select>
                 </label>
+                {ruler.button}
                 <form
-                  key={hit.bodyId + hit.face}
+                  key={[hit.bodyId, hit.face, finish?.emission?.color, finish?.emission?.strength].join("/")}
                   onSubmit={(e) => {
                     e.preventDefault();
                     const data = new FormData(e.currentTarget);
@@ -464,6 +496,7 @@ export default function RenderPane({
                       textureId: finish?.textureId,
                       materialId: "default",
                       color: String(data.get("color")),
+                      emission: { color: String(data.get("emissiveColor")), strength: Number(data.get("emissiveStrength")) },
                       appearance: {
                         metalness: Number(data.get("metalness")),
                         opacity: Number(data.get("opacity")),
@@ -473,6 +506,15 @@ export default function RenderPane({
                   }}
                 >
                   <input type="color" name="color" aria-label="Color" defaultValue={finish?.color ?? "#bbbbbb"} />
+                  <label className="tr-emission">
+                    {t("发光颜色", "Emission color")}
+                    <input name="emissiveColor" type="color" defaultValue={finish?.emission?.color ?? "#fff4dc"} />
+                  </label>
+                  <label className="tr-emission">
+                    {t("发光强度", "Emission strength")}
+                    <input name="emissiveStrength" type="number" min={0} step="any"
+                      defaultValue={finish?.emission?.strength ?? 0} />
+                  </label>
                   <button type="submit">{t("应用", "Apply")}</button>
                   {(["metalness", "roughness", "opacity"] as const).map((k, i) => (
                     <label key={k}>

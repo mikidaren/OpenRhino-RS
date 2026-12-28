@@ -1,0 +1,254 @@
+import {readNativeSubdQualityV2,type NativeSubdQualityV2} from "./nativeSubdQualityV2";
+import {formatMeasurement,parseModelLength,type MeasurementUnit} from "../core/measurement";
+import {exactLineCoordinateV2} from "./exactLineV2";
+import type {InteractiveSessionState} from "../types/blueprint";
+import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
+import type {ExactLayerCreationV2} from "./exactLayerCreationV2";
+import type {KernelDisplayPlacementV2,KernelReadProjectionV2} from "./kernelReadProjectionV2";
+import type {EditHit} from "./orderedExactEditV2";
+import type {M2Command,M2Ghost,M2PickMode,M2Tool,M2ToolPorts} from "./m2ToolPortsV2";
+
+type Pt=[number,number,number];
+const primitiveNames=["SubDPlane","SubDBox","SubDSphere","SubDCylinder"] as const;
+const curveNames=["SubDRevolve","SubDLoft","MultiPipe"] as const;
+const bodyNames=["OffsetSubD","ExtractSrf","ToNURBS","ToggleSubDDisplay"] as const;
+const names=new Set<string>([...primitiveNames,...curveNames,...bodyNames]);
+const primitives=new Set<string>(primitiveNames),curves=new Set<string>(curveNames);
+export const isSubdExtractV2=(name:string,raw:string)=>name==="ExtractSrf"&&/(?:^|\s)_?SubD(?:\s|$)/i.test(raw);
+export const isNativeSubdCommandV2=(name:string,raw:string)=>names.has(name)&&(name!=="ExtractSrf"||isSubdExtractV2(name,raw));
+export const isSubdCreateV2=(name:string)=>primitives.has(name)||curves.has(name);
+export const isSubdOutputV2=(name:string,raw:string)=>isNativeSubdCommandV2(name,raw)&&name!=="ToggleSubDDisplay";
+export const isSubdPrimitiveV2=(name:string)=>primitives.has(name);
+export const nativeSubdBodyV2=(view:KernelReadProjectionV2|undefined,id:string)=>view?.caches.some(c=>c.bodyId===id&&c.bodyClass==="subd")===true;
+const xyz=([x,y,z]:Pt)=>({x,y,z});
+const vec=(v:{x:number;y:number;z:number}):Pt=>[v.x,v.y,v.z];
+const sub=(a:Pt,b:Pt):Pt=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
+const dot=(a:Pt,b:Pt)=>a.reduce((n,v,i)=>n+v*b[i],0);
+const plus=(a:Pt,b:Pt):Pt=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]];
+const mul=(a:Pt,n:number):Pt=>[a[0]*n,a[1]*n,a[2]*n];
+const len=(a:Pt)=>Math.hypot(...a);
+const same=(a:EditHit,b:EditHit,name:string)=>a.id===b.id&&(name!=="ExtractSrf"||a.component?.id===b.component?.id);
+type Draft={
+  name:string;lease:ExactAuthoringLeaseV2;frame:KernelDisplayPlacementV2;units:MeasurementUnit;creation?:ExactLayerCreationV2;authorized?:()=>boolean;
+  prefix:string;objects:string[];selected:EditHit[];points:Pt[];selecting:boolean;sequence:number;committing:boolean;mode?:InteractiveSessionState;
+  preview?:{command:M2Command;ghost?:M2Ghost;refusal?:string;quality?:string};hovering?:boolean;
+  width?:number;depth?:number;height?:number;radius?:number;cx:number;cy:number;cz:number;segments:number;
+  profileCount:number;radialCount:number;strutDivisions:number;flat:boolean;cap:boolean;solid:boolean;deleteInput:boolean;
+  startAngle:number;sweep:number;distance:number;tolerance:number;closedSections:boolean;seams:Record<string,number>;flipped:Set<string>;
+  flatSpecified?:boolean;field?:string;
+};
+const bool=(s:string)=>/^(yes|true|1|on)$/i.test(s)?true:/^(no|false|0|off)$/i.test(s)?false:undefined;
+function options(s:Draft):Record<string,string>{
+  const value=(n:number|undefined)=>n===undefined?"Pick":formatMeasurement(n,1,s.units),yn=(k:boolean)=>k?"Yes":"No";
+  const display={Flat:yn(s.flat)};
+  switch(s.name){
+    case "SubDPlane":return {Width:value(s.width),Depth:value(s.depth),UCount:String(s.cx),VCount:String(s.cy),...display};
+    case "SubDBox":return {Width:value(s.width),Depth:value(s.depth),Height:value(s.height),XCount:String(s.cx),YCount:String(s.cy),ZCount:String(s.cz),...display};
+    case "SubDSphere":return {Radius:value(s.radius),Segments:String(s.segments),...display};
+    case "SubDCylinder":return {Radius:value(s.radius),Height:value(s.height),RadialCount:String(s.radialCount),HeightCount:String(s.cz),Cap:yn(s.cap),...display};
+    case "SubDRevolve":return {StartAngle:String(s.startAngle),Sweep:String(s.sweep),ProfileCount:String(s.profileCount),RadialCount:String(s.radialCount),...display};
+    case "SubDLoft":return {ProfileCount:String(s.profileCount),ClosedSections:yn(s.closedSections),Seam:String(s.seams[s.selected[s.selected.length-1]?.id]??0),Flip:yn(s.flipped.has(s.selected[s.selected.length-1]?.id)),...display};
+    case "MultiPipe":return {Radius:value(s.radius),StrutDivisions:String(s.strutDivisions),RadialCount:String(s.radialCount),Cap:yn(s.cap),...display};
+    case "OffsetSubD":return {Distance:value(s.distance),Solid:yn(s.solid),DeleteInput:yn(s.deleteInput)};
+    case "ExtractSrf":return {Tolerance:value(s.tolerance)};
+    case "ToNURBS":return {DeleteInput:yn(s.deleteInput),Tolerance:value(s.tolerance)};
+    default:return display;
+  }
+}
+function footprint(s:Draft,hover?:Pt){
+  const [a,p]=s.points,b=p??hover;if(!a)return;
+  const x=vec(s.frame.x_axis),y=vec(s.frame.y_axis),d=b?sub(b,a):[0,0,0] as Pt;
+  const dx=dot(d,x),dy=dot(d,y),width=s.width??Math.abs(dx),depth=s.depth??Math.abs(dy);
+  if(!(width>0&&depth>0))return;
+  const origin=plus(a,plus(mul(x,dx<0?-width:0),mul(y,dy<0?-depth:0)));
+  return {placement:{...s.frame,origin:xyz(origin)},width,depth};
+}
+function radius(s:Draft,hover?:Pt){
+  const [a,b]=s.points,point=b??hover;
+  return s.radius??(a&&point?len(sub(point,a)):undefined);
+}
+function opFor(s:Draft,hover?:Pt):Record<string,unknown>|undefined{
+  const [a,b,c]=s.points,sources=s.selected.map(h=>h.id),flat=s.flat;
+  if(primitives.has(s.name)){
+    if(!a)return;
+    if(s.name==="SubDPlane"||s.name==="SubDBox"){
+      const base=footprint(s,hover);if(!base)return;
+      if(s.name==="SubDPlane")return {op:"plane",...base,u_count:s.cx,v_count:s.cy,flat};
+      const height=s.height??(b&&(c??hover)?dot(sub((c??hover)!,b),vec(s.frame.normal)):undefined);
+      if(height===undefined||height===0)return;
+      return {op:"box",...base,placement:height<0?{...base.placement,origin:xyz(plus(vec(base.placement.origin),mul(vec(s.frame.normal),height)))}:base.placement,height:Math.abs(height),x_count:s.cx,y_count:s.cy,z_count:s.cz,flat};
+    }
+    const r=radius(s,hover);if(!r||!(r>0))return;
+    const placement={...s.frame,origin:xyz(a)};
+    if(s.name==="SubDSphere")return {op:"sphere",placement,radius:r,segments:s.segments,flat};
+    const height=s.height??(b&&(c??hover)?dot(sub((c??hover)!,b),vec(s.frame.normal)):undefined);
+    if(height===undefined||height===0)return;
+    return {op:"cylinder",placement:height<0?{...placement,origin:xyz(plus(a,mul(vec(s.frame.normal),height)))}:placement,radius:r,height:Math.abs(height),radial_count:s.radialCount,height_count:s.cz,cap:s.cap,flat};
+  }
+  if(s.selecting&&hover)return;
+  switch(s.name){
+    case "SubDRevolve":{
+      const end=b??hover;if(!sources[0]||!a||!end||len(sub(end,a))===0)return;
+      return {op:"revolve",source:sources[0],axis_start:xyz(a),axis_end:xyz(end),start_angle:s.startAngle*Math.PI/180,sweep:s.sweep*Math.PI/180,profile_count:s.profileCount,radial_count:s.radialCount,flat};
+    }
+    case "SubDLoft":return sources.length>=2?{op:"loft",sections:sources.map(source=>({source,seam:s.seams[source]??0,flipped:s.flipped.has(source)})),profile_count:s.profileCount,closed_sections:s.closedSections,flat}:undefined;
+    case "MultiPipe":return sources.length&&s.radius&&s.radius>0?{op:"multi_pipe",sources,radius:s.radius,strut_divisions:s.strutDivisions,radial_count:s.radialCount,cap:s.cap,flat}:undefined;
+    case "OffsetSubD":return sources.length&&s.distance!==0?{op:"offset",sources,distance:s.distance,solid:s.solid,delete_input:s.deleteInput}:undefined;
+    case "ExtractSrf":return sources.length?{op:"extract",targets:s.selected.map(h=>({body:h.id,face:h.component!.id})),tolerance:s.tolerance}:undefined;
+    case "ToNURBS":return sources.length?{op:"to_nurbs",sources,tolerance:s.tolerance,delete_input:s.deleteInput}:undefined;
+    case "ToggleSubDDisplay":return sources.length?{op:"display",sources,flat}:undefined;
+  }
+}
+function ready(s:Draft){return !s.selecting&&!!opFor(s);}
+function prompt(s:Draft){
+  if(s.field)return s.name+": enter "+s.field+".";
+  if(s.selecting)return s.name+": select "+(s.name==="ExtractSrf"?"SubD faces":curves.has(s.name)?"source curves in order":"SubD objects")+", then press Enter.";
+  if(primitives.has(s.name)){
+    if(!s.points.length)return s.name+": pick "+(s.name==="SubDBox"||s.name==="SubDPlane"?"the first corner.":"the centre.");
+    if(!s.points[1]&&!ready(s))return s.name+": pick "+(s.name==="SubDBox"||s.name==="SubDPlane"?"the opposite corner":"the radius point")+", or enter dimensions.";
+    if(!ready(s))return s.name+": pick or enter the height.";
+  }
+  if(s.name==="SubDRevolve"&&!s.points[1])return s.points.length?"SubDRevolve: pick the axis end (Enter for CPlane normal).":"SubDRevolve: pick the axis start.";
+  return s.name+": adjust options or press Enter to accept the native preview.";
+}
+function textOption(s:Draft,raw:string):boolean{
+  const t=raw.trim().replace(/^_+/,""),low=t.toLowerCase(),kv=/^([a-z]+)\s*=\s*(.+)$/i.exec(t);
+  if(low==="subd")return true;
+  if(low==="flat"||low==="smooth"){s.flat=low==="flat"?!s.flat:false;s.flatSpecified=true;return true;}
+  if(low==="normal"&&s.name==="SubDRevolve"&&s.points[0]){s.points=[s.points[0],plus(s.points[0],vec(s.frame.normal))];return true;}
+  const coordinate=exactLineCoordinateV2(t,s.units,s.points[0]);
+  if(!kv&&"point" in coordinate&&!s.selecting){s.points.push(coordinate.point);return true;}
+  const key=kv?.[1].toLowerCase()??s.field??low,val=kv?.[2]??(s.field?t:"");
+  if(key==="center"||key==="origin"||key==="axisstart"||key==="axisend"){
+    const q=exactLineCoordinateV2(val,s.units);
+    if(!("point" in q))return false;
+    if(key==="axisend"&&s.points.length)s.points=[s.points[0],q.point];else s.points=[q.point];
+    return true;
+  }
+  const bools:Record<string,"flat"|"cap"|"solid"|"deleteInput"|"closedSections">={flat:"flat",cap:"cap",solid:"solid",deleteinput:"deleteInput",closedsections:"closedSections"};
+  const b=bools[key];if(b){const x=kv?bool(val):!s[b];if(x===undefined)return false;s[b]=x;if(b==="flat")s.flatSpecified=true;return true;}
+  const lengths:Record<string,"width"|"height"|"depth"|"radius"|"distance"|"tolerance">={width:"width",height:s.name==="SubDPlane"?"depth":"height",depth:"depth",radius:"radius",distance:"distance",tolerance:"tolerance"};
+  const nums:Record<string,"cx"|"cy"|"cz"|"segments"|"profileCount"|"radialCount"|"strutDivisions"|"startAngle"|"sweep">={ucount:"cx",vcount:"cy",xcount:"cx",ycount:"cy",zcount:"cz",heightcount:"cz",segments:"segments",profilecount:"profileCount",radialcount:"radialCount",strutdivisions:"strutDivisions",startangle:"startAngle",sweep:"sweep"};
+  if(key==="flip"||key==="seam"){
+    const id=s.selected[s.selected.length-1]?.id;if(!id)return false;
+    if(key==="flip"){const value=kv?bool(val):!s.flipped.has(id);if(value===undefined)return false;if(value)s.flipped.add(id);else s.flipped.delete(id);return true;}
+    if(!val){s.field=key;return true;}const n=Number(val);if(!(n>=0&&n<=1))return false;s.seams[id]=n;s.field=undefined;return true;
+  }
+  if(lengths[key]||nums[key]){
+    if(!val){s.field=key;return true;}
+    if(lengths[key]){const v=parseModelLength(val,s.units);if(v===null||(key!=="distance"&&key!=="height"&&v<=0))return false;s[lengths[key]]=v;}
+    else {const n=Number(val);if(!Number.isFinite(n)||(!["sweep","startangle"].includes(key)&&(!Number.isInteger(n)||n<1)))return false;s[nums[key]]=n;}
+    s.field=undefined;return true;
+  }
+  const n=parseModelLength(t,s.units);
+  if(n!==null){
+    if(s.name==="SubDSphere"||s.name==="MultiPipe"||s.name==="SubDCylinder"&&!s.radius&&!s.points[1]){s.radius=n;return true;}
+    if(s.name==="SubDBox"||s.name==="SubDCylinder"){s.height=n;return true;}
+    if(s.name==="OffsetSubD"){s.distance=n;return true;}
+    if(s.name==="SubDRevolve"){const angle=Number(t);if(Number.isFinite(angle)){s.sweep=angle;return true;}}
+  }
+  return false;
+}
+
+export function formatSubdConversionQualityV2(rows:readonly NativeSubdQualityV2[],units:MeasurementUnit):string{
+  const measure=(v:number)=>formatMeasurement(v,1,units);
+  return rows.map(({sourceBody,quality:q})=>{
+    const approximation=q.approximation_upper_m===null?"no fitted approximation":"approximation upper bound "+measure(q.approximation_upper_m);
+    return sourceBody+": "+q.exact_regular_faces+" regular exact / "+q.exact_sharp_planar_faces+" sharp planar exact / "+q.exact_sharp_bilinear_faces+" sharp bilinear exact / "+q.exact_affine_grid_faces+" affine grid exact / "+q.approximated_source_faces+" fitted source faces; "+approximation+
+      ", roundoff upper bound "+measure(q.roundoff_upper_m)+", requested "+measure(q.tolerance_m)+"; tolerance "+(q.tolerance_reached?"reached":"not reached")+".";
+  }).join(" ");
+}
+export function createExactSubdToolV2(p:M2ToolPorts,read:()=>KernelReadProjectionV2|undefined,readQuality=readNativeSubdQualityV2):M2Tool{
+  let d:Draft|undefined,queue:Promise<void>=Promise.resolve();
+  const live=(s:Draft)=>d===s&&p.session()===s.mode&&p.current()?.documentId===s.lease.documentId&&p.current()?.revision===s.lease.revision&&s.authorized?.()!==false&&s.creation?.current()!==false&&s.selected.every(h=>h.owns());
+  function stop(announce=true){if(!d)return false;const old=d;d=undefined;old.sequence++;p.paint(undefined);if(p.session()===old.mode)p.setSession(null);if(announce)p.report("info",old.name+": cancelled.");return true;}
+  function command(s:Draft,hover?:Pt):M2Command|undefined{
+    const op=opFor(s,hover);if(!op)return;
+    const output=s.creation?.surfaceOutput,graph=read()?.documentGraph?.status==="ready";
+    const count=s.name==="ExtractSrf"||s.name==="ToNURBS"?256:s.name==="OffsetSubD"?Math.max(1,s.selected.length):1;
+    if(graph&&s.name!=="ToggleSubDDisplay"){
+      while(s.objects.length<count)s.objects.push(crypto.randomUUID());
+      return {type:"extra_subd_op",op,output_prefix:s.prefix,...(output?{layer:output.layer}:{}),object_ids:s.objects.slice(0,count)};
+    }
+    return {type:"extra_subd_op",op,output_prefix:s.prefix};
+  }
+  function schedule(s:Draft,hover?:Pt){
+    const seq=++s.sequence,mode=s.mode,cmd=command(s,hover);s.preview=undefined;
+    if(!cmd||!live(s)){p.paint(undefined);return;}
+    queue=queue.then(async()=>{
+      if(!live(s)||seq!==s.sequence)return;
+      let ghost:M2Ghost|undefined,refusal:string|undefined;
+      try{ghost=await p.peek(s.lease,cmd,message=>{refusal=message;});}catch{}
+      if(!live(s)||(seq!==s.sequence&&(!hover||!s.hovering||mode!==s.mode)))return;
+      if(ghost&&(ghost.lease.documentId!==s.lease.documentId||ghost.lease.revision!==s.lease.revision))ghost=undefined;
+      if(!hover||ready(s))s.preview={command:cmd,ghost,refusal};p.paint(ghost);
+      if(ghost&&!hover&&(s.name==="ToNURBS"||s.name==="ExtractSrf")){
+        let quality="Native conversion quality unavailable for this preview.";
+        const view=read();
+        if(view&&view.documentId===s.lease.documentId&&view.revision===s.lease.revision){
+          try{
+            const rows=await readQuality(view,cmd);
+            const sources=new Set(s.selected.map(h=>h.id));
+            if(rows?.length&&rows.every(r=>sources.has(r.sourceBody))&&new Set(rows.map(r=>r.sourceBody)).size===sources.size)
+              quality=formatSubdConversionQualityV2(rows,s.units);
+          }catch{}
+        }
+        if(!live(s)||seq!==s.sequence||s.preview?.command!==cmd)return;
+        s.preview={...s.preview,quality};
+        p.report("info",s.name+" quality: "+quality);
+      }
+    },()=>{});
+  }
+  function sync(s:Draft){
+    s.hovering=false;
+    const current=()=>live(s)&&p.session()===mode;
+    const heightStage=!s.selecting&&(s.name==="SubDBox"||s.name==="SubDCylinder")&&s.points.length===2;
+    const mode:InteractiveSessionState={commandName:s.name,stepIndex:s.points.length+s.selected.length,prompt:prompt(s),options:{...options(s),...(s.selecting?{__selecting:"Yes"}:{})},pickedPoints:[...s.points],selectedTargetIds:s.selected.map(h=>h.id),canFinishWithEnter:ready(s)||s.selecting,
+      pickConstraint:heightStage?{kind:"surface-distance",basePoint:s.points[1],axis:vec(s.frame.normal)}:{kind:"cplane"},
+      ...(s.selecting?s.name==="ExtractSrf"?{exactComponentPostSelect:current}:{exactTransformPostSelect:current}:{}),
+      exactDocumentCancel:()=>{if(current())stop(false);},
+      exactCurveConstruction:{point(pt){if(!current()||s.selecting||s.committing)return;s.points.push(pt);refresh(s);},
+        hover(pt){if(current()&&!s.selecting&&!s.committing&&!ready(s)&&s.points.length){s.hovering=true;schedule(s,pt);}},
+        hoverInvalid(){if(current()&&s.hovering){s.hovering=false;schedule(s);}},preview:()=>null,
+        text(raw){if(current()){if(textOption(s,raw))refresh(s);else if(!raw.trim())void finish(s);}},finish(){if(current())void finish(s);}}};
+    s.mode=mode;p.setSession(mode);
+  }
+  function refresh(s:Draft){
+    if(s.name==="ToggleSubDDisplay"&&!s.flatSpecified&&s.selected.length)
+      s.flat=!s.selected.every(h=>read()?.caches.some(c=>c.bodyId===h.id&&c.subdFlat===true));
+    if(s.points.length===1){
+      if(s.name==="SubDBox"&&s.width!==undefined&&s.depth!==undefined)
+        s.points.push(plus(s.points[0],plus(mul(vec(s.frame.x_axis),s.width),mul(vec(s.frame.y_axis),s.depth))));
+      if(s.name==="SubDCylinder"&&s.radius!==undefined)
+        s.points.push(plus(s.points[0],mul(vec(s.frame.x_axis),s.radius)));
+    }
+    sync(s);schedule(s);
+  }
+  async function finish(s:Draft){
+    if(!live(s)||s.committing)return false;
+    if(s.selecting){if(!s.selected.length||(s.name==="SubDLoft"&&s.selected.length<2)){p.report("info",prompt(s));return true;}s.selecting=false;refresh(s);return true;}
+    if(s.name==="SubDRevolve"&&s.points.length===1){s.points.push(plus(s.points[0],vec(s.frame.normal)));refresh(s);return true;}
+    if(!ready(s)){p.report("info",prompt(s));return true;}
+    s.committing=true;await queue;if(!live(s)){s.committing=false;return false;}
+    if(!s.preview?.ghost){s.committing=false;p.report("info",s.name+": "+(s.preview?.refusal??"adjust the input to get a native preview."));return true;}
+    const r=await p.execute(s.lease,s.preview.command).catch(()=>({kind:"rejected",message:"Native result could not be confirmed."}));if(d===s)stop(false);
+    if(r.kind==="published"||r.kind==="committed"){p.clear();p.report("result",s.name+": native result committed."+(s.preview?.quality?" "+s.preview.quality:""));}else p.report("error",s.name+": "+(r.message??r.kind));return true;
+  }
+  const accepts=(s:Draft,h:EditHit)=>h.owns()&&(curves.has(s.name)?h.kind==="curve":!primitives.has(s.name)&&h.kind==="body"&&nativeSubdBodyV2(read(),h.id)&&(s.name!=="ExtractSrf"||h.component?.kind==="face"));
+  const add=(s:Draft,h:EditHit)=>{if(!s.selected.some(v=>same(v,h,s.name))){if(s.name==="SubDRevolve")s.selected=[h];else s.selected.push(h);}};
+  function group(hits:EditHit[],mode:M2PickMode){const s=d;if(!s||!s.selecting||s.committing)return false;const valid=hits.filter(h=>accepts(s,h));
+    if(mode==="replace"&&valid.length>1)s.selected=[];if(mode==="remove")s.selected=s.selected.filter(h=>!valid.some(v=>same(h,v,s.name)));
+    else for(const h of valid){if(mode==="toggle"&&s.selected.some(v=>same(v,h,s.name)))s.selected=s.selected.filter(v=>!same(v,h,s.name));else add(s,h);}refresh(s);return true;}
+  return {start(name,raw,units,frame,authorized,creation){
+    if(!isNativeSubdCommandV2(name,raw))return false;
+    const lease=p.current();if(!lease){p.report("info",name+": open a native document first.");return true;}stop(false);
+    const s:Draft={name,lease,frame,units,creation,authorized,prefix:p.mint(),objects:creation?.surfaceOutput?[creation.surfaceOutput.objectId]:[],selected:[],points:[],selecting:!primitives.has(name),sequence:0,committing:false,
+      cx:2,cy:2,cz:2,segments:4,profileCount:8,radialCount:12,strutDivisions:2,flat:false,cap:true,solid:false,deleteInput:false,startAngle:0,sweep:360,distance:.25,tolerance:1e-6,closedSections:false,seams:{},flipped:new Set()};
+    if(name==="MultiPipe")s.radius=.25;for(const h of [...(name==="ExtractSrf"?p.selectedComponents?.()??[]:[]),...p.selected()])if(accepts(s,h))add(s,h);
+    if(s.selected.length&&!(name==="SubDLoft"&&s.selected.length<2))s.selecting=false;
+    const args=raw.trim().replace(/^_?SubD(?:\s+|$)/i,"");
+    if(args)for(const token of args.includes("=")?args.split(/\s+(?=_?[a-z]+\s*=)/i):args.split(/\s+/))textOption(s,token);
+    d=s;refresh(s);return true;
+  },active:()=>!!d,managesSelection:()=>!!d,componentPicking:()=>d?.selecting&&d.name==="ExtractSrf"?"face":undefined,cancel:stop,pick:h=>group([h],"add"),pickGroup:group,
+  text(raw){if(!d||d.committing)return false;if(textOption(d,raw)){refresh(d);return true;}return false;},finish:()=>d?finish(d):false};
+}

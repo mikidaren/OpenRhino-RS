@@ -146,12 +146,19 @@ export interface Wire {
   to_pin: string;
 }
 
+export type NativeWallThicknessBindingV1 = Readonly<{
+  definition:string; object:string; body:string;
+  negative_face:string; positive_face:string; axis:"x"|"y"; center_local_mm:number;
+}>;
+
 export interface BlueprintGraph {
   version: string;
   name: string;
   description: string;
   nodes: NodeInstance[];
   wires: Wire[];
+  /** Immutable native output relations. Current values are read from the native owner. */
+  nativeWallControls?: NativeWallThicknessBindingV1[];
 }
 
 export interface EvalDiagnostic {
@@ -191,6 +198,10 @@ export type DisplayMode =
   | "technical"
   | "pen"
   | "zebra"
+  | "curvature-gaussian"
+  | "curvature-mean"
+  | "curvature-minimum"
+  | "curvature-maximum"
   | "emap"
   | "draftangle"
   | "artistic"
@@ -459,6 +470,8 @@ export interface InteractiveSessionState {
   exactGhostMesh?: TriMeshData;
   /** Revocable ownership of the native whole-object transform selection step. */
   exactTransformPostSelect?: () => boolean;
+  /** Revocable ownership of an ordered native edge or face pick. */
+  exactComponentPostSelect?: () => boolean;
   exactDocumentFinish?: () => void;
   exactDocumentText?: (raw:string) => boolean;
   exactDocumentPoint?: (point:[number,number,number], source?:InteractiveViewportPointSource) => void;

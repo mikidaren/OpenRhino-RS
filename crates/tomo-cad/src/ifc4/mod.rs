@@ -96,6 +96,10 @@ pub enum Ifc4ElementClass {
     CurtainWall,
     Door,
     Window,
+    Footing,
+    Stair,
+    StairFlight,
+    Railing,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -430,6 +434,10 @@ fn element_keyword(k: Ifc4ElementClass) -> &'static str {
         Ifc4ElementClass::CurtainWall => "IFCCURTAINWALL",
         Ifc4ElementClass::Door => "IFCDOOR",
         Ifc4ElementClass::Window => "IFCWINDOW",
+        Ifc4ElementClass::Footing => "IFCFOOTING",
+        Ifc4ElementClass::Stair => "IFCSTAIR",
+        Ifc4ElementClass::StairFlight => "IFCSTAIRFLIGHT",
+        Ifc4ElementClass::Railing => "IFCRAILING",
     }
 }
 
@@ -437,17 +445,17 @@ fn element_keyword(k: Ifc4ElementClass) -> &'static str {
 /// IFC4 schema subset, not a claim of complete BIM or a particular MVD.
 /// The input bodies and their local topology are never mutated.
 pub fn write_ifc4(model: &Ifc4Model, bodies: &[&BrepBodyV2]) -> R<Ifc4Export> {
-    write_ifc4_profile(model, bodies, false, false, &[], None, None)
+    write_ifc4_profile(model, bodies, false, false, &[], &[], None, None)
 }
 /// Explicit optional bounded cardinal polyhedral profile. This certifies the
 /// existing true polygon faces (at least three incident faces per vertex)
 /// by an exact rank-cell material proof; no geometry is retopologized.
 /// The ordinary conservative `write_ifc4` profile is unchanged.
 pub fn write_ifc4_with_cardinal_facets(model: &Ifc4Model, bodies: &[&BrepBodyV2]) -> R<Ifc4Export> {
-    write_ifc4_profile(model, bodies, true, false, &[], None, None)
+    write_ifc4_profile(model, bodies, true, false, &[], &[], None, None)
 }
 pub fn write_ifc4_with_advanced(model: &Ifc4Model, bodies: &[&BrepBodyV2]) -> R<Ifc4Export> {
-    write_ifc4_profile(model, bodies, false, true, &[], None, None)
+    write_ifc4_profile(model, bodies, false, true, &[], &[], None, None)
 }
 /// Explicit gross host + separate void geometry. The host is not pre-cut.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -469,7 +477,7 @@ pub fn write_ifc4_with_openings(
     bodies: &[&BrepBodyV2],
     openings: &[Ifc4Opening<'_>],
 ) -> R<Ifc4Export> {
-    write_ifc4_profile(model, bodies, false, false, openings, None, None)
+    write_ifc4_profile(model, bodies, false, false, openings, &[], None, None)
 }
 /// Explicit source-authored per-occurrence exchange profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -491,6 +499,24 @@ pub fn write_ifc4_mixed(
     profiles: &[Ifc4ProfileBinding],
     openings: &[Ifc4Opening<'_>],
 ) -> R<Ifc4Export> {
+    write_ifc4_mixed_with_fills(model, bodies, profiles, openings, &[])
+}
+
+/// Explicit filling occurrence bound to a real authored opening, not inferred from proximity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ifc4Filling {
+    pub opening_uuid: String,
+    pub filling_body_id: BodyId,
+    pub relation_uuid: String,
+}
+pub fn write_ifc4_mixed_with_fills(
+    model: &Ifc4Model,
+    bodies: &[&BrepBodyV2],
+    profiles: &[Ifc4ProfileBinding],
+    openings: &[Ifc4Opening<'_>],
+    fills: &[Ifc4Filling],
+) -> R<Ifc4Export> {
     if profiles.len() != model.occurrences.len() {
         return Err(Ifc4Error::Invalid(
             "profile inventory must match exact authored occurrences",
@@ -510,7 +536,16 @@ pub fn write_ifc4_mixed(
             "missing or duplicate source profile binding",
         ));
     }
-    write_ifc4_profile(model, bodies, false, false, openings, Some(&map), None)
+    write_ifc4_profile(
+        model,
+        bodies,
+        false,
+        false,
+        openings,
+        fills,
+        Some(&map),
+        None,
+    )
 }
 #[derive(Debug, Clone)]
 pub(super) struct WorkbenchGroup {
@@ -530,9 +565,21 @@ fn write_ifc4_profile(
     cardinal: bool,
     advanced: bool,
     openings: &[Ifc4Opening<'_>],
+    fills: &[Ifc4Filling],
     explicit_profiles: Option<&BTreeMap<BodyId, Ifc4OccurrenceProfile>>,
     workbench_state: Option<(&[WorkbenchGroup], u32, &[WorkbenchAnnotation])>,
 ) -> R<Ifc4Export> {
+    if bodies
+        .iter()
+        .any(|b| tomo_nurbs::brep::v2::native_subd::candidate(b))
+        || openings
+            .iter()
+            .any(|o| tomo_nurbs::brep::v2::native_subd::candidate(o.body))
+    {
+        return Err(Ifc4Error::Invalid(
+            "Convert native SubD limit geometry to NURBS before IFC B-Rep export",
+        ));
+    }
     let workbench = workbench_state.is_some();
     let annotations = workbench_state.map(|(_, _, a)| a).unwrap_or(&[]);
     if model.spatial.is_empty()
@@ -689,6 +736,36 @@ fn write_ifc4_profile(
         let (net, _, _, _) = import::certify_opening(host, o.body)?;
         net_hosts.insert(o.host_body_id.0.as_str(), net);
     }
+    let mut fill_by_opening = BTreeMap::new();
+    let mut filling_bodies = BTreeSet::new();
+    for f in fills {
+        register(&mut uuids, &f.relation_uuid)?;
+        let opening = openings
+            .iter()
+            .find(|o| o.uuid == f.opening_uuid)
+            .ok_or(Ifc4Error::Invalid("unknown filling opening"))?;
+        let fill = model
+            .occurrences
+            .iter()
+            .find(|p| p.body_id == f.filling_body_id)
+            .ok_or(Ifc4Error::Invalid("unknown filling occurrence"))?;
+        let host = model
+            .occurrences
+            .iter()
+            .find(|p| p.body_id == opening.host_body_id)
+            .ok_or(Ifc4Error::Invalid("unknown filling host"))?;
+        if !matches!(
+            fill.class,
+            Ifc4ElementClass::Door | Ifc4ElementClass::Window
+        ) || fill.storey_id != host.storey_id
+            || !filling_bodies.insert(&f.filling_body_id)
+            || fill_by_opening.insert(f.opening_uuid.as_str(), f).is_some()
+        {
+            return Err(Ifc4Error::Invalid(
+                "filling must be one distinct door/window on the opening host storey",
+            ));
+        }
+    }
     let mut w = Spf::new();
     let wcs = axis(&mut w, Plane::xy(), workbench)?;
     let ctx = w.entity(
@@ -812,6 +889,8 @@ fn write_ifc4_profile(
                 "$",
                 if matches!(p.class, Ifc4ElementClass::Door | Ifc4ElementClass::Window) {
                     "$,$,.NOTDEFINED.,.NOTDEFINED.,$"
+                } else if p.class == Ifc4ElementClass::StairFlight {
+                    "$,$,$,$,.NOTDEFINED."
                 } else {
                     ".NOTDEFINED."
                 }
@@ -994,6 +1073,16 @@ fn write_ifc4_profile(
             "IFCRELVOIDSELEMENT",
             format!("{},$,$,$,{host},{opening}", guid_literal(&o.relation_uuid)?),
         )?;
+        if let Some(f) = fill_by_opening.get(o.uuid.as_str()) {
+            let (product, _, _) = product_rows[f.filling_body_id.0.as_str()];
+            w.entity(
+                "IFCRELFILLSELEMENT",
+                format!(
+                    "{},$,$,$,{opening},{product}",
+                    guid_literal(&f.relation_uuid)?
+                ),
+            )?;
+        }
     }
     if let Some((groups, _, _)) = workbench_state {
         for g in groups {

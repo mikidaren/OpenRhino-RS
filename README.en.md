@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://mikidaren.github.io/OpenRhino-RS/"><img src="https://img.shields.io/badge/Online_Demo-GitHub_Pages-0ea5e9?logo=github" alt="Online Demo"/></a>
-  <a href="https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.3.4"><img src="https://img.shields.io/badge/Release-v0.3.4-0f172a" alt="Release v0.3.4"/></a>
+  <a href="https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.3.5"><img src="https://img.shields.io/badge/Release-v0.3.5-0f172a" alt="Release v0.3.5"/></a>
   <a href="https://github.com/mikidaren/OpenRhino-RS/releases/latest"><img src="https://img.shields.io/badge/Windows-.msi%20%7C%20.exe-0284c7" alt="Windows Installers"/></a>
   <a href="https://github.com/mikidaren/OpenRhino-RS/actions/workflows/ci-windows.yml"><img src="https://img.shields.io/badge/Rust-10%20Crates%20%C2%B7%201%2C090%2B%20.rs-D92626" alt="Pure Rust"/></a>
   <a href="ROADMAP.md"><img src="apps/desktop/public/progress.svg" alt="Roadmap Progress"/></a>
@@ -36,10 +36,10 @@ Desktop (Tauri v2) and Web (WASM Worker) share the exact same **`tomo.brep/2`** 
 
 ### 1. Exact Modeling, Dual-Paradigm Workbench, Rendering, Assets & AI
 
-| Subsystem | Capabilities (incl. post-`v0.3.4` merges) | Web WASM | Desktop / CLI | Authority |
+| Subsystem | Capabilities (incl. post-`v0.3.5` merges) | Web WASM | Desktop / CLI | Authority |
 | --- | --- | :---: | :---: | --- |
 | **Exact B-Rep Curves, Surfaces & Solids** | Waves 1–4B: 22 curve/conic/ellipse/polygon variants, 17 curve & edge tools, 14 exact surface tools, 9 primitives + `Pipe`, 6 face edits (`Inset`/`ExtractSrf`/`MoveFace`/`RotateFace`/`OffsetSrf`/`ExtrudeSrf`), `SetPt`, `Rebuild`, multi-body Booleans, multi-edge fillet/chamfer, `Shell`/`OffsetSolid`, **Precision Guard** | ✅ | ✅ | `crates/tomo-nurbs/src/brep/v2/` |
-| **Rhino 9 + SketchUp Workbench** | Rhino 9-aligned 15-tab ribbon, CommandBar, OSnap/SmartTrack, Gumball & 4-View; SketchUp axis lock, isometric Push/Pull, VCB units/angles/sides, copy arrays (`*N`/`/N`), Repeat Push/Pull, Pie tool & `K` X-Ray (*SuperLine in Draft*) | ✅ | ✅ | `apps/desktop/src/` |
+| **Rhino-compatible + SketchUp Workbench** | Rhino-compatible workflow (15-tab ribbon, CommandBar, OSnap/SmartTrack, Gumball & 4-View); SketchUp axis lock, isometric Push/Pull, VCB units/angles/sides, copy arrays (`*N`/`/N`), Repeat Push/Pull, Pie tool & `K` X-Ray (*SuperLine in Draft*) | ✅ | ✅ | `apps/desktop/src/` |
 | **TOMO Render & Material** | `wgpu` (WebGPU/WebGL2) PBR + 3D voxel AO, shared finish layers & TSA1 texture deduplication, clay/Material ID/16-bit Depth/AO passes, safe frames, 4-worker BVH progressive path tracing & denoiser, cancellable batch scene PNG export, sky presets, white balance & fog | ✅ | ✅ | `crates/tomo-render-gpu/` · `src/render/` |
 | **TOMO Asset Library** | Shared GLB / STEP / SKP conversion & SHA-256 deduplication, IndexedDB storage, bilingual management & cleanup, `FinishEditor` zones, `CellBatches`, `TSA1` portable bundles | ✅ | ✅ | `apps/desktop/src/tomoAsset/` |
 | **Make2D & Exact Quantities** | Native B-Rep/curve HLR (visible/hidden/section layers) for current, 4-view, ortho, axo & perspective planes; paper-scale SVG & 1:1 DXF; native `Takeoff` / `BOQ` / `MassProps` in 5 units (CSV/JSON) | ✅ | ✅ | `crates/tomo-nurbs/` · `crates/tomo-cad/` |
@@ -183,5 +183,6 @@ OpenRhino-RS/
 | **`mikidaren/OpenRhino-RS` (TOMO3D)** | Pure-Rust exact geometry truth, rendering, asset library, CAD exchange, desktop/Web workbench & tx gates |
 | **[`mikidaren/TOMOAI`](https://github.com/mikidaren/TOMOAI)** | AI-native planning engine: multi-source evidence, 568 construction cards, skills, dual-agent QA & benchmarks |
 
-- **License**: Core (`crates/*`, `apps/desktop`) under [AGPL-3.0-only](LICENSE); [commercial dual license, MIT Plugin SDK exception & CLA](LICENSE-COMMERCIAL.md) available.
+- **License**: Core (`crates/*`, `apps/desktop`) under [AGPL-3.0-only](LICENSE); [commercial dual license (incl. TOMO3D + TOMOAI Bundle), MIT Plugin SDK exception & CLA](LICENSE-COMMERCIAL.md) available.
+- **Trademarks & Third-Party Notices**: See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (`Rhino`, `Grasshopper`, `SketchUp`, and `AutoCAD` are trademarks of their respective owners; TOMO3D is an independent open-source project).
 - **Author**: [@mikidaren](https://github.com/mikidaren) · [Studio](https://studio.miki2022.eu.org)

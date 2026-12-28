@@ -99,7 +99,13 @@ const nativeBlueprintEvaluator = createExactBlueprintEvaluatorV2({
   evaluate:request=>invoke<string>("evaluate_exact_blueprint_v2",{request}),
 });
 let blueprintWasm:Promise<typeof import("tomo-body-wasm")>|undefined;
-const openBlueprintWasm=()=>blueprintWasm??=import("tomo-body-wasm").then(async wasm=>{await wasm.default();return wasm;});
+const openBlueprintWasm=()=>blueprintWasm??=import("tomo-body-wasm").then(async wasm=>{
+  await wasm.default();
+  return wasm;
+}).catch(error=>{
+  blueprintWasm=undefined;
+  throw error;
+});
 const webBlueprintEvaluator = createExactBlueprintEvaluatorV2({
   async catalog(){return (await openBlueprintWasm()).exact_blueprint_body_ports_v2();},
   async evaluate(request){return (await openBlueprintWasm()).evaluate_exact_blueprint_v2(request);},

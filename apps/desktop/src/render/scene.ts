@@ -1,3 +1,4 @@
+import { projectionAxis, projection, tileStride, triangleWriter, type PlacedFinish } from "../materials/placement";
 import { appearance } from "../tomoAsset/appearance";
 import * as T from "three";
 import { KernelReadDisplay } from "../viewport/kernelReadDisplay";
@@ -5,6 +6,7 @@ import type { KernelReadProjectionV2 } from "../app/kernelReadProjectionV2";
 import type { TriMeshData } from "../types/blueprint";
 
 export type Hit = { bodyId: string; face: string };
+export type SurfaceHit = Hit & { point: [number, number]; axis: number };
 // Future entourage providers supply projected display meshes only. Their ids
 // never enter the kernel face map or authorize document edits.
 export interface AssetSource {
@@ -91,7 +93,11 @@ export class Surfaces {
       }));
     });
     const data = new Float32Array(parts.reduce((n, p) => n + p.group.count * 12, 0));
-    const tiles = new Float32Array(data.length / 18);
+    const tiles = new Float32Array((data.length / 36) * tileStride);
+    const emission = parts.some(({ m }) => m.emissive && m.emissiveIntensity > 0 && Math.max(m.emissive.r, m.emissive.g, m.emissive.b) > 0)
+      ? new Float32Array(data.length / 12)
+      : new Float32Array();
+    const writeTile = triangleWriter();
     this.labels=new Uint32Array(data.length/36);
     const palette=new Map<string,number>();
     let offset = 0,
@@ -101,7 +107,8 @@ export class Surfaces {
     for (const transparent of [false, true]) {
       for (const { mesh, group, m } of parts) {
         if (m.opacity < 0.999 !== transparent) continue;
-        const tile = m.userData.tile as import("../materials/textures").FinishTexture | undefined;
+        const tile = m.userData.tile as PlacedFinish | undefined;
+        const uv = tile && projection(tile);
         const tint = m.color.clone();
         const sample = mesh.userData.tomoAsset ? appearance(mesh, m) : undefined;
         if (tile) {
@@ -113,9 +120,14 @@ export class Surfaces {
         const { index, attributes } = mesh.geometry;
         // Native material objects are already shared per authored binding.
         // Asset overrides are cloned, so key equivalent finishes by appearance.
-        const key=m.userData.authoredFinish?m.uuid:[m.color.getHex(),m.metalness,m.roughness,m.opacity,tile?.id,m.map?.uuid].join("/");
+        const key=m.userData.authoredFinish?m.uuid:[m.color.getHex(),m.metalness,m.roughness,m.opacity,tile?.id,m.map?.uuid,m.emissive?.getHex(),m.emissiveIntensity].join("/");
         if (!palette.has(key)) palette.set(key, ((palette.size+1)*0x9e3779)&0xffffff);
         this.labels.fill(palette.get(key)!,offset/36,offset/36+group.count/3);
+        if (emission.length && m.emissive) {
+          const radiance = m.emissive.clone().multiplyScalar(m.emissiveIntensity);
+          const start = offset / 12;
+          for (let i = 0; i < group.count; i += 3) radiance.toArray(emission, start + i);
+        }
         const matrix = new T.Matrix3().getNormalMatrix(mesh.matrixWorld);
         const part = new T.Box3();
         for (let i = group.start; i < group.start + group.count; i++) {
@@ -126,7 +138,7 @@ export class Surfaces {
           point.toArray(data, offset);
           normal.toArray(data, offset + 3);
           (sample?.(j, tint) ?? tint).toArray(data, offset + 6);
-          if (tile && offset % 36 === 0) tiles.set([tile.slot, tile.metres], offset / 18);
+          if (uv && offset % 36 === 24) writeTile(data, offset - 24, tiles, tile.slot, uv);
           data[offset + 9] = m.opacity;
           data[offset + 10] = m.metalness ?? 0;
           data[offset + 11] = m.roughness ?? 0.6;
@@ -139,14 +151,29 @@ export class Surfaces {
       }
       if (!transparent) solid = offset / 12;
     }
-    return { data, solid, tiles };
+    return { data, solid, tiles, emission };
   }
-  pick(ray: T.Raycaster): Hit | { asset: string; zone: number } | undefined {
-    const hit = ray.intersectObjects([...this.ids.keys(), ...this.ordinary, ...this.furniture], false)[0];
+  private intersection(ray: T.Raycaster) {
+    return ray.intersectObjects([...this.ids.keys(), ...this.ordinary, ...this.furniture], false)[0];
+  }
+  lightMount(ray: T.Raycaster) {
+    const hit = this.intersection(ray);
+    if (!hit?.face) return;
+    const normal = hit.face.normal.clone().applyNormalMatrix(new T.Matrix3().getNormalMatrix(hit.object.matrixWorld));
+    if (normal.dot(ray.ray.direction) > 0) normal.negate();
+    return { point: hit.point, normal };
+  }
+  pick(ray: T.Raycaster): SurfaceHit | { asset: string; zone: number } | undefined {
+    const hit = this.intersection(ray);
     if (hit?.object.userData.tomoAsset)
       return { asset: hit.object.userData.tomoAsset as string, zone: hit.object.userData.zone as number };
     const row = this.ids.get(hit?.object);
-    if (row && hit.faceIndex != null) return { bodyId: row.bodyId, face: row.triangleFaceIds[hit.faceIndex] };
+    if (row && hit.faceIndex != null && hit.face) {
+      const axis = projectionAxis(hit.face.normal.clone().applyNormalMatrix(new T.Matrix3().getNormalMatrix(hit.object.matrixWorld)));
+      const { x, y, z } = hit.point;
+      return { bodyId: row.bodyId, face: row.triangleFaceIds[hit.faceIndex], axis,
+        point: [axis === 0 ? y : x, axis === 2 ? y : z] };
+    }
   }
   dispose() {
     this.clear();

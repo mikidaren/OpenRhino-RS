@@ -1904,3 +1904,139 @@ fn replacement_batch_preserves_nested_shared_occurrences_and_one_history() {
 
 #[path = "session_document_block_revise_tests.rs"]
 mod revise_tests;
+
+#[test]
+fn shared_wall_control_reads_cold_geometry_and_one_history() {
+    use crate::brep::v2::{command::KernelCommandV2, edit::WallThicknessAxisV1};
+    let seed = |id: &str, min_mm: [i64; 3], max_mm: [i64; 3]| {
+        let mut s = KernelSessionV2::new("wall-seed").unwrap();
+        s.execute(KernelCommandV2::BoxBoundsMm {
+            id: BodyId(id.into()),
+            min_mm,
+            max_mm,
+        })
+        .unwrap();
+        s.entity(&e(id)).unwrap().clone()
+    };
+    let wall = seed("stock", [-120, 0, 0], [120, 6000, 3000]);
+    let other = seed("unchanged", [2000, 0, 0], [2200, 6000, 3000]);
+    let mut g = graph();
+    g.objects[0].owner = DocumentOwnerV2::Definition { id: u(70) };
+    g.objects[0].mode = DocumentObjectModeV2::DefinitionMember;
+    g.objects[0].geometry = DocumentGeometryV2::DefinitionEntity { entity: wall };
+    let mut row = g.objects[0].clone();
+    row.id = u(71);
+    row.geometry = DocumentGeometryV2::DefinitionEntity { entity: other };
+    g.objects.push(row);
+    g.definitions.push(definition(70, vec![u(2), u(71)]));
+    g.instances
+        .extend([instance(73, 70, 1., 20.), instance(74, 70, -1., 40.)]);
+    g.groups.push(DocumentGroupV2 {
+        id: u(75),
+        name: "Wall family".into(),
+        members: vec![u(73), u(74)],
+    });
+    let s = open(g.clone(), vec![]);
+    let state = s
+        .inspect_definition_wall_thickness(&u(70), &u(2), WallThicknessAxisV1::X)
+        .unwrap();
+    assert_eq!(state.thickness_mm, 240);
+    assert_eq!(state.affected_instances, vec![u(73), u(74)]);
+    // The immutable association is saved separately by the owner. No current
+    // thickness belongs in the saved binding, and no model is consulted.
+    let binding = serde_json::to_string(&state.binding).unwrap();
+    let archive = s.export_checkpoint_json().unwrap();
+    let mut s = KernelSessionV2::import_checkpoint_json("wall-cold", &archive).unwrap();
+    let binding: DefinitionWallThicknessBindingV1 = serde_json::from_str(&binding).unwrap();
+    assert_eq!(s.read_definition_wall_thickness(&binding).unwrap(), state);
+    let rev = s.revision();
+    let depth = s.history_depths();
+    let command = KernelCommandV2::DocumentEdit {
+        edit: DocumentEditV2::Block(BlockEditV2::SetWallThickness {
+            binding: binding.clone(),
+            expected_instances: state.affected_instances.clone(),
+            new_thickness_mm: 200,
+        }),
+    };
+    let preview = s
+        .execute(KernelCommandV2::Preview {
+            owner: "wall-parameter".into(),
+            base_revision: rev,
+            edit: Box::new(command),
+        })
+        .unwrap();
+    let crate::brep::v2::command::KernelOutputV2::Preview { lease, .. } = preview.output else {
+        panic!("expected preview")
+    };
+    assert_eq!(s.revision(), rev);
+    assert_eq!(
+        s.read_definition_wall_thickness(&binding)
+            .unwrap()
+            .thickness_mm,
+        240
+    );
+    s.execute(KernelCommandV2::CommitPreview { lease }).unwrap();
+    assert_eq!(s.revision(), rev + 1);
+    assert_eq!(s.history_depths(), (depth.0 + 1, 0));
+    assert_eq!(
+        s.read_definition_wall_thickness(&binding)
+            .unwrap()
+            .thickness_mm,
+        200
+    );
+    let changed = s.document_graph().unwrap().clone();
+    assert_eq!(changed.instances, g.instances);
+    assert_eq!(changed.definitions, g.definitions);
+    assert_eq!(changed.groups, g.groups);
+    assert_eq!(changed.objects[1], g.objects[1]);
+    let DocumentGeometryV2::DefinitionEntity { entity: a } = &g.objects[0].geometry else {
+        panic!()
+    };
+    let DocumentGeometryV2::DefinitionEntity { entity: b } = &changed.objects[0].geometry else {
+        panic!()
+    };
+    assert_eq!(a.id(), b.id());
+    assert_eq!(
+        super::super::super::topology_refs(a.body().unwrap()),
+        super::super::super::topology_refs(b.body().unwrap())
+    );
+    let before = a.body().unwrap();
+    let after = b.body().unwrap();
+    assert_eq!(before.placement, after.placement);
+    assert_eq!(
+        before
+            .vertices
+            .iter()
+            .map(|v| (v.position.y, v.position.z))
+            .collect::<Vec<_>>(),
+        after
+            .vertices
+            .iter()
+            .map(|v| (v.position.y, v.position.z))
+            .collect::<Vec<_>>()
+    );
+    let saved = s.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("wall-cold2", &saved).unwrap();
+    assert_eq!(
+        cold.read_definition_wall_thickness(&binding)
+            .unwrap()
+            .thickness_mm,
+        200
+    );
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&g));
+    assert_eq!(
+        cold.read_definition_wall_thickness(&binding)
+            .unwrap()
+            .thickness_mm,
+        240
+    );
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&changed));
+    assert_eq!(
+        cold.read_definition_wall_thickness(&binding)
+            .unwrap()
+            .thickness_mm,
+        200
+    );
+}

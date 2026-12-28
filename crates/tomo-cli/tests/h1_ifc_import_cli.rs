@@ -938,3 +938,164 @@ fn ifc2x3_retains_distinct_source_label_sets_but_never_interprets_them_as_quanti
         d.absent("bad.json");
     }
 }
+
+#[test]
+fn cad2bim_shared_native_block_over_old_export_limit() {
+    use tomo_nurbs::brep::v2::{command::KernelEntityV2, session_document::*};
+    let d = Scratch::new();
+    let layer_id = DocumentIdV2(uuid(501));
+    let def_id = DocumentIdV2(uuid(502));
+    let object_id = DocumentIdV2(uuid(503));
+    let body = create_box(
+        BodyId("column-source".into()),
+        RigidPlacement::try_from(Plane::xy()).unwrap(),
+        0.5,
+        0.5,
+        3.,
+    )
+    .unwrap();
+    let layer = DocumentLayerV2 {
+        id: layer_id.clone(),
+        name: "Columns".into(),
+        parent: None,
+        material: None,
+        color: [120, 120, 120, 0],
+        plot_color: [0; 4],
+        plot_weight_mm: 0.,
+        visible: true,
+        locked: false,
+        expanded: true,
+    };
+    let definition = DocumentDefinitionV2 {
+        id: def_id.clone(),
+        name: "Column".into(),
+        description: "Shared structural member".into(),
+        url: String::new(),
+        url_tag: String::new(),
+        units: 4,
+        metres_per_unit: 1.,
+        custom_unit_name: String::new(),
+        members: vec![object_id.clone()],
+    };
+    let object = DocumentObjectV2 {
+        id: object_id.clone(),
+        name: "Column local".into(),
+        owner: DocumentOwnerV2::Definition { id: def_id.clone() },
+        mode: DocumentObjectModeV2::DefinitionMember,
+        layer: layer_id.clone(),
+        material: None,
+        material_source: DocumentMaterialSourceV2::Layer,
+        geometry: DocumentGeometryV2::DefinitionEntity {
+            entity: KernelEntityV2::Body { body },
+        },
+    };
+    let mut instances = Vec::new();
+    let mut bindings = Vec::new();
+    let mut occurrences = Vec::new();
+    let mut profiles = Vec::new();
+    for i in 0..36u64 {
+        let root = DocumentIdV2(uuid(1000 + i));
+        let z = if i < 18 { 0. } else { 3. };
+        let x = ((i % 18) % 6) as f64 * 4.;
+        let y = ((i % 18) / 6) as f64 * 4.;
+        let matrix = [
+            [1., 0., 0., x],
+            [0., 1., 0., y],
+            [0., 0., 1., z],
+            [0., 0., 0., 1.],
+        ];
+        instances.push(DocumentInstanceV2 {
+            id: root.clone(),
+            name: format!("Grid column {i}"),
+            owner: DocumentOwnerV2::Model,
+            mode: DocumentObjectModeV2::Normal,
+            definition: def_id.clone(),
+            layer: layer_id.clone(),
+            material: None,
+            material_source: DocumentMaterialSourceV2::Layer,
+            native_transform: matrix,
+            metre_transform: matrix,
+        });
+        let id = format!("exchange-column-{i}");
+        bindings.push(json!({"body_id":id,"source_body_id":"column-source","object_id":object_id.0,"instance_path":[root.0]}));
+        occurrences.push(json!({"body_id":id,"uuid":uuid(2000+i),"name":format!("Column {i}"),
+            "storey_id":if i<18{"level0"}else{"level1"},"containment_uuid":uuid(3000+i),"class":"column","layer":null,"material":null,"quantity":null}));
+        profiles.push(json!({"body_id":id,"profile":"strict_default"}));
+    }
+    let graph = DocumentGraphV2 {
+        schema: DocumentGraphSchemaV2::V1,
+        unit_system: 4,
+        metres_per_unit: 1.,
+        source_omissions: vec![],
+        layers: vec![layer],
+        materials: vec![],
+        groups: vec![],
+        definitions: vec![definition],
+        objects: vec![object],
+        instances,
+    };
+    let mut session = KernelSessionV2::new("native-ifc-repeated-structure").unwrap();
+    session.import_document_atomic_at(0, graph, vec![]).unwrap();
+    let cp = session.export_checkpoint_json().unwrap();
+    d.write("native.json", &cp);
+    let manifest = json!({"schema":"tomo.ifc-exact-model-mapping/1","expected_revision":session.revision(),"mapping":{
+        "project":{"id":"project","uuid":uuid(1),"name":"Repeated structure"},
+        "spatial":[
+        {"id":"site","uuid":uuid(2),"name":"Site","parent_id":"project","aggregation_uuid":uuid(3),"kind":"site","world_frame":frame(0.)},
+        {"id":"building","uuid":uuid(4),"name":"Building","parent_id":"site","aggregation_uuid":uuid(5),"kind":"building","world_frame":frame(0.)},
+        {"id":"level0","uuid":uuid(6),"name":"Ground","parent_id":"building","aggregation_uuid":uuid(7),"kind":"storey","world_frame":frame(0.)},
+        {"id":"level1","uuid":uuid(8),"name":"Upper","parent_id":"building","aggregation_uuid":uuid(9),"kind":"storey","world_frame":frame(3.)}],
+        "materials":[],"occurrences":occurrences},"profiles":profiles,"openings":[],"source_occurrences":bindings});
+    d.write("mapping.json", serde_json::to_vec(&manifest).unwrap());
+    let out = d.run(&[
+        "ifc",
+        "export-model",
+        "native.json",
+        "--mapping",
+        "mapping.json",
+        "--out",
+        "structure.ifc",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let r: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(r["scope"], "explicit_complete_native_occurrences");
+    assert_eq!(r["occurrences"].as_array().unwrap().len(), 36);
+    assert_eq!(d.read("native.json"), cp.as_bytes());
+    let cold =
+        tomo_cad::ifc4::read_ifc4(std::str::from_utf8(&d.read("structure.ifc")).unwrap()).unwrap();
+    assert_eq!(cold.bodies.len(), 36);
+    for i in 0..36u64 {
+        let occ = cold
+            .model
+            .occurrences
+            .iter()
+            .find(|o| o.uuid == uuid(2000 + i))
+            .unwrap();
+        let b = cold.bodies.iter().find(|b| b.id == occ.body_id).unwrap();
+        assert_eq!(occ.class, tomo_cad::ifc4::Ifc4ElementClass::Column);
+        assert_eq!(
+            b.placement.frame().origin,
+            Vec3::new(
+                ((i % 18) % 6) as f64 * 4.,
+                ((i % 18) / 6) as f64 * 4.,
+                if i < 18 { 0. } else { 3. }
+            )
+        );
+        assert_eq!(
+            tomo_nurbs::brep::v2::measure::measure(b).unwrap().volume,
+            0.75
+        );
+    }
+    if let Ok(path) = std::env::var("TOMO_CAD2BIM_BLOCK_PROOF") {
+        let root = PathBuf::from(path);
+        fs::create_dir_all(&root).unwrap();
+        for name in ["native.json", "mapping.json", "structure.ifc"] {
+            fs::write(root.join(name), d.read(name)).unwrap();
+        }
+        fs::write(root.join("receipt.json"), out.stdout).unwrap();
+    }
+}

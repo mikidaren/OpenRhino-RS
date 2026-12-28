@@ -85,6 +85,7 @@ import { useLocalProjectAutosave } from "./app/localProjectAutosave";
 
 
 import { Native3dmGraphPanelV2 } from "./components/Native3dmGraphPanelV2";
+import { NativeWallParametersPanelV2 } from "./components/NativeWallParametersPanelV2";
 import type {AiExactBoxMetresV2} from "./ai/exactAiActionV2";
 import {prepareHostExactBoxReviewV2} from "./ai/hostExactBoxReviewV2";
 import { exactSaveBlockedByOwnerV2,isExactToolbarArgumentCommandV2 } from "./app/exactAppSessionV2";
@@ -235,6 +236,7 @@ WORLD_TOP_CPLANE
 import type { CPlaneState } from "./viewport/cplane";
 import { DeferredPanel } from "./components/DeferredPanel";
 import { useNativeTomoAIHost } from "./app/useNativeTomoAIHost";
+import { useDwgFloorUnderlays } from "./app/useDwgFloorUnderlays";
 import { NativeTomoAIPanel, useNativeTomoAI } from "./components/NativeTomoAIPanel";
 import type { TomoAIPromptSignal } from "./components/TomoAIPanel";
 import { createImportedDrawingSheetSession } from "./ai/importedDrawingSheetSession";
@@ -1299,7 +1301,7 @@ export default function App() {
     return true;
   },[documentStore,log]);
 
-  const [assets]=useState(()=>new Workspace(()=>documentStore.revision));
+  const [assets]=useState(()=>new Workspace(()=>documentStore.revision,documentStore.getKernelReadProjectionV2));
   const doUndo = useCallback(() => {
     if(assets.undoLatest(false))return;
     if((!documentStore.canTravelBlueprint("undo")||!exactV2.active()?.controller.canSave())&&exactV2.history("undo"))return;
@@ -2850,18 +2852,18 @@ export default function App() {
   },[documentStore,readExactGeometryExtras]);
   const bakePublication=graphRef.currentEvaluation;
   const handleBakeBlueprintToScene=useCallback(async(target:{kind:"node";nodeId:string}|{kind:"all"})=>{
-    const published=bakePublication,ready=published?.result.exactBlueprint,session=documentStore.session;
-    if(!published||published.result!==result||graphRef.currentEvaluation!==published||!ready?.complete||!ready.pins.length){
-      log("info","Bake: compile a current supported exact Blueprint output first.");return;
-    }
+    const published=bakePublication,ready=published?.result.exactBlueprint,session=documentStore.session,layerName=activeLayerRef.current,layerVersion=activeLayerVersion.current;
+    if(!published||published.result!==result||graphRef.currentEvaluation!==published||!ready?.complete||!ready.pins.length){log("info","Bake: compile a current supported exact Blueprint output first.");return;}
     const current=()=>documentStore.session===session&&graphRef.currentEvaluation===published&&!interactiveSessionRef.current&&
-      activeLayerRef.current==="Default"&&layersRef.current.some(row=>row.name==="Default"&&!row.layerHidden&&!row.layerLocked)&&!groupEditCtxRef.current;
+      activeLayerVersion.current===layerVersion&&!groupEditCtxRef.current;
     const owner=exactV2.active()??await exactV2.ensure(()=>current()&&exactEligible("blueprint")),lease=exactV2.current();
     if(!owner||!lease||!current()||owner!==exactV2.active()){log("info","Bake: use a writable exact document or an empty scene.");return;}
+    const graph=documentStore.getKernelReadProjectionV2()?.documentGraph,layer=graph?.status==="ready"?findNativeLayerV2(graph,layerName):undefined;
+    if(graph?!layer:layerName!=="Default"||!layersRef.current.some(row=>row.name==="Default"&&!row.layerHidden&&!row.layerLocked)){log("info","Bake: choose a writable native layer.");return;}
     const receipt=Object.freeze({graph:published.graph,evaluationRevision:published.revision,complete:ready.complete,pins:ready.pins});
     const destination=target.kind==="all"?target:resolveExactBlueprintBakeTargetV2(published.graph,receipt.pins,target.nodeId);
     if(!destination){log("info","Bake: select one exact output port or use Bake All.");return;}
-    const planned=prepareExactBlueprintBakeV2(receipt,receipt,destination,lease,()=>uid("body"));
+    const planned=prepareExactBlueprintBakeV2(receipt,receipt,destination,lease,()=>uid("body"),layer&&{id:layer.id,mintObject:()=>crypto.randomUUID()});
     if(planned.kind!=="ready"){log("error","Bake: "+planned.reason+". No geometry changed.");return;}
     const baked=await owner.controller.bakeBlueprint(planned.lease,planned.request);
     if(baked.kind==="published")log("result","Bake: "+planned.request.outputs.length+" exact B-Rep bodies in one Rust edit.");
@@ -3102,7 +3104,7 @@ export default function App() {
       const next = [...referenceImagesRef.current, image];
       const valid = sanitizeReferenceImages(next);
       if (valid?.length !== next.length) {
-        throw new Error(lang === "zh-CN" ? "每个工程最多 8 张、总计 24 MiB。请移除旧图或缩小图片。" : "A project can hold up to 8 images and 24 MiB total. Remove or downsize images.");
+        throw new Error(lang === "zh-CN" ? "每个工程最多 32 张、总计 24 MiB。请移除旧图或缩小图片。" : "A project can hold up to 32 images and 24 MiB total. Remove or downsize images.");
       }
       commit({referenceImages:next});
       openReferenceImages();
@@ -4241,6 +4243,7 @@ export default function App() {
   const applyNativeAi=useCallback(async(id:string,source:{documentId:string;revision:number;selectionIds:string[];selectionVersion?:number;planeVersion?:number})=>{const owner=exactV2.active();if(!owner)throw Error("Native owner unavailable");const result=await owner.controller.applyTomoAi(source,id,source.selectionIds);if(result.kind!=="published")throw Error("Native edit not published");},[exactV2]);
   const readAiPlaneVersion=useCallback(()=>cplaneRef.version,[cplaneRef]);
   const nativeAiHost=useNativeTomoAIHost(isTauri,documentStore.getKernelReadProjectionV2,exactPicks,ensureAiBlank,applyNativeAi,readAiPlaneVersion);
+  const floorUnderlays=useDwgFloorUnderlays(aiDocumentSession,referenceImages,()=>referenceImagesRef.current,next=>commit({referenceImages:next},false),image=>focusReferenceInView(image,false),image=>{openReferenceImages();setActiveReferenceId(image.id);});
   const nativeAiConversation=useNativeTomoAI(aiDocumentSession,nativeAiHost.host,nativeAiHost.selectedCount,nativeAiHost.message);
   const tomoAiViewport=useMemo(()=>viewV2&&!viewV2.nativePreview&&nativeAiConversation.viewportGhost?{...viewV2,nativePreview:nativeAiConversation.viewportGhost}:viewV2,[viewV2,nativeAiConversation.viewportGhost]);
   const aiPanelGeneration = useRef({ session: aiDocumentSession, key: 0 });
@@ -5890,7 +5893,7 @@ export default function App() {
         {/* ======================= Right Dock ======================= */}
         {sketchUpTrayVisible && (
           <Suspense fallback={sketchUpTrayFloating ? null : <div className="su-tray-loading-slot" aria-hidden="true" />}>
-            <SketchUpWorkbenchTray tomoai={<NativeTomoAIPanel conversation={nativeAiConversation} language={lang}/>} scenes={<ScenePanel api={scenes}/>} language={lang} options={rhinoOptions} tags={{
+            <SketchUpWorkbenchTray tomoai={<NativeTomoAIPanel conversation={nativeAiConversation} language={lang} floorPort={floorUnderlays}/>} scenes={<ScenePanel api={scenes}/>} language={lang} options={rhinoOptions} tags={{
                 layers:layersForInspector,activeLayer,onSelectActiveLayer:selectActiveLayer,onToggleVisible:name=>{if(!scenes.clearLayer(name))toggleLayerVisible(name);},
                 onToggleLocked:toggleLayerLock,onChangeColor:changeLayerColor,onAddLayer:addLayer,onDeleteLayer:deleteLayer,
                 onSelectLayerObjects:selectLayerObjects,onIsolateLayer:handleIsolateLayer,
@@ -5977,7 +5980,7 @@ export default function App() {
             {rhinoChrome && <RhinoDockResizeHandle side="right" controller={dockWidths.right} language={lang} />}
             <div key={visibleDockTab} className="tomo-dock-scroll" style={{ flex: "1 1 0%", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", padding: "10px 12px 32px" }}>
               {visibleDockTab==="assets"&&<AssetShelf zh={lang==="zh-CN"} w={assets}/>}
-              {visibleDockTab==="tomoai"&&<NativeTomoAIPanel conversation={nativeAiConversation} language={lang}/>}
+              {visibleDockTab==="tomoai"&&<NativeTomoAIPanel conversation={nativeAiConversation} language={lang} floorPort={floorUnderlays}/>}
               {visibleDockTab==="materials"&&(nativePalette||curveLayerPalette)?<RhinoMaterials api={nativeMaterials} layerOnly={curveLayerPalette} zh={lang==="zh-CN"} render={()=>setDisplayMode("rendered")}/>:
               (visibleDockTab === "properties" || visibleDockTab === "materials") && (
                 <Suspense fallback={null}>
@@ -6021,6 +6024,7 @@ export default function App() {
               {dockTab === "layers" && (
                 <Suspense fallback={null}>
                 <Native3dmGraphPanelV2 graph={readV2?.documentGraph} zh={lang==="zh-CN"}/>
+                <NativeWallParametersPanelV2 nativeGraph={readV2?.documentGraph} blueprint={graph} changeBlueprint={changeGraph} scope={exactV2} revision={readV2?.revision} zh={lang==="zh-CN"}/>
                 {layerPanel}
                 </Suspense>
               )}

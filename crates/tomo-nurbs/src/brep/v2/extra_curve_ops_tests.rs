@@ -296,3 +296,104 @@ fn dup_edge_and_dup_border_extract_exact_brep_edges() {
     assert!(s.entity(&EntityIdV2("db_1".into())).is_some());
     assert!(s.entity(&EntityIdV2("db_4".into())).is_some());
 }
+
+fn seam_op(op: serde_json::Value) -> serde_json::Value {
+    json!({ "type": "extra_curve_op", "output_prefix": "seam", "op": op })
+}
+
+fn assert_seam_lap(before: &crate::NurbsCurve, after: &crate::NurbsCurve, fraction: f64) {
+    assert!(after.closed);
+    let (a,b) = before.domain();
+    let (c,d) = after.domain();
+    for i in 0..=160 {
+        let t = i as f64 / 160.;
+        let p = before.evaluate(a + (b-a)*(t+fraction).rem_euclid(1.));
+        assert!(after.evaluate(c+(d-c)*t).distance(p) < 1e-9, "lap drift at {t}: {after:?}");
+    }
+}
+
+#[test]
+fn wave5_crv_seam_moves_polyline_start_with_native_preview_and_replays_same_id() {
+    let mut s = KernelSessionV2::new("seam-polyline").unwrap();
+    exec_json(&mut s, json!({"type":"polyline", "id":"loop", "closed":true,
+        "points":[{"x":0,"y":0,"z":3},{"x":4,"y":0,"z":4},
+                  {"x":4,"y":2,"z":6},{"x":0,"y":2,"z":5}]}));
+    let before = curve_of(&s, "loop");
+    let wire = seam_op(json!({"op":"crv_seam","source":"loop","fraction":0.125}));
+    let expected_revision = s.revision();
+    let preview: KernelCommandV2 = serde_json::from_value(json!({"type":"preview","owner":"crv_seam","base_revision":expected_revision,"edit":wire.clone()})).unwrap();
+    let super::command::KernelOutputV2::Preview { lease, change } = s.execute(preview).unwrap().output else {
+        panic!("expected native seam preview");
+    };
+    let id = EntityIdV2("loop".into());
+    assert_eq!(change.upserted, [id.clone()]);
+    assert!(change.removed.is_empty());
+    let staged = s.preview_entity(&lease, &id).unwrap().unwrap().clone();
+    assert_eq!(s.revision(), expected_revision);
+    assert_eq!(curve_of(&s,"loop"), before);
+    s.execute(KernelCommandV2::CommitPreview { lease }).unwrap();
+    assert_eq!(s.entity(&id), Some(&staged));
+    let a = curve3d_to_nurbs(&before).unwrap();
+    let after = curve_of(&s,"loop");
+    let b = curve3d_to_nurbs(&after).unwrap();
+    assert_eq!(b.degree,1);
+    assert_seam_lap(&a,&b,0.125);
+    assert_ne!(before,after);
+    assert!(s.entity(&EntityIdV2("seam_1".into())).is_none());
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(curve_of(&s,"loop"),before);
+    s.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(curve_of(&s,"loop"),after);
+    let cold = KernelSessionV2::import_checkpoint_json("reopened", &s.export_checkpoint_json().unwrap()).unwrap();
+    assert_eq!(curve_of(&cold,"loop"),after);
+}
+
+#[test]
+fn wave5_crv_seam_preserves_an_oblique_analytic_circle_from_a_world_pick() {
+    let mut s = KernelSessionV2::new("seam-circle").unwrap();
+    let q = std::f64::consts::FRAC_1_SQRT_2;
+    let frame = Plane { origin: Vec3::new(3.,4.,5.), x_axis: Vec3::unit_x(), y_axis: Vec3::new(0.,q,q), normal: Vec3::new(0.,-q,q) };
+    exec_json(&mut s,json!({"type":"circle","id":"ring","placement":frame,"radius":2.}));
+    let point = frame.origin + frame.y_axis*3. + frame.normal*0.125;
+    exec_json(&mut s,seam_op(json!({"op":"crv_seam_at_point","source":"ring","point":point})));
+    let Curve3D::Circle { frame: moved, radius } = curve_of(&s,"ring") else { panic!("circle must remain analytic") };
+    assert_eq!(radius,2.);
+    assert_eq!(moved.origin,frame.origin);
+    assert!(moved.x_axis.distance(frame.y_axis)<1e-12);
+    assert!((moved.normal-frame.normal).length()<1e-12);
+}
+
+#[test]
+fn wave5_crv_seam_preserves_weighted_periodicity_and_arbitrary_seam_tangent() {
+    let points = [
+        crate::ControlPoint::new(Vec3::new(1.,0.,0.1),1.0),
+        crate::ControlPoint::new(Vec3::new(4.,0.,1.),0.7),
+        crate::ControlPoint::new(Vec3::new(5.,2.,4.),1.3),
+        crate::ControlPoint::new(Vec3::new(3.,4.,1.),0.9),
+        crate::ControlPoint::new(Vec3::new(-1.,2.,-2.),1.8),
+    ];
+    let original = crate::NurbsCurve::from_weighted_control_points(&points,3,true).unwrap();
+    let controls: Vec<_> = original.control_points.iter().map(|c| [c.pos.x,c.pos.y,c.pos.z,c.weight]).collect();
+    let mut s = KernelSessionV2::new("seam-periodic").unwrap();
+    exec_json(&mut s,json!({"type":"nurbs_curve","id":"periodic","degree":3,"knots":original.knots,"controls":controls,"closed":true}));
+    exec_json(&mut s,seam_op(json!({"op":"crv_seam","source":"periodic","fraction":0.37})));
+    let changed = curve3d_to_nurbs(&curve_of(&s,"periodic")).unwrap();
+    let (a,b) = changed.domain();
+    assert!(changed.knots[0] < a && *changed.knots.last().unwrap() > b);
+    assert_eq!(changed.control_points.len(), original.control_points.len()+1);
+    assert_seam_lap(&original,&changed,0.37);
+    let d0 = changed.derivative(a);
+    let d1 = changed.derivative(b);
+    assert!(d0.distance(d1) < 1e-9);
+    let wire = super::tessellate::tessellate_standalone_nurbs(&changed, 0.001).unwrap();
+    assert!(wire.len() > 8);
+    assert!(wire.first().unwrap().distance(changed.start_point()) < 1e-9);
+    assert!(wire.last().unwrap().distance(changed.end_point()) < 1e-9);
+    let archive = s.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("cold-periodic", &archive).unwrap();
+    assert_eq!(curve3d_to_nurbs(&curve_of(&cold, "periodic")).unwrap(), changed);
+    exec_json(&mut cold, seam_op(json!({"op":"crv_seam","source":"periodic","fraction":0.28})));
+    let moved_again = curve3d_to_nurbs(&curve_of(&cold, "periodic")).unwrap();
+    assert_seam_lap(&changed, &moved_again, 0.28);
+    assert_eq!(moved_again.control_points.len(), changed.control_points.len() + 1);
+}

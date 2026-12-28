@@ -1,6 +1,6 @@
 # TOMO3D（图谋）系统架构与模块索引
 
-> **设计基线**：`v0.3.4+`（Pure Rust · **10 Crates** · **1,090 `.rs` 源码文件**） · **权威任务书**：[Issue #715](https://github.com/mikidaren/OpenRhino-RS/issues/715)
+> **设计基线**：`v0.3.5+`（Pure Rust · **10 Crates** · **1,090 `.rs` 源码文件**） · **权威任务书**：[Issue #715](https://github.com/mikidaren/OpenRhino-RS/issues/715)
 > **关联入口**：[中文主页](README.md) · [English](README.en.md) · [开发指南](docs/DEVELOPMENT.md) · [工程看板](docs/STATUS.md) · [协作规则](AGENTS.md)
 
 ---

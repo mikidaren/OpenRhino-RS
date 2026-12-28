@@ -34,10 +34,31 @@ pub enum TopologyId {
     Vertex(VertexId),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// The existing B-Rep wire stays the same. SubD owns this same topology
+/// graph as a control cage; its chart surfaces are NOT the smooth limit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum BrepSchemaV2 {
     #[serde(rename = "tomo.brep/2")]
     V2,
+    #[serde(rename = "tomo.subd/1")]
+    SubD(SubdCageMetaV2),
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubdDisplayModeV2 { Smooth, Flat }
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubdCreaseV2 {
+    /// Canonical unordered pair indexing the authoritative cage vertices.
+    pub a: usize,
+    pub b: usize,
+    pub sharpness: f64,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubdCageMetaV2 {
+    pub mode: SubdDisplayModeV2,
+    pub creases: Vec<SubdCreaseV2>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

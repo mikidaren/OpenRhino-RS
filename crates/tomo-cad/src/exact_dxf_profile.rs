@@ -7,6 +7,8 @@ mod attributed;
 mod dxfinsert;
 #[path = "dxf_source_audit.rs"]
 pub mod source_audit;
+#[path = "dxf_label_locator.rs"]
+pub mod label_locator;
 use dxfinsert::AffineInsert as Pose;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -325,7 +327,10 @@ impl Reader<'_, '_> {
             self.active.insert(name.clone());
             let mut next = path.to_vec();
             next.push(i + 1);
-            let block = self.blocks.get(&name).unwrap();
+            let Some(block) = self.blocks.get(&name) else {
+                self.omit(i, "missing block definition");
+                return Ok(());
+            };
             if block.rows.is_empty() {
                 self.omit(i, "empty reachable block");
             } else {

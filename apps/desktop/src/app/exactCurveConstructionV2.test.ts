@@ -37,7 +37,7 @@ describe("live exact curve construction",()=>{
     capture?.text("-3m");
     await flush();
     expect(f.prepare).toHaveBeenCalledWith({documentId:"doc",revision:1},
-      {type:"extrude_curve",frame,profile:"source",bodyId:"output",distance:-3,solid:undefined});
+      {type:"extrude_curve",sourcePlane:true,frame,profile:"source",bodyId:"output",distance:-3,solid:undefined});
     expect(f.execute).toHaveBeenCalledTimes(1);
     expect(f.prepare).toHaveBeenCalledTimes(1);
     expect(f.mode()).toBeNull();
@@ -56,7 +56,7 @@ describe("live exact curve construction",()=>{
     capture.text("2m");
     await flush();
     expect(f.prepare).toHaveBeenCalledWith({documentId:"doc",revision:1},
-      {type:"extrude_curve",frame,profile:"source",bodyId:"output",distance:2,solid:true});
+      {type:"extrude_curve",sourcePlane:true,frame,profile:"source",bodyId:"output",distance:2,solid:true});
     expect(f.execute).toHaveBeenCalledTimes(1);
   });
 
@@ -102,7 +102,7 @@ describe("live exact curve construction",()=>{
       .toEqual([{from:[1,2,-3],to:[1,2,3]}]));
     expect(f.mode()!.exactCurveConstruction!.preview([3,5,4])).toBeNull();
     expect(f.prepare).toHaveBeenCalledWith({documentId:"doc",revision:1},
-      {type:"extrude_curve",frame,profile:"source",bodyId:"output",distance:3,solid:undefined,bothSides:true});
+      {type:"extrude_curve",sourcePlane:true,frame,profile:"source",bodyId:"output",distance:3,solid:undefined,bothSides:true});
     expect(f.execute).not.toHaveBeenCalled();
     cap=f.mode()!.exactCurveConstruction!;cap.text("3m");await flush();
     expect(f.execute).toHaveBeenCalledOnce();expect(f.execute).toHaveBeenCalledWith({documentId:"doc",revision:1},result.command);
@@ -179,7 +179,7 @@ describe("live exact curve construction",()=>{
     expect(f.mode()).toBeNull();
   });
   it("rejects wrong command kinds and output IDs including the serialized capped body",()=>{
-    const request={type:"extrude_curve",frame,profile:"source",bodyId:"output",distance:2} as const;
+    const request={type:"extrude_curve",sourcePlane:true,frame,profile:"source",bodyId:"output",distance:2} as const;
     const archive=(id:string)=>JSON.stringify({schema:"tomo.brep/2",id});
     expect(matchesSurfacePreparationV2(request,{type:"import_brep",archive:archive("output")})).toBe(true);
     expect(matchesSurfacePreparationV2(request,{type:"import_brep",archive:archive("source")})).toBe(false);
@@ -195,7 +195,7 @@ it("authorizes the Rust-derived extrusion descriptor on its captured native laye
   const creation={kind:"ready" as const,authored:true,current:()=>true,wrap:vi.fn(()=>({kind:"ready" as const,command:wrapped}))};
   f.tool.start("ExtrudeCrv","","m",frame,undefined,creation);
   f.tool.pick(pick);f.tool.finish();f.mode()!.exactCurveConstruction!.text("2m");await flush();
-  const request={type:"extrude_curve",frame,profile:"source",bodyId:"output",distance:2,solid:undefined,authored:true};
+  const request={type:"extrude_curve",sourcePlane:true,frame,profile:"source",bodyId:"output",distance:2,solid:undefined,authored:true};
   expect(f.prepare).toHaveBeenCalledWith({documentId:"doc",revision:1},request);
   expect(creation.wrap).toHaveBeenCalledWith({type:"sweep1",id:"output"},{documentId:"doc",revision:1});
   expect(f.execute).toHaveBeenCalledOnce();expect(f.execute).toHaveBeenCalledWith({documentId:"doc",revision:1},wrapped);

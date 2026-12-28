@@ -5,7 +5,7 @@ use tomo_blueprint::{
     BlueprintGraph,
 };
 use tomo_nurbs::brep::v2::{
-    command::KernelReplyV2, session::KernelSessionV2, BodyId, BrepBodyV2,
+    command::KernelReplyV2, session::KernelSessionV2, session_document::DocumentIdV2, BodyId, BrepBodyV2,
 };
 
 pub(crate) const MAX_BLUEPRINT_BYTES: usize = 4 * 1024 * 1024;
@@ -22,9 +22,16 @@ struct Output {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Layer {
+    id: DocumentIdV2,
+    objects: Vec<DocumentIdV2>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Input {
     graph: BlueprintGraph,
     outputs: Vec<Output>,
+    layer: Option<Layer>,
 }
 fn identifier(s: &str) -> bool {
     !s.is_empty() && s.len() <= 128 && s.trim() == s && !s.chars().any(char::is_control)
@@ -47,19 +54,30 @@ fn decode(raw: &str) -> Result<Input, String> {
     Ok(p)
 }
 pub(crate) fn prepare_exact_blueprint(raw: &str) -> Result<Vec<BrepBodyV2>, String> {
-    let Input { graph, outputs } = decode(raw)?;
+    let Input { graph, outputs, .. } = decode(raw)?;
+    evaluate_outputs(&graph, outputs)
+}
+fn evaluate_outputs(graph: &BlueprintGraph, outputs: Vec<Output>) -> Result<Vec<BrepBodyV2>, String> {
     let pins: Vec<_> = outputs
         .into_iter()
         .map(|Output { node, port, body }| ExactOutputPin { node, port, body })
         .collect();
-    evaluate_exact_batch(&graph, &pins).map_err(|e| e.to_string())
+    evaluate_exact_batch(graph, &pins).map_err(|e| e.to_string())
 }
 pub(crate) fn bake_exact_blueprint(
     session: &mut KernelSessionV2,
     expected: u64,
     raw: &str,
 ) -> Result<KernelReplyV2, String> {
-    let Input { graph, outputs } = decode(raw)?;
+    let Input { graph, outputs, layer } = decode(raw)?;
+    if let Some(Layer { id, objects }) = layer {
+        if objects.len() != outputs.len() {
+            return Err("Bake needs one authored object ID per exact output.".into());
+        }
+        let bodies = evaluate_outputs(&graph, outputs)?;
+        return session.import_bodies_on_layer_at(expected, id, objects.into_iter().zip(bodies).collect())
+            .map_err(|e| e.to_string());
+    }
     // Re-evaluate this explicit graph/pin snapshot once; never accept prepared
     // solids from an untrusted client or from the display projection.
     bake_exact_ports(

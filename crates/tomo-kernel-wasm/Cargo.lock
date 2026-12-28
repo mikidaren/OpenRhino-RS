@@ -58,6 +58,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "encoding_rs"
+version = "0.8.35"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75030f3c4f45dafd7586dd6780965a8c7e8e285a5ecb86713e63a79c5b2766f3"
+dependencies = [
+ "cfg-if",
+]
+
+[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -264,7 +273,7 @@ dependencies = [
 
 [[package]]
 name = "tomo-blueprint"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -277,8 +286,9 @@ dependencies = [
 
 [[package]]
 name = "tomo-cad"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
+ "encoding_rs",
  "serde",
  "thiserror",
  "tomo-dxf-arc",
@@ -288,11 +298,11 @@ dependencies = [
 
 [[package]]
 name = "tomo-dxf-arc"
-version = "0.3.4"
+version = "0.3.5"
 
 [[package]]
 name = "tomo-geom"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -319,18 +329,19 @@ dependencies = [
 
 [[package]]
 name = "tomo-nurbs"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "serde",
  "serde_json",
  "sha2",
  "thiserror",
  "tomo-geom",
+ "tomo-subd",
 ]
 
 [[package]]
 name = "tomo-skp"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "openskp",
  "serde",
@@ -342,7 +353,7 @@ dependencies = [
 
 [[package]]
 name = "tomo-subd"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "serde",
  "thiserror",

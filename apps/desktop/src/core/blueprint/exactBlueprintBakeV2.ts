@@ -1,4 +1,4 @@
-import {exactBlueprintOutputInputPin} from "./exactBlueprintOutputPins";
+import {exactBlueprintOutputInputPin,sameExactBlueprintOutput} from "./exactBlueprintOutputPins";
 
 // The transport adapter normalizes its Rust reply into these routing fields.
 // Geometry buffers, labels and scalar results never decide bake ownership.
@@ -9,9 +9,10 @@ export type PublishedExactBlueprintV2<Graph>=Readonly<{
 type Lease=Readonly<{documentId:string;revision:number}>;
 type Target=Readonly<{kind:"all"}|{kind:"node";node:string}|{kind:"pin";node:string;port:string}>;
 type Output=Readonly<{node:string;port:string;body:string}>;
+type AuthoredLayer=Readonly<{id:string;objects:readonly string[]}>;
 type Refusal="stale"|"unavailable"|"empty"|"ambiguous"|"limit"|"invalidBodyId";
 type Prepared<Graph>={
-  kind:"ready";lease:Lease;request:Readonly<{graph:Graph;outputs:readonly Output[]}>;
+  kind:"ready";lease:Lease;request:Readonly<{graph:Graph;outputs:readonly Output[];layer?:AuthoredLayer}>;
 } | {kind:"rejected";reason:Refusal};
 
 const id=(text:string)=>!!text.trim()&&new TextEncoder().encode(text).length<=256&&!/\p{Cc}/u.test(text);
@@ -24,6 +25,7 @@ const key=({node,port}:Pick<Pin,"node"|"port">)=>JSON.stringify([node,port]);
 export function prepareExactBlueprintBakeV2<Graph>(
   rendered:PublishedExactBlueprintV2<Graph>|null,current:PublishedExactBlueprintV2<Graph>|null,
   target:Target,lease:Lease|undefined,mintBody:(node:string,port:string)=>string,
+  activeLayer?:Readonly<{id:string;mintObject:()=>string}>,
 ):Prepared<Graph>{
   const reject=(reason:Refusal):Prepared<Graph>=>({kind:"rejected",reason});
   if(!rendered||rendered!==current||!revision(rendered.evaluationRevision)||!lease||
@@ -47,6 +49,7 @@ export function prepareExactBlueprintBakeV2<Graph>(
   }
   return {kind:"ready",lease:Object.freeze({...lease}),request:Object.freeze({
     graph:rendered.graph,outputs:Object.freeze(outputs),
+    ...(activeLayer&&{layer:Object.freeze({id:activeLayer.id,objects:Object.freeze(outputs.map(()=>activeLayer.mintObject()))})}),
   })};
 }
 
@@ -61,10 +64,12 @@ export function resolveExactBlueprintBakeTargetV2(
   const kind=graph.nodes.find(n=>n.id===node)?.kind;
   const input=exactBlueprintOutputInputPin(kind);
   if(!input)return;
-  const placed=graph.wires.filter(w=>w.to_node===node&&w.to_pin===input&&
-    pins.some(p=>p.node===w.from_node&&p.port===w.from_pin));
-  const distinct=new Map(placed.map(w=>[key({node:w.from_node,port:w.from_pin}),w]));
+  const kinds=new Map(graph.nodes.map(n=>[n.id,n.kind]));
+  const placed=graph.wires.filter(w=>w.to_node===node&&w.to_pin===input)
+    .flatMap(w=>pins.filter(p=>p.node===w.from_node&&
+      sameExactBlueprintOutput(kinds.get(p.node),p.port,w.from_pin)));
+  const distinct=new Map(placed.map(p=>[key(p),p]));
   if(distinct.size!==1)return;
-  const wire=distinct.values().next().value;
-  if(wire)return {kind:"pin",node:wire.from_node,port:wire.from_pin};
+  const pin=distinct.values().next().value;
+  if(pin)return {kind:"pin",node:pin.node,port:pin.port};
 }

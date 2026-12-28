@@ -580,10 +580,10 @@ fn entity(
 }
 fn object_record<'a>(objects: &'a [u8], off: usize) -> R<(usize, Bits<'a>, usize)> {
     let mut r = Read::new(objects.get(off..).ok_or(Bad("object start offset"))?);
-    let s = u16::from_le_bytes(r.take(2)?.try_into().unwrap());
+    let s = u16::from_le_bytes(r.take(2)?.try_into().map_err(|_| Bad("truncated object length"))?);
     let mut n = usize::from(s & 0x7fff);
     if s & 0x8000 != 0 {
-        let q = u16::from_le_bytes(r.take(2)?.try_into().unwrap());
+        let q = u16::from_le_bytes(r.take(2)?.try_into().map_err(|_| Bad("truncated object length high"))?);
         if q & 0x8000 != 0 {
             return Err(Uns("large modular object size"));
         }
@@ -592,7 +592,7 @@ fn object_record<'a>(objects: &'a [u8], off: usize) -> R<(usize, Bits<'a>, usize
     let tail = size(r.unsigned_modular()?)?;
     let body = r.take(n)?;
     let before_crc = r.i;
-    let crc = u16::from_le_bytes(r.take(2)?.try_into().unwrap());
+    let crc = u16::from_le_bytes(r.take(2)?.try_into().map_err(|_| Bad("truncated object crc"))?);
     if crc16(&r.b[..before_crc]) != crc {
         return Err(DwgNativeError::Checksum("object record"));
     }

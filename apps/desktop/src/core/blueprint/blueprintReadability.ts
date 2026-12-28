@@ -18,6 +18,7 @@ import type {
   PinValue,
   Wire,
 } from "../../types/blueprint";
+import { blueprintLiteralEditor } from "./literalDraft";
 
 export type BlueprintLanguage = "en" | "zh-CN";
 export type ReadabilityLanguage = BlueprintLanguage;
@@ -72,6 +73,9 @@ const TITLES: Record<string, BilingualText> = {
   "flow.sequence": { en: "Sequence", zh: "顺序执行" },
   "input.float_slider": { en: "Float Slider", zh: "浮点滑杆" },
   "input.int_slider": { en: "Integer Slider", zh: "整数滑杆" },
+  "input.float_literal": { en: "Number", zh: "数值" },
+  "input.int_literal": { en: "Integer", zh: "整数" },
+  "input.float_list": { en: "Number List", zh: "数值列表" },
   "input.bool_toggle": { en: "Bool Toggle", zh: "布尔开关" },
   "input.vec3": { en: "Point / Vector", zh: "点 / 向量" },
   "input.plane": { en: "Plane", zh: "平面" },
@@ -765,9 +769,9 @@ export function estimateNodeHeightForLayout(
   const inputRows = spec?.inputs.length ?? Math.max(2, Object.keys(node.params ?? {}).length);
   const outputRows = spec?.outputs.length ?? 1;
   const rows = Math.max(inputRows, outputRows, 2);
-  const sliderExtra =
-    node.kind === "input.float_slider" || node.kind === "input.int_slider" ? 70 : 0;
-  return 36 + READABILITY_STRIP_H + 20 + rows * 48 + sliderExtra;
+  const editorExtra = node.kind === "input.float_slider" || node.kind === "input.int_slider"
+    ? 70 : blueprintLiteralEditor(node.kind)?.height ?? 0;
+  return 36 + READABILITY_STRIP_H + 20 + rows * 48 + editorExtra;
 }
 
 export const estimateNodeHeight = estimateNodeHeightForLayout;

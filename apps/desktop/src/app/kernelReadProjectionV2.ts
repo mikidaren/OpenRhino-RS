@@ -7,6 +7,9 @@ export type KernelDisplayPlacementV2 = Readonly<{origin: Xyz; x_axis: Xyz; y_axi
 export type KernelRenderCacheV2 = Readonly<{
   bodyId: string;
   planarSheet?:boolean;
+  bodyClass?:"subd";
+  subdFlat?:boolean;
+  subdCage?:Readonly<{vertexCount:number;faceCount:number;edgeCount:number}>;
   topologyVertices?: readonly Readonly<{id:string;position:Tuple}>[];
   placement: KernelDisplayPlacementV2;
   positions: readonly Tuple[];
@@ -122,7 +125,14 @@ function readyBody(bodyId: string, display: Record<string, unknown>): KernelRend
   if (!indices?.length || !triangleFaceIds || indices.length !== triangleFaceIds.length * 3 ||
       !edgeSegmentIds || edges.length !== edgeSegmentIds.length * 2) return;
   const topologyVertices=nativeVertices(display.topologyVertices);
-  return Object.freeze({bodyId,...(topologyVertices?{topologyVertices}:{}), placement, positions, normals, indices, edges, triangleFaceIds, edgeSegmentIds,...(typeof display.planarSheet==="boolean"?{planarSheet:display.planarSheet}:{})});
+  let subd:Pick<KernelRenderCacheV2,"bodyClass"|"subdFlat"|"subdCage">={};
+  if(display.bodyClass==="subd"){
+    const cage=display.subdCage;
+    if(typeof display.subdFlat!=="boolean"||!record(cage)||!counter(cage.vertexCount)||!counter(cage.faceCount)||!counter(cage.edgeCount)||
+      !cage.vertexCount||!cage.faceCount||!cage.edgeCount||topologyVertices?.length!==cage.vertexCount)return;
+    subd={bodyClass:"subd",subdFlat:display.subdFlat,subdCage:Object.freeze({vertexCount:cage.vertexCount,faceCount:cage.faceCount,edgeCount:cage.edgeCount})};
+  }
+  return Object.freeze({bodyId,...subd,...(topologyVertices?{topologyVertices}:{}), placement, positions, normals, indices, edges, triangleFaceIds, edgeSegmentIds,...(typeof display.planarSheet==="boolean"?{planarSheet:display.planarSheet}:{})});
 }
 
 /** Validate a derived body display without inventing document authority. */

@@ -1,0 +1,465 @@
+//! Read-only model-space label and INSERT occurrence locations in original source units.
+//! Reuse exact DXF framing, block definitions, OCS and affine placement. A label
+//! or an attribute is source evidence, never a geometry import or measured fact.
+use super::*;
+use serde::Serialize;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LabelSourceKey {
+    pub line: usize,
+    pub handle: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DxfLabelLocator {
+    pub kind: String,
+    pub source: LabelSourceKey,
+    pub occurrence_path: Vec<LabelSourceKey>,
+    pub authored_layer: String,
+    pub effective_layer: String,
+    pub block_name: Option<String>,
+    pub raw_text: Option<String>,
+    pub display_text: Option<String>,
+    pub attribute_tag: Option<String>,
+    pub attribute_binding: Option<&'static str>,
+    pub source_insertion_xyz: Option<[f64; 3]>,
+    pub source_alignment_xyz: Option<[f64; 3]>,
+    pub anchor_group: Option<i32>,
+    pub source_local_anchor_xyz: Option<[f64; 3]>,
+    pub source_world_anchor_xyz: Option<[f64; 3]>,
+    pub nominal_world_anchor_metres: Option<[f64; 3]>,
+    pub locator_state: &'static str,
+    pub expansion_state: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DxfLabelLocatorPage {
+    pub schema: &'static str,
+    pub source_insunits: Option<i32>,
+    pub resolved_units: Option<crate::CadUnits>,
+    pub metres_per_source_unit: Option<f64>,
+    pub coordinates: &'static str,
+    pub measurement_verified: bool,
+    pub model_space_only: bool,
+    pub omitted_or_unexpanded_branches: usize,
+    pub page_offset: usize,
+    pub page_limit: usize,
+    pub eligible: usize,
+    pub next_offset: Option<usize>,
+    pub rows: Vec<DxfLabelLocator>,
+}
+
+fn key(r: &TextPair<'_>, fields: &[Field]) -> LabelSourceKey {
+    LabelSourceKey {
+        line: r.line,
+        handle: scalar(fields, 5).ok().flatten().map(str::to_owned),
+    }
+}
+// Autodesk DXF: non-left/non-baseline TEXT uses the second alignment point
+// (group 11); ATTRIB/ATTDEF use vertical justification group 74 instead of 73.
+fn anchor_group(kind: &str, fields: &[Field]) -> Option<i32> {
+    if matches!(kind, "TEXT" | "ATTRIB" | "ATTDEF") {
+        let h = integer(fields, 72, Some(0)).ok()?;
+        let vertical_code = if kind == "TEXT" { 73 } else { 74 };
+        let v = integer(fields, vertical_code, Some(0)).ok()?;
+        if !(0..=5).contains(&h) || !(0..=3).contains(&v) {
+            return None;
+        }
+        return Some(if h != 0 || v != 0 { 11 } else { 10 });
+    }
+    if kind == "DIMENSION" && scalar(fields, 11).ok().flatten().is_some() {
+        return Some(11);
+    }
+    Some(10)
+}
+fn insertion_ocs(fields: &[Field], p: Vec3) -> R<Vec3> {
+    Pose::insert(
+        oriented_normal(fields)?,
+        p,
+        Vec3::zero(),
+        Vec3::new(1., 1., 1.),
+        0.,
+    )?
+    .point(Vec3::zero())
+}
+fn label_text(kind: &str, raw: &[TextPair<'_>], lines: &[&str]) -> Option<String> {
+    let normalized = source_audit::normalized_annotation_fields(raw, lines).ok()?;
+    let standard = crate::model::drawing_standard_fields(&normalized).ok()?;
+    let last = standard.iter().find(|(code, _)| *code == 1);
+    if kind == "MTEXT" {
+        let mut text = String::new();
+        for (_, part) in standard.iter().filter(|(code, _)| *code == 3) {
+            text.push_str(part);
+        }
+        if let Some((_, last)) = last {
+            text.push_str(last);
+        }
+        return Some(text);
+    }
+    last.map(|(_, text)| text.clone())
+}
+
+struct LocatorReader<'a, 'b> {
+    blocks: &'a BTreeMap<String, Block<'a, 'b>>,
+    lines: &'a [&'b str],
+    scale: Option<f64>,
+    offset: usize,
+    limit: usize,
+    visited: usize,
+    eligible: usize,
+    omissions: usize,
+    active: BTreeSet<String>,
+    page: Vec<DxfLabelLocator>,
+}
+
+impl LocatorReader<'_, '_> {
+    fn emit(&mut self, row: DxfLabelLocator) {
+        if self.eligible >= self.offset && self.page.len() < self.limit {
+            self.page.push(row);
+        }
+        self.eligible += 1;
+    }
+
+    fn locator(
+        &self,
+        r: &TextPair<'_>,
+        raw: &[TextPair<'_>],
+        f: &[Field],
+        parent: Pose,
+        parent_layer: &str,
+        path: &[LabelSourceKey],
+        attribute_binding: Option<&'static str>,
+    ) -> DxfLabelLocator {
+        let kind = r.value;
+        let authored_layer = scalar(f, 8).ok().flatten().unwrap_or("0").to_owned();
+        let effective_layer = decoded_name(if authored_layer == "0" {
+            parent_layer
+        } else {
+            &authored_layer
+        })
+        .unwrap_or_else(|| authored_layer.clone());
+        let group = anchor_group(kind, f);
+        let local = group.and_then(|g| point(f, g).ok());
+        // MTEXT insertion and DIMENSION group 10 definition point are WCS in
+        // the containing drawing/block. The other authored points are OCS.
+        let world = local
+            .and_then(|p| {
+                let located = if kind == "MTEXT" || (kind == "DIMENSION" && group == Some(10)) {
+                    Ok(p)
+                } else {
+                    insertion_ocs(f, p)
+                };
+                located.and_then(|p| parent.point(p)).ok()
+            })
+            .map(components);
+        let text = (kind != "INSERT")
+            .then(|| label_text(kind, raw, self.lines))
+            .flatten();
+        DxfLabelLocator {
+            kind: kind.to_owned(),
+            source: key(r, f),
+            occurrence_path: path.to_vec(),
+            authored_layer,
+            effective_layer,
+            block_name: (kind == "INSERT")
+                .then(|| scalar(f, 2).ok().flatten().and_then(decoded_name))
+                .flatten(),
+            display_text: text
+                .as_ref()
+                .map(|s| crate::model::dxf_display_text(s, kind == "MTEXT")),
+            raw_text: text,
+            attribute_tag: matches!(kind, "ATTRIB" | "ATTDEF")
+                .then(|| scalar(f, 2).ok().flatten().and_then(decoded_name))
+                .flatten(),
+            attribute_binding,
+            source_insertion_xyz: point(f, 10).ok().map(components),
+            source_alignment_xyz: point(f, 11).ok().map(components),
+            anchor_group: group,
+            source_local_anchor_xyz: local.map(components),
+            source_world_anchor_xyz: world,
+            nominal_world_anchor_metres: world.zip(self.scale).and_then(|(p, s)| {
+                let metric = p.map(|x| x * s);
+                metric.iter().all(|x| x.is_finite()).then_some(metric)
+            }),
+            locator_state: if world.is_some() {
+                "located_authored_insertion_alignment_or_definition_point"
+            } else {
+                "unlocated_source_point"
+            },
+            expansion_state: None,
+        }
+    }
+
+    fn walk(
+        &mut self,
+        records: &[Record<'_, '_>],
+        parent: Pose,
+        parent_layer: &str,
+        path: &[LabelSourceKey],
+    ) -> P<()> {
+        let mut index = 0;
+        while let Some((r, raw)) = records.get(index).copied() {
+            self.visited += 1;
+            if self.visited > CAP {
+                return Err(ExactDxfProfileError::Limit);
+            }
+            index += 1;
+            let kind = r.value;
+            if !matches!(
+                kind,
+                "INSERT" | "TEXT" | "MTEXT" | "ATTRIB" | "ATTDEF" | "DIMENSION"
+            ) {
+                continue;
+            }
+            let Ok(f) = entity_geometry_fields(raw) else {
+                self.omissions += 1;
+                continue;
+            };
+            if require_model_space(&f).is_err() {
+                continue;
+            }
+            let binding = match kind {
+                "ATTDEF" => Some("block_definition_template_not_instance_value"),
+                "ATTRIB" => Some("unverified_attribute_owner"),
+                _ => None,
+            };
+            let mut record = self.locator(r, raw, &f, parent, parent_layer, path, binding);
+            if kind != "INSERT" {
+                self.emit(record);
+                continue;
+            }
+            let effective_layer = record.effective_layer.clone();
+            let mut child_path = path.to_owned();
+            child_path.push(record.source.clone());
+            let flag = integer(&f, 66, Some(0));
+            let sequence = matches!(flag, Ok(1))
+                .then(|| source_audit::sequence(records, index - 1, self.lines).ok())
+                .flatten();
+            if matches!(flag, Ok(1)) && sequence.is_none() {
+                record.attribute_binding = Some("unverified_attribute_sequence");
+                self.omissions += 1;
+            } else if sequence.is_some() {
+                record.attribute_binding = Some("ordered_source_attribute_sequence");
+            }
+            // An attributed INSERT still carries source labels. This is
+            // separate from the strict exact geometry import's admission rules.
+            let placed = (|| -> R<(String, Pose)> {
+                if integer(&f, 70, Some(1))? != 1 || integer(&f, 71, Some(1))? != 1 {
+                    return Err(invalid("unexpanded INSERT array"));
+                }
+                if child_path.len() > 16 {
+                    return Err(invalid("unexpanded deep INSERT"));
+                }
+                let name = record
+                    .block_name
+                    .as_ref()
+                    .ok_or(invalid("missing block name"))?
+                    .to_ascii_uppercase();
+                let block = self
+                    .blocks
+                    .get(&name)
+                    .ok_or(invalid("missing block definition"))?;
+                if block.external || self.active.contains(&name) {
+                    return Err(invalid("external or cyclic INSERT"));
+                }
+                let pose = Pose::insert(
+                    oriented_normal(&f)?,
+                    point(&f, 10)?,
+                    block.base,
+                    Vec3::new(
+                        optional(&f, 41, 1.)?,
+                        optional(&f, 42, 1.)?,
+                        optional(&f, 43, 1.)?,
+                    ),
+                    optional(&f, 50, 0.)?,
+                )?;
+                Ok((name, parent.compose(pose)?))
+            })();
+            record.expansion_state = Some(if placed.is_ok() {
+                "ordinary_insert_occurrence_expanded"
+            } else {
+                self.omissions += 1;
+                "definition_expansion_unavailable"
+            });
+            self.emit(record);
+            if let Some((_, next)) = sequence {
+                for (attr, a_raw) in records[index..next - 1].iter().copied() {
+                    if let Ok(af) = entity_geometry_fields(a_raw) {
+                        // ATTRIB is already authored in the containing space,
+                        // not in the referenced block's definition coordinates.
+                        let item = self.locator(
+                            attr,
+                            a_raw,
+                            &af,
+                            parent,
+                            &effective_layer,
+                            &child_path,
+                            Some("ordered_source_attribute_sequence"),
+                        );
+                        self.emit(item);
+                    }
+                }
+                index = next;
+            }
+            if let Ok((name, pose)) = placed {
+                let block = &self.blocks[&name];
+                self.active.insert(name.clone());
+                self.walk(&block.rows, pose, &effective_layer, &child_path)?;
+                self.active.remove(&name);
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn inspect_dxf_label_locators(
+    input: &[u8],
+    policy: ExactDxfUnitPolicy,
+    offset: usize,
+    limit: usize,
+) -> P<DxfLabelLocatorPage> {
+    if !(1..=256).contains(&limit) {
+        return Err(ExactDxfProfileError::Limit);
+    }
+    collect_dxf_label_locators(input, policy, offset, limit)
+}
+
+/// Collect every admitted locator in one bounded native traversal, for a
+/// trusted local page publisher. This does not widen the public page response.
+pub fn collect_all_dxf_label_locators(
+    input: &[u8],
+    policy: ExactDxfUnitPolicy,
+) -> P<DxfLabelLocatorPage> {
+    let result = collect_dxf_label_locators(input, policy, 0, CAP)?;
+    if result.next_offset.is_some() {
+        return Err(ExactDxfProfileError::Limit);
+    }
+    Ok(result)
+}
+
+fn collect_dxf_label_locators(
+    input: &[u8],
+    policy: ExactDxfUnitPolicy,
+    offset: usize,
+    limit: usize,
+) -> P<DxfLabelLocatorPage> {
+    if input.len() > BYTES {
+        return Err(ExactDxfProfileError::Limit);
+    }
+    let text = std::str::from_utf8(input).map_err(|_| ExactDxfProfileError::Encoding)?;
+    let lines: Vec<_> = text.lines().collect();
+    let pairs = exact_text_pairs(text)?;
+    if pairs.len() > CAP * 16 {
+        return Err(ExactDxfProfileError::Limit);
+    }
+    let sections = sections(&pairs)?;
+    let header = sections.get("HEADER").copied().unwrap_or_default();
+    let source_insunits = document_insunits(header)?;
+    let resolved_units = match resolve_document_units(source_insunits, policy) {
+        Ok(unit) => Some(unit),
+        Err(
+            ExactDxfDocumentError::UnitsRequired | ExactDxfDocumentError::UnsupportedInsunits(_),
+        ) if matches!(policy, ExactDxfUnitPolicy::RequireInsunits) => None,
+        Err(e) => return Err(e.into()),
+    };
+    let scale = resolved_units.map(|u| u.to_meters_factor());
+    // A raw source-unit placement needs no physical unit assumption.
+    let blocks = block_map(sections.get("BLOCKS").copied().unwrap_or_default(), 1.)?;
+    let roots = records(sections["ENTITIES"])?;
+    let mut reader = LocatorReader {
+        blocks: &blocks,
+        lines: &lines,
+        scale,
+        offset,
+        limit,
+        visited: 0,
+        eligible: 0,
+        omissions: 0,
+        active: BTreeSet::new(),
+        page: Vec::new(),
+    };
+    reader.walk(&roots, Pose::identity(), "0", &[])?;
+    let returned = reader.page.len();
+    Ok(DxfLabelLocatorPage {
+        schema: "tomo.dxf-label-locators/1",
+        source_insunits,
+        resolved_units,
+        metres_per_source_unit: scale,
+        coordinates: "raw_source_units_and_optional_nominal_metres",
+        measurement_verified: false,
+        model_space_only: true,
+        omitted_or_unexpanded_branches: reader.omissions,
+        page_offset: offset,
+        page_limit: limit,
+        eligible: reader.eligible,
+        next_offset: (offset.saturating_add(returned) < reader.eligible)
+            .then_some(offset + returned),
+        rows: reader.page,
+    })
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Author-created source with one shared definition, nonzero block base,
+    // nested occurrences, ninety-degree placement and actual attribute chain.
+    const DRAWING: &str = "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n\
+0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n5\n10\n2\nAXIS_LABEL\n8\n0\n10\n10\n20\n20\n30\n0\n\
+0\nTEXT\n5\n11\n8\n0\n10\n1\n20\n2\n30\n0\n11\n12\n21\n23\n31\n0\n72\n1\n73\n2\n40\n1\n1\n A-1 \n\
+0\nENDBLK\n5\n12\n0\nBLOCK\n5\n20\n2\nWRAPPER\n8\n0\n10\n0\n20\n0\n30\n0\n\
+0\nINSERT\n5\n21\n8\n0\n2\nAXIS_LABEL\n10\n50\n20\n60\n30\n0\n\
+0\nENDBLK\n5\n22\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n\
+0\nINSERT\n5\n30\n8\nGRID\n2\nWRAPPER\n10\n100\n20\n200\n30\n0\n66\n1\n\
+0\nATTRIB\n5\n31\n330\n30\n8\n0\n2\nAXIS\n1\nA2\n10\n1\n20\n2\n30\n0\n11\n101\n21\n201\n31\n0\n72\n1\n74\n2\n\
+0\nSEQEND\n5\n32\n330\n30\n\
+0\nINSERT\n5\n40\n8\nGRID\n2\nWRAPPER\n10\n300\n20\n400\n30\n0\n50\n90\n\
+0\nMTEXT\n5\n50\n8\nGRID\n10\n9\n20\n8\n30\n0\n3\nplan \n1\nlabel\n\
+0\nENDSEC\n0\nEOF\n";
+
+    #[test]
+    fn actual_nested_labels_and_attributes_are_located_without_geometry_import() {
+        let policy = ExactDxfUnitPolicy::RequireInsunits;
+        let page = inspect_dxf_label_locators(DRAWING.as_bytes(), policy, 0, 256).unwrap();
+        assert_eq!(page.eligible, 8);
+        let text: Vec<_> = page.rows.iter().filter(|r| r.kind == "TEXT").collect();
+        assert_eq!(text.len(), 2);
+        assert_eq!(text[0].raw_text.as_deref(), Some(" A-1 "));
+        assert_eq!(text[0].source_insertion_xyz, Some([1., 2., 0.]));
+        assert_eq!(text[0].anchor_group, Some(11));
+        assert_eq!(text[0].source_world_anchor_xyz, Some([152., 263., 0.]));
+        assert_eq!(text[1].source_world_anchor_xyz, Some([237., 452., 0.]));
+        assert_eq!(text[0].occurrence_path.len(), 2);
+        assert_eq!(text[0].occurrence_path[0].handle.as_deref(), Some("30"));
+        assert_eq!(text[1].occurrence_path[0].handle.as_deref(), Some("40"));
+        assert_eq!(text[0].effective_layer, "GRID");
+        let attribute = page.rows.iter().find(|r| r.kind == "ATTRIB").unwrap();
+        assert_eq!(attribute.raw_text.as_deref(), Some("A2"));
+        assert_eq!(attribute.attribute_tag.as_deref(), Some("AXIS"));
+        assert_eq!(
+            attribute.attribute_binding,
+            Some("ordered_source_attribute_sequence")
+        );
+        assert_eq!(attribute.anchor_group, Some(11));
+        assert_eq!(attribute.source_world_anchor_xyz, Some([101., 201., 0.]));
+        assert_eq!(attribute.occurrence_path[0].handle.as_deref(), Some("30"));
+        assert_eq!(
+            page.rows.last().unwrap().raw_text.as_deref(),
+            Some("plan label")
+        );
+        let first = inspect_dxf_label_locators(DRAWING.as_bytes(), policy, 0, 3).unwrap();
+        let tail = inspect_dxf_label_locators(DRAWING.as_bytes(), policy, 3, 256).unwrap();
+        assert_eq!(first.next_offset, Some(3));
+        assert_eq!(tail.eligible, 8);
+        assert_eq!(tail.rows.len(), 5);
+        assert_eq!(tail.next_offset, None);
+        if let Some(out) = std::env::var_os("TOMO_DXF_LABEL_FIXTURE_OUT") {
+            use std::io::Write;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(out)
+                .and_then(|mut f| f.write_all(DRAWING.as_bytes()))
+                .unwrap();
+        }
+    }
+}

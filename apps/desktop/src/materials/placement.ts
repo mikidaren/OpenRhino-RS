@@ -1,0 +1,79 @@
+import { Matrix3, Vector3 } from "three";
+import type { FinishTexture } from "./textures";
+
+// Plane coordinates are in metres. Rotation is counterclockwise from +U.
+export type Placement = {
+  width: number;
+  height: number;
+  angle: number;
+  origin: [number, number];
+  flipU?: boolean;
+  flipV?: boolean;
+};
+export type PlacedFinish = FinishTexture & { placement?: Placement; metresPerUnit?: number };
+
+export function fromEdge(origin: [number, number], end: [number, number], aspect: number): Placement {
+  const dx = end[0] - origin[0],
+    dy = end[1] - origin[1];
+  const width = Math.hypot(dx, dy);
+  if (!width) throw new RangeError("Pick two distinct points");
+  return { origin, width, height: width / aspect, angle: Math.atan2(dy, dx) };
+}
+
+export function projection({
+  metres,
+  placement,
+  metresPerUnit = 1,
+}: Pick<PlacedFinish, "metres" | "placement" | "metresPerUnit">) {
+  if (!placement) return new Matrix3().makeScale(metresPerUnit / metres, metresPerUnit / metres);
+  const {
+    width,
+    height,
+    angle,
+    origin: [x, y],
+    flipU,
+    flipV,
+  } = placement;
+  const u = (flipU ? -1 : 1) / width,
+    v = (flipV ? -1 : 1) / height;
+  const c = Math.cos(angle),
+    s = Math.sin(angle);
+  const scale = new Matrix3().makeScale(metresPerUnit, metresPerUnit);
+  return new Matrix3()
+    .set(c * u, s * u, -(x * c + y * s) * u, -s * v, c * v, (x * s - y * c) * v, 0, 0, 1)
+    .multiply(scale);
+}
+
+// One layer number (zero means untextured), then three unwrapped UV pairs.
+// Use the geometric plane even when the shading normals are smoothed.
+export const tileStride = 7;
+// Projection plane shared by the triangle stream and model-space ruler.
+export function projectionAxis(n: Vector3) {
+  const x = Math.abs(n.x),
+    y = Math.abs(n.y),
+    z = Math.abs(n.z);
+  return z >= Math.max(x, y) ? 2 : y > x ? 1 : 0;
+}
+
+export function triangleWriter() {
+  const a = new Vector3(),
+    b = new Vector3(),
+    c = new Vector3();
+  return (data: Float32Array, start: number, tiles: Float32Array, slot: number, matrix: Matrix3) => {
+    a.fromArray(data, start);
+    const n = b
+      .fromArray(data, start + 12)
+      .sub(a)
+      .cross(c.fromArray(data, start + 24).sub(a));
+    const axis = projectionAxis(n);
+    const i = axis === 0 ? 1 : 0,
+      j = axis === 2 ? 1 : 2;
+    let dest = (start / 36) * tileStride;
+    tiles[dest++] = slot + 1;
+    for (let k = start; k < start + 36; k += 12) {
+      a.set(data[k + i], data[k + j], 1).applyMatrix3(matrix);
+      tiles[dest++] = a.x;
+      tiles[dest++] = a.y;
+    }
+  };
+}

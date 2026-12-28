@@ -1,11 +1,15 @@
 import { viewportInteractionProfile } from "../rhino/interactionPreference";
 import { isCommandImeKey } from "../rhino/commandPhysicalKeys";
 import { GrasshopperRibbon } from "./GrasshopperRibbon";
+import { stopViewportToolKeys } from "./stopViewportToolKeys";
+import { BlueprintFloatListInput } from "./BlueprintFloatListInput";
+import { blueprintLiteralEditor, formatBlueprintLiteralNumber, parseBlueprintLiteralNumber } from "../core/blueprint/literalDraft";
 import { canInsertGuardrailExample,createGuardrailExample } from "../core/blueprint/guardrailExample";
 import { nodeDiagnostics } from "../core/blueprint/nodeDiagnostics";
 import { isLengthField, parseLengthDraft } from "../core/blueprint/lengthDraft";
 import { isEmptyCurveSlot } from "../core/blueprint/fillCurveSlot";
 import { connectSingleInput } from "../core/blueprint/connectSingleInput";
+import { serializeStandaloneBlueprint } from "../core/blueprint/standaloneBlueprintFile";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -161,8 +165,6 @@ function supportsViewportPreview(spec: NodeSpec | undefined): boolean {
   return spec.outputs.some((p) => PREVIEW_PIN_TYPES.includes(p.pin_type));
 }
 
-/** node.preview is owned by P-3.5A; read/write it defensively until typed. */
-type PreviewableNode = NodeInstance & { preview?: boolean };
 
 
 /* ------------------------------------------------------------------ */
@@ -574,9 +576,9 @@ function nodeHeight(
     (s, p) => s + inputRowHeight(node, p, pinConnected(connectedInputsByNodeId, node.id, p.id)),
     0,
   );
-  const sliderExtra = hasSliderBody(node) ? SLIDER_BODY_H : 0;
+  const editorExtra = hasSliderBody(node) ? SLIDER_BODY_H : blueprintLiteralEditor(node.kind)?.height ?? 0;
   const outputSum = spec.outputs.length * ROW_LINE_H;
-  return HEADER_H + READABILITY_STRIP_H + BODY_PAD_TOP + Math.max(inputSum + sliderExtra, outputSum, 26) + BODY_PAD_TOP;
+  return HEADER_H + READABILITY_STRIP_H + BODY_PAD_TOP + Math.max(inputSum + editorExtra, outputSum, 26) + BODY_PAD_TOP;
 }
 
 function inputAnchor(
@@ -803,6 +805,7 @@ interface NumericDraftInputProps {
   lengthNotice?: (cancelled: boolean) => void;
   value: number;
   isInt?: boolean;
+  literal?: boolean;
   ariaLabel?: string;
   title?: string;
   className?: string;
@@ -824,6 +827,7 @@ function NumericDraftInput({
   lengthNotice,
   value,
   isInt = false,
+  literal = false,
   ariaLabel,
   title,
   className = "bp-num-input",
@@ -841,7 +845,9 @@ function NumericDraftInput({
      back rather than merely drop the draft string. */
   const focusValueRef = useRef(value);
 
+  const format = (n: number) => literal ? formatBlueprintLiteralNumber(n) : formatNumber(n, isInt);
   const normalize = (raw: string): number | null => {
+    if (literal) return parseBlueprintLiteralNumber(raw, isInt);
     const parsed = parseNumericDraft(raw);
     if (parsed === null) return null;
     return isInt ? Math.round(parsed) : parsed;
@@ -849,7 +855,7 @@ function NumericDraftInput({
 
   const commitDraft = (raw: string) => {
     const next = normalize(raw);
-    if (next !== null && next !== valueRef.current) onCommit(next);
+    if (next !== null && !Object.is(next, valueRef.current)) onCommit(next);
     return next;
   };
 
@@ -863,10 +869,10 @@ function NumericDraftInput({
   return (
     <input
       type="text"
-      inputMode={lengthNotice ? "text" : "decimal"}
+      inputMode={literal || lengthNotice ? "text" : "decimal"}
       autoComplete="off"
       spellCheck={false}
-      value={draft ?? formatNumber(value, isInt)}
+      value={draft ?? format(value)}
       className={className}
       aria-label={ariaLabel}
       title={title}
@@ -877,14 +883,15 @@ function NumericDraftInput({
       onChange={(e) => {
         const raw = e.currentTarget.value;
         setDraft(raw);
-        if (!lengthNotice) commitDraft(raw);
+        if (!lengthNotice && !literal) commitDraft(raw);
       }}
       onKeyDown={(e) => {
         // Never let Delete/Backspace/Enter/arrows reach the canvas shortcuts.
         e.stopPropagation();
-        if (lengthNotice && (e.key === "Enter" || e.key === "Escape")) {
-          // Blur is the only write path, including Enter. Never publish a
-          // numeric prefix while a suffix (450mm) is still being typed.
+        if (literal && isCommandImeKey(e.nativeEvent)) return;
+        if ((lengthNotice || literal) && (e.key === "Enter" || e.key === "Escape")) {
+          // Blur commits the whole draft, including Enter. Never publish
+          // partial literal notation or a length before its suffix.
           e.preventDefault();
           discardRef.current = e.key === "Escape";
           e.currentTarget.blur();
@@ -894,7 +901,7 @@ function NumericDraftInput({
           const el = e.currentTarget;
           const next = commitDraft(el.value);
           setDraft(null);
-          el.value = formatNumber(next ?? valueRef.current, isInt);
+          el.value = format(next ?? valueRef.current);
           e.preventDefault();
           el.blur();
         } else if (e.key === "Escape") {
@@ -914,6 +921,12 @@ function NumericDraftInput({
           if (lengthNotice) {
             const base = parseLengthDraft(e.currentTarget.value);
             if (base !== null) setDraft(formatNumber(base + change, false));
+          } else if (literal) {
+            const base = normalize(e.currentTarget.value);
+            if (base !== null) {
+              const next = format(base + change);
+              if (normalize(next) !== null) setDraft(next);
+            }
           } else step(change);
         }
       }}
@@ -931,13 +944,13 @@ function NumericDraftInput({
         if (discardRef.current) {
           discardRef.current = false;
           setDraft(null);
-          e.currentTarget.value = formatNumber(valueRef.current, isInt);
+          e.currentTarget.value = format(valueRef.current);
           return;
         }
         const el = e.currentTarget;
         const next = commitDraft(el.value);
         setDraft(null);
-        el.value = formatNumber(next ?? valueRef.current, isInt);
+        el.value = format(next ?? valueRef.current);
       }}
       onPointerDown={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
@@ -948,6 +961,87 @@ function NumericDraftInput({
 }
 
 /** Compact inline drag-bar shown next to every unconnected Float/Int field. */
+type NumericScrubLifecycle = {
+  onScrubStart: () => void;
+  onScrubEnd: (commit: boolean) => void;
+  onScrubHistory: (redo: boolean) => void;
+};
+
+function useNumericScrubPointer(
+  value: number,
+  resolver: () => (dx: number, e: React.PointerEvent<HTMLElement>) => number,
+  onChange: (v: number) => void,
+  { onScrubStart, onScrubEnd, onScrubHistory }: NumericScrubLifecycle,
+) {
+  const drag = useRef<{
+    id: number; x: number; start: number; last: number; resolve: ReturnType<typeof resolver>;
+  } | null>(null);
+  const endRef = useRef(onScrubEnd);
+  endRef.current = onScrubEnd;
+
+  const finish = useCallback((commit: boolean, owner?: HTMLElement) => {
+    const d = drag.current;
+    if (!d) return;
+    drag.current = null;
+    document.body.classList.remove("bp-scrubbing");
+    if (owner?.hasPointerCapture(d.id)) owner.releasePointerCapture(d.id);
+    endRef.current(commit && d.last !== d.start);
+  }, []);
+  useEffect(() => () => finish(false), [finish]);
+
+  const update = (next: number) => {
+    const d = drag.current;
+    if (d && next !== d.last) {
+      d.last = next;
+      onChange(next);
+    }
+  };
+
+  return {
+    drag, update,
+    pointer: {
+      onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
+        if (e.button !== 0 || drag.current) return;
+        e.stopPropagation();
+        e.preventDefault();
+        e.currentTarget.focus();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        drag.current = { id: e.pointerId, x: e.clientX, start: value, last: value, resolve: resolver() };
+        onScrubStart();
+        document.body.classList.add("bp-scrubbing");
+      },
+      onPointerMove: (e: React.PointerEvent<HTMLElement>) => {
+        const d = drag.current;
+        if (d?.id === e.pointerId) update(d.resolve(e.clientX - d.x, e));
+      },
+      onPointerUp: (e: React.PointerEvent<HTMLElement>) => {
+        if (drag.current?.id === e.pointerId) finish(true, e.currentTarget);
+      },
+      onPointerCancel: (e: React.PointerEvent<HTMLElement>) => {
+        if (drag.current?.id === e.pointerId) finish(false, e.currentTarget);
+      },
+      onLostPointerCapture: (e: React.PointerEvent<HTMLElement>) => {
+        if (drag.current?.id === e.pointerId) finish(false);
+      },
+    },
+    cancelKey: (e: React.KeyboardEvent<HTMLElement>) => {
+      if (e.key !== "Escape" || !drag.current) return false;
+      e.preventDefault();
+      e.stopPropagation();
+      finish(false, e.currentTarget);
+      return true;
+    },
+    historyKey: (e: React.KeyboardEvent<HTMLElement>) => {
+      const key = e.key.toLowerCase();
+      if (drag.current || e.altKey || !(e.ctrlKey || e.metaKey) || (key !== "z" && key !== "y")) return false;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) onScrubHistory(key === "y" || e.shiftKey);
+      return true;
+    },
+  };
+}
+
 function DragBar({
   value,
   isInt = false,
@@ -956,9 +1050,11 @@ function DragBar({
   bounded = false,
   ariaLabel,
   onChange,
+  onScrubStart,
   onScrubEnd,
+  onScrubHistory,
   onReset,
-}: {
+}: NumericScrubLifecycle & {
   value: number;
   isInt?: boolean;
   min: number;
@@ -967,43 +1063,25 @@ function DragBar({
   bounded?: boolean;
   ariaLabel?: string;
   onChange: (v: number) => void;
-  onScrubEnd?: () => void;
   onReset?: () => void;
 }) {
-  const dragRef = useRef<{ x: number; v: number; step: number; lo: number; hi: number } | null>(
-    null,
-  );
-  const finishDrag = () => {
-    if (!dragRef.current) return;
-    dragRef.current = null;
-    document.body.classList.remove("bp-scrubbing");
-    onScrubEnd?.();
-  };
-  const boundedRef = useRef(bounded);
-  boundedRef.current = bounded;
-  /* Follow the live window, but hold it still for the duration of a drag so
-     a window that the parent derives from the value cannot rescale the
-     mapping under the cursor mid-gesture. */
-  const rangeRef = useRef<{ min: number; max: number }>({ min, max });
-  if (!dragRef.current) rangeRef.current = { min, max };
-  const lo = rangeRef.current.min;
-  const hi = rangeRef.current.max;
-  const span = Math.max(1e-6, hi - lo);
-  const t = Math.min(1, Math.max(0, (value - lo) / span));
-  const stepBase = isInt ? Math.max(1, Math.round(span / 120)) : span / 160;
-
+  const rangeRef = useRef({ min, max });
   const resolve = (v: number, l: number, h: number) => {
-    /* Unbounded fields keep a sanity cap far outside the visible window, so
-       the bar can scrub past its own ends (Grasshopper behaviour) without
-       ever sending a non-finite value into the evaluator. */
     const limit = Math.max(Math.abs(l), Math.abs(h)) * 1e4;
-    const clamped = boundedRef.current
-      ? Math.min(h, Math.max(l, v))
-      : Math.min(limit, Math.max(-limit, v));
+    const clamped = bounded ? Math.min(h, Math.max(l, v)) : Math.min(limit, Math.max(-limit, v));
     return isInt ? Math.round(clamped) : Math.round(clamped * 1000) / 1000;
   };
-
-  useEffect(() => () => document.body.classList.remove("bp-scrubbing"), []);
+  const stepFor = (span: number) => isInt ? Math.max(1, Math.round(span / 120)) : span / 160;
+  const scrub = useNumericScrubPointer(value, () => {
+    const { min: lo, max: hi } = rangeRef.current;
+    const step = stepFor(Math.max(1e-6, hi - lo));
+    return (dx, e) => resolve(value + dx * step * (e.shiftKey ? 0.1 : e.altKey ? 10 : 1), lo, hi);
+  }, onChange, { onScrubStart, onScrubEnd, onScrubHistory });
+  // Freeze the value window under the pointer for the whole gesture.
+  if (!scrub.drag.current) rangeRef.current = { min, max };
+  const { min: lo, max: hi } = rangeRef.current;
+  const span = Math.max(1e-6, hi - lo);
+  const t = Math.min(1, Math.max(0, (value - lo) / span));
 
   return (
     <div
@@ -1015,50 +1093,24 @@ function DragBar({
       aria-valuemax={max}
       aria-valuenow={value}
       title="Drag to scrub · Shift = fine · Alt = coarse · Double-click resets"
-      onPointerDown={(e) => {
-        e.stopPropagation();
-        e.preventDefault();
-        /* preventDefault blocks the implicit focus, so claim it ourselves:
-           a focused slider keeps Delete / Backspace / letter keys from
-           reaching the canvas shortcuts while the user is scrubbing. */
-        e.currentTarget.focus();
-        e.currentTarget.setPointerCapture(e.pointerId);
-        /* Freeze the window for the whole gesture: the parent may hand us a
-           new min/max as the value changes, which would rescale the mapping
-           mid-drag and make the scrub accelerate. */
-        dragRef.current = { x: e.clientX, v: value, step: stepBase, lo, hi };
-        document.body.classList.add("bp-scrubbing");
-      }}
-      onPointerMove={(e) => {
-        const d = dragRef.current;
-        if (!d) return;
-        const scale = e.shiftKey ? 0.1 : e.altKey ? 10 : 1;
-        onChange(resolve(d.v + (e.clientX - d.x) * d.step * scale, d.lo, d.hi));
-      }}
-      onPointerUp={(e) => {
-        finishDrag();
-        try {
-          e.currentTarget.releasePointerCapture(e.pointerId);
-        } catch {
-          /* pointer already released */
-        }
-      }}
-      onPointerCancel={finishDrag}
-      onLostPointerCapture={finishDrag}
+      {...scrub.pointer}
       onDoubleClick={(e) => {
         e.stopPropagation();
         onReset?.();
       }}
       onKeyDown={(e) => {
+        if (scrub.cancelKey(e) || scrub.historyKey(e)) return;
         e.stopPropagation();
-        if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
-          e.preventDefault();
-          onChange(resolve(value - stepBase, lo, hi));
-          onScrubEnd?.();
-        } else if (e.key === "ArrowRight" || e.key === "ArrowUp") {
-          e.preventDefault();
-          onChange(resolve(value + stepBase, lo, hi));
-          onScrubEnd?.();
+        const dir = e.key === "ArrowLeft" || e.key === "ArrowDown" ? -1
+          : e.key === "ArrowRight" || e.key === "ArrowUp" ? 1 : 0;
+        if (!dir) return;
+        e.preventDefault();
+        const next = resolve(value + dir * stepFor(span), lo, hi);
+        if (scrub.drag.current) scrub.update(next);
+        else if (next !== value) {
+          onScrubStart();
+          onChange(next);
+          onScrubEnd(true);
         }
       }}
     >
@@ -1070,46 +1122,23 @@ function DragBar({
 
 /** Coloured X / Y / Z label that scrubs its coordinate on horizontal drag. */
 function AxisScrubLabel({
-  axis,
-  value,
-  onChange,
-}: {
+  axis, value, onChange, onScrubStart, onScrubEnd, onScrubHistory,
+}: NumericScrubLifecycle & {
   axis: "x" | "y" | "z";
   value: number;
   onChange: (v: number) => void;
 }) {
-  const dragRef = useRef<{ x: number; v: number } | null>(null);
-  useEffect(() => () => document.body.classList.remove("bp-scrubbing"), []);
+  const scrub = useNumericScrubPointer(value, () => (dx, e) => {
+    const step = e.shiftKey ? 0.01 : e.altKey ? 1 : 0.1;
+    return Math.round((value + dx * step) * 1e4) / 1e4;
+  }, onChange, { onScrubStart, onScrubEnd, onScrubHistory });
   return (
     <span
       className={`bp-vec-axis__label is-${axis}`}
       title={`${axis.toUpperCase()} — drag to scrub · Shift ×0.1 · Alt ×10`}
-      onPointerDown={(e) => {
-        e.stopPropagation();
-        e.preventDefault();
-        e.currentTarget.setPointerCapture(e.pointerId);
-        dragRef.current = { x: e.clientX, v: value };
-        document.body.classList.add("bp-scrubbing");
-      }}
-      onPointerMove={(e) => {
-        const d = dragRef.current;
-        if (!d) return;
-        const step = e.shiftKey ? 0.01 : e.altKey ? 1 : 0.1;
-        onChange(Math.round((d.v + (e.clientX - d.x) * step) * 1e4) / 1e4);
-      }}
-      onPointerUp={(e) => {
-        dragRef.current = null;
-        document.body.classList.remove("bp-scrubbing");
-        try {
-          e.currentTarget.releasePointerCapture(e.pointerId);
-        } catch {
-          /* pointer already released */
-        }
-      }}
-      onPointerCancel={() => {
-        dragRef.current = null;
-        document.body.classList.remove("bp-scrubbing");
-      }}
+      tabIndex={-1}
+      {...scrub.pointer}
+      onKeyDown={(e) => { if (!scrub.cancelKey(e)) scrub.historyKey(e); }}
       onDoubleClick={(e) => e.stopPropagation()}
     >
       {axis.toUpperCase()}
@@ -1199,6 +1228,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     language = "en",
   } = props;
 
+  const previewedNodes = useMemo(() => new Set(
+    result?.exactBlueprint?.visuals?.map(({ node }) => node) ?? [],
+  ), [result]);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const worldRef = useRef<HTMLDivElement | null>(null);
   const [pan, setPan] = useState({ x: 42, y: 34 });
@@ -1423,6 +1455,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const applyingHistoryRef = useRef(false);
   const lastGraphRef = useRef(graph);
   const lastHistoryPushAtRef = useRef(0);
+  const numericScrub = useRef<{ before: BlueprintGraph; latest: BlueprintGraph } | null>(null);
   const ownsHistory = useCallback(() =>
     graphHistoryOwner?.session === documentDomain && historyDomainRef.current === documentDomain &&
     (!graphHistoryOwner || graphHistoryOwner.graph === graphRef.current),
@@ -1434,6 +1467,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     // The store's new session may render before React publishes the new graph.
     lastGraphRef.current = graphHistoryOwner?.graph ?? graph;
     lastHistoryPushAtRef.current = Number.NEGATIVE_INFINITY;
+    numericScrub.current = null;
     applyingHistoryRef.current = false;
     const empty = createBlueprintHistory();
     historyRef.current = empty;
@@ -1722,36 +1756,67 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     return () => cancelAnimationFrame(raf);
   }, [graphFitKey, fitView]);
 
-  /* Snapshot the pre-change graph on every edit. Rapid bursts (node
-     drags, slider scrubs, typing) coalesce into one step per 500ms so
-     a single Undo returns to the state before the gesture, not to an
-     intermediate keystroke. Undo/redo-applied graphs are skipped. */
+  /* Keep regular graph edits on the existing burst history. A numeric pointer
+     gesture writes to the same history exactly once, on release. */
   useEffect(() => {
     if (!ownsHistory() || (graphHistoryOwner && graphHistoryOwner.graph !== graph)) return;
     const previous = lastGraphRef.current;
+    lastGraphRef.current = graph;
     if (applyingHistoryRef.current) {
       applyingHistoryRef.current = false;
-      lastGraphRef.current = graph;
       return;
     }
-    lastGraphRef.current = graph;
-    if (previous === graph) return;
+    if (previous === graph || numericScrub.current) return;
     const now = Date.now();
     if (now - lastHistoryPushAtRef.current < 500) return;
     lastHistoryPushAtRef.current = now;
     setHistory((h) => pushBlueprintSnapshot(h, previous));
   }, [graph, graphHistoryOwner, ownsHistory]);
 
-  const updateNodeParam = useCallback((nodeId: string, pinId: string, value: PinValue, mode?: "scrub") => {
-    const g = graphRef.current;
+  const recordGraphEdit = useCallback((before: BlueprintGraph, after: BlueprintGraph) => {
+    lastGraphRef.current = after;
+    lastHistoryPushAtRef.current = Number.NEGATIVE_INFINITY;
+    setHistory((h) => pushBlueprintSnapshot(h, before));
+  }, []);
+
+  const beginNumericScrub = () => {
+    const g = graphHistoryOwner?.graph ?? graphRef.current;
+    numericScrub.current = { before: g, latest: g };
+  };
+  const finishNumericScrub = (commit: boolean) => {
+    const gesture = numericScrub.current;
+    if (!gesture) return;
+    numericScrub.current = null;
+    const { before, latest } = gesture;
+    if (before === latest) return;
+    if (commit) {
+      recordGraphEdit(before, latest);
+      props.onScrubEnd?.();
+    } else {
+      lastGraphRef.current = before;
+      onGraphChangeRef.current(before);
+      if (autoEval) void onCompile();
+    }
+  };
+  const scrubLifecycle: NumericScrubLifecycle = {
+    onScrubStart: beginNumericScrub,
+    onScrubEnd: finishNumericScrub,
+    onScrubHistory: (redo) => redo ? redoBlueprint() : undoBlueprint(),
+  };
+
+  const updateNodeParam = useCallback((nodeId: string, pinId: string, value: PinValue, mode?: "scrub" | "literal") => {
+    const gesture = mode === "scrub" ? numericScrub.current : null;
+    const g = gesture?.latest ?? graphRef.current;
     const next: BlueprintGraph = {
       ...g,
       nodes: g.nodes.map((n) =>
         n.id === nodeId ? { ...n, params: { ...n.params, [pinId]: value } } : n,
       ),
     };
-    onGraphChangeRef.current(next, mode);
-  }, []);
+    if (gesture) gesture.latest = next;
+    if (mode === "literal") recordGraphEdit(g, next);
+    onGraphChangeRef.current(next, mode === "scrub" ? mode : undefined);
+  }, [recordGraphEdit]);
 
   const deleteNode = useCallback(
     (nodeId: string) => {
@@ -1773,8 +1838,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       ...g,
       nodes: g.nodes.map((n) => {
         if (n.id !== nodeId) return n;
-        const current = (n as PreviewableNode).preview;
-        return { ...n, preview: current === false } as NodeInstance;
+        return { ...n, preview: n.preview === false };
       }),
     });
   }, []);
@@ -1946,6 +2010,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     const el = containerRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
+      if (e.target instanceof Element && e.target.closest(".bp-float-list-input")) return;
       const origin = menuOrigin.current;
       if (origin && atMenuOrigin(origin, e)) {
         menuOrigin.current = null;
@@ -2307,7 +2372,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   };
 
   const saveJson = () => {
-    const blob = new Blob([JSON.stringify(graph, null, 2)], { type: "application/json" });
+    const blob = new Blob([serializeStandaloneBlueprint(graph, commentGroups)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     const safe = (graph.name || "blueprint").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "_") || "blueprint";
@@ -2411,6 +2476,30 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   };
 
   /* ---------------- inline controls ---------------- */
+  const renderLiteralBody = (node: NodeInstance, spec: NodeSpec | undefined) => {
+    const editor = blueprintLiteralEditor(node.kind);
+    if (!editor) return null;
+    const pin = spec?.outputs.find((p) => p.id === editor.pin && p.pin_type === editor.type);
+    if (!pin) return null;
+    const label = `${node.label || spec?.title || node.kind} ${pin.name}`;
+    const authored = node.params[editor.pin];
+    const value = authored?.kind === editor.type ? authored : pin.default_value;
+    if (editor.type === "FloatList") {
+      return <BlueprintFloatListInput value={value?.kind === "FloatList" ? value.value : []}
+        label={label} zh={language === "zh-CN"}
+        onCommit={(next) => updateNodeParam(node.id, editor.pin, { kind: "FloatList", value: next }, "literal")} />;
+    }
+    return (
+      <NumericDraftInput
+        literal
+        value={value?.kind === editor.type ? value.value : 0}
+        isInt={editor.type === "Int"}
+        ariaLabel={label}
+        onCommit={(next) => updateNodeParam(node.id, editor.pin, { kind: editor.type, value: next }, "literal")}
+      />
+    );
+  };
+
   /* Dedicated Float/Int Slider node body. These nodes expose no input pins,
      so the control lives directly in the body rather than on a pin row. */
   const renderSliderBody = (node: NodeInstance) => {
@@ -2454,7 +2543,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           bounded
           ariaLabel={`${node.label || spec?.title || "Slider"} drag bar`}
           onChange={(value) => commit(value, "scrub")}
-          onScrubEnd={props.onScrubEnd}
+          {...scrubLifecycle}
         />
         <div className="bp-slider-body__bounds">
           <NumericDraftInput
@@ -2531,8 +2620,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 updateNodeParam(node.id, pin.id, {
                   kind: isInt ? "Int" : "Float",
                   value: v,
-                } as PinValue)
+                } as PinValue, "scrub")
               }
+              {...scrubLifecycle}
               onReset={() =>
                 updateNodeParam(node.id, pin.id, {
                   kind: isInt ? "Int" : "Float",
@@ -2584,14 +2674,14 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             : pin.default_value?.kind === "Vec3"
               ? pin.default_value.value
               : { x: 0, y: 0, z: 0 };
-        const setAxis = (key: "x" | "y" | "z", v: number) =>
-          updateNodeParam(node.id, pin.id, { kind: "Vec3", value: { ...vec, [key]: v } });
+        const setAxis = (key: "x" | "y" | "z", v: number, mode?: "scrub") =>
+          updateNodeParam(node.id, pin.id, { kind: "Vec3", value: { ...vec, [key]: v } }, mode);
         const axis = (key: "x" | "y" | "z") => {
           const v = Number.isFinite(vec[key]) ? vec[key] : 0;
           const { min, max } = axisScrubRange(v);
           return (
             <div key={key} className={`bp-vec-axis is-${key}`}>
-              <AxisScrubLabel axis={key} value={v} onChange={(nv) => setAxis(key, nv)} />
+              <AxisScrubLabel axis={key} value={v} onChange={(nv) => setAxis(key, nv, "scrub")} {...scrubLifecycle} />
               <NumericDraftInput
                 value={v}
                 className="bp-vec-input"
@@ -2605,7 +2695,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 min={min}
                 max={max}
                 ariaLabel={`${pin.name} ${key} drag bar`}
-                onChange={(nv) => setAxis(key, nv)}
+                onChange={(nv) => setAxis(key, nv, "scrub")}
+                {...scrubLifecycle}
               />
             </div>
           );
@@ -3217,7 +3308,11 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             const flowDimmed = dataFlowHighlight.active && !dataFlowHighlight.nodeIds.has(node.id);
             /* P-3.5B: Grasshopper preview eye (only for geometry-producing nodes). */
             const canPreviewNode = supportsViewportPreview(spec);
-            const previewOff = canPreviewNode && (node as PreviewableNode).preview === false;
+            const previewOff = canPreviewNode && node.preview === false;
+            const showPreviewEye = canPreviewNode && (node.preview !== undefined || previewedNodes.has(node.id));
+            const previewTitle = language === "zh-CN"
+              ? (previewOff ? "显示视口预览" : "隐藏视口预览")
+              : (previewOff ? "Show viewport preview" : "Hide viewport preview");
             return (
               <div
                 key={node.id}
@@ -3248,6 +3343,21 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                   onPointerDown={(e) => startNodeDrag(e, node)}
                 >
                   <span className="bp-node__title">{readableTitle}</span>
+                  {showPreviewEye && (
+                    <button
+                      type="button"
+                      className="bp-btn"
+                      style={{ padding: 4, flexShrink: 0 }}
+                      title={previewTitle}
+                      aria-label={previewTitle}
+                      aria-pressed={!previewOff}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onKeyDown={stopViewportToolKeys}
+                      onClick={(e) => { e.stopPropagation(); toggleNodePreview(node.id); }}
+                    >
+                      {previewOff ? <EyeOff size={13} /> : <Eye size={13} />}
+                    </button>
+                  )}
                   {spec?.is_pure && <span className="bp-node__badge">PURE</span>}
                   {!spec?.is_pure && spec && <span className="bp-node__badge bp-node__badge--exec">EXEC</span>}
                   {badge && (
@@ -3300,7 +3410,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                   {!spec && <div className="bp-node__unknown">Unknown kind “{node.kind}”</div>}
                   <div className="bp-node__cols">
                     <div className="bp-node__inputs">
-                      {hasSliderBody(node) && renderSliderBody(node)}
+                      {hasSliderBody(node) ? renderSliderBody(node) : renderLiteralBody(node, spec)}
                       {(spec?.inputs ?? []).map((pin) => {
                         const connected = pinConnected(connectedInputsByNodeId, node.id, pin.id);
                         const showControl = hasInlineControl(node, pin, connected);

@@ -330,6 +330,31 @@ impl<'a> Evaluator<'a> {
                 ]
             }
             "nurbs.loft" => {
+                if self.in_bool(node, "chord_length") {
+                    let (u_steps, v_steps) = self.loft_tessellation(node, false);
+                    use tomo_nurbs::brep::v2::{BodyId, Surface3D};
+                    // Use the same authored sectional inputs and certified face
+                    // as exact preview and Bake, not the legacy sampled curves.
+                    let brep = match super::brep_v2_bridge::evaluate_exact_node(
+                        self.graph, &node.id, BodyId(node.id.clone()),
+                    ) {
+                        Ok(mut body) => match body.faces.remove(0).surface {
+                            Surface3D::NurbsSurface { surface } => {
+                                BrepSolid::from_surface(surface, "NurbsLoft")
+                            }
+                            _ => unreachable!("open loft is a NURBS surface"),
+                        },
+                        Err(err) => {
+                            self.diagnose(Some(&node.id), "warning", err.to_string());
+                            super::empty_brep()
+                        }
+                    };
+                    let mesh = brep.tessellate(u_steps, v_steps);
+                    return Some(vec![
+                        ("geometry".to_string(), PinValue::Geometry(mesh)),
+                        ("brep".to_string(), PinValue::Brep(brep)),
+                    ]);
+                }
                 let curves = self.in_curve_list(node, "curves");
                 let restricted = self.in_bool(node, "polyline4_v1");
                 let dense = restricted && curves.first().is_some_and(|c| c.points.len() > 128);

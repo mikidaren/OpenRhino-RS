@@ -14,6 +14,10 @@ const OFFSET: &str = "offset_face";
 const PUSH_PULL: &str = "push_pull_face";
 const MOVE_EDGE: &str = "move_edge";
 
+#[path = "wave5_face_boundary.rs"]
+mod wave5_face_boundary;
+pub(super) use wave5_face_boundary::move_face_to_boundary;
+
 /// A new body revision and its body-qualified lineage. An error returns
 /// neither and leaves the borrowed input untouched.
 #[derive(Debug, Clone, PartialEq)]
@@ -445,7 +449,34 @@ fn displaced_supports_impl(
         }
         body.faces[fi].surface = Surface3D::Plane { frame: f };
     }
-    let mut dirty_faces = shifts.keys().cloned().collect::<BTreeSet<_>>();
+    retrim_planar_boundaries(
+        &mut body,
+        graph,
+        &moved,
+        shifts.keys().cloned().collect(),
+        None,
+        t,
+        op,
+    )?;
+    super::validate::validate(&body, t)?;
+    Ok(EditedBody {
+        evolution: same_ids(original),
+        body,
+    })
+}
+
+/// Rebuild native line masters and linear UV trims from their retained
+/// incidence. A replaced support can rotate its own edges; the other edges
+/// still run along fixed support intersections and must not reverse.
+fn retrim_planar_boundaries(
+    body: &mut BrepBodyV2,
+    graph: &Graph,
+    moved: &BTreeSet<VertexId>,
+    mut dirty_faces: BTreeSet<FaceId>,
+    replaced_support: Option<&FaceId>,
+    t: f64,
+    op: &'static str,
+) -> R<()> {
     for e in &mut body.edges {
         if !moved.contains(&e.start) && !moved.contains(&e.end) {
             continue;
@@ -455,14 +486,18 @@ fn displaced_supports_impl(
         let Curve3D::Line { start, end } = e.curve else {
             return Err(unsupported(op, "edited edge does not have a line master"));
         };
-        // Fixed support-plane normals imply the true edge direction is
-        // parallel. An inverted edge would have crossed a collapse even
-        // if a later, disconnected chart could happen to validate.
-        let alignment = dot(end - start, z - a);
-        if !alignment.is_finite() || alignment <= 0. || max_abs(z - a) == 0. {
-            return Err(unstable(op, "edit collapses or reverses an owned edge"));
+        let d = z - a;
+        if !finite(d) || max_abs(d) == 0. {
+            return Err(unstable(op, "edit collapses an owned edge"));
+        }
+        if !replaced_support.is_some_and(|id| graph.edge_faces[&e.id].contains(id)) {
+            let alignment = dot(end - start, d);
+            if !alignment.is_finite() || alignment <= 0. {
+                return Err(unstable(op, "edit reverses an owned edge"));
+            }
         }
         e.curve = Curve3D::Line { start: a, end: z };
+        e.domain = UNIT;
         dirty_faces.extend(graph.edge_faces[&e.id].iter().cloned());
     }
     for id in dirty_faces {
@@ -507,11 +542,7 @@ fn displaced_supports_impl(
         };
     }
 
-    super::validate::validate(&body, t)?;
-    Ok(EditedBody {
-        evolution: same_ids(original),
-        body,
-    })
+    Ok(())
 }
 
 fn edit_face(
@@ -1413,7 +1444,7 @@ fn clip_half(
         .map(|v| (v.id.clone(), v.position))
         .collect();
     let mut out = BrepBodyV2 {
-        schema: source.schema,
+        schema: source.schema.clone(),
         id,
         placement: source.placement,
         shells: vec![Shell {
@@ -1961,5 +1992,5 @@ mod tests;
 
 #[path = "edit_wall_thickness.rs"]
 mod wall_thickness;
-pub(super) use wall_thickness::{resize_wall, certified_box_local_extents};
+pub(super) use wall_thickness::{resize_wall, certified_box_local_extents, inspect_wall_thickness};
 pub use wall_thickness::{WallThicknessAxisV1, WallThicknessEditV1};

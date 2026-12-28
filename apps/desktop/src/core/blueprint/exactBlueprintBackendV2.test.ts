@@ -1,6 +1,8 @@
 import {expect,it,vi} from "vitest";
 import type {BlueprintGraph} from "../../types/blueprint";
 import {createExactBlueprintEvaluatorV2} from "./exactBlueprintBackendV2";
+import {EvaluationRuntime} from "./evaluationRuntime";
+import {prepareExactBlueprintBakeV2} from "./exactBlueprintBakeV2";
 
 const graph:BlueprintGraph={
   version:"1",name:"Rust previews",description:"",
@@ -36,4 +38,87 @@ it("reports Rust refusal with no mesh or exact bake receipt",async()=>{
     evaluate:async()=>JSON.stringify({ok:false,error:{code:"unsupported",message:"Not certified"}})});
   expect(await preview(graph)).toMatchObject({meshes:[],curves:[],diagnostics:[{severity:"error",message:"Not certified"}],
     exactBlueprint:{complete:false,pins:[]}});
+});
+
+const boxes=(count:number):BlueprintGraph=>({...graph,wires:[],nodes:Array.from({length:count},(_,i)=>({
+  id:`box${i+1}`,kind:"solid.box",position:[i,0],params:{},
+}))});
+type Request={graph:BlueprintGraph;outputs:readonly {node:string;port:string;body:string}[];chordTolerance:number};
+const catalogue=async()=>JSON.stringify({"solid.box":["geometry"]});
+function displayReply({outputs}:Request,count=3){
+  const x_axis={x:1,y:0,z:0},y_axis={x:0,y:1,z:0},normal={x:0,y:0,z:1};
+  const positions=Array.from({length:count},(_,i)=>[i,0,0]), normals=positions.map(()=>[0,0,1]);
+  return JSON.stringify({ok:true,views:[...outputs].reverse().map(pin=>({
+    entityId:pin.body,display:{kind:"body",status:"ready",positions,normals,edges:[],
+      indices:[0,1,2],triangleFaceIds:["face"],edgeSegmentIds:[],
+      placement:{origin:{x:0,y:0,z:0},x_axis,y_axis,normal}},
+  }))});
+}
+
+it.each([[32,[32]],[33,[32,1]],[65,[32,32,1]],[255,[32,32,32,32,32,32,32,31]],[256,[32,32,32,32,32,32,32,32]]])(
+  "publishes %i native displays and one ordered Bake request",async(count,sizes)=>{
+    const input=boxes(count), batches:Request[]=[];
+    const evaluate=createExactBlueprintEvaluatorV2({catalog:catalogue,evaluate:async raw=>{
+      const batch:Request=JSON.parse(raw);
+      batches.push(batch);
+      return displayReply(batch);
+    }});
+    const result=await evaluate(input);
+    expect(batches.map(batch=>batch.outputs.length)).toEqual(sizes);
+    for(const batch of batches)expect(batch.graph).toEqual(input);
+    const outputs=batches.flatMap(batch=>batch.outputs);
+    expect(new Set(outputs.map(pin=>pin.body)).size).toBe(count);
+    expect(result.meshes).toHaveLength(count);
+    expect(result.exactBlueprint?.visuals?.map(row=>row.node)).toEqual(input.nodes.map(node=>node.id));
+    const publication={graph:input,evaluationRevision:1,complete:result.exactBlueprint!.complete,pins:result.exactBlueprint!.pins};
+    const bake=prepareExactBlueprintBakeV2(publication,publication,{kind:"all"},{documentId:"drawing",revision:2},node=>`bake:${node}`);
+    expect(bake.kind).toBe("ready");
+    if(bake.kind==="ready")expect(bake.request.outputs.map(pin=>pin.node)).toEqual(input.nodes.map(node=>node.id));
+  },
+);
+
+it("finishes a newer edit without publishing old or halfway-through previews",async()=>{
+  let finishOld!:()=>void;
+  const oldFinalBatch=new Promise<void>(resolve=>{finishOld=resolve;});
+  const old=boxes(33), updated={...boxes(33),name:"Updated"};
+  const requests:Request[]=[];
+  const evaluate=createExactBlueprintEvaluatorV2({catalog:catalogue,evaluate:async raw=>{
+    const batch:Request=JSON.parse(raw);requests.push(batch);
+    if(batch.graph.name===old.name&&batch.outputs.length===1)await oldFinalBatch;
+    return displayReply(batch);
+  }});
+  const publish=vi.fn(), runtime=new EvaluationRuntime(old,{evaluate,dispose(){}},publish,()=>{});
+  const first=runtime.build();
+  await vi.waitFor(()=>expect(requests).toHaveLength(2));
+  expect(publish).not.toHaveBeenCalled();
+  expect(runtime.currentEvaluation).toBeNull();
+  runtime.change(updated);
+  const second=runtime.build();
+  expect(await first).toEqual({state:"superseded"});
+  finishOld();
+  const result=await second;
+  expect(result.state).toBe("ready");
+  expect(publish).toHaveBeenCalledTimes(1);
+  expect(runtime.currentEvaluation?.graph).toBe(updated);
+  expect(runtime.currentEvaluation?.result.meshes).toHaveLength(33);
+  runtime.dispose();
+});
+
+it("does not publish a partial Bake receipt if a later native batch fails",async()=>{
+  let batches=0;
+  const evaluate=createExactBlueprintEvaluatorV2({catalog:catalogue,evaluate:async raw=>
+    ++batches===2?JSON.stringify({ok:false,error:{code:"blueprintRejected",message:"Invalid curve"}}):displayReply(JSON.parse(raw))});
+  const result=await evaluate(boxes(33));
+  expect(batches).toBe(2);
+  expect(result).toMatchObject({meshes:[],exactBlueprint:{complete:false,pins:[]},diagnostics:[{message:"Invalid curve"}]});
+});
+
+it("counts the native display budget across all batches rather than resetting it for each batch",async()=>{
+  let batches=0;
+  const evaluate=createExactBlueprintEvaluatorV2({catalog:catalogue,evaluate:async raw=>
+    displayReply(JSON.parse(raw),++batches===1?10_900:1_201)});
+  const result=await evaluate(boxes(33));
+  expect(batches).toBe(2);
+  expect(result).toMatchObject({meshes:[],exactBlueprint:{complete:false,pins:[]},
+    diagnostics:[{message:"Exact Blueprint preview exceeds its display budget."}]});
 });

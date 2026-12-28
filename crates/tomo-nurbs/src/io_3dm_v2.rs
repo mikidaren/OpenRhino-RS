@@ -967,7 +967,10 @@ fn object(c: Chunk<'_>, unit: Option<u32>, version:u32, identity_budget:&mut u64
     let attributes = document_metadata::attributes(&mut a)?;
     a.done()?;
     let hint=if p.0.starts_with(&standard_user_strings::ATTR_DATA.to_le_bytes()) {
-        if attributes.mode==3 || !matches!(kind,1|4|16) {
+        // Definition member geometry uses the same digest/UUID binding as
+        // other objects. Its owner and membership are independently validated
+        // from the native definition table before atomic graph admission.
+        if !matches!(kind,1|4|16) {
             return Err(unsupported("identity extension is unsupported for this native object kind"));
         }
         let envelope=p.expect(standard_user_strings::ATTR_DATA)?;

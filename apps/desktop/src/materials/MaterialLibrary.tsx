@@ -1,10 +1,32 @@
+import { Calibration } from "./TextureGauge";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
-import { FolderPlus, Pencil, Trash2, Check, Settings2 } from "lucide-react";
+import { FolderPlus, Pencil, Trash2, Check, Settings2, Ruler } from "lucide-react";
 import type { TrayObjectBrush as Brush } from "../app/sketchUpMaterial";
-import { catalog, categories, filter, members, swatches, toggleMember, type Group, type Item } from "./library";
-import { textureById } from "./textures";
+import { FinishDetail } from "./FinishDetail";
+import {
+  catalog,
+  categories,
+  filter,
+  members,
+  swatches,
+  toggleMember,
+  type Group,
+  type Item,
+} from "./library";
+import { TextureShelf } from "./TextureShelf";
+import { textureLibrary, type LibraryTexture } from "./textureLibrary";
+import { placeFinish, projectFinishes, textureById } from "./textures";
 import "./library.css";
 
+function textureBrush(image: LibraryTexture): Brush {
+  return {
+    name: image.name,
+    textureId: image.id,
+    materialId: "default",
+    color: "#ffffff",
+    appearance: { metalness: 0, roughness: 0.65, opacity: 1 },
+  };
+}
 const key = "tomo3d.finish.groups.v1";
 const listeners = new Set<() => void>();
 const subscribe = (cb: () => void) => {
@@ -31,10 +53,24 @@ type Props = {
   colors?: ReactNode;
   active?: Brush;
 };
-export function MaterialLibrary({ zh, choose, apply, disabled, project = [], favorites, colors, active }: Props) {
+export function MaterialLibrary({
+  zh,
+  choose,
+  apply,
+  disabled,
+  project = [],
+  favorites,
+  colors,
+  active,
+}: Props) {
   const tr = (cn: string, en: string) => (zh ? cn : en);
   const groups = useSyncExternalStore(subscribe, snapshot, () => empty);
   const [selected, select] = useState(colors ? "colors" : "surfaces");
+  const [calibrating, calibrate] = useState(false);
+  const [source, pickSource] = useState<string>();
+  const gauge = calibrating && textureById(source);
+  const activeSource =
+    active?.textureId && (projectFinishes.get(active.textureId)?.source ?? active.textureId);
   const [query, search] = useState("");
   const [action, act] = useState<"add" | "rename" | "delete" | "edit">();
   const [name, draft] = useState("");
@@ -58,6 +94,7 @@ export function MaterialLibrary({ zh, choose, apply, disabled, project = [], fav
               : all.filter((x) => x.group === mode);
   const visible = filter(list, query);
   function open(id: string) {
+    calibrate(false);
     select(id);
     act(undefined);
     search("");
@@ -83,12 +120,54 @@ export function MaterialLibrary({ zh, choose, apply, disabled, project = [], fav
       {icon}
     </button>
   );
+  const ruler = (
+    <button
+      type="button"
+      aria-pressed={calibrating}
+      title={tr("贴图校尺", "Texture ruler")}
+      aria-label={tr("贴图校尺", "Texture ruler")}
+      onClick={() => {
+        pickSource(active?.textureId);
+        calibrate(!calibrating);
+      }}
+    >
+      <Ruler />
+    </button>
+  );
+  const panel =
+    calibrating &&
+    !editing &&
+    (gauge ? (
+      <Calibration
+        key={source}
+        tile={gauge}
+        zh={zh}
+        disabled={disabled}
+        onUse={(placement) => {
+          const base =
+            list.find((item) => item.brush.textureId === source)?.brush ??
+            (active?.textureId === source ? active : undefined);
+          choose({
+            name: zh ? gauge.zh : gauge.name,
+            color: gauge.color,
+            materialId: "default",
+            appearance: { metalness: gauge.metalness, roughness: gauge.roughness, opacity: 1 },
+            ...base,
+            textureId: placeFinish(gauge.id, placement),
+          });
+          calibrate(false);
+        }}
+      />
+    ) : (
+      <small>{tr("请选择一张贴图进行校尺", "Choose a texture to measure")}</small>
+    ));
   return (
     <div className="finish-library" onKeyDown={(e) => e.stopPropagation()}>
       <div className="fl-bar">
         <select aria-label={tr("材质分类", "Collection")} value={mode} onChange={(e) => open(e.target.value)}>
           {colors && <option value="colors">{tr("纯色", "Colors")}</option>}
           <option value="surfaces">{tr("建筑饰面", "Architectural finishes")}</option>
+          <option value="local">{tr("本地贴图", "Local textures")}</option>
           <option value="poly">Poly Haven · {all.filter((x) => x.brush.textureId).length}</option>
           <option value="project">
             {tr("项目材质", "In project")} · {projectItems.length}
@@ -187,10 +266,29 @@ export function MaterialLibrary({ zh, choose, apply, disabled, project = [], fav
           </button>
         </div>
       )}
-      {mode === "colors" ? (
+      {mode === "local" ? (
+        <TextureShelf
+          library={textureLibrary}
+          ruler={ruler}
+          calibration={panel}
+          zh={zh}
+          active={activeSource}
+          disabled={disabled}
+          inUse={
+            new Set(
+              project.flatMap((b) =>
+                b.textureId ? [projectFinishes.get(b.textureId)?.source ?? b.textureId] : [],
+              ),
+            )
+          }
+          choose={(image) => (calibrating ? pickSource(image.id) : choose(textureBrush(image)))}
+          apply={!calibrating && apply ? (image) => apply(textureBrush(image)) : undefined}
+        />
+      ) : mode === "colors" ? (
         colors
       ) : (
         <>
+          {!editing && activeSource && <FinishDetail id={activeSource} zh={zh} />}
           <div className="fl-bar">
             <input
               type="search"
@@ -199,26 +297,28 @@ export function MaterialLibrary({ zh, choose, apply, disabled, project = [], fav
               value={query}
               onChange={(e) => search(e.target.value)}
             />
+            {!editing && list.some((item) => item.brush.textureId) && ruler}
             <span>{visible.length}</span>
           </div>
+          {panel}
           <div className="fl-items">
             {visible.map((item) => {
               const b = item.brush,
                 t = textureById(b.textureId);
               const checked = editing
                 ? group.items.some((x) => x.key === item.key)
-                : active?.name === b.name && active.color === b.color;
+                : active?.name === b.name && active.color === b.color && active.textureId === b.textureId;
               return (
                 <button
                   type="button"
                   key={item.key}
-                  disabled={!editing && disabled}
+                  disabled={!editing && (calibrating ? !t : disabled)}
                   title={b.name}
                   aria-label={b.name}
                   aria-pressed={checked}
-                  onClick={() => (editing ? toggle(item) : choose(b))}
+                  onClick={() => (editing ? toggle(item) : calibrating ? pickSource(t?.id) : choose(b))}
                   onDoubleClick={() => {
-                    if (!editing) apply?.(b);
+                    if (!editing && !calibrating) apply?.(b);
                   }}
                 >
                   <span

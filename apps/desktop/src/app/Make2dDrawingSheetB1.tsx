@@ -66,7 +66,7 @@ export default function Make2dDrawingSheetB1({api,frame,zh}:{api:DrawingControll
     {!frame.drawing&&!frame.busy&&!frame.error&&<p>{zh?"在模型中选取物件；不选则绘制全部可见物件。":"Select objects in the model, or leave the selection empty to draw all visible objects."}</p>}
     <div style={{display:"flex",gap:4,flexWrap:"wrap"}}>
       <button type="button" aria-label="Generate drawing" disabled={frame.busy||!(Number(scale)>0)} onClick={generate}>{zh?"生成线稿":"Generate drawing"}</button>
-      {frame.drawing&&(["svg","dxf"] as const).map(fmt=><button type="button" key={fmt} disabled={dirty} aria-label={"Export "+fmt.toUpperCase()}
+      {frame.drawing&&(["svg","dxf","pdf"] as const).map(fmt=><button type="button" key={fmt} disabled={dirty} aria-label={"Export "+fmt.toUpperCase()}
         onClick={()=>void api.run({...frame.options,output:fmt},frame.inputs)}>{zh?"导出":"Export"} {fmt.toUpperCase()}</button>)}
     </div>
     {frame.busy&&<span role="status">{zh?"计算消隐中…":"Computing hidden lines…"}</span>}
@@ -77,8 +77,8 @@ export default function Make2dDrawingSheetB1({api,frame,zh}:{api:DrawingControll
         {frame.drawing.views.map(v=><ProjectedView key={v.name} view={v}/>)}
       </div>
       <small>{zh?"实线：可见 · 虚线：隐藏 · 粗线：剖切":"Solid: visible · dashed: hidden · heavy: section"}</small>
-      <p><small>{zh?"SVG 按图纸毫米与比例出图；DXF 保留所选模型单位。透视图的比例仅在相机目标平面成立。曲线由原生边和曲面生成矢量折线，不是解析圆弧。":
-        "SVG uses paper mm at scale; DXF keeps model units. Perspective scale applies at the camera target plane. Curves are vector polylines derived from native edges and surfaces, not analytic arcs."}</small></p>
+      <p><small>{zh?"SVG/PDF 按图纸毫米与比例出图；DXF 保留所选模型单位。透视图的比例仅在相机目标平面成立。曲线由原生边和曲面生成矢量折线，不是解析圆弧。":
+        "SVG/PDF use paper mm at scale; DXF keeps model units. Perspective scale applies at the camera target plane. Curves are vector polylines derived from native edges and surfaces, not analytic arcs."}</small></p>
     </>}
   </section>;
 }

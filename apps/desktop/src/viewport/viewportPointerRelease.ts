@@ -45,6 +45,7 @@ export function createPointerRelease(
       exact:exactBinding.current,legacy:kernelBinding.current,pane:panesRef.current.get(down.pane),
       display:kernelDisplayRef.current,canvas:rendererRef.current?.domElement,
       interactive:sessionRef.current,subDPostSelect:nativeSubDRef.current.postSelect,
+      componentSelection:sessionRef.current?.exactComponentPostSelect,
       batchSelection:current&&publish?{current,publish}:undefined,wholeSelection:publish,
       expandGroups:(hits,allowBody,allowCurve)=>{
         const binding=exactBinding.current;
@@ -201,7 +202,8 @@ export function createPointerRelease(
     if (down.interactionProfile === "sketchup" && down.sessionAtDown !== sessionRef.current) return;
 
     const batchSelect=exactBatchPostSelectV2(sessionRef.current),batchThen=exactBatchPostSelectV2(down.sessionAtDown);
-    if((batchSelect||batchThen)&&sessionRef.current!==down.sessionAtDown)return;
+    const componentSelect=sessionRef.current?.exactComponentPostSelect,componentThen=down.sessionAtDown?.exactComponentPostSelect;
+    if((batchSelect||batchThen||componentSelect||componentThen)&&sessionRef.current!==down.sessionAtDown)return;
 
     if (down.interactive) {
       // A frame-free first exact point (Box/Contour) still belongs to the
