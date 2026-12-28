@@ -6,7 +6,7 @@ import {type captureExactLayerCreationV2,type ExactLayerCreationV2} from "../../
 import {exactSceneCommandRefusalV2,needsExactSceneGuardV2} from "../../exactSceneCommandGuardV2";
 import {isOrderedBooleanNameV2} from "../../orderedBooleanV2";
 import {isM2EditV2} from "../../m2NamesV2";
-import {isExactExtraCurvePairV2} from "../../exactExtraCurveToolV2";
+import {capturesExactExtraCurveLayerV2} from "../../exactExtraCurveToolV2";
 import {isOrderedExactEdit} from "../../orderedExactEditV2";
 import {isExactOrganizationNameV2} from "../../exactOrganizationV2";
 import {exactPointDefinitionV2,keepsExplicitExactCurveV2} from "../../exactPointCatalogV2";
@@ -208,11 +208,11 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
       if(!await exactV2.ensure(()=>allowed()&&exactEligible())||!allowed())return;
     }
     if(allowed()){
-      // Pair edits can create objects, but Match and Connect may also edit
+      // Extra curve commands can create objects, but Match and Connect may also edit
       // in place. Capture a real output layer without gating those edits.
-      const pairLayer=locked&&isExactExtraCurvePairV2(name)?ports.captureLayerCreation?.():undefined;
+      const curveLayer=locked&&capturesExactExtraCurveLayerV2(name)?ports.captureLayerCreation?.():undefined;
       exactCurveEdit.start(name,raw,units,exactFrameFromCPlaneV2(layerOutput||name==="SetPt"?effectivePlane():plane),allowed,
-        layerOutput?creation:pairLayer?.kind==="ready"?pairLayer:undefined);
+        layerOutput?creation:curveLayer?.kind==="ready"?curveLayer:undefined);
     }
     return;
   }
