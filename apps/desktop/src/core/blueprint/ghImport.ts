@@ -35,6 +35,7 @@ export const GH_NODE_WIDTH = 248;
 const GH_EVENT_KIND = "event.on_build";
 const GH_VIEWPORT_KIND = "output.viewport";
 const GH_CURVE_PREVIEW_KIND = "output.curve_preview";
+const GH_LINE_PARAMETER_GUID = "8529dbdf-9b6f-42e9-8e1f-c7a2bde56a70";
 
 /** Structurally identical to BlueprintCanvas' BlueprintCommentGroup. */
 export interface GhImportCommentGroup {
@@ -878,6 +879,9 @@ function extractObjectInfo(element: XNode, index: number): GhObjectInfo {
   const componentGuid = cleanGuid(
     getAttrCI(element, ["ID_Guid", "ComponentGuid", "TypeGuid"]) ??
       getNamedValue(lookup, ["ID_Guid", "IDGuid", "ComponentGuid", "TypeGuid"]) ??
+      // Native Object chunks name the component type GUID "GUID" and
+      // the distinct instance GUID "InstanceGuid" inside Container.
+      (instanceGuid ? getNamedValue(lookup, ["GUID"]) : undefined) ??
       "",
   );
   const attrObjectName = getAttrCI(element, ["name", "Name"]);
@@ -1220,6 +1224,14 @@ function chooseKind(
       GH_COMPONENT_MAP_NORMALIZED.get(nk) ??
       (variants.length > 1 ? GH_COMPONENT_MAP_NORMALIZED.get(variants[1]) : undefined);
     if (mapped) {
+      if (mapped === "curve.line" &&
+          (obj.componentGuid.toLowerCase() === GH_LINE_PARAMETER_GUID || obj.items.has("Line")) &&
+          (!internalizedLine(obj) || obj.params.some(p => p.direction !== "Output" && p.sources.length))) {
+        return {
+          kind: GH_UNMAPPED_KIND, mapped: false,
+          reason: "This Line parameter does not contain one internalized line. Live, external, and multi-line parameters remain connected but are not evaluated as a sample line.",
+        };
+      }
       // Plane-based variants when a Plane input feeds the component.
       if (mapped === "curve.circle" && hasPlaneParam(obj)) return { kind: "curve.circle_plane", mapped: true };
       if (mapped === "curve.rectangle" && hasPlaneParam(obj)) return { kind: "curve.rectangle_plane", mapped: true };
@@ -1457,6 +1469,33 @@ function findItemElement(
   };
   walk(root);
   return found;
+}
+
+/** GH_IO stores a Line as one pair of double-precision points. */
+function internalizedLine(obj: GhObjectInfo): readonly [PinValue, PinValue] | undefined {
+  const values = obj.items.get("Line");
+  if (values?.length !== 1) return undefined;
+  const item = findItemElement(obj.element, ["Line"], { skipParams: true, skipNestedObjects: true });
+  if (item?.children.length) {
+    const a = findDescendantElement(item, ["a", "start", "from"]);
+    const b = findDescendantElement(item, ["b", "end", "to"]);
+    const start = a && vecFromChildElements(a), end = b && vecFromChildElements(b);
+    if (start && end) return [vecPin(start.x, start.y, start.z), vecPin(end.x, end.y, end.z)];
+    const fields = ["ax", "ay", "az", "bx", "by", "bz"].map(key => {
+      const child = findDescendantElement(item, [key]);
+      return child ? parseFirstNumber(textContent(child)) : undefined;
+    });
+    const [ax, ay, az, bx, by, bz] = fields;
+    if (ax !== undefined && ay !== undefined && az !== undefined &&
+        bx !== undefined && by !== undefined && bz !== undefined) {
+      return [vecPin(ax, ay, az), vecPin(bx, by, bz)];
+    }
+    return undefined;
+  }
+  const coords = parseNumbers(values[0]);
+  return coords.length === 6
+    ? [vecPin(coords[0], coords[1], coords[2]), vecPin(coords[3], coords[4], coords[5])]
+    : undefined;
 }
 
 function vecFromItemElement(itemEl: XNode | undefined): { x: number; y: number; z: number } | undefined {
@@ -1749,6 +1788,13 @@ function buildMappedParams(
   };
 
   switch (kind) {
+    case "curve.line": {
+      // An internalized GH Line parameter stores the two authored points in
+      // one GH_IO Line item, not in the Start/End sockets of a Line component.
+      const line = internalizedLine(obj);
+      if (line) [params.start, params.end] = line;
+      break;
+    }
     case "solid.box":
     case "solid.chamfer_box":
       setVec("center", planeOrigin);
@@ -3225,12 +3271,12 @@ function i32List(reader: BinReader, count: number): string {
  * 20 buffer(i32 len), 30 Point(2xi32), 31 PointF(2xf32), 32 Size(2xi32),
  * 33 SizeF(2xf32), 34 Rectangle(4xi32), 35 RectangleF(4xf32),
  * 36 Colour(ARGB u32), 37 buffer(i32 len; thumbnails/images),
- * 50 Point3f(3xf32), 51 Point3d(3xf64), 52 Vector3f(3xf32),
- * 53 Vector3d(3xf64), 60 Interval(2xf64), 61 Size/interval-pair(4xf64),
- * 62 Interval3d(6xf64), 70 PlaneF(9xf32), 72 Plane(9xf64:
- * origin, X axis, Y axis), 80 Version(3xi32). Types 2/4/32/33/34/50/52/53/
- * 62/70 follow the same float/double or int/float pairing as the verified
- * codes beside them.
+ * 50 Point2D, 51 Point3D, 52 Point4D (2/3/4xf64);
+ * 60 Interval1D and 61 Interval2D (2/4xf64);
+ * 70 Line and 71 BoundingBox (6xf64); 72 Plane (9xf64: origin, X axis, Y axis);
+ * 80 Version (3xi32). These are GH_IO.Types.GH_Types, not RhinoCommon
+ * float/double pairs. A wrong width shifts every following item and chunk.
+ * https://developer.rhino3d.com/api/gh1/type/gh-io.types.gh-types/
  */
 function readBinItemValueNative(reader: BinReader, type: number): string {
   switch (type) {
@@ -3272,19 +3318,16 @@ function readBinItemValueNative(reader: BinReader, type: number): string {
       return `#${v.toString(16).padStart(8, "0")}`;
     }
     case 50:
-    case 52:
-      return f32List(reader, 3);
-    case 51:
-    case 53:
-      return f64List(reader, 3);
     case 60:
       return f64List(reader, 2);
+    case 51:
+      return f64List(reader, 3);
+    case 52:
     case 61:
       return f64List(reader, 4);
-    case 62:
-      return f64List(reader, 6);
     case 70:
-      return f32List(reader, 9);
+    case 71:
+      return f64List(reader, 6);
     case 72:
       return f64List(reader, 9);
     case 80:
