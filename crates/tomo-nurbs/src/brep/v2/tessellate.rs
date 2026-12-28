@@ -661,7 +661,7 @@ fn axial_display(
 }
 
 fn planar_display(b: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Error> {
-    use crate::planar_display_trim::{bridge_hole, ear_clip_impl, merge_hole, uv_cross};
+    use crate::planar_display_trim::{bridge_hole, ear_clip_impl, ear_clip_ranked, merge_hole, uv_cross};
     let mut mesh = display_mesh(&b.id);
     let mut ids = vec![];
     for f in &b.faces {
@@ -769,17 +769,42 @@ fn planar_display(b: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Error> 
             .iter()
             .map(|q| [(q[0] - p[0]) / size, (q[1] - p[1]) / size])
             .collect();
-        let tris = ear_clip_impl(&unit, true);
+        // Preserve old triangulation for every already representable face.
+        // If an internal diagonal creates a nearly collinear/inverted f32
+        // triangle, reselect only the display diagonals. No boundary point is
+        // moved, welded or discarded, and the existing topology/edge checks
+        // below still prove complete coverage of all directed trims.
+        let draw_points = points
+            .iter()
+            .map(|p| packed(frame.point_at(p[0], p[1]), tol))
+            .collect::<Result<Vec<_>, _>>()?;
+        let normal = Vec3::from_f32(frame.normal.to_f32());
+        let rank = |tri: [usize; 3]| -> Option<f64> {
+            let [a, c, d] = tri.map(|i| idx[i]);
+            if uv_cross(points[a], points[c], points[d]) <= 0. {
+                return None;
+            }
+            let a = Vec3::from_f32(draw_points[a]);
+            let c = Vec3::from_f32(draw_points[c]);
+            let d = Vec3::from_f32(draw_points[d]);
+            let v = c - a;
+            let w = d - a;
+            let area = v.cross(w).dot(normal);
+            let scale = v.dot(v).max(w.dot(w)).max((d - c).dot(d - c));
+            (area > 0. && scale > 0.).then_some(area / scale)
+        };
+        let mut tris = ear_clip_impl(&unit, true);
+        if tris.len() + 2 != polygon.len() || tris.iter().any(|&t| rank(t).is_none()) {
+            tris = ear_clip_ranked(&unit, &rank);
+        }
         if tris.len() + 2 != polygon.len() || ids.len() + tris.len() > MAX_TRIANGLES {
             return Err(deg("uncertified or oversized planar triangulation"));
         }
         let mut edges = std::collections::BTreeSet::new();
         let base = mesh.positions.len() as u32;
-        for p in &points {
-            mesh.positions
-                .push(packed(frame.point_at(p[0], p[1]), tol)?);
-            mesh.normals
-                .push((if flip { -frame.normal } else { frame.normal }).to_f32());
+        for p in draw_points {
+            mesh.positions.push(p);
+            mesh.normals.push((if flip { -frame.normal } else { frame.normal }).to_f32());
         }
         for t in tris {
             let [a, c, d] = t.map(|i| idx[i]);

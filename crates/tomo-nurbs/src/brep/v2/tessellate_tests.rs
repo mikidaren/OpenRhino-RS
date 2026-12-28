@@ -533,3 +533,35 @@ fn polar_display_refuses_same_locus_with_incompatible_parameterization_and_tiny_
         Err(BrepV2Error::InvalidGeometry { .. })
     ));
 }
+
+#[test]
+fn stepped_sloped_plate_display_retains_every_native_trim() {
+    use super::super::sweep_extrude::{PlanarProfile, ProfileSegment};
+    // Eight actual treads over a continuous sloping underside. An arbitrary
+    // first-ear diagonal between almost-collinear tread corners inverted in
+    // f32 despite this perfectly valid full-size native solid.
+    let mut uv = Vec::new();
+    for i in 1..=8i64 {
+        let z = (1500 * i / 8) as f64 / 1000.;
+        uv.push([z, (275 * (i - 1)) as f64 / 1000.]);
+        uv.push([z, (275 * i) as f64 / 1000.]);
+    }
+    uv.extend([[1.32, 2.2], [-0.18, 0.]]);
+    let profile = PlanarProfile {
+        frame: Plane { origin: Vec3::zero(), x_axis: Vec3::unit_z(), y_axis: Vec3::unit_x(), normal: Vec3::unit_y() },
+        outer: uv.iter().copied().zip(uv.iter().copied().cycle().skip(1)).take(uv.len())
+            .map(|(start,end)| ProfileSegment::Line{start,end}).collect(),
+        holes: vec![],
+    };
+    let body = super::super::extrude_options::extrude_direction(BodyId("sloped-stepped-plate".into()), &profile, Vec3::unit_y(), 1.1, false, 1e-8).unwrap();
+    let display = tessellate(&body, 0.001).unwrap();
+    check_draw_triangles(&display.mesh).unwrap();
+    assert_eq!(body.vertices.len(), 36);
+    assert_eq!(body.edges.len(), 54);
+    assert_eq!(body.faces.len(), 20);
+    assert_eq!(display.mesh.triangle_count(), 68);
+    assert_eq!(display.edge_segment_ids.len(), 54);
+    for f in &body.faces {
+        assert_eq!(display.triangle_face_ids.iter().filter(|id| *id == &f.id).count(), if f.id.0 == "base" || f.id.0 == "top" { 16 } else { 2 });
+    }
+}
