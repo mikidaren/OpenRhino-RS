@@ -27,12 +27,13 @@ struct Vertex {
     @location(4) @interpolate(flat) layer: f32,
     @location(5) uv: vec2f,
     @location(6) @interpolate(flat) emission: vec3f,
+    @location(7) @interpolate(flat) uvWrap: vec2f,
 }
 @vertex fn depth(@location(0) p: vec3f) -> @builtin(position) vec4f {
     return scene.light*vec4f(p,1.0);
 }
-@vertex fn model(@location(0) p: vec3f,@location(1) n: vec3f,@location(2) c: vec4f,@location(3) f: vec2f,@location(4) tile:vec3f,@location(5) emission:vec3f)-> Vertex {
-    return Vertex(scene.vp*vec4f(p,1.0),p,n,c,f,tile.x,tile.yz,emission);
+@vertex fn model(@location(0) p: vec3f,@location(1) n: vec3f,@location(2) c: vec4f,@location(3) f: vec2f,@location(4) tile:vec3f,@location(5) emission:vec3f,@location(6) uvWrap:vec2f)-> Vertex {
+    return Vertex(scene.vp*vec4f(p,1.0),p,n,c,f,tile.x,tile.yz,emission,uvWrap);
 }
 @vertex fn sky(@builtin(vertex_index) i:u32)-> @builtin(position) vec4f {
     return vec4f(f32(i&1u)*4-1.0,f32(i>>1u)*4-1.0,1.0,1.0);
@@ -41,6 +42,12 @@ fn hdri(d: vec3f)->vec3f {
     let uv=vec2f(0.5+atan2(d.y,d.x)/6.2831853,0.5-asin(clamp(d.z,-1.0,1.0))/3.14159265);
     let e=textureSampleLevel(env,linearSampler,uv,0.0).rgb;
     return 8*e*e;
+}
+fn assetUV(u: f32, mode: f32)->f32 {
+    let halfTexel=0.5/f32(textureDimensions(finishes).x);
+    if mode==1.0 {return clamp(u,halfTexel,1.0-halfTexel);}
+    if mode==2.0 {return clamp(1.0-abs(fract(u*0.5)*2.0-1.0),halfTexel,1.0-halfTexel);}
+    return u;
 }
 fn film(c:vec3f)->vec3f {
     let x=max(c*scene.eye.w*air.balanceSun.rgb,vec3f(0.0));
@@ -209,7 +216,11 @@ fn illuminate(v:Vertex,front:bool)->vec4f {
     let sunlight=air.balanceSun.w*mix(vec3f(1.48,0.73,0.34),vec3f(1.32,1.25,1.16),daylight);
     let direct=sunlight*nl*visibility;
     var base=v.base.rgb;
-    if clay {base=vec3f(0.76);} else if v.layer>0.0 {
+    if clay {base=vec3f(0.76);} else if v.layer<0.0 {
+        let uv=vec2f(assetUV(v.uv.x,v.uvWrap.x),assetUV(v.uv.y,v.uvWrap.y));
+        let slot=i32(scene.presentation.y-v.layer)-1;
+        base*=textureSampleLevel(finishes,finishSampler,uv,slot,0.0).rgb;
+    } else if v.layer>0.0 {
         base*=textureSampleLevel(finishes,finishSampler,v.uv*vec2f(1,-1),i32(v.layer)-1,0.0).rgb;
     }
     let metal=select(v.finish.x,0.0,clay);

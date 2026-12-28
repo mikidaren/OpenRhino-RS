@@ -1,3 +1,4 @@
+import { finishSide } from "./placement";
 import { projection, type PlacedFinish } from "./placement";
 import * as T from "three";
 import { activeTextures, textures, type FinishTexture } from "./textures";
@@ -59,7 +60,7 @@ export function mapSurface(mat: T.MeshStandardMaterial, t: PlacedFinish) {
   mat.customProgramCacheKey = () => "tomo-world-finish";
 }
 
-const side = 512;
+const side = finishSide;
 let builtin: Promise<Uint8Array> | undefined;
 let atlas: Promise<Uint8Array> | undefined;
 let revision = "";
