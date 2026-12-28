@@ -220,6 +220,10 @@ pub(super) fn rational_patch(b: &BrepBodyV2, a: &Links, fi: usize, t: f64) -> Ch
         crate::brep::surface_v_curve(s, 0),
         crate::brep::surface_v_curve(s, s.num_u - 1),
     ];
+    let weighted_open = b.faces.len() == 1
+        && b.shells.len() == 1
+        && b.shells[0].kind == ShellKind::Open
+        && s.control_points.iter().any(|p| p.weight != 1.);
     if (s.degree_u, s.num_u, s.degree_v, s.num_v) == (1, 2, 1, 2) {
         regular_bilinear(f, bilinear_controls(f, s)?, t)?
     } else if (s.degree_v, s.num_v) == (1, 2) {
@@ -235,14 +239,10 @@ pub(super) fn rational_patch(b: &BrepBodyV2, a: &Links, fi: usize, t: f64) -> Ch
         // Two compatible curved Sweep2 rails are the V isocurves;
         // ruling between them is affine in U because the weights match.
         // Keep the authored axes and subsequent natural-trim proof intact.
-        super::super::sweep_extrude::validate_ruled_sections(&vs[0], &vs[1], t)?
-    } else if (s.degree_u, s.num_u, s.degree_v, s.num_v) == (2, 3, 2, 3)
-        && b.faces.len() == 1
-        && b.shells.len() == 1
-        && b.shells[0].kind == ShellKind::Open
-        && s.control_points.iter().any(|p| p.weight != 1.)
-    {
-        super::super::sweep_extrude::validate_three_station_rational_loft(s, t)?
+        super::super::sweep_extrude::validate_ruled_sections(&vs[0], &vs[1], t)
+            .or_else(|_| super::super::sweep_extrude::validate_rational_loft_net(s, t))?
+    } else if weighted_open {
+        super::super::sweep_extrude::validate_rational_loft_net(s, t)?
     } else {
         super::super::sweep_extrude::validate_loft_net(s, t)?
     }
