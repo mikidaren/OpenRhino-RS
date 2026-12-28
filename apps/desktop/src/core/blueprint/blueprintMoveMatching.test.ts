@@ -11,7 +11,7 @@ it("accepts a declared offset list from either pointer direction, retaining scal
 });
 
 it("does not reinterpret independent vector or geometry inputs as an offset list", () => {
-  expect(pinsCompatibleForWire(offsets, { ...move, pinId: "axis", nodeKind: "transform.rotate_axis" })).toBe(false);
+  expect(pinsCompatibleForWire(offsets, { ...move, pinId: "normal", nodeKind: "transform.mirror" })).toBe(false);
   expect(pinsCompatibleForWire(offsets, { ...move, pinType: "Geometry", pinId: "geometry" })).toBe(false);
   expect(pinsCompatibleForWire({ ...offsets, pinType: "FloatList" }, move)).toBe(false);
 });

@@ -711,8 +711,8 @@ export interface WirePinEndpoint {
   nodeKind?: string | null;
 }
 
-/** Native Scale broadcasts numeric factors uniformly. Curve/Geometry
- * crossover remains limited to curve-preserving transforms. */
+/** Match native transform numeric and vector-list inputs without
+ * changing the compatibility of generic pins. */
 export function pinsCompatibleForWire(a: WirePinEndpoint, b: WirePinEndpoint): boolean {
   if (pinsCompatible(a.pinType, b.pinType)) return true;
   const scaleFactor = (input: WirePinEndpoint, source: WirePinEndpoint) =>
@@ -720,7 +720,15 @@ export function pinsCompatibleForWire(a: WirePinEndpoint, b: WirePinEndpoint): b
     (source.pinType === "Float" || source.pinType === "Int" || source.pinType === "FloatList");
   if (scaleFactor(a, b) || scaleFactor(b, a)) return true;
   const item = a.pinType === "Vec3List" ? b : b.pinType === "Vec3List" ? a : undefined;
-  if (item?.pinType === "Vec3" && item.nodeKind === "transform.move" && item.pinId === "offset") return true;
+  if (item?.pinType === "Vec3") {
+    const { nodeKind, pinId } = item;
+    if (
+      (nodeKind === "transform.move" && pinId === "offset") ||
+      (nodeKind === "transform.rotate_axis" && (pinId === "origin" || pinId === "axis")) ||
+      (nodeKind === "transform.scale" && (pinId === "center" || pinId === "factor")) ||
+      ((nodeKind === "transform.rotate_z" || nodeKind === "transform.scale_xyz") && pinId === "center")
+    ) return true;
+  }
   const curveGeometryPair =
     (a.pinType === "Curve" && b.pinType === "Geometry") ||
     (a.pinType === "Geometry" && b.pinType === "Curve");
