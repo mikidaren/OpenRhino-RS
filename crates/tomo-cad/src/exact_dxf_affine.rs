@@ -97,7 +97,7 @@ impl AffineInsert {
         })
     }
 
-    fn direction(self, p: Vec3) -> Vec3 {
+    pub(super) fn direction(self, p: Vec3) -> Vec3 {
         self.axes[0] * p.x + self.axes[1] * p.y + self.axes[2] * p.z
     }
 

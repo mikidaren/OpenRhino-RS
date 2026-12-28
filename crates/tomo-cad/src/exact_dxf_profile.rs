@@ -59,8 +59,15 @@ pub struct ExactDxfProfileCurve {
     pub domain: ParameterRange,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SourceOcsToWorld {
+    pub origin_metres: [f64;3],
+    pub x_axis_metres_per_source_unit: [f64;3],
+    pub y_axis_metres_per_source_unit: [f64;3],
+}
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct WidePolylineSourceEvidence {
     pub raw_source: RawWidePolyline,
+    pub source_ocs_to_world: SourceOcsToWorld,
     pub world_centerline_metres: Vec<ExactDxfProfileCurve>,
     pub unused_open_terminal_bulge: Option<f64>,
     pub boundary_geometry_verified: bool,
@@ -393,13 +400,21 @@ impl Reader<'_, '_> {
                     let evidence = (|| -> R<WidePolylineSourceEvidence> {
                         let (raw_source, path) = super::paths::wide_polyline_source(&f,self.scale)?;
                         let unused_open_terminal_bulge=path.unused_open_terminal_bulge;
+                        let normal=oriented_normal(&f)?;
+                        let x=vector(tomo_dxf_arc::ocs::ocs_x(components(normal)));
+                        let y=normal.cross(x);
+                        let source_ocs_to_world=SourceOcsToWorld {
+                            origin_metres:components(parent.point(normal * metric(raw_source.source_elevation,self.scale)?)?),
+                            x_axis_metres_per_source_unit:components(parent.direction(x*self.scale)),
+                            y_axis_metres_per_source_unit:components(parent.direction(y*self.scale)),
+                        };
                         let world_centerline_metres=path.segments.into_iter().enumerate()
                             .map(|(segment,c)|{
                                 let c=parent.curve(c)?;
                                 Ok(ExactDxfProfileCurve {source_record:i+1,segment,boundary:None,curve:c.curve,domain:c.domain})
                             }).collect::<R<Vec<_>>>()?;
                         Ok(WidePolylineSourceEvidence {
-                            raw_source,world_centerline_metres,unused_open_terminal_bulge,
+                            raw_source,source_ocs_to_world,world_centerline_metres,unused_open_terminal_bulge,
                             boundary_geometry_verified:false,world_width_verified:false,
                         })
                     })();
@@ -607,6 +622,9 @@ mod wide_polyline_evidence_tests {
         assert_eq!(row.accepted_segments,0);
         assert_eq!(row.disposition,"omitted");
         let evidence=row.wide_polyline_evidence.as_ref().unwrap();
+        assert_eq!(evidence.source_ocs_to_world.origin_metres,[0.,0.,0.]);
+        assert_eq!(evidence.source_ocs_to_world.x_axis_metres_per_source_unit,[0.001,0.,0.]);
+        assert_eq!(evidence.source_ocs_to_world.y_axis_metres_per_source_unit,[0.,0.001,0.]);
         assert_eq!(evidence.raw_source.source_constant_width,Some(150.));
         assert_eq!(evidence.raw_source.vertices[0].source_start_width,Some(100.));
         assert_eq!(evidence.raw_source.vertices[0].source_end_width,Some(200.));
@@ -617,6 +635,22 @@ mod wide_polyline_evidence_tests {
         assert!(matches!(evidence.world_centerline_metres[1].curve,Curve3D::Line{..}));
         assert!(!evidence.boundary_geometry_verified && !evidence.world_width_verified);
         assert!(read_exact_dxf_geometry(input.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).is_err());
+    }
+
+    #[test]
+    fn wide_centerline_reports_actual_nonuniform_rotated_block_basis() {
+        let input="0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nWIDE\n10\n10\n20\n20\n30\n0\n0\nLWPOLYLINE\n5\n1\n8\n0\n90\n2\n70\n0\n43\n120\n10\n10\n20\n20\n10\n1010\n20\n20\n0\nENDBLK\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nINSERT\n5\n2\n8\n0\n2\nWIDE\n10\n1000\n20\n2000\n30\n0\n41\n2\n42\n3\n43\n1\n50\n90\n0\nENDSEC\n0\nEOF\n";
+        let report=inspect_exact_dxf_geometry(input.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).unwrap();
+        let row=report.source_records.iter().find(|r|r.kind=="LWPOLYLINE").unwrap();
+        let evidence=row.wide_polyline_evidence.as_ref().unwrap();
+        assert_eq!(evidence.source_ocs_to_world.x_axis_metres_per_source_unit,[0.,0.002,0.]);
+        assert_eq!(evidence.source_ocs_to_world.y_axis_metres_per_source_unit,[-0.003,0.,0.]);
+        assert_eq!(row.occurrence_path.len(),1);
+        assert!(!evidence.world_width_verified);
+        assert_eq!(evidence.world_centerline_metres.len(),1);
+        let Curve3D::Line{start,end}=evidence.world_centerline_metres[0].curve else {panic!("expected exact line")};
+        assert!((start.x-1.).abs()<1e-12 && (start.y-2.).abs()<1e-12);
+        assert!((end.x-1.).abs()<1e-12 && (end.y-4.).abs()<1e-12);
     }
 }
 
