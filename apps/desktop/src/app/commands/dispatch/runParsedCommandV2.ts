@@ -206,7 +206,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
       if(!m2Create||!exactEligible()){log("info",name+": select geometry in a writable exact document first.");return;}
       if(!await exactV2.ensure(()=>allowed()&&exactEligible())||!allowed())return;
     }
-    if(allowed())exactCurveEdit.start(name,raw,units,exactFrameFromCPlaneV2(layerOutput?effectivePlane():plane),allowed,layerOutput?creation:undefined);
+    if(allowed())exactCurveEdit.start(name,raw,units,exactFrameFromCPlaneV2(layerOutput||name==="SetPt"?effectivePlane():plane),allowed,layerOutput?creation:undefined);
     return;
   }
   if (locked && isOrderedExactEdit(name) && !(name==="Split"&&raw.trim())) {

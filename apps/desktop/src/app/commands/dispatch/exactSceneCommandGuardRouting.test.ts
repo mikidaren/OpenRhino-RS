@@ -168,3 +168,21 @@ it.each(["PointsOn","PointsOff","EditPtOn","InsertControlPoint Parameter=0.35","
     expect(start.mock.calls[0][5]({...viewWithGeometry})).toEqual([]);
     expect(f.body).not.toHaveBeenCalled();
 });
+
+it("uses the active Front chart for whole-object SetPt rather than the global Top plane",async()=>{
+  setViewportInteractionProfile("rhino");
+  const f=setup(false,true),dispatch=f.parsed,start=vi.fn();
+  const viewWithGeometry={...view,caches:[{} as never]};
+  dispatch.documentStore.getKernelReadProjectionV2=()=>viewWithGeometry;
+  Object.assign(dispatch,{
+    exactV2:{locked:()=>true,active:()=>({})},rhinoOptionsRef:{current:{units:"mm"}},
+    cplaneRef:{current:WORLD_TOP_CPLANE},readPane:()=>"front",interactiveSessionRef:{current:null},
+    primitiveGate:createExactLineStartGateV2(),featurePicker:{cancel:vi.fn()},
+    exactCurveEdit:{retireOrdered:vi.fn(),cancel:vi.fn(),start},exactSurface:{cancel:vi.fn()},solidTool:{cancel:vi.fn()},
+  });
+  const parsed=resolveSketchCommandInput("SetPt AlignToCPlane",false,false,{},{authority:"exactV2"});
+  expect(parsed).toBeTruthy();await runParsedCommandV2(dispatch,parsed!);
+  expect(start).toHaveBeenCalledWith("SetPt","AlignToCPlane","mm",expect.objectContaining({
+    normal:{x:0,y:-1,z:0},
+  }),expect.any(Function),undefined);
+});

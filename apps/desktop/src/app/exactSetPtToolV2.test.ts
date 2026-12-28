@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createExactSetPtToolV2, isSetPtCommandV2 } from "./exactSetPtToolV2";
+import { createExactSetPtToolV2, createSetPtMemoryV2, isSetPtCommandV2 } from "./exactSetPtToolV2";
 import { isM2EditV2 } from "./m2NamesV2";
 import { needsExactSceneGuardV2 } from "./exactSceneCommandGuardV2";
 import type { M2Ghost, M2ToolPorts } from "./m2ToolPortsV2";
@@ -9,6 +9,7 @@ import { m2PreviewIds, m2PreviewPlan, m2PreviewRows } from "./m2PreviewV2";
 import type { PreviewFrameV2 } from "./splitResultPreviewV2";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const makeTool = (ports: M2ToolPorts) => createExactSetPtToolV2(ports,createSetPtMemoryV2());
 const lease = { documentId: "doc-1", revision: 1 };
 const chart: KernelDisplayPlacementV2 = {
   origin: { x: 1, y: 2, z: 3 },
@@ -52,7 +53,7 @@ describe("exactSetPtToolV2", () => {
 
   it("world set_pt default axes [false,false,true] with coordinates in m and mm", async () => {
     const f = makePorts([hit("b1")]);
-    const tool = createExactSetPtToolV2(f.ports);
+    const tool = makeTool(f.ports);
     expect(tool.start("SetPt", "", "m", chart)).toBe(true);
     expect(tool.text("1,2,3")).toBe(true);
     await tick();
@@ -74,7 +75,7 @@ describe("exactSetPtToolV2", () => {
     expect(tool.active()).toBe(false);
 
     const mm = makePorts([hit("b1")]);
-    const toolMm = createExactSetPtToolV2(mm.ports);
+    const toolMm = makeTool(mm.ports);
     toolMm.start("SetPt", "1000,2000,1500mm", "mm", chart);
     await tick();
     expect(mm.peek).toHaveBeenCalledWith(lease, {
@@ -87,7 +88,7 @@ describe("exactSetPtToolV2", () => {
 
   it("bare coordinate assigns to the single active axis or Z by default", async () => {
     const f = makePorts([hit("c1", "curve")]);
-    const tool = createExactSetPtToolV2(f.ports);
+    const tool = makeTool(f.ports);
     tool.start("SetPt", "", "mm", chart);
     expect(tool.text("3000")).toBe(true);
     await tick();
@@ -109,7 +110,7 @@ describe("exactSetPtToolV2", () => {
 
   it("CPlane set_pt_in_frame preserves the captured chart basis", async () => {
     const f = makePorts();
-    const tool = createExactSetPtToolV2(f.ports);
+    const tool = makeTool(f.ports);
     expect(tool.start("SetPt", "AlignToCPlane", "m", chart)).toBe(true);
     expect(tool.pick({ kind: "point", id: "p1", owns: () => true } as never)).toBe(true);
     expect(tool.pick({ kind: "point", id: "p1", owns: () => true } as never)).toBe(true);
@@ -140,7 +141,7 @@ describe("exactSetPtToolV2", () => {
 
   it("keeps postselection clicks on objects until normal selection Enter, then captures the target point", async () => {
     const f = makePorts();
-    const tool = createExactSetPtToolV2(f.ports);
+    const tool = makeTool(f.ports);
     tool.start("SetPt", "", "m", chart);
     expect(f.getSession()?.exactTransformPostSelect?.()).toBe(true);
     tool.pick(hit("rail", "curve"));
@@ -160,7 +161,7 @@ describe("exactSetPtToolV2", () => {
 
   it("applies start(raw) options immediately and exposes clickable option pills", () => {
     const f = makePorts([hit("b1")]);
-    const tool = createExactSetPtToolV2(f.ports);
+    const tool = makeTool(f.ports);
     expect(tool.start("SetPt", "SetX Y SetZ=No Frame=CPlane 1,2,3", "m", chart)).toBe(true);
     expect(f.getSession()?.options).toMatchObject({
       SetX: "Yes", SetY: "Yes", SetZ: "No", AlignToWorld: "No", AlignToCPlane: "Yes",
@@ -169,7 +170,7 @@ describe("exactSetPtToolV2", () => {
 
   it("cancel() clears ghost and session without executing", async () => {
     const f = makePorts([hit("b1")]);
-    const tool = createExactSetPtToolV2(f.ports);
+    const tool = makeTool(f.ports);
     tool.start("SetPt", "10,20,30", "m", chart);
     await tick();
     expect(f.paint).toHaveBeenCalledWith(f.ghost);
@@ -183,7 +184,7 @@ describe("exactSetPtToolV2", () => {
 
   it("all axes off refuses cleanly without previewing or executing", async () => {
     const f = makePorts([hit("b1")]);
-    const tool = createExactSetPtToolV2(f.ports);
+    const tool = makeTool(f.ports);
     tool.start("SetPt", "SetZ=off", "m", chart);
     expect(tool.text("SetX=no")).toBe(true);
     expect(tool.text("SetY=false")).toBe(true);
@@ -198,7 +199,7 @@ describe("exactSetPtToolV2", () => {
 
   it("empty selection refuses cleanly without executing", async () => {
     const f = makePorts();
-    const tool = createExactSetPtToolV2(f.ports);
+    const tool = makeTool(f.ports);
     tool.start("SetPt", "1,2,3", "m", chart);
     await tick();
     expect(f.peek).not.toHaveBeenCalled();
@@ -212,7 +213,7 @@ describe("exactSetPtToolV2", () => {
     const f = makePorts();
     let release: ((g: typeof f.ghost) => void) | undefined;
     f.peek.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
-    const tool = createExactSetPtToolV2(f.ports);
+    const tool = makeTool(f.ports);
     tool.start("SetPt", "", "m", chart);
     expect(tool.pick(hit("x", "body", false))).toBe(false);
     expect(tool.pick(hit("b1"))).toBe(true);
@@ -244,7 +245,7 @@ describe("exactSetPtToolV2", () => {
     const f = makePorts([hit("p1", "point")]);
     const ghost: M2Ghost = { ...f.ghost, points: [{ entityId: "p1", point: { x: 0, y: 0, z: 2 } }] };
     f.peek.mockResolvedValue(ghost);
-    const tool = createExactSetPtToolV2(f.ports);
+    const tool = makeTool(f.ports);
     tool.start("SetPt", "0,0,2", "m", chart);
     const frame = () => f.paint.mock.lastCall?.[0] as PreviewFrameV2;
     return { ...f, tool, frame };
@@ -289,5 +290,41 @@ describe("exactSetPtToolV2", () => {
     stale.rendered!();
     await saved;
     expect(f.execute).not.toHaveBeenCalled();
+  });
+  it("retains only accepted axes and alignment, not the last target or a cancelled draft", async () => {
+    const memory=createSetPtMemoryV2(),first=makePorts([hit("rail","curve")]);
+    const initial=createExactSetPtToolV2(first.ports,memory);
+    initial.start("SetPt","SetX=Yes Z AlignToCPlane=Yes 5,6,7","m",chart);
+    await initial.finish();
+    expect(memory.read()).toEqual({axes:[true,false,false],alignTo:"cplane"});
+    const next=makePorts([hit("datum","point")]),repeat=createExactSetPtToolV2(next.ports,memory);
+    const latest={...chart,origin:{x:8,y:9,z:10}};
+    repeat.start("SetPt","","m",latest);await tick();
+    expect(next.getSession()?.options).toMatchObject({SetX:"Yes",SetZ:"No",AlignToCPlane:"Yes"});
+    expect(next.peek.mock.lastCall?.[1]).toMatchObject({
+      transform:{kind:"set_pt_in_frame",axes:[true,false,false],world_point:latest.origin,frame:latest},
+    });
+    repeat.text("AlignToWorld=Yes X Y");repeat.cancel(false);
+    expect(memory.read()).toEqual({axes:[true,false,false],alignTo:"cplane"});
+    expect(next.execute).not.toHaveBeenCalled();
+  });
+
+  it("uses successive native target previews without implicitly writing, then confirms one clicked point", async () => {
+    const f=makePorts([hit("datum","point")]),tool=makeTool(f.ports);
+    tool.start("SetPt","SetX=Yes SetZ=No","m",chart);await tick();
+    const mode=f.getSession()!,c=mode.exactCurveConstruction!;
+    c.hover?.([2,3,4]);await tick();
+    c.hover?.([6,7,8]);await tick();
+    expect(f.getSession()).toBe(mode);
+    expect(f.peek.mock.lastCall?.[1]).toMatchObject({transform:{world_point:{x:6,y:7,z:8}}});
+    expect(f.execute).not.toHaveBeenCalled();
+    c.point([6,7,8]);await tick();
+    const count=f.peek.mock.calls.length;
+    f.getSession()?.exactCurveConstruction?.hover?.([12,14,16]);await tick();
+    expect(f.peek.mock.calls).toHaveLength(count);
+    expect(f.execute).not.toHaveBeenCalled();
+    await tool.finish();
+    expect(f.execute).toHaveBeenCalledOnce();
+    expect(f.execute.mock.calls[0][1]).toMatchObject({transform:{world_point:{x:6,y:7,z:8}}});
   });
 });
