@@ -153,16 +153,70 @@ impl<'g> Resolution<'g> {
         }
     }
 
-    fn matched_point(&mut self, n: &NodeInstance) -> Result<PinValue> {
-        let (x, y, z) = (self.number_column(n, "x")?, self.number_column(n, "y")?, self.number_column(n, "z")?);
+    fn xyz_columns(&mut self, n: &NodeInstance, pins: [&str; 3]) -> Result<Column<Vec3>> {
+        let [a, b, c] = pins;
+        let (x, y, z) = (self.number_column(n, a)?, self.number_column(n, b)?, self.number_column(n, c)?);
         if let (Column::Scalar(x), Column::Scalar(y), Column::Scalar(z)) = (&x, &y, &z) {
-            return Ok(PinValue::Vec3(Vec3::new(*x, *y, *z)));
+            return Ok(Column::Scalar(Vec3::new(*x, *y, *z)));
         }
         let count = longest([x.len(), y.len(), z.len()]);
         let points = (0..count).map(|i| {
             Some(Vec3::new(x.item(i)?, y.item(i)?, z.item(i)?))
-        }).collect::<Option<Vec<_>>>().ok_or_else(|| bad(&n.id, "invalid point matching"))?;
-        Ok(PinValue::Vec3List(points))
+        }).collect::<Option<Vec<_>>>().ok_or_else(|| bad(&n.id, "invalid XYZ matching"))?;
+        Ok(Column::List(points))
+    }
+
+    fn matched_point(&mut self, n: &NodeInstance) -> Result<PinValue> {
+        Ok(match self.xyz_columns(n, ["x", "y", "z"])? {
+            Column::Scalar(p) => PinValue::Vec3(p),
+            Column::List(points) => PinValue::Vec3List(points),
+        })
+    }
+
+    fn scale_factors(&mut self, n: &NodeInstance) -> Result<Column<Vec3>> {
+        let value = self.input_value(n, "factor")?;
+        let uniform = |f| Vec3::new(f, f, f);
+        if let Some(factor) = number(&value) {
+            return Ok(Column::Scalar(uniform(factor)));
+        }
+        match value {
+            PinValue::FloatList(values)
+                if values.len() <= MAX_LIST_COUNT as usize && values.iter().all(|v| v.is_finite()) =>
+            {
+                Ok(Column::List(values.into_iter().map(uniform).collect()))
+            }
+            PinValue::Vec3(factor) if finite_point(factor) => Ok(Column::Scalar(factor)),
+            PinValue::Vec3List(factors)
+                if factors.len() <= MAX_LIST_COUNT as usize && factors.iter().all(|p| finite_point(*p)) =>
+            {
+                Ok(Column::List(factors))
+            }
+            _ => Err(bad(&n.id, "expected finite scalar or XYZ scale factors")),
+        }
+    }
+
+    fn rotate_scale(&mut self, n: &NodeInstance) -> Result<RotateScale> {
+        Ok(match n.kind.as_str() {
+            "transform.rotate_z" => RotateScale::Rotate {
+                pivot: self.point_column(n, "center")?,
+                axis: Column::Scalar(Vec3::unit_z()),
+                degrees: self.number_column(n, "angle_deg")?,
+            },
+            "transform.rotate_axis" => RotateScale::Rotate {
+                pivot: self.point_column(n, "origin")?,
+                axis: self.point_column(n, "axis")?,
+                degrees: self.number_column(n, "angle_deg")?,
+            },
+            "transform.scale" => RotateScale::Scale {
+                pivot: self.point_column(n, "center")?,
+                factors: self.scale_factors(n)?,
+            },
+            "transform.scale_xyz" => RotateScale::Scale {
+                pivot: self.point_column(n, "center")?,
+                factors: self.xyz_columns(n, ["sx", "sy", "sz"])?,
+            },
+            _ => return Err(bad(&n.id, "expected Rotate or Scale")),
+        })
     }
 
     fn numeric_source(&mut self, id: &str) -> Result<()> {
@@ -816,6 +870,60 @@ fn sphere_items(r: &mut Resolution<'_>, node: &str, port: &str) -> Result<Option
     }))
 }
 
+enum RotateScale {
+    Rotate {
+        pivot: Column<Vec3>,
+        axis: Column<Vec3>,
+        degrees: Column<f64>,
+    },
+    Scale {
+        pivot: Column<Vec3>,
+        factors: Column<Vec3>,
+    },
+}
+
+impl RotateScale {
+    fn is_list(&self) -> bool {
+        match self {
+            Self::Rotate { pivot, axis, degrees } => pivot.is_list() || axis.is_list() || degrees.is_list(),
+            Self::Scale { pivot, factors } => pivot.is_list() || factors.is_list(),
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Rotate { pivot, axis, degrees } => longest([pivot.len(), axis.len(), degrees.len()]),
+            Self::Scale { pivot, factors } => longest([pivot.len(), factors.len()]),
+        }
+    }
+
+    fn apply(&self, node: &str, i: usize, body: &BrepBodyV2) -> Result<BrepBodyV2> {
+        const TOL: f64 = 1e-9;
+        let missing = || bad(node, "missing matched transform input");
+        match self {
+            Self::Rotate { pivot, axis, degrees } => {
+                let angle = degrees.item(i).ok_or_else(missing)?;
+                // Preserve the existing exact quarter/full-turn path in range.
+                // Extra complete revolutions do not change an authored rotation.
+                let angle = if angle.abs() > 360. { angle % 360. } else { angle };
+                Ok(tomo_nurbs::brep::v2::transform::rotate_body(
+                    body,
+                    pivot.item(i).ok_or_else(missing)?,
+                    axis.item(i).ok_or_else(missing)?,
+                    angle.to_radians(),
+                    TOL,
+                )?.body)
+            }
+            Self::Scale { pivot, factors } => scale_in_world(
+                body,
+                pivot.item(i).ok_or_else(missing)?,
+                factors.item(i).ok_or_else(missing)?,
+                TOL,
+            ),
+        }
+    }
+}
+
 /// A native geometry pin is either a scalar (the existing resolver), or one
 /// ordered branch. Shapes are matched before evaluating or assigning IDs.
 enum MatchedGeometry {
@@ -824,6 +932,11 @@ enum MatchedGeometry {
         node: NodeInstance,
         source: Option<Box<MatchedGeometry>>,
         offsets: Column<Vec3>,
+    },
+    RotateScale {
+        node: NodeInstance,
+        source: Option<Box<MatchedGeometry>>,
+        transform: RotateScale,
     },
 }
 
@@ -834,6 +947,20 @@ impl MatchedGeometry {
             Self::Move { source, offsets, .. } => {
                 longest([source.as_deref().map_or(1, Self::len), offsets.len()])
             }
+            Self::RotateScale { source, transform, .. } => {
+                longest([source.as_deref().map_or(1, Self::len), transform.len()])
+            }
+        }
+    }
+
+    fn operand(r: &mut Resolution<'_>, node: &NodeInstance, source: Option<&Self>, item: usize, id: &BodyId)
+        -> Result<BrepBodyV2>
+    {
+        if let Some(source) = source {
+            let last = source.len().checked_sub(1).ok_or_else(|| bad(&node.id, "missing matched geometry"))?;
+            source.body(r, item.min(last), id.clone())
+        } else {
+            r.operand_body(node, "geometry")
         }
     }
 
@@ -842,18 +969,29 @@ impl MatchedGeometry {
             Self::Sphere(sphere) => sphere.body(item, id),
             Self::Move { node, source, offsets } => {
                 let offset = offsets.item(item).ok_or_else(|| bad(&node.id, "missing Move offset"))?;
-                let body = if let Some(source) = source {
-                    let last = source.len().checked_sub(1).ok_or_else(|| bad(&node.id, "missing Move geometry"))?;
-                    source.body(r, item.min(last), id.clone())?
-                } else {
-                    r.operand_body(node, "geometry")?
-                };
+                let body = Self::operand(r, node, source.as_deref(), item, &id)?;
                 let mut moved = body.moved_in_world(offset)?;
                 moved.id = id;
                 Ok(moved)
             }
+            Self::RotateScale { node, source, transform } => {
+                let body = Self::operand(r, node, source.as_deref(), item, &id)?;
+                let mut after = transform.apply(&node.id, item, &body)?;
+                after.id = id;
+                Ok(after)
+            }
         }
     }
+}
+
+fn matched_operand(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Option<Box<MatchedGeometry>>> {
+    let (upstream, port) = r.geometry_input_source(n, "geometry")?;
+    if r.geometry_path.len() >= 32 || !r.geometry_path.insert(n.id.clone()) {
+        return Err(bad(&n.id, "cyclic or over-budget geometry graph"));
+    }
+    let source = matched_geometry(r, &upstream, &port);
+    r.geometry_path.remove(&n.id);
+    Ok(source?.map(Box::new))
 }
 
 fn matched_geometry(r: &mut Resolution<'_>, node: &str, port: &str) -> Result<Option<MatchedGeometry>> {
@@ -865,14 +1003,15 @@ fn matched_geometry(r: &mut Resolution<'_>, node: &str, port: &str) -> Result<Op
         "solid.sphere" => Ok(sphere_items(r, node, port)?.filter(SphereItems::list).map(MatchedGeometry::Sphere)),
         "transform.move" => {
             let offsets = r.point_column(&n, "offset")?;
-            let (upstream, upstream_port) = r.geometry_input_source(&n, "geometry")?;
-            if r.geometry_path.len() >= 32 || !r.geometry_path.insert(node.into()) {
-                return Err(bad(node, "cyclic or over-budget geometry graph"));
-            }
-            let source = matched_geometry(r, &upstream, &upstream_port);
-            r.geometry_path.remove(node);
-            let source = source?.map(Box::new);
+            let source = matched_operand(r, &n)?;
             Ok((source.is_some() || offsets.is_list()).then_some(MatchedGeometry::Move { node: n, source, offsets }))
+        }
+        "transform.rotate_z" | "transform.rotate_axis" | "transform.scale" | "transform.scale_xyz" => {
+            let transform = r.rotate_scale(&n)?;
+            let source = matched_operand(r, &n)?;
+            Ok((source.is_some() || transform.is_list()).then_some(MatchedGeometry::RotateScale {
+                node: n, source, transform,
+            }))
         }
         _ => Ok(None),
     }
@@ -1442,6 +1581,61 @@ fn local_axes(body: &BrepBodyV2) -> Result<[(usize, f64); 3]> {
     Ok([axis(f.x_axis)?, axis(f.y_axis)?, axis(f.normal)?])
 }
 
+fn scale_in_world(body: &BrepBodyV2, pivot: Vec3, factors: Vec3, tol: f64) -> Result<BrepBodyV2> {
+    use tomo_nurbs::brep::v2::transform::{affine_scale_body, scale_3d};
+    if factors == Vec3::new(1., 1., 1.) {
+        return Ok(body.clone());
+    }
+    let frame = body.placement.frame();
+    let d = components(factors);
+    let c = components(pivot);
+    let o = components(frame.origin);
+    // Keep the original precisely representable planar path byte-for-byte.
+    let exact = || -> Result<BrepBodyV2> {
+        let [(i, si), (j, sj), (k, sk)] = local_axes(body)?;
+        Ok(scale_3d(
+            body,
+            Vec3::new(si * exact_sub(c[i], o[i])?, sj * exact_sub(c[j], o[j])?, sk * exact_sub(c[k], o[k])?),
+            Vec3::new(d[i], d[j], d[k]),
+            tol,
+        )?.body)
+    };
+    if let Ok(after) = exact() {
+        return Ok(after);
+    }
+
+    // If world p = o + R*x, a world diagonal scale D about c is
+    // p' = c + D*(o-c) + R*(R^-1*D*R)*x. Keep deformation local and
+    // move its placement origin, rather than subtracting c at every pole.
+    let axes = [frame.x_axis, frame.y_axis, frame.normal];
+    let scale = |p: Vec3| Vec3::new(d[0] * p.x, d[1] * p.y, d[2] * p.z);
+    let linear = if d[0] == d[1] && d[1] == d[2] {
+        [[d[0], 0., 0.], [0., d[1], 0.], [0., 0., d[2]]]
+    } else {
+        let det = axes[0].dot(axes[1].cross(axes[2]));
+        let inverse = [axes[1].cross(axes[2]), axes[2].cross(axes[0]), axes[0].cross(axes[1])];
+        inverse.map(|row| axes.map(|col| (row * (1. / det)).dot(scale(col))))
+    };
+    let coordinate = |i: usize| {
+        if d[i] == 1. {
+            return o[i];
+        }
+        let delta = o[i] - c[i];
+        let b = delta - o[i];
+        let residual = (o[i] - (delta - b)) + (-c[i] - b);
+        // Retain the low part of the world displacement instead of
+        // requiring the user's pivot to be a dyadic local grid point.
+        d[i].mul_add(residual, d[i].mul_add(delta, c[i]))
+    };
+    let mut after = affine_scale_body(body, Vec3::zero(), linear, tol)?.body;
+    after.placement = RigidPlacement::try_from(Plane {
+        origin: Vec3::new(coordinate(0), coordinate(1), coordinate(2)),
+        ..frame
+    }).map_err(BrepV2Error::from)?;
+    validate::validate(&after, tol)?;
+    Ok(after)
+}
+
 impl Resolution<'_> {
     /// Front is the positive world-normal halfspace. The kernel accepts
     /// a local cut frame, so map both the origin and normal into the source
@@ -1629,78 +1823,38 @@ impl Resolution<'_> {
             }
             "transform.move" => self.operand_body(n, "geometry")?
                 .moved_in_world(self.point(n, "offset")?)?,
-            "transform.rotate_z"
-            | "transform.rotate_axis"
-            | "transform.scale"
-            | "transform.scale_xyz"
-            | "transform.mirror" => {
-                let b = self.operand_body(n, "geometry")?;
-                let t = 1e-9;
-                match n.kind.as_str() {
-                    "transform.rotate_z" => transform::rotate_body(
-                        &b,
-                        self.point(n, "center")?,
-                        Vec3::unit_z(),
-                        self.finite_scalar(n, "angle_deg")?.to_radians(),
-                        t,
-                    )?,
-                    "transform.rotate_axis" => transform::rotate_body(
-                        &b,
-                        self.point(n, "origin")?,
-                        self.point(n, "axis")?,
-                        self.finite_scalar(n, "angle_deg")?.to_radians(),
-                        t,
-                    )?,
-                    "transform.mirror" => {
-                        let (w, _) = cardinal(self.point(n, "normal")?).ok_or_else(|| {
-                            unsupported_op(
-                                "blueprint_mirror",
-                                "expected cardinal mirror plane in world coordinates",
-                            )
-                        })?;
-                        let axes = local_axes(&b)?;
-                        let local = axes
-                            .iter()
-                            .position(|(i, _)| *i == w)
-                            .ok_or_else(|| bad(&n.id, "invalid local axes"))?;
-                        let local_coord = axes[local].1
-                            * exact_sub(
-                                components(self.point(n, "origin")?)[w],
-                                components(b.placement.frame().origin)[w],
-                            )?;
-                        transform::mirror_body(
-                            &b,
-                            [TransformAxis::X, TransformAxis::Y, TransformAxis::Z][local],
-                            local_coord,
-                            t,
-                        )?
-                    }
-                    _ => {
-                        let factors = components(if n.kind == "transform.scale" {
-                            self.point(n, "factor")?
-                        } else {
-                            Vec3::new(
-                                self.finite_scalar(n, "sx")?,
-                                self.finite_scalar(n, "sy")?,
-                                self.finite_scalar(n, "sz")?,
-                            )
-                        });
-                        let pivot = components(self.point(n, "center")?);
-                        let o = components(b.placement.frame().origin);
-                        let [(i, si), (j, sj), (k, sk)] = local_axes(&b)?;
-                        transform::scale_3d(
-                            &b,
-                            Vec3::new(
-                                si * exact_sub(pivot[i], o[i])?,
-                                sj * exact_sub(pivot[j], o[j])?,
-                                sk * exact_sub(pivot[k], o[k])?,
-                            ),
-                            Vec3::new(factors[i], factors[j], factors[k]),
-                            t,
-                        )?
-                    }
+            "transform.rotate_z" | "transform.rotate_axis" | "transform.scale" | "transform.scale_xyz" => {
+                let args = self.rotate_scale(n)?;
+                if args.is_list() {
+                    return Err(bad(&n.id, "matched transform needs its complete geometry branch"));
                 }
-                .body
+                let body = self.operand_body(n, "geometry")?;
+                args.apply(&n.id, 0, &body)?
+            }
+            "transform.mirror" => {
+                let b = self.operand_body(n, "geometry")?;
+                let (w, _) = cardinal(self.point(n, "normal")?).ok_or_else(|| {
+                    unsupported_op(
+                        "blueprint_mirror",
+                        "expected cardinal mirror plane in world coordinates",
+                    )
+                })?;
+                let axes = local_axes(&b)?;
+                let local = axes
+                    .iter()
+                    .position(|(i, _)| *i == w)
+                    .ok_or_else(|| bad(&n.id, "invalid local axes"))?;
+                let local_coord = axes[local].1
+                    * exact_sub(
+                        components(self.point(n, "origin")?)[w],
+                        components(b.placement.frame().origin)[w],
+                    )?;
+                transform::mirror_body(
+                    &b,
+                    [TransformAxis::X, TransformAxis::Y, TransformAxis::Z][local],
+                    local_coord,
+                    1e-9,
+                )?.body
             }
             "transform.orient"=>{
                 let b=self.operand_body(n,"geometry")?;
