@@ -279,7 +279,7 @@ fn inside(p: Uv, r: &[Uv]) -> bool {
 }
 // Returns signed area; subtract a nearby origin before summing, including
 // when a face uses large UV offsets. No derived mesh participates.
-fn region(rings: &[Vec<Uv>], orientation: Orientation, t: f64) -> Option<f64> {
+pub(super) fn region(rings: &[Vec<Uv>], orientation: Orientation, t: f64) -> Option<f64> {
     let mut total = 0.;
     for (i, r) in rings.iter().enumerate() {
         if r.len() < 3 {
