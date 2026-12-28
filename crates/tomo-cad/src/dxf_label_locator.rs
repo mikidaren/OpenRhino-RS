@@ -30,8 +30,121 @@ pub struct DxfLabelLocator {
     pub source_local_anchor_xyz: Option<[f64; 3]>,
     pub source_world_anchor_xyz: Option<[f64; 3]>,
     pub nominal_world_anchor_metres: Option<[f64; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direction_evidence: Option<LabelDirectionEvidence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dimension_evidence: Option<DimensionSourceEvidence>,
     pub locator_state: &'static str,
     pub expansion_state: Option<&'static str>,
+}
+
+/// Authored direction only, not a glyph box, measured distance or semantic axis.
+#[derive(Debug, Clone, Serialize)]
+pub struct LabelDirectionEvidence {
+    pub raw_group50_values: Vec<f64>,
+    pub source_direction_basis: &'static str,
+    pub world_text_or_baseline_direction: Option<[f64; 3]>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DimensionSourceEvidence {
+    pub raw_type_flags: Option<usize>,
+    pub subtype: Option<usize>,
+    pub source_definition_point_10: Option<[f64; 3]>,
+    pub source_extension_point_13: Option<[f64; 3]>,
+    pub source_extension_point_14: Option<[f64; 3]>,
+    pub world_definition_point_10: Option<[f64; 3]>,
+    pub world_extension_point_13: Option<[f64; 3]>,
+    pub world_extension_point_14: Option<[f64; 3]>,
+    pub raw_group50_values: Vec<f64>,
+    pub raw_text_rotation_group53: Option<f64>,
+    pub world_dimension_line_direction: Option<[f64; 3]>,
+    pub direction_basis: &'static str,
+    pub measurement_verified: bool,
+}
+
+fn raw_angles(fields: &[Field]) -> Vec<f64> {
+    fields.iter().filter(|p| p.0 == 50)
+        .filter_map(|p| number(&p.1, 50).ok()).collect()
+}
+fn subclass<'a>(fields: &'a [Field], name: &str) -> Option<&'a [Field]> {
+    let start=fields.iter().position(|f| f.0==100 && f.1==name)? + 1;
+    let end=fields.iter().enumerate().skip(start)
+        .find(|(_,f)| f.0==100 || f.0==101).map_or(fields.len(), |(i,_)|i);
+    Some(&fields[start..end])
+}
+fn ocs_direction(fields: &[Field], angle: f64) -> Option<Vec3> {
+    let pose=Pose::insert(oriented_normal(fields).ok()?, Vec3::zero(), Vec3::zero(),
+                         Vec3::new(1., 1., 1.), angle).ok()?;
+    Some(pose.direction(Vec3::unit_x()))
+}
+fn world_direction(parent: Pose, direction: Option<Vec3>) -> Option<[f64; 3]> {
+    direction.and_then(|v| normalized(parent.direction(v))).map(components)
+}
+fn label_direction(kind: &str, f: &[Field], anchors: &[Field], parent: Pose)
+    -> Option<LabelDirectionEvidence>
+{
+    let (basis, direction) = match kind {
+        "TEXT" | "ATTRIB" | "ATTDEF" => {
+            let text = subclass(f,"AcDbText").unwrap_or(f);
+            let justification = integer(anchors,72,Some(0)).ok();
+            if matches!(justification, Some(3 | 5)) {
+                let v=point(anchors,10).ok().zip(point(anchors,11).ok()).map(|(a,b)| b-a)
+                    .and_then(|p| {
+                        let pose=Pose::insert(oriented_normal(anchors).ok()?,Vec3::zero(),Vec3::zero(),Vec3::new(1.,1.,1.),0.).ok()?;
+                        Some(pose.direction(p))
+                    });
+                ("aligned_or_fit_authored_points",v)
+            } else {
+                let angle=optional(text,50,0.).ok();
+                ("text_ocs_group50_or_dxf_default", angle.and_then(|a|ocs_direction(anchors,a)))
+            }
+        }
+        "MTEXT" => {
+            // Group 50 can also encode column data. A direction vector is
+            // reliable when no later group 50 can override it. Otherwise
+            // retain raw inputs and leave the baseline unknown.
+            let last_vector=f.iter().rposition(|p| p.0==11);
+            let last_angle=f.iter().rposition(|p| p.0==50);
+            if last_vector.is_some() && (last_angle.is_none() || last_vector>last_angle) {
+                ("mtext_authored_wcs_group11",point(f,11).ok())
+            } else {
+                ("mtext_direction_unresolved",None)
+            }
+        }
+        _ => return None,
+    };
+    Some(LabelDirectionEvidence {
+        raw_group50_values:raw_angles(f),
+        source_direction_basis:basis,
+        world_text_or_baseline_direction:world_direction(parent,direction),
+    })
+}
+fn dimension_direction(f: &[Field], parent: Pose) -> DimensionSourceEvidence {
+    // Group 70 of AcDbDimension, not a similarly numbered subtype field.
+    let common=subclass(f,"AcDbDimension").unwrap_or(f);
+    let flags=integer(common,70,None).ok();
+    let subtype=flags.map(|v|v&15);
+    let (p10,p13,p14)=(point(f,10).ok(),point(f,13).ok(),point(f,14).ok());
+    let (basis,direction)=match subtype {
+        Some(1) => ("aligned_wcs_extension_definition_points",p13.zip(p14).map(|(a,b)|b-a)),
+        Some(0) => ("rotated_linear_ocs_group50_or_dxf_default",optional(f,50,0.).ok().and_then(|v|ocs_direction(f,v))),
+        _ => ("dimension_line_direction_unresolved_for_subtype",None)
+    };
+    let world=|p:Option<Vec3>|p.and_then(|v|parent.point(v).ok()).map(components);
+    DimensionSourceEvidence {
+        raw_type_flags:flags,subtype,
+        source_definition_point_10:p10.map(components),
+        source_extension_point_13:p13.map(components),
+        source_extension_point_14:p14.map(components),
+        world_definition_point_10:world(p10),
+        world_extension_point_13:world(p13),
+        world_extension_point_14:world(p14),
+        raw_group50_values:raw_angles(f),
+        raw_text_rotation_group53:real(common,53).ok(),
+        world_dimension_line_direction:world_direction(parent,direction),
+        direction_basis:basis,measurement_verified:false,
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -237,6 +350,8 @@ impl LocatorReader<'_, '_> {
                 let metric = p.map(|x| x * s);
                 metric.iter().all(|x| x.is_finite()).then_some(metric)
             }),
+            direction_evidence: label_direction(kind, f, anchor_fields, parent),
+            dimension_evidence: (kind == "DIMENSION").then(|| dimension_direction(f,parent)),
             locator_state: if world.is_some() {
                 "located_authored_insertion_alignment_or_definition_point"
             } else {
@@ -523,6 +638,30 @@ mod tests {
                 .and_then(|mut f| f.write_all(DRAWING.as_bytes()))
                 .unwrap();
         }
+    }
+    #[test]
+    fn native_nested_label_and_dimension_directions_are_source_bound() {
+        let drawing=DRAWING.replace("0\nENDBLK\n5\n12",concat!(
+            "0\nDIMENSION\n5\n13\n8\n0\n70\n33\n10\n10\n20\n20\n30\n0\n13\n10\n23\n20\n33\n0\n14\n14\n24\n20\n34\n0\n",
+            "0\nDIMENSION\n5\n14\n8\n0\n70\n32\n10\n10\n20\n20\n30\n0\n50\n90\n13\n10\n23\n20\n33\n0\n14\n14\n24\n20\n34\n0\n",
+            "0\nMTEXT\n5\n15\n8\n0\n10\n10\n20\n20\n30\n0\n11\n1\n21\n0\n31\n0\n1\nlabel\n",
+            "0\nENDBLK\n5\n12"
+        )).replace("40\n1\n1\n A-1 ","40\n1\n50\n90\n1\n A-1 ");
+        let page=inspect_dxf_label_locators(drawing.as_bytes(),ExactDxfUnitPolicy::RequireInsunits,0,256).unwrap();
+        let find=|handle:&str, root:&str|page.rows.iter().find(|r|r.source.handle.as_deref()==Some(handle)&&r.occurrence_path.first().and_then(|p|p.handle.as_deref())==Some(root)).unwrap();
+        let dim=find("13","30").dimension_evidence.as_ref().unwrap();
+        assert_eq!(dim.world_dimension_line_direction,Some([1.,0.,0.]));
+        assert_eq!(dim.world_extension_point_13,Some([150.,260.,0.]));
+        assert_eq!(dim.world_extension_point_14,Some([154.,260.,0.]));
+        assert!(!dim.measurement_verified);
+        let dim=find("13","40").dimension_evidence.as_ref().unwrap();
+        assert_eq!(dim.world_dimension_line_direction,Some([0.,1.,0.]));
+        assert_eq!(dim.world_extension_point_13,Some([240.,450.,0.]));
+        assert_eq!(dim.world_extension_point_14,Some([240.,454.,0.]));
+        let rotated=find("14","40").dimension_evidence.as_ref().unwrap();
+        assert_eq!(rotated.world_dimension_line_direction,Some([-1.,0.,0.]));
+        assert_eq!(find("11","40").direction_evidence.as_ref().unwrap().world_text_or_baseline_direction,Some([-1.,0.,0.]));
+        assert_eq!(find("15","40").direction_evidence.as_ref().unwrap().world_text_or_baseline_direction,Some([0.,1.,0.]));
     }
     #[test]
     fn attribute_subclass_repeated_default_does_not_hide_inherited_alignment() {
