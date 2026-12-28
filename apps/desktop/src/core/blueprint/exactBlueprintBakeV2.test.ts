@@ -20,6 +20,25 @@ it("uses ordered Rust pin selectors, never a viewport mesh identity",()=>{
   }});
   expect(mint).toHaveBeenCalledTimes(3);
 });
+it("binds all baked pins to one authored layer in the same request",()=>{
+  let sequence=0;
+  const activeLayer={id:"authored-walls",mintObject:()=>`object-${++sequence}`};
+  const r=bake(receipt,receipt,{kind:"all"},lease,(node,port)=>`${node}/${port}`,activeLayer);
+  expect(r).toEqual({kind:"ready",lease,request:{
+    graph,outputs:[{node:"split",port:"outside",body:"split/outside"},
+      {node:"split",port:"inside",body:"split/inside"},
+      {node:"box",port:"geometry",body:"box/geometry"}],
+    layer:{id:"authored-walls",objects:["object-1","object-2","object-3"]},
+  }});
+});
+it("binds only the selected exact port on an authored layer",()=>{
+  const mintObject=vi.fn(()=>"roof-object");
+  const r=bake(receipt,receipt,{kind:"pin",node:"split",port:"inside"},lease,()=>"roof-body",
+    {id:"authored-roof",mintObject});
+  expect(r).toMatchObject({kind:"ready",request:{outputs:[{node:"split",port:"inside",body:"roof-body"}],
+    layer:{id:"authored-roof",objects:["roof-object"]}}});
+  expect(mintObject).toHaveBeenCalledTimes(1);
+});
 it("distinguishes exact ports and refuses stale publications or ambiguous node buttons",()=>{
   expect(bake(receipt,receipt,{kind:"pin",node:"split",port:"inside"},lease,()=> "b")).toMatchObject({
     kind:"ready",request:{outputs:[{node:"split",port:"inside",body:"b"}]},
