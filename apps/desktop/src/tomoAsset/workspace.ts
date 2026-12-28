@@ -1,3 +1,4 @@
+import { relocate, rotateSet } from "./group";
 import { restoreEmission, usedEmission } from "../materials/emission";
 import { textureLibrary } from "../materials/textureLibrary";
 import { responseRevision, restoreResponse } from "../materials/detailSettings";
@@ -65,10 +66,20 @@ export class Workspace {
   mounts = new Map<string, Mount>();
   instances: Instance[] = [];
   private instanceEdits = 0;
-  get editNumber() { return this.instanceEdits + responseRevision(); }
+  get editNumber() {
+    return this.instanceEdits + responseRevision();
+  }
   past: Instance[][] = [];
   future: Instance[][] = [];
-  selected = "";
+  selection = new Set<string>();
+  get selected() {
+    return [...this.selection][this.selection.size - 1] ?? "";
+  }
+  set selected(key: string) {
+    this.selection = new Set(key ? [key] : []);
+  }
+  boxing = false;
+  activeLayer = "";
   focus = "";
   armed = "";
   mounting: import("./mounting").Mounting = "workplane";
@@ -103,7 +114,8 @@ export class Workspace {
     return this.instances.length && graph === empty ? project : graph?.trim() || project || "Untitled";
   }
   get current() {
-    return this.instances.find((i) => i.key === this.selected);
+    const key = this.selected;
+    return this.instances.find((i) => i.key === key);
   }
   get mount() {
     return this.mounts.get(this.focus) ?? defaultMount();
@@ -188,7 +200,8 @@ export class Workspace {
     const item = this.items.get(id)!;
     this.local.delete(id);
     // Undo can bring an instance back into this document without rewriting the library.
-    if ([...this.past, ...this.future].some((list) => list.some((i) => i.id === id))) this.removed.set(id, item);
+    if ([...this.past, ...this.future].some((list) => list.some((i) => i.id === id)))
+      this.removed.set(id, item);
     this.forget(id);
     this.notify();
     try {
@@ -254,6 +267,7 @@ export class Workspace {
     this.cancel();
   }
   cancel() {
+    this.boxing = false;
     this.selected = this.armed = "";
     this.moving = this.copying = false;
     this.notify();
@@ -273,12 +287,15 @@ export class Workspace {
   }
   // Only route consecutive asset edits here. A CAD edit hands history back to the document.
   undoLatest(redo: boolean) {
-    return this.historyRevision === this.documentRevision() && (redo || this.recent > 0) && this.history(redo);
+    return (
+      this.historyRevision === this.documentRevision() && (redo || this.recent > 0) && this.history(redo)
+    );
   }
   history(redo: boolean) {
     const next = (redo ? this.future : this.past).pop();
     if (!next) return false;
-    if (this.historyRevision === this.documentRevision()) this.recent = Math.max(0, this.recent + (redo ? 1 : -1));
+    if (this.historyRevision === this.documentRevision())
+      this.recent = Math.max(0, this.recent + (redo ? 1 : -1));
     (redo ? this.past : this.future).push(this.instances);
     this.instanceEdits++;
     prune(this, new Set(next));
@@ -289,10 +306,25 @@ export class Workspace {
     return true;
   }
   transform(patch: Partial<Instance>, copy: boolean) {
-    if (!copy) return this.edit(patch);
-    const next = { ...this.current!, ...patch, key: crypto.randomUUID() };
-    this.selected = next.key;
-    this.commit([...this.instances, next]);
+    const anchor = this.current!;
+    const move =
+      this.selection.size > 1
+        ? relocate(anchor, { ...anchor, ...patch })
+        : (item: Instance) => ({ ...item, ...patch });
+    if (!copy) {
+      this.commit(this.instances.map((i) => (this.selection.has(i.key) ? move(i) : i)));
+      return;
+    }
+    const copies = new Map<string, Instance>();
+    for (const i of this.instances) {
+      if (this.selection.has(i.key)) copies.set(i.key, { ...move(i), key: crypto.randomUUID() });
+    }
+    this.selection = new Set([...this.selection].map((key) => copies.get(key)!.key));
+    this.commit([...this.instances, ...copies.values()]);
+  }
+  rotate(degrees: number) {
+    if (this.selection.size === 1) this.edit({ angle: this.current!.angle + degrees });
+    else this.commit(rotateSet(this.instances, this.selection, degrees));
   }
   line(count: number, spacing: number) {
     const source = this.current!;
@@ -304,7 +336,7 @@ export class Workspace {
     this.commit([...this.instances, ...copies]);
   }
   edit(patch: Partial<Instance>) {
-    this.commit(this.instances.map((i) => (i.key === this.selected ? { ...i, ...patch } : i)));
+    this.commit(this.instances.map((i) => (this.selection.has(i.key) ? { ...i, ...patch } : i)));
   }
   paint(key: string, zone: number, value: string, all: boolean) {
     const source = this.instances.find((i) => i.key === key)!;
@@ -325,15 +357,28 @@ export class Workspace {
   }
   losesZones(all: boolean) {
     const i = this.current!;
-    return this.instances.some((j) => (all ? j.family === i.family : j === i) && j.id !== this.focus && !!j.zones);
+    return this.instances.some(
+      (j) => (all ? j.family === i.family : this.selection.has(j.key)) && j.id !== this.focus && !!j.zones,
+    );
   }
   swap(all: boolean) {
     const i = this.current!;
     this.manager = false;
-    this.commit(replace(this.instances, i, this.focus, this.mount, all));
+    this.commit(replace(this.instances, i, this.focus, this.mount, all, this.selection));
   }
-  select(key: string) {
-    this.selected = key;
+  select(key: string, extend = false) {
+    this.boxing = false;
+    if (!extend) this.selected = key;
+    else {
+      this.selection = new Set(this.selection);
+      if (!this.selection.delete(key)) this.selection.add(key);
+    }
+    if (this.current) this.focus = this.current.id;
+    this.notify();
+  }
+  selectMany(keys: string[], extend: boolean) {
+    this.boxing = false;
+    this.selection = new Set(extend ? [...this.selection, ...keys] : keys);
     if (this.current) this.focus = this.current.id;
     this.notify();
   }
@@ -342,16 +387,18 @@ export class Workspace {
     switch (cmd.toLowerCase()) {
       case "copy":
       case "move":
+        this.boxing = false;
         this.copying = cmd.toLowerCase() === "copy";
         this.moving = true;
         this.notify();
         break;
       case "rotate":
-        this.edit({ angle: this.current.angle + 15 });
+        this.rotate(15);
         break;
       case "delete":
-        this.commit(this.instances.filter((i) => i.key !== this.selected));
-        this.select("");
+        const keep = this.instances.filter((i) => !this.selection.has(i.key));
+        this.selected = "";
+        this.commit(keep);
         break;
       default:
         return false;

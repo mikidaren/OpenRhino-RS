@@ -39,6 +39,7 @@ export function AssetTools({ w }: Props) {
 function arm(w: Workspace, id: string) {
   w.copying = w.moving = false;
   w.selected = "";
+  w.boxing = false;
   w.armed = w.focus = id;
   w.manager = false;
   w.notify();
@@ -109,7 +110,11 @@ function Grid({ w, manage = false, strip = false }: Props & { manage?: boolean; 
             value={query}
             onChange={(e) => search(e.target.value)}
           />
-          <select aria-label={t("文件夹", "Folder")} value={folder} onChange={(e) => setFolder(e.target.value)}>
+          <select
+            aria-label={t("文件夹", "Folder")}
+            value={folder}
+            onChange={(e) => setFolder(e.target.value)}
+          >
             <option value="">{t("全部文件夹", "All folders")}</option>
             {[...new Set(items.map((i) => i.folder))].map((f) => (
               <option key={f} value={f}>
@@ -135,6 +140,23 @@ function Actions({ w }: Props) {
   const i = w.current;
   return (
     <div className="ta-row">
+      {w.instances.length > 0 && (
+        <button
+          aria-pressed={w.boxing}
+          title={t(
+            "从左向右全选框内，反向交叉选择。Shift 加选",
+            "Drag right to contain, left to cross. Shift adds",
+          )}
+          onClick={() => {
+            w.moving = w.copying = false;
+            w.armed = "";
+            w.boxing = !w.boxing;
+            w.notify();
+          }}
+        >
+          {t("框选", "Box select")}
+        </button>
+      )}
       {w.instances.length > 0 && <button onClick={() => w.fit?.()}>{t("聚焦", "Fit")}</button>}
       <button
         title={t("撤销资产操作", "Undo asset edit")}
@@ -152,6 +174,14 @@ function Actions({ w }: Props) {
       </button>
       {i && (
         <>
+          {w.selection.size > 1 && (
+            <strong>
+              {t("已选", "Selected")} · {w.selection.size}
+            </strong>
+          )}
+          <button onClick={() => w.edit({ layer: w.activeLayer })}>
+            {t("移至当前层", "To active layer")}
+          </button>
           <button aria-pressed={w.moving && !w.copying} onClick={() => w.command("move")}>
             {t("移动 M", "Move M")}
           </button>
@@ -161,7 +191,7 @@ function Actions({ w }: Props) {
           <button onClick={() => w.command("rotate")}>{t("旋转 15°", "Rotate 15°")}</button>
           <input
             type="color"
-            title={t("单件颜色", "Instance color")}
+            title={t("所选颜色", "Selection color")}
             value={i.color ?? "#cccccc"}
             onChange={(e) => w.edit({ color: e.target.value, finish: undefined })}
           />
@@ -305,7 +335,9 @@ function LinearArray({ w }: Props) {
           }
         />
       </label>
-      <button title={t("沿所选资产的局部 X 轴排列，包含原件", "Along the local X axis, including the original")}>
+      <button
+        title={t("沿所选资产的局部 X 轴排列，包含原件", "Along the local X axis, including the original")}
+      >
         {t("等距排列", "Linear array")}
       </button>
     </form>
@@ -389,7 +421,11 @@ function Details({ w, item }: Props & { item: Item }) {
           <div className="ta-row">
             <button onClick={() => mount(defaultMount())}>{t("重置", "Reset")}</button>
             <button className="ta-primary" onClick={() => arm(w, item.id)}>
-              {t("放到工作平面", "Place on workplane")}
+              {w.mounting === "workplane"
+                ? t("放到工作平面", "Place on workplane")
+                : w.mounting === "surface"
+                  ? t("贴合表面", "Align to face")
+                  : t("保持竖直", "Keep upright")}
             </button>
           </div>
           {i && (
@@ -398,22 +434,37 @@ function Details({ w, item }: Props & { item: Item }) {
               <strong>
                 {t("已选", "Selected")} · {label(w.items.get(i.id)?.name ?? "")}
               </strong>
-              <FinishEditor key={i.key} w={w} instance={i.key} zh={zh} />
-              <div className="ta-row">
-                <Numeric name={t("旋转 °", "Rotation °")} value={i.angle} apply={(angle) => w.edit({ angle })} />
+              {w.selection.size > 1 ? (
                 <Numeric
-                  name={t("缩放", "Scale")}
-                  min={0.001}
-                  value={i.scale}
-                  apply={(scale) => w.edit({ scale })}
+                  key={w.editNumber}
+                  name={t("整组旋转 °", "Rotate group °")}
+                  value={0}
+                  apply={(degrees) => w.rotate(degrees)}
                 />
-              </div>
-              {i.stretch && (
-                <button onClick={() => w.edit({ stretch: undefined })}>
-                  {t("重置轴向缩放", "Reset axis scale")}
-                </button>
+              ) : (
+                <>
+                  <FinishEditor key={i.key} w={w} instance={i.key} zh={zh} />
+                  <div className="ta-row">
+                    <Numeric
+                      name={t("旋转 °", "Rotation °")}
+                      value={i.angle}
+                      apply={(angle) => w.edit({ angle })}
+                    />
+                    <Numeric
+                      name={t("缩放", "Scale")}
+                      min={0.001}
+                      value={i.scale}
+                      apply={(scale) => w.edit({ scale })}
+                    />
+                  </div>
+                  {i.stretch && (
+                    <button onClick={() => w.edit({ stretch: undefined })}>
+                      {t("重置轴向缩放", "Reset axis scale")}
+                    </button>
+                  )}
+                  <LinearArray w={w} />
+                </>
               )}
-              <LinearArray w={w} />
               {pending !== undefined && (
                 <div className="ta-notice" role="alert">
                   {t(
@@ -431,13 +482,21 @@ function Details({ w, item }: Props & { item: Item }) {
                 </div>
               )}
               <div className="ta-row">
-                <button disabled={i.family !== i.id} onClick={() => w.edit({ family: crypto.randomUUID() })}>
-                  {t("设为独立", "Make unique")}
-                </button>
+                {w.selection.size === 1 && (
+                  <button
+                    disabled={i.family !== i.id}
+                    onClick={() => w.edit({ family: crypto.randomUUID() })}
+                  >
+                    {t("设为独立", "Make unique")}
+                  </button>
+                )}
                 <button onClick={() => ask(false)}>{t("替换选中", "Replace selected")}</button>
-                <button onClick={() => ask(true)}>
-                  {t("替换同款", "Replace family")} ({w.instances.filter((j) => j.family === i.family).length})
-                </button>
+                {w.selection.size === 1 && (
+                  <button onClick={() => ask(true)}>
+                    {t("替换同款", "Replace family")} (
+                    {w.instances.filter((j) => j.family === i.family).length})
+                  </button>
+                )}
               </div>
             </>
           )}
@@ -491,7 +550,10 @@ function Capture({ w, capture }: Props & { capture: (name: string) => Promise<Fi
     </form>
   );
 }
-export function AssetDialog({ zh, ...props }: Props & { zh: boolean; capture: (name: string) => Promise<File> }) {
+export function AssetDialog({
+  zh,
+  ...props
+}: Props & { zh: boolean; capture: (name: string) => Promise<File> }) {
   return (
     <AssetZh.Provider value={zh}>
       <Dialog {...props} />
