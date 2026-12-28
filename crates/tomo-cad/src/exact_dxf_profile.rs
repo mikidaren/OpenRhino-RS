@@ -67,6 +67,10 @@ pub struct SourceDisposition {
     pub legacy_polyline_evidence: Option<LegacyPolylineSourceEvidence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub legacy_polyline_evidence_unavailable: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hatch_line_loop_evidence: Option<Vec<HatchLineLoopSourceEvidence>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hatch_line_loop_evidence_unavailable: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ExactDxfProfileCurve {
@@ -134,6 +138,25 @@ pub struct LegacyPolylineSourceEvidence {
     pub unused_open_terminal_bulge:Option<f64>,
     pub building_component_boundary_verified:bool,
     pub solid_3d_verified:bool,
+}
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct HatchLineLoopSourceEvidence {
+    pub source_boundary_flags:usize,
+    pub raw_edges:Vec<RawHatchLineEdge>,
+    pub zero_length_edge_count:usize,
+    /// Consecutive nondegenerate line end -> next start, in raw source units.
+    pub source_gap_lengths:Vec<f64>,
+    pub max_source_gap:f64,
+    pub max_world_gap_metres:f64,
+    pub nominal_start_vertex_signed_area_source_units2:f64,
+    pub closed_exact_source_ring:bool,
+    /// Advisory only, never repaired. A caller can compare the actual maxima
+    /// with its own project tolerance rather than use this default.
+    pub nominal_candidate_source_tolerance:f64,
+    pub nominal_candidate_world_tolerance_metres:f64,
+    pub nominal_closed_candidate:bool,
+    pub world_line_edges:Vec<ExactDxfProfileCurve>,
+    pub fill_boundary_verified:bool,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ExactDxfProfileReport {
@@ -435,6 +458,35 @@ fn legacy_polyline_source_evidence(
         world_centerline_metres,unused_open_terminal_bulge,building_component_boundary_verified:false,solid_3d_verified:false,
     })
 }
+fn hatch_line_loop_source_evidence(f:&[Field],scale:f64,parent:Pose,source_record:usize)->R<Vec<HatchLineLoopSourceEvidence>>{
+    super::paths::hatch_line_source_paths(f,scale)?.into_iter().enumerate().map(|(index,p)|{
+        let world_line_edges=p.segments.into_iter().enumerate().map(|(segment,c)|{
+            let c=parent.curve(c)?;
+            Ok(ExactDxfProfileCurve{source_record,segment,boundary:Some((index,p.flags)),curve:c.curve,domain:c.domain})
+        }).collect::<R<Vec<_>>>()?;
+        let max_source_gap=p.source_gap_lengths.iter().copied().fold(0.,f64::max);
+        let mut max_world_gap_metres=0f64;
+        for (a,b) in world_line_edges.iter().zip(world_line_edges.iter().cycle().skip(1)){
+            let (Curve3D::Line{end,..},Curve3D::Line{start,..})=(&a.curve,&b.curve) else {
+                return Err(invalid("non-line transformed HATCH edge"));
+            };
+            max_world_gap_metres=max_world_gap_metres.max(vector_length(*end-*start));
+        }
+        let area_nonzero=world_line_edges.len()>=3 && p.nominal_start_vertex_signed_area_source_units2!=0.;
+        let source_tolerance=1e-6;
+        let world_tolerance=1e-9;
+        let closed_exact_source_ring=area_nonzero && max_source_gap==0.;
+        let nominal_closed_candidate=area_nonzero && max_source_gap<=source_tolerance && max_world_gap_metres<=world_tolerance;
+        Ok(HatchLineLoopSourceEvidence{
+            source_boundary_flags:p.flags,raw_edges:p.raw_edges,zero_length_edge_count:p.zero_length_edge_count,
+            source_gap_lengths:p.source_gap_lengths,max_source_gap,max_world_gap_metres,
+            nominal_start_vertex_signed_area_source_units2:p.nominal_start_vertex_signed_area_source_units2,
+            closed_exact_source_ring,nominal_candidate_source_tolerance:source_tolerance,
+            nominal_candidate_world_tolerance_metres:world_tolerance,nominal_closed_candidate,
+            world_line_edges,fill_boundary_verified:false,
+        })
+    }).collect()
+}
 fn source_block_record_handles(rows:&[TextPair<'_>])->BTreeSet<String>{
     // Only actual, unique BLOCK_RECORD table handles qualify; an unreadable
     // table supplies no permission to admit an alternate owner.
@@ -517,6 +569,8 @@ impl Reader<'_, '_> {
             solid_fill_evidence_unavailable: None,
             legacy_polyline_evidence: None,
             legacy_polyline_evidence_unavailable: None,
+            hatch_line_loop_evidence: None,
+            hatch_line_loop_evidence_unavailable: None,
         };
         if let Ok(f) = &f {
             entry.handle = scalar(f, 5).ok().flatten().map(str::to_string);
@@ -668,6 +722,13 @@ impl Reader<'_, '_> {
                     match evidence {
                         Ok(v)=>self.report.source_records[i].wide_polyline_evidence=Some(v),
                         Err(e)=>self.report.source_records[i].wide_polyline_evidence_unavailable=Some(e.to_string()),
+                    }
+                }
+                if kind=="HATCH" && source_lines.is_some() && matches!(&e,
+                    ExactCurveError::InvalidGeometry("disconnected HATCH edge loop"|"collapsed or nonfinite line"|"degenerate linear HATCH ring"|"zero signed area for linear HATCH ring")) {
+                    match hatch_line_loop_source_evidence(&f,self.scale,parent,i+1){
+                        Ok(v)=>self.report.source_records[i].hatch_line_loop_evidence=Some(v),
+                        Err(e)=>self.report.source_records[i].hatch_line_loop_evidence_unavailable=Some(e.to_string()),
                     }
                 }
                 if kind=="SOLID" {
@@ -876,6 +937,29 @@ pub fn read_exact_dxf_geometry(
         ));
     }
     Ok(r)
+}
+
+#[cfg(test)]
+mod hatch_line_source_tests {
+    use super::*;
+    #[test]
+    fn genuine_ring_zero_span_and_open_gap_remain_distinct() {
+        let input="0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nHATCH\n5\n1\n8\n0\n10\n0\n20\n0\n30\n0\n91\n3\n92\n1\n93\n4\n72\n1\n10\n0\n20\n0\n11\n100\n21\n0\n72\n1\n10\n100\n20\n0\n11\n100\n21\n0\n72\n1\n10\n100\n20\n0\n11\n100\n21\n100\n72\n1\n10\n100\n20\n100\n11\n0\n21\n0\n97\n0\n92\n1\n93\n3\n72\n1\n10\n0.0000001\n20\n0\n11\n100\n21\n0\n72\n1\n10\n100\n20\n0\n11\n100\n21\n100\n72\n1\n10\n100\n20\n100\n11\n0\n21\n0\n97\n0\n92\n1\n93\n3\n72\n1\n10\n1\n20\n0\n11\n100\n21\n0\n72\n1\n10\n100\n20\n0\n11\n100\n21\n100\n72\n1\n10\n100\n20\n100\n11\n0\n21\n0\n97\n0\n0\nENDSEC\n0\nEOF\n";
+        let report=inspect_exact_dxf_source_occurrences(input.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).unwrap();
+        let evidence=report.source_records[0].hatch_line_loop_evidence.as_ref().unwrap();
+        assert_eq!(evidence.len(),3);
+        assert_eq!(evidence[0].zero_length_edge_count,1);
+        assert_eq!(evidence[0].raw_edges.len(),4);
+        assert_eq!(evidence[0].world_line_edges.len(),3);
+        assert!(evidence[0].closed_exact_source_ring && evidence[0].nominal_closed_candidate);
+        assert!(!evidence[1].closed_exact_source_ring && evidence[1].nominal_closed_candidate);
+        assert_eq!(evidence[1].max_source_gap,1e-7);
+        assert!(!evidence[2].closed_exact_source_ring && !evidence[2].nominal_closed_candidate);
+        assert_eq!(evidence[2].max_source_gap,1.);
+        assert!(evidence.iter().all(|e|!e.fill_boundary_verified));
+        assert!(report.curves.is_empty() && !report.complete);
+        assert!(inspect_exact_dxf_geometry(input.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).unwrap().source_records[0].hatch_line_loop_evidence.is_none());
+    }
 }
 
 #[cfg(test)]
