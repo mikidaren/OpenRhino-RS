@@ -94,6 +94,9 @@ export class Surfaces {
     });
     const data = new Float32Array(parts.reduce((n, p) => n + p.group.count * 12, 0));
     const tiles = new Float32Array((data.length / 36) * tileStride);
+    const emission = parts.some(({ m }) => m.emissive && m.emissiveIntensity > 0 && Math.max(m.emissive.r, m.emissive.g, m.emissive.b) > 0)
+      ? new Float32Array(data.length / 12)
+      : new Float32Array();
     const writeTile = triangleWriter();
     this.labels=new Uint32Array(data.length/36);
     const palette=new Map<string,number>();
@@ -117,9 +120,14 @@ export class Surfaces {
         const { index, attributes } = mesh.geometry;
         // Native material objects are already shared per authored binding.
         // Asset overrides are cloned, so key equivalent finishes by appearance.
-        const key=m.userData.authoredFinish?m.uuid:[m.color.getHex(),m.metalness,m.roughness,m.opacity,tile?.id,m.map?.uuid].join("/");
+        const key=m.userData.authoredFinish?m.uuid:[m.color.getHex(),m.metalness,m.roughness,m.opacity,tile?.id,m.map?.uuid,m.emissive?.getHex(),m.emissiveIntensity].join("/");
         if (!palette.has(key)) palette.set(key, ((palette.size+1)*0x9e3779)&0xffffff);
         this.labels.fill(palette.get(key)!,offset/36,offset/36+group.count/3);
+        if (emission.length && m.emissive) {
+          const radiance = m.emissive.clone().multiplyScalar(m.emissiveIntensity);
+          const start = offset / 12;
+          for (let i = 0; i < group.count; i += 3) radiance.toArray(emission, start + i);
+        }
         const matrix = new T.Matrix3().getNormalMatrix(mesh.matrixWorld);
         const part = new T.Box3();
         for (let i = group.start; i < group.start + group.count; i++) {
@@ -143,7 +151,7 @@ export class Surfaces {
       }
       if (!transparent) solid = offset / 12;
     }
-    return { data, solid, tiles };
+    return { data, solid, tiles, emission };
   }
   pick(ray: T.Raycaster): SurfaceHit | { asset: string; zone: number } | undefined {
     const hit = ray.intersectObjects([...this.ids.keys(), ...this.ordinary, ...this.furniture], false)[0];

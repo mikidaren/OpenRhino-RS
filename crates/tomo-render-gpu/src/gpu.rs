@@ -114,9 +114,9 @@ fn pipeline(
     blend: bool,
 ) -> RenderPipeline {
     let buffers = [VertexBufferLayout {
-        array_stride: 60,
+        array_stride: 72,
         step_mode: VertexStepMode::Vertex,
-        attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4,3=>Float32x2,4=>Float32x3],
+        attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4,3=>Float32x2,4=>Float32x3,5=>Float32x3],
     }];
     let targets = [Some(ColorTargetState {
         format,
@@ -427,7 +427,7 @@ impl Renderer {
             })
             .collect();
     }
-    pub fn upload(&mut self, vertices: &[f32], solid: u32, tiles: &[f32]) {
+    pub fn upload(&mut self, vertices: &[f32], solid: u32, tiles: &[f32], emission: &[f32]) {
         self.count = (vertices.len() / 12) as u32;
         self.solid = solid;
         self.light_matrix = None;
@@ -457,13 +457,19 @@ impl Renderer {
         );
         self.mesh = (!vertices.is_empty()).then(|| {
             // Keep the acceleration structures on the original 12-float ABI.
-            let mut stream = Vec::with_capacity(self.count as usize * 15);
+            let mut stream = Vec::with_capacity(self.count as usize * 18);
             for (i, row) in vertices.chunks_exact(12).enumerate() {
                 stream.extend_from_slice(row);
                 let tile = i / 3 * crate::TILE_STRIDE;
                 let uv = tile + 1 + (i % 3) * 2;
                 stream.push(tiles[tile]);
                 stream.extend_from_slice(&tiles[uv..uv + 2]);
+                let radiance = i / 3 * 3;
+                stream.extend_from_slice(if emission.is_empty() {
+                    &[0.; 3]
+                } else {
+                    &emission[radiance..radiance + 3]
+                });
             }
             self.device.create_buffer_init(&util::BufferInitDescriptor {
                 label: None,

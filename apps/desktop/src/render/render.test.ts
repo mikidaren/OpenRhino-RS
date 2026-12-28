@@ -74,3 +74,24 @@ it("travels continuously across different saved lenses and exposures", () => {
   expect(travelLens(a, b, 0.5)).toEqual({ mm: 40, ev: 0.5 });
   expect(travelLens(a, b, 1)).toEqual(b);
 });
+
+it("keeps radiance on the emitting triangles when transparent groups are moved to the end", () => {
+  const geometry = new T.PlaneGeometry();
+  geometry.clearGroups();
+  geometry.addGroup(0, 3, 0);
+  geometry.addGroup(3, 3, 1);
+  const glass = new T.MeshStandardMaterial({ opacity: 0.4, emissive: 0xff0000, emissiveIntensity: 2 });
+  const panel = new T.MeshStandardMaterial({ emissive: 0x0000ff, emissiveIntensity: 4 });
+  const mesh = new T.Mesh(geometry, [glass, panel]);
+  const scene = new Surfaces();
+  const source = { meshes: [], hidden: [], furniture: [mesh] };
+  const { solid, emission } = scene.build(source);
+  expect(solid).toBe(3);
+  expect([...emission]).toEqual([0, 0, 4, 2, 0, 0]);
+  glass.emissiveIntensity = panel.emissiveIntensity = 0;
+  expect(scene.build(source).emission).toHaveLength(0);
+  scene.dispose();
+  geometry.dispose();
+  glass.dispose();
+  panel.dispose();
+});
