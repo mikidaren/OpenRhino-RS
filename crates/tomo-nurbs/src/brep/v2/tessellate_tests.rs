@@ -565,3 +565,101 @@ fn stepped_sloped_plate_display_retains_every_native_trim() {
         assert_eq!(display.triangle_face_ids.iter().filter(|id| *id == &f.id).count(), if f.id.0 == "base" || f.id.0 == "top" { 16 } else { 2 });
     }
 }
+
+#[test]
+fn native_long_thin_boxes_keep_packed_vertices_and_face_edge_ids() {
+    let axes = Plane {
+        origin: Vec3::new(12_000_000., 3_000_000., 57.),
+        x_axis: Vec3::new(0.6, 0.8, 0.),
+        y_axis: Vec3::new(-0.8, 0.6, 0.),
+        normal: Vec3::unit_z(),
+    };
+    let place = |p| RigidPlacement::try_from(p).unwrap();
+    for (dims, placement) in [
+        ([4., 2., 3.], place(Plane::xy())),
+        ([100_000., 2., 3.], place(Plane::xy())),
+        ([100_000., 0.002, 3.], place(axes)),
+        ([0.004, 0.002, 0.003], place(axes)),
+    ] {
+        let [x, y, z] = dims;
+        let b = super::super::primitives::create_box(BodyId("long".into()), placement, x, y, z).unwrap();
+        super::super::validate::validate(&b, 1e-9).unwrap();
+        let d = tessellate(&b, 0.01).unwrap();
+        assert_eq!(d.placement, placement);
+        assert_eq!(d.mesh.positions.len(), 24);
+        assert_eq!(d.mesh.indices.len(), 36);
+        assert!(d.mesh.positions.iter().chain(&d.mesh.edges).all(|p|
+            b.vertices.iter().any(|v| v.position.to_f32() == *p)));
+        for face in &b.faces {
+            assert_eq!(d.triangle_face_ids.iter().filter(|id| **id == face.id).count(), 2);
+        }
+        assert_eq!(d.edge_segment_ids.len(), b.edges.len());
+        assert!(b.edges.iter().all(|e| d.edge_segment_ids.contains(&e.id)));
+        check_draw_triangles(&d.mesh).unwrap();
+    }
+}
+
+#[test]
+fn native_long_opening_remains_a_real_empty_region_after_display() {
+    use super::super::{
+        sweep_extrude::{create_extrude_profile, PlanarProfile, ProfileSegment},
+        transform::{scale_1d, TransformAxis},
+    };
+    let ring = |x0, y0, x1, y1| {
+        let p = [[x0,y0], [x1,y0], [x1,y1], [x0,y1]];
+        (0..4).map(|i| ProfileSegment::Line{start:p[i],end:p[(i+1)%4]}).collect()
+    };
+    let b = create_extrude_profile(BodyId("long-hole".into()), &PlanarProfile {
+        frame: Plane::xy(),
+        outer: ring(0., 0., 8., 5.),
+        holes: vec![ring(2., 1., 6., 4.)],
+    }, Vec3::new(0.,0.,3.), 1e-9).unwrap();
+    let b = scale_1d(&b, Vec3::zero(), TransformAxis::X, 12_500., 1e-9).unwrap().body;
+    let d = tessellate(&b, 0.01).unwrap();
+    assert_eq!(d.edge_segment_ids.len(), b.edges.len());
+    assert_eq!(d.triangle_face_ids.len(), d.mesh.triangle_count());
+    let signed = |a:[f32;3], c:[f32;3]| (c[0] as f64-a[0] as f64)*(2.5-a[1] as f64)
+        -(c[1] as f64-a[1] as f64)*(50_000.-a[0] as f64);
+    let mut caps=0;
+    for tri in d.mesh.indices.chunks_exact(3) {
+        let [a,c,e]=[tri[0],tri[1],tri[2]].map(|i|d.mesh.positions[i as usize]);
+        if a[2]==c[2] && a[2]==e[2] {
+            caps+=1;
+            let s=[signed(a,c),signed(c,e),signed(e,a)];
+            assert!(s.iter().any(|x| *x<0.) && s.iter().any(|x| *x>0.),"hole was filled");
+        }
+    }
+    assert_eq!(caps,16);
+}
+
+#[test]
+fn long_display_certificate_checks_rotated_rings_and_real_invalid_boundaries() {
+    let outer = vec![[0.,0.],[100_000.,0.],[100_000.,5.],[0.,5.]];
+    let hole = |x0, x1, y0, y1| vec![[x0,y0],[x0,y1],[x1,y1],[x1,y0]];
+    let (s,c) = 0.37_f64.sin_cos();
+    let rotated = Plane {
+        origin:Vec3::new(230.,-42.,11.),
+        x_axis:Vec3::new(c,s,0.),
+        y_axis:Vec3::new(-s,c,0.),
+        normal:Vec3::unit_z(),
+    };
+    for frame in [Plane::xy(),rotated] {
+        let rings = [outer.clone(), hole(2_000.,8_000.,1.,4.)];
+        check_drawn_region(&rings, frame, Orientation::Forward, 0.05).unwrap();
+        let reverse = rings.map(|mut r| { r.reverse();r });
+        check_drawn_region(&reverse, frame, Orientation::Reversed, 0.05).unwrap();
+    }
+    for invalid in [
+        vec![vec![[0.,0.],[100_000.,3.],[0.,4.],[100_000.,0.]]],
+        vec![outer.clone(),hole(0.,10.,1.,3.)],
+        // A half-nanometre opening is still below the original model
+        // separation; a large other span does not relax that certificate.
+        vec![outer.clone(),hole(5e-10,10.,1.,3.)],
+        // Distinct in source UV, but the packed f32 x joins the outer edge.
+        vec![outer.clone(),hole(99_900.,99_999.999,1.,3.)],
+        vec![outer.clone(),hole(1_000.,10_000.,1.,4.),hole(2_000.,8_000.,2.,3.)],
+        vec![outer,hole(100_100.,100_200.,1.,3.)],
+    ] {
+        assert!(check_drawn_region(&invalid, Plane::xy(), Orientation::Forward, 0.05).is_err());
+    }
+}

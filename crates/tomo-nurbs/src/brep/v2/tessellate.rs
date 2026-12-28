@@ -729,19 +729,17 @@ fn planar_display(b: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Error> 
         } else {
             return Err(unsupported("tessellate", "unsupported extrusion side"));
         };
-        check_drawn_region(&rings, frame, tol)?;
-        if rings.is_empty() {
-            return Err(deg("empty face"));
+        // Bound both the linear-region certificate and quadratic clipping.
+        // No forced ear/fan on concavities.
+        if rings.iter().map(Vec::len).sum::<usize>() > 4096 {
+            return Err(deg("planar clipping budget exceeded"));
         }
+        check_drawn_region(&rings, frame, f.orientation, tol)?;
         let flip = f.orientation == Orientation::Reversed;
         if flip {
             for r in &mut rings {
                 r.reverse();
             }
-        }
-        // Quadratic clipping bounds work; no forced ear/fan on concavities.
-        if rings.iter().map(Vec::len).sum::<usize>() > 4096 {
-            return Err(deg("planar clipping budget exceeded"));
         }
         let mut polygon = rings[0].clone();
         let mut order: Vec<_> = rings.iter().skip(1).collect();
@@ -1037,7 +1035,12 @@ fn display_rings(b: &BrepBodyV2, f: &Face, t: f64) -> Result<Vec<Vec<[f64; 2]>>,
         })
         .collect()
 }
-fn check_drawn_region(rings: &[Vec<[f64; 2]>], frame: Plane, t: f64) -> Result<(), BrepV2Error> {
+fn check_drawn_region(
+    rings: &[Vec<[f64; 2]>],
+    frame: Plane,
+    orientation: Orientation,
+    t: f64,
+) -> Result<(), BrepV2Error> {
     use super::sweep_extrude::{validate_profile_rings, PlanarProfile, ProfileSegment};
     // Project the actual f32 buffer back into the face. This detects a
     // collapsed channel or crossing holes even if every sampled edge survives.
@@ -1068,8 +1071,25 @@ fn check_drawn_region(rings: &[Vec<[f64; 2]>], frame: Plane, t: f64) -> Result<(
         outer: loops.remove(0),
         holes: loops,
     };
-    validate_profile_rings(&profile, t.min(1e-9))
-        .map_err(|_| deg("rounded cap/holes no longer form a simple region"))
+    let model_tol = t.min(1e-9);
+    match validate_profile_rings(&profile, model_tol) {
+        Ok(()) => return Ok(()),
+        // These are already rounded line segments. Only on the analytic
+        // profile's scale refusal, prove their actual region with the core
+        // linear BRep predicate at the same tolerance and face sense.
+        Err(BrepV2Error::UnsupportedDegeneracy { operation: "planar profile", reason })
+            if reason == "model coordinates exceed requested precision" => {
+            let rounded = std::iter::once(&profile.outer)
+                .chain(&profile.holes)
+                .map(|ring| ring.iter().map(|edge| edge.at(0.)).collect())
+                .collect::<Vec<_>>();
+            if super::validate::region(&rounded, orientation, model_tol).is_some() {
+                return Ok(());
+            }
+        }
+        Err(_) => {}
+    }
+    Err(deg("rounded cap/holes no longer form a simple region"))
 }
 fn arc_wall(
     mesh: &mut TriMesh,
