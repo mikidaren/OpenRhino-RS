@@ -97,6 +97,9 @@ pub enum ExtraCurveOpV2 {
     OffsetMultiple {
         sources: Vec<EntityIdV2>,
         distance: f64,
+        /// Number of distance steps per source and per requested side.
+        #[serde(default = "default_one_usize")]
+        count: usize,
         #[serde(default = "default_offset_samples")]
         samples: usize,
         #[serde(default)]
@@ -1302,12 +1305,22 @@ where
         ExtraCurveOpV2::TweenCurves { a, b, count } => {
             created.extend(tween_curves(&get_curve(a)?, &get_curve(b)?, *count)?);
         }
-        ExtraCurveOpV2::OffsetMultiple { sources, distance, samples, both_sides } => {
+        ExtraCurveOpV2::OffsetMultiple { sources, distance, count, samples, both_sides } => {
+            if *count == 0 {
+                return Err(invalid("count", "expected at least one offset"));
+            }
+            let sides = if *both_sides { 2 } else { 1 };
+            if sources.len().saturating_mul(*count).saturating_mul(sides) > MAX_OUTPUTS {
+                return Err(invalid("outputs", "operation exceeds 256 curve outputs"));
+            }
             for id in sources {
                 let base = get_curve(id)?;
-                created.push(offset_one(&base, *distance, *samples)?);
-                if *both_sides {
-                    created.push(offset_one(&base, -*distance, *samples)?);
+                for step in 1..=*count {
+                    let d = *distance * step as f64;
+                    created.push(offset_one(&base, d, *samples)?);
+                    if *both_sides {
+                        created.push(offset_one(&base, -d, *samples)?);
+                    }
                 }
             }
         }

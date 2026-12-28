@@ -200,6 +200,101 @@ fn change_degree_elevation_preserves_weighted_single_and_multispan_curves() {
 }
 
 #[test]
+fn offset_multiple_stages_every_signed_step_for_each_source_on_the_requested_layer() {
+    use super::command::KernelOutputV2;
+    use super::session_document::{
+        DocumentEditV2, DocumentGeometryV2, DocumentIdV2, DocumentLayerV2, DocumentMaterialSourceV2,
+        DocumentObjectModeV2, DocumentObjectV2, DocumentOwnerV2, LayerEditV2,
+    };
+
+    let mut session = KernelSessionV2::new("offset-multiple-count").unwrap();
+    let uid = |i: usize| DocumentIdV2(format!("00000000-0000-4000-8000-{i:012x}"));
+    let a = EntityIdV2("rail-a".into());
+    let b = EntityIdV2("rail-b".into());
+    exec_json(&mut session, line_cmd(&a.0, [0.0, 0.0, 0.0], [4.0, 0.0, 0.0]));
+    exec_json(&mut session, line_cmd(&b.0, [0.0, 10.0, 0.0], [4.0, 10.0, 0.0]));
+
+    let layer = |id: usize, name: &str| DocumentLayerV2 {
+        id: uid(id), name: name.into(), parent: None, material: None, color: [0; 4],
+        plot_color: [0; 4], plot_weight_mm: 0., visible: true, locked: false, expanded: true,
+    };
+    let originals: Vec<_> = [a.clone(), b.clone()].into_iter().enumerate().map(|(i, id)| DocumentObjectV2 {
+        id: uid(i + 1), name: id.0.clone(), owner: DocumentOwnerV2::Model,
+        mode: DocumentObjectModeV2::Normal, layer: uid(10), material: None,
+        material_source: DocumentMaterialSourceV2::Layer,
+        geometry: DocumentGeometryV2::SessionEntity { id },
+    }).collect();
+    for edit in [
+        DocumentEditV2::Initialize(layer(10, "Sources")),
+        DocumentEditV2::Layer(vec![LayerEditV2::Create { layer: layer(20, "Results") }]),
+        DocumentEditV2::Attach(originals.clone()),
+    ] {
+        session.execute(KernelCommandV2::DocumentEdit { edit }).unwrap();
+    }
+    let source_curves = [curve_of(&session, &a.0), curve_of(&session, &b.0)];
+
+    for (case, (distance, both_sides, expected)) in [
+        (0.75, false, vec![0.75, 1.5, 2.25, 3.0]),
+        (-0.75, false, vec![-0.75, -1.5, -2.25, -3.0]),
+        (-0.75, true, vec![-0.75, 0.75, -1.5, 1.5, -2.25, 2.25, -3.0, 3.0]),
+    ].into_iter().enumerate() {
+        let count = 2 * expected.len();
+        let first_object = 100 + case * 32;
+        let object_ids: Vec<_> = (first_object..first_object + count).map(uid).collect();
+        let prefix = format!("offset-{case}");
+        let expected_curves: Vec<_> = [0.0, 10.0].into_iter().flat_map(|y| expected.iter().map(move |dy| {
+            Curve3D::Line { start: Vec3::new(0.0, y + dy, 0.0), end: Vec3::new(4.0, y + dy, 0.0) }
+        })).collect();
+        let entity_ids: Vec<_> = (1..=count).map(|i| EntityIdV2(format!("{prefix}_{i}"))).collect();
+        let revision = session.revision();
+        let wire = json!({
+            "type": "extra_curve_op", "output_prefix": prefix, "layer": uid(20), "object_ids": object_ids,
+            "op": { "op": "offset_multiple", "sources": [a, b], "distance": distance, "count": 4, "both_sides": both_sides }
+        });
+        let command: KernelCommandV2 = serde_json::from_value(wire).unwrap();
+        let reply = session.execute(KernelCommandV2::Preview {
+            owner: "offset-count".into(), base_revision: revision, edit: Box::new(command.clone()),
+        }).unwrap();
+        let KernelOutputV2::Preview { lease, change } = reply.output else { panic!("expected preview") };
+        assert_eq!(session.revision(), revision);
+        assert_eq!(change.upserted.len(), count);
+        assert!(change.removed.is_empty());
+        let keys = session.preview_entities(&lease, &entity_ids).unwrap();
+        for (actual, expected) in keys.into_iter().zip(&expected_curves) {
+            let KernelEntityV2::Curve { curve, .. } = actual else { panic!("expected a native curve") };
+            assert_eq!(curve, expected);
+        }
+        assert_eq!(session.document_graph().unwrap().objects, originals);
+        let preview = session.preview_document_graph(&lease).unwrap().unwrap();
+        assert_eq!(preview.objects.len(), count + originals.len());
+        for id in &object_ids {
+            let obj = preview.objects.iter().find(|o| o.id == *id).unwrap();
+            assert_eq!(obj.layer, uid(20));
+        }
+
+        session.execute(command).unwrap();
+        assert_eq!(session.revision(), revision + 1);
+        assert_eq!(session.document_graph().unwrap().objects.len(), count + originals.len());
+        for (id, expected) in entity_ids.iter().zip(&expected_curves) {
+            assert_eq!(curve_of(&session, &id.0), *expected);
+        }
+        for id in &object_ids {
+            let obj = session.document_graph().unwrap().objects.iter().find(|o| o.id == *id).unwrap();
+            assert_eq!(obj.layer, uid(20));
+        }
+        assert_eq!([curve_of(&session, &a.0), curve_of(&session, &b.0)], source_curves);
+        session.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(session.document_graph().unwrap().objects, originals);
+        assert!(entity_ids.iter().all(|id| session.entity(id).is_none()));
+        session.execute(KernelCommandV2::Redo {}).unwrap();
+        for (id, expected) in entity_ids.iter().zip(&expected_curves) {
+            assert_eq!(curve_of(&session, &id.0), *expected);
+        }
+        session.execute(KernelCommandV2::Undo {}).unwrap();
+    }
+}
+
+#[test]
 fn tween_offset_multiple_crv2view_reverse_fit_fair_subcrv_curve_boolean() {
     let mut s = KernelSessionV2::new("wave4a-misc").unwrap();
     exec_json(&mut s, line_cmd("t1", [0.0, 0.0, 0.0], [4.0, 0.0, 0.0]));
@@ -222,8 +317,13 @@ fn tween_offset_multiple_crv2view_reverse_fit_fair_subcrv_curve_boolean() {
         "output_prefix": "om",
         "op": { "op": "offset_multiple", "sources": ["t1"], "distance": 1.5, "both_sides": true }
     }));
-    assert!(s.entity(&EntityIdV2("om_1".into())).is_some());
-    assert!(s.entity(&EntityIdV2("om_2".into())).is_some());
+    for (id, y) in [("om_1", 1.5), ("om_2", -1.5)] {
+        assert_eq!(curve_of(&s, id), Curve3D::Line {
+            start: Vec3::new(0.0, y, 0.0),
+            end: Vec3::new(4.0, y, 0.0),
+        });
+    }
+    assert!(s.entity(&EntityIdV2("om_3".into())).is_none());
 
     // Crv2View
     exec_json(&mut s, line_cmd("plan", [0.0, 0.0, 0.0], [4.0, 2.0, 0.0]));
