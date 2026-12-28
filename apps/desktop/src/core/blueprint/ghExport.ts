@@ -164,33 +164,47 @@ function buildSliderChunk(node: NodeInstance): string {
   return `<chunk name="Slider"><items count="3">${item("Value", value)}${item("Min", min)}${item("Max", max)}</items></chunk>`;
 }
 
-// TOMO3D's GHX reader recognizes these named Box literals. Actual wires
-// remain the input source when a dimension is connected.
-function buildBoxLiteralItems(node: NodeInstance): string[] {
-  if (node.kind !== "solid.box") return [];
+// These named literals are understood by TOMO3D's GHX reader. Wires
+// remain the input source for connected pins.
+function buildGeometryLiteralItems(node: NodeInstance): string[] {
   const items: string[] = [];
   const append = (name: string, value: number) => {
     items.push(`<item name="${name}" type_name="gh_double" type_code="6">${value}</item>`);
   };
-  for (const key of ["width", "depth", "height"] as const) {
+  const number = (key: string) => {
     const pin = node.params[key];
     if ((pin?.kind === "Float" || pin?.kind === "Int") && Number.isFinite(pin.value)) append(key, pin.value);
-  }
-  const center = node.params.center;
-  if (center?.kind === "Vec3") {
-    const { x, y, z } = center.value;
+  };
+  const vector = (key: string, prefix: string) => {
+    const pin = node.params[key];
+    if (pin?.kind !== "Vec3") return;
+    const { x, y, z } = pin.value;
     if ([x, y, z].every(Number.isFinite)) {
-      append("CenterX", x);
-      append("CenterY", y);
-      append("CenterZ", z);
+      append(prefix + "X", x);
+      append(prefix + "Y", y);
+      append(prefix + "Z", z);
     }
+  };
+  switch (node.kind) {
+    case "solid.box":
+      for (const key of ["width", "depth", "height"]) number(key);
+      vector("center", "Center");
+      break;
+    case "solid.sphere":
+      number("radius");
+      number("segments");
+      vector("center", "Center");
+      break;
+    case "transform.move":
+      vector("offset", "Offset");
+      break;
   }
   return items;
 }
 
 function buildNodeChunk(node: NodeInstance, index: number, wires: BlueprintGraph["wires"]): string {
   const component = componentFor(node.kind);
-  const literals = buildBoxLiteralItems(node);
+  const literals = buildGeometryLiteralItems(node);
   const instanceGuid = deterministicGuid(`node:${node.id}`);
   const [x, y] = node.position;
   const outgoing = wires.filter((wire) => wire.from_node === node.id);
@@ -297,8 +311,8 @@ export function ghxCurveNotice(graph: BlueprintGraph, zh: boolean): string | nul
   if (hasPoints) notices.push(zh
     ? "GHX 不包含已存的曲线坐标。请另用「保存」保留原生项目（.tomo3d.json）。"
     : "GHX omits stored curve coordinates. Use Save to keep them in the native project (.tomo3d.json).");
-  if (graph.nodes.some(node => node.kind === "solid.box")) notices.push(zh
-    ? "Box 尺寸和中心可在 TOMO3D 中往返；尚未验证 Rhino/Grasshopper 原生兼容性。请保留 .orbp 以保存完整蓝图。"
-    : "TOMO3D can reopen the Box dimensions and center. Rhino/Grasshopper compatibility has not been verified. Keep an .orbp to preserve the full blueprint.");
+  if (graph.nodes.some(node => node.kind === "solid.box" || node.kind === "solid.sphere" || node.kind === "transform.move")) notices.push(zh
+    ? "TOMO3D 可重读 Box 尺寸和中心、Sphere 半径/中心/分段数及 Move 位移。GHX 不包含所有参数，尚未验证 Rhino/Grasshopper 原生兼容性。请保留 .orbp 以保存完整蓝图。"
+    : "TOMO3D can reopen Box dimensions and center, Sphere radius, center and segments, and Move offsets. GHX does not preserve all parameters, and Rhino/Grasshopper compatibility has not been verified. Keep an .orbp to preserve the full blueprint.");
   return notices.join(" ") || null;
 }
