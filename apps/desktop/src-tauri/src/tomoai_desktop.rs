@@ -249,6 +249,28 @@ pub(crate) async fn tomoai_desktop_progress_preview(
     blocking(move || host(&app)?.progress_preview(&id, &sha256)).await
 }
 #[tauri::command]
+pub(crate) async fn tomoai_desktop_progress_viewport(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    id: String,
+    sequence: u64,
+    sha256: String,
+    base_sequence: Option<u64>,
+) -> Result<tauri::ipc::Response, String> {
+    require_main(&window)?;
+    blocking(move || {
+        host(&app)?.progress_viewport(
+            &app.state::<NativeKernelSessionV2>(),
+            &id,
+            sequence,
+            &sha256,
+            base_sequence,
+        )
+    })
+    .await
+    .map(tauri::ipc::Response::new)
+}
+#[tauri::command]
 pub(crate) async fn tomoai_desktop_apply(
     app: AppHandle,
     window: tauri::WebviewWindow,

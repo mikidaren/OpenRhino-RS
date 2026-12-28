@@ -48,6 +48,8 @@ mod dwg_overlay;
 mod host_tests;
 #[path = "tomoai_desktop_models.rs"]
 mod models;
+#[path = "tomoai_desktop_progress_viewport.rs"]
+mod progress_viewport;
 #[path = "tomoai_desktop_reference_set.rs"]
 mod reference_set;
 #[path = "tomoai_desktop_retained_floor_review.rs"]
@@ -317,6 +319,7 @@ struct Run {
     cancel_requested: bool,
 
     staged: Option<NativeAgentAppendV2>,
+    stage_baseline: Option<progress_viewport::StageReadBaseline>,
     apply_message: Option<String>,
     applied_revision: Option<u64>,
     continuation: Option<Value>,
@@ -693,6 +696,7 @@ impl TomoAiDesktopHost {
             cancel_requested: false,
 
             staged: None,
+            stage_baseline: None,
             apply_message: None,
             applied_revision: None,
             continuation: None,
@@ -733,6 +737,7 @@ impl TomoAiDesktopHost {
         if run.applied_revision.is_none() {
             run.cancel_requested = true;
             run.review_available = false;
+            run.stage_baseline = None;
         }
         if let Some(stage) = run.staged.take() {
             kernel.cancel_tomoai_append(&stage)?;
@@ -925,6 +930,7 @@ impl TomoAiDesktopHost {
             .ok_or_else(|| "Review the current native preview before Apply.".to_owned())?;
         let reply = kernel.commit_tomoai_append(stage)?;
         run.applied_revision = Some(reply.revision);
+        run.stage_baseline = None;
         run.staged = None;
         Ok(
             json!({"id":req.id,"state":"completed","message":if run.selected_snapshot.is_some(){"Applied by native atomic selected edit."}else{"Applied by native atomic append."},"nativeRevision":reply.revision,"documentId":run.scope.source.document_id,"nativeReceipt":reply,"kernelReply":{"protocolVersion":2,"documentId":run.scope.source.document_id,"ok":true,"revision":reply.revision,"result":{"op":"execute","reply":reply}}}),

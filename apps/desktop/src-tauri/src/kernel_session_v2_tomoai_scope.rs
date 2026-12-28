@@ -25,6 +25,7 @@ pub(crate) struct AgentSource {
 /// tracking service. The registry proves the actual incarnation/revision and
 /// validates selected loose entities against that exact document. An isolated
 /// new draft never acquires authority over those entities.
+#[derive(Clone)]
 pub(crate) struct AgentDocumentScope {
     pub(crate) source: AgentSource,
     pub(crate) pin: NativeDocumentRevisionV2,

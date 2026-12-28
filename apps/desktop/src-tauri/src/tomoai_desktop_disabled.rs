@@ -258,6 +258,18 @@ pub(crate) async fn tomoai_desktop_progress_preview(
 }
 
 #[tauri::command]
+pub(crate) async fn tomoai_desktop_progress_viewport(
+    _app: AppHandle,
+    window: WebviewWindow,
+    _id: String,
+    _sequence: u64,
+    _sha256: String,
+    _base_sequence: Option<u64>,
+) -> Result<tauri::ipc::Response, String> {
+    require_main(&window)?;
+    disabled_err()
+}
+#[tauri::command]
 pub(crate) async fn tomoai_desktop_apply(
     _app: AppHandle,
     window: WebviewWindow,

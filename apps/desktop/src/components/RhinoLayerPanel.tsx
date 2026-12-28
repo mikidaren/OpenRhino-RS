@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {readNativeTomoAiInspection,subscribeNativeTomoAiInspection} from "../app/nativeTomoAiInspectionV2";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { RhinoLayerRowIcon, RhinoLayerToolIcon } from "./RhinoLayerToolIcons";
 import "./RhinoLayerPanel.css";
@@ -110,7 +111,7 @@ const SEARCH_ROW_STYLE: CSSProperties = {
 };
 
 export function RhinoLayerPanel({
-  layers,
+  layers:authoredLayers,
   activeLayer,
   objectCounts,
   language = "en",
@@ -131,6 +132,9 @@ export function RhinoLayerPanel({
   documentSession,
 }: RhinoLayerPanelProps) {
   const zh = language === "zh-CN";
+  const review=useSyncExternalStore(subscribeNativeTomoAiInspection,readNativeTomoAiInspection,()=>undefined);
+  const layers=useMemo(()=>review?authoredLayers.map(l=>review.byName[l.name]===undefined?l:{...l,visible:review.byName[l.name]}):authoredLayers,
+    [authoredLayers,review]);
   // Header and rows must reserve the same optional LayIso slot.
   const layerGrid: CSSProperties = {
     display: "grid",
