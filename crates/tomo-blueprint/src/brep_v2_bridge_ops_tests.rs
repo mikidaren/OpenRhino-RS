@@ -279,10 +279,27 @@ fn moved_rotated_world_scale_and_mirror_keep_exact_geometry() {
             < 1e-12
     );
     g.nodes[4].params.insert("normal".into(), vv(1., 1., 0.));
-    assert!(matches!(
-        evaluate_exact_node(&g, "m", id("off")).unwrap_err(),
-        ExactNodeError::Geometry(BrepV2Error::UnsupportedGeometry { .. })
-    ));
+    let reflected = evaluate_exact_node(&g, "m", id("oblique")).unwrap();
+    assert_eq!((reflected.vertices.len(), reflected.edges.len(), reflected.faces.len()), (8, 12, 6));
+    let mass = measure(&reflected).unwrap();
+    assert!((mass.centroid - Vec3::new(-5., 3., 0.)).length() < 1e-12);
+    assert!((mass.volume - 96.).abs() < 1e-12);
+
+    // The plane x + y = 2 maps (x, y, z) to (2 - y, 2 - x, z).
+    let world: Vec<_> = reflected.vertices.iter()
+        .map(|v| reflected.placement.world_point(v.position).unwrap())
+        .collect();
+    for x in [-11., 1.] {
+        for y in [1., 5.] {
+            for z in [-1., 1.] {
+                let corner = Vec3::new(x, y, z);
+                assert!(
+                    world.iter().any(|v| (*v - corner).length() < 1e-12),
+                    "missing reflected world corner {corner:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

@@ -391,6 +391,11 @@ impl BrepBodyV2 {
     pub fn moved_in_world(&self, world_displacement: Vec3) -> Result<Self> {
         transform_batch_body(self, &BatchTransformV2::Move { world_displacement })
     }
+
+    /// Apply the interactive Mirror's exact world-plane operation without a document edit.
+    pub fn mirrored_in_world(&self, world_origin: Vec3, world_normal: Vec3) -> Result<Self> {
+        transform_batch_body(self, &BatchTransformV2::MirrorPlane { world_origin, world_normal })
+    }
 }
 
 pub(super) fn transform_batch_body(body: &BrepBodyV2, op: &BatchTransformV2) -> Result<BrepBodyV2> {
