@@ -412,10 +412,49 @@ pub(in crate::brep::v2::session) fn transform_batch_instance(
         }
         after.native_transform = native;
         after.metre_transform = si;
+    } else if matches!(op, BatchTransformV2::Move { .. }) {
+        let exact_pair = (|| -> Result<(Matrix, Matrix)> {
+            let metre = map.apply(&instance.metre_transform, map.source, map.target)?;
+            let native = map.apply(
+                &instance.native_transform,
+                WorldMap::native_origin(map.source, graph.metres_per_unit)?,
+                WorldMap::native_origin(map.target, graph.metres_per_unit)?,
+            )?;
+            Ok((metre, native))
+        })();
+        match exact_pair {
+            Ok((metre, native)) => {
+                // Both native and metre updates were individually exact; let check_transforms
+                // below enforce their native/SI pairing without masking mismatches.
+                after.metre_transform = metre;
+                after.native_transform = native;
+            }
+            Err(_) => {
+                // Non-dyadic origin or displacement (e.g. moving an already rotated occurrence):
+                // fall back to f64 unless a nonzero displacement vanishes below ULP.
+                let m = graph.metres_per_unit;
+                let src_native = [map.source[0] / m, map.source[1] / m, map.source[2] / m];
+                let dst_native = [map.target[0] / m, map.target[1] / m, map.target[2] / m];
+                let native = map.apply_f64(&instance.native_transform, src_native, dst_native);
+                let mut si = native;
+                for i in 0..3 {
+                    si[i][3] = native[i][3] * m;
+                    if map.target[i] != 0.0
+                        && (native[i][3] == instance.native_transform[i][3]
+                            || si[i][3] == instance.metre_transform[i][3])
+                    {
+                        return Err(
+                            refusal("world displacement is below representable precision").into(),
+                        );
+                    }
+                }
+                after.native_transform = native;
+                after.metre_transform = si;
+            }
+        }
     } else if matches!(
         op,
-        BatchTransformV2::Move { .. }
-            | BatchTransformV2::Rotate { .. }
+        BatchTransformV2::Rotate { .. }
             | BatchTransformV2::Mirror { .. }
             | BatchTransformV2::Scale { .. }
             | BatchTransformV2::ScaleReference { .. }

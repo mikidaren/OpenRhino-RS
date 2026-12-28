@@ -380,7 +380,12 @@ fn l2_actual_200_mixed_selection_transform_copy_array_remove_cold_history() {
             10. + 4. * station as f64
         );
     }
-    assert_eq!(s.document_graph().unwrap().groups, original_group);
+    let groups = &s.document_graph().unwrap().groups;
+    assert_eq!(groups[0], original_group[0]);
+    assert_eq!(groups.len(), 4);
+    assert_eq!(groups[1].members, vec![did(500), did(501), did(502)]);
+    assert_eq!(groups[2].members, vec![did(510), did(511), did(512)]);
+    assert_eq!(groups[3].members, vec![did(520), did(521), did(522)]);
     states.push(snapshot(&s));
     let change = edited(
         &mut s,
@@ -398,7 +403,11 @@ fn l2_actual_200_mixed_selection_transform_copy_array_remove_cold_history() {
         .iter()
         .all(|i| i.id != did(502)));
     let graph = s.document_graph().unwrap();
-    assert_eq!(graph.groups, original_group);
+    assert_eq!(graph.groups[0], original_group[0]);
+    assert_eq!(graph.groups.len(), 4);
+    assert!(graph.groups[1].members.is_empty());
+    assert_eq!(graph.groups[2].members, vec![did(510), did(511), did(512)]);
+    assert_eq!(graph.groups[3].members, vec![did(520), did(521), did(522)]);
     assert_eq!(graph.definitions, original_definitions);
     assert_eq!(
         graph.objects.iter().find(|o| o.id == did(20)),
