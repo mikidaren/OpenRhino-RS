@@ -414,7 +414,11 @@ pub(in crate::brep::v2::session) fn transform_batch_instance(
         after.metre_transform = si;
     } else if matches!(
         op,
-        BatchTransformV2::Scale { .. } | BatchTransformV2::ScaleReference { .. }
+        BatchTransformV2::Move { .. }
+            | BatchTransformV2::Rotate { .. }
+            | BatchTransformV2::Mirror { .. }
+            | BatchTransformV2::Scale { .. }
+            | BatchTransformV2::ScaleReference { .. }
     ) {
         let exact = (|| -> Result<(Matrix, Matrix)> {
             let metre = map.apply(&instance.metre_transform, map.source, map.target)?;

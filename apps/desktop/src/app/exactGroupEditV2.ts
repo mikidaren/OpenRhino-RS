@@ -106,8 +106,10 @@ export function prepareExactGroupEditV2(name:"Group"|"Ungroup",graph:ExactGroupG
 
 export function exactWholeSelectionEntityIdsV2(snapshot:Snapshot,view:KernelReadProjectionV2|undefined):string[] {
   if(!view||snapshot.view!==view||snapshot.subObjects?.length||snapshot.body?.intent==="subObject")return [];
-  return [...(snapshot.group?.points?.map(p=>p.entityId)??[]),...(snapshot.group?.bodies?.map(p=>p.bodyId)??[]),...(snapshot.group?.curves?.map(p=>p.entityId)??[]),
-    ...(snapshot.body?[snapshot.body.pick.bodyId]:[]),...(snapshot.curve?[snapshot.curve.entityId]:[])];
+  const ids=[...(snapshot.group?.points?.map(p=>p.entityId)??[]),...(snapshot.group?.bodies?.map(p=>p.bodyId)??[]),...(snapshot.group?.curves?.map(p=>p.entityId)??[]),
+    ...(snapshot.body?[snapshot.body.pick.bodyId]:[]),...(snapshot.curve?[snapshot.curve.entityId]:[]),
+    ...(snapshot.drawingOccurrences??[])];
+  return [...new Set(ids)];
 }
 
 /** Resolve root occurrences and nested group membership from the committed document
@@ -117,7 +119,22 @@ export function exactGroupEntityIdsV2(view:KernelReadProjectionV2,hits:readonly 
   const index=groupIndex(view.documentGraph), scope=editingId?index.groups.get(editingId):undefined;
   if(scope){
     const allowed=index.leaves(scope);
-    return hits.filter(id=>{const objectId=index.idByEntity.get(id);return !!objectId&&allowed.has(objectId);});
+    const directChildGroups=scope.members.map(id=>index.groups.get(id)).filter((g):g is Group=>!!g);
+    const result=new Set<string>();
+    for(const hit of hits){
+      const objectId=index.idByEntity.get(hit);
+      if(!objectId||!allowed.has(objectId))continue;
+      const child=directChildGroups.find(g=>index.leaves(g).has(objectId));
+      if(child){
+        for(const member of index.leaves(child)){
+          const id=index.entityById.get(member);
+          if(id)result.add(id);
+        }
+      }else{
+        result.add(hit);
+      }
+    }
+    return [...result];
   }
   const result=new Set<string>();
   for(const hit of hits){
@@ -132,11 +149,20 @@ export function exactGroupEntityIdsV2(view:KernelReadProjectionV2,hits:readonly 
   return [...result];
 }
 
-function exactSelectedGroup(view:KernelReadProjectionV2,entityIds:readonly string[]) {
+function exactSelectedGroup(view:KernelReadProjectionV2,entityIds:readonly string[],editingId?:string) {
   if(!entityIds.length||view.documentGraph?.status!=="ready")return;
   const index=groupIndex(view.documentGraph);
   const ids=new Set(entityIds.flatMap(entity=>index.idByEntity.get(entity)??[]));
   if(ids.size!==entityIds.length)return;
+  if(editingId){
+    const scope=index.groups.get(editingId);
+    if(!scope)return;
+    const candidates=scope.members
+      .map(id=>index.groups.get(id))
+      .filter((g):g is Group=>!!g&&index.leaves(g).size===ids.size&&[...index.leaves(g)].every(m=>ids.has(m)));
+    if(candidates.length===1)return {group:candidates[0],memberCount:ids.size};
+    return;
+  }
   const candidates=index.outermost(index.complete(ids)).filter(g=>index.leaves(g).size===ids.size);
   if(candidates.length===1)return {group:candidates[0],memberCount:ids.size};
 }
@@ -145,25 +171,94 @@ export function exactGroupInspectorSummaryV2(view:KernelReadProjectionV2|undefin
   if(selected)return {name:selected.group.name,memberCount:selected.memberCount};
 }
 
+export type ExactGroupEditStateV2 = Readonly<{
+  groupId: string;
+  name: string;
+  breadcrumb: string;
+  activeEntityIds: ReadonlySet<string>;
+  activeInstanceIds: ReadonlySet<string>;
+}>;
+
 export function createExactGroupInteractionV2(){
-  let context:{documentId:string;groupId:string}|undefined;
+  let context:{documentId:string;stack:string[]}|undefined;
+  const listeners=new Set<()=>void>();
+  const notify=()=>{for(const l of listeners)l();};
+  const validStack=(view:KernelReadProjectionV2|undefined)=>{
+    if(!context||view?.documentId!==context.documentId||view.documentGraph?.status!=="ready"){
+      if(context){context=undefined;notify();}
+      return [];
+    }
+    const groups=view.documentGraph.groups;
+    const filtered=context.stack.filter(id=>groups.some(g=>g.id===id));
+    if(!filtered.length){
+      context=undefined;notify();
+      return [];
+    }
+    if(filtered.length!==context.stack.length)context={documentId:context.documentId,stack:filtered};
+    return filtered;
+  };
   const current=(view:KernelReadProjectionV2|undefined)=>{
-    if(context&&view?.documentId===context.documentId&&view.documentGraph?.status==="ready"&&
-      view.documentGraph.groups.some(g=>g.id===context?.groupId))return context.groupId;
-    context=undefined;
+    const stack=validStack(view);
+    return stack.length?stack[stack.length-1]:undefined;
+  };
+  const state=(view:KernelReadProjectionV2|undefined):ExactGroupEditStateV2|undefined=>{
+    const stack=validStack(view);
+    if(!stack.length||view?.documentGraph?.status!=="ready")return;
+    const index=groupIndex(view.documentGraph);
+    const groupId=stack[stack.length-1]!;
+    const group=index.groups.get(groupId);
+    if(!group)return;
+    const leaves=index.leaves(group);
+    const modelInstances=new Set(view.documentGraph.instances.filter(i=>i.owner.kind==="model").map(i=>i.id));
+    const activeEntityIds=new Set<string>();
+    const activeInstanceIds=new Set<string>();
+    for(const leaf of leaves){
+      if(modelInstances.has(leaf))activeInstanceIds.add(leaf);
+      else{
+        const ent=index.entityById.get(leaf);
+        if(ent)activeEntityIds.add(ent);
+      }
+    }
+    const breadcrumb=stack.map(id=>index.groups.get(id)?.name??id).join(" › ");
+    return {groupId,name:group.name,breadcrumb,activeEntityIds,activeInstanceIds};
   };
   return {
+    subscribe(listener:()=>void){listeners.add(listener);return ()=>{listeners.delete(listener);};},
     current,
+    state,
     doubleClick(view:KernelReadProjectionV2,ids:readonly string[]):{kind:"enter";name:string}|{kind:"exit"}|undefined{
-      if(current(view)){
-        if(!ids.length){context=undefined;return {kind:"exit"};}
+      const activeId=current(view);
+      if(activeId){
+        if(!ids.length){
+          if(context&&context.stack.length>1){
+            context={documentId:context.documentId,stack:context.stack.slice(0,-1)};
+          }else{
+            context=undefined;
+          }
+          notify();
+          return {kind:"exit"};
+        }
+        const nested=exactSelectedGroup(view,ids,activeId);
+        if(nested&&context){
+          context={documentId:context.documentId,stack:[...context.stack,nested.group.id]};
+          notify();
+          return {kind:"enter",name:nested.group.name};
+        }
         return;
       }
       const selected=exactSelectedGroup(view,ids);
       if(!selected)return;
-      context={documentId:view.documentId,groupId:selected.group.id};
+      context={documentId:view.documentId,stack:[selected.group.id]};
+      notify();
       return {kind:"enter",name:selected.group.name};
     },
-    exit(){if(!context)return false;context=undefined;return true;},
+    exit(){
+      if(!context)return false;
+      if(context.stack.length>1)context={documentId:context.documentId,stack:context.stack.slice(0,-1)};
+      else context=undefined;
+      notify();
+      return true;
+    },
+    exitAll(){if(!context)return false;context=undefined;notify();return true;},
   };
 }

@@ -36,7 +36,16 @@ export function useGroupEditGestures(
 ) {
   const sketchupGroupEdit = useRef(false);
   const handleExitGroupEdit = useCallback(() => {
-    if (groupEditCtxRef.current) {
+    const current = groupEditCtxRef.current;
+    if (current?.parent) {
+      const parent = current.parent;
+      groupEditCtxRef.current = parent;
+      setGroupEditCtx(parent);
+      select([], []);
+      clearSubObject();
+      return;
+    }
+    if (current) {
       select([], []);
       clearSubObject();
     }

@@ -144,7 +144,11 @@ it("stages complete mixed-group copies without mutating original owners or linki
   const patch=stageGroupGumballRelations(g,delta,["hidden","rail"],[{id:"hidden"}],["mesh-new"],
     [f.src],["curve-new"],()=>"linked-new");
   expect(patch.groups?.slice(-1)[0]?.ids).toEqual(["curve-new","mesh-new"]);
-  expect(patch.blockInstances?.slice(-1)[0]).toMatchObject({objectIds:["curve-new"],insertion:[25,0,0],scale:4,angleDeg:180});
+  const copiedInst=patch.blockInstances?.slice(-1)[0];
+  expect(copiedInst).toMatchObject({objectIds:["curve-new"],scale:4,angleDeg:180});
+  expect(copiedInst!.insertion[0]).toBeCloseTo(5);
+  expect(copiedInst!.insertion[1]).toBeCloseTo(40);
+  expect(copiedInst!.insertion[2]).toBeCloseTo(0);
   expect(g.groupsRef.current).toHaveLength(1);
   expect(g.blockInstancesRef.current).toHaveLength(2);
   expect(stageGroupGumballRelations(g,delta,["rail"],[],[],[f.src],["other"],()=>"other-block").groups).toBeUndefined();

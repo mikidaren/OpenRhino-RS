@@ -137,6 +137,8 @@ import { stageBlockAppearance } from "./app/blockAppearance";
 import { stageBlockMoves } from "./app/blockMove";
 import { stageCurveBlockMoves } from "./app/curveBlockMove";
 import { stageGroupGumballRelations } from "./app/groupGumballRelations";
+import { cloneCopiedGroups, cloneCopiedBlockInstances } from "./app/groupCopy";
+import { affinePointTransform } from "./core/geometry/meshPlacement";
 import { useGroupBlockController } from "./app/useGroupBlockController";
 import { useGroupEditAppBindings,groupInspectorSummary } from "./app/groupEditGestures";
 import { startProtectedObjectPick } from "./app/protectedObjectPick";
@@ -953,7 +955,7 @@ export default function App() {
   const exactBlockFromView=useRef<ReturnType<typeof useExactPointToolsV2>["exactOrganization"]["startBlockEdit"]>();
   const {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks, paintBoxPreview, clearExactSelectionV2,readLastPublishedIds,armExactSelectionRetention,
     inspectExactMass, featurePicker, exactCurveEdit, viewV2, onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,onExtractExactSubobjectV2,onTransformExactSubobjectV2,onBeginExactSketchPullV2,
-    solidTool, solidCancelRef,selectedExactGroup,exitExactGroup,arrayPreview,unionPreview} = useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRef,
+    solidTool, solidCancelRef,selectedExactGroup,exactGroupEdit,exactDrawingOccurrencesV2,exitExactGroup,arrayPreview,unionPreview} = useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRef,
     hiddenMeshIdsRef, lockedMeshIdsRef, deletedMeshIdsRef,hiddenCurveIdsRef,lockedCurveIdsRef, clearLegacySelection, blueprintFocusRef,cplaneRef,exactBlockFromView,readPointSession:()=>interactiveSessionRef.current,setPointSession(next){interactiveSessionRef.current=next;setInteractiveSession(next);}});
   const {readExactRootSelectionRef,exactSelectionCommand}=useExactRootCommandV2({currentView:documentStore.getKernelReadProjectionV2,currentLease:exactV2.current,picks:exactPicks,lastPublishedIds:readLastPublishedIds,log,onApplied:()=>{clearLegacySelection();blueprintFocusRef.current=false;}});
   const defaultKernelCommand = useRef<DefaultKernelCommand|null>(null);
@@ -2362,7 +2364,7 @@ export default function App() {
     const selectedCurveIds = result.addedCurves.map(c=>c.id!);
     commit({sceneMeshes:[...sceneMeshesRef.current,...result.addedMeshes],
       sceneCurves:[...sceneCurvesRef.current,...result.addedCurves],
-      subdCages:result.subdCages, archPropsMap:result.archPropsMap, selectedMeshIds, selectedCurveIds});
+      subdCages:result.subdCages, archPropsMap:result.archPropsMap, selectedMeshIds, selectedCurveIds, ...(result.groups ? { groups: result.groups } : {})});
     lastCreatedIdsRef.current = [...selectedMeshIds,...selectedCurveIds];
     setLastCommand(label);
     log("result",label+": "+result.count+" items per source, including originals.");
@@ -2387,7 +2389,7 @@ export default function App() {
     if (!sources) return;
     const {meshes, curves} = sources;
     const existing = new Set([...allMeshesNow(), ...sceneCurvesRef.current].flatMap(o => o.id ? [o.id] : []));
-    const result = stageLegacyArray(options, meshes, curves, subdCagesRef.current, archPropsMapRef.current, existing, requirePreview);
+    const result = stageLegacyArray(options, meshes, curves, subdCagesRef.current, archPropsMapRef.current, existing, requirePreview, groupsRef.current, groupEditCtxRef.current?.kind === "group" ? groupEditCtxRef.current.name : undefined);
     if (result.ok) lastInteractiveCommitAtRef.current = performance.now();
     commitArray(result, label);
   }, [allMeshesNow, arraySources, commitArray]);
@@ -2725,8 +2727,12 @@ export default function App() {
             } else curves[i] = next;
             ids.push(next.id);
           });
+          const scaleCopyMap = t.copy ? new Map<string, string>([...sources.map((s, i) => [s.id, baked.newIds[i]!] as const), ...ids.map((nid, i) => [sceneCurvesRef.current.filter(c => c.id && targetSet.has(c.id))[i]?.id ?? "", nid] as const)].filter(([k, v]) => k && v)) : undefined;
+          const scaleGroups = scaleCopyMap ? cloneCopiedGroups(groupsRef.current, scaleCopyMap, groupEditCtxRef.current?.kind === "group" ? groupEditCtxRef.current.name : undefined) : undefined;
+          const scaleBlocks = scaleCopyMap ? cloneCopiedBlockInstances(blockInstancesRef.current, scaleCopyMap, componentScale1D(pivot, axis, factor).scalePoint, () => uid("blk"), factor) : undefined;
           commit({ sceneMeshes: baked.sceneMeshes, hiddenMeshIds: baked.hiddenMeshIds,
             archPropsMap: t.copy ? copiedArchProps(archPropsMapRef.current, sources, baked.newIds) : undefined,
+            ...(scaleGroups ? { groups: scaleGroups } : {}), ...(scaleBlocks ? { blockInstances: scaleBlocks } : {}),
             selectedMeshIds: baked.newIds, sceneCurves: curves, selectedCurveIds: ids }, false);
           lastCreatedIdsRef.current = [...baked.newIds, ...ids];
         } else {
@@ -2743,11 +2749,15 @@ export default function App() {
             (m) => placement?.moved.get(m.id) ?? transformMeshLocal(m, affine),
             copy ? "copy" : "replace",
           );
+          const copyMap = copy ? new Map<string, string>([...editable.map((s, i) => [s.id, baked.newIds[i]!] as const), ...(curveEdit?.selectedCurveIds ?? []).map((nid, i) => [sceneCurvesRef.current.filter(c => c.id && targetSet.has(c.id) && !lockedCurveIdsRef.current.includes(c.id) && !hiddenCurveIdsRef.current.includes(c.id))[i]?.id ?? "", nid] as const)].filter(([k, v]) => k && v)) : undefined;
+          const copyGroups = copyMap ? cloneCopiedGroups(groupsRef.current, copyMap, groupEditCtxRef.current?.kind === "group" ? groupEditCtxRef.current.name : undefined) : undefined;
+          const copyBlocks = copyMap && !placement ? cloneCopiedBlockInstances(blockInstancesRef.current, copyMap, affinePointTransform(affine), () => uid("blk"), affine.scale ? (affine.scale[0] + affine.scale[1] + affine.scale[2]) / 3 : 1, affine.rotateDeg?.[2] ?? 0) : undefined;
           const committedCopy = commit(
             {
               ...(copy
-                ? copiedBlockPatch(blockInstancesRef.current, placement, editable, baked.newIds, () => uid("blk"))
+                ? (copyBlocks ? { blockInstances: copyBlocks } : copiedBlockPatch(blockInstancesRef.current, placement, editable, baked.newIds, () => uid("blk")))
                 : placement?.patch),
+              ...(copyGroups ? { groups: copyGroups } : {}),
               archPropsMap: copy && (t.kind === "scale" || t.kind === "copy")
                 ? copiedArchProps(archPropsMapRef.current, editable, baked.newIds) : undefined,
               subdCages: stageAffineSubDCages(subdCagesRef.current, editable, baked.newIds, affine),
@@ -3476,7 +3486,7 @@ export default function App() {
   const transformsCommand = (input: TransformsInput) => routeTransforms({
     rhinoOptionsRef, hiddenMeshIdsRef, sceneCurvesRef, lockedMeshIdsRef, selectedMeshIdsRef,
     selectedCurveIdsRef, activeLayerRef, aidsRef, archPropsMapRef, lastCreatedIdsRef, subdCagesRef,
-    blockInstancesRef, historyLinksRef, log, commit, refuseRectangleLegacyEdit, allMeshesNow,
+    blockInstancesRef, groupsRef, groupEditCtxRef, historyLinksRef, log, commit, refuseRectangleLegacyEdit, allMeshesNow,
     resolveSelected, resolveSelectedCurves, curveTransform, curveOptsFromCommand, bakeTransformed,
     commitLinearArray, prepareMove, applyInteractiveOutcome,
   }, input);
@@ -3520,7 +3530,7 @@ export default function App() {
   }, input);
   const blockInstancesCommand = (input: BlockInstancesInput) => routeBlockInstances({
     enterBlockEdit: (id) => enterInspector(undefined, id), groupEditCtxRef, sceneMeshesRef, sceneCurvesRef, selectedMeshIdsRef,
-    selectedCurveIdsRef, activeLayerRef, blocksRef, blockInstancesRef, blockObjectMapRef, log,
+    selectedCurveIdsRef, activeLayerRef, blocksRef, groupsRef, blockInstancesRef, blockObjectMapRef, log,
     pushHistory, commit, refuseRectangleLegacyEdit, allMeshesNow, resolveSelected,
     resolveSelectedCurves, curveTransform, uniqueMeshName,
   }, input);
@@ -3864,7 +3874,7 @@ export default function App() {
             const staged = stageSketchCopyArray(lastSketchCopyRef.current, parsedArr, {
               sceneMeshes: sceneMeshesRef.current, sceneCurves: sceneCurvesRef.current,
               subdCages: subdCagesRef.current, archPropsMap: archPropsMapRef.current,
-              blockInstances: blockInstancesRef.current, lockedMeshIds: lockedMeshIdsRef.current,
+              blockInstances: blockInstancesRef.current, groups: groupsRef.current, activeEditGroupName: groupEditCtxRef.current?.kind === "group" ? groupEditCtxRef.current.name : undefined, lockedMeshIds: lockedMeshIdsRef.current,
               hiddenMeshIds: hiddenMeshIdsRef.current, lockedCurveIds: lockedCurveIdsRef.current,
               hiddenCurveIds: hiddenCurveIdsRef.current,
             });
@@ -4281,18 +4291,18 @@ export default function App() {
     if (![...ids,...selection()].some(id=>blockObjectMapRef.current.has(id))) return loose;
     const start=context();
     const guard=(finish?: (delta:GumballTransformDelta)=>boolean|undefined)=>{
-      const guarded=guardBlockCopy(ids,start,()=>groupEditCtxRef.current ? null : {...context(),ids:selection()},finish,
+      const guarded=guardBlockCopy(ids,start,()=>groupEditCtxRef.current?.kind==="block" ? null : {...context(),ids:selection()},finish,
         ()=>log("error",lang==="zh-CN"
           ? "关联图块只支持完整实例的平移复制。未生成副本。"
-          : "Linked blocks: only one complete instance can be translation-copied here. Nothing copied."));
+          : "Linked blocks: only complete unlocked instances can be copied here. Nothing copied."));
       return (delta:GumballTransformDelta)=>sameControls()?guarded(delta):false;
     };
-    if (groupEditCtxRef.current) return guard();
+    if (groupEditCtxRef.current?.kind === "block") return guard();
     // A single picked member of a split block must not fall through to the loose mesh path.
     const owners=new Set(ids.map(id=>blockObjectMapRef.current.get(id)));
     const split=start.scene.blockInstances.some(b=>owners.has(b.id) && b.objectIds.length>1);
-    if (split || ids.length>1 || selection().length>1) {
-      return guard(beginBlockBatch(ids,start,()=>groupEditCtxRef.current ? null : { ...context(), ids:selection() },patch=>{
+    if (!owners.has(undefined) && !selectedCurveIdsRef.current.length && (owners.size === 1 ? split : !split) && (split || ids.length>1 || selection().length>1)) {
+      return guard(beginBlockBatch(ids,start,()=>groupEditCtxRef.current?.kind==="block" ? null : { ...context(), ids:selection() },patch=>{
         commit(patch);
         lastCreatedIdsRef.current=ids;
         log("result",split ? `Gumball: transformed one block instance (${ids.length} members; Ctrl+Z to undo).`
@@ -4300,8 +4310,8 @@ export default function App() {
       },error=>log("error","Gumball: "+error)));
     }
     const id=ids[0];
-    if (!id || selectedCurveIdsRef.current.length) return guard();
-    return guard(beginBlockGumball(id,start,()=>groupEditCtxRef.current ||
+    if (!id || selectedCurveIdsRef.current.length || owners.has(undefined) || (split || ids.length>1 || selection().length>1)) return guard();
+    return guard(beginBlockGumball(id,start,()=>groupEditCtxRef.current?.kind==="block" ||
       selectedMeshIdsRef.current.length!==1 || selectedMeshIdsRef.current[0]!==id ||
       selectedCurveIdsRef.current.length ? null : context(),patch=>{
         commit(patch);
@@ -4849,10 +4859,16 @@ export default function App() {
     [layoutOpen, result, sceneMeshes, allMeshesRender, sceneCurves, layers, hiddenMeshIds, hiddenCurveIds]);
 
   const dimmedMeshIds = useMemo(
-    () => computeDimmedIdsForEditMode(allMeshesRender.map((m) => m.id), groupEditCtx),
-    [allMeshesRender, groupEditCtx],
+    () => exactGroupEdit ? allMeshesRender.map((m) => m.id) : computeDimmedIdsForEditMode(allMeshesRender.map((m) => m.id), groupEditCtx),
+    [allMeshesRender, groupEditCtx, exactGroupEdit],
   );
-  const editingGroupLabel = labelForEditContext(groupEditCtx);
+  const dimmedCurveIds = useMemo(
+    () => exactGroupEdit ? sceneCurves.flatMap((c) => c.id ? [c.id] : []) : computeDimmedIdsForEditMode(sceneCurves.flatMap((c) => c.id ? [c.id] : []), groupEditCtx),
+    [sceneCurves, groupEditCtx, exactGroupEdit],
+  );
+  const exactEditIsolationV2 = useMemo(() => exactGroupEdit ? { entityIds: exactGroupEdit.activeEntityIds, instanceIds: exactGroupEdit.activeInstanceIds } : groupEditCtx ? { entityIds: new Set<string>(), instanceIds: new Set<string>() } : undefined, [exactGroupEdit, groupEditCtx]);
+  const editingGroupLabel = labelForEditContext(groupEditCtx) ?? exactGroupEdit?.breadcrumb ?? null;
+  const exitAnyGroupEdit = useCallback(() => { if (exactGroupEdit) exitExactGroup(); else handleExitGroupEdit(); }, [exactGroupEdit, exitExactGroup, handleExitGroupEdit]);
 
   /* Wave L: SubD cage vertices for the PointsOn overlay. Cage edits always
      replace the scene mesh, so `sceneMeshes` is the invalidation tick. */
@@ -5528,7 +5544,7 @@ export default function App() {
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <ExactViewport3D selectionSource={exactPicks} onActiveModelPaneChange={preset=>{activeModelPaneRef.current=preset;}}
               kernelViewportV2={tomoAiViewport} nativeDwgReference={nativeAiConversation.referenceOverlay} readExactRootSelectionRef={readExactRootSelectionRef}
-              onBeginExactGumballV2={onBeginExactGumballV2} onBeginExactExtrudeV2={onBeginExactExtrudeV2} onBeginExactSubGripV2={onBeginExactSubGripV2} onExtractExactSubobjectV2={onExtractExactSubobjectV2} onTransformExactSubobjectV2={onTransformExactSubobjectV2} onExactMarquee={onExactMarquee} exactSolidPreviewV2={solidTool.view} exactOutputPreviewV2={arrayPreview.view} exactUnionPreviewV2={unionPreview.view}
+              onBeginExactGumballV2={onBeginExactGumballV2} onBeginExactExtrudeV2={onBeginExactExtrudeV2} onBeginExactSubGripV2={onBeginExactSubGripV2} onExtractExactSubobjectV2={onExtractExactSubobjectV2} onTransformExactSubobjectV2={onTransformExactSubobjectV2} onExactMarquee={onExactMarquee} exactDrawingOccurrencesV2={exactDrawingOccurrencesV2} exactEditIsolationV2={exactEditIsolationV2} exactSolidPreviewV2={solidTool.view} exactOutputPreviewV2={arrayPreview.view} exactUnionPreviewV2={unionPreview.view}
               kernelRead={kernelRead?.caches.length ? {view:kernelRead,resolve:documentStore.pickKernelDisplay.bind(documentStore),
                 picked:pick=>log("info",`${pick.kind==="face"?"Kernel face":"Kernel edge"}: ${pick.id}`)} : undefined}
               cadLineReferences={cadLineReferences.length ? cadLineReferences : undefined}
@@ -5664,9 +5680,10 @@ export default function App() {
               selectionFilter={selectionFilter}
               onImportDroppedFiles={onImportDroppedFiles}
               dimmedMeshIds={dimmedMeshIds}
+              dimmedCurveIds={dimmedCurveIds}
               editingGroupLabel={editingGroupLabel}
               onDoubleClickMesh={handleDoubleClickMesh}
-              onExitGroupEdit={handleExitGroupEdit}
+              onExitGroupEdit={exitAnyGroupEdit}
             />
             </Suspense>
             {referencesOpen && (

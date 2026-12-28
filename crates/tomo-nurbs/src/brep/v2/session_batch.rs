@@ -372,7 +372,8 @@ impl KernelSessionV2 {
             return Err(invalid("copy output budget"));
         }
         let op = op.map(normalized).transpose()?;
-        self.prepare_copy_plan(copies.into_iter().map(|c| (c, op.clone())).collect())
+        let station = copies.into_iter().map(|c| (c, op.clone())).collect();
+        self.prepare_copy_plan(vec![station])
     }
     pub(super) fn prepare_array_batch(
         &self,
@@ -401,10 +402,11 @@ impl KernelSessionV2 {
             ));
         }
         let mut out = outputs.into_iter();
-        let mut plan = Vec::new();
+        let mut plan = Vec::with_capacity(stations.len());
         for op in stations {
+            let mut station = Vec::with_capacity(targets.len());
             for source in &targets {
-                plan.push((
+                station.push((
                     BatchCopyV2 {
                         source: source.clone(),
                         destination: out.next().ok_or_else(|| invalid("missing array output"))?,
@@ -412,15 +414,20 @@ impl KernelSessionV2 {
                     Some(op.clone()),
                 ));
             }
+            plan.push(station);
         }
         self.prepare_copy_plan(plan)
     }
     fn prepare_copy_plan(
         &self,
-        plan: Vec<(BatchCopyV2, Option<BatchTransformV2>)>,
+        stations: Vec<Vec<(BatchCopyV2, Option<BatchTransformV2>)>>,
     ) -> Result<Option<EntityEdit>> {
         let index = Selection::new(self);
-        let sources: BTreeSet<_> = plan.iter().map(|(c, _)| &c.source).collect();
+        let sources: BTreeSet<_> = stations
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|(c, _)| &c.source)
+            .collect();
         if sources.is_empty() || sources.len() > MAX_BATCH_TARGETS {
             return Err(invalid("copy selection budget"));
         }
@@ -428,62 +435,107 @@ impl KernelSessionV2 {
         let mut geometries = Vec::new();
         let mut geometry_ids = BTreeSet::new();
         let mut document_ids = BTreeSet::new();
+        let mut allocated_ids: BTreeSet<DocumentIdV2> = graph
+            .as_ref()
+            .map(doc::graph_ids)
+            .unwrap_or_default();
+        allocated_ids.extend(self.allocated_document.iter().cloned());
         let mut work = 0;
-        for (copy, op) in plan {
-            match (index.select(&copy.source)?, copy.destination) {
-                (
-                    Selected::Entity { record, linked },
-                    BatchDestinationV2::Entity {
-                        entity_id,
-                        object_id,
-                    },
-                ) => {
-                    if self.allocated.contains(&entity_id)
-                        || !geometry_ids.insert(entity_id.clone())
-                    {
-                        return Err(KernelSessionErrorV2::DuplicateEntity(entity_id));
+        for (station_idx, station) in stations.into_iter().enumerate() {
+            let mut station_map: BTreeMap<DocumentIdV2, DocumentIdV2> = BTreeMap::new();
+            for (copy, op) in station {
+                match (index.select(&copy.source)?, copy.destination) {
+                    (
+                        Selected::Entity { record, linked },
+                        BatchDestinationV2::Entity {
+                            entity_id,
+                            object_id,
+                        },
+                    ) => {
+                        if self.allocated.contains(&entity_id)
+                            || !geometry_ids.insert(entity_id.clone())
+                        {
+                            return Err(KernelSessionErrorV2::DuplicateEntity(entity_id));
+                        }
+                        if linked.is_some() != object_id.is_some() {
+                            return Err(invalid("linked copy requires a fresh authored object UUID; loose copy must omit it"));
+                        }
+                        add_work(&mut work, work_count(record))?;
+                        geometries.push(copied(record, entity_id.clone(), op.as_ref())?);
+                        if let (Some(row), Some(id)) = (linked, object_id) {
+                            if !document_ids.insert(id.clone()) {
+                                return Err(invalid("duplicate output document UUID"));
+                            }
+                            station_map.insert(row.id.clone(), id.clone());
+                            allocated_ids.insert(id.clone());
+                            let mut new = row.clone();
+                            new.id = id;
+                            new.geometry = DocumentGeometryV2::SessionEntity { id: entity_id };
+                            graph
+                                .as_mut()
+                                .ok_or_else(|| invalid("missing graph"))?
+                                .objects
+                                .push(new);
+                        }
                     }
-                    if linked.is_some() != object_id.is_some() {
-                        return Err(invalid("linked copy requires a fresh authored object UUID; loose copy must omit it"));
-                    }
-                    add_work(&mut work, work_count(record))?;
-                    geometries.push(copied(record, entity_id.clone(), op.as_ref())?);
-                    if let (Some(row), Some(id)) = (linked, object_id) {
-                        if !document_ids.insert(id.clone()) {
+                    (Selected::Instance(row), BatchDestinationV2::Instance { instance_id }) => {
+                        if !document_ids.insert(instance_id.clone()) {
                             return Err(invalid("duplicate output document UUID"));
                         }
-                        let mut new = row.clone();
-                        new.id = id;
-                        new.geometry = DocumentGeometryV2::SessionEntity { id: entity_id };
-                        // Copies are explicit new ungrouped authored roots.
+                        add_work(&mut work, 1)?;
+                        let mut new = match op {
+                            Some(op) => doc::batch_occurrence::transform_batch_instance(
+                                index.graph.ok_or_else(|| invalid("missing graph"))?,
+                                row,
+                                &op,
+                            )?,
+                            None => row.clone(),
+                        };
+                        station_map.insert(row.id.clone(), instance_id.clone());
+                        allocated_ids.insert(instance_id.clone());
+                        new.id = instance_id;
                         graph
                             .as_mut()
                             .ok_or_else(|| invalid("missing graph"))?
-                            .objects
+                            .instances
                             .push(new);
                     }
+                    _ => return Err(invalid("source and destination kinds disagree")),
                 }
-                (Selected::Instance(row), BatchDestinationV2::Instance { instance_id }) => {
-                    if !document_ids.insert(instance_id.clone()) {
-                        return Err(invalid("duplicate output document UUID"));
+            }
+            if let (Some(orig_graph), Some(cand_graph)) = (index.graph, graph.as_mut()) {
+                let mut cloned: BTreeSet<DocumentIdV2> = BTreeSet::new();
+                loop {
+                    let mut progressed = false;
+                    for group in &orig_graph.groups {
+                        if cloned.contains(&group.id)
+                            || group.members.is_empty()
+                            || !group.members.iter().all(|m| station_map.contains_key(m))
+                        {
+                            continue;
+                        }
+                        let members: Vec<DocumentIdV2> = group
+                            .members
+                            .iter()
+                            .map(|m| station_map[m].clone())
+                            .collect();
+                        let new_id =
+                            mint_cloned_group_id(&group.id, station_idx, &members, &mut allocated_ids);
+                        document_ids.insert(new_id.clone());
+                        let name = next_cloned_group_name(&group.name, &cand_graph.groups);
+                        cand_graph.groups.push(doc::DocumentGroupV2 {
+                            id: new_id.clone(),
+                            name,
+                            members,
+                        });
+                        station_map.insert(group.id.clone(), new_id);
+                        cloned.insert(group.id.clone());
+                        progressed = true;
                     }
-                    add_work(&mut work, 1)?;
-                    let mut new = match op {
-                        Some(op) => doc::batch_occurrence::transform_batch_instance(
-                            index.graph.ok_or_else(|| invalid("missing graph"))?,
-                            row,
-                            &op,
-                        )?,
-                        None => row.clone(),
-                    };
-                    new.id = instance_id;
-                    graph
-                        .as_mut()
-                        .ok_or_else(|| invalid("missing graph"))?
-                        .instances
-                        .push(new);
+                    if !progressed {
+                        break;
+                    }
                 }
-                _ => return Err(invalid("source and destination kinds disagree")),
             }
         }
         let records = if geometries.is_empty() {
@@ -492,6 +544,81 @@ impl KernelSessionV2 {
             self.prepare_entity_batch(geometries.into_iter())?.records
         };
         self.finish_batch(records, graph)
+    }
+}
+
+fn fnv1a_64(seed: u64, bytes: &[u8]) -> u64 {
+    let mut hash = seed;
+    for &b in bytes {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn mint_cloned_group_id(
+    source_id: &DocumentIdV2,
+    station_idx: usize,
+    members: &[DocumentIdV2],
+    taken: &mut BTreeSet<DocumentIdV2>,
+) -> DocumentIdV2 {
+    let mut salt = 0u64;
+    loop {
+        let mut h1 = fnv1a_64(0xcbf29ce484222325, b"tomo.group.clone/1");
+        let mut h2 = fnv1a_64(0x9e3779b97f4a7c15, b"tomo.group.clone/2");
+        for part in [
+            source_id.0.as_bytes(),
+            &station_idx.to_le_bytes(),
+            &salt.to_le_bytes(),
+        ] {
+            h1 = fnv1a_64(h1, part);
+            h2 = fnv1a_64(h2, part);
+        }
+        for m in members {
+            h1 = fnv1a_64(h1, m.0.as_bytes());
+            h2 = fnv1a_64(h2, m.0.as_bytes());
+        }
+        let a = (h1 >> 32) as u32;
+        let b = ((h1 >> 16) & 0xffff) as u16;
+        let c = (h1 & 0x0fff) as u16;
+        let d = ((h2 >> 48) & 0x0fff) as u16;
+        let e = h2 & 0x0000_ffff_ffff_ffff;
+        let candidate = DocumentIdV2(format!("{a:08x}-{b:04x}-4{c:03x}-8{d:03x}-{e:012x}"));
+        if taken.insert(candidate.clone()) {
+            return candidate;
+        }
+        salt = salt.wrapping_add(1);
+    }
+}
+
+fn next_cloned_group_name(source_name: &str, existing: &[doc::DocumentGroupV2]) -> String {
+    let exists = |name: &str| {
+        let folded = name.to_ascii_lowercase();
+        existing.iter().any(|g| g.name.to_ascii_lowercase() == folded)
+    };
+    if let Some(rest) = source_name.strip_prefix("Group ") {
+        if !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()) {
+            let mut n = 1usize;
+            loop {
+                let candidate = format!("Group {n:02}");
+                if !exists(&candidate) {
+                    return candidate;
+                }
+                n += 1;
+            }
+        }
+    }
+    let first = format!("{source_name} (Copy)");
+    if !exists(&first) {
+        return first;
+    }
+    let mut n = 2usize;
+    loop {
+        let candidate = format!("{source_name} (Copy {n})");
+        if !exists(&candidate) {
+            return candidate;
+        }
+        n += 1;
     }
 }
 
@@ -643,7 +770,31 @@ pub(super) fn validate_batch_document_transition(
             doc::batch_occurrence::check_batch_instance_editable(b, row)?;
         }
     }
-    if a.groups.len() != b.groups.len()
+    if adding {
+        if b.groups.len() < a.groups.len()
+            || a.groups.iter().zip(&b.groups).any(|(old, new)| old != new)
+        {
+            return Err(invalid(
+                "batch changed existing group membership during copy",
+            ));
+        }
+        let new_group_ids: BTreeSet<&DocumentIdV2> =
+            b.groups[a.groups.len()..].iter().map(|g| &g.id).collect();
+        for ng in &b.groups[a.groups.len()..] {
+            if ng.members.is_empty()
+                || ng.members.iter().any(|m| {
+                    let is_new_obj = !old_objects.contains_key(m) && new_objects.contains_key(m);
+                    let is_new_inst =
+                        !old_instances.contains_key(m) && new_instances.contains_key(m);
+                    !is_new_obj && !is_new_inst && !new_group_ids.contains(m)
+                })
+            {
+                return Err(invalid(
+                    "batch appended a group referencing missing or pre-existing members",
+                ));
+            }
+        }
+    } else if a.groups.len() != b.groups.len()
         || a.groups.iter().zip(&b.groups).any(|(old, new)| {
             old.id != new.id
                 || old.name != new.name

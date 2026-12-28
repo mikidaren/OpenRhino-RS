@@ -42,8 +42,8 @@ export interface BlockInstanceLike {
 
 /** Active group/block edit context, or `null` when not editing. */
 export type GroupEditContext =
-  | { kind: "group"; name: string; memberIds: string[] }
-  | { kind: "block"; instanceId: string; blockName: string; memberIds: string[] }
+  | { kind: "group"; name: string; memberIds: string[]; parent?: GroupEditContext }
+  | { kind: "block"; instanceId: string; blockName: string; memberIds: string[]; parent?: GroupEditContext }
   | null;
 
 export type Vec3Tuple = [number, number, number];
@@ -86,12 +86,13 @@ function dedupeStrings(values: readonly string[]): string[] {
 }
 
 /**
- * Expand a click selection to whole groups / block instances.
+ * Expand a click selection to whole groups / block instances, transitively
+ * across mutually nested Group↔Block hierarchies.
  *
- * `editCtx === null`: clicking ANY member expands to ALL members of its
- * group and of its block instance. `editCtx` active: the click is
- * restricted to `editCtx.memberIds` with NO expansion, so individual
- * sub-objects inside the edited group/block can be moved on their own.
+ * `editCtx === null`: clicking ANY member expands transitively to ALL members
+ * of its outermost group(s) and block instance(s). `editCtx` active: clicks are
+ * restricted to `editCtx.memberIds`, and expand only through strictly smaller
+ * nested child groups / block instances inside `editCtx`.
  */
 export function expandSelectionForGroupsAndBlocks(
   clickedIds: readonly string[],
@@ -102,26 +103,50 @@ export function expandSelectionForGroupsAndBlocks(
   const clicked = dedupeStrings(clickedIds);
   if (editCtx) {
     const allowed = new Set(editCtx.memberIds);
-    return clicked.filter((id) => allowed.has(id));
+    const result = clicked.filter((id) => allowed.has(id));
+    const present = new Set(result);
+    const isStrictChild = (members: readonly string[]) =>
+      members.length > 0 &&
+      members.length < allowed.size &&
+      members.every((id) => allowed.has(id));
+    const containers: string[][] = [
+      ...groups.map(groupMemberIds).filter(isStrictChild),
+      ...blockInstances.map(blockInstanceMemberIds).filter(isStrictChild),
+    ];
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const members of containers) {
+        if (!members.some((id) => present.has(id))) continue;
+        for (const id of members) {
+          if (!present.has(id)) {
+            present.add(id);
+            result.push(id);
+            changed = true;
+          }
+        }
+      }
+    }
+    return result;
   }
   const result = [...clicked];
   const present = new Set(result);
-  const addAll = (ids: readonly string[]) => {
-    for (const id of ids) {
-      if (!present.has(id)) {
-        present.add(id);
-        result.push(id);
+  const containers: string[][] = [
+    ...groups.map(groupMemberIds),
+    ...blockInstances.map(blockInstanceMemberIds),
+  ];
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const members of containers) {
+      if (!members.some((id) => present.has(id))) continue;
+      for (const id of members) {
+        if (!present.has(id)) {
+          present.add(id);
+          result.push(id);
+          changed = true;
+        }
       }
-    }
-  };
-  for (const id of clicked) {
-    for (const group of groups) {
-      const members = groupMemberIds(group);
-      if (members.includes(id)) addAll(members);
-    }
-    for (const instance of blockInstances) {
-      const members = blockInstanceMemberIds(instance);
-      if (members.includes(id)) addAll(members);
     }
   }
   return result;
@@ -130,10 +155,10 @@ export function expandSelectionForGroupsAndBlocks(
 /**
  * Resolve a viewport double-click to the edit context to activate.
  *
- * Double-clicking a group/block member enters edit mode for that
- * group/instance; double-clicking empty space (`hitId === null`) or
- * anywhere outside the current edit context exits edit mode (`null`).
- * Double-clicking a member of the already-active context keeps it.
+ * Outside edit mode, enters the outermost containing group/block.
+ * Inside edit mode, double-clicking a nested child group/block drills down
+ * one level (retaining `parent` for breadcrumb & Esc step-out);
+ * double-clicking empty space (`hitId === null`) or outside exits edit mode.
  */
 export function resolveDoubleClickTarget(
   hitId: string | null,
@@ -144,21 +169,59 @@ export function resolveDoubleClickTarget(
   if (hitId === null) return null;
   if (currentEdit && !currentEdit.memberIds.includes(hitId)) return null;
 
-  const group = groups.find((g) => groupMemberIds(g).includes(hitId));
-  if (group) {
-    return { kind: "group", name: group.name, memberIds: groupMemberIds(group) };
+  type Candidate = { ctx: Exclude<GroupEditContext, null>; size: number; kindRank: number };
+  const candidates: Candidate[] = [];
+  for (const g of groups) {
+    const members = groupMemberIds(g);
+    if (!members.includes(hitId)) continue;
+    candidates.push({
+      ctx: { kind: "group", name: g.name, memberIds: members },
+      size: members.length,
+      kindRank: 0, // groups wrap blocks at equal size
+    });
   }
-  const instance = blockInstances.find((i) => blockInstanceMemberIds(i).includes(hitId));
-  if (instance) {
-    return {
-      kind: "block",
-      instanceId: blockInstanceId(instance),
-      blockName: instance.blockName,
-      memberIds: blockInstanceMemberIds(instance),
-    };
+  for (const i of blockInstances) {
+    const members = blockInstanceMemberIds(i);
+    if (!members.includes(hitId)) continue;
+    candidates.push({
+      ctx: {
+        kind: "block",
+        instanceId: blockInstanceId(i),
+        blockName: i.blockName,
+        memberIds: members,
+      },
+      size: members.length,
+      kindRank: 1,
+    });
   }
-  // Inside the active context but not a grouped/blocked member: stay.
-  return currentEdit ?? null;
+
+  if (!currentEdit) {
+    candidates.sort((a, b) => b.size - a.size || a.kindRank - b.kindRank);
+    return candidates[0]?.ctx ?? null;
+  }
+
+  const allowed = new Set(currentEdit.memberIds);
+  const sameContext = (c: Exclude<GroupEditContext, null>) =>
+    c.kind === currentEdit.kind &&
+    (c.kind === "group"
+      ? c.name === (currentEdit as Extract<GroupEditContext, { kind: "group" }>).name
+      : c.instanceId === (currentEdit as Extract<GroupEditContext, { kind: "block" }>).instanceId);
+
+  const inner = candidates
+    .filter(
+      ({ ctx }) =>
+        !sameContext(ctx) &&
+        ctx.memberIds.length > 0 &&
+        ctx.memberIds.length <= allowed.size &&
+        ctx.memberIds.every((id) => allowed.has(id)),
+    )
+    .sort((a, b) => b.size - a.size || a.kindRank - b.kindRank);
+
+  if (inner.length) {
+    return { ...inner[0]!.ctx, parent: currentEdit };
+  }
+  // Inside the active context with no deeper nested container: stay.
+  return currentEdit;
 }
 
 /**
@@ -174,10 +237,16 @@ export function computeDimmedIdsForEditMode(
   return dedupeStrings(allMeshIds).filter((id) => !members.has(id));
 }
 
-/** Human-readable label for the edit-mode pill, e.g. a group/block name. */
+/** Human-readable breadcrumb label for the edit-mode pill. */
 export function labelForEditContext(editCtx: GroupEditContext): string | null {
   if (!editCtx) return null;
-  return editCtx.kind === "group" ? editCtx.name : editCtx.blockName;
+  const parts: string[] = [];
+  let cursor: GroupEditContext = editCtx;
+  while (cursor) {
+    parts.unshift(cursor.kind === "group" ? cursor.name : cursor.blockName);
+    cursor = cursor.parent ?? null;
+  }
+  return parts.join(" › ");
 }
 
 function rotatePoint(point: Vec3Tuple, pivot: Vec3Tuple, rotateDeg: Vec3Tuple): Vec3Tuple {

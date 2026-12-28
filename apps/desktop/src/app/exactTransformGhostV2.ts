@@ -1,15 +1,70 @@
 import type {ExactBatchSelectionV2} from "./exactBatchTargetsV2";
-import type {KernelDisplayPlacementV2,KernelRenderCacheV2} from "./kernelReadProjectionV2";
+import type {KernelDisplayPlacementV2,KernelReadProjectionV2,KernelRenderCacheV2} from "./kernelReadProjectionV2";
 import type {TriMeshData} from "../types/blueprint";
 
 type P=[number,number,number];
+type M4=readonly (readonly number[])[];
 function worldPoint({origin,x_axis:x,y_axis:y,normal:z}:KernelDisplayPlacementV2,p:readonly number[],point:boolean):P {
   return (["x","y","z"] as const).map(k=>(point?origin[k]:0)+x[k]*p[0]+y[k]*p[1]+z[k]*p[2]) as P;
+}
+function applyM4(m:M4,p:P,point:boolean):P {
+  return [
+    m[0]![0]!*p[0]+m[0]![1]!*p[1]+m[0]![2]!*p[2]+(point?m[0]![3]!:0),
+    m[1]![0]!*p[0]+m[1]![1]!*p[1]+m[1]![2]!*p[2]+(point?m[1]![3]!:0),
+    m[2]![0]!*p[0]+m[2]![1]!*p[1]+m[2]![2]!*p[2]+(point?m[2]![3]!:0),
+  ];
+}
+function mulM4(a:M4,b:M4):number[][] {
+  return [0,1,2].map(r=>[0,1,2,3].map(c=>
+    a[r]![0]!*b[0]![c]!+a[r]![1]!*b[1]![c]!+a[r]![2]!*b[2]![c]!+(c===3?a[r]![3]!:0)
+  ));
+}
+const IDENTITY_M4:M4=[[1,0,0,0],[0,1,0,0],[0,0,1,0]];
+
+function appendInstancesGhost(ghost:TriMeshData,instanceIds:readonly string[],view:KernelReadProjectionV2|undefined){
+  const g=view?.documentGraph;
+  if(g?.status!=="ready"||!instanceIds.length)return;
+  const defs=new Map(g.definitions.map(d=>[d.id,d]));
+  const insts=new Map(g.instances.map(i=>[i.id,i]));
+  const views=new Map(g.definitionViews.map(v=>[v.objectId,v.cache]));
+  let budget=4096;
+  const visit=(id:string,parent:M4,depth:number)=>{
+    if(depth>32||--budget<0)return;
+    const item=insts.get(id);if(!item)return;
+    const world=mulM4(parent,item.metre_transform);
+    const def=defs.get(item.definition);if(!def)return;
+    for(const memberId of def.members){
+      if(insts.has(memberId)){visit(memberId,world,depth+1);continue;}
+      if(--budget<0)return;
+      const cache=views.get(memberId);if(!cache)continue;
+      if("point" in cache){
+        const p=applyM4(world,[cache.point.x,cache.point.y,cache.point.z],true);
+        ghost.edges.push(p,p);
+      }else if("entityId" in cache){
+        let prev:P|undefined;
+        for(const s of cache.positions){
+          const pt=applyM4(world,worldPoint(cache.placement,s,true),true);
+          if(prev)ghost.edges.push(prev,pt);
+          prev=pt;
+        }
+      }else{
+        const offset=ghost.positions.length;
+        for(const i of cache.indices)ghost.indices.push(i+offset);
+        for(const p of cache.positions)ghost.positions.push(applyM4(world,worldPoint(cache.placement,p,true),true));
+        for(const n of cache.normals)ghost.normals.push(applyM4(world,worldPoint(cache.placement,n,false),false));
+        for(const e of cache.edges)ghost.edges.push(applyM4(world,worldPoint(cache.placement,e,true),true));
+      }
+    }
+  };
+  for(const id of instanceIds)visit(id,IDENTITY_M4,0);
 }
 
 /** A detached viewport-only snapshot; triangles come only from body display
  * caches, and curve samples remain line segments. It is never authored. */
-export function exactSelectionTransformGhostV2({bodies,curves,points}:Pick<ExactBatchSelectionV2,"bodies"|"curves"|"points">):TriMeshData {
+export function exactSelectionTransformGhostV2(
+  {bodies,curves,points,instances}:Pick<ExactBatchSelectionV2,"bodies"|"curves"|"points"|"instances">,
+  view?:KernelReadProjectionV2,
+):TriMeshData {
   const ghost:TriMeshData={id:"interactive-exact-source",name:"Exact preview",layer:"Preview",color:[94,234,212],
     positions:[],normals:[],indices:[],edges:[]};
   for(const cache of bodies){
@@ -30,6 +85,7 @@ export function exactSelectionTransformGhostV2({bodies,curves,points}:Pick<Exact
       previous=point;
     }
   }
+  if(instances?.length)appendInstancesGhost(ghost,instances,view);
   return ghost;
 }
 

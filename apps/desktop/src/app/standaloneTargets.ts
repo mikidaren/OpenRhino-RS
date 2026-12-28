@@ -12,7 +12,7 @@ export function standaloneTargets(
         list.some(id => !id || !ids.has(id))) return false;
   }
   if (targets.some(id => blocks.has(id)) || previews.some(m => ids.has(m.id)) ||
-      groups.some(group => group.ids.some(id => ids.has(id)))) return false;
+      groups.some(group => group.ids.some(id => ids.has(id)) && group.ids.some(id => !ids.has(id)))) return false;
   for (const [child,parent] of history) if (ids.has(child) || ids.has(parent)) return false;
   return true;
 }

@@ -1,5 +1,5 @@
 import { stageArrayOffsets } from "../app/legacyArray";
-import type { BlockInstance } from "../app/appHelpers";
+import type { BlockInstance, ObjectGroup } from "../app/appHelpers";
 import type { Pt } from "../core/geometry/math";
 import type { SubDCage } from "../core/geometry/subd";
 import type { ArchObjectProps, CurveData, TriMeshData } from "../types/blueprint";
@@ -78,6 +78,8 @@ export function stageSketchCopyArray(
     subdCages: ReadonlyMap<string, SubDCage>;
     archPropsMap: Record<string, ArchObjectProps>;
     blockInstances: readonly BlockInstance[];
+    groups?: readonly ObjectGroup[];
+    activeEditGroupName?: string;
     lockedMeshIds: readonly string[];
     hiddenMeshIds: readonly string[];
     lockedCurveIds: readonly string[];
@@ -122,7 +124,7 @@ export function stageSketchCopyArray(
     ...baseMeshes.map((m) => m.id),
     ...baseCurves.flatMap((c) => (c.id ? [c.id] : [])),
   ]);
-  const staged = stageArrayOffsets(offsets, sourceMeshes, sourceCurves, baseCages, baseProps, existing);
+  const staged = stageArrayOffsets(offsets, sourceMeshes, sourceCurves, baseCages, baseProps, existing, scene.groups, scene.activeEditGroupName);
   if (!staged.ok) return staged;
 
   const spawnedMeshIds = staged.addedMeshes.map((m) => m.id);
@@ -138,6 +140,7 @@ export function stageSketchCopyArray(
       sceneCurves: [...baseCurves, ...staged.addedCurves],
       subdCages: staged.subdCages,
       archPropsMap: staged.archPropsMap,
+      ...(staged.groups ? { groups: staged.groups } : {}),
       ...(baseBlocks.length !== scene.blockInstances.length ? { blockInstances: baseBlocks } : {}),
       selectedMeshIds: spawnedMeshIds,
       selectedCurveIds: spawnedCurveIds,

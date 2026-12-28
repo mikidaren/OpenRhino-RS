@@ -329,3 +329,252 @@ fn non_dyadic_scale_reference_mixed_multimodal_batch_and_undo_redo() {
     s.execute(KernelCommandV2::Undo {}).unwrap();
     s.execute(KernelCommandV2::Redo {}).unwrap();
 }
+
+#[test]
+fn copy_batch_preserves_single_multi_nested_groups_and_non_dyadic_rotate() {
+    let mut s = scene();
+    let box_a = primitives::create_box(
+        BodyId("box_a".into()),
+        RigidPlacement::try_from(tomo_geom::Plane {
+            origin: Vec3::new(0.1, 0.2, 0.),
+            x_axis: Vec3::unit_x(),
+            y_axis: Vec3::unit_y(),
+            normal: Vec3::unit_z(),
+        })
+        .unwrap(),
+        1.,
+        1.,
+        1.,
+    )
+    .unwrap();
+    let box_b = primitives::create_box(
+        BodyId("box_b".into()),
+        RigidPlacement::try_from(tomo_geom::Plane {
+            origin: Vec3::new(5.3, 2.7, 0.),
+            x_axis: Vec3::unit_x(),
+            y_axis: Vec3::unit_y(),
+            normal: Vec3::unit_z(),
+        })
+        .unwrap(),
+        1.,
+        1.,
+        1.,
+    )
+    .unwrap();
+    let rev = s.revision();
+    s.import_entities_atomic_at(
+        rev,
+        vec![
+            KernelEntityV2::Body { body: box_a },
+            KernelEntityV2::Body { body: box_b },
+        ],
+    )
+    .unwrap();
+    doc_edit(
+        &mut s,
+        DocumentEditV2::Attach(vec![root(101, "box_a"), root(102, "box_b")]),
+    );
+    // Group A contains box_a + linked line + block instance (uid 31).
+    // Group 40 already contains [uid(1), uid(31)]; create a new outer group B containing group 40 + box_a,
+    // and a separate group C containing box_b + box_b? Use two disjoint groups:
+    //   Group 1 (uid 40): [uid(1) linked, uid(31) instance]
+    //   Group 2 (uid 110): [uid(101) box_a, uid(102) box_b]
+    doc_edit(
+        &mut s,
+        DocumentEditV2::Group(GroupEditV2::Group {
+            id: uid(110),
+            name: "Group 01".into(),
+            members: vec![uid(101), uid(102)],
+        }),
+    );
+    let initial_groups = s.document_graph().unwrap().groups.len();
+    assert_eq!(initial_groups, 2);
+
+    // 1. Copy BOTH groups together with 90-degree cardinal rotation about a non-dyadic pivot!
+    let copy_rot90 = KernelCommandV2::CopyBatch {
+        copies: vec![
+            BatchCopyV2 {
+                source: BatchTargetV2::Entity { id: id("linked") },
+                destination: BatchDestinationV2::Entity {
+                    entity_id: id("linked_r90"),
+                    object_id: Some(uid(201)),
+                },
+            },
+            BatchCopyV2 {
+                source: BatchTargetV2::Instance { id: uid(31) },
+                destination: BatchDestinationV2::Instance {
+                    instance_id: uid(202),
+                },
+            },
+            BatchCopyV2 {
+                source: BatchTargetV2::Entity { id: id("box_a") },
+                destination: BatchDestinationV2::Entity {
+                    entity_id: id("box_a_r90"),
+                    object_id: Some(uid(203)),
+                },
+            },
+            BatchCopyV2 {
+                source: BatchTargetV2::Entity { id: id("box_b") },
+                destination: BatchDestinationV2::Entity {
+                    entity_id: id("box_b_r90"),
+                    object_id: Some(uid(204)),
+                },
+            },
+        ],
+        transform: Some(BatchTransformV2::Rotate {
+            world_pivot: Vec3::new(2.65, 1.35, 0.0),
+            world_axis: Vec3::unit_z(),
+            quarter_turns: 1,
+        }),
+    };
+    s.execute(copy_rot90).unwrap();
+    let after_r90 = s.document_graph().unwrap();
+    assert_eq!(after_r90.groups.len(), 4);
+    assert!(after_r90.groups.iter().any(|g| g.members == vec![uid(201), uid(202)]));
+    assert!(after_r90.groups.iter().any(|g| g.members == vec![uid(203), uid(204)]));
+    let cloned_inner = after_r90
+        .groups
+        .iter()
+        .find(|g| g.members == vec![uid(201), uid(202)])
+        .unwrap()
+        .id
+        .clone();
+
+    // Verify cold replay + undo/redo round-trip.
+    let raw = s.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("cold-group-copy", &raw).unwrap();
+    assert_eq!(cold.document_graph().unwrap().groups.len(), 4);
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.document_graph().unwrap().groups.len(), 2);
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.document_graph().unwrap().groups.len(), 4);
+
+    // 2. Copy BOTH groups with arbitrary RotateAngle (37°) about a non-dyadic pivot!
+    let copy_rot37 = KernelCommandV2::CopyBatch {
+        copies: vec![
+            BatchCopyV2 {
+                source: BatchTargetV2::Entity { id: id("linked") },
+                destination: BatchDestinationV2::Entity {
+                    entity_id: id("linked_r37"),
+                    object_id: Some(uid(301)),
+                },
+            },
+            BatchCopyV2 {
+                source: BatchTargetV2::Instance { id: uid(31) },
+                destination: BatchDestinationV2::Instance {
+                    instance_id: uid(302),
+                },
+            },
+            BatchCopyV2 {
+                source: BatchTargetV2::Entity { id: id("box_a") },
+                destination: BatchDestinationV2::Entity {
+                    entity_id: id("box_a_r37"),
+                    object_id: Some(uid(303)),
+                },
+            },
+            BatchCopyV2 {
+                source: BatchTargetV2::Entity { id: id("box_b") },
+                destination: BatchDestinationV2::Entity {
+                    entity_id: id("box_b_r37"),
+                    object_id: Some(uid(304)),
+                },
+            },
+        ],
+        transform: Some(BatchTransformV2::RotateAngle {
+            world_pivot: Vec3::new(2.65, 1.35, 0.0),
+            world_axis: Vec3::unit_z(),
+            radians: 37f64.to_radians(),
+        }),
+    };
+    s.execute(copy_rot37).unwrap();
+    let after_r37 = s.document_graph().unwrap();
+    assert_eq!(after_r37.groups.len(), 6);
+    assert!(after_r37.groups.iter().any(|g| g.members == vec![uid(301), uid(302)]));
+    assert!(after_r37.groups.iter().any(|g| g.members == vec![uid(303), uid(304)]));
+
+    // 3. ArrayBatch clones a separate group per station!
+    let arr = KernelCommandV2::ArrayBatch {
+        targets: vec![
+            BatchTargetV2::Entity { id: id("box_a") },
+            BatchTargetV2::Entity { id: id("box_b") },
+        ],
+        pattern: BatchArrayPatternV2::Linear {
+            world_step: Vec3::new(10., 0., 0.),
+            copies: 2,
+        },
+        outputs: vec![
+            BatchDestinationV2::Entity {
+                entity_id: id("arr_a1"),
+                object_id: Some(uid(401)),
+            },
+            BatchDestinationV2::Entity {
+                entity_id: id("arr_b1"),
+                object_id: Some(uid(402)),
+            },
+            BatchDestinationV2::Entity {
+                entity_id: id("arr_a2"),
+                object_id: Some(uid(403)),
+            },
+            BatchDestinationV2::Entity {
+                entity_id: id("arr_b2"),
+                object_id: Some(uid(404)),
+            },
+        ],
+    };
+    s.execute(arr).unwrap();
+    let after_arr = s.document_graph().unwrap();
+    assert_eq!(after_arr.groups.len(), 8);
+    assert!(after_arr.groups.iter().any(|g| g.members == vec![uid(401), uid(402)]));
+    assert!(after_arr.groups.iter().any(|g| g.members == vec![uid(403), uid(404)]));
+
+    // 4. Nested groups clone preserving hierarchy!
+    doc_edit(
+        &mut s,
+        DocumentEditV2::Group(GroupEditV2::Group {
+            id: uid(500),
+            name: "Outer".into(),
+            members: vec![cloned_inner.clone(), uid(203)],
+        }),
+    );
+    let copy_nested = KernelCommandV2::CopyBatch {
+        copies: vec![
+            BatchCopyV2 {
+                source: BatchTargetV2::Entity { id: id("linked_r90") },
+                destination: BatchDestinationV2::Entity {
+                    entity_id: id("n_linked"),
+                    object_id: Some(uid(501)),
+                },
+            },
+            BatchCopyV2 {
+                source: BatchTargetV2::Instance { id: uid(202) },
+                destination: BatchDestinationV2::Instance {
+                    instance_id: uid(502),
+                },
+            },
+            BatchCopyV2 {
+                source: BatchTargetV2::Entity { id: id("box_a_r90") },
+                destination: BatchDestinationV2::Entity {
+                    entity_id: id("n_box"),
+                    object_id: Some(uid(503)),
+                },
+            },
+        ],
+        transform: Some(BatchTransformV2::Move {
+            world_displacement: Vec3::new(0., 20., 0.),
+        }),
+    };
+    s.execute(copy_nested).unwrap();
+    let after_nested = s.document_graph().unwrap();
+    let new_inner = after_nested
+        .groups
+        .iter()
+        .find(|g| g.members == vec![uid(501), uid(502)])
+        .expect("inner nested group cloned");
+    assert!(
+        after_nested
+            .groups
+            .iter()
+            .any(|g| g.members == vec![new_inner.id.clone(), uid(503)]),
+        "outer nested group cloned pointing to new inner group"
+    );
+}

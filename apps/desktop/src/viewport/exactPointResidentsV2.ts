@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import {EDIT_VEIL_EDGE_COLOR,EDIT_VEIL_EDGE_OPACITY} from "./editIsolationStyle";
 import type {KernelPointCacheV2,KernelReadLeaseV2,KernelReadProjectionV2} from "../app/kernelReadProjectionV2";
 import type {PaneRect} from "./osnap";
 import {marqueeProjection} from "./marqueeMesh";
@@ -19,9 +20,11 @@ export class ExactPointResidentsV2{
   private frame?:KernelReadProjectionV2;
   private clipped=false;
   private highlighted=new Set<Row>();
+  private isolated?:ReadonlySet<string>;
+  private pointResting=new Map<Row,{color:THREE.Color;opacity:number;transparent:boolean}>();
   constructor(private readonly parent:THREE.Group,private readonly resting:THREE.Color,private readonly highlightColor:THREE.Color){}
   sync(view:KernelReadProjectionV2|undefined,style:(id:string)=>Style|undefined){
-    this.frame=view;this.receipts=new WeakMap();this.highlight([]);
+    this.frame=view;this.receipts=new WeakMap();this.highlight([]);this.setIsolation(undefined);
     const next=new Map<string,Row>();
     for(const cache of view?.pointCaches??[]){
       const id=cache.entityId,s=style(id),{x,y,z}=cache.point;
@@ -34,10 +37,36 @@ export class ExactPointResidentsV2{
       row.cache=cache;row.locked=!!s?.locked;row.object.visible=!s?.hidden;
       row.material.color.copy(s?new THREE.Color().setRGB(s.color[0]/255,s.color[1]/255,s.color[2]/255,THREE.SRGBColorSpace):this.resting);
       row.material.opacity=1-(s?.transparency??0);row.material.transparent=row.material.opacity<1;
+      row.material.depthWrite=true;
       row.object.position.set(x,y,z);row.object.updateWorldMatrix(true,false);next.set(id,row);
     }
     for(const [id,r] of this.rows)if(!next.has(id)){r.object.removeFromParent();r.material.dispose();}
     this.rows=next;
+  }
+  setIsolation(activeIds?:ReadonlySet<string>){
+    for(const [row,saved] of this.pointResting){
+      row.material.color.copy(saved.color);
+      row.material.opacity=saved.opacity;
+      row.material.transparent=saved.transparent;
+      row.material.depthWrite=true;
+      row.material.needsUpdate=true;
+    }
+    this.pointResting.clear();
+    this.isolated=activeIds;
+    if(!activeIds)return;
+    for(const [id,row] of this.rows){
+      if(activeIds.has(id)||this.highlighted.has(row))continue;
+      this.pointResting.set(row,{
+        color:row.material.color.clone(),
+        opacity:row.material.opacity,
+        transparent:row.material.transparent,
+      });
+      row.material.color.setHex(EDIT_VEIL_EDGE_COLOR);
+      row.material.opacity=Math.min(row.material.opacity,EDIT_VEIL_EDGE_OPACITY);
+      row.material.transparent=true;
+      row.material.depthWrite=false;
+      row.material.needsUpdate=true;
+    }
   }
   clipping(planes:THREE.Plane[]){
     if(this.clipped!==!!planes.length){this.receipts=new WeakMap();this.highlight([]);}
@@ -65,6 +94,7 @@ export class ExactPointResidentsV2{
       row.object.userData.resting=row.material.color.clone();row.material.color.copy(this.highlightColor);
     }
     this.highlighted=next;
+    if(this.isolated)this.setIsolation(this.isolated);
   }
   marquee(view:KernelReadProjectionV2,lease:Lease,m:MarqueeState,camera:THREE.Camera,pane:PaneRect){
     const matrix=marqueeProjection(camera,pane,marqueeRectFromState(m));

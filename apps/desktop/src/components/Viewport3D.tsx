@@ -125,7 +125,7 @@ export type {Viewport3DProps,ExactMarqueeSelectionV2} from "../viewport/viewport
 const EMPTY: never[] = [];
 
 export default function Viewport3D({
-  kernelRead, kernelViewportV2, readExactRootSelectionRef, exactUnionPreviewV2, exactOutputPreviewV2, exactSolidPreviewV2:solidPreview, exactSubPickV2, onBeginExactSubGripV2,onExtractExactSubobjectV2,onTransformExactSubobjectV2,onBeginExactExtrudeV2, exactSelectionV2, exactSelectionIntentV2, exactSubObjectsV2, exactMarqueeSelectionV2, exactGumballSelectionV2, onBeginExactGumballV2, onExactMarquee,
+  kernelRead, kernelViewportV2, readExactRootSelectionRef, exactUnionPreviewV2, exactOutputPreviewV2, exactSolidPreviewV2:solidPreview, exactSubPickV2, onBeginExactSubGripV2,onExtractExactSubobjectV2,onTransformExactSubobjectV2,onBeginExactExtrudeV2, exactSelectionV2, exactSelectionIntentV2, exactSubObjectsV2, exactMarqueeSelectionV2, exactDrawingOccurrencesV2, exactEditIsolationV2, exactGumballSelectionV2, onBeginExactGumballV2, onExactMarquee,
   result,
   standaloneScene,
   exactOrigins,
@@ -221,6 +221,7 @@ export default function Viewport3D({
   selectionFilter,
   onImportDroppedFiles,
   dimmedMeshIds = EMPTY,
+  dimmedCurveIds = EMPTY,
   editingGroupLabel = null,
   onDoubleClickMesh, onDoubleClickAnnotation,
   onExitGroupEdit,
@@ -1160,13 +1161,13 @@ export default function Viewport3D({
   /* ================================================================== */
   useEffect(() => { referencePlanesRef.current?.update(referenceImages ?? []); }, [referenceImages]);
   useKernelViewportPresentation({sceneVisibility,kernelRead,kernelViewportV2,displayMode,exactSelectionV2,exactMarqueeSelectionV2,
-    exactSelectionIntentV2,exactSubObjectsV2,kernelBinding,exactBinding,kernelDisplayRef,quadFrames});
+    exactSelectionIntentV2,exactSubObjectsV2,exactDrawingOccurrencesV2,exactEditIsolationV2,kernelBinding,exactBinding,kernelDisplayRef,quadFrames});
   useAssetViewport(assetContext,()=>({scene:sceneRef.current,canvas:rendererRef.current?.domElement,plane:cplaneRef.current,fit:()=>cameraRig.fitViewportExtents(false,assetContext?.w.selected?{}:undefined),
     pane:paneAtClient,ndc:ndcForClient,camera:p=>renderCamera?.current?.(p)?.camera,invalidate:quadFrames.invalidate}));
   useExactPreviewPresentationV2(sceneRef,kernelDisplayRef,kernelViewportV2?.view,exactSolidPreviewV2,exactOutputPreviewV2,quadFrames,exactUnionPreviewV2);
 
   useEffect(() => {
-    syncModelGeometry({ CAD_DISPLAY_PILOT, cadPilotByRenderer, applyClippingToModel, exactMeshPass, denseOrbit, previewOrbit, curveDisplay, rectangleHitReceipts, selectionUpdater, standaloneScene, sunOrbitModel, cancelFaceDrag, faceMask, modelRef, rendererRef, recordsRef, curveRecordsRef, pickCurvesRef, selectedRef, selectedCurveRef, staticOrbitKey, subObjectDragRef, gumballDraggingRef, gumballSnapshotRef, archPropsMapRef, optionsRef, idleCurveSelectionStamp, idleMeshIds, appliedIdleCurveSelection, result, extraMeshes, extraCurves, hiddenMeshIds, lockedMeshIds, hiddenCurveIds, lockedCurveIds, dimmedMeshIds, displayMode, uvMappings, mappingWidgetVisible, exactOrigins, updateCurveSelection, updateMeshSelection });
+    syncModelGeometry({ CAD_DISPLAY_PILOT, cadPilotByRenderer, applyClippingToModel, exactMeshPass, denseOrbit, previewOrbit, curveDisplay, rectangleHitReceipts, selectionUpdater, standaloneScene, sunOrbitModel, cancelFaceDrag, faceMask, modelRef, rendererRef, recordsRef, curveRecordsRef, pickCurvesRef, selectedRef, selectedCurveRef, staticOrbitKey, subObjectDragRef, gumballDraggingRef, gumballSnapshotRef, archPropsMapRef, optionsRef, idleCurveSelectionStamp, idleMeshIds, appliedIdleCurveSelection, result, extraMeshes, extraCurves, hiddenMeshIds, lockedMeshIds, hiddenCurveIds, lockedCurveIds, dimmedMeshIds, dimmedCurveIds, hasActiveEditContext: Boolean(editingGroupLabel), displayMode, uvMappings, mappingWidgetVisible, exactOrigins, updateCurveSelection, updateMeshSelection });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     result,
@@ -1186,6 +1187,8 @@ export default function Viewport3D({
     uvMappings,
     mappingWidgetVisible,
     dimmedMeshIds,
+    dimmedCurveIds,
+    editingGroupLabel,
   ]);
 
   // Selection feedback is a material-only delta. Never dispose or regenerate the model here.

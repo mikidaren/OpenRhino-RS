@@ -16,7 +16,10 @@ type ExactInteractionSelectionV2 = ReturnType<ExactSelectionSourceV2["get"]>;
 
 export function countExactObjectsV2(readView: KernelReadProjectionV2 | undefined): number {
   if (!readView) return 0;
-  return readView.caches.length + (readView.curveCaches?.length ?? 0) + (readView.pointCaches?.length ?? 0);
+  const instances = readView.documentGraph?.status === "ready"
+    ? readView.documentGraph.instances.filter((i) => i.owner.kind === "model").length
+    : 0;
+  return readView.caches.length + (readView.curveCaches?.length ?? 0) + (readView.pointCaches?.length ?? 0) + instances;
 }
 
 export function collectExactSelectionV2(
@@ -44,7 +47,8 @@ export function countExactSelectionV2(
   readView: KernelReadProjectionV2 | undefined,
 ): number {
   const {bodyIds, curveIds, pointIds} = collectExactSelectionV2(snapshot, readView);
-  return bodyIds.length + curveIds.length + pointIds.length;
+  const instances = readView && snapshot.view === readView ? (snapshot.drawingOccurrences?.length ?? 0) : 0;
+  return bodyIds.length + curveIds.length + pointIds.length + instances;
 }
 
 // Keep a committed selection's render work at the two consumers instead of

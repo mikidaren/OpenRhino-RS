@@ -6,6 +6,7 @@ import {computeMarqueeCurveSelection,marqueeRectFromState,type MarqueeState} fro
 import type {PaneRect} from "./osnap";
 import type {DisplayMode} from "../types/blueprint";
 import {styleExactPresentation,type ExactPresentationRole} from "./exactDisplayModes";
+import {applyEditVeilToMaterial} from "./editIsolationStyle";
 import type {KernelPointCacheV2,KernelCurveRenderCacheV2,KernelDisplayPlacementV2,KernelRenderCacheV2} from "../app/kernelReadProjectionV2";
 
 type RGBA=readonly [number,number,number,number];
@@ -104,6 +105,11 @@ function position(rows:KernelRenderCacheV2["positions"]){
 export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshStandardMaterial,wire:THREE.LineBasicMaterial,initialMode:DisplayMode="shaded",visibility?:import("../scenes/model").Visibility){
   const root=new THREE.Group(),occluders:THREE.Mesh[]=[];
   const leaves=new Map<THREE.Object3D,BlockLeaf>();
+  const instanceRoots=new Map<string,THREE.Group>();
+  const instanceDrawables=new Map<string,{object:THREE.Mesh|THREE.Line|THREE.LineSegments|THREE.Points;resting:THREE.Material}[]>();
+  const dynamicMaterials=new Map<THREE.Object3D,THREE.Material>();
+  let selectedInstances:ReadonlySet<string>=new Set();
+  let isolatedInstances:ReadonlySet<string>|undefined;
   root.name="Exact native block instances";
   const layers=new Map(graph.layers.map(x=>[x.id,x])),materials=new Map(graph.materials.map(x=>[x.id,x]));
   const defs=new Map(graph.definitions.map(x=>[x.id,x])),objects=new Map(graph.objects.map(x=>[x.id,x]));
@@ -177,6 +183,12 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
     const inherited=style(item,parent);if(inherited.hidden)return;
     const def=defs.get(item.definition);if(!def){complete=false;return;}
     const body=new THREE.Group();body.name="Native block "+item.id;body.matrixAutoUpdate=false;
+    if(depth===0)instanceRoots.set(item.id,body);
+    const trackDrawable=(object:THREE.Mesh|THREE.Line|THREE.LineSegments|THREE.Points,resting:THREE.Material)=>{
+      let list=instanceDrawables.get(rootId);
+      if(!list){list=[];instanceDrawables.set(rootId,list);}
+      list.push({object,resting});
+    };
     const t=item.metre_transform;
     body.matrix.set(t[0][0],t[0][1],t[0][2],t[0][3],t[1][0],t[1][1],t[1][2],t[1][3],
       t[2][0],t[2][1],t[2][2],t[2][3],0,0,0,1);
@@ -193,19 +205,58 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
         const base=material(appearance,false,true);
         const mat=new THREE.PointsMaterial({color:base.color,opacity:base.opacity,transparent:base.transparent,size:6,sizeAttenuation:false});
         usedMaterial.add(mat);
-        const glyph=new THREE.Points(geo.lines,mat);local.add(glyph);leaves.set(glyph,leaf);continue;
+        const glyph=new THREE.Points(geo.lines,mat);local.add(glyph);leaves.set(glyph,leaf);trackDrawable(glyph,mat);continue;
       }
       if(geo.fill){
-        const mesh=new THREE.Mesh(geo.fill,material(appearance,true));local.add(mesh);occluders.push(mesh);
-        leaves.set(mesh,leaf);
+        const fillMat=material(appearance,true);
+        const mesh=new THREE.Mesh(geo.fill,fillMat);local.add(mesh);occluders.push(mesh);
+        leaves.set(mesh,leaf);trackDrawable(mesh,fillMat);
       }
-      const line=geo.chain?new THREE.Line(geo.lines,material(appearance,false,true)):new THREE.LineSegments(geo.lines,material(appearance,false));
-      local.add(line);
+      const lineMat=geo.chain?material(appearance,false,true):material(appearance,false);
+      const line=geo.chain?new THREE.Line(geo.lines,lineMat):new THREE.LineSegments(geo.lines,lineMat);
+      local.add(line);trackDrawable(line,lineMat);
       if(geo.chain)leaves.set(line,leaf);
     }
   }
+  const refreshInstanceVisuals=()=>{
+    for(const [obj,mat] of dynamicMaterials){mat.dispose();usedMaterial.delete(mat);void obj;}
+    dynamicMaterials.clear();
+    for(const [id,drawables] of instanceDrawables){
+      const isSelected=selectedInstances.has(id);
+      const isDimmed=isolatedInstances!==undefined&&!isolatedInstances.has(id);
+      for(const {object,resting} of drawables){
+        if(!isSelected&&!isDimmed){object.material=resting;continue;}
+        const clone=resting.clone();
+        clone.clippingPlanes=resting.clippingPlanes;
+        if(isDimmed){
+          applyEditVeilToMaterial(clone,object instanceof THREE.Line||object instanceof THREE.LineSegments||object instanceof THREE.Points);
+        }else if(isSelected){
+          if(clone instanceof THREE.MeshStandardMaterial){
+            clone.color.setHex(0xffd43b);
+            clone.emissive.setHex(0x4d3b00);
+            clone.emissiveIntensity=0.55;
+          }else if("color" in clone&&clone.color instanceof THREE.Color){
+            clone.color.setHex(0xffd43b);
+          }
+          clone.needsUpdate=true;
+        }
+        object.material=clone;
+        dynamicMaterials.set(object,clone);
+        usedMaterial.add(clone);
+      }
+    }
+  };
   for(const item of graph.instances)if(item.owner.kind==="model")instance(root,item);
   return {root,occluders,complete,
+    instanceGroup:(id:string)=>instanceRoots.get(id),
+    instanceBounds:(id:string)=>{
+      const g=instanceRoots.get(id);if(!g)return null;
+      g.updateWorldMatrix(true,true);
+      const box=new THREE.Box3().setFromObject(g);
+      return box.isEmpty()?null:box;
+    },
+    setSelectedInstances:(ids:ReadonlySet<string>)=>{selectedInstances=ids;refreshInstanceVisuals();},
+    setIsolation:(activeIds?:ReadonlySet<string>)=>{isolatedInstances=activeIds;refreshInstanceVisuals();},
     drawingMarquee:(area:MarqueeState,camera:THREE.Camera,pane:PaneRect)=>drawingMarquee(leaves,area,camera,pane),
     pickInstance:(ray:THREE.Raycaster,camera:THREE.OrthographicCamera|THREE.PerspectiveCamera,
       ordinary:readonly THREE.Object3D[],radius:number)=>pickNativeBlockLeaf(leaves,occluders,ray,camera,ordinary,radius),
@@ -237,6 +288,6 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
       }
     },
     setClipping:(planes:THREE.Plane[])=>{for(const mat of usedMaterial){mat.clippingPlanes=planes;mat.needsUpdate=true;}},
-    dispose:()=>{root.removeFromParent();leaves.clear();for(const g of usedGeometry)g.dispose();for(const m of usedMaterial)m.dispose();},
+    dispose:()=>{root.removeFromParent();leaves.clear();instanceRoots.clear();instanceDrawables.clear();for(const m of dynamicMaterials.values())m.dispose();dynamicMaterials.clear();for(const g of usedGeometry)g.dispose();for(const m of usedMaterial)m.dispose();},
   };
 }

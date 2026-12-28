@@ -11,6 +11,7 @@ type Snapshot = {
   kind: CurveDisplayInput["curve"]["kind"];
   closed: boolean;
   locked: boolean;
+  dimmed: boolean;
   standalone: boolean | undefined;
   baked: boolean;
   coordinates: Float64Array;
@@ -18,7 +19,7 @@ type Snapshot = {
 };
 
 function remember(input: CurveDisplayInput, record: CurveRecord): Snapshot {
-  const {curve,curveIndex,isLockedCurve,standalone} = input;
+  const {curve,curveIndex,isLockedCurve,standalone,dimmed} = input;
   const coordinates = new Float64Array(curve.points.length*3);
   for (let i=0; i<curve.points.length; i++) {
     const p = curve.points[i];
@@ -26,14 +27,15 @@ function remember(input: CurveDisplayInput, record: CurveRecord): Snapshot {
   }
   return {
     record,index:curveIndex,id:curve.id,layer:curve.layer,kind:curve.kind,closed:curve.closed,
-    locked:isLockedCurve,standalone,baked:!!curve.bakeSource,coordinates,position:record.object.position.toArray(),
+    locked:isLockedCurve,dimmed:!!dimmed,standalone,baked:!!curve.bakeSource,coordinates,position:record.object.position.toArray(),
   };
 }
 
 function unchanged(row: Snapshot, input: CurveDisplayInput) {
-  const {curve,curveIndex,isLockedCurve,standalone} = input;
+  const {curve,curveIndex,isLockedCurve,standalone,dimmed} = input;
   if (row.index !== curveIndex || row.id !== curve.id || row.layer !== curve.layer ||
       row.kind !== curve.kind || row.closed !== curve.closed || row.locked !== isLockedCurve ||
+      row.dimmed !== !!dimmed ||
       row.standalone !== standalone || row.baked !== !!curve.bakeSource ||
       row.coordinates.length !== curve.points.length*3) return false;
   // Values are captured before a later source mutation, in world double

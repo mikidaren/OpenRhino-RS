@@ -63,8 +63,7 @@ export function createPointerRelease(
   const pickBlockClick=(e:PointerEvent,down:DownInfo)=>{
     const binding=exactBinding.current, display=kernelDisplayRef.current, cameraKey=down.pickReuse?.cameraKey;
     if(!binding?.blockEdit||!display||binding.view!==down.exactViewAtDown||e.target!==rendererRef.current?.domElement||
-      e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||down.sessionAtDown||
-      previewGroupRef.current?.children.length||binding.groupEdit?.current(binding.view)||
+      e.altKey||down.sessionAtDown||previewGroupRef.current?.children.length||
       !cameraKey||cameraKey!==pickCameraKey(down.pane)||paneAtClient(e.clientX,e.clientY)!==down.pane)return false;
     const pane=panesRef.current.get(down.pane), ray=modelRayAt(e.clientX,e.clientY,down.pane);
     if(!pane||!ray)return false;
@@ -76,8 +75,16 @@ export function createPointerRelease(
     const hit=display.pickNativeBlockV2(binding.view,binding.blockEdit.readLease,ray,camera,
       [...recordsRef.current.map(r=>r.object),...pickCurvesRef.current],5*unitsPerFrame/paneHeight);
     if(!hit)return false;
-    binding.blocked?.();
-    groupClicks.record(down.interactionGeneration,hit.pick?{
+    if(hit.pick&&exactUi.current.onExactMarquee){
+      const mode=selectionMode({shiftKey:down.shiftKey,ctrlKey:down.selectionCtrlKey},true,down.interactionProfile)??"replace";
+      const expanded=display.expandExactGroupSelectionV2(binding,{bodies:[],curves:[],drawingOccurrences:[hit.pick.instanceId]},
+        id=>!lockedRef.current.includes(id)&&!exactUi.current.hiddenMeshIds.includes(id),
+        id=>!lockedCurveRef.current.includes(id)&&!exactUi.current.hiddenCurveIds.includes(id));
+      exactUi.current.onExactMarquee(expanded,mode);
+    }else{
+      binding.blocked?.();
+    }
+    groupClicks.record(down.interactionGeneration,hit.pick&&!down.shiftKey&&!down.selectionCtrlKey?{
       view:binding.view,pane:down.pane,cameraKey,at:[e.clientX,e.clientY],pick:hit.pick,
     }:undefined);
     return true;

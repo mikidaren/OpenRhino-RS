@@ -1,4 +1,6 @@
+import { affinePointTransform } from "../core/geometry/meshPlacement";
 import { bindBlockInstanceSlots } from "./blockInstanceAliases";
+import { cloneCopiedGroups } from "./groupCopy";
 import type { BlockInstance } from "./appHelpers";
 import type { DocSnapshot } from "./types";
 import type { GumballTransformDelta } from "../types/blueprint";
@@ -14,14 +16,23 @@ export function stageGroupGumballRelations(
 ): Pick<DocSnapshot, "blockInstances" | "groups"> {
   const avg = (delta.scale[0] + delta.scale[1] + delta.scale[2]) / 3;
   const scale = Math.abs(avg) > 1e-9 ? avg : 1;
+  const mapPoint = affinePointTransform({
+    translate: delta.translate,
+    rotateDeg: delta.rotateDeg,
+    scale: delta.scale,
+    scaleMatrix: delta.scaleMatrix,
+    pivot: delta.pivot,
+  });
   const placed = (source: BlockInstance): BlockInstance => ({
-    ...source, insertion: [source.insertion[0] + delta.translate[0],
-      source.insertion[1] + delta.translate[1], source.insertion[2] + delta.translate[2]],
-    scale: source.scale * scale, angleDeg: source.angleDeg + delta.rotateDeg[2],
+    ...source,
+    insertion: mapPoint(source.insertion),
+    scale: source.scale * scale,
+    angleDeg: source.angleDeg + delta.rotateDeg[2],
   });
   const instances = blockInstancesRef.current;
+  const edit = groupEditCtxRef.current;
   if (!delta.copy) {
-    if (groupEditCtxRef.current) return {};
+    if (edit?.kind === "block") return {};
     const owners = new Set(movedIds.map(id => blockObjectMapRef.current.get(id)).filter(Boolean));
     return owners.size ? {blockInstances: instances.map(inst => owners.has(inst.id) ? placed(inst) : inst)} : {};
   }
@@ -36,15 +47,12 @@ export function stageGroupGumballRelations(
       ? [bindBlockInstanceSlots(placed(inst),newBlockId(),ids)] : [];
   });
   if (linked.length) patch.blockInstances = [...instances, ...linked];
-  if (groupEditCtxRef.current) return patch;
-  const groups = [...groupsRef.current];
-  for (const g of groupsRef.current) {
-    if (!g.ids.length || !g.ids.every(id => copies.has(id))) continue;
-    let n = groups.length + 1;
-    const name = () => `Group ${String(n).padStart(2, "0")}`;
-    while (groups.some(existing => existing.name === name())) n++;
-    groups.push({name: name(), ids: g.ids.map(id => copies.get(id)!)});
-  }
-  if (groups.length !== groupsRef.current.length) patch.groups = groups;
+  if (edit?.kind === "block") return patch;
+  const nextGroups = cloneCopiedGroups(
+    groupsRef.current,
+    copies,
+    edit?.kind === "group" ? edit.name : undefined,
+  );
+  if (nextGroups) patch.groups = nextGroups;
   return patch;
 }

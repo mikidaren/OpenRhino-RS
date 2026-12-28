@@ -33,6 +33,7 @@ export function useGroupBlockController() {
   const historyLinksRef = useRef<Map<string, string>>(new Map());
   const clipboardRef = useRef<{ meshes: TriMeshData[]; curves: CurveData[] }>({ meshes: [], curves: [] });
   const clipboardBlockLinksRef = useRef<ClipboardLink[]>([]);
+  const clipboardGroupLinksRef = useRef<ObjectGroup[]>([]);
   const clipboardOwnerRef = useRef<object | undefined>(undefined);
 
   const applyRelations = useCallback((patch: Partial<DocSnapshot>, owners?: ReturnType<typeof blockMemberIndex>) => {
@@ -104,7 +105,7 @@ export function useGroupBlockController() {
 
   return useMemo(() => ({ groups, setGroups, blocks, setBlocks, groupEditCtx, setGroupEditCtx,
     groupEditCtxRef, groupsRef, blocksRef, blockInstancesRef, blockObjectMapRef, historyLinksRef,
-    clipboardRef, clipboardBlockLinksRef, clipboardOwnerRef, applyRelations, restoreRelations,
+    clipboardRef, clipboardBlockLinksRef, clipboardGroupLinksRef, clipboardOwnerRef, applyRelations, restoreRelations,
     attachAndSyncNewBlockObjects }), [groups, blocks, groupEditCtx, applyRelations, restoreRelations,
     attachAndSyncNewBlockObjects]);
 }

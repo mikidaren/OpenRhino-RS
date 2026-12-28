@@ -5,6 +5,8 @@ import { cloneCurve, type Pt } from "../core/geometry/math";
 import { polarCurve, type PolarTransform } from "../rhino/polarCopies";
 import { affinePointTransform, placeMeshBuffers as transformMeshLocal } from "../core/geometry/meshPlacement";
 import { translateCurve } from "../rhino/translateCurves";
+import { cloneCopiedGroupsForStations } from "./groupCopy";
+import type { ObjectGroup } from "./appHelpers";
 import { clone, uid } from "./sceneHelpers";
 
 const fail = (error:string) => ({ok:false as const,error});
@@ -14,6 +16,7 @@ const decimal = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
 export function stageLegacyArray(
   options:Record<string,string>, meshes:TriMeshData[], curves:CurveData[],
   cages:ReadonlyMap<string,SubDCage>, props:Record<string,ArchObjectProps>, existing:Set<string>, requirePreview=false,
+  groups?:readonly ObjectGroup[], activeEditGroupName?:string,
 ) {
   if (!meshes.length && !curves.length) return fail("Select editable objects first.");
   if (Object.keys(options).some(k=>!["Count","Step"].includes(k)))
@@ -30,12 +33,13 @@ export function stageLegacyArray(
   if (requirePreview && !linearPreviewFits(count, meshes, curves))
     return fail("Reduce the count or selection to preview every copy.");
   const offsets = Array.from({length:count-1},(_,i):Pt=>[step[0]*(i+1),step[1]*(i+1),step[2]*(i+1)]);
-  return stageArrayOffsets(offsets,meshes,curves,cages,props,existing);
+  return stageArrayOffsets(offsets,meshes,curves,cages,props,existing,groups,activeEditGroupName);
 }
 
 export function stageArrayOffsets(
   offsets:(Pt|PolarTransform)[], meshes:TriMeshData[], curves:CurveData[],
   cages:ReadonlyMap<string,SubDCage>, props:Record<string,ArchObjectProps>, existing:Set<string>,
+  groups?:readonly ObjectGroup[], activeEditGroupName?:string,
 ) {
   const count = offsets.length+1;
   const points = curves.reduce((n,c)=>n+c.points.length,0) + meshes.reduce((n,m)=>
@@ -76,5 +80,15 @@ export function stageArrayOffsets(
       addedCurves.push(copy);
     }
   }
-  return {ok:true as const,count,addedMeshes,addedCurves,subdCages:[...nextCages],archPropsMap:nextProps};
+  const nextGroups = groups?.length
+    ? cloneCopiedGroupsForStations(
+      groups,
+      meshes.map(m=>m.id),
+      curves.flatMap(c=>c.id?[c.id]:[]),
+      addedMeshes.map(m=>m.id),
+      addedCurves.flatMap(c=>c.id?[c.id]:[]),
+      activeEditGroupName,
+    )
+    : undefined;
+  return {ok:true as const,count,addedMeshes,addedCurves,subdCages:[...nextCages],archPropsMap:nextProps,...(nextGroups?{groups:nextGroups}:{})};
 }

@@ -149,7 +149,7 @@ it("drives one placement commit from the real external-pivot Gumball delta and r
   expect(errors).toHaveLength(1);
 });
 
-it("guards linked copies before publishing, without consuming ordinary moves",()=>{
+it("allows complete linked copies including multi-instance rotate/scale while rejecting unsafe ones",()=>{
   const ctx=context();
   let rejected=0,moved=0;
   const guard=(ids:string[])=>guardBlockCopy(ids,ctx,()=>({...ctx,ids}),()=>{moved++;return true;},()=>rejected++);
@@ -157,11 +157,25 @@ it("guards linked copies before publishing, without consuming ordinary moves",()
   expect(guard(["a"])(translate)).toBeUndefined();
   expect(guard(["a","b"])(rotate)).toBe(true);
   expect(moved).toBe(1);
-  expect(guard(["a","b"])({...rotate,copy:true})).toBe(false);
-  expect(guard(["a"])({...translate,scale:[2,1,1]})).toBe(false);
-  expect(guard(["a","b"])(translate)).toBe(false);
+  // Multi-instance rotate, non-uniform scale, and translate copies now delegate cleanly.
+  expect(guard(["a","b"])({...rotate,copy:true})).toBeUndefined();
+  expect(guard(["a"])({...translate,scale:[2,1,1]})).toBeUndefined();
+  expect(guard(["a","b"])(translate)).toBeUndefined();
+  // Zero scale is still rejected.
+  expect(guard(["a"])({...translate,scale:[0,1,1]})).toBe(false);
+  // Unavailable (locked/hidden) member is still rejected.
   ctx.unavailable=new Set(["a"]);
   expect(guard(["a"])(translate)).toBe(false);
+  // Partial split block selection is still rejected.
+  const splitCtx=context();
+  splitCtx.unavailable=new Set();
+  splitCtx.scene.blockInstances=[{id:"split",blockName:"W",insertion:[0,0,0],scale:1,angleDeg:0,objectIds:["a","b"]}];
+  const splitGuard=guardBlockCopy(["a"],splitCtx,()=>({...splitCtx,ids:["a"]}),()=>{moved++;return true;},()=>rejected++);
+  expect(splitGuard(translate)).toBe(false);
+  // Stale revision is still rejected.
+  const staleCtx=context();
+  const staleGuard=guardBlockCopy(["a"],staleCtx,()=>({...staleCtx,revision:staleCtx.revision+1,ids:["a"]}),()=>{moved++;return true;},()=>rejected++);
+  expect(staleGuard(translate)).toBe(false);
   expect(moved).toBe(1);
   expect(rejected).toBe(4);
 });

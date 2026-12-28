@@ -5,7 +5,7 @@ import type {KernelReadDisplay} from "./kernelReadDisplay";
 import type {createQuadFrameGate} from "./quadFrameGate";
 
 type Props=Pick<Viewport3DProps,"sceneVisibility"|"kernelRead"|"kernelViewportV2"|"displayMode"|"exactSelectionV2"|
-  "exactMarqueeSelectionV2"|"exactSelectionIntentV2"|"exactSubObjectsV2">;
+  "exactMarqueeSelectionV2"|"exactSelectionIntentV2"|"exactSubObjectsV2"|"exactDrawingOccurrencesV2"|"exactEditIsolationV2">;
 type NativePreview=NonNullable<Props["kernelViewportV2"]>["nativePreview"];
 type Ports=Props & {
   kernelBinding:MutableRefObject<Props["kernelRead"]>;
@@ -17,7 +17,7 @@ type Ports=Props & {
 /** Geometry synchronization and paint state use independent invalidation lanes. */
 export function useKernelViewportPresentation({
   sceneVisibility,kernelRead,kernelViewportV2,displayMode,exactSelectionV2,exactMarqueeSelectionV2,
-  exactSelectionIntentV2,exactSubObjectsV2,kernelBinding,exactBinding,kernelDisplayRef,quadFrames,
+  exactSelectionIntentV2,exactSubObjectsV2,exactDrawingOccurrencesV2,exactEditIsolationV2,kernelBinding,exactBinding,kernelDisplayRef,quadFrames,
 }:Ports) {
   const mountedGhost=useRef<NativePreview>();
   useEffect(() => {
@@ -61,10 +61,14 @@ export function useKernelViewportPresentation({
   },[sceneVisibility,kernelRead?.view,kernelViewportV2?.view,kernelViewportV2?.curve?.preview,quadFrames]);
   useEffect(() => {
     kernelDisplayRef.current?.pointDisplay.highlight(exactMarqueeSelectionV2?.points??[]);
-    kernelDisplayRef.current?.setExactSelectionV2(kernelViewportV2?.view,exactSelectionV2,exactMarqueeSelectionV2,exactSelectionIntentV2,exactSubObjectsV2);
+    kernelDisplayRef.current?.setExactSelectionV2(kernelViewportV2?.view,exactSelectionV2,exactMarqueeSelectionV2,exactSelectionIntentV2,exactSubObjectsV2,exactDrawingOccurrencesV2);
     quadFrames.invalidate();
   // A changed legacy view also replaces the resident display objects.
-  }, [sceneVisibility,kernelRead?.view,kernelViewportV2?.view,exactSelectionV2,exactMarqueeSelectionV2,exactSelectionIntentV2,exactSubObjectsV2,quadFrames]);
+  }, [sceneVisibility,kernelRead?.view,kernelViewportV2?.view,exactSelectionV2,exactMarqueeSelectionV2,exactSelectionIntentV2,exactSubObjectsV2,exactDrawingOccurrencesV2,quadFrames]);
+  useEffect(() => {
+    kernelDisplayRef.current?.setEditIsolationV2(kernelViewportV2?.view,exactEditIsolationV2);
+    quadFrames.invalidate();
+  }, [sceneVisibility,kernelRead?.view,kernelViewportV2?.view,exactEditIsolationV2,quadFrames]);
   useEffect(() => {
     kernelDisplayRef.current?.setExactCurveHighlightV2(kernelViewportV2?.view,kernelViewportV2?.curve?.readLease,
       kernelViewportV2?.curve?.selected,exactMarqueeSelectionV2?.curves);

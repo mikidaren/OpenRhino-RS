@@ -37,7 +37,32 @@ export function planExactBlockDefinitionV2(graph:ExactBlockGraphV2,objectIds:rea
   if(!layer)return {error:"The current layer is hidden, locked, or missing in the exact document."};
   if(!objectIds.length||new Set(objectIds).size!==objectIds.length)return {error:"Select eligible exact model objects first."};
   if(graph.definitions.some(d=>fold(d.name)===fold(name)))return {error:"That block name is already in use."};
-  if(graph.groups.some(g=>g.members.some(member=>objectIds.includes(member))))return {error:"Ungroup these objects before defining a block."};
+  const moved=new Set(objectIds);
+  const groupMap=new Map(graph.groups.map(g=>[g.id,g]));
+  const leavesOf=(groupId:string)=>{
+    const out=new Set<string>(),visited=new Set<string>(),stack=[groupId];
+    while(stack.length){
+      const cur=stack.pop()!;
+      if(visited.has(cur))continue;
+      visited.add(cur);
+      const grp=groupMap.get(cur);
+      if(!grp)continue;
+      for(const m of grp.members){
+        if(groupMap.has(m))stack.push(m);
+        else out.add(m);
+      }
+    }
+    return out;
+  };
+  for(const g of graph.groups){
+    const leaves=leavesOf(g.id);
+    if(!leaves.size)continue;
+    let overlap=0;
+    for(const id of leaves)if(moved.has(id))overlap++;
+    if(overlap===0||overlap===leaves.size)continue;
+    if([...moved].every(id=>leaves.has(id)))continue;
+    return {error:"Select whole groups, or a subset inside one group, before defining a block."};
+  }
   // The native transaction requires both transforms to be identity:
   // no display-derived geometry, inferred datum, or separate Insert.
   const identity=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]] as const;

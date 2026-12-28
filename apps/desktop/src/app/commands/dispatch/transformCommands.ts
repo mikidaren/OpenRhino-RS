@@ -14,7 +14,9 @@ import { explicitCopyTranslation,explicitMoveTranslation,copyTranslationUsage,mo
 import { fmt2,fmtVec,uid } from "../../sceneHelpers";
 import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
 import type { SubDCage } from "../../../core/geometry/subdKey";
-import type { BlockInstance } from "../../appHelpers";
+import { cloneCopiedGroups } from "../../groupCopy";
+import type { GroupEditContext } from "../../../rhino/groupEdit";
+import type { BlockInstance, ObjectGroup } from "../../appHelpers";
 import type { CurveTransformOptions,Pt } from "../../types";
 import type { Tomo3DBlockInstance } from "../../../core/projectIO";
 import type { SessionStepOutcome } from "../../../rhino/interactive";
@@ -34,6 +36,8 @@ export interface TransformsPorts {
   lastCreatedIdsRef: React.MutableRefObject<string[]>;
   subdCagesRef: React.MutableRefObject<Map<string, SubDCage>>;
   blockInstancesRef: React.MutableRefObject<BlockInstance[]>;
+  groupsRef?: React.MutableRefObject<ObjectGroup[]>;
+  groupEditCtxRef?: React.MutableRefObject<GroupEditContext>;
   historyLinksRef: React.MutableRefObject<Map<string, string>>;
   log: CommandLog;
   commit: CommandCommit;
@@ -245,6 +249,14 @@ export function routeTransforms(ports: TransformsPorts, input: TransformsInput):
       ...(mode === "copy"
         ? copiedBlockPatch(blockInstancesRef.current, placement, sources, baked.newIds, () => uid("blk"))
         : placement?.patch),
+      ...(mode === "copy" && ports.groupsRef ? (() => {
+        const idMap = new Map<string, string>();
+        sources.forEach((src, i) => { if (baked.newIds[i]) idMap.set(src.id, baked.newIds[i]!); });
+        curveSources.forEach((src, i) => { if (src.id && newCurveIds[i]) idMap.set(src.id, newCurveIds[i]!); });
+        const activeName = ports.groupEditCtxRef?.current?.kind === "group" ? ports.groupEditCtxRef.current.name : undefined;
+        const nextGroups = cloneCopiedGroups(ports.groupsRef.current, idMap, activeName);
+        return nextGroups ? { groups: nextGroups } : {};
+      })() : {}),
       subdCages: affine ? stageAffineSubDCages(
         subdCagesRef.current, [...sources, ...childSources],
         [...baked.newIds, ...(childBaked?.newIds ?? [])], affine,

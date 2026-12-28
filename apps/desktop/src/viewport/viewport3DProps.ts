@@ -52,6 +52,8 @@ export interface Viewport3DProps {
   exactSelectionIntentV2?:"body"|"subObject";
   exactSubObjectsV2?:readonly import("../app/kernelReadProjectionV2").KernelDisplayPickV2[];
   exactSelectionV2?: import("../app/kernelReadProjectionV2").KernelDisplayPickV2;
+  exactDrawingOccurrencesV2?: readonly string[];
+  exactEditIsolationV2?: Readonly<{entityIds:ReadonlySet<string>;instanceIds:ReadonlySet<string>}>;
   interactionProfile?: InteractionProfile;
   sketchPull?: SketchPullHost;
   bindSketchPullViewport?: (start: ((options?:ExactPushPullOptionsV2) => boolean) | null) => void;
@@ -180,6 +182,7 @@ export interface Viewport3DProps {
   onDoubleClickAnnotation?: (id: string) => boolean;
   onDoubleClickMesh?: (hitMeshId: string | null) => void;
   dimmedMeshIds?: string[];
+  dimmedCurveIds?: string[];
   editingGroupLabel?: string | null;
   onExitGroupEdit?: () => void;
 }

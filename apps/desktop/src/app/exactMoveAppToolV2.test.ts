@@ -468,7 +468,7 @@ describe("explicit native ScaleNU / existing Scale3D alias",()=>{
     expect(f.calls[0]).toMatchObject({command:{type:"copy_batch",transform:{kind:"scale",world_pivot:{x:0,y:0,z:0},factors:{x:2,y:3,z:4}}}});
     const c=f.calls[0].command as Extract<import("./exactTransformGestureV2").ExactTransformCommandV2,{type:"copy_batch"}>;
     expect(c.copies.map(x=>x.source.id)).toEqual(["body","line"]);
-    expect(new Set(c.copies.map(x=>x.destination.entity_id)).size).toBe(2);
+    expect(new Set(c.copies.map(x=>x.destination.kind==="entity"?x.destination.entity_id:x.destination.instance_id)).size).toBe(2);
     for(const raw of ["Factors=2,0,4 Center=0,0,0","Factors=-1,2,3 Center=0,0,0","Factors=2,3 Center=0,0,0","Factors=2,3,4","Factors=2,3,4 Center=0,0,0 Copy=Maybe","Factors=2,3,4 Center=0,0,0 X=1"]){
       const invalid=await fixture(WORLD_TOP_CPLANE,true);
       await invalid.tool.explicit("Scale3D",raw);
