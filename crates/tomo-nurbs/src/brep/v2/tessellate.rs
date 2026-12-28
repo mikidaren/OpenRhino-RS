@@ -194,6 +194,7 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
         return closed_ridge_display::display(body, tol, proof);
     }
     super::validate::validate(body, geometry_tol)?;
+    if super::surface_trim::candidate(body){return trimmed_patch_display(body,tol)}
     if super::circular_grid::Grid::read(body).is_some(){return planar_display(body,tol)}
     if super::extra_primitives::candidate(body) {
         super::extra_primitives::certificate(body)?;
@@ -1323,6 +1324,36 @@ fn spline_grid_plan(
     let us = surface_grid(&u, s.degree_u, s.num_u, step(muu + muv))?;
     let vs = surface_grid(&v, s.degree_v, s.num_v, step(mvv + muv))?;
     Ok((local, origin, us, vs))
+}
+
+fn trimmed_patch_display(b:&BrepBodyV2,t:f64)->Result<BodyDisplay,BrepV2Error>{
+ let f=&b.faces[0];
+ let Surface3D::NurbsSurface{surface:s}=&f.surface else{unreachable!()};
+ let r=super::surface_trim::loops(b,f)?.remove(0);
+ let (local,origin,us,vs)=spline_grid_plan(s,t)?;
+ if us.len()-1>MAX_TRIANGLES/2/(vs.len()-1){return Err(deg("trim grid exceeds display budget"))}
+ let mut mesh=display_mesh(&b.id);
+ let mut ids=vec![];
+ let flip=f.orientation==Orientation::Reversed;
+ for u in us.windows(2){for v in vs.windows(2){
+ let mut ring=r.clone();
+ let rect=[[u[0],v[0]],[u[1],v[0]],[u[1],v[1]],[u[0],v[1]]];
+ for i in 0..4{ring=super::surface_trim::clip(&ring,rect[i],rect[(i+1)%4]);}
+ if ring.len()<3{continue}
+ let base=mesh.positions.len() as u32;
+ for &[a,z] in &ring{
+ let(p,du,dv)=local.derivatives(a,z);
+ let n=du.cross(dv).normalize();
+ mesh.positions.push(packed(raster_rebase(origin,p,t).ok_or_else(||deg("trim position exceeds tolerance"))?,t)?);
+ mesh.normals.push((if flip{-n}else{n}).to_f32());
+ }
+ for i in 1..ring.len() as u32-1{
+ if ids.len()==MAX_TRIANGLES{return Err(deg("trim exceeds display budget"))}
+ let mut tri=[base,base+i,base+i+1];if flip{tri.swap(1,2)}
+ mesh.indices.extend(tri);ids.push(f.id.clone());
+ }
+ }}
+ finish(b,mesh,ids,t)
 }
 
 fn draw_spline_grid(

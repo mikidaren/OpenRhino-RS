@@ -5,6 +5,7 @@ export function pencilSurfacePrompt(session:InteractiveSessionState,zh:boolean){
   if(!mode)return session.prompt;
   if(mode==="ring")return zh?"环切 · 在圆柱侧面点取楼层标高":"Ring · Pick a level on the cylinder wall";
   const end=session.pickedPoints.length>0;
+  if(mode==="splitface")return zh?"分面 · 沿局部 Z 投影，跨越两边界指定"+(end?"终点":"起点"):"SplitFace · Project along local Z across both boundaries · Pick "+(end?"end":"start");
   if(mode==="project")return zh
     ? "沿局部 Z 投影 · 指定"+(end?"终点":"起点")
     : "Project along local Z · Pick "+(end?"end":"start");

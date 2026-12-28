@@ -219,3 +219,11 @@ it.each([["投影",true],["贴面",false]] as const)("uses the surface command f
   expect(f.execute.mock.calls[0][1]).toMatchObject({type:"super_line_trace",project});
   expect(f.session!.pencilSurfaceMode).toBeUndefined();
 });
+it.each(["分面","SplitFace"] as const)("uses the surface command for %s",async(label)=>{
+  const f=fixture(async()=>({kind:"published",revision:5}));
+  f.tool.start(undefined,true);
+  f.session!.exactDocumentText?.(label);
+  await f.session!.exactPencilDrag?.([0,0,4],[6,3.6,4]);
+  expect(f.execute.mock.calls[0][1]).toMatchObject({type:"super_line_split"});
+  expect(f.session!.pencilSurfaceMode).toBeUndefined();
+});

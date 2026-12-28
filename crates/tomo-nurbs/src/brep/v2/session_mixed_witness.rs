@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum MixedOperation {
+    SurfaceSplit {id:EntityIdV2,start:Vec3,end:Vec3,layer:Option<session_document::DocumentIdV2>,object_id:Option<session_document::DocumentIdV2>},
     Trace {id:EntityIdV2,start:Vec3,end:Vec3,project:bool,layer:Option<session_document::DocumentIdV2>,object_id:Option<session_document::DocumentIdV2>},
     Ring {id: EntityIdV2,point:Vec3,layer:Option<session_document::DocumentIdV2>,object_id:Option<session_document::DocumentIdV2>},
     Pencil {
@@ -75,12 +76,13 @@ impl MixedOperation {
                         )
                     })
             }
-            Self::Trace{..} | Self::Ring{..} | Self::Pencil { .. } | Self::Replacement { .. } | Self::SolidBoolean { .. } | Self::SolidFeatureRows { .. } => true,
+            Self::SurfaceSplit{..} | Self::Trace{..} | Self::Ring{..} | Self::Pencil { .. } | Self::Replacement { .. } | Self::SolidBoolean { .. } | Self::SolidFeatureRows { .. } => true,
         }
     }
     fn apply(self, s: &KernelSessionV2) -> Result<Option<EntityEdit>> {
         match self {
-            Self::Trace{id,start,end,project,layer,object_id}=>s.prepare_trace(id,start,end,project,layer,object_id),
+            Self::SurfaceSplit{id,start,end,layer,object_id}=>s.prepare_trace(id,start,end,true,true,layer,object_id),
+            Self::Trace{id,start,end,project,layer,object_id}=>s.prepare_trace(id,start,end,project,false,layer,object_id),
             Self::Ring{id,point,layer,object_id}=>s.prepare_ring(id,point,layer,object_id),
             Self::Pencil { id, start, end, layer, object_id, previous } =>
                 s.prepare_super_line(id, start, end, layer, object_id, previous),
@@ -92,7 +94,7 @@ impl MixedOperation {
     }
     fn work(&self) -> usize {
         match self {
-            Self::Trace{..} | Self::Ring{..} | Self::Pencil { .. } => 1,
+            Self::SurfaceSplit{..} | Self::Trace{..} | Self::Ring{..} | Self::Pencil { .. } => 1,
             Self::SolidBoolean { writable, read_only } => writable.len() + read_only.len(),
             Self::SolidFeatureRows {sources}=>sources.len(),
             Self::CurveEdits { edits } => edits

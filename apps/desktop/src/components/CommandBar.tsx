@@ -762,10 +762,10 @@ export default function CommandBar({
               <span className="command-bar__paren">(</span>
               {interactiveSession
                 ? [
-                    ...(interactiveSession.exactPencilReset&&!interactiveSession.pencilInstance?["Ring","Project","OnSurface"].map((key,i)=>(
+                    ...(interactiveSession.exactPencilReset&&!interactiveSession.pencilInstance?["Ring","Project","OnSurface","SplitFace"].map((key,i)=>(
                       <button key={key} type="button" className="command-option-pill" disabled={disabled} aria-pressed={interactiveSession.pencilSurfaceMode===key.toLowerCase()} title={key}
                         onClick={e=>{e.currentTarget.blur();submitInteractive(key);}}>
-                        {lang==="zh-CN"?["\u73af\u5207","\u6295\u5f71","\u8d34\u9762"][i]:key}
+                        {lang==="zh-CN"?["\u73af\u5207","\u6295\u5f71","\u8d34\u9762","\u5206\u9762"][i]:key}
                       </button>)):[]),
                     ...interactiveOptions.map(([key, current]) => (
                       <button

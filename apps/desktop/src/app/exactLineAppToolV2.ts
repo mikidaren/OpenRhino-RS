@@ -16,14 +16,15 @@ export function createExactLineStartGateV2(){
   };
 }
 
-type SurfaceMode="ring"|"project"|"onsurface";
+type SurfaceMode="ring"|"project"|"onsurface"|"splitface";
 type RingCommand={type:"super_line_ring";id:string;point:ExactLineCommandV2["start"]};
-type TraceCommand=Omit<ExactLineCommandV2,"type">&{type:"super_line_trace";project:boolean};
+type TraceCommand=Omit<ExactLineCommandV2,"type">&{type:"super_line_trace";project:boolean} | (Omit<ExactLineCommandV2,"type">&{type:"super_line_split"});
 const xyz=([x,y,z]:CPlanePt)=>({x,y,z});
 function strokeCommand(start:CPlanePt,end:CPlanePt,id:string,mode?:SurfaceMode){
   if(mode==="ring")return {type:"super_line_ring" as const,id,point:xyz(end)};
   const line=exactLineFromWorldPointsV2(xyz(start),xyz(end),id);
   if(!line)return;
+  if(mode==="splitface")return {...line,type:"super_line_split" as const};
   return mode?{...line,type:"super_line_trace" as const,project:mode==="project"}:line;
 }
 
@@ -77,8 +78,8 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
       if(active!==gesture||gesture.session!==staged||gesture.pending||!isLive(gesture))return true;
       if(gesture.pencil&&!raw.trim()){clear(gesture);return true;}
       const keyword=raw.trim().toLowerCase();
-      const option=keyword==="环切"?"ring":keyword==="投影"?"project":keyword==="贴面"?"onsurface":keyword;
-      if(gesture.pencil&&!gesture.instance&&(option==="ring"||option==="project"||option==="onsurface")){
+      const option=keyword==="环切"?"ring":keyword==="投影"?"project":keyword==="贴面"?"onsurface":keyword==="分面"?"splitface":keyword;
+      if(gesture.pencil&&!gesture.instance&&(option==="ring"||option==="project"||option==="onsurface"||option==="splitface")){
         gesture.mode=option;
         gesture.last=undefined;
         if(option==="ring"&&gesture.first)void acceptPoint(gesture,gesture.first);

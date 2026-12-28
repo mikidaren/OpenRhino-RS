@@ -180,7 +180,9 @@ impl KernelSessionV2 {
         if !plain
             && !matches!(
                 command,
-                KernelCommandV2::SuperLineRing { .. } | KernelCommandV2::SuperLineTrace { .. }
+                KernelCommandV2::SuperLineRing { .. }
+                    | KernelCommandV2::SuperLineSplit { .. }
+                    | KernelCommandV2::SuperLineTrace { .. }
             )
         {
             return Err(bad("Expected a pencil stroke."));
@@ -208,6 +210,7 @@ impl KernelSessionV2 {
         start: Vec3,
         end: Vec3,
         project: bool,
+        split: bool,
         layer: Option<session_document::DocumentIdV2>,
         object_id: Option<session_document::DocumentIdV2>,
     ) -> Result<Option<EntityEdit>> {
@@ -219,6 +222,7 @@ impl KernelSessionV2 {
             return Err(KernelSessionErrorV2::DuplicateEntity(id));
         }
         let binding = layer::Binding::read(self, layer, object_id)?;
+        use crate::brep::v2::surface_trim as trim;
         let mut candidates = vec![];
         for (key, entity) in self.entities() {
             if binding.as_ref().is_some_and(|b| !b.editable.contains(key)) {
@@ -234,20 +238,9 @@ impl KernelSessionV2 {
                 let Surface3D::NurbsSurface { surface: s } = &face.surface else {
                     continue;
                 };
-                if !face.inner_loops.is_empty() {
+                let Ok(rings) = trim::loops(body, face) else {
                     continue;
-                }
-                let (u, v) = (face.domain.u, face.domain.v);
-                if face.outer_loop.is_some() {
-                    let edges = measure::trims(body, face)?;
-                    let corners = [
-                        [u.min, v.min],
-                        [u.max, v.min],
-                        [u.max, v.max],
-                        [u.min, v.max],
-                    ];
-                    if edges[0].len()!=4||!edges[0].iter().enumerate().all(|(i,c)|matches!(c,PCurve2D::Line{start,end,..} if *start==corners[i]&&*end==corners[(i+1)%4])){continue}
-                }
+                };
                 let (p, q) = if project {
                     let Some(pair) = project_z(s, a, b, T) else {
                         continue;
@@ -260,37 +253,82 @@ impl KernelSessionV2 {
                     };
                     (uv(a), uv(b))
                 };
-                if [p, q]
-                    .iter()
-                    .any(|x| x[0] < u.min || x[0] > u.max || x[1] < v.min || x[1] > v.max)
-                {
+                let spans = trim::spans(&rings, p, q);
+                if spans.is_empty() {
                     continue;
                 }
-                let distance =
-                    s.evaluate(p[0], p[1]).distance(a) + s.evaluate(q[0], q[1]).distance(b);
-                candidates.push((distance, s, p, q, body.placement));
+                let eval = |x: [f64; 2]| {
+                    s.evaluate(
+                        x[0].clamp(face.domain.u.min, face.domain.u.max),
+                        x[1].clamp(face.domain.v.min, face.domain.v.max),
+                    )
+                };
+                let distance = eval(p).distance(a) + eval(q).distance(b);
+                candidates.push((distance, key, body, face, s, rings, spans));
             }
         }
         candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let Some(&(score, s, p, q, placement)) = candidates.first() else {
-            return Err(bad(if project {
-                "Choose two points over a rectangular NURBS height field (local Z)."
-            } else {
-                "Choose a rectangular NURBS surface."
-            }));
+        let Some((score, _, source, _, surface, ..)) = candidates.first() else {
+            return Err(bad("Stroke misses the supported surface trim."));
         };
-        if candidates.len() > 1 && candidates[1].0 - score <= T {
-            return Err(bad("Choose points on one unambiguous surface."));
+        let mut created = vec![];
+        let mut records = vec![];
+        let mut seen = vec![];
+        for (distance, key, body, f, s, rings, spans) in &candidates {
+            if distance - score > T {
+                break;
+            }
+            if *surface != *s || source.placement != body.placement {
+                return Err(bad("Choose one unambiguous surface."));
+            }
+            for &(p, q) in spans {
+                let next = if created.is_empty() {
+                    id.clone()
+                } else {
+                    EntityIdV2(format!("{}:{}", id.0, created.len()))
+                };
+                if split {
+                    if body.faces.len() != 1 || rings.len() != 1 || spans.len() != 1 {
+                        return Err(bad("Split across one open sheet per region."));
+                    }
+                    let [left, right] = trim::pieces(&rings[0], p, q)?;
+                    let part =
+                        trim::sheet(body.id.clone(), body.placement, s, &left, f.orientation)?;
+                    crate::brep::v2::validate::validate(&part, T)?;
+                    records.push(RecordDelta {
+                        id: (*key).clone(),
+                        before: Some(self.entities[*key].clone()),
+                        after: Some(Arc::new(KernelEntityV2::Body { body: part })),
+                    });
+                    created.push(KernelEntityV2::Body {
+                        body: trim::sheet(
+                            BodyId(next.0),
+                            body.placement,
+                            s,
+                            &right,
+                            f.orientation,
+                        )?,
+                    });
+                } else {
+                    if seen.contains(&(p, q)) {
+                        continue;
+                    }
+                    seen.push((p, q));
+                    let mut curve = uv_segment(s, p, q)?;
+                    for cp in &mut curve.control_points {
+                        cp.pos = body
+                            .placement
+                            .world_point(cp.pos)
+                            .map_err(BrepV2Error::from)?
+                    }
+                    let curve = Curve3D::NurbsCurve { curve };
+                    checked_import_curve(&curve)?;
+                    created.push(KernelEntityV2::Curve { id: next, curve });
+                }
+            }
         }
-        let mut curve = uv_segment(s, p, q)?;
-        for cp in &mut curve.control_points {
-            cp.pos = placement.world_point(cp.pos).map_err(BrepV2Error::from)?
-        }
-        let curve = Curve3D::NurbsCurve { curve };
-        checked_import_curve(&curve)?;
-        let Some(mut edit) = self.insert(KernelEntityV2::Curve { id, curve })? else {
-            return Ok(None);
-        };
+        let mut edit = self.prepare_entity_batch(created.into_iter())?;
+        edit.records.extend(records);
         if let Some(binding) = binding {
             binding.apply(self, &mut edit, &BTreeMap::new())?
         }
@@ -1087,6 +1125,35 @@ mod tests {
             s.execute(KernelCommandV2::Redo {}).unwrap();
             assert_eq!(counts(&s), (6, 0));
         }
+    }
+    #[test]
+    fn split_twisted_roof() {
+        let mut s = KernelSessionV2::new("roof").unwrap();
+        let a = crate::NurbsCurve::line(Vec3::new(0., 0., 0.), Vec3::new(10., 0., 0.));
+        let b = crate::NurbsCurve::line(Vec3::new(0., 10., 0.), Vec3::new(10., 10., 5.));
+        let body =
+            crate::brep::v2::sweep_extrude::create_loft(BodyId("roof".into()), &[a, b], T).unwrap();
+        s.import_entities_atomic_at(0, vec![KernelEntityV2::Body { body }])
+            .unwrap();
+        let split = |id: &str, x, y| KernelCommandV2::SuperLineSplit {
+            id: EntityIdV2(id.into()),
+            start: Vec3::new(-1., x, 8.),
+            end: Vec3::new(11., y, 8.),
+            layer: None,
+            object_id: None,
+        };
+        s.execute(split("panel", -1., 11.)).unwrap();
+        assert_eq!(s.entities().count(), 2);
+        s.execute(split("cross", 5., 5.)).unwrap();
+        assert_eq!(s.entities().count(), 4);
+        for (_, e) in s.entities() {
+            let b = e.body().unwrap();
+            crate::brep::v2::tessellate::tessellate(b, 0.001).unwrap();
+        }
+        let cold =
+            KernelSessionV2::import_checkpoint_json("cold", &s.export_checkpoint_json().unwrap())
+                .unwrap();
+        assert_eq!(cold.entities().count(), 4);
     }
     #[test]
     fn surface_trace_project_and_pull() {
