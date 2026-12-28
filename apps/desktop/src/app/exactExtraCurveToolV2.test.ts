@@ -419,6 +419,21 @@ describe("native staged curve workflow",()=>{
     expect(f.execute).toHaveBeenCalledWith(f.ports.current(),command);
   });
 
+  it("Reverse accepts normal curve postselection and writes only after the native direction result",async()=>{
+    const {f,peek,tool,frame}=setupResult();
+    tool.start("Reverse","","m",chart);
+    expect(f.getSession()?.exactTransformPostSelect?.()).toBe(true);
+    tool.pickGroup?.([hits[0]],"replace");
+    const accepted=tool.finish();await tick();
+    const command=peek.mock.lastCall![1];
+    expect(command.op).toEqual({op:"reverse_curve",sources:["a"]});
+    expect(command.layer).toBeUndefined();
+    expect(f.execute).not.toHaveBeenCalled();
+    frame().rendered?.();
+    expect(await accepted).toBe(true);
+    expect(f.execute).toHaveBeenCalledWith(f.ports.current(),command);
+  });
+
   it("DupBorder accepts a post-selected sheet in the active layer after its exact boundary draws",async()=>{
     const {f,peek,creation,tool,frame}=setupResult();
     const sheet={id:"sheet",kind:"body" as const,owns:()=>true};

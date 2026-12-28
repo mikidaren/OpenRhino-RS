@@ -2743,6 +2743,8 @@ let exactCatalog: readonly RhinoCommandSpec[] | undefined;
 export function rhinoCommandCatalog(context?: RhinoCommandContext): readonly RhinoCommandSpec[] {
   if (context?.authority !== "exactV2") return RHINO_COMMAND_CATALOG;
   return exactCatalog ??= [...RHINO_COMMAND_CATALOG.map(spec => {
+    // Exact Reverse owns curve direction; the legacy Flip alias only belongs to the legacy catalog.
+    if (spec.name === "Flip") return { ...spec, aliases: spec.aliases.filter(alias => alias !== "Reverse") };
     const details = exactDetails.get(spec.name);
     if (!details) return spec;
     const { extraAliases, ...copy } = details;
