@@ -161,7 +161,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   if(exactV2.active()&&!ownsAiSession&&ports.exactSelectionCommand?.(name))return;
   if((isM2EditV2(name,raw)||isOrderedBooleanNameV2(name))&&(locked||rhino&&(exactEligible()||name==="Sphere"))){
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
-    if(!rhino||parsed.inMacro||ownsAiSession||interactiveSessionRef.current){log("info",name+": use standalone exact Rhino input.");return;}
+    if((!rhino&&!locked)||parsed.inMacro||ownsAiSession||interactiveSessionRef.current){log("info",name+": use standalone exact Rhino input.");return;}
     if(name==="Sphere"&&!layerCurrent()){log("info","Sphere: choose a writable layer and try again.");return;}
     const plane=cplaneRef.current,units=rhinoOptionsRef.current.units,session=documentStore.session,epoch=viewportInteractionGeneration(),ticket=primitiveGate.request();
     const allowed=()=>ticket()&&(name!=="Sphere"||layerCurrent())&&session===documentStore.session&&plane===cplaneRef.current&&units===rhinoOptionsRef.current.units&&isCurrentViewportGesture(epoch);
@@ -174,7 +174,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   }
   if (locked && isOrderedExactEdit(name) && !(name==="Split"&&raw.trim())) {
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
-    if(rhino&&!parsed.inMacro&&!ownsAiSession&&!interactiveSessionRef.current){
+    if(!parsed.inMacro&&!ownsAiSession&&!interactiveSessionRef.current){
       const plane=cplaneRef.current,units=rhinoOptionsRef.current.units,session=documentStore.session,epoch=viewportInteractionGeneration();
       exactCurveEdit.start(name,raw,units,exactFrameFromCPlaneV2(plane),()=>session===documentStore.session&&
         plane===cplaneRef.current&&units===rhinoOptionsRef.current.units&&isCurrentViewportGesture(epoch));
@@ -189,20 +189,20 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     else log("info",name+": exact document tools are unavailable. No state changed.");
     return;
   }
-  if (rhino && (name==="ShowSelected" || name==="UnlockSelected")) {
+  if (name==="ShowSelected" || name==="UnlockSelected") {
     if (!parsed.inMacro&&!ownsAiSession&&!raw.trim()&&ports.startProtectedSelection) ports.startProtectedSelection(name);
     else log("info",name+": use the standalone Rhino viewport selection. No state changed.");
     return;
   }
   if(locked&&isExactPickedCornerV2(name)){
     solidTool.cancel();exactSurface.cancel(false);
-    if(rhino&&!parsed.inMacro&&!ownsAiSession&&!interactiveSessionRef.current)
+    if(!parsed.inMacro&&!ownsAiSession&&!interactiveSessionRef.current)
       exactCurveEdit.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(cplaneRef.current));
     else log("info",name+": use standalone Rhino viewport picks to choose the retained sides. No geometry changed.");
     return;
   }
   const pointDefinition=exactPointDefinitionV2(name);
-  if(pointDefinition&&viewportInteractionProfile()==="rhino"&&!keepsExplicitExactCurveV2(name,raw)){
+  if(pointDefinition&&(rhino||locked)&&!keepsExplicitExactCurveV2(name,raw)){
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
     const captured=creation;
     if(parsed.inMacro||ownsAiSession||!ports.setArraySession||!(locked||exactEligible())||!(captured?.current()??lineLayerReady())){
@@ -305,7 +305,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     return;
   }
   if(locked&&(name==="Move"||exactMove.accepts(name))){
-    if(!rhino||parsed.inMacro||ownsAiSession){
+    if(parsed.inMacro||ownsAiSession){
       log("info",name+": start a standalone exact Rhino command. No geometry changed.");
     }else if(raw.trim()){
       const tokens=raw.trim().split(/\s+/);
@@ -326,7 +326,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   if(name==="ExtrudeContour")return exactContour.start(raw,!!parsed.inMacro||!!ownsAiSession); if(isExactPrimitiveV2(name))return runExactPrimitiveV2(name,raw,!!parsed.inMacro||!!ownsAiSession,ownsAiSession).then(()=>{});
   if(locked&&(isExactEdgeFeatureV2(name)||isExactSolidBatchFeatureV2(name)||isExactFaceCommandV2(name)||name==="Pipe")){
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
-    if(!rhino||parsed.inMacro||ownsAiSession||interactiveSessionRef.current){
+    if(parsed.inMacro||ownsAiSession||interactiveSessionRef.current){
       log("info",name+": use the native Rhino selection and preview.");return;
     }
     const plane=cplaneRef.current,units=rhinoOptionsRef.current.units,session=documentStore.session,epoch=viewportInteractionGeneration(),ticket=primitiveGate.request();

@@ -44,6 +44,8 @@ export type GlobalKeyboardPorts = {
   rhinoDisplayShortcut?:(mode:RhinoDisplayShortcut)=>boolean;
   viewportCameraAction?:ViewportCameraActionPort;
   viewportDirectionLock?:()=>boolean;
+  openSketchUpMaterials?:()=>void;
+  toggleSketchUpXRay?:()=>void;
   cancelInteractiveSession():void;
   exactPreviewCancel(face:undefined,label:"MakeHole"):boolean;
   log(level:"info",message:string):void;
@@ -97,7 +99,7 @@ export function bindGlobalKeyboard(
     const {
       actionsRef,optionsOpen,blueprintPane,documentStore,layoutModeRef,rhinoOptionsRef,clipboardRef,
       subdCagesRef,sketchKeysBusy,interactiveSessionRef,viewportProfile,cancelInteractiveSession,exactPreviewCancel,log,
-      nativeDesktop=false,rhinoPlatformShortcut,rhinoEditShortcut,rhinoDisplayShortcut,viewportCameraAction,viewportDirectionLock,
+      nativeDesktop=false,rhinoPlatformShortcut,rhinoEditShortcut,rhinoDisplayShortcut,viewportCameraAction,viewportDirectionLock,openSketchUpMaterials,toggleSketchUpXRay,
     }=readPorts();
     if (e.defaultPrevented || optionsOpen || doc.querySelector(modalSelector) || isCommandImeKey(e) ||
         e.key === "AltGraph" || e.getModifierState?.("AltGraph")) return;
@@ -259,13 +261,18 @@ export function bindGlobalKeyboard(
         a.duplicateSelection();
         return;
       }
+      if (!rhino && !e.altKey && !inField && modelFocus && !graphFocus && letter === "G") {
+        e.preventDefault();
+        if (!e.repeat) void a.executeRaw(e.shiftKey ? "Ungroup" : "Group");
+        return;
+      }
       return;
     }
 
     const commandDelete=(isDelete||isBackspace)&&!e.shiftKey&&target===active&&tag==="INPUT"&&
       target?.classList.contains("command-bar__input")&&isEmptyCommandDraft(target as HTMLInputElement);
     if ((inField&&!commandDelete) || e.altKey || (rhino&&graphFocus)) return;
-    if(scopedModel&&!e.shiftKey&&(key==="Home"||key==="End")){
+    if(!inField&&modelFocus&&!graphFocus&&!e.shiftKey&&(key==="Home"||key==="End")){
       claim("camera:"+key,()=>viewportCameraAction?.(key==="Home"?"undoView":"redoView"));
       return;
     }
@@ -289,6 +296,10 @@ export function bindGlobalKeyboard(
       if (action) {
         e.preventDefault();
         if (action === "cancelDrawing") cancelInteractiveSession();
+        else if (action === "materials") {
+          if (drawing) cancelInteractiveSession();
+          openSketchUpMaterials?.();
+        } else if (action === "toggleXRay") toggleSketchUpXRay?.();
         else if (action !== "consume" && action !== session?.commandName) {
           if (drawing) cancelInteractiveSession();
           void a.executeRaw(action);
@@ -329,7 +340,7 @@ export function bindGlobalKeyboard(
     }
     /* Forward one physical key to the command bar from the viewport. */
     const typed = commandPhysicalText(e);
-    if (/^[A-Za-z0-9_!-]$/.test(typed) || (typed && interactiveSessionRef.current)) {
+    if (/^[A-Za-z0-9_!*/-]$/.test(typed) || (typed && interactiveSessionRef.current)) {
       e.preventDefault();
       a.focusCommand(typed);
     }

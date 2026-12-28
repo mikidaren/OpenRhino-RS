@@ -128,6 +128,8 @@ export const DEFAULT_RHINO_OPTIONS: RhinoOptionsState = {
     osnapRadiusPx: 12,
     gumballSize: 1.0,
     pushPullMode: "extrude",
+    precisionGuard: true,
+    precisionGuardAngleDeg: 2,
   },
   customAliases: {},
 };
@@ -211,6 +213,9 @@ export function parseRhinoOptions(input: unknown): RhinoOptionsState | null {
   }
   const modelingAids = readScalarSettings(defaults.modelingAids, input.modelingAids);
   modelingAids.pushPullMode = readOption(modelingAids.pushPullMode, ["extrude", "extend"], defaults.modelingAids.pushPullMode);
+  modelingAids.precisionGuardAngleDeg = Number.isFinite(modelingAids.precisionGuardAngleDeg)
+    ? Math.min(5, Math.max(0.25, modelingAids.precisionGuardAngleDeg))
+    : defaults.modelingAids.precisionGuardAngleDeg;
   const displayPrecision = typeof input.displayPrecision === "number" && Number.isFinite(input.displayPrecision)
     ? Math.min(4, Math.max(0, Math.round(input.displayPrecision)))
     : defaults.displayPrecision;

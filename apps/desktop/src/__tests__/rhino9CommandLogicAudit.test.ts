@@ -41,11 +41,13 @@ describe("Rhino 9 command interaction logic audit (RHINO9-COMMAND-INTERACTION-SP
     }
     const planned:readonly [tab:"Curve"|"Surface"|"Solid"|"SubD",cmd:string][]=[
       ["Surface","Rebuild"],
-      ["Surface","FilletSrf"],["Surface","BlendSrf"],["Surface","Patch"],["Surface","NetworkSrf"],
       ["SubD","SubDPlane"],["SubD","SubDBox"],["SubD","SubDLoft"],["SubD","PointsOn"],
     ];
     for(const [tab,cmd] of planned){
       expect(isRibbonCommandPlanned(tab,cmd,true),`${tab}/${cmd}`).toBe(true);
+    }
+    for(const name of ["FilletSrf","BlendSrf","Patch","NetworkSrf"]){
+      expect(isRibbonCommandPlanned("Surface",name,true),`Surface/${name}`).toBe(false);
     }
     for(const name of ["Ellipse","Helix","Spiral","Rebuild","Pipe"])expect(isRibbonCommandPlanned("Curve",name,true)).toBe(false);
     expect(isRibbonCommandPlanned("Surface","OffsetSrf",true)).toBe(false);

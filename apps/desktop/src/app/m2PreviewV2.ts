@@ -14,6 +14,16 @@ export function m2PreviewPlan(c:M2Command,sourceKinds?:readonly ("body"|"curve")
   if(c.type==="merge_all_coplanar_faces"&&ids(c.targets)&&c.targets.length){
     const sources=c.targets;return {kind:"body",owner:sources[0],outputs:(up,rm)=>!rm.length&&up.every(s=>sources.includes(s))};
   }
+  if(c.type==="extra_curve_op"&&id(c.output_prefix)&&record(c.op)){
+    const prefix=c.output_prefix;
+    return {kind:"curve",owner:prefix,outputs:(up,rm)=>
+      up.length+rm.length>0&&up.every(v=>id(v))&&rm.every(v=>id(v))};
+  }
+  if(c.type==="extra_surface_op"&&id(c.output_prefix)&&record(c.op)){
+    const prefix=c.output_prefix;
+    return {kind:"body",owner:prefix,outputs:(up,rm)=>
+      up.length>0&&!rm.length&&up.every(v=>id(v))};
+  }
   const rebuild=c.type==="curve_edit"&&Array.isArray(c.edits)&&c.edits.length===1?c.edits[0]:undefined;
   if(record(rebuild)&&(rebuild.operation==="offset_2d"||rebuild.operation==="trim_2d")&&id(rebuild.curve)){
     const curve=rebuild.curve;

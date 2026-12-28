@@ -342,6 +342,8 @@ export interface RhinoOptionsState {
     osnapRadiusPx: number;
     gumballSize: number;
     pushPullMode: "extrude" | "extend";
+    precisionGuard: boolean;
+    precisionGuardAngleDeg: number;
   };
   customAliases: Record<string, string>;
 }

@@ -20,6 +20,9 @@ import type {
 } from "../types/blueprint";
 import { FOUR_POS, finiteOr } from "./constants";
 import { prepareSnapPointIndex, visitSnapPointAperture } from "./snapPointIndex";
+import {
+  canonicalizeDirection, resolvePrecisionGuard, snapNearSegmentParam, stabilizePickedPoint,
+} from "./precisionGuard";
 
 
 export interface PaneRect {
@@ -583,6 +586,7 @@ export function findOsnapHit(
   const v = new THREE.Vector3();
   const toPoint = new THREE.Vector3();
   const osnapRadiusPx = finiteOr(ctx.options?.modelingAids.osnapRadiusPx, 14) > 0 ? finiteOr(ctx.options?.modelingAids.osnapRadiusPx, 14) : 14;
+  const guard = resolvePrecisionGuard(ctx.options);
   type OsnapCandidateHit = {
     point: [number, number, number];
     screenX: number;
@@ -702,10 +706,20 @@ export function findOsnapHit(
     if (solveNear) {
       for (const r of window) {
         const nearest=projectedNearSegment(r.seg,pane.camera,{x:pointerX,y:pointerY},paneRect);
-        const hit=nearest && projectHit(nearest.point);
-        if (hit && nearest) {
-          if (ctx.certifyNear) hit.near={segment:r.seg,t:nearest.t};
-          pushHit("Near", hit);
+        if (nearest) {
+          const snappedT = guard.enabled ? snapNearSegmentParam(nearest.t, enabled("End"), enabled("Mid")) : nearest.t;
+          const pt: [number, number, number] = snappedT !== nearest.t
+            ? [
+                r.seg.a[0] + (r.seg.b[0] - r.seg.a[0]) * snappedT,
+                r.seg.a[1] + (r.seg.b[1] - r.seg.a[1]) * snappedT,
+                r.seg.a[2] + (r.seg.b[2] - r.seg.a[2]) * snappedT,
+              ]
+            : nearest.point;
+          const hit=projectHit(pt);
+          if (hit) {
+            if (ctx.certifyNear) hit.near={segment:r.seg,t:snappedT};
+            pushHit("Near", hit);
+          }
         }
       }
     }
@@ -766,7 +780,7 @@ export function findOsnapHit(
   // TOMO3D policy: retain the existing kind order only within 2 CSS px
   // of the nearest discrete snap. Near is a continuous fallback, never
   // the reference that would suppress a preferred discrete candidate.
-  const kindSlackPx = 2;
+  const kindSlackPx = guard.enabled ? Math.min(osnapRadiusPx * 0.6, 6) : 2;
   const discreteLimit2 = (Math.sqrt(nearestDiscrete2) + kindSlackPx) ** 2;
   // Within one kind, choose the nearest
   // CSS-pixel location, then the frontmost indistinguishable detail. A
@@ -855,6 +869,7 @@ export function computeInteractivePoint(
   const ray = new THREE.Raycaster();
   ray.setFromCamera(ndc, pane.camera);
   const a = ctx.aids;
+  const guard = resolvePrecisionGuard(ctx.options);
   const step = a.gridSnapStep;
 
   if (session.pickConstraint.kind === "surface-distance") {
@@ -894,6 +909,7 @@ export function computeInteractivePoint(
   if (
     !snap &&
     a.osnap &&
+    osnapFilterEnabled(a.osnapFilters, "Near") &&
     session.pickConstraint.kind === "cplane" &&
     !(session.commandName === "Scale1D" && session.pickedPoints.length === 2) &&
     (session.exactPencilReset || ((preset === "perspective" || preset === "isometric") &&
@@ -916,6 +932,35 @@ export function computeInteractivePoint(
   }
   const isFrontBack = preset === "front" || preset === "back";
   const isRightLeft = preset === "right" || preset === "left";
+  const applyGuard = (
+    pt: [number, number, number],
+    hitSnap: SnapHit | null,
+    orthoFlag: boolean,
+  ): { point: [number, number, number]; snap: SnapHit | null } => {
+    if (!guard.enabled) return { point: pt, snap: hitSnap };
+    const anchor = session.pickedPoints.length > 0 ? session.pickedPoints[session.pickedPoints.length - 1]! : null;
+    const effectiveFrame = frame ?? (isFrontBack ? WORLD_FRONT_CPLANE : isRightLeft ? WORLD_RIGHT_CPLANE : ctx.cplane);
+    const res = stabilizePickedPoint({
+      point: pt,
+      snap: hitSnap,
+      anchor,
+      cplane: effectiveFrame,
+      commandName: session.commandName,
+      pickedCount: session.pickedPoints.length,
+      guard,
+      orthoActive: orthoFlag,
+    });
+    if (res.adjusted && res.snap && ctx.canvasWrapEl) {
+      const elRect = ctx.canvasWrapEl.getBoundingClientRect();
+      const pr = ctx.paneRectForPreset?.(preset, elRect.width, elRect.height)
+        ?? paneRectForLayout(ctx.layout, preset, elRect.width, elRect.height);
+      const projected = projectToContainer(new THREE.Vector3(...res.point), pane.camera, pr);
+      if (projected) {
+        return { point: res.point, snap: { ...res.snap, screenX: projected.x, screenY: projected.y } };
+      }
+    }
+    return { point: res.point, snap: res.snap };
+  };
 
   /* Planar: lock the normal coordinate to the previous point.
      Box base corners must stay coplanar with corner 1 even when Planar is off,
@@ -1017,7 +1062,7 @@ export function computeInteractivePoint(
     return { point: [base[0], base[1], z], snap: null };
   }
 
-  if (snap) return { point: [snap.point[0], snap.point[1], snap.point[2]], snap };
+  if (snap) return applyGuard([snap.point[0], snap.point[1], snap.point[2]], snap, pointerOrtho(a.ortho, shiftKey));
 
   const picked = session.pickedPoints;
   const last = picked.length > 0 ? picked[picked.length - 1] : null;
@@ -1025,7 +1070,8 @@ export function computeInteractivePoint(
     const [base, reference] = picked;
     const dir = new THREE.Vector3(...reference!).sub(new THREE.Vector3(...base!));
     if (dir.lengthSq() > 1e-24) {
-      const axis = dir.normalize().toArray();
+      let axis = dir.normalize().toArray();
+      if (guard.enabled) axis = canonicalizeDirection(axis, guard.angleDeg, frame ?? ctx.cplane);
       const point = surfaceDistancePoint(base!, axis, ray.ray, a.gridSnap ? step : 0);
       if (point) return { point, snap: null };
       if (session.componentTransform) return null;
@@ -1191,5 +1237,6 @@ export function computeInteractivePoint(
     }
   }
   // Ctrl can register a SmartPoint even when the grid badge is not drawn.
-  return { point, snap: gridSnapHit, ...(gridAdjusted ? {gridAdjusted:true as const} : {}) };
+  const guarded = applyGuard(point, gridSnapHit, orthoActive);
+  return { point: guarded.point, snap: guarded.snap, ...(gridAdjusted ? { gridAdjusted: true as const } : {}) };
 }

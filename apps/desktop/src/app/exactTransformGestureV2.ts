@@ -77,8 +77,8 @@ export function sameExactTransformFrameV2(before:ExactMoveFrameV2, now?:ExactMov
 }
 const xyz=([x,y,z]:CPlanePt):Vec3=>({x,y,z});
 const AXES=["x","y","z"] as const;
-const axisIndex=(direction:CPlanePt)=>direction.findIndex((v,i)=>Math.abs(Math.abs(v)-1)<=1e-12&&
-  direction.every((other,j)=>j===i||Math.abs(other)<=1e-12));
+const axisIndex=(direction:CPlanePt)=>direction.findIndex((v,i)=>Math.abs(Math.abs(v)-1)<=1e-7&&
+  direction.every((other,j)=>j===i||Math.abs(other)<=1e-7));
 const cardinal=(i:number,sign:number):CPlanePt=>[0,1,2].map(j=>i===j?sign:0) as CPlanePt;
 const displacement=(from:CPlanePt,to:CPlanePt):CPlanePt=>[to[0]-from[0],to[1]-from[1],to[2]-from[2]];
 type Action=NonNullable<SessionStepOutcome["transformAction"]>;
@@ -437,7 +437,8 @@ export function createExactTransformGestureV2(ports:()=>ExactMoveToolPortsV2){
     text(raw:string,cursor:CPlanePt){
       const state=active;
       if(!state||state.pending||!valid(state)||!cursor.every(Number.isFinite))return;
-      if(state.session.commandName==="Move"&&hasMmSuffix(raw)&&state.targets){
+      const moveCopy=/^(yes|true|1|on)$/i.test((state.session.options.Copy??"").trim());
+      if(state.session.commandName==="Move"&&hasMmSuffix(raw)&&state.targets&&!moveCopy){
         const parsed=moveMmGesture(raw,state.session.pickedPoints[0],cursor,state.current.units);
         if(typeof parsed==="string"){ports().report("info","Move: "+parsed+".");return;}
         if("base" in parsed)return publish(applyInteractivePoint(state.session,parsed.base,"Default",[],state.current.units));

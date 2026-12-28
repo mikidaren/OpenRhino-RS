@@ -7,6 +7,7 @@ import {resolveRawCatalogCommand,type ResolveRawCatalogCommandPorts} from "./com
 import {runParsedCommandV2,type RunParsedCommandV2Ports} from "./commands/dispatch/runParsedCommandV2";
 import {WORLD_TOP_CPLANE} from "../viewport/cplane";
 import {projectKernelReadReplyV2,type KernelReadProjectionV2} from "./kernelReadProjectionV2";
+import type {SplitPreviewPortV2} from "./splitResultPreviewV2";
 const v=(x:number,y:number,z:number)=>({x,y,z});
 const frame={origin:v(3,4,5),x_axis:v(0,1,0),y_axis:v(0,0,1),normal:v(1,0,0)};
 const hit=(id:string,kind:EditHit["kind"]="curve",owns=()=>true):EditHit=>({kind,id,owns});
@@ -14,13 +15,14 @@ function fixture(initial:EditHit[]=[],pairPreview?:OffsetPairPortV2,
     pickedPreview?:Parameters<typeof createOrderedExactEditV2>[0]["pickedPreview"],
     resolveCurve?:Parameters<typeof createOrderedExactEditV2>[0]["resolveCurve"],
     splitPreview?:Parameters<typeof createOrderedExactEditV2>[0]["splitPreview"],
-    paintCap?:Parameters<typeof createOrderedExactEditV2>[0]["paintCap"]){
+    paintCap?:Parameters<typeof createOrderedExactEditV2>[0]["paintCap"],observeOffsetFrame?:true){
   let mode:InteractiveSessionState|null=null,rev=4,i=0;
   const execute=vi.fn(async(_l:ExactAuthoringLeaseV2,_cmd:Readonly<Record<string,unknown>>):Promise<{kind:string;code?:string;message?:string}>=>({kind:"published"}));
   const peek=vi.fn<Parameters<typeof createOrderedExactEditV2>[0]["peek"]>(async()=>undefined);
   const paint=vi.fn(),clear=vi.fn(),report=vi.fn(),setPicking=vi.fn();
   return {execute,peek,paint,clear,report,setPicking,mode:()=>mode,bump:()=>++rev,tool:createOrderedExactEditV2({
-    pairPreview,pickedPreview,splitPreview,resolveCurve,setPicking,paintCap,selected:()=>initial,current:()=>({documentId:"d",revision:rev}),
+    pairPreview,pickedPreview,splitPreview,resolveCurve,setPicking,paintCap,...(observeOffsetFrame?{observeOffsetFrame}:{}),
+    selected:()=>initial,current:()=>({documentId:"d",revision:rev}),
     session:()=>mode,setSession:next=>{mode=next;},clear,report,paint,mint:()=>`fresh${++i}`,peek,execute,
   })};
 }
@@ -117,6 +119,85 @@ describe("Rhino ordered exact commands",()=>{
     await f.tool.finish();
     expect(f.execute.mock.lastCall?.[1]).toBe(peek.mock.lastCall?.[1]);
     expect(paint).toHaveBeenLastCalledWith(undefined);
+  });
+  it.each(["Join","Explode","Split","Trim"] as const)("stages and paints the final %s when Enter arrives with an older preview in flight",async(name)=>{
+    const ghost={lease:{documentId:"d",revision:4},bodies:[],curves:[],points:[]};
+    let release!:()=>void;
+    const older=new Promise<void>(done=>{release=done;});
+    const peek=vi.fn<NonNullable<Parameters<typeof createOrderedExactEditV2>[0]["splitPreview"]>["peek"]>()
+      .mockImplementationOnce(async()=>{await older;return ghost;}).mockResolvedValue(ghost);
+    const port={peek,paint:vi.fn()},initial=name==="Join"?[hit("a"),hit("b")]:[hit("a")];
+    const f=fixture(initial,undefined,name==="Trim"?port:undefined,undefined,name==="Trim"?undefined:port);
+    f.tool.start(name,"","m",frame);
+    if(name==="Split")f.tool.pick(hit("b"));
+    if(name==="Trim")f.tool.hoverPicked(hit("b"),v(3,6,8));
+    expect(port.peek).toHaveBeenCalledOnce();
+    if(name==="Trim")f.tool.pick(hit("b"),v(3,7,9));
+    else f.tool.pick(hit("c"));
+    const enter=f.tool.finish();
+    expect(f.execute).not.toHaveBeenCalled();
+    release();await enter;
+    expect(peek).toHaveBeenCalledTimes(2);
+    expect(peek.mock.lastCall?.[1]).not.toEqual(peek.mock.calls[0][1]);
+    expect(f.execute.mock.lastCall?.[1]).toEqual(peek.mock.lastCall?.[1]);
+    expect(f.execute).toHaveBeenCalledOnce();
+    const shown=port.paint.mock.calls.findIndex(args=>args[0]===ghost);
+    expect(shown).toBeGreaterThanOrEqual(0);
+    expect(port.paint.mock.invocationCallOrder[shown]).toBeLessThan(f.execute.mock.invocationCallOrder[0]);
+  });
+  it("accepts one Split Enter but waits for actual submission of the chosen ghost, not its predecessor",async()=>{
+    const ghost={lease:{documentId:"d",revision:4},bodies:[],points:[],curves:[{entityId:"piece",representation:"line" as const,
+      placement:frame,positions:[[0,0,0],[1,1,1]] as const}]};
+    const port={observeFrame:true as const,peek:vi.fn<SplitPreviewPortV2["peek"]>(async()=>ghost),paint:vi.fn<SplitPreviewPortV2["paint"]>()};
+    const f=fixture([hit("rail")],undefined,undefined,undefined,port);
+    f.tool.start("Split","","m",frame);
+    f.tool.pick(hit("left"));await f.tool.settled();
+    const old=port.paint.mock.lastCall?.[0];
+    f.tool.pick(hit("right"));const accepted=f.tool.finish();await f.tool.settled();
+    const chosen=port.paint.mock.lastCall?.[0];
+    expect(f.execute).not.toHaveBeenCalled();
+    old?.rendered?.();await Promise.resolve();
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(chosen?.rendered).toBeTypeOf("function");chosen?.rendered?.();
+    await accepted;
+    expect(f.execute).toHaveBeenCalledOnce();
+    expect(f.execute.mock.lastCall?.[1]).toEqual(port.peek.mock.lastCall?.[1]);
+  });
+  it.each(["already drawn","unavailable","cancel","no ghost"] as const)("keeps one Split Enter with a %s presentation",async(outcome)=>{
+    const ghost={lease:{documentId:"d",revision:4},bodies:[],points:[],curves:[{entityId:"piece",representation:"line" as const,
+      placement:frame,positions:[[0,0,0],[1,1,1]] as const}]};
+    const port={observeFrame:true as const,peek:vi.fn<SplitPreviewPortV2["peek"]>(async()=>outcome==="no ghost"?undefined:ghost),
+      paint:vi.fn<SplitPreviewPortV2["paint"]>()};
+    const f=fixture([hit("rail")],undefined,undefined,undefined,port);
+    f.tool.start("Split","","m",frame);f.tool.pick(hit("knife"));await f.tool.settled();
+    const preview=port.paint.mock.lastCall?.[0];
+    if(outcome==="already drawn")preview?.rendered?.();
+    const accepted=f.tool.finish();
+    if(outcome==="unavailable")preview?.frameUnavailable?.();
+    if(outcome==="cancel"){f.tool.cancel();preview?.rendered?.();}
+    await accepted;
+    expect(f.execute).toHaveBeenCalledTimes(outcome==="cancel"?0:1);
+    expect(port.peek).toHaveBeenCalledOnce();
+  });
+  it("cancels the queued final candidate on Escape without writing",async()=>{
+    let release!:()=>void;
+    const paused=new Promise<void>(done=>{release=done;});
+    const port={paint:vi.fn(),peek:vi.fn(async()=>{await paused;return {lease:{documentId:"d",revision:4},bodies:[],curves:[],points:[]};})};
+    const f=fixture([hit("rail")],undefined,undefined,undefined,port);
+    f.tool.start("Split","","m",frame);f.tool.pick(hit("first"));f.tool.pick(hit("last"));
+    const enter=f.tool.finish();
+    f.tool.cancel();release();await enter;
+    expect(port.peek).toHaveBeenCalledOnce();
+    expect(port.paint).toHaveBeenLastCalledWith(undefined);
+    expect(f.execute).not.toHaveBeenCalled();
+  });
+  it("still writes an existing valid Join on one Enter when native preview is unavailable",async()=>{
+    const port={paint:vi.fn(),peek:vi.fn(async()=>undefined)};
+    const f=fixture([hit("a"),hit("b")],undefined,undefined,undefined,port);
+    f.tool.start("Join","","m",frame);await f.tool.finish();
+    expect(port.peek).toHaveBeenCalledOnce();
+    expect(f.execute).toHaveBeenCalledOnce();
+    expect(port.paint).toHaveBeenLastCalledWith(undefined);
   });
   it("previews the native Extend endpoint on hover and keeps the single-click finish",async()=>{
     const target=hit("rail"),boundary=hit("boundary"),world=v(3,6,7),lease={documentId:"d",revision:4};
@@ -356,7 +437,7 @@ describe("Rhino ordered exact commands",()=>{
     expect(pThrough?.guideLines).toEqual([{from:[5,0,0],to:[5,-4,0],dashed:true}]);
     expect(pThrough?.dimensionLabel).toContain("4");
     mode!.exactCurveConstruction!.hover!([5,-4,0]);await tool.settled();
-    expect(paint).toHaveBeenLastCalledWith(native);expect(execute).not.toHaveBeenCalled();
+    expect(paint).toHaveBeenLastCalledWith({lease,bodies:[],curves:[native.cache],points:[]});expect(execute).not.toHaveBeenCalled();
     mode!.exactCurveConstruction!.point([5,-4,0]);await tick();
     expect(peek).toHaveBeenCalledOnce();
     expect(execute).toHaveBeenCalledWith(lease,peek.mock.lastCall?.[1]);
@@ -377,6 +458,42 @@ describe("Rhino ordered exact commands",()=>{
     release();await f.tool.settled();await tick();
     if(path==="cancel")expect(f.execute).not.toHaveBeenCalled();
     else expect(f.execute.mock.lastCall?.[1]).toBe(exact);
+  });
+  it("does not write a changed Offset side until that exact new side is drawn",async()=>{
+    const lease={documentId:"d",revision:4};
+    const receipt=(y:number)=>({lease,cache:{entityId:"fresh1:1",representation:"line" as const,
+      placement:frame,positions:[[0,y,0],[1,y,0]] as const}});
+    const f=fixture([hit("rail")],undefined,undefined,undefined,undefined,undefined,true);
+    f.peek.mockResolvedValueOnce(receipt(2)).mockResolvedValueOnce(receipt(-2));
+    f.tool.start("Offset","Distance=2m","m",frame);
+    const point=f.mode()!.exactCurveConstruction!;
+    point.hover!([3,5,7]);await f.tool.settled();
+    const old=f.paint.mock.lastCall?.[0];
+    point.point([3,5,3]);await f.tool.settled();await tick();
+    const final=f.paint.mock.lastCall?.[0];
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(final?.curves).toEqual([receipt(-2).cache]);
+    expect(old?.rendered).toBeTypeOf("function");old.rendered();await tick();
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(final?.rendered).toBeTypeOf("function");final.rendered();await tick();
+    expect(f.execute).toHaveBeenCalledOnce();
+    expect(f.execute).toHaveBeenCalledWith(lease,f.peek.mock.lastCall?.[1]);
+  });
+  it.each(["drawn","unavailable","cancelled"] as const)("resolves one Offset click when its preview is %s",async state=>{
+    const lease={documentId:"d",revision:4};
+    const f=fixture([hit("rail")],undefined,undefined,undefined,undefined,undefined,true);
+    f.peek.mockResolvedValue({lease,cache:{entityId:"fresh1:1",representation:"line",placement:frame,positions:[[0,2,0],[1,2,0]]}});
+    f.tool.start("Offset","Distance=2m","m",frame);
+    const mode=f.mode()!,input=mode.exactCurveConstruction!,side:[number,number,number]=[3,5,7];
+    input.hover!(side);await f.tool.settled();
+    const ghost=f.paint.mock.lastCall?.[0];
+    if(state==="drawn")ghost.rendered();
+    input.point(side);
+    if(state==="unavailable")ghost.frameUnavailable();
+    if(state==="cancelled"){mode.exactDocumentCancel!();ghost.rendered();}
+    await tick();
+    expect(f.peek).toHaveBeenCalledOnce();
+    expect(f.execute).toHaveBeenCalledTimes(state==="cancelled"?0:1);
   });
 });
 

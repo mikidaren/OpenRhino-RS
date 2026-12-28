@@ -575,4 +575,16 @@ describe("multi-modal Scale1D and relaxed shorthands",()=>{
       expect(f.report).toHaveBeenCalled();
     }
   });
+
+  it("routes Move with Copy=Yes and mm suffix through copy_batch instead of in-place move_mm",async()=>{
+    const f=await fixture(WORLD_TOP_CPLANE,true);
+    f.tool.start("Move");
+    f.tool.text("Copy=Yes",[0,0,0]);
+    await f.tool.point([0,0,0],f.source());
+    await f.tool.text("500mm",[1,0,0]);
+    await vi.waitFor(()=>expect(f.calls).toHaveLength(1));
+    expect(f.calls[0]).toMatchObject({
+      command:{type:"copy_batch",transform:{kind:"move",world_displacement:{x:0.5,y:0,z:0}}},
+    });
+  });
 });

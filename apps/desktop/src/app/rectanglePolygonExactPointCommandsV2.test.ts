@@ -273,3 +273,27 @@ it("emits a closed 2*N vertex polyline for Polygon _Star with default inner radi
   expect(Math.hypot(res6.points[0]!.x,res6.points[0]!.y)).toBeCloseTo(8,9);
   expect(Math.hypot(res6.points[1]!.x,res6.points[1]!.y)).toBeCloseTo(4,9);
 });
+
+it("accepts SketchUp Ns sides shorthand on exact Polygon and unit W,D pairs on exact Rectangle",()=>{
+  const p0=phase(commands.Polygon.start("8s",ctx));
+  expect(p0.options?.NumSides).toBe("8");
+  const p1=phase(pick(p0,[0,0,0]));
+  const p24=phase(text(p1,"24s"));
+  expect(p24.options?.NumSides).toBe("24");
+  const poly=file(text(p24,"500mm")) as {type:string;points:{x:number;y:number;z:number}[]};
+  expect(poly.points).toHaveLength(24);
+  expect(Math.hypot(poly.points[0]!.x,poly.points[0]!.y)).toBeCloseTo(0.5,9);
+  expect(text(p0,"2s")).toHaveProperty("error");
+
+  const r0=phase(commands.Rectangle.start("",ctx));
+  const r1=phase(pick(r0,[0,0,0]));
+  const rectMm=file(text(r1,"3000mm, 2000mm")) as {type:string;points:{x:number;y:number;z:number}[]};
+  const xs=rectMm.points.map(p=>p.x),ys=rectMm.points.map(p=>p.y);
+  expect(Math.max(...xs)-Math.min(...xs)).toBeCloseTo(3,9);
+  expect(Math.max(...ys)-Math.min(...ys)).toBeCloseTo(2,9);
+
+  const rectM=file(text(r1,"4m, 3m")) as {type:string;points:{x:number;y:number;z:number}[]};
+  const xsM=rectM.points.map(p=>p.x),ysM=rectM.points.map(p=>p.y);
+  expect(Math.max(...xsM)-Math.min(...xsM)).toBeCloseTo(4,9);
+  expect(Math.max(...ysM)-Math.min(...ysM)).toBeCloseTo(3,9);
+});

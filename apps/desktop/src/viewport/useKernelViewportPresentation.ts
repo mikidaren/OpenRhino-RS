@@ -1,10 +1,12 @@
-import {useEffect,type MutableRefObject} from "react";
+import {useEffect,useRef,type MutableRefObject} from "react";
+import type {PreviewFrameV2} from "../app/splitResultPreviewV2";
 import type {Viewport3DProps} from "../components/Viewport3D";
 import type {KernelReadDisplay} from "./kernelReadDisplay";
 import type {createQuadFrameGate} from "./quadFrameGate";
 
 type Props=Pick<Viewport3DProps,"sceneVisibility"|"kernelRead"|"kernelViewportV2"|"displayMode"|"exactSelectionV2"|
   "exactMarqueeSelectionV2"|"exactSelectionIntentV2"|"exactSubObjectsV2">;
+type NativePreview=NonNullable<Props["kernelViewportV2"]>["nativePreview"];
 type Ports=Props & {
   kernelBinding:MutableRefObject<Props["kernelRead"]>;
   exactBinding:MutableRefObject<Props["kernelViewportV2"]>;
@@ -17,6 +19,7 @@ export function useKernelViewportPresentation({
   sceneVisibility,kernelRead,kernelViewportV2,displayMode,exactSelectionV2,exactMarqueeSelectionV2,
   exactSelectionIntentV2,exactSubObjectsV2,kernelBinding,exactBinding,kernelDisplayRef,quadFrames,
 }:Ports) {
+  const mountedGhost=useRef<NativePreview>();
   useEffect(() => {
     kernelBinding.current=kernelRead;
     exactBinding.current=kernelViewportV2;
@@ -28,9 +31,27 @@ export function useKernelViewportPresentation({
   useEffect(()=>{kernelDisplayRef.current?.setMode(displayMode);quadFrames.invalidate();},[displayMode,quadFrames]);
   useEffect(()=>{
     const display=kernelDisplayRef.current;
-    display?.setNativeBatchGhost(kernelViewportV2?.view,kernelViewportV2?.nativePreview);
+    const ghost=kernelViewportV2?.nativePreview,frame:PreviewFrameV2|undefined=ghost;
+    mountedGhost.current=ghost;
+    display?.setNativeBatchGhost(kernelViewportV2?.view,ghost);
     quadFrames.invalidate();
-    return ()=>{display?.setNativeBatchGhost();quadFrames.invalidate();};
+    let cancelFrame:(()=>void)|undefined;
+    const unavailable=frame?.frameUnavailable;
+    const visibility=()=>{if(document.hidden)finish();};
+    function finish(){cancelFrame?.();document.removeEventListener("visibilitychange",visibility);unavailable?.();}
+    if(unavailable){
+      if(!display||document.hidden)unavailable();
+      else{
+        cancelFrame=quadFrames.afterNextDrawOpportunity(finish);
+        document.addEventListener("visibilitychange",visibility);
+      }
+    }
+    return ()=>{
+      cancelFrame?.();if(unavailable)document.removeEventListener("visibilitychange",visibility);
+      mountedGhost.current=undefined;
+      if(unavailable)queueMicrotask(()=>{if(mountedGhost.current!==ghost)unavailable();});
+      display?.setNativeBatchGhost();quadFrames.invalidate();
+    };
   },[sceneVisibility,kernelRead?.view,kernelViewportV2?.view,kernelViewportV2?.nativePreview,quadFrames]);
   useEffect(()=>{
     const display=kernelDisplayRef.current;

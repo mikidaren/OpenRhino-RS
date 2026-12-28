@@ -10,12 +10,13 @@ it("reserves just the three unmodified SketchUp arrow keys", () => {
   expect(axisForKey({key: "ArrowRight", keyCode: 229})).toBeNull();
 });
 
-it("only locks segments, never an initial pick, face-plane or another tool", () => {
+it("only locks segments of axis-lock commands, never an initial pick, face-plane or another tool", () => {
   const line = {commandName:"Line", pickedPoints:[[1,2,3] as [number,number,number]], options:{}};
-  expect(canLockAxis(line)).toBe(true);
-  expect(canLockAxis({...line, commandName:"Polyline"})).toBe(true);
+  for (const commandName of ["Line", "Polyline", "Move", "Copy", "Scale1D", "Distance"])
+    expect(canLockAxis({...line, commandName})).toBe(true);
   for (const other of [{...line,commandName:"Rectangle"},{...line,pickedPoints:[]},
-    {...line,options:{__selecting:"Yes"}},{...line,facePlane:{}}]) expect(canLockAxis(other)).toBe(false);
+    {...line,options:{__selecting:"Yes"}},{...line,facePlane:{}},{...line,componentTransform:{}},{...line,unitCell:{}}])
+    expect(canLockAxis(other)).toBe(false);
 });
 
 it("preserves the exact world anchor and recovers signed displacements in both camera types", () => {

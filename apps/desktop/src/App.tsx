@@ -23,6 +23,7 @@ import { createGapBudgetR6Pack,createGapR9Pack,createSubdR7Pack,createWaveR8Pack
 import { dispatchRawCommand } from "./app/commands/dispatch/rawCommandRoutes";
 import { useCommandSessionStart } from "./app/commands/dispatch/useCommandSessionStart";
 import { useInteractiveCommandInput } from "./app/commands/dispatch/useInteractiveCommandInput";
+import { parseSketchCopyArrayInput, stageSketchCopyArray, type SketchCopyTransformRecord } from "./rhino/sketchCopyArray";
 import { createSubdCommandOperations } from "./app/commands/dispatch/createSubdCommandOperations";
 import { createSelectionCommandOperations } from "./app/commands/dispatch/createSelectionCommandOperations";
 import { beginCommandLineLease, useCommandDispatch } from "./app/commands/useCommandDispatch";
@@ -803,6 +804,8 @@ export default function App() {
   cameraPresetRef.current = cameraPreset;
   const displayModeRef = useRef(displayMode);
   displayModeRef.current = displayMode;
+  const lastNonXRayModeRef = useRef<DisplayMode>("shaded");
+  const lastSketchCopyRef = useRef<SketchCopyTransformRecord | null>(null);
   const hatchSpacingRef = useRef(1);
   const subObjectRef = useRef<SubObjectSelection | null>(null);
   const osnapFiltersRef = useRef(osnapFilters);
@@ -2691,7 +2694,7 @@ export default function App() {
             (m) => placement?.moved.get(m.id) ?? transformMeshLocal(m, affine),
             copy ? "copy" : "replace",
           );
-          commit(
+          const committedCopy = commit(
             {
               ...(copy
                 ? copiedBlockPatch(blockInstancesRef.current, placement, editable, baked.newIds, () => uid("blk"))
@@ -2706,6 +2709,16 @@ export default function App() {
             },
             false,
           );
+          if (committedCopy && copy && (t.kind === "move" || t.kind === "copy" || t.kind === "rotate") &&
+              baked.newIds.length + (curveEdit?.selectedCurveIds?.length ?? 0) > 0) {
+            lastSketchCopyRef.current = {
+              documentSession: documentStore.session, revision: documentStore.revision,
+              sourceIds: [...t.targetIds], spawnedMeshIds: [...baked.newIds],
+              spawnedCurveIds: [...(curveEdit?.selectedCurveIds ?? [])],
+              kind: t.kind === "rotate" ? "rotate" : "move",
+              translate: t.translate, pivot: t.pivot, rotateDegZ: t.rotateDegZ, rotateAxis: t.rotateAxis,
+            };
+          }
           lastCreatedIdsRef.current = [...baked.newIds, ...(curveEdit?.selectedCurveIds ?? [])];
         }
       }
@@ -3793,6 +3806,31 @@ export default function App() {
         }
         if (!/^(?:save|saveas)$/i.test(commandToken.replace(/^[_!-]+/,""))) softCreaseAbort.current?.abort();
         if (!/^(?:save|saveas|enter)$/i.test(commandToken.replace(/^[_!-]+/,""))) cancelEdgeFilter();
+        if (!inMacro && lastSketchCopyRef.current && lastSketchCopyRef.current.documentSession === documentStore.session &&
+            lastSketchCopyRef.current.revision === documentStore.revision) {
+          const parsedArr = parseSketchCopyArrayInput(text);
+          if (parsedArr) {
+            if ("error" in parsedArr) { log("error", parsedArr.error); return; }
+            const staged = stageSketchCopyArray(lastSketchCopyRef.current, parsedArr, {
+              sceneMeshes: sceneMeshesRef.current, sceneCurves: sceneCurvesRef.current,
+              subdCages: subdCagesRef.current, archPropsMap: archPropsMapRef.current,
+              blockInstances: blockInstancesRef.current, lockedMeshIds: lockedMeshIdsRef.current,
+              hiddenMeshIds: hiddenMeshIdsRef.current, lockedCurveIds: lockedCurveIdsRef.current,
+              hiddenCurveIds: hiddenCurveIdsRef.current,
+            });
+            if (!staged.ok) { log("error", staged.error); return; }
+            pushHistory();
+            if (commit(staged.patch, false)) {
+              lastSketchCopyRef.current = { ...lastSketchCopyRef.current, revision: documentStore.revision,
+                spawnedMeshIds: staged.spawnedMeshIds, spawnedCurveIds: staged.spawnedCurveIds };
+              lastCreatedIdsRef.current = [...staged.spawnedMeshIds, ...staged.spawnedCurveIds];
+              log("result", rhinoOptionsRef.current.appearance.language === "zh-CN"
+                ? `阵列复制（${text.trim()}）：共 ${staged.count} 个副本。`
+                : `Copy array (${text.trim()}): ${staged.count} copies.`);
+            }
+            return;
+          }
+        }
         const wall = !inMacro && /^_?makehole$/i.test(text);
         if (wall) {
           lastExecutedRef.current = null;
@@ -4628,7 +4666,7 @@ export default function App() {
   const bindSketchPullViewport = useCallback((start: ((options?:ExactPushPullOptionsV2) => boolean) | null) => {
     sketchPullViewport.current = start;
   }, []);
-  const startSketchPullFromToolbar = useCallback(() => sketchPullViewport.current?.(), []);
+  const startSketchPullFromToolbar = useCallback(() => { viewportPaneRef.current?.querySelector<HTMLCanvasElement>("canvas[data-model-viewport=true]")?.focus({preventScroll:true}); return sketchPullViewport.current?.(); }, []);
 
   const regionPilot=devRectangleRegions;
   // The same user gesture can enable the pilot and target an authored face.
@@ -4720,6 +4758,8 @@ export default function App() {
     subdCagesRef, sketchKeysBusy, interactiveSessionRef, viewportProfile:viewportInteractionProfile,
     cancelInteractiveSession, exactPreviewCancel, log, nativeDesktop:isTauri,
     viewportCameraAction:cameraShortcut, viewportDirectionLock,
+    openSketchUpMaterials:()=>showSketchUpTraySection("materials"),
+    toggleSketchUpXRay:()=>{if(displayModeRef.current==="xray")setDisplayMode(lastNonXRayModeRef.current);else{lastNonXRayModeRef.current=displayModeRef.current;setDisplayMode("xray");}},
     rhinoDisplayShortcut:mode=>{setDisplayMode(mode);return true;},
     rhinoEditShortcut:command=>{runCommand(command);return true;},
     rhinoPlatformShortcut:id=>runRhinoPlatformShortcut(id,{
@@ -4876,12 +4916,20 @@ export default function App() {
   }, [groupEditCtx, interactionProfile]);
 
   const contextSelection = () => ({ meshIds: selectedMeshIdsRef.current, curveIds: selectedCurveIdsRef.current });
+  const hasExactSelection = () => {
+    const ep = exactPicks.get();
+    return !!(ep.body || ep.curve || ep.subObjects?.length ||
+      (ep.group && (ep.group.bodies.length || ep.group.curves.length || (ep.group.points?.length ?? 0))));
+  };
   function openViewportMenu(position: ViewportContextPosition, hit?: FrontHit) {
     if (contextBusy || interactiveSessionRef.current || chainRef.current || subDPostSelectRef.current) return;
     if (interactionProfile !== "sketchup") return setViewportMenu(position);
     if (!hit || hit.kind === "blocked") return;
     let plan: ContextPlan = { kind: "view" };
-    if (hit.kind === "picked") {
+    if (hit.kind === "exact") {
+      if (!hasExactSelection()) return;
+      plan = { kind: "exact" };
+    } else if (hit.kind === "picked") {
       const ids = expandSelectionForGroupsAndBlocks([hit.id], groupsRef.current, blockInstancesRef.current, null);
       const meshes = new Set(allMeshesNow().map(m => m.id));
       const curves = new Set(sceneCurvesRef.current.map(c => c.id));
@@ -5372,6 +5420,7 @@ export default function App() {
             onEnvironment={()=>showSketchUpTraySection("environment")}
             onShadows={()=>showSketchUpTraySection("shadows")}
             onSketchPushPull={startSketchPullFromToolbar}
+            onZoomWindow={()=>cameraShortcut("zoomWindow")} onPreviousView={()=>cameraShortcut("undoView")} onFocusViewport={()=>viewportPaneRef.current?.querySelector<HTMLCanvasElement>("canvas[data-model-viewport=true]")?.focus({preventScroll:true})}
             language={lang}
             activeCommand={interactiveSession?.commandName ?? activePrompt?.spec.name}
             onRunCommand={runCommand}
@@ -6086,14 +6135,13 @@ export default function App() {
         <Suspense fallback={null}>
           <ViewportContextMenu
             position={viewportMenu}
-            selected={viewportMenu.context ? viewportMenu.context.plan.kind === "picked"
-              : !!(selectedMeshIds.length || selectedCurveIds.length)}
+            selected={viewportMenu.context ? (viewportMenu.context.plan.kind === "picked" || viewportMenu.context.plan.kind === "exact") : !!(selectedMeshIds.length || selectedCurveIds.length || hasExactSelection())}
             zh={lang === "zh-CN"}
             close={closeViewportMenu}
             run={name => {
               const ctx = viewportMenu.context;
               if (ctx && (ctx.session !== documentStore.session || ctx.revision !== documentStore.revision ||
-                  !contextTargetCommands(ctx.plan, contextSelection()).includes(name))) return;
+                  !contextTargetCommands(ctx.plan, contextSelection(), hasExactSelection()).includes(name))) return;
               // A user alias must never turn a read-only view action into a write.
               if (resolveCommandInput(name, rhinoOptionsRef.current.customAliases)?.spec.name === name)
                 runCommand(name);

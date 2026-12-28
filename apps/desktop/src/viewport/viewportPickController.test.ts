@@ -303,5 +303,34 @@ it.each([0,.1])("distinguishes a meeting sheet from an occluder at depth %s",z=>
     pickKernelAt(h.host,{...h.pointer,clientX:x,clientY:.001},down,"body");
     expect(h.picked.mock.lastCall?.[0]).toMatchObject({kind:z?"face":kind,bodyId:"body"});
   }
+});
+
+it("supports SketchUp exact batch post-selection and modifier modes on bodies and curves",()=>{
+  const h=fixture(false,true),session={commandName:"Move"},publish=vi.fn();
+  const host={...h.host,interactive:session,batchSelection:{current:()=>true,publish}};
+  const baseDown={...h.down,interactionProfile:"sketchup" as const,sessionAtDown:session};
+  expect(pickKernelAt(host,h.pointer,baseDown,"body")).toBe(true);
+  expect(publish).toHaveBeenLastCalledWith({bodies:[expect.objectContaining({bodyId:"body"})],curves:[expect.objectContaining({entityId:"line"})]},"replace");
+  expect(pickKernelAt(host,{...h.pointer,shiftKey:true},{...baseDown,shiftKey:true},"body")).toBe(true);
+  expect(publish).toHaveBeenLastCalledWith({bodies:[expect.objectContaining({bodyId:"body"})],curves:[expect.objectContaining({entityId:"line"})]},"toggle");
+  expect(pickKernelAt(host,{...h.pointer,ctrlKey:true},{...baseDown,ctrlKey:true,selectionCtrlKey:true},"body")).toBe(true);
+  expect(publish).toHaveBeenLastCalledWith({bodies:[expect.objectContaining({bodyId:"body"})],curves:[expect.objectContaining({entityId:"line"})]},"add");
+  expect(pickKernelAt(host,{...h.pointer,ctrlKey:true,shiftKey:true},{...baseDown,ctrlKey:true,selectionCtrlKey:true,shiftKey:true},"body")).toBe(true);
+  expect(publish).toHaveBeenLastCalledWith({bodies:[expect.objectContaining({bodyId:"body"})],curves:[expect.objectContaining({entityId:"line"})]},"remove");
+  h.display.dispose();
+});
+
+it("supports SketchUp idle modifier multi-selection (including macOS Option) and group expansion",()=>{
+  const h=fixture(false,true),publish=vi.fn();
+  const host={...h.host,wholeSelection:publish};
+  const su={...h.down,interactionProfile:"sketchup" as const};
+  expect(pickKernelAt(host,{...h.pointer,shiftKey:true},{...su,shiftKey:true},"body")).toBe(true);
+  expect(publish).toHaveBeenLastCalledWith({bodies:[expect.objectContaining({bodyId:"body"})],curves:[expect.objectContaining({entityId:"line"})]},"toggle");
+  expect(pickKernelAt(host,{...h.pointer,ctrlKey:true},{...su,ctrlKey:true,selectionCtrlKey:true},"body")).toBe(true);
+  expect(publish).toHaveBeenLastCalledWith({bodies:[expect.objectContaining({bodyId:"body"})],curves:[expect.objectContaining({entityId:"line"})]},"add");
+  expect(pickKernelAt(host,{...h.pointer,altKey:true},{...su,selectionCtrlKey:true},"body")).toBe(true);
+  expect(publish).toHaveBeenLastCalledWith({bodies:[expect.objectContaining({bodyId:"body"})],curves:[expect.objectContaining({entityId:"line"})]},"add");
+  expect(pickKernelAt(host,{...h.pointer,ctrlKey:true,shiftKey:true},{...su,ctrlKey:true,selectionCtrlKey:true,shiftKey:true},"body")).toBe(true);
+  expect(publish).toHaveBeenLastCalledWith({bodies:[expect.objectContaining({bodyId:"body"})],curves:[expect.objectContaining({entityId:"line"})]},"remove");
   h.display.dispose();
 });

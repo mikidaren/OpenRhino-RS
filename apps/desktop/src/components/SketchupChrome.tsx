@@ -11,6 +11,13 @@ const groups = [
   [["Distance", "量距", "Measure Distance", Ruler], ["NamedView", "命名视图", "Named Views", Workflow]],
 ] as const;
 
+const DIALOG_COMMANDS = new Set(["Open", "Save", "NamedView"]);
+const focusModelCanvas = () => {
+  if (typeof document !== "undefined") {
+    document.querySelector<HTMLCanvasElement>('canvas[data-model-viewport="true"]')?.focus({ preventScroll: true });
+  }
+};
+
 export function SketchupTopToolbar({assetTools,language, onRunCommand, onToggleOsnap, osnap, onToggleKinetic, kineticOpen}: {
   assetTools?:ReactNode; language: AppLanguage; onRunCommand: (command: string) => void; onToggleOsnap: () => void; osnap: boolean;
   onToggleKinetic: () => void; kineticOpen: boolean;
@@ -21,11 +28,9 @@ export function SketchupTopToolbar({assetTools,language, onRunCommand, onToggleO
     {groups.map(group=><div className="su-top-tools__group" key={group[0][0]}>
       {group.map(([command,zhLabel,enLabel,Icon])=>{
         const label=zh?zhLabel:enLabel;
-        return <button key={command} type="button" title={label} aria-label={label} onClick={event=>{
+        return <button key={command} type="button" title={label} aria-label={label} onClick={()=>{
           onRunCommand(command);
-          if(event.detail && (command==="Top" || command==="Perspective" || command==="ZoomExtents")){
-            event.currentTarget.ownerDocument.querySelector<HTMLCanvasElement>("canvas[data-model-viewport=true]")?.focus({preventScroll:true});
-          }
+          if(!DIALOG_COMMANDS.has(command))focusModelCanvas();
         }}>
           <Icon size={17} strokeWidth={1.8}/>
         </button>;
@@ -33,9 +38,9 @@ export function SketchupTopToolbar({assetTools,language, onRunCommand, onToggleO
     </div>)}
     <div className="su-top-tools__group">
       <button type="button" title={zh?"对象捕捉":"Object Snap"} aria-label={zh?"对象捕捉":"Object Snap"}
-        aria-pressed={osnap} onClick={onToggleOsnap}><Crosshair size={17} strokeWidth={1.8}/></button>
+        aria-pressed={osnap} onClick={()=>{onToggleOsnap();focusModelCanvas();}}><Crosshair size={17} strokeWidth={1.8}/></button>
       <button type="button" title={zh?"动态时间线":"Kinetic Timeline"} aria-label={zh?"动态时间线":"Kinetic Timeline"}
-        aria-pressed={kineticOpen} onClick={onToggleKinetic}><Play size={17} strokeWidth={1.8}/></button>
+        aria-pressed={kineticOpen} onClick={()=>{onToggleKinetic();focusModelCanvas();}}><Play size={17} strokeWidth={1.8}/></button>
     </div>
     {assetTools}</div>
   </div>;

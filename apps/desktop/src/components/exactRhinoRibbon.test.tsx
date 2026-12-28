@@ -72,14 +72,14 @@ function expectButtonStates(markup: string, enabled: readonly string[], disabled
 describe("exact ribbon availability mirrors the left tools", () => {
   it("Surface ribbon enables left-tool and exact-only commands only", () => {
     expectButtonStates(render("Surface", true),
-      ["Plane", "Plane3Point", "PlaneVertical", "EdgeSrf", "SrfPt", "PlanarSrf", "Loft", "ExtrudeCrv", "Revolve", "Sweep1", "Sweep2", "Split", "Cap", "FilletEdge", "ChamferEdge", "Shell", "ExtrudeSrf", "OffsetSrf", "Pipe"],
-      ["SrfPtGrid", "DevLoft", "NetworkSrf", "Patch", "MatchSrf", "FitSrf", "FlattenSrf", "MergeSrf", "SoftTransformSrf", "FilletSrf", "BlendSrf", "UnrollSrf", "CreateSolid", "BlendEdge", "GlobalEdgeContinuity"]);
+      ["Plane", "Plane3Point", "PlaneVertical", "EdgeSrf", "SrfPt", "PlanarSrf", "Loft", "ExtrudeCrv", "Revolve", "Sweep1", "Sweep2", "Split", "Cap", "FilletEdge", "ChamferEdge", "Shell", "ExtrudeSrf", "OffsetSrf", "Pipe", "SrfPtGrid", "NetworkSrf", "Patch", "FilletSrf", "BlendSrf", "UnrollSrf", "CreateSolid"],
+      ["DevLoft", "MatchSrf", "FitSrf", "FlattenSrf", "MergeSrf", "SoftTransformSrf", "BlendEdge", "GlobalEdgeContinuity"]);
   });
 
   it("Curve ribbon enables left-tool and exact-only commands only", () => {
     expectButtonStates(render("Curve", true),
-      ["Line", "Polyline", "InterpCrv", "Curve", "Circle", "Arc", "Ellipse", "Helix", "Spiral", "Rectangle", "Polygon", "Parabola", "Catenary", "Offset", "Fillet", "Chamfer", "Extend", "Divide", "CloseCrv", "FilletCorners", "Rebuild", "ExtrudeCrv", "Revolve", "NurbsCurve", "Offset2D", "Trim2D", "Fillet2D", "Chamfer2D", "JoinCurves", "Loft", "Pipe"],
-      ["BlendCrv", "Elmo", "InflateCrv", "StretchCrv", "Project", "Pull", "DupEdge", "DupBorder"]);
+      ["Line", "Polyline", "InterpCrv", "Curve", "Circle", "Arc", "Ellipse", "Helix", "Spiral", "Rectangle", "Polygon", "Parabola", "Catenary", "Offset", "Fillet", "Chamfer", "Extend", "Divide", "CloseCrv", "FilletCorners", "Rebuild", "ExtrudeCrv", "Revolve", "NurbsCurve", "Offset2D", "Trim2D", "Fillet2D", "Chamfer2D", "JoinCurves", "Loft", "Pipe", "BlendCrv", "DupEdge", "DupBorder"],
+      ["Elmo", "InflateCrv", "StretchCrv", "Project", "Pull"]);
   });
 
   it("Solid ribbon enables left-tool and exact-only commands only", () => {

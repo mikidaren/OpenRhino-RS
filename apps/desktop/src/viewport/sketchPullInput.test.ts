@@ -47,7 +47,7 @@ it("allows a verified end-on hit to take typed P distances without ever inferrin
   expect(pullProjection({...face,normal:[0,0,0]},down,true)).toBeUndefined();
 });
 
-function v2Gesture(endOn=false,rhino=false,preselected=false) {
+function v2Gesture(endOn=false,rhino=false,preselected=false,ordinaryPull=false) {
   class Surface extends EventTarget {
     setPointerCapture() {}
     hasPointerCapture(){return false;}
@@ -61,8 +61,14 @@ function v2Gesture(endOn=false,rhino=false,preselected=false) {
   const preview=vi.fn(async (distance:number|null)=>distance===null?undefined:{cache,distance});
   const lease={closed:false,preview,markRendered,confirm,cancel};
   const claim=vi.fn((_pick:unknown,_current:()=>boolean,_options?:ExactPushPullOptionsV2)=>lease);
-  const ordinary=vi.fn(()=>({face,source:mesh})),beginOrdinary=vi.fn(()=>undefined),beginLegacyExact=vi.fn(()=>false);
-  const ordinarySelect=vi.fn(()=>false);
+  const ordinary=vi.fn(()=>({face,source:mesh}));
+  const beginOrdinary=ordinaryPull?vi.fn(()=>toolLease):vi.fn(()=>undefined),beginLegacyExact=vi.fn(()=>false);
+  const ordinarySelect=ordinaryPull?vi.fn(()=>true):vi.fn(()=>false);
+  const paint=vi.fn((_source:unknown,_mesh:unknown,done:()=>void,_point?:unknown)=>{render=done;});
+  const clear=vi.fn(), hint=vi.fn();
+  const shellPreview=vi.fn((distance:number|null)=>distance===null?undefined:{kind:"shell" as const,mesh,distance:distance??1});
+  const confirmTool=vi.fn(()=>true);
+  const toolLease=ordinaryPull?{phase:"ready" as const,select:()=>true,preview:shellPreview,confirm:confirmTool,cancel:()=>{}}:undefined;
   const setFront=vi.fn(()=>blocked?{kind:"claimed" as const}:
     {kind:"face" as const,pick:facePick,point:new Vector3(),normal:new Vector3(0,0,1)});
   vi.stubGlobal("window",windowTarget);
@@ -81,8 +87,8 @@ function v2Gesture(endOn=false,rhino=false,preselected=false) {
   }),profile:()=>rhino?"rhino":"sketchup",key:()=>activePane+"-camera",ray:({clientX})=>{
     const eye=endOn?new Vector3(0,0,10):new Vector3(activePane==="right"?12:5,-7,10),hit=new Vector3(0,0,(clientX-20)/20);
     return new Ray(eye,hit.sub(eye).normalize());
-  },pick:ordinary,frameV2:()=>frame,pickV2:setFront,selectedV2:()=>preselected?{kind:"face",pick:facePick,point:new Vector3(),normal:new Vector3(0,0,1)}:undefined,paint:()=>{},paintV2:(_,done)=>{render=done;},
-  clear:()=>{},hint:()=>{},parseDistance:text=>parseModelLength(text,"m")});
+  },pick:ordinary,frameV2:ordinaryPull?undefined:()=>frame,pickV2:ordinaryPull?undefined:setFront,selectedV2:()=>preselected?{kind:"face",pick:facePick,point:new Vector3(),normal:new Vector3(0,0,1)}:undefined  ,paint,paintV2:(_,done)=>{render=done;},
+  clear,hint,parseDistance:text=>parseModelLength(text,"m")});
   function event(type:string,attrs:Record<string,unknown>){
     const e=Object.assign(new Event(type,{cancelable:true}),attrs);canvas.dispatchEvent(e);return e.defaultPrevented;
   }
@@ -94,7 +100,7 @@ function v2Gesture(endOn=false,rhino=false,preselected=false) {
     for(const f of active)f(0);
     await Promise.resolve();
   }
-  return {focusInput:()=>focus(commandInput),focusCanvas:()=>focus(canvas),canvasFocused:()=>doc.activeElement===canvas,lease,claim,ordinary,beginOrdinary,beginLegacyExact,ordinarySelect,markRendered,confirm,cancel,preview,click,key,pointer,tick,start:app.start,
+  return {focusInput:()=>focus(commandInput),focusCanvas:()=>focus(canvas),canvasFocused:()=>doc.activeElement===canvas,lease,claim,ordinary,beginOrdinary,beginLegacyExact,ordinarySelect,markRendered,confirm,cancel,preview,shellPreview,paint,clear,hint,confirmTool,click,key,pointer,tick,start:app.start,
     pane(next:string){activePane=next;},paintDone:()=>render(),newDoc:()=>{frame={};},block:()=>{blocked=true;},
     dispose(){app.dispose();vi.unstubAllGlobals();}};
 }
@@ -210,6 +216,57 @@ it("the same bare/explicit command start port uses a visible preselected native 
   }finally{t.dispose();}
 });
 
+it("SketchUp P in an isometric pane previews with the pane point and confirms the ordinary face edit",async()=>{
+  const t=v2Gesture(false,false,false,true);
+  try {
+    t.pane("isometric");
+    expect(t.key("p")).toBe(true);
+    expect(t.beginOrdinary).toHaveBeenCalledTimes(1);
+    t.click(20);
+    expect(t.ordinary).toHaveBeenCalledTimes(1);
+    expect(t.ordinarySelect).toHaveBeenCalledTimes(1);
+    expect(t.clear).not.toHaveBeenCalled();
+    t.pointer("pointermove",40);
+    await t.tick();
+    expect(t.shellPreview.mock.calls[0]?.[0]).toBeCloseTo(0.7,10);
+    expect(t.paint).toHaveBeenCalledTimes(1);
+    expect(t.paint.mock.calls[0]?.[3]).toMatchObject({clientX:40,clientY:20});
+    t.paintDone();
+    t.key("Enter");
+    expect(t.confirmTool).toHaveBeenCalledTimes(1);
+  }finally{t.dispose();}
+});
+
+it("bare tool letters exit Push/Pull, while numeric distances with unit suffixes keep typing",async()=>{
+  const t=v2Gesture(false,false,false,true);
+  try {
+    for(const sequence of [["5","0","0","m"],["1","0","f","t"],["2","0","c","m"],["1","e","2"]]){
+      t.clear.mockClear();
+      t.key("p");t.click(20);
+      expect(t.clear).not.toHaveBeenCalled();
+      const before=t.shellPreview.mock.calls.length;
+      for(const k of sequence)t.key(k);
+      await t.tick();
+      expect(t.shellPreview.mock.calls.length).toBeGreaterThan(before);
+      expect(t.shellPreview.mock.calls[t.shellPreview.mock.calls.length-1]?.[0]).toBeDefined();
+      expect(t.paint).toHaveBeenCalled();
+      t.key("Escape");
+    }
+    expect(t.confirmTool).not.toHaveBeenCalled();
+    for(const letter of ["a","t","e","g"]){
+      t.clear.mockClear();
+      expect(t.key("p")).toBe(true);
+      t.click(20);
+      expect(t.key(letter)).toBe(false);
+      expect(t.clear).toHaveBeenCalled();
+      expect(t.key("p")).toBe(true);
+      t.key("Escape");
+    }
+    expect(t.confirmTool).not.toHaveBeenCalled();
+  }finally{t.dispose();}
+});
+
+
 it("CommandBar gives the bare PushPull picker the final focus ownership, never immediately blurring it",async()=>{
   const t=v2Gesture(true,true);
   try {
@@ -223,4 +280,87 @@ it("CommandBar gives the bare PushPull picker the final focus ownership, never i
     await t.tick();t.paintDone();
     expect(t.confirm).toHaveBeenCalledWith(expect.objectContaining({distance:-.6}));
   }finally{t.dispose();}
+});
+
+it("repeats the last confirmed exact V2 Push/Pull distance on double-click",async()=>{
+  const t=v2Gesture();
+  try {
+    t.key("p");t.click(20);
+    for(const k of ["1",".","5","m","Enter"])t.key(k);
+    await t.tick();t.paintDone();
+    expect(t.confirm).toHaveBeenCalledTimes(1);
+    expect(t.confirm.mock.calls[0][0]).toMatchObject({distance:1.5});
+
+    // Double-click a face immediately repeats 1.5m after preview renders.
+    await Promise.resolve();
+    t.key("p");
+    t.click(20);
+    t.click(20);
+    await t.tick();
+    expect(t.preview.mock.calls[t.preview.mock.calls.length-1]?.[0]).toBeCloseTo(1.5,10);
+    t.paintDone();
+    expect(t.confirm).toHaveBeenCalledTimes(2);
+    expect(t.confirm.mock.calls[1][0]).toMatchObject({distance:1.5});
+  }finally{t.dispose();}
+});
+
+it("repeats the last confirmed ordinary Push/Pull distance on double-click, and ignores double-click with no prior distance",()=>{
+  class Surface extends EventTarget {
+    setPointerCapture() {}
+    hasPointerCapture(){return false;}
+  }
+  const canvas=new Surface(),windowTarget=new EventTarget(),frames=new Map<number,FrameRequestCallback>();
+  let counter=0,render:()=>void=()=>{};
+  const confirm=vi.fn((_sample:unknown)=>true),cancel=vi.fn();
+  const preview=vi.fn((distance:number|null)=>distance===null||distance===0?undefined:{kind:"shell" as const,mesh,distance});
+  const tool={phase:"picked" as const,select:vi.fn(()=>true),preview,confirm,cancel};
+  vi.stubGlobal("window",windowTarget);
+  const doc={activeElement:canvas as EventTarget,querySelector:()=>null};
+  vi.stubGlobal("document",doc);
+  vi.stubGlobal("requestAnimationFrame",(f:FrameRequestCallback)=>{frames.set(++counter,f);return counter;});
+  vi.stubGlobal("cancelAnimationFrame",(id:number)=>frames.delete(id));
+  const app=installSketchPull(canvas as never,{
+    owner:new PointerOwner(),
+    host:()=>({begin:()=>tool as never,select:()=>true,clear:()=>{}}),
+    profile:()=>"sketchup",
+    key:()=>"perspective-camera",
+    ray:({clientX})=>{
+      const eye=new Vector3(5,-7,10),hit=new Vector3(0,0,(clientX-20)/20);
+      return new Ray(eye,hit.sub(eye).normalize());
+    },
+    pick:()=>({face,source:mesh}),
+    paint:(_s,_m,done)=>{render=done;},
+    clear:()=>{},hint:()=>{},
+    parseDistance:text=>parseModelLength(text,"m"),
+  });
+  const event=(type:string,attrs:Record<string,unknown>)=>{
+    const e=Object.assign(new Event(type,{cancelable:true}),attrs);canvas.dispatchEvent(e);
+  };
+  const key=(k:string)=>event("keydown",{key:k});
+  const click=(x:number)=>{
+    event("pointerdown",{pointerId:1,pointerType:"mouse",button:0,clientX:x,clientY:20});
+    event("pointerup",{pointerId:1,pointerType:"mouse",button:0,clientX:x,clientY:20});
+  };
+  const tick=()=>{
+    const active=[...frames.values()];frames.clear();
+    for(const f of active)f(0);
+  };
+  try {
+    // No prior distance: double-click does not commit.
+    key("p");click(20);click(20);tick();
+    expect(confirm).not.toHaveBeenCalled();
+
+    // Confirm 2m via typed entry.
+    for(const k of ["2","m"])key(k);
+    tick();render();key("Enter");
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[0][0]).toMatchObject({distance:2});
+
+    // Next face double-click repeats 2m automatically.
+    key("p");click(20);click(20);
+    expect(preview.mock.calls[preview.mock.calls.length-1]?.[0]).toBeCloseTo(2,10);
+    render();
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(confirm.mock.calls[1][0]).toMatchObject({distance:2});
+  }finally{app.dispose();vi.unstubAllGlobals();}
 });

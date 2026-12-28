@@ -110,6 +110,9 @@ pub fn measure_with_tolerance(b: &BrepBodyV2, t: f64) -> Result<MassProperties, 
     if super::extra_primitives::candidate(b) {
         return super::extra_primitives::mass_properties(b);
     }
+    if super::extra_surface_ops::candidate(b) {
+        return super::extra_surface_ops::mass_properties(b);
+    }
     place_properties(b, relative_properties(b, t)?)
 }
 fn place_properties(b: &BrepBodyV2, mut m: MassProperties) -> Result<MassProperties, BrepV2Error> {

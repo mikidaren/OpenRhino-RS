@@ -1,0 +1,298 @@
+//! Wire-level & geometric tests for all 17 Wave 4A exact curve & edge ops.
+use super::command::{EntityIdV2, KernelCommandV2, KernelEntityV2};
+use super::extra_curve_ops::curve3d_to_nurbs;
+use super::session::KernelSessionV2;
+use super::Curve3D;
+use serde_json::json;
+use tomo_geom::{Plane, Vec3};
+
+fn exec_json(session: &mut KernelSessionV2, wire: serde_json::Value) {
+    let cmd: KernelCommandV2 = serde_json::from_value(wire).expect("valid wire command");
+    assert!(cmd.is_mutating(), "extra_curve_op must be mutating");
+    session.execute(cmd).expect("session execute succeeded");
+}
+
+fn line_cmd(id: &str, a: [f64; 3], b: [f64; 3]) -> serde_json::Value {
+    json!({ "type": "line", "id": id, "start": a, "end": b })
+}
+
+fn curve_of(session: &KernelSessionV2, id: &str) -> Curve3D {
+    match session.entity(&EntityIdV2(id.into())).expect("entity exists") {
+        KernelEntityV2::Curve { curve, .. } => curve.clone(),
+        other => panic!("expected curve for {id}, got {other:?}"),
+    }
+}
+
+#[test]
+fn blend_crv_and_arc_blend_join_endpoints_smoothly() {
+    let mut s = KernelSessionV2::new("wave4a-blend").unwrap();
+    exec_json(&mut s, line_cmd("a", [0.0, 0.0, 0.0], [2.0, 0.0, 0.0]));
+    exec_json(&mut s, line_cmd("b", [4.0, 2.0, 0.0], [4.0, 5.0, 0.0]));
+
+    exec_json(&mut s, json!({
+        "type": "extra_curve_op",
+        "output_prefix": "bl1",
+        "op": { "op": "blend_crv", "a": "a", "b": "b", "g2": false, "bulge_a": 1.0, "bulge_b": 1.0 }
+    }));
+    let c1 = curve3d_to_nurbs(&curve_of(&s, "bl1_1")).unwrap();
+    assert!((c1.start_point().distance(Vec3::new(2.0, 0.0, 0.0))) < 1e-6);
+    assert!((c1.end_point().distance(Vec3::new(4.0, 2.0, 0.0))) < 1e-6);
+
+    // Undo / Redo
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    assert!(s.entity(&EntityIdV2("bl1_1".into())).is_none());
+    s.execute(KernelCommandV2::Redo {}).unwrap();
+    assert!(s.entity(&EntityIdV2("bl1_1".into())).is_some());
+
+    // G2 quintic blend
+    exec_json(&mut s, json!({
+        "type": "extra_curve_op",
+        "output_prefix": "bl2",
+        "op": { "op": "blend_crv", "a": "a", "b": "b", "g2": true }
+    }));
+    let c2 = curve3d_to_nurbs(&curve_of(&s, "bl2_1")).unwrap();
+    assert_eq!(c2.degree, 5);
+
+    // ArcBlend (biarc)
+    exec_json(&mut s, json!({
+        "type": "extra_curve_op",
+        "output_prefix": "ab",
+        "op": { "op": "arc_blend", "a": "a", "b": "b", "ratio": 0.5 }
+    }));
+    assert!(s.entity(&EntityIdV2("ab_1".into())).is_some());
+    assert!(s.entity(&EntityIdV2("ab_2".into())).is_some());
+}
+
+#[test]
+fn match_connect_change_degree_simplify_project_work() {
+    let mut s = KernelSessionV2::new("wave4a-edit").unwrap();
+    exec_json(&mut s, line_cmd("l1", [0.0, 0.0, 0.0], [2.0, 0.0, 0.0]));
+    exec_json(&mut s, line_cmd("l2", [3.0, 1.0, 0.0], [3.0, 4.0, 0.0]));
+
+    // ConnectCurves meets at (3,0,0)
+    exec_json(&mut s, json!({
+        "type": "extra_curve_op",
+        "output_prefix": "cn",
+        "op": { "op": "connect_curves", "a": "l1", "b": "l2", "delete_input": true }
+    }));
+    match curve_of(&s, "l1") {
+        Curve3D::Line { end, .. } => assert!(end.distance(Vec3::new(3.0, 0.0, 0.0)) < 1e-6),
+        other => panic!("expected Line, got {other:?}"),
+    }
+
+    // MatchCurve G1 copy
+    exec_json(&mut s, line_cmd("m1", [0.0, 0.0, 0.0], [1.0, 0.5, 0.0]));
+    exec_json(&mut s, line_cmd("m2", [2.0, 0.0, 0.0], [4.0, 0.0, 0.0]));
+    exec_json(&mut s, json!({
+        "type": "extra_curve_op",
+        "output_prefix": "mc",
+        "op": { "op": "match_curve", "source": "m1", "target": "m2", "continuity": 1, "average": false, "delete_input": false }
+    }));
+    let matched = curve3d_to_nurbs(&curve_of(&s, "mc_1")).unwrap();
+    assert!(matched.end_point().distance(Vec3::new(2.0, 0.0, 0.0)) < 1e-6);
+
+    // ChangeDegree exact elevation 1 -> 3 preserves midpoint
+    exec_json(&mut s, line_cmd("dg", [0.0, 0.0, 0.0], [4.0, 2.0, 0.0]));
+    exec_json(&mut s, json!({
+        "type": "extra_curve_op",
+        "output_prefix": "dgo",
+        "op": { "op": "change_degree", "sources": ["dg"], "degree": 3, "delete_input": false }
+    }));
+    let deg3 = curve3d_to_nurbs(&curve_of(&s, "dgo_1")).unwrap();
+    assert_eq!(deg3.degree, 3);
+    assert!(deg3.evaluate(0.5).distance(Vec3::new(2.0, 1.0, 0.0)) < 1e-6);
+
+    // SimplifyCrv collapses degree-3 straight line back to exact Line
+    exec_json(&mut s, json!({
+        "type": "extra_curve_op",
+        "output_prefix": "sp",
+        "op": { "op": "simplify_crv", "sources": ["dgo_1"], "tolerance": 1e-4, "delete_input": false }
+    }));
+    assert!(matches!(curve_of(&s, "sp_1"), Curve3D::Line { .. }));
+
+    // ProjectToCPlane flattens Z=5 line to Z=0
+    exec_json(&mut s, line_cmd("pz", [0.0, 0.0, 5.0], [3.0, 0.0, 5.0]));
+    exec_json(&mut s, json!({
+        "type": "extra_curve_op",
+        "output_prefix": "pr",
+        "op": {
+            "op": "project_to_cplane",
+            "sources": ["pz"],
+            "plane": { "origin": [0.0, 0.0, 0.0], "x_axis": [1.0, 0.0, 0.0], "y_axis": [0.0, 1.0, 0.0], "normal": [0.0, 0.0, 1.0] },
+            "delete_input": false
+        }
+    }));
+    match curve_of(&s, "pr_1") {
+        Curve3D::Line { start, end } => {
+            assert!(start.z.abs() < 1e-9 && end.z.abs() < 1e-9);
+        }
+        other => panic!("expected Line, got {other:?}"),
+    }
+}
+
+#[test]
+fn tween_offset_multiple_crv2view_reverse_fit_fair_subcrv_curve_boolean() {
+    let mut s = KernelSessionV2::new("wave4a-misc").unwrap();
+    exec_json(&mut s, line_cmd("t1", [0.0, 0.0, 0.0], [4.0, 0.0, 0.0]));
+    exec_json(&mut s, line_cmd("t2", [0.0, 4.0, 0.0], [4.0, 4.0, 0.0]));
+
+    // TweenCurves (count=3 -> y=1,2,3)
+    exec_json(&mut s, json!({
+        "type": "extra_curve_op",
+        "output_prefix": "tw",
+        "op": { "op": "tween_curves", "a": "t1", "b": "t2", "count": 3 }
+    }));
+    match curve_of(&s, "tw_2") {
+        Curve3D::Line { start, .. } => assert!((start.y - 2.0).abs() < 1e-6),
+        other => panic!("expected Line, got {other:?}"),
+    }
+
+    // OffsetMultiple both_sides
+    exec_json(&mut s, json!({
+        "type": "extra_curve_op",
+        "output_prefix": "om",
+        "op": { "op": "offset_multiple", "sources": ["t1"], "distance": 1.5, "both_sides": true }
+    }));
+    assert!(s.entity(&EntityIdV2("om_1".into())).is_some());
+    assert!(s.entity(&EntityIdV2("om_2".into())).is_some());
+
+    // Crv2View
+    exec_json(&mut s, line_cmd("plan", [0.0, 0.0, 0.0], [4.0, 2.0, 0.0]));
+    exec_json(&mut s, line_cmd("elev", [0.0, 0.0, 0.0], [4.0, 0.0, 3.0]));
+    exec_json(&mut s, json!({
+        "type": "extra_curve_op",
+        "output_prefix": "c2v",
+        "op": { "op": "crv2_view", "plan": "plan", "elevation": "elev", "samples": 16 }
+    }));
+    let c2v = curve3d_to_nurbs(&curve_of(&s, "c2v_1")).unwrap();
+    assert!((c2v.end_point().z - 3.0).abs() < 1e-4);
+
+    // ReverseCurve
+    exec_json(&mut s, json!({
+        "type": "extra_curve_op",
+        "output_prefix": "rv",
+        "op": { "op": "reverse_curve", "sources": ["t1"] }
+    }));
+    match curve_of(&s, "t1") {
+        Curve3D::Line { start, end } => {
+            assert!(start.distance(Vec3::new(4.0, 0.0, 0.0)) < 1e-6);
+            assert!(end.distance(Vec3::new(0.0, 0.0, 0.0)) < 1e-6);
+        }
+        other => panic!("expected reversed Line, got {other:?}"),
+    }
+
+    // SubCrv
+    exec_json(&mut s, json!({
+        "type": "extra_curve_op",
+        "output_prefix": "sc",
+        "op": { "op": "sub_crv", "source": "t2", "start_param": 0.25, "end_param": 0.75 }
+    }));
+    match curve_of(&s, "sc_1") {
+        Curve3D::Line { start, end } => {
+            assert!((start.x - 1.0).abs() < 1e-6 && (end.x - 3.0).abs() < 1e-6);
+        }
+        other => panic!("expected Line, got {other:?}"),
+    }
+
+    // FitCrv & FairCurve on degree-3 curve
+    exec_json(&mut s, json!({
+        "type": "extra_curve_op",
+        "output_prefix": "fc_in",
+        "op": { "op": "change_degree", "sources": ["t2"], "degree": 3, "delete_input": false }
+    }));
+    exec_json(&mut s, json!({
+        "type": "extra_curve_op",
+        "output_prefix": "fit",
+        "op": { "op": "fit_crv", "sources": ["fc_in_1"], "degree": 3, "tolerance": 0.01, "delete_input": false }
+    }));
+    exec_json(&mut s, json!({
+        "type": "extra_curve_op",
+        "output_prefix": "fair",
+        "op": { "op": "fair_curve", "sources": ["fc_in_1"], "tolerance": 0.05, "iterations": 3, "delete_input": false }
+    }));
+    assert!(s.entity(&EntityIdV2("fit_1".into())).is_some());
+    assert!(s.entity(&EntityIdV2("fair_1".into())).is_some());
+
+    // CurveBoolean union of two crossing rectangles preserves concave '+' shape (area = 20, 12 verts)
+    exec_json(&mut s, json!({
+        "type": "polyline", "id": "sq1", "closed": true,
+        "points": [
+            {"x":-1.0,"y":-3.0,"z":0.0},
+            {"x": 1.0,"y":-3.0,"z":0.0},
+            {"x": 1.0,"y": 3.0,"z":0.0},
+            {"x":-1.0,"y": 3.0,"z":0.0}
+        ]
+    }));
+    exec_json(&mut s, json!({
+        "type": "polyline", "id": "sq2", "closed": true,
+        "points": [
+            {"x":-3.0,"y":-1.0,"z":0.0},
+            {"x": 3.0,"y":-1.0,"z":0.0},
+            {"x": 3.0,"y": 1.0,"z":0.0},
+            {"x":-3.0,"y": 1.0,"z":0.0}
+        ]
+    }));
+    exec_json(&mut s, json!({
+        "type": "extra_curve_op",
+        "output_prefix": "cb",
+        "op": { "op": "curve_boolean", "sources": ["sq1", "sq2"], "mode": "union", "combine_regions": true, "delete_input": false }
+    }));
+    let cb = curve3d_to_nurbs(&curve_of(&s, "cb_1")).unwrap();
+    let mut ring: Vec<Vec3> = cb.control_points.iter().map(|cp| cp.pos).collect();
+    if ring.len() >= 2 && ring.first().unwrap().distance(*ring.last().unwrap()) < 1e-6 {
+        ring.pop();
+    }
+    let area: f64 = (0..ring.len())
+        .map(|i| {
+            let a = ring[i];
+            let b = ring[(i + 1) % ring.len()];
+            a.x * b.y - b.x * a.y
+        })
+        .sum::<f64>()
+        .abs() * 0.5;
+    assert_eq!(ring.len(), 12, "concave + union must have 12 corners");
+    assert!((area - 20.0).abs() < 1e-4, "expected concave + area 20.0, got {area}");
+}
+
+#[test]
+fn dup_edge_and_dup_border_extract_exact_brep_edges() {
+    let mut s = KernelSessionV2::new("wave4a-edges").unwrap();
+    exec_json(&mut s, json!({
+        "type": "box", "id": "bx", "placement": Plane::xy(),
+        "width": 2.0, "depth": 3.0, "height": 4.0
+    }));
+    let body = s.entity(&EntityIdV2("bx".into())).unwrap().body().unwrap().clone();
+    let first_edge = body.edges[0].id.0.clone();
+
+    exec_json(&mut s, json!({
+        "type": "extra_curve_op",
+        "output_prefix": "de",
+        "op": { "op": "dup_edge", "targets": [{ "body": "bx", "edge": first_edge }] }
+    }));
+    assert!(s.entity(&EntityIdV2("de_1".into())).is_some());
+
+    // DupEdge whole-body fallback extracts all 12 box edges
+    exec_json(&mut s, json!({
+        "type": "extra_curve_op",
+        "output_prefix": "deb",
+        "op": { "op": "dup_edge", "bodies": ["bx"] }
+    }));
+    assert!(s.entity(&EntityIdV2("deb_1".into())).is_some());
+    assert!(s.entity(&EntityIdV2("deb_12".into())).is_some());
+
+    // Open sheet (extract face) has naked border edges for DupBorder.
+    let face_id = body.faces[0].id.0.clone();
+    exec_json(&mut s, json!({
+        "type": "extract_subobject",
+        "output_id": "sheet",
+        "world_displacement": [0.0, 0.0, 0.0],
+        "source": { "kind": "face", "body": "bx", "face": face_id }
+    }));
+    exec_json(&mut s, json!({
+        "type": "extra_curve_op",
+        "output_prefix": "db",
+        "op": { "op": "dup_border", "bodies": ["sheet"] }
+    }));
+    assert!(s.entity(&EntityIdV2("db_1".into())).is_some());
+    assert!(s.entity(&EntityIdV2("db_4".into())).is_some());
+}

@@ -82,6 +82,48 @@ export function createPointerRelease(
     return true;
   };
 
+  const isExactSelected=(kind:"body"|"curve",id:string)=>{
+    const single=exactUi.current.exactSelectionV2;
+    const marquee=exactUi.current.exactMarqueeSelectionV2;
+    if(kind==="body")return single?.bodyId===id||!!marquee?.bodies.some(b=>b.bodyId===id);
+    return !!marquee?.curves.some(c=>c.entityId===id);
+  };
+  const sketchupContextHit=(e:PointerEvent,down:DownInfo)=>{
+    const hit=contextHitAt(e.clientX,e.clientY,down.pane);
+    if(hit.kind!=="view")return hit;
+    const binding=exactBinding.current,display=kernelDisplayRef.current,pane=panesRef.current.get(down.pane);
+    if(!binding||!display||!pane||binding.view!==down.exactViewAtDown||
+      (!binding.view.caches.length&&!binding.view.curveCaches?.length&&!binding.view.pointCaches?.length))return hit;
+    const ray=modelRayAt(e.clientX,e.clientY,down.pane);
+    const {w,h:totalH}=containerSize();
+    const h=paneRectForPreset(down.pane,w,totalH).height;
+    if(!ray||!(h>0))return hit;
+    const {camera,target}=pane;
+    const pixelWorld=camera instanceof THREE.OrthographicCamera
+      ?(camera.top-camera.bottom)/camera.zoom/h
+      :2*camera.position.distanceTo(target)*Math.tan(camera.fov*Math.PI/360)/camera.zoom/h;
+    const ordinary=[...recordsRef.current.map(r=>r.object),...pickCurvesRef.current];
+    if(binding.view.curveCaches?.length&&binding.curve&&passesSelectionFilter("curve",selectionFilterRef.current)){
+      const curveHit=display.pickExactCurveV2(binding.view,binding.curve.readLease,ray,camera,ordinary,true,8*pixelWorld,{px:8,paneHeight:h});
+      if(curveHit?.pick){
+        const id=curveHit.pick.entityId;
+        if(lockedCurveRef.current.includes(id)||exactUi.current.hiddenCurveIds.includes(id))return {kind:"blocked" as const};
+        if(!isExactSelected("curve",id))pickOwnedGeometry(e,down,"body");
+        return {kind:"exact" as const};
+      }
+    }
+    if(binding.view.caches.length&&passesSelectionFilter("surface",selectionFilterRef.current)){
+      const bodyHit=display.pickV2(binding,ray,camera,ordinary,true,0);
+      if(bodyHit?.pick){
+        const id=bodyHit.pick.bodyId;
+        if(lockedRef.current.includes(id)||exactUi.current.hiddenMeshIds.includes(id))return {kind:"blocked" as const};
+        if(!isExactSelected("body",id))pickOwnedGeometry(e,down,"body");
+        return {kind:"exact" as const};
+      }
+      if(bodyHit)return {kind:"blocked" as const};
+    }
+    return hit;
+  };
   const endPointer = (e: PointerEvent, cancelled: boolean) => {
     if(!pointerOwner.end("canvas",e.pointerId)) return;
     let down = downInfoRef.current;
@@ -113,7 +155,7 @@ export function createPointerRelease(
           focusInvoker: sketchup && invoker ? () => {
             if (invoker.isConnected && wrap.contains(invoker)) invoker.focus({preventScroll:true});
           } : undefined,
-        }, sketchup ? contextHitAt(e.clientX, e.clientY, down.pane) : undefined);
+        }, sketchup ? sketchupContextHit(e, down) : undefined);
       } else if (action === "command") {
         if (!activeSession) cb.onRepeatLastCommand?.();
         else if (activeSession.canFinishWithEnter) cb.onInteractiveFinish?.();
@@ -134,7 +176,7 @@ export function createPointerRelease(
     if(protectedPick||down.sessionAtDown?.protectedObjectPick){
       const view=panesRef.current.get(down.pane),preview=previewGroupRef.current;
       if(!protectedPick?.current()||dist>=5||!view||!preview||down.sessionAtDown!==sessionRef.current||
-          down.interactionProfile!=="rhino"||e.altKey||e.target!==rendererRef.current?.domElement||
+          e.altKey||e.target!==rendererRef.current?.domElement||
           paneAtClient(e.clientX,e.clientY)!==down.pane)return;
       const ray=modelRayAt(e.clientX,e.clientY,down.pane);
       if(!ray)return;
@@ -313,7 +355,7 @@ export function createPointerRelease(
     // retired selection step must not become a point pick in the next step.
     if(batchSelect||batchThen){
       if(!batchSelect?.()||down.ctrlShift||e.altKey||
-        exactBinding.current?.view!==down.exactViewAtDown||down.interactionProfile!=="rhino")return;
+        exactBinding.current?.view!==down.exactViewAtDown)return;
       if(!down.marquee){
         if(dist<5)pickOwnedGeometry(e,down,"body");
         return;
@@ -349,7 +391,7 @@ export function createPointerRelease(
       }
       if(!sessionRef.current&&!selectionKeys.shiftKey&&!selectionKeys.ctrlKey&&pickBlockClick(e,down))return;
       if(pickOwnedGeometry(e,down,"body")){
-        if(!sessionRef.current&&!selectionKeys.shiftKey&&!selectionKeys.ctrlKey&&down.interactionProfile==="rhino")
+        if(!sessionRef.current&&!selectionKeys.shiftKey&&!selectionKeys.ctrlKey)
           groupClicks.record(down.interactionGeneration);
         return;
       }
@@ -461,7 +503,7 @@ export function createPointerRelease(
         return display.computeExactMarqueeSelection(binding,area,pane.camera,paneRectForPreset(preset,w,h),
           id=>passesSelectionFilter("surface",filter)&&!bodyBlocked.has(id),id=>passesSelectionFilter("curve",filter)&&!curveBlocked.has(id),
           id=>passesSelectionFilter("point",filter)&&!curveBlocked.has(id),
-          down.interactionProfile==="rhino"&&down.selectionCtrlKey&&!down.shiftKey);
+          down.interactionProfile==="sketchup"?(down.selectionCtrlKey&&down.shiftKey):(down.selectionCtrlKey&&!down.shiftKey));
       },
       onExactMarquee:exactUi.current.onExactMarquee,
       onEdges:cb.onSelectComponentEdges,onMeshes:cb.onSelectMeshes,onCurves:cb.onSelectCurves,

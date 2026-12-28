@@ -2,6 +2,7 @@ import { PointerOwner } from "./pointerOwner";
 import * as THREE from "three";
 import { snapGumballAngle } from "./gumballFrame";
 import { getGumballSettings } from "./gumballSettings";
+import { canonicalizeDirection, cleanCoord, snapGuardRotationAngle, snapGuardScaleFactor, type PrecisionGuardConfig } from "./precisionGuard";
 
 /* ================================================================== */
 /*  Rhino 9 Gumball — all-in-one Move / Rotate / Scale / Planar /      */
@@ -497,6 +498,7 @@ export class RhinoGumball {
   private translateSnap: number | null = null;
   private rotateSnap: number | null = null;
   private shiftRotateSnap: number = Math.PI / 4;
+  private precisionGuard: PrecisionGuardConfig = { enabled: false, angleDeg: 2 };
   private hoverKey = "";
   /* scratch objects (per-frame / per-move math, no allocation churn) */
   private readonly _v1 = new THREE.Vector3();
@@ -539,6 +541,10 @@ export class RhinoGumball {
 
   setShiftRotateSnap(rad: number | null): void {
     this.shiftRotateSnap = rad && rad > 1e-9 ? rad : Math.PI / 4;
+  }
+
+  setPrecisionGuard(guard: PrecisionGuardConfig): void {
+    this.precisionGuard = guard;
   }
 
   setCanExtrude(value: boolean): void {
@@ -955,6 +961,10 @@ export class RhinoGumball {
     const startQuat = pivot.getWorldQuaternion(new THREE.Quaternion());
     const startPos = new THREE.Vector3().setFromMatrixPosition(pivot.matrixWorld);
     const axisWorld = handle.axisLocal.clone().normalize().applyQuaternion(startQuat);
+    if (this.precisionGuard.enabled) {
+      const c = canonicalizeDirection([axisWorld.x, axisWorld.y, axisWorld.z], this.precisionGuard.angleDeg);
+      axisWorld.set(c[0], c[1], c[2]);
+    }
     const camDir = camera.getWorldDirection(new THREE.Vector3());
     this.raycaster.setFromCamera(ndc, camera);
     const drag: DragState = {
@@ -1004,6 +1014,12 @@ export class RhinoGumball {
     } else if (handle.kind === "plane") {
       drag.planeU.copy(handle.planeU ?? GB_X).applyQuaternion(startQuat).normalize();
       drag.planeV.copy(handle.planeV ?? GB_Y).applyQuaternion(startQuat).normalize();
+      if (this.precisionGuard.enabled) {
+        const cu = canonicalizeDirection([drag.planeU.x, drag.planeU.y, drag.planeU.z], this.precisionGuard.angleDeg);
+        const cv = canonicalizeDirection([drag.planeV.x, drag.planeV.y, drag.planeV.z], this.precisionGuard.angleDeg);
+        drag.planeU.set(cu[0], cu[1], cu[2]);
+        drag.planeV.set(cv[0], cv[1], cv[2]);
+      }
       drag.startHit.copy(hit);
     } else if (handle.kind === "center") {
       drag.startHit.copy(hit);
@@ -1099,13 +1115,13 @@ export class RhinoGumball {
     const kind = drag.handle.kind;
     if (kind === "move") {
       const s = this._v1.copy(hit).sub(drag.startPos).dot(drag.axisWorld);
-      const delta = this.snapValue(s - drag.startParam, this.translateSnap);
+      const delta = cleanCoord(this.snapValue(s - drag.startParam, this.translateSnap));
       this.opts.pivot.position.copy(drag.startPos).addScaledVector(drag.axisWorld, delta);
       this.opts.onPreview?.(drag.handle);
     } else if (kind === "plane") {
       const rel = this._v1.copy(hit).sub(drag.startHit);
-      const du = this.snapValue(rel.dot(drag.planeU), this.translateSnap);
-      const dv = this.snapValue(rel.dot(drag.planeV), this.translateSnap);
+      const du = cleanCoord(this.snapValue(rel.dot(drag.planeU), this.translateSnap));
+      const dv = cleanCoord(this.snapValue(rel.dot(drag.planeV), this.translateSnap));
       this.opts.pivot.position
         .copy(drag.startPos)
         .addScaledVector(drag.planeU, du)
@@ -1136,7 +1152,8 @@ export class RhinoGumball {
         0.01,
         100,
       );
-      const factor=this.opts.mapPointerScale?.(rawFactor,drag.handle.axisIndex,e.shiftKey)??rawFactor;
+      const guardedFactor = this.precisionGuard.enabled ? snapGuardScaleFactor(rawFactor) : rawFactor;
+      const factor=this.opts.mapPointerScale?.(guardedFactor,drag.handle.axisIndex,e.shiftKey)??guardedFactor;
       if (e.shiftKey) {
         /* Shift-drag scales uniformly in 3D. */
         this.opts.pivot.scale.copy(drag.startScale).multiplyScalar(factor);
@@ -1148,7 +1165,7 @@ export class RhinoGumball {
       this.opts.onPreview?.(drag.handle);
     } else if (kind === "extrude") {
       const s = this._v1.copy(hit).sub(drag.startPos).dot(drag.axisWorld);
-      const dist = this.snapValue(s - drag.startParam, this.translateSnap);
+      const dist = cleanCoord(this.snapValue(s - drag.startParam, this.translateSnap));
       drag.distance = dist;
       this.opts.onExtrudePreview?.(dist, drag.axisWorld, true);
     }
@@ -1164,9 +1181,11 @@ export class RhinoGumball {
     const snapped =
       effectiveSnap !== null
         ? this.snapValue(drag.angleAccum, effectiveSnap)
-        : (!shiftKey && getGumballSettings().angleSnap
-          ? snapGumballAngle(drag.angleAccum)
-          : drag.angleAccum);
+        : this.precisionGuard.enabled
+          ? snapGuardRotationAngle(drag.angleAccum, this.precisionGuard.angleDeg)
+          : (!shiftKey && getGumballSettings().angleSnap
+            ? snapGumballAngle(drag.angleAccum)
+            : drag.angleAccum);
     this._q1.setFromAxisAngle(drag.axisWorld, this.opts.mapPointerRotation?.(drag.angleAccum, snapped) ?? snapped);
     this.opts.pivot.quaternion.copy(this._q1).multiply(drag.startQuat);
     this.opts.onPreview?.(drag.handle);

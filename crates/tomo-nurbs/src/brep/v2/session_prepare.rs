@@ -1,6 +1,11 @@
 //! Checked transactional command preparation.
 use super::*;
 
+#[path = "session_extra_curve_ops.rs"]
+mod extra_curve_ops;
+#[path = "session_extra_surface_ops.rs"]
+mod extra_surface_ops;
+
 impl KernelSessionV2 {
     fn prepare_unbound_profile(&self, geometry: session_document::AuthoredPrimitiveV2) -> Result<Option<EntityEdit>> {
         // An existing authored document must supply the destination layer and
@@ -25,6 +30,10 @@ impl KernelSessionV2 {
             MergeAllCoplanarFaces { targets } => self.prepare_merge_all_coplanar_faces(targets),
             DivideCurve { sources, output_prefix, division, mark_ends } =>
                 self.prepare_architect_divide(sources, output_prefix, division, mark_ends),
+            ExtraCurveOp { op, output_prefix, layer, object_ids } =>
+                self.prepare_extra_curve_op(op, output_prefix, layer, object_ids),
+            ExtraSurfaceOp { op, output_prefix, layer, object_ids } =>
+                self.prepare_extra_surface_op(op, output_prefix, layer, object_ids),
             Point { id, point } => {
                 checked_point(point)?;
                 self.insert(KernelEntityV2::Point { id, point })

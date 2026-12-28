@@ -31,14 +31,14 @@ type Ports=ExactDocumentEditHostV2&{
   selectedBlock?():ExactBlockOccurrencePickV2|undefined;
 };
 export function useExactOrganizationV2(p:Ports){
-  const frame=(blockCommand=false)=>{
+  const frame=()=>{
     const view=p.view(),owner=p.owner();
-    if(!view||!owner||(!blockCommand&&viewportInteractionProfile()!=="rhino")||!p.modelAllowed())return;
+    if(!view||!owner||!p.modelAllowed())return;
     return {view,owner,plane:p.readPlane(),units:p.readUnits(),layerName:p.readLayer(),viewportGeneration:viewportInteractionGeneration()};
   };
   // Placement / shared-definition line picking still uses the existing
   // proven single-perspective frame, not an unimplemented multi-pane point tool.
-  const block=useExactBlockToolV2({read:()=>p.pickAllowed()?frame(true):undefined,selection:p.selection,readSession:p.sessionState,setSession:p.present,report:p.report,
+  const block=useExactBlockToolV2({read:()=>p.pickAllowed()?frame():undefined,selection:p.selection,readSession:p.sessionState,setSession:p.present,report:p.report,
     submit:(view,ids,prepare)=>{
       const layer=p.readLayer();
       // Block commands must never publish Initialize/Layer/Attach as separate
@@ -55,7 +55,7 @@ export function useExactOrganizationV2(p:Ports){
   async function run(parsed:ParsedCommand,ownsAiSession?:()=>boolean):Promise<boolean>{
     const n=parsed.spec.name;
     if(!isExactOrganizationNameV2(n))return false;
-    const start=frame(n==="Block"||n==="Insert"||n==="BlockEdit");
+    const start=frame();
     if(!start||parsed.inMacro||ownsAiSession||p.sessionState()){
       p.report("info",n+": finish the active command and use a standalone Rhino exact document. No state changed.");
       return true;

@@ -974,6 +974,31 @@ export default function RhinoOptionsModal({
           ))}
         </select>
       </Row>
+      <Row
+        label={tr("options.modeling.precisionGuard", "Precision snap & axis guard")}
+        hint={tr(
+          "options.modeling.precisionGuardHint",
+          "Snaps near-orthogonal lines, Scale1D/Gumball axes, SmartTrack guides, and Near edge slivers within the tolerance angle to prevent invisible 1–2% skew. Intentional oblique angles and typed coordinates are unaffected.",
+        )}
+      >
+        <Toggle
+          label={tr("options.modeling.precisionGuard", "Precision snap & axis guard")}
+          checked={options.modelingAids.precisionGuard}
+          onChange={(v) => patchAids({ precisionGuard: v })}
+        />
+      </Row>
+      {options.modelingAids.precisionGuard && (
+        <SliderRow
+          label={tr("options.modeling.precisionGuardAngle", "Micro-drift snap angle")}
+          value={options.modelingAids.precisionGuardAngleDeg}
+          min={0.5}
+          max={5}
+          step={0.5}
+          unit="°"
+          digits={1}
+          onChange={(v) => patchAids({ precisionGuardAngleDeg: v })}
+        />
+      )}
       <SliderRow label={tr("options.modeling.osnapRadius", "Osnap hit radius")} value={options.modelingAids.osnapRadiusPx} min={8} max={24} step={1} unit="px"
         onChange={(v) => patchAids({ osnapRadiusPx: Math.round(v) })} />
       <SliderRow label={tr("options.modeling.gumballSize", "Gumball size")} value={options.modelingAids.gumballSize} min={0.5} max={3} step={0.1}

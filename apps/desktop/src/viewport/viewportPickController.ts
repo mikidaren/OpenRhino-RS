@@ -11,6 +11,7 @@ export interface KernelPickPress {
   interactionProfile: InteractionProfile;
   sessionAtDown: unknown;
   ctrlKey: boolean;
+  selectionCtrlKey?: boolean;
   shiftKey: boolean;
   exactViewAtDown?: KernelViewportV2Binding["view"];
   kernelViewAtDown?: KernelViewportBinding["view"];
@@ -57,13 +58,13 @@ export function pickKernelAt(
   const batch=host.batchSelection,pane=host.pane,display=host.display;
   const samePane=host.paneAtClient(e.clientX,e.clientY)===down.pane&&
     down.pickReuse?.cameraKey===host.pickCameraKey(down.pane);
-  if(batch&&(intent!=="body"||!batch.current()||down.sessionAtDown!==host.interactive||down.interactionProfile!=="rhino"||
+  if(batch&&(intent!=="body"||!batch.current()||down.sessionAtDown!==host.interactive||
       !exact||exact.view!==down.exactViewAtDown||!pane||!display||host.subDPostSelect||!samePane||
-      e.altKey||e.target!==host.canvas))return true;
+      (e.altKey&&!(down.interactionProfile==="sketchup"&&down.selectionCtrlKey))||e.target!==host.canvas))return true;
   const legacy=!batch&&intent==="subObject"&&down.interactionProfile==="rhino"?host.legacy:undefined;
   if((!exact?.view.caches.length&&!exact?.view.curveCaches?.length&&!exact?.view.pointCaches?.length&&!legacy?.view.caches.length)||!pane||!display||
       e.target!==host.canvas||(!batch&&(host.interactive||down.sessionAtDown))||
-      host.subDPostSelect||e.altKey)return !!batch;
+      host.subDPostSelect||(e.altKey&&!(down.interactionProfile==="sketchup"&&down.selectionCtrlKey)))return !!batch;
   const ray=host.modelRayAt(e.clientX,e.clientY,down.pane);
   if(!ray)return !!batch;
   const {camera,target}=pane,ordinary=host.ordinary();
@@ -76,12 +77,15 @@ export function pickKernelAt(
   const radius=(intent==="body"&&!pencilPick)||exact?.componentPicking==="face"?0:4*pixelWorld;
   // Idle Rhino modifiers edit the same whole-object selection as marquee.
   // Keep ordinary clicks (and subobject/feature pick callbacks) independent.
-  const modifiedSelection=intent==="body"&&down.interactionProfile==="rhino"&&down.ctrlKey!==down.shiftKey&&!host.hasPreview
+  const selectCtrl=down.selectionCtrlKey??down.ctrlKey;
+  const selectKeys={shiftKey:down.shiftKey,ctrlKey:selectCtrl};
+  const hasModify=down.interactionProfile==="sketchup"?(selectCtrl||down.shiftKey):(selectCtrl!==down.shiftKey);
+  const modifiedSelection=intent==="body"&&hasModify&&!host.hasPreview
     ?host.wholeSelection:undefined;
   const publish=batch?.publish??(samePane&&exact?.view===down.exactViewAtDown?modifiedSelection:undefined);
   const curve=exact?.curve;
-  const expand=(hits:ExactMarqueeSelectionV2)=>down.interactionProfile==="rhino"?
-    host.expandGroups?.(hits,id=>!host.lockedBodies.includes(id),id=>!host.lockedCurves.includes(id))??hits:hits;
+  const expand=(hits:ExactMarqueeSelectionV2)=>
+    host.expandGroups?.(hits,id=>!host.lockedBodies.includes(id),id=>!host.lockedCurves.includes(id))??hits;
   const count=(hits:ExactMarqueeSelectionV2)=>hits.bodies.length+hits.curves.length+(hits.points?.length??0);
   if(intent==="body"&&exact?.view.pointCaches?.length&&curve&&samePane&&exact.view===down.exactViewAtDown&&
       (publish||(!host.hasPreview&&!e.ctrlKey&&!e.shiftKey&&!e.metaKey))){
@@ -90,7 +94,7 @@ export function pickKernelAt(
       const p=hit.pick;
       if(p&&host.allows("point")&&!host.lockedCurves.includes(p.entityId)&&
          exact.mintPointAuthority(p,()=>display.pointDisplay?.owns(p,exact.view,curve.readLease)===true)){
-        (publish??host.wholeSelection)?.(expand({bodies:[],curves:[],points:[p]}),publish?selectionMode(down,true,down.interactionProfile)!:"replace");
+        (publish??host.wholeSelection)?.(expand({bodies:[],curves:[],points:[p]}),publish?selectionMode(selectKeys,true,down.interactionProfile)!:"replace");
       }else exact.blocked?.();
       return true;
     }
@@ -105,7 +109,7 @@ export function pickKernelAt(
       if(pick&&!host.lockedCurves.includes(pick.entityId)&&
           exact.mintCurveAuthority(pick,()=>display.ownsExactCurvePickV2(exact.view,curve.readLease,pick))){
         const hits=expand({bodies:[],curves:[pick]});
-        if(publish)publish(hits,selectionMode(down,true,down.interactionProfile)!);
+        if(publish)publish(hits,selectionMode(selectKeys,true,down.interactionProfile)!);
         else if(count(hits)>1)curve.picked(pick,hit.point,hits);
         else if(count(hits))curve.picked(pick,hit.point);
         else exact.blocked?.();
@@ -121,7 +125,7 @@ export function pickKernelAt(
   if(publish){
     const id=hit?.pick?.bodyId,cache=exact?.view.caches.find(item=>item.bodyId===id);
     const body=cache&&id&&!host.lockedBodies.includes(id)?exact?.resolveBody(cache):undefined;
-    const mode=selectionMode(down,!!body,down.interactionProfile);
+    const mode=selectionMode(selectKeys,!!body,down.interactionProfile);
     if(mode&&(body||!hit))publish(expand({bodies:body?[body]:[],curves:[]}),mode);
     return !!(batch||hit);
   }
@@ -134,7 +138,7 @@ export function pickKernelAt(
       exactGroupEntityIdsV2(exact.view,[pick.bodyId],scope).length===1)exact.picked(pick,"subObject");
     else if(intent==="subObject"){
       if(exact.componentPicking&&exact.pickedComponents){
-        if(pick.kind===exact.componentPicking)exact.pickedComponents([pick],down.ctrlKey&&!down.shiftKey?"remove":"add");
+        if(pick.kind===exact.componentPicking)exact.pickedComponents([pick],selectCtrl&&!down.shiftKey?"remove":"add");
       }else exact.picked(pick,intent,true);
     }
     else {

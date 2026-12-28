@@ -142,7 +142,7 @@ export interface PointerPorts {
   displayModeRef: MutableRefObject<DisplayMode>;
   downInfoRef: MutableRefObject<DownInfo | null>;
   exactBinding: MutableRefObject<KernelViewportV2Binding | undefined>;
-  exactUi: MutableRefObject<Pick<Viewport3DProps, "onExactMarquee"> & { hiddenMeshIds: string[]; hiddenCurveIds: string[] }>;
+  exactUi: MutableRefObject<Pick<Viewport3DProps, "onExactMarquee" | "exactSelectionV2" | "exactMarqueeSelectionV2"> & { hiddenMeshIds: string[]; hiddenCurveIds: string[] }>;
   finishGripDrag: () => void;
   frontRectangleRegionAt: (clientX: number, clientY: number) => { readonly kind: "bound"; readonly source: TriMeshData; readonly triangle: number; } | { readonly kind: "denied"; } | undefined;
   gripDragRef: MutableRefObject<{ handle: ControlPointHandle; moved?: boolean; pointerStart: THREE.Vector3; gripStart: THREE.Vector3; plane: THREE.Plane; pane: CameraPreset; pointerId: number; } | null>;

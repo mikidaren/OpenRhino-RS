@@ -375,7 +375,7 @@ export function createViewportPointResolver({
       const {w,h}=containerSize();
       return !!pane && !!cursor && pencilGuideInRange(point,cursor,pane.camera,paneRectForPreset(preset,w,h));
     } : undefined;
-    return smartTrack.guide(core, preset, cp, cplaneRef.current, pointerLanguage.current, acceptsGuide) ?? autoAxis(core);
+    return smartTrack.guide(core, preset, cp, cplaneRef.current, pointerLanguage.current, optionsRef.current, acceptsGuide) ?? autoAxis(core);
   }
   /* ---------------------------------------------------------------- */
   /* 3D pick-point marker (dot + drop-line to z = 0) + zero-drift cache */

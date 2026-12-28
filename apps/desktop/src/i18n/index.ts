@@ -391,6 +391,9 @@ const en: Record<string, string> = {
   "options.modeling.pushPullExtrude": "Extrude (walls)",
   "options.modeling.pushPullExtend": "Extend (move face)",
   "options.modeling.hint": "Ctrl+Shift+Click a face to sub-object select it, then drag the Gumball (or use the Arch Inspector) to PushPull.",
+  "options.modeling.precisionGuard": "Precision snap & axis guard",
+  "options.modeling.precisionGuardHint": "Snaps near-orthogonal lines, Scale1D/Gumball axes, SmartTrack guides, and Near edge slivers within the tolerance angle to prevent invisible 1–2% skew. Intentional oblique angles and typed coordinates are unaffected.",
+  "options.modeling.precisionGuardAngle": "Micro-drift snap angle",
   // aliases
   "options.aliases.title": "Custom Aliases",
   "options.aliases.empty": "No custom aliases yet. Add one below — e.g. ZE → ZoomExtents.",
@@ -992,6 +995,9 @@ const zhCN: Record<string, string> = {
   "options.modeling.pushPullExtrude": "拉伸（生成侧墙）",
   "options.modeling.pushPullExtend": "延伸（移动面）",
   "options.modeling.hint": "Ctrl+Shift+点击面可选中子对象，再拖动 Gumball（或使用建筑检查器）执行 PushPull。",
+  "options.modeling.precisionGuard": "建模精度保护（防微偏）",
+  "options.modeling.precisionGuardHint": "自动修正容差角内的近正交微偏、Scale1D/操作轴微倾、SmartTrack 延长线微偏及 Near 边缘微小错位，防止拉长后体块歪斜失效；不影响有意斜角与手动输入坐标。",
+  "options.modeling.precisionGuardAngle": "微偏修正容差角",
   // aliases
   "options.aliases.title": "自定义别名",
   "options.aliases.empty": "尚无自定义别名。在下方添加 — 例如 ZE → ZoomExtents。",

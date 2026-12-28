@@ -137,12 +137,18 @@ export default function ShortcutsPanel({ lang = "en" }: { lang?: AppLanguage }) 
     ...(zh ? KEYBOARD_SHORTCUTS_ZH : KEYBOARD_SHORTCUTS).slice(2),
     ["L / R / C", zh ? "视口聚焦并空闲时：直线 / 矩形 / 圆" : "Focused idle viewport: Line / Rectangle / Circle"],
     ["M / Q / S", zh ? "视口聚焦并空闲时：移动 / 旋转 / 缩放" : "Focused idle viewport: Move / Rotate / Scale"],
-    ["P", zh ? "推拉：在未裁切的单透视图中选独立盒体面或直挤出封盖，移动鼠标预览，单击或按 Enter 确认" :
-      "Push/Pull in an unclipped single Perspective view: pick a standalone box face or extrusion cap, move to preview, then click or press Enter"],
+    ["P", zh ? "推拉：在未裁切的单透视图中选独立盒体面或直挤出封盖，移动鼠标预览，单击或按 Enter 确认；双击重复上次距离" :
+      "Push/Pull in an unclipped single Perspective view: pick a standalone box face or extrusion cap, move to preview, then click or press Enter; double-click repeats last distance"],
+    ["K", zh ? "切换 X 光（透视背面边线）显示模式" : "Toggle X-Ray (Back Edges) display mode"],
+    ["xN / *N / /N", zh ? "移动或旋转复制后输入：按倍数（x4、*4）或等分（/4）生成阵列副本" :
+      "After Move/Rotate+Copy: multiply (x4, *4) or divide (/4) copies into an array"],
     ["→ / ← / ↑", zh ? "直线、折线拾取首点后：锁定世界 X / Y / Z；再按同键解除" :
       "Line / Polyline after the first pick: lock world X / Y / Z; press the same key to unlock"],
     ["Space", zh ? "在视口取消上述工具，不重复上一条命令" : "Cancel these viewport tools without repeating the last command"],
     ["Enter", zh ? "完成可确认的步骤；空闲时重复上一条命令" : "Finish a ready step or repeat the last command when idle"],
+    ["A / T / F / B", zh ? "视口聚焦并空闲时：两点圆弧 / 卷尺量距 / 偏移 / 材质桶" : "Focused idle viewport: 2-Point Arc / Tape Measure / Offset / Paint Bucket"],
+    ["E / G / Shift+Z", zh ? "视口聚焦时：删除选中 / 成组 / 缩放至全部" : "Focused viewport: Delete selection / Make Group / Zoom Extents"],
+    ["Home / End", zh ? "上一个 / 下一个相机视图" : "Previous / Next camera view"],
   ] : rhinoShortcuts(zh)).filter(([k, d]) => match(`${k} ${d}`));
   const aliases = RHINO_COMMAND_CATALOG.filter(
     (s) => s.aliases.length > 0 && match(`${s.name} ${s.aliases.join(" ")} ${s.summary} ${s.shortcut ?? ""}`),
