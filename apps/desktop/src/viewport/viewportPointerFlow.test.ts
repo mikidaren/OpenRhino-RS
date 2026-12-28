@@ -196,6 +196,62 @@ it("routes only a visible front Blueprint preview to graph selection and never t
   preview.geometry.dispose(); (preview.material as THREE.Material).dispose();
 });
 
+it("a Blueprint publication swap cannot retarget a held press, but the next click selects normally",()=>{
+  const f=fixture(), firstPick=vi.fn(), nextPick=vi.fn();
+  const cb=f.host.callbacksRef.current as PointerFlowHost["callbacksRef"]["current"];
+  const ids=new Set(["Box A","Box B"]);
+  cb.blueprintPreviewPick={ids,pick:firstPick};
+  const a=new THREE.Mesh(new THREE.BoxGeometry(.4,.4,.4),new THREE.MeshBasicMaterial());
+  const b=a.clone();
+  a.userData.meshId="Box A";b.userData.meshId="Box B";
+  a.position.x=.2;b.position.x=-.7;
+  a.updateMatrixWorld();b.updateMatrixWorld();
+  f.host.lockedRef.current=[...ids];
+  f.host.contextHitAt.mockImplementation((x,y,_pane,strict,readOnly)=>
+    frontContextHit(f.host.modelRayAt(x,y).intersectObjects([a,b]),[],(_,id)=>!!readOnly?.has(id),strict));
+  f.event("pointerdown");
+  // Callback closures may change on a normal render; the published Set is stable.
+  const samePublication=vi.fn();
+  cb.blueprintPreviewPick={ids,pick:samePublication};
+  f.event("pointerup");
+  expect(samePublication).toHaveBeenCalledTimes(1);
+  expect(samePublication).toHaveBeenCalledWith("Box A");
+  expect(firstPick).not.toHaveBeenCalled();
+  expect(f.host.contextHitAt).toHaveBeenCalledTimes(1);
+
+  f.event("pointerdown");
+  a.position.x=-.7;b.position.x=.2;
+  a.updateMatrixWorld();b.updateMatrixWorld();
+  // Same logical IDs and different world geometry, newly published.
+  cb.blueprintPreviewPick={ids:new Set(ids),pick:nextPick};
+  f.event("pointerup");
+  expect(nextPick).not.toHaveBeenCalled();
+  expect(samePublication).toHaveBeenCalledTimes(1);
+  expect(f.host.contextHitAt).toHaveBeenCalledTimes(1);
+  f.event("pointerdown");f.event("pointerup");
+  expect(nextPick).toHaveBeenCalledTimes(1);
+  expect(nextPick).toHaveBeenCalledWith("Box B");
+  expect(f.host.contextHitAt).toHaveBeenCalledTimes(2);
+  a.geometry.dispose();a.material.dispose();
+});
+
+it("retains native and annotation click ownership during an unrelated Blueprint publication",()=>{
+  const f=fixture(),line=exactLine(f),blueprint=vi.fn(),annotation=vi.fn();
+  const cb=f.host.callbacksRef.current as PointerFlowHost["callbacksRef"]["current"];
+  cb.blueprintPreviewPick={ids:new Set(["before"]),pick:blueprint};
+  cb.onSelectAnnotation=annotation;
+  f.event("pointerdown");
+  cb.blueprintPreviewPick={ids:new Set(["after"]),pick:blueprint};
+  f.event("pointerup");
+  expect(line.picked).toHaveBeenCalledTimes(1);
+  f.event("pointerdown");
+  cb.blueprintPreviewPick={ids:new Set(["another"]),pick:blueprint};
+  f.host.pickLightOrAnnotationAt.mockReturnValue({lightId:null,annotationId:"dot",dotOverlay:true});
+  f.event("pointerup");
+  expect(annotation).toHaveBeenLastCalledWith("dot");
+  expect(blueprint).not.toHaveBeenCalled();
+});
+
 it("reuses a stationary down pick, recomputes after a lock change, and preserves a modified blank",()=>{
   const f=fixture(), pick=f.host.pickMeshAndCurveAt;
   pick.mockReturnValueOnce({meshId:"first",curveId:null,meshDistance:1,curveDistance:Infinity});
