@@ -18,7 +18,7 @@ export async function inspectWallControlV2(scope:WallControlScopeV2, query:Query
     expectedRevision:lease.revision,op:"inspect_definition_wall_thickness",query}));
   const current=scope.current();
   if(scope.active()!==owner||current?.documentId!==lease.documentId||current.revision!==lease.revision)throw Error("Document changed; refresh the control.");
-  if(response.kind!=="reply")throw Error("Native wall control read unavailable.");
+  if(response.kind!=="reply")throw Error(`Native wall control read unavailable: ${response.code}.`);
   const r=JSON.parse(response.output);
   if(r.ok!==true||r.documentId!==lease.documentId||r.revision!==lease.revision||r.result?.op!=="inspect_definition_wall_thickness")
     throw Error(r.error?.message??"Native wall control unavailable.");
