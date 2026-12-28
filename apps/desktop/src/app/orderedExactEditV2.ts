@@ -377,10 +377,13 @@ export function createOrderedExactEditV2(p:Ports){
     await flight;await selectionPreview.settled();await pickedPreview.settled();await singlePreview.settled();
     const frame=presentation?.frame();
     if(frame){
-      // A certified Join/Explode curve can be outside the view. Its first
-      // real frame opportunity is enough; visible results still draw first.
-      const curveReplacement=s.name==="Explode"||s.name==="Join"&&s.first.every(h=>h.kind==="curve");
-      const ready=curveReplacement
+      // Verified curve results can leave the view. Give them a real viewport
+      // opportunity without requiring a pan; visible results still draw first.
+      const curveInputs=s.first.every(h=>h.kind==="curve");
+      const curveSplit=s.name==="Split"&&curveInputs&&s.points.length===0&&s.second.every(h=>h.kind==="curve");
+      const canFinishOffscreen=s.name==="Explode"||s.name==="Join"&&curveInputs||
+        s.name==="Trim"||curveSplit||s.name==="Offset"&&!s.both&&!s.cap;
+      const ready=canFinishOffscreen
         ? await frame.done.then(()=>frame.status!=="retired")
         : await waitForPreviewDrawV2(frame,()=>{
           if(live(s))p.report("info",s.name+": bring the preview into view or press Esc.");
