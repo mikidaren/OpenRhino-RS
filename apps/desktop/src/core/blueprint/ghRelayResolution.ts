@@ -9,6 +9,7 @@ export function resolveGhRelaySources<T extends {
   wires: readonly T[],
   relayIds: ReadonlySet<string>,
   knownSources: ReadonlySet<string>,
+  hasSingleOutput: (sourceGuid: string) => boolean = () => false,
 ): Map<string, T> {
   const key = (guid: string) => guid.trim().toLowerCase();
   const incoming = new Map<string, T | null>();
@@ -19,8 +20,13 @@ export function resolveGhRelaySources<T extends {
     if (prior === undefined) incoming.set(id, wire);
     // Param Source items and definition-level wire records can repeat the
     // same connection. Different upstream ports are genuinely multi-source.
-    else if (prior && (key(prior.sourceGuid) !== key(wire.sourceGuid) ||
-      prior.sourceIndex !== wire.sourceIndex)) incoming.set(id, null);
+    else if (prior) {
+      const source = key(wire.sourceGuid);
+      if (key(prior.sourceGuid) !== source || (prior.sourceIndex !== wire.sourceIndex &&
+          !((prior.sourceIndex ?? 0) === 0 && (wire.sourceIndex ?? 0) === 0 && hasSingleOutput(source)))) {
+        incoming.set(id, null);
+      }
+    }
   }
 
   const memo = new Map<string, T | null>();
