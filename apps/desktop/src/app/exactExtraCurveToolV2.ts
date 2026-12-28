@@ -40,11 +40,13 @@ export function isExtraCurveCommandV2(name: string): name is ExtraCurveCommandNa
   return EXTRA_CURVE_NAMES.has(name);
 }
 
-const PAIR_COMMANDS = new Set<ExtraCurveCommandName>([
+const PAIR_COMMANDS = new Set<string>([
   "BlendCrv", "ArcBlend", "Match", "Connect", "TweenCurves", "Crv2View",
 ]);
 const BODY_COMMANDS = new Set<ExtraCurveCommandName>(["DupBorder", "DupEdge"]);
-const NATIVE_PAIR_RESULT = new Set<ExtraCurveCommandName>(["BlendCrv", "Match", "Connect"]);
+export function isExactExtraCurvePairV2(name: string): boolean {
+  return PAIR_COMMANDS.has(name);
+}
 
 type Point = [number, number, number];
 type Seam = { fraction: number } | { point: Point };
@@ -255,8 +257,8 @@ function promptFor(s: Draft): string {
       : `${s.name}: select B-Rep body/surface to extract edge(s)`;
   }
   if (PAIR_COMMANDS.has(s.name)) {
-    if (s.selected.length === 0) return `${s.name}: select first curve`;
-    if (s.selected.length === 1) return `${s.name}: select second curve`;
+    if (s.selected.length === 0) return `${s.name}: select ${s.name === "Crv2View" ? "the plan curve" : "first curve"}`;
+    if (s.selected.length === 1) return `${s.name}: select ${s.name === "Crv2View" ? "the elevation curve" : "second curve"}`;
   } else if (s.selected.length === 0) {
     return `${s.name}: select curve(s)`;
   }
@@ -331,9 +333,9 @@ function applyOptionText(s: Draft, raw: string): boolean {
 }
 
 const observesResultFrame = ({ name }: Draft) =>
-  name === "CrvSeam" || name === "CurveBoolean" || NATIVE_PAIR_RESULT.has(name);
+  name === "CrvSeam" || name === "CurveBoolean" || PAIR_COMMANDS.has(name);
 const usesActiveOutputLayer = ({ name, deleteInput }: Draft) =>
-  name === "CurveBoolean" || name === "BlendCrv" || NATIVE_PAIR_RESULT.has(name) && !deleteInput;
+  name === "CurveBoolean" || PAIR_COMMANDS.has(name) && ((name !== "Match" && name !== "Connect") || !deleteInput);
 
 export function createExactExtraCurveToolV2(
   p: M2ToolPorts,
@@ -391,7 +393,7 @@ export function createExactExtraCurveToolV2(
       pickConstraint: { kind: "cplane" },
       canFinishWithEnter: PAIR_COMMANDS.has(s.name) ? s.selected.length >= 2 : s.selected.length >= 1,
       selectedTargetIds: s.selected.map((h) => h.id),
-      exactTransformPostSelect: s.name === "CurveBoolean" || NATIVE_PAIR_RESULT.has(s.name) || s.name === "CrvSeam" && !source ? current : undefined,
+      exactTransformPostSelect: s.name === "CurveBoolean" || PAIR_COMMANDS.has(s.name) || s.name === "CrvSeam" && !source ? current : undefined,
       exactDocumentCancel: () => { if (current()) cancel(false); },
       exactCurveConstruction: {
         curveTarget: source ? { ...s.lease, entityId: source.id } : undefined,
@@ -552,7 +554,7 @@ export function createExactExtraCurveToolV2(
         chart,
         units,
         authorized,
-        creation: name === "CurveBoolean" || NATIVE_PAIR_RESULT.has(name) ? creation : undefined,
+        creation: name === "CurveBoolean" || PAIR_COMMANDS.has(name) ? creation : undefined,
         selected: name === "CrvSeam" ? preSelected.slice(0, 1) : [...preSelected],
         prefix: p.mint(),
         sequence: 0,
@@ -603,7 +605,7 @@ export function createExactExtraCurveToolV2(
       const valid = hits.filter((h) => acceptsHit(d!, h));
       // Ordinary clicks gather operands in order; explicit modifier modes
       // and empty clicks still carry the viewport's selection intent.
-      const collect = (d.name === "CurveBoolean" || NATIVE_PAIR_RESULT.has(d.name)) && mode === "replace" && valid.length > 0;
+      const collect = (d.name === "CurveBoolean" || PAIR_COMMANDS.has(d.name)) && mode === "replace" && valid.length > 0;
       if (mode === "replace" && !collect) d.selected = valid;
       else if (mode === "add" || collect) {
         for (const h of valid) if (!d.selected.some((x) => x.id === h.id)) d.selected.push(h);
