@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import { createExactExtraCurveToolV2, isExtraCurveCommandV2 } from "./exactExtraCurveToolV2";
 import { m2PreviewPlan } from "./m2PreviewV2";
 import { isM2EditV2 } from "./m2NamesV2";
-import type { M2ToolPorts } from "./m2ToolPortsV2";
+import type { M2Ghost, M2ToolPorts } from "./m2ToolPortsV2";
 import type { KernelDisplayPlacementV2 } from "./kernelReadProjectionV2";
+import type { PreviewFrameV2 } from "./splitResultPreviewV2";
 
 const chart: KernelDisplayPlacementV2 = {
   origin: { x: 0, y: 0, z: 0 },
@@ -135,6 +136,85 @@ describe("CrvSeam",()=>{
     await finished;
     expect(f.execute).toHaveBeenCalledTimes(1);
     expect(f.execute).toHaveBeenCalledWith(f.ports.current(),cmd({op:"crv_seam_at_point",source:"loop",point:{x:0,y:2,z:3}}));
+  });
+  function withNativeSeam() {
+    const f=makePorts();
+    f.ports.selected=()=>[source];
+    const curved=(fraction:number):M2Ghost=>({
+      lease:f.ports.current()!,bodies:[],points:[],
+      curves:[{entityId:"loop",placement:chart,representation:"conic_polyline",positions:[[fraction,0,0],[0,1,0],[fraction,0,0]]}],
+    });
+    f.ports.peek=vi.fn(async (_l,c)=>{
+      const op=c.op as {fraction?:number;point?:{x:number}};
+      return curved(op.fraction??op.point!.x);
+    });
+    const tool=createExactExtraCurveToolV2(f.ports,()=>undefined);
+    const frame=()=>f.paint.mock.lastCall?.[0] as M2Ghost&PreviewFrameV2;
+    return {f,tool,frame};
+  }
+  it("finalizes the exact native preview once after fast Enter and not on a superseded hover draw",async()=>{
+    const {f,tool,frame}=withNativeSeam();
+    tool.start("CrvSeam","0.25","m",chart);
+    await tick();
+    const state=f.getSession()?.exactCurveConstruction;
+    state?.hover?.([0.5,0,0]);await tick();
+    const old=frame();
+    state?.point([0.75,0,0]);
+    const finish=tool.finish();
+    expect(await tool.finish()).toBe(false);
+    old.rendered?.();
+    await tick();
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(frame().curves[0].positions[0]).toEqual([0.75,0,0]);
+    expect(frame().curveSeam).toBe("loop");
+    frame().rendered?.();
+    expect(await finish).toBe(true);
+    const c=cmd({op:"crv_seam_at_point",source:"loop",point:{x:0.75,y:0,z:0}});
+    expect(vi.mocked(f.ports.peek).mock.calls.filter(([,x])=>JSON.stringify(x)===JSON.stringify(c))).toHaveLength(1);
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    expect(f.execute).toHaveBeenCalledWith(f.ports.current(),c);
+  });
+  it("reuses the already drawn exact seam when the user clicks its station and presses Enter",async()=>{
+    const {f,tool,frame}=withNativeSeam();
+    tool.start("CrvSeam","","m",chart);await tick();
+    const point:[number,number,number]=[0.25,0,0];
+    f.getSession()?.exactCurveConstruction?.hover?.(point);await tick();
+    frame().rendered?.();
+    f.getSession()?.exactCurveConstruction?.point(point);
+    expect(await tool.finish()).toBe(true);
+    expect(f.ports.peek).toHaveBeenCalledTimes(2);
+    expect(f.execute).toHaveBeenCalledTimes(1);
+  });
+  it("lets a completed frame opportunity proceed offscreen, but Escape retires a still-pending frame",async()=>{
+    const {f,tool,frame}=withNativeSeam();
+    tool.start("CrvSeam","0.25","m",chart);
+    const offscreen=tool.finish();await tick();
+    expect(f.execute).not.toHaveBeenCalled();
+    frame().frameUnavailable?.();
+    expect(await offscreen).toBe(true);
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    tool.start("CrvSeam","0.5","m",chart);
+    const pending=tool.finish();await tick();
+    expect(tool.cancel(false)).toBe(true);
+    expect(await pending).toBe(false);
+    expect(f.execute).toHaveBeenCalledTimes(1);
+  });
+  it("shares the scratch peek lane when a user cancels CrvSeam and immediately starts another curve tool",async()=>{
+    const {f,tool}=withNativeSeam();
+    const peek=vi.mocked(f.ports.peek);
+    let release=()=>{};
+    peek.mockImplementationOnce(async()=>new Promise(resolve=>{
+      release=()=>resolve({lease:f.ports.current()!,curves:[],points:[],bodies:[]});
+    }));
+    tool.start("CrvSeam","0.25","m",chart);await tick();
+    expect(peek).toHaveBeenCalledTimes(1);
+    tool.cancel(false);
+    tool.start("Reverse","","m",chart);await tick();
+    expect(peek).toHaveBeenCalledTimes(1);
+    release();await tick();
+    expect(peek).toHaveBeenCalledTimes(2);
+    expect(peek).toHaveBeenLastCalledWith(f.ports.current(),cmd({op:"reverse_curve",sources:["loop"]}));
+    expect(f.execute).not.toHaveBeenCalled();
   });
   it("does not publish a queued confirmation if Escape retires its lease",async()=>{
     const f=makePorts();
