@@ -36,6 +36,14 @@ export function createGumballGestureSession(host: GumballGestureHost) {
   const numeric = createGumballGestureNumeric(host, {
     settleSurfaceExtrude, resetCustomGumballPivot, cancelFaceDrag, clearPushPullPreview, clearCopyPreview:copyPreview.clear,
     clearGumballExtrudeGhost, applySubObjectPushPullPreview, finishGumballDrag, applyGumballPreview,
+    exactNumericSnapshot:()=>{
+      const snap=gumballSnapshotRef.current;
+      return snap&&exactGumballSnapshots.current.has(snap)?snap:undefined;
+    },
+    stageExactNumeric(pivot,snap,ready){
+      copyPreview.show(pivot,snap,true);
+      return copyPreview.afterDrawOpportunity(ready);
+    },
     subTransformSnapshot:()=>subTransform?.snap,cancelSubTransform:()=>{if(subTransform)cancelHandleDrag();},
     hasExactSubGrip:()=>!!grip,resetExactSubGrip:()=>{grip?.owner.sample(0);},
     finishExactSubGrip(distance){

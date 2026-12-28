@@ -29,6 +29,7 @@ import {FOUR_PRESETS} from "./constants";
 import {loadCadPilotSlot} from "./cadPilotSlot";
 import {perspectiveCadBatch} from "./perspectiveCadCurveBatch";
 import {setQuadPaneSurface} from "./quadPaneSurface";
+import {bindGumballPreviewFrames} from "./gumballCopyPreview";
 
 type ReadRef<T> = {readonly current:T};
 type WritableRef<T> = {current:T};
@@ -99,6 +100,7 @@ export function startViewportFrames(
     modelRef,staticOrbitKey,paneRectForPreset,exactUi,clippingPlaneRef,clippingSectionsRef,recordsRef,draftingLayer,kernelDisplayRef,
     annotationsRef,denseOrbit,sunOrbitModel,sceneLightsRef,showCameraGuideRef,aidsRef
   }=ports;
+    const unbindGumballFrames=bindGumballPreviewFrames(scene,quadFrames.afterNextDrawOpportunity);
     const renderPane=(preset:CameraPreset,camera:THREE.Camera)=>withPaneGrid(preset,()=>renderer.render(scene,camera));
     /* --- render loop: ONE renderer, scissor-tested panes --- */
     let raf = 0;
@@ -417,7 +419,7 @@ export function startViewportFrames(
     };
     loop();
     return {
-      stop() { cancelAnimationFrame(raf); cameraGuide.dispose(); },
+      stop() { cancelAnimationFrame(raf); unbindGumballFrames(); cameraGuide.dispose(); },
       removeFocusListeners,
     };
   }
