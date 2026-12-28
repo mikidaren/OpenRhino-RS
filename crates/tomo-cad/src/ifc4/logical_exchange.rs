@@ -426,6 +426,7 @@ pub fn compose_factorized_logical_exchange_with_openings(
 pub struct LogicalNetOpeningProof {
     pub host_product_uuid: String,
     pub actual_host_parts: usize,
+    pub actual_host_material_cells: usize,
     pub actual_cutters: usize,
     pub raw_pair_overlap_m3: f64,
     pub raw_gross_partition_residual_m3: f64,
@@ -491,6 +492,251 @@ fn world_box(body: &BrepBodyV2, factors: &[Plane]) -> R<Box3> {
     }
     Ok(b)
 }
+/// Derive an occupancy proof, not replacement geometry, from a real cardinal
+/// constant-thickness wall. Both cap rings and every extruded side must agree.
+fn world_wall_cells(body: &BrepBodyV2, factors: &[Plane]) -> R<Vec<Box3>> {
+    use tomo_nurbs::brep::v2::{Curve3D, Orientation, PCurve2D, ShellKind, Surface3D};
+    type P = [f64; 3];
+    type E = ([f64; 2], [f64; 2]);
+    let unsupported = || {
+        Ifc4Error::Unsupported(
+            "opening host needs actual cardinal extruded wall cap and side rings",
+        )
+    };
+    if !matches!(body.shells.as_slice(),[s] if s.kind==ShellKind::Outer)
+        || !body
+            .faces
+            .iter()
+            .all(|f| matches!(f.surface, Surface3D::Plane { .. }))
+        || !body
+            .edges
+            .iter()
+            .all(|e| matches!(e.curve, Curve3D::Line { .. }))
+        || !body
+            .coedges
+            .iter()
+            .all(|c| matches!(c.pcurve, PCurve2D::Line { .. }))
+    {
+        return Err(unsupported());
+    }
+    for f in factors {
+        checked_frame(*f)?;
+    }
+    tomo_nurbs::brep::v2::validate::validate(body, CONTACT_EPS).map_err(|_| unsupported())?;
+    let volume = tomo_nurbs::brep::v2::measure::measure(body)
+        .map_err(|_| unsupported())?
+        .volume;
+    let world = |mut p: Vec3| {
+        for f in factors.iter().rev() {
+            p = f.origin + f.x_axis * p.x + f.y_axis * p.y + f.normal * p.z;
+        }
+        [p.x, p.y, p.z]
+    };
+    let vertices = body
+        .vertices
+        .iter()
+        .map(|v| (&v.id, world(v.position)))
+        .collect::<BTreeMap<_, _>>();
+    let edges = body
+        .edges
+        .iter()
+        .map(|e| (&e.id, e))
+        .collect::<BTreeMap<_, _>>();
+    let coedges = body
+        .coedges
+        .iter()
+        .map(|c| (&c.id, c))
+        .collect::<BTreeMap<_, _>>();
+    let loops = body
+        .loops
+        .iter()
+        .map(|l| (&l.id, l))
+        .collect::<BTreeMap<_, _>>();
+    let mut faces = Vec::<Vec<Vec<P>>>::new();
+    for face in &body.faces {
+        let mut rings = Vec::new();
+        for lid in face.outer_loop.iter().chain(&face.inner_loops) {
+            let mut ring = Vec::new();
+            for cid in &loops.get(lid).ok_or_else(unsupported)?.coedges {
+                let c = coedges.get(cid).ok_or_else(unsupported)?;
+                let e = edges.get(&c.edge).ok_or_else(unsupported)?;
+                ring.push(
+                    *vertices
+                        .get(if c.orientation == Orientation::Forward {
+                            &e.start
+                        } else {
+                            &e.end
+                        })
+                        .ok_or_else(unsupported)?,
+                );
+            }
+            if ring.len() < 3 {
+                return Err(unsupported());
+            }
+            rings.push(ring);
+        }
+        if rings.is_empty() {
+            return Err(unsupported());
+        }
+        faces.push(rings);
+    }
+    let near = |a: f64, b: f64| (a - b).abs() <= CONTACT_EPS;
+    let mut bounds = [[f64::INFINITY, f64::NEG_INFINITY]; 3];
+    for p in vertices.values() {
+        for i in 0..3 {
+            bounds[i][0] = bounds[i][0].min(p[i]);
+            bounds[i][1] = bounds[i][1].max(p[i]);
+        }
+    }
+    for axis in 0..2 {
+        let [lo, hi] = bounds[axis];
+        if hi - lo <= 2. * CONTACT_EPS
+            || vertices
+                .values()
+                .any(|p| !near(p[axis], lo) && !near(p[axis], hi))
+        {
+            continue;
+        }
+        let u = 1 - axis;
+        let v = 2;
+        let proj = |p: &P| [p[u], p[v]];
+        let same = |a: &E, b: &E| {
+            let eq = |p: [f64; 2], q: [f64; 2]| near(p[0], q[0]) && near(p[1], q[1]);
+            (eq(a.0, b.0) && eq(a.1, b.1)) || (eq(a.0, b.1) && eq(a.1, b.0))
+        };
+        let mut lower = Vec::new();
+        let mut upper = Vec::new();
+        let mut sides = Vec::new();
+        for rings in &faces {
+            if rings.iter().flatten().all(|p| near(p[axis], lo)) {
+                lower.push(rings);
+            } else if rings.iter().flatten().all(|p| near(p[axis], hi)) {
+                upper.push(rings);
+            } else {
+                sides.push(rings);
+            }
+        }
+        let ([a], [b]) = (lower.as_slice(), upper.as_slice()) else {
+            continue;
+        };
+        let cap = |rings: &Vec<Vec<P>>| -> R<Vec<E>> {
+            let mut edges = Vec::new();
+            for ring in rings {
+                for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                    let (a, b) = (proj(a), proj(b));
+                    if near(a[0], b[0]) == near(a[1], b[1]) {
+                        return Err(unsupported());
+                    }
+                    edges.push((a, b));
+                }
+            }
+            Ok(edges)
+        };
+        let (Ok(a), Ok(mut b)) = (cap(a), cap(b)) else {
+            continue;
+        };
+        if a.len() != b.len() || a.len() != sides.len() {
+            continue;
+        }
+        let mut valid = true;
+        for e in &a {
+            if let Some(i) = b.iter().position(|other| same(e, other)) {
+                b.swap_remove(i);
+            } else {
+                valid = false;
+                break;
+            }
+        }
+        if !valid || !b.is_empty() {
+            continue;
+        }
+        let mut unmatched = a.clone();
+        for side in sides {
+            let [ring] = side.as_slice() else {
+                valid = false;
+                break;
+            };
+            if ring.len() != 4 {
+                valid = false;
+                break;
+            }
+            let low = ring
+                .iter()
+                .filter(|p| near(p[axis], lo))
+                .map(proj)
+                .collect::<Vec<_>>();
+            let high = ring
+                .iter()
+                .filter(|p| near(p[axis], hi))
+                .map(proj)
+                .collect::<Vec<_>>();
+            let ([l0, l1], [h0, h1]) = (low.as_slice(), high.as_slice()) else {
+                valid = false;
+                break;
+            };
+            let e = (*l0, *l1);
+            if !same(&e, &(*h0, *h1)) {
+                valid = false;
+                break;
+            }
+            if let Some(i) = unmatched.iter().position(|other| same(&e, other)) {
+                unmatched.swap_remove(i);
+            } else {
+                valid = false;
+                break;
+            }
+        }
+        if !valid || !unmatched.is_empty() {
+            continue;
+        }
+        let grid = |i: usize| {
+            let mut x = a.iter().flat_map(|e| [e.0[i], e.1[i]]).collect::<Vec<_>>();
+            x.sort_by(f64::total_cmp);
+            x.dedup_by(|a, b| near(*a, *b));
+            x
+        };
+        let (xs, ys) = (grid(0), grid(1));
+        if xs.len().saturating_mul(ys.len()) > 65536 {
+            continue;
+        }
+        let mut cells = Vec::new();
+        for x in xs.windows(2) {
+            for y in ys.windows(2) {
+                if x[1] - x[0] <= 2. * CONTACT_EPS || y[1] - y[0] <= 2. * CONTACT_EPS {
+                    valid = false;
+                    break;
+                }
+                let (cx, cy) = ((x[0] + x[1]) / 2., (y[0] + y[1]) / 2.);
+                // A cell interior cannot cross a certified cardinal boundary.
+                // Even-odd occupancy naturally includes the actual inner rings.
+                if a.iter()
+                    .filter(|(a, b)| {
+                        near(a[0], b[0]) && a[0] > cx && cy > a[1].min(b[1]) && cy < a[1].max(b[1])
+                    })
+                    .count()
+                    % 2
+                    == 1
+                {
+                    let mut cell = [[0.; 2]; 3];
+                    cell[axis] = [lo, hi];
+                    cell[u] = [x[0], x[1]];
+                    cell[v] = [y[0], y[1]];
+                    cells.push(cell);
+                }
+            }
+        }
+        if !valid || cells.is_empty() {
+            continue;
+        }
+        let d = bounds.map(|x| x[1] - x[0]);
+        let bound =
+            CONTACT_EPS * 2. * (d[0] * d[1] + d[0] * d[2] + d[1] * d[2]) * cells.len() as f64;
+        if (cells.iter().map(box_vol).sum::<f64>() - volume).abs() <= bound {
+            return Ok(cells);
+        }
+    }
+    Err(unsupported())
+}
 fn box_vol(b: &Box3) -> f64 {
     b.iter().map(|a| a[1] - a[0]).product()
 }
@@ -534,11 +780,20 @@ pub fn verify_logical_net_openings(
         let host = groups
             .get(uuid)
             .ok_or(Ifc4Error::Invalid("actual logical host group missing"))?;
-        let h = host
-            .body_ids
-            .iter()
-            .map(&native_box)
-            .collect::<R<Vec<_>>>()?;
+        let mut h = Vec::new();
+        for id in &host.body_ids {
+            match native_box(id) {
+                Ok(b) => h.push(b),
+                Err(_) => h.extend(world_wall_cells(
+                    body_map
+                        .get(id)
+                        .ok_or(Ifc4Error::Invalid("actual wall host part missing"))?,
+                    factors
+                        .get(id)
+                        .ok_or(Ifc4Error::Invalid("actual wall host factors missing"))?,
+                )?),
+            }
+        }
         if h.is_empty() {
             return Err(Ifc4Error::Invalid("empty opening host"));
         }
@@ -600,7 +855,8 @@ pub fn verify_logical_net_openings(
         }
         result.push(LogicalNetOpeningProof {
             host_product_uuid: uuid.into(),
-            actual_host_parts: h.len(),
+            actual_host_parts: host.body_ids.len(),
+            actual_host_material_cells: h.len(),
             actual_cutters: os.len(),
             raw_pair_overlap_m3: overlap,
             raw_gross_partition_residual_m3: residual,
