@@ -8,6 +8,7 @@ import type {M2Command,M2Ghost,M2ToolPorts} from "./m2ToolPortsV2";
 import type {EditHit} from "./orderedExactEditV2";
 import type {InteractiveSessionState} from "../types/blueprint";
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
+import type {PreviewFrameV2} from "./splitResultPreviewV2";
 
 const v=(x:number,y:number,z:number)=>({x,y,z});
 const chart={origin:v(3,4,5),x_axis:v(0,1,0),y_axis:v(0,0,1),normal:v(1,0,0)};
@@ -16,11 +17,11 @@ const body:EditHit={id:"solid",kind:"body",owns:()=>true};
 const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
 const lease={documentId:"current",revision:7};
 const ghost=(l=lease):M2Ghost=>({lease:l,curves:[],bodies:[],points:[]});
-function create(pre:EditHit[]=[]){
+function create(pre:EditHit[]=[],holdFrame=false){
   let mode:InteractiveSessionState|null=null,current=lease,seq=0;
   const peek=vi.fn(async(l:ExactAuthoringLeaseV2,_cmd:M2Command):Promise<M2Ghost|undefined>=>ghost(l));
   const execute=vi.fn(async(_l:ExactAuthoringLeaseV2,_cmd:M2Command)=>({kind:"published"}));
-  const paint=vi.fn(),report=vi.fn();
+  const paint=vi.fn((g:(M2Ghost&PreviewFrameV2)|undefined)=>{if(!holdFrame)g?.rendered?.();}),report=vi.fn();
   const ports:M2ToolPorts={current:()=>current,selected:()=>pre,session:()=>mode,setSession:s=>{mode=s;},
     clear:()=>{},mint:()=>"new"+(++seq),peek,paint,execute,report};
   return {ui:createArchitectCurveToolsV2(ports),ports,peek,paint,execute,report,mode:()=>mode,
@@ -61,7 +62,7 @@ it("shows count and spacing point previews, then publishes exactly the last prev
   f.peek.mockResolvedValueOnce(count);
   f.ui.start("Divide","","m",chart);
   await tick();
-  expect(f.paint).toHaveBeenLastCalledWith(count);
+  expect(f.paint).toHaveBeenLastCalledWith(expect.objectContaining(count));
   f.peek.mockResolvedValueOnce(at(0,8/3,16/3,8));
   f.mode()!.exactCurveConstruction!.text("3");
   await tick();
@@ -73,7 +74,7 @@ it("shows count and spacing point previews, then publishes exactly the last prev
   await tick();
   const cmd=f.peek.mock.calls[f.peek.mock.calls.length-1]![1];
   expect(cmd).toEqual({type:"divide_curve",sources:["a"],output_prefix:"new1",division:{mode:"length",spacing:3},mark_ends:false});
-  expect(f.paint).toHaveBeenLastCalledWith(spacing);
+  expect(f.paint).toHaveBeenLastCalledWith(expect.objectContaining(spacing));
   expect(f.execute).not.toHaveBeenCalled();
   const plan=m2PreviewPlan(cmd)!;
   const upserted=spacing.points.map(p=>p.entityId);
@@ -224,24 +225,63 @@ it("Rebuild adjusts the companion option when changing one value, without alteri
   expect(g.execute).not.toHaveBeenCalled();
 });
 
-it("Rebuild keeps the prior shape during a slow edit and commits only the latest painted native candidate",async()=>{
-  const f=create([curve("original")]);
+it("Rebuild keeps the old draw until the new candidate, and a fast Enter waits for its actual frame",async()=>{
+  const f=create([curve("original")],true);
+  const ui=createM2WorkbenchV2(f.ports,()=>undefined,()=>{});
   const draft=(n:number):M2Ghost=>({...ghost(),curves:[{representation:"line",entityId:"original",placement:chart,positions:[[0,0,0],[n,0,0]]}]});
   f.peek.mockResolvedValueOnce(draft(10));
-  f.ui.start("Rebuild","","m",chart);await tick();
-  expect(f.paint).toHaveBeenLastCalledWith(draft(10));
+  ui.start("Rebuild","","m",chart);await tick();
+  const old=f.paint.mock.lastCall![0]!;
+  expect(old).toMatchObject(draft(10));
+  old.rendered!();
   let release!:(g:M2Ghost)=>void;
   f.peek.mockImplementationOnce(()=>new Promise(r=>{release=r;}));
-  f.ui.text("PointCount=12");await tick();
-  f.peek.mockResolvedValueOnce(draft(14));f.ui.text("PointCount=14");
-  const accept=f.ui.finish();await tick();
-  expect(f.paint).toHaveBeenLastCalledWith(draft(10));
+  ui.text("PointCount=12");await tick();
+  f.peek.mockResolvedValueOnce(draft(14));ui.text("PointCount=14");
+  const accept=ui.finish();await tick();
+  expect(f.paint.mock.lastCall![0]).toBe(old);
   expect(f.execute).not.toHaveBeenCalled();
-  release(draft(12));await accept;
-  expect(f.paint).not.toHaveBeenCalledWith(draft(12));
-  expect(f.paint).toHaveBeenCalledWith(draft(14));
+  release(draft(12));await tick();
+  const final=f.paint.mock.lastCall![0]!;
+  expect(final).toMatchObject(draft(14));
+  expect(f.paint).toHaveBeenCalledTimes(2);
+  old.rendered!();
+  await ui.finish(); // A repeated Enter must not send another write.
+  expect(f.execute).not.toHaveBeenCalled();
+  final.rendered!();await accept;
+  expect(f.execute).toHaveBeenCalledTimes(1);
   expect(f.execute.mock.calls[0][1]).toBe(f.peek.mock.calls[2][1]);
-  expect(f.paint.mock.invocationCallOrder[1]).toBeLessThan(f.execute.mock.invocationCallOrder[0]);
+});
+
+it.each(["Rebuild","CloseCrv","Divide","FilletCorners"])("%s accepts an already drawn preview without another frame",async name=>{
+  const f=create([curve("original")],true);
+  f.peek.mockResolvedValueOnce({...ghost(),points:[{entityId:"drawn",point:v(0,0,0)}]});
+  f.ui.start(name,"","m",chart);await tick();
+  f.paint.mock.lastCall![0]!.rendered!();
+  await f.ui.finish();
+  expect(f.peek).toHaveBeenCalledTimes(1);
+  expect(f.paint.mock.calls).toHaveLength(2); // One draw, then cleanup, no repaint.
+  expect(f.execute.mock.calls).toEqual([[lease,f.peek.mock.calls[0][1]]]);
+});
+
+it("uses the existing unavailable-frame path and Escape cancels an in-flight Enter",async()=>{
+  const points={...ghost(),points:[{entityId:"drawn",point:v(0,0,0)}]};
+  const f=create([curve("a")],true);
+  f.peek.mockResolvedValue(points);f.ui.start("Divide","","m",chart);await tick();
+  const old=f.paint.mock.lastCall![0]!;
+  old.frameUnavailable!();
+  const confirm=f.ui.finish();await tick();
+  const retried=f.paint.mock.lastCall![0]!;
+  expect(retried).not.toBe(old);
+  expect(f.peek).toHaveBeenCalledTimes(1);
+  expect(f.execute).not.toHaveBeenCalled();
+  retried.frameUnavailable!();await confirm;
+  expect(f.execute).toHaveBeenCalledTimes(1);
+  const g=create([curve("a")],true);
+  g.peek.mockResolvedValue(points);g.ui.start("Divide","","m",chart);await tick();
+  const oldDraw=g.paint.mock.lastCall![0]!,cancelled=g.ui.finish();
+  await tick();g.ui.cancel();oldDraw.rendered!();await cancelled;
+  expect(g.execute).not.toHaveBeenCalled();
 });
 
 it("FilletCorners Radius keeps the rendered candidate until a valid radius is entered",async()=>{

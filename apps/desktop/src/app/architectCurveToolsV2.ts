@@ -6,6 +6,7 @@ import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
 import type {KernelDisplayPlacementV2} from "./kernelReadProjectionV2";
 import type {EditHit} from "./orderedExactEditV2";
 import type {M2Command,M2Ghost,M2PickMode,M2Tool,M2ToolPorts} from "./m2ToolPortsV2";
+import {paintPreviewFrameV2} from "./splitResultPreviewV2";
 
 type Name="FilletCorners"|"CloseCrv"|"Divide"|"Rebuild";
 type RebuildSettings={count:number;degree:number};
@@ -13,7 +14,7 @@ type RebuildField=keyof RebuildSettings;
 type Draft=RebuildSettings&{name:Name;lease:ExactAuthoringLeaseV2;chart:KernelDisplayPlacementV2;units:MeasurementUnit;
   authorized?:()=>boolean;selected:EditHit[];prefix:string;stage:"select"|"options";radius:number;
   length:number;segments:number;by:"count"|"length";ends:boolean;mode?:InteractiveSessionState;
-  awaiting?:RebuildField|"radius";sequence:number;preview?:{cmd:M2Command;ghost?:M2Ghost};committing:boolean};
+  awaiting?:RebuildField|"radius";sequence:number;preview?:{cmd:M2Command;ghost?:M2Ghost;frame:ReturnType<typeof paintPreviewFrameV2>};committing:boolean};
 const isName=(n:string):n is Name=>n==="FilletCorners"||n==="CloseCrv"||n==="Divide"||n==="Rebuild";
 const rebuildMaxDegree=11;
 const rebuildInputHint=`Enter PointCount (at least 2) and Degree (1–${rebuildMaxDegree}), with PointCount greater than Degree.`;
@@ -70,7 +71,7 @@ export function createArchitectCurveToolsV2(p:M2ToolPorts):M2Tool{
       s.authorized?.()!==false&&(s.mode?mode===s.mode:!mode)&&s.selected.every(h=>h.kind==="curve"&&h.owns());
   }
   function cancel(announce=true){
-    if(!d)return false;const s=d;d=undefined;s.sequence++;p.paint(undefined);
+    if(!d)return false;const s=d;d=undefined;s.sequence++;s.preview?.frame?.unavailable();p.paint(undefined);
     if(s.mode&&p.session()===s.mode)p.setSession(null);
     if(announce)p.report("info",s.name+": cancelled. No command sent.");return true;
   }
@@ -86,7 +87,7 @@ export function createArchitectCurveToolsV2(p:M2ToolPorts):M2Tool{
       {operation:"fillet_corners",sources,output_prefix,chart:s.chart,radius:s.radius}};
   }
   function refresh(s:Draft){
-    const seq=++s.sequence;s.preview=undefined;
+    const seq=++s.sequence;s.preview?.frame?.unavailable();s.preview=undefined;
     if(!s.selected.length||!live(s)){p.paint(undefined);return;}
     const cmd=wire(s);
     const task=async()=>{
@@ -95,7 +96,7 @@ export function createArchitectCurveToolsV2(p:M2ToolPorts):M2Tool{
       try{ghost=await p.peek(s.lease,cmd);}catch{/* refusal or a revoked native preview lease */}
       if(seq!==s.sequence||!live(s))return;
       if(ghost&&(ghost.lease.documentId!==s.lease.documentId||ghost.lease.revision!==s.lease.revision))ghost=undefined;
-      s.preview={cmd,ghost};p.paint(ghost);
+      s.preview={cmd,ghost,frame:paintPreviewFrameV2(p.paint,ghost)};
       if(!ghost)p.report("error",s.name+": Rust could not preview these inputs. No geometry changed.");
     };
     queue=queue.then(task,task);
@@ -106,6 +107,9 @@ export function createArchitectCurveToolsV2(p:M2ToolPorts):M2Tool{
     if(!live(s)){stale(s);return true;}
     const prepared=s.preview;
     if(!prepared?.ghost){s.committing=false;p.report("error",s.name+": no current verified preview. Nothing committed.");return true;}
+    if(prepared.frame?.status==="unavailable")prepared.frame=paintPreviewFrameV2(p.paint,prepared.ghost);
+    if(prepared.frame?.status==="pending")await prepared.frame.done;
+    if(!live(s)){stale(s);return true;}
     try{
       const r=await p.execute(s.lease,prepared.cmd);
       if(d===s){cancel(false);p.report(r.kind==="published"?"result":"error",r.kind==="published"?
