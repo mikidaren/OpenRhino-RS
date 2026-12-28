@@ -118,9 +118,9 @@ fn pipeline(
     blend: bool,
 ) -> RenderPipeline {
     let buffers = [VertexBufferLayout {
-        array_stride: 72,
+        array_stride: 80,
         step_mode: VertexStepMode::Vertex,
-        attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4,3=>Float32x2,4=>Float32x3,5=>Float32x3],
+        attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4,3=>Float32x2,4=>Float32x3,5=>Float32x3,6=>Float32x2],
     }];
     let targets = [Some(ColorTargetState {
         format,
@@ -300,7 +300,7 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, webgpu: bool) -> Result<Re
         solid: 0,
         count: 0,
     };
-    r.environment(1, 1, &[78, 87, 98, 255], &[]);
+    r.environment(1, 1, &[78, 87, 98, 255], &[], 0);
     Ok(r)
 }
 fn clear(view: &TextureView) -> Option<RenderPassDepthStencilAttachment<'_>> {
@@ -333,7 +333,8 @@ impl Renderer {
             .write_buffer(&self.atmosphere, 0, bytemuck::cast_slice(settings));
     }
 
-    pub fn environment(&mut self, width: u32, height: u32, pixels: &[u8], atlas: &[u8]) {
+    pub fn environment(&mut self, width: u32, height: u32, pixels: &[u8], atlas: &[u8], asset_base: u32) {
+        self.queue.write_buffer(&self.frame, 276, bytemuck::bytes_of(&(asset_base as f32)));
         let sky = super::skylight(width as usize, height as usize, pixels);
         self.queue
             .write_buffer(&self.frame, 240, bytemuck::cast_slice(&sky));
@@ -485,7 +486,7 @@ impl Renderer {
         );
         self.mesh = (!vertices.is_empty()).then(|| {
             // Keep the acceleration structures on the original 12-float ABI.
-            let mut stream = Vec::with_capacity(self.count as usize * 18);
+            let mut stream = Vec::with_capacity(self.count as usize * 20);
             for (i, row) in vertices.chunks_exact(12).enumerate() {
                 stream.extend_from_slice(row);
                 let tile = i / 3 * crate::TILE_STRIDE;
@@ -498,6 +499,7 @@ impl Renderer {
                 } else {
                     &emission[radiance..radiance + 3]
                 });
+                stream.extend_from_slice(&tiles[tile + 7..tile + 9]);
             }
             self.device.create_buffer_init(&util::BufferInitDescriptor {
                 label: None,

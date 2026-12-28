@@ -67,6 +67,7 @@ pub struct Still {
     scene: Scene,
     detail: detail::Detail,
     atlas: Vec<u8>,
+    asset_base: usize,
     tiles: Vec<f32>,
     emitters: Vec<f32>,
     sky: Vec<u8>,
@@ -125,20 +126,35 @@ impl Still {
         }
         Vec3::ZERO
     }
+    fn uv_wrap(coordinate: f32, mode: f32) -> f32 {
+        let half_texel = 0.5 / crate::FINISH_SIDE as f32;
+        if mode == 1. {
+            coordinate.clamp(half_texel, 1. - half_texel)
+        } else if mode == 2. {
+            (1. - (coordinate.rem_euclid(2.) - 1.).abs()).clamp(half_texel, 1. - half_texel)
+        } else {
+            coordinate
+        }
+    }
     fn albedo(&self, hit: &bvh::Hit<'_>) -> Vec3 {
         let f = hit.face;
         if self.clay && f.alpha >= 0.999 { return Vec3::splat(0.76); }
+        let base = f.base + f.color_delta[0] * hit.weights.y + f.color_delta[1] * hit.weights.z;
         if self.tiles.is_empty() {
-            return f.base;
+            return base;
         }
         let tile = &self.tiles[f.index * crate::TILE_STRIDE..];
         if tile[0] == 0. {
-            return f.base;
+            return base;
         }
-        let slot = tile[0] as usize - 1;
         let u = hit.weights.dot(Vec3::new(tile[1], tile[3], tile[5]));
         let v = hit.weights.dot(Vec3::new(tile[2], tile[4], tile[6]));
-        f.base * finish::sample(&self.atlas[slot * FINISH_BYTES..], u, -v)
+        let (slot, u, v) = if tile[0] < 0. {
+            (self.asset_base + (-tile[0]) as usize - 1, Self::uv_wrap(u, tile[7]), Self::uv_wrap(v, tile[8]))
+        } else {
+            (tile[0] as usize - 1, u, -v)
+        };
+        base * finish::sample(&self.atlas[slot * FINISH_BYTES..], u, v)
     }
     fn emitted(&self, triangle: usize) -> Vec3 {
         if self.clay || self.emitters.is_empty() {
@@ -324,6 +340,7 @@ impl Still {
             scene: Scene::new(vertices),
             detail: detail::Detail::default(),
             atlas: vec![],
+            asset_base: 0,
             tiles: vec![],
             emitters: vec![],
             sky_height: sky.len() / (stride * 4),
@@ -356,7 +373,8 @@ impl Still {
     pub fn emission(&mut self, radiance: Vec<f32>) {
         self.emitters = radiance;
     }
-    pub fn textures(&mut self, tiles: Vec<f32>, atlas: Vec<u8>) {
+    pub fn textures(&mut self, tiles: Vec<f32>, atlas: Vec<u8>, asset_base: usize) {
+        self.asset_base = asset_base;
         self.tiles = tiles;
         self.atlas = atlas;
     }
@@ -502,8 +520,9 @@ fn finishes_interpolate_unwrapped_uv_before_sampling_layers() {
     // Place the central hit exactly on the first texel centre.
     let h = 0.5 / super::FINISH_SIDE as f32;
     still.textures(
-        vec![1., -1. + h, -1. - h, 1. + h, -1. - h, h, 1. - h],
+        vec![1., -1. + h, -1. - h, 1. + h, -1. - h, h, 1. - h, 0., 0.],
         atlas,
+        0,
     );
     let center = still.scene.cast(Vec3::ZERO, Vec3::Z).unwrap();
     let edge = still.scene.cast(Vec3::new(-0.25, 0., 0.), Vec3::Z).unwrap();
@@ -557,4 +576,37 @@ fn emissive_surface_lights_a_receiver_and_clay_disables_emission() {
     still.clay = true;
     assert_eq!(measure(&still, Vec3::Z), Vec3::ZERO);
     assert_eq!(measure(&still, -Vec3::Z), Vec3::ZERO);
+}
+
+#[test]
+fn asset_layers_keep_sampler_modes_and_stay_after_architectural_finishes() {
+    let mut params = Mat4::IDENTITY.to_cols_array().to_vec();
+    params.extend([0., 0., 1., 1., 0., 4., 4., 0., 10., 0., 0., 1.]);
+    let mut vertices = Vec::new();
+    for [x, y] in [[-1., -1.], [1., -1.], [0., 1.]] {
+        vertices.extend([x, y, 1., 0., 0., 1., 1., 1., 1., 1., 0., 1.]);
+    }
+    let mut still = Still::new(&vertices, vec![0, 0, 0, 255], 1, &params);
+    let mut atlas = vec![0u8; 2 * FINISH_BYTES];
+    for (i, pixel) in atlas.chunks_exact_mut(4).enumerate() {
+        let y = (i / crate::FINISH_SIDE) % crate::FINISH_SIDE;
+        let x = i % crate::FINISH_SIDE;
+        let color = if i < FINISH_BYTES / 4 || y != 0 {
+            [0, 255, 0, 255]
+        } else if x < crate::FINISH_SIDE / 2 {
+            [255, 0, 0, 255]
+        } else {
+            [0, 0, 255, 255]
+        };
+        pixel.copy_from_slice(&color);
+    }
+    still.textures(vec![-1., 1.25, -0.3, 1.25, -0.3, 1.25, -0.3, 2., 1.], atlas, 1);
+    let hit = still.scene.cast(Vec3::ZERO, Vec3::Z).unwrap();
+    assert_eq!(still.albedo(&hit), Vec3::Z);
+    for u in [1, 3, 5] {
+        still.tiles[u] = -0.25;
+    }
+    assert_eq!(still.albedo(&hit), Vec3::X);
+    still.tiles[0] = 1.;
+    assert_eq!(still.albedo(&hit), Vec3::Y);
 }
