@@ -76,6 +76,10 @@
         Ok(out)
     }
     fn line(id: [u8; 16], d: Chunk<'_>, dim: i32) -> R<Line> {
+        line_engineering(id,d,dim,false)
+    }
+    fn line_engineering(id:[u8;16],d:Chunk<'_>,dim:i32,authored_engineering:bool)->R<Line>{
+
         if id == write_geometry::ARC_UUID {
             d.check(&[d.data])?;
             let mut r=Read(d.data);
@@ -103,6 +107,17 @@
                 a:write_geometry::arc_point(frame,radius,domain[0]),b:write_geometry::arc_point(frame,radius,domain[1]),domain});
         }
         if id == UUID_CURVE {
+            // Authored class identity is bound before decoding. Keep the
+            // complete 3D NURBS master, even a two-pole line, for the native
+            // tensor boundary certificate below. Ordinary external trims
+            // retain the original strict classifier.
+            if dim==3 && authored_engineering {
+                let Native3dmGeometry::Curve(Curve3D::NurbsCurve{curve})=geom(id,d,4)? else{return Err(unsupported("native spline edge"));};
+                if curve.closed{return Err(unsupported("native natural edge is not a closed curve"));}
+                curve.validate()?;
+                let (a,b)=curve.domain();
+                return Ok(Line{nurbs:false,a:curve.evaluate(a),b:curve.evaluate(b),domain:[a,b],geometry:Some(Curve3D::NurbsCurve{curve})});
+            }
             // Quadratic three-pole native ellipses used by natural rim blends.
             // Other spline trimming contracts remain unchanged.
             if dim==3 && d.data.get(9..13)==Some(3u32.to_le_bytes().as_slice()) {
@@ -230,7 +245,12 @@
         v: [f64; 2],
     }
     impl Chart {
+        #[cfg(test)]
         fn extract(id: [u8; 16], d: Chunk<'_>, scale: f64) -> R<Self> {
+            Self::extract_engineering(id,d,scale,false)
+        }
+        fn extract_engineering(id:[u8;16],d:Chunk<'_>,scale:f64,authored_engineering:bool)->R<Self>{
+
             const PLANE: [u8; 16] = [
                 0xdf, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0, 0x10, 0x83, 1, 0x22,
                 0xf0,
@@ -340,7 +360,7 @@
             else {
                 return Err(unsupported("non-NURBS face support"));
             };
-            if write_geometry::natural_rim(&s) {
+            if authored_engineering || write_geometry::natural_rim(&s) {
                 let (ua,ub)=s.domain_u(); let (va,vb)=s.domain_v();
                 let mut native=s;
                 for p in &mut native.control_points {p.pos=p.pos*scale;}
@@ -532,8 +552,20 @@
             return Err(unsupported("B-Rep record version"));
         }
         let c2 = slots(p.expect(ANON)?, |id, d| line(id, d, 2))?;
-        let c3 = slots(p.expect(ANON)?, |id, d| line(id, d, 3))?;
-        let charts = slots(p.expect(ANON)?, |id, d| Chart::extract(id, d, scale))?;
+        let edge_slots=p.expect(ANON)?;
+        let chart_slots=p.expect(ANON)?;
+        // Only a digest-bound, single actual NURBS support may use the new
+        // full tensor preserving reader. Existing closed/multiple analytic
+        // supports and external affine classification stay on their old path.
+        let natural_authored=if authored_engineering {
+            let mut probe=Read(chart_slots.data);
+            if probe.byte()?==0x10 && idx(&mut probe)?==1 && probe.u32()?==1{
+                let (surface_class,_)=class(probe.expect(CLASS)?)?;
+                surface_class==UUID_SURFACE
+            }else{false}
+        }else{false};
+        let c3 = slots(edge_slots, |id, d| line_engineering(id,d,3,natural_authored))?;
+        let charts = slots(chart_slots, |id, d| Chart::extract_engineering(id,d,scale,natural_authored))?;
         let v = rows(
             p.expect(ANON)?,
             40,
@@ -967,7 +999,12 @@
             },
             faces: body.faces.iter().map(|f| f.id.clone()).collect(),
         });
-        validate::validate(&body, 1e-9)?;
+        if natural_authored {
+            if !open||body.faces.len()!=1||!matches!(body.faces[0].surface,Surface3D::NurbsSurface{..}){return Err(unsupported("authored natural tensor requires one open face"));}
+            validate::certify_native_natural_sheet(&body,1e-9)?;
+        } else {
+            validate::validate(&body, 1e-9)?;
+        }
         // Archive ownership was validated above. Preserve each source 2D basis,
         // its directed parameter interval and original face chart even where the
         // editable v2 equivalent uses a canonical plane in metre coordinates.

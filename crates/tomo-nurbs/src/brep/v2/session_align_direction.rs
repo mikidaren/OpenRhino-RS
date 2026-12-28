@@ -40,18 +40,18 @@ impl Direction{
     let v=check(anchor)?;let t=-(v.lo*0.5+v.hi*0.5)/self.n.dot(self.n);
     if !t.is_finite(){return Err(unsupported("alignment exceeds model coordinate range").into());}Ok(t)
  }
- fn apply(&self,p:Vec3,t:f64)->Result<Vec3>{
+ fn apply(&self,p:Vec3,t:f64,tolerance:f64)->Result<Vec3>{
     let before=xyz(p);let n=xyz(self.n);
     let new=std::array::from_fn(|i|n[i].mul_add(t,before[i]));
     for i in 0..3{let residual=Iv::exact(new[i]).minus(Iv::exact(before[i])).minus(self.w[i].scale(t));
-        if !bounded(residual,TOL*0.5){return Err(unsupported("stored alignment displacement exceeds engineering tolerance").into());}
+        if !bounded(residual,tolerance*0.5){return Err(unsupported("stored alignment displacement exceeds engineering tolerance").into());}
     }Ok(vec(new))
  }
- fn finish(&self,v:Iv)->Result<()>{
-    if !bounded(v,TOL){return Err(unsupported("cannot certify final alignment anchor within 0.1 micrometre").into());}Ok(())
+ fn finish(&self,v:Iv,tolerance:f64)->Result<()>{
+    if !bounded(v,tolerance){return Err(unsupported("cannot certify final alignment anchor within engineering tolerance").into());}Ok(())
  }
  pub(in super::super) fn point(&self,p:Vec3)->Result<Vec3>{
-    let new=self.apply(p,self.shift(self.relative(p))?)?;self.finish(self.relative(new))?;Ok(new)
+    let new=self.apply(p,self.shift(self.relative(p))?,TOL)?;self.finish(self.relative(new),TOL)?;Ok(new)
  }
  fn curve_value(&self,c:&Curve3D,a:Anchor)->Result<Iv>{
     match c{
@@ -73,14 +73,14 @@ impl Direction{
  }
  pub(in super::super) fn curve(&self,c:&Curve3D,a:Anchor)->Result<Curve3D>{
     let t=self.shift(self.curve_value(c,a)?)?;let mut new=c.clone();match &mut new{
-      Curve3D::Line{start,end}=>{*start=self.apply(*start,t)?;*end=self.apply(*end,t)?;}
-      Curve3D::Circle{frame,..}=>frame.origin=self.apply(frame.origin,t)?,
-      Curve3D::NurbsCurve{curve}=>for p in &mut curve.control_points{p.pos=self.apply(p.pos,t)?;},
+      Curve3D::Line{start,end}=>{*start=self.apply(*start,t,TOL)?;*end=self.apply(*end,t,TOL)?;}
+      Curve3D::Circle{frame,..}=>frame.origin=self.apply(frame.origin,t,TOL)?,
+      Curve3D::NurbsCurve{curve}=>for p in &mut curve.control_points{p.pos=self.apply(p.pos,t,TOL)?;},
       _=>return Err(unsupported("unsupported directional curve translation").into())
     }
-    self.finish(self.curve_value(&new,a)?)?;Ok(new)
+    self.finish(self.curve_value(&new,a)?,TOL)?;Ok(new)
  }
- fn offset(&self,b:&BrepBodyV2,a:Anchor)->Result<Iv>{
+ fn offset(&self,b:&BrepBodyV2,a:Anchor,engineering_planar:bool)->Result<Iv>{
     let f=b.placement.frame();let local=[dot(self.w,iv(f.x_axis)),dot(self.w,iv(f.y_axis)),dot(self.w,iv(f.normal))];
     let scalar=|p:Vec3|dot(local,iv(p));
     if let Some(wall)=b.faces.iter().find(|v|matches!(v.surface,Surface3D::Cylinder{..})){
@@ -97,16 +97,26 @@ impl Direction{
           Natural::Torus(major,minor)=>interval_norm([x,y,Iv::exact(0.)]).scale(major).plus(len.scale(minor))};
         return check(pm(scalar(s.origin),r,a))
     }
-    exact_planar_master(b)?;minmax(b.vertices.iter().map(|v|scalar(v.position)),a)
+    if let Err(err)=exact_planar_master(b){
+      // A validated bounded planar-line B-Rep attains affine extrema at its
+      // native vertices even if a preceding oblique affine edit rounded a
+      // pcurve/master coordinate. Never use a cage or a curved control hull.
+      if !engineering_planar || crate::brep::v2::native_subd::candidate(b)
+          || b.faces.iter().any(|face| !matches!(face.surface,Surface3D::Plane{..})||face.outer_loop.is_none())
+          || b.edges.iter().any(|edge|!matches!(edge.curve,Curve3D::Line{..})) {return Err(err);}
+      validate::validate(b,GEOMETRY_TOLERANCE)?;
+    }
+    minmax(b.vertices.iter().map(|v|scalar(v.position)),a)
  }
- pub(in super::super) fn body(&self,b:&BrepBodyV2,a:Anchor)->Result<BrepBodyV2>{
-    let f=b.placement.frame();let offset=self.offset(b,a)?;
+ pub(in super::super) fn body(&self,b:&BrepBodyV2,a:Anchor)->Result<BrepBodyV2>{self.body_at_tolerance(b,a,TOL,false)}
+ pub(in super::super) fn body_at_tolerance(&self,b:&BrepBodyV2,a:Anchor,tolerance:f64,engineering_planar:bool)->Result<BrepBodyV2>{
+    let f=b.placement.frame();let offset=self.offset(b,a,engineering_planar)?;
     let t=self.shift(self.relative(f.origin).plus(offset))?;
-    let new=install_frame(b.clone(),Plane{origin:self.apply(f.origin,t)?,..f})?;
+    let new=install_frame(b.clone(),Plane{origin:self.apply(f.origin,t,tolerance)?,..f})?;
     let out=new.placement.frame();if f.x_axis!=out.x_axis||f.y_axis!=out.y_axis||f.normal!=out.normal{
         return Err(unsupported("native placement basis changed during alignment").into());
     }
-    self.finish(self.relative(out.origin).plus(offset))?;Ok(new)
+    self.finish(self.relative(out.origin).plus(offset),tolerance)?;Ok(new)
  }
 }
 #[cfg(test)]

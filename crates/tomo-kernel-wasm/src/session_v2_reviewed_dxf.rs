@@ -38,14 +38,14 @@ pub(super) fn prepare(_doc:&str,s:&KernelSessionV2,source:&str,options:Options)-
         Some(n)=>{let u=CadUnits::from_insunits(n);if u==CadUnits::Unitless{return Err("Choose a supported physical unit.".into())} ExactDxfUnitPolicy::Explicit(u)}
     };
     let evidence=prepare_reviewed_dxf_with_source_evidence(source.as_bytes(),policy).map_err(|e|e.to_string())?;
+    let inventory=tomo_cad::exact_dxf_candidate::reviewed_dxf_layer_inventory(&evidence).map_err(|e|e.to_string())?;
     let candidate=evidence.candidate;
     let cold=KernelSessionV2::import_checkpoint_json("reviewed-dxf-read",&candidate.checkpoint).map_err(|e|e.to_string())?;
-    let inventory=tomo_cad::parse_dxf_str(source).map_err(|e|e.to_string())?;
     let wanted:BTreeSet<_>=options.layers.iter().map(|s|s.to_lowercase()).collect();
     let mut graph=DocumentGraphV2{schema:DocumentGraphSchemaV2::V1,unit_system:4,metres_per_unit:1.,source_omissions:vec![],
         layers:vec![],materials:vec![],groups:vec![],definitions:vec![],objects:vec![],instances:vec![]};
     let mut layer_ids=BTreeMap::new();
-    for l in inventory.layers.iter().filter(|l|wanted.contains(&l.name.to_lowercase())){
+    for l in inventory.iter().filter(|l|wanted.contains(&l.name.to_lowercase())){
         let id=DocumentIdV2(Uuid::new_v4().to_string());
         if layer_ids.insert(l.name.to_lowercase(),id.clone()).is_some(){return Err("DXF source layer names are ambiguous.".into())}
         graph.layers.push(DocumentLayerV2{id,name:l.name.clone(),parent:None,material:None,color:[l.rgb[0],l.rgb[1],l.rgb[2],0],
@@ -134,6 +134,35 @@ mod tests{
         assert_eq!(r.open["doc"].session().entities().count(),0);
         assert_eq!(run(&mut r,json!({"protocolVersion":2,"documentId":"doc","expectedRevision":2,"op":"execute","command":{"type":"redo"}}))["ok"],true);
         assert_eq!(r.open["doc"].session().document_graph(),cold.document_graph());
+    }
+    #[test]
+    fn chooser_review_public_attributed_dxf_uses_admitted_geometry_and_layer_metadata(){
+        let source=include_str!("../../tomo-cad/tests/fixtures/hst4/house-plan.dxf");
+        // Full strict legacy importer must still reject unsupported attributed INSERTs.
+        assert!(tomo_cad::parse_dxf_str(source).is_err());
+        let mut r=KernelDocumentRegistryV2::default();open(&mut r,"house");
+        let a=run(&mut r,json!({"protocolVersion":2,"op":"review_dxf","documentId":"house","expectedRevision":0,
+           "source":source,"options":{"units":null,"layers":["A-WALL","A-WALL-PAT","A-DOOR","A-WIND","A-FURN",
+           "A-FIXT","A-GRID","A-ANNO","A-AREA","A-SLAB","A-STAIR"],"centerToOrigin":false}}));
+        assert_eq!(a["ok"],true,"{a}");
+        let h=&a["result"]["summary"];
+        assert_eq!(h["sourceUnits"],4);
+        assert_eq!(h["metresPerUnit"],0.001);
+        assert_eq!(h["completeDrawing"],false);
+        assert_eq!(h["geometryOnly"],true);
+        assert_eq!(h["omittedRecords"],67);
+        assert_eq!(h["omittedSegments"],1);
+        let count=h["curves"].as_u64().unwrap() as usize;
+        assert!(count>0,"{h}");
+        assert_eq!(count+h["excludedByLayers"].as_u64().unwrap() as usize,441,"{h}");
+        assert_eq!(r.open["house"].session().revision(),0);
+        assert_eq!(accept(&mut r,"house",0,h["token"].as_str().unwrap())["ok"],true);
+        let cp=r.open["house"].checkpoint().unwrap();
+        let cold=KernelSessionV2::import_checkpoint_json("cold-house",&cp).unwrap();
+        assert_eq!(cold.entities().count(),count);
+        assert!(cold.entities().all(|(_,e)|matches!(e,KernelEntityV2::Curve{..})));
+        assert_eq!(cold.document_graph().unwrap().objects.len(),count);
+        assert!(cold.document_graph().unwrap().layers.iter().any(|l|l.name=="A-WALL"));
     }
     #[test]
     fn chooser_review_dxf_wrong_owner_nonempty_stale_and_unit_options_do_not_write(){

@@ -792,8 +792,9 @@ fn same_native_natural_chart(
     s: &NurbsSurface,
     d: crate::brep::v2::SurfaceDomain,
     scale: Units,
+    certified_natural:bool,
 ) -> R<()> {
-    if natural_rim(s) {
+    if certified_natural || natural_rim(s) {
         axis_knots(s.degree_u,s.num_u,&s.knots_u)?;
         axis_knots(s.degree_v,s.num_v,&s.knots_v)?;
         if d != surface_domain(s) {return Err(unsupported("curved tensor uses a partial natural chart"));}
@@ -840,6 +841,7 @@ fn exact_face_use(
     ends: [Vec3; 2],
     scale: Units,
     engineering: bool,
+    certified_natural:bool,
 ) -> R<[Vec3; 2]> {
     let d = face.domain;
     let domain = [pair_range(d.u), pair_range(d.v)];
@@ -867,7 +869,7 @@ fn exact_face_use(
             let b = scale.point(Vec3::new(uv[1][0], uv[1][1], 0.))?;
             Ok([a, b])
         }
-        Surface3D::NurbsSurface { surface: s } if natural_rim(s) => {
+        Surface3D::NurbsSurface { surface: s } if certified_natural || natural_rim(s) => {
             if !((uv[0][0] == uv[1][0]) != (uv[0][1] == uv[1][1]))
                 || uv.iter().any(|p| (0..2).any(|i|p[i]!=domain[i][0] && p[i]!=domain[i][1]))
                 || uv.iter().zip(ends).any(|(p,x)|s.evaluate(p[0],p[1]).distance(x)>1e-9) {
@@ -1001,8 +1003,9 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
         return Err(unsupported("native B-Rep empty topology or row budget"));
     }
     validate::validate(b, 1e-9)?;
+    let certified_natural=scale.engineering && validate::certify_native_natural_sheet(b,1e-9).is_ok();
     let authored_order=scale.engineering;
-    let engineering = scale.engineering || b.edges.iter().any(|e| !matches!(e.curve,Curve3D::Line{..}))
+    let engineering = certified_natural || scale.engineering || b.edges.iter().any(|e| !matches!(e.curve,Curve3D::Line{..}))
         || b.faces.iter().any(|f| match &f.surface {
             Surface3D::Plane {frame} => [frame.x_axis,frame.y_axis,frame.normal].iter().any(|v| [v.x,v.y,v.z].iter().any(|x| *x!=0. && x.abs()!=1.)),
             Surface3D::NurbsSurface{surface} => natural_rim(surface),
@@ -1041,7 +1044,8 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
                 (1e-12..TAU-1e-12).contains(&(angles.max-angles.min)) &&
                 [angles.min,angles.max].into_iter().zip(endpoints).all(|(t,x)|arc_point(*frame,*radius,t).distance(x)<=1e-9),
             Curve3D::Circle{frame,radius}=>e.domain==FULL && ends[0]==ends[1] && arc_point(*frame,*radius,0.).distance(endpoints[0])<=1e-9,
-            Curve3D::NurbsCurve{curve} => curve.degree==2 && curve.control_points.len()==3 &&
+            Curve3D::NurbsCurve{curve} => (certified_natural || (curve.degree==2 && curve.control_points.len()==3)) &&
+                !curve.closed && curve.validate().is_ok() && axis_knots(curve.degree,curve.control_points.len(),&curve.knots).is_ok() &&
                 curve.domain()==(e.domain.min,e.domain.max) &&
                 [e.domain.min,e.domain.max].into_iter().zip(endpoints).all(|(t,x)|curve.evaluate(t).distance(x)<=1e-9),
             _ => false,
@@ -1064,7 +1068,7 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
                         "holes in nonlinear native tensor caps are outside the current profile",
                     ));
                 }
-                same_native_natural_chart(surface, f.domain, scale)?;
+                same_native_natural_chart(surface, f.domain, scale,certified_natural)?;
             }
             Surface3D::ExtrudedSurface{profile:Curve3D::Arc{angles,..},displacement} if *angles==f.domain.u && f.domain.v==UNIT && displacement.length()>0. && f.inner_loops.is_empty()=>{},
             _ => return Err(unsupported(
@@ -1105,7 +1109,7 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
                 let (uv,arc,range,bounds)=match &tr.pcurve {
                     PCurve2D::Line{start,end,domain} if *domain==UNIT => {
                         let xy=if direction {[*end,*start]} else {[*start,*end]};
-                        let uv=exact_face_use(f,xy,ends.map(|i|b.vertices[i].position),scale,engineering)?;
+                        let uv=exact_face_use(f,xy,ends.map(|i|b.vertices[i].position),scale,engineering,certified_natural)?;
                         let bounds=[[start[0].min(end[0]),start[1].min(end[1])],[start[0].max(end[0]),start[1].max(end[1])]];
                         (uv,None,*domain,bounds)
                     }
@@ -1117,7 +1121,7 @@ fn brep_class(b: &crate::brep::v2::BrepBodyV2, scale: Units) -> R<EncodedChunk> 
                             range=ParameterRange{min:-angles.max,max:-angles.min};
                         }
                         let xy=[range.min,range.max].map(|t| {let p=arc_point(frame,*radius,t);[p.x,p.y]});
-                        let uv=exact_face_use(f,xy,ends.map(|i|b.vertices[i].position),scale,true)?;
+                        let uv=exact_face_use(f,xy,ends.map(|i|b.vertices[i].position),scale,true,certified_natural)?;
                         (uv,Some((frame,*radius,range)),range,native_arc_bounds(*center,*radius,*angles))
                     }
                     _=>return Err(unsupported("B-Rep trim requires its complete native line or planar arc")),

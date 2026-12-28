@@ -14,6 +14,7 @@ type Ports={
   execute(lease:ExactAuthoringLeaseV2,command:Readonly<Record<string,unknown>>):Promise<{kind:string;code?:string}>;
   peek(lease:ExactAuthoringLeaseV2,command:M2Command):Promise<M2Ghost|undefined>;
   paint(preview:(M2Ghost&PreviewFrameV2)|undefined):void;
+  setPicking?(active:boolean):void;
   report(kind:"info"|"error"|"result",message:string):void;
 };
 type Draft={name:string;raw:string;units:MeasurementUnit;chart:KernelDisplayPlacementV2;lease:ExactAuthoringLeaseV2;
@@ -31,7 +32,7 @@ export function createExactCurveEditPickToolV2(ports:Ports){
   const live=(d:Draft)=>pending===d&&same(ports.authority(),d.lease);
   function cancel(announce=true){
     if(!pending)return false;
-    const {name}=pending;pending=undefined;preview.clear();
+    const {name}=pending;pending=undefined;preview.clear();ports.setPicking?.(false);
     if(announce)ports.report("info","Exact "+name+": selection cancelled. No geometry changed.");
     return true;
   }
@@ -41,6 +42,7 @@ export function createExactCurveEditPickToolV2(ports:Ports){
     const authority=ports.authority();
     if(!authority){ports.report("error","Exact "+name+": no active Rust curve document.");return true;}
     const d:Draft=pending={name,raw,units,chart,lease:{documentId:authority.documentId,revision:authority.revision},ids:[]};
+    ports.setPicking?.(true);
     const pre=[...new Set((ports.selected?.()??[]).filter(hit=>valid(d,hit)).map(hit=>hit.entityId))];
     if(pre.length<=needed(d))d.ids=pre;
     const selected=d.ids.length>=(name==="JoinCurves"?2:needed(d));

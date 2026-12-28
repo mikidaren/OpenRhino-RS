@@ -127,7 +127,7 @@ export const COMMAND_COPY: readonly (readonly [name:string, summary:string, prom
   ["ExportGLB","Export meshes as binary glTF (.glb)","ExportGLB — choose a .glb destination"],
   ["ExportPLY","Export meshes as PLY triangles","ExportPLY — choose a .ply destination"],
   ["ExportSVG","Export all visible document geometry as a top-view SVG (includes locked objects; no previews or annotations)","ExportSVG — choose a .svg destination"],
-  ["ExportPDF","Export all visible document geometry as a top-view PDF (includes locked objects; no previews or annotations)","ExportPDF — choose a .pdf destination"],
+  ["ExportPDF","Export a vector PDF of all visible document geometry; exact documents use native visible/hidden line drawing at paper scale","ExportPDF [View=Top|Front|Right] [Scale=1:100] [Hidden=Yes|No] — choose a .pdf destination"],
   ["Export3DM","TOMO 交换格式（非 Rhino 原生 3DM） / TOMO exchange (not native Rhino 3DM)","Export3DM — TOMO exchange only, not native Rhino 3DM"],
   ["ImportDXF","Import geometry from a DXF file (3DFACE/POLYLINE/LINE)","ImportDXF — choose a .dxf file to import"],
   ["ImportCAD","Import ASCII DXF layers and geometry. Default DWG: header check only; save as ASCII DXF to import.","ImportCAD — choose ASCII DXF to import, or DWG to check its header in the default build"],

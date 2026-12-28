@@ -304,7 +304,7 @@ it("tints only the minted curve and restores its resting material when selection
   h.renderer.setExactCurveHighlightV2(h.view,h.lease,{...pick});
   expect(wire.material).toBe(resting);
   h.renderer.setExactCurveHighlightV2(h.view,h.lease,pick);
-  expect(wire.material.color.getHex()).toBe(0x11bde8);
+  expect(wire.material.color.getHex()).toBe(0xffd43b);
   h.renderer.setExactCurveHighlightV2(h.view,h.lease,undefined);
   expect(wire.material).toBe(resting);
   h.renderer.setExactCurveHighlightV2(h.view,h.lease,pick);
@@ -549,10 +549,10 @@ it("mints live marquee curve receipts, highlights multiple curves and rejects st
   }
   h.renderer.setExactCurveHighlightV2(h.view,h.lease,undefined,hits);
   const wires=h.renderer.group.children as THREE.LineSegments<THREE.BufferGeometry,THREE.LineBasicMaterial>[];
-  expect(wires.every(w=>w.material.color.getHex()===0x11bde8)).toBe(true);
+  expect(wires.every(w=>w.material.color.getHex()===0xffd43b)).toBe(true);
   h.renderer.setExactCurveHighlightV2(h.view,h.lease,hits[0]);
-  expect(wires[0].material.color.getHex()).toBe(0x11bde8);
-  expect(wires[1].material.color.getHex()).not.toBe(0x11bde8);
+  expect(wires[0].material.color.getHex()).toBe(0xffd43b);
+  expect(wires[1].material.color.getHex()).not.toBe(0xffd43b);
   expect(run(cross,id=>id==="east").map(c=>c.entityId)).toEqual(["east"]);
   wires[0].visible=false;
   expect(run(cross).map(c=>c.entityId)).toEqual(["west"]);expect(h.renderer.isExactVisibleV2(h.view,"east")).toBe(false);

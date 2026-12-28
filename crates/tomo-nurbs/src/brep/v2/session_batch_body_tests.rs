@@ -503,3 +503,18 @@ fn batch_move_allows_normal_binary64_rounding_but_rejects_absorption_and_vanishi
     )
     .is_err());
 }
+
+#[test]
+fn batch_move_preserves_real_station_displacement_with_sub_ulp_orthogonal_mouse_residual() {
+    let b = box_at(Vec3::new(17.6, 11., 0.), false);
+    let delta = Vec3::new(1.7763568394002505e-15, 4.499999696343544, 0.);
+    let moved = transform_batch_body(&b, &BatchTransformV2::Move { world_displacement: delta }).unwrap();
+    let origin = moved.placement.frame().origin;
+    assert_eq!(origin, Vec3::new(17.6, 11. + delta.y, 0.));
+    assert_eq!(moved.vertices, b.vertices);
+    assert_eq!(moved.edges, b.edges);
+    validate::validate(&moved, GEOMETRY_TOLERANCE).unwrap();
+    let mut too_far = b.clone();
+    too_far.placement = RigidPlacement::try_from(Plane { origin: Vec3::new(2_f64.powi(55), 11., 0.), ..Plane::xy() }).unwrap();
+    assert!(transform_batch_body(&too_far, &BatchTransformV2::Move { world_displacement: Vec3::new(1., 4., 0.) }).is_err());
+}

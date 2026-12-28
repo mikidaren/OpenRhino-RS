@@ -41,8 +41,15 @@ async function mounted(t:{r:Parameters<typeof stageCircleExtrudePreviewV2>[0]}){
   return {stage,scene,body,edges,draw,dispose:()=>{surface.dispose();wire.dispose();}};
 }
 describe("held circle extrusion preview",()=>{
+  it("checks symmetric caps relative to the live source when workplane origin is elsewhere",async()=>{
+    const t=setup();
+    const shifted={...t.r,frame:{...t.r.frame,origin:{...t.r.frame.origin,z:-1.5}}};
+    const u=await mounted({...t,r:shifted});
+    expect(t.controller.prepareSurfaceFeature).toHaveBeenCalledWith(t.r.lease,{...t.f.feature,sourcePlane:true,frame:shifted.frame});
+    expect(u).toBeDefined();
+  });
   it("reads the pinned source, preserves all native arc segments and waits for surface AND wire in the same screen frame",async()=>{
-    const t=setup(),u=await mounted(t);expect(t.controller.prepareSurfaceFeature).toHaveBeenCalledWith(t.r.lease,t.f.feature);
+    const t=setup(),u=await mounted(t);expect(t.controller.prepareSurfaceFeature).toHaveBeenCalledWith(t.r.lease,{...t.f.feature,sourcePlane:true});
     expect(u.stage.projection).toBe(t.projection);
     expect(t.projection.caches[0].edgeSegmentIds).toHaveLength(98);
     u.draw(u.body,1);u.draw(u.edges,1,true);expect((await u.stage.confirm()).kind).toBe("rejected");

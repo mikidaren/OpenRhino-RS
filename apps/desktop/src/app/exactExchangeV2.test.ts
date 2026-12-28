@@ -1,5 +1,5 @@
 import {describe,expect,it,vi} from "vitest";
-import {exportExactExchangeV2,type ExactExportOptionsV2} from "./exactExchangeV2";
+import {exportExactExchangeV2,deliverExactExchangeFile,type ExactExportOptionsV2} from "./exactExchangeV2";
 import type {KernelSessionV2TransportReceipt} from "../api/kernelSessionV2";
 
 const {readFileSync}=await vi.importActual<{readFileSync(path:URL):Uint8Array}>("node:fs");
@@ -28,6 +28,15 @@ describe("exact export download boundary",()=>{
     expect(save).toHaveBeenCalledTimes(1);
     expect(save.mock.calls[0][1]).toEqual(bytes);
     expect(save.mock.calls[0][2]).toBe({"3dm":"application/octet-stream",svg:"image/svg+xml",dxf:"application/dxf",step:"application/step",ifc:"application/x-step",skp:"application/octet-stream"}[opt.format]);
+  });
+  it("delivers only the matching native PDF file signature and uses application/pdf",async()=>{
+    const bytes=new TextEncoder().encode("%PDF-1.5\n1 0 obj\n<< >>\nendobj\n%%EOF\n");
+    const result={op:"export_exact",format:"pdf",byteLength:bytes.length,bytesBase64:btoa(String.fromCharCode(...bytes))};
+    const save=vi.fn();
+    expect(await deliverExactExchangeFile(result,{format:"pdf"},"native-drawing",()=>true,save)).toEqual({ok:true,filename:"native-drawing.pdf",delivery:"downloadRequested"});
+    expect(save).toHaveBeenCalledWith("native-drawing.pdf",bytes,"application/pdf");
+    expect(await deliverExactExchangeFile({...packet("svg").result,format:"pdf"},{format:"pdf"},"native-drawing",()=>true,save)).toMatchObject({ok:false,code:"invalidExportReply"});
+    expect(save).toHaveBeenCalledTimes(1);
   });
   it("does not even dispatch when a live edit or preview is pending",async()=>{
     const {scope,send,save,busy}=setup(packet("dxf"));busy();
