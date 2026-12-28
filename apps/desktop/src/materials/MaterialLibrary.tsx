@@ -1,5 +1,6 @@
+import { Calibration } from "./TextureGauge";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
-import { FolderPlus, Pencil, Trash2, Check, Settings2 } from "lucide-react";
+import { FolderPlus, Pencil, Trash2, Check, Settings2, Ruler } from "lucide-react";
 import type { TrayObjectBrush as Brush } from "../app/sketchUpMaterial";
 import { catalog, categories, filter, members, swatches, toggleMember, type Group, type Item } from "./library";
 import { TextureShelf } from "./TextureShelf";
@@ -46,6 +47,9 @@ export function MaterialLibrary({ zh, choose, apply, disabled, project = [], fav
   const tr = (cn: string, en: string) => (zh ? cn : en);
   const groups = useSyncExternalStore(subscribe, snapshot, () => empty);
   const [selected, select] = useState(colors ? "colors" : "surfaces");
+  const [calibrating, calibrate] = useState(false);
+  const [source, pickSource] = useState<string>();
+  const gauge = calibrating && textureById(source);
   const [query, search] = useState("");
   const [action, act] = useState<"add" | "rename" | "delete" | "edit">();
   const [name, draft] = useState("");
@@ -69,6 +73,7 @@ export function MaterialLibrary({ zh, choose, apply, disabled, project = [], fav
               : all.filter((x) => x.group === mode);
   const visible = filter(list, query);
   function open(id: string) {
+    calibrate(false);
     select(id);
     act(undefined);
     search("");
@@ -221,8 +226,29 @@ export function MaterialLibrary({ zh, choose, apply, disabled, project = [], fav
               value={query}
               onChange={(e) => search(e.target.value)}
             />
+            {!editing && list.some((item) => item.brush.textureId) && (
+              <button
+                type="button"
+                aria-pressed={calibrating}
+                title={tr("贴图校尺", "Texture ruler")}
+                aria-label={tr("贴图校尺", "Texture ruler")}
+                onClick={() => {
+                  pickSource(active?.textureId);
+                  calibrate(!calibrating);
+                }}
+              >
+                <Ruler />
+              </button>
+            )}
             <span>{visible.length}</span>
           </div>
+          {calibrating &&
+            !editing &&
+            (gauge ? (
+              <Calibration key={gauge.id} tile={gauge} zh={zh} />
+            ) : (
+              <small>{tr("请选择一张贴图进行校尺", "Choose a texture to measure")}</small>
+            ))}
           <div className="fl-items">
             {visible.map((item) => {
               const b = item.brush,
@@ -234,13 +260,13 @@ export function MaterialLibrary({ zh, choose, apply, disabled, project = [], fav
                 <button
                   type="button"
                   key={item.key}
-                  disabled={!editing && disabled}
+                  disabled={!editing && (calibrating ? !t : disabled)}
                   title={b.name}
                   aria-label={b.name}
                   aria-pressed={checked}
-                  onClick={() => (editing ? toggle(item) : choose(b))}
+                  onClick={() => (editing ? toggle(item) : calibrating ? pickSource(t?.id) : choose(b))}
                   onDoubleClick={() => {
-                    if (!editing) apply?.(b);
+                    if (!editing && !calibrating) apply?.(b);
                   }}
                 >
                   <span
