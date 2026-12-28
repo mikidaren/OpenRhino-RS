@@ -40,7 +40,9 @@ export function createM2WorkbenchV2(p:M2ToolPorts,read:()=>KernelReadProjectionV
   function startDriver(t:M2Tool,args:Start,hits?:EditHit[]){
     seed=hits;
     try{
-      if(!t.start(...args))return false;
+      const [name,raw,units,chart,authorized,creation]=args;
+      // Only the curve ChangeDegree can create a copy; keep the surface wire in place.
+      if(!t.start(name,raw,units,chart,authorized,t===surface&&name==="ChangeDegree"?undefined:creation))return false;
       if(t.active())active=t;
       sync();return true;
     }finally{seed=undefined;}

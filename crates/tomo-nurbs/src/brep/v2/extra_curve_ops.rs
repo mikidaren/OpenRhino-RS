@@ -432,21 +432,40 @@ fn elevate_bezier_once(pts: &[Vec3]) -> Vec<Vec3> {
     out
 }
 
-/// Elevate a clamped non-rational NURBS curve by exactly `delta` degrees
-/// via Bezier decomposition, preserving geometry identically.
+/// Elevate a clamped curve in polynomial or homogeneous coordinates.
 fn elevate_nurbs_degree(curve: &NurbsCurve, target_degree: usize) -> Result<NurbsCurve, BrepV2Error> {
     if target_degree <= curve.degree {
         return Ok(curve.clone());
     }
-    // Check if rational weights are all 1.0 (or non-rational).
-    let is_rational = curve.control_points.iter().any(|cp| (cp.weight - 1.0).abs() > 1e-12);
-    if is_rational {
+    let p = curve.degree;
+    let (u_min, u_max) = curve.domain();
+    let weight_delta = curve
+        .control_points
+        .iter()
+        .map(|cp| (cp.weight - 1.0).abs())
+        .fold(0.0_f64, f64::max);
+    if weight_delta > 0.0
+        && p > 0
+        && curve.knots[..=p].iter().all(|&k| k == u_min)
+        && curve.knots[curve.num_control_points()..].iter().all(|&k| k == u_max)
+        && !curve.knots[p + 1..curve.num_control_points()]
+            .windows(p + 1)
+            .any(|w| w[0] == w[p])
+    {
+        let mut elevated = crate::curve_ops_r6::nurbs_change_degree(curve, target_degree)
+            .map_err(|e| invalid("change_degree", e.to_string()))?;
+        // Preserve the original endpoint poles exactly through the homogeneous round-trip.
+        elevated.control_points[0] = curve.control_points[0];
+        let last = elevated.num_control_points() - 1;
+        elevated.control_points[last] = curve.control_points[curve.num_control_points() - 1];
+        return Ok(elevated);
+    }
+    if weight_delta > 1e-12 {
+        // Preserve the existing fit outside the continuous, clamped elevation case.
         return ops::nurbs_rebuild_curve(curve, target_degree, (curve.num_control_points() + (target_degree - curve.degree)).max(target_degree + 1))
             .map_err(|e| invalid("change_degree", e.to_string()));
     }
-    let p = curve.degree;
     // Collect distinct interior knots and their multiplicities.
-    let (u_min, u_max) = curve.domain();
     let mut unique_knots: Vec<(f64, usize)> = Vec::new();
     for &k in &curve.knots {
         if let Some(last) = unique_knots.last_mut() {
