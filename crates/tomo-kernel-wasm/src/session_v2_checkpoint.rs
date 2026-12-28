@@ -8,7 +8,7 @@ use tomo_nurbs::brep::v2::{
 
 #[path = "session_v2_read_delta.rs"]
 mod read_delta;
-use read_delta::{ReadDelta, ReadDeltaJournal};
+use read_delta::{GraphRows, ReadDelta, ReadDeltaJournal};
 
 const SCHEMA: &str = "tomo.session-replay/1";
 const MAX_ENTRIES: usize = 4_096;
@@ -120,8 +120,9 @@ impl JournaledSessionV2 {
         &mut self, expected: u64, command: KernelCommandV2,
     ) -> Result<KernelReplyV2, KernelSessionErrorV2> {
         let had_graph = self.session.document_graph().is_some();
+        let graph_rows = GraphRows::classify(&command);
         let reply = self.session.execute_at(expected, command)?;
-        self.read_deltas.record(&reply, had_graph != self.session.document_graph().is_some());
+        self.read_deltas.record(&reply, had_graph != self.session.document_graph().is_some(), graph_rows);
         Ok(reply)
     }
 
@@ -135,7 +136,7 @@ impl JournaledSessionV2 {
         let had_graph = self.session.document_graph().is_some();
         let result = self.session.commit_preview_with_checkpoint_at(expected, lease, persist)?;
         if let Ok(reply) = &result {
-            self.read_deltas.record(reply, had_graph != self.session.document_graph().is_some());
+            self.read_deltas.record(reply, had_graph != self.session.document_graph().is_some(), None);
         }
         Ok(result)
     }
@@ -154,13 +155,13 @@ impl JournaledSessionV2 {
     pub(crate) fn install_dxf_graph(&mut self, graph:tomo_nurbs::brep::v2::session_document::DocumentGraphV2,
         entities:Vec<tomo_nurbs::brep::v2::command::KernelEntityV2>)->Result<KernelReplyV2,KernelSessionErrorV2>{
         let reply=self.session.import_document_atomic_at(0,graph,entities)?;
-        self.read_deltas.record(&reply,true);Ok(reply)
+        self.read_deltas.record(&reply,true,None);Ok(reply)
     }
 
     pub(crate) fn bake_blueprint_exact(&mut self, expected: u64, raw: &str) -> Result<KernelReplyV2, String> {
         let had_graph = self.session.document_graph().is_some();
         let reply = crate::blueprint_exact_v2::bake_exact_blueprint(&mut self.session, expected, raw)?;
-        self.read_deltas.record(&reply, had_graph != self.session.document_graph().is_some());
+        self.read_deltas.record(&reply, had_graph != self.session.document_graph().is_some(), None);
         Ok(reply)
     }
 

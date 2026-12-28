@@ -9,7 +9,7 @@ import {matchesSurfacePreparationV2} from "../api/kernelPreparedSurfaceV2";
 import type {ExactSurfaceFeatureV2,PreparedSurfaceV2} from "./exactSurfacePickToolV2";
 import {decodeExactPlanarProfileV2} from "./exactProfileV2";
 import {decodeExactMeasurementV2,prepareExactMeasurementV2} from "./exactMeasurementV2";
-import {hasKernelReadDeltaFieldsV2,type KernelReadProjectionV2} from "./kernelReadProjectionV2";
+import {hasKernelReadDeltaFieldsV2,hasKernelReadGraphPatchV2,kernelReadProjectionSupportsGraphPatchV2,type KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import type {ExactEdgeFeatureBatchV2} from "./exactSolidFeatureV2";
 import {isSolidBatchCommandV2,type ExactSolidBatchFeatureCommandV2} from "./exactSolidBatchFeatureV2";
 import {exactBooleanPreviewScopeV2,exactEdgePreviewScopeV2,exactSolidBatchPreviewScopeV2,readExactBooleanPreviewReceiptV2,type ExactBooleanPreviewReceiptV2,
@@ -69,7 +69,7 @@ const writePayload = {accept_dxf:"review",execute:"command",extrude_profile:"pro
 type WriteOperation = keyof typeof writePayload;
 type Operation = "query_offset_preview_side" | "open" | "read" | "prepare_surface_feature" | "measure_angle" | "measure_curve_length" | WriteOperation | "close";
 type WritePayload = Partial<Record<typeof writePayload[WriteOperation],unknown>>;
-type ReadBaseV2 = {baseRevision:number;baseChordTolerance:number};
+type ReadBaseV2 = {baseRevision:number;baseChordTolerance:number;baseGraphPatchVersion?:1};
 type Write = "none" | "unknown" | "committed";
 export type ExactStepSchemaV2 = "ap214" | "ap242";
 type Outcome =
@@ -179,7 +179,8 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
   }
   async function readCommitted(signal?:AbortSignal) {
     const base=committed&&deltaRead?.canUseBase(committed.projection)?committed:undefined;
-    const r=await request("read",signal,base?{baseRevision:base.revision,baseChordTolerance:chordTolerance}:undefined);
+    const r=await request("read",signal,base?{baseRevision:base.revision,baseChordTolerance:chordTolerance,
+      ...(kernelReadProjectionSupportsGraphPatchV2(base.projection)?{baseGraphPatchVersion:1 as const}:{})}:undefined);
     return {r,base};
   }
   function projectCommitted(data:unknown,current:ExactAuthoringLeaseV2,base:typeof committed) {
@@ -187,11 +188,21 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       ? base&&deltaRead?.project(data,current,base.projection)
       : project(data,current);
   }
+  async function projectWithGraphFallback(data:unknown,current:ExactAuthoringLeaseV2,base:typeof committed,signal?:AbortSignal) {
+    const projected=projectCommitted(data,current,base);
+    if(projected!==undefined||!base||!kernelReadProjectionSupportsGraphPatchV2(base.projection)||
+      !hasKernelReadGraphPatchV2(data)||signal?.aborted)return projected;
+    // One ordinary read for a rejected negotiated graph patch; never replay
+    // the write, retry an arbitrary malformed delta, or accept a sparse fallback.
+    const full=await request("read",signal);
+    if(!full.ok||hasKernelReadDeltaFieldsV2(full.data))return;
+    return project(full.data,current);
+  }
   async function readAndPublish(write:Write,signal?:AbortSignal,validate?:(projection:T)=>boolean,change?:KernelEditChangeV2):Promise<Outcome> {
     const {r,base}=await readCommitted(signal);
     if(!r.ok)return quarantine(write);
     try {
-      const current=lease(), projection=projectCommitted(r.data,current,base);
+      const current=lease(), projection=await projectWithGraphFallback(r.data,current,base,signal);
       if(projection===undefined||validate&&!validate(projection)||!publish(projection,current))return quarantine(write);
       committed={revision,projection};
     }catch{return quarantine(write);}
@@ -229,7 +240,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       return rejected(r.code);
     }
     try {
-      if (projectCommitted(r.data,lease(),base) === undefined || !bindingMatches()) return quarantine("none");
+      if (await projectWithGraphFallback(r.data,lease(),base,signal) === undefined || !bindingMatches()) return quarantine("none");
     } catch { return quarantine("none"); }
     // This Store already owns the committed revision; it admits only advances.
     settle("ready");
