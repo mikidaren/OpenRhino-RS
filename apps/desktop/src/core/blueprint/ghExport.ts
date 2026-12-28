@@ -482,8 +482,6 @@ function lowerStockLofts(graph: BlueprintGraph): { graph: BlueprintGraph; modes:
     }
     if (!collect(root.from_node) || sections.length < 2) continue;
     const chordLength = loft.params.chord_length?.kind === "Bool" && loft.params.chord_length.value;
-    // The existing reader only accepts stock Normal for at most two sections.
-    if (chordLength && sections.length !== 2) continue;
     modes.set(loft.id, chordLength ? 0 : 5);
     for (const id of visited) collectors.add(id);
     sections.forEach((section, i) => projected.push({

@@ -84,15 +84,33 @@ describe("GHX native open Loft", () => {
     expect(zOrder(opened)).toEqual([["c0", 3], ["c1", 8]]);
   });
 
-  it("never replaces three-section chord-length with Uniform to make it reopen", () => {
+  it("roundtrips ordered three-section chord-length Loft as stock Normal, not Uniform", () => {
     const input = graph([
-      line("a", 3), line("b", 8), line("c", 13), node("sections", "list.collect_curves"),
-      node("loft", "nurbs.loft", { chord_length: bool(true) }),
-    ], [wire("a", "curve", "sections", "c0"), wire("b", "curve", "sections", "c1"),
+      line("c", 13), line("a", 3), line("b", 6), node("inner", "list.collect_curves"),
+      node("sections", "list.collect_curves"), node("loft", "nurbs.loft", { chord_length: bool(true) }),
+    ], [
+      wire("c", "curve", "sections", "c9"), wire("b", "curve", "inner", "c5"),
+      wire("inner", "curves", "sections", "list_a"), wire("a", "curve", "inner", "c0"),
+      wire("sections", "curves", "loft", "curves"),
+    ]);
+    const { xml } = exportBlueprintToGhx(input);
+    expect(xml).toContain(STOCK);
+    expect(xml).toContain('<item name="LoftType" type_name="gh_int32" type_code="3">0</item>');
+    expect(xml).not.toContain("TOMO3D list.collect_curves");
+    const { graph: opened, warnings } = parseGhxString(xml);
+    expect(warnings).toEqual([]);
+    expect(find(opened, "nurbs.loft").params.chord_length).toEqual(bool(true));
+    expect(zOrder(opened)).toEqual([["c0", 3], ["c1", 6], ["c2", 13]]);
+  });
+
+  it("does not turn a mixed unsupported section chain into a partial stock Normal", () => {
+    const input = graph([
+      line("a", 3), node("unknown", "curve.helix"), line("c", 13),
+      node("sections", "list.collect_curves"), node("loft", "nurbs.loft", { chord_length: bool(true) }),
+    ], [wire("a", "curve", "sections", "c0"), wire("unknown", "curve", "sections", "c1"),
       wire("c", "curve", "sections", "c2"), wire("sections", "curves", "loft", "curves")]);
     const { xml } = exportBlueprintToGhx(input);
     expect(xml).not.toContain(STOCK);
     expect(xml).toContain("TOMO3D nurbs.loft");
-    expect(input.nodes[4].params.chord_length).toEqual(bool(true));
   });
 });
