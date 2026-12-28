@@ -12,6 +12,9 @@ struct Scene {
 struct Atmosphere { balanceSun: vec4f, gradeFog: vec4f }
 @group(1) @binding(6) var<uniform> air: Atmosphere;
 @group(1) @binding(7) var finishSampler: sampler;
+struct EmissivePatch { centerArea: vec4f, normal: vec4f, power: vec4f }
+struct EmissiveSurfaces { info: vec4f, patches: array<EmissivePatch,24> }
+@group(1) @binding(8) var<uniform> emitters: EmissiveSurfaces;
 @group(2) @binding(0) var detailMaps: texture_2d_array<f32>;
 @group(2) @binding(1) var detailSampler: sampler;
 @group(2) @binding(2) var detailGains: texture_2d<u32>;
@@ -55,6 +58,38 @@ fn film(c:vec3f)->vec3f {
 fn cell(p:vec3f)->vec4f {
     let side=f32(textureDimensions(surfaces,0).x);
     return textureSampleLevel(surfaces,linearSampler,clamp(p/side,vec3f(0.005),vec3f(0.995)),0.0);
+}
+// Query the existing opaque surface cache between the receiver and emitter.
+fn emissiveVisibility(p:vec3f,n:vec3f,delta:vec3f)->f32 {
+    let span=length(delta);
+    if span<4.0 {return 1.0;}
+    let steps=clamp(ceil(span),1.0,48.0);
+    let direction=delta/span;
+    for(var i=1.0;i<steps;i+=1.0) {
+        let t=i*span/steps;
+        if t>1.5 && t<span-1.8 && cell(p+n*0.65+direction*t).a>0.46 {
+            return 0.0;
+        }
+    }
+    return 1.0;
+}
+fn emissiveLight(position:vec3f,p:vec3f,n:vec3f)->vec3f {
+    var incident=vec3f(0);
+    for(var i=0u;i<u32(emitters.info.x);i+=1u) {
+        let emitter=emitters.patches[i];
+        let delta=emitter.centerArea.xyz-position;
+        let distance2=dot(delta,delta);
+        if distance2<=0.0 {continue;}
+        let direction=delta*inverseSqrt(distance2);
+        let receiverCos=max(dot(n,direction),0.0);
+        let sourceCos=abs(dot(emitter.normal.xyz,direction));
+        let response=receiverCos*sourceCos/(3.14159265*distance2+emitter.centerArea.w);
+        let contribution=emitter.power.xyz*response;
+        if max(max(contribution.r,contribution.g),contribution.b)>0.0005 {
+            incident+=contribution*emissiveVisibility(p,n,delta*scene.field.w);
+        }
+    }
+    return incident;
 }
 fn surroundings(p:vec3f,n:vec3f)->vec4f {
     let axis=select(vec3f(0,0,1),vec3f(1,0,0),abs(n.z)>0.9);
@@ -162,7 +197,7 @@ fn illuminate(v:Vertex,front:bool)->vec4f {
     }
     let occlusion=clamp(nearby.a*1.45,0.0,0.68);
     let bounce=nearby.rgb*(0.28*scene.irradiance.rgb+0.12*sunlight);
-    let diffuse=base*(1-metal)*(ambient*(1.0-occlusion)+bounce+direct);
+    let diffuse=base*(1-metal)*(ambient*(1.0-occlusion)+bounce+direct+emissiveLight(v.pos,p,n));
     return vec4f(film(v.emission+diffuse+fresnel*(reflection*(1.0-occlusion)+spec*direct)),1.0);
 }
 

@@ -1,4 +1,5 @@
 mod detail;
+use super::emission;
 use super::field::{self, SIDE};
 use wasm_bindgen::prelude::*;
 use wgpu::{util::DeviceExt, *};
@@ -11,6 +12,7 @@ pub struct Renderer {
     queue: Queue,
     frame: Buffer,
     atmosphere: Buffer,
+    emitters: Buffer,
     detail: detail::Detail,
     view: Vec<BindGroup>,
     images: Vec<BindGroup>,
@@ -260,7 +262,14 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, webgpu: bool) -> Result<Re
         usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
+    let emitters = device.create_buffer(&BufferDescriptor {
+        label: Some("Emissive surface patches"),
+        size: (emission::FLOATS * 4) as u64,
+        usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
     let mut r = Renderer {
+        emitters,
         detail: detail::Detail::new(&device, &queue, [&opaque, &glass], &[]),
         atmosphere,
         field,
@@ -418,6 +427,10 @@ impl Renderer {
                         binding: 7,
                         resource: BindingResource::Sampler(&repeat),
                     });
+                    rows.push(BindGroupEntry {
+                        binding: 8,
+                        resource: self.emitters.as_entire_binding(),
+                    });
                 }
                 d.create_bind_group(&BindGroupDescriptor {
                     label: None,
@@ -442,6 +455,9 @@ impl Renderer {
                 }),
             )
         });
+        let emitters = emission::patches(vertices, emission);
+        self.queue
+            .write_buffer(&self.emitters, 0, bytemuck::cast_slice(&emitters));
         let field = field::build(&vertices[..solid as usize * 12]);
         self.queue
             .write_buffer(&self.frame, 256, bytemuck::cast_slice(&field.origin_scale));
