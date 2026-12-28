@@ -1,4 +1,4 @@
-import type { BlueprintGraph, NodeInstance, PinValue } from "../../types/blueprint";
+import type { BlueprintGraph, NodeInstance, PinValue, Wire } from "../../types/blueprint";
 
 export interface GhxExportResult {
   xml: string;
@@ -104,6 +104,13 @@ const PIPE_PORTS: StockPorts = {
   inputs: [["curve", "Curve", "C"], ["radius", "Radius", "R"], ["caps", "Caps", "E"]],
   outputs: [["geometry", "Pipe", "P"]],
 };
+
+const GH_LOFT = { name: "Loft", nickname: "Loft", guid: "a7a41d0a-2188-4f7a-82cc-1a2c4e4ec850" };
+const LOFT_PORTS: StockPorts = {
+  inputs: [["curves", "Curves", "C"], ["options", "Options", "O"]],
+  outputs: [["geometry", "Loft", "L"]],
+};
+type LoftMode = 0 | 5; // Rhino LoftType.Normal (chord length) or Uniform.
 
 // These operations have fixed A/B sockets in the stock GH_IO archives.
 const BINARY_ARITHMETIC = new Map([
@@ -329,12 +336,27 @@ function buildNumberParameterChunk(node: NodeInstance): string {
 
 const stockPortGuid = (node: string, kind: string, pin: string, direction: "input" | "output") => {
   const domain = kind === "math.make_vec3" || kind === "input.vec3" ? "stock-point"
-    : CURVE_PORTS.has(kind) || kind === "solid.pipe" ? "stock-curve" : isBinaryArithmetic(kind) ? "stock-arithmetic" : "stock-domain";
+    : CURVE_PORTS.has(kind) || kind === "solid.pipe" ? "stock-curve"
+    : kind === "nurbs.loft" ? "stock-loft" : isBinaryArithmetic(kind) ? "stock-arithmetic" : "stock-domain";
   return deterministicGuid(`${domain}:${node}:${direction}:${pin}`);
 };
 const numberText = (n: number) => Object.is(n, -0) ? "-0" : String(n);
 const countItem = (name: string, n: number) =>
   `<item name="${name}" type_name="gh_int32" type_code="3">${n}</item>`;
+const boolItem = (name: string, value: boolean) =>
+  `<item name="${name}" type_name="gh_bool" type_code="1">${value}</item>`;
+const doubleItem = (name: string, value: number) =>
+  `<item name="${name}" type_name="gh_double" type_code="6">${numberText(value)}</item>`;
+
+function loftOptions(mode: LoftMode): string {
+  const count = countItem("Count", 1);
+  const items = boolItem("Adjust", false) + boolItem("Closed", false) + countItem("LoftEnds", 0) +
+    countItem("LoftSimp", 0) + countItem("LoftType", mode) + countItem("Rebuild", 10) + doubleItem("Refit", 0.01);
+  return `<chunk name="PersistentData"><items count="1">${count}</items><chunks count="1">` +
+    `<chunk name="Branch" index="0"><items count="2">${stringItem("Path", "{0}")}${count}</items>` +
+    `<chunks count="1"><chunk name="Item" index="0"><items count="7">${items}</items></chunk></chunks>` +
+    `</chunk></chunks></chunk>`;
+}
 
 function stockPersistent(value: PinValue | undefined, pointItem: "vector" | "Coordinate", genericNumber = false): string {
   let item: string;
@@ -362,7 +384,7 @@ function stockPersistent(value: PinValue | undefined, pointItem: "vector" | "Coo
 
 function buildStockPort(
   node: NodeInstance, direction: "input" | "output", [pin, name, nickname]: StockPort,
-  index: number, sources: readonly string[], fallback?: PinValue,
+  index: number, sources: readonly string[], fallback?: PinValue, loftMode?: LoftMode,
 ): string {
   const fixed = (node.kind === "curve.circle" && pin === "normal") || (node.kind === "solid.pipe" && pin === "caps");
   const value = fixed ? fallback : node.params[pin] ?? fallback;
@@ -370,11 +392,15 @@ function buildStockPort(
   const floatPort = arithmetic || node.kind === "math.make_vec3" || node.kind === "input.vec3" ||
     (pin === "radius" && (node.kind === "curve.circle" || node.kind === "solid.pipe"));
   const numeric = floatPort && value?.kind === "Int" ? { kind: "Float" as const, value: value.value } : value;
-  const defaults = direction === "input" ? stockPersistent(numeric, pin === "normal" ? "vector" : "Coordinate", arithmetic) : "";
-  return `<chunk name="param_${direction}" index="${index}"><items count="${4 + sources.length}">` +
+  const options = loftMode !== undefined && pin === "options" ? loftOptions(loftMode) : "";
+  const defaults = direction === "input"
+    ? options || stockPersistent(numeric, pin === "normal" ? "vector" : "Coordinate", arithmetic) : "";
+  // An explicit TOMO3D collector is flat; stock Loft must not split it into GH branches.
+  const mapping = loftMode !== undefined && pin === "curves" ? countItem("DataMapping", 1) : "";
+  return `<chunk name="param_${direction}" index="${index}"><items count="${4 + sources.length + (mapping ? 1 : 0)}">` +
     guidItem("InstanceGuid", stockPortGuid(node.id, node.kind, pin, direction)) +
     stringItem("Name", name) + stringItem("NickName", nickname) +
-    countItem("SourceCount", sources.length) + sources.map((id, i) => guidItem("Source", id, i)).join("") +
+    countItem("SourceCount", sources.length) + sources.map((id, i) => guidItem("Source", id, i)).join("") + mapping +
     `</items>${defaults ? `<chunks count="1">${defaults}</chunks>` : ""}</chunk>`;
 }
 
@@ -405,6 +431,83 @@ function lowerLiteralDomains(graph: BlueprintGraph): BlueprintGraph {
     links.push({ id, from_node: id, from_pin: "domain", to_node: node.id, to_pin: "domain" });
   }
   return helpers.length ? { ...graph, nodes: [...graph.nodes, ...helpers], wires: [...graph.wires, ...links] } : graph;
+}
+
+const SECTION_PINS = ["list_a", "list_b", ...Array.from({ length: 12 }, (_, i) => `c${i}`)];
+
+function lowerStockLofts(graph: BlueprintGraph): { graph: BlueprintGraph; modes: Map<string, LoftMode> } {
+  const modes = new Map<string, LoftMode>();
+  const lofts = graph.nodes.filter(node => node.kind === "nurbs.loft");
+  if (!lofts.length) return { graph, modes };
+  const nodes = new Map(graph.nodes.map(node => [node.id, node]));
+  const inputs = new Map<string, Wire[]>();
+  for (const edge of graph.wires) {
+    const incoming = inputs.get(edge.to_node) ?? [];
+    incoming.push(edge);
+    inputs.set(edge.to_node, incoming);
+  }
+
+  const projected: Wire[] = [];
+  const collectors = new Set<string>();
+  for (const loft of lofts) {
+    const incoming = inputs.get(loft.id) ?? [];
+    const root = incoming[0];
+    if (incoming.length !== 1 || root.to_pin !== "curves" || root.from_pin !== "curves" ||
+        (loft.params.polyline4_v1?.kind === "Bool" && loft.params.polyline4_v1.value)) continue;
+
+    // Same section order as the native B-Rep resolver: list_a, list_b, c0..c11.
+    const visited = new Set<string>();
+    const sections: Wire[] = [];
+    const leaves = new Set<string>();
+    function collect(id: string): boolean {
+      if (nodes.get(id)?.kind !== "list.collect_curves" || visited.has(id)) return false;
+      visited.add(id);
+      const inbound = inputs.get(id) ?? [];
+      const slots = new Map(inbound.map(wire => [wire.to_pin, wire]));
+      if (slots.size !== inbound.length || [...slots.keys()].some(pin => !SECTION_PINS.includes(pin))) return false;
+      for (const [i, pin] of SECTION_PINS.entries()) {
+        const wire = slots.get(pin);
+        if (!wire) continue;
+        if (i < 2) {
+          if (wire.from_pin !== "curves" || !collect(wire.from_node)) return false;
+        } else {
+          // Do not lower to sampled or unresolved GH curves.
+          if (wire.from_pin !== "curve" || nodes.get(wire.from_node)?.kind !== "curve.line" ||
+              leaves.has(wire.from_node)) return false;
+          leaves.add(wire.from_node);
+          sections.push(wire);
+        }
+      }
+      return true;
+    }
+    if (!collect(root.from_node) || sections.length < 2) continue;
+    const chordLength = loft.params.chord_length?.kind === "Bool" && loft.params.chord_length.value;
+    // The existing reader only accepts stock Normal for at most two sections.
+    if (chordLength && sections.length !== 2) continue;
+    modes.set(loft.id, chordLength ? 0 : 5);
+    for (const id of visited) collectors.add(id);
+    sections.forEach((section, i) => projected.push({
+      id: `ghx-loft:${loft.id}:${i}`, from_node: section.from_node, from_pin: section.from_pin,
+      to_node: loft.id, to_pin: "curves",
+    }));
+  }
+  if (!modes.size) return { graph, modes };
+
+  // Other consumers still own their collector and any nested dependencies.
+  // Prune only obsolete, export-private helpers; import recreates ordered collectors.
+  const wires = graph.wires.filter(wire => !modes.has(wire.to_node));
+  const retained = new Set(wires.filter(wire => collectors.has(wire.from_node) && !collectors.has(wire.to_node))
+    .map(wire => wire.from_node));
+  for (const id of retained) {
+    for (const wire of inputs.get(id) ?? [])
+      if (collectors.has(wire.from_node)) retained.add(wire.from_node);
+  }
+  const keep = (id: string) => !collectors.has(id) || retained.has(id);
+  return {
+    graph: { ...graph, nodes: graph.nodes.filter(node => keep(node.id)),
+      wires: [...wires.filter(wire => keep(wire.from_node) && keep(wire.to_node)), ...projected] },
+    modes,
+  };
 }
 
 const pointValue = (x: number, y: number, z: number): PinValue => ({ kind: "Vec3", value: { x, y, z } });
@@ -468,18 +571,26 @@ function buildGeometryLiteralItems(node: NodeInstance): string[] {
 
 function buildNodeChunk(
   node: NodeInstance, index: number, wires: BlueprintGraph["wires"], sourceGuid: (wire: BlueprintGraph["wires"][number]) => string,
-  point: PointExport | undefined,
+  point: PointExport | undefined, loftMode: LoftMode | undefined,
 ): string {
   const literals = buildGeometryLiteralItems(node);
+  if (loftMode !== undefined) {
+    // TOMO3D readback preserves the exact parameterization and display settings.
+    literals.push(boolItem("chord_length", loftMode === 0));
+    for (const key of ["u_steps", "v_steps", "u_samples", "v_samples"]) {
+      const value = node.params[key];
+      if (value?.kind === "Int") literals.push(doubleItem(key, value.value));
+    }
+  }
   const instanceGuid = deterministicGuid(`node:${node.id}`);
   const [x, y] = node.position;
   const outgoing = wires.filter((wire) => wire.from_node === node.id);
   const incoming = wires.filter((wire) => wire.to_node === node.id);
   const unit = point?.unit;
   const slider = isSliderParameter(node.kind) ? sliderState(node) : undefined;
-  const component = unit ?? (point && !point.unresolved && !point.standalone
+  const component = loftMode !== undefined ? GH_LOFT : unit ?? (point && !point.unresolved && !point.standalone
     ? CONSTRUCT_POINT : componentFor(point?.unresolved ? "gh.unmapped" : node.kind));
-  const stock: StockPorts | undefined = unit
+  const stock: StockPorts | undefined = loftMode !== undefined ? LOFT_PORTS : unit
     ? { inputs: [[unit.axis, "Factor", "F"]], outputs: [["vec", "Unit vector", "V"]] }
     : point ? point.unresolved || point.standalone ? undefined : POINT_PORTS : stockPortsFor(node.kind);
 
@@ -508,7 +619,7 @@ function buildNodeChunk(
           : node.kind === "math.mul" || (node.kind === "math.div" && port[0] === "b") ? 1 : 0 }
         : undefined;
       chunks.push(buildStockPort(node, "input", port, i, sources,
-        CURVE_DEFAULTS[node.kind]?.[port[0]] ?? arithmeticDefault ?? fallback));
+        CURVE_DEFAULTS[node.kind]?.[port[0]] ?? arithmeticDefault ?? fallback, loftMode));
     });
     // These stock components have no counterpart to the TOMO3D resolution input.
     if (node.kind === "curve.circle" || node.kind === "solid.pipe") {
@@ -528,7 +639,7 @@ function buildNodeChunk(
     );
   });
 
-  const nickname = slider || (stock && !unit && stock !== PIPE_PORTS && stock !== POWER_PORTS && !CURVE_PORTS.has(node.kind))
+  const nickname = slider || (stock && !unit && stock !== PIPE_PORTS && stock !== POWER_PORTS && stock !== LOFT_PORTS && !CURVE_PORTS.has(node.kind))
     ? node.label || component.nickname : component.nickname;
   return (
     `<chunk name="Object" index="${index}">` +
@@ -552,7 +663,8 @@ export function exportBlueprintToGhx(
   // Keep the legacy GUID seed for unnamed graphs across the display-name change.
   const documentName = options.title || graph.name;
   const title = documentName || "tomo3d_blueprint";
-  graph = lowerLiteralDomains(graph);
+  const lofts = lowerStockLofts(lowerLiteralDomains(graph));
+  graph = lofts.graph;
   const kinds = new Map(graph.nodes.map(node => [node.id, node.kind]));
   const pointInputs = new Map<string, Set<string>>();
   for (const wire of graph.wires) {
@@ -568,14 +680,16 @@ export function exportBlueprintToGhx(
     const kind = kinds.get(wire.from_node) ?? "";
     const point = points.get(wire.from_node);
     if (isNumberParameter(kind) || isSliderParameter(kind) || point?.standalone) return deterministicGuid(`node:${wire.from_node}`);
-    const ports = point ? point.unresolved ? undefined : POINT_PORTS : stockPortsFor(kind);
+    const ports = lofts.modes.has(wire.from_node) ? LOFT_PORTS
+      : point ? point.unresolved ? undefined : POINT_PORTS : stockPortsFor(kind);
     if (ports?.outputs.some(port => port[0] === wire.from_pin))
       return stockPortGuid(wire.from_node, kind, wire.from_pin, "output");
     return paramGuid(wire.id, "out");
   };
-  const nodeChunks = graph.nodes.map((node, index) => buildNodeChunk(node, index, graph.wires, sourceGuid, points.get(node.id)));
+  const nodeChunks = graph.nodes.map((node, index) =>
+    buildNodeChunk(node, index, graph.wires, sourceGuid, points.get(node.id), lofts.modes.get(node.id)));
   const mappedCount = graph.nodes.filter(node =>
-    TOMO3D_TO_GH_COMPONENT[node.kind] !== undefined && !points.get(node.id)?.unresolved).length;
+    lofts.modes.has(node.id) || (TOMO3D_TO_GH_COMPONENT[node.kind] !== undefined && !points.get(node.id)?.unresolved)).length;
 
   const documentHeader =
     `<chunk name="DocumentHeader"><items count="2">` +
@@ -655,6 +769,9 @@ export function ghxCurveNotice(graph: BlueprintGraph, zh: boolean): string | nul
   if (graph.nodes.some(node => node.kind === "solid.pipe")) notices.push(zh
     ? "TOMO3D 可重读平盖管道的半径及受支持的活动连线。未验证 Rhino/Grasshopper 原生兼容性；请保留 .orbp。"
     : "TOMO3D can reopen flat-capped Pipe radii and supported live wires. Rhino/Grasshopper compatibility has not been verified. Keep an .orbp.");
+  if (graph.nodes.some(node => node.kind === "nurbs.loft")) notices.push(zh
+    ? "GHX 可重读由按序直线截面组成的均匀放样，以及两截面的弦长放样。其它放样变体和完整蓝图请保留 .orbp；未验证外部 Rhino/Grasshopper 原生兼容性。"
+    : "TOMO3D can reopen uniform Loft from ordered line sections and two-section chord-length Loft. Keep an .orbp for other variants and the full graph; Rhino/Grasshopper compatibility has not been verified.");
   if (graph.nodes.some(node => node.kind === "input.vec3")) notices.push(zh
     ? "TOMO3D 可重读 Point 的标量坐标；接线的坐标改用 Construct Point 插口保存。未验证外部 Rhino/Grasshopper 兼容性；请保留 .orbp。"
     : "TOMO3D can reopen scalar Point coordinates; wired coordinates use Construct Point sockets. External Rhino/Grasshopper compatibility has not been verified. Keep an .orbp.");
