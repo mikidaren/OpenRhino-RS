@@ -33,7 +33,8 @@ export function mountNativeBatchGhostV2(parent:THREE.Group,ghost:NativeBatchGhos
     };
   };
   if(ghost.graph){
-    graphDisplay=nativeDocumentDisplayV2(ghost.graph,surface,wire);
+    // Staged translucent roots retain their own draw order and paint witnesses.
+    graphDisplay=nativeDocumentDisplayV2(ghost.graph,surface,wire,"shaded",undefined,false);
     if(!graphDisplay.complete){dispose();return;}
     graphDisplay.root.traverse(o=>{o.raycast=()=>{};if(o instanceof THREE.Mesh||o instanceof THREE.Line||o instanceof THREE.Points){prepare(o);for(const material of Array.isArray(o.material)?o.material:[o.material]){if("color" in material&&material.color instanceof THREE.Color)material.color.setHex(o instanceof THREE.Mesh?0x1e90ff:0x8ff6ff);material.transparent=true;material.opacity=.68;material.depthWrite=false;}}});
     graphDisplay.setClipping(planes??[]);root.add(graphDisplay.root);

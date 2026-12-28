@@ -51,7 +51,8 @@ export function Presentation({
         stop();
         report(e.message);
       };
-      worker.postMessage({ url, params, vertices, width: w, height, far, labels: studio.scene.labels });
+      const mask = studio.guideMask();
+      worker.postMessage({ mask, url, params, vertices, width: w, height, far, labels: studio.scene.labels });
     } catch (e) {
       stop();
       report(String(e));

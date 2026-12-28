@@ -110,6 +110,18 @@ impl KernelSessionV2 {
                     )
                 })
             }
+            CutPlanarWallOpeningsMm { body, entry_face, exit_face, openings } => {
+                valid_id(&entry_face.0, "entry face")?;
+                valid_id(&exit_face.0, "exit face")?;
+                for opening in &openings {
+                    valid_id(&opening.new_outer_rim.0, "opening rim")?;
+                }
+                self.edit_protected_body(body, |b| {
+                    super::super::fillet::planar_wall_opening::cut_planar_wall_openings_mm(
+                        b, &entry_face, &exit_face, &openings, GEOMETRY_TOLERANCE,
+                    )
+                })
+            }
             MovePlanarWallOpeningMm { body, entry_face, exit_face, outer_rim, displacement_mm } => {
                 valid_id(&entry_face.0, "entry face")?;
                 valid_id(&exit_face.0, "exit face")?;

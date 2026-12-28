@@ -27,12 +27,29 @@ struct Vertex {
     @location(4) @interpolate(flat) layer: f32,
     @location(5) uv: vec2f,
     @location(6) @interpolate(flat) emission: vec3f,
+    @location(7) @interpolate(flat) uvWrap: vec3f,
+    @location(8) factor: f32,
 }
-@vertex fn depth(@location(0) p: vec3f) -> @builtin(position) vec4f {
-    return scene.light*vec4f(p,1.0);
+struct ShadowVertex {
+    @builtin(position) clip: vec4f,
+    @location(0) @interpolate(flat) layer: f32,
+    @location(1) uv: vec2f,
+    @location(2) @interpolate(flat) mask: vec3f,
+    @location(3) factor: f32,
 }
-@vertex fn model(@location(0) p: vec3f,@location(1) n: vec3f,@location(2) c: vec4f,@location(3) f: vec2f,@location(4) tile:vec3f,@location(5) emission:vec3f)-> Vertex {
-    return Vertex(scene.vp*vec4f(p,1.0),p,n,c,f,tile.x,tile.yz,emission);
+@vertex fn depth(@location(0) p: vec3f, @location(4) tile:vec3f, @location(6) mask:vec4f) -> ShadowVertex {
+    return ShadowVertex(scene.light*vec4f(p,1.0),tile.x,tile.yz,mask.xyz,mask.w);
+}
+fn assetTexel(layer:f32, coord:vec2f, wrap:vec2f)->vec4f {
+    if layer>=0.0 {return vec4f(1.0);}
+    let uv=vec2f(assetUV(coord.x,wrap.x),assetUV(coord.y,wrap.y));
+    return textureSampleLevel(finishes,finishSampler,uv,i32(scene.presentation.y-layer)-1,0.0);
+}
+@fragment fn depthMask(v:ShadowVertex) {
+    if v.mask.z>0.0 && assetTexel(v.layer,v.uv,v.mask.xy).a*v.factor<v.mask.z {discard;}
+}
+@vertex fn model(@location(0) p: vec3f,@location(1) n: vec3f,@location(2) c: vec4f,@location(3) f: vec2f,@location(4) tile:vec3f,@location(5) emission:vec3f,@location(6) uvWrap:vec4f)-> Vertex {
+    return Vertex(scene.vp*vec4f(p,1.0),p,n,c,f,tile.x,tile.yz,emission,uvWrap.xyz,uvWrap.w);
 }
 @vertex fn sky(@builtin(vertex_index) i:u32)-> @builtin(position) vec4f {
     return vec4f(f32(i&1u)*4-1.0,f32(i>>1u)*4-1.0,1.0,1.0);
@@ -41,6 +58,12 @@ fn hdri(d: vec3f)->vec3f {
     let uv=vec2f(0.5+atan2(d.y,d.x)/6.2831853,0.5-asin(clamp(d.z,-1.0,1.0))/3.14159265);
     let e=textureSampleLevel(env,linearSampler,uv,0.0).rgb;
     return 8*e*e;
+}
+fn assetUV(u: f32, mode: f32)->f32 {
+    let halfTexel=0.5/f32(textureDimensions(finishes).x);
+    if mode==1.0 {return clamp(u,halfTexel,1.0-halfTexel);}
+    if mode==2.0 {return clamp(1.0-abs(fract(u*0.5)*2.0-1.0),halfTexel,1.0-halfTexel);}
+    return u;
 }
 fn film(c:vec3f)->vec3f {
     let x=max(c*scene.eye.w*air.balanceSun.rgb,vec3f(0.0));
@@ -179,6 +202,8 @@ fn illuminate(v:Vertex,front:bool)->vec4f {
     let dy=dpdy(v.pos);
     let du=dpdx(v.uv);
     let dv=dpdy(v.uv);
+    let texel=assetTexel(v.layer,v.uv,v.uvWrap.xy);
+    if texel.a*v.factor<v.uvWrap.z {discard;}
     if !clay && v.base.a>=0.999 && v.layer>0.0 && v.layer<=f32(textureDimensions(detailGains).x) {
         let slot=i32(v.layer)-1;
         let gain=vec3f(textureLoad(detailGains,vec2i(slot,0),0).xyz)*0.01;
@@ -204,12 +229,14 @@ fn illuminate(v:Vertex,front:bool)->vec4f {
     let st=uv.xy*vec2f(0.5,-0.5)+0.5;
     let biasDepth=uv.z-0.00015;
     let d=0.65/2048.0;
-    let visibility=0.25*(textureSampleCompare(shadow,pcf,st+vec2f(d,d),biasDepth)+textureSampleCompare(shadow,pcf,st+vec2f(-d,d),biasDepth)+textureSampleCompare(shadow,pcf,st+vec2f(d,-d),biasDepth)+textureSampleCompare(shadow,pcf,st-vec2f(d,d),biasDepth));
+    let visibility=0.25*(textureSampleCompareLevel(shadow,pcf,st+vec2f(d,d),biasDepth)+textureSampleCompareLevel(shadow,pcf,st+vec2f(-d,d),biasDepth)+textureSampleCompareLevel(shadow,pcf,st+vec2f(d,-d),biasDepth)+textureSampleCompareLevel(shadow,pcf,st-vec2f(d,d),biasDepth));
     let daylight=smoothstep(0.06,0.67,l.z);
     let sunlight=air.balanceSun.w*mix(vec3f(1.48,0.73,0.34),vec3f(1.32,1.25,1.16),daylight);
     let direct=sunlight*nl*visibility;
     var base=v.base.rgb;
-    if clay {base=vec3f(0.76);} else if v.layer>0.0 {
+    if clay {base=vec3f(0.76);} else if v.layer<0.0 {
+        base*=texel.rgb;
+    } else if v.layer>0.0 {
         base*=textureSampleLevel(finishes,finishSampler,v.uv*vec2f(1,-1),i32(v.layer)-1,0.0).rgb;
     }
     let metal=select(v.finish.x,0.0,clay);

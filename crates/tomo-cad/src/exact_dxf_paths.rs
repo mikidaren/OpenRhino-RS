@@ -7,6 +7,9 @@ pub struct ExactDxfPath {
     /// DXF group 92 for a HATCH loop (including external/outermost bits).
     pub hatch_flags: Option<usize>,
     pub closed: bool,
+    /// DXF group 42 on the terminal vertex of an open LWPOLYLINE. There
+    /// is no following segment, so this authored value has no curve effect.
+    pub unused_open_terminal_bulge: Option<f64>,
     pub segments: Vec<ExactDxfCurve>,
 }
 
@@ -162,9 +165,19 @@ fn path_from_vertices(
     frame: Basis,
     flags: Option<usize>,
 ) -> R<ExactDxfPath> {
+    let mut v = v;
+    // A bulge always describes this vertex to the next. Open paths have
+    // no last-to-first segment; keep the authored value as evidence only.
+    let unused_open_terminal_bulge = if !closed {
+        v.last_mut().and_then(|last| {
+            let authored = last.b;
+            last.b = 0.;
+            (authored != 0.).then_some(authored)
+        })
+    } else { None };
     let v = simplify(v, frame.scale, closed)?;
-    if v.len() < 2 || (!closed && v.last().is_some_and(|p| p.b != 0.)) {
-        return Err(bad("invalid polyline endpoints or terminal bulge"));
+    if v.len() < 2 {
+        return Err(bad("invalid polyline endpoints"));
     }
     if closed && v.len() == 2 && v[0].b == -v[1].b {
         return Err(bad("closed polyline retraces a single span"));
@@ -175,6 +188,7 @@ fn path_from_vertices(
     Ok(ExactDxfPath {
         hatch_flags: flags,
         closed,
+        unused_open_terminal_bulge,
         segments,
     })
 }
@@ -235,6 +249,81 @@ fn lw(f: &[Field], scale: f64) -> R<ExactDxfPath> {
         Basis::new(f, scale, opt(f, 38, 0.)?)?,
         None,
     )
+}
+
+/// Authored OCS vertex evidence: widths and bulge apply from this vertex to
+/// the next. A terminal open vertex has no outgoing span.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct RawWidePolylineVertex {
+    pub source_xy: [f64; 2],
+    pub source_start_width: Option<f64>,
+    pub source_end_width: Option<f64>,
+    pub source_bulge: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct RawWidePolyline {
+    pub vertices: Vec<RawWidePolylineVertex>,
+    pub closed: bool,
+    pub source_constant_width: Option<f64>,
+    pub source_elevation: f64,
+    pub source_normal: [f64; 3],
+}
+
+/// Native source-only centreline; never call this from strict exact import.
+/// Keep raw widths in source OCS rather than pretending that a non-uniform
+/// INSERT transform leaves them as physical world widths.
+pub(super) fn wide_polyline_source(f: &[Field], scale: f64) -> R<(RawWidePolyline, ExactDxfPath)> {
+    let width = |value: &str, code: i32| -> R<f64> {
+        let value = number(value, code)?;
+        if value < 0. {
+            return Err(ExactCurveError::InvalidGroup(code));
+        }
+        Ok(value)
+    };
+    let constant = scalar(f,43)?.map(|s| width(s,43)).transpose()?;
+    let mut vertices: Vec<RawWidePolylineVertex> = Vec::new();
+    for (code, value) in f {
+        match *code {
+            10 => vertices.push(RawWidePolylineVertex {
+                source_xy: [number(value,10)?,0.], source_start_width: None,
+                source_end_width: None, source_bulge: None,
+            }),
+            20 => vertices.last_mut().ok_or(ExactCurveError::InvalidGroup(20))?.source_xy[1]=number(value,20)?,
+            40 | 41 | 42 => {
+                let v=vertices.last_mut().ok_or(ExactCurveError::InvalidGroup(*code))?;
+                let field=match *code {
+                    40 => &mut v.source_start_width,
+                    41 => &mut v.source_end_width,
+                    _ => &mut v.source_bulge,
+                };
+                if field.is_some() {
+                    return Err(ExactCurveError::InvalidGroup(*code));
+                }
+                *field=Some(if *code==42 {number(value,*code)?} else {width(value,*code)?});
+            }
+            _=>{}
+        }
+    }
+    let without_width=f.iter().filter(|p| !matches!(p.0,40|41|43)).cloned().collect::<Vec<_>>();
+    // The very same strict path implementation validates points, bulges, OCS,
+    // ordering and open/closed topology. Only width is excluded from this
+    // explicitly non-boundary centreline projection.
+    let path=lw(&without_width,scale)?;
+    Ok((RawWidePolyline{
+        vertices, closed:path.closed, source_constant_width:constant,
+        source_elevation:opt(f,38,0.)?,
+        source_normal:[opt(f,210,0.)?,opt(f,220,0.)?,opt(f,230,1.)?],
+    },path))
+}
+
+/// Simple legacy 2D POLYLINE: the parent plane elevation is authoritative,
+/// while its physically ordered VERTEX records supply planar coordinates.
+pub(super) fn legacy_2d_path(
+    f:&[Field], vertices:&[([f64;3],f64)], scale:f64, closed:bool,
+)->R<ExactDxfPath>{
+    let vertices=vertices.iter().map(|(p,b)|Vertex{x:p[0],y:p[1],b:*b}).collect();
+    path_from_vertices(vertices,closed,Basis::new(f,scale,opt(f,30,0.)?)?,None)
 }
 
 struct Cursor<'a> {
@@ -577,6 +666,7 @@ fn hatch(f: &[Field], scale: f64) -> R<Vec<ExactDxfPath>> {
             ExactDxfPath {
                 hatch_flags: Some(flags),
                 closed: true,
+                unused_open_terminal_bulge: None,
                 segments,
             }
         };
@@ -605,6 +695,68 @@ fn hatch(f: &[Field], scale: f64) -> R<Vec<ExactDxfPath>> {
     }
     Ok(out)
 }
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct RawHatchLineEdge {
+    pub source_start_xy:[f64;2],
+    pub source_end_xy:[f64;2],
+}
+pub(super) struct HatchLineSourcePath {
+    pub raw_edges:Vec<RawHatchLineEdge>,
+    pub flags:usize,
+    pub source_gap_lengths:Vec<f64>,
+    pub zero_length_edge_count:usize,
+    pub nominal_start_vertex_signed_area_source_units2:f64,
+    pub segments:Vec<ExactDxfCurve>,
+}
+/// Read only authored line-edge HATCH loops. Zero spans are retained as
+/// source observations but do not generate lines. Gaps are never stitched.
+pub(super) fn hatch_line_source_paths(f:&[Field],scale:f64)->R<Vec<HatchLineSourcePath>> {
+    let boundary=f.iter().position(|p|p.0==91).ok_or(ExactCurveError::MissingGroup(91))?;
+    let h=&f[..boundary];
+    if opt(h,10,0.)?!=0. || opt(h,20,0.)?!=0. {return Err(bad("invalid HATCH elevation point"));}
+    let frame=Basis::new(h,scale,opt(h,30,0.)?)?;
+    let mut c=Cursor{f,i:boundary};
+    let count=cap(c.n(91)?)?;
+    if count==0 {return Err(bad("empty HATCH"));}
+    let mut out=Vec::new();
+    for _ in 0..count {
+        let flags=c.n(92)?;
+        if flags&!31!=0 || flags&2!=0 {return Err(ExactCurveError::Unsupported("non-line-edge HATCH source path"));}
+        let n=cap(c.n(93)?)?;
+        if n==0 {return Err(bad("empty HATCH edge loop"));}
+        let mut raw_edges=Vec::with_capacity(n);
+        let mut segments=Vec::new();
+        for _ in 0..n {
+            if c.n(72)?!=1 {return Err(ExactCurveError::Unsupported("nonlinear HATCH source edge"));}
+            let (x,y)=c.xy(10)?;
+            let (u,v)=c.xy(11)?;
+            raw_edges.push(RawHatchLineEdge{source_start_xy:[x,y],source_end_xy:[u,v]});
+            if [x,y]!=[u,v] {segments.push(segment(frame.point(x,y)?,frame.point(u,v)?)?);}
+        }
+        let nonzero=raw_edges.iter().filter(|e|e.source_start_xy!=e.source_end_xy).collect::<Vec<_>>();
+        let zero_length_edge_count=raw_edges.len()-nonzero.len();
+        let source_gap_lengths=nonzero.iter().zip(nonzero.iter().cycle().skip(1)).map(|(a,b)|{
+            (a.source_end_xy[0]-b.source_start_xy[0]).hypot(a.source_end_xy[1]-b.source_start_xy[1])
+        }).collect::<Vec<_>>();
+        let area=if nonzero.len()<3 {0.} else {
+            let [x,y]=nonzero[0].source_start_xy;
+            nonzero[1..].windows(2).map(|p|{
+                let [a,b]=p[0].source_start_xy;let [u,v]=p[1].source_start_xy;
+                (a-x)*(v-y)-(b-y)*(u-x)
+            }).sum::<f64>()/2.
+        };
+        if !area.is_finite() || source_gap_lengths.iter().any(|v|!v.is_finite()) {return Err(bad("nonfinite HATCH source observations"));}
+        let refs=cap(c.n(97)?)?;
+        for _ in 0..refs{
+            let handle=c.take(330)?;
+            if handle.is_empty() || !handle.bytes().all(|b|b.is_ascii_hexdigit()){return Err(ExactCurveError::InvalidGroup(330));}
+        }
+        out.push(HatchLineSourcePath{raw_edges,flags,source_gap_lengths,zero_length_edge_count,nominal_start_vertex_signed_area_source_units2:area,segments});
+    }
+    if c.f[c.i..].iter().any(|p|matches!(p.0,91|92|93|97|330)){return Err(bad("undeclared HATCH boundary data"));}
+    if c.peek().is_some_and(|k|!matches!(k,75|76|52|41|77|78|47|98|450|1001..=1071)){return Err(bad("unexpected data after HATCH boundaries"));}
+    Ok(out)
+}
 /// Parse authored geometry before preview tessellation. Paths preserve source order,
 /// HATCH loop partition and group 92 flags; no region/fill is inferred.
 pub fn read_exact_dxf_paths(
@@ -631,9 +783,45 @@ pub fn read_exact_dxf_paths(
             vec![ExactDxfPath {
                 hatch_flags: None,
                 closed,
+                unused_open_terminal_bulge: None,
                 segments: vec![c],
             }]
         }
     };
     Ok(Some(p))
+}
+
+#[cfg(test)]
+mod terminal_bulge_tests {
+    use super::*;
+    fn fields(closed: bool, tail: &str) -> Vec<Field> {
+        [(90,"3"), (70, if closed {"1"} else {"0"}),
+            (10,"0"),(20,"0"),(42,"0.5"),(10,"4"),(20,"0"),
+            (10,"4"),(20,"3"),(42,tail)].into_iter()
+            .map(|(k,v)|(k,v.to_owned())).collect()
+    }
+
+    #[test]
+    fn open_terminal_bulge_is_evidence_only_and_never_a_closing_arc() {
+        let zero=read_exact_dxf_paths("LWPOLYLINE",&fields(false,"0"),1.).unwrap().unwrap().remove(0);
+        let open=read_exact_dxf_paths("LWPOLYLINE",&fields(false,"0.75"),1.).unwrap().unwrap().remove(0);
+        assert_eq!(open.unused_open_terminal_bulge,Some(0.75));
+        assert_eq!(open.segments,zero.segments);
+        assert_eq!(open.segments.len(),2);
+        assert!(!open.closed);
+        let closed=read_exact_dxf_paths("LWPOLYLINE",&fields(true,"0.75"),1.).unwrap().unwrap().remove(0);
+        assert_eq!(closed.unused_open_terminal_bulge,None);
+        assert_eq!(closed.segments.len(),3);
+        assert!(matches!(closed.segments[2].curve,Curve3D::Arc{..}));
+        assert!(read_exact_dxf_paths("LWPOLYLINE",&fields(false,"NaN"),1.).is_err());
+    }
+
+    #[test]
+    fn accepted_source_row_reports_unused_terminal_bulge() {
+        let input="0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n5\n1\n8\n0\n90\n3\n70\n0\n10\n0\n20\n0\n42\n0.5\n10\n4\n20\n0\n10\n4\n20\n3\n42\n0.75\n0\nENDSEC\n0\nEOF\n";
+        let report=super::super::exact_dxf_profile::inspect_exact_dxf_geometry(input.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).unwrap();
+        assert_eq!(report.source_records[0].disposition,"accepted");
+        assert_eq!(report.source_records[0].unused_open_terminal_bulge,Some(0.75));
+        assert_eq!(report.curves.len(),2);
+    }
 }

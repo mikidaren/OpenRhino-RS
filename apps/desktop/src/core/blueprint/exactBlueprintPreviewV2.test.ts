@@ -4,7 +4,7 @@ import {createExactBlueprintEvaluatorV2} from "./exactBlueprintBackendV2";
 import {serializeStandaloneBlueprint} from "./standaloneBlueprintFile";
 import {prepareExactBlueprintBakeV2,resolveExactBlueprintBakeTargetV2} from "./exactBlueprintBakeV2";
 import {deserializeTomo3DProject,serializeTomo3DProjectStrict} from "../projectIO";
-import {exactBlueprintPreviewRequestV2 as prepare,readExactBlueprintPreviewV2 as read} from "./exactBlueprintPreviewV2";
+import {exactBlueprintPreviewRequestV2 as prepare,readExactBlueprintPreviewResultV2 as readResult,readExactBlueprintPreviewV2 as read} from "./exactBlueprintPreviewV2";
 const graph={nodes:[{id:"source",kind:"box"},{id:"split",kind:"split"},{id:"sink",kind:"output.viewport"}],
   wires:[{from_node:"source",from_pin:"geometry",to_node:"split",to_pin:"a"},
     {from_node:"split",from_pin:"inside",to_node:"sink",to_pin:"geometry"}]};
@@ -159,4 +159,19 @@ it("keeps a visible unresolved source wired into an actual output diagnosed afte
   expect(result).toMatchObject({exactBlueprint:{complete:false,pins:[]},meshes:[],curves:[],
     diagnostics:[{severity:"error",message:expect.stringMatching(/No visible exact Blueprint body outputs/)}]});
   expect(evaluate).not.toHaveBeenCalled();
+});
+
+it("accounts for every requested output in a partial response without silent drops",()=>{
+  const p=plan();if(!p.ok)throw Error("not planned");
+  const [first,second]=p.value.outputs.map(pin=>({entityId:pin.body,display:1}));
+  const diag={node:p.value.outputs[1].node,port:p.value.outputs[1].port,body:p.value.outputs[1].body,message:"cyclic"};
+  const partial=(views:unknown[],diagnostics:unknown)=>JSON.stringify({ok:true,partial:true,views,diagnostics});
+  expect(readResult(partial([first],[diag]),p.value,project).ok).toBe(true);
+  expect(readResult(partial([first,second],[]),p.value,project).ok).toBe(false);
+  expect(readResult(partial([first],[diag,diag]),p.value,project).ok).toBe(false);
+  expect(readResult(partial([first],[{...diag,body:"foreign"}]),p.value,project).ok).toBe(false);
+  expect(readResult(partial([first],[{...diag,node:"other"}]),p.value,project).ok).toBe(false);
+  expect(readResult(partial([first],[]),p.value,project).ok).toBe(false);
+  expect(readResult(partial([first],undefined),p.value,project).ok).toBe(false);
+  expect(readResult(JSON.stringify({ok:true,views:[first,second]}),p.value,project).ok).toBe(true);
 });

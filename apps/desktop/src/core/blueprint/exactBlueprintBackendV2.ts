@@ -1,6 +1,6 @@
 import type {BlueprintGraph,EvaluationResult,TriMeshData} from "../../types/blueprint";
 import {projectKernelBodyDisplayV2,type KernelRenderCacheV2} from "../../app/kernelReadProjectionV2";
-import {exactBlueprintPreviewRequestV2,readExactBlueprintPreviewV2} from "./exactBlueprintPreviewV2";
+import {exactBlueprintPreviewRequestV2,readExactBlueprintPreviewResultV2} from "./exactBlueprintPreviewV2";
 
 type Ports=Readonly<{catalog():Promise<string>;evaluate(input:string):Promise<string>}>;
 type Tuple=readonly [number,number,number];
@@ -68,24 +68,33 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
       }
       const graphSnapshot=JSON.stringify(request.graph);
       const views:Array<Readonly<{node:string;port:string;display:KernelRenderCacheV2}>>=[];
+      const diagnostics:EvaluationResult["diagnostics"]=[];
+      const failedPins:Array<Readonly<{node:string;port:string;status:"failed"}>>=[];
       let positions=0;
       for(let offset=0;offset<request.outputs.length;offset+=nativePreviewBatchSize){
         const batch={...request,outputs:request.outputs.slice(offset,offset+nativePreviewBatchSize)};
         const input=`{"graph":${graphSnapshot},"outputs":${JSON.stringify(batch.outputs)},"chordTolerance":${batch.chordTolerance}}`;
-        const result=readExactBlueprintPreviewV2(await ports.evaluate(input),batch,projectKernelBodyDisplayV2);
+        const result=readExactBlueprintPreviewResultV2(await ports.evaluate(input),batch,projectKernelBodyDisplayV2);
         if(!result.ok)return blank(start,[{severity:"error",message:result.error.message}]);
-        for(const row of result.value){
+        for(const row of result.value.items){
           positions+=row.display.positions.length;
           if(positions>previewPositionBudget)
             return blank(start,[{severity:"error",message:"Exact Blueprint preview exceeds its display budget."}]);
           views.push(row);
         }
+        for(const d of result.value.diagnostics){
+          diagnostics.push({node_id:d.node,severity:"error",message:d.message});
+          failedPins.push({node:d.node,port:d.port,status:"failed"});
+        }
       }
       const meshes=views.map(row=>({...previewMesh(row.display),id:`gh-preview::${row.node}::${row.display.bodyId}`}));
       if(meshes.some(m=>m.positions.some(p=>!p.every(Number.isFinite))||m.edges.some(p=>!p.every(Number.isFinite))))
         return blank(start,[{severity:"error",message:"Blueprint world preview is not representable."}]);
-      return {...blank(start,[],true),meshes,exactBlueprint:{complete:true,
-        pins:views.map(row=>({node:row.node,port:row.port,status:"ready"})),
+      return {...blank(start,diagnostics,true),meshes,exactBlueprint:{complete:true,
+        pins:[
+          ...views.map(row=>({node:row.node,port:row.port,status:"ready" as const})),
+          ...failedPins,
+        ],
         visuals:views.map((row,index)=>({entityId:meshes[index].id,node:row.node,port:row.port})),
       }};
     }catch(error){

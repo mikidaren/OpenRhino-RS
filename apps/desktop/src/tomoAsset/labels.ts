@@ -17,6 +17,7 @@ const en: Record<string, string> = {
   无法生成资产: "Could not create the asset",
   "请将贴图和几何嵌入 GLB": "Embed textures and geometry in the GLB",
   请切换到可以看到工作平面的视图: "Choose a view facing the construction plane",
+  请点击可见的建筑表面: "Click a visible building surface",
   材质: "Material",
   "GLB 转换失败": "GLB conversion failed",
 };

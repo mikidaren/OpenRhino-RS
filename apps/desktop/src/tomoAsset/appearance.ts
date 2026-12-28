@@ -1,48 +1,69 @@
 import * as T from "three";
+import { finishSide, finishBytes } from "../materials/placement";
 
-// The static renderer consumes linear RGB per vertex. Cache the texture readback
-// once per source map, shared by all placements. The modeling view keeps UVs.
-const pixels = new WeakMap<T.Texture, ImageData>();
+// Images are immutable within an asset definition. Cache decoded RGBA even
+// when instances use different texture transforms or sampler settings.
+const pixels = new WeakMap<T.Source, ImageData>();
+let canvas: HTMLCanvasElement | undefined;
 function readMap(map: T.Texture) {
-  let data = pixels.get(map);
+  let data = pixels.get(map.source);
   if (!data) {
-    const c = document.createElement("canvas");
-    const image = map.image;
-    const ratio = Math.min(1, 1024 / Math.max(image.width, image.height));
-    c.width = Math.max(1, Math.round(image.width * ratio));
-    c.height = Math.max(1, Math.round(image.height * ratio));
-    const ctx = c.getContext("2d")!;
-    ctx.drawImage(image, 0, 0, c.width, c.height);
-    data = ctx.getImageData(0, 0, c.width, c.height);
-    pixels.set(map, data);
+    canvas ??= document.createElement("canvas");
+    canvas.width = canvas.height = finishSide;
+    const context = canvas.getContext("2d", { willReadFrequently: true })!;
+    context.drawImage(map.image, 0, 0, finishSide, finishSide);
+    data = context.getImageData(0, 0, finishSide, finishSide);
+    pixels.set(map.source, data);
   }
   return data;
 }
-export function appearance(mesh: T.Mesh, m: T.MeshStandardMaterial) {
-  const a = mesh.geometry.attributes;
-  const colors = m.vertexColors && a.color;
-  const texture = m.map,
-    uv = texture && a[texture.channel ? "uv" + texture.channel : "uv"];
-  const image = texture && uv && readMap(texture);
-  if (!colors && !image) return;
-  const coord = new T.Vector2(),
-    result = new T.Color(),
-    color = new T.Color();
-  return (index: number, base: T.Color) => {
-    result.copy(base);
-    if (colors) result.multiply(color.fromBufferAttribute(colors, index));
-    if (image && texture && uv) {
-      texture.transformUv(coord.set(uv.getX(index), uv.getY(index)));
-      const x = Math.min(image.width - 1, Math.floor(coord.x * image.width)),
-        y = Math.min(image.height - 1, Math.floor(coord.y * image.height));
-      const k = (y * image.width + x) * 4;
-      result.multiply(
-        color
-          .fromArray(image.data, k)
-          .multiplyScalar(1 / 255)
-          .convertSRGBToLinear(),
-      );
+
+export function textureCoordinates(mesh: T.Mesh, material: T.MeshStandardMaterial) {
+  const map = material.map;
+  if (!map) return;
+  const uv = mesh.geometry.attributes[map.channel ? "uv" + map.channel : "uv"];
+  if (!uv) return;
+  if (map.matrixAutoUpdate) map.updateMatrix();
+  return { map, uv, matrix: map.matrix };
+}
+
+export function wrapMode(wrap: T.Wrapping) {
+  return wrap === T.ClampToEdgeWrapping ? 1 : wrap === T.MirroredRepeatWrapping ? 2 : 0;
+}
+
+export class AssetLayers {
+  private current = new Map<T.Source, number>();
+  private previous: T.Source[] = [];
+  private rgba: Uint8Array = new Uint8Array();
+
+  begin() {
+    this.current.clear();
+  }
+
+  add(map: T.Texture) {
+    let index = this.current.get(map.source);
+    if (index === undefined) {
+      readMap(map);
+      index = this.current.size;
+      this.current.set(map.source, index);
     }
-    return result;
-  };
+    return index;
+  }
+
+  finish() {
+    const sources = [...this.current.keys()];
+    if (sources.length !== this.previous.length || sources.some((source, i) => source !== this.previous[i])) {
+      this.rgba = new Uint8Array(sources.length * finishBytes);
+      sources.forEach((source, i) => this.rgba.set(pixels.get(source)!.data, i * finishBytes));
+      this.previous = sources;
+    }
+    return this.rgba;
+  }
+}
+
+export function vertexTint(mesh: T.Mesh, m: T.MeshStandardMaterial) {
+  const colors = m.vertexColors && mesh.geometry.attributes.color;
+  if (!colors) return;
+  const result = new T.Color();
+  return (index: number, base: T.Color) => result.fromBufferAttribute(colors, index).multiply(base);
 }

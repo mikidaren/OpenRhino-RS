@@ -1,5 +1,5 @@
 import { projectionAxis, projection, tileStride, triangleWriter, type PlacedFinish } from "../materials/placement";
-import { appearance } from "../tomoAsset/appearance";
+import { AssetLayers, textureCoordinates, vertexTint, wrapMode } from "../tomoAsset/appearance";
 import * as T from "three";
 import { KernelReadDisplay } from "../viewport/kernelReadDisplay";
 import type { KernelReadProjectionV2 } from "../app/kernelReadProjectionV2";
@@ -28,6 +28,7 @@ export class Surfaces {
   readonly ids = new Map<T.Object3D, { bodyId: string; triangleFaceIds: readonly string[] }>();
   readonly ordinary: T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>[] = [];
   private furniture: T.Mesh[] = [];
+  private assetLayers = new AssetLayers();
   clear() {
     this.furniture = [];
     for (const mesh of this.ordinary) {
@@ -98,19 +99,26 @@ export class Surfaces {
       ? new Float32Array(data.length / 12)
       : new Float32Array();
     const writeTile = triangleWriter();
+    this.assetLayers.begin();
     this.labels=new Uint32Array(data.length/36);
     const palette=new Map<string,number>();
     let offset = 0,
       solid = 0;
     const point = new T.Vector3(),
       normal = new T.Vector3();
+    let masked = false;
+    const coord = new T.Vector2();
     for (const transparent of [false, true]) {
       for (const { mesh, group, m } of parts) {
-        if (m.opacity < 0.999 !== transparent) continue;
+        const cutoff = m.alphaTest;
+        if ((cutoff === 0 && m.opacity < 0.999) !== transparent) continue;
         const tile = m.userData.tile as PlacedFinish | undefined;
         const uv = tile && projection(tile);
         const tint = m.color.clone();
-        const sample = mesh.userData.tomoAsset ? appearance(mesh, m) : undefined;
+        const asset = mesh.userData.tomoAsset;
+        const sample = asset ? vertexTint(mesh, m) : undefined;
+        const texture = asset && !tile ? textureCoordinates(mesh, m) : undefined;
+        const layer = texture ? -(this.assetLayers.add(texture.map) + 1) : 0;
         if (tile) {
           const mean = new T.Color(tile.color);
           tint.r /= mean.r;
@@ -120,7 +128,7 @@ export class Surfaces {
         const { index, attributes } = mesh.geometry;
         // Native material objects are already shared per authored binding.
         // Asset overrides are cloned, so key equivalent finishes by appearance.
-        const key=m.userData.authoredFinish?m.uuid:[m.color.getHex(),m.metalness,m.roughness,m.opacity,tile?.id,m.map?.uuid,m.emissive?.getHex(),m.emissiveIntensity].join("/");
+        const key=m.userData.authoredFinish?m.uuid:[m.color.getHex(),m.metalness,m.roughness,m.opacity,cutoff,tile?.id,m.map?.uuid,m.emissive?.getHex(),m.emissiveIntensity].join("/");
         if (!palette.has(key)) palette.set(key, ((palette.size+1)*0x9e3779)&0xffffff);
         this.labels.fill(palette.get(key)!,offset/36,offset/36+group.count/3);
         if (emission.length && m.emissive) {
@@ -139,7 +147,27 @@ export class Surfaces {
           normal.toArray(data, offset + 3);
           (sample?.(j, tint) ?? tint).toArray(data, offset + 6);
           if (uv && offset % 36 === 24) writeTile(data, offset - 24, tiles, tile.slot, uv);
-          data[offset + 9] = m.opacity;
+          if (texture) {
+            const vertex = (offset % 36) / 12;
+            const row = Math.floor(offset / 36) * tileStride;
+            coord.set(texture.uv.getX(j), texture.uv.getY(j)).applyMatrix3(texture.matrix);
+            tiles[row] = layer;
+            tiles[row + 1 + 2 * vertex] = coord.x;
+            tiles[row + 2 + 2 * vertex] = texture.map.flipY ? 1 - coord.y : coord.y;
+            if (vertex === 0) {
+              tiles[row + 7] = wrapMode(texture.map.wrapS);
+              tiles[row + 8] = wrapMode(texture.map.wrapT);
+            }
+          }
+          if (cutoff > 0) {
+            masked = true;
+            const row = Math.floor(offset / 36) * tileStride;
+            const vertex = (offset / 12) % 3;
+            const color = attributes.color;
+            tiles[row + 9] = cutoff;
+            tiles[row + 10 + vertex] = m.opacity * (m.vertexColors && color?.itemSize === 4 ? color.getW(j) : 1);
+          }
+          data[offset + 9] = cutoff > 0 ? 1 : m.opacity;
           data[offset + 10] = m.metalness ?? 0;
           data[offset + 11] = m.roughness ?? 0.6;
           offset += 12;
@@ -151,7 +179,7 @@ export class Surfaces {
       }
       if (!transparent) solid = offset / 12;
     }
-    return { data, solid, tiles, emission };
+    return { data, solid, tiles, emission, masked, assetMaps: this.assetLayers.finish() };
   }
   private intersection(ray: T.Raycaster) {
     return ray.intersectObjects([...this.ids.keys(), ...this.ordinary, ...this.furniture], false)[0];
@@ -178,5 +206,7 @@ export class Surfaces {
   dispose() {
     this.clear();
     this.display.dispose();
+    this.assetLayers.begin();
+    this.assetLayers.finish();
   }
 }

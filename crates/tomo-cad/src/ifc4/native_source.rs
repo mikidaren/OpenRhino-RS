@@ -19,6 +19,9 @@ use tomo_nurbs::brep::v2::{
 pub const IFC_SOURCE_BUNDLE_SCHEMA: &str = "tomo.ifc-import/1";
 pub const MAX_IFC_SOURCE_CHECKPOINT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_BODIES: usize = 64;
+/// Explicit selected-file exchange uses native document capacity; inline and
+/// web source-bundle admission retain their smaller profile.
+pub const MAX_IFC_LOCAL_FILE_CHECKPOINT_BYTES: usize = 128 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum IfcNativeSourceError {
@@ -127,7 +130,13 @@ pub fn prepare_ifc4_source<'source>(
     let source = source.into();
     check_input_len(&source)?;
     let imported = read_ifc4(&source)?;
-    certify_source(source, IfcSourceSchema::Ifc4, imported)
+    certify_source(
+        source,
+        IfcSourceSchema::Ifc4,
+        imported,
+        MAX_BODIES,
+        MAX_IFC_SOURCE_CHECKPOINT_BYTES,
+    )
 }
 
 /// Prepare a selected local file using native IFC4 or the certified IFC2X3
@@ -138,16 +147,41 @@ pub fn prepare_ifc_file_source<'source>(
     let source = source.into();
     check_input_len(&source)?;
     let (schema, imported) = read_ifc_native_source(&source)?;
-    certify_source(source, schema, imported)
+    certify_source(
+        source,
+        schema,
+        imported,
+        MAX_BODIES,
+        MAX_IFC_SOURCE_CHECKPOINT_BYTES,
+    )
+}
+
+/// Native local-file admission for full authored IFC exchange, without expanding
+/// bounded inline/MCP or browser transport. Uses existing native body import.
+pub fn prepare_ifc_local_file_source<'source>(
+    source: impl Into<Cow<'source, str>>,
+) -> Result<IfcNativeSource<'source>> {
+    let source = source.into();
+    check_input_len(&source)?;
+    let (schema, imported) = read_ifc_native_source(&source)?;
+    certify_source(
+        source,
+        schema,
+        imported,
+        4096, // existing kernel import_bodies_atomic_at capacity, not the export occurrence count
+        MAX_IFC_LOCAL_FILE_CHECKPOINT_BYTES,
+    )
 }
 
 fn certify_source<'source>(
     source: Cow<'source, str>,
     schema: IfcSourceSchema,
     mut imported: Ifc4Import,
+    max_bodies: usize,
+    max_checkpoint_bytes: usize,
 ) -> Result<IfcNativeSource<'source>> {
     let namespace = schema.identity_namespace();
-    if imported.bodies.is_empty() || imported.bodies.len() > MAX_BODIES {
+    if imported.bodies.is_empty() || imported.bodies.len() > max_bodies {
         return Err("IFC import exceeds body budget or contains no bodies".into());
     }
     let mut ids = BTreeSet::new();
@@ -186,7 +220,7 @@ fn certify_source<'source>(
     }
     // Opening cutter IDs are provenance only, not live material products.
     // The importer must already have cut and certified the host geometry.
-    let mut opening_hosts = BTreeSet::new();
+    let mut opening_hosts = BTreeMap::<String, Vec<&Ifc4OpeningBinding>>::new();
     for opening in &imported.openings {
         let opening_guid = ifc_guid(&opening.opening_uuid)?;
         let host_guid = ifc_guid(&opening.host_uuid)?;
@@ -197,7 +231,6 @@ fn certify_source<'source>(
             || opening.opening_body.id != opening.opening_body_id
             || !ids.contains(&opening.host_body_id.0)
             || ids.contains(&opening.opening_body_id.0)
-            || !opening_hosts.insert(opening.host_body_id.0.clone())
             || !guids.insert(opening_guid)
             || !guids.insert(relation_guid)
             || [
@@ -212,6 +245,43 @@ fn certify_source<'source>(
             || opening.gross_volume_m3 - opening.removed_volume_m3 != opening.net_volume_m3
         {
             return Err("IFC opening provenance does not reconcile with the cut host".into());
+        }
+        if let Some(fill) = &opening.filling {
+            if !ids.contains(&fill.filling_body_id.0)
+                || !guids.insert(ifc_guid(&fill.relation_uuid)?)
+            {
+                return Err("IFC filling source identity does not reconcile".into());
+            }
+        }
+        opening_hosts
+            .entry(opening.host_body_id.0.clone())
+            .or_default()
+            .push(opening);
+    }
+    for (id, rows) in opening_hosts {
+        let first = rows[0];
+        let net = first
+            .combined_host_net_volume_m3
+            .unwrap_or(first.net_volume_m3);
+        let mut local = imported
+            .bodies
+            .iter()
+            .find(|b| b.id.0 == id)
+            .ok_or("missing IFC net host")?
+            .clone();
+        local.placement = tomo_nurbs::brep::v2::RigidPlacement::try_from(tomo_geom::Plane::xy())
+            .map_err(|_| "invalid host placement")?;
+        let actual = tomo_nurbs::brep::v2::measure::measure(&local)
+            .map_err(|_| "missing IFC net host volume")?
+            .volume;
+        if actual != net
+            || rows.iter().any(|r| {
+                r.gross_body != first.gross_body
+                    || r.combined_host_net_volume_m3 != first.combined_host_net_volume_m3
+            })
+            || (rows.len() > 1) != first.combined_host_net_volume_m3.is_some()
+        {
+            return Err("IFC combined opening host evidence does not reconcile".into());
         }
     }
     let mut reported_quantities = BTreeSet::new();
@@ -251,7 +321,7 @@ fn certify_source<'source>(
     let mut session = KernelSessionV2::new("cli-native-ifc-import")?;
     session.import_bodies_atomic_at(0, imported.bodies)?;
     let checkpoint = session.export_checkpoint_json()?;
-    if checkpoint.len() > MAX_IFC_SOURCE_CHECKPOINT_BYTES {
+    if checkpoint.len() > max_checkpoint_bytes {
         return Err("IFC native checkpoint exceeds byte budget".into());
     }
     let cold = KernelSessionV2::import_checkpoint_json("cli-ifc-cold", &checkpoint)?;

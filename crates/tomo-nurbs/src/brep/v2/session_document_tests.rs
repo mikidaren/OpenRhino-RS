@@ -516,7 +516,7 @@ fn native_document_unit_and_root_limits_apply_to_live_and_cold_admission() {
     );
 
     let template = graph.objects[0].clone();
-    for i in 0..super::super::MAX_IMPORT_BATCH_BODIES {
+    for i in 0..MAX_AUTHORED_MODEL_ROOTS {
         let mut root = template.clone();
         root.id = uid(1000 + i as u32);
         root.geometry = DocumentGeometryV2::SessionEntity {

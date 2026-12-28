@@ -1449,11 +1449,31 @@ fn bilinear(id: BodyId, [p, q, r, s]: [Vec3; 4], tol: f64) -> R<BrepBodyV2> {
 /// interpolating polynomial B-spline through three or more. No section is
 /// resampled; folded or uncertifiable control nets are rejected.
 pub fn create_loft(id: BodyId, sections: &[crate::NurbsCurve], tol: f64) -> R<BrepBodyV2> {
+    loft_with_spacing(id, sections, tol, false)
+}
+
+/// Chord length is unambiguous for corresponding translated open sections:
+/// every point on a section moves by the same vector. The two-section case
+/// uses the existing ruled loft, independent of spacing.
+pub fn create_loft_chord_length(
+    id: BodyId,
+    sections: &[crate::NurbsCurve],
+    tol: f64,
+) -> R<BrepBodyV2> {
+    loft_with_spacing(id, sections, tol, true)
+}
+
+fn loft_with_spacing(
+    id: BodyId,
+    sections: &[crate::NurbsCurve],
+    tol: f64,
+    chord_length: bool,
+) -> R<BrepBodyV2> {
     const OP: &str = "loft";
     tol_check(tol)?;
     match sections {
         [a, b] => ruled(id, a, b, tol, OP),
-        [_, _, _, ..] => interpolating_loft(id, sections, tol),
+        [_, _, _, ..] => interpolating_loft(id, sections, tol, chord_length),
         _ => Err(invalid("loft requires at least two sections")),
     }
 }
@@ -1553,13 +1573,54 @@ pub(super) fn validate_loft_net(s: &crate::NurbsSurface, t: f64) -> Result<(), B
     Ok(())
 }
 
-fn interpolating_loft(id: BodyId, sections: &[crate::NurbsCurve], tol: f64) -> R<BrepBodyV2> {
+fn translated_loft_stations(sections: &[crate::NurbsCurve], tol: f64) -> R<Vec<f64>> {
+    let mut stations = vec![0.];
+    let mut length = 0.;
+    for pair in sections.windows(2) {
+        let (a, b) = (&pair[0].control_points, &pair[1].control_points);
+        let delta = b[0].pos - a[0].pos;
+        // With a shared basis and weights, every displacement along the
+        // curve is a convex combination of these control displacements.
+        if a.iter().zip(b).any(|(l, r)| !((r.pos - l.pos).distance(delta) <= tol)) {
+            return Err(unsupported("loft", "chord-length sections must be corresponding translations"));
+        }
+        let next = length + delta.x.hypot(delta.y).hypot(delta.z);
+        if !next.is_finite() || next <= length {
+            return Err(unsupported("loft", "chord-length stations must be distinct"));
+        }
+        length = next;
+        stations.push(length);
+    }
+    for v in &mut stations {
+        *v /= length;
+    }
+    if !stations.windows(2).all(|v| v[0] < v[1]) {
+        return Err(unsupported("loft", "chord-length stations must be distinct"));
+    }
+    Ok(stations)
+}
+
+fn interpolating_loft(
+    id: BodyId,
+    sections: &[crate::NurbsCurve],
+    tol: f64,
+    chord_length: bool,
+) -> R<BrepBodyV2> {
     const OP: &str = "loft";
     let first = &sections[0];
     for c in sections {
         compatible_sections(first, c, tol, OP)?;
     }
+    let uniform = crate::NurbsSurface::uniform_loft_stations(sections.len());
+    let stations = if chord_length {
+        translated_loft_stations(sections, tol)?
+    } else {
+        uniform.clone()
+    };
     if first.control_points.iter().any(|p| p.weight != 1.) {
+        if stations != uniform {
+            return Err(unsupported(OP, "weighted loft certificate requires evenly spaced stations"));
+        }
         return weighted_interpolating_loft(id, sections, tol);
     }
     if first.domain() != (0., 1.) {
@@ -1568,7 +1629,12 @@ fn interpolating_loft(id: BodyId, sections: &[crate::NurbsCurve], tol: f64) -> R
             "multi-section certificate needs common normalized polynomial basis",
         ));
     }
-    let mut surf = crate::NurbsSurface::loft(sections);
+    let mut surf = if chord_length {
+        crate::NurbsSurface::loft_at_stations(sections, &stations)
+            .ok_or_else(|| unsupported(OP, "chord-length interpolation solve failed"))?
+    } else {
+        crate::NurbsSurface::loft(sections)
+    };
     if surf.degree_u != first.degree
         || surf.knots_u != first.knots
         || surf.num_u != first.control_points.len()
@@ -1599,8 +1665,7 @@ fn interpolating_loft(id: BodyId, sections: &[crate::NurbsCurve], tol: f64) -> R
         )?;
         // Prove interpolation for the complete section, not selected test
         // points: same knots, degree and all U coefficients within tolerance.
-        for (j, input) in sections.iter().enumerate() {
-            let v = j as f64 / (sections.len() - 1) as f64;
+        for (input, &v) in sections.iter().zip(&stations) {
             if !(column.evaluate(v).distance(input.control_points[i].pos) <= tol) {
                 return Err(unsupported(
                     OP,

@@ -252,6 +252,7 @@ enum Request {
         preview_lease: Option<PreviewLeaseV2>,
         base_revision: Option<u64>,
         base_chord_tolerance: Option<f64>,
+        base_graph_patch_version: Option<u16>,
     },
     Close {
         protocol_version: u16,
@@ -725,7 +726,7 @@ impl KernelDocumentRegistryV2 {
                         // Same retained change set and display contract as an explicit
                         // read. A step larger than the journal budget needs a full read.
                         if reply.revision != expected_revision {
-                            if let Some(delta) = delta_chord_tolerance.and_then(|t| delta_read(session, expected_revision, t)) {
+                            if let Some(delta) = delta_chord_tolerance.and_then(|t| delta_read(session, expected_revision, t, false)) {
                                 result["delta"] = delta;
                             }
                         }
@@ -735,7 +736,7 @@ impl KernelDocumentRegistryV2 {
                 }
             }
             Request::Read {
-                chord_tolerance, entity_id, entity_ids, pencil, preview_lease, base_revision, base_chord_tolerance, ..
+                chord_tolerance, entity_id, entity_ids, pencil, preview_lease, base_revision, base_chord_tolerance, base_graph_patch_version, ..
             } => {
                 if !chord_tolerance.is_finite() || chord_tolerance <= 0. {
                     return failure(Some(&id), Some(revision), "invalidTolerance", "Chord tolerance must be finite and positive");
@@ -765,7 +766,7 @@ impl KernelDocumentRegistryV2 {
                 }
                 let full = entity_id.is_none() && entity_ids.is_none() && preview_lease.is_none();
                 if full && base_chord_tolerance == Some(chord_tolerance) {
-                    if let Some(result) = base_revision.and_then(|base| delta_read(session, base, chord_tolerance)) {
+                    if let Some(result) = base_revision.and_then(|base| delta_read(session, base, chord_tolerance, base_graph_patch_version == Some(1))) {
                         return success(&id, revision, result);
                     }
                 }
@@ -819,6 +820,7 @@ impl KernelDocumentRegistryV2 {
                 });
                 if full {
                     result["supportsDelta"] = json!(true);
+                    result["graphPatchVersion"] = json!(1);
                     if let Some(graph) = session.document_graph() {
                         result["documentGraph"] = document_graph::document_graph_display(graph, chord_tolerance);
                     }
@@ -838,7 +840,7 @@ impl KernelDocumentRegistryV2 {
 
 /// A sparse reply only makes sense on a whole committed view at the same
 /// tessellation tolerance. Missing or evicted receipts use the normal read.
-fn delta_read(document: &JournaledSessionV2, base: u64, tolerance: f64) -> Option<Value> {
+fn delta_read(document: &JournaledSessionV2, base: u64, tolerance: f64, supports_graph_patch: bool) -> Option<Value> {
     let delta = document.read_changes_since(base)?;
     let session = document.session();
     let mut views = Vec::new();
@@ -856,8 +858,22 @@ fn delta_read(document: &JournaledSessionV2, base: u64, tolerance: f64) -> Optio
         "undoDepth": undo_depth, "redoDepth": redo_depth, "views": views,
     });
     if delta.graph_changed {
-        result["documentGraph"] = session.document_graph()
-            .map_or(Value::Null, |graph| document_graph::document_graph_display(graph, tolerance));
+        let patch = if supports_graph_patch && !delta.force_full_graph {
+            session.document_graph().and_then(|graph| {
+                let instances: Vec<_> = graph.instances.iter().filter(|r| delta.instances.contains(&r.id))
+                    .map(|r| json!({"id":r.id,"native_transform":r.native_transform,"metre_transform":r.metre_transform})).collect();
+                let layers: Vec<_> = graph.layers.iter().filter(|r| delta.layers.contains(&r.id))
+                    .map(|r| json!({"id":r.id,"visible":r.visible,"locked":r.locked})).collect();
+                (instances.len() == delta.instances.len() && layers.len() == delta.layers.len())
+                    .then(|| json!({"version":1,"instances":instances,"layers":layers}))
+            })
+        } else { None };
+        if let Some(patch) = patch {
+            result["documentGraphPatch"] = patch;
+        } else {
+            result["documentGraph"] = session.document_graph()
+                .map_or(Value::Null, |graph| document_graph::document_graph_display(graph, tolerance));
+        }
     }
     Some(result)
 }
@@ -994,10 +1010,13 @@ pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
             return Err("Preview at most 32 exact Blueprint outputs at once.".into());
         }
         let raw = format!(r#"{{"graph":{},"outputs":{}}}"#, p.graph.get(), p.outputs.get());
-        let bodies = crate::blueprint_exact_v2::prepare_exact_blueprint(&raw)?;
-        let mut views = Vec::with_capacity(bodies.len());
+        let batch = crate::blueprint_exact_v2::prepare_exact_blueprint_preview(&raw)?;
+        if batch.bodies.is_empty() && !batch.diagnostics.is_empty() {
+            return Err(batch.diagnostics[0].message.clone());
+        }
+        let mut views = Vec::with_capacity(batch.bodies.len());
         let mut positions = 0usize;
-        for body in bodies {
+        for body in batch.bodies {
             let entity = KernelEntityV2::Body { body };
             let row = display(&entity.id(), &entity, p.chord_tolerance);
             positions += row["display"]["positions"].as_array().map_or(0, Vec::len);
@@ -1006,7 +1025,11 @@ pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
             }
             views.push(row);
         }
-        Ok(json!({"ok":true,"views":views}))
+        if batch.diagnostics.is_empty() {
+            Ok(json!({"ok":true,"views":views}))
+        } else {
+            Ok(json!({"ok":true,"partial":true,"views":views,"diagnostics":batch.diagnostics}))
+        }
     })();
     match result {
         Ok(value) => value,

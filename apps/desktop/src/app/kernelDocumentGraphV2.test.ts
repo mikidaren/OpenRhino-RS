@@ -80,3 +80,22 @@ it("keeps all native views of a definition with 300 distinct members",()=>{
  expect(got.definitionViews.map(v=>v.objectId)).toEqual(objects.map(o=>o.id));
  expect(got.instances[0]?.definition).toBe("def");
 });
+
+
+it.each([5000,10000])("decodes all %i grouped native occurrences without duplicating definition views",count=>{
+ const g=graph();
+ const instances=Array.from({length:count},(_,i)=>{
+  const matrix=[[1,0,0,Math.floor(i/20)*6],[0,1,0,Math.floor(i/5)%4*6],[0,0,1,i%5*3.2],[0,0,0,1]];
+  return {...g.instances[0]!,id:`component-${i}`,name:`Component ${i}`,native_transform:structuredClone(matrix),metre_transform:matrix};
+ });
+ const groups=Array.from({length:5},(_,floor)=>({id:`floor-${floor}`,name:`Floor ${floor}`,
+  members:instances.filter((_,i)=>i%5===floor).map(i=>i.id)}));
+ const got=read({...g,instances,groups});
+ expect(got?.status).toBe("ready");
+ if(got?.status!=="ready")return;
+ expect(got.instances).toEqual(instances);
+ expect(got.groups).toEqual(groups);
+ expect(got.definitionViews).toHaveLength(1);
+ expect(got.definitionViews[0]?.view).toBe(g.definitionViews[0]?.view);
+ expect(Object.isFrozen(got.instances)).toBe(true);
+});

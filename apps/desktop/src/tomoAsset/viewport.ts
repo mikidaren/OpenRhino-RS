@@ -1,3 +1,6 @@
+import { beginBox } from "./box";
+import { marqueeAssets } from "./marquee";
+import { relocate } from "./group";
 import * as T from "three";
 import { useEffect, useRef } from "react";
 import type { CameraPreset } from "../types/blueprint";
@@ -5,9 +8,13 @@ import { effectiveCPlaneForPane, type CPlaneState } from "../viewport/cplane";
 import { visible, type Context } from "./workspace";
 import { RhinoGumball } from "../viewport/rhinoGumball";
 import { CellBatches } from "./batches";
-import { display } from "./model";
+import { placement } from "./mounting";
+import type { KernelReadDisplay, KernelViewportV2Binding } from "../viewport/kernelReadDisplay";
+import { display, pose } from "./model";
 import type { Instance } from "./archive";
 type Host = {
+  display: KernelReadDisplay | null;
+  binding?: KernelViewportV2Binding;
   fit: () => void;
   scene: T.Scene | null;
   canvas?: HTMLCanvasElement;
@@ -26,6 +33,13 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
     if (!ctx || !scene || !canvas) return;
     const { w } = ctx;
     w.unit = ctx.unit;
+    w.activeLayer = ctx.layer;
+    if (w.selection.size && ctx.hidden.size) {
+      const visibleKeys = new Set(visible(ctx).map((i) => i.key));
+      const kept = [...w.selection].filter((key) => visibleKeys.has(key));
+      if (kept.length !== w.selection.size) w.selectMany(kept, false);
+    }
+    let box: ReturnType<typeof beginBox> | undefined;
     const group = new T.Group(),
       ray = new T.Raycaster();
     scene.add(group);
@@ -86,7 +100,9 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
       gizmo.setEnabled(true);
       scene!.userData.assetGumball = gizmo;
     }
-    let highlight: T.Box3Helper | undefined, ghost: T.Group | undefined;
+    let highlight: T.Box3Helper | undefined;
+    const ghosts = new Map<Instance, T.Group>();
+    const outlines: T.Box3Helper[] = [];
     const cells = new CellBatches();
     const overrides = new Set<T.Material>();
     function add(object: T.Object3D, i: Instance) {
@@ -108,9 +124,13 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
       gizmo = undefined;
       delete scene!.userData.assetGumball;
 
-      highlight?.geometry.dispose();
-      (highlight?.material as T.Material)?.dispose();
-      highlight = ghost = undefined;
+      for (const helper of outlines) {
+        helper.geometry.dispose();
+        (helper.material as T.Material).dispose();
+      }
+      outlines.length = 0;
+      highlight = undefined;
+      ghosts.clear();
       group.clear();
       objects.clear();
     }
@@ -123,14 +143,15 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
           void w.load(i.id);
           continue;
         }
-        if (w.selected === i.key && !w.moving) {
+        if (w.selection.has(i.key) && !w.moving) {
           const obj = display(model, i, ctx!.unit);
           objects.set(obj, [i]);
           add(obj, i);
           highlight = new T.Box3Helper(new T.Box3().setFromObject(obj), 0x009aff);
+          outlines.push(highlight);
           group.add(highlight);
-          if (ctx!.gumball) handle(obj, i);
-        } else if (!w.moving || w.copying || w.selected !== i.key) {
+          if (ctx!.gumball && w.selection.size === 1) handle(obj, i);
+        } else if (!w.moving || w.copying || !w.selection.has(i.key)) {
           unselected.push(i);
         }
       }
@@ -143,7 +164,7 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
     scene.userData.assetBounds = (selected: boolean) => {
       const box = new T.Box3();
       for (const [obj, i] of objects)
-        if (!selected || i.some((item) => item.key === w.selected)) box.expandByObject(obj);
+        if (!selected || i.some((item) => w.selection.has(item.key))) box.expandByObject(obj);
       return box.isEmpty() ? null : box;
     };
     w.fit = () => {
@@ -151,7 +172,7 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
       invalidate();
     };
     let previous = w.instances,
-      selected = w.selected,
+      selected = w.selection,
       copyMode = w.copying,
       moveMode = w.moving,
       armed = w.armed,
@@ -159,7 +180,7 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
     const off = w.subscribe(() => {
       if (
         previous === w.instances &&
-        selected === w.selected &&
+        selected === w.selection &&
         copyMode === w.copying &&
         moveMode === w.moving &&
         armed === w.armed &&
@@ -167,7 +188,7 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
       )
         return;
       previous = w.instances;
-      selected = w.selected;
+      selected = w.selection;
       copyMode = w.copying;
       moveMode = w.moving;
       armed = w.armed;
@@ -183,29 +204,32 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
         ndc = h.ndc(e.clientX, e.clientY, p);
       if (!camera || !ndc) return;
       ray.setFromCamera(ndc, camera);
-      return effectiveCPlaneForPane(h.plane, p);
+      return { h, camera, plane: effectiveCPlaneForPane(h.plane, p) };
     }
     function target(e: MouseEvent, id: string) {
-      const plane = aim(e);
-      if (!plane) return;
-      const x = new T.Vector3(...plane.xAxis),
-        y = new T.Vector3(...plane.yAxis),
-        z = new T.Vector3().crossVectors(x, y).normalize();
-      const pt = ray.ray.intersectPlane(
-        new T.Plane().setFromNormalAndCoplanarPoint(z, new T.Vector3(...plane.origin)),
-        new T.Vector3(),
+      const view = aim(e);
+      if (!view) return;
+      const { h, camera, plane } = view;
+      const hit = placement(
+        w.mounting,
+        ray.ray,
+        plane,
+        () => h.binding && h.display?.pickV2(h.binding, ray, camera, [], true, 0),
       );
-      if (!pt) return;
-      const point = pt.toArray();
-      if (w.moving && w.current) return { ...w.current, point };
-      const pose = new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(x, y, z));
+      if (!hit) return;
+      if (w.moving && w.current) {
+        return {
+          ...w.current,
+          point: hit.point,
+          plane: w.mounting === "workplane" ? w.current.plane : hit.plane,
+        };
+      }
       return {
         id,
         family: id,
         key: "",
         layer: ctx!.layer,
-        point,
-        plane: pose.toArray(),
+        ...hit,
         angle: 0,
         scale: 1,
         mount: w.mount,
@@ -214,10 +238,10 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
     function place(e: MouseEvent, id: string) {
       const i = target(e, id);
       if (!i) {
-        w.fail("请切换到可以看到工作平面的视图");
+        w.fail(w.mounting === "workplane" ? "请切换到可以看到工作平面的视图" : "请点击可见的建筑表面");
         return;
       }
-      if (w.moving) w.transform({ point: i.point }, w.copying);
+      if (w.moving) w.transform({ point: i.point, plane: i.plane }, w.copying);
       else {
         ctx!.release?.();
         i.key = crypto.randomUUID();
@@ -240,6 +264,12 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
         return;
       }
       pane = latest.current().pane(e.clientX, e.clientY);
+      if (w.boxing && pane) {
+        stop(e);
+        consumed = true;
+        box = beginBox(e, pane, canvas!);
+        return;
+      }
       if (gizmo?.captureHandle(e)) {
         consumed = true;
         return;
@@ -247,7 +277,7 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
       if (!objects.size || !aim(e)) return;
       const hit = ray.intersectObjects([...objects.keys()], true)[0];
       if (!hit) {
-        if (w.selected) w.select("");
+        if (w.selected && !e.shiftKey) w.select("");
         return;
       }
       let obj = hit.object;
@@ -257,21 +287,52 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
         stop(e);
         consumed = true;
         ctx!.release?.();
-        w.select(i.key);
+        w.select(i.key, e.shiftKey);
       }
     }
+    function endBox(e: PointerEvent) {
+      if (!box || box.pointer !== e.pointerId) return;
+      stop(e);
+      const drag = box;
+      box = undefined;
+      drag.clear();
+      const h = latest.current();
+      const camera = h.camera(drag.pane);
+      const start = h.ndc(drag.x, drag.y, drag.pane);
+      const end = h.ndc(e.clientX, e.clientY, drag.pane);
+      if (e.type === "pointercancel" || !camera || !start || !end) return w.cancel();
+      const keys = marqueeAssets(objects, camera, start, end);
+      if (keys.length) ctx!.release?.();
+      w.selectMany(keys, drag.extend);
+    }
     function move(e: PointerEvent) {
+      if (box) {
+        stop(e);
+        box.move(e);
+        return;
+      }
       if (e.target === canvas && !gizmo?.dragging) pane = latest.current().pane(e.clientX, e.clientY);
       if (e.target !== canvas || !(w.armed || w.moving)) return;
       const i = target(e, w.armed);
-      if (!i) return;
-      const model = w.models.get(i.id);
-      if (!model) return;
-      if (!ghost) {
-        ghost = display(model, i, ctx!.unit);
-        add(ghost, i);
+      if (!i) {
+        for (const ghost of ghosts.values()) ghost.visible = false;
+        invalidate();
+        return;
       }
-      ghost.position.fromArray(i.point);
+      if (!ghosts.size) {
+        for (const item of w.moving ? visible(ctx!).filter((j) => w.selection.has(j.key)) : [i]) {
+          const model = w.models.get(item.id);
+          if (!model) continue;
+          const ghost = display(model, item, ctx!.unit);
+          add(ghost, item);
+          ghosts.set(item, ghost);
+        }
+      }
+      const project = w.current && w.moving && ghosts.size > 1 ? relocate(w.current, i) : () => i;
+      for (const [item, ghost] of ghosts) {
+        ghost.visible = true;
+        pose(ghost, project(item), ctx!.unit);
+      }
       invalidate();
     }
     function click(e: MouseEvent) {
@@ -302,7 +363,9 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
         stop(e);
         return;
       }
-      if (e.key === "Escape" && (w.selected || w.armed || w.manager)) {
+      if (e.key === "Escape" && (w.selected || w.armed || w.manager || w.boxing)) {
+        box?.clear();
+        box = undefined;
         w.manager = false;
         w.cancel();
         stop(e);
@@ -311,10 +374,16 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
         !w.manager &&
         !e.ctrlKey &&
         !e.metaKey &&
-        w.command(({ m: "move", q: "rotate", Delete: "delete" } as Record<string, string>)[e.key] ?? "")
+        w.command(
+          ({ m: "move", q: "rotate", delete: "delete", backspace: "delete" } as Record<string, string>)[
+            e.key.toLowerCase()
+          ] ?? "",
+        )
       )
         stop(e);
     }
+    window.addEventListener("pointerup", endBox, true);
+    window.addEventListener("pointercancel", endBox, true);
     window.addEventListener("pointerdown", down, true);
     window.addEventListener("pointermove", move, true);
     window.addEventListener("click", click, true);
@@ -323,6 +392,9 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
     window.addEventListener("keydown", keyboard, true);
     return () => {
       off();
+      box?.clear();
+      window.removeEventListener("pointerup", endBox, true);
+      window.removeEventListener("pointercancel", endBox, true);
       delete scene.userData.assetBounds;
       w.fit = undefined;
       clear();

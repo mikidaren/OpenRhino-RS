@@ -1,3 +1,4 @@
+import { finishBytes } from "../materials/placement";
 import { liveDetailGains, liveDetailMaps } from "../materials/liveDetail";
 import { watchFinishDetail } from "../materials/detailSettings";
 import { coefficients, neutral, type Atmosphere } from "./atmosphere";
@@ -13,8 +14,8 @@ interface GPU {
   finish_maps(pixels: Uint8Array): void;
   finish_gains(gains: Uint8Array): void;
   grade(values: Float32Array): void;
-  upload(vertices: Float32Array, solid: number, tiles: Float32Array, emission: Float32Array): void;
-  environment(w: number, h: number, data: Uint8Array, atlas: Uint8Array): void;
+  upload(vertices: Float32Array, solid: number, tiles: Float32Array, emission: Float32Array, maps: Uint8Array): void;
+  environment(w: number, h: number, data: Uint8Array, atlas: Uint8Array, assetBase: number): void;
   draw(w: number, h: number, params: Float32Array, moving: boolean, clay:boolean): void;
   free(): void;
 }
@@ -185,6 +186,7 @@ export class Studio {
     readonly error: (s: string) => void,
     public atlas: Uint8Array,
   ) {
+    this.renderAtlas = atlas;
     this.gpu.grade(this.grading);
     const syncDetail = () => {
       this.gpu.finish_gains(liveDetailGains());
@@ -200,15 +202,23 @@ export class Studio {
   }
   private emission = new Float32Array();
   private tiles: Float32Array = new Float32Array();
+  private masked = false;
+  private assetMaps: Uint8Array = new Uint8Array();
+  private renderAtlas: Uint8Array;
   private vertices: Float32Array = new Float32Array();
   private environment = { stride: 1, sky: new Uint8Array([78, 87, 98, 255]) };
   update(source: Source) {
     const empty = this.scene.bounds.isEmpty();
-    const { data, solid, tiles, emission } = this.scene.build(source);
+    const { data, solid, tiles, emission, assetMaps, masked } = this.scene.build(source);
     this.vertices = data;
     this.tiles = tiles;
     this.emission = emission;
-    this.gpu.upload(data, solid, tiles, emission);
+    this.masked = masked;
+    this.gpu.upload(data, solid, tiles, emission, masked ? assetMaps : new Uint8Array());
+    if (this.assetMaps !== assetMaps) {
+      this.assetMaps = assetMaps;
+      this.rebuildAtlas();
+    }
     if (data.length) {
       this.radius = this.scene.bounds.getBoundingSphere(new T.Sphere()).radius || 1;
       this.scene.bounds.getCenter(this.center);
@@ -219,8 +229,22 @@ export class Studio {
   setAtlas(atlas: Uint8Array) {
     if (atlas === this.atlas) return;
     this.atlas = atlas;
+    this.rebuildAtlas();
+  }
+  private rebuildAtlas() {
+    if (this.assetMaps.length) {
+      const merged = new Uint8Array(this.atlas.length + this.assetMaps.length);
+      merged.set(this.atlas);
+      merged.set(this.assetMaps, this.atlas.length);
+      this.renderAtlas = merged;
+    } else {
+      this.renderAtlas = this.atlas;
+    }
+    this.uploadEnvironment();
+  }
+  private uploadEnvironment() {
     const { stride, sky } = this.environment;
-    this.gpu.environment(stride, sky.length / (4 * stride), sky, atlas);
+    this.gpu.environment(stride, sky.length / (4 * stride), sky, this.renderAtlas, this.atlas.length / finishBytes);
     this.dirty = true;
   }
   sky(map?: T.DataTexture) {
@@ -230,12 +254,10 @@ export class Studio {
       for (let i = 0; i < data.length; i++)
         bytes[i] = Math.min(255, Math.sqrt(T.DataUtils.fromHalfFloat(data[i]) / 8) * 255);
       this.environment = { stride: width, sky: bytes };
-      this.gpu.environment(width, height, bytes, this.atlas);
     } else {
       this.environment = { stride: 1, sky: new Uint8Array([78, 87, 98, 255]) };
-      this.gpu.environment(1, 1, this.environment.sky, this.atlas);
     }
-    this.dirty = true;
+    this.uploadEnvironment();
   }
   fit() {
     this.transition = undefined;
@@ -421,6 +443,9 @@ export class Studio {
     if (height > 8192) throw Error("PNG > 8192 px · reduce width or widen the render pane");
     return height;
   }
+  guideMask() {
+    return this.masked ? { tiles: this.tiles, maps: this.assetMaps } : undefined;
+  }
   snapshot(width: number,ratio=this.frameRatio) {
     this.draw(performance.now());
     const height = this.outputHeight(width,ratio);
@@ -447,7 +472,8 @@ export class Studio {
       vertices: this.vertices,
       tiles: this.tiles,
       emission: this.emission,
-      atlas: this.atlas,
+      atlas: this.renderAtlas,
+      assetBase: this.atlas.length / finishBytes,
       ...this.environment,
       url,
       params,

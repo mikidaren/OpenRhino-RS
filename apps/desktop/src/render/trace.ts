@@ -7,6 +7,7 @@ export type TraceInput = {
   tiles: Float32Array;
   emission: Float32Array;
   atlas: Uint8Array;
+  assetBase: number;
   sky: Uint8Array;
   stride: number;
   params: Float32Array;

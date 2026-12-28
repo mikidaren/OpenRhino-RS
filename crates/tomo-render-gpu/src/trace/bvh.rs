@@ -9,6 +9,7 @@ pub struct Triangle {
     n: [Vec3; 3],
     pub index: usize,
     pub base: Vec3,
+    pub(super) color_delta: [Vec3; 2],
     pub metal: f32,
     pub rough: f32,
     pub alpha: f32,
@@ -47,6 +48,7 @@ impl Scene {
                     v: at(24) - a,
                     n: [at(3), at(15), at(27)],
                     base: at(6),
+                    color_delta: [at(18) - at(6), at(30) - at(6)],
                     alpha: row[9],
                     metal: row[10],
                     rough: row[11],
@@ -92,7 +94,11 @@ impl Scene {
             self.nodes[index].skip = self.nodes.len();
         }
     }
+    #[cfg(test)]
     pub fn cast(&self, origin: Vec3, dir: Vec3) -> Option<Hit<'_>> {
+        self.cast_masked(origin, dir, super::Masks::default())
+    }
+    pub fn cast_masked(&self, origin: Vec3, dir: Vec3, masks: super::Masks<'_>) -> Option<Hit<'_>> {
         let inv = dir.recip();
         let mut best = f32::INFINITY;
         let mut result = None;
@@ -128,8 +134,11 @@ impl Scene {
                 if distance <= self.epsilon * 0.25 || distance >= best {
                     continue;
                 }
-                best = distance;
                 let weights = Vec3::new(1. - u - v, u, v);
+                if !masks.covers(face.index, weights) {
+                    continue;
+                }
+                best = distance;
                 let n =
                     (face.n[0] * weights.x + face.n[1] * u + face.n[2] * v).normalize_or_zero();
                 let entering = dir.dot(n) < 0.;
@@ -158,4 +167,30 @@ fn closest_of_unsorted_layers_from_either_side() {
     assert_eq!(scene.cast(Vec3::ZERO, Vec3::Z).unwrap().distance, 1.);
     assert_eq!(scene.cast(12. * Vec3::Z, -Vec3::Z).unwrap().distance, 3.);
     assert!(scene.cast(3. * Vec3::X, Vec3::Z).is_none());
+}
+
+#[test]
+fn mask_skips_front_face_before_committing_nearest_distance() {
+    let mut vertices = Vec::new();
+    for z in [1., 2.] {
+        for [x, y] in [[-1., -1.], [1., -1.], [0., 1.]] {
+            vertices.extend([x, y, z, 0., 0., -1., 1., 1., 1., 1., 0., 1.]);
+        }
+    }
+    let scene = Scene::new(&vertices);
+    let mut tiles = [0.; 2 * crate::TILE_STRIDE];
+    tiles[..13].copy_from_slice(&[-1., 0., 0., 0., 0., 0., 0., 0., 0., 0.5, 1., 1., 1.]);
+    let mut maps = vec![0; crate::FINISH_BYTES];
+    // Repeat at the seam interpolates the opaque first and transparent last column.
+    for row in maps.chunks_exact_mut(crate::FINISH_SIDE * 4) {
+        row[3] = 255;
+    }
+    let hit = |tiles: &[f32]| {
+        scene.cast_masked(Vec3::ZERO, Vec3::Z, super::Masks { tiles, maps: &maps }).unwrap().face.index
+    };
+    assert_eq!(hit(&tiles), 0); // equal to cutoff is covered
+    tiles[12] = 0.5;
+    assert_eq!(hit(&tiles), 1);
+    tiles[7] = 1.; // clamp samples only the first column
+    assert_eq!(hit(&tiles), 0);
 }

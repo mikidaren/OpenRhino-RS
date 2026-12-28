@@ -12,6 +12,8 @@ use tomo_geom::Plane;
 
 const MAX_OCCURRENCE_LEAVES: usize = 4096;
 const MAX_OCCURRENCE_STEPS: usize = 32768;
+const MAX_BATCH_OCCURRENCE_LEAVES: usize = 32768;
+const MAX_BATCH_OCCURRENCE_STEPS: usize = 262144;
 const IDENTITY: [[f64; 4]; 4] = [
     [1., 0., 0., 0.],
     [0., 1., 0., 0.],
@@ -132,10 +134,10 @@ struct Walk<'a> {
     instances: BTreeMap<&'a DocumentIdV2, &'a DocumentInstanceV2>,
     objects: BTreeMap<&'a DocumentIdV2, &'a DocumentObjectV2>,
     definitions: BTreeMap<&'a DocumentIdV2, usize>,
-    root: &'a DocumentIdV2,
     instance_path: Vec<DocumentIdV2>,
     definition_path: Vec<DocumentIdV2>,
     steps: usize,
+    step_limit: usize,
     limit: usize,
     leaves: Vec<DocumentOccurrenceLeafV2>,
     factors: Vec<DocumentOccurrenceFactorsV2>,
@@ -143,7 +145,7 @@ struct Walk<'a> {
 
 impl Walk<'_> {
     fn step(&mut self) -> Result<()> {
-        if self.steps >= MAX_OCCURRENCE_STEPS {
+        if self.steps >= self.step_limit {
             return Err(refusal("occurrence expansion exceeds work budget").into());
         }
         self.steps += 1;
@@ -220,7 +222,7 @@ impl Walk<'_> {
                 })
                 .collect::<Result<Vec<_>>>()?;
             self.factors.push(DocumentOccurrenceFactorsV2 {
-                root_instance_id: self.root.clone(),
+                root_instance_id: self.instance_path[0].clone(),
                 instance_path: self.instance_path.clone(),
                 definition_path: self.definition_path.clone(),
                 object_id: object.id.clone(),
@@ -245,7 +247,7 @@ impl Walk<'_> {
         let definition_to_world = publish_matrix(definition)?;
         let geometry_to_world = publish_matrix(&geometry)?;
         self.leaves.push(DocumentOccurrenceLeafV2 {
-            root_instance_id: self.root.clone(),
+            root_instance_id: self.instance_path[0].clone(),
             instance_path: self.instance_path.clone(),
             definition_path: self.definition_path.clone(),
             object_id: object.id.clone(),
@@ -273,7 +275,9 @@ impl KernelSessionV2 {
         root: &DocumentIdV2,
         limit: usize,
     ) -> Result<Vec<DocumentOccurrenceLeafV2>> {
-        Ok(self.occurrence_walk(root, limit, false)?.leaves)
+        Ok(self
+            .occurrence_walk(std::slice::from_ref(root), limit, false, false)?
+            .leaves)
     }
 
     /// Return exact original transform factors for a represented occurrence.
@@ -283,29 +287,65 @@ impl KernelSessionV2 {
         root: &DocumentIdV2,
         limit: usize,
     ) -> Result<Vec<DocumentOccurrenceFactorsV2>> {
-        Ok(self.occurrence_walk(root, limit, true)?.factors)
+        Ok(self
+            .occurrence_walk(std::slice::from_ref(root), limit, true, false)?
+            .factors)
     }
 
-    fn occurrence_walk<'a>(
-        &'a self,
-        root: &'a DocumentIdV2,
+    /// Resolve multiple model-owned roots using a single graph index. Output
+    /// follows the supplied root order (including repeated roots) and authored
+    /// member order within each root. The total leaf and work budgets cover
+    /// the entire batch, not each root. Like the single-root query, this
+    /// returns no partial result if any root or exact composition fails.
+    pub fn resolve_document_occurrence_leaves_batch(
+        &self,
+        roots: &[DocumentIdV2],
+        max_total_leaves: usize,
+    ) -> Result<Vec<DocumentOccurrenceLeafV2>> {
+        Ok(self
+            .occurrence_walk(roots, max_total_leaves, false, true)?
+            .leaves)
+    }
+
+    /// Resolve multiple model-owned roots with their exact original transform
+    /// factors, using the same ordering and cumulative budgets as the flat
+    /// batch query. An empty root slice on a represented document is valid.
+    pub fn resolve_document_occurrence_factors_batch(
+        &self,
+        roots: &[DocumentIdV2],
+        max_total_leaves: usize,
+    ) -> Result<Vec<DocumentOccurrenceFactorsV2>> {
+        Ok(self
+            .occurrence_walk(roots, max_total_leaves, true, true)?
+            .factors)
+    }
+
+    fn occurrence_walk(
+        &self,
+        roots: &[DocumentIdV2],
         limit: usize,
         factorized: bool,
-    ) -> Result<Walk<'a>> {
-        if !(1..=MAX_OCCURRENCE_LEAVES).contains(&limit) {
-            return Err(refusal("invalid occurrence leaf budget (1..=4096)").into());
+        batch: bool,
+    ) -> Result<Walk<'_>> {
+        let (max_leaves, step_limit) = if batch {
+            (MAX_BATCH_OCCURRENCE_LEAVES, MAX_BATCH_OCCURRENCE_STEPS)
+        } else {
+            (MAX_OCCURRENCE_LEAVES, MAX_OCCURRENCE_STEPS)
+        };
+        if !(1..=max_leaves).contains(&limit) {
+            return Err(refusal(if batch {
+                "invalid batch occurrence leaf budget (1..=32768)"
+            } else {
+                "invalid occurrence leaf budget (1..=4096)"
+            })
+            .into());
         }
         let graph = self
             .document_graph()
             .ok_or_else(|| refusal("session has no represented document graph"))?;
-        let instances: BTreeMap<_, _> = graph.instances.iter().map(|x| (&x.id, x)).collect();
-        let selected = *instances
-            .get(root)
-            .filter(|x| matches!(x.owner, DocumentOwnerV2::Model))
-            .ok_or_else(|| refusal("occurrence root must be a model-owned instance"))?;
         let mut walk = Walk {
             graph,
-            instances,
+            instances: graph.instances.iter().map(|x| (&x.id, x)).collect(),
             objects: graph.objects.iter().map(|x| (&x.id, x)).collect(),
             definitions: graph
                 .definitions
@@ -313,18 +353,26 @@ impl KernelSessionV2 {
                 .enumerate()
                 .map(|(i, x)| (&x.id, i))
                 .collect(),
-            root,
             instance_path: Vec::new(),
             definition_path: Vec::new(),
             steps: 0,
+            step_limit,
             limit,
             leaves: Vec::new(),
             factors: Vec::new(),
         };
-        if factorized {
-            walk.visit(selected, None, false)?;
+        let identity = if factorized {
+            None
         } else {
-            walk.visit(selected, Some(&exact_matrix(&IDENTITY)?), false)?;
+            Some(exact_matrix(&IDENTITY)?)
+        };
+        for root in roots {
+            let selected = *walk
+                .instances
+                .get(root)
+                .filter(|x| matches!(x.owner, DocumentOwnerV2::Model))
+                .ok_or_else(|| refusal("occurrence root must be a model-owned instance"))?;
+            walk.visit(selected, identity.as_ref(), false)?;
         }
         Ok(walk)
     }

@@ -2,13 +2,16 @@
 use super::Ifc4Error;
 use std::fmt;
 
-const MAX_ROWS: usize = 200_000;
+const MAX_ROWS: usize = super::MAX_IFC4_SPF_ROWS;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_ARGS: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Ref(usize);
 impl Ref {
+    pub(super) fn from_row(n: usize) -> Self {
+        Self(n)
+    }
     pub(super) fn row(self) -> usize {
         self.0
     }
@@ -78,6 +81,13 @@ pub(super) struct Spf {
     rows: usize,
 }
 impl Spf {
+    pub(super) fn resume_generated(text: &str, rows: usize) -> Result<Self, Ifc4Error> {
+        let contents = text
+            .strip_suffix("ENDSEC;\nEND-ISO-10303-21;\n")
+            .ok_or(Ifc4Error::Invalid("invalid generated IFC footer"))?
+            .to_owned();
+        Ok(Self { contents, rows })
+    }
     pub(super) fn new() -> Self {
         Self { contents: "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('TOMO3D bounded IFC4 subset'),'2;1');\nFILE_NAME('model.ifc','1970-01-01T00:00:00',(''),(''),'TOMO3D','TOMO3D','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n".into(), rows:0 }
     }

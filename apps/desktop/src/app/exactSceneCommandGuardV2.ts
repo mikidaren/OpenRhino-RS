@@ -11,7 +11,7 @@ const needsExistingGeometry = new Set([
   "Inset","ExtractSrf","MoveFace","RotateFace","OffsetSrf","ExtrudeSrf",
   "InsertControlPoint","RemoveControlPoint","CageEdit","CrvSeam","Rebuild","MatchSrf","MergeSrf","BlendCrv","ArcBlend","Match","Connect","ChangeDegree","SimplifyCrv","ProjectToCPlane",
   "TweenCurves","OffsetMultiple","Crv2View","DupEdge","DupBorder","Reverse","FitCrv","Fair","SubCrv","CurveBoolean",
-  "NetworkSrf","Patch","BlendSrf","FilletSrf","Flip","Dir","UnrollSrf","ExtrudeCrvTapered","ExtrudeCrvToPoint","ExtrudeCrvAlongCrv","CreateSolid",
+  "NetworkSrf","Patch","BlendSrf","FilletSrf","Flip","Dir","UnrollSrf","ExtrudeCrvTapered","ExtrudeCrvToPoint","ExtrudeCrvAlongCrv","CreateSolid","SetPt",
   "PushPull","ExtrudeCrv","Revolve","Sweep1","Sweep2","Split","PlanarSrf","Loft","Group","Ungroup","Delete",
   "BooleanUnion","BooleanDifference","BooleanIntersection","BooleanSplit",
   "SubDRevolve","SubDLoft","OffsetSubD","ToggleSubDDisplay","Pipe","MultiPipe","QuadRemesh","SubDExtrude","ToNURBS","ToSubD","ToMesh",
