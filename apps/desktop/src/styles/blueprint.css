@@ -187,6 +187,12 @@
 }
 .bp-num-input:focus, .bp-text-input:focus { outline: none; border-color: var(--accent); }
 .bp-num-input:focus { box-shadow: 0 0 0 1px rgba(88, 166, 255, 0.35); }
+.bp-float-list-input {
+  display: block; box-sizing: border-box; height: 64px;
+  resize: none; overflow: auto; overscroll-behavior: contain;
+}
+.bp-literal-list__hint { display: block; margin-top: 3px; font-size: 10px; line-height: 10px; color: var(--text-2); }
+.bp-float-list-input[aria-invalid="true"] { border-color: #ed7979; }
 
 /* Float / Int row: field + compact Grasshopper drag bar. */
 .bp-control--num { display: flex; align-items: center; gap: 6px; height: 30px; }

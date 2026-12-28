@@ -1,7 +1,7 @@
 //! Exact, side-effect-free evaluation of a selected solid node; baking is a
 //! separate atomic KernelSession command. Body IDs come from the document,
 //! not display labels, graph-local node IDs, or random IDs.
-use super::{lists::MAX_LIST_COUNT, Evaluator};
+use super::{lists::MAX_LIST_COUNT, math::numeric_literal_pin, Evaluator};
 use crate::{BlueprintGraph, NodeInstance, PinType, PinValue};
 use std::collections::{HashMap, HashSet};
 use tomo_geom::{Plane, Vec3};
@@ -135,6 +135,9 @@ impl<'g> Resolution<'g> {
             .ok_or_else(|| bad(id, "unknown source node kind"))?;
         let list_source = exact_list_source(&n.kind);
         match n.kind.as_str() {
+            kind if numeric_literal_pin(kind).is_some() => {
+                // Literals read their typed stored value, not an incoming wire.
+            }
             "input.float_slider" | "input.int_slider" | "input.bool_toggle" => {
                 // Sliders declare value as an output/configuration parameter,
                 // not an input. Reject hidden incoming wires on that port.
@@ -1889,6 +1892,61 @@ mod tests {
         g.wires[0] = wire("remap", "values", "item", "values");
         g.wires.push(wire("numbers", "values", "remap", "values"));
         assert_eq!(sphere_radius(&evaluate_exact_node(&g, "ball", id("remap")).unwrap()), 5.);
+    }
+
+    #[test]
+    fn exact_scalar_literals_drive_unbounded_geometry_parameters() {
+        let mut g = graph(
+            vec![
+                node("x", "input.float_literal", &[("value", PinValue::Float(-1234.125))]),
+                node("radius", "input.int_literal", &[("value", PinValue::Int(125))]),
+                node("center", "math.make_vec3", &[]),
+                node("ball", "solid.sphere", &[]),
+            ],
+            vec![
+                wire("x", "value", "center", "x"),
+                wire("radius", "value", "ball", "radius"),
+                wire("center", "vec", "ball", "center"),
+            ],
+        );
+        for x in [-1234.125, 250.5] {
+            g.nodes[0].params.insert("value".into(), PinValue::Float(x));
+            let body = evaluate_exact_node(&g, "ball", id("literal-ball")).unwrap();
+            assert_eq!(sphere_radius(&body), 125.);
+            assert_eq!(body.placement.world_point(Vec3::zero()).unwrap(), Vec3::new(x, 0., 0.));
+        }
+    }
+
+    #[test]
+    fn exact_number_list_literal_keeps_order_values_and_empty_default() {
+        let values = vec![-2.25, 8.5, 8.5, 125.125];
+        let mut g = graph(
+            vec![
+                node("numbers", "input.float_list", &[("values", PinValue::FloatList(values.clone()))]),
+                node("item", "list.get_float", &[]),
+                node("length", "list.length", &[]),
+                node("center", "math.make_vec3", &[]),
+                node("ball", "solid.sphere", &[]),
+            ],
+            vec![
+                wire("numbers", "values", "item", "values"),
+                wire("numbers", "values", "length", "values"),
+                wire("item", "value", "center", "x"),
+                wire("length", "count", "ball", "radius"),
+                wire("center", "vec", "ball", "center"),
+            ],
+        );
+        for (index, x) in values.into_iter().enumerate() {
+            g.nodes[1].params.insert("index".into(), PinValue::Int(index as i64));
+            let body = evaluate_exact_node(&g, "ball", id("literal-list-ball")).unwrap();
+            assert_eq!(sphere_radius(&body), 4.);
+            assert_eq!(body.placement.world_point(Vec3::zero()).unwrap(), Vec3::new(x, 0., 0.));
+        }
+        g.nodes[0].params.clear();
+        assert_eq!(
+            Evaluator::new(&g).evaluate_output("numbers", "values"),
+            PinValue::FloatList(Vec::new()),
+        );
     }
 
     #[test]

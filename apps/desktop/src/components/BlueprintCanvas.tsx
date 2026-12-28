@@ -2,6 +2,8 @@ import { viewportInteractionProfile } from "../rhino/interactionPreference";
 import { isCommandImeKey } from "../rhino/commandPhysicalKeys";
 import { GrasshopperRibbon } from "./GrasshopperRibbon";
 import { stopViewportToolKeys } from "./stopViewportToolKeys";
+import { BlueprintFloatListInput } from "./BlueprintFloatListInput";
+import { blueprintLiteralEditor, formatBlueprintLiteralNumber, parseBlueprintLiteralNumber } from "../core/blueprint/literalDraft";
 import { canInsertGuardrailExample,createGuardrailExample } from "../core/blueprint/guardrailExample";
 import { nodeDiagnostics } from "../core/blueprint/nodeDiagnostics";
 import { isLengthField, parseLengthDraft } from "../core/blueprint/lengthDraft";
@@ -574,9 +576,9 @@ function nodeHeight(
     (s, p) => s + inputRowHeight(node, p, pinConnected(connectedInputsByNodeId, node.id, p.id)),
     0,
   );
-  const sliderExtra = hasSliderBody(node) ? SLIDER_BODY_H : 0;
+  const editorExtra = hasSliderBody(node) ? SLIDER_BODY_H : blueprintLiteralEditor(node.kind)?.height ?? 0;
   const outputSum = spec.outputs.length * ROW_LINE_H;
-  return HEADER_H + READABILITY_STRIP_H + BODY_PAD_TOP + Math.max(inputSum + sliderExtra, outputSum, 26) + BODY_PAD_TOP;
+  return HEADER_H + READABILITY_STRIP_H + BODY_PAD_TOP + Math.max(inputSum + editorExtra, outputSum, 26) + BODY_PAD_TOP;
 }
 
 function inputAnchor(
@@ -803,6 +805,7 @@ interface NumericDraftInputProps {
   lengthNotice?: (cancelled: boolean) => void;
   value: number;
   isInt?: boolean;
+  literal?: boolean;
   ariaLabel?: string;
   title?: string;
   className?: string;
@@ -824,6 +827,7 @@ function NumericDraftInput({
   lengthNotice,
   value,
   isInt = false,
+  literal = false,
   ariaLabel,
   title,
   className = "bp-num-input",
@@ -841,7 +845,9 @@ function NumericDraftInput({
      back rather than merely drop the draft string. */
   const focusValueRef = useRef(value);
 
+  const format = (n: number) => literal ? formatBlueprintLiteralNumber(n) : formatNumber(n, isInt);
   const normalize = (raw: string): number | null => {
+    if (literal) return parseBlueprintLiteralNumber(raw, isInt);
     const parsed = parseNumericDraft(raw);
     if (parsed === null) return null;
     return isInt ? Math.round(parsed) : parsed;
@@ -849,7 +855,7 @@ function NumericDraftInput({
 
   const commitDraft = (raw: string) => {
     const next = normalize(raw);
-    if (next !== null && next !== valueRef.current) onCommit(next);
+    if (next !== null && !Object.is(next, valueRef.current)) onCommit(next);
     return next;
   };
 
@@ -863,10 +869,10 @@ function NumericDraftInput({
   return (
     <input
       type="text"
-      inputMode={lengthNotice ? "text" : "decimal"}
+      inputMode={literal || lengthNotice ? "text" : "decimal"}
       autoComplete="off"
       spellCheck={false}
-      value={draft ?? formatNumber(value, isInt)}
+      value={draft ?? format(value)}
       className={className}
       aria-label={ariaLabel}
       title={title}
@@ -877,14 +883,15 @@ function NumericDraftInput({
       onChange={(e) => {
         const raw = e.currentTarget.value;
         setDraft(raw);
-        if (!lengthNotice) commitDraft(raw);
+        if (!lengthNotice && !literal) commitDraft(raw);
       }}
       onKeyDown={(e) => {
         // Never let Delete/Backspace/Enter/arrows reach the canvas shortcuts.
         e.stopPropagation();
-        if (lengthNotice && (e.key === "Enter" || e.key === "Escape")) {
-          // Blur is the only write path, including Enter. Never publish a
-          // numeric prefix while a suffix (450mm) is still being typed.
+        if (literal && isCommandImeKey(e.nativeEvent)) return;
+        if ((lengthNotice || literal) && (e.key === "Enter" || e.key === "Escape")) {
+          // Blur commits the whole draft, including Enter. Never publish
+          // partial literal notation or a length before its suffix.
           e.preventDefault();
           discardRef.current = e.key === "Escape";
           e.currentTarget.blur();
@@ -894,7 +901,7 @@ function NumericDraftInput({
           const el = e.currentTarget;
           const next = commitDraft(el.value);
           setDraft(null);
-          el.value = formatNumber(next ?? valueRef.current, isInt);
+          el.value = format(next ?? valueRef.current);
           e.preventDefault();
           el.blur();
         } else if (e.key === "Escape") {
@@ -914,6 +921,12 @@ function NumericDraftInput({
           if (lengthNotice) {
             const base = parseLengthDraft(e.currentTarget.value);
             if (base !== null) setDraft(formatNumber(base + change, false));
+          } else if (literal) {
+            const base = normalize(e.currentTarget.value);
+            if (base !== null) {
+              const next = format(base + change);
+              if (normalize(next) !== null) setDraft(next);
+            }
           } else step(change);
         }
       }}
@@ -931,13 +944,13 @@ function NumericDraftInput({
         if (discardRef.current) {
           discardRef.current = false;
           setDraft(null);
-          e.currentTarget.value = formatNumber(valueRef.current, isInt);
+          e.currentTarget.value = format(valueRef.current);
           return;
         }
         const el = e.currentTarget;
         const next = commitDraft(el.value);
         setDraft(null);
-        el.value = formatNumber(next ?? valueRef.current, isInt);
+        el.value = format(next ?? valueRef.current);
       }}
       onPointerDown={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
@@ -1760,6 +1773,12 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     setHistory((h) => pushBlueprintSnapshot(h, previous));
   }, [graph, graphHistoryOwner, ownsHistory]);
 
+  const recordGraphEdit = useCallback((before: BlueprintGraph, after: BlueprintGraph) => {
+    lastGraphRef.current = after;
+    lastHistoryPushAtRef.current = Number.NEGATIVE_INFINITY;
+    setHistory((h) => pushBlueprintSnapshot(h, before));
+  }, []);
+
   const beginNumericScrub = () => {
     const g = graphHistoryOwner?.graph ?? graphRef.current;
     numericScrub.current = { before: g, latest: g };
@@ -1771,9 +1790,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     const { before, latest } = gesture;
     if (before === latest) return;
     if (commit) {
-      lastGraphRef.current = latest;
-      lastHistoryPushAtRef.current = Number.NEGATIVE_INFINITY;
-      setHistory((h) => pushBlueprintSnapshot(h, before));
+      recordGraphEdit(before, latest);
       props.onScrubEnd?.();
     } else {
       lastGraphRef.current = before;
@@ -1787,7 +1804,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     onScrubHistory: (redo) => redo ? redoBlueprint() : undoBlueprint(),
   };
 
-  const updateNodeParam = useCallback((nodeId: string, pinId: string, value: PinValue, mode?: "scrub") => {
+  const updateNodeParam = useCallback((nodeId: string, pinId: string, value: PinValue, mode?: "scrub" | "literal") => {
     const gesture = mode === "scrub" ? numericScrub.current : null;
     const g = gesture?.latest ?? graphRef.current;
     const next: BlueprintGraph = {
@@ -1797,8 +1814,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       ),
     };
     if (gesture) gesture.latest = next;
-    onGraphChangeRef.current(next, mode);
-  }, []);
+    if (mode === "literal") recordGraphEdit(g, next);
+    onGraphChangeRef.current(next, mode === "scrub" ? mode : undefined);
+  }, [recordGraphEdit]);
 
   const deleteNode = useCallback(
     (nodeId: string) => {
@@ -1992,6 +2010,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     const el = containerRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
+      if (e.target instanceof Element && e.target.closest(".bp-float-list-input")) return;
       const origin = menuOrigin.current;
       if (origin && atMenuOrigin(origin, e)) {
         menuOrigin.current = null;
@@ -2457,6 +2476,30 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   };
 
   /* ---------------- inline controls ---------------- */
+  const renderLiteralBody = (node: NodeInstance, spec: NodeSpec | undefined) => {
+    const editor = blueprintLiteralEditor(node.kind);
+    if (!editor) return null;
+    const pin = spec?.outputs.find((p) => p.id === editor.pin && p.pin_type === editor.type);
+    if (!pin) return null;
+    const label = `${node.label || spec?.title || node.kind} ${pin.name}`;
+    const authored = node.params[editor.pin];
+    const value = authored?.kind === editor.type ? authored : pin.default_value;
+    if (editor.type === "FloatList") {
+      return <BlueprintFloatListInput value={value?.kind === "FloatList" ? value.value : []}
+        label={label} zh={language === "zh-CN"}
+        onCommit={(next) => updateNodeParam(node.id, editor.pin, { kind: "FloatList", value: next }, "literal")} />;
+    }
+    return (
+      <NumericDraftInput
+        literal
+        value={value?.kind === editor.type ? value.value : 0}
+        isInt={editor.type === "Int"}
+        ariaLabel={label}
+        onCommit={(next) => updateNodeParam(node.id, editor.pin, { kind: editor.type, value: next }, "literal")}
+      />
+    );
+  };
+
   /* Dedicated Float/Int Slider node body. These nodes expose no input pins,
      so the control lives directly in the body rather than on a pin row. */
   const renderSliderBody = (node: NodeInstance) => {
@@ -3367,7 +3410,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                   {!spec && <div className="bp-node__unknown">Unknown kind “{node.kind}”</div>}
                   <div className="bp-node__cols">
                     <div className="bp-node__inputs">
-                      {hasSliderBody(node) && renderSliderBody(node)}
+                      {hasSliderBody(node) ? renderSliderBody(node) : renderLiteralBody(node, spec)}
                       {(spec?.inputs ?? []).map((pin) => {
                         const connected = pinConnected(connectedInputsByNodeId, node.id, pin.id);
                         const showControl = hasInlineControl(node, pin, connected);

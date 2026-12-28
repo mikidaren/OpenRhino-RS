@@ -114,6 +114,21 @@ export function buildCatalog(): NodeSpec[] {
       [], [outp("value", "Int", iv(0))],
     ),
     spec(
+      "input.float_literal", "Number", "Input", true,
+      "An editable number with no slider bounds.",
+      [], [outp("value", "Float", fv(0))],
+    ),
+    spec(
+      "input.int_literal", "Integer", "Input", true,
+      "An editable integer with no slider bounds.",
+      [], [outp("value", "Int", iv(0))],
+    ),
+    spec(
+      "input.float_list", "Number List", "Input", true,
+      "An editable ordered list of numeric literals.",
+      [], [outp("values", "FloatList", { kind: "FloatList", value: [] })],
+    ),
+    spec(
       "input.bool_toggle", "Bool Toggle", "Input", true,
       "Pure boolean parameter. Configure value in the node params.",
       [], [outp("value", "Bool", bv(false))],
