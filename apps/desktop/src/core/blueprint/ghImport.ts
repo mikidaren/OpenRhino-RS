@@ -42,6 +42,7 @@ const GH_SLIDER_GUID = "57da07bd-ecab-415d-9d86-af36d7073abc";
 const GH_NUMBER_PARAM_GUID = "3e8ca6be-fda8-4aaf-b5c0-3c54c8bb7312";
 const GH_RANGE_GUID = "9445ca40-cc73-4861-a455-146308676855";
 const GH_SERIES_GUID = "e64c5fb1-845c-4ab1-8911-5f338516ba67";
+const GH_REVERSE_LIST_GUID = "6ec97ea8-c559-47a2-8d0f-ce80c794d1f4";
 // The native Series generator currently admits this many complete items.
 const MAX_NATIVE_SERIES_COUNT = 100_000;
 const GH_CONSTRUCT_DOMAIN_GUID = "d1a28e95-cf96-4936-bf34-8bf142d731bf";
@@ -201,7 +202,6 @@ export const GH_COMPONENT_MAP: Readonly<Record<string, string>> = {
   ShiftList: "list.shift",
   Weave: "list.weave",
   Dispatch: "list.dispatch",
-  ReverseList: "list.sub_list",
   SubList: "list.sub_list",
   DivideCurve: "list.curve_divide",
   Interpolate: "list.nurbs_from_points",
@@ -1226,6 +1226,7 @@ function chooseKind(
   if (GH_UNIT_VECTOR_AXES.has(component)) return { kind: "math.make_vec3", mapped: true };
   if (component === GH_RANGE_GUID) return { kind: "list.range", mapped: true };
   if (component === GH_SERIES_GUID) return { kind: "list.series", mapped: true };
+  if (component === GH_REVERSE_LIST_GUID) return { kind: "list.reverse_float", mapped: true };
   if (component === GH_CONSTRUCT_DOMAIN_GUID) return { kind: "math.construct_domain", mapped: true };
   if (component === GH_DECONSTRUCT_DOMAIN_GUID) return { kind: "math.deconstruct_domain", mapped: true };
   if (component === GH_PANEL_GUID) return { kind: GH_UNMAPPED_KIND, mapped: false };
@@ -2147,7 +2148,13 @@ const TRANSFORM_TARGET_PINS: Readonly<Record<string, Readonly<Record<string, str
   },
 };
 
-type GhNumberConsumer = PinType | "SeriesCount";
+type GhNumberConsumer = PinType | "SeriesCount" | "ReverseNumbers";
+
+function nativeReverseListPort(param: GhParamInfo | undefined, index: number | undefined, direction: ParamDirection): boolean {
+  return param ? (!param.direction || param.direction === direction) &&
+    [normKey(param.name), normKey(param.nickName)].some(name => name === "list" || name === "l") :
+    index === undefined || index === 0;
+}
 
 function isStockSeriesCount(param: GhParamInfo): boolean {
   return param.direction !== "Output" && [normKey(param.name), normKey(param.nickName)]
@@ -2166,6 +2173,8 @@ function ghNumberConsumerType(
   if (!pin) return;
   const keys = [normKey(param.name), normKey(param.nickName)];
   const unitAxis = component && GH_UNIT_VECTOR_AXES.get(component);
+  if (component === GH_REVERSE_LIST_GUID && spec.kind === "list.reverse_float" && pinId === "values" &&
+      nativeReverseListPort(param, undefined, "Input")) return "ReverseNumbers";
   if (component === GH_SERIES_GUID && spec.kind === "list.series" && pinId === "count" && isStockSeriesCount(param)) {
     return "SeriesCount";
   }
@@ -2796,6 +2805,15 @@ function buildGraphFromRoot(
     const component = obj.componentGuid.toLowerCase();
     const panelDomain = domainPanels.get(obj);
     if (panelDomain) selected = { kind: "math.construct_domain", mapped: true };
+    const nativeReverse = component === GH_REVERSE_LIST_GUID && selected.kind === "list.reverse_float";
+    const reverseParam = nativeReverse ? pinListsFor(obj).inputs.find(param => nativeReverseListPort(param, undefined, "Input")) : undefined;
+    const reverseTree = reverseParam && ghPersistentData(reverseParam.element);
+    const reverseWired = nativeReverse && hasLiveInput(obj, (param, index) => nativeReverseListPort(param, index, "Input"));
+    const reverseDataMapping = nativeReverse && obj.params.some(param =>
+      nativeReverseListPort(param, undefined, param.direction ?? "Input") &&
+      (hasGhTreeModifiers(param.items) || parseBoolText(itemLookup(param.items).get("reverse")) === true));
+    const reverseValues = reverseParam && reverseTree && !reverseWired && !hasGhTreeModifiers(reverseParam.items)
+      ? ghLiteralNumberValues(obj, reverseTree) : undefined;
     const nativeSphere = selected.kind === "solid.sphere" && component === GH_SPHERE_GUID;
     const liveBase = nativeSphere && hasLiveInput(obj, (param, index) => nativeSphereInput(param, index) === "center");
     const base = nativeSphere ? pinListsFor(obj).inputs.find(param => nativeSphereInput(param) === "center") : undefined;
@@ -2840,6 +2858,8 @@ function buildGraphFromRoot(
       ? "The connected Number input has no native transform port. The original connection was kept"
       : multiBase && !liveBase
       ? "Multiple Grasshopper Sphere Base values are not yet supported for exact preview or Bake. Original branches were kept; no single sphere was substituted"
+      : reverseDataMapping || (reverseTree && !reverseWired && !reverseValues)
+      ? "The Grasshopper Reverse List has a port transformation or stored data outside one numeric branch; the original data were kept"
       : unsupportedFactor
         ? `Grasshopper ${readableGhLabel(obj)} requires one numeric Factor for exact evaluation. The authored values were kept`
         : selected.kind === "nurbs.loft"
@@ -2866,6 +2886,8 @@ function buildGraphFromRoot(
     const params: Record<string, PinValue> = mapped
       ? unitAxis || domainKind ? {} : buildMappedParams(obj, kind, spec)
       : buildUnmappedParams(obj);
+    if (reverseTree) params.gh_reverse_persistent = sv(JSON.stringify(reverseTree));
+    if (nativeReverse && mapped && reverseValues) params.values = {kind: "FloatList", value: reverseValues};
     if (liveBase) delete params.center;
     if (unitAxis && mapped && !multiFactor) {
       if (factorValue !== undefined) params[unitAxis] = fv(factorValue);
@@ -2927,14 +2949,19 @@ function buildGraphFromRoot(
       if (authored !== undefined) params.user_text = sv(authored);
       const panelTree = ghPersistentData(obj.element);
       if (panelTree) params.gh_panel_persistent = sv(JSON.stringify(panelTree));
-      // GH casts a single authored line at numeric inputs. Keep the Panel
-      // as text until every authored consumer is proven to take this scalar.
-      if (authored !== undefined && !/[\r\n]/.test(authored) && !panelTree &&
-          !incoming.get(obj)?.length && (parseFirstNumber(obj.lookup.get("sourcecount")) ?? 0) === 0) {
-        const value = ghSingleNumber(authored);
-        if (value !== undefined) numberLiterals.set(nodeId, {
-          values: [value], consumers: [], panelLabel: obj.nickName.trim() || readableGhLabel(obj),
-        });
+      // Multiple lines are separate items only with Multiline Data off.
+      // Parse every row: an empty (including trailing) or text row is data,
+      // not a separator to discard from a numeric sequence.
+      if (authored !== undefined && !panelTree && !incoming.get(obj)?.length &&
+          (parseFirstNumber(obj.lookup.get("sourcecount")) ?? 0) === 0) {
+        const multiline = /[\r\n]/.test(authored);
+        const rows = multiline
+          ? parseBoolText(obj.lookup.get("multiline")) === false ? authored.split(/\r\n|\r|\n/) : []
+          : [authored];
+        const values = rows.map(ghSingleNumber);
+        if (values.length && values.every((value): value is number => value !== undefined)) {
+          numberLiterals.set(nodeId, { values, consumers: [], panelLabel: obj.nickName.trim() || readableGhLabel(obj) });
+        }
       }
     }
     if (multiBase) {
@@ -3044,6 +3071,9 @@ function buildGraphFromRoot(
     const lists = pinListsByNodeId.get(sourceNodeId);
     if (spec) {
       const outputs = spec.outputs.filter((p) => p.pin_type !== "Exec");
+      if (kind === "list.reverse_float" && sourceObj.componentGuid.toLowerCase() === GH_REVERSE_LIST_GUID) {
+        return nativeReverseListPort(sourceParam, sourceIndex, "Output") ? "values" : undefined;
+      }
       if (kind === "math.construct_domain" || kind === "math.deconstruct_domain") {
         const component = sourceObj.componentGuid.toLowerCase();
         return component === GH_PANEL_GUID ? "domain" : nativeDomainOutput(component, sourceParam, sourceIndex);
@@ -3090,6 +3120,9 @@ function buildGraphFromRoot(
     const lists = pinListsByNodeId.get(targetNodeId);
     if (spec) {
       const inputs = spec.inputs.filter((p) => p.pin_type !== "Exec");
+      if (kind === "list.reverse_float" && targetComponent === GH_REVERSE_LIST_GUID) {
+        return nativeReverseListPort(targetParam, targetIndex, "Input") ? "values" : undefined;
+      }
       if (targetComponent === GH_SPHERE_GUID && kind === "solid.sphere") return nativeSphereInput(targetParam, targetIndex);
       if (targetComponent === GH_SERIES_GUID && kind === "list.series" && targetParam && isStockSeriesCount(targetParam)) return "count";
       const axis = targetComponent && GH_UNIT_VECTOR_AXES.get(targetComponent);
@@ -3201,7 +3234,7 @@ function buildGraphFromRoot(
       ? pinListsByNodeId.get(targetNodeId)?.inputs[candidate.targetIndex] : undefined);
     const consumerType = toPin && (literal || hasPanelLiterals)
       ? ghNumberConsumerType(toSpec, targetComponent, authoredParam, toPin) : undefined;
-    if (hasPanelLiterals && targetNodeId && toPin && (consumerType === "Float" || consumerType === "SeriesCount")) {
+    if (hasPanelLiterals && targetNodeId && toPin && (consumerType === "Float" || consumerType === "SeriesCount" || consumerType === "ReverseNumbers")) {
       // A missing or incompatible source still occupies this authored socket.
       // Normalize duplicate archive/embedded descriptions of the same edge.
       const key = socketKey(targetNodeId, toPin);
@@ -3268,6 +3301,7 @@ function buildGraphFromRoot(
       // Keep the authored source visible. Dropping an input that needs
       // conversion would otherwise fall back to a guessed value.
       const retained = (targetComponent === GH_SPHERE_GUID && toSpec?.kind === "solid.sphere") ||
+        (targetComponent === GH_REVERSE_LIST_GUID && toSpec?.kind === "list.reverse_float") ||
         (GH_UNIT_VECTOR_AXES.has(targetComponent ?? "") && toSpec?.kind === "math.make_vec3") ||
         toSpec?.kind === "list.domain_range" || toSpec?.kind === "math.construct_domain" ||
         toSpec?.kind === "math.deconstruct_domain";
@@ -3348,7 +3382,10 @@ function buildGraphFromRoot(
     const integer = singleton && consumers.every(type => type === "SeriesCount") &&
       Number.isInteger(value) && value >= 0 && value <= MAX_NATIVE_SERIES_COUNT;
     const scalar = singleton && consumers.every(type => type === "Float");
-    const list = !panel && (values.length !== 1 || (consumers.length > 0 && consumers.every(type => type === "FloatList")));
+    const reverseNumbers = consumers.length > 0 && consumers.every(type => type === "ReverseNumbers") &&
+      (!panel || !feedsMergedNumeric.has(id));
+    const list = reverseNumbers || (!panel && (values.length !== 1 ||
+      (consumers.length > 0 && consumers.every(type => type === "FloatList"))));
     if (!integer && !scalar && !list) continue;
     const kind = integer ? "input.int_literal" : scalar ? "input.float_literal" : "input.float_list";
     const port = integer || scalar ? "value" : "values";

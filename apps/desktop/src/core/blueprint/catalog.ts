@@ -1330,6 +1330,12 @@ export function buildCatalog(): NodeSpec[] {
       [outp("values", "FloatList", { kind: "FloatList", value: [] })],
     ),
     spec(
+      "list.reverse_float", "Reverse Number List", "List", true,
+      "Reverses an entire flat number list without slicing or inserting items.",
+      [inp("values", "FloatList", { kind: "FloatList", value: [] })],
+      [outp("values", "FloatList", { kind: "FloatList", value: [] })],
+    ),
+    spec(
       "list.length", "List Length", "List", true,
       "Pure node returning the number of elements in a float list.",
       [inp("values", "FloatList", { kind: "FloatList", value: [] })],

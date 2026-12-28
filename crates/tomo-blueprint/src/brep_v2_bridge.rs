@@ -71,6 +71,7 @@ fn exact_list_source(kind: &str) -> bool {
     matches!(
         kind,
         "list.range" | "list.series" | "list.get_float" | "list.length" | "list.remap" | "list.make_vec3"
+            | "list.reverse_float"
     )
 }
 

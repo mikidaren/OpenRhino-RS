@@ -47,6 +47,15 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             vec![output("values", FloatList, empty_float_list())],
         ),
         spec(
+            "list.reverse_float",
+            "Reverse Number List",
+            List,
+            true,
+            "Reverses an entire flat number list without slicing or inserting items.",
+            vec![input("values", FloatList, empty_float_list())],
+            vec![output("values", FloatList, empty_float_list())],
+        ),
+        spec(
             "list.length",
             "List Length",
             List,

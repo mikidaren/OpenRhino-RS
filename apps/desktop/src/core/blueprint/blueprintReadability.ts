@@ -149,6 +149,7 @@ const TITLES: Record<string, BilingualText> = {
   "list.range": { en: "Number Range", zh: "数值范围" },
   "list.domain_range": { en: "Range from Domain", zh: "区间等分" },
   "list.series": { en: "Series", zh: "数列" },
+  "list.reverse_float": { en: "Reverse Number List", zh: "反转数值列表" },
   "list.length": { en: "List Length", zh: "列表长度" },
   "list.get_float": { en: "List Item", zh: "列表项" },
   "list.remap": { en: "Remap List", zh: "列表重映射" },

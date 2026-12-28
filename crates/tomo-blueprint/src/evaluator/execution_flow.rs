@@ -189,6 +189,7 @@ impl<'a> Evaluator<'a> {
             | "list.range"
             | "list.domain_range"
             | "list.series"
+            | "list.reverse_float"
             | "list.length"
             | "list.get_float"
             | "list.remap"
