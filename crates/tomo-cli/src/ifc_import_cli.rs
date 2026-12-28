@@ -171,7 +171,7 @@ fn body_signature(b: &tomo_nurbs::brep::v2::BrepBodyV2) -> CliResult<Value> {
 
 pub(crate) fn reexport(bundle: &Value) -> CliResult<(String, &'static str)> {
     use tomo_cad::ifc4::{
-        read_ifc4, write_ifc4, write_ifc4_mixed, write_ifc4_with_advanced,
+        read_ifc4, write_ifc4, write_ifc4_mixed_with_fills, write_ifc4_with_advanced,
         write_ifc4_with_cardinal_facets, write_ifc4_with_openings, Ifc4Error, Ifc4GeometryKind,
         Ifc4OccurrenceProfile, Ifc4Opening, Ifc4ProfileBinding,
     };
@@ -210,7 +210,12 @@ pub(crate) fn reexport(bundle: &Value) -> CliResult<(String, &'static str)> {
                 .geometry_kinds
                 .iter()
                 .any(|(_, k)| *k != Ifc4GeometryKind::AdvancedBrep));
-    let (export, profile) = if mixed {
+    let fills = original
+        .openings
+        .iter()
+        .filter_map(|o| o.filling.clone())
+        .collect::<Vec<_>>();
+    let (export, profile) = if mixed || !fills.is_empty() {
         // The per-body profile is derived from actually parsed source IFC
         // representation kinds, not the shape's guessed semantic class.
         let profiles = original
@@ -221,14 +226,14 @@ pub(crate) fn reexport(bundle: &Value) -> CliResult<(String, &'static str)> {
                 profile: match k {
                     Ifc4GeometryKind::AdvancedBrep => Ifc4OccurrenceProfile::AdvancedBrep,
                     Ifc4GeometryKind::FacetedBrep => Ifc4OccurrenceProfile::CardinalFacets,
-                    Ifc4GeometryKind::ExtrudedCircle | Ifc4GeometryKind::ExtrudedRectangle | Ifc4GeometryKind::Sphere => {
-                        Ifc4OccurrenceProfile::StrictDefault
-                    }
+                    Ifc4GeometryKind::ExtrudedCircle
+                    | Ifc4GeometryKind::ExtrudedRectangle
+                    | Ifc4GeometryKind::Sphere => Ifc4OccurrenceProfile::StrictDefault,
                 },
             })
             .collect::<Vec<_>>();
         (
-            write_ifc4_mixed(&original.model, &bodies, &profiles, &openings)
+            write_ifc4_mixed_with_fills(&original.model, &bodies, &profiles, &openings, &fills)
                 .map_err(|e| e.to_string())?,
             "explicit_mixed_source_profiles",
         )
@@ -287,6 +292,7 @@ pub(crate) fn reexport(bundle: &Value) -> CliResult<(String, &'static str)> {
             || before.relation_uuid != after.relation_uuid
             || before.name != after.name
             || before.predefined_type != after.predefined_type
+            || before.filling != after.filling
             || before.gross_volume_m3 != after.gross_volume_m3
             || before.removed_volume_m3 != after.removed_volume_m3
             || before.net_volume_m3 != after.net_volume_m3

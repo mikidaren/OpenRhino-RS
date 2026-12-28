@@ -98,6 +98,10 @@ fn h1_semantic_classes_cold_source_read_and_strict_extra_refusal() {
         Ifc4ElementClass::CurtainWall,
         Ifc4ElementClass::Door,
         Ifc4ElementClass::Window,
+        Ifc4ElementClass::Footing,
+        Ifc4ElementClass::Stair,
+        Ifc4ElementClass::StairFlight,
+        Ifc4ElementClass::Railing,
     ] {
         let mut m = model(p);
         m.occurrences[0].class = class;
@@ -269,4 +273,131 @@ fn h1_decimal_quantity_admission_uses_only_explicit_rounding() {
         "'MaterialVolume',$,$,6.28,$",
     );
     assert!(read_ifc4(&wrong).is_err());
+}
+
+#[test]
+fn cad2bim_native_semantics_all_classes_and_fill() {
+    let mut m = model(Plane::xy());
+    m.materials.clear();
+    m.occurrences.clear();
+    let classes = [
+        Ifc4ElementClass::Wall,
+        Ifc4ElementClass::Door,
+        Ifc4ElementClass::Beam,
+        Ifc4ElementClass::Slab,
+        Ifc4ElementClass::Footing,
+        Ifc4ElementClass::Roof,
+        Ifc4ElementClass::Column,
+        Ifc4ElementClass::Window,
+        Ifc4ElementClass::CurtainWall,
+        Ifc4ElementClass::Stair,
+        Ifc4ElementClass::StairFlight,
+        Ifc4ElementClass::Railing,
+    ];
+    let mut bodies = vec![
+        prism("wall", [0., 0., 0.], [8., 1., 4.]),
+        prism("door", [2., 0.25, 0.], [5., 0.75, 3.]),
+    ];
+    for i in 2..classes.len() {
+        let x = 10. + i as f64 * 4.;
+        bodies.push(prism(&format!("part-{i}"), [x, 0., 0.], [x + 2., 1., 1.]));
+    }
+    let mut upper = m.spatial.last().unwrap().clone();
+    upper.id = "upper".into();
+    upper.name = "Upper floor".into();
+    upper.uuid = u(100);
+    upper.aggregation_uuid = u(101);
+    upper.world_frame.origin.z = 4.;
+    m.spatial.push(upper);
+    for (i, (class, body)) in classes.iter().zip(&mut bodies).enumerate() {
+        if i >= 8 {
+            let mut frame = body.placement.frame();
+            frame.origin.z += 4.;
+            body.placement = RigidPlacement::try_from(frame).unwrap();
+        }
+        m.occurrences.push(Ifc4Occurrence {
+            body_id: body.id.clone(),
+            uuid: u(200 + i as u64),
+            name: format!("Part {i}"),
+            storey_id: if i >= 8 { "upper" } else { "storey" }.into(),
+            containment_uuid: u(300 + i as u64),
+            class: *class,
+            layer: None,
+            material: None,
+            quantity: None,
+        });
+    }
+    let tool = prism("opening", [2., -1., 0.], [5., 3., 3.]);
+    let opening = Ifc4Opening {
+        host_body_id: bodies[0].id.clone(),
+        predefined_type: Ifc4OpeningType::Opening,
+        uuid: u(400),
+        name: "Door opening".into(),
+        relation_uuid: u(401),
+        body: &tool,
+    };
+    let filling = Ifc4Filling {
+        opening_uuid: u(400),
+        filling_body_id: bodies[1].id.clone(),
+        relation_uuid: u(402),
+    };
+    let profiles = bodies
+        .iter()
+        .map(|b| Ifc4ProfileBinding {
+            body_id: b.id.clone(),
+            profile: Ifc4OccurrenceProfile::StrictDefault,
+        })
+        .collect::<Vec<_>>();
+    let refs = bodies.iter().collect::<Vec<_>>();
+    let out = write_ifc4_mixed_with_fills(&m, &refs, &profiles, &[opening], &[filling]).unwrap();
+    let cold = read_ifc4(&out.text).unwrap();
+    assert_eq!(cold.bodies.len(), classes.len());
+    assert_eq!(
+        cold.model
+            .spatial
+            .iter()
+            .filter(|p| p.kind == Ifc4SpatialKind::Storey)
+            .count(),
+        2
+    );
+    for original in &m.occurrences {
+        let decoded = cold
+            .model
+            .occurrences
+            .iter()
+            .find(|p| p.uuid == original.uuid)
+            .unwrap();
+        assert_eq!(decoded.class, original.class);
+        let level = cold
+            .model
+            .spatial
+            .iter()
+            .find(|s| s.id == decoded.storey_id)
+            .unwrap();
+        assert_eq!(
+            level.world_frame.origin.z,
+            if original.storey_id == "upper" {
+                4.
+            } else {
+                0.
+            }
+        );
+    }
+    let o = &cold.openings[0];
+    assert_eq!(
+        (o.gross_volume_m3, o.removed_volume_m3, o.net_volume_m3),
+        (32., 9., 23.)
+    );
+    let fill = o.filling.as_ref().unwrap();
+    let door = cold
+        .model
+        .occurrences
+        .iter()
+        .find(|p| p.class == Ifc4ElementClass::Door)
+        .unwrap();
+    assert_eq!(fill.filling_body_id, door.body_id);
+    assert_eq!(fill.relation_uuid, u(402));
+    if let Ok(path) = std::env::var("TOMO_CAD2BIM_IFC_WITNESS") {
+        std::fs::write(path, &out.text).unwrap();
+    }
 }
