@@ -41,7 +41,7 @@ pub(super) enum ExportRequest {
     #[serde(rename = "3dm")]
     Rhino { version: Option<u8>, ids:Option<Vec<String>>, unit:Option<ExchangeUnit> },
     #[serde(rename = "step")]
-    Step { schema:Option<ExchangeSchema>, ids:Option<Vec<String>>, unit:Option<ExchangeUnit> },
+    Step { schema:Option<ExchangeSchema>, ids:Option<Vec<String>>, unit:Option<ExchangeUnit>, assembly:Option<industrial::StepAssemblyMode> },
     #[serde(rename = "ifc")]
     Ifc { ids:Option<Vec<String>>, unit:Option<ExchangeUnit> },
     #[serde(rename = "skp")]

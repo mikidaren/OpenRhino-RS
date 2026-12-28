@@ -2,7 +2,7 @@ import {nativePickerV2,saveToPickedExportV2,type SaveReceiptV2} from "./saveExac
 import type {AppLanguage} from "../i18n";
 import type { KernelSessionV2TransportReceipt } from "../api/kernelSessionV2";
 
-export type IndustrialExportOptionsV2=Readonly<{format:"3dm"|"step"|"ifc"|"skp";version?:7|8;schema?:"ap214"|"ap242";ids?:readonly string[];unit?:"mm"|"cm"|"m"|"ft"|"in"}>;
+export type IndustrialExportOptionsV2=Readonly<{format:"3dm"|"step"|"ifc"|"skp";version?:7|8;schema?:"ap214"|"ap242";assembly?:"geometry";ids?:readonly string[];unit?:"mm"|"cm"|"m"|"ft"|"in"}>;
 export type ExactExportOptionsV2 =
   | IndustrialExportOptionsV2
   | Readonly<{format:"dxf";geometry:"model";ids?:readonly string[]}>
@@ -18,7 +18,7 @@ export type ExactExchangeScope = {
   current():Readonly<{documentId:string;revision:number}>|null|undefined;
 };
 type Save = (name:string, bytes:Uint8Array, mime:string)=>void;
-type Result = Readonly<SaveReceiptV2 & {omitted?:readonly {entityId:string;reason:string}[]}>;
+type Result = Readonly<SaveReceiptV2 & {omitted?:readonly {entityId:string;reason:string}[];assemblyProjection?:{linksPreserved:false;rootInstances:number;occurrenceLeaves:number;exportedOccurrenceLeaves:number;exportedLooseObjects:number;linkedDefinitions:number}}>;
 const mime = {"3dm":"application/octet-stream",svg:"image/svg+xml",pdf:"application/pdf",dxf:"application/dxf",step:"application/step",ifc:"application/x-step",skp:"application/octet-stream"} as const;
 const MAX_BYTES=32*1024*1024;
 const fail = (code:string,message:string):Result=>({ok:false,code,message});
@@ -90,9 +90,15 @@ export async function exportExactExchangeV2(
     return fail(reply.error.code,detail);
   }
   if(reply.ok!==true)return invalidFile();
-  const receipt=await deliverExactExchangeFile(reply.result,options,projectName,current,saveOrLanguage);
   const omitted=reply.result?.omitted;
-  return receipt.ok&&Array.isArray(omitted)?{...receipt,omitted:omitted.filter((r:unknown)=>r&&typeof r==="object"&&"entityId" in r&&"reason" in r)}:receipt;
+  const projection=reply.result?.assemblyProjection;
+  const valid=projection?.linksPreserved===false&&["rootInstances","occurrenceLeaves","exportedOccurrenceLeaves","exportedLooseObjects","linkedDefinitions"]
+    .every(k=>Number.isSafeInteger(projection[k])&&projection[k]>=0)&&projection.exportedOccurrenceLeaves<=projection.occurrenceLeaves;
+  if("assembly" in options&&options.assembly==="geometry"&&!valid)return invalidFile();
+  const receipt=await deliverExactExchangeFile(reply.result,options,projectName,current,saveOrLanguage);
+  if(!receipt.ok)return receipt;
+  return {...receipt,...(Array.isArray(omitted)?{omitted:omitted.filter((r:unknown)=>r&&typeof r==="object"&&"entityId" in r&&"reason" in r)}:{}),
+    ...(valid?{assemblyProjection:projection}:{})};
 }
 
 /** A shared native picker / browser download, used for read-only exact model and drawing exports. */

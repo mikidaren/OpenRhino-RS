@@ -46,7 +46,7 @@ def native_file(ctx, command, filename, fmt, view=None):
     assert not ctx.execs(mark), "passive export mutated source"
     return path, {"sha256": sha(path), "bytes": data["byteLength"], "request": row["request"],
                   "revision": row["reply"]["revision"], "summary": data.get("summary"),
-                  "omitted": data.get("omitted", [])}
+                  "omitted": data.get("omitted", []), "assemblyProjection":data.get("assemblyProjection")}
 
 
 def vector_info(svg_file, dxf_file, pdf_file, native):
@@ -154,7 +154,7 @@ def step_info(path):
     box=Bnd_Box()
     BRepBndLib.Add_s(shape,box)
     bounds=box.Get()
-    solids=[];exp=TopExp_Explorer(shape,TopAbs_SOLID)
+    solids=[];solid_centres=[];exp=TopExp_Explorer(shape,TopAbs_SOLID)
     while exp.More():
         solid=TopoDS.Solid_s(exp.Current())
         assert BRepCheck_Analyzer(solid).IsValid()
@@ -162,11 +162,12 @@ def step_info(path):
         BRepGProp.VolumeProperties_s(solid,g)
         assert g.Mass()>0
         solids.append(g.Mass()/1e9) # STEP reader default system length unit mm
+        c=g.CentreOfMass();solid_centres.append([c.X()/1000,c.Y()/1000,c.Z()/1000])
         exp.Next()
     faces=0;exp=TopExp_Explorer(shape,TopAbs_FACE)
     while exp.More():faces+=1;exp.Next()
     assert solids and faces>0
-    return {"solidCount":len(solids),"faceCount":faces,"solidVolumesM3":solids,
+    return {"solidCount":len(solids),"faceCount":faces,"solidVolumesM3":solids,"solidCentresM":solid_centres,
             "boundingBoxM":[x/1000 for x in bounds],"validSolids":len(solids)}
 
 
@@ -274,9 +275,29 @@ def stage6(ctx):
         checked=vector_info(*(ctx.out/f"stage6-{v}.{fmt}" for fmt in ["svg","dxf","pdf"]),drawing)
         outputs[v]={"files":files,"independent":checked,"nativeReceiptSha256":sha(native_path)}
         p.get_by_role("button",name="Close Make2D",exact=True).click()
-    step,meta=native_file(ctx,"ExportSTEP Schema=AP242 Unit=mm","stage6-building.step","step")
+    graph=ctx.graph()
+    # Linked Block identity is fully verified through native 3DM in Stage5.
+    # STEP geometry is explicitly requested as independent world leaves,
+    # never a silent assembly flatten.
+    mode=" Assembly=Geometry" if graph.get("instances") else ""
+    step,meta=native_file(ctx,"ExportSTEP Schema=AP242 Unit=mm"+mode,"stage6-building.step","step")
     step_result=step_info(step)
     outputs["step"]={"file":meta,"independent":step_result}
+    projection=meta.get("assemblyProjection")
+    if mode:
+        assert projection and not projection["linksPreserved"],projection
+        assert projection["rootInstances"]==len([i for i in graph["instances"] if i["owner"]["kind"]=="model"])
+        assert projection["exportedOccurrenceLeaves"]==projection["occurrenceLeaves"]>0,projection
+        solids=list(zip(step_result["solidVolumesM3"],step_result["solidCentresM"]))
+        matched=[]
+        for o in projection["occurrences"]:
+            if o["volumeM3"] is None:continue
+            index=next((i for i,(v,c) in enumerate(solids) if math.isclose(v,o["volumeM3"],rel_tol=1e-8,abs_tol=1e-8)
+                        and math.dist(c,o["centroidM"])<=1e-7),None)
+            assert index is not None,(o,solids)
+            matched.append(o["entityId"]);solids.pop(index)
+        assert matched,projection
+        outputs["step"]["independentlyMatchedOccurrenceSolids"]=matched
     step_bbox=step_result["boundingBoxM"]
     dims=[step_bbox[i+3]-step_bbox[i] for i in range(3)]
     top,front=[outputs[v]["independent"]["modelBoundsM"] for v in ("top","front")]
