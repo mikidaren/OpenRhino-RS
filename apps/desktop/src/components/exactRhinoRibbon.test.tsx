@@ -89,6 +89,6 @@ describe("exact ribbon availability mirrors the left tools", () => {
   });
 
   it("SubD ribbon plans every command the left tools cannot run", () => {
-    expectButtonStates(render("SubD", true), ["PointsOn"], ["SubDBox", "SubDPlane"]);
+    expectButtonStates(render("SubD", true), ["PointsOn","SubDBox","SubDPlane","SubDSphere","SubDCylinder","ToNURBS"], ["SubDTorus","SubDCone"]);
   });
 });

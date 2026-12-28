@@ -21,6 +21,7 @@ export const LEFT_TOOLS_AVAILABLE_COMMANDS: ReadonlySet<string> = collectLeftToo
 
 /** Exact-only commands that have no ordinary left-tool equivalent. */
 export const EXACT_RIBBON_ONLY_AVAILABLE: ReadonlySet<string> = new Set([
+  "ToNURBS", "ToggleSubDDisplay", "SubDRevolve",
   "NurbsCurve", "Offset2D", "Trim2D", "Fillet2D", "Chamfer2D", "JoinCurves", "OffsetFace", "MoveEdge", "CutOpening", "OffsetSolid",
   "FilletEdgeChain", "VariableFilletEdge", "ShellWithOpenings", "SplitHeightfieldByPlane", "DoorwayDifference",
   "DupEdge", "DupBorder", "Reverse", "CreateSolid", "CurvatureAnalysis", "CurvatureAnalysisOff", "ZebraOff",

@@ -1444,7 +1444,7 @@ fn clip_half(
         .map(|v| (v.id.clone(), v.position))
         .collect();
     let mut out = BrepBodyV2 {
-        schema: source.schema,
+        schema: source.schema.clone(),
         id,
         placement: source.placement,
         shells: vec![Shell {

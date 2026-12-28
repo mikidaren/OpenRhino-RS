@@ -12,6 +12,11 @@
 
 pub mod catmull_clark;
 pub mod mesh;
+mod native_angles;
+pub mod native_network;
+pub mod native_offset;
+pub use native_network::multipipe_network;
+pub use native_offset::offset_native;
 pub mod regular_limit;
 pub mod refinement_bound;
 pub use regular_limit::{regular_closed_limit_patches, regular_limit_patch, RegularLimitPatch};
@@ -32,6 +37,8 @@ pub use ops_v9::{
     subd_sweep1,
 };
 pub use ops_v9_extra::*;
+pub mod native_primitives;
+pub use native_primitives::{native_box, native_cylinder, native_plane, native_sphere};
 
 #[cfg(test)]
 mod tests {

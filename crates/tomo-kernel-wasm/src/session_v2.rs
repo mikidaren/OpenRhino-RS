@@ -183,6 +183,13 @@ enum Request {
         source: EntityIdV2,
         pick: [f64; 2],
     },
+    QuerySubdConversionQuality {
+        protocol_version:u16,
+        document_id:String,
+        expected_revision:u64,
+        conversion:tomo_nurbs::brep::v2::extra_subd_ops::ExtraSubdOpV2,
+        output_prefix:String,
+    },
     QueryControlLattice {
         protocol_version: u16,
         document_id: String,
@@ -264,6 +271,7 @@ impl Request {
             | Self::CopyBodiesTranslated { protocol_version, document_id, expected_revision, .. }
             | Self::BakeBlueprintExact { protocol_version, document_id, expected_revision, .. }
             | Self::ExportExact { protocol_version, document_id, expected_revision, .. }
+            | Self::QuerySubdConversionQuality { protocol_version, document_id, expected_revision, .. }
             | Self::QueryControlLattice { protocol_version, document_id, expected_revision, .. }
             | Self::QuerySurfaceCurvature { protocol_version, document_id, expected_revision, .. }
             | Self::InspectMassProperties { protocol_version, document_id, expected_revision, .. }
@@ -468,6 +476,7 @@ impl KernelDocumentRegistryV2 {
         if session.managed && !matches!(request,
             Request::Read { .. } | Request::Checkpoint { .. } | Request::QueryCardinalFaceHit { .. }
             | Request::QueryOffsetPreviewSide { .. } | Request::InspectMassProperties { .. }
+            | Request::QuerySubdConversionQuality { .. }
             | Request::QueryControlLattice { .. }
             | Request::QuerySurfaceCurvature { .. }
             | Request::ExportExact { export: exchange::ExportRequest::Make2d(_) | exchange::ExportRequest::Rhino { .. } | exchange::ExportRequest::Step { .. } | exchange::ExportRequest::Ifc { .. } | exchange::ExportRequest::Skp { .. } | exchange::ExportRequest::PrepareImport { .. }, .. }
@@ -618,6 +627,14 @@ impl KernelDocumentRegistryV2 {
                     Err(e) => kernel_failure(&id, revision, &e),
                 }
             }
+            Request::QuerySubdConversionQuality { conversion,output_prefix,.. } => {
+                let get_body=|body_id:&BodyId|session.session().body(&EntityIdV2::from(body_id)).cloned().map_err(|e|
+                    tomo_nurbs::brep::v2::BrepV2Error::InvalidParameter{field:"subd",reason:e.to_string()});
+                match tomo_nurbs::brep::v2::extra_subd_ops::conversion_quality(&conversion,&output_prefix,get_body){
+                    Ok(rows)=>success(&id,revision,json!({"op":"query_subd_conversion_quality","rows":rows})),
+                    Err(e)=>failure(Some(&id),Some(revision),"subdConversion", &e.to_string()),
+                }
+            }
             Request::QueryControlLattice { entity_ids, .. } => {
                 let lattices: Vec<_> = entity_ids.0.iter().filter_map(|id| session.session().entity(id))
                     .flat_map(tomo_nurbs::brep::v2::control_lattice::read_control_lattices).collect();
@@ -630,6 +647,7 @@ impl KernelDocumentRegistryV2 {
                 let mut bodies=Vec::new();
                 for body_id in body_ids.0 {
                     let Ok(body)=session.session().body(&body_id) else {continue;};
+                    if tomo_nurbs::brep::v2::native_subd::candidate(body){continue;}
                     let tolerance=adaptive_body_display_tolerance(body,chord_tolerance);
                     let Ok(display)=tessellate::tessellate(body,tolerance) else {continue;};
                     if let Some(principal)=tessellate::curvature::principal_at_display_vertices(body,&display,tolerance) {
@@ -995,14 +1013,23 @@ fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
     let data = match entity {
         KernelEntityV2::Point { point, .. } => json!({"kind":"point","status":"ready","point":point}),
         KernelEntityV2::Body { body } => match tessellate::tessellate(body, adaptive_body_display_tolerance(body, tolerance)) {
-            Ok(d) => json!({
-                "kind":"body", "status":"ready", "placement":d.placement,
-                "planarSheet":tomo_nurbs::brep::v2::session::supports_planar_sheet_extrusion(body),
-                "positions":d.mesh.positions, "normals":d.mesh.normals,
-                "indices":d.mesh.indices, "edges":d.mesh.edges,
-                "triangleFaceIds":d.triangle_face_ids, "edgeSegmentIds":d.edge_segment_ids,
-                "topologyVertices":body.vertices.iter().map(|v|json!({"id":v.id,"position":[v.position.x,v.position.y,v.position.z]})).collect::<Vec<_>>(),
-            }),
+            Ok(d) => {
+                let mut row=json!({
+                    "kind":"body", "status":"ready", "placement":d.placement,
+                    "planarSheet":tomo_nurbs::brep::v2::session::supports_planar_sheet_extrusion(body),
+                    "positions":d.mesh.positions, "normals":d.mesh.normals,
+                    "indices":d.mesh.indices, "edges":d.mesh.edges,
+                    "triangleFaceIds":d.triangle_face_ids, "edgeSegmentIds":d.edge_segment_ids,
+                    "topologyVertices":body.vertices.iter().map(|v|json!({"id":v.id,"position":[v.position.x,v.position.y,v.position.z]})).collect::<Vec<_>>(),
+                });
+                if let tomo_nurbs::brep::v2::BrepSchemaV2::SubD(meta)=&body.schema {
+                    row["bodyClass"]=json!("subd");
+                    row["subdFlat"]=json!(meta.mode==tomo_nurbs::brep::v2::SubdDisplayModeV2::Flat);
+                    row["subdCage"]=json!({"vertexCount":body.vertices.len(),"faceCount":body.faces.len(),"edgeCount":body.edges.len()});
+                    row["planarSheet"]=json!(false);
+                }
+                row
+            },
             Err(e) => json!({"kind":"body","status":"unavailable","code":"tessellationRejected","message":e.to_string()}),
         },
         KernelEntityV2::Curve { curve: Curve3D::Line { start, end }, .. } => {

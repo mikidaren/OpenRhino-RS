@@ -533,6 +533,10 @@ fn write_ifc4_profile(
     explicit_profiles: Option<&BTreeMap<BodyId, Ifc4OccurrenceProfile>>,
     workbench_state: Option<(&[WorkbenchGroup], u32, &[WorkbenchAnnotation])>,
 ) -> R<Ifc4Export> {
+    if bodies.iter().any(|b|tomo_nurbs::brep::v2::native_subd::candidate(b))||
+        openings.iter().any(|o|tomo_nurbs::brep::v2::native_subd::candidate(o.body)){
+        return Err(Ifc4Error::Invalid("Convert native SubD limit geometry to NURBS before IFC B-Rep export"));
+    }
     let workbench = workbench_state.is_some();
     let annotations = workbench_state.map(|(_, _, a)| a).unwrap_or(&[]);
     if model.spatial.is_empty()

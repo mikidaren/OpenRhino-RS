@@ -7,6 +7,7 @@ use super::*;
 /// postcondition checks all IDs, trims, geometry, order, and twin relationships
 /// against the newly emitted entity graph before returning bytes.
 pub fn write_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
+    check(!crate::brep::v2::native_subd::candidate(body),"Convert SubD limit geometry to native NURBS before STEP export.")?;
     let s = encode_step(body, schema)?;
     let rebuilt = read_step(&s)?;
     if &rebuilt != body && (charted_solid::planar_hint(body)||charted_solid::oblique_round_hint(body)) {

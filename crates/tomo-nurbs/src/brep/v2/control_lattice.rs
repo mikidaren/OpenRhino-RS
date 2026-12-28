@@ -154,6 +154,8 @@ fn surface_lattice(
 pub fn read_control_lattices(entity: &KernelEntityV2) -> Vec<ControlLattice> {
     match entity {
         KernelEntityV2::Curve{id,curve}=>curve_lattice(id.0.clone(),curve).into_iter().collect(),
+        // SubD chart control points are not independent editable NURBS poles.
+        KernelEntityV2::Body{body} if super::native_subd::candidate(body)=>Vec::new(),
         KernelEntityV2::Body{body}=>body.faces.iter().filter_map(|face|{
             // An analytic quad gets its certified native equivalent; other
             // trimmed stored carriers may be inspected without authoring.
