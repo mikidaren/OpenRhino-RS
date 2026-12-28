@@ -47,6 +47,10 @@ pub struct SourceDisposition {
     pub wide_polyline_evidence: Option<WidePolylineSourceEvidence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wide_polyline_evidence_unavailable: Option<String>,
+    /// Source-inspection only: ordinary attributed occurrence expanded after
+    /// the ordered source attribute binding was actually validated.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_only_attributed_occurrence_expanded: Option<bool>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ExactDxfProfileCurve {
@@ -254,6 +258,36 @@ impl Reader<'_, '_> {
         parent_layer: &str,
         path: &[usize],
     ) -> P<()> {
+        self.visit_source_occurrence(row,parent,parent_layer,path,None,false)
+    }
+
+    fn visit_rows(
+        &mut self, rows:&[Record<'_, '_>], parent:Pose, parent_layer:&str,
+        path:&[usize], source_lines:Option<&[&str]>,
+    ) -> P<()> {
+        for (index,&row) in rows.iter().enumerate() {
+            // A physical, consecutive ATTRIB/SEQEND binding is already
+            // validated by the native source audit. The same proof is valid
+            // within a reachable ordinary block definition, not just roots.
+            let sequence_verified=source_lines.is_some_and(|lines| {
+                row.0.value == "INSERT"
+                    && entity_geometry_fields(row.1).ok().is_some_and(|f|matches!(integer(&f,66,Some(0)),Ok(1)))
+                    && source_audit::sequence(rows,index,lines).is_ok()
+            });
+            self.visit_source_occurrence(row,parent,parent_layer,path,source_lines,sequence_verified)?;
+        }
+        Ok(())
+    }
+
+    fn visit_source_occurrence(
+        &mut self,
+        row: Record<'_, '_>,
+        parent: Pose,
+        parent_layer: &str,
+        path: &[usize],
+        source_lines: Option<&[&str]>,
+        sequence_verified: bool,
+    ) -> P<()> {
         if self.report.source_records.len() >= CAP || path.len() > 16 {
             return Err(ExactDxfProfileError::Limit);
         }
@@ -273,6 +307,7 @@ impl Reader<'_, '_> {
             unused_open_terminal_bulge: None,
             wide_polyline_evidence: None,
             wide_polyline_evidence_unavailable: None,
+            source_only_attributed_occurrence_expanded: None,
         };
         if let Ok(f) = &f {
             entry.handle = scalar(f, 5).ok().flatten().map(str::to_string);
@@ -311,7 +346,8 @@ impl Reader<'_, '_> {
             let ins = (|| -> R<(String, Pose)> {
                 if integer(&f, 70, Some(1))? != 1
                     || integer(&f, 71, Some(1))? != 1
-                    || integer(&f, 66, Some(0))? != 0
+                    || !matches!(integer(&f,66,Some(0))?, 0)
+                        && !(sequence_verified && integer(&f,66,Some(0))? == 1)
                 {
                     return Err(invalid("uncertified INSERT array or attributes"));
                 }
@@ -361,9 +397,10 @@ impl Reader<'_, '_> {
                 self.omit(i, "empty reachable block");
             } else {
                 self.report.source_records[i].disposition = "expanded".into();
-                for &child in &block.rows {
-                    self.visit(child, pose, &effective, &next)?;
+                if sequence_verified {
+                    self.report.source_records[i].source_only_attributed_occurrence_expanded=Some(true);
                 }
+                self.visit_rows(&block.rows,pose,&effective,&next,source_lines)?;
             }
             self.active.remove(&name);
             return Ok(());
@@ -487,11 +524,27 @@ fn checked_header(
     Ok((source_insunits, resolved_units))
 }
 
+/// Read-only occurrence evidence, distinct from strict geometry import.
+pub fn inspect_exact_dxf_source_occurrences(
+    input:&[u8], policy:ExactDxfUnitPolicy,
+) -> P<ExactDxfProfileReport> {
+    inspect_profile_impl(input,policy,false,&[],true).map(|(report,_)|report)
+}
+
 fn inspect_profile(
     input: &[u8],
     policy: ExactDxfUnitPolicy,
     inventory_excluded_blocks: bool,
     attributed: &[source_audit::AttributedInsert],
+) -> P<(ExactDxfProfileReport, Vec<ExactDxfExcludedBlock>)> {
+    inspect_profile_impl(input,policy,inventory_excluded_blocks,attributed,false)
+}
+fn inspect_profile_impl(
+    input: &[u8],
+    policy: ExactDxfUnitPolicy,
+    inventory_excluded_blocks: bool,
+    attributed: &[source_audit::AttributedInsert],
+    include_ordinary_attributed:bool,
 ) -> P<(ExactDxfProfileReport, Vec<ExactDxfExcludedBlock>)> {
     if input.len() > BYTES {
         return Err(ExactDxfProfileError::Limit);
@@ -540,9 +593,8 @@ fn inspect_profile(
         },
     };
     let roots = records(sections["ENTITIES"])?;
-    for &row in &roots {
-        reader.visit(row, Pose::identity(), "0", &[])?;
-    }
+    let source_lines=include_ordinary_attributed.then(||text.lines().collect::<Vec<_>>());
+    reader.visit_rows(&roots,Pose::identity(),"0",&[],source_lines.as_deref())?;
     if !attributed.is_empty() {
         let owners =
             attributed::block_record_owners(sections.get("TABLES").copied().unwrap_or_default())?;

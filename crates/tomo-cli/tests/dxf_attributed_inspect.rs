@@ -503,3 +503,26 @@ fn source_page_packet_keeps_every_native_geometry_and_label_page_equal() {
     }
     assert_eq!(fs::read(d.0.join("drawing.dxf")).unwrap(), source.as_bytes());
 }
+
+#[test]
+fn source_only_packet_expands_valid_ordinary_attributed_insert_but_not_strict_profile() {
+    let d=Scratch::new();
+    let source=mini();
+    fs::write(d.0.join("drawing.dxf"),&source).unwrap();
+    let strict=json_ok(&run(&d.0,"dxf-inspect-exact",&["--limit","256"]));
+    let result=json_ok(&run(&d.0,"dxf-prepare-source-pages",&["--out","source-pages","--include-ordinary-attributed"]));
+    let index:Value=serde_json::from_slice(&fs::read(d.0.join("source-pages/index.json")).unwrap()).unwrap();
+    assert_eq!(index["source_occurrence_geometry"],true);
+    assert_eq!(result["profile"],"source_occurrence_geometry");
+    assert!(index["curve_count"].as_u64().unwrap()>strict["curve_page"]["eligible"].as_u64().unwrap());
+    let p:&Value=&index["geometry_pages"][0];
+    let page:Value=serde_json::from_slice(&fs::read(d.0.join("source-pages").join(p["relative_path"].as_str().unwrap())).unwrap()).unwrap();
+    assert_eq!(page["profile"],"source_occurrence_geometry");
+    let rows=page["report"]["source_records"].as_array().unwrap();
+    assert!(rows.iter().any(|r|r["kind"]=="INSERT" && r["source_only_attributed_occurrence_expanded"]==true));
+    assert!(rows.iter().any(|r|r["kind"]=="ATTRIB" && r["disposition"]=="omitted"));
+    assert!(rows.iter().any(|r|r["kind"]=="ATTDEF" && r["disposition"]=="omitted"));
+    let strict_after=json_ok(&run(&d.0,"dxf-inspect-exact",&["--limit","256"]));
+    assert_eq!(strict_after,strict);
+    assert_eq!(fs::read(d.0.join("drawing.dxf")).unwrap(),source.as_bytes());
+}
