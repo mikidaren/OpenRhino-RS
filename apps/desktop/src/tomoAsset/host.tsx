@@ -14,7 +14,10 @@ export { AssetTools } from "./AssetPanel";
 export function assetFiles(w: Workspace, name: () => string) {
   return {
     getName: (asName?: string) => asName?.trim() || name(),
-    packaged: () => w.instances.length > 0 || w.usedTextures().length > 0,
+    packaged: () => {
+      const { textures, finishes } = w.usedResources();
+      return w.instances.length + textures.length + finishes.length > 0;
+    },
     download: (text: string, filename: string) =>
       downloadProject(w.resources(text) ?? text, filename),
   };

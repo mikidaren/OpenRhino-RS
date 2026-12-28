@@ -1,5 +1,5 @@
-import { useState } from "react";
-import type { FinishTexture } from "./textures";
+import { useId, useState } from "react";
+import type { PlacedFinish, Placement } from "./placement";
 import { measure, type Mark, type Gauge } from "./calibration";
 import "./calibration.css";
 
@@ -7,10 +7,29 @@ const units = { mm: 0.001, cm: 0.01, m: 1, in: 0.0254, ft: 0.3048 };
 type Unit = keyof typeof units;
 const format = (n: number) => Number(n.toPrecision(5));
 
-export function Calibration({ tile, zh }: { tile: FinishTexture; zh: boolean }) {
+export function Calibration({
+  tile,
+  zh,
+  disabled,
+  onUse,
+}: {
+  tile: PlacedFinish;
+  zh: boolean;
+  disabled?: boolean;
+  onUse: (placement: Placement) => void;
+}) {
+  const pattern = useId();
+  const current = tile.placement;
+  const [degrees, rotate] = useState(String(format(((current?.angle ?? 0) * 180) / Math.PI)));
+  const [flipU, mirrorU] = useState(current?.flipU ?? false);
+  const [flipV, mirrorV] = useState(current?.flipV ?? false);
   const tr = (cn: string, en: string) => (zh ? cn : en);
   const key = "tomo3d.gauge.v1." + tile.id;
-  const [saved, save] = useState<Gauge | null>(() => JSON.parse(localStorage.getItem(key) ?? "null"));
+  const [saved, save] = useState<Gauge | null>(() =>
+    current
+      ? { start: [0, 0.5], end: [1, 0.5], distance: current.width }
+      : JSON.parse(localStorage.getItem(key) ?? "null"),
+  );
   const [marks, setMarks] = useState<Mark[]>(saved ? [saved.start, saved.end] : []);
   const [unit, setUnit] = useState<Unit>("mm");
   const [length, setLength] = useState(saved ? String(saved.distance / units.mm) : "");
@@ -100,16 +119,23 @@ export function Calibration({ tile, zh }: { tile: FinishTexture; zh: boolean }) 
             {tr("整张", "Full tile")} · {format(size.width / units[unit])} ×{" "}
             {format(size.height / units[unit])} {unit}
           </output>
-          <div
-            className="gauge-wall"
-            style={{
-              backgroundImage: 'url("' + tile.url + '")',
-              backgroundSize: (size.width / 5) * 100 + "% " + (size.height / 3) * 100 + "%",
-            }}
-          />
+          <svg className="gauge-wall" viewBox="0 0 5 3" aria-hidden="true">
+            <defs>
+              <pattern
+                id={pattern}
+                patternUnits="userSpaceOnUse"
+                width={size.width}
+                height={size.height}
+                patternTransform={`translate(0 3) rotate(${-Number(degrees)}) scale(${flipU ? -1 : 1} ${flipV ? -1 : 1})`}
+              >
+                <image href={tile.url} width={size.width} height={size.height} preserveAspectRatio="none" />
+              </pattern>
+            </defs>
+            <rect width="5" height="3" fill={`url(#${pattern})`} />
+          </svg>
           <span>
             {tr("5 × 3 米墙面预览", "5 × 3 m wall preview")} · {Number((5 / size.width).toFixed(2))}{" "}
-            {tr("幅", "across")}
+            {tr("幅（旋转前）", "across before rotation")}
           </span>
         </>
       ) : (
@@ -122,6 +148,39 @@ export function Calibration({ tile, zh }: { tile: FinishTexture; zh: boolean }) 
         )
       )}
       <div className="gauge-line">
+        <label>{tr("旋转", "Turn")} °</label>
+        <input
+          type="number"
+          step="any"
+          aria-label={tr("旋转角度", "Rotation degrees")}
+          value={degrees}
+          onChange={(e) => rotate(e.target.value)}
+        />
+        <button type="button" aria-pressed={flipU} onClick={() => mirrorU(!flipU)}>
+          {tr("镜像 U", "Flip U")}
+        </button>
+        <button type="button" aria-pressed={flipV} onClick={() => mirrorV(!flipV)}>
+          {tr("镜像 V", "Flip V")}
+        </button>
+      </div>
+      <button
+        type="button"
+        disabled={disabled || !size || !degrees}
+        onClick={() =>
+          size &&
+          onUse({
+            width: size.width,
+            height: size.height,
+            angle: (Number(degrees) * Math.PI) / 180,
+            origin: current?.origin ?? [0, 0],
+            flipU,
+            flipV,
+          })
+        }
+      >
+        {tr("使用此铺贴", "Use placement")}
+      </button>
+      <div className="gauge-line">
         <button type="button" disabled={!size} onClick={() => store({ start, end, distance })}>
           {saved && saved.start === start && saved.end === end && saved.distance === distance
             ? tr("已保存", "Saved")
@@ -131,6 +190,9 @@ export function Calibration({ tile, zh }: { tile: FinishTexture; zh: boolean }) 
           type="button"
           onClick={() => {
             store(null);
+            rotate("0");
+            mirrorU(false);
+            mirrorV(false);
             setMarks([]);
             setLength("");
           }}
