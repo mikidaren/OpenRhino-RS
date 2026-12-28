@@ -161,6 +161,8 @@ mod session_batch_integration_tests;
 mod mixed_witness;
 #[path = "session_prepare.rs"]
 mod session_prepare;
+#[path = "session_super_line.rs"]
+mod session_super_line;
 #[path = "session_exchange_import.rs"]
 mod session_exchange_import;
 #[path = "session_edge_features.rs"]
@@ -187,7 +189,7 @@ pub use session_spatial_v2::{SceneProjectionCacheV2,CachedProjection,ProjectionC
 mod session_direct_edit_j3_tests;
 
 const GEOMETRY_TOLERANCE: f64 = 1e-9;
-const MAX_IMPORT_BATCH_BODIES: usize = 4096;
+const MAX_IMPORT_BATCH_BODIES: usize = 32_768;
 // Transport often crosses a JavaScript host. Never emit a ticket/counter
 // numeric value that this host could round to a different capability.
 const MAX_WIRE_COUNTER: u64 = (1 << 53) - 1;
@@ -392,6 +394,7 @@ pub struct KernelSessionV2 {
     preview: Option<ActivePreview>,
     document: Option<Arc<ValidatedDocumentV2>>,
     allocated_document: BTreeSet<session_document::DocumentIdV2>,
+    stroke_index: session_super_line::StrokeIndex,
     document_mutation_seen: bool,
 }
 
@@ -482,6 +485,7 @@ impl KernelSessionV2 {
             preview: None,
             document: None,
             allocated_document: BTreeSet::new(),
+            stroke_index: Default::default(),
             document_mutation_seen: false,
         })
     }
@@ -1003,6 +1007,7 @@ impl KernelSessionV2 {
     }
 
     fn replace(&mut self, edit: &EntityEdit, reverse: bool) {
+        self.stroke_index.changed(&edit.records);
         // The entire prepared delta was proven before publishing any slot,
         // and no fallible geometry or access to external state follows.
         if let Some(document) = &edit.document {

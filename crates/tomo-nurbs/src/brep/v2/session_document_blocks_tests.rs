@@ -1952,6 +1952,213 @@ fn replacement_batch_preserves_nested_shared_occurrences_and_one_history() {
 mod revise_tests;
 
 #[test]
+fn pencil_definition_splits_mirrored_stock_without_touching_model() {
+    use crate::brep::v2::command::KernelCommandV2 as Cmd;
+    let mut g = graph();
+    g.objects[0].owner = DocumentOwnerV2::Definition { id: u(3) };
+    g.objects[0].mode = DocumentObjectModeV2::DefinitionMember;
+    g.objects[0].geometry = DocumentGeometryV2::DefinitionEntity { entity: stock().into() };
+    g.definitions.push(definition(3, vec![u(2)]));
+    g.instances = vec![instance(4, 3, -1., 10.), instance(5, 3, 1., 20.)];
+    let mut s = open(g.clone(), vec![]);
+    let stroke = |instance| Cmd::DocumentEdit {
+        edit: DocumentEditV2::Block(BlockEditV2::Pencil {
+            instance, id: e("divider"), object_id: u(10),
+            start: Vec3::new(9., 0., 4.), end: Vec3::new(9., 3., 4.),
+        }),
+    };
+    assert!(s.execute(stroke(u(8))).is_err());
+    assert_eq!(s.document_graph().unwrap(), &g);
+    s.execute(stroke(u(4))).unwrap();
+    let after = s.document_graph().unwrap().clone();
+    assert_eq!(after.instances, g.instances);
+    assert_eq!(after.objects.len(), 1);
+    let DocumentGeometryV2::DefinitionEntity { entity } = &after.objects[0].geometry else { panic!() };
+    assert_eq!(entity.body().unwrap().faces.len(), 7);
+    assert_eq!(s.entities().count(), 0);
+    s.execute(Cmd::Undo {}).unwrap();
+    assert_eq!(s.document_graph().unwrap(), &g);
+    s.execute(Cmd::Redo {}).unwrap();
+    assert_eq!(s.document_graph().unwrap(), &after);
+}
+
+#[test]
+fn pencil_definition_closes_across_commands_and_keeps_an_independent_definition() {
+    use crate::brep::v2::command::KernelCommandV2 as Cmd;
+    let mut g = graph();
+    g.objects[0].owner = DocumentOwnerV2::Definition { id: u(3) };
+    g.objects[0].mode = DocumentObjectModeV2::DefinitionMember;
+    g.objects[0].geometry = DocumentGeometryV2::DefinitionEntity { entity: stock().into() };
+    let mut other = g.objects[0].clone();
+    other.owner = DocumentOwnerV2::Definition { id: u(6) };
+    other.id = u(7);
+    other.geometry = DocumentGeometryV2::DefinitionEntity { entity: repeat_box("other", 0., 0.).into() };
+    g.objects.push(other.clone());
+    g.definitions = vec![definition(3, vec![u(2)]), definition(6, vec![u(7)])];
+    g.instances = vec![instance(4, 3, -1., 10.), instance(5, 3, 1., 20.), instance(8, 6, 1., 0.)];
+    let mut s = open(g.clone(), vec![]);
+    let p = [(8., 4.),(10., 4.),(9., 5.),(8., 4.)].map(|(x,y)|Vec3::new(x,y,0.));
+    for (i, pair) in p.windows(2).enumerate() {
+        s.execute(Cmd::DocumentEdit {
+            edit: DocumentEditV2::Block(BlockEditV2::Pencil {
+                instance: u(4), id: e(&format!("edge{i}")), object_id: u(20+i as u32),
+                start: pair[0], end: pair[1],
+            }),
+        }).unwrap();
+    }
+    let after = s.document_graph().unwrap().clone();
+    assert_eq!(after.objects.len(), 3);
+    assert_eq!(after.objects[1], other);
+    assert_eq!(after.definitions[1], g.definitions[1]);
+    assert_eq!(after.instances, g.instances);
+    let DocumentGeometryV2::DefinitionEntity { entity } = &after.objects[2].geometry else { panic!() };
+    assert_eq!(entity.body().unwrap().faces.len(), 1);
+    s.execute(Cmd::Undo {}).unwrap();
+    assert_eq!(s.document_graph().unwrap().objects.len(), 4);
+    s.execute(Cmd::Redo {}).unwrap();
+    assert_eq!(s.document_graph().unwrap(), &after);
+}
+
+#[test]
+fn heal_painted_divider_keeps_area_winner_and_replays_both_bindings() {
+    use crate::brep::v2::command::{EdgeTargetV2, KernelCommandV2 as Cmd};
+    for x in [1., 3., 5.] {
+        let mut source = KernelSessionV2::new("draw").unwrap();
+        let pt = |x,y| Vec3::new(x,y,0.);
+        let p = [pt(0.,0.),pt(6.,0.),pt(6.,6.),pt(0.,6.),pt(0.,0.)];
+        for (i,(start,end)) in p.windows(2).map(|w|(w[0],w[1]))
+            .chain([(pt(x,0.),pt(x,6.))]).enumerate() {
+            source.execute(Cmd::SuperLine { id:e(&format!("line{i}")), start,end,layer:None,object_id:None }).unwrap();
+        }
+        let (id, entity) = source.entities().next().unwrap();
+        let body = entity.body().unwrap();
+        let lhs = |f:&crate::brep::v2::Face| {
+            let outer = body.loops.iter().find(|l|Some(&l.id)==f.outer_loop.as_ref()).unwrap();
+            outer.coedges.iter().any(|cid|{
+                let c = body.coedges.iter().find(|c|&c.id==cid).unwrap();
+                let edge = body.edges.iter().find(|edge|edge.id==c.edge).unwrap();
+                let v = body.vertices.iter().find(|v|v.id==edge.start).unwrap();
+                body.placement.world_point(v.position).unwrap().x==0.
+            })
+        };
+        let winner = if x==3. { body.faces.iter().min_by_key(|f|&f.id).unwrap() }
+            else { body.faces.iter().find(|f|lhs(f)==(x>3.)).unwrap() };
+        let target = EdgeTargetV2 { body:body.id.clone(),edge:body.coedges.iter().find(|c|c.twin.is_some()).unwrap().edge.clone() };
+        let mut g = graph();
+        g.objects[0].geometry = DocumentGeometryV2::SessionEntity{id:id.clone()};
+        let mut paint = atomic_block_scene().0.materials.remove(0);
+        for (i,f) in body.faces.iter().enumerate(){
+            paint.id=u(20+i as u32);
+            paint.name=format!("Paint{i}");
+            paint.diffuse=[(i*120) as u8,110,120,0];
+            paint.face_bindings=vec![(u(2),f.id.0.clone())];
+            g.materials.push(paint.clone());
+        }
+        let mut s = open(g.clone(),vec![entity.clone()]);
+        s.execute(Cmd::HealEdge{target}).unwrap();
+        assert_eq!(s.body(id).unwrap().faces[0].id,winner.id);
+        let after = s.document_graph().unwrap();
+        for (a,b) in after.materials.iter().zip(&g.materials) {
+            if b.face_bindings[0].1==winner.id.0 { assert_eq!(a,b); }
+            else { assert!(a.face_bindings.is_empty()); }
+        }
+        let mut cold = KernelSessionV2::import_checkpoint_json("cold-painted",&s.export_checkpoint_json().unwrap()).unwrap();
+        cold.execute(Cmd::Undo{}).unwrap();
+        assert_eq!(cold.document_graph().unwrap(),&g);
+        cold.execute(Cmd::Redo{}).unwrap();
+        assert_eq!(cold.document_graph().unwrap(),after);
+        cold.execute(Cmd::SuperLine{
+            id:e("cut-again"), start:pt(0.,2.),end:pt(6.,2.),
+            layer:Some(u(1)),object_id:Some(u(61)),
+        }).unwrap();
+        let split = cold.body(id).unwrap();
+        assert_eq!(split.faces.len(), 2);
+        let material = cold.document_graph().unwrap().materials.iter()
+            .find(|m|!m.face_bindings.is_empty()).unwrap();
+        assert_eq!(material.face_bindings.len(), 2);
+        for f in &split.faces {
+            assert_eq!(f.surface,winner.surface);
+            assert!(material.face_bindings.contains(&(u(2),f.id.0.clone())));
+        }
+        let mut reopened = KernelSessionV2::import_checkpoint_json("cold-trims",&cold.export_checkpoint_json().unwrap()).unwrap();
+        reopened.execute(Cmd::Undo{}).unwrap();
+        assert_eq!(reopened.document_graph(),Some(after));
+    }
+}
+
+#[test]
+fn split_painted_canopy_retains_finish_through_cold_undo() {
+    for painted in [false, true] {
+        use crate::brep::v2::command::KernelCommandV2 as Cmd;
+        let a = crate::NurbsCurve::line(Vec3::new(0., 0., 3.6), Vec3::new(6., 0., 3.6));
+        let b = crate::NurbsCurve::line(Vec3::new(0., 3.6, 2.9), Vec3::new(6., 3.6, 4.1));
+        let body =
+            crate::brep::v2::sweep_extrude::create_loft(BodyId("stock".into()), &[a, b], 1e-9)
+                .unwrap();
+        let mut g = graph();
+        let mut paint = atomic_block_scene().0.materials.remove(0);
+        let face = body.faces[0].id.0.clone();
+        paint.face_bindings = vec![(u(2), face.clone())];
+        if painted {
+            g.materials.push(paint);
+        }
+        let mut s = open(g.clone(), vec![KernelEntityV2::Body { body }]);
+        s.execute(Cmd::SuperLineSplit {
+            id: e("panel"),
+            start: Vec3::new(0., 0., 5.),
+            end: Vec3::new(6., 3.6, 5.),
+            layer: Some(u(1)),
+            object_id: Some(u(61)),
+        })
+        .unwrap();
+        let after = s.document_graph().unwrap();
+        assert_eq!(after.objects.len(), 2);
+        if painted {
+            assert_eq!(
+                after.materials[0].face_bindings,
+                vec![(u(2), face.clone()), (u(61), face)]
+            );
+        }
+        let mut cold =
+            KernelSessionV2::import_checkpoint_json("canopy", &s.export_checkpoint_json().unwrap())
+                .unwrap();
+        cold.execute(Cmd::Undo {}).unwrap();
+        assert_eq!(cold.document_graph().unwrap(), &g);
+        cold.execute(Cmd::Redo {}).unwrap();
+        assert_eq!(cold.document_graph().unwrap(), after);
+    }
+}
+
+#[test]
+fn split_wall_without_metadata_change_roundtrips() {
+    use crate::brep::v2::command::KernelCommandV2 as Cmd;
+    let body = crate::brep::v2::primitives::create_cylinder(
+        BodyId("stock".into()),
+        RigidPlacement::try_from(Plane::xy()).unwrap(),
+        5.4,
+        14.4,
+    )
+    .unwrap();
+    let mut s = open(graph(), vec![KernelEntityV2::Body { body }]);
+    s.execute(Cmd::SuperLineRing {
+        id: e("level"),
+        point: Vec3::new(0., -5.4, 3.6),
+        layer: Some(u(1)),
+        object_id: Some(u(61)),
+    })
+    .unwrap();
+    let mut cold =
+        KernelSessionV2::import_checkpoint_json("wall", &s.export_checkpoint_json().unwrap())
+            .unwrap();
+    cold.execute(Cmd::Undo {}).unwrap();
+    cold.execute(Cmd::Redo {}).unwrap();
+    assert_eq!(
+        cold.body(&e("stock")).unwrap(),
+        s.body(&e("stock")).unwrap()
+    );
+}
+
+#[test]
 fn shared_wall_control_reads_cold_geometry_and_one_history() {
     use crate::brep::v2::{command::KernelCommandV2, edit::WallThicknessAxisV1};
     let seed = |id: &str, min_mm: [i64; 3], max_mm: [i64; 3]| {

@@ -1,3 +1,4 @@
+import {pencilSurfacePrompt} from "../app/pencilSurfacePrompt";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { Check, ChevronDown, ChevronUp, History, Terminal, Trash2, X } from "lucide-react";
@@ -7,7 +8,6 @@ import type { CommandLogEntry, InteractiveSessionState } from "../types/blueprin
 import {
   findCommandSpec,
   formatCommandOptions,
-  suggestCommands,
 } from "../rhino/commands";
 import type { RhinoCommandContext, RhinoCommandSpec } from "../rhino/commands";
 import {
@@ -17,7 +17,7 @@ import {
   sanitizeCommandInput,
   sanitizeCommandLine,
 } from "../rhino/commandInputSanitize";
-import { suggestSketchupCommands } from "../rhino/sketchSuperLine";
+import { suggestSketchupCommands,suggestRhinoCommands } from "../rhino/sketchSuperLine";
 import {
   loadCommandUsage,
   rankSuggestedCommands,
@@ -312,7 +312,7 @@ export default function CommandBar({
   const hasInteractive = Boolean(interactiveSession);
   const firstToken = value.trim().split(/\s+/)[0] ?? "";
   const computeSuggestions = (token: string): RhinoCommandSpec[] => {
-    const base = (measurementMode ? suggestSketchupCommands : suggestCommands)(token, 16, customAliases, catalog);
+    const base = (measurementMode ? suggestSketchupCommands : suggestRhinoCommands)(token, 16, customAliases, catalog);
     return rankSuggestedCommands(token, base, usage, customAliases, catalog).slice(0, 8);
   };
   const suggestions = useMemo<RhinoCommandSpec[]>(() => {
@@ -688,7 +688,7 @@ export default function CommandBar({
   const draftHint = exactArgumentDraftHint(value, catalog, customAliases, promptActive);
   const draftHintId = useId();
   const promptLabel = interactiveSession
-    ? interactiveSession.prompt
+    ? pencilSurfacePrompt(interactiveSession,lang==="zh-CN")
     : activePrompt
       ? activePrompt.spec.prompt
       : "";
@@ -762,6 +762,11 @@ export default function CommandBar({
               <span className="command-bar__paren">(</span>
               {interactiveSession
                 ? [
+                    ...(interactiveSession.exactPencilReset&&!interactiveSession.pencilInstance?["SlopeSplit","Direction","Ring","Project","OnSurface","SplitFace"].map((key,i)=>(
+                      <button key={key} type="button" className="command-option-pill" disabled={disabled} aria-pressed={interactiveSession.pencilSurfaceMode===key.toLowerCase()} title={key}
+                        onClick={e=>{e.currentTarget.blur();submitInteractive(key);}}>
+                        {lang==="zh-CN"?["斜投分面","定向投影","\u73af\u5207","\u6295\u5f71","\u8d34\u9762","\u5206\u9762"][i]:key}
+                      </button>)):[]),
                     ...interactiveOptions.map(([key, current]) => (
                       <button
                         key={key}

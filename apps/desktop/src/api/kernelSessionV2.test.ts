@@ -68,6 +68,19 @@ describe("v2 client", () => {
     respond(1, reply("two", "open", 0));
     expect(await pending).toMatchObject({ code: "invalidReply", uncertain: true });
   });
+  it("allows the stroke to dispatch while a candidate read is in flight",async()=>{
+    const {client,respond}=web();
+    const open=client.send(raw("one","open"));
+    respond(1,reply("one","open",0));
+    await open;
+    const hover=client.send(JSON.stringify({...JSON.parse(raw("one","read",0)),pencil:{type:"super_line"}}));
+    const stroke=client.send(raw("one","execute",0));
+    respond(2,reply("one","read",0));
+    expect(await hover).toMatchObject({code:"staleRevision",uncertain:false});
+    respond(3,JSON.stringify({protocolVersion:2,ok:true,documentId:"one",revision:1,
+      result:{op:"execute",reply:{base_revision:0,revision:1}}}));
+    expect(await stroke).toMatchObject({kind:"reply"});
+  });
   it("advances only to the acknowledged Rust revision and quarantines on deadline", async () => {
     vi.useFakeTimers();
     try {

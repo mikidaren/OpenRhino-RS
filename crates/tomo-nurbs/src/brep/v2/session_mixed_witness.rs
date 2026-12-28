@@ -8,6 +8,18 @@ use crate::brep::v2::extra_subd_ops::ExtraSubdOpV2;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum MixedOperation {
+    SurfaceSplit {id:EntityIdV2,start:Vec3,end:Vec3,layer:Option<session_document::DocumentIdV2>,object_id:Option<session_document::DocumentIdV2>},
+    Directional {id:EntityIdV2,start:Vec3,end:Vec3,direction:Vec3,split:bool,layer:Option<session_document::DocumentIdV2>,object_id:Option<session_document::DocumentIdV2>},
+    Trace {id:EntityIdV2,start:Vec3,end:Vec3,project:bool,layer:Option<session_document::DocumentIdV2>,object_id:Option<session_document::DocumentIdV2>},
+    Ring {id: EntityIdV2,point:Vec3,layer:Option<session_document::DocumentIdV2>,object_id:Option<session_document::DocumentIdV2>},
+    Pencil {
+        id: EntityIdV2,
+        start: Vec3,
+        end: Vec3,
+        layer: Option<session_document::DocumentIdV2>,
+        object_id: Option<session_document::DocumentIdV2>,
+        previous: Option<EntityIdV2>,
+    },
     CurveEdits {
         #[serde(deserialize_with = "read_curve_edits")]
         edits: Vec<KernelCurveEditV2>,
@@ -74,11 +86,17 @@ impl MixedOperation {
             }
             Self::SubdReplacement { op, .. } => matches!(op,
                 ExtraSubdOpV2::ToNurbs{delete_input:true,..}|ExtraSubdOpV2::Offset{delete_input:true,..}),
-            Self::Replacement { .. } | Self::SolidBoolean { .. } | Self::SolidFeatureRows { .. } => true,
+            Self::SurfaceSplit{..} | Self::Directional{..} | Self::Trace{..} | Self::Ring{..} | Self::Pencil { .. } | Self::Replacement { .. } | Self::SolidBoolean { .. } | Self::SolidFeatureRows { .. } => true,
         }
     }
     fn apply(self, s: &KernelSessionV2) -> Result<Option<EntityEdit>> {
         match self {
+            Self::SurfaceSplit{id,start,end,layer,object_id}=>s.prepare_trace(id,start,end,true,true,None,layer,object_id),
+            Self::Directional{id,start,end,direction,split,layer,object_id}=>s.prepare_directional(id,start,end,direction,split,layer,object_id),
+            Self::Trace{id,start,end,project,layer,object_id}=>s.prepare_trace(id,start,end,project,false,None,layer,object_id),
+            Self::Ring{id,point,layer,object_id}=>s.prepare_ring(id,point,layer,object_id),
+            Self::Pencil { id, start, end, layer, object_id, previous } =>
+                s.prepare_super_line(id, start, end, layer, object_id, previous),
             Self::CurveEdits { edits } => s.prepare_curve_edits(edits),
             Self::Replacement { edit } => s.prepare_exact_replacement(edit),
             Self::SubdReplacement { op,output_prefix,layer,object_ids } =>
@@ -89,6 +107,7 @@ impl MixedOperation {
     }
     fn work(&self) -> usize {
         match self {
+            Self::SurfaceSplit{..} | Self::Directional{..} | Self::Trace{..} | Self::Ring{..} | Self::Pencil { .. } => 1,
             Self::SolidBoolean { writable, read_only } => writable.len() + read_only.len(),
             Self::SolidFeatureRows {sources}=>sources.len(),
             Self::SubdReplacement {op,object_ids,..}=>op.source_ids().len().saturating_mul(MAX_IMPORT_BATCH_BODIES)
@@ -227,6 +246,7 @@ impl KernelSessionV2 {
 pub(super) fn verify(
     w: &MixedWitness,
     archive: &KernelSessionV2,
+    last: Option<&EntityEdit>,
     old: &Arc<ValidatedDocumentV2>,
     new: &Arc<ValidatedDocumentV2>,
     live: &BTreeMap<EntityIdV2, usize>,
@@ -278,6 +298,10 @@ pub(super) fn verify(
     }
     let mut s = KernelSessionV2::new("replay-picked-operation")?;
     s.revision = w.base_revision;
+    if let MixedOperation::Pencil { previous: Some(_), .. } = &w.operation {
+        // Dimension edits must prove the preceding loose segment on replay too.
+        s.undo.extend(last.cloned());
+    }
     s.document = Some(Arc::clone(old));
     for (id, i) in live {
         let e = pool

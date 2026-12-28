@@ -26,6 +26,9 @@ it("renders reusable native block members under metre transforms but no loose me
   expect(d.occluders[0].geometry).toBe(d.occluders[1].geometry);
   d.root.updateMatrixWorld(true);
   expect(d.occluders.map(o=>o.getWorldPosition(new THREE.Vector3()).x)).toEqual([7,12]);
+  expect(d.pencilSnaps("near").caches.map(c=>c.placement.origin.x)).toEqual([7]);
+  expect(d.pencilSnaps("far").caches.map(c=>c.placement.origin.x)).toEqual([12]);
+  expect(d.pencilSnaps("unknown").caches).toEqual([]);
   expect(d.modelStyle("native-member")).toBeUndefined();
   d.dispose();
 });

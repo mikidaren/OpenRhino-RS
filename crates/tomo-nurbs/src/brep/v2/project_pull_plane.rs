@@ -271,31 +271,10 @@ fn line_spans(
     if !length.is_finite() || length <= tolerance {
         return Err(unavailable("the projected line collapses or exceeds coordinate precision"));
     }
-    let line = ProfileSegment::Line { start: a, end: b };
-    let unit = mul(sub(b, a), 1. / length);
-    let at = |s| if s == length { b } else { add(a, mul(unit, s)) };
-
-    // Every open span between actual trim crossings has one region class.
-    // Boundary contacts do not become sample points in the saved curve.
     let rings = rings(body, face)?;
-    let mut cuts = vec![0., length];
-    for &trim in rings.iter().flatten() {
-        cuts.extend(contacts(line, trim, tolerance).into_iter()
-            .map(|uv| dot(sub(uv, a), unit).clamp(0., length)));
-    }
-    cuts.sort_by(f64::total_cmp);
-    let mut ranges: Vec<[f64; 2]> = Vec::new();
-    for cut in cuts.windows(2).filter(|s| s[1] > s[0]) {
-        if !covers(&rings, at(cut[0] + (cut[1] - cut[0]) * 0.5), tolerance)? {
-            continue;
-        }
-        if let Some(last) = ranges.last_mut().filter(|last| cut[0] - last[1] <= tolerance) {
-            last[1] = cut[1];
-        } else {
-            ranges.push([cut[0], cut[1]]);
-        }
-    }
-    ranges.retain(|[start, end]| end - start > tolerance);
+    let ranges = trim_intervals(&rings,a,b,length,tolerance)?;
+    let unit = mul(sub(b,a),1./length);
+    let at = |s| if s == length { b } else { add(a, mul(unit, s)) };
     let full = matches!(ranges.as_slice(), [[start, end]] if *start <= tolerance && length - end <= tolerance);
     if direction.is_none() && !full {
         if let Some(spans) = closest_convex_spans(&rings, [a,b], length, &projection)? {
@@ -722,4 +701,106 @@ pub fn project_conic_to_planar_face(
         return Err(unavailable("the projected arc span collapses at model tolerance"));
     }
     Ok(result)
+}
+
+// The same contact and interval classification is used on a surface's
+// parameter chart. The query segment can extend beyond either boundary.
+fn trim_intervals(
+    rings: &[Vec<ProfileSegment>],
+    a: Uv,
+    b: Uv,
+    length: f64,
+    tolerance: f64,
+) -> R<Vec<[f64; 2]>> {
+    let line = ProfileSegment::Line { start: a, end: b };
+    let unit = mul(sub(b, a), 1. / length);
+    let at = |s| if s == length { b } else { add(a, mul(unit, s)) };
+
+    // Every open span between actual trim crossings has one region class.
+    // Boundary contacts do not become sample points in the saved curve.
+    let mut cuts = vec![0., length];
+    for &trim in rings.iter().flatten() {
+        cuts.extend(
+            contacts(line, trim, tolerance)
+                .into_iter()
+                .map(|uv| dot(sub(uv, a), unit).clamp(0., length)),
+        );
+    }
+    cuts.sort_by(f64::total_cmp);
+    let mut ranges: Vec<[f64; 2]> = Vec::new();
+    for cut in cuts.windows(2).filter(|s| s[1] > s[0]) {
+        if !covers(rings, at(cut[0] + (cut[1] - cut[0]) * 0.5), tolerance)? {
+            continue;
+        }
+        if let Some(last) = ranges
+            .last_mut()
+            .filter(|last| cut[0] - last[1] <= tolerance)
+        {
+            last[1] = cut[1];
+        } else {
+            ranges.push([cut[0], cut[1]]);
+        }
+    }
+    ranges.retain(|[start, end]| end - start > tolerance);
+    Ok(ranges)
+}
+
+pub(in crate::brep::v2) fn chart_spans(
+    body: &BrepBodyV2,
+    face: &Face,
+    a: Uv,
+    b: Uv,
+) -> R<Vec<(Uv, Uv)>> {
+    let length = dist(a, b);
+    if length <= 1e-12 {
+        return Ok(vec![]);
+    }
+    let (u, v) = (face.domain.u, face.domain.v);
+    let trims = if face.outer_loop.is_some() {
+        rings(body, face)?
+    } else {
+        let p = [
+            [u.min, v.min],
+            [u.max, v.min],
+            [u.max, v.max],
+            [u.min, v.max],
+        ];
+        vec![(0..4)
+            .map(|i| ProfileSegment::Line {
+                start: p[i],
+                end: p[(i + 1) % 4],
+            })
+            .collect()]
+    };
+    let at = |s| {
+        let q = if s == length {
+            b
+        } else {
+            add(a, mul(sub(b, a), s / length))
+        };
+        [q[0].clamp(u.min, u.max), q[1].clamp(v.min, v.max)]
+    };
+    Ok(trim_intervals(&trims, a, b, length, 1e-12)?
+        .into_iter()
+        .map(|[x, y]| (at(x), at(y)))
+        .collect())
+}
+
+#[test]
+fn chart_line_across_round_skylight() {
+    let p = [[0., 0.], [10., 0.], [10., 10.], [0., 10.]];
+    let outer = (0..4)
+        .map(|i| ProfileSegment::Line {
+            start: p[i],
+            end: p[(i + 1) % 4],
+        })
+        .collect();
+    let hole = vec![ProfileSegment::Arc {
+        center: [5., 5.],
+        radius: 2.,
+        start_angle: 0.,
+        sweep_angle: -std::f64::consts::TAU,
+    }];
+    let spans = trim_intervals(&[outer, hole], [-1., 5.], [11., 5.], 12., 1e-12).unwrap();
+    assert_eq!(spans, vec![[1., 4.], [8., 11.]]);
 }

@@ -1214,10 +1214,11 @@ export default function Viewport3D({
 
   /* Osnap candidates: ordinary scenes still use the original synchronous effect. */
   useEffect(() => {
-    const exactViewV2=kernelViewportV2?.view;
-    return syncOsnapCandidates({exactViewV2,exactVisibleV2:(id:string)=>!!exactViewV2&&
+    const view=kernelViewportV2?.view,instance=interactiveSession?.pencilInstance;
+    const exactViewV2=view&&instance?kernelDisplayRef.current?.pencilSnaps(view,instance):view;
+    return syncOsnapCandidates({exactViewV2,exactVisibleV2:(id:string)=>!!instance||!!exactViewV2&&
       kernelDisplayRef.current?.isExactVisibleV2(exactViewV2,id)===true, snapCandidatesRef, snapSegmentsRef, packedMixedHeld, packedMixedSource, packedProofHeld, packedProofLegacy, packedProofRead, packedProofScope, packedProofSupports, setPackedProofStatus, result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds, subdControlPoints });
-  }, [result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds,subdControlPoints,packedProofDocument,packedProofSupports,packedProofKinds,packedMixedReceipt,kernelViewportV2?.view]);
+  }, [result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds,subdControlPoints,packedProofDocument,packedProofSupports,packedProofKinds,packedMixedReceipt,kernelViewportV2?.view,interactiveSession?.pencilInstance]);
 
   /* Live ClippingPlane: push axis/position/flip onto every model material
      and show/hide the translucent cyan section gizmo (never clipped).

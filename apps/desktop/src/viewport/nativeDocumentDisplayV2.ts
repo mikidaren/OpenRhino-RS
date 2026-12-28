@@ -164,7 +164,10 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
       mat.clippingPlanes=planes;surfaces.set(key,mat);usedMaterial.add(mat);return mat;
     }
     let mat=wires.get(key);if(mat)return mat;
-    mat=wire.clone();mat.color=color;
+    // Default layer strokes must contrast with their own shaded fill.
+    // Keep authored finishes and explicit layer colours intact.
+    const neutral=!s.finish&&((r===184&&g===196&&b===215)||(r===187&&g===199&&b===218));
+    mat=wire.clone();mat.color=neutral?new THREE.Color(curve?0x006e85:0x283a50):color;
     roles.set(mat,{kind:curve?"curve":"edge",opacity:1-transparency});
     styleExactPresentation(mat,mode,curve?"curve":"edge",1-transparency);
     mat.clippingPlanes=planes;wires.set(key,mat);usedMaterial.add(mat);return mat;
@@ -188,6 +191,7 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
     const found={cache:v,fill,lines,placement:placement(v.placement),chain,point:false};reusable.set(id,found);return found;
   }
   type Desired={leaf:BlockLeaf;geo:Asset;transform:THREE.Matrix4;relative:THREE.Matrix4;surface?:THREE.MeshStandardMaterial;wire:THREE.Material};
+  const snapRows:Pick<Desired,"leaf"|"transform">[]=[];
   function refresh(next:DisplayGraphV2,nextVisibility?:import("../scenes/model").Visibility){
     let appearanceChanged=false;
     if(!appearanceSignature||next!==graph){
@@ -245,9 +249,10 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
     if(!complete)desired.length=0;
     const batchRows=new Map<string,{items:Desired[];rows:NativeBucketRowV2[];anchor:THREE.Vector3}>();
     const fallbackRows=new Map<string,Desired>();
-    metadata.clear();eligibleCounts.clear();
+    snapRows.length=0;metadata.clear();eligibleCounts.clear();
     for(const row of desired){
       const id=occurrenceKey(row.leaf);metadata.set(id,row.leaf);
+      snapRows.push({leaf:row.leaf,transform:row.transform});
       if(!row.leaf.locked)eligibleCounts.set(row.leaf.instanceId,(eligibleCounts.get(row.leaf.instanceId)??0)+1);
       const anchor=nativeOccurrenceTileV2(row.transform);
       if(batchInstances&&row.geo.fill&&row.surface&&row.geo.lines.getAttribute("position").count&&canBatchNativeOccurrenceV2(row.transform,row.surface,row.wire,anchor)){
@@ -320,13 +325,30 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
     for(const geo of retired){geo.fill?.dispose();geo.lines.dispose();if(geo.fill)usedGeometry.delete(geo.fill);usedGeometry.delete(geo.lines);}
     retired.clear();root.updateWorldMatrix(true,true);
   }
+  // Use the displayed occurrence path, including nested placements and
+  // visibility. Keep the kernel's double precision vertices and edge IDs.
+  function pencilSnaps(instanceId:string){
+    const caches:KernelRenderCacheV2[]=[],curveCaches:KernelCurveRenderCacheV2[]=[],pointCaches:KernelPointCacheV2[]=[];
+    root.updateWorldMatrix(true,false);
+    for(const {leaf,transform} of snapRows){
+      if(leaf.instanceId!==instanceId)continue;
+      const cache=views.get(leaf.objectId)!;
+      const world=root.matrixWorld.clone().multiply(transform);
+      const column=(i:number)=>new THREE.Vector3().setFromMatrixColumn(world,i);
+      const placement={origin:column(3),x_axis:column(0),y_axis:column(1),normal:column(2)};
+      if("point" in cache)pointCaches.push({...cache,point:placement.origin});
+      else if("bodyId" in cache)caches.push({...cache,placement});
+      else curveCaches.push({...cache,placement});
+    }
+    return {caches,curveCaches,pointCaches};
+  }
   refresh(graph,visibility);
   const hitLeaf=(hit:THREE.Intersection)=>{
     const bucket=bucketByMesh.get(hit.object);
     if(bucket&&hit.instanceId!==undefined){const row=bucket.identityAt(hit.instanceId);return row&&metadata.get(occurrenceKey(row));}
     return leaves.get(hit.object);
   };
-  return {root,occluders,get complete(){return complete;},sync:refresh,
+  return {root,occluders,get complete(){return complete;},sync:refresh,pencilSnaps,
     drawingMarquee:(area:MarqueeState,camera:THREE.Camera,pane:PaneRect)=>drawingMarquee(leaves,buckets.values(),metadata,eligibleCounts,rootOrder,area,camera,pane),
     pickInstance:(ray:THREE.Raycaster,camera:THREE.OrthographicCamera|THREE.PerspectiveCamera,
       ordinary:readonly THREE.Object3D[],radius:number)=>pickNativeBlockLeaf([...leaves.keys(),...bucketByMesh.keys()],hitLeaf,occluders,ray,camera,ordinary,radius),

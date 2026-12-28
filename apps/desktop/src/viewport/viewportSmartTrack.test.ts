@@ -57,6 +57,10 @@ describe("viewport guidance ownership", () => {
     expect(s.group.children).toHaveLength(0);
     s.advance(351);
     expect(s.group.children.map(o => o.name)).toEqual(["smarttrack_ring_0", "smarttrack_dot_0"]);
+    const [ring,dot]=s.group.children;
+    s.guide();
+    expect(s.group.children[0]).toBe(ring);
+    expect(s.group.children[1]).toBe(dot);
     s.controller.clearPoints();
     expect(s.group.children).toHaveLength(0);
     expect(s.showHud).toHaveBeenLastCalledWith(null);
@@ -139,4 +143,18 @@ describe("viewport guidance ownership", () => {
     session = { ...session, stepIndex: 2, pickedPoints: [...boxPoints, [4, 3, 2]], pickConstraint: { kind: "height", basePoint: [4, 3, 2] } };
     expect(controller.guide({ point: [4, 3, 7], snap: null }, "perspective", WORLD_TOP_CPLANE, WORLD_TOP_CPLANE, "en")).toBeNull();
   });
+});
+
+it("keeps pencil orthogonal tracking without borrowing a 45 degree ray from a past endpoint",()=>{
+  const s=setup();
+  s.controller.registerHovered();
+  s.current.snap=null;
+  s.current.point=[4,5,0];
+  expect(s.guide()).not.toBeNull();
+  Object.assign(s.current.session!,{exactPencilReset:()=>{}});
+  expect(s.guide()).toBeNull();
+  s.current.point=[4,2.1,0];
+  expect(s.guide()?.point).toEqual([4,2,0]);
+  expect(s.controller.guide(s.current,"top",WORLD_TOP_CPLANE,WORLD_TOP_CPLANE,"en",undefined,()=>false)).toBeNull();
+  expect(s.showHud).toHaveBeenLastCalledWith(null);
 });

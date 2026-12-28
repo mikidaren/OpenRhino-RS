@@ -32,3 +32,17 @@ it.each([
     await Promise.resolve();expect(rendered).toHaveBeenCalledOnce();
   }finally{clean?.();expect(currentSurface.visible).toBe(true);display.dispose();}
 });
+
+it("masks both sheets for one seam preview and restores both on cancellation",()=>{
+  const linked={...cache,bodyId:"canopy"};
+  const current={...view,caches:[cache,linked]};
+  const scene=new THREE.Scene(),display=new KernelReadDisplay();
+  scene.add(display.group);display.sync(undefined,current);
+  const surfaces=display.group.children.map(row=>row.children[0]!);
+  const clean=mountExactGripPreview(scene,display,current,{cache,linked:[linked],rendered:vi.fn()},vi.fn());
+  expect(surfaces.map(s=>s.visible)).toEqual([false,false]);
+  expect(scene.children.length).toBe(3);
+  clean!();
+  expect(surfaces.map(s=>s.visible)).toEqual([true,true]);
+  display.dispose();
+});

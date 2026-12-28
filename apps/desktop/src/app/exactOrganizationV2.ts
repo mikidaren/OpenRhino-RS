@@ -2,7 +2,7 @@ import {useRef} from "react";
 import {planExactLayerIsolationV2,planExactLayerReleaseV2} from "./exactNativeLayerIsolationV2";
 import type {MeasurementUnit} from "../core/measurement";
 import type {ParsedCommand} from "../rhino/commands";
-import {viewportInteractionGeneration} from "../rhino/interactionPreference";
+import {viewportInteractionGeneration,viewportInteractionProfile} from "../rhino/interactionPreference";
 import type {InteractiveSessionState} from "../types/blueprint";
 import type {CPlaneState} from "../viewport/cplane";
 import type {ExactLineToolPortsV2} from "./exactLineAppToolV2";
@@ -29,6 +29,7 @@ type Ports=ExactDocumentEditHostV2&{
   modelAllowed():boolean;
   selectionAllowed():boolean;
   pickAllowed():boolean;
+  startPencil(instance:string):void;
   selectedBlock?():ExactBlockOccurrencePickV2|undefined;
 };
 export function useExactOrganizationV2(p:Ports){
@@ -182,5 +183,8 @@ export function useExactOrganizationV2(p:Ports){
     }else acceptProperties();
     return true;
   }
-  return {run,startBlockEdit:(picked:ExactBlockOccurrencePickV2)=>{block.start("BlockEdit",undefined,picked);return true;}};
+  return {run,startBlockEdit:(picked:ExactBlockOccurrencePickV2)=>{if(viewportInteractionProfile()==="sketchup"){
+      p.startPencil(picked.instanceId);
+    }else block.start("BlockEdit",undefined,picked);
+    return true;}};
 }

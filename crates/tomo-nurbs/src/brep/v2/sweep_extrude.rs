@@ -6,6 +6,7 @@ use std::f64::consts::{PI, TAU};
 use tomo_geom::{Plane, Vec3};
 #[path = "project_pull_plane.rs"]
 mod project_pull_plane;
+pub(super) use project_pull_plane::chart_spans;
 pub use project_pull_plane::{
     project_conic_to_planar_face, project_line_spans_to_planar_face, project_line_to_planar_face,
     project_line_to_cylindrical_face, project_nurbs_to_planar_face,

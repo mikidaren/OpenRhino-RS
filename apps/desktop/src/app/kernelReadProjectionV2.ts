@@ -7,6 +7,9 @@ export type KernelDisplayPlacementV2 = Readonly<{origin: Xyz; x_axis: Xyz; y_axi
 export type KernelRenderCacheV2 = Readonly<{
   bodyId: string;
   planarSheet?:boolean;
+  insertFaceIds?:readonly string[];
+  panelFaceIds?:readonly string[];
+  rimQuadrants?: readonly Tuple[];
   bodyClass?:"subd";
   subdFlat?:boolean;
   subdCage?:Readonly<{vertexCount:number;faceCount:number;edgeCount:number}>;
@@ -124,6 +127,7 @@ function readyBody(bodyId: string, display: Record<string, unknown>): KernelRend
   const edgeSegmentIds = cloneVector(display.edgeSegmentIds, identity);
   if (!indices?.length || !triangleFaceIds || indices.length !== triangleFaceIds.length * 3 ||
       !edgeSegmentIds || edges.length !== edgeSegmentIds.length * 2) return;
+  const rimQuadrants=cloneTuples(display.rimQuadrants);
   const topologyVertices=nativeVertices(display.topologyVertices);
   let subd:Pick<KernelRenderCacheV2,"bodyClass"|"subdFlat"|"subdCage">={};
   if(display.bodyClass==="subd"){
@@ -132,7 +136,9 @@ function readyBody(bodyId: string, display: Record<string, unknown>): KernelRend
       !cage.vertexCount||!cage.faceCount||!cage.edgeCount||topologyVertices?.length!==cage.vertexCount)return;
     subd={bodyClass:"subd",subdFlat:display.subdFlat,subdCage:Object.freeze({vertexCount:cage.vertexCount,faceCount:cage.faceCount,edgeCount:cage.edgeCount})};
   }
-  return Object.freeze({bodyId,...subd,...(topologyVertices?{topologyVertices}:{}), placement, positions, normals, indices, edges, triangleFaceIds, edgeSegmentIds,...(typeof display.planarSheet==="boolean"?{planarSheet:display.planarSheet}:{})});
+  const panelFaceIds=cloneVector(display.panelFaceIds,identity);
+  const insertFaceIds=cloneVector(display.insertFaceIds,identity);
+  return Object.freeze({bodyId,...subd,...(panelFaceIds?.length?{panelFaceIds}:{}),...(rimQuadrants?.length?{rimQuadrants}:{}),...(insertFaceIds?.length?{insertFaceIds}:{}),...(topologyVertices?{topologyVertices}:{}), placement, positions, normals, indices, edges, triangleFaceIds, edgeSegmentIds,...(typeof display.planarSheet==="boolean"?{planarSheet:display.planarSheet}:{})});
 }
 
 /** Validate a derived body display without inventing document authority. */

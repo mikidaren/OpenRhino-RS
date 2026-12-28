@@ -388,7 +388,9 @@ export function startViewportFrames(
               () => draw(key)));
         } else {
           sunOrbit.invalidate();
-          draw(staticKey);
+          const display=ports.kernelDisplayRef.current;
+          if(sessionRef.current?.exactPencilReset&&display)display.pencilBatch.draw(()=>draw(staticKey));
+          else draw(staticKey);
         }
       } else {
         if(CAD_DISPLAY_PILOT)pilotSlot?.pilot?.text.dispose();

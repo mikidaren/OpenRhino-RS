@@ -585,6 +585,16 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
         });
     }
     if super::native_subd::candidate(b) { return super::native_subd::validate_cage(b); }
+    if super::spline_trim::candidate(b) {
+        let links = Links::build(b)?;
+        topo_invariants(b, &links)?;
+        return super::spline_trim::verify(b);
+    }
+    if super::surface_trim::candidate(b) {
+        let links = Links::build(b)?;
+        topo_invariants(b, &links)?;
+        return super::surface_trim::verify(b, t);
+    }
     if super::extra_primitives::candidate(b) {
         return super::extra_primitives::certificate(b);
     }
@@ -759,6 +769,33 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
     }
     let a = Links::build(b)?;
     topo_invariants(b, &a)?;
+    if let Some(grid)=super::circular_grid::Grid::read(b){
+        // Compare indexed incidence, never names. The regenerated chart
+        // certifies shared trims and all 3D masters including the seam.
+        let proof=grid.build(b,t)?;
+        let links=Links::build(&proof)?;
+        if a.edge_of!=links.edge_of || a.ends!=links.ends || a.uses!=links.uses ||
+           a.rings!=links.rings || a.face_rings!=links.face_rings || a.shell_faces!=links.shell_faces ||
+           b.shells[0].kind!=ShellKind::Outer || b.vertices.len()!=proof.vertices.len() ||
+           b.vertices.iter().zip(&proof.vertices).any(|(x,y)|(x.position-y.position).length()>t) ||
+           b.edges.iter().zip(&proof.edges).enumerate().any(|(i,(x,y))|{
+               // A rail is defined by the two stored vertices. The chart
+               // already checks their locations against the ideal cylinder.
+               // Recomputing sin/cos need not give identical bits across hosts.
+               x.domain!=y.domain || match (&x.curve,&y.curve) {
+                   (Curve3D::Line{start,end},Curve3D::Line{..})=>{
+                       let (u,v)=a.ends[i];
+                       *start!=b.vertices[u].position || *end!=b.vertices[v].position
+                   }
+                   _=>x.curve!=y.curve
+               }
+           }) ||
+           b.coedges.iter().zip(&proof.coedges).any(|(x,y)|x.orientation!=y.orientation||x.pcurve!=y.pcurve) ||
+           b.faces.iter().zip(&proof.faces).any(|(x,y)|x.orientation!=y.orientation||x.surface!=y.surface||x.domain!=y.domain||!x.inner_loops.is_empty()){
+            return Err(unsupported("inconsistent cylindrical grid trims"));
+        }
+        return Ok(());
+    }
     if b.shells.len() == 1 && b.shells[0].kind == ShellKind::Void {
         return Err(topo(
             TopologyId::Shell(b.shells[0].id.clone()),

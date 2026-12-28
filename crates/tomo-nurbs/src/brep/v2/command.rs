@@ -304,6 +304,8 @@ pub enum KernelCommandV2 {
         #[serde(deserialize_with = "super::session::read_edge_boundaries")]
         boundaries: Vec<EntityIdV2>,
     },
+    EraseInsert { target: FaceTargetV2 },
+    HealEdge { target: EdgeTargetV2 },
     MergeAllCoplanarFaces {
         #[serde(deserialize_with = "super::session::read_merge_targets")]
         targets: Vec<EntityIdV2>,
@@ -534,6 +536,50 @@ pub enum KernelCommandV2 {
         direction:Vec3,
         target:FaceTargetV2,
     },
+    SuperLineSplit {
+        id:EntityIdV2,start:Vec3,end:Vec3,
+        #[serde(default,skip_serializing_if="Option::is_none")]
+        layer:Option<super::session_document::DocumentIdV2>,
+        #[serde(default,skip_serializing_if="Option::is_none")]
+        object_id:Option<super::session_document::DocumentIdV2>,
+    },
+    SuperLineProject {
+        id:EntityIdV2,start:Vec3,end:Vec3,direction:Vec3,
+        #[serde(default)]
+        split:bool,
+        #[serde(default,skip_serializing_if="Option::is_none")]
+        layer:Option<super::session_document::DocumentIdV2>,
+        #[serde(default,skip_serializing_if="Option::is_none")]
+        object_id:Option<super::session_document::DocumentIdV2>,
+    },
+    SuperLineTrace {
+        id:EntityIdV2,start:Vec3,end:Vec3,project:bool,
+        #[serde(default,skip_serializing_if="Option::is_none")]
+        layer:Option<super::session_document::DocumentIdV2>,
+        #[serde(default,skip_serializing_if="Option::is_none")]
+        object_id:Option<super::session_document::DocumentIdV2>,
+    },
+    SuperLineRing {
+        id:EntityIdV2,point:Vec3,
+        #[serde(default,skip_serializing_if="Option::is_none")]
+        layer:Option<super::session_document::DocumentIdV2>,
+        #[serde(default,skip_serializing_if="Option::is_none")]
+        object_id:Option<super::session_document::DocumentIdV2>,
+    },
+    ResizeSuperLine {
+        previous: EntityIdV2, id: EntityIdV2, start: Vec3, end: Vec3,
+        #[serde(default, skip_serializing_if="Option::is_none")]
+        layer: Option<super::session_document::DocumentIdV2>,
+        #[serde(default, skip_serializing_if="Option::is_none")]
+        object_id: Option<super::session_document::DocumentIdV2>,
+    },
+    SuperLine {
+        id: EntityIdV2, start: Vec3, end: Vec3,
+        #[serde(default, skip_serializing_if="Option::is_none")]
+        layer: Option<super::session_document::DocumentIdV2>,
+        #[serde(default, skip_serializing_if="Option::is_none")]
+        object_id: Option<super::session_document::DocumentIdV2>,
+    },
     Line {
         id: EntityIdV2,
         start: Vec3,
@@ -662,6 +708,7 @@ pub enum KernelCommandV2 {
     },
     /// Move, rotate, or scale a planar face or straight edge inside a closed
     /// planar B-Rep, rebuilding adjacent geometry atomically.
+    MovePencilJoint { target: SubobjectTargetV2, world_displacement: Vec3 },
     TransformSubobject {
         target: SubobjectTargetV2,
         transform: super::session::session_batch_types::BatchTransformV2,
@@ -1100,13 +1147,13 @@ impl KernelCommandV2 {
     pub fn is_mutating(&self) -> bool {
         use KernelCommandV2::*;
         match self {
-            ReplaceExact { .. } | EdgeSrf { .. } | MergeAllCoplanarFaces { .. } | DivideCurve { .. } | ExtraCurveOp { .. } | ExtraSurfaceOp { .. } | ExtraSubdOp { .. } | ControlEdit { .. } | Point { .. } | PointBatch { .. } | Box { .. } | BoxMm { .. } | BoxBoundsMm { .. } | ExtrudeOrthogonalPrismMm { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Torus { .. } | Tube { .. } | TruncatedCone { .. } | Pyramid { .. } | Ellipsoid { .. } | Paraboloid { .. } | PipeEntity { .. } | Line { .. }
+            ReplaceExact { .. } | EdgeSrf { .. } | EraseInsert { .. } | HealEdge { .. } | MergeAllCoplanarFaces { .. } | DivideCurve { .. } | ExtraCurveOp { .. } | ExtraSurfaceOp { .. } | ExtraSubdOp { .. } | ControlEdit { .. } | Point { .. } | PointBatch { .. } | Box { .. } | BoxMm { .. } | BoxBoundsMm { .. } | ExtrudeOrthogonalPrismMm { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Torus { .. } | Tube { .. } | TruncatedCone { .. } | Pyramid { .. } | Ellipsoid { .. } | Paraboloid { .. } | PipeEntity { .. } | Line { .. } | SuperLineSplit { .. } | SuperLineProject { .. } | SuperLineTrace { .. } | SuperLineRing { .. } | SuperLine { .. } | ResizeSuperLine { .. }
             | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. } | RoundedRectangleLoft { .. } | RoundedCornerBandLoft { .. } | ExtrudeProfileOptions { .. } | ExtrudeProfileToBoundary { .. } | ExtrudeProfileToPlane { .. }
             | Polyline { .. } | Rectangle { .. } | Circle { .. } | Arc { .. } | NurbsCurve { .. }
             | PlanarSrf { .. } | ExtrudeProfile { .. } | LoftSections { .. }
             | ImportBrep { .. } | ImportBrepBatch { .. } | ImportStep { .. } | Import3dmDocument { .. } | ImportExchangeDocument { .. } | CurveEdit { .. } | DocumentEdit { .. }
             | RemoveBatch { .. } | TransformBatch { .. } | CopyBatch { .. } | ArrayBatch { .. } | ExtrudeSourcesBatch { .. }
-            | ExtractSubobject { .. } | TransformSubobject { .. }
+            | ExtractSubobject { .. } | MovePencilJoint { .. } | TransformSubobject { .. }
             | Remove { .. } | SetPlacement { .. } | Move { .. } | MoveMm { .. } | Rotate { .. }
             | Scale1d { .. } | Scale2d { .. } | Scale3d { .. } | Mirror { .. } | Orient2Pt { .. } | Orient3Pt { .. } | Scale1dReference { .. } | Scale2dReference { .. } | Mirror3Pt { .. }
             | Copy { .. } | ArrayLinear { .. } | ArrayPolar { .. } | ArrayCrv { .. } | OffsetFace { .. } | PartitionFaceRect { .. } | InsetFace { .. } | PushPull { .. } | PushPullWithMode { .. } | MoveEdge { .. }

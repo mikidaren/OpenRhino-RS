@@ -239,6 +239,7 @@ enum Request {
         document_id: String,
         expected_revision: u64,
         command: KernelCommandV2,
+        delta_chord_tolerance: Option<f64>,
     },
     Read {
         protocol_version: u16,
@@ -247,6 +248,7 @@ enum Request {
         chord_tolerance: f64,
         entity_id: Option<EntityIdV2>,
         entity_ids: Option<PreviewEntityIds>,
+        pencil: Option<KernelCommandV2>,
         preview_lease: Option<PreviewLeaseV2>,
         base_revision: Option<u64>,
         base_chord_tolerance: Option<f64>,
@@ -714,17 +716,53 @@ impl KernelDocumentRegistryV2 {
                     None => kernel_failure(&id, revision, &KernelSessionErrorV2::MissingEntity(entity_id)),
                 }
             }
-            Request::Execute { expected_revision, command, .. } => {
+            Request::Execute { expected_revision, command, delta_chord_tolerance, .. } => {
+                if delta_chord_tolerance.is_some_and(|t| !t.is_finite() || t <= 0.) {
+                    return failure(Some(&id), Some(revision), "invalidTolerance", "Chord tolerance must be finite and positive");
+                }
                 match session.execute_at(expected_revision, command) {
-                    Ok(reply) => success(&id, reply.revision, json!({"op": "execute", "reply": reply})),
+                    Ok(reply) => {
+                        let mut result = json!({"op": "execute", "reply": reply});
+                        // Same retained change set and display contract as an explicit
+                        // read. A step larger than the journal budget needs a full read.
+                        if reply.revision != expected_revision {
+                            if let Some(delta) = delta_chord_tolerance.and_then(|t| delta_read(session, expected_revision, t, false)) {
+                                result["delta"] = delta;
+                            }
+                        }
+                        success(&id, reply.revision, result)
+                    },
                     Err(e) => kernel_failure(&id, revision, &e),
                 }
             }
             Request::Read {
-                chord_tolerance, entity_id, entity_ids, preview_lease, base_revision, base_chord_tolerance, base_graph_patch_version, ..
+                chord_tolerance, entity_id, entity_ids, pencil, preview_lease, base_revision, base_chord_tolerance, base_graph_patch_version, ..
             } => {
                 if !chord_tolerance.is_finite() || chord_tolerance <= 0. {
                     return failure(Some(&id), Some(revision), "invalidTolerance", "Chord tolerance must be finite and positive");
+                }
+                if let Some(stroke) = pencil {
+                    if entity_id.is_some() || entity_ids.is_some() || preview_lease.is_some() || base_revision.is_some() || base_chord_tolerance.is_some() {
+                        return failure(Some(&id), Some(revision), "previewScopeRejected", "A pencil read has its own scope");
+                    }
+                    let session = session.session();
+                    let candidates = match session.pencil_candidates(stroke) {
+                        Ok(rows) => rows,
+                        Err(e) => return kernel_failure(&id, revision, &e),
+                    };
+                    let mut views = Vec::new();
+                    let mut points = 0usize;
+                    for (entity, value) in candidates {
+                        let row = display(&entity, &value, chord_tolerance);
+                        points += ["positions", "edges"].into_iter()
+                            .map(|key| row["display"][key].as_array().map_or(0, Vec::len)).sum::<usize>();
+                        if points > MAX_PREVIEW_DISPLAY_POINTS {
+                            return failure(Some(&id), Some(revision), "previewDisplayBudget", "Preview outputs exceed the display point budget");
+                        }
+                        views.push(row);
+                    }
+                    let (undo_depth, redo_depth) = session.history_depths();
+                    return success(&id, revision, json!({"op":"read","undoDepth":undo_depth,"redoDepth":redo_depth,"views":views}));
                 }
                 let full = entity_id.is_none() && entity_ids.is_none() && preview_lease.is_none();
                 if full && base_chord_tolerance == Some(chord_tolerance) {
@@ -855,7 +893,25 @@ fn display_rational_curve(curve: &NurbsCurve, tolerance: f64) -> Option<Value> {
             return None;
         }
     }
-    let points = tessellate::tessellate_standalone_nurbs(&local, tolerance).ok()?;
+    // A linear spline is exactly the chain of its nonempty knot spans.
+    // Sampling the whole domain at dyadic fractions can alias every bend.
+    let points = if local.degree == 1 {
+        let mut chain = Vec::with_capacity(local.control_points.len());
+        for (i, pair) in local.control_points.windows(2).enumerate() {
+            if local.knots[i + 1] == local.knots[i + 2] {
+                continue;
+            }
+            if chain.is_empty() {
+                chain.push(pair[0].pos);
+            } else if chain.last() != Some(&pair[0].pos) {
+                return None; // a single line strip cannot represent a discontinuity
+            }
+            if pair[0].pos != pair[1].pos {
+                chain.push(pair[1].pos);
+            }
+        }
+        chain
+    } else { tessellate::tessellate_standalone_nurbs(&local,tolerance).ok()? };
     if !(2..=MAX_RENDER_POINTS).contains(&points.len()) { return None; }
     // The first control pole is a stable origin for tessellation, but is
     // not the start of an unclamped/periodic curve. Hand the viewport local
@@ -1054,6 +1110,12 @@ fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
             Ok(d) => {
                 let mut row=json!({
                     "kind":"body", "status":"ready", "placement":d.placement,
+                "rimQuadrants":tomo_nurbs::brep::v2::circular_wall::CircularWall::read(body).map(|wall|{
+                    let r=wall.radius();
+                    wall.bounds().into_iter().flat_map(|p|[[r,0.,p.z],[0.,r,p.z],[-r,0.,p.z],[0.,-r,p.z]]).collect::<Vec<_>>()
+                }),
+                "insertFaceIds":body.planar_insert_faces(),
+                "panelFaceIds":body.cylindrical_panels(),
                     "planarSheet":tomo_nurbs::brep::v2::session::supports_planar_sheet_extrusion(body),
                     "positions":d.mesh.positions, "normals":d.mesh.normals,
                     "indices":d.mesh.indices, "edges":d.mesh.edges,

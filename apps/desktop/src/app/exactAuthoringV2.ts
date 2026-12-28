@@ -68,7 +68,7 @@ type Phase = "new" | "ready" | "closed" | "pending" | "quarantined";
 const writePayload = {accept_dxf:"review",execute:"command",extrude_profile:"profile",loft_sections:"loft",planar_srf:"profile",bake_blueprint_exact:"blueprint",copy_bodies_translated:"transfers"} as const;
 type WriteOperation = keyof typeof writePayload;
 type Operation = "query_offset_preview_side" | "open" | "read" | "prepare_surface_feature" | "measure_angle" | "measure_curve_length" | WriteOperation | "close";
-type WritePayload = Partial<Record<typeof writePayload[WriteOperation],unknown>>;
+type WritePayload = Partial<Record<typeof writePayload[WriteOperation],unknown>> & {deltaChordTolerance?:number};
 type ReadBaseV2 = {baseRevision:number;baseChordTolerance:number;baseGraphPatchVersion?:1};
 type Write = "none" | "unknown" | "committed";
 export type ExactStepSchemaV2 = "ap214" | "ap242";
@@ -140,7 +140,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     return {kind:"quarantined",write,revision};
   }
   async function request(
-    op: Operation, signal?: AbortSignal, payload?: WritePayload | PreviewReadV2 | OffsetSideReadV2 | {feature:ExactSurfaceFeatureV2} | ReadBaseV2,
+    op: Operation, signal?: AbortSignal, payload?: WritePayload | {pencil:unknown} | PreviewReadV2 | OffsetSideReadV2 | {feature:ExactSurfaceFeatureV2} | ReadBaseV2,
     preparedInput?:string,
   ): Promise<Reply> {
     let input: string;
@@ -163,7 +163,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
         const type=op==="execute"&&payload&&"command" in payload?(payload.command as {type?:unknown})?.type:undefined;
         const edit=type==="preview"?(payload as {command?:{edit?:{type?:unknown}}}).command?.edit?.type:undefined;
         const solidPreview=typeof edit==="string"&&["fillet_edge","chamfer_edge","fillet_edges","chamfer_edges","shell_solid","offset_solid","shell_solids","offset_solids","cap_solids","boolean_many","boolean_sets"].includes(edit);
-        const detailAllowed=typeof type==="string"&&["transform_batch","copy_batch","array_batch","remove_batch","document_edit","curve_edit","extrude_sources_batch"].includes(type)||
+        const detailAllowed=typeof type==="string"&&["super_line","super_line_ring","super_line_trace","super_line_project","super_line_split","resize_super_line","heal_edge","erase_insert","transform_batch","copy_batch","array_batch","remove_batch","document_edit","curve_edit","extrude_sources_batch"].includes(type)||
           (solidPreview||type==="commit_preview")&&data.documentId===documentId&&data.revision===revision;
         const detail=detailAllowed&&typeof data.error.message==="string"?data.error.message.replace(/[\u0000-\u001f\u007f]/g," ").trim().slice(0,400):"";
         return {ok:false,code:data.error.code,uncertain,...(detail?{message:detail}:{})};
@@ -201,8 +201,11 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
   async function readAndPublish(write:Write,signal?:AbortSignal,validate?:(projection:T)=>boolean,change?:KernelEditChangeV2):Promise<Outcome> {
     const {r,base}=await readCommitted(signal);
     if(!r.ok)return quarantine(write);
+    return publishRead(write,r.data,base,validate,change,signal);
+  }
+  async function publishRead(write:Write,data:unknown,base:typeof committed,validate?: (projection:T)=>boolean,change?:KernelEditChangeV2,signal?:AbortSignal):Promise<Outcome> {
     try {
-      const current=lease(), projection=await projectWithGraphFallback(r.data,current,base,signal);
+      const current=lease(), projection=await projectWithGraphFallback(data,current,base,signal);
       if(projection===undefined||validate&&!validate(projection)||!publish(projection,current))return quarantine(write);
       committed={revision,projection};
     }catch{return quarantine(write);}
@@ -285,7 +288,9 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     if (signal?.aborted) return rejected("cancelled");
     if (!hold()) return rejected("busy");
     begin();
-    const r = await request(op,signal,{[writePayload[op]]:value});
+    const pencil=op==="execute"&&(value as {type?:string}).type==="super_line";
+    const base=pencil&&committed?.revision===revision&&deltaRead?.canUseBase(committed.projection)?committed:undefined;
+    const r = await request(op,signal,{[writePayload[op]]:value,...(base?{deltaChordTolerance:chordTolerance}:{})});
     if (!r.ok) {
       if (lost(r)) return quarantine("unknown");
       settle("ready");
@@ -310,8 +315,13 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     // No projection means we cannot publish or pretend Rust rolled back.
     const output=executeOutput(r);
     if(extrude&&(output?.kind!=="edited"||!matchesExactExtrudeBatchChangeV2(extrude,output.change)))return quarantine("committed");
-    return readAndPublish("committed",signal,identity?projection=>matchesLayerCreationProjectionV2(identity,projection):
-      extrude?projection=>matchesExactExtrudeBatchProjectionV2(extrude,projection):undefined,output?.kind==="edited"?output.change:undefined);
+    const validate=identity?(projection:T)=>matchesLayerCreationProjectionV2(identity,projection):
+      extrude?(projection:T)=>matchesExactExtrudeBatchProjectionV2(extrude,projection):undefined;
+    const change=output?.kind==="edited"?output.change:undefined;
+    const data=r.data as {result:{delta?:unknown}};
+    if(base&&data.result.delta!==undefined)
+      return publishRead("committed",{...data,result:data.result.delta},base,validate,change,signal);
+    return readAndPublish("committed",signal,validate,change);
   }
 
   async function applyTomoAi(expected:ExactAuthoringLeaseV2,id:string,selectionIds:string[]):Promise<Outcome>{
@@ -504,6 +514,8 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
         ...(target.unionOperands?{unionOperands:target.unionOperands}:{})}:{bodyId:target.bodyId})}) as PreviewTokenV2;
     activePreview={lease:pending,wire,rendered:false,stillCurrent};
     const changed=output.change;
+    const joint="bodyId" in target && "type" in command && command.type==="move_pencil_joint" && Array.isArray(changed?.upserted)
+      ? changed.upserted.map((id:string)=>({id,kind:"body" as const})) : undefined;
     const scope="outputs" in target?target.booleanScope:undefined;
     const replacement=scope?readExactBooleanPreviewReceiptV2(scope,changed,EXACT_PREVIEW_OUTPUT_LIMIT_V2):undefined;
     if(scope){
@@ -529,15 +541,15 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       if(!matchesChange)return rejectPreview("invalidPreviewTarget");
     }else if(!Array.isArray(changed?.upserted)||!changed.upserted.includes(target.bodyId)||
        new Set(changed.upserted).size!==changed.upserted.length||
-       changed.upserted.some(id=>id!==target.bodyId&&!target.curveSources?.includes(id))||
+       (!joint&&changed.upserted.some(id=>id!==target.bodyId&&!target.curveSources?.includes(id)))||
        !Array.isArray(changed.removed)||changed.removed.length)return rejectPreview("invalidPreviewTarget");
     if(signal?.aborted||!bindingMatches())return rejectPreview(signal?.aborted?"cancelled":"staleRevision");
     if(!previewAuthorityMatches(stillCurrent))return rejectPreview("stalePreviewAuthority");
-    const ids="outputs" in target ? replacement?.outputs??target.outputs : [{id:target.bodyId,kind:target.layerPeekKind??(target.curveSources?"curve":"body")}];
+    const ids="outputs" in target ? replacement?.outputs??target.outputs : joint ?? [{id:target.bodyId,kind:target.layerPeekKind??(target.curveSources?"curve":"body")}];
     const view=await request("read",undefined,{previewLease:wire,
       ...(replacement&&!ids.length ? {entityId:replacement.maskedIds[0]} :
         requested ? (requested.length>1 ? {entityIds:requested} : {entityId:requested[0]}) :
-        "outputs" in target||target.layerPeekKind ? {entityIds:ids.map(o=>o.id)} : {entityId:target.bodyId})});
+        "outputs" in target||joint||target.layerPeekKind ? {entityIds:ids.map(o=>o.id)} : {entityId:target.bodyId})});
     if(!view.ok)return lost(view)?quarantine("none"):rejectPreview(view.code);
     if(signal?.aborted||!bindingMatches())return rejectPreview(signal?.aborted?"cancelled":"staleRevision");
     if(!previewAuthorityMatches(stillCurrent))return rejectPreview("stalePreviewAuthority");
@@ -677,6 +689,14 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
   }
   async function peekLayerBox(expected:ExactAuthoringLeaseV2,command:unknown){
     return layerCreationIdentityV2(command)?.kind==="box"?peekLayerBody(expected,command):rejected("invalidPreviewTarget");
+  }
+  // A pencil hover is a read of one revision. Never hold the authoring
+  // lease or queue the user's next click behind a preview/cancel roundtrip.
+  async function peekPencil(expected:ExactAuthoringLeaseV2,pencil:unknown){
+    if(readyError(expected))return;
+    const result=await request("read",undefined,{pencil});
+    if(!result.ok||readyError(expected))return;
+    return project(result.data,expected);
   }
   async function peekM2(expected:ExactAuthoringLeaseV2,command:M2Command,splitKinds?:readonly ("curve"|"body")[]){
     const plan=m2PreviewPlan(command,splitKinds);if(!plan)return rejected("invalidPreviewTarget");
@@ -822,5 +842,5 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     settle("closed");
     return {kind:"closed",revision};
   }
-  return {open,stageOpen,refresh,applyTomoAi,acceptDxf,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,previewUnionReplacement,previewBooleanReplacement,previewEdgeReplacement,previewSolidBatchReplacement,markPreviewUnionReplacementRendered,commitPreviewUnionReplacement,peekCornerConnector,peekOffsetCurve,prepareOffsetPair,peekLayerBox,peekLayerBody,peekLayerGeometry,peekM2,peekExtrudeOutputs,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
+  return {open,stageOpen,refresh,applyTomoAi,acceptDxf,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,previewUnionReplacement,previewBooleanReplacement,previewEdgeReplacement,previewSolidBatchReplacement,markPreviewUnionReplacementRendered,commitPreviewUnionReplacement,peekCornerConnector,peekOffsetCurve,prepareOffsetPair,peekLayerBox,peekLayerBody,peekLayerGeometry,peekPencil,peekM2,peekExtrudeOutputs,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
 }

@@ -1,10 +1,11 @@
+import {pickPencilReferences,resolvePencilReference} from "./exactPencilReferenceV2";
 import { makeThreeClippingPlane } from "./controlPoints";
 import { clippingSectionPlane } from "./rhino8";
 import { createRhinoDirectionLock, createRhinoElevatorLock, resolveRhinoDirectionSample, rhinoOsnapSuspended, type RhinoDirectionSample } from "./rhinoPointModifiers";
 import type { Pt } from "../core/geometry/math";
 import { canLockAxis, worldAxisPoint, type WorldAxis } from "./sketchAxis";
 import { findPencilAuthoredOccurrence, inferPencilReference, pointOnPencilReference, PENCIL_REFERENCE_COLOR, type PencilReferenceEdge } from "./sketchPencilReference";
-import { inferSketchPencilAxis, pencilAxisGridPoint, PENCIL_AXIS_COLORS, visibleSketchAxisPoint } from "./sketchPencilAxis";
+import { pencilGuideInRange, inferSketchPencilAxis, pencilAxisGridPoint, PENCIL_AXIS_COLORS, visibleSketchAxisPoint } from "./sketchPencilAxis";
 import * as THREE from "three";
 import type { CameraPreset, InteractiveSessionState, SnapHit } from "../types/blueprint";
 import { disposeObject } from "./constants";
@@ -149,12 +150,13 @@ export function createViewportPointResolver({
   function findOsnapHit(clientX: number, clientY: number, preset: CameraPreset,
     facePoints?: SnapCandidate[], certify = false): SnapHit | null {
     if(osnapSuspended())return null;
-    return queryViewportOsnap(clientX, clientY, preset, {
+    const hit=queryViewportOsnap(clientX, clientY, preset, {
       aids: aidsRef.current, options: optionsRef.current, layout: layoutRef.current,
       panes: panesRef.current, canvasWrapEl: canvasWrapRef.current,paneRectForPreset,
       candidates: snapCandidatesRef.current, segments: snapSegmentsRef.current,
       pickedPoints: sessionRef.current?.pickedPoints,
     }, facePoints, certify ? (segment, point, t) => certifyPencilEdge(segment, point, t, preset) : undefined);
+    return hit && sessionRef.current?.exactPencilReset && !visiblePencilPoint(hit.point,preset) ? null : hit;
   }
 
   type InteractivePoint = {point:[number,number,number]; snap:SnapHit|null; gridAdjusted?:true; pencilAxis?:WorldAxis;
@@ -165,6 +167,8 @@ export function createViewportPointResolver({
     return clippingPlaneRef.current?.enabled || clippingSectionsRef.current?.some(section => section.enabled);
   }
   function livePencilEdge(id: string, source?: object, renderIndex?: number): PencilReferenceEdge | null {
+    if(sessionRef.current?.exactPencilReset && source)
+      return resolvePencilReference(snapSegmentsRef.current,id,source);
     const {standaloneScene,extraCurves,generatedCurves,hiddenCurveIds} = referenceInputs.current;
     if (!standaloneScene || hiddenCurveIds.includes(id) || lockedCurveRef.current.includes(id) ||
         pencilReferenceClipped() || !passesSelectionFilter("curve",selectionFilterRef.current)) return null;
@@ -216,6 +220,21 @@ export function createViewportPointResolver({
     if (!pane || !cursor || !ray) return null;
     const {w,h}=containerSize();
     return {cursor,ray:ray.ray,camera:pane.camera,size:paneRectForPreset(preset,w,h)};
+  }
+  function visiblePencilPoint(point:Pt,preset:CameraPreset){
+    const pane=panesRef.current.get(preset);
+    if(!pane)return false;
+    if(displayModeRef.current==="wireframe"||displayModeRef.current==="xray")return true;
+    const target=new THREE.Vector3(...point);
+    const screen=target.clone().project(pane.camera);
+    const ray=new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(screen.x,screen.y),pane.camera);
+    const front=kernelDisplayRef.current?.raycastSurfacePointV2(ray,pane.camera);
+    return !front || front.distance+1e-6>=target.distanceTo(ray.ray.origin);
+  }
+  function pencilDonors(x:number,y:number,preset:CameraPreset){
+    const pointer=referencePointer(x,y,preset);
+    return pointer?pickPencilReferences(snapSegmentsRef.current,pointer,p=>visiblePencilPoint(p,preset)):[];
   }
   function referenceScope(session: InteractiveSessionState, preset:CameraPreset) {
     const view=panesRef.current.get(preset)?.camera;
@@ -351,7 +370,12 @@ export function createViewportPointResolver({
       const point=direction.project(core.point);
       return point?{point,snap:null}:null;
     }
-    return smartTrack.guide(core, preset, cp, cplaneRef.current, pointerLanguage.current, optionsRef.current) ?? autoAxis(core);
+    const acceptsGuide = session?.exactPencilReset ? (point:Pt) => {
+      const pane=panesRef.current.get(preset),cursor=ndcForClient(clientX,clientY,preset);
+      const {w,h}=containerSize();
+      return !!pane && !!cursor && pencilGuideInRange(point,cursor,pane.camera,paneRectForPreset(preset,w,h));
+    } : undefined;
+    return smartTrack.guide(core, preset, cp, cplaneRef.current, pointerLanguage.current, optionsRef.current, acceptsGuide) ?? autoAxis(core);
   }
   /* ---------------------------------------------------------------- */
   /* 3D pick-point marker (dot + drop-line to z = 0) + zero-drift cache */
@@ -377,8 +401,10 @@ export function createViewportPointResolver({
   ) {
     const group = previewGroupRef.current;
     if (!group) return;
+    let dot: THREE.Mesh<THREE.SphereGeometry,THREE.MeshBasicMaterial> | undefined;
     for (const child of [...group.children]) {
-      if (child.name.startsWith("pick_point_")) {
+      if (child.name === "pick_point_dot") dot = child as NonNullable<typeof dot>;
+      else if (child.name.startsWith("pick_point_")) {
         group.remove(child);
         disposeObject(child);
       }
@@ -387,19 +413,16 @@ export function createViewportPointResolver({
     const pane = panesRef.current.get(preset);
     const camDist = pane ? pane.camera.position.distanceTo(pointVec) : 100;
     const radius = THREE.MathUtils.clamp(camDist * 0.014, 0.12, 2.2);
-    const dot = new THREE.Mesh(
-      new THREE.SphereGeometry(radius, 20, 14),
-      new THREE.MeshBasicMaterial({
-        color: magenta ? PENCIL_REFERENCE_COLOR : pencilAxis !== undefined ? PENCIL_AXIS_COLORS[pencilAxis] : snap ? 0xffd84d : 0x5eead4,
-        transparent: true,
-        opacity: 0.98,
-        depthTest: false,
-      }),
-    );
-    dot.name = "pick_point_dot";
+    if (!dot) {
+      dot = new THREE.Mesh(new THREE.SphereGeometry(1,20,14),
+        new THREE.MeshBasicMaterial({transparent:true,opacity:0.98,depthTest:false}));
+      dot.name = "pick_point_dot";
+      dot.renderOrder = 20;
+      group.add(dot);
+    }
+    dot.material.color.setHex(magenta ? PENCIL_REFERENCE_COLOR : pencilAxis !== undefined ? PENCIL_AXIS_COLORS[pencilAxis] : snap ? 0xffd84d : 0x5eead4);
+    dot.scale.setScalar(radius);
     dot.position.copy(pointVec);
-    dot.renderOrder = 20;
-    group.add(dot);
 
     if (!magenta && pencilAxis !== 2 && Math.abs(pointVec.z) > 1e-4) {
       const ground = new THREE.Vector3(pointVec.x, pointVec.y, 0);
@@ -498,7 +521,7 @@ export function createViewportPointResolver({
     }
   }
   return {
-    referenceScope, isSketchPencilSession, pencilReferenceClipped, referencePointer, livePencilEdge,
+    pencilDonors, referenceScope, isSketchPencilSession, pencilReferenceClipped, referencePointer, livePencilEdge,
     clearPickMarker, computeInteractivePoint, cacheHoverPick, emitCursorMove,
     osnapSuspended,setRhinoAlt,recordRhinoDirectionSample,toggleRhinoDirection,activeRhinoDirection,clearRhinoDirection:rhinoModifiers.direction.clear,
     activeRhinoElevator,beginRhinoElevator,clearRhinoElevator,

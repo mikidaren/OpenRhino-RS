@@ -1,3 +1,4 @@
+import {closedSegments,visitSegmentAperture,hasSnapSegments} from "./snapSegmentIndex";
 import {dotPt} from "./cplane";
 import { surfaceDistancePoint } from "./surfaceDistancePoint";
 import {
@@ -65,6 +66,8 @@ export interface SnapCandidate {
   point: [number, number, number];
   kind: Exclude<OsnapKind, "Grid">;
 }
+
+const recentCutoff=new WeakMap<SnapSegment[],number>();
 
 /** A flat curve segment (polyline edge, circle chord, ...) used by Near/Int/Perp/Tan. */
 export interface SnapSegment {
@@ -634,7 +637,7 @@ export function findOsnapHit(
   // even if a subsequent segment-derived Int/Perp/Tan beats that point.
   const solveNear = enabled("Near") && nearestDiscrete2 === Infinity;
   const wantSolve = solveNear || enabled("Int") || (enabled("Perp") && prev !== null);
-  if (wantSolve && segments.length > 0) {
+  if (wantSolve && hasSnapSegments(segments)) {
     /* 3D ray-to-segment cone filter so elevated edges (Z != 0) are never
        dropped by a flat construction-plane intersection at grazing angles. */
     const ndc = new THREE.Vector2(
@@ -659,7 +662,9 @@ export function findOsnapHit(
     // Keep the same stable nearest 64 without sorting every visible CAD segment.
     const window: SegDist[] = [];
     const limit = 64;
-    for (const seg of segments) {
+    const search=(radius:number)=>visitSegmentAperture(segments,ray.ray,
+      ()=>window.length===limit?window[limit-1].dist:radius,
+      perspScale,orthoPxWorld,seg=>{
       const d2 = ray.ray.distanceSqToSegment(
         segA.set(seg.a[0], seg.a[1], seg.a[2]),
         segB.set(seg.b[0], seg.b[1], seg.b[2]),
@@ -667,12 +672,12 @@ export function findOsnapHit(
         ptOnSeg,
       );
       const depth = ptOnRay.sub(ray.ray.origin).dot(ray.ray.direction);
-      if (isPerspective && !(depth > pane.camera.near * 0.5)) continue;
+      if (isPerspective && !(depth > pane.camera.near * 0.5)) return;
       const pxWorld = isPerspective ? Math.max(1e-6, depth * perspScale) : Math.max(1e-6, orthoPxWorld);
-      const maxWorld = osnapRadiusPx * pxWorld * 4;
-      if (!(d2 <= maxWorld * maxWorld)) continue;
+      const maxWorld = radius * pxWorld;
+      if (!(d2 <= maxWorld * maxWorld)) return;
       const dist = Math.sqrt(d2) / pxWorld;
-      if (window.length === limit && dist >= window[limit - 1].dist) continue;
+      if (window.length === limit && dist >= window[limit - 1].dist) return;
       // Upper bound preserves drawing order on ties, including at the cutoff.
       let lo = 0, hi = window.length;
       while (lo < hi) {
@@ -682,7 +687,21 @@ export function findOsnapHit(
       }
       if (window.length === limit) window.pop();
       window.splice(lo, 0, { seg, dist });
+    });
+
+    // The previous cutoff predicts a starting radius only. A complete
+    // window proves all outside segments rank lower. On leaving dense
+    // geometry, restart in drawing order with the full aperture.
+    const full=osnapRadiusPx*4;
+    const prior=recentCutoff.get(segments);
+    const radius=prior===undefined?full:Math.min(full,prior+1);
+    search(radius);
+    if(radius<full&&window.length<limit){
+      window.length=0;
+      search(full);
     }
+    if(window.length===limit)recentCutoff.set(segments,window[limit-1].dist);
+    else recentCutoff.delete(segments);
 
     if (solveNear) {
       for (const r of window) {
@@ -741,7 +760,7 @@ export function findOsnapHit(
        Segments are grouped by owning curve; a closed loop contributes each
        vertex once (its segments run a -> b in curve order). */
     const loops = new Map<number, [number, number, number][]>();
-    for (const seg of segments) {
+    for (const seg of closedSegments(segments)) {
       if (!seg.closedCurve) continue;
       const key = seg.curveIndex ?? -1;
       const loop = loops.get(key);
@@ -893,8 +912,8 @@ export function computeInteractivePoint(
     osnapFilterEnabled(a.osnapFilters, "Near") &&
     session.pickConstraint.kind === "cplane" &&
     !(session.commandName === "Scale1D" && session.pickedPoints.length === 2) &&
-    (preset === "perspective" || preset === "isometric") &&
-    (!session.viewportPointFrame || isDefaultWorldTopCPlane(session.viewportPointFrame.plane)) &&
+    (session.exactPencilReset || ((preset === "perspective" || preset === "isometric") &&
+    (!session.viewportPointFrame || isDefaultWorldTopCPlane(session.viewportPointFrame.plane)))) &&
     !session.centerArcPlane &&
     !session.rectanglePlane
   ) {

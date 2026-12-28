@@ -1,6 +1,6 @@
 import {expect,it} from "vitest";
 import {OrthographicCamera, PerspectiveCamera, Raycaster, Vector2, Vector3} from "three";
-import {inferSketchPencilAxis,pencilAxisGridPoint} from "./sketchPencilAxis";
+import {pencilGuideInRange,inferSketchPencilAxis,pencilAxisGridPoint} from "./sketchPencilAxis";
 import type {Pt} from "../core/geometry/math";
 
 const size={width:940,height:690};
@@ -48,4 +48,14 @@ it("quantizes signed axis length only, keeping a non-grid anchor unchanged",()=>
   expect(negative[2]-anchor[2]).toBeCloseTo(-.5,14);
   expect(pencilAxisGridPoint(anchor,2,[2.15,-1.17,.25],.5)).toEqual(anchor);
   expect(pencilAxisGridPoint(anchor,2,[2.15,-1.17,6],0)).toEqual([2.15,-1.17,6]);
+});
+
+it.each([true,false])("bounds pencil polar tracking in CSS pixels (orthographic %s)",ortho=>{
+  const c=cameraFor([2,-1,40],ortho);
+  for(const zoom of [.5,4]){
+    c.zoom=zoom;c.updateProjectionMatrix();
+    const p=new Vector3(...base).project(c);
+    expect(pencilGuideInRange(base,new Vector2(p.x+10/size.width,p.y),c,size)).toBe(true);
+    expect(pencilGuideInRange(base,new Vector2(p.x+18/size.width,p.y-18/size.height),c,size)).toBe(false);
+  }
 });

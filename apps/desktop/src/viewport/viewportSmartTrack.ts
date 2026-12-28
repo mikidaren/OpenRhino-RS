@@ -178,9 +178,14 @@ export function createViewportSmartTrack(host: ViewportSmartTrackHost) {
   function renderSmartTrackOverlay(win: SmartTrackSnapResult | null, preset: CameraPreset) {
     const group = host.overlay();
     if (!group) return;
-    removeGuides(group);
-    if (!host.enabled()) return;
-    if (points.length === 0 && !win?.snapped) return;
+    if (!host.enabled() || (!points.length && !win?.snapped)) return removeGuides(group);
+    // Each active anchor owns two unit meshes. Retain them as the pointer
+    // moves, including when the camera changes scale or direction.
+    for (const child of [...group.children]) {
+      if (child instanceof THREE.Mesh && Number(child.name.slice(child.name.lastIndexOf("_")+1)) < points.length) continue;
+      group.remove(child);
+      disposeObject(child);
+    }
     const pane = host.pane(preset);
     const camPos = pane?.camera.position ?? null;
     /* Glowing white/cyan ring markers at the active SmartPoints. */
@@ -188,8 +193,8 @@ export function createViewportSmartTrack(host: ViewportSmartTrackHost) {
       const center = new THREE.Vector3(sp.point[0], sp.point[1], sp.point[2]);
       const dist = camPos ? camPos.distanceTo(center) : 100;
       const radius = THREE.MathUtils.clamp(dist * 0.02, 0.15, 2.5);
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(radius * 0.72, radius, 40),
+      const ring = group.getObjectByName(`smarttrack_ring_${idx}`) ?? new THREE.Mesh(
+        new THREE.RingGeometry(0.72, 1, 40),
         new THREE.MeshBasicMaterial({
           color: idx % 2 === 0 ? SMART_TRACK_CYAN_HEX : SMART_TRACK_WHITE_HEX,
           transparent: true,
@@ -202,15 +207,17 @@ export function createViewportSmartTrack(host: ViewportSmartTrackHost) {
       ring.position.copy(center);
       if (camPos) ring.lookAt(camPos);
       ring.renderOrder = 999;
-      group.add(ring);
-      const dot = new THREE.Mesh(
-        new THREE.SphereGeometry(radius * 0.2, 14, 10),
+      ring.scale.setScalar(radius);
+      if (!ring.parent) group.add(ring);
+      const dot = group.getObjectByName(`smarttrack_dot_${idx}`) ?? new THREE.Mesh(
+        new THREE.SphereGeometry(0.2, 14, 10),
         new THREE.MeshBasicMaterial({ color: SMART_TRACK_WHITE_HEX, transparent: true, opacity: 0.98, depthTest: false }),
       );
       dot.name = `smarttrack_dot_${idx}`;
       dot.position.copy(center);
       dot.renderOrder = 999;
-      group.add(dot);
+      dot.scale.setScalar(radius);
+      if (!dot.parent) group.add(dot);
     });
     /* Crisp dashed guide rays for the winning snap (cyan + white). */
     const guides = win?.snapped ? win.guides : [];
@@ -248,7 +255,7 @@ export function createViewportSmartTrack(host: ViewportSmartTrackHost) {
 
 
   function guide(core: PointSnap, preset: CameraPreset, cp: CPlaneState, fallbackPlane: CPlaneState,
-    language: "en" | "zh-CN", options?: RhinoOptionsState): PointSnap | null {
+    language: "en" | "zh-CN", options?: RhinoOptionsState,accepts?: (point:Point)=>boolean): PointSnap | null {
     const session = host.session();
     if (!host.enabled() || !session) {
       winner = null;
@@ -274,6 +281,8 @@ export function createViewportSmartTrack(host: ViewportSmartTrackHost) {
       smartPoints: points,
       enabled: true,
       language,
+      // Pencil angles come from an acquired edge, not every prior dwell point.
+      polarStepDeg: session.exactPencilReset ? 0 : undefined,
       snapTolerance: smartTrackToleranceFor(preset, core.point),
       planeNormal: [normal[0], normal[1], normal[2]],
       precisionGuard: guard.enabled,
@@ -287,7 +296,7 @@ export function createViewportSmartTrack(host: ViewportSmartTrackHost) {
       renderSmartTrackOverlay(null, preset);
       return null;
     }
-    winner = resolved.smartTrack;
+    winner = resolved.smartTrack && accepts && !accepts(resolved.point) ? null : resolved.smartTrack;
     if (!winner) {
       hideHud();
       renderSmartTrackOverlay(null, preset);

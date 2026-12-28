@@ -618,6 +618,27 @@ it("commits fast interactive Move click with moderate release slip at press poin
   expect(pick).not.toHaveBeenCalled();
 });
 
+it("keeps a SuperLine click spanning a previous publication within the same pencil frame",()=>{
+  const f=fixture(),pick=vi.fn();
+  Object.assign(f.callbacks,{onViewportPickPoint:pick});
+  setViewportInteractionProfile("sketchup");
+  const frame={plane:f.host.cplaneRef.current,preset:"perspective" as const,anyPane:true as const};
+  const pencil={commandName:"Line",stepIndex:1,prompt:"next",options:{},pickedPoints:[],
+    pickConstraint:{kind:"cplane" as const},canFinishWithEnter:false,selectedTargetIds:[],
+    exactPencilDrag:vi.fn(),sketchPencil:true as const,viewportPointFrame:frame};
+  f.host.sessionRef.current=pencil;
+  f.event("pointerdown");
+  const next={...pencil};
+  f.host.sessionRef.current=next;
+  f.event("pointerup");
+  expect(pick).toHaveBeenCalledTimes(1);
+  expect(pick.mock.calls[0]![3].session).toBe(next);
+  f.event("pointerdown");
+  f.host.sessionRef.current={...next,viewportPointFrame:{...frame}};
+  f.event("pointerup");
+  expect(pick).toHaveBeenCalledTimes(1);
+});
+
 it("active exact edge command selects real edges without chords, adds across bodies, Ctrl subtracts and marquee excludes faces",()=>{
   const f=fixture(),lease={documentId:"multi-edge-pointer",revision:1},picks=createExactInteractionSelectionV2(),picked=vi.fn();
   const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};

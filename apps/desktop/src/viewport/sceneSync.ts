@@ -1,3 +1,4 @@
+import {prepareSegmentIndex} from "./snapSegmentIndex";
 import {prepareSnapPointIndex} from "./snapPointIndex";
 import {registerCurvePickIndex} from "./curvePickSpatialIndex";
 import {appendExactSnapsV2} from "./exactInteractionV2";
@@ -219,6 +220,7 @@ export function syncOsnapCandidates(ctx: ViewportSceneSyncContext): (() => void)
       const merged = [...snapCandidatesRef.current];
       appendExactSnapsV2(merged,snapSegmentsRef.current,ctx.exactViewV2,ctx.exactVisibleV2,new Set(hiddenMeshIds),new Set(hiddenCurveIds));
       prepareSnapPointIndex(merged);
+      prepareSegmentIndex(snapSegmentsRef.current);
       snapCandidatesRef.current=merged;
     }
     packedProofLegacy.current=!hasExact&&lease&&lease.visibility===hiddenCurveIds&&lease.curves===extraCurves&&
@@ -464,16 +466,39 @@ export function syncInteractivePreview(ctx: ViewportSceneSyncContext): void {
   const { previewGroupRef, interactivePreview, pencilColorAxis, referenceCue } = ctx;
   const group = previewGroupRef.current;
   if (!group) return;
+  const guides=new Map<string,THREE.LineBasicMaterial>();
+  let markerMaterial:THREE.PointsMaterial|undefined;
   for (const child of [...group.children]) {
     if (child.name.startsWith("pick_point_")) continue;
+    // The pencil updates endpoints on every move. Keep its GPU buffers and
+    // linked program live for as long as the same preview primitive exists.
+    if (child.name==="preview_curve_0" && child instanceof THREE.Line &&
+        !child.userData.protectedObject && !interactivePreview?.protectedObjects &&
+        interactivePreview?.curves?.[0]?.points.length===2 &&
+        child.geometry.getAttribute("position").count===2) continue;
     group.remove(child);
-    disposeObject(child);
+    if (interactivePreview && child instanceof THREE.Points && child.name==="preview_markers") {
+      markerMaterial=child.material;
+      child.geometry.dispose();
+    } else if(interactivePreview && child instanceof THREE.Line && child.name.startsWith("preview_guide_")){
+      guides.set(child.name,child.material);
+      child.geometry.dispose();
+    } else disposeObject(child);
   }
   if (!interactivePreview) return;
   const protectedObjects=interactivePreview.protectedObjects;
 
   (interactivePreview.curves ?? []).forEach((curve: any, ci: number) => {
     if (!curve.points || curve.points.length < 2) return;
+    const prior=ci===0?group.getObjectByName("preview_curve_0"):undefined;
+    if(prior instanceof THREE.Line){
+      const attr=prior.geometry.getAttribute("position");
+      curve.points.forEach((p:any,i:number)=>attr.setXYZ(i,p.x,p.y,p.z));
+      attr.needsUpdate=true;
+      prior.geometry.computeBoundingSphere();
+      prior.material.color.setHex(referenceCue ? PENCIL_REFERENCE_COLOR : pencilColorAxis === null ? 0x38bdf8 : PENCIL_AXIS_COLORS[pencilColorAxis]);
+      return;
+    }
     const pts = curve.points.map((p: any) => new THREE.Vector3(p.x, p.y, p.z));
     const geo = new THREE.BufferGeometry().setFromPoints(pts);
     const mat = new THREE.LineBasicMaterial({
@@ -582,11 +607,17 @@ export function syncInteractivePreview(ctx: ViewportSceneSyncContext): void {
       : pencilColorAxis === null ? new THREE.Color(guide.color ?? 0xf5b93d)
       : new THREE.Color(PENCIL_AXIS_COLORS[pencilColorAxis]);
     const isDashed = guide.dashed !== false;
-    let mat: THREE.Material;
+    const key=`preview_guide_${gi}`;
+    const previous=guides.get(key);
+    let mat: THREE.LineBasicMaterial;
     if (isDashed) {
       const len = from.distanceTo(to);
       const dash = THREE.MathUtils.clamp(len / 14, 0.25, 1.6);
-      mat = new THREE.LineDashedMaterial({
+      if(previous instanceof THREE.LineDashedMaterial){
+        mat=previous;
+        previous.dashSize=dash;
+        previous.gapSize=dash*0.62;
+      }else mat = new THREE.LineDashedMaterial({
         color: guideColor,
         transparent: true,
         opacity: 0.92,
@@ -595,13 +626,15 @@ export function syncInteractivePreview(ctx: ViewportSceneSyncContext): void {
         gapSize: dash * 0.62,
       });
     } else {
-      mat = new THREE.LineBasicMaterial({
+      mat = previous && !(previous instanceof THREE.LineDashedMaterial) ? previous : new THREE.LineBasicMaterial({
         color: guideColor,
         transparent: true,
         opacity: 0.92,
         depthTest: false,
       });
     }
+    if(mat===previous)guides.delete(key);
+    mat.color.copy(guideColor);
     const line = new THREE.Line(geo, mat);
     if(guide.infiniteDirection){
       // Determine the visible interval of an unbounded line independently for
@@ -626,10 +659,12 @@ export function syncInteractivePreview(ctx: ViewportSceneSyncContext): void {
     group.add(line);
   });
 
+  for(const unused of guides.values())unused.dispose();
+  if(!markers.length)markerMaterial?.dispose();
   if (markers.length > 0) {
     const pts = markers.map((m: any) => new THREE.Vector3(m[0], m[1], m[2]));
     const geo = new THREE.BufferGeometry().setFromPoints(pts);
-    const mat = new THREE.PointsMaterial({
+    const mat = markerMaterial ?? new THREE.PointsMaterial({
       color: 0xe0f7ff,
       size: 7,
       sizeAttenuation: false,

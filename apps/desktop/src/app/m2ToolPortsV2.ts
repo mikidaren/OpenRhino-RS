@@ -4,7 +4,7 @@ import type {KernelPointCacheV2,KernelRenderCacheV2,KernelCurveRenderCacheV2,Ker
 import type {InteractiveSessionState} from "../types/blueprint";
 import type {MeasurementUnit} from "../core/measurement";
 
-export type M2Ghost=Readonly<{lease:ExactAuthoringLeaseV2;bodies:readonly KernelRenderCacheV2[];curves:readonly KernelCurveRenderCacheV2[];points:readonly KernelPointCacheV2[];curveSeam?:string}>;
+export type M2Ghost=Readonly<{pencil?:boolean;lease:ExactAuthoringLeaseV2;bodies:readonly KernelRenderCacheV2[];curves:readonly KernelCurveRenderCacheV2[];points:readonly KernelPointCacheV2[];curveSeam?:string}>;
 export type M2Command=Readonly<Record<string,unknown>>;
 export type M2ToolPorts={
   stageBoolean?(request:import("./orderedBooleanV2").BooleanStageRequestV2):boolean;

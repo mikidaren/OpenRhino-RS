@@ -21,9 +21,16 @@ impl KernelSessionV2 {
     }
     pub(super) fn prepare(&self, command: KernelCommandV2) -> Result<Option<EntityEdit>> {
         use KernelCommandV2::*;
+        if let PushPull {target,signed_distance} | PushPullWithMode {target,signed_distance,mode:super::super::command::KernelPushPullModeV2::Extrude} = &command {
+            if let Some(edit) = self.prepare_sheet_pull(target,*signed_distance)? {
+                return Ok(Some(edit));
+            }
+        }
         match command {
             ReplaceExact { edit } => self.prepare_mixed_candidate(mixed_witness::MixedOperation::Replacement { edit }),
             EdgeSrf { id, boundaries } => self.prepare_edge_srf(id, boundaries),
+            EraseInsert { target } => self.prepare_erase_insert(target),
+            HealEdge { target } => self.prepare_heal_edge(target),
             MergeAllCoplanarFaces { targets } => self.prepare_merge_all_coplanar_faces(targets),
             DivideCurve { sources, output_prefix, division, mark_ends } =>
                 self.prepare_architect_divide(sources, output_prefix, division, mark_ends),
@@ -207,6 +214,7 @@ impl KernelSessionV2 {
                 }
                 self.insert(entity)
             }
+            MovePencilJoint { target, world_displacement } => self.prepare_pencil_move(target, world_displacement),
             TransformSubobject { target, transform } => {
                 let body_id = super::super::edit_subobject::target_body(&target).clone();
                 self.check_editable_roots([&body_id])?;
@@ -293,6 +301,12 @@ impl KernelSessionV2 {
                 radius,
                 height,
             )?),
+            SuperLineSplit {id,start,end,layer,object_id}=>self.prepare_mixed_candidate(mixed_witness::MixedOperation::SurfaceSplit{id,start,end,layer,object_id}),
+            SuperLineProject {id,start,end,direction,split,layer,object_id}=>self.prepare_mixed_candidate(mixed_witness::MixedOperation::Directional{id,start,end,direction,split,layer,object_id}),
+            SuperLineTrace {id,start,end,project,layer,object_id}=>self.prepare_mixed_candidate(mixed_witness::MixedOperation::Trace{id,start,end,project,layer,object_id}),
+            SuperLineRing {id,point,layer,object_id}=>self.prepare_mixed_candidate(mixed_witness::MixedOperation::Ring{id,point,layer,object_id}),
+            SuperLine { id, start, end, layer, object_id } => self.prepare_mixed_candidate(mixed_witness::MixedOperation::Pencil { id, start, end, layer, object_id, previous: None }),
+            ResizeSuperLine { previous, id, start, end, layer, object_id } => self.prepare_mixed_candidate(mixed_witness::MixedOperation::Pencil { id, start, end, layer, object_id, previous: Some(previous) }),
             Torus {
                 id,
                 placement,

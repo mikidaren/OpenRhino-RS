@@ -721,7 +721,7 @@ use super::*;
                         let slot=|n:usize|pool.get(n).cloned().ok_or_else(||invalid("mixed witness bad slot"));
                         Ok(RecordDelta{id:r.id.clone(),before:r.before.map(slot).transpose()?,after:r.after.map(slot).transpose()?})
                     }).collect::<Result<Vec<_>>>()?;
-                    mixed_witness::verify(w,&session,prev,graph,&live,&pool,&decoded,edit.evolution.as_ref(),&mut replay_units)?;
+                    mixed_witness::verify(w,&session,timeline.last(),prev,graph,&live,&pool,&decoded,edit.evolution.as_ref(),&mut replay_units)?;
                 }
                 if let Some(graph) = &doc {
                     let prior_ids = live_document.as_ref().map(|g| session_document::graph_ids(g.graph())).unwrap_or_default();
@@ -984,6 +984,7 @@ use super::*;
                     .eq(at_cursor.values().copied()),
                 "current scene disagrees with history cursor",
             )?;
+            session.stroke_index = Default::default();
             session.entities = at_cursor
                 .into_iter()
                 .map(|(k, i)| (k, pool[i].clone()))

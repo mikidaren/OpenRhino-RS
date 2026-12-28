@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { CircleDot, Waypoints, GripHorizontal, MousePointer2, PanelTop, X } from "lucide-react";
+import { SUPER_LINE } from "../rhino/sketchSuperLine";
+import { Pencil, CircleDot, Waypoints, GripHorizontal, MousePointer2, PanelTop, X } from "lucide-react";
 import { t, type AppLanguage } from "../i18n/index";
 import { findCommandSpec } from "../rhino/commands";
 import { dispatchLeftToolbarItem, leftToolbarCommand } from "../rhino/leftToolbarDispatch";
@@ -179,6 +180,14 @@ export function RhinoLeftPalette({ groups, activeCommand, onRunCommand, onRunPri
     <nav ref={palette} aria-label={t(lang, "sidebar.aria", "Rhino tool palette")} className="rhino-left-sidebar rhino-left-palette">
       <div className="rhino-left-sidebar__header"><MousePointer2 size={11} /><span>{t(lang, "sidebar.title", "Tools")}</span></div>
       <div className="rhino-left-sidebar__grid">
+        <div className="rhino-left-sidebar__slot" style={{gridColumn:"1 / -1",justifySelf:"start"}}>
+          <button type="button" aria-label={SUPER_LINE} aria-pressed={active==="superline"}
+            title={zh?"SuperLine · 连续画线、闭合成面、分割面":"SuperLine · Draw connected edges, close and divide faces"}
+            className={`rhino-sidebar-btn${active==="superline"?" is-active":""}`}
+            onClick={event=>{setPanels(old=>old.filter(panel=>panel.detached));onRunCommand(SUPER_LINE);event.currentTarget.blur();}}>
+            <Pencil size={16} strokeWidth={1.7} color="#ffc75c" aria-hidden="true" />
+          </button>
+        </div>
         {groups.map(group => {
           const primary = group.items.find(item => item.id === group.primary);
           const label = local(group);
