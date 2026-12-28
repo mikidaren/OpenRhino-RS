@@ -292,3 +292,45 @@ fn native_surface_planar_quad_grip_promotes_real_curved_sheet_and_retains_ids() 
     close(patch(&b).control_points[3].pos, dest, 1e-12);
     validate(&b, 1e-8).unwrap();
 }
+
+#[test]
+fn decimal_v_refinement_keeps_exact_shared_rational_weights_and_the_true_sheet() {
+    let section = |y: f64| NurbsCurve::new(
+        3, vec![0., 0., 0., 0., 1., 1., 1., 1.],
+        [(0., y, 1.), (1., y + 1.1, 0.75), (3., y - 0.3, 1.25), (4., y + 0.5, 1.)]
+            .into_iter().map(|(x,y,w)| ControlPoint::new(Vec3::new(x,y,0.),w)).collect(),
+        false,
+    ).unwrap();
+    let t = 1e-8;
+    let body = super::super::sweep_extrude::create_loft(BodyId("shared-rational-v".into()), &[section(0.),section(3.)], t).unwrap();
+    let face = body.faces[0].id.clone();
+    let source = wave5_local_surface(&body).unwrap();
+    for parameter in [0.01, 0.05, 0.06, 0.08, 0.19, 0.2, 0.3, 0.37, 0.429] {
+        let refined = edit_surface(&body, &face, &ControlEditActionV2::Insert { direction: ControlDirectionV2::V, parameter }).unwrap();
+        super::super::validate::validate(&refined,t).unwrap();
+        let surface = wave5_local_surface(&refined).unwrap();
+        assert_eq!((surface.num_u,surface.num_v),(4,3));
+        assert_eq!(surface.knots_v,[0.,0.,parameter,1.,1.]);
+        assert_eq!(surface.knots_u,source.knots_u);
+        for (i,w) in [1.,0.75,1.25,1.].into_iter().enumerate() {
+            assert_eq!(surface.control_points[i*3],source.control_points[i*2]);
+            assert_eq!(surface.control_points[i*3+2],source.control_points[i*2+1]);
+            assert!(surface.control_points[i*3..i*3+3].iter().all(|p|p.weight==w));
+        }
+        for u in [0.,0.14,0.36,0.71,1.] {
+            for v in [0.,parameter,0.5,0.72,1.] {
+                assert!(surface.evaluate(u,v).distance(source.evaluate(u,v))<1e-12);
+            }
+        }
+    }
+    // Only a mathematically shared weight uses the affine shortcut. A
+    // genuinely unequal positive pair keeps the native homogeneous blend.
+    let line = NurbsCurve::new(1,vec![0.,0.,1.,1.],vec![
+        ControlPoint::new(Vec3::new(1.,2.,0.),0.75),
+        ControlPoint::new(Vec3::new(4.,3.,2.),1.25),
+    ],false).unwrap();
+    let ordinary = line.insert_knot(0.05).unwrap();
+    let exact = super::super::native_curve_controls::refine_control_line(&line,0.05).unwrap();
+    assert_eq!(exact.control_points[1],ordinary.control_points[1]);
+    assert!(exact.control_points[1].weight>0.75 && exact.control_points[1].weight<1.25);
+}

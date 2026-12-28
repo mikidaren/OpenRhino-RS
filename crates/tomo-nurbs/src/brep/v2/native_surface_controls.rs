@@ -462,9 +462,7 @@ pub(super) fn edit_surface(
                 s.domain_v()
             };
             let t = a + (b - a) * parameter;
-            s = tensor_lines(&s, direction, |c| {
-                c.insert_knot(t).map_err(|e| invalid(e.to_string()))
-            })?;
+            s = tensor_lines(&s, direction, |c| super::native_curve_controls::refine_control_line(&c, t))?;
         }
         ControlEditActionV2::Remove { direction, index } => {
             s = tensor_lines(&s, direction, |c| remove_curve_knot(c, *index))?
