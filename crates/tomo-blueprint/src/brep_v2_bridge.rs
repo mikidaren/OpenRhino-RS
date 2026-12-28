@@ -1,7 +1,7 @@
 //! Exact, side-effect-free evaluation of a selected solid node; baking is a
 //! separate atomic KernelSession command. Body IDs come from the document,
 //! not display labels, graph-local node IDs, or random IDs.
-use super::Evaluator;
+use super::{lists::MAX_LIST_COUNT, Evaluator};
 use crate::{BlueprintGraph, NodeInstance, PinType, PinValue};
 use std::collections::{HashMap, HashSet};
 use tomo_geom::{Plane, Vec3};
@@ -43,6 +43,10 @@ fn number(value: &PinValue) -> Option<f64> {
     }
 }
 
+fn finite_point_list(value: &PinValue, max_count: usize) -> bool {
+    matches!(value, PinValue::Vec3List(p) if p.len() <= max_count && p.iter().all(|v| finite_point(*v)))
+}
+
 fn valid(value: &PinValue, ty: PinType) -> bool {
     match ty {
         PinType::Float => number(value).is_some(),
@@ -50,15 +54,20 @@ fn valid(value: &PinValue, ty: PinType) -> bool {
         PinType::Bool => matches!(value, PinValue::Bool(_)),
         PinType::Int => matches!(value, PinValue::Int(_)),
         PinType::FloatList => {
-            matches!(value,PinValue::FloatList(x) if x.len()<=4096 && x.iter().all(|v|v.is_finite()))
+            matches!(value,PinValue::FloatList(x) if x.len() <= MAX_LIST_COUNT as usize && x.iter().all(|v|v.is_finite()))
                 || number(value).is_some()
         }
-        PinType::Vec3List => {
-            matches!(value, PinValue::Vec3List(p) if p.len() <= 4096 && p.iter().all(|v| finite_point(*v)))
-        }
+        PinType::Vec3List => finite_point_list(value, 4096),
         PinType::Vec3 => matches!(value, PinValue::Vec3(v) if finite_point(*v)),
         _ => false,
     }
+}
+
+fn exact_list_source(kind: &str) -> bool {
+    matches!(
+        kind,
+        "list.range" | "list.series" | "list.get_float" | "list.length" | "list.remap" | "list.make_vec3"
+    )
 }
 
 struct Resolution<'g> {
@@ -97,7 +106,17 @@ impl<'g> Resolution<'g> {
             }
         }
         let v = self.engine.resolve_input(n, pin);
-        if !valid(&v, ty) {
+        // Keep the existing list evaluator's numeric index/count conversion
+        // and its ability to count flat point lists. Range in Steps mode
+        // checks the original numeric value rather than truncating it.
+        let list_conversion = match (&v, ty) {
+            (PinValue::Float(value), PinType::Int) if exact_list_source(&n.kind) => value.is_finite(),
+            (PinValue::Vec3List(_), PinType::FloatList) if n.kind == "list.length" => {
+                finite_point_list(&v, MAX_LIST_COUNT as usize)
+            }
+            _ => false,
+        };
+        if !list_conversion && !valid(&v, ty) {
             return Err(bad(&n.id, format!("invalid {ty:?} input: {pin}")));
         }
         Ok(v)
@@ -114,6 +133,7 @@ impl<'g> Resolution<'g> {
             .engine
             .spec_clone(&n.kind)
             .ok_or_else(|| bad(id, "unknown source node kind"))?;
+        let list_source = exact_list_source(&n.kind);
         match n.kind.as_str() {
             "input.float_slider" | "input.int_slider" | "input.bool_toggle" => {
                 // Sliders declare value as an output/configuration parameter,
@@ -131,8 +151,11 @@ impl<'g> Resolution<'g> {
                     }
                 }
             }
-            "input.vec3" | "math.make_vec3" | "math.break_vec3" | "math.add" | "math.sub"
-            | "math.mul" | "math.div" | "math.lerp" | "list.make_vec3" => {
+            kind if list_source || matches!(
+                kind,
+                "input.vec3" | "math.make_vec3" | "math.break_vec3" | "math.add" | "math.sub"
+                    | "math.mul" | "math.div" | "math.lerp"
+            ) => {
                 for pin in &spec.inputs {
                     self.input(&n, &pin.id, pin.pin_type)?;
                 }
@@ -145,13 +168,19 @@ impl<'g> Resolution<'g> {
             }
         }
         let before = self.engine.diagnostics.len();
-        let outputs = (if n.kind == "list.make_vec3" {
+        let outputs = (if list_source {
             self.engine.compute_list_node(&n)
         } else {
             self.engine.compute_math_node(&n)
         })
         .ok_or_else(|| bad(id, "missing numeric evaluator"))?;
-        if let Some(d) = self.engine.diagnostics.get(before) {
+        // List Item already defines an empty list as a warning with value
+        // zero. Keep that value for downstream expressions; the final
+        // primitive still validates its own dimensions.
+        if let Some(d) = self.engine.diagnostics[before..]
+            .iter()
+            .find(|d| n.kind != "list.get_float" || d.severity != "warning")
+        {
             return Err(bad(id, &d.message));
         }
         for (port, v) in outputs {
@@ -161,7 +190,12 @@ impl<'g> Resolution<'g> {
                 .find(|p| p.id == port)
                 .ok_or_else(|| bad(id, "unknown computed port"))?
                 .pin_type;
-            if !valid(&v, ty) {
+            // A flat point list can be counted without becoming profile
+            // geometry. Geometry input pins still enforce their own limit.
+            let flat_points = n.kind == "list.make_vec3"
+                && ty == PinType::Vec3List
+                && finite_point_list(&v, MAX_LIST_COUNT as usize);
+            if !flat_points && !valid(&v, ty) {
                 return Err(bad(id, format!("non-finite or invalid result on {port}")));
             }
             self.engine.cache.insert((n.id.clone(), port), v);
@@ -1646,6 +1680,151 @@ mod tests {
         let body = evaluate_exact_node(&g, "face", id("open")).unwrap();
         assert_eq!(body.faces.len(), 1);
         assert_eq!(body.shells[0].kind, tomo_nurbs::brep::v2::ShellKind::Open);
+    }
+
+    fn sphere_radius(body: &BrepBodyV2) -> f64 {
+        match &body.faces[0].surface {
+            Surface3D::Sphere { radius, .. } => *radius,
+            other => panic!("expected an exact sphere, got {other:?}"),
+        }
+    }
+
+    fn sphere_from_list(producer: NodeInstance, index: PinValue) -> BlueprintGraph {
+        graph(
+            vec![
+                producer,
+                node("item", "list.get_float", &[("index", index)]),
+                node("ball", "solid.sphere", &[]),
+            ],
+            vec![
+                wire("numbers", "values", "item", "values"),
+                wire("item", "value", "ball", "radius"),
+            ],
+        )
+    }
+
+    #[test]
+    fn exact_range_and_series_item_drive_preview_and_bake() {
+        for producer in [
+            node("numbers", "list.range", &[
+                ("start", PinValue::Float(1.)),
+                ("end", PinValue::Float(4.)),
+                ("count", PinValue::Int(4)),
+            ]),
+            node("numbers", "list.series", &[
+                ("start", PinValue::Float(1.)),
+                ("step", PinValue::Float(1.)),
+                ("count", PinValue::Int(4)),
+            ]),
+        ] {
+            let mut g = sphere_from_list(producer, PinValue::Int(2));
+            g.nodes[2].params.insert("center".into(), PinValue::Vec3(Vec3::new(3., -2., 5.)));
+            let mut session = KernelSessionV2::new("list-sphere").unwrap();
+            let initial = evaluate_exact_node(&g, "ball", id("sphere")).unwrap();
+            assert_eq!(sphere_radius(&initial), 3.);
+            assert_eq!(initial.placement.world_point(Vec3::zero()).unwrap(), Vec3::new(3., -2., 5.));
+            let (key, value) = if g.nodes[0].kind == "list.range" { ("end", 7.) } else { ("step", 2.) };
+            g.nodes[0].params.insert(key.into(), PinValue::Float(value));
+            let edited = evaluate_exact_node(&g, "ball", id("sphere")).unwrap();
+            assert_eq!(sphere_radius(&edited), 5.);
+            assert_eq!(session.entities().count(), 0);
+            let receipt = bake_exact_node(&g, "ball", id("sphere"), &mut session, 0).unwrap();
+            assert_eq!(receipt.revision, 1);
+            assert_eq!(session.body(&EntityIdV2("sphere".into())).unwrap(), &edited);
+        }
+    }
+
+    #[test]
+    fn exact_list_item_uses_existing_index_and_large_sequence_rules() {
+        let g = |index| sphere_from_list(
+            node("numbers", "list.series", &[
+                ("start", PinValue::Float(1.)),
+                ("count", PinValue::Int(4)),
+            ]),
+            index,
+        );
+        for (index, expected) in [
+            (PinValue::Int(-1), 4.),
+            (PinValue::Int(i64::MAX), 4.),
+            (PinValue::Int(i64::MIN), 1.),
+            (PinValue::Float(2.9), 3.),
+        ] {
+            assert_eq!(sphere_radius(&evaluate_exact_node(&g(index), "ball", id("sphere")).unwrap()), expected);
+        }
+        let large = sphere_from_list(
+            node("numbers", "list.range", &[
+                ("start", PinValue::Float(1.)),
+                ("end", PinValue::Float(9.)),
+                ("count", PinValue::Int(MAX_LIST_COUNT)),
+            ]),
+            PinValue::Int(-1),
+        );
+        assert_eq!(sphere_radius(&evaluate_exact_node(&large, "ball", id("last")).unwrap()), 9.);
+    }
+
+    #[test]
+    fn exact_range_accepts_wired_steps_without_changing_step_validation() {
+        let mut g = sphere_from_list(
+            node("numbers", "list.range", &[
+                ("start", PinValue::Float(1.)),
+                ("end", PinValue::Float(4.)),
+                ("count_is_steps", PinValue::Bool(true)),
+            ]),
+            PinValue::Int(2),
+        );
+        g.nodes.push(node("steps", "input.float_slider", &[("value", PinValue::Float(3.))]));
+        g.wires.push(wire("steps", "value", "numbers", "count"));
+        assert_eq!(sphere_radius(&evaluate_exact_node(&g, "ball", id("steps")).unwrap()), 3.);
+        g.nodes[3].params.insert("value".into(), PinValue::Float(2.5));
+        assert!(evaluate_exact_node(&g, "ball", id("steps"))
+            .unwrap_err().to_string().contains("steps must be a positive integer"));
+    }
+
+    #[test]
+    fn exact_list_empty_values_keep_defined_math_and_point_counting() {
+        for (kind, port) in [("list.get_float", "value"), ("list.length", "count")] {
+            let g = graph(
+                vec![
+                    node("empty", kind, &[]),
+                    node("add", "math.add", &[("b", PinValue::Float(2.))]),
+                    node("ball", "solid.sphere", &[]),
+                ],
+                vec![wire("empty", port, "add", "a"), wire("add", "result", "ball", "radius")],
+            );
+            assert_eq!(sphere_radius(&evaluate_exact_node(&g, "ball", id("empty")).unwrap()), 2.);
+        }
+    }
+
+    #[test]
+    fn exact_list_length_counts_a_large_produced_point_list() {
+        let g = graph(
+            vec![
+                node("range", "list.range", &[("count", PinValue::Int(6000))]),
+                node("vecs", "list.make_vec3", &[]),
+                node("count", "list.length", &[]),
+                node("scale", "math.div", &[("b", PinValue::Float(1000.))]),
+                node("ball", "solid.sphere", &[]),
+            ],
+            vec![
+                wire("range", "values", "vecs", "xs"),
+                wire("vecs", "points", "count", "values"),
+                wire("count", "count", "scale", "a"),
+                wire("scale", "result", "ball", "radius"),
+            ],
+        );
+        assert_eq!(sphere_radius(&evaluate_exact_node(&g, "ball", id("count")).unwrap()), 6.);
+    }
+
+    #[test]
+    fn exact_list_remap_flows_to_item_and_body() {
+        let mut g = sphere_from_list(
+            node("numbers", "list.range", &[("start", PinValue::Float(0.)), ("end", PinValue::Float(1.)), ("count", PinValue::Int(3))]),
+            PinValue::Int(1),
+        );
+        g.nodes.push(node("remap", "list.remap", &[("out_min", PinValue::Float(2.)), ("out_max", PinValue::Float(8.))]));
+        g.wires[0] = wire("remap", "values", "item", "values");
+        g.wires.push(wire("numbers", "values", "remap", "values"));
+        assert_eq!(sphere_radius(&evaluate_exact_node(&g, "ball", id("remap")).unwrap()), 5.);
     }
 
     #[test]
