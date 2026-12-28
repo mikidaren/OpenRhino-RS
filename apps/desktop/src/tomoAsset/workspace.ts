@@ -1,4 +1,5 @@
 import { textureLibrary } from "../materials/textureLibrary";
+import { responseRevision, restoreResponse } from "../materials/detailSettings";
 import { usedFinishes } from "../materials/finishRecords";
 import { projectFinishes, restoreTextures } from "../materials/textures";
 import { clearLocalMaps } from "../materials/mapping";
@@ -44,9 +45,9 @@ export class Workspace {
     return usedFinishes(projectFinishes, textureLibrary.snapshot(), graph?.status === "ready" ? graph.materials : [], this.instances);
   }
   resources(text: string) {
-    const { textures, finishes } = this.usedResources();
-    if (this.instances.length || textures.length || finishes.length)
-      return pack(text, this.instances, this.items, textures, finishes);
+    const { textures, finishes, responses } = this.usedResources();
+    if (this.instances.length || textures.length || finishes.length || responses.length)
+      return pack(text, this.instances, this.items, textures, finishes, responses);
   }
   private historyRevision = -1;
   private recent = 0;
@@ -58,7 +59,8 @@ export class Workspace {
   models = new Map<string, Model>();
   mounts = new Map<string, Mount>();
   instances: Instance[] = [];
-  editNumber = 0;
+  private instanceEdits = 0;
+  get editNumber() { return this.instanceEdits + responseRevision(); }
   past: Instance[][] = [];
   future: Instance[][] = [];
   selected = "";
@@ -232,6 +234,7 @@ export class Workspace {
   restore(p: ProjectAssets = { instances: [], items: [] }) {
     clearLocalMaps();
     restoreTextures(p.textures ?? [], p.finishes);
+    restoreResponse(p.responses ?? []);
     prune(this, new Set());
     this.removed.clear();
     for (const id of this.items.keys()) if (!this.local.has(id) && !this.builtins.has(id)) this.forget(id);
@@ -249,7 +252,7 @@ export class Workspace {
     this.notify();
   }
   commit(next: Instance[]) {
-    this.editNumber++;
+    this.instanceEdits++;
     const revision = this.documentRevision();
     this.recent = this.historyRevision === revision ? this.recent + 1 : 1;
     this.historyRevision = revision;
@@ -270,7 +273,7 @@ export class Workspace {
     if (!next) return false;
     if (this.historyRevision === this.documentRevision()) this.recent = Math.max(0, this.recent + (redo ? 1 : -1));
     (redo ? this.past : this.future).push(this.instances);
-    this.editNumber++;
+    this.instanceEdits++;
     prune(this, new Set(next));
     for (const { id } of next)
       if (!this.items.has(id) && this.removed.has(id)) this.items.set(id, this.removed.get(id)!);
