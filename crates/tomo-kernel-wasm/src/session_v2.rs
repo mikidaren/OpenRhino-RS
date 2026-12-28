@@ -1022,6 +1022,7 @@ fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
                     wall.bounds().into_iter().flat_map(|p|[[r,0.,p.z],[0.,r,p.z],[-r,0.,p.z],[0.,-r,p.z]]).collect::<Vec<_>>()
                 }),
                 "insertFaceIds":body.planar_insert_faces(),
+                "panelFaceIds":body.cylindrical_panels(),
                 "planarSheet":tomo_nurbs::brep::v2::session::supports_planar_sheet_extrusion(body),
                 "positions":d.mesh.positions, "normals":d.mesh.normals,
                 "indices":d.mesh.indices, "edges":d.mesh.edges,

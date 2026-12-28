@@ -134,7 +134,8 @@ export function pickKernelAt(
     const pick=hit.pick, scope=exact.groupEdit?.current(exact.view);
     if(host.lockedBodies.includes(pick.bodyId)||(scope&&!exactGroupEntityIdsV2(exact.view,[pick.bodyId],scope).length))exact.blocked?.();
     else if(pencilPick&&(pick.kind==="edge"||pick.kind==="vertex"||
-      (pick.kind==="face"&&exact.view.caches.find(c=>c.bodyId===pick.bodyId)?.insertFaceIds?.includes(pick.id)))&&
+      (pick.kind==="face"&&exact.view.caches.some(c=>c.bodyId===pick.bodyId&&
+        (c.insertFaceIds?.includes(pick.id)||c.panelFaceIds?.includes(pick.id)))))&&
       exactGroupEntityIdsV2(exact.view,[pick.bodyId],scope).length===1)exact.picked(pick,"subObject");
     else if(intent==="subObject"){
       if(exact.componentPicking&&exact.pickedComponents){

@@ -1259,6 +1259,7 @@ mod tests {
                 (b.faces.len(), b.edges.len(), b.vertices.len()),
                 (11, 21, 12)
             );
+            assert_eq!(b.cylindrical_panels().len(), 9);
             let m = measure::measure(b).unwrap();
             assert!((m.volume - 2000. * std::f64::consts::PI).abs() < 1e-8);
             let display = tessellate::tessellate(b, 0.001).unwrap();

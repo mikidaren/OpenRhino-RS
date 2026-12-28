@@ -15,6 +15,19 @@ pub struct CircularWall<'a> {
     sectors: Vec<(f64, &'a FaceId)>,
 }
 
+impl BrepBodyV2 {
+    /// Individually selectable wall panels. Caps and unpartitioned solids
+    /// keep whole-body selection. This grants no planar erase capability.
+    pub fn cylindrical_panels(&self) -> Vec<&FaceId> {
+        if self.faces.len() <= 3 || CircularWall::read(self).is_none() {
+            return Vec::new();
+        }
+        self.faces.iter().filter_map(|f| {
+            matches!(f.surface, Surface3D::Cylinder { .. }).then_some(&f.id)
+        }).collect()
+    }
+}
+
 impl<'a> CircularWall<'a> {
     /// Read a validated solid. A partial, perforated or oblique sweep
     /// cannot be rebuilt from an unbroken disk.
