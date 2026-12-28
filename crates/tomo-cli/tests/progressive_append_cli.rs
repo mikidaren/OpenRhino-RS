@@ -62,7 +62,7 @@ fn make_floor_def(stage: u32, definition_stage: u32, z: f64, width: f64) -> Kern
         material: None,
         material_source: DocumentMaterialSourceV2::Layer,
         geometry: DocumentGeometryV2::DefinitionEntity {
-            entity: KernelEntityV2::Body { body },
+            entity: KernelEntityV2::Body { body }.into(),
         },
     };
     let instances: Vec<_> = [0., 4.]
@@ -245,4 +245,57 @@ fn progressive_native_explicit_shared_block() {
     assert_eq!(sha(&b), sb);
     assert_eq!(sha(&changed), sw);
     eprintln!("shared block native proof {}", root.display());
+}
+
+#[test]
+fn progressive_append_default_legacy_carrier_and_opt_in_compact_preserve_same_floor_history() {
+    let root = std::env::temp_dir().join(format!("tomo-floor-carrier-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&root).unwrap();
+    let a = root.join("floor1.json");
+    let b = root.join("floor2.json");
+    let legacy = root.join("legacy.json");
+    let packed = root.join("packed.json");
+    let f1 = make_floor(1, 0.);
+    let f2 = make_floor(2, 3.);
+    fs::write(&a, f1.export_checkpoint_json_legacy().unwrap()).unwrap();
+    fs::write(&b, f2.export_checkpoint_json_compact().unwrap()).unwrap();
+    let (sa, sb) = (sha(&a), sha(&b));
+    let run = |path: &Path, mode: Option<&str>| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_tomo3d"));
+        cmd.args(["kernel", "append-document"]).arg(&a)
+            .arg("--source").arg(&b)
+            .args(["--expect-revision", "1", "--expect-target-sha256", &sa,
+                "--expect-source-sha256", &sb, "--checkpoint-out"])
+            .arg(path);
+        if let Some(mode) = mode {
+            cmd.args(["--checkpoint-schema", mode]);
+        }
+        let result = cmd.output().unwrap();
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        let receipt: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(receipt["checkpoint_sha256"], sha(path));
+        assert_eq!(receipt["revision"], 2);
+    };
+    run(&legacy, None);
+    run(&packed, Some("compact"));
+    let legacy_bytes = fs::read_to_string(&legacy).unwrap();
+    let packed_bytes = fs::read_to_string(&packed).unwrap();
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&legacy_bytes).unwrap()["schema"], "tomo.session-history/4");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&packed_bytes).unwrap()["schema"], "tomo.session-history/7");
+    let mut l = KernelSessionV2::import_checkpoint_json("legacy", &legacy_bytes).unwrap();
+    let mut p = KernelSessionV2::import_checkpoint_json("packed", &packed_bytes).unwrap();
+    assert_eq!(l.export_checkpoint_json_legacy().unwrap(), legacy_bytes);
+    assert_eq!(p.export_checkpoint_json_compact().unwrap(), packed_bytes);
+    assert_eq!(l.document_graph(), p.document_graph());
+    for command in [KernelCommandV2::Undo {}, KernelCommandV2::Redo {}] {
+        l.execute(command.clone()).unwrap();
+        p.execute(command).unwrap();
+        assert_eq!(l.revision(), p.revision());
+        assert_eq!(l.history_depths(), p.history_depths());
+        assert_eq!(l.document_graph(), p.document_graph());
+        assert!(l.entities().eq(p.entities()));
+    }
+    assert_eq!(sha(&a), sa);
+    assert_eq!(sha(&b), sb);
+    fs::remove_dir_all(root).unwrap();
 }

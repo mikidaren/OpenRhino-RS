@@ -430,7 +430,7 @@ mod tests {
             material: None,
             material_source: DocumentMaterialSourceV2::Layer,
             geometry: DocumentGeometryV2::DefinitionEntity {
-                entity: box_entity("block-wall"),
+                entity: box_entity("block-wall").into(),
             },
         };
         let def = DocumentDefinitionV2 {

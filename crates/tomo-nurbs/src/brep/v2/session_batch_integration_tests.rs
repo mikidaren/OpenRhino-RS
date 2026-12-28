@@ -136,7 +136,7 @@ fn scene() -> (KernelSessionV2, Vec<BatchTargetV2>) {
         material: None,
         material_source: DocumentMaterialSourceV2::Parent,
         geometry: DocumentGeometryV2::DefinitionEntity {
-            entity: line("embedded", Vec3::zero(), Vec3::new(2., 0., 0.)),
+            entity: line("embedded", Vec3::zero(), Vec3::new(2., 0., 0.)).into(),
         },
     });
     let mut instances = vec![occurrence(

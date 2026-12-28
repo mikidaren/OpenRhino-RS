@@ -241,7 +241,7 @@ fn boq_document_model_layers_and_unexpanded_definition_are_not_double_counted() 
     let mut tpl = object(
         12,
         1,
-        DocumentGeometryV2::DefinitionEntity { entity: template },
+        DocumentGeometryV2::DefinitionEntity { entity: template.into() },
     );
     tpl.owner = DocumentOwnerV2::Definition { id: uid(20) };
     tpl.mode = DocumentObjectModeV2::DefinitionMember;

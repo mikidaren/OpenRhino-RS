@@ -128,7 +128,8 @@ pub(super) fn stage(
                         return Err(refuse("definition source must be live model geometry"));
                     };
                     let entity = session
-                        .entity(model)
+                        .entities
+                        .get(model)
                         .ok_or_else(|| refuse("model source missing"))?
                         .clone();
                     result.removed.push(model.clone());

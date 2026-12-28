@@ -97,7 +97,7 @@ mod tests {
             let body=create_box(BodyId(format!("regular-member-{i}")),RigidPlacement::try_from(plane).unwrap(),1.,1.,1.).unwrap();
             g.objects.push(DocumentObjectV2{id:object,name:format!("Member {i}"),owner:DocumentOwnerV2::Definition{id:def.clone()},
                 mode:DocumentObjectModeV2::DefinitionMember,layer:layer.clone(),material:None,
-                material_source:DocumentMaterialSourceV2::Layer,geometry:DocumentGeometryV2::DefinitionEntity{entity:KernelEntityV2::Body{body}}});
+                material_source:DocumentMaterialSourceV2::Layer,geometry:DocumentGeometryV2::DefinitionEntity{entity:KernelEntityV2::Body{body}.into()}});
         }
         g.definitions.push(DocumentDefinitionV2{id:def.clone(),name:"Regular members".into(),description:String::new(),
             url:String::new(),url_tag:String::new(),units:0,metres_per_unit:1.,custom_unit_name:String::new(),members});
@@ -153,7 +153,7 @@ mod tests {
                     id:obj.clone(),name:name.into(),owner:DocumentOwnerV2::Definition{id:def.clone()},
                     mode:DocumentObjectModeV2::DefinitionMember,layer:layer.clone(),material:None,
                     material_source:DocumentMaterialSourceV2::Layer,geometry:DocumentGeometryV2::DefinitionEntity{
-                        entity:KernelEntityV2::Body{body}},
+                        entity:KernelEntityV2::Body{body}.into()},
                 });
                 g.definitions.push(DocumentDefinitionV2{
                     id:def,name:name.into(),description:String::new(),url:String::new(),url_tag:String::new(),

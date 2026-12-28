@@ -374,7 +374,7 @@ pub(super) fn stage(
         }
     }
     for (index, entity) in replacements {
-        g.objects[index].geometry = DocumentGeometryV2::DefinitionEntity { entity };
+        g.objects[index].geometry = DocumentGeometryV2::DefinitionEntity { entity: entity.into() };
     }
     let after = inventory(session, g, definition, &selected)?;
     preserve_relations(&before, &after)?;

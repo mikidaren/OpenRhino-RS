@@ -6,6 +6,7 @@ use super::{
     KernelDocumentRegistryV2, KernelSessionErrorV2, PreviewLeaseV2, MAX_ARCHIVE_BYTES,
     MAX_DOCUMENT_INCARNATIONS, MAX_OPEN_DOCUMENTS, MAX_SAFE_REVISION,
 };
+use crate::persistence_limits::MAX_EXACT_PROJECT_ENVELOPE_BYTES as MAX_MANAGED_ENVELOPE_BYTES;
 use crate::session_v2_checkpoint::JournaledSessionV2;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -36,9 +37,6 @@ pub mod reviewed_source;
 
 const SCHEMA: &str = "tomo.native-managed-exact-project/1";
 const MAX_REQUESTS: usize = 1_024;
-// A managed file JSON-escapes its raw native checkpoint and adds its ledger.
-// Keep the native checkpoint's independent 128 MiB admission limit.
-const MAX_MANAGED_ENVELOPE_BYTES: usize = 256 * 1024 * 1024;
 static STAGE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug)]

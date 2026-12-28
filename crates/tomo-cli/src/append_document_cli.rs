@@ -1,6 +1,7 @@
 //! Trusted, file-oriented native progressive document append. The caller owns
 //! authorization; the command neither rekeys nor rewrites either input.
 use super::ToolArgs;
+use crate::checkpoint_carrier::CheckpointCarrier;
 use crate::{
     exact_io::{publish_new, read_limited_bytes, MAX_NATIVE_CHECKPOINT_BYTES},
     scene::CliResult,
@@ -11,7 +12,7 @@ use std::{collections::BTreeSet, path::Path};
 use tomo_nurbs::brep::v2::session_document::DocumentIdV2;
 use tomo_nurbs::brep::v2::{command::KernelOutputV2, session::KernelSessionV2};
 
-const USAGE:&str="kernel append-document <target.checkpoint.json> --source <stage.checkpoint.json> --expect-revision N --expect-target-sha256 HEX --expect-source-sha256 HEX --checkpoint-out NEW.json [--reuse-definitions UUID[,UUID]]";
+const USAGE:&str="kernel append-document <target.checkpoint.json> --source <stage.checkpoint.json> --expect-revision N --expect-target-sha256 HEX --expect-source-sha256 HEX --checkpoint-out NEW.json [--reuse-definitions UUID[,UUID]] [--checkpoint-schema legacy|compact]";
 fn digest(b: &[u8]) -> String {
     Sha256::digest(b)
         .iter()
@@ -39,10 +40,12 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             "--expect-source-sha256",
             "--checkpoint-out",
             "--reuse-definitions",
+            "--checkpoint-schema",
         ],
         &[],
         USAGE,
     )?;
+    let carrier = CheckpointCarrier::parse(a.get("--checkpoint-schema", "legacy"))?;
     let expected: u64 = a
         .required("--expect-revision")?
         .parse()
@@ -82,7 +85,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         .clone();
     let mut output_sha = String::new();
     let reply = target
-        .commit_preview_with_checkpoint_at(expected, &lease, |archive, reply| -> CliResult<()> {
+        .commit_preview_with_carrier_checkpoint_at(expected, &lease, carrier.is_compact(), |archive, reply| -> CliResult<()> {
             if archive.len() > MAX_NATIVE_CHECKPOINT_BYTES {
                 return Err("native append checkpoint byte budget exceeded".into());
             }
@@ -91,7 +94,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             if cold.revision() != reply.revision
                 || cold.history_depths() != (old_depth.0 + 1, 0)
                 || cold.document_graph() != Some(&candidate)
-                || cold.export_checkpoint_json().map_err(|e| e.to_string())? != archive
+                || carrier.export(&cold)? != archive
             {
                 return Err("native append cold checkpoint proof failed".into());
             }

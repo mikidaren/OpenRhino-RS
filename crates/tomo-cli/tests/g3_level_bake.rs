@@ -212,3 +212,28 @@ fn existing_checkpoint_revision_and_duplicate_destination_fail_atomically() {
     assert_eq!(s.history_depths(), (2, 0));
     assert_eq!(d.read("old.json"), archive);
 }
+
+#[test]
+fn bake_levels_keeps_legacy_carrier_and_produces_exact_compact_checkpoint_on_opt_in() {
+    let d = Scratch::new();
+    d.write("plan.json", &body_plan());
+    success(bake(&d, "legacy.json"));
+    success(d.run(&[
+        "kernel", "bake-levels", "plan.json", "--checkpoint-out", "packed.json",
+        "--checkpoint-schema", "compact",
+    ]));
+    let legacy = d.read("legacy.json");
+    let packed = d.read("packed.json");
+    assert_eq!(serde_json::from_str::<Value>(&legacy).unwrap()["schema"], "tomo.session-history/1");
+    assert_eq!(serde_json::from_str::<Value>(&packed).unwrap()["schema"], "tomo.session-history/7");
+    let mut l = KernelSessionV2::import_checkpoint_json("legacy", &legacy).unwrap();
+    let mut p = KernelSessionV2::import_checkpoint_json("packed", &packed).unwrap();
+    assert_eq!(p.export_checkpoint_json_compact().unwrap(), packed);
+    assert_eq!(l.export_checkpoint_json_legacy().unwrap(), legacy);
+    for command in [KernelCommandV2::Undo {}, KernelCommandV2::Redo {}] {
+        l.execute(command.clone()).unwrap();
+        p.execute(command).unwrap();
+        assert_eq!(l.history_depths(), p.history_depths());
+        assert!(l.entities().eq(p.entities()));
+    }
+}

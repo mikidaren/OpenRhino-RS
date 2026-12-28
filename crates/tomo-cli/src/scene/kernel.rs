@@ -1,6 +1,7 @@
 //! Opt-in, file-transactional v2 CLI modeling. This path does not deserialize
 //! SceneDoc, invent durable IDs from meshes, or persist preview leases.
 use super::CliResult;
+use crate::checkpoint_carrier::CheckpointCarrier;
 use crate::exact_io::{publish_new_file, PublicationError};
 use serde::de::{self, value::MapAccessDeserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
@@ -15,7 +16,7 @@ use tomo_nurbs::brep::v2::{
 use uuid::Uuid;
 
 const USAGE: &str =
-    "usage: tomo3d kernel apply --commands <file> [--checkpoint-in <file>] --checkpoint-out <new-file>";
+    "usage: tomo3d kernel apply --commands <file> [--checkpoint-in <file>] --checkpoint-out <new-file> [--checkpoint-schema legacy|compact]";
 const BATCH_SCHEMA: &str = "tomo.cli.kernel-batch/1";
 const MAX_BATCH_BYTES: usize = 16 * 1024 * 1024;
 const MAX_CHECKPOINT_BYTES: usize = crate::exact_io::MAX_NATIVE_CHECKPOINT_BYTES;
@@ -25,6 +26,7 @@ struct Paths {
     commands: PathBuf,
     checkpoint_in: Option<PathBuf>,
     checkpoint_out: PathBuf,
+    carrier: CheckpointCarrier,
 }
 
 fn paths(args: &[String]) -> CliResult<Paths> {
@@ -34,13 +36,28 @@ fn paths(args: &[String]) -> CliResult<Paths> {
     if subcommand != "apply" {
         return Err(USAGE.into());
     }
-    let (mut commands, mut checkpoint_in, mut checkpoint_out) = (None, None, None);
+    let (mut commands, mut checkpoint_in, mut checkpoint_out, mut carrier) = (None, None, None, None);
     let mut i = 0;
     while let Some(arg) = flags.get(i) {
         let (key, inline) = match arg.split_once('=') {
             Some((key, value)) => (key, Some(value)),
             None => (arg.as_str(), None),
         };
+        if key == "--checkpoint-schema" {
+            if carrier.is_some() {
+                return Err(format!("duplicate kernel apply option '{key}'"));
+            }
+            let value = match inline {
+                Some(value) => value,
+                None => {
+                    i += 1;
+                    flags.get(i).map(String::as_str).ok_or(USAGE)?
+                }
+            };
+            carrier = Some(CheckpointCarrier::parse(value)?);
+            i += 1;
+            continue;
+        }
         let dst = match key {
             "--commands" => &mut commands,
             "--checkpoint-in" => &mut checkpoint_in,
@@ -71,6 +88,7 @@ fn paths(args: &[String]) -> CliResult<Paths> {
         commands: commands.ok_or_else(|| USAGE.to_string())?,
         checkpoint_in,
         checkpoint_out: checkpoint_out.ok_or_else(|| USAGE.to_string())?,
+        carrier: carrier.unwrap_or_default(),
     })
 }
 
@@ -303,8 +321,8 @@ pub(crate) fn run_kernel(args: &[String]) -> CliResult<Value> {
             changed_count += 1;
         }
     }
-    let text = session
-        .export_checkpoint_json()
+    let text = paths.carrier
+        .export(&session)
         .map_err(|e| format!("failed to serialize exact checkpoint: {e}"))?;
     if text.len() > MAX_CHECKPOINT_BYTES {
         return Err(format!(
@@ -314,6 +332,7 @@ pub(crate) fn run_kernel(args: &[String]) -> CliResult<Value> {
     let reopened = KernelSessionV2::import_checkpoint_json(incarnation(), &text)
         .map_err(|e| format!("new checkpoint failed strict cold read: {e}"))?;
     if reopened.revision() != session.revision()
+        || reopened.history_depths() != session.history_depths()
         || !reopened.entities().eq(session.entities())
         || reopened.document_graph() != session.document_graph()
     {

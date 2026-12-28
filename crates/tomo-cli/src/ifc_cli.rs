@@ -314,7 +314,6 @@ fn resolve_block_exchange(
     use std::collections::{BTreeMap, BTreeSet};
     use tomo_geom::{Plane, Vec3};
     use tomo_nurbs::brep::v2::{
-        command::KernelEntityV2,
         session_document::{DocumentGeometryV2, DocumentOwnerV2},
         BodyId, RigidPlacement,
     };
@@ -342,12 +341,7 @@ fn resolve_block_exchange(
             let object = objects
                 .get(leaf.object_id.0.as_str())
                 .ok_or("native occurrence object missing")?;
-            if !matches!(
-                &object.geometry,
-                DocumentGeometryV2::DefinitionEntity {
-                    entity: KernelEntityV2::Body { .. }
-                }
-            ) {
+            if !matches!(&object.geometry, DocumentGeometryV2::DefinitionEntity { entity } if entity.body().is_some()) {
                 return Err("IFC occurrence is not a native B-Rep body".into());
             }
             let key = (
@@ -373,12 +367,10 @@ fn resolve_block_exchange(
             return Err("IFC occurrence identity differs from native source".into());
         }
         let obj = objects[leaf.object_id.0.as_str()];
-        let DocumentGeometryV2::DefinitionEntity {
-            entity: KernelEntityV2::Body { body },
-        } = &obj.geometry
-        else {
+        let DocumentGeometryV2::DefinitionEntity { entity } = &obj.geometry else {
             return Err("native block body missing".into());
         };
+        let body = entity.body().ok_or("native block body missing")?;
         let m = leaf.geometry_to_world;
         let col = |i: usize| Vec3::new(m[0][i], m[1][i], m[2][i]);
         let placement = RigidPlacement::try_from(Plane {
@@ -414,7 +406,6 @@ fn resolve_factorized_exchange(
     use std::collections::{BTreeMap, BTreeSet};
     use tomo_geom::{Plane, Vec3};
     use tomo_nurbs::brep::v2::{
-        command::KernelEntityV2,
         session_document::{DocumentGeometryV2, DocumentOwnerV2},
         BodyId, RigidPlacement,
     };
@@ -477,12 +468,10 @@ fn resolve_factorized_exchange(
         let obj = objects
             .get(leaf.object_id.0.as_str())
             .ok_or("native object missing")?;
-        let DocumentGeometryV2::DefinitionEntity {
-            entity: KernelEntityV2::Body { body },
-        } = &obj.geometry
-        else {
+        let DocumentGeometryV2::DefinitionEntity { entity } = &obj.geometry else {
             return Err("logical native body missing".into());
         };
+        let body = entity.body().ok_or("logical native body missing")?;
         let product = m
             .mapping
             .occurrences

@@ -422,7 +422,7 @@ fn ten_thousand_occurrences_share_one_explicitly_witnessed_definition_edit() {
     s.execute(wire(edit(roots))).unwrap();
     let mut expected = before.clone();
     expected.objects[0].geometry = DocumentGeometryV2::DefinitionEntity {
-        entity: replacement,
+        entity: replacement.into(),
     };
     assert_eq!(s.document_graph(), Some(&expected));
     let archive = s.export_checkpoint_json().unwrap();

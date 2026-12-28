@@ -123,7 +123,7 @@ fn plan(
             return Err(refuse("stale expected geometry handle"));
         }
         check_leaf_replacement(entity, &m.replacement)?;
-        if entity != &m.replacement {
+        if entity.as_ref() != &m.replacement {
             changes.push((index, m.replacement));
         }
     }
@@ -136,7 +136,7 @@ fn plan(
 fn apply(g: &mut DocumentGraphV2, changes: Changes) {
     for (index, replacement) in changes {
         g.objects[index].geometry = DocumentGeometryV2::DefinitionEntity {
-            entity: replacement,
+            entity: replacement.into(),
         };
     }
 }

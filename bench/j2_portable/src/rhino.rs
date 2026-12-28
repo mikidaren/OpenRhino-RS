@@ -194,7 +194,7 @@ pub fn authored(unit: u32, v: Native3dmWriteVersion) -> Value {
                         start: Vec3::zero(),
                         end: Vec3::new(2., 0., 0.),
                     },
-                },
+                }.into(),
             },
         }],
         instances: vec![

@@ -235,7 +235,7 @@ fn import_and_live_replay_enforce_definition_handles_and_group_profile() {
         material: None,
         material_source: DocumentMaterialSourceV2::Layer,
         geometry: DocumentGeometryV2::DefinitionEntity {
-            entity: embedded.clone(),
+            entity: embedded.clone().into(),
         },
     });
     let mut s = KernelSessionV2::new("collision").unwrap();
