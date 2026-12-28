@@ -3,6 +3,7 @@
 use super::KernelDocumentRegistryV2;
 use std::sync::Arc;
 
+#[derive(Clone)]
 pub struct NativeDocumentRevisionV2 {
     document_id: String,
     incarnation: Arc<()>,
@@ -83,3 +84,7 @@ pub use agent_append::NativeAgentAppendV2;
 #[path = "session_v2_native_agent_selected.rs"]
 mod agent_selected;
 pub use agent_selected::NativeSelectedEditV2;
+
+#[path = "session_v2_native_progress_viewport.rs"]
+mod progress_viewport;
+pub use progress_viewport::{read_native_agent_progress_viewport, NATIVE_PROGRESS_CHECKPOINT_CAP};

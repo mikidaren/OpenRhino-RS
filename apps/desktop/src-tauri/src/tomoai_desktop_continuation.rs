@@ -320,6 +320,7 @@ impl TomoAiDesktopHost {
             status: json!({"state":"running"}),
             cancel_requested: false,
             staged: None,
+            stage_baseline: None,
             apply_message: None,
             applied_revision: None,
             continuation: Some(info),

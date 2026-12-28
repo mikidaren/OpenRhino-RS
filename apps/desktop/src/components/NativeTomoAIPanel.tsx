@@ -8,6 +8,7 @@ import {NativeDwgSourceTools,NativeDwgSourceWarning,type DwgEditableCopy} from "
 import {NativeDwgReferenceInspector,type DwgReferenceSet,type DwgReferenceImage,type DwgReferenceRoi,type DwgReferenceComparison} from "./NativeDwgReferenceInspector";
 import {NativeTomoAIAttachmentCard,attachmentProblemMessage} from "./NativeTomoAIAttachmentCard";
 import type {NativeBatchGhostV2} from "../viewport/nativeBatchGhostV2";
+import {stageGhost,stageTint,type StageGhost} from "../app/nativeTomoAiStageProjectionV2";
 import type {AppLanguage} from "../i18n";
 import "./NativeTomoAIPanel.css";
 import {RetainedFloorReviewCard,retainedReviewerOptions} from "./RetainedFloorReviewCard";
@@ -32,7 +33,7 @@ export interface AgentRunStatus {
   message:string; progress?:string; referenceProgress?:NativeDwgReferenceProgress|null; reportedTokens?:number; elapsedSeconds?:number; geometryKind?:string; threeDimensionalModel?:boolean|null; appendEligible?:boolean; drawingReview?:{admittedSourceRows?:number;modelScaleAssumptionRequired?:boolean;page?:number;lineCount?:number;otherPathCount?:number;rasterOrImageCount?:number;recognizedRows?:number;unsupportedRows?:number;importedLineCount?:number;importedCurveCount?:number;unselectedOrUnsupportedCount?:number;unselectedNativeCurveCount?:number;omittedSourceRecords?:number;omittedSessionSegments?:number;sourceInsunits?:number;resolvedUnits?:string;scaleVerified?:boolean};
   progressiveProgress?:NativeFloorProgress|null; designConfirmationNotices?:readonly DesignConfirmationNotice[]|null;
   providerBoundaryAttempts?:number|null;actualRemoteModelCalls?:number|null;tokenUsageComplete?:boolean;roleStages?:readonly {round:number;role:"builder"|"supervisor";provider_boundary_attempts:number|null;actual_remote_model_calls:number|null}[]|null;
-  sourceConflict?:boolean; applyAvailable?:boolean; applyMessage?:string; nativeStatus?:string; planningOutcome?:string; supervisorDecision?:string; supervisorAccepted?:boolean; previewAvailable?:boolean; previewImage?:string; viewportPreview?:NativeBatchGhostV2; viewportMessage?:string;
+  sourceConflict?:boolean; nativeRevision?:number|null; applyAvailable?:boolean; applyMessage?:string; nativeStatus?:string; planningOutcome?:string; supervisorDecision?:string; supervisorAccepted?:boolean; previewAvailable?:boolean; previewImage?:string; viewportPreview?:NativeBatchGhostV2; viewportMessage?:string;
 }
 export interface NativeTomoAIHost {
   readDwgReferenceProgress?(attachmentId:string):Promise<NativeDwgReferenceProgress|null>;
@@ -54,6 +55,7 @@ export interface NativeTomoAIHost {
   dropAttachments?(files:File[]):Promise<AgentAttachment[]>;
   preview?(id:string):Promise<AgentRunStatus>;
   progressPreview?(id:string,sha256:string):Promise<FloorProgressImage>;
+  stageViewport?(id:string,sequence:number,sha256:string,signal:AbortSignal):Promise<StageGhost|undefined>;
   apply?(id:string):Promise<AgentRunStatus>;
   discard?(id:string):Promise<AgentRunStatus>;
   sourceMatches?(id:string):boolean;
@@ -65,7 +67,7 @@ export interface NativeTomoAIHost {
 const defaults:AgentSettings={mode:"quick",scope:"project",builder:"",supervisor:"",totalTokens:2000000,grants:{text:false,images:false,publicResearch:false,supervisorReview:false,derivedText:false}};
 type Message={role:"user"|"assistant"; text:string};
 function createConversation(){
-  return {catalog:undefined as GoCatalog|undefined,prompt:"",settings:{...defaults},attachments:[] as AgentAttachment[],referenceOverlay:undefined as NativeDwgOverlayView|undefined,referenceLoading:"",referenceError:"",messages:[] as Message[],status:undefined as AgentRunStatus|undefined,busy:false,error:"",viewportRendered:false,viewportHidden:false,progressImage:undefined as FloorProgressImage|undefined,continuation:undefined as SourceContinuationStatus|undefined,floorReview:undefined as RetainedFloorReviewInspection|undefined,floorReviewResult:undefined as RetainedFloorReviewResult|undefined,floorReviewModel:"",listeners:new Set<()=>void>()};
+  return {catalog:undefined as GoCatalog|undefined,prompt:"",settings:{...defaults},attachments:[] as AgentAttachment[],referenceOverlay:undefined as NativeDwgOverlayView|undefined,referenceLoading:"",referenceError:"",messages:[] as Message[],status:undefined as AgentRunStatus|undefined,busy:false,error:"",viewportRendered:false,viewportHidden:false,viewedStage:undefined as StageGhost|undefined,stageMessage:"",progressImage:undefined as FloorProgressImage|undefined,continuation:undefined as SourceContinuationStatus|undefined,floorReview:undefined as RetainedFloorReviewInspection|undefined,floorReviewResult:undefined as RetainedFloorReviewResult|undefined,floorReviewModel:"",listeners:new Set<()=>void>()};
 }
 type Conversation=ReturnType<typeof createConversation>;
 const sessions=new WeakMap<object,Conversation>();
@@ -83,18 +85,20 @@ function notify(state:Conversation){state.listeners.forEach(listener=>listener()
 export function useNativeTomoAI(project:object,host:NativeTomoAIHost|undefined,selectedCount:number,hostMessage?:string){
   const state=useMemo(()=>sessionState(project),[project]);
   const [,rerender]=useState(0);
+  const hostRef=useRef(host);hostRef.current=host;const available=!!host;
   useEffect(()=>{const listener=()=>rerender(x=>x+1);state.listeners.add(listener);listener();return()=>{state.listeners.delete(listener);};},[state]);
   useEffect(()=>{
-    if(!host||!["running","preview"].includes(state.status?.state??""))return;
+    if(!available||!["running","preview"].includes(state.status?.state??""))return;
     let stopped=false;
     const timer=setInterval(()=>{
-      if(state.busy||!state.status||!["running","preview"].includes(state.status.state))return;
+      const currentHost=hostRef.current;
+      if(!currentHost||state.busy||!state.status||!["running","preview"].includes(state.status.state))return;
       const id=state.status.id;
       state.busy=true;
-      void host.poll(id).then(status=>{if(!stopped&&state.status?.id===id){const prior=state.status;state.status={...status,...(prior.previewImage?{previewImage:prior.previewImage}:{}),...(prior.viewportMessage?{viewportMessage:prior.viewportMessage}:{}),...(status.state==="preview"&&!status.sourceConflict&&prior.viewportPreview?{viewportPreview:prior.viewportPreview}:{})};state.referenceOverlay=applyDrawingReferenceProgress(state.referenceOverlay,status.referenceProgress);state.error="";if(prior.state==="running"&&status.state!=="running")state.messages.push({role:"assistant",text:status.message});}},()=>{if(!stopped)state.error="Unable to read run status. No request was repeated.";}).finally(()=>{state.busy=false;notify(state);});
+      void currentHost.poll(id).then(status=>{if(!stopped&&state.status?.id===id){const prior=state.status;state.status={...status,...(prior.previewImage?{previewImage:prior.previewImage}:{}),...(prior.viewportMessage?{viewportMessage:prior.viewportMessage}:{}),...(status.state==="preview"&&!status.sourceConflict&&prior.viewportPreview?{viewportPreview:prior.viewportPreview}:{})};state.referenceOverlay=applyDrawingReferenceProgress(state.referenceOverlay,status.referenceProgress);state.error="";if(prior.state==="running"&&status.state!=="running")state.messages.push({role:"assistant",text:status.message});}},()=>{if(!stopped)state.error="Unable to read run status. No request was repeated.";}).finally(()=>{state.busy=false;notify(state);});
     },1000);
     return()=>{stopped=true;clearInterval(timer);};
-  },[host,state,state.status?.state]);
+  },[available,state,state.status?.state]);
   const edit=(patch:Partial<AgentSettings>)=>{if((patch.builder!==undefined&&patch.builder!==state.settings.builder)||(patch.supervisor!==undefined&&patch.supervisor!==state.settings.supervisor))patch={...patch,grants:{text:false,images:false,publicResearch:false,supervisorReview:false,derivedText:false}};if(patch.mode!==undefined&&patch.mode!==state.settings.mode)patch={...patch,grants:{...state.settings.grants,supervisorReview:false}};state.settings={...state.settings,...patch};notify(state);};
   async function showDrawingReference(attachment:AgentAttachment){
     if(!host?.readDwgOverlay||attachment.kind!=="dwg")return;
@@ -109,13 +113,38 @@ export function useNativeTomoAI(project:object,host:NativeTomoAIHost|undefined,s
   async function action(operation:()=>Promise<AgentRunStatus>){
     if(state.busy)return;
     state.busy=true;state.error="";notify(state);
-    try{const prior=state.status;const status=await operation();state.status=status.id===prior?.id&&status.state==="completed"&&prior.progressiveProgress?.completed===true&&!status.progressiveProgress?{...status,progressiveProgress:prior.progressiveProgress}:status;state.progressImage=undefined;state.viewportRendered=false;state.viewportHidden=false;if(status.state!=="running")state.messages.push({role:"assistant",text:status.message});}
+    try{const prior=state.status;const status=await operation();state.status=status.id===prior?.id&&status.state==="completed"&&prior.progressiveProgress?.completed===true&&!status.progressiveProgress?{...status,progressiveProgress:prior.progressiveProgress}:status;state.progressImage=undefined;if(prior?.id!==status.id||status.state==="cancelled"||status.nativeRevision!==undefined)state.viewedStage=undefined;state.viewportRendered=false;state.viewportHidden=false;if(status.state!=="running")state.messages.push({role:"assistant",text:status.message});}
     catch(error){state.error=localHostMessage(error);}
     finally{state.busy=false;notify(state);}
   }
-  const liveConflict=!!state.status&&(!!state.status.sourceConflict||(state.status.state==="preview"&&host?.sourceMatches?.(state.status.id)===false));
-  const staged=state.status?.viewportPreview,stagedId=state.status?.id;
-  const viewportGhost=useMemo(()=>staged&&stagedId&&!liveConflict&&!state.viewportHidden&&state.status?.state==="preview"?{...staged,rendered:()=>{if(state.status?.id===stagedId&&state.status.viewportPreview===staged&&!state.viewportHidden&&host?.sourceMatches?.(stagedId)!==false&&!state.viewportRendered){state.viewportRendered=true;notify(state);}}}:undefined,[staged,stagedId,liveConflict,state,state.viewportHidden,state.status?.state,host]);
+  const progress=state.status?.progressiveProgress,stagedId=state.status?.id,phase=state.status?.state;
+  const phaseViewable=state.status?.nativeStatus!=="cancellation_requested"&&(phase==="running"||phase==="preview"||(phase==="completed"&&state.status?.nativeRevision==null));
+  const liveConflict=!!state.status&&(!!state.status.sourceConflict||(phaseViewable&&host?.sourceMatches?.(state.status.id)===false));
+  const sequence=progress?.sequence,previewSha=progress?.preview_sha256;
+  const stageOff=state.viewportHidden||!phaseViewable||liveConflict||!!state.status?.viewportPreview;
+  useEffect(()=>{
+    if(!stagedId||sequence===undefined||typeof previewSha!=="string"||stageOff||!hostRef.current?.stageViewport||
+      (state.viewedStage?.nativeStage.runId===stagedId&&state.viewedStage.nativeStage.sequence===sequence))return;
+    const controller=new AbortController();
+    // Stage projection never owns the action-busy slot. Camera, selection,
+    // layer inspection, and cancellation remain independent.
+    void hostRef.current.stageViewport(stagedId,sequence,previewSha,controller.signal).then(stage=>{
+      if(controller.signal.aborted||state.status?.id!==stagedId)return;
+      if(stage){state.viewedStage=stage;state.viewportRendered=false;state.stageMessage="";}
+      else state.stageMessage="Native stage geometry unavailable; the raster preview remains separate.";
+      notify(state);
+    },()=>{
+      if(!controller.signal.aborted&&state.status?.id===stagedId){
+        state.stageMessage="Native stage geometry unavailable; the raster preview remains separate.";notify(state);
+      }
+    });
+    return()=>controller.abort();
+  },[state,stagedId,sequence,previewSha,stageOff]);
+  const staged=state.status?.viewportPreview??(state.viewedStage?.nativeStage.runId===stagedId?state.viewedStage:undefined);
+  const viewportGhost=useMemo(()=>staged&&stagedId&&!liveConflict&&!state.viewportHidden&&phaseViewable?{...staged,rendered:()=>{
+      if(state.status?.id===stagedId&&(state.status.viewportPreview===staged||state.viewedStage===staged)&&!state.viewportHidden&&
+        hostRef.current?.sourceMatches?.(stagedId)!==false&&!state.viewportRendered){state.viewportRendered=true;notify(state);}
+    }}:undefined,[staged,stagedId,liveConflict,state,state.viewportHidden,phaseViewable]);
   const catalogSupervisor=state.catalog?.models.some(m=>m.selectable&&m.pngJpegVision)===true;
   const professionalAvailable=host?.professionalAvailable===true||catalogSupervisor;
   const builderModel=goRoleModel(state.catalog,state.settings.builder||host?.defaultBuilder);
@@ -133,6 +162,7 @@ export function useNativeTomoAI(project:object,host:NativeTomoAIHost|undefined,s
     editAttachment:(id:string,patch:AttachmentOptions)=>{state.attachments=state.attachments.map(a=>a.id===id?{...a,...patch}:a);notify(state);},
     inspectProgress:async()=>{const id=state.status?.id,sha=state.status?.progressiveProgress?.preview_sha256;if(!id||!sha||!host?.progressPreview||state.busy)return;state.busy=true;state.error="";notify(state);try{const image=await host.progressPreview(id,sha);if(state.status?.id===id&&state.status.progressiveProgress?.preview_sha256===image.sha256)state.progressImage=image;}catch(error){state.error=localHostMessage(error);}finally{state.busy=false;notify(state);}},
     hideViewport:()=>{state.viewportHidden=true;state.viewportRendered=false;notify(state);},
+    showViewport:()=>{state.viewportHidden=false;state.viewportRendered=false;notify(state);},
     setPrompt:(prompt:string)=>{state.prompt=prompt;notify(state);},
     removeAttachment:async(id:string)=>{try{await host?.forgetAttachment?.(id);if(state.attachments.some(a=>a.id===id&&a.kind==="dwg"))state.settings={...state.settings,grants:{...state.settings.grants,images:false,derivedText:false}};state.attachments=state.attachments.filter(a=>a.id!==id);if(state.referenceOverlay?.source.attachment_id===id)state.referenceOverlay=undefined;if(state.referenceLoading===id)state.referenceLoading="";notify(state);}catch{state.error="Attachment removal failed.";notify(state);}},
     pick:async()=>{try{if(host?.pickAttachments)append(await host.pickAttachments());}catch(error){state.error=localHostMessage(error);notify(state);}},
@@ -193,6 +223,14 @@ export function NativeTomoAIPanel({conversation:c,language,floorPort}:{conversat
     {s.status?.supervisorDecision&&<p>{t("Supervisor","监督 Agent")}: {s.status.supervisorDecision}{s.status.supervisorAccepted===true?t(" · Accepted"," · 已通过"):""}</p>}
     {s.error&&<p role="alert">{s.error}</p>}
     {c.viewportGhost&&<p role="status">{s.viewportRendered?t("Native viewport preview drawn","原生视口预览已绘制"):t("Preparing native viewport preview","正在准备原生视口预览")} <button type="button" onClick={c.hideViewport}>{t("Hide preview","隐藏预览")}</button></p>}
+    {stageGhost(c.viewportGhost)&&<small role="status" aria-label={t("Isolated review legend","隔离审核图例")}>
+      {(["added","modified","pending"] as const).map((kind,i)=><span key={kind} style={{marginInlineEnd:8}}>
+        <span aria-hidden="true" style={{color:`rgb(${stageTint[kind].join(",")})`}}>● </span>
+        {[t("Added","新增"),t("Modified (prior in grey)","修改（灰色为修改前）"),t("Pending review","待确认")][i]}
+      </span>)}
+    </small>}
+    {s.viewportHidden&&s.viewedStage&&!c.liveConflict&&<button type="button" onClick={c.showViewport}>{t("Show native stage","显示原生阶段")}</button>}
+    {s.stageMessage&&s.status?.state==="running"&&!s.viewportHidden&&<small>{t("Native stage geometry unavailable; the raster preview remains separate.","原生阶段几何暂不可用；栅格预览单独展示。")}</small>}
     {s.status?.viewportMessage&&<small>{s.status.viewportMessage}</small>}
     {s.status?.applyMessage&&<small>{s.status.applyMessage}</small>}
     {s.status?.previewImage&&<figure><img alt={t("Native isolated draft render","原生隔离草案渲染")} src={s.status.previewImage} style={{maxWidth:"100%"}}/><figcaption>{t("Native render of isolated draft. The viewport ghost, when available, is read-only.","原生隔离草案渲染。视口预览仅供查看。")}</figcaption></figure>}

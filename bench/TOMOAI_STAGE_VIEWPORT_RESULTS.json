@@ -1,0 +1,135 @@
+{
+  "browser": "151.0.7922.34",
+  "first": {
+    "revision": 37,
+    "undo": 2,
+    "phase": 1,
+    "rendered": true,
+    "conflict": false,
+    "staged": true,
+    "counts": {
+      "agent-stage:added:0": 127
+    },
+    "calls": [
+      {
+        "sequence": 1,
+        "base": null,
+        "bytes": 41599
+      }
+    ],
+    "clicks": 0,
+    "renders": 4,
+    "camera": [
+      10,
+      -10.999999999999815,
+      21.999999999999613
+    ],
+    "layer": null,
+    "firstBuffer": 1,
+    "pendingMeshes": 1
+  },
+  "afterOrbit": {
+    "revision": 37,
+    "undo": 2,
+    "phase": 1,
+    "rendered": true,
+    "conflict": false,
+    "staged": true,
+    "counts": {
+      "agent-stage:added:0": 127
+    },
+    "calls": [
+      {
+        "sequence": 1,
+        "base": null,
+        "bytes": 41599
+      }
+    ],
+    "clicks": 1,
+    "renders": 24,
+    "camera": [
+      -1.6161908930681599,
+      -1.0645204064965479,
+      22.779617920655845
+    ],
+    "layer": true,
+    "firstBuffer": 1,
+    "pendingMeshes": 1
+  },
+  "second": {
+    "revision": 37,
+    "undo": 2,
+    "phase": 2,
+    "rendered": true,
+    "conflict": false,
+    "staged": true,
+    "counts": {
+      "agent-stage:added:0": 128,
+      "agent-stage:added:1": 128,
+      "agent-stage:added:2": 128,
+      "agent-stage:added:3": 128,
+      "agent-stage:added:4": 128,
+      "agent-stage:added:5": 128,
+      "agent-stage:added:6": 128,
+      "agent-stage:added:7": 128,
+      "agent-stage:added:8": 128,
+      "agent-stage:added:9": 128,
+      "agent-stage:added:10": 128,
+      "agent-stage:added:11": 91
+    },
+    "calls": [
+      {
+        "sequence": 1,
+        "base": null,
+        "bytes": 41599
+      },
+      {
+        "sequence": 2,
+        "base": 1,
+        "bytes": 450814
+      }
+    ],
+    "clicks": 1,
+    "renders": 32,
+    "camera": [
+      -1.6161908930681608,
+      -1.0645204064965514,
+      22.779617920655845
+    ],
+    "layer": true,
+    "firstBuffer": 1,
+    "pendingMeshes": 1
+  },
+  "staleAfterMutation": {
+    "revision": 38,
+    "undo": 2,
+    "phase": 2,
+    "rendered": true,
+    "conflict": true,
+    "staged": false,
+    "counts": {},
+    "calls": [
+      {
+        "sequence": 1,
+        "base": null,
+        "bytes": 41599
+      },
+      {
+        "sequence": 2,
+        "base": 1,
+        "bytes": 450814
+      }
+    ],
+    "clicks": 1,
+    "renders": 33,
+    "camera": [
+      -1.6161908930681608,
+      -1.0645204064965514,
+      22.779617920655845
+    ],
+    "layer": null,
+    "firstBuffer": null,
+    "pendingMeshes": 0
+  },
+  "pageErrors": []
+}
