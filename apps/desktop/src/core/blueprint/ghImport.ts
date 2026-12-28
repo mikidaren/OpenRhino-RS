@@ -2524,6 +2524,17 @@ function hasMultiItemGhData(element: XNode): boolean {
 
 const flatListPinTypes = new Set<PinType>(["FloatList", "Vec3List", "CurveList", "GeometryList"]);
 
+function nativeLoftOptions(loft: GhObjectInfo) {
+  const options = pinListsFor(loft).inputs.find(p => nativeLoftInput(p) === "options");
+  const values = itemLookup(options?.items ?? new Map());
+  // Rhino LoftType.Normal (0) uses chord length; Uniform (5) uses uniform stations.
+  // https://developer.rhino3d.com/api/rhinocommon/type/rhino.geometry.lofttype/
+  const mode = (values.get("lofttype") ?? values.get("value") ?? "0").trim().toLowerCase();
+  const spacing = mode === "5" || mode === "uniform" ? "uniform" :
+    ["0","normal","default"].includes(mode) ? "chord" : undefined;
+  return { values, spacing };
+}
+
 function nativeLoftUnsupported(
   loft: GhObjectInfo,
   incoming: ReadonlyMap<GhObjectInfo, WireCandidate[]>,
@@ -2537,25 +2548,15 @@ function nativeLoftUnsupported(
     return "This is not the stock Grasshopper Loft component.";
 
   const inputs = pinListsFor(loft).inputs;
-  const options = inputs.find(p => nativeLoftInput(p) === "options");
   const loftWires = incoming.get(loft) ?? [];
   if (loftWires.some(w => nativeLoftInput(
     w.targetParam ?? paramOwnerByGuid.get(cleanGuid(w.targetGuid).toLowerCase())?.param, w.targetIndex,
   ) === "options")) return "Live Loft Options are preserved but not yet evaluated.";
-  const values = itemLookup(options?.items ?? new Map());
+  const { values, spacing } = nativeLoftOptions(loft);
   const flag = (name: string) => values.has(name) && parseBoolText(values.get(name)) !== false;
   const choice = (name: string) => values.has(name) && values.get(name)?.trim() !== "0";
-  // McNeel LoftType.Normal uses chord-length stations; the native
-  // interpolant uses uniform stations. They coincide for two sections.
-  // https://developer.rhino3d.com/api/rhinocommon/type/rhino.geometry.lofttype/
-  const mode = (values.get("lofttype") ?? values.get("value") ?? "0").trim().toLowerCase();
-  const uniform = mode === "5" || mode === "uniform";
-  if ((!uniform && !["0","normal","default"].includes(mode)) ||
-      flag("adjust") || flag("closed") || choice("loftends") || choice("loftsimp"))
+  if (!spacing || flag("adjust") || flag("closed") || choice("loftends") || choice("loftsimp"))
     return "This Loft uses non-default options not represented by the native open loft.";
-  const sections = new Set(loftWires.map(w=>cleanGuid(w.relayGuid ?? w.sourceGuid).toLowerCase()));
-  if (!uniform && sections.size > 2)
-    return "Normal Loft with more than two sections needs Grasshopper chord-length stations; it was not replaced by a uniform loft.";
 
   const curves = inputs.find(p => nativeLoftInput(p) === "curves");
   const mapping = normKey(getNamedValue(itemLookup(curves?.items ?? new Map()), ["DataMapping", "Mapping"]) ?? "");
@@ -2584,7 +2585,7 @@ function nativeLoftUnsupported(
       // Absence of an explicit graft does not make a dynamically produced
       // tree or list one branch. Only the scalar chain (one item per wire)
       // and a known ordered native collector are convertible here.
-      if (!spec || (!uniform && mapped.kind === "list.collect_curves") || (mapped.kind !== "list.collect_curves" &&
+      if (!spec || (spacing === "chord" && mapped.kind === "list.collect_curves") || (mapped.kind !== "list.collect_curves" &&
           ([...spec.inputs, ...spec.outputs].some(p => flatListPinTypes.has(p.pin_type)) ||
             hasMultiItemGhData(obj.element)))) {
         return "The Loft has an upstream list or unknown Grasshopper data shape. Its section wires were preserved without flattening.";
@@ -2904,6 +2905,7 @@ function buildGraphFromRoot(
     const params: Record<string, PinValue> = mapped
       ? unitAxis || domainKind ? {} : buildMappedParams(obj, kind, spec)
       : buildUnmappedParams(obj);
+    if (kind === "nurbs.loft") params.chord_length = bv(nativeLoftOptions(obj).spacing === "chord");
     if (reverseTree) params.gh_reverse_persistent = sv(JSON.stringify(reverseTree));
     if (nativeReverse && mapped && reverseValues) params.values = {kind: "FloatList", value: reverseValues};
     if (liveBase) delete params.center;

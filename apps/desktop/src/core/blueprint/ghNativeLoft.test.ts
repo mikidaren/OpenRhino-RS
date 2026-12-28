@@ -46,7 +46,9 @@ describe("stock Grasshopper Loft import",()=>{
     const source=archive(line(1,4)+line(3,8,1)+line(2,0)+loftObject([2,1,3],normalOptions("5")));
     const parsed=parseGhxString(source);
     expect(parsed.warnings).toEqual([]);
-    expect(parsed.graph.nodes.find(n=>n.id===loft)?.kind).toBe("nurbs.loft");
+    expect(parsed.graph.nodes.find(n=>n.id===loft)).toMatchObject({
+      kind: "nurbs.loft", params: { chord_length: { kind: "Bool", value: false } },
+    });
     expect(sections(parsed.graph)).toEqual([guid(2),guid(1),guid(3)]);
     expect(parsed.graph.wires.filter(w=>w.to_node===loft&&w.to_pin==="curves")).toHaveLength(1);
     const result=exactBlueprintPreviewRequestV2(parsed.graph,kind,0.001);
@@ -66,12 +68,17 @@ describe("stock Grasshopper Loft import",()=>{
     expect(sections(result.graph)).toEqual([guid(1),guid(2)]);
   });
 
-  it("does not replace default three-section Normal with a uniform loft between the sections",()=>{
+  it("uses exact chord length for default or explicit Normal on three unequal sections",()=>{
     for(const options of ["",normalOptions()]){
       const g=parseGhxString(archive(line(1,0)+line(2,2,2)+line(3,12)+loftObject([1,2,3],options)));
-      expect(g.graph.nodes.find(n=>n.id===loft)?.kind).toBe(GH_UNMAPPED_KIND);
-      expect(g.graph.wires.filter(w=>w.to_node===loft&&w.to_pin==="curves")).toHaveLength(3);
-      expect(g.warnings.some(w=>w.includes("chord-length stations"))).toBe(true);
+      expect(g.warnings).toEqual([]);
+      expect(g.graph.nodes.find(n=>n.id===loft)).toMatchObject({
+        kind: "nurbs.loft", params: { chord_length: { kind: "Bool", value: true } },
+      });
+      expect(g.graph.wires.filter(w=>w.to_node===loft&&w.to_pin==="curves")).toHaveLength(1);
+      expect(sections(g.graph)).toEqual([guid(1),guid(2),guid(3)]);
+      expect(exactBlueprintPreviewRequestV2(g.graph,kind,0.001))
+        .toMatchObject({ok:true,value:{outputs:[{node:loft,port:"geometry"}]}});
     }
   });
 
