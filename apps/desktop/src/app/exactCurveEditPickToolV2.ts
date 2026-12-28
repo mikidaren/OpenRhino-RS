@@ -5,7 +5,7 @@ import type {KernelDisplayPlacementV2} from "./kernelReadProjectionV2";
 import type {MeasurementUnit} from "../core/measurement";
 import type {M2Ghost,M2Command} from "./m2ToolPortsV2";
 import type {ExactCurvePickV2} from "../viewport/kernelReadDisplay";
-import {createSplitResultPreviewV2,waitForPreviewDrawV2,type PreviewFrameV2} from "./splitResultPreviewV2";
+import {createSplitResultPreviewV2,type PreviewFrameV2} from "./splitResultPreviewV2";
 
 type Ports={
   authority():ExactEditAuthorityV2|undefined;
@@ -80,14 +80,10 @@ export function createExactCurveEditPickToolV2(ports:Ports){
       ports.report("error","Exact "+d.name+": the kernel did not supply a displayable preview. Pick another curve or press Esc.");
       return true;
     }
-    // JoinCurves already has a certified native result. Give the viewport
-    // its real draw opportunity, without requiring a pan when it is offscreen.
-    const ready=d.name==="JoinCurves"
-      ? await frame.done.then(()=>frame.status!=="retired")
-      : await waitForPreviewDrawV2(frame,()=>{
-        if(live(d))ports.report("info","Exact "+d.name+": bring the preview into view or press Esc.");
-      });
-    if(!ready||!live(d)){if(pending===d)cancel(false);return true;}
+    // Wait for a genuine viewport opportunity. Visible geometry draws first;
+    // a certified native result offscreen never requires a second gesture.
+    await frame.done;
+    if(frame.status==="retired"||!live(d)){if(pending===d)cancel(false);return true;}
     cancel(false);
     try{
       const result=await ports.execute(d.lease,prepared.command);
