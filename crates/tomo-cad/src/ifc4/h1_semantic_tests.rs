@@ -579,3 +579,56 @@ fn cad2bim_local_file_uses_native_batch_capacity_not_inline_cap() {
     assert_eq!(cold.history_depths().0, 1);
     assert_eq!(local.model().occurrences.len(), 65);
 }
+
+#[test]
+fn planar_facets_preserve_native_pitched_plate_loops_and_semantics() {
+    use tomo_nurbs::brep::v2::sweep_extrude::{
+        create_extrude_profile, PlanarProfile, ProfileSegment,
+    };
+    let ring = |points: &[[f64; 2]]| {
+        points
+            .iter()
+            .zip(points.iter().cycle().skip(1))
+            .map(|(a, b)| ProfileSegment::Line { start: *a, end: *b })
+            .collect()
+    };
+    let inv = 1.0 / 5.0_f64.sqrt();
+    let p = PlanarProfile {
+        frame: Plane {
+            origin: Vec3::new(0., 0., 2.),
+            x_axis: Vec3::new(2. * inv, 0., inv),
+            y_axis: Vec3::unit_y(),
+            normal: Vec3::new(-inv, 0., 2. * inv),
+        },
+        outer: ring(&[[0., 0.], [4., 0.], [4., 3.], [0., 3.]]),
+        holes: vec![ring(&[[1., 1.], [1., 2.], [2., 2.], [2., 1.]])],
+    };
+    let b =
+        create_extrude_profile(BodyId("panel".into()), &p, Vec3::new(0., 0., -0.25), 1e-9).unwrap();
+    let mut m = model(Plane::xy());
+    m.occurrences[0].class = Ifc4ElementClass::Roof;
+    m.occurrences[0].quantity = None;
+    let result = write_ifc4_mixed(
+        &m,
+        &[&b],
+        &[Ifc4ProfileBinding {
+            body_id: b.id.clone(),
+            profile: Ifc4OccurrenceProfile::PlanarFacets,
+        }],
+        &[],
+    )
+    .unwrap();
+    assert!(result.text.contains("IFCFACETEDBREP("));
+    assert!(result.text.contains("IFCFACEBOUND("));
+    assert!(!result.text.contains("IFCTRIANGULATEDFACESET("));
+    // Existing strict profiles are not silently widened.
+    assert!(read_ifc4(&result.text).is_err());
+    let cold = read_ifc4_planar_exchange(&result.text).unwrap();
+    assert_eq!(cold.model.occurrences[0].class, Ifc4ElementClass::Roof);
+    assert_eq!(cold.bodies[0].faces.len(), b.faces.len());
+    assert_eq!(cold.bodies[0].loops.len(), b.loops.len());
+    assert_eq!(cold.bodies[0].vertices.len(), b.vertices.len());
+    let source_measure = tomo_nurbs::brep::v2::measure::measure(&b).unwrap();
+    let cold_measure = tomo_nurbs::brep::v2::measure::measure(&cold.bodies[0]).unwrap();
+    assert!((source_measure.volume - cold_measure.volume).abs() < 1e-9);
+}

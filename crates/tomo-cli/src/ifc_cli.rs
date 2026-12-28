@@ -636,8 +636,16 @@ pub(super) fn run_model(args: &[String]) -> CliResult<Value> {
     if result.text.len() > tomo_cad::ifc4::MAX_IFC4_SPF_BYTES {
         return Err("IFC output byte cap".into());
     }
-    let cold = tomo_cad::ifc4::read_ifc4(&result.text)
-        .map_err(|e| format!("mixed IFC cold admission: {e}"))?;
+    let planar_profile = m
+        .profiles
+        .iter()
+        .any(|p| p.profile == tomo_cad::ifc4::Ifc4OccurrenceProfile::PlanarFacets);
+    let cold = if planar_profile {
+        tomo_cad::ifc4::read_ifc4_planar_exchange(&result.text)
+    } else {
+        tomo_cad::ifc4::read_ifc4(&result.text)
+    }
+    .map_err(|e| format!("mixed IFC cold admission: {e}"))?;
     if cold.bodies.len() != bodies.len()
         || cold.openings.len() != openings.len()
         || cold.openings.iter().filter(|o| o.filling.is_some()).count() != m.fills.len()
