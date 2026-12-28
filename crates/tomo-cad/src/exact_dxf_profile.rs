@@ -51,6 +51,11 @@ pub struct SourceDisposition {
     /// the ordered source attribute binding was actually validated.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_only_attributed_occurrence_expanded: Option<bool>,
+    /// Native source outline of a 2D filled SOLID entity, never a 3D BRep.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub solid_fill_evidence: Option<SolidFillSourceEvidence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub solid_fill_evidence_unavailable: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ExactDxfProfileCurve {
@@ -76,6 +81,20 @@ pub struct WidePolylineSourceEvidence {
     pub unused_open_terminal_bulge: Option<f64>,
     pub boundary_geometry_verified: bool,
     pub world_width_verified: bool,
+}
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SolidFillSourceEvidence {
+    /// Original groups 10, 11, 12, 13, in the DXF's authored OCS.
+    pub source_corner_xyz:[ [f64;3]; 4],
+    pub source_normal:[f64;3],
+    pub source_thickness:f64,
+    /// DXF SOLID's third point is opposite the second, so a quadrilateral
+    /// perimeter follows groups 10, 11, 13, 12. The triangle repeats 12 at 13.
+    pub outline_corner_groups:Vec<i32>,
+    pub world_outline_metres:Vec<[f64;3]>,
+    pub outline_segments:Vec<ExactDxfProfileCurve>,
+    pub building_component_boundary_verified:bool,
+    pub solid_3d_verified:bool,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ExactDxfProfileReport {
@@ -245,6 +264,55 @@ struct Reader<'a, 'b> {
     used: BTreeSet<String>,
     report: ExactDxfProfileReport,
 }
+fn solid_fill_source_evidence(f:&[Field],scale:f64,parent:Pose,source_record:usize)->R<SolidFillSourceEvidence>{
+    let raw=[point(f,10)?,point(f,11)?,point(f,12)?,point(f,13)?];
+    if raw.iter().any(|p|p.z!=raw[0].z) {
+        return Err(invalid("SOLID corners are not a common OCS plane"));
+    }
+    let order=if raw[2]==raw[3] {vec![0,1,2]} else {vec![0,1,3,2]};
+    let v:Vec<_>=order.iter().map(|&i|raw[i]).collect();
+    // A simple nonzero-area 2D perimeter only. Do not infer a polygon
+    // when a filled primitive's authored vertices cross or touch themselves.
+    for (i,a) in v.iter().enumerate() {
+        if v[..i].contains(a) {return Err(invalid("SOLID outline repeats a corner"));}
+    }
+    fn orient(a:Vec3,b:Vec3,c:Vec3)->f64 {(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x)}
+    fn on(a:Vec3,b:Vec3,c:Vec3)->bool {
+        c.x>=a.x.min(b.x) && c.x<=a.x.max(b.x) && c.y>=a.y.min(b.y) && c.y<=a.y.max(b.y)
+    }
+    fn intersects(a:Vec3,b:Vec3,c:Vec3,d:Vec3)->bool{
+        let (u,v,w,z)=(orient(a,b,c),orient(a,b,d),orient(c,d,a),orient(c,d,b));
+        (u==0. && on(a,b,c)) || (v==0. && on(a,b,d)) || (w==0. && on(c,d,a)) || (z==0. && on(c,d,b))
+            || (u.signum()!=v.signum() && w.signum()!=z.signum() && u!=0. && v!=0. && w!=0. && z!=0.)
+    }
+    let area_twice=(1..v.len()-1).map(|i|orient(v[0],v[i],v[i+1])).sum::<f64>();
+    if !area_twice.is_finite() || area_twice==0. {
+        return Err(invalid("degenerate SOLID source outline"));
+    }
+    if v.len()==4 && (intersects(v[0],v[1],v[2],v[3]) || intersects(v[1],v[2],v[3],v[0])) {
+        return Err(invalid("self-intersecting SOLID source outline"));
+    }
+    let normal=oriented_normal(f)?;
+    let x_axis=vector(tomo_dxf_arc::ocs::ocs_x(components(normal)));
+    let y_axis=normal.cross(x_axis);
+    let ocs_point=|p:Vec3|->R<Vec3>{
+        Ok(x_axis*metric(p.x,scale)?+y_axis*metric(p.y,scale)?+normal*metric(p.z,scale)?)
+    };
+    let local=v.into_iter().map(ocs_point).collect::<R<Vec<_>>>()?;
+    let world_outline_metres=local.iter().map(|p|parent.point(*p).map(components)).collect::<R<Vec<_>>>()?;
+    let outline_segments=(0..local.len()).map(|segment|{
+        let c=parent.curve(line(local[segment],local[(segment+1)%local.len()])?)?;
+        Ok(ExactDxfProfileCurve{source_record,segment,boundary:None,curve:c.curve,domain:c.domain})
+    }).collect::<R<Vec<_>>>()?;
+    Ok(SolidFillSourceEvidence{
+        source_corner_xyz:raw.map(components),
+        source_normal:[optional(f,210,0.)?,optional(f,220,0.)?,optional(f,230,1.)?],
+        source_thickness:optional(f,39,0.)?,
+        outline_corner_groups:order.into_iter().map(|i|10+i as i32).collect(),
+        world_outline_metres,outline_segments,
+        building_component_boundary_verified:false,solid_3d_verified:false,
+    })
+}
 impl Reader<'_, '_> {
     fn omit(&mut self, i: usize, reason: impl ToString) {
         self.report.complete = false;
@@ -308,6 +376,8 @@ impl Reader<'_, '_> {
             wide_polyline_evidence: None,
             wide_polyline_evidence_unavailable: None,
             source_only_attributed_occurrence_expanded: None,
+            solid_fill_evidence: None,
+            solid_fill_evidence_unavailable: None,
         };
         if let Ok(f) = &f {
             entry.handle = scalar(f, 5).ok().flatten().map(str::to_string);
@@ -458,6 +528,12 @@ impl Reader<'_, '_> {
                     match evidence {
                         Ok(v)=>self.report.source_records[i].wide_polyline_evidence=Some(v),
                         Err(e)=>self.report.source_records[i].wide_polyline_evidence_unavailable=Some(e.to_string()),
+                    }
+                }
+                if kind=="SOLID" {
+                    match solid_fill_source_evidence(&f,self.scale,parent,i+1) {
+                        Ok(v)=>self.report.source_records[i].solid_fill_evidence=Some(v),
+                        Err(e)=>self.report.source_records[i].solid_fill_evidence_unavailable=Some(e.to_string()),
                     }
                 }
                 self.omit(i, e);
@@ -659,6 +735,31 @@ pub fn read_exact_dxf_geometry(
         ));
     }
     Ok(r)
+}
+
+#[cfg(test)]
+mod solid_fill_evidence_tests {
+    use super::*;
+    #[test]
+    fn filled_quad_and_triangle_preserve_native_ocs_outline_but_not_volume() {
+        let input="0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nSOLID\n5\n1\n8\n0\n10\n0\n20\n0\n30\n10\n11\n4000\n21\n0\n31\n10\n12\n0\n22\n3000\n32\n10\n13\n4000\n23\n3000\n33\n10\n0\nSOLID\n5\n2\n8\n0\n10\n0\n20\n0\n11\n4000\n21\n0\n12\n0\n22\n3000\n13\n0\n23\n3000\n0\nENDSEC\n0\nEOF\n";
+        let report=inspect_exact_dxf_geometry(input.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).unwrap();
+        assert!(report.curves.is_empty() && !report.complete);
+        assert_eq!(report.source_records.len(),2);
+        let quad=report.source_records[0].solid_fill_evidence.as_ref().unwrap();
+        assert_eq!(quad.outline_corner_groups,[10,11,13,12]);
+        assert_eq!(quad.world_outline_metres,vec![[0.,0.,0.01],[4.,0.,0.01],[4.,3.,0.01],[0.,3.,0.01]]);
+        assert_eq!(quad.outline_segments.len(),4);
+        assert!(!quad.solid_3d_verified && !quad.building_component_boundary_verified);
+        let tri=report.source_records[1].solid_fill_evidence.as_ref().unwrap();
+        assert_eq!(tri.outline_corner_groups,[10,11,12]);
+        assert_eq!(tri.outline_segments.len(),3);
+        assert!(read_exact_dxf_geometry(input.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).is_err());
+        let crossed=input.replace("13\n4000\n23\n3000","13\n-4000\n23\n3000");
+        let report=inspect_exact_dxf_geometry(crossed.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).unwrap();
+        assert!(report.source_records[0].solid_fill_evidence.is_none());
+        assert!(report.source_records[0].solid_fill_evidence_unavailable.is_some());
+    }
 }
 
 #[cfg(test)]
