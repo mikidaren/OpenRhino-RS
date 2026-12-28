@@ -1,0 +1,297 @@
+import type {InteractiveSessionState} from "../types/blueprint";
+import type {MeasurementUnit} from "../core/measurement";
+import {exactLineCoordinateV2} from "./exactLineV2";
+import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
+import type {ExactControlGripPortV2} from "../viewport/exactControlGripsV2";
+import type {NativeControlLatticeV2} from "./kernelControlLatticeV2";
+import type {NativeControlEditCommandV2,NativeControlActionV2,NativeControlTargetV2,NativeControlEditV2} from "./controlEditCommandV2";
+import type {M2Ghost} from "./m2ToolPortsV2";
+
+const names=new Set(["PointsOn","PointsOff","EditPtOn","InsertControlPoint","RemoveControlPoint","CageEdit"]);
+export const isExactControlCommandV2=(name:string)=>names.has(name);
+type Target=NativeControlTargetV2;
+type Vec=readonly [number,number,number];
+type Grip=ExactControlGripPortV2["grips"][number];
+type Row=NativeControlLatticeV2;
+type Mode="pole"|"edit"|"insert"|"remove"|"cage";
+type Ports={
+  view():KernelReadProjectionV2|undefined;
+  targets():readonly Target[];
+  read(view:KernelReadProjectionV2,ids:readonly string[],signal:AbortSignal):Promise<readonly Row[]>;
+  peek(view:KernelReadProjectionV2,command:NativeControlEditCommandV2):Promise<M2Ghost|undefined>;
+  execute(view:KernelReadProjectionV2,command:NativeControlEditCommandV2):Promise<{kind:string;code?:string;message?:string}>;
+  paint(ghost:M2Ghost|undefined):void;
+  changed():void;
+  session?():InteractiveSessionState|null;setSession?(s:InteractiveSessionState|null):void;
+  report(level:"info"|"error"|"result",message:string):void;
+};
+type Entry={grip:Grip;row:Row;index:number;parameter:readonly number[]};
+type Cage={min:Vec;max:Vec;counts:[number,number,number]};
+const xyz=(v:Vec)=>({x:v[0],y:v[1],z:v[2]});
+const plus=(a:Vec,b:Vec):Vec=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]];
+const minus=(a:Vec,b:Vec):Vec=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
+const zero:Vec=[0,0,0];
+const target=(r:Row):Target=>({entity:r.entityId,...(r.faceId?{face:r.faceId}:{})});
+const key=(r:Row,index:number)=>JSON.stringify([r.entityId,r.faceId??null,index]);
+const signature=(targets:readonly Target[])=>JSON.stringify(targets.map(t=>[t.entity,t.face??null]).sort());
+const canonical=(p:Row["controls"][number])=>Math.min(p.index,...(p.aliases??[]))===p.index;
+function controlEntries(rows:readonly Row[],mode:Mode):Entry[]{
+  return rows.flatMap(row=>{
+    const byIndex=new Map<number,string>();
+    for(const p of row.controls){const k=key(row,Math.min(p.index,...(p.aliases??[])));byIndex.set(p.index,k);}
+    return row.controls.filter(canonical).map(p=>{
+      const links:string[]=[];
+      const add=(i:number)=>{const k=byIndex.get(i);if(k&&k!==key(row,p.index)&&!links.includes(k))links.push(k);};
+      if(mode!=="edit"){
+        if(row.kind==="curve"){if(p.uIndex+1<row.dimensions[0])add(p.index+1);}
+        else {const nv=row.dimensions[1];if(p.uIndex+1<row.dimensions[0])add(p.index+nv);
+          if((p.vIndex??0)+1<nv)add(p.index+1);}
+      }
+      return {row,index:p.index,parameter:p.greville.parameter,grip:{key:key(row,p.index),entityId:row.entityId,
+        kind:mode==="edit"?"edit":"pole",position:mode==="edit"?p.greville.position:p.position,links}};
+    });
+  });
+}
+function makeCage(rows:readonly Row[],counts:[number,number,number]):Cage|undefined {
+  const pos=rows.flatMap(r=>r.controls.map(p=>p.position));if(!pos.length)return;
+  const min=[0,1,2].map(i=>Math.min(...pos.map(p=>p[i]))) as [number,number,number];
+  const max=[0,1,2].map(i=>Math.max(...pos.map(p=>p[i]))) as [number,number,number];
+  const padding=Math.max(1e-5,Math.hypot(...minus(max,min))*.005);
+  for(let i=0;i<3;i++)if(max[i]-min[i]<padding){min[i]-=padding;max[i]+=padding;}
+  return {min,max,counts};
+}
+function cageEntries(rows:readonly Row[],cage:Cage):Entry[]{
+  const [nx,ny,nz]=cage.counts,out:Entry[]=[];
+  for(let z=0;z<nz;z++)for(let y=0;y<ny;y++)for(let x=0;x<nx;x++){
+    const i=x+nx*(y+ny*z),links:string[]=[];
+    if(x+1<nx)links.push("cage:"+(i+1));if(y+1<ny)links.push("cage:"+(i+nx));if(z+1<nz)links.push("cage:"+(i+nx*ny));
+    const p=[x/(nx-1),y/(ny-1),z/(nz-1)].map((t,d)=>cage.min[d]+t*(cage.max[d]-cage.min[d])) as [number,number,number];
+    out.push({row:rows[0],index:i,parameter:[],grip:{key:"cage:"+i,entityId:rows[0].entityId,kind:"cage",position:p,links}});
+  }return out;
+}
+const option=(raw:string,name:string)=>new RegExp("(?:^|\\s)_?"+name+"\\s*=\\s*([^\\s]+)","i").exec(raw)?.[1];
+const directionOption=(raw:string)=>option(raw,"Direction")?.toLowerCase()==="v"||/^_?V$/i.test(raw.trim())?"v":option(raw,"Direction")?.toLowerCase()==="u"||/^_?U$/i.test(raw.trim())?"u":undefined;
+export function createExactControlEditToolV2(p:Ports){
+  let mode:Mode|undefined,units:MeasurementUnit="m",view:KernelReadProjectionV2|undefined,selectionKey="",rows:readonly Row[]=[],entries:Entry[]=[];
+  let selected=new Set<string>(),direction:"u"|"v"="u",counts:[number,number,number]=[2,2,2],cage:Cage|undefined;
+  let abort:AbortController|undefined,serial=0,netEpoch=0,writing=false,ready=false,initialArgs="";
+  let flight:Promise<void>|undefined,pending:{command:NativeControlEditCommandV2;version:number}|undefined,painted:NativeControlEditCommandV2|undefined;
+  let staged:NativeControlEditCommandV2|undefined,transform:"move"|"rotate"|"scale"|undefined,axis:Vec=[0,0,1];
+  let resume:{view:KernelReadProjectionV2;signature:string;keys:Set<string>}|undefined;
+  let seed:Set<string>|undefined,session:InteractiveSessionState|undefined;
+  let parameterValue=.5,indexValue=0,angleValue=0,scaleValue=1;
+  function closeSession(){if(session&&p.session?.()===session)p.setSession?.(null);session=undefined;}
+  function showOptions(){
+    if(!p.setSession||!p.session)return;
+    if(!mode||!(mode==="insert"||mode==="remove"||mode==="cage"||selected.size)){closeSession();return;}
+    if(p.session()&&p.session()!==session)return;
+    const name=mode==="insert"?"InsertControlPoint":mode==="remove"?"RemoveControlPoint":mode==="cage"?"CageEdit":mode==="edit"?"EditPtOn":"PointsOn";
+    const options:Record<string,string>=mode==="insert"?{Direction:direction.toUpperCase(),Parameter:String(parameterValue)}:
+      mode==="remove"?{Direction:direction.toUpperCase(),Index:String(indexValue)}:
+      mode==="cage"?{UCount:String(counts[0]),VCount:String(counts[1]),WCount:String(counts[2])}:{};
+    if(selected.size&&mode!=="insert"&&mode!=="remove"){
+      Object.assign(options,{Move:"Choose",Rotate:String(angleValue),Scale:String(scaleValue)});
+      if(transform==="rotate")options.Angle=String(angleValue);if(transform==="scale")options.Factor=String(scaleValue);
+    }
+    const next:InteractiveSessionState={commandName:name,prompt:!entries.length?"Select native geometry":mode==="insert"||mode==="remove"?"Select a point or set an option; Enter applies the preview.":"Drag selected control points or set a transform.",
+      options:{...options,__selecting:"Yes"},pickedPoints:[],selectedTargetIds:p.targets().map(t=>t.entity),stepIndex:0,pickConstraint:{kind:"cplane"},
+      canFinishWithEnter:true,exactTransformPostSelect:()=>p.session?.()===next,
+      exactDocumentCancel:()=>{if(p.session?.()===next)cancel(false);},
+      exactDocumentFinish:()=>{if(p.session?.()===next)finish();},
+      exactDocumentText(raw){if(p.session?.()!==next)return false;if(!raw.trim())finish();else if(!text(raw))p.report("info","Choose a control-point option or press Esc to leave control editing.");return true;}};
+    session=next;p.setSession(next);
+  }
+  const active=()=>!!mode;
+  const current=()=>!!mode&&!!view&&view===p.view()&&selectionKey===signature(p.targets());
+  const clearGhost=()=>{serial++;pending=undefined;staged=undefined;painted=undefined;p.paint(undefined);};
+  function cancel(announce=true){
+    if(!mode)return false;
+    abort?.abort();abort=undefined;resume=undefined;seed=undefined;netEpoch++;transform=undefined;mode=undefined;ready=false;rows=[];entries=[];selected.clear();clearGhost();closeSession();p.changed();
+    if(announce)p.report("info","Control points hidden.");return true;
+  }
+  function refresh(){
+    if(!mode||writing)return;
+    const next=p.view(),targets=p.targets(),sig=signature(targets);
+    if(resume&&next!==resume.view){cancel(false);return;}
+    if(resume&&sig!==resume.signature){if(targets.length)cancel(false);return;}
+    if(next===view&&sig===selectionKey&&(ready||abort))return;
+    if(view&&next!==view){cancel(false);return;}
+    abort?.abort();netEpoch++;view=next;selectionKey=sig;ready=false;rows=[];entries=[];selected.clear();clearGhost();p.changed();showOptions();
+    if(!next||!targets.length)return;
+    const controller=new AbortController();abort=controller;
+    void p.read(next,[...new Set(targets.map(t=>t.entity))],controller.signal).then(result=>{
+      if(controller.signal.aborted||abort!==controller||!current())return;
+      abort=undefined;ready=true;
+      rows=result.filter(r=>r.editable&&targets.some(t=>t.entity===r.entityId&&(!t.face||t.face===r.faceId)));
+      cage=mode==="cage"?makeCage(rows,counts):undefined;
+      entries=cage?cageEntries(rows,cage):controlEntries(rows,mode!);
+      const desired=resume?.keys??seed;
+      if(desired){selected=new Set(entries.filter(e=>desired.has(e.grip.key)).map(e=>e.grip.key));resume=undefined;seed=undefined;}
+      if(selected.size&&(mode==="insert"||mode==="remove")&&!initialArgs)topology(entries.find(e=>selected.has(e.grip.key)));
+      if(!entries.length)p.report("info","Select an editable native curve or surface.");
+      else p.report("info",mode==="insert"?"Select a pole or enter Parameter=0.5 and Direction=U/V.":mode==="remove"?"Select the pole or U/V row to remove.":mode==="cage"?"Drag cage points; select several with Shift.":"Drag native points or select and enter world coordinates.");
+      p.changed();
+      const raw=initialArgs;initialArgs="";if(raw)text(raw);showOptions();
+    }).catch(e=>{if(!controller.signal.aborted&&abort===controller){abort=undefined;p.report("error",String(e));}});
+  }
+  function pump(){
+    if(flight)return;
+    flight=(async()=>{while(pending){
+      const work=pending;pending=undefined;
+      const lease=view;if(!lease||!current())continue;
+      let result:M2Ghost|undefined;
+      try{result=await p.peek(lease,work.command);}catch{}
+      if(work.version!==serial||!current())continue;
+      painted=result?work.command:undefined;p.paint(result);
+    }})().finally(()=>{flight=undefined;if(pending)pump();});
+  }
+  function preview(command:NativeControlEditCommandV2){
+    if(!current()||writing)return;
+    staged=command;pending={command,version:++serial};pump();
+  }
+  async function commit(command:NativeControlEditCommandV2){
+    if(!current()||writing)return;
+    writing=true;const lease=view!,token=serial;
+    try{
+      // Coalesced preview must finish for the exact pointer-up command.
+      while(flight)await flight;
+      if(!current()||token!==serial)return;
+      const ghost=painted===command?true:await p.peek(lease,command);
+      if(!ghost||!current()||token!==serial){p.report("info","The control edit cannot be previewed. Adjust the point and retry.");return;}
+      if(ghost!==true)p.paint(ghost);
+      const oldKeys=new Set(selected),oldSignature=selectionKey;
+      const result=await p.execute(lease,command);
+      if(result.kind!=="published"&&result.kind!=="committed"){p.report("info",result.message??result.code??"Control edit failed.");return;}
+      p.report("result","Native control edit committed.");
+      // Only our own confirmed next revision may continue a native grip session.
+      const next=p.view();
+      if(mode&&next&&next.documentId===lease.documentId&&next.revision===lease.revision+1){
+        resume={view:next,signature:oldSignature,keys:mode==="insert"||mode==="remove"?new Set():oldKeys};
+        if(mode==="insert"||mode==="remove")mode="pole";
+        view=next;selectionKey="";ready=false;entries=[];rows=[];selected.clear();p.changed();
+      }else cancel(false);
+    }catch(e){p.report("error",String(e));}finally{writing=false;if(mode){clearGhost();refresh();}}
+  }
+  function commandForMove(keys:ReadonlySet<string>,delta:Vec):NativeControlEditCommandV2|undefined {
+    if(!delta.every(Number.isFinite))return;
+    return commandForTransform(keys,point=>plus(point,delta));
+  }
+  function commandForTransform(keys:ReadonlySet<string>,map:(point:Vec)=>Vec):NativeControlEditCommandV2|undefined {
+    if(cage){
+      const move=new Set(entries.filter(e=>keys.has(e.grip.key)).map(e=>e.index));
+      if(!move.size)return;
+      const offsets=entries.map(e=>xyz(move.has(e.index)?minus(map(e.grip.position),e.grip.position):zero));
+      const seen=new Set<string>();
+      const edits:NativeControlEditV2[]=rows.filter(r=>{const id=JSON.stringify(target(r));if(seen.has(id))return false;seen.add(id);return true;})
+        .map(r=>({target:target(r),action:{operation:"cage",bounds_min:xyz(cage!.min),bounds_max:xyz(cage!.max),counts:cage!.counts,offsets}}));
+      return {type:"control_edit",edits};
+    }
+    const edits:NativeControlEditV2[]=rows.flatMap(row=>{
+      const points=entries.filter(e=>e.row===row&&keys.has(e.grip.key)).map(e=>({index:e.index,point:xyz(map(e.grip.position))}));
+      return points.length?[{target:target(row),action:{operation:"move",points,edit_points:mode==="edit"}}]:[];
+    });
+    if(edits.length)return {type:"control_edit",edits};
+  }
+  function topology(e:Entry|undefined,rawParameter?:number,rawIndex?:number){
+    const row=e?.row??(rows.length===1?rows[0]:undefined);if(!row)return;
+    const d=row.kind==="curve"?0:direction==="v"?1:0,dir=d===1?"v":"u";
+    const knots=row.knots[d],degree=row.degree[d],count=row.dimensions[d];
+    if(!knots||!count)return;
+    const a=knots[degree],b=knots[count];
+    let action:NativeControlActionV2;
+    if(mode==="insert"){
+      let parameter=rawParameter??(e?(e.parameter[d]-a)/(b-a):NaN);
+      // A selected clamped endpoint denotes the adjoining span, not an invalid end knot.
+      if(e&&rawParameter===undefined&&(parameter<=0||parameter>=1)){
+        const inner=knots.filter(k=>k>a&&k<b);
+        parameter=parameter<=0?((inner[0]??b)-a)/(2*(b-a)):((inner[inner.length-1]??a)+b-2*a)/(2*(b-a));
+      }
+      if(!Number.isFinite(parameter)||parameter<=0||parameter>=1){p.report("info","Enter an interior parameter between 0 and 1.");return;}
+      parameterValue=parameter;action={operation:"insert",direction:dir,parameter};
+    }else{
+      const index=rawIndex??(e?(d===0?Math.floor(e.index/(row.dimensions[1]??1)):e.index%(row.dimensions[1]??1)):NaN);
+      if(!Number.isInteger(index)||index<0||index>=count){p.report("info","Select a control point or enter its index.");return;}
+      indexValue=index;action={operation:"remove",direction:dir,index};
+    }
+    preview({type:"control_edit",edits:[{target:target(row),action}]});
+    p.report("info","Review the native geometry preview; press Enter to apply.");showOptions();
+  }
+  function select(keys:readonly string[],how:"replace"|"add"|"remove"){
+    if(!current()||writing)return;
+    if(how==="replace")selected.clear();
+    for(const k of keys)if(entries.some(e=>e.grip.key===k)){if(how==="remove")selected.delete(k);else selected.add(k);}
+    p.changed();
+    if(mode==="insert"||mode==="remove"){const first=entries.find(e=>selected.has(e.grip.key));if(first)topology(first);else clearGhost();}showOptions();
+  }
+  function binding():ExactControlGripPortV2|undefined{
+    if(!view||!current()||!entries.length)return;
+    const captured=view,epoch=netEpoch;
+    return {view:captured,grips:entries.map(e=>e.grip),selected:[...selected],current:()=>captured===view&&epoch===netEpoch&&current(),select,
+      begin(k){
+        if(!current()||epoch!==netEpoch||writing||mode==="insert"||mode==="remove")return;
+        if(!selected.has(k))select([k],"replace");
+        const chosen=new Set(selected),snapshot=view;
+        let live=true;
+        return {current:()=>live&&snapshot===view&&epoch===netEpoch&&current(),hover(delta){if(!live||snapshot!==view||epoch!==netEpoch)return;const cmd=commandForMove(chosen,delta);if(cmd)preview(cmd);},
+          finish(delta){if(!live||snapshot!==view||epoch!==netEpoch)return;live=false;const cmd=commandForMove(chosen,delta);if(cmd&&delta.some(v=>v!==0))void commit(cmd);else clearGhost();},
+          cancel(){if(live){live=false;if(epoch===netEpoch)clearGhost();}}};
+      }};
+  }
+  function text(raw:string):boolean {
+    if(!mode)return false;
+    const control=/^_?(PointsOn|PointsOff|EditPtOn|InsertControlPoint|RemoveControlPoint|CageEdit)(?:\s+|$)(.*)$/i.exec(raw.trim());
+    if(control){const name=[...names].find(n=>n.toLowerCase()===control[1].toLowerCase())!;return start(name,control[2],units,xyz(axis));}
+    if(!current())return false;
+    const dir=/^Direction$/i.test(raw.trim())?(direction==="u"?"v":"u"):directionOption(raw);
+    if(dir){direction=dir;p.report("info","Direction="+dir.toUpperCase());if(!/Parameter|Index/i.test(raw)){const e=entries.find(e=>selected.has(e.grip.key));if(e&&(mode==="insert"||mode==="remove"))topology(e);else if(staged&&(mode==="insert"||mode==="remove"))topology(undefined,mode==="insert"?parameterValue:undefined,mode==="remove"?indexValue:undefined);else showOptions();return true;}}
+    if(mode==="insert"||mode==="remove"){
+      const val=option(raw,mode==="insert"?"Parameter":"Index")??(/^[-+]?\d+(?:\.\d+)?$/.test(raw.trim())?raw.trim():undefined);
+      if(val!==undefined){const n=Number(val);if(mode==="insert"?!(n>0&&n<1):!(Number.isInteger(n)&&n>=0)){p.report("info","Enter an interior parameter or non-negative pole index.");return true;}
+        if(mode==="insert")parameterValue=n;else indexValue=n;
+        if(!rows.length){initialArgs=(mode==="insert"?"Parameter=":"Index=")+n;showOptions();return true;}
+        const e=entries.find(e=>selected.has(e.grip.key));topology(e,mode==="insert"?n:undefined,mode==="remove"?n:undefined);return true;}
+    }
+    if(mode==="cage"){
+      let rawCounts=option(raw,"Counts");
+      for(const [i,n] of ["UCount","VCount","WCount"].entries()){const v=option(raw,n);if(v!==undefined){const c=[...counts];c[i]=Number(v);rawCounts=c.join(",");break;}}
+      if(rawCounts){const n=rawCounts.split(",").map(Number);if(n.length===3&&n.every(v=>Number.isInteger(v)&&v>=2&&v<=8)){counts=n as typeof counts;cage=makeCage(rows,counts);if(cage){entries=cageEntries(rows,cage);selected.clear();clearGhost();p.changed();}showOptions();}else p.report("info","Cage count: enter three integers from 2 to 8.");return true;}
+    }
+    if(/^Angle=/i.test(raw))raw="Rotate="+raw.slice(6);if(/^Factor=/i.test(raw))raw="Scale="+raw.slice(7);
+    const action=/^_?(Move|Rotate|Scale)(?:\s*=\s*|\s+|$)(.*)$/i.exec(raw.trim());
+    if(action&&selected.size){transform=action[1].toLowerCase() as typeof transform;if(!action[2]){
+      p.report("info",transform==="move"?"Enter target x,y,z or Delta=x,y,z.":transform==="rotate"?"Enter angle in degrees about selected centre.":"Enter scale factor about selected centre.");showOptions();return true;
+    }raw=action[2].replace(/^(?:Factor|Angle|Point|To)=/i,"");}
+    if((transform==="rotate"||transform==="scale")&&selected.size&&/^[-+]?\d+(?:\.\d+)?$/.test(raw.trim())){
+      const n=Number(raw.trim());if(!Number.isFinite(n)||transform==="scale"&&n<=0){p.report("info","Enter a finite angle or positive scale factor.");return true;}
+      const pts=entries.filter(e=>selected.has(e.grip.key)).map(e=>e.grip.position);
+      const center=[0,1,2].map(i=>pts.reduce((s,p)=>s+p[i],0)/pts.length) as [number,number,number];
+      if(transform==="rotate")angleValue=n;else scaleValue=n;
+      const a=n*Math.PI/180,c=Math.cos(a),h=Math.sin(a);
+      const cmd=commandForTransform(selected,point=>{
+        const v=minus(point,center);if(transform==="scale")return plus(center,[v[0]*n,v[1]*n,v[2]*n]);
+        const [x,y,z]=axis,dot=x*v[0]+y*v[1]+z*v[2],cross=[y*v[2]-z*v[1],z*v[0]-x*v[2],x*v[1]-y*v[0]];
+        return plus(center,[0,1,2].map(i=>v[i]*c+cross[i]*h+axis[i]*dot*(1-c)) as [number,number,number]);
+      });if(cmd)preview(cmd);transform=undefined;showOptions();return true;
+    }
+    const entry=entries.find(e=>selected.has(e.grip.key));
+    if(entry&&/^\s*(?:Delta=|[wr@+-]?\d)/i.test(raw)&&raw.includes(",")){
+      const input=raw.replace(/^Delta=/i,"r");
+      const q=exactLineCoordinateV2(input,units,entry.grip.position);
+      if("point" in q){const cmd=commandForMove(selected,minus(q.point,entry.grip.position));if(cmd)preview(cmd);}else p.report("info",q.error);
+      return true;
+    }
+    if(action&&selected.size){p.report("info","Enter control-point target coordinates, rotation in degrees, or a scale factor.");return true;}
+    return false;
+  }
+  function start(name:string,raw:string,unit:MeasurementUnit,normal?:{x:number;y:number;z:number}){
+    if(!isExactControlCommandV2(name))return false;
+    if(name==="PointsOff"){cancel(false);return true;}
+    const previous=name==="InsertControlPoint"||name==="RemoveControlPoint"?new Set(selected):undefined;
+    cancel(false);seed=previous;mode=name==="PointsOn"?"pole":name==="EditPtOn"?"edit":name==="InsertControlPoint"?"insert":name==="RemoveControlPoint"?"remove":"cage";
+    units=unit;const mag=normal?Math.hypot(normal.x,normal.y,normal.z):0;axis=normal&&mag?[normal.x/mag,normal.y/mag,normal.z/mag]:[0,0,1];view=undefined;selectionKey="";direction=directionOption(raw)??"u";counts=[2,2,2];parameterValue=Number(option(raw,"Parameter")??.5);indexValue=Number(option(raw,"Index")??0);angleValue=0;scaleValue=1;initialArgs=raw.trim();refresh();
+    if(!p.targets().length)p.report("info","Select editable native curves or surfaces.");showOptions();
+    return true;
+  }
+  function finish(){if(!mode)return false;if(staged)void commit(staged);else if(!ready||!entries.length)refresh();return true;}
+  return {start,cancel,active,refresh,text,binding,finish};
+}

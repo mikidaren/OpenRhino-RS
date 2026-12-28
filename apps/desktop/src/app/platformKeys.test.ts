@@ -54,16 +54,16 @@ describe("Rhino platform shortcuts", () => {
     expect(p.history).toHaveBeenCalledOnce();
     expect(p.properties).toHaveBeenCalledOnce();
     expect(p.camera.mock.calls).toEqual([["nextPane"],["zoomWindow"],["maximizeTop"]]);
-    expect(p.execute.mock.calls).toEqual([["New"],["PointsOn"]]);
-    expect(p.hidePoints).toHaveBeenCalledOnce();
+    expect(p.execute.mock.calls).toEqual([["New"],["PointsOn"],["PointsOff"]]);
+    expect(p.hidePoints).not.toHaveBeenCalled();
   });
-  it.each(["exact","none"] as const)("never opens legacy grips for %s selection", (capability) => {
+  it.each(["exact","none"] as const)("routes native and postselection requests through the command dispatcher (%s)", (capability) => {
     const p={history:vi.fn(),properties:vi.fn(),toggleAid:vi.fn(),execute:vi.fn(),camera:vi.fn(),
       pointsSelection:()=>capability,hidePoints:vi.fn(),notice:vi.fn(),zh:false};
     expect(runRhinoPlatformShortcut("PointsOn",p)).toBe(true);
-    expect(p.execute).not.toHaveBeenCalled();
+    expect(p.execute).toHaveBeenCalledWith("PointsOn");
     expect(p.hidePoints).not.toHaveBeenCalled();
-    expect(p.notice).toHaveBeenCalledOnce();
+    expect(p.notice).not.toHaveBeenCalled();
   });
 });
 

@@ -2579,6 +2579,12 @@ const distance = exactOption("Distance", "number");
 const turn = [exactOption("Angle", "number"), center, axis];
 type ExactCommandDetails = Pick<RhinoCommandSpec, "summary" | "prompt" | "options"> & { extraAliases?: string[] };
 const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, ExactCommandDetails>([
+  ["PointsOn",{summary:"Show native NURBS control points",prompt:"PointsOn — select curves or surfaces, then drag poles or select and Move, Rotate or Scale.",options:[]}],
+  ["PointsOff",{summary:"Hide native control or edit points",prompt:"PointsOff — hide grips; no geometry changes.",options:[]}],
+  ["EditPtOn",{summary:"Show evaluated native NURBS edit points",prompt:"EditPtOn — select curves or surfaces, then drag evaluated edit points.",options:[]}],
+  ["InsertControlPoint",{summary:"Insert a native NURBS control point or surface row",prompt:"InsertControlPoint — choose a pole / parameter and Direction=U/V; review, Enter.",options:[exactOption("Parameter","number"),exactOption("Direction","string")]}],
+  ["RemoveControlPoint",{summary:"Remove an authored native control point or surface row",prompt:"RemoveControlPoint — select a pole / index and Direction=U/V; review, Enter.",options:[exactOption("Index","number"),exactOption("Direction","string")]}],
+  ["CageEdit",{summary:"Deform native geometry using an editable tensor cage",prompt:"CageEdit — select geometry, choose Counts, drag cage grips or enter Delta.",options:[exactOption("Counts","vec3"),exactOption("Delta","vec3")]}],
   ["CrvSeam",{summary:"Move the seam of a closed exact curve",prompt:"CrvSeam — select a closed curve, pick its new seam or enter Fraction from 0 to 1.",options:[exactOption("Fraction","number")]}],
   ["MatchSrf",{summary:"Match the continuity of two surface edges",prompt:"MatchSrf — pick the edge to change and the target edge, then inspect the preview.",options:[exactOption("Continuity","string"),exactOption("Average","bool")]}],
   ["MergeSrf",{summary:"Merge two adjacent exact surfaces",prompt:"MergeSrf — pick adjacent surface edges, optionally set Smooth, then accept the preview.",options:[exactOption("Smooth","bool")]}],

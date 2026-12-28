@@ -472,7 +472,7 @@ fn elevated_count(knots: &[f64], count: usize, degree: usize, target: usize) -> 
     Ok(target + 1 + interior.len() + distinct * (target - degree))
 }
 
-fn elevate_tensor(old: &NurbsSurface, degree_u: usize, degree_v: usize) -> R<NurbsSurface> {
+pub(super) fn elevate_tensor(old: &NurbsSurface, degree_u: usize, degree_v: usize) -> R<NurbsSurface> {
     let (mut nu, mut ku) = (old.num_u, old.knots_u.clone());
     let (mut nv, mut kv) = (old.num_v, old.knots_v.clone());
     let target_u = elevated_count(&ku, nu, old.degree_u, degree_u)?;

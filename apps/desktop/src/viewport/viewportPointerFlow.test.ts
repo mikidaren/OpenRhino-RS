@@ -707,3 +707,39 @@ it.each(["edge","face"] as const)("resolves the actual %s through an active orde
   f.event("pointerup",where);
   expect(component).toHaveBeenCalledTimes(1);
 });
+
+it("native control grips use plain, Shift and Ctrl clicks, physical marquee and one atomic drag release",()=>{
+  const f=fixture(),view={documentId:"grips",revision:1,caches:[],undoDepth:0,redoDepth:0,unavailable:[]};
+  const binding=bindKernelViewportV2(view,()=>view);
+  let selected:string[]=[],live=true;
+  const hover=vi.fn((_delta:readonly [number,number,number])=>{}),finish=vi.fn(),cancel=vi.fn(),begin=vi.fn(()=>({current:()=>live,hover,finish,cancel}));
+  const select=vi.fn((keys:readonly string[],mode:"replace"|"add"|"remove")=>{
+    selected=mode==="replace"?[...keys]:mode==="remove"?selected.filter(k=>!keys.includes(k)):[...new Set([...selected,...keys])];
+  });
+  const grips=[
+    {key:"a",entityId:"curve",kind:"pole" as const,position:[-.4,0,0] as const},
+    {key:"b",entityId:"curve",kind:"pole" as const,position:[.4,0,0] as const},
+  ];
+  f.exactBinding.current={...binding,picked:vi.fn(),controls:{view,grips,get selected(){return selected;},current:()=>live,select,begin}};
+  const click=(x:number,mods:Partial<PointerEvent>={})=>{f.event("pointerdown",{clientX:x,clientY:500,...mods});f.event("pointerup",{clientX:x,clientY:500,...mods});};
+  click(300);click(700,{shiftKey:true});expect(selected).toEqual(["a","b"]);
+  click(300,{ctrlKey:true});expect(selected).toEqual(["b"]);
+  f.event("pointerdown",{clientX:250,clientY:450});
+  f.event("pointermove",{clientX:750,clientY:550});f.event("pointerup",{clientX:750,clientY:550});
+  expect(selected).toEqual(["a","b"]);
+  f.event("pointerdown",{clientX:300,clientY:500});
+  f.event("pointermove",{clientX:350,clientY:550});
+  expect(begin).toHaveBeenCalledWith("a");expect(finish).not.toHaveBeenCalled();
+  expect(hover.mock.calls[0][0][0]).toBeCloseTo(.1);
+  expect(hover.mock.calls[0][0][1]).toBeCloseTo(-.1);
+  f.event("pointerup",{clientX:350,clientY:550});
+  expect(finish).toHaveBeenCalledTimes(1);expect(selected).toEqual(["a","b"]);
+  f.event("pointerdown",{clientX:300,clientY:500});f.event("pointermove",{clientX:350,clientY:500});
+  f.event("pointercancel",{clientX:350,clientY:500});expect(cancel).toHaveBeenCalledTimes(1);
+  expect(finish).toHaveBeenCalledTimes(1);
+  f.event("pointerdown",{clientX:300,clientY:500});f.event("pointermove",{clientX:340,clientY:500});
+  live=false;f.event("pointerup",{clientX:340,clientY:500});
+  expect(cancel).toHaveBeenCalledTimes(2);expect(finish).toHaveBeenCalledTimes(1);
+  expect(f.callbacks.onSelectMeshes).not.toHaveBeenCalled();
+  expect(f.onExactMarquee).not.toHaveBeenCalled();
+});

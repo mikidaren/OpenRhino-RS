@@ -46,9 +46,6 @@ export function isMenuCommandPlanned(menuId: string, command: string, exactDocum
   if (menuId === "Curve" || menuId === "Surface" || menuId === "Solid" || menuId === "SubD") {
     return isRibbonCommandPlanned(menuId as RibbonTabId, command, true);
   }
-  if (menuId === "Edit" && (command === "PointsOn" || command === "PointsOff")) {
-    return true;
-  }
   if (menuId === "Mesh" && command === "ToMesh") {
     return true;
   }

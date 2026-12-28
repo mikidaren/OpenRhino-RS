@@ -1,3 +1,4 @@
+import {mountExactControlGripsV2,type ExactControlGripPortV2} from "./exactControlGripsV2";
 import {ExactSurfaceAnalysisV2} from "./exactSurfaceAnalysisV2";
 import {indexedCurveCandidates,registerCurvePickIndex} from "./curvePickSpatialIndex";
 import {ExactCadCurveBatch} from "./exactCadCurveBatch";
@@ -27,6 +28,7 @@ export type KernelViewportBinding=Readonly<{
 
 export type ExactNativeBlockPickV2=NonNullable<ExactNativeBlockHitV2["pick"]>;
 export type KernelViewportV2Binding=ReturnType<typeof bindKernelViewportV2> & Readonly<{
+  controls?:ExactControlGripPortV2;
   orderedPicking?:boolean;componentPicking?:"edge"|"face";nativePreview?:NativeBatchGhostV2&{trimSources?:readonly string[]};
   retainSelection?:(display:KernelReadDisplay,binding:KernelViewportV2Binding)=>void;
   picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject",extend?:boolean,groupHits?:ExactMarqueeSelectionV2)=>void;
@@ -118,6 +120,11 @@ export class KernelReadDisplay {
   #curveIndexWires:THREE.Line[]=[];
   #curveByWire=new Map<THREE.Line,CurveResident>();
   #cornerWire?:THREE.Line;
+  #controlGrips?:ReturnType<typeof mountExactControlGripsV2>;
+  setControlGrips(port?:ExactControlGripPortV2){
+    this.#controlGrips?.dispose();this.#controlGrips=undefined;
+    if(port?.current()&&port.view===this.#frameV2)this.#controlGrips=mountExactControlGripsV2(this.group,port);
+  }
   #nativeGhost?:ReturnType<typeof mountNativeBatchGhostV2>;
   #bodyById=new Map<string,BodyResident>();
   #activeMasks=new Map<THREE.Object3D,()=>void>();
@@ -180,6 +187,7 @@ export class KernelReadDisplay {
     if(exactChanged){
       this.#retireUnionMask?.();
       this.#commandSelectionEpoch++;
+      this.setControlGrips();
       this.setNativeBatchGhost();
       this.setCornerPreview();
       this.setExactSelectionV2(undefined);

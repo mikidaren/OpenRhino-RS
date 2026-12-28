@@ -1,0 +1,103 @@
+import {describe,expect,it,vi} from "vitest";
+import {createExactControlEditToolV2} from "./exactControlEditToolV2";
+import type {NativeControlLatticeV2} from "./kernelControlLatticeV2";
+import type {InteractiveSessionState} from "../types/blueprint";
+import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
+
+const view:KernelReadProjectionV2={documentId:"native",revision:3,caches:[],unavailable:[],undoDepth:3,redoDepth:0};
+const row:NativeControlLatticeV2={entityId:"curve",kind:"curve",dimensions:[4],degree:[2],knots:[[0,0,0,.5,1,1,1]],source:"stored_nurbs",editable:true,
+  controls:[0,1,2,3].map(i=>({index:i,uIndex:i,position:[i,.23,i===1?1:0],weight:i===1?.75:1,greville:{parameter:[i/3],position:[i,.23,i===1?.4:0]}}))};
+const settle=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
+function fixture(targets:readonly {entity:string;face?:string}[]=[{entity:"curve"}],lattices=[row]){
+  let current=view,session:InteractiveSessionState|null=null;
+  const ports={view:()=>current,targets:()=>targets,read:vi.fn(async()=>lattices),
+    peek:vi.fn(async (lease:KernelReadProjectionV2,_command:unknown)=>({lease,bodies:[],curves:[],points:[]})),
+    execute:vi.fn(async(_lease:KernelReadProjectionV2,_command:unknown)=>({kind:"published"})),
+    changed:vi.fn(),paint:vi.fn(),report:vi.fn(),session:()=>session,setSession:(s:InteractiveSessionState|null)=>{session=s;}};
+  const tool=createExactControlEditToolV2(ports);
+  const ownCommit=()=>ports.execute.mockImplementation(async()=>{current={...current,revision:current.revision+1};return {kind:"published"};});
+  return {tool,ports,ownCommit,select:(a:typeof targets)=>{targets=a;tool.refresh();},advance:()=>{current={...view,revision:4};tool.refresh();}};
+}
+describe("native control edit workflow",()=>{
+  it("shows authored poles, numeric units and commits one atomic native grip batch",async()=>{
+    const {tool,ports}=fixture();
+    tool.start("PointsOn","","mm");await settle();
+    const b=tool.binding()!;
+    expect(b.grips).toHaveLength(4);
+    expect(b.grips[1].position).toEqual([1,.23,1]);
+    b.select([b.grips[0].key],"replace");b.select([b.grips[1].key],"add");
+    tool.text("Delta=100mm,200mm,300mm");await settle();
+    expect(ports.execute).not.toHaveBeenCalled();
+    expect(ports.peek.mock.calls[0][1]).toEqual({type:"control_edit",edits:[{target:{entity:"curve"},action:{operation:"move",edit_points:false,points:[{index:0,point:{x:.1,y:expect.closeTo(.43),z:.3}},{index:1,point:{x:1.1,y:expect.closeTo(.43),z:1.3}}]}}]});
+    tool.finish();await settle();expect(ports.execute).toHaveBeenCalledTimes(1);
+  });
+  it("postselects and displays actual evaluated edit points; coalesces drag preview and commits final delta",async()=>{
+    const {tool,ports,select}=fixture([]);
+    tool.start("EditPtOn","","m");expect(tool.binding()).toBeUndefined();
+    select([{entity:"curve"}]);await settle();
+    const b=tool.binding()!,g=b.grips[1];expect(g.position).toEqual([1,.23,.4]);
+    const drag=b.begin(g.key)!;drag.hover([.1,0,0]);drag.hover([.2,0,0]);drag.finish([.3,0,0]);await settle();
+    expect(ports.execute).toHaveBeenCalledTimes(1);
+    expect(ports.execute.mock.calls[0][1]).toMatchObject({edits:[{action:{operation:"move",edit_points:true,points:[{index:1,point:{x:1.3,y:.23,z:.4}}]}}]});
+  });
+  it("inserts an interior normalized parameter and removes an actual selected native index",async()=>{
+    const f=fixture();f.tool.start("InsertControlPoint","Parameter=0.35","m");await settle();
+    expect(f.ports.peek.mock.calls[0][1]).toMatchObject({edits:[{action:{operation:"insert",direction:"u",parameter:.35}}]});
+    f.tool.finish();await settle();expect(f.ports.execute).toHaveBeenCalledOnce();
+    const g=fixture();g.tool.start("RemoveControlPoint","","m");await settle();
+    const b=g.tool.binding()!;b.select([b.grips[2].key],"replace");await settle();g.tool.finish();await settle();
+    expect(g.ports.execute.mock.calls[0][1]).toMatchObject({edits:[{action:{operation:"remove",direction:"u",index:2}}]});
+  });
+  it("uses one U/V row index on the real native surface face",async()=>{
+    const surface:NativeControlLatticeV2={...row,entityId:"surface",faceId:"face-1",kind:"surface",dimensions:[2,3],degree:[1,1],knots:[[0,0,1,1],[0,0,.5,1,1]],controls:Array.from({length:6},(_,i)=>({index:i,uIndex:Math.floor(i/3),vIndex:i%3,weight:1,position:[Math.floor(i/3),i%3,0],greville:{parameter:[Math.floor(i/3),(i%3)/2],position:[Math.floor(i/3),i%3,0]}}))};
+    const {tool,ports}=fixture([{entity:"surface",face:"face-1"}],[surface]);
+    tool.start("RemoveControlPoint","Direction=V","m");await settle();const b=tool.binding()!;
+    b.select([b.grips[4].key],"replace");await settle();tool.finish();await settle();
+    expect(ports.execute.mock.calls[0][1]).toMatchObject({edits:[{target:{entity:"surface",face:"face-1"},action:{operation:"remove",direction:"v",index:1}}]});
+  });
+  it("sets native x-fast cage tensor indexing; only chosen vertex offset changes",async()=>{
+    const {tool,ports}=fixture();
+    tool.start("CageEdit","Counts=3,2,2","m");await settle();const b=tool.binding()!;
+    expect(b.grips).toHaveLength(12);
+    expect(b.grips[1].position[0]).toBeCloseTo(1.5);
+    const d=b.begin("cage:1")!;d.finish([0,0,.5]);await settle();
+    const command=ports.execute.mock.calls[0][1] as {edits:{action:{offsets:{z:number}[]}}[]};
+    expect(command.edits[0].action.offsets.map(p=>p.z)).toEqual([0,.5,0,0,0,0,0,0,0,0,0,0]);
+  });
+  it("retains selected indices only after its own new native revision and permits a second drag",async()=>{
+    const f=fixture();f.ownCommit();f.tool.start("PointsOn","","m");await settle();
+    const b=f.tool.binding()!,key=b.grips[1].key;b.begin(key)!.finish([.2,0,0]);await settle();
+    expect(b.current()).toBe(false);const next=f.tool.binding()!;
+    expect(next.view.revision).toBe(4);expect(next.selected).toEqual([key]);
+    next.begin(key)!.finish([0,.2,0]);await settle();expect(f.ports.execute).toHaveBeenCalledTimes(2);
+  });
+  it("rotates and scales selected poles about their common centre through the native preview",async()=>{
+    const f=fixture();f.tool.start("PointsOn","","m");await settle();const b=f.tool.binding()!;
+    b.select([b.grips[0].key,b.grips[2].key],"replace");
+    expect(f.tool.text("Rotate=90")).toBe(true);await settle();
+    const rotate=f.ports.peek.mock.calls[0][1] as {edits:{action:{points:{point:{x:number;y:number}}[]}}[]};
+    expect(rotate.edits[0].action.points[0].point).toMatchObject({x:expect.closeTo(1),y:expect.closeTo(-.77)});
+    expect(f.tool.text("Scale 2")).toBe(true);await settle();
+    const scale=f.ports.peek.mock.calls[1][1];
+    expect(scale).toMatchObject({edits:[{action:{points:[{point:{x:-1}},{point:{x:3}}]}}]});
+    f.tool.finish();await settle();expect(f.ports.execute).toHaveBeenCalledOnce();expect(f.ports.execute.mock.calls[0][1]).toEqual(scale);
+  });
+  it("publishes real command-bar option capsules that route their clicks and text into the native draft",async()=>{
+    const f=fixture();f.tool.start("InsertControlPoint","","m");await settle();
+    const first=f.ports.session()!;expect(first.options).toMatchObject({Direction:"U",Parameter:"0.5"});
+    expect(first.exactDocumentText?.("Direction")).toBe(true);const second=f.ports.session()!;
+    expect(second.options.Direction).toBe("V");expect(first.exactDocumentText?.("Parameter=0.8")).toBe(false);
+    second.exactDocumentText?.("Parameter=0.35");await settle();
+    expect(f.ports.session()?.options.Parameter).toBe("0.35");
+    f.ports.session()?.exactDocumentFinish?.();await settle();expect(f.ports.execute).toHaveBeenCalledOnce();
+    const g=fixture();g.tool.start("CageEdit","","m");await settle();const cage=g.ports.session()!;
+    expect(cage.options).toMatchObject({UCount:"2",VCount:"2",WCount:"2"});cage.exactDocumentText?.("UCount=3");
+    expect(g.ports.session()?.options.UCount).toBe("3");expect(g.tool.binding()?.grips).toHaveLength(12);
+    g.ports.session()?.exactDocumentCancel?.();expect(g.ports.session()).toBeNull();expect(g.ports.execute).not.toHaveBeenCalled();
+  });
+  it("retiring a grip or changing native revision cannot publish",async()=>{
+    const {tool,ports,advance}=fixture();tool.start("PointsOn","","m");await settle();
+    const b=tool.binding()!,drag=b.begin(b.grips[1].key)!;drag.hover([1,0,0]);advance();
+    drag.finish([1,0,0]);await settle();expect(ports.execute).not.toHaveBeenCalled();expect(tool.binding()).toBeUndefined();
+  });
+});

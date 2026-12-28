@@ -5,6 +5,8 @@ use super::*;
 mod extra_curve_ops;
 #[path = "session_extra_surface_ops.rs"]
 mod extra_surface_ops;
+#[path = "session_control_edit.rs"]
+mod control_edit;
 
 impl KernelSessionV2 {
     fn prepare_unbound_profile(&self, geometry: session_document::AuthoredPrimitiveV2) -> Result<Option<EntityEdit>> {
@@ -27,6 +29,7 @@ impl KernelSessionV2 {
                 self.prepare_extra_curve_op(op, output_prefix, layer, object_ids),
             ExtraSurfaceOp { op, output_prefix, layer, object_ids } =>
                 self.prepare_extra_surface_op(op, output_prefix, layer, object_ids),
+            ControlEdit { edits } => self.prepare_control_edit(edits),
             Point { id, point } => {
                 checked_point(point)?;
                 self.insert(KernelEntityV2::Point { id, point })

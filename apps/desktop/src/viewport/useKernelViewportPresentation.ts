@@ -28,6 +28,10 @@ export function useKernelViewportPresentation({
     if(display&&kernelViewportV2)kernelViewportV2.retainSelection?.(display,kernelViewportV2);
     quadFrames.invalidate();
   }, [sceneVisibility,kernelRead,kernelViewportV2,quadFrames]);
+  useEffect(()=>{
+    const display=kernelDisplayRef.current;display?.setControlGrips(kernelViewportV2?.controls);quadFrames.invalidate();
+    return ()=>display?.setControlGrips();
+  },[sceneVisibility,kernelViewportV2?.view,kernelViewportV2?.controls,quadFrames]);
   useEffect(()=>{kernelDisplayRef.current?.setMode(displayMode);quadFrames.invalidate();},[displayMode,quadFrames]);
   useEffect(()=>{
     const display=kernelDisplayRef.current;
