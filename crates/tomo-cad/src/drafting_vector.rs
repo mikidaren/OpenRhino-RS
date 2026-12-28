@@ -121,7 +121,7 @@ impl<'a> Sheet<'a> {
         }
         Ok(Self {
             views: placed,
-            bounds: overall.unwrap(),
+            bounds: overall.ok_or(ExactDrawingError::Precision("drawing layout contains no views"))?,
         })
     }
 }
@@ -134,7 +134,7 @@ fn xml_attr(s: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\t' | '\n' | '\r' => {
-                write!(out, "&#{};", ch as u32).unwrap();
+                let _ = write!(out, "&#{};", ch as u32);
             }
             '\u{0}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => out.push('\u{fffd}'),
             _ => out.push(ch),
@@ -146,22 +146,24 @@ type LayerMap = BTreeMap<String, String>;
 fn svg_stroke(out: &mut String, view: &str, d: P, stroke: &DrawingStroke) -> Result<()> {
     let mut p = stroke.points.iter().map(|&p| moved(p, d));
     if stroke.points.len() == 2 {
-        let a = p.next().unwrap()?;
-        let b = p.next().unwrap()?;
-        write!(
+        let (Some(a), Some(b)) = (p.next(), p.next()) else {
+            return Err(ExactDrawingError::Precision("two-point stroke missing endpoints"));
+        };
+        let a = a?;
+        let b = b?;
+        let _ = write!(
             out,
             r#"<line x1="{}" y1="{}" x2="{}" y2="{}""#,
             Number(a[0]),
             Number(-a[1]),
             Number(b[0]),
             Number(-b[1])
-        )
-        .unwrap();
+        );
     } else {
         out.push_str("<polyline points=\"");
         for point in p {
             let [x, y] = point?;
-            write!(out, "{},{} ", Number(x), Number(-y)).unwrap();
+            let _ = write!(out, "{},{} ", Number(x), Number(-y));
         }
         out.push('"');
     }

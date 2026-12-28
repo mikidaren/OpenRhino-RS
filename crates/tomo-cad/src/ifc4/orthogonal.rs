@@ -269,7 +269,7 @@ pub(super) fn certify(body: &BrepBodyV2, polygons: &[Vec<usize>]) -> R<()> {
             let mut r = [0; 3];
             for i in 0..3 {
                 r[i] = axes[i]
-                    .binary_search_by(|v| v.partial_cmp(&p[i]).expect("finite"))
+                    .binary_search_by(|v| v.total_cmp(&p[i]))
                     .map_err(|_| bad())?;
             }
             Ok(r)
@@ -382,8 +382,10 @@ pub(super) fn certify(body: &BrepBodyV2, polygons: &[Vec<usize>]) -> R<()> {
         if !simple(&projected) || signed_area(&projected).signum() != i64::from(sign) {
             return Err(bad());
         }
-        let [umin, vmin] = std::array::from_fn(|k| projected.iter().map(|p| p[k]).min().unwrap());
-        let [umax, vmax] = std::array::from_fn(|k| projected.iter().map(|p| p[k]).max().unwrap());
+        let umin = projected.iter().map(|p| p[0]).min().ok_or_else(bad)?;
+        let vmin = projected.iter().map(|p| p[1]).min().ok_or_else(bad)?;
+        let umax = projected.iter().map(|p| p[0]).max().ok_or_else(bad)?;
+        let vmax = projected.iter().map(|p| p[1]).max().ok_or_else(bad)?;
         let count = (umax - umin)
             .checked_mul(vmax - vmin)
             .and_then(|n| n.checked_mul(projected.len()))

@@ -325,7 +325,10 @@ impl Reader<'_, '_> {
             self.active.insert(name.clone());
             let mut next = path.to_vec();
             next.push(i + 1);
-            let block = self.blocks.get(&name).unwrap();
+            let Some(block) = self.blocks.get(&name) else {
+                self.omit(i, "missing block definition");
+                return Ok(());
+            };
             if block.rows.is_empty() {
                 self.omit(i, "empty reachable block");
             } else {
