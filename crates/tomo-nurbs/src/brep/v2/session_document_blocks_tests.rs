@@ -2042,36 +2042,72 @@ fn heal_painted_divider_keeps_area_winner_and_replays_both_bindings() {
 
 #[test]
 fn split_painted_canopy_retains_finish_through_cold_undo() {
+    for painted in [false, true] {
+        use crate::brep::v2::command::KernelCommandV2 as Cmd;
+        let a = crate::NurbsCurve::line(Vec3::new(0., 0., 3.6), Vec3::new(6., 0., 3.6));
+        let b = crate::NurbsCurve::line(Vec3::new(0., 3.6, 2.9), Vec3::new(6., 3.6, 4.1));
+        let body =
+            crate::brep::v2::sweep_extrude::create_loft(BodyId("stock".into()), &[a, b], 1e-9)
+                .unwrap();
+        let mut g = graph();
+        let mut paint = atomic_block_scene().0.materials.remove(0);
+        let face = body.faces[0].id.0.clone();
+        paint.face_bindings = vec![(u(2), face.clone())];
+        if painted {
+            g.materials.push(paint);
+        }
+        let mut s = open(g.clone(), vec![KernelEntityV2::Body { body }]);
+        s.execute(Cmd::SuperLineSplit {
+            id: e("panel"),
+            start: Vec3::new(0., 0., 5.),
+            end: Vec3::new(6., 3.6, 5.),
+            layer: Some(u(1)),
+            object_id: Some(u(61)),
+        })
+        .unwrap();
+        let after = s.document_graph().unwrap();
+        assert_eq!(after.objects.len(), 2);
+        if painted {
+            assert_eq!(
+                after.materials[0].face_bindings,
+                vec![(u(2), face.clone()), (u(61), face)]
+            );
+        }
+        let mut cold =
+            KernelSessionV2::import_checkpoint_json("canopy", &s.export_checkpoint_json().unwrap())
+                .unwrap();
+        cold.execute(Cmd::Undo {}).unwrap();
+        assert_eq!(cold.document_graph().unwrap(), &g);
+        cold.execute(Cmd::Redo {}).unwrap();
+        assert_eq!(cold.document_graph().unwrap(), after);
+    }
+}
+
+#[test]
+fn split_wall_without_metadata_change_roundtrips() {
     use crate::brep::v2::command::KernelCommandV2 as Cmd;
-    let a = crate::NurbsCurve::line(Vec3::new(0., 0., 3.6), Vec3::new(6., 0., 3.6));
-    let b = crate::NurbsCurve::line(Vec3::new(0., 3.6, 2.9), Vec3::new(6., 3.6, 4.1));
-    let body =
-        crate::brep::v2::sweep_extrude::create_loft(BodyId("stock".into()), &[a, b], 1e-9).unwrap();
-    let mut g = graph();
-    let mut paint = atomic_block_scene().0.materials.remove(0);
-    let face = body.faces[0].id.0.clone();
-    paint.face_bindings = vec![(u(2), face.clone())];
-    g.materials.push(paint);
-    let mut s = open(g.clone(), vec![KernelEntityV2::Body { body }]);
-    s.execute(Cmd::SuperLineSplit {
-        id: e("panel"),
-        start: Vec3::new(0., 0., 5.),
-        end: Vec3::new(6., 3.6, 5.),
+    let body = crate::brep::v2::primitives::create_cylinder(
+        BodyId("stock".into()),
+        RigidPlacement::try_from(Plane::xy()).unwrap(),
+        5.4,
+        14.4,
+    )
+    .unwrap();
+    let mut s = open(graph(), vec![KernelEntityV2::Body { body }]);
+    s.execute(Cmd::SuperLineRing {
+        id: e("level"),
+        point: Vec3::new(0., -5.4, 3.6),
         layer: Some(u(1)),
         object_id: Some(u(61)),
     })
     .unwrap();
-    let after = s.document_graph().unwrap();
-    assert_eq!(after.objects.len(), 2);
-    assert_eq!(
-        after.materials[0].face_bindings,
-        vec![(u(2), face.clone()), (u(61), face)]
-    );
     let mut cold =
-        KernelSessionV2::import_checkpoint_json("canopy", &s.export_checkpoint_json().unwrap())
+        KernelSessionV2::import_checkpoint_json("wall", &s.export_checkpoint_json().unwrap())
             .unwrap();
     cold.execute(Cmd::Undo {}).unwrap();
-    assert_eq!(cold.document_graph().unwrap(), &g);
     cold.execute(Cmd::Redo {}).unwrap();
-    assert_eq!(cold.document_graph().unwrap(), after);
+    assert_eq!(
+        cold.body(&e("stock")).unwrap(),
+        s.body(&e("stock")).unwrap()
+    );
 }

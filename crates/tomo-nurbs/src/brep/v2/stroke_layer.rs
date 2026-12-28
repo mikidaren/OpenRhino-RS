@@ -155,16 +155,18 @@ impl Binding {
                 material.face_bindings.extend(inherited);
             }
         }
+        // In-place wall partitions only change topology. An unchanged
+        // document is not a metadata edit in the checkpoint timeline.
+        if &graph == old.graph() { return Ok(()); }
         let candidate = ValidatedDocumentV2::build(graph)?;
         session.check_document_id_reservation(candidate.graph())?;
         verify_live_bindings(&candidate, &live)?;
         edit.document_before = Some(old.clone());
         edit.document = Some(Arc::new(candidate));
         edit.document_mutation = true;
-        // Material inheritance needs full command replay. Ordinary row-only
-        // changes still use the standard batch validator.
-        edit.document_batch =
-            old.graph().materials == edit.document.as_ref().unwrap().graph().materials;
+        // A stroke may update and create bodies in one transaction.
+        // Replay its mixed command witness, including unpainted splits.
+        edit.document_batch = false;
         Ok(())
     }
 }
