@@ -1,6 +1,6 @@
 import {expect,it,vi} from "vitest";
 import {makeBox} from "../core/geometry/meshBuilders";
-import {DocumentStore} from "./documentStore";
+import {DocumentStore,type DocumentUndoScope} from "./documentStore";
 import {createOpenGate} from "./projectOpen";
 import {ExactDocumentRegistry} from "./rhino/exactDocument";
 import type {ExactOwner} from "./rhino/canonicalArchive";
@@ -17,7 +17,7 @@ it("retains the scope from the travelled frame when Bake shares a history stack 
   const store=new DocumentStore<string>();
   let graph="at bake";
   const capture=()=>graph;
-  const restore=vi.fn((extra:string,scope:"full"|"bake-scene")=>{
+  const restore=vi.fn((extra:string,scope:DocumentUndoScope)=>{
     if(scope==="full") graph=extra;
   });
   const baked={sceneMeshes:[mesh("baked")],sceneCurves:[],selectedMeshIds:["baked"],selectedCurveIds:[]};
