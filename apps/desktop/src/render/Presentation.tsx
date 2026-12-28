@@ -52,7 +52,7 @@ export function Presentation({
         report(e.message);
       };
       const mask = studio.guideMask();
-      worker.postMessage({ mask, url, params, vertices, width: w, height, far, labels: studio.scene.labels });
+      worker.postMessage({ segments: studio.scene.segments(), mask, url, params, vertices, width: w, height, far, labels: studio.scene.labels });
     } catch (e) {
       stop();
       report(String(e));
@@ -65,7 +65,7 @@ export function Presentation({
       </button>
       <button
         disabled={!studio}
-        title={zh ? "导出材质 ID、16 位深度、世界法线、视图法线和环境遮蔽 PNG" : "Export material ID, 16-bit depth, world and view normals, and AO PNGs"}
+        title={zh ? "导出材质 ID、16 位深度、世界法线、视图法线、环境遮蔽、白底与透明底线稿 PNG" : "Export material ID, 16-bit depth, world and view normals, AO and linework PNGs on white and transparent backgrounds"}
         onClick={guides}
       >
         {progress === null ? (zh ? "通道 ZIP" : "Passes ZIP") : (zh ? "取消 " : "Cancel ") + progress + "%"}

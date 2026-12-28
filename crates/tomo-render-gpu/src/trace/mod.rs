@@ -5,6 +5,7 @@ mod detail;
 pub(crate) mod finish;
 use finish::Masks;
 mod fixtures;
+mod linework;
 mod passes;
 use super::FINISH_BYTES;
 use bvh::Scene;

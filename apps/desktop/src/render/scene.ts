@@ -1,3 +1,4 @@
+import { displaySegments } from "./linework";
 import { projectionAxis, projection, tileStride, triangleWriter, type PlacedFinish } from "../materials/placement";
 import { AssetLayers, textureCoordinates, vertexTint, wrapMode } from "../tomoAsset/appearance";
 import * as T from "three";
@@ -21,6 +22,10 @@ export interface Source {
   hidden: string[];
 }
 export class Surfaces {
+  private projection?: KernelReadProjectionV2;
+  segments() {
+    return this.projection ? displaySegments(this.projection, this.display) : new Float32Array();
+  }
   readonly display = new KernelReadDisplay();
   labels:Uint32Array=new Uint32Array();
   readonly bounds = new T.Box3();
@@ -30,6 +35,7 @@ export class Surfaces {
   private furniture: T.Mesh[] = [];
   private assetLayers = new AssetLayers();
   clear() {
+    this.projection = undefined;
     this.furniture = [];
     for (const mesh of this.ordinary) {
       mesh.geometry.dispose();
@@ -43,6 +49,7 @@ export class Surfaces {
   }
   build({ sceneVisibility, view, meshes, hidden, assets, furniture }: Source) {
     this.clear();
+    this.projection = view;
     this.display.setMode("rendered");
     this.display.sync(undefined, view, sceneVisibility);
     this.display.group.updateMatrixWorld(true);

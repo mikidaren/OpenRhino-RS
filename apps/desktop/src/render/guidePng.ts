@@ -17,13 +17,13 @@ function chunk(name: string, bytes: Uint8Array) {
   view.setUint32(out.length - 4, ~crc);
   return out;
 }
-export function guidePng(width: number, height: number, channels: 1 | 2 | 3, pixels: Uint8Array) {
+export function guidePng(width: number, height: number, channels: 1 | 2 | 3 | "gray-alpha", pixels: Uint8Array) {
   const header = new Uint8Array(13),
     view = new DataView(header.buffer);
   view.setUint32(0, width);
   view.setUint32(4, height);
   header[8] = channels === 2 ? 16 : 8;
-  header[9] = channels === 3 ? 2 : 0;
+  header[9] = channels === "gray-alpha" ? 4 : channels === 3 ? 2 : 0;
   const info = chunk("IHDR", header),
     image = chunk("IDAT", zlibSync(pixels, { level: 3 })),
     end = chunk("IEND", new Uint8Array());
