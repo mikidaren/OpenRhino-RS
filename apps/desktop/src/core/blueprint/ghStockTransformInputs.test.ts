@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 import { parseGhxString } from "./ghImport";
 
 const guid = (n: number) => `476bd1a8-2d3f-4130-83b8-${n.toString(16).padStart(12, "0")}`;
@@ -65,7 +65,9 @@ describe("stock GH Rotate angle units", () => {
     "imports the baked stock angle with UseDegrees=%s",
     (flag, value, expected) => {
       const result = parsed(rotate(3, item("UseDegrees", flag) + item("Value", value)));
-      expect(result.graph.nodes.find(n => n.id === guid(3))?.params.angle_deg?.value).toBeCloseTo(expected, 12);
+      const angle = result.graph.nodes.find(n => n.id === guid(3))?.params.angle_deg;
+      assert(angle?.kind === "Float", "expected the baked angle in degrees");
+      expect(angle.value).toBeCloseTo(expected, 12);
       expect(result.graph.nodes.some(n => n.kind === "list.remap")).toBe(false);
     },
   );
@@ -83,7 +85,9 @@ describe("stock GH Scale Factor", () => {
     ({ source, port }) => {
       const result = parsed(source + scale());
       expect(routes(result)).toContainEqual([guid(2), port, guid(4), "factor"]);
-      expect(result.graph.nodes.find(n => n.id === guid(4))?.params.factor.value).toEqual({ x: .5, y: .5, z: .5 });
+      const bakedFactor = result.graph.nodes.find(n => n.id === guid(4))?.params.factor;
+      assert(bakedFactor?.kind === "Vec3", "expected the authored disconnected fallback factor");
+      expect(bakedFactor.value).toEqual({ x: .5, y: .5, z: .5 });
       expect(result.warnings).toEqual([]);
     },
   );
