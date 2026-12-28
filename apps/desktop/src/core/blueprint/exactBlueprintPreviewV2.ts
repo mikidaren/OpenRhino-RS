@@ -47,7 +47,7 @@ export function exactBlueprintPreviewRequestV2<G extends Graph>(
       if(loftAliases.includes(port)&&port!==loftPort)continue;
       const address=key(node.id,port);
       if(connected.has(address)&&!exposed.has(address))continue;
-      if(outputs.length===32)return fail("outputLimit","Exact Blueprint preview exceeds 32 outputs.");
+      if(outputs.length===256)return fail("outputLimit","Exact Blueprint preview exceeds 256 outputs.");
       // Ephemeral request-correlation ID; never use it as an authoring ID.
       outputs.push(Object.freeze({node:node.id,port,body:"blueprint-preview:"+(outputs.length+1)}));
     }
