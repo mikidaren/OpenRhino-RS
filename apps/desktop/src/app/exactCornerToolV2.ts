@@ -24,6 +24,7 @@ type Ports={
   selected?:()=>readonly ExactCurvePickV2[];
   session?:()=>InteractiveSessionState|null;
   setSession?:(session:InteractiveSessionState|null)=>void;
+  setPicking?:(active:boolean)=>void;
 };
 type Draft={name:ExactPickedCornerNameV2;lease:ExactAuthoringLeaseV2;units:MeasurementUnit;chart:KernelDisplayPlacementV2;
   connector:string;options:ExactCornerOptionsV2;first?:ExactCurveHitV2;second?:ExactCurveHitV2;
@@ -75,7 +76,7 @@ export function createExactCornerToolV2(ports:Ports){
   }
   function cancel(announce=true){
     if(!draft)return false;
-    const d=draft;draft=undefined;candidate=undefined;clearHover();
+    const d=draft;draft=undefined;candidate=undefined;clearHover();ports.setPicking?.(false);
     if(d.mode&&(!ports.session||ports.session()===d.mode))ports.setSession?.(null);
     if(announce)ports.report("info",d.name+": cancelled. No geometry changed.");
     return true;
@@ -187,6 +188,7 @@ export function createExactCornerToolV2(ports:Ports){
     if(!lease){ports.report("error",name+": no active exact document.");return true;}
     if(!options){ports.report("error",name+": invalid radius, distances or Yes/No option.");return true;}
     draft={name,lease,units,chart,connector:ports.mintId(),options,explicitDrag,fixedRadius:name==="Fillet"&&specifiesRadius(input)};
+    ports.setPicking?.(true);
     if(interactive()&&name==="Fillet"){
       const pre=ports.selected?.()??[];
       if(pre.length===2){

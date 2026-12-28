@@ -12,6 +12,9 @@ struct Scene {
 struct Atmosphere { balanceSun: vec4f, gradeFog: vec4f }
 @group(1) @binding(6) var<uniform> air: Atmosphere;
 @group(1) @binding(7) var finishSampler: sampler;
+struct EmissivePatch { centerArea: vec4f, normal: vec4f, power: vec4f }
+struct EmissiveSurfaces { info: vec4f, patches: array<EmissivePatch,24> }
+@group(1) @binding(8) var<uniform> emitters: EmissiveSurfaces;
 @group(2) @binding(0) var detailMaps: texture_2d_array<f32>;
 @group(2) @binding(1) var detailSampler: sampler;
 @group(2) @binding(2) var detailGains: texture_2d<u32>;
@@ -23,12 +26,30 @@ struct Vertex {
     @location(3) finish: vec2f,
     @location(4) @interpolate(flat) layer: f32,
     @location(5) uv: vec2f,
+    @location(6) @interpolate(flat) emission: vec3f,
+    @location(7) @interpolate(flat) uvWrap: vec3f,
+    @location(8) factor: f32,
 }
-@vertex fn depth(@location(0) p: vec3f) -> @builtin(position) vec4f {
-    return scene.light*vec4f(p,1.0);
+struct ShadowVertex {
+    @builtin(position) clip: vec4f,
+    @location(0) @interpolate(flat) layer: f32,
+    @location(1) uv: vec2f,
+    @location(2) @interpolate(flat) mask: vec3f,
+    @location(3) factor: f32,
 }
-@vertex fn model(@location(0) p: vec3f,@location(1) n: vec3f,@location(2) c: vec4f,@location(3) f: vec2f,@location(4) tile:vec3f)-> Vertex {
-    return Vertex(scene.vp*vec4f(p,1.0),p,n,c,f,tile.x,tile.yz);
+@vertex fn depth(@location(0) p: vec3f, @location(4) tile:vec3f, @location(6) mask:vec4f) -> ShadowVertex {
+    return ShadowVertex(scene.light*vec4f(p,1.0),tile.x,tile.yz,mask.xyz,mask.w);
+}
+fn assetTexel(layer:f32, coord:vec2f, wrap:vec2f)->vec4f {
+    if layer>=0.0 {return vec4f(1.0);}
+    let uv=vec2f(assetUV(coord.x,wrap.x),assetUV(coord.y,wrap.y));
+    return textureSampleLevel(finishes,finishSampler,uv,i32(scene.presentation.y-layer)-1,0.0);
+}
+@fragment fn depthMask(v:ShadowVertex) {
+    if v.mask.z>0.0 && assetTexel(v.layer,v.uv,v.mask.xy).a*v.factor<v.mask.z {discard;}
+}
+@vertex fn model(@location(0) p: vec3f,@location(1) n: vec3f,@location(2) c: vec4f,@location(3) f: vec2f,@location(4) tile:vec3f,@location(5) emission:vec3f,@location(6) uvWrap:vec4f)-> Vertex {
+    return Vertex(scene.vp*vec4f(p,1.0),p,n,c,f,tile.x,tile.yz,emission,uvWrap.xyz,uvWrap.w);
 }
 @vertex fn sky(@builtin(vertex_index) i:u32)-> @builtin(position) vec4f {
     return vec4f(f32(i&1u)*4-1.0,f32(i>>1u)*4-1.0,1.0,1.0);
@@ -37,6 +58,12 @@ fn hdri(d: vec3f)->vec3f {
     let uv=vec2f(0.5+atan2(d.y,d.x)/6.2831853,0.5-asin(clamp(d.z,-1.0,1.0))/3.14159265);
     let e=textureSampleLevel(env,linearSampler,uv,0.0).rgb;
     return 8*e*e;
+}
+fn assetUV(u: f32, mode: f32)->f32 {
+    let halfTexel=0.5/f32(textureDimensions(finishes).x);
+    if mode==1.0 {return clamp(u,halfTexel,1.0-halfTexel);}
+    if mode==2.0 {return clamp(1.0-abs(fract(u*0.5)*2.0-1.0),halfTexel,1.0-halfTexel);}
+    return u;
 }
 fn film(c:vec3f)->vec3f {
     let x=max(c*scene.eye.w*air.balanceSun.rgb,vec3f(0.0));
@@ -55,6 +82,38 @@ fn cell(p:vec3f)->vec4f {
     let side=f32(textureDimensions(surfaces,0).x);
     return textureSampleLevel(surfaces,linearSampler,clamp(p/side,vec3f(0.005),vec3f(0.995)),0.0);
 }
+// Query the existing opaque surface cache between the receiver and emitter.
+fn localVisibility(p:vec3f,n:vec3f,delta:vec3f)->f32 {
+    let span=length(delta);
+    if span<4.0 {return 1.0;}
+    let steps=clamp(ceil(span),1.0,48.0);
+    let direction=delta/span;
+    for(var i=1.0;i<steps;i+=1.0) {
+        let t=i*span/steps;
+        if t>1.5 && t<span-1.8 && cell(p+n*0.65+direction*t).a>0.46 {
+            return 0.0;
+        }
+    }
+    return 1.0;
+}
+fn emissiveLight(position:vec3f,p:vec3f,n:vec3f)->vec3f {
+    var incident=vec3f(0);
+    for(var i=0u;i<u32(emitters.info.x);i+=1u) {
+        let emitter=emitters.patches[i];
+        let delta=emitter.centerArea.xyz-position;
+        let distance2=dot(delta,delta);
+        if distance2<=0.0 {continue;}
+        let direction=delta*inverseSqrt(distance2);
+        let receiverCos=max(dot(n,direction),0.0);
+        let sourceCos=abs(dot(emitter.normal.xyz,direction));
+        let response=receiverCos*sourceCos/(3.14159265*distance2+emitter.centerArea.w);
+        let contribution=emitter.power.xyz*response;
+        if max(max(contribution.r,contribution.g),contribution.b)>0.0005 {
+            incident+=contribution*localVisibility(p,n,delta*scene.field.w);
+        }
+    }
+    return incident;
+}
 fn surroundings(p:vec3f,n:vec3f)->vec4f {
     let axis=select(vec3f(0,0,1),vec3f(1,0,0),abs(n.z)>0.9);
     let t=normalize(cross(n,axis));
@@ -71,6 +130,55 @@ fn surroundings(p:vec3f,n:vec3f)->vec4f {
     let far=cell(outer+2.65*x)+cell(outer-2.65*x)+cell(outer+2.65*y)+cell(outer-2.65*y);
     return near*0.16+far*0.09;
 }
+@group(3) @binding(0) var fixtureData: texture_2d<f32>;
+
+struct FixtureContribution { diffuse: vec3f, specular: vec3f }
+fn fixtureLight(pos:vec3f, p:vec3f, n:vec3f, view:vec3f, rough:f32)->FixtureContribution {
+    var diffuse=vec3f(0);
+    var specular=vec3f(0);
+    let lobe=clamp(2.0/max(rough,0.08)/max(rough,0.08)-2.0,1.0,256.0);
+    for(var i=0;i<i32(textureDimensions(fixtureData).y);i+=1) {
+        let row=textureLoad(fixtureData,vec2i(0,i),0);
+        if row.w==0.0 {continue;}
+        let axis=textureLoad(fixtureData,vec2i(1,i),0);
+        let power=textureLoad(fixtureData,vec2i(2,i),0);
+        let params=textureLoad(fixtureData,vec2i(3,i),0);
+        let area=row.w==3.0;
+        let samples=select(1,4,area && scene.irradiance.w<0.5);
+        for(var sample=0;sample<samples;sample+=1) {
+            var emitter=row.xyz;
+            if samples>1 {
+                let right=normalize(cross(axis.xyz,select(vec3f(0,0,1),vec3f(1,0,0),abs(axis.z)>0.9)));
+                let up=cross(axis.xyz,right);
+                let x=(f32(sample%2)-0.5)*0.5;
+                let y=(f32(sample/2)-0.5)*0.5;
+                emitter+=x*params.x*right+y*params.y*up;
+            }
+            let delta=emitter-pos;
+            let d2=dot(delta,delta);
+            if d2<=0.0 {continue;}
+            let ray=delta*inverseSqrt(d2);
+            let nl=max(dot(n,ray),0.0);
+            if nl==0.0 {continue;}
+            let cosine=-dot(ray,axis.xyz);
+            var shape=1.0;
+            if row.w==2.0 {shape=smoothstep(axis.w,power.w,cosine);}
+            if area {shape=max(cosine,0.0);}
+            if params.z>0.0 {
+                let t=max(1.0-pow(sqrt(d2)/params.z,4.0),0.0);
+                shape*=t*t;
+            }
+            var incident=power.rgb*(shape*nl/(f32(samples)*d2));
+            if max(max(incident.r,incident.g),incident.b)<0.0005 {continue;}
+            if params.w>0.0 {incident*=localVisibility(p,n,delta*scene.field.w);}
+            let h=normalize(view+ray);
+            diffuse+=incident;
+            specular+=incident*((lobe+2.0)*0.125*pow(max(dot(n,h),0.0),lobe));
+        }
+    }
+    return FixtureContribution(diffuse,specular);
+}
+
 fn localReflection(p:vec3f,n:vec3f,r:vec3f,sky:vec3f)->vec3f {
     var hit=vec4f(0);
     let start=p+n*1.35;
@@ -94,6 +202,8 @@ fn illuminate(v:Vertex,front:bool)->vec4f {
     let dy=dpdy(v.pos);
     let du=dpdx(v.uv);
     let dv=dpdy(v.uv);
+    let texel=assetTexel(v.layer,v.uv,v.uvWrap.xy);
+    if texel.a*v.factor<v.uvWrap.z {discard;}
     if !clay && v.base.a>=0.999 && v.layer>0.0 && v.layer<=f32(textureDimensions(detailGains).x) {
         let slot=i32(v.layer)-1;
         let gain=vec3f(textureLoad(detailGains,vec2i(slot,0),0).xyz)*0.01;
@@ -119,12 +229,14 @@ fn illuminate(v:Vertex,front:bool)->vec4f {
     let st=uv.xy*vec2f(0.5,-0.5)+0.5;
     let biasDepth=uv.z-0.00015;
     let d=0.65/2048.0;
-    let visibility=0.25*(textureSampleCompare(shadow,pcf,st+vec2f(d,d),biasDepth)+textureSampleCompare(shadow,pcf,st+vec2f(-d,d),biasDepth)+textureSampleCompare(shadow,pcf,st+vec2f(d,-d),biasDepth)+textureSampleCompare(shadow,pcf,st-vec2f(d,d),biasDepth));
+    let visibility=0.25*(textureSampleCompareLevel(shadow,pcf,st+vec2f(d,d),biasDepth)+textureSampleCompareLevel(shadow,pcf,st+vec2f(-d,d),biasDepth)+textureSampleCompareLevel(shadow,pcf,st+vec2f(d,-d),biasDepth)+textureSampleCompareLevel(shadow,pcf,st-vec2f(d,d),biasDepth));
     let daylight=smoothstep(0.06,0.67,l.z);
     let sunlight=air.balanceSun.w*mix(vec3f(1.48,0.73,0.34),vec3f(1.32,1.25,1.16),daylight);
     let direct=sunlight*nl*visibility;
     var base=v.base.rgb;
-    if clay {base=vec3f(0.76);} else if v.layer>0.0 {
+    if clay {base=vec3f(0.76);} else if v.layer<0.0 {
+        base*=texel.rgb;
+    } else if v.layer>0.0 {
         base*=textureSampleLevel(finishes,finishSampler,v.uv*vec2f(1,-1),i32(v.layer)-1,0.0).rgb;
     }
     let metal=select(v.finish.x,0.0,clay);
@@ -142,6 +254,8 @@ fn illuminate(v:Vertex,front:bool)->vec4f {
         hdri(normalize(r+vec3f(0.0,0.0,rough)))+hdri(normalize(r-vec3f(0.0,0.0,rough))))*0.25;
     var reflection=mix(mix(hdri(r),blurred,rough),ambient,rough*rough);
     let p=(v.pos-scene.field.xyz)*scene.field.w;
+    let lamps=fixtureLight(v.pos,p,n,view,rough);
+    let lampSurface=base*(1-metal)*lamps.diffuse+fresnel*lamps.specular;
     if (metal>0.3 || v.base.a<0.99) && scene.irradiance.w<0.5 {
         reflection=mix(reflection,localReflection(p,n,r,reflection),1.0-rough);
     }
@@ -151,18 +265,18 @@ fn illuminate(v:Vertex,front:bool)->vec4f {
         let grazing=pow(1.0-nv,4.0);
         let opacity=mix(1.0-sqrt(1.0-v.base.a),1.0,grazing);
         let pane=mix(base*ambient,reflection,0.38+0.62*grazing);
-        return vec4f(film(pane+spec*fresnel*direct),opacity);
+        return vec4f(film(pane+fresnel*(spec*direct+lamps.specular)+select(v.emission,vec3f(0),scene.presentation.x>0.5)),opacity);
     }
     let nearby=surroundings(p,n);
     if clay {
         let contact=1.0-clamp(nearby.a*2.25,0.0,0.76);
         let soft=vec3f(dot(ambient,vec3f(0.2126,0.7152,0.0722)));
-        return vec4f(film(base*(soft*contact+direct*mix(0.58,1.0,contact))),1.0);
+        return vec4f(film(base*(soft*contact+direct*mix(0.58,1.0,contact)+lamps.diffuse)),1.0);
     }
     let occlusion=clamp(nearby.a*1.45,0.0,0.68);
     let bounce=nearby.rgb*(0.28*scene.irradiance.rgb+0.12*sunlight);
-    let diffuse=base*(1-metal)*(ambient*(1.0-occlusion)+bounce+direct);
-    return vec4f(film(diffuse+fresnel*(reflection*(1.0-occlusion)+spec*direct)),1.0);
+    let diffuse=base*(1-metal)*(ambient*(1.0-occlusion)+bounce+direct+emissiveLight(v.pos,p,n));
+    return vec4f(film(v.emission+lampSurface+diffuse+fresnel*(reflection*(1.0-occlusion)+spec*direct)),1.0);
 }
 
 // The sample and history passes use only group zero. Reuse the frame binding

@@ -126,7 +126,7 @@ fn raw_fields(raw: &[TextPair<'_>], lines: &[&str]) -> A<Vec<Field>> {
         })
         .collect()
 }
-fn normalized_annotation_fields(raw: &[TextPair<'_>], lines: &[&str]) -> A<Vec<Field>> {
+pub(super) fn normalized_annotation_fields(raw: &[TextPair<'_>], lines: &[&str]) -> A<Vec<Field>> {
     let mut f = raw_fields(raw, lines)?;
     for ((code, value), p) in f.iter_mut().zip(raw) {
         if !matches!(code, 1 | 3) {
@@ -142,7 +142,21 @@ fn model_scope(f: &[Field], line: usize) -> A<bool> {
     }
     Ok(paper == 0 && !one(f, 410, line)?.is_some_and(|n| !n.eq_ignore_ascii_case("Model")))
 }
-fn sequence(rows: &[Record<'_, '_>], start: usize, lines: &[&str]) -> A<(AttributedInsert, usize)> {
+pub(super) fn sequence(rows: &[Record<'_, '_>], start: usize, lines: &[&str]) -> A<(AttributedInsert, usize)> {
+    sequence_impl(rows,start,lines,None).map(|(a,end,_)|(a,end))
+}
+/// DXF's physical SEQEND ends the contiguous attribute sequence. Its group
+/// 330 can identify the owning BLOCK_RECORD rather than the INSERT itself.
+/// The source-only alternative requires the same verified containing owner.
+/// Strict reviewed import keeps its existing narrower owner proof.
+pub(super) fn sequence_for_source(
+    rows:&[Record<'_, '_>], start:usize, lines:&[&str], block_record_handles:&BTreeSet<String>,
+) -> A<(AttributedInsert,usize,bool)> {
+    sequence_impl(rows,start,lines,Some(block_record_handles))
+}
+fn sequence_impl(
+    rows:&[Record<'_, '_>], start:usize, lines:&[&str], block_record_handles:Option<&BTreeSet<String>>,
+) -> A<(AttributedInsert,usize,bool)> {
     let (r, raw) = rows[start];
     let f = exact_fields(raw, r.line)?;
     let source = key(&f, r.line)?;
@@ -207,10 +221,12 @@ fn sequence(rows: &[Record<'_, '_>], start: usize, lines: &[&str]) -> A<(Attribu
     if !model_scope(&ef, end.line)? {
         return Err(bad(end.line, "SEQEND scope differs from root INSERT"));
     }
-    if owner(&ef, end.line)?
-        .as_ref()
-        .is_some_and(|o| *o != source.handle)
-    {
+    let seqend_owner=owner(&ef,end.line)?;
+    let same_container=seqend_owner.as_ref().is_some_and(|o| {
+        *o!=source.handle && raw_owner.as_ref()==Some(o)
+            && block_record_handles.is_some_and(|known|known.contains(o))
+    });
+    if seqend_owner.as_ref().is_some_and(|o|*o!=source.handle) && !same_container {
         return Err(bad(end.line, "SEQEND owner contradicts INSERT"));
     }
     Ok((
@@ -223,6 +239,7 @@ fn sequence(rows: &[Record<'_, '_>], start: usize, lines: &[&str]) -> A<(Attribu
             seqend: key(&ef, end.line)?,
         },
         i + 1,
+        same_container,
     ))
 }
 

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { Mesh, MeshStandardMaterial, PlaneGeometry, Raycaster, Vector2, Vector3 } from "three";
-import { fromEdge, projection } from "./placement";
+import { fromEdge, projection, tileStride } from "./placement";
 import { Surfaces } from "../render/scene";
 import { textures } from "./textures";
 import { mapSurface } from "./mapping";
@@ -33,11 +33,11 @@ it("projects ten repeats across indexed five metre walls and floors independent 
     const initial = read(0);
     const turned = read(Math.PI / 2);
     expect(initial[0]).toBe(1);
-    expect(initial[7]).toBe(1);
+    expect(initial[tileStride]).toBe(1);
     expect(
       Math.max(initial[1], initial[3], initial[5]) - Math.min(initial[1], initial[3], initial[5]),
     ).toBeCloseTo(10);
-    for (const i of [1, 3, 5, 8, 10, 12]) {
+    for (const i of [1, 3, 5, tileStride + 1, tileStride + 3, tileStride + 5]) {
       expect(turned[i]).toBeCloseTo(2 * initial[i + 1]);
       expect(turned[i + 1]).toBeCloseTo(-initial[i] / 2);
     }

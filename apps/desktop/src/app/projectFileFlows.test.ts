@@ -5,6 +5,7 @@ import {DocumentStore} from "./documentStore";
 import {projectKernelReadReplyV2} from "./kernelReadProjectionV2";
 import {createOpenGate} from "./projectOpen";
 import {createProjectIngress} from "./projectIngress";
+import {MAX_KERNEL_PROJECT_BYTES,MAX_LEGACY_PROJECT_BYTES} from "./projectSizeProbe";
 import {importExactNative3dmV2} from "./exactNative3dmImportV2";
 import {createProjectReplace,createProjectSave} from "./projectPersistence";
 
@@ -257,23 +258,41 @@ describe("desktop project extension routing",()=>{
   });
   it("rejects oversized .tomo without reading it into renderer memory",async()=>{
     const f=ports(),input=file("oversize.tomo",""),read=vi.fn();
-    Object.defineProperties(input,{size:{value:64*1024*1024+1},text:{value:read}});
+    Object.defineProperties(input,{size:{value:MAX_KERNEL_PROJECT_BYTES+1},text:{value:read}});
     await f.ingress.onOpenProjectFile(picker(input));
     expect(read).not.toHaveBeenCalled();expect(f.apply).not.toHaveBeenCalled();
-    expect(f.log).toHaveBeenCalledWith("error",expect.stringMatching(/64 MiB/));
+    expect(f.log).toHaveBeenCalledWith("error",expect.stringMatching(/256 MiB/));
   });
   it.each(["survey.tomo3d.json","survey.openrhino.json","survey.blueprint.json","renamed.json"])(
     "refuses an oversized V2 %s before reading the whole file, even with the schema after a large field",async name=>{
       const f=ports(),input=file(name,JSON.stringify({note:"x".repeat(81000),...JSON.parse(archive(2))}));
-      Object.defineProperty(input,"size",{value:64*1024*1024+1});
+      Object.defineProperty(input,"size",{value:MAX_KERNEL_PROJECT_BYTES+1});
       const read=vi.spyOn(input,"text");
       await f.ingress.onImportFile(picker(input));
       expect(read).not.toHaveBeenCalled();expect(f.apply).not.toHaveBeenCalled();expect(f.geometry).not.toHaveBeenCalled();
-      expect(f.log).toHaveBeenCalledWith("error",expect.stringMatching(/64 MiB/));
+      expect(f.log).toHaveBeenCalledWith("error",expect.stringMatching(/256 MiB/));
     });
+  it.each(["tower.tomo","tower.tomo3d.json"])("routes a /2 archive above the former portable limit through the Rust host: %s",async name=>{
+    const f=ports(),raw=archive(2),input=file(name,raw);
+    // Model the picker size independently from the small codec-framing payload.
+    // Native benchmarks exercise actual large archive bytes.
+    Object.defineProperty(input,"size",{value:MAX_LEGACY_PROJECT_BYTES+1});
+    const read=vi.spyOn(input,"text");
+    await f.ingress.onOpenProjectFile(picker(input));
+    expect(read).toHaveBeenCalledOnce();
+    expect(f.apply).toHaveBeenCalledWith(expect.anything(),{kind:"legacy",project:JSON.parse(text)},name,false,raw);
+    expect(f.geometry).not.toHaveBeenCalled();
+  });
+  it("retains the separate legacy limit for reserved .tomo files",async()=>{
+    const f=ports(),input=file("legacy.tomo",text),read=vi.spyOn(input,"text");
+    Object.defineProperty(input,"size",{value:MAX_LEGACY_PROJECT_BYTES+1});
+    await f.ingress.onOpenProjectFile(picker(input));
+    expect(read).not.toHaveBeenCalled();expect(f.apply).not.toHaveBeenCalled();
+    expect(f.log).toHaveBeenCalledWith("error",expect.stringMatching(/64 MiB/));
+  });
   it("keeps large ordinary projects valid even with a V2 marker in the nested description",async()=>{
     const f=ports(),input=file("legacy.tomo3d.json",JSON.stringify({description:{schemaVersion:"tomo3d.project.kernel-session/2"},...JSON.parse(text)}));
-    Object.defineProperty(input,"size",{value:64*1024*1024+1});
+    Object.defineProperty(input,"size",{value:MAX_LEGACY_PROJECT_BYTES+1});
     await f.ingress.onOpenProjectFile(picker(input));
     expect(f.apply).toHaveBeenCalledOnce();
   });

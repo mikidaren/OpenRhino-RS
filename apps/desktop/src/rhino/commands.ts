@@ -533,6 +533,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
       opt("Center", "vec3", "0,0,0"),
     ],
   }),
+  c({name:"SubDRevolve",aliases:["RevolveSubD"],category:"SubD",options:[opt("StartAngle","number","0"),opt("Sweep","number","360"),opt("ProfileCount","number","8"),opt("RadialCount","number","12")]}),
   c({
     name: "SubDLoft", aliases: ["LoftSubD"], category: "SubD",
     options: [
@@ -2578,7 +2579,25 @@ const normal = exactOption("Normal", "vec3");
 const distance = exactOption("Distance", "number");
 const turn = [exactOption("Angle", "number"), center, axis];
 type ExactCommandDetails = Pick<RhinoCommandSpec, "summary" | "prompt" | "options"> & { extraAliases?: string[] };
+const subdOptionsV2=(keys:string[])=>keys.map(key=>exactOption(key,["Flat","Solid","Cap","DeleteInput","ClosedSections","Flip"].includes(key)?"bool":["Center","Origin","AxisStart","AxisEnd"].includes(key)?"vec3":"number"));
 const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, ExactCommandDetails>([
+  ["SubDPlane",{summary:"Create a native SubD plane",prompt:"Pick two corners or specify Width/Depth and UCount/VCount.",options:subdOptionsV2(["Origin","Width","Depth","UCount","VCount","Flat"])}],
+  ["SubDBox",{summary:"Create a native SubD box",prompt:"Pick base corners and height; XCount/YCount/ZCount set cage subdivisions.",options:subdOptionsV2(["Origin","Width","Depth","Height","XCount","YCount","ZCount","Flat"])}],
+  ["SubDSphere",{summary:"Create a native subdivision sphere",prompt:"Pick a centre and radius; set Segments.",options:subdOptionsV2(["Center","Radius","Segments","Flat"])}],
+  ["SubDCylinder",{summary:"Create a native SubD cylinder",prompt:"Pick centre, radius and height; set RadialCount/HeightCount and Cap.",options:subdOptionsV2(["Center","Radius","Height","RadialCount","HeightCount","Cap","Flat"])}],
+  ["SubDRevolve",{summary:"Revolve a curve into native SubD",prompt:"Pick profile and confirm, then pick the axis and set start and sweep angles.",options:subdOptionsV2(["AxisStart","AxisEnd","StartAngle","Sweep","ProfileCount","RadialCount","Flat"])}],
+  ["SubDLoft",{summary:"Loft ordered native curves into SubD",prompt:"Select section curves in order; set ProfileCount, Seam, Flip and ClosedSections.",options:subdOptionsV2(["ProfileCount","Seam","Flip","ClosedSections","Flat"])}],
+  ["MultiPipe",{summary:"Create native SubD pipes along selected skeleton curves",prompt:"Select skeleton curves and enter radius; set StrutDivisions/RadialCount and Cap.",options:subdOptionsV2(["Radius","StrutDivisions","RadialCount","Cap","Flat"])}],
+  ["OffsetSubD",{summary:"Offset native SubD controls",prompt:"Select SubD objects, set signed Distance, Solid and DeleteInput, then accept preview.",options:subdOptionsV2(["Distance","Solid","DeleteInput"])}],
+  ["ToNURBS",{summary:"Convert selected native SubD to NURBS patches",prompt:"Select SubD; set conversion tolerance and DeleteInput, then accept preview.",options:subdOptionsV2(["Tolerance","DeleteInput"])}],
+  ["ToggleSubDDisplay",{summary:"Switch native SubD flat or smooth display",prompt:"Select native SubD and choose Flat.",options:subdOptionsV2(["Flat"])}],
+
+  ["PointsOn",{summary:"Show native NURBS control points",prompt:"PointsOn — select curves or surfaces, then drag poles or select and Move, Rotate or Scale.",options:[]}],
+  ["PointsOff",{summary:"Hide native control or edit points",prompt:"PointsOff — hide grips; no geometry changes.",options:[]}],
+  ["EditPtOn",{summary:"Show evaluated native NURBS edit points",prompt:"EditPtOn — select curves or surfaces, then drag evaluated edit points.",options:[]}],
+  ["InsertControlPoint",{summary:"Insert a native NURBS control point or surface row",prompt:"InsertControlPoint — choose a pole / parameter and Direction=U/V; review, Enter.",options:[exactOption("Parameter","number"),exactOption("Direction","string")]}],
+  ["RemoveControlPoint",{summary:"Remove an authored native control point or surface row",prompt:"RemoveControlPoint — select a pole / index and Direction=U/V; review, Enter.",options:[exactOption("Index","number"),exactOption("Direction","string")]}],
+  ["CageEdit",{summary:"Deform native geometry using an editable tensor cage",prompt:"CageEdit — select geometry, choose Counts, drag cage grips or enter Delta.",options:[exactOption("Counts","vec3"),exactOption("Delta","vec3")]}],
   ["CrvSeam",{summary:"Move the seam of a closed exact curve",prompt:"CrvSeam — select a closed curve, pick its new seam or enter Fraction from 0 to 1.",options:[exactOption("Fraction","number")]}],
   ["MatchSrf",{summary:"Match the continuity of two surface edges",prompt:"MatchSrf — pick the edge to change and the target edge, then inspect the preview.",options:[exactOption("Continuity","string"),exactOption("Average","bool")]}],
   ["MergeSrf",{summary:"Merge two adjacent exact surfaces",prompt:"MergeSrf — pick adjacent surface edges, optionally set Smooth, then accept the preview.",options:[exactOption("Smooth","bool")]}],

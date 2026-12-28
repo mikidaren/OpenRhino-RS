@@ -17,7 +17,11 @@ use std::{
     sync::Arc,
 };
 
-const MAX_ROWS: usize = 32_768;
+// The root batch and its layers, materials and block records must fit
+// together in both live admission and the checkpoint reader.
+const MAX_ROWS: usize = super::MAX_IMPORT_BATCH_BODIES + 32_768;
+// Total authored model bindings, independent of the arbitrary archive import transaction.
+const MAX_AUTHORED_MODEL_ROOTS: usize = 32_768;
 const MAX_LINKS: usize = 131_072;
 const MAX_TREE_DEPTH: usize = 64;
 const MAX_TEXT_BYTES: usize = 4 * 1024 * 1024;
@@ -186,8 +190,10 @@ pub enum DocumentGeometryV2 {
         id: EntityIdV2,
     },
     DefinitionEntity {
-        #[serde(with = "super::history_checkpoint::document_entity_codec")]
-        entity: KernelEntityV2,
+        #[serde(with = "super::history_checkpoint::document_shared_entity_codec")]
+        // Graph revisions share unchanged definition geometry. Replacement
+        // creates a new allocation; older undo and redo revisions keep theirs.
+        entity: Arc<KernelEntityV2>,
     },
 }
 
@@ -259,7 +265,7 @@ fn named_rows<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     impl<'de, T: Deserialize<'de>> Visitor<'de> for Rows<T> {
         type Value = Vec<T>;
         fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("an array of at most 32768 named document records")
+            write!(f, "an array of at most {MAX_ROWS} named document records")
         }
         fn visit_seq<A: SeqAccess<'de>>(
             self,
@@ -428,6 +434,23 @@ impl ValidatedDocumentV2 {
     }
 
     pub(super) fn build(graph: DocumentGraphV2) -> Result<Self> {
+        Self::build_inner(graph, None)
+    }
+
+    /// Only checkpoint replay calls this with its live, strictly validated
+    /// snapshot pool. Row identity, graph structure, and placement checks still
+    /// apply at each edit; only the immutable geometry certificate is reused.
+    pub(super) fn build_from_certified_pool(
+        graph: DocumentGraphV2,
+        certified: &BTreeSet<*const KernelEntityV2>,
+    ) -> Result<Self> {
+        Self::build_inner(graph, Some(certified))
+    }
+
+    fn build_inner(
+        graph: DocumentGraphV2,
+        certified: Option<&BTreeSet<*const KernelEntityV2>>,
+    ) -> Result<Self> {
         let rows = [
             graph.layers.len(),
             graph.materials.len(),
@@ -623,13 +646,17 @@ impl ValidatedDocumentV2 {
                     DocumentOwnerV2::Definition { .. },
                     DocumentGeometryV2::DefinitionEntity { entity },
                 ) => {
-                    match entity {
+                    let certified = certified.is_some_and(|pool| pool.contains(&Arc::as_ptr(entity)));
+                    match entity.as_ref() {
                         KernelEntityV2::Body { body } => {
                             checked_placement(body.placement)?;
-                            validate::validate(body, GEOMETRY_TOLERANCE)?;
+                            if !certified {
+                                validate::validate(body, GEOMETRY_TOLERANCE)?;
+                            }
                         }
-                        KernelEntityV2::Point { point, .. } => checked_point(*point)?,
-                        KernelEntityV2::Curve { curve, .. } => checked_import_curve(curve)?,
+                        KernelEntityV2::Point { point, .. } if !certified => checked_point(*point)?,
+                        KernelEntityV2::Curve { curve, .. } if !certified => checked_import_curve(curve)?,
+                        KernelEntityV2::Point { .. } | KernelEntityV2::Curve { .. } => {}
                     }
                     entity.id()
                 }
@@ -645,7 +672,7 @@ impl ValidatedDocumentV2 {
                 return Err(invalid("duplicate document geometry handle").into());
             }
         }
-        if model_ids.len() > super::MAX_IMPORT_BATCH_BODIES {
+        if model_ids.len() > MAX_AUTHORED_MODEL_ROOTS {
             return Err(invalid("document root entity batch budget exceeded").into());
         }
         Ok(Self { graph, model_ids })
@@ -772,7 +799,7 @@ pub mod properties;
 pub use properties::{apply_property_edits, DocumentPropertyEditV2, DocumentMaterialBindingV2, DocumentEffectivePropertiesV2, DocumentEffectiveMaterialKindV2};
 #[path = "session_document_blocks.rs"]
 mod blocks;
-pub use blocks::{BlockEditV2, BlockExplodeOutputV2, BlockInitialDefinitionV2, BlockSelectedForkV2, BlockForkMemberV2, BlockReplacementMemberV2, BlockDefinitionReplacementV2, BlockSourceReplacementV2, BlockGeometryReplacementV2, BlockDefinitionGeometryEditV2, BlockAssemblyEntryV2, DefinitionAxisV2};
+pub use blocks::{BlockEditV2, BlockExplodeOutputV2, BlockInitialDefinitionV2, BlockSelectedForkV2, BlockForkMemberV2, BlockReplacementMemberV2, BlockDefinitionReplacementV2, BlockSourceReplacementV2, BlockGeometryReplacementV2, BlockDefinitionGeometryEditV2, BlockAssemblyEntryV2, DefinitionAxisV2, DefinitionWallThicknessBindingV1, DefinitionWallThicknessStateV1};
 #[path = "session_document_mutation.rs"]
 mod mutation;
 pub use mutation::{PaintV2, PaintTargetV2, AuthoredLayerCreateV2, AuthoredPrimitiveV2, DocumentEditV2, AuthoredLayerCreateBatchV2, AuthoredLayerObjectV2, AuthoredProfileV2, AuthoredLoftSectionV2};

@@ -8,7 +8,12 @@ use tomo_geom::{Plane, Vec3};
 
 #[path = "session_document_block_respace.rs"]
 mod respace;
+#[path = "stroke_definition.rs"]
+mod pencil;
 pub use respace::DefinitionAxisV2;
+#[path = "session_document_wall_parameters.rs"]
+mod wall_parameters;
+pub use wall_parameters::{DefinitionWallThicknessBindingV1, DefinitionWallThicknessStateV1};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
@@ -38,6 +43,14 @@ pub enum BlockEditV2 {
         #[serde(deserialize_with = "named_rows")]
         groups: Vec<DocumentGroupV2>,
     },
+    /// World picks on a live occurrence, applied once to its definition.
+    Pencil {
+        instance: DocumentIdV2,
+        id: EntityIdV2,
+        object_id: DocumentIdV2,
+        start: Vec3,
+        end: Vec3,
+    },
     /// Replace a definition leaf's geometry, keeping its existing identity.
     EditGeometry {
         definition: DocumentIdV2,
@@ -50,7 +63,7 @@ pub enum BlockEditV2 {
     /// allocated or retired and no intermediate graph enters history.
     EditDefinitionGeometries {
         definition: DocumentIdV2,
-        #[serde(deserialize_with = "named_ids")]
+        #[serde(deserialize_with = "occurrence_witness_ids")]
         expected_instances: Vec<DocumentIdV2>,
         #[serde(deserialize_with = "named_rows")]
         members: Vec<BlockGeometryReplacementV2>,
@@ -60,6 +73,13 @@ pub enum BlockEditV2 {
     EditDefinitionsGeometries {
         #[serde(deserialize_with = "named_rows")]
         definitions: Vec<BlockDefinitionGeometryEditV2>,
+    },
+    /// Symmetric edit of one explicitly bound wall in every direct instance.
+    SetWallThickness {
+        binding: DefinitionWallThicknessBindingV1,
+        #[serde(deserialize_with = "occurrence_witness_ids")]
+        expected_instances: Vec<DocumentIdV2>,
+        new_thickness_mm: i64,
     },
     /// Replace one existing closed body member with explicit fresh exact bodies.
     /// All occurrences keep their definition; no material or placement is inferred.
@@ -152,10 +172,16 @@ fn is_initial_identity(matrix: &[[f64; 4]; 4]) -> bool {
     })
 }
 fn named_ids<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<DocumentIdV2>, D::Error> {
+    bounded_ids::<D, MAX_BLOCK_EDIT>(d)
+}
+fn occurrence_witness_ids<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<DocumentIdV2>, D::Error> {
+    bounded_ids::<D, MAX_OCCURRENCE_WITNESSES>(d)
+}
+fn bounded_ids<'de, D: Deserializer<'de>, const LIMIT: usize>(d: D) -> std::result::Result<Vec<DocumentIdV2>, D::Error> {
     // IDs are transparent strings, not named DTO rows.
     use serde::de::{Error, SeqAccess, Visitor};
-    struct Ids;
-    impl<'de> Visitor<'de> for Ids {
+    struct Ids<const LIMIT: usize>;
+    impl<'de, const LIMIT: usize> Visitor<'de> for Ids<LIMIT> {
         type Value = Vec<DocumentIdV2>;
         fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str("bounded document ID list")
@@ -166,7 +192,7 @@ fn named_ids<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<Documen
         ) -> std::result::Result<Self::Value, A::Error> {
             let mut out = Vec::new();
             while let Some(v) = a.next_element()? {
-                if out.len() == MAX_BLOCK_EDIT {
+                if out.len() == LIMIT {
                     return Err(A::Error::custom("block member budget"));
                 }
                 out.push(v);
@@ -174,7 +200,7 @@ fn named_ids<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<Documen
             Ok(out)
         }
     }
-    d.deserialize_seq(Ids)
+    d.deserialize_seq(Ids::<LIMIT>)
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -227,7 +253,7 @@ pub struct BlockGeometryReplacementV2 {
 #[serde(deny_unknown_fields)]
 pub struct BlockDefinitionGeometryEditV2 {
     pub definition: DocumentIdV2,
-    #[serde(deserialize_with = "named_ids")]
+    #[serde(deserialize_with = "occurrence_witness_ids")]
     pub expected_instances: Vec<DocumentIdV2>,
     #[serde(deserialize_with = "named_rows")]
     pub members: Vec<BlockGeometryReplacementV2>,
@@ -243,7 +269,7 @@ pub struct BlockDefinitionReplacementV2 {
     pub expected_members: Vec<DocumentIdV2>,
     /// All instance rows affected through this definition, including enclosing
     /// instance rows for nested definitions, not just one representative root.
-    #[serde(deserialize_with = "named_ids")]
+    #[serde(deserialize_with = "occurrence_witness_ids")]
     pub expected_instances: Vec<DocumentIdV2>,
     #[serde(deserialize_with = "named_rows")]
     pub edits: Vec<BlockSourceReplacementV2>,
@@ -266,6 +292,9 @@ pub(super) struct BlockGeometryDelta {
     pub added: Vec<(EntityIdV2, KernelEntityV2)>,
 }
 const MAX_BLOCK_EDIT: usize = 4096;
+// Every graph occurrence may need to be witnessed without copying or
+// replacing its geometry. Actual member edits keep MAX_BLOCK_EDIT.
+const MAX_OCCURRENCE_WITNESSES: usize = MAX_ROWS;
 fn refuse(s: &str) -> KernelSessionErrorV2 {
     BrepV2Error::UnsupportedGeometry {
         operation: "block edit",
@@ -407,7 +436,8 @@ fn prepare_define_members(
                 return Err(refuse("definition source must be live model geometry"));
             };
             let e = session
-                .entity(model)
+                .entities
+                .get(model)
                 .ok_or_else(|| refuse("model source missing"))?
                 .clone();
             delta.removed.push(model.clone());
@@ -548,6 +578,17 @@ fn explode_entity(
         )),
     }
 }
+/// The graph is the private transaction candidate; the session validates
+/// and publishes the completed assembly exactly once.
+pub(super) fn prepare_block_assembly(
+    session: &KernelSessionV2,
+    graph: &mut DocumentGraphV2,
+    blocks: Vec<BlockAssemblyEntryV2>,
+    groups: Vec<DocumentGroupV2>,
+) -> Result<BlockGeometryDelta> {
+    assemble_blocks::stage(session, graph, blocks, groups)
+}
+
 pub(super) fn prepare_block_edit(
     session: &KernelSessionV2,
     graph: &mut DocumentGraphV2,
@@ -634,6 +675,7 @@ pub(super) fn prepare_block_edit(
         }
         BlockEditV2::AssembleBlocks { blocks, groups } => {
             delta = assemble_blocks::stage(session, &mut candidate, blocks, groups)?;
+            session.check_document_id_reservation(&candidate)?;
         }
         BlockEditV2::Insert { instance } => {
             if instance.owner != DocumentOwnerV2::Model
@@ -643,6 +685,9 @@ pub(super) fn prepare_block_edit(
             }
             check_layer(&candidate, &instance.layer)?;
             candidate.instances.push(instance);
+        }
+        BlockEditV2::Pencil {instance,id,object_id,start,end} => {
+            pencil::apply(&mut candidate,instance,id,object_id,start,end)?;
         }
         BlockEditV2::EditGeometry {
             definition,
@@ -667,7 +712,7 @@ pub(super) fn prepare_block_edit(
             };
             check_leaf_replacement(entity, &replacement)?;
             o.geometry = DocumentGeometryV2::DefinitionEntity {
-                entity: replacement,
+                entity: replacement.into(),
             };
         }
         BlockEditV2::EditDefinitionGeometries {
@@ -679,6 +724,9 @@ pub(super) fn prepare_block_edit(
         }
         BlockEditV2::EditDefinitionsGeometries { definitions } => {
             edit_geometries::stage_many(session, &mut candidate, definitions)?;
+        }
+        BlockEditV2::SetWallThickness { binding, expected_instances, new_thickness_mm } => {
+            wall_parameters::stage(session, &mut candidate, binding, expected_instances, new_thickness_mm)?;
         }
         BlockEditV2::ReplaceDefinitionMembers {
             definition,

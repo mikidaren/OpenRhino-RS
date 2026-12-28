@@ -174,8 +174,13 @@ pub fn move_body(
     }
     super::validate::validate(body, tolerance)?;
     let mut frame = body.placement.frame();
-    frame.origin =
-        exact_vector_sum(frame.origin, world_displacement).ok_or_else(|| precision(OP))?;
+    frame.origin = if super::native_subd::candidate(body) {
+        // Catmull-Clark commutes with a rigid placement. Ordinary decimal
+        // coordinates are legal for a native cage, without exact B-Rep dyadics.
+        frame.origin + world_displacement
+    } else {
+        exact_vector_sum(frame.origin, world_displacement).ok_or_else(|| precision(OP))?
+    };
     let mut after = body.clone();
     after.placement = RigidPlacement::try_from(frame)?;
     Ok(outcome(body, after))
@@ -666,6 +671,11 @@ fn scale_planar(
     super::validate::validate(body, tolerance)?;
     if factor == [1.; 3] {
         return Ok(outcome(body, body.clone()));
+    }
+    if super::native_subd::candidate(body) {
+        return affine_scale_body(body,local_pivot,[
+            [factor[0],0.,0.],[0.,factor[1],0.],[0.,0.,factor[2]]
+        ],tolerance);
     }
     require_planar_lines(body, operation)?;
     let uniform = factor[0] == factor[1] && factor[1] == factor[2];
@@ -1173,6 +1183,12 @@ pub fn affine_scale_body(
     let inv_t = mat3_inv_transpose(linear)
         .ok_or_else(|| invalid("affine_scale", "singular linear transform"))?;
     super::validate::validate(body, tolerance)?;
+    if let BrepSchemaV2::SubD(meta)=&body.schema {
+        let mut cage=super::native_subd::to_cage(body)?;
+        for p in &mut cage.vertices{*p=local_pivot+mat3_mul_vec(linear,*p-local_pivot);}
+        let after=super::native_subd::rebuild_same_topology(body,&cage,meta.mode)?;
+        return Ok(outcome(body,after));
+    }
     if body.faces.iter().any(|f| {
         matches!(
             f.surface,

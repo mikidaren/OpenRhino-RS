@@ -1,7 +1,10 @@
-import {expect,it} from "vitest";
-import {resolveExactBlueprintBakeTargetV2} from "./exactBlueprintBakeV2";
+import {expect,it,vi} from "vitest";
+import type { BlueprintGraph } from "../../types/blueprint";
+import {createExactBlueprintEvaluatorV2} from "./exactBlueprintBackendV2";
+import {serializeStandaloneBlueprint} from "./standaloneBlueprintFile";
+import {prepareExactBlueprintBakeV2,resolveExactBlueprintBakeTargetV2} from "./exactBlueprintBakeV2";
 import {deserializeTomo3DProject,serializeTomo3DProjectStrict} from "../projectIO";
-import {exactBlueprintPreviewRequestV2 as prepare,readExactBlueprintPreviewV2 as read} from "./exactBlueprintPreviewV2";
+import {exactBlueprintPreviewRequestV2 as prepare,readExactBlueprintPreviewResultV2 as readResult,readExactBlueprintPreviewV2 as read} from "./exactBlueprintPreviewV2";
 const graph={nodes:[{id:"source",kind:"box"},{id:"split",kind:"split"},{id:"sink",kind:"output.viewport"}],
   wires:[{from_node:"source",from_pin:"geometry",to_node:"split",to_pin:"a"},
     {from_node:"split",from_pin:"inside",to_node:"sink",to_pin:"geometry"}]};
@@ -29,7 +32,10 @@ it("refuses foreign, partial, duplicate and unavailable replies instead of guess
     .toMatchObject({ok:false,error:{code:"unsupported",message:"No exact output"}});
 });
 it("reports scalar-only and malformed graphs rather than creating synthetic geometry",()=>{
-  expect(prepare({nodes:[{id:"x",kind:"number"}],wires:[]},declared,.001)).toMatchObject({ok:false,error:{code:"noExactOutputs"}});
+  for (const preview of [undefined,false]) {
+    expect(prepare({nodes:[{id:"x",kind:"number",preview}],wires:[]},declared,.001))
+      .toMatchObject({ok:false,error:{code:"noExactOutputs"}});
+  }
   expect(prepare({nodes:graph.nodes,wires:[{...graph.wires[0],to_node:"absent"}]},declared,.001).ok).toBe(false);
 });
 
@@ -60,4 +66,112 @@ it("exposes actual Viewport geometry and NURBS B-Rep input slots and preserves d
     expect(resolveExactBlueprintBakeTargetV2(scoped,pins,"sink")).toEqual({kind:"pin",node:"body",port:"geometry"});
     expect(resolveExactBlueprintBakeTargetV2(scoped,pins,"body")).toEqual({kind:"node",node:"body"});
   }
+});
+
+it("hides one displayed body without disconnecting either its source or the remaining output",()=>{
+  const hidden={nodes:[
+    {id:"base",kind:"box",preview:false},{id:"split",kind:"split"},{id:"other",kind:"box",preview:false},
+  ],wires:[{from_node:"base",from_pin:"geometry",to_node:"split",to_pin:"a"}]};
+  const scoped=prepare(hidden,declared,.001);
+  expect(scoped).toMatchObject({ok:true,value:{graph:hidden,outputs:[
+    {node:"split",port:"inside"},{node:"split",port:"outside"},
+  ]}});
+  const restored={...hidden,nodes:hidden.nodes.map(n=>n.id==="other"?{...n,preview:true}:n)};
+  expect(prepare(restored,declared,.001)).toMatchObject({ok:true,value:{graph:restored,outputs:[
+    {node:"split",port:"inside"},{node:"split",port:"outside"},{node:"other",port:"geometry"},
+  ]}});
+});
+
+it("publishes an intentionally empty viewport without a Rust body request when the last body is hidden",async()=>{
+  const graph:BlueprintGraph={version:"1.0",name:"Hidden",description:"",
+    nodes:[
+      {id:"box",kind:"box",position:[0,0],params:{},preview:false},
+      {id:"sink",kind:"output.viewport",position:[200,0],params:{}},
+    ],
+    wires:[{id:"w",from_node:"box",from_pin:"geometry",to_node:"sink",to_pin:"geometry"}]};
+  const evaluate=vi.fn();
+  const run=createExactBlueprintEvaluatorV2({catalog:async()=>JSON.stringify({box:["geometry"]}),evaluate});
+  const result=await run(graph);
+  expect(result).toMatchObject({meshes:[],curves:[],diagnostics:[],exactBlueprint:{complete:true,pins:[]}});
+  const receipt={...result.exactBlueprint!,graph,evaluationRevision:1};
+  const mint=vi.fn(()=>"must-not-mint");
+  expect(prepareExactBlueprintBakeV2(receipt,receipt,{kind:"all"},{documentId:"d",revision:1},mint))
+    .toEqual({kind:"rejected",reason:"empty"});
+  expect(mint).not.toHaveBeenCalled();
+  expect(evaluate).not.toHaveBeenCalled();
+});
+
+it("reopens a hidden .orbp body and shows the same exact output again without rewiring",()=>{
+  const g:BlueprintGraph={version:"1.0",name:"Hidden",description:"",
+    nodes:[{id:"box",kind:"box",position:[4,6],params:{},preview:false}],wires:[]};
+  const loaded=deserializeTomo3DProject(serializeStandaloneBlueprint(g,[]));
+  if(!loaded.ok)throw Error(loaded.error);
+  const reopened=loaded.project.blueprint;
+  expect(reopened).toEqual(g);
+  expect(prepare(reopened,declared,.001)).toMatchObject({ok:true,value:{outputs:[]}});
+  const visible={...reopened,nodes:reopened.nodes.map(n=>({...n,preview:true}))};
+  expect(prepare(visible,declared,.001)).toMatchObject({ok:true,value:{outputs:[{node:"box",port:"geometry"}]}});
+});
+
+function stockGraph(nodes: BlueprintGraph["nodes"], wires: BlueprintGraph["wires"] = []): BlueprintGraph {
+  return {version:"1.0",name:"Terminal visibility",description:"",nodes,wires};
+}
+const stockNode=(id:string,kind:string,preview=true):BlueprintGraph["nodes"][number]=>
+  ({id,kind,position:[0,0],params:{},preview});
+const stockWire=(from_node:string,from_pin:string,to_node:string,to_pin:string)=>
+  ({id:from_node+"-"+to_node,from_node,from_pin,to_node,to_pin});
+const nativePorts=async()=>JSON.stringify({"solid.box":["geometry"],"solid.extrude":["geometry"]});
+
+it("treats a visible Curve used only as the input of a hidden exact Extrude as upstream, not as a visible terminal",async()=>{
+  const graph=stockGraph([stockNode("rectangle","curve.rectangle"),stockNode("prism","solid.extrude",false)],
+    [stockWire("rectangle","curve","prism","curve")]);
+  const evaluate=vi.fn();
+  const run=createExactBlueprintEvaluatorV2({catalog:nativePorts,evaluate});
+  const result=await run(graph);
+  expect(result).toMatchObject({exactBlueprint:{complete:true,pins:[]},meshes:[],curves:[],diagnostics:[]});
+  expect(evaluate).not.toHaveBeenCalled();
+});
+
+it("keeps hidden body receipts empty while the unsupported sources are all explicitly hidden",async()=>{
+  const graph=stockGraph([stockNode("box","solid.box",false),stockNode("array","list.array_2d",false),
+    stockNode("arc","curve.circle",false),stockNode("input","input.float_slider")]);
+  const evaluate=vi.fn();
+  const run=createExactBlueprintEvaluatorV2({catalog:nativePorts,evaluate});
+  const result=await run(graph);
+  expect(result).toMatchObject({exactBlueprint:{complete:true,pins:[]},meshes:[],curves:[],diagnostics:[]});
+  expect(evaluate).not.toHaveBeenCalled();
+});
+
+it("keeps a visible exact Box selectable when unrelated unsupported geometry also exists",()=>{
+  const graph=stockGraph([stockNode("box","solid.box"),stockNode("circle","curve.circle"),
+    stockNode("array","list.array_2d"),stockNode("prism","solid.extrude",false)]);
+  const p=prepare(graph,k=>k==="solid.box"||k==="solid.extrude"?["geometry"]:[],.001,
+    undefined,k=>k==="curve.circle"?["curve"]:k==="list.array_2d"?["list"]:[]);
+  expect(p).toMatchObject({ok:true,value:{outputs:[{node:"box",port:"geometry"}]}});
+});
+
+it("keeps a visible unresolved source wired into an actual output diagnosed after hiding the only exact body",async()=>{
+  const graph=stockGraph([stockNode("box","solid.box",false),stockNode("plugin","gh.unmapped.synthetic"),
+    stockNode("view","output.viewport")],[stockWire("plugin","mesh","view","geometry")]);
+  const evaluate=vi.fn();
+  const run=createExactBlueprintEvaluatorV2({catalog:nativePorts,evaluate});
+  const result=await run(graph);
+  expect(result).toMatchObject({exactBlueprint:{complete:false,pins:[]},meshes:[],curves:[],
+    diagnostics:[{severity:"error",message:expect.stringMatching(/No visible exact Blueprint body outputs/)}]});
+  expect(evaluate).not.toHaveBeenCalled();
+});
+
+it("accounts for every requested output in a partial response without silent drops",()=>{
+  const p=plan();if(!p.ok)throw Error("not planned");
+  const [first,second]=p.value.outputs.map(pin=>({entityId:pin.body,display:1}));
+  const diag={node:p.value.outputs[1].node,port:p.value.outputs[1].port,body:p.value.outputs[1].body,message:"cyclic"};
+  const partial=(views:unknown[],diagnostics:unknown)=>JSON.stringify({ok:true,partial:true,views,diagnostics});
+  expect(readResult(partial([first],[diag]),p.value,project).ok).toBe(true);
+  expect(readResult(partial([first,second],[]),p.value,project).ok).toBe(false);
+  expect(readResult(partial([first],[diag,diag]),p.value,project).ok).toBe(false);
+  expect(readResult(partial([first],[{...diag,body:"foreign"}]),p.value,project).ok).toBe(false);
+  expect(readResult(partial([first],[{...diag,node:"other"}]),p.value,project).ok).toBe(false);
+  expect(readResult(partial([first],[]),p.value,project).ok).toBe(false);
+  expect(readResult(partial([first],undefined),p.value,project).ok).toBe(false);
+  expect(readResult(JSON.stringify({ok:true,views:[first,second]}),p.value,project).ok).toBe(true);
 });

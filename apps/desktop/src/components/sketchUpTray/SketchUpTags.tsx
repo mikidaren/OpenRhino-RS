@@ -1,5 +1,6 @@
+import {readNativeTomoAiInspection,subscribeNativeTomoAiInspection} from "../../app/nativeTomoAiInspectionV2";
 import { Eye, EyeOff, MoreHorizontal, Pencil, Plus, Search } from "lucide-react";
-import { useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import type { RhinoLayerPanelProps } from "../RhinoLayerPanel";
 import "./SketchUpTags.css";
 
@@ -16,6 +17,7 @@ function tagColorHex(color:string) {
 export function SketchUpTags({layers,activeLayer,language,onSelectActiveLayer,onToggleVisible,onToggleLocked,onChangeColor,onAddLayer,
   onDeleteLayer,onSelectLayerObjects,onIsolateLayer}:SketchUpTagsProps) {
   const zh=language==="zh-CN";
+  const review=useSyncExternalStore(subscribeNativeTomoAiInspection,readNativeTomoAiInspection,()=>undefined);
   const [filter,setFilter]=useState(""),[create,setCreate]=useState(false),[name,setName]=useState("");
   const [more,setMore]=useState<string|null>(null);
   const addButton=useRef<HTMLButtonElement>(null);
@@ -54,13 +56,14 @@ export function SketchUpTags({layers,activeLayer,language,onSelectActiveLayer,on
         const id=layer.name,label=display(id),active=id===activeLayer,expanded=more===id;
         const current=zh?`${label}：当前图层`:`${label}: current tag`;
         const activate=zh?`设为当前图层：${label}`:`Make ${label} current`;
-        const visible=layer.visible?(zh?`隐藏 ${label}`:`Hide ${label}`):(zh?`显示 ${label}`:`Show ${label}`);
+        const shown=review?.byName[id]??layer.visible;
+        const visible=shown?(zh?`隐藏 ${label}`:`Hide ${label}`):(zh?`显示 ${label}`:`Show ${label}`);
         const details=zh?`${label}：更多操作`:`More actions for ${label}`;
         const setCurrent=()=>onSelectActiveLayer(id);
         return <li key={id} onContextMenu={e=>{e.preventDefault();setMore(id);e.currentTarget.querySelector<HTMLButtonElement>(".tomo-su-tags__more")?.focus();}}>
           <div className="tomo-su-tags__row" data-current={active?"true":undefined}>
             <button type="button" aria-label={visible} title={visible} onClick={()=>onToggleVisible(id)}>
-              {layer.visible?<Eye size={15}/>:<EyeOff size={15}/>}
+              {shown?<Eye size={15}/>:<EyeOff size={15}/>}
             </button>
             <button type="button" className="tomo-su-tags__name" title={label} onClick={setCurrent} aria-current={active?"true":undefined}>{label}</button>
             <button type="button" className="tomo-su-tags__pencil" aria-label={active?current:activate}

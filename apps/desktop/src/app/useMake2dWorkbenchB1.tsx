@@ -29,7 +29,7 @@ export function createDrawingController(read:()=>Props){
   const graph=()=>{const g=read().documentStore.getKernelReadProjectionV2()?.documentGraph;return g?.status==="ready"?g:undefined;};
   function capture(options:DrawingOptions):DrawingInputs {
     const p=read();
-    const scope=options.explicitIds?{ids:options.explicitIds}:collectDrawingScope(p.exactPicks.get(),p.documentStore.getKernelReadProjectionV2(),[...p.selectedMeshIdsRef.current,...p.selectedCurveIdsRef.current,...(options.extraIds??[])]);
+    const scope=options.explicitIds?{ids:options.explicitIds}:options.wholeDocument?undefined:collectDrawingScope(p.exactPicks.get(),p.documentStore.getKernelReadProjectionV2(),[...p.selectedMeshIdsRef.current,...p.selectedCurveIdsRef.current,...(options.extraIds??[])]);
     const camera=captureDrawingCamera(options.view,p.renderCamera.current);
     if(options.view==="current"&&!camera)throw Error(p.lang==="zh-CN"?"当前没有可读取的模型相机；打开模型视口或选顶视图。":"No current model camera. Open a model viewport or choose Top.");
     const section=options.section===null?undefined:options.section??captureDrawingSection(p.clippingPlaneRef.current,p.clippingSectionsRef.current,p.selectedClippingSectionIdRef.current);
@@ -57,7 +57,7 @@ export function createDrawingController(read:()=>Props){
       }else{
         const {deliverExactExchangeFile}=await import("./exactExchangeV2");
         if(!current())return;
-        // Signature check of the returned SVG/DXF only; no re-projection on the client.
+        // Signature check of the returned SVG/DXF/PDF only; no re-projection on the client.
         const receipt=await deliverExactExchangeFile(result,{format:options.output},p.projectNameRef.current+"-Make2D",current,p.lang);
         if(receipt.ok){
           const zh=p.lang==="zh-CN",verified=receipt.delivery==="savedVerified",s=readDrawingSummary(result);

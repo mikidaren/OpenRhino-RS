@@ -5,6 +5,7 @@ import { leftToolbarCatalogPartB as groups } from "./leftToolbarCatalogPartB";
 
 const items = groups.flatMap(group => group.items);
 const reviewed:Readonly<Record<string,string>>={
+  "subd-creation-2-6":"SubDRevolve","subd-creation-3-4":"ExtractSrf _SubD",
   "solid-creation-1-4":"Sphere _Diameter","surface-creation-2-2":"Plane3Point","surface-creation-2-3":"PlaneVertical","solid-creation-3-5":"ExtrudeCrvSolid",
   "solid-tools-3-4":"MoveFace _ToBoundary","surface-tools-3-2":"Rebuild _Surface",
   "surface-tools-3-5":"ChangeDegree _Surface","surface-tools-5-7":"Zebra",
@@ -37,7 +38,7 @@ describe("Rhino 9 catalog B.8–B.14", () => {
     expect(at("solid-creation-3-5")).toMatchObject({ macro: "ExtrudeCrv _Solid=Yes", availability: true });
     expect(at("solid-tools-3-4")).toMatchObject({ macro: "MoveFace _ToBoundary", availability: true });
     expect(at("surface-tools-5-7")).toMatchObject({ macro: "Zebra / EMap / CurvatureAnalysis", nested: false, availability: true });
-    expect(at("subd-creation-2-6")).toMatchObject({ macro: "Revolve (SubD)", availability: false });
+    expect(at("subd-creation-2-6")).toMatchObject({ macro: "Revolve (SubD)", availability: true });
     expect(at("curve-tools-2-1")).toMatchObject({ nested: true, nestedGroupId: "points-edit" });
     for (const item of items.filter(item => item.macro)) {
       expect(item.command).toBeUndefined();
@@ -69,10 +70,11 @@ describe("Rhino 9 catalog B.8–B.14", () => {
     expect(leftToolbarCommand(at("surface-creation-1-2"))).toBe("PlanarSrf");
     expect(leftToolbarCommand(at("surface-creation-1-4"))).toBe("Loft");
     const greyed = [
-      "curve-tools-2-1", "points-edit-1-1", "surface-tools-1-6",
-      "subd-creation-1-2", "subd-creation-1-3", "subd-creation-3-1",
+      "subd-creation-1-5", "subd-creation-1-6", "subd-creation-2-5",
     ];
-    expect(greyed).toHaveLength(6);
+    expect(greyed).toHaveLength(3);
+    for(const id of ["1-2","1-3","1-4","2-2","2-6","3-1","3-2","3-3","3-4"])expect(leftToolbarCommand(at("subd-creation-"+id))).not.toBeNull();
+    for(const id of ["curve-tools-2-1","points-edit-1-1","surface-tools-1-6"])expect(leftToolbarCommand(at(id))).toBe("PointsOn");
     for (const id of greyed) {
       expect(at(id)?.availability).toBeNull();
       expect(leftToolbarCommand(at(id)!)).toBeNull();

@@ -1,10 +1,12 @@
 import {mapSurface} from "../materials/mapping";
 import {textureById} from "../materials/textures";
 import * as THREE from "three";
-import {meshMarqueeTest} from "./marqueeMesh";
+import {meshMarqueeTest,marqueeProjection} from "./marqueeMesh";
 import {computeMarqueeCurveSelection,marqueeRectFromState,type MarqueeState} from "./marqueeSelect";
+import {NativeOccurrenceBucketV2,canBatchNativeOccurrenceV2,nativeOccurrenceTileV2,nativeOccurrenceBufferBytesV2,NATIVE_OCCURRENCE_BUFFER_BUDGET_V2,type NativeBucketRowV2} from "./nativeOccurrenceBucketsV2";
 import type {PaneRect} from "./osnap";
 import type {DisplayMode} from "../types/blueprint";
+import {applyEmission} from "../materials/emission";
 import {styleExactPresentation,type ExactPresentationRole} from "./exactDisplayModes";
 import {applyEditVeilToMaterial} from "./editIsolationStyle";
 import type {KernelPointCacheV2,KernelCurveRenderCacheV2,KernelDisplayPlacementV2,KernelRenderCacheV2} from "../app/kernelReadProjectionV2";
@@ -13,7 +15,7 @@ type RGBA=readonly [number,number,number,number];
 type Owner=Readonly<{kind:"model"}|{kind:"definition";id:string}>;
 type Row=Readonly<{id:string;owner:Owner;mode:string;layer:string;material:string|null;material_source:string}>;
 type Layer=Readonly<{id:string;visible:boolean;locked:boolean;parent:string|null;material:string|null;color:RGBA}>;
-type Material=Readonly<{id:string;render_material_id?:string|null;diffuse:RGBA;reflectivity?:number;reflection_glossiness?:number;face_bindings?:readonly (readonly [string,string])[];transparency:number}>;
+type Material=Readonly<{id:string;render_material_id?:string|null;diffuse:RGBA;emission?:RGBA;reflectivity?:number;reflection_glossiness?:number;face_bindings?:readonly (readonly [string,string])[];transparency:number}>;
 export type DisplayGraphV2=Readonly<{
   layers:readonly Layer[]; materials:readonly Material[];
   definitions:readonly Readonly<{id:string;members:readonly string[]}>[];
@@ -23,7 +25,8 @@ export type DisplayGraphV2=Readonly<{
 }>;
 type Style=Readonly<{hidden:boolean;locked:boolean;color:RGBA;finish?:Material;transparency:number}>;
 export type ExactNativeBlockHitV2=Readonly<{claimed:true;pick?:Readonly<{instanceId:string;objectId:string}>}>;
-type BlockLeaf=Readonly<{instanceId:string;objectId:string;locked:boolean}>;
+type BlockLeaf=Readonly<{instanceId:string;instancePath:readonly string[];objectId:string;locked:boolean}>;
+const occurrenceKey=(row:BlockLeaf|NativeBucketRowV2)=>JSON.stringify([row.instanceId,row.instancePath,row.objectId]);
 const claim=Object.freeze({claimed:true as const});
 function visible(o:THREE.Object3D):boolean{
   const material=(o as THREE.Mesh).material;
@@ -33,11 +36,11 @@ function onCamera(camera:THREE.Camera,p:THREE.Vector3){
   const z=p.clone().project(camera).z;
   return Number.isFinite(z)&&Math.abs(z)<=1;
 }
-function pickNativeBlockLeaf(leaves:ReadonlyMap<THREE.Object3D,BlockLeaf>,occluders:readonly THREE.Object3D[],
+function pickNativeBlockLeaf(registeredObjects:readonly THREE.Object3D[],resolve:(hit:THREE.Intersection)=>BlockLeaf|undefined,occluders:readonly THREE.Object3D[],
     ray:THREE.Raycaster,camera:THREE.OrthographicCamera|THREE.PerspectiveCamera,
     ordinary:readonly THREE.Object3D[],radius:number):ExactNativeBlockHitV2|undefined {
   if(!Number.isFinite(radius)||radius<0)return;
-  const registered=[...leaves.keys()].filter(visible);
+  const registered=registeredObjects.filter(visible);
   const blockers=[...occluders,...ordinary].filter(visible);
   if(!registered.length)return;
   const prior=ray.params.Line.threshold,priorPoint=ray.params.Points.threshold;ray.params.Points.threshold=radius;
@@ -46,16 +49,16 @@ function pickNativeBlockLeaf(leaves:ReadonlyMap<THREE.Object3D,BlockLeaf>,occlud
     const hits=ray.intersectObjects(registered,false).filter(h=>onCamera(camera,h.point));
     const hit=hits[0];
     if(!hit)return;
-    const leaf=leaves.get(hit.object)!;
-    const sameLeaf=(o:THREE.Object3D)=>{
-      const sibling=leaves.get(o);
+    const leaf=resolve(hit);if(!leaf)return;
+    const sameLeaf=(h:THREE.Intersection)=>{
+      const sibling=resolve(h);
       return sibling?.instanceId===leaf.instanceId&&sibling.objectId===leaf.objectId;
     };
     const epsilon=Math.max(1e-6,hit.distance*1e-7);
     const occluded=(r:THREE.Raycaster,distance:number)=>r.intersectObjects(blockers,false)
-      .some(h=>h.distance<=distance+epsilon&&!sameLeaf(h.object)&&onCamera(camera,h.point));
+      .some(h=>h.distance<=distance+epsilon&&!sameLeaf(h)&&onCamera(camera,h.point));
     if(occluded(ray,hit.distance))return;
-    if(leaf.locked||hits.slice(1).some(h=>h.distance<=hit.distance+epsilon&&!sameLeaf(h.object)))return claim;
+    if(leaf.locked||hits.slice(1).some(h=>h.distance<=hit.distance+epsilon&&!sameLeaf(h)))return claim;
     if(hit.object instanceof THREE.Line){
       // For near-line clicks also inspect visibility at the actual rendered point.
       const p=hit.point.clone().project(camera);
@@ -71,10 +74,11 @@ function pickNativeBlockLeaf(leaves:ReadonlyMap<THREE.Object3D,BlockLeaf>,occlud
 /** A read-only drawing scope: identify the root occurrence, not an editable
  * body derived from its shared definition. Window includes all visible leaves;
  * Crossing includes an occurrence if any of its visible leaves intersects. */
-function drawingMarquee(leaves:ReadonlyMap<THREE.Object3D,BlockLeaf>,area:MarqueeState,
+function drawingMarquee(leaves:ReadonlyMap<THREE.Object3D,BlockLeaf>,buckets:Iterable<NativeOccurrenceBucketV2>,
+    metadata:ReadonlyMap<string,BlockLeaf>,eligibleCounts:ReadonlyMap<string,number>,rootOrder:ReadonlyMap<string,number>,area:MarqueeState,
     camera:THREE.Camera,pane:PaneRect):string[]{
   const rect=marqueeRectFromState(area),test=meshMarqueeTest(camera,pane,rect);
-  const result=new Map<string,boolean>();
+  const result=new Map<string,number>();
   for(const [object,leaf] of leaves){
     if(leaf.locked||!visible(object))continue;
     let hit=false;
@@ -86,12 +90,21 @@ function drawingMarquee(leaves:ReadonlyMap<THREE.Object3D,BlockLeaf>,area:Marque
       const points=Array.from({length:pos.count},(_,i)=>[pos.getX(i),pos.getY(i),pos.getZ(i)] as const);
       hit=computeMarqueeCurveSelection([{id:leaf.instanceId,object,points}],area,camera,pane,new Set()).length>0;
     }
-    const prior=result.get(leaf.instanceId);
-    result.set(leaf.instanceId,prior===undefined?hit:rect.windowSelect?prior&&hit:prior||hit);
+    if(hit)result.set(leaf.instanceId,(result.get(leaf.instanceId)??0)+1);
   }
-  return [...result].filter(([,hit])=>hit).map(([id])=>id);
+  const projection=marqueeProjection(camera,pane,rect);
+  if(projection)for(const bucket of buckets){
+    if(!visible(bucket.mesh))continue;
+    const frustum=new THREE.Frustum().setFromProjectionMatrix(projection.clone().multiply(bucket.mesh.matrixWorld));
+    for(const row of bucket.marquee(frustum,(object,r)=>{
+      const leaf=metadata.get(occurrenceKey(r));
+      return !!leaf&&!leaf.locked&&test({id:r.instanceId,object,box:bucket.geometry.boundingBox!});
+    }))result.set(row.instanceId,(result.get(row.instanceId)??0)+1);
+  }
+  return [...result].filter(([id,hits])=>!rect.windowSelect||hits===eligibleCounts.get(id))
+    .map(([id])=>id).sort((a,b)=>(rootOrder.get(a)??0)-(rootOrder.get(b)??0));
 }
-const defaultColor:RGBA=[187,199,218,0],budget=4096;
+const defaultColor:RGBA=[187,199,218,0],leafBudget=32768,stepBudget=262144;
 const axis=(v:{x:number;y:number;z:number})=>new THREE.Vector3(v.x,v.y,v.z);
 function placement(p:KernelDisplayPlacementV2){
   return new THREE.Matrix4().makeBasis(axis(p.x_axis),axis(p.y_axis),axis(p.normal)).setPosition(axis(p.origin));
@@ -102,31 +115,28 @@ function position(rows:KernelRenderCacheV2["positions"]){
 
 /** Only Three caches. The already validated Rust graph remains the owner of
  * each reference; a definition is not inserted into the root pick registry. */
-export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshStandardMaterial,wire:THREE.LineBasicMaterial,initialMode:DisplayMode="shaded",visibility?:import("../scenes/model").Visibility){
+export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshStandardMaterial,wire:THREE.LineBasicMaterial,initialMode:DisplayMode="shaded",visibility?:import("../scenes/model").Visibility,batchInstances=true){
   const root=new THREE.Group(),occluders:THREE.Mesh[]=[];
   const leaves=new Map<THREE.Object3D,BlockLeaf>();
-  const instanceRoots=new Map<string,THREE.Group>();
-  const instanceDrawables=new Map<string,{object:THREE.Mesh|THREE.Line|THREE.LineSegments|THREE.Points;resting:THREE.Material}[]>();
-  const dynamicMaterials=new Map<THREE.Object3D,THREE.Material>();
+  const variants=new Map<THREE.Material,Map<string,THREE.Material>>();
   let selectedInstances:ReadonlySet<string>=new Set();
   let isolatedInstances:ReadonlySet<string>|undefined;
   root.name="Exact native block instances";
-  const layers=new Map(graph.layers.map(x=>[x.id,x])),materials=new Map(graph.materials.map(x=>[x.id,x]));
-  const defs=new Map(graph.definitions.map(x=>[x.id,x])),objects=new Map(graph.objects.map(x=>[x.id,x]));
-  const instances=new Map(graph.instances.map(x=>[x.id,x])),views=new Map(graph.definitionViews.map(x=>[x.objectId,x.cache]));
-  const owners=new Map(graph.objects.filter(x=>x.owner.kind==="model").map(x=>[x.entityId,x]));
+  let layers=new Map<string,Layer>(),materials=new Map<string,Material>();
+  let defs=new Map<string,DisplayGraphV2["definitions"][number]>(),objects=new Map<string,DisplayGraphV2["objects"][number]>();
+  let instances=new Map<string,DisplayGraphV2["instances"][number]>(),views=new Map<string,DisplayGraphV2["definitionViews"][number]["cache"]>();
+  let owners=new Map<string,DisplayGraphV2["objects"][number]>();
   const painted=new Map<string,Map<string,Material>>();
-  for(const m of graph.materials)for(const [object,face] of m.face_bindings??[]){
-    const overrides=painted.get(object)??new Map<string,Material>();
-    overrides.set(face,m);
-    painted.set(object,overrides);
-  }
   const usedGeometry=new Set<THREE.BufferGeometry>(),usedMaterial=new Set<THREE.Material>();
   const roles=new Map<THREE.Material,{kind:ExactPresentationRole;opacity:number}>();
-  let mode=initialMode;
-  const surfaces=new Map<string,THREE.MeshStandardMaterial>(),wires=new Map<string,THREE.LineBasicMaterial>();
-  const reusable=new Map<string,{fill?:THREE.BufferGeometry;lines:THREE.BufferGeometry;placement:THREE.Matrix4;chain:boolean;point?:boolean}>();
-  let count=0,complete=true;
+  let mode=initialMode,planes:THREE.Plane[]=[];
+  const surfaces=new Map<string,THREE.MeshStandardMaterial>(),wires=new Map<string,THREE.LineBasicMaterial>(),points=new Map<string,THREE.PointsMaterial>();
+  type Asset={cache:DisplayGraphV2["definitionViews"][number]["cache"];fill?:THREE.BufferGeometry;lines:THREE.BufferGeometry;placement:THREE.Matrix4;chain:boolean;point?:boolean};
+  const reusable=new Map<string,Asset>(),retired=new Set<Asset>();
+  const buckets=new Map<string,NativeOccurrenceBucketV2>(),bucketByMesh=new Map<THREE.Object3D,NativeOccurrenceBucketV2>();
+  type Fallback={object:THREE.Group;pick:THREE.Object3D;asset:Asset;surface?:THREE.MeshStandardMaterial;wire:THREE.Material};
+  const fallback=new Map<string,Fallback>(),fallbackRoots=new Map<string,THREE.Group>(),metadata=new Map<string,BlockLeaf>(),eligibleCounts=new Map<string,number>(),rootOrder=new Map<string,number>();
+  let complete=true,appearanceSignature="";
   function style(row:Row,parent?:Style):Style{
     const layer=layers.get(row.layer);
     let hidden=!(visibility?.objects?.[row.id]??(row.mode!=="hidden"))||!!parent?.hidden,locked=row.mode==="locked"||!!parent?.locked;
@@ -140,7 +150,7 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
     return {hidden,locked,color,finish:material,transparency:Math.max(0,Math.min(1,material?.transparency??color[3]/255))};
   }
   function material(s:Style,fill:boolean,curve=false){
-    const {color:[r,g,b],transparency}=s,key=[r,g,b,transparency,curve,s.finish?.id].join(",");
+    const {color:[r,g,b],transparency}=s,key=JSON.stringify([r,g,b,transparency,curve,s.finish]);
     const color=new THREE.Color().setRGB(r/255,g/255,b/255,THREE.SRGBColorSpace);
     if(fill){
       let mat=surfaces.get(key);if(mat)return mat;
@@ -149,26 +159,32 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
         mat.metalness=THREE.MathUtils.clamp(s.finish.reflectivity??0,0,1);
         mat.roughness=THREE.MathUtils.clamp(1-(s.finish.reflection_glossiness??.25),.04,1);
         mat.userData.authoredFinish=true;
+        applyEmission(mat,s.finish);
         const tile=textureById(s.finish.render_material_id);
         if(tile)mapSurface(mat,tile);
       }
       roles.set(mat,{kind:"surface",opacity:1-transparency});
       styleExactPresentation(mat,mode,"surface",1-transparency);
-      surfaces.set(key,mat);usedMaterial.add(mat);return mat;
+      mat.clippingPlanes=planes;surfaces.set(key,mat);usedMaterial.add(mat);return mat;
     }
     let mat=wires.get(key);if(mat)return mat;
-    mat=wire.clone();mat.color=color;
+    // Default layer strokes must contrast with their own shaded fill.
+    // Keep authored finishes and explicit layer colours intact.
+    const neutral=!s.finish&&((r===184&&g===196&&b===215)||(r===187&&g===199&&b===218));
+    mat=wire.clone();mat.color=neutral?new THREE.Color(curve?0x006e85:0x283a50):color;
     roles.set(mat,{kind:curve?"curve":"edge",opacity:1-transparency});
     styleExactPresentation(mat,mode,curve?"curve":"edge",1-transparency);
-    wires.set(key,mat);usedMaterial.add(mat);return mat;
+    mat.clippingPlanes=planes;wires.set(key,mat);usedMaterial.add(mat);return mat;
   }
   function asset(id:string){
-    const prior=reusable.get(id);if(prior)return prior;
     const v=views.get(id);if(!v)return;
+    const prior=reusable.get(id);
+    if(prior&&(prior.cache===v||JSON.stringify(prior.cache)===JSON.stringify(v))){prior.cache=v;return prior;}
+    if(prior)retired.add(prior);
     if("point" in v){
       const lines=new THREE.BufferGeometry().setAttribute("position",position([[0,0,0]]));
       usedGeometry.add(lines);
-      const found={lines,placement:new THREE.Matrix4().makeTranslation(v.point.x,v.point.y,v.point.z),chain:false,point:true,fill:undefined};
+      const found={cache:v,lines,placement:new THREE.Matrix4().makeTranslation(v.point.x,v.point.y,v.point.z),chain:false,point:true,fill:undefined};
       reusable.set(id,found);return found;
     }
     const chain="entityId" in v;
@@ -176,90 +192,206 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
     const fill=chain?undefined:new THREE.BufferGeometry()
       .setAttribute("position",position(v.positions)).setAttribute("normal",position(v.normals)).setIndex([...v.indices]);
     usedGeometry.add(lines);if(fill)usedGeometry.add(fill);
-    const found={fill,lines,placement:placement(v.placement),chain,point:false};reusable.set(id,found);return found;
+    const found={cache:v,fill,lines,placement:placement(v.placement),chain,point:false};reusable.set(id,found);return found;
   }
-  function instance(holder:THREE.Group,item:DisplayGraphV2["instances"][number],parent?:Style,depth=0,rootId=item.id){
-    if(++count>budget||depth>32){complete=false;return;}
-    const inherited=style(item,parent);if(inherited.hidden)return;
-    const def=defs.get(item.definition);if(!def){complete=false;return;}
-    const body=new THREE.Group();body.name="Native block "+item.id;body.matrixAutoUpdate=false;
-    if(depth===0)instanceRoots.set(item.id,body);
-    const trackDrawable=(object:THREE.Mesh|THREE.Line|THREE.LineSegments|THREE.Points,resting:THREE.Material)=>{
-      let list=instanceDrawables.get(rootId);
-      if(!list){list=[];instanceDrawables.set(rootId,list);}
-      list.push({object,resting});
-    };
-    const t=item.metre_transform;
-    body.matrix.set(t[0][0],t[0][1],t[0][2],t[0][3],t[1][0],t[1][1],t[1][2],t[1][3],
-      t[2][0],t[2][1],t[2][2],t[2][3],0,0,0,1);
-    holder.add(body);
-    for(const id of def.members){
-      const child=instances.get(id);if(child){instance(body,child,inherited,depth+1,rootId);continue;}
-      if(++count>budget){complete=false;return;}
-      const member=objects.get(id);if(!member){complete=false;continue;}
-      const appearance=style(member,inherited);if(appearance.hidden)continue;
-      const geo=asset(id);if(!geo){complete=false;continue;}
-      const local=new THREE.Group();local.matrixAutoUpdate=false;local.matrix.copy(geo.placement);body.add(local);
-      const leaf={instanceId:rootId,objectId:id,locked:appearance.locked};
-      if(geo.point){
-        const base=material(appearance,false,true);
-        const mat=new THREE.PointsMaterial({color:base.color,opacity:base.opacity,transparent:base.transparent,size:6,sizeAttenuation:false});
-        usedMaterial.add(mat);
-        const glyph=new THREE.Points(geo.lines,mat);local.add(glyph);leaves.set(glyph,leaf);trackDrawable(glyph,mat);continue;
-      }
-      if(geo.fill){
-        const fillMat=material(appearance,true);
-        const mesh=new THREE.Mesh(geo.fill,fillMat);local.add(mesh);occluders.push(mesh);
-        leaves.set(mesh,leaf);trackDrawable(mesh,fillMat);
-      }
-      const lineMat=geo.chain?material(appearance,false,true):material(appearance,false);
-      const line=geo.chain?new THREE.Line(geo.lines,lineMat):new THREE.LineSegments(geo.lines,lineMat);
-      local.add(line);trackDrawable(line,lineMat);
-      if(geo.chain)leaves.set(line,leaf);
+  function instanceMaterial<T extends THREE.Material>(base:T,id:string):T{
+    const dim=isolatedInstances&&!isolatedInstances.has(id);
+    if(!dim&&!selectedInstances.has(id))return base;
+    let styles=variants.get(base);
+    if(!styles){styles=new Map();variants.set(base,styles);}
+    const key=dim?"dim":"selected";
+    const previous=styles.get(key);
+    if(previous)return previous as T;
+    const mat=base.clone();
+    mat.clippingPlanes=planes;
+    if(dim)applyEditVeilToMaterial(mat,!(mat instanceof THREE.MeshStandardMaterial));
+    else if(mat instanceof THREE.MeshStandardMaterial){
+      mat.color.setHex(0xffd43b);mat.emissive.setHex(0x4d3b00);mat.emissiveIntensity=.55;
+    }else if("color" in mat&&mat.color instanceof THREE.Color)mat.color.setHex(0xffd43b);
+    styles.set(key,mat);usedMaterial.add(mat);
+    return mat;
+  }
+  function sameIds(a?:ReadonlySet<string>,b?:ReadonlySet<string>){
+    return a===b||!!a&&!!b&&a.size===b.size&&[...a].every(id=>b.has(id));
+  }
+  type Desired={leaf:BlockLeaf;geo:Asset;transform:THREE.Matrix4;relative:THREE.Matrix4;surface?:THREE.MeshStandardMaterial;wire:THREE.Material};
+  const snapRows:Pick<Desired,"leaf"|"transform">[]=[];
+  function refresh(next:DisplayGraphV2,nextVisibility?:import("../scenes/model").Visibility){
+    let appearanceChanged=false;
+    if(!appearanceSignature||next!==graph){
+      const signature=JSON.stringify([next.materials,next.layers.map(r=>[r.id,r.color,r.material]),
+        next.objects.map(r=>[r.id,r.layer,r.material,r.material_source]),
+        next.instances.map(r=>[r.id,r.layer,r.material,r.material_source])]);
+      appearanceChanged=signature!==appearanceSignature;appearanceSignature=signature;
     }
-  }
-  const refreshInstanceVisuals=()=>{
-    for(const [obj,mat] of dynamicMaterials){mat.dispose();usedMaterial.delete(mat);void obj;}
-    dynamicMaterials.clear();
-    for(const [id,drawables] of instanceDrawables){
-      const isSelected=selectedInstances.has(id);
-      const isDimmed=isolatedInstances!==undefined&&!isolatedInstances.has(id);
-      for(const {object,resting} of drawables){
-        if(!isSelected&&!isDimmed){object.material=resting;continue;}
-        const clone=resting.clone();
-        clone.clippingPlanes=resting.clippingPlanes;
-        if(isDimmed){
-          applyEditVeilToMaterial(clone,object instanceof THREE.Line||object instanceof THREE.LineSegments||object instanceof THREE.Points);
-        }else if(isSelected){
-          if(clone instanceof THREE.MeshStandardMaterial){
-            clone.color.setHex(0xffd43b);
-            clone.emissive.setHex(0x4d3b00);
-            clone.emissiveIntensity=0.55;
-          }else if("color" in clone&&clone.color instanceof THREE.Color){
-            clone.color.setHex(0xffd43b);
-          }
-          clone.needsUpdate=true;
+    graph=next;visibility=nextVisibility;
+    layers=new Map(graph.layers.map(x=>[x.id,x]));materials=new Map(graph.materials.map(x=>[x.id,x]));
+    defs=new Map(graph.definitions.map(x=>[x.id,x]));objects=new Map(graph.objects.map(x=>[x.id,x]));
+    instances=new Map(graph.instances.map(x=>[x.id,x]));views=new Map(graph.definitionViews.map(x=>[x.objectId,x.cache]));
+    owners=new Map(graph.objects.filter(x=>x.owner.kind==="model").map(x=>[x.entityId,x]));
+    painted.clear();for(const m of graph.materials)for(const [object,face] of m.face_bindings??[]){
+      const overrides=painted.get(object)??new Map<string,Material>();overrides.set(face,m);painted.set(object,overrides);
+    }
+    for(const [id,asset] of reusable)if(!views.has(id)){retired.add(asset);reusable.delete(id);}
+    let count=0,steps=0;complete=true;
+    const desired:Desired[]=[],rootTransforms=new Map<string,THREE.Matrix4>();
+    rootOrder.clear();
+    function instance(item:DisplayGraphV2["instances"][number],parentTransform:THREE.Matrix4,parentRelative:THREE.Matrix4,path:string[],parent?:Style){
+      if(++steps>stepBudget||path.length>=64||path.includes(item.id)){complete=false;return;}
+      const inherited=style(item,parent);if(inherited.hidden)return;
+      const def=defs.get(item.definition);if(!def){complete=false;return;}
+      const t=item.metre_transform,local=new THREE.Matrix4().set(
+        t[0][0],t[0][1],t[0][2],t[0][3],t[1][0],t[1][1],t[1][2],t[1][3],
+        t[2][0],t[2][1],t[2][2],t[2][3],0,0,0,1);
+      const transform=parentTransform.clone().multiply(local),relative=path.length?parentRelative.clone().multiply(local):new THREE.Matrix4();
+      const nextPath=[...path,item.id];
+      if(!path.length)rootTransforms.set(item.id,transform);
+      for(const id of def.members){
+        if(!complete)return;
+        const child=instances.get(id);if(child){instance(child,transform,relative,nextPath,inherited);continue;}
+        if(++count>leafBudget||++steps>stepBudget){complete=false;return;}
+        const member=objects.get(id);if(!member){complete=false;return;}
+        const appearance=style(member,inherited);if(appearance.hidden)continue;
+        const geo=asset(id);if(!geo){complete=false;return;}
+        const leaf={instanceId:nextPath[0],instancePath:nextPath,objectId:id,locked:appearance.locked};
+        let materialWire:THREE.Material=material(appearance,false,geo.chain||geo.point);
+        if(geo.point){
+          const base=materialWire as THREE.LineBasicMaterial;
+          let mat=points.get(base.uuid);
+          if(!mat){mat=new THREE.PointsMaterial({color:base.color,size:6,sizeAttenuation:false});points.set(base.uuid,mat);usedMaterial.add(mat);}
+          mat.opacity=base.opacity;mat.transparent=base.transparent;mat.clippingPlanes=planes;materialWire=mat;
         }
-        object.material=clone;
-        dynamicMaterials.set(object,clone);
-        usedMaterial.add(clone);
+        desired.push({leaf,geo,transform:transform.clone().multiply(geo.placement),relative:relative.clone().multiply(geo.placement),
+          surface:geo.fill?instanceMaterial(material(appearance,true) as THREE.MeshStandardMaterial,leaf.instanceId):undefined,wire:instanceMaterial(materialWire,leaf.instanceId)});
       }
     }
+    for(const item of graph.instances)if(item.owner.kind==="model"){
+      rootOrder.set(item.id,rootOrder.size);instance(item,new THREE.Matrix4(),new THREE.Matrix4(),[]);
+      if(!complete)break;
+    }
+    // Never expose a partial expanded drawing as editable selection authority.
+    if(!complete)desired.length=0;
+    const batchRows=new Map<string,{items:Desired[];rows:NativeBucketRowV2[];anchor:THREE.Vector3}>();
+    const fallbackRows=new Map<string,Desired>();
+    snapRows.length=0;metadata.clear();eligibleCounts.clear();
+    for(const row of desired){
+      const id=occurrenceKey(row.leaf);metadata.set(id,row.leaf);
+      snapRows.push({leaf:row.leaf,transform:row.transform});
+      if(!row.leaf.locked)eligibleCounts.set(row.leaf.instanceId,(eligibleCounts.get(row.leaf.instanceId)??0)+1);
+      const anchor=nativeOccurrenceTileV2(row.transform);
+      if(batchInstances&&!selectedInstances.has(row.leaf.instanceId)&&!isolatedInstances?.has(row.leaf.instanceId)&&row.geo.fill&&row.surface&&row.geo.lines.getAttribute("position").count&&canBatchNativeOccurrenceV2(row.transform,row.surface,row.wire,anchor)){
+        const k=[row.geo.fill.uuid,row.surface.uuid,row.wire.uuid,...anchor.toArray()].join(",");
+        let group=batchRows.get(k);if(!group){group={items:[],rows:[],anchor};batchRows.set(k,group);}
+        group.items.push(row);group.rows.push({...row.leaf,transform:row.transform});
+      }else fallbackRows.set(id,row);
+    }
+    // Edge expansion is only a rendering optimization. Complex repeated
+    // prototypes reuse their existing shared geometry if the actual rounded
+    // expansion allocation would exhaust the scene's presentation budget.
+    let availableBytes=NATIVE_OCCURRENCE_BUFFER_BUDGET_V2;
+    for(const [k,group] of batchRows){
+      const existing=buckets.get(k),bytes=nativeOccurrenceBufferBytesV2(group.rows.length,group.items[0].geo.lines.getAttribute("position").count,existing?.capacity);
+      if((group.rows.length<4&&!existing)||bytes>availableBytes){
+        for(const row of group.items)fallbackRows.set(occurrenceKey(row.leaf),row);
+        batchRows.delete(k);
+      }else availableBytes-=bytes;
+    }
+    const validAssets=new Set([...reusable.values()].map(asset=>asset.fill));
+    for(const [k,bucket] of buckets)if(!batchRows.has(k)){
+      if(!appearanceChanged&&validAssets.has(bucket.geometry)&&bucket.allocatedBytes<=availableBytes&&canBatchNativeOccurrenceV2(new THREE.Matrix4(),bucket.surface,bucket.wire)){
+        availableBytes-=bucket.allocatedBytes;
+        if(bucket.mesh.count)bucket.clear();
+      }else{bucket.dispose();buckets.delete(k);}
+    }
+    bucketByMesh.clear();occluders.length=0;
+    for(const [k,{items,rows,anchor}] of batchRows){
+      let bucket=buckets.get(k);
+      if(!bucket){
+        const first=items[0];bucket=new NativeOccurrenceBucketV2(first.geo.fill!,first.geo.lines,first.surface!,first.wire,rows,anchor);
+        buckets.set(k,bucket);root.add(bucket.root);
+      }else if(bucket.mesh.count===0)bucket.refill(rows);
+      else{
+        const nextIds=new Set(rows.map(occurrenceKey));
+        for(let slot=bucket.mesh.count-1;slot>=0;slot--){const row=bucket.identityAt(slot)!;if(!nextIds.has(occurrenceKey(row)))bucket.remove(row);}
+        for(const row of rows)bucket.upsert(row);
+      }
+      bucketByMesh.set(bucket.mesh,bucket);occluders.push(bucket.mesh);
+    }
+    for(const [id,old] of fallback)if(!fallbackRows.has(id)){old.object.removeFromParent();fallback.delete(id);}
+    leaves.clear();
+    const activeRoots=new Set<string>();
+    for(const [id,row] of fallbackRows){
+      const rootId=row.leaf.instanceId,rootTransform=rootTransforms.get(rootId)!;
+      let holder=fallbackRoots.get(rootId);
+      if(!holder){
+        holder=new THREE.Group();holder.name="Native block "+rootId;holder.matrixAutoUpdate=false;
+        fallbackRoots.set(rootId,holder);root.add(holder);
+      }
+      holder.matrix.copy(rootTransform);holder.matrixWorldNeedsUpdate=true;activeRoots.add(rootId);
+      let old=fallback.get(id);
+      if(!old||old.asset!==row.geo||old.surface!==row.surface||old.wire!==row.wire){
+        old?.object.removeFromParent();
+        const object=new THREE.Group();object.matrixAutoUpdate=false;
+        let pick:THREE.Object3D;
+        if(row.geo.point){pick=new THREE.Points(row.geo.lines,row.wire as THREE.PointsMaterial);object.add(pick);}
+        else{
+          const line=row.geo.chain?new THREE.Line(row.geo.lines,row.wire):new THREE.LineSegments(row.geo.lines,row.wire);
+          if(row.geo.fill&&row.surface){pick=new THREE.Mesh(row.geo.fill,row.surface);object.add(pick,line);}
+          else{pick=line;object.add(line);}
+        }
+        old={object,pick,asset:row.geo,surface:row.surface,wire:row.wire};fallback.set(id,old);holder.add(object);
+      }
+      old.object.matrix.copy(row.relative);
+      old.object.matrixWorldNeedsUpdate=true;
+      leaves.set(old.pick,row.leaf);if(old.pick instanceof THREE.Mesh)occluders.push(old.pick);
+    }
+    for(const [id,holder] of fallbackRoots)if(!activeRoots.has(id)){holder.removeFromParent();fallbackRoots.delete(id);}
+    for(const geo of retired){geo.fill?.dispose();geo.lines.dispose();if(geo.fill)usedGeometry.delete(geo.fill);usedGeometry.delete(geo.lines);}
+    retired.clear();root.updateWorldMatrix(true,true);
+  }
+  // Use the displayed occurrence path, including nested placements and
+  // visibility. Keep the kernel's double precision vertices and edge IDs.
+  function pencilSnaps(instanceId:string){
+    const caches:KernelRenderCacheV2[]=[],curveCaches:KernelCurveRenderCacheV2[]=[],pointCaches:KernelPointCacheV2[]=[];
+    root.updateWorldMatrix(true,false);
+    for(const {leaf,transform} of snapRows){
+      if(leaf.instanceId!==instanceId)continue;
+      const cache=views.get(leaf.objectId)!;
+      const world=root.matrixWorld.clone().multiply(transform);
+      const column=(i:number)=>new THREE.Vector3().setFromMatrixColumn(world,i);
+      const placement={origin:column(3),x_axis:column(0),y_axis:column(1),normal:column(2)};
+      if("point" in cache)pointCaches.push({...cache,point:placement.origin});
+      else if("bodyId" in cache)caches.push({...cache,placement});
+      else curveCaches.push({...cache,placement});
+    }
+    return {caches,curveCaches,pointCaches};
+  }
+  refresh(graph,visibility);
+  const hitLeaf=(hit:THREE.Intersection)=>{
+    const bucket=bucketByMesh.get(hit.object);
+    if(bucket&&hit.instanceId!==undefined){const row=bucket.identityAt(hit.instanceId);return row&&metadata.get(occurrenceKey(row));}
+    return leaves.get(hit.object);
   };
-  for(const item of graph.instances)if(item.owner.kind==="model")instance(root,item);
-  return {root,occluders,complete,
-    instanceGroup:(id:string)=>instanceRoots.get(id),
+  return {root,occluders,get complete(){return complete;},sync:refresh,pencilSnaps,
+    instanceGroup:(id:string)=>fallbackRoots.get(id),
+    instanceVisible:(id:string)=>eligibleCounts.has(id)&&root.visible,
     instanceBounds:(id:string)=>{
-      const g=instanceRoots.get(id);if(!g)return null;
-      g.updateWorldMatrix(true,true);
-      const box=new THREE.Box3().setFromObject(g);
+      const holder=fallbackRoots.get(id);if(!holder)return null;
+      holder.updateWorldMatrix(true,true);
+      const box=new THREE.Box3().setFromObject(holder);
       return box.isEmpty()?null:box;
     },
-    setSelectedInstances:(ids:ReadonlySet<string>)=>{selectedInstances=ids;refreshInstanceVisuals();},
-    setIsolation:(activeIds?:ReadonlySet<string>)=>{isolatedInstances=activeIds;refreshInstanceVisuals();},
-    drawingMarquee:(area:MarqueeState,camera:THREE.Camera,pane:PaneRect)=>drawingMarquee(leaves,area,camera,pane),
+    setSelectedInstances:(ids:ReadonlySet<string>)=>{
+      if(sameIds(ids,selectedInstances))return;
+      selectedInstances=ids;refresh(graph,visibility);
+    },
+    setIsolation:(ids?:ReadonlySet<string>)=>{
+      if(sameIds(ids,isolatedInstances))return;
+      isolatedInstances=ids;refresh(graph,visibility);
+    },
+    drawingMarquee:(area:MarqueeState,camera:THREE.Camera,pane:PaneRect)=>drawingMarquee(leaves,buckets.values(),metadata,eligibleCounts,rootOrder,area,camera,pane),
     pickInstance:(ray:THREE.Raycaster,camera:THREE.OrthographicCamera|THREE.PerspectiveCamera,
-      ordinary:readonly THREE.Object3D[],radius:number)=>pickNativeBlockLeaf(leaves,occluders,ray,camera,ordinary,radius),
+      ordinary:readonly THREE.Object3D[],radius:number)=>pickNativeBlockLeaf([...leaves.keys(),...bucketByMesh.keys()],hitLeaf,occluders,ray,camera,ordinary,radius),
     bindFaces:(mesh:THREE.Mesh,cache:KernelRenderCacheV2,base:THREE.Material)=>{
       const overrides=painted.get(owners.get(cache.bodyId)?.id??"");
       if(!overrides?.size)return;
@@ -280,14 +412,31 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
     },
     modelStyle:(entityId:string)=>{const row=owners.get(entityId);return row?style(row):undefined;},
     material,
+    /** Ordinary resident materials are passed after KernelReadDisplay has
+     * rebound the authoritative rows. Retire only truly unused styles. */
+    pruneMaterials:(ordinary:readonly THREE.Material[])=>{
+      const active=new Set(ordinary);
+      for(const row of fallback.values()){if(row.surface)active.add(row.surface);active.add(row.wire);}
+      for(const bucket of buckets.values()){active.add(bucket.surface);active.add(bucket.wire);}
+      const pointBase=new Set<string>();
+      for(const [key,mat] of points)if(active.has(mat))pointBase.add(key);
+      for(const mat of wires.values())if(pointBase.has(mat.uuid))active.add(mat);
+      for(const [key,mat] of points)if(!active.has(mat))points.delete(key);
+      for(const [key,mat] of surfaces)if(!active.has(mat))surfaces.delete(key);
+      for(const [key,mat] of wires)if(!active.has(mat))wires.delete(key);
+      for(const mat of usedMaterial)if(!active.has(mat)){mat.dispose();usedMaterial.delete(mat);roles.delete(mat);}
+    },
     setMode:(next:DisplayMode)=>{
-      mode=next;
+      if(mode===next)return;mode=next;
+      for(const styles of variants.values())for(const mat of styles.values()){usedMaterial.delete(mat);mat.dispose();}
+      variants.clear();
       for(const [mat,{kind,opacity}] of roles){
         if(mat instanceof THREE.MeshStandardMaterial&&!mat.userData.authoredFinish)mat.roughness=next==="rendered"?.42:.75;
         styleExactPresentation(mat,mode,kind,opacity);
       }
+      refresh(graph,visibility);
     },
-    setClipping:(planes:THREE.Plane[])=>{for(const mat of usedMaterial){mat.clippingPlanes=planes;mat.needsUpdate=true;}},
-    dispose:()=>{root.removeFromParent();leaves.clear();instanceRoots.clear();instanceDrawables.clear();for(const m of dynamicMaterials.values())m.dispose();dynamicMaterials.clear();for(const g of usedGeometry)g.dispose();for(const m of usedMaterial)m.dispose();},
+    setClipping:(next:THREE.Plane[])=>{planes=next;for(const mat of usedMaterial){mat.clippingPlanes=planes;mat.needsUpdate=true;}},
+    dispose:()=>{root.removeFromParent();leaves.clear();fallbackRoots.clear();for(const bucket of buckets.values())bucket.dispose();buckets.clear();for(const g of usedGeometry)g.dispose();for(const m of usedMaterial)m.dispose();},
   };
 }

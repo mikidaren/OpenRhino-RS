@@ -15,21 +15,26 @@ export function exactGripPreviewColorsV2(mode:"offset"|"pull"|"edge"|undefined,d
 export function mountExactGripPreview(scene:THREE.Scene|null,display:KernelReadDisplay|null,
     view:KernelReadProjectionV2|undefined,overlay:(GripOverlayV2&{mode?:"offset"|"pull"|"edge";distance?:number})|undefined,invalidate:()=>void){
   if(!scene||!overlay||!view)return;
-  const mask=display?.maskV2(view,overlay.cache.bodyId);
-  if(!mask)return;
+  const caches=[overlay.cache,...(overlay.linked??[])];
+  const masks=caches.flatMap(c=>display?.maskV2(view,c.bodyId)??[]);
+  if(masks.length!==caches.length)return;
   const colors=exactGripPreviewColorsV2(overlay.mode,overlay.distance);
   const surface=new THREE.MeshStandardMaterial({color:colors.surface,transparent:true,opacity:0.68,depthWrite:false,
     polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
   const wire=new THREE.LineBasicMaterial({color:colors.wire});
-  const resident=buildKernelViewportResidentV2(overlay.cache,surface,wire);
-  if(!resident){surface.dispose();wire.dispose();return;}
-  scene.add(resident.root);
-  mask.hide();
-  resident.surface.onAfterRender=(renderer)=>{
+  const residents=caches.flatMap(c=>buildKernelViewportResidentV2(c,surface,wire)??[]);
+  const remove=()=>{for(const r of residents)r.dispose();surface.dispose();wire.dispose();};
+  if(residents.length!==caches.length){remove();return;}
+  for(const mask of masks)mask.hide();
+  for(const resident of residents)scene.add(resident.root);
+  // All linked bodies share this frame. A peer outside the frustum does
+  // not receive onAfterRender, so acknowledge on the picked surface.
+  const active=residents[0]!.surface;
+  active.onAfterRender=(renderer)=>{
     if(renderer.getRenderTarget())return;
-    resident.surface.onAfterRender=()=>{};
+    active.onAfterRender=()=>{};
     queueMicrotask(overlay.rendered);
   };
   invalidate();
-  return ()=>{resident.dispose();surface.dispose();wire.dispose();mask.restore();invalidate();};
+  return ()=>{remove();for(const mask of masks)mask.restore();invalidate();};
 }

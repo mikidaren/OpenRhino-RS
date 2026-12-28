@@ -106,10 +106,17 @@ fn staged_define_insert_linked_edit_reflection_and_atomic_refusal() {
     .unwrap();
     assert_eq!(d.removed, vec![e("stock")]);
     assert!(d.added.is_empty());
+    let DocumentGeometryV2::DefinitionEntity { entity } = &g.objects[0].geometry else {
+        panic!("expected embedded definition geometry");
+    };
+    assert!(std::ptr::eq(
+        entity.body().unwrap(),
+        s.body(&e("stock")).unwrap()
+    ));
     assert_eq!(
         g.objects[0].geometry,
         DocumentGeometryV2::DefinitionEntity {
-            entity: original.clone()
+            entity: original.clone().into()
         }
     );
     assert_eq!(before, s.export_checkpoint_json().unwrap());
@@ -200,7 +207,7 @@ fn staged_define_insert_linked_edit_reflection_and_atomic_refusal() {
     assert_eq!(
         g.objects[0].geometry,
         DocumentGeometryV2::DefinitionEntity {
-            entity: replacement
+            entity: replacement.into()
         }
     );
     let b = d.added[0].1.body().unwrap();
@@ -338,7 +345,7 @@ fn station_graph(sentinel: [f64; 2], locked: bool) -> DocumentGraphV2 {
                 material: None,
                 material_source: DocumentMaterialSourceV2::Layer,
                 geometry: DocumentGeometryV2::DefinitionEntity {
-                    entity: repeat_box(&format!("rep-{i}"), x, y),
+                    entity: repeat_box(&format!("rep-{i}"), x, y).into(),
                 },
             }
         })
@@ -369,6 +376,45 @@ fn station_edit(
         }),
     }
 }
+#[test]
+fn definition_brep_shares_unchanged_geometry_across_history() {
+    use crate::brep::v2::{command::KernelCommandV2, types::BrepBodyV2};
+
+    fn body(graph: &DocumentGraphV2, index: usize) -> &BrepBodyV2 {
+        let DocumentGeometryV2::DefinitionEntity { entity } = &graph.objects[index].geometry else {
+            panic!("expected embedded definition geometry");
+        };
+        entity.body().unwrap()
+    }
+
+    let original = station_graph([0., 3.], false);
+    let mut session = open(original.clone(), vec![]);
+    let before = session.document_graph().unwrap().clone();
+    assert!(std::ptr::eq(body(&original, 1), body(&before, 1)));
+
+    session
+        .execute(station_edit(vec![u(2), u(3), u(4)], 3000, 4000))
+        .unwrap();
+    let after = session.document_graph().unwrap().clone();
+    assert!(std::ptr::eq(body(&before, 0), body(&after, 0)));
+    assert!(std::ptr::eq(body(&before, 3), body(&after, 3)));
+    assert!(!std::ptr::eq(body(&before, 1), body(&after, 1)));
+    assert_eq!(body(&before, 1).placement.frame().origin.x, 3.);
+    assert_eq!(body(&after, 1).placement.frame().origin.x, 4.);
+    assert_eq!(body(&before, 1).id, body(&after, 1).id);
+
+    session.execute(KernelCommandV2::Undo {}).unwrap();
+    assert!(std::ptr::eq(
+        body(&before, 1),
+        body(session.document_graph().unwrap(), 1)
+    ));
+    session.execute(KernelCommandV2::Redo {}).unwrap();
+    assert!(std::ptr::eq(
+        body(&after, 1),
+        body(session.document_graph().unwrap(), 1)
+    ));
+}
+
 #[test]
 fn same_definition_station_spacing_one_history_tick_and_cold_replay() {
     use crate::brep::v2::command::KernelCommandV2;
@@ -505,7 +551,7 @@ fn station_spacing_refusals_preserve_exact_graph_and_history() {
     assert_eq!(s.export_checkpoint_json().unwrap(), orig);
     let mut off = station_graph([0., 3.], false);
     off.objects[1].geometry = DocumentGeometryV2::DefinitionEntity {
-        entity: repeat_box("rep-1", 3.125, 0.),
+        entity: repeat_box("rep-1", 3.125, 0.).into(),
     };
     let mut nonuniform = open(off, vec![]);
     let raw = nonuniform.export_checkpoint_json().unwrap();
@@ -543,7 +589,7 @@ fn station_spacing_refuses_unproved_concave_envelope_contact() {
             material: None,
             material_source: DocumentMaterialSourceV2::Layer,
             geometry: DocumentGeometryV2::DefinitionEntity {
-                entity: repeat_box(&format!("station-{i}"), 0.5 + i as f64, 2.),
+                entity: repeat_box(&format!("station-{i}"), 0.5 + i as f64, 2.).into(),
             },
         })
         .collect();
@@ -731,7 +777,7 @@ fn atomic_block_scene() -> (DocumentGraphV2, Vec<KernelEntityV2>) {
             entity: KernelEntityV2::Point {
                 id: e("nested-point"),
                 point: Vec3::new(1., 2., 3.),
-            },
+            }.into(),
         },
     });
     g.instances = vec![instance(16, 14, 1., 8.), instance(17, 14, 1., 16.)];
@@ -818,7 +864,7 @@ fn define_with_initial_instance_is_one_history_tick_and_keeps_authored_members()
         row.owner = DocumentOwnerV2::Definition { id: u(20) };
         row.mode = DocumentObjectModeV2::DefinitionMember;
         row.geometry = DocumentGeometryV2::DefinitionEntity {
-            entity: entity.clone(),
+            entity: entity.clone().into(),
         };
     }
     expected.instances[0].owner = DocumentOwnerV2::Definition { id: u(20) };
@@ -1083,7 +1129,7 @@ fn selected_instance_fork_is_one_step_cold_and_protects_shared_sibling() {
     g.definitions.push(definition(3, vec![u(2), u(6)]));
     g.objects[0].owner = DocumentOwnerV2::Definition { id: u(3) };
     g.objects[0].mode = DocumentObjectModeV2::DefinitionMember;
-    g.objects[0].geometry = DocumentGeometryV2::DefinitionEntity { entity: stock() };
+    g.objects[0].geometry = DocumentGeometryV2::DefinitionEntity { entity: stock().into() };
     let mut second = g.objects[0].clone();
     second.id = u(6);
     let mut b = stock().body().unwrap().clone();
@@ -1094,7 +1140,7 @@ fn selected_instance_fork_is_one_step_cold_and_protects_shared_sibling() {
     })
     .unwrap();
     second.geometry = DocumentGeometryV2::DefinitionEntity {
-        entity: KernelEntityV2::Body { body: b.clone() },
+        entity: KernelEntityV2::Body { body: b.clone() }.into(),
     };
     g.objects.push(second);
     g.instances = vec![instance(4, 3, 1., 0.), instance(5, 3, 1., 20.)];
@@ -1198,7 +1244,7 @@ fn replace_definition_member_preserves_shared_occurrences_and_group_history() {
     g.objects[0].owner = DocumentOwnerV2::Definition { id: u(31) };
     g.objects[0].mode = DocumentObjectModeV2::DefinitionMember;
     g.objects[0].geometry = DocumentGeometryV2::DefinitionEntity {
-        entity: coarse.clone(),
+        entity: coarse.clone().into(),
     };
     g.definitions.push(definition(31, vec![u(2)]));
     g.instances
@@ -1282,7 +1328,7 @@ fn replace_definition_member_preserves_shared_occurrences_and_group_history() {
         assert_eq!(
             r.geometry,
             DocumentGeometryV2::DefinitionEntity {
-                entity: m.replacement.clone()
+                entity: m.replacement.clone().into()
             }
         );
         assert_eq!(
@@ -1459,12 +1505,12 @@ fn edit_definition_geometries_is_atomic_with_decimal_native_members() {
     let c = seed("unchanged", 16000, 200);
     g.objects[0].owner = DocumentOwnerV2::Definition { id: u(70) };
     g.objects[0].mode = DocumentObjectModeV2::DefinitionMember;
-    g.objects[0].geometry = DocumentGeometryV2::DefinitionEntity { entity: a.clone() };
+    g.objects[0].geometry = DocumentGeometryV2::DefinitionEntity { entity: a.clone().into() };
     for (id, native) in [(71, b.clone()), (72, c.clone())] {
         let mut row = g.objects[0].clone();
         row.id = u(id);
         row.name = format!("Original member {id}");
-        row.geometry = DocumentGeometryV2::DefinitionEntity { entity: native };
+        row.geometry = DocumentGeometryV2::DefinitionEntity { entity: native.into() };
         g.objects.push(row);
     }
     g.definitions.push(definition(70, vec![u(2), u(71), u(72)]));
@@ -1531,7 +1577,7 @@ fn edit_definition_geometries_is_atomic_with_decimal_native_members() {
             .find(|o| o.id == m.object)
             .unwrap()
             .geometry = DocumentGeometryV2::DefinitionEntity {
-            entity: m.replacement.clone(),
+            entity: m.replacement.clone().into(),
         };
     }
     assert_eq!(s.document_graph(), Some(&expected));
@@ -1606,7 +1652,7 @@ fn edit_definitions_geometries_changes_distinct_definitions_in_one_history() {
             row.owner = DocumentOwnerV2::Definition { id: u(def) };
             row.mode = DocumentObjectModeV2::DefinitionMember;
             row.geometry = DocumentGeometryV2::DefinitionEntity {
-                entity: seed(name, j as i64 * 8000, 200),
+                entity: seed(name, j as i64 * 8000, 200).into(),
             };
             g.objects.push(row);
             members.push(BlockGeometryReplacementV2 {
@@ -1657,7 +1703,7 @@ fn edit_definitions_geometries_changes_distinct_definitions_in_one_history() {
                 .find(|o| o.id == m.object)
                 .unwrap()
                 .geometry = DocumentGeometryV2::DefinitionEntity {
-                entity: m.replacement.clone(),
+                entity: m.replacement.clone().into(),
             };
             assert!(
                 (volume_centroid(m.replacement.body().unwrap(), 1e-9)
@@ -1717,7 +1763,7 @@ fn replacement_batch_preserves_nested_shared_occurrences_and_one_history() {
         row.owner = DocumentOwnerV2::Definition { id: u(def) };
         row.mode = DocumentObjectModeV2::DefinitionMember;
         row.geometry = DocumentGeometryV2::DefinitionEntity {
-            entity: body(name.into(), y, 0., 2.),
+            entity: body(name.into(), y, 0., 2.).into(),
         };
         g.objects.push(row);
     }
@@ -1859,7 +1905,7 @@ fn replacement_batch_preserves_nested_shared_occurrences_and_one_history() {
                 assert_eq!(
                     row.geometry,
                     DocumentGeometryV2::DefinitionEntity {
-                        entity: m.replacement.clone()
+                        entity: m.replacement.clone().into()
                     }
                 );
                 assert_eq!(
@@ -1949,3 +1995,346 @@ fn mutual_group_and_block_nesting_define_and_explode() {
 
 #[path = "session_document_block_revise_tests.rs"]
 mod revise_tests;
+
+#[test]
+fn pencil_definition_splits_mirrored_stock_without_touching_model() {
+    use crate::brep::v2::command::KernelCommandV2 as Cmd;
+    let mut g = graph();
+    g.objects[0].owner = DocumentOwnerV2::Definition { id: u(3) };
+    g.objects[0].mode = DocumentObjectModeV2::DefinitionMember;
+    g.objects[0].geometry = DocumentGeometryV2::DefinitionEntity { entity: stock().into() };
+    g.definitions.push(definition(3, vec![u(2)]));
+    g.instances = vec![instance(4, 3, -1., 10.), instance(5, 3, 1., 20.)];
+    let mut s = open(g.clone(), vec![]);
+    let stroke = |instance| Cmd::DocumentEdit {
+        edit: DocumentEditV2::Block(BlockEditV2::Pencil {
+            instance, id: e("divider"), object_id: u(10),
+            start: Vec3::new(9., 0., 4.), end: Vec3::new(9., 3., 4.),
+        }),
+    };
+    assert!(s.execute(stroke(u(8))).is_err());
+    assert_eq!(s.document_graph().unwrap(), &g);
+    s.execute(stroke(u(4))).unwrap();
+    let after = s.document_graph().unwrap().clone();
+    assert_eq!(after.instances, g.instances);
+    assert_eq!(after.objects.len(), 1);
+    let DocumentGeometryV2::DefinitionEntity { entity } = &after.objects[0].geometry else { panic!() };
+    assert_eq!(entity.body().unwrap().faces.len(), 7);
+    assert_eq!(s.entities().count(), 0);
+    s.execute(Cmd::Undo {}).unwrap();
+    assert_eq!(s.document_graph().unwrap(), &g);
+    s.execute(Cmd::Redo {}).unwrap();
+    assert_eq!(s.document_graph().unwrap(), &after);
+}
+
+#[test]
+fn pencil_definition_closes_across_commands_and_keeps_an_independent_definition() {
+    use crate::brep::v2::command::KernelCommandV2 as Cmd;
+    let mut g = graph();
+    g.objects[0].owner = DocumentOwnerV2::Definition { id: u(3) };
+    g.objects[0].mode = DocumentObjectModeV2::DefinitionMember;
+    g.objects[0].geometry = DocumentGeometryV2::DefinitionEntity { entity: stock().into() };
+    let mut other = g.objects[0].clone();
+    other.owner = DocumentOwnerV2::Definition { id: u(6) };
+    other.id = u(7);
+    other.geometry = DocumentGeometryV2::DefinitionEntity { entity: repeat_box("other", 0., 0.).into() };
+    g.objects.push(other.clone());
+    g.definitions = vec![definition(3, vec![u(2)]), definition(6, vec![u(7)])];
+    g.instances = vec![instance(4, 3, -1., 10.), instance(5, 3, 1., 20.), instance(8, 6, 1., 0.)];
+    let mut s = open(g.clone(), vec![]);
+    let p = [(8., 4.),(10., 4.),(9., 5.),(8., 4.)].map(|(x,y)|Vec3::new(x,y,0.));
+    for (i, pair) in p.windows(2).enumerate() {
+        s.execute(Cmd::DocumentEdit {
+            edit: DocumentEditV2::Block(BlockEditV2::Pencil {
+                instance: u(4), id: e(&format!("edge{i}")), object_id: u(20+i as u32),
+                start: pair[0], end: pair[1],
+            }),
+        }).unwrap();
+    }
+    let after = s.document_graph().unwrap().clone();
+    assert_eq!(after.objects.len(), 3);
+    assert_eq!(after.objects[1], other);
+    assert_eq!(after.definitions[1], g.definitions[1]);
+    assert_eq!(after.instances, g.instances);
+    let DocumentGeometryV2::DefinitionEntity { entity } = &after.objects[2].geometry else { panic!() };
+    assert_eq!(entity.body().unwrap().faces.len(), 1);
+    s.execute(Cmd::Undo {}).unwrap();
+    assert_eq!(s.document_graph().unwrap().objects.len(), 4);
+    s.execute(Cmd::Redo {}).unwrap();
+    assert_eq!(s.document_graph().unwrap(), &after);
+}
+
+#[test]
+fn heal_painted_divider_keeps_area_winner_and_replays_both_bindings() {
+    use crate::brep::v2::command::{EdgeTargetV2, KernelCommandV2 as Cmd};
+    for x in [1., 3., 5.] {
+        let mut source = KernelSessionV2::new("draw").unwrap();
+        let pt = |x,y| Vec3::new(x,y,0.);
+        let p = [pt(0.,0.),pt(6.,0.),pt(6.,6.),pt(0.,6.),pt(0.,0.)];
+        for (i,(start,end)) in p.windows(2).map(|w|(w[0],w[1]))
+            .chain([(pt(x,0.),pt(x,6.))]).enumerate() {
+            source.execute(Cmd::SuperLine { id:e(&format!("line{i}")), start,end,layer:None,object_id:None }).unwrap();
+        }
+        let (id, entity) = source.entities().next().unwrap();
+        let body = entity.body().unwrap();
+        let lhs = |f:&crate::brep::v2::Face| {
+            let outer = body.loops.iter().find(|l|Some(&l.id)==f.outer_loop.as_ref()).unwrap();
+            outer.coedges.iter().any(|cid|{
+                let c = body.coedges.iter().find(|c|&c.id==cid).unwrap();
+                let edge = body.edges.iter().find(|edge|edge.id==c.edge).unwrap();
+                let v = body.vertices.iter().find(|v|v.id==edge.start).unwrap();
+                body.placement.world_point(v.position).unwrap().x==0.
+            })
+        };
+        let winner = if x==3. { body.faces.iter().min_by_key(|f|&f.id).unwrap() }
+            else { body.faces.iter().find(|f|lhs(f)==(x>3.)).unwrap() };
+        let target = EdgeTargetV2 { body:body.id.clone(),edge:body.coedges.iter().find(|c|c.twin.is_some()).unwrap().edge.clone() };
+        let mut g = graph();
+        g.objects[0].geometry = DocumentGeometryV2::SessionEntity{id:id.clone()};
+        let mut paint = atomic_block_scene().0.materials.remove(0);
+        for (i,f) in body.faces.iter().enumerate(){
+            paint.id=u(20+i as u32);
+            paint.name=format!("Paint{i}");
+            paint.diffuse=[(i*120) as u8,110,120,0];
+            paint.face_bindings=vec![(u(2),f.id.0.clone())];
+            g.materials.push(paint.clone());
+        }
+        let mut s = open(g.clone(),vec![entity.clone()]);
+        s.execute(Cmd::HealEdge{target}).unwrap();
+        assert_eq!(s.body(id).unwrap().faces[0].id,winner.id);
+        let after = s.document_graph().unwrap();
+        for (a,b) in after.materials.iter().zip(&g.materials) {
+            if b.face_bindings[0].1==winner.id.0 { assert_eq!(a,b); }
+            else { assert!(a.face_bindings.is_empty()); }
+        }
+        let mut cold = KernelSessionV2::import_checkpoint_json("cold-painted",&s.export_checkpoint_json().unwrap()).unwrap();
+        cold.execute(Cmd::Undo{}).unwrap();
+        assert_eq!(cold.document_graph().unwrap(),&g);
+        cold.execute(Cmd::Redo{}).unwrap();
+        assert_eq!(cold.document_graph().unwrap(),after);
+        cold.execute(Cmd::SuperLine{
+            id:e("cut-again"), start:pt(0.,2.),end:pt(6.,2.),
+            layer:Some(u(1)),object_id:Some(u(61)),
+        }).unwrap();
+        let split = cold.body(id).unwrap();
+        assert_eq!(split.faces.len(), 2);
+        let material = cold.document_graph().unwrap().materials.iter()
+            .find(|m|!m.face_bindings.is_empty()).unwrap();
+        assert_eq!(material.face_bindings.len(), 2);
+        for f in &split.faces {
+            assert_eq!(f.surface,winner.surface);
+            assert!(material.face_bindings.contains(&(u(2),f.id.0.clone())));
+        }
+        let mut reopened = KernelSessionV2::import_checkpoint_json("cold-trims",&cold.export_checkpoint_json().unwrap()).unwrap();
+        reopened.execute(Cmd::Undo{}).unwrap();
+        assert_eq!(reopened.document_graph(),Some(after));
+    }
+}
+
+#[test]
+fn split_painted_canopy_retains_finish_through_cold_undo() {
+    for painted in [false, true] {
+        use crate::brep::v2::command::KernelCommandV2 as Cmd;
+        let a = crate::NurbsCurve::line(Vec3::new(0., 0., 3.6), Vec3::new(6., 0., 3.6));
+        let b = crate::NurbsCurve::line(Vec3::new(0., 3.6, 2.9), Vec3::new(6., 3.6, 4.1));
+        let body =
+            crate::brep::v2::sweep_extrude::create_loft(BodyId("stock".into()), &[a, b], 1e-9)
+                .unwrap();
+        let mut g = graph();
+        let mut paint = atomic_block_scene().0.materials.remove(0);
+        let face = body.faces[0].id.0.clone();
+        paint.face_bindings = vec![(u(2), face.clone())];
+        if painted {
+            g.materials.push(paint);
+        }
+        let mut s = open(g.clone(), vec![KernelEntityV2::Body { body }]);
+        s.execute(Cmd::SuperLineSplit {
+            id: e("panel"),
+            start: Vec3::new(0., 0., 5.),
+            end: Vec3::new(6., 3.6, 5.),
+            layer: Some(u(1)),
+            object_id: Some(u(61)),
+        })
+        .unwrap();
+        let after = s.document_graph().unwrap();
+        assert_eq!(after.objects.len(), 2);
+        if painted {
+            assert_eq!(
+                after.materials[0].face_bindings,
+                vec![(u(2), face.clone()), (u(61), face)]
+            );
+        }
+        let mut cold =
+            KernelSessionV2::import_checkpoint_json("canopy", &s.export_checkpoint_json().unwrap())
+                .unwrap();
+        cold.execute(Cmd::Undo {}).unwrap();
+        assert_eq!(cold.document_graph().unwrap(), &g);
+        cold.execute(Cmd::Redo {}).unwrap();
+        assert_eq!(cold.document_graph().unwrap(), after);
+    }
+}
+
+#[test]
+fn split_wall_without_metadata_change_roundtrips() {
+    use crate::brep::v2::command::KernelCommandV2 as Cmd;
+    let body = crate::brep::v2::primitives::create_cylinder(
+        BodyId("stock".into()),
+        RigidPlacement::try_from(Plane::xy()).unwrap(),
+        5.4,
+        14.4,
+    )
+    .unwrap();
+    let mut s = open(graph(), vec![KernelEntityV2::Body { body }]);
+    s.execute(Cmd::SuperLineRing {
+        id: e("level"),
+        point: Vec3::new(0., -5.4, 3.6),
+        layer: Some(u(1)),
+        object_id: Some(u(61)),
+    })
+    .unwrap();
+    let mut cold =
+        KernelSessionV2::import_checkpoint_json("wall", &s.export_checkpoint_json().unwrap())
+            .unwrap();
+    cold.execute(Cmd::Undo {}).unwrap();
+    cold.execute(Cmd::Redo {}).unwrap();
+    assert_eq!(
+        cold.body(&e("stock")).unwrap(),
+        s.body(&e("stock")).unwrap()
+    );
+}
+
+#[test]
+fn shared_wall_control_reads_cold_geometry_and_one_history() {
+    use crate::brep::v2::{command::KernelCommandV2, edit::WallThicknessAxisV1};
+    let seed = |id: &str, min_mm: [i64; 3], max_mm: [i64; 3]| {
+        let mut s = KernelSessionV2::new("wall-seed").unwrap();
+        s.execute(KernelCommandV2::BoxBoundsMm {
+            id: BodyId(id.into()),
+            min_mm,
+            max_mm,
+        })
+        .unwrap();
+        s.entity(&e(id)).unwrap().clone()
+    };
+    let wall = seed("stock", [-120, 0, 0], [120, 6000, 3000]);
+    let other = seed("unchanged", [2000, 0, 0], [2200, 6000, 3000]);
+    let mut g = graph();
+    g.objects[0].owner = DocumentOwnerV2::Definition { id: u(70) };
+    g.objects[0].mode = DocumentObjectModeV2::DefinitionMember;
+    g.objects[0].geometry = DocumentGeometryV2::DefinitionEntity { entity: wall.into() };
+    let mut row = g.objects[0].clone();
+    row.id = u(71);
+    row.geometry = DocumentGeometryV2::DefinitionEntity { entity: other.into() };
+    g.objects.push(row);
+    g.definitions.push(definition(70, vec![u(2), u(71)]));
+    g.instances
+        .extend([instance(73, 70, 1., 20.), instance(74, 70, -1., 40.)]);
+    g.groups.push(DocumentGroupV2 {
+        id: u(75),
+        name: "Wall family".into(),
+        members: vec![u(73), u(74)],
+    });
+    let s = open(g.clone(), vec![]);
+    let state = s
+        .inspect_definition_wall_thickness(&u(70), &u(2), WallThicknessAxisV1::X)
+        .unwrap();
+    assert_eq!(state.thickness_mm, 240);
+    assert_eq!(state.affected_instances, vec![u(73), u(74)]);
+    // The immutable association is saved separately by the owner. No current
+    // thickness belongs in the saved binding, and no model is consulted.
+    let binding = serde_json::to_string(&state.binding).unwrap();
+    let archive = s.export_checkpoint_json().unwrap();
+    let mut s = KernelSessionV2::import_checkpoint_json("wall-cold", &archive).unwrap();
+    let binding: DefinitionWallThicknessBindingV1 = serde_json::from_str(&binding).unwrap();
+    assert_eq!(s.read_definition_wall_thickness(&binding).unwrap(), state);
+    let rev = s.revision();
+    let depth = s.history_depths();
+    let command = KernelCommandV2::DocumentEdit {
+        edit: DocumentEditV2::Block(BlockEditV2::SetWallThickness {
+            binding: binding.clone(),
+            expected_instances: state.affected_instances.clone(),
+            new_thickness_mm: 200,
+        }),
+    };
+    let preview = s
+        .execute(KernelCommandV2::Preview {
+            owner: "wall-parameter".into(),
+            base_revision: rev,
+            edit: Box::new(command),
+        })
+        .unwrap();
+    let crate::brep::v2::command::KernelOutputV2::Preview { lease, .. } = preview.output else {
+        panic!("expected preview")
+    };
+    assert_eq!(s.revision(), rev);
+    assert_eq!(
+        s.read_definition_wall_thickness(&binding)
+            .unwrap()
+            .thickness_mm,
+        240
+    );
+    s.execute(KernelCommandV2::CommitPreview { lease }).unwrap();
+    assert_eq!(s.revision(), rev + 1);
+    assert_eq!(s.history_depths(), (depth.0 + 1, 0));
+    assert_eq!(
+        s.read_definition_wall_thickness(&binding)
+            .unwrap()
+            .thickness_mm,
+        200
+    );
+    let changed = s.document_graph().unwrap().clone();
+    assert_eq!(changed.instances, g.instances);
+    assert_eq!(changed.definitions, g.definitions);
+    assert_eq!(changed.groups, g.groups);
+    assert_eq!(changed.objects[1], g.objects[1]);
+    let DocumentGeometryV2::DefinitionEntity { entity: a } = &g.objects[0].geometry else {
+        panic!()
+    };
+    let DocumentGeometryV2::DefinitionEntity { entity: b } = &changed.objects[0].geometry else {
+        panic!()
+    };
+    assert_eq!(a.id(), b.id());
+    assert_eq!(
+        super::super::super::topology_refs(a.body().unwrap()),
+        super::super::super::topology_refs(b.body().unwrap())
+    );
+    let before = a.body().unwrap();
+    let after = b.body().unwrap();
+    assert_eq!(before.placement, after.placement);
+    assert_eq!(
+        before
+            .vertices
+            .iter()
+            .map(|v| (v.position.y, v.position.z))
+            .collect::<Vec<_>>(),
+        after
+            .vertices
+            .iter()
+            .map(|v| (v.position.y, v.position.z))
+            .collect::<Vec<_>>()
+    );
+    let saved = s.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("wall-cold2", &saved).unwrap();
+    assert_eq!(
+        cold.read_definition_wall_thickness(&binding)
+            .unwrap()
+            .thickness_mm,
+        200
+    );
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&g));
+    assert_eq!(
+        cold.read_definition_wall_thickness(&binding)
+            .unwrap()
+            .thickness_mm,
+        240
+    );
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&changed));
+    assert_eq!(
+        cold.read_definition_wall_thickness(&binding)
+            .unwrap()
+            .thickness_mm,
+        200
+    );
+}

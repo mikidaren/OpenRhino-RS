@@ -39,8 +39,14 @@ const GH_CURVE_PREVIEW_KIND = "output.curve_preview";
 const GH_LINE_PARAMETER_GUID = "8529dbdf-9b6f-42e9-8e1f-c7a2bde56a70";
 const GH_RELAY_GUID = "b6236720-8d88-4289-93c3-ac4c99f9b97b";
 const GH_SLIDER_GUID = "57da07bd-ecab-415d-9d86-af36d7073abc";
+const GH_NUMBER_PARAM_GUID = "3e8ca6be-fda8-4aaf-b5c0-3c54c8bb7312";
+const GH_RANGE_GUID = "9445ca40-cc73-4861-a455-146308676855";
 const GH_PANEL_GUID = "59e0b89a-e487-49f8-bab8-b5bab16be14c";
-const GH_UNIT_Z_GUID = "9103c240-a6a9-4223-9b42-dbd19bf38e2b";
+const GH_UNIT_VECTOR_AXES = new Map<string, "x" | "y" | "z">([
+  ["79f9fbb3-8f1d-4d9a-88a9-f7961b1012cd", "x"],
+  ["d3d195ea-2d59-4ffa-90b1-8b7ff3369f69", "y"],
+  ["9103c240-a6a9-4223-9b42-dbd19bf38e2b", "z"],
+]);
 const GH_SPHERE_GUID = "dabc854d-f50e-408a-b001-d043c7de151d";
 
 /** Structurally identical to BlueprintCanvas' BlueprintCommentGroup. */
@@ -1212,8 +1218,14 @@ function chooseKind(
   upstream?: GhUpstreamLiteralResolver,
 ): { kind: string; mapped: boolean; reason?: string } {
   const component = obj.componentGuid.toLowerCase();
-  if (component === GH_UNIT_Z_GUID) return { kind: "math.make_vec3", mapped: true };
+  if (GH_UNIT_VECTOR_AXES.has(component)) return { kind: "math.make_vec3", mapped: true };
+  if (component === GH_RANGE_GUID) return { kind: "list.range", mapped: true };
   if (component === GH_PANEL_GUID) return { kind: GH_UNMAPPED_KIND, mapped: false };
+  if (component === GH_NUMBER_PARAM_GUID) return {
+    kind: GH_UNMAPPED_KIND,
+    mapped: false,
+    reason: "The original Number values and wires were kept. Native Number parameter evaluation is not yet supported for this data or its connected inputs",
+  };
   const nick = obj.nickName.trim();
   if (nick && GH_NICKNAME_MAP[nick]) return { kind: GH_NICKNAME_MAP[nick], mapped: true };
   const typeLast = lastTypeSegment(obj.typeName);
@@ -2127,6 +2139,28 @@ const TRANSFORM_TARGET_PINS: Readonly<Record<string, Readonly<Record<string, str
   },
 };
 
+/** For a singleton, only count a destination with a recognized GH port. */
+function ghNumberConsumerType(
+  spec: NodeSpec | undefined,
+  component: string | undefined,
+  param: GhParamInfo | undefined,
+  pinId: string,
+): PinType | undefined {
+  if (!spec || !param || param.direction === "Output") return;
+  const pin = spec.inputs.find(input => input.id === pinId);
+  if (!pin) return;
+  const keys = [normKey(param.name), normKey(param.nickName)];
+  const unitAxis = component && GH_UNIT_VECTOR_AXES.get(component);
+  const mapped =
+    matchPinByParam([pin], param) ||
+    keys.some(key => TRANSFORM_TARGET_PINS[spec.kind]?.[key] === pinId) ||
+    (unitAxis === pinId && spec.kind === "math.make_vec3" && nativeUnitVectorFactor(param)) ||
+    // Stock List Length names its only input List/L, not "values".
+    (component === "1817fd29-20ae-4503-b542-f0fb651e67d7" && spec.kind === "list.length" &&
+      pinId === "values" && keys.some(key => key === "list" || key === "l"));
+  return mapped ? pin.pin_type : undefined;
+}
+
 /* ------------------------------------------------------------------ */
 /* Graph builder                                                       */
 /* ------------------------------------------------------------------ */
@@ -2165,6 +2199,7 @@ function findDocumentName(root: XNode): { name?: string; description?: string } 
 interface WireCandidate {
   sourceGuid: string;
   relayGuid?: string;
+  relaySourceIndex?: number;
   targetGuid: string;
   targetParam?: GhParamInfo;
   sourceParam?: GhParamInfo;
@@ -2262,7 +2297,16 @@ function nativeSphereInput(param: GhParamInfo | undefined, index?: number): "cen
   return undefined;
 }
 
-function nativeUnitZInput(param: GhParamInfo | undefined, index?: number): boolean {
+function nativeRangeInput(param: GhParamInfo | undefined, index?: number): "domain" | "count" | undefined {
+  if (!param) return index === 0 ? "domain" : index === 1 ? "count" : undefined;
+  if (param.direction === "Output") return undefined;
+  const keys = [normKey(param.name), normKey(param.nickName)];
+  if (keys.some(key => ["domain", "interval", "range", "d", "r"].includes(key))) return "domain";
+  if (keys.some(key => ["steps", "stepcount", "number", "n", "count"].includes(key))) return "count";
+  return undefined;
+}
+
+function nativeUnitVectorFactor(param: GhParamInfo | undefined, index?: number): boolean {
   return param
     ? [normKey(param.name), normKey(param.nickName)].some(name => name === "factor" || name === "f")
     : index === undefined || index === 0;
@@ -2283,10 +2327,14 @@ function ghPersistentData(root: XNode): XNode | undefined {
 }
 
 // GH_IO wraps children in XML <chunks>/<items>; binary has the same
-// ordered entries directly. Count datum records, not their component fields.
+// ordered entries directly.
+function ghArchiveEntries(node: XNode): XNode[] {
+  return node.children.flatMap(child =>
+    ["chunks", "items"].includes(child.tag.toLowerCase()) ? ghArchiveEntries(child) : [child]);
+}
+
 function ghDataHasMultipleValues(tree: XNode): boolean {
-  const entries = (node: XNode): XNode[] => node.children.flatMap(child =>
-    ["chunks", "items"].includes(child.tag.toLowerCase()) ? entries(child) : [child]);
+  const entries = ghArchiveEntries;
   const countValues = (node: XNode) => entries(node).filter(child =>
     ghArchiveLabel(child) === "item" || (child.tag.toLowerCase() === "item" &&
       ["plane", "coordinate", "value", "point", "number"].includes(ghArchiveLabel(child)))).length;
@@ -2306,6 +2354,48 @@ function ghSingleNumber(raw: string | undefined): number | undefined {
   if (!text || !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) return undefined;
   const value = Number(text);
   return Number.isFinite(value) ? value : undefined;
+}
+
+/** Interpret one complete, unmodified GH_Number branch, not a flattened tree. */
+function ghLiteralNumberValues(obj: GhObjectInfo, tree: XNode): number[] | undefined {
+  const mapping = normKey(obj.lookup.get("datamapping") ?? obj.lookup.get("mapping") ?? "");
+  if ((parseFirstNumber(obj.lookup.get("sourcecount")) ?? 0) > 0 ||
+      (mapping && mapping !== "0" && mapping !== "none") || obj.lookup.get("expression") ||
+      ["reverse", "simplify", "flatten", "graft"].some(k => parseBoolText(obj.lookup.get(k)) === true)) return;
+  const count = (parent: XNode) => {
+    const field = ghArchiveEntries(parent).find(child => ghArchiveLabel(child) === "count");
+    return field ? Number(textContent(field)) : undefined;
+  };
+  const root = ghArchiveEntries(tree);
+  const branches = root.filter(child => ghArchiveLabel(child) === "branch");
+  const declared = count(tree);
+  if (root.some(child => !["branch", "count"].includes(ghArchiveLabel(child)))) return;
+  if (!branches.length && declared === 0) return [];
+  if (branches.length !== 1 || (declared !== undefined && declared !== 1)) return;
+  const branch = branches[0];
+  const children = ghArchiveEntries(branch);
+  const items = children.filter(child => ghArchiveLabel(child) === "item");
+  if (children.some(child => !["item", "count", "path"].includes(ghArchiveLabel(child)))) return;
+  const itemCount = count(branch);
+  if (itemCount !== undefined && itemCount !== items.length) return;
+
+  // GH_IO can serialize the item chunks by index rather than textual order.
+  const index = (item: XNode) => Number(getAttrCI(item, ["index"]) ?? -1);
+  if (items.some(item => index(item) !== -1)) {
+    items.sort((a, b) => index(a) - index(b));
+    if (items.some((item, i) => index(item) !== i)) return;
+  }
+  const values: number[] = [];
+  for (const item of items) {
+    const [datum, ...extra] = ghArchiveEntries(item);
+    if (!datum || extra.length || datum.children.length || ghArchiveLabel(datum) !== "number") return;
+    const type = getAttrCI(datum, ["type_code", "type", "typecode"]);
+    if (type !== undefined && type !== "6") return;
+    const value = ghSingleNumber(datum.text);
+    if (value === undefined) return;
+    values.push(value);
+  }
+  return values;
 }
 
 const GH_NATIVE_LOFT_GUID = "a7a41d0a-2188-4f7a-82cc-1a2c4e4ec850";
@@ -2480,6 +2570,7 @@ function buildGraphFromRoot(
       if (outputs.length !== 1 && !(outputs.length === 0 &&
           obj.componentGuid.toLowerCase() === GH_SLIDER_GUID)) return false;
       if (owner && outputs[0] !== owner.param) return false;
+      if (obj.componentGuid.toLowerCase() === GH_NUMBER_PARAM_GUID) return outputs.length === 1;
       const { kind, mapped } = chooseKind(obj);
       return mapped && specByKind.get(kind)?.outputs.filter(pin => pin.pin_type !== "Exec").length === 1;
     });
@@ -2489,6 +2580,7 @@ function buildGraphFromRoot(
     return [source ? {
       ...wire,
       relayGuid: wire.sourceGuid.toLowerCase(),
+      relaySourceIndex: wire.sourceIndex,
       sourceGuid: source.sourceGuid,
       sourceIndex: source.sourceIndex,
       sourceParam: source.sourceParam,
@@ -2545,6 +2637,11 @@ function buildGraphFromRoot(
   const unmappedPinsByNodeId = new Map<string, { inputs: Map<string, string>; outputs: Map<string, string> }>();
   let mappedCount = 0;
   let unmappedCount = 0;
+  const numberLiterals = new Map<string, {
+    values: number[];
+    consumers: (PinType | undefined)[];
+    warning?: number;
+  }>();
 
   const hasLiveInput = (
     obj: GhObjectInfo, matches: (param: GhParamInfo | undefined, index?: number) => boolean,
@@ -2565,18 +2662,36 @@ function buildGraphFromRoot(
     const baseTree = base && ghPersistentData(base.element);
     const multiBase = baseTree && ghDataHasMultipleValues(baseTree) ? baseTree : undefined;
 
-    const unitZ = component === GH_UNIT_Z_GUID;
-    const factor = unitZ ? pinListsFor(obj).inputs.find(param => nativeUnitZInput(param)) : undefined;
+    const unitAxis = GH_UNIT_VECTOR_AXES.get(component);
+    const factor = unitAxis ? pinListsFor(obj).inputs.find(param => nativeUnitVectorFactor(param)) : undefined;
     const factorTree = factor && ghPersistentData(factor.element);
     const factorRaw = factor && paramScalarText(factor);
-    const z = ghSingleNumber(factorRaw);
+    const factorValue = ghSingleNumber(factorRaw);
     const multiFactor = !!factorTree && ghDataHasMultipleValues(factorTree);
-    const unsupportedFactor = unitZ && !hasLiveInput(obj, nativeUnitZInput) &&
-      (multiFactor || ((factorTree || factorRaw !== undefined) && z === undefined));
-    const refusal = multiBase && !liveBase
+    const unsupportedFactor = unitAxis && !hasLiveInput(obj, nativeUnitVectorFactor) &&
+      (multiFactor || ((factorTree || factorRaw !== undefined) && factorValue === undefined));
+    const transformPorts = TRANSFORM_TARGET_PINS[selected.kind];
+    const unmappedNumberInput = transformPorts && (incoming.get(obj) ?? []).some(wire => {
+      const source = wire.sourceGuid.toLowerCase();
+      const producer = paramOwnerByGuid.get(source)?.obj ?? objectByGuid.get(source);
+      if (producer?.componentGuid.toLowerCase() !== GH_NUMBER_PARAM_GUID) return false;
+      const param = wire.targetParam ?? paramOwnerByGuid.get(wire.targetGuid.toLowerCase())?.param ??
+        (wire.targetIndex === undefined ? undefined : pinListsFor(obj).inputs[wire.targetIndex]);
+      return param && [normKey(param.name), normKey(param.nickName)].some(name => transformPorts[name] === null);
+    });
+    const rangeDomainWires = component === GH_RANGE_GUID && selected.kind === "list.range"
+      ? (incoming.get(obj) ?? []).filter(wire =>
+          nativeRangeInput(wire.targetParam ?? paramOwnerByGuid.get(wire.targetGuid.toLowerCase())?.param,
+            wire.targetIndex) === "domain")
+      : [];
+    const refusal = rangeDomainWires.length
+      ? "A connected Grasshopper Range Domain is not yet evaluated. Its original source was kept instead of using the inactive default"
+      : unmappedNumberInput
+      ? "The connected Number input has no native transform port. The original connection was kept"
+      : multiBase && !liveBase
       ? "Multiple Grasshopper Sphere Base values are not yet supported for exact preview or Bake. Original branches were kept; no single sphere was substituted"
       : unsupportedFactor
-        ? "Grasshopper Unit Z requires one numeric Factor for exact evaluation. The authored values were kept"
+        ? `Grasshopper ${readableGhLabel(obj)} requires one numeric Factor for exact evaluation. The authored values were kept`
         : selected.kind === "nurbs.loft"
           ? nativeLoftUnsupported(obj, incoming, objectByGuid, paramOwnerByGuid, specByKind, upstreamLiterals)
           : undefined;
@@ -2597,15 +2712,40 @@ function buildGraphFromRoot(
     if (guidKey) nodeIdByGuid.set(guidKey, nodeId);
 
     const spec = mapped ? specByKind.get(kind) : undefined;
-    const params = mapped ? unitZ ? {} : buildMappedParams(obj, kind, spec) : buildUnmappedParams(obj);
+    const params = mapped ? unitAxis ? {} : buildMappedParams(obj, kind, spec) : buildUnmappedParams(obj);
     if (liveBase) delete params.center;
-    if (unitZ && mapped && !multiFactor) {
-      if (z !== undefined) params.z = fv(z);
-      else if (!factorTree && factorRaw === undefined) params.z = fv(1);
+    if (unitAxis && mapped && !multiFactor) {
+      if (factorValue !== undefined) params[unitAxis] = fv(factorValue);
+      else if (!factorTree && factorRaw === undefined) params[unitAxis] = fv(1);
     }
-    if (factorTree && (multiFactor || z === undefined)) {
+    if (factorTree && (multiFactor || factorValue === undefined)) {
       delete params.factor;
       params.gh_factor_persistent = sv(JSON.stringify(factorTree));
+    }
+    if (rangeDomainWires.length) {
+      const domain = pinListsFor(obj).inputs.find(param => nativeRangeInput(param) === "domain");
+      const original = domain && ghPersistentData(domain.element);
+      if (original) {
+        delete params.domain;
+        params.gh_range_domain_persistent = sv(JSON.stringify(original));
+      }
+      // Keep authored endpoints even for a source whose object is missing.
+      params.gh_range_domain_sources = sv(JSON.stringify(rangeDomainWires.map(wire => ({
+        guid: wire.relayGuid ?? wire.sourceGuid, port: wire.relayGuid ? wire.relaySourceIndex : wire.sourceIndex,
+      }))));
+    }
+    if (component === GH_NUMBER_PARAM_GUID) {
+      const original = ghPersistentData(obj.element);
+      if (original) {
+        // Generic unmapped summaries only capture the first "number".
+        // Preserve the complete ordered GH tree, including empty branches.
+        delete params.number;
+        params.gh_number_persistent = sv(JSON.stringify(original));
+        if (!incoming.get(obj)?.length) {
+          const values = ghLiteralNumberValues(obj, original);
+          if (values) numberLiterals.set(nodeId, {values, consumers: []});
+        }
+      }
     }
     if (component === GH_PANEL_GUID) {
       // A Panel is authored text, even if it looks numeric. Keep exact text
@@ -2645,6 +2785,8 @@ function buildGraphFromRoot(
         obj.instanceGuid ? `InstanceGuid=${obj.instanceGuid}` : "",
       ].filter(Boolean);
       const typeRef = identity.length > 0 ? identity.join(", ") : lastTypeSegment(obj.typeName);
+      const literal = numberLiterals.get(nodeId);
+      if (literal) literal.warning = warnings.length;
       warnings.push(
         `Unmapped Grasshopper component '${readableGhLabel(obj)}' (${typeRef}) preserved as '${GH_UNMAPPED_KIND}'${reason ? `: ${reason}` : ""}.`,
       );
@@ -2677,6 +2819,11 @@ function buildGraphFromRoot(
         const pinId = uniquePinId(p.name || p.nickName, usedIn, `in_${i}`);
         inputs.set(pinId, pinId);
       });
+      // Standalone GH Number stores no separate input parameter. An
+      // archive-level Wire can supply its source instead of a Source item.
+      if (component === GH_NUMBER_PARAM_GUID && inputs.size === 0 && incoming.has(obj)) {
+        inputs.set("number", "number");
+      }
       lists.outputs.forEach((p, i) => {
         const pinId = uniquePinId(p.name || p.nickName, usedOut, `out_${i}`);
         outputs.set(pinId, pinId);
@@ -2752,19 +2899,12 @@ function buildGraphFromRoot(
     if (spec) {
       const inputs = spec.inputs.filter((p) => p.pin_type !== "Exec");
       if (targetComponent === GH_SPHERE_GUID && kind === "solid.sphere") return nativeSphereInput(targetParam, targetIndex);
-      if (targetComponent === GH_UNIT_Z_GUID && kind === "math.make_vec3") {
-        return nativeUnitZInput(targetParam, targetIndex) ? "z" : undefined;
+      const axis = targetComponent && GH_UNIT_VECTOR_AXES.get(targetComponent);
+      if (axis && kind === "math.make_vec3") {
+        return nativeUnitVectorFactor(targetParam, targetIndex) ? axis : undefined;
       }
       if (kind === "nurbs.loft") return nativeLoftInput(targetParam, targetIndex) === "curves" ? "curves" : undefined;
-      if (kind === "list.range") {
-        // Grasshopper Range inputs are Domain and Steps, not Start/End/Count.
-        // A live interval has no equivalent in the flat Blueprint pin model.
-        const keys = targetParam ? [normKey(targetParam.name), normKey(targetParam.nickName)] : [];
-        if (keys.some(key => ["domain", "interval", "range", "d", "r"].includes(key))) return undefined;
-        if (keys.some(key => ["steps", "stepcount", "number", "n", "count"].includes(key)) ||
-            (!targetParam && targetIndex === 1)) return "count";
-        return undefined;
-      }
+      if (kind === "list.range") return nativeRangeInput(targetParam, targetIndex) === "count" ? "count" : undefined;
       if (targetParam) {
         // Transform kinds remap GH ports by name first (see
         // TRANSFORM_TARGET_PINS); a null entry means "no catalog pin".
@@ -2792,6 +2932,10 @@ function buildGraphFromRoot(
       let pin: (typeof inputs)[number] | undefined;
       if (targetIndex !== undefined) pin = inputs[Math.trunc(targetIndex)];
       return (pin ?? inputs[0])?.id;
+    }
+    if (kind === GH_UNMAPPED_KIND && targetComponent === GH_RANGE_GUID) {
+      const authored = nativeRangeInput(targetParam, targetIndex);
+      if (authored) return authored === "domain" ? "domain" : "steps";
     }
     const unmapped = unmappedPinsByNodeId.get(targetNodeId);
     if (targetParam && lists && unmapped) {
@@ -2834,6 +2978,11 @@ function buildGraphFromRoot(
       sourceObj = resolved?.obj;
       sourceNodeId = resolved?.nodeId;
     }
+    // Record unresolved authored consumers too. Their absence from the
+    // final wire list is not evidence that a singleton is scalar.
+    const literal = sourceNodeId ? numberLiterals.get(sourceNodeId) : undefined;
+    const usage = literal?.consumers.length;
+    literal?.consumers.push(undefined);
     // Resolve target.
     let targetNodeId: string | undefined;
     let targetParam = candidate.targetParam;
@@ -2879,7 +3028,14 @@ function buildGraphFromRoot(
     const toSpec = specByKind.get(kindByNodeId.get(targetNodeId) ?? "");
     const fromType = fromSpec?.outputs.find((p) => p.id === fromPin)?.pin_type;
     const toType = toSpec?.inputs.find((p) => p.id === toPin)?.pin_type;
-    if (toSpec?.kind === "list.range" && toPin === "count" && fromType !== "Int" && fromType !== "Float") {
+    if (literal && usage !== undefined) {
+      const authoredParam = targetParam ?? (candidate.targetIndex === undefined ? undefined
+        : pinListsByNodeId.get(targetNodeId)?.inputs[candidate.targetIndex]);
+      literal.consumers[usage] = ghNumberConsumerType(toSpec, targetComponent, authoredParam, toPin);
+    }
+    const preservedNumberSource = sourceObj?.componentGuid.toLowerCase() === GH_NUMBER_PARAM_GUID;
+    if (toSpec?.kind === "list.range" && toPin === "count" && fromType !== "Int" && fromType !== "Float" &&
+        !preservedNumberSource) {
       warnings.push(`Skipped Grasshopper Range Steps wire on '${targetNodeId}': expected a single numeric source.`);
       continue;
     }
@@ -2902,7 +3058,7 @@ function buildGraphFromRoot(
       // Keep the authored source visible. Dropping an input that needs
       // conversion would otherwise fall back to a guessed value.
       const retained = (targetComponent === GH_SPHERE_GUID && toSpec?.kind === "solid.sphere") ||
-        (targetComponent === GH_UNIT_Z_GUID && toSpec?.kind === "math.make_vec3");
+        (GH_UNIT_VECTOR_AXES.has(targetComponent ?? "") && toSpec?.kind === "math.make_vec3");
       warnings.push(
         `${retained ? "Preserved" : "Skipped"} Grasshopper wire ${sourceNodeId}.${fromPin} (${fromType}) -> ${targetNodeId}.${toPin} (${toType}): incompatible pin types.`,
       );
@@ -2962,6 +3118,42 @@ function buildGraphFromRoot(
       list = {node: id, port: "curves", list: true};
     }
     if (list) attachSection(list, target, "curves");
+  }
+
+  // A complete flat array is editable regardless of downstream support.
+  // A single element is only contracted to a scalar when every authored
+  // consumer is explicitly scalar; neither absence nor ambiguity suffices.
+  const promoted = new Map<string, "value" | "values">();
+  const replacedNotices = new Set<number>();
+  for (const [id, {values, consumers, warning}] of numberLiterals) {
+    const scalar = values.length === 1 && consumers.length > 0 && consumers.every(type => type === "Float");
+    const list = values.length !== 1 || (consumers.length > 0 && consumers.every(type => type === "FloatList"));
+    if (!scalar && !list) continue;
+    const kind = scalar ? "input.float_literal" : "input.float_list";
+    const port = scalar ? "value" : "values";
+    const type = scalar ? "Float" : "FloatList";
+    if (!specByKind.get(kind)?.outputs.some(pin => pin.id === port && pin.pin_type === type)) continue;
+    const node = nodeById.get(id)!;
+    node.kind = kind;
+    node.params[port] = scalar ? fv(values[0]) : {kind: "FloatList", value: values};
+    kindByNodeId.set(id, kind);
+    promoted.set(id, port);
+    if (warning !== undefined) replacedNotices.add(warning);
+    unmappedCount--;
+    mappedCount++;
+  }
+  for (let i = warnings.length - 1; i >= 0; i--) {
+    if (replacedNotices.has(i)) warnings.splice(i, 1);
+  }
+  for (const wire of wires) {
+    const port = promoted.get(wire.from_node);
+    if (!port) continue;
+    wire.from_pin = port;
+    const target = specByKind.get(kindByNodeId.get(wire.to_node) ?? "");
+    const pin = target?.inputs.find(pin => pin.id === wire.to_pin);
+    if (port === "values" && pin && pin.pin_type !== "FloatList") {
+      warnings.push(`Preserved Grasshopper Number List wire ${wire.from_node}.values -> ${wire.to_node}.${wire.to_pin}: this ${pin.pin_type} input cannot consume the authored list.`);
+    }
   }
 
   // Positions: keep GH bounds when present; DAG-layout the rest.

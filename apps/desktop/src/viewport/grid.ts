@@ -1,9 +1,9 @@
 import * as THREE from "three";
-import type { RhinoOptionsState } from "../types/blueprint";
+import type { CameraPreset, RhinoOptionsState } from "../types/blueprint";
 import { gridStrips } from "./gridStrips";
 import { finiteOr } from "./constants";
 import type { CPlaneState } from "./cplane";
-import { cplaneZAxis } from "./cplane";
+import { cplaneZAxis, effectiveCPlaneForPane } from "./cplane";
 
 /** Orient a grid/axes group onto a construction plane (origin + X/Y basis). */
 export function orientToCPlane(group: THREE.Group, cplane: CPlaneState): void {
@@ -14,6 +14,21 @@ export function orientToCPlane(group: THREE.Group, cplane: CPlaneState): void {
   const basis = new THREE.Matrix4().makeBasis(x, y, z);
   group.quaternion.setFromRotationMatrix(basis);
   group.position.set(cplane.origin[0], cplane.origin[1], cplane.origin[2]);
+}
+
+/** Draw the same native construction-grid resident on the pane's effective
+ * picking plane. Keep explicit planes and the shared world grid intact outside
+ * the draw (including offscreen capture). Adaptive world-grid offsets are
+ * projected onto the elevation plane; grid geometry and scale are reused. */
+export function withPaneCPlaneGrid<T>(grid:THREE.Group|null,raw:CPlaneState,preset:CameraPreset,draw:()=>T):T {
+  const plane=effectiveCPlaneForPane(raw,preset);
+  if(!grid?.visible||plane===raw)return draw();
+  const position=grid.position.clone(),quaternion=grid.quaternion.clone();
+  orientToCPlane(grid,plane);
+  const normal=new THREE.Vector3(...cplaneZAxis(plane));
+  grid.position.copy(position).addScaledVector(normal,-position.dot(normal));
+  try{return draw();}
+  finally{grid.position.copy(position);grid.quaternion.copy(quaternion);grid.updateMatrixWorld(true);}
 }
 
 /* CPlane grid built from live RhinoOptionsState.grid (count/minorSpacing/majorEvery).

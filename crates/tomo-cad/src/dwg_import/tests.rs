@@ -949,7 +949,7 @@ fn parses_r2018_dynamic_classes_and_c3_layer_color() {
     sec.extend_from_slice(&(body.len() as u32).to_le_bytes());
     sec.extend_from_slice(&body);
 
-    let map = parse_classes(DwgRelease::R2018, 0, &sec);
+    let map = parse_classes(DwgRelease::R2018, 0, &sec, None);
     assert_eq!(map.get(&500).map(|c| c.dxf_name.as_str()), Some("LWPOLYLINE"));
     assert_eq!(map.get(&501).map(|c| c.dxf_name.as_str()), Some("HATCH"));
     assert!(map[&500].is_entity);
@@ -1018,7 +1018,7 @@ fn decodes_r2010_extra_rl_classes_and_special_text_codes() {
     sec.extend_from_slice(&0u32.to_le_bytes()); // R2010 maint_ver > 3 extra RL
     sec.extend_from_slice(&body);
 
-    let map = parse_classes(DwgRelease::R2010, 6, &sec);
+    let map = parse_classes(DwgRelease::R2010, 6, &sec, None);
     assert_eq!(map.get(&500).map(|c| c.dxf_name.as_str()), Some("HATCH"));
     assert!(map[&500].is_entity);
 
@@ -1553,7 +1553,7 @@ fn decodes_tianzheng_text_mtext_elevation_coord_and_ignores_non_entity_classes()
     if let Some(path) = std::env::var_os("TOMO_DWG_ELEVATION_FIXTURE_OUT") {
         std::fs::OpenOptions::new().write(true).create_new(true).open(path).and_then(|mut f| std::io::Write::write_all(&mut f,&file)).unwrap();
     }
-    let decoded = decode_all_objects(release, &classes, &map, &objects, true);
+    let decoded = decode_all_objects(release, &classes, &map, &objects, true, None);
     let texts: Vec<&str> = decoded
         .entities
         .iter()
@@ -1721,7 +1721,7 @@ fn decodes_extended_r2010_class_string_stream() {
     framed.extend_from_slice(&(body.len() as u32).to_le_bytes());
     framed.extend_from_slice(&0u32.to_le_bytes());
     framed.extend_from_slice(&body);
-    let classes = super::sections::parse_classes(DwgRelease::R2010, 6, &framed);
+    let classes = super::sections::parse_classes(DwgRelease::R2010, 6, &framed, None);
     assert_eq!(classes.len(), 73);
     for n in 500u16..=572 {
         assert_eq!(classes[&n].dxf_name, format!("GENERICCLASS{n}"));
@@ -1750,4 +1750,18 @@ fn actual_dwg_layer_copy_above_old_limit() {
         std::fs::OpenOptions::new().write(true).create_new(true).open(path)
             .and_then(|mut f|std::io::Write::write_all(&mut f, &bytes)).unwrap();
     }
+}
+
+#[test]
+fn declared_legacy_chinese_codepage_preserves_text_and_unknown_bytes() {
+    use super::bits::decode_dwg_ansi_bytes;
+    // Generic label "floor plan", encoded CP936, followed by CAD degree notation.
+    let raw = b"\xC6\xBD\xC3\xE6\xCD\xBC %%D";
+    assert_eq!(decode_dwg_ansi_bytes(raw, Some(39)), "\u{5e73}\u{9762}\u{56fe} \u{b0}");
+    assert_eq!(decode_dwg_ansi_bytes(raw, Some(31)), "\u{5e73}\u{9762}\u{56fe} \u{b0}");
+    assert_eq!(decode_dwg_ansi_bytes(b"\x81", Some(39)), r"\X+81");
+    assert_eq!(decode_dwg_ansi_bytes(b"\xB4\xF3", Some(255)), r"\X+B4\X+F3");
+    assert_eq!(decode_dwg_ansi_bytes(b"ASCII", Some(255)), "ASCII");
+    assert_eq!(super::objects::dwg_display_text(r"\X+B4\X+F3"), r"\X+B4\X+F3");
+    assert_eq!(super::objects::dwg_display_text(r"A\PB"), "A B");
 }

@@ -257,7 +257,7 @@ fn wave_e3_takeoff_uses_durable_material_layer_ids_and_never_counts_block_templa
                 geometry: DocumentGeometryV2::DefinitionEntity {
                     entity: KernelEntityV2::Body {
                         body: stock("template"),
-                    },
+                    }.into(),
                 },
             },
         ],

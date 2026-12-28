@@ -68,6 +68,7 @@ pub(crate) fn parse_classes(
     release: DwgRelease,
     maint_version: u8,
     data: &[u8],
+    codepage: Option<u16>,
 ) -> HashMap<u16, DwgClassInfo> {
     let mut map = HashMap::new();
     let Some(body) = sentinel_body(release, maint_version, data, &CLASSES_SENTINEL) else {
@@ -102,6 +103,7 @@ pub(crate) fn parse_classes(
 
     let data_end = strings.as_ref().map_or(body.len() * 8, |s| s.bit);
     let mut r = BitReader::new(body, start_bit, data_end);
+    r.codepage = codepage;
 
     // R2004+ has a max_class_num (BS), two RC bytes, and a bit before class entries.
     if release.is_r2004_plus() {
@@ -162,6 +164,7 @@ pub(crate) fn parse_header(
     maint_version: u8,
     data: &[u8],
     _template: &[u8],
+    codepage: Option<u16>,
 ) -> HeaderInfo {
     let mut info = HeaderInfo::default();
     let Some(body) = sentinel_body(release, maint_version, data, &HEADER_SENTINEL) else {
@@ -181,6 +184,7 @@ pub(crate) fn parse_header(
 
     let data_end = strings.as_ref().map_or(body.len() * 8, |s| s.bit);
     let mut r = BitReader::new(body, start_bit, data_end);
+    r.codepage = codepage;
     let mut s = strings;
 
     let parsed = (|| -> Result<HeaderInfo, &'static str> {

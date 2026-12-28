@@ -1,9 +1,11 @@
-// One-based layer and three UV pairs, shared by upload and ray hits.
-const TILE_STRIDE: usize = 7;
+// Layer, three UV pairs, S/T wrap, cutoff, three vertex opacity factors.
+const TILE_STRIDE: usize = 13;
 const FINISH_SIDE: usize = 512;
 const FINISH_BYTES: usize = FINISH_SIDE * FINISH_SIDE * 4;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod field;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod emission;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod glass;
 #[cfg(any(test, target_arch = "wasm32"))]

@@ -1,8 +1,8 @@
 import { expect,it } from "vitest";
 import { findCommandSpec,suggestCommands } from "./commands";
-import { SUPER_LINE, resolveSketchCommandInput, sketchCommandInput,suggestSketchupCommands } from "./sketchSuperLine";
+import { SUPER_LINE, resolveSketchCommandInput, sketchCommandInput,suggestRhinoCommands,suggestSketchupCommands } from "./sketchSuperLine";
 
-it("makes SuperLine discoverable and executable only as a bare SketchUp tool",()=>{
+it("makes SuperLine discoverable and executable as a bare tool in both profiles",()=>{
   expect(suggestSketchupCommands("superl",8)[0]?.name).toBe(SUPER_LINE);
   expect(suggestSketchupCommands("line",8)[0]?.name).toBe(SUPER_LINE);
   expect(suggestCommands("line",8)[0]?.name).toBe("Line");
@@ -14,7 +14,10 @@ it("makes SuperLine discoverable and executable only as a bare SketchUp tool",()
   const custom={Line:"Box",SuperLine:"Move"};
   expect(resolveSketchCommandInput(SUPER_LINE,true,false,custom)?.spec.name).toBe("Line");
   expect(resolveSketchCommandInput("Line",true,false,custom)?.spec.name).toBe("Box");
-  expect(resolveSketchCommandInput(SUPER_LINE,false,false,custom)?.spec.name).toBe("Move");
+  expect(resolveSketchCommandInput(SUPER_LINE,false,false,custom)?.spec.name).toBe(SUPER_LINE);
+  expect(suggestRhinoCommands("superl",8)[0]?.name).toBe(SUPER_LINE);
+  expect(suggestRhinoCommands("line",8)[0]?.name).toBe("Line");
+  expect(resolveSketchCommandInput("Line",false,false)?.spec.name).toBe("Line");
 });
 
 it("preserves exact command authority through SketchUp discovery and dispatch without changing SuperLine",()=>{

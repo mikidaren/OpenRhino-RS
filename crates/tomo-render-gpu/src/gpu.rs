@@ -1,7 +1,9 @@
 mod detail;
+use super::emission;
 use super::field::{self, SIDE};
 use wasm_bindgen::prelude::*;
 use wgpu::{util::DeviceExt, *};
+mod fixtures;
 
 #[wasm_bindgen]
 pub struct Renderer {
@@ -11,7 +13,9 @@ pub struct Renderer {
     queue: Queue,
     frame: Buffer,
     atmosphere: Buffer,
+    emitters: Buffer,
     detail: detail::Detail,
+    fixtures: fixtures::Fixtures,
     view: Vec<BindGroup>,
     images: Vec<BindGroup>,
     field: Texture,
@@ -114,9 +118,9 @@ fn pipeline(
     blend: bool,
 ) -> RenderPipeline {
     let buffers = [VertexBufferLayout {
-        array_stride: 60,
+        array_stride: 88,
         step_mode: VertexStepMode::Vertex,
-        attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4,3=>Float32x2,4=>Float32x3],
+        attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4,3=>Float32x2,4=>Float32x3,5=>Float32x3,6=>Float32x4],
     }];
     let targets = [Some(ColorTargetState {
         format,
@@ -154,7 +158,7 @@ fn pipeline(
         fragment: (!fs.is_empty()).then_some(FragmentState {
             module: shader,
             entry_point: Some(fs),
-            targets: &targets,
+            targets: if vs == "depth" { &[] } else { &targets },
             compilation_options: Default::default(),
         }),
     })
@@ -208,7 +212,7 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, webgpu: bool) -> Result<Re
     let sky = pipeline(&device, &shader, "sky", "background", config.format, false);
     let opaque = pipeline(&device, &shader, "model", "shade", config.format, false);
     let glass = pipeline(&device, &shader, "model", "shade", config.format, true);
-    let sun = pipeline(&device, &shader, "depth", "", config.format, false);
+    let sun = pipeline(&device, &shader, "depth", "depthMask", config.format, false);
     let frame = device.create_buffer(&BufferDescriptor {
         label: None,
         size: 288,
@@ -228,6 +232,8 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, webgpu: bool) -> Result<Re
             })
         })
         .collect();
+    let fixtures = fixtures::Fixtures::new(&device, [&opaque, &glass], 1);
+    fixtures.write(&queue, &[]);
     let z = depth(&device, 1, 1);
     let shadow = depth(&device, 2048, 2048);
     let accumulate = pipeline(&device, &shader, "sky", "resolve", config.format, true);
@@ -260,7 +266,14 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, webgpu: bool) -> Result<Re
         usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
+    let emitters = device.create_buffer(&BufferDescriptor {
+        label: Some("Emissive surface patches"),
+        size: (emission::FLOATS * 4) as u64,
+        usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
     let mut r = Renderer {
+        emitters,
         detail: detail::Detail::new(&device, &queue, [&opaque, &glass], &[]),
         atmosphere,
         field,
@@ -282,11 +295,12 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, webgpu: bool) -> Result<Re
         glass,
         sun,
         panes: None,
+        fixtures,
         mesh: None,
         solid: 0,
         count: 0,
     };
-    r.environment(1, 1, &[78, 87, 98, 255], &[]);
+    r.environment(1, 1, &[78, 87, 98, 255], &[], 0);
     Ok(r)
 }
 fn clear(view: &TextureView) -> Option<RenderPassDepthStencilAttachment<'_>> {
@@ -301,6 +315,13 @@ fn clear(view: &TextureView) -> Option<RenderPassDepthStencilAttachment<'_>> {
 }
 #[wasm_bindgen]
 impl Renderer {
+    pub fn set_fixtures(&mut self, rows: &[f32]) {
+        let count = (rows.len() / 16).max(1) as u32;
+        if self.fixtures.count() != count {
+            self.fixtures = fixtures::Fixtures::new(&self.device, [&self.opaque, &self.glass], count);
+        }
+        self.fixtures.write(&self.queue, rows);
+    }
     pub fn finish_maps(&mut self, pixels: &[u8]) {
         self.detail = detail::Detail::new(&self.device, &self.queue, [&self.opaque, &self.glass], pixels);
     }
@@ -312,7 +333,8 @@ impl Renderer {
             .write_buffer(&self.atmosphere, 0, bytemuck::cast_slice(settings));
     }
 
-    pub fn environment(&mut self, width: u32, height: u32, pixels: &[u8], atlas: &[u8]) {
+    pub fn environment(&mut self, width: u32, height: u32, pixels: &[u8], atlas: &[u8], asset_base: u32) {
+        self.queue.write_buffer(&self.frame, 276, bytemuck::bytes_of(&(asset_base as f32)));
         let sky = super::skylight(width as usize, height as usize, pixels);
         self.queue
             .write_buffer(&self.frame, 240, bytemuck::cast_slice(&sky));
@@ -396,10 +418,20 @@ impl Renderer {
             BindingResource::TextureView(&field_view),
             BindingResource::TextureView(&swatches),
         ];
-        self.images = [&self.sky, &self.opaque, &self.glass]
+        self.images = [&self.sky, &self.opaque, &self.glass, &self.sun]
             .iter()
             .enumerate()
             .map(|(i, p)| {
+                if i == 3 {
+                    return d.create_bind_group(&BindGroupDescriptor {
+                        label: Some("Cutout shadows"),
+                        layout: &p.get_bind_group_layout(1),
+                        entries: &[
+                            BindGroupEntry { binding: 5, resource: entries[5].clone() },
+                            BindGroupEntry { binding: 7, resource: BindingResource::Sampler(&repeat) },
+                        ],
+                    });
+                }
                 let mut rows: Vec<_> = entries
                     .iter()
                     .take(if i == 0 { 2 } else { 6 })
@@ -418,6 +450,10 @@ impl Renderer {
                         binding: 7,
                         resource: BindingResource::Sampler(&repeat),
                     });
+                    rows.push(BindGroupEntry {
+                        binding: 8,
+                        resource: self.emitters.as_entire_binding(),
+                    });
                 }
                 d.create_bind_group(&BindGroupDescriptor {
                     label: None,
@@ -427,7 +463,7 @@ impl Renderer {
             })
             .collect();
     }
-    pub fn upload(&mut self, vertices: &[f32], solid: u32, tiles: &[f32]) {
+    pub fn upload(&mut self, vertices: &[f32], solid: u32, tiles: &[f32], emission: &[f32], maps: &[u8]) {
         self.count = (vertices.len() / 12) as u32;
         self.solid = solid;
         self.light_matrix = None;
@@ -442,7 +478,10 @@ impl Renderer {
                 }),
             )
         });
-        let field = field::build(&vertices[..solid as usize * 12]);
+        let emitters = emission::patches(vertices, emission);
+        self.queue
+            .write_buffer(&self.emitters, 0, bytemuck::cast_slice(&emitters));
+        let field = field::build(&vertices[..solid as usize * 12], crate::trace::finish::Masks { tiles, maps });
         self.queue
             .write_buffer(&self.frame, 256, bytemuck::cast_slice(&field.origin_scale));
         self.queue.write_texture(
@@ -457,13 +496,21 @@ impl Renderer {
         );
         self.mesh = (!vertices.is_empty()).then(|| {
             // Keep the acceleration structures on the original 12-float ABI.
-            let mut stream = Vec::with_capacity(self.count as usize * 15);
+            let mut stream = Vec::with_capacity(self.count as usize * 22);
             for (i, row) in vertices.chunks_exact(12).enumerate() {
                 stream.extend_from_slice(row);
                 let tile = i / 3 * crate::TILE_STRIDE;
                 let uv = tile + 1 + (i % 3) * 2;
                 stream.push(tiles[tile]);
                 stream.extend_from_slice(&tiles[uv..uv + 2]);
+                let radiance = i / 3 * 3;
+                stream.extend_from_slice(if emission.is_empty() {
+                    &[0.; 3]
+                } else {
+                    &emission[radiance..radiance + 3]
+                });
+                stream.extend_from_slice(&tiles[tile + 7..tile + 10]);
+                stream.push(tiles[tile + 10 + i % 3]);
             }
             self.device.create_buffer_init(&util::BufferInitDescriptor {
                 label: None,
@@ -532,6 +579,7 @@ impl Renderer {
             if let Some(mesh) = &self.mesh {
                 pass.set_pipeline(&self.sun);
                 pass.set_bind_group(0, &self.view[3], &[]);
+                pass.set_bind_group(1, &self.images[3], &[]);
                 pass.set_vertex_buffer(0, mesh.slice(..));
                 pass.draw(0..self.solid, 0..1);
             }
@@ -565,6 +613,7 @@ impl Renderer {
                 pass.set_bind_group(1, &self.images[i], &[]);
                 if i > 0 {
                     pass.set_bind_group(2, &self.detail.groups[i - 1], &[]);
+                    pass.set_bind_group(3, self.fixtures.group(i - 1), &[]);
                 }
                 if let Some(mesh) = &self.mesh {
                     if i > 0 {

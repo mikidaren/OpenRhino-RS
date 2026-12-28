@@ -3,12 +3,12 @@ import { invoke } from "@tauri-apps/api/core";
 import {matchesSurfacePreparationV2,type SurfacePreparationTargetV2} from "./kernelPreparedSurfaceV2";
 
 type NativeInvoke = (command: string, args: { request: string }) => Promise<unknown>;
-const operations = ["review_dxf", "discard_dxf", "accept_dxf", "open", "stage_open", "read", "execute", "extrude_profile", "loft_sections", "planar_srf", "prepare_surface_feature", "query_offset_preview_side", "query_surface_curvature", "measure_angle", "measure_curve_length", "inspect_mass_properties", "export_exact", "bake_blueprint_exact", "copy_bodies_translated", "checkpoint", "close"] as const;
+const operations = ["review_dxf", "discard_dxf", "accept_dxf", "open", "stage_open", "read", "execute", "extrude_profile", "loft_sections", "planar_srf", "prepare_surface_feature", "query_offset_preview_side", "query_surface_curvature", "query_control_lattice", "query_subd_conversion_quality", "inspect_definition_wall_thickness", "measure_angle", "measure_curve_length", "inspect_mass_properties", "export_exact", "bake_blueprint_exact", "copy_bodies_translated", "checkpoint", "close"] as const;
 type Operation = typeof operations[number];
 const opensDocument = (op: Operation) => op === "open" || op === "stage_open";
-const passiveRead = (op: Operation) => op==="discard_dxf" || op==="review_dxf" || op === "inspect_mass_properties" || op === "export_exact" || op === "query_offset_preview_side" || op === "query_surface_curvature";
+const passiveRead = (op: Operation) => op==="discard_dxf" || op==="review_dxf" || op === "inspect_mass_properties" || op === "export_exact" || op === "query_offset_preview_side" || op === "query_surface_curvature" || op === "query_control_lattice" || op === "query_subd_conversion_quality" || op === "inspect_definition_wall_thickness";
 const executesCommand = (op: Operation) => op==="accept_dxf" || op === "execute" || op === "extrude_profile" || op === "loft_sections" || op === "planar_srf" || op === "bake_blueprint_exact" || op === "copy_bodies_translated";
-type Header = { documentId: string; op: Operation; expectedRevision?: number; surface?:SurfacePreparationTargetV2 };
+type Header = { pencilRead?:boolean; documentId: string; op: Operation; expectedRevision?: number; surface?:SurfacePreparationTargetV2 };
 type Fault = "invalidRequest" | "invalidReply" | "staleRevision" | "busy" | "cancelled" |
   "timedOut" | "kernelUnavailable" | "documentQuarantined" | "documentNotOpen" | "documentAlreadyOpen";
 export type KernelSessionV2TransportReceipt =
@@ -26,7 +26,7 @@ const isRevision = (value: unknown): value is number =>
 
 function parseHeader(input: string): Header | undefined {
   try {
-    const { protocolVersion, documentId, op, expectedRevision, archive, feature } = JSON.parse(input);
+    const { protocolVersion, documentId, op, expectedRevision, archive, feature, pencil } = JSON.parse(input);
     if (protocolVersion !== 2 || typeof documentId !== "string" || !documentId.trim() ||
         !operations.includes(op) ||
         (opensDocument(op) ? expectedRevision !== undefined : !isRevision(expectedRevision)) ||
@@ -46,7 +46,7 @@ function parseHeader(input: string): Header | undefined {
       }
       return {documentId,op,expectedRevision,surface};
     }
-    return { documentId, op, expectedRevision };
+    return { documentId, op, expectedRevision, pencilRead:op==="read" && pencil?.type==="super_line" };
   } catch { return; }
 }
 
@@ -158,7 +158,7 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
     // These Rust operations do not mutate. Leave the slot open for authoring
     // and retirement (New must be able to close the previous registry entry),
     // even while the old host is still preparing an export.
-    const passive = checkpointRead || passiveRead(h.op);
+    const passive = checkpointRead || h.pencilRead===true || passiveRead(h.op);
     const uncertain = !passive;
     if (!passive) busy.add(h.documentId);
     const requestId = ++id;

@@ -31,6 +31,22 @@ describe("local autosave",()=>{
     expect(f.write).toHaveBeenCalledTimes(1);
     expect(await f.saver.read()).toMatchObject({text:"model"});
   });
+  it("defers only pending captures on an anchor and still flushes immediately when hidden",async()=>{
+    vi.useFakeTimers();
+    const capture=vi.fn(async()=>"checkpoint");
+    const f=fixture(capture);
+    f.stamp(1);f.saver.observe();
+    await vi.advanceTimersByTimeAsync(70);
+    f.saver.defer();
+    await vi.advanceTimersByTimeAsync(99);
+    expect(capture).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(capture).toHaveBeenCalledTimes(1);
+    f.stamp(2);f.saver.observe();f.saver.defer();f.saver.flush();
+    expect(capture).toHaveBeenCalledTimes(2);
+    f.saver.defer();await vi.advanceTimersByTimeAsync(200);
+    expect(f.write).toHaveBeenCalledTimes(2);
+  });
   it("debounces rapid host and kernel changes into one capture",async()=>{
     vi.useFakeTimers();
     const capture=vi.fn(async ()=>"final");

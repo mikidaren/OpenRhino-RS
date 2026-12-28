@@ -37,7 +37,7 @@ pub(super) fn stage_many(
         total = total.saturating_add(d.members.len());
         total_instances = total_instances.saturating_add(d.expected_instances.len());
         if total > MAX_BLOCK_EDIT
-            || total_instances > MAX_BLOCK_EDIT
+            || total_instances > MAX_OCCURRENCE_WITNESSES
             || !seen.insert(d.definition.clone())
         {
             return Err(refuse(
@@ -59,7 +59,7 @@ fn plan(
     if members.is_empty()
         || members.len() > MAX_BLOCK_EDIT
         || expected_instances.is_empty()
-        || expected_instances.len() > MAX_BLOCK_EDIT
+        || expected_instances.len() > MAX_OCCURRENCE_WITNESSES
     {
         return Err(refuse("definition edit requires bounded complete coverage"));
     }
@@ -123,7 +123,7 @@ fn plan(
             return Err(refuse("stale expected geometry handle"));
         }
         check_leaf_replacement(entity, &m.replacement)?;
-        if entity != &m.replacement {
+        if entity.as_ref() != &m.replacement {
             changes.push((index, m.replacement));
         }
     }
@@ -136,7 +136,7 @@ fn plan(
 fn apply(g: &mut DocumentGraphV2, changes: Changes) {
     for (index, replacement) in changes {
         g.objects[index].geometry = DocumentGeometryV2::DefinitionEntity {
-            entity: replacement,
+            entity: replacement.into(),
         };
     }
 }

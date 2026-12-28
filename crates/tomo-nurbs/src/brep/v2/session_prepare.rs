@@ -5,6 +5,10 @@ use super::*;
 mod extra_curve_ops;
 #[path = "session_extra_surface_ops.rs"]
 mod extra_surface_ops;
+#[path = "session_control_edit.rs"]
+mod control_edit;
+#[path = "session_extra_subd_ops.rs"]
+mod extra_subd_ops;
 
 impl KernelSessionV2 {
     fn prepare_unbound_profile(&self, geometry: session_document::AuthoredPrimitiveV2) -> Result<Option<EntityEdit>> {
@@ -17,9 +21,16 @@ impl KernelSessionV2 {
     }
     pub(super) fn prepare(&self, command: KernelCommandV2) -> Result<Option<EntityEdit>> {
         use KernelCommandV2::*;
+        if let PushPull {target,signed_distance} | PushPullWithMode {target,signed_distance,mode:super::super::command::KernelPushPullModeV2::Extrude} = &command {
+            if let Some(edit) = self.prepare_sheet_pull(target,*signed_distance)? {
+                return Ok(Some(edit));
+            }
+        }
         match command {
             ReplaceExact { edit } => self.prepare_mixed_candidate(mixed_witness::MixedOperation::Replacement { edit }),
             EdgeSrf { id, boundaries } => self.prepare_edge_srf(id, boundaries),
+            EraseInsert { target } => self.prepare_erase_insert(target),
+            HealEdge { target } => self.prepare_heal_edge(target),
             MergeAllCoplanarFaces { targets } => self.prepare_merge_all_coplanar_faces(targets),
             DivideCurve { sources, output_prefix, division, mark_ends } =>
                 self.prepare_architect_divide(sources, output_prefix, division, mark_ends),
@@ -27,6 +38,19 @@ impl KernelSessionV2 {
                 self.prepare_extra_curve_op(op, output_prefix, layer, object_ids),
             ExtraSurfaceOp { op, output_prefix, layer, object_ids } =>
                 self.prepare_extra_surface_op(op, output_prefix, layer, object_ids),
+            ExtraSubdOp { op, output_prefix, layer, object_ids } => {
+                use crate::brep::v2::extra_subd_ops::ExtraSubdOpV2;
+                if matches!(&op,ExtraSubdOpV2::ToNurbs{delete_input:true,..}|ExtraSubdOpV2::Offset{delete_input:true,..}) {
+                    // Real source→new native geometry replacement; retain the
+                    // typed command for graph-aware preview and cold replay.
+                    self.prepare_mixed_candidate(mixed_witness::MixedOperation::SubdReplacement{
+                        op,output_prefix,layer,object_ids
+                    })
+                } else {
+                    self.prepare_extra_subd_op(op,output_prefix,layer,object_ids)
+                }
+            },
+            ControlEdit { edits } => self.prepare_control_edit(edits),
             Point { id, point } => {
                 checked_point(point)?;
                 self.insert(KernelEntityV2::Point { id, point })
@@ -35,6 +59,10 @@ impl KernelSessionV2 {
                 KernelEntityV2::Point { id: row.id, point: row.point })).map(Some),
             ExtrudeProfileOptions{id,profile,direction,distance,both_sides}=>{
                 let body=super::super::extrude_options::extrude_direction(id,&profile,direction,distance,both_sides,GEOMETRY_TOLERANCE)?;
+                self.insert(KernelEntityV2::Body{body})
+            }
+            ExtrudeProfileToPlane{id,profile,direction,target_points}=>{
+                let body=super::super::sweep_extrude::create_extrude_profile_to_plane(id,&profile,direction,target_points,GEOMETRY_TOLERANCE)?;
                 self.insert(KernelEntityV2::Body{body})
             }
             ExtrudeProfileToBoundary{id,profile,direction,target}=>{
@@ -83,6 +111,18 @@ impl KernelSessionV2 {
                 self.edit_body(body, |b| {
                     super::super::fillet::planar_wall_opening::cut_planar_wall_opening_mm(
                         b, &entry_face, &exit_face, &profile_mm, new_outer_rim, GEOMETRY_TOLERANCE,
+                    )
+                })
+            }
+            CutPlanarWallOpeningsMm { body, entry_face, exit_face, openings } => {
+                valid_id(&entry_face.0, "entry face")?;
+                valid_id(&exit_face.0, "exit face")?;
+                for opening in &openings {
+                    valid_id(&opening.new_outer_rim.0, "opening rim")?;
+                }
+                self.edit_protected_body(body, |b| {
+                    super::super::fillet::planar_wall_opening::cut_planar_wall_openings_mm(
+                        b, &entry_face, &exit_face, &openings, GEOMETRY_TOLERANCE,
                     )
                 })
             }
@@ -174,6 +214,7 @@ impl KernelSessionV2 {
                 }
                 self.insert(entity)
             }
+            MovePencilJoint { target, world_displacement } => self.prepare_pencil_move(target, world_displacement),
             TransformSubobject { target, transform } => {
                 let body_id = super::super::edit_subobject::target_body(&target).clone();
                 self.check_editable_roots([&body_id])?;
@@ -260,6 +301,12 @@ impl KernelSessionV2 {
                 radius,
                 height,
             )?),
+            SuperLineSplit {id,start,end,layer,object_id}=>self.prepare_mixed_candidate(mixed_witness::MixedOperation::SurfaceSplit{id,start,end,layer,object_id}),
+            SuperLineProject {id,start,end,direction,split,layer,object_id}=>self.prepare_mixed_candidate(mixed_witness::MixedOperation::Directional{id,start,end,direction,split,layer,object_id}),
+            SuperLineTrace {id,start,end,project,layer,object_id}=>self.prepare_mixed_candidate(mixed_witness::MixedOperation::Trace{id,start,end,project,layer,object_id}),
+            SuperLineRing {id,point,layer,object_id}=>self.prepare_mixed_candidate(mixed_witness::MixedOperation::Ring{id,point,layer,object_id}),
+            SuperLine { id, start, end, layer, object_id } => self.prepare_mixed_candidate(mixed_witness::MixedOperation::Pencil { id, start, end, layer, object_id, previous: None }),
+            ResizeSuperLine { previous, id, start, end, layer, object_id } => self.prepare_mixed_candidate(mixed_witness::MixedOperation::Pencil { id, start, end, layer, object_id, previous: Some(previous) }),
             Torus {
                 id,
                 placement,

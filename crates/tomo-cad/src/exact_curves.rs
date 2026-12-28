@@ -1367,4 +1367,4 @@ pub mod exact_dxf_profile;
 
 #[path = "exact_dxf_paths.rs"]
 mod paths;
-pub use paths::{read_exact_dxf_paths, ExactDxfPath};
+pub use paths::{read_exact_dxf_paths, ExactDxfPath, RawWidePolyline, RawWidePolylineVertex, RawHatchLineEdge};

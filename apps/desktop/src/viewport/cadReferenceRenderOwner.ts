@@ -1,4 +1,5 @@
 import { Box3, Vector3, type Group, type Scene } from "three";
+import {buildNativeReviewConflictOverlay,type ConflictMarker} from "./nativeReviewConflictOverlay";
 import {buildNativeDwgOverlay,type NativeDwgOverlayView} from "./nativeDwgReferenceOverlay";
 import type { RetainedDxfAssets } from "../cad/retainedDxfArchive";
 import { retainedReferenceBounds, type DxfLineReference } from "../cad/retainedDxfLineGraph";
@@ -24,6 +25,11 @@ export function createCadReferenceRenderOwner(
   let ready:Prepared[]=[], readyBox:Box3|null=null;
   let state:CadReferenceRenderState="empty";
   let live:NativeDwgOverlayView|undefined,liveHandle:ReturnType<typeof buildNativeDwgOverlay>|undefined;
+  let markers:readonly ConflictMarker[]|undefined,conflicts:ReturnType<typeof buildNativeReviewConflictOverlay>|undefined;
+  function refreshConflicts(next:readonly ConflictMarker[]|undefined){
+    conflicts?.dispose();conflicts=undefined;markers=next;
+    if(!suspended&&next?.length){conflicts=buildNativeReviewConflictOverlay(next);scene.add(conflicts.group);}
+  }
   function refreshLive(next:NativeDwgOverlayView|undefined){const changed=live?.source!==next?.source;live=next;if(changed||suspended||!next){liveHandle?.dispose();liveHandle=undefined;}if(!suspended&&next){if(!liveHandle){liveHandle=buildNativeDwgOverlay(next.source);scene.add(liveHandle.group);}liveHandle.group.visible=next.shown&&shown;liveHandle.setLayer(next.selectedLayer);liveHandle.setRegion(next.region);}return changed&&!!liveHandle&&!!next?.shown;}
   function publish(next:CadReferenceRenderState) {
     state=next;
@@ -81,14 +87,15 @@ export function createCadReferenceRenderOwner(
       if(liveHandle)liveHandle.group.visible=value&&!!live?.shown;
     },
     setNativeDwg(next:NativeDwgOverlayView|undefined){return disposed?false:refreshLive(next);},
-    contextLost() { if(!disposed&&!suspended){suspended=true;refresh();refreshLive(live);} },
-    contextRestored() { if(!disposed&&suspended){suspended=false;refresh();refreshLive(live);} },
+    setConflicts(next:readonly ConflictMarker[]|undefined){if(!disposed&&markers!==next)refreshConflicts(next);},
+    contextLost() { if(!disposed&&!suspended){suspended=true;refresh();refreshLive(live);refreshConflicts(markers);} },
+    contextRestored() { if(!disposed&&suspended){suspended=false;refresh();refreshLive(live);refreshConflicts(markers);} },
     state:()=>state,
     bounds:()=>{if(!shown)return null;const b=live?.shown?liveHandle?.bounds:null;return readyBox&&b?readyBox.clone().union(b):readyBox??b??null;},
     dispose() {
       if(disposed) return;
       disposed=true;generation++;desired=undefined;
-      release(ready);ready=[];readyBox=null;liveHandle?.dispose();liveHandle=undefined;live=undefined;
+      release(ready);ready=[];readyBox=null;conflicts?.dispose();conflicts=undefined;markers=undefined;liveHandle?.dispose();liveHandle=undefined;live=undefined;
     },
   };
 }

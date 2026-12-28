@@ -364,13 +364,13 @@ describe("official plugins and PluginRegistry", () => {
   });
 });
 
-describe("261-node catalogue parity", () => {
-  it("keeps the 261-node catalog parity", () => {
-    expect(catalogEntries.length).toBe(261);
+describe("264-node catalogue parity", () => {
+  it("keeps the 264-node catalog parity", () => {
+    expect(catalogEntries.length).toBe(264);
   });
 
-  it("has 261 unique node kinds", () => {
-    expect(new Set(catalogKinds).size).toBe(261);
+  it("has 264 unique node kinds", () => {
+    expect(new Set(catalogKinds).size).toBe(264);
   });
 
   it("does not include the removed freecad.sync node", () => {

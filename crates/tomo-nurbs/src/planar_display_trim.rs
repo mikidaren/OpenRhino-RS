@@ -113,14 +113,11 @@ pub(crate) fn bridge_hole(outer: &[[f64; 2]], hole: &[[f64; 2]]) -> Option<(usiz
     }
     let Some((candidate, hit)) = best else {
         // No ray hit: fall back to the nearest outer vertex.
-        let (index, _) = outer
-            .iter()
-            .enumerate()
-            .min_by(|a, b| {
-                let da = (a.1[0] - hole_vertex[0]).powi(2) + (a.1[1] - hole_vertex[1]).powi(2);
-                let db = (b.1[0] - hole_vertex[0]).powi(2) + (b.1[1] - hole_vertex[1]).powi(2);
-                da.total_cmp(&db)
-            })?;
+        let (index, _) = outer.iter().enumerate().min_by(|a, b| {
+            let da = (a.1[0] - hole_vertex[0]).powi(2) + (a.1[1] - hole_vertex[1]).powi(2);
+            let db = (b.1[0] - hole_vertex[0]).powi(2) + (b.1[1] - hole_vertex[1]).powi(2);
+            da.total_cmp(&db)
+        })?;
         return Some((index, hole_index));
     };
     let corner = outer[candidate];
@@ -147,7 +144,12 @@ pub(crate) fn bridge_hole(outer: &[[f64; 2]], hole: &[[f64; 2]]) -> Option<(usiz
 }
 
 /// Splices `hole` into `outer` through a zero-width bridge.
-pub(crate) fn merge_hole(outer: &mut Vec<[f64; 2]>, hole: &[[f64; 2]], outer_index: usize, hole_index: usize) {
+pub(crate) fn merge_hole(
+    outer: &mut Vec<[f64; 2]>,
+    hole: &[[f64; 2]],
+    outer_index: usize,
+    hole_index: usize,
+) {
     let mut merged: Vec<[f64; 2]> = Vec::with_capacity(outer.len() + hole.len() + 2);
     merged.extend_from_slice(&outer[..=outer_index]);
     for k in 0..hole.len() {
@@ -168,6 +170,23 @@ pub(crate) fn ear_clip(polygon: &[[f64; 2]]) -> Vec<[usize; 3]> {
 // Never silently drop it or force a fallback cut across a concavity.
 // Keep the weakly simple hole-bridge path unchanged.
 pub(crate) fn ear_clip_impl(polygon: &[[f64; 2]], strict: bool) -> Vec<[usize; 3]> {
+    ear_clip_with_rank(polygon, strict, None)
+}
+
+/// Display-only alternative internal diagonals. The authoritative f64 trim
+/// predicates stay unchanged; the rank rejects ears which would invert or
+/// collapse in the actual f32 draw buffer. Other callers retain first-ear order.
+pub(crate) fn ear_clip_ranked(
+    polygon: &[[f64; 2]],
+    rank: &dyn Fn([usize; 3]) -> Option<f64>,
+) -> Vec<[usize; 3]> {
+    ear_clip_with_rank(polygon, true, Some(rank))
+}
+fn ear_clip_with_rank(
+    polygon: &[[f64; 2]],
+    strict: bool,
+    rank: Option<&dyn Fn([usize; 3]) -> Option<f64>>,
+) -> Vec<[usize; 3]> {
     let mut indices: Vec<usize> = (0..polygon.len()).collect();
     let mut triangles: Vec<[usize; 3]> = Vec::new();
     let mut guard = 0usize;
@@ -177,6 +196,7 @@ pub(crate) fn ear_clip_impl(polygon: &[[f64; 2]], strict: bool) -> Vec<[usize; 3
         let count = indices.len();
         let mut best: Option<(usize, f64)> = None;
         let mut clipped = false;
+        let mut ranked: Option<(usize, [usize; 3], f64)> = None;
         for k in 0..count {
             let ia = indices[(k + count - 1) % count];
             let ib = indices[k];
@@ -188,6 +208,17 @@ pub(crate) fn ear_clip_impl(polygon: &[[f64; 2]], strict: bool) -> Vec<[usize; 3
             if cross <= 1e-18 {
                 continue;
             }
+            let score = if let Some(rank) = rank {
+                let Some(s) = rank([ia, ib, ic]) else {
+                    continue;
+                };
+                if ranked.as_ref().is_some_and(|(_, _, best)| s <= *best) {
+                    continue;
+                }
+                Some(s)
+            } else {
+                None
+            };
             let mut blocked = false;
             for &index in &indices {
                 if index == ia || index == ib || index == ic {
@@ -214,10 +245,19 @@ pub(crate) fn ear_clip_impl(polygon: &[[f64; 2]], strict: bool) -> Vec<[usize; 3
             if blocked {
                 continue;
             }
+            if let Some(score) = score {
+                ranked = Some((k, [ia, ib, ic], score));
+                continue;
+            }
             triangles.push([ia, ib, ic]);
             indices.remove(k);
             clipped = true;
             break;
+        }
+        if let Some((k, tri, _)) = ranked {
+            triangles.push(tri);
+            indices.remove(k);
+            continue;
         }
         if clipped {
             continue;
@@ -255,7 +295,10 @@ pub(crate) fn ear_clip_impl(polygon: &[[f64; 2]], strict: bool) -> Vec<[usize; 3
             polygon[indices[1]],
             polygon[indices[2]],
         );
-        if strict && cross <= 1e-18 {
+        if strict
+            && (cross <= 1e-18
+                || rank.is_some_and(|r| r([indices[0], indices[1], indices[2]]).is_none()))
+        {
             return Vec::new();
         }
         if cross.abs() > 1e-18 {

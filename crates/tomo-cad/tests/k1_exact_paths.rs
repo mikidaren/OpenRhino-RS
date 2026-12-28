@@ -106,15 +106,20 @@ fn reversed_long_bulge_works_on_closed_seam_and_collapsed_arc_is_an_error() {
         frame.point_at(radius * angles.max.cos(), radius * angles.max.sin()),
         Vec3::new(2., 0., 0.),
     );
-    for ds in [
-        lw(0, &[(0., 0., 1.), (0., 0., 0.), (1., 0., 0.)], ""),
-        lw(0, &[(0., 0., 0.), (1., 0., 1.)], ""),
-    ] {
-        assert!(matches!(
-            read_exact_dxf_document(&ds, ExactDxfUnitPolicy::RequireInsunits),
-            Err(ExactDxfDocumentError::Entity { ordinal: 1, .. })
-        ));
-    }
+    let collapsed = lw(0, &[(0., 0., 1.), (0., 0., 0.), (1., 0., 0.)], "");
+    assert!(matches!(
+        read_exact_dxf_document(&collapsed, ExactDxfUnitPolicy::RequireInsunits),
+        Err(ExactDxfDocumentError::Entity { ordinal: 1, .. })
+    ));
+    // An open final vertex has no outgoing segment. Preserve the authored
+    // preceding line; do not create a closing arc or reject valid geometry.
+    let terminal = lw(0, &[(0., 0., 0.), (1., 0., 1.)], "");
+    let d = read_exact_dxf_document(&terminal, ExactDxfUnitPolicy::RequireInsunits).unwrap();
+    assert_eq!(d.curves.len(), 1);
+    assert!(matches!(
+        d.curves[0].geometry.curve,
+        Curve3D::Line { start, end } if start == Vec3::zero() && end == Vec3::new(1., 0., 0.)
+    ));
 }
 #[test]
 fn ezdxf_authored_hatch_preserves_analytic_edges_and_three_distinct_rings() {

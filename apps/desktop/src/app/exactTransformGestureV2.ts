@@ -30,6 +30,7 @@ export type ExactSubobjectSelectionV2={pick:import("./kernelReadProjectionV2").K
 export type ExactTransformCommandV2=ExactMoveMm
   | {type:"transform_batch";targets:readonly ExactBatchTargetV2[];transform:BatchTransform}
   | {type:"copy_batch";copies:readonly {source:ExactBatchTargetV2;destination:ExactBatchDestinationV2}[];transform:BatchTransform}
+  | {type:"array_batch";targets:readonly ExactBatchTargetV2[];pattern:{kind:"translations";world_displacements:Vec3[]};outputs:readonly ExactBatchDestinationV2[]}
   | {type:"extract_subobject";source:SubobjectTargetV2;output_id:string;world_displacement:Vec3;layer?:string;object_id?:string}
   | {type:"transform_subobject";target:SubobjectTargetV2;transform:BatchTransform};
 export function resolveExactSubobjectSelectionV2(
@@ -384,8 +385,8 @@ export function createExactTransformGestureV2(ports:()=>ExactMoveToolPortsV2){
       if(state.session.pickedPoints.slice(1).some(p=>p.every((v,i)=>v===target[i]))){
         host.report("info","Copy: that position is already staged.");return;
       }
-      if(next.pickedPoints.length>2&&!legacyMultiCopy(state)){
-        host.report("info","Copy: native mixed copies support one destination per transaction. Press Enter, then repeat Copy for another position.");return;
+      if(next.pickedPoints.length>2&&!state.targets){
+        host.report("info","Copy: choose whole objects for multiple stations; Enter confirms this sub-object copy.");return;
       }
       state.session=next;
       host.setSession(next);
@@ -439,7 +440,11 @@ export function createExactTransformGestureV2(ports:()=>ExactMoveToolPortsV2){
       if(!state||state.pending||!valid(state)||!cursor.every(Number.isFinite))return;
       const moveCopy=/^(yes|true|1|on)$/i.test((state.session.options.Copy??"").trim());
       if(state.session.commandName==="Move"&&hasMmSuffix(raw)&&state.targets&&!moveCopy){
-        const parsed=moveMmGesture(raw,state.session.pickedPoints[0],cursor,state.current.units);
+        const body=state.targets.bodies[0]?.bodyId;
+        const graph=state.current.binding.view.documentGraph;
+        const engineeringDirection=state.targets.targets.length!==1||state.targets.targets[0]?.id!==body||
+          (graph?.status==="ready"&&graph.objects.some(o=>o.entityId===body));
+        const parsed=moveMmGesture(raw,state.session.pickedPoints[0],cursor,state.current.units,engineeringDirection);
         if(typeof parsed==="string"){ports().report("info","Move: "+parsed+".");return;}
         if("base" in parsed)return publish(applyInteractivePoint(state.session,parsed.base,"Default",[],state.current.units));
         const cmd=exactMmMoveCommand(parsed.delta,state.targets,state.current.binding.view);
@@ -455,7 +460,12 @@ export function createExactTransformGestureV2(ports:()=>ExactMoveToolPortsV2){
         const run=legacyMultiCopy(state);
         const {revision,documentId}=state.current.frame;
         if(run&&state.targets)return submit(state,()=>run({revision,documentId},state.targets!.bodies[0]!.bodyId,deltas));
-        return;
+        const selected=state.targets;
+        if(!selected)return;
+        const outputs=mintExactBatchDestinationsV2(selected,state.current.binding.view,deltas.length);
+        if(outputs.length!==deltas.length*selected.targets.length){host.report("info","Copy: destination capacity exceeded; stage fewer stations.");return;}
+        return submit(state,()=>host.execute({revision,documentId},{type:"array_batch",targets:selected.targets,
+          pattern:{kind:"translations",world_displacements:deltas.map(xyz)},outputs}));
       }
       if(!raw.trim()&&!state.session.pickedPoints.length&&state.session.canFinishWithEnter){
         const center=transformGhostCenter(state.session.exactGhostMesh);

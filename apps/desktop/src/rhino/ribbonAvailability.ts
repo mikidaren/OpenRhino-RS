@@ -21,6 +21,7 @@ export const LEFT_TOOLS_AVAILABLE_COMMANDS: ReadonlySet<string> = collectLeftToo
 
 /** Exact-only commands that have no ordinary left-tool equivalent. */
 export const EXACT_RIBBON_ONLY_AVAILABLE: ReadonlySet<string> = new Set([
+  "ToNURBS", "ToggleSubDDisplay", "SubDRevolve",
   "NurbsCurve", "Offset2D", "Trim2D", "Fillet2D", "Chamfer2D", "JoinCurves", "OffsetFace", "MoveEdge", "CutOpening", "OffsetSolid",
   "FilletEdgeChain", "VariableFilletEdge", "ShellWithOpenings", "SplitHeightfieldByPlane", "DoorwayDifference",
   "DupEdge", "DupBorder", "Reverse", "CreateSolid", "CurvatureAnalysis", "CurvatureAnalysisOff", "ZebraOff",
@@ -45,9 +46,6 @@ export function isMenuCommandPlanned(menuId: string, command: string, exactDocum
   if (!exactDocument) return false;
   if (menuId === "Curve" || menuId === "Surface" || menuId === "Solid" || menuId === "SubD") {
     return isRibbonCommandPlanned(menuId as RibbonTabId, command, true);
-  }
-  if (menuId === "Edit" && (command === "PointsOn" || command === "PointsOff")) {
-    return true;
   }
   if (menuId === "Mesh" && command === "ToMesh") {
     return true;

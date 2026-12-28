@@ -350,18 +350,21 @@ it("renders a curve-only ghost without creating surface triangles",async()=>{
     transform:{kind:"move",world_displacement:{x:1,y:0,z:0}}}});
 });
 
-it("keeps the first mixed Copy destination on a second requested placement and explains the native limit",async()=>{
+it("stages every mixed Copy destination and sends one native nonuniform station batch",async()=>{
   const f=await fixture(WORLD_TOP_CPLANE,true);
   f.tool.start("Copy");
   await f.tool.point([1,1,0],f.source());
   await f.tool.point([2,1,0],f.source());
-  await f.tool.point([3,1,0],f.source());
-  expect(f.session?.pickedPoints).toEqual([[1,1,0],[2,1,0]]);
+  await f.tool.point([3,2,0],f.source());
+  expect(f.session?.pickedPoints).toEqual([[1,1,0],[2,1,0],[3,2,0]]);
   expect(f.calls).toEqual([]);
-  expect(f.report).toHaveBeenLastCalledWith("info",expect.stringContaining("one destination per transaction"));
-  f.tool.text("",[3,1,0]);
+  expect(f.report).toHaveBeenLastCalledWith("info",expect.stringContaining("2 positions staged"));
+  f.tool.text("",[3,2,0]);
   await vi.waitFor(()=>expect(f.session).toBeNull());
-  expect(f.calls[0]).toMatchObject({command:{type:"copy_batch",transform:{kind:"move",world_displacement:{x:1,y:0,z:0}}}});
+  expect(f.calls[0]).toMatchObject({command:{type:"array_batch",targets:[{kind:"entity",id:"body"},{kind:"entity",id:"line"}],
+    pattern:{kind:"translations",world_displacements:[{x:1,y:0,z:0},{x:2,y:1,z:0}]},
+    outputs:Array.from({length:4},()=>({kind:"entity",entity_id:expect.any(String),object_id:null}))}});
+  expect(f.calls.filter(q=>q.op==="execute")).toHaveLength(1);
 });
 
 describe("whole-millimetre Move",()=>{
@@ -392,18 +395,27 @@ describe("whole-millimetre Move",()=>{
     await vi.waitFor(()=>expect(f.session).toBeNull());
     expect(f.calls[0]?.command).toEqual({type:"move_mm",body:"body",world_displacement_mm:[600,0,0]});
   });
-  it("refuses mixed and curve-only certified mm requests without touching a subset",async()=>{
+  it.each([false,true])("moves a whole mixed/curve selection by decimal millimetres atomically (curve-only=%s)",async(curveOnly)=>{
     const f=await fixture(WORLD_TOP_CPLANE,true);
-    for(const selectCurve of [false,true]){
-      if(selectCurve)f.selectCurve();
-      f.tool.start("Move");await f.tool.point([0,0,0],f.source());
-      f.tool.text("r600mm,0,0",[1,0,0]);
-      expect(f.calls).toEqual([]);
-      expect(f.report).toHaveBeenLastCalledWith("info",expect.stringContaining("one loose exact body"));
-      f.tool.cancel();
-      await f.tool.explicit("Move","Delta=600mm,0,0");
-      expect(f.calls).toEqual([]);
-    }
+    if(curveOnly)f.selectCurve();
+    f.tool.start("Move");await f.tool.point([0,0,0],f.source());
+    f.tool.text("r600mm,0,0",[1,0,0]);
+    await vi.waitFor(()=>expect(f.session).toBeNull());
+    expect(f.calls[0]).toMatchObject({command:{type:"transform_batch",targets:curveOnly?[{kind:"entity",id:"line"}]:[{kind:"entity",id:"body"},{kind:"entity",id:"line"}],
+      transform:{kind:"move",world_displacement:{x:.6,y:0,z:0}}}});
+    expect(f.calls.filter(q=>q.op==="execute")).toHaveLength(1);
+  });
+  it("accepts a physical oblique cursor direction for a 600mm mixed move",async()=>{
+    const f=await fixture(WORLD_TOP_CPLANE,true);
+    f.tool.start("Move");await f.tool.point([0,0,0],f.source());
+    f.tool.text("600mm",[1,1,0]);
+    await vi.waitFor(()=>expect(f.session).toBeNull());
+    const packet=f.calls[0]!.command as {type:string;transform:{world_displacement:{x:number;y:number;z:number}}};
+    expect(packet.type).toBe("transform_batch");
+    const d=packet.transform.world_displacement;
+    expect(Math.hypot(d.x,d.y,d.z)).toBeCloseTo(.6,12);
+    expect(d.x).toBeCloseTo(d.y,12);
+    expect(f.calls.filter(q=>q.op==="execute")).toHaveLength(1);
   });
   it("keeps mixed selections atomic when their integer mm vector is exactly representable in binary metres",async()=>{
     const f=await fixture(WORLD_TOP_CPLANE,true);

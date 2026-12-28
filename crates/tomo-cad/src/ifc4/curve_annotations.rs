@@ -59,7 +59,9 @@ pub(super) fn emit(w: &mut Spf, curve: &Curve3D, context: Ref) -> R<(Ref, Ref)> 
             let mut mult: Vec<usize> = Vec::new();
             for &k in &curve.knots {
                 if knots.last() == Some(&k) {
-                    *mult.last_mut().unwrap() += 1;
+                    if let Some(last) = mult.last_mut() {
+                        *last += 1;
+                    }
                 } else {
                     knots.push(k);
                     mult.push(1);

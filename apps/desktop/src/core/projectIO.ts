@@ -1,4 +1,5 @@
 import {readScene} from "../scenes/model";
+import { readPhotometry } from "../render/photometry";
 import {
   CANONICAL_PROJECT_SCHEMA_VERSION, MIXED_CANONICAL_PROJECT_SCHEMA_VERSION, REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION,
 } from "./canonicalProjectSchema";
@@ -9,6 +10,7 @@ import { CANONICAL_CACHE_OWNER, canonicalEnvelope, mixedCanonicalEnvelope } from
 import type { CanonicalBody } from "../api/canonicalKernel";
 import { exactEnvelope, type ExactBox } from "../app/rhino/canonicalArchive";
 import { readBakeSource } from "./blueprint/bakeOwnership";
+import {readNativeWallControlsV1} from "./blueprint/nativeWallControlMetadataV1";
 /*
  * Q-16B: Full `.tomo3d.json` v2 project save/load.
  *
@@ -468,6 +470,7 @@ function sanitizeGraph(value: unknown, fallbackName: string): BlueprintGraph {
     description: sanitizeString(value["description"]),
     nodes,
     wires,
+    ...(value["nativeWallControls"]===undefined?{}:{nativeWallControls:readNativeWallControlsV1(value["nativeWallControls"])}),
   };
 }
 
@@ -679,6 +682,7 @@ function sanitizeLights(value: unknown): SceneLight[] | undefined {
         ? (kindRaw as SceneLightKind)
         : "PointLight";
     const defaults = LIGHT_DEFAULTS[kind];
+    const photometry = readPhotometry(entry["photometry"]);
     const intensity = finiteOr(entry["intensity"], defaults.intensity);
     const distance = finiteOr(entry["distance"], defaults.distance);
     const angleDeg = Math.min(
@@ -690,6 +694,7 @@ function sanitizeLights(value: unknown): SceneLight[] | undefined {
         id: nonEmptyString(entry["id"]) ?? `light_${i + 1}`,
         name: nonEmptyString(entry["name"]) ?? `${kind} ${i + 1}`,
         kind,
+        ...(photometry ? { photometry } : {}),
         position: toVec3Tuple(entry["position"], defaults.position),
         target: toVec3Tuple(entry["target"], defaults.target),
         color: nonEmptyString(entry["color"]) ?? defaults.color,

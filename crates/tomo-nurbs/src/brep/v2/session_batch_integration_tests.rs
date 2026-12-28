@@ -136,7 +136,7 @@ fn scene() -> (KernelSessionV2, Vec<BatchTargetV2>) {
         material: None,
         material_source: DocumentMaterialSourceV2::Parent,
         geometry: DocumentGeometryV2::DefinitionEntity {
-            entity: line("embedded", Vec3::zero(), Vec3::new(2., 0., 0.)),
+            entity: line("embedded", Vec3::zero(), Vec3::new(2., 0., 0.)).into(),
         },
     });
     let mut instances = vec![occurrence(
@@ -599,4 +599,43 @@ fn l2_actual_mixed_batch_late_failures_atomic_and_document_id_admission() {
     assert_eq!(snapshot(&s), post);
     let cold = KernelSessionV2::import_checkpoint_json("l2-copy-cold", &post_checkpoint).unwrap();
     assert_eq!(snapshot(&cold), post);
+}
+
+#[test]
+fn authored_nonuniform_copy_accepts_real_mouse_residual_and_undoes_all_stations_atomically() {
+    let (mut s, _) = scene();
+    let sources = vec![entity("b002"), entity("b003")];
+    edited(&mut s, KernelCommandV2::TransformBatch {
+        targets: sources.clone(),
+        transform: BatchTransformV2::Move { world_displacement: Vec3::new(0.6, 0., 0.) },
+    });
+    let before = snapshot(&s);
+    let depth = s.history_depths().0;
+    let displacements = vec![
+        Vec3::new(1.7763568394002505e-15, 4.499999696343544, 0.),
+        Vec3::new(5.999997535726322, 7.500000008755503, 0.),
+    ];
+    let change = edited(&mut s, KernelCommandV2::ArrayBatch {
+        targets: sources,
+        pattern: BatchArrayPatternV2::Translations { world_displacements: displacements.clone() },
+        outputs: vec![destination("mouse-copy-1a", 700), destination("mouse-copy-1b", 701),
+                      destination("mouse-copy-2a", 702), destination("mouse-copy-2b", 703)],
+    });
+    assert_eq!(change.upserted.len(), 4);
+    assert!(change.document_changed);
+    assert_eq!(s.history_depths().0, depth + 1);
+    for (station, a, b) in [(0,"mouse-copy-1a","mouse-copy-1b"),(1,"mouse-copy-2a","mouse-copy-2b")] {
+        for (src, dst) in [("b002",a),("b003",b)] {
+            let source = s.body(&eid(src)).unwrap();
+            let copy = s.body(&eid(dst)).unwrap();
+            assert_eq!(copy.placement.frame().origin, source.placement.frame().origin + displacements[station]);
+            assert_eq!(measure::measure(copy).unwrap().volume, 24.);
+            assert!(topology_refs(copy).iter().all(|r| !topology_refs(source).contains(r)));
+        }
+    }
+    let after = snapshot(&s);
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(snapshot(&s), before);
+    s.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(snapshot(&s), after);
 }

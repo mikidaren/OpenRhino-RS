@@ -21,6 +21,8 @@ use tomo_nurbs::brep::v2::{
 mod reviewed_dxf;
 #[path = "session_v2_document_graph.rs"]
 mod document_graph;
+#[path = "session_v2_wall_parameters.rs"]
+mod wall_parameters;
 #[path = "session_v2_exchange.rs"]
 mod exchange;
 #[path = "session_v2_mass.rs"]
@@ -183,12 +185,31 @@ enum Request {
         source: EntityIdV2,
         pick: [f64; 2],
     },
+    QuerySubdConversionQuality {
+        protocol_version:u16,
+        document_id:String,
+        expected_revision:u64,
+        conversion:tomo_nurbs::brep::v2::extra_subd_ops::ExtraSubdOpV2,
+        output_prefix:String,
+    },
+    QueryControlLattice {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+        entity_ids: PreviewEntityIds,
+    },
     QuerySurfaceCurvature {
         protocol_version: u16,
         document_id: String,
         expected_revision: u64,
         body_ids: PreviewEntityIds,
         chord_tolerance: f64,
+    },
+    InspectDefinitionWallThickness {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+        query: wall_parameters::Query,
     },
     InspectMassProperties {
         protocol_version: u16,
@@ -218,6 +239,7 @@ enum Request {
         document_id: String,
         expected_revision: u64,
         command: KernelCommandV2,
+        delta_chord_tolerance: Option<f64>,
     },
     Read {
         protocol_version: u16,
@@ -226,9 +248,11 @@ enum Request {
         chord_tolerance: f64,
         entity_id: Option<EntityIdV2>,
         entity_ids: Option<PreviewEntityIds>,
+        pencil: Option<KernelCommandV2>,
         preview_lease: Option<PreviewLeaseV2>,
         base_revision: Option<u64>,
         base_chord_tolerance: Option<f64>,
+        base_graph_patch_version: Option<u16>,
     },
     Close {
         protocol_version: u16,
@@ -258,7 +282,10 @@ impl Request {
             | Self::CopyBodiesTranslated { protocol_version, document_id, expected_revision, .. }
             | Self::BakeBlueprintExact { protocol_version, document_id, expected_revision, .. }
             | Self::ExportExact { protocol_version, document_id, expected_revision, .. }
+            | Self::QuerySubdConversionQuality { protocol_version, document_id, expected_revision, .. }
+            | Self::QueryControlLattice { protocol_version, document_id, expected_revision, .. }
             | Self::QuerySurfaceCurvature { protocol_version, document_id, expected_revision, .. }
+            | Self::InspectDefinitionWallThickness { protocol_version, document_id, expected_revision, .. }
             | Self::InspectMassProperties { protocol_version, document_id, expected_revision, .. }
             | Self::QueryOffsetPreviewSide { protocol_version, document_id, expected_revision, .. }
             | Self::QueryCardinalFaceHit { protocol_version, document_id, expected_revision, .. }
@@ -460,7 +487,9 @@ impl KernelDocumentRegistryV2 {
         // Never route an arbitrary export or editing command through this read exemption.
         if session.managed && !matches!(request,
             Request::Read { .. } | Request::Checkpoint { .. } | Request::QueryCardinalFaceHit { .. }
-            | Request::QueryOffsetPreviewSide { .. } | Request::InspectMassProperties { .. }
+            | Request::QueryOffsetPreviewSide { .. } | Request::InspectDefinitionWallThickness { .. } | Request::InspectMassProperties { .. }
+            | Request::QuerySubdConversionQuality { .. }
+            | Request::QueryControlLattice { .. }
             | Request::QuerySurfaceCurvature { .. }
             | Request::ExportExact { export: exchange::ExportRequest::Make2d(_) | exchange::ExportRequest::Rhino { .. } | exchange::ExportRequest::Step { .. } | exchange::ExportRequest::Ifc { .. } | exchange::ExportRequest::Skp { .. } | exchange::ExportRequest::PrepareImport { .. }, .. }
         ) {
@@ -610,6 +639,19 @@ impl KernelDocumentRegistryV2 {
                     Err(e) => kernel_failure(&id, revision, &e),
                 }
             }
+            Request::QuerySubdConversionQuality { conversion,output_prefix,.. } => {
+                let get_body=|body_id:&BodyId|session.session().body(&EntityIdV2::from(body_id)).cloned().map_err(|e|
+                    tomo_nurbs::brep::v2::BrepV2Error::InvalidParameter{field:"subd",reason:e.to_string()});
+                match tomo_nurbs::brep::v2::extra_subd_ops::conversion_quality(&conversion,&output_prefix,get_body){
+                    Ok(rows)=>success(&id,revision,json!({"op":"query_subd_conversion_quality","rows":rows})),
+                    Err(e)=>failure(Some(&id),Some(revision),"subdConversion", &e.to_string()),
+                }
+            }
+            Request::QueryControlLattice { entity_ids, .. } => {
+                let lattices: Vec<_> = entity_ids.0.iter().filter_map(|id| session.session().entity(id))
+                    .flat_map(tomo_nurbs::brep::v2::control_lattice::read_control_lattices).collect();
+                success(&id, revision, json!({"op":"query_control_lattice","lattices":lattices}))
+            }
             Request::QuerySurfaceCurvature { body_ids, chord_tolerance, .. } => {
                 if !chord_tolerance.is_finite() || chord_tolerance <= 0.0 {
                     return failure(Some(&id),Some(revision),"invalidTolerance","Use a positive chord tolerance for surface analysis");
@@ -617,6 +659,7 @@ impl KernelDocumentRegistryV2 {
                 let mut bodies=Vec::new();
                 for body_id in body_ids.0 {
                     let Ok(body)=session.session().body(&body_id) else {continue;};
+                    if tomo_nurbs::brep::v2::native_subd::candidate(body){continue;}
                     let tolerance=adaptive_body_display_tolerance(body,chord_tolerance);
                     let Ok(display)=tessellate::tessellate(body,tolerance) else {continue;};
                     if let Some(principal)=tessellate::curvature::principal_at_display_vertices(body,&display,tolerance) {
@@ -624,6 +667,12 @@ impl KernelDocumentRegistryV2 {
                     }
                 }
                 success(&id,revision,json!({"op":"query_surface_curvature","bodies":bodies}))
+            }
+            Request::InspectDefinitionWallThickness { query, .. } => {
+                match wall_parameters::inspect(session.session(), query) {
+                    Ok(state) => success(&id, revision, json!({"op":"inspect_definition_wall_thickness","state":state})),
+                    Err(e) => failure(Some(&id), Some(revision), "wallControlUnavailable", &e),
+                }
             }
             Request::InspectMassProperties { entity_id, scope, measurement, .. } => {
                 match (entity_id, scope, measurement) {
@@ -667,21 +716,57 @@ impl KernelDocumentRegistryV2 {
                     None => kernel_failure(&id, revision, &KernelSessionErrorV2::MissingEntity(entity_id)),
                 }
             }
-            Request::Execute { expected_revision, command, .. } => {
+            Request::Execute { expected_revision, command, delta_chord_tolerance, .. } => {
+                if delta_chord_tolerance.is_some_and(|t| !t.is_finite() || t <= 0.) {
+                    return failure(Some(&id), Some(revision), "invalidTolerance", "Chord tolerance must be finite and positive");
+                }
                 match session.execute_at(expected_revision, command) {
-                    Ok(reply) => success(&id, reply.revision, json!({"op": "execute", "reply": reply})),
+                    Ok(reply) => {
+                        let mut result = json!({"op": "execute", "reply": reply});
+                        // Same retained change set and display contract as an explicit
+                        // read. A step larger than the journal budget needs a full read.
+                        if reply.revision != expected_revision {
+                            if let Some(delta) = delta_chord_tolerance.and_then(|t| delta_read(session, expected_revision, t, false)) {
+                                result["delta"] = delta;
+                            }
+                        }
+                        success(&id, reply.revision, result)
+                    },
                     Err(e) => kernel_failure(&id, revision, &e),
                 }
             }
             Request::Read {
-                chord_tolerance, entity_id, entity_ids, preview_lease, base_revision, base_chord_tolerance, ..
+                chord_tolerance, entity_id, entity_ids, pencil, preview_lease, base_revision, base_chord_tolerance, base_graph_patch_version, ..
             } => {
                 if !chord_tolerance.is_finite() || chord_tolerance <= 0. {
                     return failure(Some(&id), Some(revision), "invalidTolerance", "Chord tolerance must be finite and positive");
                 }
+                if let Some(stroke) = pencil {
+                    if entity_id.is_some() || entity_ids.is_some() || preview_lease.is_some() || base_revision.is_some() || base_chord_tolerance.is_some() {
+                        return failure(Some(&id), Some(revision), "previewScopeRejected", "A pencil read has its own scope");
+                    }
+                    let session = session.session();
+                    let candidates = match session.pencil_candidates(stroke) {
+                        Ok(rows) => rows,
+                        Err(e) => return kernel_failure(&id, revision, &e),
+                    };
+                    let mut views = Vec::new();
+                    let mut points = 0usize;
+                    for (entity, value) in candidates {
+                        let row = display(&entity, &value, chord_tolerance);
+                        points += ["positions", "edges"].into_iter()
+                            .map(|key| row["display"][key].as_array().map_or(0, Vec::len)).sum::<usize>();
+                        if points > MAX_PREVIEW_DISPLAY_POINTS {
+                            return failure(Some(&id), Some(revision), "previewDisplayBudget", "Preview outputs exceed the display point budget");
+                        }
+                        views.push(row);
+                    }
+                    let (undo_depth, redo_depth) = session.history_depths();
+                    return success(&id, revision, json!({"op":"read","undoDepth":undo_depth,"redoDepth":redo_depth,"views":views}));
+                }
                 let full = entity_id.is_none() && entity_ids.is_none() && preview_lease.is_none();
                 if full && base_chord_tolerance == Some(chord_tolerance) {
-                    if let Some(result) = base_revision.and_then(|base| delta_read(session, base, chord_tolerance)) {
+                    if let Some(result) = base_revision.and_then(|base| delta_read(session, base, chord_tolerance, base_graph_patch_version == Some(1))) {
                         return success(&id, revision, result);
                     }
                 }
@@ -735,6 +820,7 @@ impl KernelDocumentRegistryV2 {
                 });
                 if full {
                     result["supportsDelta"] = json!(true);
+                    result["graphPatchVersion"] = json!(1);
                     if let Some(graph) = session.document_graph() {
                         result["documentGraph"] = document_graph::document_graph_display(graph, chord_tolerance);
                     }
@@ -754,7 +840,7 @@ impl KernelDocumentRegistryV2 {
 
 /// A sparse reply only makes sense on a whole committed view at the same
 /// tessellation tolerance. Missing or evicted receipts use the normal read.
-fn delta_read(document: &JournaledSessionV2, base: u64, tolerance: f64) -> Option<Value> {
+fn delta_read(document: &JournaledSessionV2, base: u64, tolerance: f64, supports_graph_patch: bool) -> Option<Value> {
     let delta = document.read_changes_since(base)?;
     let session = document.session();
     let mut views = Vec::new();
@@ -772,8 +858,22 @@ fn delta_read(document: &JournaledSessionV2, base: u64, tolerance: f64) -> Optio
         "undoDepth": undo_depth, "redoDepth": redo_depth, "views": views,
     });
     if delta.graph_changed {
-        result["documentGraph"] = session.document_graph()
-            .map_or(Value::Null, |graph| document_graph::document_graph_display(graph, tolerance));
+        let patch = if supports_graph_patch && !delta.force_full_graph {
+            session.document_graph().and_then(|graph| {
+                let instances: Vec<_> = graph.instances.iter().filter(|r| delta.instances.contains(&r.id))
+                    .map(|r| json!({"id":r.id,"native_transform":r.native_transform,"metre_transform":r.metre_transform})).collect();
+                let layers: Vec<_> = graph.layers.iter().filter(|r| delta.layers.contains(&r.id))
+                    .map(|r| json!({"id":r.id,"visible":r.visible,"locked":r.locked})).collect();
+                (instances.len() == delta.instances.len() && layers.len() == delta.layers.len())
+                    .then(|| json!({"version":1,"instances":instances,"layers":layers}))
+            })
+        } else { None };
+        if let Some(patch) = patch {
+            result["documentGraphPatch"] = patch;
+        } else {
+            result["documentGraph"] = session.document_graph()
+                .map_or(Value::Null, |graph| document_graph::document_graph_display(graph, tolerance));
+        }
     }
     Some(result)
 }
@@ -793,7 +893,25 @@ fn display_rational_curve(curve: &NurbsCurve, tolerance: f64) -> Option<Value> {
             return None;
         }
     }
-    let points = tessellate::tessellate_standalone_nurbs(&local, tolerance).ok()?;
+    // A linear spline is exactly the chain of its nonempty knot spans.
+    // Sampling the whole domain at dyadic fractions can alias every bend.
+    let points = if local.degree == 1 {
+        let mut chain = Vec::with_capacity(local.control_points.len());
+        for (i, pair) in local.control_points.windows(2).enumerate() {
+            if local.knots[i + 1] == local.knots[i + 2] {
+                continue;
+            }
+            if chain.is_empty() {
+                chain.push(pair[0].pos);
+            } else if chain.last() != Some(&pair[0].pos) {
+                return None; // a single line strip cannot represent a discontinuity
+            }
+            if pair[0].pos != pair[1].pos {
+                chain.push(pair[1].pos);
+            }
+        }
+        chain
+    } else { tessellate::tessellate_standalone_nurbs(&local,tolerance).ok()? };
     if !(2..=MAX_RENDER_POINTS).contains(&points.len()) { return None; }
     // The first control pole is a stable origin for tessellation, but is
     // not the start of an unclamped/periodic curve. Hand the viewport local
@@ -892,10 +1010,13 @@ pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
             return Err("Preview at most 32 exact Blueprint outputs at once.".into());
         }
         let raw = format!(r#"{{"graph":{},"outputs":{}}}"#, p.graph.get(), p.outputs.get());
-        let bodies = crate::blueprint_exact_v2::prepare_exact_blueprint(&raw)?;
-        let mut views = Vec::with_capacity(bodies.len());
+        let batch = crate::blueprint_exact_v2::prepare_exact_blueprint_preview(&raw)?;
+        if batch.bodies.is_empty() && !batch.diagnostics.is_empty() {
+            return Err(batch.diagnostics[0].message.clone());
+        }
+        let mut views = Vec::with_capacity(batch.bodies.len());
         let mut positions = 0usize;
-        for body in bodies {
+        for body in batch.bodies {
             let entity = KernelEntityV2::Body { body };
             let row = display(&entity.id(), &entity, p.chord_tolerance);
             positions += row["display"]["positions"].as_array().map_or(0, Vec::len);
@@ -904,7 +1025,11 @@ pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
             }
             views.push(row);
         }
-        Ok(json!({"ok":true,"views":views}))
+        if batch.diagnostics.is_empty() {
+            Ok(json!({"ok":true,"views":views}))
+        } else {
+            Ok(json!({"ok":true,"partial":true,"views":views,"diagnostics":batch.diagnostics}))
+        }
     })();
     match result {
         Ok(value) => value,
@@ -982,14 +1107,29 @@ fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
     let data = match entity {
         KernelEntityV2::Point { point, .. } => json!({"kind":"point","status":"ready","point":point}),
         KernelEntityV2::Body { body } => match tessellate::tessellate(body, adaptive_body_display_tolerance(body, tolerance)) {
-            Ok(d) => json!({
-                "kind":"body", "status":"ready", "placement":d.placement,
-                "planarSheet":tomo_nurbs::brep::v2::session::supports_planar_sheet_extrusion(body),
-                "positions":d.mesh.positions, "normals":d.mesh.normals,
-                "indices":d.mesh.indices, "edges":d.mesh.edges,
-                "triangleFaceIds":d.triangle_face_ids, "edgeSegmentIds":d.edge_segment_ids,
-                "topologyVertices":body.vertices.iter().map(|v|json!({"id":v.id,"position":[v.position.x,v.position.y,v.position.z]})).collect::<Vec<_>>(),
-            }),
+            Ok(d) => {
+                let mut row=json!({
+                    "kind":"body", "status":"ready", "placement":d.placement,
+                "rimQuadrants":tomo_nurbs::brep::v2::circular_wall::CircularWall::read(body).map(|wall|{
+                    let r=wall.radius();
+                    wall.bounds().into_iter().flat_map(|p|[[r,0.,p.z],[0.,r,p.z],[-r,0.,p.z],[0.,-r,p.z]]).collect::<Vec<_>>()
+                }),
+                "insertFaceIds":body.planar_insert_faces(),
+                "panelFaceIds":body.cylindrical_panels(),
+                    "planarSheet":tomo_nurbs::brep::v2::session::supports_planar_sheet_extrusion(body),
+                    "positions":d.mesh.positions, "normals":d.mesh.normals,
+                    "indices":d.mesh.indices, "edges":d.mesh.edges,
+                    "triangleFaceIds":d.triangle_face_ids, "edgeSegmentIds":d.edge_segment_ids,
+                    "topologyVertices":body.vertices.iter().map(|v|json!({"id":v.id,"position":[v.position.x,v.position.y,v.position.z]})).collect::<Vec<_>>(),
+                });
+                if let tomo_nurbs::brep::v2::BrepSchemaV2::SubD(meta)=&body.schema {
+                    row["bodyClass"]=json!("subd");
+                    row["subdFlat"]=json!(meta.mode==tomo_nurbs::brep::v2::SubdDisplayModeV2::Flat);
+                    row["subdCage"]=json!({"vertexCount":body.vertices.len(),"faceCount":body.faces.len(),"edgeCount":body.edges.len()});
+                    row["planarSheet"]=json!(false);
+                }
+                row
+            },
             Err(e) => json!({"kind":"body","status":"unavailable","code":"tessellationRejected","message":e.to_string()}),
         },
         KernelEntityV2::Curve { curve: Curve3D::Line { start, end }, .. } => {

@@ -65,7 +65,7 @@ fn count(span: f64, max_step: f64, min: usize) -> Result<usize, BrepV2Error> {
     }
     Ok((n as usize).max(min))
 }
-fn packed(p: Vec3, t: f64) -> Result<[f32; 3], BrepV2Error> {
+pub(super) fn packed(p: Vec3, t: f64) -> Result<[f32; 3], BrepV2Error> {
     let q = p.to_f32();
     let d = Vec3::from_f32(q).distance(p);
     if d.is_finite() && d <= t * 0.25 {
@@ -169,7 +169,7 @@ pub fn tessellate_standalone_nurbs(
 
 /// TriMesh::new mints a random UUID. A derived view must not mint geometry
 /// identity or require browser entropy in the deterministic WASM path.
-fn display_mesh(id: &BodyId) -> TriMesh {
+pub(super) fn display_mesh(id: &BodyId) -> TriMesh {
     TriMesh {
         id: format!("{}:display", id.0),
         name: "B-Rep display".into(),
@@ -206,6 +206,7 @@ pub fn rounded_loft_display_bounds(body:&BrepBodyV2,tol:f64)->Result<Option<[usi
 }
 pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Error> {
     check_tol(tol)?;
+    if super::native_subd::candidate(body) { return super::native_subd::display(body,tol); }
 
     let geometry_tol = 1e-9_f64.min(tol / 64.);
     if super::edit::bezier_prism_candidate(body) {
@@ -220,6 +221,10 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
         return closed_ridge_display::display(body, tol, proof);
     }
     super::validate::validate(body, geometry_tol)?;
+    if super::spline_trim::candidate(body) || super::surface_trim::candidate(body) {
+        return trimmed_patch_display(body, tol);
+    }
+    if super::circular_grid::Grid::read(body).is_some(){return planar_display(body,tol)}
     if super::extra_primitives::candidate(body) {
         super::extra_primitives::certificate(body)?;
         return super::extra_primitives::display(body, tol);
@@ -660,7 +665,7 @@ fn axial_display(
 }
 
 fn planar_display(b: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Error> {
-    use crate::planar_display_trim::{bridge_hole, ear_clip_impl, merge_hole, uv_cross};
+    use crate::planar_display_trim::{bridge_hole, ear_clip_impl, ear_clip_ranked, merge_hole, uv_cross};
     let mut mesh = display_mesh(&b.id);
     let mut ids = vec![];
     for f in &b.faces {
@@ -707,6 +712,10 @@ fn planar_display(b: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Error> 
             } else {
                 arc_wall(&mut mesh, &mut ids, f, *frame, *radius, *displacement, tol)?;
             }
+            continue;
+        }
+        if let Surface3D::Cylinder{frame,radius}=f.surface{
+            arc_wall(&mut mesh,&mut ids,f,frame,radius,frame.normal,tol)?;
             continue;
         }
         let mut rings = display_rings(b, f, tol)?;
@@ -768,17 +777,42 @@ fn planar_display(b: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Error> 
             .iter()
             .map(|q| [(q[0] - p[0]) / size, (q[1] - p[1]) / size])
             .collect();
-        let tris = ear_clip_impl(&unit, true);
+        // Preserve old triangulation for every already representable face.
+        // If an internal diagonal creates a nearly collinear/inverted f32
+        // triangle, reselect only the display diagonals. No boundary point is
+        // moved, welded or discarded, and the existing topology/edge checks
+        // below still prove complete coverage of all directed trims.
+        let draw_points = points
+            .iter()
+            .map(|p| packed(frame.point_at(p[0], p[1]), tol))
+            .collect::<Result<Vec<_>, _>>()?;
+        let normal = Vec3::from_f32(frame.normal.to_f32());
+        let rank = |tri: [usize; 3]| -> Option<f64> {
+            let [a, c, d] = tri.map(|i| idx[i]);
+            if uv_cross(points[a], points[c], points[d]) <= 0. {
+                return None;
+            }
+            let a = Vec3::from_f32(draw_points[a]);
+            let c = Vec3::from_f32(draw_points[c]);
+            let d = Vec3::from_f32(draw_points[d]);
+            let v = c - a;
+            let w = d - a;
+            let area = v.cross(w).dot(normal);
+            let scale = v.dot(v).max(w.dot(w)).max((d - c).dot(d - c));
+            (area > 0. && scale > 0.).then_some(area / scale)
+        };
+        let mut tris = ear_clip_impl(&unit, true);
+        if tris.len() + 2 != polygon.len() || tris.iter().any(|&t| rank(t).is_none()) {
+            tris = ear_clip_ranked(&unit, &rank);
+        }
         if tris.len() + 2 != polygon.len() || ids.len() + tris.len() > MAX_TRIANGLES {
             return Err(deg("uncertified or oversized planar triangulation"));
         }
         let mut edges = std::collections::BTreeSet::new();
         let base = mesh.positions.len() as u32;
-        for p in &points {
-            mesh.positions
-                .push(packed(frame.point_at(p[0], p[1]), tol)?);
-            mesh.normals
-                .push((if flip { -frame.normal } else { frame.normal }).to_f32());
+        for p in draw_points {
+            mesh.positions.push(p);
+            mesh.normals.push((if flip { -frame.normal } else { frame.normal }).to_f32());
         }
         for t in tris {
             let [a, c, d] = t.map(|i| idx[i]);
@@ -1344,6 +1378,107 @@ fn spline_grid_plan(
     let us = surface_grid(&u, s.degree_u, s.num_u, step(muu + muv))?;
     let vs = surface_grid(&v, s.degree_v, s.num_v, step(mvv + muv))?;
     Ok((local, origin, us, vs))
+}
+
+fn trimmed_patch_display(b: &BrepBodyV2, t: f64) -> Result<BodyDisplay, BrepV2Error> {
+    let f = &b.faces[0];
+    let Surface3D::NurbsSurface { surface: s } = &f.surface else {
+        unreachable!()
+    };
+    let rims = if super::spline_trim::candidate(b) {
+        super::spline_trim::display(b, t)?
+    } else {
+        super::surface_trim::loops(b, f)?
+    };
+    if super::spline_trim::candidate(b) {
+        let cp = |i: usize| s.control_points[i].pos;
+        let twist = (cp(3) - cp(2) - cp(1) + cp(0)).length();
+        let steps = if super::spline_trim::bilinear(s) {
+            None
+        } else {
+            let (_, _, us, vs) = spline_grid_plan(s, t)?;
+            Some([us[1] - us[0], vs[1] - vs[0]])
+        };
+        let triangles = super::spline_trim::strips(&rims, twist, t, steps, MAX_TRIANGLES)?;
+        let mut mesh = display_mesh(&b.id);
+        let flip = f.orientation == Orientation::Reversed;
+        for tri in &triangles {
+            let base = mesh.positions.len() as u32;
+            for &[u, v] in tri {
+                let (p, du, dv) = s.derivatives(u, v);
+                let n = du.cross(dv).normalize();
+                mesh.positions.push(packed(p, t)?);
+                mesh.normals.push((if flip { -n } else { n }).to_f32());
+            }
+            let mut indices = [base, base + 1, base + 2];
+            if flip {
+                indices.swap(1, 2);
+            }
+            mesh.indices.extend(indices);
+        }
+        return finish(b, mesh, vec![f.id.clone(); triangles.len()], t);
+    }
+    let regions = super::surface_trim::display_regions(rims)?;
+    let (local, origin, us, vs) = spline_grid_plan(s, t)?;
+    if us.len() - 1 > MAX_TRIANGLES / 2 / (vs.len() - 1) {
+        return Err(deg("trim grid exceeds display budget"));
+    }
+    let mut mesh = display_mesh(&b.id);
+    let mut ids = vec![];
+    let flip = f.orientation == Orientation::Reversed;
+
+    // spline_grid_plan reparameterizes both knot axes to [0,1].
+    let (u0, u1) = s.domain_u();
+    let (v0, v1) = s.domain_v();
+    for mut r in regions {
+        for p in &mut r {
+            *p = [(p[0] - u0) / (u1 - u0), (p[1] - v0) / (v1 - v0)];
+        }
+        let interval = |axis: usize, grid: &[f64]| {
+            let lo = r.iter().map(|p| p[axis]).fold(f64::INFINITY, f64::min);
+            let hi = r.iter().map(|p| p[axis]).fold(f64::NEG_INFINITY, f64::max);
+            let first = grid.partition_point(|&p| p <= lo) - 1;
+            let last = grid.partition_point(|&p| p < hi);
+            first..=last
+        };
+        let ur = interval(0, &us);
+        let vr = interval(1, &vs);
+        for u in us[ur].windows(2) {
+            for v in vs[vr.clone()].windows(2) {
+                let mut ring = r.clone();
+                let rect = [[u[0], v[0]], [u[1], v[0]], [u[1], v[1]], [u[0], v[1]]];
+                for i in 0..4 {
+                    ring = super::surface_trim::clip(&ring, rect[i], rect[(i + 1) % 4]);
+                }
+                if ring.len() < 3 {
+                    continue;
+                }
+                let base = mesh.positions.len() as u32;
+                for &[a, z] in &ring {
+                    let (p, du, dv) = local.derivatives(a, z);
+                    let n = du.cross(dv).normalize();
+                    mesh.positions.push(packed(
+                        raster_rebase(origin, p, t)
+                            .ok_or_else(|| deg("trim position exceeds tolerance"))?,
+                        t,
+                    )?);
+                    mesh.normals.push((if flip { -n } else { n }).to_f32());
+                }
+                for i in 1..ring.len() as u32 - 1 {
+                    if ids.len() == MAX_TRIANGLES {
+                        return Err(deg("trim exceeds display budget"));
+                    }
+                    let mut tri = [base, base + i, base + i + 1];
+                    if flip {
+                        tri.swap(1, 2)
+                    }
+                    mesh.indices.extend(tri);
+                    ids.push(f.id.clone());
+                }
+            }
+        }
+    }
+    finish(b, mesh, ids, t)
 }
 
 fn draw_spline_grid(

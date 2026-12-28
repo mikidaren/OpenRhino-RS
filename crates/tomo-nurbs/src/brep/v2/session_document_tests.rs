@@ -155,7 +155,7 @@ fn fixture() -> (DocumentGraphV2, Vec<KernelEntityV2>) {
                 material: None,
                 material_source: DocumentMaterialSourceV2::Layer,
                 geometry: DocumentGeometryV2::DefinitionEntity {
-                    entity: KernelEntityV2::Body { body: b },
+                    entity: KernelEntityV2::Body { body: b }.into(),
                 },
             },
         ],
@@ -427,7 +427,7 @@ fn definition_geometry_wires_are_strict_under_history_four() {
         entity: KernelEntityV2::Curve {
             id: entity_id("definition-guide"),
             curve,
-        },
+        }.into(),
     };
     let mut s = KernelSessionV2::new("strict-member").unwrap();
     s.import_document_atomic_at(0, graph.clone(), entities)
@@ -516,7 +516,7 @@ fn native_document_unit_and_root_limits_apply_to_live_and_cold_admission() {
     );
 
     let template = graph.objects[0].clone();
-    for i in 0..super::super::MAX_IMPORT_BATCH_BODIES {
+    for i in 0..MAX_AUTHORED_MODEL_ROOTS {
         let mut root = template.clone();
         root.id = uid(1000 + i as u32);
         root.geometry = DocumentGeometryV2::SessionEntity {
@@ -563,10 +563,10 @@ fn j2_occurrence_nested_exact_affine_and_body_frame_cold_history() {
     let mut other = a;
     other[0][3] = 1e10;
     occurrence_matrix(&mut g.instances[1], other, 0.001);
-    let DocumentGeometryV2::DefinitionEntity {
-        entity: KernelEntityV2::Body { body },
-    } = &mut g.objects[1].geometry
-    else {
+    let DocumentGeometryV2::DefinitionEntity { entity } = &mut g.objects[1].geometry else {
+        panic!()
+    };
+    let KernelEntityV2::Body { body } = std::sync::Arc::make_mut(entity) else {
         panic!()
     };
     body.placement = RigidPlacement::try_from(Plane {

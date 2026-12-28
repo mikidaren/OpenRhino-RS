@@ -15,6 +15,15 @@ describe("certified inspector",()=>{
     const html=renderToStaticMarkup(<CertifiedMassRows language="en" units="cm" value={value}/>);
     expect(html).toContain("24000000 cm³");expect(html).toContain("520000 cm²");expect(html).toContain("(200 cm, 300 cm, 400 cm)");
   });
+  it("labels numerical SubD limit measurements as approximate, not analytic",()=>{
+    const value=decodeInspectorMassV2(wire({volumeM3:3.2,volumeMethod:"numeric_integral",
+      areaM2:{method:"numeric_integral",value:11},
+      boundsM:{...box.boundsM!,method:"numeric_integral"}}),pick)!;
+    const html=renderToStaticMarkup(<CertifiedMassRows language="en" units="m" value={value}/>);
+    expect(html).toContain("≈ 3.2 m³");expect(html).toContain("≈ 11 m²");
+    expect(html.match(/data-method="numeric_integral"/g)).toHaveLength(4);
+    expect(html).not.toContain('data-method="analytic_numeric"');
+  });
   it("keeps original SI interval endpoints and never renders null sheet volume as zero",()=>{
     const value=decodeInspectorMassV2(wire({volumeM3:null,areaM2:{method:"certified_interval",lower:1.234567890123456,upper:1.234567890123457}}),pick)!;
     const html=renderToStaticMarkup(<CertifiedMassRows language="en" units="mm" value={value}/>);

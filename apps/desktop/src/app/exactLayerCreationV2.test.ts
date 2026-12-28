@@ -1,5 +1,5 @@
 import {describe,expect,it,vi} from "vitest";
-import {captureExactLayerCreationV2,captureIndependentLayerCreationGuardV2} from "./exactLayerCreationV2";
+import {captureExactLayerCreationV2,captureIndependentLayerCreationGuardV2,layerCreationIdentitiesV2,matchesLayerCreationChangeV2,matchesLayerCreationProjectionV2} from "./exactLayerCreationV2";
 import {projectKernelReadReplyV2,type KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import nativePushPullRead from "./m2PushPullPublicRead.fixture.json";
 import type {InteractiveSessionState} from "../types/blueprint";
@@ -30,6 +30,11 @@ function requireReady(c:ReturnType<typeof captureExactLayerCreationV2>){
 const line={type:"line",id:"curve-x",start:{x:0,y:0,z:0},end:{x:2,y:0,z:0}};
 const wrapped=(geometry:unknown,layerId=layer)=>({type:"document_edit",edit:{kind:"create_on_layer",edit:{layer:layerId,object_id:objectId,geometry}}});
 describe("native authored layer capture",()=>{
+  it("binds each pencil stroke to its document layer without wrapping a multi-entity edit as a primitive",()=>{
+    const f=fixture(),stroke={...line,type:"super_line"};
+    expect(requireReady(f.capture()).wrap(stroke,lease)).toEqual({kind:"ready",command:{...stroke,layer,object_id:objectId}});
+    expect(requireReady(f.capture()).wrap(stroke,lease)).toEqual({kind:"ready",command:{...stroke,layer,object_id:uuid(21)}});
+  });
   it("binds the actual layer UUID, preserves geometry ID, one minted independent object ID",()=>{
     const f=fixture(graph()," walls "),capture=requireReady(f.capture());
     expect(capture.wrap(line,lease)).toEqual({kind:"ready",command:wrapped(line)});
@@ -314,6 +319,20 @@ describe("bare Line on a fresh Rhino document",()=>{
     };}));
     return {f,release:()=>resolve(),mode:()=>f.interactiveSessionRef.current!};
   }
+  it("retains immediate SketchUp input until the exact owner opens",async()=>{
+    const {f,release,mode}=blankLine();
+    setViewportInteractionProfile("sketchup");
+    try{
+      f.operation.active=()=>f.read().owner;
+      const dispatch=f.run("Line");
+      mode().exactDocumentText!("1,2,3");
+      mode().exactDocumentText!("<2,0,0>");
+      expect(mode().pickedPoints).toEqual([[3,2,3]]);
+      release();await dispatch;
+      expect(f.start).toHaveBeenCalledWith(expect.objectContaining({kind:"ready"}),true,[[1,2,3],[3,2,3]]);
+      expect(f.executeParsedBody).not.toHaveBeenCalled();
+    }finally{setViewportInteractionProfile("rhino");}
+  });
   it.each(["second click","typed offset","cancel","document switch"] as const)("keeps the immediate first pick through %s",async variant=>{
     const {f,release,mode}=blankLine();
     const dispatch=f.run("Line"); // intentionally no await or animation frame before picking
@@ -334,4 +353,19 @@ describe("bare Line on a fresh Rhino document",()=>{
       {type:"line",id:expect.any(String),start:{x:1,y:2,z:3},end:{x:1.6,y:2,z:3}}]]);
     expect(f.executeParsedBody).not.toHaveBeenCalled();
   });
+});
+
+it("matches a large authored batch's complete identities, change receipt and projection",()=>{
+ const entries=Array.from({length:10000},(_,n)=>({object_id:uuid(1000+n),
+  geometry:{type:"point",id:`survey-${n}`,point:{x:n,y:0,z:0}}}));
+ const command={type:"document_edit",edit:{kind:"create_on_layer_batch",edit:{layer,objects:entries}}};
+ const identities=layerCreationIdentitiesV2(command);
+ expect(identities).toHaveLength(entries.length);
+ if(!identities)throw Error("missing identities");
+ const change={document_changed:true,upserted:identities.map(i=>i.entityId),document_upserted:identities.map(i=>i.objectId),removed:[]};
+ expect(matchesLayerCreationChangeV2(identities,{kind:"edited",change})).toBe(true);
+ const objects=identities.map(i=>({id:i.objectId,entityId:i.entityId,layer:i.layer,owner:{kind:"model"},mode:"normal",material:null,material_source:"layer",name:""}));
+ const projection={documentGraph:{...graph(),objects},pointCaches:identities.map(i=>({entityId:i.entityId}))};
+ expect(matchesLayerCreationProjectionV2(identities,projection)).toBe(true);
+ expect(matchesLayerCreationProjectionV2(identities,{...projection,documentGraph:{...projection.documentGraph,objects:[...objects,objects[0]]}})).toBe(false);
 });

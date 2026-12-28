@@ -75,7 +75,7 @@ export function localSelectionOverlay(cache:KernelRenderCacheV2,pick:KernelDispl
  * Tessellation points never enter this table. Check occlusion at the corner
  * itself: an edge of the rear shell may project into a front-face aperture. */
 export function frontNativeVertex(cache:KernelRenderCacheV2,surface:T.Object3D,hit:T.Vector3,
-    ray:T.Raycaster,camera:T.Camera,radius:number,blockers:T.Object3D[]){
+    ray:T.Raycaster,camera:T.Camera,radius:number,blockers:T.Object3D[],touching?:(object:T.Object3D)=>boolean){
   if(!(radius>0)||!cache.topologyVertices?.length||
       !(camera instanceof T.PerspectiveCamera||camera instanceof T.OrthographicCamera))return;
   const probe=new T.Raycaster(undefined,undefined,ray.near,ray.far);probe.layers.mask=ray.layers.mask;
@@ -88,7 +88,7 @@ export function frontNativeVertex(cache:KernelRenderCacheV2,surface:T.Object3D,h
     probe.setFromCamera(new T.Vector2(uv.x,uv.y),camera);
     const depth=probe.ray.origin.distanceTo(point),eps=Math.max(1e-7,depth*1e-7);
     if(probe.intersectObjects(blockers,false).some(h=>h.point.clone().project(camera).z>=-1&&
-        (h.distance<depth-eps||(h.object!==surface&&h.distance<=depth+eps))))continue;
+        (h.distance<depth-eps||(h.object!==surface&&h.distance<=depth+eps&&!touching?.(h.object)))))continue;
     if(!best||offset<best.offset||(offset===best.offset&&(depth<best.depth||(depth===best.depth&&row.id<best.id))))
       best={index,point,offset,depth,id:row.id};
   }
@@ -108,7 +108,7 @@ function overlapping(a:T.Vector3,b:T.Vector3,c:T.Vector3,d:T.Vector3,hit:T.Vecto
 /** Reject occluded candidates at their own projected locations, not merely at
  * the cursor. A corner tie is resolved by stable topology ID, not array order. */
 export function frontEdgeIndex(cache:KernelRenderCacheV2,wire:T.LineSegments,hits:T.Intersection[],
-    ray:T.Raycaster,camera:T.Camera,blockers:T.Object3D[],surface:T.Object3D){
+    ray:T.Raycaster,camera:T.Camera,blockers:T.Object3D[],surface:T.Object3D,touching?:(object:T.Object3D)=>boolean){
   if(!(camera instanceof T.OrthographicCamera||camera instanceof T.PerspectiveCamera))return;
   const probe=new T.Raycaster(undefined,undefined,ray.near,ray.far);probe.layers.mask=ray.layers.mask;
   const candidates=hits.flatMap(hit=>{
@@ -117,7 +117,7 @@ export function frontEdgeIndex(cache:KernelRenderCacheV2,wire:T.LineSegments,hit
     const uv=hit.point.clone().project(camera);probe.setFromCamera(new T.Vector2(uv.x,uv.y),camera);
     const depth=probe.ray.origin.distanceTo(hit.point),eps=Math.max(1e-7,depth*1e-7);
     const covers=probe.intersectObjects(blockers,false).filter(h=>h.point.clone().project(camera).z>=-1);
-    if(covers.some(h=>h.distance<depth-eps||(h.object!==surface&&h.distance<=depth+eps)))return [];
+    if(covers.some(h=>h.distance<depth-eps||(h.object!==surface&&h.distance<=depth+eps&&!touching?.(h.object))))return [];
     return [{index,id,point:hit.point,offset:ray.ray.distanceToPoint(hit.point),depth}];
   });
   candidates.sort((a,b)=>Math.abs(a.offset-b.offset)>1e-8?a.offset-b.offset:Math.abs(a.depth-b.depth)>1e-7?a.depth-b.depth:a.id<b.id?-1:a.id>b.id?1:a.index-b.index);

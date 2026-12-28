@@ -1,0 +1,380 @@
+{
+  "format": "tomo-native-checkpoint-history-comparison/1",
+  "baseline_source": "f60368c55e6aae8337995b96f0ca5f9c490a282e",
+  "candidate_source": "0a0d5b4456966762ae56452ce3f7268a0833a37c",
+  "rustc": "1.101.0 (4fe83d837 2026-12-22)",
+  "profile": "Linux native test profile, debug=0, CARGO_INCREMENTAL=0, one compiler job; benchmark processes isolated, no concurrent compiler, one run per input",
+  "measurements": {
+    "5k": {
+      "legacy": {
+        "save": {
+          "archive_bytes": 190195775,
+          "archive_sha256": "d75dc62c0b3c03aabeda68a8bf5c8050d71d3e068a73d15b54e2abf185b0ae64",
+          "assemble_ms": 241.242499,
+          "cursor": 56,
+          "design_edit_ms_total": 6074.188033000001,
+          "disk_write_sync_ms": 134.205084,
+          "exceeds_old_wasm_128_mib": true,
+          "fixture_import_ms": 936.630039,
+          "history_edits": 56,
+          "phase": "save",
+          "revision": 56,
+          "save_ms": 11018.935329,
+          "saved_state_sha256": "d9f1e1ed153b7d9b9e00e7db24011935c3a2216a84718b9173da4a142a16cfac",
+          "schema": "tomo.session-history/4",
+          "serialize_ms": 10884.730245,
+          "workload": {
+            "bodies": 1500,
+            "design_edits": 50,
+            "instances": 5000
+          },
+          "child_elapsed_ms": 29622.90912799995,
+          "child_peak_rss_kib": 539384,
+          "process_exit_code": 0,
+          "timed_out": false
+        },
+        "cold": {
+          "archive_sha256": "d75dc62c0b3c03aabeda68a8bf5c8050d71d3e068a73d15b54e2abf185b0ae64",
+          "cold_reopen_ms": 14264.58495,
+          "disk_read_ms": 121.460681,
+          "final_revision": 168,
+          "final_state_sha256": "d9f1e1ed153b7d9b9e00e7db24011935c3a2216a84718b9173da4a142a16cfac",
+          "import_ms": 14143.124269,
+          "phase": "cold",
+          "redo": {
+            "count": 56,
+            "first_ms": 98.81742200000001,
+            "max_ms": 98.81742200000001,
+            "p50_ms": 0.059229,
+            "p95_ms": 54.863767,
+            "total_ms": 466.67150799999996
+          },
+          "saved_state_sha256": "d9f1e1ed153b7d9b9e00e7db24011935c3a2216a84718b9173da4a142a16cfac",
+          "undo": {
+            "count": 56,
+            "first_ms": 0.034112,
+            "max_ms": 96.951408,
+            "p50_ms": 0.023005,
+            "p95_ms": 20.997780000000002,
+            "total_ms": 364.289232
+          },
+          "verified_state_checks": 113,
+          "workload": {
+            "bodies": 1500,
+            "design_edits": 50,
+            "instances": 5000
+          },
+          "child_elapsed_ms": 39144.874408999836,
+          "child_peak_rss_kib": 540952,
+          "process_exit_code": 0,
+          "timed_out": false
+        }
+      },
+      "v7": {
+        "save": {
+          "archive_bytes": 22524877,
+          "archive_sha256": "d621f5792f0aed9baeae5dec8921e4ad2861733c957594060a8a6ff1e98ac3aa",
+          "assemble_ms": 276.439342,
+          "cursor": 56,
+          "design_edit_ms_total": 6846.739205,
+          "disk_write_sync_ms": 35.491949000000005,
+          "exceeds_old_wasm_128_mib": false,
+          "fixture_import_ms": 620.684139,
+          "history_edits": 56,
+          "phase": "save",
+          "revision": 56,
+          "save_ms": 1467.767287,
+          "saved_state_sha256": "d9f1e1ed153b7d9b9e00e7db24011935c3a2216a84718b9173da4a142a16cfac",
+          "schema": "tomo.session-history/7",
+          "serialize_ms": 1432.275338,
+          "workload": {
+            "bodies": 1500,
+            "design_edits": 50,
+            "instances": 5000
+          },
+          "child_elapsed_ms": 20597.114690999886,
+          "child_peak_rss_kib": 323024,
+          "process_exit_code": 0,
+          "timed_out": false
+        },
+        "cold": {
+          "archive_sha256": "d621f5792f0aed9baeae5dec8921e4ad2861733c957594060a8a6ff1e98ac3aa",
+          "cold_reopen_ms": 6364.580581,
+          "disk_read_ms": 19.401097999999998,
+          "final_revision": 168,
+          "final_state_sha256": "d9f1e1ed153b7d9b9e00e7db24011935c3a2216a84718b9173da4a142a16cfac",
+          "import_ms": 6345.179483,
+          "phase": "cold",
+          "redo": {
+            "count": 56,
+            "first_ms": 68.230653,
+            "max_ms": 68.230653,
+            "p50_ms": 0.021122,
+            "p95_ms": 15.840667,
+            "total_ms": 298.62214599999993
+          },
+          "saved_state_sha256": "d9f1e1ed153b7d9b9e00e7db24011935c3a2216a84718b9173da4a142a16cfac",
+          "undo": {
+            "count": 56,
+            "first_ms": 0.028884,
+            "max_ms": 81.127141,
+            "p50_ms": 0.021943,
+            "p95_ms": 16.749252,
+            "total_ms": 277.834128
+          },
+          "verified_state_checks": 113,
+          "workload": {
+            "bodies": 1500,
+            "design_edits": 50,
+            "instances": 5000
+          },
+          "child_elapsed_ms": 28613.95276899998,
+          "child_peak_rss_kib": 337556,
+          "process_exit_code": 0,
+          "timed_out": false
+        }
+      },
+      "v7_reader_on_exact_legacy_file": {
+        "archive_sha256": "d75dc62c0b3c03aabeda68a8bf5c8050d71d3e068a73d15b54e2abf185b0ae64",
+        "cold_reopen_ms": 12623.557534,
+        "disk_read_ms": 907.834356,
+        "final_revision": 168,
+        "final_state_sha256": "d9f1e1ed153b7d9b9e00e7db24011935c3a2216a84718b9173da4a142a16cfac",
+        "import_ms": 11715.723178,
+        "phase": "cold",
+        "redo": {
+          "count": 56,
+          "first_ms": 86.928511,
+          "max_ms": 86.928511,
+          "p50_ms": 0.020291,
+          "p95_ms": 15.118436,
+          "total_ms": 269.47351
+        },
+        "saved_state_sha256": "d9f1e1ed153b7d9b9e00e7db24011935c3a2216a84718b9173da4a142a16cfac",
+        "undo": {
+          "count": 56,
+          "first_ms": 0.761953,
+          "max_ms": 72.226286,
+          "p50_ms": 0.023205,
+          "p95_ms": 14.217409,
+          "total_ms": 264.87521499999997
+        },
+        "verified_state_checks": 113,
+        "workload": {
+          "bodies": 1500,
+          "design_edits": 50,
+          "instances": 5000
+        },
+        "child_elapsed_ms": 31191.30243799964,
+        "child_peak_rss_kib": 519256,
+        "process_exit_code": 0,
+        "timed_out": false
+      },
+      "identical_history_cursors": 57,
+      "all_native_state_digests_match": true
+    },
+    "10k": {
+      "legacy": {
+        "save": {
+          "archive_bytes": 602815144,
+          "archive_sha256": "c6cac623af080bc34345bf795afc49c1ac6ebc52e8d70b282ebf394665774094",
+          "assemble_ms": 703.9639950000001,
+          "cursor": 106,
+          "design_edit_ms_total": 21418.098372000008,
+          "disk_write_sync_ms": 351.15380200000004,
+          "exceeds_old_wasm_128_mib": true,
+          "fixture_import_ms": 1078.264568,
+          "history_edits": 106,
+          "phase": "save",
+          "revision": 106,
+          "save_ms": 37001.394605,
+          "saved_state_sha256": "082513b38accd9e7553c1291306207e8cb88d3148e80ccdb5b6091023898e76c",
+          "schema": "tomo.session-history/4",
+          "serialize_ms": 36650.240803,
+          "workload": {
+            "bodies": 1500,
+            "design_edits": 100,
+            "instances": 10000
+          },
+          "child_elapsed_ms": 95988.72676799988,
+          "child_peak_rss_kib": 1502980,
+          "process_exit_code": 0,
+          "timed_out": false
+        },
+        "cold": {
+          "archive_sha256": "c6cac623af080bc34345bf795afc49c1ac6ebc52e8d70b282ebf394665774094",
+          "cold_reopen_ms": 43493.458347,
+          "disk_read_ms": 705.477427,
+          "final_revision": 318,
+          "final_state_sha256": "082513b38accd9e7553c1291306207e8cb88d3148e80ccdb5b6091023898e76c",
+          "import_ms": 42787.98092,
+          "phase": "cold",
+          "redo": {
+            "count": 106,
+            "first_ms": 93.799578,
+            "max_ms": 180.739474,
+            "p50_ms": 0.06167400000000001,
+            "p95_ms": 55.98699,
+            "total_ms": 1401.1592700000006
+          },
+          "saved_state_sha256": "082513b38accd9e7553c1291306207e8cb88d3148e80ccdb5b6091023898e76c",
+          "undo": {
+            "count": 106,
+            "first_ms": 0.035273,
+            "max_ms": 168.717383,
+            "p50_ms": 0.022554,
+            "p95_ms": 41.422807999999996,
+            "total_ms": 1276.4675970000003
+          },
+          "verified_state_checks": 213,
+          "workload": {
+            "bodies": 1500,
+            "design_edits": 100,
+            "instances": 10000
+          },
+          "child_elapsed_ms": 115472.73278000011,
+          "child_peak_rss_kib": 1510896,
+          "process_exit_code": 0,
+          "timed_out": false
+        }
+      },
+      "v7": {
+        "save": {
+          "archive_bytes": 25432637,
+          "archive_sha256": "fd732f8175130114444a106b41a2a20954f8860b466cc0c1160af21e411a1c34",
+          "assemble_ms": 541.042777,
+          "cursor": 106,
+          "design_edit_ms_total": 21338.476186000004,
+          "disk_write_sync_ms": 15.844849000000002,
+          "exceeds_old_wasm_128_mib": false,
+          "fixture_import_ms": 728.743613,
+          "history_edits": 106,
+          "phase": "save",
+          "revision": 106,
+          "save_ms": 2634.104678,
+          "saved_state_sha256": "082513b38accd9e7553c1291306207e8cb88d3148e80ccdb5b6091023898e76c",
+          "schema": "tomo.session-history/7",
+          "serialize_ms": 2618.259829,
+          "workload": {
+            "bodies": 1500,
+            "design_edits": 100,
+            "instances": 10000
+          },
+          "child_elapsed_ms": 57021.57059599995,
+          "child_peak_rss_kib": 855964,
+          "process_exit_code": 0,
+          "timed_out": false
+        },
+        "cold": {
+          "archive_sha256": "fd732f8175130114444a106b41a2a20954f8860b466cc0c1160af21e411a1c34",
+          "cold_reopen_ms": 14027.427318,
+          "disk_read_ms": 18.051443,
+          "final_revision": 318,
+          "final_state_sha256": "082513b38accd9e7553c1291306207e8cb88d3148e80ccdb5b6091023898e76c",
+          "import_ms": 14009.375875,
+          "phase": "cold",
+          "redo": {
+            "count": 106,
+            "first_ms": 69.195697,
+            "max_ms": 69.195697,
+            "p50_ms": 0.022835,
+            "p95_ms": 24.779512,
+            "total_ms": 728.1868040000003
+          },
+          "saved_state_sha256": "082513b38accd9e7553c1291306207e8cb88d3148e80ccdb5b6091023898e76c",
+          "undo": {
+            "count": 106,
+            "first_ms": 0.025618000000000002,
+            "max_ms": 77.48567700000001,
+            "p50_ms": 0.026098999999999997,
+            "p95_ms": 26.009046,
+            "total_ms": 755.1216090000003
+          },
+          "verified_state_checks": 213,
+          "workload": {
+            "bodies": 1500,
+            "design_edits": 100,
+            "instances": 10000
+          },
+          "child_elapsed_ms": 69295.42849599989,
+          "child_peak_rss_kib": 866360,
+          "process_exit_code": 0,
+          "timed_out": false
+        }
+      },
+      "v7_reader_on_exact_legacy_file": {
+        "archive_sha256": "c6cac623af080bc34345bf795afc49c1ac6ebc52e8d70b282ebf394665774094",
+        "cold_reopen_ms": 37165.435042,
+        "disk_read_ms": 1374.838053,
+        "final_revision": 318,
+        "final_state_sha256": "082513b38accd9e7553c1291306207e8cb88d3148e80ccdb5b6091023898e76c",
+        "import_ms": 35790.596989,
+        "phase": "cold",
+        "redo": {
+          "count": 106,
+          "first_ms": 87.34257500000001,
+          "max_ms": 87.34257500000001,
+          "p50_ms": 0.021852999999999997,
+          "p95_ms": 29.430912,
+          "total_ms": 849.544314
+        },
+        "saved_state_sha256": "082513b38accd9e7553c1291306207e8cb88d3148e80ccdb5b6091023898e76c",
+        "undo": {
+          "count": 106,
+          "first_ms": 0.022454,
+          "max_ms": 76.92969199999999,
+          "p50_ms": 0.022294,
+          "p95_ms": 29.053399,
+          "total_ms": 759.3253440000001
+        },
+        "verified_state_checks": 213,
+        "workload": {
+          "bodies": 1500,
+          "design_edits": 100,
+          "instances": 10000
+        },
+        "child_elapsed_ms": 96065.9484949997,
+        "child_peak_rss_kib": 1469080,
+        "process_exit_code": 0,
+        "timed_out": false
+      },
+      "identical_history_cursors": 107,
+      "all_native_state_digests_match": true
+    }
+  },
+  "notes": [
+    "The original /4 190MB and 603MB archives exceed the old 128MiB host checkpoint limit; native baseline direct import allowed for evidence only.",
+    "The 603MB legacy source exceeds new 192MiB raw host budget; successful direct native reader replay is not proof of host acceptance.",
+    "Geometry and all metadata/state digests match across every history cursor.",
+    "Candidate 5k/10k archive /7 contains full retained history, not current-state-only truncation.",
+    "Peak RSS is per child incl history; platform GPU/installed hardware not claimed."
+  ],
+  "local_validation": {
+    "native_passed": 3961,
+    "native_ignored_existing": 38,
+    "wasm_host_passed": 453,
+    "wasm_host_ignored_existing": 2,
+    "vitest_passed": 7202,
+    "vitest_skipped_existing": 3,
+    "typecheck": "pass",
+    "production_build": "pass",
+    "native_wasm_byte_exact_wire_rows": 36,
+    "native_large_wasm": {
+      "schema": "tomo.session-history/7",
+      "sourceBytes": 25432637,
+      "sourceSha256": "fd732f8175130114444a106b41a2a20954f8860b466cc0c1160af21e411a1c34",
+      "stageOpenMs": 28595.52015,
+      "checkpointMs": 2231.731098,
+      "undoMs": 4.22859100000278,
+      "redoMs": 0.21463500000027125,
+      "finalCheckpointMs": 1582.4643279999982,
+      "revision": 106,
+      "finalRevision": 108,
+      "historyEdits": 106,
+      "snapshots": 1570,
+      "byteExactCold": true,
+      "exactArchiveAfterUndoRedoExceptRevision": true,
+      "processRssBytes": 1176240128
+    }
+  }
+}

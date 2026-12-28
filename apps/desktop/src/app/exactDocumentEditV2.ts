@@ -1,3 +1,4 @@
+import {setNativeTomoAiInspectionLayer} from "./nativeTomoAiInspectionV2";
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 
@@ -131,6 +132,9 @@ export function applyExactLayerPanelActionV2(host:ExactDocumentEditHostV2,action
     log:(kind:"info"|"result"|"error",message:string)=>void, selectCurrent?:(name:string)=>void):boolean {
   const view=host.view();
   if(!view)return false;
+  if((action.kind==="visibility"||action.kind==="show_all")&&setNativeTomoAiInspectionLayer(view,"name" in action?action.name:undefined)){
+    log("info","Layer visibility changed for this TOMOAI review view only.");return true;
+  }
   const direct=action.kind==="color"||action.kind==="delete";
   if(!host.owner()){
     if(direct){log("error","Layer: exact document is not writable.");return true;}

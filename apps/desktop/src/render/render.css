@@ -27,6 +27,7 @@
 }
 .tr-host button,
 .tr-host select,
+.tr-emission input,
 .tr-number input[type="number"] {
   font: inherit;
   border: 1px solid var(--line-strong);
@@ -132,3 +133,24 @@
   pointer-events: none;
 }
 .tr-tile-hint button { pointer-events: auto; white-space: nowrap; }
+
+.tr-view .tr-emission {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 70px;
+  align-items: center;
+  gap: 8px;
+}
+.tr-emission input { box-sizing: border-box; min-width: 0; width: 100%; }
+
+.tr-fixtures {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.tr-fixture-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}

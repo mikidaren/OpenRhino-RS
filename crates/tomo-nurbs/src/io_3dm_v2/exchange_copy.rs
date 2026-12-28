@@ -271,7 +271,7 @@ pub fn write_native_3dm_exchange_copy(
                     .entity(id)
                     .ok_or_else(|| err("missing source model entity"))?
             }
-            DocumentGeometryV2::DefinitionEntity { entity } => entity,
+            DocumentGeometryV2::DefinitionEntity { entity } => entity.as_ref(),
         };
         let src = entity
             .body()
@@ -330,7 +330,7 @@ pub fn write_native_3dm_exchange_copy(
             leaf.owner = DocumentOwnerV2::Definition { id: def.clone() };
             leaf.mode = DocumentObjectModeV2::DefinitionMember;
             leaf.geometry = DocumentGeometryV2::DefinitionEntity {
-                entity: replacement,
+                entity: replacement.into(),
             };
             let matrix = translation(frame.origin);
             g.instances.push(DocumentInstanceV2 {
@@ -355,7 +355,7 @@ pub fn write_native_3dm_exchange_copy(
                     DocumentGeometryV2::SessionEntity { id }
                 }
                 DocumentOwnerV2::Definition { .. } => DocumentGeometryV2::DefinitionEntity {
-                    entity: replacement,
+                    entity: replacement.into(),
                 },
             };
             g.objects.push(leaf);

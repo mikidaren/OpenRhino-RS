@@ -118,6 +118,7 @@ export function captureExactLayerCreationV2(read:()=>State,mint:()=>string=()=>c
   const capture:ExactLayerCreationV2={kind:"ready",authored:!!layer,...(layer&&objectId?{surfaceOutput:{layer:layer.id,objectId}}:{}),current,wrap(command:Command,lease:ExactAuthoringLeaseV2){
     if(!current()||!sameLease(read().lease,lease))return refuse("The active layer or document changed. No geometry changed.");
     if(!layer)return {kind:"ready",command};
+    if(command.type==="super_line"||command.type==="super_line_ring"||command.type==="super_line_trace"||command.type==="super_line_project"||command.type==="super_line_split"||command.type==="resize_super_line")return {kind:"ready",command:{...command,layer:layer.id,object_id:objectId}};
     if(command.type==="point_batch"){
       const rows=command.points;
       if(!Array.isArray(rows)||!rows.length||rows.length>4096)return refuse("Pick at least one point before finishing.");
@@ -154,7 +155,7 @@ export function layerCreationIdentitiesV2(value:unknown):readonly Identity[]|und
   const edit=row(row(value)?.edit),payload=row(edit?.edit),layer=payload?.layer;
   if(!uuid(layer))return;
   const entries=edit?.kind==="create_on_layer_batch"?payload?.objects:[payload];
-  if(!Array.isArray(entries)||!entries.length||entries.length>4096)return;
+  if(!Array.isArray(entries)||!entries.length||entries.length>16384)return;
   const result:Identity[]=[];
   for(const entry of entries){
     const r=row(entry),geometry=row(r?.geometry),kind=geometry?.type,objectId=r?.object_id,entityId=geometry?.id;
@@ -170,7 +171,10 @@ export function layerCreationIdentityV2(value:unknown):Identity|undefined {
 export function matchesLayerCreationChangeV2(identity:Identity|readonly Identity[],output:unknown):boolean {
   const ids:readonly Identity[]=Array.isArray(identity)?identity:[identity as Identity];
   const r=row(output),change=row(r?.change);
-  const all=(v:unknown,wanted:string[])=>Array.isArray(v)&&v.length===wanted.length&&new Set(v).size===wanted.length&&wanted.every(id=>v.includes(id));
+  const all=(v:unknown,wanted:string[])=>{
+    if(!Array.isArray(v)||v.length!==wanted.length)return false;
+    const actual=new Set(v);return actual.size===wanted.length&&wanted.every(id=>actual.has(id));
+  };
   const none=(v:unknown)=>Array.isArray(v)&&v.length===0;
   return r?.kind==="edited"&&change?.document_changed===true&&all(change.upserted,ids.map(i=>i.entityId))&&
     all(change.document_upserted,ids.map(i=>i.objectId))&&none(change.removed)&&
@@ -180,14 +184,17 @@ export function matchesLayerCreationProjectionV2(identity:Identity|readonly Iden
   const ids:readonly Identity[]=Array.isArray(identity)?identity:[identity as Identity];
   const p=projection as KernelReadProjectionV2|undefined,g=p?.documentGraph;
   if(!p||g?.status!=="ready")return false;
+  const layers=new Set(g.layers?.map(l=>l.id));
+  const objectsById=new Map<string,Graph["objects"][number]|null>(),objectsByEntity=new Map<string,Graph["objects"][number]|null>();
+  for(const o of g.objects??[]){
+    objectsById.set(o.id,objectsById.has(o.id)?null:o);
+    objectsByEntity.set(o.entityId,objectsByEntity.has(o.entityId)?null:o);
+  }
+  const points=new Set(p.pointCaches?.map(c=>c.entityId)),curves=new Set(p.curveCaches?.map(c=>c.entityId)),bodies=new Set(p.caches?.map(c=>c.bodyId));
   return ids.every(i=>{
-    if(!g.layers?.some(l=>l.id===i.layer))return false;
-    const objects=g.objects?.filter(o=>o.id===i.objectId||o.entityId===i.entityId);
-    if(objects?.length!==1)return false;
-    const o=objects[0],kind=geometryKinds[i.kind];
-    return o.id===i.objectId&&o.entityId===i.entityId&&o.layer===i.layer&&
+    const o=objectsById.get(i.objectId),kind=geometryKinds[i.kind];
+    return layers.has(i.layer)&&!!o&&objectsByEntity.get(i.entityId)===o&&o.layer===i.layer&&
       o.owner.kind==="model"&&o.mode==="normal"&&o.material===null&&o.material_source==="layer"&&
-      (kind==="point"?p.pointCaches?.some(c=>c.entityId===i.entityId):
-       kind==="curve"?p.curveCaches?.some(c=>c.entityId===i.entityId):p.caches?.some(c=>c.bodyId===i.entityId))===true;
+      (kind==="point"?points:kind==="curve"?curves:bodies).has(i.entityId);
   });
 }

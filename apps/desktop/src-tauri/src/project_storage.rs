@@ -16,8 +16,10 @@ use std::{
     },
 };
 use tauri::Manager;
-
-pub(crate) const MAX_PROJECT_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) use tomo_kernel_wasm::persistence_limits::MAX_EXACT_PROJECT_ENVELOPE_BYTES as MAX_PROJECT_BYTES;
+use tomo_kernel_wasm::persistence_limits::{
+    MAX_HISTORY_CHECKPOINT_BYTES, MAX_LEGACY_PROJECT_BYTES, MAX_LEGACY_REPLAY_BYTES,
+};
 const MAX_RECENT: usize = 16;
 const MAX_RECENT_BYTES: usize = 1024 * 1024;
 const NATIVE_EXACT_PROJECT_SCHEMA: &str = "tomo3d.project.kernel-session/3";
@@ -254,6 +256,9 @@ fn ordinary(v: &Frame) -> bool {
 pub(crate) fn validate_project(bytes: &[u8]) -> Result<()> {
     limit(bytes.len() as u64, MAX_PROJECT_BYTES)?;
     let v = frame(bytes, Capture::Root)?;
+    if v.text("schemaVersion") != Some("tomo3d.project.kernel-session/2") {
+        limit(bytes.len() as u64, MAX_LEGACY_PROJECT_BYTES)?;
+    }
     let v2_meta = |k| {
         v.get(k)
             .is_some_and(|m| m.num("schemaVersion") == Some(2) && ordinary(m))
@@ -292,10 +297,12 @@ pub(crate) fn validate_project(bytes: &[u8]) -> Result<()> {
                     if v.keys == Some(5) && v.num("kernelRevision").is_some_and(safe_revision) =>
                 {
                     if let Some(raw) = checkpoint.and_then(|c| c.s.as_deref()) {
+                        limit(raw.len() as u64, MAX_HISTORY_CHECKPOINT_BYTES)?;
                         let c = frame(raw.as_bytes(), Capture::Checkpoint)?;
                         c.num("revision") == v.num("kernelRevision")
                             && match c.text("schema") {
                                 Some("tomo.session-replay/1") => {
+                                    limit(raw.len() as u64, MAX_LEGACY_REPLAY_BYTES)?;
                                     c.count("entries").is_some_and(|n| n <= 4096)
                                 }
                                 Some(
@@ -304,7 +311,8 @@ pub(crate) fn validate_project(bytes: &[u8]) -> Result<()> {
                                     | "tomo.session-history/3"
                                     | "tomo.session-history/4"
                                     | "tomo.session-history/5"
-                                    | "tomo.session-history/6",
+                                    | "tomo.session-history/6"
+                                    | "tomo.session-history/7",
                                 ) => {
                                     c.num("cursor").is_some()
                                         && [

@@ -122,3 +122,61 @@ it("counts the native display budget across all batches rather than resetting it
   expect(result).toMatchObject({meshes:[],exactBlueprint:{complete:false,pins:[]},
     diagnostics:[{message:"Exact Blueprint preview exceeds its display budget."}]});
 });
+
+it("keeps a healthy preview and single-node bake while isolating a cyclic pin",async()=>{
+  const partialGraph:BlueprintGraph={
+    ...graph,
+    nodes:[...graph.nodes,{id:"cyclic",kind:"solid.box",position:[200,0],params:{}}],
+    wires:[...graph.wires],
+  };
+  const evaluate=vi.fn(async (input:string)=>{
+    const batch:Request=JSON.parse(input);
+    return JSON.stringify({ok:true,partial:true,views:[{
+      entityId:batch.outputs[0].body,display:displayDisplay(),
+    }],diagnostics:[{node:"cyclic",port:"geometry",body:batch.outputs[1].body,
+      message:"Blueprint node add: cyclic or over-depth numeric graph"}]});
+  });
+  const result=await createExactBlueprintEvaluatorV2({catalog:catalogue,evaluate})(partialGraph);
+  expect(result.meshes).toHaveLength(1);
+  expect(result.diagnostics).toEqual([{node_id:"cyclic",severity:"error",
+    message:"Blueprint node add: cyclic or over-depth numeric graph"}]);
+  expect(result.exactBlueprint).toMatchObject({complete:true,pins:[
+    {node:"box",port:"geometry",status:"ready"},
+    {node:"cyclic",port:"geometry",status:"failed"},
+  ],visuals:[{node:"box",port:"geometry"}]});
+  const publication={graph:partialGraph,evaluationRevision:1,
+    complete:result.exactBlueprint!.complete,pins:result.exactBlueprint!.pins};
+  const lease={documentId:"drawing",revision:2},mint=vi.fn((node:string)=>`bake:${node}`);
+  const single=prepareExactBlueprintBakeV2(publication,publication,
+    {kind:"node",node:"box"},lease,mint);
+  expect(single.kind).toBe("ready");
+  if(single.kind==="ready")expect(single.request.outputs).toEqual([
+    {node:"box",port:"geometry",body:"bake:box"},
+  ]);
+  expect(prepareExactBlueprintBakeV2(publication,publication,{kind:"all"},lease,mint))
+    .toEqual({kind:"rejected",reason:"unavailable"});
+});
+
+function displayDisplay(){
+  const x_axis={x:1,y:0,z:0},y_axis={x:0,y:1,z:0},normal={x:0,y:0,z:1};
+  return {kind:"body",status:"ready",positions:[[0,0,0],[1,0,0],[0,1,0]],
+    normals:[[0,0,1],[0,0,1],[0,0,1]],indices:[0,1,2],edges:[],
+    triangleFaceIds:["face"],edgeSegmentIds:[],
+    placement:{origin:{x:2,y:3,z:4},x_axis,y_axis,normal}};
+}
+
+it("rejects a partial response that silently drops a requested output",async()=>{
+  const partialGraph:BlueprintGraph={
+    ...graph,
+    nodes:[...graph.nodes,{id:"cyclic",kind:"solid.box",position:[200,0],params:{}}],
+  };
+  const result=await createExactBlueprintEvaluatorV2({catalog:catalogue,
+    evaluate:async input=>{
+      const batch:Request=JSON.parse(input);
+      return JSON.stringify({ok:true,partial:true,views:[{entityId:batch.outputs[0].body,display:displayDisplay()}],diagnostics:[]});
+    }})(partialGraph);
+  expect(result.meshes).toEqual([]);
+  expect(result.exactBlueprint).toMatchObject({complete:false,pins:[]});
+  expect(result.diagnostics).toEqual([{severity:"error",
+    message:"Exact Blueprint response did not account for all outputs."}]);
+});

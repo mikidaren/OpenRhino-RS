@@ -1,3 +1,6 @@
+import {SUPER_LINE} from "../../../rhino/sketchSuperLine";
+import {isSubdPrimitiveV2,isSubdOutputV2,nativeSubdBodyV2} from "../../exactSubdToolV2";
+import {isExactControlCommandV2} from "../../exactControlEditToolV2";
 import {beginSurfaceAnalysisOptionsV2,isSurfaceAnalysisCommandV2,surfaceAnalysisChoiceV2} from "../../surfaceAnalysisOptionsV2";
 import {type captureExactLayerCreationV2,type ExactLayerCreationV2} from "../../exactLayerCreationV2";
 import {exactSceneCommandRefusalV2,needsExactSceneGuardV2} from "../../exactSceneCommandGuardV2";
@@ -23,7 +26,7 @@ import type {useExactWorkbenchV2} from "../../useExactWorkbenchV2";
 import { isExactCurveEditV2, isExactPickedCornerV2 } from "../../exactCurveEditV2";
 import { exactFrameFromCPlaneV2,executeExactAppCurveV2,executeExactAppCommandV2,type createExactAppSessionV2 } from "../../exactAppSessionV2";
 import { isExactCurveV2 } from "../../exactCurveV2";
-import { exactLineCoordinateV2,exactLineFromWorldPointsV2,isExplicitExactLineV2 } from "../../exactLineV2";
+import { pencilCoordinateInput, exactLineCoordinateV2,exactLineFromWorldPointsV2,isExplicitExactLineV2 } from "../../exactLineV2";
 import { viewportInteractionProfile,viewportInteractionGeneration,isCurrentViewportGesture } from "../../../rhino/interactionPreference";
 import { isExactJsonCommandDraft } from "../../../rhino/commandInputSanitize";
 import { t } from "../../../i18n";
@@ -60,7 +63,7 @@ export interface RunParsedCommandV2Ports {
   exactPicks: ReturnType<typeof createExactInteractionSelectionV2>;
   clearExactSelectionV2: () => void;
   featurePicker: ReturnType<typeof createWorkbenchFeaturePickerV2>;
-  exactCurveEdit: Pick<ReturnType<typeof useExactWorkbenchV2>["exactCurveEdit"],"start"|"cancel"> & {retireOrdered?():boolean};
+  exactCurveEdit: Pick<ReturnType<typeof useExactWorkbenchV2>["exactCurveEdit"],"start"|"cancel"> & {retireOrdered?():boolean;control?:ReturnType<typeof import("../../exactControlEditToolV2").createExactControlEditToolV2>};
   viewV2: Parameters<typeof executeExactAppCommandV2>[5];
   solidTool: ReturnType<typeof useExactSolidPreviewV2>;
   exactArrayDraft?: ReturnType<typeof import("../../exactArrayDraftV2").createExactArrayDraftV2>;
@@ -75,7 +78,7 @@ export interface RunParsedCommandV2Ports {
   readPane?:()=>CameraPreset; repaintPreview?:()=>void; paintNativePreview?:(ghost:import("../../m2ToolPortsV2").M2Ghost|undefined)=>void;
   exactMove: ReturnType<typeof useExactMoveAppToolV2>;
   exactAngle: ReturnType<typeof useExactAngleAppToolV2>;
-  exactLine: ReturnType<typeof useExactLineAppToolV2>;
+  exactLine: Pick<ReturnType<typeof useExactLineAppToolV2>,"start">;
   exactSelectionCommand?: (name:string)=>boolean;
   exactOrganization?: ReturnType<typeof import("../../exactOrganizationV2").useExactOrganizationV2>;
   startProtectedSelection?: (name: import("../../protectedObjectPick").ProtectedObjectCommand) => void;
@@ -95,7 +98,22 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   if (ownsAiSession?.() === false) return;
   if(needsExactSceneGuardV2(parsed.spec.name)){const refusal=exactSceneCommandRefusalV2(parsed.spec.name,parsed.rawArgs,{rhino:viewportInteractionProfile()==="rhino",activeOwner:!!exactV2.active?.(),eligibleBlank:exactEligible(),view:documentStore.getKernelReadProjectionV2?.()});
     if(refusal){log("info",refusal);return;}}
-  const name=parsed.spec.name,raw=parsed.rawArgs,locked=exactV2.locked();
+  const subdRevolve=parsed.spec.name==="Revolve"&&/(?:^|\s)_?(?:Output=)?SubD(?:\s|$)/i.test(parsed.rawArgs);
+  const name=subdRevolve?"SubDRevolve":parsed.spec.name,locked=exactV2.locked();
+  const picks=name==="ExtractSrf"?exactPicks?.get?.():undefined,extractView=name==="ExtractSrf"?documentStore.getKernelReadProjectionV2?.():undefined;
+  const extractPicks=picks?.subObjects??(picks?.body?[picks.body.pick]:picks?.group?.bodies??[]);
+  const subdExtract=name==="ExtractSrf"&&(extractPicks.some(p=>nativeSubdBodyV2(extractView,p.bodyId))||
+    (!extractPicks.length&&!!extractView?.caches.length&&extractView.caches.every(c=>nativeSubdBodyV2(extractView,c.bodyId))));
+  const raw=subdRevolve?parsed.rawArgs.replace(/(?:^|\s)_?(?:Output=)?SubD(?:\s|$)/i," ").trim():subdExtract&&!/_?SubD\b/i.test(parsed.rawArgs)?"_SubD "+parsed.rawArgs:parsed.rawArgs;
+  if(exactV2.active()&&isExactControlCommandV2(name)){
+    if(parsed.inMacro||ownsAiSession){log("info",name+": use the native viewport command.");return;}
+    if(name!=="PointsOff"){solidTool.cancel();featurePicker.cancel(false);exactSurface.cancel(false);if(!exactCurveEdit.control?.active())exactCurveEdit.cancel(false);}
+    exactCurveEdit.control?.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(cplaneRef.current).normal);
+    return;
+  }
+  if(["Move","Rotate","Scale"].includes(name)&&exactCurveEdit.control?.text(name+" "+raw))return;
+  exactCurveEdit?.control?.cancel(false);
+
   if(isSurfaceAnalysisCommandV2(name)){
     const choice=surfaceAnalysisChoiceV2(name,raw),setSession=ports.setArraySession;
     if(choice&&choice!=="Off"&&!parsed.inMacro&&!ownsAiSession&&!interactiveSessionRef.current&&setSession){
@@ -109,7 +127,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   }
   // Standalone creation always captures a real native layer when one exists.
   const analyticCreation=(name==="ExtrudeCrv"||name==="Loft"||name==="PlanarSrf")&&/^\s*\{/.test(raw);
-  const independent=!!exactPointDefinitionV2(name)||isExactCurveV2(name)||isExactPrimitiveV2(name)||name==="Line"||name==="ExtrudeContour"||["ExtrudeCrv","ExtrudeCrvSolid","PlanarSrf","Loft","Sweep1","Sweep2","Heightfield"].includes(name);
+  const independent=name===SUPER_LINE||isSubdOutputV2(name,raw)||!!exactPointDefinitionV2(name)||isExactCurveV2(name)||isExactPrimitiveV2(name)||name==="Line"||name==="ExtrudeContour"||["ExtrudeCrv","ExtrudeCrvSolid","PlanarSrf","Loft","Sweep1","Sweep2","Heightfield"].includes(name);
   const creation=independent?ports.captureLayerCreation?.():undefined;
   if(creation?.kind==="rejected"){log("info",name+": "+creation.reason);return;}
   if(independent&&documentStore.getKernelReadProjectionV2?.()?.documentGraph?.status==="ready"&&!creation){
@@ -123,24 +141,66 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   featurePicker.cancel(false);
   const rhino=viewportInteractionProfile()==="rhino";
   exactCurveEdit.retireOrdered?.();
+  const pencil=(name===SUPER_LINE||(!rhino&&name==="Line"))&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession;
+  if(pencil){
+    const ticket=lineStartGate.request(), epoch=viewportInteractionGeneration(), doc=documentStore.session;
+    const current=()=>ticket()&&doc===documentStore.session&&isCurrentViewportGesture(epoch)&&layerCurrent();
+    const ready=exactV2.active();
+    if(ready){if(current())exactLine.start(creation,true);return;}
+    // The first browser pick can arrive while the WASM worker is starting.
+    // Buffer input only. Geometry is always submitted by the live session.
+    const queue:import("../../types").Pt[]=[];
+    const plane=cplaneRef.current;
+    let waiting:InteractiveSessionState|undefined;
+    if(ports.setArraySession&&!interactiveSessionRef.current&&exactEligible()){
+      const arm=()=>{
+        const first=queue[queue.length-1];
+        waiting={commandName:"Line",stepIndex:first?1:0,options:{},sketchPencil:true,
+          prompt:first?"SuperLine: next point":"SuperLine: start point",
+          pickedPoints:first?[[...first]]:[],canFinishWithEnter:false,selectedTargetIds:[],sourceCurve:null,
+          pickConstraint:{kind:"cplane"},viewportPointFrame:{plane,preset:"perspective",basePlane:plane,anyPane:true},
+          exactDocumentPoint(point,source){
+            if(!waiting||source?.session!==waiting||source.generation!==epoch||!current())return;
+            queue.push([...point]);arm();
+          },
+          exactDocumentText(text){
+            if(!text.trim()){lineStartGate.reset();ports.setArraySession?.(null);return true;}
+            const parsed=exactLineCoordinateV2(pencilCoordinateInput(text),rhinoOptionsRef.current.units,first);
+            if("error" in parsed)log("info",parsed.error);else{queue.push(parsed.point);arm();}
+            return true;
+          },
+          exactPencilReset(){if(!queue.length)return false;queue.length=0;arm();return true;},
+        };
+        ports.setArraySession?.(waiting);
+      };
+      arm();
+    }
+    const owner=await exactV2.ensure(()=>current()&&(!!exactV2.active()||exactEligible()));
+    if(waiting&&interactiveSessionRef.current!==waiting)return;
+    if(waiting)ports.setArraySession?.(null);
+    if(owner&&owner===exactV2.active()&&current()&&plane===cplaneRef.current)exactLine.start(creation,true,queue);
+    else if(ticket())log("info","SuperLine: open an editable exact model to draw.");
+    return;
+  }
   if(name==="PushPull"&&exactV2.active()&&!parsed.inMacro&&!ownsAiSession&&ports.startExactPushPull){
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
     if(!ports.startExactPushPull(raw))log("info","PushPull: click an editable face in a model viewport.");
     return;
   }
   if(exactV2.active()&&!ownsAiSession&&ports.exactSelectionCommand?.(name))return;
-  const m2Create=name==="Sphere"||name==="Heightfield";
+  const m2Create=name==="Sphere"||name==="Heightfield"||isSubdPrimitiveV2(name);
+  const layerOutput=m2Create||isSubdOutputV2(name,raw);
   if((isM2EditV2(name,raw)||isOrderedBooleanNameV2(name))&&(locked||rhino&&(exactEligible()||m2Create))){
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
     if((!rhino&&!locked)||parsed.inMacro||ownsAiSession||interactiveSessionRef.current){log("info",name+": use standalone exact Rhino input.");return;}
-    if(m2Create&&!layerCurrent()){log("info",name+": choose a writable layer and try again.");return;}
+    if(layerOutput&&!layerCurrent()){log("info",name+": choose a writable layer and try again.");return;}
     const plane=cplaneRef.current,units=rhinoOptionsRef.current.units,session=documentStore.session,epoch=viewportInteractionGeneration(),ticket=primitiveGate.request();
-    const allowed=()=>ticket()&&(!m2Create||layerCurrent())&&session===documentStore.session&&plane===cplaneRef.current&&units===rhinoOptionsRef.current.units&&isCurrentViewportGesture(epoch);
+    const allowed=()=>ticket()&&(!layerOutput||layerCurrent())&&session===documentStore.session&&plane===cplaneRef.current&&units===rhinoOptionsRef.current.units&&isCurrentViewportGesture(epoch);
     if(!locked){
       if(!m2Create||!exactEligible()){log("info",name+": select geometry in a writable exact document first.");return;}
       if(!await exactV2.ensure(()=>allowed()&&exactEligible())||!allowed())return;
     }
-    if(allowed())exactCurveEdit.start(name,raw,units,exactFrameFromCPlaneV2(m2Create?effectivePlane():plane),allowed,m2Create?creation:undefined);
+    if(allowed())exactCurveEdit.start(name,raw,units,exactFrameFromCPlaneV2(layerOutput?effectivePlane():plane),allowed,layerOutput?creation:undefined);
     return;
   }
   if (locked && isOrderedExactEdit(name) && !(name==="Split"&&raw.trim())) {
@@ -248,6 +308,22 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   if(name==="ExtrudeCrvSolid"){log("info",name+": use a writable exact Rhino document with a closed planar curve.");return;}
   if(!isExactSolidFeatureV2(name))solidTool.cancel(); if(locked&&isExactSurfaceFeatureV2(name)&&!isExactJsonCommandDraft(name+" "+raw)){exactCurveEdit.cancel(false);if(!parsed.inMacro&&!ownsAiSession)exactSurface.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(effectivePlane()),creation);else log("info","Exact "+name+" needs ordered viewport picks, not a macro.");return;} if(!locked&&(name==="PlanarSrf"||name==="Loft")&&!isExactJsonCommandDraft(name+" "+raw)&&viewportInteractionProfile()==="rhino"&&exactEligible()){log("info","Exact "+name+": draw or select exact curves first. No geometry changed.");return;} exactSurface.cancel(false); if(locked&&isExactCurveEditV2(name)){if(!parsed.inMacro&&!ownsAiSession)exactCurveEdit.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(cplaneRef.current));else log("info","Exact "+name+" needs ordered viewport picks, not a macro.");return;} exactCurveEdit.cancel(false); if(isExactCurveV2(name)&&(locked||viewportInteractionProfile()==="rhino"&&exactEligible())){const plane=cplaneRef.current,units=rhinoOptionsRef.current.units,session=documentStore.session,rev=documentStore.revision;return executeExactAppCurveV2(exactV2,name,raw,units,effectivePlane(),uid("curve"),exactEligible,()=>documentStore.session===session&&documentStore.revision===rev&&cplaneRef.current===plane&&rhinoOptionsRef.current.units===units&&layerCurrent()&&!interactiveSessionRef.current&&ownsAiSession?.()!==false,log,creation);} if(locked&&name==="Delete"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession){
     const snapshot=exactPicks.get(),owner=exactV2.active(),lease=exactV2.current(),view=documentStore.getKernelReadProjectionV2();
+    const pick=snapshot.body?.intent==="subObject"?snapshot.body.pick:undefined;
+    if(!rhino&&(pick?.kind==="edge"||pick?.kind==="face")){
+      if(!owner||!lease||!viewV2||!view||view!==snapshot.view||view!==viewV2.view||!viewV2.owns?.(pick)||
+        view.documentId!==lease.documentId||view.revision!==lease.revision){
+        log("info",lang==="zh-CN"?"请重新选择内框面或分界边。":"Select the insert or divider again.");return;
+      }
+      const result=await owner.controller.execute(lease,pick.kind==="face"
+        ? {type:"erase_insert",target:{body:pick.bodyId,face:pick.id}}
+        : {type:"heal_edge",target:{body:pick.bodyId,edge:pick.id}});
+      if(result.kind==="published"){
+        if(exactPicks.get()===snapshot)clearExactSelectionV2();
+        if(pick.kind==="face")log("result",lang==="zh-CN"?"已删除内框面。重描一条孔边可恢复面。":"Removed insert. Retrace a rim edge to fill the opening.");
+        else log("result",lang==="zh-CN"?"已删除分界边并合面。":"Removed divider and healed coplanar faces.");
+      }else log("info",result.kind==="rejected"&&result.message||(lang==="zh-CN"?"请选择内框面或共面分界边。":"Select an insert or a coplanar divider."));
+      return;
+    }
     const targets=view&&view===viewV2?.view?resolveExactBatchSelectionV2(snapshot,viewV2)?.targets:undefined;
     if(!targets||!owner||!lease||snapshot.view?.documentId!==lease.documentId||snapshot.view?.revision!==lease.revision){
       log("info",lang==="zh-CN"?"删除：请选择可编辑的精确实体或曲线。":"Delete: select editable exact bodies or curves.");return;

@@ -1,7 +1,31 @@
-/** The /2 Rust envelope and native .tomo storage use the same byte ceiling.
- * Ordinary Web archives, the older /1 object checkpoint and CAD JSON have
- * different codecs; a JSON filename alone is not a reason to reject one. */
-export const MAX_KERNEL_PROJECT_BYTES = 64 * 1024 * 1024;
+// Frontend mirrors tomo_kernel_wasm::persistence_limits. The complete portable
+// envelope and the raw, unescaped Rust history have independent budgets.
+const MIB = 1024 * 1024;
+export const MAX_KERNEL_PROJECT_BYTES = 256 * MIB;
+export const MAX_KERNEL_HISTORY_BYTES = 192 * MIB;
+export const MAX_LEGACY_PROJECT_BYTES = 64 * MIB;
+
+export function projectByteLimitLabel(bytes:number):string { return `${bytes/MIB} MiB`; }
+
+/** Count actual UTF-8 bytes without allocating a second full encoded archive.
+ * Match TextEncoder's replacement of lone UTF-16 surrogates. */
+export function fitsProjectUtf8Bytes(text:string,limit:number):boolean {
+  if(text.length>limit)return false;
+  if(text.length<=Math.floor(limit/3))return true;
+  let bytes=text.length;
+  for(let i=0;i<text.length;i++){
+    const ch=text.charCodeAt(i);
+    if(ch>=0x80){
+      bytes+=ch<0x800?1:2;
+      if(ch>=0xd800&&ch<=0xdbff){
+        const low=text.charCodeAt(i+1);
+        if(low>=0xdc00&&low<=0xdfff)i++;
+      }
+      if(bytes>limit)return false;
+    }
+  }
+  return true;
+}
 
 const CHUNK = 64 * 1024;
 const SESSION = "tomo3d.project.kernel-session/";

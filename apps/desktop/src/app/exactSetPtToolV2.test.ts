@@ -1,0 +1,204 @@
+import { describe, expect, it, vi } from "vitest";
+import { createExactSetPtToolV2, isSetPtCommandV2 } from "./exactSetPtToolV2";
+import { isM2EditV2 } from "./m2NamesV2";
+import { needsExactSceneGuardV2 } from "./exactSceneCommandGuardV2";
+import type { M2ToolPorts } from "./m2ToolPortsV2";
+import type { KernelDisplayPlacementV2 } from "./kernelReadProjectionV2";
+import type { EditHit } from "./orderedExactEditV2";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const lease = { documentId: "doc-1", revision: 1 };
+const chart: KernelDisplayPlacementV2 = {
+  origin: { x: 1, y: 2, z: 3 },
+  x_axis: { x: 0, y: 1, z: 0 },
+  y_axis: { x: -1, y: 0, z: 0 },
+  normal: { x: 0, y: 0, z: 1 },
+};
+const hit = (id: string, kind: EditHit["kind"] = "body", owns = true): EditHit =>
+  ({ id, kind, owns: () => owns }) as EditHit;
+
+function makePorts(preselected: EditHit[] = []) {
+  let session: ReturnType<M2ToolPorts["session"]> = null;
+  const ghost = { lease, bodies: [], curves: [], points: [] };
+  const peek = vi.fn<M2ToolPorts["peek"]>(async () => ghost);
+  const paint = vi.fn();
+  const execute = vi.fn<M2ToolPorts["execute"]>(async () => ({ kind: "published" }));
+  const report = vi.fn();
+  const clear = vi.fn();
+  const ports: M2ToolPorts = {
+    current: () => lease,
+    selected: () => preselected,
+    clear,
+    mint: () => "setpt-1",
+    session: () => session,
+    setSession: (s) => { session = s; },
+    peek,
+    paint,
+    execute,
+    report,
+  };
+  return { ports, peek, paint, execute, report, clear, ghost, getSession: () => session };
+}
+
+describe("exactSetPtToolV2", () => {
+  it("registers SetPt in M2 names and exact scene guard", () => {
+    expect(isSetPtCommandV2("SetPt")).toBe(true);
+    expect(isSetPtCommandV2("Move")).toBe(false);
+    expect(isM2EditV2("SetPt", "")).toBe(true);
+    expect(needsExactSceneGuardV2("SetPt")).toBe(true);
+  });
+
+  it("world set_pt default axes [false,false,true] with coordinates in m and mm", async () => {
+    const f = makePorts([hit("b1")]);
+    const tool = createExactSetPtToolV2(f.ports);
+    expect(tool.start("SetPt", "", "m", chart)).toBe(true);
+    expect(tool.text("1,2,3")).toBe(true);
+    await tick();
+    const cmd = {
+      type: "transform_batch",
+      targets: [{ kind: "entity", id: "b1" }],
+      transform: { kind: "set_pt", axes: [false, false, true], world_point: { x: 1, y: 2, z: 3 } },
+    };
+    expect(f.peek).toHaveBeenCalledWith(lease, cmd);
+    expect(f.paint).toHaveBeenCalledWith(f.ghost);
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(f.getSession()?.options).toMatchObject({ SetX: "No", SetY: "No", SetZ: "Yes", AlignToWorld: "Yes" });
+    expect(f.getSession()?.canFinishWithEnter).toBe(true);
+    await tool.finish();
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    expect(f.execute).toHaveBeenCalledWith(lease, cmd);
+    expect(f.clear).toHaveBeenCalledTimes(1);
+    expect(f.paint).toHaveBeenLastCalledWith(undefined);
+    expect(tool.active()).toBe(false);
+
+    const mm = makePorts([hit("b1")]);
+    const toolMm = createExactSetPtToolV2(mm.ports);
+    toolMm.start("SetPt", "1000,2000,1500mm", "mm", chart);
+    await tick();
+    expect(mm.peek).toHaveBeenCalledWith(lease, {
+      type: "transform_batch",
+      targets: [{ kind: "entity", id: "b1" }],
+      transform: { kind: "set_pt", axes: [false, false, true], world_point: { x: 1, y: 2, z: 1.5 } },
+    });
+    toolMm.cancel(false);
+  });
+
+  it("bare coordinate assigns to the single active axis or Z by default", async () => {
+    const f = makePorts([hit("c1", "curve")]);
+    const tool = createExactSetPtToolV2(f.ports);
+    tool.start("SetPt", "", "mm", chart);
+    expect(tool.text("3000")).toBe(true);
+    await tick();
+    expect(f.peek).toHaveBeenLastCalledWith(lease, {
+      type: "transform_batch",
+      targets: [{ kind: "entity", id: "c1" }],
+      transform: { kind: "set_pt", axes: [false, false, true], world_point: { x: 0, y: 0, z: 3 } },
+    });
+    expect(tool.text("SetZ=No SetX=Yes")).toBe(true);
+    expect(tool.text("250mm")).toBe(true);
+    await tick();
+    expect(f.peek).toHaveBeenLastCalledWith(lease, {
+      type: "transform_batch",
+      targets: [{ kind: "entity", id: "c1" }],
+      transform: { kind: "set_pt", axes: [true, false, false], world_point: { x: 0.25, y: 0, z: 3 } },
+    });
+    tool.cancel(false);
+  });
+
+  it("CPlane set_pt_in_frame preserves the captured chart basis", async () => {
+    const f = makePorts();
+    const tool = createExactSetPtToolV2(f.ports);
+    expect(tool.start("SetPt", "AlignToCPlane", "m", chart)).toBe(true);
+    expect(tool.pick({ kind: "point", id: "p1", owns: () => true } as never)).toBe(true);
+    expect(tool.pick({ kind: "point", id: "p1", owns: () => true } as never)).toBe(true);
+    expect(tool.pickGroup?.([hit("p2", "point"), hit("p3", "point", false)], "add")).toBe(true);
+    expect(tool.text("SetY=Yes 4,5,6")).toBe(true);
+    await tick();
+    const cmd = {
+      type: "transform_batch",
+      targets: [{ kind: "entity", id: "p1" }, { kind: "entity", id: "p2" }],
+      transform: {
+        kind: "set_pt_in_frame",
+        axes: [false, true, true],
+        world_point: { x: 4, y: 5, z: 6 },
+        frame: {
+          origin: chart.origin,
+          x_axis: chart.x_axis,
+          y_axis: chart.y_axis,
+          normal: chart.normal,
+        },
+      },
+    };
+    expect(f.peek).toHaveBeenCalledWith(lease, cmd);
+    expect(f.getSession()?.options.AlignToCPlane).toBe("Yes");
+    await tool.finish();
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    expect(f.execute).toHaveBeenCalledWith(lease, cmd);
+  });
+
+  it("applies start(raw) options immediately and exposes clickable option pills", () => {
+    const f = makePorts([hit("b1")]);
+    const tool = createExactSetPtToolV2(f.ports);
+    expect(tool.start("SetPt", "SetX Y SetZ=No Frame=CPlane 1,2,3", "m", chart)).toBe(true);
+    expect(f.getSession()?.options).toMatchObject({
+      SetX: "Yes", SetY: "Yes", SetZ: "No", AlignToWorld: "No", AlignToCPlane: "Yes",
+    });
+  });
+
+  it("cancel() clears ghost and session without executing", async () => {
+    const f = makePorts([hit("b1")]);
+    const tool = createExactSetPtToolV2(f.ports);
+    tool.start("SetPt", "10,20,30", "m", chart);
+    await tick();
+    expect(f.paint).toHaveBeenCalledWith(f.ghost);
+    expect(tool.cancel()).toBe(true);
+    expect(f.getSession()).toBeNull();
+    expect(f.paint).toHaveBeenLastCalledWith(undefined);
+    expect(tool.active()).toBe(false);
+    await tool.finish();
+    expect(f.execute).not.toHaveBeenCalled();
+  });
+
+  it("all axes off refuses cleanly without previewing or executing", async () => {
+    const f = makePorts([hit("b1")]);
+    const tool = createExactSetPtToolV2(f.ports);
+    tool.start("SetPt", "SetZ=off", "m", chart);
+    expect(tool.text("SetX=no")).toBe(true);
+    expect(tool.text("SetY=false")).toBe(true);
+    await tick();
+    expect(f.peek).not.toHaveBeenCalled();
+    expect(f.getSession()?.canFinishWithEnter).toBe(false);
+    await tool.finish();
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(f.report).toHaveBeenCalledWith("error", "SetPt: enable at least one axis (SetX, SetY, or SetZ).");
+    expect(tool.active()).toBe(false);
+  });
+
+  it("empty selection refuses cleanly without executing", async () => {
+    const f = makePorts();
+    const tool = createExactSetPtToolV2(f.ports);
+    tool.start("SetPt", "1,2,3", "m", chart);
+    await tick();
+    expect(f.peek).not.toHaveBeenCalled();
+    await tool.finish();
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(f.report).toHaveBeenCalledWith("error", "SetPt: select at least one object first.");
+    expect(tool.active()).toBe(false);
+  });
+
+  it("ignores non-owned hits and stale peek results", async () => {
+    const f = makePorts();
+    let release: ((g: typeof f.ghost) => void) | undefined;
+    f.peek.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+    const tool = createExactSetPtToolV2(f.ports);
+    tool.start("SetPt", "", "m", chart);
+    expect(tool.pick(hit("x", "body", false))).toBe(false);
+    expect(tool.pick(hit("b1"))).toBe(true);
+    await tick();
+    tool.cancel(false);
+    release?.(f.ghost);
+    await tick();
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(f.paint).toHaveBeenLastCalledWith(undefined);
+  });
+});

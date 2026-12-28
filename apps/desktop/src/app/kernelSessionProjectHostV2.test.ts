@@ -1,4 +1,5 @@
 import {describe, expect, it, vi} from "vitest";
+import {MAX_KERNEL_PROJECT_BYTES} from "./projectSizeProbe";
 import {projectKernelReadReplyV2} from "./kernelReadProjectionV2";
 import {captureMetadata,nativeLayerMetadataV2,decodeKernelSessionProjectV2,prepareKernelSessionDownloadV2,stageColdKernelV2} from "./kernelSessionProjectHostV2";
 
@@ -68,8 +69,8 @@ describe("v2 project host", () => {
     ]) expect(decodeKernelSessionProjectV2(bad)).toMatchObject({kind:"error"});
   });
 
-  it("rejects oversized UTF-8 projects before parsing", () => {
-    expect(decodeKernelSessionProjectV2("é".repeat(32*1024*1024+1))).toMatchObject({kind:"error",message:expect.stringMatching(/64 MiB/)});
+  it("rejects oversized projects before parsing", () => {
+    expect(decodeKernelSessionProjectV2(" ".repeat(MAX_KERNEL_PROJECT_BYTES+1))).toMatchObject({kind:"error",message:expect.stringMatching(/256 MiB/)});
   });
 
   it("rejects unsupported metadata before asking Rust", async () => {

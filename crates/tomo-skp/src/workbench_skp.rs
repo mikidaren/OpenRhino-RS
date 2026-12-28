@@ -547,7 +547,7 @@ pub fn write_workbench_skp(session: &KernelSessionV2) -> Result<WorkbenchSkpExpo
                         .entity(id)
                         .ok_or_else(|| err("missing graph entity"))?
                 }
-                DocumentGeometryV2::DefinitionEntity { entity } => entity,
+                DocumentGeometryV2::DefinitionEntity { entity } => entity.as_ref(),
             };
             add(e, Some(o), &mut w, &mut ready, &mut roots)?;
         }
@@ -716,7 +716,7 @@ pub fn write_workbench_skp(session: &KernelSessionV2) -> Result<WorkbenchSkpExpo
                 .flat_map(|g| g.objects.iter())
                 .filter_map(|o| match &o.geometry {
                     DocumentGeometryV2::DefinitionEntity { entity } => {
-                        Some((entity.id().0, entity))
+                        Some((entity.id().0, entity.as_ref()))
                     }
                     _ => None,
                 }),
@@ -725,7 +725,7 @@ pub fn write_workbench_skp(session: &KernelSessionV2) -> Result<WorkbenchSkpExpo
     for e in entities
         .iter()
         .chain(cold.objects.iter().filter_map(|o| match &o.geometry {
-            DocumentGeometryV2::DefinitionEntity { entity } => Some(entity),
+            DocumentGeometryV2::DefinitionEntity { entity } => Some(entity.as_ref()),
             _ => None,
         }))
     {
@@ -1004,7 +1004,7 @@ impl Read<'_> {
                 id: EntityIdV2(eid),
             }
         } else {
-            DocumentGeometryV2::DefinitionEntity { entity: e }
+            DocumentGeometryV2::DefinitionEntity { entity: e.into() }
         };
         self.graph.objects.push(DocumentObjectV2 {
             id: oid.clone(),

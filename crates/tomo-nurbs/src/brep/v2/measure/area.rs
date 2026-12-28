@@ -93,6 +93,7 @@ pub fn affine_sheet_bounds(
     area_error: f64,
     centroid_error: f64,
 ) -> Result<AffineSheetBounds, BrepV2Error> {
+    if super::super::native_subd::candidate(b) {return Err(unsupported("affine_sheet_bounds","SubD limit uses native numerical integration, not a B-Rep chart certificate"));}
     const OP: &str = "affine_sheet";
     for (v, field) in [
         (area_error, "area_error"),
@@ -267,6 +268,7 @@ pub fn spline_area_bounds(
     geometry_tol: f64,
     area_error: f64,
 ) -> Result<AreaBounds, BrepV2Error> {
+    if super::super::native_subd::candidate(b) {return Err(unsupported("spline_area_bounds","SubD limit uses native numerical integration, not a B-Rep chart certificate"));}
     if !area_error.is_finite() || area_error <= 0. {
         return Err(BrepV2Error::InvalidParameter {
             field: "area_error",

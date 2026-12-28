@@ -24,7 +24,7 @@ export type KernelDocumentGraphDisplayV2 =
       objects:readonly ObjectRow[];instances:readonly Instance[];definitionViews:readonly DefinitionView[]}>;
 
 // Match the native session_v2_document_graph display receipt budgets.
-const INVALID="invalidDocumentGraphProjection", ROW_LIMIT=8192, VIEW_LIMIT=4096;
+const INVALID="invalidDocumentGraphProjection", ROW_LIMIT=32768, LINK_LIMIT=131072, SOURCE_OMISSION_LIMIT=4096, VIEW_LIMIT=4096;
 const rec=(x:unknown):x is Row=>x!==null&&typeof x==="object"&&!Array.isArray(x);
 const check=(b:unknown):void=>{if(!b)throw Error(INVALID);};
 const frozen=Object.freeze;
@@ -50,7 +50,7 @@ function matrix(x:unknown):Matrix {
   return frozen([a,b,c,d]);
 }
 const named=(x:Row):Named=>({id:id(x.id),name:text(x.name)});
-const members=(x:Row)=>list(x.members,id);
+const members=(x:Row)=>list(x.members,id,LINK_LIMIT);
 function metadata(x:Row):Metadata {
   const o=row(x.owner);
   const owner:Owner=o.kind==="model"&&Object.keys(o).length===1?frozen({kind:"model"}):
@@ -86,7 +86,7 @@ export function readKernelDocumentGraphV2(input:unknown):KernelDocumentGraphDisp
     check(g.status==="ready");
     const unitSystem=uint(g.unitSystem,0xffffffff),metresPerUnit=num(g.metresPerUnit);
     check(metresPerUnit>0);
-    const sourceOmissions=list(g.sourceOmissions,v=>{const x=row(v);return frozen({type_code:uint(x.type_code,0xffffffff),byte_length:uint(x.byte_length)});});
+    const sourceOmissions=list(g.sourceOmissions,v=>{const x=row(v);return frozen({type_code:uint(x.type_code,0xffffffff),byte_length:uint(x.byte_length)});},SOURCE_OMISSION_LIMIT);
     const layers=list(g.layers,v=>{const x=row(v);return frozen({...named(x),parent:nullable(x.parent),material:nullable(x.material),
       color:color(x.color),plot_color:color(x.plot_color),plot_weight_mm:num(x.plot_weight_mm),visible:bool(x.visible),locked:bool(x.locked),expanded:bool(x.expanded)});});
     const materials=list(g.materials,v=>{const x=row(v);return frozen({...named(x),
@@ -105,8 +105,8 @@ export function readKernelDocumentGraphV2(input:unknown):KernelDocumentGraphDisp
     const instances=list(g.instances,v=>{const x=row(v);return frozen({...metadata(x),definition:id(x.definition),
       native_transform:matrix(x.native_transform),metre_transform:matrix(x.metre_transform)});});
     const definitionViews=list(g.definitionViews,v=>{const x=row(v);return frozen({objectId:id(x.objectId),definitionId:id(x.definitionId),view:row(x.view)});},VIEW_LIMIT);
-    check([sourceOmissions,layers,materials,groups,definitions,objects,instances].reduce((n,a)=>n+a.length,0)+
-      [...groups,...definitions].reduce((n,x)=>n+x.members.length,0)<=ROW_LIMIT);
+    check([layers,materials,groups,definitions,objects,instances].reduce((n,a)=>n+a.length,0)<=ROW_LIMIT);
+    check([...groups,...definitions].reduce((n,x)=>n+x.members.length,0)<=LINK_LIMIT);
     const layerIndex=index(layers),materialIndex=index(materials),definitionIndex=index(definitions),objectIndex=index(objects),instanceIndex=index(instances);
     const groupIndex=index(groups), all=index([...objects,...instances]);
     index([...layers,...materials,...groups,...definitions,...objects,...instances]);
@@ -132,3 +132,55 @@ export function readKernelDocumentGraphV2(input:unknown):KernelDocumentGraphDisp
   }catch{return frozen({status:"unavailable",code:INVALID});}
 }
 
+
+// Version 1 replaces only these fields on existing rows. Re-use the frozen
+// base metadata and projected definition geometry instead of reparsing it.
+type PatchGraph = Pick<Extract<KernelDocumentGraphDisplayV2,{status:"ready"}>,"metresPerUnit"|"layers"|"instances">;
+function fields(x:Row,keys:readonly string[]):void {
+  check(Object.keys(x).length===keys.length&&keys.every(k=>Object.prototype.hasOwnProperty.call(x,k)));
+}
+function affine(m:Matrix):void {
+  const [a,b,c]=m;
+  const triple=(u:number,v:number,w:number)=>{
+    if(u===0||v===0||w===0)return 0;
+    const uv=u*v,p=uv*w,normal=(n:number)=>Number.isFinite(n)&&Math.abs(n)>=2.2250738585072014e-308;
+    check(normal(uv)&&normal(p));return p;
+  };
+  const terms=[triple(a[0],b[1],c[2]),triple(a[1],b[2],c[0]),triple(a[2],b[0],c[1]),
+    -triple(a[0],b[2],c[1]),-triple(a[1],b[0],c[2]),-triple(a[2],b[1],c[0])];
+  const sum=terms.reduce((s,n)=>s+n,0),magnitude=terms.reduce((s,n)=>s+Math.abs(n),0);
+  check(Number.isFinite(magnitude)&&magnitude>=2.2250738585072014e-308&&Math.abs(sum)>16*Number.EPSILON*magnitude);
+}
+export function patchKernelDocumentGraphV2<T extends PatchGraph>(graph:T,input:unknown):T|undefined {
+  try {
+    const p=row(input);fields(p,["version","instances","layers"]);check(p.version===1);
+    const transforms=list(p.instances,v=>{
+      const x=row(v);fields(x,["id","native_transform","metre_transform"]);
+      const native_transform=matrix(x.native_transform),metre_transform=matrix(x.metre_transform);
+      affine(native_transform);affine(metre_transform);
+      native_transform.forEach((r,i)=>r.forEach((n,j)=>{
+        const expected=i<3&&j===3?n*graph.metresPerUnit:n;
+        check(Number.isFinite(expected)&&!(expected===0&&n!==0)&&expected===metre_transform[i][j]);
+      }));
+      return {id:id(x.id),native_transform,metre_transform};
+    },1024);
+    const states=list(p.layers,v=>{
+      const x=row(v);fields(x,["id","visible","locked"]);
+      return {id:id(x.id),visible:bool(x.visible),locked:bool(x.locked)};
+    },1024);
+    check(transforms.length+states.length>0&&transforms.length+states.length<=1024);
+    const replacements=index(transforms),layerReplacements=index(states);
+    let instanceCount=0,layerCount=0;
+    const instances=transforms.length?frozen(graph.instances.map(r=>{
+      const v=replacements.get(r.id);if(!v)return r;
+      check(r.owner.kind==="model");instanceCount++;
+      return frozen({...r,native_transform:v.native_transform,metre_transform:v.metre_transform});
+    })):graph.instances;
+    const layers=states.length?frozen(graph.layers.map(r=>{
+      const v=layerReplacements.get(r.id);if(!v)return r;layerCount++;
+      return frozen({...r,visible:v.visible,locked:v.locked});
+    })):graph.layers;
+    check(instanceCount===transforms.length&&layerCount===states.length);
+    return frozen({...graph,instances,layers});
+  } catch {return undefined;}
+}

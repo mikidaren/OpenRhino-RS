@@ -17,13 +17,13 @@ function fixture(){
  const report=vi.fn(),clear=vi.fn(),execute=vi.fn(async()=>({kind:"published" as const,revision:11}));
  const owner={execute};let model=true,selectionAllowed=true,pickAllowed=false;
  let session:InteractiveSessionState|null=null,selected:readonly string[]=["normal"];
- const tool=useExactOrganizationV2({view:()=>view,owner:()=>owner,selection:()=>selected,hasSubSelection:()=>false,
+ const tool=useExactOrganizationV2({startPencil:vi.fn(),view:()=>view,owner:()=>owner,selection:()=>selected,hasSubSelection:()=>false,
    sessionState:()=>session,present:s=>{session=s},clear,report,
    readLayer:()=>"Default",layerExists:()=>true,readPlane:()=>WORLD_TOP_CPLANE,readUnits:()=>"m",
    modelAllowed:()=>model,selectionAllowed:()=>selectionAllowed,pickAllowed:()=>pickAllowed});
  return {tool,execute,report,clear,run:(s:string)=>tool.run(resolveCommandInput(s)!),get session(){return session;},
    set model(v:boolean){model=v;},set selectionAllowed(v:boolean){selectionAllowed=v;},set pickAllowed(v:boolean){pickAllowed=v;},
-   set view(v:KernelReadProjectionV2){view=v;},
+   get view(){return view;},set view(v:KernelReadProjectionV2){view=v;},
    set selected(v:readonly string[]){selected=v;}};
 }
 it("allows ready native global restore even when clipped/no picks and refuses blueprint",async()=>{
@@ -81,4 +81,19 @@ it("routes the Block name confirmation to exactly one real native command and re
  await vi.waitFor(()=>expect(b.session).toBeNull());
  expect(b.execute).not.toHaveBeenCalled();
  expect(b.report).toHaveBeenLastCalledWith("error",expect.stringContaining("No state changed"));
+});
+
+it("routes LayIso and LayUniso to authored layer edits, preserving prior hidden layers",async()=>{
+ const a=fixture(),old=a.view.documentGraph!;
+ if(old.status!=="ready")throw Error("graph");
+ const parent={...layer,id:"P",name:"Building"},wall={...layer,id:"L",name:"Walls",parent:"P"},
+   slab={...layer,id:"S",name:"Slabs",parent:"P"},hidden={...layer,id:"H",name:"Hidden",parent:"P",visible:false};
+ const initial={...old,layers:[parent,wall,slab,hidden]};a.view={...a.view,documentGraph:initial};
+ const isolated={...initial,layers:[parent,wall,{...slab,visible:false},hidden]};
+ a.execute.mockImplementationOnce(async()=>{a.view={...a.view,revision:11,documentGraph:isolated};return {kind:"published",revision:11};});
+ await a.run("LayIso");
+ expect(a.execute).toHaveBeenNthCalledWith(1,{documentId:"doc",revision:10},{type:"document_edit",edit:{kind:"layer",edit:[{kind:"set_visibility",id:"S",visible:false}]}});
+ a.execute.mockImplementationOnce(async()=>{a.view={...a.view,revision:12,documentGraph:initial};return {kind:"published",revision:12};});
+ await a.run("LayUniso");
+ expect(a.execute).toHaveBeenNthCalledWith(2,{documentId:"doc",revision:11},{type:"document_edit",edit:{kind:"layer",edit:[{kind:"set_visibility",id:"S",visible:true}]}});
 });

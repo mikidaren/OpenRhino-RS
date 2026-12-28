@@ -161,7 +161,7 @@ pub(super) fn replacement_rows(
         row.id = m.new_object;
         row.name = m.name;
         row.geometry = DocumentGeometryV2::DefinitionEntity {
-            entity: m.replacement,
+            entity: m.replacement.into(),
         };
         rows.push(row);
     }

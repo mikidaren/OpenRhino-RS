@@ -75,7 +75,9 @@ export function pickKernelAt(
   const pixelWorld=camera instanceof THREE.OrthographicCamera
     ? (camera.top-camera.bottom)/camera.zoom/h
     : 2*camera.position.distanceTo(target)*Math.tan(camera.fov*Math.PI/360)/camera.zoom/h;
-  const radius=intent==="body"||exact?.componentPicking==="face"?0:4*pixelWorld;
+  const pencilPick=down.interactionProfile==="sketchup"&&intent==="body"&&!host.hasPreview&&
+    !down.ctrlKey&&!down.shiftKey&&host.allows("subObject");
+  const radius=(intent==="body"&&!pencilPick)||exact?.componentPicking==="face"?0:4*pixelWorld;
   // Idle Rhino modifiers edit the same whole-object selection as marquee.
   // Keep ordinary clicks (and subobject/feature pick callbacks) independent.
   const selectCtrl=down.selectionCtrlKey??down.ctrlKey;
@@ -119,7 +121,7 @@ export function pickKernelAt(
     }
   }
   const allowed=host.allows(intent==="body"&&!component?"solid":"subObject");
-  const hit=exact&&display.pickV2(exact,ray,camera,ordinary,allowed&&samePane&&down.exactViewAtDown===exact.view,radius);
+  const hit=exact&&display.pickV2(exact,ray,camera,ordinary,allowed&&samePane&&down.exactViewAtDown===exact.view,radius,pencilPick);
   // A stale press on exact geometry consumes the gesture but must not
   // publish (or clear) a selection, or fall through to a legacy edit.
   if(hit&&!samePane)return true;
@@ -134,6 +136,10 @@ export function pickKernelAt(
   if(hit?.pick&&exact) {
     const pick=hit.pick, scope=exact.groupEdit?.current(exact.view);
     if(host.lockedBodies.includes(pick.bodyId)||(scope&&!exactGroupEntityIdsV2(exact.view,[pick.bodyId],scope).length))exact.blocked?.();
+    else if(!component&&pencilPick&&(pick.kind==="edge"||pick.kind==="vertex"||
+      (pick.kind==="face"&&exact.view.caches.some(c=>c.bodyId===pick.bodyId&&
+        (c.insertFaceIds?.includes(pick.id)||c.panelFaceIds?.includes(pick.id)))))&&
+      exactGroupEntityIdsV2(exact.view,[pick.bodyId],scope).length===1)exact.picked(pick,"subObject");
     else if(intent==="subObject"||component){
       if(exact.componentPicking&&exact.pickedComponents){
         if(pick.kind===exact.componentPicking)exact.pickedComponents([pick],selectCtrl&&!down.shiftKey?"remove":"add");

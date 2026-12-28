@@ -9,6 +9,11 @@ export function styleExactPresentation(mat:Material,mode:DisplayMode,role:ExactP
   const surface=role==="surface"||role==="selectionSurface", edge=role==="edge";
   const xray=mode==="xray", ghost=mode==="ghosted";
   const hidden=(surface&&mode==="wireframe")||(edge&&mode==="rendered");
+  if(role==="surface"){
+    mat.polygonOffset=mode!=="rendered"&&!hidden;
+    mat.polygonOffsetFactor=1;
+    mat.polygonOffsetUnits=2;
+  }
   mat.colorWrite=!hidden;
   mat.opacity=baseOpacity*(surface?(xray?.19:ghost?.47:1):(edge&&xray?.76:1));
   const transparent=mat.opacity<1;

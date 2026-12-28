@@ -1,3 +1,4 @@
+import { packFixtures, sceneFixtures } from "./fixtures";
 import { finishAtlas } from "../materials/mapping";
 import { useEffect, useRef, useState } from "react";
 import { RGBELoader } from "three/examples/jsm/loaders/RGBELoader.js";
@@ -16,6 +17,7 @@ type Props = {
   zh: boolean;
   studio: Studio;
   atmosphere: Atmosphere;
+  lights?: Scenes["lights"];
   spp: number;
   denoise: boolean;
   trace: boolean;
@@ -26,7 +28,7 @@ type Props = {
 };
 
 async function sequence(
-  { studio, views, trace, width, source, assets, atmosphere, spp, denoise }: Props,
+  { studio, views, trace, width, source, assets, atmosphere, spp, denoise, lights }: Props,
   signal: AbortSignal,
   status: (s: string) => void,
 ) {
@@ -84,7 +86,9 @@ async function sequence(
       }
       signal.throwIfAborted();
       output.visible = env.visible;
-      output.setAtmosphere(sceneAtmosphere(v, atmosphere), assets?.unit ?? 1);
+      const metres = assets?.unit ?? 1;
+      output.setAtmosphere(sceneAtmosphere(v, atmosphere), metres);
+      output.setFixtures(packFixtures(sceneFixtures(v, lights ?? [])));
       const shot = sceneShot(base, v, w / h);
       const { eye, target, ...settings } = shot;
       Object.assign(output, settings);

@@ -199,6 +199,43 @@ fn kernel_session_envelope_validates_opaque_checkpoint_framing_and_revision() {
     assert!(validate_project(legacy.to_string().as_bytes()).is_err());
 }
 
+#[test]
+fn portable_storage_roundtrips_real_v7_history_without_rewriting_it() {
+    use tomo_geom::Vec3;
+    use tomo_nurbs::brep::v2::{
+        command::{EntityIdV2, KernelCommandV2},
+        session::KernelSessionV2,
+    };
+    let mut session = KernelSessionV2::new("portable-origin").unwrap();
+    let id = EntityIdV2("portable-axis".into());
+    session.execute_at(0, KernelCommandV2::Line {
+        id: id.clone(), start: Vec3::new(0., 0., 0.), end: Vec3::new(3., 1., 0.),
+    }).unwrap();
+    session.execute_at(1, KernelCommandV2::Undo {}).unwrap();
+    let checkpoint = session.export_checkpoint_json_compact().unwrap();
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&checkpoint).unwrap()["schema"],
+        "tomo.session-history/7");
+    let raw = json!({
+        "app":"TOMO3D",
+        "schemaVersion":"tomo3d.project.kernel-session/2",
+        "kernelRevision":2,
+        "kernelCheckpoint":checkpoint,
+        "projectMetadata":project(),
+    }).to_string();
+    let d = Sandbox::new();
+    let path = d.project();
+    save_project(&d.app(), &path, &raw).unwrap();
+    let opened = open_project(&d.app(), &path).unwrap().project_json;
+    assert_eq!(opened, raw);
+    let saved: serde_json::Value = serde_json::from_str(&opened).unwrap();
+    let mut restored = KernelSessionV2::import_checkpoint_json(
+        "portable-cold", saved["kernelCheckpoint"].as_str().unwrap(),
+    ).unwrap();
+    assert_eq!(restored.history_depths(), (0, 1));
+    restored.execute_at(2, KernelCommandV2::Redo {}).unwrap();
+    assert!(restored.entity(&id).is_some());
+}
+
 fn exact_v2_project() -> serde_json::Value {
     let checkpoint = r#"{"schema":"tomo.session-history/1","revision":0,"cursor":0,"snapshots":[],"edits":[],"current":[],"allocated":[],"allocated_topology":[]}"#;
     json!({"app":"TOMO3D","schemaVersion":"tomo3d.project.kernel-session/2","kernelRevision":0,"kernelCheckpoint":checkpoint,"projectMetadata":project()})

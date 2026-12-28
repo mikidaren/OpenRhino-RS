@@ -618,6 +618,27 @@ it("commits fast interactive Move click with moderate release slip at press poin
   expect(pick).not.toHaveBeenCalled();
 });
 
+it("keeps a SuperLine click spanning a previous publication within the same pencil frame",()=>{
+  const f=fixture(),pick=vi.fn();
+  Object.assign(f.callbacks,{onViewportPickPoint:pick});
+  setViewportInteractionProfile("sketchup");
+  const frame={plane:f.host.cplaneRef.current,preset:"perspective" as const,anyPane:true as const};
+  const pencil={commandName:"Line",stepIndex:1,prompt:"next",options:{},pickedPoints:[],
+    pickConstraint:{kind:"cplane" as const},canFinishWithEnter:false,selectedTargetIds:[],
+    exactPencilDrag:vi.fn(),sketchPencil:true as const,viewportPointFrame:frame};
+  f.host.sessionRef.current=pencil;
+  f.event("pointerdown");
+  const next={...pencil};
+  f.host.sessionRef.current=next;
+  f.event("pointerup");
+  expect(pick).toHaveBeenCalledTimes(1);
+  expect(pick.mock.calls[0]![3].session).toBe(next);
+  f.event("pointerdown");
+  f.host.sessionRef.current={...next,viewportPointFrame:{...frame}};
+  f.event("pointerup");
+  expect(pick).toHaveBeenCalledTimes(1);
+});
+
 it("active exact edge command selects real edges without chords, adds across bodies, Ctrl subtracts and marquee excludes faces",()=>{
   const f=fixture(),lease={documentId:"multi-edge-pointer",revision:1},picks=createExactInteractionSelectionV2(),picked=vi.fn();
   const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
@@ -706,4 +727,40 @@ it.each(["edge","face"] as const)("resolves the actual %s through an active orde
   f.host.sessionRef.current={...session,exactComponentPostSelect:()=>true};
   f.event("pointerup",where);
   expect(component).toHaveBeenCalledTimes(1);
+});
+
+it("native control grips use plain, Shift and Ctrl clicks, physical marquee and one atomic drag release",()=>{
+  const f=fixture(),view={documentId:"grips",revision:1,caches:[],undoDepth:0,redoDepth:0,unavailable:[]};
+  const binding=bindKernelViewportV2(view,()=>view);
+  let selected:string[]=[],live=true;
+  const hover=vi.fn((_delta:readonly [number,number,number])=>{}),finish=vi.fn(),cancel=vi.fn(),begin=vi.fn(()=>({current:()=>live,hover,finish,cancel}));
+  const select=vi.fn((keys:readonly string[],mode:"replace"|"add"|"remove")=>{
+    selected=mode==="replace"?[...keys]:mode==="remove"?selected.filter(k=>!keys.includes(k)):[...new Set([...selected,...keys])];
+  });
+  const grips=[
+    {key:"a",entityId:"curve",kind:"pole" as const,position:[-.4,0,0] as const},
+    {key:"b",entityId:"curve",kind:"pole" as const,position:[.4,0,0] as const},
+  ];
+  f.exactBinding.current={...binding,picked:vi.fn(),controls:{view,grips,get selected(){return selected;},current:()=>live,select,begin}};
+  const click=(x:number,mods:Partial<PointerEvent>={})=>{f.event("pointerdown",{clientX:x,clientY:500,...mods});f.event("pointerup",{clientX:x,clientY:500,...mods});};
+  click(300);click(700,{shiftKey:true});expect(selected).toEqual(["a","b"]);
+  click(300,{ctrlKey:true});expect(selected).toEqual(["b"]);
+  f.event("pointerdown",{clientX:250,clientY:450});
+  f.event("pointermove",{clientX:750,clientY:550});f.event("pointerup",{clientX:750,clientY:550});
+  expect(selected).toEqual(["a","b"]);
+  f.event("pointerdown",{clientX:300,clientY:500});
+  f.event("pointermove",{clientX:350,clientY:550});
+  expect(begin).toHaveBeenCalledWith("a");expect(finish).not.toHaveBeenCalled();
+  expect(hover.mock.calls[0][0][0]).toBeCloseTo(.1);
+  expect(hover.mock.calls[0][0][1]).toBeCloseTo(-.1);
+  f.event("pointerup",{clientX:350,clientY:550});
+  expect(finish).toHaveBeenCalledTimes(1);expect(selected).toEqual(["a","b"]);
+  f.event("pointerdown",{clientX:300,clientY:500});f.event("pointermove",{clientX:350,clientY:500});
+  f.event("pointercancel",{clientX:350,clientY:500});expect(cancel).toHaveBeenCalledTimes(1);
+  expect(finish).toHaveBeenCalledTimes(1);
+  f.event("pointerdown",{clientX:300,clientY:500});f.event("pointermove",{clientX:340,clientY:500});
+  live=false;f.event("pointerup",{clientX:340,clientY:500});
+  expect(cancel).toHaveBeenCalledTimes(2);expect(finish).toHaveBeenCalledTimes(1);
+  expect(f.callbacks.onSelectMeshes).not.toHaveBeenCalled();
+  expect(f.onExactMarquee).not.toHaveBeenCalled();
 });

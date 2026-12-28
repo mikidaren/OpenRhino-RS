@@ -13,6 +13,7 @@ mod convert_arch;
 mod durable_request;
 mod exact_cli;
 mod exact_io;
+mod checkpoint_carrier;
 mod ifc_import_cli;
 mod level_bake;
 mod lint_v2;
@@ -168,10 +169,10 @@ fn help_text() -> &'static str {
        tomo3d kernel component-session init <checkpoint> <bindings.json> <new-archive>\n\
        tomo3d kernel component-session apply <archive> <request.json> <new-archive>\n\
        tomo3d kernel component-session status <archive> | extract <archive> <new-checkpoint>\n\
-       tomo3d kernel apply --commands <file> [--checkpoint-in <file>] --checkpoint-out <new-file>\n\
+       tomo3d kernel apply --commands <file> [--checkpoint-in <file>] --checkpoint-out <new-file> [--checkpoint-schema legacy|compact]\n\
        tomo3d kernel wall-thickness <plan.json> --checkpoint-in <old.json> --checkpoint-out <new.json>\n\
-       tomo3d kernel append-document <target> --source <draft> --expect-revision N --expect-target-sha256 HEX --expect-source-sha256 HEX --checkpoint-out NEW.json [--reuse-definitions UUID[,UUID]]\n\
-       tomo3d kernel bake-levels <plan.json> --checkpoint-out <new.json> [--checkpoint-in <old.json>]\n\
+       tomo3d kernel append-document <target> --source <draft> --expect-revision N --expect-target-sha256 HEX --expect-source-sha256 HEX --checkpoint-out NEW.json [--reuse-definitions UUID[,UUID]] [--checkpoint-schema legacy|compact]\n\
+       tomo3d kernel bake-levels <plan.json> --checkpoint-out <new.json> [--checkpoint-in <old.json>] [--checkpoint-schema legacy|compact]\n\
        tomo3d kernel step <input> --out <new.step> [--schema ap214|ap242] [--body-id ID]\n\
        tomo3d kernel tonurbs <cage.json> --face-index N|--face-indices N,N|--closed-regular --body-id ID --checkpoint-out NEW.json\n\
        tomo3d ifc import <source.ifc> --out <new-bundle.json>\n\
@@ -184,6 +185,8 @@ fn help_text() -> &'static str {
        tomo3d kernel dwg-inspect-references <drawing.dwg> [--units declared|mm|cm|m|in|ft]\n\
        tomo3d kernel dwg-import-references <drawing.dwg> --handles HEX[,HEX...] --checkpoint-out NEW.json [--units declared|mm|cm|m|in|ft]\n\
        tomo3d kernel dxf-inspect-exact <drawing.dxf> [--units declared|mm|cm|m|in|ft] [--record-offset N --curve-offset N --limit N]\n\
+       tomo3d kernel dxf-label-locators <drawing.dxf> [--units declared|mm|cm|m|in|ft] [--offset N --limit N]\n\
+       tomo3d kernel dxf-prepare-source-pages <drawing.dxf> --out NEW_DIRECTORY [--units declared|mm|cm|m|in|ft] [--limit N] [--expect-source-sha256 HEX] [--include-ordinary-attributed]\n\
        tomo3d kernel dxf-prepare-attributed-review <drawing.dxf> --out NEW.json [--units declared|mm|cm|m|in|ft]\n\
        tomo3d kernel dxf-inspect-attributed-review <drawing.dxf> [--units declared|mm|cm|m|in|ft]\n\
        tomo3d kernel dxf-import-exact <drawing.dxf> (--checkpoint-out NEW.json | --reviewed-partial-out NEW.json [--with-source-evidence]) [--units declared|mm|cm|m|in|ft]\n\
@@ -258,6 +261,8 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         }
         "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-source-audit")) => exact_cli::run_dxf_source_audit(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-inspect-exact")) => exact_cli::run_dxf_inspect(&rest[1..]),
+        "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-label-locators")) => exact_cli::run_dxf_label_locators(&rest[1..]),
+        "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-prepare-source-pages")) => exact_cli::run_dxf_prepare_source_pages(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("dwg-project-references")) => exact_cli::run_dwg_reference_project(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("dwg-inspect-references")) => exact_cli::run_dwg_reference_inspect(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("dwg-import-references")) => exact_cli::run_dwg_reference_import(&rest[1..]),

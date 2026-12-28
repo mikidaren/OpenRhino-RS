@@ -44,9 +44,13 @@ export function projection({
     .multiply(scale);
 }
 
-// One layer number (zero means untextured), then three unwrapped UV pairs.
+// A layer number, three unwrapped UV pairs and two wrap modes. Local
+// finishes use positive IDs, GLB asset layers use negative IDs, and zero
+// names an untextured surface.
 // Use the geometric plane even when the shading normals are smoothed.
-export const tileStride = 7;
+export const finishSide = 512;
+export const finishBytes = finishSide * finishSide * 4;
+export const tileStride = 13;
 // Projection plane shared by the triangle stream and model-space ruler.
 export function projectionAxis(n: Vector3) {
   const x = Math.abs(n.x),

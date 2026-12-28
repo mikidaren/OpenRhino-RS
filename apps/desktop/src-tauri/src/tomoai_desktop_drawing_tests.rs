@@ -405,7 +405,7 @@ fn run_drawing(parent: &Path, kind: AttachmentKind, arch: bool) {
     );
     assert_eq!(cp(1), before);
     let preview = host.preview(&kernel, id).unwrap();
-    assert_eq!(preview["applyAvailable"], true, "{preview}");
+    assert_eq!(preview["applyAvailable"], false, "{preview}");
     if arch {
         assert!(preview["pngBase64"].is_string());
         assert_eq!(status["threeDimensionalModel"], true);
@@ -461,11 +461,26 @@ fn run_drawing(parent: &Path, kind: AttachmentKind, arch: bool) {
         );
     }
     assert_eq!(cp(1), before);
+    let review_id = preview["reviewId"].as_str().unwrap().to_owned();
+    assert_eq!(
+        host.preview_review(
+            &kernel,
+            id,
+            Some(AppendReviewRequest {
+                source: scope.clone(),
+                review_id: Some(review_id.clone()),
+                roots: None,
+                painted: true
+            })
+        )
+        .unwrap()["applyAvailable"],
+        true
+    );
     let applied = host
         .apply(
             &kernel,
             ConfirmRequest {
-                id: id.into(),
+                id: review_id,
                 source: scope,
             },
         )

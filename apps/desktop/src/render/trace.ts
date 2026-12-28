@@ -2,9 +2,12 @@ import { detailLayers } from "../materials/detailLayers";
 export type TraceInput = {
   url: string;
   grading: Float32Array;
+  fixtures: Float32Array;
   vertices: Float32Array;
   tiles: Float32Array;
+  emission: Float32Array;
   atlas: Uint8Array;
+  assetBase: number;
   sky: Uint8Array;
   stride: number;
   params: Float32Array;

@@ -15,6 +15,9 @@ describe("native architectural drawing requests",()=>{
   it("supports explicit exports, preset abbreviations and real section coordinates",()=>{
     expect(parseDrawingCommand("Make2DDXF","Iso Unit=ft Section=0,0,1200:0,0,1","mm")).toMatchObject({
       unit:"ft",view:"isometric",output:"dxf",section:{origin:[0,0,1.2],normal:[0,0,1]}});
+    expect(parseDrawingCommand("ExportPDF","","mm")).toMatchObject({view:"top",output:"pdf",scaleDenominator:100,wholeDocument:true});
+    expect(parseDrawingCommand("ExportPDF","View=Front Scale=1:50 SourceLayers=Yes","mm")).toMatchObject({view:"front",output:"pdf",scaleDenominator:50,keepSourceLayers:true});
+    expect(parseDrawingCommand("Make2D","View=Top Format=PDF","m")).toMatchObject({view:"top",output:"pdf"});
     expect(parseDrawingCommand("Make2D","View=Front Format=SVG","m")).toMatchObject({view:"front",output:"svg"});
     expect(parseDrawingCommand("Make2D","","cm")).toMatchObject({view:"current",output:"drawing",unit:"cm"});
   });

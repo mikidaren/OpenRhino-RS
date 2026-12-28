@@ -1,3 +1,6 @@
+import {viewportInteractionProfile} from "../rhino/interactionPreference";
+import {registerNativeSubdQualityV2} from "./nativeSubdQualityV2";
+import {registerNativeControlLatticeReadV2} from "./kernelControlLatticeV2";
 import {registerNativeCurvatureReadV2} from "./kernelSurfaceCurvatureV2";
 import {parseExactPushPullOptionsV2,type ExactPushPullOptionsV2} from "./exactPushPullOptionsV2";
 import {authoredSurfaceGeometryV2} from "./authoredSurfaceGeometryV2";
@@ -100,8 +103,10 @@ export function createExactAppSessionV2(
     }};
   }
   function bindCurvature(view:KernelReadProjectionV2,client:Client) {
-    registerNativeCurvatureReadV2(view,(input,signal)=>client.send(input,signal),
-      ()=>active()?.client===client&&store.getKernelReadProjectionV2()===view,CHORD_TOLERANCE);
+    const current=()=>active()?.client===client&&store.getKernelReadProjectionV2()===view;
+    registerNativeCurvatureReadV2(view,(input,signal)=>client.send(input,signal),current,CHORD_TOLERANCE);
+    registerNativeControlLatticeReadV2(view,(input,signal)=>client.send(input,signal),current);
+    registerNativeSubdQualityV2(view,(input,signal)=>client.send(input,signal),current);
   }
   function prepare(id:string, client:Client, getBinding:()=>Binding|undefined) {
     return createExactAuthoringV2({documentId:id,chordTolerance:CHORD_TOLERANCE,client,project:projectKernelReadReplyV2,
@@ -674,8 +679,10 @@ export function armExactSketchPullV2(
      pick.documentId!==expected.documentId||pick.revision!==expected.revision)return;
   const {bodyId,id:faceId}=pick,controller=owner.controller;
   if(grip&&(!grip.axis.every(Number.isFinite)||Math.abs(Math.hypot(...grip.axis)-1)>1e-8))return;
+  const joint=grip?.mode==="sub_move"&&pick.kind!=="face"&&viewportInteractionProfile()==="sketchup";
   const command=(distance:number)=>{
     if(grip?.mode==="sub_move"){
+      if(joint)return {type:"move_pencil_joint",target:nativeSubobjectTargetV2(pick),world_displacement:{x:grip.axis[0]*distance,y:grip.axis[1]*distance,z:grip.axis[2]*distance}};
       return {
         type:"transform_subobject",
         target:nativeSubobjectTargetV2(pick),
@@ -752,7 +759,7 @@ export function armExactSketchPullV2(
           draft=undefined;await controller.cancelPreview(expected,result.lease);return undefined;
         }
         failure=undefined;
-        const receipt=Object.freeze({cache,distance,mode:(grip?.mode==="sub_move"?"edge":grip?.mode??"pull")} as const);
+        const receipt=Object.freeze({cache,...(joint?{linked:result.projection.caches.filter(c=>c.bodyId!==bodyId)}:{}),distance,mode:(grip?.mode==="sub_move"?"edge":grip?.mode??"pull")} as const);
         draft={lease:result.lease,receipt,version:requested,painted:false};
 
         return receipt;

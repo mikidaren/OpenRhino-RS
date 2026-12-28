@@ -1,5 +1,6 @@
 import {describe,expect,it} from "vitest";
 import {DocumentStore} from "./documentStore";
+import {EMPTY_GRAPH} from "./constants";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 
 const capture=()=>null, noop=()=>{};
@@ -53,6 +54,55 @@ describe("single exact document authority",()=>{
     expect(d.session).toBe(session);
     expect(old.current()).toBe(true);
     expect(d.getKernelReadProjectionV2()).toBe(prior);
+  });
+  it("admits native Bake after graph-only import and preserves each undo journal",()=>{
+    const d=new DocumentStore<string>();
+    let graphName=EMPTY_GRAPH.name;
+    const capture=()=>graphName;
+    const imported={...EMPTY_GRAPH,name:"Imported Grasshopper"};
+    expect(d.commit({graph:imported,commentGroups:[]},capture,()=>{graphName=imported.name;})).toBe(true);
+    expect(d.hasHistory).toBe(true);
+    expect(d.hasNonBlueprintHistory).toBe(false);
+    const b=d.bindKernelReadProjectionV2("bake")!;
+    expect(b.holdAuthoring()).toBe(true);
+    expect(b.accept(view("bake",0),view("bake",0))).toBe(true);
+    b.releaseAuthoring();
+    expect(b.holdAuthoring()).toBe(true);
+    const baked={...view("bake",1),undoDepth:1};
+    expect(b.accept(baked,baked)).toBe(true);
+    b.releaseAuthoring();
+    const restore=(name:string,scope:string)=>{expect(scope).toBe("blueprint");graphName=name;};
+    expect(d.undo(capture,restore)).toBe(false);
+    expect(graphName).toBe(imported.name);
+    expect(b.holdAuthoring()).toBe(true);
+    const nativeUndone={...view("bake",2),redoDepth:1};
+    expect(b.accept(nativeUndone,nativeUndone)).toBe(true);
+    expect(d.undo(capture,restore)).toBe(false);
+    b.releaseAuthoring();
+    expect(d.canTravelBlueprint("undo")).toBe(true);
+    const scene=d.getSnapshot();
+    expect(d.undo(capture,restore)).toBe(true);
+    expect(graphName).toBe(EMPTY_GRAPH.name);
+    expect(d.getSnapshot()).toBe(scene);
+    expect(d.getKernelReadProjectionV2()).toBe(nativeUndone);
+    expect(d.canTravelBlueprint("redo")).toBe(true);
+    expect(d.redo(capture,restore)).toBe(true);
+    expect(graphName).toBe(imported.name);
+    expect(d.getKernelReadProjectionV2()).toBe(nativeUndone);
+    expect(d.canTravelBlueprint("redo")).toBe(false);
+    expect(d.replaceWithBlankAfterExactV2(empty,capture,noop,nativeUndone,()=>true)).toBe(true);
+    expect(d.hasHistory).toBe(false);
+    expect(b.current()).toBe(false);
+  });
+  it("does not let a graph patch mask ordinary undo or redo geometry history",()=>{
+    const d=new DocumentStore(), imported={...EMPTY_GRAPH,name:"Grasshopper"};
+    expect(d.commit({graph:imported},capture,noop)).toBe(true);
+    expect(d.commit({graph:imported,sceneMeshes:[]},capture,noop)).toBe(true);
+    expect(d.hasNonBlueprintHistory).toBe(true);
+    expect(d.bindKernelReadProjectionV2("new")).toBeUndefined();
+    expect(d.undo(capture,noop)).toBe(true);
+    expect(d.hasNonBlueprintHistory).toBe(true);
+    expect(d.bindKernelReadProjectionV2("new")).toBeUndefined();
   });
   it("refuses legacy history and parallel v2 editing bindings",()=>{
     const d=new DocumentStore();

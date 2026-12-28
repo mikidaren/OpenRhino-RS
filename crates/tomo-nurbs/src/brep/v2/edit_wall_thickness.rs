@@ -216,6 +216,34 @@ pub(in crate::brep::v2) fn certified_box_local_extents(
     Ok(proof.extents)
 }
 
+/// Read the existing whole rectangular wall using the same support proof as
+/// its symmetric edit. The current value is never taken from saved controls.
+pub(in crate::brep::v2) fn inspect_wall_thickness(
+    b: &BrepBodyV2,
+    axis: WallThicknessAxisV1,
+    tol: f64,
+) -> R<WallThicknessEditV1> {
+    let i = match axis { WallThicknessAxisV1::X => 0, WallThicknessAxisV1::Y => 1 };
+    let g = Graph::build(b, tol)?;
+    let proof = prove_box(b, &g)?;
+    let lo = (proof.extents[0][i] * 1000.).round() as i64;
+    let hi = (proof.extents[1][i] * 1000.).round() as i64;
+    let width = hi.checked_sub(lo).ok_or_else(|| unsupported(OP, "wall thickness range"))?;
+    let center = lo.checked_add(width / 2).ok_or_else(|| unsupported(OP, "wall center range"))?;
+    if limits(center, width)? != [proof.extents[0][i], proof.extents[1][i]] {
+        return Err(unsupported(OP, "wall supports are not the declared integral millimetre profile"));
+    }
+    Ok(WallThicknessEditV1 {
+        body: b.id.clone(),
+        negative_face: proof.sides[i][0].clone(),
+        positive_face: proof.sides[i][1].clone(),
+        axis,
+        center_local_mm: center,
+        from_mm: width,
+        to_mm: width,
+    })
+}
+
 pub(in crate::brep::v2) fn resize_wall(
     b: &BrepBodyV2,
     q: &WallThicknessEditV1,

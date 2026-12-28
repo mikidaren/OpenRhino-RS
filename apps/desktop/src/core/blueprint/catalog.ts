@@ -114,6 +114,21 @@ export function buildCatalog(): NodeSpec[] {
       [], [outp("value", "Int", iv(0))],
     ),
     spec(
+      "input.float_literal", "Number", "Input", true,
+      "An editable number with no slider bounds.",
+      [], [outp("value", "Float", fv(0))],
+    ),
+    spec(
+      "input.int_literal", "Integer", "Input", true,
+      "An editable integer with no slider bounds.",
+      [], [outp("value", "Int", iv(0))],
+    ),
+    spec(
+      "input.float_list", "Number List", "Input", true,
+      "An editable ordered list of numeric literals.",
+      [], [outp("values", "FloatList", { kind: "FloatList", value: [] })],
+    ),
+    spec(
       "input.bool_toggle", "Bool Toggle", "Input", true,
       "Pure boolean parameter. Configure value in the node params.",
       [], [outp("value", "Bool", bv(false))],
@@ -840,7 +855,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "nurbs.loft", "NURBS Loft", "Solid", true,
-      "Web mesh only, no B-Rep. Default: ruled. polyline4_v1: linear U, smooth cubic V through four aligned horizontal convex closed polylines (translation and uniform scale only, up to 2:1). Samples override steps. For 129–144 corners set U to the corner count and V to 24.",
+      "Native loft: exact open B-Rep and preview. chord_length uses chord-length stations for compatible translated open sections; default is uniform. polyline4_v1: linear U, smooth cubic V through four aligned horizontal convex closed polylines (translation and uniform scale only, up to 2:1). Samples override steps. For 129–144 corners set U to the corner count and V to 24.",
       [
         inp("curves", "CurveList", { kind: "CurveList", value: [] }),
         inp("u_steps", "Int", iv(24)),
@@ -848,6 +863,7 @@ export function buildCatalog(): NodeSpec[] {
         inp("u_samples", "Int", iv(28)),
         inp("v_samples", "Int", iv(20)),
         inp("polyline4_v1", "Bool", bv(false)),
+        inp("chord_length", "Bool", bv(false)),
       ],
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),

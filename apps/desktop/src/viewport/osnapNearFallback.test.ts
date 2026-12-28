@@ -1,3 +1,4 @@
+import {prepareSegmentIndex} from "./snapSegmentIndex";
 import * as THREE from "three";
 import { expect, it } from "vitest";
 import { DEFAULT_AIDS } from "../app/constants";
@@ -77,4 +78,17 @@ it("preserves the exact constrained height in preview and click modes", () => {
   expect(preview).toMatchObject({point:[7,8,2],snap:{kind:"End",point:[.05,0,2]}});
   ctx.certifyNear = () => {throw Error("must not certify a losing Near");};
   expect(pick(true)).toEqual(preview);
+});
+
+it("widens a dense hit window when the next pick is beside a sparse segment",()=>{
+  const ctx=scene();
+  ctx.snapCandidates=[];
+  const segments:SnapSegment[]=Array.from({length:128},(_,i)=>({
+    a:[-.1,i*.0001,4],b:[.1,i*.0001,4],closedCurve:false
+  }));
+  segments.push({a:[2,.08,3],b:[3,.08,3],closedCurve:false});
+  prepareSegmentIndex(segments);
+  ctx.snapSegments=segments;
+  expect(locate(ctx)?.kind).toBe("Near");
+  expect(findOsnapHit(750,500,"top",ctx)).toMatchObject({kind:"Near",point:[2.5,.08,3]});
 });

@@ -1162,7 +1162,7 @@ export default function Viewport3D({
   useEffect(() => { referencePlanesRef.current?.update(referenceImages ?? []); }, [referenceImages]);
   useKernelViewportPresentation({sceneVisibility,kernelRead,kernelViewportV2,displayMode,exactSelectionV2,exactMarqueeSelectionV2,
     exactSelectionIntentV2,exactSubObjectsV2,exactDrawingOccurrencesV2,exactEditIsolationV2,kernelBinding,exactBinding,kernelDisplayRef,quadFrames});
-  useAssetViewport(assetContext,()=>({scene:sceneRef.current,canvas:rendererRef.current?.domElement,plane:cplaneRef.current,fit:()=>cameraRig.fitViewportExtents(false,assetContext?.w.selected?{}:undefined),
+  useAssetViewport(assetContext,()=>({display:kernelDisplayRef.current,binding:exactBinding.current,scene:sceneRef.current,canvas:rendererRef.current?.domElement,plane:cplaneRef.current,fit:()=>cameraRig.fitViewportExtents(false,assetContext?.w.selected?{}:undefined),
     pane:paneAtClient,ndc:ndcForClient,camera:p=>renderCamera?.current?.(p)?.camera,invalidate:quadFrames.invalidate}));
   useExactPreviewPresentationV2(sceneRef,kernelDisplayRef,kernelViewportV2?.view,exactSolidPreviewV2,exactOutputPreviewV2,quadFrames,exactUnionPreviewV2);
 
@@ -1217,10 +1217,11 @@ export default function Viewport3D({
 
   /* Osnap candidates: ordinary scenes still use the original synchronous effect. */
   useEffect(() => {
-    const exactViewV2=kernelViewportV2?.view;
-    return syncOsnapCandidates({exactViewV2,exactVisibleV2:(id:string)=>!!exactViewV2&&
+    const view=kernelViewportV2?.view,instance=interactiveSession?.pencilInstance;
+    const exactViewV2=view&&instance?kernelDisplayRef.current?.pencilSnaps(view,instance):view;
+    return syncOsnapCandidates({exactViewV2,exactVisibleV2:(id:string)=>!!instance||!!exactViewV2&&
       kernelDisplayRef.current?.isExactVisibleV2(exactViewV2,id)===true, snapCandidatesRef, snapSegmentsRef, packedMixedHeld, packedMixedSource, packedProofHeld, packedProofLegacy, packedProofRead, packedProofScope, packedProofSupports, setPackedProofStatus, result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds, subdControlPoints });
-  }, [result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds,subdControlPoints,packedProofDocument,packedProofSupports,packedProofKinds,packedMixedReceipt,kernelViewportV2?.view]);
+  }, [result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds,subdControlPoints,packedProofDocument,packedProofSupports,packedProofKinds,packedMixedReceipt,kernelViewportV2?.view,interactiveSession?.pencilInstance]);
 
   /* Live ClippingPlane: push axis/position/flip onto every model material
      and show/hide the translucent cyan section gizmo (never clipped).

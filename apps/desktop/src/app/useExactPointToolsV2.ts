@@ -1,6 +1,6 @@
 import {queryQuantity} from "./exactQuantitiesV2";
 import {captureExactLayerCreationV2} from "./exactLayerCreationV2";
-import {useCallback, useRef} from "react";
+import {useCallback, useRef, useEffect} from "react";
 import type {MeasurementUnit} from "../core/measurement";
 import type {CameraPreset, InteractiveSessionState, InteractiveViewportPointSource} from "../types/blueprint";
 import {isCurrentViewportGesture, subscribeViewportInteractionTransition, viewportInteractionGeneration} from "../rhino/interactionPreference";
@@ -181,7 +181,13 @@ export function useExactPointToolsV2(ports: Ports) {
     return frame&&ports.viewV2?{frame,selection,binding:ports.viewV2,units:ports.readUnits()}:undefined;
   };
   const point = {readSession:ports.readSession, setSession:ports.setSession, observe, report:ports.log};
-  const execute: ExactLineToolPortsV2["execute"] = (lease, command,creation) => {
+  const execute: ExactLineToolPortsV2["execute"] = (lease, command,creation,instance) => {
+    if(instance&&command.type==="super_line"){
+      const {id,start,end}=command;
+      return live.current.exactV2.active()!.controller.execute(lease,{type:"document_edit",edit:{
+        kind:"block",edit:{operation:"pencil",instance,id,start,end,object_id:crypto.randomUUID()}
+      }});
+    }
     const prepared=creation?.wrap(command,lease);
     if(prepared?.kind==="rejected")return Promise.resolve({kind:"rejected",code:"invalidLayer",message:prepared.reason});
     return live.current.exactV2.active()?.controller.execute(lease,prepared?.command??command) ?? Promise.resolve({kind:"rejected",code:"ownerUnavailable"});
@@ -206,7 +212,7 @@ export function useExactPointToolsV2(ports: Ports) {
     },
   });
   const exactLine = useExactLineAppToolV2({
-    ...point, id:() => uid("curve"), execute,
+    ...point, id:() => uid("curve"), execute, captureLayerCreation, hover:()=>live.current.hoverPoint,
     read(creation) {
       // Keep the raw CPlane stable across panes; the existing any-pane resolver
       // chooses the corresponding orthogonal work plane for each actual hit.
@@ -216,6 +222,28 @@ export function useExactPointToolsV2(ports: Ports) {
       return frame?.owner.controller.canSave() && (creation?creation.current():lineLayerReady()) ? {frame, units:ports.readUnits()} : undefined;
     },
   });
+  const pencil=ports.readSession(),cursor=ports.hoverPoint;
+  useEffect(()=>{
+    if(!pencil?.exactPencilReset||(!pencil.pickedPoints.length&&pencil.pencilSurfaceMode!=="ring")||!cursor)return;
+    let current=true,painted=false;
+    const timer=setTimeout(async()=>{
+      const candidate=exactLine.candidate(cursor);
+      const owner=live.current.exactV2.active();
+      if(!candidate||!owner)return;
+      const {lease,command}=candidate;
+      const view=await owner.controller.peekPencil(lease,command);
+      if(!current||!view||live.current.readSession()!==pencil||owner!==live.current.exactV2.active())return;
+      const curves=view.curveCaches??[];
+      if(!view.caches.length&&!curves.length)return;
+      painted=true;
+      live.current.paintBoxPreview({pencil:true,lease,bodies:view.caches,curves,points:view.pointCaches??[]});
+    },90);
+    return ()=>{
+      current=false;
+      clearTimeout(timer);
+      if(painted)live.current.paintBoxPreview(undefined);
+    };
+  },[pencil,cursor?.[0],cursor?.[1],cursor?.[2],exactLine]);
   const exactAngle = useExactAngleAppToolV2({
     ...point,
     read() {
@@ -236,6 +264,7 @@ export function useExactPointToolsV2(ports: Ports) {
     },
   });
   const exactOrganization=useExactOrganizationV2({
+    startPencil:instance=>exactLine.start(undefined,true,[],instance),
     view:()=>ports.documentStore.getKernelReadProjectionV2(),owner:()=>ports.exactV2.active()?.controller,
     session:()=>ports.documentStore.session,
     selection:()=>resolveExactBatchSelectionV2(ports.exactPicks.get(),ports.viewV2)?.targets.map(t=>t.id),

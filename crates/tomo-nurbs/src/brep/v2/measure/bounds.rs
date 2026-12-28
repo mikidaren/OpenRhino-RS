@@ -156,6 +156,7 @@ pub fn spline_bounds(
     geometry_tol: f64,
     extremum_error: f64,
 ) -> Result<ExtremumBounds, BrepV2Error> {
+    if super::super::native_subd::candidate(b) {return Err(unsupported("spline_bounds","SubD limit uses native numerical integration, not a B-Rep chart certificate"));}
     if !extremum_error.is_finite() || extremum_error <= 0. {
         return Err(BrepV2Error::InvalidParameter {
             field: "extremum_error",

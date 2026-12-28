@@ -5,6 +5,7 @@ use super::*;
 // Nonconvex faces and openings are treated as oriented polygonal *regions*,
 // not triangulations. Ambiguous near-coplanar intersections fail closed.
 struct Patch {
+    sense: Orientation,
     frame: Plane,
     exact_cardinal: bool,
     ring_edges: Vec<BTreeSet<usize>>,
@@ -98,6 +99,7 @@ fn patch(b: &BrepBodyV2, a: &Links, fi: usize) -> Check<Patch> {
         rings.push(r)
     }
     Ok(Patch {
+        sense: b.faces[fi].orientation,
         frame,
         exact_cardinal,
         ring_edges,
@@ -149,6 +151,57 @@ fn pair_separated(b: &BrepBodyV2, a: &Links, left: &Patch, right: &Patch, t: f64
         return Err(intersect());
     }
     if sine * span <= 8. * t {
+        // Same-chart partitions may meet along a chain of edges (a bent
+        // divider, or a divider through a window). Each shared edge already
+        // has opposite twin traversal. Equal face sense therefore puts the
+        // material on opposite sides. Certify all other segments are outside
+        // and cross no boundary, allowing only their common endpoint.
+        if left.frame == right.frame && left.sense == right.sense {
+            // Non-adjacent cells of a partition may touch at one vertex only.
+            let outside = |p: &Patch, q: &Patch| {
+                p.e.difference(&q.e).all(|&edge| {
+                    let (i, j) = a.ends[edge];
+                    if loc(q, (pt(i) + pt(j)) * 0.5, t) != Loc::Outside {
+                        return false;
+                    }
+                    q.e.iter().all(|&other| {
+                        let (k, l) = a.ends[other];
+                        let uv = |i| uv_on(p.frame, pt(i));
+                        for (common, end) in [(i,j),(j,i)] {
+                            if common == k || common == l {
+                                let u = pt(end) - pt(common);
+                                let v = pt(if common == k { l } else { k }) - pt(common);
+                                return u.dot(v) <= 0. || u.cross(v).length() > t * u.length().max(v.length());
+                            }
+                        }
+                        apart(uv(i), uv(j), uv(k), uv(l), t)
+                    })
+                })
+            };
+            if outside(left,right) && outside(right,left) {
+                return Ok(());
+            }
+        }
+        // Matching charts have a common UV metric, including inclined faces.
+        // A hole and its fill must share the entire topological ring. A deeper
+        // island must be strictly inside and separated from every hole segment.
+        if left.frame == right.frame {
+            for (host, fill) in [(left, right), (right, left)] {
+                let outer = &fill.rings[0];
+                for (i, hole) in host.rings.iter().enumerate().skip(1) {
+                    let same_ring = host.ring_edges[i] == fill.ring_edges[0]
+                        && hole.len() == outer.len()
+                        && hole.iter().all(|p| outer.contains(p));
+                    let nested = inside(outer[0], hole)
+                        && segments(outer).all(|(u, v)| {
+                            segments(hole).all(|(a, b)| apart(u, v, a, b, 2. * t))
+                        });
+                    if same_ring || nested {
+                        return Ok(());
+                    }
+                }
+            }
+        }
         // Exact coplanar ring-filling partition: all directed trim/master
         // incidences are exact and the outer ring is the *same owned* edge
         // set as a hole of its neighbour. Validated simple rings and hole

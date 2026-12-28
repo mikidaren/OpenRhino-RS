@@ -12,6 +12,16 @@ use crate::aci::aci_to_rgb;
 use crate::dxf_import::{strip_mtext_formatting, tessellate_bulge_segment};
 use crate::model::{CadBlock, CadEntity, CadGroup, CadInsertArray, CadLayer};
 
+/// Reversible escaped bytes from an unknown/invalid legacy codepage are not
+/// MTEXT line breaks. Preserve the source string when its encoding is unresolved.
+pub(super) fn dwg_display_text(text: &str) -> String {
+    if text.contains("\\X+") {
+        text.to_owned()
+    } else {
+        strip_mtext_formatting(text)
+    }
+}
+
 // Built-in DWG object type numbers (ODA §20).
 const OT_TEXT: u16 = 1;
 const OT_ATTRIB: u16 = 2;
@@ -765,6 +775,7 @@ pub(crate) fn decode_all_objects(
     handle_rows: &[(u64, usize)],
     objects: &[u8],
     collect_source_curves: bool,
+    codepage: Option<u16>,
 ) -> DecodedObjects {
     let mut layer_map: HashMap<u64, CadLayer> = HashMap::new();
     let mut block_headers: Vec<BlockHeaderInfo> = Vec::new();
@@ -789,6 +800,7 @@ pub(crate) fn decode_all_objects(
             if collect_source_curves { evidence.unreadable_object_headers += 1; }
             continue;
         };
+        streams.data.codepage = codepage;
         let mapped_kind = resolve_entity_kind(streams.object_type, classes);
         if collect_source_curves {
             evidence.object_types.insert(map_handle, streams.object_type);
@@ -1434,7 +1446,7 @@ pub(crate) fn decode_all_objects(
                                 layer: String::new(),
                                 aci: common.aci,
                                 position,
-                                text: strip_mtext_formatting(&text),
+                                text: dwg_display_text(&text),
                                 height: if height > 0.0 { height } else { 2.5 },
                                 rotation_deg: rot_rad.to_degrees(),
                             },
@@ -1477,7 +1489,7 @@ pub(crate) fn decode_all_objects(
                                 layer: String::new(),
                                 aci: common.aci,
                                 position,
-                                text: strip_mtext_formatting(&text),
+                                text: dwg_display_text(&text),
                                 height: if height > 0.0 { height } else { 2.5 },
                                 rotation_deg: rot_deg,
                             },
@@ -1656,7 +1668,7 @@ pub(crate) fn decode_all_objects(
                     if !valid_tch_coord3(pos) || !valid_tch_height(paper_h) || !rot_rad.is_finite() {
                         return Err("invalid TCH_TEXT payload");
                     }
-                    let text = strip_mtext_formatting(&raw_text);
+                    let text = dwg_display_text(&raw_text);
                     if text.trim().is_empty() {
                         return Err("empty TCH_TEXT");
                     }
@@ -1701,7 +1713,7 @@ pub(crate) fn decode_all_objects(
                     if !valid_tch_coord3(pos) || !valid_tch_height(paper_h) {
                         return Err("invalid TCH_MTEXT payload");
                     }
-                    let text = strip_mtext_formatting(&raw_text);
+                    let text = dwg_display_text(&raw_text);
                     if text.trim().is_empty() {
                         return Err("empty TCH_MTEXT");
                     }
@@ -1759,7 +1771,7 @@ pub(crate) fn decode_all_objects(
                         if collect_source_curves
                             && !valid_tch_coord(xy)
                             && valid_tch_height(paper_h)
-                            && !strip_mtext_formatting(&elev_text).trim().is_empty()
+                            && !dwg_display_text(&elev_text).trim().is_empty()
                         {
                             evidence.unlocated_elevations.insert(
                                 common.self_handle,
@@ -1779,7 +1791,7 @@ pub(crate) fn decode_all_objects(
                         }
                         return Err("invalid TCH_ELEVATION payload");
                     }
-                    let text = strip_mtext_formatting(&elev_text);
+                    let text = dwg_display_text(&elev_text);
                     if text.trim().is_empty() {
                         return Err("empty TCH_ELEVATION");
                     }

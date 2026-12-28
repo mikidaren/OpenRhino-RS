@@ -1,7 +1,7 @@
 //! Exact, side-effect-free evaluation of a selected solid node; baking is a
 //! separate atomic KernelSession command. Body IDs come from the document,
 //! not display labels, graph-local node IDs, or random IDs.
-use super::{lists::MAX_LIST_COUNT, Evaluator};
+use super::{lists::MAX_LIST_COUNT, math::numeric_literal_pin, Evaluator};
 use crate::{BlueprintGraph, NodeInstance, PinType, PinValue};
 use std::collections::{HashMap, HashSet};
 use tomo_geom::{Plane, Vec3};
@@ -135,6 +135,9 @@ impl<'g> Resolution<'g> {
             .ok_or_else(|| bad(id, "unknown source node kind"))?;
         let list_source = exact_list_source(&n.kind);
         match n.kind.as_str() {
+            kind if numeric_literal_pin(kind).is_some() => {
+                // Literals read their typed stored value, not an incoming wire.
+            }
             "input.float_slider" | "input.int_slider" | "input.bool_toggle" => {
                 // Sliders declare value as an output/configuration parameter,
                 // not an input. Reject hidden incoming wires on that port.
@@ -154,7 +157,8 @@ impl<'g> Resolution<'g> {
             kind if list_source || matches!(
                 kind,
                 "input.vec3" | "math.make_vec3" | "math.break_vec3" | "math.add" | "math.sub"
-                    | "math.mul" | "math.div" | "math.lerp"
+                    | "math.mul" | "math.div" | "math.pow" | "math.lerp"
+                    | "math.clamp" | "math.remap" | "math.sin_cos"
             ) => {
                 for pin in &spec.inputs {
                     self.input(&n, &pin.id, pin.pin_type)?;
@@ -672,7 +676,12 @@ impl<'g> Resolution<'g> {
                         "restricted closed polyline4 loft is not an open spline loft",
                     ));
                 }
-                sweep_extrude::create_loft(id, &self.shape_sections(n, "curves")?, T)?
+                let sections = self.shape_sections(n, "curves")?;
+                if self.input(n, "chord_length", PinType::Bool)?.as_bool() == Some(true) {
+                    sweep_extrude::create_loft_chord_length(id, &sections, T)?
+                } else {
+                    sweep_extrude::create_loft(id, &sections, T)?
+                }
             }
             "nurbs.sweep1" => {
                 let (rail, profile) = (
@@ -966,6 +975,67 @@ pub fn evaluate_exact_batch(
             .iter()
             .map(|s| (s.node.as_str(), s.port.as_str(), &s.body)),
     )
+}
+
+/// One failed preview pin, isolated from the healthy pins in the same batch.
+/// Never used to relax the atomicity of `evaluate_exact_batch` or Bake.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExactPinDiagnostic {
+    pub node: String,
+    pub port: String,
+    pub body: BodyId,
+    pub message: String,
+}
+
+/// Per-pin preview result: healthy exact bodies plus diagnostics for the
+/// individual pins that failed, so one cyclic node cannot hide healthy nodes.
+#[derive(Clone, Debug)]
+pub struct ExactPreviewBatch {
+    pub bodies: Vec<BrepBodyV2>,
+    pub diagnostics: Vec<ExactPinDiagnostic>,
+}
+
+/// Evaluate preview pins independently while keeping all graph-level structural
+/// checks atomic. Only for read-only preview: Bake still uses `evaluate_ports`.
+pub fn evaluate_exact_preview_batch(
+    graph: &BlueprintGraph,
+    outputs: &[ExactOutputPin],
+) -> Result<ExactPreviewBatch> {
+    if !(1..=256).contains(&outputs.len()) {
+        return Err(bad("batch", "expected 1 to 256 selected outputs"));
+    }
+    let mut ids = HashSet::new();
+    for pin in outputs {
+        if !ids.insert(&pin.body) {
+            return Err(bad(&pin.node, "duplicate requested body id"));
+        }
+    }
+    let mut r = resolution(graph)?;
+    let mut bodies = Vec::with_capacity(outputs.len());
+    let mut diagnostics = Vec::new();
+    for pin in outputs {
+        // Isolate traversal state before and after every pin: a numeric or
+        // geometry cycle on one pin must never poison a healthy sibling pin.
+        r.geometry_path.clear();
+        r.visiting.clear();
+        r.operands.clear();
+        r.engine.cache.clear();
+        match resolve_geometry(&mut r, &pin.node, &pin.port, pin.body.clone()) {
+            Ok(body) => bodies.push(body),
+            Err(e) => diagnostics.push(ExactPinDiagnostic {
+                node: pin.node.clone(),
+                port: pin.port.clone(),
+                body: pin.body.clone(),
+                message: e.to_string(),
+            }),
+        }
+        r.geometry_path.clear();
+        r.visiting.clear();
+        r.operands.clear();
+        r.engine.cache.clear();
+    }
+    Ok(ExactPreviewBatch { bodies, diagnostics })
 }
 
 /// Publish a mix of geometry ports (including two outputs of a split) in
@@ -1528,6 +1598,69 @@ mod tests {
         BodyId(s.into())
     }
 
+
+    #[test]
+    fn exact_chord_length_loft_preview_matches_one_persistent_bake() {
+        let line = |name, y, z| {
+            node(name, "curve.line", &[
+                ("start", PinValue::Vec3(Vec3::new(0., y, z))),
+                ("end", PinValue::Vec3(Vec3::new(4., y, z))),
+            ])
+        };
+        let mut g = graph(
+            vec![
+                line("bottom", 0., 0.),
+                line("middle", 4., 2.),
+                line("top", 12., 0.),
+                node("sections", "list.collect_curves", &[]),
+                node("loft", "nurbs.loft", &[("chord_length", PinValue::Bool(true))]),
+                node("view", "output.viewport", &[]),
+            ],
+            vec![
+                wire("bottom", "curve", "sections", "c0"),
+                wire("middle", "curve", "sections", "c1"),
+                wire("top", "curve", "sections", "c2"),
+                wire("sections", "curves", "loft", "curves"),
+                wire("loft", "geometry", "view", "geometry"),
+            ],
+        );
+        let key = EntityIdV2("baked:loft".into());
+        let body = evaluate_exact_node(&g, "loft", id(&key.0)).unwrap();
+        assert_eq!(evaluate_exact_port(&g, "loft", "brep", id(&key.0)).unwrap(), body);
+        let Surface3D::NurbsSurface { surface } = &body.faces[0].surface else {
+            panic!("expected exact spline surface");
+        };
+        let q = 20_f64.sqrt() / (20_f64.sqrt() + 68_f64.sqrt());
+        assert!(surface.evaluate(0.33, q).distance(Vec3::new(1.32, 4., 2.)) < 1e-10);
+        let legacy = crate::evaluate_graph(&g);
+        assert_eq!(legacy.meshes.len(), 1, "{:?}", legacy.diagnostics);
+        // A regular viewport vertex at (u=0,v=1/2) differs from the
+        // middle-section vertex that the old uniform loft would emit.
+        let p = surface.evaluate(0., 0.5);
+        let has_vertex = |q| legacy.meshes[0].positions.iter().any(|v| {
+            Vec3::new(v[0].into(), v[1].into(), v[2].into()).distance(q) < 1e-6
+        });
+        assert!(has_vertex(p));
+        assert!(!has_vertex(Vec3::new(0., 4., 2.)));
+
+        let mut session = KernelSessionV2::new("loft-scene").unwrap();
+        assert_eq!(session.entities().count(), 0);
+        let receipt = bake_exact_node(&g, "loft", id(&key.0), &mut session, 0).unwrap();
+        assert_eq!((receipt.base_revision, receipt.revision), (0, 1));
+        assert_eq!(session.body(&key).unwrap(), &body);
+        session.execute(KernelCommandV2::Undo {}).unwrap();
+        assert!(session.entity(&key).is_none());
+        session.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(session.body(&key).unwrap(), &body);
+
+        g.nodes.iter_mut().find(|n| n.id == "loft").unwrap().params.remove("chord_length");
+        let old = evaluate_exact_node(&g, "loft", id(&key.0)).unwrap();
+        let Surface3D::NurbsSurface { surface } = &old.faces[0].surface else {
+            panic!("expected exact spline surface");
+        };
+        assert!(surface.evaluate(0.33, 0.5).distance(Vec3::new(1.32, 4., 2.)) < 1e-10);
+    }
+
     #[test]
     fn exact_wired_box_bakes_once_roundtrips_step_undo_redo() {
         let g = graph(
@@ -1689,6 +1822,69 @@ mod tests {
         }
     }
 
+    #[test]
+    fn exact_scalar_math_drives_edited_preview_and_bake() {
+        use PinValue::{Float, Int};
+
+        let cos30 = 3.0_f64.sqrt() / 2.;
+        for (kind, port, input, params, [before, after], [r0, r1]) in [
+            (
+                "math.pow", "result", "base",
+                vec![("exp", Float(2.))],
+                [Int(3), Int(4)], [9., 16.],
+            ),
+            (
+                "math.clamp", "result", "value",
+                vec![("min", Float(5.)), ("max", Float(2.))],
+                [Float(9.), Float(4.)], [5., 4.],
+            ),
+            (
+                "math.remap", "result", "value",
+                vec![("in_max", Float(4.)), ("out_min", Float(2.)), ("out_max", Float(10.))],
+                [Float(2.), Float(4.)], [6., 10.],
+            ),
+            (
+                "math.sin_cos", "sin", "angle_deg",
+                vec![],
+                [Float(30.), Float(60.)], [0.5, cos30],
+            ),
+            (
+                "math.sin_cos", "cos", "angle_deg",
+                vec![],
+                [Float(30.), Float(60.)], [cos30, 0.5],
+            ),
+        ] {
+            let slider = if matches!(&before, Int(_)) {
+                "input.int_slider"
+            } else {
+                "input.float_slider"
+            };
+            let mut g = graph(
+                vec![
+                    node("slider", slider, &[("value", before)]),
+                    node("op", kind, &params),
+                    node("ball", "solid.sphere", &[]),
+                ],
+                vec![wire("slider", "value", "op", input), wire("op", port, "ball", "radius")],
+            );
+            let sphere = id("scalar-math-sphere");
+            let preview = |g: &BlueprintGraph, expected: f64| {
+                let body = evaluate_exact_node(g, "ball", sphere.clone()).unwrap();
+                let radius = sphere_radius(&body);
+                assert!((radius - expected).abs() < 1e-12, "{kind}.{port}: {radius} != {expected}");
+                body
+            };
+            let mut session = KernelSessionV2::new("scalar-math").unwrap();
+            preview(&g, r0);
+            g.nodes[0].params.insert("value".into(), after);
+            let edited = preview(&g, r1);
+            assert_eq!((session.revision(), session.entities().count()), (0, 0));
+            let receipt = bake_exact_node(&g, "ball", sphere.clone(), &mut session, 0).unwrap();
+            assert_eq!((receipt.revision, session.entities().count()), (1, 1));
+            assert_eq!(session.body(&EntityIdV2(sphere.0)).unwrap(), &edited);
+        }
+    }
+
     fn sphere_from_list(producer: NodeInstance, index: PinValue) -> BlueprintGraph {
         graph(
             vec![
@@ -1828,6 +2024,61 @@ mod tests {
     }
 
     #[test]
+    fn exact_scalar_literals_drive_unbounded_geometry_parameters() {
+        let mut g = graph(
+            vec![
+                node("x", "input.float_literal", &[("value", PinValue::Float(-1234.125))]),
+                node("radius", "input.int_literal", &[("value", PinValue::Int(125))]),
+                node("center", "math.make_vec3", &[]),
+                node("ball", "solid.sphere", &[]),
+            ],
+            vec![
+                wire("x", "value", "center", "x"),
+                wire("radius", "value", "ball", "radius"),
+                wire("center", "vec", "ball", "center"),
+            ],
+        );
+        for x in [-1234.125, 250.5] {
+            g.nodes[0].params.insert("value".into(), PinValue::Float(x));
+            let body = evaluate_exact_node(&g, "ball", id("literal-ball")).unwrap();
+            assert_eq!(sphere_radius(&body), 125.);
+            assert_eq!(body.placement.world_point(Vec3::zero()).unwrap(), Vec3::new(x, 0., 0.));
+        }
+    }
+
+    #[test]
+    fn exact_number_list_literal_keeps_order_values_and_empty_default() {
+        let values = vec![-2.25, 8.5, 8.5, 125.125];
+        let mut g = graph(
+            vec![
+                node("numbers", "input.float_list", &[("values", PinValue::FloatList(values.clone()))]),
+                node("item", "list.get_float", &[]),
+                node("length", "list.length", &[]),
+                node("center", "math.make_vec3", &[]),
+                node("ball", "solid.sphere", &[]),
+            ],
+            vec![
+                wire("numbers", "values", "item", "values"),
+                wire("numbers", "values", "length", "values"),
+                wire("item", "value", "center", "x"),
+                wire("length", "count", "ball", "radius"),
+                wire("center", "vec", "ball", "center"),
+            ],
+        );
+        for (index, x) in values.into_iter().enumerate() {
+            g.nodes[1].params.insert("index".into(), PinValue::Int(index as i64));
+            let body = evaluate_exact_node(&g, "ball", id("literal-list-ball")).unwrap();
+            assert_eq!(sphere_radius(&body), 4.);
+            assert_eq!(body.placement.world_point(Vec3::zero()).unwrap(), Vec3::new(x, 0., 0.));
+        }
+        g.nodes[0].params.clear();
+        assert_eq!(
+            Evaluator::new(&g).evaluate_output("numbers", "values"),
+            PinValue::FloatList(Vec::new()),
+        );
+    }
+
+    #[test]
     fn invalid_parameters_and_upstream_graph_never_bake_a_substitute() {
         let mut s = KernelSessionV2::new("scene").unwrap();
         let solid = || node("s", "solid.box", &[]);
@@ -1902,6 +2153,64 @@ mod tests {
                 (0, 0, (0, 0))
             );
         }
+    }
+
+    #[test]
+    fn preview_isolates_one_cyclic_box_without_relaxing_bake_atomicity() {
+        let g = graph(
+            vec![
+                node("healthy", "solid.box", &[]),
+                node("add", "math.add", &[]),
+                node("cyclic", "solid.box", &[]),
+            ],
+            vec![
+                wire("add", "result", "add", "a"),
+                wire("add", "result", "cyclic", "width"),
+            ],
+        );
+        let outputs = [
+            ExactOutputPin { node: "healthy".into(), port: "geometry".into(), body: id("healthy-body") },
+            ExactOutputPin { node: "cyclic".into(), port: "geometry".into(), body: id("cyclic-body") },
+        ];
+        let batch = evaluate_exact_preview_batch(&g, &outputs).unwrap();
+        assert_eq!(batch.bodies.len(), 1);
+        assert_eq!(measure(&batch.bodies[0]).unwrap().volume, 8.);
+        assert_eq!(batch.diagnostics.len(), 1);
+        assert_eq!(batch.diagnostics[0].node, "cyclic");
+        assert_eq!(batch.diagnostics[0].port, "geometry");
+        assert_eq!(batch.diagnostics[0].body, id("cyclic-body"));
+        assert!(batch.diagnostics[0].message.contains("add"));
+        let mut session = KernelSessionV2::new("isolated-preview").unwrap();
+        assert!(bake_exact_ports(
+            &g,
+            outputs.iter().map(|p| (p.node.as_str(), p.port.as_str(), &p.body)),
+            &mut session,
+            0,
+        )
+        .is_err());
+        assert_eq!(session.entities().count(), 0);
+    }
+
+    #[test]
+    fn preview_ignores_a_disconnected_cyclic_island() {
+        let g = graph(
+            vec![
+                node("healthy", "solid.box", &[]),
+                node("add", "math.add", &[]),
+            ],
+            vec![wire("add", "result", "add", "a")],
+        );
+        let outputs = [ExactOutputPin { node: "healthy".into(), port: "geometry".into(), body: id("healthy-body") }];
+        let batch = evaluate_exact_preview_batch(&g, &outputs).unwrap();
+        assert_eq!(batch.bodies.len(), 1);
+        assert_eq!(measure(&batch.bodies[0]).unwrap().volume, 8.);
+        assert!(batch.diagnostics.is_empty());
+        assert!(evaluate_exact_preview_batch(&g, &[]).is_err());
+        assert!(evaluate_exact_preview_batch(
+            &g,
+            &[outputs[0].clone(), outputs[0].clone()],
+        )
+        .is_err());
     }
 }
 

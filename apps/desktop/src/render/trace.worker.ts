@@ -2,8 +2,10 @@ import type { DetailLayers } from "../materials/detailLayers";
 import type { TraceInput } from "./trace";
 
 type Still = {
+  set_fixtures(rows: Float32Array): void;
   grade(values: Float32Array): void;
-  textures(tiles: Float32Array, atlas: Uint8Array): void;
+  textures(tiles: Float32Array, atlas: Uint8Array, assetBase: number): void;
+  emission(radiance: Float32Array): void;
   surface_detail(layers: Uint8Array, settings: Float32Array): void;
   strip(start: number, rows: number, spp: number, denoise: boolean): Uint8Array;
 };
@@ -31,7 +33,9 @@ self.onmessage = async ({
       await api.default();
       renderer = new api.Still(input.vertices, input.sky, input.stride, input.params);
       renderer.grade(input.grading);
-      renderer.textures(input.tiles, input.atlas);
+      renderer.set_fixtures(input.fixtures);
+      renderer.textures(input.tiles, input.atlas, input.assetBase);
+      renderer.emission(input.emission);
       if (data.detail?.layers.length) renderer.surface_detail(data.detail.layers, data.detail.settings);
     }
     const rgba = renderer.strip(start, rows, data.spp, data.denoise);

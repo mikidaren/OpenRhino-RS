@@ -1,3 +1,5 @@
+import { useLightEditor } from "./LightEditor";
+import { packFixtures } from "./fixtures";
 import { useSurfaceRuler } from "./SurfaceRuler";
 import { neutral } from "./atmosphere";
 import { AtmospherePanel } from "./AtmospherePanel";
@@ -86,7 +88,11 @@ export default function RenderPane({
   const [width, size] = useState(1920);
   const down = useRef([0, 0]);
   const { sky, map, visible } = useHdri(true);
-  const { views, render } = scenes;
+  const { views, render, lights } = scenes;
+  const fixtures = useLightEditor({ zh, lights: lights ?? [], setLights: scenes.setLights,
+    documentId: view?.documentId, active: panel === "light" });
+  useEffect(() => { if (fixtures.picking) walking(false); }, [fixtures.picking]);
+  useEffect(() => studio?.setFixtures(packFixtures(lights ?? [])), [studio, lights]);
   useEffect(() => {
     const el = canvas.current!;
     let live = true,
@@ -334,7 +340,7 @@ export default function RenderPane({
       <div className="tr-view">
         <canvas
           ref={canvas}
-          data-placing={ruler.active}
+          data-placing={ruler.active || fixtures.picking}
           onPointerDown={(e) => {
             down.current = [e.clientX, e.clientY];
             if (walk) e.currentTarget.setPointerCapture(e.pointerId);
@@ -345,6 +351,10 @@ export default function RenderPane({
           }}
           onClick={(e) => {
             if (Math.hypot(e.clientX - down.current[0], e.clientY - down.current[1]) > 4) return;
+            if (fixtures.picking) {
+              fixtures.place(studio?.lightMount(e.clientX, e.clientY));
+              return;
+            }
             const next = studio?.pick(e.clientX, e.clientY);
             if (ruler.active) {
               ruler.pick(next && "bodyId" in next ? next : undefined, e.nativeEvent.offsetX, e.nativeEvent.offsetY);
@@ -367,6 +377,7 @@ export default function RenderPane({
         </div>
         {error ? <output role="alert">{error}</output> : !studio ? <output>TOMO Render…</output> : null}
         {ruler.overlay}
+        {fixtures.overlay}
         {panel && !ruler.active && (
           <aside>
             <button className="tr-close" aria-label={t("关闭面板", "Close panel")} onClick={() => show(null)}>
@@ -374,6 +385,7 @@ export default function RenderPane({
             </button>
             {panel === "light" && (
               <>
+                {fixtures.panel}
                 <b>{t("日照与环境", "Sun & environment")}</b>
                 {slider("EV", "ev", -3, 3, 0.1)}
                 {slider(t("高度角 °", "Altitude °"), "altitude", 3, 87)}
@@ -447,7 +459,7 @@ export default function RenderPane({
                 <button disabled={!studio} onClick={() => scenes.save(undefined, true)}>
                   ＋ {t("保存机位", "Save view")}
                 </button>
-                {studio && <Batch atmosphere={atmosphere} spp={spp} denoise={denoise} views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} />}
+                {studio && <Batch atmosphere={atmosphere} lights={lights} spp={spp} denoise={denoise} views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} />}
                 {views.map((v, i) => (
                   <div key={v.id} className="tr-saved">
                     <button onClick={() => scenes.visit(v, false, true)}>
@@ -475,7 +487,7 @@ export default function RenderPane({
                 </label>
                 {ruler.button}
                 <form
-                  key={hit.bodyId + hit.face}
+                  key={[hit.bodyId, hit.face, finish?.emission?.color, finish?.emission?.strength].join("/")}
                   onSubmit={(e) => {
                     e.preventDefault();
                     const data = new FormData(e.currentTarget);
@@ -484,6 +496,7 @@ export default function RenderPane({
                       textureId: finish?.textureId,
                       materialId: "default",
                       color: String(data.get("color")),
+                      emission: { color: String(data.get("emissiveColor")), strength: Number(data.get("emissiveStrength")) },
                       appearance: {
                         metalness: Number(data.get("metalness")),
                         opacity: Number(data.get("opacity")),
@@ -493,6 +506,15 @@ export default function RenderPane({
                   }}
                 >
                   <input type="color" name="color" aria-label="Color" defaultValue={finish?.color ?? "#bbbbbb"} />
+                  <label className="tr-emission">
+                    {t("发光颜色", "Emission color")}
+                    <input name="emissiveColor" type="color" defaultValue={finish?.emission?.color ?? "#fff4dc"} />
+                  </label>
+                  <label className="tr-emission">
+                    {t("发光强度", "Emission strength")}
+                    <input name="emissiveStrength" type="number" min={0} step="any"
+                      defaultValue={finish?.emission?.strength ?? 0} />
+                  </label>
                   <button type="submit">{t("应用", "Apply")}</button>
                   {(["metalness", "roughness", "opacity"] as const).map((k, i) => (
                     <label key={k}>

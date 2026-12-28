@@ -86,7 +86,7 @@ export type ViewportFrameLoopPorts = Pick<ViewportSceneResources,
   };
 
 export function startViewportFrames(
-  { mount, renderer, scene, model, panes, gumball, sunOrbit, pilotSlot, firstGumballPaint, gumballShaders }: ViewportFrameScene,
+  { mount, renderer, scene, model, panes, gumball, sunOrbit, pilotSlot, firstGumballPaint, gumballShaders, withPaneGrid }: ViewportFrameScene,
   ports:ViewportFrameLoopPorts,
 ) {
   const {
@@ -99,6 +99,7 @@ export function startViewportFrames(
     modelRef,staticOrbitKey,paneRectForPreset,exactUi,clippingPlaneRef,clippingSectionsRef,recordsRef,draftingLayer,kernelDisplayRef,
     annotationsRef,denseOrbit,sunOrbitModel,sceneLightsRef,showCameraGuideRef,aidsRef
   }=ports;
+    const renderPane=(preset:CameraPreset,camera:THREE.Camera)=>withPaneGrid(preset,()=>renderer.render(scene,camera));
     /* --- render loop: ONE renderer, scissor-tested panes --- */
     let raf = 0;
     let lastFrameTime = performance.now();
@@ -332,7 +333,7 @@ export function startViewportFrames(
             if(pilot){
               if(!text)pilot.text.dispose(); // avoid holding stale/source or moving-view copies
               if(curves||text){
-                const ordinary=()=>renderer.render(scene,pane.camera);
+                const ordinary=()=>renderPane(pane.preset,pane.camera);
                 const drawText=text?()=>pilot.text.render(renderer,scene,pane.camera,draftingLayer.group??undefined,
                   true,selectedAnnotationIdRef.current,ordinary):ordinary;
                 if(curves)pilot.curves.render(scene,pane.camera,selectedCurveRef.current,drawText);
@@ -345,8 +346,8 @@ export function startViewportFrames(
         }:undefined;
         const draw = (key?: object) => {
           const ordinary = () => {
-            if (key) model.renderViews([pane.camera], camera => renderer.render(scene, camera), key);
-            else if (!CAD_DISPLAY_PILOT||!drawPilot?.()) renderer.render(scene, pane.camera);
+            if (key) model.renderViews([pane.camera], camera => renderPane(pane.preset,camera), key);
+            else if (!CAD_DISPLAY_PILOT||!drawPilot?.()) renderPane(pane.preset,pane.camera);
           };
           // Camera-only Concept drawing keeps resident source curves available
           // for picking. Other views, editing ghosts and clipping stay ordinary.
@@ -357,7 +358,7 @@ export function startViewportFrames(
               !clippingPlaneRef.current?.enabled && !clippingSectionsRef.current?.some(section=>section.enabled) &&
               !previewGroupRef.current?.children.length && previewFrame.current === null) {
             const camera = pane.camera;
-            const draw = () => renderer.render(scene, camera);
+            const draw = () => renderPane(pane.preset,camera);
             const drawCurves = () => cadBatch.render(camera, draw, ordinary);
             const native = kernelDisplayRef.current;
             if (native) native.renderCurves(drawCurves);
@@ -387,7 +388,9 @@ export function startViewportFrames(
               () => draw(key)));
         } else {
           sunOrbit.invalidate();
-          draw(staticKey);
+          const display=ports.kernelDisplayRef.current;
+          if(sessionRef.current?.exactPencilReset&&display)display.pencilBatch.draw(()=>draw(staticKey));
+          else draw(staticKey);
         }
       } else {
         if(CAD_DISPLAY_PILOT)pilotSlot?.pilot?.text.dispose();
@@ -402,7 +405,7 @@ export function startViewportFrames(
           drew=true;
           setQuadPaneSurface(renderer, preset);
           prepareGizmo(()=>updateGumballForCamera(pane.camera));
-          cameraGuide.draw(preset,()=>renderer.render(scene,pane.camera));
+          cameraGuide.draw(preset,()=>renderPane(pane.preset,pane.camera));
         }, staticKey);
         renderer.setScissorTest(false);
         return drew;

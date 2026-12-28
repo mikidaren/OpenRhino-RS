@@ -33,7 +33,7 @@ export function createPointerPress(
      closer of the picked mesh/curve wins; an empty-space double-click
      reports null so App can exit the active edit context. */
   const onDoubleClick = (e: MouseEvent) => {
-    if(sessionRef.current || !groupClicks.consume(viewportInteractionGeneration()))return;
+    if(exactBinding.current?.controls?.current()||sessionRef.current || !groupClicks.consume(viewportInteractionGeneration()))return;
     const pane = paneAtClient(e.clientX, e.clientY) ?? activePaneRef.current;
     const picked = pickMeshAndCurveAt(e.clientX, e.clientY, pane);
     const hitId =

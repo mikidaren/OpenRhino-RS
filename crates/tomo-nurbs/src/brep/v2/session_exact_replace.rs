@@ -432,7 +432,7 @@ impl KernelSessionV2 {
     pub(super) fn finish_replacement_parts(&self, parts: Vec<Part>) -> Result<Option<EntityEdit>> {
         self.finish_replacement_parts_with_limit(parts, 256)
     }
-    fn finish_replacement_parts_with_limit(&self, parts: Vec<Part>, output_limit: usize) -> Result<Option<EntityEdit>> {
+    pub(super) fn finish_replacement_parts_with_limit(&self, parts: Vec<Part>, output_limit: usize) -> Result<Option<EntityEdit>> {
         self.finish_replacement_parts_with_policy(parts,output_limit,false)
     }
     /// A single merged surface takes the first picked root's properties and

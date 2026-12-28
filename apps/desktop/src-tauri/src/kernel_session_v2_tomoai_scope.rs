@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use tomo_kernel_wasm::session_v2::native_review_pin::{
-    NativeAgentAppendV2, NativeDocumentRevisionV2,
+    NativeAgentAppendSourceV2, NativeAgentAppendV2, NativeAppendRootSelectionV2,
+    NativeDocumentRevisionV2,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -25,6 +26,7 @@ pub(crate) struct AgentSource {
 /// tracking service. The registry proves the actual incarnation/revision and
 /// validates selected loose entities against that exact document. An isolated
 /// new draft never acquires authority over those entities.
+#[derive(Clone)]
 pub(crate) struct AgentDocumentScope {
     pub(crate) source: AgentSource,
     pub(crate) pin: NativeDocumentRevisionV2,
@@ -86,16 +88,27 @@ impl NativeKernelSessionV2 {
             .map_err(|_| "native document unavailable".to_owned())?
             .preview_native_selected_edit(&scope.pin, owner, &scope.source.selection_ids[0], edit)
     }
-    pub(crate) fn preview_tomoai_append(
+    pub(crate) fn cold_tomoai_append_source(
+        &self,
+        scope: &AgentDocumentScope,
+        source_archive: &str,
+    ) -> Result<NativeAgentAppendSourceV2, String> {
+        self.0
+            .lock()
+            .map_err(|_| "native document unavailable".to_owned())?
+            .cold_native_agent_append_source(&scope.pin, source_archive)
+    }
+    pub(crate) fn preview_tomoai_append_cached(
         &self,
         scope: &AgentDocumentScope,
         owner: String,
-        source_archive: &str,
+        source: &NativeAgentAppendSourceV2,
+        roots: Option<&NativeAppendRootSelectionV2>,
     ) -> Result<NativeAgentAppendV2, String> {
         self.0
             .lock()
             .map_err(|_| "native document unavailable".to_owned())?
-            .preview_native_agent_append(&scope.pin, owner, source_archive)
+            .preview_native_agent_append_cached(&scope.pin, owner, source, roots)
     }
     pub(crate) fn tomoai_append_viewport_preview(
         &self,

@@ -177,10 +177,10 @@ mod tests {
         };
         let member=DocumentObjectV2{id:uid(24),name:"Panel".into(),owner:DocumentOwnerV2::Definition{id:uid(33)},
             mode:DocumentObjectModeV2::DefinitionMember,layer:uid(2),material:None,material_source:DocumentMaterialSourceV2::Parent,
-            geometry:DocumentGeometryV2::DefinitionEntity{entity:block}};
+            geometry:DocumentGeometryV2::DefinitionEntity{entity:block.into()}};
         let block_guide=DocumentObjectV2{id:uid(25),name:"Panel guide".into(),owner:DocumentOwnerV2::Definition{id:uid(30)},
             mode:DocumentObjectModeV2::DefinitionMember,layer:uid(2),material:None,material_source:DocumentMaterialSourceV2::Parent,
-            geometry:DocumentGeometryV2::DefinitionEntity{entity:KernelEntityV2::Curve{id:EntityIdV2("panel-guide".into()),curve:Curve3D::Line{start:Vec3::zero(),end:Vec3::new(1.,0.,0.)}}}};
+            geometry:DocumentGeometryV2::DefinitionEntity{entity:KernelEntityV2::Curve{id:EntityIdV2("panel-guide".into()),curve:Curve3D::Line{start:Vec3::zero(),end:Vec3::new(1.,0.,0.)}}.into()}};
         let inst=|id,tx|{let m=[[1.,0.,0.,tx],[0.,1.,0.,0.],[0.,0.,1.,0.],[0.,0.,0.,1.]];
             DocumentInstanceV2{id:uid(id),name:format!("Room {id}"),owner:DocumentOwnerV2::Model,mode:DocumentObjectModeV2::Normal,
                 definition:uid(30),layer:uid(1),material:Some(uid(11)),material_source:DocumentMaterialSourceV2::Object,
@@ -237,6 +237,118 @@ mod tests {
         assert_eq!(s.export_checkpoint_json().unwrap(),before);
         let all=report(&s,None);
         assert_eq!(all["rootCount"],4); assert_eq!(all["totals"],r["totals"]);
+    }
+
+    #[test]
+    fn large_native_quantity_sources_keep_physical_order_and_inherited_properties() {
+        let (seed,_,_)=fixture();
+        for count in [1_000u32,10_000] {
+            let mut g=seed.document_graph().unwrap().clone();
+            let prototype=g.instances[0].clone();
+            // Two native definition leaves per physical root (one nested
+            // B-Rep panel and one line); retain genuinely independent roots.
+            g.instances.retain(|v|v.owner!=DocumentOwnerV2::Model);
+            let id_of=|n|uid(1_000+n);
+            for n in 0..count {
+                let mut i=prototype.clone();
+                i.id=id_of(n);i.name=format!("Room {n}");
+                i.native_transform[0][3]=n as f64*8.;
+                i.metre_transform=i.native_transform;
+                g.instances.push(i);
+            }
+            let mut hidden=prototype;hidden.id=uid(40_000);
+            hidden.layer=uid(3);g.instances.push(hidden);
+            g.groups[0].members=vec![uid(20),uid(21)];
+            g.groups[0].members.extend((0..count).map(id_of));
+            g.groups[0].members.push(uid(40_000));
+            let mut s=KernelSessionV2::new("large-quantities").unwrap();
+            s.import_document_atomic_at(0,g,seed.entities().map(|(_,e)|e.clone()).collect()).unwrap();
+            let selected=scope(json!({"targets":[{"kind":"group","id":uid(40)}]}));
+            let before=s.export_checkpoint_json().unwrap();
+            let start=std::time::Instant::now();
+            let sources=resolve(&s,Some(&selected));
+            let resolve_ms=start.elapsed().as_secs_f64()*1000.;
+            assert_eq!(sources.rows.len(),count as usize*2+2);
+            assert_eq!(sources.skipped,vec![json!({"kind":"instance","id":uid(40_000),"reason":"hidden"})]);
+            assert_eq!(sources.rows[0].root_id,"model-box");
+            assert_eq!(sources.rows[1].root_id,"guide");
+            for (n,pair) in sources.rows[2..].chunks_exact(2).enumerate() {
+                let root=id_of(n as u32);
+                let panel=&pair[0];let guide=&pair[1];
+                assert_eq!(panel.kind,"body");assert_eq!(guide.kind,"curve");
+                assert_eq!(panel.root_id,root.0);assert_eq!(guide.root_id,root.0);
+                assert_eq!(panel.root_name,format!("Room {n}"));
+                assert_eq!(panel.instance_path,vec![root.clone(),uid(34)]);
+                assert_eq!(guide.instance_path,vec![root.clone()]);
+                assert_eq!(panel.definition_to_world[0][3],n as f64*8.+1.);
+                assert_eq!(panel.layer["path"],json!(["Site","Floor 1"]));
+                assert_eq!(panel.material["name"],"Wood");
+                assert_eq!(panel.material["owner"],json!(root));
+                assert!(panel.locked&&guide.locked);
+                assert_eq!(panel.groups,vec![json!({"id":uid(40),"name":"Building"})]);
+            }
+            assert_eq!(s.export_checkpoint_json().unwrap(),before);
+            println!("quantity_root_instances={count} physical_leaves={} resolve_ms={resolve_ms:.3}",sources.rows.len());
+            if count==1_000 {
+                // Exercise actual measure/rollup too, not only source traversal.
+                let r=report(&s,Some(&selected));
+                assert_eq!(r["rootCount"],count+2);
+                assert_eq!(r["leafCount"],count*2+2);
+                assert_eq!(r["totals"]["volumeM3"]["value"],24.+6.*count as f64);
+                assert_eq!(r["totals"]["lengthM"]["value"],5.+count as f64);
+            }
+        }
+    }
+
+    #[test]
+    fn one_native_nested_root_resolves_past_old_four_thousand_leaf_limit() {
+        let (seed,_,_)=fixture();
+        let mut g=seed.document_graph().unwrap().clone();
+        let nested=g.instances.iter().find(|i|i.id==uid(34)).unwrap().clone();
+        g.instances.retain(|v|v.id==uid(31));
+        g.groups.clear();
+        g.definitions[0].members.clear();
+        for n in 0..5_000 {
+            let mut i=nested.clone();i.id=uid(1_000+n);
+            i.native_transform[0][3]=n as f64;
+            i.metre_transform=i.native_transform;
+            g.definitions[0].members.push(i.id.clone());
+            g.instances.push(i);
+        }
+        g.definitions[0].members.push(uid(25));
+        let mut s=KernelSessionV2::new("large-nested-quantity").unwrap();
+        s.import_document_atomic_at(0,g,seed.entities().map(|(_,e)|e.clone()).collect()).unwrap();
+        let selected=scope(json!({"targets":[{"kind":"instance","id":uid(31)}]}));
+        let sources=resolve(&s,Some(&selected));
+        assert!(sources.skipped.is_empty(),"{:?}",sources.skipped);
+        assert_eq!(sources.rows.len(),5_001);
+        for (n,row) in sources.rows[..5000].iter().enumerate(){
+            assert_eq!(row.instance_path,vec![uid(31),uid(1000+n as u32)]);
+            assert_eq!(row.definition_to_world[0][3],5.+n as f64);
+        }
+        assert_eq!(sources.rows[5000].kind,"curve");
+    }
+
+    #[test]
+    fn expanded_document_quantity_budget_reports_omitted_roots() {
+        let (seed,_,_)=fixture();
+        let mut g=seed.document_graph().unwrap().clone();
+        let prototype=g.instances[0].clone();
+        g.instances.retain(|v|v.owner!=DocumentOwnerV2::Model);
+        g.groups.clear();
+        for n in 0..16_400 {
+            let mut i=prototype.clone();i.id=uid(1000+n);
+            g.instances.push(i);
+        }
+        let mut s=KernelSessionV2::new("quantity-coverage-budget").unwrap();
+        s.import_document_atomic_at(0,g,seed.entities().map(|(_,e)|e.clone()).collect()).unwrap();
+        let sources=resolve(&s,None);
+        // Two loose visible leaves plus all 32,768 admitted physical leaves.
+        assert_eq!(sources.rows.len(),32_770);
+        assert_eq!(sources.skipped.len(),16);
+        for (n,skip) in sources.skipped.iter().enumerate(){
+            assert_eq!(*skip,json!({"kind":"instance","id":uid(1000+16_384+n as u32),"reason":"occurrenceBudget"}));
+        }
     }
 
     #[test]

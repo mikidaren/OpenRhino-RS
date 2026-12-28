@@ -25,7 +25,7 @@ function validReadV2(view:KernelReadProjectionV2,lease:KernelReadLeaseV2,id:stri
 }
 
 type Mode = "record" | "update" | "replace";
-export type DocumentUndoScope = "full" | "bake-scene";
+export type DocumentUndoScope = "full" | "bake-scene" | "blueprint";
 type Frame<E> = {scene:Scene; extra:E; scope:DocumentUndoScope};
 const BAKE_SCENE_KEYS = ["sceneMeshes","sceneCurves","selectedMeshIds","selectedCurveIds"] as const;
 const SELECTION_FIELDS=new Set<keyof DocSnapshot>(["selectedMeshIds","selectedCurveIds"]);
@@ -199,6 +199,13 @@ export class DocumentStore<E> {
   get revision() { return this.#history.revision; }
   get marker() { return this.#history.marker; }
   get hasHistory() { return this.#history.hasHistory; }
+  get hasNonBlueprintHistory() { return this.#history.some(frame=>frame.scope!=="blueprint"); }
+  /** A pre-native graph edit can be revisited after native geometry has been undone. */
+  canTravelBlueprint(direction:"undo"|"redo") {
+    const b=this.#kernel;
+    return b?.protocol===2&&b.active&&b.session===this.session&&!b.holdsAuthoring&&
+      b.view?.undoDepth===0&&this.#history.peek(direction)?.scope==="blueprint";
+  }
   clear() { this.#withMutation(undefined,()=>{if(!this.hasKernelHistoryAuthority())this.#history.clear();}); }
   getSnapshot=()=>this.#scene;
   subscribe=(listener:()=>void)=>{
@@ -273,7 +280,7 @@ export class DocumentStore<E> {
     const owner=this.#kernel;
     const previous=owner?.protocol===2&&owner.session===this.session?owner:undefined;
     const adopting=!!adoption&&previous?.adoption===adoption&&previous.view?.documentId===documentId;
-    if(this.#mutating||!documentId||!this.#isEmptyHost()||this.hasHistory||adoption&&!adopting||
+    if(this.#mutating||!documentId||!this.#isEmptyHost()||this.hasNonBlueprintHistory||adoption&&!adopting||
         !adopting&&owner?.session===this.session&&(owner.active||this.hasKernelHistoryAuthority()||owner.adoption))return;
     const binding:Extract<Binding,{protocol:2}>=adopting?previous!:{protocol:2,session:this.session,active:false,holdsAuthoring:false};
     binding.active=true;
@@ -283,14 +290,14 @@ export class DocumentStore<E> {
     return Object.freeze({
       current,
       holdAuthoring:()=>{
-        if(this.#mutating||!current()||binding.holdsAuthoring||this.hasHistory||!this.#isEmptyHost())return false;
+        if(this.#mutating||!current()||binding.holdsAuthoring||this.hasNonBlueprintHistory||!this.#isEmptyHost())return false;
         binding.holdsAuthoring=true;
         return true;
       },
       releaseAuthoring:()=>{if(current()&&!this.#mutating)binding.holdsAuthoring=false;},
       dispose:()=>{binding.active=false;},
       accept:(view:KernelReadProjectionV2,lease:KernelReadLeaseV2)=>this.#withMutation(false,()=>{
-        if(!current()||!validReadV2(view,lease,documentId)||!this.#isEmptyHost()||this.hasHistory||
+        if(!current()||!validReadV2(view,lease,documentId)||!this.#isEmptyHost()||this.hasNonBlueprintHistory||
             (binding.view!==undefined&&view.revision<binding.view.revision))return false;
         // Refresh/no-op at the current revision is allowed only for identical
         // committed content. Leave reference identity and subscribers alone.
@@ -374,7 +381,7 @@ export class DocumentStore<E> {
     return this.#withMutation(false,()=>{
       const b=this.#kernel;
       if(!b||b.protocol!==2||!b.active||b.session!==this.session||b.adoption||b.holdsAuthoring||
-          !expected||b.view!==expected||this.hasHistory||!this.#isEmptyHost()||!current())return false;
+          !expected||b.view!==expected||this.hasNonBlueprintHistory||!this.#isEmptyHost()||!current())return false;
       if(patch.exactRegistry!==null||!Array.isArray(patch.sceneMeshes)||!Array.isArray(patch.sceneCurves)||
           Object.entries(patch).some(([k,v])=>k!=="layers"&&Array.isArray(v)&&v.length!==0)||
           patch.graph&&patch.graph!==EMPTY_GRAPH||patch.layerIsolation||
@@ -422,8 +429,8 @@ export class DocumentStore<E> {
       const prior=this.#kernel;
       const matching=confirmedManagedPrior && prior?.protocol===2 && prior.active &&
         prior.session===this.session && !prior.adoption && !prior.holdsAuthoring && prior.view===confirmedManagedPrior;
-      if(!current()||!adoption||!this.#isEmptyHost()||this.hasHistory||
-          (confirmedManagedPrior ? !matching : this.hasKernelHistoryAuthority())||
+      if(!current()||!adoption||!this.#isEmptyHost()||
+          (confirmedManagedPrior ? !matching||this.hasNonBlueprintHistory : this.hasKernelHistoryAuthority()||this.hasHistory)||
           this.#kernel?.adoption&&this.#kernel.session===this.session||
           (this.getKernelReadProjection()??this.getKernelReadProjectionV2())?.documentId===lease.documentId||
           !lease.documentId||!validReadV2(view,lease,lease.documentId)||
@@ -450,7 +457,11 @@ export class DocumentStore<E> {
     // scene/selection patch and no graph or other document metadata.
     if (scope==="bake-scene" && (mode!=="record" || Object.keys(patch).length!==BAKE_SCENE_KEYS.length ||
         !BAKE_SCENE_KEYS.every(key=>Object.prototype.hasOwnProperty.call(patch,key) && Array.isArray(patch[key])))) return false;
-    return this.#commit(patch,capture,publish,mode,undefined,undefined,scope);
+    // ImportGH and graph-only edits must not acquire or restore legacy geometry.
+    const keys=Object.keys(patch);
+    const blueprint=keys.length>0&&keys.every(key=>key==="graph"||key==="commentGroups");
+    if(scope==="blueprint"&&!blueprint)return false;
+    return this.#commit(patch,capture,publish,mode,undefined,undefined,blueprint?"blueprint":scope);
   }
 
   /** Trusted R authoring seam; the mesh is created here, never claimed by
@@ -553,10 +564,10 @@ export class DocumentStore<E> {
   }
 
   #travelInsideMutation(direction:"undo"|"redo", capture:()=>E, restore:(extra:E,scope:DocumentUndoScope)=>void) {
-    if(this.hasKernelHistoryAuthority())return false;
+    if(this.hasKernelHistoryAuthority()&&!this.canTravelBlueprint(direction))return false;
     let next=this.#scene;
     const changed=this.#history[direction](target=>this.#capture(capture,target.scope),frame=>{
-      next=detached(frame.scene);
+      if(frame.scope!=="blueprint")next=detached(frame.scene);
       restore(frame.extra,frame.scope);
     });
     if (changed) this.#install(next);

@@ -11,6 +11,10 @@ use super::*;
     const POINT_SCHEMA: &str = "tomo.session-history/5";
     const WITNESS_SCHEMA: &str = "tomo.session-history/6";
     const DOCUMENT_SCHEMA: &str = "tomo.session-history/4";
+    const COMPACT_SCHEMA: &str = "tomo.session-history/7";
+
+    #[path = "session_compact_checkpoint.rs"]
+    mod compact;
     fn is_false(v: &bool) -> bool { !*v }
     fn present_true<'de,D: Deserializer<'de>>(d:D)->std::result::Result<bool,D::Error> {
         if bool::deserialize(d)? { Ok(true) }
@@ -36,7 +40,7 @@ use super::*;
 
     /// Struct derives also accept positional arrays. Check the format at each
     /// map boundary instead of round-tripping the archive through JSON Values.
-    #[derive(Serialize)]
+    #[derive(Serialize, Default)]
     #[serde(transparent)]
     struct Named<T>(T);
 
@@ -70,15 +74,17 @@ use super::*;
         Option::deserialize(d)
     }
 
+    // Use the same named serde schema for owned replay and borrowed export.
+    // Export does not duplicate the document graph retained by each history edit.
     #[derive(Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Archive {
+    #[serde(deny_unknown_fields, bound(deserialize = "G: Deserialize<'de>, S: Deserialize<'de>"))]
+    struct Archive<G = DocumentGraphV2, S = Snapshot> {
         schema: String,
         revision: u64,
         /// Chronological edit count applied to produce the current scene.
         cursor: usize,
-        snapshots: Vec<Named<Snapshot>>,
-        edits: Vec<Named<Edit>>,
+        snapshots: Vec<Named<S>>,
+        edits: Vec<Named<Edit<G>>>,
         current: Vec<usize>,
         /// Canonical indexed positions; even stripping one of several proof
         /// payloads must not silently fall through to legacy graph rules.
@@ -124,8 +130,8 @@ use super::*;
     }
 
     #[derive(Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Edit {
+    #[serde(deny_unknown_fields, bound(deserialize = "G: Deserialize<'de>"))]
+    struct Edit<G = DocumentGraphV2> {
         records: Vec<Named<Delta>>,
         #[serde(deserialize_with = "read_evolution")]
         evolution: Option<TopologyEvolution>,
@@ -134,7 +140,7 @@ use super::*;
             skip_serializing_if = "Option::is_none",
             deserialize_with = "present_document"
         )]
-        document: Option<Named<DocumentGraphV2>>,
+        document: Option<Named<G>>,
         // Tagged extension within /4: unchanged wrapper dispatches this
         // schema to the canonical reader. Old imports omit the marker.
         #[serde(default, skip_serializing_if = "is_false", deserialize_with="present_true")]
@@ -153,9 +159,9 @@ use super::*;
         Named::deserialize(d).map(Some)
     }
 
-    fn present_document<'de, D: Deserializer<'de>>(
+    fn present_document<'de, D: Deserializer<'de>, G: Deserialize<'de>>(
         d: D,
-    ) -> std::result::Result<Option<Named<DocumentGraphV2>>, D::Error> {
+    ) -> std::result::Result<Option<Named<G>>, D::Error> {
         Named::deserialize(d).map(Some)
     }
 
@@ -443,9 +449,23 @@ use super::*;
         pub(in crate::brep::v2::session) fn deserialize<'de, D: Deserializer<'de>>(
             input: D,
         ) -> std::result::Result<KernelEntityV2, D::Error> {
-            let Named(snapshot) = Named::<Snapshot>::deserialize(input)?;
-            let entity = snapshot.decode().map_err(D::Error::custom)?;
+            let entity = super::document_shared_entity_codec::deserialize(input)?;
             Arc::try_unwrap(entity).map_err(|_| D::Error::custom("unexpected shared definition snapshot"))
+        }
+    }
+
+    /// The graph owns immutable shared entities, while individual command
+    /// payloads still own their values. Both retain the old wire shape.
+    pub(super) mod document_shared_entity_codec {
+        use super::*;
+        use serde::de::Error as _;
+        pub(in crate::brep::v2::session) use super::document_entity_codec::serialize;
+
+        pub(in crate::brep::v2::session) fn deserialize<'de, D: Deserializer<'de>>(
+            input: D,
+        ) -> std::result::Result<Arc<KernelEntityV2>, D::Error> {
+            let Named(snapshot) = Named::<Snapshot>::deserialize(input)?;
+            snapshot.decode().map_err(D::Error::custom)
         }
     }
 
@@ -454,6 +474,40 @@ use super::*;
         /// and lifetime ID reservations, including discarded redo branches.
         /// An uncommitted preview is deliberately not saved.
         pub fn export_checkpoint_json(&self) -> Result<String> {
+            let mut bytes = Vec::new();
+            self.write_checkpoint_json(&mut bytes)?;
+            String::from_utf8(bytes).map_err(|_| invalid("checkpoint encoder returned invalid UTF-8"))
+        }
+
+        /// Write the retained timeline directly to a host-owned sink. The
+        /// host may enforce its transport limit before allocating a full String.
+        pub fn write_checkpoint_json(&self, out: impl std::io::Write) -> Result<()> {
+            if compact::prefers_compact(self) {
+                compact::write(self, out)
+            } else {
+                self.write_legacy_checkpoint_json(out)
+            }
+        }
+
+        /// Force the packed /7 representation without dropping Undo/Redo,
+        /// reserved IDs, or any exact geometry from the committed timeline.
+        pub fn export_checkpoint_json_compact(&self) -> Result<String> {
+            let mut bytes = Vec::new();
+            compact::write(self, &mut bytes)?;
+            String::from_utf8(bytes).map_err(|_| invalid("checkpoint encoder returned invalid UTF-8"))
+        }
+
+        /// Explicit interoperability path for a pinned consumer that only
+        /// understands /1–/6. This preserves the full history but does not
+        /// benefit from /7 packing. Ordinary project saves use the automatic
+        /// codec choice and never silently fall back to this larger encoding.
+        pub fn export_checkpoint_json_legacy(&self) -> Result<String> {
+            let mut bytes = Vec::new();
+            self.write_legacy_checkpoint_json(&mut bytes)?;
+            String::from_utf8(bytes).map_err(|_| invalid("checkpoint encoder returned invalid UTF-8"))
+        }
+
+        fn write_legacy_checkpoint_json(&self, out: impl std::io::Write) -> Result<()> {
             let mut snapshots = Vec::new();
             let mut indices = BTreeMap::new();
             let mut intern = |entity: &StoredEntity| -> Result<usize> {
@@ -485,7 +539,7 @@ use super::*;
                 edits.push(Named(Edit {
                     records,
                     evolution: edit.authored_evolution.clone(),
-                    document: edit.document.as_deref().map(|doc| Named(doc.graph().clone())),
+                    document: edit.document.as_deref().map(|doc| Named(doc.graph())),
                     document_mutation: edit.document_mutation,
                     document_batch: edit.document_batch,
                     exchange_group_import: !edit.document_mutation && edit.document.as_ref().is_some_and(|g| session_document::graph_has_nested_groups(g.graph())),
@@ -498,7 +552,7 @@ use super::*;
                 .map(&mut intern)
                 .collect::<Result<_>>()?;
             let witnessed:Vec<_>=edits.iter().enumerate().filter_map(|(i,Named(e))|e.mixed_witness.as_ref().map(|_|i)).collect();
-            serde_json::to_string(&Archive {
+            serde_json::to_writer(out, &Archive {
                 schema: if !witnessed.is_empty(){ WITNESS_SCHEMA } else if edits.iter().any(|Named(edit)| edit.document.is_some()) {
                     DOCUMENT_SCHEMA
                 } else {
@@ -523,7 +577,10 @@ use super::*;
         /// The host must supply a fresh incarnation, as for `new`; preview
         /// leases are neither serialized nor accepted from the old document.
         pub fn import_checkpoint_json(new_session: impl Into<String>, src: &str) -> Result<Self> {
-            let mut session = Self::new(new_session)?;
+            let session = Self::new(new_session)?;
+            if compact::is_compact(src)? {
+                return compact::read(session, src);
+            }
             let Named(archive): Named<Archive> =
                 serde_json::from_str(src).map_err(BrepV2Error::from)?;
             check(
@@ -536,8 +593,18 @@ use super::*;
                     == archive.edits.iter().any(|Named(e)| e.document.is_some()),
                 "native graph checkpoint schema mismatch",
             )?;
+            Self::replay_checkpoint(session, archive, Snapshot::decode, |graph, _, _, _| Ok(graph))
+        }
+
+        fn replay_checkpoint<G,S>(
+            mut session: Self,
+            archive: Archive<G,S>,
+            decode_snapshot: impl FnMut(S) -> Result<StoredEntity>,
+            mut decode_document: impl FnMut(G, Option<&DocumentGraphV2>, &[StoredEntity], &mut [bool]) -> Result<DocumentGraphV2>,
+        ) -> Result<Self> {
+            let compact = archive.schema == COMPACT_SCHEMA;
             let marked:Vec<_>=archive.edits.iter().enumerate().filter_map(|(i,Named(e))|e.mixed_witness.as_ref().map(|_|i)).collect();
-            check(marked==archive.witnessed && (archive.schema==WITNESS_SCHEMA)==!marked.is_empty(),
+            check(marked==archive.witnessed && (compact || (archive.schema==WITNESS_SCHEMA)==!marked.is_empty()),
                 "exact replay witness index/schema mismatch")?;
             let doc_reservations = archive.allocated_document;
             let has_mutations = archive.edits.iter().any(|Named(e)| e.document_mutation);
@@ -601,8 +668,10 @@ use super::*;
             let pool: Vec<_> = archive
                 .snapshots
                 .into_iter()
-                .map(|Named(snapshot)| snapshot.decode())
+                .map(|Named(snapshot)| snapshot)
+                .map(decode_snapshot)
                 .collect::<Result<_>>()?;
+            let certified = compact.then(|| pool.iter().map(Arc::as_ptr).collect());
             let topo: Vec<_> = pool
                 .iter()
                 .map(|e| e.body().map(topology_refs).unwrap_or_default())
@@ -620,7 +689,15 @@ use super::*;
             let mut replay_units=0usize;
             for (idx, Named(edit)) in archive.edits.into_iter().enumerate() {
                 let doc = edit.document
-                    .map(|Named(g)| ValidatedDocumentV2::build(g))
+                    .map(|Named(g)| {
+                        let graph = decode_document(
+                            g, live_document.as_deref().map(ValidatedDocumentV2::graph), &pool, &mut used,
+                        )?;
+                        match &certified {
+                            Some(pool) => ValidatedDocumentV2::build_from_certified_pool(graph, pool),
+                            None => ValidatedDocumentV2::build(graph),
+                        }
+                    })
                     .transpose()?
                     .map(Arc::new);
                 check(!edit.records.is_empty() || doc.is_some(), "empty transaction")?;
@@ -644,7 +721,7 @@ use super::*;
                         let slot=|n:usize|pool.get(n).cloned().ok_or_else(||invalid("mixed witness bad slot"));
                         Ok(RecordDelta{id:r.id.clone(),before:r.before.map(slot).transpose()?,after:r.after.map(slot).transpose()?})
                     }).collect::<Result<Vec<_>>>()?;
-                    mixed_witness::verify(w,&session,prev,graph,&live,&pool,&decoded,edit.evolution.as_ref(),&mut replay_units)?;
+                    mixed_witness::verify(w,&session,timeline.last(),prev,graph,&live,&pool,&decoded,edit.evolution.as_ref(),&mut replay_units)?;
                 }
                 if let Some(graph) = &doc {
                     let prior_ids = live_document.as_ref().map(|g| session_document::graph_ids(g.graph())).unwrap_or_default();
@@ -907,6 +984,7 @@ use super::*;
                     .eq(at_cursor.values().copied()),
                 "current scene disagrees with history cursor",
             )?;
+            session.stroke_index = Default::default();
             session.entities = at_cursor
                 .into_iter()
                 .map(|(k, i)| (k, pool[i].clone()))
@@ -919,3 +997,45 @@ use super::*;
             Ok(session)
         }
     }
+
+#[cfg(test)]
+mod borrowed_document_archive_tests {
+    use super::*;
+    use crate::brep::v2::session_document::{
+        AuthoredLayerCreateV2, AuthoredPrimitiveV2, DocumentEditV2, DocumentIdV2,
+        DocumentLayerV2,
+    };
+
+    #[test]
+    fn borrowed_graph_export_is_byte_equal_to_owned_archive_serialization() {
+        let mut session = KernelSessionV2::new("borrowed-checkpoint").unwrap();
+        let id = |n| DocumentIdV2(format!("a129503a-44af-4f59-a724-{n:012x}"));
+        let layer = DocumentLayerV2 {
+            id: id(1), name: "Survey".into(), parent: None, material: None,
+            color: [0;4], plot_color:[0;4], plot_weight_mm:0.,
+            visible:true, locked:false, expanded:true,
+        };
+        session.execute(KernelCommandV2::DocumentEdit{edit:DocumentEditV2::Initialize(layer)}).unwrap();
+        for n in 0..3 {
+            session.execute(KernelCommandV2::DocumentEdit{
+                edit:DocumentEditV2::CreateOnLayer(AuthoredLayerCreateV2{
+                    layer:id(1),object_id:id(n+2),
+                    geometry:AuthoredPrimitiveV2::Point{id:EntityIdV2(format!("datum-{n}")),
+                        point:Vec3::new(n as f64,0.,0.)},
+                }),
+            }).unwrap();
+        }
+        session.execute(KernelCommandV2::Undo{}).unwrap();
+        let bytes=session.export_checkpoint_json().unwrap();
+        let owned:Named<Archive<DocumentGraphV2>>=serde_json::from_str(&bytes).unwrap();
+        assert_eq!(serde_json::to_string(&owned).unwrap(),bytes);
+        let cold=KernelSessionV2::import_checkpoint_json("borrowed-cold",&bytes).unwrap();
+        assert_eq!(cold.history_depths(),session.history_depths());
+        assert_eq!(cold.document_graph(),session.document_graph());
+        assert_eq!(cold.export_checkpoint_json().unwrap(),bytes);
+    }
+}
+
+#[cfg(test)]
+#[path = "session_compact_checkpoint_tests.rs"]
+mod compact_checkpoint_tests;

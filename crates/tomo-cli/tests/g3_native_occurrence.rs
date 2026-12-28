@@ -245,7 +245,9 @@ fn selected_native_occurrence_reads_large_valid_checkpoint_without_widening_othe
         })
         .unwrap();
     }
-    let bytes = s.export_checkpoint_json().unwrap();
+    // Deliberately retain the old large-carrier path to verify the legacy
+    // checkpoint admission ceiling now that ordinary saving is compact.
+    let bytes = s.export_checkpoint_json_legacy().unwrap();
     assert!(
         bytes.len() > 8 * 1024 * 1024 && bytes.len() < 64 * 1024 * 1024,
         "{}",
@@ -312,6 +314,16 @@ fn selected_native_occurrence_reads_large_valid_checkpoint_without_widening_othe
         .unwrap()
     );
     assert!(actual.get("representation").is_none());
+    // The new, compact ordinary checkpoint carries the identical history;
+    // the same CLI occurrence query works on both stored formats.
+    let compact = s.export_checkpoint_json().unwrap();
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&compact).unwrap()["schema"], "tomo.session-history/7");
+    assert!(compact.len() < bytes.len());
+    fs::write(dir.join("compact-history.json"), &compact).unwrap();
+    let compact_result = run("compact-history.json", s.revision().to_string());
+    assert!(compact_result.status.success(), "{}", String::from_utf8_lossy(&compact_result.stderr));
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&compact_result.stdout).unwrap(), actual);
+    assert_eq!(fs::read(dir.join("compact-history.json")).unwrap(), compact.as_bytes());
     assert_eq!(
         fs::read(dir.join("history.json")).unwrap(),
         bytes.as_bytes()

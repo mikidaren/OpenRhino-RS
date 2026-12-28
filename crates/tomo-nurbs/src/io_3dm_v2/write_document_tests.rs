@@ -245,7 +245,7 @@ fn wave_c_document_archive_guid_endian_and_units_are_exact() {
     }
     for o in &mut g.objects {
         if let DocumentGeometryV2::DefinitionEntity { entity } = &mut o.geometry {
-            let KernelEntityV2::Curve { curve, .. } = entity else {
+            let KernelEntityV2::Curve { curve, .. } = std::sync::Arc::make_mut(entity) else {
                 panic!("expected authored definition curve")
             };
             *curve = exact.clone();
@@ -341,11 +341,10 @@ fn wave_c_document_rejects_canonical_metre_coordinate_without_a_native_preimage(
         .unwrap(),
     };
     for o in &mut g.objects {
-        if let DocumentGeometryV2::DefinitionEntity {
-            entity: KernelEntityV2::Curve { curve: arc, .. },
-        } = &mut o.geometry
-        {
-            *arc = curve(0.25, 1.);
+        if let DocumentGeometryV2::DefinitionEntity { entity } = &mut o.geometry {
+            if let KernelEntityV2::Curve { curve: arc, .. } = std::sync::Arc::make_mut(entity) {
+                *arc = curve(0.25, 1.);
+            }
         }
     }
     let KernelEntityV2::Curve { curve: c, .. } = &mut m[0] else {
@@ -487,7 +486,7 @@ fn authored_native_document_reopens_root_and_definition_points_as_points() {
     for e in &mut entities {*e=KernelEntityV2::Point{id:e.id(),point:pos};}
     for o in &mut g.objects {
         if let DocumentGeometryV2::DefinitionEntity{entity}=&mut o.geometry {
-            *entity=KernelEntityV2::Point{id:entity.id(),point:pos};
+            *entity=KernelEntityV2::Point{id:entity.id(),point:pos}.into();
         }
     }
     let model=session(g,entities);

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { Photometry } from "../render/photometry";
 
 /**
  * Rhino 6.0 scene lights (Wave R6-6B1).
@@ -37,6 +38,7 @@ export interface SceneLight {
   angleDeg: number;
   enabled: boolean;
   castShadow: boolean;
+  photometry?: Photometry;
 }
 
 const KIND_DEFAULTS: Record<SceneLightKind, Omit<SceneLight, "id" | "name">> = {
@@ -218,8 +220,10 @@ export function buildSceneLightsGroup(
       }
       case "LinearLight":
       case "RectangularLight": {
-        const width = Math.max(1, light.distance || 24);
-        const height = light.kind === "LinearLight" ? 1.5 : Math.max(1, width * 0.6);
+        const width = light.photometry ? light.distance : Math.max(1, light.distance || 24);
+        const height = light.photometry
+          ? (width * light.photometry.size[1]) / light.photometry.size[0]
+          : light.kind === "LinearLight" ? 1.5 : Math.max(1, width * 0.6);
         const rect = new THREE.RectAreaLight(color, Math.max(0, light.intensity), width, height);
         rect.position.copy(pos);
         rect.lookAt(tgt);
@@ -304,8 +308,8 @@ export function buildSceneLightsGroup(
       case "RectangularLight": {
         gizmo.position.copy(pos);
         gizmo.lookAt(tgt);
-        const w = Math.max(2, light.distance || 24);
-        const hh = Math.max(1.5, w * 0.6);
+        const w = light.photometry ? light.distance : Math.max(2, light.distance || 24);
+        const hh = light.photometry ? (w * light.photometry.size[1]) / light.photometry.size[0] : Math.max(1.5, w * 0.6);
         const panel = new THREE.Mesh(new THREE.BoxGeometry(w, hh, 0.3, 4, 3, 1), mat);
         panel.name = "rectangular_panel";
         gizmo.add(panel);

@@ -82,6 +82,49 @@ describe("stock Grasshopper Unit Z", () => {
   });
 });
 
+describe.each([
+  ["x", "79f9fbb3-8f1d-4d9a-88a9-f7961b1012cd"],
+  ["y", "d3d195ea-2d59-4ffa-90b1-8b7ff3369f69"],
+] as const)("stock Grasshopper Unit %s", (axis, component) => {
+  const vector = (fields: string, guid: string = component) => node(3,guid,`Unit ${axis.toUpperCase()}`,
+    port("input",31,"Factor","F",fields)+port("output",32,"Unit vector","V"),axis.toUpperCase());
+
+  it.each([undefined, 0, -2.75, 7])("holds the authored scalar %s on the correct axis", value => {
+    const r=load(radius+sphere+vector(value===undefined?"":tree([value]))+move);
+    expect(obj(r,3)?.kind).toBe("math.make_vec3");
+    expect(obj(r,3)?.params).toEqual({[axis]:{kind:"Float",value:value??1}});
+    expect(wires(r)).toContainEqual([id(3),"vec",id(5),"offset"]);
+    expect(r.warnings).toEqual([]);
+  });
+
+  it.each(["embedded Source", "external Factor port", "external vector component"])
+  ("preserves a live factor from %s, the dormant scalar, and the output wire", layout => {
+    const literal=tree([1]);
+    const r=load(radius+rise+sphere+vector(layout==="embedded Source"?src(2)+literal:literal)+move,
+      layout==="embedded Source"?"":glob(2,layout==="external Factor port"?31:3));
+    expect(wires(r)).toContainEqual([id(2),"value",id(3),axis]);
+    expect(wires(r)).toContainEqual([id(3),"vec",id(5),"offset"]);
+    expect(obj(r,3)?.params).toEqual({[axis]:{kind:"Float",value:1}});
+    expect(r.warnings).toEqual([]);
+  });
+
+  it("keeps an inactive authored factor tree behind a real live scalar", () => {
+    const r=load(rise+vector(src(2)+tree([2,9])));
+    expect(obj(r,3)?.kind).toBe("math.make_vec3");
+    expect(obj(r,3)?.params[axis]).toBeUndefined();
+    expect(wires(r)).toContainEqual([id(2),"value",id(3),axis]);
+    expect(obj(r,3)?.params.gh_factor_persistent).toMatchObject({kind:"String",value:expect.stringContaining("{2;3}")});
+  });
+
+  it("does not fabricate a scalar from multiple active factors or a coincidental foreign display label", () => {
+    const r=load(vector(tree([2,9])));
+    expect(obj(r,3)?.kind).toBe("gh.unmapped");
+    expect(obj(r,3)?.params[axis]).toBeUndefined();
+    expect(obj(r,3)?.params.gh_factor_persistent).toMatchObject({kind:"String",value:expect.stringContaining('"text":"9"')});
+    expect(obj(load(vector(tree([2]),id(1000))),3)?.kind).toBe("gh.unmapped");
+  });
+});
+
 describe("stock Grasshopper Panel authored text", () => {
   it.each([
     ["007","+"],

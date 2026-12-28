@@ -121,7 +121,12 @@ export function createLocalAutosave({readStamp,capture,resources,storage=indexed
     };
     queued=attempt;timer=setTimeout(flush,delay);
   }
-  return {observe,flush,
+  function defer(){
+    if(!queued)return;
+    clearTimeout(timer);
+    timer=setTimeout(flush,delay);
+  }
+  return {observe,flush,defer,
     async read(){try{return stopped?undefined:await storage.read();}catch{return undefined;}},
     dispose(){stopped=true;cancel();},
   };

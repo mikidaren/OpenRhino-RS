@@ -304,7 +304,7 @@ it("tints only the minted curve and restores its resting material when selection
   h.renderer.setExactCurveHighlightV2(h.view,h.lease,{...pick});
   expect(wire.material).toBe(resting);
   h.renderer.setExactCurveHighlightV2(h.view,h.lease,pick);
-  expect(wire.material.color.getHex()).toBe(0x11bde8);
+  expect(wire.material.color.getHex()).toBe(0xffd43b);
   h.renderer.setExactCurveHighlightV2(h.view,h.lease,undefined);
   expect(wire.material).toBe(resting);
   h.renderer.setExactCurveHighlightV2(h.view,h.lease,pick);
@@ -549,10 +549,10 @@ it("mints live marquee curve receipts, highlights multiple curves and rejects st
   }
   h.renderer.setExactCurveHighlightV2(h.view,h.lease,undefined,hits);
   const wires=h.renderer.group.children as THREE.LineSegments<THREE.BufferGeometry,THREE.LineBasicMaterial>[];
-  expect(wires.every(w=>w.material.color.getHex()===0x11bde8)).toBe(true);
+  expect(wires.every(w=>w.material.color.getHex()===0xffd43b)).toBe(true);
   h.renderer.setExactCurveHighlightV2(h.view,h.lease,hits[0]);
-  expect(wires[0].material.color.getHex()).toBe(0x11bde8);
-  expect(wires[1].material.color.getHex()).not.toBe(0x11bde8);
+  expect(wires[0].material.color.getHex()).toBe(0xffd43b);
+  expect(wires[1].material.color.getHex()).not.toBe(0xffd43b);
   expect(run(cross,id=>id==="east").map(c=>c.entityId)).toEqual(["east"]);
   wires[0].visible=false;
   expect(run(cross).map(c=>c.entityId)).toEqual(["west"]);expect(h.renderer.isExactVisibleV2(h.view,"east")).toBe(false);
@@ -1102,5 +1102,42 @@ it("wakes the painted four-pane viewport only for current native curvature",asyn
   await new Promise(resolve=>setTimeout(resolve,0));
   expect(wake).toHaveBeenCalledTimes(1);
   expect(overlay()).toBe(current);
+  render.dispose();
+});
+
+it("reuses native occurrence root, bucket buffers and current leases on visibility and graph updates",()=>{
+  const {render,binding}=v2Setup(),base=binding.view,prototype=base.caches[0]!;
+  const layer={id:"layer",name:"Layer",parent:null,visible:true,locked:false,material:null,
+    color:[37,67,97,0] as const,plot_color:[0,0,0,0] as const,plot_weight_mm:0,expanded:true};
+  const style={name:"Member",mode:"normal" as const,layer:"layer",material:null,material_source:"layer" as const};
+  const instance=(n:number)=>({...style,id:"root-"+n,owner:{kind:"model" as const},definition:"unit",
+    native_transform:[[1,0,0,n*3],[0,1,0,0],[0,0,1,0],[0,0,0,1]] as const,
+    metre_transform:[[1,0,0,n*3],[0,1,0,0],[0,0,1,0],[0,0,0,1]] as const});
+  const graph:NonNullable<KernelReadProjectionV2["documentGraph"]>={status:"ready",metresPerUnit:1,unitSystem:4,sourceOmissions:[],materials:[],groups:[],layers:[layer],
+    definitions:[{id:"unit",name:"Unit",description:"",url:"",url_tag:"",units:0,metres_per_unit:1,custom_unit_name:"",members:["member"]}],
+    instances:Array.from({length:100},(_,i)=>instance(i)),
+    objects:[{...style,id:"member",owner:{kind:"definition",id:"unit"},mode:"definition_member",entityId:prototype.bodyId}],
+    definitionViews:[{objectId:"member",cache:prototype}]};
+  const a={...base,caches:[],documentGraph:graph};
+  render.sync(undefined,a);
+  const root=render.group.getObjectByName("Exact native block instances")!;
+  const findMesh=()=>{let mesh:THREE.InstancedMesh|undefined;root.traverse(o=>{if(o instanceof THREE.InstancedMesh)mesh=o;});return mesh!;};
+  const mesh=findMesh(),attribute=mesh.instanceMatrix,geometry=mesh.geometry;
+  const dispose=vi.fn();geometry.addEventListener("dispose",dispose);
+  const planes=[new THREE.Plane(new THREE.Vector3(1,0,0),1)];
+  render.clip(planes);
+  const b={...a,revision:a.revision+1,documentGraph:{...graph,layers:[{...layer,visible:false}]}};
+  render.sync(undefined,b);
+  expect(root.parent).toBe(render.group);expect(findMesh()).toBe(mesh);expect(mesh.count).toBe(0);
+  const c={...b,revision:b.revision+1,documentGraph:{...graph,definitionViews:[{objectId:"member",cache:structuredClone(prototype)}]}};
+  render.sync(undefined,c);
+  expect(root.parent).toBe(render.group);expect(findMesh()).toBe(mesh);expect(mesh.count).toBe(100);
+  expect(mesh.geometry).toBe(geometry);expect(mesh.instanceMatrix).toBe(attribute);
+  expect((mesh.material as THREE.Material).clippingPlanes).toBe(planes);
+  expect(dispose).not.toHaveBeenCalled();
+  render.clip([]);
+  const rewind={...c,revision:a.revision};
+  render.sync(undefined,rewind);
+  expect(root.parent).toBeNull();expect(dispose).toHaveBeenCalledTimes(1);
   render.dispose();
 });

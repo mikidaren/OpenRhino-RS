@@ -19,6 +19,10 @@ mod k4_native_workflow;
 
 mod kernel_session_host;
 mod kernel_session_v2_host;
+#[cfg(feature = "tomoai")]
+mod tomoai_desktop;
+#[cfg(not(feature = "tomoai"))]
+#[path = "tomoai_desktop_disabled.rs"]
 mod tomoai_desktop;
 pub use kernel_session_v2_host::{
     NativeCadReviewCandidate, NativeCadReviewDxf, NativeCadReviewError, NativeCadReviewFormat,
@@ -701,6 +705,7 @@ pub fn run() {
             tomoai_desktop::tomoai_desktop_discard,
             tomoai_desktop::tomoai_desktop_preview,
             tomoai_desktop::tomoai_desktop_progress_preview,
+            tomoai_desktop::tomoai_desktop_progress_viewport,
             tomoai_desktop::tomoai_desktop_apply,
             export_step,
             export_iges,

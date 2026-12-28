@@ -199,12 +199,13 @@ fn parse_dwg_internal(
     }
     let unpacked = container::unpack_dwg(bytes).map_err(CadError::InvalidDxf)?;
     let classes =
-        sections::parse_classes(unpacked.release, unpacked.maint_version, &unpacked.classes);
+        sections::parse_classes(unpacked.release, unpacked.maint_version, &unpacked.classes, unpacked.codepage);
     let header_info = sections::parse_header(
         unpacked.release,
         unpacked.maint_version,
         &unpacked.header,
         &unpacked.template,
+        unpacked.codepage,
     );
     let (handle_rows, mut handle_warnings) =
         sections::parse_handles(&unpacked.handles, unpacked.objects.len());
@@ -215,6 +216,7 @@ fn parse_dwg_internal(
         &handle_rows,
         &unpacked.objects,
         collect_source_curves,
+        unpacked.codepage,
     );
 
     let mut bounds = CadBounds::default();
