@@ -471,6 +471,39 @@ pub(super) fn edit_surface(
         }
         _ => return Err(invalid("Choose a surface control edit.")),
     }
+    finish_surface_control_edit(body, face, original, s)
+}
+
+pub(super) fn set_surface_control_coordinates(
+    body: &BrepBodyV2,
+    face: &FaceId,
+    indices: &[usize],
+    project: impl Fn(Vec3) -> Vec3,
+) -> R<BrepBodyV2> {
+    if indices.is_empty() ||
+        !matches!(body.faces.first().map(|f| &f.surface), Some(Surface3D::NurbsSurface { .. }))
+    {
+        return Err(invalid("Select authored NURBS surface poles."));
+    }
+    let original = wave5_local_surface(body)?;
+    let mut edited = original.clone();
+    let chart = body.placement.frame();
+    for &index in indices {
+        let source = original.control_points.get(index)
+            .ok_or_else(|| invalid("Choose a current authored surface pole."))?;
+        let world = body.placement.world_point(source.pos).map_err(|e| invalid(e.to_string()))?;
+        let delta = project(world) - world;
+        // Map the displacement, not the whole position, into the stored local net.
+        edited.control_points[index].pos = source.pos + Vec3::new(
+            delta.dot(chart.x_axis), delta.dot(chart.y_axis), delta.dot(chart.normal),
+        );
+    }
+    finish_surface_control_edit(body, face, original, edited)
+}
+
+fn finish_surface_control_edit(
+    body: &BrepBodyV2, face: &FaceId, original: NurbsSurface, s: NurbsSurface,
+) -> R<BrepBodyV2> {
     if s == original { return Ok(body.clone()); }
     // Validate finite rational geometry before passing it to the sheet builder.
     let s = NurbsSurface::new(

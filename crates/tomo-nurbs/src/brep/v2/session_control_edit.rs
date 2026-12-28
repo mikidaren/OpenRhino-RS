@@ -5,7 +5,7 @@ use crate::brep::v2::{
     control_edit_types::{ControlEditActionV2, ControlEditV2, ControlPointEditV2},
     native_cage_edit::{cage_curve, cage_surface},
     native_curve_controls::edit_curve,
-    native_surface_controls::edit_surface,
+    native_surface_controls::{edit_surface, set_surface_control_coordinates},
 };
 use super::session_batch_curve::{transform_batch_point, SetPtProjection};
 use super::session_batch_types::BatchTransformV2;
@@ -52,8 +52,10 @@ impl KernelSessionV2 {
                     let action = ControlEditActionV2::Move { points, edit_points: false };
                     KernelEntityV2::Curve { id: id.clone(), curve: edit_curve(curve, &action)? }
                 }
-                (_, _, ControlEditActionV2::SetCoordinates { .. }) => {
-                    return Err(invalid_control("SetPt needs a standalone point or selected authored curve poles."));
+                (entity, _, ControlEditActionV2::SetCoordinates { .. })
+                    if !matches!(entity, KernelEntityV2::Body { .. }) =>
+                {
+                    return Err(invalid_control("SetPt needs a standalone point or selected authored NURBS poles."));
                 }
                 (KernelEntityV2::Curve { curve, .. }, None, ControlEditActionV2::Cage {
                     bounds_min, bounds_max, counts, offsets,
@@ -70,6 +72,10 @@ impl KernelSessionV2 {
                     let face = face.or_else(|| (body.faces.len()==1).then(|| &body.faces[0].id))
                         .ok_or_else(|| invalid_control("Select the editable native surface face."))?;
                     let edited = match action {
+                        ControlEditActionV2::SetCoordinates { indices, axes, world_point, frame } => {
+                            let project = SetPtProjection::new(*axes, *world_point, frame.unwrap_or_else(Plane::xy))?;
+                            set_surface_control_coordinates(body, face, indices, |p| project.point(p))?
+                        }
                         ControlEditActionV2::Cage { bounds_min, bounds_max, counts, offsets } =>
                             cage_surface(body, face, *bounds_min, *bounds_max, *counts, offsets)?,
                         _ => edit_surface(body, face, action)?,
