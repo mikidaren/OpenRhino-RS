@@ -238,9 +238,7 @@ impl KernelSessionV2 {
                 let Surface3D::NurbsSurface { surface: s } = &face.surface else {
                     continue;
                 };
-                let Ok(rings) = trim::loops(body, face) else {
-                    continue;
-                };
+
                 let (p, q) = if project {
                     let Some(pair) = project_z(s, a, b, T) else {
                         continue;
@@ -253,7 +251,10 @@ impl KernelSessionV2 {
                     };
                     (uv(a), uv(b))
                 };
-                let spans = trim::spans(&rings, p, q);
+                let Ok(spans) = crate::brep::v2::sweep_extrude::chart_spans(body, face, p, q)
+                else {
+                    continue;
+                };
                 if spans.is_empty() {
                     continue;
                 }
@@ -264,7 +265,7 @@ impl KernelSessionV2 {
                     )
                 };
                 let distance = eval(p).distance(a) + eval(q).distance(b);
-                candidates.push((distance, key, body, face, s, rings, spans));
+                candidates.push((distance, key, body, face, s, spans));
             }
         }
         candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -273,8 +274,9 @@ impl KernelSessionV2 {
         };
         let mut created = vec![];
         let mut records = vec![];
+        let mut sources = BTreeMap::new();
         let mut seen = vec![];
-        for (distance, key, body, f, s, rings, spans) in &candidates {
+        for (distance, key, body, f, s, spans) in &candidates {
             if distance - score > T {
                 break;
             }
@@ -288,26 +290,22 @@ impl KernelSessionV2 {
                     EntityIdV2(format!("{}:{}", id.0, created.len()))
                 };
                 if split {
+                    let rings = trim::loops(body, f)?;
                     if body.faces.len() != 1 || rings.len() != 1 || spans.len() != 1 {
                         return Err(bad("Split across one open sheet per region."));
                     }
                     let [left, right] = trim::pieces(&rings[0], p, q)?;
-                    let part =
-                        trim::sheet(body.id.clone(), body.placement, s, &left, f.orientation)?;
+                    let part = trim::sheet(body.id.clone(), body.placement, s, &left, f)?;
                     crate::brep::v2::validate::validate(&part, T)?;
+                    self.check_new_topology(body, &part)?;
+                    sources.insert(next.clone(), (*key).clone());
                     records.push(RecordDelta {
                         id: (*key).clone(),
                         before: Some(self.entities[*key].clone()),
                         after: Some(Arc::new(KernelEntityV2::Body { body: part })),
                     });
                     created.push(KernelEntityV2::Body {
-                        body: trim::sheet(
-                            BodyId(next.0),
-                            body.placement,
-                            s,
-                            &right,
-                            f.orientation,
-                        )?,
+                        body: trim::sheet(BodyId(next.0), body.placement, s, &right, f)?,
                     });
                 } else {
                     if seen.contains(&(p, q)) {
@@ -322,7 +320,6 @@ impl KernelSessionV2 {
                             .map_err(BrepV2Error::from)?
                     }
                     let curve = Curve3D::NurbsCurve { curve };
-                    checked_import_curve(&curve)?;
                     created.push(KernelEntityV2::Curve { id: next, curve });
                 }
             }
@@ -330,7 +327,7 @@ impl KernelSessionV2 {
         let mut edit = self.prepare_entity_batch(created.into_iter())?;
         edit.records.extend(records);
         if let Some(binding) = binding {
-            binding.apply(self, &mut edit, &BTreeMap::new())?
+            binding.apply_with_sources(self, &mut edit, &BTreeMap::new(), &sources)?
         }
         Ok(Some(edit))
     }
@@ -1154,6 +1151,39 @@ mod tests {
             KernelSessionV2::import_checkpoint_json("cold", &s.export_checkpoint_json().unwrap())
                 .unwrap();
         assert_eq!(cold.entities().count(), 4);
+        s.execute(KernelCommandV2::SuperLineTrace {
+            id: EntityIdV2("skylight".into()),
+            start: Vec3::new(-1., 2., 12.),
+            end: Vec3::new(11., 2., 12.),
+            project: true,
+            layer: None,
+            object_id: None,
+        })
+        .unwrap();
+        assert_eq!(s.entities().count(), 6);
+        let mut lengths = vec![];
+        for (_, e) in s.entities() {
+            if let KernelEntityV2::Curve {
+                curve: Curve3D::NurbsCurve { curve },
+                ..
+            } = e
+            {
+                lengths.push(curve.evaluate(1.).x - curve.evaluate(0.).x)
+            }
+        }
+        lengths.sort_by(f64::total_cmp);
+        assert!((lengths[0] - 2.).abs() < T && (lengths[1] - 8.).abs() < T);
+        let checkpoint = s.export_checkpoint_json().unwrap();
+        assert!(s
+            .execute(KernelCommandV2::SuperLineSplit {
+                id: EntityIdV2("short".into()),
+                start: Vec3::new(1., 1., 12.),
+                end: Vec3::new(3., 2., 12.),
+                layer: None,
+                object_id: None
+            })
+            .is_err());
+        assert_eq!(checkpoint, s.export_checkpoint_json().unwrap());
     }
     #[test]
     fn surface_trace_project_and_pull() {

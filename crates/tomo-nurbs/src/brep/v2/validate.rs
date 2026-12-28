@@ -571,7 +571,11 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
             reason: "expected a finite positive length".into(),
         });
     }
-    if super::surface_trim::candidate(b){let a=Links::build(b)?;topo_invariants(b,&a)?;return super::surface_trim::verify(b,t)}
+    if super::surface_trim::candidate(b) {
+        let links = Links::build(b)?;
+        topo_invariants(b, &links)?;
+        return super::surface_trim::verify(b, t);
+    }
     if super::extra_primitives::candidate(b) {
         return super::extra_primitives::certificate(b);
     }

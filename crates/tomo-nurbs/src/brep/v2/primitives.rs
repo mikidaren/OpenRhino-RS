@@ -170,7 +170,14 @@ impl Builder {
             )],
         );
     }
-    pub(super) fn finish_sheet(mut self)->BrepBodyV2{self.body.shells.push(Shell{id:ShellId("s0".into()),kind:ShellKind::Open,faces:vec![self.body.faces[0].id.clone()]});self.body}
+    pub(super) fn finish_sheet(mut self) -> BrepBodyV2 {
+        self.body.shells.push(Shell {
+            id: ShellId("s0".into()),
+            kind: ShellKind::Open,
+            faces: vec![self.body.faces[0].id.clone()],
+        });
+        self.body
+    }
     pub(super) fn finish(mut self) -> Result<BrepBodyV2> {
         for (e, pair) in self.uses.iter().enumerate() {
             let cs = &mut self.body.coedges;

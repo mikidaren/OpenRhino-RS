@@ -63,6 +63,15 @@ impl Binding {
         edit: &mut EntityEdit,
         children: &BTreeMap<(EntityIdV2, String), Vec<String>>,
     ) -> Result<()> {
+        self.apply_with_sources(session, edit, children, &BTreeMap::new())
+    }
+    pub fn apply_with_sources(
+        self,
+        session: &KernelSessionV2,
+        edit: &mut EntityEdit,
+        children: &BTreeMap<(EntityIdV2, String), Vec<String>>,
+        sources: &BTreeMap<EntityIdV2, EntityIdV2>,
+    ) -> Result<()> {
         let old = session.document.as_ref().unwrap();
         let mut graph = old.graph().clone();
         let mut live: BTreeSet<_> = session.entities.keys().cloned().collect();
@@ -87,6 +96,29 @@ impl Binding {
                     id = Id(format!("{}-{:012x}", base, n ^ next));
                 }
                 next += 1;
+                let geometry = Geometry::SessionEntity { id: r.id.clone() };
+                if let Some(parent) = sources.get(&r.id) {
+                    // A split keeps both sheets on the source layer, including
+                    // its object finish and overrides on the retained face ID.
+                    let source = old.graph().objects.iter().find(|row|
+                        matches!(&row.geometry, Geometry::SessionEntity {id} if id == parent)
+                    ).ok_or_else(|| bad("Missing source sheet binding."))?;
+                    for material in &mut graph.materials {
+                        let inherited: Vec<_> = material
+                            .face_bindings
+                            .iter()
+                            .filter(|(obj, _)| obj == &source.id)
+                            .map(|(_, face)| (id.clone(), face.clone()))
+                            .collect();
+                        material.face_bindings.extend(inherited);
+                    }
+                    graph.objects.push(DocumentObjectV2 {
+                        id,
+                        geometry,
+                        ..source.clone()
+                    });
+                    continue;
+                }
                 graph.objects.push(DocumentObjectV2 {
                     id,
                     name: String::new(),
@@ -95,7 +127,7 @@ impl Binding {
                     layer: self.layer.clone(),
                     material: None,
                     material_source: DocumentMaterialSourceV2::Layer,
-                    geometry: Geometry::SessionEntity { id: r.id.clone() },
+                    geometry,
                 });
             }
         }
@@ -131,7 +163,8 @@ impl Binding {
         edit.document_mutation = true;
         // Material inheritance needs full command replay. Ordinary row-only
         // changes still use the standard batch validator.
-        edit.document_batch = old.graph().materials == edit.document.as_ref().unwrap().graph().materials;
+        edit.document_batch =
+            old.graph().materials == edit.document.as_ref().unwrap().graph().materials;
         Ok(())
     }
 }

@@ -66,56 +66,6 @@ pub fn clip(r: &[P], a: P, b: P) -> Vec<P> {
     }
     out
 }
-fn inside(r: &[P], p: P) -> bool {
-    let mut odd = false;
-    for (x, y) in sides(r) {
-        let d = sub(y, x);
-        let q = sub(p, x);
-        if cross(d, q).abs() <= 1e-12
-            && (0..2).all(|i| p[i] >= x[i].min(y[i]) - 1e-12 && p[i] <= x[i].max(y[i]) + 1e-12)
-        {
-            return true;
-        }
-        if (x[1] > p[1]) != (y[1] > p[1]) && (cross(d, q) > 0.) == (y[1] > x[1]) {
-            odd = !odd;
-        }
-    }
-    odd
-}
-pub fn spans(rings: &[Vec<P>], a: P, b: P) -> Vec<(P, P)> {
-    if near(a, b) {
-        return vec![];
-    }
-    let mut cuts = vec![(0., a), (1., b)];
-    let d = sub(b, a);
-    for ring in rings {
-        for (x, y) in sides(ring) {
-            let e = sub(y, x);
-            let det = cross(d, e);
-            if det == 0. {
-                continue;
-            }
-            let u = cross(sub(x, a), d) / det;
-            let t = cross(sub(x, a), e) / det;
-            if (-1e-12..=1. + 1e-12).contains(&u) && (-1e-12..=1. + 1e-12).contains(&t) {
-                cuts.push((t.clamp(0., 1.), interp(x, y, u.clamp(0., 1.))))
-            }
-        }
-    }
-    cuts.sort_by(|x, y| x.0.total_cmp(&y.0));
-    let mut out = vec![];
-    for w in cuts.windows(2) {
-        let (x, y) = (w[0].1, w[1].1);
-        if near(x, y) {
-            continue;
-        }
-        let mid = interp(x, y, 0.5);
-        if inside(&rings[0], mid) && !rings[1..].iter().any(|r| inside(r, mid)) {
-            out.push((x, y))
-        }
-    }
-    out
-}
 fn convex(r: &[P]) -> bool {
     r.len() >= 3
         && sides(r).all(|(x, y)| {
@@ -143,7 +93,7 @@ pub fn sheet(
     placement: RigidPlacement,
     s: &NurbsSurface,
     r: &[P],
-    sense: Orientation,
+    face: &Face,
 ) -> R<BrepBodyV2> {
     if !convex(r) {
         return Err(invalid());
@@ -177,10 +127,13 @@ pub fn sheet(
             u: range(s.domain_u()),
             v: range(s.domain_v()),
         },
-        sense,
+        face.orientation,
         edges,
     );
-    Ok(b.finish_sheet())
+    let mut part = b.finish_sheet();
+    part.faces[0].id = face.id.clone();
+    part.shells[0].faces[0] = face.id.clone();
+    Ok(part)
 }
 pub fn candidate(b: &BrepBodyV2) -> bool {
     let [f] = b.faces.as_slice() else {
@@ -190,7 +143,17 @@ pub fn candidate(b: &BrepBodyV2) -> bool {
         return false;
     };
     let (u, v) = (f.domain.u, f.domain.v);
-    matches!(b.shells.as_slice(),[shell] if shell.kind==ShellKind::Open)&&matches!(b.faces.as_slice(),[f] if matches!(f.surface,Surface3D::NurbsSurface{..})&&f.inner_loops.is_empty()&&f.outer_loop.is_some())&&b.edges.len()>=3&&b.edges.iter().all(|e|matches!(&e.curve,Curve3D::NurbsCurve{curve} if curve.degree==s.degree_u+s.degree_v))&&b.coedges.iter().all(|c|matches!(c.pcurve,PCurve2D::Line{..}))&&b.coedges.iter().any(|c|matches!(c.pcurve,PCurve2D::Line{start:x,end:y,..} if !(x[0]==y[0]&&(x[0]==u.min||x[0]==u.max)||x[1]==y[1]&&(x[1]==v.min||x[1]==v.max))))
+    matches!(b.shells.as_slice(), [shell] if shell.kind == ShellKind::Open)
+        && f.inner_loops.is_empty() && f.outer_loop.is_some()
+        && b.edges.len()>=3
+        && b.edges.iter().all(|e|matches!(&e.curve,Curve3D::NurbsCurve{curve} if Some(curve.degree)==s.degree_u.checked_add(s.degree_v)))
+        && b.coedges.iter().all(|c|matches!(c.pcurve,PCurve2D::Line{..}))
+        && b.coedges.iter().any(|c|{
+            let PCurve2D::Line{start:x,end:y,..}=c.pcurve else{return false};
+            let on_u=x[0]==y[0]&&(x[0]==u.min||x[0]==u.max);
+            let on_v=x[1]==y[1]&&(x[1]==v.min||x[1]==v.max);
+            !on_u&&!on_v
+        })
 }
 pub fn verify(b: &BrepBodyV2, t: f64) -> R<()> {
     let f = &b.faces[0];
@@ -218,7 +181,7 @@ pub fn verify(b: &BrepBodyV2, t: f64) -> R<()> {
     }
     let p = s.evaluate(r[0][0], r[0][1]);
     surface_trace::project_z(s, p, p, t).ok_or_else(invalid)?;
-    let proof = sheet(b.id.clone(), b.placement, s, r, f.orientation)?;
+    let proof = sheet(b.id.clone(), b.placement, s, r, f)?;
     if proof != *b {
         return Err(invalid());
     }
