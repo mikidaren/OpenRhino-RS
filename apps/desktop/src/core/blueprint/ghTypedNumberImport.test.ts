@@ -53,11 +53,12 @@ describe("real typed stock GH_Number literals", () => {
     expect(r.warnings).toEqual([]);
   });
 
-  it("edits complete native lists even when the original consumers still need list matching, without dropping their wires", () => {
+  it("feeds the intact editable native lists to Construct Point’s matched input ports", () => {
     expect(node(proof,2)).toMatchObject({kind:"input.float_list",params:{values:{kind:"FloatList",value:[-2,4,4,0,-2]}}});
     expect(node(proof,3)).toMatchObject({kind:"input.float_list",params:{values:{kind:"FloatList",value:[0,0,2,3,1]}}});
     expect(routes(proof)).toEqual(expect.arrayContaining([[id(2),"values",id(9),"x"],[id(3),"values",id(9),"y"]]));
-    expect(proof.warnings.some(w=>w.includes(id(2))&&w.includes("cannot consume the authored list"))).toBe(true);
+    expect(node(proof,9)?.kind).toBe("math.make_vec3");
+    expect(proof.warnings.some(w=>w.includes(id(2))&&w.includes("cannot consume the authored list"))).toBe(false);
   });
 
   it("keeps a genuinely empty authored binary branch as an empty editable list", () => {

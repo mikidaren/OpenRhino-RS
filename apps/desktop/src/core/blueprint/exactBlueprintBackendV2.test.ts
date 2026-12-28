@@ -206,3 +206,44 @@ it("rejects a partial response that silently drops a requested output",async()=>
   expect(result.diagnostics).toEqual([{severity:"error",
     message:"Exact Blueprint response did not account for all outputs."}]);
 });
+
+it("publishes one selectable Sphere pin with stable member IDs even when the request token order shifts",async()=>{
+  const source:BlueprintGraph={...graph,nodes:[
+    {id:"box",kind:"solid.box",position:[0,0],params:{}},
+    {id:"sphere",kind:"solid.sphere",position:[100,0],params:{}},
+  ],wires:[]};
+  const evaluate=createExactBlueprintEvaluatorV2({
+    catalog:async()=>JSON.stringify({"solid.box":["geometry"],"solid.sphere":["geometry"]}),
+    evaluate:async raw=>{
+      const {outputs}=JSON.parse(raw) as Request;
+      const pin=outputs.find(o=>o.node==="sphere")!;
+      const members=[pin.body+":item:0",pin.body+":item:1"];
+      return JSON.stringify({ok:true,groups:[{body:pin.body,members}],views:[
+        ...members.map(entityId=>({entityId,display:displayDisplay()})),
+        ...outputs.filter(o=>o.node==="box").map(o=>({entityId:o.body,display:displayDisplay()})),
+      ]});
+    },
+  });
+  const original=await evaluate(source);
+  expect(original.exactBlueprint?.pins).toEqual([
+    {node:"box",port:"geometry",status:"ready"},
+    {node:"sphere",port:"geometry",status:"ready",memberCount:2},
+  ]);
+  const onlyList=await evaluate({...source,nodes:[source.nodes[1]]});
+  expect(onlyList.meshes.map(mesh=>mesh.id)).toEqual(original.meshes.slice(1).map(mesh=>mesh.id));
+  expect(onlyList.exactBlueprint?.visuals?.map(row=>[row.node,row.port])).toEqual([["sphere","geometry"],["sphere","geometry"]]);
+});
+
+it("treats an empty native branch as complete without creating geometry or a Bake request",async()=>{
+  const graph:BlueprintGraph={version:"1",name:"Empty match",description:"",
+    nodes:[{id:"sphere",kind:"solid.sphere",position:[0,0],params:{}}],wires:[]};
+  const preview=createExactBlueprintEvaluatorV2({catalog:async()=>JSON.stringify({"solid.sphere":["geometry"]}),
+    evaluate:async raw=>JSON.stringify({ok:true,views:[],groups:[{body:JSON.parse(raw).outputs[0].body,members:[]}]})});
+  const result=await preview(graph);
+  expect(result).toMatchObject({meshes:[],diagnostics:[],exactBlueprint:{complete:true,pins:[]}});
+  const publication={...result.exactBlueprint!,graph,evaluationRevision:1};
+  const mint=vi.fn(()=> "unused");
+  expect(prepareExactBlueprintBakeV2(publication,publication,{kind:"all"},{documentId:"drawing",revision:0},mint))
+    .toEqual({kind:"rejected",reason:"empty"});
+  expect(mint).not.toHaveBeenCalled();
+});

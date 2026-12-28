@@ -57,3 +57,25 @@ it("validates the whole selection before mint or dispatch",()=>{
   expect(mint).not.toHaveBeenCalled();
   expect(bake(receipt,receipt,{kind:"all"},lease,mint)).toEqual({kind:"rejected",reason:"invalidBodyId"});
 });
+
+it("selects the original list port but assigns one fresh body and authored object ID per ordinal",()=>{
+  const group:PublishedExactBlueprintV2<Graph>={...receipt,pins:[
+    {node:"sphere",port:"geometry",status:"ready",memberCount:3},
+    {node:"box",port:"geometry",status:"ready"},
+  ]};
+  const mint=(node:string,port:string,i?:number)=>[node,port,i].join("/");
+  let object=0;
+  expect(bake(group,group,{kind:"node",node:"sphere"},lease,mint,{id:"walls",mintObject:()=>String(++object)}))
+    .toEqual({kind:"ready",lease,request:{
+      graph,outputs:[0,1,2].map(item=>({node:"sphere",port:"geometry",item,body:"sphere/geometry/"+item})),
+      layer:{id:"walls",objects:["1","2","3"]},
+    }});
+  const single={...group,pins:[{node:"sphere",port:"geometry",status:"ready" as const,memberCount:1}]};
+  expect(bake(single,single,{kind:"all"},lease,mint)).toMatchObject({kind:"ready",request:{
+    outputs:[{node:"sphere",port:"geometry",item:0,body:"sphere/geometry/0"}],
+  }});
+  const big={...group,pins:[{node:"sphere",port:"geometry",status:"ready" as const,memberCount:256},group.pins[1]]};
+  const guarded=vi.fn(mint);
+  expect(bake(big,big,{kind:"all"},lease,guarded)).toEqual({kind:"rejected",reason:"limit"});
+  expect(guarded).not.toHaveBeenCalled();
+});

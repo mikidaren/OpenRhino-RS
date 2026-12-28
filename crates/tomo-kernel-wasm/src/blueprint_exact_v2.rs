@@ -2,8 +2,8 @@
 use serde::Deserialize;
 use tomo_blueprint::{
     evaluator::brep_v2_bridge::{
-        bake_exact_ports, evaluate_exact_batch, evaluate_exact_preview_batch, ExactOutputPin,
-        ExactPreviewBatch,
+        bake_exact_ports, evaluate_exact_bake_pins, evaluate_exact_batch, evaluate_exact_preview_batch,
+        ExactBakePin, ExactOutputPin, ExactPreviewBatch,
     },
     BlueprintGraph,
 };
@@ -22,6 +22,7 @@ struct Output {
     node: String,
     port: String,
     body: BodyId,
+    item: Option<usize>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -58,16 +59,25 @@ fn decode(raw: &str) -> Result<Input, String> {
 }
 pub(crate) fn prepare_exact_blueprint_preview(raw: &str) -> Result<ExactPreviewBatch, String> {
     let Input { graph, outputs, .. } = decode(raw)?;
+    if outputs.iter().any(|pin| pin.item.is_some()) {
+        return Err("Select a Blueprint port, not an authored item, for preview.".into());
+    }
     let pins: Vec<_> = outputs
         .into_iter()
-        .map(|Output { node, port, body }| ExactOutputPin { node, port, body })
+        .map(|Output { node, port, body, .. }| ExactOutputPin { node, port, body })
         .collect();
     evaluate_exact_preview_batch(&graph, &pins).map_err(|e| e.to_string())
 }
 fn evaluate_outputs(graph: &BlueprintGraph, outputs: Vec<Output>) -> Result<Vec<BrepBodyV2>, String> {
+    if outputs.iter().any(|pin| pin.item.is_some()) {
+        let pins: Vec<_> = outputs.iter().map(|o| ExactBakePin {
+            node: &o.node, port: &o.port, body: &o.body, item: o.item,
+        }).collect();
+        return evaluate_exact_bake_pins(graph, &pins).map_err(|e| e.to_string());
+    }
     let pins: Vec<_> = outputs
         .into_iter()
-        .map(|Output { node, port, body }| ExactOutputPin { node, port, body })
+        .map(|Output { node, port, body, .. }| ExactOutputPin { node, port, body })
         .collect();
     evaluate_exact_batch(graph, &pins).map_err(|e| e.to_string())
 }
@@ -84,6 +94,10 @@ pub(crate) fn bake_exact_blueprint(
         let bodies = evaluate_outputs(&graph, outputs)?;
         return session.import_bodies_on_layer_at(expected, id, objects.into_iter().zip(bodies).collect())
             .map_err(|e| e.to_string());
+    }
+    if outputs.iter().any(|pin| pin.item.is_some()) {
+        let bodies = evaluate_outputs(&graph, outputs)?;
+        return session.import_bodies_atomic_at(expected, bodies).map_err(|e| e.to_string());
     }
     // Re-evaluate this explicit graph/pin snapshot once; never accept prepared
     // solids from an untrusted client or from the display projection.

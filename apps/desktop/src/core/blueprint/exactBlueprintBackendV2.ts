@@ -67,7 +67,8 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
         return checked.ok ? blank(start,[],true) : blank(start,[{severity:"error",message:checked.error.message}]);
       }
       const graphSnapshot=JSON.stringify(request.graph);
-      const views:Array<Readonly<{node:string;port:string;display:KernelRenderCacheV2}>>=[];
+      const views:Array<Readonly<{node:string;port:string;item?:number;display:KernelRenderCacheV2}>>=[];
+      const readyPins:Array<Readonly<{node:string;port:string;status:"ready";memberCount?:number}>>=[];
       const diagnostics:EvaluationResult["diagnostics"]=[];
       const failedPins:Array<Readonly<{node:string;port:string;status:"failed"}>>=[];
       let positions=0;
@@ -82,19 +83,19 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
             return blank(start,[{severity:"error",message:"Exact Blueprint preview exceeds its display budget."}]);
           views.push(row);
         }
+        for(const pin of result.value.ready)readyPins.push({...pin,status:"ready"});
         for(const d of result.value.diagnostics){
           diagnostics.push({node_id:d.node,severity:"error",message:d.message});
           failedPins.push({node:d.node,port:d.port,status:"failed"});
         }
       }
-      const meshes=views.map(row=>({...previewMesh(row.display),id:`gh-preview::${row.node}::${row.display.bodyId}`}));
+      const meshes=views.map(row=>({...previewMesh(row.display),id: row.item===undefined
+        ? `gh-preview::${row.node}::${row.display.bodyId}`
+        : `gh-preview::${row.node}::${row.port}::item:${row.item}` }));
       if(meshes.some(m=>m.positions.some(p=>!p.every(Number.isFinite))||m.edges.some(p=>!p.every(Number.isFinite))))
         return blank(start,[{severity:"error",message:"Blueprint world preview is not representable."}]);
       return {...blank(start,diagnostics,true),meshes,exactBlueprint:{complete:true,
-        pins:[
-          ...views.map(row=>({node:row.node,port:row.port,status:"ready" as const})),
-          ...failedPins,
-        ],
+        pins:[...readyPins,...failedPins],
         visuals:views.map((row,index)=>({entityId:meshes[index].id,node:row.node,port:row.port})),
       }};
     }catch(error){

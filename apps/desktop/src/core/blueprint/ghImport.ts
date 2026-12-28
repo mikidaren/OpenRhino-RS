@@ -3355,7 +3355,11 @@ function buildGraphFromRoot(
     wire.from_pin = port;
     const target = specByKind.get(kindByNodeId.get(wire.to_node) ?? "");
     const pin = target?.inputs.find(pin => pin.id === wire.to_pin);
-    if (port === "values" && pin && pin.pin_type !== "FloatList") {
+    const matchedNumericItem = pin && (
+      target?.kind === "math.make_vec3" && ["x", "y", "z"].includes(pin.id) ||
+      target?.kind === "solid.sphere" && pin.id === "radius"
+    );
+    if (port === "values" && pin && pin.pin_type !== "FloatList" && !matchedNumericItem) {
       warnings.push(`Preserved Grasshopper Number List wire ${wire.from_node}.values -> ${wire.to_node}.${wire.to_pin}: this ${pin.pin_type} input cannot consume the authored list.`);
     }
   }
