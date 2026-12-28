@@ -77,11 +77,15 @@ export type PinType =
   | "Curve"
   | "Geometry"
   | "FloatList"
+  | "Interval"
   | "CurveList"
   | "GeometryList"
   | "Vec3List";
 
 export type PinDirection = "Input" | "Output";
+
+/** Oriented numeric domain; start and end are never sorted. */
+export type BlueprintInterval = { start: number; end: number };
 
 export type PinValue =
   | { kind: "Exec" }
@@ -94,6 +98,7 @@ export type PinValue =
   | { kind: "Curve"; value: CurveData }
   | { kind: "Geometry"; value: TriMeshData }
   | { kind: "FloatList"; value: number[] }
+  | { kind: "Interval"; value: BlueprintInterval }
   | { kind: "CurveList"; value: CurveData[] }
   | { kind: "GeometryList"; value: TriMeshData[] }
   | { kind: "Vec3List"; value: Vec3[] };

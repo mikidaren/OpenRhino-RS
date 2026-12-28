@@ -141,6 +141,7 @@ const PIN_COLORS: Record<PinType, string> = {
   String: "#e066c4",
   Vec3: "#f0c438",
   Plane: "#8c7ae6",
+  Interval: "#e0a558",
   Curve: "#3dc1f5",
   Geometry: "#ff8c38",
   FloatList: "#b388ff",
@@ -541,6 +542,11 @@ function hasSliderBody(node: NodeInstance): boolean {
   return node.kind === "input.float_slider" || node.kind === "input.int_slider";
 }
 
+function intervalInput(node: NodeInstance, pin: PinDef) {
+  const value = node.params[pin.id] ?? pin.default_value;
+  return value?.kind === "Interval" ? value.value : undefined;
+}
+
 function inputRowHeight(node: NodeInstance, pin: PinDef, connected: boolean): number {
   if (connected) return ROW_LINE_H;
   switch (pin.pin_type) {
@@ -550,6 +556,8 @@ function inputRowHeight(node: NodeInstance, pin: PinDef, connected: boolean): nu
       return ROW_LINE_H + 32;
     case "String":
       return 50;
+    case "Interval":
+      return ROW_LINE_H + (intervalInput(node, pin) ? 2 * AXIS_ROW_H + 10 : 0);
     /* X / Y / Z: pin row + control margin/padding + three compact axis rows. */
     case "Vec3":
       return ROW_LINE_H + 2 + 3 + 3 * AXIS_ROW_H + 2 * 3 + 1;
@@ -562,7 +570,8 @@ function inputRowHeight(node: NodeInstance, pin: PinDef, connected: boolean): nu
 
 function hasInlineControl(node: NodeInstance, pin: PinDef, connected: boolean): boolean {
   if (connected) return false;
-  return ["Float", "Int", "Bool", "String", "Vec3"].includes(pin.pin_type);
+  return pin.pin_type === "Interval" ? !!intervalInput(node, pin)
+    : ["Float", "Int", "Bool", "String", "Vec3"].includes(pin.pin_type);
 }
 
 function nodeHeight(
@@ -2663,6 +2672,23 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               onKeyDown={(e) => e.stopPropagation()}
               aria-label={pin.name}
             />
+          </div>
+        );
+      }
+      case "Interval": {
+        const interval = intervalInput(node, pin);
+        if (!interval) return null;
+        return (
+          <div className="bp-control bp-control--vec3" onPointerDown={stop}>
+            {(["start", "end"] as const).map((key) => {
+              const label = language === "zh-CN" ? (key === "start" ? "起点" : "终点") : key;
+              return <div className="bp-vec-axis" key={key}>
+                <span>{label}</span>
+                <NumericDraftInput literal value={interval[key]} className="bp-vec-input"
+                  ariaLabel={`${pin.name} ${label}`} onCommit={(value) =>
+                    updateNodeParam(node.id, pin.id, { kind: "Interval", value: { ...interval, [key]: value } })} />
+              </div>;
+            })}
           </div>
         );
       }

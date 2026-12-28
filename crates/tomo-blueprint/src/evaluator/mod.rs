@@ -6,6 +6,7 @@
 mod brep_output;
 mod execution_flow;
 mod curves;
+mod domain;
 mod lists;
 mod math;
 mod nurbs_subd;
@@ -224,6 +225,7 @@ fn default_for_pin_type(pin_type: PinType) -> PinValue {
         PinType::Geometry => PinValue::Geometry(empty_mesh()),
         PinType::FloatList => PinValue::FloatList(Vec::new()),
         PinType::Vec3List => PinValue::Vec3List(Vec::new()),
+        PinType::Interval => PinValue::Interval(crate::Interval::UNIT),
         PinType::CurveList => PinValue::CurveList(Vec::new()),
         PinType::GeometryList => PinValue::GeometryList(Vec::new()),
         PinType::NurbsCurve => PinValue::NurbsCurve(empty_nurbs_curve()),
@@ -515,6 +517,9 @@ impl<'a> Evaluator<'a> {
     fn compute_node(&mut self, node: &NodeInstance, spec: &NodeSpec) -> Vec<(String, PinValue)> {
         if let Some(outputs) = self.compute_rhino_v9_node(node) { return outputs; }
         if let Some(outputs) = self.compute_brep_transform_node(node) {
+            return outputs;
+        }
+        if let Some(outputs) = self.compute_domain_node(node) {
             return outputs;
         }
         if let Some(outputs) = self.compute_math_node(node) {

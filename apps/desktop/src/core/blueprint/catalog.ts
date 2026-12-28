@@ -146,6 +146,17 @@ export function buildCatalog(): NodeSpec[] {
       [outp("plane", "Plane")],
     ),
     spec(
+      "math.construct_domain", "Construct Domain", "Math", true,
+      "Creates an oriented domain without sorting its endpoints.",
+      [inp("start", "Float", fv(0)), inp("end", "Float", fv(1))],
+      [outp("domain", "Interval")],
+    ),
+    spec(
+      "math.deconstruct_domain", "Deconstruct Domain", "Math", true,
+      "Reads the start and end of an oriented domain.",
+      [inp("domain", "Interval")], [outp("start", "Float"), outp("end", "Float")],
+    ),
+    spec(
       "math.add", "Add", "Math", true, "Pure node: a + b.",
       [inp("a", "Float", fv(0)), inp("b", "Float", fv(0))], [outp("result", "Float", fv(0))],
     ),
@@ -1291,6 +1302,12 @@ export function buildCatalog(): NodeSpec[] {
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
     /* ---- List ---- */
+    spec(
+      "list.domain_range", "Range from Domain", "List", true,
+      "Divides an oriented domain into Steps equal segments, retaining both endpoints.",
+      [inp("domain", "Interval", { kind: "Interval", value: { start: 0, end: 1 } }), inp("steps", "Int", iv(10))],
+      [outp("values", "FloatList", { kind: "FloatList", value: [] })],
+    ),
     spec(
       "list.range", "List Range", "List", true,
       "Pure node generating `count` evenly spaced floats from start to end, inclusive: values[i] = start + (end - start) * i / (count - 1). With count_is_steps, an integer number of steps adds one endpoint sample.",

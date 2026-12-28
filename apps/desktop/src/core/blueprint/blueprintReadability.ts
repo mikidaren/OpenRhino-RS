@@ -90,6 +90,8 @@ const TITLES: Record<string, BilingualText> = {
   "math.sin_cos": { en: "Sine / Cosine", zh: "正弦 / 余弦" },
   "math.make_vec3": { en: "Construct Point", zh: "构造点" },
   "math.break_vec3": { en: "Deconstruct Point", zh: "拆解点" },
+  "math.construct_domain": { en: "Construct Domain", zh: "构造区间" },
+  "math.deconstruct_domain": { en: "Deconstruct Domain", zh: "拆解区间" },
   "math.graph_mapper": { en: "Graph Mapper", zh: "曲线映射" },
   "math.brep_mass_props": { en: "Mass Properties", zh: "质量属性" },
   "math.section_props_2d": { en: "Area Properties", zh: "面积属性" },
@@ -145,6 +147,7 @@ const TITLES: Record<string, BilingualText> = {
   "transform.polar_array": { en: "Polar Array", zh: "极坐标阵列" },
   "transform.set_color": { en: "Set Colour", zh: "设置颜色" },
   "list.range": { en: "Number Range", zh: "数值范围" },
+  "list.domain_range": { en: "Range from Domain", zh: "区间等分" },
   "list.series": { en: "Series", zh: "数列" },
   "list.length": { en: "List Length", zh: "列表长度" },
   "list.get_float": { en: "List Item", zh: "列表项" },
@@ -346,6 +349,8 @@ function formatScalarValue(v: PinValue, language: BlueprintLanguage): string | n
       return formatPoint(v.value);
     case "Plane":
       return formatPoint(v.value.origin);
+    case "Interval":
+      return `${formatCapsuleNumber(v.value.start)} → ${formatCapsuleNumber(v.value.end)}`;
     case "FloatList":
       return `n=${v.value.length}`;
     case "Vec3List":

@@ -127,6 +127,24 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
         ),
         // ---- Math (pure) ------------------------------------------------
         spec(
+            "math.construct_domain",
+            "Construct Domain",
+            Math,
+            true,
+            "Creates an oriented domain without sorting its endpoints.",
+            vec![input("start", Float, f(0.0)), input("end", Float, f(1.0))],
+            vec![output("domain", Interval, None)],
+        ),
+        spec(
+            "math.deconstruct_domain",
+            "Deconstruct Domain",
+            Math,
+            true,
+            "Reads the start and end of an oriented domain.",
+            vec![input("domain", Interval, None)],
+            vec![output("start", Float, None), output("end", Float, None)],
+        ),
+        spec(
             "math.add",
             "Add",
             Math,
