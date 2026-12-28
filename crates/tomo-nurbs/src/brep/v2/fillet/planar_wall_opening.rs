@@ -460,6 +460,18 @@ pub fn cut_planar_wall_opening(
     new_outer_rim: LoopId,
     tolerance: f64,
 ) -> R<EditedBody> {
+    cut_openings_in_chart(body, entry, exit, &[(profile, &new_outer_rim)], tolerance)
+}
+
+const MAX_WALL_OPENINGS_MM: usize = 32;
+
+fn cut_openings_in_chart(
+    body: &BrepBodyV2,
+    entry: &FaceId,
+    exit: &FaceId,
+    openings: &[(&[Uv], &LoopId)],
+    tolerance: f64,
+) -> R<EditedBody> {
     if !tolerance.is_finite() || tolerance <= 0. {
         return Err(parameter("tolerance", "expected positive finite tolerance"));
     }
@@ -469,23 +481,31 @@ pub fn cut_planar_wall_opening(
             "entry and exit must be distinct wall faces",
         ));
     }
-    if body.coedges.len() > 4096
-        || !(3..=32).contains(&profile.len())
-        || profile.iter().flatten().any(|x| !x.is_finite())
-    {
+    if openings.is_empty() || openings.len() > MAX_WALL_OPENINGS_MM {
         return Err(parameter(
             "profile",
-            "expected 3 to 32 finite profile points on a bounded shell",
+            "expected bounded nonempty wall apertures",
         ));
     }
-    if new_outer_rim.0.trim().is_empty()
-        || new_outer_rim.0.len() > 256
-        || new_outer_rim.0.chars().any(char::is_control)
-    {
-        return Err(parameter(
-            "new_outer_rim",
-            "expected a bounded fresh rim identifier",
-        ));
+    for &(profile, new_outer_rim) in openings {
+        if body.coedges.len() > 4096
+            || !(3..=32).contains(&profile.len())
+            || profile.iter().flatten().any(|x| !x.is_finite())
+        {
+            return Err(parameter(
+                "profile",
+                "expected 3 to 32 finite profile points on a bounded shell",
+            ));
+        }
+        if new_outer_rim.0.trim().is_empty()
+            || new_outer_rim.0.len() > 256
+            || new_outer_rim.0.chars().any(char::is_control)
+        {
+            return Err(parameter(
+                "new_outer_rim",
+                "expected a bounded fresh rim identifier",
+            ));
+        }
     }
     Graph::build(body, tolerance)?.require_planar_closed(body, OP)?;
     let lookup = |id: &FaceId| {
@@ -507,171 +527,198 @@ pub fn cut_planar_wall_opening(
         ));
     }
 
-    let mut input: Vec<_> = profile
-        .iter()
-        .map(|p| p.map(|x| if x == 0. { 0. } else { x }))
-        .collect();
-    let desired = if outer.orientation == Orientation::Forward {
-        -1.
-    } else {
-        1.
-    };
-    if orientation(&input, tolerance)? != desired {
-        input.reverse();
-    }
-    let k = (0..input.len())
-        .min_by(|&i, &j| {
-            input[i][0]
-                .total_cmp(&input[j][0])
-                .then(input[i][1].total_cmp(&input[j][1]))
-        })
-        .unwrap();
-    input.rotate_left(k);
-    let p = input.iter().map(|&p| a.lift(p)).collect::<R<Vec<_>>>()?;
-    let q: Vec<_> = p
-        .iter()
-        .map(|&v| {
-            let mut v = xyz(v);
-            v[a.n.0] = b.p[b.n.0];
-            vec(v)
-        })
-        .collect();
-    let exit_uv = q.iter().map(|&p| b.project(p)).collect::<R<Vec<_>>>()?;
-    let ix = Index::new(body);
-    ix.certifies_entry(outer, a, &input, tolerance)?;
-    ix.certifies_entry(inner, b, &exit_uv, tolerance)?;
-    let prism = p.iter().chain(&q).copied().collect::<Vec<_>>();
-    prove_transit(body, &ix, entry, exit, &prism, tolerance)?;
-    // A single, embedded closed shell, with the prism entering it inward at
-    // every entry corner and meeting no other boundary, proves a material
-    // path all the way to the supplied outward exit. No sample is used here.
-
     let mut evolution = same_ids(body);
     let used: BTreeSet<_> = evolution
         .preserved
         .iter()
         .map(|x| x.from.entity.clone())
         .collect();
-    let (new_inner_rim, keys) = opening_keys(&new_outer_rim, p.len());
-    let mut additions = vec![
-        TopologyId::Loop(new_outer_rim.clone()),
-        TopologyId::Loop(new_inner_rim.clone()),
-    ];
-    for k in &keys {
-        additions.extend([
-            TopologyId::Face(k.face.clone()),
-            TopologyId::Loop(k.rim.clone()),
-            TopologyId::Vertex(k.pv.clone()),
-            TopologyId::Vertex(k.qv.clone()),
-            TopologyId::Edge(k.p.clone()),
-            TopologyId::Edge(k.q.clone()),
-            TopologyId::Edge(k.link.clone()),
-            TopologyId::Coedge(k.cp.clone()),
-            TopologyId::Coedge(k.cq.clone()),
-        ]);
-        additions.extend(k.jamb.iter().cloned().map(TopologyId::Coedge));
-    }
+    let ix = Index::new(body);
     let mut fresh = BTreeSet::new();
-    for id in additions {
-        if used.contains(&id) || !fresh.insert(id.clone()) {
-            return Err(BrepV2Error::DuplicateId(id));
-        }
-    }
-
-    let n = keys.len();
+    let mut accepted: Vec<Vec<Uv>> = Vec::with_capacity(openings.len());
     let unit_inward = -normal(outer, OP)?;
-    let mut b = body.clone();
-    b.faces[entry_pos].inner_loops.push(new_outer_rim.clone());
-    b.faces[exit_pos].inner_loops.push(new_inner_rim.clone());
-    b.loops.push(Loop {
-        id: new_outer_rim,
-        coedges: keys.iter().map(|k| k.cp.clone()).collect(),
-    });
-    b.loops.push(Loop {
-        id: new_inner_rim,
-        coedges: keys.iter().rev().map(|k| k.cq.clone()).collect(),
-    });
-    for i in 0..n {
-        let j = (i + 1) % n;
-        let k = &keys[i];
-        let next = &keys[j];
-        let prev = &keys[(i + n - 1) % n];
-        b.vertices.extend([
-            Vertex {
-                id: k.pv.clone(),
-                position: p[i],
-            },
-            Vertex {
-                id: k.qv.clone(),
-                position: q[i],
-            },
-        ]);
-        b.edges.extend([
-            line(&k.p, &k.pv, &next.pv, p[i], p[j]),
-            line(&k.q, &k.qv, &next.qv, q[i], q[j]),
-            line(&k.link, &k.pv, &k.qv, p[i], q[i]),
-        ]);
-        b.coedges.extend([
-            use_line(
-                &k.cp,
-                &k.jamb[0],
-                &k.p,
-                Orientation::Forward,
-                input[i],
-                input[j],
-            ),
-            use_line(
-                &k.cq,
-                &k.jamb[2],
-                &k.q,
-                Orientation::Reversed,
-                exit_uv[j],
-                exit_uv[i],
-            ),
-        ]);
-        let (f, w) = jamb_frame(p[i], p[j], unit_inward, tolerance)?;
-        let uv = [[0., 0.], [w, 0.], [w, thickness], [0., thickness]];
-        b.coedges.extend([
-            use_line(&k.jamb[0], &k.cp, &k.p, Orientation::Reversed, uv[0], uv[1]),
-            use_line(
-                &k.jamb[1],
-                &prev.jamb[3],
-                &k.link,
-                Orientation::Forward,
-                uv[1],
-                uv[2],
-            ),
-            use_line(&k.jamb[2], &k.cq, &k.q, Orientation::Forward, uv[2], uv[3]),
-            use_line(
-                &k.jamb[3],
-                &next.jamb[1],
-                &next.link,
-                Orientation::Reversed,
-                uv[3],
-                uv[0],
-            ),
-        ]);
-        b.loops.push(Loop {
-            id: k.rim.clone(),
-            coedges: k.jamb.to_vec(),
+    let mut candidate = body.clone();
+    for &(profile, new_outer_rim) in openings {
+        let mut input: Vec<_> = profile
+            .iter()
+            .map(|p| p.map(|x| if x == 0. { 0. } else { x }))
+            .collect();
+        let desired = if outer.orientation == Orientation::Forward {
+            -1.
+        } else {
+            1.
+        };
+        if orientation(&input, tolerance)? != desired {
+            input.reverse();
+        }
+        let k = (0..input.len())
+            .min_by(|&i, &j| {
+                input[i][0]
+                    .total_cmp(&input[j][0])
+                    .then(input[i][1].total_cmp(&input[j][1]))
+            })
+            .unwrap();
+        input.rotate_left(k);
+        let p = input.iter().map(|&p| a.lift(p)).collect::<R<Vec<_>>>()?;
+        let q: Vec<_> = p
+            .iter()
+            .map(|&v| {
+                let mut v = xyz(v);
+                v[a.n.0] = b.p[b.n.0];
+                vec(v)
+            })
+            .collect();
+        let exit_uv = q.iter().map(|&p| b.project(p)).collect::<R<Vec<_>>>()?;
+        ix.certifies_entry(outer, a, &input, tolerance)?;
+        ix.certifies_entry(inner, b, &exit_uv, tolerance)?;
+        let prism = p.iter().chain(&q).copied().collect::<Vec<_>>();
+        prove_transit(body, &ix, entry, exit, &prism, tolerance)?;
+        // Parallel extrusion through the same pair of cardinal supports: strict
+        // separation of convex entry profiles proves their entire prisms disjoint.
+        // Use both polygons' outward edge axes (convex polygon SAT), with the
+        // same interval margins as the original opening/rim separation proof.
+        for earlier in &accepted {
+            let apart = |p: &[Uv], q: &[Uv]| {
+                edges(p).any(|(u, v)| {
+                    let m = margin(u, v, tolerance);
+                    m.is_finite()
+                        && q.iter()
+                            .all(|&point| cross(u, v, point).scale(desired).hi < -m)
+                })
+            };
+            if !apart(&input, earlier) && !apart(earlier, &input) {
+                return Err(uncertain(
+                    "apertures overlap or meet the tolerance clearance band",
+                ));
+            }
+        }
+        // A single, embedded closed shell, with the prism entering it inward at
+        // every entry corner and meeting no other boundary, proves a material
+        // path all the way to the supplied outward exit. No sample is used here.
+
+        let (new_inner_rim, keys) = opening_keys(new_outer_rim, p.len());
+        let mut additions = vec![
+            TopologyId::Loop(new_outer_rim.clone()),
+            TopologyId::Loop(new_inner_rim.clone()),
+        ];
+        for k in &keys {
+            additions.extend([
+                TopologyId::Face(k.face.clone()),
+                TopologyId::Loop(k.rim.clone()),
+                TopologyId::Vertex(k.pv.clone()),
+                TopologyId::Vertex(k.qv.clone()),
+                TopologyId::Edge(k.p.clone()),
+                TopologyId::Edge(k.q.clone()),
+                TopologyId::Edge(k.link.clone()),
+                TopologyId::Coedge(k.cp.clone()),
+                TopologyId::Coedge(k.cq.clone()),
+            ]);
+            additions.extend(k.jamb.iter().cloned().map(TopologyId::Coedge));
+        }
+        for id in additions {
+            if used.contains(&id) || !fresh.insert(id.clone()) {
+                return Err(BrepV2Error::DuplicateId(id));
+            }
+        }
+
+        let n = keys.len();
+        candidate.faces[entry_pos]
+            .inner_loops
+            .push(new_outer_rim.clone());
+        candidate.faces[exit_pos]
+            .inner_loops
+            .push(new_inner_rim.clone());
+        candidate.loops.push(Loop {
+            id: new_outer_rim.clone(),
+            coedges: keys.iter().map(|k| k.cp.clone()).collect(),
         });
-        b.shells[0].faces.push(k.face.clone());
-        b.faces.push(Face {
-            id: k.face.clone(),
-            surface: Surface3D::Plane { frame: f },
-            domain: SurfaceDomain {
-                u: ParameterRange { min: 0., max: w },
-                v: ParameterRange {
-                    min: 0.,
-                    max: thickness,
+        candidate.loops.push(Loop {
+            id: new_inner_rim,
+            coedges: keys.iter().rev().map(|k| k.cq.clone()).collect(),
+        });
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let k = &keys[i];
+            let next = &keys[j];
+            let prev = &keys[(i + n - 1) % n];
+            candidate.vertices.extend([
+                Vertex {
+                    id: k.pv.clone(),
+                    position: p[i],
                 },
-            },
-            orientation: Orientation::Forward,
-            outer_loop: Some(k.rim.clone()),
-            inner_loops: vec![],
-        });
+                Vertex {
+                    id: k.qv.clone(),
+                    position: q[i],
+                },
+            ]);
+            candidate.edges.extend([
+                line(&k.p, &k.pv, &next.pv, p[i], p[j]),
+                line(&k.q, &k.qv, &next.qv, q[i], q[j]),
+                line(&k.link, &k.pv, &k.qv, p[i], q[i]),
+            ]);
+            candidate.coedges.extend([
+                use_line(
+                    &k.cp,
+                    &k.jamb[0],
+                    &k.p,
+                    Orientation::Forward,
+                    input[i],
+                    input[j],
+                ),
+                use_line(
+                    &k.cq,
+                    &k.jamb[2],
+                    &k.q,
+                    Orientation::Reversed,
+                    exit_uv[j],
+                    exit_uv[i],
+                ),
+            ]);
+            let (f, w) = jamb_frame(p[i], p[j], unit_inward, tolerance)?;
+            let uv = [[0., 0.], [w, 0.], [w, thickness], [0., thickness]];
+            candidate.coedges.extend([
+                use_line(&k.jamb[0], &k.cp, &k.p, Orientation::Reversed, uv[0], uv[1]),
+                use_line(
+                    &k.jamb[1],
+                    &prev.jamb[3],
+                    &k.link,
+                    Orientation::Forward,
+                    uv[1],
+                    uv[2],
+                ),
+                use_line(&k.jamb[2], &k.cq, &k.q, Orientation::Forward, uv[2], uv[3]),
+                use_line(
+                    &k.jamb[3],
+                    &next.jamb[1],
+                    &next.link,
+                    Orientation::Reversed,
+                    uv[3],
+                    uv[0],
+                ),
+            ]);
+            candidate.loops.push(Loop {
+                id: k.rim.clone(),
+                coedges: k.jamb.to_vec(),
+            });
+            candidate.shells[0].faces.push(k.face.clone());
+            candidate.faces.push(Face {
+                id: k.face.clone(),
+                surface: Surface3D::Plane { frame: f },
+                domain: SurfaceDomain {
+                    u: ParameterRange { min: 0., max: w },
+                    v: ParameterRange {
+                        min: 0.,
+                        max: thickness,
+                    },
+                },
+                orientation: Orientation::Forward,
+                outer_loop: Some(k.rim.clone()),
+                inner_loops: vec![],
+            });
+        }
+        accepted.push(input);
     }
-    validate::validate(&b, tolerance)?;
+    validate::validate(&candidate, tolerance)?;
     evolution.created = fresh
         .into_iter()
         .map(|entity| TopologyRef {
@@ -679,7 +726,10 @@ pub fn cut_planar_wall_opening(
             entity,
         })
         .collect();
-    Ok(EditedBody { body: b, evolution })
+    Ok(EditedBody {
+        body: candidate,
+        evolution,
+    })
 }
 
 #[path = "planar_wall_opening_move.rs"]
@@ -688,14 +738,18 @@ pub use move_opening::move_planar_wall_opening;
 
 #[path = "planar_wall_opening_mm.rs"]
 mod opening_mm;
-pub use opening_mm::{cut_planar_wall_opening_mm, move_planar_wall_opening_mm};
+pub(in crate::brep::v2) use opening_mm::read_opening_rows;
 pub(in crate::brep::v2) use opening_mm::recode_wall_step_mm;
+pub use opening_mm::{
+    cut_planar_wall_opening_mm, cut_planar_wall_openings_mm, move_planar_wall_opening_mm,
+    PlanarWallOpeningMmV2,
+};
 
 #[cfg(test)]
 #[path = "planar_wall_opening_tests.rs"]
 mod tests;
 
-#[path="../edit_face_partition.rs"]
+#[path = "../edit_face_partition.rs"]
 mod face_partition;
-pub use face_partition::{partition_rectangle,inset_rectangle};
 pub(in crate::brep::v2) use face_partition::try_push_pull_partition;
+pub use face_partition::{inset_rectangle, partition_rectangle};
