@@ -1454,7 +1454,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   /* Drop a pending viewport commit on unmount. */
   useEffect(() => cancelPendingViewportCommit, [cancelPendingViewportCommit]);
 
-  /* Undo/redo history: snapshots of the graph before each change burst. */
+  /* Undo/redo history: explicit edits and coalesced live updates. */
   const graphHistoryOwner = props.graphHistoryOwner;
   const documentDomain = graphHistoryOwner?.session;
   const historyDomainRef = useRef(documentDomain);
@@ -1484,6 +1484,18 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     setSelected(null);
   }, [documentDomain, graph, graphHistoryOwner, setSelected]);
 
+  const recordGraphEdit = useCallback((before: BlueprintGraph, after: BlueprintGraph) => {
+    lastGraphRef.current = after;
+    lastHistoryPushAtRef.current = Number.NEGATIVE_INFINITY;
+    setHistory((h) => pushBlueprintSnapshot(h, before));
+  }, []);
+
+  const commitGraphEdit = useCallback((before: BlueprintGraph, after: BlueprintGraph) => {
+    if (after === before) return;
+    if (ownsHistory()) recordGraphEdit(before, after);
+    onGraphChangeRef.current(after);
+  }, [ownsHistory, recordGraphEdit]);
+
   const undoBlueprint = useCallback(() => {
     if (!ownsHistory()) return;
     const { history: nextHistory, graph: previous } = undoBlueprintSnapshot(
@@ -1493,6 +1505,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     if (nextHistory === historyRef.current) return;
     applyingHistoryRef.current = true;
     lastGraphRef.current = previous;
+    lastHistoryPushAtRef.current = Number.NEGATIVE_INFINITY;
     setHistory(nextHistory);
     onGraphChangeRef.current(cloneBlueprintGraph(previous));
     setSelected(null);
@@ -1507,6 +1520,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     if (nextHistory === historyRef.current) return;
     applyingHistoryRef.current = true;
     lastGraphRef.current = next;
+    lastHistoryPushAtRef.current = Number.NEGATIVE_INFINITY;
     setHistory(nextHistory);
     onGraphChangeRef.current(cloneBlueprintGraph(next));
     setSelected(null);
@@ -1516,12 +1530,13 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     (nodeId?: string | null) => {
       const id = nodeId ?? selectedNodeIdRef.current;
       if (!id) return;
-      const result = duplicateBlueprintNode(graphRef.current, id);
-      if (!result.nodeId || result.graph === graphRef.current) return;
-      onGraphChangeRef.current(result.graph);
+      const g = graphRef.current;
+      const result = duplicateBlueprintNode(g, id);
+      if (!result.nodeId) return;
+      commitGraphEdit(g, result.graph);
       setSelected(result.nodeId);
     },
-    [setSelected],
+    [commitGraphEdit, setSelected],
   );
 
   /** Q-14B: wrap the effective selection in a UE comment-box frame. */
@@ -1551,9 +1566,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       if (ids.length < 2) return;
       const g = graphRef.current;
       const nextNodes = alignNodesPositions(g.nodes, ids, mode);
-      onGraphChangeRef.current({ ...g, nodes: nextNodes });
+      commitGraphEdit(g, { ...g, nodes: nextNodes });
     },
-    [effectiveSelectedIds],
+    [commitGraphEdit, effectiveSelectedIds],
   );
 
   /** Delete every node in the effective (multi-)selection. */
@@ -1561,13 +1576,13 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     const ids = new Set(effectiveSelectedIds());
     if (ids.size === 0) return;
     const g = graphRef.current;
-    onGraphChangeRef.current({
+    commitGraphEdit(g, {
       ...g,
       nodes: g.nodes.filter((n) => !ids.has(n.id)),
       wires: g.wires.filter((w) => !ids.has(w.from_node) && !ids.has(w.to_node)),
     });
     setSelected(null);
-  }, [effectiveSelectedIds, setSelected]);
+  }, [commitGraphEdit, effectiveSelectedIds, setSelected]);
 
   const specByKind = useMemo(() => {
     const m = new Map<string, NodeSpec>();
@@ -1765,8 +1780,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     return () => cancelAnimationFrame(raf);
   }, [graphFitKey, fitView]);
 
-  /* Keep regular graph edits on the existing burst history. A numeric pointer
-     gesture writes to the same history exactly once, on release. */
+  /* Coalesce live drafts and node moves; discrete commands and completed
+     numeric pointer gestures record their own snapshots. */
   useEffect(() => {
     if (!ownsHistory() || (graphHistoryOwner && graphHistoryOwner.graph !== graph)) return;
     const previous = lastGraphRef.current;
@@ -1781,12 +1796,6 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     lastHistoryPushAtRef.current = now;
     setHistory((h) => pushBlueprintSnapshot(h, previous));
   }, [graph, graphHistoryOwner, ownsHistory]);
-
-  const recordGraphEdit = useCallback((before: BlueprintGraph, after: BlueprintGraph) => {
-    lastGraphRef.current = after;
-    lastHistoryPushAtRef.current = Number.NEGATIVE_INFINITY;
-    setHistory((h) => pushBlueprintSnapshot(h, before));
-  }, []);
 
   const beginNumericScrub = () => {
     const g = graphHistoryOwner?.graph ?? graphRef.current;
@@ -1830,27 +1839,27 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const deleteNode = useCallback(
     (nodeId: string) => {
       const g = graphRef.current;
-      onGraphChangeRef.current({
+      commitGraphEdit(g, {
         ...g,
         nodes: g.nodes.filter((n) => n.id !== nodeId),
         wires: g.wires.filter((w) => w.from_node !== nodeId && w.to_node !== nodeId),
       });
       setSelected(null);
     },
-    [setSelected],
+    [commitGraphEdit, setSelected],
   );
 
   /* P-3.5B: Grasshopper-style per-node preview eye (node.preview). */
   const toggleNodePreview = useCallback((nodeId: string) => {
     const g = graphRef.current;
-    onGraphChangeRef.current({
+    commitGraphEdit(g, {
       ...g,
       nodes: g.nodes.map((n) => {
         if (n.id !== nodeId) return n;
         return { ...n, preview: n.preview === false };
       }),
     });
-  }, []);
+  }, [commitGraphEdit]);
 
   const createWire = useCallback(
     (
@@ -1886,9 +1895,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         to_node: toNode,
         to_pin: toPin,
       });
-      if (next !== g) onGraphChangeRef.current(next);
+      commitGraphEdit(g, next);
     },
-    [],
+    [commitGraphEdit],
   );
 
   /* ---------------- window pointer handling ---------------- */
@@ -2252,7 +2261,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       params,
       label: null,
     };
-    onGraphChange({ ...graphRef.current, nodes: [...graphRef.current.nodes, node] });
+    const g = graphRef.current;
+    commitGraphEdit(g, { ...g, nodes: [...g.nodes, node] });
     setSelected(node.id);
     setMenu(null);
   };
@@ -2333,7 +2343,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             } as Wire,
           ]
         : g.wires;
-    onGraphChange({ ...g, nodes: [...g.nodes, sourceNode, targetNode], wires });
+    commitGraphEdit(g, { ...g, nodes: [...g.nodes, sourceNode, targetNode], wires });
     setSelected(targetNode.id);
   };
 
@@ -2374,7 +2384,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         nodeHeightById.get(n.id) ??
         nodeHeight(specByKind.get(n.kind), n, connectedInputsByNodeId),
     });
-    onGraphChange({
+    commitGraphEdit(g, {
       ...g,
       nodes: g.nodes.map((n) => ({ ...n, position: positions.get(n.id) ?? n.position })),
     });
@@ -2850,10 +2860,11 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             disabled={compiling}
             title={language === "zh-CN" ? "在空白蓝图中载入可编辑栏杆，不烘焙几何" : "Load an editable guardrail into this empty blueprint, without baking geometry"}
             onClick={() => {
-              const example=createGuardrailExample(graphRef.current,catalog);
+              const g=graphRef.current;
+              const example=createGuardrailExample(g,catalog);
               if(!example || commentGroups.length) return;
               setSelected(null);
-              onGraphChangeRef.current(example);
+              commitGraphEdit(g,example);
               void onCompile();
             }}
           >
@@ -3265,9 +3276,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
-                      onGraphChange({
-                        ...graphRef.current,
-                        wires: graphRef.current.wires.filter((x) => x.id !== w.id),
+                      const g = graphRef.current;
+                      commitGraphEdit(g, {
+                        ...g,
+                        wires: g.wires.filter((x) => x.id !== w.id),
                       });
                     }}
                     onMouseEnter={() => setHoverWire(w.id)}
