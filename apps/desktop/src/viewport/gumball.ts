@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { GumballMode, GumballTransformDelta, TriMeshData } from "../types/blueprint";
 import type { RhinoGumballHandleKind } from "./rhinoGumball";
+import { invalidateCurvePickBounds } from "./curvePickSpatialIndex";
 
 /** Internal interaction-only quaternion; never serialized to the native command. */
 export type GumballWorldDelta = GumballTransformDelta & {worldRotationQuaternion?: readonly [number,number,number,number]};
@@ -25,6 +26,7 @@ export function applyGumballDeltaToOriginals(pivot: THREE.Object3D, snap: Gumbal
   const preview = new THREE.Matrix4();
   const rotatedScale = snap.mode === "scale" && Math.abs(snap.startQuat.w) < 0.999999999;
   for (const orig of snap.originals) {
+    invalidateCurvePickBounds(orig.object);
     preview.multiplyMatrices(delta, orig.matrix);
     if (rotatedScale || orig.matrixAutoUpdate===false) {
       orig.object.matrix.copy(preview);

@@ -1,0 +1,48 @@
+<!doctype html><pre id="result">waiting</pre><script type="module">
+import * as T from 'three';
+import {buildSceneCurve,buildSceneMesh} from '/src/viewport/materials.ts';
+import {perspectiveCadBatch} from '/src/viewport/perspectiveCadCurveBatch.ts';
+const result=document.querySelector('#result');
+try {
+ const renderer=new T.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
+ renderer.setSize(480,350);
+ const gl=renderer.getContext();
+ const camera=new T.PerspectiveCamera(45,480/350,.1,5000);
+ const scene=new T.Scene(); scene.background=new T.Color(0xdce6f0); scene.add(new T.AmbientLight(0xffffff,3));
+ const model=new T.Group(); scene.add(model);
+ buildSceneMesh({model,mesh:{id:'test-solid',name:'Part',layer:'Default',color:[180,190,200],edges:[],normals:[],positions:[[0,0,3],[0,21,3],[15,0,3]],indices:[0,1,2]},meshIndex:0,displayMode:'concept',isLocked:false,isSelected:false,dimmed:false});
+ const records=Array.from({length:2048},(_,i)=>{
+   const x=((i*727)%107)/4, y=((i*157)%109)/4, z=(i%5===0)?-.75:0;
+   const theta=i*.379, length=1+((i*23)%103)/5;
+   return buildSceneCurve({model,curveIndex:i,isLockedCurve:i%23===0,isSelectedCurve:false,standalone:true,
+     curve:{id:'cad-crv-'+i,kind:'Line',closed:false,points:[{x,y,z},{x:x+length*Math.cos(theta),y:y+length*Math.sin(theta),z}]}});
+ });
+ const canvas=document.createElement('canvas');canvas.width=64;canvas.height=32;
+ const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.font='30px sans-serif';ctx.fillText('CAD',1,28);
+ const sprite=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(canvas),transparent:true}));
+ sprite.position.set(8,8,4);sprite.scale.set(8,4,1);sprite.renderOrder=999;scene.add(sprite);
+ const batch=perspectiveCadBatch(model);batch.replace(records);
+ const render=()=>renderer.render(scene,camera);
+ const read=()=>{const bytes=new Uint8Array(480*350*4);gl.readPixels(0,0,480,350,gl.RGBA,gl.UNSIGNED_BYTE,bytes);return bytes};
+ const evidence=[];
+ for(const selected of [false,true,'partial']) {
+  const ids=[];
+  for(let i=0;i<records.length;i++){const yes=selected===true||(selected==='partial'&&i%3===1);records[i].setSelected(yes);if(yes)ids.push(records[i].id);}
+  batch.selectionChanged(ids);
+  for(const pose of [[39,-36,52],[-17,65,33],[-24,-20,24]]) {
+   camera.position.fromArray(pose);camera.lookAt(13,9,0);
+   render();const ref=read(), baseline=renderer.info.render.calls;
+   const used=batch.render(camera,render);const actual=read(), calls=renderer.info.render.calls;
+   let pixels=0, max=0;
+   for(let i=0;i<ref.length;i+=4) {
+    const difference=Math.max(...[0,1,2,3].map(k=>Math.abs(ref[i+k]-actual[i+k])));
+    if(difference)pixels++;
+    max=Math.max(max,difference);
+   }
+   evidence.push({selected,pose,used,baseline,calls,pixels,max});
+  }
+ }
+ batch.revoke();
+ result.textContent=JSON.stringify(evidence);
+} catch(e) {result.textContent=e.stack;}
+</script>

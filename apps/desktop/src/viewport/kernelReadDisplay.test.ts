@@ -929,3 +929,100 @@ it("keeps a renderable body but never mints duplicate, malformed or missing vert
     expect(binding.resolve(body,"vertex",0)).toBeUndefined();expect(binding.resolve(body,"face",0)?.id).toBe("opaque-first");
   }
 });
+
+it("batches 5000 opaque native CAD lines only during drawing, preserving exact pick IDs, highlight and clipping",()=>{
+  const h=curvePicker(Array.from({length:5000},(_,i)=>({id:"cad-"+i,y:i*.25,z:0})));
+  const originals=[...h.renderer.group.children],source=originals[0] as THREE.Line;
+  const draw=()=>h.renderer.group.children.filter(o=>o instanceof THREE.Line);
+  const first=h.renderer.renderCurves(draw);
+  expect(first.length).toBeLessThan(100);
+  expect(first.reduce((n,line)=>n+line.geometry.getAttribute("position").count,0)).toBe(10000);
+  expect(h.renderer.group.children).toEqual(originals);
+  expect(h.renderer.renderCurves(draw)).toEqual(first);
+  const pick=h.pick(0,0,[])?.pick;
+  expect(pick?.entityId).toBe("cad-0");
+  h.renderer.setExactCurveHighlightV2(h.view,h.lease,pick);
+  const selected=h.renderer.renderCurves(draw);
+  expect(selected.some(line=>line.material===source.material)).toBe(true);
+  expect(h.renderer.ownsExactCurvePickV2(h.view,h.lease,pick)).toBe(true);
+  const selectedMaterial=source.material;
+  h.renderer.setNativeBatchGhost(h.view,{lease:lineLease,bodies:[],curves:[h.view.curveCaches![0]],points:[],trimSources:["cad-0"]});
+  expect(h.renderer.renderCurves(draw)).toEqual(originals);
+  expect((source.material as THREE.Material).colorWrite).toBe(false);
+  expect(h.renderer.group.getObjectByName("exact-native-batch-preview")).toBeTruthy();
+  h.renderer.setNativeBatchGhost();
+  expect(source.material).toBe(selectedMaterial);
+  expect(h.renderer.renderCurves(draw).length).toBeLessThan(100);
+  expect(h.renderer.group.getObjectByName("exact-native-batch-preview")).toBeUndefined();
+  h.renderer.clip([new THREE.Plane(new THREE.Vector3(0,1,0),0)]);
+  expect(h.renderer.renderCurves(draw)).toEqual(originals);
+  h.renderer.clip([]);
+  expect(h.renderer.renderCurves(draw).length).toBeLessThan(100);
+  h.renderer.sync(undefined,{...h.view,revision:8,curveCaches:h.view.curveCaches?.slice(0,1)});
+  expect(h.renderer.renderCurves(draw)).toEqual([source]);
+  expect(h.renderer.ownsExactCurvePickV2(h.view,h.lease,pick)).toBe(false);
+  h.renderer.dispose();
+});
+
+it("keeps the far native CAD origin and every chain segment when creating a render-only batch",()=>{
+  const view=curvePickView(Array.from({length:520},(_,i)=>({id:"survey-"+i,y:i*.125,z:0})));
+  const curveCaches=view.curveCaches!.map((row,i)=>({...row,
+    placement:{...row.placement,origin:{x:40_000_000+.125,y:-5_000_000+i*.125,z:3}},
+    representation:"nurbs_polyline" as const,positions:[[0,0,0],[.125,.25,0],[.5,.25,.25]] as const}));
+  const render=new KernelReadDisplay();
+  render.sync(undefined,{...view,curveCaches});
+  const segments=render.renderCurves(()=>render.group.children.flatMap(o=>{
+    if(!(o instanceof THREE.LineSegments))return [];
+    const p=o.geometry.getAttribute("position");
+    return Array.from({length:p.count},(_,i)=>o.localToWorld(new THREE.Vector3().fromBufferAttribute(p,i)).toArray());
+  }));
+  expect(segments).toHaveLength(520*4);
+  expect(segments.slice(0,4)).toEqual([
+    [40_000_000.125,-5_000_000,3],[40_000_000.25,-4_999_999.75,3],
+    [40_000_000.25,-4_999_999.75,3],[40_000_000.625,-4_999_999.75,3.25],
+  ]);
+  expect(render.group.children).toHaveLength(520);
+  render.dispose();
+});
+
+it("uses the native CAD index on a warm Perspective click without shrinking the far screen aperture",()=>{
+  const h=curvePicker(Array.from({length:5000},(_,i)=>({id:"far-"+i,y:i?10+i*.25:.7,z:0})));
+  const camera=new THREE.PerspectiveCamera(60,1,1,10000);
+  camera.position.z=100;camera.updateMatrixWorld();
+  const ray=new THREE.Raycaster();
+  ray.setFromCamera(new THREE.Vector2(0,0),camera);
+  const pick=()=>h.renderer.pickExactCurveV2(h.view,h.lease,ray,camera,[],true,.01,{px:8,paneHeight:600});
+  expect(pick()?.pick?.entityId).toBe("far-0");
+  const spy=vi.spyOn(THREE.Object3D.prototype,"updateWorldMatrix");
+  try{
+    expect(pick()?.pick?.entityId).toBe("far-0");
+    expect(spy.mock.calls.length).toBeLessThan(40);
+  }finally{spy.mockRestore();h.renderer.dispose();}
+});
+
+it("refreshes native CAD batches for hidden layers and restores original wire styling on cold revision replay",()=>{
+  const view=curvePickView(Array.from({length:520},(_,i)=>({id:"layer-"+i,y:i*.125,z:0})));
+  const render=new KernelReadDisplay(),color=[255,255,255,0] as const;
+  const layer=(id:string,visible:boolean)=>({id,name:id,parent:null,visible,locked:false,material:null,color,plot_color:color,plot_weight_mm:0,expanded:true});
+  const objects=view.curveCaches!.map((r,i)=>({id:r.entityId,name:r.entityId,entityId:r.entityId,
+    owner:{kind:"model" as const},mode:"normal" as const,layer:i?"visible":"toggle",material:null,material_source:"layer" as const}));
+  const graph={status:"ready" as const,metresPerUnit:1,unitSystem:4,sourceOmissions:[],materials:[],groups:[],
+    definitions:[],instances:[],definitionViews:[],layers:[layer("visible",true),layer("toggle",true)],objects};
+  const original={...view,documentGraph:graph};
+  render.sync(undefined,original);
+  const count=()=>render.renderCurves(()=>render.group.children.reduce((sum,o)=>sum+
+    (o instanceof THREE.Line&&o.visible?o.geometry.getAttribute("position").count:0),0));
+  expect(count()).toBe(1040);
+  const source=render.group.children.find(o=>o instanceof THREE.Line)!;
+  const hidden={...original,revision:8,documentGraph:{...graph,layers:[layer("visible",true),layer("toggle",false)]}};
+  render.sync(undefined,hidden);
+  expect(count()).toBe(1038);
+  expect(render.isExactVisibleV2(hidden,"layer-0")).toBe(false);
+  expect(source.visible).toBe(false);
+  const reopened={...original,revision:9};
+  render.sync(undefined,reopened);
+  expect(count()).toBe(1040);
+  expect(source.visible).toBe(true);
+  expect(render.isExactVisibleV2(reopened,"layer-0")).toBe(true);
+  render.dispose();
+});

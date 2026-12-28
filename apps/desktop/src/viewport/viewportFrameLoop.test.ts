@@ -8,6 +8,9 @@ import {createQuadFrameGate} from "./quadFrameGate";
 import {createGumballFirstPaintGate} from "./gumballFirstPaint";
 import {DraftingLayer} from "./draftingLayer";
 import {PointerOwner} from "./pointerOwner";
+import {buildSceneCurve} from "./materials";
+import {perspectiveCadBatch} from "./perspectiveCadCurveBatch";
+import {MultiViewModel} from "./multiViewModel";
 import {FOUR_PRESETS} from "./constants";
 import {startViewportFrames,type ViewportFrameLoopPorts} from "./viewportFrameLoop";
 import type {ViewportFrameScene} from "./useViewportSceneHost";
@@ -27,11 +30,13 @@ function fixture(layout:"single"|"4view"){
   const renderer={setScissorTest:vi.fn(),setViewport:vi.fn(),setScissor:vi.fn(),render:vi.fn(),getPixelRatio:()=>1,domElement:{width:800,height:600}};
   const model={renderViews:(views:readonly unknown[],draw:(view:unknown)=>void)=>views.forEach(draw)};
   const pointerOwner=new PointerOwner(),finishGripDrag=vi.fn(),setMarquee=vi.fn(),updateControlsEnabled=vi.fn();
+  const displayModeRef=ref<ViewportFrameLoopPorts["displayModeRef"]["current"]>("shaded");
+  const sessionRef=ref<ViewportFrameLoopPorts["sessionRef"]["current"]>(null);
   const ports:ViewportFrameLoopPorts={...resources,pointerOwner,cancelHandleDrag:vi.fn(()=>true),downInfoRef:ref<DownInfo|null>(null),
     ctrlDollyRef:ref(null),finishGripDrag,setMarquee,updateControlsEnabled,quadFrames:createQuadFrameGate(),activePaneRef:ref("perspective"),
     previewOrbit:ref(null),selectedRef:ref([]),applyEffectivePixelRatio:vi.fn(),turntableRef:ref(false),gumballDraggingRef:ref(false),
-    gripDragRef:ref(null),canPaintOnlyMarquee:()=>false,gfxQualityRef:ref({...QUALITY_PRESETS.high}),displayModeRef:ref("shaded"),
-    optionsRef:ref(DEFAULT_RHINO_OPTIONS),interactionProfileRef:ref("rhino"),sessionRef:ref(null),gumballCenterDragRef:ref(null),
+    gripDragRef:ref(null),canPaintOnlyMarquee:()=>false,gfxQualityRef:ref({...QUALITY_PRESETS.high}),displayModeRef,
+    optionsRef:ref(DEFAULT_RHINO_OPTIONS),interactionProfileRef:ref("rhino"),sessionRef,gumballCenterDragRef:ref(null),
     gumballNumericRef:ref(null),subObjectDragRef:ref({active:false,startCentroid:new THREE.Vector3(),distance:0}),faceMask:ref(null),
     selectedCurveRef:ref([]),previewFrame:ref(null),layoutRef:ref(layout),cameraPresetRef:ref("perspective"),selectedLightIdRef:ref(null),
     selectedAnnotationIdRef:ref(null),auxDragRef:ref(null),gumballSnapshotRef:ref(null),subObjectRef:ref(null),pointsOnRef:ref(false),
@@ -43,7 +48,7 @@ function fixture(layout:"single"|"4view"){
   // controls transport and model composite are test doubles (no GPU needed).
   const frame={mount:{clientWidth:800,clientHeight:600},renderer,scene,model,panes,gumball:{root:gumballRoot,dragging:false},
     sunOrbit:{invalidate:vi.fn()},firstGumballPaint:createGumballFirstPaintGate(),gumballShaders:{afterDraw:vi.fn()}} as unknown as ViewportFrameScene;
-  return {windowTarget,scheduled,cancelled,resources,scene,cameras,renderer,ports,frame,pointerOwner,finishGripDrag,setMarquee,updateControlsEnabled,controls};
+  return {windowTarget,scheduled,cancelled,resources,scene,cameras,renderer,ports,frame,displayModeRef,sessionRef,pointerOwner,finishGripDrag,setMarquee,updateControlsEnabled,controls};
 }
 
 it("owns one RAF, draws the active pane, and revokes pointer bookkeeping on focus loss and teardown",()=>{
@@ -71,4 +76,31 @@ it("draws all four panes in the established order and restores scissor state",()
   expect(f.renderer.setScissor).toHaveBeenCalledTimes(4);
   expect(f.renderer.setScissorTest.mock.calls).toEqual([[true],[false]]);
   running.stop();running.removeFocusListeners();
+});
+
+// Actual model residents are substituted only for the draw; the ordinary
+// fallback keeps the same selection objects outside camera-only Concept mode.
+it("batches the ordinary CAD scene in Perspective Concept and leaves interactive editing untouched",()=>{
+  const f=fixture("single"),model=new MultiViewModel();
+  f.scene.add(model);f.frame.model=model;f.resources.modelRef.current=model;
+  f.displayModeRef.current="concept";
+  const records=Array.from({length:512},(_,i)=>buildSceneCurve({model,curveIndex:i,isSelectedCurve:false,isLockedCurve:false,standalone:true,
+    curve:{id:`line-${i}`,kind:"Line",closed:false,points:[{x:i%40,y:Math.floor(i/40),z:0},{x:i%40+.75,y:Math.floor(i/40),z:0}]}})!);
+  perspectiveCadBatch(model).replace(records);
+  const actualDrawCounts:number[]=[];
+  f.renderer.render.mockImplementation(()=>{actualDrawCounts.push(model.children.length);});
+  const running=startViewportFrames(f.frame,f.ports);
+  expect(actualDrawCounts).toEqual([1]);
+  expect(model.children).toEqual(records.map(r=>r.object));
+  running.stop();running.removeFocusListeners();
+  // A command lease makes the same Perspective/Concept frame ordinary.
+  f.sessionRef.current={} as NonNullable<typeof f.sessionRef.current>;
+  const editing=startViewportFrames(f.frame,f.ports);
+  expect(actualDrawCounts).toEqual([1,records.length]);
+  editing.stop();editing.removeFocusListeners();
+  f.sessionRef.current=null;f.displayModeRef.current="shaded";
+  const ordinary=startViewportFrames(f.frame,f.ports);
+  expect(actualDrawCounts).toEqual([1,records.length,records.length]);
+  ordinary.stop();ordinary.removeFocusListeners();
+  perspectiveCadBatch(model).revoke();
 });

@@ -1,3 +1,5 @@
+import {indexedCurveCandidates,registerCurvePickIndex} from "./curvePickSpatialIndex";
+import {ExactCadCurveBatch} from "./exactCadCurveBatch";
 import {ExactPointResidentsV2,type ExactPointPickV2} from "./exactPointResidentsV2";
 import {collectExactCurveHits,perspectiveLineThresholdAtDepth,type ExactCurvePickAperture} from "./exactCurvePickV2";
 import {mountNativeBatchGhostV2,type NativeBatchGhostV2} from "./nativeBatchGhostV2";
@@ -97,12 +99,19 @@ function withinClip(camera:THREE.Camera,point:THREE.Vector3) {
 /** Dedicated renderer presentation. None of these Three allocations are authoring inputs. */
 export class KernelReadDisplay {
   readonly group=new THREE.Group();
+  #curveBatch=new ExactCadCurveBatch(this.group);
+  renderCurves<T>(draw:()=>T):T {
+    if(this.#wire.clippingPlanes?.length||this.#nativeGhost||this.#cornerWire||this.#activeMasks.size)return draw();
+    return this.#curveBatch.render(()=>this.#curveWires.map(row=>row.wire),draw);
+  }
   #frame?:KernelReadProjection;
   #frameV2?:KernelReadProjectionV2;
   #native?:ReturnType<typeof nativeDocumentDisplayV2>;
   #residents:Resident[]=[];
   #legacyResidents:Extract<Resident,{version:1}>[]=[];
   #curveWires:CurveResident[]=[];
+  #curveIndexWires:THREE.Line[]=[];
+  #curveByWire=new Map<THREE.Line,CurveResident>();
   #cornerWire?:THREE.Line;
   #nativeGhost?:ReturnType<typeof mountNativeBatchGhostV2>;
   #bodyById=new Map<string,BodyResident>();
@@ -138,6 +147,7 @@ export class KernelReadDisplay {
 
   setMode(mode:DisplayMode) {
     if(this.#mode===mode)return;
+    this.#curveBatch.invalidate();
     this.#retireUnionMask?.();
     this.#mode=mode;
     styleExactPresentation(this.#surface,mode,"surface");
@@ -156,6 +166,7 @@ export class KernelReadDisplay {
     const changed=this.#visibility!==visibility;
     this.#visibility=visibility;
     if(!changed&&this.#frame===view&&this.#frameV2===viewV2)return;
+    this.#curveBatch.invalidate();
     const prior=this.#frameV2;
     const exactChanged=changed||prior!==viewV2;
     // Resident identity is presentation only. Reused buffers never retain
@@ -283,10 +294,15 @@ export class KernelReadDisplay {
       old.wire.removeFromParent();old.wire.geometry.dispose();
     }
     this.#curveById=nextCurves;this.#curveWires=[...nextCurves.values()];
+    this.#curveIndexWires=this.#curveWires.map(row=>row.wire);
+    this.#curveByWire=new Map(this.#curveWires.map(row=>[row.wire,row]));
+    const display=this;
+    registerCurvePickIndex(this.#curveIndexWires,{get current(){return display.#curveIndexWires;}});
     if(graphChanged&&planes?.length)this.#native?.setClipping(planes);
   }
 
   clip(planes:THREE.Plane[]) {
+    if(this.#wire.clippingPlanes!==planes)this.#curveBatch.invalidate();
     if(planes!==this.#wire.clippingPlanes&&(planes.length||this.#wire.clippingPlanes?.length))this.#retireUnionMask?.();
     if(Boolean(this.#wire.clippingPlanes?.length)!==Boolean(planes.length)){
       this.#curveClipEpoch++;
@@ -355,7 +371,23 @@ export class KernelReadDisplay {
                   aperture?:ExactCurvePickAperture):(PickResult<ExactCurvePickV2>&{point?:ExactCurveHitV2["point"];surfaceTie?:true})|undefined {
     const validAperture=!!aperture&&Number.isFinite(aperture.px)&&aperture.px>0&&Number.isFinite(aperture.paneHeight)&&aperture.paneHeight>0;
     if(!(Number.isFinite(radius)&&radius>0)&&!validAperture)return;
-    const candidates=this.#curveWires.filter(({wire})=>objectVisible(wire));
+    // Broad phase only. The exact screen-space hit/occlusion and receipt
+    // remain below. Perspective aperture grows with the far depth of
+    // each node, not the camera target distance or an arbitrary cap.
+    this.group.updateWorldMatrix(true,false);
+    let wires:readonly THREE.Line[]=this.#curveIndexWires;
+    if(this.group.matrixWorld.equals(new THREE.Matrix4())){
+      const m=camera.matrixWorldInverse.elements;
+      const radiusForBounds=(box:THREE.Box3)=>{
+        const depth=validAperture&&camera instanceof THREE.PerspectiveCamera
+          ? Math.max(camera.near,-m[14]-Math.min(m[2]*box.min.x,m[2]*box.max.x)
+            -Math.min(m[6]*box.min.y,m[6]*box.max.y)-Math.min(m[10]*box.min.z,m[10]*box.max.z))
+          : 1;
+        return perspectiveLineThresholdAtDepth(camera,depth,radius,aperture);
+      };
+      wires=indexedCurveCandidates(wires,ray,radiusForBounds);
+    }
+    const candidates=wires.filter(objectVisible).map(wire=>this.#curveByWire.get(wire)!);
     if(!candidates.length)return;
     const hits=collectExactCurveHits(candidates,ray,camera,radius,aperture);
     if(!hits.length)return;
@@ -458,6 +490,7 @@ export class KernelReadDisplay {
     }
     for(const resident of this.#highlightedCurves)if(!selected.has(resident)&&!this.#trimMaskedCurves.has(resident))resident.wire.material=resident.resting;
     for(const resident of selected)if(!this.#highlightedCurves.has(resident)&&!this.#trimMaskedCurves.has(resident))resident.wire.material=this.#selectedCurveWire;
+    if(selected.size!==this.#highlightedCurves.size||[...selected].some(row=>!this.#highlightedCurves.has(row)))this.#curveBatch.invalidate();
     this.#highlightedCurves=selected;
   }
 
@@ -989,6 +1022,7 @@ export class KernelReadDisplay {
   }
 
   setNativeBatchGhost(view?:KernelReadProjectionV2,ghost?:NativeBatchGhostV2&{trimSources?:readonly string[]}){
+    if(this.#nativeGhost||ghost||this.#trimMaskedCurves.size)this.#curveBatch.invalidate();
     this.#nativeGhost?.dispose();this.#nativeGhost=undefined;
     for(const row of this.#trimMaskedCurves)row.wire.material=this.#highlightedCurves.has(row)?this.#selectedCurveWire:row.resting;
     this.#trimMaskedCurves.clear();
@@ -1020,6 +1054,7 @@ export class KernelReadDisplay {
 
   dispose() {
     this.sync(undefined);
+    this.#curveBatch.dispose();
     this.group.removeFromParent();
     this.pointDisplay.dispose();
     this.#surface.dispose();this.#wire.dispose();this.#curve.dispose();this.#selectedCurveWire.dispose();

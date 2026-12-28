@@ -100,6 +100,7 @@ import {
   type ViewportPickHost
 } from "../viewport/viewportPicking";
 import { type FrontHit } from "../viewport/frontContextHit";
+import { perspectiveCadBatch } from "../viewport/perspectiveCadCurveBatch";
 import { type CadPilotSlot } from "../viewport/cadPilotSlot";
 import { computeMarqueeCurveSelection as computeMarqueeCurveSelectionCore, computeMarqueeMeshSelection } from "../viewport/marqueeSelect";
 import { paintMarqueeOverlay } from "../viewport/marqueeOverlay";
@@ -950,6 +951,7 @@ export default function Viewport3D({
     setGumballCopy, setGumballDraggingUi, setExactScaleFeedback, setGumballNumeric,
     setGumballNumericText, updateControlsEnabled,
     revokeCurvePilot() {
+      if (modelRef.current) perspectiveCadBatch(modelRef.current).revoke();
       if (!CAD_DISPLAY_PILOT || !rendererRef.current) return;
       const slot = cadPilotByRenderer?.get(rendererRef.current);
       // Preview matrices can outlive the gesture; only a geometry generation change requalifies curves.
@@ -1043,7 +1045,7 @@ export default function Viewport3D({
       interactionProfileRef,keyLightRef,sessionRef,gumballCenterDragRef,gumballNumericRef,subObjectDragRef,faceMask,
       idleMeshIds,curveRecordsRef,appliedIdleCurveSelection,selectedCurveRef,previewGroupRef,previewFrame,layoutRef,
       cameraPresetRef,selectedLightIdRef,selectedAnnotationIdRef,auxDragRef,gumballSnapshotRef,subObjectRef,pointsOnRef,
-      modelRef,staticOrbitKey,paneRectForPreset,exactUi,clippingPlaneRef,clippingSectionsRef,recordsRef,draftingLayer,
+      modelRef,staticOrbitKey,paneRectForPreset,exactUi,clippingPlaneRef,clippingSectionsRef,recordsRef,draftingLayer,kernelDisplayRef,
       annotationsRef,denseOrbit,sunOrbitModel,sceneLightsRef,showCameraGuideRef,aidsRef
     });
   }

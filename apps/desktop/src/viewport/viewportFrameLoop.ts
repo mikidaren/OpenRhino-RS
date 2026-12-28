@@ -27,6 +27,7 @@ import {applySceneLodAndCulling,cloudDriftSpeed,type GraphicsQualitySettings} fr
 import {sketchUpTrayBackground} from "./sketchUpTrayAppearance";
 import {FOUR_PRESETS} from "./constants";
 import {loadCadPilotSlot} from "./cadPilotSlot";
+import {perspectiveCadBatch} from "./perspectiveCadCurveBatch";
 import {setQuadPaneSurface} from "./quadPaneSurface";
 
 type ReadRef<T> = {readonly current:T};
@@ -36,7 +37,7 @@ type WritableRef<T> = {current:T};
  * pointer bookkeeping cells are written by focus-loss cancellation. */
 export type ViewportFrameLoopPorts = Pick<ViewportSceneResources,
   "orbitingRef"|"gumballRef"|"sceneRef"|"cloudDomeRef"|"keyLightRef"|"idleMeshIds"|"curveRecordsRef"|
-  "appliedIdleCurveSelection"|"previewGroupRef"|"modelRef"|"staticOrbitKey"|"recordsRef"> &
+  "appliedIdleCurveSelection"|"previewGroupRef"|"modelRef"|"staticOrbitKey"|"recordsRef"|"kernelDisplayRef"> &
   Pick<ReturnType<typeof useViewportCameraRig>,"applyEffectivePixelRatio"|"updateControlsEnabled"|"paneRectForPreset"> & {
     pointerOwner:PointerOwner;
     cancelHandleDrag:()=>boolean;
@@ -95,13 +96,14 @@ export function startViewportFrames(
     interactionProfileRef,keyLightRef,sessionRef,gumballCenterDragRef,gumballNumericRef,subObjectDragRef,faceMask,
     idleMeshIds,curveRecordsRef,appliedIdleCurveSelection,selectedCurveRef,previewGroupRef,previewFrame,layoutRef,
     cameraPresetRef,selectedLightIdRef,selectedAnnotationIdRef,auxDragRef,gumballSnapshotRef,subObjectRef,pointsOnRef,
-    modelRef,staticOrbitKey,paneRectForPreset,exactUi,clippingPlaneRef,clippingSectionsRef,recordsRef,draftingLayer,
+    modelRef,staticOrbitKey,paneRectForPreset,exactUi,clippingPlaneRef,clippingSectionsRef,recordsRef,draftingLayer,kernelDisplayRef,
     annotationsRef,denseOrbit,sunOrbitModel,sceneLightsRef,showCameraGuideRef,aidsRef
   }=ports;
     /* --- render loop: ONE renderer, scissor-tested panes --- */
     let raf = 0;
     let lastFrameTime = performance.now();
     const cameraGuide=createRhinoCameraGuide(scene);
+    const cadBatch=perspectiveCadBatch(model);
     let lastOrbiting = orbitingRef.current;
     const takeLod = createSettledLodGate();
     const cameraSettled = createCameraSettledCheck();
@@ -342,8 +344,25 @@ export function startViewportFrames(
           return false;
         }:undefined;
         const draw = (key?: object) => {
-          if (key) model.renderViews([pane.camera], camera => renderer.render(scene, camera), key);
-          else if (!CAD_DISPLAY_PILOT||!drawPilot?.()) renderer.render(scene, pane.camera);
+          const ordinary = () => {
+            if (key) model.renderViews([pane.camera], camera => renderer.render(scene, camera), key);
+            else if (!CAD_DISPLAY_PILOT||!drawPilot?.()) renderer.render(scene, pane.camera);
+          };
+          // Camera-only Concept drawing keeps resident source curves available
+          // for picking. Other views, editing ghosts and clipping stay ordinary.
+          if (pane.preset === "perspective" && pane.camera instanceof THREE.PerspectiveCamera &&
+              displayModeRef.current === "concept" && settledHandles && !sessionRef.current &&
+              !gripDragRef.current && !gumballDraggingRef.current && !gumballSnapshotRef.current &&
+              !auxDragRef.current && !subObjectRef.current && !pointsOnRef.current &&
+              !clippingPlaneRef.current?.enabled && !clippingSectionsRef.current?.some(section=>section.enabled) &&
+              !previewGroupRef.current?.children.length && previewFrame.current === null) {
+            const camera = pane.camera;
+            const draw = () => renderer.render(scene, camera);
+            const drawCurves = () => cadBatch.render(camera, draw, ordinary);
+            const native = kernelDisplayRef.current;
+            if (native) native.renderCurves(drawCurves);
+            else drawCurves();
+          } else ordinary();
         };
         const down = downInfoRef.current, pass = denseOrbit.current;
         if (pass && orbitingRef.current && down?.navigationDragged && down.orbitRecords === recordsRef.current &&
