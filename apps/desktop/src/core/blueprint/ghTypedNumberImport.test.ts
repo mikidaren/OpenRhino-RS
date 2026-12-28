@@ -35,6 +35,24 @@ describe("real typed stock GH_Number literals", () => {
     expect(routes(proof)).toContainEqual([id(1),"value",id(8),"z"]);
   });
 
+  it.each([
+    ["x","79f9fbb3-8f1d-4d9a-88a9-f7961b1012cd",-7.25],
+    ["y","d3d195ea-2d59-4ffa-90b1-8b7ff3369f69",2.25],
+  ] as const)("promotes an authored singleton Number into the stock Unit %s factor", (axis, guid, value) => {
+    const factor = port("input",81,"Factor","F",source(1));
+    const vector = obj(8,guid,`Unit ${axis.toUpperCase()}`,factor+port("output",82,"Unit vector","V"));
+    const body = obj(13,"dabc854d-f50e-408a-b001-d043c7de151d","Sphere",
+      port("input",131,"Base","B",source(82))+port("output",132,"Sphere","S"));
+    const r=load(num(tree([branch("{2;8}",datum(value,0),1)]))+vector+body);
+    expect(node(r,1)).toMatchObject({kind:"input.float_literal",params:{
+      value:{kind:"Float",value},gh_number_persistent:{kind:"String",value:expect.stringContaining("{2;8}")},
+    }});
+    expect(node(r,8)).toMatchObject({kind:"math.make_vec3"});
+    expect(routes(r)).toContainEqual([id(1),"value",id(8),axis]);
+    expect(routes(r)).toContainEqual([id(8),"vec",id(13),"center"]);
+    expect(r.warnings).toEqual([]);
+  });
+
   it("edits complete native lists even when the original consumers still need list matching, without dropping their wires", () => {
     expect(node(proof,2)).toMatchObject({kind:"input.float_list",params:{values:{kind:"FloatList",value:[-2,4,4,0,-2]}}});
     expect(node(proof,3)).toMatchObject({kind:"input.float_list",params:{values:{kind:"FloatList",value:[0,0,2,3,1]}}});
