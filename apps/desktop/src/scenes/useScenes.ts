@@ -331,6 +331,7 @@ export function useScenes(o: Inputs) {
     prefs,
     prefer,
     render,
+    lights: o.capture().lights,
     lastRender,
     visibility,
     hidden,

@@ -3,10 +3,11 @@
 mod bvh;
 mod detail;
 mod finish;
+mod fixtures;
 mod passes;
 use super::FINISH_BYTES;
 use bvh::Scene;
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 use wasm_bindgen::prelude::*;
 
@@ -77,6 +78,7 @@ pub struct Still {
     forward: Vec3,
     sun: Vec3,
     sun_color: Vec3,
+    fixtures: Vec<fixtures::Light>,
     exposure: f32,
     visible: bool,
     clay: bool,
@@ -101,17 +103,25 @@ impl Still {
         let line = |j| texel(x, j).lerp(texel(x + 1, j), u - u.floor());
         line(y).lerp(line(y + 1), v.fract())
     }
-    fn sun_visibility(&self, mut p: Vec3, d: Vec3) -> Vec3 {
+    fn sun_visibility(&self, p: Vec3, d: Vec3) -> Vec3 {
+        self.visibility(p, d, f32::INFINITY)
+    }
+    fn visibility(&self, mut p: Vec3, d: Vec3, mut distance: f32) -> Vec3 {
         let mut weight = Vec3::ONE;
         for _ in 0..12 {
             let Some(hit) = self.scene.cast(p, d) else {
                 return weight;
             };
+            if hit.distance >= distance {
+                return weight;
+            }
             if hit.face.alpha >= 0.999 {
                 return Vec3::ZERO;
             }
             weight *= transmission(hit.face);
-            p += d * (hit.distance + self.scene.epsilon);
+            let step = hit.distance + self.scene.epsilon;
+            distance -= step;
+            p += d * step;
         }
         Vec3::ZERO
     }
@@ -195,6 +205,30 @@ impl Still {
                             * (nl * (1. - k) + k));
                     let tint = Vec3::splat(fresnel(cos)).lerp(base, metal);
                     light += throughput * incident * nl * (diffuse * 0.96 + tint * spec.min(16.));
+                }
+                let mut light_rng = Sampler(rng.0 ^ 0x85eb_ca6b);
+                for fixture in &self.fixtures {
+                    let jitter = if fixture.is_area() {
+                        Vec2::new(light_rng.next(), light_rng.next()) - 0.5
+                    } else {
+                        Vec2::ZERO
+                    };
+                    let Some(sample) = fixture.sample(pos, jitter) else { continue };
+                    let nl = n.dot(sample.direction).max(0.);
+                    if nl == 0. { continue; }
+                    let incident = if fixture.casts_shadow {
+                        sample.irradiance * self.visibility(
+                            pos + self.scene.epsilon * hit.normal, sample.direction,
+                            sample.distance - self.scene.epsilon,
+                        )
+                    } else {
+                        sample.irradiance
+                    };
+                    let h = (sample.direction - d).normalize_or_zero();
+                    let lobe = (2. / roughness.max(0.08).powi(2) - 2.).clamp(1., 256.);
+                    let tint = Vec3::splat(fresnel(cos)).lerp(base, metal);
+                    let specular = (lobe + 2.) * n.dot(h).max(0.).powf(lobe) * 0.125;
+                    light += throughput * incident * nl * (diffuse + tint * specular);
                 }
                 let probability = metal + (1. - metal) * fresnel(cos);
                 if rng.next() < probability {
@@ -298,6 +332,7 @@ impl Still {
             inverse,
             sun,
             sun_color: sunlight(sun),
+            fixtures: vec![],
             exposure: params[19],
             visible: params[20] > 0.,
             clay: params.get(28).copied().unwrap_or_default() > 0.,
@@ -307,6 +342,9 @@ impl Still {
             focus: params[24],
             forward: Vec3::from_slice(&params[25..]),
         }
+    }
+    pub fn set_fixtures(&mut self, rows: &[f32]) {
+        self.fixtures = rows.chunks_exact(16).map(fixtures::Light::from_row).collect();
     }
     pub fn grade(&mut self, settings: &[f32]) {
         self.atmosphere.copy_from_slice(settings);

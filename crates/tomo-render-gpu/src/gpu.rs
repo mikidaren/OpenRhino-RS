@@ -3,6 +3,7 @@ use super::emission;
 use super::field::{self, SIDE};
 use wasm_bindgen::prelude::*;
 use wgpu::{util::DeviceExt, *};
+mod fixtures;
 
 #[wasm_bindgen]
 pub struct Renderer {
@@ -14,6 +15,7 @@ pub struct Renderer {
     atmosphere: Buffer,
     emitters: Buffer,
     detail: detail::Detail,
+    fixtures: fixtures::Fixtures,
     view: Vec<BindGroup>,
     images: Vec<BindGroup>,
     field: Texture,
@@ -230,6 +232,8 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, webgpu: bool) -> Result<Re
             })
         })
         .collect();
+    let fixtures = fixtures::Fixtures::new(&device, [&opaque, &glass], 1);
+    fixtures.write(&queue, &[]);
     let z = depth(&device, 1, 1);
     let shadow = depth(&device, 2048, 2048);
     let accumulate = pipeline(&device, &shader, "sky", "resolve", config.format, true);
@@ -291,6 +295,7 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, webgpu: bool) -> Result<Re
         glass,
         sun,
         panes: None,
+        fixtures,
         mesh: None,
         solid: 0,
         count: 0,
@@ -310,6 +315,13 @@ fn clear(view: &TextureView) -> Option<RenderPassDepthStencilAttachment<'_>> {
 }
 #[wasm_bindgen]
 impl Renderer {
+    pub fn set_fixtures(&mut self, rows: &[f32]) {
+        let count = (rows.len() / 16).max(1) as u32;
+        if self.fixtures.count() != count {
+            self.fixtures = fixtures::Fixtures::new(&self.device, [&self.opaque, &self.glass], count);
+        }
+        self.fixtures.write(&self.queue, rows);
+    }
     pub fn finish_maps(&mut self, pixels: &[u8]) {
         self.detail = detail::Detail::new(&self.device, &self.queue, [&self.opaque, &self.glass], pixels);
     }
@@ -587,6 +599,7 @@ impl Renderer {
                 pass.set_bind_group(1, &self.images[i], &[]);
                 if i > 0 {
                     pass.set_bind_group(2, &self.detail.groups[i - 1], &[]);
+                    pass.set_bind_group(3, self.fixtures.group(i - 1), &[]);
                 }
                 if let Some(mesh) = &self.mesh {
                     if i > 0 {
