@@ -711,10 +711,14 @@ export interface WirePinEndpoint {
   nodeKind?: string | null;
 }
 
-/** Native Move accepts a list only on its offset. Curve/Geometry
- * crossover is limited to curve-preserving transforms. */
+/** Native Scale broadcasts numeric factors uniformly. Curve/Geometry
+ * crossover remains limited to curve-preserving transforms. */
 export function pinsCompatibleForWire(a: WirePinEndpoint, b: WirePinEndpoint): boolean {
   if (pinsCompatible(a.pinType, b.pinType)) return true;
+  const scaleFactor = (input: WirePinEndpoint, source: WirePinEndpoint) =>
+    input.nodeKind === "transform.scale" && input.pinId === "factor" && input.pinType === "Vec3" &&
+    (source.pinType === "Float" || source.pinType === "Int" || source.pinType === "FloatList");
+  if (scaleFactor(a, b) || scaleFactor(b, a)) return true;
   const item = a.pinType === "Vec3List" ? b : b.pinType === "Vec3List" ? a : undefined;
   if (item?.pinType === "Vec3" && item.nodeKind === "transform.move" && item.pinId === "offset") return true;
   const curveGeometryPair =
