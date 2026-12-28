@@ -215,6 +215,18 @@ function Shelf({ w, strip = false }: Props & { strip?: boolean }) {
         <FolderOpen size={16} />
         TOMO Asset
       </button>
+      <select
+        aria-label={t("放置方式", "Placement")}
+        value={w.mounting}
+        onChange={(e) => {
+          w.mounting = e.target.value as typeof w.mounting;
+          w.notify();
+        }}
+      >
+        <option value="workplane">{t("工作平面", "Workplane")}</option>
+        <option value="upright">{t("保持竖直", "Keep upright")}</option>
+        <option value="surface">{t("贴合表面", "Align to face")}</option>
+      </select>
       <Grid w={w} strip={strip} />
       <Actions w={w} />
       {w.importing && (
