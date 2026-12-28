@@ -83,6 +83,31 @@ fn unicode_escape(s: &[char]) -> Option<(char, usize)> {
     }
 }
 
+// Autodesk AdCharFormatter::getMIFCodePage defines identifiers 1..5.
+// Legacy MIF is a two-byte character, not a Unicode code point. Preserve
+// malformed/unavailable code pages (including Johab) as original literal text.
+fn mif_escape(s: &[char]) -> Option<(char, usize)> {
+    let ['\\', 'M', '+', page, a, b, c, d, ..] = s else {
+        return None;
+    };
+    let encoding = match page {
+        '1' => encoding_rs::SHIFT_JIS,
+        '2' => encoding_rs::BIG5,
+        '3' => encoding_rs::EUC_KR,
+        '5' => encoding_rs::GBK,
+        _ => return None,
+    };
+    let byte = |hi: &char, lo: &char| Some(((hi.to_digit(16)? << 4) | lo.to_digit(16)?) as u8);
+    let bytes = [byte(a, b)?, byte(c, d)?];
+    let decoded = encoding.decode_without_bom_handling_and_without_replacement(&bytes)?;
+    let mut chars = decoded.chars();
+    let ch = chars.next()?;
+    if chars.next().is_some() {
+        return None;
+    }
+    Some((ch, 8))
+}
+
 pub(crate) fn dxf_unicode_name(raw: &str) -> String {
     if !raw.contains("\\U+") {
         return raw.to_owned();
@@ -109,7 +134,7 @@ pub(crate) fn dxf_display_text(raw: &str, multiline: bool) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut i = 0;
     while i < s.len() {
-        if let Some((ch, n)) = unicode_escape(&s[i..]) {
+        if let Some((ch, n)) = unicode_escape(&s[i..]).or_else(|| mif_escape(&s[i..])) {
             out.push(ch);
             i += n;
             continue;
