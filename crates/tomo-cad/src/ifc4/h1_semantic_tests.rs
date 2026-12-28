@@ -632,3 +632,112 @@ fn planar_facets_preserve_native_pitched_plate_loops_and_semantics() {
     let cold_measure = tomo_nurbs::brep::v2::measure::measure(&cold.bodies[0]).unwrap();
     assert!((source_measure.volume - cold_measure.volume).abs() < 1e-9);
 }
+
+#[test]
+fn logical_planar_wall_actual_notch_hole_and_filling_partition() {
+    use tomo_nurbs::brep::v2::sweep_extrude::{
+        create_extrude_profile, PlanarProfile, ProfileSegment,
+    };
+    let ring = |p: &[[f64; 2]]| {
+        p.iter()
+            .zip(p.iter().cycle().skip(1))
+            .map(|(a, b)| ProfileSegment::Line { start: *a, end: *b })
+            .collect()
+    };
+    let chart = Plane {
+        origin: Vec3::zero(),
+        x_axis: Vec3::unit_x(),
+        y_axis: Vec3::unit_z(),
+        normal: -Vec3::unit_y(),
+    };
+    let host = create_extrude_profile(
+        BodyId("wall".into()),
+        &PlanarProfile {
+            frame: chart,
+            outer: ring(&[
+                [0., 0.],
+                [1., 0.],
+                [1., 2.],
+                [2., 2.],
+                [2., 0.],
+                [5., 0.],
+                [5., 3.],
+                [0., 3.],
+            ]),
+            holes: vec![ring(&[[3., 1.], [3., 2.], [4., 2.], [4., 1.]])],
+        },
+        Vec3::new(0., 0.25, 0.),
+        1e-9,
+    )
+    .unwrap();
+    let cutter = |id: &str, origin: Vec3, dx, dy, dz| {
+        let p = Plane {
+            origin,
+            ..Plane::xy()
+        };
+        create_box(
+            BodyId(id.into()),
+            RigidPlacement::try_from(p).unwrap(),
+            dx,
+            dy,
+            dz,
+        )
+        .unwrap()
+    };
+    let door = cutter("door-cut", Vec3::new(1., 0., 0.), 1., 0.25, 2.);
+    let window = cutter("window-cut", Vec3::new(3., 0., 1.), 1., 0.25, 1.);
+    let panel = cutter(
+        "door-fill",
+        Vec3::new(1.125, 0.0625, 0.125),
+        0.75,
+        0.125,
+        1.75,
+    );
+    let bodies = [&host, &door, &window, &panel];
+    let factors = bodies
+        .iter()
+        .map(|b| (b.id.clone(), vec![b.placement.frame()]))
+        .collect();
+    let host_id = u(600);
+    let panel_id = u(601);
+    let groups = [
+        Ifc4LogicalProduct {
+            uuid: host_id.clone(),
+            body_ids: vec![host.id.clone()],
+        },
+        Ifc4LogicalProduct {
+            uuid: panel_id.clone(),
+            body_ids: vec![panel.id.clone()],
+        },
+    ];
+    let openings = [
+        Ifc4LogicalOpening {
+            uuid: u(602),
+            cutter_body_id: door.id.clone(),
+            host_product_uuid: host_id.clone(),
+            void_relation_uuid: u(603),
+            filling_product_uuid: Some(panel_id),
+            fill_relation_uuid: Some(u(604)),
+        },
+        Ifc4LogicalOpening {
+            uuid: u(605),
+            cutter_body_id: window.id.clone(),
+            host_product_uuid: host_id,
+            void_relation_uuid: u(606),
+            filling_product_uuid: None,
+            fill_relation_uuid: None,
+        },
+    ];
+    let proof = verify_logical_net_openings(&bodies, &factors, &groups, &openings).unwrap();
+    assert_eq!(proof[0].actual_host_parts, 1);
+    assert!(proof[0].actual_host_material_cells > 1);
+    assert_eq!(proof[0].actual_cutters, 2);
+    assert!(
+        proof[0].raw_gross_partition_residual_m3.abs() < 1e-9
+            && proof[0].raw_pair_overlap_m3 < 1e-9
+    );
+    // A real cutter shifted into actual wall material must not be linked.
+    let mut shifted = factors.clone();
+    shifted.get_mut(&door.id).unwrap()[0].origin.x += 0.125;
+    assert!(verify_logical_net_openings(&bodies, &shifted, &groups, &openings).is_err());
+}
