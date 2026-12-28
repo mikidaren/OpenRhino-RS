@@ -185,7 +185,7 @@ fn help_text() -> &'static str {
        tomo3d kernel dwg-import-references <drawing.dwg> --handles HEX[,HEX...] --checkpoint-out NEW.json [--units declared|mm|cm|m|in|ft]\n\
        tomo3d kernel dxf-inspect-exact <drawing.dxf> [--units declared|mm|cm|m|in|ft] [--record-offset N --curve-offset N --limit N]\n\
        tomo3d kernel dxf-label-locators <drawing.dxf> [--units declared|mm|cm|m|in|ft] [--offset N --limit N]\n\
-       tomo3d kernel dxf-prepare-source-pages <drawing.dxf> --out NEW_DIRECTORY [--units declared|mm|cm|m|in|ft] [--limit N] [--expect-source-sha256 HEX]\n\
+       tomo3d kernel dxf-prepare-source-pages <drawing.dxf> --out NEW_DIRECTORY [--units declared|mm|cm|m|in|ft] [--limit N] [--expect-source-sha256 HEX] [--include-ordinary-attributed]\n\
        tomo3d kernel dxf-prepare-attributed-review <drawing.dxf> --out NEW.json [--units declared|mm|cm|m|in|ft]\n\
        tomo3d kernel dxf-inspect-attributed-review <drawing.dxf> [--units declared|mm|cm|m|in|ft]\n\
        tomo3d kernel dxf-import-exact <drawing.dxf> (--checkpoint-out NEW.json | --reviewed-partial-out NEW.json [--with-source-evidence]) [--units declared|mm|cm|m|in|ft]\n\

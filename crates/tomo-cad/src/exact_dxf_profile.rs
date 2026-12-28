@@ -12,8 +12,11 @@ pub mod label_locator;
 use dxfinsert::AffineInsert as Pose;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
-const CAP: usize = 200_000;
-const BYTES: usize = 32 * 1024 * 1024;
+// Shared bounded native source-inspection capacity. The local paged carrier
+// retains all rows; individual response/strict checkpoint limits are separate.
+const CAP: usize = 400_000;
+pub const MAX_EXACT_DXF_SOURCE_BYTES: usize = 64 * 1024 * 1024;
+const BYTES: usize = MAX_EXACT_DXF_SOURCE_BYTES;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ExactDxfProfileError {
@@ -39,6 +42,25 @@ pub struct SourceDisposition {
     pub accepted_segments: usize,
     pub disposition: String,
     pub reason: Option<String>,
+    /// Authored group 42 on an open LWPOLYLINE's last vertex: no following segment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unused_open_terminal_bulge: Option<f64>,
+    /// Source-only view of a width-bearing stroke; never an imported boundary.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wide_polyline_evidence: Option<WidePolylineSourceEvidence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wide_polyline_evidence_unavailable: Option<String>,
+    /// Source-inspection only: ordinary attributed occurrence expanded after
+    /// the ordered source attribute binding was actually validated.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_only_attributed_occurrence_expanded: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_attribute_sequence_owner_basis: Option<&'static str>,
+    /// Native source outline of a 2D filled SOLID entity, never a 3D BRep.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub solid_fill_evidence: Option<SolidFillSourceEvidence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub solid_fill_evidence_unavailable: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ExactDxfProfileCurve {
@@ -49,6 +71,35 @@ pub struct ExactDxfProfileCurve {
     pub boundary: Option<(usize, usize)>,
     pub curve: Curve3D,
     pub domain: ParameterRange,
+}
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SourceOcsToWorld {
+    pub origin_metres: [f64;3],
+    pub x_axis_metres_per_source_unit: [f64;3],
+    pub y_axis_metres_per_source_unit: [f64;3],
+}
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WidePolylineSourceEvidence {
+    pub raw_source: RawWidePolyline,
+    pub source_ocs_to_world: SourceOcsToWorld,
+    pub world_centerline_metres: Vec<ExactDxfProfileCurve>,
+    pub unused_open_terminal_bulge: Option<f64>,
+    pub boundary_geometry_verified: bool,
+    pub world_width_verified: bool,
+}
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SolidFillSourceEvidence {
+    /// Original groups 10, 11, 12, 13, in the DXF's authored OCS.
+    pub source_corner_xyz:[ [f64;3]; 4],
+    pub source_normal:[f64;3],
+    pub source_thickness:f64,
+    /// DXF SOLID's third point is opposite the second, so a quadrilateral
+    /// perimeter follows groups 10, 11, 13, 12. The triangle repeats 12 at 13.
+    pub outline_corner_groups:Vec<i32>,
+    pub world_outline_metres:Vec<[f64;3]>,
+    pub outline_segments:Vec<ExactDxfProfileCurve>,
+    pub building_component_boundary_verified:bool,
+    pub solid_3d_verified:bool,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ExactDxfProfileReport {
@@ -218,6 +269,60 @@ struct Reader<'a, 'b> {
     used: BTreeSet<String>,
     report: ExactDxfProfileReport,
 }
+fn solid_fill_source_evidence(f:&[Field],scale:f64,parent:Pose,source_record:usize)->R<SolidFillSourceEvidence>{
+    let raw=[point(f,10)?,point(f,11)?,point(f,12)?,point(f,13)?];
+    if raw.iter().any(|p|p.z!=raw[0].z) {
+        return Err(invalid("SOLID corners are not a common OCS plane"));
+    }
+    let order=if raw[2]==raw[3] {vec![0,1,2]} else {vec![0,1,3,2]};
+    let v:Vec<_>=order.iter().map(|&i|raw[i]).collect();
+    // A simple nonzero-area 2D perimeter only. Do not infer a polygon
+    // when a filled primitive's authored vertices cross or touch themselves.
+    for (i,a) in v.iter().enumerate() {
+        if v[..i].contains(a) {return Err(invalid("SOLID outline repeats a corner"));}
+    }
+    fn orient(a:Vec3,b:Vec3,c:Vec3)->f64 {(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x)}
+    fn on(a:Vec3,b:Vec3,c:Vec3)->bool {
+        c.x>=a.x.min(b.x) && c.x<=a.x.max(b.x) && c.y>=a.y.min(b.y) && c.y<=a.y.max(b.y)
+    }
+    fn intersects(a:Vec3,b:Vec3,c:Vec3,d:Vec3)->bool{
+        let (u,v,w,z)=(orient(a,b,c),orient(a,b,d),orient(c,d,a),orient(c,d,b));
+        (u==0. && on(a,b,c)) || (v==0. && on(a,b,d)) || (w==0. && on(c,d,a)) || (z==0. && on(c,d,b))
+            || (u.signum()!=v.signum() && w.signum()!=z.signum() && u!=0. && v!=0. && w!=0. && z!=0.)
+    }
+    let area_twice=(1..v.len()-1).map(|i|orient(v[0],v[i],v[i+1])).sum::<f64>();
+    if !area_twice.is_finite() || area_twice==0. {
+        return Err(invalid("degenerate SOLID source outline"));
+    }
+    if v.len()==4 && (intersects(v[0],v[1],v[2],v[3]) || intersects(v[1],v[2],v[3],v[0])) {
+        return Err(invalid("self-intersecting SOLID source outline"));
+    }
+    let normal=oriented_normal(f)?;
+    let x_axis=vector(tomo_dxf_arc::ocs::ocs_x(components(normal)));
+    let y_axis=normal.cross(x_axis);
+    let ocs_point=|p:Vec3|->R<Vec3>{
+        Ok(x_axis*metric(p.x,scale)?+y_axis*metric(p.y,scale)?+normal*metric(p.z,scale)?)
+    };
+    let local=v.into_iter().map(ocs_point).collect::<R<Vec<_>>>()?;
+    let world_outline_metres=local.iter().map(|p|parent.point(*p).map(components)).collect::<R<Vec<_>>>()?;
+    let outline_segments=(0..local.len()).map(|segment|{
+        let c=parent.curve(line(local[segment],local[(segment+1)%local.len()])?)?;
+        Ok(ExactDxfProfileCurve{source_record,segment,boundary:None,curve:c.curve,domain:c.domain})
+    }).collect::<R<Vec<_>>>()?;
+    Ok(SolidFillSourceEvidence{
+        source_corner_xyz:raw.map(components),
+        source_normal:[optional(f,210,0.)?,optional(f,220,0.)?,optional(f,230,1.)?],
+        source_thickness:optional(f,39,0.)?,
+        outline_corner_groups:order.into_iter().map(|i|10+i as i32).collect(),
+        world_outline_metres,outline_segments,
+        building_component_boundary_verified:false,solid_3d_verified:false,
+    })
+}
+fn source_block_record_handles(rows:&[TextPair<'_>])->BTreeSet<String>{
+    // Only actual, unique BLOCK_RECORD table handles qualify; an unreadable
+    // table supplies no permission to admit an alternate owner.
+    attributed::block_record_owners(rows).map(|m|m.into_values().collect()).unwrap_or_default()
+}
 impl Reader<'_, '_> {
     fn omit(&mut self, i: usize, reason: impl ToString) {
         self.report.complete = false;
@@ -230,6 +335,36 @@ impl Reader<'_, '_> {
         parent: Pose,
         parent_layer: &str,
         path: &[usize],
+    ) -> P<()> {
+        self.visit_source_occurrence(row,parent,parent_layer,path,None,None)
+    }
+
+    fn visit_rows(
+        &mut self, rows:&[Record<'_, '_>], parent:Pose, parent_layer:&str,
+        path:&[usize], source_lines:Option<(&[&str],&BTreeSet<String>)>,
+    ) -> P<()> {
+        for (index,&row) in rows.iter().enumerate() {
+            // A physical, consecutive ATTRIB/SEQEND binding is already
+            // validated by the native source audit. The same proof is valid
+            // within a reachable ordinary block definition, not just roots.
+            let sequence_basis=source_lines.and_then(|(lines,owners)| {
+                if row.0.value!="INSERT" || !entity_geometry_fields(row.1).ok().is_some_and(|f|matches!(integer(&f,66,Some(0)),Ok(1))) {return None;}
+                source_audit::sequence_for_source(rows,index,lines,owners).ok()
+                    .map(|(_,_,container)|if container {"same_verified_block_record_owner"} else {"insert_or_unspecified_seqend_owner"})
+            });
+            self.visit_source_occurrence(row,parent,parent_layer,path,source_lines,sequence_basis)?;
+        }
+        Ok(())
+    }
+
+    fn visit_source_occurrence(
+        &mut self,
+        row: Record<'_, '_>,
+        parent: Pose,
+        parent_layer: &str,
+        path: &[usize],
+        source_lines: Option<(&[&str],&BTreeSet<String>)>,
+        sequence_basis: Option<&'static str>,
     ) -> P<()> {
         if self.report.source_records.len() >= CAP || path.len() > 16 {
             return Err(ExactDxfProfileError::Limit);
@@ -247,6 +382,13 @@ impl Reader<'_, '_> {
             accepted_segments: 0,
             disposition: "pending".into(),
             reason: None,
+            unused_open_terminal_bulge: None,
+            wide_polyline_evidence: None,
+            wide_polyline_evidence_unavailable: None,
+            source_only_attributed_occurrence_expanded: None,
+            source_attribute_sequence_owner_basis: None,
+            solid_fill_evidence: None,
+            solid_fill_evidence_unavailable: None,
         };
         if let Ok(f) = &f {
             entry.handle = scalar(f, 5).ok().flatten().map(str::to_string);
@@ -285,7 +427,8 @@ impl Reader<'_, '_> {
             let ins = (|| -> R<(String, Pose)> {
                 if integer(&f, 70, Some(1))? != 1
                     || integer(&f, 71, Some(1))? != 1
-                    || integer(&f, 66, Some(0))? != 0
+                    || !matches!(integer(&f,66,Some(0))?, 0)
+                        && !(sequence_basis.is_some() && integer(&f,66,Some(0))? == 1)
                 {
                     return Err(invalid("uncertified INSERT array or attributes"));
                 }
@@ -335,27 +478,30 @@ impl Reader<'_, '_> {
                 self.omit(i, "empty reachable block");
             } else {
                 self.report.source_records[i].disposition = "expanded".into();
-                for &child in &block.rows {
-                    self.visit(child, pose, &effective, &next)?;
+                if let Some(basis)=sequence_basis {
+                    self.report.source_records[i].source_only_attributed_occurrence_expanded=Some(true);
+                    self.report.source_records[i].source_attribute_sequence_owner_basis=Some(basis);
                 }
+                self.visit_rows(&block.rows,pose,&effective,&next,source_lines)?;
             }
             self.active.remove(&name);
             return Ok(());
         }
-        let geometry = (|| -> R<Vec<(Option<(usize, usize)>, ExactDxfCurve)>> {
+        let geometry = (|| -> R<(Vec<(Option<(usize, usize)>, ExactDxfCurve)>, Option<f64>)> {
             if kind == "LINE" {
                 no_thickness(&f)?;
-                return Ok(vec![(
+                return Ok((vec![(
                     None,
                     parent.curve(line(
                         metric_point(point(&f, 10)?, self.scale)?,
                         metric_point(point(&f, 11)?, self.scale)?,
                     )?)?,
-                )]);
+                )], None));
             }
             let paths = read_exact_dxf_paths(&kind, &f, self.scale)?.ok_or(invalid(
                 "unsupported source entity in precise curve profile",
             ))?;
+            let unused_open_terminal_bulge = paths.iter().find_map(|path| path.unused_open_terminal_bulge);
             let mut curves = Vec::new();
             for (index, path) in paths.into_iter().enumerate() {
                 for c in path.segments {
@@ -365,11 +511,47 @@ impl Reader<'_, '_> {
                     ));
                 }
             }
-            Ok(curves)
+            Ok((curves, unused_open_terminal_bulge))
         })();
         match geometry {
-            Err(e) => self.omit(i, e),
-            Ok(curves) => {
+            Err(e) => {
+                if kind == "LWPOLYLINE" && matches!(&e, ExactCurveError::Unsupported("nonzero LWPOLYLINE width")) {
+                    let evidence = (|| -> R<WidePolylineSourceEvidence> {
+                        let (raw_source, path) = super::paths::wide_polyline_source(&f,self.scale)?;
+                        let unused_open_terminal_bulge=path.unused_open_terminal_bulge;
+                        let normal=oriented_normal(&f)?;
+                        let x=vector(tomo_dxf_arc::ocs::ocs_x(components(normal)));
+                        let y=normal.cross(x);
+                        let source_ocs_to_world=SourceOcsToWorld {
+                            origin_metres:components(parent.point(normal * metric(raw_source.source_elevation,self.scale)?)?),
+                            x_axis_metres_per_source_unit:components(parent.direction(x*self.scale)),
+                            y_axis_metres_per_source_unit:components(parent.direction(y*self.scale)),
+                        };
+                        let world_centerline_metres=path.segments.into_iter().enumerate()
+                            .map(|(segment,c)|{
+                                let c=parent.curve(c)?;
+                                Ok(ExactDxfProfileCurve {source_record:i+1,segment,boundary:None,curve:c.curve,domain:c.domain})
+                            }).collect::<R<Vec<_>>>()?;
+                        Ok(WidePolylineSourceEvidence {
+                            raw_source,source_ocs_to_world,world_centerline_metres,unused_open_terminal_bulge,
+                            boundary_geometry_verified:false,world_width_verified:false,
+                        })
+                    })();
+                    match evidence {
+                        Ok(v)=>self.report.source_records[i].wide_polyline_evidence=Some(v),
+                        Err(e)=>self.report.source_records[i].wide_polyline_evidence_unavailable=Some(e.to_string()),
+                    }
+                }
+                if kind=="SOLID" {
+                    match solid_fill_source_evidence(&f,self.scale,parent,i+1) {
+                        Ok(v)=>self.report.source_records[i].solid_fill_evidence=Some(v),
+                        Err(e)=>self.report.source_records[i].solid_fill_evidence_unavailable=Some(e.to_string()),
+                    }
+                }
+                self.omit(i, e);
+            },
+            Ok((curves, unused_open_terminal_bulge)) => {
+                self.report.source_records[i].unused_open_terminal_bulge = unused_open_terminal_bulge;
                 if self.report.curves.len().saturating_add(curves.len()) > CAP {
                     return Err(ExactDxfProfileError::Limit);
                 }
@@ -430,11 +612,27 @@ fn checked_header(
     Ok((source_insunits, resolved_units))
 }
 
+/// Read-only occurrence evidence, distinct from strict geometry import.
+pub fn inspect_exact_dxf_source_occurrences(
+    input:&[u8], policy:ExactDxfUnitPolicy,
+) -> P<ExactDxfProfileReport> {
+    inspect_profile_impl(input,policy,false,&[],true).map(|(report,_)|report)
+}
+
 fn inspect_profile(
     input: &[u8],
     policy: ExactDxfUnitPolicy,
     inventory_excluded_blocks: bool,
     attributed: &[source_audit::AttributedInsert],
+) -> P<(ExactDxfProfileReport, Vec<ExactDxfExcludedBlock>)> {
+    inspect_profile_impl(input,policy,inventory_excluded_blocks,attributed,false)
+}
+fn inspect_profile_impl(
+    input: &[u8],
+    policy: ExactDxfUnitPolicy,
+    inventory_excluded_blocks: bool,
+    attributed: &[source_audit::AttributedInsert],
+    include_ordinary_attributed:bool,
 ) -> P<(ExactDxfProfileReport, Vec<ExactDxfExcludedBlock>)> {
     if input.len() > BYTES {
         return Err(ExactDxfProfileError::Limit);
@@ -483,9 +681,9 @@ fn inspect_profile(
         },
     };
     let roots = records(sections["ENTITIES"])?;
-    for &row in &roots {
-        reader.visit(row, Pose::identity(), "0", &[])?;
-    }
+    let source_lines=include_ordinary_attributed.then(||text.lines().collect::<Vec<_>>());
+    let owners=if include_ordinary_attributed {source_block_record_handles(sections.get("TABLES").copied().unwrap_or_default())} else {BTreeSet::new()};
+    reader.visit_rows(&roots,Pose::identity(),"0",&[],source_lines.as_deref().map(|lines|(lines,&owners)))?;
     if !attributed.is_empty() {
         let owners =
             attributed::block_record_owners(sections.get("TABLES").copied().unwrap_or_default())?;
@@ -550,6 +748,76 @@ pub fn read_exact_dxf_geometry(
         ));
     }
     Ok(r)
+}
+
+#[cfg(test)]
+mod solid_fill_evidence_tests {
+    use super::*;
+    #[test]
+    fn filled_quad_and_triangle_preserve_native_ocs_outline_but_not_volume() {
+        let input="0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nSOLID\n5\n1\n8\n0\n10\n0\n20\n0\n30\n10\n11\n4000\n21\n0\n31\n10\n12\n0\n22\n3000\n32\n10\n13\n4000\n23\n3000\n33\n10\n0\nSOLID\n5\n2\n8\n0\n10\n0\n20\n0\n11\n4000\n21\n0\n12\n0\n22\n3000\n13\n0\n23\n3000\n0\nENDSEC\n0\nEOF\n";
+        let report=inspect_exact_dxf_geometry(input.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).unwrap();
+        assert!(report.curves.is_empty() && !report.complete);
+        assert_eq!(report.source_records.len(),2);
+        let quad=report.source_records[0].solid_fill_evidence.as_ref().unwrap();
+        assert_eq!(quad.outline_corner_groups,[10,11,13,12]);
+        assert_eq!(quad.world_outline_metres,vec![[0.,0.,0.01],[4.,0.,0.01],[4.,3.,0.01],[0.,3.,0.01]]);
+        assert_eq!(quad.outline_segments.len(),4);
+        assert!(!quad.solid_3d_verified && !quad.building_component_boundary_verified);
+        let tri=report.source_records[1].solid_fill_evidence.as_ref().unwrap();
+        assert_eq!(tri.outline_corner_groups,[10,11,12]);
+        assert_eq!(tri.outline_segments.len(),3);
+        assert!(read_exact_dxf_geometry(input.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).is_err());
+        let crossed=input.replace("13\n4000\n23\n3000","13\n-4000\n23\n3000");
+        let report=inspect_exact_dxf_geometry(crossed.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).unwrap();
+        assert!(report.source_records[0].solid_fill_evidence.is_none());
+        assert!(report.source_records[0].solid_fill_evidence_unavailable.is_some());
+    }
+}
+
+#[cfg(test)]
+mod wide_polyline_evidence_tests {
+    use super::*;
+    #[test]
+    fn width_stroke_reports_exact_centerline_without_admitting_boundary() {
+        let input="0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n5\n1\n8\n0\n90\n3\n70\n0\n43\n150\n10\n0\n20\n0\n40\n100\n41\n200\n42\n0.5\n10\n4000\n20\n0\n40\n200\n41\n300\n10\n4000\n20\n3000\n42\n0.75\n0\nENDSEC\n0\nEOF\n";
+        let report=inspect_exact_dxf_geometry(input.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).unwrap();
+        assert!(!report.complete);
+        assert!(report.curves.is_empty());
+        let row=&report.source_records[0];
+        assert_eq!(row.accepted_segments,0);
+        assert_eq!(row.disposition,"omitted");
+        let evidence=row.wide_polyline_evidence.as_ref().unwrap();
+        assert_eq!(evidence.source_ocs_to_world.origin_metres,[0.,0.,0.]);
+        assert_eq!(evidence.source_ocs_to_world.x_axis_metres_per_source_unit,[0.001,0.,0.]);
+        assert_eq!(evidence.source_ocs_to_world.y_axis_metres_per_source_unit,[0.,0.001,0.]);
+        assert_eq!(evidence.raw_source.source_constant_width,Some(150.));
+        assert_eq!(evidence.raw_source.vertices[0].source_start_width,Some(100.));
+        assert_eq!(evidence.raw_source.vertices[0].source_end_width,Some(200.));
+        assert_eq!(evidence.raw_source.vertices[0].source_bulge,Some(0.5));
+        assert_eq!(evidence.unused_open_terminal_bulge,Some(0.75));
+        assert_eq!(evidence.world_centerline_metres.len(),2);
+        assert!(matches!(evidence.world_centerline_metres[0].curve,Curve3D::Arc{..}));
+        assert!(matches!(evidence.world_centerline_metres[1].curve,Curve3D::Line{..}));
+        assert!(!evidence.boundary_geometry_verified && !evidence.world_width_verified);
+        assert!(read_exact_dxf_geometry(input.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).is_err());
+    }
+
+    #[test]
+    fn wide_centerline_reports_actual_nonuniform_rotated_block_basis() {
+        let input="0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nWIDE\n10\n10\n20\n20\n30\n0\n0\nLWPOLYLINE\n5\n1\n8\n0\n90\n2\n70\n0\n43\n120\n10\n10\n20\n20\n10\n1010\n20\n20\n0\nENDBLK\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nINSERT\n5\n2\n8\n0\n2\nWIDE\n10\n1000\n20\n2000\n30\n0\n41\n2\n42\n3\n43\n1\n50\n90\n0\nENDSEC\n0\nEOF\n";
+        let report=inspect_exact_dxf_geometry(input.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).unwrap();
+        let row=report.source_records.iter().find(|r|r.kind=="LWPOLYLINE").unwrap();
+        let evidence=row.wide_polyline_evidence.as_ref().unwrap();
+        assert_eq!(evidence.source_ocs_to_world.x_axis_metres_per_source_unit,[0.,0.002,0.]);
+        assert_eq!(evidence.source_ocs_to_world.y_axis_metres_per_source_unit,[-0.003,0.,0.]);
+        assert_eq!(row.occurrence_path.len(),1);
+        assert!(!evidence.world_width_verified);
+        assert_eq!(evidence.world_centerline_metres.len(),1);
+        let Curve3D::Line{start,end}=evidence.world_centerline_metres[0].curve else {panic!("expected exact line")};
+        assert!((start.x-1.).abs()<1e-12 && (start.y-2.).abs()<1e-12);
+        assert!((end.x-1.).abs()<1e-12 && (end.y-4.).abs()<1e-12);
+    }
 }
 
 #[cfg(test)]

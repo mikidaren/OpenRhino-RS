@@ -26,9 +26,10 @@ fn units(s: &str) -> CliResult<ExactDxfUnitPolicy> {
         _ => return Err("units must be declared|mm|cm|m|in|ft".into()),
     })
 }
-// The exact DXF profile already admits up to 32 MiB; retain its separate
-// record/geometry bounds and do not enlarge ordinary diagnostic JSON.
-const MAX_DXF_INSPECTION_SOURCE_BYTES: usize = 32 * 1024 * 1024;
+// Match the native source profile without widening ordinary diagnostic JSON,
+// strict checkpoint serialization or the legacy small source-audit route.
+const MAX_DXF_INSPECTION_SOURCE_BYTES: usize =
+    tomo_cad::exact_dxf_profile::MAX_EXACT_DXF_SOURCE_BYTES;
 
 pub(crate) fn inspect(args: &[String]) -> CliResult<Value> {
     let a = ToolArgs::new(
@@ -49,7 +50,7 @@ pub(crate) fn inspect(args: &[String]) -> CliResult<Value> {
         let ro = offset("--record-offset")?;
         let co = offset("--curve-offset")?;
         let limit = a.get("--limit","128").parse::<usize>().map_err(|_|"invalid DXF page limit")?;
-        geometry_page(&r, ro, co, limit)?
+        geometry_page(&r, ro, co, limit, "exact_curve_geometry")?
     } else {
         json!({"inspection_only":true,"profile":"exact_curve_geometry","report":r})
     };
@@ -67,6 +68,7 @@ fn geometry_page(
     ro: usize,
     co: usize,
     limit: usize,
+    profile: &str,
 ) -> CliResult<Value> {
         let nr = r.source_records.len();
         let nc = r.curves.len();
@@ -79,7 +81,7 @@ fn geometry_page(
             "offset":offset,"limit":limit,"returned":returned,"eligible":total,
             "next_offset":(offset+returned<total).then_some(offset+returned)
         });
-        Ok(json!({"schema":"tomo.dxf-exact-inspection-page/1","inspection_only":true,"profile":"exact_curve_geometry",
+        Ok(json!({"schema":"tomo.dxf-exact-inspection-page/1","inspection_only":true,"profile":profile,
             "whole_report_returned":ro==0 && co==0 && records.len()==nr && curves.len()==nc,
             "source_record_page":page(ro,records.len(),nr),"curve_page":page(co,curves.len(),nc),
             "report":{"source_insunits":r.source_insunits,"resolved_units":r.resolved_units,
@@ -98,8 +100,8 @@ pub(crate) fn prepare_source_pages(args: &[String]) -> CliResult<Value> {
     let a = ToolArgs::new(
         args,
         &["--units", "--out", "--limit", "--expect-source-sha256"],
-        &[],
-        "kernel dxf-prepare-source-pages <drawing.dxf> --out NEW_DIRECTORY [--units declared|mm|cm|m|in|ft] [--limit N] [--expect-source-sha256 HEX]",
+        &["--include-ordinary-attributed"],
+        "kernel dxf-prepare-source-pages <drawing.dxf> --out NEW_DIRECTORY [--units declared|mm|cm|m|in|ft] [--limit N] [--expect-source-sha256 HEX] [--include-ordinary-attributed]",
     )?;
     if crate::scene::extension(a.path) != "dxf" {
         return Err("native .dxf input required".into());
@@ -115,7 +117,11 @@ pub(crate) fn prepare_source_pages(args: &[String]) -> CliResult<Value> {
         return Err("DXF source SHA256 mismatch".into());
     }
     let policy = units(a.get("--units", "declared"))?;
-    let geometry = inspect_exact_dxf_geometry(&bytes, policy).map_err(|e| e.to_string())?;
+    let source_occurrence_geometry=a.flag("--include-ordinary-attributed");
+    let geometry = if source_occurrence_geometry {
+        tomo_cad::exact_dxf_profile::inspect_exact_dxf_source_occurrences(&bytes,policy)
+    } else { inspect_exact_dxf_geometry(&bytes,policy) }.map_err(|e|e.to_string())?;
+    let profile=if source_occurrence_geometry {"source_occurrence_geometry"} else {"exact_curve_geometry"};
     let mut labels = collect_all_dxf_label_locators(&bytes, policy).map_err(|e| e.to_string())?;
     let nr = geometry.source_records.len();
     let nc = geometry.curves.len();
@@ -138,7 +144,7 @@ pub(crate) fn prepare_source_pages(args: &[String]) -> CliResult<Value> {
     for offset in (0..nr.max(nc).max(1)).step_by(limit) {
         let ro = offset.min(nr);
         let co = offset.min(nc);
-        let page = geometry_page(&geometry, ro, co, limit)?;
+        let page = geometry_page(&geometry, ro, co, limit, profile)?;
         let mut entry = add(format!("geometry-{:06}.json",geometry_pages.len()), page)?;
         entry["record_offset"] = json!(ro);
         entry["curve_offset"] = json!(co);
@@ -158,6 +164,7 @@ pub(crate) fn prepare_source_pages(args: &[String]) -> CliResult<Value> {
     }
     let index = json!({
         "schema":"tomo.dxf-source-pages/1", "inspection_only":true,
+        "profile":profile,"source_occurrence_geometry":source_occurrence_geometry,
         "source_sha256":source_sha256, "source_bytes":bytes.len(),
         "source_insunits":geometry.source_insunits, "resolved_units":geometry.resolved_units,
         "metres_per_source_unit":geometry.metres_per_source_unit, "complete_geometry":geometry.complete,
@@ -172,6 +179,7 @@ pub(crate) fn prepare_source_pages(args: &[String]) -> CliResult<Value> {
     files.push(("index.json".to_owned(),manifest));
     crate::exact_io::publish_new_directory(out, &files).map_err(|e|e.to_string())?;
     Ok(json!({"schema":"tomo.dxf-source-pages-result/1","inspection_only":true,
+        "profile":profile,"source_occurrence_geometry":source_occurrence_geometry,
         "source_sha256":source_sha256,"index_sha256":manifest_sha256,"index":"index.json",
         "source_record_count":nr,"curve_count":nc,"label_count":nl,
         "geometry_page_count":geometry_pages.len(),"label_page_count":label_pages.len(),

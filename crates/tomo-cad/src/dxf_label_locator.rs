@@ -22,6 +22,8 @@ pub struct DxfLabelLocator {
     pub display_text: Option<String>,
     pub attribute_tag: Option<String>,
     pub attribute_binding: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_attribute_sequence_owner_basis: Option<&'static str>,
     pub source_insertion_xyz: Option<[f64; 3]>,
     pub source_alignment_xyz: Option<[f64; 3]>,
     pub anchor_group: Option<i32>,
@@ -72,6 +74,54 @@ fn anchor_group(kind: &str, fields: &[Field]) -> Option<i32> {
     }
     Some(10)
 }
+// Some authored ATTRIB/ATTDEF records repeat the inherited text groups
+// in the attribute subclass. Preserve the AcDbText alignment, not a later
+// repeated zero justification or an embedded multiline direction vector.
+// A genuinely conflicting duplicate coordinate remains unlocated.
+fn attribute_subclass_anchor_fields(kind: &str, fields: &[Field]) -> Option<Vec<Field>> {
+    let subclass = match kind {
+        "ATTRIB" => "AcDbAttribute",
+        "ATTDEF" => "AcDbAttributeDefinition",
+        _ => return None,
+    };
+    let text_start = fields.iter().position(|p| p.0 == 100 && p.1 == "AcDbText")?;
+    let attr_start = fields.iter().enumerate().skip(text_start + 1)
+        .find(|(_, p)| p.0 == 100).map(|(i, _)| i)?;
+    if fields[attr_start].1 != subclass {
+        return None;
+    }
+    let end = fields.iter().enumerate().skip(attr_start + 1)
+        .find(|(_, p)| p.0 == 100 || p.0 == 101).map_or(fields.len(), |(i, _)| i);
+    let text = &fields[text_start + 1..attr_start];
+    let attr = &fields[attr_start + 1..end];
+    const CODES: [i32; 11] = [10,20,30,11,21,31,72,74,210,220,230];
+    let mut result = fields.iter().filter(|p| !CODES.contains(&p.0)).cloned().collect::<Vec<_>>();
+    for code in CODES {
+        let a = scalar(text, code).ok()?;
+        let b = scalar(attr, code).ok()?;
+        let chosen = match (a, b) {
+            (Some(a), Some(b)) => {
+                let x = a.parse::<f64>().ok()?;
+                let y = b.parse::<f64>().ok()?;
+                if !x.is_finite() || !y.is_finite() {
+                    return None;
+                }
+                // Inherited nonzero horizontal justification can coexist
+                // with the repeated default in an exported attribute record.
+                if x != y && !(code == 72 && x != 0. && y == 0.) {
+                    return None;
+                }
+                Some(a)
+            }
+            (a, b) => a.or(b),
+        };
+        if let Some(value) = chosen {
+            result.push((code, value.to_owned()));
+        }
+    }
+    Some(result)
+}
+
 fn insertion_ocs(fields: &[Field], p: Vec3) -> R<Vec3> {
     Pose::insert(
         oriented_normal(fields)?,
@@ -102,6 +152,7 @@ fn label_text(kind: &str, raw: &[TextPair<'_>], lines: &[&str]) -> Option<String
 struct LocatorReader<'a, 'b> {
     blocks: &'a BTreeMap<String, Block<'a, 'b>>,
     lines: &'a [&'b str],
+    block_record_handles: &'a BTreeSet<String>,
     scale: Option<f64>,
     offset: usize,
     limit: usize,
@@ -138,8 +189,12 @@ impl LocatorReader<'_, '_> {
             &authored_layer
         })
         .unwrap_or_else(|| authored_layer.clone());
-        let group = anchor_group(kind, f);
-        let local = group.and_then(|g| point(f, g).ok());
+        let inherited = if anchor_group(kind, f).and_then(|g| point(f,g).ok()).is_none() {
+            attribute_subclass_anchor_fields(kind, f)
+        } else { None };
+        let anchor_fields = inherited.as_deref().unwrap_or(f);
+        let group = anchor_group(kind, anchor_fields);
+        let local = group.and_then(|g| point(anchor_fields, g).ok());
         // MTEXT insertion and DIMENSION group 10 definition point are WCS in
         // the containing drawing/block. The other authored points are OCS.
         let world = local
@@ -147,7 +202,7 @@ impl LocatorReader<'_, '_> {
                 let located = if kind == "MTEXT" || (kind == "DIMENSION" && group == Some(10)) {
                     Ok(p)
                 } else {
-                    insertion_ocs(f, p)
+                    insertion_ocs(anchor_fields, p)
                 };
                 located.and_then(|p| parent.point(p)).ok()
             })
@@ -172,8 +227,9 @@ impl LocatorReader<'_, '_> {
                 .then(|| scalar(f, 2).ok().flatten().and_then(decoded_name))
                 .flatten(),
             attribute_binding,
-            source_insertion_xyz: point(f, 10).ok().map(components),
-            source_alignment_xyz: point(f, 11).ok().map(components),
+            source_attribute_sequence_owner_basis:None,
+            source_insertion_xyz: point(anchor_fields, 10).ok().map(components),
+            source_alignment_xyz: point(anchor_fields, 11).ok().map(components),
             anchor_group: group,
             source_local_anchor_xyz: local.map(components),
             source_world_anchor_xyz: world,
@@ -233,7 +289,7 @@ impl LocatorReader<'_, '_> {
             child_path.push(record.source.clone());
             let flag = integer(&f, 66, Some(0));
             let sequence = matches!(flag, Ok(1))
-                .then(|| source_audit::sequence(records, index - 1, self.lines).ok())
+                .then(|| source_audit::sequence_for_source(records,index-1,self.lines,self.block_record_handles).ok())
                 .flatten();
             if matches!(flag, Ok(1)) && sequence.is_none() {
                 record.attribute_binding = Some("unverified_attribute_sequence");
@@ -243,6 +299,9 @@ impl LocatorReader<'_, '_> {
             }
             // An attributed INSERT still carries source labels. This is
             // separate from the strict exact geometry import's admission rules.
+            if sequence.as_ref().is_some_and(|(_,_,container)|*container) {
+                record.source_attribute_sequence_owner_basis=Some("same_verified_block_record_owner");
+            }
             let placed = (|| -> R<(String, Pose)> {
                 if integer(&f, 70, Some(1))? != 1 || integer(&f, 71, Some(1))? != 1 {
                     return Err(invalid("unexpanded INSERT array"));
@@ -282,12 +341,12 @@ impl LocatorReader<'_, '_> {
                 "definition_expansion_unavailable"
             });
             self.emit(record);
-            if let Some((_, next)) = sequence {
+            if let Some((_, next, container)) = sequence {
                 for (attr, a_raw) in records[index..next - 1].iter().copied() {
                     if let Ok(af) = entity_geometry_fields(a_raw) {
                         // ATTRIB is already authored in the containing space,
                         // not in the referenced block's definition coordinates.
-                        let item = self.locator(
+                        let mut item = self.locator(
                             attr,
                             a_raw,
                             &af,
@@ -296,6 +355,7 @@ impl LocatorReader<'_, '_> {
                             &child_path,
                             Some("ordered_source_attribute_sequence"),
                         );
+                        if container {item.source_attribute_sequence_owner_basis=Some("same_verified_block_record_owner");}
                         self.emit(item);
                     }
                 }
@@ -366,9 +426,11 @@ fn collect_dxf_label_locators(
     // A raw source-unit placement needs no physical unit assumption.
     let blocks = block_map(sections.get("BLOCKS").copied().unwrap_or_default(), 1.)?;
     let roots = records(sections["ENTITIES"])?;
+    let owners=source_block_record_handles(sections.get("TABLES").copied().unwrap_or_default());
     let mut reader = LocatorReader {
         blocks: &blocks,
         lines: &lines,
+        block_record_handles:&owners,
         scale,
         offset,
         limit,
@@ -462,4 +524,27 @@ mod tests {
                 .unwrap();
         }
     }
+    #[test]
+    fn attribute_subclass_repeated_default_does_not_hide_inherited_alignment() {
+        let old = "0\nATTRIB\n5\n31\n330\n30\n8\n0\n2\nAXIS\n1\nA2\n10\n1\n20\n2\n30\n0\n11\n101\n21\n201\n31\n0\n72\n1\n74\n2\n";
+        let new = "0\nATTRIB\n5\n31\n330\n30\n100\nAcDbEntity\n8\n0\n100\nAcDbText\n1\nA2\n10\n1\n20\n2\n30\n0\n11\n101\n21\n201\n31\n0\n72\n1\n100\nAcDbAttribute\n2\nAXIS\n74\n2\n72\n0\n11\n101\n21\n201\n31\n0\n";
+        assert!(DRAWING.contains(old));
+        let drawing = DRAWING.replace(old, new);
+        let page=inspect_dxf_label_locators(drawing.as_bytes(),ExactDxfUnitPolicy::RequireInsunits,0,256).unwrap();
+        let a=page.rows.iter().find(|r| r.kind=="ATTRIB").unwrap();
+        assert_eq!(a.source_alignment_xyz,Some([101.,201.,0.]));
+        assert_eq!(a.source_world_anchor_xyz,Some([101.,201.,0.]));
+        assert_eq!(a.anchor_group,Some(11));
+        assert_eq!(a.raw_text.as_deref(),Some("A2"));
+        let conflicting=drawing.replace("72\n0\n11\n101", "72\n0\n11\n999");
+        let page=inspect_dxf_label_locators(conflicting.as_bytes(),ExactDxfUnitPolicy::RequireInsunits,0,256).unwrap();
+        let a=page.rows.iter().find(|r| r.kind=="ATTRIB").unwrap();
+        assert_eq!(a.source_world_anchor_xyz,None);
+        let f=vec![(100,"AcDbText".into()),(72,"5".into()),(11,"1".into()),(21,"2".into()),(31,"0".into()),
+            (100,"AcDbAttributeDefinition".into()),(72,"0".into()),(11,"1".into()),(21,"2".into()),(31,"0".into())];
+        let normalized=attribute_subclass_anchor_fields("ATTDEF",&f).unwrap();
+        assert_eq!(anchor_group("ATTDEF",&normalized),Some(11));
+        assert_eq!(components(point(&normalized,11).unwrap()),[1.,2.,0.]);
+    }
+
 }
