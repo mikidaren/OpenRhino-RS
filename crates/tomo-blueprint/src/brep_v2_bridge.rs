@@ -1,7 +1,10 @@
 //! Exact, side-effect-free evaluation of a selected solid node; baking is a
 //! separate atomic KernelSession command. Body IDs come from the document,
 //! not display labels, graph-local node IDs, or random IDs.
-use super::{domain::domain_node, lists::MAX_LIST_COUNT, math::numeric_literal_pin, Evaluator};
+use super::{
+    domain::domain_node, list_matching::{longest, Column}, lists::MAX_LIST_COUNT,
+    math::numeric_literal_pin, Evaluator,
+};
 use crate::{BlueprintGraph, NodeInstance, PinType, PinValue};
 use std::collections::{HashMap, HashSet};
 use tomo_geom::{Plane, Vec3};
@@ -83,7 +86,7 @@ impl<'g> Resolution<'g> {
     // Populate the genuine evaluator's cache in dependency order. In
     // particular this does not call its host-specific timing instrumentation
     // or any legacy geometry factory. The math implementations are shared.
-    fn input(&mut self, n: &NodeInstance, pin: &str, ty: PinType) -> Result<PinValue> {
+    fn input_value(&mut self, n: &NodeInstance, pin: &str) -> Result<PinValue> {
         if self.ambiguous.contains(&(n.id.clone(), pin.into())) {
             return Err(bad(&n.id, format!("multiple wires supply {pin}")));
         }
@@ -106,7 +109,11 @@ impl<'g> Resolution<'g> {
                 ));
             }
         }
-        let v = self.engine.resolve_input(n, pin);
+        Ok(self.engine.resolve_input(n, pin))
+    }
+
+    fn input(&mut self, n: &NodeInstance, pin: &str, ty: PinType) -> Result<PinValue> {
+        let v = self.input_value(n, pin)?;
         // Keep the existing list evaluator's numeric index/count conversion
         // and its ability to count flat point lists. Range in Steps mode
         // checks the original numeric value rather than truncating it.
@@ -123,6 +130,41 @@ impl<'g> Resolution<'g> {
         }
         Ok(v)
     }
+    fn number_column(&mut self, n: &NodeInstance, pin: &str) -> Result<Column<f64>> {
+        let value = self.input_value(n, pin)?;
+        if let Some(number) = number(&value) {
+            return Ok(Column::Scalar(number));
+        }
+        if let PinValue::FloatList(values) = value {
+            if values.len() <= MAX_LIST_COUNT as usize && values.iter().all(|v| v.is_finite()) {
+                return Ok(Column::List(values));
+            }
+        }
+        Err(bad(&n.id, format!("expected finite numbers on {pin}")))
+    }
+
+    fn point_column(&mut self, n: &NodeInstance, pin: &str) -> Result<Column<Vec3>> {
+        let value = self.input_value(n, pin)?;
+        match value {
+            PinValue::Vec3(point) if finite_point(point) => Ok(Column::Scalar(point)),
+            PinValue::Vec3List(points) if points.len() <= MAX_LIST_COUNT as usize &&
+                points.iter().all(|point| finite_point(*point)) => Ok(Column::List(points)),
+            _ => Err(bad(&n.id, format!("expected finite points on {pin}"))),
+        }
+    }
+
+    fn matched_point(&mut self, n: &NodeInstance) -> Result<PinValue> {
+        let (x, y, z) = (self.number_column(n, "x")?, self.number_column(n, "y")?, self.number_column(n, "z")?);
+        if let (Column::Scalar(x), Column::Scalar(y), Column::Scalar(z)) = (&x, &y, &z) {
+            return Ok(PinValue::Vec3(Vec3::new(*x, *y, *z)));
+        }
+        let count = longest([x.len(), y.len(), z.len()]);
+        let points = (0..count).map(|i| {
+            Some(Vec3::new(x.item(i)?, y.item(i)?, z.item(i)?))
+        }).collect::<Option<Vec<_>>>().ok_or_else(|| bad(&n.id, "invalid point matching"))?;
+        Ok(PinValue::Vec3List(points))
+    }
+
     fn numeric_source(&mut self, id: &str) -> Result<()> {
         if self.visiting.len() >= 64 || !self.visiting.insert(id.into()) {
             return Err(bad(id, "cyclic or over-depth numeric graph"));
@@ -156,9 +198,15 @@ impl<'g> Resolution<'g> {
                     }
                 }
             }
+            "math.make_vec3" => {
+                let value = self.matched_point(&n)?;
+                self.engine.cache.insert((n.id.clone(), "vec".into()), value);
+                self.visiting.remove(id);
+                return Ok(());
+            }
             kind if list_source || domain_node(kind) || matches!(
                 kind,
-                "input.vec3" | "math.make_vec3" | "math.break_vec3" | "math.add" | "math.sub"
+                "input.vec3" | "math.break_vec3" | "math.add" | "math.sub"
                     | "math.mul" | "math.div" | "math.pow" | "math.lerp"
                     | "math.clamp" | "math.remap" | "math.sin_cos"
             ) => {
@@ -736,6 +784,38 @@ impl<'g> Resolution<'g> {
     }
 }
 
+struct SphereItems {
+    node: String,
+    centers: Column<Vec3>,
+    radii: Column<f64>,
+}
+impl SphereItems {
+    fn list(&self) -> bool {
+        self.centers.is_list() || self.radii.is_list()
+    }
+    fn len(&self) -> usize {
+        longest([self.centers.len(), self.radii.len()])
+    }
+    fn body(&self, item: usize, id: BodyId) -> Result<BrepBodyV2> {
+        let center = self.centers.item(item).ok_or_else(|| bad(&self.node, "missing Sphere base"))?;
+        let radius = self.radii.item(item).filter(|radius| *radius > 0.)
+            .ok_or_else(|| bad(&self.node, format!("Sphere radius for item {} must be positive", item + 1)))?;
+        let body = primitives::create_sphere(id, translation(center)?, radius)?;
+        validate::validate(&body, 1e-9)?;
+        Ok(body)
+    }
+}
+
+fn sphere_items(r: &mut Resolution<'_>, node: &str, port: &str) -> Result<Option<SphereItems>> {
+    let Some(n) = r.engine.node_clone(node) else { return Ok(None) };
+    if n.kind != "solid.sphere" || port != "geometry" {
+        return Ok(None);
+    }
+    Ok(Some(SphereItems {
+        node: node.into(), centers: r.point_column(&n, "center")?, radii: r.number_column(&n, "radius")?,
+    }))
+}
+
 fn translation(origin: Vec3) -> Result<RigidPlacement> {
     RigidPlacement::try_from(Plane {
         origin,
@@ -998,6 +1078,27 @@ pub struct ExactPinDiagnostic {
 pub struct ExactPreviewBatch {
     pub bodies: Vec<BrepBodyV2>,
     pub diagnostics: Vec<ExactPinDiagnostic>,
+    pub groups: Vec<ExactPreviewGroup>,
+}
+
+/// The members of one original output pin, including a valid empty branch.
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExactPreviewGroup {
+    pub body: BodyId,
+    pub members: Vec<BodyId>,
+}
+
+fn preview_group(r: &mut Resolution<'_>, pin: &ExactOutputPin, remaining: usize) -> Result<Option<(ExactPreviewGroup, Vec<BrepBodyV2>)>> {
+    let Some(sphere) = sphere_items(r, &pin.node, &pin.port)?.filter(SphereItems::list) else {
+        return Ok(None);
+    };
+    if sphere.len() > remaining {
+        return Err(bad(&pin.node, "exact Blueprint preview exceeds its 256-body budget"));
+    }
+    let members = (0..sphere.len()).map(|i| BodyId(format!("{}:item:{i}", pin.body.0))).collect::<Vec<_>>();
+    let bodies = members.iter().enumerate().map(|(i, id)| sphere.body(i, id.clone())).collect::<Result<_>>()?;
+    Ok(Some((ExactPreviewGroup { body: pin.body.clone(), members }, bodies)))
 }
 
 /// Evaluate preview pins independently while keeping all graph-level structural
@@ -1018,6 +1119,8 @@ pub fn evaluate_exact_preview_batch(
     let mut r = resolution(graph)?;
     let mut bodies = Vec::with_capacity(outputs.len());
     let mut diagnostics = Vec::new();
+    let mut groups = Vec::new();
+    let mut used_members = HashSet::new();
     for pin in outputs {
         // Isolate traversal state before and after every pin: a numeric or
         // geometry cycle on one pin must never poison a healthy sibling pin.
@@ -1025,8 +1128,22 @@ pub fn evaluate_exact_preview_batch(
         r.visiting.clear();
         r.operands.clear();
         r.engine.cache.clear();
-        match resolve_geometry(&mut r, &pin.node, &pin.port, pin.body.clone()) {
-            Ok(body) => bodies.push(body),
+        let remaining = 256 - bodies.len();
+        let evaluated = preview_group(&mut r, pin, remaining).and_then(|group| {
+            if let Some((group, members)) = group {
+                if group.members.iter().any(|id| ids.contains(id) || !used_members.insert(id.clone())) {
+                    return Err(bad(&pin.node, "conflicting Blueprint preview member IDs"));
+                }
+                groups.push(group);
+                Ok(members)
+            } else if remaining > 0 {
+                Ok(vec![resolve_geometry(&mut r, &pin.node, &pin.port, pin.body.clone())?])
+            } else {
+                Err(bad(&pin.node, "exact Blueprint preview exceeds its 256-body budget"))
+            }
+        });
+        match evaluated {
+            Ok(members) => bodies.extend(members),
             Err(e) => diagnostics.push(ExactPinDiagnostic {
                 node: pin.node.clone(),
                 port: pin.port.clone(),
@@ -1039,7 +1156,60 @@ pub fn evaluate_exact_preview_batch(
         r.operands.clear();
         r.engine.cache.clear();
     }
-    Ok(ExactPreviewBatch { bodies, diagnostics })
+    Ok(ExactPreviewBatch { bodies, diagnostics, groups })
+}
+
+/// One document-assigned leaf of a selected output pin. Scalar ports omit item.
+pub struct ExactBakePin<'a> {
+    pub node: &'a str,
+    pub port: &'a str,
+    pub body: &'a BodyId,
+    pub item: Option<usize>,
+}
+
+/// Resolve every leaf before the session receives any edit. A list can be
+/// baked only as the whole published branch, with one distinct ID per item.
+pub fn evaluate_exact_bake_pins(graph: &BlueprintGraph, outputs: &[ExactBakePin<'_>]) -> Result<Vec<BrepBodyV2>> {
+    if !(1..=256).contains(&outputs.len()) {
+        return Err(bad("batch", "expected 1 to 256 selected exact bodies"));
+    }
+    let mut ids = HashSet::new();
+    let mut selections: HashMap<(&str, &str), HashSet<usize>> = HashMap::new();
+    for pin in outputs {
+        if !ids.insert(pin.body) {
+            return Err(bad(pin.node, "duplicate requested body id"));
+        }
+        if let Some(item) = pin.item {
+            if !selections.entry((pin.node, pin.port)).or_default().insert(item) {
+                return Err(bad(pin.node, "duplicate requested Blueprint item"));
+            }
+        }
+    }
+    let mut r = resolution(graph)?;
+    let mut matched = HashMap::new();
+    for pin in outputs {
+        let key = (pin.node, pin.port);
+        if matched.contains_key(&key) {
+            continue;
+        }
+        let Some(items) = selections.get(&key) else { continue };
+        let sphere = sphere_items(&mut r, pin.node, pin.port)?.filter(SphereItems::list)
+            .ok_or_else(|| bad(pin.node, "the Blueprint output is not a matched list"))?;
+        if items.len() != sphere.len() || items.iter().any(|i| *i >= sphere.len()) {
+            return Err(bad(pin.node, "Bake needs every item of the current Blueprint output"));
+        }
+        matched.insert(key, sphere);
+    }
+    outputs.iter().map(|pin| {
+        let key = (pin.node, pin.port);
+        if let Some(item) = pin.item {
+            matched[&key].body(item, pin.body.clone())
+        } else if matched.contains_key(&key) {
+            Err(bad(pin.node, "mixed scalar and matched selectors for one Blueprint port"))
+        } else {
+            resolve_geometry(&mut r, pin.node, pin.port, pin.body.clone())
+        }
+    }).collect()
 }
 
 /// Publish a mix of geometry ports (including two outputs of a split) in

@@ -175,3 +175,26 @@ it("accounts for every requested output in a partial response without silent dro
   expect(readResult(partial([first],undefined),p.value,project).ok).toBe(false);
   expect(readResult(JSON.stringify({ok:true,views:[first,second]}),p.value,project).ok).toBe(true);
 });
+
+it("accounts for ordered native group leaves and empty groups under the original output pin",()=>{
+  const planned=plan();
+  if(!planned.ok)throw Error("not planned");
+  const [group,empty]=planned.value.outputs;
+  const members=[group.body+":item:0",group.body+":item:1"];
+  const views=[{entityId:members[1],display:7},{entityId:members[0],display:3}];
+  const groups=[{body:group.body,members},{body:empty.body,members:[]}];
+  const parse=(parts:unknown[],rows:unknown[]=views)=>readResult(JSON.stringify({ok:true,views:rows,groups:parts}),planned.value,project);
+  expect(parse(groups)).toEqual({ok:true,value:{
+    ready:[{node:"split",port:"inside",memberCount:2}],
+    items:[
+      {node:"split",port:"inside",item:0,display:{id:members[0],buf:3}},
+      {node:"split",port:"inside",item:1,display:{id:members[1],buf:7}},
+    ],
+    diagnostics:[],partial:false,
+  }});
+  expect(parse(groups,views.slice(0,1)).ok).toBe(false);
+  expect(parse([groups[0],groups[0]]).ok).toBe(false);
+  expect(parse([{body:group.body,members:[members[1],members[0]]},groups[1]]).ok).toBe(false);
+  expect(parse([{body:group.body,members:[empty.body,members[1]]},groups[1]]).ok).toBe(false);
+  expect(parse(groups,[...views,{entityId:group.body,display:1}]).ok).toBe(false);
+});

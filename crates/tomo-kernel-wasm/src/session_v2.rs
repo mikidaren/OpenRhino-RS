@@ -1025,11 +1025,15 @@ pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
             }
             views.push(row);
         }
-        if batch.diagnostics.is_empty() {
-            Ok(json!({"ok":true,"views":views}))
-        } else {
-            Ok(json!({"ok":true,"partial":true,"views":views,"diagnostics":batch.diagnostics}))
+        let mut reply = json!({"ok":true,"views":views});
+        if !batch.groups.is_empty() {
+            reply["groups"] = json!(batch.groups);
         }
+        if !batch.diagnostics.is_empty() {
+            reply["partial"] = json!(true);
+            reply["diagnostics"] = json!(batch.diagnostics);
+        }
+        Ok(reply)
     })();
     match result {
         Ok(value) => value,

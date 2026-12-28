@@ -2,13 +2,13 @@ import {exactBlueprintOutputInputPin,sameExactBlueprintOutput} from "./exactBlue
 
 // The transport adapter normalizes its Rust reply into these routing fields.
 // Geometry buffers, labels and scalar results never decide bake ownership.
-type Pin=Readonly<{node:string;port:string;status:"ready"|"failed"}>;
+type Pin=Readonly<{node:string;port:string;status:"ready"|"failed";memberCount?:number}>;
 export type PublishedExactBlueprintV2<Graph>=Readonly<{
   graph:Graph; evaluationRevision:number; complete:boolean; pins:readonly Pin[];
 }>;
 type Lease=Readonly<{documentId:string;revision:number}>;
 type Target=Readonly<{kind:"all"}|{kind:"node";node:string}|{kind:"pin";node:string;port:string}>;
-type Output=Readonly<{node:string;port:string;body:string}>;
+type Output=Readonly<{node:string;port:string;body:string;item?:number}>;
 type AuthoredLayer=Readonly<{id:string;objects:readonly string[]}>;
 type Refusal="stale"|"unavailable"|"empty"|"ambiguous"|"limit"|"invalidBodyId";
 type Prepared<Graph>={
@@ -24,7 +24,7 @@ const key=({node,port}:Pick<Pin,"node"|"port">)=>JSON.stringify([node,port]);
  * selected ports in one CAS transaction. Never send preview geometry as input. */
 export function prepareExactBlueprintBakeV2<Graph>(
   rendered:PublishedExactBlueprintV2<Graph>|null,current:PublishedExactBlueprintV2<Graph>|null,
-  target:Target,lease:Lease|undefined,mintBody:(node:string,port:string)=>string,
+  target:Target,lease:Lease|undefined,mintBody:(node:string,port:string,item?:number)=>string,
   activeLayer?:Readonly<{id:string;mintObject:()=>string}>,
 ):Prepared<Graph>{
   const reject=(reason:Refusal):Prepared<Graph>=>({kind:"rejected",reason});
@@ -39,13 +39,19 @@ export function prepareExactBlueprintBakeV2<Graph>(
   }
   if(!selected.length)return reject("empty");
   if(target.kind==="node"&&selected.length!==1)return reject("ambiguous");
-  if(selected.length>256)return reject("limit");
   if(selected.some(pin=>pin.status!=="ready"))return reject("unavailable");
+  const number=selected.reduce((count,pin)=>count+(pin.memberCount??1),0);
+  if(!Number.isSafeInteger(number)||number>256||
+     selected.some(pin=>pin.memberCount!==undefined&&(!Number.isSafeInteger(pin.memberCount)||pin.memberCount<1)))
+    return reject("limit");
   const ids=new Set<string>(),outputs:Output[]=[];
-  for(const {node,port} of selected){
-    const body=mintBody(node,port);
-    if(!id(body)||ids.has(body))return reject("invalidBodyId");
-    ids.add(body);outputs.push(Object.freeze({node,port,body}));
+  for(const {node,port,memberCount} of selected){
+    for(let i=0;i<(memberCount??1);i++){
+      const item=memberCount===undefined?undefined:i;
+      const body=mintBody(node,port,item);
+      if(!id(body)||ids.has(body))return reject("invalidBodyId");
+      ids.add(body);outputs.push(Object.freeze({node,port,body,...(item!==undefined&&{item})}));
+    }
   }
   return {kind:"ready",lease:Object.freeze({...lease}),request:Object.freeze({
     graph:rendered.graph,outputs:Object.freeze(outputs),

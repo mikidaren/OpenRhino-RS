@@ -292,3 +292,123 @@ fn preview_accounts_for_an_all_failed_batch_without_hiding_a_healthy_sibling() {
     assert_eq!(write(&mut cold, "cold-mixed", 2, json!({"type":"redo"}))["revision"], 3);
     assert_eq!(read(&mut cold, "cold-mixed", 3)["views"], ready["views"]);
 }
+
+fn matched_spheres(z: Value) -> Value {
+    json!({
+        "graph":{"version":"1","name":"Stock longest","description":"One branch of actual stock list matching data",
+            "nodes":[
+                {"id":"x","kind":"input.float_list","position":[0,0],"params":{"values":{"kind":"FloatList","value":[1,2]}}},
+                {"id":"y","kind":"input.float_list","position":[0,50],"params":{"values":{"kind":"FloatList","value":[10,20,30]}}},
+                {"id":"z","kind":"input.float_list","position":[0,100],"params":{"values":{"kind":"FloatList","value":z}}},
+                {"id":"points","kind":"math.make_vec3","position":[200,0],"params":{}},
+                {"id":"radii","kind":"list.domain_range","position":[200,50],"params":{
+                    "domain":{"kind":"Interval","value":{"start":0.25,"end":0.5}},"steps":{"kind":"Int","value":1}
+                }},
+                {"id":"sphere","kind":"solid.sphere","position":[400,0],"params":{}}
+            ],"wires":[
+                {"id":"xs","from_node":"x","from_pin":"values","to_node":"points","to_pin":"x"},
+                {"id":"ys","from_node":"y","from_pin":"values","to_node":"points","to_pin":"y"},
+                {"id":"zs","from_node":"z","from_pin":"values","to_node":"points","to_pin":"z"},
+                {"id":"center","from_node":"points","from_pin":"vec","to_node":"sphere","to_pin":"center"},
+                {"id":"radius","from_node":"radii","from_pin":"values","to_node":"sphere","to_pin":"radius"}
+            ]
+        },
+        "outputs":[{"node":"sphere","port":"geometry","body":"matching-pin"}],
+        "chordTolerance":0.001
+    })
+}
+
+#[test]
+fn matched_stock_points_and_radii_preview_and_bake_five_distinct_breps_once() {
+    let q = matched_spheres(json!([0.2,0.4,0.6,0.8,1.0]));
+    let p: Value = serde_json::from_str(&evaluate_exact_blueprint_v2(&q.to_string())).unwrap();
+    assert_eq!(p["ok"], true, "{p}");
+    let ids: Vec<_> = (0..5).map(|i| format!("matching-pin:item:{i}")).collect();
+    assert_eq!(p["groups"], json!([{"body":"matching-pin","members":ids}]));
+    let expected = [(1.,10.,0.2),(2.,20.,0.4),(2.,30.,0.6),(2.,30.,0.8),(2.,30.,1.)];
+    let rows = p["views"].as_array().unwrap();
+    assert_eq!(rows.len(), expected.len());
+    for (i, (row, (x,y,z))) in rows.iter().zip(expected).enumerate() {
+        assert_eq!(row["entityId"], ids[i]);
+        assert_eq!(row["display"]["status"], "ready");
+        assert_eq!(row["display"]["placement"]["origin"], json!({"x":x,"y":y,"z":z}));
+    }
+
+    let mut host = KernelDocumentRegistryV2::default();
+    let doc = "matched-spheres";
+    assert_eq!(dispatch(&mut host, doc, "open", json!({}))["ok"], true);
+    let archive = |h: &mut KernelDocumentRegistryV2, name, r| {
+        dispatch(h, name, "checkpoint", json!({"expectedRevision":r}))["result"]["archive"].clone()
+    };
+    let before = archive(&mut host, doc, 0);
+    let outputs: Vec<_> = (0..5).map(|i| json!({
+        "node":"sphere","port":"geometry","item":i,"body":format!("authored-sphere-{i}")
+    })).collect();
+    for invalid in [
+        outputs[0..4].to_vec(),
+        (0..5).map(|i| { let mut o = outputs[i].clone(); o["item"] = json!(i.min(3)); o }).collect(),
+    ] {
+        let refused = dispatch(&mut host, doc, "bake_blueprint_exact", json!({
+            "expectedRevision":0,"blueprint":{"graph":q["graph"],"outputs":invalid}
+        }));
+        assert_eq!(refused["error"]["code"], "blueprintRejected", "{refused}");
+        assert_eq!(archive(&mut host, doc, 0), before);
+    }
+    let baked = dispatch(&mut host, doc, "bake_blueprint_exact", json!({
+        "expectedRevision":0,"blueprint":{"graph":q["graph"],"outputs":outputs}
+    }));
+    assert_eq!(baked["ok"], true, "{baked}");
+    assert_eq!(baked["revision"], 1);
+    let published = dispatch(&mut host, doc, "read", json!({"expectedRevision":1,"chordTolerance":0.001}));
+    assert_eq!(published["result"]["undoDepth"], 1);
+    assert_eq!(published["result"]["views"].as_array().unwrap().len(), 5);
+    for (i, radius) in [0.25_f64,0.5,0.5,0.5,0.5].into_iter().enumerate() {
+        let m = dispatch(&mut host, doc, "execute", json!({
+            "expectedRevision":1,"command":{"type":"mass_properties","entity":format!("authored-sphere-{i}")}
+        }));
+        let measured = m["result"]["reply"]["output"]["value"]["volume"].as_f64().unwrap();
+        let expected_volume = 4. / 3. * std::f64::consts::PI * radius.powi(3);
+        assert!((measured - expected_volume).abs() < 1e-9, "{m}");
+    }
+    assert_eq!(dispatch(&mut host, doc, "execute", json!({"expectedRevision":1,"command":{"type":"undo"}}))["revision"], 2);
+    let undone = archive(&mut host, doc, 2);
+    let cold = "matched-independent";
+    assert_eq!(dispatch(&mut host, cold, "stage_open", json!({"archive":undone}))["revision"], 2);
+    assert_eq!(dispatch(&mut host, cold, "execute", json!({"expectedRevision":2,"command":{"type":"redo"}}))["revision"], 3);
+    let after = dispatch(&mut host, cold, "read", json!({"expectedRevision":3,"chordTolerance":0.001}));
+    assert_eq!(after["result"]["undoDepth"], 1);
+    assert_eq!(after["result"]["views"], published["result"]["views"]);
+}
+
+#[test]
+fn matched_empty_required_point_branch_is_an_accounted_for_empty_output() {
+    let q = matched_spheres(json!([]));
+    let p: Value = serde_json::from_str(&evaluate_exact_blueprint_v2(&q.to_string())).unwrap();
+    assert_eq!(p, json!({"ok":true,"views":[],"groups":[{"body":"matching-pin","members":[]}]}));
+}
+
+#[test]
+fn matched_group_assigns_each_ordered_member_to_the_authored_layer() {
+    let graph = matched_spheres(json!([0.2,0.4,0.6,0.8,1.0]))["graph"].clone();
+    let mut host = KernelDocumentRegistryV2::default();
+    authored_layers(&mut host, "group-walls");
+    let ids: Vec<_> = (0..5).map(|i| format!("00000000-0000-0000-0000-{:012}", 200+i)).collect();
+    let outputs: Vec<_> = (0..5).rev().map(|i| json!({
+        "node":"sphere","port":"geometry","item":i,"body":format!("layer-member-{i}")
+    })).collect();
+    let r = dispatch(&mut host,"group-walls","bake_blueprint_exact",json!({
+        "expectedRevision":2,"blueprint":{"graph":graph,"outputs":outputs,"layer":{"id":WALLS_LAYER,"objects":ids}}
+    }));
+    assert_eq!(r["ok"],true,"{r}");
+    assert_eq!(r["revision"],3);
+    let state = read(&mut host,"group-walls",3);
+    let rows = state["documentGraph"]["objects"].as_array().unwrap();
+    assert_eq!(rows.len(),5);
+    for (index,id) in ids.iter().enumerate() {
+        let row=rows.iter().find(|row| row["id"]==*id).unwrap();
+        assert_eq!(row["entityId"],format!("layer-member-{}",4-index));
+        assert_eq!(row["layer"],WALLS_LAYER);
+    }
+    write(&mut host,"group-walls",3,json!({"type":"undo"}));
+    assert_eq!(read(&mut host,"group-walls",4)["documentGraph"]["objects"],json!([]));
+}

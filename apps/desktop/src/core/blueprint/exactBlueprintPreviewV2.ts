@@ -19,7 +19,8 @@ export type ExactBlueprintPreviewDiagnosticV2 = Readonly<{
   message: string;
 }>;
 export type ExactBlueprintPreviewResultV2<Display> = Readonly<{
-  items: readonly Readonly<{node: string; port: string; display: Display}>[];
+  items: readonly Readonly<{node: string; port: string; item?: number; display: Display}>[];
+  ready: readonly Readonly<{node:string;port:string;memberCount?:number}>[];
   diagnostics: readonly ExactBlueprintPreviewDiagnosticV2[];
   partial: boolean;
 }>;
@@ -89,10 +90,29 @@ export function readExactBlueprintPreviewResultV2<G extends Graph,Display>(
     return fail(reply.error.code,reply.error.message);
   if(!record(reply)||reply.ok!==true||!Array.isArray(reply.views))
     return fail("invalidReply","Exact Blueprint response did not account for all outputs.");
-  const ids=new Set(request.outputs.map(p=>p.body));
+  const planned=new Map(request.outputs.map(p=>[p.body,p]));
+  const groups=new Map<string,readonly string[]>();
+  const addresses=new Set<string>();
+  if(reply.groups!==undefined){
+    if(!Array.isArray(reply.groups))return fail("invalidReply","Invalid exact Blueprint output groups.");
+    for(const group of reply.groups){
+      if(!record(group)||typeof group.body!=="string"||!planned.has(group.body)||groups.has(group.body)||
+        !Array.isArray(group.members)||group.members.length>256)
+        return fail("invalidReply","Exact Blueprint response has a foreign or duplicate output group.");
+      const members:string[]=[];
+      for(const [index,member] of group.members.entries()){
+        if(typeof member!=="string"||member!==`${group.body}:item:${index}`||planned.has(member)||addresses.has(member))
+          return fail("invalidReply","Exact Blueprint response has a foreign or duplicate group item.");
+        addresses.add(member);
+        members.push(member);
+      }
+      groups.set(group.body,members);
+    }
+  }
+  for(const pin of request.outputs)if(!groups.has(pin.body))addresses.add(pin.body);
   const seen=new Map<string,Display>();
   for(const row of reply.views){
-    if(!record(row)||typeof row.entityId!=="string"||!ids.has(row.entityId)||seen.has(row.entityId))
+    if(!record(row)||typeof row.entityId!=="string"||!addresses.has(row.entityId)||seen.has(row.entityId))
       return fail("invalidReply","Exact Blueprint response has a foreign or duplicate output ID.");
     if(record(row.display)&&row.display.status==="unavailable")
       return fail("displayUnavailable","Rust evaluated the Blueprint output but its exact preview is unavailable.");
@@ -100,37 +120,44 @@ export function readExactBlueprintPreviewResultV2<G extends Graph,Display>(
     if(view===undefined)return fail("invalidReply","Invalid Rust Blueprint display buffer.");
     seen.set(row.entityId,view);
   }
-  const items=request.outputs.flatMap(({node,port,body})=>{
-    const display=seen.get(body);
-    return display===undefined?[]:[Object.freeze({node,port,display})];
-  });
   const diagnostics:ExactBlueprintPreviewDiagnosticV2[]=[];
+  const failed=new Set<string>();
   if(reply.partial===true){
     if(!Array.isArray(reply.diagnostics))
       return fail("invalidReply","Exact Blueprint partial response is missing diagnostics.");
-    const diagnosticBodies=new Set<string>();
-    for(const row of reply.diagnostics){
-      if(!record(row)||typeof row.node!=="string"||typeof row.port!=="string"||
-        typeof row.body!=="string"||typeof row.message!=="string")
-        return fail("invalidReply","Exact Blueprint response has an invalid diagnostic.");
-      if(!ids.has(row.body)||seen.has(row.body)||diagnosticBodies.has(row.body))
-        return fail("invalidReply","Exact Blueprint diagnostic has a foreign or duplicate output ID.");
-      diagnosticBodies.add(row.body);
-      diagnostics.push(Object.freeze({node:row.node,port:row.port,body:row.body,message:row.message}));
-    }
-    if(seen.size+diagnosticBodies.size!==ids.size||diagnosticBodies.size===0)
+    if(!reply.diagnostics.length)
       return fail("invalidReply","Exact Blueprint response did not account for all outputs.");
-    const requested=new Map(request.outputs.map(p=>[p.body,p]));
-    for(const d of diagnostics){
-      const pin=requested.get(d.body)!;
-      if(d.node!==pin.node||d.port!==pin.port)
-        return fail("invalidReply","Exact Blueprint diagnostic has a foreign output pin.");
+    for(const row of reply.diagnostics){
+      if(!record(row)||typeof row.body!=="string"||typeof row.message!=="string")
+        return fail("invalidReply","Exact Blueprint response has an invalid diagnostic.");
+      const pin=planned.get(row.body);
+      if(!pin||row.node!==pin.node||row.port!==pin.port||failed.has(row.body)||
+        groups.has(row.body)||seen.has(row.body))
+        return fail("invalidReply","Exact Blueprint diagnostic has a foreign, duplicate or ready output pin.");
+      failed.add(row.body);
+      diagnostics.push(Object.freeze({node:pin.node,port:pin.port,body:row.body,message:row.message}));
     }
-    return {ok:true,value:Object.freeze({items:Object.freeze(items),diagnostics:Object.freeze(diagnostics),partial:true})};
+  }else if(reply.partial!==undefined||reply.diagnostics!==undefined){
+    return fail("invalidReply","Invalid exact Blueprint partial reply.");
   }
-  if(reply.partial!==undefined||seen.size!==ids.size)
-    return fail("invalidReply","Exact Blueprint response did not account for all outputs.");
-  return {ok:true,value:Object.freeze({items:Object.freeze(items),diagnostics:Object.freeze([]),partial:false})};
+  const items:Array<{node:string;port:string;item?:number;display:Display}>=[];
+  const ready:Array<{node:string;port:string;memberCount?:number}>=[];
+  for(const {node,port,body} of request.outputs){
+    if(failed.has(body))continue;
+    const members=groups.get(body);
+    if(members){
+      if(!members.every(id=>seen.has(id)))return fail("invalidReply","Exact Blueprint group did not return every item.");
+      for(const [item,id] of members.entries())items.push(Object.freeze({node,port,item,display:seen.get(id)!}));
+      if(members.length)ready.push(Object.freeze({node,port,memberCount:members.length}));
+    }else{
+      if(!seen.has(body))return fail("invalidReply","Exact Blueprint response did not account for all outputs.");
+      items.push(Object.freeze({node,port,display:seen.get(body)!}));
+      ready.push(Object.freeze({node,port}));
+    }
+  }
+  return {ok:true,value:Object.freeze({
+    items:Object.freeze(items),ready:Object.freeze(ready),diagnostics:Object.freeze(diagnostics),partial:reply.partial===true,
+  })};
 }
 
 /** Project a stateless exact-evaluation response; callers supply the shared
