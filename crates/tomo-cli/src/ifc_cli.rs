@@ -292,6 +292,8 @@ struct ModelManifest {
     source_occurrences: Vec<BlockOccurrenceBinding>,
     #[serde(default)]
     logical_products: Vec<tomo_cad::ifc4::Ifc4LogicalProduct>,
+    #[serde(default)]
+    logical_openings: Vec<tomo_cad::ifc4::Ifc4LogicalOpening>,
 }
 
 /// Stable exchange-body id plus the actual immutable native occurrence path.
@@ -511,6 +513,37 @@ fn resolve_factorized_exchange(
     if !actual.is_empty() {
         return Err("logical IFC mapping omitted actual native parts".into());
     }
+    // Genuine loose cutter bodies are created by native commands in an
+    // independent exchange checkpoint. They are not visible material parts.
+    for o in &m.logical_openings {
+        let id = &o.cutter_body_id;
+        if !ids.insert(&id.0) {
+            return Err("duplicate actual logical cutter".into());
+        }
+        let actual = session
+            .body(&tomo_nurbs::brep::v2::command::EntityIdV2(id.0.clone()))
+            .map_err(|e| e.to_string())?;
+        let product = m
+            .mapping
+            .occurrences
+            .iter()
+            .find(|p| p.body_id == *id)
+            .ok_or("logical cutter geometry mapping missing")?;
+        if product.class != tomo_cad::ifc4::Ifc4ElementClass::BuildingElementProxy {
+            return Err("logical cutter local geometry check requires neutral proxy role".into());
+        }
+        let storey = m
+            .mapping
+            .spatial
+            .iter()
+            .find(|s| s.id == product.storey_id)
+            .ok_or("logical cutter storey missing")?;
+        let mut local = actual.clone();
+        local.placement = RigidPlacement::try_from(storey.world_frame)
+            .map_err(|_| "invalid cutter storey chart")?;
+        factors.insert(id.clone(), vec![actual.placement.frame()]);
+        result.push(local);
+    }
     Ok((result, factors))
 }
 
@@ -563,6 +596,9 @@ pub(super) fn run_model(args: &[String]) -> CliResult<Value> {
                 .into(),
         );
     }
+    if m.logical_products.is_empty() && !m.logical_openings.is_empty() {
+        return Err("logical openings require explicitly bound material products".into());
+    }
     let (expanded, original_factors) = if m.logical_products.is_empty() {
         (
             resolve_block_exchange(&session, &m.source_occurrences)?,
@@ -579,10 +615,13 @@ pub(super) fn run_model(args: &[String]) -> CliResult<Value> {
         .iter()
         .map(|b| (b.id.0.as_str(), b))
         .collect::<std::collections::BTreeMap<_, _>>();
-    if session
-        .entities()
-        .any(|(id, _)| expanded_bodies.contains_key(id.0.as_str()))
-    {
+    if session.entities().any(|(id, _)| {
+        expanded_bodies.contains_key(id.0.as_str())
+            && !m
+                .logical_openings
+                .iter()
+                .any(|o| o.cutter_body_id.0 == id.0)
+    }) {
         return Err("IFC occurrence exchange id collides with a live source body".into());
     }
     let lookup = |id: &str| -> CliResult<&tomo_nurbs::brep::v2::BrepBodyV2> {
@@ -625,6 +664,19 @@ pub(super) fn run_model(args: &[String]) -> CliResult<Value> {
             "mixed IFC requires exact coverage of source checkpoint; no unbound body".into(),
         );
     }
+    let logical_opening_proof = if m.logical_openings.is_empty() {
+        vec![]
+    } else {
+        tomo_cad::ifc4::verify_logical_net_openings(
+            &bodies,
+            original_factors
+                .as_ref()
+                .ok_or("actual factorized opening source missing")?,
+            &m.logical_products,
+            &m.logical_openings,
+        )
+        .map_err(|e| e.to_string())?
+    };
     let result = tomo_cad::ifc4::write_ifc4_mixed_with_fills(
         &m.mapping,
         &bodies,
@@ -653,18 +705,20 @@ pub(super) fn run_model(args: &[String]) -> CliResult<Value> {
         return Err("mixed IFC cold source occupancy mismatch".into());
     }
     if let Some(factors) = original_factors {
-        let (text, count) = tomo_cad::ifc4::compose_factorized_logical_exchange(
+        let (text, count) = tomo_cad::ifc4::compose_factorized_logical_exchange_with_openings(
             &result,
             &m.mapping,
             &factors,
             &m.logical_products,
+            &m.logical_openings,
         )
         .map_err(|e| e.to_string())?;
         publish_new(output, text.as_bytes())?;
         return Ok(
             json!({"ok":true,"command":"ifc export-model","scope":"explicit_factorized_logical_native_occurrences","complete_scene_export":true,
             "native_part_local_geometry_cold_verified":true,"final_standard_syntax_verified":true,"final_native_editable_import_verified":false,
-            "logical_product_count":count,"native_part_count":result.occurrences.len(),"logical_products":m.logical_products,
+            "logical_product_count":count,"native_part_count":result.occurrences.len()-m.logical_openings.len(),"logical_products":m.logical_products,
+            "opening_cutter_count":m.logical_openings.len(),"logical_openings":m.logical_openings,"logical_net_opening_proof":logical_opening_proof,
             "source_occurrences":m.source_occurrences,"original_ordered_factors":factors,"bytes":text.len(),"out":output}),
         );
     }

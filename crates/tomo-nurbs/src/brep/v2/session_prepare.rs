@@ -61,6 +61,10 @@ impl KernelSessionV2 {
                 let body=super::super::extrude_options::extrude_direction(id,&profile,direction,distance,both_sides,GEOMETRY_TOLERANCE)?;
                 self.insert(KernelEntityV2::Body{body})
             }
+            ExtrudeProfileToPlane{id,profile,direction,target_points}=>{
+                let body=super::super::sweep_extrude::create_extrude_profile_to_plane(id,&profile,direction,target_points,GEOMETRY_TOLERANCE)?;
+                self.insert(KernelEntityV2::Body{body})
+            }
             ExtrudeProfileToBoundary{id,profile,direction,target}=>{
                 let body=super::super::extrude_options::extrude_to_boundary(id,&profile,direction,self.body(&EntityIdV2::from(&target.body))?,&target.face,GEOMETRY_TOLERANCE)?;
                 self.insert(KernelEntityV2::Body{body})
