@@ -4,13 +4,16 @@ use super::*;
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 261);
+        assert_eq!(catalog.len(), 264);
         for kind in [
             "event.on_build",
             "flow.branch",
             "flow.sequence",
             "input.float_slider",
             "input.int_slider",
+            "input.float_literal",
+            "input.int_literal",
+            "input.float_list",
             "input.bool_toggle",
             "input.vec3",
             "input.plane",

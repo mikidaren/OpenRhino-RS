@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../projectIO";
 import { parseGhBytesSync, parseGhxString } from "./ghImport";
+import { buildCatalog } from "./catalog";
 import { serializeStandaloneBlueprint } from "./standaloneBlueprintFile";
 import stockNumberGh from "./fixtures/stock-number-parameter.gh.json";
 
@@ -21,8 +22,10 @@ const tree = (branches: [string, number[]][]) =>
       `<chunk name="Item" index="${j}">${field("number", item)}</chunk>`).join("")}</chunks></chunk>`).join("")}</chunks></chunk>`;
 const wire = (from: number, to: number) =>
   `<Wire From="${id(from)}" To="${id(to)}" FromIndex="0" ToIndex="0"/>`;
+// Validate the lossless baseline when typed literal nodes aren't offered.
+const fallbackCatalog = buildCatalog().filter(spec => !["input.float_literal", "input.float_list"].includes(spec.kind));
 const load = (objects: string, wires = "") =>
-  parseGhxString(`<Archive><chunk name="DefinitionObjects">${objects}</chunk>${wires}</Archive>`);
+  parseGhxString(`<Archive><chunk name="DefinitionObjects">${objects}</chunk>${wires}</Archive>`, {catalog:fallbackCatalog});
 
 const slider = object(7, sliderGuid, "Number Slider",
   field("Value", 6.75) + field("Minimum", -12) + field("Maximum", 20));
@@ -52,7 +55,7 @@ function decodedTree(r: ReturnType<typeof load>, n: number) {
 describe("stock GH Number keeps its archive and graph topology, not a fake slider", () => {
   // Independently generated GH_IO native Root/ArchiveVersion + type-6 f64,
   // raw DEFLATE; not XML in a .gh suffix and not a redistributed tutorial.
-  const binaryFixture = () => parseGhBytesSync(Uint8Array.from(atob(stockNumberGh.base64), char => char.charCodeAt(0)));
+  const binaryFixture = () => parseGhBytesSync(Uint8Array.from(atob(stockNumberGh.base64), char => char.charCodeAt(0)), {catalog:fallbackCatalog});
   const cases: [string, number, [string, number[]][]][] = [
     ["single out-of-range scalar", 1, [["{0}", [-7.25]]]],
     ["ordered values with duplicates and negatives", 2, [["{0}", [-2, 4, 4, 0, -2]]]],
