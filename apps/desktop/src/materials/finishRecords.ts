@@ -1,3 +1,4 @@
+import { snapshotResponse } from "./detailSettings";
 import type { Instance } from "../tomoAsset/archive";
 import { textureId, type TextureSource } from "./localTexture";
 import { textures } from "./textures";
@@ -46,13 +47,16 @@ export function usedFinishes(
   materials: readonly { render_material_id?: string | null }[],
   instances: readonly Pick<Instance, "finish" | "zones">[],
 ) {
+  const sources = new Set<string>();
   const finishes = new Set<FinishRecord>(),
     files = new Set<TextureSource>();
   function include(id?: string | null) {
     if (!id) return;
     const record = records.get(id);
     if (record) finishes.add(record);
-    const image = images.get(record?.source ?? id);
+    const source = record?.source ?? id;
+    sources.add(source);
+    const image = images.get(source);
     if (image) files.add(image);
   }
   for (const material of materials) include(material.render_material_id);
@@ -60,5 +64,5 @@ export function usedFinishes(
     include(instance.finish);
     for (const binding of Object.values(instance.zones ?? {})) include(binding);
   }
-  return { textures: [...files], finishes: [...finishes] };
+  return { textures: [...files], finishes: [...finishes], responses: snapshotResponse(sources) };
 }
