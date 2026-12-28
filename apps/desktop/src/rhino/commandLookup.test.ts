@@ -62,3 +62,13 @@ it.each([["A","Arc"],["IC","InterpCrv"],["EXD","Extend"],["X","Explode"],["ex","
     expect(findCommandSpec("C")?.name).toBe("Copy");
   },
 );
+
+
+it("routes exact Reverse aliases to curves without changing legacy and exact Flip", () => {
+  for (const token of ["Reverse", "_Reverse", "ReverseCrv", "FlipCurve"]) {
+    expect(resolveCommandInput(token, undefined, exact)?.spec.name).toBe("Reverse");
+  }
+  expect(suggestCommands("Reverse", 1, undefined, exact)[0]?.name).toBe("Reverse");
+  expect(findCommandSpec("Flip", undefined, exact)?.name).toBe("Flip");
+  expect(findCommandSpec("Reverse")?.name).toBe("Flip");
+});

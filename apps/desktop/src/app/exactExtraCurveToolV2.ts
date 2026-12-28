@@ -339,8 +339,9 @@ function applyOptionText(s: Draft, raw: string): boolean {
   return false;
 }
 
-const observesResultFrame = ({ name }: Draft) =>
-  name === "CrvSeam" || name === "CurveBoolean" || capturesExactExtraCurveLayerV2(name);
+const selectsResultInputs = (name: ExtraCurveCommandName) =>
+  name === "CurveBoolean" || name === "Reverse" || capturesExactExtraCurveLayerV2(name);
+const observesResultFrame = ({ name }: Draft) => name === "CrvSeam" || selectsResultInputs(name);
 const usesActiveOutputLayer = ({ name, deleteInput }: Draft) =>
   name === "CurveBoolean" || capturesExactExtraCurveLayerV2(name) && ((name !== "Match" && name !== "Connect") || !deleteInput);
 
@@ -402,8 +403,8 @@ export function createExactExtraCurveToolV2(
       canFinishWithEnter: PAIR_COMMANDS.has(s.name) ? s.selected.length >= 2 : s.selected.length >= 1,
       selectedTargetIds: s.selected.map((h) => h.id),
       exactComponentPostSelect: edgePicking ? current : undefined,
-      exactTransformPostSelect: !edgePicking && (s.name === "CurveBoolean" ||
-        capturesExactExtraCurveLayerV2(s.name) || s.name === "CrvSeam" && !source) ? current : undefined,
+      exactTransformPostSelect: !edgePicking && (selectsResultInputs(s.name) ||
+        s.name === "CrvSeam" && !source) ? current : undefined,
       exactDocumentCancel: () => { if (current()) cancel(false); },
       exactCurveConstruction: {
         curveTarget: source ? { ...s.lease, entityId: source.id } : undefined,
@@ -627,7 +628,7 @@ export function createExactExtraCurveToolV2(
       preferPickedEdges(d, valid, mode);
       // Ordinary clicks gather operands in order; explicit modifier modes
       // and empty clicks still carry the viewport's selection intent.
-      const collect = (d.name === "CurveBoolean" || capturesExactExtraCurveLayerV2(d.name)) && mode === "replace" && valid.length > 0;
+      const collect = selectsResultInputs(d.name) && mode === "replace" && valid.length > 0;
       if (mode === "replace" && !collect) d.selected = valid;
       else if (mode === "add" || collect) {
         for (const h of valid) if (!d.selected.some((x) => sameHit(x, h))) d.selected.push(h);
