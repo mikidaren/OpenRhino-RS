@@ -4,8 +4,8 @@ use glam::Vec3;
 
 pub struct Triangle {
     a: Vec3,
-    u: Vec3,
-    v: Vec3,
+    pub(super) u: Vec3,
+    pub(super) v: Vec3,
     n: [Vec3; 3],
     pub index: usize,
     pub base: Vec3,

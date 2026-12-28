@@ -1,3 +1,4 @@
+import { detailLayers } from "../materials/detailLayers";
 export type TraceInput = {
   url: string;
   grading: Float32Array;
@@ -29,9 +30,13 @@ export async function tracePng(
   preview.height = Math.max(1, Math.round(height * scale));
   const thumb = preview.getContext("2d")!;
   const workers: Worker[] = [];
+  const detail = input.params[28] ? undefined : await detailLayers(input.tiles);
+  signal.throwIfAborted();
   // Every worker has its own WASM memory and BVH. Large models share a single worker.
   const count =
-    input.vertices.byteLength > 16 * 1024 * 1024 ? 1 : Math.min(4, Math.max(1, navigator.hardwareConcurrency - 1));
+    input.vertices.byteLength > 16 * 1024 * 1024
+      ? 1
+      : Math.min(4, Math.max(1, navigator.hardwareConcurrency - 1));
   try {
     return await new Promise<Blob>((resolve, reject) => {
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
@@ -40,7 +45,14 @@ export async function tracePng(
       function dispatch(worker: Worker, init = false) {
         if (next >= height) return;
         const rows = Math.min(Math.max(8, Math.min(32, Math.floor(2097152 / (width * spp)))), height - next);
-        worker.postMessage({ input: init ? input : undefined, start: next, rows, spp, denoise });
+        worker.postMessage({
+          input: init ? input : undefined,
+          detail: init ? detail : undefined,
+          start: next,
+          rows,
+          spp,
+          denoise,
+        });
         next += rows;
       }
       for (let i = 0; i < count && next < height; i++) {
