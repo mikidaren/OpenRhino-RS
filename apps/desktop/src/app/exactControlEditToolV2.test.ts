@@ -209,4 +209,32 @@ describe("native control edit workflow",()=>{
     f.ports.paint.mock.lastCall![0]!.rendered!();await settle();
     expect(f.ports.execute.mock.calls).toEqual([[view,cmd]]);
   });
+  it("groups one authored surface face, one curve and independent points in a current CPlane SetPt",async()=>{
+    const sheet:NativeControlLatticeV2={...row,kind:"surface",entityId:"sheet",faceId:"patch",dimensions:[2,2],
+      degree:[1,1],knots:[[0,0,1,1],[0,0,1,1]],controls:row.controls.map((p,i)=>({...p,uIndex:i>>1,vIndex:i%2}))};
+    const front={origin:{x:1,y:2,z:3},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:0,z:1},normal:{x:0,y:-1,z:0}};
+    const f=fixture([{entity:"curve"},{entity:"sheet"}],[row,sheet],false);
+    const datum={kind:"point" as const,entityId:"datum",documentId:view.documentId,revision:view.revision};
+    const chart=vi.fn(()=>front);
+    f.tool.start("PointsOn","","m",undefined,chart,()=>[datum]);await settle();
+    const b=f.tool.binding()!;
+    b.select([b.grips[1].key,b.grips[6].key],"replace");
+    expect(chart).not.toHaveBeenCalled();
+    f.tool.text("SetPt AlignTo=CPlane 0,0,0.5");await settle();
+    expect(chart).toHaveBeenCalledOnce();
+    const cmd=f.ports.peek.mock.lastCall?.[1];
+    expect(cmd).toEqual({type:"control_edit",edits:[
+      {target:{entity:"curve"},indices:[1]},{target:{entity:"sheet",face:"patch"},indices:[2]},
+      {target:{entity:"datum"},indices:[]},
+    ].map(({target,indices})=>({target,action:{operation:"set_coordinates",indices,
+      axes:[false,false,true],world_point:{x:0,y:0,z:0.5},frame:front}}))});
+    const plan=m2PreviewPlan(cmd as Parameters<typeof m2PreviewPlan>[0])!;
+    const ids=m2PreviewIds(plan,{upserted:["sheet","curve","datum"],removed:[]})!;
+    expect(m2PreviewRows(plan,ids,[["sheet","body"],["curve","curve"],["datum","point"]]
+      .map(([entityId,kind])=>({entityId,display:{kind,status:"ready"}})))).toBe(true);
+    f.ports.session()?.exactCurveConstruction?.text("");await settle();
+    expect(f.ports.execute).not.toHaveBeenCalled();
+    f.ports.paint.mock.lastCall![0]!.rendered!();await settle();
+    expect(f.ports.execute.mock.calls).toEqual([[view,cmd]]);
+  });
 });

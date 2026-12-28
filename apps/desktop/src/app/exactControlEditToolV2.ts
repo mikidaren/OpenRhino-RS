@@ -100,7 +100,7 @@ export function createExactControlEditToolV2(p:Ports){
     if(p.session()&&p.session()!==session)return;
     if(setPt){
       const draft=setPt,live=()=>p.session?.()===next&&setPt===draft;
-      const next:InteractiveSessionState={commandName:"SetPt",prompt:"SetPt: set the selected curve poles or press Enter.",
+      const next:InteractiveSessionState={commandName:"SetPt",prompt:"SetPt: set the selected poles or press Enter.",
         options:setPtOptionPillsV2(draft),pickedPoints:[],selectedTargetIds:p.targets().map(t=>t.entity),
         stepIndex:0,pickConstraint:{kind:"cplane"},canFinishWithEnter:!!staged,
         exactDocumentCancel(){if(live()){setPt=undefined;clearGhost();showOptions();}},
@@ -231,11 +231,11 @@ export function createExactControlEditToolV2(p:Ports){
   }
   function poleGroups(){
     if(mode!=="pole"||!selected.size)return;
-    const groups=new Map<string,number[]>();
+    const groups=new Map<Row,number[]>();
     for(const e of entries){
       if(!selected.has(e.grip.key))continue;
-      if(e.row.kind!=="curve"||e.row.source!=="stored_nurbs")return;
-      const indices=groups.get(e.row.entityId)??[];indices.push(e.index);groups.set(e.row.entityId,indices);
+      if(e.row.source!=="stored_nurbs"||(e.row.kind==="surface"&&!e.row.faceId))return;
+      const indices=groups.get(e.row)??[];indices.push(e.index);groups.set(e.row,indices);
     }
     return groups.size?groups:undefined;
   }
@@ -245,16 +245,18 @@ export function createExactControlEditToolV2(p:Ports){
       const frame=draft.alignTo==="cplane"?draft.chart:undefined;
       const coordinates={axes:[...draft.axes] as [boolean,boolean,boolean],world_point:draft.target??frame?.origin??xyz(zero),
         ...(frame?{frame}:{})};
-      if(draft.wholePoints.length){
-        // Keep the original selection, including stationary whole point objects;
-        // the native change receipt alone decides which records get upserted.
-        const targets:[string,number[]][]=[...groups,...draft.wholePoints.map(p=>[p.entityId,[]] as [string,number[]])];
-        preview({type:"control_edit",edits:targets.map(([entity,indices])=>({
-          target:{entity},action:{operation:"set_coordinates",indices,...coordinates},
-        }))});
+      if(draft.wholePoints.length||[...groups.keys()].some(row=>row.kind==="surface")){
+        const edits:NativeControlEditV2[]=[...groups].map(([row,indices])=>({
+          target:target(row),action:{operation:"set_coordinates",indices,...coordinates},
+        }));
+        // Keep selected whole points in the edit; the native receipt omits stationary ones.
+        for(const p of draft.wholePoints)edits.push({
+          target:{entity:p.entityId},action:{operation:"set_coordinates",indices:[],...coordinates},
+        });
+        preview({type:"control_edit",edits});
       }else{
-        preview({type:"curve_edit",edits:[...groups].map(([curve,indices])=>({operation:"set_curve_control_coordinates",
-          curve,indices,...coordinates}))});
+        preview({type:"curve_edit",edits:[...groups].map(([row,indices])=>({operation:"set_curve_control_coordinates",
+          curve:row.entityId,indices,...coordinates}))});
       }
     }else clearGhost();
     showOptions();
@@ -332,7 +334,7 @@ export function createExactControlEditToolV2(p:Ports){
     if(!current())return false;
     const set=/^_?(?:SetPt|xyz)(?:\s*=\s*|\s+|$)(.*)$/i.exec(raw.trim());
     if(set&&selected.size){
-      if(!poleGroups()){p.report("info","SetPt: select authored NURBS curve poles.");return true;}
+      if(!poleGroups()){p.report("info","SetPt: select authored NURBS curve or surface poles.");return true;}
       setPt??={units,chart:readChart(),axes:[false,false,true],alignTo:"world",wholePoints:[...readWholePoints(view!)]};
       if(set[1]&&set[1]!=="Choose")applySetPtOptionTextV2(setPt,set[1]);
       showSetPt();return true;
