@@ -5,9 +5,10 @@ export function pencilSurfacePrompt(session:InteractiveSessionState,zh:boolean){
   if(!mode)return session.prompt;
   if(mode==="ring")return zh?"环切 · 在圆柱侧面点取楼层标高":"Ring · Pick a level on the cylinder wall";
   const end=session.pickedPoints.length>0;
-  if(mode==="direction"){
+  if(mode==="direction"||mode==="slopesplit"){
+    const title=mode==="slopesplit"?(zh?"斜投分面":"SlopeSplit"):(zh?"定向投影":"Direction");
     const part=session.pencilDirectionReady?(zh?"投影线":"source line"):(zh?"方向":"direction");
-    return zh?"定向投影 · 指定"+part+(end?"终点":"起点"):"Direction · Pick "+part+(end?" end":" start");
+    return zh?title+" · 指定"+part+(end?"终点":"起点"):title+" · Pick "+part+(end?" end":" start");
   }
   if(mode==="splitface")return zh?"分面 · 沿局部 Z 投影，跨越两边界指定"+(end?"终点":"起点"):"SplitFace · Project along local Z across both boundaries · Pick "+(end?"end":"start");
   if(mode==="project")return zh

@@ -238,3 +238,14 @@ it("uses two picks for direction before committing a single projected stroke",as
   expect(f.execute.mock.calls[0][1]).toMatchObject({type:"super_line_project",direction:{x:1,y:2,z:-3}});
   expect(f.session!.pencilSurfaceMode).toBeUndefined();
 });
+
+it("cuts directly with two direction picks before committing a single projected stroke",async()=>{
+  const f=fixture(async()=>({kind:"published",revision:5}));
+  f.tool.start(undefined,true);
+  f.session!.exactDocumentText?.("SlopeSplit");
+  await f.session!.exactPencilDrag?.([2,3,4],[3,5,1]);
+  expect(f.execute).not.toHaveBeenCalled();
+  await f.session!.exactPencilDrag?.([0,0,4],[6,3.6,4]);
+  expect(f.execute.mock.calls[0][1]).toMatchObject({type:"super_line_project",split:true,direction:{x:1,y:2,z:-3}});
+  expect(f.session!.pencilSurfaceMode).toBeUndefined();
+});

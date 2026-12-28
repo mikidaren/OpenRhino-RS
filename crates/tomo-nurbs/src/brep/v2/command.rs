@@ -545,6 +545,8 @@ pub enum KernelCommandV2 {
     },
     SuperLineProject {
         id:EntityIdV2,start:Vec3,end:Vec3,direction:Vec3,
+        #[serde(default)]
+        split:bool,
         #[serde(default,skip_serializing_if="Option::is_none")]
         layer:Option<super::session_document::DocumentIdV2>,
         #[serde(default,skip_serializing_if="Option::is_none")]

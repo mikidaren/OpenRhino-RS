@@ -1,4 +1,4 @@
-//! Rational Bezier spans on bilinear height fields. All splitting takes
+//! Rational Bezier spans on single-span tensor patchs. All splitting takes
 //! place in homogeneous coordinates, independently of the display grid.
 use super::surface_trace::choose;
 use super::*;
@@ -177,18 +177,95 @@ pub(super) fn read(b: &BrepBodyV2, f: &Face) -> R<Region> {
     }
     measure::trims(b, f)?.into_iter().map(expand_ring).collect()
 }
+pub(super) fn bilinear(s: &NurbsSurface) -> bool {
+    s.degree_u == 1
+        && s.degree_v == 1
+        && s.control_points
+            .iter()
+            .all(|p| p.weight == s.control_points[0].weight)
+}
 fn chart(s: &NurbsSurface) -> R<()> {
-    if s.degree_u != 1
-        || s.degree_v != 1
-        || s.num_u != 2
-        || s.num_v != 2
-        || s.domain_u() != (0., 1.)
-        || s.domain_v() != (0., 1.)
+    if s.knots_u != knots(s.degree_u)
+        || s.knots_v != knots(s.degree_v)
+        || s.control_points.iter().any(|p| p.weight <= 0.)
     {
         return Err(bad());
     }
-    surface_trace::project_z(s, Vec3::zero(), Vec3::zero(), 1e-9).ok_or_else(bad)?;
     Ok(())
+}
+// Certify an injective chart independently of world orientation. In the
+// dual corner frame, U and V derivatives stay in disjoint open cones.
+// For rational patches the derivative numerator is dN - S*dW. Bound
+// its linear projections by the control hull of S.
+fn certify_chart(s: &NurbsSurface) -> R<()> {
+    let net = &s.control_points;
+    let origin = net[0].pos;
+    let x = net[(s.num_u - 1) * s.num_v].pos - origin;
+    let y = net[s.num_v - 1].pos - origin;
+    let normal = x.cross(y);
+    let u = y.cross(normal);
+    let v = normal.cross(x);
+    for (stride, axis) in [(s.num_v, u + v), (s.num_v, u - v), (1, v + u), (1, v - u)] {
+        let scalar = |p: &ControlPoint| (p.pos - origin).dot(axis);
+        let lo = net.iter().map(scalar).fold(f64::INFINITY, f64::min);
+        let hi = net.iter().map(scalar).fold(f64::NEG_INFINITY, f64::max);
+        for i in stride..net.len() {
+            if stride == 1 && i % s.num_v == 0 {
+                continue;
+            }
+            let (a, b) = (&net[i - stride], &net[i]);
+            let worst = if b.weight >= a.weight { hi } else { lo };
+            if !((scalar(b) - worst) * b.weight > (scalar(a) - worst) * a.weight) {
+                return Err(bad());
+            }
+        }
+    }
+    Ok(())
+}
+// Compose each homogeneous tensor basis with the rational UV path.
+// The denominator is shared, so no fitting or interpolation of 3D edges.
+fn tensor_lift(s: &NurbsSurface, c: &[W]) -> R<NurbsCurve> {
+    let [u, v, w] = components(c);
+    let basis = |p: Vec<f64>, degree: usize| {
+        let q: Vec<_> = w.iter().zip(&p).map(|(a, b)| a - b).collect();
+        let powers = |a: &[f64]| {
+            let mut rows = vec![vec![1.]];
+            for i in 0..degree {
+                rows.push(product(&rows[i], a))
+            }
+            rows
+        };
+        let (x, y) = (powers(&p), powers(&q));
+        (0..=degree)
+            .map(|i| {
+                product(&x[i], &y[degree - i])
+                    .into_iter()
+                    .map(|a| a * choose(degree, i))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    let degree = (c.len() - 1) * (s.degree_u + s.degree_v);
+    let mut net = vec![(Vec3::zero(), 0.); degree + 1];
+    let (bu, bv) = (basis(u, s.degree_u), basis(v, s.degree_v));
+    for (i, x) in bu.iter().enumerate() {
+        for (j, y) in bv.iter().enumerate() {
+            let p = &s.control_points[i * s.num_v + j];
+            for ((pos, weight), b) in net.iter_mut().zip(product(x, y)) {
+                let a = b * p.weight;
+                *pos = *pos + p.pos * a;
+                *weight += a;
+            }
+        }
+    }
+    Ok(NurbsCurve::new(
+        degree,
+        knots(degree),
+        net.into_iter()
+            .map(|(p, w)| ControlPoint::new(p * (1. / w), w))
+            .collect(),
+        false,
+    )?)
 }
 // Product of two Bernstein polynomials, with degree elevation implicit.
 fn product(a: &[f64], b: &[f64]) -> Vec<f64> {
@@ -209,6 +286,9 @@ fn components(c: &[W]) -> [Vec<f64>; 3] {
     })
 }
 fn lift(s: &NurbsSurface, c: &[W]) -> R<NurbsCurve> {
+    if !bilinear(s) {
+        return tensor_lift(s, c);
+    }
     let [u, v, w] = components(c);
     let (ww, uw, vw, uv) = (
         product(&w, &w),
@@ -353,35 +433,156 @@ impl Section {
         ])
     }
     fn contacts(self, rings: &Region) -> R<(Region, Vec<Span>)> {
-        let mut result = vec![];
-        let mut points = vec![];
-        for ring in rings {
-            let mut pieces = vec![];
-            let mut signs = vec![];
-            for span in ring {
-                let cuts = roots(&self.polynomial(span))?;
-                for sub in divide(span, &cuts) {
-                    let mid = split(&sub, 0.5).0.last().unwrap().position;
-                    signs.push(
-                        self.a + self.b * mid[0] + self.c * mid[1] + self.d * mid[0] * mid[1] > 0.,
-                    );
-                    pieces.push(sub)
-                }
-            }
-            for i in 0..pieces.len() {
-                if signs[i] != signs[(i + pieces.len() - 1) % pieces.len()] {
-                    points.push(pieces[i][0].position)
-                }
-            }
-            result.push(pieces);
-        }
-        let axis = self.axis();
-        points.sort_by(|p, q| p[axis].total_cmp(&q[axis]));
+        let (result, points) = crossings(
+            rings,
+            self.axis(),
+            |c| Ok(self.polynomial(c)),
+            |p| self.a + self.b * p[0] + self.c * p[1] + self.d * p[0] * p[1],
+        )?;
         let mut spans = vec![];
         for pair in points.chunks_exact(2) {
             spans.push(self.path(pair[0], pair[1])?)
         }
         Ok((result, spans))
+    }
+}
+fn crossings(
+    rings: &Region,
+    axis: usize,
+    coefficients: impl Fn(&Span) -> R<Vec<f64>>,
+    value: impl Fn(P) -> f64,
+) -> R<(Region, Vec<P>)> {
+    let mut result = vec![];
+    let mut points = vec![];
+    for ring in rings {
+        let mut pieces = vec![];
+        let mut signs = vec![];
+        for span in ring {
+            let cuts = roots(&coefficients(span)?)?;
+            for sub in divide(span, &cuts) {
+                let mid = split(&sub, 0.5).0.last().unwrap().position;
+                signs.push(value(mid) > 0.);
+                pieces.push(sub)
+            }
+        }
+        for i in 0..pieces.len() {
+            if signs[i] != signs[(i + pieces.len() - 1) % pieces.len()] {
+                points.push(pieces[i][0].position)
+            }
+        }
+        result.push(pieces);
+    }
+
+    points.sort_by(|p, q| p[axis].total_cmp(&q[axis]));
+    if points.len() % 2 != 0 {
+        return Err(bad());
+    }
+    Ok((result, points))
+}
+// The section plane is a graph in one UV coordinate if its homogeneous
+// control net has a strictly monotone derivative along the other.
+struct PlaneCut<'a> {
+    s: &'a NurbsSurface,
+    o: Vec3,
+    n: Vec3,
+}
+impl PlaneCut<'_> {
+    fn signed(&self, p: P) -> f64 {
+        (self.s.evaluate(p[0], p[1]) - self.o).dot(self.n)
+    }
+    fn coeffs(&self, c: &Span) -> R<Vec<f64>> {
+        Ok(lift(self.s, c)?
+            .control_points
+            .iter()
+            .map(|p| (p.pos - self.o).dot(self.n) * p.weight)
+            .collect())
+    }
+    fn axis(&self) -> R<usize> {
+        let s = self.s;
+        let h: Vec<_> = s
+            .control_points
+            .iter()
+            .map(|p| (p.pos - self.o).dot(self.n) * p.weight)
+            .collect();
+        let mut best = None;
+        for (axis, stride) in [(0, 1), (1, s.num_v)] {
+            let mut lo = f64::INFINITY;
+            let mut hi = f64::NEG_INFINITY;
+            for i in stride..h.len() {
+                if stride == 1 && i % s.num_v == 0 {
+                    continue;
+                }
+                let d = h[i] - h[i - stride];
+                lo = lo.min(d);
+                hi = hi.max(d);
+            }
+            let score = lo.max(-hi);
+            if score > 0. && best.is_none_or(|(prev, _)| score > prev) {
+                best = Some((score, axis))
+            }
+        }
+        best.map(|(_, a)| a).ok_or_else(bad)
+    }
+    fn section(&self, rings: &Region) -> R<(Region, Vec<Ring>)> {
+        let axis = self.axis()?;
+        let (cut, points) = crossings(rings, axis, |c| self.coeffs(c), |p| self.signed(p))?;
+        let mut paths = vec![];
+        for pair in points.chunks_exact(2) {
+            let mut path = vec![];
+            self.fit(axis, pair[0], pair[1], &mut path)?;
+            paths.push(path)
+        }
+        Ok((cut, paths))
+    }
+    // Interpolate endpoint tangents. The Bernstein hull of the lifted
+    // edge certifies the entire segment against the source plane.
+    fn fit(&self, axis: usize, p: P, q: P, out: &mut Ring) -> R<()> {
+        let k = 1 - axis;
+        let h = (q[axis] - p[axis]) / 3.;
+        if h <= EPS {
+            return Err(bad());
+        }
+        let handle = |mut a: P, t: f64| {
+            let (_, du, dv) = self.s.derivatives(a[0], a[1]);
+            let g = [du.dot(self.n), dv.dot(self.n)];
+            a[axis] += t;
+            a[k] -= t * g[axis] / g[k];
+            point(a)
+        };
+        let c = vec![point(p), handle(p, h), handle(q, -h), point(q)];
+        if c.iter()
+            .all(|a| a.position.iter().all(|v| (0. ..=1.).contains(v)))
+            && lift(self.s, &c)?
+                .control_points
+                .iter()
+                .all(|a| (a.pos - self.o).dot(self.n).abs() <= 1e-9)
+        {
+            out.push(c);
+            return Ok(());
+        }
+        let mut mid = p;
+        mid[axis] = (p[axis] + q[axis]) * 0.5;
+        mid[k] = 0.;
+        let left = self.signed(mid);
+        mid[k] = 1.;
+        if left * self.signed(mid) > 0. {
+            return Err(bad());
+        }
+        let (mut a, mut b) = (0., 1.);
+        while b - a > 1e-15 {
+            mid[k] = (a + b) * 0.5;
+            let v = self.signed(mid);
+            if v == 0. {
+                break;
+            }
+            if v * left > 0. {
+                a = mid[k]
+            } else {
+                b = mid[k]
+            }
+        }
+        self.fit(axis, p, mid, out)?;
+        self.fit(axis, mid, q, out)
     }
 }
 pub(super) fn trace(rings: &Region, p: P, q: P) -> R<Vec<(P, P)>> {
@@ -439,7 +640,19 @@ pub(super) fn partition(rings: &Region, hits: &[(P, P)]) -> R<Vec<Region>> {
         d: 0.,
     }
     .contacts(rings)?;
-    let ends: Vec<_> = hits.iter().flat_map(|&(p, q)| [p, q]).collect();
+    connect(
+        cut,
+        &hits
+            .iter()
+            .map(|&(p, q)| vec![line(p, q)])
+            .collect::<Vec<_>>(),
+    )
+}
+fn connect(cut: Region, strokes: &[Ring]) -> R<Vec<Region>> {
+    let ends: Vec<_> = strokes
+        .iter()
+        .flat_map(|r| [r[0][0].position, r.last().unwrap().last().unwrap().position])
+        .collect();
     let mut paths = vec![None; ends.len()];
     let mut holes = vec![];
     for (index, r) in cut.into_iter().enumerate() {
@@ -464,7 +677,17 @@ pub(super) fn partition(rings: &Region, hits: &[(P, P)]) -> R<Vec<Region>> {
             let (b, next) = nodes[(j + 1) % nodes.len()];
             let n = if b > a { b - a } else { r.len() + b - a };
             let mut path = r.iter().cycle().skip(a).take(n).cloned().collect::<Ring>();
-            path.push(line(ends[next], ends[next ^ 1]));
+            let stroke = &strokes[next / 2];
+            if next % 2 == 0 {
+                path.extend(stroke.iter().cloned())
+            } else {
+                path.extend(
+                    stroke
+                        .iter()
+                        .rev()
+                        .map(|c| c.iter().rev().copied().collect()),
+                )
+            }
             paths[k] = Some((path, next ^ 1));
         }
     }
@@ -620,6 +843,7 @@ pub(super) fn sheet(
     f: &Face,
 ) -> R<BrepBodyV2> {
     chart(s)?;
+    certify_chart(s)?;
     if rings.is_empty()
         || rings
             .iter()
@@ -668,7 +892,7 @@ pub(super) fn sheet(
     Ok(part)
 }
 /// Straight and rational B-spline pcurves, or circular arcs, on a full
-/// bilinear patch. Internal knots become exact Bernstein boundaries.
+/// tensor patch. Internal trim knots become exact Bernstein boundaries.
 pub fn spline_trimmed_sheet(source: &BrepBodyV2, rims: &[Vec<PCurve2D>], t: f64) -> R<BrepBodyV2> {
     validate::validate(source, t)?;
     let [f] = source.faces.as_slice() else {
@@ -752,12 +976,12 @@ pub(super) fn display(b: &BrepBodyV2, t: f64) -> R<Vec<Vec<P>>> {
     }
     Ok(out)
 }
-pub(super) fn project(
+fn projection(
     body: &BrepBodyV2,
     f: &Face,
     ends: [Vec3; 2],
     direction: Vec3,
-) -> R<Vec<NurbsCurve>> {
+) -> R<(Region, Vec<Ring>, Vec3, Vec3, f64)> {
     let Surface3D::NurbsSurface { surface: s } = &f.surface else {
         return Err(bad());
     };
@@ -773,15 +997,72 @@ pub(super) fn project(
     let n = edge.cross(d).normalize();
     let along = d.cross(n);
     let length = edge.dot(along);
-    let cp = |i: usize| s.control_points[i].pos;
-    let section = Section {
-        a: (cp(0) - o).dot(n),
-        b: (cp(2) - cp(0)).dot(n),
-        c: (cp(1) - cp(0)).dot(n),
-        d: (cp(3) - cp(2) - cp(1) + cp(0)).dot(n),
+    let rings = read(body, f)?;
+    let (cut, paths) = if bilinear(s) {
+        let cp = |i: usize| s.control_points[i].pos;
+        let section = Section {
+            a: (cp(0) - o).dot(n),
+            b: (cp(2) - cp(0)).dot(n),
+            c: (cp(1) - cp(0)).dot(n),
+            d: (cp(3) - cp(2) - cp(1) + cp(0)).dot(n),
+        };
+
+        let (cut, spans) = section.contacts(&rings)?;
+        (cut, spans.into_iter().map(|c| vec![c]).collect())
+    } else {
+        PlaneCut { s, o, n }.section(&rings)?
     };
+    Ok((cut, paths, o, along, length))
+}
+pub(super) fn cut_projected(
+    body: &BrepBodyV2,
+    f: &Face,
+    ends: [Vec3; 2],
+    direction: Vec3,
+) -> R<(f64, Vec<Region>)> {
+    let Surface3D::NurbsSurface { surface: s } = &f.surface else {
+        return Err(bad());
+    };
+    let (cut, paths, o, along, length) = projection(body, f, ends, direction)?;
+    let mut score = f64::INFINITY;
+    let axis = (ends[1] - ends[0]).normalize();
+    for path in &paths {
+        for span in path {
+            let c = lift(s, span)?;
+            let a = body.placement.world_point(c.evaluate(0.5))? - ends[0];
+            score = score.min(a.cross(axis).length());
+            for limit in [0., length] {
+                let h: Vec<_> = c
+                    .control_points
+                    .iter()
+                    .map(|p| ((p.pos - o).dot(along) - limit) * p.weight)
+                    .collect();
+                let mut cuts = roots(&h)?;
+                cuts.insert(0, 0.);
+                cuts.push(1.);
+                for r in cuts.windows(2) {
+                    let x = (c.evaluate((r[0] + r[1]) * 0.5) - o).dot(along);
+                    if x < -1e-9 || x > length + 1e-9 {
+                        return Err(bad());
+                    }
+                }
+            }
+        }
+    }
+    Ok((score, connect(cut, &paths)?))
+}
+pub(super) fn project(
+    body: &BrepBodyV2,
+    f: &Face,
+    ends: [Vec3; 2],
+    direction: Vec3,
+) -> R<Vec<NurbsCurve>> {
+    let Surface3D::NurbsSurface { surface: s } = &f.surface else {
+        return Err(bad());
+    };
+    let (_, paths, o, along, length) = projection(body, f, ends, direction)?;
     let mut out = vec![];
-    for path in section.contacts(&read(body, f)?)?.1 {
+    for path in paths.into_iter().flatten() {
         let curve = lift(s, &path)?;
         let mut cuts = vec![];
         for limit in [0., length] {
@@ -815,7 +1096,13 @@ pub(super) fn project(
 // On a bilinear patch, horizontal rulings are straight. Sweep between
 // consecutive trim vertices so each connected span is a trapezoid.
 // This avoids intersecting near-parallel ear diagonals with a second grid.
-pub(super) fn strips(rings: &[Vec<P>], twist: f64, t: f64, budget: usize) -> R<Vec<[P; 3]>> {
+pub(super) fn strips(
+    rings: &[Vec<P>],
+    twist: f64,
+    t: f64,
+    steps: Option<[f64; 2]>,
+    budget: usize,
+) -> R<Vec<[P; 3]>> {
     let mut levels: Vec<_> = rings.iter().flatten().map(|p| p[1]).collect();
     levels.sort_by(f64::total_cmp);
     levels.dedup_by(|a, b| (*a - *b).abs() <= EPS);
@@ -856,6 +1143,14 @@ pub(super) fn strips(rings: &[Vec<P>], twist: f64, t: f64, budget: usize) -> R<V
             let cols = (2. * twist * (hi - lo) * width / (t * rows as f64))
                 .ceil()
                 .max(1.) as usize;
+            let (rows, cols) = if let Some([du, dv]) = steps {
+                (
+                    (2. * slope / du).max((hi - lo) / dv).ceil().max(1.) as usize,
+                    (2. * width / du).ceil().max(1.) as usize,
+                )
+            } else {
+                (rows, cols)
+            };
             if rows > (budget - triangles.len()) / 2 / cols {
                 return Err(bad());
             }

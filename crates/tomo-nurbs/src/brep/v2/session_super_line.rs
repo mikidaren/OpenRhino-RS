@@ -211,6 +211,7 @@ impl KernelSessionV2 {
         start: Vec3,
         end: Vec3,
         direction: Vec3,
+        split: bool,
         layer: Option<session_document::DocumentIdV2>,
         object_id: Option<session_document::DocumentIdV2>,
     ) -> Result<Option<EntityEdit>> {
@@ -220,6 +221,18 @@ impl KernelSessionV2 {
         let normal = (end - start).cross(direction);
         if normal.length() <= T {
             return Err(bad("Choose a transverse direction."));
+        }
+        if split {
+            return self.prepare_trace(
+                id,
+                start,
+                end,
+                true,
+                true,
+                Some(direction),
+                layer,
+                object_id,
+            );
         }
         let axis = normal.normalize().cross((end - start).normalize());
         checked_point(start)?;
@@ -238,14 +251,22 @@ impl KernelSessionV2 {
             let Some(body) = entity.body() else { continue };
 
             for f in &body.faces {
+                let cylindrical = matches!(f.surface, Surface3D::Cylinder { .. });
                 let mut add = |pieces: Vec<Curve3D>| {
                     if let Some(piece) = pieces.first() {
                         let mid = match piece {
                             Curve3D::Line { start, end } => (*start + *end) * 0.5,
-                            Curve3D::NurbsCurve { curve } => curve.evaluate(0.5),
+                            Curve3D::NurbsCurve { curve } => {
+                                let (a, b) = curve.domain();
+                                curve.evaluate((a + b) * 0.5)
+                            }
                             _ => unreachable!(),
                         };
-                        candidates.push((axis.dot(mid - start).abs(), pieces))
+                        candidates.push((
+                            axis.dot(mid - start).abs(),
+                            pieces,
+                            cylindrical.then_some(key),
+                        ))
                     }
                 };
                 match &f.surface {
@@ -297,10 +318,53 @@ impl KernelSessionV2 {
                 }
             }
         }
-        let (_, pieces) = candidates
-            .into_iter()
-            .min_by(|a, b| a.0.total_cmp(&b.0))
+        candidates.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let (_, mut pieces, wall) = candidates
+            .pop()
             .ok_or_else(|| bad("Direction misses the surface."))?;
+        if let Some(id) = wall {
+            // Follow only the connected component on the picked skin. A seam
+            // may split a conic, but the far branch cannot share its endpoints.
+            let ends = |c: &Curve3D| match c {
+                Curve3D::Line { start, end } => [*start, *end],
+                Curve3D::NurbsCurve { curve } => [
+                    curve.control_points[0].pos,
+                    curve.control_points.last().unwrap().pos,
+                ],
+                _ => unreachable!(),
+            };
+            let along = direction.cross(normal.normalize());
+            let mut links = vec![];
+            for (_, other, owner) in candidates {
+                if owner == Some(id) {
+                    links.extend(other)
+                }
+            }
+            let mut i = 0;
+            while i < pieces.len() {
+                let [p, q] = ends(&pieces[i]);
+                links.retain(|other| {
+                    let [a, b] = ends(other);
+                    let shared = [p.distance(a), p.distance(b), q.distance(a), q.distance(b)]
+                        .map(|x| x <= T);
+                    if shared.iter().all(|x| !*x) {
+                        return true;
+                    }
+                    if !(shared[0] && shared[3] || shared[1] && shared[2]) {
+                        pieces.push(other.clone())
+                    }
+                    false
+                });
+                i += 1
+            }
+            let key = |c: &Curve3D| {
+                ends(c)
+                    .iter()
+                    .map(|p| p.dot(along))
+                    .fold(f64::INFINITY, f64::min)
+            };
+            pieces.sort_by(|a, b| key(a).total_cmp(&key(b)));
+        }
         let mut edit =
             self.prepare_entity_batch(pieces.into_iter().enumerate().map(|(i, curve)| {
                 KernelEntityV2::Curve {
@@ -324,6 +388,7 @@ impl KernelSessionV2 {
         end: Vec3,
         project: bool,
         split: bool,
+        projection: Option<Vec3>,
         layer: Option<session_document::DocumentIdV2>,
         object_id: Option<session_document::DocumentIdV2>,
     ) -> Result<Option<EntityEdit>> {
@@ -352,6 +417,16 @@ impl KernelSessionV2 {
                     continue;
                 };
 
+                if let Some(d) = projection {
+                    if body.faces.len() == 1 {
+                        if let Ok((score, parts)) =
+                            spline::cut_projected(body, face, [start, end], d)
+                        {
+                            candidates.push((score, key, body, face, s, vec![], Some(parts)))
+                        }
+                    }
+                    continue;
+                }
                 let (p, q) = if project {
                     let Some(pair) = project_z(s, a, b, T) else {
                         continue;
@@ -381,7 +456,7 @@ impl KernelSessionV2 {
                     )
                 };
                 let distance = eval(p).distance(a) + eval(q).distance(b);
-                candidates.push((distance, key, body, face, s, spans));
+                candidates.push((distance, key, body, face, s, spans, None));
             }
         }
         candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -392,7 +467,7 @@ impl KernelSessionV2 {
         let mut records = vec![];
         let mut sources = BTreeMap::new();
         let mut seen = vec![];
-        for (distance, key, body, f, s, spans) in &candidates {
+        for (distance, key, body, f, s, spans, projected) in &candidates {
             if distance - score > T {
                 break;
             }
@@ -418,8 +493,15 @@ impl KernelSessionV2 {
                         BodyId(fresh(created.len() + i - 1).0)
                     }
                 };
-                let mut panels = if spline::candidate(body) {
-                    spline::partition(&spline::read(body, f)?, spans)?
+                let mut panels = if projected.is_some() || spline::candidate(body) {
+                    let local;
+                    let parts = if let Some(regions) = projected {
+                        regions
+                    } else {
+                        local = spline::partition(&spline::read(body, f)?, spans)?;
+                        &local
+                    };
+                    parts
                         .iter()
                         .enumerate()
                         .map(|(i, r)| spline::sheet(id_for(i), body.placement, s, r, f))
@@ -1332,6 +1414,112 @@ mod tests {
             assert_eq!(cold.entities().count(), 1);
             cold.execute(KernelCommandV2::Redo {}).unwrap();
         }
+    }
+    #[test]
+    fn oblique_cut_on_bicubic_patch_replays_and_preserves_plane() {
+        use crate::brep::v2::{spline_trim, tessellate, ParameterRange, WeightedUv};
+        let id = BodyId("canopy".into());
+        let sections: Vec<_> = (0..4)
+            .map(|i| {
+                let v = i as f64 / 3.;
+                let ctrl = (0..4)
+                    .map(|j| {
+                        let u = j as f64 / 3.;
+                        crate::ControlPoint::new(
+                            tomo_geom::Vec3::new(
+                                6. * u + 0.18 * v * (1. - v) * u,
+                                3.6 * v,
+                                3.6 + v * (1.2 * u - 0.7)
+                                    + [0., 0.7, -0.4, 0.][j]
+                                    + 0.55 * v * (1. - v),
+                            ),
+                            1.,
+                        )
+                    })
+                    .collect();
+                crate::NurbsCurve::new(3, vec![0., 0., 0., 0., 1., 1., 1., 1.], ctrl, false)
+                    .unwrap()
+            })
+            .collect();
+        let stock = crate::brep::v2::sweep_extrude::create_loft(id, &sections, 1e-9).unwrap();
+
+        let domain = ParameterRange { min: 0., max: 1. };
+        let p = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+        let outer: Vec<_> = (0..4)
+            .map(|i| PCurve2D::Line {
+                start: p[i],
+                end: p[(i + 1) % 4],
+                domain,
+            })
+            .collect();
+        let hole = vec![PCurve2D::NurbsCurve {
+            degree: 2,
+            knots: vec![0., 0., 0., 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1., 1., 1.],
+            control_points: [
+                [1., 0.],
+                [1., -1.],
+                [0., -1.],
+                [-1., -1.],
+                [-1., 0.],
+                [-1., 1.],
+                [0., 1.],
+                [1., 1.],
+                [1., 0.],
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(j, [x, y])| WeightedUv {
+                position: [0.5 + x * 0.15, 0.5 + y * 0.25],
+                weight: if j % 2 == 0 { 1. } else { 0.5_f64.sqrt() },
+            })
+            .collect(),
+            domain,
+        }];
+
+        let body = spline_trim::spline_trimmed_sheet(&stock, &[outer, hole], T).unwrap();
+        let mut session = KernelSessionV2::new("slopes").unwrap();
+        session
+            .import_entities_atomic_at(0, vec![KernelEntityV2::Body { body }])
+            .unwrap();
+        let cut = |x: f64| KernelCommandV2::SuperLineProject {
+            id: EntityIdV2("oblique".into()),
+            start: Vec3::new(-1., 1.8, 6.),
+            end: Vec3::new(x, 1.8, 6.),
+            direction: Vec3::new(0.3, 0.15, -1.),
+            split: true,
+            layer: None,
+            object_id: None,
+        };
+        assert!(session.execute(cut(1.)).is_err());
+        session.execute(cut(7.)).unwrap();
+        let mut cold = KernelSessionV2::import_checkpoint_json(
+            "cold",
+            &session.export_checkpoint_json().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(cold.entities().count(), 2);
+        for (_, e) in cold.entities() {
+            let panel = e.body().unwrap();
+            tessellate::tessellate(panel, 0.001).unwrap();
+            assert!(panel.faces[0].inner_loops.is_empty());
+            let mut count = 0;
+            for edge in &panel.edges {
+                let Curve3D::NurbsCurve { curve } = &edge.curve else {
+                    panic!()
+                };
+                if curve.degree == 18 {
+                    count += 1;
+                    for c in &curve.control_points {
+                        assert!((c.pos.y - 1.8 - 0.15 * (6. - c.pos.z)).abs() < 1.02 * T)
+                    }
+                }
+            }
+            assert!(count > 1)
+        }
+        cold.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(cold.entities().count(), 1);
+        cold.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(cold.entities().count(), 2);
     }
     #[test]
     fn cubic_eave_and_round_plan_opening_keep_drawable_trims() {

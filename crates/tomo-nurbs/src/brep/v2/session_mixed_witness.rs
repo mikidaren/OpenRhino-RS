@@ -9,7 +9,7 @@ use crate::brep::v2::extra_subd_ops::ExtraSubdOpV2;
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum MixedOperation {
     SurfaceSplit {id:EntityIdV2,start:Vec3,end:Vec3,layer:Option<session_document::DocumentIdV2>,object_id:Option<session_document::DocumentIdV2>},
-    Directional {id:EntityIdV2,start:Vec3,end:Vec3,direction:Vec3,layer:Option<session_document::DocumentIdV2>,object_id:Option<session_document::DocumentIdV2>},
+    Directional {id:EntityIdV2,start:Vec3,end:Vec3,direction:Vec3,split:bool,layer:Option<session_document::DocumentIdV2>,object_id:Option<session_document::DocumentIdV2>},
     Trace {id:EntityIdV2,start:Vec3,end:Vec3,project:bool,layer:Option<session_document::DocumentIdV2>,object_id:Option<session_document::DocumentIdV2>},
     Ring {id: EntityIdV2,point:Vec3,layer:Option<session_document::DocumentIdV2>,object_id:Option<session_document::DocumentIdV2>},
     Pencil {
@@ -91,9 +91,9 @@ impl MixedOperation {
     }
     fn apply(self, s: &KernelSessionV2) -> Result<Option<EntityEdit>> {
         match self {
-            Self::SurfaceSplit{id,start,end,layer,object_id}=>s.prepare_trace(id,start,end,true,true,layer,object_id),
-            Self::Directional{id,start,end,direction,layer,object_id}=>s.prepare_directional(id,start,end,direction,layer,object_id),
-            Self::Trace{id,start,end,project,layer,object_id}=>s.prepare_trace(id,start,end,project,false,layer,object_id),
+            Self::SurfaceSplit{id,start,end,layer,object_id}=>s.prepare_trace(id,start,end,true,true,None,layer,object_id),
+            Self::Directional{id,start,end,direction,split,layer,object_id}=>s.prepare_directional(id,start,end,direction,split,layer,object_id),
+            Self::Trace{id,start,end,project,layer,object_id}=>s.prepare_trace(id,start,end,project,false,None,layer,object_id),
             Self::Ring{id,point,layer,object_id}=>s.prepare_ring(id,point,layer,object_id),
             Self::Pencil { id, start, end, layer, object_id, previous } =>
                 s.prepare_super_line(id, start, end, layer, object_id, previous),

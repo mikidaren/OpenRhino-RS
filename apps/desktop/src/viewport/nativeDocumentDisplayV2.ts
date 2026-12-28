@@ -164,7 +164,10 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
       mat.clippingPlanes=planes;surfaces.set(key,mat);usedMaterial.add(mat);return mat;
     }
     let mat=wires.get(key);if(mat)return mat;
-    mat=wire.clone();mat.color=color;
+    // Default layer strokes must contrast with their own shaded fill.
+    // Keep authored finishes and explicit layer colours intact.
+    const neutral=!s.finish&&((r===184&&g===196&&b===215)||(r===187&&g===199&&b===218));
+    mat=wire.clone();mat.color=neutral?new THREE.Color(curve?0x006e85:0x283a50):color;
     roles.set(mat,{kind:curve?"curve":"edge",opacity:1-transparency});
     styleExactPresentation(mat,mode,curve?"curve":"edge",1-transparency);
     mat.clippingPlanes=planes;wires.set(key,mat);usedMaterial.add(mat);return mat;

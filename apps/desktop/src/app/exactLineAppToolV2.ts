@@ -16,15 +16,15 @@ export function createExactLineStartGateV2(){
   };
 }
 
-type SurfaceMode="direction"|"ring"|"project"|"onsurface"|"splitface";
+type SurfaceMode="slopesplit"|"direction"|"ring"|"project"|"onsurface"|"splitface";
 type RingCommand={type:"super_line_ring";id:string;point:ExactLineCommandV2["start"]};
-type TraceCommand=(Omit<ExactLineCommandV2,"type">&{type:"super_line_project";direction:ExactLineCommandV2["start"]}) | Omit<ExactLineCommandV2,"type">&{type:"super_line_trace";project:boolean} | (Omit<ExactLineCommandV2,"type">&{type:"super_line_split"});
+type TraceCommand=(Omit<ExactLineCommandV2,"type">&{type:"super_line_project";split?:boolean;direction:ExactLineCommandV2["start"]}) | Omit<ExactLineCommandV2,"type">&{type:"super_line_trace";project:boolean} | (Omit<ExactLineCommandV2,"type">&{type:"super_line_split"});
 const xyz=([x,y,z]:CPlanePt)=>({x,y,z});
 function strokeCommand(start:CPlanePt,end:CPlanePt,id:string,mode?:SurfaceMode,direction?:CPlanePt){
   if(mode==="ring")return {type:"super_line_ring" as const,id,point:xyz(end)};
   const line=exactLineFromWorldPointsV2(xyz(start),xyz(end),id);
   if(!line)return;
-  if(mode==="direction")return direction?{...line,type:"super_line_project" as const,direction:xyz(direction)}:undefined;
+  if(mode==="direction"||mode==="slopesplit")return direction?{...line,type:"super_line_project" as const,direction:xyz(direction),...(mode==="slopesplit"?{split:true}:{})}:undefined;
   if(mode==="splitface")return {...line,type:"super_line_split" as const};
   return mode?{...line,type:"super_line_trace" as const,project:mode==="project"}:line;
 }
@@ -80,7 +80,7 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
       if(gesture.pencil&&!raw.trim()){clear(gesture);return true;}
       const keyword=raw.trim().toLowerCase();
       const option=keyword==="环切"?"ring":keyword==="投影"?"project":keyword==="贴面"?"onsurface":keyword==="分面"?"splitface":keyword;
-      if(gesture.pencil&&!gesture.instance&&(option==="direction"||option==="ring"||option==="project"||option==="onsurface"||option==="splitface")){
+      if(gesture.pencil&&!gesture.instance&&(option==="slopesplit"||option==="direction"||option==="ring"||option==="project"||option==="onsurface"||option==="splitface")){
         gesture.mode=option;gesture.direction=undefined;
         gesture.last=undefined;
         if(option==="ring"&&gesture.first)void acceptPoint(gesture,gesture.first);
@@ -137,7 +137,7 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
       return;
     }
     const start=resize?.start??gesture.first??point;
-    if(gesture.mode==="direction"&&!gesture.direction){
+    if((gesture.mode==="direction"||gesture.mode==="slopesplit")&&!gesture.direction){
       const d:CPlanePt=[point[0]-start[0],point[1]-start[1],point[2]-start[2]];
       if(!Math.hypot(...d)){host.report("info","Pick a different direction point.");return;}
       gesture.direction=d;
