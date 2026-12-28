@@ -59,11 +59,9 @@ const isNumberParameter = (kind: string) => kind === "input.float_literal" || ki
 
 // Stock port names and order from GH_IO's Construct/Deconstruct Domain
 // and Range records. Each component output owns one GUID, also on fan-out.
-type DomainPort = readonly [pin: string, name: string, nickname: string];
-const DOMAIN_PORTS = new Map<string, {
-  inputs: readonly DomainPort[];
-  outputs: readonly DomainPort[];
-}>([
+type StockPort = readonly [pin: string, name: string, nickname: string];
+type StockPorts = { inputs: readonly StockPort[]; outputs: readonly StockPort[] };
+const DOMAIN_PORTS = new Map<string, StockPorts>([
   ["math.construct_domain", {
     inputs: [["start", "Domain start", "A"], ["end", "Domain end", "B"]],
     outputs: [["domain", "Domain", "I"]],
@@ -77,6 +75,36 @@ const DOMAIN_PORTS = new Map<string, {
     outputs: [["values", "Range", "R"]],
   }],
 ]);
+
+const CONSTRUCT_POINT = { name: "Construct Point", nickname: "Pt", guid: "3581f42a-9592-4549-bd6b-1c0fc39d067b" };
+const POINT_AXES = ["x", "y", "z"] as const;
+const POINT_PORTS: StockPorts = {
+  inputs: [["x", "X coordinate", "X"], ["y", "Y coordinate", "Y"], ["z", "Z coordinate", "Z"]],
+  outputs: [["vec", "Point", "Pt"]],
+};
+const UNIT_COMPONENTS = [
+  { axis: "x", name: "Unit X", nickname: "X", guid: "79f9fbb3-8f1d-4d9a-88a9-f7961b1012cd" },
+  { axis: "y", name: "Unit Y", nickname: "Y", guid: "d3d195ea-2d59-4ffa-90b1-8b7ff3369f69" },
+  { axis: "z", name: "Unit Z", nickname: "Z", guid: "9103c240-a6a9-4223-9b42-dbd19bf38e2b" },
+] as const;
+
+type PointExport = { unresolved: boolean; unit?: (typeof UNIT_COMPONENTS)[number] };
+const coordinateScalar = (value: PinValue | undefined) =>
+  (value?.kind === "Float" || value?.kind === "Int") && Number.isFinite(value.value);
+
+function planPoint(node: NodeInstance, active: ReadonlySet<string>): PointExport {
+  const unit = UNIT_COMPONENTS.find(component => component.name === node.label);
+  const factorAxes = unit ? [unit.axis] : POINT_AXES;
+  const unresolved = POINT_AXES.some(axis => !active.has(axis) && node.params[axis] !== undefined &&
+    !coordinateScalar(node.params[axis])) ||
+    (node.params.gh_factor_persistent !== undefined &&
+      !factorAxes.some(axis => active.has(axis) || coordinateScalar(node.params[axis])));
+  // The label is a naming hint, not original-object provenance. Any other
+  // authored axis must keep its own editable port, even when its value is zero.
+  const singleAxis = unit && !POINT_AXES.some(axis => axis !== unit.axis &&
+    (active.has(axis) || node.params[axis] !== undefined));
+  return { unresolved, unit: !unresolved && singleAxis ? unit : undefined };
+}
 
 export const TOMO3D_TO_GH_COMPONENT: Readonly<Record<string, { name: string; nickname: string; guid: string }>> =
   Object.freeze({
@@ -97,7 +125,7 @@ export const TOMO3D_TO_GH_COMPONENT: Readonly<Record<string, { name: string; nic
     "math.sin_cos": ghComponent("Sine", "Sin"),
     "math.remap": ghComponent("Remap Numbers", "Remap"),
     "math.clamp": ghComponent("Clamp", "Clamp"),
-    "math.make_vec3": ghComponent("Construct Point", "Pt"),
+    "math.make_vec3": CONSTRUCT_POINT,
     "math.break_vec3": ghComponent("Deconstruct", "Decon"),
     "curve.line": ghComponent("Line", "Line"),
     "curve.circle": ghComponent("Circle", "Circle"),
@@ -235,13 +263,13 @@ function buildNumberParameterChunk(node: NodeInstance): string {
 }
 
 
-const domainPortGuid = (node: string, pin: string, direction: "input" | "output") =>
-  deterministicGuid(`stock-domain:${node}:${direction}:${pin}`);
+const stockPortGuid = (node: string, kind: string, pin: string, direction: "input" | "output") =>
+  deterministicGuid(`${kind === "math.make_vec3" ? "stock-point" : "stock-domain"}:${node}:${direction}:${pin}`);
 const numberText = (n: number) => Object.is(n, -0) ? "-0" : String(n);
 const countItem = (name: string, n: number) =>
   `<item name="${name}" type_name="gh_int32" type_code="3">${n}</item>`;
 
-function domainPersistent(value: PinValue | undefined): string {
+function stockPersistent(value: PinValue | undefined): string {
   let item: string;
   if (value?.kind === "Interval" && [value.value.start, value.value.end].every(Number.isFinite)) {
     const {start, end} = value.value;
@@ -259,13 +287,16 @@ function domainPersistent(value: PinValue | undefined): string {
     `</chunk></chunks></chunk>`;
 }
 
-function buildDomainPort(
-  node: NodeInstance, direction: "input" | "output", [pin, name, nickname]: DomainPort,
-  index: number, sources: readonly string[],
+function buildStockPort(
+  node: NodeInstance, direction: "input" | "output", [pin, name, nickname]: StockPort,
+  index: number, sources: readonly string[], fallback?: PinValue,
 ): string {
-  const defaults = direction === "input" ? domainPersistent(node.params[pin]) : "";
+  const value = node.params[pin] ?? fallback;
+  const numeric = node.kind === "math.make_vec3" && value?.kind === "Int"
+    ? { kind: "Float" as const, value: value.value } : value;
+  const defaults = direction === "input" ? stockPersistent(numeric) : "";
   return `<chunk name="param_${direction}" index="${index}"><items count="${4 + sources.length}">` +
-    guidItem("InstanceGuid", domainPortGuid(node.id, pin, direction)) +
+    guidItem("InstanceGuid", stockPortGuid(node.id, node.kind, pin, direction)) +
     stringItem("Name", name) + stringItem("NickName", nickname) +
     countItem("SourceCount", sources.length) + sources.map((id, i) => guidItem("Source", id, i)).join("") +
     `</items>${defaults ? `<chunks count="1">${defaults}</chunks>` : ""}</chunk>`;
@@ -340,14 +371,18 @@ function buildGeometryLiteralItems(node: NodeInstance): string[] {
 
 function buildNodeChunk(
   node: NodeInstance, index: number, wires: BlueprintGraph["wires"], sourceGuid: (wire: BlueprintGraph["wires"][number]) => string,
+  point: PointExport | undefined,
 ): string {
-  const component = componentFor(node.kind);
   const literals = buildGeometryLiteralItems(node);
   const instanceGuid = deterministicGuid(`node:${node.id}`);
   const [x, y] = node.position;
   const outgoing = wires.filter((wire) => wire.from_node === node.id);
   const incoming = wires.filter((wire) => wire.to_node === node.id);
-  const domain = DOMAIN_PORTS.get(node.kind);
+  const unit = point?.unit;
+  const component = unit ?? componentFor(point?.unresolved ? "gh.unmapped" : node.kind);
+  const stock: StockPorts | undefined = unit
+    ? { inputs: [[unit.axis, "Factor", "F"]], outputs: [["vec", "Unit vector", "V"]] }
+    : point ? point.unresolved ? undefined : POINT_PORTS : DOMAIN_PORTS.get(node.kind);
 
   const chunks: string[] = [
     `<chunk name="Attributes"><items count="1"><item name="Pivot" type_name="gh_drawing_pointf" type_code="31"><X>${x}</X><Y>${y}</Y></item></items></chunk>`,
@@ -357,19 +392,23 @@ function buildNodeChunk(
   // A stock standalone Number has no separate param_output records: its
   // Container InstanceGuid is the common source of all fan-out wires.
   if (isNumberParameter(node.kind)) chunks.push(buildNumberParameterChunk(node));
-  else if (domain) {
-    domain.inputs.forEach((port, i) => {
+  else if (stock) {
+    // Make Vec3 defaults to zero on an absent axis, whereas stock Unit
+    // defaults to one. Author the zero when exporting an absent Factor.
+    const fallback: PinValue | undefined = unit && !node.params.gh_factor_persistent
+      ? { kind: "Float", value: 0 } : undefined;
+    stock.inputs.forEach((port, i) => {
       const sources = incoming.filter(wire => wire.to_pin === port[0]).map(sourceGuid);
-      chunks.push(buildDomainPort(node, "input", port, i, sources));
+      chunks.push(buildStockPort(node, "input", port, i, sources, fallback));
     });
-    domain.outputs.forEach((port, i) => chunks.push(buildDomainPort(node, "output", port, i, [])));
+    stock.outputs.forEach((port, i) => chunks.push(buildStockPort(node, "output", port, i, [])));
   }
   else outgoing.forEach((wire, wireIndex) => {
     chunks.push(
       `<chunk name="param_output" index="${wireIndex}"><items count="2">${guidItem("InstanceGuid", paramGuid(wire.id, "out"))}${stringItem("Name", wire.from_pin)}</items></chunk>`,
     );
   });
-  if (!domain) incoming.forEach((wire, wireIndex) => {
+  if (!stock) incoming.forEach((wire, wireIndex) => {
     chunks.push(
       `<chunk name="param_input" index="${wireIndex}"><items count="3">${guidItem("InstanceGuid", paramGuid(wire.id, "in"))}${stringItem("Name", wire.to_pin)}${guidItem("Source", sourceGuid(wire))}</items></chunk>`,
     );
@@ -379,7 +418,7 @@ function buildNodeChunk(
     `<chunk name="Object" index="${index}">` +
     `<items count="2">${guidItem("GUID", component.guid)}${stringItem("Name", component.name)}</items>` +
     `<chunks count="1"><chunk name="Container">` +
-    `<items count="${3 + literals.length}">${guidItem("InstanceGuid", instanceGuid)}${stringItem("Name", component.name)}${stringItem("NickName", domain ? node.label || component.nickname : component.nickname)}${literals.join("")}</items>` +
+    `<items count="${3 + literals.length}">${guidItem("InstanceGuid", instanceGuid)}${stringItem("Name", component.name)}${stringItem("NickName", stock && !unit ? node.label || component.nickname : component.nickname)}${literals.join("")}</items>` +
     `<chunks count="${chunks.length}">${chunks.join("")}</chunks>` +
     `</chunk></chunks>` +
     `</chunk>`
@@ -399,15 +438,27 @@ export function exportBlueprintToGhx(
   const title = documentName || "tomo3d_blueprint";
   graph = lowerLiteralDomains(graph);
   const kinds = new Map(graph.nodes.map(node => [node.id, node.kind]));
+  const pointInputs = new Map<string, Set<string>>();
+  for (const wire of graph.wires) {
+    if (kinds.get(wire.to_node) !== "math.make_vec3") continue;
+    const inputs = pointInputs.get(wire.to_node) ?? new Set<string>();
+    inputs.add(wire.to_pin);
+    pointInputs.set(wire.to_node, inputs);
+  }
+  const points = new Map(graph.nodes.filter(node => node.kind === "math.make_vec3")
+    .map(node => [node.id, planPoint(node, pointInputs.get(node.id) ?? new Set<string>())]));
   const sourceGuid = (wire: BlueprintGraph["wires"][number]) => {
     const kind = kinds.get(wire.from_node) ?? "";
     if (isNumberParameter(kind)) return deterministicGuid(`node:${wire.from_node}`);
-    if (DOMAIN_PORTS.get(kind)?.outputs.some(port => port[0] === wire.from_pin))
-      return domainPortGuid(wire.from_node, wire.from_pin, "output");
+    const point = points.get(wire.from_node);
+    const ports = point ? point.unresolved ? undefined : POINT_PORTS : DOMAIN_PORTS.get(kind);
+    if (ports?.outputs.some(port => port[0] === wire.from_pin))
+      return stockPortGuid(wire.from_node, kind, wire.from_pin, "output");
     return paramGuid(wire.id, "out");
   };
-  const nodeChunks = graph.nodes.map((node, index) => buildNodeChunk(node, index, graph.wires, sourceGuid));
-  const mappedCount = graph.nodes.filter((node) => TOMO3D_TO_GH_COMPONENT[node.kind] !== undefined).length;
+  const nodeChunks = graph.nodes.map((node, index) => buildNodeChunk(node, index, graph.wires, sourceGuid, points.get(node.id)));
+  const mappedCount = graph.nodes.filter(node =>
+    TOMO3D_TO_GH_COMPONENT[node.kind] !== undefined && !points.get(node.id)?.unresolved).length;
 
   const documentHeader =
     `<chunk name="DocumentHeader"><items count="2">` +
@@ -478,5 +529,8 @@ export function ghxCurveNotice(graph: BlueprintGraph, zh: boolean): string | nul
   if (graph.nodes.some(node => DOMAIN_PORTS.has(node.kind))) notices.push(zh
     ? "TOMO3D 可重读受支持的带方向 Domain 端点和活动 Range 连线。未验证 Rhino/Grasshopper 原生兼容性，请保留 .orbp 以保存完整蓝图。"
     : "TOMO3D can reopen supported oriented Domain endpoints and live Range connections. Rhino/Grasshopper compatibility has not been verified; keep an .orbp to preserve the full blueprint.");
+  if (graph.nodes.some(node => node.kind === "math.make_vec3")) notices.push(zh
+    ? "TOMO3D 可重读 Construct Point 标量坐标、Unit 标量因子及活动连线。GHX 不保留嵌入坐标列表或原始未解析因子数据；未验证原生 Rhino/Grasshopper 兼容性，请保留 .orbp。"
+    : "TOMO3D can reopen scalar Construct Point coordinates, scalar Unit factors and live wires. GHX does not preserve embedded coordinate lists or original unresolved factor data. Rhino/Grasshopper compatibility has not been verified. Keep an .orbp.");
   return notices.join(" ") || null;
 }
