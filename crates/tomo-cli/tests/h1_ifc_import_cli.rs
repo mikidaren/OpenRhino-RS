@@ -833,7 +833,7 @@ fn ifc2x3_shared_storey_relation_keeps_both_products_and_one_original_guid() {
         "#155=IFCRELCONTAINEDINSPATIALSTRUCTURE('000000000000000000000C',#84,$,$,(#133),#4);\n#54=IFCPRESENTATION"));
     refused(d.run(&["ifc", "import", "duplicate.ifc", "--out", "invalid.json"]));
     d.absent("invalid.json");
-    let oversized = format!("({}),#4);", vec!["#33"; 4098].join(","));
+    let oversized = format!("({}),#4);", vec!["#33"; tomo_cad::ifc4::MAX_IFC4_PRODUCTS + 2].join(","));
     d.write("oversized.ifc", src.replace("(#133,#33),#4);", &oversized));
     let limit = d.run(&["ifc", "import", "oversized.ifc", "--out", "invalid.json"]);
     assert!(!limit.status.success());
@@ -911,7 +911,7 @@ fn ifc2x3_retains_distinct_source_label_sets_but_never_interprets_them_as_quanti
     d.write("changed.json", serde_json::to_string(&changed).unwrap());
     refused(d.run(&["ifc", "checkpoint", "changed.json", "--out", "forged.json"]));
     d.absent("forged.json");
-    let oversized = src.replace("(#154)", &format!("({})", vec!["#154"; 4097].join(",")));
+    let oversized = src.replace("(#154)", &format!("({})", vec!["#154"; tomo_cad::ifc4::MAX_IFC4_PRODUCTS + 1].join(",")));
     d.write("oversized.ifc", oversized);
     let limited = d.run(&["ifc", "import", "oversized.ifc", "--out", "limit.json"]);
     assert!(!limited.status.success() && String::from_utf8_lossy(&limited.stderr).contains("resource limit"));
