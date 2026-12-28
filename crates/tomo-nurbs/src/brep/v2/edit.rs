@@ -1992,5 +1992,5 @@ mod tests;
 
 #[path = "edit_wall_thickness.rs"]
 mod wall_thickness;
-pub(super) use wall_thickness::{resize_wall, certified_box_local_extents};
+pub(super) use wall_thickness::{resize_wall, certified_box_local_extents, inspect_wall_thickness};
 pub use wall_thickness::{WallThicknessAxisV1, WallThicknessEditV1};
