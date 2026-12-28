@@ -89,10 +89,10 @@ export default function RenderPane({
   const down = useRef([0, 0]);
   const { sky, map, visible } = useHdri(true);
   const { views, render, lights } = scenes;
-  const fixtures = useLightEditor({ zh, metres, lights: lights ?? [], setLights: scenes.setLights,
+  const fixtures = useLightEditor({ zh, lights: lights ?? [], setLights: scenes.setLights,
     documentId: view?.documentId, active: panel === "light" });
   useEffect(() => { if (fixtures.picking) walking(false); }, [fixtures.picking]);
-  useEffect(() => studio?.setFixtures(packFixtures(lights ?? [], metres)), [studio, lights, metres]);
+  useEffect(() => studio?.setFixtures(packFixtures(lights ?? [])), [studio, lights]);
   useEffect(() => {
     const el = canvas.current!;
     let live = true,

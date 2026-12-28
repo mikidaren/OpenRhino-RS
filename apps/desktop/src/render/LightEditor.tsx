@@ -15,14 +15,13 @@ export type Placement = { point: Vector3; normal: Vector3 };
 
 type Props = {
   zh: boolean;
-  metres: number;
   lights: readonly SceneLight[];
   setLights: (lights: SceneLight[]) => void;
   documentId?: string;
   active: boolean;
 };
 
-export function useLightEditor({ zh, metres, lights, setLights, documentId, active }: Props) {
+export function useLightEditor({ zh, lights, setLights, documentId, active }: Props) {
   const [id, select] = useState("");
   const [kind, setKind] = useState<Kind>("Spotlight");
   const [pick, arm] = useState<Picking>();
@@ -52,15 +51,15 @@ export function useLightEditor({ zh, metres, lights, setLights, documentId, acti
     if (pick.action === "add") {
       const title = kinds.find(([tag]) => tag === pick.kind)!;
       const photometry = { kelvin: 3000, lumens: 900, size: [0.6, 0.3] as [number, number] };
-      const position = point.clone().addScaledVector(normal, (pick.kind === "PointLight" ? 0.2 : 0.04) / metres);
+      const position = point.clone().addScaledVector(normal, pick.kind === "PointLight" ? 0.2 : 0.04);
       const next = createSceneLight(pick.kind, {
         id: crypto.randomUUID(),
         name: tr(title[1], title[2]) + " " + (lights.length + 1),
         position: position.toArray(),
-        target: position.clone().addScaledVector(normal, 1 / metres).toArray(),
+        target: position.clone().addScaledVector(normal, 1).toArray(),
         color: "#" + planckColor(photometry.kelvin).getHexString(),
         intensity: 1.5,
-        distance: pick.kind === "RectangularLight" ? photometry.size[0] / metres : 0,
+        distance: pick.kind === "RectangularLight" ? photometry.size[0] : 0,
         angleDeg: 28,
         castShadow: true,
         photometry,
@@ -73,7 +72,7 @@ export function useLightEditor({ zh, metres, lights, setLights, documentId, acti
         if (point.distanceToSquared(new Vector3(...source.position)) === 0) return;
         update(source.id, { target: point.toArray() });
       } else if (source) {
-        const position = point.clone().addScaledVector(normal, (source.kind === "PointLight" ? 0.2 : 0.04) / metres);
+        const position = point.clone().addScaledVector(normal, source.kind === "PointLight" ? 0.2 : 0.04);
         const delta = position.clone().sub(new Vector3(...source.position));
         const target = new Vector3(...source.target).add(delta);
         update(source.id, { position: position.toArray(), target: target.toArray() });
@@ -83,13 +82,13 @@ export function useLightEditor({ zh, metres, lights, setLights, documentId, acti
   }
 
   function fields(source: SceneLight) {
-    const values = fixturePhotometry(source, metres);
+    const values = fixturePhotometry(source);
     const set = (change: Partial<Photometry>) => {
       const photometry = { ...values, ...change };
       update(source.id, {
         photometry,
         intensity: photometry.lumens / 600,
-        ...(change.size === undefined ? {} : { distance: change.size[0] / metres }),
+        ...(change.size === undefined ? {} : { distance: change.size[0] }),
         ...(change.kelvin === undefined ? {} : { color: "#" + planckColor(change.kelvin).getHexString() }),
       });
     };

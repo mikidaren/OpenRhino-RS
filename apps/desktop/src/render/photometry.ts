@@ -14,10 +14,10 @@ export function planckColor(kelvin: number) {
   return new Color().setRGB(byte(red), byte(green), byte(blue), SRGBColorSpace);
 }
 
-export function fixturePhotometry(light: SceneLight, metres: number): Photometry {
+export function fixturePhotometry(light: SceneLight): Photometry {
   const width = Math.max(1, light.distance || 24);
   return light.photometry ?? { lumens: light.intensity * 600,
-    size: [width * metres, Math.max(1, width * 0.6) * metres] };
+    size: [width, Math.max(1, width * 0.6)] };
 }
 
 export function readPhotometry(value: unknown): Photometry | undefined {
