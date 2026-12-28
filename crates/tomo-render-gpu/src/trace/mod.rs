@@ -54,6 +54,7 @@ fn encode(x: Vec3, settings: &[f32; 8]) -> Vec3 {
         .powf(1. / 2.2)
 }
 struct Pixel {
+    alpha: f32,
     radiance: Vec3,
     normal: Vec3,
     albedo: Vec3,
@@ -83,6 +84,7 @@ pub struct Still {
     fixtures: Vec<fixtures::Light>,
     exposure: f32,
     visible: bool,
+    transparent: bool,
     clay: bool,
     aperture: f32,
     focus: f32,
@@ -160,7 +162,13 @@ impl Still {
             Vec3::from_slice(&self.emitters[triangle * 3..])
         }
     }
-    fn trace(&self, mut p: Vec3, mut d: Vec3, rng: &mut Sampler) -> Vec3 {
+    #[cfg(test)]
+    fn trace(&self, p: Vec3, d: Vec3, rng: &mut Sampler) -> Vec3 {
+        self.sample(p, d, rng).0
+    }
+    fn sample(&self, mut p: Vec3, mut d: Vec3, rng: &mut Sampler) -> (Vec3, f32) {
+        // Only uninterrupted transmission can reveal a replacement backdrop.
+        let mut backdrop = if self.transparent { 1. } else { 0. };
         let mut throughput = Vec3::ONE;
         let mut light = Vec3::ZERO;
         let mut diffuse_bounces = 0;
@@ -171,6 +179,10 @@ impl Still {
                 } else {
                     self.environment(d)
                 };
+                if backdrop > 0. {
+                    let alpha = 1. - backdrop;
+                    return (light + alpha * throughput * sky, alpha);
+                }
                 light += throughput * sky;
                 break;
             };
@@ -189,12 +201,15 @@ impl Still {
                 if let Some(transmitted) =
                     refract(d, n, hit.entering).filter(|_| rng.next() >= fresnel(cos))
                 {
+                    backdrop *= (1. - f.alpha).sqrt();
                     throughput *= transmission(f);
                     d = transmitted;
                 } else {
+                    backdrop = 0.;
                     d = reflect;
                 }
             } else {
+                backdrop = 0.;
                 let metal = if self.clay { 0. } else { f.metal };
                 let roughness = surface_rough;
                 if self.clay && depth == 0 {
@@ -267,11 +282,12 @@ impl Still {
             }
             p = pos + hit.normal * self.scene.epsilon * hit.normal.dot(d).signum();
         }
-        light
+        (light, 1.)
     }
     fn pixel(&self, x: usize, y: usize, spp: usize) -> Pixel {
         let mut rng = Sampler((y * self.width + x) as u32);
         let mut sum = Vec3::ZERO;
+        let mut coverage = 0.;
         for i in 0..spp {
             let sx = (i as f32 + rng.next()) / spp as f32;
             let sy = ((i as f32 * 0.618034) + rng.next() / spp as f32).fract();
@@ -284,7 +300,9 @@ impl Still {
             let d = (self.inverse.project_point3(clip + 0.5 * Vec3::Z) - origin).normalize();
             let offset = rng.disk(self.forward) * self.aperture;
             let ray = (d * self.focus / d.dot(self.forward) - offset).normalize();
-            sum += self.trace(origin + offset, ray, &mut rng);
+            let (light, alpha) = self.sample(origin + offset, ray, &mut rng);
+            sum += light;
+            coverage += alpha;
         }
         // Geometry and visibility guide the spatial reconstruction. Gather
         // radiance before tone mapping to keep dark glazing from losing light.
@@ -295,7 +313,8 @@ impl Still {
         );
         let origin = self.inverse.project_point3(clip);
         let d = (self.inverse.project_point3(clip + 0.5 * Vec3::Z) - origin).normalize();
-        let radiance = sum * (self.exposure / spp as f32);
+        let alpha = coverage / spp as f32;
+        let radiance = if coverage > 0. { sum * (self.exposure / coverage) } else { Vec3::ZERO };
         if let Some(hit) = self.cast(origin, d) {
             let p = origin + hit.distance * d + self.scene.epsilon * hit.normal;
             let sun = if hit.face.alpha < 0.999 || hit.normal.dot(self.sun) <= 0. {
@@ -304,6 +323,7 @@ impl Still {
                 self.sun_visibility(p, self.sun).max_element()
             };
             Pixel {
+                alpha,
                 radiance,
                 normal: hit.normal,
                 albedo: self.albedo(&hit),
@@ -313,6 +333,7 @@ impl Still {
             }
         } else {
             Pixel {
+                alpha,
                 radiance,
                 normal: Vec3::ZERO,
                 albedo: Vec3::ZERO,
@@ -348,6 +369,7 @@ impl Still {
             sun_color: sunlight(sun),
             fixtures: vec![],
             exposure: params[19],
+            transparent: false,
             visible: params[20] > 0.,
             clay: params.get(28).copied().unwrap_or_default() > 0.,
             width: params[21] as usize,
@@ -359,6 +381,9 @@ impl Still {
     }
     pub fn set_fixtures(&mut self, rows: &[f32]) {
         self.fixtures = rows.chunks_exact(16).map(fixtures::Light::from_row).collect();
+    }
+    pub fn set_transparent(&mut self, enabled: bool) {
+        self.transparent = enabled;
     }
     pub fn grade(&mut self, settings: &[f32]) {
         self.atmosphere.copy_from_slice(settings);
@@ -398,6 +423,7 @@ impl Still {
                             if c.normal.dot(q.normal) < 0.94
                                 || c.albedo != q.albedo
                                 || c.emission != q.emission
+                                || q.alpha == 0.
                                 || q.depth == 0.
                             {
                                 continue;
@@ -421,7 +447,7 @@ impl Still {
                         .to_array()
                         .map(|v| v.round() as u8),
                 );
-                out.push(255);
+                out.push((c.alpha * 255.).round() as u8);
             }
         }
         out

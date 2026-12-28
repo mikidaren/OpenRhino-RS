@@ -20,6 +20,7 @@ type Props = {
   lights?: Scenes["lights"];
   spp: number;
   denoise: boolean;
+  transparent: boolean;
   trace: boolean;
   width: number;
   source: Source;
@@ -28,7 +29,7 @@ type Props = {
 };
 
 async function sequence(
-  { studio, views, trace, width, source, assets, atmosphere, spp, denoise, lights }: Props,
+  { studio, views, trace, width, source, assets, atmosphere, spp, denoise, transparent, lights }: Props,
   signal: AbortSignal,
   status: (s: string) => void,
 ) {
@@ -52,7 +53,7 @@ async function sequence(
     cancelAnimationFrame(output.raf);
     output.frameRatio = studio.frameRatio;
     output.clay = studio.clay;
-    const settingsTrace = { spp, denoise, preview: document.createElement("canvas") };
+    const settingsTrace = { spp, denoise, transparent, preview: document.createElement("canvas") };
     const files: Record<string, Uint8Array> = {};
     let environment: string | undefined;
     for (const [index, v] of views.entries()) {

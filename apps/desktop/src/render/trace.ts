@@ -20,7 +20,7 @@ export async function tracePng(
   input: TraceInput,
   signal: AbortSignal,
   progress: (percent: number) => void,
-  options: { spp: number; denoise: boolean; preview: HTMLCanvasElement },
+  options: { spp: number; denoise: boolean; transparent: boolean; preview: HTMLCanvasElement },
 ) {
   const { width, height } = input;
   const canvas = document.createElement("canvas");
@@ -55,6 +55,7 @@ export async function tracePng(
           rows,
           spp,
           denoise,
+          transparent: options.transparent,
         });
         next += rows;
       }

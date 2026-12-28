@@ -30,6 +30,8 @@ export function Output({
   spp,
   samples,
   denoise,
+  transparent,
+  setTransparent,
   filter,
 }: {
   zh: boolean;
@@ -39,6 +41,8 @@ export function Output({
   spp: number;
   samples: (v: number) => void;
   denoise: boolean;
+  transparent: boolean;
+  setTransparent: (value: boolean) => void;
   filter: (v: boolean) => void;
 }) {
   return (
@@ -67,6 +71,10 @@ export function Output({
           <label>
             <input type="checkbox" checked={denoise} onChange={(e) => filter(e.target.checked)} />
             {zh ? "边缘保留降噪" : "Edge-aware denoising"}
+          </label>
+          <label>
+            <input type="checkbox" checked={transparent} onChange={(e) => setTransparent(e.target.checked)} />
+            {zh ? "透明背景 PNG" : "Transparent PNG background"}
           </label>
         </>
       )}
