@@ -6,7 +6,7 @@ import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
 import type {KernelDisplayPlacementV2} from "./kernelReadProjectionV2";
 import type {EditHit} from "./orderedExactEditV2";
 import type {M2Command,M2Ghost,M2PickMode,M2Tool,M2ToolPorts} from "./m2ToolPortsV2";
-import {paintPreviewFrameV2,waitForPreviewDrawV2} from "./splitResultPreviewV2";
+import {paintPreviewFrameV2} from "./splitResultPreviewV2";
 
 type Name="FilletCorners"|"CloseCrv"|"Divide"|"Rebuild";
 type RebuildSettings={count:number;degree:number};
@@ -109,15 +109,11 @@ export function createArchitectCurveToolsV2(p:M2ToolPorts):M2Tool{
     if(!prepared?.ghost){s.committing=false;p.report("error",s.name+": no current verified preview. Nothing committed.");return true;}
     if(prepared.frame?.status==="unavailable"){prepared.frame.retire();prepared.frame=paintPreviewFrameV2(p.paint,prepared.ghost);}
     const frame=prepared.frame;
+    // The native result is verified. Visible curves/points draw first; a
+    // completed offscreen viewport opportunity needs no second gesture.
     if(frame){
-      // Rebuild's native curve is already verified. Wait for the actual
-      // viewport opportunity, not a pan when the curve is out of view.
-      const ready=s.name==="Rebuild"
-        ? await frame.done.then(()=>frame.status!=="retired")
-        : await waitForPreviewDrawV2(frame,()=>{
-          if(live(s))p.report("info",s.name+": bring the preview into view or press Esc.");
-        });
-      if(!ready)return true;
+      await frame.done;
+      if(frame.status==="retired")return true;
     }
     if(!live(s)){stale(s);return true;}
     try{
