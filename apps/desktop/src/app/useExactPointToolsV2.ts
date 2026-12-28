@@ -12,6 +12,7 @@ import type {ExactPrimitiveNameV2} from "./exactPrimitiveV2";
 import {useExactContourV2} from "./exactContourAppV2";
 import {useExactLineAppToolV2, type ExactLineToolPortsV2} from "./exactLineAppToolV2";
 import {useExactMoveAppToolV2} from "./exactMoveAppToolV2";
+import type {ExactAlignAppPortsV2} from "./exactAlignAppToolV2";
 import {useExactAngleAppToolV2} from "./exactAngleAppToolV2";
 import {uid} from "./sceneHelpers";
 import {resolveExactBatchSelectionV2} from "./exactBatchTargetsV2";
@@ -192,8 +193,18 @@ export function useExactPointToolsV2(ports: Ports) {
     if(prepared?.kind==="rejected")return Promise.resolve({kind:"rejected",code:"invalidLayer",message:prepared.reason});
     return live.current.exactV2.active()?.controller.execute(lease,prepared?.command??command) ?? Promise.resolve({kind:"rejected",code:"ownerUnavailable"});
   };
-  const exactMove = useExactMoveAppToolV2({
+  const movePorts:ExactAlignAppPortsV2={
     ...point, readFrame:frameForTransform,
+    alignPreview:{
+      paint:ghost=>live.current.paintBoxPreview(ghost),
+      async peek(lease,command){
+        const operation=live.current.exactV2,owner=operation.active();
+        const result=await owner?.controller.peekM2(lease,command);
+        if(!owner||owner!==live.current.exactV2.active()||result?.kind!=="projection")return;
+        const v=result.projection;
+        return {lease,bodies:v.caches,curves:v.curveCaches??[],points:v.pointCaches??[]};
+      },
+    },
     observe(fn) {const a=observe(fn), b=ports.exactPicks.subscribe(fn);return ()=>{a();b();};},
     read:()=>readTransform(frameForTransform),readExplicit:()=>readTransform(frameForTransform),
     executeCopies:(lease, sourceId, deltas) => ports.exactV2.active()?.controller.copyBodiesTranslated(lease,
@@ -210,7 +221,8 @@ export function useExactPointToolsV2(ports: Ports) {
         return result;
       }catch(error){retire?.();throw error;}
     },
-  });
+  };
+  const exactMove=useExactMoveAppToolV2(movePorts);
   const exactLine = useExactLineAppToolV2({
     ...point, id:() => uid("curve"), execute, captureLayerCreation, hover:()=>live.current.hoverPoint,
     read(creation) {

@@ -28,6 +28,13 @@ export type AlignCommandV2 = Readonly<{
   transform:Readonly<{kind:"align";world_axis:"x"|"y"|"z";anchor:Anchor;world_coordinate:number}|
     {kind:"align_along";world_direction:World;world_reference:World;anchor:Anchor}>;
 }>;
+function alignCommand(frame:ExactMoveFrameV2,ids:readonly string[],mode:Mode,p:Point):AlignCommandV2 {
+  const dir=mode.axis==="x"?frame.cplane.xAxis:frame.cplane.yAxis,k=axis(dir);
+  const anchor=dir[k]===1||mode.anchor==="center"?mode.anchor:mode.anchor==="min"?"max":"min";
+  return {type:"transform_batch",targets:ids.map(id=>({kind:"entity",id})),
+    transform:k<0?{kind:"align_along",world_direction:world(dir),world_reference:world(p),anchor:mode.anchor}
+      :{kind:"align",world_axis:(["x","y","z"] as const)[k]!,anchor,world_coordinate:p[k]!}};
+}
 type Current = Readonly<{
   frame:ExactMoveFrameV2;
   // Supply the entire result of resolveExactBatchSelectionV2, never a picked subset.
@@ -104,6 +111,10 @@ export function createExactAlignToolV2(ports:Ports){
       const origin=cp.origin.map((v,i)=>v+h*n[i]!) as [number,number,number];
       return point(origin)?{origin,direction}:undefined;
     },
+    candidate(p:Point,source:ExactMoveFrameV2):AlignCommandV2|undefined{
+      if(stage==="reference"&&mode&&frame&&current(true)&&same(frame,source)&&point(p))
+        return alignCommand(frame,ids,mode,p);
+    },
     cancel():Step{
       if(stage==="pending")return refused("Align was submitted. Wait for the native result.");
       clear();return {kind:"cancelled"};
@@ -115,13 +126,7 @@ export function createExactAlignToolV2(ports:Ports){
       if(stage!=="reference"||!mode||!frame)return refused("No alignment reference is being requested.");
       if(!current(true)||!same(frame,source))return revoked();
       if(!point(p))return refused("Pick a finite world reference.");
-      const dir=mode.axis==="x"?frame.cplane.xAxis:frame.cplane.yAxis,k=axis(dir);
-      const anchor=dir[k]===1||mode.anchor==="center"?mode.anchor:mode.anchor==="min"?"max":"min";
-      const lease={documentId:frame.documentId,revision:frame.revision},cmd:AlignCommandV2={
-        type:"transform_batch",targets:ids.map(id=>({kind:"entity",id})),
-        transform:k<0?{kind:"align_along",world_direction:world(dir),world_reference:world(p),anchor:mode.anchor}
-          :{kind:"align",world_axis:(["x","y","z"] as const)[k]!,anchor,world_coordinate:p[k]!},
-      };
+      const lease={documentId:frame.documentId,revision:frame.revision},cmd=alignCommand(frame,ids,mode,p);
       stage="pending";
       try{return await ports.execute(lease,cmd);}
       catch{return {kind:"unconfirmed" as const};}

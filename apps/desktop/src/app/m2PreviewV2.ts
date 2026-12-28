@@ -24,12 +24,13 @@ export function m2PreviewPlan(c:M2Command,sourceKinds?:readonly ("body"|"curve")
       outputs:(up,rm)=>!rm.length&&up.length>0&&up.every(entity=>targets.has(entity))};
   }
   if(c.type==="transform_batch"&&record(c.transform)&&
-    (c.transform.kind==="set_pt"||c.transform.kind==="set_pt_in_frame")&&
+    (c.transform.kind==="set_pt"||c.transform.kind==="set_pt_in_frame"||
+      c.transform.kind==="align"||c.transform.kind==="align_along")&&
     Array.isArray(c.targets)&&c.targets.every(target=>record(target)&&target.kind==="entity")){
     const targets=c.targets.map(target=>target.id);
     if(!ids(targets)||!targets.length)return;
     const selected=new Set(targets);
-    // Point, curve and body entities may share one SetPt. The kernel only
+    // Point, curve and body entities may share one batch. The kernel only
     // upserts those that moved, not stationary members of the selection.
     return {kind:"native_entity",owner:targets[0],outputs:(up,rm)=>!rm.length&&
       up.length>0&&up.every(entity=>selected.has(entity))};
