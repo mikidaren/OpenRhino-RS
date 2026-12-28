@@ -57,12 +57,36 @@ function ghComponent(name: string, nickname: string): { name: string; nickname: 
 const GH_NUMBER = { name: "Number", nickname: "Num", guid: "3e8ca6be-fda8-4aaf-b5c0-3c54c8bb7312" };
 const isNumberParameter = (kind: string) => kind === "input.float_literal" || kind === "input.float_list";
 
+// Stock port names and order from GH_IO's Construct/Deconstruct Domain
+// and Range records. Each component output owns one GUID, also on fan-out.
+type DomainPort = readonly [pin: string, name: string, nickname: string];
+const DOMAIN_PORTS = new Map<string, {
+  inputs: readonly DomainPort[];
+  outputs: readonly DomainPort[];
+}>([
+  ["math.construct_domain", {
+    inputs: [["start", "Domain start", "A"], ["end", "Domain end", "B"]],
+    outputs: [["domain", "Domain", "I"]],
+  }],
+  ["math.deconstruct_domain", {
+    inputs: [["domain", "Domain", "I"]],
+    outputs: [["start", "Start", "S"], ["end", "End", "E"]],
+  }],
+  ["list.domain_range", {
+    inputs: [["domain", "Domain", "D"], ["steps", "Steps", "N"]],
+    outputs: [["values", "Range", "R"]],
+  }],
+]);
+
 export const TOMO3D_TO_GH_COMPONENT: Readonly<Record<string, { name: string; nickname: string; guid: string }>> =
   Object.freeze({
     "input.float_slider": ghComponent("Number Slider", "Slider"),
     "input.int_slider": ghComponent("Number Slider", "Slider"),
     "input.float_literal": GH_NUMBER,
     "input.float_list": GH_NUMBER,
+    "math.construct_domain": { name: "Construct Domain", nickname: "Dom", guid: "d1a28e95-cf96-4936-bf34-8bf142d731bf" },
+    "math.deconstruct_domain": { name: "Deconstruct Domain", nickname: "DeDomain", guid: "825ea536-aebb-41e9-af32-8baeb2ecb590" },
+    "list.domain_range": { name: "Range", nickname: "Range", guid: "9445ca40-cc73-4861-a455-146308676855" },
     "list.length": { name: "List Length", nickname: "Lng", guid: "1817fd29-20ae-4503-b542-f0fb651e67d7" },
     "input.vec3": ghComponent("Point", "Pt"),
     "math.add": ghComponent("Addition", "A+B"),
@@ -144,8 +168,8 @@ function sanitizeFilename(name: string): string {
   return cleaned || "tomo3d_blueprint";
 }
 
-function guidItem(name: string, guid: string): string {
-  return `<item name="${name}" type_name="gh_guid" type_code="9">${guid}</item>`;
+function guidItem(name: string, guid: string, index?: number): string {
+  return `<item name="${name}"${index === undefined ? "" : ` index="${index}"`} type_name="gh_guid" type_code="9">${guid}</item>`;
 }
 
 function stringItem(name: string, value: string): string {
@@ -210,6 +234,72 @@ function buildNumberParameterChunk(node: NodeInstance): string {
     `<chunks count="${items.length}">${items.join("")}</chunks></chunk></chunks></chunk>`;
 }
 
+
+const domainPortGuid = (node: string, pin: string, direction: "input" | "output") =>
+  deterministicGuid(`stock-domain:${node}:${direction}:${pin}`);
+const numberText = (n: number) => Object.is(n, -0) ? "-0" : String(n);
+const countItem = (name: string, n: number) =>
+  `<item name="${name}" type_name="gh_int32" type_code="3">${n}</item>`;
+
+function domainPersistent(value: PinValue | undefined): string {
+  let item: string;
+  if (value?.kind === "Interval" && [value.value.start, value.value.end].every(Number.isFinite)) {
+    const {start, end} = value.value;
+    item = `<item name="Interval" type_name="gh_interval1d" type_code="60"><A>${numberText(start)}</A><B>${numberText(end)}</B></item>`;
+  } else if ((value?.kind === "Float" || value?.kind === "Int") && Number.isFinite(value.value)) {
+    item = value.kind === "Int" ? countItem("number", value.value)
+      : `<item name="number" type_name="gh_double" type_code="6">${numberText(value.value)}</item>`;
+  } else {
+    return "";
+  }
+  const count = countItem("Count", 1);
+  return `<chunk name="PersistentData"><items count="1">${count}</items><chunks count="1">` +
+    `<chunk name="Branch" index="0"><items count="2">${stringItem("Path", "{0}")}${count}</items>` +
+    `<chunks count="1"><chunk name="Item" index="0"><items count="1">${item}</items></chunk></chunks>` +
+    `</chunk></chunks></chunk>`;
+}
+
+function buildDomainPort(
+  node: NodeInstance, direction: "input" | "output", [pin, name, nickname]: DomainPort,
+  index: number, sources: readonly string[],
+): string {
+  const defaults = direction === "input" ? domainPersistent(node.params[pin]) : "";
+  return `<chunk name="param_${direction}" index="${index}"><items count="${4 + sources.length}">` +
+    guidItem("InstanceGuid", domainPortGuid(node.id, pin, direction)) +
+    stringItem("Name", name) + stringItem("NickName", nickname) +
+    countItem("SourceCount", sources.length) + sources.map((id, i) => guidItem("Source", id, i)).join("") +
+    `</items>${defaults ? `<chunks count="1">${defaults}</chunks>` : ""}</chunk>`;
+}
+
+function lowerLiteralDomains(graph: BlueprintGraph): BlueprintGraph {
+  const linked = new Set(graph.wires.filter(wire => wire.to_pin === "domain").map(wire => wire.to_node));
+  const ids = new Set(graph.nodes.map(node => node.id));
+  const wireIds = new Set(graph.wires.map(wire => wire.id));
+  const helpers: NodeInstance[] = [];
+  const links: BlueprintGraph["wires"] = [];
+  for (const node of graph.nodes) {
+    if (linked.has(node.id) || (node.kind !== "list.domain_range" && node.kind !== "math.deconstruct_domain")) continue;
+    const literal = node.params.domain;
+    // Keep the oriented operation for an unwired literal as well. In GHX
+    // an explicit stock Domain source avoids interpreting it as legacy Count.
+    const value = literal?.kind === "Interval" ? literal.value :
+      literal === undefined && node.kind === "list.domain_range" ? { start: 0, end: 1 } : undefined;
+    if (!value || ![value.start, value.end].every(Number.isFinite)) continue;
+    const base = `ghx-domain:${node.id}`;
+    let id = base, i = 2;
+    while (ids.has(id) || wireIds.has(id)) id = `${base}:${i++}`;
+    ids.add(id);
+    wireIds.add(id);
+    helpers.push({
+      id, kind: "math.construct_domain", label: "Domain value",
+      position: [node.position[0] - 240, node.position[1]],
+      params: { start: { kind: "Float", value: value.start }, end: { kind: "Float", value: value.end } },
+    });
+    links.push({ id, from_node: id, from_pin: "domain", to_node: node.id, to_pin: "domain" });
+  }
+  return helpers.length ? { ...graph, nodes: [...graph.nodes, ...helpers], wires: [...graph.wires, ...links] } : graph;
+}
+
 // These named literals are understood by TOMO3D's GHX reader. Wires
 // remain the input source for connected pins.
 function buildGeometryLiteralItems(node: NodeInstance): string[] {
@@ -249,7 +339,7 @@ function buildGeometryLiteralItems(node: NodeInstance): string[] {
 }
 
 function buildNodeChunk(
-  node: NodeInstance, index: number, wires: BlueprintGraph["wires"], numberIds: ReadonlySet<string>,
+  node: NodeInstance, index: number, wires: BlueprintGraph["wires"], sourceGuid: (wire: BlueprintGraph["wires"][number]) => string,
 ): string {
   const component = componentFor(node.kind);
   const literals = buildGeometryLiteralItems(node);
@@ -257,6 +347,7 @@ function buildNodeChunk(
   const [x, y] = node.position;
   const outgoing = wires.filter((wire) => wire.from_node === node.id);
   const incoming = wires.filter((wire) => wire.to_node === node.id);
+  const domain = DOMAIN_PORTS.get(node.kind);
 
   const chunks: string[] = [
     `<chunk name="Attributes"><items count="1"><item name="Pivot" type_name="gh_drawing_pointf" type_code="31"><X>${x}</X><Y>${y}</Y></item></items></chunk>`,
@@ -265,15 +356,22 @@ function buildNodeChunk(
 
   // A stock standalone Number has no separate param_output records: its
   // Container InstanceGuid is the common source of all fan-out wires.
-  if (numberIds.has(node.id)) chunks.push(buildNumberParameterChunk(node));
+  if (isNumberParameter(node.kind)) chunks.push(buildNumberParameterChunk(node));
+  else if (domain) {
+    domain.inputs.forEach((port, i) => {
+      const sources = incoming.filter(wire => wire.to_pin === port[0]).map(sourceGuid);
+      chunks.push(buildDomainPort(node, "input", port, i, sources));
+    });
+    domain.outputs.forEach((port, i) => chunks.push(buildDomainPort(node, "output", port, i, [])));
+  }
   else outgoing.forEach((wire, wireIndex) => {
     chunks.push(
       `<chunk name="param_output" index="${wireIndex}"><items count="2">${guidItem("InstanceGuid", paramGuid(wire.id, "out"))}${stringItem("Name", wire.from_pin)}</items></chunk>`,
     );
   });
-  incoming.forEach((wire, wireIndex) => {
+  if (!domain) incoming.forEach((wire, wireIndex) => {
     chunks.push(
-      `<chunk name="param_input" index="${wireIndex}"><items count="3">${guidItem("InstanceGuid", paramGuid(wire.id, "in"))}${stringItem("Name", wire.to_pin)}${guidItem("Source", numberIds.has(wire.from_node) ? deterministicGuid(`node:${wire.from_node}`) : paramGuid(wire.id, "out"))}</items></chunk>`,
+      `<chunk name="param_input" index="${wireIndex}"><items count="3">${guidItem("InstanceGuid", paramGuid(wire.id, "in"))}${stringItem("Name", wire.to_pin)}${guidItem("Source", sourceGuid(wire))}</items></chunk>`,
     );
   });
 
@@ -281,7 +379,7 @@ function buildNodeChunk(
     `<chunk name="Object" index="${index}">` +
     `<items count="2">${guidItem("GUID", component.guid)}${stringItem("Name", component.name)}</items>` +
     `<chunks count="1"><chunk name="Container">` +
-    `<items count="${3 + literals.length}">${guidItem("InstanceGuid", instanceGuid)}${stringItem("Name", component.name)}${stringItem("NickName", component.nickname)}${literals.join("")}</items>` +
+    `<items count="${3 + literals.length}">${guidItem("InstanceGuid", instanceGuid)}${stringItem("Name", component.name)}${stringItem("NickName", domain ? node.label || component.nickname : component.nickname)}${literals.join("")}</items>` +
     `<chunks count="${chunks.length}">${chunks.join("")}</chunks>` +
     `</chunk></chunks>` +
     `</chunk>`
@@ -299,8 +397,16 @@ export function exportBlueprintToGhx(
   // Keep the legacy GUID seed for unnamed graphs across the display-name change.
   const documentName = options.title || graph.name;
   const title = documentName || "tomo3d_blueprint";
-  const numberIds = new Set(graph.nodes.filter(node => isNumberParameter(node.kind)).map(node => node.id));
-  const nodeChunks = graph.nodes.map((node, index) => buildNodeChunk(node, index, graph.wires, numberIds));
+  graph = lowerLiteralDomains(graph);
+  const kinds = new Map(graph.nodes.map(node => [node.id, node.kind]));
+  const sourceGuid = (wire: BlueprintGraph["wires"][number]) => {
+    const kind = kinds.get(wire.from_node) ?? "";
+    if (isNumberParameter(kind)) return deterministicGuid(`node:${wire.from_node}`);
+    if (DOMAIN_PORTS.get(kind)?.outputs.some(port => port[0] === wire.from_pin))
+      return domainPortGuid(wire.from_node, wire.from_pin, "output");
+    return paramGuid(wire.id, "out");
+  };
+  const nodeChunks = graph.nodes.map((node, index) => buildNodeChunk(node, index, graph.wires, sourceGuid));
   const mappedCount = graph.nodes.filter((node) => TOMO3D_TO_GH_COMPONENT[node.kind] !== undefined).length;
 
   const documentHeader =
@@ -369,5 +475,8 @@ export function ghxCurveNotice(graph: BlueprintGraph, zh: boolean): string | nul
   if (graph.nodes.some(node => isNumberParameter(node.kind) || node.kind === "input.int_literal")) notices.push(zh
     ? "GHX 保留 Number 和 Number List 的值。单个值若未接入可识别的输入，重读时可能只保留原始数据；尚不支持整数常量往返，也未验证 Rhino/Grasshopper 原生兼容性。请保留 .orbp。"
     : "GHX keeps Number and Number List values. A single value without a recognized input connection may reopen as raw data; Integer literals do not round-trip. Rhino/Grasshopper compatibility has not been verified. Keep an .orbp.");
+  if (graph.nodes.some(node => DOMAIN_PORTS.has(node.kind))) notices.push(zh
+    ? "TOMO3D 可重读受支持的带方向 Domain 端点和活动 Range 连线。未验证 Rhino/Grasshopper 原生兼容性，请保留 .orbp 以保存完整蓝图。"
+    : "TOMO3D can reopen supported oriented Domain endpoints and live Range connections. Rhino/Grasshopper compatibility has not been verified; keep an .orbp to preserve the full blueprint.");
   return notices.join(" ") || null;
 }
