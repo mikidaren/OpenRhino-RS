@@ -172,6 +172,6 @@ it("accounts for every requested output in a partial response without silent dro
   expect(readResult(partial([first],[{...diag,body:"foreign"}]),p.value,project).ok).toBe(false);
   expect(readResult(partial([first],[{...diag,node:"other"}]),p.value,project).ok).toBe(false);
   expect(readResult(partial([first],[]),p.value,project).ok).toBe(false);
-  expect(readResult(partial([first]),p.value,project).ok).toBe(false);
+  expect(readResult(partial([first],undefined),p.value,project).ok).toBe(false);
   expect(readResult(JSON.stringify({ok:true,views:[first,second]}),p.value,project).ok).toBe(true);
 });
