@@ -273,6 +273,31 @@ fn insert(c: &NurbsCurve, fraction: f64) -> R<NurbsCurve> {
     }
 }
 
+/// A one-knot refinement on an ordinary control line. Preserve the two
+/// unaffected authored blocks and the exact common weight of equal-weight
+/// Boehm pairs; neither identity needs a homogeneous round trip.
+pub(super) fn refine_control_line(curve: &NurbsCurve, u: f64) -> R<NurbsCurve> {
+    let mut refined = curve.insert_knot(u)?;
+    let p = curve.degree;
+    let k = find_span(curve.control_points.len() - 1, p, u, &curve.knots);
+    let s = curve.knots.iter().filter(|&&k| k == u).count();
+    let (first, last) = (k - p + 1, k - s);
+    let dst = &mut refined.control_points;
+    let src = &curve.control_points;
+    dst[..first].copy_from_slice(&src[..first]);
+    dst[last + 1..].copy_from_slice(&src[last..]);
+    for i in first..=last {
+        let (a, b) = (src[i - 1], src[i]);
+        if a.weight == b.weight {
+            let lo = curve.knots[i];
+            let span = curve.knots[i + p] - lo;
+            let f = if span == 0. { 0. } else { (u - lo) / span };
+            dst[i] = ControlPoint::new(a.pos * (1. - f) + b.pos * f, a.weight);
+        }
+    }
+    Ok(refined)
+}
+
 fn homogeneous(c: &NurbsCurve, u: f64, anchor: Vec3) -> [f64; 4] {
     let p = c.degree;
     let span = find_span(c.control_points.len() - 1, p, u, &c.knots);
