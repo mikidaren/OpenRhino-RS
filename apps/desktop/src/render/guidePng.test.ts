@@ -34,3 +34,12 @@ it("keeps shared finish IDs aligned when transparent triangles sort after opaque
   expect(scene.labels[0]).not.toBe(scene.labels[2]);
   scene.dispose();
 });
+
+it("uses the same antialiased coverage on white and transparent linework rows", async () => {
+  const { lineworkPng } = await import("./linework");
+  const files = lineworkPng(2, 2, new Uint8Array([0, 128, 255, 40]));
+  const read = (png: Uint8Array) => [...unzlibSync(png.slice(41, 41 + new DataView(png.buffer).getUint32(33)))];
+  expect(files["Linework-Alpha.png"][25]).toBe(4);
+  expect(read(files["Linework.png"])).toEqual([0, 255, 127, 0, 0, 215]);
+  expect(read(files["Linework-Alpha.png"])).toEqual([0, 0, 0, 0, 128, 0, 0, 255, 0, 40]);
+});

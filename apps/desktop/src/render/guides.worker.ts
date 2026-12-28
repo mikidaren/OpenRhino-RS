@@ -1,7 +1,9 @@
 import { zipSync } from "three/examples/jsm/libs/fflate.module.js";
+import { lineworkPng } from "./linework";
 import { guidePng } from "./guidePng";
 type Input = {
   mask?: { tiles: Float32Array; maps: Uint8Array };
+  segments: Float32Array;
   url: string;
   params: Float32Array;
   vertices: Float32Array;
@@ -44,9 +46,11 @@ self.onmessage = async ({ data }: MessageEvent<Input>) => {
       }
       self.postMessage({ percent: Math.floor(((first + rows) * 95) / height) });
     }
+    const lines = still.linework(data.segments, 1);
     still.free();
     const zip = zipSync(
       {
+        ...lineworkPng(width, height, lines),
         "Material-ID.png": guidePng(width, height, 3, rgb),
         "Normal-World.png": guidePng(width, height, 3, world),
         "Normal-View.png": guidePng(width, height, 3, view),
