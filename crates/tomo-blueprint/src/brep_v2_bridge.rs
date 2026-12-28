@@ -154,7 +154,8 @@ impl<'g> Resolution<'g> {
             kind if list_source || matches!(
                 kind,
                 "input.vec3" | "math.make_vec3" | "math.break_vec3" | "math.add" | "math.sub"
-                    | "math.mul" | "math.div" | "math.lerp"
+                    | "math.mul" | "math.div" | "math.pow" | "math.lerp"
+                    | "math.clamp" | "math.remap" | "math.sin_cos"
             ) => {
                 for pin in &spec.inputs {
                     self.input(&n, &pin.id, pin.pin_type)?;
@@ -1686,6 +1687,69 @@ mod tests {
         match &body.faces[0].surface {
             Surface3D::Sphere { radius, .. } => *radius,
             other => panic!("expected an exact sphere, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn exact_scalar_math_drives_edited_preview_and_bake() {
+        use PinValue::{Float, Int};
+
+        let cos30 = 3.0_f64.sqrt() / 2.;
+        for (kind, port, input, params, [before, after], [r0, r1]) in [
+            (
+                "math.pow", "result", "base",
+                vec![("exp", Float(2.))],
+                [Int(3), Int(4)], [9., 16.],
+            ),
+            (
+                "math.clamp", "result", "value",
+                vec![("min", Float(5.)), ("max", Float(2.))],
+                [Float(9.), Float(4.)], [5., 4.],
+            ),
+            (
+                "math.remap", "result", "value",
+                vec![("in_max", Float(4.)), ("out_min", Float(2.)), ("out_max", Float(10.))],
+                [Float(2.), Float(4.)], [6., 10.],
+            ),
+            (
+                "math.sin_cos", "sin", "angle_deg",
+                vec![],
+                [Float(30.), Float(60.)], [0.5, cos30],
+            ),
+            (
+                "math.sin_cos", "cos", "angle_deg",
+                vec![],
+                [Float(30.), Float(60.)], [cos30, 0.5],
+            ),
+        ] {
+            let slider = if matches!(&before, Int(_)) {
+                "input.int_slider"
+            } else {
+                "input.float_slider"
+            };
+            let mut g = graph(
+                vec![
+                    node("slider", slider, &[("value", before)]),
+                    node("op", kind, &params),
+                    node("ball", "solid.sphere", &[]),
+                ],
+                vec![wire("slider", "value", "op", input), wire("op", port, "ball", "radius")],
+            );
+            let sphere = id("scalar-math-sphere");
+            let preview = |g: &BlueprintGraph, expected: f64| {
+                let body = evaluate_exact_node(g, "ball", sphere.clone()).unwrap();
+                let radius = sphere_radius(&body);
+                assert!((radius - expected).abs() < 1e-12, "{kind}.{port}: {radius} != {expected}");
+                body
+            };
+            let mut session = KernelSessionV2::new("scalar-math").unwrap();
+            preview(&g, r0);
+            g.nodes[0].params.insert("value".into(), after);
+            let edited = preview(&g, r1);
+            assert_eq!((session.revision(), session.entities().count()), (0, 0));
+            let receipt = bake_exact_node(&g, "ball", sphere.clone(), &mut session, 0).unwrap();
+            assert_eq!((receipt.revision, session.entities().count()), (1, 1));
+            assert_eq!(session.body(&EntityIdV2(sphere.0)).unwrap(), &edited);
         }
     }
 
