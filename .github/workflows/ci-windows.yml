@@ -22,6 +22,29 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Verify commit author attribution
+        if: github.event_name == 'pull_request' && github.base_ref != ''
+        shell: bash
+        run: |
+          git fetch --no-tags --depth=200 origin "${{ github.base_ref }}"
+          bad=0
+          while IFS=$'\t' read -r sha an ae ce; do
+            [[ -z "$sha" ]] && continue
+            if echo "$ae $ce" | grep -Eqi 'openai\.com|\.invalid'; then
+              echo "::error::Commit $sha uses disallowed author/committer email ($ae / $ce)"
+              bad=1
+            fi
+            if echo "$an" | grep -Eqi '^(Codex|Dot|TOMO3D Dot)$'; then
+              echo "::error::Commit $sha uses disallowed author name ($an)"
+              bad=1
+            fi
+            if git show -s --format=%B "$sha" | grep -Eqi '^Co-authored-by:'; then
+              echo "::error::Commit $sha contains a disallowed Co-authored-by trailer"
+              bad=1
+            fi
+          done < <(git log --format=$'%H\t%an\t%ae\t%ce' "origin/${{ github.base_ref }}..HEAD")
+          exit "$bad"
+
       - name: Determine CI scope from changed paths
         id: filter
         shell: bash
@@ -193,6 +216,10 @@ jobs:
       - name: Check Tauri Desktop Crate (Windows)
         working-directory: apps/desktop/src-tauri
         run: cargo check
+
+      - name: Check Pure-CAD Tauri Build (without TOMOAI)
+        working-directory: apps/desktop/src-tauri
+        run: cargo check --no-default-features
 
   build-windows:
     needs: [scope, rust-tests, frontend-test, frontend-build, tauri-check]

@@ -145,12 +145,13 @@ fn simplify(vs: Vec<Vertex>, scale: f64, closed: bool) -> R<Vec<Vertex>> {
     }
     if closed && out.len() >= 2 {
         let a = out[0];
-        let b = *out.last().unwrap();
-        if a.x == b.x && a.y == b.y {
-            if b.b != 0. {
-                return Err(bad("coincident closing endpoints with nonzero bulge"));
+        if let Some(&b) = out.last() {
+            if a.x == b.x && a.y == b.y {
+                if b.b != 0. {
+                    return Err(bad("coincident closing endpoints with nonzero bulge"));
+                }
+                out.pop();
             }
-            out.pop();
         }
     }
     Ok(out)
@@ -162,7 +163,7 @@ fn path_from_vertices(
     flags: Option<usize>,
 ) -> R<ExactDxfPath> {
     let v = simplify(v, frame.scale, closed)?;
-    if v.len() < 2 || (!closed && v.last().unwrap().b != 0.) {
+    if v.len() < 2 || (!closed && v.last().is_some_and(|p| p.b != 0.)) {
         return Err(bad("invalid polyline endpoints or terminal bulge"));
     }
     if closed && v.len() == 2 && v[0].b == -v[1].b {
@@ -204,11 +205,17 @@ fn lw(f: &[Field], scale: f64) -> R<ExactDxfPath> {
                 b = false;
             }
             20 if !y && !v.is_empty() => {
-                v.last_mut().unwrap().y = number(s, 20)?;
+                let Some(last) = v.last_mut() else {
+                    return Err(ExactCurveError::InvalidGroup(20));
+                };
+                last.y = number(s, 20)?;
                 y = true;
             }
             42 if y && !b => {
-                v.last_mut().unwrap().b = number(s, 42)?;
+                let Some(last) = v.last_mut() else {
+                    return Err(ExactCurveError::InvalidGroup(42));
+                };
+                last.b = number(s, 42)?;
                 b = true;
             }
             20 | 42 => return Err(ExactCurveError::InvalidGroup(*k)),
