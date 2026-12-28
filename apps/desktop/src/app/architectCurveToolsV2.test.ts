@@ -264,7 +264,7 @@ it.each(["Rebuild","CloseCrv","Divide","FilletCorners"])("%s accepts an already 
   expect(f.execute.mock.calls).toEqual([[lease,f.peek.mock.calls[0][1]]]);
 });
 
-it("uses the existing unavailable-frame path and Escape cancels an in-flight Enter",async()=>{
+it("rechecks the viewport at Divide confirmation and Escape cancels a pending frame",async()=>{
   const points={...ghost(),points:[{entityId:"drawn",point:v(0,0,0)}]};
   const f=create([curve("a")],true);
   f.peek.mockResolvedValue(points);f.ui.start("Divide","","m",chart);await tick();
@@ -275,15 +275,25 @@ it("uses the existing unavailable-frame path and Escape cancels an in-flight Ent
   expect(retried).not.toBe(old);
   expect(f.peek).toHaveBeenCalledTimes(1);
   expect(f.execute).not.toHaveBeenCalled();
-  retried.frameUnavailable!();await tick();
-  expect(f.execute).not.toHaveBeenCalled();
-  retried.rendered!();await confirm;
+  retried.frameUnavailable!();await confirm;
   expect(f.execute).toHaveBeenCalledTimes(1);
   const g=create([curve("a")],true);
   g.peek.mockResolvedValue(points);g.ui.start("Divide","","m",chart);await tick();
   const oldDraw=g.paint.mock.lastCall![0]!,cancelled=g.ui.finish();
   await tick();g.ui.cancel();oldDraw.rendered!();await cancelled;
   expect(g.execute).not.toHaveBeenCalled();
+});
+
+it.each(["CloseCrv","FilletCorners"] as const)("%s commits an offscreen native result on the original Enter",async name=>{
+  const f=create([curve("profile")],true);
+  f.peek.mockResolvedValue({...ghost(),curves:[{entityId:"new1:1",representation:"nurbs_polyline",
+    placement:chart,positions:[[0,0,0],[1,1,0],[0,0,0]]}]});
+  f.ui.start(name,"","m",chart);
+  const accepted=f.ui.finish();await tick();
+  expect(f.execute).not.toHaveBeenCalled();
+  f.paint.mock.lastCall![0]!.frameUnavailable!();await accepted;
+  expect(f.execute).toHaveBeenCalledOnce();
+  expect(f.execute.mock.calls[0][1]).toBe(f.peek.mock.lastCall![1]);
 });
 
 it("FilletCorners Radius keeps the rendered candidate until a valid radius is entered",async()=>{
