@@ -99,6 +99,12 @@ const CURVE_PORTS = new Map<string, StockPorts>([
   }],
 ]);
 
+const GH_PIPE = { name: "Pipe", nickname: "Pipe", guid: "c277f778-6fdf-4890-8f78-347efb23c406" };
+const PIPE_PORTS: StockPorts = {
+  inputs: [["curve", "Curve", "C"], ["radius", "Radius", "R"], ["caps", "Caps", "E"]],
+  outputs: [["geometry", "Pipe", "P"]],
+};
+
 // These operations have fixed A/B sockets in the stock GH_IO archives.
 const BINARY_ARITHMETIC = new Map([
   ["math.sub", { name: "Subtraction", nickname: "A-B", guid: "2c56ab33-c7cc-4129-886c-d5856b714010" }],
@@ -111,7 +117,8 @@ const ARITHMETIC_PORTS: StockPorts = {
   outputs: [["result", "Result", "R"]],
 };
 const stockPortsFor = (kind: string) =>
-  isBinaryArithmetic(kind) ? ARITHMETIC_PORTS : CURVE_PORTS.get(kind) ?? DOMAIN_PORTS.get(kind);
+  kind === "solid.pipe" ? PIPE_PORTS
+    : isBinaryArithmetic(kind) ? ARITHMETIC_PORTS : CURVE_PORTS.get(kind) ?? DOMAIN_PORTS.get(kind);
 
 const UNIT_COMPONENTS = [
   { axis: "x", name: "Unit X", nickname: "X", guid: "79f9fbb3-8f1d-4d9a-88a9-f7961b1012cd" },
@@ -180,7 +187,7 @@ export const TOMO3D_TO_GH_COMPONENT: Readonly<Record<string, { name: string; nic
     "solid.torus": ghComponent("Torus", "Torus"),
     "solid.extrude": ghComponent("Extrude", "Extrude"),
     "solid.revolve": ghComponent("Revolve", "Revolve"),
-    "solid.pipe": ghComponent("Pipe", "Pipe"),
+    "solid.pipe": GH_PIPE,
     "nurbs.sweep1": ghComponent("Sweep1", "Sweep1"),
     "nurbs.sweep2": ghComponent("Sweep2", "Sweep2"),
     "list.loft_curve_list": ghComponent("Loft", "Loft"),
@@ -316,7 +323,7 @@ function buildNumberParameterChunk(node: NodeInstance): string {
 
 const stockPortGuid = (node: string, kind: string, pin: string, direction: "input" | "output") => {
   const domain = kind === "math.make_vec3" || kind === "input.vec3" ? "stock-point"
-    : CURVE_PORTS.has(kind) ? "stock-curve" : isBinaryArithmetic(kind) ? "stock-arithmetic" : "stock-domain";
+    : CURVE_PORTS.has(kind) || kind === "solid.pipe" ? "stock-curve" : isBinaryArithmetic(kind) ? "stock-arithmetic" : "stock-domain";
   return deterministicGuid(`${domain}:${node}:${direction}:${pin}`);
 };
 const numberText = (n: number) => Object.is(n, -0) ? "-0" : String(n);
@@ -351,10 +358,11 @@ function buildStockPort(
   node: NodeInstance, direction: "input" | "output", [pin, name, nickname]: StockPort,
   index: number, sources: readonly string[], fallback?: PinValue,
 ): string {
-  const value = node.kind === "curve.circle" && pin === "normal" ? fallback : node.params[pin] ?? fallback;
+  const fixed = (node.kind === "curve.circle" && pin === "normal") || (node.kind === "solid.pipe" && pin === "caps");
+  const value = fixed ? fallback : node.params[pin] ?? fallback;
   const arithmetic = isBinaryArithmetic(node.kind);
   const floatPort = arithmetic || node.kind === "math.make_vec3" || node.kind === "input.vec3" ||
-    (node.kind === "curve.circle" && pin === "radius");
+    (pin === "radius" && (node.kind === "curve.circle" || node.kind === "solid.pipe"));
   const numeric = floatPort && value?.kind === "Int" ? { kind: "Float" as const, value: value.value } : value;
   const defaults = direction === "input" ? stockPersistent(numeric, pin === "normal" ? "vector" : "Coordinate", arithmetic) : "";
   return `<chunk name="param_${direction}" index="${index}"><items count="${4 + sources.length}">` +
@@ -397,6 +405,8 @@ const pointValue = (x: number, y: number, z: number): PinValue => ({ kind: "Vec3
 const CURVE_DEFAULTS: Readonly<Record<string, Record<string, PinValue>>> = {
   "curve.line": { start: pointValue(0, 0, 0), end: pointValue(1, 0, 0) },
   "curve.circle": { center: pointValue(0, 0, 0), normal: pointValue(0, 0, 1), radius: { kind: "Float", value: 5 } },
+  // A native Pipe has planar end caps, regardless of display resolution.
+  "solid.pipe": { radius: { kind: "Float", value: 0.25 }, caps: { kind: "Int", value: 1 } },
 };
 
 // These named literals are understood by TOMO3D's GHX reader. Wires
@@ -430,6 +440,9 @@ function buildGeometryLiteralItems(node: NodeInstance): string[] {
     case "curve.circle":
       vector("center", "Center");
       number("segments"); // TOMO3D-only setting; not a stock CNR input.
+      break;
+    case "solid.pipe":
+      number("segments"); // TOMO3D-only display-resolution setting.
       break;
     case "solid.box":
       for (const key of ["width", "depth", "height"]) number(key);
@@ -490,9 +503,8 @@ function buildNodeChunk(
       chunks.push(buildStockPort(node, "input", port, i, sources,
         CURVE_DEFAULTS[node.kind]?.[port[0]] ?? arithmeticDefault ?? fallback));
     });
-    // Preserve a live TOMO3D display-resolution input separately from
-    // CNR's three stock inputs; it has no counterpart in Grasshopper.
-    if (node.kind === "curve.circle") {
+    // These stock components have no counterpart to the TOMO3D resolution input.
+    if (node.kind === "curve.circle" || node.kind === "solid.pipe") {
       const segments = incoming.filter(wire => wire.to_pin === "segments").map(sourceGuid);
       if (segments.length) chunks.push(buildStockPort(node, "input", ["segments", "Segments", "Segments"], stock.inputs.length, segments));
     }
@@ -509,11 +521,13 @@ function buildNodeChunk(
     );
   });
 
+  const nickname = slider || (stock && !unit && stock !== PIPE_PORTS && !CURVE_PORTS.has(node.kind))
+    ? node.label || component.nickname : component.nickname;
   return (
     `<chunk name="Object" index="${index}">` +
     `<items count="2">${guidItem("GUID", component.guid)}${stringItem("Name", component.name)}</items>` +
     `<chunks count="1"><chunk name="Container">` +
-    `<items count="${3 + literals.length}">${guidItem("InstanceGuid", instanceGuid)}${stringItem("Name", component.name)}${stringItem("NickName", slider || (stock && !unit && !CURVE_PORTS.has(node.kind)) ? node.label || component.nickname : component.nickname)}${literals.join("")}</items>` +
+    `<items count="${3 + literals.length}">${guidItem("InstanceGuid", instanceGuid)}${stringItem("Name", component.name)}${stringItem("NickName", nickname)}${literals.join("")}</items>` +
     `<chunks count="${chunks.length}">${chunks.join("")}</chunks>` +
     `</chunk></chunks>` +
     `</chunk>`
@@ -631,6 +645,9 @@ export function ghxCurveNotice(graph: BlueprintGraph, zh: boolean): string | nul
   if (graph.nodes.some(node => CURVE_PORTS.has(node.kind))) notices.push(zh
     ? "TOMO3D 可重读直线端点、XY 圆的圆心和半径，以及受支持的活动连线。未验证 Rhino/Grasshopper 原生兼容性，请保留 .orbp。"
     : "TOMO3D can reopen Line endpoints, XY Circle centers and radii, and supported live wires. Rhino/Grasshopper compatibility has not been verified; keep an .orbp.");
+  if (graph.nodes.some(node => node.kind === "solid.pipe")) notices.push(zh
+    ? "TOMO3D 可重读平盖管道的半径及受支持的活动连线。未验证 Rhino/Grasshopper 原生兼容性；请保留 .orbp。"
+    : "TOMO3D can reopen flat-capped Pipe radii and supported live wires. Rhino/Grasshopper compatibility has not been verified. Keep an .orbp.");
   if (graph.nodes.some(node => node.kind === "input.vec3")) notices.push(zh
     ? "TOMO3D 可重读 Point 的标量坐标；接线的坐标改用 Construct Point 插口保存。未验证外部 Rhino/Grasshopper 兼容性；请保留 .orbp。"
     : "TOMO3D can reopen scalar Point coordinates; wired coordinates use Construct Point sockets. External Rhino/Grasshopper compatibility has not been verified. Keep an .orbp.");
