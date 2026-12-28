@@ -249,3 +249,18 @@ it("cuts directly with two direction picks before committing a single projected 
   expect(f.execute.mock.calls[0][1]).toMatchObject({type:"super_line_project",split:true,direction:{x:1,y:2,z:-3}});
   expect(f.session!.pencilSurfaceMode).toBeUndefined();
 });
+
+it.each(["SlopeSplit","Direction"])("resets %s after direction picks without exiting the pencil",async label=>{
+  const f=fixture();
+  f.tool.start(undefined,true);
+  f.session!.exactDocumentText?.(label);
+  await f.session!.exactPencilDrag?.([2,3,4],[3,5,1]);
+  expect(f.session!.pencilDirectionReady).toBe(true);
+  expect(f.session!.exactPencilReset?.()).toBe(true);
+  expect(f.session!.pencilSurfaceMode).toBeUndefined();
+  expect(f.session!.pencilDirectionReady).toBe(false);
+  expect(f.session!.exactPencilReset?.()).toBe(false);
+  expect(f.execute).not.toHaveBeenCalled();
+  await f.session!.exactPencilDrag?.([0,0,0],[1,0,0]);
+  expect(f.execute.mock.calls[0][1]).toMatchObject({type:"super_line"});
+});

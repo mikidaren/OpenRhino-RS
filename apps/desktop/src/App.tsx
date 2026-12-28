@@ -4547,7 +4547,8 @@ export default function App() {
   }, [lineStartGate]);
   const cancelInteractiveStep = useCallback(() => {
     const interactive=interactiveSessionRef.current;
-    if (interactive?.exactPencilReset && interactive.pickedPoints.length===0) {
+    if (interactive?.exactPencilReset) {
+      if (interactive.exactPencilReset()) return;
       cancelInteractiveSession(rhinoOptionsRef.current.appearance.language==="zh-CN"
         ? "SuperLine：已返回选择。" : "SuperLine: returned to Select.",true);
     } else escapeInteractiveSession();

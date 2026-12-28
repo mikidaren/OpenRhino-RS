@@ -112,7 +112,7 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
       return true;
     }};
     if(gesture.pencil)staged.exactPencilReset=()=>{
-      if(active!==gesture||gesture.pending||!gesture.first)return false;
+      if(active!==gesture||gesture.pending||(!gesture.first&&!gesture.mode))return false;
       gesture.last=undefined;gesture.mode=undefined;gesture.direction=undefined;
       gesture.first=gesture.origin=undefined;
       present(gesture,{...staged,viewportPointFrame:Object.freeze({...staged.viewportPointFrame!}),stepIndex:0,pickedPoints:[],prompt:"SuperLine: start point"});
