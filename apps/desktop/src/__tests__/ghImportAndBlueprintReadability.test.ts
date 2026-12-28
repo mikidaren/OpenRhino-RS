@@ -1201,6 +1201,76 @@ describe("ghImport native raw-DEFLATE GH binary", () => {
     expect(floatParam(slider, "max")).toBe(10);
   });
 
+  it("reads GH_IO geometry records and the following object without shifting archive frames", () => {
+    const bytes: number[] = [];
+    const header = (name: string, index: number, items: number, chunks: number) => {
+      encodeString7(bytes, name);
+      for (const value of [index, items, chunks]) encodeI32(bytes, value);
+    };
+    const item = (name: string, type: number) => {
+      encodeString7(bytes, name);
+      encodeI32(bytes, -1);
+      encodeI32(bytes, type);
+    };
+    const str = (name: string, value: string) => {
+      item(name, 10);
+      encodeString7(bytes, value);
+    };
+    const guid = (name: string, byte: number) => {
+      item(name, 9);
+      bytes.push(...new Array<number>(16).fill(byte));
+    };
+    header("Root", -1, 1, 1);
+    item("ArchiveVersion", 80);
+    for (const value of [0, 2, 2]) encodeI32(bytes, value);
+    header("DefinitionObjects", -1, 0, 2);
+    header("Object", 0, 3, 1);
+    str("Name", "Line");
+    guid("InstanceGuid", 0x33);
+    item("NoteLocation", 50); // GH_IO Point2D
+    for (const n of [-1.25, 33.75]) encodeF64(bytes, n);
+    header("PersistentData", -1, 3, 0);
+    item("HomogeneousPoint", 52); // GH_IO Point4D
+    for (const n of [1.5, 2.75, 3, 1]) encodeF64(bytes, n);
+    item("Bounds3D", 71); // GH_IO BoundingBox
+    for (const n of [-10, -20, -30, 10, 20, 30]) encodeF64(bytes, n);
+    item("Line", 70); // GH_IO Line
+    for (const n of [-2.25, 3.5, 0.125, 8.2, 11.2, 10.2]) encodeF64(bytes, n);
+    header("Object", 1, 5, 0);
+    str("Type", "GH_NumberSlider");
+    str("Name", "Following slider");
+    guid("InstanceGuid", 0x11);
+    item("Maximum", 6);
+    encodeF64(bytes, 10);
+    item("Value", 6);
+    encodeF64(bytes, 7.25);
+
+    const result = parseGhBytesSync(storedDeflate(Uint8Array.from(bytes)));
+    expect(result.format).toBe("gh-binary");
+    expect(result.mappedCount).toBe(2);
+    expect(nodeByKind(result.graph, "curve.line")?.params).toMatchObject({
+      start: vecPin(-2.25, 3.5, 0.125),
+      end: vecPin(8.2, 11.2, 10.2),
+    });
+    expect(floatParam(nodeByKind(result.graph, "input.float_slider"), "value")).toBe(7.25);
+  });
+
+  it("reads both point records from an internalized GHX Line without flattening either point", () => {
+    const point = (tag: string, [x, y, z]: [number, number, number]) =>
+      `<${tag}><X>${x}</X><Y>${y}</Y><Z>${z}</Z></${tag}>`;
+    const object = `<Object><Items><Item name="GUID">8529dbdf-9b6f-42e9-8e1f-c7a2bde56a70</Item><Item name="Name">Line</Item></Items><Container>
+      <Item name="InstanceGuid">${G_BOX}</Item>
+      <PersistentData><Item name="Line" type_name="gh_line" type_code="70">${point("A",[1, -2.5, 3.25])}${point("B",[4, 5, 6])}</Item></PersistentData>
+    </Container></Object>`;
+    expect(nodeByKind(parseGhxString(ghx(object)).graph,"curve.line")?.params).toMatchObject({
+      start: vecPin(1,-2.5,3.25), end: vecPin(4,5,6),
+    });
+    const multiple = object.replace("</PersistentData>", '<Item name="Line">7,8,9,10,11,12</Item></PersistentData>');
+    const unsupported = parseGhxString(ghx(multiple));
+    expect(unsupported.graph.nodes.find(n => n.id === G_BOX)?.kind).toBe(GH_UNMAPPED_KIND);
+    expect(unsupported.warnings[0]).toMatch(/does not contain one internalized line/);
+  });
+
   it("rejects unsupported native item types", () => {
     expect(() => parseGhBytesSync(storedDeflate(nativeGhChunkBytes(999)))).toThrow(
       /Unsupported GH chunk item type 999/,
