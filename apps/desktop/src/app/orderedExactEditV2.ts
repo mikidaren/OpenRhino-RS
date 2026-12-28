@@ -376,9 +376,17 @@ export function createOrderedExactEditV2(p:Ports){
     }
     await flight;await selectionPreview.settled();await pickedPreview.settled();await singlePreview.settled();
     const frame=presentation?.frame();
-    if(frame&&!await waitForPreviewDrawV2(frame,()=>{
-      if(live(s))p.report("info",s.name+": bring the preview into view or press Esc.");
-    }))return;
+    if(frame){
+      // A certified Join/Explode curve can be outside the view. Its first
+      // real frame opportunity is enough; visible results still draw first.
+      const curveReplacement=s.name==="Explode"||s.name==="Join"&&s.first.every(h=>h.kind==="curve");
+      const ready=curveReplacement
+        ? await frame.done.then(()=>frame.status!=="retired")
+        : await waitForPreviewDrawV2(frame,()=>{
+          if(live(s))p.report("info",s.name+": bring the preview into view or press Esc.");
+        });
+      if(!ready)return;
+    }
     if(!live(s)){if(d===s){cancel(false);p.report("error",s.name+": input expired. No edit sent.");}return;}
     try{
       const r=await p.execute(s.lease,cmd);
