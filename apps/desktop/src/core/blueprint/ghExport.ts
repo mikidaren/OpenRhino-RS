@@ -164,8 +164,33 @@ function buildSliderChunk(node: NodeInstance): string {
   return `<chunk name="Slider"><items count="3">${item("Value", value)}${item("Min", min)}${item("Max", max)}</items></chunk>`;
 }
 
+// TOMO3D's GHX reader recognizes these named Box literals. Actual wires
+// remain the input source when a dimension is connected.
+function buildBoxLiteralItems(node: NodeInstance): string[] {
+  if (node.kind !== "solid.box") return [];
+  const items: string[] = [];
+  const append = (name: string, value: number) => {
+    items.push(`<item name="${name}" type_name="gh_double" type_code="6">${value}</item>`);
+  };
+  for (const key of ["width", "depth", "height"] as const) {
+    const pin = node.params[key];
+    if ((pin?.kind === "Float" || pin?.kind === "Int") && Number.isFinite(pin.value)) append(key, pin.value);
+  }
+  const center = node.params.center;
+  if (center?.kind === "Vec3") {
+    const { x, y, z } = center.value;
+    if ([x, y, z].every(Number.isFinite)) {
+      append("CenterX", x);
+      append("CenterY", y);
+      append("CenterZ", z);
+    }
+  }
+  return items;
+}
+
 function buildNodeChunk(node: NodeInstance, index: number, wires: BlueprintGraph["wires"]): string {
   const component = componentFor(node.kind);
+  const literals = buildBoxLiteralItems(node);
   const instanceGuid = deterministicGuid(`node:${node.id}`);
   const [x, y] = node.position;
   const outgoing = wires.filter((wire) => wire.from_node === node.id);
@@ -191,7 +216,7 @@ function buildNodeChunk(node: NodeInstance, index: number, wires: BlueprintGraph
     `<chunk name="Object" index="${index}">` +
     `<items count="2">${guidItem("GUID", component.guid)}${stringItem("Name", component.name)}</items>` +
     `<chunks count="1"><chunk name="Container">` +
-    `<items count="3">${guidItem("InstanceGuid", instanceGuid)}${stringItem("Name", component.name)}${stringItem("NickName", component.nickname)}</items>` +
+    `<items count="${3 + literals.length}">${guidItem("InstanceGuid", instanceGuid)}${stringItem("Name", component.name)}${stringItem("NickName", component.nickname)}${literals.join("")}</items>` +
     `<chunks count="${chunks.length}">${chunks.join("")}</chunks>` +
     `</chunk></chunks>` +
     `</chunk>`
@@ -262,15 +287,18 @@ export function downloadBlueprintGhx(
   return result;
 }
 
-/** The current GHX writer exports the PolyLine component, not its stored
- * scene points. Never interpolate a point or the JSON payload into the UI. */
+/** Export notices for the GHX button and command, without exposing stored geometry. */
 export function ghxCurveNotice(graph: BlueprintGraph, zh: boolean): string | null {
+  const notices: string[] = [];
   const hasPoints = graph.nodes.some(node => {
     const points = node.params.points_json;
     return node.kind === "curve.polyline" && points?.kind === "String" && /\[\s*\[/.test(points.value);
   });
-  if (!hasPoints) return null;
-  return zh
+  if (hasPoints) notices.push(zh
     ? "GHX 不包含已存的曲线坐标。请另用「保存」保留原生项目（.tomo3d.json）。"
-    : "GHX omits stored curve coordinates. Use Save to keep them in the native project (.tomo3d.json).";
+    : "GHX omits stored curve coordinates. Use Save to keep them in the native project (.tomo3d.json).");
+  if (graph.nodes.some(node => node.kind === "solid.box")) notices.push(zh
+    ? "Box 尺寸和中心可在 TOMO3D 中往返；尚未验证 Rhino/Grasshopper 原生兼容性。请保留 .orbp 以保存完整蓝图。"
+    : "TOMO3D can reopen the Box dimensions and center. Rhino/Grasshopper compatibility has not been verified. Keep an .orbp to preserve the full blueprint.");
+  return notices.join(" ") || null;
 }
