@@ -41,6 +41,9 @@ const GH_RELAY_GUID = "b6236720-8d88-4289-93c3-ac4c99f9b97b";
 const GH_SLIDER_GUID = "57da07bd-ecab-415d-9d86-af36d7073abc";
 const GH_NUMBER_PARAM_GUID = "3e8ca6be-fda8-4aaf-b5c0-3c54c8bb7312";
 const GH_RANGE_GUID = "9445ca40-cc73-4861-a455-146308676855";
+const GH_SERIES_GUID = "e64c5fb1-845c-4ab1-8911-5f338516ba67";
+// The native Series generator currently admits this many complete items.
+const MAX_NATIVE_SERIES_COUNT = 100_000;
 const GH_CONSTRUCT_DOMAIN_GUID = "d1a28e95-cf96-4936-bf34-8bf142d731bf";
 const GH_DECONSTRUCT_DOMAIN_GUID = "825ea536-aebb-41e9-af32-8baeb2ecb590";
 const GH_PANEL_GUID = "59e0b89a-e487-49f8-bab8-b5bab16be14c";
@@ -1222,6 +1225,7 @@ function chooseKind(
   const component = obj.componentGuid.toLowerCase();
   if (GH_UNIT_VECTOR_AXES.has(component)) return { kind: "math.make_vec3", mapped: true };
   if (component === GH_RANGE_GUID) return { kind: "list.range", mapped: true };
+  if (component === GH_SERIES_GUID) return { kind: "list.series", mapped: true };
   if (component === GH_CONSTRUCT_DOMAIN_GUID) return { kind: "math.construct_domain", mapped: true };
   if (component === GH_DECONSTRUCT_DOMAIN_GUID) return { kind: "math.deconstruct_domain", mapped: true };
   if (component === GH_PANEL_GUID) return { kind: GH_UNMAPPED_KIND, mapped: false };
@@ -2143,18 +2147,28 @@ const TRANSFORM_TARGET_PINS: Readonly<Record<string, Readonly<Record<string, str
   },
 };
 
+type GhNumberConsumer = PinType | "SeriesCount";
+
+function isStockSeriesCount(param: GhParamInfo): boolean {
+  return param.direction !== "Output" && [normKey(param.name), normKey(param.nickName)]
+    .some(name => name === "count" || name === "c");
+}
+
 /** For a singleton, only count a destination with a recognized GH port. */
 function ghNumberConsumerType(
   spec: NodeSpec | undefined,
   component: string | undefined,
   param: GhParamInfo | undefined,
   pinId: string,
-): PinType | undefined {
+): GhNumberConsumer | undefined {
   if (!spec || !param || param.direction === "Output") return;
   const pin = spec.inputs.find(input => input.id === pinId);
   if (!pin) return;
   const keys = [normKey(param.name), normKey(param.nickName)];
   const unitAxis = component && GH_UNIT_VECTOR_AXES.get(component);
+  if (component === GH_SERIES_GUID && spec.kind === "list.series" && pinId === "count" && isStockSeriesCount(param)) {
+    return "SeriesCount";
+  }
   if (component === GH_RANGE_GUID && nativeRangeInput(param) === "count" &&
       (spec.kind === "list.domain_range" ? pinId === "steps" : spec.kind === "list.range" && pinId === "count")) {
     // Range accepts a live numeric source before checking the authored Steps.
@@ -2762,7 +2776,7 @@ function buildGraphFromRoot(
   let unmappedCount = 0;
   const numberLiterals = new Map<string, {
     values: number[];
-    consumers: (PinType | undefined)[];
+    consumers: (GhNumberConsumer | undefined)[];
     panelLabel?: string;
     warning?: number;
   }>();
@@ -2914,7 +2928,7 @@ function buildGraphFromRoot(
       const panelTree = ghPersistentData(obj.element);
       if (panelTree) params.gh_panel_persistent = sv(JSON.stringify(panelTree));
       // GH casts a single authored line at numeric inputs. Keep the Panel
-      // as text until every authored consumer is proven to take a Float.
+      // as text until every authored consumer is proven to take this scalar.
       if (authored !== undefined && !/[\r\n]/.test(authored) && !panelTree &&
           !incoming.get(obj)?.length && (parseFirstNumber(obj.lookup.get("sourcecount")) ?? 0) === 0) {
         const value = ghSingleNumber(authored);
@@ -3013,7 +3027,7 @@ function buildGraphFromRoot(
   const wires: Wire[] = [];
   const wireKeys = new Set<string>();
   const hasPanelLiterals = [...numberLiterals.values()].some(literal => literal.panelLabel !== undefined);
-  const authoredFloatSources = new Map<string, Set<string>>();
+  const authoredNumericSources = new Map<string, Set<string>>();
   const socketKey = (node: string, pin: string) => `${node}\0${pin}`;
   type SectionSource = { node: string; port: string; list: boolean; relayGuid?: string };
   const loftInputs = new Map<string, SectionSource[]>();
@@ -3077,6 +3091,7 @@ function buildGraphFromRoot(
     if (spec) {
       const inputs = spec.inputs.filter((p) => p.pin_type !== "Exec");
       if (targetComponent === GH_SPHERE_GUID && kind === "solid.sphere") return nativeSphereInput(targetParam, targetIndex);
+      if (targetComponent === GH_SERIES_GUID && kind === "list.series" && targetParam && isStockSeriesCount(targetParam)) return "count";
       const axis = targetComponent && GH_UNIT_VECTOR_AXES.get(targetComponent);
       if (axis && kind === "math.make_vec3") {
         return nativeUnitVectorFactor(targetParam, targetIndex) ? axis : undefined;
@@ -3186,15 +3201,15 @@ function buildGraphFromRoot(
       ? pinListsByNodeId.get(targetNodeId)?.inputs[candidate.targetIndex] : undefined);
     const consumerType = toPin && (literal || hasPanelLiterals)
       ? ghNumberConsumerType(toSpec, targetComponent, authoredParam, toPin) : undefined;
-    if (hasPanelLiterals && targetNodeId && toPin && consumerType === "Float") {
+    if (hasPanelLiterals && targetNodeId && toPin && (consumerType === "Float" || consumerType === "SeriesCount")) {
       // A missing or incompatible source still occupies this authored socket.
       // Normalize duplicate archive/embedded descriptions of the same edge.
       const key = socketKey(targetNodeId, toPin);
-      const sources = authoredFloatSources.get(key) ?? new Set<string>();
+      const sources = authoredNumericSources.get(key) ?? new Set<string>();
       sources.add(sourceNodeId && fromPin
         ? `${socketKey(sourceNodeId, fromPin)}\0${candidate.relayGuid ?? ""}`
         : socketKey(sourceKey, String(candidate.sourceIndex ?? 0)));
-      authoredFloatSources.set(key, sources);
+      authoredNumericSources.set(key, sources);
     }
     if (!sourceNodeId || !targetNodeId) {
       warnings.push(
@@ -3317,8 +3332,8 @@ function buildGraphFromRoot(
     if (list) attachSection(list, target, "curves");
   }
 
-  const feedsMergedFloat = new Set(wires
-    .filter(wire => (authoredFloatSources.get(socketKey(wire.to_node, wire.to_pin))?.size ?? 0) > 1)
+  const feedsMergedNumeric = new Set(wires
+    .filter(wire => (authoredNumericSources.get(socketKey(wire.to_node, wire.to_pin))?.size ?? 0) > 1)
     .map(wire => wire.from_node));
 
   // A complete flat array is editable regardless of downstream support.
@@ -3328,18 +3343,21 @@ function buildGraphFromRoot(
   const replacedNotices = new Set<number>();
   for (const [id, {values, consumers, panelLabel, warning}] of numberLiterals) {
     const panel = panelLabel !== undefined;
-    const scalar = values.length === 1 && consumers.length > 0 && consumers.every(type => type === "Float") &&
-      (!panel || !feedsMergedFloat.has(id));
+    const singleton = values.length === 1 && consumers.length > 0 && (!panel || !feedsMergedNumeric.has(id));
+    const value = values[0];
+    const integer = singleton && consumers.every(type => type === "SeriesCount") &&
+      Number.isInteger(value) && value >= 0 && value <= MAX_NATIVE_SERIES_COUNT;
+    const scalar = singleton && consumers.every(type => type === "Float");
     const list = !panel && (values.length !== 1 || (consumers.length > 0 && consumers.every(type => type === "FloatList")));
-    if (!scalar && !list) continue;
-    const kind = scalar ? "input.float_literal" : "input.float_list";
-    const port = scalar ? "value" : "values";
-    const type = scalar ? "Float" : "FloatList";
-    if (!specByKind.get(kind)?.outputs.some(pin => pin.id === port && pin.pin_type === type)) continue;
+    if (!integer && !scalar && !list) continue;
+    const kind = integer ? "input.int_literal" : scalar ? "input.float_literal" : "input.float_list";
+    const port = integer || scalar ? "value" : "values";
+    const literal: PinValue = integer ? iv(value) : scalar ? fv(value) : {kind: "FloatList", value: values};
+    if (!specByKind.get(kind)?.outputs.some(pin => pin.id === port && pin.pin_type === literal.kind)) continue;
     const node = nodeById.get(id)!;
     node.kind = kind;
     if (panel) node.label = panelLabel;
-    node.params[port] = scalar ? fv(values[0]) : {kind: "FloatList", value: values};
+    node.params[port] = literal;
     kindByNodeId.set(id, kind);
     promoted.set(id, port);
     if (warning !== undefined) replacedNotices.add(warning);
