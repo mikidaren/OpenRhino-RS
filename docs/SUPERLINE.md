@@ -216,6 +216,14 @@ block bounds, including when the view direction is oblique.
 ### Surface commands in both interaction profiles
 
 Choose SuperLine and enter a mode before the first point or after anchoring it.
+In SketchUp, click the mode pill or focus the command input before typing
+SplitFace. Single-letter shortcuts remain active over the canvas.
+
+A sheet split updates existing bodies and inserts new bodies together.
+The document checkpoint retains the stroke for mixed-operation replay.
+A wall cut with unchanged object rows records only its topology change.
+Exercise both unpainted and painted projects through cold reopen and undo.
+
 Ring takes one point on the cylinder. It splits every angular sector at that
 axial station. A later generator crosses all existing bands. Undo treats each
 cut as one transaction. Repeating a station leaves the revision unchanged.
