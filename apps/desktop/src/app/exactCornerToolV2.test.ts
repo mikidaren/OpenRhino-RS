@@ -18,11 +18,14 @@ const left=hit(horizontal,-4,0),up=hit(vertical,0,5);
 const bridge=line("connector",xyz(-.5,0),.5,.5);
 const draftCurves=(cmd:ExactCornerCommandV2,a:KernelCurveRenderCacheV2,b:KernelCurveRenderCacheV2,
   result:KernelCurveRenderCacheV2=bridge)=>cmd.edits[0].join||cmd.edits[0].connector_only?[result]:[a,b,result];
-const ghost=(curves:readonly KernelCurveRenderCacheV2[],trimSources:readonly string[])=>({lease,curves,trimSources,bodies:[],points:[]});
-const fixture=(a=horizontal,b=vertical)=>{
+const ghost=(curves:readonly KernelCurveRenderCacheV2[],trimSources:readonly string[])=>expect.objectContaining({lease,curves,trimSources,bodies:[],points:[]});
+type CornerPaint=Parameters<typeof createExactCornerToolV2>[0]["paint"];
+const draw=(g:Parameters<CornerPaint>[0])=>g?.rendered?.();
+const fixture=(a=horizontal,b=vertical,autoDraw=true)=>{
   const caches=new Map([[a.entityId,a],[b.entityId,b]]);
   type Ports=Parameters<typeof createExactCornerToolV2>[0];
-  const execute=vi.fn<Ports["execute"]>(async()=>({kind:"published"})), peek=vi.fn<Ports["peek"]>(async(_,cmd)=>draftCurves(cmd,a,b)), paint=vi.fn(),report=vi.fn();
+  const execute=vi.fn<Ports["execute"]>(async()=>({kind:"published"})), peek=vi.fn<Ports["peek"]>(async(_,cmd)=>draftCurves(cmd,a,b)),
+    paint=vi.fn<CornerPaint>(g=>{if(autoDraw)draw(g);}),report=vi.fn();
   const setPicking=vi.fn();
   const f=createExactCornerToolV2({current:()=>lease,resolve:p=>caches.get(p.entityId),mintId:()=>"connector",execute,peek,paint,report,setPicking});
   return {...f,execute,peek,paint,report,setPicking};
@@ -66,6 +69,44 @@ describe("exact picked corner",()=>{
     expect(f.execute).toHaveBeenCalledWith(lease,cmd);
     expect(f.finish()).toBe(false);
     expect(f.paint).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it.each(["Fillet","Chamfer"] as const)("%s waits for the actual frame of a fast second pick without requiring another click",async name=>{
+    const f=fixture(horizontal,vertical,false);
+    f.start(name,name==="Fillet"?"Radius=500mm":"Distances=500mm,750mm","m",frame);
+    await f.pick(left);
+    const accepted=f.pick(up);
+    await vi.waitFor(()=>expect(f.paint.mock.lastCall?.[0]?.rendered).toBeTypeOf("function"));
+    expect(f.execute).not.toHaveBeenCalled();
+    f.paint.mock.lastCall![0]!.rendered!();
+    await accepted;
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    expect(f.execute.mock.lastCall?.[1]).toEqual(f.peek.mock.lastCall?.[1]);
+  });
+
+  it("uses the latest typed radius, not a superseded draw, and accepts an actual offscreen opportunity",async()=>{
+    const f=fixture(horizontal,vertical,false);
+    f.start("Fillet","Radius=.5m","m",frame);await f.pick(left);await f.hover(up);
+    const old=f.paint.mock.lastCall![0]!;
+    f.text("Radius=.75m");
+    const accepted=f.pick(up);
+    await vi.waitFor(()=>expect(f.paint.mock.lastCall![0]).not.toBe(old));
+    old.rendered!();
+    expect(f.execute).not.toHaveBeenCalled();
+    f.paint.mock.lastCall![0]!.frameUnavailable!();
+    await accepted;
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    expect(f.execute.mock.lastCall?.[1].edits[0]).toMatchObject({radius:.75});
+  });
+
+  it("Escape retires a fast corner awaiting its frame without writing",async()=>{
+    const f=fixture(horizontal,vertical,false);
+    f.start("Fillet","Radius=.5m","m",frame);await f.pick(left);
+    const accepted=f.pick(up);
+    await vi.waitFor(()=>expect(f.paint.mock.lastCall?.[0]?.rendered).toBeTypeOf("function"));
+    const pending=f.paint.mock.lastCall![0]!;
+    f.cancel();pending.rendered!();await accepted;
+    expect(f.execute).not.toHaveBeenCalled();
   });
 
   it("preserves unequal Chamfer distances in click order",async()=>{
@@ -188,7 +229,7 @@ describe("Fillet Rhino interactive radius",()=>{
     let session:InteractiveSessionState|null=null;
     const execute=vi.fn<Ports["execute"]>(async()=>({kind:"published"}));
     const peek=vi.fn<Ports["peek"]>(async(_,cmd)=>draftCurves(cmd,a,b));
-    const paint=vi.fn(),report=vi.fn();
+    const paint=vi.fn(draw),report=vi.fn();
     const setSession=vi.fn<(s:InteractiveSessionState|null)=>void>(s=>{session=s;});
     const f=createExactCornerToolV2({
       current:()=>lease,resolve:p=>caches.get(p.entityId),mintId:()=>"connector",
@@ -486,7 +527,7 @@ describe("picked native circular fillet",()=>{
     const peek=vi.fn<Ports["peek"]>(async(_,cmd)=>draftCurves(cmd,horizontal,b,connector));
     const report=vi.fn();
     const f=createExactCornerToolV2({current:()=>lease,resolve:p=>sources.get(p.entityId),mintId:()=>connector.entityId,
-      execute,peek,paint:vi.fn(),report,session:()=>null,setSession:vi.fn()});
+      execute,peek,paint:vi.fn(draw),report,session:()=>null,setSession:vi.fn()});
     const second=hit(b,2,6,13);
     f.start("Fillet","Radius=250mm","m",frame);
     await f.pick(hit(circle,1,1));await f.pick(second);
@@ -503,7 +544,7 @@ describe("picked native circular fillet",()=>{
   const dragFixture=(first:KernelCurveRenderCacheV2)=>{
     let session:InteractiveSessionState|null=null;
     type Ports=Parameters<typeof createExactCornerToolV2>[0];
-    const keepA=hit(first,-4,0,7),keepB=hit(b,4,0,7),paint=vi.fn();
+    const keepA=hit(first,-4,0,7),keepB=hit(b,4,0,7),paint=vi.fn(draw);
     const peek=vi.fn<Ports["peek"]>(async(_,cmd)=>draftCurves(cmd,first,b,connector));
     const execute=vi.fn<Ports["execute"]>(async()=>({kind:"published"}));
     const f=createExactCornerToolV2({current:()=>lease,resolve:p=>p.entityId===first.entityId?first:b,
@@ -574,7 +615,7 @@ describe("picked native circular fillet",()=>{
       const sources=new Map([[first.entityId,first],[second.entityId,second]]);
       const execute=vi.fn<Ports["execute"]>(async()=>({kind:"published"}));
       const peek=vi.fn<Ports["peek"]>(async(_,cmd)=>draftCurves(cmd,first,second,connector));
-      const paint=vi.fn(), setSession=vi.fn();
+      const paint=vi.fn(draw), setSession=vi.fn();
       const f=createExactCornerToolV2({current:()=>lease,resolve:p=>sources.get(p.entityId),mintId:()=>connector.entityId,
         execute,peek,paint,report:vi.fn(),selected:()=>[hit(first,0,0).pick,hit(second,0,0).pick],
         session:()=>null,setSession});
