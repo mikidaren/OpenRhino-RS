@@ -42,6 +42,11 @@ pub struct SourceDisposition {
     /// Authored group 42 on an open LWPOLYLINE's last vertex: no following segment.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unused_open_terminal_bulge: Option<f64>,
+    /// Source-only view of a width-bearing stroke; never an imported boundary.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wide_polyline_evidence: Option<WidePolylineSourceEvidence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wide_polyline_evidence_unavailable: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ExactDxfProfileCurve {
@@ -52,6 +57,14 @@ pub struct ExactDxfProfileCurve {
     pub boundary: Option<(usize, usize)>,
     pub curve: Curve3D,
     pub domain: ParameterRange,
+}
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WidePolylineSourceEvidence {
+    pub raw_source: RawWidePolyline,
+    pub world_centerline_metres: Vec<ExactDxfProfileCurve>,
+    pub unused_open_terminal_bulge: Option<f64>,
+    pub boundary_geometry_verified: bool,
+    pub world_width_verified: bool,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ExactDxfProfileReport {
@@ -251,6 +264,8 @@ impl Reader<'_, '_> {
             disposition: "pending".into(),
             reason: None,
             unused_open_terminal_bulge: None,
+            wide_polyline_evidence: None,
+            wide_polyline_evidence_unavailable: None,
         };
         if let Ok(f) = &f {
             entry.handle = scalar(f, 5).ok().flatten().map(str::to_string);
@@ -373,7 +388,28 @@ impl Reader<'_, '_> {
             Ok((curves, unused_open_terminal_bulge))
         })();
         match geometry {
-            Err(e) => self.omit(i, e),
+            Err(e) => {
+                if kind == "LWPOLYLINE" && matches!(&e, ExactCurveError::Unsupported("nonzero LWPOLYLINE width")) {
+                    let evidence = (|| -> R<WidePolylineSourceEvidence> {
+                        let (raw_source, path) = super::paths::wide_polyline_source(&f,self.scale)?;
+                        let unused_open_terminal_bulge=path.unused_open_terminal_bulge;
+                        let world_centerline_metres=path.segments.into_iter().enumerate()
+                            .map(|(segment,c)|{
+                                let c=parent.curve(c)?;
+                                Ok(ExactDxfProfileCurve {source_record:i+1,segment,boundary:None,curve:c.curve,domain:c.domain})
+                            }).collect::<R<Vec<_>>>()?;
+                        Ok(WidePolylineSourceEvidence {
+                            raw_source,world_centerline_metres,unused_open_terminal_bulge,
+                            boundary_geometry_verified:false,world_width_verified:false,
+                        })
+                    })();
+                    match evidence {
+                        Ok(v)=>self.report.source_records[i].wide_polyline_evidence=Some(v),
+                        Err(e)=>self.report.source_records[i].wide_polyline_evidence_unavailable=Some(e.to_string()),
+                    }
+                }
+                self.omit(i, e);
+            },
             Ok((curves, unused_open_terminal_bulge)) => {
                 self.report.source_records[i].unused_open_terminal_bulge = unused_open_terminal_bulge;
                 if self.report.curves.len().saturating_add(curves.len()) > CAP {
@@ -556,6 +592,32 @@ pub fn read_exact_dxf_geometry(
         ));
     }
     Ok(r)
+}
+
+#[cfg(test)]
+mod wide_polyline_evidence_tests {
+    use super::*;
+    #[test]
+    fn width_stroke_reports_exact_centerline_without_admitting_boundary() {
+        let input="0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n5\n1\n8\n0\n90\n3\n70\n0\n43\n150\n10\n0\n20\n0\n40\n100\n41\n200\n42\n0.5\n10\n4000\n20\n0\n40\n200\n41\n300\n10\n4000\n20\n3000\n42\n0.75\n0\nENDSEC\n0\nEOF\n";
+        let report=inspect_exact_dxf_geometry(input.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).unwrap();
+        assert!(!report.complete);
+        assert!(report.curves.is_empty());
+        let row=&report.source_records[0];
+        assert_eq!(row.accepted_segments,0);
+        assert_eq!(row.disposition,"omitted");
+        let evidence=row.wide_polyline_evidence.as_ref().unwrap();
+        assert_eq!(evidence.raw_source.source_constant_width,Some(150.));
+        assert_eq!(evidence.raw_source.vertices[0].source_start_width,Some(100.));
+        assert_eq!(evidence.raw_source.vertices[0].source_end_width,Some(200.));
+        assert_eq!(evidence.raw_source.vertices[0].source_bulge,Some(0.5));
+        assert_eq!(evidence.unused_open_terminal_bulge,Some(0.75));
+        assert_eq!(evidence.world_centerline_metres.len(),2);
+        assert!(matches!(evidence.world_centerline_metres[0].curve,Curve3D::Arc{..}));
+        assert!(matches!(evidence.world_centerline_metres[1].curve,Curve3D::Line{..}));
+        assert!(!evidence.boundary_geometry_verified && !evidence.world_width_verified);
+        assert!(read_exact_dxf_geometry(input.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).is_err());
+    }
 }
 
 #[cfg(test)]

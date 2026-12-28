@@ -251,6 +251,72 @@ fn lw(f: &[Field], scale: f64) -> R<ExactDxfPath> {
     )
 }
 
+/// Authored OCS vertex evidence: widths and bulge apply from this vertex to
+/// the next. A terminal open vertex has no outgoing span.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct RawWidePolylineVertex {
+    pub source_xy: [f64; 2],
+    pub source_start_width: Option<f64>,
+    pub source_end_width: Option<f64>,
+    pub source_bulge: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct RawWidePolyline {
+    pub vertices: Vec<RawWidePolylineVertex>,
+    pub closed: bool,
+    pub source_constant_width: Option<f64>,
+    pub source_elevation: f64,
+    pub source_normal: [f64; 3],
+}
+
+/// Native source-only centreline; never call this from strict exact import.
+/// Keep raw widths in source OCS rather than pretending that a non-uniform
+/// INSERT transform leaves them as physical world widths.
+pub(super) fn wide_polyline_source(f: &[Field], scale: f64) -> R<(RawWidePolyline, ExactDxfPath)> {
+    let width = |value: &str, code: i32| -> R<f64> {
+        let value = number(value, code)?;
+        if value < 0. {
+            return Err(ExactCurveError::InvalidGroup(code));
+        }
+        Ok(value)
+    };
+    let constant = scalar(f,43)?.map(|s| width(s,43)).transpose()?;
+    let mut vertices: Vec<RawWidePolylineVertex> = Vec::new();
+    for (code, value) in f {
+        match *code {
+            10 => vertices.push(RawWidePolylineVertex {
+                source_xy: [number(value,10)?,0.], source_start_width: None,
+                source_end_width: None, source_bulge: None,
+            }),
+            20 => vertices.last_mut().ok_or(ExactCurveError::InvalidGroup(20))?.source_xy[1]=number(value,20)?,
+            40 | 41 | 42 => {
+                let v=vertices.last_mut().ok_or(ExactCurveError::InvalidGroup(*code))?;
+                let field=match *code {
+                    40 => &mut v.source_start_width,
+                    41 => &mut v.source_end_width,
+                    _ => &mut v.source_bulge,
+                };
+                if field.is_some() {
+                    return Err(ExactCurveError::InvalidGroup(*code));
+                }
+                *field=Some(if *code==42 {number(value,*code)?} else {width(value,*code)?});
+            }
+            _=>{}
+        }
+    }
+    let without_width=f.iter().filter(|p| !matches!(p.0,40|41|43)).cloned().collect::<Vec<_>>();
+    // The very same strict path implementation validates points, bulges, OCS,
+    // ordering and open/closed topology. Only width is excluded from this
+    // explicitly non-boundary centreline projection.
+    let path=lw(&without_width,scale)?;
+    Ok((RawWidePolyline{
+        vertices, closed:path.closed, source_constant_width:constant,
+        source_elevation:opt(f,38,0.)?,
+        source_normal:[opt(f,210,0.)?,opt(f,220,0.)?,opt(f,230,1.)?],
+    },path))
+}
+
 struct Cursor<'a> {
     f: &'a [Field],
     i: usize,
