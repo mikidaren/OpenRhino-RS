@@ -1,6 +1,6 @@
-import {createSplitResultPreviewV2,waitForPreviewDrawV2,type SplitPreviewPortV2} from "./splitResultPreviewV2";
+import {createSplitResultPreviewV2,paintPreviewFrameV2,waitForPreviewDrawV2,type SplitPreviewPortV2} from "./splitResultPreviewV2";
 import {typedExactInputPointV2} from "./pathExactPointCommandsV2";
-import type {M2Command,M2Ghost} from "./m2ToolPortsV2";
+import type {M2Command} from "./m2ToolPortsV2";
 import {formatMeasurement,parseModelLength,type MeasurementUnit} from "../core/measurement";
 import type {InteractivePreview,InteractiveSessionState} from "../types/blueprint";
 import type {ExactAuthoringLeaseV2,ExactPreviewOutputsLeaseV2} from "./exactAuthoringV2";
@@ -39,7 +39,7 @@ type Ports={
   peek(l:ExactAuthoringLeaseV2,cmd:OffsetEdit):Promise<import("./exactCornerToolV2").ExactCornerPreviewV2|undefined>;
   observeOffsetFrame?:true;
   paint:SplitPreviewPortV2["paint"];
-  paintCap?(p:M2Ghost|undefined):void;
+  paintCap?:SplitPreviewPortV2["paint"];
   mint():string;report(level:"info"|"error"|"result",msg:string):void;
 };
 type Draft={name:Name;frame:KernelDisplayPlacementV2;units:MeasurementUnit;lease:ExactAuthoringLeaseV2;
@@ -141,7 +141,7 @@ export function createOrderedExactEditV2(p:Ports){
   type PairClick={pick:[number,number];current():boolean};
   type Review=PairClick&{click?:PairClick;drawn?:{ghost:OffsetPairGhostV2;ids:readonly string[]}};
   let review:Review|undefined, single:OffsetEdit|undefined, sideTicket=0;
-  type CapReview={cmd:OffsetEdit;ready:boolean;accept:boolean};
+  type CapReview={cmd:OffsetEdit;ready:boolean;accept:boolean;frame?:ReturnType<typeof paintPreviewFrameV2>};
   let capReview:CapReview|undefined;
   const pairPort=()=>typeof p.pairPreview?.capture==="function"?p.pairPreview:undefined;
   function schedule<T>(run:()=>Promise<T>){
@@ -157,7 +157,7 @@ export function createOrderedExactEditV2(p:Ports){
   function invalidate(){
     ticket++;
     review=undefined;single=undefined;sideTicket++;
-    if(capReview){capReview=undefined;p.paintCap?.(undefined);}
+    if(capReview){capReview.frame?.retire();capReview=undefined;p.paintCap?.(undefined);}
     if(held){
       const old=held;held=undefined;
       queue(async()=>{const r=await old.cancel();if(r.kind!=="unchanged")p.report("error","Offset: preview cancellation not confirmed.");});
@@ -212,13 +212,23 @@ export function createOrderedExactEditV2(p:Ports){
       }catch{await ack.ghost.cancel();if(d===s){cancel(false);p.report("error","Offset: paired commit not confirmed.");}}
     });
   }
+  function acceptCap(s:Draft,stage:CapReview){
+    stage.accept=true;
+    if(!stage.ready)return;
+    if(stage.frame?.status==="unavailable"&&p.paintCap){
+      const ghost=stage.frame.ghost;
+      stage.frame.retire();
+      stage.frame=paintPreviewFrameV2(p.paintCap,ghost);
+    }
+    return commit(s,stage.cmd);
+  }
   function hoverCap(s:Draft,cmd:OffsetEdit,accept:boolean){
     const prior=capReview,edit=cmd.edits[0];
     const last=prior?.cmd.edits[0].pick;
     // A fixed-width outline is independent of which side the pointer selects.
     // ThroughPoint, in contrast, must render the exact last measured width.
     if(prior&&(edit.distance!==null||(last?.[0]===edit.pick[0]&&last?.[1]===edit.pick[1]))){
-      if(accept){prior.accept=true;if(prior.ready)void commit(s,prior.cmd);}
+      if(accept)void acceptCap(s,prior);
       return;
     }
     invalidate();
@@ -230,11 +240,11 @@ export function createOrderedExactEditV2(p:Ports){
       const receipt=await p.peek(s.lease,cmd).catch(()=>undefined);
       if(!current())return;
       const native=receipt&&same(receipt.lease,s.lease)&&receipt.cache.entityId===s.prefix+":1"?receipt:undefined;
-      p.paintCap?.(native?{lease:native.lease,bodies:[],curves:[native.cache],points:[]}:undefined);
+      const ghost=native?{lease:native.lease,bodies:[],curves:[native.cache],points:[]}:undefined;
+      if(p.paintCap&&p.observeOffsetFrame)stage.frame=paintPreviewFrameV2(p.paintCap,ghost);
+      else p.paintCap?.(ghost);
       stage.ready=true;
-      // The regular click executes the staged command. An offscreen or
-      // unrenderable result is not a separate permission gate.
-      if(stage.accept)void commit(s,cmd);
+      if(stage.accept)void acceptCap(s,stage);
     });
   }
   function hover(s:Draft,point:Pt,confirm=false){
@@ -375,14 +385,14 @@ export function createOrderedExactEditV2(p:Ports){
       selectionPreview.confirm(s.lease,cmd,s.first.map(h=>h.kind==="body"?"body":"curve"),()=>live(s));
     }
     await flight;await selectionPreview.settled();await pickedPreview.settled();await singlePreview.settled();
-    const frame=presentation?.frame();
+    const frame=capReview?.cmd===cmd?capReview.frame:presentation?.frame();
     if(frame){
       // Verified curve results can leave the view. Give them a real viewport
       // opportunity without requiring a pan; visible results still draw first.
       const curveInputs=s.first.every(h=>h.kind==="curve");
       const curveSplit=s.name==="Split"&&curveInputs&&s.points.length===0&&s.second.every(h=>h.kind==="curve");
       const canFinishOffscreen=s.name==="Explode"||s.name==="Join"&&curveInputs||
-        s.name==="Trim"||curveSplit||s.name==="Offset"&&!s.both&&!s.cap;
+        s.name==="Trim"||curveSplit||s.name==="Offset"&&(!!s.cap||!s.both);
       const ready=canFinishOffscreen
         ? await frame.done.then(()=>frame.status!=="retired")
         : await waitForPreviewDrawV2(frame,()=>{
@@ -514,7 +524,7 @@ export function createOrderedExactEditV2(p:Ports){
     if(!live(s)){cancel(false);p.report("error",s.name+": input expired. No edit sent.");return true;}
     if(s.step==="first"){await advance(s);return true;}
     if(s.name==="Offset"&&s.cap&&capReview){
-      capReview.accept=true;if(capReview.ready)await commit(s,capReview.cmd);
+      await acceptCap(s,capReview);
     }else if(s.name==="Split"&&(s.second.length||s.points.length)){
       await commit(s,splitCommand(s));
     }else if((s.name==="Trim"||s.name==="Extend")&&s.clicks.length){

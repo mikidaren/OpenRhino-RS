@@ -603,6 +603,55 @@ describe("Offset Cap uses one native closed result",()=>{
     expect(f.execute).toHaveBeenCalledOnce();
     expect(f.execute).toHaveBeenCalledWith(lease,edit);
   });
+  it.each(["Flat","Round"] as const)("Cap=%s waits for the real final-click frame without another confirmation",async label=>{
+    const paint=paintCap();
+    const f=fixture([hit("source")],undefined,undefined,undefined,undefined,paint,true);
+    f.peek.mockResolvedValue(closed);
+    f.tool.start("Offset",`Distance=1m Cap=${label}`,"m",frame);
+    f.mode()!.exactCurveConstruction!.point([3,6,7]);
+    await f.tool.settled();await tick();
+    expect(f.execute).not.toHaveBeenCalled();
+    paint.mock.lastCall?.[0]?.rendered?.();
+    await tick();
+    expect(f.execute).toHaveBeenCalledOnce();
+    expect(f.execute).toHaveBeenCalledWith(lease,f.peek.mock.lastCall?.[1]);
+  });
+  it("gives the confirmed cap a current offscreen opportunity, without making the user pan",async()=>{
+    const paint=paintCap();
+    const f=fixture([hit("source")],undefined,undefined,undefined,undefined,paint,true);
+    f.peek.mockResolvedValue(closed);
+    f.tool.start("Offset","Distance=1m Cap=Flat","m",frame);
+    const mode=f.mode()!.exactCurveConstruction!;
+    mode.hover!([3,5,7]);await f.tool.settled();
+    const hover=paint.mock.lastCall?.[0];
+    hover?.frameUnavailable?.();
+    mode.point([3,6,7]);await tick();
+    expect(f.execute).not.toHaveBeenCalled();
+    const final=paint.mock.lastCall?.[0];
+    expect(final).not.toBe(hover);
+    final?.frameUnavailable?.();
+    await tick();
+    expect(f.execute).toHaveBeenCalledOnce();
+  });
+  it("ThroughPoint only accepts the last native cap frame and Escape retires it",async()=>{
+    const paint=paintCap();
+    const f=fixture([hit("source")],undefined,undefined,undefined,undefined,paint,true);
+    f.peek.mockResolvedValue(closed);
+    f.tool.start("Offset","ThroughPoint Cap=Round","m",frame);
+    const mode=f.mode()!.exactCurveConstruction!;
+    mode.hover!([3,5,7]);await f.tool.settled();
+    const hover=paint.mock.lastCall?.[0];
+    hover?.rendered?.();
+    mode.point([3,6,7]);await f.tool.settled();await tick();
+    const final=paint.mock.lastCall?.[0];
+    expect(final).not.toBe(hover);
+    expect(f.peek.mock.lastCall?.[1].edits[0].pick).toEqual([2,2]);
+    hover?.rendered?.();
+    expect(f.execute).not.toHaveBeenCalled();
+    f.mode()!.exactDocumentCancel!();
+    final?.rendered?.();await tick();
+    expect(f.execute).not.toHaveBeenCalled();
+  });
   it("ThroughPoint stages the final cap click and Esc cancels while the native peek is pending",async()=>{
     const paint=paintCap();
     const f=fixture([hit("source")],undefined,undefined,undefined,undefined,paint);
