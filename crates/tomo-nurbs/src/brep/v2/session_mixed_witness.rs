@@ -144,15 +144,22 @@ impl MixedWitness {
     }
     // Authored drawable geometry previews and their document change receipts.
     // A single Offset authenticates one inherited output row; Trim can instead
-    // leave only removals. CloseCrv and Split replace sources on their authored layers;
-    // Split never replaces the cutters. Explode replaces only the decomposed sources.
+    // leave only removals. CloseCrv, Split, Join and FilletCorners replace sources
+    // via the native authored replacement contract; Split never replaces the
+    // cutters. Explode replaces only the decomposed sources.
     // BothSides keeps its separate paired lease witness.
     pub(super) fn is_authored_corner(&self) -> bool {
         matches!(&self.operation, MixedOperation::CurveEdits { edits }
             if matches!(edits.as_slice(), [KernelCurveEditV2::CurveBooleanRegions { layer: Some(_), .. } | KernelCurveEditV2::Fillet2dDirected { join:true, .. } | KernelCurveEditV2::Fillet2dDirected { engineering:true, .. } | KernelCurveEditV2::Fillet2dDirected { retained_picks: Some(_), .. } | KernelCurveEditV2::Chamfer2d { .. }
                 | KernelCurveEditV2::Chamfer2dDirected { .. } | KernelCurveEditV2::OffsetPicked { both_sides: false, .. }])
             || !edits.is_empty() && edits.iter().all(|edit| matches!(edit, KernelCurveEditV2::TrimPicked { .. })))
-            || matches!(&self.operation, MixedOperation::Replacement { edit: ExactReplacementV2::CloseCurve { .. } | ExactReplacementV2::SplitBatch { .. } | ExactReplacementV2::ExplodeCurves { .. } })
+            || matches!(&self.operation, MixedOperation::Replacement {
+                edit: ExactReplacementV2::CloseCurve { .. }
+                    | ExactReplacementV2::SplitBatch { .. }
+                    | ExactReplacementV2::ExplodeCurves { .. }
+                    | ExactReplacementV2::FilletCorners { .. }
+                    | ExactReplacementV2::Join { .. }
+            })
     }
     pub(super) fn charge(
         &self,
