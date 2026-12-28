@@ -24,10 +24,12 @@ export function packFixtures(lights: readonly SceneLight[], metres: number) {
     const inner = Math.cos(halfAngle * 0.7);
     // Integral of the spot's smoothstep falloff across the cone.
     const solidAngle = type === 2 ? Math.PI * (2 - inner - outer) : type === 3 ? Math.PI : 4 * Math.PI;
-    const power = (light.intensity * 6) / (solidAngle * metres * metres);
+    const lumens = light.photometry?.lumens ?? light.intensity * 600;
+    const power = lumens / (100 * solidAngle * metres * metres);
     const color = new Color(light.color).multiplyScalar(power);
-    const width = type === 3 ? Math.max(1, light.distance || 24) : 0;
-    const height = type === 3 ? Math.max(1, width * 0.6) : 0;
+    const size = light.photometry?.size;
+    const width = type !== 3 ? 0 : size ? size[0] / metres : Math.max(1, light.distance || 24);
+    const height = type !== 3 ? 0 : size ? size[1] / metres : Math.max(1, width * 0.6);
     result.push(...light.position, type, ...direction.toArray(), outer, ...color.toArray(), inner,
       width, height, type === 3 ? 0 : light.distance, Number(light.castShadow));
   }

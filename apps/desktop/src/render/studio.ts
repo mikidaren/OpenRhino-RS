@@ -395,14 +395,20 @@ export class Studio {
     }
     this.dirty = !!exportWidth;
   }
-  pick(x: number, y: number) {
+  private pointerRay(x: number, y: number) {
     const rect = this.canvas.getBoundingClientRect(),
       ray = new T.Raycaster();
     ray.setFromCamera(
       new T.Vector2((2 * (x - rect.left)) / rect.width - 1, 1 - (2 * (y - rect.top)) / rect.height),
       this.current,
     );
-    return this.scene.pick(ray);
+    return ray;
+  }
+  pick(x: number, y: number) {
+    return this.scene.pick(this.pointerRay(x, y));
+  }
+  lightMount(x: number, y: number) {
+    return this.scene.lightMount(this.pointerRay(x, y));
   }
   private sunDirection() {
     const sun = new T.Vector3();

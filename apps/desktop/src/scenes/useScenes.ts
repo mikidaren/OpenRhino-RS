@@ -332,6 +332,7 @@ export function useScenes(o: Inputs) {
     prefer,
     render,
     lights: o.capture().lights,
+    setLights: (lights: NonNullable<SceneData["lights"]>) => o.apply({ mask: ["lights"], lights }),
     lastRender,
     visibility,
     hidden,

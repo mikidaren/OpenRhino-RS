@@ -1,3 +1,4 @@
+import { useLightEditor } from "./LightEditor";
 import { packFixtures } from "./fixtures";
 import { useSurfaceRuler } from "./SurfaceRuler";
 import { neutral } from "./atmosphere";
@@ -88,6 +89,9 @@ export default function RenderPane({
   const down = useRef([0, 0]);
   const { sky, map, visible } = useHdri(true);
   const { views, render, lights } = scenes;
+  const fixtures = useLightEditor({ zh, metres, lights: lights ?? [], setLights: scenes.setLights,
+    documentId: view?.documentId, active: panel === "light" });
+  useEffect(() => { if (fixtures.picking) walking(false); }, [fixtures.picking]);
   useEffect(() => studio?.setFixtures(packFixtures(lights ?? [], metres)), [studio, lights, metres]);
   useEffect(() => {
     const el = canvas.current!;
@@ -336,7 +340,7 @@ export default function RenderPane({
       <div className="tr-view">
         <canvas
           ref={canvas}
-          data-placing={ruler.active}
+          data-placing={ruler.active || fixtures.picking}
           onPointerDown={(e) => {
             down.current = [e.clientX, e.clientY];
             if (walk) e.currentTarget.setPointerCapture(e.pointerId);
@@ -347,6 +351,10 @@ export default function RenderPane({
           }}
           onClick={(e) => {
             if (Math.hypot(e.clientX - down.current[0], e.clientY - down.current[1]) > 4) return;
+            if (fixtures.picking) {
+              fixtures.place(studio?.lightMount(e.clientX, e.clientY));
+              return;
+            }
             const next = studio?.pick(e.clientX, e.clientY);
             if (ruler.active) {
               ruler.pick(next && "bodyId" in next ? next : undefined, e.nativeEvent.offsetX, e.nativeEvent.offsetY);
@@ -369,6 +377,7 @@ export default function RenderPane({
         </div>
         {error ? <output role="alert">{error}</output> : !studio ? <output>TOMO Render…</output> : null}
         {ruler.overlay}
+        {fixtures.overlay}
         {panel && !ruler.active && (
           <aside>
             <button className="tr-close" aria-label={t("关闭面板", "Close panel")} onClick={() => show(null)}>
@@ -376,6 +385,7 @@ export default function RenderPane({
             </button>
             {panel === "light" && (
               <>
+                {fixtures.panel}
                 <b>{t("日照与环境", "Sun & environment")}</b>
                 {slider("EV", "ev", -3, 3, 0.1)}
                 {slider(t("高度角 °", "Altitude °"), "altitude", 3, 87)}

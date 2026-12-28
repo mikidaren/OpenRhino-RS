@@ -153,8 +153,18 @@ export class Surfaces {
     }
     return { data, solid, tiles, emission };
   }
+  private intersection(ray: T.Raycaster) {
+    return ray.intersectObjects([...this.ids.keys(), ...this.ordinary, ...this.furniture], false)[0];
+  }
+  lightMount(ray: T.Raycaster) {
+    const hit = this.intersection(ray);
+    if (!hit?.face) return;
+    const normal = hit.face.normal.clone().applyNormalMatrix(new T.Matrix3().getNormalMatrix(hit.object.matrixWorld));
+    if (normal.dot(ray.ray.direction) > 0) normal.negate();
+    return { point: hit.point, normal };
+  }
   pick(ray: T.Raycaster): SurfaceHit | { asset: string; zone: number } | undefined {
-    const hit = ray.intersectObjects([...this.ids.keys(), ...this.ordinary, ...this.furniture], false)[0];
+    const hit = this.intersection(ray);
     if (hit?.object.userData.tomoAsset)
       return { asset: hit.object.userData.tomoAsset as string, zone: hit.object.userData.zone as number };
     const row = this.ids.get(hit?.object);
