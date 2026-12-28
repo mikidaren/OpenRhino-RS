@@ -2,6 +2,9 @@
 //! validates the finished candidate once and publishes one history entry.
 use super::*;
 
+const MAX_ASSEMBLY_DEFINITIONS: usize = 4_096;
+const MAX_ASSEMBLY_MEMBERS_AND_INSTANCES: usize = 16_384;
+
 enum MemberIndex {
     Object(usize),
     Instance(usize),
@@ -15,7 +18,7 @@ pub(super) fn stage(
 ) -> Result<BlockGeometryDelta> {
     if session.document_graph() != Some(graph)
         || blocks.is_empty()
-        || blocks.len() > 256
+        || blocks.len() > MAX_ASSEMBLY_DEFINITIONS
         || groups.len() > MAX_BLOCK_EDIT
     {
         return Err(refuse(
@@ -36,8 +39,9 @@ pub(super) fn stage(
             .saturating_add(b.model_objects.len())
             .saturating_add(b.instances.len());
         if b.model_objects.is_empty()
+            || b.model_objects.len() > MAX_BLOCK_EDIT
             || b.instances.is_empty()
-            || total > MAX_BLOCK_EDIT
+            || total > MAX_ASSEMBLY_MEMBERS_AND_INSTANCES
             || b.instances.iter().any(|i| i.definition != b.definition.id)
         {
             return Err(refuse(

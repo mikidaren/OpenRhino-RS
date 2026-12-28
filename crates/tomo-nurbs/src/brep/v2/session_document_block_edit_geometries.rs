@@ -37,7 +37,7 @@ pub(super) fn stage_many(
         total = total.saturating_add(d.members.len());
         total_instances = total_instances.saturating_add(d.expected_instances.len());
         if total > MAX_BLOCK_EDIT
-            || total_instances > MAX_BLOCK_EDIT
+            || total_instances > MAX_OCCURRENCE_WITNESSES
             || !seen.insert(d.definition.clone())
         {
             return Err(refuse(
@@ -59,7 +59,7 @@ fn plan(
     if members.is_empty()
         || members.len() > MAX_BLOCK_EDIT
         || expected_instances.is_empty()
-        || expected_instances.len() > MAX_BLOCK_EDIT
+        || expected_instances.len() > MAX_OCCURRENCE_WITNESSES
     {
         return Err(refuse("definition edit requires bounded complete coverage"));
     }

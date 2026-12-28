@@ -329,12 +329,38 @@ fn apply_effective(
     })
 }
 
-impl KernelSessionV2 {
-    /// Query one represented object or instance and its exact authored path.
-    /// ByLayer means the assigned layer, not an invented ancestor material;
-    /// ByParent recursively follows the supplied occurrence chain. A root
-    /// ByParent has no represented parent and is explicitly unresolved.
-    pub fn document_effective_properties(
+/// Reuse these immutable indexes across a complete read-only graph traversal.
+/// The graph remains borrowed; no cached result can outlive its document.
+pub(crate) struct DocumentPropertyIndex<'a> {
+    layers: BTreeMap<&'a DocumentIdV2, &'a DocumentLayerV2>,
+    instances: BTreeMap<&'a DocumentIdV2, &'a DocumentInstanceV2>,
+    objects: BTreeMap<&'a DocumentIdV2, &'a DocumentObjectV2>,
+    materials: BTreeMap<&'a DocumentIdV2, &'a DocumentMaterialV2>,
+}
+
+impl<'a> DocumentPropertyIndex<'a> {
+    pub(crate) fn new(g: &'a DocumentGraphV2) -> Self {
+        Self {
+            layers: g.layers.iter().map(|l| (&l.id, l)).collect(),
+            instances: g.instances.iter().map(|v| (&v.id, v)).collect(),
+            objects: g.objects.iter().map(|v| (&v.id, v)).collect(),
+            materials: g.materials.iter().map(|v| (&v.id, v)).collect(),
+        }
+    }
+
+    pub(crate) fn layer(&self, id: &DocumentIdV2) -> Option<&'a DocumentLayerV2> {
+        self.layers.get(id).copied()
+    }
+    pub(crate) fn instance(&self, id: &DocumentIdV2) -> Option<&'a DocumentInstanceV2> {
+        self.instances.get(id).copied()
+    }
+    pub(crate) fn object(&self, id: &DocumentIdV2) -> Option<&'a DocumentObjectV2> {
+        self.objects.get(id).copied()
+    }
+    pub(crate) fn material(&self, id: &DocumentIdV2) -> Option<&'a DocumentMaterialV2> {
+        self.materials.get(id).copied()
+    }
+    pub(crate) fn resolve(
         &self,
         target: &DocumentIdV2,
         instance_path: &[DocumentIdV2],
@@ -342,11 +368,6 @@ impl KernelSessionV2 {
         if instance_path.len() > MAX_TREE_DEPTH {
             return Err(invalid("occurrence path budget exceeded").into());
         }
-        let g = self
-            .document_graph()
-            .ok_or_else(|| invalid("no native document graph"))?;
-        let layers: BTreeMap<_, _> = g.layers.iter().map(|l| (&l.id, l)).collect();
-        let instances: BTreeMap<_, _> = g.instances.iter().map(|v| (&v.id, v)).collect();
         let mut owner = DocumentOwnerV2::Model;
         let mut visible = true;
         let mut locked = false;
@@ -356,14 +377,14 @@ impl KernelSessionV2 {
             DocumentEffectiveMaterialKindV2::UnresolvedParent,
         );
         for id in instance_path {
-            let i = instances
+            let i = self.instances
                 .get(id)
                 .ok_or_else(|| invalid("unknown occurrence path instance"))?;
             if i.owner != owner {
                 return Err(invalid("occurrence path has foreign definition owner").into());
             }
             resolved = apply_effective(
-                &layers,
+                &self.layers,
                 Props::from(*i),
                 resolved,
                 &mut visible,
@@ -373,10 +394,10 @@ impl KernelSessionV2 {
                 id: i.definition.clone(),
             };
         }
-        let p = if let Some(i) = instances.get(target) {
+        let p = if let Some(i) = self.instances.get(target) {
             Props::from(*i)
-        } else if let Some(v) = g.objects.iter().find(|v| &v.id == target) {
-            Props::from(v)
+        } else if let Some(v) = self.objects.get(target) {
+            Props::from(*v)
         } else {
             return Err(invalid("unknown property target").into());
         };
@@ -384,7 +405,7 @@ impl KernelSessionV2 {
             return Err(invalid("property target not owned by occurrence path").into());
         }
         let (material, material_owner, material_kind) =
-            apply_effective(&layers, p, resolved, &mut visible, &mut locked)?;
+            apply_effective(&self.layers, p, resolved, &mut visible, &mut locked)?;
         Ok(DocumentEffectivePropertiesV2 {
             target: target.clone(),
             instance_path: instance_path.to_vec(),
@@ -397,6 +418,21 @@ impl KernelSessionV2 {
             visible,
             locked,
         })
+    }
+}
+
+impl KernelSessionV2 {
+    /// Query one represented object or instance and its exact authored path.
+    /// ByLayer means the assigned layer, not an invented ancestor material;
+    /// ByParent recursively follows the supplied occurrence chain. A root
+    /// ByParent has no represented parent and is explicitly unresolved.
+    pub fn document_effective_properties(
+        &self,
+        target: &DocumentIdV2,
+        instance_path: &[DocumentIdV2],
+    ) -> Result<DocumentEffectivePropertiesV2> {
+        let graph = self.document_graph().ok_or_else(|| invalid("no native document graph"))?;
+        DocumentPropertyIndex::new(graph).resolve(target, instance_path)
     }
 }
 

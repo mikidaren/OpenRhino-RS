@@ -7,9 +7,13 @@ use tomo_geom::Plane;
 use crate::brep::v2::{
     command::KernelEntityV2,
     session::KernelSessionV2,
-    session_document::{DocumentGeometryV2, DocumentGraphV2, DocumentIdV2, DocumentObjectV2, DocumentOwnerV2},
+    session_document::{properties::DocumentPropertyIndex, DocumentGeometryV2, DocumentGraphV2, DocumentGroupV2, DocumentIdV2, DocumentObjectV2, DocumentOwnerV2},
 };
 
+// Match native multi-root occurrence expansion budgets. The quantity report
+// records incomplete coverage explicitly rather than silently dropping leaves.
+const MAX_OCCURRENCE_LEAVES: usize = 32_768;
+const MAX_OCCURRENCE_STEPS: usize = 262_144;
 pub(super) type Mat = [[f64; 4]; 4];
 const IDENTITY: Mat = [
     [1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.],
@@ -68,25 +72,25 @@ fn entity_kind(entity: &KernelEntityV2) -> &'static str {
     }
 }
 
-fn layer_info(graph: &DocumentGraphV2, id: &DocumentIdV2) -> Value {
-    let Some(layer) = graph.layers.iter().find(|l| &l.id == id) else { return Value::Null };
+fn layer_info(index: &DocumentPropertyIndex<'_>, id: &DocumentIdV2) -> Value {
+    let Some(layer) = index.layer(id) else { return Value::Null };
     let mut parts = vec![layer.name.as_str()];
     let mut parent = layer.parent.as_ref();
     while let Some(id) = parent {
-        let Some(p) = graph.layers.iter().find(|l| &l.id == id) else { break };
+        let Some(p) = index.layer(id) else { break };
         parts.push(&p.name);
         parent = p.parent.as_ref();
     }
     parts.reverse();
     json!({"id":id,"name":layer.name,"path":parts})
 }
-fn group_roots(graph: &DocumentGraphV2, start: &str) -> BTreeSet<String> {
+fn group_roots(groups: &BTreeMap<&str, &DocumentGroupV2>, start: &str) -> BTreeSet<String> {
     let mut leaves = BTreeSet::new();
     let mut visited = BTreeSet::new();
     let mut todo = vec![start];
     while let Some(id) = todo.pop() {
         if !visited.insert(id) { continue; }
-        if let Some(g) = graph.groups.iter().find(|g| g.id.0 == id) {
+        if let Some(g) = groups.get(id) {
             todo.extend(g.members.iter().map(|x| x.0.as_str()));
         } else {
             leaves.insert(id.to_owned());
@@ -105,7 +109,7 @@ fn matches_part(t: &MeasureTarget, entity: &KernelEntityV2) -> bool {
 }
 
 struct Resolver<'a> {
-    session: &'a KernelSessionV2,
+    properties: Option<DocumentPropertyIndex<'a>>,
     graph: Option<&'a DocumentGraphV2>,
     explicit: bool,
     // Fully qualified roots requested directly or through a group.
@@ -127,7 +131,7 @@ impl<'a> Resolver<'a> {
         let object_id = object.map(|o| o.id.0.clone());
         let leaf_id = object_id.as_deref().unwrap_or(&entity_id);
         let root = path.first().map(|id| id.0.as_str()).unwrap_or(&entity_id);
-        let root_name = self.graph.and_then(|g| path.first().and_then(|id| g.instances.iter().find(|i| &i.id==id)))
+        let root_name = self.properties.as_ref().and_then(|index| path.first().and_then(|id| index.instance(id)))
             .map(|i|i.name.as_str()).or_else(||object.map(|o|o.name.as_str())).filter(|name| !name.is_empty()).unwrap_or(root);
         let occurrence = if path.is_empty() {
             entity_id.clone()
@@ -154,8 +158,8 @@ impl<'a> Resolver<'a> {
         let mut layer = Value::Null;
         let mut material = Value::Null;
         let mut locked = false;
-        if let (Some(g), Some(o)) = (self.graph, object) {
-            let Ok(props) = self.session.document_effective_properties(&o.id, path) else {
+        if let (Some(index), Some(o)) = (self.properties.as_ref(), object) {
+            let Ok(props) = index.resolve(&o.id, path) else {
                 self.result.skipped.push(json!({"kind":kind,"id":occurrence,"reason":"invalidOccurrence"}));
                 return;
             };
@@ -164,9 +168,9 @@ impl<'a> Resolver<'a> {
                     if self.explicit { self.result.skipped.push(json!({"kind":kind,"id":occurrence,"reason":"hidden"})); }
                     return;
                 }
-                layer = layer_info(g, &props.authored_layer);
+                layer = layer_info(index, &props.authored_layer);
                 locked = props.locked;
-                if let Some(m) = g.materials.iter().find(|m| Some(&m.id) == props.material.as_ref()) {
+                if let Some(m) = props.material.as_ref().and_then(|id| index.material(id)) {
                     material = json!({"id":m.id,"name":m.name,"owner":props.material_owner,"kind":props.material_kind});
                 }
             }
@@ -207,12 +211,13 @@ impl<'a> Resolver<'a> {
 pub(super) fn resolve<'a>(session: &'a KernelSessionV2, scope: Option<&MeasureScope>) -> Sources<'a> {
     let graph = session.document_graph();
     let requested: BTreeSet<_> = scope.into_iter().flat_map(|s| s.targets.iter().cloned()).collect();
-    let mut r = Resolver { session,graph,explicit:scope.is_some(),whole:BTreeSet::new(),
+    let mut r = Resolver { properties:graph.map(DocumentPropertyIndex::new),graph,explicit:scope.is_some(),whole:BTreeSet::new(),
         parts:vec![],group_members:BTreeMap::new(),matched:BTreeSet::new(),
         result:Sources{rows:vec![],skipped:vec![]} };
     if let Some(g) = graph {
+        let groups: BTreeMap<_,_> = g.groups.iter().map(|g|(g.id.0.as_str(),g)).collect();
         for group in &g.groups {
-            let roots = group_roots(g,&group.id.0);
+            let roots = group_roots(&groups,&group.id.0);
             let selected = requested.contains(&MeasureTarget{kind:"group".into(),id:group.id.0.clone(),body_id:None});
             for root in roots {
                 r.group_members.entry(root.clone()).or_default().push(json!({"id":group.id,"name":group.name}));
@@ -238,9 +243,8 @@ pub(super) fn resolve<'a>(session: &'a KernelSessionV2, scope: Option<&MeasureSc
                 r.add(e,Some(o),&[],IDENTITY,Value::Null,whole);
             }
         }
-        let instances: BTreeMap<_,_> = g.instances.iter().map(|i|(&i.id,i)).collect();
         let definitions: BTreeMap<_,_> = g.definitions.iter().map(|d|(&d.id,d)).collect();
-        let objects: BTreeMap<_,_> = g.objects.iter().map(|o|(&o.id,o)).collect();
+        let (mut visits, mut leaves) = (0usize,0usize);
         for i in g.instances.iter().filter(|i| matches!(i.owner,DocumentOwnerV2::Model)) {
             let whole = r.matches_whole("instance",&i.id.0);
             let has_part = r.parts.iter().any(|p| p.body_id.as_ref().is_some_and(|id| id.starts_with(&format!("{}/",i.id.0))));
@@ -251,27 +255,28 @@ pub(super) fn resolve<'a>(session: &'a KernelSessionV2, scope: Option<&MeasureSc
             // Same validated occurrence DAG/factors as Make2D: apply each
             // metre_transform once, then body placement in add().
             let mut todo = vec![(&i.id,IDENTITY,Vec::new())];
-            let (mut visits, mut leaves) = (0usize,0usize);
             while let Some((id,transform,path)) = todo.pop() {
                 visits += 1;
-                if visits > 32_768 || leaves >= 4096 {
+                if visits > MAX_OCCURRENCE_STEPS || leaves >= MAX_OCCURRENCE_LEAVES {
                     r.result.skipped.push(json!({"kind":"instance","id":i.id.0,"reason":"occurrenceBudget"}));
                     break;
                 }
-                if let Some(node)=instances.get(id) {
-                    if session.document_effective_properties(id,&path).is_ok_and(|p| !p.visible) {
+                // The index borrows this active immutable graph.
+                let Some(index)=r.properties.as_ref() else { continue };
+                if let Some(node)=index.instance(id) {
+                    if index.resolve(id,&path).is_ok_and(|p| !p.visible) {
                         if r.explicit { r.result.skipped.push(json!({"kind":"instance","id":id.0,"reason":"hidden"})); }
                         continue;
                     }
                     let Some(d)=definitions.get(&node.definition) else { continue };
-                    if visits+todo.len()+d.members.len()>32_768 {
+                    if visits+todo.len()+d.members.len()>MAX_OCCURRENCE_STEPS {
                         r.result.skipped.push(json!({"kind":"instance","id":i.id.0,"reason":"occurrenceBudget"}));
                         break;
                     }
                     let mut path=path; path.push(id.clone());
                     let transform=product(transform,node.metre_transform);
                     todo.extend(d.members.iter().rev().map(|member|(member,transform,path.clone())));
-                } else if let Some(o)=objects.get(id) {
+                } else if let Some(o)=index.object(id) {
                     if let DocumentGeometryV2::DefinitionEntity{entity}= &o.geometry {
                         leaves+=1;
                         r.add(entity,Some(o),&path,transform,definition.clone(),whole);

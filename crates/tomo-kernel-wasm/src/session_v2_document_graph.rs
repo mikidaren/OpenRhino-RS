@@ -5,9 +5,11 @@ use tomo_nurbs::brep::v2::session_document::{
     DocumentGeometryV2, DocumentGraphV2, DocumentOwnerV2,
 };
 
-// Each definition member contributes an object and an authored membership row.
-// Metadata and display-item work remain independently bounded from the member count.
-const MAX_METADATA_ROWS: usize = 8_192;
+// Match native DocumentGraphV2 row and membership budgets independently.
+// Grouping an occurrence must not charge it twice against the row budget.
+const MAX_METADATA_ROWS: usize = 32_768;
+const MAX_MEMBERSHIP_LINKS: usize = 131_072;
+const MAX_SOURCE_OMISSIONS: usize = 4_096;
 // Count unique definition members, not repeated occurrences. Real authored
 // models may have hundreds of distinct native B-Rep components.
 const MAX_DEFINITION_VIEWS: usize = 4_096;
@@ -19,14 +21,16 @@ fn budget() -> Value {
 
 pub(super) fn document_graph_display(graph: &DocumentGraphV2, tolerance: f64) -> Value {
     let rows = graph.layers.len() + graph.materials.len() + graph.groups.len()
-        + graph.definitions.len() + graph.objects.len() + graph.instances.len()
-        + graph.source_omissions.len()
-        + graph.groups.iter().map(|x| x.members.len()).sum::<usize>()
-        + graph.definitions.iter().map(|x| x.members.len()).sum::<usize>();
+        + graph.definitions.len() + graph.objects.len() + graph.instances.len();
+    let links = graph.groups.iter().map(|x| x.members.len())
+        .chain(graph.definitions.iter().map(|x| x.members.len()))
+        .fold(0usize, usize::saturating_add);
     let members=graph.objects.iter()
         .filter(|x| matches!(x.geometry, DocumentGeometryV2::DefinitionEntity { .. }))
         .count();
-    if rows > MAX_METADATA_ROWS || members > MAX_DEFINITION_VIEWS { return budget(); }
+    if rows > MAX_METADATA_ROWS || links > MAX_MEMBERSHIP_LINKS
+        || graph.source_omissions.len() > MAX_SOURCE_OMISSIONS
+        || members > MAX_DEFINITION_VIEWS { return budget(); }
 
     let mut objects=Vec::with_capacity(graph.objects.len());
     let mut definitions=Vec::with_capacity(members);
@@ -120,6 +124,83 @@ mod tests {
         assert_eq!(s.revision(),before);
         println!("regular native definition views={COUNT} display_items={items}");
     }
+    #[test]
+    fn grouped_buildings_project_every_native_occurrence_with_shared_views() {
+        use tomo_geom::Plane;
+        use tomo_nurbs::brep::v2::{
+            command::KernelEntityV2, primitives::create_box,
+            session::KernelSessionV2, session_document::*,
+            BodyId, RigidPlacement,
+        };
+        let id=|n:usize| DocumentIdV2(format!("00000000-0000-4000-8000-{n:012x}"));
+        for count in [5_000usize, 10_000] {
+            let layer=id(1);
+            let mut g=DocumentGraphV2 {
+                schema:DocumentGraphSchemaV2::V1,unit_system:4,metres_per_unit:1.,
+                source_omissions:vec![], layers:vec![DocumentLayerV2{
+                    id:layer.clone(),name:"Structure".into(),parent:None,material:None,
+                    color:[0;4],plot_color:[0;4],plot_weight_mm:0.,visible:true,locked:false,expanded:true,
+                }],
+                materials:vec![],groups:vec![],definitions:vec![],objects:vec![],instances:vec![],
+            };
+            for (i,(name,dims)) in [("Column",[0.4,0.4,3.2]),("Beam",[6.,0.3,0.6]),
+                ("Window",[1.5,0.15,1.2]),("Door",[1.,0.15,2.1])].into_iter().enumerate() {
+                let def=id(10+i);
+                let obj=id(20+i);
+                let body=create_box(BodyId(format!("prototype-{i}")),
+                    RigidPlacement::try_from(Plane::xy()).unwrap(),dims[0],dims[1],dims[2]).unwrap();
+                g.objects.push(DocumentObjectV2{
+                    id:obj.clone(),name:name.into(),owner:DocumentOwnerV2::Definition{id:def.clone()},
+                    mode:DocumentObjectModeV2::DefinitionMember,layer:layer.clone(),material:None,
+                    material_source:DocumentMaterialSourceV2::Layer,geometry:DocumentGeometryV2::DefinitionEntity{
+                        entity:KernelEntityV2::Body{body}},
+                });
+                g.definitions.push(DocumentDefinitionV2{
+                    id:def,name:name.into(),description:String::new(),url:String::new(),url_tag:String::new(),
+                    units:4,metres_per_unit:1.,custom_unit_name:String::new(),members:vec![obj],
+                });
+            }
+            for n in 0..count {
+                let transform=[[1.,0.,0.,(n/20) as f64*6.],[0.,1.,0.,(n/5%4) as f64*6.],
+                    [0.,0.,1.,(n%5) as f64*3.2],[0.,0.,0.,1.]];
+                g.instances.push(DocumentInstanceV2{
+                    id:id(100+n),name:format!("Component {n}"),owner:DocumentOwnerV2::Model,
+                    mode:DocumentObjectModeV2::Normal,definition:id(10+n%4),layer:layer.clone(),
+                    material:None,material_source:DocumentMaterialSourceV2::Layer,
+                    native_transform:transform,metre_transform:transform,
+                });
+            }
+            for floor in 0..5 {
+                g.groups.push(DocumentGroupV2{id:id(20_000+floor),name:format!("Floor {floor}"),
+                    members:(floor..count).step_by(5).map(|n|id(100+n)).collect()});
+            }
+            let mut s=KernelSessionV2::new("building-source").unwrap();
+            s.import_document_atomic_at(0,g.clone(),vec![]).unwrap();
+            let archive=s.export_checkpoint_json().unwrap();
+            let mut registry=KernelDocumentRegistryV2::default();
+            let mut call=|request:Value| -> Value {
+                serde_json::from_str(&run_session_command_v2(&mut registry,&request.to_string())).unwrap()
+            };
+            let doc="grouped-building";
+            let open=call(json!({"protocolVersion":2,"documentId":doc,"op":"stage_open","archive":archive}));
+            assert_eq!(open["ok"],true,"{open}");
+            let revision=open["revision"].as_u64().unwrap();
+            let read=call(json!({"protocolVersion":2,"documentId":doc,"op":"read",
+                "expectedRevision":revision,"chordTolerance":0.001}));
+            assert_eq!(read["ok"],true);
+            assert_eq!(read["revision"],revision);
+            let projection=&read["result"]["documentGraph"];
+            assert_eq!(projection["status"],"ready","{}",projection["code"]);
+            assert_eq!(projection["instances"],json!(g.instances));
+            assert_eq!(projection["groups"],json!(g.groups));
+            assert_eq!(projection["definitions"],json!(g.definitions));
+            let views=projection["definitionViews"].as_array().unwrap();
+            assert_eq!(views.len(),4);
+            assert!(views.iter().all(|v|v["view"]["display"]["status"]=="ready"));
+            assert_eq!(read["result"]["views"].as_array().unwrap().len(),0);
+        }
+    }
+
     #[test]
     fn full_reads_share_definition_views_without_publishing_interactive_members() {
         let mut registry = KernelDocumentRegistryV2::default();

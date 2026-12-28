@@ -18,6 +18,8 @@ use std::{
 };
 
 const MAX_ROWS: usize = 32_768;
+// Total authored model bindings, independent of the arbitrary archive import transaction.
+const MAX_AUTHORED_MODEL_ROOTS: usize = 16_384;
 const MAX_LINKS: usize = 131_072;
 const MAX_TREE_DEPTH: usize = 64;
 const MAX_TEXT_BYTES: usize = 4 * 1024 * 1024;
@@ -645,7 +647,7 @@ impl ValidatedDocumentV2 {
                 return Err(invalid("duplicate document geometry handle").into());
             }
         }
-        if model_ids.len() > super::MAX_IMPORT_BATCH_BODIES {
+        if model_ids.len() > MAX_AUTHORED_MODEL_ROOTS {
             return Err(invalid("document root entity batch budget exceeded").into());
         }
         Ok(Self { graph, model_ids })
