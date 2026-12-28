@@ -8,18 +8,20 @@ import {isExactPickedCornerV2,planExactPickedCornerV2,updateExactCornerOptionsV2
   type ExactCornerCommandV2,type ExactCornerCurveV2,type ExactCornerOptionsV2,type ExactPickedCornerNameV2} from "./exactCurveEditV2";
 import type {KernelCurveRenderCacheV2,KernelDisplayPlacementV2} from "./kernelReadProjectionV2";
 import type {M2Ghost} from "./m2ToolPortsV2";
+import {paintPreviewFrameV2,type PreviewFrameV2} from "./splitResultPreviewV2";
 
 type Pt=[number,number,number];
 type XYZ=Readonly<{x:number;y:number;z:number}>;
 type Receipt={kind:string;code?:string;message?:string};
 export type ExactCornerPreviewV2=Readonly<{lease:ExactAuthoringLeaseV2;cache:KernelCurveRenderCacheV2}>;
+type CornerGhost=M2Ghost&{trimSources?:readonly string[]};
 type Ports={
   current:()=>ExactAuthoringLeaseV2|undefined;
   resolve:(pick:ExactCurvePickV2)=>KernelCurveRenderCacheV2|undefined;
   mintId:()=>string;
   execute:(lease:ExactAuthoringLeaseV2,command:ExactCornerCommandV2)=>Promise<Receipt>;
   peek:(lease:ExactAuthoringLeaseV2,command:ExactCornerCommandV2)=>Promise<readonly KernelCurveRenderCacheV2[]|undefined>;
-  paint:(preview:(M2Ghost&{trimSources?:readonly string[]})|undefined)=>void;
+  paint:(preview:(CornerGhost&PreviewFrameV2)|undefined)=>void;
   report:(kind:"info"|"error"|"result",message:string)=>void;
   selected?:()=>readonly ExactCurvePickV2[];
   session?:()=>InteractiveSessionState|null;
@@ -60,7 +62,7 @@ function buildFilletPreview(cornerPt:Pt,u:Pt,v:Pt,halfAngle:number,radius:number
 export function createExactCornerToolV2(ports:Ports){
   let draft:Draft|undefined;
   let candidate:ExactCurveHitV2|undefined;
-  let latest:{draft:Draft;key:string;command:ExactCornerCommandV2}|undefined;
+  let latest:{draft:Draft;key:string;command:ExactCornerCommandV2;frame?:ReturnType<typeof paintPreviewFrameV2>}|undefined;
   let running:Promise<void>|undefined;
   const live=(d:Draft)=>draft===d&&same(ports.current(),d.lease);
   const length=(d:Draft,value:number)=>formatMeasurement(value,1,d.units);
@@ -72,6 +74,7 @@ export function createExactCornerToolV2(ports:Ports){
   const interactive=()=>!!ports.setSession;
   function clearHover(){
     if(!latest)return;
+    latest.frame?.retire();
     latest=undefined;ports.paint(undefined);
   }
   function cancel(announce=true){
@@ -242,8 +245,9 @@ export function createExactCornerToolV2(ports:Ports){
     const key=JSON.stringify(command);
     if(latest?.key===key)return running;
     const previous=latest?.command.edits[0],edit=command.edits[0];
+    latest?.frame?.retire();
     if(previous?.incoming!==edit.incoming||previous?.outgoing!==edit.outgoing)ports.paint(undefined);
-    const queued={draft:d,key,command};latest=queued;
+    latest={draft:d,key,command};
     // At most one request in flight. A newer hover position/option replaces,
     // rather than queues behind, the previous pending candidate.
     if(!running){
@@ -255,7 +259,8 @@ export function createExactCornerToolV2(ports:Ports){
               const e=item.command.edits[0],sources=[e.incoming,e.outgoing];
               if(curves?.length){
                 const trimSources=e.join?sources:sources.filter(id=>curves.some(c=>c.entityId===id));
-                ports.paint({lease:item.draft.lease,bodies:[],curves,points:[],trimSources});
+                const ghost:CornerGhost={lease:item.draft.lease,bodies:[],curves,points:[],trimSources};
+                item.frame=paintPreviewFrameV2(ports.paint,ghost);
               }else{
                 ports.paint(undefined);
                 if(item.draft.mode&&item.draft.fixedRadius&&e.operation==="fillet_2d_directed")
@@ -280,6 +285,16 @@ export function createExactCornerToolV2(ports:Ports){
     }
     const cmd=resolution.command;
     d.committing=true;await previewCommand(d,cmd);
+    const final=latest?.draft===d&&latest.key===JSON.stringify(cmd)?latest:undefined;
+    if(final?.frame?.status==="unavailable"){
+      final.frame.retire();
+      final.frame=paintPreviewFrameV2(ports.paint,final.frame.ghost);
+    }
+    // Accept the actual final click/radius result after its viewport
+    // opportunity. An offscreen result does not require another gesture.
+    const frame=final?.frame;
+    if(frame?.status==="pending")await frame.done;
+    if(frame?.status==="retired")return true;
     if(!live(d)||!source(d,h)||!source(d,d.first!)){
       if(draft===d)cancel(false);
       return true;
