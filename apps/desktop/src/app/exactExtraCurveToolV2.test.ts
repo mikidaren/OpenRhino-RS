@@ -353,7 +353,7 @@ describe("CurveBoolean result confirmation",()=>{
   });
 });
 
-describe("native BlendCrv, Match and Connect workflow",()=>{
+describe("native pair curve workflow",()=>{
   const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
   const hits=["a","b"].map(id=>({id,kind:"curve" as const,owns:()=>true}));
   const layer="10000000-0000-4000-8000-000000000010",objectId="10000000-0000-4000-8000-000000000011";
@@ -375,6 +375,8 @@ describe("native BlendCrv, Match and Connect workflow",()=>{
     ["BlendCrv","BulgeA=1.5",{op:"blend_crv",bulge_a:1.5},true],
     ["Match","Continuity=G0",{op:"match_curve",continuity:0},false],
     ["Connect","DeleteInput=No",{op:"connect_curves",delete_input:false},true],
+    ["ArcBlend","Ratio=0.65",{op:"arc_blend",ratio:.65},true],
+    ["TweenCurves","Count=4",{op:"tween_curves",count:4},true],
   ] as const)("%s collects ordinary clicks and accepts only the last exact option frame on Enter",async(name,option,fields,creates)=>{
     const {f,peek,creation,tool,frame}=setupPair();
     tool.start(name,"","m",chart,undefined,creation);
@@ -398,6 +400,23 @@ describe("native BlendCrv, Match and Connect workflow",()=>{
     await accepted;
     expect(f.execute).toHaveBeenCalledTimes(1);
     expect(f.execute).toHaveBeenCalledWith(f.ports.current(),latest);
+  });
+
+  it("Crv2View keeps plan and elevation selection order through a native final frame",async()=>{
+    const {f,peek,creation,tool,frame}=setupPair();
+    tool.start("Crv2View","","m",chart,undefined,creation);
+    expect(f.getSession()?.prompt).toContain("the plan curve");
+    tool.pickGroup?.([hits[0]],"replace");
+    expect(f.getSession()?.prompt).toContain("the elevation curve");
+    tool.pickGroup?.([hits[1]],"replace");
+    const accepted=tool.finish();await tick();
+    const command=peek.mock.lastCall![1];
+    expect(command).toMatchObject({layer,object_ids:[objectId],op:{op:"crv2_view",plan:"a",elevation:"b",samples:32}});
+    expect(f.execute).not.toHaveBeenCalled();
+    frame().rendered?.();
+    await accepted;
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    expect(f.execute).toHaveBeenCalledWith(f.ports.current(),command);
   });
 
   it.each(["Match","Connect"] as const)("%s does not require a creation layer for a native in-place edit",async name=>{
