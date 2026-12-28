@@ -116,3 +116,21 @@ it("opens the first Heightfield in an eligible blank document and binds the acti
   }),expect.any(Function),creation);
   expect(f.body).not.toHaveBeenCalled();
 });
+
+it.each(["PointsOn","PointsOff","EditPtOn","InsertControlPoint Parameter=0.35","RemoveControlPoint Direction=V Index=2","CageEdit Counts=3,2,2"])(
+  "routes %s through the current native control controller without a legacy prompt",async command=>{
+    setViewportInteractionProfile("rhino");
+    const f=setup(false,true),dispatch=f.parsed,start=vi.fn(()=>true),viewWithGeometry={...view,caches:[{} as never]};
+    const exactV2={locked:()=>true,active:()=>({})};
+    dispatch.documentStore.getKernelReadProjectionV2=()=>viewWithGeometry;
+    Object.assign(f.raw,{exactV2,currentExactProjection:dispatch.documentStore.getKernelReadProjectionV2});
+    await resolveRawCatalogCommand(f.raw,command,false,f.issue);
+    expect(f.prompt).not.toHaveBeenCalled();expect(f.issue).toHaveBeenCalledOnce();
+    Object.assign(dispatch,{exactV2,rhinoOptionsRef:{current:{units:"mm"}},cplaneRef:{current:WORLD_TOP_CPLANE},
+      featurePicker:{cancel:vi.fn()},exactCurveEdit:{cancel:vi.fn(),control:{active:()=>false,start}},
+      exactSurface:{cancel:vi.fn()},solidTool:{cancel:vi.fn()}});
+    const parsed=resolveSketchCommandInput(command,false,false,{},{authority:"exactV2"});
+    expect(parsed).toBeTruthy();await runParsedCommandV2(dispatch,parsed!);
+    expect(start).toHaveBeenCalledWith(parsed!.spec.name,parsed!.rawArgs,"mm",expect.objectContaining({z:1}));
+    expect(f.body).not.toHaveBeenCalled();
+});

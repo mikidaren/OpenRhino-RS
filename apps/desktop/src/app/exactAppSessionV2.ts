@@ -1,3 +1,4 @@
+import {registerNativeControlLatticeReadV2} from "./kernelControlLatticeV2";
 import {registerNativeCurvatureReadV2} from "./kernelSurfaceCurvatureV2";
 import {parseExactPushPullOptionsV2,type ExactPushPullOptionsV2} from "./exactPushPullOptionsV2";
 import {authoredSurfaceGeometryV2} from "./authoredSurfaceGeometryV2";
@@ -100,8 +101,9 @@ export function createExactAppSessionV2(
     }};
   }
   function bindCurvature(view:KernelReadProjectionV2,client:Client) {
-    registerNativeCurvatureReadV2(view,(input,signal)=>client.send(input,signal),
-      ()=>active()?.client===client&&store.getKernelReadProjectionV2()===view,CHORD_TOLERANCE);
+    const current=()=>active()?.client===client&&store.getKernelReadProjectionV2()===view;
+    registerNativeCurvatureReadV2(view,(input,signal)=>client.send(input,signal),current,CHORD_TOLERANCE);
+    registerNativeControlLatticeReadV2(view,(input,signal)=>client.send(input,signal),current);
   }
   function prepare(id:string, client:Client, getBinding:()=>Binding|undefined) {
     return createExactAuthoringV2({documentId:id,chordTolerance:CHORD_TOLERANCE,client,project:projectKernelReadReplyV2,

@@ -1,3 +1,4 @@
+import {isExactControlCommandV2} from "../../exactControlEditToolV2";
 import {beginSurfaceAnalysisOptionsV2,isSurfaceAnalysisCommandV2,surfaceAnalysisChoiceV2} from "../../surfaceAnalysisOptionsV2";
 import {type captureExactLayerCreationV2,type ExactLayerCreationV2} from "../../exactLayerCreationV2";
 import {exactSceneCommandRefusalV2,needsExactSceneGuardV2} from "../../exactSceneCommandGuardV2";
@@ -60,7 +61,7 @@ export interface RunParsedCommandV2Ports {
   exactPicks: ReturnType<typeof createExactInteractionSelectionV2>;
   clearExactSelectionV2: () => void;
   featurePicker: ReturnType<typeof createWorkbenchFeaturePickerV2>;
-  exactCurveEdit: Pick<ReturnType<typeof useExactWorkbenchV2>["exactCurveEdit"],"start"|"cancel"> & {retireOrdered?():boolean};
+  exactCurveEdit: Pick<ReturnType<typeof useExactWorkbenchV2>["exactCurveEdit"],"start"|"cancel"> & {retireOrdered?():boolean;control?:ReturnType<typeof import("../../exactControlEditToolV2").createExactControlEditToolV2>};
   viewV2: Parameters<typeof executeExactAppCommandV2>[5];
   solidTool: ReturnType<typeof useExactSolidPreviewV2>;
   exactArrayDraft?: ReturnType<typeof import("../../exactArrayDraftV2").createExactArrayDraftV2>;
@@ -96,6 +97,15 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   if(needsExactSceneGuardV2(parsed.spec.name)){const refusal=exactSceneCommandRefusalV2(parsed.spec.name,parsed.rawArgs,{rhino:viewportInteractionProfile()==="rhino",activeOwner:!!exactV2.active?.(),eligibleBlank:exactEligible(),view:documentStore.getKernelReadProjectionV2?.()});
     if(refusal){log("info",refusal);return;}}
   const name=parsed.spec.name,raw=parsed.rawArgs,locked=exactV2.locked();
+  if(exactV2.active()&&isExactControlCommandV2(name)){
+    if(parsed.inMacro||ownsAiSession){log("info",name+": use the native viewport command.");return;}
+    if(name!=="PointsOff"){solidTool.cancel();featurePicker.cancel(false);exactSurface.cancel(false);if(!exactCurveEdit.control?.active())exactCurveEdit.cancel(false);}
+    exactCurveEdit.control?.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(cplaneRef.current).normal);
+    return;
+  }
+  if(["Move","Rotate","Scale"].includes(name)&&exactCurveEdit.control?.text(name+" "+raw))return;
+  exactCurveEdit?.control?.cancel(false);
+
   if(isSurfaceAnalysisCommandV2(name)){
     const choice=surfaceAnalysisChoiceV2(name,raw),setSession=ports.setArraySession;
     if(choice&&choice!=="Off"&&!parsed.inMacro&&!ownsAiSession&&!interactiveSessionRef.current&&setSession){

@@ -183,6 +183,12 @@ enum Request {
         source: EntityIdV2,
         pick: [f64; 2],
     },
+    QueryControlLattice {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+        entity_ids: PreviewEntityIds,
+    },
     QuerySurfaceCurvature {
         protocol_version: u16,
         document_id: String,
@@ -258,6 +264,7 @@ impl Request {
             | Self::CopyBodiesTranslated { protocol_version, document_id, expected_revision, .. }
             | Self::BakeBlueprintExact { protocol_version, document_id, expected_revision, .. }
             | Self::ExportExact { protocol_version, document_id, expected_revision, .. }
+            | Self::QueryControlLattice { protocol_version, document_id, expected_revision, .. }
             | Self::QuerySurfaceCurvature { protocol_version, document_id, expected_revision, .. }
             | Self::InspectMassProperties { protocol_version, document_id, expected_revision, .. }
             | Self::QueryOffsetPreviewSide { protocol_version, document_id, expected_revision, .. }
@@ -461,6 +468,7 @@ impl KernelDocumentRegistryV2 {
         if session.managed && !matches!(request,
             Request::Read { .. } | Request::Checkpoint { .. } | Request::QueryCardinalFaceHit { .. }
             | Request::QueryOffsetPreviewSide { .. } | Request::InspectMassProperties { .. }
+            | Request::QueryControlLattice { .. }
             | Request::QuerySurfaceCurvature { .. }
             | Request::ExportExact { export: exchange::ExportRequest::Make2d(_) | exchange::ExportRequest::Rhino { .. } | exchange::ExportRequest::Step { .. } | exchange::ExportRequest::Ifc { .. } | exchange::ExportRequest::Skp { .. } | exchange::ExportRequest::PrepareImport { .. }, .. }
         ) {
@@ -609,6 +617,11 @@ impl KernelDocumentRegistryV2 {
                         "source":source,"pick":pick,"previewLease":preview_lease})),
                     Err(e) => kernel_failure(&id, revision, &e),
                 }
+            }
+            Request::QueryControlLattice { entity_ids, .. } => {
+                let lattices: Vec<_> = entity_ids.0.iter().filter_map(|id| session.session().entity(id))
+                    .flat_map(tomo_nurbs::brep::v2::control_lattice::read_control_lattices).collect();
+                success(&id, revision, json!({"op":"query_control_lattice","lattices":lattices}))
             }
             Request::QuerySurfaceCurvature { body_ids, chord_tolerance, .. } => {
                 if !chord_tolerance.is_finite() || chord_tolerance <= 0.0 {

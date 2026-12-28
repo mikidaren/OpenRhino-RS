@@ -332,6 +332,7 @@ pub enum KernelCommandV2 {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         object_ids: Option<Vec<super::session_document::DocumentIdV2>>,
     },
+    ControlEdit { edits: Vec<super::control_edit_types::ControlEditV2> },
     Point {
         id: EntityIdV2,
         #[serde(deserialize_with = "super::migrate::strict_stream_v2::point")]
@@ -1074,7 +1075,7 @@ impl KernelCommandV2 {
     pub fn is_mutating(&self) -> bool {
         use KernelCommandV2::*;
         match self {
-            ReplaceExact { .. } | EdgeSrf { .. } | MergeAllCoplanarFaces { .. } | DivideCurve { .. } | ExtraCurveOp { .. } | ExtraSurfaceOp { .. } | Point { .. } | PointBatch { .. } | Box { .. } | BoxMm { .. } | BoxBoundsMm { .. } | ExtrudeOrthogonalPrismMm { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Torus { .. } | Tube { .. } | TruncatedCone { .. } | Pyramid { .. } | Ellipsoid { .. } | Paraboloid { .. } | PipeEntity { .. } | Line { .. }
+            ReplaceExact { .. } | EdgeSrf { .. } | MergeAllCoplanarFaces { .. } | DivideCurve { .. } | ExtraCurveOp { .. } | ExtraSurfaceOp { .. } | ControlEdit { .. } | Point { .. } | PointBatch { .. } | Box { .. } | BoxMm { .. } | BoxBoundsMm { .. } | ExtrudeOrthogonalPrismMm { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Torus { .. } | Tube { .. } | TruncatedCone { .. } | Pyramid { .. } | Ellipsoid { .. } | Paraboloid { .. } | PipeEntity { .. } | Line { .. }
             | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. } | RoundedRectangleLoft { .. } | RoundedCornerBandLoft { .. } | ExtrudeProfileOptions { .. } | ExtrudeProfileToBoundary { .. }
             | Polyline { .. } | Rectangle { .. } | Circle { .. } | Arc { .. } | NurbsCurve { .. }
             | PlanarSrf { .. } | ExtrudeProfile { .. } | LoftSections { .. }

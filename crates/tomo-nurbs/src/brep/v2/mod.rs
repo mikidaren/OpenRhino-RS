@@ -22,6 +22,11 @@ mod nurbs_endpoint_clamp;
 pub mod extra_surface_ops;
 mod wave5_surface_continuity;
 mod wave5_surface_rebuild;
+pub mod control_edit_types;
+pub mod control_lattice;
+mod native_curve_controls;
+mod native_surface_controls;
+mod native_cage_edit;
 
 #[cfg(test)]
 mod extra_curve_ops_tests;

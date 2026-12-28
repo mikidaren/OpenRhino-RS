@@ -11,6 +11,18 @@ export function m2PreviewPlan(c:M2Command,sourceKinds?:readonly ("body"|"curve")
   if((c.type==="edge_srf"||c.type==="sphere"||c.type==="cylinder"||c.type==="cone"||c.type==="planar_srf"||c.type==="extrude_profile"||c.type==="loft_sections"||c.type==="box")&&id(c.id)){
     const entity=c.id;return {kind:"body",owner:entity,outputs:(up,rm)=>!rm.length&&matches(up,[entity])};
   }
+  if(c.type==="control_edit"&&Array.isArray(c.edits)&&c.edits.length){
+    const targets=new Map<string,Kind>();
+    for(const row of c.edits){
+      if(!record(row)||!record(row.target)||!id(row.target.entity)||
+        (row.target.face!==undefined&&!id(row.target.face)))return;
+      const kind=typeof row.target.face==="string"?"body":"curve";
+      if(targets.has(row.target.entity)&&targets.get(row.target.entity)!==kind)return;
+      targets.set(row.target.entity,kind);
+    }
+    return {kind:entity=>targets.get(entity),owner:targets.keys().next().value!,
+      outputs:(up,rm)=>!rm.length&&up.length>0&&up.every(entity=>targets.has(entity))};
+  }
   if(c.type==="merge_all_coplanar_faces"&&ids(c.targets)&&c.targets.length){
     const sources=c.targets;return {kind:"body",owner:sources[0],outputs:(up,rm)=>!rm.length&&up.every(s=>sources.includes(s))};
   }

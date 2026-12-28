@@ -69,10 +69,10 @@ describe("Rhino 9 catalog B.8–B.14", () => {
     expect(leftToolbarCommand(at("surface-creation-1-2"))).toBe("PlanarSrf");
     expect(leftToolbarCommand(at("surface-creation-1-4"))).toBe("Loft");
     const greyed = [
-      "curve-tools-2-1", "points-edit-1-1", "surface-tools-1-6",
       "subd-creation-1-2", "subd-creation-1-3", "subd-creation-3-1",
     ];
-    expect(greyed).toHaveLength(6);
+    expect(greyed).toHaveLength(3);
+    for(const id of ["curve-tools-2-1","points-edit-1-1","surface-tools-1-6"])expect(leftToolbarCommand(at(id))).toBe("PointsOn");
     for (const id of greyed) {
       expect(at(id)?.availability).toBeNull();
       expect(leftToolbarCommand(at(id)!)).toBeNull();

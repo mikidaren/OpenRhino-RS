@@ -1,3 +1,4 @@
+import {createExactControlPointerV2} from "./exactControlGripsV2";
 import { installDirectAltCopy } from "./directAltCopy";
 import { subscribeViewportInteractionTransition } from "../rhino/interactionPreference";
 import { createWorkspaceGroupClickSeries } from "../rhino/workspaceInteractionDraft";
@@ -34,11 +35,13 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
   const { onOrbitKey, onWheelCapture, onMove } = createPointerMove(pointHost, wrap, hover);
   const { onUp, onCancel } = createPointerRelease(pointHost, wrap, groupClicks, hover.refreshAfterNavigation);
   const directCopy=installDirectAltCopy(host,wrap);
+  const controls=createExactControlPointerV2(host,wrap);
+  const captureWithControls=(event:PointerEvent)=>{if(!controls.down(event))onDownCapture(event);};
   const downWithCopy=(event:PointerEvent)=>{noteDirectModifiers(event);onDown(event);directCopy.down(event);};
-  const moveWithCopy=(event:PointerEvent)=>{noteDirectModifiers(event);if(!directCopy.move(event))onMove(event);};
-  const upWithCopy=(event:PointerEvent)=>{noteDirectModifiers(event);if(!directCopy.finish(event,false))onUp(event);};
-  const cancelWithCopy=(event:PointerEvent)=>{if(!directCopy.finish(event,true))onCancel(event);};
-  const blurWithCopy=()=>{altKeyHeldRef.current=false;directCopy.cancel();onAxisBlur();};
+  const moveWithCopy=(event:PointerEvent)=>{if(controls.move(event))return;noteDirectModifiers(event);if(!directCopy.move(event))onMove(event);};
+  const upWithCopy=(event:PointerEvent)=>{if(controls.up(event))return;noteDirectModifiers(event);if(!directCopy.finish(event,false))onUp(event);};
+  const cancelWithCopy=(event:PointerEvent)=>{if(!controls.up(event,true)&&!directCopy.finish(event,true))onCancel(event);};
+  const blurWithCopy=()=>{controls.cancel();altKeyHeldRef.current=false;directCopy.cancel();onAxisBlur();};
   const hide=()=>{if(wrap.ownerDocument.visibilityState==="hidden")blurWithCopy();};
   const loseCanvasFocus=(event:FocusEvent)=>{
     if(event.target===rendererRef.current?.domElement&&setRhinoAlt(false))refreshRhinoPoint();
@@ -52,7 +55,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
   const onKeyDownGumballCopy = (e: KeyboardEvent) => {
     /* Q-9B: Esc clears temporary SmartPoints. */
     if (e.key === "Escape") {
-      directCopy.cancel();
+      controls.cancel();directCopy.cancel();
       if (downInfoRef.current?.edgeRecords && pointerOwner.cancel("canvas")) {
         downInfoRef.current = null;
         setMarquee(null);
@@ -115,7 +118,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
   const stopProfileTransition=subscribeViewportInteractionTransition(()=>{
     // Release/number entry from the previous controls must not publish a
     // Gumball transform, even while the same group or block remains open.
-    directCopy.cancel();
+    controls.cancel();directCopy.cancel();
     cancelGumballNumericInput();
     if(pointerOwner.mode==="dragging"){
       cancelHandleDrag();
@@ -143,7 +146,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
   wrap.addEventListener("pointerleave", leave);
   wrap.addEventListener("mousedown", onMouseDownCapture, true);
   wrap.addEventListener("keydown", onAxisKey);
-  wrap.addEventListener("pointerdown", onDownCapture, true);
+  wrap.addEventListener("pointerdown", captureWithControls, true);
   wrap.addEventListener("pointerdown", downWithCopy);
   wrap.addEventListener("dblclick", onDoubleClick);
   wrap.addEventListener("wheel", onWheelCapture, { capture: true, passive: true });
@@ -159,7 +162,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
   wrap.ownerDocument.addEventListener("visibilitychange",hide);
 
   return () => {
-    directCopy.cancel();
+    controls.cancel();directCopy.cancel();
     cancelRefresh();
     wrap.removeEventListener("contextmenu", onContextMenu);
     clearPencilDwell();
@@ -167,7 +170,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
     wrap.removeEventListener("pointerleave", leave);
     wrap.removeEventListener("mousedown", onMouseDownCapture, true);
     wrap.removeEventListener("keydown", onAxisKey);
-    wrap.removeEventListener("pointerdown", onDownCapture, true);
+    wrap.removeEventListener("pointerdown", captureWithControls, true);
     wrap.removeEventListener("pointerdown", downWithCopy);
     wrap.removeEventListener("dblclick", onDoubleClick);
     wrap.removeEventListener("wheel", onWheelCapture, { capture: true });
