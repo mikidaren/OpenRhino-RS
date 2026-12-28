@@ -8,7 +8,8 @@ const rotation: Record<ReferenceImage["plane"], [number, number, number]> = {
 export function referenceBox(image: ReferenceImage): THREE.Box3 {
   const { x, y, z } = image.origin;
   const w = image.width / 2, h = image.height / 2;
-  const extents = image.plane === "top" ? [w, h, 0] : image.plane === "front" ? [w, 0, h] : [0, w, h];
+  const angle=image.rotationRad??0,c=Math.abs(Math.cos(angle)),s=Math.abs(Math.sin(angle));
+  const extents = image.plane === "top" ? [w*c+h*s, w*s+h*c, 0] : image.plane === "front" ? [w, 0, h] : [0, w, h];
   return new THREE.Box3(new THREE.Vector3(x - extents[0], y - extents[1], z - extents[2]), new THREE.Vector3(x + extents[0], y + extents[1], z + extents[2]));
 }
 
@@ -74,6 +75,8 @@ export function createReferencePlanes(scene: THREE.Scene, invalidate?: () => voi
     update(images: readonly ReferenceImage[]) {
       const seen = new Set<string>();
       for (const image of images) {
+        // A bound floor is persisted but only the currently shown floor requires a GPU texture.
+        if(image.dwgFloorBinding&&!image.visible)continue;
         if (!/^data:image\/(?:png|jpeg);base64,/.test(image.dataUrl)) continue;
         seen.add(image.id);
         let entry = records.get(image.id);
@@ -100,6 +103,7 @@ export function createReferencePlanes(scene: THREE.Scene, invalidate?: () => voi
         entry.mesh.position.set(image.origin.x, image.origin.y, image.origin.z);
         entry.mesh.scale.set(image.flipHorizontal ? -image.width : image.width, image.height, 1);
         entry.mesh.rotation.set(...rotation[image.plane], "ZYX");
+        if(image.plane==="top")entry.mesh.rotation.z=image.rotationRad??0;
       }
       for (const [id, entry] of records) if (!seen.has(id)) remove(id, entry);
     },

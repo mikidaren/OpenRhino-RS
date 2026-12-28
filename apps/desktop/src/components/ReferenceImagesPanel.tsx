@@ -45,8 +45,12 @@ function placeReference(image: ReferenceImage, a: Pixel, scale: number, anchor?:
   const v = 0.5 - a.v;
   const centerH = image.plane === "right" ? y : x;
   const centerV = image.plane === "top" ? y : z;
-  const nextH = anchor ? anchor[0] - h * width : centerH + h * (image.width - width);
-  const nextV = anchor ? anchor[1] - v * height : centerV + v * (image.height - height);
+  const rad=image.plane==="top"?image.rotationRad??0:0;
+  const c=Math.cos(rad),s=Math.sin(rad);
+  const offset=(w:number,hgt:number)=>[c*h*w-s*v*hgt,s*h*w+c*v*hgt];
+  const oldOffset=offset(image.width,image.height),nextOffset=offset(width,height);
+  const nextH = anchor ? anchor[0] - nextOffset[0] : centerH + oldOffset[0] - nextOffset[0];
+  const nextV = anchor ? anchor[1] - nextOffset[1] : centerV + oldOffset[1] - nextOffset[1];
   const origin = image.plane === "top" ? { x: nextH, y: nextV, z }
     : image.plane === "front" ? { x: nextH, y, z: nextV }
     : { x, y: nextH, z: nextV };
@@ -99,9 +103,17 @@ function ReferenceEditor({ image, zh, onChange, onRemove, onTrace }: {
     setRegister(false); setDatum(next === "move" ? ["", ""] : ["0", "0"]);
     setMode(next); setMarks([]); setDistance(""); setError(false);
   };
+  if(image.dwgFloorBinding?.mappingState==="user_confirmed_nominal")return <>
+    <p>{tx("已锁定楼层底图","Locked floor underlay")}: {image.dwgFloorBinding.level} · Z={image.origin.z}m</p>
+    <label><input type="checkbox" checked={image.visible} onChange={e=>onChange({...image,visible:e.target.checked})}/>{tx("显示","Visible")} <input aria-label={tx("不透明度","Opacity")} type="range" min="0" max="1" step="0.05" value={image.opacity} onChange={e=>onChange({...image,opacity:Number(e.target.value)})}/></label>
+    <button type="button" onClick={()=>onTrace(image)}>{tx("对齐视图描图","Trace in view")}</button>
+    <button type="button" onClick={()=>onChange({...image,dwgFloorBinding:{...image.dwgFloorBinding!,mappingState:"manual_modified"}})}>{tx("解除映射锁定（人工修改，待确认）","Unlock mapping (manual edit; confirmation pending)")}</button>
+    <button type="button" onClick={()=>onRemove(image.id)}>{tx("移除底图","Remove reference")}</button>
+  </>;
   return <>
+    {image.dwgFloorBinding&&<p>{tx("源裁图保留；映射人工修改，待确认","Source crop retained; manually modified mapping, confirmation pending")}: {image.dwgFloorBinding.level}</p>}
     <div className="ref-row">
-      <label>{tx("平面", "Plane")} <select value={image.plane} onChange={e => { begin(mode); onChange({ ...image, plane: e.target.value as ReferenceImagePlane }); }}>
+      <label>{tx("平面", "Plane")} <select value={image.plane} onChange={e => { begin(mode); onChange({ ...image, plane: e.target.value as ReferenceImagePlane, ...(e.target.value!=="top"?{rotationRad:undefined}:{}) }); }}>
         <option value="top">{tx("顶视 XY", "Top XY")}</option>
         <option value="front">{tx("前视 XZ", "Front XZ")}</option>
         <option value="right">{tx("右视 YZ", "Right YZ")}</option>
@@ -113,6 +125,7 @@ function ReferenceEditor({ image, zh, onChange, onRemove, onTrace }: {
       <label>{tx("不透明度", "Opacity")} <input type="range" min="0" max="1" step="0.05" value={image.opacity} onChange={e => onChange({ ...image, opacity: Number(e.target.value) })} /></label>
     </div>
     <label><input type="checkbox" checked={Boolean(image.flipHorizontal)} onChange={e => { onChange({ ...image, flipHorizontal: e.target.checked }); begin(mode); }} /> {tx("水平翻转", "Flip horizontally")}</label>
+    {image.dwgFloorBinding&&image.plane==="top"&&<label>{tx("旋转（度）","Rotation (degrees)")}<input type="number" step="any" value={(image.rotationRad??0)*180/Math.PI} onChange={e=>{const v=Number(e.target.value);if(Number.isFinite(v))onChange({...image,rotationRad:(v%360)*Math.PI/180});}}/></label>}
     <fieldset>
       <legend>{tx("底图中心坐标（米）", "Reference center (m)")}</legend>
       {(["x", "y", "z"] as const).map(axis => <label key={axis}>{axis.toUpperCase()}
@@ -207,7 +220,7 @@ function ReferenceEditor({ image, zh, onChange, onRemove, onTrace }: {
       {error && <p role="alert">{move ? tx("请检查目标坐标范围。", "Check destination coordinates.") : tx("请检查两点间距、实际长度和坐标范围。", "Check point spacing, known length and coordinate limits.")}</p>}
     </div>}
     <div className="ref-row">
-      <small>{tx("底图已锁定，不会随模型选中。", "Locked (not selectable as geometry).")}</small>
+      <small>{tx("底图不参与模型对象选取。", "Reference is not selectable as model geometry.")}</small>
       <button type="button" onClick={() => onRemove(image.id)}>{tx("移除", "Remove")}</button>
     </div>
   </>;
