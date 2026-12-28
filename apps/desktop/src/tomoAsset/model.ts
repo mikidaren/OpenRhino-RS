@@ -22,8 +22,9 @@ function preview(root: T.Group, box: T.Box3) {
   const r = box.getSize(new T.Vector3()).length() * 0.53;
   const cam = new T.OrthographicCamera(-1.23 * r, 1.23 * r, r, -r, 0.01 * r, 8 * r);
   cam.up.set(0, 0, 1);
-  cam.position.set(1.8 * r, -2.8 * r, 1.9 * r);
-  cam.lookAt(0, 0, r * 0.48);
+  const mid = (box.max.z - box.min.z) * 0.5;
+  cam.position.set(1.8 * r, -2.8 * r, mid + 1.42 * r);
+  cam.lookAt(0, 0, mid);
   renderer.render(scene, cam);
   scene.remove(root);
   return renderer.domElement.toDataURL("image/png");
