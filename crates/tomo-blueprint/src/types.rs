@@ -19,6 +19,7 @@ pub enum PinType {
     Geometry,
     FloatList,
     Vec3List,
+    Interval,
     CurveList,
     GeometryList,
     NurbsCurve,
@@ -43,6 +44,22 @@ pub struct PinDef {
     pub default_value: Option<PinValue>,
 }
 
+/// An oriented scalar domain. Start and end are never reordered, and
+/// a zero-length interval is a valid value.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Interval {
+    pub start: f64,
+    pub end: f64,
+}
+
+impl Interval {
+    pub const UNIT: Self = Self { start: 0.0, end: 1.0 };
+
+    pub fn is_finite(self) -> bool {
+        self.start.is_finite() && self.end.is_finite()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value")]
 pub enum PinValue {
@@ -57,6 +74,7 @@ pub enum PinValue {
     Geometry(TriMesh),
     FloatList(Vec<f64>),
     Vec3List(Vec<Vec3>),
+    Interval(Interval),
     CurveList(Vec<Curve>),
     GeometryList(Vec<TriMesh>),
     NurbsCurve(NurbsCurve),
@@ -79,6 +97,7 @@ impl PinValue {
             PinValue::Geometry(_) => PinType::Geometry,
             PinValue::FloatList(_) => PinType::FloatList,
             PinValue::Vec3List(_) => PinType::Vec3List,
+            PinValue::Interval(_) => PinType::Interval,
             PinValue::CurveList(_) => PinType::CurveList,
             PinValue::GeometryList(_) => PinType::GeometryList,
             PinValue::NurbsCurve(_) => PinType::NurbsCurve,
@@ -123,6 +142,13 @@ impl PinValue {
     pub fn as_vec3(&self) -> Option<Vec3> {
         match self {
             PinValue::Vec3(v) => Some(*v),
+            _ => None,
+        }
+    }
+
+    pub fn as_interval(&self) -> Option<Interval> {
+        match self {
+            PinValue::Interval(value) => Some(*value),
             _ => None,
         }
     }
@@ -242,6 +268,7 @@ impl PartialEq for PinValue {
             (PinValue::Geometry(a), PinValue::Geometry(b)) => a == b,
             (PinValue::FloatList(a), PinValue::FloatList(b)) => a == b,
             (PinValue::Vec3List(a), PinValue::Vec3List(b)) => a == b,
+            (PinValue::Interval(a), PinValue::Interval(b)) => a == b,
             (PinValue::CurveList(a), PinValue::CurveList(b)) => a == b,
             (PinValue::GeometryList(a), PinValue::GeometryList(b)) => a == b,
             (PinValue::NurbsCurve(a), PinValue::NurbsCurve(b)) => a == b,

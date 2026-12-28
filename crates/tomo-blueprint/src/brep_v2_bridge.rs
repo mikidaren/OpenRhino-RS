@@ -1,7 +1,7 @@
 //! Exact, side-effect-free evaluation of a selected solid node; baking is a
 //! separate atomic KernelSession command. Body IDs come from the document,
 //! not display labels, graph-local node IDs, or random IDs.
-use super::{lists::MAX_LIST_COUNT, math::numeric_literal_pin, Evaluator};
+use super::{domain::domain_node, lists::MAX_LIST_COUNT, math::numeric_literal_pin, Evaluator};
 use crate::{BlueprintGraph, NodeInstance, PinType, PinValue};
 use std::collections::{HashMap, HashSet};
 use tomo_geom::{Plane, Vec3};
@@ -58,6 +58,7 @@ fn valid(value: &PinValue, ty: PinType) -> bool {
                 || number(value).is_some()
         }
         PinType::Vec3List => finite_point_list(value, 4096),
+        PinType::Interval => value.as_interval().is_some_and(crate::Interval::is_finite),
         PinType::Vec3 => matches!(value, PinValue::Vec3(v) if finite_point(*v)),
         _ => false,
     }
@@ -110,7 +111,8 @@ impl<'g> Resolution<'g> {
         // and its ability to count flat point lists. Range in Steps mode
         // checks the original numeric value rather than truncating it.
         let list_conversion = match (&v, ty) {
-            (PinValue::Float(value), PinType::Int) if exact_list_source(&n.kind) => value.is_finite(),
+            (PinValue::Float(value), PinType::Int)
+                if exact_list_source(&n.kind) || n.kind == "list.domain_range" => value.is_finite(),
             (PinValue::Vec3List(_), PinType::FloatList) if n.kind == "list.length" => {
                 finite_point_list(&v, MAX_LIST_COUNT as usize)
             }
@@ -154,7 +156,7 @@ impl<'g> Resolution<'g> {
                     }
                 }
             }
-            kind if list_source || matches!(
+            kind if list_source || domain_node(kind) || matches!(
                 kind,
                 "input.vec3" | "math.make_vec3" | "math.break_vec3" | "math.add" | "math.sub"
                     | "math.mul" | "math.div" | "math.pow" | "math.lerp"
@@ -172,7 +174,9 @@ impl<'g> Resolution<'g> {
             }
         }
         let before = self.engine.diagnostics.len();
-        let outputs = (if list_source {
+        let outputs = (if domain_node(&n.kind) {
+            self.engine.compute_domain_node(&n)
+        } else if list_source {
             self.engine.compute_list_node(&n)
         } else {
             self.engine.compute_math_node(&n)
@@ -1897,6 +1901,42 @@ mod tests {
                 wire("item", "value", "ball", "radius"),
             ],
         )
+    }
+
+    #[test]
+    fn domain_interval_live_graph_drives_exact_preview_and_bake() {
+        let mut g = sphere_from_list(node("numbers", "list.domain_range", &[]), PinValue::Int(1));
+        g.nodes.extend([
+            node("start", "input.float_literal", &[("value", PinValue::Float(3.))]),
+            node("domain", "math.construct_domain", &[("end", PinValue::Float(1.))]),
+            node("parts", "math.deconstruct_domain", &[]),
+            node("steps", "input.float_slider", &[("value", PinValue::Float(4.))]),
+        ]);
+        g.wires.extend([
+            wire("start", "value", "domain", "start"),
+            wire("domain", "domain", "numbers", "domain"),
+            wire("domain", "domain", "parts", "domain"),
+            wire("steps", "value", "numbers", "steps"),
+        ]);
+        g.nodes.extend([node("first", "solid.sphere", &[]), node("last", "solid.sphere", &[])]);
+        g.wires.extend([wire("parts", "start", "first", "radius"), wire("parts", "end", "last", "radius")]);
+        let mut session = KernelSessionV2::new("typed-domain").unwrap();
+        let first = evaluate_exact_node(&g, "ball", id("sphere")).unwrap();
+        assert_eq!(sphere_radius(&first), 2.5);
+        assert_eq!(sphere_radius(&evaluate_exact_node(&g, "first", id("start")).unwrap()), 3.);
+        assert_eq!(sphere_radius(&evaluate_exact_node(&g, "last", id("end")).unwrap()), 1.);
+        g.nodes[3].params.insert("value".into(), PinValue::Float(5.));
+        let edit = evaluate_exact_node(&g, "ball", id("sphere")).unwrap();
+        assert_eq!(sphere_radius(&edit), 4.);
+        assert_eq!(sphere_radius(&evaluate_exact_node(&g, "first", id("start")).unwrap()), 5.);
+        assert_eq!((session.revision(), session.entities().count()), (0, 0));
+        let receipt = bake_exact_node(&g, "ball", id("sphere"), &mut session, 0).unwrap();
+        assert_eq!((receipt.revision, session.entities().count()), (1, 1));
+        assert_eq!(session.body(&EntityIdV2("sphere".into())).unwrap(), &edit);
+        g.nodes[6].params.insert("value".into(), PinValue::Float(2.5));
+        assert!(evaluate_exact_node(&g, "ball", id("bad")).unwrap_err().to_string().contains("positive integer"));
+        g.wires.retain(|w| w.to_node != "parts");
+        assert!(evaluate_exact_node(&g, "first", id("missing")).unwrap_err().to_string().contains("Connect an interval"));
     }
 
     #[test]

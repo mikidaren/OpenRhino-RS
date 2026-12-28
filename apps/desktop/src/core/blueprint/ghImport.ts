@@ -41,6 +41,8 @@ const GH_RELAY_GUID = "b6236720-8d88-4289-93c3-ac4c99f9b97b";
 const GH_SLIDER_GUID = "57da07bd-ecab-415d-9d86-af36d7073abc";
 const GH_NUMBER_PARAM_GUID = "3e8ca6be-fda8-4aaf-b5c0-3c54c8bb7312";
 const GH_RANGE_GUID = "9445ca40-cc73-4861-a455-146308676855";
+const GH_CONSTRUCT_DOMAIN_GUID = "d1a28e95-cf96-4936-bf34-8bf142d731bf";
+const GH_DECONSTRUCT_DOMAIN_GUID = "825ea536-aebb-41e9-af32-8baeb2ecb590";
 const GH_PANEL_GUID = "59e0b89a-e487-49f8-bab8-b5bab16be14c";
 const GH_UNIT_VECTOR_AXES = new Map<string, "x" | "y" | "z">([
   ["79f9fbb3-8f1d-4d9a-88a9-f7961b1012cd", "x"],
@@ -1220,6 +1222,8 @@ function chooseKind(
   const component = obj.componentGuid.toLowerCase();
   if (GH_UNIT_VECTOR_AXES.has(component)) return { kind: "math.make_vec3", mapped: true };
   if (component === GH_RANGE_GUID) return { kind: "list.range", mapped: true };
+  if (component === GH_CONSTRUCT_DOMAIN_GUID) return { kind: "math.construct_domain", mapped: true };
+  if (component === GH_DECONSTRUCT_DOMAIN_GUID) return { kind: "math.deconstruct_domain", mapped: true };
   if (component === GH_PANEL_GUID) return { kind: GH_UNMAPPED_KIND, mapped: false };
   if (component === GH_NUMBER_PARAM_GUID) return {
     kind: GH_UNMAPPED_KIND,
@@ -2151,8 +2155,14 @@ function ghNumberConsumerType(
   if (!pin) return;
   const keys = [normKey(param.name), normKey(param.nickName)];
   const unitAxis = component && GH_UNIT_VECTOR_AXES.get(component);
+  if (component === GH_RANGE_GUID && nativeRangeInput(param) === "count" &&
+      (spec.kind === "list.domain_range" ? pinId === "steps" : spec.kind === "list.range" && pinId === "count")) {
+    // Range accepts a live numeric source before checking the authored Steps.
+    return "Float";
+  }
   const mapped =
     matchPinByParam([pin], param) ||
+    (component === GH_CONSTRUCT_DOMAIN_GUID && nativeDomainPort(component, param) === pinId) ||
     keys.some(key => TRANSFORM_TARGET_PINS[spec.kind]?.[key] === pinId) ||
     (unitAxis === pinId && spec.kind === "math.make_vec3" && nativeUnitVectorFactor(param)) ||
     // Stock List Length names its only input List/L, not "values".
@@ -2306,6 +2316,39 @@ function nativeRangeInput(param: GhParamInfo | undefined, index?: number): "doma
   return undefined;
 }
 
+function nativeDomainPort(
+  component: string | undefined, param: GhParamInfo | undefined, index?: number,
+): "domain" | "start" | "end" | "steps" | undefined {
+  if (param?.direction === "Output") return;
+  const names = param ? [normKey(param.name), normKey(param.nickName)] : [];
+  const is = (...labels: string[]) => names.some(name => labels.includes(name));
+  if (component === GH_RANGE_GUID) {
+    const input = nativeRangeInput(param, index);
+    return input === "count" ? "steps" : input;
+  }
+  if (component === GH_CONSTRUCT_DOMAIN_GUID) {
+    if (param ? is("domainstart", "start", "a") : index === 0) return "start";
+    if (param ? is("domainend", "end", "b") : index === 1) return "end";
+  }
+  if (component === GH_DECONSTRUCT_DOMAIN_GUID &&
+      (param ? is("domain", "interval", "i", "d") : index === undefined || index === 0)) return "domain";
+}
+
+function nativeDomainOutput(
+  component: string, param: GhParamInfo | undefined, index?: number,
+): "domain" | "start" | "end" | undefined {
+  if (param?.direction === "Input") return;
+  const names = param ? [normKey(param.name), normKey(param.nickName)] : [];
+  const is = (...labels: string[]) => names.some(name => labels.includes(name));
+  if (component === GH_CONSTRUCT_DOMAIN_GUID) {
+    if (param ? is("domain", "interval", "i", "d") : index === undefined || index === 0) return "domain";
+  }
+  if (component === GH_DECONSTRUCT_DOMAIN_GUID) {
+    if (param ? is("domainstart", "start", "s") : index === 0) return "start";
+    if (param ? is("domainend", "end", "e") : index === 1) return "end";
+  }
+}
+
 function nativeUnitVectorFactor(param: GhParamInfo | undefined, index?: number): boolean {
   return param
     ? [normKey(param.name), normKey(param.nickName)].some(name => name === "factor" || name === "f")
@@ -2354,6 +2397,18 @@ function ghSingleNumber(raw: string | undefined): number | undefined {
   if (!text || !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) return undefined;
   const value = Number(text);
   return Number.isFinite(value) ? value : undefined;
+}
+
+function ghLiteralInterval(
+  text: string | undefined, separator: RegExp, allowOneEndpoint = false,
+): { start: number; end: number } | undefined {
+  if (text === undefined || /[\r\n]/.test(text)) return;
+  const items = text.trim().split(separator);
+  const first = ghSingleNumber(items[0]);
+  const second = ghSingleNumber(items[1]);
+  if (first === undefined) return;
+  if (items.length === 1 && allowOneEndpoint) return { start: 0, end: first };
+  if (items.length === 2 && second !== undefined) return { start: first, end: second };
 }
 
 /** Interpret one complete, unmodified GH_Number branch, not a flattened tree. */
@@ -2570,7 +2625,8 @@ function buildGraphFromRoot(
       if (outputs.length !== 1 && !(outputs.length === 0 &&
           obj.componentGuid.toLowerCase() === GH_SLIDER_GUID)) return false;
       if (owner && outputs[0] !== owner.param) return false;
-      if (obj.componentGuid.toLowerCase() === GH_NUMBER_PARAM_GUID) return outputs.length === 1;
+      const component = obj.componentGuid.toLowerCase();
+      if (component === GH_NUMBER_PARAM_GUID || component === GH_PANEL_GUID) return outputs.length === 1;
       const { kind, mapped } = chooseKind(obj);
       return mapped && specByKind.get(kind)?.outputs.filter(pin => pin.pin_type !== "Exec").length === 1;
     });
@@ -2595,6 +2651,73 @@ function buildGraphFromRoot(
     rows.push(w);
     incoming.set(target, rows);
   }
+
+  const paramOwner = (guid: string) => paramOwnerByGuid.get(cleanGuid(guid).toLowerCase());
+  const objectOwner = (guid: string) => paramOwner(guid)?.obj ?? objectByGuid.get(cleanGuid(guid).toLowerCase());
+  const domainAuthoredWires = new Map<GhObjectInfo, Array<Pick<WireCandidate, "sourceGuid" | "sourceIndex" | "targetGuid" | "targetIndex">>>();
+  for (const {sourceGuid, sourceIndex, targetGuid, targetIndex} of authoredWires) {
+    for (const owner of new Set([objectOwner(sourceGuid), objectOwner(targetGuid)])) {
+      if (!owner || ![GH_RANGE_GUID, GH_PANEL_GUID, GH_CONSTRUCT_DOMAIN_GUID, GH_DECONSTRUCT_DOMAIN_GUID]
+        .includes(owner.componentGuid.toLowerCase())) continue;
+      const rows = domainAuthoredWires.get(owner) ?? [];
+      rows.push({sourceGuid, sourceIndex, targetGuid, targetIndex});
+      domainAuthoredWires.set(owner, rows);
+    }
+  }
+  const domainTarget = (target: GhObjectInfo, wire: WireCandidate) =>
+    nativeDomainPort(target.componentGuid.toLowerCase(), wire.targetParam ?? paramOwner(wire.targetGuid)?.param, wire.targetIndex);
+  const domainInputWires = (obj: GhObjectInfo, pin: ReturnType<typeof nativeDomainPort>) =>
+    (incoming.get(obj) ?? []).filter(wire => domainTarget(obj, wire) === pin);
+  const sourceIdentity = (wire: WireCandidate) => {
+    if (wire.relayGuid) return `${wire.relayGuid}/${wire.relaySourceIndex ?? 0}`;
+    const owner = paramOwner(wire.sourceGuid);
+    const output = owner ? pinListsFor(owner.obj).outputs.indexOf(owner.param) : -1;
+    return `${owner?.obj.instanceGuid.toLowerCase() ?? wire.sourceGuid.toLowerCase()}/${output >= 0 ? output : wire.sourceIndex ?? 0}`;
+  };
+  const hasOneSource = (rows: WireCandidate[]) =>
+    new Set(rows.map(sourceIdentity)).size === 1 &&
+    rows.every(w => knownSources.has(cleanGuid(w.sourceGuid).toLowerCase()));
+  const domainParam = (obj: GhObjectInfo, pin: ReturnType<typeof nativeDomainPort>) =>
+    pinListsFor(obj).inputs.find(param => nativeDomainPort(obj.componentGuid.toLowerCase(), param) === pin);
+
+  const domainPanels = new Map<GhObjectInfo, { start: number; end: number }>();
+  const panelUses = new Map<GhObjectInfo, WireCandidate[]>();
+  for (const wire of candidates) {
+    const source = objectOwner(wire.sourceGuid);
+    if (source?.componentGuid.toLowerCase() !== GH_PANEL_GUID) continue;
+    const uses = panelUses.get(source) ?? [];
+    uses.push(wire);
+    panelUses.set(source, uses);
+  }
+  if (specByKind.has("math.construct_domain")) {
+    for (const [panel, uses] of panelUses) {
+      if (incoming.get(panel)?.length || (parseFirstNumber(panel.lookup.get("sourcecount")) ?? 0) !== 0 ||
+          ghPersistentData(panel.element)) continue;
+      const text = findItemElement(panel.element, ["UserText"], { skipParams: true, skipNestedObjects: true });
+      const value = text && ghLiteralInterval(textContent(text), /[ \t]+to[ \t]+/i, true);
+      if (value && uses.every(wire => {
+        const target = objectOwner(wire.targetGuid);
+        return target && domainTarget(target, wire) === "domain" &&
+          (wire.sourceIndex === undefined || wire.sourceIndex === 0);
+      })) domainPanels.set(panel, value);
+    }
+  }
+
+  const domainConstructs = new Set(componentObjects.filter(obj =>
+    obj.componentGuid.toLowerCase() === GH_CONSTRUCT_DOMAIN_GUID && specByKind.has("math.construct_domain") &&
+    (["start", "end"] as const).every(pin => {
+      const rows = domainInputWires(obj, pin);
+      if (rows.length) return hasOneSource(rows) && rows.every(w => objectOwner(w.sourceGuid) !== obj);
+      const param = domainParam(obj, pin);
+      const tree = param && ghPersistentData(param.element);
+      const text = param && paramScalarText(param);
+      return (!tree || !ghDataHasMultipleValues(tree)) && (text === undefined || ghSingleNumber(text) !== undefined);
+    })));
+  const isDomainSource = (wire: WireCandidate) => {
+    const source = objectOwner(wire.sourceGuid);
+    return !!source && (domainPanels.has(source) || domainConstructs.has(source) &&
+      nativeDomainOutput(GH_CONSTRUCT_DOMAIN_GUID, paramOwner(wire.sourceGuid)?.param ?? wire.sourceParam, wire.sourceIndex) === "domain");
+  };
 
   // Literal-value resolver for wired params whose source is a baked
   // Grasshopper parameter (slider / number / vector / plane object).
@@ -2655,8 +2778,10 @@ function buildGraphFromRoot(
 
   for (const obj of componentObjects) {
     if (relayRoots.has(obj.instanceGuid.toLowerCase())) continue;
-    const selected = chooseKind(obj, upstreamLiterals);
+    let selected = chooseKind(obj, upstreamLiterals);
     const component = obj.componentGuid.toLowerCase();
+    const panelDomain = domainPanels.get(obj);
+    if (panelDomain) selected = { kind: "math.construct_domain", mapped: true };
     const nativeSphere = selected.kind === "solid.sphere" && component === GH_SPHERE_GUID;
     const liveBase = nativeSphere && hasLiveInput(obj, (param, index) => nativeSphereInput(param, index) === "center");
     const base = nativeSphere ? pinListsFor(obj).inputs.find(param => nativeSphereInput(param) === "center") : undefined;
@@ -2680,13 +2805,23 @@ function buildGraphFromRoot(
         (wire.targetIndex === undefined ? undefined : pinListsFor(obj).inputs[wire.targetIndex]);
       return param && [normKey(param.name), normKey(param.nickName)].some(name => transformPorts[name] === null);
     });
-    const rangeDomainWires = component === GH_RANGE_GUID && selected.kind === "list.range"
-      ? (incoming.get(obj) ?? []).filter(wire =>
-          nativeRangeInput(wire.targetParam ?? paramOwnerByGuid.get(wire.targetGuid.toLowerCase())?.param,
-            wire.targetIndex) === "domain")
-      : [];
-    const refusal = rangeDomainWires.length
-      ? "A connected Grasshopper Range Domain is not yet evaluated. Its original source was kept instead of using the inactive default"
+    const hasRangeDomain = component === GH_RANGE_GUID && selected.kind === "list.range";
+    const domainWires = hasRangeDomain || component === GH_DECONSTRUCT_DOMAIN_GUID ? domainInputWires(obj, "domain") : [];
+    const activeDomain = hasOneSource(domainWires) && domainWires.every(isDomainSource);
+    const rangeStepsWires = hasRangeDomain ? domainInputWires(obj, "steps") : [];
+    const liveRange = hasRangeDomain && activeDomain && specByKind.has("list.domain_range") &&
+      (!rangeStepsWires.length || hasOneSource(rangeStepsWires));
+    if (liveRange) selected = { kind: "list.domain_range", mapped: true };
+    const deconstructParam = component === GH_DECONSTRUCT_DOMAIN_GUID ? domainParam(obj, "domain") : undefined;
+    const deconstructTree = deconstructParam && ghPersistentData(deconstructParam.element);
+    const literalDeconstruct = deconstructParam && !domainWires.length && (!deconstructTree || !ghDataHasMultipleValues(deconstructTree))
+      ? ghLiteralInterval(paramScalarText(deconstructParam), /[ \t]*,[ \t]*/) : undefined;
+    const refusal = hasRangeDomain && domainWires.length && !liveRange
+      ? "The connected Grasshopper Range inputs were kept instead of using the inactive default; the Domain or Steps source is not one supported value"
+      : component === GH_CONSTRUCT_DOMAIN_GUID && !domainConstructs.has(obj)
+      ? "The Grasshopper Construct Domain endpoints are not two scalar values; the authored data were kept"
+      : component === GH_DECONSTRUCT_DOMAIN_GUID && !activeDomain && !literalDeconstruct
+      ? "The Grasshopper interval source was kept; it does not provide one supported Domain"
       : unmappedNumberInput
       ? "The connected Number input has no native transform port. The original connection was kept"
       : multiBase && !liveBase
@@ -2713,7 +2848,10 @@ function buildGraphFromRoot(
     if (guidKey) nodeIdByGuid.set(guidKey, nodeId);
 
     const spec = mapped ? specByKind.get(kind) : undefined;
-    const params = mapped ? unitAxis ? {} : buildMappedParams(obj, kind, spec) : buildUnmappedParams(obj);
+    const domainKind = kind === "math.construct_domain" || kind === "math.deconstruct_domain" || kind === "list.domain_range";
+    const params: Record<string, PinValue> = mapped
+      ? unitAxis || domainKind ? {} : buildMappedParams(obj, kind, spec)
+      : buildUnmappedParams(obj);
     if (liveBase) delete params.center;
     if (unitAxis && mapped && !multiFactor) {
       if (factorValue !== undefined) params[unitAxis] = fv(factorValue);
@@ -2723,17 +2861,36 @@ function buildGraphFromRoot(
       delete params.factor;
       params.gh_factor_persistent = sv(JSON.stringify(factorTree));
     }
-    if (rangeDomainWires.length) {
-      const domain = pinListsFor(obj).inputs.find(param => nativeRangeInput(param) === "domain");
+    if (hasRangeDomain && domainWires.length) {
+      const domain = domainParam(obj, "domain");
       const original = domain && ghPersistentData(domain.element);
       if (original) {
         delete params.domain;
         params.gh_range_domain_persistent = sv(JSON.stringify(original));
       }
       // Keep authored endpoints even for a source whose object is missing.
-      params.gh_range_domain_sources = sv(JSON.stringify(rangeDomainWires.map(wire => ({
+      params.gh_range_domain_sources = sv(JSON.stringify(domainWires.map(wire => ({
         guid: wire.relayGuid ?? wire.sourceGuid, port: wire.relayGuid ? wire.relaySourceIndex : wire.sourceIndex,
       }))));
+    }
+    if (panelDomain || liveRange || component === GH_CONSTRUCT_DOMAIN_GUID || component === GH_DECONSTRUCT_DOMAIN_GUID) {
+      params.gh_domain_original = sv(JSON.stringify({component: obj.element, wires: domainAuthoredWires.get(obj) ?? []}));
+    }
+    if (panelDomain) {
+      params.start = fv(panelDomain.start);
+      params.end = fv(panelDomain.end);
+    } else if (kind === "math.construct_domain") {
+      for (const pin of ["start", "end"] as const) {
+        const param = domainParam(obj, pin);
+        const value = param && ghSingleNumber(paramScalarText(param));
+        if (value !== undefined) params[pin] = fv(value);
+      }
+    } else if (kind === "math.deconstruct_domain" && literalDeconstruct) {
+      params.domain = { kind: "Interval", value: literalDeconstruct };
+    } else if (kind === "list.domain_range") {
+      const stepsParam = domainParam(obj, "steps");
+      const steps = stepsParam && ghSingleNumber(paramScalarText(stepsParam));
+      if (steps !== undefined) params.steps = fv(steps);
     }
     if (component === GH_NUMBER_PARAM_GUID) {
       const original = ghPersistentData(obj.element);
@@ -2784,6 +2941,8 @@ function buildGraphFromRoot(
     let label: string | null;
     if (kind === "input.float_slider" || kind === "input.int_slider") {
       label = sliderLabel(obj);
+    } else if (panelDomain) {
+      label = obj.nickName.trim() || readableGhLabel(obj);
     } else if (!mapped) {
       label = readableGhLabel(obj);
       // Report the component's own identity from the file (never an
@@ -2871,6 +3030,10 @@ function buildGraphFromRoot(
     const lists = pinListsByNodeId.get(sourceNodeId);
     if (spec) {
       const outputs = spec.outputs.filter((p) => p.pin_type !== "Exec");
+      if (kind === "math.construct_domain" || kind === "math.deconstruct_domain") {
+        const component = sourceObj.componentGuid.toLowerCase();
+        return component === GH_PANEL_GUID ? "domain" : nativeDomainOutput(component, sourceParam, sourceIndex);
+      }
       let pin = sourceParam ? matchPinByParam(outputs, sourceParam) : undefined;
       if (!pin && sourceParam && lists) {
         const idx = lists.outputs.indexOf(sourceParam);
@@ -2920,6 +3083,9 @@ function buildGraphFromRoot(
       }
       if (kind === "nurbs.loft") return nativeLoftInput(targetParam, targetIndex) === "curves" ? "curves" : undefined;
       if (kind === "list.range") return nativeRangeInput(targetParam, targetIndex) === "count" ? "count" : undefined;
+      if (kind === "list.domain_range" || kind === "math.construct_domain" || kind === "math.deconstruct_domain") {
+        return nativeDomainPort(targetComponent, targetParam, targetIndex);
+      }
       if (targetParam) {
         // Transform kinds remap GH ports by name first (see
         // TRANSFORM_TARGET_PINS); a null entry means "no catalog pin".
@@ -3064,7 +3230,7 @@ function buildGraphFromRoot(
     }
     const preservedNumberSource = sourceObj?.componentGuid.toLowerCase() === GH_NUMBER_PARAM_GUID;
     if (toSpec?.kind === "list.range" && toPin === "count" && fromType !== "Int" && fromType !== "Float" &&
-        !preservedNumberSource) {
+        !preservedNumberSource && sourceObj?.componentGuid.toLowerCase() !== GH_PANEL_GUID) {
       warnings.push(`Skipped Grasshopper Range Steps wire on '${targetNodeId}': expected a single numeric source.`);
       continue;
     }
@@ -3087,7 +3253,9 @@ function buildGraphFromRoot(
       // Keep the authored source visible. Dropping an input that needs
       // conversion would otherwise fall back to a guessed value.
       const retained = (targetComponent === GH_SPHERE_GUID && toSpec?.kind === "solid.sphere") ||
-        (GH_UNIT_VECTOR_AXES.has(targetComponent ?? "") && toSpec?.kind === "math.make_vec3");
+        (GH_UNIT_VECTOR_AXES.has(targetComponent ?? "") && toSpec?.kind === "math.make_vec3") ||
+        toSpec?.kind === "list.domain_range" || toSpec?.kind === "math.construct_domain" ||
+        toSpec?.kind === "math.deconstruct_domain";
       warnings.push(
         `${retained ? "Preserved" : "Skipped"} Grasshopper wire ${sourceNodeId}.${fromPin} (${fromType}) -> ${targetNodeId}.${toPin} (${toType}): incompatible pin types.`,
       );

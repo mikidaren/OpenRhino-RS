@@ -8,6 +8,18 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
     vec![
         // ---- List (pure) ------------------------------------------------
         spec(
+            "list.domain_range",
+            "Range from Domain",
+            List,
+            true,
+            "Divides an oriented domain into Steps equal segments, retaining both endpoints.",
+            vec![
+                input("domain", Interval, Some(PinValue::Interval(crate::Interval::UNIT))),
+                input("steps", Int, i(10)),
+            ],
+            vec![output("values", FloatList, empty_float_list())],
+        ),
+        spec(
             "list.range",
             "List Range",
             List,
