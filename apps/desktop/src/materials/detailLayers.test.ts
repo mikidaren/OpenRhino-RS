@@ -4,7 +4,7 @@ import { finishGain } from "./detailSettings";
 import { textures } from "./textures";
 
 it("packs only used detail layers and freezes each job's gains", () => {
-  const tiles = new Float32Array([0, 12, 3, 12, 13, 1].flatMap((layer) => [layer, 0, 0, 1, 0, 0, 1, 0, 0]));
+  const tiles = new Float32Array([0, 12, 3, 12, 13, 1].flatMap((layer) => [layer, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0]));
   const gain = finishGain(textures[2]);
   const saved = gain.clone();
   try {

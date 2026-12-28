@@ -50,7 +50,7 @@ export function projection({
 // Use the geometric plane even when the shading normals are smoothed.
 export const finishSide = 512;
 export const finishBytes = finishSide * finishSide * 4;
-export const tileStride = 9;
+export const tileStride = 13;
 // Projection plane shared by the triangle stream and model-space ruler.
 export function projectionAxis(n: Vector3) {
   const x = Math.abs(n.x),

@@ -24,3 +24,23 @@ it("keeps the selected GLB UV channel and transforms unwrapped coordinates", () 
   m.dispose();
   geometry.dispose();
 });
+
+it("keeps cutouts in the shadow pass and multiplies vertex alpha by material opacity", async () => {
+  const { Surfaces } = await import("../render/scene");
+  const scene = new Surfaces();
+  const geometry = new T.PlaneGeometry();
+  geometry.setAttribute("color", new T.Float32BufferAttribute([1, 1, 1, 0, 1, 1, 1, 0.5, 1, 1, 1, 1, 1, 1, 1, 1], 4));
+  const material = new T.MeshStandardMaterial({ alphaTest: 0.25, opacity: 0.5, vertexColors: true });
+  const mesh = new T.Mesh(geometry, material);
+  mesh.userData.tomoAsset = "screen";
+  const build = () => scene.build({ meshes: [], hidden: [], furniture: [mesh] });
+  const cutout = build();
+  expect(cutout.solid).toBe(6);
+  expect(cutout.data[9]).toBe(1);
+  expect([...cutout.tiles.slice(9, 13)]).toEqual([0.25, 0, 0.5, 0.25]);
+  material.alphaTest = 0;
+  expect(build().solid).toBe(0);
+  scene.dispose();
+  geometry.dispose();
+  material.dispose();
+});

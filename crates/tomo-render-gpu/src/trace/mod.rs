@@ -2,7 +2,8 @@
 //! Each strip is deterministic, including the reconstruction filter's halo.
 mod bvh;
 mod detail;
-mod finish;
+pub(crate) mod finish;
+use finish::Masks;
 mod fixtures;
 mod passes;
 use super::FINISH_BYTES;
@@ -110,7 +111,7 @@ impl Still {
     fn visibility(&self, mut p: Vec3, d: Vec3, mut distance: f32) -> Vec3 {
         let mut weight = Vec3::ONE;
         for _ in 0..12 {
-            let Some(hit) = self.scene.cast(p, d) else {
+            let Some(hit) = self.cast(p, d) else {
                 return weight;
             };
             if hit.distance >= distance {
@@ -126,15 +127,11 @@ impl Still {
         }
         Vec3::ZERO
     }
-    fn uv_wrap(coordinate: f32, mode: f32) -> f32 {
-        let half_texel = 0.5 / crate::FINISH_SIDE as f32;
-        if mode == 1. {
-            coordinate.clamp(half_texel, 1. - half_texel)
-        } else if mode == 2. {
-            (1. - (coordinate.rem_euclid(2.) - 1.).abs()).clamp(half_texel, 1. - half_texel)
-        } else {
-            coordinate
-        }
+    fn cast(&self, p: Vec3, d: Vec3) -> Option<bvh::Hit<'_>> {
+        self.scene.cast_masked(p, d, Masks {
+            tiles: &self.tiles,
+            maps: &self.atlas[self.asset_base * FINISH_BYTES..],
+        })
     }
     fn albedo(&self, hit: &bvh::Hit<'_>) -> Vec3 {
         let f = hit.face;
@@ -150,7 +147,7 @@ impl Still {
         let u = hit.weights.dot(Vec3::new(tile[1], tile[3], tile[5]));
         let v = hit.weights.dot(Vec3::new(tile[2], tile[4], tile[6]));
         let (slot, u, v) = if tile[0] < 0. {
-            (self.asset_base + (-tile[0]) as usize - 1, Self::uv_wrap(u, tile[7]), Self::uv_wrap(v, tile[8]))
+            (self.asset_base + (-tile[0]) as usize - 1, finish::uv_wrap(u, tile[7]), finish::uv_wrap(v, tile[8]))
         } else {
             (tile[0] as usize - 1, u, -v)
         };
@@ -168,7 +165,7 @@ impl Still {
         let mut light = Vec3::ZERO;
         let mut diffuse_bounces = 0;
         for depth in 0..12 {
-            let Some(hit) = self.scene.cast(p, d) else {
+            let Some(hit) = self.cast(p, d) else {
                 let sky = if depth == 0 && !self.visible {
                     Vec3::new(0.68, 0.74, 0.82)
                 } else {
@@ -299,7 +296,7 @@ impl Still {
         let origin = self.inverse.project_point3(clip);
         let d = (self.inverse.project_point3(clip + 0.5 * Vec3::Z) - origin).normalize();
         let radiance = sum * (self.exposure / spp as f32);
-        if let Some(hit) = self.scene.cast(origin, d) {
+        if let Some(hit) = self.cast(origin, d) {
             let p = origin + hit.distance * d + self.scene.epsilon * hit.normal;
             let sun = if hit.face.alpha < 0.999 || hit.normal.dot(self.sun) <= 0. {
                 0.
@@ -520,7 +517,7 @@ fn finishes_interpolate_unwrapped_uv_before_sampling_layers() {
     // Place the central hit exactly on the first texel centre.
     let h = 0.5 / super::FINISH_SIDE as f32;
     still.textures(
-        vec![1., -1. + h, -1. - h, 1. + h, -1. - h, h, 1. - h, 0., 0.],
+        vec![1., -1. + h, -1. - h, 1. + h, -1. - h, h, 1. - h, 0., 0., 0., 0., 0., 0.],
         atlas,
         0,
     );
@@ -600,7 +597,7 @@ fn asset_layers_keep_sampler_modes_and_stay_after_architectural_finishes() {
         };
         pixel.copy_from_slice(&color);
     }
-    still.textures(vec![-1., 1.25, -0.3, 1.25, -0.3, 1.25, -0.3, 2., 1.], atlas, 1);
+    still.textures(vec![-1., 1.25, -0.3, 1.25, -0.3, 1.25, -0.3, 2., 1., 0., 0., 0., 0.], atlas, 1);
     let hit = still.scene.cast(Vec3::ZERO, Vec3::Z).unwrap();
     assert_eq!(still.albedo(&hit), Vec3::Z);
     for u in [1, 3, 5] {
