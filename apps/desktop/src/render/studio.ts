@@ -9,6 +9,7 @@ import { cropped } from "./frame";
 import { Surfaces, type Source } from "./scene";
 
 interface GPU {
+  set_fixtures(rows: Float32Array): void;
   finish_maps(pixels: Uint8Array): void;
   finish_gains(gains: Uint8Array): void;
   grade(values: Float32Array): void;
@@ -165,6 +166,12 @@ export class Studio {
   current: T.Camera = this.output;
   previous = new T.Matrix4();
   private grading = coefficients(neutral, 1);
+  private fixtures: Float32Array = new Float32Array();
+  setFixtures(data: Float32Array) {
+    this.fixtures = data;
+    this.gpu.set_fixtures(data);
+    this.dirty = true;
+  }
   setAtmosphere(value: Atmosphere, metres: number) {
     this.grading = coefficients(value, metres);
     this.gpu.grade(this.grading);
@@ -430,6 +437,7 @@ export class Studio {
       width,
       height,
       grading: this.grading,
+      fixtures: this.fixtures,
       vertices: this.vertices,
       tiles: this.tiles,
       emission: this.emission,
