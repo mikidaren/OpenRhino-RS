@@ -1,5 +1,6 @@
 import type { Tomo3DNamedView as View } from "../core/projectIO";
 import { enabled } from "../scenes/model";
+import { neutral, type Atmosphere } from "./atmosphere";
 import type { Shot } from "./studio";
 
 export function participants(views: View[]) {
@@ -23,4 +24,8 @@ export function sceneShot(base: Shot, v: View, aspect: number): Shot {
   }
   if (v.scene?.fov) shot.mm = 17.5 / (Math.tan((v.scene.fov * Math.PI) / 360) * aspect);
   return shot;
+}
+
+export function sceneAtmosphere(v: View, current: Atmosphere) {
+  return enabled(v, "render") ? (v.scene?.atmosphere ?? neutral) : current;
 }

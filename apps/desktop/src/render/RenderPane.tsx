@@ -2,6 +2,7 @@ import { neutral } from "./atmosphere";
 import { AtmospherePanel } from "./AtmospherePanel";
 import {FinishEditor} from "../tomoAsset/FinishEditor";
 import {fullMeshes,type Context} from "../tomoAsset/workspace";
+import { sceneAtmosphere } from "./sequence";
 import { Batch } from "./Batch";
 import { finishAtlas } from "../materials/mapping";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
@@ -174,7 +175,7 @@ export default function RenderPane({
       apply(v, duration) {
         const r = v.render;
         const next = { ...params };
-        if (enabled(v, "render")) grade(v.scene?.atmosphere ?? neutral);
+        grade(sceneAtmosphere(v, atmosphere));
         if (enabled(v, "quality") && v.scene?.quality !== undefined) setTrace(v.scene.quality);
         if (r && enabled(v, "render")) Object.assign(next, { ev: r.ev, focus: r.focus, aperture: r.aperture });
         if (r && enabled(v, "sun")) Object.assign(next, { altitude: r.altitude, azimuth: r.azimuth });
@@ -427,7 +428,7 @@ export default function RenderPane({
                 <button disabled={!studio} onClick={() => scenes.save(undefined, true)}>
                   ＋ {t("保存机位", "Save view")}
                 </button>
-                {studio && <Batch views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} />}
+                {studio && <Batch atmosphere={atmosphere} spp={spp} denoise={denoise} views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} />}
                 {views.map((v, i) => (
                   <div key={v.id} className="tr-saved">
                     <button onClick={() => scenes.visit(v, false, true)}>
