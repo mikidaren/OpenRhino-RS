@@ -22,6 +22,8 @@ pub struct DxfLabelLocator {
     pub display_text: Option<String>,
     pub attribute_tag: Option<String>,
     pub attribute_binding: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_attribute_sequence_owner_basis: Option<&'static str>,
     pub source_insertion_xyz: Option<[f64; 3]>,
     pub source_alignment_xyz: Option<[f64; 3]>,
     pub anchor_group: Option<i32>,
@@ -150,6 +152,7 @@ fn label_text(kind: &str, raw: &[TextPair<'_>], lines: &[&str]) -> Option<String
 struct LocatorReader<'a, 'b> {
     blocks: &'a BTreeMap<String, Block<'a, 'b>>,
     lines: &'a [&'b str],
+    block_record_handles: &'a BTreeSet<String>,
     scale: Option<f64>,
     offset: usize,
     limit: usize,
@@ -224,6 +227,7 @@ impl LocatorReader<'_, '_> {
                 .then(|| scalar(f, 2).ok().flatten().and_then(decoded_name))
                 .flatten(),
             attribute_binding,
+            source_attribute_sequence_owner_basis:None,
             source_insertion_xyz: point(anchor_fields, 10).ok().map(components),
             source_alignment_xyz: point(anchor_fields, 11).ok().map(components),
             anchor_group: group,
@@ -285,7 +289,7 @@ impl LocatorReader<'_, '_> {
             child_path.push(record.source.clone());
             let flag = integer(&f, 66, Some(0));
             let sequence = matches!(flag, Ok(1))
-                .then(|| source_audit::sequence(records, index - 1, self.lines).ok())
+                .then(|| source_audit::sequence_for_source(records,index-1,self.lines,self.block_record_handles).ok())
                 .flatten();
             if matches!(flag, Ok(1)) && sequence.is_none() {
                 record.attribute_binding = Some("unverified_attribute_sequence");
@@ -295,6 +299,9 @@ impl LocatorReader<'_, '_> {
             }
             // An attributed INSERT still carries source labels. This is
             // separate from the strict exact geometry import's admission rules.
+            if sequence.as_ref().is_some_and(|(_,_,container)|*container) {
+                record.source_attribute_sequence_owner_basis=Some("same_verified_block_record_owner");
+            }
             let placed = (|| -> R<(String, Pose)> {
                 if integer(&f, 70, Some(1))? != 1 || integer(&f, 71, Some(1))? != 1 {
                     return Err(invalid("unexpanded INSERT array"));
@@ -334,12 +341,12 @@ impl LocatorReader<'_, '_> {
                 "definition_expansion_unavailable"
             });
             self.emit(record);
-            if let Some((_, next)) = sequence {
+            if let Some((_, next, container)) = sequence {
                 for (attr, a_raw) in records[index..next - 1].iter().copied() {
                     if let Ok(af) = entity_geometry_fields(a_raw) {
                         // ATTRIB is already authored in the containing space,
                         // not in the referenced block's definition coordinates.
-                        let item = self.locator(
+                        let mut item = self.locator(
                             attr,
                             a_raw,
                             &af,
@@ -348,6 +355,7 @@ impl LocatorReader<'_, '_> {
                             &child_path,
                             Some("ordered_source_attribute_sequence"),
                         );
+                        if container {item.source_attribute_sequence_owner_basis=Some("same_verified_block_record_owner");}
                         self.emit(item);
                     }
                 }
@@ -418,9 +426,11 @@ fn collect_dxf_label_locators(
     // A raw source-unit placement needs no physical unit assumption.
     let blocks = block_map(sections.get("BLOCKS").copied().unwrap_or_default(), 1.)?;
     let roots = records(sections["ENTITIES"])?;
+    let owners=source_block_record_handles(sections.get("TABLES").copied().unwrap_or_default());
     let mut reader = LocatorReader {
         blocks: &blocks,
         lines: &lines,
+        block_record_handles:&owners,
         scale,
         offset,
         limit,

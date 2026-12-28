@@ -51,6 +51,8 @@ pub struct SourceDisposition {
     /// the ordered source attribute binding was actually validated.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_only_attributed_occurrence_expanded: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_attribute_sequence_owner_basis: Option<&'static str>,
     /// Native source outline of a 2D filled SOLID entity, never a 3D BRep.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub solid_fill_evidence: Option<SolidFillSourceEvidence>,
@@ -313,6 +315,11 @@ fn solid_fill_source_evidence(f:&[Field],scale:f64,parent:Pose,source_record:usi
         building_component_boundary_verified:false,solid_3d_verified:false,
     })
 }
+fn source_block_record_handles(rows:&[TextPair<'_>])->BTreeSet<String>{
+    // Only actual, unique BLOCK_RECORD table handles qualify; an unreadable
+    // table supplies no permission to admit an alternate owner.
+    attributed::block_record_owners(rows).map(|m|m.into_values().collect()).unwrap_or_default()
+}
 impl Reader<'_, '_> {
     fn omit(&mut self, i: usize, reason: impl ToString) {
         self.report.complete = false;
@@ -326,23 +333,23 @@ impl Reader<'_, '_> {
         parent_layer: &str,
         path: &[usize],
     ) -> P<()> {
-        self.visit_source_occurrence(row,parent,parent_layer,path,None,false)
+        self.visit_source_occurrence(row,parent,parent_layer,path,None,None)
     }
 
     fn visit_rows(
         &mut self, rows:&[Record<'_, '_>], parent:Pose, parent_layer:&str,
-        path:&[usize], source_lines:Option<&[&str]>,
+        path:&[usize], source_lines:Option<(&[&str],&BTreeSet<String>)>,
     ) -> P<()> {
         for (index,&row) in rows.iter().enumerate() {
             // A physical, consecutive ATTRIB/SEQEND binding is already
             // validated by the native source audit. The same proof is valid
             // within a reachable ordinary block definition, not just roots.
-            let sequence_verified=source_lines.is_some_and(|lines| {
-                row.0.value == "INSERT"
-                    && entity_geometry_fields(row.1).ok().is_some_and(|f|matches!(integer(&f,66,Some(0)),Ok(1)))
-                    && source_audit::sequence(rows,index,lines).is_ok()
+            let sequence_basis=source_lines.and_then(|(lines,owners)| {
+                if row.0.value!="INSERT" || !entity_geometry_fields(row.1).ok().is_some_and(|f|matches!(integer(&f,66,Some(0)),Ok(1))) {return None;}
+                source_audit::sequence_for_source(rows,index,lines,owners).ok()
+                    .map(|(_,_,container)|if container {"same_verified_block_record_owner"} else {"insert_or_unspecified_seqend_owner"})
             });
-            self.visit_source_occurrence(row,parent,parent_layer,path,source_lines,sequence_verified)?;
+            self.visit_source_occurrence(row,parent,parent_layer,path,source_lines,sequence_basis)?;
         }
         Ok(())
     }
@@ -353,8 +360,8 @@ impl Reader<'_, '_> {
         parent: Pose,
         parent_layer: &str,
         path: &[usize],
-        source_lines: Option<&[&str]>,
-        sequence_verified: bool,
+        source_lines: Option<(&[&str],&BTreeSet<String>)>,
+        sequence_basis: Option<&'static str>,
     ) -> P<()> {
         if self.report.source_records.len() >= CAP || path.len() > 16 {
             return Err(ExactDxfProfileError::Limit);
@@ -376,6 +383,7 @@ impl Reader<'_, '_> {
             wide_polyline_evidence: None,
             wide_polyline_evidence_unavailable: None,
             source_only_attributed_occurrence_expanded: None,
+            source_attribute_sequence_owner_basis: None,
             solid_fill_evidence: None,
             solid_fill_evidence_unavailable: None,
         };
@@ -417,7 +425,7 @@ impl Reader<'_, '_> {
                 if integer(&f, 70, Some(1))? != 1
                     || integer(&f, 71, Some(1))? != 1
                     || !matches!(integer(&f,66,Some(0))?, 0)
-                        && !(sequence_verified && integer(&f,66,Some(0))? == 1)
+                        && !(sequence_basis.is_some() && integer(&f,66,Some(0))? == 1)
                 {
                     return Err(invalid("uncertified INSERT array or attributes"));
                 }
@@ -467,8 +475,9 @@ impl Reader<'_, '_> {
                 self.omit(i, "empty reachable block");
             } else {
                 self.report.source_records[i].disposition = "expanded".into();
-                if sequence_verified {
+                if let Some(basis)=sequence_basis {
                     self.report.source_records[i].source_only_attributed_occurrence_expanded=Some(true);
+                    self.report.source_records[i].source_attribute_sequence_owner_basis=Some(basis);
                 }
                 self.visit_rows(&block.rows,pose,&effective,&next,source_lines)?;
             }
@@ -670,7 +679,8 @@ fn inspect_profile_impl(
     };
     let roots = records(sections["ENTITIES"])?;
     let source_lines=include_ordinary_attributed.then(||text.lines().collect::<Vec<_>>());
-    reader.visit_rows(&roots,Pose::identity(),"0",&[],source_lines.as_deref())?;
+    let owners=if include_ordinary_attributed {source_block_record_handles(sections.get("TABLES").copied().unwrap_or_default())} else {BTreeSet::new()};
+    reader.visit_rows(&roots,Pose::identity(),"0",&[],source_lines.as_deref().map(|lines|(lines,&owners)))?;
     if !attributed.is_empty() {
         let owners =
             attributed::block_record_owners(sections.get("TABLES").copied().unwrap_or_default())?;
