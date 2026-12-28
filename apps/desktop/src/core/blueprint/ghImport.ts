@@ -43,6 +43,7 @@ const GH_NUMBER_PARAM_GUID = "3e8ca6be-fda8-4aaf-b5c0-3c54c8bb7312";
 const GH_RANGE_GUID = "9445ca40-cc73-4861-a455-146308676855";
 const GH_SERIES_GUID = "e64c5fb1-845c-4ab1-8911-5f338516ba67";
 const GH_REVERSE_LIST_GUID = "6ec97ea8-c559-47a2-8d0f-ce80c794d1f4";
+const GH_DIVIDE_CURVE_GUID = "2162e72e-72fc-4bf8-9459-d4d82fa8aa14";
 // The native Series generator currently admits this many complete items.
 const MAX_NATIVE_SERIES_COUNT = 100_000;
 const GH_CONSTRUCT_DOMAIN_GUID = "d1a28e95-cf96-4936-bf34-8bf142d731bf";
@@ -1229,6 +1230,7 @@ function chooseKind(
   if (component === GH_RANGE_GUID) return { kind: "list.range", mapped: true };
   if (component === GH_SERIES_GUID) return { kind: "list.series", mapped: true };
   if (component === GH_REVERSE_LIST_GUID) return { kind: "list.reverse_float", mapped: true };
+  if (component === GH_DIVIDE_CURVE_GUID) return { kind: "list.curve_divide", mapped: true };
   if (component === GH_CONSTRUCT_DOMAIN_GUID) return { kind: "math.construct_domain", mapped: true };
   if (component === GH_DECONSTRUCT_DOMAIN_GUID) return { kind: "math.deconstruct_domain", mapped: true };
   if (component === GH_PANEL_GUID) return { kind: GH_UNMAPPED_KIND, mapped: false };
@@ -2173,6 +2175,19 @@ function nativeReverseListPort(param: GhParamInfo | undefined, index: number | u
     index === undefined || index === 0;
 }
 
+function nativeDividePort(param: GhParamInfo | undefined, index: number | undefined, direction: ParamDirection) {
+  const ports: [string, string[]][] = direction === "Input"
+    ? [["curve", ["curve", "c"]], ["count", ["count", "n"]], ["gh_divide_kinks", ["kinks", "k"]]]
+    : [["points", ["points", "p"]], ["gh_divide_tangents", ["tangents", "t"]],
+      ["gh_divide_parameters", ["parameters", "t"]]];
+  if (!param) return ports[index ?? 0]?.[0];
+  if (param.direction && param.direction !== direction) return;
+  const name = normKey(param.name);
+  if (direction === "Output" && param.nickName === "t" && name !== "tangents") return "gh_divide_parameters";
+  return (ports.find(([, keys]) => name && keys.includes(name)) ??
+    ports.find(([, keys]) => keys.includes(normKey(param.nickName))))?.[0];
+}
+
 function isStockSeriesCount(param: GhParamInfo): boolean {
   return param.direction !== "Output" && [normKey(param.name), normKey(param.nickName)]
     .some(name => name === "count" || name === "c");
@@ -2201,6 +2216,8 @@ function ghNumberConsumerType(
     return "Float";
   }
   if (isStockScaleFactor(component, spec.kind, pinId)) return "Float";
+  if (component === GH_DIVIDE_CURVE_GUID && spec.kind === "list.curve_divide" &&
+      nativeDividePort(param, undefined, "Input") === "count") return "Float";
   const mapped =
     matchPinByParam([pin], param) ||
     (component === GH_CONSTRUCT_DOMAIN_GUID && nativeDomainPort(component, param) === pinId) ||
@@ -2833,6 +2850,26 @@ function buildGraphFromRoot(
       (hasGhTreeModifiers(param.items) || parseBoolText(itemLookup(param.items).get("reverse")) === true));
     const reverseValues = reverseParam && reverseTree && !reverseWired && !hasGhTreeModifiers(reverseParam.items)
       ? ghLiteralNumberValues(obj, reverseTree) : undefined;
+    const nativeDivide = component === GH_DIVIDE_CURVE_GUID && selected.kind === "list.curve_divide";
+    const divideInput = nativeDivide ? pinListsFor(obj).inputs : [];
+    const divideKinks = divideInput.find(param => nativeDividePort(param, undefined, "Input") === "gh_divide_kinks");
+    const divideKinksTree = divideKinks && ghPersistentData(divideKinks.element);
+    const divideKinksRaw = divideKinks && paramScalarText(divideKinks);
+    const divideKinksValue = parseBoolText(divideKinksRaw);
+    const divideKinksWired = nativeDivide && hasLiveInput(obj, (param, index) =>
+      nativeDividePort(param, index, "Input") === "gh_divide_kinks");
+    const divideCount = divideInput.find(param => nativeDividePort(param, undefined, "Input") === "count");
+    const divideCountTree = divideCount && ghPersistentData(divideCount.element);
+    const divideCountRaw = divideCount && paramScalarText(divideCount);
+    const divideCountValue = ghSingleNumber(divideCountRaw);
+    const divideCountWired = nativeDivide && hasLiveInput(obj, (param, index) =>
+      nativeDividePort(param, index, "Input") === "count");
+    const divideUnsupported = nativeDivide && (
+      divideInput.some(param => hasGhTreeModifiers(param.items)) ||
+      (!divideCountWired && divideCountTree &&
+        (ghDataHasMultipleValues(divideCountTree) || !Number.isSafeInteger(divideCountValue))) ||
+      (!divideKinksWired && divideKinksTree && (ghDataHasMultipleValues(divideKinksTree) || divideKinksValue === undefined))
+    );
     const nativeSphere = selected.kind === "solid.sphere" && component === GH_SPHERE_GUID;
     const liveBase = nativeSphere && hasLiveInput(obj, (param, index) => nativeSphereInput(param, index) === "center");
     const base = nativeSphere ? pinListsFor(obj).inputs.find(param => nativeSphereInput(param) === "center") : undefined;
@@ -2877,6 +2914,8 @@ function buildGraphFromRoot(
       ? "The connected Number input has no native transform port. The original connection was kept"
       : multiBase && !liveBase
       ? "Multiple Grasshopper Sphere Base values are not yet supported for exact preview or Bake. Original branches were kept; no single sphere was substituted"
+      : divideUnsupported
+      ? "The Grasshopper Divide Curve has branched or unresolved authored input; the original data were kept"
       : reverseDataMapping || (reverseTree && !reverseWired && !reverseValues)
       ? "The Grasshopper Reverse List has a port transformation or stored data outside one numeric branch; the original data were kept"
       : unsupportedFactor
@@ -2908,6 +2947,13 @@ function buildGraphFromRoot(
     if (kind === "nurbs.loft") params.chord_length = bv(nativeLoftOptions(obj).spacing === "chord");
     if (reverseTree) params.gh_reverse_persistent = sv(JSON.stringify(reverseTree));
     if (nativeReverse && mapped && reverseValues) params.values = {kind: "FloatList", value: reverseValues};
+    if (nativeDivide && mapped) {
+      params.count_is_segments = bv(true);
+      if (divideKinksValue !== undefined) params.gh_divide_kinks = bv(divideKinksValue);
+      if (divideCountValue !== undefined && Number.isSafeInteger(divideCountValue)) params.count = iv(divideCountValue);
+    }
+    if (divideCountTree) params.gh_divide_count_persistent = sv(JSON.stringify(divideCountTree));
+    if (divideKinksTree) params.gh_divide_kinks_persistent = sv(JSON.stringify(divideKinksTree));
     if (liveBase) delete params.center;
     if (unitAxis && mapped && !multiFactor) {
       if (factorValue !== undefined) params[unitAxis] = fv(factorValue);
@@ -3094,6 +3140,9 @@ function buildGraphFromRoot(
       if (kind === "list.reverse_float" && sourceObj.componentGuid.toLowerCase() === GH_REVERSE_LIST_GUID) {
         return nativeReverseListPort(sourceParam, sourceIndex, "Output") ? "values" : undefined;
       }
+      if (kind === "list.curve_divide" && sourceObj.componentGuid.toLowerCase() === GH_DIVIDE_CURVE_GUID) {
+        return nativeDividePort(sourceParam, sourceIndex, "Output");
+      }
       if (kind === "math.construct_domain" || kind === "math.deconstruct_domain") {
         const component = sourceObj.componentGuid.toLowerCase();
         return component === GH_PANEL_GUID ? "domain" : nativeDomainOutput(component, sourceParam, sourceIndex);
@@ -3142,6 +3191,9 @@ function buildGraphFromRoot(
       const inputs = spec.inputs.filter((p) => p.pin_type !== "Exec");
       if (kind === "list.reverse_float" && targetComponent === GH_REVERSE_LIST_GUID) {
         return nativeReverseListPort(targetParam, targetIndex, "Input") ? "values" : undefined;
+      }
+      if (kind === "list.curve_divide" && targetComponent === GH_DIVIDE_CURVE_GUID) {
+        return nativeDividePort(targetParam, targetIndex, "Input");
       }
       if (targetComponent === GH_SPHERE_GUID && kind === "solid.sphere") return nativeSphereInput(targetParam, targetIndex);
       if (targetComponent === GH_SERIES_GUID && kind === "list.series" && targetParam && isStockSeriesCount(targetParam)) return "count";
@@ -3328,6 +3380,7 @@ function buildGraphFromRoot(
       // conversion would otherwise fall back to a guessed value.
       const retained = (targetComponent === GH_SPHERE_GUID && toSpec?.kind === "solid.sphere") ||
         (targetComponent === GH_REVERSE_LIST_GUID && toSpec?.kind === "list.reverse_float") ||
+        (targetComponent === GH_DIVIDE_CURVE_GUID && toSpec?.kind === "list.curve_divide") ||
         (GH_UNIT_VECTOR_AXES.has(targetComponent ?? "") && toSpec?.kind === "math.make_vec3") ||
         toSpec?.kind === "list.domain_range" || toSpec?.kind === "math.construct_domain" ||
         toSpec?.kind === "math.deconstruct_domain" || stockAngle || stockFactor;
@@ -3335,6 +3388,9 @@ function buildGraphFromRoot(
         `${retained ? "Preserved" : "Skipped"} Grasshopper wire ${sourceNodeId}.${fromPin} (${fromType}) -> ${targetNodeId}.${toPin} (${toType}): incompatible pin types.`,
       );
       if (!retained) continue;
+    }
+    if (fromPin === "gh_divide_parameters" || fromPin === "gh_divide_tangents") {
+      warnings.push(`Preserved Grasshopper wire from Divide Curve '${sourceNodeId}'; exact tangent and curve-parameter outputs are not available.`);
     }
     const key = `${sourceNodeId}\0${fromPin}\0${targetNodeId}\0${toPin}\0${candidate.relayGuid ?? ""}`;
     if (wireKeys.has(key)) continue;

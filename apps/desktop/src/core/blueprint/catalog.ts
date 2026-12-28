@@ -1383,8 +1383,9 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "list.curve_divide", "List Curve Divide", "List", true,
-      "Pure node dividing a curve into `count` arc-length-spaced points, with normalized parameters alongside.",
-      [inp("curve", "Curve", emptyCurvePin()), inp("count", "Int", iv(10))],
+      "Divide a curve at equal arc lengths. Count is the number of points, or segments when selected; the TOMO point mode also returns normalized station fractions.",
+      [inp("curve", "Curve", emptyCurvePin()), inp("count", "Int", iv(10)),
+        inp("count_is_segments", "Bool", bv(false))],
       [
         outp("points", "Vec3List", { kind: "Vec3List", value: [] }),
         outp("params", "FloatList", { kind: "FloatList", value: [] }),

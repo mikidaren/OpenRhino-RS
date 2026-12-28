@@ -13,7 +13,7 @@ use tomo_nurbs::brep::v2::{
     primitives,
     session::{KernelSessionErrorV2, KernelSessionV2},
     sweep_extrude::{self, PlanarProfile, ProfileSegment},
-    validate, BodyId, BrepBodyV2, BrepV2Error, RigidPlacement,
+    validate, BodyId, BrepBodyV2, BrepV2Error, Curve3D, RigidPlacement,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -220,6 +220,50 @@ impl<'g> Resolution<'g> {
         })
     }
 
+    fn divide_curve_points(&mut self, node: &NodeInstance) -> Result<()> {
+        let stock = self.input(node, "count_is_segments", PinType::Bool)? == PinValue::Bool(true);
+        let count = number(&self.input_value(node, "count")?)
+            .filter(|n| n.fract() == 0.0 && (1.0..=MAX_LIST_COUNT as f64).contains(n))
+            .ok_or_else(|| bad(&node.id, "Divide needs a positive integer count"))? as u32;
+        let source = self.shape_source(node, "curve", "curve")?
+            .ok_or_else(|| bad(&node.id, "missing exact Divide curve"))?;
+        let has_kinks = node.params.contains_key("gh_divide_kinks") ||
+            self.engine.incoming.contains_key(&(node.id.clone(), "gh_divide_kinks".into()));
+        let divide_at_kinks = has_kinks &&
+            self.input(node, "gh_divide_kinks", PinType::Bool)? == PinValue::Bool(true);
+        let (curve, closed) = match source.kind.as_str() {
+            "curve.line" => (Curve3D::Line {
+                start: self.point(&source, "start")?, end: self.point(&source, "end")?,
+            }, false),
+            "curve.circle" => (Curve3D::Circle {
+                frame: Plane { origin: self.point(&source, "center")?, ..Plane::xy() },
+                radius: self.dim(&source, "radius")?,
+            }, true),
+            "curve.polyline" | "nurbs.curve_high_degree" => {
+                if divide_at_kinks {
+                    return Err(bad(&node.id, "Divide at curve kinks is not available for this support"));
+                }
+                let curve = self.shape_curve_with_closed(&source, true)?;
+                let closed = curve.closed;
+                (Curve3D::NurbsCurve { curve }, closed)
+            }
+            _ => return Err(bad(&source.id, "unsupported exact Divide curve source")),
+        };
+        let segments = if stock || closed { count } else { (count - 1).max(1) };
+        let mut points = curve.divide_points_by_count(segments, true, MAX_LIST_COUNT as usize)
+            .map_err(|error| bad(&node.id, error.to_string()))?;
+        if !stock {
+            if count == 1 { points.truncate(1); }
+            // Existing TOMO output is normalized station fractions, not the
+            // true parameter of the Grasshopper source curve.
+            let denom = if closed { count } else { (count - 1).max(1) };
+            let params = (0..points.len()).map(|i| i as f64 / denom as f64).collect();
+            self.engine.cache.insert((node.id.clone(), "params".into()), PinValue::FloatList(params));
+        }
+        self.engine.cache.insert((node.id.clone(), "points".into()), PinValue::Vec3List(points));
+        Ok(())
+    }
+
     fn numeric_source(&mut self, id: &str) -> Result<()> {
         if self.visiting.len() >= 64 || !self.visiting.insert(id.into()) {
             return Err(bad(id, "cyclic or over-depth numeric graph"));
@@ -252,6 +296,11 @@ impl<'g> Resolution<'g> {
                         return Err(bad(id, "invalid slider value"));
                     }
                 }
+            }
+            "list.curve_divide" => {
+                self.divide_curve_points(&n)?;
+                self.visiting.remove(id);
+                return Ok(());
             }
             "math.make_vec3" => {
                 let value = self.matched_point(&n)?;
@@ -477,6 +526,10 @@ impl<'g> Resolution<'g> {
     }
 
     fn shape_curve(&mut self, n: &NodeInstance) -> Result<tomo_nurbs::NurbsCurve> {
+        self.shape_curve_with_closed(n, false)
+    }
+
+    fn shape_curve_with_closed(&mut self, n: &NodeInstance, allow_closed: bool) -> Result<tomo_nurbs::NurbsCurve> {
         use tomo_nurbs::NurbsCurve;
         match n.kind.as_str() {
             "curve.line" => {
@@ -487,15 +540,16 @@ impl<'g> Resolution<'g> {
                 Ok(NurbsCurve::line(a, b))
             }
             "curve.polyline" | "nurbs.curve_high_degree" => {
-                if self.input(n, "closed", PinType::Bool)?.as_bool() == Some(true) {
+                let closed = self.input(n, "closed", PinType::Bool)?.as_bool() == Some(true);
+                if closed && !allow_closed {
                     return Err(bad(&n.id, "this operation requires an open section"));
                 }
                 let p = self.shape_points(n)?;
                 if n.kind == "curve.polyline" {
-                    if p.windows(2).any(|v| v[0] == v[1]) || p.first() == p.last() {
+                    if !closed && (p.windows(2).any(|v| v[0] == v[1]) || p.first() == p.last()) {
                         return Err(bad(&n.id, "duplicate endpoint in open polyline"));
                     }
-                    return NurbsCurve::polyline(&p, false).map_err(|e| bad(&n.id, e.to_string()));
+                    return NurbsCurve::polyline(&p, closed).map_err(|e| bad(&n.id, e.to_string()));
                 }
                 let degree = self.input(n, "degree", PinType::Int)?.as_i64().unwrap_or(0);
                 if !(1..=7).contains(&degree) || degree as usize >= p.len() {
@@ -510,7 +564,7 @@ impl<'g> Resolution<'g> {
                 } else {
                     serde_json::from_str(&w).map_err(|_| bad(&n.id, "invalid weights_json"))?
                 };
-                NurbsCurve::from_weighted_points(&p, &weights, degree as usize, false)
+                NurbsCurve::from_weighted_points(&p, &weights, degree as usize, closed)
                     .map_err(|e| bad(&n.id, e.to_string()))
             }
             _ => Err(bad(
