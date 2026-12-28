@@ -811,3 +811,77 @@ pub(super) fn project(
     }
     Ok(out)
 }
+
+// On a bilinear patch, horizontal rulings are straight. Sweep between
+// consecutive trim vertices so each connected span is a trapezoid.
+// This avoids intersecting near-parallel ear diagonals with a second grid.
+pub(super) fn strips(rings: &[Vec<P>], twist: f64, t: f64, budget: usize) -> R<Vec<[P; 3]>> {
+    let mut levels: Vec<_> = rings.iter().flatten().map(|p| p[1]).collect();
+    levels.sort_by(f64::total_cmp);
+    levels.dedup_by(|a, b| (*a - *b).abs() <= EPS);
+    let mut triangles = vec![];
+    let mut crossings = vec![];
+    for level in levels.windows(2) {
+        let (lo, hi) = (level[0], level[1]);
+        crossings.clear();
+        for ring in rings {
+            for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                let (a, b) = if a[1] < b[1] { (a, b) } else { (b, a) };
+                if a[1] > lo + EPS || b[1] < hi - EPS || b[1] - a[1] <= EPS {
+                    continue;
+                }
+                let at = |y: f64| {
+                    if (y - a[1]).abs() <= EPS {
+                        a[0]
+                    } else if (y - b[1]).abs() <= EPS {
+                        b[0]
+                    } else {
+                        a[0] + (b[0] - a[0]) * ((y - a[1]) / (b[1] - a[1]))
+                    }
+                };
+                crossings.push([at(lo), at(hi)]);
+            }
+        }
+        crossings.sort_by(|a, b| (a[0] + a[1]).total_cmp(&(b[0] + b[1])));
+        if crossings.len() % 2 != 0 {
+            return Err(bad());
+        }
+        for span in crossings.chunks_exact(2) {
+            let (l, r) = (span[0], span[1]);
+            // The interpolation error of D*u*v is bounded by
+            // |D|*range(u)*range(v)/4 (covariance on triangle vertices).
+            let slope = (l[1] - l[0]).abs().max((r[1] - r[0]).abs());
+            let rows = (2. * twist * (hi - lo) * slope / t).sqrt().ceil().max(1.) as usize;
+            let width = (r[1] - l[1]).max(r[0] - l[0]);
+            let cols = (2. * twist * (hi - lo) * width / (t * rows as f64))
+                .ceil()
+                .max(1.) as usize;
+            if rows > (budget - triangles.len()) / 2 / cols {
+                return Err(bad());
+            }
+            let row = |i: usize| {
+                let v = i as f64 / rows as f64;
+                let x = l[0] * (1. - v) + l[1] * v;
+                let z = r[0] * (1. - v) + r[1] * v;
+                move |j: usize| {
+                    [
+                        x + (z - x) * (j as f64 / cols as f64),
+                        lo * (1. - v) + hi * v,
+                    ]
+                }
+            };
+            for i in 0..rows {
+                let (a, b) = (row(i), row(i + 1));
+                for j in 0..cols {
+                    if a(j) != a(j + 1) {
+                        triangles.push([a(j), a(j + 1), b(j)])
+                    }
+                    if b(j) != b(j + 1) {
+                        triangles.push([b(j), a(j + 1), b(j + 1)])
+                    }
+                }
+            }
+        }
+    }
+    Ok(triangles)
+}

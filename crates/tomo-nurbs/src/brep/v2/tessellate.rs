@@ -1365,6 +1365,28 @@ fn trimmed_patch_display(b: &BrepBodyV2, t: f64) -> Result<BodyDisplay, BrepV2Er
     } else {
         super::surface_trim::loops(b, f)?
     };
+    if super::spline_trim::candidate(b) {
+        let cp = |i: usize| s.control_points[i].pos;
+        let twist = (cp(3) - cp(2) - cp(1) + cp(0)).length();
+        let triangles = super::spline_trim::strips(&rims, twist, t, MAX_TRIANGLES)?;
+        let mut mesh = display_mesh(&b.id);
+        let flip = f.orientation == Orientation::Reversed;
+        for tri in &triangles {
+            let base = mesh.positions.len() as u32;
+            for &[u, v] in tri {
+                let (p, du, dv) = s.derivatives(u, v);
+                let n = du.cross(dv).normalize();
+                mesh.positions.push(packed(p, t)?);
+                mesh.normals.push((if flip { -n } else { n }).to_f32());
+            }
+            let mut indices = [base, base + 1, base + 2];
+            if flip {
+                indices.swap(1, 2);
+            }
+            mesh.indices.extend(indices);
+        }
+        return finish(b, mesh, vec![f.id.clone(); triangles.len()], t);
+    }
     let regions = super::surface_trim::display_regions(rims)?;
     let (local, origin, us, vs) = spline_grid_plan(s, t)?;
     if us.len() - 1 > MAX_TRIANGLES / 2 / (vs.len() - 1) {
