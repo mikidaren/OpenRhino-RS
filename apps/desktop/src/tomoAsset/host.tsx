@@ -39,6 +39,10 @@ export function AssetPanels({
       <AssetDialog
         zh={zh}
         w={ctx.w}
+        selection={() => {
+          const [, picks, view] = selection();
+          return [picks, view];
+        }}
         capture={async (name) => {
           const selected = selection();
           const { captureSelection } = await import("./capture");
