@@ -1,12 +1,12 @@
 import type { MutableRefObject } from "react";
 import type { RhinoOptionsState } from "../types/blueprint";
-import type { RhinoGumballHandleInfo } from "../viewport/rhinoGumball";
+import type { GumballNumericEntry } from "../viewport/gumballGesturePorts";
 import { formatMeasurement } from "../core/measurement";
 
 interface ViewportGumballNumericHudProps {
   pushPullUi: { distance: number; x: number; y: number; label?: string } | null;
   units: RhinoOptionsState["units"];
-  gumballNumeric: { handle: RhinoGumballHandleInfo; x: number; y: number } | null;
+  gumballNumeric: Pick<GumballNumericEntry,"handle"|"x"|"y"|"preview"> | null;
   gumballNumericInputRef: MutableRefObject<HTMLInputElement | null>;
   gumballNumericText: string;
   setGumballNumericText: (value: string) => void;
@@ -105,7 +105,11 @@ export function ViewportGumballNumericHud({
             value={gumballNumericText}
             aria-label="Gumball numeric value"
             autoComplete="off"
-            onChange={(e) => setGumballNumericText(e.target.value)}
+            onChange={(e) => {
+              const text=e.target.value;
+              setGumballNumericText(text);
+              gumballNumeric.preview?.(text);
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();

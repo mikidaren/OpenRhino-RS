@@ -2,6 +2,13 @@ import * as THREE from "three";
 import {applyGumballDeltaToOriginals,type GumballSnapshot} from "./gumball";
 import {invalidateCurvePickBounds} from "./curvePickSpatialIndex";
 
+type DrawOpportunity=(finish:()=>void)=>()=>void;
+const sceneFrames=new WeakMap<THREE.Object3D,DrawOpportunity>();
+export function bindGumballPreviewFrames(scene:THREE.Scene,afterDraw:DrawOpportunity){
+  sceneFrames.set(scene,afterDraw);
+  return ()=>{sceneFrames.delete(scene);};
+}
+
 /** Copy uses scene-local render duplicates, never document objects or pick records. */
 export function createGumballCopyPreview() {
   let owner:GumballSnapshot|undefined, copies:GumballSnapshot["originals"]=[];
@@ -42,5 +49,10 @@ export function createGumballCopyPreview() {
     if(!ghostOnly)restore(snapshot);
     applyGumballDeltaToOriginals(pivot,{...snapshot,originals:copies});
   }
-  return {show,clear,restore};
+  function afterDrawOpportunity(finish:()=>void){
+    let root=copies[0]?.object;
+    while(root?.parent)root=root.parent;
+    return root&&sceneFrames.get(root)?.(finish);
+  }
+  return {show,clear,restore,afterDrawOpportunity};
 }

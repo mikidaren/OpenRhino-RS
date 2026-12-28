@@ -9,6 +9,8 @@ import { createGumballGestureSession } from "./gumballGestureSession";
 import { KernelReadDisplay } from "./kernelReadDisplay";
 import { PointerOwner } from "./pointerOwner";
 import { mountViewportGumball } from "./viewportGumballController";
+import { bindGumballPreviewFrames } from "./gumballCopyPreview";
+import { createQuadFrameGate } from "./quadFrameGate";
 
 const live = <T>(current: T) => ({ current });
 const axis = new THREE.Vector3(1, 0, 0);
@@ -524,4 +526,85 @@ it("drags a native edge move arrow along ANY axis (including its tangent): live 
       expect(t.commit).not.toHaveBeenCalled();
     });
   }finally{t.session.cancelHandleDrag();gumball.dispose();}
+});
+
+function exactNumericCurve(){
+  const t=scene(),display=new KernelReadDisplay(),root=new THREE.Scene(),write=vi.fn(()=>true);
+  const view:KernelReadProjectionV2={documentId:"numeric-curve",revision:1,undoDepth:1,redoDepth:0,unavailable:[],caches:[],
+    curveCaches:[{entityId:"curve",representation:"line",placement:{origin:{x:3,y:0,z:0},
+      x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}},positions:[[0,0,0],[1,0,0]]}]};
+  const selection={targets:[{kind:"entity" as const,id:"curve"}],bodies:[],curves:view.curveCaches!};
+  t.host.kernelDisplayRef.current=display;t.host.exactBinding.current={view};
+  t.host.exactUi.current={...t.host.exactUi.current,exactGumballSelectionV2:{snapshot:{view},selection},onBeginExactGumballV2:()=>write};
+  root.add(display.group);display.sync(undefined,view);
+  const original=display.group.children[0],gate=createQuadFrameGate(),unbind=bindGumballPreviewFrames(root,gate.afterNextDrawOpportunity);
+  const open=(handle:typeof move|{kind:"rotate"|"scale";axisIndex:number;axisLocal:THREE.Vector3}=move)=>{
+    t.session.startGumballDrag(handle,false,false);
+    t.session.openGumballNumericInput(handle,handle.axisLocal,60,0);
+    expect(t.host.gumballNumericRef.current?.preview).toBeTypeOf("function");
+  };
+  const frame=async()=>{
+    gate.take(performance.now(),false);
+    await Promise.resolve();await Promise.resolve();
+  };
+  return {t,display,root,write,original,open,frame,type:(text:string)=>t.host.gumballNumericRef.current?.preview?.(text),
+    ghost:()=>root.getObjectByName("Exact Gumball preview"),
+    dispose:()=>{t.session.cancelGumballNumericInput();unbind();display.dispose();}};
+}
+
+it("previews native whole-curve engineering distances live, then applies an already presented value immediately",async()=>{
+  const f=exactNumericCurve();
+  try{
+    f.open();f.type("600mm");
+    expect(f.ghost()?.matrix.elements[12]).toBeCloseTo(3.6);
+    expect(f.original.matrix.elements[12]).toBeCloseTo(3);
+    expect(f.t.pivot.position.x).toBe(0);
+    expect(f.write).not.toHaveBeenCalled();
+    await f.frame();
+    f.t.session.applyGumballNumericInput("0.6m");
+    expect(f.write).toHaveBeenCalledOnce();
+    expect(f.write).toHaveBeenCalledWith(expect.objectContaining({translate:[.6,0,0]}));
+    expect(f.ghost()).toBeUndefined();
+  }finally{f.dispose();}
+});
+
+it("freezes the final numeric value and submits once on the next real draw opportunity",async()=>{
+  const f=exactNumericCurve();
+  try{
+    f.open();f.type("2");await f.frame();
+    f.type("3");
+    f.t.session.applyGumballNumericInput("3");
+    f.t.session.applyGumballNumericInput("9");
+    f.type("9");
+    expect(f.ghost()?.matrix.elements[12]).toBeCloseTo(6);
+    expect(f.write).not.toHaveBeenCalled();
+    await f.frame();
+    expect(f.write).toHaveBeenCalledOnce();
+    expect(f.write).toHaveBeenCalledWith(expect.objectContaining({translate:[3,0,0]}));
+  }finally{f.dispose();}
+});
+
+it("cancels a submitted but still unpainted numeric transform without a native write",async()=>{
+  const f=exactNumericCurve();
+  try{
+    f.open();f.type("3");f.t.session.applyGumballNumericInput("3");
+    f.t.session.cancelGumballNumericInput();await f.frame();
+    expect(f.ghost()).toBeUndefined();
+    expect(f.write).not.toHaveBeenCalled();
+    expect(f.original.matrix.elements[12]).toBe(3);
+  }finally{f.dispose();}
+});
+
+it.each([["rotate","45"],["scale","2"]] as const)("shows an exact %s pose before the first native write",async(kind,value)=>{
+  const f=exactNumericCurve();
+  try{
+    const z=new THREE.Vector3(0,0,1);
+    f.open(kind==="rotate"?{kind,axisIndex:2,axisLocal:z}:{kind,axisIndex:0,axisLocal:axis});
+    f.type(value);
+    const position=f.ghost()?.matrix.elements.slice(12,15);
+    if(kind==="rotate")expect(position).toEqual([expect.closeTo(3/Math.sqrt(2)),expect.closeTo(3/Math.sqrt(2)),0]);
+    else expect(position).toEqual([6,0,0]);
+    expect(f.write).not.toHaveBeenCalled();
+    f.t.session.applyGumballNumericInput(value);await f.frame();expect(f.write).toHaveBeenCalledOnce();
+  }finally{f.dispose();}
 });

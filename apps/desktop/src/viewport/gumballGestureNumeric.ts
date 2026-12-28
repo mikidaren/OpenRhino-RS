@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { parseModelLength } from "../core/measurement";
-import { buildGumballNumericTransform, parseGumballNumericExpression, type RhinoGumballHandleInfo } from "./rhinoGumball";
-import type { GumballGestureHost } from "./gumballGesturePorts";
+import { buildGumballNumericTransform, parseGumballNumericExpression, type GumballNumericTransform, type RhinoGumballHandleInfo } from "./rhinoGumball";
+import {buildGumballTransformDelta,type GumballSnapshot} from "./gumball";
+import type { GumballGestureHost, GumballNumericEntry } from "./gumballGesturePorts";
 
 type NumericPorts = Pick<GumballGestureHost,
   | "pivotRef" | "subObjectDragRef" | "optionsRef" | "sessionRef"
@@ -20,6 +21,8 @@ interface NumericActions {
   applySubObjectPushPullPreview(): void;
   finishGumballDrag(): void;
   applyGumballPreview(): void;
+  exactNumericSnapshot():GumballSnapshot|undefined;
+  stageExactNumeric(pivot:THREE.Object3D,snapshot:GumballSnapshot,ready:()=>void):(()=>void)|undefined;
   subTransformSnapshot():GumballGestureHost["gumballSnapshotRef"]["current"]|undefined;
   cancelSubTransform():void;
   hasExactSubGrip():boolean;
@@ -32,6 +35,21 @@ interface NumericActions {
   finishExactExtrusion(distance:number):void;
   cancelExactExtrusion():void;
 }
+
+function applyNumericPose(pivot:THREE.Object3D,snap:GumballSnapshot,t:GumballNumericTransform){
+  pivot.position.copy(snap.startPos);
+  pivot.quaternion.copy(snap.startQuat);
+  pivot.scale.copy(snap.startScale);
+  if(t.mode==="translate")pivot.position.add(new THREE.Vector3(...t.translate));
+  else if(t.mode==="rotate")pivot.quaternion
+    .setFromAxisAngle(new THREE.Vector3(...t.axisWorld),THREE.MathUtils.degToRad(t.angleDeg))
+    .multiply(snap.startQuat);
+  else if(t.mode==="scale")pivot.scale.multiply(new THREE.Vector3(...t.scale));
+}
+
+type ExactNumericFrame={
+  snap:GumballSnapshot;value:number;ready:boolean;finish?:()=>void;retire?:()=>void;
+};
 
 /** A handle click preserves the pointer-down snapshot; Enter commits once, blur/Escape rolls back. */
 export function createGumballGestureNumeric(host: NumericPorts, actions: NumericActions) {
@@ -47,6 +65,42 @@ export function createGumballGestureNumeric(host: NumericPorts, actions: Numeric
     hasExactSubGrip,resetExactSubGrip,finishExactSubGrip,cancelExactSubGrip,
     hasExactExtrusion,requiresExactExtrusion,resetExactExtrusion,finishExactExtrusion,cancelExactExtrusion
   } = actions;
+  let frame:ExactNumericFrame|undefined;
+  const previewPivot=new THREE.Object3D();
+  function retireFrame(){
+    frame?.retire?.();frame=undefined;
+  }
+  function stageExactNumeric(t:GumballNumericTransform){
+    const snap=actions.exactNumericSnapshot();
+    if(!snap)return;
+    if(frame?.snap===snap&&frame.value===t.value)return frame;
+    retireFrame();
+    applyNumericPose(previewPivot,snap,t);
+    if(!buildGumballTransformDelta(snap,previewPivot,false)){clearCopyPreview();return;}
+    const next:ExactNumericFrame={snap,value:t.value,ready:false};
+    frame=next;
+    next.retire=actions.stageExactNumeric(previewPivot,snap,()=>{
+      if(frame!==next)return;
+      next.ready=true;next.finish?.();
+    });
+    if(!next.retire)next.ready=true;
+    return next;
+  }
+  function numericTransform(entry:GumballNumericEntry,text:string){
+    const input=parseGumballNumericExpression(text);
+    const move=entry.handle.kind==="move";
+    const length=entry.exactExtrusion||entry.exactSubGrip||((entry.exactComponent||entry.preview)&&move)||
+      subObjectDragRef.current.active||entry.handle.surfaceExtrude;
+    const value=length?parseModelLength(input===null?text:String(input),optionsRef.current.units):input;
+    return value===null?null:buildGumballNumericTransform(entry.handle,value,{axisWorld:entry.axisWorld});
+  }
+  function previewGumballNumericInput(text:string){
+    const entry=gumballNumericRef.current;
+    if(!entry?.preview||frame?.finish)return;
+    const transform=numericTransform(entry,text);
+    if(transform)stageExactNumeric(transform);
+    else{retireFrame();clearCopyPreview();}
+  }
   function openGumballNumericInput(
     handle: RhinoGumballHandleInfo,
     axisWorldVec: THREE.Vector3,
@@ -84,7 +138,7 @@ export function createGumballGestureNumeric(host: NumericPorts, actions: Numeric
     if(exactExtrusion)resetExactExtrusion();
     if(exactSubGrip)resetExactSubGrip();
     setExactScaleFeedback(null);
-    clearCopyPreview();
+    retireFrame();clearCopyPreview();
     /* Drop any tiny-move preview artifacts; RhinoGumball already restored
        the pivot exactly to the drag-start transform. */
     clearPushPullPreview();
@@ -104,6 +158,7 @@ export function createGumballGestureNumeric(host: NumericPorts, actions: Numeric
       ...(component?{exactComponent:true as const}:{}),
       ...(exactSubGrip?{exactSubGrip:true as const}:{}),
       ...(exactExtrusion?{exactExtrusion:true as const}:{}),
+      ...(actions.exactNumericSnapshot()?{preview:previewGumballNumericInput}:{}),
     };
     gumballNumericRef.current = entry;
     setGumballNumericText(handle.kind === "scale" ? "1" : "0");
@@ -113,7 +168,7 @@ export function createGumballGestureNumeric(host: NumericPorts, actions: Numeric
   function cancelGumballNumericInput() {
     const entry=gumballNumericRef.current;
     if (!entry) return; /* blur after Enter-apply: no-op */
-    clearCopyPreview();
+    retireFrame();clearCopyPreview();
     if(entry.exactExtrusion)cancelExactExtrusion();
     if (entry.handle.surfaceExtrude) settleSurfaceExtrude();
     gumballNumericRef.current = null;
@@ -142,19 +197,24 @@ export function createGumballGestureNumeric(host: NumericPorts, actions: Numeric
 
   function applyGumballNumericInput(gumballNumericText: string) {
     const entry = gumballNumericRef.current;
-    if (!entry) return;
-    const input = parseGumballNumericExpression(gumballNumericText);
-    const value = entry.exactExtrusion || entry.exactSubGrip || (entry.exactComponent&&entry.handle.kind==="move") || subObjectDragRef.current.active || entry.handle.surfaceExtrude
-      ? parseModelLength(input === null ? gumballNumericText : String(input), optionsRef.current.units) : input;
-    if (value === null) {
-      gumballNumericInputRef.current?.select();
-      return;
+    if(!entry||frame?.finish)return;
+    const transform=numericTransform(entry,gumballNumericText);
+    if(!transform){gumballNumericInputRef.current?.select();return;}
+    if(entry.preview){
+      const draft=stageExactNumeric(transform);
+      // An already-painted value submits immediately. Otherwise the same
+      // Enter completes after the real viewport has had one draw opportunity.
+      if(draft&&!draft.ready){
+        draft.finish=()=>commit(entry,transform);
+        return;
+      }
     }
-    const transform = buildGumballNumericTransform(entry.handle, value, { axisWorld: entry.axisWorld });
-    if (!transform) {
-      gumballNumericInputRef.current?.select();
-      return;
-    }
+    commit(entry,transform);
+  }
+
+  function commit(entry:GumballNumericEntry,transform:GumballNumericTransform){
+    if(gumballNumericRef.current!==entry)return;
+    retireFrame();
     /* Close first so the input blur that follows is a no-op. */
     gumballNumericRef.current = null;
     setGumballNumeric(null);
@@ -202,31 +262,8 @@ export function createGumballGestureNumeric(host: NumericPorts, actions: Numeric
       updateControlsEnabled();
       return;
     }
-    /* Mutate the pivot exactly as the drag would, then reuse the normal
-       preview + commit path (which pushes undo upstream). */
-    if (transform.mode === "translate") {
-      pivot.position.copy(snap.startPos).add(new THREE.Vector3(...transform.translate));
-      pivot.quaternion.copy(snap.startQuat);
-      pivot.scale.copy(snap.startScale);
-    } else if (transform.mode === "rotate") {
-      pivot.position.copy(snap.startPos);
-      pivot.quaternion
-        .setFromAxisAngle(
-          new THREE.Vector3(...transform.axisWorld),
-          THREE.MathUtils.degToRad(transform.angleDeg),
-        )
-        .multiply(snap.startQuat);
-      pivot.scale.copy(snap.startScale);
-    } else {
-      pivot.position.copy(snap.startPos);
-      pivot.quaternion.copy(snap.startQuat);
-      pivot.scale.copy(snap.startScale);
-      const i = entry.handle.axisIndex;
-      if (i >= 0 && i <= 2) {
-        pivot.scale.setComponent(i, snap.startScale.getComponent(i) * transform.value);
-      }
-    }
-    applyGumballPreview();
+    applyNumericPose(pivot,snap,transform);
+    if(!entry.preview)applyGumballPreview();
     finishGumballDrag();
   }
   return { openGumballNumericInput, cancelGumballNumericInput, applyGumballNumericInput };
