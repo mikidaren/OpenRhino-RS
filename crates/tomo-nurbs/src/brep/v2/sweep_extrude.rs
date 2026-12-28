@@ -12,6 +12,10 @@ pub use project_pull_plane::{
     CylinderProjectionBranch, CylinderProjectionPiece,
 };
 
+#[path = "sweep_profile_to_plane.rs"]
+mod profile_to_plane;
+pub use profile_to_plane::create_extrude_profile_to_plane;
+
 type Uv = [f64; 2];
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
