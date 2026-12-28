@@ -299,9 +299,26 @@ fn remove(c: &NurbsCurve, index: usize) -> R<NurbsCurve> {
     let periodic = periodic_stride(c).is_some();
     let (a, b) = c.domain();
     if !periodic && (index == 0 || index == c.control_points.len() - 1) {
-        return Err(invalid(
-            "end controls define the curve endpoints; choose an interior control",
-        ));
+        let n = c.control_points.len();
+        if c.closed || c.knots[..=p].iter().any(|&k| k != a)
+            || c.knots[n..].iter().any(|&k| k != b)
+        {
+            return Err(invalid("Choose an endpoint on an open clamped curve."));
+        }
+        let first = index == 0;
+        let inside = |&i: &usize| c.knots[i] > a && c.knots[i] < b;
+        let knot = if first {
+            (p + 1..n).find(inside)
+        } else {
+            (p + 1..n).rev().find(inside)
+        }.ok_or_else(|| invalid("curve has no removable interior knot"))?;
+        // Keep the endpoint clamped. Removing the nearest interior knot
+        // shifts the far control and knot indices together without refitting.
+        let mut knots = c.knots.clone();
+        knots.remove(knot);
+        let mut points = c.control_points.clone();
+        points.remove(index);
+        return Ok(NurbsCurve::new(p, knots, points, false)?);
     }
     let g = greville_parameter(c, index);
     let mut knots = c.knots.clone();
