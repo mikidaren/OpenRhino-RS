@@ -6,6 +6,7 @@ import { nodeDiagnostics } from "../core/blueprint/nodeDiagnostics";
 import { isLengthField, parseLengthDraft } from "../core/blueprint/lengthDraft";
 import { isEmptyCurveSlot } from "../core/blueprint/fillCurveSlot";
 import { connectSingleInput } from "../core/blueprint/connectSingleInput";
+import { serializeStandaloneBlueprint } from "../core/blueprint/standaloneBlueprintFile";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -2307,7 +2308,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   };
 
   const saveJson = () => {
-    const blob = new Blob([JSON.stringify(graph, null, 2)], { type: "application/json" });
+    const blob = new Blob([serializeStandaloneBlueprint(graph, commentGroups)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     const safe = (graph.name || "blueprint").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "_") || "blueprint";
