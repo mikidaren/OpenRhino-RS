@@ -54,6 +54,8 @@ const GH_UNIT_VECTOR_AXES = new Map<string, "x" | "y" | "z">([
   ["9103c240-a6a9-4223-9b42-dbd19bf38e2b", "z"],
 ]);
 const GH_SPHERE_GUID = "dabc854d-f50e-408a-b001-d043c7de151d";
+const GH_ROTATE_GUID = "b7798b74-037e-4f0c-8ac7-dc1043d093e0";
+const GH_SCALE_GUID = "4d2a06bd-4b0f-4c65-9ee0-4220e4c01703";
 
 /** Structurally identical to BlueprintCanvas' BlueprintCommentGroup. */
 export interface GhImportCommentGroup {
@@ -1722,6 +1724,15 @@ function linePartsFromObj(obj: GhObjectInfo): { start?: Vec3Like; direction?: Ve
 
 const RAD_TO_DEG = 180 / Math.PI;
 
+function stockRotateUsesDegrees(obj: GhObjectInfo): boolean {
+  const angle = findParamByNames(obj, ["Angle", "A"]);
+  return !!angle && parseBoolText(itemLookup(angle.items).get("usedegrees")) === true;
+}
+
+function isStockScaleFactor(component: string | undefined, kind: string | undefined, pin: string): boolean {
+  return component === GH_SCALE_GUID && kind === "transform.scale" && pin === "factor";
+}
+
 function buildSliderParams(obj: GhObjectInfo, kind: string): Record<string, PinValue> {
   const isInt = kind === "input.int_slider";
   let min = parseFirstNumber(getItemOrParam(obj, ["Minimum", "Min", "RangeMin", "Low"]));
@@ -1873,8 +1884,14 @@ function buildMappedParams(
     case "transform.rotate_axis": {
       // GH Rotate rotates about its Plane: origin = plane origin,
       // axis = plane normal. GH Rotate Axis rotates about a Line:
-      // origin = line start, axis = line direction. Angle is radians.
-      setNum("angle_deg", (parseFirstNumber(angleText()) ?? 0) * RAD_TO_DEG || undefined);
+      // origin = line start, axis = line direction. Stock Rotate's angle
+      // parameter can store degrees instead of the default radians.
+      const angle = parseFirstNumber(angleText());
+      if (obj.componentGuid.toLowerCase() === GH_ROTATE_GUID) {
+        if (angle !== undefined) setNum("angle_deg", angle * (stockRotateUsesDegrees(obj) ? 1 : RAD_TO_DEG));
+      } else {
+        setNum("angle_deg", (angle ?? 0) * RAD_TO_DEG || undefined);
+      }
       const plane = planePartsFromObj(obj);
       const line = linePartsFromObj(obj);
       setVec(
@@ -2183,6 +2200,7 @@ function ghNumberConsumerType(
     // Range accepts a live numeric source before checking the authored Steps.
     return "Float";
   }
+  if (isStockScaleFactor(component, spec.kind, pinId)) return "Float";
   const mapped =
     matchPinByParam([pin], param) ||
     (component === GH_CONSTRUCT_DOMAIN_GUID && nativeDomainPort(component, param) === pinId) ||
@@ -3188,6 +3206,8 @@ function buildGraphFromRoot(
   }
 
   const nodeById = new Map(nodes.map(node => [node.id, node]));
+  const numericTransformSockets = new Set<string>();
+  const radianWires = new Map<string, Wire[]>();
   for (const candidate of candidates) {
     // Resolve source (param GUID wins, then object GUID).
     let sourceNodeId: string | undefined;
@@ -3271,6 +3291,10 @@ function buildGraphFromRoot(
     const fromSpec = specByKind.get(kindByNodeId.get(sourceNodeId) ?? "");
     const fromType = fromSpec?.outputs.find((p) => p.id === fromPin)?.pin_type;
     const toType = toSpec?.inputs.find((p) => p.id === toPin)?.pin_type;
+    const stockAngle = targetComponent === GH_ROTATE_GUID && toSpec?.kind === "transform.rotate_axis" && toPin === "angle_deg";
+    const stockFactor = isStockScaleFactor(targetComponent, toSpec?.kind, toPin);
+    if (stockAngle || stockFactor) numericTransformSockets.add(socketKey(targetNodeId, toPin));
+    const uniformNumericFactor = stockFactor && (fromType === "Float" || fromType === "Int" || fromType === "FloatList");
     if (literal && usage !== undefined) {
       if (literal.panelLabel === undefined || candidate.sourceIndex === undefined || candidate.sourceIndex === 0) {
         literal.consumers[usage] = consumerType;
@@ -3297,14 +3321,14 @@ function buildGraphFromRoot(
     const moveProfile =
       (fromType === "Curve" && toType === "Geometry" && toPin === "geometry" && toSpec?.kind === "transform.move") ||
       (fromType === "Geometry" && toType === "Curve" && fromPin === "geometry" && fromSpec?.kind === "transform.move");
-    if (fromType && toType && !moveProfile && !pinTypesCompatible(fromType, toType)) {
+    if (fromType && toType && !moveProfile && !uniformNumericFactor && !pinTypesCompatible(fromType, toType)) {
       // Keep the authored source visible. Dropping an input that needs
       // conversion would otherwise fall back to a guessed value.
       const retained = (targetComponent === GH_SPHERE_GUID && toSpec?.kind === "solid.sphere") ||
         (targetComponent === GH_REVERSE_LIST_GUID && toSpec?.kind === "list.reverse_float") ||
         (GH_UNIT_VECTOR_AXES.has(targetComponent ?? "") && toSpec?.kind === "math.make_vec3") ||
         toSpec?.kind === "list.domain_range" || toSpec?.kind === "math.construct_domain" ||
-        toSpec?.kind === "math.deconstruct_domain";
+        toSpec?.kind === "math.deconstruct_domain" || stockAngle || stockFactor;
       warnings.push(
         `${retained ? "Preserved" : "Skipped"} Grasshopper wire ${sourceNodeId}.${fromPin} (${fromType}) -> ${targetNodeId}.${toPin} (${toType}): incompatible pin types.`,
       );
@@ -3321,14 +3345,19 @@ function buildGraphFromRoot(
         range.params.count_is_steps = bv(true);
       }
     }
-    wireSeq++;
-    wires.push({
-      id: `gh_wire_${wireSeq}`,
+    const wire: Wire = {
+      id: `gh_wire_${++wireSeq}`,
       from_node: sourceNodeId,
       from_pin: fromPin,
       to_node: targetNodeId,
       to_pin: toPin,
-    });
+    };
+    wires.push(wire);
+    if (stockAngle && targetObj && !stockRotateUsesDegrees(targetObj)) {
+      const inputs = radianWires.get(targetNodeId) ?? [];
+      inputs.push(wire);
+      radianWires.set(targetNodeId, inputs);
+    }
   }
 
   // Lower one ordered GH section list onto the existing Rust collector.
@@ -3412,11 +3441,33 @@ function buildGraphFromRoot(
     const pin = target?.inputs.find(pin => pin.id === wire.to_pin);
     const matchedNumericItem = pin && (
       target?.kind === "math.make_vec3" && ["x", "y", "z"].includes(pin.id) ||
-      target?.kind === "solid.sphere" && pin.id === "radius"
+      target?.kind === "solid.sphere" && pin.id === "radius" ||
+      numericTransformSockets.has(socketKey(wire.to_node, wire.to_pin))
     );
     if (port === "values" && pin && pin.pin_type !== "FloatList" && !matchedNumericItem) {
       warnings.push(`Preserved Grasshopper Number List wire ${wire.from_node}.values -> ${wire.to_node}.${wire.to_pin}: this ${pin.pin_type} input cannot consume the authored list.`);
     }
+  }
+
+  // Convert only the consuming Angle wire. The native Remap extrapolates
+  // linearly, retaining order, repeated values and empty lists.
+  let angleAdapterSeq = 0;
+  for (const [target, inputs] of radianWires) {
+    let id: string;
+    do id = `gh_angle_units_${++angleAdapterSeq}`; while (usedNodeIds.has(id));
+    usedNodeIds.add(id);
+    nodes.push({
+      id, kind: "list.remap", label: "Radians → Degrees", position: [0, 0],
+      params: { out_max: fv(RAD_TO_DEG) },
+    });
+    for (const wire of inputs) {
+      wire.to_node = id;
+      wire.to_pin = "values";
+    }
+    wires.push({
+      id: `gh_angle_value_${angleAdapterSeq}`, from_node: id, from_pin: "values",
+      to_node: target, to_pin: "angle_deg",
+    });
   }
 
   // Positions: keep GH bounds when present; DAG-layout the rest.
