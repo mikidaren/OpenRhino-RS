@@ -339,8 +339,20 @@ it("retains positional Rebuild 8 2 for a postselected curve through the shared w
   expect(f.peek).toHaveBeenLastCalledWith(lease,edit);
   expect(f.execute).not.toHaveBeenCalled();
   const finished=tool.finish();await tick();
-  const frame=f.paint.mock.lastCall![0]!;frame.frameUnavailable!();await tick();
+  const frame=f.paint.mock.lastCall![0]!;
   expect(f.execute).not.toHaveBeenCalled();
-  frame.rendered!();await finished;
+  frame.frameUnavailable!();await finished;
   expect(f.execute.mock.calls).toEqual([[lease,edit]]);
+});
+
+it("Rebuild Escape cancels one pending Enter before an offscreen opportunity",async()=>{
+  const f=create([curve("profile")],true);
+  f.peek.mockResolvedValue({...ghost(),curves:[{entityId:"profile",representation:"nurbs_polyline",
+    placement:chart,positions:[[0,0,0],[1,1,1],[2,0,0]]}]});
+  f.ui.start("Rebuild","PointCount=6 Degree=3","m",chart);await tick();
+  const accepted=f.ui.finish();await tick();
+  const frame=f.paint.mock.lastCall![0]!;
+  f.ui.cancel();
+  frame.frameUnavailable!();await accepted;
+  expect(f.execute).not.toHaveBeenCalled();
 });
