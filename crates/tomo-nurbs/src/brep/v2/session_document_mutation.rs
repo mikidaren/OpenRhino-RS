@@ -651,7 +651,12 @@ impl KernelSessionV2 {
             }
             DocumentEditV2::Group(edit) => edit.apply(&mut graph)?,
             DocumentEditV2::Block(edit) => {
-                let delta = blocks::prepare_block_edit(self, &mut graph, edit)?;
+                let delta = match edit {
+                    BlockEditV2::AssembleBlocks { blocks, groups } => {
+                        blocks::prepare_block_assembly(self, &mut graph, blocks, groups)?
+                    }
+                    other => blocks::prepare_block_edit(self, &mut graph, other)?,
+                };
                 for id in delta.removed {
                     let before = self
                         .entities

@@ -309,3 +309,103 @@ fn block_define_and_initial_instance_is_one_native_wire_history_item() {
     assert_same_scene(&read(&mut r, cold, 8), &after);
     assert_eq!(checkpoint(&mut r, doc, 6), archive);
 }
+
+#[test]
+fn batch_assembly_wire_keeps_shared_geometry_and_cold_history() {
+    let mut r = KernelDocumentRegistryV2::default();
+    let doc = "block-assembly-live";
+    let cold = "block-assembly-cold";
+    assert_eq!(call(&mut r, doc, "open", json!({}))["revision"], 0);
+    edit(&mut r, doc, 0, doc_edit("initialize", layer(1, None)));
+    edit(
+        &mut r,
+        doc,
+        1,
+        create(
+            20,
+            1,
+            json!({"type":"box","id":"block-body",
+        "placement":RigidPlacement::try_from(Plane::xy()).unwrap(),
+        "width":0.4,"depth":0.4,"height":3.2}),
+        ),
+    );
+    edit(
+        &mut r,
+        doc,
+        2,
+        create(
+            21,
+            1,
+            json!({"type":"line","id":"block-line",
+        "start":{"x":0.,"y":0.,"z":0.},"end":{"x":6.,"y":0.,"z":0.}}),
+        ),
+    );
+    edit(
+        &mut r,
+        doc,
+        3,
+        create(
+            22,
+            1,
+            json!({"type":"point","id":"sentinel",
+        "point":{"x":9.,"y":9.,"z":9.}}),
+        ),
+    );
+    let source = read(&mut r, doc, 4);
+    let before = checkpoint(&mut r, doc, 4);
+    let instances: Vec<_> = (0..1000)
+        .map(|i| {
+            let mut instance = first_identity(1);
+            instance["id"] = json!(uid(1000 + i));
+            instance["name"] = json!(format!("Column module {i}"));
+            for key in ["native_transform", "metre_transform"] {
+                instance[key][0][3] = json!((i / 10) as f64 * 6.);
+                instance[key][1][3] = json!((i % 10) as f64 * 6.);
+            }
+            instance
+        })
+        .collect();
+    let groups: Vec<_> = (0..10)
+        .map(|i| {
+            json!({
+                "id":uid(5000+i),"name":format!("Bay {i}"),
+                "members":(i..1000).step_by(10).map(|n|uid(1000+n)).collect::<Vec<_>>()
+            })
+        })
+        .collect();
+    let assembly = block_edit(
+        "assemble_blocks",
+        json!({
+            "blocks":[{"definition":block_definition(),"model_objects":[uid(20),uid(21)],
+                "instances":instances}], "groups":groups
+        }),
+    );
+    let mut bad = assembly.clone();
+    bad["edit"]["edit"]["groups"][9]["members"][0] = json!(uid(8999));
+    assert_eq!(execute(&mut r, doc, 4, bad)["ok"], false);
+    assert_eq!(checkpoint(&mut r, doc, 4), before);
+    edit(&mut r, doc, 4, assembly);
+    let after = read(&mut r, doc, 5);
+    assert_eq!(after["undoDepth"], 5);
+    assert_eq!(after["documentGraph"]["instances"], json!(instances));
+    assert_eq!(after["documentGraph"]["groups"], json!(groups));
+    assert_eq!(
+        after["documentGraph"]["definitionViews"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(after["views"].as_array().unwrap().len(), 1);
+    let archive = checkpoint(&mut r, doc, 5);
+    assert_eq!(
+        call(&mut r, cold, "stage_open", json!({"archive":archive}))["revision"],
+        5
+    );
+    assert_eq!(read(&mut r, cold, 5), after);
+    assert_eq!(checkpoint(&mut r, cold, 5), archive);
+    edit(&mut r, cold, 5, json!({"type":"undo"}));
+    assert_same_scene(&read(&mut r, cold, 6), &source);
+    edit(&mut r, cold, 6, json!({"type":"redo"}));
+    assert_same_scene(&read(&mut r, cold, 7), &after);
+}
