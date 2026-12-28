@@ -132,7 +132,8 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   }
   // Standalone creation always captures a real native layer when one exists.
   const analyticCreation=(name==="ExtrudeCrv"||name==="Loft"||name==="PlanarSrf")&&/^\s*\{/.test(raw);
-  const independent=name===SUPER_LINE||isSubdOutputV2(name,raw)||!!exactPointDefinitionV2(name)||isExactCurveV2(name)||isExactPrimitiveV2(name)||name==="Line"||name==="ExtrudeContour"||["ExtrudeCrv","ExtrudeCrvSolid","PlanarSrf","Loft","Sweep1","Sweep2","Heightfield"].includes(name);
+  const curveBooleanCreates=locked&&name==="CurveBoolean";
+  const independent=curveBooleanCreates||name===SUPER_LINE||isSubdOutputV2(name,raw)||!!exactPointDefinitionV2(name)||isExactCurveV2(name)||isExactPrimitiveV2(name)||name==="Line"||name==="ExtrudeContour"||["ExtrudeCrv","ExtrudeCrvSolid","PlanarSrf","Loft","Sweep1","Sweep2","Heightfield"].includes(name);
   const creation=independent?ports.captureLayerCreation?.():undefined;
   if(creation?.kind==="rejected"){log("info",name+": "+creation.reason);return;}
   if(independent&&documentStore.getKernelReadProjectionV2?.()?.documentGraph?.status==="ready"&&!creation){
@@ -194,7 +195,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   }
   if(exactV2.active()&&!ownsAiSession&&ports.exactSelectionCommand?.(name))return;
   const m2Create=name==="Sphere"||name==="Heightfield"||isSubdPrimitiveV2(name);
-  const layerOutput=m2Create||isSubdOutputV2(name,raw);
+  const layerOutput=curveBooleanCreates||m2Create||isSubdOutputV2(name,raw);
   if((isM2EditV2(name,raw)||isOrderedBooleanNameV2(name))&&(locked||rhino&&(exactEligible()||m2Create))){
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
     if((!rhino&&!locked)||parsed.inMacro||ownsAiSession||interactiveSessionRef.current){log("info",name+": use standalone exact Rhino input.");return;}

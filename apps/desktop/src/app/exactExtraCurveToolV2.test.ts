@@ -5,6 +5,7 @@ import { isM2EditV2 } from "./m2NamesV2";
 import type { M2Ghost, M2ToolPorts } from "./m2ToolPortsV2";
 import type { KernelDisplayPlacementV2, KernelReadProjectionV2 } from "./kernelReadProjectionV2";
 import type { PreviewFrameV2 } from "./splitResultPreviewV2";
+import { captureExactLayerCreationV2 } from "./exactLayerCreationV2";
 
 const chart: KernelDisplayPlacementV2 = {
   origin: { x: 0, y: 0, z: 0 },
@@ -268,22 +269,28 @@ describe("CurveBoolean result confirmation",()=>{
       }]};
     });
     f.ports.peek=peek;
+    const owner={},session={};
+    const defaults={id:"10000000-0000-4000-8000-000000000001",name:"Default",parent:null,material:null,
+      color:[0,0,0,0] as const,plot_color:[0,0,0,0] as const,plot_weight_mm:0,visible:true,locked:false,expanded:true};
+    const active={...defaults,id:"10000000-0000-4000-8000-000000000002",name:"Results"};
+    const objectId="10000000-0000-4000-8000-000000000003";
     const read=():KernelReadProjectionV2=>({
       ...f.ports.current()!,caches:[],unavailable:[],undoDepth:0,redoDepth:0,
       documentGraph:{status:"ready",unitSystem:4,metresPerUnit:1,sourceOmissions:[],
-        layers:[{id:"named",name:"Named",parent:null,material:null,color:[0,0,0,0],plot_color:[0,0,0,0],
-          plot_weight_mm:0,visible:true,locked:false,expanded:true}],
-        groups:[],definitions:[],materials:[],objects:[],instances:[],definitionViews:[]},
+        layers:[defaults,active],groups:[],definitions:[],materials:[],objects:[],instances:[],definitionViews:[]},
     });
+    const creation=captureExactLayerCreationV2(()=>({session,owner,lease:f.ports.current(),view:read(),
+      workspaceRevision:0,layerName:active.name,layerVersion:0,selectionVersion:0,defaultWritable:true}),()=>objectId);
+    if(creation.kind!=="ready")throw Error(creation.reason);
     const tool=createExactExtraCurveToolV2(f.ports,read);
     const frame=()=>f.paint.mock.lastCall?.[0] as M2Ghost&PreviewFrameV2;
-    return {f,hits,peek,tool,frame};
+    return {f,hits,peek,tool,frame,creation,active,objectId};
   }
 
   it("paints the native intersection before fast Enter publishes it, not the superseded union",async()=>{
-    const {f,hits,peek,tool,frame}=makeBoolean();
+    const {f,hits,peek,tool,frame,creation,active,objectId}=makeBoolean();
     f.ports.selected=()=>hits;
-    tool.start("CurveBoolean","","m",chart);
+    tool.start("CurveBoolean","","m",chart,undefined,creation);
     await tick();
     const union=frame();
     expect(union.curves[0].positions[1][0]).toBe(2);
@@ -296,6 +303,9 @@ describe("CurveBoolean result confirmation",()=>{
     const current=frame();
     expect(current.curves[0].positions[1][0]).toBe(1);
     const [old,selected]=peek.mock.calls.map(([,c])=>c);
+    expect(selected.layer).toBe(active.id);
+    expect(old.layer).toBe(active.id);
+    expect((selected.object_ids as string[])[0]).toBe(objectId);
     expect(selected.object_ids).toEqual(old.object_ids);
     expect(selected.op).toMatchObject({mode:"intersection",sources:["a-loop","b-loop"]});
     expect(peek).toHaveBeenCalledTimes(2);
@@ -306,27 +316,36 @@ describe("CurveBoolean result confirmation",()=>{
   });
 
   it("reuses the actual already-drawn post-selection result on the same Enter",async()=>{
-    const {f,hits,peek,tool,frame}=makeBoolean();
-    tool.start("CurveBoolean","","m",chart);
-    tool.pickGroup?.(hits,"replace");
+    const {f,hits,peek,tool,frame,creation}=makeBoolean();
+    tool.start("CurveBoolean","","m",chart,undefined,creation);
+    expect(f.getSession()?.exactTransformPostSelect?.()).toBe(true);
+    tool.pickGroup?.([hits[0]],"replace");
+    tool.pickGroup?.([hits[1]],"replace");
+    expect(f.getSession()?.selectedTargetIds).toEqual(["a-loop","b-loop"]);
+    tool.pickGroup?.([hits[0]],"remove");
+    expect(f.getSession()?.selectedTargetIds).toEqual(["b-loop"]);
+    tool.pickGroup?.([hits[0]],"replace");
+    expect(f.getSession()?.selectedTargetIds).toEqual(["b-loop","a-loop"]);
     await tick();
     frame().rendered?.();
     const final=peek.mock.lastCall?.[1];
+    expect(final?.op).toMatchObject({sources:["b-loop","a-loop"]});
+    const staged=peek.mock.calls.length;
     expect(await tool.finish()).toBe(true);
-    expect(peek).toHaveBeenCalledTimes(1);
+    expect(peek).toHaveBeenCalledTimes(staged);
     expect(f.execute).toHaveBeenCalledTimes(1);
     expect(f.execute).toHaveBeenCalledWith(f.ports.current(),final);
   });
 
   it("allows an offscreen result on the original Enter, but Escape retires the pending write",async()=>{
-    const {f,hits,tool,frame}=makeBoolean();
+    const {f,hits,tool,frame,creation}=makeBoolean();
     f.ports.selected=()=>hits;
-    tool.start("CurveBoolean","","m",chart);
+    tool.start("CurveBoolean","","m",chart,undefined,creation);
     const offscreen=tool.finish();await tick();
     expect(f.execute).not.toHaveBeenCalled();
     frame().frameUnavailable?.();
     expect(await offscreen).toBe(true);
-    tool.start("CurveBoolean","Mode=Intersection","m",chart);
+    tool.start("CurveBoolean","Mode=Intersection","m",chart,undefined,creation);
     const cancelled=tool.finish();await tick();
     f.getSession()?.exactDocumentCancel?.();
     expect(await cancelled).toBe(false);
