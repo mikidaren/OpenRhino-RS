@@ -352,3 +352,81 @@ describe("CurveBoolean result confirmation",()=>{
     expect(f.execute).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("native BlendCrv, Match and Connect workflow",()=>{
+  const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
+  const hits=["a","b"].map(id=>({id,kind:"curve" as const,owns:()=>true}));
+  const layer="10000000-0000-4000-8000-000000000010",objectId="10000000-0000-4000-8000-000000000011";
+  function setupPair(current=()=>true){
+    const f=makePorts();
+    const peek=vi.fn<M2ToolPorts["peek"]>(async (lease)=>({lease,bodies:[],points:[],curves:[{
+      entityId:"result",representation:"nurbs_polyline",placement:chart,positions:[[0,0,0],[1,1,0],[2,1,0]],
+    }]}));
+    f.ports.peek=peek;
+    const creation:NonNullable<Parameters<ReturnType<typeof createExactExtraCurveToolV2>["start"]>[5]> = {
+      kind:"ready",authored:true,surfaceOutput:{layer,objectId},current,wrap:command=>({kind:"ready",command}),
+    };
+    const tool=createExactExtraCurveToolV2(f.ports,()=>undefined);
+    const frame=()=>f.paint.mock.lastCall?.[0] as M2Ghost&PreviewFrameV2;
+    return {f,peek,creation,tool,frame};
+  }
+
+  it.each([
+    ["BlendCrv","BulgeA=1.5",{op:"blend_crv",bulge_a:1.5},true],
+    ["Match","Continuity=G0",{op:"match_curve",continuity:0},false],
+    ["Connect","DeleteInput=No",{op:"connect_curves",delete_input:false},true],
+  ] as const)("%s collects ordinary clicks and accepts only the last exact option frame on Enter",async(name,option,fields,creates)=>{
+    const {f,peek,creation,tool,frame}=setupPair();
+    tool.start(name,"","m",chart,undefined,creation);
+    expect(f.getSession()?.exactTransformPostSelect?.()).toBe(true);
+    tool.pickGroup?.([hits[0]],"replace");
+    expect(f.getSession()?.canFinishWithEnter).toBe(false);
+    tool.pickGroup?.([hits[1]],"replace");
+    expect(f.getSession()?.selectedTargetIds).toEqual(["a","b"]);
+    await tick();
+    const old=frame();
+    expect(tool.text(option)).toBe(true);
+    const accepted=tool.finish();
+    await tick();
+    old.rendered?.();
+    expect(f.execute).not.toHaveBeenCalled();
+    const latest=peek.mock.lastCall![1];
+    expect(latest.op).toMatchObject(fields);
+    expect(latest.layer).toBe(creates?layer:undefined);
+    if(creates)expect(latest.object_ids).toEqual(expect.arrayContaining([objectId]));
+    frame().rendered?.();
+    await accepted;
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    expect(f.execute).toHaveBeenCalledWith(f.ports.current(),latest);
+  });
+
+  it.each(["Match","Connect"] as const)("%s does not require a creation layer for a native in-place edit",async name=>{
+    const {f,peek,creation,tool,frame}=setupPair(()=>false);
+    f.ports.selected=()=>hits;
+    tool.start(name,"","m",chart,undefined,creation);
+    const accepted=tool.finish();
+    await tick();
+    const cmd=peek.mock.lastCall![1];
+    expect(cmd.op).toMatchObject({delete_input:true});
+    expect(cmd.layer).toBeUndefined();
+    frame().rendered?.();
+    await accepted;
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    expect(f.execute).toHaveBeenCalledWith(f.ports.current(),cmd);
+  });
+
+  it("retains the authored BlendCrv object identity across options and Escape cancels its pending write",async()=>{
+    const {f,peek,creation,tool,frame}=setupPair();
+    f.ports.selected=()=>hits;
+    tool.start("BlendCrv","","m",chart,undefined,creation);
+    await tick();const first=peek.mock.lastCall![1];
+    expect(tool.text("BulgeA=1.5")).toBe(true);
+    const accepted=tool.finish();await tick();
+    expect(first.object_ids).toEqual(peek.mock.lastCall![1].object_ids);
+    const pending=frame();
+    f.getSession()?.exactDocumentCancel?.();
+    pending.rendered?.();
+    expect(await accepted).toBe(false);
+    expect(f.execute).not.toHaveBeenCalled();
+  });
+});

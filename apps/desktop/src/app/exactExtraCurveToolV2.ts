@@ -44,6 +44,7 @@ const PAIR_COMMANDS = new Set<ExtraCurveCommandName>([
   "BlendCrv", "ArcBlend", "Match", "Connect", "TweenCurves", "Crv2View",
 ]);
 const BODY_COMMANDS = new Set<ExtraCurveCommandName>(["DupBorder", "DupEdge"]);
+const NATIVE_PAIR_RESULT = new Set<ExtraCurveCommandName>(["BlendCrv", "Match", "Connect"]);
 
 type Point = [number, number, number];
 type Seam = { fraction: number } | { point: Point };
@@ -78,7 +79,7 @@ type Draft = {
   booleanMode: "union" | "difference" | "intersection";
   deleteInput: boolean;
   samples: number;
-  booleanObjectIds?: string[];
+  authoredObjectIds?: string[];
   creation?: ExactLayerCreationV2;
   seam?: Seam;
 };
@@ -329,7 +330,10 @@ function applyOptionText(s: Draft, raw: string): boolean {
   return false;
 }
 
-const observesResultFrame = ({ name }: Draft) => name === "CrvSeam" || name === "CurveBoolean";
+const observesResultFrame = ({ name }: Draft) =>
+  name === "CrvSeam" || name === "CurveBoolean" || NATIVE_PAIR_RESULT.has(name);
+const usesActiveOutputLayer = ({ name, deleteInput }: Draft) =>
+  name === "CurveBoolean" || name === "BlendCrv" || NATIVE_PAIR_RESULT.has(name) && !deleteInput;
 
 export function createExactExtraCurveToolV2(
   p: M2ToolPorts,
@@ -342,7 +346,7 @@ export function createExactExtraCurveToolV2(
     const l = p.current();
     const mode = p.session();
     return d === s && !!l && l.documentId === s.lease.documentId && l.revision === s.lease.revision &&
-      s.authorized?.() !== false && s.creation?.current() !== false && (s.mode ? mode === s.mode : !mode) && s.selected.every((h) => h.owns());
+      s.authorized?.() !== false && (!usesActiveOutputLayer(s) || s.creation?.current() !== false) && (s.mode ? mode === s.mode : !mode) && s.selected.every((h) => h.owns());
   };
 
   function originalSeamGhost(s: Draft): M2Ghost | undefined {
@@ -367,7 +371,7 @@ export function createExactExtraCurveToolV2(
       queue = work.then(() => {}, () => {});
       const ghost = await work;
       if (ghost?.lease.documentId !== lease.documentId || ghost.lease.revision !== lease.revision) return;
-      if (s.name === "CurveBoolean") return ghost;
+      if (s.name !== "CrvSeam") return ghost;
       if (ghost.curves.some(curve => curve.entityId === source)) return { ...ghost, curveSeam: source };
     },
     paint(ghost) {
@@ -387,7 +391,7 @@ export function createExactExtraCurveToolV2(
       pickConstraint: { kind: "cplane" },
       canFinishWithEnter: PAIR_COMMANDS.has(s.name) ? s.selected.length >= 2 : s.selected.length >= 1,
       selectedTargetIds: s.selected.map((h) => h.id),
-      exactTransformPostSelect: s.name === "CurveBoolean" || s.name === "CrvSeam" && !source ? current : undefined,
+      exactTransformPostSelect: s.name === "CurveBoolean" || NATIVE_PAIR_RESULT.has(s.name) || s.name === "CrvSeam" && !source ? current : undefined,
       exactDocumentCancel: () => { if (current()) cancel(false); },
       exactCurveConstruction: {
         curveTarget: source ? { ...s.lease, entityId: source.id } : undefined,
@@ -429,7 +433,8 @@ export function createExactExtraCurveToolV2(
     if (!op) return;
     const needIds = estimateCreatedCount(s);
     const output = s.creation?.surfaceOutput;
-    const layer = s.name === "CurveBoolean" ? output?.layer : view?.documentGraph?.status === "ready"
+    const activeOutput = usesActiveOutputLayer(s);
+    const layer = activeOutput ? output?.layer : view?.documentGraph?.status === "ready"
       ? view.documentGraph.layers.find((l) => l.visible && !l.locked)?.id
       : undefined;
     const cmd: Record<string, unknown> = {
@@ -442,8 +447,8 @@ export function createExactExtraCurveToolV2(
       const alloc = (s.name === "DupBorder" || s.name === "DupEdge")
         ? Math.min(256, Math.max(needIds, 64))
         : (s.name === "CurveBoolean" ? Math.max(needIds, 64) : needIds);
-      if (s.name === "CurveBoolean") {
-        const ids = s.booleanObjectIds ??= output ? [output.objectId] : [];
+      if (activeOutput) {
+        const ids = s.authoredObjectIds ??= output ? [output.objectId] : [];
         if (ids.length < alloc) ids.push(...makeUuidList(alloc - ids.length));
         cmd.object_ids = ids.slice(0, alloc);
       } else cmd.object_ids = makeUuidList(alloc);
@@ -547,7 +552,7 @@ export function createExactExtraCurveToolV2(
         chart,
         units,
         authorized,
-        creation: name === "CurveBoolean" ? creation : undefined,
+        creation: name === "CurveBoolean" || NATIVE_PAIR_RESULT.has(name) ? creation : undefined,
         selected: name === "CrvSeam" ? preSelected.slice(0, 1) : [...preSelected],
         prefix: p.mint(),
         sequence: 0,
@@ -596,9 +601,9 @@ export function createExactExtraCurveToolV2(
       if (!d) return false;
       if (observesResultFrame(d) && d.committing) return true;
       const valid = hits.filter((h) => acceptsHit(d!, h));
-      // An ordinary curve click adds to CurveBoolean's operand list; the
-      // viewport still sends explicit modifier modes and empty clicks.
-      const collect = d.name === "CurveBoolean" && mode === "replace" && valid.length > 0;
+      // Ordinary clicks gather operands in order; explicit modifier modes
+      // and empty clicks still carry the viewport's selection intent.
+      const collect = (d.name === "CurveBoolean" || NATIVE_PAIR_RESULT.has(d.name)) && mode === "replace" && valid.length > 0;
       if (mode === "replace" && !collect) d.selected = valid;
       else if (mode === "add" || collect) {
         for (const h of valid) if (!d.selected.some((x) => x.id === h.id)) d.selected.push(h);

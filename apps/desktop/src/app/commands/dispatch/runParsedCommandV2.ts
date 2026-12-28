@@ -206,7 +206,13 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
       if(!m2Create||!exactEligible()){log("info",name+": select geometry in a writable exact document first.");return;}
       if(!await exactV2.ensure(()=>allowed()&&exactEligible())||!allowed())return;
     }
-    if(allowed())exactCurveEdit.start(name,raw,units,exactFrameFromCPlaneV2(layerOutput||name==="SetPt"?effectivePlane():plane),allowed,layerOutput?creation:undefined);
+    if(allowed()){
+      // Pair edits can create objects, but Match and Connect may also edit
+      // in place. Capture a real output layer without gating those edits.
+      const pairLayer=locked&&(name==="BlendCrv"||name==="Match"||name==="Connect")?ports.captureLayerCreation?.():undefined;
+      exactCurveEdit.start(name,raw,units,exactFrameFromCPlaneV2(layerOutput||name==="SetPt"?effectivePlane():plane),allowed,
+        layerOutput?creation:pairLayer?.kind==="ready"?pairLayer:undefined);
+    }
     return;
   }
   if (locked && isOrderedExactEdit(name) && !(name==="Split"&&raw.trim())) {
