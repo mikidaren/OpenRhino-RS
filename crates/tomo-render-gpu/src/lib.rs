@@ -5,6 +5,8 @@ const FINISH_BYTES: usize = FINISH_SIDE * FINISH_SIDE * 4;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod field;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod emission;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod glass;
 #[cfg(any(test, target_arch = "wasm32"))]
 const SHADER: &str = include_str!("scene.wgsl");
