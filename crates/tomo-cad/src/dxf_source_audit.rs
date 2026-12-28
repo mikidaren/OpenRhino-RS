@@ -126,7 +126,7 @@ fn raw_fields(raw: &[TextPair<'_>], lines: &[&str]) -> A<Vec<Field>> {
         })
         .collect()
 }
-fn normalized_annotation_fields(raw: &[TextPair<'_>], lines: &[&str]) -> A<Vec<Field>> {
+pub(super) fn normalized_annotation_fields(raw: &[TextPair<'_>], lines: &[&str]) -> A<Vec<Field>> {
     let mut f = raw_fields(raw, lines)?;
     for ((code, value), p) in f.iter_mut().zip(raw) {
         if !matches!(code, 1 | 3) {
@@ -142,7 +142,7 @@ fn model_scope(f: &[Field], line: usize) -> A<bool> {
     }
     Ok(paper == 0 && !one(f, 410, line)?.is_some_and(|n| !n.eq_ignore_ascii_case("Model")))
 }
-fn sequence(rows: &[Record<'_, '_>], start: usize, lines: &[&str]) -> A<(AttributedInsert, usize)> {
+pub(super) fn sequence(rows: &[Record<'_, '_>], start: usize, lines: &[&str]) -> A<(AttributedInsert, usize)> {
     let (r, raw) = rows[start];
     let f = exact_fields(raw, r.line)?;
     let source = key(&f, r.line)?;

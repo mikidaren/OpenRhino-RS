@@ -791,7 +791,7 @@ mod native_dxf_cli;
 pub(crate) use native_dxf_cli::{
     attributed_review as run_dxf_attributed_review, import as run_dxf_import,
     inspect as run_dxf_inspect, inspect_attributed_review as run_dxf_attributed_inspect,
-    source_audit as run_dxf_source_audit,
+    source_audit as run_dxf_source_audit, label_locators as run_dxf_label_locators,
 };
 
 pub(crate) fn run_3dm_metadata(args: &[String]) -> CliResult<Value> {
