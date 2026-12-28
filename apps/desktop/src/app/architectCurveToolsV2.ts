@@ -108,9 +108,17 @@ export function createArchitectCurveToolsV2(p:M2ToolPorts):M2Tool{
     const prepared=s.preview;
     if(!prepared?.ghost){s.committing=false;p.report("error",s.name+": no current verified preview. Nothing committed.");return true;}
     if(prepared.frame?.status==="unavailable"){prepared.frame.retire();prepared.frame=paintPreviewFrameV2(p.paint,prepared.ghost);}
-    if(prepared.frame&&!await waitForPreviewDrawV2(prepared.frame,()=>{
-      if(live(s))p.report("info",s.name+": bring the preview into view or press Esc.");
-    }))return true;
+    const frame=prepared.frame;
+    if(frame){
+      // Rebuild's native curve is already verified. Wait for the actual
+      // viewport opportunity, not a pan when the curve is out of view.
+      const ready=s.name==="Rebuild"
+        ? await frame.done.then(()=>frame.status!=="retired")
+        : await waitForPreviewDrawV2(frame,()=>{
+          if(live(s))p.report("info",s.name+": bring the preview into view or press Esc.");
+        });
+      if(!ready)return true;
+    }
     if(!live(s)){stale(s);return true;}
     try{
       const r=await p.execute(s.lease,prepared.cmd);
