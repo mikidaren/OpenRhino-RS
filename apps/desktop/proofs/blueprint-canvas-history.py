@@ -6,6 +6,7 @@ CHROMIUM_PATH=/path/to/chromium python blueprint-canvas-history.py http://127.0.
 import json
 import os
 import sys
+from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -299,6 +300,73 @@ def numeric_gestures(browser, url):
     return stroked
 
 
+def guardrail_history(browser, url):
+    def canvas(host):
+        page = host.new_page(viewport={"width": 1600, "height": 950}, locale="en-US")
+        page.add_init_script("""window.guardrailProbe = { compiled: 0, bakes: 0 };
+            const send = Worker.prototype.postMessage;
+            Worker.prototype.postMessage = function(message, ...args) {
+                if (message?.name === 'Parametric Guardrail' && message.wires?.length === 21)
+                    guardrailProbe.compiled++;
+                if (typeof message?.input === 'string') try {
+                    if (JSON.parse(message.input).op === 'bake_blueprint_exact') guardrailProbe.bakes++;
+                } catch {}
+                return send.call(this, message, ...args);
+            };""")
+        page.goto(url)
+        command = page.locator(".command-bar__input")
+        command.fill("Grasshopper")
+        command.press("Enter")
+        return page
+
+    def save(page):
+        page.get_by_role("button", name="Arrange ▾", exact=True).click()
+        with page.expect_download() as download:
+            page.get_by_title("Download graph as .orbp JSON", exact=True).click()
+        return Path(download.value.path()).read_bytes()
+
+    page = canvas(browser)
+    example = page.get_by_role("button", name="Guardrail Example", exact=True)
+    example.click()
+    page.wait_for_function("() => guardrailProbe.compiled > 0", timeout=60000)
+    original = json.loads(save(page))
+    assert original["name"] == "Parametric Guardrail"
+    assert len(original["nodes"]) == 19 and len(original["wires"]) == 21
+    page.locator(".bp-root").get_by_role("button", name="Undo", exact=True).click()
+    expect(example).to_be_visible()
+    expect(page.locator('[data-bp-id="height"]')).to_have_count(0)
+    page.locator(".bp-root").get_by_role("button", name="Redo", exact=True).click()
+    expect(example).to_have_count(0)
+    assert json.loads(save(page)) == original
+
+    height = page.locator('[data-bp-id="height"] .bp-num-input--slider')
+    height.fill("1.25")
+    height.press("Enter")
+    edited = save(page)
+    graph = json.loads(edited)
+    assert graph["wires"] == original["wires"]
+    assert next(n for n in graph["nodes"] if n["id"] == "height")["params"]["value"]["value"] == 1.25
+    assert page.evaluate("guardrailProbe.bakes") == 0
+    page.close()
+
+    cold = browser.browser_type.launch(executable_path=os.environ.get("CHROMIUM_PATH"),
+                                       args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+    try:
+        reopened = canvas(cold)
+        reopened.get_by_label("Open TOMO3D project").set_input_files({
+            "name": "guardrail.orbp", "mimeType": "application/json", "buffer": edited,
+        })
+        opened = reopened.locator(".command-bar__log-text").filter(has_text="guardrail.orbp")
+        expect(opened).to_contain_text("0 meshes, 0 curves, 19 blueprint nodes", timeout=60000)
+        reopened.get_by_role("button", name="Blueprint", exact=True).click()
+        expect(reopened.locator('[data-bp-id="height"] .bp-num-input--slider')).to_have_value("1.25", timeout=30000)
+        assert json.loads(save(reopened)) == graph
+        assert reopened.evaluate("guardrailProbe.bakes") == 0
+    finally:
+        cold.close()
+    return {"nodes": len(graph["nodes"]), "wires": len(graph["wires"]), "height": 1.25, "bakes": 0}
+
+
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
@@ -306,7 +374,7 @@ if __name__ == "__main__":
             args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
         )
         result = {}
-        for case in [rapid_delete, redo_branch, wire_replace, multi_delete_and_duplicate, document_scope, numeric_gestures]:
+        for case in [rapid_delete, redo_branch, wire_replace, multi_delete_and_duplicate, document_scope, numeric_gestures, guardrail_history]:
             if len(sys.argv) == 2 or case.__name__ in sys.argv[2:]:
                 result[case.__name__] = case(browser, sys.argv[1])
                 print(case.__name__, result[case.__name__], flush=True)

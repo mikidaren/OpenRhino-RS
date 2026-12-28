@@ -5,8 +5,6 @@ import { buildCatalog } from "./catalog";
 import { createGuardrailExample } from "./guardrailExample";
 import { createExactBlueprintEvaluatorV2 } from "./exactBlueprintBackendV2";
 import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../projectIO";
-// @ts-expect-error -- Vite ?raw import
-import canvasSource from "../../components/BlueprintCanvas.tsx?raw";
 
 const empty:BlueprintGraph={version:"1.0",name:"Blank",description:"",nodes:[],wires:[]};
 const fv=(value:number):PinValue=>({kind:"Float",value});
@@ -16,7 +14,6 @@ it("writes an editable guardrail to the graph and keeps its authored wires after
   const specs=buildCatalog();
   const graph=createGuardrailExample(empty,specs);
   if(!graph) throw Error("example unavailable");
-  expect(canvasSource).toContain("createGuardrailExample(graphRef.current,catalog)");
   const changed=(id:string,v:PinValue)=>graph.nodes.find(n=>n.id===id)!.params.value=v;
   changed("count",iv(11));changed("height",fv(1.25));changed("ground",fv(2.5));changed("rail_r",fv(.04));
   const saved=deserializeTomo3DProject(serializeTomo3DProjectStrict({name:graph.name,blueprint:graph}));
