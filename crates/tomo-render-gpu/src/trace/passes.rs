@@ -14,10 +14,13 @@ impl Still {
 
 #[wasm_bindgen]
 impl Still {
-    /// One camera sample for all three guides. Store a 24-bit material label,
-    /// linear 16-bit axial depth and 8-bit visibility, in PNG byte order.
+    /// One camera sample for all guides. Store a 24-bit material label,
+    /// linear 16-bit axial depth and 8-bit visibility, followed by world and view normals.
+    /// View axes point right, up and toward the viewer. Black denotes a miss.
     pub fn guides(&self, first: usize, rows: usize, ids: &[u32], far: f32) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(rows * self.width * 6);
+        let mut bytes = Vec::with_capacity(rows * self.width * 12);
+        let right = self.inverse.x_axis.truncate().normalize();
+        let up = right.cross(self.forward);
         for y in first..first + rows {
             for x in 0..self.width {
                 let clip = Vec3::new(
@@ -28,7 +31,7 @@ impl Still {
                 let o = self.inverse.project_point3(clip);
                 let ray = (self.inverse.project_point3(clip + Vec3::Z * 0.5) - o).normalize();
                 let Some(hit) = self.cast(o, ray) else {
-                    bytes.extend([0, 0, 0, 255, 255, 255]);
+                    bytes.extend([0, 0, 0, 255, 255, 255, 0, 0, 0, 0, 0, 0]);
                     continue;
                 };
                 let label = ids[hit.face.index];
@@ -42,6 +45,11 @@ impl Still {
                     .sum::<f32>()
                     / 24.;
                 bytes.push(((1. - occlusion) * 255.).round() as u8);
+                let n = hit.normal;
+                let view = Vec3::new(n.dot(right), n.dot(up), -n.dot(self.forward));
+                for normal in [n, view] {
+                    bytes.extend(normal.to_array().map(|v| ((v + 1.) * 127.5).round() as u8));
+                }
             }
         }
         bytes
@@ -80,7 +88,7 @@ mod tests {
     fn guides_have_exact_labels_axial_depth_and_unoccluded_white() {
         let s = scene(1.);
         let block = s.guides(0, 4, &[0xabcdef], 2.);
-        assert_eq!(block, [0xab, 0xcd, 0xef, 0x7f, 0xff, 255].repeat(16));
+        assert_eq!(block, [0xab, 0xcd, 0xef, 0x7f, 0xff, 255, 128, 128, 0, 128, 128, 255].repeat(16));
         assert_eq!(
             block,
             [
@@ -89,5 +97,23 @@ mod tests {
             ]
             .concat()
         );
+    }
+
+    #[test]
+    fn transparent_stills_keep_glass_and_exclude_sky_from_coverage() {
+        let mut s = scene(0.36);
+        s.set_transparent(true);
+        let glass = s.strip(0, 4, 128, true);
+        assert!(glass.chunks_exact(4).all(|p| (45..100).contains(&p[3])));
+        assert_eq!(glass, [s.strip(0, 2, 128, true), s.strip(2, 2, 128, true)].concat());
+        s.inverse = Mat4::from_translation(Vec3::X * 10.);
+        assert_eq!(s.strip(0, 4, 8, true), [0; 64]);
+        assert_eq!(s.guides(0, 1, &[1], 2.), [0,0,0,255,255,255,0,0,0,0,0,0].repeat(4));
+        s.set_transparent(false);
+        assert!(s.strip(0, 4, 8, false).chunks_exact(4).all(|p| p[3] == 255));
+        let mut solid = scene(1.);
+        let original = solid.strip(0, 4, 8, true);
+        solid.set_transparent(true);
+        assert_eq!(original, solid.strip(0, 4, 8, true));
     }
 }

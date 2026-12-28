@@ -2,6 +2,7 @@ import type { DetailLayers } from "../materials/detailLayers";
 import type { TraceInput } from "./trace";
 
 type Still = {
+  set_transparent(enabled: boolean): void;
   set_fixtures(rows: Float32Array): void;
   grade(values: Float32Array): void;
   textures(tiles: Float32Array, atlas: Uint8Array, assetBase: number): void;
@@ -24,6 +25,7 @@ self.onmessage = async ({
     rows: number;
     spp: number;
     denoise: boolean;
+    transparent: boolean;
   };
 }) => {
   const { input, start, rows } = data;
@@ -32,6 +34,7 @@ self.onmessage = async ({
       const api: Module = await import(/* @vite-ignore */ input.url);
       await api.default();
       renderer = new api.Still(input.vertices, input.sky, input.stride, input.params);
+      renderer.set_transparent(data.transparent);
       renderer.grade(input.grading);
       renderer.set_fixtures(input.fixtures);
       renderer.textures(input.tiles, input.atlas, input.assetBase);

@@ -65,7 +65,7 @@ export function Presentation({
       </button>
       <button
         disabled={!studio}
-        title={zh ? "导出材质 ID、16 位深度和环境遮蔽 PNG" : "Export material ID, 16-bit depth and AO PNGs"}
+        title={zh ? "导出材质 ID、16 位深度、世界法线、视图法线和环境遮蔽 PNG" : "Export material ID, 16-bit depth, world and view normals, and AO PNGs"}
         onClick={guides}
       >
         {progress === null ? (zh ? "通道 ZIP" : "Passes ZIP") : (zh ? "取消 " : "Cancel ") + progress + "%"}

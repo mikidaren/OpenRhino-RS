@@ -155,6 +155,7 @@ export default function RenderPane({
     if (studio) studio.frameRatio = aspectOf(format);
   }, [studio, format]);
   const [spp,samples]=useState(64);
+  const [transparent, setTransparent] = useState(false);
   const [denoise,filter]=useState(true);
   const preview=useRef<HTMLCanvasElement>(null);
   const [trace, setTrace] = useState(false);
@@ -221,7 +222,7 @@ export default function RenderPane({
       studio!.setAtlas(await finishAtlas());
       const ratio=aspectOf(format);
       const blob = trace
-        ? await tracePng(studio!.snapshot(width,ratio), current.signal, progress,{spp,denoise,preview:preview.current!})
+        ? await tracePng(studio!.snapshot(width,ratio), current.signal, progress,{spp,denoise,transparent,preview:preview.current!})
         : await studio!.png(width,ratio);
       if(current.signal.aborted)return;
       const a = document.createElement("a");
@@ -407,7 +408,7 @@ export default function RenderPane({
                   <input type="checkbox" checked={trace} onChange={(e) => setTrace(e.target.checked)} />
                   {t("静帧路径追踪 · CPU", "Path-traced still · CPU")}
                 </label>
-                <Output zh={zh} format={format} change={frame} trace={trace} spp={spp} samples={samples} denoise={denoise} filter={filter}/>
+                <Output transparent={transparent} setTransparent={setTransparent} zh={zh} format={format} change={frame} trace={trace} spp={spp} samples={samples} denoise={denoise} filter={filter}/>
                 {split && sync ? (
                   <p>{t("同步中，关闭同步可调焦距", "Unlink to change lens")}</p>
                 ) : (
@@ -459,7 +460,7 @@ export default function RenderPane({
                 <button disabled={!studio} onClick={() => scenes.save(undefined, true)}>
                   ＋ {t("保存机位", "Save view")}
                 </button>
-                {studio && <Batch atmosphere={atmosphere} lights={lights} spp={spp} denoise={denoise} views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} />}
+                {studio && <Batch transparent={transparent} atmosphere={atmosphere} lights={lights} spp={spp} denoise={denoise} views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} />}
                 {views.map((v, i) => (
                   <div key={v.id} className="tr-saved">
                     <button onClick={() => scenes.visit(v, false, true)}>

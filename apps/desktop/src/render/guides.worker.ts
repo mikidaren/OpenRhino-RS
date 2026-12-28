@@ -19,6 +19,8 @@ self.onmessage = async ({ data }: MessageEvent<Input>) => {
     if (data.mask) still.textures(data.mask.tiles, data.mask.maps, 0);
     // Each scanline starts with PNG filter type 0.
     const rgb = new Uint8Array(height * (width * 3 + 1));
+    const world = new Uint8Array(rgb.length);
+    const view = new Uint8Array(rgb.length);
     const depth = new Uint8Array(height * (width * 2 + 1));
     const ao = new Uint8Array(height * (width + 1));
     for (let first = 0; first < height; first += 64) {
@@ -36,6 +38,8 @@ self.onmessage = async ({ data }: MessageEvent<Input>) => {
           depth[j++] = block[k++];
           depth[j++] = block[k++];
           ao[a++] = block[k++];
+          for (let c = i - 3; c < i; c++) world[c] = block[k++];
+          for (let c = i - 3; c < i; c++) view[c] = block[k++];
         }
       }
       self.postMessage({ percent: Math.floor(((first + rows) * 95) / height) });
@@ -44,6 +48,8 @@ self.onmessage = async ({ data }: MessageEvent<Input>) => {
     const zip = zipSync(
       {
         "Material-ID.png": guidePng(width, height, 3, rgb),
+        "Normal-World.png": guidePng(width, height, 3, world),
+        "Normal-View.png": guidePng(width, height, 3, view),
         "Depth.png": guidePng(width, height, 2, depth),
         "AO.png": guidePng(width, height, 1, ao),
         "depth.json": new TextEncoder().encode(
