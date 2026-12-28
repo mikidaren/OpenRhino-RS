@@ -54,10 +54,16 @@ function ghComponent(name: string, nickname: string): { name: string; nickname: 
   return { name, nickname, guid: deterministicGuid(`gh-component:${name}`) };
 }
 
+const GH_NUMBER = { name: "Number", nickname: "Num", guid: "3e8ca6be-fda8-4aaf-b5c0-3c54c8bb7312" };
+const isNumberParameter = (kind: string) => kind === "input.float_literal" || kind === "input.float_list";
+
 export const TOMO3D_TO_GH_COMPONENT: Readonly<Record<string, { name: string; nickname: string; guid: string }>> =
   Object.freeze({
     "input.float_slider": ghComponent("Number Slider", "Slider"),
     "input.int_slider": ghComponent("Number Slider", "Slider"),
+    "input.float_literal": GH_NUMBER,
+    "input.float_list": GH_NUMBER,
+    "list.length": { name: "List Length", nickname: "Lng", guid: "1817fd29-20ae-4503-b542-f0fb651e67d7" },
     "input.vec3": ghComponent("Point", "Pt"),
     "math.add": ghComponent("Addition", "A+B"),
     "math.sub": ghComponent("Subtraction", "A-B"),
@@ -164,6 +170,46 @@ function buildSliderChunk(node: NodeInstance): string {
   return `<chunk name="Slider"><items count="3">${item("Value", value)}${item("Min", min)}${item("Max", max)}</items></chunk>`;
 }
 
+// Reuse the path on an imported editable branch; its current values may have
+// changed since the original GH_IO tree was saved as provenance.
+interface GhTreeEntry {
+  tag?: string;
+  attrs?: Record<string, string>;
+  children?: GhTreeEntry[];
+  text?: string;
+}
+
+function numberBranchPath(original: PinValue | undefined): string {
+  if (original?.kind === "String") {
+    try {
+      const entries = (parent: GhTreeEntry): GhTreeEntry[] =>
+        (parent.children ?? []).flatMap(entry =>
+          /^(chunks|items)$/i.test(entry.tag ?? "") ? entries(entry) : [entry]);
+      const tree = JSON.parse(original.value) as GhTreeEntry;
+      const branch = entries(tree).find(entry => (entry.attrs?.name ?? entry.tag)?.toLowerCase() === "branch");
+      const path = branch && entries(branch).find(entry => entry.attrs?.name?.toLowerCase() === "path")?.text;
+      if (path) return path;
+    } catch {
+      // A TOMO3D-authored branch needs no original GH metadata.
+    }
+  }
+  return "{0}";
+}
+
+function buildNumberParameterChunk(node: NodeInstance): string {
+  const scalar = node.params.value;
+  const list = node.params.values;
+  const values = node.kind === "input.float_literal" ? [scalar?.kind === "Float" ? scalar.value : 0]
+    : list?.kind === "FloatList" ? list.value : [];
+  const items = values.map((value, index) =>
+    `<chunk name="Item" index="${index}"><items count="1"><item name="number" type_name="gh_double" type_code="6">${Object.is(value, -0) ? "-0" : value}</item></items></chunk>`);
+  const count = (length: number) => `<item name="Count" type_name="gh_int32" type_code="3">${length}</item>`;
+  const path = numberBranchPath(node.params.gh_number_persistent);
+  return `<chunk name="PersistentData"><items count="1">${count(1)}</items><chunks count="1">` +
+    `<chunk name="Branch" index="0"><items count="2">${stringItem("Path", path)}${count(items.length)}</items>` +
+    `<chunks count="${items.length}">${items.join("")}</chunks></chunk></chunks></chunk>`;
+}
+
 // These named literals are understood by TOMO3D's GHX reader. Wires
 // remain the input source for connected pins.
 function buildGeometryLiteralItems(node: NodeInstance): string[] {
@@ -202,7 +248,9 @@ function buildGeometryLiteralItems(node: NodeInstance): string[] {
   return items;
 }
 
-function buildNodeChunk(node: NodeInstance, index: number, wires: BlueprintGraph["wires"]): string {
+function buildNodeChunk(
+  node: NodeInstance, index: number, wires: BlueprintGraph["wires"], numberIds: ReadonlySet<string>,
+): string {
   const component = componentFor(node.kind);
   const literals = buildGeometryLiteralItems(node);
   const instanceGuid = deterministicGuid(`node:${node.id}`);
@@ -215,14 +263,17 @@ function buildNodeChunk(node: NodeInstance, index: number, wires: BlueprintGraph
   ];
   if (node.kind === "input.float_slider" || node.kind === "input.int_slider") chunks.push(buildSliderChunk(node));
 
-  outgoing.forEach((wire, wireIndex) => {
+  // A stock standalone Number has no separate param_output records: its
+  // Container InstanceGuid is the common source of all fan-out wires.
+  if (numberIds.has(node.id)) chunks.push(buildNumberParameterChunk(node));
+  else outgoing.forEach((wire, wireIndex) => {
     chunks.push(
       `<chunk name="param_output" index="${wireIndex}"><items count="2">${guidItem("InstanceGuid", paramGuid(wire.id, "out"))}${stringItem("Name", wire.from_pin)}</items></chunk>`,
     );
   });
   incoming.forEach((wire, wireIndex) => {
     chunks.push(
-      `<chunk name="param_input" index="${wireIndex}"><items count="3">${guidItem("InstanceGuid", paramGuid(wire.id, "in"))}${stringItem("Name", wire.to_pin)}${guidItem("Source", paramGuid(wire.id, "out"))}</items></chunk>`,
+      `<chunk name="param_input" index="${wireIndex}"><items count="3">${guidItem("InstanceGuid", paramGuid(wire.id, "in"))}${stringItem("Name", wire.to_pin)}${guidItem("Source", numberIds.has(wire.from_node) ? deterministicGuid(`node:${wire.from_node}`) : paramGuid(wire.id, "out"))}</items></chunk>`,
     );
   });
 
@@ -248,7 +299,8 @@ export function exportBlueprintToGhx(
   // Keep the legacy GUID seed for unnamed graphs across the display-name change.
   const documentName = options.title || graph.name;
   const title = documentName || "tomo3d_blueprint";
-  const nodeChunks = graph.nodes.map((node, index) => buildNodeChunk(node, index, graph.wires));
+  const numberIds = new Set(graph.nodes.filter(node => isNumberParameter(node.kind)).map(node => node.id));
+  const nodeChunks = graph.nodes.map((node, index) => buildNodeChunk(node, index, graph.wires, numberIds));
   const mappedCount = graph.nodes.filter((node) => TOMO3D_TO_GH_COMPONENT[node.kind] !== undefined).length;
 
   const documentHeader =
@@ -314,5 +366,8 @@ export function ghxCurveNotice(graph: BlueprintGraph, zh: boolean): string | nul
   if (graph.nodes.some(node => node.kind === "solid.box" || node.kind === "solid.sphere" || node.kind === "transform.move")) notices.push(zh
     ? "TOMO3D 可重读 Box 尺寸和中心、Sphere 半径/中心/分段数及 Move 位移。GHX 不包含所有参数，尚未验证 Rhino/Grasshopper 原生兼容性。请保留 .orbp 以保存完整蓝图。"
     : "TOMO3D can reopen Box dimensions and center, Sphere radius, center and segments, and Move offsets. GHX does not preserve all parameters, and Rhino/Grasshopper compatibility has not been verified. Keep an .orbp to preserve the full blueprint.");
+  if (graph.nodes.some(node => isNumberParameter(node.kind) || node.kind === "input.int_literal")) notices.push(zh
+    ? "GHX 保留 Number 和 Number List 的值。单个值若未接入可识别的输入，重读时可能只保留原始数据；尚不支持整数常量往返，也未验证 Rhino/Grasshopper 原生兼容性。请保留 .orbp。"
+    : "GHX keeps Number and Number List values. A single value without a recognized input connection may reopen as raw data; Integer literals do not round-trip. Rhino/Grasshopper compatibility has not been verified. Keep an .orbp.");
   return notices.join(" ") || null;
 }
