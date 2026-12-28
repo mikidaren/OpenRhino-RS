@@ -2851,18 +2851,18 @@ export default function App() {
 
   const bakePublication=graphRef.currentEvaluation;
   const handleBakeBlueprintToScene=useCallback(async(target:{kind:"node";nodeId:string}|{kind:"all"})=>{
-    const published=bakePublication,ready=published?.result.exactBlueprint,session=documentStore.session;
-    if(!published||published.result!==result||graphRef.currentEvaluation!==published||!ready?.complete||!ready.pins.length){
-      log("info","Bake: compile a current supported exact Blueprint output first.");return;
-    }
+    const published=bakePublication,ready=published?.result.exactBlueprint,session=documentStore.session,layerName=activeLayerRef.current,layerVersion=activeLayerVersion.current;
+    if(!published||published.result!==result||graphRef.currentEvaluation!==published||!ready?.complete||!ready.pins.length){log("info","Bake: compile a current supported exact Blueprint output first.");return;}
     const current=()=>documentStore.session===session&&graphRef.currentEvaluation===published&&!interactiveSessionRef.current&&
-      activeLayerRef.current==="Default"&&layersRef.current.some(row=>row.name==="Default"&&!row.layerHidden&&!row.layerLocked)&&!groupEditCtxRef.current;
+      activeLayerVersion.current===layerVersion&&!groupEditCtxRef.current;
     const owner=exactV2.active()??await exactV2.ensure(()=>current()&&exactEligible()),lease=exactV2.current();
     if(!owner||!lease||!current()||owner!==exactV2.active()){log("info","Bake: use a writable exact document or an empty scene.");return;}
+    const graph=documentStore.getKernelReadProjectionV2()?.documentGraph,layer=graph?.status==="ready"?findNativeLayerV2(graph,layerName):undefined;
+    if(graph?!layer:layerName!=="Default"||!layersRef.current.some(row=>row.name==="Default"&&!row.layerHidden&&!row.layerLocked)){log("info","Bake: choose a writable native layer.");return;}
     const receipt=Object.freeze({graph:published.graph,evaluationRevision:published.revision,complete:ready.complete,pins:ready.pins});
     const destination=target.kind==="all"?target:resolveExactBlueprintBakeTargetV2(published.graph,receipt.pins,target.nodeId);
     if(!destination){log("info","Bake: select one exact output port or use Bake All.");return;}
-    const planned=prepareExactBlueprintBakeV2(receipt,receipt,destination,lease,()=>uid("body"));
+    const planned=prepareExactBlueprintBakeV2(receipt,receipt,destination,lease,()=>uid("body"),layer&&{id:layer.id,mintObject:()=>crypto.randomUUID()});
     if(planned.kind!=="ready"){log("error","Bake: "+planned.reason+". No geometry changed.");return;}
     const baked=await owner.controller.bakeBlueprint(planned.lease,planned.request);
     if(baked.kind==="published")log("result","Bake: "+planned.request.outputs.length+" exact B-Rep bodies in one Rust edit.");

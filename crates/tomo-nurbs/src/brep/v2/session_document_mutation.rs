@@ -2,7 +2,7 @@
 //! Each operation is staged on a candidate graph and only then published.
 use super::super::{KernelSessionErrorV2, RecordDelta};
 use super::*;
-use crate::brep::v2::{command::KernelCommandV2, BodyId, ParameterRange, RigidPlacement};
+use crate::brep::v2::{command::KernelCommandV2, BodyId, BrepBodyV2, ParameterRange, RigidPlacement};
 #[path = "session_document_creation.rs"]
 mod creation;
 use creation::*;
@@ -562,6 +562,41 @@ pub(in crate::brep::v2::session) fn verify_live_bindings(
 }
 
 impl KernelSessionV2 {
+    /// Insert bodies evaluated inside the native kernel on an authored layer.
+    /// Their geometry and document rows share one batch history entry.
+    pub fn import_bodies_on_layer_at(
+        &mut self,
+        expected_revision: u64,
+        layer: DocumentIdV2,
+        bodies: Vec<(DocumentIdV2, BrepBodyV2)>,
+    ) -> Result<KernelReplyV2> {
+        self.check_revision(expected_revision)?;
+        let old = self.document.clone().ok_or_else(|| invalid("no authored layer graph"))?;
+        let mut graph = old.graph().clone();
+        let state = layers::effective_layer_state(&graph, &layer)?;
+        if !state.visible || state.locked {
+            return Err(invalid("cannot create geometry on a hidden or locked layer").into());
+        }
+        let records = self.prepare_entity_batch(bodies.into_iter().map(|(id, body)| {
+            graph.objects.push(DocumentObjectV2 {
+                id,
+                name: String::new(),
+                owner: DocumentOwnerV2::Model,
+                mode: DocumentObjectModeV2::Normal,
+                layer: layer.clone(),
+                material: None,
+                material_source: DocumentMaterialSourceV2::Layer,
+                geometry: DocumentGeometryV2::SessionEntity { id: EntityIdV2(body.id.0.clone()) },
+            });
+            KernelEntityV2::Body { body }
+        }))?.records;
+        let edit = self.finish_graph_mutation(Some(old), graph, records, true)?
+            .ok_or_else(|| invalid("no bodies to place on the layer"))?;
+        let revision = advance(self.revision)?;
+        let output = self.commit(edit, revision);
+        Ok(KernelReplyV2 { base_revision: expected_revision, revision, output })
+    }
+
     pub(in crate::brep::v2::session) fn check_document_id_reservation(
         &self,
         graph: &DocumentGraphV2,
@@ -719,6 +754,16 @@ impl KernelSessionV2 {
                 }
             }
         }
+        self.finish_graph_mutation(old, graph, records, document_batch)
+    }
+
+    fn finish_graph_mutation(
+        &self,
+        old: Option<Arc<ValidatedDocumentV2>>,
+        graph: DocumentGraphV2,
+        records: Vec<RecordDelta>,
+        document_batch: bool,
+    ) -> Result<Option<EntityEdit>> {
         let candidate = ValidatedDocumentV2::build(graph)?;
         self.check_document_id_reservation(candidate.graph())?;
         if old.as_ref().is_some_and(|o| o.graph() == candidate.graph()) && records.is_empty() {
