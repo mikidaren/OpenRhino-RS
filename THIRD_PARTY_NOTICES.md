@@ -26,6 +26,11 @@ All Rust and npm runtime/build dependencies are pinned and audited in:
 - `Cargo.lock` (and crate/bench/tool lockfiles)
 - `apps/desktop/package-lock.json`
 
+- ncoding_rs 0.8.35: pure-Rust text encoding conversion only (legacy DWG
+  GB2312/ANSI-936); (Apache-2.0 OR MIT) AND BSD-3-Clause. See the
+  [upstream license notices](https://crates.io/crates/encoding_rs/0.8.35).
+  No geometry kernel or CAD parser is provided by this dependency.
+
 ## 3. Public Interchange Specifications
 
 TOMO3D implements pure-Rust readers and writers from public documentation and

@@ -7,6 +7,8 @@ mod attributed;
 mod dxfinsert;
 #[path = "dxf_source_audit.rs"]
 pub mod source_audit;
+#[path = "dxf_label_locator.rs"]
+pub mod label_locator;
 use dxfinsert::AffineInsert as Pose;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};

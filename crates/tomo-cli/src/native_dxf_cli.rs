@@ -78,6 +78,29 @@ pub(crate) fn inspect(args: &[String]) -> CliResult<Value> {
     }
     Ok(result)
 }
+pub(crate) fn label_locators(args: &[String]) -> CliResult<Value> {
+    let a = ToolArgs::new(
+        args,
+        &["--units", "--offset", "--limit"],
+        &[],
+        "kernel dxf-label-locators <drawing.dxf> [--units declared|mm|cm|m|in|ft] [--offset N --limit N]",
+    )?;
+    if crate::scene::extension(a.path) != "dxf" {
+        return Err("native .dxf input required".into());
+    }
+    let source = read_limited_bytes(a.path, MAX_DXF_INSPECTION_SOURCE_BYTES)?;
+    let offset = a.get("--offset", "0").parse::<usize>().map_err(|_| "invalid label offset")?;
+    let limit = a.get("--limit", "128").parse::<usize>().map_err(|_| "invalid label limit")?;
+    let result = tomo_cad::exact_dxf_profile::label_locator::inspect_dxf_label_locators(
+        &source, units(a.get("--units", "declared"))?, offset, limit,
+    ).map_err(|e| e.to_string())?;
+    let result = serde_json::to_value(result).map_err(|e| e.to_string())?;
+    if serde_json::to_vec(&result).map_err(|e| e.to_string())?.len() > MAX_EXACT_READ_BYTES {
+        return Err("DXF label page exceeds response budget; request fewer rows".into());
+    }
+    Ok(result)
+}
+
 pub(crate) fn source_audit(args: &[String]) -> CliResult<Value> {
     use tomo_cad::exact_dxf_profile::source_audit::{
         inspect_dxf_source_audit, paper_space::inspect_paper_space,

@@ -315,7 +315,7 @@ pub struct CadDocument {
     /// Named groups of top-level model-space entities (by index into `entities`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<CadGroup>,
-    /// Source DWG codepage ID (e.g. 28/31 for GBK/CP936) when known.
+    /// Source DWG codepage ID (31 = GB2312, 39 = ANSI-936) when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codepage: Option<u16>,
     /// `$DIMLFAC` linear dimension scale factor when declared in header.

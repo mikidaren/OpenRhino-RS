@@ -10,6 +10,7 @@ local-dwg = []
 
 [dependencies]
 serde = { workspace = true }
+encoding_rs = "=0.8.35"
 thiserror = { workspace = true }
 tomo-dxf-arc.workspace = true
 tomo-geom.workspace = true

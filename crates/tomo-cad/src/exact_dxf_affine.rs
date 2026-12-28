@@ -109,7 +109,7 @@ impl AffineInsert {
         Ok(sum)
     }
 
-    fn point(self, p: Vec3) -> R<Vec3> {
+    pub(super) fn point(self, p: Vec3) -> R<Vec3> {
         // Subtract the block origin before applying scale or rotation. Folding
         // -M*base into a global translation can destroy low-order offsets.
         let offset = self.sum(p, -self.source_base)?;
