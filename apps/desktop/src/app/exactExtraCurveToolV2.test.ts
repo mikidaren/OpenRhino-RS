@@ -353,11 +353,11 @@ describe("CurveBoolean result confirmation",()=>{
   });
 });
 
-describe("native pair curve workflow",()=>{
+describe("native staged curve workflow",()=>{
   const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
   const hits=["a","b"].map(id=>({id,kind:"curve" as const,owns:()=>true}));
   const layer="10000000-0000-4000-8000-000000000010",objectId="10000000-0000-4000-8000-000000000011";
-  function setupPair(current=()=>true){
+  function setupResult(current=()=>true){
     const f=makePorts();
     const peek=vi.fn<M2ToolPorts["peek"]>(async (lease)=>({lease,bodies:[],points:[],curves:[{
       entityId:"result",representation:"nurbs_polyline",placement:chart,positions:[[0,0,0],[1,1,0],[2,1,0]],
@@ -378,7 +378,7 @@ describe("native pair curve workflow",()=>{
     ["ArcBlend","Ratio=0.65",{op:"arc_blend",ratio:.65},true],
     ["TweenCurves","Count=4",{op:"tween_curves",count:4},true],
   ] as const)("%s collects ordinary clicks and accepts only the last exact option frame on Enter",async(name,option,fields,creates)=>{
-    const {f,peek,creation,tool,frame}=setupPair();
+    const {f,peek,creation,tool,frame}=setupResult();
     tool.start(name,"","m",chart,undefined,creation);
     expect(f.getSession()?.exactTransformPostSelect?.()).toBe(true);
     tool.pickGroup?.([hits[0]],"replace");
@@ -403,7 +403,7 @@ describe("native pair curve workflow",()=>{
   });
 
   it("Crv2View keeps plan and elevation selection order through a native final frame",async()=>{
-    const {f,peek,creation,tool,frame}=setupPair();
+    const {f,peek,creation,tool,frame}=setupResult();
     tool.start("Crv2View","","m",chart,undefined,creation);
     expect(f.getSession()?.prompt).toContain("the plan curve");
     tool.pickGroup?.([hits[0]],"replace");
@@ -419,8 +419,61 @@ describe("native pair curve workflow",()=>{
     expect(f.execute).toHaveBeenCalledWith(f.ports.current(),command);
   });
 
+  it("DupBorder accepts a post-selected sheet in the active layer after its exact boundary draws",async()=>{
+    const {f,peek,creation,tool,frame}=setupResult();
+    const sheet={id:"sheet",kind:"body" as const,owns:()=>true};
+    tool.start("DupBorder","","m",chart,undefined,creation);
+    expect(f.getSession()?.exactTransformPostSelect?.()).toBe(true);
+    tool.pickGroup?.([sheet],"replace");
+    const accepted=tool.finish();await tick();
+    const command=peek.mock.lastCall![1];
+    expect(command).toMatchObject({layer,op:{op:"dup_border",bodies:["sheet"]}});
+    expect(command.object_ids).toEqual(expect.arrayContaining([objectId]));
+    expect(f.execute).not.toHaveBeenCalled();
+    frame().rendered?.();
+    expect(await accepted).toBe(true);
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    expect(f.execute).toHaveBeenCalledWith(f.ports.current(),command);
+  });
+
+  it("DupEdge uses the real preselected edge, never its full parent body",async()=>{
+    const {f,peek,creation,tool,frame}=setupResult();
+    const box={id:"box",kind:"body" as const,owns:()=>true};
+    const edge={...box,component:{kind:"edge" as const,id:"edge-top"}};
+    f.ports.selected=()=>[box];f.ports.selectedComponents=()=>[edge];
+    tool.start("DupEdge","","m",chart,undefined,creation);
+    expect(tool.componentPicking?.()).toBe("edge");
+    expect(f.getSession()?.exactComponentPostSelect?.()).toBe(true);
+    const accepted=tool.finish();await tick();
+    const command=peek.mock.lastCall![1];
+    expect(command).toMatchObject({layer,object_ids:[objectId],op:{op:"dup_edge",targets:[{body:"box",edge:"edge-top"}]}});
+    expect(command.op).not.toHaveProperty("bodies");
+    expect(f.execute).not.toHaveBeenCalled();
+    frame().rendered?.();
+    expect(await accepted).toBe(true);
+    expect(f.execute).toHaveBeenCalledOnce();
+  });
+
+  it("DupEdge retains preselected whole objects until a real edge on that object replaces the fallback",async()=>{
+    const {f,peek,creation,tool,frame}=setupResult();
+    const box={id:"box",kind:"body" as const,owns:()=>true};
+    const edges=["edge-a","edge-b"].map(id=>({...box,component:{kind:"edge" as const,id}}));
+    f.ports.selected=()=>[box];
+    tool.start("DupEdge","","m",chart,undefined,creation);
+    await tick();
+    expect(peek.mock.lastCall![1].op).toEqual({op:"dup_edge",bodies:["box"]});
+    tool.pickGroup?.(edges,"add");
+    tool.pickGroup?.([edges[0]],"remove");
+    const accepted=tool.finish();await tick();
+    const command=peek.mock.lastCall![1];
+    expect(command.op).toEqual({op:"dup_edge",targets:[{body:"box",edge:"edge-b"}]});
+    frame().rendered?.();
+    expect(await accepted).toBe(true);
+    expect(f.execute).toHaveBeenCalledWith(f.ports.current(),command);
+  });
+
   it.each(["Match","Connect"] as const)("%s does not require a creation layer for a native in-place edit",async name=>{
-    const {f,peek,creation,tool,frame}=setupPair(()=>false);
+    const {f,peek,creation,tool,frame}=setupResult(()=>false);
     f.ports.selected=()=>hits;
     tool.start(name,"","m",chart,undefined,creation);
     const accepted=tool.finish();
@@ -435,7 +488,7 @@ describe("native pair curve workflow",()=>{
   });
 
   it("retains the authored BlendCrv object identity across options and Escape cancels its pending write",async()=>{
-    const {f,peek,creation,tool,frame}=setupPair();
+    const {f,peek,creation,tool,frame}=setupResult();
     f.ports.selected=()=>hits;
     tool.start("BlendCrv","","m",chart,undefined,creation);
     await tick();const first=peek.mock.lastCall![1];

@@ -44,8 +44,8 @@ const PAIR_COMMANDS = new Set<string>([
   "BlendCrv", "ArcBlend", "Match", "Connect", "TweenCurves", "Crv2View",
 ]);
 const BODY_COMMANDS = new Set<ExtraCurveCommandName>(["DupBorder", "DupEdge"]);
-export function isExactExtraCurvePairV2(name: string): boolean {
-  return PAIR_COMMANDS.has(name);
+export function capturesExactExtraCurveLayerV2(name: string): boolean {
+  return name === "DupBorder" || name === "DupEdge" || PAIR_COMMANDS.has(name);
 }
 
 type Point = [number, number, number];
@@ -154,7 +154,9 @@ function buildOp(s: Draft, seam = s.seam): Record<string, unknown> | undefined {
       return { op: "dup_border", bodies: ids };
     case "DupEdge": {
       if (!ids.length) return;
-      return { op: "dup_edge", targets: [], bodies: ids };
+      const targets = s.selected.flatMap(({ id, component }) =>
+        component?.kind === "edge" ? [{ body: id, edge: component.id }] : []);
+      return targets.length ? { op: "dup_edge", targets } : { op: "dup_edge", bodies: ids };
     }
     case "Reverse":
       if (!ids.length) return;
@@ -192,7 +194,8 @@ function estimateCreatedCount(s: Draft): number {
       return 0;
     case "DupBorder":
     case "DupEdge":
-      return Math.min(256, Math.max(64, s.selected.length * 24));
+      return s.selected[0]?.component?.kind === "edge"
+        ? s.selected.length : Math.min(256, Math.max(64, s.selected.length * 24));
     case "Match":
       return s.deleteInput ? 0 : s.average ? 2 : 1;
     case "Connect":
@@ -251,11 +254,15 @@ function promptFor(s: Draft): string {
   if (s.name === "CrvSeam") return s.selected.length
     ? "CrvSeam: pick a new seam on the curve or enter a fraction (0–1), then press Enter"
     : "CrvSeam: select a closed curve";
-  if (BODY_COMMANDS.has(s.name)) {
-    return s.selected.length
-      ? `${s.name}: ${s.selected.length} body selected — Enter to extract, Esc to cancel`
-      : `${s.name}: select B-Rep body/surface to extract edge(s)`;
+  if (s.name === "DupEdge") {
+    if (!s.selected.length) return "DupEdge: select edges";
+    return s.selected[0].component
+      ? "DupEdge: select more edges or press Enter"
+      : "DupEdge: press Enter to duplicate the selected objects' edges, or select individual edges";
   }
+  if (s.name === "DupBorder") return s.selected.length
+    ? "DupBorder: select more surfaces or press Enter"
+    : "DupBorder: select surfaces or open polysurfaces";
   if (PAIR_COMMANDS.has(s.name)) {
     if (s.selected.length === 0) return `${s.name}: select ${s.name === "Crv2View" ? "the plan curve" : "first curve"}`;
     if (s.selected.length === 1) return `${s.name}: select ${s.name === "Crv2View" ? "the elevation curve" : "second curve"}`;
@@ -333,9 +340,9 @@ function applyOptionText(s: Draft, raw: string): boolean {
 }
 
 const observesResultFrame = ({ name }: Draft) =>
-  name === "CrvSeam" || name === "CurveBoolean" || PAIR_COMMANDS.has(name);
+  name === "CrvSeam" || name === "CurveBoolean" || capturesExactExtraCurveLayerV2(name);
 const usesActiveOutputLayer = ({ name, deleteInput }: Draft) =>
-  name === "CurveBoolean" || PAIR_COMMANDS.has(name) && ((name !== "Match" && name !== "Connect") || !deleteInput);
+  name === "CurveBoolean" || capturesExactExtraCurveLayerV2(name) && ((name !== "Match" && name !== "Connect") || !deleteInput);
 
 export function createExactExtraCurveToolV2(
   p: M2ToolPorts,
@@ -384,16 +391,19 @@ export function createExactExtraCurveToolV2(
   function syncMode(s: Draft) {
     const current = (): boolean => d === s && p.session() === mode;
     const source = s.name === "CrvSeam" ? s.selected[0] : undefined;
+    const edgePicking = s.name === "DupEdge";
     const mode: InteractiveSessionState = {
       commandName: s.name,
       stepIndex: s.selected.length,
       prompt: promptFor(s),
-      options: buildOptions(s),
+      options: edgePicking ? { __selecting: "Yes" } : buildOptions(s),
       pickedPoints: [],
       pickConstraint: { kind: "cplane" },
       canFinishWithEnter: PAIR_COMMANDS.has(s.name) ? s.selected.length >= 2 : s.selected.length >= 1,
       selectedTargetIds: s.selected.map((h) => h.id),
-      exactTransformPostSelect: s.name === "CurveBoolean" || PAIR_COMMANDS.has(s.name) || s.name === "CrvSeam" && !source ? current : undefined,
+      exactComponentPostSelect: edgePicking ? current : undefined,
+      exactTransformPostSelect: !edgePicking && (s.name === "CurveBoolean" ||
+        capturesExactExtraCurveLayerV2(s.name) || s.name === "CrvSeam" && !source) ? current : undefined,
       exactDocumentCancel: () => { if (current()) cancel(false); },
       exactCurveConstruction: {
         curveTarget: source ? { ...s.lease, entityId: source.id } : undefined,
@@ -446,9 +456,7 @@ export function createExactExtraCurveToolV2(
     };
     if (layer && needIds > 0) {
       cmd.layer = layer;
-      const alloc = (s.name === "DupBorder" || s.name === "DupEdge")
-        ? Math.min(256, Math.max(needIds, 64))
-        : (s.name === "CurveBoolean" ? Math.max(needIds, 64) : needIds);
+      const alloc = s.name === "CurveBoolean" ? Math.max(needIds, 64) : needIds;
       if (activeOutput) {
         const ids = s.authoredObjectIds ??= output ? [output.objectId] : [];
         if (ids.length < alloc) ids.push(...makeUuidList(alloc - ids.length));
@@ -534,7 +542,16 @@ export function createExactExtraCurveToolV2(
 
   function acceptsHit(s: Draft, hit: EditHit): boolean {
     if (!hit.owns()) return false;
+    if (s.name === "DupEdge") return hit.kind === "body" && hit.component?.kind === "edge";
     return BODY_COMMANDS.has(s.name) ? hit.kind === "body" : hit.kind === "curve";
+  }
+
+  const hitKey = (h: EditHit) => h.component ? JSON.stringify([h.id, h.component.kind, h.component.id]) : h.id;
+  const sameHit = (a: EditHit, b: EditHit) => hitKey(a) === hitKey(b);
+  function preferPickedEdges(s: Draft, hits: readonly EditHit[], mode: M2PickMode) {
+    if (s.name === "DupEdge" && mode !== "remove" && hits.length) {
+      s.selected = s.selected.filter(h => h.component?.kind === "edge");
+    }
   }
 
   return {
@@ -547,14 +564,16 @@ export function createExactExtraCurveToolV2(
       }
       cancel(false);
       const wantKind = BODY_COMMANDS.has(name) ? "body" : "curve";
-      const preSelected = p.selected().filter((h) => h.owns() && h.kind === wantKind);
+      const edges = name === "DupEdge" ? p.selectedComponents?.().filter(h =>
+        h.owns() && h.kind === "body" && h.component?.kind === "edge") : undefined;
+      const preSelected = edges?.length ? edges : p.selected().filter((h) => h.owns() && h.kind === wantKind);
       const draft: Draft = {
         name,
         lease,
         chart,
         units,
         authorized,
-        creation: name === "CurveBoolean" || PAIR_COMMANDS.has(name) ? creation : undefined,
+        creation: name === "CurveBoolean" || capturesExactExtraCurveLayerV2(name) ? creation : undefined,
         selected: name === "CrvSeam" ? preSelected.slice(0, 1) : [...preSelected],
         prefix: p.mint(),
         sequence: 0,
@@ -586,14 +605,16 @@ export function createExactExtraCurveToolV2(
       return true;
     },
     active: () => !!d,
+    componentPicking: () => d?.name === "DupEdge" ? "edge" : undefined,
     managesSelection: () => !!d,
     cancel,
     pick(hit) {
       if (!d || !acceptsHit(d, hit)) return false;
       if (observesResultFrame(d) && d.committing) return true;
+      preferPickedEdges(d, [hit], "add");
       if (d.name === "CrvSeam") {
         d.selected = [hit];
-      } else if (!d.selected.some((h) => h.id === hit.id)) {
+      } else if (!d.selected.some((h) => sameHit(h, hit))) {
         d.selected.push(hit);
       }
       refresh(d);
@@ -603,18 +624,19 @@ export function createExactExtraCurveToolV2(
       if (!d) return false;
       if (observesResultFrame(d) && d.committing) return true;
       const valid = hits.filter((h) => acceptsHit(d!, h));
+      preferPickedEdges(d, valid, mode);
       // Ordinary clicks gather operands in order; explicit modifier modes
       // and empty clicks still carry the viewport's selection intent.
-      const collect = (d.name === "CurveBoolean" || PAIR_COMMANDS.has(d.name)) && mode === "replace" && valid.length > 0;
+      const collect = (d.name === "CurveBoolean" || capturesExactExtraCurveLayerV2(d.name)) && mode === "replace" && valid.length > 0;
       if (mode === "replace" && !collect) d.selected = valid;
       else if (mode === "add" || collect) {
-        for (const h of valid) if (!d.selected.some((x) => x.id === h.id)) d.selected.push(h);
+        for (const h of valid) if (!d.selected.some((x) => sameHit(x, h))) d.selected.push(h);
       } else if (mode === "remove") {
-        const drop = new Set(valid.map((h) => h.id));
-        d.selected = d.selected.filter((x) => !drop.has(x.id));
+        const drop = new Set(valid.map(hitKey));
+        d.selected = d.selected.filter(x => !drop.has(hitKey(x)));
       } else {
         for (const h of valid) {
-          const i = d.selected.findIndex((x) => x.id === h.id);
+          const i = d.selected.findIndex((x) => sameHit(x, h));
           if (i >= 0) d.selected.splice(i, 1);
           else d.selected.push(h);
         }
