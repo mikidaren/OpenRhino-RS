@@ -155,6 +155,6 @@ it("keeps pencil orthogonal tracking without borrowing a 45 degree ray from a pa
   expect(s.guide()).toBeNull();
   s.current.point=[4,2.1,0];
   expect(s.guide()?.point).toEqual([4,2,0]);
-  expect(s.controller.guide(s.current,"top",WORLD_TOP_CPLANE,WORLD_TOP_CPLANE,"en",()=>false)).toBeNull();
+  expect(s.controller.guide(s.current,"top",WORLD_TOP_CPLANE,WORLD_TOP_CPLANE,"en",undefined,()=>false)).toBeNull();
   expect(s.showHud).toHaveBeenLastCalledWith(null);
 });
