@@ -928,6 +928,15 @@ pub enum KernelCommandV2 {
         profile_mm: Vec<[i64; 2]>,
         new_outer_rim: super::LoopId,
     },
+    /// One native edit of multiple separated apertures across a shared
+    /// opposed pair of signed-cardinal body-local planar supports.
+    CutPlanarWallOpeningsMm {
+        body: BodyId,
+        entry_face: FaceId,
+        exit_face: FaceId,
+        #[serde(deserialize_with = "super::fillet::planar_wall_opening::read_opening_rows")]
+        openings: Vec<super::fillet::planar_wall_opening::PlanarWallOpeningMmV2>,
+    },
     /// Move a whole-millimetre planar opening in its entry chart without
     /// treating an approximately on-grid metre coordinate as an exact one.
     MovePlanarWallOpeningMm {
@@ -1093,7 +1102,7 @@ impl KernelCommandV2 {
             | Remove { .. } | SetPlacement { .. } | Move { .. } | MoveMm { .. } | Rotate { .. }
             | Scale1d { .. } | Scale2d { .. } | Scale3d { .. } | Mirror { .. } | Orient2Pt { .. } | Orient3Pt { .. } | Scale1dReference { .. } | Scale2dReference { .. } | Mirror3Pt { .. }
             | Copy { .. } | ArrayLinear { .. } | ArrayPolar { .. } | ArrayCrv { .. } | OffsetFace { .. } | PartitionFaceRect { .. } | InsetFace { .. } | PushPull { .. } | PushPullWithMode { .. } | MoveEdge { .. }
-            | Cap { .. } | CapSolids { .. } | Boolean { .. } | BooleanMany { .. } | BooleanSets { .. } | SplitSolid { .. } | CutOpening { .. } | CutPlanarWallOpening { .. } | MovePlanarWallOpening { .. } | CutPlanarWallOpeningMm { .. } | MovePlanarWallOpeningMm { .. }
+            | Cap { .. } | CapSolids { .. } | Boolean { .. } | BooleanMany { .. } | BooleanSets { .. } | SplitSolid { .. } | CutOpening { .. } | CutPlanarWallOpening { .. } | MovePlanarWallOpening { .. } | CutPlanarWallOpeningMm { .. } | CutPlanarWallOpeningsMm { .. } | MovePlanarWallOpeningMm { .. }
             | SplitMixedSurfaces { .. } | SplitHeightfieldByPlane { .. }
             | FilletEdge { .. } | FilletEdges { .. } | FilletEdgeChain { .. } | VariableFilletEdge { .. } | ChamferEdge { .. } | ChamferEdges { .. } | ChamferEdgeStar { .. }
             | ShellSolid { .. } | ShellSolids { .. } | ShellWithOpenings { .. } | ShellBetween { .. }
