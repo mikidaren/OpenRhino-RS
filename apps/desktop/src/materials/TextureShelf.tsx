@@ -11,10 +11,22 @@ type Props = {
   disabled?: boolean;
   choose: (image: LibraryTexture) => void;
   active?: string;
+  ruler: React.ReactNode;
+  calibration: React.ReactNode;
   inUse: ReadonlySet<string>;
 };
 
-export function TextureShelf({ library, zh, apply, choose, active, inUse, disabled }: Props) {
+export function TextureShelf({
+  ruler,
+  calibration,
+  library,
+  zh,
+  apply,
+  choose,
+  active,
+  inUse,
+  disabled,
+}: Props) {
   const input = useRef<HTMLInputElement>(null);
   const images = useSyncExternalStore(library.subscribe, library.snapshot);
   const [query, search] = useState("");
@@ -84,8 +96,10 @@ export function TextureShelf({ library, zh, apply, choose, active, inUse, disabl
             confirmRemoval(undefined);
           }}
         />
+        {ruler}
         <span>{visible.length}</span>
       </div>
+      {calibration}
       {message && <small role="status">{message}</small>}
       <div className="fl-items">
         {visible.map((image) => (
@@ -105,7 +119,9 @@ export function TextureShelf({ library, zh, apply, choose, active, inUse, disabl
             >
               <span style={{ backgroundImage: "url(" + image.thumb + ")" }} />
               <b>{image.name}</b>
-              <small>{image.width ? image.width + " × " + image.height : tr("项目贴图", "Project texture")}</small>
+              <small>
+                {image.width ? image.width + " × " + image.height : tr("项目贴图", "Project texture")}
+              </small>
             </button>
             {library.isLocal(image.id) && (
               <button

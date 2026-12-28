@@ -71,3 +71,48 @@ it("saves a texture-only document, restores its render slot and releases it on N
   expect(textureById(id)).toBeUndefined();
   expect(workspace.resources("test")).toBeUndefined();
 });
+
+it("keeps independent finish references across undo, packaging, New and reopen", async () => {
+  const { placeFinish } = await import("./textures");
+  const materials: { render_material_id: string }[] = [];
+  const current = { documentGraph: { status: "ready", materials } } as unknown as KernelReadProjectionV2;
+  const w = new Workspace(
+    () => 0,
+    () => current,
+  );
+  const source = { hash: "a".repeat(64), name: "wall.jpg", file: new Blob(["wall"], { type: "image/jpeg" }) };
+  w.restore({ items: [], instances: [], textures: [source] });
+  const placement = {
+    width: 0.5,
+    height: 0.25,
+    angle: Math.PI / 2,
+    origin: [0, 0] as [number, number],
+    flipU: true,
+  };
+  const first = placeFinish(textures[0].id, placement);
+  const second = placeFinish(first, { ...placement, width: 2 });
+  materials.push({ render_material_id: first });
+  const single = await unpack(w.resources("wall")!);
+  expect(single.assets.textures).toHaveLength(0);
+  expect(single.assets.finishes?.map((x) => x.id)).toEqual([first]);
+  materials[0].render_material_id = second;
+  expect(textureById(second)?.placement?.width).toBe(2);
+  materials[0].render_material_id = first;
+  expect(textureById(first)?.placement).toEqual(placement);
+  const local = textureId(source.hash);
+  for (const width of [1, 3])
+    materials.push({ render_material_id: placeFinish(local, { ...placement, width }) });
+  const { assets } = await unpack(w.resources("wall")!);
+  expect(assets.textures).toHaveLength(1);
+  expect(assets.finishes).toHaveLength(3);
+  w.restore();
+  expect(textureById(first)).toBeUndefined();
+  w.restore(assets);
+  const [a, b, c] = materials.map((m) => textureById(m.render_material_id)!);
+  expect(a.slot).toBe(textures[0].slot);
+  expect(a.placement).toEqual(placement);
+  expect(b.slot).toBe(c.slot);
+  expect(b.url).toBe(c.url);
+  expect([b.placement?.width, c.placement?.width]).toEqual([1, 3]);
+  w.restore();
+});

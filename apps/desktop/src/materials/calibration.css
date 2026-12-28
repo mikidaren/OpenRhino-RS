@@ -40,7 +40,7 @@
 }
 .gauge-wall {
   aspect-ratio: 5/3;
-  background-position: left bottom;
+  width: 100%;
 }
 .gauge-line {
   display: flex;
@@ -59,7 +59,11 @@
   width: 0;
   padding-inline: 5px;
 }
-.gauge-line button:disabled {
+.fl-gauge button[aria-pressed="true"] {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+.fl-gauge button:disabled {
   opacity: 0.5;
 }
 .gauge-line {
