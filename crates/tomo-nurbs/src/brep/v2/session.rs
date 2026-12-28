@@ -754,7 +754,7 @@ impl KernelSessionV2 {
         // affected definition instances. It uses the same native preview lease.
         let parameter_graph = matches!(&command, KernelCommandV2::DocumentEdit {
             edit: session_document::DocumentEditV2::Block(
-                session_document::BlockEditV2::SetWallThickness { .. })
+                session_document::BlockEditV2::SetWallThickness { .. } | session_document::BlockEditV2::SetFixedWindowSize { .. })
         });
         let receipt = self.stage_preview_internal(owner, expected, parameter_graph, |s| s.prepare(command))?;
         if let Some(draft) = self.preview.as_mut() { draft.offset_side = side; }

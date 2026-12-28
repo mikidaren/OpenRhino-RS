@@ -2338,3 +2338,208 @@ fn shared_wall_control_reads_cold_geometry_and_one_history() {
         200
     );
 }
+
+
+#[test]
+fn fixed_window_pair_resizes_existing_native_definitions_and_retains_history() {
+    use crate::brep::v2::command::{KernelCommandV2, KernelOutputV2};
+    let mut g = graph();
+    let base = g.objects[0].clone();
+    g.objects.clear();
+    // Distinct definition data and translated body-local charts, matching the
+    // representation already emitted by the fixed-window family compiler.
+    let host = [
+        ([0, 0, 0], [1000, 240, 3200]),
+        ([2300, 0, 0], [4000, 240, 3200]),
+        ([1000, 0, 0], [2300, 240, 800]),
+        ([1000, 0, 1800], [2300, 240, 3200]),
+    ];
+    let win = [
+        ([500, 0, 100], [580, 120, 1100]),
+        ([1720, 0, 100], [1800, 120, 1100]),
+        ([580, 0, 100], [1720, 120, 180]),
+        ([580, 0, 1020], [1720, 120, 1100]),
+        ([580, 50, 180], [1720, 70, 1020]),
+    ];
+    for (def, boxes) in [(80, host.as_slice()), (81, win.as_slice())] {
+        let mut members = vec![];
+        for (j, (lo, hi)) in boxes.iter().enumerate() {
+            let n = 100 + 10 * (def - 80) + j as u32;
+            let id = BodyId(format!("member-{n}"));
+            let size = std::array::from_fn(|i| hi[i] - lo[i]);
+            let body = crate::brep::v2::architectural_mm::box_mm(id, *lo, size).unwrap();
+            let mut row = base.clone();
+            row.id = u(n);
+            row.name = format!("member {n}");
+            row.owner = DocumentOwnerV2::Definition { id: u(def) };
+            row.mode = DocumentObjectModeV2::DefinitionMember;
+            row.geometry = DocumentGeometryV2::DefinitionEntity {
+                entity: KernelEntityV2::Body { body },
+            };
+            members.push(row.id.clone());
+            g.objects.push(row);
+        }
+        g.definitions.push(definition(def, members));
+    }
+    let untouched = g.objects[0].clone();
+    for (n, offset) in [(0, 0.), (1, 5.)] {
+        let h = instance(120 + n, 80, 1., offset);
+        let mut w = instance(130 + n, 81, 1., offset + 0.5);
+        w.metre_transform[1][3] = 0.06;
+        w.metre_transform[2][3] = 0.7;
+        w.native_transform = w.metre_transform;
+        g.groups.push(DocumentGroupV2 {
+            id: u(140 + n),
+            name: format!("pair {n}"),
+            members: vec![h.id.clone(), w.id.clone()],
+        });
+        g.instances.extend([h, w]);
+    }
+    let mut s = open(g.clone(), vec![]);
+    let state = s.inspect_definition_fixed_window(&u(80), &u(81)).unwrap();
+    assert_eq!(
+        (state.width_mm, state.height_mm, state.affected_pairs.len()),
+        (1300, 1000, 2)
+    );
+    let binding = state.binding.clone();
+    let saved = s.export_checkpoint_json().unwrap();
+    s = KernelSessionV2::import_checkpoint_json("window-cold", &saved).unwrap();
+    let rev = s.revision();
+    let depth = s.history_depths();
+    let command = KernelCommandV2::DocumentEdit {
+        edit: DocumentEditV2::Block(BlockEditV2::SetFixedWindowSize {
+            binding: binding.clone(),
+            expected_pairs: state.affected_pairs.clone(),
+            width_mm: 1600,
+            height_mm: 1200,
+        }),
+    };
+    let preview = s
+        .preview_definition_fixed_window(&binding, state.affected_pairs.clone(), 1600, 1200)
+        .unwrap();
+    assert_eq!((preview.width_mm, preview.height_mm), (1600, 1200));
+    assert_eq!(s.export_checkpoint_json().unwrap(), saved);
+    let output = s
+        .execute(KernelCommandV2::Preview {
+            owner: "window-control".into(),
+            base_revision: rev,
+            edit: Box::new(command),
+        })
+        .unwrap()
+        .output;
+    let KernelOutputV2::Preview { lease, .. } = output else {
+        panic!("missing native window preview")
+    };
+    assert_eq!(s.revision(), rev);
+    s.execute(KernelCommandV2::CommitPreview { lease }).unwrap();
+    assert_eq!(s.revision(), rev + 1);
+    assert_eq!(s.history_depths(), (depth.0 + 1, 0));
+    let changed = s.document_graph().unwrap().clone();
+    assert_eq!(changed.objects[0], untouched);
+    assert_eq!(changed.definitions, g.definitions);
+    assert_eq!(changed.instances, g.instances);
+    assert_eq!(changed.groups, g.groups);
+    for (a, b) in g.objects.iter().zip(&changed.objects) {
+        let (
+            DocumentGeometryV2::DefinitionEntity { entity: a },
+            DocumentGeometryV2::DefinitionEntity { entity: b },
+        ) = (&a.geometry, &b.geometry)
+        else {
+            panic!("missing bodies")
+        };
+        assert_eq!(a.id(), b.id());
+        assert_eq!(a.body().unwrap().placement, b.body().unwrap().placement);
+        assert_eq!(
+            super::super::super::topology_refs(a.body().unwrap()),
+            super::super::super::topology_refs(b.body().unwrap())
+        );
+    }
+    let archive = s.export_checkpoint_json().unwrap();
+    let mut s = KernelSessionV2::import_checkpoint_json("window-reopen", &archive).unwrap();
+    assert_eq!(s.read_definition_fixed_window(&binding).unwrap(), preview);
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(s.document_graph(), Some(&g));
+    assert_eq!(s.read_definition_fixed_window(&binding).unwrap(), state);
+    s.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(s.document_graph(), Some(&changed));
+    assert_eq!(s.read_definition_fixed_window(&binding).unwrap(), preview);
+}
+
+#[test]
+#[ignore = "requires a retained generic fixed-window native checkpoint supplied by the operator"]
+fn fixed_window_pair_retained_native_family() {
+    use crate::brep::v2::command::KernelCommandV2;
+    let paths =
+        std::env::var("TOMO_FIXED_WINDOW_GENERIC_CP").expect("generic native checkpoint path");
+    for path in paths.split(';') {
+        let raw = std::fs::read_to_string(path).unwrap();
+        let mut s =
+            KernelSessionV2::import_checkpoint_json("retained-generic-fixed-window", &raw).unwrap();
+        let old = s.document_graph().unwrap().clone();
+        let host = old
+            .definitions
+            .iter()
+            .find(|d| d.members.len() == 4)
+            .unwrap();
+        let window = old
+            .definitions
+            .iter()
+            .find(|d| d.members.len() == 5)
+            .unwrap();
+        let f = s
+            .inspect_definition_fixed_window(&host.id, &window.id)
+            .unwrap();
+        let next = s
+            .preview_definition_fixed_window(
+                &f.binding,
+                f.affected_pairs.clone(),
+                f.width_mm + 100,
+                f.height_mm + 100,
+            )
+            .unwrap();
+        let before = s.revision();
+        s.execute(KernelCommandV2::DocumentEdit {
+            edit: DocumentEditV2::Block(BlockEditV2::SetFixedWindowSize {
+                binding: f.binding.clone(),
+                expected_pairs: f.affected_pairs.clone(),
+                width_mm: next.width_mm,
+                height_mm: next.height_mm,
+            }),
+        })
+        .unwrap();
+        assert_eq!(s.revision(), before + 1);
+        assert_eq!(s.read_definition_fixed_window(&f.binding).unwrap(), next);
+        let graph = s.document_graph().unwrap();
+        assert_eq!(graph.instances, old.instances);
+        assert_eq!(graph.definitions, old.definitions);
+        assert_eq!(graph.groups, old.groups);
+        assert_eq!(graph.layers, old.layers);
+        assert_eq!(graph.materials, old.materials);
+        for (a, b) in old.objects.iter().zip(&graph.objects) {
+            let (
+                DocumentGeometryV2::DefinitionEntity { entity: a },
+                DocumentGeometryV2::DefinitionEntity { entity: b },
+            ) = (&a.geometry, &b.geometry)
+            else {
+                panic!("not a generic family body")
+            };
+            assert_eq!(a.id(), b.id());
+            assert_eq!(a.body().unwrap().placement, b.body().unwrap().placement);
+        }
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(s.document_graph(), Some(&old));
+        s.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(s.read_definition_fixed_window(&f.binding).unwrap(), next);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), raw);
+        println!(
+            "retained fixed window: {}x{}→{}x{} mm, {} pairs, rev{}→{}",
+            f.width_mm,
+            f.height_mm,
+            next.width_mm,
+            next.height_mm,
+            f.affected_pairs.len(),
+            before,
+            before + 1
+        );
+    }
+}
