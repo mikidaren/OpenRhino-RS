@@ -1298,7 +1298,7 @@ export default function App() {
     return true;
   },[documentStore,log]);
 
-  const [assets]=useState(()=>new Workspace(()=>documentStore.revision));
+  const [assets]=useState(()=>new Workspace(()=>documentStore.revision,documentStore.getKernelReadProjectionV2));
   const doUndo = useCallback(() => {
     if(assets.undoLatest(false))return;
     if(exactV2.history("undo"))return;

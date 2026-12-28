@@ -167,7 +167,7 @@ export class Studio {
     readonly gpu: GPU,
     readonly source: CameraSource,
     readonly error: (s: string) => void,
-    readonly atlas: Uint8Array,
+    public atlas: Uint8Array,
   ) {
     this.gpu.grade(this.grading);
     this.camera.up.copy(z);
@@ -190,6 +190,13 @@ export class Studio {
       this.scene.bounds.getCenter(this.center);
       if (empty) this.fit();
     }
+    this.dirty = true;
+  }
+  setAtlas(atlas: Uint8Array) {
+    if (atlas === this.atlas) return;
+    this.atlas = atlas;
+    const { stride, sky } = this.environment;
+    this.gpu.environment(stride, sky.length / (4 * stride), sky, atlas);
     this.dirty = true;
   }
   sky(map?: T.DataTexture) {

@@ -1,3 +1,4 @@
+import { finishAtlas } from "../materials/mapping";
 import { useEffect, useRef, useState } from "react";
 import { RGBELoader } from "three/examples/jsm/loaders/RGBELoader.js";
 import { zipSync } from "three/examples/jsm/libs/fflate.module.js";
@@ -71,6 +72,7 @@ async function sequence(
         furniture = fullMeshes({ ...assets, hidden });
       }
       output.update({ ...source, sceneVisibility: { layers, objects }, furniture });
+      output.setAtlas(await finishAtlas());
       const env = enabled(v, "sky") ? (v.scene?.sky ?? v.render ?? sky) : sky;
       if (environment !== env.sky) {
         const map = env.sky
