@@ -458,3 +458,48 @@ fn inspect_rejects_oversize_input_without_writes() {
     assert_eq!(fs::read_dir(&d.0).unwrap().count(), 1);
     assert_eq!(fs::metadata(path).unwrap().len(), 2 * 1024 * 1024 + 1);
 }
+
+#[test]
+fn source_page_packet_keeps_every_native_geometry_and_label_page_equal() {
+    use sha2::{Digest, Sha256};
+    fn digest(b: &[u8]) -> String {
+        Sha256::digest(b).iter().map(|v| format!("{v:02x}")).collect()
+    }
+    let d = Scratch::new();
+    let source = mini();
+    let pin = digest(source.as_bytes());
+    fs::write(d.0.join("drawing.dxf"), &source).unwrap();
+    let result = json_ok(&run(&d.0, "dxf-prepare-source-pages",
+        &["--out", "pages", "--limit", "2", "--expect-source-sha256", &pin]));
+    let root = d.0.join("pages");
+    let index = fs::read(root.join("index.json")).unwrap();
+    assert_eq!(result["index_sha256"], digest(&index));
+    let index: Value = serde_json::from_slice(&index).unwrap();
+    assert_eq!(index["source_sha256"], pin);
+    let mut totals = [0u64; 3];
+    for p in index["geometry_pages"].as_array().unwrap() {
+        let bytes = fs::read(root.join(p["relative_path"].as_str().unwrap())).unwrap();
+        assert_eq!(p["sha256"], digest(&bytes));
+        let page: Value = serde_json::from_slice(&bytes).unwrap();
+        let legacy = json_ok(&run(&d.0, "dxf-inspect-exact", &["--limit","2",
+            "--record-offset", &p["record_offset"].to_string(),
+            "--curve-offset", &p["curve_offset"].to_string()]));
+        assert_eq!(page, legacy);
+        totals[0] += page["source_record_page"]["returned"].as_u64().unwrap();
+        totals[1] += page["curve_page"]["returned"].as_u64().unwrap();
+    }
+    for p in index["label_pages"].as_array().unwrap() {
+        let bytes = fs::read(root.join(p["relative_path"].as_str().unwrap())).unwrap();
+        assert_eq!(p["sha256"], digest(&bytes));
+        let page: Value = serde_json::from_slice(&bytes).unwrap();
+        let legacy = json_ok(&run(&d.0, "dxf-label-locators", &["--limit","2",
+            "--offset", &p["offset"].to_string()]));
+        assert_eq!(page, legacy);
+        totals[2] += page["rows"].as_array().unwrap().len() as u64;
+    }
+    for (count, name) in totals.into_iter().zip(["source_record_count","curve_count","label_count"]) {
+        assert_eq!(index[name], count);
+        assert!(count > 0);
+    }
+    assert_eq!(fs::read(d.0.join("drawing.dxf")).unwrap(), source.as_bytes());
+}

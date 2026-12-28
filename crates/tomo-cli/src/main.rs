@@ -185,6 +185,7 @@ fn help_text() -> &'static str {
        tomo3d kernel dwg-import-references <drawing.dwg> --handles HEX[,HEX...] --checkpoint-out NEW.json [--units declared|mm|cm|m|in|ft]\n\
        tomo3d kernel dxf-inspect-exact <drawing.dxf> [--units declared|mm|cm|m|in|ft] [--record-offset N --curve-offset N --limit N]\n\
        tomo3d kernel dxf-label-locators <drawing.dxf> [--units declared|mm|cm|m|in|ft] [--offset N --limit N]\n\
+       tomo3d kernel dxf-prepare-source-pages <drawing.dxf> --out NEW_DIRECTORY [--units declared|mm|cm|m|in|ft] [--limit N] [--expect-source-sha256 HEX]\n\
        tomo3d kernel dxf-prepare-attributed-review <drawing.dxf> --out NEW.json [--units declared|mm|cm|m|in|ft]\n\
        tomo3d kernel dxf-inspect-attributed-review <drawing.dxf> [--units declared|mm|cm|m|in|ft]\n\
        tomo3d kernel dxf-import-exact <drawing.dxf> (--checkpoint-out NEW.json | --reviewed-partial-out NEW.json [--with-source-evidence]) [--units declared|mm|cm|m|in|ft]\n\
@@ -260,6 +261,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-source-audit")) => exact_cli::run_dxf_source_audit(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-inspect-exact")) => exact_cli::run_dxf_inspect(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-label-locators")) => exact_cli::run_dxf_label_locators(&rest[1..]),
+        "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-prepare-source-pages")) => exact_cli::run_dxf_prepare_source_pages(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("dwg-project-references")) => exact_cli::run_dwg_reference_project(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("dwg-inspect-references")) => exact_cli::run_dwg_reference_inspect(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("dwg-import-references")) => exact_cli::run_dwg_reference_import(&rest[1..]),
