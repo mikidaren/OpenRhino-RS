@@ -220,15 +220,29 @@ Ring takes one point on the cylinder. It splits every angular sector at that
 axial station. A later generator crosses all existing bands. Undo treats each
 cut as one transaction. Repeating a station leaves the revision unchanged.
 
-Project takes two points above a rectangular NURBS height field with affine
-local XY coordinates and projects along the body's local Z axis. OnSurface
-finds surface parameters for the two endpoints and traces the straight UV
-segment between them. The kernel restricts the rational surface on each knot
-span and emits an independent NURBS curve. Neither operation trims the face.
-Holes, partial domains and ambiguous targets are excluded.
+Project takes two points above a NURBS height field with affine local XY
+coordinates. It projects along the body's local Z axis. OnSurface uses
+closest surface parameters at the two endpoints and traces the straight
+UV segment between them. Both operations clip to the chart's domain or
+line and circular-arc trim loops, including inner loops. Each surviving
+interval produces a NURBS curve by rational restriction across knot spans.
+The source surface stays intact.
+
+SplitFace (分面) uses the same local Z projection. Cross two boundaries of
+an open, convex, straight-trimmed height field to make two separate sheets.
+A subsequent stroke can cross several cells of the same chart. Each cell
+must be cut through. An incomplete cut leaves the transaction unchanged.
+The two sheets keep their source NURBS surface, placement, layer, object
+finish and face binding. Each has its own body identity. Pick either sheet
+to Move it. One Undo restores the whole cut. Display triangulation clips
+the surface grid to the saved UV boundary.
+
+On a partitioned cylinder, SketchUp clicks select a wall panel. Rhino
+uses Ctrl+Shift+click. The panel belongs to the solid and can take a
+face finish. The caps retain ordinary body selection.
 
 ### Remaining coverage
 
-Oblique projected trims on cylinders, arbitrary projection directions and trimmed patches, general cross-shell attachments, nested component editing,
+Oblique projected trims on cylinders, non-affine XY projection, arbitrary directions, spline trim boundaries, splitting concave or perforated sheets, general cross-shell attachments, nested component editing,
 deletion beyond simple inserts, cross-body material conflicts, complex folds and sustained
 large-model frame rate remain open.
