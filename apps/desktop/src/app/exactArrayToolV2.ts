@@ -121,10 +121,11 @@ export function startExactArrayV2(name:Kind, binding:ReturnType<typeof bindKerne
     const snapshot=readSelection(), selection=resolveExactBatchSelectionV2(snapshot,binding);
     if(!selection)return {status:"continue",session:selecting,logMessage:name+": select whole exact points, curves or bodies, then press Enter."};
     const meshes=selection.bodies.map(previewMesh), curves=selection.curves.map(previewCurve);
-    if(selection.points?.length)meshes.push(exactSelectionTransformGhostV2({bodies:[],curves:[],points:selection.points}));
+    if(selection.points?.length||selection.instances?.length)
+      meshes.push(exactSelectionTransformGhostV2({bodies:[],curves:[],points:selection.points,instances:selection.instances},view));
     const vertices=meshes.reduce((n,m)=>n+m.positions.length+m.edges.length,0)+curves.reduce((n,c)=>n+c.points.length,0);
     const linked=new Set(view.documentGraph?.status==="ready"?view.documentGraph.objects.map(row=>row.entityId):[]);
-    const native=options.draft&&!selection.targets.some(({id})=>linked.has(id))?options.draft:undefined;
+    const native=options.draft&&!selection.instances?.length&&!selection.targets.some(({id})=>linked.has(id))?options.draft:undefined;
     if((inline||polar)&&!native)return reject("Inline options require a certified native preview; associated objects do not support this preview.");
     const outputLimit=native?EXACT_PREVIEW_OUTPUT_LIMIT_V2:512;
     const maxItems=1+Math.min(Math.floor(outputLimit/selection.targets.length),Math.floor(200000/Math.max(1,vertices)));
@@ -153,8 +154,10 @@ export function startExactArrayV2(name:Kind, binding:ReturnType<typeof bindKerne
       if(prepared?.key===key)return prepared.request;
       const command=plan(pattern);
       if(!command.outputs.length)return;
-      const outputs=command.outputs.map(({entity_id},i)=>({id:entity_id,
-        kind:sourceKind.get(command.targets[i%command.targets.length].id)??"body" as const}));
+      const outputs=command.outputs.map((out,i)=>out.kind==="entity"
+        ?{id:out.entity_id,kind:sourceKind.get(command.targets[i%command.targets.length].id)??"body" as const}
+        :undefined).filter((x):x is {id:string;kind:"body"|"curve"|"point"}=>!!x);
+      if(outputs.length!==command.outputs.length)return;
       const request={name,owner:previewOwner,lease:lease!,outputs,command,controller:current!.controller,current:authority};
       prepared={key,request};
       return request;

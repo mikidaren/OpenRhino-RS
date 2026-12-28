@@ -1,4 +1,5 @@
 import { bindBlockInstanceSlots } from "./blockInstanceAliases";
+import { cloneCopiedGroups } from "./groupCopy";
 import { useCallback } from "react";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 import { defaultArchProps } from "../rhino/arch";
@@ -40,7 +41,7 @@ export function useObjectClipboard({
   hiddenMeshIdsRef, selectedMeshIdsRef, lastCreatedIdsRef, subdCagesRef, resolveSelected,
   resolveSelectedCurves, refuseRectangleLegacyEdit, bakeTransformed, commit, uniqueCurveName, uniqueMeshName, log,
 }: ClipboardPorts) {
-  const {clipboardRef, clipboardBlockLinksRef, clipboardOwnerRef, blockInstancesRef, blocksRef} = groupBlock;
+  const {clipboardRef, clipboardBlockLinksRef, clipboardGroupLinksRef, clipboardOwnerRef, blockInstancesRef, blocksRef, groupsRef, groupEditCtxRef} = groupBlock;
   const session = documentStore.session;
   /* Ctrl+V / Ctrl+D: duplicate the mesh+curve selection as a translated copy. */
   const offsetCopySelection = useCallback(
@@ -65,7 +66,21 @@ export function useObjectClipboard({
         nextCurves.push(transformed);
         newCurveIds.push(transformed.id as string);
       }
+      const copies = new Map<string, string>();
+      meshes.forEach((m, i) => { if (baked.newIds[i]) copies.set(m.id, baked.newIds[i]); });
+      curves.forEach((c, i) => { if (c.id && newCurveIds[i]) copies.set(c.id, newCurveIds[i]); });
+      const linkedBlocks = blockInstancesRef.current.flatMap(inst => {
+        const ids = inst.objectIds.map(id => copies.get(id)).filter((id): id is string => !!id);
+        return ids.length && ids.length === inst.objectIds.length
+          ? [{...bindBlockInstanceSlots(inst, uid("blk"), ids),
+              insertion: [inst.insertion[0] + delta[0], inst.insertion[1] + delta[1], inst.insertion[2] + delta[2]] as Pt}]
+          : [];
+      });
+      const edit = groupEditCtxRef.current;
+      const nextGroups = cloneCopiedGroups(groupsRef.current, copies, edit?.kind === "group" ? edit.name : undefined);
       if (!commit({
+        ...(linkedBlocks.length ? {blockInstances: [...blockInstancesRef.current, ...linkedBlocks]} : {}),
+        ...(nextGroups ? {groups: nextGroups} : {}),
         subdCages: stageAffineSubDCages(subdCagesRef.current, meshes, baked.newIds, { translate: delta }),
         sceneMeshes: baked.sceneMeshes,
         hiddenMeshIds: baked.hiddenMeshIds,
@@ -101,6 +116,9 @@ export function useObjectClipboard({
         ? [{instanceId: inst.id, blockName: inst.blockName, objectIds: [...inst.objectIds],
             insertion: [...inst.insertion] as Pt, scale: inst.scale, angleDeg: inst.angleDeg}]
         : []);
+    clipboardGroupLinksRef.current = groupsRef.current
+      .filter(g => g.ids.length > 0 && g.ids.every(id => selected.has(id)))
+      .map(g => ({name: g.name, ids: [...g.ids]}));
     log(
       "result",
       `Copy: ${meshes.length} object(s) / ${curves.length} curve(s) copied — Ctrl+V pastes an offset copy.`,
@@ -115,6 +133,7 @@ export function useObjectClipboard({
       clipboardOwnerRef.current = session;
       clipboardRef.current = staged;
       clipboardBlockLinksRef.current = [];
+      clipboardGroupLinksRef.current = [];
     };
   },[documentStore,session,clipboardOwnerRef,clipboardRef,clipboardBlockLinksRef]);
 
@@ -177,10 +196,18 @@ export function useObjectClipboard({
         insertion:[live.insertion[0]+delta[0],live.insertion[1]+delta[1],live.insertion[2]+delta[2]]};
       linkedInstances.push(instance);
     }
+    const idMap = new Map<string, string>();
+    for (const [k, v] of meshIdMap) idMap.set(k, v);
+    for (const [k, v] of curveIdMap) idMap.set(k, v);
+    const savedGroups = clipboardOwnerRef.current === session ? clipboardGroupLinksRef.current : [];
+    const nextGroups = savedGroups.length
+      ? cloneCopiedGroups([...groupsRef.current, ...savedGroups.filter(sg => !groupsRef.current.some(eg => eg.name === sg.name && eg.ids.length === sg.ids.length && eg.ids.every((id, i) => id === sg.ids[i])))], idMap)
+      : cloneCopiedGroups(groupsRef.current, idMap);
     const nextArch = { ...archPropsMapRef.current };
     for (const id of newIds) nextArch[id] = defaultArchProps(nextScene.find((m) => m.id === id));
     if (!commit({
       ...(linkedInstances.length ? {blockInstances: [...blockInstancesRef.current, ...linkedInstances]} : {}),
+      ...(nextGroups ? {groups: nextGroups} : {}),
       sceneMeshes: nextScene,
       sceneCurves: nextCurves,
       selectedMeshIds: newIds,

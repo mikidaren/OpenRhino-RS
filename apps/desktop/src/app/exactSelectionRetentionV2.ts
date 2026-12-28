@@ -8,7 +8,7 @@ type Sub=Pick<KernelDisplayPickV2,"bodyId"|"kind"|"id">;
 export type ExactSelectionRetentionTargetV2=Readonly<{
   sourceSnapshot:Snapshot;
   target:Readonly<{documentId:string;revision:number}>;
-  roots:Readonly<{bodies:readonly string[];curves:readonly string[];points:readonly string[]}>;
+  roots:Readonly<{bodies:readonly string[];curves:readonly string[];points:readonly string[];instances?:readonly string[]}>;
   subObjects:readonly Sub[];
 }>;
 export type ReboundExactSelectionV2=ExactPickGroupV2 & Readonly<{subObjects:readonly KernelDisplayPickV2[]}>;
@@ -31,7 +31,9 @@ export function createExactSelectionRetentionV2(picks:Picks,currentView:()=>Kern
     if(!p||!sameIntent()||edit.projection!==currentView()||p.view.documentId!==edit.lease.documentId||edit.lease.revision!==p.view.revision+1){pending=undefined;return;}
     const before=p.snapshot;
     const roots={bodies:[...(before.body?.intent==="body"?[before.body.pick.bodyId]:[]),...(before.group?.bodies??[]).map(x=>x.bodyId)],
-      curves:[...(before.curve?[before.curve.entityId]:[]),...(before.group?.curves??[]).map(x=>x.entityId)],points:(before.group?.points??[]).map(x=>x.entityId)};
+      curves:[...(before.curve?[before.curve.entityId]:[]),...(before.group?.curves??[]).map(x=>x.entityId)],
+      points:(before.group?.points??[]).map(x=>x.entityId),
+      ...(before.drawingOccurrences?.length?{instances:[...before.drawingOccurrences]}:{})};
     const old=[...(before.body?.intent==="subObject"?[before.body.pick]:[]),...(before.subObjects??[])];
     const topology=row(edit.change.topology),preserved=Array.isArray(topology?.preserved)?topology.preserved:[];
     const changed=new Set(Array.isArray(edit.change.upserted)?edit.change.upserted:[]);

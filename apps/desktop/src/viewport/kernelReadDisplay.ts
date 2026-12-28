@@ -15,6 +15,7 @@ import {meshMarqueeTest} from "./marqueeMesh";
 import type {PaneRect} from "./osnap";
 import type {DisplayMode} from "../types/blueprint";
 import {styleExactPresentation} from "./exactDisplayModes";
+import {applyEditVeilToMaterial,buildEditContextBox} from "./editIsolationStyle";
 import {nativeDocumentDisplayV2,type ExactNativeBlockHitV2} from "./nativeDocumentDisplayV2";
 import type {KernelDisplayPick,KernelReadProjection,KernelRenderCache} from "../app/kernelReadProjection";
 import type {KernelDisplayPickV2,KernelCurveRenderCacheV2,KernelDisplayPlacementV2,KernelReadLeaseV2,KernelReadProjectionV2,KernelRenderCacheV2} from "../app/kernelReadProjectionV2";
@@ -141,6 +142,10 @@ export class KernelReadDisplay {
   #curveClipEpoch=0;
   #commandSelectionEpoch=0;
   #exactSelectionResting=new Map<Resident,{surface:THREE.Material|THREE.Material[];wire:THREE.Material|THREE.Material[]}>();
+  #isolationRestingBodies=new Map<BodyResident,{surface:THREE.Material|THREE.Material[];wire:THREE.Material|THREE.Material[];clones:THREE.Material[]}>();
+  #isolationRestingCurves=new Map<CurveResident,{material:THREE.Material|THREE.Material[];clones:THREE.Material[]}>();
+  #isolationBox?:THREE.LineSegments;
+  #isolationScope?:{entityIds:ReadonlySet<string>;instanceIds:ReadonlySet<string>};
   #localOverlays:THREE.Group[]=[];
   #localFace=new THREE.MeshBasicMaterial({color:0xffae28,transparent:true,opacity:.47,side:THREE.DoubleSide,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
   #surface=new THREE.MeshStandardMaterial({color:0xbbc7da,roughness:0.75,side:THREE.DoubleSide});
@@ -175,6 +180,7 @@ export class KernelReadDisplay {
     styleExactPresentation(this.#selectedWire,mode,"selectionEdge");
     this.#native?.setMode(mode);
     this.#surfaceAnalysis.sync(mode,this.#frameV2,this.#bodyById.values());
+    if(this.#isolationScope&&this.#frameV2)this.setEditIsolationV2(this.#frameV2,this.#isolationScope);
   }
 
   #visibility?:import('../scenes/model').Visibility;
@@ -195,6 +201,7 @@ export class KernelReadDisplay {
       this.setCornerPreview();
       this.setExactSelectionV2(undefined);
       this.setExactCurveHighlightV2();
+      this.setEditIsolationV2(undefined);
       for(const restore of this.#activeMasks.values())restore();
     }
     const reuse=!!prior&&!!viewV2&&prior.documentId===viewV2.documentId&&prior.revision<=viewV2.revision;
@@ -535,7 +542,8 @@ export class KernelReadDisplay {
   }
 
   setExactSelectionV2(view:KernelReadProjectionV2|undefined,pick?:KernelDisplayPickV2,group?:ExactMarqueeSelectionV2,
-      intent:"body"|"subObject"="body",subObjects:readonly KernelDisplayPickV2[]=[]) {
+      intent:"body"|"subObject"="body",subObjects:readonly KernelDisplayPickV2[]=[],
+      drawingOccurrences?:readonly string[]) {
     this.#retireUnionMask?.();
     for(const overlay of this.#localOverlays){
       overlay.removeFromParent();
@@ -546,7 +554,12 @@ export class KernelReadDisplay {
       resident.surface.material=resting.surface; resident.wire.material=resting.wire;
     }
     this.#exactSelectionResting.clear();
-    if (!view || this.#frameV2!==view) return;
+    if (!view || this.#frameV2!==view){
+      this.#native?.setSelectedInstances(new Set());
+      return;
+    }
+    const instSet=new Set([...(group?.drawingOccurrences??[]),...(drawingOccurrences??[])]);
+    this.#native?.setSelectedInstances(instSet);
     const componentBodies=new Set<string>();
     if(intent==="subObject"){
       const seen=new Set<string>();
@@ -559,13 +572,99 @@ export class KernelReadDisplay {
         if(overlay){resident.surface.parent!.add(overlay);this.#localOverlays.push(overlay);}
       }
     }
-    if(intent!=="body"&&!group?.bodies.length)return;
-    for(const selection of [intent==="body"?pick:undefined,...(group?.bodies??[])]) {
-      if (!selection || selection.documentId!==view.documentId || selection.revision!==view.revision||componentBodies.has(selection.bodyId)) continue;
-      const resident=this.#bodyById.get(selection.bodyId);
-      if (!resident || !objectVisible(resident.surface) || this.#exactSelectionResting.has(resident)) continue;
-      this.#exactSelectionResting.set(resident,{surface:resident.surface.material,wire:resident.wire.material});
-      resident.surface.material=this.#selectedSurface; resident.wire.material=this.#selectedWire;
+    if(intent==="body"||group?.bodies.length){
+      for(const selection of [intent==="body"?pick:undefined,...(group?.bodies??[])]) {
+        if (!selection || selection.documentId!==view.documentId || selection.revision!==view.revision||componentBodies.has(selection.bodyId)) continue;
+        const resident=this.#bodyById.get(selection.bodyId);
+        if (!resident || !objectVisible(resident.surface) || this.#exactSelectionResting.has(resident)) continue;
+        this.#exactSelectionResting.set(resident,{surface:resident.surface.material,wire:resident.wire.material});
+        resident.surface.material=this.#selectedSurface; resident.wire.material=this.#selectedWire;
+      }
+    }
+    if(this.#isolationScope)this.setEditIsolationV2(view,this.#isolationScope);
+  }
+
+  /** SketchUp-style group/block edit visual isolation: keep active members crisp
+   * and fade all external bodies, curves, points, and block instances behind a
+   * pale cool-gray translucent veil, plus a subtle dashed context bounding box. */
+  setEditIsolationV2(view:KernelReadProjectionV2|undefined,scope?:{entityIds:ReadonlySet<string>;instanceIds:ReadonlySet<string>}) {
+    if(this.#isolationBox){
+      this.#isolationBox.removeFromParent();
+      this.#isolationBox.geometry.dispose();
+      (this.#isolationBox.material as THREE.Material).dispose();
+      this.#isolationBox=undefined;
+    }
+    for(const [row,saved] of this.#isolationRestingBodies){
+      if(!this.#exactSelectionResting.has(row)){
+        row.surface.material=saved.surface;
+        row.wire.material=saved.wire;
+      }
+      for(const m of saved.clones)m.dispose();
+    }
+    this.#isolationRestingBodies.clear();
+    for(const [row,saved] of this.#isolationRestingCurves){
+      if(!this.#highlightedCurves.has(row)&&!this.#trimMaskedCurves.has(row)){
+        row.wire.material=saved.material;
+      }
+      for(const m of saved.clones)m.dispose();
+    }
+    this.#isolationRestingCurves.clear();
+    this.#isolationScope=scope;
+    if(!view||this.#frameV2!==view||!scope){
+      this.pointDisplay.setIsolation(undefined);
+      this.#native?.setIsolation(undefined);
+      return;
+    }
+    const veilMaterial=(source:THREE.Material|THREE.Material[],isEdge:boolean)=>{
+      const clones=(Array.isArray(source)?source:[source]).map(m=>{
+        const copy=m.clone();
+        copy.clippingPlanes=m.clippingPlanes;
+        applyEditVeilToMaterial(copy,isEdge);
+        return copy;
+      });
+      return {replacement:Array.isArray(source)?clones:clones[0],clones};
+    };
+    const bounds=new THREE.Box3();
+    for(const [id,row] of this.#bodyById){
+      if(scope.entityIds.has(id)){
+        const b=this.selectedBodyBoundsV2(view,id);
+        if(b)bounds.union(b);
+        continue;
+      }
+      if(this.#exactSelectionResting.has(row))continue;
+      const surface=row.surface.material,wire=row.wire.material;
+      const sVeil=veilMaterial(surface,false),wVeil=veilMaterial(wire,true);
+      row.surface.material=sVeil.replacement;
+      row.wire.material=wVeil.replacement;
+      this.#isolationRestingBodies.set(row,{surface,wire,clones:[...sVeil.clones,...wVeil.clones]});
+    }
+    for(const [id,row] of this.#curveById){
+      if(scope.entityIds.has(id)){
+        row.wire.updateWorldMatrix(true,false);
+        if(!row.wire.geometry.boundingBox)row.wire.geometry.computeBoundingBox();
+        if(row.wire.geometry.boundingBox)bounds.union(row.wire.geometry.boundingBox.clone().applyMatrix4(row.wire.matrixWorld));
+        continue;
+      }
+      if(this.#highlightedCurves.has(row)||this.#trimMaskedCurves.has(row))continue;
+      const material=row.wire.material;
+      const cVeil=veilMaterial(material,true);
+      row.wire.material=cVeil.replacement;
+      this.#isolationRestingCurves.set(row,{material,clones:cVeil.clones});
+    }
+    for(const id of scope.entityIds){
+      const pt=this.pointDisplay.object(id);
+      if(pt)bounds.expandByPoint(pt.getWorldPosition(new THREE.Vector3()));
+    }
+    for(const id of scope.instanceIds){
+      const ib=this.#native?.instanceBounds(id);
+      if(ib)bounds.union(ib);
+    }
+    this.pointDisplay.setIsolation(scope.entityIds);
+    this.#native?.setIsolation(scope.instanceIds);
+    if(!bounds.isEmpty()){
+      const box=buildEditContextBox(bounds);
+      this.group.add(box);
+      this.#isolationBox=box;
     }
   }
 
@@ -581,7 +680,7 @@ export class KernelReadDisplay {
   isExactVisibleV2(view:KernelReadProjectionV2,id:string) {
     if(this.#frameV2!==view)return false;
     const object=this.#bodyById.get(id)?.surface??this.#curveById.get(id)?.wire??this.pointDisplay.object(id);
-    return !!object&&objectVisible(object);
+    return object?objectVisible(object):!!this.#native?.instanceVisible(id);
   }
 
   #measureBody(id:string,surface:THREE.Mesh) {
@@ -650,6 +749,12 @@ export class KernelReadDisplay {
       // Like a wire, a displayed point uses its object matrix during a Gumball drag.
       curves.push({id,object});
     }
+    for(const id of selection.instances??[]){
+      const object=this.#native?.instanceGroup(id),bounds=this.#native?.instanceBounds(id);
+      if(!object||!bounds||!objectVisible(object))return;
+      box.union(bounds);
+      bodies.push({id,object});
+    }
     if(!box.isEmpty())return {box,bodies,curves};
   }
 
@@ -664,7 +769,7 @@ export class KernelReadDisplay {
    * new resident frame. The host owns the transaction/selection generation;
    * this is not a pointer hit, and never reuses an old selection proof. */
   rebindEditedSelectionV2(binding:KernelViewportV2Binding,retention:{
-      target:KernelReadLeaseV2; roots:{bodies:readonly string[];curves:readonly string[];points:readonly string[]};
+      target:KernelReadLeaseV2; roots:{bodies:readonly string[];curves:readonly string[];points:readonly string[];instances?:readonly string[]};
       subObjects:readonly Pick<KernelDisplayPickV2,"bodyId"|"kind"|"id">[];
     }, allowBody:(id:string)=>boolean,allowCurve:(id:string)=>boolean,allowPoint=allowCurve) {
     const {view}=binding,read=binding.curve?.readLease,{target,roots,subObjects}=retention;
@@ -716,7 +821,10 @@ export class KernelReadDisplay {
       if(!pick||pick.bodyId!==bodyId||pick.kind!==kind||pick.id!==id||binding.ownsBody(pick))return;
       componentPicks.push(pick);
     }
-    return {bodies:bodyPicks,curves:curvePicks,points:pointPicks,subObjects:componentPicks};
+    const drawingOccurrences=(roots.instances??[]).filter(id=>
+      graph?.status==="ready"&&graph.instances.some(i=>i.id===id&&i.owner.kind==="model"&&i.mode==="normal")&&!!this.#native?.instanceVisible(id));
+    return {bodies:bodyPicks,curves:curvePicks,points:pointPicks,subObjects:componentPicks,
+      ...(drawingOccurrences.length?{drawingOccurrences}:{})};
   }
 
   /** Command selection is a whole-object operation across the current
@@ -793,12 +901,20 @@ export class KernelReadDisplay {
     const scope=binding.groupEdit?.current(view), lease=binding.curve?.readLease;
     const seeds=[...hits.bodies.filter(p=>!!binding.bodyEditSelection(p)).map(p=>p.bodyId),
       ...(hits.points??[]).filter(p=>binding.ownsPoint(p)).map(p=>p.entityId),
-      ...hits.curves.filter(p=>binding.ownsCurve(p)).map(p=>p.entityId)];
+      ...hits.curves.filter(p=>binding.ownsCurve(p)).map(p=>p.entityId),
+      ...(hits.drawingOccurrences??[])];
+    const rootInstances=new Set(graph.instances.filter(i=>i.owner.kind==="model"&&i.mode==="normal").map(i=>i.id));
     const bodies=new Map<string,KernelDisplayPickV2>(),curves=new Map<string,ExactCurvePickV2>();
     const points=new Map<string,ExactPointPickV2>();
-    const receipts=new Map<string,KernelDisplayPickV2|ExactCurvePickV2|ExactPointPickV2|undefined>();
+    const instances=new Set<string>();
+    const receipts=new Map<string,KernelDisplayPickV2|ExactCurvePickV2|ExactPointPickV2|string|undefined>();
     const memberPick=(id:string)=>{
       if(receipts.has(id))return receipts.get(id);
+      if(rootInstances.has(id)){
+        const value=this.#native?.instanceVisible(id)?id:undefined;
+        receipts.set(id,value);
+        return value;
+      }
       const body=this.#bodyById.get(id), curve=this.#curveById.get(id);
       let pick:KernelDisplayPickV2|ExactCurvePickV2|ExactPointPickV2|undefined;
       if(body&&allowBody(id)&&(objectVisible(body.surface)||(subtract&&this.#canSubtractMasked(body.surface)))&&
@@ -821,11 +937,14 @@ export class KernelReadDisplay {
       if(members.length>256)continue;
       const picks=members.map(memberPick);
       if(picks.some(p=>!p))continue;
-      for(const pick of picks)if(pick?.kind==="curve")curves.set(pick.entityId,pick);
-      else if(pick?.kind==="point")points.set(pick.entityId,pick);
-      else if(pick)bodies.set(pick.bodyId,pick);
+      for(const pick of picks){
+        if(typeof pick==="string")instances.add(pick);
+        else if(pick?.kind==="curve")curves.set(pick.entityId,pick);
+        else if(pick?.kind==="point")points.set(pick.entityId,pick);
+        else if(pick)bodies.set(pick.bodyId,pick);
+      }
     }
-    return {bodies:[...bodies.values()],curves:[...curves.values()],...(points.size?{points:[...points.values()]}:{})};
+    return {bodies:[...bodies.values()],curves:[...curves.values()],...(points.size?{points:[...points.values()]}:{}),...(instances.size?{drawingOccurrences:[...instances]}:{})};
   }
 
   /** Both paths use a cropped six-plane camera frustum, not a projected

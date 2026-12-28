@@ -8,6 +8,7 @@ import type {PaneRect} from "./osnap";
 import type {DisplayMode} from "../types/blueprint";
 import {applyEmission} from "../materials/emission";
 import {styleExactPresentation,type ExactPresentationRole} from "./exactDisplayModes";
+import {applyEditVeilToMaterial} from "./editIsolationStyle";
 import type {KernelPointCacheV2,KernelCurveRenderCacheV2,KernelDisplayPlacementV2,KernelRenderCacheV2} from "../app/kernelReadProjectionV2";
 
 type RGBA=readonly [number,number,number,number];
@@ -117,6 +118,9 @@ function position(rows:KernelRenderCacheV2["positions"]){
 export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshStandardMaterial,wire:THREE.LineBasicMaterial,initialMode:DisplayMode="shaded",visibility?:import("../scenes/model").Visibility,batchInstances=true){
   const root=new THREE.Group(),occluders:THREE.Mesh[]=[];
   const leaves=new Map<THREE.Object3D,BlockLeaf>();
+  const variants=new Map<THREE.Material,Map<string,THREE.Material>>();
+  let selectedInstances:ReadonlySet<string>=new Set();
+  let isolatedInstances:ReadonlySet<string>|undefined;
   root.name="Exact native block instances";
   let layers=new Map<string,Layer>(),materials=new Map<string,Material>();
   let defs=new Map<string,DisplayGraphV2["definitions"][number]>(),objects=new Map<string,DisplayGraphV2["objects"][number]>();
@@ -190,6 +194,26 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
     usedGeometry.add(lines);if(fill)usedGeometry.add(fill);
     const found={cache:v,fill,lines,placement:placement(v.placement),chain,point:false};reusable.set(id,found);return found;
   }
+  function instanceMaterial<T extends THREE.Material>(base:T,id:string):T{
+    const dim=isolatedInstances&&!isolatedInstances.has(id);
+    if(!dim&&!selectedInstances.has(id))return base;
+    let styles=variants.get(base);
+    if(!styles){styles=new Map();variants.set(base,styles);}
+    const key=dim?"dim":"selected";
+    const previous=styles.get(key);
+    if(previous)return previous as T;
+    const mat=base.clone();
+    mat.clippingPlanes=planes;
+    if(dim)applyEditVeilToMaterial(mat,!(mat instanceof THREE.MeshStandardMaterial));
+    else if(mat instanceof THREE.MeshStandardMaterial){
+      mat.color.setHex(0xffd43b);mat.emissive.setHex(0x4d3b00);mat.emissiveIntensity=.55;
+    }else if("color" in mat&&mat.color instanceof THREE.Color)mat.color.setHex(0xffd43b);
+    styles.set(key,mat);usedMaterial.add(mat);
+    return mat;
+  }
+  function sameIds(a?:ReadonlySet<string>,b?:ReadonlySet<string>){
+    return a===b||!!a&&!!b&&a.size===b.size&&[...a].every(id=>b.has(id));
+  }
   type Desired={leaf:BlockLeaf;geo:Asset;transform:THREE.Matrix4;relative:THREE.Matrix4;surface?:THREE.MeshStandardMaterial;wire:THREE.Material};
   const snapRows:Pick<Desired,"leaf"|"transform">[]=[];
   function refresh(next:DisplayGraphV2,nextVisibility?:import("../scenes/model").Visibility){
@@ -238,7 +262,7 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
           mat.opacity=base.opacity;mat.transparent=base.transparent;mat.clippingPlanes=planes;materialWire=mat;
         }
         desired.push({leaf,geo,transform:transform.clone().multiply(geo.placement),relative:relative.clone().multiply(geo.placement),
-          surface:geo.fill?material(appearance,true) as THREE.MeshStandardMaterial:undefined,wire:materialWire});
+          surface:geo.fill?instanceMaterial(material(appearance,true) as THREE.MeshStandardMaterial,leaf.instanceId):undefined,wire:instanceMaterial(materialWire,leaf.instanceId)});
       }
     }
     for(const item of graph.instances)if(item.owner.kind==="model"){
@@ -255,7 +279,7 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
       snapRows.push({leaf:row.leaf,transform:row.transform});
       if(!row.leaf.locked)eligibleCounts.set(row.leaf.instanceId,(eligibleCounts.get(row.leaf.instanceId)??0)+1);
       const anchor=nativeOccurrenceTileV2(row.transform);
-      if(batchInstances&&row.geo.fill&&row.surface&&row.geo.lines.getAttribute("position").count&&canBatchNativeOccurrenceV2(row.transform,row.surface,row.wire,anchor)){
+      if(batchInstances&&!selectedInstances.has(row.leaf.instanceId)&&!isolatedInstances?.has(row.leaf.instanceId)&&row.geo.fill&&row.surface&&row.geo.lines.getAttribute("position").count&&canBatchNativeOccurrenceV2(row.transform,row.surface,row.wire,anchor)){
         const k=[row.geo.fill.uuid,row.surface.uuid,row.wire.uuid,...anchor.toArray()].join(",");
         let group=batchRows.get(k);if(!group){group={items:[],rows:[],anchor};batchRows.set(k,group);}
         group.items.push(row);group.rows.push({...row.leaf,transform:row.transform});
@@ -349,6 +373,22 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
     return leaves.get(hit.object);
   };
   return {root,occluders,get complete(){return complete;},sync:refresh,pencilSnaps,
+    instanceGroup:(id:string)=>fallbackRoots.get(id),
+    instanceVisible:(id:string)=>eligibleCounts.has(id)&&root.visible,
+    instanceBounds:(id:string)=>{
+      const holder=fallbackRoots.get(id);if(!holder)return null;
+      holder.updateWorldMatrix(true,true);
+      const box=new THREE.Box3().setFromObject(holder);
+      return box.isEmpty()?null:box;
+    },
+    setSelectedInstances:(ids:ReadonlySet<string>)=>{
+      if(sameIds(ids,selectedInstances))return;
+      selectedInstances=ids;refresh(graph,visibility);
+    },
+    setIsolation:(ids?:ReadonlySet<string>)=>{
+      if(sameIds(ids,isolatedInstances))return;
+      isolatedInstances=ids;refresh(graph,visibility);
+    },
     drawingMarquee:(area:MarqueeState,camera:THREE.Camera,pane:PaneRect)=>drawingMarquee(leaves,buckets.values(),metadata,eligibleCounts,rootOrder,area,camera,pane),
     pickInstance:(ray:THREE.Raycaster,camera:THREE.OrthographicCamera|THREE.PerspectiveCamera,
       ordinary:readonly THREE.Object3D[],radius:number)=>pickNativeBlockLeaf([...leaves.keys(),...bucketByMesh.keys()],hitLeaf,occluders,ray,camera,ordinary,radius),
@@ -388,6 +428,8 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
     },
     setMode:(next:DisplayMode)=>{
       if(mode===next)return;mode=next;
+      for(const styles of variants.values())for(const mat of styles.values()){usedMaterial.delete(mat);mat.dispose();}
+      variants.clear();
       for(const [mat,{kind,opacity}] of roles){
         if(mat instanceof THREE.MeshStandardMaterial&&!mat.userData.authoredFinish)mat.roughness=next==="rendered"?.42:.75;
         styleExactPresentation(mat,mode,kind,opacity);

@@ -51,7 +51,15 @@ it("expands whole-object hits through native nested groups but isolates leaves i
   expect(exactGroupInspectorSummaryV2(view,["line","body","surface"])).toEqual({name:"Upper",memberCount:3});
   const edit=createExactGroupInteractionV2();
   expect(edit.doubleClick(view,["line","body","surface"])).toEqual({kind:"enter",name:"Upper"});
+  // SketchUp-style edit mode expands direct child sub-groups; outside hits are filtered out.
+  expect(exactGroupEntityIdsV2(view,["body","outside"],edit.current(view))).toEqual(["line","body"]);
+  expect(exactGroupEntityIdsV2(view,["surface","outside"],edit.current(view))).toEqual(["surface"]);
+  // Drilling into the nested child group isolates its own leaves and steps back out one level.
+  expect(edit.doubleClick(view,["line","body"])).toEqual({kind:"enter",name:"Lower"});
   expect(exactGroupEntityIdsV2(view,["body","outside"],edit.current(view))).toEqual(["body"]);
+  expect(edit.state(view)?.breadcrumb).toBe("Upper › Lower");
+  expect(edit.exit()).toBe(true);
+  expect(edit.current(view)).toBe("parent");
   expect(edit.current(frame(graph([set,parent]),2))).toBe("parent");
   expect(edit.exit()).toBe(true);
   expect(edit.current(view)).toBeUndefined();

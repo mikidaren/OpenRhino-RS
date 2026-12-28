@@ -39,7 +39,9 @@ export function ViewportGroupEditCue({
           }}
         >
           <span>
-            Editing {editingGroupLabel} — Double-click empty space or press Esc to exit
+            {isZh
+              ? `正在编辑 ${editingGroupLabel} — 双击空白处或按 Esc 退出`
+              : `Editing ${editingGroupLabel} — Double-click empty space or press Esc to exit`}
           </span>
           <button
             type="button"
@@ -57,7 +59,7 @@ export function ViewportGroupEditCue({
               cursor: "pointer",
             }}
           >
-            Exit
+            {isZh ? "退出" : "Exit"}
           </button>
         </div>
       )}

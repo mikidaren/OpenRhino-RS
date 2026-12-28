@@ -18,6 +18,7 @@ export interface BlockDef {
   basePoint: [number, number, number];
   meshes: TriMeshData[];
   curves: CurveData[];
+  groups?: ObjectGroup[];
 }
 
 export interface BlockInstance {

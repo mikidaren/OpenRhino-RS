@@ -322,6 +322,143 @@ fn check_leaf_replacement(entity: &KernelEntityV2, replacement: &KernelEntityV2)
 fn grouped(g: &DocumentGraphV2, id: &DocumentIdV2) -> bool {
     g.groups.iter().any(|x| x.members.contains(id))
 }
+fn group_leaves(g: &DocumentGraphV2, group_id: &DocumentIdV2) -> BTreeSet<DocumentIdV2> {
+    let mut leaves = BTreeSet::new();
+    let mut visited = BTreeSet::new();
+    let mut stack = vec![group_id.clone()];
+    while let Some(cur) = stack.pop() {
+        if !visited.insert(cur.clone()) {
+            continue;
+        }
+        if let Some(group) = g.groups.iter().find(|x| x.id == cur) {
+            for m in &group.members {
+                if g.groups.iter().any(|x| x.id == *m) {
+                    stack.push(m.clone());
+                } else {
+                    leaves.insert(m.clone());
+                }
+            }
+        }
+    }
+    leaves
+}
+fn mint_explode_group_id(
+    source_id: &DocumentIdV2,
+    members: &[DocumentIdV2],
+    taken: &mut BTreeSet<DocumentIdV2>,
+) -> DocumentIdV2 {
+    let fnv = |seed: u64, bytes: &[u8]| {
+        bytes.iter().fold(seed, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3))
+    };
+    let mut salt = 0u64;
+    loop {
+        let mut h1 = fnv(0xcbf29ce484222325, b"tomo.group.explode/1");
+        let mut h2 = fnv(0x9e3779b97f4a7c15, b"tomo.group.explode/2");
+        h1 = fnv(fnv(h1, source_id.0.as_bytes()), &salt.to_le_bytes());
+        h2 = fnv(fnv(h2, source_id.0.as_bytes()), &salt.to_le_bytes());
+        for m in members {
+            h1 = fnv(h1, m.0.as_bytes());
+            h2 = fnv(h2, m.0.as_bytes());
+        }
+        let candidate = DocumentIdV2(format!(
+            "{:08x}-{:04x}-4{:03x}-8{:03x}-{:012x}",
+            (h1 >> 32) as u32,
+            ((h1 >> 16) & 0xffff) as u16,
+            (h1 & 0x0fff) as u16,
+            ((h2 >> 48) & 0x0fff) as u16,
+            h2 & 0x0000_ffff_ffff_ffff
+        ));
+        if taken.insert(candidate.clone()) {
+            return candidate;
+        }
+        salt = salt.wrapping_add(1);
+    }
+}
+fn prepare_define_members(
+    session: &KernelSessionV2,
+    candidate: &mut DocumentGraphV2,
+    definition: DocumentDefinitionV2,
+    model_objects: Vec<DocumentIdV2>,
+    initial_instance_id: Option<&DocumentIdV2>,
+) -> Result<(BlockGeometryDelta, Vec<usize>, BTreeSet<DocumentIdV2>, BTreeSet<DocumentIdV2>)> {
+    if model_objects.is_empty()
+        || model_objects.len() > MAX_BLOCK_EDIT
+        || definition.members != model_objects
+    {
+        return Err(refuse(
+            "definition membership must match a nonempty ordered model selection",
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    for id in &model_objects {
+        if !seen.insert(id.clone()) {
+            return Err(refuse("duplicate definition member selection"));
+        }
+    }
+    let moved: BTreeSet<DocumentIdV2> = model_objects.iter().cloned().collect();
+    let mut all_in_groups = BTreeSet::new();
+    let mut strict_enclosing_groups = Vec::new();
+    for (idx, group) in candidate.groups.iter().enumerate() {
+        let leaves = group_leaves(candidate, &group.id);
+        if leaves.is_empty() || leaves.is_disjoint(&moved) {
+            continue;
+        }
+        if leaves.is_subset(&moved) {
+            all_in_groups.insert(group.id.clone());
+        } else if initial_instance_id.is_some() && moved.is_subset(&leaves) {
+            strict_enclosing_groups.push(idx);
+        } else {
+            return Err(refuse(
+                "duplicate or partially grouped definition member selection",
+            ));
+        }
+    }
+    let mut delta = BlockGeometryDelta::default();
+    for id in &model_objects {
+        if let Some(layer) = candidate
+            .objects
+            .iter()
+            .find(|o| o.id == *id)
+            .map(|o| &o.layer)
+            .or_else(|| {
+                candidate
+                    .instances
+                    .iter()
+                    .find(|o| o.id == *id)
+                    .map(|o| &o.layer)
+            })
+        {
+            check_layer(candidate, layer)?;
+        }
+        if let Some(o) = candidate.objects.iter_mut().find(|o| o.id == *id) {
+            check_model(o.mode, &o.owner, o.material_source)?;
+            let DocumentGeometryV2::SessionEntity { id: model } = &o.geometry else {
+                return Err(refuse("definition source must be live model geometry"));
+            };
+            let e = session
+                .entities
+                .get(model)
+                .ok_or_else(|| refuse("model source missing"))?
+                .clone();
+            delta.removed.push(model.clone());
+            o.geometry = DocumentGeometryV2::DefinitionEntity { entity: e };
+            o.owner = DocumentOwnerV2::Definition {
+                id: definition.id.clone(),
+            };
+            o.mode = DocumentObjectModeV2::DefinitionMember;
+        } else if let Some(o) = candidate.instances.iter_mut().find(|o| o.id == *id) {
+            check_model(o.mode, &o.owner, o.material_source)?;
+            o.owner = DocumentOwnerV2::Definition {
+                id: definition.id.clone(),
+            };
+            o.mode = DocumentObjectModeV2::DefinitionMember;
+        } else {
+            return Err(refuse("model selection row missing"));
+        }
+    }
+    candidate.definitions.push(definition);
+    Ok((delta, strict_enclosing_groups, moved, all_in_groups))
+}
 fn check_layer(graph: &DocumentGraphV2, id: &DocumentIdV2) -> Result<()> {
     let mut current = Some(id);
     for _ in 0..=MAX_TREE_DEPTH {
@@ -473,61 +610,9 @@ pub(super) fn prepare_block_edit(
             definition,
             model_objects,
         } => {
-            if model_objects.is_empty()
-                || model_objects.len() > MAX_BLOCK_EDIT
-                || definition.members != model_objects
-            {
-                return Err(refuse(
-                    "definition membership must match a nonempty ordered model selection",
-                ));
-            }
-            let mut seen = BTreeSet::new();
-            for id in &model_objects {
-                if !seen.insert(id) || grouped(&candidate, id) {
-                    return Err(refuse("duplicate or grouped definition member selection"));
-                }
-                if let Some(layer) = candidate
-                    .objects
-                    .iter()
-                    .find(|o| o.id == *id)
-                    .map(|o| &o.layer)
-                    .or_else(|| {
-                        candidate
-                            .instances
-                            .iter()
-                            .find(|o| o.id == *id)
-                            .map(|o| &o.layer)
-                    })
-                {
-                    check_layer(&candidate, layer)?;
-                }
-                if let Some(o) = candidate.objects.iter_mut().find(|o| o.id == *id) {
-                    check_model(o.mode, &o.owner, o.material_source)?;
-                    let DocumentGeometryV2::SessionEntity { id: model } = &o.geometry else {
-                        return Err(refuse("definition source must be live model geometry"));
-                    };
-                    let e = session
-                        .entities
-                        .get(model)
-                        .ok_or_else(|| refuse("model source missing"))?
-                        .clone();
-                    delta.removed.push(model.clone());
-                    o.geometry = DocumentGeometryV2::DefinitionEntity { entity: e };
-                    o.owner = DocumentOwnerV2::Definition {
-                        id: definition.id.clone(),
-                    };
-                    o.mode = DocumentObjectModeV2::DefinitionMember;
-                } else if let Some(o) = candidate.instances.iter_mut().find(|o| o.id == *id) {
-                    check_model(o.mode, &o.owner, o.material_source)?;
-                    o.owner = DocumentOwnerV2::Definition {
-                        id: definition.id.clone(),
-                    };
-                    o.mode = DocumentObjectModeV2::DefinitionMember;
-                } else {
-                    return Err(refuse("model selection row missing"));
-                }
-            }
-            candidate.definitions.push(definition);
+            let (d, _, _, _) =
+                prepare_define_members(session, &mut candidate, definition, model_objects, None)?;
+            delta = d;
         }
         BlockEditV2::DefineWithInitialInstance(BlockInitialDefinitionV2 {
             definition,
@@ -550,23 +635,39 @@ pub(super) fn prepare_block_edit(
             {
                 return Err(refuse("atomic block requires fresh definition/instance UUIDs and a normal identity occurrence with layer material"));
             }
-            // Both operations prepare private graph candidates; neither
-            // publishes geometry, changes revision or reserves identities.
-            // If Insert rejects (e.g. a blocked layer), no Define is visible.
-            delta = prepare_block_edit(
+            let inst_id = instance.id.clone();
+            let (d, strict_enclosing, moved, all_in_groups) = prepare_define_members(
                 session,
                 &mut candidate,
-                BlockEditV2::Define {
-                    definition,
-                    model_objects,
-                },
+                definition,
+                model_objects,
+                Some(&inst_id),
             )?;
+            delta = d;
             let insertion =
                 prepare_block_edit(session, &mut candidate, BlockEditV2::Insert { instance })?;
             if !insertion.removed.is_empty() || !insertion.added.is_empty() {
                 return Err(refuse(
                     "initial block occurrence must not create or consume geometry",
                 ));
+            }
+            // If defined from a strict subset inside an enclosing group, replace
+            // the moved direct members (and consumed child groups) with the new instance.
+            for idx in strict_enclosing {
+                let group = &mut candidate.groups[idx];
+                let mut replaced = false;
+                let mut next_members = Vec::new();
+                for m in &group.members {
+                    if moved.contains(m) || all_in_groups.contains(m) {
+                        if !replaced {
+                            next_members.push(inst_id.clone());
+                            replaced = true;
+                        }
+                    } else {
+                        next_members.push(m.clone());
+                    }
+                }
+                group.members = next_members;
             }
             // Includes IDs retired by Undo/discarded history; the enclosing
             // document transaction also performs the final graph/geometry check.
@@ -671,24 +772,23 @@ pub(super) fn prepare_block_edit(
         BlockEditV2::Explode { root, outputs } => {
             if outputs.is_empty()
                 || outputs.len() > MAX_BLOCK_EDIT
-                || grouped(&candidate, &root)
                 || session.document_graph() != Some(graph)
             {
-                return Err(refuse("explode requires the current ungrouped model occurrence and an explicit bounded leaf map"));
+                return Err(refuse("explode requires the current model occurrence and an explicit bounded leaf map"));
             }
             let leaves = session.resolve_document_occurrence_leaves(&root, MAX_BLOCK_EDIT)?;
             if leaves.len() != outputs.len() {
                 return Err(refuse("explode leaf map count mismatch"));
             }
             let existing_ids = graph_ids(graph);
+            let mut taken_ids = existing_ids.clone();
+            let mut explode_map: BTreeMap<DocumentIdV2, DocumentIdV2> = BTreeMap::new();
+            let mut exploded_object_ids: Vec<DocumentIdV2> = Vec::new();
             for (leaf, out) in leaves.iter().zip(outputs) {
                 if leaf.instance_path != out.instance_path
                     || leaf.object_id != out.source_object
-                    || grouped(&candidate, &leaf.object_id)
                 {
-                    return Err(refuse(
-                        "explode source ownership/map mismatch or grouped leaf",
-                    ));
+                    return Err(refuse("explode source ownership/map mismatch"));
                 }
                 for id in &leaf.instance_path {
                     let i = candidate
@@ -700,9 +800,8 @@ pub(super) fn prepare_block_edit(
                     if !matches!(
                         i.mode,
                         DocumentObjectModeV2::Normal | DocumentObjectModeV2::DefinitionMember
-                    ) || grouped(&candidate, id)
-                    {
-                        return Err(refuse("hidden, locked or grouped occurrence path"));
+                    ) {
+                        return Err(refuse("hidden or locked occurrence path"));
                     }
                 }
                 let original = candidate
@@ -724,6 +823,9 @@ pub(super) fn prepare_block_edit(
                 if existing_ids.contains(&out.object_id) {
                     return Err(refuse("explode output document UUID must be fresh"));
                 }
+                taken_ids.insert(out.object_id.clone());
+                explode_map.entry(leaf.object_id.clone()).or_insert_with(|| out.object_id.clone());
+                exploded_object_ids.push(out.object_id.clone());
                 o.id = out.object_id;
                 o.owner = DocumentOwnerV2::Model;
                 o.mode = DocumentObjectModeV2::Normal;
@@ -732,6 +834,57 @@ pub(super) fn prepare_block_edit(
                 };
                 candidate.objects.push(o);
                 delta.added.push((out.entity_id, e));
+            }
+            // Clone definition-local groups whose members were exploded.
+            let orig_groups = graph.groups.clone();
+            let mut cloned_groups = BTreeSet::new();
+            loop {
+                let mut progressed = false;
+                for group in &orig_groups {
+                    if cloned_groups.contains(&group.id)
+                        || group.members.is_empty()
+                        || !group.members.iter().all(|m| explode_map.contains_key(m))
+                    {
+                        continue;
+                    }
+                    let members: Vec<DocumentIdV2> = group
+                        .members
+                        .iter()
+                        .map(|m| explode_map[m].clone())
+                        .collect();
+                    let new_id = mint_explode_group_id(&group.id, &members, &mut taken_ids);
+                    candidate.groups.push(DocumentGroupV2 {
+                        id: new_id.clone(),
+                        name: format!("{} (Exploded)", group.name),
+                        members,
+                    });
+                    explode_map.insert(group.id.clone(), new_id);
+                    cloned_groups.insert(group.id.clone());
+                    progressed = true;
+                }
+                if !progressed {
+                    break;
+                }
+            }
+            // Replace the exploded occurrence in any enclosing model groups.
+            for group in &mut candidate.groups {
+                if !group.members.contains(&root) {
+                    continue;
+                }
+                let mut seen = BTreeSet::new();
+                let mut next = Vec::new();
+                for m in &group.members {
+                    if *m == root {
+                        for oid in &exploded_object_ids {
+                            if seen.insert(oid.clone()) {
+                                next.push(oid.clone());
+                            }
+                        }
+                    } else if seen.insert(m.clone()) {
+                        next.push(m.clone());
+                    }
+                }
+                group.members = next;
             }
             candidate.instances.retain(|i| i.id != root);
         }

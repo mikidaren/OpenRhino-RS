@@ -60,7 +60,7 @@ it("respects locks, group dimming and heatmap RGB",()=>{
   const dim = make("shaded",{},false,true);
   const update = selectionUpdater([dim.record]);
   for(const ids of [["one"],[]]){
-    update(ids);expect(dim.edgeMat.opacity).toBe(0.22);expect(dim.mat.opacity).toBe(0.22);
+    update(ids);expect(dim.edgeMat.opacity).toBe(0.26);expect(dim.mat.opacity).toBe(0.28);
   }
   const heat=make("shaded",{vertexColors:[[255,0,0],[0,255,0],[0,0,255]]});
   selectionUpdater([heat.record])(["one"]);

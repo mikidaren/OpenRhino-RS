@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { applyEditVeilToMaterial, EDIT_VEIL_EDGE_COLOR, EDIT_VEIL_EDGE_OPACITY } from "./editIsolationStyle";
 import type {
   ArchObjectProps,
   CurveData,
@@ -441,8 +442,8 @@ export function buildSceneMesh(args: {
   const finishShader = mat.onBeforeCompile;
   const finishKey = mat.customProgramCacheKey;
   if (dimmed) {
-    mat.transparent = true;
-    mat.opacity = 0.22;
+    applyEditVeilToMaterial(mat, false);
+    castShadow = false;
   }
   const threeMesh = new THREE.Mesh(geo, mat);
   if (anchor) threeMesh.position.fromArray(anchor);
@@ -466,7 +467,11 @@ export function buildSceneMesh(args: {
   let edge: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial> | undefined;
   if (selectionOnly || overrides?.showEdges !== false) {
     const eMat = new THREE.LineBasicMaterial({
-      color: edgeColor, transparent: true, opacity: dimmed ? 0.22 : edgeOpacity, depthTest: true,
+      color: dimmed ? EDIT_VEIL_EDGE_COLOR : edgeColor,
+      transparent: true,
+      opacity: dimmed ? EDIT_VEIL_EDGE_OPACITY : edgeOpacity,
+      depthTest: true,
+      depthWrite: !dimmed,
     });
     if (mesh.edges && mesh.edges.length >= 2) {
       const ePos = packPositions(mesh.edges, anchor);
@@ -514,8 +519,8 @@ export function buildSceneMesh(args: {
     }
     if (edge) {
       if (selected) edge.material.color.setHex(SELECTION_YELLOW);
-      else edge.material.color.copy(edgeColor);
-      edge.material.opacity = dimmed ? 0.22 : selected ? selectedOpacity : edgeOpacity;
+      else edge.material.color.copy(dimmed ? new THREE.Color(EDIT_VEIL_EDGE_COLOR) : edgeColor);
+      edge.material.opacity = dimmed ? EDIT_VEIL_EDGE_OPACITY : selected ? selectedOpacity : edgeOpacity;
       if (selectionOnly) {
         edge.visible = selected && edge.userData.lodEdgeVisible !== false;
         edge.geometry.setDrawRange(0, selected ? Infinity : 0);
@@ -541,8 +546,9 @@ export function buildSceneCurve(args: {
   standalone?: boolean;
   isLockedCurve: boolean;
   isSelectedCurve: boolean;
+  dimmed?: boolean;
 }): CurveRecord | null {
-  const { model, curve, curveIndex: ci, isLockedCurve, isSelectedCurve } = args;
+  const { model, curve, curveIndex: ci, isLockedCurve, isSelectedCurve, dimmed = false } = args;
   if (!curve.points || curve.points.length < 2) return null;
   const curveId = curve.id || "curve_" + ci;
   // Rendering and marquee consume object-local coordinates; snap and export
@@ -558,11 +564,12 @@ export function buildSceneCurve(args: {
   const pts = points.map(p => new THREE.Vector3(...p));
   const geo = new THREE.BufferGeometry().setFromPoints(pts);
   geo.computeBoundingBox();
-  const originalColor = isLockedCurve ? 0x64748b : ci % 2 === 0 ? CYAN : AMBER;
+  const originalColor = dimmed ? EDIT_VEIL_EDGE_COLOR : isLockedCurve ? 0x64748b : ci % 2 === 0 ? CYAN : AMBER;
   const mat = new THREE.LineBasicMaterial({
     color: originalColor,
     transparent: true,
-    opacity: isLockedCurve ? 0.55 : 0.95,
+    opacity: dimmed ? EDIT_VEIL_EDGE_OPACITY : isLockedCurve ? 0.55 : 0.95,
+    depthWrite: !dimmed,
   });
   const line =
     curve.closed && pts.length > 2 ? new THREE.LineLoop(geo, mat) : new THREE.Line(geo, mat);

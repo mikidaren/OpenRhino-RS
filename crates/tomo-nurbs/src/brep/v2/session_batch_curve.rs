@@ -473,6 +473,61 @@ impl GeneralAffine {
                     det_sign: 1.0,
                 }))
             }
+            Rotate {
+                world_pivot,
+                world_axis,
+                quarter_turns,
+            } => {
+                let (axis, sign) = cardinal(*world_axis)?;
+                if !finite(*world_pivot) {
+                    return Err(refusal("nonfinite rotation parameter"));
+                }
+                let turns = (quarter_turns.rem_euclid(4) * (sign as i32)).rem_euclid(4);
+                let q = |mut v: Vec3| {
+                    for _ in 0..turns {
+                        v = match axis {
+                            0 => Vec3::new(v.x, -v.z, v.y),
+                            1 => Vec3::new(v.z, v.y, -v.x),
+                            _ => Vec3::new(-v.y, v.x, v.z),
+                        };
+                    }
+                    v
+                };
+                let cols = [q(Vec3::unit_x()), q(Vec3::unit_y()), q(Vec3::unit_z())];
+                let mut pivot = *world_pivot;
+                match axis {
+                    0 => pivot.x = 0.,
+                    1 => pivot.y = 0.,
+                    _ => pivot.z = 0.,
+                }
+                Ok(Some(Self {
+                    pivot,
+                    linear: [
+                        [cols[0].x, cols[1].x, cols[2].x],
+                        [cols[0].y, cols[1].y, cols[2].y],
+                        [cols[0].z, cols[1].z, cols[2].z],
+                    ],
+                    rigid: true,
+                    det_sign: 1.0,
+                }))
+            }
+            Mirror {
+                world_axis,
+                world_coordinate,
+            } => {
+                if !world_coordinate.is_finite() {
+                    return Err(refusal("nonfinite mirror coordinate"));
+                }
+                let i = axis_index(*world_axis);
+                let mut linear = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+                linear[i][i] = -1.;
+                Ok(Some(Self {
+                    pivot: unit(i, *world_coordinate),
+                    linear,
+                    rigid: true,
+                    det_sign: -1.0,
+                }))
+            }
             _ => Ok(None),
         }
     }

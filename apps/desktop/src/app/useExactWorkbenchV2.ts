@@ -179,9 +179,12 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
   useEffect(()=>{arrayPreview.tool.invalidate();},[arrayPreview.tool,cplaneRef.version,readV2,kernelDocumentSession]);
   const exactGroup=useMemo(createExactGroupInteractionV2,[]);
   const priorGroupSeed=useRef<{view:typeof readV2;body?:KernelDisplayPickV2;curve?:ExactCurvePickV2}>();
+  useSyncExternalStore(exactGroup.subscribe,()=>exactGroup.current(readV2)??"");
+  const exactGroupEdit=exactGroup.state(readV2);
   const groupSnapshot=useSyncExternalStore(exactPicks.subscribe,()=>readV2?.documentGraph?.status==="ready"&&readV2.documentGraph.groups.length
     ?exactPicks.get():undefined);
-  const selectedExactGroup=groupSnapshot&&exactGroupInspectorSummaryV2(readV2,exactWholeSelectionEntityIdsV2(groupSnapshot,readV2),exactGroup.current(readV2));
+  const exactDrawingOccurrencesV2=useSyncExternalStore(exactPicks.subscribe,()=>exactPicks.get().drawingOccurrences);
+  const selectedExactGroup=groupSnapshot&&exactGroupInspectorSummaryV2(readV2,exactWholeSelectionEntityIdsV2(groupSnapshot,readV2),exactGroupEdit?.groupId);
   const exitExactGroup=useCallback(()=>{
     if(!exactGroup.exit())return false;
     exactPicks.clear();log("info","Exited exact Group edit.");return true;
@@ -833,6 +836,6 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
   const detachedView=owners.visible;
   return {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks, paintBoxPreview,armExactSelectionRetention:selectionRetention.arm,
     clearExactSelectionV2, readLastPublishedIds:exactV2.lastPublishedIds, inspectExactMass, featurePicker, exactCurveEdit:curveTools, viewV2,
-    onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,onExtractExactSubobjectV2,onTransformExactSubobjectV2,onBeginExactSketchPullV2, selectedExactGroup,exitExactGroup,solidTool, solidCancelRef,
+    onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,onExtractExactSubobjectV2,onTransformExactSubobjectV2,onBeginExactSketchPullV2, selectedExactGroup,exactGroupEdit,exactDrawingOccurrencesV2,exitExactGroup,solidTool, solidCancelRef,
     arrayPreview:{...arrayPreview,view:detachedView},unionPreview};
 }

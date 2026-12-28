@@ -1948,6 +1948,51 @@ fn replacement_batch_preserves_nested_shared_occurrences_and_one_history() {
     );
 }
 
+#[test]
+fn mutual_group_and_block_nesting_define_and_explode() {
+    use crate::brep::v2::command::KernelCommandV2;
+    let (original, geometry) = atomic_block_scene();
+    // atomic_block_scene has group u(18) = [u(13) sentinel, u(17) instance].
+    // 1. DefineWithInitialInstance on COMPLETE group u(18) -> Group inside Block!
+    let mut s = open(original.clone(), geometry.clone());
+    let input = BlockInitialDefinitionV2 {
+        definition: definition(30, vec![u(13), u(17)]),
+        model_objects: vec![u(13), u(17)],
+        instance: {
+            let mut inst = instance(31, 30, 1., 0.);
+            inst.layer = u(10);
+            inst
+        },
+    };
+    s.execute(atomic_block_command(input)).unwrap();
+    let after = s.document_graph().unwrap();
+    assert!(after.groups.iter().any(|g| g.id == u(18) && g.members == vec![u(13), u(17)]));
+    assert!(after.definitions.iter().any(|d| d.id == u(30) && d.members == vec![u(13), u(17)]));
+    let raw = s.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("group-in-block-cold", &raw).unwrap();
+    assert_eq!(cold.document_graph(), Some(after));
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&original));
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(after));
+
+    // 2. DefineWithInitialInstance on STRICT SUBSET inside group u(18) -> Block inside Group!
+    let mut s2 = open(original.clone(), geometry);
+    let sub_input = BlockInitialDefinitionV2 {
+        definition: definition(40, vec![u(13)]),
+        model_objects: vec![u(13)],
+        instance: {
+            let mut inst = instance(41, 40, 1., 0.);
+            inst.layer = u(10);
+            inst
+        },
+    };
+    s2.execute(atomic_block_command(sub_input)).unwrap();
+    let after2 = s2.document_graph().unwrap();
+    let g18 = after2.groups.iter().find(|g| g.id == u(18)).unwrap();
+    assert_eq!(g18.members, vec![u(41), u(17)]);
+}
+
 #[path = "session_document_block_revise_tests.rs"]
 mod revise_tests;
 

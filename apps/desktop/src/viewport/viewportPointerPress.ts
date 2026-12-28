@@ -56,8 +56,11 @@ export function createPointerPress(
         e.target===rendererRef.current?.domElement&&
         !e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey){
         const current=exact.blockEdit.readLease();
-        if(current?.documentId===exact.view.documentId&&current.revision===exact.view.revision)
+        if(current?.documentId===exact.view.documentId&&current.revision===exact.view.revision){
+          // Drill into an enclosing group first before entering the nested block.
+          if(exact.groupEdit?.doubleClick(exact.view))return;
           exact.blockEdit.picked(second.pick);
+        }
       }
       return;
     }

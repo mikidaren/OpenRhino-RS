@@ -59,7 +59,7 @@ export function createExactMoveAppToolV2(ports:()=>ExactMoveToolPortsV2){
         if(typeof move==="string"){host.report("info","Move: "+move+". No geometry changed.");return;}
         command=move;
       }else{
-        const center=selection?transformGhostCenter(exactSelectionTransformGhostV2(selection)):subobject?.center;
+        const center=selection?transformGhostCenter(exactSelectionTransformGhostV2(selection,current.binding.view)):subobject?.center;
         const prepared=prepareExactExplicitTransformV2(name,raw,current.units,current.frame,center);
         if(typeof prepared==="string"){host.report("info",name+": "+prepared+". No geometry changed.");return;}
         command=selection
@@ -102,7 +102,7 @@ export function createExactMoveAppToolV2(ports:()=>ExactMoveToolPortsV2){
       }
       const current=host.read(), selection=current&&resolveExactBatchSelectionV2(current.selection,current.binding);
       if(current&&selection){
-        transform.start(name,exactSelectionTransformGhostV2(selection),current,selection,options);
+        transform.start(name,exactSelectionTransformGhostV2(selection,current.binding.view),current,selection,options);
         return;
       }
       const subobject=current&&resolveExactSubobjectSelectionV2(current.selection,current.binding);

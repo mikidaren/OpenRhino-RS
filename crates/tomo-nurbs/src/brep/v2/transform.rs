@@ -495,7 +495,27 @@ fn approximate_rotation(
             "nonzero rotation is indistinguishable in the stored placement",
         ));
     }
-    certify_rotation_frame(columns)?;
+    if certify_rotation_frame(columns).is_err() {
+        let mut x = columns[0];
+        let lx = x.length();
+        if !finite(x) || !lx.is_finite() || lx <= 1e-12 {
+            return Err(rotation_precision("rotated basis is not certified near orthonormal"));
+        }
+        x = x * (1. / lx);
+        let y_raw = columns[1] - x * columns[1].dot(x);
+        let ly = y_raw.length();
+        if !finite(y_raw) || !ly.is_finite() || ly <= 1e-12 {
+            return Err(rotation_precision("rotated basis is not certified near orthonormal"));
+        }
+        let y = y_raw * (1. / ly);
+        let z = x.cross(y);
+        let lz = z.length();
+        if !finite(z) || !lz.is_finite() || lz <= 1e-12 {
+            return Err(rotation_precision("rotated basis is not certified right handed"));
+        }
+        columns = [x, y, z * (1. / lz)];
+        certify_rotation_frame(columns)?;
+    }
     let [x_axis, y_axis, normal] = columns;
     RigidPlacement::try_from(Plane {
         origin,
@@ -565,9 +585,20 @@ pub fn rotate_body(
             let mut pivot = xyz(world_pivot);
             pivot[axis.index()] = 0.;
             let pivot = vec(pivot);
-            let offset = exact_vector_sum(f.origin, -pivot).ok_or_else(|| precision(OP))?;
-            let origin = exact_vector_sum(pivot, quarter(offset, axis, turns))
-                .ok_or_else(|| precision(OP))?;
+            let origin = match exact_vector_sum(f.origin, -pivot)
+                .and_then(|offset| exact_vector_sum(pivot, quarter(offset, axis, turns)))
+            {
+                Some(origin) => origin,
+                None => {
+                    let rotated = quarter(f.origin - pivot, axis, turns);
+                    let candidate = pivot + rotated;
+                    let err = ((candidate - pivot) - rotated).length();
+                    if !finite(candidate) || !err.is_finite() || err > tolerance {
+                        return Err(precision(OP));
+                    }
+                    candidate
+                }
+            };
             after.placement = RigidPlacement::try_from(Plane {
                 origin,
                 x_axis: quarter(f.x_axis, axis, turns),

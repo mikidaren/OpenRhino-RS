@@ -27,6 +27,10 @@ type SavedEntry = {
 };
 
 function targetExistsInView(target: ExactBatchTargetV2, view: KernelReadProjectionV2): boolean {
+  if (target.kind === "instance") {
+    return view.documentGraph?.status === "ready" &&
+      view.documentGraph.instances.some(i => i.id === target.id && i.owner.kind === "model" && i.mode === "normal");
+  }
   return view.caches.some(b => b.bodyId === target.id) ||
     (view.curveCaches?.some(c => c.entityId === target.id) ?? false) ||
     (view.pointCaches?.some(p => p.entityId === target.id) ?? false);
@@ -43,10 +47,13 @@ export function createExactClipboardV2(ports: () => ExactClipboardPortsV2): Exac
     delta: Pt,
   ) {
     const p = ports();
+    const entityIds = new Set(targets.filter(t => t.kind === "entity").map(t => t.id));
+    const instanceIds = targets.filter(t => t.kind === "instance").map(t => t.id);
     const cmd = exactBatchTransformCommandV2(
-      {targets, bodies: view.caches.filter(b => targets.some(t => t.id === b.bodyId)),
-        curves: (view.curveCaches ?? []).filter(c => targets.some(t => t.id === c.entityId)),
-        points: (view.pointCaches ?? []).filter(pt => targets.some(t => t.id === pt.entityId))},
+      {targets, bodies: view.caches.filter(b => entityIds.has(b.bodyId)),
+        curves: (view.curveCaches ?? []).filter(c => entityIds.has(c.entityId)),
+        points: (view.pointCaches ?? []).filter(pt => entityIds.has(pt.entityId)),
+        ...(instanceIds.length ? {instances: instanceIds} : {})},
       view,
       {kind: "move", world_displacement: {x: delta[0], y: delta[1], z: delta[2]}},
       true,

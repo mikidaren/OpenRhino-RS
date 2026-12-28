@@ -23,6 +23,7 @@ import { PackedMixedCadHost } from "./packedMixedCadHost";
 import { PackedCadSnapLifecycle } from "./packedCadSnapLifecycle";
 import type { PackedSnapLease } from "./packedEndMidSnap";
 import { buildSceneMesh, type MeshRecord } from "./materials";
+import { buildEditContextBox } from "./editIsolationStyle";
 import type { CurveRecord } from "./materials";
 import type { CurveDisplayInput } from "./curveDisplayPrefix";
 import { certifyIdleCurveIds } from "./idleCurveSelection";
@@ -38,7 +39,7 @@ import { createPreviewOrbitPass } from "./previewOrbitPass";
 export type ViewportSceneSyncContext = Record<string, any>;
 
 export function syncModelGeometry(ctx: ViewportSceneSyncContext): void {
-  const { CAD_DISPLAY_PILOT, cadPilotByRenderer, applyClippingToModel, exactMeshPass, denseOrbit, previewOrbit, curveDisplay, rectangleHitReceipts, selectionUpdater, standaloneScene, sunOrbitModel, cancelFaceDrag, faceMask, modelRef, rendererRef, recordsRef, curveRecordsRef, pickCurvesRef, selectedRef, selectedCurveRef, staticOrbitKey, subObjectDragRef, gumballDraggingRef, gumballSnapshotRef, archPropsMapRef, optionsRef, idleCurveSelectionStamp, idleMeshIds, appliedIdleCurveSelection, result, extraMeshes, extraCurves, hiddenMeshIds, lockedMeshIds, hiddenCurveIds, lockedCurveIds, dimmedMeshIds, displayMode, uvMappings, mappingWidgetVisible, exactOrigins, updateCurveSelection, updateMeshSelection } = ctx;
+  const { CAD_DISPLAY_PILOT, cadPilotByRenderer, applyClippingToModel, exactMeshPass, denseOrbit, previewOrbit, curveDisplay, rectangleHitReceipts, selectionUpdater, standaloneScene, sunOrbitModel, cancelFaceDrag, faceMask, modelRef, rendererRef, recordsRef, curveRecordsRef, pickCurvesRef, selectedRef, selectedCurveRef, staticOrbitKey, subObjectDragRef, gumballDraggingRef, gumballSnapshotRef, archPropsMapRef, optionsRef, idleCurveSelectionStamp, idleMeshIds, appliedIdleCurveSelection, result, extraMeshes, extraCurves, hiddenMeshIds, lockedMeshIds, hiddenCurveIds, lockedCurveIds, dimmedMeshIds, dimmedCurveIds = [], hasActiveEditContext = false, displayMode, uvMappings, mappingWidgetVisible, exactOrigins, updateCurveSelection, updateMeshSelection } = ctx;
   const model = modelRef.current;
   if (!model) return;
   const hidden = new Set(hiddenMeshIds);
@@ -46,6 +47,7 @@ export function syncModelGeometry(ctx: ViewportSceneSyncContext): void {
   const hiddenCurves = new Set(hiddenCurveIds);
   const lockedCurves = new Set(lockedCurveIds);
   const dimmed = new Set(dimmedMeshIds);
+  const dimmedCurves = new Set(dimmedCurveIds);
 
   const pilotSlot=CAD_DISPLAY_PILOT&&rendererRef.current?cadPilotByRenderer?.get(rendererRef.current):undefined;
   if(CAD_DISPLAY_PILOT&&pilotSlot){pilotSlot.curveSource=undefined;pilotSlot.pilot?.curves.replace();}
@@ -65,7 +67,7 @@ export function syncModelGeometry(ctx: ViewportSceneSyncContext): void {
     const isLockedCurve = lockedCurves.has(curveId);
     visibleCurves.push({
       standalone: !!standaloneScene && extraCurves[curveIndex - (result?.curves.length ?? 0)] === curve,
-      curve,curveIndex,isLockedCurve,
+      curve,curveIndex,isLockedCurve,dimmed:dimmedCurves.has(curveId),
     });
   });
   const curvePlan = curveDisplay.begin(model,visibleCurves,
@@ -120,6 +122,20 @@ export function syncModelGeometry(ctx: ViewportSceneSyncContext): void {
   const perspectiveBatch = perspectiveCadBatch(model);
   perspectiveBatch.replace(curveRecords);
   const pickCurves = curveRecords.filter((record: CurveRecord) => !lockedCurves.has(record.id)).map((record: CurveRecord) => record.object);
+  if (hasActiveEditContext && (dimmed.size > 0 || dimmedCurves.size > 0)) {
+    const activeBounds = new THREE.Box3();
+    for (const rec of records) {
+      if (dimmed.has(rec.id)) continue;
+      rec.object.updateWorldMatrix(true, false);
+      activeBounds.union(rec.box.clone().applyMatrix4(rec.object.matrixWorld));
+    }
+    for (const rec of curveRecords) {
+      if (dimmedCurves.has(rec.id)) continue;
+      rec.object.updateWorldMatrix(true, false);
+      activeBounds.union(rec.box.clone().applyMatrix4(rec.object.matrixWorld));
+    }
+    if (!activeBounds.isEmpty()) model.add(buildEditContextBox(activeBounds));
+  }
 
   if (faceMask.current) cancelFaceDrag();
   recordsRef.current = records;
