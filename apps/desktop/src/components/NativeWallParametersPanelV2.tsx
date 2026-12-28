@@ -1,7 +1,7 @@
 import {useEffect,useState} from "react";
 import type {BlueprintGraph,NativeWallThicknessBindingV1} from "../types/blueprint";
 import type {KernelReadProjectionV2} from "../app/kernelReadProjectionV2";
-import {applyWallThicknessV2,inspectWallControlV2,type WallControlReadV2,type WallControlScopeV2} from "../app/nativeWallParameterBindingV2";
+import {applyWallThicknessV2,inspectWallControlV2,previewWallThicknessV2,type WallControlReadV2,type WallControlPreviewV2,type WallControlScopeV2} from "../app/nativeWallParameterBindingV2";
 const key=(b:NativeWallThicknessBindingV1)=>b.definition+"/"+b.object;
 
 export function NativeWallParametersPanelV2({nativeGraph,blueprint,changeBlueprint,scope,revision,zh}:{
@@ -11,13 +11,14 @@ export function NativeWallParametersPanelV2({nativeGraph,blueprint,changeBluepri
   const controls=blueprint.nativeWallControls??[], [selected,setSelected]=useState("");
   const [definition,setDefinition]=useState(""),[object,setObject]=useState(""),[axis,setAxis]=useState<"x"|"y">("y");
   const [read,setRead]=useState<WallControlReadV2>(),[target,setTarget]=useState(240),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
+  const [candidate,setCandidate]=useState<WallControlPreviewV2>();
   const [refresh,setRefresh]=useState(0),[expanded,setExpanded]=useState(false);
-  const currentBinding=controls.find(c=>key(c)===selected);
+  const currentBinding=controls.find(c=>key(c)===selected)??controls[0];
   const graph=nativeGraph?.status==="ready"?nativeGraph:undefined;
   const memberRows=graph?.objects.filter(o=>o.owner.kind==="definition"&&o.owner.id===definition)??[];
   const label=(b:NativeWallThicknessBindingV1)=>graph?.objects.find(o=>o.id===b.object)?.name||b.object;
   useEffect(()=>{
-    setRead(undefined);setMessage("");
+    setRead(undefined);setCandidate(undefined);setMessage("");
     if(!expanded||!currentBinding||revision===undefined)return;
     let active=true;
     inspectWallControlV2(scope,{kind:"read",binding:currentBinding}).then(r=>{
@@ -36,15 +37,21 @@ export function NativeWallParametersPanelV2({nativeGraph,blueprint,changeBluepri
     }catch(e){setMessage(e instanceof Error?e.message:String(e));}
     finally{setBusy(false);}
   }
+  async function preview(){
+    if(!read)return;setBusy(true);setMessage("");setCandidate(undefined);
+    try{setCandidate(await previewWallThicknessV2(scope,read,target));}
+    catch(e){setMessage(e instanceof Error?e.message:String(e));}
+    finally{setBusy(false);}
+  }
   async function apply(){
-    if(!read)return;setBusy(true);setMessage("");
-    try{await applyWallThicknessV2(scope,read,target);setRefresh(v=>v+1);}
+    if(!candidate||candidate.candidate.state.thickness_mm!==target)return;setBusy(true);setMessage("");
+    try{await applyWallThicknessV2(scope,candidate);setCandidate(undefined);setRefresh(v=>v+1);}
     catch(e){setMessage(e instanceof Error?e.message:String(e));}
     finally{setBusy(false);}
   }
   return <details onToggle={e=>setExpanded(e.currentTarget.open)}>
     <summary>{zh?"原生参数关联 · 墙厚":"Native parameter links · wall thickness"} ({controls.length})</summary>
-    <p>{zh?"关联后保存工程；当前数值由实际原生墙体读取，不重新生成。":"Save the project after binding. The current value is read from the native wall; no regeneration."}</p>
+    <p>{zh?"适用于直接共享定义内的无洞矩形直墙。关联后保存工程；当前数值由实际原生墙体读取，不重新生成。":"For unperforated rectangular walls in direct shared definitions. Save after binding. Current values come from native geometry, not regeneration."}</p>
     {graph&&<div>
       <label>{zh?"图块定义":"Block definition"} <select value={definition} onChange={e=>{setDefinition(e.target.value);setObject("");}}>
         <option value="">{zh?"选择":"Choose"}</option>{graph.definitions.map(d=><option key={d.id} value={d.id}>{d.name||d.id}</option>)}
@@ -57,14 +64,16 @@ export function NativeWallParametersPanelV2({nativeGraph,blueprint,changeBluepri
       </select></label>
       <button type="button" disabled={busy||!definition||!object} onClick={()=>void bind()}>{zh?"关联全部直接实例":"Bind all direct instances"}</button>
     </div>}
-    <label>{zh?"已保存控制":"Saved control"} <select value={selected} onChange={e=>setSelected(e.target.value)}>
+    <label>{zh?"已保存控制":"Saved control"} <select value={currentBinding?key(currentBinding):""} onChange={e=>setSelected(e.target.value)}>
       <option value="">{zh?"选择":"Choose"}</option>{controls.map(c=><option key={key(c)} value={key(c)}>{label(c)}</option>)}
     </select></label>
     {read&&<div>
       <p>{zh?"当前墙厚":"Current thickness"}: {read.state.thickness_mm} mm · {zh?"影响全部直接实例":"Affects all direct instances"}: {read.state.affected_instances.length}</p>
-      <label>{zh?"目标墙厚 (mm)":"Target thickness (mm)"} <input type="number" value={target} min={2} max={10000} step={2} onChange={e=>setTarget(e.target.valueAsNumber)}/></label>
-      <input aria-label={zh?"调整墙厚":"Adjust wall thickness"} type="range" min={2} max={10000} step={2} value={Number.isFinite(target)?target:read.state.thickness_mm} onChange={e=>setTarget(e.target.valueAsNumber)}/>
-      <button type="button" disabled={busy||!Number.isSafeInteger(target)||target===read.state.thickness_mm} onClick={()=>void apply()}>{zh?"确认修改全部实例":"Apply to all instances"}</button>
+      <label>{zh?"目标墙厚 (mm)":"Target thickness (mm)"} <input type="number" value={target} min={2} max={10000} step={2} onChange={e=>{setTarget(e.target.valueAsNumber);setCandidate(undefined);}}/></label>
+      <input aria-label={zh?"调整墙厚":"Adjust wall thickness"} type="range" min={2} max={10000} step={2} value={Number.isFinite(target)?target:read.state.thickness_mm} onChange={e=>{setTarget(e.target.valueAsNumber);setCandidate(undefined);}}/>
+      <button type="button" disabled={busy||!Number.isSafeInteger(target)||target===read.state.thickness_mm} onClick={()=>void preview()}>{zh?"预览参数":"Preview parameter"}</button>
+      {candidate&&candidate.candidate.state.thickness_mm===target&&<p role="status">{zh?"原生候选已校验（数值预览）：":"Native candidate checked (numeric preview):"} {candidate.base.state.thickness_mm} → {candidate.candidate.state.thickness_mm} mm · {candidate.candidate.state.affected_instances.length} {zh?"实例":"instances"}</p>}
+      <button type="button" disabled={busy||!candidate||candidate.candidate.state.thickness_mm!==target} onClick={()=>void apply()}>{zh?"确认修改全部实例":"Apply to all instances"}</button>
     </div>}
     {message&&<p role="status">{message}</p>}
   </details>;
