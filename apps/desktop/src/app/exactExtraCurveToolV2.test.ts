@@ -486,6 +486,35 @@ describe("native staged curve workflow",()=>{
     expect(f.execute).toHaveBeenCalledWith(f.ports.current(),command);
   });
 
+  describe.each([
+    ["FitCrv",{op:"fit_crv",degree:3}],
+    ["SimplifyCrv",{op:"simplify_crv"}],
+  ] as const)("%s native refinement", (name,op)=>{
+    it.each([false,true])("postselects and confirms the final tolerance once (delete input=%s)",async delete_input=>{
+      const {f,peek,creation,tool,frame}=setupResult(()=>!delete_input);
+      tool.start(name,"","mm",chart,undefined,creation);
+      expect(f.getSession()?.exactTransformPostSelect?.()).toBe(true);
+      tool.pickGroup?.([hits[0]],"replace");
+      await tick();
+      const previous=frame();
+      expect(tool.text("7")).toBe(true);
+      expect(tool.text(`DeleteInput=${delete_input?"Yes":"No"}`)).toBe(true);
+      expect(f.getSession()?.options.DeleteInput).toBe(delete_input?"Yes":"No");
+      const accepted=tool.finish();await tick();
+      const command=peek.mock.lastCall![1];
+      expect(command.op).toEqual({...op,sources:["a"],tolerance:0.007,delete_input});
+      expect(command.layer).toBe(delete_input?undefined:layer);
+      expect(command.object_ids).toEqual(delete_input?undefined:[objectId]);
+      previous.rendered?.();
+      expect(f.execute).not.toHaveBeenCalled();
+      if(delete_input)frame().frameUnavailable?.();
+      else frame().rendered?.();
+      expect(await accepted).toBe(true);
+      expect(f.execute).toHaveBeenCalledOnce();
+      expect(f.execute).toHaveBeenCalledWith(f.ports.current(),command);
+    });
+  });
+
   it("DupBorder accepts a post-selected sheet in the active layer after its exact boundary draws",async()=>{
     const {f,peek,creation,tool,frame}=setupResult();
     const sheet={id:"sheet",kind:"body" as const,owns:()=>true};
