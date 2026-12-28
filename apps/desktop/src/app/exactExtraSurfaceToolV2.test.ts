@@ -2,10 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import { createExactExtraSurfaceToolV2, isExtraSurfaceCommandV2 } from "./exactExtraSurfaceToolV2";
 import { m2PreviewPlan } from "./m2PreviewV2";
 import { isM2EditV2 } from "./m2NamesV2";
-import type { M2ToolPorts } from "./m2ToolPortsV2";
+import type { M2Ghost, M2ToolPorts } from "./m2ToolPortsV2";
+import type { PreviewFrameV2 } from "./splitResultPreviewV2";
 import { createM2WorkbenchV2 } from "./m2WorkbenchV2";
 import type { EditHit } from "./orderedExactEditV2";
-import type { KernelDisplayPlacementV2 } from "./kernelReadProjectionV2";
+import type { KernelDisplayPlacementV2, KernelRenderCacheV2 } from "./kernelReadProjectionV2";
 
 const chart: KernelDisplayPlacementV2 = {
   origin: { x: 0, y: 0, z: 0 },
@@ -17,7 +18,7 @@ const chart: KernelDisplayPlacementV2 = {
 function makePorts(selected: EditHit[] = []) {
   const lease = { documentId: "doc-1", revision: 1 };
   let session: ReturnType<M2ToolPorts["session"]> = null;
-  const peek = vi.fn(async (_lease: Parameters<M2ToolPorts["peek"]>[0], _cmd: Parameters<M2ToolPorts["peek"]>[1]) => ({ lease, bodies: [], curves: [], points: [] }));
+  const peek = vi.fn(async (_lease: Parameters<M2ToolPorts["peek"]>[0], _cmd: Parameters<M2ToolPorts["peek"]>[1]):Promise<M2Ghost|undefined> => ({ lease, bodies: [], curves: [], points: [] }));
   const paint = vi.fn();
   const execute = vi.fn(async () => ({ kind: "published" }));
   const report = vi.fn();
@@ -37,7 +38,69 @@ function makePorts(selected: EditHit[] = []) {
   return { ports, peek, paint, execute, report, clear, getSession: () => session };
 }
 
+const dirBody:KernelRenderCacheV2 = {bodyId:"sheet",placement:chart,positions:[[0,0,0],[1,0,0],[0,1,0]],
+  normals:[[0,0,-1],[0,0,-1],[0,0,-1]],indices:[0,2,1],edges:[[0,0,0],[1,0,0]],triangleFaceIds:["source"],edgeSegmentIds:["edge"]};
+const dirHit={kind:"body",id:"sheet",owns:()=>true} as EditHit;
+const settleDir=async()=>{for(let i=0;i<15;i++)await Promise.resolve();};
+
 describe("exactExtraSurfaceToolV2", () => {
+  it("postselects Dir and commits once only after the confirmed native orientation has actually drawn",async()=>{
+    const {ports,peek,paint,execute,getSession}=makePorts();
+    peek.mockImplementation(async lease=>({lease,bodies:[dirBody],curves:[],points:[]}));
+    const tool=createExactExtraSurfaceToolV2(ports,()=>undefined);
+    tool.start("Dir","","m",chart);
+    expect(getSession()?.exactTransformPostSelect?.()).toBe(true);
+    expect(tool.pick(dirHit)).toBe(true);
+    const done=tool.finish();await settleDir();
+    const frame=paint.mock.lastCall?.[0] as M2Ghost&PreviewFrameV2;
+    expect(frame.bodies[0].indices).toEqual([0,2,1]);
+    expect(execute).not.toHaveBeenCalled();
+    frame.rendered?.();await done;
+    expect(execute).toHaveBeenCalledOnce();
+    expect(execute).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({
+      type:"extra_surface_op",op:{op:"flip_surface",targets:["sheet"]},
+    }));
+  });
+
+  it("makes the Dir Flip capsule the same one actual confirmation as Enter",async()=>{
+    const {ports,peek,paint,execute,getSession}=makePorts([dirHit]);
+    peek.mockImplementation(async lease=>({lease,bodies:[dirBody],curves:[],points:[]}));
+    const tool=createExactExtraSurfaceToolV2(ports,()=>undefined);
+    tool.start("Dir","","m",chart);
+    expect(getSession()?.options.Flip).toBe("Choose");
+    // CommandBar delivers this exact key through the live option capture.
+    getSession()!.exactCurveConstruction!.text("Flip");
+    await settleDir();
+    expect(execute).not.toHaveBeenCalled();
+    const first=paint.mock.lastCall?.[0] as M2Ghost&PreviewFrameV2;
+    first.rendered?.();await settleDir();
+    expect(execute).toHaveBeenCalledOnce();
+    expect(tool.active()).toBe(false);
+  });
+
+  it("keeps preselected Flip offscreen usable with one confirmation, and Escape retires a pending frame",async()=>{
+    const launch=()=>{
+      const f=makePorts([dirHit]);
+      f.peek.mockImplementation(async lease=>({lease,bodies:[dirBody],curves:[],points:[]}));
+      const tool=createExactExtraSurfaceToolV2(f.ports,()=>undefined);
+      tool.start("Flip","","m",chart);
+      return {...f,tool};
+    };
+    const f=launch();await settleDir();
+    const before=f.paint.mock.lastCall?.[0] as M2Ghost&PreviewFrameV2;
+    before.frameUnavailable?.();
+    const go=f.tool.finish();await settleDir();
+    const confirmed=f.paint.mock.lastCall?.[0] as M2Ghost&PreviewFrameV2;
+    expect(confirmed).not.toBe(before);
+    expect(f.execute).not.toHaveBeenCalled();
+    confirmed.frameUnavailable?.();await go;
+    expect(f.execute).toHaveBeenCalledOnce();
+    const g=launch();const stop=g.tool.finish();await settleDir();
+    const waiting=g.paint.mock.lastCall?.[0] as M2Ghost&PreviewFrameV2;
+    g.getSession()?.exactDocumentCancel?.();waiting.rendered?.();await stop;
+    expect(g.execute).not.toHaveBeenCalled();
+  });
+
   it("registers all 14 Wave 4B commands", () => {
     const all = [
       "NetworkSrf", "Patch", "BlendSrf", "FilletSrf", "Flip", "Dir", "UnrollSrf",
@@ -86,10 +149,9 @@ describe("exactExtraSurfaceToolV2", () => {
     const tool = createExactExtraSurfaceToolV2(ports, () => undefined);
     tool.start("Dir", "", "m", chart);
     tool.pick({ kind: "body", id: "srf1", owns: () => true } as never);
-    expect(getSession()?.options.Flip).toBe("Normal");
+    expect(getSession()?.options.Flip).toBe("Choose");
     expect(tool.text("flip")).toBe(true);
-    expect(getSession()?.options.Flip).toBe("Reversed");
-    await tool.finish();
+    await settleDir();
     expect(execute).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
