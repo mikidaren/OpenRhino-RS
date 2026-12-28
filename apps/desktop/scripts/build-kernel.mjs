@@ -1,10 +1,14 @@
 // Default desktop/web build of the locked Rust kernel. Never use an old loader.
 import { execFileSync } from "node:child_process";
 import {
-  mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync,
+  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync,
 } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { join } from "node:path";
+import { computeWasmFingerprint, readStamp, writeStamp } from "./wasmFingerprint.mjs";
+
+const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
+const stampPath = fileURLToPath(new URL("../.wasm-cache/kernel.stamp.json", import.meta.url));
 
 const crate = fileURLToPath(new URL("../../../crates/tomo-kernel-wasm/", import.meta.url));
 const out = fileURLToPath(new URL("../src/api/generated/", import.meta.url));
@@ -110,6 +114,54 @@ async function buildKernel() {
     ...(process.env.VITE_CANONICAL_HANDLES === "1" ? ["handles"] : []),
     ...(process.env.VITE_EXACT_STEP === "1" ? ["planar-step-proof"] : []),
   ];
+  const force = process.argv.includes("--force") || process.env.TOMO_FORCE_WASM_BUILD === "1";
+  const fingerprint = computeWasmFingerprint({
+    rootDir: repoRoot,
+    files: [
+      "Cargo.toml",
+      "crates/tomo-kernel-wasm/Cargo.toml",
+      "crates/tomo-kernel-wasm/Cargo.lock",
+      "crates/tomo-nurbs/Cargo.toml",
+      "crates/tomo-cad/Cargo.toml",
+      "crates/tomo-skp/Cargo.toml",
+      "crates/tomo-blueprint/Cargo.toml",
+      "crates/tomo-geom/Cargo.toml",
+      "crates/tomo-dxf-arc/Cargo.toml",
+      "crates/tomo-subd/Cargo.toml",
+      "apps/desktop/scripts/build-kernel.mjs",
+      "apps/desktop/scripts/wasmFingerprint.mjs",
+    ],
+    dirs: [
+      "crates/tomo-kernel-wasm/src",
+      "crates/tomo-kernel-wasm/tests/fixtures",
+      "crates/tomo-nurbs/src",
+      "crates/tomo-cad/src",
+      "crates/tomo-skp/src",
+      "crates/tomo-blueprint/src",
+      "crates/tomo-geom/src",
+      "crates/tomo-dxf-arc/src",
+      "crates/tomo-subd/src",
+    ],
+    extra: { bindgenVersion, features, target },
+  });
+  if (!force && files.every(file => existsSync(join(out, file))) &&
+      readStamp(stampPath)?.sha256 === fingerprint.sha256) {
+    try {
+      const glue = await generatedKernel(out, readFileSync(join(out, files[1])));
+      if (typeof glue.prism_command !== "function") throw Error("Missing prism_command export");
+      const reply = JSON.parse(glue.body_command(JSON.stringify({
+        protocolVersion: 1, unit: "m", op: "createBox", shellId: "build-probe", dims: [1, 2, 3],
+      })));
+      if (reply.ok !== true || reply.body?.format !== "tomo.brep/1" ||
+          reply.body.shell?.id !== "build-probe" || reply.localTopology?.volume !== 6) {
+        throw Error("Cached Rust kernel did not pass its exact createBox probe");
+      }
+      console.log("Reusing verified Rust kernel WASM (inputs unchanged; pass --force to rebuild)");
+      return;
+    } catch (error) {
+      console.warn("Cached Rust kernel verification failed; rebuilding:", error.message);
+    }
+  }
   mkdirSync(out, { recursive: true });
   for (const file of files) rmSync(join(out, file), { force: true });
   rmSync(wasm, { force: true });
@@ -137,8 +189,10 @@ async function buildKernel() {
       throw Error("Generated Rust kernel did not pass its exact createBox probe");
     }
     for (const file of files) renameSync(join(stage, file), join(out, file));
+    writeStamp(stampPath, { sha256: fingerprint.sha256, fileCount: fingerprint.fileCount });
     console.log("Compiled and verified Rust kernel WASM");
   } catch (error) {
+    rmSync(stampPath, { force: true });
     for (const file of files) rmSync(join(out, file), { force: true });
     throw error;
   } finally {
