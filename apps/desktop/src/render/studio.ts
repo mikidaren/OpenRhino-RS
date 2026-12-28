@@ -1,3 +1,5 @@
+import { liveDetailGains, liveDetailMaps } from "../materials/liveDetail";
+import { watchFinishDetail } from "../materials/detailSettings";
 import { coefficients, neutral, type Atmosphere } from "./atmosphere";
 import * as T from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -7,6 +9,8 @@ import { cropped } from "./frame";
 import { Surfaces, type Source } from "./scene";
 
 interface GPU {
+  finish_maps(pixels: Uint8Array): void;
+  finish_gains(gains: Uint8Array): void;
   grade(values: Float32Array): void;
   upload(vertices: Float32Array, solid: number, tiles: Float32Array): void;
   environment(w: number, h: number, data: Uint8Array, atlas: Uint8Array): void;
@@ -20,7 +24,7 @@ interface Module {
 let loading: Promise<Module> | undefined;
 export async function start(canvas: HTMLCanvasElement) {
   const url = import.meta.env.BASE_URL + "tomo-render/tomo_render.js";
-  const mod = await (loading ??= import(/* @vite-ignore */ url).then(async (m: Module) => {
+  const moduleReady = (loading ??= import(/* @vite-ignore */ url).then(async (m: Module) => {
     await m.default();
     return m;
   }));
@@ -34,8 +38,12 @@ export async function start(canvas: HTMLCanvasElement) {
       } | null>;
     };
   };
-  const adapter = await web.gpu?.requestAdapter({ powerPreference: "high-performance" });
-  return mod.open(canvas, !!adapter && !(adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter));
+  const [mod, adapter, maps] = await Promise.all([
+    moduleReady, web.gpu?.requestAdapter({ powerPreference: "high-performance" }), liveDetailMaps(),
+  ]);
+  const gpu = await mod.open(canvas, !!adapter && !(adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter));
+  gpu.finish_maps(maps);
+  return gpu;
 }
 export type CameraSource = (preset?: PaneState["preset"]) => PaneState | undefined;
 export type Shot = {
@@ -162,6 +170,7 @@ export class Studio {
     this.gpu.grade(this.grading);
     this.dirty = true;
   }
+  private readonly stopDetail: () => void;
   constructor(
     readonly canvas: HTMLCanvasElement,
     readonly gpu: GPU,
@@ -170,6 +179,12 @@ export class Studio {
     public atlas: Uint8Array,
   ) {
     this.gpu.grade(this.grading);
+    const syncDetail = () => {
+      this.gpu.finish_gains(liveDetailGains());
+      this.dirty = true;
+    };
+    syncDetail();
+    this.stopDetail = watchFinishDetail(syncDetail);
     this.camera.up.copy(z);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.addEventListener("start", () => (this.transition = undefined));
@@ -432,6 +447,7 @@ export class Studio {
     cancelAnimationFrame(this.raf);
     this.controls.dispose();
     this.scene.dispose();
+    this.stopDetail();
     this.gpu.free();
   }
 }

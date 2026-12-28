@@ -1,3 +1,4 @@
+mod detail;
 use super::field::{self, SIDE};
 use wasm_bindgen::prelude::*;
 use wgpu::{util::DeviceExt, *};
@@ -10,6 +11,7 @@ pub struct Renderer {
     queue: Queue,
     frame: Buffer,
     atmosphere: Buffer,
+    detail: detail::Detail,
     view: Vec<BindGroup>,
     images: Vec<BindGroup>,
     field: Texture,
@@ -259,6 +261,7 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, webgpu: bool) -> Result<Re
         mapped_at_creation: false,
     });
     let mut r = Renderer {
+        detail: detail::Detail::new(&device, &queue, [&opaque, &glass], &[]),
         atmosphere,
         field,
         light_matrix: None,
@@ -298,6 +301,12 @@ fn clear(view: &TextureView) -> Option<RenderPassDepthStencilAttachment<'_>> {
 }
 #[wasm_bindgen]
 impl Renderer {
+    pub fn finish_maps(&mut self, pixels: &[u8]) {
+        self.detail = detail::Detail::new(&self.device, &self.queue, [&self.opaque, &self.glass], pixels);
+    }
+    pub fn finish_gains(&self, gains: &[u8]) {
+        self.detail.update(&self.queue, gains);
+    }
     pub fn grade(&self, settings: &[f32]) {
         self.queue
             .write_buffer(&self.atmosphere, 0, bytemuck::cast_slice(settings));
@@ -335,9 +344,7 @@ impl Renderer {
             size: Extent3d {
                 width: side,
                 height: side,
-                // The GL backend selects TEXTURE_2D for a single layer.
-                // Keep a 2D array binding even for one finish.
-                depth_or_array_layers: layers.max(2),
+                depth_or_array_layers: crate::finish_capacity(layers),
             },
             mip_level_count: 1,
             sample_count: 1,
@@ -556,6 +563,9 @@ impl Renderer {
                 pass.set_pipeline(pipe);
                 pass.set_bind_group(0, &self.view[i], &[]);
                 pass.set_bind_group(1, &self.images[i], &[]);
+                if i > 0 {
+                    pass.set_bind_group(2, &self.detail.groups[i - 1], &[]);
+                }
                 if let Some(mesh) = &self.mesh {
                     if i > 0 {
                         pass.set_vertex_buffer(0, mesh.slice(..));

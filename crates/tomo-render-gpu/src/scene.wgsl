@@ -12,6 +12,9 @@ struct Scene {
 struct Atmosphere { balanceSun: vec4f, gradeFog: vec4f }
 @group(1) @binding(6) var<uniform> air: Atmosphere;
 @group(1) @binding(7) var finishSampler: sampler;
+@group(2) @binding(0) var detailMaps: texture_2d_array<f32>;
+@group(2) @binding(1) var detailSampler: sampler;
+@group(2) @binding(2) var detailGains: texture_2d<u32>;
 struct Vertex {
     @builtin(position) clip: vec4f,
     @location(0) pos: vec3f,
@@ -84,7 +87,29 @@ fn localReflection(p:vec3f,n:vec3f,r:vec3f,sky:vec3f)->vec3f {
     return vec4f(mix(surface.rgb,film(vec3f(0.68,0.74,0.82)),haze),surface.a);
 }
 fn illuminate(v:Vertex,front:bool)->vec4f {
-    let n=normalize(select(-v.normal,v.normal,front));
+    var n=normalize(select(-v.normal,v.normal,front));
+    let clay=scene.presentation.x>0.5 && v.base.a>=0.999;
+    var surfaceRoughness=v.finish.y;
+    let dx=dpdx(v.pos);
+    let dy=dpdy(v.pos);
+    let du=dpdx(v.uv);
+    let dv=dpdy(v.uv);
+    if !clay && v.base.a>=0.999 && v.layer>0.0 && v.layer<=f32(textureDimensions(detailGains).x) {
+        let slot=i32(v.layer)-1;
+        let gain=vec3f(textureLoad(detailGains,vec2i(slot,0),0).xyz)*0.01;
+        if gain.x>0.0 || gain.y>0.0 {
+            let data=textureSampleLevel(detailMaps,detailSampler,v.uv*vec2f(1,-1),slot,0.0).rgb;
+            surfaceRoughness+=gain.y*(data.z-gain.z);
+            let orientation=sign(du.x*dv.y-du.y*dv.x);
+            if gain.x>0.0 && orientation!=0.0 {
+                let tangent=orientation*normalize(dx*dv.y-dy*du.y);
+                let bitangent=orientation*normalize(dy*du.x-dx*dv.x);
+                let slope=data.xy*2.0-1.0;
+                let rise=sqrt(max(0.0,1.0-dot(slope,slope)));
+                n=normalize(n*rise+gain.x*(tangent*slope.x+bitangent*slope.y));
+            }
+        }
+    }
     let l=scene.sun.xyz;
     let view=normalize(scene.eye.xyz-v.pos);
     let h=normalize(l+view);
@@ -99,12 +124,11 @@ fn illuminate(v:Vertex,front:bool)->vec4f {
     let sunlight=air.balanceSun.w*mix(vec3f(1.48,0.73,0.34),vec3f(1.32,1.25,1.16),daylight);
     let direct=sunlight*nl*visibility;
     var base=v.base.rgb;
-    let clay=scene.presentation.x>0.5 && v.base.a>=0.999;
     if clay {base=vec3f(0.76);} else if v.layer>0.0 {
         base*=textureSampleLevel(finishes,finishSampler,v.uv*vec2f(1,-1),i32(v.layer)-1,0.0).rgb;
     }
     let metal=select(v.finish.x,0.0,clay);
-    let rough=select(clamp(v.finish.y,0.09,1.0),0.84,clay);
+    let rough=select(clamp(surfaceRoughness,0.09,1.0),0.84,clay);
     let f0=mix(vec3f(0.04),base,metal);
     let fresnel=f0+(1-f0)*pow(1-nv,5.0);
     let a2=pow(rough,4.0);
