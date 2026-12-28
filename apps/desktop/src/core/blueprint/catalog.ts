@@ -840,7 +840,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "nurbs.loft", "NURBS Loft", "Solid", true,
-      "Web mesh only, no B-Rep. Default: ruled. polyline4_v1: linear U, smooth cubic V through four aligned horizontal convex closed polylines (translation and uniform scale only, up to 2:1). Samples override steps. For 129–144 corners set U to the corner count and V to 24.",
+      "Native loft: exact open B-Rep and preview. chord_length uses chord-length stations for compatible translated open sections; default is uniform. polyline4_v1: linear U, smooth cubic V through four aligned horizontal convex closed polylines (translation and uniform scale only, up to 2:1). Samples override steps. For 129–144 corners set U to the corner count and V to 24.",
       [
         inp("curves", "CurveList", { kind: "CurveList", value: [] }),
         inp("u_steps", "Int", iv(24)),
@@ -848,6 +848,7 @@ export function buildCatalog(): NodeSpec[] {
         inp("u_samples", "Int", iv(28)),
         inp("v_samples", "Int", iv(20)),
         inp("polyline4_v1", "Bool", bv(false)),
+        inp("chord_length", "Bool", bv(false)),
       ],
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
