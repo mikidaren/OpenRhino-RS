@@ -1073,6 +1073,9 @@ fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
                 let mut row=json!({
                     "kind":"body", "status":"ready", "placement":d.placement,
                 "rimQuadrants":tomo_nurbs::brep::v2::circular_wall::CircularWall::read(body).map(|wall|{
+                    let r=wall.radius();
+                    wall.bounds().into_iter().flat_map(|p|[[r,0.,p.z],[0.,r,p.z],[-r,0.,p.z],[0.,-r,p.z]]).collect::<Vec<_>>()
+                }),
                 "insertFaceIds":body.planar_insert_faces(),
                 "panelFaceIds":body.cylindrical_panels(),
                     "planarSheet":tomo_nurbs::brep::v2::session::supports_planar_sheet_extrusion(body),
