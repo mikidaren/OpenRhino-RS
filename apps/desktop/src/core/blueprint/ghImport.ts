@@ -39,6 +39,7 @@ const GH_CURVE_PREVIEW_KIND = "output.curve_preview";
 const GH_LINE_PARAMETER_GUID = "8529dbdf-9b6f-42e9-8e1f-c7a2bde56a70";
 const GH_RELAY_GUID = "b6236720-8d88-4289-93c3-ac4c99f9b97b";
 const GH_SLIDER_GUID = "57da07bd-ecab-415d-9d86-af36d7073abc";
+const GH_NUMBER_PARAM_GUID = "3e8ca6be-fda8-4aaf-b5c0-3c54c8bb7312";
 const GH_PANEL_GUID = "59e0b89a-e487-49f8-bab8-b5bab16be14c";
 const GH_UNIT_Z_GUID = "9103c240-a6a9-4223-9b42-dbd19bf38e2b";
 const GH_SPHERE_GUID = "dabc854d-f50e-408a-b001-d043c7de151d";
@@ -1214,6 +1215,11 @@ function chooseKind(
   const component = obj.componentGuid.toLowerCase();
   if (component === GH_UNIT_Z_GUID) return { kind: "math.make_vec3", mapped: true };
   if (component === GH_PANEL_GUID) return { kind: GH_UNMAPPED_KIND, mapped: false };
+  if (component === GH_NUMBER_PARAM_GUID) return {
+    kind: GH_UNMAPPED_KIND,
+    mapped: false,
+    reason: "The original Number values and wires were kept. Native Number parameter evaluation is not yet supported",
+  };
   const nick = obj.nickName.trim();
   if (nick && GH_NICKNAME_MAP[nick]) return { kind: GH_NICKNAME_MAP[nick], mapped: true };
   const typeLast = lastTypeSegment(obj.typeName);
@@ -2480,6 +2486,7 @@ function buildGraphFromRoot(
       if (outputs.length !== 1 && !(outputs.length === 0 &&
           obj.componentGuid.toLowerCase() === GH_SLIDER_GUID)) return false;
       if (owner && outputs[0] !== owner.param) return false;
+      if (obj.componentGuid.toLowerCase() === GH_NUMBER_PARAM_GUID) return outputs.length === 1;
       const { kind, mapped } = chooseKind(obj);
       return mapped && specByKind.get(kind)?.outputs.filter(pin => pin.pin_type !== "Exec").length === 1;
     });
@@ -2573,7 +2580,18 @@ function buildGraphFromRoot(
     const multiFactor = !!factorTree && ghDataHasMultipleValues(factorTree);
     const unsupportedFactor = unitZ && !hasLiveInput(obj, nativeUnitZInput) &&
       (multiFactor || ((factorTree || factorRaw !== undefined) && z === undefined));
-    const refusal = multiBase && !liveBase
+    const transformPorts = TRANSFORM_TARGET_PINS[selected.kind];
+    const unmappedNumberInput = transformPorts && (incoming.get(obj) ?? []).some(wire => {
+      const source = wire.sourceGuid.toLowerCase();
+      const producer = paramOwnerByGuid.get(source)?.obj ?? objectByGuid.get(source);
+      if (producer?.componentGuid.toLowerCase() !== GH_NUMBER_PARAM_GUID) return false;
+      const param = wire.targetParam ?? paramOwnerByGuid.get(wire.targetGuid.toLowerCase())?.param ??
+        (wire.targetIndex === undefined ? undefined : pinListsFor(obj).inputs[wire.targetIndex]);
+      return param && [normKey(param.name), normKey(param.nickName)].some(name => transformPorts[name] === null);
+    });
+    const refusal = unmappedNumberInput
+      ? "The connected Number input has no native transform port. The original connection was kept"
+      : multiBase && !liveBase
       ? "Multiple Grasshopper Sphere Base values are not yet supported for exact preview or Bake. Original branches were kept; no single sphere was substituted"
       : unsupportedFactor
         ? "Grasshopper Unit Z requires one numeric Factor for exact evaluation. The authored values were kept"
@@ -2606,6 +2624,15 @@ function buildGraphFromRoot(
     if (factorTree && (multiFactor || z === undefined)) {
       delete params.factor;
       params.gh_factor_persistent = sv(JSON.stringify(factorTree));
+    }
+    if (component === GH_NUMBER_PARAM_GUID) {
+      const original = ghPersistentData(obj.element);
+      if (original) {
+        // Generic unmapped summaries only capture the first "number".
+        // Preserve the complete ordered GH tree, including empty branches.
+        delete params.number;
+        params.gh_number_persistent = sv(JSON.stringify(original));
+      }
     }
     if (component === GH_PANEL_GUID) {
       // A Panel is authored text, even if it looks numeric. Keep exact text
@@ -2677,6 +2704,11 @@ function buildGraphFromRoot(
         const pinId = uniquePinId(p.name || p.nickName, usedIn, `in_${i}`);
         inputs.set(pinId, pinId);
       });
+      // Standalone GH Number stores no separate input parameter. An
+      // archive-level Wire can supply its source instead of a Source item.
+      if (component === GH_NUMBER_PARAM_GUID && inputs.size === 0 && incoming.has(obj)) {
+        inputs.set("number", "number");
+      }
       lists.outputs.forEach((p, i) => {
         const pinId = uniquePinId(p.name || p.nickName, usedOut, `out_${i}`);
         outputs.set(pinId, pinId);
@@ -2879,7 +2911,9 @@ function buildGraphFromRoot(
     const toSpec = specByKind.get(kindByNodeId.get(targetNodeId) ?? "");
     const fromType = fromSpec?.outputs.find((p) => p.id === fromPin)?.pin_type;
     const toType = toSpec?.inputs.find((p) => p.id === toPin)?.pin_type;
-    if (toSpec?.kind === "list.range" && toPin === "count" && fromType !== "Int" && fromType !== "Float") {
+    const preservedNumberSource = sourceObj?.componentGuid.toLowerCase() === GH_NUMBER_PARAM_GUID;
+    if (toSpec?.kind === "list.range" && toPin === "count" && fromType !== "Int" && fromType !== "Float" &&
+        !preservedNumberSource) {
       warnings.push(`Skipped Grasshopper Range Steps wire on '${targetNodeId}': expected a single numeric source.`);
       continue;
     }
