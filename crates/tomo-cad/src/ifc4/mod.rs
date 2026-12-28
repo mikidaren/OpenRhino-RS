@@ -6,7 +6,11 @@ mod geometry;
 mod import;
 mod import_geometry;
 mod import_legacy;
+mod logical_exchange;
 mod native_source;
+pub use logical_exchange::{
+    compose_factorized_logical_exchange, Ifc4FactorManifest, Ifc4LogicalProduct,
+};
 mod read_spf;
 pub mod workbench;
 pub use import::{
