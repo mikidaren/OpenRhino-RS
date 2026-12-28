@@ -1,5 +1,15 @@
 # 更新日志
 
+## 0.3.5 · 2026-12-28
+
+- **Rhino 9 精确建模全量推进（Waves 1–4B，69 项精确命令 + `SetPt` + `Precision Guard`：`#1088` `#1090` `#1094` `#1096` `#1099` `#1105` `#1106` `#1080` `#1087` `#1089` `#1103` `#1107`）**：新增 22 项曲线/圆锥/椭圆/多边形变体、17 项精确曲线与边缘工具（含保留凹角的 2D `CurveBoolean`、`BlendCrv`、`ArcBlend`、`DupEdge`/`DupBorder`）、14 项带完整 4 边拓扑与线框的精确曲面命令（`NetworkSrf`/`Patch`/`BlendSrf`/`FilletSrf`/`PlaneThroughPt` PCA/`SrfPtGrid`/`UnrollSrf`/`Flip`/`Dir`/`CreateSolid` 等）、9 项纯 Rust 实体基本体与三封口 `Pipe`、6 项面编辑（`Inset`/`ExtractSrf`/`MoveFace`/`RotateFace`/`OffsetSrf`/`ExtrudeSrf`）、`SetPt` 控制点坐标设置与可开关 `Precision Guard` 防微偏斜。
+- **SketchUp 交互模式对齐（Waves 1–4：`#1093` `#1098` `#1100` `#1104`）**：恢复精确内核命令对齐与快捷键、方向键轴锁、等轴测推拉与重复推拉、Move+Copy 切换与 `*N`/`/N` 复制阵列、VCB 单位/边数/角度解析、Pie 菜单与 `K` X-Ray 透视切换。
+- **TOMO Material & Render 建筑饰面深化（`#1063` `#1064` `#1065` `#1074` `#1079` `#1081` `#1082` `#1097` `#1102` `#1110` `#1114` `#1115` `#1116` `#1118`）**：以共享饰面层替代 12-tile 固定图集，上线本机贴图库与 `TSA1` 去重、建筑表面两点定位缩放/校尺刷面/旋转镜像、内置法线与粗糙度贴图并在实时 WebGL 与光追静帧双端采样，工程完整保存与恢复饰面法线/粗糙度强度；优化批量导出色调/降噪与太阳阴影贴合。
+- **Make2D 消隐出图、工程算量与工业多对象交换（`#1075` `#1076` `#1078` `#1083` `#1084` `#1085` `#1086` `#1091` `#1092` `#1095`）**：完成原生 Make2D HLR 消隐出图与工作台算量报表（`Takeoff`/`BOQ`/`MassProps`）；升级多对象工业格式交换、大装配与大 DWG 源接入、底图导航与原生图纸裁剪绑定可编辑楼层底图。
+- **Blueprint 原生 Grasshopper 解码与批预览（`#1109` `#1113` `#1120` `#1121` `#1122` `#1123`）**：支持原生 `.gh` 几何记录解码、Loft 截面原生曲面导入、Relay/Sphere 端口解析、全输出原生批预览与 ORBP 独立标注存盘恢复。
+- **密集 CAD 性能、视口治理与 CI 提速（`#1077` `#1101` `#1108` `#1119`）**：Pack 1 加速高密度 CAD 导航与精确拾取；提取视口帧生命周期与固定架构基准；移除子物件操作轴重叠箭头；并行化 Windows CI 与缓存 WASM 产物。
+- **文档、Wiki 与项目路线图**：上线 10 页 [GitHub Wiki](https://github.com/mikidaren/OpenRhino-RS/wiki) 与公开 [GitHub Projects Roadmap](https://github.com/users/mikidaren/projects/3)。
+
 ## 0.3.4 · 2026-12-27
 
 - **嵌入式 TOMOAI 桌面侧边栏与 DWG/DXF/PDF 证据驱动建模（`#1032` `#1035` `#1036` `#1049` `#1052`–`#1059`）**：在 Rhino 与 SketchUp 桌面侧边栏嵌入 [`mikidaren/TOMOAI`](https://github.com/mikidaren/TOMOAI) Rust 核心，支持 Quick 单 Agent 与 Professional 建模+评审双 Agent、PDF/DWG/DXF 原生参考证据溯源、渐进楼层审查与可调进度展示；所有 AI 修改提案走幽灵预览 → 显式 Apply → 单步原生 Undo/Redo，取消或失败零写入。
