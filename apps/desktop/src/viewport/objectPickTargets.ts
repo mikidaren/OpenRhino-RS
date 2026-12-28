@@ -1,4 +1,5 @@
-import type { Object3D } from "three";
+import type { Object3D, Raycaster } from "three";
+import { indexedCurveCandidates } from "./curvePickSpatialIndex";
 
 /** Keep record order for coincident hits. Only a mixed SubD/ordinary mask
  * needs per-record classification (which looks up and folds the name). */
@@ -20,7 +21,8 @@ export function meshPickTargets(
 }
 
 export function curvePickTargets(
-  curves: readonly Object3D[], locked: ReadonlySet<string>, enabled: boolean,
+  curves: readonly Object3D[], locked: ReadonlySet<string>, enabled: boolean, ray?: Raycaster,
 ): Object3D[] {
-  return enabled ? curves.filter(obj => obj.visible && !locked.has(obj.userData.curveId)) : [];
+  if (!enabled) return [];
+  return (ray ? indexedCurveCandidates(curves, ray) : curves).filter(obj => obj.visible && !locked.has(obj.userData.curveId));
 }

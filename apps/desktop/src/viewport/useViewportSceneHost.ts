@@ -20,6 +20,7 @@ import { createGumballFirstPaintGate } from "./gumballFirstPaint";
 import type { mountViewportGumball } from "./viewportGumballController";
 import type { createQuadFrameGate } from "./quadFrameGate";
 import type { useViewportCameraRig } from "./useViewportCameraRig";
+import { perspectiveCadBatch } from "./perspectiveCadCurveBatch";
 import { disposeObject } from "./constants";
 
 export const CAD_DISPLAY_PILOT = import.meta.env.VITE_TOMO3D_CAD_DISPLAY_PILOT === "1";
@@ -300,6 +301,7 @@ export function mountViewportSceneHost(resources: ViewportSceneResources,
     gumballRef.current = null;
     clearDisplayCaches();
     if(CAD_DISPLAY_PILOT&&pilotSlot){releaseCadPilotSlot(pilotSlot);cadPilotByRenderer?.delete(renderer);}
+    perspectiveCadBatch(model).revoke();
     disposeObject(model);
     disposeObject(previewGroup);
     disposeObject(smartTrackGroup);

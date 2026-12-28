@@ -59,3 +59,24 @@ it("reads native nested groups and rejects membership cycles",()=>{
  cycle.groups.push({id:"parent",name:"Parent",members:["group"]});
  expect(read(cycle)).toEqual(bad);
 });
+
+it("accepts every object in a full reviewed native DXF batch plus its layer",()=>{
+ const g=graph();
+ const objects=Array.from({length:4096},(_,i)=>({id:`cad-object-${i}`,name:`Line ${i}`,owner:{kind:"model"},mode:"normal",layer:"layer",material:null,material_source:"layer",entityId:`cad-entity-${i}`}));
+ const got=read({...g,groups:[],definitions:[],instances:[],definitionViews:[],objects});
+ expect(got?.status).toBe("ready");
+ if(got?.status!=="ready")return;
+ expect(got.objects.map(o=>o.entityId)).toEqual(objects.map(o=>o.entityId));
+ expect(got.layers[0]?.name).toBe("Main");
+});
+
+it("keeps all native views of a definition with 300 distinct members",()=>{
+ const g=graph();
+ const objects=Array.from({length:300},(_,i)=>({...g.objects[0]!,id:`member-${i}`,entityId:`curve-${i}`}));
+ const definitionViews=objects.map(({id,entityId})=>({objectId:id,definitionId:"def",view:{entityId,display:{status:"ready",positions:[[0,0,0],[1,0,0]]}}}));
+ const got=read({...g,objects,definitionViews,definitions:[{...g.definitions[0]!,members:objects.map(o=>o.id)}]});
+ expect(got?.status).toBe("ready");
+ if(got?.status!=="ready")return;
+ expect(got.definitionViews.map(v=>v.objectId)).toEqual(objects.map(o=>o.id));
+ expect(got.instances[0]?.definition).toBe("def");
+});

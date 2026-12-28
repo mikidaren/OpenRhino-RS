@@ -143,7 +143,7 @@ export function contextHitAt(
   // Visible locked or filtered objects must occlude, not disappear from, this pick.
   const empty = new Set<string>();
   const meshes = meshPickTargets(host.records, empty, true, true, host.passesMeshSelectionFilter);
-  const curves = curvePickTargets(host.pickCurves, empty, true);
+  const curves = curvePickTargets(host.pickCurves, empty, true, ray);
   return frontContextHit(
     ray.intersectObjects(meshes, false),
     ray.intersectObjects(curves, false),
@@ -191,7 +191,7 @@ export function pickMeshAndCurveAt(
   let curveDistance = Infinity;
   let curvePoint: THREE.Vector3 | undefined;
   const curves = curvePickTargets(
-    host.pickCurves, lockedCurves, host.passesSelectionFilter("curve", filter),
+    host.pickCurves, lockedCurves, host.passesSelectionFilter("curve", filter), ray,
   );
   if (curves.length > 0) {
     const hits = ray.intersectObjects(curves, false)
