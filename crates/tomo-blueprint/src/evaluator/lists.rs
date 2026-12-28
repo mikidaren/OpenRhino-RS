@@ -105,6 +105,11 @@ impl<'a> Evaluator<'a> {
                 let values: Vec<f64> = (0..count).map(|i| start + step * i as f64).collect();
                 vec![("values".to_string(), PinValue::FloatList(values))]
             }
+            "list.reverse_float" => {
+                let mut values = self.in_float_list(node, "values");
+                values.reverse();
+                vec![("values".to_string(), PinValue::FloatList(values))]
+            }
             "list.length" => {
                 let count = match self.resolve_input(node, "values") {
                     PinValue::FloatList(values) => values.len(),
@@ -995,6 +1000,27 @@ mod tests {
         let ast = parse_expression(expr).expect("expression should parse");
         let (output, _) = evaluate_expression_list(&ast, values);
         output
+    }
+
+    #[test]
+    fn reverse_number_list_preserves_every_ordinal_and_the_empty_branch() {
+        for (authored, expected) in [
+            (vec![0., 10., 20., 30., 40., 50.], vec![50., 40., 30., 20., 10., 0.]),
+            (vec![4., -3., 4., 1.25], vec![1.25, 4., -3., 4.]),
+            (vec![3.], vec![3.]),
+            (vec![], vec![]),
+        ] {
+            let graph = graph(
+                "Reverse Number List",
+                vec![
+                    node("input", "input.float_list", vec![("values", PinValue::FloatList(authored.clone()))]),
+                    node("reverse", "list.reverse_float", vec![]),
+                ],
+                vec![wire("list", "input", "values", "reverse", "values")],
+            );
+            assert_eq!(float_list_output(&graph, "reverse", "values"), expected);
+            assert_eq!(float_list_output(&graph, "input", "values"), authored);
+        }
     }
 
     #[test]
