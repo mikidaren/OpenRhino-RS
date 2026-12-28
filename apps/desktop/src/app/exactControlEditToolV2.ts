@@ -7,7 +7,7 @@ import type {ExactPointPickV2} from "../viewport/exactPointResidentsV2";
 import type {NativeControlLatticeV2} from "./kernelControlLatticeV2";
 import type {NativeControlEditCommandV2,NativeControlActionV2,NativeControlTargetV2,NativeControlEditV2} from "./controlEditCommandV2";
 import type {M2Ghost} from "./m2ToolPortsV2";
-import {paintPreviewFrameV2,waitForPreviewDrawV2,type PreviewFrameV2} from "./splitResultPreviewV2";
+import {paintPreviewFrameV2,type PreviewFrameV2} from "./splitResultPreviewV2";
 import {applySetPtOptionTextV2,setPtOptionPillsV2,sharedSetPtMemoryV2,type SetPtOptionsV2} from "./exactSetPtToolV2";
 
 const names=new Set(["PointsOn","PointsOff","EditPtOn","InsertControlPoint","RemoveControlPoint","CageEdit"]);
@@ -89,7 +89,7 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
   let painted:{command:Command;frame:NonNullable<ReturnType<typeof paintPreviewFrameV2>>}|undefined;
   let staged:Command|undefined,transform:"move"|"rotate"|"scale"|undefined,axis:Vec=[0,0,1];
   let setPt:(SetPtOptionsV2&{wholePoints:readonly ExactPointPickV2[];hover?:Vec})|undefined,readChart=()=>world;
-  let readWholePoints:ReadWholePoints=noWholePoints;
+  let readWholePoints:ReadWholePoints=noWholePoints,readRotationAxis=()=>axis;
   let resume:{view:KernelReadProjectionV2;signature:string;keys:Set<string>}|undefined;
   let seed:Set<string>|undefined,session:InteractiveSessionState|undefined;
   let parameterValue=.5,indexValue=0,angleValue=0,scaleValue=1;
@@ -207,16 +207,13 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
         if(!current()||token!==serial)return;
         frame=paint(command,ghost);
       }else if(frame.status==="unavailable")frame=paint(command,frame.ghost);
-      if(isSetPt(command)){
-        if(frame?.status==="pending")await frame.done;
-        if(frame?.status==="retired"||!current()||token!==serial)return;
-      }else{
-        if(!frame){p.report("info","The control edit cannot be previewed. Adjust the point and retry.");return;}
-        const visible=await waitForPreviewDrawV2(frame,()=>{
-          if(current()&&token===serial)p.report("info","Bring the control edit preview into view or press Esc.");
-        });
-        if(!visible||!current()||token!==serial)return;
+      if(!frame&&!isSetPt(command)){
+        p.report("info","The control edit cannot be previewed. Adjust the point and retry.");return;
       }
+      // Keep a certified native preview and let the real viewport take its
+      // first draw opportunity. A result outside the view does not need a pan.
+      if(frame?.status==="pending")await frame.done;
+      if(frame?.status==="retired"||!current()||token!==serial)return;
       const oldKeys=new Set(selected),oldSignature=selectionKey;
       const result=await p.execute(lease,command);
       if(accepted&&(result.kind==="published"||result.kind==="committed"||result.kind==="unchanged"))memory.accept(accepted);
@@ -375,10 +372,11 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
       const center=[0,1,2].map(i=>pts.reduce((s,p)=>s+p[i],0)/pts.length) as [number,number,number];
       if(transform==="rotate")angleValue=n;else scaleValue=n;
       const a=n*Math.PI/180,c=Math.cos(a),h=Math.sin(a);
+      const rotationAxis=transform==="rotate"?readRotationAxis():axis;
       const cmd=commandForTransform(selected,point=>{
         const v=minus(point,center);if(transform==="scale")return plus(center,[v[0]*n,v[1]*n,v[2]*n]);
-        const [x,y,z]=axis,dot=x*v[0]+y*v[1]+z*v[2],cross=[y*v[2]-z*v[1],z*v[0]-x*v[2],x*v[1]-y*v[0]];
-        return plus(center,[0,1,2].map(i=>v[i]*c+cross[i]*h+axis[i]*dot*(1-c)) as [number,number,number]);
+        const [x,y,z]=rotationAxis,dot=x*v[0]+y*v[1]+z*v[2],cross=[y*v[2]-z*v[1],z*v[0]-x*v[2],x*v[1]-y*v[0]];
+        return plus(center,[0,1,2].map(i=>v[i]*c+cross[i]*h+rotationAxis[i]*dot*(1-c)) as [number,number,number]);
       });if(cmd)preview(cmd);transform=undefined;showOptions();return true;
     }
     const entry=entries.find(e=>selected.has(e.grip.key));
@@ -391,13 +389,15 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
     if(action&&selected.size){p.report("info","Enter control-point target coordinates, rotation in degrees, or a scale factor.");return true;}
     return false;
   }
-  function start(name:string,raw:string,unit:MeasurementUnit,normal?:{x:number;y:number;z:number},readConstructionPlane=()=>world,
+  function start(name:string,raw:string,unit:MeasurementUnit,normal?:{x:number;y:number;z:number},readConstructionPlane?:()=>KernelDisplayPlacementV2,
     readPointSelection:ReadWholePoints=noWholePoints){
     if(!isExactControlCommandV2(name))return false;
     if(name==="PointsOff"){cancel(false);return true;}
     const previous=name==="InsertControlPoint"||name==="RemoveControlPoint"?new Set(selected):undefined;
     cancel(false);seed=previous;mode=name==="PointsOn"?"pole":name==="EditPtOn"?"edit":name==="InsertControlPoint"?"insert":name==="RemoveControlPoint"?"remove":"cage";
-    readChart=readConstructionPlane;readWholePoints=readPointSelection;units=unit;const mag=normal?Math.hypot(normal.x,normal.y,normal.z):0;axis=normal&&mag?[normal.x/mag,normal.y/mag,normal.z/mag]:[0,0,1];view=undefined;selectionKey="";direction=directionOption(raw)??"u";counts=[2,2,2];parameterValue=Number(option(raw,"Parameter")??.5);indexValue=Number(option(raw,"Index")??0);angleValue=0;scaleValue=1;initialArgs=raw.trim();refresh();
+    readChart=readConstructionPlane??(()=>world);
+    readRotationAxis=readConstructionPlane?()=>{const {x,y,z}=readConstructionPlane().normal;return [x,y,z];}:()=>axis;
+    readWholePoints=readPointSelection;units=unit;const mag=normal?Math.hypot(normal.x,normal.y,normal.z):0;axis=normal&&mag?[normal.x/mag,normal.y/mag,normal.z/mag]:[0,0,1];view=undefined;selectionKey="";direction=directionOption(raw)??"u";counts=[2,2,2];parameterValue=Number(option(raw,"Parameter")??.5);indexValue=Number(option(raw,"Index")??0);angleValue=0;scaleValue=1;initialArgs=raw.trim();refresh();
     if(!p.targets().length)p.report("info","Select editable native curves or surfaces.");showOptions();
     return true;
   }
