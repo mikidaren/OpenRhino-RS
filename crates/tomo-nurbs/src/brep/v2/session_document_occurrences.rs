@@ -205,7 +205,7 @@ impl Walk<'_> {
             return Err(refusal("occurrence leaf is not definition-owned geometry").into());
         };
         let Some(definition) = definition else {
-            let geometry_to_definition = match entity {
+            let geometry_to_definition = match entity.as_ref() {
                 KernelEntityV2::Body { body } => body_frame(body.placement.frame()),
                 KernelEntityV2::Curve { .. } | KernelEntityV2::Point { .. } => IDENTITY,
             };
@@ -237,7 +237,7 @@ impl Walk<'_> {
             });
             return Ok(());
         };
-        let geometry = match entity {
+        let geometry = match entity.as_ref() {
             KernelEntityV2::Body { body } => compose(
                 definition,
                 &exact_matrix(&body_frame(body.placement.frame()))?,

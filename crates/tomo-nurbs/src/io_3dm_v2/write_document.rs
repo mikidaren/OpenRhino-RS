@@ -334,7 +334,7 @@ pub(super) fn prepare(session: &KernelSessionV2) -> R<DocumentPlan<'_>> {
             (
                 DocumentOwnerV2::Definition { .. },
                 DocumentGeometryV2::DefinitionEntity { entity },
-            ) => entity,
+            ) => entity.as_ref(),
             _ => {
                 return Err(unsupported(
                     "definition geometry ownership cannot be flattened",

@@ -193,7 +193,7 @@ pub(super) fn stage(
                     body: resize_wall(body, &q, GEOMETRY_TOLERANCE)?.body,
                 }
             } else {
-                entity.clone()
+                entity.as_ref().clone()
             };
             Ok(BlockGeometryReplacementV2 {
                 object: id.clone(),

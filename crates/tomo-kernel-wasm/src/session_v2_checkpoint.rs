@@ -1,4 +1,6 @@
 //! Native Rust history checkpoints; legacy replay is read-only compatibility.
+use crate::persistence_limits::MAX_LEGACY_REPLAY_BYTES;
+pub(crate) use crate::persistence_limits::MAX_HISTORY_CHECKPOINT_BYTES as MAX_ARCHIVE_BYTES;
 use serde::{Deserialize, Serialize};
 use std::{fmt, io};
 use tomo_nurbs::brep::v2::{
@@ -12,10 +14,6 @@ use read_delta::{GraphRows, ReadDelta, ReadDeltaJournal};
 
 const SCHEMA: &str = "tomo.session-replay/1";
 const MAX_ENTRIES: usize = 4_096;
-// Native document checkpoints can carry a large editable Block graph + history.
-// Legacy replay retains its independent existing record/aggregate budget.
-pub(crate) const MAX_ARCHIVE_BYTES: usize = 128 * 1024 * 1024;
-const MAX_LEGACY_REPLAY_BYTES: usize = 64 * 1024 * 1024;
 const MAX_RECORD_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug)]
@@ -166,9 +164,9 @@ impl JournaledSessionV2 {
     }
 
     pub(crate) fn checkpoint(&self) -> Result<String, ReplayErrorV2> {
-        let archive = self.session.export_checkpoint_json().map_err(|_| ReplayErrorV2::Unavailable)?;
-        if archive.len() > MAX_ARCHIVE_BYTES { return Err(ReplayErrorV2::Unavailable); }
-        Ok(archive)
+        let mut sink = BoundedJson::new(MAX_ARCHIVE_BYTES);
+        self.session.write_checkpoint_json(&mut sink).map_err(|_| ReplayErrorV2::Unavailable)?;
+        sink.into_string().ok_or(ReplayErrorV2::Unavailable)
     }
 
     /// The caller reserves a fresh namespace only after complete validation.
@@ -179,7 +177,9 @@ impl JournaledSessionV2 {
         let header: Header = serde_json::from_str(input).map_err(|_| ReplayErrorV2::InvalidArchive)?;
         match header.schema.as_str() {
             "tomo.session-history/1" | "tomo.session-history/2"
-            | "tomo.session-history/3" | "tomo.session-history/4" | "tomo.session-history/5" | "tomo.session-history/6" => {
+            | "tomo.session-history/3" | "tomo.session-history/4"
+            | "tomo.session-history/5" | "tomo.session-history/6"
+            | "tomo.session-history/7" => {
                 let session = KernelSessionV2::import_checkpoint_json(namespace, input)
                     .map_err(|_| ReplayErrorV2::InvalidArchive)?;
                 return Ok(Self::from_session(session));
@@ -224,23 +224,42 @@ impl JournaledSessionV2 {
 fn replayable(command: &KernelCommandV2) -> bool {
     command.is_mutating()
 }
-pub(crate) fn bounded_json(value: &impl Serialize, limit: usize) -> Option<String> {
-    struct Sink(Vec<u8>, usize);
-    impl io::Write for Sink {
-        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-            if data.len() > self.1 - self.0.len() {
-                return Err(io::Error::other("encoded exact record too large"));
-            }
-            self.0.extend_from_slice(data);
-            Ok(data.len())
-        }
-        fn flush(&mut self) -> io::Result<()> { Ok(()) }
-    }
-    let mut out = Sink(Vec::new(), limit);
-    serde_json::to_writer(&mut out, value).ok()?;
-    String::from_utf8(out.0).ok()
+struct BoundedJson {
+    bytes: Vec<u8>,
+    limit: usize,
 }
 
+impl BoundedJson {
+    fn new(limit: usize) -> Self { Self { bytes: Vec::new(), limit } }
+    fn into_string(self) -> Option<String> { String::from_utf8(self.bytes).ok() }
+}
+impl io::Write for BoundedJson {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        let len = self.bytes.len();
+        if data.len() > self.limit - len {
+            return Err(io::Error::other("encoded exact record too large"));
+        }
+        let required = len + data.len();
+        let capacity = self.bytes.capacity();
+        if required > capacity {
+            // Vec's default geometric growth can overshoot a non-power-of-two
+            // byte budget. Reserve at most the configured limit and reuse the
+            // final owned bytes as the result String.
+            let target = capacity.saturating_mul(2).max(4_096).max(required).min(self.limit);
+            self.bytes.try_reserve_exact(target - len)
+                .map_err(|_| io::Error::other("cannot allocate exact record"))?;
+        }
+        self.bytes.extend_from_slice(data);
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> io::Result<()> { Ok(()) }
+}
+
+pub(crate) fn bounded_json(value: &impl Serialize, limit: usize) -> Option<String> {
+    let mut out = BoundedJson::new(limit);
+    serde_json::to_writer(&mut out, value).ok()?;
+    out.into_string()
+}
 
 #[cfg(test)]
 mod tests {
@@ -269,6 +288,38 @@ mod tests {
         assert!(opened.session().entity(&EntityIdV2("a".into())).is_none());
         assert!(opened.execute_at(4, line()).is_err());
         assert_eq!(opened.session().revision(), 4);
+    }
+
+    #[test]
+    fn bounded_writer_keeps_exact_size_and_rejects_growth_before_appending() {
+        use std::io::Write as _;
+        let mut json = BoundedJson::new(11);
+        json.write_all(br#""compact-7""#).unwrap();
+        assert_eq!(json.bytes.len(), 11);
+        assert!(json.bytes.capacity() <= 11);
+        assert!(json.write_all(b"!").is_err());
+        assert_eq!(json.into_string().as_deref(), Some(r#""compact-7""#));
+    }
+
+    #[test]
+    fn v7_checkpoint_adapter_reopens_history_from_the_native_writer() {
+        let mut doc = JournaledSessionV2::new("v7-before").unwrap();
+        let line = EntityIdV2("v7-line".into());
+        doc.execute_at(0, KernelCommandV2::Line {
+            id: line.clone(), start: Vec3::new(0.,0.,0.), end: Vec3::new(1.,0.,0.),
+        }).unwrap();
+        doc.execute_at(1, KernelCommandV2::Undo {}).unwrap();
+        let compact = doc.session().export_checkpoint_json_compact().unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&compact).unwrap()["schema"],
+            "tomo.session-history/7");
+        let mut opened = JournaledSessionV2::restore("v7-cold", &compact).unwrap();
+        assert_eq!(opened.session().history_depths(), (0, 1));
+        assert!(opened.session().entity(&line).is_none());
+        assert_eq!(opened.execute_at(2, KernelCommandV2::Redo {}).unwrap().revision, 3);
+        assert!(opened.session().entity(&line).is_some());
+        // The bounded adapter's ordinary Save emits the same complete revision
+        // as the native export, not a detached/current-only replacement.
+        assert_eq!(opened.checkpoint().unwrap(), opened.session().export_checkpoint_json().unwrap());
     }
 
     #[test]

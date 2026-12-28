@@ -188,8 +188,10 @@ pub enum DocumentGeometryV2 {
         id: EntityIdV2,
     },
     DefinitionEntity {
-        #[serde(with = "super::history_checkpoint::document_entity_codec")]
-        entity: KernelEntityV2,
+        #[serde(with = "super::history_checkpoint::document_shared_entity_codec")]
+        // Graph revisions share unchanged definition geometry. Replacement
+        // creates a new allocation; older undo and redo revisions keep theirs.
+        entity: Arc<KernelEntityV2>,
     },
 }
 
@@ -430,6 +432,23 @@ impl ValidatedDocumentV2 {
     }
 
     pub(super) fn build(graph: DocumentGraphV2) -> Result<Self> {
+        Self::build_inner(graph, None)
+    }
+
+    /// Only checkpoint replay calls this with its live, strictly validated
+    /// snapshot pool. Row identity, graph structure, and placement checks still
+    /// apply at each edit; only the immutable geometry certificate is reused.
+    pub(super) fn build_from_certified_pool(
+        graph: DocumentGraphV2,
+        certified: &BTreeSet<*const KernelEntityV2>,
+    ) -> Result<Self> {
+        Self::build_inner(graph, Some(certified))
+    }
+
+    fn build_inner(
+        graph: DocumentGraphV2,
+        certified: Option<&BTreeSet<*const KernelEntityV2>>,
+    ) -> Result<Self> {
         let rows = [
             graph.layers.len(),
             graph.materials.len(),
@@ -625,13 +644,17 @@ impl ValidatedDocumentV2 {
                     DocumentOwnerV2::Definition { .. },
                     DocumentGeometryV2::DefinitionEntity { entity },
                 ) => {
-                    match entity {
+                    let certified = certified.is_some_and(|pool| pool.contains(&Arc::as_ptr(entity)));
+                    match entity.as_ref() {
                         KernelEntityV2::Body { body } => {
                             checked_placement(body.placement)?;
-                            validate::validate(body, GEOMETRY_TOLERANCE)?;
+                            if !certified {
+                                validate::validate(body, GEOMETRY_TOLERANCE)?;
+                            }
                         }
-                        KernelEntityV2::Point { point, .. } => checked_point(*point)?,
-                        KernelEntityV2::Curve { curve, .. } => checked_import_curve(curve)?,
+                        KernelEntityV2::Point { point, .. } if !certified => checked_point(*point)?,
+                        KernelEntityV2::Curve { curve, .. } if !certified => checked_import_curve(curve)?,
+                        KernelEntityV2::Point { .. } | KernelEntityV2::Curve { .. } => {}
                     }
                     entity.id()
                 }

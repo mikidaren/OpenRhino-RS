@@ -417,3 +417,49 @@ fn exact_cli_admits_264_solids_and_1024_durable_commands() {
     assert_eq!(s.entities().count(), 1024);
     w.no_stage();
 }
+
+#[test]
+fn checkpoint_carrier_modes_keep_legacy_default_and_admit_compact_history_explicitly() {
+    let w = Work::new();
+    let batch = w.batch("create.json", 0, vec![stock(), move_stock("stock")]);
+    let legacy = w.file("legacy.json");
+    let compact = w.file("compact.json");
+    pass(apply(&batch, None, &legacy));
+    let run = |path: &Path, schema: &str| {
+        cli().args(["kernel", "apply", "--commands"])
+            .arg(&batch)
+            .arg("--checkpoint-out")
+            .arg(path)
+            .args(["--checkpoint-schema", schema])
+            .output().unwrap()
+    };
+    fail(run(&compact, "unknown"), "--checkpoint-schema");
+    assert!(!compact.exists());
+    pass(run(&compact, "compact"));
+    let legacy_text = fs::read_to_string(&legacy).unwrap();
+    let compact_text = fs::read_to_string(&compact).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&legacy_text).unwrap()["schema"], "tomo.session-history/1");
+    assert_eq!(serde_json::from_str::<Value>(&compact_text).unwrap()["schema"], "tomo.session-history/7");
+    let mut l = cold(&legacy);
+    let mut c = cold(&compact);
+    assert_eq!(l.export_checkpoint_json_legacy().unwrap(), legacy_text);
+    assert_eq!(c.export_checkpoint_json_compact().unwrap(), compact_text);
+    for command in [KernelCommandV2::Undo {}, KernelCommandV2::Redo {}] {
+        l.execute(command.clone()).unwrap();
+        c.execute(command).unwrap();
+        assert_eq!(l.revision(), c.revision());
+        assert_eq!(l.history_depths(), c.history_depths());
+        assert!(l.entities().eq(c.entities()));
+    }
+
+    // New consumers can cold-edit /7 inputs; the output still honors the
+    // invocation's explicit opt-in (or legacy-by-default pinned contract).
+    let converted = w.file("converted.json");
+    let later = w.batch("later.json", 2, vec![KernelCommandV2::Undo {}, KernelCommandV2::Redo {}]);
+    pass(apply(&later, Some(&compact), &converted));
+    let text = fs::read_to_string(&converted).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&text).unwrap()["schema"], "tomo.session-history/1");
+    assert_eq!(text, l.export_checkpoint_json_legacy().unwrap());
+    assert_eq!(fs::read_to_string(&compact).unwrap(), compact_text);
+    w.no_stage();
+}

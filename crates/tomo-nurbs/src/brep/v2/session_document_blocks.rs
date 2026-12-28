@@ -497,7 +497,8 @@ pub(super) fn prepare_block_edit(
                         return Err(refuse("definition source must be live model geometry"));
                     };
                     let e = session
-                        .entity(model)
+                        .entities
+                        .get(model)
                         .ok_or_else(|| refuse("model source missing"))?
                         .clone();
                     delta.removed.push(model.clone());
@@ -597,7 +598,7 @@ pub(super) fn prepare_block_edit(
             };
             check_leaf_replacement(entity, &replacement)?;
             o.geometry = DocumentGeometryV2::DefinitionEntity {
-                entity: replacement,
+                entity: replacement.into(),
             };
         }
         BlockEditV2::EditDefinitionGeometries {

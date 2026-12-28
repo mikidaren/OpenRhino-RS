@@ -1,5 +1,6 @@
 //! Parametric, selected exact Blueprint list outputs in a single checkpoint edit.
 //! The authored graph is an input, not embedded associative BIM history.
+use crate::checkpoint_carrier::CheckpointCarrier;
 use crate::{
     exact_io::{load_checkpoint, publish_new, read_limited_utf8, MAX_EXACT_READ_BYTES},
     named_json::Unique,
@@ -22,7 +23,7 @@ const MAX_GRAPH_WORK: usize = 256;
 const MAX_BODY_ROWS: usize = 2048;
 const MAX_ROWS: usize = 16384;
 const USAGE: &str =
-    "kernel bake-levels <plan.json> --checkpoint-out NEW.json [--checkpoint-in OLD.json]";
+    "kernel bake-levels <plan.json> --checkpoint-out NEW.json [--checkpoint-in OLD.json] [--checkpoint-schema legacy|compact]";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -166,9 +167,16 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         .split_first()
         .filter(|(p, _)| !p.is_empty() && !p.starts_with("--"))
         .ok_or(USAGE)?;
-    let (mut input, mut output) = (None, None);
+    let (mut input, mut output, mut carrier) = (None, None, None);
     let mut it = flags.iter().map(String::as_str);
     while let Some(flag) = it.next() {
+        if flag == "--checkpoint-schema" {
+            if carrier.is_some() {
+                return Err(format!("duplicate {flag}"));
+            }
+            carrier = Some(CheckpointCarrier::parse(it.next().ok_or(USAGE)?)?);
+            continue;
+        }
         let target = match flag {
             "--checkpoint-in" => &mut input,
             "--checkpoint-out" => &mut output,
@@ -183,6 +191,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
                 .ok_or(USAGE)?,
         ));
     }
+    let carrier = carrier.unwrap_or_default();
     let output = output.ok_or(USAGE)?;
     let plan = parse(&read_limited_utf8(Path::new(plan), MAX_PLAN_BYTES)?)?;
     let mut session = if let Some(input) = input {
@@ -218,8 +227,8 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
     session
         .import_bodies_atomic_at(plan.expected_revision, baked)
         .map_err(|e| e.to_string())?;
-    let archive = session
-        .export_checkpoint_json()
+    let archive = carrier
+        .export(&session)
         .map_err(|e| e.to_string())?;
     if archive.len() > MAX_EXACT_READ_BYTES {
         return Err("level bake checkpoint byte cap exceeded".into());

@@ -106,10 +106,17 @@ fn staged_define_insert_linked_edit_reflection_and_atomic_refusal() {
     .unwrap();
     assert_eq!(d.removed, vec![e("stock")]);
     assert!(d.added.is_empty());
+    let DocumentGeometryV2::DefinitionEntity { entity } = &g.objects[0].geometry else {
+        panic!("expected embedded definition geometry");
+    };
+    assert!(std::ptr::eq(
+        entity.body().unwrap(),
+        s.body(&e("stock")).unwrap()
+    ));
     assert_eq!(
         g.objects[0].geometry,
         DocumentGeometryV2::DefinitionEntity {
-            entity: original.clone()
+            entity: original.clone().into()
         }
     );
     assert_eq!(before, s.export_checkpoint_json().unwrap());
@@ -200,7 +207,7 @@ fn staged_define_insert_linked_edit_reflection_and_atomic_refusal() {
     assert_eq!(
         g.objects[0].geometry,
         DocumentGeometryV2::DefinitionEntity {
-            entity: replacement
+            entity: replacement.into()
         }
     );
     let b = d.added[0].1.body().unwrap();
@@ -338,7 +345,7 @@ fn station_graph(sentinel: [f64; 2], locked: bool) -> DocumentGraphV2 {
                 material: None,
                 material_source: DocumentMaterialSourceV2::Layer,
                 geometry: DocumentGeometryV2::DefinitionEntity {
-                    entity: repeat_box(&format!("rep-{i}"), x, y),
+                    entity: repeat_box(&format!("rep-{i}"), x, y).into(),
                 },
             }
         })
@@ -369,6 +376,45 @@ fn station_edit(
         }),
     }
 }
+#[test]
+fn definition_brep_shares_unchanged_geometry_across_history() {
+    use crate::brep::v2::{command::KernelCommandV2, types::BrepBodyV2};
+
+    fn body(graph: &DocumentGraphV2, index: usize) -> &BrepBodyV2 {
+        let DocumentGeometryV2::DefinitionEntity { entity } = &graph.objects[index].geometry else {
+            panic!("expected embedded definition geometry");
+        };
+        entity.body().unwrap()
+    }
+
+    let original = station_graph([0., 3.], false);
+    let mut session = open(original.clone(), vec![]);
+    let before = session.document_graph().unwrap().clone();
+    assert!(std::ptr::eq(body(&original, 1), body(&before, 1)));
+
+    session
+        .execute(station_edit(vec![u(2), u(3), u(4)], 3000, 4000))
+        .unwrap();
+    let after = session.document_graph().unwrap().clone();
+    assert!(std::ptr::eq(body(&before, 0), body(&after, 0)));
+    assert!(std::ptr::eq(body(&before, 3), body(&after, 3)));
+    assert!(!std::ptr::eq(body(&before, 1), body(&after, 1)));
+    assert_eq!(body(&before, 1).placement.frame().origin.x, 3.);
+    assert_eq!(body(&after, 1).placement.frame().origin.x, 4.);
+    assert_eq!(body(&before, 1).id, body(&after, 1).id);
+
+    session.execute(KernelCommandV2::Undo {}).unwrap();
+    assert!(std::ptr::eq(
+        body(&before, 1),
+        body(session.document_graph().unwrap(), 1)
+    ));
+    session.execute(KernelCommandV2::Redo {}).unwrap();
+    assert!(std::ptr::eq(
+        body(&after, 1),
+        body(session.document_graph().unwrap(), 1)
+    ));
+}
+
 #[test]
 fn same_definition_station_spacing_one_history_tick_and_cold_replay() {
     use crate::brep::v2::command::KernelCommandV2;
@@ -505,7 +551,7 @@ fn station_spacing_refusals_preserve_exact_graph_and_history() {
     assert_eq!(s.export_checkpoint_json().unwrap(), orig);
     let mut off = station_graph([0., 3.], false);
     off.objects[1].geometry = DocumentGeometryV2::DefinitionEntity {
-        entity: repeat_box("rep-1", 3.125, 0.),
+        entity: repeat_box("rep-1", 3.125, 0.).into(),
     };
     let mut nonuniform = open(off, vec![]);
     let raw = nonuniform.export_checkpoint_json().unwrap();
@@ -543,7 +589,7 @@ fn station_spacing_refuses_unproved_concave_envelope_contact() {
             material: None,
             material_source: DocumentMaterialSourceV2::Layer,
             geometry: DocumentGeometryV2::DefinitionEntity {
-                entity: repeat_box(&format!("station-{i}"), 0.5 + i as f64, 2.),
+                entity: repeat_box(&format!("station-{i}"), 0.5 + i as f64, 2.).into(),
             },
         })
         .collect();
@@ -731,7 +777,7 @@ fn atomic_block_scene() -> (DocumentGraphV2, Vec<KernelEntityV2>) {
             entity: KernelEntityV2::Point {
                 id: e("nested-point"),
                 point: Vec3::new(1., 2., 3.),
-            },
+            }.into(),
         },
     });
     g.instances = vec![instance(16, 14, 1., 8.), instance(17, 14, 1., 16.)];
@@ -818,7 +864,7 @@ fn define_with_initial_instance_is_one_history_tick_and_keeps_authored_members()
         row.owner = DocumentOwnerV2::Definition { id: u(20) };
         row.mode = DocumentObjectModeV2::DefinitionMember;
         row.geometry = DocumentGeometryV2::DefinitionEntity {
-            entity: entity.clone(),
+            entity: entity.clone().into(),
         };
     }
     expected.instances[0].owner = DocumentOwnerV2::Definition { id: u(20) };
@@ -1083,7 +1129,7 @@ fn selected_instance_fork_is_one_step_cold_and_protects_shared_sibling() {
     g.definitions.push(definition(3, vec![u(2), u(6)]));
     g.objects[0].owner = DocumentOwnerV2::Definition { id: u(3) };
     g.objects[0].mode = DocumentObjectModeV2::DefinitionMember;
-    g.objects[0].geometry = DocumentGeometryV2::DefinitionEntity { entity: stock() };
+    g.objects[0].geometry = DocumentGeometryV2::DefinitionEntity { entity: stock().into() };
     let mut second = g.objects[0].clone();
     second.id = u(6);
     let mut b = stock().body().unwrap().clone();
@@ -1094,7 +1140,7 @@ fn selected_instance_fork_is_one_step_cold_and_protects_shared_sibling() {
     })
     .unwrap();
     second.geometry = DocumentGeometryV2::DefinitionEntity {
-        entity: KernelEntityV2::Body { body: b.clone() },
+        entity: KernelEntityV2::Body { body: b.clone() }.into(),
     };
     g.objects.push(second);
     g.instances = vec![instance(4, 3, 1., 0.), instance(5, 3, 1., 20.)];
@@ -1198,7 +1244,7 @@ fn replace_definition_member_preserves_shared_occurrences_and_group_history() {
     g.objects[0].owner = DocumentOwnerV2::Definition { id: u(31) };
     g.objects[0].mode = DocumentObjectModeV2::DefinitionMember;
     g.objects[0].geometry = DocumentGeometryV2::DefinitionEntity {
-        entity: coarse.clone(),
+        entity: coarse.clone().into(),
     };
     g.definitions.push(definition(31, vec![u(2)]));
     g.instances
@@ -1282,7 +1328,7 @@ fn replace_definition_member_preserves_shared_occurrences_and_group_history() {
         assert_eq!(
             r.geometry,
             DocumentGeometryV2::DefinitionEntity {
-                entity: m.replacement.clone()
+                entity: m.replacement.clone().into()
             }
         );
         assert_eq!(
@@ -1459,12 +1505,12 @@ fn edit_definition_geometries_is_atomic_with_decimal_native_members() {
     let c = seed("unchanged", 16000, 200);
     g.objects[0].owner = DocumentOwnerV2::Definition { id: u(70) };
     g.objects[0].mode = DocumentObjectModeV2::DefinitionMember;
-    g.objects[0].geometry = DocumentGeometryV2::DefinitionEntity { entity: a.clone() };
+    g.objects[0].geometry = DocumentGeometryV2::DefinitionEntity { entity: a.clone().into() };
     for (id, native) in [(71, b.clone()), (72, c.clone())] {
         let mut row = g.objects[0].clone();
         row.id = u(id);
         row.name = format!("Original member {id}");
-        row.geometry = DocumentGeometryV2::DefinitionEntity { entity: native };
+        row.geometry = DocumentGeometryV2::DefinitionEntity { entity: native.into() };
         g.objects.push(row);
     }
     g.definitions.push(definition(70, vec![u(2), u(71), u(72)]));
@@ -1531,7 +1577,7 @@ fn edit_definition_geometries_is_atomic_with_decimal_native_members() {
             .find(|o| o.id == m.object)
             .unwrap()
             .geometry = DocumentGeometryV2::DefinitionEntity {
-            entity: m.replacement.clone(),
+            entity: m.replacement.clone().into(),
         };
     }
     assert_eq!(s.document_graph(), Some(&expected));
@@ -1606,7 +1652,7 @@ fn edit_definitions_geometries_changes_distinct_definitions_in_one_history() {
             row.owner = DocumentOwnerV2::Definition { id: u(def) };
             row.mode = DocumentObjectModeV2::DefinitionMember;
             row.geometry = DocumentGeometryV2::DefinitionEntity {
-                entity: seed(name, j as i64 * 8000, 200),
+                entity: seed(name, j as i64 * 8000, 200).into(),
             };
             g.objects.push(row);
             members.push(BlockGeometryReplacementV2 {
@@ -1657,7 +1703,7 @@ fn edit_definitions_geometries_changes_distinct_definitions_in_one_history() {
                 .find(|o| o.id == m.object)
                 .unwrap()
                 .geometry = DocumentGeometryV2::DefinitionEntity {
-                entity: m.replacement.clone(),
+                entity: m.replacement.clone().into(),
             };
             assert!(
                 (volume_centroid(m.replacement.body().unwrap(), 1e-9)
@@ -1717,7 +1763,7 @@ fn replacement_batch_preserves_nested_shared_occurrences_and_one_history() {
         row.owner = DocumentOwnerV2::Definition { id: u(def) };
         row.mode = DocumentObjectModeV2::DefinitionMember;
         row.geometry = DocumentGeometryV2::DefinitionEntity {
-            entity: body(name.into(), y, 0., 2.),
+            entity: body(name.into(), y, 0., 2.).into(),
         };
         g.objects.push(row);
     }
@@ -1859,7 +1905,7 @@ fn replacement_batch_preserves_nested_shared_occurrences_and_one_history() {
                 assert_eq!(
                     row.geometry,
                     DocumentGeometryV2::DefinitionEntity {
-                        entity: m.replacement.clone()
+                        entity: m.replacement.clone().into()
                     }
                 );
                 assert_eq!(
@@ -1923,10 +1969,10 @@ fn shared_wall_control_reads_cold_geometry_and_one_history() {
     let mut g = graph();
     g.objects[0].owner = DocumentOwnerV2::Definition { id: u(70) };
     g.objects[0].mode = DocumentObjectModeV2::DefinitionMember;
-    g.objects[0].geometry = DocumentGeometryV2::DefinitionEntity { entity: wall };
+    g.objects[0].geometry = DocumentGeometryV2::DefinitionEntity { entity: wall.into() };
     let mut row = g.objects[0].clone();
     row.id = u(71);
-    row.geometry = DocumentGeometryV2::DefinitionEntity { entity: other };
+    row.geometry = DocumentGeometryV2::DefinitionEntity { entity: other.into() };
     g.objects.push(row);
     g.definitions.push(definition(70, vec![u(2), u(71)]));
     g.instances

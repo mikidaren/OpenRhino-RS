@@ -95,7 +95,7 @@ mod tests {
                     entity: seed
                         .entity(&tomo_nurbs::brep::v2::command::EntityIdV2(name.into()))
                         .unwrap()
-                        .clone(),
+                        .clone().into(),
                 },
             })
             .collect();

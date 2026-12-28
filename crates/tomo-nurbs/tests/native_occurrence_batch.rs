@@ -131,7 +131,7 @@ fn fixture(count: usize) -> (DocumentGraphV2, Vec<DocumentIdV2>) {
             material: None,
             material_source: DocumentMaterialSourceV2::Layer,
             geometry: DocumentGeometryV2::DefinitionEntity {
-                entity: KernelEntityV2::Body { body },
+                entity: KernelEntityV2::Body { body }.into(),
             },
         });
     }

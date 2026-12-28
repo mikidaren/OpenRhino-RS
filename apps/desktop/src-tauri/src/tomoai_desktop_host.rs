@@ -846,7 +846,7 @@ impl TomoAiDesktopHost {
                 let pin = run.status["checkpoint_sha256"]
                     .as_str()
                     .ok_or_else(|| "Isolated checkpoint pin unavailable".to_owned())?;
-                let cp = own_artifact(&run.root, leaf, pin, 128 * MIB)?;
+                let cp = own_artifact(&run.root, leaf, pin, tomo_kernel_wasm::persistence_limits::MAX_HISTORY_CHECKPOINT_BYTES)?;
                 let cp = std::str::from_utf8(&cp)
                     .map_err(|_| "Isolated checkpoint is not native JSON".to_owned())?;
                 kernel.preview_tomoai_append(&run.scope, id.into(), cp)

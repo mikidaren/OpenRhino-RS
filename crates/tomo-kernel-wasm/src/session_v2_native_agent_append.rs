@@ -1,6 +1,7 @@
 //! Native-only append from an independently cold-validated isolated draft.
 //! The opaque owning-registry pin and preview lease are never IPC commands.
 use super::{KernelDocumentRegistryV2, NativeDocumentRevisionV2};
+use crate::persistence_limits::MAX_HISTORY_CHECKPOINT_BYTES;
 use std::sync::Arc;
 use tomo_nurbs::brep::v2::{
     command::{KernelCommandV2, KernelOutputV2, KernelReplyV2, PreviewLeaseV2},
@@ -32,7 +33,7 @@ impl KernelDocumentRegistryV2 {
         if !self.is_native_document_revision_current(pin) {
             return Err("native document changed".into());
         }
-        if source_archive.len() > 128 * 1024 * 1024 {
+        if source_archive.len() > MAX_HISTORY_CHECKPOINT_BYTES {
             return Err("isolated native draft exceeds checkpoint capacity".into());
         }
         let source =
@@ -163,10 +164,9 @@ impl KernelDocumentRegistryV2 {
         }
         let reply = session
             .commit_preview_with_checkpoint_at(draft.pin.revision, &draft.lease, |archive, _| {
-                // Ordinary desktop checkpoint/readback capacity must not be
-                // violated by a committed draft even though source import allows
-                // a larger native tool carrier archive.
-                if archive.len() > crate::session_v2_checkpoint::MAX_ARCHIVE_BYTES {
+                // Source and resulting history obey one raw checkpoint budget.
+                // A rejected candidate must not publish or extend Undo.
+                if archive.len() > MAX_HISTORY_CHECKPOINT_BYTES {
                     Err("native desktop checkpoint capacity exceeded".to_owned())
                 } else {
                     Ok(())

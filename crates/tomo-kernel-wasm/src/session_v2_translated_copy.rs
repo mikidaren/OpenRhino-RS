@@ -10,7 +10,8 @@ use tomo_nurbs::brep::v2::{
 };
 
 pub(super) const MAX_TRANSFERS: usize = 512;
-const MAX_ARCHIVE_BYTES: usize = 64 * 1024 * 1024;
+// Transport staging for KernelCommandV2::ImportBrepBatch, not project history.
+const MAX_BREP_BATCH_BYTES: usize = 64 * 1024 * 1024;
 
 // The Rust session validates again when it prepares ImportBrepBatch.
 const TOLERANCE: f64 = 1e-9;
@@ -54,7 +55,7 @@ pub(super) fn prepare(session: &KernelSessionV2, transfers: Vec<Transfer>) -> Re
         session.body(&t.source_id).map_err(|e| e.to_string())?;
     }
 
-    let mut bytes = 0;
+    let mut bytes = 0usize;
     let mut archives = Vec::with_capacity(transfers.len());
     for t in transfers {
         let body = session.body(&t.source_id).map_err(|e| e.to_string())?;
@@ -62,10 +63,8 @@ pub(super) fn prepare(session: &KernelSessionV2, transfers: Vec<Transfer>) -> Re
         let delta = Vec3::new(t.displacement.x, t.displacement.y, t.displacement.z);
         let placed = move_body(&copy.body, delta, TOLERANCE).map_err(|e| e.to_string())?;
         let archive = serde_json::to_string(&placed.body).map_err(|e| e.to_string())?;
-        bytes += archive.len();
-        if bytes > MAX_ARCHIVE_BYTES {
-            return Err("The exact copy batch exceeds the native archive budget.".into());
-        }
+        bytes = bytes.checked_add(archive.len()).filter(|n| *n <= MAX_BREP_BATCH_BYTES)
+            .ok_or_else(|| "The exact copy batch exceeds the native B-Rep batch budget.".to_owned())?;
         archives.push(archive);
     }
     Ok(KernelCommandV2::ImportBrepBatch { archives })

@@ -315,9 +315,11 @@ fn nested_assembly_preview_accepts_real_long_history() {
             session.execute(command).unwrap();
         }
     };
-    let before = session.export_checkpoint_json().unwrap().len();
+    // Preserve the genuinely long legacy file input test even though normal
+    // project saves now deduplicate this sequence of native visibility edits.
+    let before = session.export_checkpoint_json_legacy().unwrap().len();
     toggle(&mut session);
-    let after = session.export_checkpoint_json().unwrap().len();
+    let after = session.export_checkpoint_json_legacy().unwrap().len();
     let growth = after.checked_sub(before).filter(|n| *n > 0).unwrap();
     let pairs = (TARGET + 64 * 1024).saturating_sub(after).div_ceil(growth) + 1;
     assert!(pairs <= 2048, "unexpected serialized history growth");
@@ -325,7 +327,7 @@ fn nested_assembly_preview_accepts_real_long_history() {
         toggle(&mut session);
     }
     assert_eq!(session.revision(), short_rev + 2 * (pairs as u64 + 1));
-    let long = session.export_checkpoint_json().unwrap().into_bytes();
+    let long = session.export_checkpoint_json_legacy().unwrap().into_bytes();
     assert!(
         long.len() > TARGET && long.len() < NATIVE,
         "actual history size {}",
@@ -339,6 +341,15 @@ fn nested_assembly_preview_accepts_real_long_history() {
     assert_eq!(r["assembly"]["authored_material_body_count"], 2);
     assert_eq!(s.read("long.png"), s.read("short.png"));
     assert_eq!(s.read("long.json"), long);
+    let compact = session.export_checkpoint_json().unwrap();
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&compact).unwrap()["schema"], "tomo.session-history/7");
+    assert!(compact.len() < long.len());
+    s.write("compact.json", compact.as_bytes());
+    let compact_receipt = good(render(&s, "compact.json", "compact.png"));
+    assert_eq!(compact_receipt["body_count"], r["body_count"]);
+    assert_eq!(compact_receipt["assembly"], r["assembly"]);
+    assert_eq!(s.read("compact.png"), s.read("short.png"));
+    assert_eq!(s.read("compact.json"), compact.as_bytes());
     eprintln!(
         "actual checkpoint {} bytes, preview {} bytes",
         long.len(),

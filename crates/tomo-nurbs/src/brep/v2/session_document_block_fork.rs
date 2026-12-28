@@ -115,7 +115,7 @@ pub(super) fn stage(
             new.id = m.new_object;
             new.owner = DocumentOwnerV2::Definition { id: def.id.clone() };
             new.geometry = DocumentGeometryV2::DefinitionEntity {
-                entity: m.replacement,
+                entity: m.replacement.into(),
             };
             def.members.push(new.id.clone());
             objects.push(new);

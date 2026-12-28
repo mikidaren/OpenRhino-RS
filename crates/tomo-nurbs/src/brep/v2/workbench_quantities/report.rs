@@ -177,10 +177,10 @@ mod tests {
         };
         let member=DocumentObjectV2{id:uid(24),name:"Panel".into(),owner:DocumentOwnerV2::Definition{id:uid(33)},
             mode:DocumentObjectModeV2::DefinitionMember,layer:uid(2),material:None,material_source:DocumentMaterialSourceV2::Parent,
-            geometry:DocumentGeometryV2::DefinitionEntity{entity:block}};
+            geometry:DocumentGeometryV2::DefinitionEntity{entity:block.into()}};
         let block_guide=DocumentObjectV2{id:uid(25),name:"Panel guide".into(),owner:DocumentOwnerV2::Definition{id:uid(30)},
             mode:DocumentObjectModeV2::DefinitionMember,layer:uid(2),material:None,material_source:DocumentMaterialSourceV2::Parent,
-            geometry:DocumentGeometryV2::DefinitionEntity{entity:KernelEntityV2::Curve{id:EntityIdV2("panel-guide".into()),curve:Curve3D::Line{start:Vec3::zero(),end:Vec3::new(1.,0.,0.)}}}};
+            geometry:DocumentGeometryV2::DefinitionEntity{entity:KernelEntityV2::Curve{id:EntityIdV2("panel-guide".into()),curve:Curve3D::Line{start:Vec3::zero(),end:Vec3::new(1.,0.,0.)}}.into()}};
         let inst=|id,tx|{let m=[[1.,0.,0.,tx],[0.,1.,0.,0.],[0.,0.,1.,0.],[0.,0.,0.,1.]];
             DocumentInstanceV2{id:uid(id),name:format!("Room {id}"),owner:DocumentOwnerV2::Model,mode:DocumentObjectModeV2::Normal,
                 definition:uid(30),layer:uid(1),material:Some(uid(11)),material_source:DocumentMaterialSourceV2::Object,

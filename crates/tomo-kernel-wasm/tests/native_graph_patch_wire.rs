@@ -58,7 +58,7 @@ fn fixture(count: usize) -> String {
             material: None,
             material_source: DocumentMaterialSourceV2::Layer,
             geometry: DocumentGeometryV2::DefinitionEntity {
-                entity: KernelEntityV2::Body { body },
+                entity: KernelEntityV2::Body { body }.into(),
             },
         }],
         instances: (0..count)

@@ -1,6 +1,8 @@
 import { unpack } from "../tomoAsset/archive";
 import { isTomo3DProjectFileName, probesProjectFile } from "../core/projectFileNames";
-import { MAX_KERNEL_PROJECT_BYTES, oversizedSessionJson } from "./projectSizeProbe";
+import {
+  MAX_KERNEL_PROJECT_BYTES, MAX_LEGACY_PROJECT_BYTES, oversizedSessionJson, projectByteLimitLabel,
+} from "./projectSizeProbe";
 import type { ChangeEvent } from "react";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 import { readOpenFile, type createOpenGate, type OpenProjectPayload, type OpenTicket } from "./projectOpen";
@@ -105,19 +107,29 @@ export function createProjectIngress({
       }
     }
     let legacyInput:Pick<File,"name"|"text">=file;
-    if (file.size>MAX_KERNEL_PROJECT_BYTES && probesProjectFile(file.name)) {
+    const probe=probesProjectFile(file.name),tomo=/\.tomo$/i.test(file.name);
+    let tryKernel=probe&&file.size<=MAX_LEGACY_PROJECT_BYTES;
+    if (probe && file.size>MAX_LEGACY_PROJECT_BYTES) {
       try {
-        if (/\.tomo$/i.test(file.name) || await oversizedSessionJson(file,ticket.current)) {
-          if(ticket.current())log("error","Open: project file exceeds 64 MiB.");
+        // .tomo reserves the project route. A shared .json picker still
+        // admits ordinary large JSON on its existing non-kernel codec.
+        if(tomo&&file.size>MAX_KERNEL_PROJECT_BYTES){
+          if(ticket.current())log("error","Open: project file exceeds "+projectByteLimitLabel(MAX_KERNEL_PROJECT_BYTES)+".");
+          return true;
+        }
+        tryKernel=await oversizedSessionJson(file,ticket.current);
+        if(!ticket.current())return true;
+        const limit=tryKernel?MAX_KERNEL_PROJECT_BYTES:MAX_LEGACY_PROJECT_BYTES;
+        if((tryKernel||tomo||packageAssets)&&file.size>limit){
+          log("error","Open: project file exceeds "+projectByteLimitLabel(limit)+".");
           return true;
         }
       } catch {
         if(ticket.current())log("error",`Open: failed to read ${file.name}.`);
         return true;
       }
-      if(!ticket.current())return true;
     }
-    if (probesProjectFile(file.name) && file.size<=MAX_KERNEL_PROJECT_BYTES) {
+    if (tryKernel) {
       let body:string;
       try { body=await file.text(); }
       catch { if(ticket.current())log("error",`Open: failed to read ${file.name}.`);return true; }
