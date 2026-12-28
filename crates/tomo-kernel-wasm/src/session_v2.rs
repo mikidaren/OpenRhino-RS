@@ -1011,9 +1011,9 @@ pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
         }
         let raw = format!(r#"{{"graph":{},"outputs":{}}}"#, p.graph.get(), p.outputs.get());
         let batch = crate::blueprint_exact_v2::prepare_exact_blueprint_preview(&raw)?;
-        if batch.bodies.is_empty() && !batch.diagnostics.is_empty() {
-            return Err(batch.diagnostics[0].message.clone());
-        }
+        // A transport chunk is not the whole graph. Even when every pin
+        // in this chunk failed, keep its diagnostics correlated so the
+        // frontend can publish healthy pins from sibling chunks.
         let mut views = Vec::with_capacity(batch.bodies.len());
         let mut positions = 0usize;
         for body in batch.bodies {

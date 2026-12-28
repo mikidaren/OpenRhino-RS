@@ -226,3 +226,69 @@ fn blueprint_bake_on_a_locked_ancestor_neither_writes_nor_reserves_output_ids() 
     assert_eq!(r["ok"],true,"{r}");
     assert_eq!(read(&mut host,"locked",5)["documentGraph"]["objects"][0]["layer"],ROOF_LAYER);
 }
+
+#[test]
+fn preview_accounts_for_an_all_failed_batch_without_hiding_a_healthy_sibling() {
+    let mut nodes = vec![json!({"id":"series","kind":"list.series","position":[0,0],"params":{}})];
+    let mut wires = Vec::new();
+    let mut failed = Vec::new();
+    for i in 0..32 {
+        let id = format!("invalid-{i}");
+        nodes.push(json!({"id":id,"kind":"solid.box","position":[100,i],"params":{}}));
+        wires.push(json!({"id":format!("width-{i}"),"from_node":"series","from_pin":"values",
+            "to_node":id,"to_pin":"width"}));
+        failed.push(json!({"node":id,"port":"geometry","body":format!("failed-body-{i}")}));
+    }
+    nodes.push(json!({"id":"healthy","kind":"solid.box","position":[300,0],"params":{
+        "width":{"kind":"Float","value":4},"depth":{"kind":"Float","value":2},
+        "height":{"kind":"Float","value":3}
+    }}));
+    let graph = json!({"version":"1","name":"Independent typed boxes","description":"","nodes":nodes,"wires":wires});
+    let healthy = json!({"node":"healthy","port":"geometry","body":"healthy-body"});
+    let preview = |outputs: &[Value]| -> Value {
+        let request = json!({"graph":graph,"outputs":outputs,"chordTolerance":0.01});
+        serde_json::from_str(&evaluate_exact_blueprint_v2(&request.to_string())).unwrap()
+    };
+    let ready = preview(std::slice::from_ref(&healthy));
+    assert_eq!(ready["ok"], true, "{ready}");
+    assert_eq!(ready["views"][0]["entityId"], "healthy-body");
+    assert_eq!(ready["views"][0]["display"]["status"], "ready");
+
+    let failed_batch = preview(&failed);
+    assert_eq!(failed_batch["ok"], true, "{failed_batch}");
+    assert_eq!(failed_batch["partial"], true);
+    assert_eq!(failed_batch["views"], json!([]));
+    let diagnostics = failed_batch["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), failed.len());
+    for (pin, diagnostic) in failed.iter().zip(diagnostics) {
+        for key in ["node", "port", "body"] {
+            assert_eq!(diagnostic[key], pin[key]);
+        }
+        assert!(diagnostic["message"].as_str().unwrap().contains("invalid Float input: width"));
+    }
+
+    let mut host = KernelDocumentRegistryV2::default();
+    assert_eq!(dispatch(&mut host, "mixed", "open", json!({}))["ok"], true);
+    let before = archive(&mut host, "mixed", 0);
+    let mut all = failed;
+    // Put the valid body first, so the failed Bake cannot simply skip it.
+    all.insert(0, healthy.clone());
+    let rejected = dispatch(&mut host, "mixed", "bake_blueprint_exact", json!({"expectedRevision":0,
+        "blueprint":{"graph":graph,"outputs":all}}));
+    assert_eq!(rejected["error"]["code"], "blueprintRejected", "{rejected}");
+    assert_eq!(archive(&mut host, "mixed", 0), before);
+    let baked = dispatch(&mut host, "mixed", "bake_blueprint_exact", json!({"expectedRevision":0,
+        "blueprint":{"graph":graph,"outputs":[healthy]}}));
+    assert_eq!(baked["revision"], 1, "{baked}");
+    assert_eq!(read(&mut host, "mixed", 1)["views"], ready["views"]);
+    let measure = dispatch(&mut host, "mixed", "execute", json!({"expectedRevision":1,
+        "command":{"type":"mass_properties","entity":"healthy-body"}}));
+    assert_eq!(measure["result"]["reply"]["output"]["value"]["volume"], 24.);
+    assert_eq!(write(&mut host, "mixed", 1, json!({"type":"undo"}))["revision"], 2);
+    assert_eq!(read(&mut host, "mixed", 2)["views"], json!([]));
+    let reopened = archive(&mut host, "mixed", 2);
+    let mut cold = KernelDocumentRegistryV2::default();
+    assert_eq!(dispatch(&mut cold, "cold-mixed", "stage_open", json!({"archive":reopened}))["revision"], 2);
+    assert_eq!(write(&mut cold, "cold-mixed", 2, json!({"type":"redo"}))["revision"], 3);
+    assert_eq!(read(&mut cold, "cold-mixed", 3)["views"], ready["views"]);
+}
