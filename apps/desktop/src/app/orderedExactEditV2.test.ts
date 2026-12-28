@@ -145,6 +145,53 @@ describe("Rhino ordered exact commands",()=>{
     expect(shown).toBeGreaterThanOrEqual(0);
     expect(port.paint.mock.invocationCallOrder[shown]).toBeLessThan(f.execute.mock.invocationCallOrder[0]);
   });
+  it.each(["Join","Explode"] as const)("commits offscreen curve %s on the original Enter after a real frame opportunity",async(name)=>{
+    const ghost={lease:{documentId:"d",revision:4},bodies:[],points:[],curves:[{entityId:"fresh1",
+      representation:"line" as const,placement:frame,positions:[[0,0,0],[1,1,1]] as const}]};
+    const port={observeFrame:true as const,peek:vi.fn<SplitPreviewPortV2["peek"]>(async()=>ghost),
+      paint:vi.fn<SplitPreviewPortV2["paint"]>()};
+    const f=fixture([hit("a"),hit("b")],undefined,undefined,undefined,port);
+    f.tool.start(name,"","m",frame);
+    const enter=f.tool.finish();
+    await f.tool.settled();
+    expect(f.execute).not.toHaveBeenCalled();
+    port.paint.mock.lastCall?.[0]?.frameUnavailable?.();
+    await enter;
+    expect(f.execute).toHaveBeenCalledOnce();
+    expect(f.execute.mock.lastCall?.[1]).toEqual(port.peek.mock.lastCall?.[1]);
+  });
+  it("keeps Escape non-mutating while an offscreen curve Join awaits its frame",async()=>{
+    const ghost={lease:{documentId:"d",revision:4},bodies:[],points:[],curves:[{entityId:"fresh1",
+      representation:"line" as const,placement:frame,positions:[[0,0,0],[1,1,1]] as const}]};
+    const port={observeFrame:true as const,peek:vi.fn<SplitPreviewPortV2["peek"]>(async()=>ghost),
+      paint:vi.fn<SplitPreviewPortV2["paint"]>()};
+    const f=fixture([hit("a"),hit("b")],undefined,undefined,undefined,port);
+    f.tool.start("Join","","m",frame);
+    const enter=f.tool.finish();
+    await f.tool.settled();
+    const preview=port.paint.mock.lastCall?.[0];
+    f.tool.cancel();
+    preview?.frameUnavailable?.();
+    await enter;
+    expect(f.execute).not.toHaveBeenCalled();
+  });
+  it("keeps native body Join's existing visible confirmation behavior",async()=>{
+    const ghost={lease:{documentId:"d",revision:4},points:[],curves:[],bodies:[{bodyId:"fresh1",
+      placement:frame,positions:[[0,0,0],[1,0,0],[0,1,0]] as const,normals:[[0,0,1],[0,0,1],[0,0,1]] as const,
+      indices:[0,1,2],edges:[],triangleFaceIds:["face"],edgeSegmentIds:[]}]};
+    const port={observeFrame:true as const,peek:vi.fn<SplitPreviewPortV2["peek"]>(async()=>ghost),
+      paint:vi.fn<SplitPreviewPortV2["paint"]>()};
+    const f=fixture([hit("a","body"),hit("b","body")],undefined,undefined,undefined,port);
+    f.tool.start("Join","","m",frame);
+    const enter=f.tool.finish();
+    await f.tool.settled();
+    const candidate=port.paint.mock.lastCall?.[0];
+    candidate?.frameUnavailable?.();await tick();
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(f.report).toHaveBeenLastCalledWith("info","Join: bring the preview into view or press Esc.");
+    candidate?.rendered?.();await enter;
+    expect(f.execute).toHaveBeenCalledOnce();
+  });
   it("accepts one Split Enter but waits for actual submission of the chosen ghost, not its predecessor",async()=>{
     const ghost={lease:{documentId:"d",revision:4},bodies:[],points:[],curves:[{entityId:"piece",representation:"line" as const,
       placement:frame,positions:[[0,0,0],[1,1,1]] as const}]};
