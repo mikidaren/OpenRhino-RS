@@ -61,6 +61,20 @@ pub struct SourceDisposition {
     pub solid_fill_evidence: Option<SolidFillSourceEvidence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub solid_fill_evidence_unavailable: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub face_outline_evidence: Option<FaceOutlineSourceEvidence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub face_outline_evidence_unavailable: Option<String>,
+    /// Read-only legacy POLYLINE parent/physical child sequence, distinct from
+    /// strict imports and construction boundary inference.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub legacy_polyline_evidence: Option<LegacyPolylineSourceEvidence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub legacy_polyline_evidence_unavailable: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hatch_line_loop_evidence: Option<Vec<HatchLineLoopSourceEvidence>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hatch_line_loop_evidence_unavailable: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ExactDxfProfileCurve {
@@ -100,6 +114,69 @@ pub struct SolidFillSourceEvidence {
     pub outline_segments:Vec<ExactDxfProfileCurve>,
     pub building_component_boundary_verified:bool,
     pub solid_3d_verified:bool,
+}
+/// DXF 3DFACE corners are WCS in the containing source/block; unlike
+/// SOLID they are already in cyclic order. Preserve edge flags and actual
+/// lines, without importing a surface or certifying a building component.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FaceOutlineSourceEvidence {
+    pub source_corner_xyz: [[f64; 3]; 4],
+    pub source_invisible_edge_flags: usize,
+    pub source_triangle_fourth_corner_repeated: bool,
+    pub world_outline_metres: Vec<[f64; 3]>,
+    pub outline_segments: Vec<ExactDxfProfileCurve>,
+    pub outline_segment_source_edge_indices: Vec<usize>,
+    pub outline_segment_invisible: Vec<bool>,
+    pub source_planar_convex_outline_candidate: bool,
+    pub building_component_boundary_verified: bool,
+    pub solid_3d_verified: bool,
+}
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LegacyPolylineVertexEvidence {
+    pub source_line:usize,
+    pub source_handle:Option<String>,
+    pub source_xyz:[f64;3],
+    pub vertex_flags:usize,
+    pub source_start_width:Option<f64>,
+    pub source_end_width:Option<f64>,
+    pub source_bulge:Option<f64>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LegacyPolylineSourceEvidence {
+    pub polyline_flags:usize,
+    pub coordinate_basis:&'static str,
+    pub authored_closed:bool,
+    pub source_elevation:f64,
+    pub source_default_start_width:Option<f64>,
+    pub source_default_end_width:Option<f64>,
+    pub source_normal:[f64;3],
+    pub source_vertices:Vec<LegacyPolylineVertexEvidence>,
+    pub source_seqend_line:usize,
+    pub source_seqend_handle:Option<String>,
+    pub source_seqend_owner_basis:&'static str,
+    pub world_centerline_metres:Vec<ExactDxfProfileCurve>,
+    pub unused_open_terminal_bulge:Option<f64>,
+    pub building_component_boundary_verified:bool,
+    pub solid_3d_verified:bool,
+}
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct HatchLineLoopSourceEvidence {
+    pub source_boundary_flags:usize,
+    pub raw_edges:Vec<RawHatchLineEdge>,
+    pub zero_length_edge_count:usize,
+    /// Consecutive nondegenerate line end -> next start, in raw source units.
+    pub source_gap_lengths:Vec<f64>,
+    pub max_source_gap:f64,
+    pub max_world_gap_metres:f64,
+    pub nominal_start_vertex_signed_area_source_units2:f64,
+    pub closed_exact_source_ring:bool,
+    /// Advisory only, never repaired. A caller can compare the actual maxima
+    /// with its own project tolerance rather than use this default.
+    pub nominal_candidate_source_tolerance:f64,
+    pub nominal_candidate_world_tolerance_metres:f64,
+    pub nominal_closed_candidate:bool,
+    pub world_line_edges:Vec<ExactDxfProfileCurve>,
+    pub fill_boundary_verified:bool,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ExactDxfProfileReport {
@@ -318,6 +395,159 @@ fn solid_fill_source_evidence(f:&[Field],scale:f64,parent:Pose,source_record:usi
         building_component_boundary_verified:false,solid_3d_verified:false,
     })
 }
+fn face_outline_source_evidence(f:&[Field],scale:f64,parent:Pose,source_record:usize)->R<FaceOutlineSourceEvidence>{
+    // Autodesk DXF 3DFACE groups 10..13: WCS corners in cyclic order;
+    // fourth repeats third only for a triangle. Group 70 bit i hides edge i.
+    let raw=[point(f,10)?,point(f,11)?,point(f,12)?,point(f,13)?];
+    let flags=integer(f,70,Some(0))?;
+    let triangle=raw[2]==raw[3];
+    let corners=if triangle {&raw[..3]} else {&raw[..]};
+    let normal=(raw[1]-raw[0]).cross(raw[2]-raw[0]);
+    let planar=vector_length(normal)>0. && corners.iter().all(|p|normal.dot(*p-raw[0])==0.);
+    let convex=planar && (0..corners.len()).all(|i|{
+        let a=corners[i];
+        let b=corners[(i+1)%corners.len()];
+        let c=corners[(i+2)%corners.len()];
+        let turn=(b-a).cross(c-b).dot(normal);
+        turn.is_finite() && turn>0.
+    });
+    let local=raw.iter().map(|p|Ok(Vec3::new(metric(p.x,scale)?,metric(p.y,scale)?,metric(p.z,scale)?)))
+        .collect::<R<Vec<_>>>()?;
+    let world_outline_metres=local[..corners.len()].iter()
+        .map(|p|parent.point(*p).map(components)).collect::<R<Vec<_>>>()?;
+    let mut outline_segments=Vec::new();
+    let mut outline_segment_source_edge_indices=Vec::new();
+    let mut outline_segment_invisible=Vec::new();
+    for edge in 0..4 {
+        // A repeated source vertex is not a line. In the triangle case the
+        // closing edge still corresponds to the fourth authored flag.
+        let next=(edge+1)%4;
+        if raw[edge]==raw[next] {continue;}
+        let c=parent.curve(line(local[edge],local[next])?)?;
+        outline_segments.push(ExactDxfProfileCurve{source_record,segment:edge,boundary:None,curve:c.curve,domain:c.domain});
+        outline_segment_source_edge_indices.push(edge);
+        outline_segment_invisible.push(flags & (1<<edge)!=0);
+    }
+    Ok(FaceOutlineSourceEvidence{
+        source_corner_xyz:raw.map(components),source_invisible_edge_flags:flags,
+        source_triangle_fourth_corner_repeated:triangle,world_outline_metres,outline_segments,
+        outline_segment_source_edge_indices,outline_segment_invisible,
+        source_planar_convex_outline_candidate:convex,
+        building_component_boundary_verified:false,solid_3d_verified:false,
+    })
+}
+fn legacy_polyline_source_evidence(
+    rows:&[Record<'_, '_>], start:usize, scale:f64,parent:Pose,source_record:usize,
+    block_record_handles:&BTreeSet<String>,
+)->R<LegacyPolylineSourceEvidence>{
+    let (p,raw)=rows[start];
+    let f=entity_geometry_fields(raw)?;
+    let flags=integer(&f,70,Some(0))?;
+    let is_3d=flags&8!=0;
+    let allowed=if is_3d {137} else {129};
+    if flags & !allowed != 0 || integer(&f,75,Some(0))?!=0 {
+        return Err(invalid("legacy POLYLINE fitted or mesh path is not an ordinary curve"));
+    }
+    let closed=flags&1!=0;
+    let canonical=|fields:&[Field],code:i32,ln:usize|->R<Option<String>>{
+        scalar(fields,code)?.map(|v|source_audit::canonical_handle(v,ln)
+            .map_err(|_|invalid("invalid legacy POLYLINE sequence handle"))).transpose()
+    };
+    let handle=canonical(&f,5,p.line)?;
+    let container=canonical(&f,330,p.line)?;
+    let owner_basis=|fields:&[Field],ln:usize|->R<&'static str>{
+        let owner=canonical(fields,330,ln)?;
+        match owner {
+            None=>Ok("unspecified_owner_physical_sequence"),
+            Some(o) if handle.as_ref()==Some(&o)=>Ok("polyline_owner"),
+            Some(o) if container.as_ref()==Some(&o) && block_record_handles.contains(&o)=>Ok("same_verified_block_record_owner"),
+            _=>Err(invalid("legacy POLYLINE child owner contradicts physical sequence")),
+        }
+    };
+    fn opt_width(f:&[Field],code:i32)->R<Option<f64>>{
+        let v=scalar(f,code)?.map(|s|number(s,code)).transpose()?;
+        if v.is_some_and(|x|x<0.) {return Err(ExactCurveError::InvalidGroup(code));}
+        Ok(v)
+    }
+    let default_start=opt_width(&f,40)?;
+    let default_end=opt_width(&f,41)?;
+    let mut vertices=Vec::new();let mut i=start+1;
+    while let Some((v,raw))=rows.get(i).copied(){
+        if v.value!="VERTEX"{break;}
+        let vf=entity_geometry_fields(raw)?;
+        require_model_space(&vf)?;
+        owner_basis(&vf,v.line)?;
+        let vflags=integer(&vf,70,Some(0))?;
+        if vflags!=if is_3d {32}else{0} {
+            return Err(invalid("legacy POLYLINE vertex flags do not describe ordinary curve"));
+        }
+        vertices.push(LegacyPolylineVertexEvidence{
+            source_line:v.line,source_handle:scalar(&vf,5)?.map(str::to_owned),source_xyz:components(point(&vf,10)?),
+            vertex_flags:vflags,source_start_width:opt_width(&vf,40)?,source_end_width:opt_width(&vf,41)?,
+            source_bulge:scalar(&vf,42)?.map(|s|number(s,42)).transpose()?,
+        });
+        i+=1;
+    }
+    let (end,eraw)=rows.get(i).copied().ok_or(invalid("missing legacy POLYLINE SEQEND"))?;
+    if end.value!="SEQEND" || vertices.len()<2 {return Err(invalid("legacy POLYLINE missing vertices or SEQEND"));}
+    let ef=entity_geometry_fields(eraw)?; require_model_space(&ef)?;
+    let source_seqend_owner_basis=owner_basis(&ef,end.line)?;
+    let (curves,unused_open_terminal_bulge)=if is_3d{
+        if vertices.iter().any(|v|v.source_bulge.unwrap_or(0.)!=0.) {
+            return Err(invalid("3D POLYLINE bulge has no verified planar arc"));
+        }
+        let mut points=vertices.iter().map(|v|metric_point(vector(v.source_xyz),scale)).collect::<R<Vec<_>>>()?;
+        points.dedup();
+        if closed && points.len()>2 && points.first()==points.last(){points.pop();}
+        if points.len()<2 || (closed && points.len()<3){return Err(invalid("degenerate legacy 3D POLYLINE"));}
+        let curves=(0..points.len()-usize::from(!closed)).map(|i|line(points[i],points[(i+1)%points.len()])).collect::<R<Vec<_>>>()?;
+        (curves,None)
+    } else {
+        let raw=vertices.iter().map(|v|(v.source_xyz,v.source_bulge.unwrap_or(0.))).collect::<Vec<_>>();
+        let path=super::paths::legacy_2d_path(&f,&raw,scale,closed)?;
+        (path.segments,path.unused_open_terminal_bulge)
+    };
+    let world_centerline_metres=curves.into_iter().enumerate().map(|(segment,c)|{
+        let c=parent.curve(c)?;
+        Ok(ExactDxfProfileCurve{source_record,segment,boundary:None,curve:c.curve,domain:c.domain})
+    }).collect::<R<Vec<_>>>()?;
+    Ok(LegacyPolylineSourceEvidence{
+        polyline_flags:flags,coordinate_basis:if is_3d{"wcs_in_containing_space"}else{"ocs_in_containing_space"},
+        authored_closed:closed,source_elevation:optional(&f,30,0.)?,source_default_start_width:default_start,source_default_end_width:default_end,
+        source_normal:[optional(&f,210,0.)?,optional(&f,220,0.)?,optional(&f,230,1.)?],
+        source_vertices:vertices,source_seqend_line:end.line,source_seqend_handle:scalar(&ef,5)?.map(str::to_owned),source_seqend_owner_basis,
+        world_centerline_metres,unused_open_terminal_bulge,building_component_boundary_verified:false,solid_3d_verified:false,
+    })
+}
+fn hatch_line_loop_source_evidence(f:&[Field],scale:f64,parent:Pose,source_record:usize)->R<Vec<HatchLineLoopSourceEvidence>>{
+    super::paths::hatch_line_source_paths(f,scale)?.into_iter().enumerate().map(|(index,p)|{
+        let world_line_edges=p.segments.into_iter().enumerate().map(|(segment,c)|{
+            let c=parent.curve(c)?;
+            Ok(ExactDxfProfileCurve{source_record,segment,boundary:Some((index,p.flags)),curve:c.curve,domain:c.domain})
+        }).collect::<R<Vec<_>>>()?;
+        let max_source_gap=p.source_gap_lengths.iter().copied().fold(0.,f64::max);
+        let mut max_world_gap_metres=0f64;
+        for (a,b) in world_line_edges.iter().zip(world_line_edges.iter().cycle().skip(1)){
+            let (Curve3D::Line{end,..},Curve3D::Line{start,..})=(&a.curve,&b.curve) else {
+                return Err(invalid("non-line transformed HATCH edge"));
+            };
+            max_world_gap_metres=max_world_gap_metres.max(vector_length(*end-*start));
+        }
+        let area_nonzero=world_line_edges.len()>=3 && p.nominal_start_vertex_signed_area_source_units2!=0.;
+        let source_tolerance=1e-6;
+        let world_tolerance=1e-9;
+        let closed_exact_source_ring=area_nonzero && max_source_gap==0.;
+        let nominal_closed_candidate=area_nonzero && max_source_gap<=source_tolerance && max_world_gap_metres<=world_tolerance;
+        Ok(HatchLineLoopSourceEvidence{
+            source_boundary_flags:p.flags,raw_edges:p.raw_edges,zero_length_edge_count:p.zero_length_edge_count,
+            source_gap_lengths:p.source_gap_lengths,max_source_gap,max_world_gap_metres,
+            nominal_start_vertex_signed_area_source_units2:p.nominal_start_vertex_signed_area_source_units2,
+            closed_exact_source_ring,nominal_candidate_source_tolerance:source_tolerance,
+            nominal_candidate_world_tolerance_metres:world_tolerance,nominal_closed_candidate,
+            world_line_edges,fill_boundary_verified:false,
+        })
+    }).collect()
+}
 fn source_block_record_handles(rows:&[TextPair<'_>])->BTreeSet<String>{
     // Only actual, unique BLOCK_RECORD table handles qualify; an unreadable
     // table supplies no permission to admit an alternate owner.
@@ -352,7 +582,16 @@ impl Reader<'_, '_> {
                 source_audit::sequence_for_source(rows,index,lines,owners).ok()
                     .map(|(_,_,container)|if container {"same_verified_block_record_owner"} else {"insert_or_unspecified_seqend_owner"})
             });
+            let before=self.report.source_records.len();
             self.visit_source_occurrence(row,parent,parent_layer,path,source_lines,sequence_basis)?;
+            if row.0.value=="POLYLINE" && source_lines.is_some() &&
+                self.report.source_records[before].reason.as_deref().is_some_and(|e|e.contains("unsupported source entity in precise curve profile")) {
+                let (_,owners)=source_lines.expect("source mode");
+                match legacy_polyline_source_evidence(rows,index,self.scale,parent,before+1,owners){
+                    Ok(v)=>self.report.source_records[before].legacy_polyline_evidence=Some(v),
+                    Err(e)=>self.report.source_records[before].legacy_polyline_evidence_unavailable=Some(e.to_string()),
+                }
+            }
         }
         Ok(())
     }
@@ -389,6 +628,12 @@ impl Reader<'_, '_> {
             source_attribute_sequence_owner_basis: None,
             solid_fill_evidence: None,
             solid_fill_evidence_unavailable: None,
+            face_outline_evidence: None,
+            face_outline_evidence_unavailable: None,
+            legacy_polyline_evidence: None,
+            legacy_polyline_evidence_unavailable: None,
+            hatch_line_loop_evidence: None,
+            hatch_line_loop_evidence_unavailable: None,
         };
         if let Ok(f) = &f {
             entry.handle = scalar(f, 5).ok().flatten().map(str::to_string);
@@ -542,10 +787,23 @@ impl Reader<'_, '_> {
                         Err(e)=>self.report.source_records[i].wide_polyline_evidence_unavailable=Some(e.to_string()),
                     }
                 }
+                if kind=="HATCH" && source_lines.is_some() && matches!(&e,
+                    ExactCurveError::InvalidGeometry("disconnected HATCH edge loop"|"collapsed or nonfinite line"|"degenerate linear HATCH ring"|"zero signed area for linear HATCH ring")) {
+                    match hatch_line_loop_source_evidence(&f,self.scale,parent,i+1){
+                        Ok(v)=>self.report.source_records[i].hatch_line_loop_evidence=Some(v),
+                        Err(e)=>self.report.source_records[i].hatch_line_loop_evidence_unavailable=Some(e.to_string()),
+                    }
+                }
                 if kind=="SOLID" {
                     match solid_fill_source_evidence(&f,self.scale,parent,i+1) {
                         Ok(v)=>self.report.source_records[i].solid_fill_evidence=Some(v),
                         Err(e)=>self.report.source_records[i].solid_fill_evidence_unavailable=Some(e.to_string()),
+                    }
+                }
+                if kind=="3DFACE" {
+                    match face_outline_source_evidence(&f,self.scale,parent,i+1) {
+                        Ok(v)=>self.report.source_records[i].face_outline_evidence=Some(v),
+                        Err(e)=>self.report.source_records[i].face_outline_evidence_unavailable=Some(e.to_string()),
                     }
                 }
                 self.omit(i, e);
@@ -751,6 +1009,53 @@ pub fn read_exact_dxf_geometry(
 }
 
 #[cfg(test)]
+mod hatch_line_source_tests {
+    use super::*;
+    #[test]
+    fn genuine_ring_zero_span_and_open_gap_remain_distinct() {
+        let input="0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nHATCH\n5\n1\n8\n0\n10\n0\n20\n0\n30\n0\n91\n3\n92\n1\n93\n4\n72\n1\n10\n0\n20\n0\n11\n100\n21\n0\n72\n1\n10\n100\n20\n0\n11\n100\n21\n0\n72\n1\n10\n100\n20\n0\n11\n100\n21\n100\n72\n1\n10\n100\n20\n100\n11\n0\n21\n0\n97\n0\n92\n1\n93\n3\n72\n1\n10\n0.0000001\n20\n0\n11\n100\n21\n0\n72\n1\n10\n100\n20\n0\n11\n100\n21\n100\n72\n1\n10\n100\n20\n100\n11\n0\n21\n0\n97\n0\n92\n1\n93\n3\n72\n1\n10\n1\n20\n0\n11\n100\n21\n0\n72\n1\n10\n100\n20\n0\n11\n100\n21\n100\n72\n1\n10\n100\n20\n100\n11\n0\n21\n0\n97\n0\n0\nENDSEC\n0\nEOF\n";
+        let report=inspect_exact_dxf_source_occurrences(input.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).unwrap();
+        let evidence=report.source_records[0].hatch_line_loop_evidence.as_ref().unwrap();
+        assert_eq!(evidence.len(),3);
+        assert_eq!(evidence[0].zero_length_edge_count,1);
+        assert_eq!(evidence[0].raw_edges.len(),4);
+        assert_eq!(evidence[0].world_line_edges.len(),3);
+        assert!(evidence[0].closed_exact_source_ring && evidence[0].nominal_closed_candidate);
+        assert!(!evidence[1].closed_exact_source_ring && evidence[1].nominal_closed_candidate);
+        assert_eq!(evidence[1].max_source_gap,1e-7);
+        assert!(!evidence[2].closed_exact_source_ring && !evidence[2].nominal_closed_candidate);
+        assert_eq!(evidence[2].max_source_gap,1.);
+        assert!(evidence.iter().all(|e|!e.fill_boundary_verified));
+        assert!(report.curves.is_empty() && !report.complete);
+        assert!(inspect_exact_dxf_geometry(input.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).unwrap().source_records[0].hatch_line_loop_evidence.is_none());
+    }
+}
+
+#[cfg(test)]
+mod legacy_polyline_source_tests {
+    use super::*;
+    #[test]
+    fn authored_3d_closed_and_2d_bulged_sequences_are_source_only() {
+        let input="0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nPOLYLINE\n5\n1\n8\n0\n70\n9\n10\n0\n20\n0\n30\n0\n0\nVERTEX\n5\n2\n330\n1\n70\n32\n10\n0\n20\n0\n30\n100\n0\nVERTEX\n5\n3\n330\n1\n70\n32\n10\n4000\n20\n0\n30\n100\n0\nVERTEX\n5\n4\n330\n1\n70\n32\n10\n4000\n20\n3000\n30\n100\n0\nVERTEX\n5\n5\n330\n1\n70\n32\n10\n0\n20\n3000\n30\n100\n0\nSEQEND\n5\n6\n330\n1\n0\nPOLYLINE\n5\n7\n8\n0\n70\n0\n10\n0\n20\n0\n30\n200\n40\n20\n41\n40\n0\nVERTEX\n5\n8\n330\n7\n10\n0\n20\n0\n30\n0\n42\n0.5\n0\nVERTEX\n5\n9\n330\n7\n10\n4000\n20\n0\n30\n0\n42\n0.75\n0\nSEQEND\n5\nA\n330\n7\n0\nENDSEC\n0\nEOF\n";
+        let report=inspect_exact_dxf_source_occurrences(input.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).unwrap();
+        let rows=report.source_records.iter().filter(|r|r.kind=="POLYLINE").collect::<Vec<_>>();
+        let a=rows[0].legacy_polyline_evidence.as_ref().unwrap();
+        assert!(a.authored_closed && !a.solid_3d_verified);
+        assert_eq!(a.coordinate_basis,"wcs_in_containing_space");
+        assert_eq!(a.world_centerline_metres.len(),4);
+        let b=rows[1].legacy_polyline_evidence.as_ref().unwrap();
+        assert_eq!(b.coordinate_basis,"ocs_in_containing_space");
+        assert_eq!(b.source_elevation,200.);
+        assert_eq!(b.source_default_start_width,Some(20.));
+        assert_eq!(b.unused_open_terminal_bulge,Some(0.75));
+        assert!(matches!(b.world_centerline_metres[0].curve,Curve3D::Arc{..}));
+        assert_eq!(b.world_centerline_metres.len(),1);
+        assert!(report.curves.is_empty() && !report.complete);
+        assert!(inspect_exact_dxf_geometry(input.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).unwrap().source_records.iter().all(|r|r.legacy_polyline_evidence.is_none()));
+    }
+}
+
+#[cfg(test)]
 mod solid_fill_evidence_tests {
     use super::*;
     #[test]
@@ -772,6 +1077,39 @@ mod solid_fill_evidence_tests {
         let report=inspect_exact_dxf_geometry(crossed.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).unwrap();
         assert!(report.source_records[0].solid_fill_evidence.is_none());
         assert!(report.source_records[0].solid_fill_evidence_unavailable.is_some());
+    }
+}
+
+#[cfg(test)]
+mod face_outline_evidence_tests {
+    use super::*;
+    #[test]
+    fn actual_face_wcs_edges_and_hidden_flags_are_retained_without_surface_import(){
+        let input="0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\n3DFACE\n5\n1\n8\n0\n10\n0\n20\n0\n30\n100\n11\n4000\n21\n0\n31\n100\n12\n4000\n22\n3000\n32\n100\n13\n0\n23\n3000\n33\n100\n70\n5\n0\n3DFACE\n5\n2\n8\n0\n10\n0\n20\n0\n11\n4000\n21\n0\n12\n0\n22\n3000\n13\n0\n23\n3000\n70\n8\n0\nENDSEC\n0\nEOF\n";
+        let report=inspect_exact_dxf_geometry(input.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).unwrap();
+        assert!(report.curves.is_empty()&&!report.complete);
+        let q=report.source_records[0].face_outline_evidence.as_ref().unwrap();
+        assert!(q.source_planar_convex_outline_candidate);
+        assert_eq!(q.world_outline_metres,vec![[0.,0.,0.1],[4.,0.,0.1],[4.,3.,0.1],[0.,3.,0.1]]);
+        assert_eq!(q.outline_segment_invisible,vec![true,false,true,false]);
+        assert_eq!(q.outline_segments.len(),4);
+        assert!(!q.building_component_boundary_verified&&!q.solid_3d_verified);
+        let t=report.source_records[1].face_outline_evidence.as_ref().unwrap();
+        assert!(t.source_triangle_fourth_corner_repeated&&t.source_planar_convex_outline_candidate);
+        assert_eq!(t.outline_segment_source_edge_indices,[0,1,3]);
+        assert_eq!(t.outline_segment_invisible,[false,false,true]);
+        assert!(read_exact_dxf_geometry(input.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).is_err());
+        let skewed=input.replace("13\n0\n23\n3000\n33\n100","13\n0\n23\n3000\n33\n200");
+        let report=inspect_exact_dxf_geometry(skewed.as_bytes(),ExactDxfUnitPolicy::RequireInsunits).unwrap();
+        let q=report.source_records[0].face_outline_evidence.as_ref().unwrap();
+        assert!(!q.source_planar_convex_outline_candidate);
+        assert_eq!(q.outline_segments.len(),4);
+        // Actual parent transform, not OCS or a flattened XY approximation.
+        let f=vec![(10,"0".into()),(20,"0".into()),(11,"4".into()),(21,"0".into()),
+          (12,"4".into()),(22,"3".into()),(13,"0".into()),(23,"3".into())];
+        let p=Pose::insert(Vec3::unit_z(),Vec3::new(10.,20.,0.),Vec3::zero(),Vec3::new(2.,1.,1.),90.).unwrap();
+        let e=face_outline_source_evidence(&f,1.,p,1).unwrap();
+        assert_eq!(e.world_outline_metres,vec![[10.,20.,0.],[10.,28.,0.],[7.,28.,0.],[7.,20.,0.]]);
     }
 }
 

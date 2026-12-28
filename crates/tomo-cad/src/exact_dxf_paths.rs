@@ -317,6 +317,15 @@ pub(super) fn wide_polyline_source(f: &[Field], scale: f64) -> R<(RawWidePolylin
     },path))
 }
 
+/// Simple legacy 2D POLYLINE: the parent plane elevation is authoritative,
+/// while its physically ordered VERTEX records supply planar coordinates.
+pub(super) fn legacy_2d_path(
+    f:&[Field], vertices:&[([f64;3],f64)], scale:f64, closed:bool,
+)->R<ExactDxfPath>{
+    let vertices=vertices.iter().map(|(p,b)|Vertex{x:p[0],y:p[1],b:*b}).collect();
+    path_from_vertices(vertices,closed,Basis::new(f,scale,opt(f,30,0.)?)?,None)
+}
+
 struct Cursor<'a> {
     f: &'a [Field],
     i: usize,
@@ -684,6 +693,68 @@ fn hatch(f: &[Field], scale: f64) -> R<Vec<ExactDxfPath>> {
             return Err(bad("unexpected data after HATCH boundaries"));
         }
     }
+    Ok(out)
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct RawHatchLineEdge {
+    pub source_start_xy:[f64;2],
+    pub source_end_xy:[f64;2],
+}
+pub(super) struct HatchLineSourcePath {
+    pub raw_edges:Vec<RawHatchLineEdge>,
+    pub flags:usize,
+    pub source_gap_lengths:Vec<f64>,
+    pub zero_length_edge_count:usize,
+    pub nominal_start_vertex_signed_area_source_units2:f64,
+    pub segments:Vec<ExactDxfCurve>,
+}
+/// Read only authored line-edge HATCH loops. Zero spans are retained as
+/// source observations but do not generate lines. Gaps are never stitched.
+pub(super) fn hatch_line_source_paths(f:&[Field],scale:f64)->R<Vec<HatchLineSourcePath>> {
+    let boundary=f.iter().position(|p|p.0==91).ok_or(ExactCurveError::MissingGroup(91))?;
+    let h=&f[..boundary];
+    if opt(h,10,0.)?!=0. || opt(h,20,0.)?!=0. {return Err(bad("invalid HATCH elevation point"));}
+    let frame=Basis::new(h,scale,opt(h,30,0.)?)?;
+    let mut c=Cursor{f,i:boundary};
+    let count=cap(c.n(91)?)?;
+    if count==0 {return Err(bad("empty HATCH"));}
+    let mut out=Vec::new();
+    for _ in 0..count {
+        let flags=c.n(92)?;
+        if flags&!31!=0 || flags&2!=0 {return Err(ExactCurveError::Unsupported("non-line-edge HATCH source path"));}
+        let n=cap(c.n(93)?)?;
+        if n==0 {return Err(bad("empty HATCH edge loop"));}
+        let mut raw_edges=Vec::with_capacity(n);
+        let mut segments=Vec::new();
+        for _ in 0..n {
+            if c.n(72)?!=1 {return Err(ExactCurveError::Unsupported("nonlinear HATCH source edge"));}
+            let (x,y)=c.xy(10)?;
+            let (u,v)=c.xy(11)?;
+            raw_edges.push(RawHatchLineEdge{source_start_xy:[x,y],source_end_xy:[u,v]});
+            if [x,y]!=[u,v] {segments.push(segment(frame.point(x,y)?,frame.point(u,v)?)?);}
+        }
+        let nonzero=raw_edges.iter().filter(|e|e.source_start_xy!=e.source_end_xy).collect::<Vec<_>>();
+        let zero_length_edge_count=raw_edges.len()-nonzero.len();
+        let source_gap_lengths=nonzero.iter().zip(nonzero.iter().cycle().skip(1)).map(|(a,b)|{
+            (a.source_end_xy[0]-b.source_start_xy[0]).hypot(a.source_end_xy[1]-b.source_start_xy[1])
+        }).collect::<Vec<_>>();
+        let area=if nonzero.len()<3 {0.} else {
+            let [x,y]=nonzero[0].source_start_xy;
+            nonzero[1..].windows(2).map(|p|{
+                let [a,b]=p[0].source_start_xy;let [u,v]=p[1].source_start_xy;
+                (a-x)*(v-y)-(b-y)*(u-x)
+            }).sum::<f64>()/2.
+        };
+        if !area.is_finite() || source_gap_lengths.iter().any(|v|!v.is_finite()) {return Err(bad("nonfinite HATCH source observations"));}
+        let refs=cap(c.n(97)?)?;
+        for _ in 0..refs{
+            let handle=c.take(330)?;
+            if handle.is_empty() || !handle.bytes().all(|b|b.is_ascii_hexdigit()){return Err(ExactCurveError::InvalidGroup(330));}
+        }
+        out.push(HatchLineSourcePath{raw_edges,flags,source_gap_lengths,zero_length_edge_count,nominal_start_vertex_signed_area_source_units2:area,segments});
+    }
+    if c.f[c.i..].iter().any(|p|matches!(p.0,91|92|93|97|330)){return Err(bad("undeclared HATCH boundary data"));}
+    if c.peek().is_some_and(|k|!matches!(k,75|76|52|41|77|78|47|98|450|1001..=1071)){return Err(bad("unexpected data after HATCH boundaries"));}
     Ok(out)
 }
 /// Parse authored geometry before preview tessellation. Paths preserve source order,
