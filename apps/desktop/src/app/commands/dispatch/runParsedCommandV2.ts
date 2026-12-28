@@ -108,10 +108,11 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   if(exactV2.active()&&isExactControlCommandV2(name)){
     if(parsed.inMacro||ownsAiSession){log("info",name+": use the native viewport command.");return;}
     if(name!=="PointsOff"){solidTool.cancel();featurePicker.cancel(false);exactSurface.cancel(false);if(!exactCurveEdit.control?.active())exactCurveEdit.cancel(false);}
-    exactCurveEdit.control?.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(cplaneRef.current).normal);
+    const readFrame=()=>exactFrameFromCPlaneV2(effectiveCPlaneForPane(cplaneRef.current,ports.readPane?.()));
+    exactCurveEdit.control?.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(cplaneRef.current).normal,readFrame);
     return;
   }
-  if(["Move","Rotate","Scale"].includes(name)&&exactCurveEdit.control?.text(name+" "+raw))return;
+  if(["Move","Rotate","Scale","SetPt"].includes(name)&&exactCurveEdit.control?.text(name+" "+raw))return;
   exactCurveEdit?.control?.cancel(false);
 
   if(isSurfaceAnalysisCommandV2(name)){

@@ -5,6 +5,7 @@ import type {InteractiveSessionState} from "../types/blueprint";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import type {M2Ghost} from "./m2ToolPortsV2";
 import type {PreviewFrameV2} from "./splitResultPreviewV2";
+import {m2PreviewIds,m2PreviewPlan,m2PreviewRows} from "./m2PreviewV2";
 
 const view:KernelReadProjectionV2={documentId:"native",revision:3,caches:[],unavailable:[],undoDepth:3,redoDepth:0};
 const row:NativeControlLatticeV2={entityId:"curve",kind:"curve",dimensions:[4],degree:[2],knots:[[0,0,0,.5,1,1,1]],source:"stored_nurbs",editable:true,
@@ -144,5 +145,47 @@ describe("native control edit workflow",()=>{
     const {tool,ports,advance}=fixture();tool.start("PointsOn","","m");await settle();
     const b=tool.binding()!,drag=b.begin(b.grips[1].key)!;drag.hover([1,0,0]);advance();
     drag.finish([1,0,0]);await settle();expect(ports.execute).not.toHaveBeenCalled();expect(tool.binding()).toBeUndefined();
+  });
+  it("F10 SetPt sends canonical selected indices on each curve with the real captured plane and writes after one actual draw",async()=>{
+    const loop:NativeControlLatticeV2={...row,entityId:"loop",closed:true,controls:row.controls.map(p=>({...p,
+      ...(p.index===0?{aliases:[3]}:p.index===3?{aliases:[0],position:row.controls[0].position}:{})}))};
+    const f=fixture([{entity:"curve"},{entity:"loop"}],[row,loop],false);
+    const frame={origin:{x:0,y:1,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:0,z:1},normal:{x:0,y:-1,z:0}};
+    const top={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+    let active=top;
+    const readFrame=vi.fn(()=>active);
+    f.tool.start("PointsOn","","mm",top.normal,readFrame);await settle();
+    const b=f.tool.binding()!;
+    expect(b.grips.filter(v=>v.entityId==="loop")).toHaveLength(3);
+    b.select([b.grips[1].key,b.grips[4].key],"replace");
+    active=frame;
+    expect(readFrame).not.toHaveBeenCalled();
+    f.ports.session()?.exactDocumentText?.("SetPt AlignToCPlane SetX=Yes 4000,5000,6000");
+    await settle();
+    const cmd={type:"curve_edit",edits:[
+      {operation:"set_curve_control_coordinates",curve:"curve",indices:[1],axes:[true,false,true],world_point:{x:4,y:5,z:6},frame},
+      {operation:"set_curve_control_coordinates",curve:"loop",indices:[0],axes:[true,false,true],world_point:{x:4,y:5,z:6},frame},
+    ]};
+    expect(f.ports.session()?.commandName).toBe("SetPt");expect(f.ports.peek.mock.lastCall?.[1]).toEqual(cmd);
+    const plan=m2PreviewPlan(cmd)!,ids=m2PreviewIds(plan,{upserted:["curve"],removed:[]})!;
+    expect(ids).toEqual(["curve"]);expect(m2PreviewRows(plan,ids,[{entityId:"curve",display:{kind:"curve",status:"ready"}}])).toBe(true);
+    active=top; // A later view switch must not retarget an already-previewed draft.
+    f.ports.session()?.exactCurveConstruction?.text("");await settle();expect(f.ports.execute).not.toHaveBeenCalled();
+    f.ports.paint.mock.lastCall![0]!.rendered!();await settle();expect(f.ports.execute.mock.calls).toEqual([[view,cmd]]);
+    expect(readFrame).toHaveBeenCalledTimes(1);
+  });
+  it("uses one native SetPt action after a real offscreen frame opportunity and permits Escape without writes",async()=>{
+    const a=fixture(undefined,undefined,false);a.tool.start("PointsOn","","m");await settle();
+    const b=a.tool.binding()!;b.select([b.grips[1].key],"replace");
+    a.tool.text("SetPt 0,0,3");await settle();a.tool.finish();await settle();
+    a.ports.paint.mock.lastCall![0]!.frameUnavailable!();await settle();
+    expect(a.ports.execute).toHaveBeenCalledOnce();
+    const f=fixture(undefined,undefined,false);f.tool.start("PointsOn","","m");await settle();
+    const g=f.tool.binding()!;g.select([g.grips[2].key],"replace");
+    f.tool.text("SetPt 0,0,3");await settle();f.tool.finish();await settle();
+    const painted=f.ports.paint.mock.lastCall![0]!;
+    f.ports.session()?.exactDocumentCancel?.();painted.rendered!();await settle();
+    expect(f.ports.execute).not.toHaveBeenCalled();expect(f.ports.session()?.commandName).toBe("PointsOn");
+    expect(f.tool.binding()?.selected).toEqual([g.grips[2].key]);
   });
 });
