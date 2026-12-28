@@ -1181,16 +1181,22 @@ export interface BlueprintCanvasProps {
   onImportGrasshopperFile?: (file: File) => Promise<boolean>;
 }
 
+type NodeDrag = {
+  kind: "node";
+  pointerId: number;
+  startX: number;
+  startY: number;
+  dx: number;
+  dy: number;
+  positions: ReadonlyMap<string, NodeInstance["position"]>;
+  session: object | undefined;
+  before: BlueprintGraph;
+  latest: BlueprintGraph;
+};
+
 type DragState =
   | { kind: "pan"; node?: NodeInstance; startX: number; startY: number; panX: number; panY: number; button: number; moved: boolean }
-  | {
-      kind: "node";
-      id: string;
-      startX: number;
-      startY: number;
-      orig: [number, number];
-      members?: Array<{ id: string; orig: [number, number] }>;
-    }
+  | NodeDrag
   | {
       kind: "wire";
       fromNode: string;
@@ -1466,6 +1472,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     lastGraphRef.current = graphHistoryOwner?.graph ?? graph;
     lastHistoryPushAtRef.current = Number.NEGATIVE_INFINITY;
     numericScrub.current = null;
+    if (dragRef.current?.kind === "node") dragRef.current = null;
     applyingHistoryRef.current = false;
     const empty = createBlueprintHistory();
     historyRef.current = empty;
@@ -1484,6 +1491,26 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     if (ownsHistory()) recordGraphEdit(before, after);
     onGraphChangeRef.current(after);
   }, [ownsHistory, recordGraphEdit]);
+
+  const ownsNodeDrag = useCallback((drag: NodeDrag) =>
+    historyDomainRef.current === drag.session &&
+    (!graphHistoryOwner || (graphHistoryOwner.session === drag.session && graphHistoryOwner.graph === drag.latest)),
+  [graphHistoryOwner]);
+
+  const finishNodeDrag = useCallback((commit: boolean) => {
+    const drag = dragRef.current;
+    if (drag?.kind !== "node") return;
+    dragRef.current = null;
+    if (drag.before === drag.latest || !ownsNodeDrag(drag)) return;
+    if (commit) {
+      recordGraphEdit(drag.before, drag.latest);
+    } else {
+      lastGraphRef.current = drag.before;
+      onGraphChangeRef.current(drag.before);
+    }
+  }, [ownsNodeDrag, recordGraphEdit]);
+  const finishNodeDragRef = useRef(finishNodeDrag);
+  finishNodeDragRef.current = finishNodeDrag;
 
   const undoBlueprint = useCallback(() => {
     if (!ownsHistory()) return;
@@ -1770,8 +1797,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     return () => cancelAnimationFrame(raf);
   }, [graphFitKey, fitView]);
 
-  /* Coalesce live drafts and node moves; discrete commands and completed
-     numeric pointer gestures record their own snapshots. */
+  /* Coalesce live drafts; discrete commands and completed pointer
+     gestures record their own snapshots. */
   useEffect(() => {
     if (!ownsHistory() || (graphHistoryOwner && graphHistoryOwner.graph !== graph)) return;
     const previous = lastGraphRef.current;
@@ -1916,22 +1943,22 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         if (Math.hypot(dx, dy) > 3) drag.moved = true;
         setViewportLive({ x: drag.panX + dx, y: drag.panY + dy }, zoomRef.current);
       } else if (drag.kind === "node") {
+        if (e.pointerId !== drag.pointerId || !ownsNodeDrag(drag)) return;
         const dx = (e.clientX - drag.startX) / zoomRef.current;
         const dy = (e.clientY - drag.startY) / zoomRef.current;
-        const g = graphRef.current;
-        const members = drag.members && drag.members.length > 0
-          ? drag.members
-          : [{ id: drag.id, orig: drag.orig }];
-        const origById = new Map(members.map((mm) => [mm.id, mm.orig]));
-        onGraphChangeRef.current({
-          ...g,
-          nodes: g.nodes.map((n) => {
-            const orig = origById.get(n.id);
-            return orig
-              ? { ...n, position: [orig[0] + dx, orig[1] + dy] as [number, number] }
-              : n;
+        if (dx === drag.dx && dy === drag.dy) return;
+        drag.dx = dx;
+        drag.dy = dy;
+        const before = drag.before;
+        drag.latest = dx === 0 && dy === 0 ? before : {
+          ...before,
+          nodes: before.nodes.map((node) => {
+            const orig = drag.positions.get(node.id);
+            return orig ? { ...node, position: [orig[0] + dx, orig[1] + dy] } : node;
           }),
-        });
+        };
+        lastGraphRef.current = drag.latest;
+        onGraphChangeRef.current(drag.latest);
       } else if (drag.kind === "wire") {
         const rect = containerRef.current?.getBoundingClientRect();
         if (!rect) return;
@@ -1964,6 +1991,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
 
     const onUp = (e: PointerEvent) => {
       const drag = dragRef.current;
+      if (drag?.kind === "node") {
+        if (e.pointerId === drag.pointerId) finishNodeDrag(true);
+        return;
+      }
       dragRef.current = null;
       // Right-click (without drag) opens the context menu; right-drag pans.
       if (drag && drag.kind === "pan" && drag.button === 2 && !drag.moved) {
@@ -1999,13 +2030,19 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       }
     };
 
+    const onCancel = (e: PointerEvent) => {
+      const drag = dragRef.current;
+      if (drag?.kind === "node" && e.pointerId === drag.pointerId) finishNodeDrag(false);
+    };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
     return () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
     };
-  }, [createWire, flushPendingViewport, setViewportLive]);
+  }, [createWire, finishNodeDrag, flushPendingViewport, ownsNodeDrag, setViewportLive]);
 
   /* ---------------- wheel zoom (around cursor) ---------------- */
   /* Wheel events (notably trackpads) arrive far more often than the
@@ -2054,6 +2091,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       }
       if (e.key === "Escape") {
         setMenu(null);
+        finishNodeDragRef.current(false);
         dragRef.current = null;
         setWireDrag(null);
         setHoverPin(null);
@@ -2121,17 +2159,19 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       setSelected(node.id);
       memberIds = [node.id];
     }
-    const byId = new Map(graphRef.current.nodes.map((n) => [n.id, n]));
+    const before = graphRef.current;
+    const members = new Set(memberIds);
     dragRef.current = {
       kind: "node",
-      id: node.id,
+      pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
-      orig: [node.position[0], node.position[1]],
-      members: memberIds.map((id) => {
-        const m = byId.get(id);
-        return { id, orig: m ? ([m.position[0], m.position[1]] as [number, number]) : ([node.position[0], node.position[1]] as [number, number]) };
-      }),
+      dx: 0,
+      dy: 0,
+      positions: new Map(before.nodes.filter((n) => members.has(n.id)).map((n) => [n.id, n.position])),
+      session: documentDomain,
+      before,
+      latest: before,
     };
   };
 
@@ -2784,8 +2824,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   }
   const activeDrag = dragRef.current;
   if (activeDrag?.kind === "node") {
-    forcedVisibleNodeIds.add(activeDrag.id);
-    for (const m of activeDrag.members ?? []) forcedVisibleNodeIds.add(m.id);
+    for (const id of activeDrag.positions.keys()) forcedVisibleNodeIds.add(id);
   }
   const visibleNodeIds = new Set<string>();
   for (const node of graph.nodes) {
