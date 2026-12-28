@@ -215,20 +215,70 @@ fn point(s: &Support<'_>, at: f64, total: f64, work: &mut Work) -> Result<Vec3> 
     checked_point(p)?;
     Ok(p)
 }
+struct StationBudget {
+    remaining: usize,
+    max_segments: Option<u32>,
+    exhausted: &'static str,
+}
+
+impl Curve3D {
+    /// Divide the authored support into equal arc-length segments without
+    /// using a display curve, assigning entity IDs, or changing a document.
+    /// Open curves include both endpoints when requested; a closed curve
+    /// emits its seam once. The caller chooses its data budget independently
+    /// of the CAD point-batch write limit.
+    pub fn divide_points_by_count(
+        &self,
+        segments: u32,
+        include_ends: bool,
+        max_stations: usize,
+    ) -> Result<Vec<Vec3>> {
+        if let Self::NurbsCurve { curve } = self {
+            curve.validate().map_err(|error| bad(&error.to_string()))?;
+        }
+        stations(
+            self,
+            &ArchitectDivisionV2::Count { segments },
+            include_ends,
+            StationBudget {
+                remaining: max_stations,
+                max_segments: None,
+                exhausted: "Divide exceeds the requested station budget",
+            },
+        )
+    }
+}
+
 pub(super) fn nodes(
     curve: &Curve3D,
     division: &ArchitectDivisionV2,
     mark: bool,
     remaining: usize,
 ) -> Result<Vec<Vec3>> {
+    stations(
+        curve,
+        division,
+        mark,
+        StationBudget {
+            remaining,
+            max_segments: Some(257),
+            exhausted: "Divide cannot generate more than 256 points in one batch",
+        },
+    )
+}
+
+fn stations(
+    curve: &Curve3D,
+    division: &ArchitectDivisionV2,
+    mark: bool,
+    budget: StationBudget,
+) -> Result<Vec<Vec3>> {
     let mut work = Work(2_000_000);
     let (s, total, closed) = support(curve, &mut work)?;
-    let mut stations = Vec::with_capacity(remaining.min(32));
+    let mut stations = Vec::with_capacity(budget.remaining.min(32));
     let mut add = |x: f64| -> Result<()> {
-        if stations.len() >= remaining {
-            return Err(bad(
-                "Divide cannot generate more than 256 points in one batch",
-            ));
+        if stations.len() >= budget.remaining {
+            return Err(bad(budget.exhausted));
         }
         if stations
             .last()
@@ -244,7 +294,9 @@ pub(super) fn nodes(
     }
     match *division {
         ArchitectDivisionV2::Count { segments: n } => {
-            if !(1..=257).contains(&n) || total / (n as f64) <= GEOMETRY_TOLERANCE {
+            if n == 0 || budget.max_segments.is_some_and(|max| n > max)
+                || total / (n as f64) <= GEOMETRY_TOLERANCE
+            {
                 return Err(bad("unsupported count or sub-tolerance segment length"));
             }
             for j in 1..n {
@@ -663,11 +715,114 @@ mod tests {
     }
 
     #[test]
+    fn public_count_stations_match_stock_truss_exact_points_and_live_count() {
+        // McNeel Simple Truss original 8ae74f32…: literal Panels 10 and 2
+        // feed Multiply then Divide Curve.N. The stored fallback N=10 is inactive.
+        let start = Vec3::new(14.3, 2.1, 0.);
+        let end = Vec3::new(78.2, 2.09999999999999, 0.);
+        let curve = Curve3D::Line { start, end };
+        for runs in [10, 5] {
+            let segments = runs * 2;
+            let out = curve.divide_points_by_count(segments, true, 64).unwrap();
+            assert_eq!(out.len(), segments as usize + 1);
+            assert_eq!(out[0], start);
+            assert_eq!(out[out.len() - 1], end);
+            assert_eq!(out, nodes(&curve, &ArchitectDivisionV2::Count { segments }, true, 256).unwrap());
+            for (i, point) in out.iter().enumerate() {
+                let expected = start + (end - start) * (i as f64 / segments as f64);
+                assert!(point.distance(expected) < 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn public_count_stations_keep_the_caller_budget_separate_from_batch_writes() {
+        let curve = Curve3D::Line { start: p(0.), end: p(100.) };
+        let division = ArchitectDivisionV2::Count { segments: 300 };
+        let open = curve.divide_points_by_count(300, true, 301).unwrap();
+        assert_eq!(open.len(), 301);
+        assert_eq!(open[0], p(0.));
+        assert_eq!(open[150], p(50.));
+        assert_eq!(open[300], p(100.));
+        let interior = curve.divide_points_by_count(300, false, 299).unwrap();
+        assert_eq!(interior, open[1..300]);
+        assert!(curve.divide_points_by_count(300, true, 300).is_err());
+        assert!(curve.divide_points_by_count(0, true, 301).is_err());
+        assert!(curve.divide_points_by_count(1, false, 0).unwrap().is_empty());
+        assert!(nodes(&curve, &division, true, 256).is_err());
+    }
+
+    #[test]
+    fn public_count_matches_readonly_cad_preparation_for_the_stock_line() {
+        use crate::brep::v2::command::{EntityIdV2, KernelCommandV2};
+
+        let mut session = KernelSessionV2::new("stock-truss-divide-parity").unwrap();
+        let id = EntityIdV2("authored-line".to_owned());
+        let start = Vec3::new(14.3, 2.1, 0.);
+        let end = Vec3::new(78.2, 2.09999999999999, 0.);
+        session.execute(KernelCommandV2::Line { id: id.clone(), start, end }).unwrap();
+        let revision = session.revision();
+        let checkpoint = session.export_checkpoint_json().unwrap();
+        let support = Curve3D::Line { start, end };
+
+        for segments in [20, 10, 1] {
+            let command = session.prepare_divide_stations_at(
+                revision,
+                std::slice::from_ref(&id),
+                "truss",
+                &ArchitectDivisionV2::Count { segments },
+                true,
+            ).unwrap();
+            let KernelCommandV2::PointBatch { points } = command else { panic!("expected native point batch") };
+            let points: Vec<_> = points.into_iter().map(|row| row.point).collect();
+            let pure = support.divide_points_by_count(segments, true, 512).unwrap();
+            let bits = |point: &Vec3| [point.x.to_bits(), point.y.to_bits(), point.z.to_bits()];
+            assert_eq!(points.iter().map(bits).collect::<Vec<_>>(), pure.iter().map(bits).collect::<Vec<_>>());
+            assert_eq!(pure.len(), segments as usize + 1);
+        }
+
+        // The full downstream list may exceed the CAD author's batch cap.
+        let pure = support.divide_points_by_count(256, true, 257).unwrap();
+        assert_eq!(pure.len(), 257);
+        assert_eq!(pure.iter().step_by(2).count(), 129);
+        assert!(session.prepare_divide_stations_at(
+            revision,
+            &[id],
+            "truss",
+            &ArchitectDivisionV2::Count { segments: 256 },
+            true,
+        ).is_err());
+        assert_eq!(session.revision(), revision);
+        assert_eq!(session.export_checkpoint_json().unwrap(), checkpoint);
+    }
+
+    #[test]
+    fn public_count_reads_native_periodic_data_without_clamping_the_seam() {
+        let spline = NurbsCurve::from_control_points(&[
+            Vec3::new(0., 0., 0.),
+            Vec3::new(4., 0., 0.),
+            Vec3::new(4., 2., 0.),
+            Vec3::new(0., 2., 0.),
+        ], 2, true).unwrap();
+        let parameters = spline.domain();
+        let seam = spline.evaluate(parameters.0);
+        let support = Curve3D::NurbsCurve { curve: spline };
+        let end_points = support.divide_points_by_count(4, true, 4).unwrap();
+        assert_eq!(end_points.len(), 4);
+        assert!(end_points[0].distance(seam) < GEOMETRY_TOLERANCE);
+        assert!(end_points[0].distance(end_points[3]) > 0.5);
+        let Curve3D::NurbsCurve { mut curve } = support else { unreachable!() };
+        curve.knots.pop();
+        assert!(Curve3D::NurbsCurve { curve }.divide_points_by_count(4, true, 4).is_err());
+    }
+
+    #[test]
     fn divide_weighted_arc_matches_known_arc_length_not_parameter_or_chord() {
         let radius = 3.;
         let authored = NurbsCurve::arc_on_plane(Plane::xy(), radius, 17., 107.).unwrap();
         let curve = Curve3D::NurbsCurve { curve: authored };
         let pts = nodes(&curve, &ArchitectDivisionV2::Count { segments: 7 }, true, 256).unwrap();
+        assert_eq!(pts, curve.divide_points_by_count(7, true, 8).unwrap());
         assert_eq!(pts.len(), 8);
         for (i, point) in pts.iter().enumerate() {
             let angle = (17. + 90. * i as f64 / 7.).to_radians();
@@ -743,7 +898,9 @@ mod tests {
         assert!(curve.closed);
         let rule = ArchitectDivisionV2::Count { segments: 8 };
         for (basis, sign) in [(curve.clone(), 1.), (curve.reverse(), -1.)] {
-            let pts = nodes(&Curve3D::NurbsCurve { curve: basis }, &rule, true, 256).unwrap();
+            let support = Curve3D::NurbsCurve { curve: basis };
+            let pts = nodes(&support, &rule, true, 256).unwrap();
+            assert_eq!(pts, support.divide_points_by_count(8, true, 8).unwrap());
             assert_eq!(pts.len(), 8);
             assert_eq!(pts[0], p(2.));
             for (i, point) in pts.into_iter().enumerate().skip(1) {
@@ -778,6 +935,7 @@ mod tests {
             ..authored
         } };
         let pts = nodes(&curve, &ArchitectDivisionV2::Count { segments: 5 }, true, 256).unwrap();
+        assert_eq!(pts, curve.divide_points_by_count(5, true, 6).unwrap());
         let length = |t: f64| t * (1. + 4. * t * t).sqrt() / 2. + (2. * t).asinh() / 4.;
         assert_eq!(pts.len(), 6);
         for (i, point) in pts.iter().enumerate() {

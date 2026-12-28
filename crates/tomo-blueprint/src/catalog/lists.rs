@@ -121,10 +121,11 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "List Curve Divide",
             List,
             true,
-            "Pure node dividing a curve into `count` arc-length-spaced points, with normalized parameters alongside.",
+            "Divide a curve at equal arc lengths. Count is the number of points, or segments when selected; the TOMO point mode also returns normalized station fractions.",
             vec![
                 input("curve", Curve, empty_curve()),
                 input("count", Int, i(10)),
+                input("count_is_segments", Bool, b(false)),
             ],
             vec![
                 output("points", Vec3List, empty_vec3_list()),
