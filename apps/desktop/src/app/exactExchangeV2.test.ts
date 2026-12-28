@@ -38,6 +38,19 @@ describe("exact export download boundary",()=>{
     expect(await deliverExactExchangeFile({...packet("svg").result,format:"pdf"},{format:"pdf"},"native-drawing",()=>true,save)).toMatchObject({ok:false,code:"invalidExportReply"});
     expect(save).toHaveBeenCalledTimes(1);
   });
+  it("requires the explicit native geometry-only projection receipt before delivery",async()=>{
+    const opt={format:"step",schema:"ap242",assembly:"geometry",unit:"mm"} as const;
+    const p=packet("step");
+    const projection={linksPreserved:false,rootInstances:2,linkedDefinitions:1,occurrenceLeaves:4,
+      exportedOccurrenceLeaves:4,exportedLooseObjects:24};
+    const a=setup(p);
+    expect(await exportExactExchangeV2(a.scope,opt,"building",a.save)).toMatchObject({ok:false,code:"invalidExportReply"});
+    expect(a.save).not.toHaveBeenCalled();
+    const b=setup({...p,result:{...p.result,assemblyProjection:projection}});
+    expect(await exportExactExchangeV2(b.scope,opt,"building",b.save)).toMatchObject({
+      ok:true,filename:"building.step",assemblyProjection:projection});
+    expect(b.save).toHaveBeenCalledTimes(1);
+  });
   it("does not even dispatch when a live edit or preview is pending",async()=>{
     const {scope,send,save,busy}=setup(packet("dxf"));busy();
     expect(await exportExactExchangeV2(scope,options[2],"a",save)).toMatchObject({ok:false,code:"documentNotReady"});

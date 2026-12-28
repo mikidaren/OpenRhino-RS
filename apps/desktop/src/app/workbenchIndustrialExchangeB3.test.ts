@@ -7,6 +7,12 @@ describe("industrial native exchange",()=>{
     expect(parseIndustrialExchange("ExportSKP","SelectedOnly=Yes","m")).toEqual({format:"skp",unit:"m",selectedOnly:true});
     expect(parseIndustrialExchange("ExportSTEP","Schema=AP214","cm")).toEqual({format:"step",schema:"ap214",unit:"cm",selectedOnly:false});
   });
+  it("requires an explicit geometry-only STEP assembly projection",()=>{
+    expect(parseIndustrialExchange("ExportSTEP","Assembly=Geometry Schema=AP242 Unit=mm","m")).toEqual({
+      format:"step",schema:"ap242",assembly:"geometry",unit:"mm",selectedOnly:false});
+    expect(parseIndustrialExchange("ExportSTEP","Schema=AP242","m")).not.toHaveProperty("assembly");
+    expect(parseIndustrialExchange("Export3DM","Assembly=Geometry","m")).toBeUndefined();
+  });
   it("collects root ids including read-only Block occurrences without flattening",()=>{
     const view={documentId:"d",revision:9} as never;
     const s={view,group:{bodies:[{bodyId:"wall"}],curves:[{entityId:"line"}]},drawingOccurrences:["block"]} as never;
