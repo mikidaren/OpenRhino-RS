@@ -44,8 +44,9 @@ const PAIR_COMMANDS = new Set<string>([
   "BlendCrv", "ArcBlend", "Match", "Connect", "TweenCurves", "Crv2View",
 ]);
 const BODY_COMMANDS = new Set<ExtraCurveCommandName>(["DupBorder", "DupEdge"]);
+const REPLACE_OR_COPY = new Set<string>(["Match", "Connect", "ChangeDegree", "ProjectToCPlane", "FitCrv", "SimplifyCrv"]);
 export function capturesExactExtraCurveLayerV2(name: string): boolean {
-  return name === "DupBorder" || name === "DupEdge" || name === "ChangeDegree" || name === "ProjectToCPlane" || PAIR_COMMANDS.has(name);
+  return name === "DupBorder" || name === "DupEdge" || REPLACE_OR_COPY.has(name) || PAIR_COMMANDS.has(name);
 }
 
 type Point = [number, number, number];
@@ -348,8 +349,7 @@ const selectsResultInputs = (name: ExtraCurveCommandName) =>
   name === "CurveBoolean" || name === "Reverse" || capturesExactExtraCurveLayerV2(name);
 const observesResultFrame = ({ name }: Draft) => name === "CrvSeam" || selectsResultInputs(name);
 const usesActiveOutputLayer = ({ name, deleteInput }: Draft) =>
-  name === "CurveBoolean" || capturesExactExtraCurveLayerV2(name) &&
-    ((name !== "Match" && name !== "Connect" && name !== "ChangeDegree" && name !== "ProjectToCPlane") || !deleteInput);
+  name === "CurveBoolean" || capturesExactExtraCurveLayerV2(name) && (!REPLACE_OR_COPY.has(name) || !deleteInput);
 
 export function createExactExtraCurveToolV2(
   p: M2ToolPorts,
