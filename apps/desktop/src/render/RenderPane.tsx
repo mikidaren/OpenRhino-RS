@@ -475,7 +475,7 @@ export default function RenderPane({
                 </label>
                 {ruler.button}
                 <form
-                  key={hit.bodyId + hit.face}
+                  key={[hit.bodyId, hit.face, finish?.emission?.color, finish?.emission?.strength].join("/")}
                   onSubmit={(e) => {
                     e.preventDefault();
                     const data = new FormData(e.currentTarget);
@@ -484,6 +484,7 @@ export default function RenderPane({
                       textureId: finish?.textureId,
                       materialId: "default",
                       color: String(data.get("color")),
+                      emission: { color: String(data.get("emissiveColor")), strength: Number(data.get("emissiveStrength")) },
                       appearance: {
                         metalness: Number(data.get("metalness")),
                         opacity: Number(data.get("opacity")),
@@ -493,6 +494,15 @@ export default function RenderPane({
                   }}
                 >
                   <input type="color" name="color" aria-label="Color" defaultValue={finish?.color ?? "#bbbbbb"} />
+                  <label className="tr-emission">
+                    {t("发光颜色", "Emission color")}
+                    <input name="emissiveColor" type="color" defaultValue={finish?.emission?.color ?? "#fff4dc"} />
+                  </label>
+                  <label className="tr-emission">
+                    {t("发光强度", "Emission strength")}
+                    <input name="emissiveStrength" type="number" min={0} step="any"
+                      defaultValue={finish?.emission?.strength ?? 0} />
+                  </label>
                   <button type="submit">{t("应用", "Apply")}</button>
                   {(["metalness", "roughness", "opacity"] as const).map((k, i) => (
                     <label key={k}>

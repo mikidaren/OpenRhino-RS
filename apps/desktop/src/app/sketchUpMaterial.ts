@@ -1,3 +1,4 @@
+import type { EmissiveFinish } from "../materials/emission";
 import { ARCH_MATERIALS, defaultArchProps, getArchMaterial } from "../rhino/arch";
 import type { ArchMaterialId, ArchObjectProps, TriMeshData } from "../types/blueprint";
 
@@ -65,6 +66,7 @@ export function stageTrayMaterial(scope: TrayMaterialScope, ids: readonly string
 export type TrayObjectBrush = TrayMaterial & {
   /** Rendered surface overrides captured by the explicit eyedropper. */
   appearance?: { roughness:number; metalness:number; opacity:number };
+  emission?: EmissiveFinish;
 };
 
 const finiteSurface = (value:number|undefined)=>typeof value==="number" && Number.isFinite(value)

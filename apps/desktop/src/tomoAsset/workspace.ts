@@ -1,3 +1,4 @@
+import { restoreEmission, usedEmission } from "../materials/emission";
 import { textureLibrary } from "../materials/textureLibrary";
 import { responseRevision, restoreResponse } from "../materials/detailSettings";
 import { usedFinishes } from "../materials/finishRecords";
@@ -42,12 +43,16 @@ export class Workspace {
   ) {}
   usedResources() {
     const graph = this.projection?.()?.documentGraph;
-    return usedFinishes(projectFinishes, textureLibrary.snapshot(), graph?.status === "ready" ? graph.materials : [], this.instances);
+    const materials = graph?.status === "ready" ? graph.materials : [];
+    return {
+      ...usedFinishes(projectFinishes, textureLibrary.snapshot(), materials, this.instances),
+      emission: usedEmission(materials),
+    };
   }
   resources(text: string) {
-    const { textures, finishes, responses } = this.usedResources();
-    if (this.instances.length || textures.length || finishes.length || responses.length)
-      return pack(text, this.instances, this.items, textures, finishes, responses);
+    const { textures, finishes, responses, emission } = this.usedResources();
+    if (this.instances.length || textures.length || finishes.length || responses.length || emission.length)
+      return pack(text, this.instances, this.items, textures, finishes, responses, emission);
   }
   private historyRevision = -1;
   private recent = 0;
@@ -235,6 +240,7 @@ export class Workspace {
     clearLocalMaps();
     restoreTextures(p.textures ?? [], p.finishes);
     restoreResponse(p.responses ?? []);
+    restoreEmission(p.emission ?? []);
     prune(this, new Set());
     this.removed.clear();
     for (const id of this.items.keys()) if (!this.local.has(id) && !this.builtins.has(id)) this.forget(id);

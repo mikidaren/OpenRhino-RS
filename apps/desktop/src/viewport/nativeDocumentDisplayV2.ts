@@ -5,6 +5,7 @@ import {meshMarqueeTest} from "./marqueeMesh";
 import {computeMarqueeCurveSelection,marqueeRectFromState,type MarqueeState} from "./marqueeSelect";
 import type {PaneRect} from "./osnap";
 import type {DisplayMode} from "../types/blueprint";
+import {applyEmission} from "../materials/emission";
 import {styleExactPresentation,type ExactPresentationRole} from "./exactDisplayModes";
 import type {KernelPointCacheV2,KernelCurveRenderCacheV2,KernelDisplayPlacementV2,KernelRenderCacheV2} from "../app/kernelReadProjectionV2";
 
@@ -12,7 +13,7 @@ type RGBA=readonly [number,number,number,number];
 type Owner=Readonly<{kind:"model"}|{kind:"definition";id:string}>;
 type Row=Readonly<{id:string;owner:Owner;mode:string;layer:string;material:string|null;material_source:string}>;
 type Layer=Readonly<{id:string;visible:boolean;locked:boolean;parent:string|null;material:string|null;color:RGBA}>;
-type Material=Readonly<{id:string;render_material_id?:string|null;diffuse:RGBA;reflectivity?:number;reflection_glossiness?:number;face_bindings?:readonly (readonly [string,string])[];transparency:number}>;
+type Material=Readonly<{id:string;render_material_id?:string|null;diffuse:RGBA;emission?:RGBA;reflectivity?:number;reflection_glossiness?:number;face_bindings?:readonly (readonly [string,string])[];transparency:number}>;
 export type DisplayGraphV2=Readonly<{
   layers:readonly Layer[]; materials:readonly Material[];
   definitions:readonly Readonly<{id:string;members:readonly string[]}>[];
@@ -143,6 +144,7 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
         mat.metalness=THREE.MathUtils.clamp(s.finish.reflectivity??0,0,1);
         mat.roughness=THREE.MathUtils.clamp(1-(s.finish.reflection_glossiness??.25),.04,1);
         mat.userData.authoredFinish=true;
+        applyEmission(mat,s.finish);
         const tile=textureById(s.finish.render_material_id);
         if(tile)mapSurface(mat,tile);
       }
