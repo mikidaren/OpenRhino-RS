@@ -182,7 +182,7 @@ export const RHINO_MENUS:readonly MenuSpec[]=[
     cmd("从物件建立(F)","From Object","ToSubD","P1"),
     group("subdPrimitives","基础元素(P)","SubD Primitives",cmd("长方体","SubD Box","SubDBox","P1"),cmd("球体","SubD Sphere","SubDSphere","P1"),
       cmd("圆柱体","SubD Cylinder","SubDCylinder","P1"),cmd("圆环体","SubD Torus","SubDTorus","P1"),cmd("平面","SubD Plane","SubDPlane","P1"),cmd("圆锥体","SubD Cone","SubDCone","P1")),
-    cmd("放样(L)","SubD Loft","LoftSubD","P1"),cmd("单轨扫掠(1)","SubD Sweep 1","SubDSweep1","P1"),
+    cmd("放样(L)","SubD Loft","SubDLoft","P1"),cmd("单轨扫掠(1)","SubD Sweep 1","SubDSweep1","P1"),
     planned("双轨扫掠(2)","SubD Sweep 2","P1"),planned("旋转(V)","SubD Revolve","P1"),planned("圆管(P)","SubD Pipe","P1"),cmd("多管(M)","MultiPipe","MultiPipe","P1"),sep,
     cmd("偏移细分物件(O)","Offset SubD","OffsetSubD","P1"),
     group("subdExtrude","挤出曲线(X)","Extrude SubD",cmd("挤出细分物件","Extrude SubD","ExtrudeSubD","P1")),

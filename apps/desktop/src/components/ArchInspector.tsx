@@ -1116,7 +1116,14 @@ export default function ArchInspector(props: ArchInspectorProps) {
                 key={`${primary.id}:${primary.name}`}
                 type="text"
                 defaultValue={primary.name}
-                onBlur={(e) => { if (e.target.value !== primary.name) onRenameMesh(primary.id, e.target.value); }}
+                onBlur={(e) => {
+                  const trimmed = e.target.value.trim();
+                  if (!trimmed || trimmed === primary.name) {
+                    e.currentTarget.value = primary.name;
+                    return;
+                  }
+                  onRenameMesh(primary.id, trimmed);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); }
                   if (e.key === "Escape") { e.preventDefault(); e.currentTarget.value = primary.name; e.currentTarget.blur(); }

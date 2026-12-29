@@ -11,13 +11,13 @@ import type {M2Command,M2Ghost,M2PickMode,M2Tool,M2ToolPorts} from "./m2ToolPort
 type Pt=[number,number,number];
 const primitiveNames=["SubDPlane","SubDBox","SubDSphere","SubDCylinder"] as const;
 const curveNames=["SubDRevolve","SubDLoft","MultiPipe"] as const;
-const bodyNames=["OffsetSubD","ExtractSrf","ToNURBS","ToggleSubDDisplay"] as const;
+const bodyNames=["OffsetSubD","ExtractSrf","ToNURBS","ToggleSubDDisplay","SubDDisplayToggle","SubDTab"] as const;
 const names=new Set<string>([...primitiveNames,...curveNames,...bodyNames]);
 const primitives=new Set<string>(primitiveNames),curves=new Set<string>(curveNames);
 export const isSubdExtractV2=(name:string,raw:string)=>name==="ExtractSrf"&&/(?:^|\s)_?SubD(?:\s|$)/i.test(raw);
 export const isNativeSubdCommandV2=(name:string,raw:string)=>names.has(name)&&(name!=="ExtractSrf"||isSubdExtractV2(name,raw));
 export const isSubdCreateV2=(name:string)=>primitives.has(name)||curves.has(name);
-export const isSubdOutputV2=(name:string,raw:string)=>isNativeSubdCommandV2(name,raw)&&name!=="ToggleSubDDisplay";
+export const isSubdOutputV2=(name:string,raw:string)=>isNativeSubdCommandV2(name,raw)&&name!=="ToggleSubDDisplay"&&name!=="SubDDisplayToggle"&&name!=="SubDTab";
 export const isSubdPrimitiveV2=(name:string)=>primitives.has(name);
 export const nativeSubdBodyV2=(view:KernelReadProjectionV2|undefined,id:string)=>view?.caches.some(c=>c.bodyId===id&&c.bodyClass==="subd")===true;
 const xyz=([x,y,z]:Pt)=>({x,y,z});
@@ -140,12 +140,12 @@ function textOption(s:Draft,raw:string):boolean{
     else {const n=Number(val);if(!Number.isFinite(n)||(!["sweep","startangle"].includes(key)&&(!Number.isInteger(n)||n<1)))return false;s[nums[key]]=n;}
     s.field=undefined;return true;
   }
+  if(s.name==="SubDRevolve"){const angle=Number(t.replace(/deg$/i,""));if(Number.isFinite(angle)&&angle!==0){s.sweep=angle;return true;}}
   const n=parseModelLength(t,s.units);
   if(n!==null){
-    if(s.name==="SubDSphere"||s.name==="MultiPipe"||s.name==="SubDCylinder"&&!s.radius&&!s.points[1]){s.radius=n;return true;}
+    if(s.name==="SubDSphere"||s.name==="MultiPipe"||s.name==="SubDCylinder"&&!s.radius&&!s.points[1]){if(n<=0)return false;s.radius=n;return true;}
     if(s.name==="SubDBox"||s.name==="SubDCylinder"){s.height=n;return true;}
     if(s.name==="OffsetSubD"){s.distance=n;return true;}
-    if(s.name==="SubDRevolve"){const angle=Number(t);if(Number.isFinite(angle)){s.sweep=angle;return true;}}
   }
   return false;
 }
@@ -240,12 +240,13 @@ export function createExactSubdToolV2(p:M2ToolPorts,read:()=>KernelReadProjectio
     if(mode==="replace"&&valid.length>1)s.selected=[];if(mode==="remove")s.selected=s.selected.filter(h=>!valid.some(v=>same(h,v,s.name)));
     else for(const h of valid){if(mode==="toggle"&&s.selected.some(v=>same(v,h,s.name)))s.selected=s.selected.filter(v=>!same(v,h,s.name));else add(s,h);}refresh(s);return true;}
   return {start(name,raw,units,frame,authorized,creation){
-    if(!isNativeSubdCommandV2(name,raw))return false;
+    const rawName=name==="SubDTab"||name==="SubDDisplayToggle"?"ToggleSubDDisplay":name;
+    if(!isNativeSubdCommandV2(rawName,raw))return false;
     const lease=p.current();if(!lease){p.report("info",name+": open a native document first.");return true;}stop(false);
-    const s:Draft={name,lease,frame,units,creation,authorized,prefix:p.mint(),objects:creation?.surfaceOutput?[creation.surfaceOutput.objectId]:[],selected:[],points:[],selecting:!primitives.has(name),sequence:0,committing:false,
+    const s:Draft={name:rawName,lease,frame,units,creation,authorized,prefix:p.mint(),objects:creation?.surfaceOutput?[creation.surfaceOutput.objectId]:[],selected:[],points:[],selecting:!primitives.has(rawName),sequence:0,committing:false,
       cx:2,cy:2,cz:2,segments:4,profileCount:8,radialCount:12,strutDivisions:2,flat:false,cap:true,solid:false,deleteInput:false,startAngle:0,sweep:360,distance:.25,tolerance:1e-6,closedSections:false,seams:{},flipped:new Set()};
-    if(name==="MultiPipe")s.radius=.25;for(const h of [...(name==="ExtractSrf"?p.selectedComponents?.()??[]:[]),...p.selected()])if(accepts(s,h))add(s,h);
-    if(s.selected.length&&!(name==="SubDLoft"&&s.selected.length<2))s.selecting=false;
+    if(rawName==="MultiPipe")s.radius=.25;for(const h of [...(rawName==="ExtractSrf"?p.selectedComponents?.()??[]:[]),...p.selected()])if(accepts(s,h))add(s,h);
+    if(s.selected.length&&!(rawName==="SubDLoft"&&s.selected.length<2))s.selecting=false;
     const args=raw.trim().replace(/^_?SubD(?:\s+|$)/i,"");
     if(args)for(const token of args.includes("=")?args.split(/\s+(?=_?[a-z]+\s*=)/i):args.split(/\s+/))textOption(s,token);
     d=s;refresh(s);return true;

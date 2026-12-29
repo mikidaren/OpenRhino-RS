@@ -80,10 +80,24 @@ async function sequence(
         if ([...ids].some((id) => !assets.w.models.has(id))) throw Error(assets.w.message);
         furniture = fullMeshes({ ...assets, hidden });
       }
-      const visible = JSON.stringify([layers, objects]);
+      const meshHidden = source.hidden.slice();
+      if (enabled(v, "layers") || enabled(v, "objects")) {
+        for (const m of source.meshes) {
+          const objVis = objects?.["item:" + m.id] ?? objects?.[m.id];
+          const layerVis = m.layer ? (layers?.["tag:" + m.layer] ?? layers?.[m.layer]) : undefined;
+          const hidden = layerVis === false || objVis === false;
+          if (hidden) {
+            if (!meshHidden.includes(m.id)) meshHidden.push(m.id);
+          } else if (objVis === true) {
+            const idx = meshHidden.indexOf(m.id);
+            if (idx >= 0) meshHidden.splice(idx, 1);
+          }
+        }
+      }
+      const visible = JSON.stringify([layers, objects, meshHidden]);
       if (visible !== visibility || previous?.length !== furniture?.length ||
           furniture?.some((mesh, i) => mesh !== previous?.[i])) {
-        output.update({ ...source, sceneVisibility: { layers, objects }, furniture });
+        output.update({ ...source, hidden: meshHidden, sceneVisibility: { layers, objects }, furniture });
         visibility = visible;
         previous = furniture;
       }

@@ -298,6 +298,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
         return sweep.start(name,raw,units,frame,creation);
       },
       async pick(hit:ExactCurvePickV2){return revolve.pick(hit)||curve.pick(hit)||await sweep.pick(hit);},
+      active:()=>sweep.active()||revolve.active()||curve.active(),
       finish:async()=>(await sweep.finish())||revolve.finish()||curve.finish(),
       cancel(announce?:boolean){const a=curve.cancel(announce),b=revolve.cancel(announce);return sweep.cancel(announce)||a||b;},
     };
@@ -690,7 +691,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
             !hits.every(hit=>subBindingV2.owns(hit)))return;
         if(edgeTool.active()){edgeTool.pick(hits.filter(hit=>hit.kind==="edge"),mode);return;}
         if(faceTool.active()){faceTool.pick(hits.filter(hit=>hit.kind==="face").map(pick=>({intent:"subObject",pick})),mode);return;}
-        if(solidBatchTool.active()){solidBatchTool.pick(hits.filter(hit=>hit.kind==="face").map(pick=>({intent:"subObject",pick})),mode);return;}
+        if(solidBatchTool.active()){solidBatchTool.pick(hits.filter(hit=>hit.kind==="face"||(solidBatchTool.wantsEdges?.()&&hit.kind==="edge")).map(pick=>({intent:"subObject",pick})),mode);return;}
         if(ordered.componentPicking()){ordered.pickComponents(hits,mode);return;}
         exactSurface.cancel(false);if(!controlTool.active())curveTools.cancel(false);clearLegacy();
         exactPicks.components(bodyBindingV2.view,hits,mode);

@@ -88,7 +88,7 @@ export function useSections(
     const b = ports.binding;
     if (!b || b.orderedPicking || b.view !== view) return;
     const bodies = items.flatMap((i) => {
-      const pick = !i.locked && i.cache ? b.resolveBody(i.cache) : undefined;
+      const pick = !i.locked && !i.hidden && i.cache ? b.resolveBody(i.cache) : undefined;
       return pick ? [pick] : [];
     });
     if (bodies.length) ports.marquee({ bodies, curves: [] }, "replace");

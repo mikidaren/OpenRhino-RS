@@ -14,8 +14,9 @@ type ExportRead = {
 type ExchangePort = {
   read:()=>ExportRead; stamp:()=>{session:object;revision:number}; hasArchivedOwners:()=>boolean;
   exactStepIssue:string; tomo3dmLabel:string; allMeshesNow:()=>TriMeshData[]; resolveSelected:()=>TriMeshData[]; log:FileNotice;
+  exactFallback?:()=>{meshes:TriMeshData[];curves:CurveData[]}|undefined;
 };
-export function createExchangeExport({read,stamp,hasArchivedOwners,exactStepIssue,tomo3dmLabel,allMeshesNow,resolveSelected,log}:ExchangePort) {
+export function createExchangeExport({read,stamp,hasArchivedOwners,exactStepIssue,tomo3dmLabel,allMeshesNow,resolveSelected,log,exactFallback}:ExchangePort) {
   return async function exportExchange(
       kind:
         | "step"
@@ -33,6 +34,17 @@ export function createExchangeExport({read,stamp,hasArchivedOwners,exactStepIssu
       sheetView: import("../core/geometry/cadIoR6").SheetView = "top",
     ) {
       const state=read();
+      const isMeshExchange = kind === "obj" || kind === "stl" || kind === "gltf" || kind === "glb" || kind === "ply";
+      if (isMeshExchange && !state.meshes.length && exactFallback) {
+        const fallback = exactFallback();
+        if (fallback && fallback.meshes.length) {
+          state.meshes = fallback.meshes;
+          state.curves = fallback.curves;
+          state.hiddenMeshes = [];
+          state.lockedMeshes = [];
+          state.deletedMeshes = [];
+        }
+      }
       if (state.hasReferences) {
         log("error", retainedExportNotice(state.zh));
         return;
@@ -70,7 +82,7 @@ export function createExchangeExport({read,stamp,hasArchivedOwners,exactStepIssu
       if (scope && !scope.meshes.length && !scope.curves.length) {
         log("error", "ExportDXF: no document geometry. Bake previews first."); return;
       }
-      const all = scope ? [] : allMeshesNow();
+      const all = scope ? [] : (() => { const cur = allMeshesNow(); return cur.length ? cur : state.meshes; })();
       const hidden = new Set(state.hiddenMeshes);
       const visible = all.filter((m) => !hidden.has(m.id));
       const gltf = kind === "gltf" || kind === "glb";

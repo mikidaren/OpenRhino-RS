@@ -382,7 +382,13 @@ export default function CommandBar({
     if (disabled) return;
     // 3D interactive session takes precedence for the command-line text.
     if (interactiveSession && onInteractiveText) {
-      submitInteractive(value);
+      const trimmed = valueRef.current.trim();
+      if (trimmed.startsWith("!")) {
+        cancelInteractive();
+        run(trimmed.slice(1).trim());
+        return;
+      }
+      submitInteractive(valueRef.current);
       return;
     }
     if (activePrompt) {

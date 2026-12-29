@@ -302,12 +302,20 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
       const live=exactV2.current();
       if(!owner||!lease||owner!==exactV2.active()||lease.documentId!==live?.documentId||lease.revision!==live?.revision||ownsAiSession?.()===false)return;
       let exportOptions:import("../../exactExchangeV2").ExactExportOptionsV2=options;
-      if("geometry" in options && options.geometry==="model" && selection.view){
-        const binding=viewV2;
-        const batch=exactPicks.get()===selection&&binding?.view===documentStore.getKernelReadProjectionV2()&&
-          resolveExactBatchSelectionV2(selection,binding);
-        if(!batch){log("error",name+": selection is stale or not an editable whole object. No file was written.");return;}
-        exportOptions=Object.assign({},options,{ids:batch.targets.map(t=>t.id)});
+      if("geometry" in options && options.geometry==="model" && name!=="ExportCAD"){
+        if(options.selectedOnly){
+          if(!selection.view){log("error","ExportDXF: nothing selected. No file was written.");return;}
+          const binding=viewV2;
+          const batch=exactPicks.get()===selection&&binding?.view===documentStore.getKernelReadProjectionV2()&&
+            resolveExactBatchSelectionV2(selection,binding);
+          if(!batch){log("error","ExportDXF: selection is stale or not an editable whole object. No file was written.");return;}
+          exportOptions=Object.assign({},options,{ids:batch.targets.map(t=>t.id)});
+        } else if(selection.view && options.selectedOnly===undefined){
+          const binding=viewV2;
+          const batch=exactPicks.get()===selection&&binding?.view===documentStore.getKernelReadProjectionV2()&&
+            resolveExactBatchSelectionV2(selection,binding);
+          if(batch) exportOptions=Object.assign({},options,{ids:batch.targets.map(t=>t.id)});
+        }
       }
       const result=await exportExactExchangeV2(exactV2,exportOptions,projectNameRef.current,lang);
       const detail=result.ok?t(lang,result.delivery==="savedVerified"?"feature.savedVerified":"feature.downloadRequested")+": "+result.filename
@@ -384,7 +392,11 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     return;
   }
   if(locked&&name==="Angle"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession)return exactAngle.start();
-  if(locked&&name==="SelNone"){handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];setSelectedMeshIds([]);setSelectedCurveIds([]);return;}
+  if(locked&&name==="SelNone"){handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];setSelectedMeshIds([]);setSelectedCurveIds([]);log("info","SelNone: selection cleared.");return;}
+  if(locked&&name==="ClearUndo"){log("info","ClearUndo: native exact session history cannot be cleared while the document is open.");return;}
+  if(locked&&/^(SubDExtrude|ExtrudeSubD|Bevel|SubDBevel|Bridge|SubDCrease|ToSubD|QuadRemesh)$/.test(name)){
+    log("info",`${name}: not yet available in exact native documents. No geometry changed.`);return;
+  }
   const exactLineArgs=isExplicitExactLineV2(name,raw)&&exactEligible(),bareLine=name==="Line"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession&&viewportInteractionProfile()==="rhino"&&(locked||exactEligible());
   let exactAuthorized=analyticCreation?()=>layerCurrent()&&ownsAiSession?.()!==false:ownsAiSession,layerCreation:ExactLayerCreationV2|undefined=creation;
   if(name==="Line"&&(locked||exactLineArgs||bareLine)){

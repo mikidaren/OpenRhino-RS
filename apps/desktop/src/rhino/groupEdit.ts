@@ -112,7 +112,7 @@ export function expandSelectionForGroupsAndBlocks(
       !(members.length === allowed.size && editCtx.kind === "group");
     const containers: string[][] = [
       ...groups.filter(g => !(editCtx.kind === "group" && g.name === editCtx.name)).map(groupMemberIds).filter(m => m.length > 0 && m.length < allowed.size && m.every(id => allowed.has(id))),
-      ...blockInstances.filter(b => !(editCtx.kind === "block" && b.id === editCtx.instanceId)).map(blockInstanceMemberIds).filter(isStrictChild),
+      ...blockInstances.filter(b => !(editCtx.kind === "block" && blockInstanceId(b) === editCtx.instanceId)).map(blockInstanceMemberIds).filter(isStrictChild),
     ];
     let changed = true;
     while (changed) {

@@ -71,21 +71,6 @@ export function routeNativeSubdEdits(ports: NativeSubdEditsPorts, input: NativeS
     log("result", `SubD component filter: ${next}.`);
     return;
   }
-  if (name === "ToggleSubDDisplay" || name === "SubDDisplayToggle" || name === "SubDTab") {
-    const entries = [...subdCagesRef.current.entries()];
-    if (!entries.length) return;
-    const smooth = entries.every(([, cage]) => !cage.smooth);
-    const map = new Map(entries.map(([id,cage])=>[id,{...cage,smooth}]));
-    const next = sceneMeshesRef.current.map(m=>{
-      const cage = map.get(m.id);
-      return cage ? {...m,...subdCageToMesh(cage,m.id)} : m;
-    });
-    subdCagesRef.current=map;
-    syncNativeSubDSelection([]);
-    commit({sceneMeshes:next}, false);
-    log("result", `SubD display: ${smooth?"Smooth":"Box"}.`);
-    return;
-  }
   if (name === "ExtractControlPolygon" || name === "ExtractRenderMesh") {
     const inputs = selectedMeshIdsRef.current.flatMap(id=>{
       const cage=subdCagesRef.current.get(id);
@@ -133,11 +118,7 @@ export function routeNativeSubdEdits(ports: NativeSubdEditsPorts, input: NativeS
   })();
   const hasNativeSelection=nativeSubDSelectionRef.current.length>0;
   const selectedAnyCage=selectedMeshIdsRef.current.some(id=>subdCagesRef.current.has(id));
-  if (name === "ToNURBS") {
-    log("info", `${name}: the native SubD workflow is not implemented yet; geometry was not changed.`);
-    return;
-  }
-  if (hasNativeSelection && ["Move","Copy","Rotate","Scale","Mirror","PushPull","Inset","ExtrudeSubD"].includes(name)) {
+  if (hasNativeSelection && ["Move","Copy","Rotate","Scale","Mirror","PushPull","Inset","ExtrudeSubD","SubDExtrude","SubDInset","SubDBevel","Bevel"].includes(name)) {
     log("info", `${name}: this SubD component workflow is not wired yet. No geometry changed.`);
     return;
   }

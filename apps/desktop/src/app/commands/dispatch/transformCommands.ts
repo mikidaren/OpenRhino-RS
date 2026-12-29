@@ -100,7 +100,7 @@ export function routeTransforms(ports: TransformsPorts, input: TransformsInput):
     }
     if (name === "Scale1D") {
       const ids = [...sources.map(m => m.id), ...curveSources.flatMap(c => c.id ? [c.id] : [])];
-      const result = explicitScale1D(parsed.rawArgs, ids);
+      const result = explicitScale1D(parsed.rawArgs, ids, rhinoOptionsRef.current.units);
       if (result.status === "commit") applyInteractiveOutcome(result);
       else log("error", result.logMessage ?? "Scale1D: invalid arguments.");
       return;
