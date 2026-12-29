@@ -3475,7 +3475,7 @@ export default function App() {
     nativeSubDSelectionRef, chainRef, subDPostSelectRef, sceneCurvesRef, hiddenMeshIdsRef,
     hiddenCurveIdsRef, setAnnotations, setSelectedAnnotationId, lockedMeshIdsRef, selectedMeshIdsRef,
     selectedCurveIdsRef, lockedCurveIdsRef, layersRef, annotationsRef, subObjectRef, lastCreatedIdsRef,
-    selectedAnnotationIdRef, cadAnnotationPick, log, commit, allMeshesNow,
+    selectedAnnotationIdRef, cadAnnotationPick, previousSelectionRef, log, commit, allMeshesNow,
   }, input);
   const selectionFiltersCommand = (input: SelectionFiltersInput) => routeSelectionFilters({
     setPhysicalEdgeSelection, physicalEdgeRef, nativeSubDSelectionRef, cadFileInputRef,
@@ -3494,7 +3494,7 @@ export default function App() {
   }, input);
   const blockInstancesCommand = (input: BlockInstancesInput) => routeBlockInstances({
     enterBlockEdit: (id) => enterInspector(undefined, id), groupEditCtxRef, sceneMeshesRef, sceneCurvesRef, selectedMeshIdsRef,
-    selectedCurveIdsRef, activeLayerRef, blocksRef, groupsRef, blockInstancesRef, blockObjectMapRef, log,
+    selectedCurveIdsRef, hiddenMeshIdsRef, hiddenCurveIdsRef, lockedMeshIdsRef, lockedCurveIdsRef, layersRef, activeLayerRef, blocksRef, groupsRef, blockInstancesRef, blockObjectMapRef, log,
     pushHistory, commit, refuseRectangleLegacyEdit, allMeshesNow, resolveSelected,
     resolveSelectedCurves, curveTransform, uniqueMeshName,
   }, input);

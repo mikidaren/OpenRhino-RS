@@ -9,7 +9,7 @@ import { pencilGuideInRange, inferSketchPencilAxis, pencilAxisGridPoint, PENCIL_
 import * as THREE from "three";
 import type { CameraPreset, InteractiveSessionState, SnapHit } from "../types/blueprint";
 import { disposeObject } from "./constants";
-import { cplaneZAxis } from "./cplane";
+import { cplanePointToWorld, cplaneZAxis, effectiveCPlaneForPane, projectToCPlane } from "./cplane";
 import { computeInteractivePoint as computeInteractivePointCore, pointerOrtho } from "./osnap";
 import { pickFacePlane } from "./pickFacePlane";
 import type { SnapCandidate, SnapSegment } from "./osnap";
@@ -133,9 +133,10 @@ export function createViewportPointResolver({
     let { x, y, z } = hit;
     const a = aidsRef.current;
     if (a.gridSnap && a.gridSnapStep > 0) {
-      x = Math.round(x / a.gridSnapStep) * a.gridSnapStep;
-      y = Math.round(y / a.gridSnapStep) * a.gridSnapStep;
-      z = Math.round(z / a.gridSnapStep) * a.gridSnapStep;
+      const local = projectToCPlane(cp, [x, y, z]);
+      const su = Math.round(local.u / a.gridSnapStep) * a.gridSnapStep;
+      const sv = Math.round(local.v / a.gridSnapStep) * a.gridSnapStep;
+      [x, y, z] = cplanePointToWorld(cp, su, sv);
     }
     const key = `${x.toFixed(3)},${y.toFixed(3)},${z.toFixed(3)}`;
     const now = performance.now();
@@ -375,7 +376,7 @@ export function createViewportPointResolver({
       const {w,h}=containerSize();
       return !!pane && !!cursor && pencilGuideInRange(point,cursor,pane.camera,paneRectForPreset(preset,w,h));
     } : undefined;
-    return smartTrack.guide(core, preset, cp, cplaneRef.current, pointerLanguage.current, optionsRef.current, acceptsGuide) ?? autoAxis(core);
+    return smartTrack.guide(core, preset, cp, effectiveCPlaneForPane(cp, preset), pointerLanguage.current, optionsRef.current, acceptsGuide) ?? autoAxis(core);
   }
   /* ---------------------------------------------------------------- */
   /* 3D pick-point marker (dot + drop-line to z = 0) + zero-drift cache */

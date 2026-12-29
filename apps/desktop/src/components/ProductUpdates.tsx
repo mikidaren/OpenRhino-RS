@@ -218,7 +218,7 @@ export function ProductUpdates({
                 // Modal isolation: don't let shortcuts (or Escape) reach the
                 // window-level handlers in App while this dialog is open.
                 event.stopPropagation();
-                if (event.key === "Escape") {
+                if (event.key === "Escape" && !event.nativeEvent.isComposing) {
                   event.preventDefault();
                   closeDialog();
                 }

@@ -449,7 +449,8 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
     cancel(false);seed=previous;mode=name==="PointsOn"?"pole":name==="EditPtOn"?"edit":name==="InsertControlPoint"?"insert":name==="RemoveControlPoint"?"remove":"cage";
     readChart=readConstructionPlane??(()=>world);
     readRotationAxis=readConstructionPlane?()=>{const {x,y,z}=readConstructionPlane().normal;return [x,y,z];}:()=>axis;
-    readWholePoints=readPointSelection;units=unit;const mag=normal?Math.hypot(normal.x,normal.y,normal.z):0;axis=normal&&mag?[normal.x/mag,normal.y/mag,normal.z/mag]:[0,0,1];view=undefined;selectionKey="";direction=directionOption(raw)??"u";counts=[2,2,2];parameterValue=Number(option(raw,"Parameter")??.5);indexValue=Number(option(raw,"Index")??0);angleValue=0;scaleValue=1;initialArgs=raw.trim();refresh();
+    const rawParam=Number(option(raw,"Parameter")??.5);const rawIdx=Number(option(raw,"Index")??0);
+    readWholePoints=readPointSelection;units=unit;const mag=normal?Math.hypot(normal.x,normal.y,normal.z):0;axis=normal&&mag?[normal.x/mag,normal.y/mag,normal.z/mag]:[0,0,1];view=undefined;selectionKey="";direction=directionOption(raw)??"u";counts=[2,2,2];parameterValue=Number.isFinite(rawParam)&&rawParam>0&&rawParam<1?rawParam:.5;indexValue=Number.isInteger(rawIdx)&&rawIdx>=0?rawIdx:0;angleValue=0;scaleValue=1;initialArgs=raw.trim();refresh();
     if(!p.targets().length)p.report("info","Select editable native curves or surfaces.");showOptions();
     return true;
   }

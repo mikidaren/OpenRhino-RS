@@ -271,14 +271,19 @@ export function CadImportModal({
   // Escape-to-close while the dialog is open.
   useEffect(() => {
     if (!open) return undefined;
+    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !event.isComposing) {
+        event.preventDefault();
         event.stopPropagation();
         onClose();
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      prev?.focus?.({ preventScroll: true });
+    };
   }, [open, onClose]);
 
   const unitScaleOptions = useMemo(

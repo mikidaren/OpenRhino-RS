@@ -82,7 +82,7 @@ export function RhinoMenuPanel({
       }
       const exactPlanned = Boolean(exactDocument && menuId && item.command && isMenuCommandPlanned(menuId, item.command, true));
       const unavailable = exactPlanned || (!item.command && !(item.action && actions[item.action]));
-      const role=item.action==="world"||item.action==="object"?"menuitemradio":
+      const role=item.action==="world"||item.action==="object"||item.action==="cplane"?"menuitemradio":
         item.action==="angleSnap"||item.action==="blueprint"?"menuitemcheckbox":"menuitem";
       const label=exactDocument && item.command==="Export3DM" ? t(lang,"feature.native3dmMenu") : item[locale];
       const detail=unavailable ? plannedMessage(locale,item) : item.hint?.[locale];
@@ -126,7 +126,7 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
   const closeMenu=()=>{setAnchor(null);setOpenGroups([]);};
   const actions:ActionMap={
     ...props.workspaceActions,
-    world:()=>setGumballSettings({space:"world"}),object:()=>setGumballSettings({space:"object"}),
+    world:()=>setGumballSettings({space:"world"}),object:()=>setGumballSettings({space:"object"}),cplane:()=>setGumballSettings({space:"cplane"}),
     angleSnap:()=>setGumballSettings({angleSnap:!gumball.angleSnap}),
     options:props.onOpenOptions??(()=>props.onRunCommand("Options")),
     shortcuts:props.onOpenShortcuts??(()=>props.onRunCommand("Help")),
@@ -193,7 +193,7 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
           </button>
           {open && createPortal(<RhinoMenuPanel panelRef={panelRef} locale={locale} accessibleName={label} exactDocument={props.exactDocument} nativeDesktop={isTauriRuntime()} menuId={menu.id}
             entries={menu.entries} actions={actions} openGroups={openGroups} onToggleGroup={setOpenGroups}
-            checked={item=>item.action==="world"||item.action==="object"?gumball.space===item.action:
+            checked={item=>item.action==="world"||item.action==="object"||item.action==="cplane"?gumball.space===item.action:
               item.action==="angleSnap"?gumball.angleSnap:item.action==="blueprint"&&!!props.blueprintOpen}
             activate={item=>{
               // Planned items stay focusable to explain themselves, but cannot dispatch modeling.

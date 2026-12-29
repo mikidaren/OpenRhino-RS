@@ -538,6 +538,10 @@ function circleOfPoints(pts: [number, number, number][]):
   }
   radius /= pts.length;
   if (radius < TOL_EPS) return null;
+  const tol = Math.max(1e-3, radius * 0.02);
+  for (const p of pts) {
+    if (Math.abs(Math.hypot(p[0] - center[0], p[1] - center[1], p[2] - center[2]) - radius) > tol) return null;
+  }
   const normal = new THREE.Vector3()
     .subVectors(
       new THREE.Vector3(pts[1][0], pts[1][1], pts[1][2]),
@@ -761,12 +765,13 @@ export function findOsnapHit(
     const loops = new Map<number, [number, number, number][]>();
     const openArcs = new Map<number, [number, number, number][]>();
     for (const seg of segments) {
-      const key = seg.curveIndex ?? -1;
+      if (seg.curveIndex == null || seg.curveIndex < 0) continue;
+      const key = seg.curveIndex;
       if (seg.closedCurve) {
         const loop = loops.get(key);
         if (loop) loop.push(seg.a);
         else loops.set(key, [seg.a]);
-      } else if (seg.curve && !seg.curve.cadNonCircularArc && (seg.curve.kind === "Arc" || seg.curve.kind === "Circle") && key >= 0) {
+      } else if (seg.curve && !seg.curve.cadNonCircularArc && (seg.curve.kind === "Arc" || seg.curve.kind === "Circle")) {
         const pts = openArcs.get(key);
         if (pts) pts.push(seg.b);
         else openArcs.set(key, [seg.a, seg.b]);

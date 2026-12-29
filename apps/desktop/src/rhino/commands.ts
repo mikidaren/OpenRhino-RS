@@ -2274,6 +2274,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "Reset", aliases: [], category: "Edit", options: [] }),
   c({ name: "Restore", aliases: [], category: "File", options: [opt("File", "string", "backup.3dm")] }),
   c({ name: "Revert", aliases: [], category: "File", options: [] }),
+  c({ name: "Open", aliases: ["OpenProject"], category: "File", options: [] }),
   c({ name: "Save", aliases: ["SaveProject"], category: "File", options: [] }),
   c({ name: "SaveACopy", aliases: [], category: "File", options: [opt("File", "string", "untitled.3dm")] }),
   c({ name: "SaveAs", aliases: [], category: "File", options: [opt("File", "string", "untitled.3dm")] }),

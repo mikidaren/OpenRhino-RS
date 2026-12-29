@@ -1,7 +1,7 @@
 /** The fifteen native slots follow RHINO9-MENUS-AND-TOOLBARS-CATALOG Part A.
  * Tier is product priority, not proof of an implemented command. */
 export type MenuTier = "P0" | "P1" | "P2";
-export type MenuAction = "world" | "object" | "angleSnap" | "options" | "shortcuts" | "blueprint" |
+export type MenuAction = "world" | "object" | "cplane" | "angleSnap" | "options" | "shortcuts" | "blueprint" |
   "importCad" | "exportCad" | "exportSelectedCad" | "importSkp" | "exportSkp" | "productUpdates" |
   "iceHall" | "referenceImages" | "clipboardCopy" | "clipboardPaste" | "repeat" | "layers" | "properties";
 export interface MenuItemSpec {
@@ -240,7 +240,7 @@ export const RHINO_MENUS:readonly MenuSpec[]=[
     planned("超链接(H)","Hyperlink","P1"),planned("计算器(A)…","Calculator…","P1"),planned("软件包管理器(P)…","Package Manager…"),
     planned("缺失资源(M)…","Missing Resources…"),planned("迁移·导出·导入选项","Migrate / Export / Import Options","P1"),sep,
     cmd("TOMO AI 助手","TOMO AI Assistant","TomoAI","P1",m("AI")),
-    group("gumball","操作轴","Gumball",cmd("操作轴控制器","Gumball","Gumball"),action("世界轴","World Axes","world"),action("物体轴","Object Axes","object"),action("45° 角度捕捉","45° Angle Snap","angleSnap"))),
+    group("gumball","操作轴","Gumball",cmd("操作轴控制器","Gumball","Gumball"),action("世界轴","World Axes","world"),action("物体轴","Object Axes","object"),action("工作平面轴","CPlane Axes","cplane"),action("45° 角度捕捉","45° Angle Snap","angleSnap"))),
   menu("Analyze","分析","Analyze","A",
     planned("点(P)","Point","P0"),cmd("长度(L)","Length","Length"),cmd("距离(D)","Distance","Distance"),
     cmd("角度(A)","Angle","Angle"),planned("半径(R)","Radius","P0"),

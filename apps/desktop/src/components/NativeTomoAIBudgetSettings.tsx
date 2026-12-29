@@ -1,3 +1,4 @@
+import {useState} from "react";
 import type {AppLanguage} from "../i18n";
 
 export type AgentBudget={totalTokens:number;timeSeconds?:number;iterations?:number;maxOutputTokens?:number};
@@ -9,7 +10,8 @@ export function NativeTomoAIBudgetSettings({settings,policy,professional,blocked
   const maxOutput=policy?.maxOutputTokens;
   const requested=settings.maxOutputTokens??policy?.defaultOutputTokens??maxOutput;
   const upper=requested!=null&&policy?.builderOutputLimit!=null?Math.min(requested,policy.builderOutputLimit,settings.totalTokens):undefined;
-  const input=(key:keyof AgentBudget,label:string,value:number,limit?:number)=><label>{label}<input aria-label={key} type="number" min={1} max={limit} step={1} disabled={blocked} value={value} onChange={e=>{const n=e.target.valueAsNumber;if(Number.isInteger(n)&&n>0&&(limit===undefined||n<=limit))edit({[key]:n});}}/></label>;
+  const [drafts,setDrafts]=useState<Partial<Record<keyof AgentBudget,string>>>({});
+  const input=(key:keyof AgentBudget,label:string,value:number,limit?:number)=><label>{label}<input aria-label={key} type="number" min={1} max={limit} step={1} disabled={blocked} value={drafts[key]??String(value)} onChange={e=>{const raw=e.target.value;setDrafts(d=>({...d,[key]:raw}));const n=e.target.valueAsNumber;if(Number.isInteger(n)&&n>0&&(limit===undefined||n<=limit))edit({[key]:n});}} onBlur={()=>setDrafts(d=>{const next={...d};delete next[key];return next;})}/></label>;
   return <>
     {input("totalTokens",t("Total task tokens","任务总 Token"),settings.totalTokens,2000000)}
     {maxOutput!=null&&input("maxOutputTokens",t("Output tokens per request","单轮输出 Token 上限"),requested!,maxOutput)}

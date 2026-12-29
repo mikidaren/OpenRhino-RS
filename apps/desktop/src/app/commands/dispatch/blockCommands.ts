@@ -16,6 +16,11 @@ export interface BlockInstancesPorts {
   sceneCurvesRef: { readonly current: CurveData[]; };
   selectedMeshIdsRef: React.MutableRefObject<string[]>;
   selectedCurveIdsRef: React.MutableRefObject<string[]>;
+  hiddenMeshIdsRef?: { readonly current: string[]; };
+  hiddenCurveIdsRef?: { readonly current: string[]; };
+  lockedMeshIdsRef?: { readonly current: string[]; };
+  lockedCurveIdsRef?: { readonly current: string[]; };
+  layersRef?: { readonly current: { layerHidden?: { meshIds?: readonly string[]; curveIds?: readonly string[] }; layerLocked?: { meshIds?: readonly string[]; curveIds?: readonly string[] } }[]; };
   activeLayerRef: React.MutableRefObject<string>;
   blocksRef: React.MutableRefObject<BlockDef[]>;
   groupsRef?: React.MutableRefObject<ObjectGroup[]>;
@@ -325,9 +330,17 @@ export function routeBlockInstances(ports: BlockInstancesPorts, input: BlockInst
       log("info", "SelBlockInstance: no block instances in the scene.");
       return;
     }
+    const blockedMeshes = new Set([...(ports.hiddenMeshIdsRef?.current ?? []), ...(ports.lockedMeshIdsRef?.current ?? [])]);
+    const blockedCurves = new Set([...(ports.hiddenCurveIdsRef?.current ?? []), ...(ports.lockedCurveIdsRef?.current ?? [])]);
+    for (const l of ports.layersRef?.current ?? []) {
+      for (const id of l.layerHidden?.meshIds ?? []) blockedMeshes.add(id);
+      for (const id of l.layerLocked?.meshIds ?? []) blockedMeshes.add(id);
+      for (const id of l.layerHidden?.curveIds ?? []) blockedCurves.add(id);
+      for (const id of l.layerLocked?.curveIds ?? []) blockedCurves.add(id);
+    }
     applySelection(
-      ids.filter((id) => allMeshesNow().some((m) => m.id === id)),
-      ids.filter((id) => sceneCurvesRef.current.some((c) => c.id === id)),
+      ids.filter((id) => !blockedMeshes.has(id) && allMeshesNow().some((m) => m.id === id)),
+      ids.filter((id) => !blockedCurves.has(id) && sceneCurvesRef.current.some((c) => c.id === id)),
       "SelBlockInstance",
     );
     return;

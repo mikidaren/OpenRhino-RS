@@ -627,6 +627,11 @@ const en: Record<string, string> = {
   "options.graphics.title": "Graphics Quality, LOD & Volumetric Clouds",
   "options.uiScale.title": "High-DPI Display Scale (2K / 4K)",
   "gh.ribbon.bake": "Bake",
+  "layout.split": "Split",
+  "layout.blueprint": "Blueprint",
+  "blueprint.building": "Building…",
+  "bp.autoLayout": "Auto Layout",
+  "bp.autoEval": "Auto-evaluate on edit",
 };
 
 const zhCN: Record<string, string> = {
@@ -1245,6 +1250,11 @@ const zhCN: Record<string, string> = {
   "options.graphics.title": "画质预设、LOD 与体积云",
   "options.uiScale.title": "高分屏界面缩放 (2K / 4K)",
   "gh.ribbon.bake": "烘焙到场景",
+  "layout.split": "分屏",
+  "layout.blueprint": "蓝图",
+  "blueprint.building": "构建中…",
+  "bp.autoLayout": "自动排布",
+  "bp.autoEval": "编辑时自动求值",
 };
 
 export const TRANSLATIONS: Record<AppLanguage, Record<string, string>> = {

@@ -90,6 +90,8 @@ export interface SmartTrackOptions {
   intersection?: boolean;
   /** Working-plane normal (default world Z / top CPlane). */
   planeNormal?: Pt;
+  planeXAxis?: Pt;
+  planeYAxis?: Pt;
   /** Extra length added beyond the snapped point / anchors when materialising guide segments. */
   guideLength?: number;
   /** Precision Guard: suppress near-cardinal extension rays and clean snapped points. */
@@ -175,8 +177,15 @@ interface PlaneBasis {
   n: Pt;
 }
 
-function planeBasis(normalInput: Pt | undefined): PlaneBasis {
+function planeBasis(normalInput: Pt | undefined, xInput?: Pt, yInput?: Pt): PlaneBasis {
   const n = isFinitePt(normalInput) ? norm(normalInput, [0, 0, 1]) : [0, 0, 1] as Pt;
+  if (isFinitePt(xInput) && isFinitePt(yInput)) {
+    const ux = norm(xInput, [1, 0, 0]);
+    const vy = norm(yInput, [0, 1, 0]);
+    if (Math.abs(dot(ux, vy)) < 1e-4 && Math.abs(dot(ux, n)) < 1e-4 && Math.abs(dot(vy, n)) < 1e-4) {
+      return { u: ux, v: vy, n };
+    }
+  }
   const helper: Pt = Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
   const u = norm(cross(helper, n), [1, 0, 0]);
   const v = cross(n, u);
@@ -359,7 +368,7 @@ export function buildSmartTrackGuides(
 ): SmartTrackGuideLine[] {
   const max = options.maxSmartPoints ?? MAX_SMART_POINTS;
   const pts = activeSmartPoints(smartPoints, max);
-  const basis = planeBasis(options.planeNormal);
+  const basis = planeBasis(options.planeNormal, options.planeXAxis, options.planeYAxis);
   const { u, v, n } = basis;
   const doOrthogonal = options.orthogonal !== false;
   const doPolar = options.polar !== false;
@@ -592,7 +601,7 @@ export function computeSmartTrackSnap(
   const tolerance = options.snapTolerance !== undefined && Number.isFinite(options.snapTolerance) && options.snapTolerance >= 0
     ? options.snapTolerance
     : 0.5;
-  const basis = planeBasis(options.planeNormal);
+  const basis = planeBasis(options.planeNormal, options.planeXAxis, options.planeYAxis);
   const lines = buildSmartTrackGuides(smartPoints, options);
   if (lines.length === 0) return noSnap(cursor, options.language);
 
@@ -913,6 +922,8 @@ export interface ResolveSmartTrackPointArgs {
   snapTolerance?: number;
   polarStepDeg?: number;
   planeNormal?: Pt;
+  planeXAxis?: Pt;
+  planeYAxis?: Pt;
   precisionGuard?: boolean;
   precisionGuardAngleDeg?: number;
 }
@@ -944,6 +955,8 @@ export function resolveSmartTrackPoint(args: ResolveSmartTrackPointArgs): Resolv
     snapTolerance: args.snapTolerance,
     polarStepDeg: args.polarStepDeg,
     planeNormal: args.planeNormal,
+    planeXAxis: args.planeXAxis,
+    planeYAxis: args.planeYAxis,
     precisionGuard: args.precisionGuard,
     precisionGuardAngleDeg: args.precisionGuardAngleDeg,
   });

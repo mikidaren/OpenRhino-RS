@@ -889,6 +889,7 @@ export const COMMAND_COPY: readonly (readonly [name:string, summary:string, prom
   ["Reset","Reset session settings to defaults (Rhino 6)","Reset - press Enter/Space"],
   ["Restore","Restore a document from backup (Rhino 6)","Restore options - File or press Enter/Space"],
   ["Revert","Revert to the last saved state (Rhino 6)","Revert - press Enter/Space"],
+  ["Open","Open a TOMO3D project or CAD file","Open a project (.tomo3d.json)"],
   ["Save","Save the current TOMO3D project","Save the project (.tomo3d.json)"],
   ["SaveACopy","Save a copy of the document (Rhino 6)","SaveACopy options - File or press Enter/Space"],
   ["SaveAs","Save the document under a new name (Rhino 6)","SaveAs options - File or press Enter/Space"],

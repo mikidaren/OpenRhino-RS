@@ -132,6 +132,22 @@ export function PluginManagerModal({
     registry.unregister(id);
   };
 
+  useEffect(() => {
+    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.isComposing) {
+        e.stopPropagation();
+        e.preventDefault();
+        onClose();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown, true);
+      prev?.focus?.({ preventScroll: true });
+    };
+  }, [onClose]);
+
   return (
     <div style={overlayStyle} role="dialog" aria-modal="true" aria-label="Plug-in Manager 插件管理器" data-testid="plugin-manager-modal" onClick={onClose}>
       <div style={panelStyle} onClick={(e) => e.stopPropagation()}>

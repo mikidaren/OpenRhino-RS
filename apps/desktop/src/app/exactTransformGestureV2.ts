@@ -188,7 +188,7 @@ export function prepareExactExplicitTransformV2(name:string,raw:string,units:Mea
       const axis:CPlanePt=hasAxis&&norm>0?shorthand.rotateDeg.map(v=>v/norm) as CPlanePt:cplaneZAxis(frame.cplane);
       const pivot:CPlanePt=hasCenter?shorthand.pivot:fallbackPivot;
       const transform=prepare({targetIds:[],kind:"rotate",pivot,rotateDegZ:shorthand.value},frame,axis);
-      return typeof transform==="string"?transform:{transform,copy:false};
+      return typeof transform==="string"?transform:{transform,copy:!!shorthand.copy};
     }
     return invalid;
   }

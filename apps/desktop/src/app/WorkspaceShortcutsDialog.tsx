@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Keyboard, X } from "lucide-react";
 import type { AppLanguage } from "../i18n";
 import ShortcutsPanel from "./ShortcutsPanel";
@@ -5,10 +6,16 @@ import ShortcutsPanel from "./ShortcutsPanel";
 export default function WorkspaceShortcutsDialog({lang, commandCount, close}: {
   lang: AppLanguage; commandCount: number; close: () => void;
 }) {
+  const zh = lang === "zh-CN";
+  useEffect(() => {
+    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    return () => { prev?.focus?.({ preventScroll: true }); };
+  }, []);
   return (
         <div
           role="dialog"
-          aria-label="Rhino shortcuts and aliases"
+          aria-modal="true"
+          aria-label={zh ? "Rhino 快捷键与命令别名" : "Rhino shortcuts and aliases"}
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) close();
           }}
@@ -48,14 +55,15 @@ export default function WorkspaceShortcutsDialog({lang, commandCount, close}: {
               }}
             >
               <Keyboard size={15} style={{ color: "var(--amber)" }} />
-              Rhino Shortcuts &amp; Command Aliases
+              {zh ? "Rhino 快捷键与命令别名" : "Rhino Shortcuts & Command Aliases"}
               <span style={{ color: "var(--text-3)", fontWeight: 500, fontSize: 11 }}>
-                {commandCount} commands · Esc closes
+                {zh ? `${commandCount} 条命令 · Esc 关闭` : `${commandCount} commands · Esc closes`}
               </span>
               <span style={{ flex: 1 }} />
               <button
                 type="button"
-                title="Close (Esc)"
+                aria-label={zh ? "关闭快捷键弹窗" : "Close shortcuts dialog"}
+                title={zh ? "关闭 (Esc)" : "Close (Esc)"}
                 onClick={() => close()}
                 style={{
                   display: "grid",
