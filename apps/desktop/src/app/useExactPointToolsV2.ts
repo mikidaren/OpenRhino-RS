@@ -1,5 +1,5 @@
 import {queryQuantity} from "./exactQuantitiesV2";
-import {captureExactLayerCreationV2} from "./exactLayerCreationV2";
+import {captureExactLayerCreationV2,type ExactLayerCreationV2} from "./exactLayerCreationV2";
 import {useCallback, useRef, useEffect} from "react";
 import type {MeasurementUnit} from "../core/measurement";
 import type {CameraPreset, InteractiveSessionState, InteractiveViewportPointSource} from "../types/blueprint";
@@ -138,9 +138,9 @@ export function useExactPointToolsV2(ports: Ports) {
     canStart:()=>!ports.exactEditSubmitting(),hoverPoint:ports.hoverPoint,paint:ports.paintBoxPreview,
     id:()=>uid("body"),report:ports.log,committed:ports.markCommit,
   });
-  const runExactPrimitiveV2 = useCallback((name:ExactPrimitiveNameV2, raw:string, argsOnly:boolean, authorized?:()=>boolean, pinned?:import("./exactAppSessionV2").PinnedPrimitiveOwnerV2) => {
+  const runExactPrimitiveV2 = useCallback((name:ExactPrimitiveNameV2, raw:string, argsOnly:boolean, authorized?:()=>boolean, pinned?:import("./exactAppSessionV2").PinnedPrimitiveOwnerV2, creation?:ExactLayerCreationV2) => {
     const p = live.current;
-    const capture=captureLayerCreation();
+    const capture=creation??captureLayerCreation();
     if(capture.kind==="rejected"){p.log("info",name+": "+capture.reason);return Promise.resolve();}
     const {units,plane:rawPlane,valid}=capturePrimitiveAuthorityV2({...p,isDefaultLayerWritable:capture.current},authorized);
     const plane=effectiveCPlaneForPane(rawPlane,p.readActivePreset?.()??"perspective");

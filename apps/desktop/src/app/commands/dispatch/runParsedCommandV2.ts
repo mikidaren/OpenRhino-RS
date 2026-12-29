@@ -26,7 +26,7 @@ import { isExactSurfaceFeatureV2 } from "../../exactSurfacePickToolV2";
 import { isExactCurveConstructionV2 } from "../../exactCurveConstructionV2";
 import type {useExactWorkbenchV2} from "../../useExactWorkbenchV2";
 import { isExactCurveEditV2, isExactPickedCornerV2 } from "../../exactCurveEditV2";
-import { exactFrameFromCPlaneV2,executeExactAppCurveV2,executeExactAppCommandV2,type createExactAppSessionV2 } from "../../exactAppSessionV2";
+import { exactFrameFromCPlaneV2,executeExactAppCurveV2,executeExactAppCommandV2,type createExactAppSessionV2,type PinnedPrimitiveOwnerV2 } from "../../exactAppSessionV2";
 import { isExactCurveV2 } from "../../exactCurveV2";
 import { pencilCoordinateInput, exactLineCoordinateV2,exactLineFromWorldPointsV2,isExplicitExactLineV2 } from "../../exactLineV2";
 import { viewportInteractionProfile,viewportInteractionGeneration,isCurrentViewportGesture } from "../../../rhino/interactionPreference";
@@ -73,7 +73,7 @@ export interface RunParsedCommandV2Ports {
   handleClearSubObject: () => void;
   exactEligible: () => boolean;
   exactContour: ReturnType<typeof useExactContourV2>;
-  runExactPrimitiveV2: (name: ExactPrimitiveNameV2, raw: string, argsOnly: boolean, authorized?: (() => boolean) | undefined) => Promise<void | "closed" | "quarantined" | "rejected" | "published" | "unchanged">;
+  runExactPrimitiveV2: (name: ExactPrimitiveNameV2, raw: string, argsOnly: boolean, authorized?: (() => boolean) | undefined, pinned?:PinnedPrimitiveOwnerV2, creation?:ExactLayerCreationV2) => Promise<void | "closed" | "quarantined" | "rejected" | "published" | "unchanged">;
   lineLayerReady: () => boolean;
   captureLayerCreation?:(allowProvision?:boolean)=>ReturnType<typeof captureExactLayerCreationV2>;
   startExactPushPull?:(raw:string)=>boolean;
@@ -137,7 +137,8 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   const curveBooleanCreates=locked&&name==="CurveBoolean";
   const projectsToFaces=locked&&isExactProjectPullV2(name);
   const independent=curveBooleanCreates||projectsToFaces||name===SUPER_LINE||isSubdOutputV2(name,raw)||!!exactPointDefinitionV2(name)||isExactCurveV2(name)||isExactPrimitiveV2(name)||name==="Line"||name==="ExtrudeContour"||["ExtrudeCrv","ExtrudeCrvSolid","PlanarSrf","Loft","Sweep1","Sweep2","Heightfield"].includes(name);
-  const creation=independent?ports.captureLayerCreation?.(name==="Line"&&viewportInteractionProfile()==="rhino"):undefined;
+  const provisionPrimitive=["Line","Point","Polyline","Curve","Rectangle","Circle","Box"].includes(name);
+  const creation=independent?ports.captureLayerCreation?.(provisionPrimitive&&viewportInteractionProfile()==="rhino"):undefined;
   if(creation?.kind==="rejected"){log("info",name+": "+creation.reason);return;}
   if(independent&&documentStore.getKernelReadProjectionV2?.()?.documentGraph?.status==="ready"&&!creation){
     log("info",name+": choose a current native layer and try again.");return;
@@ -371,7 +372,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     }else exactMove.start(name);
     return;
   }
-  if(name==="ExtrudeContour")return exactContour.start(raw,!!parsed.inMacro||!!ownsAiSession); if(isExactPrimitiveV2(name))return runExactPrimitiveV2(name,raw,!!parsed.inMacro||!!ownsAiSession,ownsAiSession).then(()=>{});
+  if(name==="ExtrudeContour")return exactContour.start(raw,!!parsed.inMacro||!!ownsAiSession); if(isExactPrimitiveV2(name))return runExactPrimitiveV2(name,raw,!!parsed.inMacro||!!ownsAiSession,ownsAiSession,undefined,creation).then(()=>{});
   if(locked&&(isExactEdgeFeatureV2(name)||isExactSolidBatchFeatureV2(name)||isExactFaceCommandV2(name)||name==="Pipe")){
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
     if(parsed.inMacro||ownsAiSession||interactiveSessionRef.current){

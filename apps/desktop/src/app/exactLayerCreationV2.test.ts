@@ -6,7 +6,7 @@ import type {InteractiveSessionState} from "../types/blueprint";
 import {WORLD_TOP_CPLANE} from "../viewport/cplane";
 import {exactPointDraftPreviewCurrentV2,startExactPointCommandV2} from "./exactPointCommandV2";
 import {standalonePointV2} from "./standalonePointV2";
-import {executeExactAppCommandV2} from "./exactAppSessionV2";
+import {executeExactAppCommandV2,runExactAppPrimitiveV2} from "./exactAppSessionV2";
 import {createExactLineAppToolV2} from "./exactLineAppToolV2";
 const uuid=(n:number)=>"00000000-0000-0000-0000-"+n.toString(16).padStart(12,"0");
 const root=uuid(10),layer=uuid(11),objectId=uuid(20);
@@ -368,4 +368,60 @@ it("matches a large authored batch's complete identities, change receipt and pro
  const projection={documentGraph:{...graph(),objects},pointCaches:identities.map(i=>({entityId:i.entityId}))};
  expect(matchesLayerCreationProjectionV2(identities,projection)).toBe(true);
  expect(matchesLayerCreationProjectionV2(identities,{...projection,documentGraph:{...projection.documentGraph,objects:[...objects,objects[0]]}})).toBe(false);
+});
+
+function firstTemplateFixture(){
+  const f=dispatchFixture(),initialLease={...lease,revision:0};
+  f.change({layerName:"Layer 02",lease:initialLease,view:{...f.read().view!,...initialLease,documentGraph:undefined,undoDepth:0}});
+  f.ports.captureLayerCreation=allow=>captureExactLayerCreationV2(()=>({...f.read(),shellLayer:{name:"Layer 02",color:[17,129,201]}}),f.mint,allow);
+  f.ports.exactEligible=()=>true;
+  f.operation.ensure.mockResolvedValue(f.owner);
+  return {...f,initialLease};
+}
+const firstTemplateObject=(geometry:unknown)=>({type:"document_edit",edit:{kind:"create_on_new_layer",edit:{
+  layer:{...row(objectId,"Layer 02"),color:[17,129,201,0]},object_id:uuid(21),geometry,
+}}});
+it.each([
+  ["Point 1,2,3",{type:"point",point:{x:1,y:2,z:3}}],
+  ["Polyline Points=0,0,0|2,0,0|3,1,0",{type:"polyline",closed:false,points:[{x:0,y:0,z:0},{x:2,y:0,z:0},{x:3,y:1,z:0}]}],
+  ["Rectangle Origin=0,0,0 Width=2 Height=3",{type:"rectangle",width:2,height:3}],
+  ["Circle Center=1,2,0 Radius=2",{type:"circle",radius:2,placement:{origin:{x:1,y:2,z:0}}}],
+])("dispatches %s as the first exact object on the real chosen template layer", async(command,geometry)=>{
+  const f=firstTemplateFixture(); await f.run(command);
+  f.interactiveSessionRef.current?.exactCurveConstruction?.finish?.();
+  await Promise.resolve();
+  expect(f.execute.mock.calls).toMatchObject([[f.initialLease,firstTemplateObject(geometry)]]);
+  expect(f.mint).toHaveBeenCalledTimes(2);
+});
+it("passes the one captured template layer into native Box placement without recapturing",async()=>{
+  const f=firstTemplateFixture();
+  f.ports.runExactPrimitiveV2=(name,raw,argsOnly,_authorized,pinned,creation)=>runExactAppPrimitiveV2({
+    name,raw,argsOnly,pinned,creation,units:"m",plane:WORLD_TOP_CPLANE,operation:f.operation as never,
+    eligible:()=>true,canStart:()=>true,valid:()=>creation?.current()===true,pickAllowed:true,
+    arm:vi.fn(),report:vi.fn(),id:()=>"first-box",
+  });
+  await f.run("Box Width=5m Depth=3m Height=4m");
+  expect(f.execute.mock.calls).toEqual([[f.initialLease,firstTemplateObject({
+    type:"box",id:"first-box",width:5,depth:3,height:4,placement:{
+      origin:{x:-2.5,y:-1.5,z:-2},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1},
+    },
+  })]]);
+  expect(f.mint).toHaveBeenCalledTimes(2);
+});
+it("routes a finished Curve through native preparation before its single first-layer publish",async()=>{
+  const f=firstTemplateFixture();
+  const controls=[{x:0,y:0,z:0},{x:3,y:0,z:0},{x:3,y:4,z:1},{x:5,y:5,z:2}];
+  const prepareSurfaceFeature=vi.fn(async (_lease:typeof lease,request:{bodyId:string})=>({kind:"prepared",command:{
+    type:"nurbs_curve",id:request.bodyId,degree:3,controls,knots:[0,0,0,0,1,1,1,1],
+  }}));
+  Object.assign(f.owner.controller,{prepareSurfaceFeature});
+  await f.run("Curve Degree=3");
+  for(const {x,y,z} of controls)f.interactiveSessionRef.current!.exactCurveConstruction!.point([x,y,z]);
+  expect(f.execute).not.toHaveBeenCalled();
+  f.interactiveSessionRef.current!.exactCurveConstruction!.finish?.();
+  await Promise.resolve();await Promise.resolve();
+  expect(prepareSurfaceFeature).toHaveBeenCalledWith(f.initialLease,expect.objectContaining({
+    type:"curve_points",mode:"controls",degree:3,points:controls,
+  }));
+  expect(f.execute.mock.calls).toMatchObject([[f.initialLease,firstTemplateObject({type:"nurbs_curve",controls})]]);
 });
