@@ -1,0 +1,66 @@
+.sheetProof {
+  position: fixed;
+  inset: 0;
+  z-index: 100000;
+  overflow: auto;
+  background: #232a32;
+}
+.sheetProof.sheetOffscreen {
+  left: 110vw;
+  width: 100vw;
+  pointer-events: none;
+}
+.sheetProof header {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  position: sticky;
+  top: 0;
+  padding: 12px;
+  background: #151c23;
+  color: white;
+}
+.sheetProof button {
+  color: #e4e9ee;
+  background: #222d37;
+  border: 1px solid #364350;
+  padding: 7px 16px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.sheetProof section > svg {
+  display: block;
+}
+@media screen {
+  .sheetProof section > svg {
+    max-width: 93vw;
+    height: auto;
+    max-height: 88vh;
+    margin: 16px auto;
+  }
+}
+@media print {
+  body:has(> .sheetProof) > :not(.sheetProof),
+  .sheetProof header {
+    display: none !important;
+  }
+  html:has(.sheetProof),
+  body:has(> .sheetProof),
+  .sheetProof {
+    margin: 0 !important;
+    padding: 0 !important;
+    position: static !important;
+    height: auto !important;
+    width: auto !important;
+    overflow: visible !important;
+    background: white;
+    display: block !important;
+  }
+  .sheetProof section {
+    break-after: page;
+    break-inside: avoid;
+  }
+  .sheetProof section:last-child {
+    break-after: auto;
+  }
+}
