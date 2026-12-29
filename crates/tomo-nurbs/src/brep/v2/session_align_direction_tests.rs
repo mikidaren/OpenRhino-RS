@@ -108,3 +108,32 @@ fn cardinal_align_retains_open_and_closed_weighted_linear_supports() {
         assert!(align_cardinal_curve_checked(&source, KernelTransformAxisV2::X, Anchor::Min, 2f64.powi(54)).is_err());
     }
 }
+
+#[test]
+fn cardinal_arc_uses_trimmed_extrema_on_the_preserved_analytic_support() {
+    let xy = Plane { origin: v(11., -5., 3.), ..Plane::xy() };
+    let tilted = Plane { origin: xy.origin, x_axis: v(0.6, 0., 0.8), y_axis: v(0., 1., 0.), normal: v(-0.8, 0., 0.6) };
+    let radius = 2.;
+    for (frame, axis, k, a, b, anchor, offset) in [
+        (xy, KernelTransformAxisV2::X, 0, -0.5, 0.75, Anchor::Max, radius),
+        (xy, KernelTransformAxisV2::X, 0, 0.4, 1.2, Anchor::Min, radius * 1.2_f64.cos()),
+        (xy, KernelTransformAxisV2::Y, 1, 0.4, 1.2, Anchor::Center, radius * (0.4_f64.sin() + 1.2_f64.sin()) * 0.5),
+        (xy, KernelTransformAxisV2::Z, 2, 0.4, 1.2, Anchor::Min, 0.),
+        (tilted, KernelTransformAxisV2::X, 0, TAU - 0.4, TAU + 0.7, Anchor::Center, radius * 0.6 * (1. + 0.7_f64.cos()) * 0.5),
+        (tilted, KernelTransformAxisV2::Z, 2, -TAU + 2.6, -TAU + 4., Anchor::Min, -radius * 0.8),
+    ] {
+        let range = ParameterRange { min: a, max: b };
+        let source = Curve3D::Arc { frame, radius, angles: range };
+        let Curve3D::Arc { frame: moved, radius: r, angles } = align_cardinal_curve_checked(&source, axis, anchor, 0.9).unwrap() else { panic!() };
+        assert_eq!((moved.x_axis, moved.y_axis, moved.normal, r, angles), (frame.x_axis, frame.y_axis, frame.normal, radius, range));
+        for (i, (a, b)) in xyz(moved.origin).into_iter().zip(xyz(frame.origin)).enumerate() {
+            if i == k { assert!((a + offset - 0.9).abs() <= GEOMETRY_TOLERANCE); }
+            else { assert_eq!(a.to_bits(), b.to_bits()); }
+        }
+    }
+    let surveyed = Curve3D::Arc { frame: xy, radius: 1e7, angles: ParameterRange { min: -0.5, max: 0.75 } };
+    let Curve3D::Arc { frame, radius: r, .. } = align_cardinal_curve_checked(&surveyed, KernelTransformAxisV2::X, Anchor::Max, 0.9).unwrap() else { panic!() };
+    assert!((frame.origin.x + r - 0.9).abs() <= GEOMETRY_TOLERANCE);
+    let arc = Curve3D::Arc { frame: xy, radius, angles: ParameterRange { min: 0.4, max: 1.2 } };
+    assert!(align_cardinal_curve_checked(&arc, KernelTransformAxisV2::X, Anchor::Min, 2f64.powi(54)).is_err());
+}
