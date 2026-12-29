@@ -10,11 +10,11 @@ it("reserves just the three unmodified SketchUp arrow keys", () => {
   expect(axisForKey({key: "ArrowRight", keyCode: 229})).toBeNull();
 });
 
-it("only locks segments of axis-lock commands, never an initial pick, face-plane or another tool", () => {
+it("locks segments of axis-lock commands, never an initial pick, face-plane or another tool", () => {
   const line = {commandName:"Line", pickedPoints:[[1,2,3] as [number,number,number]], options:{}};
-  for (const commandName of ["Line", "Polyline", "Move", "Copy", "Scale1D", "Distance"])
+  for (const commandName of ["Line", "Polyline", "Move", "Copy", "Scale1D", "Distance", "Rectangle", "Circle", "Arc", "PushPull"])
     expect(canLockAxis({...line, commandName})).toBe(true);
-  for (const other of [{...line,commandName:"Rectangle"},{...line,pickedPoints:[]},
+  for (const other of [{...line,commandName:"Box"},{...line,pickedPoints:[]},
     {...line,options:{__selecting:"Yes"}},{...line,facePlane:{}},{...line,componentTransform:{}},{...line,unitCell:{}}])
     expect(canLockAxis(other)).toBe(false);
 });

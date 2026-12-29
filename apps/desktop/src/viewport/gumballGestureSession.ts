@@ -144,15 +144,15 @@ export function createGumballGestureSession(host: GumballGestureHost) {
     if (!drag.active || !drag.moveArrowFace) return false;
     if (drag.copy) return true;
     const face = drag.moveArrowFace;
-    // Latch first, including a rejected host lease. There is no PushPull fallback.
-    const copy: { face: SubObjectSelection; lease: FaceCopyGripLease | null } = { face, lease: null };
+    const mesh = meshesDataRef.current.get(face.meshId);
+    const lease = mesh && callbacksRef.current.onBeginFaceCopy?.(face, mesh);
+    if (!lease) return false;
+    const copy: { face: SubObjectSelection; lease: FaceCopyGripLease | null } = { face, lease };
     drag.copy = copy;
     const previous = drag.edit;
     drag.edit = undefined;
     previous?.cancel();
     clearPushPullPreview();
-    const mesh = meshesDataRef.current.get(face.meshId);
-    copy.lease = (mesh && callbacksRef.current.onBeginFaceCopy?.(face, mesh)) ?? null;
     setGumballCopy(true);
     applySubObjectPushPullPreview();
     return true;
@@ -299,7 +299,7 @@ export function createGumballGestureSession(host: GumballGestureHost) {
       if(finish) blockDrags.current.set(gumballSnapshotRef.current,finish);
     }
     /* Ctrl or Alt already held on pointer-down starts this drag in Copy mode. */
-    setGumballCopy(ctrlDown || altKeyHeldRef.current || ctrlKeyHeldRef.current);
+    setGumballCopy(ctrlDown || altDown || altKeyHeldRef.current || ctrlKeyHeldRef.current);
   }
   function cancelHandleDrag(){
     if(extrusion)cancelExtrusion();

@@ -123,7 +123,7 @@ function preparedLineGuides(reply:PreparedSurfaceV2,id:string,origin:Pt|undefine
       guides.push({from,to});
     }
     // A same-ID, well-formed single-sided body is still the wrong reply.
-    const h=Math.abs(distance),tolerance=Math.min(h*1e-6,Math.max(EPS,32*Number.EPSILON*Math.max(h,...origin.map(Math.abs))));
+    const h=Math.abs(distance),tolerance=Math.max(h*1e-6,Math.max(EPS,32*Number.EPSILON*Math.max(h,...origin.map(Math.abs))));
     if(!Number.isFinite(low)||!Number.isFinite(high)||Math.abs(low+h)>tolerance||Math.abs(high-h)>tolerance)return;
     return guides;
   }catch{return;}
@@ -185,6 +185,7 @@ export function createExactCurveConstructionV2(ports:Ports){
       })().finally(()=>{d.previewJob=undefined;if(nextDistance!==undefined&&nextDistance!==shown?.distance)drain();});
     };
     function hover(p:Pt){
+      if(!qualified(d)){cancel(false);return;}
       if(!usable()||!d.bothSides||d.stage!=="height"||d.submitting)return;
       const distance=dot(sub(p,basePoint),axis);
       if(!Number.isFinite(distance)||Math.abs(distance)<=EPS){invalidatePreview();return;}
@@ -201,12 +202,14 @@ export function createExactCurveConstructionV2(ports:Ports){
         .finally(()=>{d.submitting=false;});
     }
     function point(p:Pt){
+      if(!qualified(d)){cancel(false);return;}
       if(!usable()||!p.every(Number.isFinite)||d.submitting)return;
       if(d.stage==="distance"){ports.report("info",prompt(d));return;}
       if(d.stage==="height"){submitHeight(dot(sub(p,basePoint),axis));return;}
       void submit(d,{sidePoint:xyz(p),distance:d.through?undefined:d.distance});
     }
     function text(raw:string){
+      if(!qualified(d)){cancel(false);return;}
       if(!usable()||d.submitting)return;
       const trimmed=raw.trim().replace(/^_/,"");
       if(d.stage==="height"){
@@ -281,10 +284,13 @@ export function createExactCurveConstructionV2(ports:Ports){
       if(fixedSolid&&(name!=="ExtrudeCrv"||raw.trim()))return;
       const d:Draft={name,lease,creation,frame,units,stage:"select",fixedSolid,solid:fixedSolid};
       if(raw.trim()){
-        const value=name==="ExtrudeCrv"?/^_?(solid|bothsides)=(yes|no)$/i.exec(raw.trim())
+        const value=name==="ExtrudeCrv"?/^_?(solid|bothsides)(?:\s*=\s*(yes|no))?$/i.exec(raw.trim())
           :/^_?(distance=(\S+)|throughpoint)$/i.exec(raw.trim());
         if(!value){ports.report("info",name+": unsupported options. No geometry changed.");return;}
-        if(name==="ExtrudeCrv"){if(value[1].toLowerCase()==="bothsides")d.bothSides=value[2].toLowerCase()==="yes";else d.solid=value[2].toLowerCase()==="yes";}
+        if(name==="ExtrudeCrv"){
+          if(value[1].toLowerCase()==="bothsides")d.bothSides=value[2]?value[2].toLowerCase()==="yes":!d.bothSides;
+          else d.solid=value[2]?value[2].toLowerCase()==="yes":d.solid===false;
+        }
         else if(value[2]){
           const parsed=parseModelLength(value[2],units);
           if(parsed===null||parsed<=EPS){ports.report("info","Offset: enter a positive distance.");return;}
@@ -303,7 +309,9 @@ export function createExactCurveConstructionV2(ports:Ports){
       return true;
     },
     finish(){
-      const d=draft;if(!d||d.stage!=="select")return false;
+      const d=draft;if(!d)return false;
+      if(!qualified(d)){cancel(false);return true;}
+      if(d.stage!=="select")return false;
       if(d.pick)capture(d);else ports.report("info",prompt(d));
       return true;
     },
