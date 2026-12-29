@@ -48,6 +48,58 @@ fn result_or_file(report: Value, out: Option<&str>, mut summary: Value) -> CliRe
         Ok(report)
     }
 }
+/// Complete read-only drawing candidate report. The large file route streams
+/// the typed report instead of constructing a second JSON tree for publication.
+pub(crate) fn building_evidence(args: &[String]) -> CliResult<Value> {
+    let a = ToolArgs::new(
+        args, &["--units", "--out", "--tolerance-mm", "--page-size", "--expect-source-sha256"],
+        &["--include-ordinary-attributed"],
+        "kernel dxf-building-evidence <drawing.dxf> [--out NEW.json] [--units declared|mm|cm|m|in|ft] [--tolerance-mm 5] [--page-size 256]",
+    )?;
+    preflight(&a)?;
+    let bytes = read_limited_bytes(a.path, MAX_DXF_INSPECTION_SOURCE_BYTES)?;
+    let decoded = decode_local_dxf(&bytes).map_err(|e| e.to_string())?;
+    let source = identity(&bytes, decoded.source_encoding());
+    if a.flag("--expect-source-sha256")
+        && source["source_sha256"] != a.required("--expect-source-sha256")?
+    {
+        return Err("DXF source SHA-256 mismatch".into());
+    }
+    let tolerance = a.positive("--tolerance-mm", "5")? * 0.001;
+    let page_size = a.get("--page-size", "256").parse::<usize>()
+        .map_err(|_| "invalid DXF source page size")?;
+    if !(1..=256).contains(&page_size) {
+        return Err("DXF source page size must be 1..256".into());
+    }
+    let attributed = a.flag("--include-ordinary-attributed");
+    let (geometry, labels) = tomo_cad::exact_dxf_profile::inspect_exact_dxf_source_pages_local(
+        &decoded, units(a.get("--units", "declared"))?, attributed,
+    ).map_err(|e| e.to_string())?;
+    let report = tomo_cad::dxf_building_evidence::building_evidence(&geometry, &labels, tolerance, page_size)
+        .map_err(|e| e.to_string())?;
+    #[derive(serde::Serialize)]
+    struct Envelope<'a, 'b> {
+        inspection_only: bool,
+        source: &'a Value,
+        source_occurrence_geometry: bool,
+        report: &'a tomo_cad::dxf_building_evidence::BuildingEvidenceReport<'b>,
+    }
+    let payload = Envelope { inspection_only: true, source: &source, source_occurrence_geometry: attributed, report: &report };
+    if a.flag("--out") {
+        let path = Path::new(a.required("--out")?);
+        crate::arch_paths::publish_new_file_with(path, |file| {
+            let mut writer = std::io::BufWriter::new(file);
+            serde_json::to_writer(&mut writer, &payload).map_err(std::io::Error::other)?;
+            std::io::Write::flush(&mut writer)
+        }).map_err(crate::arch_paths::publication_message)?;
+        Ok(json!({"inspection_only": true, "source": source, "report_out": path,
+            "window_count": report.windows.len(), "stair_count": report.stairs.len(),
+            "axis_family_count": report.axis_grid.families.len(), "geometry_complete": report.geometry_complete}))
+    } else {
+        serde_json::to_value(payload).map_err(|e| e.to_string())
+    }
+}
+
 pub(crate) fn source_evidence(args: &[String]) -> CliResult<Value> {
     let a=ToolArgs::new(args,&["--units","--out","--min-x","--min-y","--max-x","--max-y","--tolerance-m","--label-proximity-m","--expect-source-sha256"],&[],
         "kernel dxf-architectural-evidence <drawing.dxf> [--out NEW.json] [--min-x X --min-y Y --max-x X --max-y Y]")?;

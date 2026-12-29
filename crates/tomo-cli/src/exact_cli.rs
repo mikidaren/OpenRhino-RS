@@ -790,7 +790,7 @@ pub(crate) use native_dwg_reference_cli::{inspect as run_dwg_reference_inspect,i
 mod native_dxf_cli;
 #[path = "dxf_architectural_cli.rs"]
 mod dxf_architectural_cli;
-pub(crate) use dxf_architectural_cli::{source_evidence as run_dxf_architectural_evidence,line_loops as run_dxf_line_loops};
+pub(crate) use dxf_architectural_cli::{source_evidence as run_dxf_architectural_evidence,line_loops as run_dxf_line_loops,building_evidence as run_dxf_building_evidence};
 pub(crate) use native_dxf_cli::{
     attributed_review as run_dxf_attributed_review, import as run_dxf_import,
     inspect as run_dxf_inspect, inspect_attributed_review as run_dxf_attributed_inspect,
